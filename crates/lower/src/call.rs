@@ -1,0 +1,889 @@
+use crate::abi::{self, FnAbi, Pass};
+use crate::cx::{InstKey, Part};
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::*;
+use dream_base::FxHashMap;
+use dream_ir::{Callee as Target, Inst, SigId, Value};
+use dream_sema::resolve;
+use dream_thir::*;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Operand {
+    pub place: Place,
+    pub lay: Lay,
+    pub mode: Mode,
+}
+
+const TINY: u32 = 14;
+const WITH_CLOSURE: u32 = 220;
+const FORCED: u32 = 400;
+const MAX_DEPTH: usize = 24;
+const MAX_SPLICES: u32 = 3000;
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn call(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        let ExprKind::Call { callee, args, .. } = self.kind(e) else { panic!("not a call") };
+        let args = &self.body().args[args];
+        match callee {
+            Callee::Fn { def, args: targs } => {
+                let targs = self.mono_list(targs);
+                self.call_fn(def, targs, args, l, dst, on_fail)
+            }
+            Callee::Trait { method, args: targs, .. } => {
+                let targs = self.mono_list(targs);
+                match self.resolve_trait(method, targs) {
+                    Some((d, a)) => self.call_fn(d, a, args, l, dst, on_fail),
+                    None => self.builtin_method(method, targs, args, l, dst, on_fail),
+                }
+            }
+            Callee::Service { service, method, args: targs } => {
+                let service = self.mono(service);
+                let targs = self.mono_list(targs);
+                let node = self.env_find(service);
+                let mut ops = vec![];
+                for a in args {
+                    ops.push(self.argument(a.value, a.mode));
+                }
+                self.call_handler(node, method, targs, ops, l, dst, on_fail)
+            }
+            Callee::Value(v) => {
+                let vl = self.lay_of(v);
+                let p = self.place_or_value(v);
+                let ops: Vec<Operand> = args.iter().map(|a| self.argument(a.value, a.mode)).collect();
+                self.call_value(p, vl, ops, l, dst, on_fail)
+            }
+        }
+    }
+    fn place_or_value(&mut self, v: ExprId) -> Place {
+        if self.is_place(v) { self.place(v) } else { self.eval(v, None) }
+    }
+
+    pub fn resolve_trait(&self, method: DefId, args: Tys) -> Option<(DefId, Tys)> {
+        let p = self.cx.p;
+        if let Some(r) = resolve::resolve_method(p, method, args) {
+            return Some(r);
+        }
+        if let TyKind::View(t) = args[0].kind() {
+            let mut v = args.to_vec();
+            v[0] = t;
+            return self.resolve_trait(method, intern_tys(&v));
+        }
+        p.body(method).map(|_| (method, args))
+    }
+
+    pub fn argument(&mut self, e: ExprId, mode: Mode) -> Operand {
+        let l = self.lay_of(e);
+        match mode {
+            Mode::Read => {
+                let (p, l) = self.operand(e);
+                let p = match p {
+                    Place::Known(_) => p,
+                    _ if l.ssa => Place::Val(self.read(p, l)),
+                    _ => p,
+                };
+                Operand { place: p, lay: l, mode }
+            }
+            Mode::Mut => {
+                let p = if self.is_place(e) { self.place(e) } else { self.eval(e, None) };
+                let (p, l) = match l.ty.kind() {
+                    TyKind::MutRef(_) => self.through(p, l),
+                    _ => (p, l),
+                };
+                let p = match p {
+                    Place::Val(v) if !l.zero() && !matches!(l.ty.kind(), TyKind::Slice(_)) => self.new_vars(l, &v),
+                    _ => p,
+                };
+                Operand { place: p, lay: l, mode }
+            }
+            Mode::Move => {
+                let p = self.eval(e, None);
+                let p = match p {
+                    Place::Mem(a) if !l.ssa && !a.temp && (matches!(a.base, Base::Global(_)) || resolve::is_copy(self.cx.p, l.ty)) => {
+                        let t = self.temp(l);
+                        self.copy(t, a, l, false);
+                        Place::Mem(t)
+                    }
+                    Place::Known(_) => p,
+                    _ if l.ssa => Place::Val(self.read(p, l)),
+                    _ => p,
+                };
+                Operand { place: p, lay: l, mode }
+            }
+        }
+    }
+
+    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        let sig = self.cx.p.sig(def);
+        if sig.flavor == FnFlavor::Ghost {
+            if l.zero() {
+                return Self::unit();
+            }
+            if self.cx.p.body(def).is_none() {
+                self.unsupported(&format!("checking `{}` at run time", self.cx.p.path(def)));
+                return self.dead_place(l);
+            }
+        }
+        if let Some(op) = sig.intrinsic {
+            let ids: Vec<ExprId> = args.iter().map(|a| a.value).collect();
+            return self.intrinsic(op, targs, &ids, l, dst);
+        }
+        if def == self.cx.lang.fmt_write
+            && let ExprKind::Interp { parts, .. } = self.kind(args[1].value)
+        {
+            self.effect(args[0].value);
+            self.append_parts(parts);
+            return Self::unit();
+        }
+        let ops: Vec<Operand> = args.iter().map(|a| self.argument(a.value, a.mode)).collect();
+        self.call_def(def, targs, ops, l, dst, on_fail)
+    }
+
+    pub fn call_def(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let needs = self.cx.needs(def, targs);
+        let env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
+        self.call_with(def, targs, ops, env, l, dst, on_fail)
+    }
+
+    pub fn call_handler(&mut self, node: EnvNode, method: DefId, targs: Tys, mut ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        let TyKind::Closure(_, _, record) = node.ty.kind() else { panic!("not a handler record") };
+        let h = record[0];
+        let Some((def, a)) = resolve::resolve_service_method(self.cx.p, node.service, method, targs, h) else { panic!("{} does not handle this method", self.cx.p.ty_str(h)) };
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let (place, hl) = self.handler_value(node);
+        if self.cx.p.sig(def).has_self {
+            let mode = self.cx.p.sig(def).params[0].mode;
+            ops.insert(0, Operand { place, lay: hl, mode });
+        }
+        let env = self.handler_env(node, def, a);
+        self.call_with(def, a, ops, env, l, dst, on_fail)
+    }
+    fn handler_value(&mut self, node: EnvNode) -> (Place, Lay) {
+        let rl = self.lay(node.ty);
+        match node.addr {
+            Some(a) => self.field(Place::Mem(a), rl, 0),
+            None => (Self::unit(), rl.fields()[0].lay),
+        }
+    }
+    fn handler_env(&mut self, node: EnvNode, def: DefId, a: Tys) -> Vec<EnvNode> {
+        let TyKind::Closure(_, _, record) = node.ty.kind() else { unreachable!() };
+        let wants = self.cx.needs(def, a);
+        if wants.is_empty() {
+            return vec![];
+        }
+        let has = self.cx.handler_needs(node.service, record[0]);
+        let own_default = !self.cx.p.sig(def).has_self;
+        wants
+            .iter()
+            .map(|w| {
+                if own_default && *w == node.service {
+                    return node;
+                }
+                let k = has.iter().position(|h| h == w).expect("a handler method needs a service its record lacks");
+                let rl = self.lay(node.ty);
+                let ty = record[k + 1];
+                let hl = self.lay(ty);
+                let addr = if hl.zero() {
+                    None
+                } else {
+                    let (p, fl) = self.field(Place::Mem(node.addr.unwrap()), rl, k as u32 + 1);
+                    let v = self.read(p, fl);
+                    Some(Addr::ptr(v.first().copied().unwrap_or(Value::NONE)))
+                };
+                EnvNode { service: *w, ty, addr, parent: NO_ENV }
+            })
+            .collect()
+    }
+
+    pub fn full_args(&self, targs: Tys, env: &[EnvNode]) -> Tys {
+        if env.is_empty() {
+            return targs;
+        }
+        let mut v = targs.to_vec();
+        v.extend(env.iter().map(|n| n.ty));
+        intern_tys(&v)
+    }
+
+    pub fn call_with(&mut self, def: DefId, targs: Tys, mut ops: Vec<Operand>, env: Vec<EnvNode>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        let args = self.full_args(targs, &env);
+        let sig = self.cx.p.sig(def);
+        for (o, p) in ops.iter_mut().zip(&sig.params) {
+            if !matches!(o.place, Place::Known(_)) {
+                let want = self.lay(self.cx.mono(p.ty, args));
+                o.place = self.fit(o.place, o.lay, want);
+                o.lay = want;
+            }
+        }
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        if self.cx.is_generator(def) {
+            let mut e = NO_ENV;
+            for n in &env {
+                e = self.env_push(e, n.service, n.ty, n.addr);
+            }
+            let params = ops.iter().map(|o| (Bind { place: o.place, lay: o.lay }, o.mode)).collect();
+            self.known.push(Known::Iter { def, args, params, env: e });
+            return Place::Known(self.known.len() as u32 - 1);
+        }
+        if self.should_splice(def, &ops) {
+            return self.splice(def, args, &ops, &env, l, dst, on_fail);
+        }
+        self.call_inst(InstKey { def, part: Part::Fn, args }, &ops, &env, l, dst, on_fail)
+    }
+
+    fn should_splice(&self, def: DefId, ops: &[Operand]) -> bool {
+        let sig = self.cx.p.sig(def);
+        if !self.cx.opts.inline || self.cx.p.body(def).is_none() || sig.inline == InlineHint::Never || sig.cold || self.splices > MAX_SPLICES {
+            return false;
+        }
+        if self.active.len() >= MAX_DEPTH || self.active.iter().filter(|d| **d == def).count() > 1 {
+            return false;
+        }
+        let info = self.cx.info(def);
+        if !sig.fails.is_empty() {
+            let homeless = |p: &LocalId, o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && info.pinned.contains(p.0 as usize);
+            if self.cx.p.body(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| homeless(p, o))) {
+                return false;
+            }
+        }
+        let known = ops.iter().any(|o| matches!(o.place, Place::Known(_)));
+        if known && info.size <= WITH_CLOSURE {
+            return true;
+        }
+        if self.active.contains(&def) {
+            return false;
+        }
+        info.size <= TINY && info.loops == 0 || sig.inline == InlineHint::Always && info.size <= FORCED
+    }
+
+    pub fn new_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize) -> usize {
+        let body: &'a Body = self.cx.p.body(def).expect("function without a body");
+        let info = self.cx.info(def);
+        self.frames.push(Frame { def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), env, ret, fail, out: fail, yields: None });
+        self.frames.len() - 1
+    }
+
+    pub fn splice(&mut self, def: DefId, args: Tys, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        self.splices += 1;
+        let d = self.error_dst(l, dst);
+        let join = self.b.join(Self::merge_args(l));
+        let mut e = NO_ENV;
+        for n in env {
+            e = self.env_push(e, n.service, n.ty, n.addr);
+        }
+        self.scopes.push(Scope::Body { join: Some(join), dst: d, lay: l });
+        let ret = self.scopes.len() - 1;
+        let caller = self.fr;
+        let span = self.b.span;
+        self.fr = self.new_frame(def, args, e, ret, on_fail);
+        self.active.push(def);
+        let body = self.body();
+        let mut backs = vec![];
+        for (p, o) in body.params.iter().zip(ops) {
+            let mut place = o.place;
+            if self.needs_home(self.fr, *p, o) {
+                let home = self.temp(o.lay).kept();
+                self.put(home, place, o.lay);
+                backs.push(Writeback { from: home, to: place, lay: o.lay });
+                place = Place::Mem(home);
+            }
+            self.declare(*p, place, o.lay, o.mode == Mode::Move);
+        }
+        let r = self.eval_body(d);
+        self.active.pop();
+        self.fr = caller;
+        self.b.span = span;
+        self.scopes.pop();
+        let r = self.finish_splice(join, r, l, d);
+        if !self.b.dead() {
+            self.write_back(&backs);
+        }
+        r
+    }
+    fn needs_home(&self, frame: usize, p: LocalId, o: &Operand) -> bool {
+        o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && self.frames[frame].info.pinned.contains(p.0 as usize)
+    }
+    pub fn eval_body(&mut self, d: Option<Addr>) -> Place {
+        let v = self.body().value.0;
+        if v.is_none() { Self::unit() } else { self.with_scratch(v, |s| s.eval(v, d)) }
+    }
+    fn finish_splice(&mut self, join: JoinId, r: Place, l: Lay, d: Option<Addr>) -> Place {
+        if matches!(r, Place::Known(_)) && !self.b.reached(join) && !self.b.dead() {
+            self.b.goto(join, &Vals::dead(Self::merge_args(l)));
+            self.b.seal(join);
+            return r;
+        }
+        self.deliver(join, r, l, d);
+        self.collect(join, d)
+    }
+
+    pub fn call_value(&mut self, p: Place, vl: Lay, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        if let Place::Known(k) = p {
+            let Known::Closure { frame, id, env, .. } = self.known[k as usize].clone() else { panic!("calling an iterator") };
+            return self.splice_closure(frame, id, env, ops, l, dst, on_fail);
+        }
+        let (p, vl) = self.through(p, vl);
+        match vl.ty.kind() {
+            TyKind::Closure(d, 1, _) if d.is_none() => {
+                let key = InstKey { def: DefId::NONE, part: Part::TestTable, args: &[] };
+                self.call_inst(key, &ops, &[], l, dst, on_fail)
+            }
+            TyKind::Closure(d, id, args) => {
+                let mut all = vec![Operand { place: p, lay: vl, mode: Mode::Read }];
+                all.extend(ops);
+                self.call_inst(InstKey { def: d, part: Part::Closure(id), args }, &all, &[], l, dst, on_fail)
+            }
+            TyKind::Fn(f) => {
+                let v = self.read(p, vl);
+                let abi = abi::owned(self.cx, f.params, f.ret, f.fails);
+                let sig = self.local_sig(&abi);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let pl = self.lay(Ty::ptr(Ty::U8));
+                let mut all = vec![Operand { place: Place::Val(Vals::of(&[v[1]])), lay: pl, mode: Mode::Read }];
+                all.extend(ops);
+                self.call_abi(Target::Indirect(v[0], sig), &abi, &all, &[], l, dst, on_fail)
+            }
+            _ => panic!("calling a value of type {}", self.cx.p.ty_str(vl.ty)),
+        }
+    }
+    pub fn local_sig(&mut self, abi: &FnAbi) -> SigId {
+        if let Some(i) = self.sigs.iter().position(|s| *s == abi.sig) {
+            return SigId(i as u32);
+        }
+        self.sigs.push(abi.sig.clone());
+        SigId(self.sigs.len() as u32 - 1)
+    }
+
+    fn splice_closure(&mut self, frame: usize, id: ClosureId, env: u32, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        self.splices += 1;
+        let d = self.error_dst(l, dst);
+        let join = self.b.join(Self::merge_args(l));
+        self.scopes.push(Scope::Body { join: Some(join), dst: d, lay: l });
+        let ret = self.scopes.len() - 1;
+        let (caller, span) = (self.fr, self.b.span);
+        let f = &mut self.frames[frame];
+        let saved = (f.ret, f.fail, f.out, f.env, f.yields);
+        (f.ret, f.fail, f.out, f.env, f.yields) = (ret, on_fail, on_fail, env, None);
+        self.fr = frame;
+        let c = &self.body().closures[id];
+        self.closure_params(c, &ops);
+        let r = self.with_scratch(c.body, |s| s.eval(c.body, d));
+        let f = &mut self.frames[frame];
+        (f.ret, f.fail, f.out, f.env, f.yields) = saved;
+        self.fr = caller;
+        self.b.span = span;
+        self.scopes.pop();
+        self.finish_splice(join, r, l, d)
+    }
+    pub fn closure_params(&mut self, c: &Closure, ops: &[Operand]) {
+        for (p, o) in c.params.iter().zip(ops) {
+            let t = self.body().locals[p.local].ty;
+            let t = self.mono(t);
+            let want = self.lay(t);
+            let q = if matches!(o.place, Place::Known(_)) { o.place } else { self.fit(o.place, o.lay, want) };
+            self.declare(p.local, q, want, o.mode == Mode::Move);
+            if p.pat.is_some() {
+                let b = self.bind_of(p.local);
+                self.bind(p.pat, b.place, b.lay, o.mode == Mode::Move, &[]);
+            }
+        }
+    }
+
+    pub fn call_inst(&mut self, key: InstKey, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let (id, abi) = self.cx.inst(key);
+        self.call_abi(Target::Func(id), abi, ops, env, l, dst, on_fail)
+    }
+
+    pub fn call_abi(&mut self, target: Target, abi: &FnAbi, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        let first_back = self.writebacks.len();
+        let mut args = vec![];
+        let ret_at = abi.ret_ptr.map(|_| dst.unwrap_or_else(|| self.temp(abi.ret)));
+        if let Some(a) = ret_at {
+            args.push(self.pointer(a));
+        }
+        let err_at = abi.err_ptr.map(|_| {
+            let el = abi.errs.unwrap();
+            match self.error_target(on_fail) {
+                (t, _, Some(d)) if t == el.ty => d,
+                _ => self.temp(el),
+            }
+        });
+        if let Some(a) = err_at {
+            args.push(self.pointer(a));
+        }
+        for (h, n) in abi.handlers.iter().zip(env) {
+            debug_assert_eq!(h.ty, n.ty);
+            if h.at.is_some() {
+                args.push(self.pointer(n.addr.unwrap()));
+            }
+        }
+        let mut outs: Vec<(Place, Lay)> = vec![];
+        for (p, o) in abi.params.iter().zip(ops) {
+            let place = self.settle(o.place, p.lay);
+            match p.pass {
+                Pass::Value => args.extend(self.read(place, p.lay).iter()),
+                Pass::InOut => {
+                    args.extend(self.read(place, p.lay).iter());
+                    outs.push((place, p.lay));
+                }
+                Pass::Pointer => {
+                    let a = match place {
+                        Place::Mem(a) => a,
+                        _ => {
+                            let t = self.temp(p.lay);
+                            self.put(t, place, p.lay);
+                            if p.mode == Mode::Mut {
+                                self.writebacks.push(Writeback { from: t, to: place, lay: p.lay });
+                            }
+                            t
+                        }
+                    };
+                    args.push(self.pointer(a));
+                }
+            }
+        }
+        if self.b.dead() {
+            self.writebacks.truncate(first_back);
+            return self.dead_place(l);
+        }
+        let backs = self.writebacks.split_off(first_back);
+        let n = abi::ret_types(abi.ret).len();
+        let results = match (&abi.sig.errs, abi.errs) {
+            (Some(errs), Some(el)) => {
+                let (ok, err, payload) = self.b.invoke(target, &args, &abi.sig.rets, errs).unwrap();
+                let next = self.b.cur;
+                let mark = self.b.mark();
+                self.b.cur = err;
+                self.b.f.blocks[err].cold = true;
+                let k = if el.ssa { el.n() } else { 0 };
+                self.write_outs(&outs, &payload[k..]);
+                self.write_back(&backs);
+                let p = match err_at {
+                    Some(a) => Place::Mem(a),
+                    None => Place::Val(Vals::of(&payload[..k])),
+                };
+                self.raise(p, el, on_fail);
+                self.b.rollback(&mark);
+                self.b.cur = next;
+                ok
+            }
+            _ => self.b.call(target, &args, &abi.sig.rets),
+        };
+        self.write_outs(&outs, &results[n..]);
+        self.write_back(&backs);
+        if abi.ret.dead {
+            self.b.unreachable();
+            return self.dead_place(l);
+        }
+        match ret_at {
+            Some(a) => Place::Mem(a),
+            None => Place::Val(Vals::of(&results[..n])),
+        }
+    }
+    fn write_outs(&mut self, outs: &[(Place, Lay)], mut v: &[Value]) {
+        for (p, l) in outs {
+            self.write(*p, l, &v[..l.n()]);
+            v = &v[l.n()..];
+        }
+    }
+    fn write_back(&mut self, backs: &[Writeback]) {
+        for w in backs {
+            let v = self.load_all(w.from, w.lay);
+            self.write(w.to, w.lay, &v);
+        }
+    }
+
+    pub fn settle(&mut self, p: Place, l: Lay) -> Place {
+        let Place::Known(k) = p else { return p };
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        match self.known[k as usize].clone() {
+            Known::Closure { frame, id, env, ty } => {
+                let cl = self.lay(ty);
+                self.build_closure(frame, id, env, cl, None)
+            }
+            Known::Iter { def, args, params, env } => {
+                let ty = Ty::new(TyKind::Opaque(def, args));
+                let il = self.lay(ty);
+                self.build_iterator(def, args, &params, env, il)
+            }
+        }
+    }
+
+    fn build_closure(&mut self, frame: usize, id: ClosureId, env: u32, cl: Lay, dst: Option<Addr>) -> Place {
+        let (fr, old) = (self.fr, self.frames[frame].env);
+        self.fr = frame;
+        self.frames[frame].env = env;
+        let body = self.body();
+        let c = &body.closures[id];
+        let mut fields: Vec<(Place, Lay)> = vec![];
+        for (i, cap) in c.captures.iter().enumerate() {
+            let fl = cl.fields()[i].lay;
+            let b = self.bind_of(cap.local);
+            let by_ref = matches!(fl.ty.kind(), TyKind::MutRef(_)) && fl.ty != b.lay.ty;
+            if !by_ref {
+                let p = self.settle(b.place, b.lay);
+                fields.push((p, fl));
+                continue;
+            }
+            let p = self.settle(b.place, b.lay);
+            if fl.n() == 2 {
+                fields.push((p, b.lay));
+                continue;
+            }
+            let a = match p {
+                Place::Mem(a) => a,
+                _ => {
+                    let t = self.temp(b.lay);
+                    self.put(t, p, b.lay);
+                    if cap.mode == Mode::Mut {
+                        self.writebacks.push(Writeback { from: t, to: p, lay: b.lay });
+                    }
+                    t
+                }
+            };
+            let v = self.pointer(a);
+            fields.push((Place::Val(Vals::of(&[v])), fl));
+        }
+        for (i, need) in c.needs.iter().enumerate() {
+            let fl = cl.fields()[c.captures.len() + i].lay;
+            let need = self.mono(*need);
+            let n = self.env_find(need);
+            let v = match n.addr {
+                Some(a) => Vals::of(&[self.pointer(a)]),
+                None => Vals::EMPTY,
+            };
+            fields.push((Place::Val(v), fl));
+        }
+        self.frames[frame].env = old;
+        self.fr = fr;
+        if cl.ssa && dst.is_none() {
+            return Place::Val(fields.iter().flat_map(|(p, l)| self.read(*p, l).to_vec()).collect());
+        }
+        let d = dst.unwrap_or_else(|| self.temp(cl));
+        for ((p, l), f) in fields.iter().zip(cl.fields()) {
+            self.put(d.add(f.off), *p, l);
+        }
+        Place::Mem(d)
+    }
+
+    pub fn open_closure(&mut self, d: DefId, id: u32, args: Tys, env: Place, el: Lay) {
+        let c = &self.cx.p.body(d).unwrap().closures[ClosureId(id)];
+        for (i, cap) in c.captures.iter().enumerate() {
+            let (p, fl) = self.field(env, el, i as u32);
+            let t = self.cx.mono(cap.ty, args);
+            let cl = self.lay(t);
+            let place = if matches!(fl.ty.kind(), TyKind::MutRef(_)) && fl.ty != t {
+                self.through(p, fl).0
+            } else if self.body().locals[cap.local].mutable && cl.ssa && !matches!(p, Place::Mem(_)) {
+                let v = self.read(p, cl);
+                self.new_vars(cl, &v)
+            } else {
+                p
+            };
+            self.set_bind(cap.local, place, cl);
+        }
+        let n = self.cx.generic_count(d);
+        let mut e = NO_ENV;
+        for (i, need) in c.needs.iter().enumerate() {
+            let service = self.cx.mono(*need, args);
+            let ty = args[n + i];
+            let hl = self.lay(ty);
+            let addr = if hl.zero() {
+                None
+            } else {
+                let (p, fl) = self.field(env, el, (c.captures.len() + i) as u32);
+                let v = self.read(p, fl);
+                Some(Addr::ptr(v[0]))
+            };
+            e = self.env_push(e, service, ty, addr);
+        }
+        self.frames[self.fr].env = e;
+    }
+
+    pub fn owned_closure(&mut self, id: ClosureId) -> Place {
+        let (def, args) = (self.frames[self.fr].def, self.frames[self.fr].args);
+        let n = self.cx.generic_count(def);
+        let ty = Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n])));
+        let ty = self.cx.mono(ty, args);
+        let TyKind::Closure(_, _, full) = ty.kind() else { unreachable!() };
+        let cl = self.lay(ty);
+        let env = self.frames[self.fr].env;
+        let ptr = if cl.zero() {
+            self.dangling(cl)
+        } else {
+            self.allocate(cl)
+        };
+        let start = self.writebacks.len();
+        self.build_closure(self.fr, id, env, cl, Some(Addr::ptr(ptr)));
+        if self.writebacks.len() > start {
+            self.writebacks.truncate(start);
+            self.unsupported("an owned callback that changes a borrowed variable");
+        }
+        let (f, _) = self.cx.inst(InstKey { def, part: Part::OwnedCode(id.0), args: full });
+        let code = self.b.ins(Inst::FuncAddr(f));
+        Place::Val(Vals::of(&[code, ptr]))
+    }
+    pub fn allocate(&mut self, l: Lay) -> Value {
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        let service = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+        let node = self.env_find(service);
+        let method = self.cx.p.services[&self.cx.lang.alloc].methods.iter().find(|m| m.0.as_str() == "alloc").unwrap().1;
+        let ul = self.lay(Ty::USIZE);
+        let (n, a) = (self.b.i64(l.size as i64), self.b.i64(l.align as i64));
+        let ops = vec![Operand { place: Place::Val(Vals::of(&[n])), lay: ul, mode: Mode::Read }, Operand { place: Place::Val(Vals::of(&[a])), lay: ul, mode: Mode::Read }];
+        let pl = self.lay(Ty::ptr(Ty::U8));
+        let out = self.frames[self.fr].out;
+        let p = self.call_handler(node, method, &[], ops, pl, None, out);
+        self.read(p, pl)[0]
+    }
+
+    pub fn failing(&mut self, e: ExprId, dst: Option<Addr>, target: usize) -> Place {
+        let l = self.lay_of(e);
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        if let ExprKind::Call { .. } = self.kind(e) {
+            let here = self.body().exprs[e].span;
+            let span = std::mem::replace(&mut self.b.span, here);
+            let r = self.call(e, l, dst, target);
+            self.b.span = span;
+            if self.b.dead() {
+                return self.dead_place(l);
+            }
+            return match dst {
+                Some(d) if !l.ssa => {
+                    let r = self.settle(r, l);
+                    if !matches!(r, Place::Mem(a) if (a.base, a.off) == (d.base, d.off)) {
+                        self.put(d, r, l);
+                    }
+                    Place::Mem(d)
+                }
+                _ => r,
+            };
+        }
+        let fr = self.fr;
+        let saved = (self.frames[fr].fail, self.frames[fr].out);
+        (self.frames[fr].fail, self.frames[fr].out) = (target, target);
+        let r = self.eval(e, dst);
+        (self.frames[fr].fail, self.frames[fr].out) = saved;
+        r
+    }
+    pub fn push_catch(&mut self, call: ExprId) -> (JoinId, usize) {
+        let set = match self.kind(call) {
+            ExprKind::Call { fails, .. } => self.mono(fails),
+            _ => Ty::error_set(&[]),
+        };
+        let lay = self.lay(set);
+        let dst = self.error_dst(lay, None);
+        let join = self.b.join(Self::merge_args(lay));
+        self.b.set_cold(join);
+        let next = self.frames[self.fr].out;
+        self.scopes.push(Scope::Catch { join, set, lay, dst, next });
+        (join, self.scopes.len() - 1)
+    }
+    fn caught(&mut self, scope: usize) -> (Lay, Option<Addr>) {
+        let Scope::Catch { lay, dst, .. } = self.scopes[scope] else { unreachable!() };
+        (lay, dst)
+    }
+
+    pub fn propagate(&mut self, call: ExprId, map: ErrorMap, dst: Option<Addr>) -> Place {
+        let target = self.frames[self.fr].fail;
+        let ErrorMap::From { def, args } = map else { return self.failing(call, dst, target) };
+        let args = self.mono_list(args);
+        let after = self.b.join(0);
+        let (join, scope) = self.push_catch(call);
+        let (sl, sd) = self.caught(scope);
+        let r = self.failing(call, dst, scope);
+        self.scopes.pop();
+        self.b.goto(after, &[]);
+        let v = self.b.seal(join);
+        if !self.b.dead() {
+            let p = match sd {
+                Some(d) => Place::Mem(d),
+                None => Place::Val(v),
+            };
+            self.convert_error(p, sl, def, args, target);
+        }
+        self.b.seal(after);
+        r
+    }
+    fn convert_error(&mut self, p: Place, sl: Lay, def: DefId, args: Tys, target: usize) {
+        let TyKind::ErrorSet(ts) = sl.ty.kind() else { unreachable!() };
+        let from = self.cx.mono(self.cx.p.sig(def).params[0].ty, args);
+        let joins: Vec<(u32, JoinId)> = (0..ts.len() as u32).map(|i| (i, self.b.join(0))).collect();
+        self.switch_variant(p, sl, &joins, None);
+        for (i, j) in joins {
+            self.b.seal(j);
+            let (inner, il) = self.variant_field(p, sl, i, 0);
+            if ts[i as usize] == from {
+                let rl = self.lay(self.cx.mono(self.cx.p.sig(def).ret, args));
+                let out = self.frames[self.fr].out;
+                let r = self.call_def(def, args, vec![Operand { place: inner, lay: il, mode: Mode::Move }], rl, None, out);
+                let r = self.settle(r, rl);
+                let set = self.lay(Ty::error_set(&[rl.ty]));
+                self.raise(r, set, target);
+            } else {
+                let set = self.lay(Ty::error_set(&[ts[i as usize]]));
+                self.raise(inner, set, target);
+            }
+        }
+    }
+    pub fn propagate_result_error(&mut self, p: Place, el: Lay, map: ErrorMap) {
+        if self.b.dead() {
+            return;
+        }
+        let s = self.frames[self.fr].ret;
+        let Scope::Body { lay: rl, dst, .. } = self.scopes[s] else { unreachable!() };
+        let returns_result = matches!(rl.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.result);
+        let (p, el) = match map {
+            ErrorMap::From { def, args } => {
+                let args = self.mono_list(args);
+                let ol = self.lay(self.cx.mono(self.cx.p.sig(def).ret, args));
+                let out = self.frames[self.fr].out;
+                (self.call_def(def, args, vec![Operand { place: p, lay: el, mode: Mode::Move }], ol, None, out), ol)
+            }
+            _ => (p, el),
+        };
+        if returns_result && self.cx.p.fns.get(&self.frames[self.fr].def).is_none_or(|s| s.fails.is_empty()) {
+            let want = rl.variant(1).fields[0].lay;
+            let p = if matches!(want.ty.kind(), TyKind::ErrorSet(_)) && want.ty != el.ty {
+                let from = if matches!(el.ty.kind(), TyKind::ErrorSet(_)) { el } else { self.lay(Ty::error_set(&[el.ty])) };
+                self.widen(p, from, want, None)
+            } else {
+                p
+            };
+            let r = self.make_variant(rl, 1, &[(p, want)], dst);
+            return self.return_place(r);
+        }
+        let set = if matches!(el.ty.kind(), TyKind::ErrorSet(_)) { el } else { self.lay(Ty::error_set(&[el.ty])) };
+        let target = self.frames[self.fr].fail;
+        self.raise(p, set, target);
+    }
+
+    pub fn to_result(&mut self, call: ExprId, l: Lay, dst: Option<Addr>) -> Place {
+        let d = self.error_dst(l, dst);
+        let end = self.b.join(Self::merge_args(l));
+        let (join, scope) = self.push_catch(call);
+        let (sl, sd) = self.caught(scope);
+        let vl = self.lay_of(call);
+        let v = self.failing(call, None, scope);
+        self.scopes.pop();
+        if !self.b.dead() {
+            let r = self.make_variant(l, 0, &[(v, vl)], d);
+            self.deliver(end, r, l, d);
+        }
+        let x = self.b.seal(join);
+        if !self.b.dead() {
+            let p = sd.map_or(Place::Val(x), Place::Mem);
+            let want = l.variant(1).fields[0].lay;
+            let p = if want.ty == sl.ty { p } else { self.variant_field(p, sl, 0, 0).0 };
+            let r = self.make_variant(l, 1, &[(p, want)], d);
+            self.deliver(end, r, l, d);
+        }
+        self.collect(end, d)
+    }
+
+    pub fn catch(&mut self, value: ExprId, arms: dream_base::List<Arm>, l: Lay, dst: Option<Addr>) -> Place {
+        let d = self.error_dst(l, dst);
+        let end = self.b.join(Self::merge_args(l));
+        let (join, scope) = self.push_catch(value);
+        let (sl, sd) = self.caught(scope);
+        let p = self.failing(value, d, scope);
+        self.scopes.pop();
+        self.deliver(end, p, l, d);
+        let v = self.b.seal(join);
+        if !self.b.dead() {
+            let p = sd.map_or(Place::Val(v), Place::Mem);
+            let r = self.match_arms(p, sl, arms, l, d, true);
+            self.deliver(end, r, l, d);
+        }
+        self.collect(end, d)
+    }
+
+    pub fn provide(&mut self, service: Ty, handler: LocalId, value: ExprId) {
+        let service = self.mono(service);
+        let t = self.body().locals[handler].ty;
+        let h = self.mono(t);
+        let env = self.frames[self.fr].env;
+        let record = {
+            let this = &*self;
+            this.cx.handler_type(service, h, &|n| this.env_type(n))
+        };
+        let addr = self.make_record(service, record, |s, d| match d {
+            Some(d) => s.eval_into(value, d),
+            None => s.effect(value),
+        });
+        let rl = self.lay(record);
+        let (p, hl) = match addr {
+            Some(a) => self.field(Place::Mem(a), rl, 0),
+            None => (Self::unit(), rl.fields()[0].lay),
+        };
+        self.set_bind(handler, p, hl);
+        self.frames[self.fr].env = self.env_push(env, service, record, addr);
+    }
+    pub fn env_type(&self, service: Ty) -> Option<Ty> {
+        let mut e = self.frames[self.fr].env;
+        while e != NO_ENV {
+            let n = self.envs[e as usize];
+            if n.service == service {
+                return Some(n.ty);
+            }
+            e = n.parent;
+        }
+        None
+    }
+    pub fn make_record(&mut self, service: Ty, record: Ty, init: impl FnOnce(&mut Self, Option<Addr>)) -> Option<Addr> {
+        let rl = self.lay(record);
+        let TyKind::Closure(_, _, parts) = record.kind() else { unreachable!() };
+        let addr = if rl.zero() {
+            init(self, None);
+            None
+        } else {
+            let a = self.temp(rl).kept();
+            init(self, Some(a.add(rl.fields()[0].off)));
+            for (k, need) in self.cx.handler_needs(service, parts[0]).into_iter().enumerate() {
+                let n = self.env_find(need);
+                if let Some(x) = n.addr {
+                    let v = self.pointer(x);
+                    self.store(a.add(rl.fields()[k + 1].off), v);
+                }
+            }
+            Some(a)
+        };
+        if self.cx.release_method(parts[0]).is_some() {
+            let at = addr.unwrap_or(Addr::ptr(Value::NONE));
+            self.defer(Action::Release { ty: Ty::tuple(&[service, record]), addr: at });
+        }
+        addr
+    }
+    pub fn release_handler(&mut self, ty: Ty, addr: Addr) {
+        let TyKind::Tuple([service, record]) = ty.kind() else { unreachable!() };
+        let TyKind::Closure(_, _, parts) = record.kind() else { unreachable!() };
+        let (def, args) = self.cx.release_method(parts[0]).unwrap();
+        let rl = self.lay(*record);
+        let node = EnvNode { service: *service, ty: *record, addr: (!rl.zero()).then_some(addr), parent: NO_ENV };
+        let (p, hl) = self.handler_value(node);
+        let env = self.handler_env(node, def, args);
+        let ul = self.lay(Ty::UNIT);
+        let out = self.frames[self.fr].out;
+        self.call_with(def, args, vec![Operand { place: p, lay: hl, mode: Mode::Mut }], env, ul, None, out);
+    }
+}

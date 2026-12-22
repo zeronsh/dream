@@ -1,0 +1,606 @@
+use crate::cx::{Cx, InstKey, Part};
+use crate::finish::{finish, successors};
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::*;
+use dream_base::{BitSet, FxHashMap, List};
+use dream_ir::{Block, Def, Function, Inst, Mem, Slot, Target, Term, Type, Value, visit_direct};
+use dream_thir::*;
+use std::cell::RefCell;
+
+const DONE: i64 = -1;
+
+#[derive(Default)]
+pub struct Suspends {
+    pub state: Option<Addr>,
+    pub points: Vec<(Block, Block)>,
+    pub homes: Vec<(Value, u32)>,
+}
+
+pub struct Machine {
+    pub lay: Layout,
+    pub f: Function,
+    pub sigs: Vec<dream_ir::Sig>,
+}
+
+thread_local! {
+    static OPEN: RefCell<Vec<Ty>> = const { RefCell::new(vec![]) };
+}
+
+pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
+    let TyKind::Opaque(def, _) = ty.kind() else { panic!("not an iterator type") };
+    if OPEN.with_borrow(|o| o.contains(&ty)) {
+        cx.error("E0901", cx.p.defs[def].span, "this iterator contains itself, so it has no finite size");
+        return Layout { size: 8, align: 8, ..empty(ty, false) };
+    }
+    OPEN.with_borrow_mut(|o| o.push(ty));
+    let m = build(cx, ty);
+    OPEN.with_borrow_mut(|o| o.pop());
+    let lay = Layout { ty, comps: Box::default(), niche: None, kind: m.lay.kind.clone(), ..m.lay };
+    cx.keep_machine(ty, m);
+    lay
+}
+
+fn head(cx: &Cx, ty: Ty, def: DefId, args: Tys) -> Layout {
+    let mut fields = vec![cx.layout(Ty::U32)];
+    fields.extend(captured(cx, def, args).iter().map(|t| cx.layout(*t)));
+    fields.extend(args[cx.generic_count(def)..].iter().map(|h| if cx.layout(*h).zero() { cx.layout(Ty::UNIT) } else { cx.layout(Ty::mut_ref(*h)) }));
+    let s = structure(ty, &fields);
+    Layout { ssa: false, dead: false, comps: Box::default(), niche: None, ..s }
+}
+pub fn captured(cx: &Cx, def: DefId, args: Tys) -> Vec<Ty> {
+    cx.p.sig(def).params.iter().map(|p| cx.held_type(p.mode, cx.mono(p.ty, args))).collect()
+}
+
+pub fn build(cx: &Cx, ty: Ty) -> Machine {
+    let TyKind::Opaque(def, args) = ty.kind() else { panic!("not an iterator type") };
+    let key = InstKey { def, part: Part::Next, args };
+    let abi: &'static crate::abi::FnAbi = Box::leak(Box::new(crate::abi::of(cx, key)));
+    let mut cache = Cache::default();
+    let mut fx = Fx::new(cx, &mut cache, abi);
+    let hl: Lay = Box::leak(Box::new(head(cx, ty, def, args)));
+    let me = Addr::ptr(fx.b.param(abi.params[0].at as usize));
+    fx.suspends.state = Some(me);
+    let ol = abi.ret;
+    let ret_at = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
+    fx.scopes.push(Scope::Body { join: None, dst: ret_at, lay: ol });
+    let entry = fx.b.cur;
+    let start = fx.b.fresh_block();
+    let end = fx.b.join(0);
+    let unit = fx.lay(Ty::UNIT);
+    fx.scopes.push(Scope::Body { join: Some(end), dst: None, lay: unit });
+    let n = cx.generic_count(def);
+    let mut env = NO_ENV;
+    let needs = cx.needs(def, args);
+    let count = cx.p.sig(def).params.len();
+    for (i, s) in needs.iter().enumerate() {
+        let (p, l) = fx.field(Place::Mem(me), hl, (1 + count + i) as u32);
+        let v = fx.read(p, l);
+        let addr = v.first().map(|v| {
+            fx.suspends.homes.push((*v, hl.fields()[1 + count + i].off));
+            Addr::ptr(*v)
+        });
+        env = fx.env_push(env, *s, args[n + i], addr);
+    }
+    fx.fr = fx.new_frame(def, args, env, 1, 0);
+    fx.frames[fx.fr].yields = Some(YieldTo::State);
+    let body = fx.body();
+    for (i, l) in body.params.iter().enumerate() {
+        let sp = &cx.p.sig(def).params[i];
+        let want = fx.lay(cx.mono(sp.ty, args));
+        let off = hl.fields()[1 + i].off;
+        let (p, fl) = fx.field(Place::Mem(me), hl, 1 + i as u32);
+        let pinned = fx.frames[fx.fr].info.pinned.contains(l.0 as usize);
+        let by_ref = fl.ty != want.ty;
+        let p = if by_ref || fl.ssa && !pinned {
+            let v = fx.read(p, fl);
+            for (v, c) in v.iter().zip(&fl.comps) {
+                fx.suspends.homes.push((*v, off + c.off));
+            }
+            if by_ref { fx.through(Place::Val(v), fl).0 } else { Place::Val(v) }
+        } else {
+            p
+        };
+        fx.declare(*l, p, want, sp.mode == Mode::Move);
+    }
+    fx.effect(body.value.0);
+    fx.b.goto(end, &[]);
+    fx.b.seal(end);
+    fx.finish_machine(me);
+    fx.b.cur = entry;
+    let state = fx.b.load(Type::I32, base_value(me), 0, Mem::natural(Type::I32));
+    let over = fx.b.fresh_block();
+    fx.finish_machine(me);
+    let to = |block| Target { block, args: List::EMPTY };
+    let points = std::mem::take(&mut fx.suspends.points);
+    let cases: Vec<(i64, Target)> = std::iter::once(start).chain(points.iter().map(|p| p.1)).enumerate().map(|(i, b)| (i as i64, to(b))).collect();
+    fx.b.cur = entry;
+    let cases = fx.b.f.cases.extend(cases);
+    fx.b.term(Term::Switch { val: state, cases, default: to(over) });
+
+    let mut homes = std::mem::take(&mut fx.suspends.homes);
+    let mut tracked: Vec<Block> = points.iter().flat_map(|p| [p.0, p.1]).collect();
+    let Fx { b, sigs, .. } = fx;
+    let (f, forward) = b.take();
+    let f = finish(f, &forward, &mut tracked, &mut homes);
+    let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).filter(|c| c.0.is_some()).collect();
+    let me = f.blocks[Function::ENTRY].params[abi.params[0].at as usize];
+    let (f, size, align) = split(f, &pairs, &homes, me, hl.size, hl.align);
+    Machine { lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone() }, f, sigs }
+}
+fn base_value(a: Addr) -> Value {
+    match a.base {
+        Base::Ptr(v) => v,
+        _ => unreachable!(),
+    }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    fn set_state(&mut self, me: Addr, k: i64) {
+        let v = self.b.iconst(Type::I32, k);
+        self.store(me, v);
+    }
+    pub fn end_machine(&mut self) {
+        if let Some(me) = self.suspends.state {
+            self.set_state(me, DONE);
+        }
+    }
+    fn finish_machine(&mut self, me: Addr) {
+        if self.b.dead() {
+            return;
+        }
+        self.set_state(me, DONE);
+        let Scope::Body { dst, lay, .. } = self.scopes[0] else { unreachable!() };
+        let r = self.make_variant(lay, 0, &[], dst);
+        let v = if lay.ssa { self.read(r, lay) } else { Vals::EMPTY };
+        self.b.ret(&v);
+    }
+    pub fn suspend(&mut self, value: ExprId, l: Lay) {
+        let Scope::Body { dst, lay, .. } = self.scopes[0] else { unreachable!() };
+        let slot = dst.map(|d| d.add(lay.variant(1).fields[0].off));
+        let p = self.eval(value, slot);
+        let p = self.settle(p, l);
+        if self.b.dead() {
+            return;
+        }
+        let args = match dst {
+            Some(d) => {
+                self.set_tag(d, lay, 1);
+                Vals::EMPTY
+            }
+            None => {
+                let r = self.make_variant(lay, 1, &[(p, l)], None);
+                self.read(r, lay)
+            }
+        };
+        let k = self.suspends.points.len() as i64 + 1;
+        self.set_state(self.suspends.state.unwrap(), k);
+        let from = self.b.cur;
+        self.b.ret(&args);
+        let to = self.b.fresh_block();
+        self.suspends.points.push((from, to));
+    }
+
+    pub fn build_iterator(&mut self, def: DefId, args: Tys, params: &[(Bind, Mode)], env: u32, il: Lay) -> Place {
+        let il = self.solid(il);
+        let d = self.temp(il).kept();
+        let zero = self.b.iconst(Type::I32, 0);
+        self.store(d, zero);
+        for (i, (b, mode)) in params.iter().enumerate() {
+            let (p, fl) = self.field(Place::Mem(d), il, 1 + i as u32);
+            let Place::Mem(at) = p else { unreachable!() };
+            let src = self.settle(b.place, b.lay);
+            if fl.ty == b.lay.ty || *mode == Mode::Move || fl.n() == 2 {
+                self.put(at, src, fl);
+                continue;
+            }
+            let v = match src {
+                Place::Mem(a) => self.pointer(a),
+                _ => {
+                    if *mode == Mode::Mut {
+                        self.unsupported("an iterator that is kept as a value while it changes this variable");
+                    }
+                    let t = self.temp(b.lay);
+                    self.put(t, src, b.lay);
+                    self.pointer(t)
+                }
+            };
+            self.store(at, v);
+        }
+        let n = self.cx.generic_count(def);
+        let needs = self.cx.needs(def, args);
+        for (i, s) in needs.iter().enumerate() {
+            let mut e = env;
+            while self.envs[e as usize].service != *s {
+                e = self.envs[e as usize].parent;
+            }
+            let node = self.envs[e as usize];
+            debug_assert_eq!(node.ty, args[n + i]);
+            if let Some(a) = node.addr {
+                let (p, _) = self.field(Place::Mem(d), il, (1 + params.len() + i) as u32);
+                let Place::Mem(at) = p else { unreachable!() };
+                let v = self.pointer(a);
+                self.store(at, v);
+            }
+        }
+        Place::Mem(Addr { temp: true, ..d })
+    }
+}
+
+fn pure_copy(f: &Function, v: Value, me: Value, homes: &FxHashMap<Value, u32>, depth: u32) -> bool {
+    if v == me || homes.contains_key(&v) {
+        return true;
+    }
+    let Def::Inst(i, _) = f.values[v].def else { return false };
+    match f.insts[i].op {
+        Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::GlobalAddr(..) | Inst::FuncAddr(_) | Inst::SlotAddr(..) | Inst::ThreadPtr => true,
+        Inst::Addr { base, index, .. } if depth < 4 => pure_copy(f, base, me, homes, depth + 1) && (index.is_none() || pure_copy(f, index, me, homes, depth + 1)),
+        _ => false,
+    }
+}
+
+struct Split<'s> {
+    f: Function,
+    me: Value,
+    homes: &'s FxHashMap<Value, u32>,
+    saved: FxHashMap<Value, u32>,
+}
+impl Split<'_> {
+    fn insert(&mut self, out: &mut Vec<dream_ir::InstId>, op: Inst) -> Value {
+        let tys = self.f.result_types(&op).unwrap();
+        let i = self.f.make_inst(op, tys.as_slice(), dream_base::Span::NONE);
+        out.push(i);
+        self.f.insts[i].first
+    }
+    fn reload(&mut self, out: &mut Vec<dream_ir::InstId>, v: Value, made: &mut FxHashMap<Value, Value>) -> Value {
+        if v == self.me || v.is_none() {
+            return v;
+        }
+        if let Some(r) = made.get(&v) {
+            return *r;
+        }
+        let r = if let Some(off) = self.saved.get(&v).or(self.homes.get(&v)) {
+            let ty = self.f.ty(v);
+            let op = Inst::Load(ty, self.me, *off as i32, Mem::natural(ty).with(Mem::DEREF));
+            self.insert(out, op)
+        } else {
+            let Def::Inst(i, _) = self.f.values[v].def else { unreachable!() };
+            let mut op = self.f.insts[i].op;
+            let mut inner = vec![];
+            visit_direct(&mut op, |o| inner.push(*o));
+            let fresh: Vec<Value> = inner.iter().map(|o| self.reload(out, *o, made)).collect();
+            let mut k = 0;
+            visit_direct(&mut op, |o| {
+                *o = fresh[k];
+                k += 1;
+            });
+            self.insert(out, op)
+        };
+        made.insert(v, r);
+        r
+    }
+}
+
+fn split(f: Function, pairs: &[(Block, Block)], homes: &[(Value, u32)], me: Value, size: u64, align: u32) -> (Function, u64, u32) {
+    let homes: FxHashMap<Value, u32> = homes.iter().filter(|h| h.0.is_some()).copied().collect();
+    let n = f.blocks.len();
+    let resume_of: FxHashMap<Block, Block> = pairs.iter().copied().collect();
+    let mut succ: Vec<Vec<Block>> = vec![vec![]; n];
+    for (b, d) in f.blocks.iter_enumerated() {
+        if b != Function::ENTRY {
+            successors(&f, &d.term, |t| succ[b.0 as usize].push(t.block));
+        }
+        if let Some(r) = resume_of.get(&b) {
+            succ[b.0 as usize].push(*r);
+        }
+    }
+    let nv = f.values.len();
+    let is_entry_param = |v: Value| matches!(f.values[v].def, Def::Param(b, _) if b == Function::ENTRY);
+    let mut gen_: Vec<BitSet> = (0..n).map(|_| BitSet::new(nv)).collect();
+    let mut kill: Vec<BitSet> = (0..n).map(|_| BitSet::new(nv)).collect();
+    for (b, d) in f.blocks.iter_enumerated() {
+        let (g, k) = (&mut gen_[b.0 as usize], &mut kill[b.0 as usize]);
+        d.params.iter().for_each(|p| {
+            k.insert(p.0 as usize);
+        });
+        let mut used = |v: Value, k: &BitSet| {
+            if v.is_some() && !k.contains(v.0 as usize) && !is_entry_param(v) {
+                g.insert(v.0 as usize);
+            }
+        };
+        for i in &d.insts {
+            f.operands(&f.insts[*i].op, |v| used(v, k));
+            f.insts[*i].results().for_each(|r| {
+                k.insert(r.0 as usize);
+            });
+        }
+        f.term_operands(&d.term, |v| used(v, k));
+    }
+    let mut live = gen_;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for b in (0..n).rev() {
+            for s in succ[b].clone() {
+                if s.0 as usize == b {
+                    continue;
+                }
+                let mut add = live[s.0 as usize].clone();
+                add.subtract(&kill[b]);
+                changed |= live[b].union_with(&add);
+            }
+        }
+    }
+
+    let mut crossing = BitSet::new(nv);
+    for (_, r) in pairs {
+        crossing.union_with(&live[r.0 as usize]);
+    }
+    let cross: Vec<Value> = crossing.iter().map(|v| Value(v as u32)).collect();
+    let mut store: Vec<Value> = vec![];
+    for v in &cross {
+        if !pure_copy(&f, *v, me, &homes, 0) {
+            store.push(*v);
+        }
+    }
+
+    let framed = framed_slots(&f, pairs, &succ);
+    let (mut size, mut align) = (size, align);
+    let mut slot_at: FxHashMap<Slot, u32> = FxHashMap::default();
+    for s in framed {
+        let d = f.slots[s];
+        let a = 1u64 << d.align_log2;
+        size = size.div_ceil(a) * a;
+        slot_at.insert(s, size as u32);
+        size += d.size as u64;
+        align = align.max(a as u32);
+    }
+
+    let def_block = |v: Value| match f.values[v].def {
+        Def::Param(b, _) => b,
+        Def::Inst(i, _) => f.blocks.iter_enumerated().find(|(_, d)| d.insts.contains(&i)).map(|(b, _)| b).unwrap(),
+    };
+    let home_block: Vec<Block> = store.iter().map(|v| def_block(*v)).collect();
+    let present = |k: usize, b: usize| home_block[k].0 as usize == b || live[b].contains(store[k].0 as usize);
+    let mut order: Vec<usize> = (0..store.len()).collect();
+    order.sort_by_key(|k| std::cmp::Reverse(f.ty(store[*k]).bytes()));
+    let mut cells: Vec<(u32, u32, Vec<usize>)> = vec![];
+    let mut saved: FxHashMap<Value, u32> = FxHashMap::default();
+    for k in order {
+        let w = f.ty(store[k]).bytes();
+        let clash = |o: usize| (0..n).any(|b| present(k, b) && present(o, b));
+        let cell = match cells.iter().position(|c| c.1 == w && !c.2.iter().any(|o| clash(*o))) {
+            Some(c) => c,
+            None => {
+                size = size.div_ceil(w as u64) * w as u64;
+                align = align.max(w);
+                cells.push((size as u32, w, vec![]));
+                size += w as u64;
+                cells.len() - 1
+            }
+        };
+        cells[cell].2.push(k);
+        saved.insert(store[k], cells[cell].0);
+    }
+
+    let mut s = Split { f, me, homes: &homes, saved };
+    let mut reloads: FxHashMap<(Block, Value), Value> = FxHashMap::default();
+    for (_, r) in pairs {
+        let mut insts = vec![];
+        let mut made = FxHashMap::default();
+        let wanted: Vec<Value> = cross.iter().copied().filter(|v| live[r.0 as usize].contains(v.0 as usize)).collect();
+        for v in wanted {
+            let x = s.reload(&mut insts, v, &mut made);
+            reloads.insert((*r, v), x);
+        }
+        let old = std::mem::take(&mut s.f.blocks[*r].insts);
+        insts.extend(old);
+        s.f.blocks[*r].insts = insts;
+    }
+    for (k, v) in store.iter().enumerate() {
+        let off = s.saved[v] as i32;
+        let ty = s.f.ty(*v);
+        let i = s.f.make_inst(Inst::Store(*v, me, off, Mem::natural(ty)), &[], dream_base::Span::NONE);
+        let at = match s.f.values[*v].def {
+            Def::Param(..) => 0,
+            Def::Inst(d, _) => s.f.blocks[home_block[k]].insts.iter().position(|x| *x == d).unwrap() + 1,
+        };
+        s.f.blocks[home_block[k]].insts.insert(at, i);
+    }
+    let mut f = s.f;
+    let defs: Vec<Block> = cross.iter().map(|v| match f.values[*v].def {
+        Def::Param(b, _) => b,
+        Def::Inst(i, _) => f.blocks.iter_enumerated().find(|(_, d)| d.insts.contains(&i)).map(|(b, _)| b).unwrap(),
+    }).collect();
+    rename(&mut f, &cross, &defs, &live, &reloads);
+    for i in 0..f.insts.len() as u32 {
+        let i = dream_ir::InstId(i);
+        if let Inst::SlotAddr(s, off) = f.insts[i].op
+            && let Some(at) = slot_at.get(&s)
+        {
+            f.insts[i].op = Inst::Addr { base: me, index: Value::NONE, scale: 1, disp: *at as i32 + off };
+        }
+    }
+    crate::finish::drop_slots(&mut f);
+    let size = size.div_ceil(align as u64) * align as u64;
+    (f, size, align)
+}
+
+fn framed_slots(f: &Function, pairs: &[(Block, Block)], succ: &[Vec<Block>]) -> Vec<Slot> {
+    let n = f.blocks.len();
+    let mut owner: FxHashMap<Value, Slot> = FxHashMap::default();
+    let mut touch: Vec<BitSet> = vec![BitSet::new(n); f.slots.len()];
+    let mut escaped = BitSet::new(f.slots.len());
+    for (b, d) in f.blocks.iter_enumerated() {
+        for i in &d.insts {
+            let node = f.insts[*i];
+            if let Inst::SlotAddr(s, _) = node.op {
+                owner.insert(node.first, s);
+                touch[s.0 as usize].insert(b.0 as usize);
+                continue;
+            }
+            let based = match node.op {
+                Inst::Addr { base, index, .. } if index.is_none() || !owner.contains_key(&index) => owner.get(&base).copied(),
+                _ => None,
+            };
+            if let Some(s) = based {
+                owner.insert(node.first, s);
+            }
+            let stored = matches!(node.op, Inst::Store(v, ..) if owner.contains_key(&v));
+            let direct = based.is_some() || !stored && matches!(node.op, Inst::Load(..) | Inst::Store(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::MemEq(..) | Inst::MemCmp(..));
+            f.operands(&node.op, |v| {
+                if let Some(s) = owner.get(&v) {
+                    touch[s.0 as usize].insert(b.0 as usize);
+                    if !direct {
+                        escaped.insert(s.0 as usize);
+                    }
+                }
+            });
+        }
+        f.term_operands(&d.term, |v| {
+            if let Some(s) = owner.get(&v) {
+                touch[s.0 as usize].insert(b.0 as usize);
+                escaped.insert(s.0 as usize);
+            }
+        });
+    }
+    let mut preds: Vec<Vec<Block>> = vec![vec![]; n];
+    for (b, s) in succ.iter().enumerate() {
+        s.iter().for_each(|t| preds[t.0 as usize].push(Block(b as u32)));
+    }
+    let flood = |from: Block, edges: &[Vec<Block>]| {
+        let mut seen = BitSet::new(n);
+        let mut work = vec![from];
+        seen.insert(from.0 as usize);
+        while let Some(b) = work.pop() {
+            for t in &edges[b.0 as usize] {
+                if seen.insert(t.0 as usize) {
+                    work.push(*t);
+                }
+            }
+        }
+        seen
+    };
+    let mut out = BitSet::new(f.slots.len());
+    for (from, to) in pairs {
+        let (before, after) = (flood(*from, &preds), flood(*to, succ));
+        for s in 0..f.slots.len() {
+            let hits = |r: &BitSet| touch[s].iter().any(|b| r.contains(b));
+            if hits(&before) && (escaped.contains(s) || hits(&after)) {
+                out.insert(s);
+            }
+        }
+    }
+    out.iter().map(|s| Slot(s as u32)).collect()
+}
+
+fn rename(f: &mut Function, cross: &[Value], defs: &[Block], live: &[BitSet], reloads: &FxHashMap<(Block, Value), Value>) {
+    let n = live.len();
+    let mut preds: Vec<Vec<Block>> = vec![vec![]; n];
+    for b in 1..n {
+        successors(f, &f.blocks[Block(b as u32)].term.clone(), |t| preds[t.block.0 as usize].push(Block(b as u32)));
+    }
+    let mut incoming: Vec<FxHashMap<Value, Value>> = vec![FxHashMap::default(); n];
+    let mut added: Vec<Vec<(Value, Value)>> = vec![vec![]; n];
+    for v in cross {
+        for b in 1..n {
+            if !live[b].contains(v.0 as usize) {
+                continue;
+            }
+            let block = Block(b as u32);
+            if let Some(r) = reloads.get(&(block, *v)) {
+                incoming[b].insert(*v, *r);
+            } else if preds[b].len() != 1 {
+                let p = f.add_param(block, f.ty(*v));
+                incoming[b].insert(*v, p);
+                added[b].push((*v, p));
+            }
+        }
+    }
+    let at_end = |incoming: &[FxHashMap<Value, Value>], v: Value, d: Block, mut b: Block| loop {
+        if b == d {
+            return v;
+        }
+        if let Some(x) = incoming[b.0 as usize].get(&v) {
+            return *x;
+        }
+        b = preds[b.0 as usize][0];
+    };
+    let def_of: FxHashMap<Value, Block> = cross.iter().copied().zip(defs.iter().copied()).collect();
+    let mut forward: FxHashMap<Value, Value> = FxHashMap::default();
+    let look = |forward: &FxHashMap<Value, Value>, mut v: Value| {
+        while let Some(x) = forward.get(&v) {
+            v = *x;
+        }
+        v
+    };
+    let mut again = true;
+    while again {
+        again = false;
+        for b in 1..n {
+            for (v, p) in &added[b] {
+                if forward.contains_key(p) {
+                    continue;
+                }
+                let mut one = Value::NONE;
+                let mut many = false;
+                for q in &preds[b] {
+                    let x = look(&forward, at_end(&incoming, *v, def_of[v], *q));
+                    if x != *p && x != one {
+                        many |= one.is_some();
+                        one = x;
+                    }
+                }
+                if !many && one.is_some() {
+                    forward.insert(*p, one);
+                    again = true;
+                }
+            }
+        }
+    }
+    for b in 0..n {
+        let block = Block(b as u32);
+        let here = |v: Value| match def_of.get(&v) {
+            Some(d) if *d != block && b != 0 => look(&forward, at_end(&incoming, v, *d, block)),
+            _ => v,
+        };
+        let insts = f.blocks[block].insts.clone();
+        for i in insts {
+            f.map_operands(i, here);
+        }
+        f.map_term_operands(block, here);
+        extend_targets(f, block, |t| added[t.0 as usize].iter().filter(|(_, p)| !forward.contains_key(p)).map(|(v, _)| if b == 0 { *v } else { look(&forward, at_end(&incoming, *v, def_of[v], block)) }).collect());
+    }
+    for b in 1..n {
+        let block = Block(b as u32);
+        if added[b].iter().any(|(_, p)| forward.contains_key(p)) {
+            let kept: Vec<Value> = f.blocks[block].params.iter().copied().filter(|p| !forward.contains_key(p)).collect();
+            for (k, p) in kept.iter().enumerate() {
+                f.values[*p].def = Def::Param(block, k as u32);
+            }
+            f.blocks[block].params = kept;
+        }
+    }
+}
+fn extend_targets(f: &mut Function, b: Block, extra: impl Fn(Block) -> Vec<Value>) {
+    let grow = |f: &mut Function, t: Target| {
+        let more = extra(t.block);
+        if more.is_empty() {
+            return t;
+        }
+        let mut v = f.vals[t.args].to_vec();
+        v.extend(more);
+        Target { block: t.block, args: f.vals.extend(v) }
+    };
+    let new = match f.blocks[b].term {
+        Term::Jump(t) => Term::Jump(grow(f, t)),
+        Term::Br { cond, then, els, hint } => Term::Br { cond, then: grow(f, then), els: grow(f, els), hint },
+        Term::Switch { val, cases, default } => {
+            let list: Vec<(i64, Target)> = f.cases[cases].to_vec().into_iter().map(|(k, t)| (k, grow(f, t))).collect();
+            Term::Switch { val, cases: f.cases.extend(list), default: grow(f, default) }
+        }
+        Term::Invoke { callee, args, ok, err } => Term::Invoke { callee, args, ok: grow(f, ok), err: grow(f, err) },
+        t => t,
+    };
+    f.blocks[b].term = new;
+}

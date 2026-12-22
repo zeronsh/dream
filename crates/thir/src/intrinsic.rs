@@ -24,7 +24,7 @@ intrinsics! {
     SimdAnd = "simd_and", SimdOr = "simd_or", SimdXor = "simd_xor", SimdAndNot = "simd_andnot", SimdShl = "simd_shl", SimdShr = "simd_shr",
     SimdEq = "simd_eq", SimdLt = "simd_lt", SimdGt = "simd_gt", SimdMin = "simd_min", SimdMax = "simd_max", SimdSelect = "simd_select", SimdMask = "simd_mask",
     SimdShuffleBytes = "simd_shuffle_bytes", SimdExtract = "simd_extract", SimdInsert = "simd_insert", SimdReduceAdd = "simd_reduce_add", SimdFma = "simd_fma", SimdCast = "simd_cast",
-    AtomicLoad = "atomic_load", AtomicStore = "atomic_store", AtomicAdd = "atomic_add", AtomicSub = "atomic_sub", AtomicAnd = "atomic_and", AtomicOr = "atomic_or", AtomicXchg = "atomic_xchg", AtomicCas = "atomic_cas", Fence = "fence",
+    AtomicLoad = "atomic_load", AtomicStore = "atomic_store", AtomicAdd = "atomic_add", AtomicSub = "atomic_sub", AtomicAnd = "atomic_and", AtomicOr = "atomic_or", AtomicXchg = "atomic_xchg", AtomicCas = "atomic_cas", Fence = "fence", Publish = "publish",
     Syscall = "syscall", ThreadPtr = "thread_ptr", SwitchStack = "switch_stack", FnAddr = "fn_addr", CallAddr = "call_addr", StackNeed = "stack_need", EntryStack = "entry_stack",
     Trap = "trap", Unreachable = "unreachable", Likely = "likely", Unlikely = "unlikely", Prefetch = "prefetch", CycleCount = "cycle_count", BlackBox = "black_box",
     ServiceData = "service_data",

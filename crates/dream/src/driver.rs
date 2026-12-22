@@ -1,8 +1,8 @@
 use crate::cli::{Cache, Command, Emit, Options};
 use crate::modules::{FileState, Loaded, Loader, Stamp};
 use crate::timing::Timings;
-use crate::{EXIT_FAILURE, bench, diagnostics, fingerprint, process};
 use dream_base::SourceMap;
+use crate::{EXIT_FAILURE, bench, diagnostics, fingerprint, generate, process};
 use dream_store::Store;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -135,7 +135,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         return Ok(Built::Printed);
     }
     let mut loaded = loader.loaded;
-    if !build_program(o, &mut loaded, &output, timings)? {
+    if !build_program(o, &mut loaded, store.as_ref(), &output, timings)? {
         return Ok(Built::Nothing);
     }
     if let (Some(store), Some(key)) = (store, build_key) {
@@ -161,14 +161,29 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
     }
 }
 
-fn build_program(o: &Options, loaded: &mut Loaded, _output: &Path, timings: &mut Timings) -> Result<bool, String> {
+fn build_program(o: &Options, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<bool, String> {
     let (program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, ..Default::default() }));
     timings.work(program.bodies.iter().flatten().count(), "bodies");
     if o.emit.contains(&Emit::Thir) {
         print!("{}", dream_sema::print::user_program(&program, &loaded.sources));
     }
-    if diagnostics::report(diags, &loaded.sources) && o.command == Command::Check {
+    if diagnostics::report(diags, &loaded.sources) {
         return Ok(false);
     }
-    Err("borrow checking is not part of this compiler yet".into())
+    if o.command == Command::Check {
+        return Err("borrow checking is not part of this compiler yet".into());
+    }
+    let (mut module, diags) = timings.phase("lower", || dream_lower::lower(&program, &loaded.sources, dream_lower::Opts { tests: o.command == Command::Test, ..Default::default() }));
+    timings.work(generate::instruction_count(&module), "insts");
+    if diagnostics::report(diags, &loaded.sources) {
+        return Ok(false);
+    }
+    if cfg!(debug_assertions)
+        && let Err(e) = dream_ir::verify::module(&module)
+    {
+        return Err(format!("internal compiler error: {e}"));
+    }
+    generate::optimize(o, &mut module, timings);
+    generate::executable(o, &module, &loaded.sources, store, output, timings)?;
+    Ok(true)
 }

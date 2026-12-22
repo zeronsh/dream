@@ -1,0 +1,522 @@
+use crate::call::Operand;
+use crate::cx::*;
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::*;
+use dream_base::{FxHashMap, List};
+use dream_interp::comptime::{self, Count, Field, Shape};
+use dream_interp::{Host, HostMem, Limits, Stop, Vm};
+use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
+use dream_thir::*;
+use std::cell::RefCell;
+use std::sync::Arc;
+
+pub const WHOLE: u32 = u32::MAX;
+const STATIC_BYTES: u64 = 1 << 26;
+const FUEL: u64 = 4_000_000_000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ConstLink {
+    Blob(usize),
+    Func(InstKey),
+}
+#[derive(Clone, Debug)]
+pub struct ConstBlob {
+    pub data: Vec<u8>,
+    pub align_log2: u8,
+    pub links: Vec<(u32, ConstLink, i64)>,
+}
+pub type ConstImage = Vec<ConstBlob>;
+
+thread_local! {
+    static OPEN: RefCell<Vec<(DefId, Tys, u32)>> = const { RefCell::new(vec![]) };
+}
+
+struct Sandbox;
+impl Host for Sandbox {
+    fn syscall(&mut self, mem: &mut dyn HostMem, a: &[i64]) -> Result<i64, Stop> {
+        const MMAP: i64 = 9;
+        const MUNMAP: i64 = 11;
+        const MREMAP: i64 = 25;
+        const MADVISE: i64 = 28;
+        match a[0] {
+            MMAP => Ok(mem.alloc(a[2] as u64, 4096)? as i64),
+            MUNMAP | MADVISE => Ok(0),
+            MREMAP => {
+                let (at, old, new) = (a[1] as u64, a[2] as u64, a[3] as u64);
+                let p = mem.alloc(new, 4096)?;
+                let d = mem.read(at, old.min(new))?;
+                mem.write(p, &d)?;
+                Ok(p as i64)
+            }
+            _ => Err(Stop::Unsupported("the operating system cannot be used at compile time".into())),
+        }
+    }
+}
+
+struct Shapes<'c, 'a> {
+    cx: &'c Cx<'a>,
+    list: Vec<Shape>,
+    index: FxHashMap<Ty, usize>,
+    problem: Option<String>,
+}
+impl Shapes<'_, '_> {
+    fn of(&mut self, ty: Ty) -> usize {
+        if let Some(i) = self.index.get(&ty) {
+            return *i;
+        }
+        let l = self.cx.layout(ty);
+        let i = self.list.len();
+        self.list.push(Shape { size: l.size, align_log2: l.align.trailing_zeros() as u8, fields: vec![] });
+        self.index.insert(ty, i);
+        let mut f = vec![];
+        self.fields(l, 0, &mut f);
+        self.list[i].fields = f;
+        i
+    }
+    fn fields(&mut self, l: Lay, at: u64, out: &mut Vec<(u64, Field)>) {
+        if l.zero() {
+            return;
+        }
+        let elements = |s: &mut Self, t: Ty, d: i64| Field::Ptr { to: s.of(t), count: Count::At(d) };
+        match (l.ty.kind(), &l.kind) {
+            (TyKind::Str, _) => out.push((at, elements(self, Ty::U8, 8))),
+            (TyKind::Slice(t), _) => out.push((at, elements(self, t, 8))),
+            (TyKind::View(t), _) if !self.cx.layout(t).ssa => {
+                let to = self.of(t);
+                out.push((at, Field::Ptr { to, count: Count::Fixed(1) }));
+            }
+            (TyKind::Adt(d, args), Kind::Struct(f)) if d == self.cx.lang.vec => {
+                let p = elements(self, args[0], f[1].off as i64 - f[0].off as i64);
+                out.push((at + f[0].off as u64, p));
+            }
+            (_, Kind::Struct(fs)) => fs.iter().for_each(|f| self.fields(f.lay, at + f.off as u64, out)),
+            (_, Kind::Array { elem, count }) => {
+                let of = self.of(elem.ty);
+                if !self.list[of].fields.is_empty() {
+                    out.push((at, Field::Array { of, count: *count }));
+                }
+            }
+            (_, Kind::Enum { tag, variants }) => match *tag {
+                Tag::None { only } => variants[only as usize].fields.iter().for_each(|f| self.fields(f.lay, at + f.off as u64, out)),
+                Tag::Niche { dataful, .. } => variants[dataful as usize].fields.iter().for_each(|f| self.fields(f.lay, at + f.off as u64, out)),
+                Tag::Direct { ty } => {
+                    let mut cases = vec![];
+                    for v in variants.iter().filter(|v| !v.absent) {
+                        let mut inner = vec![];
+                        v.fields.iter().for_each(|f| self.fields(f.lay, f.off as u64, &mut inner));
+                        if !inner.is_empty() {
+                            self.list.push(Shape { size: l.size, align_log2: l.align.trailing_zeros() as u8, fields: inner });
+                            cases.push((v.tag, self.list.len() - 1));
+                        }
+                    }
+                    if !cases.is_empty() {
+                        self.list.push(Shape { size: l.size, align_log2: l.align.trailing_zeros() as u8, fields: vec![(0, Field::Variant { tag: ty, cases })] });
+                        out.push((at, Field::Array { of: self.list.len() - 1, count: 1 }));
+                    }
+                }
+            },
+            (TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..), _) => {}
+            _ => {
+                let t = self.cx.p.ty_str(l.ty);
+                self.problem.get_or_insert(format!("a constant cannot hold a value of type `{t}`"));
+            }
+        }
+    }
+}
+
+fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, String> {
+    let child = Cx::child(cx);
+    let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
+    let bodies = crate::run_queue(&child, 1);
+    let failed = std::mem::take(&mut *child.diags.lock().unwrap());
+    if !failed.is_empty() {
+        cx.diags.lock().unwrap().extend(failed);
+        return Err(String::new());
+    }
+    let (module, order) = crate::assemble(&child, bodies, root);
+    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), problem: None };
+    let shape = shapes.of(ty);
+    if let Some(p) = shapes.problem {
+        return Err(p);
+    }
+    let limits = Limits { fuel: FUEL, ..Limits::default() };
+    let mut vm = Vm::with(&module, limits, Box::new(Sandbox));
+    let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape).map_err(|e| e.to_string())?;
+    let mut out: ConstImage = image.blobs.iter().map(|b| ConstBlob { data: b.data.clone(), align_log2: b.align_log2, links: vec![] }).collect();
+    let mut copied: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut work: Vec<u32> = vec![];
+    let mut link = |out: &mut ConstImage, work: &mut Vec<u32>, s: Sym| match s {
+        Sym::Func(f) => ConstLink::Func(child.inst_of(order[f.0 as usize]).key),
+        Sym::Global(g) => ConstLink::Blob(*copied.entry(g.0).or_insert_with(|| {
+            let d = &module.globals[g];
+            let mut data = d.data.clone();
+            data.resize(data.len() + d.zeroed as usize, 0);
+            out.push(ConstBlob { data, align_log2: d.align_log2, links: vec![] });
+            work.push(g.0);
+            out.len() - 1
+        })),
+    };
+    for (i, b) in image.blobs.iter().enumerate() {
+        for (o, l, add) in &b.links {
+            let to = match l {
+                comptime::Link::Blob(k) => ConstLink::Blob(*k),
+                comptime::Link::Sym(s) => link(&mut out, &mut work, *s),
+            };
+            out[i].links.push((*o, to, *add));
+        }
+    }
+    while let Some(g) = work.pop() {
+        for (o, s, add) in &module.globals[dream_ir::GlobalId(g)].relocs {
+            let to = link(&mut out, &mut work, *s);
+            let ConstLink::Blob(at) = link(&mut out, &mut work, Sym::Global(dream_ir::GlobalId(g))) else { unreachable!() };
+            out[at].links.push((*o, to, *add));
+        }
+    }
+    Ok(out)
+}
+
+pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<dream_ir::GlobalId> {
+    if let Some(r) = cx.cached_const(key) {
+        return r;
+    }
+    let known = cx.shared.images.lock().unwrap().get(&key).cloned();
+    let image = match known {
+        Some(i) => i,
+        None => {
+            if OPEN.with_borrow(|o| o.contains(&key)) {
+                cx.error("E0902", span, "this constant depends on itself");
+                return None;
+            }
+            OPEN.with_borrow_mut(|o| o.push(key));
+            let r = evaluate(cx, key, ty);
+            OPEN.with_borrow_mut(|o| o.pop());
+            let r = match r {
+                Ok(i) => Some(Arc::new(i)),
+                Err(m) => {
+                    if !m.is_empty() {
+                        cx.error("E0903", span, m);
+                    }
+                    None
+                }
+            };
+            cx.shared.images.lock().unwrap().entry(key).or_insert(r).clone()
+        }
+    };
+    let id = image.map(|i| import(cx, &i));
+    cx.store_const(key, id)
+}
+fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
+    let mut ids: Vec<Option<dream_ir::GlobalId>> = vec![None; image.len()];
+    fn place(cx: &Cx, image: &ConstImage, ids: &mut Vec<Option<dream_ir::GlobalId>>, open: &mut Vec<usize>, k: usize) -> dream_ir::GlobalId {
+        if let Some(g) = ids[k] {
+            return g;
+        }
+        if open.contains(&k) {
+            let g = cx.reserve_global();
+            ids[k] = Some(g);
+            return g;
+        }
+        open.push(k);
+        let relocs = image[k]
+            .links
+            .iter()
+            .map(|(o, l, add)| {
+                let s = match l {
+                    ConstLink::Blob(b) => Sym::Global(place(cx, image, ids, open, *b)),
+                    ConstLink::Func(key) => Sym::Func(cx.inst(*key).0),
+                };
+                (*o, s, *add)
+            })
+            .collect();
+        open.pop();
+        let g = Global { data: image[k].data.clone(), align_log2: image[k].align_log2, relocs, ..Global::default() };
+        let id = match ids[k] {
+            Some(id) => {
+                cx.fill_global(id, g);
+                id
+            }
+            None => cx.global(g),
+        };
+        ids[k] = Some(id);
+        id
+    }
+    place(cx, image, &mut ids, &mut vec![], 0)
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn constant(&mut self, d: DefId, args: Tys, l: Lay) -> Place {
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        if matches!(l.ty.kind(), TyKind::Int(_) | TyKind::Bool | TyKind::Char)
+            && let Some(v) = self.cx.fold_const(d, args, 0)
+        {
+            return Place::Val(Vals::of(&[self.b.iconst(l.comps[0].ty, v as i64)]));
+        }
+        if let Some(b) = self.cx.p.body(d) {
+            let e = b.value.0;
+            match b.exprs[e].kind {
+                ExprKind::Float(f) => return Place::Val(Vals::of(&[self.b.fconst(l.comps[0].ty, crate::pat::float_bits(l.comps[0].ty, f64::from_bits(f)))])),
+                ExprKind::Str(s) => return Place::Val(self.str_value(s.as_str())),
+                _ => {}
+            }
+        }
+        self.global_const((d, args, WHOLE), l)
+    }
+    fn global_const(&mut self, key: (DefId, Tys, u32), l: Lay) -> Place {
+        if l.zero() {
+            return if l.ssa { Self::unit() } else { Place::Mem(Addr::ptr(self.b.iconst(Type::PTR, l.align as i64))) };
+        }
+        let Some(g) = global_of(self.cx, key, l.ty, self.b.span) else {
+            self.errors += 1;
+            self.b.trap(dream_ir::TrapCode::Unreachable);
+            return self.dead_place(l);
+        };
+        let a = Addr::global(g);
+        if l.ssa { Place::Val(self.load_all(a, l)) } else { Place::Mem(a) }
+    }
+    pub fn comptime(&mut self, e: ExprId, l: Lay) -> Place {
+        if let Some(v) = self.const_int(e) {
+            return Place::Val(Vals::of(&[self.b.iconst(l.comps[0].ty, v as i64)]));
+        }
+        let f = &self.frames[self.fr];
+        let n = self.cx.generic_count(f.def);
+        let args = intern_tys(&f.args[..n]);
+        self.global_const((f.def, args, e.0), l)
+    }
+    pub fn fn_item(&mut self, d: DefId, _args: Tys, l: Lay) -> Place {
+        self.unsupported(&format!("`{}` as a value", self.cx.p.defs[d].name));
+        self.dead_place(l)
+    }
+
+    fn static_bytes(&mut self, e: ExprId, l: Lay, at: usize, g: &mut Global) -> bool {
+        let body = self.body();
+        let put = |g: &mut Global, off: usize, v: u64, n: usize| g.data[off..off + n].copy_from_slice(&v.to_le_bytes()[..n]);
+        match body.exprs[e].kind {
+            ExprKind::Int(_) | ExprKind::Char(_) | ExprKind::Bool(_) | ExprKind::Float(_) | ExprKind::Unary(UnOp::Neg, ..) | ExprKind::Const(..) if matches!(l.kind, Kind::Scalar) && l.n() == 1 => {
+                let ty = l.comps[0].ty;
+                if ty.is_vector() {
+                    return false;
+                }
+                let v = if ty.is_float() {
+                    let Some(f) = self.const_float(e) else { return false };
+                    crate::pat::float_bits(ty, f)
+                } else {
+                    let Some(v) = self.const_int(e) else { return false };
+                    v as u64
+                };
+                put(g, at, v, ty.bytes() as usize);
+                true
+            }
+            ExprKind::Str(s) if l.ty == Ty::STR => {
+                let b = s.as_str().as_bytes();
+                if b.is_empty() {
+                    put(g, at, 1, 8);
+                } else {
+                    g.relocs.push((at as u32, Sym::Global(self.cx.bytes_global(b)), 0));
+                }
+                put(g, at + 8, b.len() as u64, 8);
+                true
+            }
+            ExprKind::Tuple(items) => {
+                let items = &body.expr_lists[items];
+                items.iter().zip(l.fields()).all(|(i, f)| self.static_bytes(*i, f.lay, at + f.off as usize, g))
+            }
+            ExprKind::Array(items) => {
+                let Kind::Array { elem, .. } = l.kind else { return false };
+                let items = &body.expr_lists[items];
+                items.iter().enumerate().all(|(k, i)| self.static_bytes(*i, elem, at + k * elem.size as usize, g))
+            }
+            ExprKind::Adt { variant, fields, base } if base.is_none() => {
+                let inits = &body.field_inits[fields];
+                if let Kind::Enum { tag, .. } = &l.kind {
+                    let v = l.variant(variant);
+                    match *tag {
+                        Tag::Direct { ty } => put(g, at, v.tag as u64, ty.bytes() as usize),
+                        Tag::Niche { ty, off, dataful, .. } if dataful != variant => put(g, at + off as usize, v.tag as u64, ty.bytes() as usize),
+                        _ => {}
+                    }
+                    return inits.iter().all(|i| self.static_bytes(i.value, v.fields[i.field as usize].lay, at + v.fields[i.field as usize].off as usize, g));
+                }
+                inits.len() == l.fields().len() && inits.iter().all(|i| i.mode != Mode::Mut && self.static_bytes(i.value, l.fields()[i.field as usize].lay, at + l.fields()[i.field as usize].off as usize, g))
+            }
+            _ => l.zero() && matches!(body.exprs[e].kind, ExprKind::Tuple(List { len: 0, .. })),
+        }
+    }
+    pub fn static_array(&mut self, items: &[ExprId], elem: Lay) -> Option<dream_ir::GlobalId> {
+        if self.b.dead() || elem.lazy() || elem.zero() || items.len() as u64 * elem.size > STATIC_BYTES {
+            return None;
+        }
+        let mut g = Global { data: vec![0; items.len() * elem.size as usize], align_log2: elem.align.trailing_zeros() as u8, ..Global::default() };
+        for (k, i) in items.iter().enumerate() {
+            if !self.static_bytes(*i, elem, k * elem.size as usize, &mut g) {
+                return None;
+            }
+        }
+        Some(self.cx.global(g))
+    }
+
+    pub fn vec_literal(&mut self, items: &[ExprId], l: Lay) -> Place {
+        let TyKind::Adt(_, args) = l.ty.kind() else { panic!("list literal of type {}", self.cx.p.ty_str(l.ty)) };
+        let elem = self.cx.layout(args[0]);
+        if items.is_empty() {
+            let p = self.dangling(elem);
+            let z = self.b.i64(0);
+            return Place::Val(self.vec_value(l, p, z, z));
+        }
+        let ul = self.lay(Ty::USIZE);
+        let n = self.b.i64(items.len() as i64);
+        let out = self.frames[self.fr].out;
+        let v = self.call_def(self.cx.lang.vec_with_len, args, vec![Operand { place: Place::Val(Vals::of(&[n])), lay: ul, mode: Mode::Read }], l, None, out);
+        let v = Place::Val(self.read(v, l));
+        let (ptr, _, _) = self.elements(v, l);
+        if let Some(g) = self.static_array(items, elem) {
+            let from = self.pointer(Addr::global(g));
+            let bytes = self.b.i64(items.len() as i64 * elem.size as i64);
+            self.b.emit(Inst::MemCopy(ptr, from, bytes, elem.align.trailing_zeros() as u8));
+            return v;
+        }
+        for (k, i) in items.iter().enumerate() {
+            let at = Addr { off: if elem.zero() { 0 } else { (k as u64 * elem.size) as i32 }, ..Addr::ptr(ptr) };
+            self.eval_into(*i, at);
+        }
+        v
+    }
+    fn vec_value(&mut self, l: Lay, ptr: Value, len: Value, cap: Value) -> Vals {
+        if self.b.dead() {
+            return Vals::dead(l.n());
+        }
+        let mut out = Vals::dead(3);
+        for (f, v) in l.fields().iter().zip([ptr, len, cap]) {
+            out[f.first as usize] = v;
+        }
+        out
+    }
+    pub fn vec_repeat(&mut self, v: ExprId, n: ExprId, l: Lay, dst: Option<Addr>) -> Place {
+        let TyKind::Adt(_, args) = l.ty.kind() else { panic!("list of type {}", self.cx.p.ty_str(l.ty)) };
+        let ops = vec![self.argument(v, Mode::Read), self.argument(n, Mode::Read)];
+        let out = self.frames[self.fr].out;
+        self.call_def(self.cx.lang.vec_repeat, args, ops, l, dst, out)
+    }
+
+    pub fn fill(&mut self, ptr: Value, x: Place, el: Lay, n: Value) {
+        if self.b.dead() || el.zero() {
+            return;
+        }
+        let x = self.settle(x, el);
+        if el.ssa {
+            let v = self.read(x, el);
+            if let Some(byte) = self.uniform_byte(&v, el) {
+                let b = self.b.iconst(Type::I8, byte as i8 as i64);
+                let size = self.b.i64(el.size as i64);
+                let bytes = self.b.bin(B::Mul, n, size);
+                self.b.emit(Inst::MemSet(ptr, b, bytes, el.align.trailing_zeros() as u8));
+                return;
+            }
+        }
+        let x = if el.ssa { Place::Val(self.read(x, el)) } else { x };
+        let zero = self.b.i64(0);
+        let iv = self.b.new_var(Type::I64, zero);
+        let done = self.b.join(0);
+        self.b.loop_begin();
+        let i = self.b.get(iv);
+        let body = self.b.join(0);
+        let more = self.b.cmp(Cc::Ult, i, n);
+        self.b.branch(more, body, done, Hint::None);
+        self.b.seal(body);
+        if !self.b.dead() {
+            let a = self.elem_addr(ptr, i, el);
+            self.put(a, x, el);
+            let one = self.b.i64(1);
+            let k = self.b.bin(B::Add, i, one);
+            self.b.set(iv, k);
+        }
+        self.b.loop_end();
+        self.b.seal(done);
+    }
+    fn uniform_byte(&self, v: &[Value], el: Lay) -> Option<u8> {
+        let covered: u32 = el.comps.iter().map(|c| c.ty.bytes()).sum();
+        let mut all: Option<u8> = None;
+        for (c, x) in el.comps.iter().zip(v) {
+            let bits = match self.b.f.def_inst(self.b.resolve(*x))? {
+                Inst::Iconst(_, k) => k as u64,
+                Inst::Fconst(_, k) => k,
+                _ => return None,
+            };
+            for b in &bits.to_le_bytes()[..c.ty.bytes() as usize] {
+                if all.is_some_and(|a| a != *b) {
+                    return None;
+                }
+                all = Some(*b);
+            }
+        }
+        if covered as u64 != el.size && all != Some(0) { None } else { all }
+    }
+    pub fn float_rem(&mut self, x: Value, y: Value) -> Value {
+        let ty = self.b.ty(x);
+        if ty.is_vector() || self.cx.lang.float_rem.is_none() {
+            self.unsupported("the remainder of these values");
+            return Value::NONE;
+        }
+        let wide = |s: &mut Self, v: Value| if ty == Type::F32 { s.b.cast(dream_ir::CastOp::FpExt, Type::F64, v) } else { v };
+        let (a, b) = (wide(self, x), wide(self, y));
+        let fl = self.lay(Ty::F64);
+        let ops = [a, b].iter().map(|v| Operand { place: Place::Val(Vals::of(&[*v])), lay: fl, mode: Mode::Read }).collect();
+        let out = self.frames[self.fr].out;
+        let r = self.call_def(self.cx.lang.float_rem, &[], ops, fl, None, out);
+        let r = self.read(r, fl)[0];
+        if ty == Type::F32 { self.b.cast(dream_ir::CastOp::FpTrunc, Type::F32, r) } else { r }
+    }
+}
+
+impl Cx<'_> {
+    pub fn fold_const(&self, d: DefId, args: Tys, depth: u32) -> Option<i128> {
+        let b = self.p.body(d)?;
+        self.fold(b, b.value.0, args, depth + 1)
+    }
+    pub fn fold(&self, b: &Body, e: ExprId, args: Tys, depth: u32) -> Option<i128> {
+        if depth > 24 || e.is_none() {
+            return None;
+        }
+        let t = self.mono(b.exprs[e].ty, args);
+        let fits = |v: i128| match t.kind() {
+            TyKind::Int(i) => {
+                let n = i.bits();
+                let ok = if i.signed() { v >= -(1 << (n - 1)) && v < 1 << (n - 1) } else { v >= 0 && v < 1 << n };
+                ok.then_some(v)
+            }
+            TyKind::Bool | TyKind::Char => Some(v),
+            _ => None,
+        };
+        match b.exprs[e].kind {
+            ExprKind::Int(v) => fits(v),
+            ExprKind::Bool(v) => Some(v as i128),
+            ExprKind::Char(c) => Some(c as i128),
+            ExprKind::Unary(UnOp::Neg, Overflow::Trap, a) => fits(-self.fold(b, a, args, depth + 1)?),
+            ExprKind::Cast(a) => fits(self.fold(b, a, args, depth + 1)?),
+            ExprKind::Binary(op, Overflow::Trap, x, y) => {
+                let (x, y) = (self.fold(b, x, args, depth + 1)?, self.fold(b, y, args, depth + 1)?);
+                if t == Ty::BOOL {
+                    return None;
+                }
+                fits(match op {
+                    BinOp::Add => x + y,
+                    BinOp::Sub => x - y,
+                    BinOp::Mul => x.checked_mul(y)?,
+                    BinOp::Div if y != 0 => x / y,
+                    BinOp::Rem if y != 0 => x % y,
+                    BinOp::Shl if (0..64).contains(&y) && x >= 0 => x << y,
+                    BinOp::Shr if (0..64).contains(&y) && x >= 0 => x >> y,
+                    BinOp::And if x >= 0 && y >= 0 => x & y,
+                    BinOp::Or if x >= 0 && y >= 0 => x | y,
+                    BinOp::Xor if x >= 0 && y >= 0 => x ^ y,
+                    _ => return None,
+                })
+            }
+            ExprKind::Const(d, a) => self.fold_const(d, self.mono_list(a, args), depth + 1),
+            ExprKind::ConstParam(p) => self.mono(p, args).as_const().map(|v| v as i128),
+            _ => None,
+        }
+    }
+}

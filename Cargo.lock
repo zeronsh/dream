@@ -104,8 +104,12 @@ dependencies = [
 name = "dream-lower"
 version = "0.1.0"
 dependencies = [
+ "dream-ast",
  "dream-base",
+ "dream-interp",
  "dream-ir",
+ "dream-parse",
+ "dream-sema",
  "dream-thir",
 ]
 

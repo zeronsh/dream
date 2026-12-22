@@ -1,0 +1,789 @@
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::*;
+use dream_base::FxHashMap;
+use dream_ir::{BinOp as B, Cc, Hint, Inst, TrapCode, Type, Value};
+use dream_thir::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Step {
+    Field(u32),
+    Variant(u32, u32),
+    Error(u32),
+    Elem(u32),
+    Back(u32),
+    Through,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Test {
+    Variant(u32),
+    Int(i128),
+    Range(i128, i128),
+    Float(u64),
+    FloatRange(u64, u64, bool),
+    Str(dream_base::Symbol),
+    Len { min: u32, exact: bool },
+}
+
+#[derive(Clone, Debug)]
+struct Row {
+    tests: Vec<(u32, PatId)>,
+    choices: Vec<PatId>,
+    arm: u32,
+}
+
+struct Paths {
+    list: Vec<Option<(Place, Lay)>>,
+    lays: Vec<Lay>,
+    index: FxHashMap<(u32, Step), u32>,
+}
+
+struct Leaf {
+    join: JoinId,
+    choices: Vec<PatId>,
+    arm: u32,
+}
+
+struct Match<'m> {
+    paths: Paths,
+    guards: &'m [ExprId],
+    pats: &'m [PatId],
+    root: (Place, Lay),
+    moved: bool,
+    leaves: Vec<Leaf>,
+    base: BaseMark,
+    fail: Option<JoinId>,
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn iter_pattern(&self, p: PatId) -> bool {
+        matches!(self.body().pats[p].kind, PatKind::IterSeq { .. })
+    }
+
+    pub fn match_arms(&mut self, p: Place, l: Lay, arms: dream_base::List<Arm>, rl: Lay, dst: Option<Addr>, moved: bool) -> Place {
+        let body = self.body();
+        let arms = &body.arms[arms];
+        let p = self.settle(p, l);
+        let p = if l.ssa && !l.zero() && matches!(p, Place::Mem(_)) && l.n() <= 2 { Place::Val(self.read(p, l)) } else { p };
+        let end = self.b.join(Self::merge_args(rl));
+        let pats: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
+        let guards: Vec<ExprId> = arms.iter().map(|a| a.guard).collect();
+        let leaves = self.decide(p, l, &pats, &guards, moved, None);
+        for (i, a) in arms.iter().enumerate() {
+            let mine: Vec<&Leaf> = leaves.iter().filter(|x| x.arm == i as u32).collect();
+            match mine[..] {
+                [] => continue,
+                [one] => {
+                    self.b.seal(one.join);
+                    if self.b.dead() {
+                        continue;
+                    }
+                    self.bind(a.pat, p, l, moved, &one.choices);
+                }
+                _ => self.bind_shared(a.pat, p, l, moved, &mine),
+            }
+            let r = self.eval(a.body, dst);
+            self.deliver(end, r, rl, dst);
+        }
+        self.collect(end, dst)
+    }
+
+    fn bind_shared(&mut self, pat: PatId, p: Place, l: Lay, moved: bool, leaves: &[&Leaf]) {
+        let mut locals = vec![];
+        self.pattern_locals(pat, &mut locals);
+        let base = self.b.base();
+        let mut shared: Vec<(LocalId, Lay, Place)> = vec![];
+        for x in &locals {
+            let t = self.body().locals[*x].ty;
+            let t = self.mono(t);
+            let lay = self.lay(t);
+            let vars = if lay.ssa {
+                self.new_vars(lay, &[])
+            } else {
+                let v = self.b.new_var(Type::PTR, Value::NONE);
+                Place::Vars(v)
+            };
+            shared.push((*x, lay, vars));
+        }
+        let _ = base;
+        let base = self.b.base();
+        let end = self.b.join_at(0, &base);
+        for x in leaves {
+            self.b.seal(x.join);
+            if self.b.dead() {
+                continue;
+            }
+            self.bind(pat, p, l, moved, &x.choices);
+            for (local, lay, vars) in &shared {
+                let b = self.bind_of(*local);
+                if lay.ssa {
+                    let v = self.read(b.place, b.lay);
+                    self.write(*vars, lay, &v);
+                } else if let (Place::Mem(a), Place::Vars(v)) = (b.place, *vars) {
+                    let q = self.pointer(a);
+                    self.b.set(v, q);
+                }
+            }
+            self.b.goto(end, &[]);
+        }
+        self.b.seal(end);
+        for (local, lay, vars) in shared {
+            let place = match vars {
+                Place::Vars(v) if !lay.ssa => Place::Mem(Addr::ptr(self.b.get(v))),
+                _ if self.body().locals[local].mutable => vars,
+                _ => Place::Val(self.read(vars, lay)),
+            };
+            self.set_bind(local, place, lay);
+        }
+    }
+    fn pattern_locals(&self, p: PatId, out: &mut Vec<LocalId>) {
+        let b = self.body();
+        match b.pats[p].kind {
+            PatKind::Bind { local, sub } => {
+                if !out.contains(&local) {
+                    out.push(local);
+                }
+                if sub.is_some() {
+                    self.pattern_locals(sub, out);
+                }
+            }
+            PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().for_each(|f| self.pattern_locals(f.1, out)),
+            PatKind::Tuple(l) | PatKind::Or(l) | PatKind::IterSeq { items: l, .. } => b.pat_lists[l].iter().for_each(|p| self.pattern_locals(*p, out)),
+            PatKind::ErrorCase { pat, .. } => self.pattern_locals(pat, out),
+            PatKind::Seq { before, rest, has_rest, after } => {
+                b.pat_lists[before].iter().chain(&b.pat_lists[after]).for_each(|p| self.pattern_locals(*p, out));
+                if has_rest && rest.is_some() {
+                    self.pattern_locals(rest, out);
+                }
+            }
+            PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {}
+        }
+    }
+
+    pub fn test_pattern(&mut self, p: Place, l: Lay, pat: PatId, yes: JoinId, no: JoinId, moved: bool) {
+        if self.b.dead() {
+            return;
+        }
+        if let PatKind::IterSeq { items, .. } = self.body().pats[pat].kind {
+            let items = &self.body().pat_lists[items];
+            let Some((slots, el)) = self.gather(p, l, items.len() as u32, no) else { return };
+            for (item, slot) in items.iter().zip(slots) {
+                let next = self.b.join(0);
+                self.test_pattern(slot, el, *item, next, no, true);
+                self.b.seal(next);
+            }
+            return self.b.goto(yes, &[]);
+        }
+        let p = self.settle(p, l);
+        let leaves = self.decide(p, l, &[pat], &[ExprId::NONE], moved, Some(no));
+        match &leaves[..] {
+            [] => {}
+            [one] => {
+                self.b.seal(one.join);
+                if !self.b.dead() {
+                    self.bind(pat, p, l, moved, &one.choices);
+                }
+            }
+            many => {
+                let refs: Vec<&Leaf> = many.iter().collect();
+                self.bind_shared(pat, p, l, moved, &refs);
+            }
+        }
+        self.b.goto(yes, &[]);
+    }
+
+    fn decide(&mut self, p: Place, l: Lay, pats: &[PatId], guards: &[ExprId], moved: bool, fail: Option<JoinId>) -> Vec<Leaf> {
+        let base = self.b.base();
+        let mut m = Match {
+            paths: Paths { list: vec![Some((p, l))], lays: vec![l], index: FxHashMap::default() },
+            guards,
+            pats,
+            root: (p, l),
+            moved,
+            leaves: vec![],
+            base,
+            fail,
+        };
+        let mut rows = vec![];
+        for (i, p) in pats.iter().enumerate() {
+            self.expand(&mut m, Row { tests: vec![(0, *p)], choices: vec![], arm: i as u32 }, &mut rows);
+        }
+        self.tree(&mut m, rows);
+        m.leaves
+    }
+
+    fn step(&mut self, m: &mut Match, from: u32, s: Step) -> u32 {
+        if let Some(i) = m.paths.index.get(&(from, s)) {
+            return *i;
+        }
+        let l = m.paths.lays[from as usize];
+        let lay = match s {
+            Step::Field(i) => l.fields()[i as usize].lay,
+            Step::Variant(v, i) => l.variant(v).fields[i as usize].lay,
+            Step::Error(v) => l.variant(v).fields[0].lay,
+            Step::Elem(_) | Step::Back(_) => self.element_layout(l),
+            Step::Through => self.see_through(l),
+        };
+        m.paths.lays.push(lay);
+        m.paths.list.push(None);
+        let id = m.paths.lays.len() as u32 - 1;
+        m.paths.index.insert((from, s), id);
+        id
+    }
+    fn see_through(&mut self, l: Lay) -> Lay {
+        match l.ty.kind() {
+            TyKind::View(t) | TyKind::MutRef(t) => {
+                let i = self.lay(t);
+                self.see_through(i)
+            }
+            _ => l,
+        }
+    }
+    pub fn element_layout(&mut self, l: Lay) -> Lay {
+        match (&l.kind, l.ty.kind()) {
+            (Kind::Array { elem, .. }, _) => elem,
+            (_, TyKind::Slice(t)) => self.lay(t),
+            (_, TyKind::Str) => self.lay(Ty::U8),
+            (_, TyKind::Adt(d, a)) if d == self.cx.lang.vec => self.lay(a[0]),
+            _ => panic!("{} has no elements", self.cx.p.ty_str(l.ty)),
+        }
+    }
+    fn at_path(&mut self, m: &Match, id: u32) -> (Place, Lay) {
+        if let Some(p) = m.paths.list[id as usize] {
+            return p;
+        }
+        let (from, s) = *m.paths.index.iter().find(|(_, v)| **v == id).unwrap().0;
+        let (p, l) = self.at_path(m, from);
+        self.apply(p, l, s)
+    }
+    fn apply(&mut self, p: Place, l: Lay, s: Step) -> (Place, Lay) {
+        match s {
+            Step::Field(i) => self.field(p, l, i),
+            Step::Variant(v, i) => self.variant_field(p, l, v, i),
+            Step::Error(v) => self.variant_field(p, l, v, 0),
+            Step::Through => self.through(p, l),
+            Step::Elem(i) => {
+                let (ptr, _, el) = self.elements(p, l);
+                let i = self.b.i64(i as i64);
+                (Place::Mem(self.elem_addr(ptr, i, el)), el)
+            }
+            Step::Back(i) => {
+                let (ptr, n, el) = self.elements(p, l);
+                let k = self.b.i64(i as i64 + 1);
+                let i = self.b.bin(B::Sub, n, k);
+                (Place::Mem(self.elem_addr(ptr, i, el)), el)
+            }
+        }
+    }
+
+    fn expand(&mut self, m: &mut Match, mut row: Row, out: &mut Vec<Row>) {
+        let b = self.body();
+        let mut i = 0;
+        while i < row.tests.len() {
+            let (path, pat) = row.tests[i];
+            let l = m.paths.lays[path as usize];
+            if matches!(l.ty.kind(), TyKind::View(_) | TyKind::MutRef(_)) && !matches!(b.pats[pat].kind, PatKind::Wild | PatKind::Bind { .. }) {
+                row.tests[i].0 = self.step(m, path, Step::Through);
+                continue;
+            }
+            match b.pats[pat].kind {
+                PatKind::Error => {
+                    self.unsupported("this pattern");
+                    return;
+                }
+                PatKind::Wild => {
+                    row.tests.remove(i);
+                }
+                PatKind::Bind { sub, .. } => {
+                    if sub.is_some() {
+                        row.tests[i].1 = sub;
+                    } else {
+                        row.tests.remove(i);
+                    }
+                }
+                PatKind::Struct { fields } => {
+                    row.tests.remove(i);
+                    for (k, (f, p)) in b.field_pats[fields].iter().enumerate() {
+                        let s = self.step(m, path, Step::Field(*f));
+                        row.tests.insert(i + k, (s, *p));
+                    }
+                }
+                PatKind::Tuple(items) => {
+                    row.tests.remove(i);
+                    for (k, p) in b.pat_lists[items].iter().enumerate() {
+                        let s = self.step(m, path, Step::Field(k as u32));
+                        row.tests.insert(i + k, (s, *p));
+                    }
+                }
+                PatKind::Or(alts) => {
+                    for a in &b.pat_lists[alts] {
+                        let mut r = row.clone();
+                        r.tests[i].1 = *a;
+                        r.choices.push(*a);
+                        self.expand(m, r, out);
+                    }
+                    return;
+                }
+                PatKind::ErrorCase { ty, pat } if matches!(l.ty.kind(), TyKind::ErrorSet([_])) => {
+                    let _ = ty;
+                    row.tests[i] = (self.step(m, path, Step::Error(0)), pat);
+                }
+                PatKind::Variant { variant, .. } if l.variant(variant).absent => return,
+                _ => i += 1,
+            }
+        }
+        out.push(row);
+    }
+
+    fn test_of(&mut self, pat: PatId, l: Lay) -> Test {
+        let b = self.body();
+        match b.pats[pat].kind {
+            PatKind::Variant { variant, .. } => Test::Variant(variant),
+            PatKind::ErrorCase { ty, .. } => {
+                let ty = self.mono(ty);
+                let TyKind::ErrorSet(ts) = l.ty.kind() else { panic!("error case on {:?}", l.ty) };
+                Test::Variant(ts.iter().position(|t| *t == ty).expect("error case is not in the set") as u32)
+            }
+            PatKind::Lit(e) => {
+                if let Some(v) = self.const_int(e) {
+                    return Test::Int(v);
+                }
+                match b.exprs[e].kind {
+                    ExprKind::Str(s) => Test::Str(s),
+                    _ => match self.const_float(e) {
+                        Some(f) => Test::Float(f.to_bits()),
+                        None => {
+                            self.unsupported("a pattern with this kind of constant");
+                            Test::Int(0)
+                        }
+                    },
+                }
+            }
+            PatKind::Range { lo, hi, inclusive } => {
+                if l.comps[0].ty.is_float() {
+                    let lo = if lo.is_some() { self.const_float(lo).unwrap_or(f64::NAN) } else { f64::NEG_INFINITY };
+                    let hi = if hi.is_some() { self.const_float(hi).unwrap_or(f64::NAN) } else { f64::INFINITY };
+                    return Test::FloatRange(lo.to_bits(), hi.to_bits(), inclusive);
+                }
+                let lo = if lo.is_some() { self.const_int(lo).unwrap_or(0) } else { i128::MIN };
+                let hi = match hi.some().map(|h| self.const_int(h).unwrap_or(0)) {
+                    Some(h) if inclusive => h,
+                    Some(h) => h - 1,
+                    None => i128::MAX,
+                };
+                Test::Range(lo, hi)
+            }
+            PatKind::Seq { before, has_rest, after, .. } => Test::Len { min: (before.len + after.len), exact: !has_rest },
+            _ => {
+                self.unsupported("this pattern here");
+                Test::Int(0)
+            }
+        }
+    }
+    pub fn const_float(&self, e: ExprId) -> Option<f64> {
+        match self.kind(e) {
+            ExprKind::Float(b) => Some(f64::from_bits(b)),
+            ExprKind::Int(v) => Some(v as f64),
+            ExprKind::Unary(UnOp::Neg, _, a) => self.const_float(a).map(|v| -v),
+            _ => None,
+        }
+    }
+    pub fn const_int(&self, e: ExprId) -> Option<i128> {
+        if self.body().exprs[e].ty.is_float() {
+            return None;
+        }
+        self.cx.fold(self.body(), e, self.frames[self.fr].args, 0)
+    }
+
+    fn sub_tests(&mut self, m: &mut Match, path: u32, pat: PatId) -> Vec<(u32, PatId)> {
+        let b = self.body();
+        match b.pats[pat].kind {
+            PatKind::Variant { variant, fields } => b.field_pats[fields].iter().map(|(f, p)| (self.step(m, path, Step::Variant(variant, *f)), *p)).collect(),
+            PatKind::ErrorCase { pat: inner, .. } => {
+                let Test::Variant(v) = self.test_of(pat, m.paths.lays[path as usize]) else { unreachable!() };
+                vec![(self.step(m, path, Step::Error(v)), inner)]
+            }
+            PatKind::Seq { before, after, .. } => {
+                let mut out: Vec<(u32, PatId)> = b.pat_lists[before].iter().enumerate().map(|(i, p)| (self.step(m, path, Step::Elem(i as u32)), *p)).collect();
+                let n = after.len;
+                out.extend(b.pat_lists[after].iter().enumerate().map(|(i, p)| (self.step(m, path, Step::Back(n - 1 - i as u32)), *p)));
+                out
+            }
+            _ => vec![],
+        }
+    }
+
+    fn specialize(&mut self, m: &mut Match, rows: &[Row], path: u32, first: PatId, chosen: Test) -> (Vec<Row>, Vec<Row>) {
+        let l = m.paths.lays[path as usize];
+        let _ = first;
+        let (mut yes, mut no) = (vec![], vec![]);
+        for r in rows {
+            let Some(k) = r.tests.iter().position(|t| t.0 == path) else {
+                yes.push(r.clone());
+                no.push(r.clone());
+                continue;
+            };
+            let pat = r.tests[k].1;
+            let t = self.test_of(pat, l);
+            match relate(chosen, t) {
+                Relation::Same => {
+                    let mut n = r.clone();
+                    n.tests.remove(k);
+                    for (i, s) in self.sub_tests(m, path, pat).into_iter().enumerate() {
+                        n.tests.insert(k + i, s);
+                    }
+                    self.expand(m, n, &mut yes);
+                }
+                Relation::Implied => {
+                    let mut n = r.clone();
+                    n.tests.remove(k);
+                    yes.push(n);
+                    no.push(r.clone());
+                }
+                Relation::Disjoint => no.push(r.clone()),
+                Relation::Unknown => {
+                    yes.push(r.clone());
+                    no.push(r.clone());
+                }
+            }
+        }
+        (yes, no)
+    }
+
+    fn tree(&mut self, m: &mut Match, rows: Vec<Row>) {
+        if self.b.dead() {
+            return;
+        }
+        let Some(first) = rows.first() else {
+            return match m.fail {
+                Some(j) => self.b.goto(j, &[]),
+                None => self.b.unreachable(),
+            };
+        };
+        if first.tests.is_empty() {
+            let arm = first.arm;
+            let guard = m.guards[arm as usize];
+            if guard.is_none() {
+                let j = self.leaf(m, first);
+                return self.b.goto(j, &[]);
+            }
+            let (yes, no) = (self.b.join(0), self.b.join(0));
+            let choices = first.choices.clone();
+            self.bind(m.pats[arm as usize], m.root.0, m.root.1, false, &choices);
+            self.cond(guard, yes, no);
+            self.b.seal(yes);
+            let j = self.leaf(m, first);
+            self.b.goto(j, &[]);
+            self.b.seal(no);
+            return self.tree(m, rows[1..].to_vec());
+        }
+        let (path, pat) = first.tests[self.pick(&rows)];
+        let (p, l) = self.at_path(m, path);
+        let p = self.settle(p, l);
+        let test = self.test_of(pat, l);
+        if self.b.dead() {
+            return;
+        }
+        match test {
+            Test::Variant(_) => {
+                let mut wanted: Vec<u32> = vec![];
+                let mut open = false;
+                for r in &rows {
+                    match r.tests.iter().find(|t| t.0 == path) {
+                        Some(t) => {
+                            if let Test::Variant(v) = self.test_of(t.1, l)
+                                && !wanted.contains(&v)
+                            {
+                                wanted.push(v);
+                            }
+                        }
+                        None => open = true,
+                    }
+                }
+                let _ = open;
+                let Kind::Enum { variants, .. } = &l.kind else { panic!("variant pattern on {:?}", l.ty) };
+                let live = variants.iter().filter(|v| !v.absent).count();
+                let all = wanted.len() == live;
+                let joins: Vec<(u32, JoinId)> = wanted.iter().map(|v| (*v, self.b.join(0))).collect();
+                let other = (!all).then(|| self.b.join(0));
+                self.switch_variant(p, l, &joins, other);
+                for (v, j) in &joins {
+                    self.b.seal(*j);
+                    let (yes, _) = self.specialize(m, &rows, path, pat, Test::Variant(*v));
+                    self.tree(m, yes);
+                }
+                if let Some(j) = other {
+                    self.b.seal(j);
+                    let rest: Vec<Row> = rows.iter().filter(|r| !r.tests.iter().any(|t| t.0 == path)).cloned().collect();
+                    self.tree(m, rest);
+                }
+            }
+            Test::Int(_) => {
+                let mut values: Vec<i128> = vec![];
+                for r in &rows {
+                    let Some(t) = r.tests.iter().find(|t| t.0 == path) else { continue };
+                    if let Test::Int(v) = self.test_of(t.1, l)
+                        && !values.contains(&v)
+                    {
+                        values.push(v);
+                    }
+                }
+                let v = self.read(p, l);
+                let full = l.comps[0].ty == Type::B1 && values.len() == 2;
+                let joins: Vec<(i64, JoinId)> = values.iter().map(|v| (narrow(*v, l.comps[0].ty), self.b.join(0))).collect();
+                let other = (!full).then(|| self.b.join(0));
+                self.b.switch(v[0], &joins, other);
+                for (v, (_, j)) in values.iter().zip(&joins) {
+                    self.b.seal(*j);
+                    let (yes, _) = self.specialize(m, &rows, path, pat, Test::Int(*v));
+                    self.tree(m, yes);
+                }
+                if let Some(j) = other {
+                    self.b.seal(j);
+                    let mut rest = vec![];
+                    for r in rows {
+                        let gone = match r.tests.iter().find(|t| t.0 == path) {
+                            Some(t) => matches!(self.test_of(t.1, l), Test::Int(_)),
+                            None => false,
+                        };
+                        if !gone {
+                            rest.push(r);
+                        }
+                    }
+                    self.tree(m, rest);
+                }
+            }
+            _ => {
+                let (yes, no) = (self.b.join(0), self.b.join(0));
+                self.emit_test(p, l, test, yes, no);
+                let (a, b) = self.specialize(m, &rows, path, pat, test);
+                self.b.seal(yes);
+                self.tree(m, a);
+                self.b.seal(no);
+                self.tree(m, b);
+            }
+        }
+    }
+    fn pick(&self, rows: &[Row]) -> usize {
+        let first = &rows[0].tests;
+        if first.len() == 1 {
+            return 0;
+        }
+        let score = |path: u32| rows.iter().take_while(|r| r.tests.iter().any(|t| t.0 == path)).count();
+        (0..first.len()).max_by_key(|i| (score(first[*i].0), std::cmp::Reverse(*i))).unwrap()
+    }
+    fn leaf(&mut self, m: &mut Match, r: &Row) -> JoinId {
+        if let Some(l) = m.leaves.iter().find(|l| l.arm == r.arm && l.choices == r.choices) {
+            return l.join;
+        }
+        let join = self.b.join_at(0, &m.base);
+        m.leaves.push(Leaf { join, choices: r.choices.clone(), arm: r.arm });
+        join
+    }
+    fn emit_test(&mut self, p: Place, l: Lay, t: Test, yes: JoinId, no: JoinId) {
+        match t {
+            Test::Range(lo, hi) => {
+                let v = self.read(p, l)[0];
+                if self.b.dead() {
+                    return;
+                }
+                let ty = l.comps[0].ty;
+                let signed = matches!(l.ty.kind(), TyKind::Int(i) if i.signed());
+                let c = if lo != i128::MIN && hi != i128::MAX && hi >= lo {
+                    let a = self.b.iconst(ty, narrow(lo, ty));
+                    let n = self.b.iconst(ty, narrow(hi - lo, ty));
+                    let d = self.b.bin(B::Sub, v, a);
+                    self.b.cmp(Cc::Ule, d, n)
+                } else if hi != i128::MAX && lo == i128::MIN {
+                    let n = self.b.iconst(ty, narrow(hi, ty));
+                    if hi < 0 && !signed { self.b.iconst(Type::B1, 0) } else { self.b.cmp(if signed { Cc::Sle } else { Cc::Ule }, v, n) }
+                } else if hi == i128::MAX {
+                    let n = self.b.iconst(ty, narrow(lo, ty));
+                    self.b.cmp(if signed { Cc::Sge } else { Cc::Uge }, v, n)
+                } else {
+                    self.b.iconst(Type::B1, 0)
+                };
+                self.b.branch(c, yes, no, Hint::None);
+            }
+            Test::Float(f) => {
+                let v = self.read(p, l)[0];
+                let k = self.b.fconst(l.comps[0].ty, float_bits(l.comps[0].ty, f64::from_bits(f)));
+                let c = self.b.ins(Inst::Fcmp(dream_ir::Fcc::Eq, v, k));
+                self.b.branch(c, yes, no, Hint::None);
+            }
+            Test::FloatRange(lo, hi, inclusive) => {
+                let v = self.read(p, l)[0];
+                let ty = l.comps[0].ty;
+                let a = self.b.fconst(ty, float_bits(ty, f64::from_bits(lo)));
+                let b = self.b.fconst(ty, float_bits(ty, f64::from_bits(hi)));
+                let x = self.b.ins(Inst::Fcmp(dream_ir::Fcc::Ge, v, a));
+                let y = self.b.ins(Inst::Fcmp(if inclusive { dream_ir::Fcc::Le } else { dream_ir::Fcc::Lt }, v, b));
+                let c = self.b.bin(B::And, x, y);
+                self.b.branch(c, yes, no, Hint::None);
+            }
+            Test::Str(s) => {
+                let v = if l.n() == 2 { self.read(p, l) } else { let (a, n, _) = self.string_parts(p, l); Vals::of(&[a, n]) };
+                let k = self.str_value(s.as_str());
+                self.branch_bytes_equal((v[0], v[1]), (k[0], k[1]), 1, yes, no);
+            }
+            Test::Len { min, exact } => {
+                let n = self.length(p, l);
+                let k = self.b.i64(min as i64);
+                let c = self.b.cmp(if exact { Cc::Eq } else { Cc::Uge }, n, k);
+                self.b.branch(c, yes, no, Hint::None);
+            }
+            Test::Variant(_) | Test::Int(_) => unreachable!(),
+        }
+    }
+    fn string_parts(&mut self, p: Place, l: Lay) -> (Value, Value, Lay) {
+        let (p, l) = self.field(p, l, 0);
+        self.elements(p, l)
+    }
+
+    pub fn bind(&mut self, pat: PatId, p: Place, l: Lay, moved: bool, choices: &[PatId]) {
+        if self.b.dead() {
+            return;
+        }
+        let b = self.body();
+        let kind = b.pats[pat].kind;
+        let (p, l) = if matches!(kind, PatKind::Wild | PatKind::Bind { .. } | PatKind::Lit(_) | PatKind::Range { .. }) || matches!(p, Place::Known(_)) { (p, l) } else { self.through(p, l) };
+        match kind {
+            PatKind::Bind { local, sub } => {
+                let t = b.locals[local].ty;
+                let t = self.mono(t);
+                let want = self.lay(t);
+                let q = if matches!(p, Place::Known(_)) { p } else { self.fit(p, l, want) };
+                self.declare(local, q, if matches!(q, Place::Known(_)) { l } else { want }, moved);
+                if sub.is_some() {
+                    self.bind(sub, p, l, moved, choices);
+                }
+            }
+            PatKind::Struct { fields } => {
+                for (f, s) in &b.field_pats[fields] {
+                    if !self.binds_nothing(*s) {
+                        let (q, ql) = self.field(p, l, *f);
+                        self.bind(*s, q, ql, moved, choices);
+                    }
+                }
+            }
+            PatKind::Tuple(items) => {
+                let p = self.settle(p, l);
+                for (i, s) in b.pat_lists[items].iter().enumerate() {
+                    if !self.binds_nothing(*s) {
+                        let (q, ql) = self.field(p, l, i as u32);
+                        self.bind(*s, q, ql, moved, choices);
+                    }
+                }
+            }
+            PatKind::Variant { variant, fields } => {
+                for (f, s) in &b.field_pats[fields] {
+                    if !self.binds_nothing(*s) {
+                        let (q, ql) = self.variant_field(p, l, variant, *f);
+                        self.bind(*s, q, ql, moved, choices);
+                    }
+                }
+            }
+            PatKind::ErrorCase { pat: s, .. } => {
+                if !self.binds_nothing(s) {
+                    let Test::Variant(v) = self.test_of(pat, l) else { return };
+                    let (q, ql) = self.variant_field(p, l, v, 0);
+                    self.bind(s, q, ql, moved, choices);
+                }
+            }
+            PatKind::Seq { before, rest, has_rest, after } => {
+                for (i, s) in b.pat_lists[before].iter().enumerate() {
+                    if !self.binds_nothing(*s) {
+                        let (q, ql) = self.apply(p, l, Step::Elem(i as u32));
+                        self.bind(*s, q, ql, false, choices);
+                    }
+                }
+                for (i, s) in b.pat_lists[after].iter().enumerate() {
+                    if !self.binds_nothing(*s) {
+                        let (q, ql) = self.apply(p, l, Step::Back(after.len - 1 - i as u32));
+                        self.bind(*s, q, ql, false, choices);
+                    }
+                }
+                if has_rest && rest.is_some() && !self.binds_nothing(rest) {
+                    let (ptr, n, el) = self.elements(p, l);
+                    let k = self.b.i64(before.len as i64);
+                    let a = self.elem_addr(ptr, k, el);
+                    let q = self.pointer(a);
+                    let used = self.b.i64((before.len + after.len) as i64);
+                    let len = self.b.bin(B::Sub, n, used);
+                    let v = self.pair(q, len);
+                    let rl = {
+                        let t = b.pats[rest].ty;
+                        let t = self.mono(t);
+                        self.lay(t)
+                    };
+                    self.bind(rest, Place::Val(v), rl, false, choices);
+                }
+            }
+            PatKind::Or(alts) => {
+                let alts = &b.pat_lists[alts];
+                match choices.iter().find(|c| alts.contains(c)) {
+                    Some(c) => self.bind(*c, p, l, moved, choices),
+                    None if alts.iter().all(|a| self.binds_nothing(*a)) => {}
+                    None => self.unsupported("bindings in this alternative pattern"),
+                }
+            }
+            PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {}
+            PatKind::IterSeq { .. } => self.unsupported("a sequence pattern over an iterator here"),
+        }
+    }
+    fn binds_nothing(&self, p: PatId) -> bool {
+        matches!(self.body().pats[p].kind, PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. })
+    }
+
+    pub fn let_iter_seq(&mut self, pat: PatId, init: ExprId, els: ExprId) -> Place {
+        let (yes, no) = (self.b.join(0), self.b.join(0));
+        let l = self.lay_of(init);
+        let src = self.eval(init, None);
+        self.test_pattern(src, l, pat, yes, no, true);
+        self.b.seal(no);
+        self.effect(els);
+        if !self.b.dead() {
+            self.b.trap(TrapCode::Unreachable);
+        }
+        self.b.seal(yes);
+        Self::unit()
+    }
+}
+
+fn narrow(v: i128, t: Type) -> i64 {
+    if t == Type::B1 { v as i64 & 1 } else { dream_interp::sem::sx(v as u64, t.scalar_bits()) }
+}
+pub fn float_bits(t: Type, v: f64) -> u64 {
+    if t == Type::F32 { (v as f32).to_bits() as u64 } else { v.to_bits() }
+}
+
+enum Relation {
+    Same,
+    Implied,
+    Disjoint,
+    Unknown,
+}
+fn relate(chosen: Test, t: Test) -> Relation {
+    if chosen == t {
+        return Relation::Same;
+    }
+    match (chosen, t) {
+        (Test::Variant(_), Test::Variant(_)) | (Test::Int(_), Test::Int(_)) | (Test::Str(_), Test::Str(_)) => Relation::Disjoint,
+        (Test::Int(v), Test::Range(lo, hi)) => {
+            if lo <= v && v <= hi { Relation::Implied } else { Relation::Disjoint }
+        }
+        (Test::Range(a, b), Test::Range(lo, hi)) => {
+            if lo <= a && b <= hi {
+                Relation::Implied
+            } else if hi < a || b < lo {
+                Relation::Disjoint
+            } else {
+                Relation::Unknown
+            }
+        }
+        (Test::Range(a, b), Test::Int(v)) if v < a || v > b => Relation::Disjoint,
+        (Test::Len { min: a, exact: true }, Test::Len { min: b, exact: true }) if a != b => Relation::Disjoint,
+        _ => Relation::Unknown,
+    }
+}

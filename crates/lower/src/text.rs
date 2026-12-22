@@ -1,0 +1,452 @@
+use crate::call::Operand;
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::*;
+use dream_base::{List, Symbol};
+use dream_ir::{BinOp as B, CastOp, Inst, Mem, Type, Value};
+use dream_thir::*;
+
+const WRITE_WORD: i32 = 1;
+const OTHER_WORD: i32 = 6;
+const INLINE_LITERAL: usize = 32;
+const KIND_SHIFT: u32 = 26;
+
+pub struct Writer {
+    thread: Value,
+    at: Option<Value>,
+    dirty: bool,
+}
+
+enum Piece {
+    Text(Symbol),
+    Value { op: Operand, spec: Option<u64> },
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    fn thread_word(&mut self, w: i32) -> Value {
+        let t = self.b.ins(Inst::ThreadPtr);
+        self.b.load(Type::I64, t, w * 8, Mem::natural(Type::I64))
+    }
+    fn set_thread_word(&mut self, w: i32, v: Value) {
+        if !self.b.dead() {
+            let t = self.b.ins(Inst::ThreadPtr);
+            self.b.store(v, t, w * 8, Mem::natural(Type::I64));
+        }
+    }
+    pub fn release_scratch(&mut self, start: Value) {
+        self.set_thread_word(OTHER_WORD, start);
+    }
+    pub fn scratch_mark(&mut self) -> Value {
+        self.thread_word(OTHER_WORD)
+    }
+    pub fn uses_scratch(&self, e: ExprId) -> bool {
+        self.frames[self.fr].info.scratch.contains(e.0 as usize)
+    }
+    pub fn with_scratch(&mut self, e: ExprId, f: impl FnOnce(&mut Self) -> Place) -> Place {
+        if self.b.dead() || !self.uses_scratch(e) {
+            return f(self);
+        }
+        let start = self.thread_word(OTHER_WORD);
+        self.scopes.push(Scope::Scratch { start });
+        let r = f(self);
+        self.scopes.pop();
+        self.release_scratch(start);
+        r
+    }
+
+    fn pieces(&mut self, parts: List<InterpPart>) -> Vec<Piece> {
+        let parts = &self.body().interp[parts];
+        parts
+            .iter()
+            .map(|p| match *p {
+                InterpPart::Lit(s) => Piece::Text(s),
+                InterpPart::Expr { value, spec, .. } => {
+                    let bits = if spec == dream_base::sym::EMPTY { None } else { Some(format_spec(spec.as_str()).unwrap_or(0)) };
+                    Piece::Value { op: self.argument(value, Mode::Read), spec: bits }
+                }
+            })
+            .collect()
+    }
+    pub fn append_parts(&mut self, parts: List<InterpPart>) {
+        let pieces = self.pieces(parts);
+        self.append(pieces);
+    }
+    fn append(&mut self, pieces: Vec<Piece>) {
+        if self.b.dead() {
+            return;
+        }
+        let mut w = self.writer();
+        for p in pieces {
+            match p {
+                Piece::Text(s) => self.write_literal(&mut w, s.as_str().as_bytes()),
+                Piece::Value { op, spec } => self.write_value(&mut w, op, spec),
+            }
+            if self.b.dead() {
+                return;
+            }
+        }
+        self.flush(&mut w);
+    }
+    pub fn writer(&mut self) -> Writer {
+        let thread = self.b.ins(Inst::ThreadPtr);
+        Writer { thread, at: None, dirty: false }
+    }
+    pub fn flush(&mut self, w: &mut Writer) {
+        if let Some(at) = w.at.take()
+            && w.dirty
+            && !self.b.dead()
+        {
+            let n = self.b.cast(CastOp::PtrToInt, Type::I64, at);
+            self.b.store(n, w.thread, WRITE_WORD * 8, Mem::natural(Type::I64));
+        }
+        w.dirty = false;
+    }
+    fn position(&mut self, w: &mut Writer) -> Value {
+        if let Some(at) = w.at {
+            return at;
+        }
+        let n = self.b.load(Type::PTR, w.thread, WRITE_WORD * 8, Mem::natural(Type::I64));
+        w.at = Some(n);
+        n
+    }
+    pub fn write_literal(&mut self, w: &mut Writer, s: &[u8]) {
+        if s.is_empty() || self.b.dead() {
+            return;
+        }
+        let at = self.position(w);
+        if s.len() > INLINE_LITERAL {
+            let v = self.bytes_value(s);
+            self.b.emit(Inst::MemCopy(at, v[0], v[1], 0));
+        } else {
+            let mut k = 0;
+            while k < s.len() {
+                let n = [8, 4, 2, 1].into_iter().find(|n| k + n <= s.len()).unwrap();
+                let mut x = [0; 8];
+                x[..n].copy_from_slice(&s[k..k + n]);
+                let ty = Type::int_of_bytes(n as u32);
+                let c = self.b.iconst(ty, i64::from_le_bytes(x));
+                self.b.store(c, at, k as i32, Mem::align(1));
+                k += n;
+            }
+        }
+        w.at = Some(self.b.addr(at, Value::NONE, 1, s.len() as i32));
+        w.dirty = true;
+    }
+    fn write_bytes(&mut self, w: &mut Writer, p: Value, n: Value) {
+        if self.b.dead() {
+            return;
+        }
+        let at = self.position(w);
+        self.b.emit(Inst::MemCopy(at, p, n, 0));
+        w.at = Some(self.b.addr(at, n, 1, 0));
+        w.dirty = true;
+    }
+
+    fn is_string(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Adt(d, _) if d == self.cx.lang.string)
+    }
+    fn write_value(&mut self, w: &mut Writer, op: Operand, spec: Option<u64>) {
+        let (p, l) = self.through(op.place, op.lay);
+        if spec.is_none() {
+            if l.ty == Ty::STR {
+                let v = self.read(p, l);
+                return self.write_bytes(w, v[0], v[1]);
+            }
+            if self.is_string(l.ty) {
+                let (p, l) = self.field(p, l, 0);
+                let (a, n, _) = self.elements(p, l);
+                return self.write_bytes(w, a, n);
+            }
+        }
+        let debug = spec.is_some_and(|s| s >> KIND_SHIFT & 0xff == b'?' as u64);
+        let plain = spec.is_none_or(|s| s & !(0xff << KIND_SHIFT) == ' ' as u64) && (debug || spec.is_none());
+        self.show(w, p, l, debug, if plain { None } else { spec });
+    }
+
+    fn method_of(&self, trait_: DefId, name: &str) -> Option<DefId> {
+        self.cx.p.traits.get(&trait_)?.methods.iter().find(|m| m.0.as_str() == name).map(|m| m.1)
+    }
+    pub fn find_method(&self, trait_: DefId, name: &str, t: Ty) -> Option<(DefId, Tys)> {
+        let m = self.method_of(trait_, name)?;
+        dream_sema::resolve::find_impl(self.cx.p, trait_, t, &[])?;
+        self.resolve_trait(m, intern_tys(&[t]))
+    }
+    pub fn show(&mut self, w: &mut Writer, p: Place, l: Lay, debug: bool, spec: Option<u64>) {
+        let (display, dbg) = (self.cx.lang.display, self.cx.lang.debug);
+        let found = match (debug, spec) {
+            (false, None) => self.find_method(display, "fmt", l.ty).or_else(|| self.find_method(dbg, "debug", l.ty)),
+            (false, Some(_)) => self.find_method(display, "fmt_with", l.ty),
+            (true, None) => self.find_method(dbg, "debug", l.ty),
+            (true, Some(_)) => None,
+        };
+        let unit = self.lay(Ty::UNIT);
+        let Some((def, args)) = found else {
+            if spec.is_some() {
+                return self.unsupported("a width or precision for this type");
+            }
+            return self.show_structure(w, p, l);
+        };
+        self.flush(w);
+        let fmt = self.lay(Ty::adt(self.cx.lang.fmt, &[]));
+        let mut ops = vec![Operand { place: p, lay: l, mode: Mode::Read }, Operand { place: Self::unit(), lay: fmt, mode: Mode::Mut }];
+        if let Some(s) = spec {
+            let v = self.b.i64(s as i64);
+            let sl = self.lay(Ty::adt(self.cx.lang.spec, &[]));
+            ops.push(Operand { place: Place::Val(Vals::of(&[v])), lay: sl, mode: Mode::Read });
+        }
+        let out = self.frames[self.fr].out;
+        self.call_def(def, args, ops, unit, None, out);
+    }
+    fn show_structure(&mut self, w: &mut Writer, p: Place, l: Lay) {
+        let program = self.cx.p;
+        match l.ty.kind() {
+            TyKind::Adt(d, _) => {
+                let adt = &program.adts[&d];
+                if !adt.is_enum {
+                    return self.show_fields(w, &adt.variants[0], |s, i| s.field(p, l, i));
+                }
+                let p = self.settle(p, l);
+                let end = self.b.join(0);
+                self.flush(w);
+                let joins: Vec<(u32, JoinId)> = (0..adt.variants.len() as u32).map(|i| (i, self.b.join(0))).collect();
+                self.switch_variant(p, l, &joins, None);
+                for (i, j) in joins {
+                    self.b.seal(j);
+                    if self.b.dead() {
+                        continue;
+                    }
+                    let mut inner = self.writer();
+                    self.show_fields(&mut inner, &adt.variants[i as usize], |s, k| s.variant_field(p, l, i, k));
+                    self.flush(&mut inner);
+                    self.b.goto(end, &[]);
+                }
+                self.b.seal(end);
+                *w = self.writer();
+            }
+            TyKind::Tuple(ts) => {
+                self.write_literal(w, b"(");
+                for i in 0..ts.len() as u32 {
+                    if i > 0 {
+                        self.write_literal(w, b", ");
+                    }
+                    let (q, ql) = self.field(p, l, i);
+                    self.show(w, q, ql, true, None);
+                }
+                self.write_literal(w, if ts.len() == 1 { b",)" } else { b")" });
+            }
+            TyKind::ErrorSet(ts) => {
+                self.flush(w);
+                let end = self.b.join(0);
+                let joins: Vec<(u32, JoinId)> = (0..ts.len() as u32).map(|i| (i, self.b.join(0))).collect();
+                self.switch_variant(p, l, &joins, None);
+                for (i, j) in joins {
+                    self.b.seal(j);
+                    if self.b.dead() {
+                        continue;
+                    }
+                    let (q, ql) = self.variant_field(p, l, i, 0);
+                    let mut inner = self.writer();
+                    self.show(&mut inner, q, ql, false, None);
+                    self.flush(&mut inner);
+                    self.b.goto(end, &[]);
+                }
+                self.b.seal(end);
+                *w = self.writer();
+            }
+            _ => self.unsupported(&format!("text for a value of type `{}`", program.ty_str(l.ty))),
+        }
+    }
+    fn show_fields(&mut self, w: &mut Writer, v: &'a Variant, mut get: impl FnMut(&mut Self, u32) -> (Place, Lay)) {
+        self.write_literal(w, v.name.as_str().as_bytes());
+        if v.fields.is_empty() {
+            return;
+        }
+        self.write_literal(w, if v.tuple { b"(" } else { b" { " });
+        for (i, f) in v.fields.iter().enumerate() {
+            if i > 0 {
+                self.write_literal(w, b", ");
+            }
+            if !v.tuple {
+                self.write_literal(w, f.name.as_str().as_bytes());
+                self.write_literal(w, b": ");
+            }
+            let (q, ql) = get(self, i as u32);
+            let (q, ql) = self.through(q, ql);
+            self.show(w, q, ql, true, None);
+        }
+        self.write_literal(w, if v.tuple { b")" } else { b" }" });
+    }
+
+    fn begin_text(&mut self) -> Value {
+        let start = self.thread_word(OTHER_WORD);
+        let outer = self.thread_word(WRITE_WORD);
+        self.set_thread_word(OTHER_WORD, outer);
+        self.set_thread_word(WRITE_WORD, start);
+        start
+    }
+    fn end_text(&mut self, start: Value) -> Vals {
+        if self.b.dead() {
+            return Vals::dead(2);
+        }
+        let end = self.thread_word(WRITE_WORD);
+        let outer = self.thread_word(OTHER_WORD);
+        self.set_thread_word(WRITE_WORD, outer);
+        self.set_thread_word(OTHER_WORD, end);
+        let p = self.b.cast(CastOp::IntToPtr, Type::PTR, start);
+        let n = self.b.bin(B::Sub, end, start);
+        self.pair(p, n)
+    }
+    pub fn interp(&mut self, parts: List<InterpPart>, scratch: bool, l: Lay, dst: Option<Addr>) -> Place {
+        let literal = match self.body().interp[parts] {
+            [] => Some(""),
+            [InterpPart::Lit(s)] => Some(s.as_str()),
+            _ => None,
+        };
+        if scratch && let Some(s) = literal {
+            return Place::Val(self.str_value(s));
+        }
+        let pieces = self.pieces(parts);
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let start = self.begin_text();
+        self.append(pieces);
+        if scratch {
+            return Place::Val(self.end_text(start));
+        }
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let p = self.b.cast(CastOp::IntToPtr, Type::PTR, start);
+        let pl = self.lay(Ty::ptr(Ty::U8));
+        let sl = self.lay(Ty::adt(self.cx.lang.string, &[]));
+        let out = self.frames[self.fr].out;
+        let op = Operand { place: Place::Val(Vals::of(&[p])), lay: pl, mode: Mode::Read };
+        let s = self.call_def(self.cx.lang.fmt_to_string, &[], vec![op], sl, if l.ty == sl.ty { dst } else { None }, out);
+        if l.ty == sl.ty {
+            return s;
+        }
+        let (b, bl) = self.field(s, sl, 0);
+        let (a, n, _) = self.elements(b, bl);
+        Place::Val(self.pair(a, n))
+    }
+
+    pub fn expect(&mut self, e: ExprId, span: dream_base::Span) {
+        let (ok, bad) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(bad);
+        let sides = self.sides(e);
+        match &sides {
+            Some((a, b, op)) => {
+                let c = match *op {
+                    Side::Primitive(op) => self.compare(op, a.place, a.lay, b.place, b.lay),
+                    Side::Method { def, args, negate } => {
+                        let bl = self.lay(Ty::BOOL);
+                        let out = self.frames[self.fr].out;
+                        let r = self.call_def(def, args, vec![*a, *b], bl, None, out);
+                        let v = self.read(r, bl)[0];
+                        if negate { self.b.not(v) } else { v }
+                    }
+                    Side::Structural { op, negate } => {
+                        let v = self.compare(op, a.place, a.lay, b.place, b.lay);
+                        if negate { self.b.not(v) } else { v }
+                    }
+                };
+                self.b.branch(c, ok, bad, dream_ir::Hint::Likely);
+            }
+            None => self.cond(e, ok, bad),
+        }
+        self.b.seal(bad);
+        if !self.b.dead() {
+            let mark = self.thread_word(OTHER_WORD);
+            let source = self.cx.sources;
+            let s = self.body().exprs[e].span;
+            let mut args = vec![self.str_value(source.text(s))];
+            let (a, b) = match sides {
+                Some((a, b, _)) => (self.shown(a), self.shown(b)),
+                None => (self.str_value(""), self.str_value("")),
+            };
+            args.extend([a, b]);
+            let place = self.cx.place_of(span);
+            args.push(self.str_value(&place));
+            let sl = self.lay(Ty::STR);
+            let ops = args.iter().map(|v| Operand { place: Place::Val(*v), lay: sl, mode: Mode::Read }).collect();
+            let unit = self.lay(Ty::UNIT);
+            let out = self.frames[self.fr].out;
+            self.call_def(self.cx.lang.expect_failed, &[], ops, unit, None, out);
+            self.release_scratch(mark);
+            let ret = self.frames[self.fr].ret;
+            let Scope::Body { lay, .. } = self.scopes[ret] else { unreachable!() };
+            if lay.zero() {
+                self.exit(Exit::Return(ret), &[]);
+            } else {
+                self.b.trap(dream_ir::TrapCode::Expect);
+            }
+        }
+        self.b.seal(ok);
+    }
+    fn shown(&mut self, o: Operand) -> Vals {
+        let (p, l) = self.through(o.place, o.lay);
+        let known = matches!(l.ty.kind(), TyKind::Adt(..) | TyKind::Tuple(_)) || self.find_method(self.cx.lang.debug, "debug", l.ty).is_some();
+        if !known {
+            return self.str_value("");
+        }
+        let start = self.begin_text();
+        let mut w = self.writer();
+        self.show(&mut w, p, l, true, None);
+        self.flush(&mut w);
+        self.end_text(start)
+    }
+    fn sides(&mut self, e: ExprId) -> Option<(Operand, Operand, Side)> {
+        match self.kind(e) {
+            ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), _, a, b) => {
+                let (x, y) = self.both(a, b);
+                Some((x, y, Side::Primitive(op)))
+            }
+            ExprKind::Unary(UnOp::Not, _, x) => {
+                let (a, b, s) = self.equality(x)?;
+                Some((a, b, s.negated()))
+            }
+            _ => self.equality(e),
+        }
+    }
+    fn equality(&mut self, e: ExprId) -> Option<(Operand, Operand, Side)> {
+        let ExprKind::Call { callee, args, .. } = self.kind(e) else { return None };
+        let eq = self.cx.lang.eq;
+        let (method, targs) = match callee {
+            Callee::Trait { method, args, .. } | Callee::Fn { def: method, args } => (method, self.mono_list(args)),
+            _ => return None,
+        };
+        let name = self.cx.p.defs[method].name;
+        let parent = self.cx.p.defs[method].parent;
+        let of_eq = parent == eq || self.cx.p.impls.get(&parent).is_some_and(|i| matches!(i.of, ImplOf::Trait(t) if t.def == eq));
+        if !of_eq || !matches!(name.as_str(), "eq" | "ne") {
+            return None;
+        }
+        let [a, b] = self.body().args[args] else { return None };
+        let (x, y) = self.both(a.value, b.value);
+        let side = match if parent == eq { self.resolve_trait(method, targs) } else { Some((method, targs)) } {
+            Some((def, args)) => Side::Method { def, args, negate: false },
+            None => Side::Structural { op: BinOp::Eq, negate: name.as_str() == "ne" },
+        };
+        Some((x, y, side))
+    }
+    fn both(&mut self, a: ExprId, b: ExprId) -> (Operand, Operand) {
+        (self.argument(a, Mode::Read), self.argument(b, Mode::Read))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Primitive(BinOp),
+    Method { def: DefId, args: Tys, negate: bool },
+    Structural { op: BinOp, negate: bool },
+}
+impl Side {
+    fn negated(self) -> Side {
+        match self {
+            Side::Primitive(op) => Side::Structural { op, negate: true },
+            Side::Method { def, args, negate } => Side::Method { def, args, negate: !negate },
+            Side::Structural { op, negate } => Side::Structural { op, negate: !negate },
+        }
+    }
+}

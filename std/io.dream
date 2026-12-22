@@ -1,5 +1,5 @@
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{addr_of, int_to_ptr, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr}
+use std.intrinsics.{addr_of, int_to_ptr, publish, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr}
 use std.rt.{exit, map_memory, write_all}
 use std.traits.{Eq, Release}
 use std.vec.Vec
@@ -45,6 +45,7 @@ impl OsOut {
         }
         int_to_ptr<u8>(self.buffer).copy_from(slice_ptr(text.bytes()), text.len)
         self.used = text.len
+        publish()
     }
 }
 
@@ -58,6 +59,7 @@ impl Out for OsOut {
         }
         int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(text.bytes()), text.len)
         self.used +%= text.len
+        publish()
     }
     fn flush(mut self) {
         if self.used > 0 {

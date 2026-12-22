@@ -1,0 +1,423 @@
+use crate::cx::{InstKey, Part};
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::*;
+use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
+use dream_sema::resolve;
+use dream_thir::Intrinsic as I;
+use dream_thir::*;
+
+const ENTRY_STACK_WORD: i32 = 10;
+
+fn signed(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Int(i) if i.signed())
+}
+fn lane_type(t: Ty) -> Ty {
+    match t.kind() {
+        TyKind::Simd(t, _) => t,
+        _ => t,
+    }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {
+        let one = |v: Value| Place::Val(Vals::of(&[v]));
+        match op {
+            I::PtrLoad => {
+                let p = self.scalar(args[0]);
+                if l.ssa {
+                    return Place::Val(self.load_all(Addr::ptr(p), l));
+                }
+                let d = dst.unwrap_or_else(|| self.temp(l));
+                self.copy(d, Addr::ptr(p), l, false);
+                return Place::Mem(d);
+            }
+            I::PtrStore => {
+                let p = self.scalar(args[0]);
+                let vl = self.lay_of(args[1]);
+                let v = self.eval(args[1], None);
+                let v = self.settle(v, vl);
+                if !self.b.dead() {
+                    self.put(Addr::ptr(p), v, vl);
+                }
+                return Self::unit();
+            }
+            I::AddrOf => {
+                let al = self.lay_of(args[0]);
+                let p = if self.is_place(args[0]) { self.place(args[0]) } else { self.eval(args[0], None) };
+                let (p, al) = self.through(p, al);
+                let p = self.settle(p, al);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                return match p {
+                    Place::Mem(a) => one(self.pointer(a)),
+                    _ if al.zero() => one(self.dangling(al)),
+                    Place::Val(_) => {
+                        let t = self.temp(al).kept();
+                        self.put(t, p, al);
+                        one(self.pointer(t))
+                    }
+                    _ => {
+                        self.unsupported("the address of this variable");
+                        self.dead_place(l)
+                    }
+                };
+            }
+            I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
+            I::BlackBox if !l.ssa || l.n() != 1 => {
+                let p = self.eval(args[0], dst);
+                let p = self.settle(p, l);
+                if self.b.dead() {
+                    return p;
+                }
+                if l.ssa {
+                    let v = self.read(p, l);
+                    return Place::Val(v.iter().map(|x| self.b.ins(Inst::BlackBox(*x))).collect());
+                }
+                if let Place::Mem(a) = p {
+                    let q = self.pointer(a);
+                    let q = self.b.ins(Inst::BlackBox(q));
+                    return Place::Mem(Addr { temp: a.temp, ..Addr::ptr(q) });
+                }
+                return p;
+            }
+            _ => {}
+        }
+        let mut v = Vals::EMPTY;
+        let mut tys = vec![];
+        for a in args {
+            tys.push(self.type_of(*a));
+            let x = self.value(*a);
+            x.iter().for_each(|x| v.push(*x));
+        }
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let t0 = targs.first().copied().unwrap_or(Ty::UNIT);
+        let ty = l.comps.first().map_or(Type::I64, |c| c.ty);
+        let r = match op {
+            I::SizeOf => {
+                let x = self.cx.layout(t0).size;
+                self.b.i64(x as i64)
+            }
+            I::AlignOf => {
+                let x = self.cx.layout(t0).align;
+                self.b.i64(x as i64)
+            }
+            I::IsCopy => {
+                let c = resolve::is_copy(self.cx.p, t0);
+                self.b.iconst(Type::B1, c as i64)
+            }
+            I::TypeName => return Place::Val(self.str_value(&self.cx.p.ty_str(t0))),
+            I::PtrAdd => {
+                let el = self.cx.layout(t0);
+                if el.zero() { v[0] } else { self.b.addr(v[0], v[1], el.stride(), 0) }
+            }
+            I::PtrCast => v[0],
+            I::PtrToInt => self.b.cast(CastOp::PtrToInt, Type::I64, v[0]),
+            I::IntToPtr => self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]),
+            I::PtrCopy | I::PtrMove => {
+                let el = self.cx.layout(t0);
+                if !el.zero() {
+                    let size = self.b.i64(el.size as i64);
+                    let n = self.b.bin(B::Mul, v[2], size);
+                    let a = el.align.trailing_zeros() as u8;
+                    self.b.emit(if op == I::PtrCopy { Inst::MemCopy(v[0], v[1], n, a) } else { Inst::MemMove(v[0], v[1], n, a) });
+                }
+                return Self::unit();
+            }
+            I::PtrSet => {
+                self.b.emit(Inst::MemSet(v[0], v[1], v[2], 0));
+                return Self::unit();
+            }
+            I::PtrEqBytes => self.b.ins(Inst::MemEq(v[0], v[1], v[2])),
+            I::PtrCmpBytes => self.b.ins(Inst::MemCmp(v[0], v[1], v[2])),
+            I::SliceFromRaw | I::MutSliceFromRaw | I::StrFromBytes | I::StrBytes => return Place::Val(v),
+            I::SlicePtr => v[0],
+            I::Clz | I::Ctz | I::Popcnt => {
+                let u = match op {
+                    I::Clz => U::Clz,
+                    I::Ctz => U::Ctz,
+                    _ => U::Popcnt,
+                };
+                let x = self.b.un(u, v[0]);
+                self.b.resize(x, ty, false)
+            }
+            I::Bswap => self.b.un(U::Bswap, v[0]),
+            I::Bitrev => self.b.un(U::Bitrev, v[0]),
+            I::Rotl | I::Rotr => {
+                let n = self.b.resize(v[1], ty, false);
+                self.b.bin(if op == I::Rotl { B::Rotl } else { B::Rotr }, v[0], n)
+            }
+            I::MulWide => return self.mul_wide(t0, v[0], v[1]),
+            I::AddOverflow | I::SubOverflow | I::MulOverflow => {
+                let k = match (op, signed(t0)) {
+                    (I::AddOverflow, true) => CkOp::SAdd,
+                    (I::AddOverflow, false) => CkOp::UAdd,
+                    (I::SubOverflow, true) => CkOp::SSub,
+                    (I::SubOverflow, false) => CkOp::USub,
+                    (_, true) => CkOp::SMul,
+                    (_, false) => CkOp::UMul,
+                };
+                let (a, b) = self.b.ins2(Inst::Ovf(k, v[0], v[1]));
+                return self.two(l, a, b);
+            }
+            I::Min | I::Max | I::SimdMin | I::SimdMax => {
+                let least = matches!(op, I::Min | I::SimdMin);
+                let o = if ty.is_float() {
+                    if least { B::FMin } else { B::FMax }
+                } else {
+                    match (signed(lane_type(l.ty)), least) {
+                        (true, true) => B::SMin,
+                        (true, false) => B::SMax,
+                        (false, true) => B::UMin,
+                        (false, false) => B::UMax,
+                    }
+                };
+                self.b.bin(o, v[0], v[1])
+            }
+            I::Abs => self.b.un(if ty.is_float() { U::FAbs } else { U::Abs }, v[0]),
+            I::Sqrt => self.b.un(U::FSqrt, v[0]),
+            I::Floor => self.b.un(U::FFloor, v[0]),
+            I::Ceil => self.b.un(U::FCeil, v[0]),
+            I::Trunc => self.b.un(U::FTrunc, v[0]),
+            I::Round => self.b.un(U::FRound, v[0]),
+            I::Copysign => self.b.bin(B::FCopysign, v[0], v[1]),
+            I::Fma | I::SimdFma => self.b.ins(Inst::Fma(v[0], v[1], v[2])),
+            I::FloatBits | I::FloatFromBits => self.b.cast(CastOp::Bitcast, ty, v[0]),
+
+            I::SimdSplat => self.b.ins(Inst::Splat(ty, v[0])),
+            I::SimdLoad => self.b.load(ty, v[0], 0, Mem::align(ty.scalar_bytes())),
+            I::SimdStore => {
+                let a = self.b.ty(v[1]).scalar_bytes();
+                self.b.store(v[1], v[0], 0, Mem::align(a));
+                return Self::unit();
+            }
+            I::SimdAdd | I::SimdSub | I::SimdMul | I::SimdDiv | I::SimdAnd | I::SimdOr | I::SimdXor | I::SimdAndNot => {
+                let f = ty.is_float();
+                let o = match op {
+                    I::SimdAdd => if f { B::FAdd } else { B::Add },
+                    I::SimdSub => if f { B::FSub } else { B::Sub },
+                    I::SimdMul => if f { B::FMul } else { B::Mul },
+                    I::SimdDiv if f => B::FDiv,
+                    I::SimdAnd => B::And,
+                    I::SimdOr => B::Or,
+                    I::SimdXor => B::Xor,
+                    I::SimdAndNot => B::AndNot,
+                    _ => {
+                        self.unsupported("division of integer vectors");
+                        return self.dead_place(l);
+                    }
+                };
+                self.b.bin(o, v[0], v[1])
+            }
+            I::SimdShl | I::SimdShr => {
+                let n = self.b.resize(v[1], ty.scalar(), false);
+                let n = self.b.ins(Inst::Splat(ty, n));
+                let o = if op == I::SimdShl { B::Shl } else if signed(lane_type(l.ty)) { B::AShr } else { B::LShr };
+                self.b.bin(o, v[0], n)
+            }
+            I::SimdEq | I::SimdLt | I::SimdGt => {
+                let m = if ty.is_float() {
+                    let cc = match op {
+                        I::SimdEq => Fcc::Eq,
+                        I::SimdLt => Fcc::Lt,
+                        _ => Fcc::Gt,
+                    };
+                    self.b.ins(Inst::Fcmp(cc, v[0], v[1]))
+                } else {
+                    let cc = match (op, signed(lane_type(l.ty))) {
+                        (I::SimdEq, _) => Cc::Eq,
+                        (I::SimdLt, true) => Cc::Slt,
+                        (I::SimdLt, false) => Cc::Ult,
+                        (_, true) => Cc::Sgt,
+                        (_, false) => Cc::Ugt,
+                    };
+                    self.b.ins(Inst::Cmp(cc, v[0], v[1]))
+                };
+                if self.b.ty(m) == ty { m } else { self.b.cast(CastOp::Bitcast, ty, m) }
+            }
+            I::SimdSelect => {
+                let m = self.b.ty(v[0]);
+                let mask = if m.is_float() { self.b.cast(CastOp::Bitcast, Type::int_of_bytes(m.scalar_bytes()).vec(m.lanes()), v[0]) } else { v[0] };
+                self.b.ins(Inst::Select(mask, v[1], v[2]))
+            }
+            I::SimdMask => self.b.ins(Inst::Un(U::MoveMask, v[0])),
+            I::SimdShuffleBytes => self.b.ins(Inst::ShuffleBytes(v[0], v[1])),
+            I::SimdExtract | I::SimdInsert => {
+                let lanes = self.b.ty(v[0]).lanes() as i64;
+                let Some(k) = self.b.as_const(v[1]) else {
+                    self.unsupported("a vector lane that is not a constant");
+                    return self.dead_place(l);
+                };
+                if k < 0 || k >= lanes {
+                    self.b.trap(TrapCode::Bounds);
+                    return self.dead_place(l);
+                }
+                self.b.ins(if op == I::SimdExtract { Inst::Extract(v[0], k as u8) } else { Inst::Insert(v[0], v[2], k as u8) })
+            }
+            I::SimdReduceAdd => self.b.ins(Inst::Reduce(if ty.is_float() { RedOp::FAdd } else { RedOp::Add }, v[0])),
+            I::SimdCast => match self.vector_cast(v[0], lane_type(tys[0]), lane_type(l.ty), ty) {
+                Some(x) => x,
+                None => {
+                    self.unsupported("this conversion between vector types");
+                    return self.dead_place(l);
+                }
+            },
+
+            I::AtomicLoad => self.b.ins(Inst::AtomicLoad(ty, v[0], Order::SeqCst)),
+            I::AtomicStore => {
+                self.b.emit(Inst::AtomicStore(v[1], v[0], Order::SeqCst));
+                return Self::unit();
+            }
+            I::AtomicAdd | I::AtomicSub | I::AtomicAnd | I::AtomicOr | I::AtomicXchg => {
+                let o = match op {
+                    I::AtomicAdd => RmwOp::Add,
+                    I::AtomicSub => RmwOp::Sub,
+                    I::AtomicAnd => RmwOp::And,
+                    I::AtomicOr => RmwOp::Or,
+                    _ => RmwOp::Xchg,
+                };
+                self.b.ins(Inst::AtomicRmw(o, v[0], v[1], Order::SeqCst))
+            }
+            I::AtomicCas => {
+                let (a, b) = self.b.ins2(Inst::CmpXchg(v[0], v[1], v[2], Order::SeqCst));
+                return self.two(l, a, b);
+            }
+            I::Publish => {
+                self.b.emit(Inst::Fence(Order::Release));
+                return Self::unit();
+            }
+            I::Fence => {
+                self.b.emit(Inst::Fence(Order::SeqCst));
+                return Self::unit();
+            }
+
+            I::Syscall => {
+                let list = self.b.f.vals.extend(v.iter().copied());
+                self.b.ins(Inst::Syscall(list))
+            }
+            I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
+            I::EntryStack => {
+                let t = self.b.ins(Inst::ThreadPtr);
+                self.b.load(ty, t, ENTRY_STACK_WORD * 8, Mem::natural(ty))
+            }
+            I::SwitchStack => {
+                let to = self.b.cast(CastOp::IntToPtr, Type::PTR, v[1]);
+                self.b.ins(Inst::SwitchStack { save: v[0], to, arg: v[2] })
+            }
+            I::CallAddr => {
+                let abi = crate::abi::plain(self.cx, &[Ty::USIZE], Ty::USIZE);
+                let sig = self.local_sig(&abi);
+                let f = self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]);
+                self.b.call(dream_ir::Callee::Indirect(f, sig), &[v[1]], &[Type::I64])[0]
+            }
+            I::Trap => {
+                self.b.trap(TrapCode::Panic);
+                return self.dead_place(l);
+            }
+            I::Unreachable => {
+                self.b.unreachable();
+                return self.dead_place(l);
+            }
+            I::Likely | I::Unlikely => {
+                let (t, f) = (self.b.join(0), self.b.join(0));
+                let end = self.b.join(1);
+                self.b.branch(v[0], t, f, if op == I::Likely { Hint::Likely } else { Hint::Unlikely });
+                for (j, k) in [(t, 1), (f, 0)] {
+                    self.b.seal(j);
+                    let c = self.b.iconst(Type::B1, k);
+                    self.b.goto(end, &[c]);
+                }
+                return Place::Val(self.b.seal(end));
+            }
+            I::Prefetch => {
+                self.b.emit(Inst::Prefetch(v[0]));
+                return Self::unit();
+            }
+            I::CycleCount => self.b.ins(Inst::CycleCount),
+            I::BlackBox => self.b.ins(Inst::BlackBox(v[0])),
+            I::ServiceData => match self.env_find(t0).addr {
+                Some(a) => {
+                    let p = self.pointer(a);
+                    self.b.cast(CastOp::PtrToInt, Type::I64, p)
+                }
+                None => self.b.i64(0),
+            },
+            I::TypeInfo | I::TokenOp | I::CodeOp => {
+                self.unsupported("a compile-time operation in running code");
+                return self.dead_place(l);
+            }
+            I::PtrLoad | I::PtrStore | I::AddrOf | I::FnAddr | I::StackNeed => unreachable!(),
+        };
+        one(r)
+    }
+
+    pub fn two(&mut self, l: Lay, a: Value, b: Value) -> Place {
+        debug_assert_eq!(l.n(), 2);
+        Place::Val(Vals::of(&[a, b]))
+    }
+    fn mul_wide(&mut self, t: Ty, a: Value, b: Value) -> Place {
+        let ty = self.b.ty(a);
+        let s = signed(t);
+        if ty == Type::I64 {
+            let (lo, hi) = self.b.ins2(Inst::MulWide(s, a, b));
+            return Place::Val(Vals::of(&[lo, hi]));
+        }
+        let wide = Type::int_of_bytes(ty.bytes() * 2);
+        let (x, y) = (self.b.resize(a, wide, s), self.b.resize(b, wide, s));
+        let p = self.b.bin(B::Mul, x, y);
+        let n = self.b.iconst(wide, ty.scalar_bits() as i64);
+        let h = self.b.bin(B::LShr, p, n);
+        let (lo, hi) = (self.b.resize(p, ty, false), self.b.resize(h, ty, false));
+        Place::Val(Vals::of(&[lo, hi]))
+    }
+    fn vector_cast(&mut self, v: Value, from: Ty, to: Ty, ty: Type) -> Option<Value> {
+        let ft = self.b.ty(v);
+        if ft == ty {
+            return Some(v);
+        }
+        if ft.lanes() != ty.lanes() {
+            return (ft.bytes() == ty.bytes()).then(|| self.b.cast(CastOp::Bitcast, ty, v));
+        }
+        let op = match (ft.is_float(), ty.is_float()) {
+            (false, false) => match ft.scalar_bytes().cmp(&ty.scalar_bytes()) {
+                std::cmp::Ordering::Less if signed(from) => CastOp::Sext,
+                std::cmp::Ordering::Less => CastOp::Zext,
+                std::cmp::Ordering::Greater => CastOp::Trunc,
+                std::cmp::Ordering::Equal => return Some(v),
+            },
+            (true, true) if ft.scalar_bytes() < ty.scalar_bytes() => CastOp::FpExt,
+            (true, true) => CastOp::FpTrunc,
+            (true, false) => if signed(to) { CastOp::FpToSi } else { CastOp::FpToUi },
+            (false, true) => if signed(from) { CastOp::SiToFp } else { CastOp::UiToFp },
+        };
+        Some(self.b.cast(op, ty, v))
+    }
+
+    fn code_address(&mut self, op: Intrinsic, f: ExprId, l: Lay) -> Place {
+        let fl = self.lay_of(f);
+        let p = self.eval(f, None);
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let key = match (p, fl.ty.kind()) {
+            (_, TyKind::Closure(def, id, args)) if def.is_some() && fl.zero() => InstKey { def, part: Part::Closure(id), args },
+            _ => {
+                self.unsupported("the address of a function that captures variables");
+                return self.dead_place(l);
+            }
+        };
+        let (id, _) = self.cx.inst(key);
+        let r = if op == I::FnAddr {
+            let p = self.b.ins(Inst::FuncAddr(id));
+            self.b.cast(CastOp::PtrToInt, Type::I64, p)
+        } else {
+            let g = self.cx.stack_need(id);
+            let p = self.b.ins(Inst::GlobalAddr(g, 0));
+            self.b.load(Type::I64, p, 0, Mem::natural(Type::I64))
+        };
+        Place::Val(Vals::of(&[r]))
+    }
+}

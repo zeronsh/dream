@@ -82,6 +82,7 @@
 @intrinsic("atomic_xchg") pub fn atomic_xchg<T>(p: ptr<T>, x: T) -> T
 @intrinsic("atomic_cas") pub fn atomic_cas<T>(p: ptr<T>, expected: T, new: T) -> (T, bool)
 @intrinsic("fence") pub fn fence()
+@intrinsic("publish") pub fn publish()
 
 @intrinsic("syscall") pub fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
 @intrinsic("thread_ptr") pub fn thread_ptr() -> ptr<usize>

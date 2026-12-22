@@ -1,0 +1,1284 @@
+use crate::fx::*;
+use crate::layout::*;
+use crate::scan;
+use crate::ssa::*;
+use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, TrapCode, Type, UnOp as U, Value};
+use dream_thir::*;
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn dead_place(&mut self, l: Lay) -> Place {
+        if l.ssa { Place::Val(Vals::dead(l.n())) } else { Place::Mem(Addr::ptr(Value::NONE)) }
+    }
+    pub fn unit() -> Place {
+        Place::Val(Vals::EMPTY)
+    }
+
+    pub fn value(&mut self, e: ExprId) -> Vals {
+        let l = self.lay_of(e);
+        let p = self.eval(e, None);
+        self.read(p, l)
+    }
+    pub fn scalar(&mut self, e: ExprId) -> Value {
+        self.value(e).first().copied().unwrap_or(Value::NONE)
+    }
+    pub fn effect(&mut self, e: ExprId) {
+        self.eval(e, None);
+    }
+    pub fn eval_into(&mut self, e: ExprId, d: Addr) {
+        self.eval(e, Some(d));
+    }
+    pub fn eval(&mut self, e: ExprId, dst: Option<Addr>) -> Place {
+        let l = self.lay_of(e);
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let x = &self.body().exprs[e];
+        let old = std::mem::replace(&mut self.b.span, x.span);
+        let r = self.node(e, l, dst);
+        self.b.span = old;
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        match dst {
+            None => r,
+            Some(d) => {
+                let r = self.settle(r, l);
+                if !matches!(r, Place::Mem(a) if (a.base, a.off) == (d.base, d.off)) {
+                    self.put(d, r, l);
+                }
+                Place::Mem(d)
+            }
+        }
+    }
+    pub fn error_dst(&mut self, l: Lay, dst: Option<Addr>) -> Option<Addr> {
+        if l.ssa { None } else { Some(dst.unwrap_or_else(|| self.temp(l))) }
+    }
+    pub fn deliver(&mut self, j: JoinId, p: Place, l: Lay, dst: Option<Addr>) {
+        if self.b.dead() {
+            return;
+        }
+        match dst {
+            Some(d) if !l.ssa => {
+                let p = self.settle(p, l);
+                self.put(d, p, l);
+                self.b.goto(j, &[]);
+            }
+            _ => {
+                let v = self.read(p, l);
+                self.b.goto(j, &v);
+            }
+        }
+    }
+    pub fn merge_args(l: Lay) -> usize {
+        if l.ssa { l.n() } else { 0 }
+    }
+    pub fn collect(&mut self, j: JoinId, dst: Option<Addr>) -> Place {
+        let v = self.b.seal(j);
+        match dst {
+            Some(d) => Place::Mem(d),
+            None => Place::Val(v),
+        }
+    }
+
+    fn node(&mut self, e: ExprId, l: Lay, dst: Option<Addr>) -> Place {
+        let body = self.body();
+        let one = |v: Value| Place::Val(Vals::of(&[v]));
+        match body.exprs[e].kind {
+            ExprKind::Error => {
+                self.unsupported("this expression");
+                self.dead_place(l)
+            }
+            ExprKind::Int(v) => {
+                if l.comps[0].ty.is_float() {
+                    return one(self.float(l.comps[0].ty, v as f64));
+                }
+                one(self.b.iconst(l.comps[0].ty, v as i64))
+            }
+            ExprKind::Float(bits) => one(self.float(l.comps[0].ty, f64::from_bits(bits))),
+            ExprKind::Bool(v) => one(self.b.iconst(Type::B1, v as i64)),
+            ExprKind::Char(c) => one(self.b.iconst(Type::I32, c as i64)),
+            ExprKind::Str(s) => Place::Val(self.str_value(s.as_str())),
+            ExprKind::Bytes(s) => Place::Val(self.bytes_value(&latin(s.as_str()))),
+            ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } => {
+                let p = self.place(e);
+                match p {
+                    Place::Vars(_) | Place::Packed(..) => Place::Val(self.read(p, l)),
+                    Place::Mem(_) if l.ssa => Place::Val(self.read(p, l)),
+                    _ => p,
+                }
+            }
+            ExprKind::Const(d, args) => {
+                let args = self.mono_list(args);
+                self.constant(d, args, l)
+            }
+            ExprKind::ConstParam(p) => {
+                let n = self.mono(p).as_const().expect("a constant parameter without a value");
+                one(self.b.iconst(l.comps[0].ty, n as i64))
+            }
+            ExprKind::Comptime(x) => self.comptime(x, l),
+            ExprKind::FnItem(d, args) => {
+                let args = self.mono_list(args);
+                self.fn_item(d, args, l)
+            }
+            ExprKind::Interp { parts, scratch } => self.interp(parts, scratch, l, dst),
+            ExprKind::Unary(op, ov, a) => one(self.unary(e, op, ov, a)),
+            ExprKind::Binary(op, ov, a, b) => {
+                let ta = self.type_of(a);
+                let (pa, la) = self.operand(a);
+                let (pb, lb) = self.operand(b);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                if !matches!(la.kind, Kind::Scalar) || la.n() != 1 {
+                    return one(self.compare(op, pa, la, pb, lb));
+                }
+                let x = self.read(pa, la)[0];
+                let y = self.read(pb, lb)[0];
+                one(self.binary(e, op, ov, ta, x, y))
+            }
+            ExprKind::Logic(op, a, b) => {
+                if op == LogicOp::And && self.trivial(b) {
+                    let x = self.scalar(a);
+                    let y = self.scalar(b);
+                    return one(self.b.bin(B::And, x, y));
+                }
+                if op == LogicOp::Or && self.trivial(b) {
+                    let x = self.scalar(a);
+                    let y = self.scalar(b);
+                    return one(self.b.bin(B::Or, x, y));
+                }
+                self.truth(e)
+            }
+            ExprKind::Is(..) => self.truth(e),
+            ExprKind::Cast(a) => {
+                let from = self.type_of(a);
+                let v = self.scalar(a);
+                let to = l.ty;
+                one(self.numeric_cast(v, from, to))
+            }
+            ExprKind::Coerce(c, a) => self.coerce(c, a, l, dst),
+            ExprKind::Len(a) => {
+                let (p, al) = self.operand(a);
+                one(self.length(p, al))
+            }
+            ExprKind::Adt { variant, fields, base } => self.construct(e, l, variant, fields, base, dst),
+            ExprKind::Tuple(items) => {
+                let items = &body.expr_lists[items];
+                if l.ssa {
+                    let mut out = Vals::EMPTY;
+                    for i in items {
+                        self.value(*i).iter().for_each(|v| out.push(*v));
+                    }
+                    return Place::Val(out);
+                }
+                let d = dst.unwrap_or_else(|| self.temp(l));
+                for (k, i) in items.iter().enumerate() {
+                    self.eval_into(*i, d.add(l.fields()[k].off));
+                }
+                Place::Mem(d)
+            }
+            ExprKind::Array(items) => {
+                let Kind::Array { elem, .. } = l.kind else { panic!("array literal of type {:?}", l.ty) };
+                let items = &body.expr_lists[items];
+                if l.zero() {
+                    items.iter().for_each(|i| self.effect(*i));
+                    return Self::unit();
+                }
+                if items.len() >= 4
+                    && let Some(g) = self.static_array(items, elem)
+                {
+                    return Place::Mem(Addr::global(g));
+                }
+                let d = dst.unwrap_or_else(|| self.temp(l));
+                for (k, i) in items.iter().enumerate() {
+                    self.eval_into(*i, d.add(k as u32 * elem.stride()));
+                }
+                Place::Mem(d)
+            }
+            ExprKind::Repeat(v, _) => {
+                let Kind::Array { elem, count } = l.kind else { panic!("array literal of type {:?}", l.ty) };
+                if l.zero() {
+                    self.effect(v);
+                    return Self::unit();
+                }
+                let d = dst.unwrap_or_else(|| self.temp(l));
+                let x = self.eval(v, None);
+                let p = self.pointer(d);
+                let n = self.b.i64(count as i64);
+                self.fill(p, x, elem, n);
+                Place::Mem(d)
+            }
+            ExprKind::VecLit(items) => self.vec_literal(&body.expr_lists[items], l),
+            ExprKind::VecRepeat(v, n) => self.vec_repeat(v, n, l, dst),
+            ExprKind::Range { lo, hi, .. } => {
+                let mut out = Vals::EMPTY;
+                for x in [lo, hi] {
+                    if x.is_some() {
+                        self.value(x).iter().for_each(|v| out.push(*v));
+                    }
+                }
+                Place::Val(out)
+            }
+            ExprKind::Call { .. } => {
+                let out = self.frames[self.fr].out;
+                self.call(e, l, dst, out)
+            }
+            ExprKind::Intrinsic { op, targs, args } => {
+                let targs = self.mono_list(targs);
+                let args: Vec<ExprId> = body.expr_lists[args].to_vec();
+                self.intrinsic(op, targs, &args, l, dst)
+            }
+            ExprKind::Block { stmts, tail } => self.block(stmts, tail, l, dst),
+            ExprKind::If { cond, then, els } => {
+                let d = self.error_dst(l, dst);
+                let end = self.b.join(Self::merge_args(l));
+                let (t, f) = (self.b.join(0), self.b.join(0));
+                self.cond(cond, t, f);
+                self.b.seal(t);
+                let p = self.eval(then, d);
+                self.deliver(end, p, l, d);
+                self.b.seal(f);
+                let p = if els.is_some() { self.eval(els, d) } else { Self::unit() };
+                self.deliver(end, p, l, d);
+                self.collect(end, d)
+            }
+            ExprKind::Match { scrut, mode, arms } => {
+                let d = self.error_dst(l, dst);
+                let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
+                self.match_arms(p, sl, arms, l, d, mode == Mode::Move)
+            }
+            ExprKind::Loop { id, body: inner } => {
+                let d = self.error_dst(l, dst);
+                let brk = self.b.join(Self::merge_args(l));
+                self.b.loop_begin();
+                let cont = self.b.join(0);
+                self.scopes.push(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: d, lay: l });
+                self.with_scratch(inner, |s| s.eval(inner, None));
+                self.b.goto(cont, &[]);
+                self.scopes.pop();
+                self.b.seal(cont);
+                self.b.loop_end();
+                self.collect(brk, d)
+            }
+            ExprKind::While { id, cond, body: inner, .. } => {
+                let brk = self.b.join(0);
+                self.b.loop_begin();
+                let cont = self.b.join(0);
+                let enter = self.b.join(0);
+                if self.uses_scratch(cond) {
+                    let leave = self.b.join(0);
+                    let mark = self.scratch_mark();
+                    self.cond(cond, enter, leave);
+                    self.b.seal(leave);
+                    self.release_scratch(mark);
+                    self.b.goto(brk, &[]);
+                    self.b.seal(enter);
+                    self.release_scratch(mark);
+                } else {
+                    self.cond(cond, enter, brk);
+                    self.b.seal(enter);
+                }
+                self.scopes.push(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: None, lay: l });
+                self.with_scratch(inner, |s| s.eval(inner, None));
+                self.b.goto(cont, &[]);
+                self.scopes.pop();
+                self.b.seal(cont);
+                self.b.loop_end();
+                self.b.seal(brk);
+                Self::unit()
+            }
+            ExprKind::For { .. } => {
+                self.for_loop(e);
+                Self::unit()
+            }
+            ExprKind::Break { id, value } => {
+                let s = self.find_loop(id, true);
+                let Scope::Loop { dst: d, lay, .. } = self.scopes[s] else { unreachable!() };
+                let mut args = Vals::EMPTY;
+                if value.is_some() {
+                    match d {
+                        Some(d) => self.eval_into(value, d),
+                        None => args = self.value(value),
+                    }
+                }
+                args = if lay.ssa && !self.b.dead() { args } else { Vals::EMPTY };
+                self.exit(Exit::Break(s), &args);
+                self.dead_place(l)
+            }
+            ExprKind::Continue { id } => {
+                let s = self.find_loop(id, false);
+                self.exit(Exit::Continue(s), &[]);
+                self.dead_place(l)
+            }
+            ExprKind::Return(v) => {
+                self.return_value(v);
+                self.dead_place(l)
+            }
+            ExprKind::Fail { value, .. } => {
+                let vl = self.lay_of(value);
+                let p = self.eval(value, None);
+                let p = self.settle(p, vl);
+                let set = Ty::error_set(&[vl.ty]);
+                let sl = self.lay(set);
+                let target = self.frames[self.fr].fail;
+                let p = if sl.ty == vl.ty { p } else { self.as_single(p, vl) };
+                self.raise(p, sl, target);
+                self.dead_place(l)
+            }
+            ExprKind::Yield(v) => {
+                self.yield_value(v);
+                Self::unit()
+            }
+            ExprKind::Propagate { call, map } => self.propagate(call, map, dst),
+            ExprKind::PropagateOption(v) => {
+                let vl = self.lay_of(v);
+                let p = self.eval(v, None);
+                let (some, none) = (self.b.join(0), self.b.join(0));
+                self.switch_variant(p, vl, &[(1, some)], Some(none));
+                self.b.seal(none);
+                let Scope::Body { lay: rl, dst: rd, .. } = self.scopes[self.frames[self.fr].ret] else { unreachable!() };
+                let r = self.make_variant(rl, 0, &[], rd);
+                self.return_place(r);
+                self.b.seal(some);
+                self.variant_field(p, vl, 1, 0).0
+            }
+            ExprKind::PropagateResult { value, map } => {
+                let vl = self.lay_of(value);
+                let p = self.eval(value, None);
+                let (ok, err) = (self.b.join(0), self.b.join(0));
+                self.switch_variant(p, vl, &[(0, ok)], Some(err));
+                self.b.seal(err);
+                let (ep, el) = self.variant_field(p, vl, 1, 0);
+                self.propagate_result_error(ep, el, map);
+                self.b.seal(ok);
+                self.variant_field(p, vl, 0, 0).0
+            }
+            ExprKind::ToResult(call) => self.to_result(call, l, dst),
+            ExprKind::Catch { value, arms } => self.catch(value, arms, l, dst),
+            ExprKind::CatchResult { value, arms } => {
+                let d = self.error_dst(l, dst);
+                let vl = self.lay_of(value);
+                let p = self.eval(value, None);
+                let end = self.b.join(Self::merge_args(l));
+                let (ok, err) = (self.b.join(0), self.b.join(0));
+                self.switch_variant(p, vl, &[(0, ok)], Some(err));
+                self.b.seal(ok);
+                let (v, vfl) = self.variant_field(p, vl, 0, 0);
+                self.deliver(end, v, vfl, d);
+                self.b.seal(err);
+                let (ep, el) = self.variant_field(p, vl, 1, 0);
+                let r = self.match_arms(ep, el, arms, l, d, true);
+                self.deliver(end, r, l, d);
+                self.collect(end, d)
+            }
+            ExprKind::ElseFail { value, block } => {
+                let d = self.error_dst(l, dst);
+                let end = self.b.join(Self::merge_args(l));
+                let (join, scope) = self.push_catch(value);
+                let p = self.failing(value, d, scope);
+                self.scopes.pop();
+                self.deliver(end, p, l, d);
+                self.b.seal(join);
+                let p = self.eval(block, d);
+                self.deliver(end, p, l, d);
+                self.collect(end, d)
+            }
+            ExprKind::ElseOption { value, block } => self.else_variant(value, 1, block, l, dst),
+            ExprKind::ElseResult { value, block } => self.else_variant(value, 0, block, l, dst),
+            ExprKind::Closure(id) => {
+                if l.is_owned_fn() {
+                    return self.owned_closure(id);
+                }
+                let env = self.frames[self.fr].env;
+                self.known.push(Known::Closure { frame: self.fr, id, env, ty: l.ty });
+                Place::Known(self.known.len() as u32 - 1)
+            }
+            ExprKind::Assign { place, value } => {
+                self.assign(place, value);
+                Self::unit()
+            }
+            ExprKind::AssignOp { op, ov, place, value } => {
+                let ty = self.type_of(place);
+                let pl = self.lay(ty);
+                let p = self.place(place);
+                let y = self.scalar(value);
+                let x = self.read(p, pl);
+                if !self.b.dead() {
+                    let r = self.binary(e, op, ov, ty, x[0], y);
+                    self.write(p, pl, &[r]);
+                }
+                Self::unit()
+            }
+            ExprKind::Quant { forall, var, lo, hi, body } => one(self.quantifier(forall, var, lo, hi, body)),
+            ExprKind::Old(_) => {
+                self.unsupported("`old` in an assertion that needs a check at run time");
+                self.dead_place(l)
+            }
+        }
+    }
+
+    fn else_variant(&mut self, value: ExprId, good: u32, block: ExprId, l: Lay, dst: Option<Addr>) -> Place {
+        let d = self.error_dst(l, dst);
+        let vl = self.lay_of(value);
+        let p = self.eval(value, None);
+        let end = self.b.join(Self::merge_args(l));
+        let (ok, bad) = (self.b.join(0), self.b.join(0));
+        self.switch_variant(p, vl, &[(good, ok)], Some(bad));
+        self.b.seal(ok);
+        let (v, vfl) = self.variant_field(p, vl, good, 0);
+        self.deliver(end, v, vfl, d);
+        self.b.seal(bad);
+        let r = self.eval(block, d);
+        self.deliver(end, r, l, d);
+        self.collect(end, d)
+    }
+
+    pub fn as_single(&mut self, p: Place, vl: Lay) -> Place {
+        if vl.ssa { Place::Val(self.read(p, vl)) } else { p }
+    }
+
+    pub fn find_loop(&self, id: LoopId, brk: bool) -> usize {
+        self.scopes
+            .iter()
+            .rposition(|s| matches!(s, Scope::Loop { frame, id: i, brk: b, cont: c, .. } if *frame == self.fr && *i == id && if brk { b.is_some() } else { c.is_some() }))
+            .expect("jump out of a loop that is not open")
+    }
+
+    pub fn return_value(&mut self, v: ExprId) {
+        let s = self.frames[self.fr].ret;
+        let Scope::Body { dst, lay, .. } = self.scopes[s] else { unreachable!() };
+        let p = if v.is_some() { self.eval(v, dst) } else { Self::unit() };
+        if self.b.dead() {
+            return;
+        }
+        let args = if lay.ssa && v.is_some() { self.read(p, lay) } else { Vals::EMPTY };
+        self.exit(Exit::Return(s), &args);
+    }
+    pub fn return_place(&mut self, p: Place) {
+        let s = self.frames[self.fr].ret;
+        let Scope::Body { dst, lay, .. } = self.scopes[s] else { unreachable!() };
+        let mut args = Vals::EMPTY;
+        match dst {
+            Some(d) => self.put(d, p, lay),
+            None => args = self.read(p, lay),
+        }
+        self.exit(Exit::Return(s), &args);
+    }
+
+    pub fn operand(&mut self, e: ExprId) -> (Place, Lay) {
+        let l = self.lay_of(e);
+        let p = if self.is_place(e) { self.place(e) } else { self.eval(e, None) };
+        if self.b.dead() {
+            return (self.dead_place(l), l);
+        }
+        self.through(p, l)
+    }
+    pub fn moved(&mut self, e: ExprId) -> (Place, Lay) {
+        let l = self.lay_of(e);
+        let p = self.eval(e, None);
+        if self.b.dead() {
+            return (self.dead_place(l), l);
+        }
+        self.through(p, l)
+    }
+    pub fn is_place(&self, e: ExprId) -> bool {
+        match self.kind(e) {
+            ExprKind::Local(_) => true,
+            ExprKind::Field(x, _) => self.is_place(x),
+            ExprKind::Index(..) => true,
+            _ => false,
+        }
+    }
+
+    pub fn place(&mut self, e: ExprId) -> Place {
+        let want = self.lay_of(e);
+        if self.b.dead() {
+            return self.dead_place(want);
+        }
+        let here = self.body().exprs[e].span;
+        let old = std::mem::replace(&mut self.b.span, here);
+        let p = match self.kind(e) {
+            ExprKind::Local(l) => {
+                let b = self.bind_of(l);
+                self.fit(b.place, b.lay, want)
+            }
+            ExprKind::Field(x, i) => {
+                let xl = self.lay_of(x);
+                let p = self.place(x);
+                let (p, l) = self.through(p, xl);
+                if self.b.dead() {
+                    return self.dead_place(want);
+                }
+                let p = self.settle(p, l);
+                let (p, fl) = if l.is_enum() { self.variant_field(p, l, 0, i) } else { self.field(p, l, i) };
+                self.fit(p, fl, want)
+            }
+            ExprKind::Index(x, i) => {
+                let (p, l) = self.sequence(x);
+                let ity = self.type_of(i);
+                let i0 = self.scalar(i);
+                if self.b.dead() {
+                    return self.dead_place(want);
+                }
+                let i64_ = self.to_index(i0, ity);
+                let (ptr, n, el) = self.elements(p, l);
+                if !self.fact(e, fact::IN_BOUNDS) {
+                    let c = self.b.cmp(Cc::Ult, i64_, n);
+                    self.b.check(c, TrapCode::Bounds);
+                }
+                let a = self.elem_addr(ptr, i64_, el);
+                self.fit(Place::Mem(a), el, want)
+            }
+            ExprKind::Slice { base, lo, hi, inclusive } => {
+                let (p, l) = self.sequence(base);
+                let lo_v = if lo.is_some() { Some(self.index_value(lo)) } else { None };
+                let hi_v = if hi.is_some() { Some(self.index_value(hi)) } else { None };
+                if self.b.dead() {
+                    return self.dead_place(want);
+                }
+                let (ptr, n, el) = self.elements(p, l);
+                let proven = self.fact(e, fact::IN_BOUNDS);
+                let hi_v = match hi_v {
+                    Some(h) if inclusive => {
+                        if !proven {
+                            let c = self.b.cmp(Cc::Ult, h, n);
+                            self.b.check(c, TrapCode::Bounds);
+                        }
+                        let one = self.b.i64(1);
+                        Some(self.b.bin(B::Add, h, one))
+                    }
+                    Some(h) => {
+                        if !proven {
+                            let c = self.b.cmp(Cc::Ule, h, n);
+                            self.b.check(c, TrapCode::Bounds);
+                        }
+                        Some(h)
+                    }
+                    None => None,
+                };
+                let end = hi_v.unwrap_or(n);
+                match lo_v {
+                    None => Place::Val(self.pair(ptr, end)),
+                    Some(s) => {
+                        if !proven {
+                            let c = self.b.cmp(Cc::Ule, s, end);
+                            self.b.check(c, TrapCode::Bounds);
+                        }
+                        let a = self.elem_addr(ptr, s, el);
+                        let q = self.pointer(a);
+                        let len = self.b.bin(B::Sub, end, s);
+                        Place::Val(self.pair(q, len))
+                    }
+                }
+            }
+            _ => self.eval(e, None),
+        };
+        self.b.span = old;
+        p
+    }
+    pub fn pair(&mut self, a: Value, b: Value) -> Vals {
+        Vals::of(&[a, b])
+    }
+    pub fn fit(&mut self, p: Place, l: Lay, want: Lay) -> Place {
+        if l.ty == want.ty || matches!(want.ty.kind(), TyKind::MutRef(_)) || l.ssa && want.ssa && l.n() == want.n() && !matches!(l.ty.kind(), TyKind::MutRef(_) | TyKind::View(_)) {
+            return p;
+        }
+        if let TyKind::View(t) = want.ty.kind()
+            && t == l.ty
+            && !l.ssa
+        {
+            let Place::Mem(a) = self.settle(p, l) else { return self.dead_place(want) };
+            return Place::Val(Vals::of(&[self.pointer(a)]));
+        }
+        self.through(p, l).0
+    }
+    fn index_value(&mut self, e: ExprId) -> Value {
+        let t = self.type_of(e);
+        let v = self.scalar(e);
+        self.to_index(v, t)
+    }
+    pub fn to_index(&mut self, v: Value, t: Ty) -> Value {
+        let signed = matches!(t.kind(), TyKind::Int(i) if i.signed());
+        self.b.resize(v, Type::I64, signed)
+    }
+    pub fn sequence(&mut self, x: ExprId) -> (Place, Lay) {
+        let (p, l) = match self.kind(x) {
+            ExprKind::Coerce(Coercion::ArrayToSlice, a) => self.operand(a),
+            _ => self.operand(x),
+        };
+        (self.settle(p, l), l)
+    }
+    pub fn elements(&mut self, p: Place, l: Lay) -> (Value, Value, Lay) {
+        match (&l.kind, l.ty.kind()) {
+            (Kind::Array { elem, count }, _) => {
+                let ptr = match p {
+                    Place::Mem(a) => self.pointer(a),
+                    _ => self.dangling(elem),
+                };
+                (ptr, self.b.i64(*count as i64), *elem)
+            }
+            (_, TyKind::Slice(t)) => {
+                let v = self.read(p, l);
+                let e = self.lay(t);
+                (v[0], v[1], e)
+            }
+            (_, TyKind::Str) => {
+                let v = self.read(p, l);
+                let e = self.lay(Ty::U8);
+                (v[0], v[1], e)
+            }
+            (_, TyKind::Adt(d, args)) if d == self.cx.lang.vec => {
+                let v = self.vec_parts(p, l);
+                let e = self.lay(args[0]);
+                (v.0, v.1, e)
+            }
+            _ => panic!("{} is not a sequence", self.cx.p.ty_str(l.ty)),
+        }
+    }
+    fn vec_parts(&mut self, p: Place, l: Lay) -> (Value, Value) {
+        let (a, al) = self.field(p, l, 0);
+        let (b, bl) = self.field(p, l, 1);
+        let x = self.read(a, al);
+        let y = self.read(b, bl);
+        if self.b.dead() { (Value::NONE, Value::NONE) } else { (x[0], y[0]) }
+    }
+    pub fn dangling(&mut self, l: Lay) -> Value {
+        self.b.iconst(Type::PTR, l.align.max(1) as i64)
+    }
+    pub fn elem_addr(&mut self, ptr: Value, i: Value, el: Lay) -> Addr {
+        if el.zero() {
+            return Addr::ptr(ptr);
+        }
+        if let Some(c) = self.b.as_const(i)
+            && let Ok(off) = i32::try_from(c as i128 * el.size as i128)
+        {
+            return Addr { off, ..Addr::ptr(ptr) };
+        }
+        Addr::ptr(self.b.addr(ptr, i, el.stride(), 0))
+    }
+    pub fn length(&mut self, p: Place, l: Lay) -> Value {
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        self.elements(p, l).1
+    }
+
+    fn float(&mut self, t: Type, v: f64) -> Value {
+        if t == Type::F32 { self.b.fconst(t, (v as f32).to_bits() as u64) } else { self.b.fconst(t, v.to_bits()) }
+    }
+    pub fn bytes_value(&mut self, b: &[u8]) -> Vals {
+        let ptr = if b.is_empty() {
+            self.b.iconst(Type::PTR, 1)
+        } else {
+            let g = self.cx.bytes_global(b);
+            self.b.ins(dream_ir::Inst::GlobalAddr(g, 0))
+        };
+        let n = self.b.i64(b.len() as i64);
+        self.pair(ptr, n)
+    }
+    pub fn str_value(&mut self, s: &str) -> Vals {
+        self.bytes_value(s.as_bytes())
+    }
+
+    fn trivial(&self, e: ExprId) -> bool {
+        match self.kind(e) {
+            ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Char(_) => true,
+            ExprKind::Local(l) => matches!(self.frames[self.fr].binds[l.0 as usize], Some(Bind { place: Place::Val(_) | Place::Vars(_), .. })),
+            ExprKind::Unary(UnOp::Not, _, a) => self.trivial(a),
+            ExprKind::Binary(op, _, a, b) => {
+                matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or | BinOp::Xor)
+                    && self.trivial(a)
+                    && self.trivial(b)
+                    && !matches!(self.body().exprs[a].ty.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::Param(..) | TyKind::Assoc { .. })
+            }
+            _ => false,
+        }
+    }
+    fn truth(&mut self, e: ExprId) -> Place {
+        let end = self.b.join(1);
+        let (t, f) = (self.b.join(0), self.b.join(0));
+        self.cond(e, t, f);
+        for (j, v) in [(t, 1), (f, 0)] {
+            self.b.seal(j);
+            let c = self.b.iconst(Type::B1, v);
+            self.b.goto(end, &[c]);
+        }
+        Place::Val(self.b.seal(end))
+    }
+    pub fn cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
+        if self.b.dead() {
+            return;
+        }
+        match self.kind(e) {
+            ExprKind::Logic(op, a, b) => {
+                if self.trivial(b) && op != LogicOp::Implies {
+                    let v = self.eval(e, None);
+                    let v = self.read(v, self.cx.layout(Ty::BOOL));
+                    return self.b.branch(v[0], t, f, Hint::None);
+                }
+                let mid = self.b.join(0);
+                match op {
+                    LogicOp::And => self.cond(a, mid, f),
+                    LogicOp::Or => self.cond(a, t, mid),
+                    LogicOp::Implies => self.cond(a, mid, t),
+                }
+                self.b.seal(mid);
+                self.cond(b, t, f);
+            }
+            ExprKind::Unary(UnOp::Not, _, a) => self.cond(a, f, t),
+            ExprKind::Is(x, pat) => {
+                let (p, l) = self.operand(x);
+                self.test_pattern(p, l, pat, t, f, false);
+            }
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if matches!(self.cx.p.fns.get(&def).and_then(|s| s.intrinsic), Some(Intrinsic::Likely | Intrinsic::Unlikely)) => {
+                let likely = self.cx.p.sig(def).intrinsic == Some(Intrinsic::Likely);
+                let v = self.scalar(self.body().args[args][0].value);
+                self.b.branch(v, t, f, if likely { Hint::Likely } else { Hint::Unlikely });
+            }
+            _ => {
+                let v = self.scalar(e);
+                self.b.branch(v, t, f, Hint::None);
+            }
+        }
+    }
+
+    fn block(&mut self, stmts: dream_base::List<Stmt>, tail: ExprId, l: Lay, dst: Option<Addr>) -> Place {
+        let body = self.body();
+        let (depth, env) = (self.scopes.len(), self.frames[self.fr].env);
+        let deferred = body.stmts[stmts].iter().any(|s| match s.kind {
+            StmtKind::Defer(_) => true,
+            StmtKind::Provide { .. } => true,
+            _ => false,
+        });
+        let d = if deferred { self.error_dst(l, dst) } else { dst };
+        for s in &body.stmts[stmts] {
+            if self.b.dead() {
+                break;
+            }
+            self.b.span = s.span;
+            self.stmt(s);
+        }
+        let mut r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
+        if self.scopes.len() > depth {
+            if !self.b.dead() {
+                r = self.settle(r, l);
+                if l.ssa && !matches!(r, Place::Mem(_)) {
+                    r = Place::Val(self.read(r, l));
+                }
+            }
+            self.close_scopes(depth);
+        }
+        self.frames[self.fr].env = env;
+        if self.b.dead() { self.dead_place(l) } else { r }
+    }
+    pub fn close_scopes(&mut self, depth: usize) {
+        while self.scopes.len() > depth {
+            match self.scopes.pop().unwrap() {
+                Scope::Defer { frame, env, action, base, exits } => {
+                    let after = self.b.join_at(0, &base);
+                    self.run_action(frame, env, action);
+                    self.b.goto(after, &[]);
+                    for (ex, j) in exits {
+                        let v = self.b.seal(j);
+                        self.run_action(frame, env, action);
+                        self.exit(ex, &v);
+                    }
+                    self.b.seal(after);
+                }
+                Scope::Scratch { start } => self.release_scratch(start),
+                _ => panic!("unbalanced scopes"),
+            }
+        }
+    }
+    fn run_action(&mut self, frame: usize, env: u32, action: Action) {
+        if self.b.dead() {
+            return;
+        }
+        let (fr, e) = (self.fr, self.frames[frame].env);
+        self.fr = frame;
+        self.frames[frame].env = env;
+        match action {
+            Action::Expr(x) => {
+                self.with_scratch(x, |s| s.eval(x, None));
+            }
+            Action::Release { ty, addr } => self.release_handler(ty, addr),
+        }
+        self.frames[frame].env = e;
+        self.fr = fr;
+    }
+    pub fn defer(&mut self, action: Action) {
+        let (frame, env, base) = (self.fr, self.frames[self.fr].env, self.b.base());
+        self.scopes.push(Scope::Defer { frame, env, action, base, exits: vec![] });
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match s.kind {
+            StmtKind::Expr(e) => {
+                self.with_scratch(e, |s| s.eval(e, None));
+            }
+            StmtKind::Let { pat, init, els } => {
+                if init.is_none() {
+                    return self.declare_empty(pat);
+                }
+                self.with_scratch(init, |s| {
+                    let l = s.lay_of(init);
+                    if els.is_none() {
+                        let p = s.eval(init, None);
+                        if !s.b.dead() {
+                            s.bind(pat, p, l, true, &[]);
+                        }
+                        return Self::unit();
+                    }
+                    if s.iter_pattern(pat) {
+                        return s.let_iter_seq(pat, init, els);
+                    }
+                    let p = s.eval(init, None);
+                    let (yes, no) = (s.b.join(0), s.b.join(0));
+                    s.test_pattern(p, l, pat, yes, no, true);
+                    s.b.seal(no);
+                    s.effect(els);
+                    s.b.seal(yes);
+                    Self::unit()
+                });
+            }
+            StmtKind::Provide { service, handler, value } => self.provide(service, handler, value),
+            StmtKind::Defer(e) => self.defer(Action::Expr(e)),
+            StmtKind::Assert { cond, .. } => {
+                if !self.fact(cond, fact::HOLDS) {
+                    let (ok, bad) = (self.b.join(0), self.b.join(0));
+                    self.b.set_cold(bad);
+                    if self.is_simple_condition(cond) {
+                        let v = self.scalar(cond);
+                        self.b.check(v, TrapCode::Assert);
+                        self.b.goto(ok, &[]);
+                    } else {
+                        self.cond(cond, ok, bad);
+                    }
+                    self.b.seal(bad);
+                    self.b.trap(TrapCode::Assert);
+                    self.b.seal(ok);
+                }
+            }
+            StmtKind::Assume(_) => {}
+            StmtKind::Expect(e) => self.expect(e, s.span),
+        }
+    }
+    fn quantifier(&mut self, forall: bool, var: LocalId, lo: ExprId, hi: ExprId, body: ExprId) -> Value {
+        let (lo_type, first, end) = (self.type_of(lo), self.scalar(lo), self.scalar(hi));
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        let below = if matches!(lo_type.kind(), TyKind::Int(i) if i.signed()) { Cc::Slt } else { Cc::Ult };
+        let l = self.lay(lo_type);
+        let i = self.b.new_var(self.b.ty(first), first);
+        let (done, out) = (self.b.join(1), self.b.join(0));
+        self.b.loop_begin();
+        let cont = self.b.join(0);
+        let (inside, stop) = (self.b.join(0), self.b.join(0));
+        let at = self.b.get(i);
+        let c = self.b.cmp(below, at, end);
+        self.b.branch(c, inside, out, Hint::None);
+        self.b.seal(inside);
+        self.set_bind(var, Place::Val(Vals::of(&[at])), l);
+        let v = self.with_scratch(body, |s| Place::Val(s.value(body)));
+        let v = self.read(v, l);
+        let next = self.b.join(0);
+        let v = v.first().copied().unwrap_or(Value::NONE);
+        if forall { self.b.branch(v, next, stop, Hint::None) } else { self.b.branch(v, stop, next, Hint::None) }
+        self.b.seal(stop);
+        let found = self.b.iconst(Type::B1, !forall as i64);
+        self.b.goto(done, &[found]);
+        self.b.seal(next);
+        let one = self.b.iconst(self.b.ty(first), 1);
+        let after = self.b.bin(B::Add, at, one);
+        self.b.set(i, after);
+        self.b.goto(cont, &[]);
+        self.b.seal(cont);
+        self.b.loop_end();
+        self.b.seal(out);
+        let all = self.b.iconst(Type::B1, forall as i64);
+        self.b.goto(done, &[all]);
+        self.b.seal(done).first().copied().unwrap_or(Value::NONE)
+    }
+    fn is_simple_condition(&self, e: ExprId) -> bool {
+        !matches!(self.kind(e), ExprKind::Logic(..) | ExprKind::Is(..) | ExprKind::Unary(..))
+    }
+    fn declare_empty(&mut self, pat: PatId) {
+        if let PatKind::Bind { local, .. } = self.body().pats[pat].kind {
+            let t = self.body().locals[local].ty;
+            let t = self.mono(t);
+            let l = self.lay(t);
+            let pinned = self.frames[self.fr].info.pinned.contains(local.0 as usize);
+            let p = if l.ssa && !pinned {
+                let v: Vals = l.comps.iter().map(|c| self.zero_of(c.ty)).collect();
+                self.new_vars(l, &v)
+            } else {
+                Place::Mem(self.temp(l).kept())
+            };
+            self.set_bind(local, p, l);
+        }
+    }
+
+    fn mentions(&self, e: ExprId, l: LocalId, budget: &mut u32) -> bool {
+        if *budget == 0 || matches!(self.kind(e), ExprKind::Local(x) if x == l) {
+            return true;
+        }
+        *budget -= 1;
+        let mut found = false;
+        scan::children(self.body(), e, &mut |c| found = found || self.mentions(c, l, budget));
+        found
+    }
+    fn assign(&mut self, place: ExprId, value: ExprId) {
+        let l = self.lay_of(place);
+        if l.ssa {
+            let simple = matches!(self.kind(place), ExprKind::Local(_));
+            let early = if simple { Some(self.place(place)) } else { None };
+            let v = self.value(value);
+            let p = match early {
+                Some(p) => p,
+                None => self.place(place),
+            };
+            return self.write(p, l, &v);
+        }
+        let root = scan::root_local(self.body(), place);
+        let direct = matches!(self.kind(place), ExprKind::Local(_)) && root.is_some_and(|r| !self.mentions(value, r, &mut 64)) && !self.has_calls(value, &mut 64);
+        if direct && let Place::Mem(a) = self.place(place) {
+            return self.eval_into(value, a.kept());
+        }
+        let v = self.eval(value, None);
+        let v = self.settle(v, l);
+        if let (Place::Mem(d), Place::Mem(s)) = (self.place(place), v) {
+            self.copy(d, s, l, !s.temp);
+        }
+    }
+    fn has_calls(&self, e: ExprId, budget: &mut u32) -> bool {
+        if *budget == 0 || matches!(self.kind(e), ExprKind::Return(_) | ExprKind::Catch { .. } | ExprKind::CatchResult { .. } | ExprKind::ElseFail { .. } | ExprKind::ElseOption { .. } | ExprKind::ElseResult { .. } | ExprKind::Propagate { .. } | ExprKind::PropagateOption(_) | ExprKind::PropagateResult { .. } | ExprKind::Fail { .. } | ExprKind::Break { .. } | ExprKind::Continue { .. }) {
+            return true;
+        }
+        *budget -= 1;
+        let mut found = false;
+        scan::children(self.body(), e, &mut |c| found = found || self.has_calls(c, budget));
+        found
+    }
+
+    pub fn make_variant(&mut self, l: Lay, v: u32, fields: &[(Place, Lay)], dst: Option<Addr>) -> Place {
+        if l.ssa {
+            let vals: Vec<Vals> = fields.iter().map(|(p, l)| self.read(*p, l)).collect();
+            return Place::Val(self.pack_variant(l, v, &vals));
+        }
+        let d = dst.unwrap_or_else(|| self.temp(l));
+        for (k, (p, fl)) in fields.iter().enumerate() {
+            let p = self.settle(*p, fl);
+            self.put(d.add(l.variant(v).fields[k].off), p, fl);
+        }
+        self.set_tag(d, l, v);
+        Place::Mem(d)
+    }
+
+    fn construct(&mut self, e: ExprId, l: Lay, variant: u32, fields: dream_base::List<FieldInit>, base: ExprId, dst: Option<Addr>) -> Place {
+        let body = self.body();
+        let inits = &body.field_inits[fields];
+        let is_enum = l.is_enum();
+        let count = if is_enum { l.variant(variant).fields.len() } else { l.fields().len() };
+        let lay_at = |i: usize| if is_enum { (l.variant(variant).fields[i].lay, l.variant(variant).fields[i].off) } else { (l.fields()[i].lay, l.fields()[i].off) };
+        if l.ssa {
+            let mut vals: Vec<Option<Vals>> = vec![None; count];
+            for i in inits {
+                vals[i.field as usize] = Some(self.init_value(i, lay_at(i.field as usize).0));
+            }
+            if base.is_some() {
+                let (p, bl) = self.operand(base);
+                for k in 0..count {
+                    if vals[k].is_none() {
+                        let (q, ql) = self.field(p, bl, k as u32);
+                        vals[k] = Some(self.read(q, ql));
+                    }
+                }
+            }
+            if self.b.dead() {
+                return self.dead_place(l);
+            }
+            let vals: Vec<Vals> = vals.into_iter().enumerate().map(|(k, v)| v.unwrap_or_else(|| self.missing_field(e, k))).collect();
+            if is_enum {
+                return Place::Val(self.pack_variant(l, variant, &vals));
+            }
+            return Place::Val(vals.iter().flat_map(|v| v.iter().copied()).collect());
+        }
+        let d = match dst {
+            Some(d) if base.is_none() => d,
+            _ => self.temp(l),
+        };
+        let mut done = vec![false; count];
+        if base.is_some() {
+            let (p, bl) = self.operand(base);
+            self.put(d, p, bl);
+            done.fill(true);
+        }
+        for i in inits {
+            let (fl, off) = lay_at(i.field as usize);
+            if i.mode == Mode::Mut {
+                let v = self.init_value(i, fl);
+                self.store_all(d.add(off), fl, &v);
+            } else {
+                self.eval_into(i.value, d.add(off));
+            }
+            done[i.field as usize] = true;
+        }
+        if let Some(k) = done.iter().position(|x| !x) {
+            self.missing_field(e, k);
+        }
+        if is_enum {
+            self.set_tag(d, l, variant);
+        }
+        Place::Mem(d)
+    }
+    fn missing_field(&mut self, e: ExprId, k: usize) -> Vals {
+        panic!("field {k} of {} has no initializer", self.cx.p.ty_str(self.body().exprs[e].ty))
+    }
+    fn init_value(&mut self, i: &FieldInit, fl: Lay) -> Vals {
+        if i.mode != Mode::Mut {
+            return self.value(i.value);
+        }
+        let vl = self.lay_of(i.value);
+        let p = self.place(i.value);
+        if self.b.dead() {
+            return Vals::dead(fl.n());
+        }
+        if fl.n() == 2 {
+            let p = self.settle(p, vl);
+            let (a, n, _) = self.elements(p, vl);
+            return self.pair(a, n);
+        }
+        match p {
+            _ if vl.ty == fl.ty => self.read(p, vl),
+            Place::Mem(a) => Vals::of(&[self.pointer(a)]),
+            _ => {
+                self.unsupported("borrowing this value for a handler field");
+                Vals::dead(1)
+            }
+        }
+    }
+
+    fn coerce(&mut self, c: Coercion, a: ExprId, l: Lay, dst: Option<Addr>) -> Place {
+        match c {
+            Coercion::NeverToAny => {
+                self.effect(a);
+                self.b.unreachable();
+                self.dead_place(l)
+            }
+            Coercion::ArrayToSlice => {
+                let (p, al) = self.operand(a);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let p = match p {
+                    Place::Mem(_) => p,
+                    _ => self.settle(p, al),
+                };
+                let (ptr, n, _) = self.elements(p, al);
+                Place::Val(self.pair(ptr, n))
+            }
+            Coercion::VecToSlice => {
+                let (p, al) = self.operand(a);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let (x, y) = self.vec_parts(p, al);
+                Place::Val(self.pair(x, y))
+            }
+            Coercion::StringToStr => {
+                let (p, al) = self.operand(a);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let (p, vl) = self.field(p, al, 0);
+                let (x, y) = self.vec_parts(p, vl);
+                Place::Val(self.pair(x, y))
+            }
+            Coercion::ToView => {
+                let (p, al) = self.operand(a);
+                self.fit(p, al, l)
+            }
+            Coercion::StrToString | Coercion::SliceToVec => {
+                let v = self.value(a);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let zero = self.b.i64(0);
+                Place::Val(Vals::of(&[v[0], v[1], zero]))
+            }
+            Coercion::Subset => {
+                let al = self.lay_of(a);
+                let p = self.eval(a, None);
+                self.widen(p, al, l, dst)
+            }
+            Coercion::Closure | Coercion::Reveal => {
+                if l.is_owned_fn()
+                    && let ExprKind::Closure(id) = self.kind(a)
+                {
+                    return self.owned_closure(id);
+                }
+                self.eval(a, dst)
+            }
+        }
+    }
+
+    fn unary(&mut self, e: ExprId, op: UnOp, ov: Overflow, a: ExprId) -> Value {
+        let v = self.scalar(a);
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        let ty = self.b.ty(v);
+        match op {
+            UnOp::Not if ty == Type::B1 => self.b.not(v),
+            UnOp::Not | UnOp::BitNot => self.b.un(U::Not, v),
+            UnOp::Neg if ty.is_float() => self.b.un(U::FNeg, v),
+            UnOp::Neg => {
+                if ov == Overflow::Trap && !self.fact(e, fact::NO_OVERFLOW) {
+                    let z = self.b.iconst(ty, 0);
+                    return self.b.checked(CkOp::SSub, z, v);
+                }
+                self.b.un(U::Neg, v)
+            }
+        }
+    }
+
+    pub fn binary(&mut self, e: ExprId, op: BinOp, ov: Overflow, ty: Ty, x: Value, y: Value) -> Value {
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        let t = self.b.ty(x);
+        if t.is_float() {
+            return self.float_binary(op, x, y);
+        }
+        let signed = matches!(ty.kind(), TyKind::Int(i) if i.signed());
+        let trap = ov == Overflow::Trap;
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let (ck, plain, sat) = match (op, signed) {
+                    (BinOp::Add, true) => (CkOp::SAdd, B::Add, B::SAddSat),
+                    (BinOp::Add, false) => (CkOp::UAdd, B::Add, B::UAddSat),
+                    (BinOp::Sub, true) => (CkOp::SSub, B::Sub, B::SSubSat),
+                    (BinOp::Sub, false) => (CkOp::USub, B::Sub, B::USubSat),
+                    (_, true) => (CkOp::SMul, B::Mul, B::Mul),
+                    (_, false) => (CkOp::UMul, B::Mul, B::Mul),
+                };
+                match ov {
+                    Overflow::Trap if !self.fact(e, fact::NO_OVERFLOW) => self.b.checked(ck, x, y),
+                    Overflow::Saturate => self.b.bin(sat, x, y),
+                    _ => self.b.bin(plain, x, y),
+                }
+            }
+            BinOp::Div | BinOp::Rem => {
+                let c = self.b.as_const(y);
+                if !self.fact(e, fact::NONZERO) && !c.is_some_and(|c| c != 0) {
+                    let z = self.b.iconst(t, 0);
+                    let ok = self.b.cmp(Cc::Ne, y, z);
+                    self.b.check(ok, TrapCode::DivZero);
+                }
+                if signed && !self.fact(e, fact::NO_OVERFLOW) && !c.is_some_and(|c| c != -1) {
+                    let min = self.b.iconst(t, i64::MIN >> (64 - t.scalar_bits()));
+                    let m1 = self.b.iconst(t, -1);
+                    let a = self.b.cmp(Cc::Ne, x, min);
+                    let b = self.b.cmp(Cc::Ne, y, m1);
+                    let ok = self.b.bin(B::Or, a, b);
+                    self.b.check(ok, TrapCode::Overflow);
+                }
+                let o = match (op, signed) {
+                    (BinOp::Div, true) => B::SDiv,
+                    (BinOp::Div, false) => B::UDiv,
+                    (_, true) => B::SRem,
+                    (_, false) => B::URem,
+                };
+                self.b.bin(o, x, y)
+            }
+            BinOp::Shl | BinOp::Shr => {
+                let yt = self.b.ty(y);
+                if trap && !self.fact(e, fact::SHIFT_OK) {
+                    let n = self.b.iconst(yt, t.scalar_bits() as i64);
+                    let ok = if yt.scalar_bits() == 8 && t.scalar_bits() > 127 { self.b.iconst(Type::B1, 1) } else { self.b.cmp(Cc::Ult, y, n) };
+                    self.b.check(ok, TrapCode::Shift);
+                }
+                let y = self.b.resize(y, t, false);
+                self.b.bin(if op == BinOp::Shl { B::Shl } else if signed { B::AShr } else { B::LShr }, x, y)
+            }
+            BinOp::And => self.b.bin(B::And, x, y),
+            BinOp::Or => self.b.bin(B::Or, x, y),
+            BinOp::Xor => self.b.bin(B::Xor, x, y),
+            _ => {
+                let cc = int_cc(op, signed);
+                self.b.cmp(cc, x, y)
+            }
+        }
+    }
+    fn float_binary(&mut self, op: BinOp, x: Value, y: Value) -> Value {
+        let o = match op {
+            BinOp::Add => B::FAdd,
+            BinOp::Sub => B::FSub,
+            BinOp::Mul => B::FMul,
+            BinOp::Div => B::FDiv,
+            BinOp::Rem => return self.float_rem(x, y),
+            _ => {
+                let cc = match op {
+                    BinOp::Eq => Fcc::Eq,
+                    BinOp::Ne => Fcc::Ne,
+                    BinOp::Lt => Fcc::Lt,
+                    BinOp::Le => Fcc::Le,
+                    BinOp::Gt => Fcc::Gt,
+                    _ => Fcc::Ge,
+                };
+                return self.b.ins(dream_ir::Inst::Fcmp(cc, x, y));
+            }
+        };
+        self.b.bin(o, x, y)
+    }
+
+    pub fn numeric_cast(&mut self, v: Value, from: Ty, to: Ty) -> Value {
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        let (ft, tl) = (self.b.ty(v), self.lay(to));
+        let tt = tl.comps[0].ty;
+        let signed = |t: Ty| matches!(t.kind(), TyKind::Int(i) if i.signed());
+        match (ft.is_float(), tt.is_float()) {
+            (true, true) => match ft.scalar_bits().cmp(&tt.scalar_bits()) {
+                std::cmp::Ordering::Equal => v,
+                std::cmp::Ordering::Less => self.b.cast(CastOp::FpExt, tt, v),
+                std::cmp::Ordering::Greater => self.b.cast(CastOp::FpTrunc, tt, v),
+            },
+            (true, false) => self.b.cast(if signed(to) { CastOp::FpToSi } else { CastOp::FpToUi }, tt, v),
+            (false, true) => self.b.cast(if signed(from) { CastOp::SiToFp } else { CastOp::UiToFp }, tt, v),
+            (false, false) if tt == Type::B1 && ft != Type::B1 => {
+                let z = self.b.iconst(ft, 0);
+                self.b.cmp(Cc::Ne, v, z)
+            }
+            (false, false) => self.b.resize(v, tt, signed(from)),
+        }
+    }
+}
+
+pub fn int_cc(op: BinOp, signed: bool) -> Cc {
+    match (op, signed) {
+        (BinOp::Eq, _) => Cc::Eq,
+        (BinOp::Ne, _) => Cc::Ne,
+        (BinOp::Lt, true) => Cc::Slt,
+        (BinOp::Le, true) => Cc::Sle,
+        (BinOp::Gt, true) => Cc::Sgt,
+        (BinOp::Ge, true) => Cc::Sge,
+        (BinOp::Lt, false) => Cc::Ult,
+        (BinOp::Le, false) => Cc::Ule,
+        (BinOp::Gt, false) => Cc::Ugt,
+        (BinOp::Ge, false) => Cc::Uge,
+        _ => panic!("{op:?} is not a comparison"),
+    }
+}
+
+pub fn latin(s: &str) -> Vec<u8> {
+    s.chars().map(|c| c as u8).collect()
+}
+
+impl Layout {
+    pub fn is_owned_fn(&self) -> bool {
+        matches!(self.ty.kind(), TyKind::Fn(_))
+    }
+}

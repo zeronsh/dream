@@ -1,0 +1,320 @@
+use crate::abi::Pass;
+use crate::call::Operand;
+use crate::consts::WHOLE;
+use crate::cx::*;
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::*;
+use dream_base::FxHashMap;
+use dream_ir::{Function, Sig, Sym, Type};
+use dream_thir::*;
+
+pub struct Compiled {
+    pub f: Function,
+    pub sigs: Vec<Sig>,
+}
+
+pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
+    if key.part == Part::Next {
+        let m = cx.machine(Ty::new(TyKind::Opaque(key.def, key.args)));
+        return Compiled { f: m.f.clone(), sigs: m.sigs.clone() };
+    }
+    let abi = cx.inst(key).1;
+    let mut fx = Fx::new(cx, cache, abi);
+    fx.b.span = cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span);
+    let dst = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
+    fx.scopes.push(Scope::Body { join: None, dst, lay: abi.ret });
+    match key.part {
+        Part::Fn => fx.function(key),
+        Part::Closure(id) => fx.closure(key, id, false),
+        Part::OwnedCode(id) => fx.closure(key, id, true),
+        Part::Entry => fx.program_entry(false),
+        Part::TestEntry => fx.program_entry(true),
+        Part::TestTable => fx.test_table(),
+        Part::ConstEval(k) => fx.const_eval(key, k),
+        Part::Next => unreachable!(),
+    }
+    let Fx { b, sigs, .. } = fx;
+    let (f, forward) = b.take();
+    Compiled { f: crate::finish::finish(f, &forward, &mut [], &mut []), sigs }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    fn incoming(&mut self, i: usize, pinned: bool) -> Place {
+        let p = self.abi.params[i];
+        let at = p.at as usize;
+        match p.pass {
+            Pass::Pointer => Place::Mem(Addr::ptr(self.b.param(at))),
+            Pass::Value => Place::Val((0..p.lay.n()).map(|k| self.b.param(at + k)).collect()),
+            Pass::InOut => {
+                let v: Vals = (0..p.lay.n()).map(|k| self.b.param(at + k)).collect();
+                let place = if pinned {
+                    let t = self.temp(p.lay).kept();
+                    self.store_all(t, p.lay, &v);
+                    Place::Mem(t)
+                } else {
+                    self.new_vars(p.lay, &v)
+                };
+                self.outs.push(Bind { place, lay: p.lay });
+                place
+            }
+        }
+    }
+    fn handler_params(&mut self) -> u32 {
+        let mut env = NO_ENV;
+        for h in &self.abi.handlers {
+            let addr = h.at.map(|i| Addr::ptr(self.b.param(i as usize)));
+            env = self.env_push(env, h.service, h.ty, addr);
+        }
+        env
+    }
+    fn function(&mut self, key: InstKey) {
+        let env = self.handler_params();
+        if self.cx.p.body(key.def).is_none() {
+            return self.unsupported(&format!("calling `{}`, which has no checked body,", self.cx.p.path(key.def)));
+        }
+        self.fr = self.new_frame(key.def, key.args, env, 0, 0);
+        self.active.push(key.def);
+        let body = self.body();
+        for (i, l) in body.params.iter().enumerate() {
+            let pinned = self.frames[self.fr].info.pinned.contains(l.0 as usize);
+            let place = self.incoming(i, pinned);
+            let p = self.abi.params[i];
+            self.declare(*l, place, p.lay, p.mode == Mode::Move);
+        }
+        let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
+        let r = self.eval_body(dst);
+        self.return_place(r);
+    }
+    fn closure(&mut self, key: InstKey, id: u32, owned: bool) {
+        self.fr = self.new_frame(key.def, key.args, NO_ENV, 0, 0);
+        let env = self.incoming(0, false);
+        let el = self.lay(Ty::new(TyKind::Closure(key.def, id, key.args)));
+        let env = match env {
+            Place::Val(v) if owned => Place::Mem(Addr::ptr(v[0])),
+            p => p,
+        };
+        self.open_closure(key.def, id, key.args, env, el);
+        let c = &self.body().closures[ClosureId(id)];
+        let ops: Vec<Operand> = (1..self.abi.params.len())
+            .map(|i| {
+                let pinned = self.frames[self.fr].info.pinned.contains(c.params[i - 1].local.0 as usize);
+                Operand { place: self.incoming(i, pinned), lay: self.abi.params[i].lay, mode: self.abi.params[i].mode }
+            })
+            .collect();
+        self.closure_params(c, &ops);
+        let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
+        let r = self.with_scratch(c.body, |s| s.eval(c.body, dst));
+        self.return_place(r);
+    }
+    fn const_eval(&mut self, key: InstKey, k: u32) {
+        let to = self.abi.params[0].at as usize;
+        let to = Addr::ptr(self.b.param(to));
+        self.fr = self.new_frame(key.def, key.args, NO_ENV, 0, 0);
+        self.root_handler(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
+        let e = if k == WHOLE { self.body().value.0 } else { ExprId(k) };
+        self.eval_into(e, to);
+        self.b.ret(&[]);
+    }
+
+    fn root_handler(&mut self, service: Ty) {
+        let mut e = self.frames[self.fr].env;
+        while e != NO_ENV {
+            if self.envs[e as usize].service == service {
+                return;
+            }
+            e = self.envs[e as usize].parent;
+        }
+        let TyKind::Service(d, _) = service.kind() else { unreachable!() };
+        let Some(im) = self.cx.p.services.get(&d).and_then(|s| s.root_handler) else {
+            return self.unsupported(&format!("a default handler for `{}`", self.cx.p.ty_str(service)));
+        };
+        let h = self.cx.p.impls[&im].ty;
+        for n in self.cx.handler_needs(service, h) {
+            self.root_handler(n);
+        }
+        let record = self.cx.handler_type(service, h, &|n| self.env_type(n));
+        let addr = self.make_record(service, record, |s, at| s.default_value(h, at));
+        self.frames[self.fr].env = self.env_push(self.frames[self.fr].env, service, record, addr);
+    }
+    fn default_value(&mut self, h: Ty, at: Option<Addr>) {
+        let l = self.lay(h);
+        let TyKind::Adt(d, args) = h.kind() else { panic!("a handler must be a struct") };
+        let adt = &self.cx.p.adts[&d];
+        for (i, f) in adt.variants[0].fields.iter().enumerate() {
+            let fl = l.fields()[i].lay;
+            let Some(thunk) = f.default else {
+                return self.unsupported(&format!("the default handler `{}`, whose field `{}` has no default value,", self.cx.p.ty_str(h), f.name));
+            };
+            let to = at.map(|a| a.add(l.fields()[i].off));
+            let out = self.frames[self.fr].out;
+            let r = self.call_def(thunk, args, vec![], fl, to.filter(|_| !fl.ssa), out);
+            if let Some(t) = to {
+                self.put(t, r, fl);
+            }
+        }
+    }
+
+    fn call_guarded(&mut self, key: DefId, ops: Vec<Operand>, report: impl FnOnce(&mut Self, Place, Lay)) {
+        let needs = self.cx.needs(key, &[]);
+        for n in &needs {
+            self.root_handler(*n);
+        }
+        let env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
+        let args = self.full_args(&[], &env);
+        let errs = Ty::error_set(&crate::abi::fn_errors(self.cx, key, args));
+        let el = self.lay(errs);
+        let after = self.b.join(0);
+        let dst = self.error_dst(el, None);
+        let join = self.b.join(Self::merge_args(el));
+        self.b.set_cold(join);
+        self.scopes.push(Scope::Catch { join, set: errs, lay: el, dst, next: 0 });
+        let scope = self.scopes.len() - 1;
+        let unit = self.lay(Ty::UNIT);
+        self.call_inst(InstKey { def: key, part: Part::Fn, args }, &ops, &env, unit, None, scope);
+        self.scopes.pop();
+        self.b.goto(after, &[]);
+        let v = self.b.seal(join);
+        if !self.b.dead() {
+            report(self, dst.map_or(Place::Val(v), Place::Mem), el);
+            self.b.goto(after, &[]);
+        }
+        self.b.seal(after);
+    }
+    fn report_error(&mut self, p: Place, l: Lay) {
+        let TyKind::ErrorSet(ts) = l.ty.kind() else { unreachable!() };
+        let end = self.b.join(0);
+        let joins: Vec<(u32, JoinId)> = (0..ts.len() as u32).map(|i| (i, self.b.join(0))).collect();
+        self.switch_variant(p, l, &joins, None);
+        let unit = self.lay(Ty::UNIT);
+        for (i, j) in joins {
+            self.b.seal(j);
+            if self.b.dead() {
+                continue;
+            }
+            let (q, ql) = self.variant_field(p, l, i, 0);
+            let q = if ql.ssa { Place::Val(self.read(q, ql)) } else { q };
+            let lang = self.cx.lang;
+            let shown = self.find_method(lang.display, "fmt", ql.ty).map(|_| lang.fail_display).or_else(|| self.find_method(lang.debug, "debug", ql.ty).map(|_| lang.fail_debug));
+            match shown {
+                Some(f) => {
+                    self.call_def(f, intern_tys(&[ql.ty]), vec![Operand { place: q, lay: ql, mode: Mode::Read }], unit, None, 0);
+                }
+                None => {
+                    let name = self.str_value(&self.cx.p.ty_str(ql.ty));
+                    let sl = self.lay(Ty::STR);
+                    self.call_def(lang.fail_name, &[], vec![Operand { place: Place::Val(name), lay: sl, mode: Mode::Read }], unit, None, 0);
+                }
+            }
+            self.b.goto(end, &[]);
+        }
+        self.b.seal(end);
+    }
+
+    fn bare_frame(&mut self, def: DefId) {
+        self.fr = self.new_frame(def, &[], NO_ENV, 0, 0);
+    }
+    fn program_entry(&mut self, tests: bool) {
+        let lang = self.cx.lang;
+        let never = self.lay(Ty::NEVER);
+        if tests {
+            return self.tests_entry(never);
+        }
+        let main = self.cx.p.main.unwrap();
+        self.bare_frame(main);
+        let mut ops = vec![];
+        let strs = self.lay(Ty::slice(Ty::STR));
+        if !self.cx.p.sig(main).params.is_empty() {
+            let r = self.call_def(lang.rt_args, &[], vec![], strs, None, 0);
+            ops.push(Operand { place: Place::Val(self.read(r, strs)), lay: strs, mode: Mode::Read });
+        }
+        let depth = self.scopes.len();
+        let zero = self.b.iconst(Type::I32, 0);
+        let code = self.b.new_var(Type::I32, zero);
+        self.call_guarded(main, ops, |s, p, l| {
+            s.report_error(p, l);
+            let one = s.b.iconst(Type::I32, 1);
+            s.b.set(code, one);
+        });
+        if !self.b.dead() {
+            self.close_scopes(depth);
+            let c = self.b.get(code);
+            let il = self.lay(Ty::I32);
+            self.call_def(lang.rt_exit, &[], vec![Operand { place: Place::Val(Vals::of(&[c])), lay: il, mode: Mode::Read }], never, None, 0);
+            self.b.unreachable();
+        } else {
+            self.scopes.truncate(depth);
+        }
+    }
+    fn tests_entry(&mut self, never: Lay) {
+        self.bare_frame(self.cx.lang.run_tests);
+        let sl = self.lay(Ty::STR);
+        let tests = self.cx.tests();
+        let mut g = dream_ir::Global { data: vec![0; 16 * tests.len()], align_log2: 3, ..Default::default() };
+        for (i, t) in tests.iter().enumerate() {
+            let name = self.cx.p.defs[*t].name;
+            if name.as_str().is_empty() {
+                g.data[16 * i] = 1;
+            } else {
+                g.relocs.push((16 * i as u32, Sym::Global(self.cx.bytes_global(name.as_str().as_bytes())), 0));
+            }
+            g.data[16 * i + 8..16 * i + 16].copy_from_slice(&(name.as_str().len() as u64).to_le_bytes());
+        }
+        let ptr = if tests.is_empty() { self.dangling(sl) } else { self.pointer(Addr::global(self.cx.global(g))) };
+        let n = self.b.i64(tests.len() as i64);
+        let table = Ty::new(TyKind::Closure(DefId::NONE, TEST_TABLE, &[]));
+        let (names, tl) = (self.lay(Ty::slice(Ty::STR)), self.lay(table));
+        let ops = vec![Operand { place: Place::Val(self.pair(ptr, n)), lay: names, mode: Mode::Read }, Operand { place: Self::unit(), lay: tl, mode: Mode::Read }];
+        self.call_def(self.cx.lang.run_tests, intern_tys(&[table]), ops, never, None, 0);
+        self.b.unreachable();
+    }
+    fn test_table(&mut self) {
+        let i = self.b.param(self.abi.params[0].at as usize);
+        let tests = self.cx.tests();
+        if tests.is_empty() {
+            return self.b.ret(&[]);
+        }
+        let end = self.b.join(0);
+        let joins: Vec<(i64, JoinId)> = (0..tests.len()).map(|k| (k as i64, self.b.join(0))).collect();
+        self.b.switch(i, &joins, Some(end));
+        for ((_, j), t) in joins.into_iter().zip(&tests) {
+            self.b.seal(j);
+            if self.b.dead() {
+                continue;
+            }
+            self.bare_frame(*t);
+            let depth = self.scopes.len();
+            self.call_guarded(*t, vec![], |s, p, l| {
+                s.report_error(p, l);
+                let span = s.cx.p.defs[*t].span;
+                let place = s.cx.place_of(span);
+                let args = ["the test to end without an error", "", "", &place].map(|x| s.str_value(x));
+                let sl = s.lay(Ty::STR);
+                let ops = args.iter().map(|v| Operand { place: Place::Val(*v), lay: sl, mode: Mode::Read }).collect();
+                let unit = s.lay(Ty::UNIT);
+                s.call_def(s.cx.lang.expect_failed, &[], ops, unit, None, 0);
+            });
+            if self.b.dead() {
+                self.scopes.truncate(depth);
+            } else {
+                self.close_scopes(depth);
+            }
+            self.b.goto(end, &[]);
+        }
+        self.b.seal(end);
+        self.b.ret(&[]);
+    }
+}
+
+pub fn assemble_names(cx: &Cx, order: &[dream_ir::FuncId]) -> Vec<String> {
+    let mut seen: FxHashMap<String, u32> = FxHashMap::default();
+    order
+        .iter()
+        .map(|f| {
+            let name = cx.name_of(&cx.inst_of(*f).key);
+            let n = seen.entry(name.clone()).or_insert(0);
+            *n += 1;
+            if *n == 1 { name } else { format!("{name}#{n}") }
+        })
+        .collect()
+}

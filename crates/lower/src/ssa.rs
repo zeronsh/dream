@@ -1,0 +1,877 @@
+use dream_base::{FxHashMap, List, Span};
+use dream_interp::sem;
+use dream_ir::*;
+
+#[derive(Clone, Copy)]
+pub struct Vals {
+    n: u8,
+    v: [Value; 8],
+}
+impl Vals {
+    pub const EMPTY: Vals = Vals { n: 0, v: [Value::NONE; 8] };
+    pub fn of(s: &[Value]) -> Vals {
+        let mut r = Vals::EMPTY;
+        r.v[..s.len()].copy_from_slice(s);
+        r.n = s.len() as u8;
+        r
+    }
+    pub fn dead(n: usize) -> Vals {
+        Vals { n: n as u8, ..Vals::EMPTY }
+    }
+    pub fn push(&mut self, v: Value) {
+        self.v[self.n as usize] = v;
+        self.n += 1;
+    }
+}
+impl std::ops::Deref for Vals {
+    type Target = [Value];
+    fn deref(&self) -> &[Value] {
+        &self.v[..self.n as usize]
+    }
+}
+impl std::ops::DerefMut for Vals {
+    fn deref_mut(&mut self) -> &mut [Value] {
+        &mut self.v[..self.n as usize]
+    }
+}
+impl FromIterator<Value> for Vals {
+    fn from_iter<I: IntoIterator<Item = Value>>(it: I) -> Vals {
+        let mut r = Vals::EMPTY;
+        it.into_iter().for_each(|v| r.push(v));
+        r
+    }
+}
+impl std::fmt::Debug for Vals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+pub type Var = u32;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct JoinId(pub u32);
+
+const JUMP: u32 = 0;
+struct Edge {
+    block: Block,
+    succ: u32,
+    args: Vals,
+    delta: Vec<(Var, Value)>,
+}
+struct Join {
+    mark: u32,
+    vars: u32,
+    loops: u32,
+    nargs: u32,
+    open: bool,
+    cold: bool,
+    edges: Vec<Edge>,
+}
+struct Phi {
+    var: Var,
+    param: Value,
+    entry: Value,
+    entry_level: u32,
+}
+struct Loop {
+    header: Block,
+    entry: Block,
+    mark: u32,
+    vars: u32,
+    phis: Vec<Phi>,
+    exits: Vec<(JoinId, u32)>,
+}
+struct Undo {
+    var: Var,
+    value: Value,
+    level: u32,
+}
+
+pub struct Ssa {
+    pub f: Function,
+    pub cur: Block,
+    pub span: Span,
+    state: Vec<Value>,
+    types: Vec<Type>,
+    level: Vec<u32>,
+    journal: Vec<Undo>,
+    joins: Vec<Join>,
+    loops: Vec<Loop>,
+    forward: FxHashMap<Value, Value>,
+    stamp: Vec<(u32, u32)>,
+    epoch: u32,
+    consts: [(Type, i64, Block, Value); 16],
+    slot_addrs: [(Slot, i32, Block, Value); 8],
+    spare: Vec<Vec<(Var, Value)>>,
+    spare_edges: Vec<Vec<Edge>>,
+}
+
+pub struct Mark(u32);
+#[derive(Clone, Copy, Debug)]
+pub struct BaseMark {
+    mark: u32,
+    vars: u32,
+    loops: u32,
+}
+
+impl Ssa {
+    pub fn new(sig: Sig, attrs: FuncAttrs) -> Ssa {
+        let mut f = Function { sig, attrs, ..Function::default() };
+        let entry = f.add_block();
+        for i in 0..f.sig.params.len() {
+            let ty = f.sig.params[i].ty;
+            f.add_param(entry, ty);
+        }
+        Ssa {
+            f,
+            cur: entry,
+            span: Span::NONE,
+            state: vec![],
+            types: vec![],
+            level: vec![],
+            journal: vec![],
+            joins: vec![],
+            loops: vec![],
+            forward: FxHashMap::default(),
+            stamp: vec![],
+            epoch: 0,
+            consts: [(Type::B1, 0, Block::NONE, Value::NONE); 16],
+            slot_addrs: [(Slot::NONE, 0, Block::NONE, Value::NONE); 8],
+            spare: vec![],
+            spare_edges: vec![],
+        }
+    }
+    pub fn dead(&self) -> bool {
+        self.cur.is_none()
+    }
+    pub fn param(&self, i: usize) -> Value {
+        self.f.blocks[Function::ENTRY].params[i]
+    }
+    pub fn fresh_block(&mut self) -> Block {
+        self.cur = self.f.add_block();
+        self.cur
+    }
+    pub fn take(self) -> (Function, FxHashMap<Value, Value>) {
+        (self.f, self.forward)
+    }
+
+    pub fn new_var(&mut self, ty: Type, v: Value) -> Var {
+        let id = self.state.len() as Var;
+        self.state.push(v);
+        self.types.push(ty);
+        self.level.push(self.loops.len() as u32);
+        self.stamp.push((0, 0));
+        id
+    }
+    pub fn var_type(&self, v: Var) -> Type {
+        self.types[v as usize]
+    }
+    pub fn var_count(&self) -> u32 {
+        self.state.len() as u32
+    }
+    pub fn get(&mut self, v: Var) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        self.read(v)
+    }
+    fn read(&mut self, v: Var) -> Value {
+        let at = self.loops.len() as u32;
+        if self.level[v as usize] < at {
+            for l in self.level[v as usize]..at {
+                let entry = self.state[v as usize];
+                let header = self.loops[l as usize].header;
+                let param = self.f.add_param(header, self.types[v as usize]);
+                self.loops[l as usize].phis.push(Phi { var: v, param, entry, entry_level: l });
+                self.state[v as usize] = param;
+            }
+            self.level[v as usize] = at;
+        }
+        self.state[v as usize]
+    }
+    pub fn set(&mut self, v: Var, value: Value) {
+        if self.dead() {
+            return;
+        }
+        let i = v as usize;
+        self.journal.push(Undo { var: v, value: self.state[i], level: self.level[i] });
+        self.state[i] = value;
+        self.level[i] = self.loops.len() as u32;
+    }
+    pub fn mark(&self) -> Mark {
+        Mark(self.journal.len() as u32)
+    }
+    pub fn rollback(&mut self, m: &Mark) {
+        self.undo_to(m.0);
+    }
+    fn undo_to(&mut self, mark: u32) {
+        while self.journal.len() > mark as usize {
+            let u = self.journal.pop().unwrap();
+            self.state[u.var as usize] = u.value;
+            self.level[u.var as usize] = u.level;
+        }
+    }
+    fn next_epoch(&mut self) -> u32 {
+        self.epoch += 1;
+        self.epoch
+    }
+    pub fn resolve(&self, mut v: Value) -> Value {
+        if self.forward.is_empty() {
+            return v;
+        }
+        while let Some(n) = self.forward.get(&v) {
+            v = *n;
+        }
+        v
+    }
+
+    pub fn join(&mut self, nargs: usize) -> JoinId {
+        self.join_with(nargs, self.state.len() as u32)
+    }
+    pub fn exit_join(&mut self, nargs: usize) -> JoinId {
+        self.join_with(nargs, 0)
+    }
+    fn join_with(&mut self, nargs: usize, vars: u32) -> JoinId {
+        let base = BaseMark { vars, ..self.base() };
+        self.join_at(nargs, &base)
+    }
+    pub fn base(&self) -> BaseMark {
+        BaseMark { mark: self.journal.len() as u32, vars: self.state.len() as u32, loops: self.loops.len() as u32 }
+    }
+    pub fn join_at(&mut self, nargs: usize, base: &BaseMark) -> JoinId {
+        let id = JoinId(self.joins.len() as u32);
+        let edges = self.spare_edges.pop().unwrap_or_default();
+        self.joins.push(Join { mark: base.mark, vars: base.vars, loops: base.loops, nargs: nargs as u32, open: true, cold: false, edges });
+        id
+    }
+    pub fn set_cold(&mut self, j: JoinId) {
+        self.joins[j.0 as usize].cold = true;
+    }
+    pub fn reached(&self, j: JoinId) -> bool {
+        !self.joins[j.0 as usize].edges.is_empty()
+    }
+    fn record(&mut self, j: JoinId, block: Block, succ: u32, args: &[Value]) {
+        let e = self.next_epoch();
+        let (mark, vars, depth) = {
+            let jn = &self.joins[j.0 as usize];
+            debug_assert!(jn.open && jn.nargs as usize == args.len(), "edge to a closed join or with {} instead of {} arguments", args.len(), jn.nargs);
+            (jn.mark, jn.vars, jn.loops)
+        };
+        let mut delta = self.spare.pop().unwrap_or_default();
+        if vars > 0 {
+            for u in &self.journal[mark as usize..] {
+                let i = u.var as usize;
+                if u.var < vars && self.stamp[i].0 != e {
+                    self.stamp[i].0 = e;
+                    delta.push((u.var, self.state[i]));
+                }
+            }
+            let n = self.joins[j.0 as usize].edges.len() as u32;
+            for l in &mut self.loops[depth as usize..] {
+                l.exits.push((j, n));
+            }
+        }
+        self.joins[j.0 as usize].edges.push(Edge { block, succ, args: Vals::of(args), delta });
+    }
+    pub fn goto(&mut self, j: JoinId, args: &[Value]) {
+        if self.dead() {
+            return;
+        }
+        self.record(j, self.cur, JUMP, args);
+        self.cur = Block::NONE;
+    }
+    pub fn branch(&mut self, cond: Value, then: JoinId, els: JoinId, hint: Hint) {
+        self.branch_with(cond, then, &[], els, &[], hint)
+    }
+    pub fn branch_with(&mut self, cond: Value, then: JoinId, targs: &[Value], els: JoinId, eargs: &[Value], hint: Hint) {
+        if self.dead() {
+            return;
+        }
+        if let Some(c) = self.as_const(cond) {
+            return if c != 0 { self.goto(then, targs) } else { self.goto(els, eargs) };
+        }
+        let none = Target { block: Block::NONE, args: List::EMPTY };
+        let b = self.cur;
+        self.record(then, b, 1, targs);
+        self.record(els, b, 2, eargs);
+        self.term(Term::Br { cond, then: none, els: none, hint });
+    }
+    pub fn switch(&mut self, val: Value, cases: &[(i64, JoinId)], default: Option<JoinId>) {
+        if self.dead() {
+            return;
+        }
+        if let Some(c) = self.as_const(val) {
+            match cases.iter().find(|x| x.0 == c).map(|x| x.1).or(default) {
+                Some(j) => self.goto(j, &[]),
+                None => self.unreachable(),
+            }
+            return;
+        }
+        let (cases, default) = match default {
+            Some(d) => (cases, d),
+            None => (&cases[..cases.len() - 1], cases[cases.len() - 1].1),
+        };
+        if cases.is_empty() {
+            return self.goto(default, &[]);
+        }
+        if let [(k, j)] = *cases {
+            let k = self.iconst(self.f.ty(val), k);
+            let c = self.cmp(Cc::Eq, val, k);
+            return self.branch(c, j, default, Hint::None);
+        }
+        let b = self.cur;
+        let none = Target { block: Block::NONE, args: List::EMPTY };
+        for (i, (_, j)) in cases.iter().enumerate() {
+            self.record(*j, b, 1 + i as u32, &[]);
+        }
+        self.record(default, b, 0, &[]);
+        let list = self.f.cases.extend(cases.iter().map(|(k, _)| (*k, none)));
+        self.term(Term::Switch { val, cases: list, default: none });
+    }
+
+    pub fn seal(&mut self, j: JoinId) -> Vals {
+        let jn = &mut self.joins[j.0 as usize];
+        debug_assert!(jn.open, "join sealed twice");
+        jn.open = false;
+        debug_assert!(jn.loops as usize == self.loops.len(), "join sealed at another loop depth");
+        let (mark, nargs, cold) = (jn.mark, jn.nargs as usize, jn.cold);
+        let mut edges = std::mem::take(&mut jn.edges);
+        while self.joins.last().is_some_and(|j| !j.open) {
+            self.joins.pop();
+        }
+        self.undo_to(mark);
+        if edges.is_empty() {
+            self.cur = Block::NONE;
+            self.spare_edges.push(edges);
+            return Vals::dead(nargs);
+        }
+        if edges.len() == 1 {
+            let mut e = edges.pop().unwrap();
+            let jump = e.succ == JUMP && self.f.blocks[e.block].term == Term::None;
+            self.cur = if jump { e.block } else { self.f.add_block() };
+            if !jump {
+                self.patch(e.block, e.succ, self.cur, &[]);
+                self.f.blocks[self.cur].cold = cold;
+            }
+            for (v, x) in e.delta.drain(..) {
+                self.set(v, x);
+            }
+            self.spare.push(e.delta);
+            self.spare_edges.push(edges);
+            return e.args;
+        }
+        let b = self.f.add_block();
+        self.f.blocks[b].cold = cold;
+        self.cur = b;
+        let mut out = Vals::EMPTY;
+        let mut outgoing: Vec<Vec<Value>> = vec![vec![]; edges.len()];
+        for k in 0..nargs {
+            let first = self.resolve(edges[0].args[k]);
+            if edges.iter().all(|e| self.resolve(e.args[k]) == first) {
+                out.push(first);
+                continue;
+            }
+            let ty = self.f.ty(first);
+            out.push(self.f.add_param(b, ty));
+            for (e, o) in edges.iter().zip(&mut outgoing) {
+                o.push(e.args[k]);
+            }
+        }
+        let ep = self.next_epoch();
+        let mut columns: Vec<Var> = vec![];
+        for e in &edges {
+            for (v, _) in &e.delta {
+                let s = &mut self.stamp[*v as usize];
+                if s.0 != ep {
+                    *s = (ep, columns.len() as u32);
+                    columns.push(*v);
+                }
+            }
+        }
+        if !columns.is_empty() {
+            let n = columns.len();
+            let mut grid = vec![Value::NONE; n * edges.len()];
+            for (r, e) in edges.iter().enumerate() {
+                for (v, x) in &e.delta {
+                    grid[r * n + self.stamp[*v as usize].1 as usize] = *x;
+                }
+            }
+            for (c, v) in columns.iter().enumerate() {
+                let mut same = true;
+                let mut first = Value::NONE;
+                for r in 0..edges.len() {
+                    let mut x = grid[r * n + c];
+                    if x.is_none() {
+                        x = self.read(*v);
+                        grid[r * n + c] = x;
+                    }
+                    let x = self.resolve(x);
+                    if r == 0 {
+                        first = x;
+                    }
+                    same &= x == first;
+                }
+                if same {
+                    self.set(*v, first);
+                    continue;
+                }
+                let p = self.f.add_param(b, self.types[*v as usize]);
+                for (r, o) in outgoing.iter_mut().enumerate() {
+                    o.push(grid[r * n + c]);
+                }
+                self.set(*v, p);
+            }
+        }
+        for (mut e, o) in edges.drain(..).zip(outgoing) {
+            self.patch(e.block, e.succ, b, &o);
+            e.delta.clear();
+            self.spare.push(e.delta);
+        }
+        self.spare_edges.push(edges);
+        out
+    }
+    fn patch(&mut self, from: Block, succ: u32, to: Block, args: &[Value]) {
+        let args = self.f.vals.extend(args.iter().copied());
+        let t = Target { block: to, args };
+        let f = &mut self.f;
+        match (&mut f.blocks[from].term, succ) {
+            (x @ Term::None, JUMP) => *x = Term::Jump(t),
+            (Term::Br { then, .. }, 1) => *then = t,
+            (Term::Br { els, .. }, 2) => *els = t,
+            (Term::Switch { default, .. }, 0) => *default = t,
+            (Term::Switch { cases, .. }, n) => f.cases[*cases][n as usize - 1].1 = t,
+            (t, s) => panic!("no successor {s} in {t:?}"),
+        }
+    }
+
+    pub fn loop_begin(&mut self) {
+        debug_assert!(!self.dead());
+        let entry = self.cur;
+        let header = self.f.add_block();
+        self.loops.push(Loop { header, entry, mark: self.journal.len() as u32, vars: self.state.len() as u32, phis: vec![], exits: vec![] });
+        self.cur = header;
+    }
+    pub fn loop_end(&mut self) {
+        let latch = self.cur;
+        let depth = self.loops.len();
+        let (mark, vars, header) = {
+            let l = &self.loops[depth - 1];
+            (l.mark, l.vars, l.header)
+        };
+        let ep = self.next_epoch();
+        let mut back: Vec<(Var, Value)> = vec![];
+        if latch.is_some() {
+            for u in &self.journal[mark as usize..] {
+                let i = u.var as usize;
+                if u.var < vars && self.stamp[i].0 != ep {
+                    self.stamp[i].0 = ep;
+                    back.push((u.var, self.state[i]));
+                }
+            }
+        }
+        self.undo_to(mark);
+        let mut l = self.loops.pop().unwrap();
+        for p in &l.phis {
+            self.state[p.var as usize] = p.entry;
+            self.level[p.var as usize] = p.entry_level;
+        }
+        let ep = self.next_epoch();
+        for (k, p) in l.phis.iter().enumerate() {
+            self.stamp[p.var as usize] = (ep, k as u32);
+        }
+        let mut backs: Vec<Value> = l.phis.iter().map(|p| p.param).collect();
+        for (v, x) in back {
+            let s = self.stamp[v as usize];
+            if s.0 == ep {
+                backs[s.1 as usize] = x;
+            } else {
+                let param = self.f.add_param(header, self.types[v as usize]);
+                l.phis.push(Phi { var: v, param, entry: Value::NONE, entry_level: 0 });
+                backs.push(x);
+            }
+        }
+        for p in &mut l.phis {
+            if p.entry.is_none() || p.entry_level < self.loops.len() as u32 {
+                p.entry = self.read(p.var);
+            }
+        }
+        let mut real: Vec<bool> = vec![latch.is_some(); l.phis.len()];
+        loop {
+            let mut changed = false;
+            for (k, p) in l.phis.iter().enumerate() {
+                if !self.forward.contains_key(&p.param) && {
+                    let b = self.resolve(backs[k]);
+                    !real[k] || b == p.param || b == self.resolve(p.entry)
+                } {
+                    self.forward.insert(p.param, p.entry);
+                    real[k] = false;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let (mut kept, mut eargs, mut bargs) = (vec![], vec![], vec![]);
+        for (k, p) in l.phis.iter().enumerate() {
+            if real[k] {
+                self.f.values[p.param].def = Def::Param(header, kept.len() as u32);
+                kept.push(p.param);
+                eargs.push(p.entry);
+                bargs.push(backs[k]);
+            }
+        }
+        self.f.blocks[header].params = kept;
+        self.patch(l.entry, JUMP, header, &eargs);
+        if latch.is_some() {
+            self.patch(latch, JUMP, header, &bargs);
+        }
+        for (j, n) in l.exits {
+            let ep = self.next_epoch();
+            let jn = &mut self.joins[j.0 as usize];
+            let vars = jn.vars;
+            let e = &mut jn.edges[n as usize];
+            for (v, _) in &e.delta {
+                self.stamp[*v as usize].0 = ep;
+            }
+            for (k, p) in l.phis.iter().enumerate() {
+                if real[k] && p.var < vars && self.stamp[p.var as usize].0 != ep {
+                    e.delta.push((p.var, p.param));
+                }
+            }
+        }
+        self.cur = Block::NONE;
+    }
+
+    pub fn term(&mut self, t: Term) {
+        if self.dead() {
+            return;
+        }
+        let b = &mut self.f.blocks[self.cur];
+        debug_assert_eq!(b.term, Term::None);
+        b.term = t;
+        b.term_span = self.span;
+        self.cur = Block::NONE;
+    }
+    pub fn unreachable(&mut self) {
+        self.term(Term::Unreachable);
+    }
+    pub fn trap(&mut self, c: TrapCode) {
+        self.term(Term::Trap(c));
+    }
+    pub fn ret(&mut self, v: &[Value]) {
+        let l = self.f.vals.extend(v.iter().copied());
+        self.term(Term::Ret(l));
+    }
+    pub fn fail(&mut self, v: &[Value]) {
+        let l = self.f.vals.extend(v.iter().copied());
+        self.term(Term::Fail(l));
+    }
+    pub fn invoke(&mut self, callee: Callee, args: &[Value], rets: &[Type], errs: &[Type]) -> Option<(Vals, Block, Vals)> {
+        if self.dead() {
+            return None;
+        }
+        let (ok, err) = (self.f.add_block(), self.f.add_block());
+        let r: Vals = rets.iter().map(|t| self.f.add_param(ok, *t)).collect();
+        let e: Vals = errs.iter().map(|t| self.f.add_param(err, *t)).collect();
+        let args = self.f.vals.extend(args.iter().copied());
+        self.term(Term::Invoke { callee, args, ok: Target { block: ok, args: List::EMPTY }, err: Target { block: err, args: List::EMPTY } });
+        self.cur = ok;
+        Some((r, err, e))
+    }
+    pub fn call(&mut self, callee: Callee, args: &[Value], rets: &[Type]) -> Vals {
+        if self.dead() {
+            return Vals::dead(rets.len());
+        }
+        let l = self.f.vals.extend(args.iter().copied());
+        let i = self.f.make_inst(Inst::Call(callee, l), rets, self.span);
+        self.f.blocks[self.cur].insts.push(i);
+        self.f.insts[i].results().collect()
+    }
+
+    pub fn emit(&mut self, op: Inst) -> InstId {
+        debug_assert!(!self.dead());
+        let tys = self.f.result_types(&op).expect("calls have their own function");
+        let i = self.f.make_inst(op, tys.as_slice(), self.span);
+        self.f.blocks[self.cur].insts.push(i);
+        i
+    }
+    pub fn ins(&mut self, op: Inst) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        let i = self.emit(op);
+        self.f.insts[i].first
+    }
+    pub fn ins2(&mut self, op: Inst) -> (Value, Value) {
+        if self.dead() {
+            return (Value::NONE, Value::NONE);
+        }
+        let i = self.emit(op);
+        let v = self.f.insts[i].first;
+        (v, Value(v.0 + 1))
+    }
+    pub fn vconst(&mut self, ty: Type, bytes: &[u8]) -> Value {
+        let c = self.f.consts.push(bytes.into());
+        self.ins(Inst::Vconst(ty, c))
+    }
+    pub fn iconst(&mut self, ty: Type, v: i64) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        let v = if ty == Type::B1 { v & 1 } else { sem::sx(v as u64, ty.scalar_bits()) };
+        let k = (v as usize ^ (v as usize >> 7) ^ (ty.0 as usize) << 1) & 15;
+        let c = self.consts[k];
+        if c.0 == ty && c.1 == v && c.2 == self.cur {
+            return c.3;
+        }
+        let r = self.ins(Inst::Iconst(ty, v));
+        self.consts[k] = (ty, v, self.cur, r);
+        r
+    }
+    pub fn i64(&mut self, v: i64) -> Value {
+        self.iconst(Type::I64, v)
+    }
+    pub fn fconst(&mut self, ty: Type, bits: u64) -> Value {
+        self.ins(Inst::Fconst(ty, bits))
+    }
+    pub fn slot(&mut self, size: u64, align: u32) -> Slot {
+        self.f.slots.push(SlotData { size: size as u32, align_log2: align.trailing_zeros() as u8 })
+    }
+    pub fn slot_addr(&mut self, s: Slot, off: i32) -> Value {
+        let k = (s.0 as usize + (off as usize >> 3)) & 7;
+        let c = self.slot_addrs[k];
+        if c.0 == s && c.1 == off && c.2 == self.cur && !self.dead() {
+            return c.3;
+        }
+        let r = self.ins(Inst::SlotAddr(s, off));
+        self.slot_addrs[k] = (s, off, self.cur, r);
+        r
+    }
+    pub fn as_const(&self, v: Value) -> Option<i64> {
+        if v.is_none() { None } else { self.f.as_iconst(self.resolve(v)) }
+    }
+    fn as_fconst(&self, v: Value) -> Option<u64> {
+        match self.f.def_inst(self.resolve(v)) {
+            Some(Inst::Fconst(_, b)) => Some(b),
+            _ => None,
+        }
+    }
+    pub fn ty(&self, v: Value) -> Type {
+        self.f.ty(v)
+    }
+    fn raw(&self, ty: Type, v: i64) -> u64 {
+        v as u64 & sem::mask(ty.scalar_bits())
+    }
+
+    pub fn bin(&mut self, op: BinOp, a: Value, b: Value) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        let ty = self.f.ty(a);
+        if ty.is_vector() {
+            return self.ins(Inst::Bin(op, a, b));
+        }
+        if op.is_float() {
+            if let (Some(x), Some(y)) = (self.as_fconst(a), self.as_fconst(b))
+                && let Some(r) = sem::bin(op, ty, x, y)
+                && !sem::is_nan(ty, r)
+            {
+                return self.fconst(ty, r);
+            }
+            return self.ins(Inst::Bin(op, a, b));
+        }
+        let (ca, cb) = (self.as_const(a), self.as_const(b));
+        if let (Some(x), Some(y)) = (ca, cb)
+            && let Some(r) = sem::bin(op, ty, self.raw(ty, x), self.raw(ty, y))
+        {
+            return self.iconst(ty, sem::sx(r, ty.scalar_bits().max(8)));
+        }
+        let (a, b, cb) = if ca.is_some() && op.commutative() { (b, a, ca) } else { (a, b, cb) };
+        use BinOp::*;
+        let ones = if ty == Type::B1 { 1 } else { -1 };
+        match (op, cb) {
+            (Add | Sub | Or | Xor | Shl | LShr | AShr | Rotl | Rotr, Some(0)) => a,
+            (Mul | UDiv | SDiv, Some(1)) if ty != Type::B1 => a,
+            (Mul | And, Some(0)) => b,
+            (And, Some(m)) if m == ones => a,
+            (Or, Some(m)) if m == ones => b,
+            _ if a == b && matches!(op, And | Or) => a,
+            _ => self.ins(Inst::Bin(op, a, b)),
+        }
+    }
+    pub fn un(&mut self, op: UnOp, a: Value) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        let ty = self.f.ty(a);
+        if let Some(x) = self.as_const(a)
+            && !ty.is_vector()
+        {
+            let r = sem::un(op, ty, self.raw(ty, x));
+            return self.iconst(ty, sem::sx(r, ty.scalar_bits().max(8)));
+        }
+        if ty == Type::F64
+            && op == UnOp::FNeg
+            && let Some(x) = self.as_fconst(a)
+        {
+            return self.fconst(ty, x ^ 1 << 63);
+        }
+        self.ins(Inst::Un(op, a))
+    }
+    pub fn not(&mut self, a: Value) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        if self.f.ty(a) == Type::B1
+            && let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(a)
+            && !self.f.ty(x).is_vector()
+        {
+            return self.cmp(cc.negate(), x, y);
+        }
+        let one = self.iconst(Type::B1, 1);
+        self.bin(BinOp::Xor, a, one)
+    }
+    pub fn cmp(&mut self, cc: Cc, a: Value, b: Value) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        let ty = self.f.ty(a);
+        if ty.is_vector() {
+            return self.ins(Inst::Cmp(cc, a, b));
+        }
+        let (ca, cb) = (self.as_const(a), self.as_const(b));
+        if let (Some(x), Some(y)) = (ca, cb) {
+            let n = ty.scalar_bits();
+            let r = sem::cmp(cc, n, self.raw(ty, x), self.raw(ty, y));
+            return self.iconst(Type::B1, r as i64);
+        }
+        if a == b {
+            return self.iconst(Type::B1, sem::cmp(cc, 64, 0, 0) as i64);
+        }
+        if ty == Type::B1 && matches!(cc, Cc::Eq | Cc::Ne) {
+            if let Some(y) = cb {
+                return if (y != 0) == (cc == Cc::Eq) { a } else { self.not(a) };
+            }
+            let x = self.bin(BinOp::Xor, a, b);
+            return if cc == Cc::Ne { x } else { self.not(x) };
+        }
+        if ca.is_some() { self.ins(Inst::Cmp(cc.swap(), b, a)) } else { self.ins(Inst::Cmp(cc, a, b)) }
+    }
+    pub fn cast(&mut self, op: CastOp, to: Type, a: Value) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        let from = self.f.ty(a);
+        if from.is_vector() {
+            return self.ins(Inst::Cast(op, to, a));
+        }
+        if let Some(x) = self.as_const(a) {
+            let r = sem::cast(op, from, to, self.raw(from, x));
+            return if to.is_float() { self.fconst(to, r) } else { self.iconst(to, sem::sx(r, to.scalar_bits().max(8))) };
+        }
+        if let Some(x) = self.as_fconst(a) {
+            let r = sem::cast(op, from, to, x);
+            if !to.is_float() {
+                return self.iconst(to, sem::sx(r, to.scalar_bits()));
+            }
+            if !sem::is_nan(to, r) {
+                return self.fconst(to, r);
+            }
+        }
+        self.ins(Inst::Cast(op, to, a))
+    }
+    pub fn resize(&mut self, a: Value, to: Type, signed: bool) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        let from = self.f.ty(a);
+        match from.scalar_bits().cmp(&to.scalar_bits()) {
+            std::cmp::Ordering::Equal => a,
+            std::cmp::Ordering::Less => self.cast(if signed { CastOp::Sext } else { CastOp::Zext }, to, a),
+            std::cmp::Ordering::Greater => self.cast(CastOp::Trunc, to, a),
+        }
+    }
+    pub fn select(&mut self, c: Value, a: Value, b: Value) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        match self.as_const(c) {
+            Some(0) => b,
+            Some(_) => a,
+            None if a == b => a,
+            None => self.ins(Inst::Select(c, a, b)),
+        }
+    }
+    pub fn check(&mut self, c: Value, code: TrapCode) {
+        if self.dead() {
+            return;
+        }
+        match self.as_const(c) {
+            Some(0) => self.trap(code),
+            Some(_) => {}
+            None => {
+                self.emit(Inst::Check(c, code));
+            }
+        }
+    }
+    pub fn assume(&mut self, c: Value) {
+        if !self.dead() && self.as_const(c).is_none() {
+            self.emit(Inst::Assume(c));
+        }
+    }
+    pub fn checked(&mut self, op: CkOp, a: Value, b: Value) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        let ty = self.f.ty(a);
+        if let (Some(x), Some(y)) = (self.as_const(a), self.as_const(b)) {
+            let n = ty.scalar_bits();
+            let signed = matches!(op, CkOp::SAdd | CkOp::SSub | CkOp::SMul);
+            let w = |v: i64| if signed { v as i128 } else { self.raw(ty, v) as i128 };
+            let r = match op.wrapping() {
+                BinOp::Add => w(x) + w(y),
+                BinOp::Sub => w(x) - w(y),
+                _ => w(x) * w(y),
+            };
+            let fits = if signed { r >= -(1 << (n - 1)) && r < 1 << (n - 1) } else { r >= 0 && r < 1 << n };
+            if fits {
+                return self.iconst(ty, sem::sx(r as u64, n));
+            }
+            self.trap(TrapCode::Overflow);
+            return Value::NONE;
+        }
+        let zero = |v: Option<i64>| v == Some(0);
+        match op.wrapping() {
+            BinOp::Add if zero(self.as_const(a)) => return b,
+            BinOp::Add | BinOp::Sub if zero(self.as_const(b)) => return a,
+            BinOp::Mul if self.as_const(b) == Some(1) => return a,
+            BinOp::Mul if self.as_const(a) == Some(1) => return b,
+            _ => {}
+        }
+        self.ins(Inst::Ck(op, a, b))
+    }
+    pub fn load(&mut self, ty: Type, p: Value, off: i32, mem: Mem) -> Value {
+        self.ins(Inst::Load(ty, p, off, mem))
+    }
+    pub fn store(&mut self, v: Value, p: Value, off: i32, mem: Mem) {
+        if !self.dead() {
+            self.emit(Inst::Store(v, p, off, mem));
+        }
+    }
+    pub fn addr(&mut self, base: Value, index: Value, scale: u32, disp: i32) -> Value {
+        if self.dead() {
+            return Value::NONE;
+        }
+        if index.is_some()
+            && let Some(i) = self.as_const(index)
+            && let Ok(d) = i32::try_from(i as i128 * scale as i128 + disp as i128)
+        {
+            return self.addr(base, Value::NONE, 1, d);
+        }
+        if index.is_none() && disp == 0 {
+            return base;
+        }
+        self.ins(Inst::Addr { base, index, scale, disp })
+    }
+}
