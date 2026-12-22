@@ -1,5 +1,4 @@
-std.simd.scan 1
-std.sort.[T].partition 2
+std.sort.[T].partition 1
 std.sort.[T].select 1
 std.sort.[T].sort 2
 std.sort.[T].sort_by 1

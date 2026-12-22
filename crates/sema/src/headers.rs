@@ -295,6 +295,8 @@ impl Cx<'_> {
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
                             if Some(&t.def) == self.p.lang.items.get(&sym::COPY) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
+                            } else if self.p.defs[t.def].sealed && !self.in_std(d) {
+                                diags.push(Diag::error("E0103", a.tys[of].span, format!("only std can implement `{}`", self.p.defs[t.def].name)).note("its methods and the types built on it work on the numbers of the machine; implement `Num` instead"));
                             }
                             target = ImplOf::Trait(t);
                             ok = self_ty != Ty::ERROR;

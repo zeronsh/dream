@@ -398,7 +398,8 @@ pub fn link(p: &Program<'_>, options: Options) -> Result<Vec<u8>, LinkError> {
     assert_eq!(p.code.len(), m.decls.len());
     let entry = m.entry.ok_or(LinkError::NoEntry)?;
     let live = reachable(p, entry)?;
-    let total: u64 = live.functions.iter().map(|f| p.code[f.0 as usize].as_ref().map_or(0, |c| (c.bytes.len() + c.rodata.len()) as u64 + 4096)).sum();
+    let at_most = |c: &CodeRef<'_>| (c.bytes.len() + c.rodata.len()) as u64 + (16 << c.align_log2) + c.rodata_align as u64;
+    let total: u64 = live.functions.iter().map(|f| at_most(code_of(p, *f))).sum();
     if total >= ADDRESS_LIMIT {
         return Err(LinkError::TooLarge);
     }

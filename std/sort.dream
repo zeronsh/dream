@@ -524,8 +524,7 @@ impl<T> [T] {
         var left = 0usize
         if n > 0 { with_space(p, n, 0) |_| { left = unstable_partition(p, n, goes_left) } }
         assume permutation(old(self), self)
-        assume left <= self.len
-        left
+        if left < n { left } else { n }
     }
     pub fn is_sorted(self) -> bool
         where T: Ord
@@ -749,5 +748,101 @@ test "order of equal elements at every size" {
         wide.sort_by_key(|p| p[0])
         for i in 1..v.len { expect v[i - 1] < v[i] }
         for i in 1..wide.len { expect wide[i - 1] < wide[i] }
+    }
+}
+
+struct Answers {
+    given: [bool; 64] = [false; 64]
+    asked: usize = 0
+    most: usize = 0
+}
+impl Answers {
+    fn ask(mut self) -> bool {
+        let at = self.asked % 64
+        self.asked += 1
+        if self.asked > self.most {
+            self.most = self.asked
+            self.given[at] = false
+        }
+        self.given[at]
+    }
+    fn change(mut self) -> bool {
+        var n = self.asked
+        self.asked = 0
+        while n > 0 {
+            n -= 1
+            if !self.given[n % 64] {
+                self.given[n % 64] = true
+                self.most = n + 1
+                return true
+            }
+        }
+        false
+    }
+}
+
+fn is_every_index(xs: [u32]) -> bool {
+    var seen = 0u64
+    for x in xs { seen |= 1 << x }
+    seen == (1 << xs.len as u32) - 1
+}
+
+test "every sequence of answers keeps every element" {
+    for n in 1..9usize {
+        for kind in 0..5u32 {
+            var answers = Answers {}
+            loop {
+                var few = [0u32; 8]
+                for i in 0..8usize { few[i] = i as u32 }
+                match kind {
+                    0 => few[..n].sort_by(|_, _| if answers.ask() { Less } else { Greater })
+                    1 => {
+                        var space = [0u32; 32]
+                        sort_few(slice_ptr(few), n, slice_ptr(space), |_, _| answers.ask())
+                    }
+                    2 => {
+                        var space = [0u32; 32]
+                        stable_partition(slice_ptr(few), n, slice_ptr(space), |_| answers.ask())
+                        few[..n].partition(|_| answers.ask())
+                    }
+                    3 => {
+                        var space = [0u32; 32]
+                        merge(slice_ptr(few), n / 2, n, slice_ptr(space), |_, _| answers.ask())
+                        merge(slice_ptr(few), n / 3, n, slice_ptr(space), |_, _| answers.ask())
+                    }
+                    _ => {
+                        if n > 5 { break }
+                        heap_sort(slice_ptr(few), n, |_, _| answers.ask())
+                    }
+                }
+                if !is_every_index(few[..n]) { expect few[..n] == [] }
+                if !answers.change() { break }
+            }
+        }
+    }
+}
+
+fn sorts_right(n: usize, value: fn(u32) -> u32) -> bool {
+    var few = [(0u32, 0u32); 32]
+    var space = few
+    var spare = few
+    for i in 0..n { few[i] = (value(i as u32), i as u32) }
+    spare[..n].copy_from(few[..n])
+    sort_few(slice_ptr(few), n, slice_ptr(space), |a, b| a.0 < b.0)
+    let middle = spare[..n].partition(|x| x.0 == 0)
+    var right = middle <= n
+    for i in 0..n { right &= (spare[i].0 == 0) == (i < middle) }
+    for i in 1..n { right &= few[i - 1] < few[i] }
+    right
+}
+
+test "every small input is sorted" {
+    for n in 1..18usize {
+        for bits in 0..1u32 << n as u32 {
+            if !sorts_right(n, |i| bits >> i & 1) { expect n == 0 && bits == 0 }
+        }
+    }
+    for digits in 0..1u32 << 16 {
+        if !sorts_right(8, |i| digits >> i * 2 & 3) { expect digits == 0 }
     }
 }

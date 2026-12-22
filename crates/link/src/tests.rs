@@ -313,6 +313,46 @@ fn large_programs_link_identically_on_every_run() {
 }
 
 #[test]
+fn programs_use_all_of_the_address_space() {
+    let program = |size: u64| {
+        let mut c = Case::default();
+        let f = c.function("main", &[&[0xc7, 0x04, 0x25, 0, 0, 0, 0, 5, 0, 0, 0, 0x8b, 0x3d, 0, 0, 0, 0], &EXIT]);
+        let g = c.module.globals.push(Global { name: "g".into(), zeroed: size, writable: true, ..Default::default() });
+        c.reloc(f, 3, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(g)), size as i64 - 4);
+        c.reloc(f, 13, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(g)), size as i64 - 8);
+        c
+    };
+    let (mut fits, mut too_large) = (1u64, 1 << 31);
+    while too_large - fits > 1 {
+        let middle = fits + (too_large - fits) / 2;
+        match program(middle).link(Options::default()) {
+            Ok(_) => fits = middle,
+            Err(e) => {
+                assert_eq!(e, LinkError::TooLarge);
+                too_large = middle;
+            }
+        }
+    }
+    assert!(fits > (1 << 31) - (8 << 20));
+    assert_eq!(program(fits).run(), (5, "".into(), "".into()));
+}
+
+#[test]
+fn a_million_small_functions_fit() {
+    let mut c = Case::default();
+    let main = c.function("main", &[&[0xe8, 0, 0, 0, 0], &mov_edi(3), &EXIT]);
+    let count = 1_000_000;
+    let mut last = main;
+    for i in 0..count {
+        let f = c.function(&format!("f{i}"), &[&[0xe9, 0, 0, 0, 0]]);
+        c.reloc(last, 1, RelocKind::Pc32, RelocTarget::Sym(Sym::Func(f)), -4);
+        last = f;
+    }
+    c.at(last).bytes = vec![0xc3];
+    assert_eq!(c.run(), (3, "".into(), "".into()));
+}
+
+#[test]
 fn rewrites_outputs_in_place_unless_shared_or_running() {
     use std::os::unix::fs::MetadataExt;
     let dir = std::env::temp_dir().join(format!("dream-output-{}", std::process::id()));

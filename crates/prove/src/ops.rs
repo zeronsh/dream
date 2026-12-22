@@ -739,6 +739,12 @@ impl<'p> Ops<'p> {
                 let top = self.ar.int(int.map_or(64, |i| i.bits()) as i128);
                 let f = self.ar.le(r, top);
                 self.fact(f);
+                if int.is_some() && op != Intrinsic::Popcnt {
+                    let zero = self.ar.int(0);
+                    let (none, within) = (self.ar.eq(a[0], zero), self.ar.lt(r, top));
+                    let f = self.ar.or(&[none, within]);
+                    self.fact(f);
+                }
                 r
             }
             (Intrinsic::Abs, Some(i)) => {
