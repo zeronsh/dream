@@ -90,6 +90,7 @@ pub struct Lifter<'a> {
     guessed: bool,
     pub mixed: bool,
     undefined: FxHashMap<Value, String>,
+    partly: FxHashSet<Value>,
     saved: [Value; 16],
     restored: Vec<(Value, Reg, u32)>,
     frames: Vec<(u32, u8, Frame)>,
@@ -104,8 +105,10 @@ pub struct Lifter<'a> {
     args: Vec<Vec<(u32, Value)>>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Sites {
+    pub kept: bool,
+    pub garbage: Option<u8>,
     pub indirect: Vec<SigId>,
     pub indirect_at: Vec<u32>,
     pub syscalls: Vec<usize>,
@@ -181,6 +184,7 @@ impl<'a> Lifter<'a> {
             guessed: false,
             mixed: false,
             undefined: FxHashMap::default(),
+            partly: FxHashSet::default(),
             saved: [Value::NONE; 16],
             restored: vec![],
             frames: vec![],
@@ -472,14 +476,36 @@ impl<'a> Lifter<'a> {
         })
     }
 
+    pub fn computes_with_garbage(&self) -> bool {
+        self.sites.garbage.is_some()
+    }
+    fn filled(&self, parts: Parts) -> Parts {
+        let Some(byte) = self.sites.garbage.filter(|_| parts.iter().any(|p| p.0 != Piece::Undef)) else { return parts };
+        let mut out = vec![];
+        for (p, mut n) in parts {
+            if p != Piece::Undef {
+                out.push((p, n));
+                continue;
+            }
+            while n > 0 {
+                let k = n.min(8);
+                out.push((cut(Piece::Const(u64::from_le_bytes([byte; 8])), 8, 0, k), k));
+                n -= k;
+            }
+        }
+        joined(out)
+    }
     pub fn scalar(&mut self, parts: &[(Piece, u8)], n: u8) -> Res<Value> {
         let ty = Type::int_of_bytes(n as u32);
         let parts = self.settle(parts.to_vec());
+        let parts = self.filled(parts);
         if let [(p, _)] = parts[..] {
             return self.scalar_piece(p, n);
         }
         if parts.iter().any(|p| p.0 == Piece::Undef) {
-            return self.scalar_piece(Piece::Undef, n);
+            let v = self.scalar_piece(Piece::Undef, n)?;
+            self.partly.insert(v);
+            return Ok(v);
         }
         if let [(Piece::Bool(b), 1), rest @ ..] = &parts[..] {
             if rest.iter().all(|p| p.0 == Piece::Zero) {
@@ -513,6 +539,7 @@ impl<'a> Lifter<'a> {
     pub fn typed(&mut self, parts: &[(Piece, u8)], ty: Type) -> Res<Value> {
         let n = ty.bytes() as u8;
         let parts = self.settle(part(parts, 0, n));
+        let parts = self.filled(parts);
         debug_assert_eq!(parts.iter().map(|p| p.1).sum::<u8>(), n);
         if ty == Type::B1 {
             if let [(Piece::Bool(v), _)] = parts[..] {
@@ -559,7 +586,11 @@ impl<'a> Lifter<'a> {
         }
         if parts.iter().any(|p| p.0 == Piece::Undef) {
             let what = self.describe("an undefined value is used");
-            return Ok(self.undefined(ty, what));
+            let v = self.undefined(ty, what);
+            if parts.iter().any(|p| p.0 != Piece::Undef) {
+                self.partly.insert(v);
+            }
+            return Ok(v);
         }
         let wide = Type::I64.vec(n as u32 / 8);
         if let [(Piece::Val(a), 16), (rest, 16)] = parts[..] {
@@ -1199,12 +1230,27 @@ impl<'a> Lifter<'a> {
         }
         Ok(out)
     }
-    fn clobbered(&mut self, c: Callee, sig: &Sig, stack: Frame) -> Res<()> {
-        let lost = match c {
+    fn lost(&self, c: Callee) -> RegSet {
+        match c {
             Callee::Func(f) => (self.t.clobbers)(f),
             Callee::Indirect(..) => abi::CALLER_SAVED,
-        };
-        for r in lost.iter() {
+        }
+    }
+    fn returned(&mut self, c: Callee, place: Place, ty: Type, v: Value) {
+        let Place::Reg(r) = place else { unreachable!() };
+        if self.sites.kept && !self.lost(c).has(r) {
+            return;
+        }
+        let n = ty.bytes() as u8;
+        let all = if r.is_vec() { 32 } else { 8 };
+        let above = part(&self.reg_parts(r, all), n, all - n);
+        self.define(place, ty, v, 0);
+        let mut whole = part(&self.reg_parts(r, all), 0, n);
+        whole.extend(above);
+        if r.is_vec() { self.s.vecs[r.enc() as usize] = whole } else { self.s.gprs[r.0 as usize] = whole }
+    }
+    fn clobbered(&mut self, c: Callee, sig: &Sig, stack: Frame) -> Res<()> {
+        for r in self.lost(c).iter() {
             self.written.add(r);
             if r.is_vec() { self.s.vecs[r.enc() as usize] = vec![(Piece::Undef, 32)] } else { self.s.gprs[r.0 as usize] = vec![(Piece::Undef, 8)] }
         }
@@ -1236,7 +1282,7 @@ impl<'a> Lifter<'a> {
         let results: Vec<Value> = self.f.insts[i].results().collect();
         self.clobbered(c, &sig, sp)?;
         for ((ty, v), place) in sig.rets.iter().zip(results).zip(abi::rets(&sig.rets).places) {
-            self.define(place, *ty, v, 0);
+            self.returned(c, place, *ty, v);
         }
         Ok(())
     }
@@ -1286,7 +1332,7 @@ impl<'a> Lifter<'a> {
         for (ty, place) in tys.iter().zip(abi::rets(&tys).places) {
             let v = self.f.add_param(self.cur, *ty);
             self.leads[self.cur.0 as usize].push(v);
-            self.define(place, *ty, v, 0);
+            self.returned(c, place, *ty, v);
         }
         self.s.flags = Flags::all(Flag::Undef).with_carry(Flag::Const(failed));
         Ok(())
@@ -1364,12 +1410,7 @@ impl<'a> Lifter<'a> {
                     return bad(self.describe("a tail call needs more argument space than the caller got"));
                 }
                 let args = self.call_args(&sig, Frame { aligned: false, off: 8 })?;
-                for r in match c {
-                    Callee::Func(f) => (self.t.clobbers)(f),
-                    Callee::Indirect(..) => abi::CALLER_SAVED,
-                }
-                .iter()
-                {
+                for r in self.lost(c).iter() {
                     self.written.add(r);
                 }
                 Exit::Tail(c, args)
@@ -1528,8 +1569,12 @@ impl Lifter<'_> {
             Def::Inst(i, _) => kept.insts.contains(&i),
             Def::Param(..) => false,
         };
-        if let Some((_, why)) = self.undefined.iter().filter(|(v, _)| used(v)).min_by_key(|(v, _)| v.0) {
-            return if self.mixed { unsupported(format!("{why}, or one whose bits are only partly defined")) } else { bad(why.clone()) };
+        if let Some((v, why)) = self.undefined.iter().filter(|(v, _)| used(v)).min_by_key(|(v, _)| (self.partly.contains(v), v.0)) {
+            return Err(match (self.mixed, self.partly.contains(v)) {
+                (true, _) => Stop::Unsupported(format!("{why}, or one whose bits are only partly defined")),
+                (false, true) => Stop::PartlyDefined(why.clone()),
+                (false, false) => Stop::Bad(why.clone()),
+            });
         }
         self.assemble(&kept, find)
     }

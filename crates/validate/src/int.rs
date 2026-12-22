@@ -86,7 +86,7 @@ impl Lifter<'_> {
             _ => u64::MAX,
         };
         let sources: &[usize] = match d.op {
-            _ if sz == 1 || d.lock => return Ok(false),
+            _ if sz == 1 || d.lock || self.computes_with_garbage() => return Ok(false),
             Op::Alu(Alu::Xor | Alu::Sub) if d.arg(0) == d.arg(1) => return Ok(false),
             Op::Alu(Alu::Add | Alu::Sub | Alu::And | Alu::Or | Alu::Xor) | Op::Cmov(_) => &[0, 1],
             Op::Imul if d.args().len() == 3 => &[1, 2],

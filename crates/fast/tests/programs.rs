@@ -574,6 +574,61 @@ b0:
 }
 
 #[test]
+fn values_kept_in_the_result_register_of_a_call_that_writes_none() {
+    let program = "func @f1() fails i8 noinline {
+b0:
+  ret
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v2 = iconst.ptr 0
+  v3 = vconst.i64x2 x00000000000000000000000000000000
+  store v3, v2 + 0 align 16
+  v4 = iconst.i64 0
+  invoke @f1() ok b1 err b2
+b1:
+  v7 = iconst.i64 0
+  ret v7
+b2(v8: i8) cold:
+  ret v4
+}
+";
+    valid(&parse_module(program).unwrap());
+}
+
+#[test]
+fn parameters_whose_upper_bits_are_undefined() {
+    let program = "func @reversed(v0: i16) -> i64 {
+b0:
+  v1 = bitrev v0
+  v2 = sext.i64 v1
+  ret v2
+}
+func @zeros(v0: i16) -> i64 {
+b0:
+  v1 = ctz v0
+  v2 = zext.i64 v1
+  ret v2
+}
+func @low(v0: i16) -> i64 {
+b0:
+  v1 = iconst.i16 255
+  v2 = and v0, v1
+  v3 = iconst.i16 0
+  v4 = cmp.eq v2, v3
+  br v4, b1, b2
+b1 cold:
+  v5 = iconst.i64 0
+  ret v5
+b2:
+  v6 = iconst.i64 1
+  ret v6
+}
+";
+    valid(&parse_module(program).unwrap());
+}
+
+#[test]
 fn aligned_slots_without_calls() {
     for others in 0..3 {
         let more: String = (0..others).map(|k| format!("  slot s{} 8 align 8\n", k + 1)).collect();

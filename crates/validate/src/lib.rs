@@ -6,7 +6,7 @@ mod vector;
 
 use dream_interp::validate as passes;
 use dream_ir::{Callee, CastOp, FuncId, Function, Inst, Mem, Module, Order, RmwOp, SigId, Term, Type};
-use dream_x64::abi::CALLER_SAVED;
+use dream_x64::abi::{self, CALLER_SAVED, Place};
 use dream_x64::{Cond, RegSet};
 use dream_x64::decode::{Arg, Decoded, Op};
 use dream_x64::obj::{Code, RelocTarget};
@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 pub enum Stop {
     Bad(String),
+    PartlyDefined(String),
     Unsupported(String),
 }
 
@@ -150,7 +151,7 @@ fn sites(f: &Function, code: &Code) -> Vec<Sites> {
         signatures.sort_by_key(|s| s.0);
         places.sort_by_key(|s| s.0);
         let (indirect, indirect_at) = (signatures.iter().map(|s| s.1).collect(), places.iter().map(|s| s.1).collect());
-        let s = Sites { indirect, indirect_at, syscalls: lens, syscalls_at: syscalls.clone() };
+        let s = Sites { kept: false, garbage: None, indirect, indirect_at, syscalls: lens, syscalls_at: syscalls.clone() };
         if !out.contains(&s) {
             out.push(s);
         }
@@ -239,10 +240,24 @@ fn lift_with(t: &Target, sites: &Sites, marks: &Marks) -> Result<Lifted, Stop> {
     }
 }
 
+fn calls_that_keep_a_result_register(t: &Target) -> bool {
+    t.code.relocs.iter().any(|r| {
+        let RelocTarget::Sym(dream_ir::Sym::Func(f)) = r.target else { return false };
+        let Some(d) = t.m.decls.get(f) else { return false };
+        let lost = (t.clobbers)(f);
+        [Some(&d.sig.rets), d.sig.errs.as_ref()].into_iter().flatten().any(|tys| abi::rets(tys).places.iter().any(|p| matches!(p, Place::Reg(r) if !lost.has(*r))))
+    })
+}
+
 pub fn check(t: &Target) -> Verdict {
     let mut worst = None;
-    for s in sites(t.f, t.code) {
-        let v = check_with(t, &s);
+    let keeps = calls_that_keep_a_result_register(t);
+    for mut s in sites(t.f, t.code) {
+        let mut v = check_with(t, &s);
+        if keeps && v != Verdict::Proven {
+            s.kept = true;
+            v = if check_with(t, &s) == Verdict::Proven { Verdict::Proven } else { v };
+        }
         worst = match (worst, v) {
             (_, Verdict::Proven) => return Verdict::Proven,
             (None, v) => Some(v),
@@ -262,6 +277,28 @@ fn too_wide(f: &Function) -> bool {
 
 pub fn source<'a>(f: &'a Function, expanded: Option<&'a Function>) -> &'a Function {
     expanded.filter(|e| !too_wide(e)).unwrap_or(f)
+}
+
+fn test_with_garbage(t: &Target, sites: &Sites, why: String) -> Verdict {
+    let before = normal(t.f);
+    if special(&before).iter().any(|o| o.2.is_some()) {
+        return Verdict::Inconclusive(why);
+    }
+    let mut runs = u32::MAX;
+    for byte in [0, 0xff] {
+        let l = match lift_with(t, &Sites { garbage: Some(byte), ..sites.clone() }, &Marks::default()) {
+            Ok(l) => l,
+            Err(Stop::Bad(why)) => return Verdict::Failed(why),
+            Err(Stop::Unsupported(why) | Stop::PartlyDefined(why)) => return Verdict::Inconclusive(why),
+        };
+        match passes::test(t.m, t.id, &before, &l.f) {
+            passes::Verdict::Failed(e) if !l.guessed => return Verdict::Failed(format!("{why}: {e}")),
+            passes::Verdict::Failed(_) => return Verdict::Inconclusive(why),
+            passes::Verdict::Tested(n) => runs = runs.min(n),
+            passes::Verdict::Proven => {}
+        }
+    }
+    Verdict::Tested(if runs == u32::MAX { 0 } else { runs }, why)
 }
 
 fn check_with(t: &Target, sites: &Sites) -> Verdict {
@@ -286,6 +323,7 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
     let Lifted { f: after, guessed, .. } = match result {
         Ok(l) => l,
         Err(Stop::Bad(why)) => return Verdict::Failed(why),
+        Err(Stop::PartlyDefined(why)) => return test_with_garbage(t, sites, why),
         Err(Stop::Unsupported(why)) => return Verdict::Inconclusive(why),
     };
     if marked {
