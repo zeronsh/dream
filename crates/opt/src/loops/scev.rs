@@ -921,7 +921,22 @@ impl<'a> Scev<'a> {
                 }
             }
         }
-        false
+        let (least, most) = if signed { (BinOp::SMin, BinOp::SMax) } else { (BinOp::UMin, BinOp::UMax) };
+        if let Some((p, q)) = self.operands(b, least) {
+            return self.prove(l, cc, a, &p) && self.prove(l, cc, a, &q);
+        }
+        if let Some((p, q)) = self.operands(a, most) {
+            return self.prove(l, cc, &p, b) && self.prove(l, cc, &q, b);
+        }
+        !strict && b.c == -1 && self.prove(l, if signed { Cc::Slt } else { Cc::Ult }, a, &b.plus(1))
+    }
+    fn operands(&mut self, x: &Poly, op: BinOp) -> Option<(Poly, Poly)> {
+        let [m] = x.terms() else { return None };
+        let FacKind::Val(v) = m.a.kind() else { return None };
+        match self.f.def_inst(v) {
+            Some(Inst::Bin(o, p, q)) if o == op && x.c == 0 && m.k == 1 && m.b == Fac::ONE && self.f.ty(v) == Type::I64 => Some((self.poly(p), self.poly(q))),
+            _ => None,
+        }
     }
 
     pub fn mapped(&mut self, l: LoopId, lo: &Poly, hi: &Poly, run: Option<(u64, &Trip)>, bytes: u32) -> Option<Value> {

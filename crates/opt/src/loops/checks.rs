@@ -201,7 +201,10 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
             r.0 + reach >= all.0 && r.1 + reach <= all.1
         });
         if whole || d.unsigned_abs() == 1 && s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &lo, &hi) {
-            return if s.prove(l, cc, &extreme, &n) { Safe::Always } else { Safe::Iff(cc, extreme, n, t) };
+            let (below, upto) = if signed { (Cc::Slt, Cc::Sle) } else { (Cc::Ult, Cc::Ule) };
+            let past = extreme.plus(1);
+            let within = cc == below && s.prove(l, upto, &past, &n) && s.prove(l, below, &lo, &past);
+            return if within || s.prove(l, cc, &extreme, &n) { Safe::Always } else { Safe::Iff(cc, extreme, n, t) };
         }
     }
     otherwise
