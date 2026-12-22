@@ -460,7 +460,7 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Unary(op, ov, v), t, span)
     }
 
-    fn binary(&mut self, op: ast::BinOp, l: ast::ExprId, r: ast::ExprId, want: Ty, span: Span) -> ExprId {
+    pub fn binary(&mut self, op: ast::BinOp, l: ast::ExprId, r: ast::ExprId, want: Ty, span: Span) -> ExprId {
         use ast::BinOp as B;
         if op.is_logic() {
             let mark = self.undo.len();
@@ -821,6 +821,13 @@ impl<'a> Fcx<'a> {
             return self.undeclared(name, value, span);
         }
         let p = self.expr(place, NO);
+        if p == self.veiled {
+            let name = self.cx.sm.text(self.ast.exprs[place].span);
+            let d = self.diags.last_mut().unwrap();
+            d.msg = format!("`{name}` is ghost: only ghost code can change it");
+            d.notes = vec![];
+            d.fix.push((Span::new(span.lo, span.lo), "ghost ".into()));
+        }
         let t = self.shallow_ty(p);
         if !self.assignable(p) {
             self.expr(value, NO);
@@ -1304,6 +1311,7 @@ impl<'a> Fcx<'a> {
                         let value = self.default_arg(t, inst, f.ty, span);
                         out.push(FieldInit { field: i as u32, mode: Mode::Move, value });
                     }
+                    None if self.ghost_of(f.ty).is_some() => {}
                     None => missing.push(format!("`{}`", f.name)),
                 }
             }

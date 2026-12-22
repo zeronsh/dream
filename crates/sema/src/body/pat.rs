@@ -423,8 +423,9 @@ impl<'a> Fcx<'a> {
                 }
             }
         }
-        if !rest && fields.len() < v.fields.len() && fields.len() == fs.len() {
-            let missing: Vec<String> = v.fields.iter().enumerate().filter(|(k, _)| !fields.iter().any(|x| x.0 == *k as u32)).map(|(_, f)| format!("`{}`", f.name)).collect();
+        let ghosts = v.fields.iter().enumerate().filter(|(k, f)| self.ghost_of(f.ty).is_some() && !fields.iter().any(|x| x.0 == *k as u32)).count();
+        if !rest && fields.len() + ghosts < v.fields.len() && fields.len() == fs.len() {
+            let missing: Vec<String> = v.fields.iter().enumerate().filter(|(k, f)| self.ghost_of(f.ty).is_none() && !fields.iter().any(|x| x.0 == *k as u32)).map(|(_, f)| format!("`{}`", f.name)).collect();
             self.diags.push(Diag::error("E0202", span, format!("this pattern does not mention {}", missing.join(", "))).note("add `..` to ignore the other fields"));
         }
         self.wrap_fields(t, i, fields, viewed, span)

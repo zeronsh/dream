@@ -2,7 +2,7 @@ use crate::body::Body;
 use crate::ty::{Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
 use crate::{ExprId, Intrinsic, LocalId};
-use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index};
+use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index, sym};
 use std::sync::Mutex;
 
 newtype_index!(pub struct DefId, "d");
@@ -425,6 +425,12 @@ impl Program {
     pub fn ty_str(&self, t: Ty) -> String {
         t.display(&|d| if d.is_none() { "start".into() } else { self.defs[d].name.to_string() })
     }
+    pub fn name_and_type(&self, name: &str, t: Ty) -> String {
+        match t.as_adt() {
+            Some((d, [x])) if self.lang.items.get(&sym::GHOST) == Some(&d) => format!("ghost {name}: {}", self.ty_str(*x)),
+            _ => format!("{name}: {}", self.ty_str(t)),
+        }
+    }
     pub fn sig(&self, d: DefId) -> &FnSig {
         &self.fns[&d]
     }
@@ -485,6 +491,7 @@ impl Program {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capture {
+    pub ghost: bool,
     pub local: LocalId,
     pub mode: Mode,
     pub ty: Ty,

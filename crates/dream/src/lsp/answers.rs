@@ -151,7 +151,7 @@ impl<'a> Answers<'a> {
         match () {
             _ if v.fields.is_empty() => v.name.to_string(),
             _ if v.tuple => format!("{}({})", v.name, v.fields.iter().map(ty).collect::<Vec<_>>().join(", ")),
-            _ => format!("{} {{ {} }}", v.name, v.fields.iter().map(|f| format!("{}: {}", f.name, ty(f))).collect::<Vec<_>>().join(", ")),
+            _ => format!("{} {{ {} }}", v.name, v.fields.iter().map(|f| self.p.name_and_type(f.name.as_str(), f.ty)).collect::<Vec<_>>().join(", ")),
         }
     }
     pub fn notes_of(&self, d: DefId) -> String {
@@ -185,18 +185,21 @@ impl<'a> Answers<'a> {
                 let of = self.p.adts.get(&d)?.variants.get(v as usize)?;
                 let f = of.fields.get(i as usize)?;
                 let owner = if of.name == self.p.defs[d].name { of.name.to_string() } else { format!("{}.{}", self.p.defs[d].name, of.name) };
-                (format!("{}: {}", f.name, self.p.ty_str(f.ty)), format!("a field of `{owner}`"))
+                (self.p.name_and_type(f.name.as_str(), f.ty), format!("a field of `{owner}`"))
             }
             Meaning::Local { declared, mutable, param } => {
                 let name = self.word(declared).map_or("", |s| self.sources.text(s));
-                let ty = self.local(at, declared).map_or(String::new(), |l| format!(": {}", self.p.ty_str(l.ty)));
+                let typed = self.local(at, declared).map_or(name.to_owned(), |l| self.p.name_and_type(name, l.ty));
                 let how = match (param, mutable) {
                     (true, true) => "mut ",
                     (true, false) => "",
                     (false, true) => "var ",
                     (false, false) => "let ",
                 };
-                (format!("{how}{name}{ty}"), if param { "a parameter".to_owned() } else { String::new() })
+                (match typed.strip_prefix("ghost ") {
+                    Some(rest) => format!("ghost {how}{rest}"),
+                    None => format!("{how}{typed}"),
+                }, if param { "a parameter".to_owned() } else { String::new() })
             }
             Meaning::TypeParam => (self.word(at).map(|s| self.sources.text(s).to_owned())?, "a type parameter".to_owned()),
         })

@@ -7,7 +7,7 @@ error[E0700]: cannot prove what `read` requires
 14 |     assert read(r, xs, 9) == 5
    |            ^^^^^^^^^^^^^^
    = missing: `xs.len >= 10`
-   = not excluded: xs.len = 0
+   = counterexample, as far as is known here: xs.len = 0
 
 error[E0710]: cannot prove the `invariant` of the `Range` handed on here
   --> tests/fail/asserted_calls_ask_too.dream:16:33
@@ -19,7 +19,7 @@ error[E0710]: cannot prove the `invariant` of the `Range` handed on here
    |                                 ^
    = of `r`
    = missing: `r.lo <= r.hi`
-   = not excluded: r.lo = 9223372036854775807, r.hi = 9223372036854775806
+   = counterexample, as far as is known here: r.lo = 9223372036854775807, r.hi = 9223372036854775806, xs.len = 10
 
 error[E0025]: a variant has no `invariant`
   --> tests/fail/asserted_calls_ask_too.dream:22:42

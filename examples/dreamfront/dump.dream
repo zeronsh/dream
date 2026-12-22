@@ -185,7 +185,8 @@ impl Tree {
         needs Alloc, Names
     {
         for f in self.ast.fields.of(list) {
-            self.open_at(f.name.span, "field {Names.text(f.name.symbol)}")
+            let word = if f.is_ghost { "ghost field" } else { "field" }
+            self.open_at(f.name.span, "{word} {Names.text(f.name.symbol)}")
             self.attributes(f.attributes)
             self.type_node(f.declared)
             self.optional_expr("default", f.default)
@@ -412,7 +413,13 @@ impl Tree {
     {
         for s in self.ast.statements.of(list) {
             self.open_at(s.span, match s.kind {
+                Let { mutable, is_ghost: true, .. } => if mutable {
+                    "ghost var"
+                } else {
+                    "ghost let"
+                }
                 Let { mutable, .. } => if mutable { "var" } else { "let" }
+                Mark(_) => "ghost"
                 Do(_) => "do"
                 Step { .. } => "step"
                 Provide { .. } => "provide"
@@ -429,7 +436,7 @@ impl Tree {
                     self.optional_expr("init", value)
                     self.optional_expr("else", otherwise)
                 }
-                Do(e) | Defer(e) | Assume(e) | Expect(e) => self.expr(e)
+                Do(e) | Mark(e) | Defer(e) | Assume(e) | Expect(e) => self.expr(e)
                 Provide { what, value } => {
                     self.type_node(what)
                     self.expr(value)

@@ -1,0 +1,17 @@
+fn only_an_invariant() -> i64 {
+    var n = 0
+    loop
+        invariant n == 1
+    {
+        n += 1
+        if n > 5 { break }
+    }
+    n
+}
+
+fn only_ghost_code(i: usize) {
+    ghost var n = [1, 2]
+    ghost n[i] = 3
+}
+
+fn main() {}

@@ -144,6 +144,8 @@ pub struct Fcx<'a> {
     depth: u32,
     bound_from: Option<usize>,
     last_range: Option<ast::ExprId>,
+    ghostly: bool,
+    veiled: ExprId,
     dropped: Vec<Ty>,
     no_fails: Ty,
     early: Option<usize>,
@@ -212,6 +214,8 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         depth: 0,
         bound_from: None,
         last_range: None,
+        ghostly: false,
+        veiled: ExprId::NONE,
         dropped: vec![],
         no_fails: Ty::error_set(&[]),
         early: None,
@@ -714,7 +718,36 @@ impl<'a> Fcx<'a> {
         e
     }
 
+    pub fn ghost_of(&self, t: Ty) -> Option<Ty> {
+        match self.see_through(t).kind() {
+            TyKind::Adt(d, args) if d == self.cx.lang.ghost => Some(args[0]),
+            _ => None,
+        }
+    }
+    pub fn unveiled(&mut self, v: ExprId, name: Symbol) -> ExprId {
+        let Some(t) = self.ghost_of(self.body.exprs[v].ty) else { return v };
+        let span = self.span_of(v);
+        if !self.spec {
+            self.diags.push(Diag::error("E0305", span, format!("`{name}` is ghost: only contracts and ghost code can read it")).note("nothing of it is left when the program runs"));
+            let e = self.error(span);
+            self.veiled = e;
+            return e;
+        }
+        self.push(ExprKind::Coerce(Coercion::FromGhost, v), t, span)
+    }
+    pub fn as_ghost(&mut self, v: ExprId) -> ExprId {
+        let (t, span) = (self.shallow_ty(v), self.span_of(v));
+        if t == Ty::ERROR {
+            return v;
+        }
+        let t = self.cx.ghostly(self.see_through(t));
+        self.push(ExprKind::Coerce(Coercion::ToGhost, v), t, span)
+    }
     fn expr_to(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
+        if let Some(t) = self.ghost_of(ty) {
+            let v = self.in_ghost(|f| f.expr_to(e, t));
+            return self.as_ghost(v);
+        }
         let r = match self.ast.exprs[e] {
             ast::Expr { kind: ast::ExprKind::Block { stmts, tail }, span } if tail.is_some() && ty != NO => self.block(e, stmts, tail, ty, true, span),
             _ => self.expr(e, ty),
@@ -734,6 +767,9 @@ impl<'a> Fcx<'a> {
         self.read_as(r, ty)
     }
     fn give(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
+        if self.ghost_of(ty).is_some() {
+            return self.expr_to(e, ty);
+        }
         let r = self.expr(e, ty);
         let r = self.coerce(r, ty);
         self.hand_over(e, r);

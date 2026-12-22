@@ -1,0 +1,133 @@
+@derive(Eq, Clone, Hash, Ord)
+struct Point {
+    x: i64
+    ghost seen: i64
+}
+
+struct Trace { ghost steps: i64 }
+
+struct Counter {
+    n: i64
+    ghost total: i64
+    invariant n == total
+}
+
+fn same<T: Eq>(a: T, b: T) -> bool
+    ensures result == (a == b)
+{
+    a == b
+}
+
+fn equal_says_nothing(a: Point, b: Point) -> bool
+    ensures result implies a.seen == b.seen
+{
+    same(a, b)
+}
+
+fn a_clone_forgets(a: Point)
+    needs Alloc
+{
+    let b = a.clone()
+    assert b.x == a.x
+    assert b.seen == a.seen
+}
+
+fn clones_in_a_list(a: Point)
+    needs Alloc
+{
+    let v = [a].clone()
+    assert v[0].seen == a.seen
+}
+
+fn found_in_a_set(a: Point, b: Point)
+    needs Alloc
+{
+    var s: Set<Point> = Set.new()
+    s.insert(a)
+    let found = s.contains(b)
+    assert found implies a.seen == b.seen
+}
+
+fn left_out() {
+    let p = Point { x: 1 }
+    assert p.x == 1
+    assert p.seen == 0
+}
+
+fn forgets_one(mut t: Trace)
+    ensures t.steps == old(t).steps + 1
+{
+    ghost t.steps += 2
+}
+
+fn breaks_the_count(mut c: Counter)
+    requires c.n < 10
+{
+    c.n += 1
+}
+
+fn only_the_count(mut c: Counter) { ghost c.total += 1 }
+
+fn in_a_closure() {
+    ghost var n = 0
+    let f = || { ghost n += 1 }
+    f()
+    assert n == 0
+}
+
+fn in_a_closure_of_a_closure() {
+    ghost var n = 0
+    let f = || {
+        let g = || { ghost n += 1 }
+        g()
+    }
+    f()
+    assert n == 0
+}
+
+fn in_a_loop(k: usize) {
+    ghost var n = 0
+    for i in 0..k { ghost n += 1 }
+    assert n == 0
+}
+
+fn in_a_branch(b: bool) {
+    ghost var n = 0
+    if b { ghost n = 1 }
+    assert n == 0
+}
+
+fn no_end() {
+    ghost var n: u8 = 255
+    ghost n += 1
+    assert n as i64 == 256
+    assert n as i64 == 0
+}
+
+fn cells_have_one() {
+    ghost var n: [u8; 1] = [255]
+    ghost n[0] += 1
+    assert n[0] as i64 == 256
+}
+
+fn beyond(i: usize) {
+    ghost var n = [1, 2]
+    ghost n[i] = 3
+}
+
+fn a_later_view(mut xs: Vec<i64>)
+    requires xs.len > 3 && xs[1] == 0
+{
+    ghost let tail = xs[1..]
+    xs[1] = 1
+    assert tail[0] == 0
+    assert tail[0] == xs[1]
+}
+
+fn cannot_be_tested(xs: [i64], i: usize) {
+    ghost let x = xs[i]
+    assert x == xs[i]
+    assert x > 3
+}
+
+fn main() {}

@@ -1,0 +1,137 @@
+use std.json.{Json, parse}
+use std.intrinsics.size_of
+
+@derive(Eq, Clone, Debug, Hash, Ord, Default, Json)
+struct Point {
+    x: i64
+    ghost seen: i64
+    y: i64
+    ghost history: Vec<i64>
+}
+
+struct Doc {
+    cells: Vec<i64>
+    done: Vec<bool>
+    ghost count: usize = 0
+    ghost times: Vec<i64>
+    invariant cells.len == done.len
+    invariant times.len == cells.len
+}
+
+impl Doc {
+    fn touch(mut self, i: usize)
+        requires i < self.cells.len && self.times[i] == 0
+        ensures self.count == old(self).count + 1
+        ensures self.times[i] == 1
+        ensures forall j in 0..self.cells.len: j != i implies self.times[j] == old(self).times[j]
+        ensures self.cells.len == old(self).cells.len
+    {
+        self.done[i] = true
+        ghost self.count += 1
+        ghost self.times[i] += 1
+    }
+}
+
+fn all(mut d: Doc)
+    requires d.count == 0
+    requires forall t in d.times: t == 0
+    ensures d.count <= d.cells.len
+{
+    ghost let before = d.cells
+    ghost var steps = 0
+    let n = d.cells.len
+    for i in 0..n
+        invariant d.count == i && steps == i
+        invariant d.cells.len == n && before.len == n
+        invariant forall j in i..n: d.times[j] == 0
+    {
+        d.touch(i)
+        ghost steps = steps + 1
+    }
+    assert steps == before.len
+}
+
+struct Logged<T> {
+    value: T
+    ghost sets: i64 = 0
+}
+
+impl<T> Logged<T> {
+    fn set(mut self, move v: T)
+        ensures self.sets == old(self).sets + 1
+    {
+        self.value = move v
+        ghost self.sets += 1
+    }
+}
+
+struct Trace { ghost steps: i64 = 0 }
+
+fn step(mut t: Trace) -> i64
+    ensures t.steps == old(t).steps + 1
+{
+    ghost t.steps += 1
+    7
+}
+
+fn replaced(mut xs: Vec<i64>)
+    requires xs.len > 3
+    ensures xs[1] == old(xs)[1] || xs[1] == 5
+{
+    ghost let tail = xs[1..]
+    let first = xs[1]
+    xs[1] = 5
+    assert tail[0] == first
+}
+
+fn copied(p: Trace) -> Trace
+    ensures result.steps == p.steps
+{
+    let q = p
+    q
+}
+
+fn sum(xs: [i64]) -> i64 {
+    ghost var turns = 0
+    var total = 0
+    let add = |x: i64| {
+        total +%= x
+        ghost turns += x
+    }
+    for x in xs { add(x) }
+    total
+}
+
+fn parsed() -> i64
+    needs Alloc
+{
+    let p: Point = parse("\{\"x\": 4, \"y\": 5\}") catch { _ => return -1 }
+    p.y
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var d = Doc { cells: [1, 2, 3], done: [false; 3], times: [0; 3] }
+    all(mut d)
+    Out.println("{d.cells:?} {d.done:?}")
+    let p = Point { x: 1, seen: 3, y: 2, history: [1, 2, 3] }
+    let q = Point { x: 1, y: 2 }
+    Out.println("{p:?} {p == q} {p.clone() == q} {p < q} {Point.default():?}")
+    Out.println("{p.to_json()} {parsed()}")
+    Out.println("{size_of<Point>()} {size_of<Logged<u8>>()} {size_of<Trace>()} {size_of<Option<Trace>>()}")
+    var l = Logged { value: "a" }
+    l.set("b")
+    assert l.sets == 1
+    var t = Trace {}
+    let s = step(mut t) + step(mut t)
+    assert t.steps == 2
+    let u = copied(t)
+    assert u.steps == 2
+    var xs: Vec<i64> = [1, 2, 3, 4]
+    replaced(mut xs)
+    Out.println("{l.value} {s} {xs:?} {sum(xs)}")
+    var set: Set<Point> = Set.new()
+    set.insert(p)
+    Out.println("{set.contains(q)}")
+}

@@ -8,6 +8,6 @@ error[E0710]: cannot prove the `invariant` of the `Range` changed by the functio
   |                                    ^^^^^^^^^^^^^
   = of `r`
   = missing: `r.lo <= r.hi`
-  = not excluded: r.lo = 0, r.hi = -1
+  = counterexample, as far as is known here: r.lo = 0, r.hi = -1
 
 1 error; `dream explain E0710` tells more

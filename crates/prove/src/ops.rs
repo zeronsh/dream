@@ -155,6 +155,11 @@ impl<'p> Ops<'p> {
         if let Some(k) = self.kinds.get(&t) {
             return *k;
         }
+        if let Some(x) = self.sh.ghost(t) {
+            let k = self.math_kind(x);
+            self.kinds.insert(t, k);
+            return k;
+        }
         let k = match self.bare(t).kind() {
             TyKind::Bool => K::BOOL,
             TyKind::Int(i) => K::int(i),
@@ -185,6 +190,9 @@ impl<'p> Ops<'p> {
         s
     }
     pub fn array_len(&mut self, v: T, t: Ty) {
+        if let Some(x) = self.sh.ghost(t) {
+            return self.array_len(v, x);
+        }
         if let TyKind::Array(_, n) = self.bare(t).kind() {
             let (n, l) = (self.const_ty(n), self.ar.seq_len(v));
             let f = self.ar.eq(l, n);
@@ -728,6 +736,9 @@ impl<'p> Ops<'p> {
 
     pub fn twin(&mut self, v: T, t: Ty) -> Option<T> {
         let t = self.bare(t);
+        if self.sh.holds_ghosts(t) {
+            return None;
+        }
         if resolve::is_copy_in(self.sh.p, &self.bounds, t) {
             return Some(v);
         }

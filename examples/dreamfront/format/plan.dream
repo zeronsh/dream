@@ -411,8 +411,9 @@ impl Planner {
                 Some(a) => a.span.lo
                 None => f.name.span.lo
             }
-            let at = self.at(position)
-            self.own(if at > 0 && self.kind(at - 1) == KwPub { at - 1 } else { at }, group)
+            var at = self.at(position)
+            while at > 0 && (self.kind(at - 1) == KwPub || self.kind(at - 1) == KwGhost) { at -= 1 }
+            self.own(at, group)
         }
     }
     fn import(mut self, tree: UseTree)

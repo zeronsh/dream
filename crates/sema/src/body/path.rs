@@ -303,7 +303,8 @@ impl<'a> Fcx<'a> {
                     return self.error(span);
                 }
                 let ty = self.body.locals[l].ty;
-                self.push(ExprKind::Local(l), ty, span)
+                let v = self.push(ExprKind::Local(l), ty, span);
+                self.unveiled(v, self.body.locals[l].name)
             }
             Value::Const(d) => {
                 let ty = self.cx.p.consts[&d];

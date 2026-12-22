@@ -125,11 +125,16 @@ A `linear` value must be used up exactly once on every path. `defer` runs its ex
     ]),
     topic!("contracts", "requires, ensures, invariant, law", "\
 Contracts are proven for all inputs when compiling, never tested at run time; what cannot be proven is an error (E0700 at a call, E0701 for a result).
-`result` is the result, `old(x)` the value at entry, `implies` the arrow, `forall i in a..b: P` and `exists` speak about ranges, `sorted(xs)` and
-`permutation(a, b)` about lists. Loops need an `invariant`: what holds before every round; `decreases` shows that they end. `assert P` adds a step.
+`result` is the result, `old(x)` the value at entry, `implies` the arrow. `forall` and `exists` go over ranges, the elements of a list and the cases of
+an enum: `forall i, j in 0..n: P`, `forall x in xs: P`, `forall s in Side: P`; `sorted(xs)` and `permutation(a, b)` speak about lists.
+Loops need an `invariant`: what holds before every round; `decreases` shows that they end. `assert P` adds a step.
+An `invariant` in a struct holds wherever others see a value; the body of a function may break it for a while. Only contracts and ghost code read `ghost`
+fields and variables, and nothing of them is left in the program: `ghost let before = xs`, `ghost self.count += 1`.
 If a `requires` cannot be proven at a call, test it with `if` before the call.", [
         ("invariant forall j", "true at the start of every round"),
         ("if n <= 1000", "proves the `requires` of sum_to"),
+        ("invariant count", "about every Tally that others see"),
+        ("ghost self.steps", "ghost state changes only where `ghost` stands before it"),
     ]),
     topic!("collections", "Vec, Map, Set, MinHeap, iterators, generators", "\
 `[a, b]` is an array, or a Vec where one is expected. `Map` and `Set` keep the order of insertion; std.btree has sorted ones. Methods of `[T]` also work on Vec,

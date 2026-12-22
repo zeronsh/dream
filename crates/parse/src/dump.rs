@@ -131,7 +131,7 @@ impl Dump<'_> {
     }
     fn fields(&mut self, l: dream_base::List<FieldDecl>) {
         for f in &self.ast.fields[l] {
-            self.line(Some(f.name.span), &format!("field {}", f.name.sym));
+            self.line(Some(f.name.span), &format!("{}field {}", if f.ghost { "ghost " } else { "" }, f.name.sym));
             self.inside(|d| {
                 d.attrs(f.attrs);
                 d.ty(f.ty);
@@ -348,8 +348,11 @@ impl Dump<'_> {
     fn block_stmts(&mut self, l: dream_base::List<Stmt>) {
         for s in &self.ast.stmts[l] {
             let word = match s.kind {
+                StmtKind::Let { mutable: false, ghost: true, .. } => "ghost let",
+                StmtKind::Let { ghost: true, .. } => "ghost var",
                 StmtKind::Let { mutable: false, .. } => "let",
                 StmtKind::Let { .. } => "var",
+                StmtKind::Ghost(_) => "ghost",
                 StmtKind::Expr(_) => "do",
                 StmtKind::Provide { .. } => "provide",
                 StmtKind::Defer(_) => "defer",
@@ -367,7 +370,7 @@ impl Dump<'_> {
                     d.opt_expr("init", init);
                     d.opt_expr("else", els);
                 }
-                StmtKind::Expr(e) | StmtKind::Defer(e) | StmtKind::Assume(e) | StmtKind::Expect(e) => d.expr(e),
+                StmtKind::Expr(e) | StmtKind::Ghost(e) | StmtKind::Defer(e) | StmtKind::Assume(e) | StmtKind::Expect(e) => d.expr(e),
                 StmtKind::Provide { service, value } => {
                     d.ty(service);
                     d.expr(value);

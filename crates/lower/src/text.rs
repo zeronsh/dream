@@ -261,12 +261,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn show_fields(&mut self, w: &mut Writer, v: &'a Variant, mut get: impl FnMut(&mut Self, u32) -> (Place, Lay)) {
         self.write_literal(w, v.name.as_str().as_bytes());
-        if v.fields.is_empty() {
+        let real: Vec<_> = v.fields.iter().enumerate().filter(|f| !self.cx.is_ghost(f.1.ty)).collect();
+        if real.is_empty() {
             return;
         }
         self.write_literal(w, if v.tuple { b"(" } else { b" { " });
-        for (i, f) in v.fields.iter().enumerate() {
-            if i > 0 {
+        for (nth, (i, f)) in real.into_iter().enumerate() {
+            if nth > 0 {
                 self.write_literal(w, b", ");
             }
             if !v.tuple {

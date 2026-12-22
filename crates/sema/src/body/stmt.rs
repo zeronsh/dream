@@ -88,7 +88,20 @@ impl<'a> Fcx<'a> {
                 let v = if self.is_statement_like(e) { self.discard(e) } else { self.expr(e, NO) };
                 StmtKind::Expr(v)
             }
-            S::Let { pat, mutable, ty, init, els } => {
+            S::Ghost(e) => self.ghost_statement(e, span),
+            S::Let { pat, mutable, ty, init, els, ghost: true } => {
+                let want = if ty.is_some() { self.lower_ty(ty) } else { NO };
+                let named = init.is_some() && els.is_none() && matches!(self.ast.pats[pat].kind, ast::PatKind::Bind { sub: ast::PatId::NONE, .. });
+                if !named {
+                    self.diags.push(Diag::error("E0305", span, "a ghost variable has a name of its own and a value: `ghost let name = ..`"));
+                }
+                let v = if init.is_none() { self.error(span) } else { self.in_ghost(|f| if want == NO { f.expr(init, NO) } else { f.expr_to(init, want) }) };
+                let init = if named { self.as_ghost(v) } else { self.error(span) };
+                let t = self.body.exprs[init].ty;
+                let p = self.let_pattern(pat, t, pat::By::Value, mutable);
+                StmtKind::Let { pat: p, init, els: ExprId::NONE, mode: Mode::Move }
+            }
+            S::Let { pat, mutable, ty, init, els, ghost: false } => {
                 let want = if ty.is_some() { self.lower_ty(ty) } else { NO };
                 if init.is_none() {
                     let t = if want == NO { self.s.infer.fresh(Kind::Any, self.ast.pats[pat].span) } else { want };

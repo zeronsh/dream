@@ -689,6 +689,9 @@ impl Parser<'_> {
                 base = p.expr()?;
                 return Ok(None);
             }
+            if p.at(KwGhost) && p.nth(1).kind == Ident {
+                p.ghost_in_a_literal();
+            }
             let shorthand = if p.at(KwMove) && p.nth(1).kind == Ident { p.mode() } else { Mode::Read };
             let name = p.member_name()?;
             if shorthand == Mode::Read && (p.eat(Colon) || p.at(Eq) && p.field_with_equals()) {
@@ -893,7 +896,13 @@ impl Parser<'_> {
     pub fn stmt(&mut self) -> R<Stmt> {
         let s = self.span();
         let t = self.tok();
+        let ghost = t.kind == KwGhost && self.nth(1).kind != KwFn;
+        if ghost {
+            self.bump();
+        }
+        let t = self.tok();
         let kind = match t.kind {
+            _ if ghost && !matches!(t.kind, KwLet | KwVar) => StmtKind::Ghost(self.expr()?),
             KwLet | KwVar => {
                 self.bump();
                 let mutable = t.kind == KwVar || self.at(KwMut);
@@ -924,7 +933,7 @@ impl Parser<'_> {
                         }
                     }
                 }
-                StmtKind::Let { pat, mutable, ty, init, els }
+                StmtKind::Let { pat, mutable, ty, init, els, ghost }
             }
             KwProvide => {
                 self.bump();

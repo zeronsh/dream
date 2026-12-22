@@ -204,6 +204,7 @@ pub struct FieldDecl {
     pub ty: TyId,
     pub default: ExprId,
     pub attrs: List<Attr>,
+    pub ghost: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VariantDecl {
@@ -348,8 +349,9 @@ pub struct Stmt {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StmtKind {
-    Let { pat: PatId, mutable: bool, ty: TyId, init: ExprId, els: ExprId },
+    Let { pat: PatId, mutable: bool, ty: TyId, init: ExprId, els: ExprId, ghost: bool },
     Expr(ExprId),
+    Ghost(ExprId),
     Provide { service: TyId, value: ExprId },
     Defer(ExprId),
     Assert { cond: ExprId, by: ExprId },

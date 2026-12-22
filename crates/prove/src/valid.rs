@@ -24,6 +24,16 @@ impl Shared<'_> {
             leads(t, &mut parts, |t| matches!(t.kind(), TyKind::Assoc { .. }) || matches!(t.kind(), TyKind::Adt(d, _) if self.promises(d).is_some()))
         }
     }
+    pub fn ghost(&self, t: Ty) -> Option<Ty> {
+        match t.kind() {
+            TyKind::View(x) | TyKind::MutRef(x) => self.ghost(x),
+            TyKind::Adt(d, args) if d == self.ids.ghost => Some(args[0]),
+            _ => None,
+        }
+    }
+    pub fn holds_ghosts(&self, t: Ty) -> bool {
+        self.any_ghost && leads(t, &mut |t, out| self.parts(t, out), |t| self.ghost(t).is_some())
+    }
     fn hides_its_parts(&self, d: DefId) -> bool {
         let points = |f: &Field| f.ty.any(&mut |t| matches!(t.kind(), TyKind::Ptr(_)));
         self.is_std(d) && d != self.ids.vec && self.p.adts.get(&d).is_some_and(|a| a.variants.iter().any(|v| v.fields.iter().any(points)))

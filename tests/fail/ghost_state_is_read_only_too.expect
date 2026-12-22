@@ -1,0 +1,18 @@
+error[E0507]: `p.seen` cannot be changed
+ --> tests/fail/ghost_state_is_read_only_too.dream:6:38
+  |
+6 | fn plain_parameter(p: Point) { ghost p.seen = 1 }
+  |                    -                 ^^^^^^
+  |                    |
+  |                    a plain parameter is read-only; declare it `mut p`
+
+error[E0507]: `y` cannot be changed
+  --> tests/fail/ghost_state_is_read_only_too.dream:10:11
+   |
+ 9 |     ghost let y = 1
+   |               - declared with `let`; write `var y` to make it mutable
+10 |     ghost y = 2
+   |           ^
+   = try: ghost var y = 1
+
+2 errors; `dream explain E0507` tells more

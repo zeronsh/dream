@@ -78,9 +78,9 @@ impl Parser<'_> {
         let t = if i == self.i { self.cur } else { self.token_at(i) };
         let next = || self.token_at(i + 1).kind;
         match t.kind {
-            KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwPub | KwGhost | At => true,
+            KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwPub | At => true,
             KwConst | KwUse | KwType | KwMacro => next() == Ident,
-            KwComptime => next() == KwFn,
+            KwComptime | KwGhost => next() == KwFn,
             Ident => match t.sym() {
                 word::LINEAR => next() == KwStruct,
                 word::TEST => next() == Str,
@@ -302,7 +302,8 @@ impl Parser<'_> {
                 return Ok(Member::Invariant(p.expr()?));
             }
             p.eat(KwPub);
-            if p.at(KwFn) {
+            let ghost = p.at(KwGhost) && p.nth(1).kind != KwFn && p.eat(KwGhost);
+            if p.at(KwFn) || p.at(KwGhost) {
                 return p.method_in_struct();
             }
             let name = p.ident()?;
@@ -311,7 +312,7 @@ impl Parser<'_> {
                 p.union_type()?;
             }
             let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
-            Ok(Member::Field(FieldDecl { name, ty, default, attrs }))
+            Ok(Member::Field(FieldDecl { name, ty, default, attrs, ghost }))
         }, |p, m| match m {
             Member::Field(f) => p.fields.push(f),
             Member::Invariant(e) => invariants.push(e),
@@ -324,7 +325,7 @@ impl Parser<'_> {
             let s = p.span();
             let ty = p.ty()?;
             let n = p.fields.len() - from;
-            Ok(FieldDecl { name: Name { sym: Symbol::intern(&n.to_string()), span: s }, ty, default: ExprId::NONE, attrs: List::EMPTY })
+            Ok(FieldDecl { name: Name { sym: Symbol::intern(&n.to_string()), span: s }, ty, default: ExprId::NONE, attrs: List::EMPTY, ghost: false })
         }, |p, f| p.fields.push(f))?;
         Ok(self.ast.fields.commit(&mut self.fields, from))
     }

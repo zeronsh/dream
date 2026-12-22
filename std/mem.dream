@@ -1,6 +1,9 @@
 use std.intrinsics.{addr_of_mut, align_of, int_to_ptr}
 use std.traits.Default
 
+@lang("Ghost")
+struct Ghost<T> {}
+
 @inline
 pub fn dangling<T>() -> ptr<T> {
     int_to_ptr<T>(align_of<T>())

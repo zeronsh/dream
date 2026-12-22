@@ -1,0 +1,2 @@
+4: E0702 cannot prove this `invariant` when the loop starts
+14: E0708 this element of a ghost value is not known to exist

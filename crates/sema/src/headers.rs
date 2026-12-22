@@ -250,6 +250,9 @@ impl Cx<'_> {
         out
     }
 
+    pub fn ghostly(&self, t: Ty) -> Ty {
+        if self.lang.ghost.is_none() { Ty::ERROR } else { Ty::adt(self.lang.ghost, &[t]) }
+    }
     fn fields(&self, a: &Ast, src: Src, g: &Generics, l: List<ast::FieldDecl>, diags: &mut Vec<Diag>) -> Vec<Field> {
         let env = TyEnv { scope: src.scope, generics: g, self_ty: None, assoc: &[] };
         let fs = &a.fields[l];
@@ -266,6 +269,9 @@ impl Cx<'_> {
             {
                 diags.push(Diag::error("E0212", a.tys[f.ty].span, "a borrowed callback cannot be stored in a field").note("write `move fn(..)` for an owned callback"));
                 ty = Ty::ERROR;
+            }
+            if f.ghost && ty != Ty::ERROR {
+                ty = self.ghostly(ty);
             }
             let default = self.thunks.get(&(src.ast, f.default)).copied();
             out.push(Field { name: f.name.sym, ty, default, span: f.name.span });

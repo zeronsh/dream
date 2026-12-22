@@ -4,6 +4,13 @@ pub struct SpecCode {
     from: u32,
     to: u32,
     function: bool,
+    pub ghost: bool,
+}
+
+impl SpecCode {
+    pub fn range(&self) -> (u32, u32) {
+        (self.from, self.to)
+    }
 }
 
 fn taken(m: Mode) -> Option<&'static str> {
@@ -23,8 +30,47 @@ impl<'a> Fcx<'a> {
         self.spec = true;
         let r = check(self);
         self.spec = false;
-        self.spec_code.push(SpecCode { from, to: self.body.exprs.len() as u32, function });
+        self.spec_code.push(SpecCode { from, to: self.body.exprs.len() as u32, function, ghost: false });
         r
+    }
+    pub fn in_ghost<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
+        let known = self.spec_code.len();
+        let outer = std::mem::replace(&mut self.ghostly, true);
+        let r = self.in_spec(false, check);
+        self.ghostly = outer;
+        self.spec_code[known..].iter_mut().for_each(|s| s.ghost = true);
+        r
+    }
+    pub fn ghost_statement(&mut self, e: ast::ExprId, span: Span) -> StmtKind {
+        let ast::ExprKind::Assign { op, place, value } = self.ast.exprs[e].kind else {
+            self.diags.push(Diag::error("E0305", span, "`ghost` stands before `let`, `var` or an assignment").note("a call that only proves something is written `assert .. by lemma(..)`"));
+            return StmtKind::Expr(self.error(span));
+        };
+        let from = self.spec_code.len();
+        let p = self.in_ghost(|f| f.expr(place, NO));
+        let t = self.shallow_ty(p);
+        if t != Ty::ERROR && !self.is_ghost_place(p) {
+            let at = self.span_of(p);
+            self.diags.push(Diag::error("E0305", at, "this is no ghost variable or field, so ghost code cannot change it").note("nothing that the program sees may change when ghost code is left out"));
+            self.spec_code.truncate(from);
+            self.in_ghost(|f| f.expr(value, NO));
+            return StmtKind::Expr(self.error(span));
+        }
+        let v = match op {
+            Some(op) => self.in_ghost(|f| f.binary(op, place, value, t, span)),
+            None => self.in_ghost(|f| f.expr_to(value, t)),
+        };
+        let v = self.coerce(v, t);
+        StmtKind::Ghost(self.push(ExprKind::Assign { place: p, value: v }, Ty::UNIT, span))
+    }
+    fn is_ghost_place(&self, mut p: ExprId) -> bool {
+        loop {
+            p = match self.body.exprs[p].kind {
+                ExprKind::Coerce(Coercion::FromGhost, _) => return true,
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, b) => b,
+                _ => return false,
+            }
+        }
     }
 
     pub fn check_lemma(&mut self, by: ExprId) {
@@ -50,7 +96,7 @@ impl<'a> Fcx<'a> {
                 .collect();
             let kind = |i: u32| self.body.exprs[ExprId(i)].kind;
             let direct = (s.from..s.to).find_map(|i| Some((i, self.changes(kind(i)).or_else(|| self.leaves(kind(i), i, &s, &loops))?)));
-            let taken = || (s.from..s.to).filter(|i| matches!(kind(*i), ExprKind::Local(_))).find_map(|i| Some((i, taken(marks[i as usize])?)));
+            let taken = || (s.from..s.to).filter(|i| matches!(kind(*i), ExprKind::Local(_))).filter(|i| !s.ghost || marks[*i as usize] != Mode::Mut).find_map(|i| Some((i, taken(marks[i as usize])?)));
             if let Some((i, what)) = direct.or_else(taken) {
                 let d = Diag::error("E0305", self.body.exprs[ExprId(i)].span, format!("{what} cannot stand in a contract, an `assert`, a `law` or a `ghost fn`"));
                 self.diags.push(d.note("they only state what holds: nothing may change when they are left out of the program"));

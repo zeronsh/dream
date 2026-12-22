@@ -334,6 +334,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.flush();
     }
     fn changed(&mut self, cur: T, t: Ty, c: Change, name: Symbol) -> T {
+        if let Some(x) = self.o.sh.ghost(t) {
+            return if c == Change::Elements { self.changed(cur, x, c, name) } else { self.o.fresh(t, name) };
+        }
         match c {
             Change::Whole => self.like(cur, t, name),
             Change::Field(i) => {
@@ -599,6 +602,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let p = ops[0].place.clone()?;
                 Some(if self.o.ar.as_int(lo) == Some(0) && hi == n { p } else { p.then(Proj::Sub(lo, hi)) })
             }
+            ExprKind::Coerce(Coercion::FromGhost, a) => self.place(a),
             ExprKind::Coerce(Coercion::ArrayToSlice, a) => {
                 let p = self.place(a)?;
                 let v = self.o.read(&self.fr, &p);
@@ -735,6 +739,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.flush();
                 r
             }
+            ExprKind::Coerce(Coercion::ToGhost, a) => self.known(a),
             ExprKind::Coerce(Coercion::NeverToAny, a) => {
                 self.ex(a);
                 self.dead = true;
@@ -1238,6 +1243,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
                 self.assume(c);
             }
+            StmtKind::Ghost(e) => self.ghostly(e),
             StmtKind::Expr(e) => {
                 self.ex(e);
             }
@@ -1310,6 +1316,54 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
             }
         }
+    }
+    fn known(&mut self, e: ExprId) -> T {
+        let math = std::mem::replace(&mut self.fr.math, true);
+        let v = self.o.eval(&mut self.fr, e);
+        self.fr.math = math;
+        self.flush();
+        v
+    }
+    fn ghostly(&mut self, e: ExprId) {
+        let b = self.fr.body;
+        let ExprKind::Assign { place, value } = b.exprs[e].kind else { return };
+        let v = self.known(value);
+        let whole = matches!(b.exprs[place].kind, ExprKind::Coerce(Coercion::FromGhost, _));
+        let v = if whole { v } else { self.o.stored(v, self.fr.ty(place), true) };
+        match self.ghost_place(place) {
+            Some(p) => self.write(&p, v, b.exprs[e].span),
+            None => self.oblige(Arena::FALSE, Why::Unsupported(b.exprs[place].span, "the prover cannot follow which ghost value this changes")),
+        }
+        self.flush();
+    }
+    fn ghost_place(&mut self, e: ExprId) -> Option<Place> {
+        let b = self.fr.body;
+        Some(match b.exprs[e].kind {
+            ExprKind::Coerce(Coercion::FromGhost, a) => return self.place(a),
+            ExprKind::Field(a, i) => {
+                let t = self.fr.ty(a);
+                self.ghost_place(a)?.then(self.o.field_proj(t, 0, i))
+            }
+            ExprKind::Coerce(Coercion::ArrayToSlice, a) => self.ghost_place(a)?,
+            ExprKind::Coerce(Coercion::VecToSlice, a) => {
+                let k = self.o.vec_kind(self.fr.ty(a));
+                self.ghost_place(a)?.then(Proj::VecSeq(k))
+            }
+            ExprKind::Index(a, i) => {
+                let p = self.ghost_place(a)?;
+                let i = self.known(i);
+                let s = self.o.read(&self.fr, &p);
+                let n = self.o.length(s, self.fr.ty(a), false);
+                let z = self.o.ar.int(0);
+                let ok = [self.o.ar.le(z, i), self.o.ar.lt(i, n)];
+                let ok = self.o.ar.and(&ok);
+                if ok != Arena::TRUE {
+                    self.oblige(ok, Why::Unsupported(b.exprs[e].span, "this element of a ghost value is not known to exist"));
+                }
+                p.then(Proj::Index(i))
+            }
+            _ => return None,
+        })
     }
     fn any_call(&mut self, def: DefId, targs: Tys, call: Span) {
         let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();

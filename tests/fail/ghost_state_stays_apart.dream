@@ -1,0 +1,81 @@
+struct Point {
+    x: i64
+    ghost seen: i64
+}
+
+fn read(p: Point) -> i64 { p.seen }
+
+fn taken_apart(p: Point) -> i64 {
+    let Point { x, seen } = p
+    seen
+}
+
+fn decides(p: Point) -> i64 { if p.seen > 0 { 1 } else { 2 } }
+
+fn give<T>(t: T) -> T { t }
+
+fn through_a_type(p: Point) { let q = give(p.seen) }
+
+fn shown(p: Point)
+    needs Out
+{
+    Out.println("{p.seen}")
+}
+
+fn copied_out(p: Point) {
+    ghost let y = p.seen
+    let z = y
+    var plain = 0
+    plain = y
+    plain += y
+}
+
+fn changes() {
+    var x = 1
+    ghost var y = 2
+    ghost x = y
+    y = 4
+    ghost let once = 1
+    ghost {
+        x
+    } = 3
+}
+
+fn statements(xs: Vec<i64>) {
+    ghost return
+    ghost let (a, b) = (1, 2)
+    ghost let c
+    ghost xs.len
+}
+
+fn effects()
+    needs Out
+{
+    ghost let n = printed()
+}
+
+fn printed() -> i64
+    needs Out
+{
+    Out.println("x")
+    3
+}
+
+fn may_fail() -> i64
+    fails i64
+{
+    ghost let n = may_fail()?
+    fail 3
+}
+
+fn assigns_inside() {
+    var x = 1
+    ghost let n = {
+        x = 2
+        x
+    }
+}
+
+fn written(p: Point) -> Point { Point { x: 1, ghost seen: 2 } }
+
+fn main() {}

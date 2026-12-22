@@ -305,6 +305,10 @@ impl<'a> Checker<'a> {
                 self.expr(a);
                 Val::NONE
             }
+            Coercion::ToGhost | Coercion::FromGhost => {
+                self.stated(a);
+                Val::NONE
+            }
             Coercion::Closure => {
                 let v = if self.runs_once(self.ty(a)) { self.callee_value(a) } else { self.expr(a) };
                 if let TyKind::Fn(ft) = self.ty(e).kind() {
@@ -470,6 +474,7 @@ impl<'a> Checker<'a> {
         match s.kind {
             StmtKind::Let { pat, init, els, mode } => self.let_stmt(pat, init, els, mode),
             StmtKind::Expr(e) => self.discard(e),
+            StmtKind::Ghost(e) => self.ghost(e),
             StmtKind::Provide { service, handler, value } => {
                 let mut val = self.expr(value);
                 for used in self.captured_services(service, self.ty(value)) {
@@ -494,6 +499,35 @@ impl<'a> Checker<'a> {
             StmtKind::Assume(_) => {}
         }
         self.end_text(base, s.span);
+    }
+    fn stated(&mut self, e: ExprId) {
+        if self.is_place(e) {
+            self.look(e);
+            return;
+        }
+        self.must_hold = true;
+        self.expr(e);
+        self.must_hold = false;
+    }
+    fn ghost(&mut self, e: ExprId) {
+        let ExprKind::Assign { place, value } = self.b.exprs[e].kind else { return };
+        self.stated(value);
+        let mut at = place;
+        loop {
+            at = match self.b.exprs[at].kind {
+                ExprKind::Coerce(Coercion::FromGhost, x) => {
+                    let pl = self.place(x);
+                    self.require_mutable(&pl, x);
+                    return self.access(&pl, Access::Write, self.span(place));
+                }
+                ExprKind::Index(x, i) => {
+                    self.stated(i);
+                    x
+                }
+                ExprKind::Field(x, _) | ExprKind::Coerce(_, x) => x,
+                _ => return,
+            }
+        }
     }
     pub fn discard(&mut self, e: ExprId) {
         if self.is_place(e) {

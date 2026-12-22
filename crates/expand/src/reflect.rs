@@ -106,6 +106,10 @@ impl Scan<'_> {
             if self.kind() == TokenKind::KwPub {
                 self.i += 1;
             }
+            let ghost = self.kind() == TokenKind::KwGhost;
+            if ghost {
+                self.i += 1;
+            }
             let mut name = self.toks[self.i.min(self.end - 1)];
             if tuple {
                 name = Token::synth(TokenKind::Int, Symbol::intern(&out.len().to_string()), name.span());
@@ -118,7 +122,9 @@ impl Scan<'_> {
                 self.i += 1;
                 default = self.part(|p| p.expr().is_ok());
             }
-            out.push(FieldSource { name, ty, default, attrs });
+            if !ghost {
+                out.push(FieldSource { name, ty, default, attrs });
+            }
             self.i = self.i.max(at + 1);
         }
         self.i = self.end + 1;

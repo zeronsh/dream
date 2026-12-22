@@ -129,7 +129,7 @@ structs! {
     Generics { params, wheres }
     FnDecl { flavor, generics, params, ret, needs, fails, requires, ensures, body, body_tokens }
     Param { name, mode, ty, default }
-    FieldDecl { name, ty, default, attrs }
+    FieldDecl { name, ty, default, attrs, ghost }
     VariantDecl { name, fields, shape, attrs }
     UseTree { path, alias, children, braced }
     Pat { kind, span }
@@ -168,7 +168,7 @@ enums! {
     PatKind { Error Wild } { Lit(a) Tuple(a) Path(a) Or(a) } {
         Bind { name, mode, sub } Range { lo, hi, inclusive } Seq { before, rest, after } TupleVariant { path, pats } Record { path, fields, rest } MacroCall { path, tokens }
     }
-    StmtKind {} { Expr(a) Defer(a) Assume(a) Expect(a) Item(a) } { Let { pat, mutable, ty, init, els } Provide { service, value } Assert { cond, by } Step { goal, by } }
+    StmtKind {} { Expr(a) Ghost(a) Defer(a) Assume(a) Expect(a) Item(a) } { Let { pat, mutable, ty, init, els, ghost } Provide { service, value } Assert { cond, by } Step { goal, by } }
     ExprKind { Error } {
         Bool(a) Char(a) Byte(a) Str(a) ByteStr(a) Interp(a) Path(a) Unary(a, b) Binary(a, b, c) Cast(a, b) Is(a, b) Field(a, b) Index(a, b) Tuple(a) Array(a) Repeat(a, b)
         Paren(a) Move(a) Return(a) Fail(a) Yield(a) Propagate(a) ToResult(a) Comptime(a) Quote(a)

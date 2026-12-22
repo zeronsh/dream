@@ -1,0 +1,30 @@
+22: E0701 cannot prove this `ensures`
+31: open assert
+32: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+32: open assert
+39: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+39: open assert
+48: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+48: open assert
+54: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+54: open assert
+58: E0701 cannot prove this `ensures`
+65: E0710 cannot prove the `invariant` of the `Counter` changed by the function that ends here
+69: E0710 cannot prove the `invariant` of the `Counter` changed by the function that ends here
+75: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+75: open assert
+85: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+85: open assert
+91: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+91: open assert
+97: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+97: open assert
+104: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+104: open assert
+110: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+110: open assert
+115: E0708 this element of a ghost value is not known to exist
+124: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+124: open assert
+130: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+130: open assert

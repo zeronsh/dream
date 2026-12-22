@@ -1,0 +1,90 @@
+struct Kept {
+    ghost first: i64
+    n: i64
+    ghost times: Vec<i64>
+    small: u8
+    invariant n == first
+}
+
+struct Plain {
+    n: i64
+    small: u8
+}
+
+struct Nothing { ghost steps: i64 }
+
+@noinline
+fn kept(mut k: Kept, by: i64)
+    ensures k.n == old(k).n || k.n == old(k).n + by
+{
+    ghost let before = k.n
+    if by > 0 && k.n < 1000000 && by < 1000 {
+        k.n += by
+        ghost k.first += by
+        assert k.n == before + by
+    }
+}
+
+@noinline
+fn plain(mut k: Plain, by: i64) { if by > 0 && k.n < 1000000 && by < 1000 { k.n += by } }
+
+@noinline
+fn build_kept(a: i64, small: u8) -> Kept { Kept { n: a, first: a, times: [a; 3], small } }
+
+@noinline
+fn build_plain(a: i64, small: u8) -> Plain { Plain { n: a, small } }
+
+@noinline
+fn add_kept(xs: [i64], mut n: Nothing) -> i64 {
+    ghost var turns = 0
+    ghost let all = xs
+    var total = 0
+    for x in xs
+        invariant turns >= 0
+    {
+        total +%= x
+        ghost turns += 1
+        ghost n.steps += 1
+    }
+    total
+}
+
+@noinline
+fn add_plain(xs: [i64]) -> i64 {
+    var total = 0
+    for x in xs { total +%= x }
+    total
+}
+
+@noinline
+fn call(f: fn(i64)) { f(3) }
+
+@noinline
+fn by_closure_kept(mut total: i64) {
+    ghost var turns = 0
+    ghost let start = total
+    call(|x: i64| {
+        total +%= x
+        ghost turns += start
+    })
+}
+
+@noinline
+fn by_closure_plain(mut total: i64) { call(|x: i64| { total +%= x }) }
+
+fn main()
+    needs Out
+{
+    for i in 3..6 {
+        var k = build_kept(i, i as u8)
+        kept(mut k, i + 1)
+        var p = build_plain(i, 2 * i as u8)
+        plain(mut p, i + 1)
+        var n = Nothing {}
+        var t = k.n
+        by_closure_kept(mut t)
+        var u = p.n
+        by_closure_plain(mut u)
+        Out.println("{k.n - p.n} {k.small} {p.small} {add_kept([i, 1, k.n], mut n) - add_plain([i, 1, p.n])} {t - u}")
+    }
+}

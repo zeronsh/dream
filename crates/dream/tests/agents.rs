@@ -94,6 +94,12 @@ fn piped_messages_are_brief_and_repeated_ones_are_joined() {
 const SHAPES: &str = "enum Bad { Empty }\n\nstruct Shape { sides: u32, name: String }\n\nimpl Shape {\n    fn label(self) -> String needs Alloc { \"{self.name}!\" }\n}\n\nfn first(text: str) -> u8\n    fails Bad\n{\n    if text.len == 0 { fail Empty }\n    text[0]\n}\n\nfn middle(text: str) -> u8 fails Bad { first(text)? }\n\nfn main() needs Alloc, Out fails Bad {\n    let s = Shape { sides: 3, name: \"tri\".to_string() }\n    Out.println(s.label())\n    Out.println(\"{middle(s.name)?}\")\n}\n";
 
 #[test]
+fn signatures_show_ghost_fields_and_invariants() {
+    let dir = with("ghost", "struct Doc {\n    n: i64\n    pub ghost seen: i64\n    invariant n >= seen\n}\n\nfn main() {}\n");
+    assert_eq!(stdout(&dream(&dir, &["api", "Doc"])), "struct Doc { n: i64, ghost seen: i64, invariant n >= seen }  [main]\n");
+}
+
+#[test]
 fn signatures_are_shown_by_name_and_by_words() {
     let dir = with("api", SHAPES);
     let of = |args: &[&str]| {

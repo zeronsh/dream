@@ -26,7 +26,7 @@ pub fn code_exprs(b: &Body) -> Vec<ExprId> {
             continue;
         }
         out.push(e);
-        if let ExprKind::Comptime(_) = b.exprs[e].kind {
+        if let ExprKind::Comptime(_) | ExprKind::Coerce(Coercion::ToGhost, _) = b.exprs[e].kind {
             continue;
         }
         crate::visit::children(b, e, &mut |c| stack.push(c));
@@ -42,7 +42,7 @@ pub fn code_exprs(b: &Body) -> Vec<ExprId> {
                         }
                         vec![cond, by]
                     }
-                    StmtKind::Assume(c) => vec![c],
+                    StmtKind::Assume(e) | StmtKind::Ghost(e) => vec![e],
                     _ => vec![],
                 })
                 .collect(),

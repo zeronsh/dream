@@ -304,6 +304,7 @@ impl<'p> Ops<'p> {
                 v
             }
             Coercion::VecToSlice | Coercion::StringToStr => self.seq_of(v, from),
+            Coercion::ToGhost | Coercion::FromGhost => v,
             Coercion::Subset | Coercion::Reveal | Coercion::Closure if self.ar.sort(v) == Sort::Val => v,
             _ => self.fresh(to, sym::EMPTY),
         }

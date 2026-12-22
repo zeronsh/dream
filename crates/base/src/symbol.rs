@@ -178,7 +178,7 @@ symbols! {
     F32 = "f32", F64 = "f64", BOOL = "bool", CHAR = "char", STR = "str", PTR = "ptr", NEVER = "never", SIMD = "Simd",
     ALLOC = "Alloc", IO = "Io", FS = "Fs", OUT = "Out", ERR = "Err",
     OPTION = "Option", SOME = "Some", NONE = "None", RESULT_TYPE = "Result", OK = "Ok",
-    ITER = "Iter", VEC = "Vec", ORDERING = "Ordering", LESS = "Less", EQUAL = "Equal", GREATER = "Greater",
+    ITER = "Iter", VEC = "Vec", GHOST = "Ghost", ORDERING = "Ordering", LESS = "Less", EQUAL = "Equal", GREATER = "Greater",
     EQ = "Eq", ORD = "Ord", HASH = "Hash", DISPLAY = "Display", COPY = "Copy",
     ADD = "Add", SUB = "Sub", MUL = "Mul", DIV = "Div", REM = "Rem", NEG = "Neg", INDEX = "Index",
     TYPE = "Type", CODE = "Code", TOKENS = "Tokens", MACRO_ERROR = "MacroError",

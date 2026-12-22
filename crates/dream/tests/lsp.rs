@@ -434,6 +434,17 @@ fn nth(text: &str, word: &str, n: usize) -> usize {
 }
 
 #[test]
+fn ghost_state_is_named_as_such() {
+    let text = "struct Doc { n: i64, ghost seen: i64 }\n\nfn f(mut d: Doc) {\n    ghost let before = d.seen\n    ghost d.seen = before\n}\n\nfn main() {}\n";
+    let mut c = Client::ready("ghosts", EVERYTHING);
+    c.save("main.dream", text);
+    c.open("main.dream", text);
+    assert!(c.hover("main.dream", text, nth(text, "seen", 1)).starts_with("```dream\nghost seen: i64\n```"));
+    assert!(c.hover("main.dream", text, nth(text, "before", 1)).starts_with("```dream\nghost let before: i64\n```"));
+    c.finish();
+}
+
+#[test]
 fn names_are_explained_and_followed() {
     let mut c = Client::ready("names", EVERYTHING);
     let tools = "pub fn area(side: i32) -> i32\n    requires side < 1000 && side > -1000\n{\n    side * side\n}\n";

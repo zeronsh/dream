@@ -220,6 +220,7 @@ pub struct Field {
     declared: TypeId
     default: ExprId
     attributes: List<Attribute>
+    is_ghost: bool
 }
 
 @derive(Eq)
@@ -382,7 +383,15 @@ pub struct Statement {
 
 @derive(Eq)
 pub enum StatementKind {
-    Let { pattern: PatternId, mutable: bool, declared: TypeId, value: ExprId, otherwise: ExprId }
+    Let {
+        pattern: PatternId
+        mutable: bool
+        is_ghost: bool
+        declared: TypeId
+        value: ExprId
+        otherwise: ExprId
+    }
+    Mark(ExprId)
     Do(ExprId)
     Step { goal: ExprId, by: ExprId }
     Provide { what: TypeId, value: ExprId }

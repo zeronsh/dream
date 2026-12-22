@@ -99,11 +99,13 @@ impl Shower<'_> {
         Some(())
     }
     fn fields(&self, lays: &[crate::layout::FieldLay], names: Option<&[dream_thir::Field]>, at: u64, depth: u32, out: &mut String) -> Option<()> {
-        self.some_of(lays.len() as u64, usize::MAX, out, |i, out| {
+        let real: Vec<usize> = (0..lays.len()).filter(|i| !self.cx.is_ghost(lays[*i].lay.ty)).collect();
+        self.some_of(real.len() as u64, usize::MAX, out, |i, out| {
+            let i = real[i as usize];
             if let Some(n) = names {
-                *out += &format!("{}: ", n[i as usize].name);
+                *out += &format!("{}: ", n[i].name);
             }
-            let f = &lays[i as usize];
+            let f = &lays[i];
             self.value(f.lay, at + f.off as u64, depth + 1, out)
         })
     }
@@ -209,7 +211,7 @@ impl Shower<'_> {
         let v = &adt.variants[k];
         let fields = if adt.is_enum { &lay.variant(k as u32).fields[..] } else { lay.fields() };
         *out += if adt.is_enum { v.name.as_str() } else { self.name(d) };
-        if fields.is_empty() {
+        if fields.iter().all(|f| self.cx.is_ghost(f.lay.ty)) {
             return Some(());
         }
         *out += if v.tuple { "(" } else { " { " };

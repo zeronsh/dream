@@ -39,6 +39,23 @@ fn halves(n: usize) -> (usize, usize)
     (a, n - a)
 }
 
+struct Tally {
+    count: u32 = 0
+    limit: u32
+    ghost steps: i64 = 0
+    invariant count <= limit
+}
+
+impl Tally {
+    fn add(mut self)
+        requires self.count < self.limit
+        ensures self.steps == old(self).steps + 1
+    {
+        self.count += 1
+        ghost self.steps += 1
+    }
+}
+
 law clamp_keeps_order {
     any a: i32, b: i32
     a <= b implies clamp(a, 0, 9) <= clamp(b, 0, 9)
@@ -48,6 +65,9 @@ fn main(args: [str])
     needs Out
 {
     Out.println("{clamp(12, 0, 9)} {index_of([4, 5], 5):?} {halves(7):?}")
+    var t = Tally { limit: 9 }
+    if t.count < t.limit { t.add() }
+    Out.println("{t.count}")
     let n = args.len as u32
     if n <= 1000 { Out.println("{sum_to(n)}") }
 }

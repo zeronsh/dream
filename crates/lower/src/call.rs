@@ -210,6 +210,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.set_bind(*p, o.place, o.lay);
         }
         for clause in &body.requires {
+            if crate::scan::reads_ghosts(body, *clause) {
+                self.b.trap(TrapCode::Assert);
+                break;
+            }
             let wanted = self.cx.sources.text(body.exprs[*clause].span);
             self.require(*clause, TrapCode::Assert, Some(&format!("`{}` requires `{wanted}`", self.cx.p.defs[def].name)));
         }
@@ -681,6 +685,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut fields: Vec<(Place, Lay)> = vec![];
         for (i, cap) in c.captures.iter().enumerate() {
             let fl = cl.fields()[i].lay;
+            if cap.ghost {
+                fields.push((Self::unit(), fl));
+                continue;
+            }
             let b = self.bind_of(cap.local);
             let by_ref = matches!(fl.ty.kind(), TyKind::MutRef(_)) && fl.ty != b.lay.ty;
             if !by_ref {
@@ -732,6 +740,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn open_closure(&mut self, d: DefId, id: u32, args: Tys, env: Place, el: Lay) {
         let c = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)];
         for (i, cap) in c.captures.iter().enumerate() {
+            if cap.ghost {
+                continue;
+            }
             let (p, fl) = self.field(env, el, i as u32);
             let t = self.cx.mono(cap.ty, args);
             let cl = self.lay(t);

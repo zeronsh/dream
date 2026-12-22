@@ -77,7 +77,7 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
                         pat_exprs(b, pat, &mut opt);
                         opt(els)
                     }
-                    StmtKind::Expr(x) | StmtKind::Defer(x) | StmtKind::Assume(x) | StmtKind::Expect(x) | StmtKind::Provide { value: x, .. } => opt(x),
+                    StmtKind::Expr(x) | StmtKind::Ghost(x) | StmtKind::Defer(x) | StmtKind::Assume(x) | StmtKind::Expect(x) | StmtKind::Provide { value: x, .. } => opt(x),
                     StmtKind::Assert { cond, by } => {
                         opt(cond);
                         opt(by)
@@ -176,7 +176,7 @@ pub fn place_root(b: &Body, e: ExprId) -> Option<(LocalId, Change)> {
             let (l, c) = place_root(b, x)?;
             (l, if c == Change::Whole { Change::Elements } else { c })
         }
-        ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr, x) => place_root(b, x)?,
+        ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::FromGhost, x) => place_root(b, x)?,
         _ => return None,
     })
 }

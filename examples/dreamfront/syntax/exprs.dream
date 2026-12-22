@@ -918,8 +918,10 @@ impl Parser {
         fails Syntax
     {
         let start = self.cur.span()
+        let is_ghost = self.at(KwGhost) && self.next_kind() != KwFn && self.eat(KwGhost)
         let kind: StatementKind = match self.cur.kind {
-            KwLet | KwVar => self.let_statement()?
+            KwLet | KwVar => self.let_statement(is_ghost)?
+            _ if is_ghost => Mark(self.expr()?)
             KwProvide => {
                 self.bump()
                 let what = self.type_node()?
@@ -979,7 +981,7 @@ impl Parser {
             _ => !next.first_on_line
         }
     }
-    fn let_statement(mut self) -> StatementKind
+    fn let_statement(mut self, is_ghost: bool) -> StatementKind
         needs Alloc, Names, Report
         fails Syntax
     {
@@ -1015,7 +1017,7 @@ impl Parser {
                 }
             }
         }
-        Let { pattern, mutable, declared, value, otherwise }
+        Let { pattern, mutable, is_ghost, declared, value, otherwise }
     }
 }
 

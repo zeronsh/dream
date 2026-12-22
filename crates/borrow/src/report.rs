@@ -330,7 +330,12 @@ impl<'a> Checker<'a> {
             let root = LocalId(pl.root);
             let declared = self.b.stmts.raw.iter().find(|s| matches!(s.kind, StmtKind::Let { pat, .. } if matches!(self.b.pats[pat].kind, PatKind::Bind { local, .. } if local == root)));
             d = match (l.kind, declared) {
-                (LocalKind::Var, Some(s)) if s.span.lo < l.span.lo => d.replace(Span::new(s.span.lo, s.span.lo + 3), "var"),
+                (LocalKind::Var, Some(s)) if s.span.lo < l.span.lo => {
+                    let ghost = self.b.locals[root].ty.as_adt().is_some_and(|x| self.p.lang.items.get(&dream_base::sym::GHOST) == Some(&x.0));
+                    let word = if ghost { "ghost let" } else { "let" };
+                    let new = word.replace("let", "var");
+                    d.replace(Span::new(s.span.lo, s.span.lo + word.len() as u32), new)
+                }
                 (LocalKind::Param(Mode::Read), _) if n.as_str() == "self" => d.insert_before(l.span, "mut "),
                 _ => d,
             };

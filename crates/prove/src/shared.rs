@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 pub struct Ids {
     pub vec: DefId,
+    pub ghost: DefId,
     pub string: DefId,
     pub option: DefId,
     pub result: DefId,
@@ -38,6 +39,7 @@ pub struct Shared<'p> {
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub any_invariant: bool,
+    pub any_ghost: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +73,7 @@ impl<'p> Shared<'p> {
         let id = |s: Symbol| p.lang.items.get(&s).copied().unwrap_or(DefId::NONE);
         let ids = Ids {
             vec: id(sym::VEC),
+            ghost: id(sym::GHOST),
             string: id(sym::STRING),
             option: id(sym::OPTION),
             result: id(sym::RESULT_TYPE),
@@ -90,7 +93,8 @@ impl<'p> Shared<'p> {
             std_modules[i] = if def.parent.is_some() { def.parent < d && std_modules[def.parent.0 as usize] || def.parent > d && climbs_to_std(p, d) } else { def.name == sym::STD };
         }
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some());
-        Shared { p, any_invariant, ids, std_modules, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
+        let any_ghost = p.adts.iter().any(|a| a.1.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ids.ghost && ids.ghost.is_some()))));
+        Shared { p, any_invariant, any_ghost, ids, std_modules, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().map(|b| b.settled).filter(|s| s.paths.len() == self.p.defs.len())
@@ -140,11 +144,11 @@ impl<'p> Shared<'p> {
             return true;
         }
         let promises = || !self.contracts(d, &[]).is_empty();
-        b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Assume(_)))
+        b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Assume(_) | StmtKind::Ghost(_)))
             || b.exprs.raw.iter().any(|e| match e.kind {
                 ExprKind::Call { callee: Callee::Fn { def: d, .. } | Callee::Trait { method: d, .. } | Callee::Service { method: d, .. }, .. } => self.demands(d) && !self.p.sig(d).checked,
                 ExprKind::FnItem(d, _) => self.demands(d),
-                ExprKind::While { invariants, decreases, .. } => !b.expr_lists[invariants].is_empty() || !b.expr_lists[decreases].is_empty(),
+                ExprKind::Loop { invariants, decreases, .. } | ExprKind::While { invariants, decreases, .. } => !b.expr_lists[invariants].is_empty() || !b.expr_lists[decreases].is_empty(),
                 ExprKind::For { invariants, .. } => !b.expr_lists[invariants].is_empty(),
                 _ => false,
             })

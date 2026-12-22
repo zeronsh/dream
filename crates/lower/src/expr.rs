@@ -967,11 +967,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Provide { service, handler, value } => self.provide(service, handler, value),
             StmtKind::Defer(e) => self.defer(Action::Expr(e)),
             StmtKind::Assert { cond, .. } => {
-                if let Some(code) = self.guard(cond, fact::HOLDS, TrapCode::Assert) {
+                if let Some(code) = self.guard(cond, fact::HOLDS, TrapCode::Assert)
+                    && !crate::scan::reads_ghosts(self.body(), cond)
+                {
                     self.require(cond, code, None);
                 }
             }
-            StmtKind::Assume(_) => {}
+            StmtKind::Assume(_) | StmtKind::Ghost(_) => {}
             StmtKind::Expect(e) => self.expect(e, s.span),
         }
     }
@@ -1178,7 +1180,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if self.b.dead() {
                 return self.dead_place(l);
             }
-            let vals: Vec<Vals> = vals.into_iter().enumerate().map(|(k, v)| v.unwrap_or_else(|| self.missing_field(e, k))).collect();
+            let vals: Vec<Vals> = vals.into_iter().enumerate().map(|(k, v)| if lay_at(k).0.zero() { Vals::EMPTY } else { v.unwrap_or_else(|| self.missing_field(e, k)) }).collect();
             if is_enum {
                 return Place::Val(self.pack_variant(l, variant, &vals));
             }
@@ -1214,7 +1216,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
         });
-        if let Some(k) = done.iter().position(|x| !x) {
+        if let Some(k) = (0..count).position(|k| !done[k] && !lay_at(k).0.zero()) {
             self.missing_field(e, k);
         }
         if is_enum {
@@ -1318,6 +1320,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = self.eval(a, None);
                 self.widen(p, al, l, dst)
             }
+            Coercion::ToGhost | Coercion::FromGhost => Self::unit(),
             Coercion::Closure | Coercion::Reveal => {
                 if l.is_owned_fn()
                     && let ExprKind::Closure(id) = self.kind(a)

@@ -1,0 +1,13 @@
+struct Point {
+    x: i64
+    ghost seen: i64
+}
+
+fn plain_parameter(p: Point) { ghost p.seen = 1 }
+
+fn once() {
+    ghost let y = 1
+    ghost y = 2
+}
+
+fn main() {}

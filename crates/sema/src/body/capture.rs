@@ -6,7 +6,7 @@ impl<'a> Fcx<'a> {
             match self.body.exprs[e].kind {
                 ExprKind::Local(_) => return Some(e),
                 ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => e = b,
-                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView, b) => e = b,
+                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView | Coercion::FromGhost, b) => e = b,
                 _ => return None,
             }
         }
@@ -82,6 +82,7 @@ impl<'a> Fcx<'a> {
                 _ => {}
             }
         }
+        let ghosts: Vec<(u32, u32)> = self.spec_code.iter().filter(|s| s.ghost).map(|s| s.range()).collect();
         let mut all = vec![];
         for c in b.closures.ids() {
             let (from, to) = self.closure_ranges[c.0 as usize];
@@ -92,10 +93,14 @@ impl<'a> Fcx<'a> {
                 if self.inside(self.owners[l.0 as usize], c) {
                     continue;
                 }
-                let mode = if owned { Mode::Move } else { marks[i as usize] };
+                let ghost = marks[i as usize] == Mode::Read && ghosts.iter().any(|g| (g.0..g.1).contains(&i));
+                let mode = if owned && !ghost { Mode::Move } else { marks[i as usize] };
                 match found.iter_mut().find(|f| f.local == l) {
-                    Some(f) => f.mode = f.mode.max(mode),
-                    None => found.push(Capture { local: l, mode, ty: b.locals[l].ty }),
+                    Some(f) => {
+                        f.mode = f.mode.max(mode);
+                        f.ghost &= ghost;
+                    }
+                    None => found.push(Capture { local: l, mode, ty: b.locals[l].ty, ghost }),
                 }
             }
             all.push(found);

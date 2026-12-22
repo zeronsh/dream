@@ -824,6 +824,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
     fn stmt(&mut self, src: Src, st: &dream_ast::Stmt) -> Stm {
         match st.kind {
             StmtKind::Expr(e) => Stm::Expr(self.expr(src, e)),
+            StmtKind::Ghost(_) | StmtKind::Let { ghost: true, .. } => Stm::Expr(self.push(Node::Const(Value::Unit), st.span)),
             StmtKind::Let { pat, ty, init, els, .. } => {
                 let t = self.ty(src, ty);
                 let init = init.some().map(|i| {

@@ -100,9 +100,9 @@ impl Parser {
     fn item_starts_at(self, i: usize) -> bool {
         let t = if i == self.i { self.cur } else { self.token_at(i) }
         match t.kind {
-            KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwPub | KwGhost | At => true
+            KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwPub | At => true
             KwConst | KwUse | KwType | KwMacro => self.token_at(i + 1).kind == Ident
-            KwComptime => self.token_at(i + 1).kind == KwFn
+            KwComptime | KwGhost => self.token_at(i + 1).kind == KwFn
             Ident => {
                 if t.name() == LINEAR { return self.token_at(i + 1).kind == KwStruct }
                 if t.name() == TEST { return self.token_at(i + 1).kind == Str }
@@ -334,11 +334,12 @@ impl Parser {
                 return
             }
             p.eat(KwPub)
+            let is_ghost = p.eat(KwGhost)
             let name = p.ident()?
             p.expect_token(Colon)?
             let declared = p.type_node()?
             let default = if p.eat(Eq) { p.expr()? } else { ExprId.none() }
-            p.fields.push(Field { name, declared, default, attributes })
+            p.fields.push(Field { name, declared, default, attributes, is_ghost })
         })?
         self.ast.fields.commit(mut self.fields, from)
     }
@@ -355,7 +356,8 @@ impl Parser {
                 name: Name { symbol, span },
                 declared,
                 default: ExprId.none(),
-                attributes: List.empty()
+                attributes: List.empty(),
+                is_ghost: false
             })
         })?
         self.ast.fields.commit(mut self.fields, from)

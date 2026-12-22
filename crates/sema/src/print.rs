@@ -293,6 +293,8 @@ impl Printer<'_> {
                     Coercion::Subset => "widen",
                     Coercion::Closure => "own",
                     Coercion::Reveal => "iter",
+                    Coercion::ToGhost => "ghost",
+                    Coercion::FromGhost => return self.expr(a),
                 };
                 self.wrapped(n, a)
             }
@@ -612,6 +614,7 @@ impl Printer<'_> {
                 }
             }
             StmtKind::Expr(e) => self.expr(e),
+            StmtKind::Ghost(e) => self.wrapped("ghost", e),
             StmtKind::Provide { service, handler, value } => {
                 self.o += "provide ";
                 self.ty(service);

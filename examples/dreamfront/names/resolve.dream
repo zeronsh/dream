@@ -664,7 +664,7 @@ impl Resolver {
                 self.type_node(what)
                 self.expr(value)
             }
-            Defer(e) => self.expr(e)
+            Mark(e) | Defer(e) => self.expr(e)
             Step { goal, by } => {
                 self.scoped(goal)
                 self.expr(by)

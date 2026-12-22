@@ -137,6 +137,8 @@ pub enum Coercion {
     Subset,
     Closure,
     Reveal,
+    ToGhost,
+    FromGhost,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -263,6 +265,7 @@ pub struct Stmt {
 pub enum StmtKind {
     Let { pat: PatId, init: ExprId, els: ExprId, mode: Mode },
     Expr(ExprId),
+    Ghost(ExprId),
     Provide { service: Ty, handler: LocalId, value: ExprId },
     Defer(ExprId),
     Assert { cond: ExprId, by: ExprId },

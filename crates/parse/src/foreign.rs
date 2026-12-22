@@ -576,6 +576,11 @@ impl Parser<'_> {
         true
     }
     #[cold]
+    pub(crate) fn ghost_in_a_literal(&mut self) {
+        let s = self.bump().span();
+        self.mention(Diag::error(WORD, s, "a value names its ghost fields like the others: `name: value`").replace(Span::new(s.lo, self.span().lo), ""));
+    }
+    #[cold]
     pub(crate) fn message_of_expect(&mut self) {
         let before = self.prev;
         let s = self.bump().span();

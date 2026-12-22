@@ -39,6 +39,7 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
                 }
             }
         }
+        Coerce(Coercion::ToGhost, _) => {}
         Unary(_, _, a) | Cast(a) | Coerce(_, a) | Field(a, _) | Len(a) | Repeat(a, _) | Yield(a) | PropagateOption(a) | ToResult(a) | Comptime(a) | Old(a) | Is(a, _) => f(a),
         Binary(_, _, x, y) | Logic(_, x, y) | Index(x, y) | VecRepeat(x, y) => {
             f(x);
@@ -124,9 +125,16 @@ pub fn stmt_children(s: &Stmt, f: &mut dyn FnMut(ExprId)) {
                 f(els);
             }
         }
+        StmtKind::Ghost(_) => {}
         StmtKind::Expr(e) | StmtKind::Defer(e) | StmtKind::Expect(e) | StmtKind::Assert { cond: e, .. } | StmtKind::Provide { value: e, .. } => f(e),
         StmtKind::Assume(_) => {}
     }
+}
+
+pub fn reads_ghosts(b: &Body, e: ExprId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Coerce(Coercion::FromGhost, _));
+    children(b, e, &mut |x| found = found || reads_ghosts(b, x));
+    found
 }
 
 pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {

@@ -1,0 +1,32 @@
+struct Doc{nodes:[Node;4],@note pub ghost marked:Set<i64> =Set.empty()
+ghost   times:[i64;4],n:i64,pub    ghost last:i64}
+fn f(mut d:Doc){ghost let   before=d.times
+ghost var x:i64=0
+ghost d.times[0]+=1
+ghost x=before[1]
+let g=|a|{ghost x+=a}}
+fn g(){ghost let a_rather_long_name_of_a_variable = another_long_name_of_a_function(the_first_of_the_arguments, the_second_of_them)}
+----
+struct Doc {
+    nodes: [Node; 4],
+    @note pub ghost marked: Set<i64> = Set.empty()
+    ghost times: [i64; 4],
+    n: i64,
+    pub ghost last: i64
+}
+
+fn f(mut d: Doc) {
+    ghost let before = d.times
+    ghost var x: i64 = 0
+    ghost d.times[0] += 1
+    ghost x = before[1]
+    let g = |a| { ghost x += a }
+}
+
+fn g() {
+    ghost let a_rather_long_name_of_a_variable =
+        another_long_name_of_a_function(
+            the_first_of_the_arguments,
+            the_second_of_them
+        )
+}

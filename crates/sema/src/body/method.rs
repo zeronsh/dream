@@ -171,7 +171,8 @@ impl<'a> Fcx<'a> {
                     }
                     let ty = self.normalize(ty);
                     let ty = self.part(ty, viewed);
-                    return self.push(ExprKind::Field(b, i as u32), ty, span);
+                    let v = self.push(ExprKind::Field(b, i as u32), ty, span);
+                    return self.unveiled(v, name.sym);
                 }
             }
             TyKind::Tuple(ts) => {

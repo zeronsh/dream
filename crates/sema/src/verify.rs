@@ -359,6 +359,7 @@ impl Verifier<'_> {
                     self.same(f.value, want[f.field as usize], "a field's value");
                 }
                 self.opt(base);
+                set.iter_mut().zip(&want).for_each(|(s, t)| *s |= self.ghost(*t).is_some());
                 if base.is_none() && set.iter().any(|s| !s) {
                     self.bad(x.span, "a field is not set");
                 }
@@ -552,6 +553,9 @@ impl Verifier<'_> {
             _ => self.bad(x.span, format!("a value that is no `{name}`")),
         }
     }
+    fn ghost(&self, t: Ty) -> Option<Ty> {
+        if let TyKind::Adt(d, a) = t.kind() { self.is_lang(d, sym::GHOST).then(|| a[0]) } else { None }
+    }
     fn coercion(&mut self, c: Coercion, from: Ty, to: Ty, span: Span) {
         let vec = |t: Ty| if let TyKind::Adt(d, a) = t.kind() { self.is_lang(d, sym::VEC).then(|| a[0]) } else { None };
         let string = |t: Ty| matches!(t.kind(), TyKind::Adt(d, _) if self.is_lang(d, sym::STRING));
@@ -570,6 +574,8 @@ impl Verifier<'_> {
             },
             (Coercion::Closure, TyKind::Closure(..), TyKind::Fn(f)) => f.kind == FnKind::Owned,
             (Coercion::Reveal, _, TyKind::Opaque(..)) => true,
+            (Coercion::ToGhost, ..) => self.ghost(to).is_some_and(|x| self.fits(from, x)),
+            (Coercion::FromGhost, ..) => self.ghost(self.peel(from)).is_some_and(|x| self.fits(x, to_)),
             _ => false,
         };
         if !ok {
@@ -585,7 +591,7 @@ impl Verifier<'_> {
                 self.opt(els);
                 self.pat(pat, if init.is_some() { self.b.exprs[init].ty } else { self.b.pats[pat].ty });
             }
-            StmtKind::Expr(e) | StmtKind::Defer(e) => self.expr(e),
+            StmtKind::Expr(e) | StmtKind::Ghost(e) | StmtKind::Defer(e) => self.expr(e),
             StmtKind::Provide { service, handler, value } => {
                 self.expr(value);
                 let t = self.b.locals[handler].ty;

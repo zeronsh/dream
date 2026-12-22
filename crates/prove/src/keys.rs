@@ -681,6 +681,7 @@ impl Digest<'_, '_> {
                         StmtKind::Assert { cond, by } => self.ids(&[4, cond.0, by.0]),
                         StmtKind::Assume(a) => self.ids(&[5, a.0]),
                         StmtKind::Expect(a) => self.ids(&[6, a.0]),
+                        StmtKind::Ghost(a) => self.ids(&[7, a.0]),
                     }
                 }
             }

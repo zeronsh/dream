@@ -73,7 +73,7 @@ lang_items! {
     eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", clone = "Clone", from = "From", index = "Index", int = "Int",
     add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg", not = "Not",
     bit_and = "BitAnd", bit_or = "BitOr", bit_xor = "BitXor", shl = "Shl", shr = "Shr",
-    code = "Code", alloc = "Alloc",
+    code = "Code", alloc = "Alloc", ghost = "Ghost",
 }
 
 pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;

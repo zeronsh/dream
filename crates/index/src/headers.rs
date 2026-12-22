@@ -74,13 +74,14 @@ impl Index<'_> {
     pub fn declaration(&self, d: DefId) -> String {
         let Some((ast, item)) = self.item(d) else { return self.program.path(d) };
         match ast.items[item].kind {
-            ItemKind::Struct { fields, tuple: false, .. } => {
+            ItemKind::Struct { fields, invariants, tuple: false, .. } => {
                 let open = self.brace(ast, item).unwrap_or(ast.items[item].tokens.end as usize);
                 let head = self.text_between(ast, self.after_attributes(ast, item), open);
                 let written = |t| joined(self.sources.text(ast.tys[t].span));
                 let hidden = |f: &&dream_ast::FieldDecl| !self.is_user(d) && (f.name.sym.as_str().starts_with('_') || written(f.ty).contains("ptr<"));
                 let all = &ast.fields[fields];
-                let mut shown: Vec<String> = all.iter().filter(|f| !hidden(f)).map(|f| format!("{}: {}", f.name.sym, written(f.ty))).collect();
+                let mut shown: Vec<String> = all.iter().filter(|f| !hidden(f)).map(|f| format!("{}{}: {}", if f.ghost { "ghost " } else { "" }, f.name.sym, written(f.ty))).collect();
+                shown.extend(ast.expr_lists[invariants].iter().map(|e| format!("invariant {}", joined(self.sources.text(ast.exprs[*e].span)))));
                 if shown.len() < all.len() || self.program.defs[d].sealed {
                     shown.retain(|f| f == "len: usize");
                     shown.push("..".to_owned());

@@ -41,7 +41,7 @@ lang_ids! {
     alloc = "Alloc", arena = "Arena", shared_arena = "SharedArena", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
-    fmt_to_string = "fmt.to_string",
+    fmt_to_string = "fmt.to_string", ghost = "Ghost",
     rt_args = "rt.args", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed",
 }
@@ -430,7 +430,13 @@ impl<'a> Cx<'a> {
         out
     }
     fn capture_type(&self, d: DefId, c: &Capture, args: Tys) -> Ty {
+        if c.ghost {
+            return Ty::UNIT;
+        }
         let t = self.mono(c.ty, args);
+        if c.mode == Mode::Mut && c.ty.as_adt().is_some_and(|x| x.0 == self.lang.ghost) {
+            return t;
+        }
         if c.mode == Mode::Mut && self.info(d).replaced.contains(c.local.0 as usize) { slot(t) } else { self.held_type(c.mode, c.ty, t) }
     }
     pub fn held_type(&self, mode: Mode, declared: Ty, t: Ty) -> Ty {
@@ -539,6 +545,9 @@ impl<'a> Cx<'a> {
             TyKind::MutRef(x) if !matches!(x.kind(), TyKind::Slice(_)) => slot(self.mono_with(x, args, fill)),
             _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
+    }
+    pub fn is_ghost(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Adt(d, _) if d == self.lang.ghost)
     }
     pub fn holds_views(&self, t: Ty) -> bool {
         self.finds_views(t, &mut vec![])

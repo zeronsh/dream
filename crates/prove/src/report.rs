@@ -308,7 +308,7 @@ fn example(n: &Names, m: &Model, shown: &[T]) -> Vec<String> {
 
 pub fn checkable(sh: &crate::shared::Shared, b: &Body, e: ExprId) -> bool {
     let own = match b.exprs[e].kind {
-        ExprKind::Quant { .. } | ExprKind::Old(_) => false,
+        ExprKind::Quant { .. } | ExprKind::Old(_) | ExprKind::Coerce(Coercion::ToGhost | Coercion::FromGhost, _) => false,
         ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => sh.p.fns.get(&def).is_none_or(|s| s.flavor != FnFlavor::Ghost),
         _ => true,
     };

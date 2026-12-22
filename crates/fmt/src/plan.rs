@@ -413,7 +413,7 @@ impl Planner<'_> {
     fn fields(&mut self, fields: List<FieldDecl>, group: u32) {
         for f in &self.ast.fields[fields] {
             let mut at = self.at(self.ast.attrs[f.attrs].first().map_or(f.name.span.lo, |a| a.span.lo));
-            if at > 0 && self.kind(at - 1) == KwPub {
+            while at > 0 && matches!(self.kind(at - 1), KwPub | KwGhost) {
                 at -= 1;
             }
             self.own(at, group);

@@ -504,6 +504,10 @@ impl<'a> Fcx<'a> {
         let src = self.cx.src[thunk];
         let a = &self.cx.asts[src.ast as usize];
         let ty = ty.subst(inst);
+        if let Some(t) = self.ghost_of(ty) {
+            let v = self.default_arg(thunk, inst, t, span);
+            return self.push(ExprKind::Coerce(Coercion::ToGhost, v), ty, span);
+        }
         let mut e = src.thunk;
         let mut neg = false;
         if let ast::ExprKind::Unary(ast::UnOp::Neg, x) = a.exprs[e].kind {

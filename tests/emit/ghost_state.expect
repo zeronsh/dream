@@ -1,0 +1,22 @@
+== debug ir ghost_state.kept
+same ghost_state.plain
+== debug ir ghost_state.build_kept
+same ghost_state.build_plain
+== debug ir ghost_state.by_closure_kept
+has slot s0 8 align 8
+lacks slot s1
+count 1 store
+== release ir ghost_state.kept
+has v0: i64, v1: i8, v2: i64) -> i64, i8
+count 3 cmp
+lacks load
+lacks store
+lacks call
+== release ir ghost_state.build_kept
+has ret v0, v1
+lacks store
+lacks call
+== release ir ghost_state.by_closure_kept
+has slot s0 8 align 8
+lacks slot s1
+count 1 store

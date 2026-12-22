@@ -1,0 +1,132 @@
+error[E0305]: `seen` is ghost: only contracts and ghost code can read it
+ --> tests/fail/ghost_state_stays_apart.dream:6:28
+  |
+6 | fn read(p: Point) -> i64 { p.seen }
+  |                            ^^^^^^
+  = nothing of it is left when the program runs
+
+error[E0305]: `seen` is ghost: only contracts and ghost code can read it
+  --> tests/fail/ghost_state_stays_apart.dream:10:5
+   |
+10 |     seen
+   |     ^^^^
+   = nothing of it is left when the program runs
+
+error[E0305]: `seen` is ghost: only contracts and ghost code can read it
+  --> tests/fail/ghost_state_stays_apart.dream:13:34
+   |
+13 | fn decides(p: Point) -> i64 { if p.seen > 0 { 1 } else { 2 } }
+   |                                  ^^^^^^
+   = nothing of it is left when the program runs
+
+error[E0305]: `seen` is ghost: only contracts and ghost code can read it
+  --> tests/fail/ghost_state_stays_apart.dream:17:44
+   |
+17 | fn through_a_type(p: Point) { let q = give(p.seen) }
+   |                                            ^^^^^^
+   = nothing of it is left when the program runs
+
+error[E0305]: `seen` is ghost: only contracts and ghost code can read it
+  --> tests/fail/ghost_state_stays_apart.dream:22:19
+   |
+22 |     Out.println("{p.seen}")
+   |                   ^^^^^^
+   = nothing of it is left when the program runs
+
+error[E0305]: `y` is ghost: only contracts and ghost code can read it
+  --> tests/fail/ghost_state_stays_apart.dream:27:13
+   |
+27 |     let z = y
+   |             ^
+   = nothing of it is left when the program runs
+
+error[E0305]: `y` is ghost: only contracts and ghost code can read it
+  --> tests/fail/ghost_state_stays_apart.dream:29:13
+   |
+29 |     plain = y
+   |             ^
+   = nothing of it is left when the program runs
+
+error[E0305]: `y` is ghost: only contracts and ghost code can read it
+  --> tests/fail/ghost_state_stays_apart.dream:30:14
+   |
+30 |     plain += y
+   |              ^
+   = nothing of it is left when the program runs
+
+error[E0305]: this is no ghost variable or field, so ghost code cannot change it
+  --> tests/fail/ghost_state_stays_apart.dream:36:11
+   |
+36 |     ghost x = y
+   |           ^
+   = nothing that the program sees may change when ghost code is left out
+
+error[E0305]: `y` is ghost: only ghost code can change it
+  --> tests/fail/ghost_state_stays_apart.dream:37:5
+   |
+37 |     y = 4
+   |     ^
+   = try: ghost y = 4
+
+error[E0305]: this is no ghost variable or field, so ghost code cannot change it
+  --> tests/fail/ghost_state_stays_apart.dream:39:11
+   |
+39 |     ghost {
+   |           ^
+   = nothing that the program sees may change when ghost code is left out
+
+error[E0305]: `ghost` stands before `let`, `var` or an assignment
+  --> tests/fail/ghost_state_stays_apart.dream:45:5
+   |
+45 |     ghost return
+   |     ^^^^^^^^^^^^
+   = a call that only proves something is written `assert .. by lemma(..)`
+
+error[E0305]: a ghost variable has a name of its own and a value: `ghost let name = ..`
+  --> tests/fail/ghost_state_stays_apart.dream:46:5
+   |
+46 |     ghost let (a, b) = (1, 2)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0305]: a ghost variable has a name of its own and a value: `ghost let name = ..`
+  --> tests/fail/ghost_state_stays_apart.dream:47:5
+   |
+47 |     ghost let c
+   |     ^^^^^^^^^^^
+
+error[E0305]: `ghost` stands before `let`, `var` or an assignment
+  --> tests/fail/ghost_state_stays_apart.dream:48:5
+   |
+48 |     ghost xs.len
+   |     ^^^^^^^^^^^^
+   = a call that only proves something is written `assert .. by lemma(..)`
+
+error[E0300]: `printed` needs the service `Out`, which is not available here
+  --> tests/fail/ghost_state_stays_apart.dream:54:19
+   |
+54 |     ghost let n = printed()
+   |                   ^^^^^^^
+   = contracts and ghost functions cannot use services
+
+error[E0305]: a `?` cannot stand in a contract, an `assert`, a `law` or a `ghost fn`
+  --> tests/fail/ghost_state_stays_apart.dream:67:19
+   |
+67 |     ghost let n = may_fail()?
+   |                   ^^^^^^^^^^^
+   = they only state what holds: nothing may change when they are left out of the program
+
+error[E0305]: an assignment cannot stand in a contract, an `assert`, a `law` or a `ghost fn`
+  --> tests/fail/ghost_state_stays_apart.dream:74:9
+   |
+74 |         x = 2
+   |         ^^^^^
+   = they only state what holds: nothing may change when they are left out of the program
+
+error[E0026]: a value names its ghost fields like the others: `name: value`
+  --> tests/fail/ghost_state_stays_apart.dream:79:47
+   |
+79 | fn written(p: Point) -> Point { Point { x: 1, ghost seen: 2 } }
+   |                                               ^^^^^
+   = try: fn written(p: Point) -> Point { Point { x: 1, seen: 2 } }
+
+19 errors; `dream explain E0305` tells more

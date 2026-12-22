@@ -19,6 +19,9 @@ impl<'a> Fcx<'a> {
     }
     pub fn use_service(&mut self, s: Ty, span: Span, by: Option<DefId>) {
         let want = self.zonk(s);
+        if self.ghostly && matches!(want.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc) {
+            return;
+        }
         let mut found = None;
         for i in (0..self.services.len()).rev() {
             let have = self.services[i];
