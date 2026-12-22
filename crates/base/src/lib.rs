@@ -2,6 +2,7 @@
 pub mod diag;
 pub mod hash;
 pub mod index;
+pub mod map;
 pub mod par;
 pub mod source;
 pub mod symbol;
@@ -9,5 +10,6 @@ pub mod symbol;
 pub use diag::{Diag, Severity};
 pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};
 pub use index::{BitSet, IndexVec, List, Pool};
+pub use map::Mapping;
 pub use source::{FileId, SourceMap, Span};
 pub use symbol::{Symbol, sym};

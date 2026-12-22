@@ -249,3 +249,27 @@ fn large_programs_link_identically_on_every_run() {
     }
     assert_eq!(c.run(), (101, "".into(), format!("panic: index out of bounds at big.dream:{count}:1\n")));
 }
+
+#[test]
+fn rewrites_outputs_in_place_unless_shared_or_running() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = std::env::temp_dir().join(format!("dream-output-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("out");
+    let inode = || std::fs::metadata(&path).unwrap().ino();
+    let mut image: Vec<u8> = (0..1_000_000u32).map(|i| (i * 7 >> 3) as u8).collect();
+    write_executable(&path, &image).unwrap();
+    let first = inode();
+    for (at, len) in [(5, 1_000_000), (700_000, 1_200_000), (65_536, 300_000), (0, 10), (3, 200_000)] {
+        image.resize(len, 9);
+        image[at] ^= 0xff;
+        write_executable(&path, &image).unwrap();
+        assert!(std::fs::read(&path).unwrap() == image);
+    }
+    assert_eq!(inode(), first);
+    std::fs::hard_link(&path, dir.join("copy")).unwrap();
+    write_executable(&path, b"new").unwrap();
+    assert!(std::fs::read(dir.join("copy")).unwrap() == image);
+    assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

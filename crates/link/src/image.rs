@@ -31,63 +31,81 @@ struct Reachable {
     globals: Vec<GlobalId>,
 }
 
+struct Uses {
+    targets: Vec<Vec<u32>>,
+    ranges: Vec<Vec<Range<u32>>>,
+}
+impl Uses {
+    const GRAIN: usize = 512;
+
+    fn collect(p: &Program<'_>) -> Uses {
+        let functions = p.code.len();
+        let node = |s: Sym| match s {
+            Sym::Func(f) => f.0,
+            Sym::Global(g) => functions as u32 + g.0,
+        };
+        let total = functions + p.module.globals.len();
+        let parts = par_map(total.div_ceil(Self::GRAIN), 1, |c| {
+            let (mut targets, mut ranges) = (vec![], Vec::with_capacity(Self::GRAIN));
+            for i in c * Self::GRAIN..((c + 1) * Self::GRAIN).min(total) {
+                let start = targets.len() as u32;
+                if i >= functions {
+                    targets.extend(p.module.globals[GlobalId((i - functions) as u32)].relocs.iter().map(|r| node(r.1)));
+                } else if let Some(code) = &p.code[i] {
+                    targets.extend(code.relocs.iter().chain(code.rodata_relocs).filter_map(|r| match r.target {
+                        RelocTarget::Sym(s) => Some(node(s)),
+                        _ => None,
+                    }));
+                }
+                ranges.push(start..targets.len() as u32);
+            }
+            (targets, ranges)
+        });
+        let (targets, ranges) = parts.into_iter().unzip();
+        Uses { targets, ranges }
+    }
+    fn of(&self, node: u32) -> &[u32] {
+        let (chunk, i) = (node as usize / Self::GRAIN, node as usize % Self::GRAIN);
+        let r = &self.ranges[chunk][i];
+        &self.targets[chunk][r.start as usize..r.end as usize]
+    }
+}
+
 fn reachable(p: &Program<'_>, entry: FuncId) -> Result<Reachable, LinkError> {
     let m = p.module;
-    let mut seen_functions = BitSet::new(m.decls.len());
-    let mut seen_globals = BitSet::new(m.globals.len());
+    let functions = m.decls.len() as u32;
+    let uses = Uses::collect(p);
+    let mut seen = BitSet::new(m.decls.len() + m.globals.len());
     let mut out = Reachable { functions: Vec::with_capacity(m.decls.len()), globals: Vec::with_capacity(m.globals.len()) };
     let mut cold = vec![];
-    let mut work: Vec<(Sym, usize)> = vec![];
-    let missing = |f: FuncId, by: Sym| LinkError::MissingCode {
-        function: m.decls[f].name.clone(),
-        used_by: match by {
-            Sym::Func(f) => m.decls[f].name.clone(),
-            Sym::Global(g) => m.globals[g].name.clone(),
-        },
-    };
+    let mut work: Vec<(u32, u32)> = vec![];
+    let name = |node: u32| if node < functions { m.decls[FuncId(node)].name.clone() } else { m.globals[GlobalId(node - functions)].name.clone() };
     let exported = m.decls.iter_enumerated().filter(|(f, d)| d.attrs.export && p.code[f.0 as usize].is_some()).map(|(f, _)| f);
     for root in std::iter::once(entry).chain(exported) {
-        if seen_functions.contains(root.0 as usize) {
+        if !seen.insert(root.0 as usize) {
             continue;
         }
-        if p.code[root.0 as usize].is_none() {
-            return Err(missing(root, Sym::Func(root)));
-        }
-        let mut found = Some(Sym::Func(root));
+        let mut found = Some(root.0);
         loop {
-            if let Some(sym) = found.take() {
-                let fresh = match sym {
-                    Sym::Func(f) => seen_functions.insert(f.0 as usize),
-                    Sym::Global(g) => seen_globals.insert(g.0 as usize),
-                };
-                if fresh {
-                    match sym {
-                        Sym::Func(f) if p.code[f.0 as usize].is_none() => return Err(missing(f, work.last().map_or(sym, |w| w.0))),
-                        Sym::Func(f) if m.decls[f].attrs.cold => cold.push(f),
-                        Sym::Func(f) => out.functions.push(f),
-                        Sym::Global(g) => out.globals.push(g),
-                    }
-                    work.push((sym, 0));
+            if let Some(node) = found {
+                let f = FuncId(node);
+                if node >= functions {
+                    out.globals.push(GlobalId(node - functions));
+                } else if p.code[node as usize].is_none() {
+                    return Err(LinkError::MissingCode { function: name(node), used_by: name(work.last().map_or(node, |w| w.0)) });
+                } else if m.decls[f].attrs.cold {
+                    cold.push(f);
+                } else {
+                    out.functions.push(f);
                 }
+                work.push((node, 0));
             }
-            let Some((sym, next)) = work.last_mut() else { break };
-            match *sym {
-                Sym::Func(f) => {
-                    let code = code_of(p, f);
-                    let split = code.relocs.len();
-                    while found.is_none() && *next < split + code.rodata_relocs.len() {
-                        let r = if *next < split { &code.relocs[*next] } else { &code.rodata_relocs[*next - split] };
-                        *next += 1;
-                        if let RelocTarget::Sym(s) = r.target {
-                            found = Some(s);
-                        }
-                    }
-                }
-                Sym::Global(g) => {
-                    found = m.globals[g].relocs.get(*next).map(|r| r.1);
-                    *next += 1;
-                }
-            }
+            let Some((node, next)) = work.last_mut() else { break };
+            let targets = &uses.of(*node)[*next as usize..];
+            found = targets.iter().position(|t| seen.insert(*t as usize)).map(|i| {
+                *next += i as u32 + 1;
+                targets[i]
+            });
             if found.is_none() {
                 work.pop();
             }
