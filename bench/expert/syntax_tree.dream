@@ -1,0 +1,126 @@
+enum Node {
+    Number(i64)
+    Name(u32)
+    Unary(u32)
+    Binary { op: u8, a: u32, b: u32 }
+    Choice { a: u32, b: u32, c: u32 }
+}
+
+struct Grower {
+    seed: u64 = 7
+    nodes: Vec<Node> = []
+}
+
+impl Grower {
+    fn draw(mut self) -> u32 {
+        self.seed = self.seed *% 6364136223846793005 +% 1442695040888963407
+        (self.seed >> 40) as u32
+    }
+    fn add(mut self, node: Node) -> u32
+        needs Alloc
+    {
+        self.nodes.push(node)
+        self.nodes.len as u32 - 1
+    }
+    fn grow(mut self, depth: u32) -> u32
+        needs Alloc
+    {
+        let r = self.draw()
+        if depth == 0 || r & 15 == 0 {
+            return self.add(
+                if r & 16 != 0 { Number((r >> 8 & 15) as i64) } else { Name(r >> 8 & 7) }
+            )
+        }
+        if r & 15 == 1 {
+            let a = self.grow(depth - 1)
+            return self.add(Unary(a))
+        }
+        if r & 15 < 4 {
+            let a = self.grow(depth - 1)
+            let b = self.grow(depth - 1)
+            let c = self.grow(depth - 1)
+            return self.add(Choice { a, b, c })
+        }
+        let a = self.grow(depth - 1)
+        let b = self.grow(depth - 1)
+        self.add(Binary { op: (r >> 6 & 3) as u8, a, b })
+    }
+}
+
+fn apply(op: u8, a: i64, b: i64) -> i64 {
+    match op {
+        0 => a +% b
+        1 => a -% b
+        2 => a *% b
+        _ => a ^ b
+    }
+}
+
+fn fold(mut nodes: Vec<Node>, at: u32) -> u32 {
+    match nodes[at as usize] {
+        Unary(one) => {
+            let a = fold(mut nodes, one)
+            nodes[at as usize] = if nodes[a as usize] is Number(v) {
+                Number(0 -% v)
+            } else {
+                Unary(a)
+            }
+            at
+        }
+        Binary { op, a, b } => {
+            let x = fold(mut nodes, a)
+            let y = fold(mut nodes, b)
+            nodes[at as usize] = match (nodes[x as usize], nodes[y as usize]) {
+                (Number(v), Number(w)) => Number(apply(op, v, w))
+                _ => Binary { op, a: x, b: y }
+            }
+            at
+        }
+        Choice { a, b, c } => {
+            let x = fold(mut nodes, a)
+            let y = fold(mut nodes, b)
+            let z = fold(mut nodes, c)
+            if nodes[x as usize] is Number(v) { return if v != 0 { y } else { z } }
+            nodes[at as usize] = Choice { a: x, b: y, c: z }
+            at
+        }
+        _ => at
+    }
+}
+
+fn eval(nodes: [Node], at: u32, names: [i64; 8]) -> i64 {
+    match nodes[at as usize] {
+        Number(v) => v
+        Name(n) => names[n as usize]
+        Unary(a) => 0 -% eval(nodes, a, names)
+        Binary { op, a, b } => {
+            let x = eval(nodes, a, names)
+            apply(op, x, eval(nodes, b, names))
+        }
+        Choice { a, b, c } => if eval(nodes, a, names) != 0 {
+            eval(nodes, b, names)
+        } else {
+            eval(nodes, c, names)
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let rounds = if args.at(1) is Some(a) { a.to_usize() else { 0 } } else { 12 }
+    var g = Grower {}
+    var root = g.grow(19)
+    var names = [1, 2, 3, 4, 5, 6, 7, 8]
+    var sum = 0
+    for i in 0..rounds {
+        names[i & 7] +%= i as i64
+        sum +%= eval(g.nodes, root, names)
+    }
+    root = fold(mut g.nodes, root)
+    for i in 0..rounds {
+        names[i & 7] -%= 3
+        sum = sum ^ eval(g.nodes, root, names)
+    }
+    Out.println("{sum}")
+}

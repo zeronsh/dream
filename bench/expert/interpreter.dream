@@ -1,0 +1,71 @@
+const MOVI: u32 = 0
+const MOV: u32 = 1
+const JEQI: u32 = 2
+const ANDI: u32 = 3
+const JZ: u32 = 4
+const MULI: u32 = 5
+const ADDI: u32 = 6
+const JMP: u32 = 7
+const SHRI: u32 = 8
+const JLT: u32 = 9
+const XOR: u32 = 10
+const ADD: u32 = 11
+const HALT: u32 = 12
+
+fn ins(op: u32, a: u32, b: i32, c: i32) -> u32 {
+    op | a << 8 | (b as u32 & 255) << 16 | (c as u32 & 255) << 24
+}
+
+fn run(code: [u32], mut r: [u64; 256]) -> u64 {
+    var pc = 0usize
+    loop {
+        let w = code[pc]
+        pc +%= 1
+        let a = (w >> 8 & 255) as usize
+        let b = (w >> 16 & 255) as usize
+        let c = (w >> 24) as usize
+        let by = (w as i32 >> 24) as usize
+        match w & 255 {
+            0 => r[a] = b as u64
+            1 => r[a] = r[b]
+            2 => if r[a] == b as u64 { pc +%= by }
+            3 => r[a] = r[b] & c as u64
+            4 => if r[a] == 0 { pc +%= by }
+            5 => r[a] = r[b] *% c as u64
+            6 => r[a] = r[b] +% c as u64
+            7 => pc +%= by
+            8 => r[a] = r[b] >>% c as u64
+            9 => if r[a] < r[b] { pc +%= by }
+            10 => r[a] = r[b] ^ r[c]
+            11 => r[a] = r[b] +% r[c]
+            _ => return r[4] ^ r[6]
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let limit = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 200000 }
+    let code: Vec<u32> = [
+        ins(MOVI, 1, 1, 0),
+        ins(MOV, 2, 1, 0),
+        ins(JEQI, 2, 1, 9),
+        ins(ANDI, 3, 2, 1),
+        ins(JZ, 3, 0, 3),
+        ins(MULI, 2, 2, 3),
+        ins(ADDI, 2, 2, 1),
+        ins(JMP, 0, 0, 1),
+        ins(SHRI, 2, 2, 1),
+        ins(ADDI, 4, 4, 1),
+        ins(XOR, 5, 5, 2),
+        ins(JMP, 0, 0, -10),
+        ins(ADDI, 1, 1, 1),
+        ins(ADD, 6, 6, 5),
+        ins(JLT, 1, 0, -14),
+        ins(HALT, 0, 0, 0)
+    ]
+    var r = [0u64; 256]
+    r[0] = limit
+    Out.println("{run(code, mut r)}")
+}

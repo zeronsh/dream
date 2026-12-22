@@ -1,0 +1,115 @@
+use std.sync.Atomic
+
+const SIZE: usize = 1024
+
+struct Ring {
+    head: Atomic<u64>
+    tail: Atomic<u64>
+    items: Vec<Atomic<u64>>
+}
+
+struct Deque {
+    top: Atomic<i64>
+    bottom: Atomic<i64>
+    items: Vec<Atomic<u64>>
+}
+
+fn cells() -> Vec<Atomic<u64>>
+    needs Alloc
+{
+    var items: Vec<Atomic<u64>> = []
+    for _ in 0..SIZE { items.push(Atomic.new(0u64)) }
+    items
+}
+
+fn produce(ring: Ring, total: u64) {
+    var (tail, seen) = (0u64, 0u64)
+    for i in 0..total {
+        while tail - seen == SIZE as u64 { seen = ring.head.load() }
+        ring.items[tail as usize & (SIZE - 1)].store(i * 3)
+        tail += 1
+        ring.tail.store(tail)
+    }
+}
+
+fn consume(ring: Ring, total: u64) -> u64 {
+    var (head, seen, sum) = (0u64, 0u64, 0u64)
+    for _ in 0..total {
+        while seen == head { seen = ring.tail.load() }
+        sum = sum *% 5 +% ring.items[head as usize & (SIZE - 1)].load()
+        head += 1
+        ring.head.store(head)
+    }
+    sum
+}
+
+impl Deque {
+    @inline
+    fn push(self, x: u64) {
+        let b = self.bottom.load()
+        self.items[b as usize & (SIZE - 1)].store(x)
+        self.bottom.store(b + 1)
+    }
+    @inline
+    fn pop(self) -> u64? {
+        let b = self.bottom.load() - 1
+        self.bottom.store(b)
+        let t = self.top.load()
+        if t > b {
+            self.bottom.store(b + 1)
+            return None
+        }
+        let x = self.items[b as usize & (SIZE - 1)].load()
+        if t < b { return Some(x) }
+        let won = self.top.replace(t, t + 1)
+        self.bottom.store(b + 1)
+        if won { Some(x) } else { None }
+    }
+    @inline
+    fn steal(self) -> u64? {
+        let t = self.top.load()
+        let b = self.bottom.load()
+        if t >= b { return None }
+        let x = self.items[t as usize & (SIZE - 1)].load()
+        if self.top.replace(t, t + 1) { Some(x) } else { None }
+    }
+}
+
+fn own(deque: Deque, total: u64, done: Atomic<u32>) -> u64 {
+    var mine = 0u64
+    for i in 0..total / 8 {
+        for k in 0..8u64 { deque.push(i * 8 + k) }
+        while deque.pop() is Some(x) { mine += x }
+    }
+    done.store(1)
+    mine
+}
+
+fn rob(deque: Deque, done: Atomic<u32>) -> u64 {
+    var sum = 0u64
+    while done.load() == 0 {
+        if deque.steal() is Some(x) { sum += x }
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let total = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 8000000 }
+    let ring = Ring { head: Atomic.new(0u64), tail: Atomic.new(0u64), items: cells() }
+    let deque = Deque { top: Atomic.new(0i64), bottom: Atomic.new(0i64), items: cells() }
+    let done = Atomic.new(0u32)
+    let sums = [0u32, 1].par_map(|role| {
+        if role == 0 {
+            produce(ring, total)
+            0u64
+        } else {
+            consume(ring, total)
+        }
+    })
+    Out.println("{sums[1]}")
+    let parts =
+        [0u32, 1].par_map(|role| if role == 0 { own(deque, total, done) } else { rob(deque, done) })
+    Out.println("{parts[0] + parts[1]}")
+}

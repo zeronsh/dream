@@ -1,0 +1,161 @@
+struct Boards {
+    knight: [u64; 64] = [0; 64]
+    king: [u64; 64] = [0; 64]
+    rook_mask: [u64; 64] = [0; 64]
+    bishop_mask: [u64; 64] = [0; 64]
+    rook_magic: [u64; 64] = [0; 64]
+    bishop_magic: [u64; 64] = [0; 64]
+    rook_at: [u32; 64] = [0; 64]
+    bishop_at: [u32; 64] = [0; 64]
+    rook_shift: [u8; 64] = [0; 64]
+    bishop_shift: [u8; 64] = [0; 64]
+    attacks: Vec<u64> = []
+}
+
+const STRAIGHT: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+const DIAGONAL: [(i32, i32); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)]
+
+const LEAPS: [(i32, i32); 8] = [
+    (1, 2),
+    (2, 1),
+    (-1, 2),
+    (-2, 1),
+    (1, -2),
+    (2, -1),
+    (-1, -2),
+    (-2, -1)
+]
+
+const NEAR: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
+
+fn on_board(f: i32, r: i32) -> bool { f >= 0 && f < 8 && r >= 0 && r < 8 }
+
+fn slide(sq: i32, blocked: u64, dirs: [(i32, i32); 4], inner: bool) -> u64 {
+    var out = 0u64
+    for (df, dr) in dirs {
+        var (f, r) = (sq & 7, sq >> 3)
+        loop {
+            f += df
+            r += dr
+            if !on_board(f, r) || inner && !on_board(f + df, r + dr) { break }
+            let bit = 1u64 << (r * 8 + f) as u32
+            out = out | bit
+            if blocked & bit != 0 { break }
+        }
+    }
+    out
+}
+
+fn steps(sq: i32, by: [(i32, i32); 8]) -> u64 {
+    var out = 0u64
+    for (df, dr) in by {
+        let (f, r) = ((sq & 7) + df, (sq >> 3) + dr)
+        if on_board(f, r) { out = out | 1u64 << (r * 8 + f) as u32 }
+    }
+    out
+}
+
+fn deposit(value: u64, mask: u64) -> u64 {
+    var (left, rest, out) = (mask, value, 0u64)
+    while left != 0 {
+        if rest & 1 != 0 { out = out | left & (0 -% left) }
+        rest = rest >> 1
+        left = left & (left -% 1)
+    }
+    out
+}
+
+fn magic(sq: i32, mask: u64, dirs: [(i32, i32); 4], mut table: Vec<u64>, mut state: u64) -> u64 {
+    let bits = mask.count_ones()
+    let count = 1usize << bits
+    var tries = 0u64
+    loop {
+        var m = u64.MAX
+        for _ in 0..3 {
+            state = state ^ state <<% 13
+            state = state ^ state >> 7
+            state = state ^ state <<% 17
+            m = m & state
+        }
+        tries += 1
+        for i in 0..count { table[i] = 0 }
+        var good = true
+        for i in 0..count {
+            let set = deposit(i as u64, mask)
+            let to = slide(sq, set, dirs, false)
+            let at = (set *% m >> (64 - bits)) as usize
+            if table[at] != 0 && table[at] != to {
+                good = false
+                break
+            }
+            table[at] = to
+        }
+        if good { return m }
+    }
+}
+
+fn make() -> Boards
+    needs Alloc
+{
+    var b = Boards {}
+    var state = 0x2545_f491_4f6c_dd1du64
+    var table: Vec<u64> = [0; 4096]
+    for sq in 0..64usize {
+        b.knight[sq] = steps(sq as i32, LEAPS)
+        b.king[sq] = steps(sq as i32, NEAR)
+        let rm = slide(sq as i32, 0, STRAIGHT, true)
+        b.rook_mask[sq] = rm
+        b.rook_shift[sq] = (64 - rm.count_ones()) as u8
+        b.rook_magic[sq] = magic(sq as i32, rm, STRAIGHT, mut table, mut state)
+        b.rook_at[sq] = b.attacks.len as u32
+        b.attacks.extend(table[..1usize << rm.count_ones()])
+        let bm = slide(sq as i32, 0, DIAGONAL, true)
+        b.bishop_mask[sq] = bm
+        b.bishop_shift[sq] = (64 - bm.count_ones()) as u8
+        b.bishop_magic[sq] = magic(sq as i32, bm, DIAGONAL, mut table, mut state)
+        b.bishop_at[sq] = b.attacks.len as u32
+        b.attacks.extend(table[..1usize << bm.count_ones()])
+    }
+    b
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 10000000 }
+    let t = make()
+    let attacks = t.attacks.as_slice()
+    var s = 77u64
+    var (moves, mix) = (0u64, 0u64)
+    for _ in 0..n {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let a = s
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let all = a & s
+        let own = all & (a <<% 21 | s >> 43)
+        var (seen, left, turn) = (0u64, own, 0u32)
+        while left != 0 {
+            let sq = left.trailing_zeros() as usize & 63
+            left = left & (left -% 1)
+            var to = match turn & 3 {
+                0 => t.knight[sq]
+                1 => {
+                    let i = (all & t.rook_mask[sq]) *% t.rook_magic[sq] >>% t.rook_shift[sq] as u32
+                    attacks[t.rook_at[sq] as usize +% i as usize]
+                }
+                2 => {
+                    let i = (all & t.bishop_mask[sq]) *% t.bishop_magic[sq] >>%
+                        t.bishop_shift[sq] as u32
+                    attacks[t.bishop_at[sq] as usize +% i as usize]
+                }
+                _ => t.king[sq]
+            }
+            turn +%= 1
+            to = to & ~own
+            moves += to.count_ones() as u64
+            seen = seen | to
+        }
+        mix = mix.rotate_left(7) ^ seen
+    }
+    Out.println("{moves} {mix}")
+}

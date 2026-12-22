@@ -1,0 +1,53 @@
+const NAMES: [str; 4] = ["plain name", "with \"quotes\" in it", "back\\slash", "x"]
+
+fn number(mut t: Vec<u8>, value: u32)
+    needs Alloc
+{
+    var tmp = [0u8; 10]
+    var at = 10usize
+    var v = value
+    loop {
+        at -= 1
+        tmp[at] = b'0' + (v % 10) as u8
+        v /= 10
+        if v == 0 { break }
+    }
+    t.extend(tmp[at..])
+}
+
+fn quoted(mut t: Vec<u8>, s: str)
+    needs Alloc
+{
+    t.push(b'"')
+    for c in s.bytes() {
+        if c == b'"' || c == b'\\' { t.push(b'\\') }
+        t.push(c)
+    }
+    t.push(b'"')
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = if args.at(1) is Some(a) { a.to_usize() else { 0 } } else { 2000000 }
+    var sum = 0u64
+    for round in 0..4u64 {
+        provide Alloc = Arena(1.mib)
+        var t: Vec<u8> = []
+        var s = 31 + round
+        for i in 0..n {
+            s = s *% 6364136223846793005 +% 1442695040888963407
+            t.extend("\{\"id\":".bytes())
+            number(mut t, i as u32)
+            t.extend(",\"n\":".bytes())
+            number(mut t, (s >> 40) as u32)
+            t.extend(",\"name\":".bytes())
+            quoted(mut t, NAMES[(s >> 62) as usize])
+            t.push(b'}')
+            t.push(b'\n')
+        }
+        for i in (0..t.len).step_by(4097) { sum = sum *% 31 +% t[i] as u64 }
+        sum +%= t.len as u64
+    }
+    Out.println("{sum}")
+}

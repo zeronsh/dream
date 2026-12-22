@@ -1,0 +1,103 @@
+struct Pair {
+    key: u64
+    value: u64
+}
+
+struct Table {
+    tags: Vec<u8>
+    pairs: Vec<Pair>
+    mask: usize
+    count: usize = 0
+}
+
+@inline
+fn scramble(key: u64) -> u64 {
+    let x = key *% 0x9e37_79b9_7f4a_7c15
+    x ^ x >> 32
+}
+
+@inline
+fn group_at(tags: [u8], at: usize) -> Simd<u8, 16> {
+    let xs = tags[at..at + 16]
+    Simd.load(xs)
+}
+
+impl Table {
+    fn new(size: usize) -> Table
+        needs Alloc
+    {
+        Table { tags: [0x80; size], pairs: [Pair { key: 0, value: 0 }; size], mask: size - 1 }
+    }
+    @inline
+    fn find(self, key: u64) -> usize? {
+        let h = scramble(key)
+        let tag: Simd<u8, 16> = Simd.splat((h & 127) as u8)
+        let empty: Simd<u8, 16> = Simd.splat(0x80u8)
+        var g = (h >> 7) as usize & self.mask & ~15
+        var step = 0usize
+        loop {
+            let group = group_at(self.tags, g)
+            var m = group.lanes_eq(tag).mask()
+            while m != 0 {
+                let i = g + m.trailing_zeros() as usize
+                if self.pairs[i].key == key { return Some(i) }
+                m = m & (m -% 1)
+            }
+            if group.lanes_eq(empty).mask() != 0 { return None }
+            step += 16
+            g = (g + step) & self.mask
+        }
+    }
+    fn widen(mut self)
+        needs Alloc
+    {
+        var wide = Table.new((self.mask + 1) * 2)
+        for i in 0..self.tags.len {
+            if self.tags[i] < 0x80 { wide.insert(self.pairs[i].key, self.pairs[i].value) }
+        }
+        self = move wide
+    }
+    fn insert(mut self, key: u64, value: u64)
+        needs Alloc
+    {
+        if self.count * 8 >= (self.mask + 1) * 7 { self.widen() }
+        let h = scramble(key)
+        let empty: Simd<u8, 16> = Simd.splat(0x80u8)
+        var g = (h >> 7) as usize & self.mask & ~15
+        var step = 0usize
+        loop {
+            let m = group_at(self.tags, g).lanes_eq(empty).mask()
+            if m != 0 {
+                let i = g + m.trailing_zeros() as usize
+                self.tags[i] = (h & 127) as u8
+                self.pairs[i] = Pair { key, value }
+                self.count += 1
+                return
+            }
+            step += 16
+            g = (g + step) & self.mask
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 4000000 }
+    var t = Table.new(16)
+    var s = 5u64
+    var (sum, hits) = (0u64, 0u64)
+    for i in 0..n {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let key = s >> 44
+        if t.find(key) is Some(at) { t.pairs[at].value +%= i } else { t.insert(key, i) }
+    }
+    for _ in 0..n {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        if t.find(s >> 43) is Some(at) {
+            hits += 1
+            sum +%= t.pairs[at].value
+        }
+    }
+    Out.println("{t.count} {hits} {sum}")
+}

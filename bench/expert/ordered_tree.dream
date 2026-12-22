@@ -1,0 +1,135 @@
+const MOST: usize = 31
+const HALF: usize = 15
+
+struct Leaf {
+    keys: [u64; 31]
+    values: [u64; 31]
+    count: u16
+    kids: u32
+}
+
+struct Tree {
+    nodes: Vec<Leaf> = []
+    kids: Vec<[u32; 32]> = []
+    root: u32 = 0
+}
+
+const LEAF: u32 = 0xffff_ffff
+
+@inline
+fn rank(n: Leaf, key: u64) -> usize {
+    var r = 0usize
+    for k in n.keys[..n.count as usize] { r +%= (k < key) as usize }
+    r
+}
+
+impl Tree {
+    fn make(mut self, leaf: bool) -> u32
+        needs Alloc
+    {
+        var kids = LEAF
+        if !leaf {
+            kids = self.kids.len as u32
+            self.kids.push([0; 32])
+        }
+        self.nodes.push(Leaf { keys: [0; 31], values: [0; 31], count: 0, kids })
+        self.nodes.len as u32 - 1
+    }
+    fn split(mut self, p: u32, at: usize)
+        needs Alloc
+    {
+        let n = self.kids[self.nodes[p as usize].kids as usize][at]
+        let r = self.make(self.nodes[n as usize].kids == LEAF)
+        let left = self.nodes[n as usize]
+        let more = MOST - HALF - 1
+        self.nodes[r as usize].keys[..more].copy_from(left.keys[HALF + 1..])
+        self.nodes[r as usize].values[..more].copy_from(left.values[HALF + 1..])
+        self.nodes[r as usize].count = more as u16
+        if left.kids != LEAF {
+            let from = self.kids[left.kids as usize]
+            self.kids[self.nodes[r as usize].kids as usize][..more + 1].copy_from(from[HALF + 1..])
+        }
+        self.nodes[n as usize].count = HALF as u16
+        let count = self.nodes[p as usize].count as usize
+        let pk = self.nodes[p as usize].kids as usize
+        self.nodes[p as usize].keys.copy_within(at, count - at, at + 1)
+        self.nodes[p as usize].values.copy_within(at, count - at, at + 1)
+        self.kids[pk].copy_within(at + 1, count - at, at + 2)
+        self.nodes[p as usize].keys[at] = left.keys[HALF]
+        self.nodes[p as usize].values[at] = left.values[HALF]
+        self.kids[pk][at + 1] = r
+        self.nodes[p as usize].count += 1
+    }
+    fn insert(mut self, key: u64, value: u64)
+        needs Alloc
+    {
+        if self.nodes[self.root as usize].count as usize == MOST {
+            let r = self.make(false)
+            self.kids[self.nodes[r as usize].kids as usize][0] = self.root
+            self.root = r
+            self.split(r, 0)
+        }
+        var n = self.root
+        loop {
+            var i = rank(self.nodes[n as usize], key)
+            let count = self.nodes[n as usize].count as usize
+            if i < count && self.nodes[n as usize].keys[i] == key {
+                self.nodes[n as usize].values[i] +%= value
+                return
+            }
+            let k = self.nodes[n as usize].kids
+            if k == LEAF {
+                self.nodes[n as usize].keys.copy_within(i, count - i, i + 1)
+                self.nodes[n as usize].values.copy_within(i, count - i, i + 1)
+                self.nodes[n as usize].keys[i] = key
+                self.nodes[n as usize].values[i] = value
+                self.nodes[n as usize].count += 1
+                return
+            }
+            if self.nodes[self.kids[k as usize][i] as usize].count as usize == MOST {
+                self.split(n, i)
+                let middle = self.nodes[n as usize].keys[i]
+                if key == middle {
+                    self.nodes[n as usize].values[i] +%= value
+                    return
+                }
+                if key > middle { i += 1 }
+            }
+            n = self.kids[k as usize][i]
+        }
+    }
+    fn find(self, key: u64) -> u64? {
+        var n = self.root
+        loop {
+            let i = rank(self.nodes[n as usize], key)
+            if i < self.nodes[n as usize].count as usize && self.nodes[n as usize].keys[i] == key {
+                return Some(self.nodes[n as usize].values[i])
+            }
+            let k = self.nodes[n as usize].kids
+            if k == LEAF { return None }
+            n = self.kids[k as usize][i]
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 1000000 }
+    var t = Tree {}
+    t.root = t.make(true)
+    var s = 11u64
+    var (hits, sum) = (0u64, 0u64)
+    for i in 0..n {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        t.insert(s >> 43, i)
+    }
+    for _ in 0..2 * n {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        if t.find(s >> 43) is Some(v) {
+            hits += 1
+            sum +%= v
+        }
+    }
+    Out.println("{hits} {sum}")
+}

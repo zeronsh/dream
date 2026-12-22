@@ -1,0 +1,113 @@
+const TAG: u64 = 0xfffc_0000_0000_0000
+const NIL: u64 = 0xfff8_0000_0000_0001
+const NONE: u32 = 0xffff_ffff
+const ROOTS: usize = 4096
+
+struct Object {
+    marked: u32
+    kind: u32
+    slots: [u64; 4]
+}
+
+struct Heap {
+    cells: Vec<Object>
+    free: u32
+    stack: Vec<u32>
+    collections: usize = 0
+    live: usize = 0
+}
+
+@inline
+fn is_object(v: u64) -> bool { v & TAG == TAG }
+
+@inline
+fn object(v: u64) -> usize { v as u32 as usize }
+
+@inline
+fn of_object(at: u32) -> u64 { TAG | at as u64 }
+
+impl Heap {
+    fn new(size: usize) -> Heap
+        needs Alloc
+    {
+        var cells: Vec<Object> = [Object { marked: 0, kind: 0, slots: [0; 4] }; size]
+        for i in 0..size {
+            cells[i].slots[0] = if i + 1 < size { i as u64 + 1 } else { NONE as u64 }
+        }
+        Heap { move cells, free: 0, stack: [0; size] }
+    }
+    @inline
+    fn mark(mut self, v: u64, mut top: usize) {
+        if is_object(v) {
+            let at = object(v)
+            if self.cells[at].marked == 0 {
+                self.cells[at].marked = 1
+                self.stack[top] = at as u32
+                top += 1
+            }
+        }
+    }
+    @noinline
+    fn collect(mut self, roots: [u64]) {
+        var top = 0usize
+        for v in roots { self.mark(v, mut top) }
+        while top > 0 {
+            top -= 1
+            let at = self.stack[top] as usize
+            let slots = self.cells[at].slots
+            for v in slots { self.mark(v, mut top) }
+        }
+        var free = NONE
+        var i = self.cells.len
+        while i > 0 {
+            i -= 1
+            let marked = self.cells[i].marked
+            if marked != 0 {
+                self.cells[i].marked = 0
+                self.live += 1
+            } else {
+                self.cells[i].kind = 0
+                self.cells[i].slots[0] = free as u64
+                free = i as u32
+            }
+        }
+        self.free = free
+        self.collections += 1
+    }
+    @inline
+    fn allocate(mut self, roots: [u64], kind: u32) -> u32 {
+        if self.free == NONE { self.collect(roots) }
+        let at = self.free
+        self.free = self.cells[at as usize].slots[0] as u32
+        self.cells[at as usize] = Object { marked: 0, kind, slots: [NIL; 4] }
+        at
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let turns = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 12000000 }
+    var h = Heap.new(400000)
+    var roots: Vec<u64> = [NIL; ROOTS]
+    var s = 12345u64
+    var sum = 0.0
+    for t in 0..turns {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let a = (s >> 40) as usize & (ROOTS - 1)
+        let b = (s >> 52) as usize
+        let o = h.allocate(roots, 1)
+        h.cells[o as usize].slots[0] = ((t & 1023) as f64).to_bits()
+        if t & 7 != 0 { h.cells[o as usize].slots[1] = roots[a] }
+        let other = roots[b]
+        if s >> 36 & 15 == 0 && is_object(other) {
+            let p = object(other)
+            h.cells[p].slots[2] = of_object(o)
+            h.cells[o as usize].slots[3] = other
+            let first = h.cells[p].slots[0]
+            if !is_object(first) { sum += f64.from_bits(first) }
+        }
+        roots[a] = of_object(o)
+    }
+    Out.println("{sum:.0} {h.collections} {h.live}")
+}

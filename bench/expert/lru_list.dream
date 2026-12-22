@@ -1,0 +1,92 @@
+const NONE: u32 = 0xffff_ffff
+const BITS: u32 = 15
+
+struct Entry {
+    before: u32
+    after: u32
+    chain: u32
+    key: u64
+    value: u64
+}
+
+struct Lru {
+    table: [u32; 32768]
+    pool: Vec<Entry>
+    capacity: usize
+}
+
+fn place(key: u64) -> usize { (key *% 0x9e37_79b9_7f4a_7c15 >> (64 - BITS)) as usize }
+
+impl Lru {
+    @inline
+    fn unlink(mut self, at: u32) {
+        let Entry { before, after, .. } = self.pool[at as usize]
+        self.pool[before as usize].after = after
+        self.pool[after as usize].before = before
+    }
+    @inline
+    fn link_newest(mut self, at: u32) {
+        let first = self.pool[0].after
+        self.pool[at as usize].before = 0
+        self.pool[at as usize].after = first
+        self.pool[first as usize].before = at
+        self.pool[0].after = at
+    }
+    @inline
+    fn find(self, key: u64) -> u32 {
+        var at = self.table[place(key)]
+        while at != NONE && self.pool[at as usize].key != key { at = self.pool[at as usize].chain }
+        at
+    }
+    fn put(mut self, key: u64, value: u64)
+        needs Alloc
+    {
+        var at = self.pool.len as u32
+        if self.pool.len <= self.capacity {
+            self.pool.push(Entry { before: 0, after: 0, chain: 0, key: 0, value: 0 })
+        } else {
+            at = self.pool[0].before
+            self.unlink(at)
+            let slot = place(self.pool[at as usize].key)
+            if self.table[slot] == at {
+                self.table[slot] = self.pool[at as usize].chain
+            } else {
+                var p = self.table[slot]
+                while self.pool[p as usize].chain != at { p = self.pool[p as usize].chain }
+                self.pool[p as usize].chain = self.pool[at as usize].chain
+            }
+        }
+        let slot = place(key)
+        self.pool[at as usize].key = key
+        self.pool[at as usize].value = value
+        self.pool[at as usize].chain = self.table[slot]
+        self.table[slot] = at
+        self.link_newest(at)
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let count = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 10000000 }
+    var pool: Vec<Entry> = Vec.with_capacity(20001)
+    pool.push(Entry { before: 0, after: 0, chain: 0, key: 0, value: 0 })
+    var lru = Lru { table: [NONE; 32768], move pool, capacity: 20000 }
+    var state = 3u64
+    var (hits, sum) = (0u64, 0u64)
+    for i in 0..count {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        let wide = (state >> 33) *% 100000 >> 31
+        let key = wide *% wide >> 17
+        let at = lru.find(key)
+        if at != NONE {
+            hits += 1
+            sum +%= lru.pool[at as usize].value
+            lru.unlink(at)
+            lru.link_newest(at)
+        } else {
+            lru.put(key, i)
+        }
+    }
+    Out.println("{hits} {sum}")
+}

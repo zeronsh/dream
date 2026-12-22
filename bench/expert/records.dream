@@ -1,0 +1,64 @@
+const HEAD: usize = 20
+
+@inline
+fn u16_at(d: [u8], at: usize) -> u16 {
+    let b = d[at..at + 2]
+    b[0] as u16 | (b[1] as u16) << 8
+}
+
+@inline
+fn u32_at(d: [u8], at: usize) -> u32 {
+    let b = d[at..at + 4]
+    b[0] as u32 | (b[1] as u32) << 8 | (b[2] as u32) << 16 | (b[3] as u32) << 24
+}
+
+@inline
+fn u64_at(d: [u8], at: usize) -> u64 { u32_at(d, at) as u64 | (u32_at(d, at + 4) as u64) << 32 }
+
+fn put(mut data: Vec<u8>, value: u64, bytes: u32)
+    needs Alloc
+{
+    for i in 0..bytes { data.push((value >> (i * 8)) as u8) }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = if args.at(1) is Some(a) { a.to_usize() else { 0 } } else { 3000000 }
+    var data: Vec<u8> = Vec.with_capacity(n * 40)
+    var s = 21u64
+    for i in 0..n {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let extra = (s >> 45 & 3) * 4
+        put(mut data, s >> 62, 2)
+        put(mut data, i as u64, 4)
+        put(mut data, s >> 30, 8)
+        put(mut data, ((s >> 50 & 255) as f32 / 8.0).to_bits() as u64, 4)
+        put(mut data, extra, 2)
+        for k in 0..extra { data.push((s >> k) as u8) }
+    }
+    let bytes = data.as_slice()
+    var (total, wrong) = (0u64, 0u64)
+    var weighted = 0.0
+    for _ in 0..10 {
+        var at = 0usize
+        while bytes.len - at >= HEAD {
+            let h = bytes[at..at + HEAD]
+            at += HEAD
+            let extra = u16_at(h, 18) as usize
+            if bytes.len - at < extra {
+                wrong += 1
+                break
+            }
+            match u16_at(h, 0) {
+                0 => total +%= u64_at(h, 6)
+                1 => total = total ^ u32_at(h, 2) as u64
+                2 => total +%= u64_at(h, 6) >> 7
+                _ => weighted += f32.from_bits(u32_at(h, 14)) as f64
+            }
+            for k in (0..extra).step_by(4) { total +%= u32_at(bytes, at + k).swap_bytes() as u64 }
+            at += extra
+        }
+    }
+    Out.println("{total} {wrong} {weighted:.1}")
+}

@@ -1,0 +1,63 @@
+const NONE: u32 = 0xffff_ffff
+const HELD: usize = 4096
+
+struct Pool {
+    lists: [u32; 17] = [NONE; 17]
+    words: Vec<u64>
+    at: usize = 0
+}
+
+impl Pool {
+    @inline
+    fn take(mut self, class: usize) -> u32 {
+        let b = self.lists[class]
+        if b != NONE {
+            self.lists[class] = self.words[b as usize] as u32
+            return b
+        }
+        let p = self.at
+        if self.words.len - p < class * 2 { panic("no room") }
+        self.at = p + class * 2
+        p as u32
+    }
+    @inline
+    fn give(mut self, p: u32, class: usize) {
+        self.words[p as usize] = self.lists[class] as u64
+        self.lists[class] = p
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let turns = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 40000000 }
+    var pool = Pool { words: [0; 2097152] }
+    var held = [NONE; 4096]
+    var classes = [0u32; 4096]
+    var (s, sum) = (3u64, 0u64)
+    for t in 0..turns {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let i = (s >> 52) as usize
+        let class = 1 + (s >> 40 & 15) as usize
+        let old = held[i]
+        if old != NONE {
+            sum +%= pool.words[old as usize] ^ pool.words[old as usize + 1]
+            pool.give(old, classes[i] as usize)
+        }
+        let p = pool.take(class)
+        pool.words[p as usize] = t
+        pool.words[p as usize + 1] = s
+        held[i] = p
+        classes[i] = class as u32
+    }
+    let base = pool.at
+    for t in 0..turns {
+        if t & 1023 == 0 { pool.at = base - 8192 }
+        let p = pool.at
+        pool.at += 2 + (t & 3) as usize * 2
+        pool.words[p] = t
+        pool.words[p + 1] = sum
+        sum = sum.rotate_left(1) +% pool.words[p]
+    }
+    Out.println("{sum}")
+}
