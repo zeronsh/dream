@@ -1,6 +1,6 @@
 use crate::flow::Flow;
 use crate::frame::{self, COPY_TEMP, Frame, SAVE_ORDER};
-use crate::layout::{FrameState, Layout, Node, Terminal, layout};
+use crate::layout::{FrameState, Layout, NONE, Node, Terminal, layout};
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step};
 use crate::timing::{USED, feature};
@@ -102,12 +102,20 @@ pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> C
 
 impl Emitter<'_> {
     fn run(&mut self, lay: &Layout) {
+        let mut ends: Vec<(u32, Label)> = vec![];
         for k in 0..lay.order.len() {
             let n = lay.order[k];
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
             if node.align {
-                self.asm.align(self.cpu.align_loop.trailing_zeros() as u8);
+                let log2 = self.cpu.align_loop.trailing_zeros() as u8;
+                if node.repeats == NONE {
+                    self.asm.align(log2);
+                } else {
+                    let end = self.asm.label();
+                    self.asm.align_loop(log2, end);
+                    ends.push((node.repeats, end));
+                }
             }
             self.asm.bind(self.label(n));
             if (node.frame == FrameState::None) != (self.asm.unframed.len() % 2 == 1) {
@@ -121,6 +129,9 @@ impl Emitter<'_> {
                 self.prologue();
             }
             self.node(node, next, lay);
+            for (_, end) in ends.extract_if(.., |x| x.0 == k as u32) {
+                self.asm.bind(end);
+            }
         }
         for k in 0..self.trap_list.len() {
             let (code, span) = self.f.traps[self.trap_list[k] as usize];

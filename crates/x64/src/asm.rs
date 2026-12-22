@@ -1,6 +1,6 @@
 use crate::abi::Reg;
 use crate::obj::{Code, Reloc, RelocKind, RelocTarget};
-use dream_base::Span;
+use dream_base::{FxHashMap, Span};
 use dream_ir::{Sym, TrapCode, Type};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -477,6 +477,15 @@ struct Fix {
     saved: i8,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct LoopAlign {
+    fix: u32,
+    end: Label,
+    log2: u8,
+}
+
+const LINE_LOG2: u8 = 6;
+
 #[derive(Default)]
 pub struct Asm {
     pub buf: Vec<u8>,
@@ -495,6 +504,7 @@ pub struct Asm {
     pub unframed: Vec<Label>,
     align_log2: u8,
     last_align: u32,
+    loops: Vec<LoopAlign>,
 }
 
 const UNBOUND: u32 = u32::MAX;
@@ -1215,6 +1225,14 @@ impl Asm {
         self.fixes.push(Fix { at: at as u32, label: pad as u32, kind: FixKind::Align, extra: log2 as i8, saved: 0 });
     }
 
+    pub fn align_loop(&mut self, log2: u8, end: Label) {
+        self.align(log2);
+        if log2 < LINE_LOG2 {
+            let fix = self.fixes.len() - 1;
+            self.fixes[fix].extra = LINE_LOG2 as i8;
+            self.loops.push(LoopAlign { fix: fix as u32, end, log2 });
+        }
+    }
     pub fn const_data(&mut self, bytes: &[u8], align: u32) -> u32 {
         let recent = self.consts.len().saturating_sub(CONST_WINDOW);
         for &(off, len) in &self.consts[recent..] {
@@ -1381,6 +1399,7 @@ impl Asm {
         self.unframed.clear();
         self.align_log2 = 0;
         self.last_align = 0;
+        self.loops.clear();
     }
 
     pub fn finish(&mut self, relax: bool) -> Code {
@@ -1448,7 +1467,7 @@ impl Asm {
     }
 
     fn relaxed(&mut self) -> Vec<u8> {
-        let Asm { buf, fixes, labels, slack, .. } = self;
+        let Asm { buf, fixes, labels, slack, loops, align_log2, .. } = self;
         let n = fixes.len();
         let first_at = |fixes: &[Fix], p: u32| fixes.partition_point(|f| f.at < p || f.at == p && f.kind == FixKind::Align && f.label == 0);
         slack.clear();
@@ -1490,6 +1509,18 @@ impl Asm {
                 break;
             }
         }
+        let mut tight: FxHashMap<u32, (u8, usize)> = FxHashMap::default();
+        for x in loops.iter() {
+            let f = fixes[x.fix as usize];
+            let end = labels[x.end.0 as usize];
+            assert!(end != UNBOUND, "label {} was never bound", x.end.0);
+            let within = fixes[x.fix as usize + 1..].iter().take_while(|f| f.at < end);
+            let size = if within.clone().any(|f| f.kind == FixKind::Align) { usize::MAX } else { (end - f.at - f.label) as usize - within.map(|f| f.saved as usize).sum::<usize>() };
+            if size > 1 << x.log2 && size <= 1 << LINE_LOG2 {
+                *align_log2 = LINE_LOG2.max(*align_log2);
+            }
+            tight.insert(x.fix, (x.log2, size));
+        }
         let mut out: Vec<u8> = Vec::with_capacity(buf.len());
         let mut src = 0;
         let shift = slack;
@@ -1509,7 +1540,16 @@ impl Asm {
                     src = at + near;
                 }
                 FixKind::Align => {
-                    let pad = out.len().wrapping_neg() & ((1 << f.extra) - 1);
+                    let line = 1 << LINE_LOG2;
+                    let small = tight.get(&(i as u32)).copied();
+                    let log2 = small.map_or(f.extra as u8, |x| x.0);
+                    let mut pad = out.len().wrapping_neg() & ((1 << log2) - 1);
+                    if let Some((_, size)) = small
+                        && size <= line
+                        && (out.len() + pad) % line + size > line
+                    {
+                        pad = out.len().wrapping_neg() & (line - 1);
+                    }
                     push_nops(&mut out, pad);
                     src = at + f.label as usize;
                 }
@@ -1523,7 +1563,7 @@ impl Asm {
         out.extend_from_slice(&buf[src..]);
         shift[n] = buf.len() as i32 - out.len() as i32;
 
-        let moved = |p: u32| p - shift[first_at(fixes, p)] as u32;
+        let moved = |p: u32| (p as i32 - shift[first_at(fixes, p)]) as u32;
         for l in labels.iter_mut().filter(|l| **l != UNBOUND) {
             *l = moved(*l);
         }
