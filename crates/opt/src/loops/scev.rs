@@ -880,6 +880,19 @@ impl<'a> Scev<'a> {
         if ra.1 < rb.0 || !strict && ra.1 <= rb.0 {
             return true;
         }
+        if let Some(d) = b.sub(a).and_then(|d| d.as_const())
+            && d > 0
+            && self.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &Poly::konst(d), b)
+        {
+            return true;
+        }
+        if let Some(c) = a.as_const().filter(|c| *c >= 0)
+            && b.c < 0
+            && let Some(more) = c.checked_sub(b.c)
+            && self.prove(l, cc, &Poly::konst(more), &b.plus(b.c.wrapping_neg()))
+        {
+            return true;
+        }
         let reasons = self.reasons(l, signed);
         let Reasons { edges, spans } = &*reasons;
         let mut seen: Vec<(Poly, bool)> = vec![(*a, false)];

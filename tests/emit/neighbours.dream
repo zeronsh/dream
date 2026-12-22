@@ -1,0 +1,28 @@
+@noinline
+fn falling(v: [u64]) -> usize {
+    var i = 1usize
+    while i < v.len && v[i] < v[i - 1] { i +%= 1 }
+    i
+}
+
+@noinline
+fn apart(v: [u64]) -> usize {
+    var i = 2usize
+    while i < v.len && v[i] < v[i - 2] { i +%= 1 }
+    i
+}
+
+@noinline
+fn change(mut v: Vec<u64>, at: usize) { v[at] = 5000 }
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    var v: Vec<u64> = (0..100 * args.len as u64).rev().collect()
+    for at in [90usize, 50, 49, 3, 2, 1] {
+        Out.println("{falling(v)} {apart(v)} {falling(v[at..])} {apart(v[..at])}")
+        change(mut v, at)
+    }
+    Out.println("{falling([])} {falling([1])} {apart([1])} {apart([3, 2])} {apart([3, 3, 3])} {falling([3, 2, 1])}")
+}

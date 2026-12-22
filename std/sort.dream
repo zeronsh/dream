@@ -500,7 +500,7 @@ fn unstable_partition<T>(p: ptr<T>, n: usize, goes_left: fn(T) -> bool) -> usize
     requires n > 0
     ensures result <= n
 {
-    if is_copy<T>() && size_of<T>() <= 16 { return partition_copied(p, n, goes_left) }
+    if is_copy<T>() && size_of<T>() <= 8 { return partition_copied(p, n, goes_left) }
     let held = p.load()
     var gap = p
     var left = 0usize
