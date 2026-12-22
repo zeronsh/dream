@@ -1,0 +1,33 @@
+@noinline
+fn filled(count: usize, size: usize) -> Vec<Vec<u8>>
+    needs Alloc
+{
+    var all: Vec<Vec<u8>> = Vec.with_capacity(count)
+    for i in 0..count {
+        var v: Vec<u8> = Vec.with_capacity(size)
+        for k in 0..64 { v.push((i + k) as u8) }
+        all.push(move v)
+    }
+    all
+}
+
+fn wrong(all: Vec<Vec<u8>>) -> usize {
+    var n = 0
+    for (i, v) in all.iter().enumerate() {
+        for k in 0..64 { if v[k] != (i + k) as u8 { n += 1 } }
+    }
+    n
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(4.mib)
+    var large: Vec<u8> = Vec.with_capacity(1500000)
+    for i in 0..1500000 { large.push(i as u8) }
+    let beside = filled(100, 60000)
+    large.push(1)
+    for i in 0..2000000 { large.push(i as u8) }
+    let later = filled(100, 60000)
+    Out.println("{wrong(beside)} {wrong(later)} {large[1499999]} {large[1500000]} {large[3500000]}")
+}

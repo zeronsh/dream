@@ -51,6 +51,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
+        if dst.is_none() && self.frames[self.fr].info.loose.contains(e.0 as usize) {
+            let place = Place::Val(self.read(r, l));
+            self.loose.push(Bind { place, lay: l });
+            return place;
+        }
         match dst {
             None if l.ssa && matches!(r, Place::Mem(_)) => Place::Val(self.read(r, l)),
             None => r,
@@ -824,7 +829,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let deferred = body.stmts[stmts].iter().any(|s| match s.kind {
             StmtKind::Defer(_) => true,
             StmtKind::Provide { .. } => true,
-            _ => false,
+            _ => self.dropped(s).is_some(),
         });
         let d = if deferred { self.error_dst(l, dst) } else { dst };
         for s in &body.stmts[stmts] {
@@ -833,6 +838,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             self.enter(s.span);
             self.stmt(s);
+            if let Some(l) = self.dropped(s) {
+                self.defer(Action::Drop(l));
+            }
         }
         let mut r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() || scan::holds_no_text(body.exprs[tail].ty) { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
         if self.scopes.len() > depth {
@@ -878,9 +886,47 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.with_scratch(x, |s| s.eval(x, None));
             }
             Action::Release { ty, addr } => self.release_handler(ty, addr),
+            Action::Drop(l) => {
+                let b = self.bind_of(l);
+                self.give_back(b);
+            }
         }
         self.frames[frame].env = e;
         self.go(fr);
+    }
+    fn gives_back(&self) -> bool {
+        let Some(node) = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[]))) else { return false };
+        let TyKind::Closure(_, _, [handler, ..]) = node.kind() else { return false };
+        matches!(handler.kind(), TyKind::Adt(d, _) if d == self.cx.lang.arena || d == self.cx.lang.shared_arena)
+    }
+    fn dropped(&self, s: &Stmt) -> Option<LocalId> {
+        let StmtKind::Let { pat, .. } = s.kind else { return None };
+        let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return None };
+        (self.frames[self.fr].info.released.contains(local.0 as usize) && self.gives_back()).then_some(local)
+    }
+    fn give_back(&mut self, b: Bind) {
+        let Bind { mut place, mut lay } = b;
+        if lay.ty == Ty::STR {
+            let v = self.read(place, lay);
+            (place, lay) = (Place::Val(Vals::of(&[v[0], v[1], v[1]])), self.lay(Ty::adt(self.cx.lang.vec, &[Ty::U8])));
+        }
+        if !matches!(lay.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) {
+            (place, lay) = self.field(place, lay, 0);
+        }
+        let TyKind::Adt(_, args) = lay.ty.kind() else { unreachable!() };
+        let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
+        self.call_def(self.cx.lang.vec_drop, args, vec![crate::call::Operand { place, lay, mode: Mode::Read }], unit, None, out);
+    }
+    pub fn give_back_loose(&mut self, from: usize, r: Place, l: Lay, dst: Option<Addr>) -> Place {
+        let loose = self.loose.split_off(from);
+        if loose.is_empty() || self.b.dead() || !l.ssa || !self.gives_back() {
+            return r;
+        }
+        let r = if matches!(r, Place::Mem(a) if Some(a) == dst) { r } else { Place::Val(self.read(r, l)) };
+        for b in loose.into_iter().rev() {
+            self.give_back(b);
+        }
+        r
     }
     pub fn defer(&mut self, action: Action) {
         let (frame, env, base) = (self.fr, self.frames[self.fr].env, self.b.base());

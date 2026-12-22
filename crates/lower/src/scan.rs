@@ -19,6 +19,8 @@ pub struct Info {
     pub returns: u32,
     pub scratch: BitSet,
     pub replaced: BitSet,
+    pub released: BitSet,
+    pub loose: BitSet,
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -144,6 +146,10 @@ struct Scan<'a> {
     writer: DefId,
     lent: BitSet,
     named: Vec<(LocalId, ClosureId)>,
+    owned: Vec<LocalId>,
+    looked: BitSet,
+    read: BitSet,
+    last: ExprId,
     info: Info,
 }
 
@@ -151,9 +157,13 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
-    let mut s = Scan { b, needs, program: p, writer, provides: vec![], lent: BitSet::default(), named: vec![], info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
+    let mut s = Scan { b, needs, program: p, writer, provides: vec![], lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
     if b.value.0.is_some() {
         s.expr(b.value.0);
+    }
+    if s.info.yields > 0 || b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) {
+        s.info.released = BitSet::default();
+        s.info.loose = BitSet::default();
     }
     s.info
 }
@@ -167,6 +177,112 @@ impl Scan<'_> {
     fn replace(&mut self, e: ExprId) {
         if let ExprKind::Local(l) = self.b.exprs[e].kind {
             self.info.replaced.insert(l.0 as usize);
+        }
+    }
+    fn is_lang(&self, d: DefId, name: &str) -> bool {
+        self.program.lang.get(name) == Some(d)
+    }
+    fn is_buffer(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Adt(d, _) if self.is_lang(d, "Vec") || self.is_lang(d, "String"))
+    }
+    fn lends_nothing(&self, t: Ty, owns: bool) -> bool {
+        match t.kind() {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never => true,
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.lends_nothing(*t, owns)),
+            TyKind::Adt(d, args) if self.is_lang(d, "Option") || owns && self.is_buffer(t) => args.iter().all(|t| self.lends_nothing(*t, owns)),
+            _ => false,
+        }
+    }
+    fn stores_nothing(&self, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Str => true,
+            TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => self.stores_nothing(x),
+            TyKind::Adt(d, args) if self.is_lang(d, "Option") || self.is_buffer(t) => args.iter().all(|t| self.stores_nothing(*t)),
+            _ => self.lends_nothing(t, true),
+        }
+    }
+    fn only_reads(&self, callee: Callee, args: &[Arg], fails: Ty, result: Ty) -> bool {
+        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
+        let ty = |a: &Arg| self.b.exprs[a.value].ty;
+        let alone = self.program.fns.get(&def).is_some_and(|s| s.needs.iter().all(|n| self.is_alloc(*n)));
+        alone && self.lends_nothing(result, false) && self.lends_nothing(fails, false) && args.iter().all(|a| if a.mode == Mode::Mut { self.lends_nothing(ty(a), true) } else { self.stores_nothing(ty(a)) })
+    }
+    fn is_alloc(&self, service: Ty) -> bool {
+        matches!(service.kind(), TyKind::Service(d, _) if self.is_lang(d, "Alloc"))
+    }
+    fn loosen(&mut self, args: &[Arg]) {
+        let b = self.b;
+        for a in args.iter().filter(|a| a.mode == Mode::Read) {
+            let mut x = a.value;
+            while let ExprKind::Coerce(c, y) = b.exprs[x].kind
+                && c != Coercion::Closure
+            {
+                x = y;
+            }
+            let made = matches!(b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. });
+            if made && self.is_buffer(b.exprs[x].ty) {
+                self.info.loose.insert(x.0 as usize);
+            }
+        }
+    }
+    fn own(&mut self, s: &Stmt, dies: &mut bool) {
+        match s.kind {
+            StmtKind::Let { pat, init, els, mode: Mode::Move } if init.is_some() && els.is_none() && !*dies => {
+                if let PatKind::Bind { local, sub } = self.b.pats[pat].kind
+                    && sub.is_none()
+                    && self.b.locals[local].kind == LocalKind::Var
+                    && (self.is_buffer(self.b.locals[local].ty) || !self.b.locals[local].mutable && self.b.locals[local].ty == Ty::STR && matches!(self.b.exprs[init].kind, ExprKind::Interp { scratch: false, .. }))
+                {
+                    self.info.released.insert(local.0 as usize);
+                    self.owned.push(local);
+                }
+            }
+            StmtKind::Provide { service, .. } if self.is_alloc(service) => {
+                *dies = true;
+                for l in std::mem::take(&mut self.owned) {
+                    self.info.released.remove(l.0 as usize);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn look(&mut self, mut e: ExprId, reads: bool) {
+        loop {
+            self.looked.insert(e.0 as usize);
+            if reads {
+                self.read.insert(e.0 as usize);
+            }
+            let ExprKind::Coerce(_, x) = self.b.exprs[e].kind else { return };
+            e = x;
+        }
+    }
+    fn look_at_operands(&mut self, e: ExprId) {
+        let b = self.b;
+        match b.exprs[e].kind {
+            ExprKind::Index(x, _) | ExprKind::Len(x) => self.look(x, true),
+            ExprKind::Slice { base: x, .. } | ExprKind::Is(x, _) | ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } => self.look(x, false),
+            ExprKind::Match { scrut: x, mode, .. } | ExprKind::For { iter: x, mode, .. } if mode != Mode::Move => self.look(x, false),
+            ExprKind::Interp { parts, .. } => {
+                for p in &b.interp[parts] {
+                    if let InterpPart::Expr { value, .. } = p {
+                        self.look(*value, true);
+                    }
+                }
+            }
+            ExprKind::Call { callee, args, fails } => {
+                let args = &b.args[args];
+                let reads = self.only_reads(callee, args, fails, b.exprs[e].ty);
+                if reads {
+                    self.loosen(args);
+                }
+                args.iter().filter(|a| a.mode != Mode::Move).for_each(|a| self.look(a.value, reads));
+            }
+            ExprKind::Closure(c) => {
+                for x in b.closures[c].captures.iter().filter(|x| x.mode == Mode::Move || b.locals[x.local].ty == Ty::STR) {
+                    self.info.released.remove(x.local.0 as usize);
+                }
+            }
+            _ => {}
         }
     }
     fn keep_captures(&mut self, c: ClosureId) {
@@ -226,9 +342,15 @@ impl Scan<'_> {
     fn visit(&mut self, e: ExprId) -> bool {
         let b = self.b;
         self.info.size += 1;
+        self.look_at_operands(e);
+        if let ExprKind::Local(l) = b.exprs[e].kind
+            && !if b.locals[l].ty == Ty::STR { &self.read } else { &self.looked }.contains(e.0 as usize)
+        {
+            self.info.released.remove(l.0 as usize);
+        }
         match b.exprs[e].kind {
             ExprKind::Block { stmts, tail } => {
-                let depth = self.provides.len();
+                let (depth, owned, mut dies) = (self.provides.len(), self.owned.len(), e == self.last);
                 for s in &b.stmts[stmts] {
                     if let StmtKind::Let { pat, init, .. } = s.kind
                         && init.is_some()
@@ -236,9 +358,16 @@ impl Scan<'_> {
                         self.name_closure(pat, init);
                         self.replace(init);
                     }
+                    if let StmtKind::Let { init, mode, .. } = s.kind
+                        && init.is_some()
+                        && mode != Mode::Move
+                    {
+                        self.look(init, false);
+                    }
                     stmt_children(s, &mut |e| {
                         self.expr(e);
                     });
+                    self.own(s, &mut dies);
                     if let StmtKind::Provide { service, handler, .. } = s.kind {
                         self.info.pinned.insert(handler.0 as usize);
                         self.provides.push((service, b.locals[handler].ty));
@@ -246,6 +375,7 @@ impl Scan<'_> {
                 }
                 let text = tail.is_some() && self.expr(tail) && !holds_no_text(b.exprs[tail].ty);
                 self.provides.truncate(depth);
+                self.owned.truncate(owned);
                 return text;
             }
             ExprKind::Local(l) if !self.lent.contains(e.0 as usize) => {

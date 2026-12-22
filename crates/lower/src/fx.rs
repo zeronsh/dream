@@ -131,6 +131,7 @@ impl Exit {
 pub enum Action {
     Expr(ExprId),
     Release { ty: Ty, addr: Addr },
+    Drop(LocalId),
 }
 
 pub enum Scope {
@@ -173,6 +174,7 @@ pub struct Fx<'a, 'c> {
     pub active: Vec<DefId>,
     pub sigs: Vec<Sig>,
     pub writebacks: Vec<Writeback>,
+    pub loose: Vec<Bind>,
     pub suspends: crate::machine::Suspends,
     pub apart: u8,
     pub in_memory: bool,
@@ -210,6 +212,7 @@ where
             active: vec![],
             sigs: vec![],
             writebacks: vec![],
+            loose: vec![],
             suspends: Default::default(),
             keeps_homes: cx.opts.homes,
             found: vec![],
@@ -848,6 +851,7 @@ where
                     let start = *start;
                     self.release_scratch(start);
                 }
+                Scope::Defer { action: Action::Drop(_), .. } if matches!(ex, Exit::Fail(_)) => {}
                 Scope::Defer { base, exits, .. } => {
                     let j = match exits.iter().find(|x| x.0 == ex) {
                         Some(x) => x.1,

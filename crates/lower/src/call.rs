@@ -28,7 +28,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let ExprKind::Call { callee, args, .. } = self.kind(e) else { panic!("not a call") };
         let args = &self.body().args[args];
-        match callee {
+        let loose = self.loose.len();
+        let r = match callee {
             Callee::Fn { def, args: targs } => {
                 let targs = self.mono_list(targs);
                 let unmet = self.unmet(e, def, targs);
@@ -58,7 +59,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let ops = self.arguments(args);
                 self.call_value(p, vl, ops, l, dst, on_fail)
             }
-        }
+        };
+        self.give_back_loose(loose, r, l, dst)
     }
     pub fn arguments(&mut self, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());

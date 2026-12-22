@@ -15,6 +15,7 @@ pub service Alloc {
 const CHUNK_HEADER: usize = 64
 const FIRST_CHUNK: usize = 65536
 const LARGEST_STEP: usize = 67108864
+const DEDICATED: usize = 1048576
 const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
 
@@ -36,7 +37,7 @@ impl Arena {
     fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
         let needed = size + align + CHUNK_HEADER
-        if needed > self.step && needed >= 1048576 && self.chunk != 0 {
+        if needed > self.step && needed >= DEDICATED && self.chunk != 0 {
             return self.dedicated(needed, align)
         }
         let bytes = chunk_size_for(if needed > self.step { needed } else { self.step })
@@ -44,6 +45,7 @@ impl Arena {
         let header = int_to_ptr<usize>(chunk)
         header.store(self.chunk)
         header.add(1).store(bytes)
+        header.add(2).store(0)
         self.chunk = chunk
         self.end = chunk + bytes
         if self.step < LARGEST_STEP { self.step = self.step * 2 }
@@ -58,30 +60,46 @@ impl Arena {
         let current = int_to_ptr<usize>(self.chunk)
         header.store(current.load())
         header.add(1).store(bytes)
+        header.add(2).store(1)
         current.store(chunk)
         int_to_ptr<u8>((chunk + CHUNK_HEADER + align - 1) & ~(align - 1))
     }
+    fn before_dedicated(self, p: ptr<u8>) -> Option<ptr<usize>> {
+        if self.chunk == 0 { return None }
+        var previous = int_to_ptr<usize>(self.chunk)
+        for _ in 0..16 {
+            let chunk = previous.load()
+            if chunk == 0 { break }
+            let header = int_to_ptr<usize>(chunk)
+            if p.address() == chunk + CHUNK_HEADER && header.add(2).load() == 1 {
+                return Some(previous)
+            }
+            previous = header
+        }
+        None
+    }
     @cold
     fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
-        if old >= 1048576 && self.chunk != 0 && align <= CHUNK_HEADER {
-            var previous = int_to_ptr<usize>(self.chunk)
-            var left = 16u32
-            while previous.load() != 0 && left > 0 {
-                let chunk = previous.load()
-                if p.address() == chunk + CHUNK_HEADER {
-                    let bytes = (new + CHUNK_HEADER + 4095) & ~4095
-                    let moved = remap_memory(chunk, int_to_ptr<usize>(chunk).add(1).load(), bytes)
-                    int_to_ptr<usize>(moved).add(1).store(bytes)
-                    previous.store(moved)
-                    return int_to_ptr<u8>(moved + CHUNK_HEADER)
-                }
-                previous = int_to_ptr<usize>(chunk)
-                left -= 1
-            }
+        if old >= DEDICATED && align <= CHUNK_HEADER && self.before_dedicated(p) is Some(previous) {
+            let chunk = previous.load()
+            let bytes = (new + CHUNK_HEADER + 4095) & ~4095
+            let moved = remap_memory(chunk, int_to_ptr<usize>(chunk).add(1).load(), bytes)
+            int_to_ptr<usize>(moved).add(1).store(bytes)
+            previous.store(moved)
+            return int_to_ptr<u8>(moved + CHUNK_HEADER)
         }
         let q = self.alloc(new, align)
         q.copy_from(p, old)
         q
+    }
+    @cold
+    @noinline
+    fn free_dedicated(mut self, p: ptr<u8>) {
+        if self.before_dedicated(p) is Some(previous) {
+            let header = int_to_ptr<usize>(previous.load())
+            previous.store(header.load())
+            unmap_memory(header.address(), header.add(1).load())
+        }
     }
     pub fn reset(mut self) {
         var chunk = self.chunk
@@ -119,7 +137,11 @@ impl Alloc for Arena {
     }
     @inline
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
-        if p.address() +% size == self.pos { self.pos = p.address() }
+        if p.address() +% size == self.pos {
+            self.pos = p.address()
+        } else if size >= DEDICATED {
+            self.free_dedicated(p)
+        }
     }
 }
 
@@ -184,6 +206,7 @@ const SHARED_BYTES: usize = 32768
 const SHARED_SLOTS: usize = 511
 const SHARED_LARGEST_STEP: usize = 4194304
 
+@lang("SharedArena")
 @sealed
 pub struct SharedArena {
     table: ptr<usize>

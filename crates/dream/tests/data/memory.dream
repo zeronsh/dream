@@ -1,0 +1,54 @@
+@noinline
+fn lists(n: usize) -> usize
+    needs Alloc
+{
+    let a: Vec<usize> = (0..n).map(|i| i * 3).collect()
+    let b: Vec<usize> = a.iter().map(|x| x + 1).collect()
+    b[n / 2] + a[n - 1]
+}
+
+@noinline
+fn words(n: usize) -> usize
+    needs Alloc
+{
+    var t = 0
+    for i in 0..n {
+        let word = "{i} and {i + 1} and {i + 2}"
+        if word.len % 7 == 0 { continue }
+        t += word.len
+    }
+    t
+}
+
+fn total(xs: [usize]) -> usize { xs.iter().sum() }
+
+@noinline
+fn unnamed(n: usize) -> usize
+    needs Alloc
+{
+    total((0..n).map(|i| i * 5).collect()) +
+        total([n; 300]) +
+        (if "{n}{n + 1}" == "10001001" { 1 } else { 0 })
+}
+
+@noinline
+fn large(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = Vec.with_capacity(n)
+    all.push(n)
+    all.push(all[0] + 1)
+    all[1]
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    var t = 0
+    if args[1] == "lists" { for i in 0..20000 { t += lists(1000 + i % 5) } }
+    if args[1] == "words" { t = words(6000000) }
+    if args[1] == "unnamed" { for i in 0..20000 { t += unnamed(1000 + i % 5) } }
+    if args[1] == "large" { for i in 0..1000 { t += large(1000000 + i) } }
+    Out.println("{t}")
+}

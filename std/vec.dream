@@ -301,6 +301,15 @@ impl<T> Vec<T> {
     }
 }
 
+@lang("Vec.drop")
+@inline
+@internal
+pub fn vec_drop<T>(v: Vec<T>)
+    needs Alloc
+{
+    if v.cap != 0 { Alloc.free(v.ptr.cast<u8>(), v.cap *% size_of<T>(), align_of<T>()) }
+}
+
 @lang("Vec.with_len")
 @internal
 pub fn vec_with_len<T>(n: usize) -> Vec<T>

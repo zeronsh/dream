@@ -1,0 +1,223 @@
+@derive(Clone)
+struct Wide {
+    a: [usize; 9]
+}
+
+fn wide(n: usize) -> Wide { Wide { a: [n; 9] } }
+
+fn noise(n: usize) -> usize
+    needs Alloc
+{
+    let filler: Vec<usize> = (0..n).map(|i| 7777 + i).collect()
+    filler[n / 2]
+}
+
+fn sum(xs: [usize]) -> usize { xs.iter().sum() }
+
+@noinline
+fn element_of_a_block(n: usize) -> usize
+    needs Alloc
+{
+    let w = {
+        let v: Vec<Wide> = (0..n).map(|i| wide(i)).collect()
+        v[n - 1]
+    }
+    let x = noise(200)
+    w.a[0] * 100 + w.a[8] + x - x
+}
+
+@noinline
+fn returned_from_a_loop(n: usize) -> Wide
+    needs Alloc
+{
+    for i in 0..n {
+        let v: Vec<Wide> = (0..i + 1).map(|k| wide(k * i)).collect()
+        if i == 5 { return v[i] }
+        if i % 2 == 0 { continue }
+        assert v[i].a[3] == i * i
+    }
+    wide(0)
+}
+
+@noinline
+fn broken_out_of(n: usize) -> usize
+    needs Alloc
+{
+    var i = 0
+    let w = loop {
+        var v: Vec<Wide> = Vec.new()
+        for k in 0..i + 3 { v.push(wide(k + i)) }
+        if i == n { break v[1] }
+        i += 1
+    }
+    let x = noise(300)
+    w.a[4] + x - x
+}
+
+@noinline
+fn moved_sometimes(n: usize) -> usize
+    needs Alloc
+{
+    var kept: Vec<Vec<usize>> = Vec.new()
+    for i in 0..n {
+        let v: Vec<usize> = (0..10).map(|k| k * i).collect()
+        if i % 3 == 0 { kept.push(move v) }
+    }
+    var t = 0
+    for v in kept { t += sum(v) }
+    t
+}
+
+@noinline
+fn exchanged(n: usize) -> usize
+    needs Alloc
+{
+    var outer: Vec<usize> = (0..n).map(|i| i).collect()
+    for i in 0..n {
+        var v: Vec<usize> = (0..n).map(|k| k + i).collect()
+        swap(mut outer, mut v)
+        v.push(outer[0])
+        assert v[n] == i
+    }
+    sum(outer)
+}
+
+struct NoNumber {}
+
+fn fallible(n: usize) -> usize
+    fails NoNumber
+    needs Alloc
+{
+    let digits: String = "{n}".to_string()
+    let v: Vec<usize> = (0..n).map(|i| i).collect()
+    let m = (if n == 4 { "x" } else { digits[..] }).to_usize() else { fail NoNumber {} }
+    v[m - 1] + v.len
+}
+
+@noinline
+fn deferred(mut log: Vec<usize>)
+    needs Alloc
+{
+    let v: Vec<usize> = (0..50).map(|i| i * 3).collect()
+    defer log.push(v[49])
+    let w: Vec<usize> = v.iter().map(|x| x + 1).collect()
+    defer log.push(w[49] + v[1])
+    log.push(sum(w))
+}
+
+@noinline
+fn in_another_arena(n: usize) -> usize
+    needs Alloc
+{
+    var v: Vec<usize> = Vec.new()
+    v.push(n)
+    let t = {
+        provide Alloc = Arena(64.kib)
+        let inner: Vec<usize> = (0..n).map(|i| i * 2).collect()
+        sum(inner)
+    }
+    v.push(t)
+    sum(v) + noise(20)
+}
+
+@noinline
+fn through_closures(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = Vec.new()
+    for i in 0..n {
+        let v: Vec<usize> = (0..20).map(|k| k * i).collect()
+        let pick = |k: usize| v[k] + 1
+        all.push(pick(3) + pick(19))
+        let owned: Vec<usize> = (0..20).map(|k| k + i).collect()
+        let holder = move |k: usize| owned[k]
+        all.push(holder(2))
+    }
+    sum(all)
+}
+
+@noinline
+fn words(n: usize) -> String
+    needs Alloc
+{
+    var out = String.new()
+    for i in 0..n {
+        var word = "w{i}".to_string()
+        word.push_str("-{i * i}")
+        let again = "{word}{word}".to_string()
+        out.push_str(again)
+    }
+    out
+}
+
+struct Refused { why: str }
+
+fn checked(n: usize, why: str) -> usize
+    fails Refused
+{
+    if n % 2 == 1 { fail Refused { why } }
+    n
+}
+
+fn longer(a: str, b: str) -> str { if a.len > b.len { a } else { b } }
+
+fn width(text: str) -> usize { text.len }
+
+@noinline
+fn texts_that_stay(n: usize) -> str
+    needs Alloc
+{
+    var all: Vec<str> = Vec.new()
+    var last = "none"
+    var longest = ""
+    var total = 0
+    for i in 0..n {
+        let passed = "p{i * 1000}"
+        all.push(passed)
+        let kept = "k{i}"
+        last = kept
+        let part = "abc{i}def"
+        all.push(part[1..5])
+        let compared = "c{i * i * i}"
+        longest = longer(longest, compared)
+        let refused = "r{i}"
+        checked(i, refused) catch { e => { all.push(e.why); 0 } }
+        let counted = "n{i}{i}{i}"
+        total += width(counted) + counted.len
+        let pick = || counted[0]
+        assert pick() == 'n' as u8
+    }
+    let filler = noise(500)
+    assert filler == 8027
+    let result = "{all:?} {last} {longest} {total}"
+    result
+}
+
+@noinline
+fn unnamed(n: usize) -> usize
+    needs Alloc
+{
+    var t = 0
+    for i in 0..n { t += sum((0..i).map(|k| k * 2).collect()) + width("{i}{i}") + sum([i; 40]) }
+    t
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    Out.println("{element_of_a_block(12)}")
+    let r = returned_from_a_loop(9)
+    let x = noise(100)
+    Out.println("{r.a[0]} {r.a[8]} {x}")
+    Out.println("{broken_out_of(4)} {moved_sometimes(20)} {exchanged(16)}")
+    for n in 3..6 { Out.println("{fallible(n) catch { _ => 1000 }}") }
+    var log: Vec<usize> = Vec.new()
+    deferred(mut log)
+    Out.println("{log:?}")
+    Out.println("{in_another_arena(30)} {through_closures(9)} {words(5)}")
+    let text = texts_that_stay(6)
+    let more = unnamed(30)
+    Out.println("{text}")
+    Out.println("{more}")
+}
