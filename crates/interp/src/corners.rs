@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 28] = [
+pub const KINDS: [(&str, fn(&mut Text)); 29] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -36,6 +36,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 28] = [
     ("far", far),
     ("waits", waits),
     ("sums", sums),
+    ("keys", keys),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -1918,5 +1919,152 @@ fn sums(t: &mut Text) {
     let x = t.hidden(x, 80);
     let r = t.v(format_args!("call @f(v0, {n}, {x})"));
     let r = t.wide(ty, &r);
+    t.end(&r);
+}
+
+fn keys(t: &mut Text) {
+    let looped = t.r.chance(40);
+    let how = t.callee();
+    t.func("f", &[("ptr", String::new()), ("ptr", String::new()), ("i64", String::new())], "i64", how, "");
+    let (zero, one) = (t.i64(0), t.i64(1));
+    let [top, yes, no, all, out] = t.labels();
+    let [k, sum] = t.names();
+    let [mut x, mut y] = ["v0", "v1"].map(String::from);
+    if looped {
+        t.line(format_args!("jump {top}({zero}, {zero})"));
+        t.open_with(&top, &[(&k, "i64"), (&sum, "i64")]);
+        let mask = t.i64(15);
+        let at = t.v(format_args!("and {k}, {mask}"));
+        [x, y] = [x, y].map(|p| t.v(format_args!("addr {p} + {at} * 8")));
+    } else {
+        t.line(format_args!("jump {top}({zero}, v2)"));
+        t.open_with(&top, &[(&k, "i64"), (&sum, "i64")]);
+    }
+    let parts = t.r.range(1, 4);
+    let mut pairs: Vec<(String, String, bool)> = vec![];
+    let mut place = 0;
+    for _ in 0..parts {
+        let ty = t.r.pick(&INTS);
+        let size = bytes(ty);
+        place = (place as usize).next_multiple_of(size) as i64;
+        let [a, b] = [&x, &y].map(|p| t.v(format_args!("load.{ty} {p} + {place} align {size}")));
+        place += size as i64;
+        pairs.push((a, b, t.r.chance(50)));
+    }
+    let flag = t.v(format_args!("cmp.ult {sum}, v2"));
+    let carried = t.v(format_args!("xor {k}, {sum}"));
+    let mut extra = carried.clone();
+    for (n, (a, b, signed)) in pairs.into_iter().enumerate() {
+        let [equal, differ] = t.labels();
+        let odd = t.r.chance(6);
+        let cc = |t: &mut Text, c: &str| match c {
+            "eq" | "ne" => c.to_string(),
+            _ => format!("{}{c}", if signed != (odd && t.r.chance(50)) { "s" } else { "u" }),
+        };
+        let (mut first, mut second) = ((&yes, "7"), (&no, "9"));
+        if t.r.chance(30) {
+            (first, second) = (second, first);
+        }
+        let [less, more] = [first, second].map(|(b, _)| {
+            let v = if t.r.chance(85) { carried.clone() } else { extra.clone() };
+            format!("{b}({v})")
+        });
+        let swap = t.r.chance(25);
+        let compared = |t: &mut Text, c: &str| {
+            let cc = cc(t, c);
+            let v = if swap {
+                let turned = cc.replace('l', "_").replace('g', "l").replace('_', "g");
+                format!("cmp.{} {b}, {a}", if c == "eq" || c == "ne" { cc } else { turned })
+            } else {
+                format!("cmp.{cc} {a}, {b}")
+            };
+            t.v(v)
+        };
+        match t.r.below(5) {
+            0 | 1 => {
+                let c = compared(t, "lt");
+                t.line(format_args!("br {c}, {less}, {differ}"));
+                t.open(&differ);
+                if t.r.chance(30) {
+                    extra = t.v(format_args!("add {carried}, {one}"));
+                }
+                let kind = t.r.pick(&["gt", "ne"]);
+                let c = compared(t, kind);
+                t.line(format_args!("br {c}, {more}, {equal}"));
+            }
+            2 => {
+                let c = compared(t, "ne");
+                t.line(format_args!("br {c}, {differ}, {equal}"));
+                t.open(&differ);
+                let kind = t.r.pick(&["lt", "le"]);
+                let c = compared(t, kind);
+                t.line(format_args!("br {c}, {less}, {more}"));
+            }
+            3 => {
+                let c = compared(t, "eq");
+                t.line(format_args!("br {c}, {equal}, {differ}"));
+                t.open(&differ);
+                let c = compared(t, "gt");
+                t.line(format_args!("br {c}, {more}, {less}"));
+            }
+            _ => {
+                let [low, high, met] = t.labels();
+                let way = t.name();
+                let [minus, none, plus] = [-1, 0, 1].map(|c| t.int("i8", c));
+                let c = compared(t, "lt");
+                t.line(format_args!("br {c}, {met}({minus}), {low}"));
+                t.open(&low);
+                let c = compared(t, "gt");
+                let r = t.v(format_args!("select {c}, {plus}, {none}"));
+                t.line(format_args!("jump {met}({r})"));
+                t.open_with(&met, &[(&way, "i8")]);
+                let c = t.v(format_args!("cmp.slt {way}, {none}"));
+                t.line(format_args!("br {c}, {less}, {high}"));
+                t.open(&high);
+                let c = t.v(format_args!("cmp.eq {way}, {none}"));
+                t.line(format_args!("br {c}, {equal}, {more}"));
+            }
+        }
+        t.open(&equal);
+        if t.r.chance(20) {
+            extra = t.v(format_args!("sub {carried}, {one}"));
+        }
+        if t.r.chance(8) {
+            t.line(format_args!("store {carried}, v0 + {} align 8", 8 * n));
+        }
+    }
+    match t.r.below(3) {
+        0 => t.line(format_args!("br {flag}, {yes}({carried}), {no}({carried})")),
+        1 => t.line(format_args!("jump {yes}({carried})")),
+        _ => t.line(format_args!("jump {no}({carried})")),
+    }
+    for (label, by) in [(&yes, 3), (&no, 1000)] {
+        let got = t.name();
+        t.open_with(label, &[(&got, "i64")]);
+        let by = t.i64(by);
+        let v = t.v(format_args!("add {got}, {by}"));
+        if t.r.chance(20) {
+            t.line(format_args!("store {v}, v1 + 256 align 8"));
+        }
+        t.line(format_args!("jump {all}({v})"));
+    }
+    let got = t.name();
+    t.open_with(&all, &[(&got, "i64")]);
+    let next = t.add(&k, &one);
+    let c = t.v(format_args!("cmp.ult {next}, v2"));
+    if looped {
+        t.line(format_args!("br {c}, {top}({next}, {got}), {out}"));
+    } else {
+        t.line(format_args!("jump {out}"));
+    }
+    t.open(&out);
+    t.end(&got);
+    t.main("");
+    let far = t.r.pick(&[8, 16, 256, 300]);
+    let far = t.v(format_args!("addr v0 + {far}"));
+    let n = t.r.pick(&[0, 1, 2, 17, 60]);
+    let n = t.i64(n);
+    let n = t.hidden(n, 90);
+    let r = t.v(format_args!("call @f(v0, {far}, {n})"));
     t.end(&r);
 }
