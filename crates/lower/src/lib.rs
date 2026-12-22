@@ -60,15 +60,7 @@ pub(crate) fn run_queue(cx: &Cx, threads: usize) -> Vec<(FuncId, Compiled)> {
         });
         out
     };
-    if threads <= 1 {
-        return work();
-    }
-    std::thread::scope(|s| {
-        let others: Vec<_> = (1..threads).map(|_| std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, work).unwrap()).collect();
-        let mut all = work();
-        others.into_iter().for_each(|t| all.extend(t.join().unwrap()));
-        all
-    })
+    dream_base::par::par_map(threads.max(1), 1, |_| work()).into_iter().flatten().collect()
 }
 
 pub(crate) fn assemble(cx: &Cx, bodies: Vec<(FuncId, Compiled)>, root: FuncId) -> (Module, Vec<FuncId>) {
