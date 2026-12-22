@@ -46,9 +46,9 @@ fn slide(sq: i32, blocked: u64, dirs: [(i32, i32); 4], inner: bool) -> u64 {
     out
 }
 
-fn steps(sq: i32, by: [(i32, i32); 8]) -> u64 {
+fn steps(sq: i32, steps: [(i32, i32); 8]) -> u64 {
     var out = 0u64
-    for (df, dr) in by {
+    for (df, dr) in steps {
         let (f, r) = ((sq & 7) + df, (sq >> 3) + dr)
         if on_board(f, r) { out = out | 1u64 << (r * 8 + f) as u32 }
     }

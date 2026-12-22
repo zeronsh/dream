@@ -187,6 +187,10 @@ impl Asm {
     pub fn bl(&mut self, l: Label) {
         self.branch(0x9400_0000, l, Reach::Whole);
     }
+    pub fn reaches(&self, l: Label) -> bool {
+        let to = self.labels[l.0 as usize];
+        to != UNBOUND && self.buf.len() - (to as usize) < FAR
+    }
     pub fn adr(&mut self, d: Reg, l: Label) {
         self.room(4);
         let to = self.labels[l.0 as usize];

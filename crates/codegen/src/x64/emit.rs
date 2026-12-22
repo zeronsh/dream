@@ -496,11 +496,14 @@ impl Emit<X64> for Emitter<'_> {
         }
     }
 
-    fn table(&mut self, targets: Vec<Label>) -> u32 {
-        self.asm.jump_table(targets)
+    fn table(&mut self, x: crate::mir::Reg, targets: Vec<Label>) -> u32 {
+        let table = self.asm.jump_table(targets);
+        self.table_again(x, table);
+        table
     }
-    fn jump_through(&mut self, x: crate::mir::Reg, table: u32) {
+    fn table_again(&mut self, x: crate::mir::Reg, table: u32) -> bool {
         self.asm.jmp_rm(Mem::index(Reg(x.0), 8, 0).linked_rodata(table));
+        true
     }
     fn finish(&mut self) -> Code {
         let mut c = self.asm.finish(true);

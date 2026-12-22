@@ -263,7 +263,7 @@ impl Isel<'_, A64> {
         self.extend_to(v, signed && bits > 1, 4, d);
         d
     }
-    fn extend_to(&mut self, v: Value, signed: bool, size: u8, d: VReg) {
+    pub fn extend_to(&mut self, v: Value, signed: bool, size: u8, d: VReg) {
         let ty = self.ty(v);
         let bits = ty.scalar_bits();
         if signed

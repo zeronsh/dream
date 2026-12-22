@@ -256,15 +256,21 @@ impl Emit<A64> for Emitter<'_> {
         self.jump_when(last, true, to);
         self.jump(e, next);
     }
-    fn table(&mut self, x: crate::mir::Reg, targets: Vec<Label>) {
+    fn table(&mut self, x: crate::mir::Reg, targets: Vec<Label>) -> u32 {
         let start = self.asm.label();
         self.asm.room(targets.len() + 8);
-        self.asm.adr(Reg::X16, start);
-        self.asm.load(LDRSW, FAR, Mem::Index(Reg::X16, Reg(x.0), Extend::Uxtw, true));
-        self.asm.alu(ADD, Width::X, Reg::X16, Reg::X16, FAR);
-        self.asm.br(Reg::X16);
+        self.jump_by(x, start);
         self.asm.bind(start);
         self.asm.jump_table(targets.len(), targets.into_iter());
+        start.0
+    }
+    fn table_again(&mut self, x: crate::mir::Reg, table: u32) -> bool {
+        self.asm.room(8);
+        let near = self.asm.reaches(Label(table));
+        if near {
+            self.jump_by(x, Label(table));
+        }
+        near
     }
     fn finish(&mut self) -> Code {
         let prologue = self.asm.prologue;
@@ -282,6 +288,12 @@ impl Emit<A64> for Emitter<'_> {
 }
 
 impl Emitter<'_> {
+    fn jump_by(&mut self, x: crate::mir::Reg, table: Label) {
+        self.asm.adr(Reg::X16, table);
+        self.asm.load(LDRSW, FAR, Mem::Index(Reg::X16, Reg(x.0), Extend::Uxtw, true));
+        self.asm.alu(ADD, Width::X, Reg::X16, Reg::X16, FAR);
+        self.asm.br(Reg::X16);
+    }
     fn r(&self, k: usize) -> Reg {
         reg(self.loc[k]).unwrap_or_else(|| panic!("operand {k} is in {:?}, not in a register", self.loc[k]))
     }

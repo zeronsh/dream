@@ -42,7 +42,7 @@ impl Select<A64> for Isel<'_, A64> {
         self.jump_if(Cnd::Bit { reg: t, bit: 0, set: true });
     }
     fn switch_key(&mut self, v: Value, size: u8, x: VReg) {
-        self.sext_to(v, size, x);
+        self.extend_to(v, self.ty(v) != Type::I8, size, x);
     }
     fn is_clean(&self, v: Value, size: u8) -> bool {
         size != 4 || self.ty(v).bytes() < 4 || self.upper_zero(v)

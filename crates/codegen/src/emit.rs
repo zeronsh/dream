@@ -47,8 +47,8 @@ pub trait Emit<M: Machine> {
     fn steps(&mut self, steps: &[Step], flags_live: bool);
     fn inst(&mut self, i: &MInst<M>);
     fn branch(&mut self, last: &MInst<M>, t: u32, e: u32, next: Option<u32>);
-    fn table(&mut self, targets: Vec<Label>) -> u32;
-    fn jump_through(&mut self, x: Reg, table: u32);
+    fn table(&mut self, x: Reg, targets: Vec<Label>) -> u32;
+    fn table_again(&mut self, x: Reg, table: u32) -> bool;
     fn finish(&mut self) -> Code;
 }
 
@@ -197,14 +197,12 @@ where
             Terminal::Table => {
                 let Loc::Reg(x) = a.loc[last().ops as usize] else { unreachable!() };
                 let b = node.block.unwrap();
-                let known = self.tables.iter().find(|t| t.0 == b).map(|t| t.1);
-                let table = known.unwrap_or_else(|| {
+                let known = self.tables.iter().rfind(|t| t.0 == b).map(|t| t.1);
+                if !known.is_some_and(|table| self.table_again(x, table)) {
                     let targets: Vec<Label> = f.blocks[b].succs.range().map(|s| self.label(lay.target[s])).collect();
-                    let table = self.table(targets);
+                    let table = self.table(x, targets);
                     self.tables.push((b, table));
-                    table
-                });
-                self.jump_through(x, table);
+                }
             }
         }
     }
