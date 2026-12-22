@@ -15,6 +15,7 @@ pub const KINDS: usize = 8
 
 const MOST_STEPS: usize = 4_000_000
 const LARGEST_SHARED: usize = 65536
+const DEEPEST: usize = 256
 
 @derive(Eq, Debug)
 pub enum Step {
@@ -90,6 +91,11 @@ struct Builder {
     program: Program
     tree: Tree
     ends: Map<(u64, u32), u32>
+}
+
+struct Bunch {
+    unit: u32
+    rows: Vec<u32>
 }
 
 struct Open {
@@ -246,6 +252,11 @@ impl Builder {
                 to
             }
             Choice(first, count) => {
+                if self.words_of(first, count) is Some(words) {
+                    var rows: Vec<u32> = []
+                    for i in 0..count { rows.push(i) }
+                    return self.trie(words, rows, 0, next)?
+                }
                 var ways: Vec<u32> = []
                 for i in 0..count {
                     let item = self.tree.children[(first + i) as usize]
@@ -266,17 +277,147 @@ impl Builder {
         }
     }
 
+    fn words_of(self, first: u32, count: u32) -> Option<Vec<Vec<u32>>>
+        needs Alloc
+    {
+        if count < 2 { return None }
+        var words: Vec<Vec<u32>> = []
+        for i in 0..count {
+            let item = self.tree.children[(first + i) as usize]
+            var word: Vec<u32> = []
+            match self.tree.parts[item as usize] {
+                Empty => {}
+                Sequence(from, len) => word.extend(self.tree.items(from, len))
+                _ => word.push(item)
+            }
+            if word.iter().any(|unit| self.span_of(unit) is None) { return None }
+            if self.program.backward { word.reverse() }
+            words.push(move word)
+        }
+        Some(move words)
+    }
+
+    fn span_of(self, unit: u32) -> Option<u32> {
+        match self.tree.parts[unit as usize] {
+            Byte(b) => if b < 128 { Some(b as u32) } else { None }
+            Char(c) => Some(c)
+            Chars(set) => if self.tree.sets[set as usize].len > 0 {
+                Some(self.tree.sets[set as usize][0].0)
+            } else {
+                None
+            }
+            _ => None
+        }
+    }
+
+    fn is_same_unit(self, a: u32, b: u32) -> bool {
+        match (self.tree.parts[a as usize], self.tree.parts[b as usize]) {
+            (Chars(x), Chars(y)) => self.tree.sets[x as usize] == self.tree.sets[y as usize]
+            (Chars(_), _) | (_, Chars(_)) => false
+            _ => self.span_of(a) == self.span_of(b)
+        }
+    }
+
+    fn are_apart(self, groups: [Bunch]) -> bool
+        needs Alloc
+    {
+        var spans: Vec<(u32, u32)> = []
+        for g in groups {
+            match self.tree.parts[g.unit as usize] {
+                Chars(set) => spans.extend(self.tree.sets[set as usize])
+                _ => {
+                    if self.span_of(g.unit) is Some(c) { spans.push((c, c)) }
+                }
+            }
+        }
+        spans.sort_by(|a, b| a.0.cmp(b.0))
+        for i in 1..spans.len {
+            if spans[i].0 <= spans[i - 1].1 { return false }
+        }
+        true
+    }
+
+    fn trie(mut self, words: [Vec<u32>], rows: [u32], depth: usize, next: u32) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        var ways: Vec<u32> = []
+        var from = 0usize
+        for i in 0..=rows.len {
+            if i < rows.len && words[rows[i] as usize].len > depth { continue }
+            self.bunches(words, rows[from..i], depth, next, mut ways)?
+            from = i + 1
+            if i < rows.len && !ways.contains(next) { ways.push(next) }
+        }
+        self.choice(ways)?
+    }
+
+    fn bunches(
+        mut self,
+        words: [Vec<u32>],
+        rows: [u32],
+        depth: usize,
+        next: u32,
+        mut ways: Vec<u32>
+    )
+        needs Alloc
+        fails PatternError
+    {
+        var groups: Vec<Bunch> = []
+        var known: Map<u32, u32> = Map.new()
+        var shares = depth < DEEPEST
+        for row in rows {
+            let unit = words[row as usize][depth]
+            let key = self.span_of(unit).or(0)
+            if known.get(key) is Some(g) {
+                if !self.is_same_unit(groups[g as usize].unit, unit) {
+                    shares = false
+                    break
+                }
+                groups[g as usize].rows.push(row)
+            } else {
+                known.insert(key, groups.len as u32)
+                groups.push(Bunch { unit, rows: [row] })
+            }
+        }
+        if !shares || !self.are_apart(groups) {
+            for row in rows { ways.push(self.rest(words[row as usize], depth, next)?) }
+            return
+        }
+        for g in groups {
+            if g.rows.len == 1 {
+                ways.push(self.rest(words[g.rows[0] as usize], depth, next)?)
+                continue
+            }
+            let after = self.trie(words, g.rows, depth + 1, next)?
+            ways.push(self.part(g.unit, after)?)
+        }
+    }
+
+    fn rest(mut self, word: [u32], depth: usize, next: u32) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        var to = next
+        for i in depth..word.len { to = self.part(word[word.len - 1 - (i - depth)], to)? }
+        to
+    }
+
     fn choice(mut self, ways: [u32]) -> u32
         needs Alloc
         fails PatternError
     {
         var arcs: Vec<Arc> = []
         for way in ways {
-            let Range { low, high, next } = self.program.steps[way as usize] else {
-                return self.program.fork(ways)?
+            match self.program.steps[way as usize] {
+                Range { low, high, next } => arcs.push(Arc { low, high, next })
+                Table { first, count } => arcs.extend(self.program.arcs_of(first, count))
+                _ => return self.program.fork(ways)?
             }
-            if arcs.last() is Some(before) && before.high >= low { return self.program.fork(ways)? }
-            arcs.push(Arc { low, high, next })
+        }
+        arcs.sort_by(|a, b| a.low.cmp(b.low))
+        for i in 1..arcs.len {
+            if arcs[i].low <= arcs[i - 1].high { return self.program.fork(ways)? }
         }
         self.program.table(arcs)?
     }

@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    ctz, simd_and, simd_reinterpret, simd_eq, simd_load, simd_mask, simd_or, simd_shr, simd_shuffle_bytes,
-    simd_splat, slice_ptr
+    ctz, simd_and, simd_reinterpret, simd_eq, simd_load, simd_mask, simd_or, simd_shr,
+    simd_shuffle_bytes, simd_splat, slice_ptr
 }
 use std.option.Option
 use std.patternsteps.{utf8_byte, width_of}
@@ -27,7 +27,14 @@ const SHARE: [u16; 256] = [
 ]
 
 const MOST_SEQUENCES: usize = 64
+const MOST_WORDS: usize = 200
+const MOST_WEIGHED: usize = 64
 const LONGEST: usize = 128
+const MOST_BEYOND: u32 = 1300
+const BUCKETS: usize = 8
+const PLACES: usize = 4
+const KNOWN_BITS: usize = 65536
+const MOST_KNOWN: usize = 4096
 const MOST_CELLS: usize = 4096
 const MOST_CHARS: u32 = 8
 const MOST_COPIES: u32 = 32
@@ -68,10 +75,14 @@ impl ByteSet {
     fn is_same(self, other: ByteSet) -> bool { self.words == other.words }
     fn share(self) -> f64 {
         var total = 0u32
-        for b in 0..256usize {
+        for b in 0..128usize {
             if self.has(b as u8) { total += SHARE[b] as u32 }
         }
-        min(total as f64 / 65536.0, 1.0)
+        var beyond = 0u32
+        for b in 128..256usize {
+            if self.has(b as u8) { beyond += SHARE[b] as u32 }
+        }
+        (total + min(beyond, MOST_BEYOND)) as f64 / 65536.0
     }
 }
 
@@ -286,7 +297,7 @@ fn add_merged(mut all: Vec<Vec<ByteSet>>, move next: Vec<ByteSet>)
 fn either(a: Found, b: Found) -> Found
     needs Alloc
 {
-    let fits = |x: [Vec<ByteSet>], y: [Vec<ByteSet>]| x.len + y.len <= MOST_SEQUENCES
+    let fits = |x: [Vec<ByteSet>], y: [Vec<ByteSet>]| x.len + y.len <= MOST_WORDS
     let union = |x: [Vec<ByteSet>], y: [Vec<ByteSet>]| if fits(x, y) {
         joined(x, y)
     } else {
@@ -453,10 +464,49 @@ pub struct Finder {
     pair: Option<Shape>
     window: usize
     places: usize
-    low: [[u8; 32]; 3]
-    high: [[u8; 32]; 3]
+    low: [[u8; 32]; 4]
+    high: [[u8; 32]; 4]
+    known: Vec<u64>
+    of_places: u32
     shortest: usize
 }
+
+struct Halves {
+    low: u32 = 0
+    high: u32 = 0
+}
+
+impl Halves {
+    fn of(set: ByteSet) -> Halves {
+        var halves = Halves {}
+        for b in 0..256usize {
+            if set.has(b as u8) {
+                halves.low |= 1u32 << (b & 15) as u32
+                halves.high |= 1u32 << (b >> 4) as u32
+            }
+        }
+        halves
+    }
+
+    fn unite(mut self, other: Halves) {
+        self.low |= other.low
+        self.high |= other.high
+    }
+
+    fn share(self) -> f64 {
+        var total = 0u32
+        for high in 0..16usize {
+            if self.high >> high as u32 & 1 == 0 { continue }
+            for low in 0..16usize {
+                if self.low >> low as u32 & 1 == 1 { total += SHARE[high * 16 + low] as u32 }
+            }
+        }
+        total as f64 / 65536.0
+    }
+}
+
+@inline
+fn mixed(four: u32) -> usize { (four *% 0x9E3779B1 >> 16) as usize }
 
 fn folded_byte(set: ByteSet) -> Option<(u8, u8)> {
     if set.only() is Some(b) { return Some((0, b)) }
@@ -495,9 +545,11 @@ impl Finder {
             buckets: []
             pair: None
             window: 0
-            places: min(shortest, 3)
-            low: [[0; 32]; 3]
-            high: [[0; 32]; 3]
+            places: min(shortest, if all.len > BUCKETS { PLACES } else { 3 })
+            low: [[0; 32]; 4]
+            high: [[0; 32]; 4]
+            known: []
+            of_places: if shortest > 3 { u32.MAX } else { 0xFFFFFF }
             shortest
         }
         if all.len == 1 { f.pair = pair_of(all[0]) }
@@ -521,20 +573,116 @@ impl Finder {
                 self.window = at
             }
         }
-        for _ in 0..8 { self.buckets.push([]) }
-        for i in 0..self.all.len {
-            let bucket = i * 8 / max(self.all.len, 8)
-            self.buckets[bucket].push(i as u32)
+        for _ in 0..BUCKETS { self.buckets.push([]) }
+        let order = self.bucketed()
+        for i in 0..order.len {
+            let (index, bucket) = order[i]
+            self.buckets[bucket].push(index as u32)
             for p in 0..self.places {
-                for b in 0..256usize {
-                    if !self.all[i][self.window + p].has(b as u8) { continue }
-                    for half in [0usize, 16] {
-                        self.low[p][half + (b & 15)] |= 1u8 << bucket as u32
-                        self.high[p][half + (b >> 4)] |= 1u8 << bucket as u32
+                let halves = Halves.of(self.all[index][self.window + p])
+                for k in 0..32usize {
+                    if halves.low >> (k & 15) as u32 & 1 == 1 {
+                        self.low[p][k] |= 1u8 << bucket as u32
+                    }
+                    if halves.high >> (k & 15) as u32 & 1 == 1 {
+                        self.high[p][k] |= 1u8 << bucket as u32
                     }
                 }
             }
         }
+        if self.all.len > BUCKETS && self.places >= 3 { self.know() }
+    }
+
+    fn bucketed(self) -> Vec<(usize, usize)>
+        needs Alloc
+    {
+        let n = self.all.len
+        var out: Vec<(usize, usize)> = []
+        if n <= BUCKETS {
+            for i in 0..n { out.push((i, i)) }
+            return out
+        }
+        var order: Vec<(u32, usize)> = []
+        for i in 0..n {
+            var key = 0u32
+            for p in 0..self.places {
+                let halves = Halves.of(self.all[i][self.window + p])
+                key = key << 8 |
+                    (halves.high.trailing_zeros() << 4 | halves.low.trailing_zeros()) & 255
+            }
+            order.push((key, i))
+        }
+        order.sort_by(|a, b| a.0.cmp(b.0))
+        if n > MOST_WEIGHED {
+            for i in 0..n { out.push((order[i].1, i * BUCKETS / n)) }
+            return out
+        }
+        var halves: Vec<Halves> = []
+        for (_, i) in order {
+            for p in 0..self.places { halves.push(Halves.of(self.all[i][self.window + p])) }
+        }
+        var least: Vec<f64> = [f64.INFINITY; (n + 1) * (BUCKETS + 1)]
+        var cut: Vec<usize> = [0; (n + 1) * (BUCKETS + 1)]
+        for k in 0..=BUCKETS { least[k] = 0.0 }
+        for from in 0..n {
+            var together = [Halves {}; 4]
+            for to in from + 1..=n {
+                var cost = 1.0
+                for p in 0..self.places {
+                    together[p].unite(halves[(to - 1) * self.places + p])
+                    cost *= together[p].share()
+                }
+                for k in 1..=BUCKETS {
+                    let total = least[from * (BUCKETS + 1) + k - 1] + cost
+                    if total < least[to * (BUCKETS + 1) + k] {
+                        least[to * (BUCKETS + 1) + k] = total
+                        cut[to * (BUCKETS + 1) + k] = from
+                    }
+                }
+            }
+        }
+        var to = n
+        var k = BUCKETS
+        while to > 0 && k > 0 {
+            let from = cut[to * (BUCKETS + 1) + k]
+            for i in from..to { out.push((order[i].1, k - 1)) }
+            to = from
+            k -= 1
+        }
+        out
+    }
+
+    fn know(mut self)
+        needs Alloc
+    {
+        var all: Vec<u32> = []
+        for s in self.all {
+            var some: Vec<u32> = [0]
+            for p in 0..self.places {
+                var more: Vec<u32> = []
+                for b in 0..256usize {
+                    if !s[self.window + p].has(b as u8) { continue }
+                    for four in some { more.push(four | (b as u32) << (p * 8) as u32) }
+                    if all.len + more.len > MOST_KNOWN { return }
+                }
+                some = move more
+            }
+            all.extend(some)
+        }
+        self.known = [0u64; KNOWN_BITS / 64]
+        for four in all {
+            let bit = mixed(four)
+            self.known[bit >> 6] |= 1u64 << (bit & 63) as u32
+        }
+    }
+
+    @inline
+    fn may_be_at(self, bytes: [u8], at: usize) -> bool {
+        if self.known.is_empty() { return true }
+        let place = at + self.window
+        if bytes.len < 4 || place > bytes.len - 4 { return true }
+        let bit = mixed(bytes.read<u32>(place) & self.of_places)
+        self.known[bit >> 6] >> (bit & 63) as u32 & 1 == 1
     }
 
     @inline
@@ -646,6 +794,8 @@ impl Finder {
         let high_b = simd_load<u8, 32>(slice_ptr(self.high[1]))
         let low_c = simd_load<u8, 32>(slice_ptr(self.low[2]))
         let high_c = simd_load<u8, 32>(slice_ptr(self.high[2]))
+        let low_d = simd_load<u8, 32>(slice_ptr(self.low[3]))
+        let high_d = simd_load<u8, 32>(slice_ptr(self.high[3]))
         let classed = |at: usize, low: Simd<u8, 32>, high: Simd<u8, 32>| {
             let v = simd_load<u8, 32>(p.add(at))
             let above = simd_and(high_halves(v), nibble)
@@ -664,12 +814,14 @@ impl Finder {
             var bits = classed(i + window, low_a, high_a)
             if places > 1 { bits = simd_and(bits, classed(i + window + 1, low_b, high_b)) }
             if places > 2 { bits = simd_and(bits, classed(i + window + 2, low_c, high_c)) }
+            if places > 3 { bits = simd_and(bits, classed(i + window + 3, low_d, high_d)) }
             var mask = ~simd_mask(simd_eq(bits, zero)) & (u32.MAX << skipped)
             if mask != 0 {
                 bits.store(mut found)
                 while mask != 0 {
                     let k = ctz(mask) as usize
                     mask &= mask -% 1
+                    if !self.may_be_at(bytes, i + k) { continue }
                     if self.any_at(bytes, i + k, found[k]) is Some(index) {
                         return Some((i + k, index))
                     }
@@ -1020,6 +1172,8 @@ test "finders find what a slow search finds" {
         "(?i)ab",
         "(?i)a|bc",
         "[ab]c[ab]",
+        "abc|bcd|cde|dea|eab|aaa|bbb|ccc|ddd|eee|ace",
+        "(?i)abca|bcdb|cdec|dead|eabeab|aaaa|bbbb|cccc|ddddd|eeee|aceb|bcda|abcdea",
         "[a-c]d"
     ] {
         let found = Extractor { tree: parse([text], Options {})? }

@@ -42,6 +42,7 @@ pub struct Matcher {
     settled: bool
     stretch: Option<Stretch>
     row: Option<Row>
+    always: bool
     longest: bool
     line_end: u8
     crlf: bool
@@ -221,6 +222,7 @@ impl Matcher {
         let forward = program_of(tree, false, false, line_end)?
         let backward = program_of(tree, true, false, line_end)?
         let (least, most) = lengths(tree, tree.root)
+        let always = least == 0 && !forward.looks
         var literals = literals_of(tree, forward.looks)
         let alphabet = alphabet_of(forward)
         let first = if literals.prefix is None { first_bytes(forward) } else { None }
@@ -240,6 +242,7 @@ impl Matcher {
             names: tree.names.clone()
             classes: alphabet.classes.clone()
             samples: alphabet.samples.clone()
+            always
             width: if least == most { Some(least) } else { None }
             exact: literals.exact
             settled: literals.exact && (!options.longest || literals.apart)
@@ -984,6 +987,10 @@ impl Matcher {
     pub fn count_lines(self, mut cache: Cache, bytes: [u8]) -> usize {
         var count = 0usize
         var at = 0usize
+        if self.perl is None && self.always {
+            if bytes.is_empty() { return 0 }
+            return bytes.count(self.line_end) + (bytes[bytes.len - 1] != self.line_end) as usize
+        }
         if self.perl is None && self.exact && self.prefix is Some(f) {
             while at < bytes.len {
                 let Some((place, _)) = f.next(bytes, at) else { break }
@@ -1292,6 +1299,43 @@ test "the end of the text is told" {
         var cache = matcher.cache()
         expect matcher.find(mut cache, input.bytes(), 0) == Some(found)
         expect cache.reached_end() == open
+    }
+}
+
+test "words are found as if each was tried in its turn" {
+    provide Rand = Random.new(23)
+    let letters = ["a", "b", "ab", "é", "è", "s", "k", "-", "x9"]
+    for round in 0..240usize {
+        var text = String.new()
+        let count = 2 + Rand.below(if round % 3 == 0 { 230 } else { 24 })
+        let longest = if round % 2 == 0 { 3u64 } else { 9 }
+        let least = if round % 5 == 0 { 0u64 } else { 1 }
+        for i in 0..count {
+            if i > 0 { text.push('|') }
+            for _ in 0..least + Rand.below(longest) {
+                text.push_str(letters[Rand.below(letters.len as u64) as usize])
+            }
+        }
+        let options = Options { ignore_case: round % 4 == 1, longest: round % 7 == 2 }
+        let matcher = Matcher.new(text, options)?
+        let slow = Matcher.new("{text}|\\bqq\\b", options)?
+        var cache = matcher.cache()
+        var slow_cache = slow.cache()
+        for _ in 0..12 {
+            var input = String.new()
+            for _ in 0..Rand.below(90) {
+                input.push_str(match Rand.below(12) {
+                    0 => "S"
+                    1 => "K"
+                    2 => "ſ"
+                    3 => " "
+                    _ => letters[Rand.below(letters.len as u64) as usize]
+                })
+            }
+            let found = all_found(matcher, mut cache, input.bytes())
+            let wanted = all_found(slow, mut slow_cache, input.bytes())
+            if found != wanted { panic("{text} in {input}: {found:?} instead of {wanted:?}") }
+        }
     }
 }
 
