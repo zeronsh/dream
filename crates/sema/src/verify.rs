@@ -427,13 +427,14 @@ impl Verifier<'_> {
                 self.list(decreases);
                 self.expr(body);
             }
-            ExprKind::For { pat, iter, source, invariants, body, .. } => {
+            ExprKind::For { pat, iter, source, invariants, body, mode, .. } => {
                 self.expr(iter);
                 self.list(invariants);
                 let it = self.peel(ty(iter));
                 let item = match (source, it.kind()) {
                     (IterSource::Range, _) => None,
                     (IterSource::Slice, TyKind::Slice(s)) | (IterSource::Array, TyKind::Array(s, _)) => Some(s),
+                    (IterSource::Slice, TyKind::Adt(d, args)) if self.is_lang(d, sym::VEC) && mode == Mode::Move => Some(args[0]),
                     (IterSource::Slice | IterSource::Array, _) => return self.bad(x.span, "a loop over something without elements"),
                     (IterSource::Generator, _) => resolve::iter_item(self.p, it),
                     (IterSource::Next { args, .. }, _) => {

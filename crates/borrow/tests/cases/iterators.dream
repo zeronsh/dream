@@ -85,3 +85,12 @@ fn adapters(v: Vec<String>) -> usize {
 fn ranges_in_closures() -> usize {
     (0..3u32).iter().flat_map(|n| (0..n).iter()).count()
 }
+fn evens(xs: [i32]) -> Iter<i32> { xs.iter().filter(|x| x % 2 == 0).map(|x| x * 10) }
+fn sum_of_evens(xs: Vec<i32>) -> i32 { evens(xs).sum() }
+fn e0502_source_of_adapters_changes(mut v: Vec<i32>) -> usize
+    needs Alloc
+{
+    let it = evens(v)
+    v.push(1)
+    it.count()
+}

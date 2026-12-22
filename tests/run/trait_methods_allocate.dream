@@ -1,0 +1,8 @@
+trait Sink { fn put(mut self, x: i32) needs Alloc }
+struct L { v: Vec<i32> }
+impl Sink for L { fn put(mut self, x: i32) needs Alloc { self.v.push(x) } }
+fn fill<S: Sink>(mut s: S) needs Alloc { s.put(1)
+ s.put(2) }
+fn main() needs Out, Alloc { var l = L { v: [] }
+ fill(mut l)
+ Out.println("{l.v:?}") }

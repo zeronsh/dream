@@ -41,3 +41,49 @@ impl<K: Again> Again for E0504Holding<K> {
     }
 }
 struct E0504Holding<K> { inner: view Vec<K>, held: K? }
+trait Container {
+    type Item
+    fn head(self) -> Self.Item?
+    fn add(mut self, move item: Self.Item) needs Alloc
+}
+impl<T: Copy> Container for Bag<T> {
+    type Item = T
+    fn head(self) -> T? { if self.items.len == 0 { None } else { Some(self.items[0]) } }
+    fn add(mut self, move item: T) needs Alloc { self.items.push(item) }
+}
+fn head_of<C: Container>(c: C) -> C.Item? { c.head() }
+fn e0502_head_outlives_change(mut s: String) -> usize needs Alloc {
+    var b = Bag<str> { items: [] }
+    b.add(s.as_str())
+    s.push_str("x")
+    b.items.len
+}
+fn e0504_head_of_local(text: String) -> str needs Alloc {
+    let copy = text.clone()
+    var b = Bag<str> { items: [] }
+    b.add(copy.as_str())
+    head_of(b) else { "" }
+}
+trait Store {
+    fn put(mut self, x: i32) needs Alloc
+    fn keep(mut self, move name: String)
+    fn e0505_view(mut self, name: str) needs Alloc
+}
+struct Shelf { numbers: Vec<i32>, names: String?, last: str }
+impl Store for Shelf {
+    fn put(mut self, x: i32) needs Alloc { self.numbers.push(x) }
+    fn keep(mut self, move name: String) { self.names = Some(move name) }
+    fn e0505_view(mut self, name: str) needs Alloc { self.last = name }
+}
+fn fill<S: Store>(mut s: S) needs Alloc {
+    s.put(1)
+    s.keep("a".to_string())
+}
+fn e0502_filled_in_arena() -> usize needs Alloc {
+    var s = Shelf { numbers: [], names: None, last: "" }
+    {
+        provide Alloc = Arena(1.kib)
+        fill(mut s)
+    }
+    s.numbers.len
+}

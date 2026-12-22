@@ -29,9 +29,9 @@ trait Container {
     fn first(self) -> Option<Self.Item>
     fn size(self) -> usize
 }
-impl Container for Vec<i32> {
-    type Item = i32
-    fn first(self) -> Option<i32> { if self.len == 0 { None } else { Some(self[0]) } }
+impl<T: Copy> Container for Vec<T> {
+    type Item = T
+    fn first(self) -> Option<T> { if self.len == 0 { None } else { Some(self[0]) } }
     fn size(self) -> usize { self.len }
 }
 

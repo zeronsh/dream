@@ -94,7 +94,11 @@ impl Props {
             }
             TyKind::Fn(_) => UNKNOWN_CONTENT,
             TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE,
-            TyKind::Opaque(..) => UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR,
+            TyKind::Opaque(f, args) => {
+                let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, o.item.subst(args)));
+                let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 };
+                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR) & !unviewed
+            }
             TyKind::Param(..) | TyKind::Assoc { .. } => UNKNOWN_CONTENT,
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }

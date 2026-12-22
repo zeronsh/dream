@@ -217,7 +217,8 @@ impl Builder<'_> {
             for b in &g.bounds {
                 let inside = self.shape_of_all(&cx, b.trait_.args).generics();
                 let owner = self.shape(&cx, b.ty).top;
-                bits(owner).for_each(|i| cx.contains[i] |= inside & !(1 << i));
+                let stores_items = self.has_types(b.trait_.def, 0);
+                bits(owner).for_each(|i| cx.contains[i] |= inside & !(1 << i) | (stores_items as u64) << i);
             }
         }
         let iter = self.p.lang.items.get(&sym::ITER).copied();
@@ -227,6 +228,9 @@ impl Builder<'_> {
             }
         }
         cx
+    }
+    fn has_types(&self, t: DefId, depth: u32) -> bool {
+        self.p.traits.get(&t).is_some_and(|t| !t.assoc.is_empty() || depth < 8 && t.supers.iter().any(|s| self.has_types(s.def, depth + 1)))
     }
     fn producers_of_bound(&mut self, cx: &mut Context, b: &Bound, depth: u32) {
         let Some(t) = self.p.traits.get(&b.trait_.def) else { return };
@@ -384,6 +388,7 @@ impl Builder<'_> {
         let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all, sig.ambient, &mut fresh)).collect();
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3]| -> Sink {
             let explicit = |slot: usize| match own {
+                Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over,
                 _ if s.explicit >> slot & 1 == 0 => 0,
                 None if slot == OWNED => all & REGIONS,
                 None => all & !unable[slot],
