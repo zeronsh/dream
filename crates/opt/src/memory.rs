@@ -469,11 +469,8 @@ impl Memory<'_> {
             if !(early && b == user) && (ty.scalar() == Type::B1 || !mem.has(Mem::DEREF) && !self.ptrs.dereferenceable(self.f, ptr, off as i64, ty.bytes() as u64)) {
                 continue;
             }
-            let lacking: Vec<Block> = preds.iter().copied().filter(|p| !self.available_out(*p, l)).collect();
-            if lacking.len() != 1 {
-                continue;
-            }
-            let p = lacking[0];
+            let mut lacking = preds.iter().copied().filter(|p| !self.available_out(*p, l));
+            let (Some(p), None) = (lacking.next(), lacking.next()) else { continue };
             let home = match self.f.values[ptr].def {
                 Def::Inst(d, _) => self.homes[d.0 as usize],
                 Def::Param(h, _) => h,
@@ -498,6 +495,9 @@ impl Memory<'_> {
             if preds.len() > 1 && preds.iter().any(|p| self.available_out(*p, l)) {
                 let hotter = self.f.blocks[user].cold && !self.f.blocks[b].cold;
                 return (!hotter).then_some(b);
+            }
+            if preds.len() > MAX_REGION {
+                return None;
             }
             let top = cfg.idom[b];
             let mut between = preds.to_vec();
@@ -768,14 +768,26 @@ impl Memory<'_> {
                 if passed.contains(&s) || users.contains(&s) {
                     continue;
                 }
+                let mut origins: Vec<Block> = vec![];
+                for p in &cfg.preds[s] {
+                    if !origins.contains(p) {
+                        origins.push(*p);
+                    }
+                    if origins.len() > MAX_REGION + 1 {
+                        return None;
+                    }
+                }
                 let (a, z) = self.ranges[s.0 as usize];
                 let mut touched = vec![0u64; self.words];
                 self.events[a as usize..z as usize].iter().for_each(|ev| self.touch(*ev, &mut touched));
                 if has(&touched, l) { users.push(s) } else { passed.push(s) }
+                if users.len() > 2 {
+                    return None;
+                }
             }
         }
         let entered = |b: &Block| cfg.preds[*b].iter().all(|p| passed.contains(p));
-        (skipped && users.len() <= 2 && users.iter().all(entered) && passed[1..].iter().all(entered)).then_some(users)
+        (skipped && users.iter().all(entered) && passed[1..].iter().all(entered)).then_some(users)
     }
 
     fn backward(&self, b: Block, dead: &mut [u64], mut kill: impl FnMut(InstId)) {

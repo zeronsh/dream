@@ -3,6 +3,8 @@ use crate::live::Live;
 use crate::mir::*;
 use crate::spill::{MEM, Plan, StoreAt};
 use dream_x64::abi::{Reg, RegSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, BinaryHeap};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub enum Loc {
@@ -90,16 +92,22 @@ impl Resolver<'_> {
             list.push((hull[i].0.min(d.start), hull[i].1.max(d.end), v));
         }
         list.sort();
-        let mut free_at: Vec<u32> = vec![];
+        let mut busy: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new();
+        let mut free: [BTreeSet<u32>; 8] = Default::default();
         for (start, end, v) in list {
+            while let Some(&Reverse((until, k))) = busy.peek()
+                && until <= start
+            {
+                busy.pop();
+                free[self.out.slots[k as usize].ilog2() as usize].insert(k);
+            }
             let size = slot_bytes(self.f.vregs[v].bytes);
-            let k = (0..free_at.len()).find(|&k| free_at[k] <= start && self.out.slots[k] == size).unwrap_or_else(|| {
-                free_at.push(0);
+            let k = free[size.ilog2() as usize].pop_first().unwrap_or_else(|| {
                 self.out.slots.push(size);
-                free_at.len() - 1
+                self.out.slots.len() as u32 - 1
             });
-            free_at[k] = end;
-            self.slot[v.0 as usize] = k as u32;
+            busy.push(Reverse((end, k)));
+            self.slot[v.0 as usize] = k;
         }
     }
 
