@@ -333,3 +333,31 @@ fn e0504_walker_keeps_memory_of_the_block(shelf: Shelf) -> Walker
     w = Walker { shelf: inner, seen: [] }
     w
 }
+fn upper(s: str) -> str needs Alloc { s.to_upper() }
+fn upper_trimmed(s: str) -> str needs Alloc { s.to_upper().trim() }
+fn made_list() -> Vec<u32> needs Alloc { [1, 2] }
+fn list_as_slice() -> [u32] needs Alloc {
+    let xs: [u32] = made_list()
+    xs
+}
+fn e0504_array_as_slice() -> [u32] {
+    let xs: [u32] = [1, 2]
+    xs
+}
+fn e0504_owner_stays() -> str needs Alloc {
+    let s = "a".to_upper()
+    s
+}
+fn e0502_view_of_arena_temporary() -> usize needs Alloc {
+    var s = ""
+    {
+        provide Alloc = Arena(1.kib)
+        s = "a".to_upper()
+    }
+    s.len
+}
+fn e0504_view_of_local_element() -> str needs Alloc {
+    let words: Vec<String> = ["a", "b"]
+    let first: [String] = words
+    first[0]
+}

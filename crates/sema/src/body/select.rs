@@ -205,6 +205,7 @@ impl<'a> Fcx<'a> {
         let d = match ty.kind() {
             TyKind::Param(_, n) => d.note(format!("add the bound `{n}: {shown}`")),
             _ if t.args.is_empty() && matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default") => self.suggest_derive(d, ty, t.def),
+            TyKind::Adt(a, _) => d.note(format!("write `impl {shown} for {}`", self.cx.name(a))),
             _ => d,
         };
         self.diags.push(d);

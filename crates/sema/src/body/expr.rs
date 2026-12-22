@@ -866,10 +866,11 @@ impl<'a> Fcx<'a> {
         let hint = self.hint_kind(want);
         let vec = match hint {
             Some(TyKind::Adt(d, args)) if d == self.cx.lang.vec => Some(args[0]),
+            Some(TyKind::Slice(x)) if self.early.is_some() => Some(x),
             _ => None,
         };
         let mut el = match hint {
-            Some(TyKind::Slice(x) | TyKind::Array(x, _)) => x,
+            Some(TyKind::Array(x, _) | TyKind::Slice(x)) => x,
             _ => vec.unwrap_or(NO),
         };
         let mut ids = self.take_ids();
@@ -903,14 +904,17 @@ impl<'a> Fcx<'a> {
     }
     fn repeat(&mut self, v: ast::ExprId, n: ast::ExprId, want: Ty, span: Span) -> ExprId {
         let hint = self.hint_kind(want);
-        if let Some(TyKind::Adt(d, args)) = hint
-            && d == self.cx.lang.vec
-        {
-            let value = self.expr_to(v, args[0]);
+        let item = match hint {
+            Some(TyKind::Adt(d, args)) if d == self.cx.lang.vec => Some(args[0]),
+            Some(TyKind::Slice(x)) if self.early.is_some() => Some(x),
+            _ => None,
+        };
+        if let Some(item) = item {
+            let value = self.expr_to(v, item);
             self.hand_over(v, value);
             let n = self.expr_to(n, Ty::USIZE);
             self.need_alloc(span, "a `Vec` with elements");
-            let list = self.push(ExprKind::VecRepeat(value, n), Ty::adt(d, args), span);
+            let list = self.push(ExprKind::VecRepeat(value, n), Ty::adt(self.cx.lang.vec, &[item]), span);
             self.repeated.push(list);
             return list;
         }

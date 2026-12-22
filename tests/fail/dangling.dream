@@ -1,0 +1,20 @@
+fn longest(words: Vec<String>) -> str {
+    var best = ""
+    for w in words { if w.len > best.len { best = w.as_str() } }
+    best
+}
+
+fn local() -> str
+    needs Alloc
+{
+    let words: Vec<String> = ["a", "bc"]
+    longest(words)
+}
+
+fn changed(mut words: Vec<String>) -> usize {
+    let best = longest(words)
+    words.clear()
+    best.len
+}
+
+fn main() {}

@@ -1,0 +1,6 @@
+fn grow(mut n: i32) { n += 1 }
+
+fn main() {
+    let fixed = 2
+    grow(mut fixed)
+}

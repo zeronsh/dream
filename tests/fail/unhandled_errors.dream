@@ -1,0 +1,22 @@
+enum ReadError { Missing, Broken(u32) }
+
+fn load(n: u32) -> u32
+    fails ReadError
+{
+    if n == 0 { fail Missing }
+    n
+}
+
+fn direct() -> u32 { load(1) }
+
+fn partial() -> u32 {
+    load(1) catch { Missing => 0 }
+}
+
+fn wrong_set() -> u32
+    fails str
+{
+    load(2)?
+}
+
+fn main() {}

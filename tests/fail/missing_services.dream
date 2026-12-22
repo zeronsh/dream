@@ -1,0 +1,10 @@
+service Log { fn note(text: str) }
+
+fn work() { Log.note("a") }
+
+fn grows(mut v: Vec<i32>) { v.push(1) }
+
+fn main()
+    needs Log
+{
+}

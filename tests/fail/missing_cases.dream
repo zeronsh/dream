@@ -1,0 +1,17 @@
+enum Shape { Circle(f64), Square(f64), Dot }
+
+fn area(s: Shape) -> f64 {
+    match s {
+        Circle(r) => 3.14 * r * r
+        Square(a) => a * a
+    }
+}
+
+fn first(xs: [i32]) -> i32 {
+    match xs {
+        [] => 0
+        [a] => a
+    }
+}
+
+fn main() {}

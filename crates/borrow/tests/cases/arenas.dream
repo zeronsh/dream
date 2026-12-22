@@ -185,3 +185,12 @@ fn arena_per_iteration(lines: [str]) -> usize {
     }
     n
 }
+comptime fn table(n: usize) -> Vec<u32> {
+    var v: Vec<u32> = []
+    for i in 0..n { v.push(i as u32) }
+    v
+}
+comptime fn e0504_comptime_local() -> str {
+    let s = "a".to_string()
+    s
+}

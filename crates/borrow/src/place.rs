@@ -159,7 +159,10 @@ impl<'a> Checker<'a> {
     pub fn elements(&mut self, e: ExprId) -> Place {
         match (self.b.exprs[e].kind, self.ty(e).kind()) {
             (ExprKind::Coerce(c @ (Coercion::VecToSlice | Coercion::StringToStr | Coercion::ArrayToSlice), b), _) => {
-                let pl = self.place_or_temp(b);
+                let mut pl = self.place_or_temp(b);
+                if c != Coercion::ArrayToSlice && self.temps.get(&b) == Some(&pl.root) {
+                    pl.root = NOWHERE;
+                }
                 let mut pl = self.through_view(pl, b);
                 if c != Coercion::ArrayToSlice {
                     pl.val = self.behind(pl.val);

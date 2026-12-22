@@ -1,0 +1,15 @@
+trait Named { fn name(self) -> str }
+struct Cat {}
+struct Dog {}
+impl Named for Cat { fn name(self) -> str { "cat" } }
+
+fn greet<T: Named>(t: T) -> str { t.name() }
+fn biggest<T>(a: T, b: T) -> bool { a < b }
+
+fn main()
+    needs Out
+{
+    Out.println(greet(Cat {}))
+    Out.println(greet(Dog {}))
+    Out.println("{biggest(1, 2)}")
+}

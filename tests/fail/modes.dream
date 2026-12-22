@@ -1,0 +1,11 @@
+fn grow(mut n: i32) { n += 1 }
+fn eat(move v: Vec<i32>) -> usize { v.len }
+
+fn main()
+    needs Alloc
+{
+    var n = 1
+    grow(n)
+    let v: Vec<i32> = [1, 2]
+    eat(v)
+}

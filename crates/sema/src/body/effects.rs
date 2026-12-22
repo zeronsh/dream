@@ -11,8 +11,9 @@ impl<'a> Fcx<'a> {
 
     pub fn run_early(&mut self) {
         self.early = Some(0);
-        if self.cx.lang.alloc.is_some() {
-            self.services.push(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
+        let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+        if self.cx.lang.alloc.is_some() && !self.services.contains(&alloc) {
+            self.services.push(alloc);
         }
     }
     pub fn use_service(&mut self, s: Ty, span: Span, by: Option<DefId>) {
