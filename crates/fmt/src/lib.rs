@@ -155,15 +155,57 @@ fn damaged_regions(ast: &Ast, problems: &[Diag]) -> Vec<Region> {
     if problems.iter().any(is_unbalanced) && let Some(at) = ast.tokens.iter().position(is_open) {
         found.push(broken_from(at)..last);
     }
+    if !found.is_empty() {
+        let mut from = 0;
+        for i in &ast.root {
+            let item = ast.items[*i].tokens.range();
+            if item.start > from {
+                found.push(from..item.start);
+            }
+            from = from.max(item.end);
+        }
+        if from < last {
+            found.push(from..last);
+        }
+        for s in strings_with_holes(ast) {
+            for r in found.iter_mut().filter(|r| r.start < s.end && s.start < r.end) {
+                *r = r.start.min(s.start)..r.end.max(s.end);
+            }
+        }
+    }
     found.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
     let mut out: Vec<Region> = vec![];
     for r in found {
         match out.last_mut() {
-            Some(before) if r.start < before.end => before.end = before.end.max(r.end),
+            Some(before) if r.start < before.end || r.start == before.end && !ast.tokens[r.start].nl => before.end = before.end.max(r.end),
             _ => out.push(Region { start: r.start, end: r.end }),
         }
     }
     out
+}
+
+fn strings_with_holes(ast: &Ast) -> Vec<Range<usize>> {
+    let last = ast.tokens.len() - 1;
+    let mut found: Vec<Range<usize>> = vec![];
+    let mut depth = 0;
+    for (i, t) in ast.tokens.iter().enumerate() {
+        match t.kind {
+            TokenKind::StrHead => {
+                if depth == 0 {
+                    found.push(i..last);
+                }
+                depth += 1;
+            }
+            TokenKind::StrTail if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    found.last_mut().unwrap().end = i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 fn units_around(ast: &Ast, base: u32, range: Range<usize>) -> Option<Range<usize>> {

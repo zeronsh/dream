@@ -216,12 +216,12 @@ fn mangled(text: &str, r: &mut Random) -> String {
 
 #[test]
 fn whitespace_does_not_change_the_result() {
-    check_files(|i, text| {
+    check_files(|_, text| {
         if !tokens(text).1 {
             return None;
         }
         let wanted = formatted(text);
-        let mut r = Random(0x9e37_79b9_7f4a_7c15 ^ (i as u64 + 1) << 20);
+        let mut r = Random(dream_base::hash::hash_bytes(text.as_bytes()) | 1);
         (0..3).find_map(|_| {
             let mangled = mangled(text, &mut r);
             assert!(tokens(&mangled).1, "mangling broke a file:\n{mangled}");
@@ -237,10 +237,30 @@ fn a_range_without_an_end_stays_one_when_lines_are_joined() {
 }
 
 #[test]
+fn a_string_with_damaged_items_in_it_stays_whole() {
+    formatted("fn a() -> D\"n {}\nimpl D {\n    pub const Z: D = D { n: 0 }\n    expect \"{m(1)}\" == \"1\"\n");
+}
+
+#[test]
+fn what_belongs_to_no_item_is_left_as_it_is() {
+    stays("fn eq(a: A) Simd<T>\npub fn lt(a: A) Simd<T,fn\npub const N>)\n");
+}
+
+#[test]
+fn angles_that_are_apart_stay_two() {
+    becomes("fn f(c: Vec<Vec<f64>\n>) {}\n", "fn f(c: Vec<Vec<f64> >) {}\n");
+}
+
+#[test]
+fn a_type_in_a_quote_ends_its_line() {
+    stays("macro m(input: Tokens) -> Code {\n    quote {\n        service S {\n            fn known(key: $input) -> Option<$input>\n            fn keep(key: $input)\n        }\n    }\n}\n");
+}
+
+#[test]
 fn damaged_files_are_formatted_or_left_alone() {
     const PIECES: [&str; 20] = ["(", ")", "[", "]", "{", "}", ",", ";", ":", ".", "=>", "|", "<", "=", "if", "fn", "\"", "\n", "/*", "'"];
-    check_files(|i, text| {
-        let mut r = Random(0x517c_c1b7_2722_0a95 ^ (i as u64 + 1) << 20);
+    check_files(|_, text| {
+        let mut r = Random(dream_base::hash::hash_bytes(text.as_bytes()) | 1);
         (0..3).find_map(|_| {
             let boundary = |mut at: usize| {
                 while !text.is_char_boundary(at) {

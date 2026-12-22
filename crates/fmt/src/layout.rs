@@ -303,7 +303,8 @@ impl<'a> Layout<'a> {
             if flags & flag::QUOTED == 0 {
                 return scope.inside + (statement && i + 1 < self.toks.len()) as usize;
             }
-            let previous = self.toks[i - 1].kind;
+            let closes = matches!(self.toks[i - 1].kind, Gt | Shr) && !self.toks[i - 1].ws;
+            let previous = if closes { RParen } else { self.toks[i - 1].kind };
             let apart = self.toks.get(i + 1).is_some_and(|n| n.ws || n.nl);
             return scope.inside + (!previous.is_open() && (statement && continues(previous, t, apart) || is_clause(t.kind))) as usize;
         }
