@@ -1,0 +1,24 @@
+fn chain(xs: [u8], start: u64) -> [u64; 8] {
+    var (a, b, c, d) = (start, start, start, start)
+    var (e, f, g, h) = (start as u32, start as u32, start as u32, start as u32)
+    for x in xs {
+        a = a *% 31 +% x as u64
+        b = b *% 33 ^ x as u64
+        c = (c ^ x as u64) *% 1023
+        d = (d +% x as u64) *% 0x1_0000_0001
+        e = e *% 7 +% x as u32
+        f = f *% 65537 +% x as u32
+        g = (g ^ x as u32) *% 0x7fff_ffff
+        h = h *% 0x8000_0001 +% x as u32
+    }
+    [a, b, c, d, e as u64, f as u64, g as u64, h as u64]
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = args.len as u64 + 6
+    var bytes: Vec<u8> = []
+    for i in 0..300u64 { bytes.push((i *% n *% 0x9e37_79b9_7f4a_7c15 >> 40) as u8) }
+    for size in [0usize, 1, 2, 5, 8, 31, 300] { Out.println("{chain(bytes[..size], n *% 0x9e37_79b9_7f4a_7c15):?}") }
+}

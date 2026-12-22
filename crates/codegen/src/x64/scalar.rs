@@ -1197,7 +1197,10 @@ impl Isel<'_, X64> {
         let d = self.reg(r);
         if let Some(k) = self.iconst(b) {
             let x = self.reg(a);
-            return self.mul_const(size, d, x, k);
+            if !self.mul_beside_power(r, a, size, d, x, k) {
+                self.mul_const(size, d, x, k);
+            }
+            return;
         }
         let (a, b) = self.prefer_load_second(a, b, size);
         let x = self.reg(a);
@@ -1206,6 +1209,21 @@ impl Isel<'_, X64> {
             Src::R(y) => self.push(MInst::new(Op::Imul, size), &[Opnd::tied(d, 3)], &[Opnd::reg(x), Opnd::mem_ok(y)]),
             Src::I(_) => unreachable!(),
         }
+    }
+    fn mul_beside_power(&mut self, r: Value, a: Value, size: u8, d: VReg, x: VReg, k: i64) -> bool {
+        let power = |k: i64| (k as u64).is_power_of_two() && k.trailing_zeros() < size as u32 * 8;
+        let (below, above) = (k > 9 && power(k - 1), k > 5 && k < i64::MAX && power(k + 1));
+        if !(below || above) || !self.feeds_next_round(r, a) {
+            return false;
+        }
+        let t = self.gpr();
+        self.shift_imm(Shift::Shl, size, t, x, (if below { k - 1 } else { k + 1 }).trailing_zeros() as u8);
+        if below {
+            self.lea(size, d, Am { base: Some(t), index: Some(x), ..Am::NONE });
+        } else {
+            self.alu_src(Alu::Sub, size, d, t, Src::R(x));
+        }
+        true
     }
     pub fn mul_const(&mut self, size: u8, d: VReg, x: VReg, k: i64) {
         let scaled = |m: i64| Am { base: Some(x), index: Some(x), scale: (m - 1) as u8, ..Am::NONE };

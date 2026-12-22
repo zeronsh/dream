@@ -1,0 +1,9 @@
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as u64 + 6
+    let x = (n *% 0x9e37_79b9_7f4a_7c15) >> 3
+    let (a, b, c) = (x as u32, x as u16, x as u8)
+    Out.println("{x *% 7} {x *% 15} {x *% 31} {x *% 17} {x *% 33} {x *% 63} {x *% 65} {x *% 1025} {x *% 1023} {x *% 0x8000_0001} {x *% 0x7fff_ffff} {x *% 0xffff_ffff} {x *% 0x1_0000_0001} {x *% 0x4000_0000_0000_0001} {x *% 0x7fff_ffff_ffff_ffff}  {x *% 0x8000_0000_0000_0001}")
+    Out.println("{a *% 7} {a *% 31} {a *% 33} {a *% 65537} {a *% 0x8000_0001} {a *% 0x7fff_ffff} {a *% 0x4000_0001} {b *% 31} {b *% 257} {b *% 0x7fff} {b *% 0x8001} {c *% 31} {c *% 33} {c *% 127} {c *% 129} {a % 31} {x % 33} {x / 31}")
+}

@@ -1,0 +1,29 @@
+@noinline
+fn digest(xs: [u8]) -> u64 {
+    var h = 0u64
+    for x in xs { h = h *% 31 +% x as u64 }
+    h
+}
+
+@noinline
+fn other_digest(xs: [u8]) -> u32 {
+    var h = 5381u32
+    for x in xs { h = h *% 33 ^ x as u32 }
+    h
+}
+
+@noinline
+fn apart(mut xs: [u64], mask: u64) {
+    for i in 0..xs.len {
+        if xs[i] > mask { return }
+        xs[i] = (xs[i] ^ mask) *% 31
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    var numbers: Vec<u64> = [args.len as u64; 40]
+    apart(mut numbers, args.len as u64)
+    Out.println("{digest(args[0].bytes())} {other_digest(args[0].bytes())} {numbers[3]}")
+}

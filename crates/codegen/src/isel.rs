@@ -74,6 +74,8 @@ const FULL_TABLE: usize = 8;
 const COLD_ARM: f32 = 0.005;
 const TESTED_IN_TURN: usize = 3;
 
+const LONGEST_CHAIN: usize = 64;
+
 pub struct Isel<'a, M: Machine> {
     pub m: &'a Module,
     pub f: &'a Function,
@@ -303,6 +305,39 @@ where
     }
     pub fn def(&self, v: Value) -> Option<Inst> {
         self.f.def_inst(v)
+    }
+    pub fn feeds_next_round(&self, r: Value, a: Value) -> bool {
+        let l = self.loops.of[self.cur];
+        if l.is_none() {
+            return false;
+        }
+        let header = self.loops.loops[l].header;
+        let params = &self.f.blocks[header].params;
+        let from = self.reached_back(a);
+        self.cfg.preds[header].iter().filter(|p| self.loops.contains(l, **p)).any(|&latch| {
+            let mut found = false;
+            self.f.successors(latch, |t| {
+                if t.block == header {
+                    found |= params.iter().zip(&self.f.vals[t.args]).any(|(p, next)| from.contains(p) && self.reached_back(*next).contains(&r));
+                }
+            });
+            found
+        })
+    }
+    fn reached_back(&self, v: Value) -> Vec<Value> {
+        let mut seen = vec![v];
+        let mut at = 0;
+        while at < seen.len() && seen.len() < LONGEST_CHAIN {
+            if let Some(i @ (Inst::Bin(..) | Inst::Cast(..) | Inst::Select(..))) = self.def(seen[at]) {
+                self.f.operands(&i, |x| {
+                    if !seen.contains(&x) {
+                        seen.push(x);
+                    }
+                });
+            }
+            at += 1;
+        }
+        seen
     }
     pub fn repeats(&self) -> bool {
         self.loops.of[self.cur].is_some()

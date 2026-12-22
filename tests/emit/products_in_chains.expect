@@ -1,0 +1,10 @@
+== release loops products_in_chains.digest
+has mul
+== release asm products_in_chains.digest
+lacks imul
+has shl
+== release asm products_in_chains.other_digest
+lacks imul
+has shl
+== release asm products_in_chains.apart
+has imul
