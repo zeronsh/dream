@@ -35,6 +35,7 @@ pub struct Data {
     pub i2: Vec<i32>,
     pub i3: Vec<i32>,
     pub sorted: Vec<i32>,
+    pub mingled: Vec<i32>,
     pub u1: Vec<u32>,
     pub u2: Vec<u32>,
     pub s1: Vec<i16>,
@@ -82,6 +83,7 @@ pub fn make(n: usize) -> Data {
         i2: vec![0; n],
         i3: vec![0; n],
         sorted: vec![0; n],
+        mingled: vec![0; n],
         u1: vec![0; n],
         u2: vec![0; n],
         s1: vec![0; n],
@@ -125,6 +127,11 @@ pub fn make(n: usize) -> Data {
         d.w2[i] = draw(&mut s).wrapping_mul(0x9e3779b97f4a7c15);
         d.points[i] = Point { x: d.f1[i], y: d.f2[i], z: i as f32, m: 1.0 };
         d.particles[i] = Particle { x: d.d1[i], y: d.d2[i], z: i as f64, vx: 1.0, vy: 0.5, vz: 0.25 };
+    }
+    last = 0;
+    for i in 0..n {
+        last += (draw(&mut s) % 4) as i32;
+        d.mingled[i] = last;
     }
     for i in 0..n / 16 * 16 {
         d.m1[i / 16][i / 4 % 4][i % 4] = d.f1[i];

@@ -1,0 +1,113 @@
+func @argmin(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v2)
+b1(v4: i64, v5: i64):
+  v6 = cmp.ult v4, v1
+  br v6, b2, b3
+b2:
+  v7 = addr v0 + v4 * 4 + 0
+  v8 = addr v0 + v5 * 4 + 0
+  v9 = load.i32 v7 + 0 align 4
+  v10 = load.i32 v8 + 0 align 4
+  v11 = cmp.slt v9, v10
+  v12 = select v11, v4, v5
+  v13 = add v4, v3
+  jump b1(v13, v12)
+b3:
+  ret v5
+}
+
+func @running_max(v0: ptr noalias, v1: ptr, v2: i64) -> i32 {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i32 -2147483648
+  jump b1(v3, v5)
+b1(v6: i64, v7: i32):
+  v8 = cmp.ult v6, v2
+  br v8, b2, b3
+b2:
+  v9 = addr v1 + v6 * 4 + 0
+  v10 = load.i32 v9 + 0 align 4
+  v11 = smax v7, v10
+  v12 = addr v0 + v6 * 4 + 0
+  store v11, v12 + 0 align 4
+  v13 = add v6, v4
+  jump b1(v13, v11)
+b3:
+  ret v7
+}
+
+func @farthest(v0: ptr, v1: ptr, v2: i64) -> f32, f32, i64 {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f32 0x0
+  jump b1(v3, v5, v5, v3, v5)
+b1(v6: i64, v7: f32, v8: f32, v9: i64, v10: f32):
+  v11 = cmp.ult v6, v2
+  br v11, b2, b5
+b2:
+  v12 = addr v0 + v6 * 4 + 0
+  v13 = load.f32 v12 + 0 align 4
+  v14 = addr v1 + v6 * 4 + 0
+  v15 = load.f32 v14 + 0 align 4
+  v16 = fsub v13, v15
+  v17 = fcmp.ogt v16, v7
+  br v17, b3, b4(v7, v8, v9)
+b3:
+  v18 = fadd v13, v15
+  jump b4(v16, v18, v6)
+b4(v19: f32, v20: f32, v21: i64):
+  v22 = add v6, v4
+  jump b1(v22, v19, v20, v21, v13)
+b5:
+  ret v7, v8, v9
+}
+
+func @overwritten(v0: ptr, v1: i64) -> i32 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i32 0
+  jump b1(v2, v4)
+b1(v5: i64, v6: i32):
+  v7 = cmp.ult v5, v1
+  br v7, b2, b3
+b2:
+  v8 = addr v0 + v5 * 4 + 0
+  v9 = load.i32 v8 + 0 align 4
+  v10 = cmp.sgt v9, v6
+  v11 = select v10, v9, v6
+  store v11, v8 + 12 align 4
+  v12 = add v5, v3
+  jump b1(v12, v11)
+b3:
+  ret v6
+}
+
+func @shifted(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i16 40
+  jump b1(v2, v2, v4)
+b1(v5: i64, v6: i64, v7: i16):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b3
+b2:
+  v9 = add v5, v6
+  v10 = iconst.i64 511
+  v11 = and v9, v10
+  v12 = addr v0 + v11 * 2 + 0
+  v13 = load.i16 v12 + 0 align 2
+  v14 = cmp.ult v13, v7
+  v15 = select v14, v11, v6
+  v16 = select v14, v13, v7
+  v17 = add v5, v3
+  jump b1(v17, v15, v16)
+b3:
+  ret v6
+}

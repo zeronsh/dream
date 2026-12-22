@@ -14,7 +14,7 @@ typedef struct {
     size_t n, side;
     float *f1, *f2, *f3;
     double *d1, *d2, *d3;
-    int32_t *i1, *i2, *i3, *sorted;
+    int32_t *i1, *i2, *i3, *sorted, *mingled;
     uint32_t *u1, *u2;
     int16_t *s1, *s2, *s3;
     uint8_t *b1, *b2, *b3, *text;
@@ -43,7 +43,7 @@ static KERNEL Data make(size_t n) {
     while ((d.side + 1) * (d.side + 1) <= n) d.side++;
     d.f1 = room(n * 4); d.f2 = room(n * 4); d.f3 = room(n * 4);
     d.d1 = room(n * 8); d.d2 = room(n * 8); d.d3 = room(n * 8);
-    d.i1 = room(n * 4); d.i2 = room(n * 4); d.i3 = room(n * 4); d.sorted = room(n * 4);
+    d.i1 = room(n * 4); d.i2 = room(n * 4); d.i3 = room(n * 4); d.sorted = room(n * 4); d.mingled = room(n * 4);
     d.u1 = room(n * 4); d.u2 = room(n * 4);
     d.s1 = room(n * 2); d.s2 = room(n * 2); d.s3 = room(n * 2);
     d.b1 = room(n); d.b2 = room(n); d.b3 = room(n * 2); d.text = room(n);
@@ -75,6 +75,8 @@ static KERNEL Data make(size_t n) {
         d.points[i] = (Point){ d.f1[i], d.f2[i], (float)i, 1.0f };
         d.particles[i] = (Particle){ d.d1[i], d.d2[i], (double)i, 1.0, 0.5, 0.25 };
     }
+    last = 0;
+    for (size_t i = 0; i < n; i++) d.mingled[i] = last += (int32_t)(draw(&s) % 4);
     for (size_t i = 0; i < n / 16 * 16; i++) {
         d.m1[i / 16][i / 4 % 4][i % 4] = d.f1[i];
         d.m2[i / 16][i / 4 % 4][i % 4] = d.f2[i];

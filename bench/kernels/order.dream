@@ -184,6 +184,7 @@ fn main(args: [str])
         "partition_i32" => for r in 0..reps { acc = mix(acc, partition_i32(d.i1[..n], mut d.i3[..n], 0) as u64); touch(mut d, r) }
         "dedup_sorted" => for r in 0..reps { acc = mix(acc, dedup_sorted(d.sorted[..n], mut d.i3[..n]) as u64); touch(mut d, r) }
         "merge_sorted" => for r in 0..reps { merge_sorted(d.sorted[..n / 2], d.sorted[n / 2..n], mut d.i3[..n]); touch(mut d, r) }
+        "intersect_mingled" => for r in 0..reps { acc = mix(acc, intersect_sorted(d.sorted[..n], d.mingled[..n]) as u64); touch(mut d, r) }
         "intersect_sorted" => for r in 0..reps { acc = mix(acc, intersect_sorted(d.sorted[..n / 2], d.sorted[n / 4..n / 4 + n / 2]) as u64); touch(mut d, r) }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}

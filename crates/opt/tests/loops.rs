@@ -51,14 +51,17 @@ fn fill(r: &mut Rng, bytes: usize, style: usize) -> Vec<u8> {
     b
 }
 
-fn run(m: &Module, name: &str, seed: u64) -> Snapshot {
+const COUNTS: &[i32] = &[0, 1, 2, 3, 5, 8, 10, 11, 16, 17, 31, 32, 33, 63, 64, 65, 100, 130];
+const LONG_COUNTS: &[i32] = &[0, 1, 2, 130, 255, 256, 257, 258, 300, 383, 384, 385, 389, 500];
+
+fn run(m: &Module, name: &str, seed: u64, counts: &[i32]) -> Snapshot {
     let mut r = Rng::new(seed);
     let id = m.find(name).unwrap();
     let mut k = Machine::with(m, Limits { fuel: 4_000_000, memory: 64 << 20, depth: 100, ..Limits::default() }, Box::new(NoHost)).unwrap();
     let style = r.below(6);
     let mut buffers = vec![];
     let mut args = vec![];
-    let n = r.pick(&[0, 1, 2, 3, 5, 8, 10, 11, 16, 17, 31, 32, 33, 63, 64, 65, 100, 130]) as i64;
+    let n = r.pick(counts) as i64;
     let sig = &m.decls[id].sig;
     for p in &sig.params {
         args.push(match p.ty {
@@ -131,14 +134,15 @@ fn check(name: &str, text: &str, pass: &dyn Fn(&mut Function, &Module)) {
 
 fn compare(name: &str, before: &Module, after: &Module, id: FuncId, seeds: std::ops::Range<u64>) -> usize {
     let func = &before.decls[id].name;
+    let counts = if name == "records.ir" { LONG_COUNTS } else { COUNTS };
     let mut useful = 0;
     for seed in seeds {
-        let (a, am) = run(before, func, seed);
+        let (a, am) = run(before, func, seed, counts);
         if matches!(a, Outcome::UndefinedBehaviour(_) | Outcome::OutOfFuel) {
             continue;
         }
         useful += 1;
-        let (b, bm) = run(after, func, seed);
+        let (b, bm) = run(after, func, seed, counts);
         let same = match (&a, &b) {
             (Outcome::Returned(x), Outcome::Returned(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| x.w == y.w || x.ty.is_float() && f64::from_bits(x.w[0]).is_nan() && f64::from_bits(y.w[0]).is_nan()),
             (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
@@ -195,5 +199,16 @@ fn narrow_results_are_computed_in_narrow_lanes() {
         let wide = |ty: Type| ty.is_vector() && ty.is_int() && ty.scalar_bits() > 16;
         let vectors = f.values.iter().filter(|v| v.ty.is_vector()).count();
         assert!(vectors > 0 && !f.values.iter().any(|v| wide(v.ty)), "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
+fn long_loops_that_look_for_a_record_are_vectorized() {
+    let m = parse::parse_module(include_str!("loops/records.ir")).unwrap();
+    for (name, wanted) in [("argmin", true), ("running_max", true), ("farthest", true), ("overwritten", false), ("shifted", false)] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        f.compact();
+        assert_eq!(f.values.iter().any(|v| v.ty.is_vector()), wanted, "@{name}:\n{}", print::function(Some(&m), name, &f));
     }
 }

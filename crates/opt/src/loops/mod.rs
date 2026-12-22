@@ -8,6 +8,7 @@ pub mod ivs;
 pub mod known;
 pub mod licm;
 pub mod poly;
+pub mod records;
 pub mod scev;
 pub mod small;
 pub mod unroll;
@@ -44,11 +45,13 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     c |= bounds::hoist(f, k);
     c |= forms::run(f, k, m);
     c |= unswitch::run(f, k);
+    c |= records::chunk(f, k, m, cpu);
     c |= crate::vec::open_nests(f, k, m, cpu);
     let v = crate::vec::run(f, k, m, cpu);
     let mut done: FxHashSet<Block> = v.remainders.into_iter().chain(v.vector_headers).collect();
     c |= !done.is_empty();
     c |= canon::simplify(f, k);
+    c |= records::branches(f, k, &done);
     if bounds::split(f, k, &mut done, cpu) {
         c = true;
         canon::simplify(f, k);

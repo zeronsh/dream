@@ -10,7 +10,8 @@ use dream_ir::*;
 
 pub const CLEAN_CFG: Pass = Pass { name: "clean-cfg", run: clean };
 pub const THREAD: Pass = Pass { name: "thread-jumps", run: thread };
-pub const IF_CONVERT: Pass = Pass { name: "if-convert", run: if_convert };
+pub const IF_CONVERT: Pass = Pass { name: "if-convert", run: |b| if_convert(b, false) };
+pub const IF_CONVERT_LATE: Pass = Pass { name: "if-convert-late", run: |b| if_convert(b, true) };
 pub const FORM_SWITCHES: Pass = Pass { name: "form-switches", run: form_switches };
 pub const MERGE_TAILS: Pass = Pass { name: "merge-tails", run: merge_tails };
 
@@ -512,6 +513,7 @@ fn speculation_cost(f: &Function, b: Block) -> Option<u32> {
         cost += match op {
             _ if is_leaf(op) => 0,
             Inst::Cast(CastOp::Trunc | CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
+            Inst::Bin(BinOp::Mul, a, k) if f.ty(*a).is_int() && matches!(f.as_iconst(*k), Some(3 | 5 | 9)) => 1,
             Inst::Bin(BinOp::Mul | BinOp::SMulHi | BinOp::UMulHi, ..) => 3,
             Inst::Bin(BinOp::FDiv, ..) | Inst::Un(UnOp::FSqrt, _) => 12,
             Inst::Bin(o, ..) if o.is_float() => 3,
@@ -580,7 +582,7 @@ fn hoist_common(f: &mut Function, cfg: &Cfg) -> bool {
     true
 }
 
-fn if_convert(body: &mut Body) -> Change {
+fn if_convert(body: &mut Body, last: bool) -> Change {
     let cfg = body.cfg();
     let f = &mut body.f;
     let mut changed = hoist_common(f, &cfg);
@@ -590,7 +592,7 @@ fn if_convert(body: &mut Body) -> Change {
             continue;
         }
         while let Term::Br { cond, then, els, hint } = f.blocks[b].term {
-            if f.blocks[b].cold {
+            if f.blocks[b].cold || last && hint != Hint::None && then.block == els.block {
                 break;
             }
             let arm = |f: &Function, t: Target| -> Option<(Target, u32)> {

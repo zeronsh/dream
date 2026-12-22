@@ -29,6 +29,7 @@ pub struct Data {
     i2: Vec<i32>
     i3: Vec<i32>
     sorted: Vec<i32>
+    mingled: Vec<i32>
     u1: Vec<u32>
     u2: Vec<u32>
     s1: Vec<i16>
@@ -67,7 +68,7 @@ pub fn make(n: usize) -> Data
         n, side,
         f1: vec_repeat(0.0f32, n), f2: vec_repeat(0.0f32, n), f3: vec_repeat(0.0f32, n),
         d1: vec_repeat(0.0, n), d2: vec_repeat(0.0, n), d3: vec_repeat(0.0, n),
-        i1: vec_repeat(0i32, n), i2: vec_repeat(0i32, n), i3: vec_repeat(0i32, n), sorted: vec_repeat(0i32, n),
+        i1: vec_repeat(0i32, n), i2: vec_repeat(0i32, n), i3: vec_repeat(0i32, n), sorted: vec_repeat(0i32, n), mingled: vec_repeat(0i32, n),
         u1: vec_repeat(0u32, n), u2: vec_repeat(0u32, n),
         s1: vec_repeat(0i16, n), s2: vec_repeat(0i16, n), s3: vec_repeat(0i16, n),
         b1: vec_repeat(0u8, n), b2: vec_repeat(0u8, n), b3: vec_repeat(0u8, n * 2), text: vec_repeat(0u8, n),
@@ -100,6 +101,11 @@ pub fn make(n: usize) -> Data
         d.w2[i] = draw(mut s) *% 0x9e3779b97f4a7c15
         d.points[i] = Point { x: d.f1[i], y: d.f2[i], z: i as f32, m: 1.0 }
         d.particles[i] = Particle { x: d.d1[i], y: d.d2[i], z: i as f64, vx: 1.0, vy: 0.5, vz: 0.25 }
+    }
+    last = 0
+    for i in 0..n {
+        last += (draw(mut s) % 4) as i32
+        d.mingled[i] = last
     }
     for i in 0..n / 16 * 16 {
         d.m1[i / 16][i / 4 % 4][i % 4] = d.f1[i]

@@ -109,18 +109,18 @@ pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> boo
     false
 }
 
-struct Costs<'a> {
+pub struct Costs<'a> {
     f: &'a Function,
     n: Rc<Nest>,
     alias: Alias<'a>,
 }
 
 impl<'a> Costs<'a> {
-    fn new(f: &'a Function, n: Rc<Nest>, m: &'a Module) -> Costs<'a> {
+    pub fn new(f: &'a Function, n: Rc<Nest>, m: &'a Module) -> Costs<'a> {
         let alias = Alias::new(f, &n, m);
         Costs { f, n, alias }
     }
-    fn cycles(&mut self, cpu: &Cpu, header: Block) -> Option<f64> {
+    pub fn cycles(&mut self, cpu: &Cpu, header: Block) -> Option<f64> {
         let Costs { f, n, alias } = self;
         let l = n.loops.of[header].some().filter(|l| n.shape[*l].as_ref().is_some_and(|s| s.header == header && s.innermost))?;
         let mut s = Scev::new(f, n);
