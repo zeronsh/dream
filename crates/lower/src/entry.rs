@@ -59,7 +59,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let mut record = fx.record();
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
-    let f = crate::finish::finish_with(f, &forward, &mut [], &mut [], record.as_deref_mut());
+    let f = crate::finish::finish_with(f, &forward, &mut [], &mut vec![], record.as_deref_mut());
     Some(Compiled { f, sigs, reads: Reads::default(), record })
 }
 

@@ -166,12 +166,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 one(self.binary(e, op, ov, ta, x, y))
             }
             ExprKind::Logic(op, a, b) => {
-                if op == LogicOp::And && self.trivial(b) {
+                if op == LogicOp::And && self.joins_values(a, b) {
                     let x = self.scalar(a);
                     let y = self.scalar(b);
                     return one(self.b.bin(B::And, x, y));
                 }
-                if op == LogicOp::Or && self.trivial(b) {
+                if op == LogicOp::Or && self.joins_values(a, b) {
                     let x = self.scalar(a);
                     let y = self.scalar(b);
                     return one(self.b.bin(B::Or, x, y));
@@ -748,6 +748,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.bytes_value(s.as_bytes())
     }
 
+    fn joins_values(&self, a: ExprId, b: ExprId) -> bool {
+        self.trivial(b) && self.gives_no_names(a)
+    }
+    fn gives_no_names(&self, e: ExprId) -> bool {
+        match self.kind(e) {
+            ExprKind::Is(_, pat) => self.names_nothing(pat),
+            ExprKind::Logic(_, a, b) => self.gives_no_names(a) && self.gives_no_names(b),
+            ExprKind::Unary(UnOp::Not, _, a) => self.gives_no_names(a),
+            _ => true,
+        }
+    }
     fn trivial(&self, e: ExprId) -> bool {
         match self.kind(e) {
             ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Char(_) => true,
@@ -792,7 +803,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         match self.kind(e) {
             ExprKind::Logic(op, a, b) => {
-                if self.trivial(b) && op != LogicOp::Implies {
+                if op != LogicOp::Implies && self.joins_values(a, b) {
                     let v = self.eval(e, None);
                     let v = self.read(v, self.cx.layout(Ty::BOOL));
                     return self.b.branch(v[0], t, f, Hint::None);
@@ -1448,13 +1459,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         match self.guard(e, fact::NO_OVERFLOW, TrapCode::Overflow) {
             None => self.b.bin(op.wrapping(), x, y),
-            Some(TrapCode::Overflow) => self.b.checked(op, x, y),
-            Some(code) => {
-                let (r, over) = self.b.ins2(Inst::Ovf(op, x, y));
-                let ok = self.b.not(over);
-                self.b.check(ok, code);
-                r
-            }
+            Some(code) => self.b.checked(op, x, y, code),
         }
     }
     fn float_binary(&mut self, op: BinOp, x: Value, y: Value) -> Value {

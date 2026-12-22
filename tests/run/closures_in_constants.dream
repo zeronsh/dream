@@ -1,0 +1,58 @@
+fn first_of(x: i64) -> usize
+    needs Alloc
+{
+    let v: Vec<i64> = [x]
+    v.len
+}
+
+fn twice(x: i64) -> Iter<i64>
+    needs Alloc
+{
+    let v: Vec<i64> = [x, x]
+    yield v[0]
+    yield v[1]
+}
+
+fn apply(f: fn(i64) -> usize) -> usize { f(2) }
+
+const LENGTHS: usize = [1i64, 2]
+    .iter()
+    .map(|x| {
+        let v: Vec<i64> = [x, x]
+        v.len
+    })
+    .sum()
+
+const APPLIED: usize = apply(|x| {
+    let v: Vec<i64> = [x]
+    v.len
+})
+
+const NAMED: usize = apply(first_of)
+const DOUBLED: i64 = twice(3).map(|x| x + (twice(x).max() else { 0 })).sum()
+const SKIPPED: Option<i64> = (0..3i64).iter().skip_while(|x| [x] == [0]).min()
+
+fn inside() -> usize
+    needs Alloc
+{
+    comptime [1i64, 2, 3]
+        .iter()
+        .map(|x| {
+            let v: Vec<i64> = [x]
+            v.len
+        })
+        .sum()
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{LENGTHS} {APPLIED} {NAMED} {DOUBLED} {SKIPPED:?}")
+    provide Alloc = Arena(1.kib)
+    Out.println("{inside()}")
+    let c = comptime apply(|x| {
+        let v: Vec<i64> = [x]
+        v.len
+    })
+    Out.println("{c}")
+}

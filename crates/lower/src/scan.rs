@@ -167,7 +167,8 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
-    let mut s = Scan { b, needs, program: p, writer, provides: vec![], lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
+    let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
+    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
     if b.value.0.is_some() {
         s.expr(b.value.0);
     }
@@ -176,6 +177,12 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
         s.info.loose = BitSet::default();
     }
     s.info
+}
+
+fn while_compiling(p: &Program) -> Vec<(Ty, Ty)> {
+    let alloc = p.lang.get("Alloc").unwrap_or(DefId::NONE);
+    let handler = p.services.get(&alloc).and_then(|s| s.root_handler);
+    handler.map(|h| (Ty::new(TyKind::Service(alloc, &[])), p.impls[&h].ty)).into_iter().collect()
 }
 
 impl Scan<'_> {
@@ -391,6 +398,12 @@ impl Scan<'_> {
             ExprKind::Local(l) if !self.lent.contains(e.0 as usize) => {
                 self.info.kept.insert(l.0 as usize);
                 self.keep_named(l);
+            }
+            ExprKind::Comptime(x) => {
+                let outside = std::mem::replace(&mut self.provides, while_compiling(self.program));
+                let text = self.expr(x);
+                self.provides = outside;
+                return text;
             }
             ExprKind::Closure(c) => {
                 if !self.lent.contains(e.0 as usize) {

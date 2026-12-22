@@ -1,0 +1,24 @@
+fn above(all: [Option<u8>], limit: u8, say: fn()) {
+    if all[0] is Some(x) && true {
+        say()
+        if x > limit { say() }
+    }
+    var left = 2
+    while left > 0 && all[1] is Some(x) && left != 7 {
+        left -= 1
+        if x > limit { say() }
+    }
+}
+
+fn main()
+    needs Out
+{
+    above([Some(9), Some(1)], 3, || Out.println("first"))
+    let on = true
+    let all = [[Some(1u8), None]]
+    if all[all.len - 1][0] is Some(x) && on {
+        Out.println("{x}")
+        Out.println("{all.len} {x}")
+    }
+    if !(all[0][1] is Some(x) && on) { Out.println("none") }
+}

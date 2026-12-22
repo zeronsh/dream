@@ -36,6 +36,13 @@ thread_local! {
     static OPEN: RefCell<Vec<Ty>> = const { RefCell::new(vec![]) };
 }
 
+pub fn alone(ty: Ty, build: impl FnOnce() -> Machine) -> Machine {
+    OPEN.with_borrow_mut(|o| o.push(ty));
+    let m = build();
+    OPEN.with_borrow_mut(|o| o.pop());
+    m
+}
+
 pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
     let TyKind::Opaque(def, args) = ty.kind() else { panic!("not an iterator type") };
     if cx.lacks_handlers(def, args) {
@@ -46,9 +53,7 @@ pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
         cx.error("E0901", cx.p.defs[def].span, "this generator runs itself to a depth that is only known when the program runs, so its state has no fixed size; keep the positions still to visit in an array or `Vec` and loop over that");
         return head(cx, ty, def, args);
     }
-    OPEN.with_borrow_mut(|o| o.push(ty));
-    let m = build(cx, ty);
-    OPEN.with_borrow_mut(|o| o.pop());
+    let m = alone(ty, || build(cx, ty));
     let lay = Layout { ty, comps: Box::default(), niche: None, kind: m.lay.kind.clone(), reads: Reads::default(), ..m.lay };
     cx.keep_machine(ty, m);
     lay
@@ -62,7 +67,12 @@ fn head(cx: &Cx, ty: Ty, def: DefId, args: Tys) -> Layout {
     Layout { ssa: false, dead: false, comps: Box::default(), niche: None, ..s }
 }
 pub fn captured(cx: &Cx, def: DefId, args: Tys) -> Vec<Ty> {
-    cx.p.sig(def).params.iter().map(|p| if cx.keeps_copy(def, p) { cx.mono(p.ty, args) } else { cx.held_type(p.mode, p.ty, cx.mono(p.ty, args)) }).collect()
+    let held = |p: &Param| {
+        let t = cx.mono(p.ty, args);
+        let whole = cx.keeps_copy(def, p) || p.mode == Mode::Read && matches!(t.kind(), TyKind::Closure(..));
+        if whole { t } else { cx.held_type(p.mode, p.ty, t) }
+    };
+    cx.p.sig(def).params.iter().map(held).collect()
 }
 
 pub fn build(cx: &Cx, ty: Ty) -> Machine {
@@ -237,7 +247,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             self.store(at, v);
         }
-        for (off, init) in self.cx.known_machine(il.ty).map_or(vec![], |m| m.init.clone()) {
+        let unfinished = OPEN.with_borrow(|o| o.contains(&il.ty));
+        let init = if unfinished { vec![] } else { self.cx.machine(il.ty).init.clone() };
+        for (off, init) in init {
             let v = match init {
                 Init::Bits(op) => self.b.ins(op),
                 Init::Field(ty, from) => self.load(d.add(from), ty),
@@ -466,7 +478,7 @@ impl Split<'_> {
 }
 
 fn split(f: Function, pairs: &[(Block, Block)], homes: &[(Value, u32)], me: Value, size: u64, align: u32) -> (Function, u64, u32) {
-    let homes: FxHashMap<Value, u32> = homes.iter().filter(|h| h.0.is_some()).copied().collect();
+    let homes: FxHashMap<Value, u32> = homes.iter().copied().collect();
     let n = f.blocks.len();
     let resume_of: FxHashMap<Block, Block> = pairs.iter().copied().collect();
     let mut succ: Vec<Vec<Block>> = vec![vec![]; n];

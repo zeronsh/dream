@@ -61,11 +61,11 @@ impl Finish<'_> {
     }
 }
 
-pub fn finish(f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut [(Value, u32)]) -> Function {
+pub fn finish(f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>) -> Function {
     finish_with(f, forward, tracked, homes, None)
 }
 
-pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut [(Value, u32)], mut record: Option<&mut Record>) -> Function {
+pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>, mut record: Option<&mut Record>) -> Function {
     let n = f.blocks.len();
     let resolve = |mut v: Value| {
         while let Some(x) = forward.get(&v) {
@@ -261,9 +261,10 @@ pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: 
         };
         out.blocks[nb].term = new;
     }
-    for h in homes {
+    for h in homes.iter_mut() {
         h.0 = name(resolve(h.0));
     }
+    homes.retain(|h| h.0.is_some());
     for t in tracked {
         *t = if reach[t.0 as usize] { blocks[head(*t).0 as usize] } else { Block::NONE };
     }

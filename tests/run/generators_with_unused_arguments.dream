@@ -1,0 +1,24 @@
+fn counted(unused: Vec<i64>, x: i16) -> Iter<i16> {
+    let a = [8]
+    for _ in 0u64..4 { yield x }
+    yield x + 1
+}
+
+fn written(unused: Vec<i64>, mut all: [i64; 3], x: i16) -> Iter<i16> {
+    all[0] = 77
+    for _ in 0u64..2 { yield x }
+    all[1] += 1
+}
+
+fn main()
+    needs Out
+{
+    var it = counted([], 3)
+    while it.next() is Some(x) { Out.println("{x}") }
+    var all = [1, 2, 3]
+    {
+        var it = written([], mut all, 5)
+        while it.next() is Some(x) { Out.println("{x}") }
+    }
+    Out.println("{all:?}")
+}

@@ -793,6 +793,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             PatKind::IterSeq { .. } => unreachable!("sequence patterns over iterators are tested item by item"),
         }
     }
+    pub fn names_nothing(&self, p: PatId) -> bool {
+        let b = self.body();
+        let all = |l: dream_base::List<PatId>| b.pat_lists[l].iter().all(|p| self.names_nothing(*p));
+        let each = |l: dream_base::List<(u32, PatId)>| b.field_pats[l].iter().all(|f| self.names_nothing(f.1));
+        match b.pats[p].kind {
+            PatKind::Bind { .. } => false,
+            PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => true,
+            PatKind::Variant { fields, .. } | PatKind::Struct { fields } => each(fields),
+            PatKind::Tuple(l) | PatKind::Or(l) | PatKind::IterSeq { items: l, .. } => all(l),
+            PatKind::ErrorCase { pat, .. } => self.names_nothing(pat),
+            PatKind::Seq { before, rest, after, .. } => all(before) && all(after) && (rest.is_none() || self.names_nothing(rest)),
+        }
+    }
     fn binds_nothing(&self, p: PatId) -> bool {
         match self.body().pats[p].kind {
             PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => true,

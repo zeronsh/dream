@@ -1,0 +1,16 @@
+const PAIRS: usize = (0usize..6).iter().flat_map(|n| (0usize..n).iter()).count()
+
+fn main()
+    needs Out
+{
+    for x in "abcd"
+        .bytes()
+        .iter()
+        .map(|b| b - 96)
+        .zip((0usize..3).iter().map(|n| n + 1))
+        .map(|x| x.1)
+    {
+        Out.println("{x}")
+    }
+    Out.println("{PAIRS}")
+}

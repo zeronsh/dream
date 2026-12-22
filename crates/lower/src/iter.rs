@@ -130,7 +130,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let one = self.b.iconst(ty, 1);
             let next = match hi {
                 Some(_) => self.b.bin(B::Add, i, one),
-                None => self.b.checked(if signed { dream_ir::CkOp::SAdd } else { dream_ir::CkOp::UAdd }, i, one),
+                None => self.b.checked(if signed { dream_ir::CkOp::SAdd } else { dream_ir::CkOp::UAdd }, i, one, TrapCode::Overflow),
             };
             self.b.set(iv, next);
         }

@@ -328,7 +328,7 @@ impl<'a> Cx<'a> {
     }
     pub fn machine(&self, ty: Ty) -> Arc<crate::machine::Machine> {
         self.layout(ty);
-        self.known_machine(ty).unwrap_or_else(|| self.keep_machine(ty, crate::machine::build(self, ty)))
+        self.known_machine(ty).unwrap_or_else(|| self.keep_machine(ty, crate::machine::alone(ty, || crate::machine::build(self, ty))))
     }
     pub fn tests(&self) -> Vec<DefId> {
         self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some()).collect()
@@ -535,7 +535,7 @@ impl<'a> Cx<'a> {
                 if self.info(d).closure_env[id as usize].is_empty() {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
-                let handlers = &args[n..n + self.needs(d, args).len()];
+                let handlers = if args.len() == n { &[] } else { &args[n..n + self.needs(d, args).len()] };
                 Ty::new(TyKind::Closure(d, id, intern_tys(&[full, handlers].concat())))
             }
             TyKind::View(x) => {

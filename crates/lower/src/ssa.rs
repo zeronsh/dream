@@ -877,7 +877,7 @@ impl Ssa {
             }
         }
     }
-    pub fn checked(&mut self, op: CkOp, a: Value, b: Value) -> Value {
+    pub fn checked(&mut self, op: CkOp, a: Value, b: Value, code: TrapCode) -> Value {
         if self.dead() {
             return Value::NONE;
         }
@@ -895,7 +895,7 @@ impl Ssa {
             if fits {
                 return self.iconst(ty, sem::sx(r as u64, n));
             }
-            self.trap(TrapCode::Overflow);
+            self.trap(code);
             return Value::NONE;
         }
         let zero = |v: Option<i64>| v == Some(0);
@@ -906,7 +906,13 @@ impl Ssa {
             BinOp::Mul if self.as_const(a) == Some(1) => return b,
             _ => {}
         }
-        self.ins(Inst::Ck(op, a, b))
+        if code == TrapCode::Overflow {
+            return self.ins(Inst::Ck(op, a, b));
+        }
+        let (r, over) = self.ins2(Inst::Ovf(op, a, b));
+        let fits = self.not(over);
+        self.check(fits, code);
+        r
     }
     pub fn load(&mut self, ty: Type, p: Value, off: i32, mem: Mem) -> Value {
         self.ins(Inst::Load(ty, p, off, mem))
