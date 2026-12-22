@@ -1,3 +1,4 @@
+pub mod answers;
 pub mod cost;
 pub mod divide;
 pub mod flags;
@@ -90,6 +91,7 @@ pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> boo
         let mut known = Known::default();
         crate::loops::unroll::full_where(&mut trial, &mut known, |h| nests.iter().any(|x| x.inner.iter().any(|i| i.0 == h)));
         crate::loops::canon::run(&mut trial, &mut known);
+        answers::on_edges(&mut trial, &mut known);
         crate::loops::licm::run(&mut trial, &mut known, m);
         crate::loops::canon::simplify(&mut trial, &mut known);
         let cfg = known.cfg(&trial).0;

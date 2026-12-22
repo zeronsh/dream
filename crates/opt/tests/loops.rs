@@ -290,6 +290,15 @@ fn vectors_are_not_wider_than_a_loop_is_long() {
     assert_eq!(most, Some(16), "{}", print::function(Some(&m), "at_most_sixteen", &f));
 }
 
+#[test]
+fn a_word_is_searched_without_counting_in_vectors() {
+    let mut m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    dream_opt::optimize(&mut m, &dream_opt::Opts::default());
+    let f = m.bodies[m.find("find_three").unwrap()].clone().unwrap();
+    let wide: Vec<_> = f.values.iter().filter(|v| v.ty.is_vector()).map(|v| v.ty.scalar_bits()).collect();
+    assert!(!wide.is_empty() && wide.iter().all(|w| *w <= 8), "{}", print::function(Some(&m), "find_three", &f));
+}
+
 fn optimized(m: &Module, name: &str) -> Function {
     let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
     dream_opt::loops::optimize(&mut f, m);

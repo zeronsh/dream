@@ -1507,7 +1507,15 @@ impl Simplifier<'_> {
                 None
             }
             Inst::Select(c, x, y) if self.f.ty(c) == Type::B1 => {
-                let (x, y) = (self.k(x)?, self.k(y)?);
+                let (x, y) = match (self.k(x), self.k(y)) {
+                    (Some(x), Some(y)) => (x, y),
+                    (None, None) => return None,
+                    _ if !self.single(a) => return None,
+                    _ => {
+                        let (x, y) = (self.cmp_k(cc, x, k), self.cmp_k(cc, y, k));
+                        return Some(self.select(c, x, y));
+                    }
+                };
                 match (fold::cmp(cc, t, x, k), fold::cmp(cc, t, y, k)) {
                     (true, false) => Some(c),
                     (false, true) => Some(self.un(UnOp::Not, c)),
