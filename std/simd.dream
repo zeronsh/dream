@@ -122,6 +122,10 @@ test "lanes" {
     let b: Simd<f64, 4> = Simd.splat(2.0)
     expect (a * b + b).sum() == 28.0 && a.mul_add(b, b).lane(3) == 10.0
     expect a.lanes_gt(b).and_not(a.lanes_eq(Simd.splat(4.0))).mask() == 0b0100
+    let (low, high) = (a.lanes_lt(Simd.splat(3.5)), a.lanes_gt(b))
+    expect (low & high).mask() == 0b0100 && (low | high).mask() == 0b1111 && (low ^ high).mask() == 0b1011
+    let c: Simd<f32, 8> = Simd.splat(1.0)
+    expect (c.lanes_eq(c) & c.lanes_lt(c)).mask() == 0 && c.lanes_eq(c).and_not(c.lanes_lt(c)).mask() == 255
     expect a.lanes_gt(b).mask() == 0b1100 && a.lanes_gt(b).select(a, b).sum() == 11.0
     var out = [0.0; 4]
     a.max(b).store(mut out)

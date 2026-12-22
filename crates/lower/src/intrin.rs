@@ -230,7 +230,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     I::SimdAndNot => B::AndNot,
                     _ => return Place::Val(Vals::of(&[self.divide_lanes(v[0], v[1], lane_type(l.ty))])),
                 };
-                self.b.bin(o, v[0], v[1])
+                if f && matches!(o, B::And | B::Or | B::Xor | B::AndNot) {
+                    let bits = Type::int_of_bytes(ty.scalar_bytes()).vec(ty.lanes());
+                    let (x, y) = (self.b.cast(CastOp::Bitcast, bits, v[0]), self.b.cast(CastOp::Bitcast, bits, v[1]));
+                    let r = self.b.bin(o, x, y);
+                    self.b.cast(CastOp::Bitcast, ty, r)
+                } else {
+                    self.b.bin(o, v[0], v[1])
+                }
             }
             I::SimdShl | I::SimdShr => {
                 let n = self.b.resize(v[1], ty.scalar(), false);
