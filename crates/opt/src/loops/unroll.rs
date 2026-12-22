@@ -141,6 +141,7 @@ pub fn full_where(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) ->
 }
 
 pub fn slanted_nests(f: &mut Function, known: &mut Known) -> bool {
+    super::canon::simplify(f, known);
     let n = known.nest(f);
     if n.shape.iter().flatten().all(|x| x.innermost) {
         return false;
@@ -214,6 +215,7 @@ fn unfold(f: &mut Function, n: &Nest, l: LoopId, at: Block, k: usize) -> FxHashS
 }
 
 fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, plain: usize) -> bool {
+    super::canon::simplify(f, known);
     let n = known.nest(f);
     let mut work: Vec<(LoopId, Block, usize)> = vec![];
     {

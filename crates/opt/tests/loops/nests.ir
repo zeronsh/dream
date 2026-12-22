@@ -203,3 +203,38 @@ b5:
 b6:
   ret
 }
+
+func @every_row_three_times(v0: ptr noalias nonnull, v1: ptr noalias nonnull) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 4
+  v5 = iconst.i64 33
+  jump b1(v2)
+b1(v6: i64):
+  v7 = sitofp.f64 v6
+  v8 = mul v6, v5
+  jump b2(v3)
+b2(v9: i64):
+  jump b3(v2)
+b3(v10: i64):
+  v11 = add v8, v10
+  v12 = addr v0 + v11 * 8 + 0
+  v13 = load.f64 v12 + 0 align 8
+  v14 = addr v1 + v10 * 8 + 0
+  store v13, v14 + 0 align 8
+  store v7, v12 + 0 align 8
+  v15 = add v10, v3
+  v16 = cmp.ult v15, v5
+  br v16, b3(v15), b4
+b4:
+  v17 = add v9, v3
+  v18 = cmp.ult v17, v4
+  br v18, b2(v17), b5
+b5:
+  v19 = add v6, v3
+  v20 = cmp.ult v19, v4
+  br v20, b1(v19), b6
+b6:
+  ret
+}
