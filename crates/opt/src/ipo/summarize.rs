@@ -193,7 +193,7 @@ pub fn term_weight(t: &Term) -> u32 {
 
 fn calls_unfinished(body: &Body) -> bool {
     let Some(inliner) = body.cx.inliner else { return false };
-    let unfinished = |c: Callee| matches!(c, Callee::Func(g) if inliner.graph.defined[g.0 as usize] && inliner.finished.body(g).is_none());
+    let unfinished = |c: Callee| matches!(c, Callee::Func(g) if inliner.graph.defined[g.0 as usize] && !inliner.finished.has(g));
     body.f.blocks.iter().any(|b| {
         b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(c, _) if unfinished(c))) || matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if unfinished(callee))
     })

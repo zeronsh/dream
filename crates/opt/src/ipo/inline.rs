@@ -40,7 +40,7 @@ fn run(body: &mut Body) -> Change {
             if crate::laws::waits(body, Callee::Func(g), results, &body.f.vals[args]) {
                 return;
             }
-            if inliner.finished.body(g).is_none() {
+            if !inliner.finished.has(g) {
                 return;
             }
             let cost = inliner.finished.cost(g);

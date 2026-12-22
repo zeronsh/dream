@@ -54,6 +54,7 @@ pub struct ModCx<'a> {
 }
 
 pub trait Finished: Sync {
+    fn has(&self, g: FuncId) -> bool;
     fn body(&self, g: FuncId) -> Option<&Function>;
     fn cost(&self, g: FuncId) -> &Cost;
 }

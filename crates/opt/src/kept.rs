@@ -6,6 +6,7 @@ use crate::ipo::inline::is_too_large;
 use crate::ipo::schedule;
 use crate::ipo::summarize::Cost;
 use crate::pipeline::{complete, middle, prepare};
+use crate::packed::pack;
 use crate::pm::{Finished, Inliner, ModCx, Read, Timing};
 use crate::summary::{Summaries, Summary};
 use crate::versions::{Version, Versions};
@@ -166,6 +167,9 @@ struct Progress<'a> {
     versions: &'a Versions,
 }
 impl Finished for Progress<'_> {
+    fn has(&self, g: FuncId) -> bool {
+        self.done[g.0 as usize].get().is_some()
+    }
     fn body(&self, g: FuncId) -> Option<&Function> {
         match self.done[g.0 as usize].get()? {
             Some(d) => Some(&d.f),
@@ -301,7 +305,8 @@ impl Stages<'_> {
         let before = self.before.map(|b| (&b.middle, &b.lowered.kept));
         let (places, component) = places(comps, n);
         let rehomed = self.rehomed_globals(lowered);
-        let inputs: Vec<Mutex<Option<Function>>> = if self.versions.keep { vec![] } else { given.iter().map(|v| Mutex::new(v.is_some().then(|| self.versions.lend(*v)))).collect() };
+        let inputs: Vec<Mutex<Option<Function>>> = if !self.versions.are_new() { vec![] } else { given.iter().map(|v| Mutex::new(v.is_some().then(|| self.versions.lend(*v)))).collect() };
+        let packed: Vec<OnceLock<Box<[u8]>>> = if self.records() { (0..n).map(|_| OnceLock::new()).collect() } else { vec![] };
         let summaries = Summaries::unknown(n);
         let progress = Progress { done: (0..n).map(|_| OnceLock::new()).collect(), before: before.map(|b| b.0), versions: self.versions };
         let inliner = Inliner { graph, finished: &progress };
@@ -364,7 +369,11 @@ impl Stages<'_> {
                     continue;
                 }
                 again = true;
-                let f = if self.versions.keep { self.versions.get(given[i]).clone() } else { inputs[i].lock().unwrap().take().expect("a function is in one component") };
+                let f = match inputs.get(i) {
+                    Some(f) => f.lock().unwrap().take().expect("a function is in one component"),
+                    None => self.versions.copy(given[i]),
+                };
+                packed.get(i).into_iter().for_each(|p| _ = p.set(pack(&f)));
                 let cx = self.cx(&summaries, Some(&inliner));
                 let (f, summary, cost) = middle(&cx, id, f);
                 summaries.set(id, summary.clone());
@@ -403,6 +412,7 @@ impl Stages<'_> {
                 None => {}
             }
         }
+        packed.into_iter().enumerate().filter_map(|(i, p)| Some((i, p.into_inner()?))).for_each(|(i, p)| self.versions.give_packed(given[i], p));
         for (i, v) in which.into_iter().zip(self.versions.add_all(bodies)) {
             made[i] = v;
         }
@@ -620,6 +630,7 @@ impl Kept {
     }
 
     pub fn redo(&mut self, m: &mut Module, opts: &Opts, lowered: Vec<(FuncId, Function)>, order: &Order) -> Again {
+        self.versions.wake();
         let given = &self.records.lowered.given;
         let (ids, bodies): (Vec<FuncId>, Vec<Option<Function>>) = lowered.into_iter().map(|(id, f)| (id, Some(f))).unzip();
         let mut now = vec![Version::NONE; m.decls.len()];
