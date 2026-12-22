@@ -1,9 +1,10 @@
 const TAIL: [i64] = [7, 8]
 fn with(mut s: [i64], f: fn(mut [i64])) { f(mut s) }
+
 fn change(mut s: [i64]) {
     s[0] = 5
     match mut s {
-        [_, ..mut rest] => { rest[0] = 6 }
+        [_, .. mut rest] => { rest[0] = 6 }
         _ => {}
     }
     match mut s {
@@ -11,6 +12,7 @@ fn change(mut s: [i64]) {
     }
     with(mut s[3..], |mut t| t[0] = 8)
 }
+
 fn main()
     needs Out, Alloc
 {

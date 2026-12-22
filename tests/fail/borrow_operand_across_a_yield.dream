@@ -1,9 +1,11 @@
 struct Big { a: i64, b: i64, c: i64, d: i64, e: i64 }
 fn sum(b: Big, n: i64) -> i64 { b.a + b.e + n }
+
 fn steps(k: i64) -> Iter<i64> {
     let big = Big { a: k, b: 2, c: 3, d: 4, e: k * 5 }
     yield sum(big, { yield 7; 2 })
 }
+
 fn main() {
     var g = steps(3)
     let a = g.next()

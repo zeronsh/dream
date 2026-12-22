@@ -6,6 +6,7 @@ impl Iter<str> for A { fn next(mut self) -> str? { Some(self.s) } }
 impl Iter<A> for B { fn next(mut self) -> A? { Some(A { s: self.s }) } }
 impl Iter<B> for C { fn next(mut self) -> B? { Some(B { s: self.s }) } }
 impl Iter<C> for D { fn next(mut self) -> C? { Some(C { s: self.s }) } }
+
 fn innermost<D: Iter<C>, C: Iter<B>, B: Iter<A>, A: Iter<T>, T>(move d: D) -> T? {
     var d = move d
     if d.next() is Some(c) {
@@ -20,9 +21,11 @@ fn innermost<D: Iter<C>, C: Iter<B>, B: Iter<A>, A: Iter<T>, T>(move d: D) -> T?
     }
     None
 }
+
 fn changed(mut s: String) -> usize {
     let r = innermost(D { s: s.as_str() })
     s.clear()
     if r is Some(x) { x.len } else { 0 }
 }
+
 fn main() {}

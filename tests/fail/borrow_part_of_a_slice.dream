@@ -1,35 +1,42 @@
 fn same_element(mut a: Vec<String>) { swap(mut a[1..3][0], mut a[1]) }
+
 fn element_of_the_rest(mut a: Vec<String>) -> usize {
     let x = a[1..][0].as_str()
     a[1].clear()
     x.len
 }
+
 fn pattern_over_the_rest(mut a: Vec<String>) -> usize {
     match a[1..] {
         [x, ..] => { a[1].clear(); x.len }
         _ => 0
     }
 }
+
 fn whole_rest(mut v: Vec<i64>) -> i64 {
     match v[1..] {
         t if t.len > 0 => { v.clear(); t[0] }
         _ => 0
     }
 }
+
 fn named_rest(mut v: Vec<i64>) -> i64 {
     match v[1..] {
         all @ [x, ..] => { v.clear(); all[0] }
         _ => 0
     }
 }
+
 fn text(mut s: String) -> usize {
     match s.as_str()[1..] {
         t if t.len > 0 => { s.clear(); t.len }
         _ => 0
     }
 }
+
 fn of_a_local() -> [i64] {
     let v = [1, 2, 3]
     match v[1..] { t => t }
 }
+
 fn main() {}

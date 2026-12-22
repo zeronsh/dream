@@ -1,4 +1,5 @@
 fn eats(move s: String) -> bool { s.len > 0 }
+
 fn moved(n: i64, move s: String) -> usize {
     match n {
         1 if eats(move s) => 1
@@ -6,7 +7,10 @@ fn moved(n: i64, move s: String) -> usize {
         _ => s.len
     }
 }
-fn changed(n: i64, mut v: Vec<i64>) -> i64 needs Alloc {
+
+fn changed(n: i64, mut v: Vec<i64>) -> i64
+    needs Alloc
+{
     let w: [i64] = v
     match n {
         1 if { v.push(1); false } => 1
@@ -14,6 +18,7 @@ fn changed(n: i64, mut v: Vec<i64>) -> i64 needs Alloc {
         _ => w[0]
     }
 }
+
 fn part_moved(move o: String?) -> usize {
     match move o {
         Some(f) if !eats(move f) => 0
@@ -21,4 +26,5 @@ fn part_moved(move o: String?) -> usize {
         None => 1
     }
 }
+
 fn main() {}

@@ -1,4 +1,5 @@
 fn eat(move s: String) {}
+
 fn twice(move o: String?) -> usize {
     match move o {
         whole @ Some(part) => {
@@ -8,4 +9,5 @@ fn twice(move o: String?) -> usize {
         _ => 0
     }
 }
+
 fn main() {}

@@ -1,11 +1,21 @@
 fn eats(move s: String) -> bool { s.len > 0 }
-fn made() -> String? needs Alloc { Some("hello".to_string()) }
-fn moved(a: bool) -> usize needs Alloc {
+
+fn made() -> String?
+    needs Alloc
+{
+    Some("hello".to_string())
+}
+
+fn moved(a: bool) -> usize
+    needs Alloc
+{
     if a && (made() is Some(y) && eats(move y)) { return y.len }
     0
 }
+
 fn changed(a: bool, mut v: Vec<String>) -> usize {
     if a && (v.first() is Some(y) && { v.clear(); true }) { return y.len }
     0
 }
+
 fn main() {}

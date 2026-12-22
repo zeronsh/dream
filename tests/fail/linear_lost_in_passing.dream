@@ -2,38 +2,51 @@ linear struct F { id: u32 }
 fn open(id: u32) -> F { F { id } }
 fn close(move f: F) { let F { id } = move f }
 fn peek(f: F) -> u32 { f.id }
-fn try_open(n: u32) -> F fails str {
+
+fn try_open(n: u32) -> F
+    fails str
+{
     if n == 1 { fail "one" }
     open(n)
 }
+
 fn lent() -> u32 { peek(open(1)) }
 fn field() -> u32 { open(1).id }
 fn element() -> u32 { (1u32, open(1)).0 }
 enum Two { Left(F), Right(F) }
 fn one_of(n: u32) -> Two { if n == 1 { Left(open(1)) } else { Right(open(2)) } }
+
 fn other_shape() {
     while one_of(2) is Left(f) { close(move f) }
 }
+
 struct Pair { a: u32, f: F }
 fn pair() -> Pair { Pair { a: 1, f: open(3) } }
+
 fn replaced_field() {
     let Pair { a, f } = Pair { f: open(1), ..pair() }
     close(move f)
 }
-fn failing(n: u32) -> u32 fails F {
+
+fn failing(n: u32) -> u32
+    fails F
+{
     if n == 1 { fail open(1) }
     n
 }
+
 fn ignored_error() -> u32 { failing(1) else { 3 } }
 fn result(n: u32) -> Result<u32, F> { if n == 1 { Err(open(1)) } else { Ok(1) } }
 fn ignored_result() -> u32 { result(1) else { 3 } }
 fn looked_at() -> bool { result(1) is Ok(_) }
 fn unused_value() { try_open(2) else {} }
 fn unused_beside_an_error() { try_open(2) catch { e => {} } }
+
 fn rest_of_a_list() {
     for f in move [open(1), open(2)] {
         close(move f)
         break
     }
 }
+
 fn main() {}

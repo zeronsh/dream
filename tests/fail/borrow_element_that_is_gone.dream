@@ -5,7 +5,10 @@ fn in_a_loop(mut v: Vec<i64>) {
         break
     }
 }
-fn in_a_match(mut v: Vec<i64>) needs Alloc {
+
+fn in_a_match(mut v: Vec<i64>)
+    needs Alloc
+{
     match mut v {
         [mut x, ..] => {
             v.push(1)
@@ -14,4 +17,5 @@ fn in_a_match(mut v: Vec<i64>) needs Alloc {
         _ => {}
     }
 }
+
 fn main() {}
