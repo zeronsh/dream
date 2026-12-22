@@ -1,4 +1,4 @@
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, Symbol};
 use dream_thir::*;
 
 pub const O: u16 = 1;
@@ -11,6 +11,8 @@ pub const ITERATOR: u16 = 32;
 pub const LENDS: u16 = 64;
 pub const STORES_LINEAR: u16 = 128;
 pub const VIEWS_OWNED: u16 = 256;
+pub const CONFINED: u16 = 512;
+pub const GENERIC: u16 = 1024;
 const KNOWN: u16 = 1 << 15;
 const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED;
 
@@ -24,12 +26,12 @@ pub struct Props {
 fn behind_view(content: u16) -> u16 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED)
+    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC)
 }
 fn behind_ptr(content: u16) -> u16 {
     let views = if content & (V0 | V1) != 0 { V1 } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED)
+    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC)
 }
 
 impl Props {
@@ -50,7 +52,7 @@ impl Props {
         if let TyKind::Adt(..) = t.kind() {
             if self.open.len() > 40 {
                 self.touched_open = true;
-                return UNKNOWN_CONTENT | EXCLUSIVE;
+                return UNKNOWN_CONTENT | EXCLUSIVE | GENERIC;
             }
             loop {
                 self.open.insert(t, r);
@@ -83,7 +85,8 @@ impl Props {
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
             TyKind::Adt(d, args) => {
                 let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
-                let mut r = if a.linear { LINEAR } else { 0 };
+                let confined = p.lang.items.get(&Symbol::intern("Confined")) == Some(&d);
+                let mut r = if a.linear { LINEAR } else { 0 } | if confined { CONFINED } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     r |= match f.ty.kind() {
                         TyKind::Ptr(x) => O | LENDS | behind_ptr(self.of(p, x.subst(args))),
@@ -92,14 +95,14 @@ impl Props {
                 }
                 r
             }
-            TyKind::Fn(_) => UNKNOWN_CONTENT,
+            TyKind::Fn(_) => UNKNOWN_CONTENT | CONFINED,
             TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE,
             TyKind::Opaque(f, args) => {
                 let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, o.item.subst(args)));
                 let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 };
-                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR) & !unviewed
+                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed
             }
-            TyKind::Param(..) | TyKind::Assoc { .. } => UNKNOWN_CONTENT,
+            TyKind::Param(..) | TyKind::Assoc { .. } => UNKNOWN_CONTENT | GENERIC,
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }
     }

@@ -16,6 +16,9 @@ pub fn futex_wake(at: ptr<u32>, count: usize) {
     syscall(SYS_FUTEX, at.address(), WAKE_PRIVATE, count, 0, 0, 0)
 }
 
+@lang("Confined")
+pub struct Confined {}
+
 pub struct Atomic<T> {
     cell: ptr<T>
 }

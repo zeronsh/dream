@@ -1,7 +1,8 @@
 use std.thread.par_ranges
 use std.sync.Atomic
 service Log { fn write(s: str) }
-struct Adder { by: u32, change: move fn(u32) -> u32 }
+struct Adder { change: move fn(u32) -> u32 }
+struct Step { by: u32 }
 
 fn e0513_total(xs: [u32]) -> u32 {
     var total = 0u32
@@ -18,7 +19,7 @@ fn e0513_mut_param(mut v: Vec<u32>, xs: [u32])
 {
     xs.par_each(|x| v[0] = x)
 }
-fn e0513_field(mut a: Adder, xs: [u32]) { xs.par_each(|x| a.by += x) }
+fn e0513_field(mut a: Step, xs: [u32]) { xs.par_each(|x| a.by += x) }
 fn e0513_split(mut xs: [u32], ys: [u32]) {
     ys.par_each(|y| xs[1..][0] = y)
 }
@@ -36,7 +37,7 @@ fn e0513_through_another(xs: [u32]) -> u32 {
 }
 fn e0513_unknown_callback(xs: [u32], f: fn(u32)) { xs.par_each(f) }
 fn e0513_unknown_callback_inside(xs: [u32], f: fn(u32)) { xs.par_each(|x| f(x)) }
-fn stored_callback(a: Adder, xs: [u32]) {
+fn e0518_stored_callback(a: Adder, xs: [u32]) {
     xs.par_each(|x| { let y = (a.change)(x) })
 }
 fn e0514_service(xs: [u32])
@@ -103,3 +104,30 @@ fn reads_shared(xs: [u32], ys: [u32]) -> Vec<u32>
 }
 fn changes_elements(mut xs: [u32], ys: [u32]) { xs.par_change(|mut x| x += ys[0]) }
 fn e0503_changes_and_reads(mut xs: [u32]) { xs.par_change(|mut x| x += xs[0]) }
+
+fn e0518_channel(xs: [u32]) -> usize
+    needs Alloc
+{
+    let c = Channel<u32>.new(4)
+    xs.par_each(|x| { let n = c.len() })
+    c.len()
+}
+fn e0518_channels(xs: [Channel<u32>]) { xs.par_each(|c| {}) }
+fn e0518_channel_in_named_closure(xs: [u32])
+    needs Alloc
+{
+    let c = Channel<u32>.new(4)
+    let look = |x: u32| { let n = c.len() }
+    xs.par_each(look)
+}
+fn e0518_any_type<T>(xs: [T]) { xs.par_each(|x| {}) }
+@parallel
+fn any_type<T>(xs: [T], f: fn(T)) { xs.par_each(|x| f(x)) }
+fn e0518_through_any_type(xs: [Channel<u32>]) { any_type(xs, |x| {}) }
+fn channel_of_its_own(xs: [u32]) {
+    xs.par_each(|x| {
+        provide Alloc = Arena.new(4096)
+        let c = Channel<u32>.new(4)
+        let n = c.len()
+    })
+}

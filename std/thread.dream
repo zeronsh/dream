@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr, fn_addr, int_to_ptr, slice_ptr, syscall, thread_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr, fn_addr, int_to_ptr, publish, slice_ptr, syscall, thread_ptr}
 use std.option.Option
 use std.rt.{cpu_count, map_memory, unmap_memory}
 use std.sync.{futex_wait, futex_wake}
@@ -106,8 +106,7 @@ fn work(arg: usize) -> usize {
     }
 }
 
-fn run_everywhere(code: usize, job: usize) {
-    let p = pool()
+fn run_everywhere(p: ptr<Pool>, code: usize, job: usize) {
     let (round, sleeping, left) = (addr_of(p.place().round), addr_of(p.place().sleeping), addr_of(p.place().left))
     addr_of(p.place().code).store(code)
     addr_of(p.place().job).store(job)
@@ -183,7 +182,8 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
         body(0, count)
         return
     }
-    let workers = pool().peek().workers
+    let pool_at = pool()
+    let workers = pool_at.peek().workers
     if workers == 1 {
         body(0, count)
         return
@@ -200,7 +200,9 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
         shares.add(i).store(Share { range: (end as u64) << 32 | start as u64, shares: shares.address(), count: workers, body: slice_ptr(held).address(), grain: max(grain, 1) as u32, padding: [0; 7] })
     }
     let before = thread_ptr().add(POOL_WORD).load()
-    run_everywhere(fn_addr(run_share), shares.address())
+    thread_ptr().add(POOL_WORD).store(1)
+    publish()
+    run_everywhere(pool_at, fn_addr(run_share), shares.address())
     thread_ptr().add(POOL_WORD).store(before)
 }
 
@@ -265,4 +267,17 @@ test "parallel loops cover every element once" {
         xs[..x as usize].par_map(|y| y).len
     })
     expect nested == (0..50usize).iter().collect()
+}
+
+test "a loop inside a loop waits for its own pieces only" {
+    for round in 0..200usize {
+        let sums = (0..64usize).iter().collect().par_map(|x| {
+            provide Alloc = Arena.new(4096)
+            let ys = (0..x + round).iter().collect().par_map(|y| y + 1)
+            var sum = 0usize
+            for y in ys { sum += y }
+            sum
+        })
+        for x in 0..64usize { expect sums[x] == (x + round) * (x + round + 1) / 2 }
+    }
 }

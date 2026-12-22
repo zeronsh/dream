@@ -1,0 +1,137 @@
+service Journal { fn write(s: str) }
+struct Pages { count: u32 = 0 }
+impl Journal for Pages { fn write(mut self, s: str) { self.count += 1 } }
+
+linear struct Running<T, E> {
+    at: usize
+    held: [move fn(); 0]
+}
+struct Nursery { held: [move fn(); 0] = [] }
+
+@overlapping
+fn start<T, E>(body: once fn() -> T fails E) -> Running<T, E> { Running { at: 0, held: [] } }
+fn finish<T, E>(move r: Running<T, E>) -> Option<T> {
+    let Running { at, held } = move r
+    None
+}
+impl Nursery {
+    @overlapping
+    @keeps
+    fn start(mut self, body: once fn()) { self.held = [] }
+}
+fn nursery(body: once fn(mut Nursery)) {
+    var n = Nursery {}
+    body(mut n)
+}
+
+fn e0502_changed_while_running() -> u32 {
+    var x = 1u32
+    let r = start(|| { x += 1; 5 })
+    x += 1
+    finish(move r)
+    x
+}
+fn e0502_read_while_changed() -> u32 {
+    var x = 1u32
+    let r = start(|| { x += 1; 5 })
+    let y = x
+    finish(move r)
+    y
+}
+fn e0502_two_change_the_same() {
+    var x = 1u32
+    let r = start(|| { x += 1; 5 })
+    let s = start(|| { x += 1; 5 })
+    finish(move r)
+    finish(move s)
+}
+fn changed_after_the_end() -> u32 {
+    var x = 1u32
+    let r = start(|| { x += 1; 5 })
+    finish(move r)
+    x += 1
+    x
+}
+fn shared_reads(xs: [u32]) -> u32 {
+    let r = start(|| xs[0])
+    let s = start(|| xs[1])
+    let sum = xs[0]
+    finish(move r)
+    finish(move s)
+    sum
+}
+fn e0504_leaves_with_a_local() -> Running<u32, never> {
+    var x = 1u32
+    start(|| x + 1)
+}
+fn leaves_with_a_param(xs: [u32]) -> Running<u32, never> { start(|| xs[0]) }
+fn e0508_forgotten() {
+    let r = start(|| 1)
+}
+fn e0504_outlives_a_handler() -> Running<u32, never> {
+    provide Journal = Pages {}
+    start(|| { Journal.write("a"); 1 })
+}
+
+fn e0502_nursery_outlives_a_local() {
+    nursery(|mut n| {
+        var x = 1u32
+        n.start(|| x += 1)
+    })
+}
+fn e0502_nursery_read_while_changed() -> u32 {
+    var x = 1u32
+    var y = 0u32
+    nursery(|mut n| {
+        n.start(|| x += 1)
+        y = x
+    })
+    y
+}
+fn nursery_disjoint() -> u32 {
+    var x = 1u32
+    var y = 1u32
+    nursery(|mut n| {
+        n.start(|| x += 1)
+        n.start(|| y += 1)
+        for i in 0..3 { n.start(|| {}) }
+    })
+    x + y
+}
+fn nursery_shares(xs: [u32]) -> u32 {
+    nursery(|mut n| {
+        for i in 0..3 { n.start(|| { let y = xs[0] }) }
+    })
+    xs[0]
+}
+fn e0502_nursery_outlives_a_handler() {
+    nursery(|mut n| {
+        provide Journal = Pages {}
+        n.start(|| Journal.write("a"))
+    })
+}
+
+fn first_len(fill: once fn(mut Vec<str>)) -> usize
+    needs Alloc
+{
+    var v: Vec<str> = []
+    fill(mut v)
+    v[0].len
+}
+fn e0502_filled_then_changed() -> usize
+    needs Alloc
+{
+    var s: String = "hello"
+    first_len(|mut v| {
+        v.push(s)
+        s.clear()
+    })
+}
+fn filled() -> usize
+    needs Alloc
+{
+    var s: String = "hello"
+    let n = first_len(|mut v| v.push(s))
+    s.clear()
+    n
+}

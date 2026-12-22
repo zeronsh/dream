@@ -889,6 +889,7 @@ impl<'a> Checker<'a> {
                 let (scope, pending, mark) = (r.scope as usize, r.pending as usize, r.mark);
                 self.check_closure_exit(v, e, failing);
                 self.leave_scopes(scope, pending, true, span);
+                self.check_filled_params(span);
                 let d = self.s.state.capture(mark);
                 let r = self.runs.last_mut().unwrap();
                 r.returns = self.s.state.merge(r.returns.take(), Some(d), &mut self.s.sets);
@@ -900,6 +901,15 @@ impl<'a> Checker<'a> {
             }
         }
         self.reach = false;
+    }
+    fn check_filled_params(&mut self, span: Span) {
+        let params = &self.b.closures[self.runs.last().unwrap().closure].params;
+        for q in params.iter().filter(|q| q.mode == Mode::Mut) {
+            let poison = self.s.state.cells[q.local.0 as usize].poison;
+            if poison != 0 && self.s.tokens.root(self.events[poison as usize].token) != q.local.0 {
+                self.report_poisoned(q.local, poison, span);
+            }
+        }
     }
     fn leave_with_value(&mut self, scope: usize, pending: usize, value: usize, span: Span) {
         let floor = std::mem::replace(&mut self.floor, value);

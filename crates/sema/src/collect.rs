@@ -19,7 +19,7 @@ struct Use {
     done: bool,
 }
 
-const ATTRIBUTES: [dream_base::Symbol; 9] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::INLINE, sym::COLD, sym::NOINLINE, sym::NATIVE, sym::PARALLEL, sym::OVERLAPPING];
+const ATTRIBUTES: [dream_base::Symbol; 10] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::INLINE, sym::COLD, sym::NOINLINE, sym::NATIVE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS];
 
 impl<'a> Collector<'a> {
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> Self {

@@ -91,6 +91,9 @@ impl<'a> Checker<'a> {
         if !self.runs.is_empty() {
             self.services_used(callee, sig, targs, self.span(e));
         }
+        if overlap == Callbacks::Parallel {
+            self.check_shared_by_threads(targs, self.span(e));
+        }
         for (i, a) in list.iter().enumerate() {
             let wanted = sig.and_then(|s| flow::callback_type(s.params.get(i)?.ty, &s.generics)).map(|ft| ft.kind);
             if self.closure_in(a.value).is_some() {
@@ -166,6 +169,26 @@ impl<'a> Checker<'a> {
             for k in 0..self.runs.len() {
                 let Run { callbacks, entered, .. } = self.runs[k];
                 self.check_given_callback(f, true, callbacks, entered);
+            }
+        }
+    }
+    fn check_shared_by_threads(&mut self, targs: Tys, span: Span) {
+        let mut seen = vec![];
+        let mut work: Vec<(Ty, LocalId)> = targs.iter().map(|t| (*t, LocalId::NONE)).collect();
+        while let Some((t, holder)) = work.pop() {
+            if let TyKind::Closure(_, i, _) = t.kind() {
+                if !seen.contains(&i) && let Some(c) = self.b.closures.raw.get(i as usize) {
+                    seen.push(i);
+                    work.extend(c.captures.iter().map(|q| (self.b.locals[q.local].ty, q.local)));
+                }
+                continue;
+            }
+            if self.is_callback(t) && !matches!(t.kind(), TyKind::Fn(_)) {
+                continue;
+            }
+            let k = self.props(t);
+            if k & props::CONFINED != 0 || k & props::GENERIC != 0 && self.callbacks != Callbacks::Parallel {
+                return self.report_confined(t, holder, k & props::CONFINED != 0, span);
             }
         }
     }
@@ -660,6 +683,13 @@ impl<'a> Checker<'a> {
             self.stateful.insert(c.0 as usize);
         }
         let produced = self.outside_closure(value, c);
+        for k in 0..self.served.len() {
+            let (user, service) = self.served[k];
+            if user == c {
+                let used = self.service_views(service);
+                captured.top = self.union(captured.top, used);
+            }
+        }
         if owned {
             return (self.closure_value(captured, produced), error);
         }

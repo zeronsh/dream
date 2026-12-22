@@ -334,6 +334,12 @@ impl<'a> Checker<'a> {
         let name = self.p.ty_str(service);
         self.report(Diag::error("E0516", span, format!("`{name}` cannot be shared by overlapping runs: its handler may pause in the middle of a method")).note(format!("another run could then change the handler: write `provide {name} = ..` inside the closure, or use `{name}` outside of it")));
     }
+    pub fn report_confined(&mut self, t: Ty, holder: LocalId, certain: bool, span: Span) {
+        let ty = self.p.ty_str(t);
+        let what = if holder.is_none() { None } else { self.name(holder).map(|n| format!("`{n}`")) }.unwrap_or_else(|| format!("a value of type `{ty}`"));
+        let note = if certain { format!("`{ty}` may hold something that only its own thread can use, like a `Channel` or an owned callback") } else { format!("`{ty}` could be a type that only one thread can use: mark this function `@parallel` so that its callers are checked") };
+        self.report(Diag::error("E0518", span, format!("{what} cannot be shared by several threads")).note(note));
+    }
     pub fn report_shared_service(&mut self, service: Ty, span: Span) {
         let name = self.p.ty_str(service);
         let d = Diag::error("E0514", span, format!("`{name}` cannot be used here: this closure runs on several threads at once"));

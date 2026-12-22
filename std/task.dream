@@ -1,6 +1,7 @@
 use std.intrinsics.{addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, size_of, slice_ptr, stack_need, switch_stack, syscall, thread_ptr}
 use std.os.IoError
 use std.rt.{map_memory, unmap_memory}
+use std.sync.Confined
 use std.time.{Duration, Instant}
 
 const SYS_MMAP: usize = 9
@@ -651,6 +652,7 @@ struct ChannelState<T> {
 
 pub struct Channel<T> {
     state: ptr<ChannelState<T>>
+    thread: Confined = Confined {}
 }
 
 pub enum SendError {

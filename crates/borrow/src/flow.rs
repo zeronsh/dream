@@ -128,6 +128,7 @@ struct Signature<'a> {
     in_callback: bool,
     handler: Option<Sources>,
     allocates: bool,
+    keeps: bool,
 }
 
 pub struct Builder<'a> {
@@ -295,10 +296,10 @@ impl Builder<'_> {
             params.insert(0, (h.params.first().map_or(Mode::Read, |q| q.mode), Ty::UNIT));
             kept = Some(self.ambient(&h.needs) & !ambient);
         }
-        self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates }, &sig.generics)
+        self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps }, &sig.generics)
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
-        self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false }, generics)
+        self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false, keeps: false }, generics)
     }
 
     fn unable(&self, sig: &Signature, generics: &Generics, out: Ty) -> [Sources; 3] {
@@ -421,6 +422,10 @@ impl Builder<'_> {
         }
         if let Some(kept) = sig.handler {
             params[0] = [kept | source(0, OWNED), kept | source(0, TOP) | source(0, DEEP), kept | source(0, TOP) | source(0, DEEP)];
+        }
+        if sig.keeps && n > 0 {
+            let given = all & !source(0, PLACE);
+            params[0] = [given & REGIONS, given, given];
         }
         let item_ty = match sig.ret.kind() {
             TyKind::Opaque(f, args) => sig.item.or_else(|| Some(self.p.opaque.get(&f)?.item.subst(args))),
