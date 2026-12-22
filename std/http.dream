@@ -2,7 +2,7 @@ use std.address.{Address, split_port}
 use std.alloc.{Heap, give_bytes, take_bytes}
 use std.httpwire.{
     Body, Field, Framing, Head, Kind, Limits, Refused, is_host, is_target, is_token, is_value,
-    reason, same_word, text_of
+    reason, same_word, checked_text_of
 }
 use std.intrinsics.{int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr}
 use std.json.{Json, JsonError, parse}
@@ -71,9 +71,9 @@ pub struct Request {
 fn find_field(bytes: [u8], fields: [Field], name: str) -> Option<str> {
     for f in fields {
         if (f.name_end - f.name) as usize == name.len &&
-            text_of(bytes, f.name, f.name_end).eq_ignore_case(name)
+            checked_text_of(bytes, f.name, f.name_end).eq_ignore_case(name)
         {
-            return Some(text_of(bytes, f.value, f.value_end))
+            return Some(checked_text_of(bytes, f.value, f.value_end))
         }
     }
     None
@@ -86,8 +86,8 @@ impl Request {
     pub fn headers(self) -> Iter<(str, str)> {
         for f in self.fields {
             yield (
-                text_of(self.bytes, f.name, f.name_end),
-                text_of(self.bytes, f.value, f.value_end)
+                checked_text_of(self.bytes, f.name, f.name_end),
+                checked_text_of(self.bytes, f.value, f.value_end)
             )
         }
     }
@@ -854,14 +854,14 @@ fn exchange(
             return
         }
         let bytes = input[start..head_end]
-        let path = text_of(bytes, head.path, head.path_end)
+        let path = checked_text_of(bytes, head.path, head.path_end)
         let (path, query) = path.split_once('?').or((path, ""))
         let request = Request {
-            method: text_of(bytes, head.method, head.method_end)
-            target: text_of(bytes, head.target, head.target_end)
+            method: checked_text_of(bytes, head.method, head.method_end)
+            target: checked_text_of(bytes, head.target, head.target_end)
             path: if path.len == 0 { "/" } else { path }
             query
-            host: text_of(bytes, head.host, head.host_end)
+            host: checked_text_of(bytes, head.host, head.host_end)
             minor: head.minor
             body: if elsewhere { gathered.all()[..gathered_len] } else { input[head_end..body_end] }
             bytes
@@ -995,8 +995,8 @@ impl Response {
     pub fn headers(self) -> Iter<(str, str)> {
         for f in self.fields {
             yield (
-                text_of(self.bytes, f.name, f.name_end),
-                text_of(self.bytes, f.value, f.value_end)
+                checked_text_of(self.bytes, f.name, f.name_end),
+                checked_text_of(self.bytes, f.value, f.value_end)
             )
         }
     }

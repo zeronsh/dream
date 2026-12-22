@@ -100,6 +100,11 @@ pub struct Field {
 }
 
 pub fn text_of(bytes: [u8], from: u32, to: u32) -> str {
+    str.from_utf8(bytes[from as usize..to as usize]) else { "" }
+}
+
+@internal
+pub fn checked_text_of(bytes: [u8], from: u32, to: u32) -> str {
     str_from_bytes(bytes[from as usize..to as usize])
 }
 

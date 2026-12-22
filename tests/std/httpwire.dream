@@ -452,3 +452,7 @@ test "where the bytes are cut does not matter" {
         expect said == verdict(bytes)
     }
 }
+
+test "text of bytes that are no text" {
+    expect text_of(b"ab\xf0", 0, 3) == "" && text_of(b"ab\xf0", 0, 2) == "ab"
+}
