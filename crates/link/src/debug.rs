@@ -20,6 +20,8 @@ const CFA_OFFSET: u8 = 0x80;
 const CFA_RESTORE: u8 = 0xc0;
 const CFA_OFFSET_EXTENDED: u8 = 0x05;
 const CFA_OFFSET_REGISTERS: u8 = 64;
+const CFA_REMEMBER_STATE: u8 = 0x0a;
+const CFA_RESTORE_STATE: u8 = 0x0b;
 const CFA_DEF_CFA: u8 = 0x0c;
 const CFA_DEF_CFA_REGISTER: u8 = 0x0d;
 const CFA_DEF_CFA_OFFSET: u8 = 0x0e;
@@ -261,9 +263,21 @@ fn frame_entry_a64(c: &Code) -> Vec<u8> {
     };
     let pairs = SAVED_PAIRS.iter().filter(|p| c.unwind & p.0 != 0);
     let saved: Vec<(u8, u32)> = [(DWARF_X29, 16), (DWARF_X30, 8)].into_iter().chain(pairs.flat_map(|p| [save(p.1), save(p.1 + 1)])).collect();
-    rules.advance(c.prologue + at as u32 * 4 + 4);
-    rules.body.extend([CFA_DEF_CFA, DWARF_X29, 16]);
-    saved.into_iter().for_each(|s| rules.save(s));
+    let end = c.bytes.len() as u32;
+    let built = c.prologue + at as u32 * 4 + 4;
+    let mut from = built;
+    for &(start, until) in c.unframed.iter().filter(|r| r.1 > built).chain(&[(end, end)]) {
+        if from < start {
+            rules.advance(from);
+            rules.body.extend([CFA_REMEMBER_STATE, CFA_DEF_CFA, DWARF_X29, 16]);
+            saved.iter().for_each(|s| rules.save(*s));
+            if start < end {
+                rules.advance(start);
+                rules.body.push(CFA_RESTORE_STATE);
+            }
+        }
+        from = until;
+    }
     rules.body
 }
 
@@ -365,6 +379,20 @@ mod tests {
         let late = rules(&[&[0x90; 3], &push_rbx, &reserve_16, &[0x90; 9], &[0x90; 200]], 24, 3, &[(0, 3), (17, 117)]);
         let after = [0x49, CFA_DEF_CFA_OFFSET, 8, CFA_RESTORE | 3, CFA_ADVANCE_LOC1, 100, CFA_DEF_CFA_OFFSET, 32, CFA_OFFSET | 3, 2];
         assert_eq!(late, [&[0x43][..], &started, &after].concat());
+    }
+
+    #[test]
+    fn frames_with_a_record_end_where_code_has_none() {
+        let (nop, mov) = (0xd503_201fu32.to_le_bytes(), MOV_X29_SP.to_le_bytes());
+        let words = [nop, nop, mov, nop, nop, nop, nop, nop];
+        let rules = |unframed: &[(u32, u32)]| {
+            let c = Code { bytes: words.concat(), frame_size: 16, prologue: 4, unwind: HAS_FRAME_RECORD | 1, unframed: unframed.to_vec(), ..Default::default() };
+            frame_entry_a64(&c)[20..].to_vec()
+        };
+        let framed = [CFA_REMEMBER_STATE, CFA_DEF_CFA, DWARF_X29, 16, CFA_OFFSET | 29, 2, CFA_OFFSET | 30, 1, CFA_OFFSET | 19, 3, CFA_OFFSET | 20, 4];
+        assert_eq!(rules(&[(0, 4)]), [&[0x4c][..], &framed].concat());
+        assert_eq!(rules(&[(0, 4), (16, 24)]), [&[0x4c][..], &framed, &[0x44, CFA_RESTORE_STATE, 0x48], &framed].concat());
+        assert_eq!(rules(&[(0, 4), (28, 32)]), [&[0x4c][..], &framed, &[0x50, CFA_RESTORE_STATE]].concat());
     }
 
     #[test]

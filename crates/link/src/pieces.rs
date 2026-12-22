@@ -48,6 +48,7 @@ struct Store {
     targets: Vec<Sym>,
     files: Vec<u32>,
     areas: Vec<Area>,
+    bare: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +90,7 @@ struct Piece {
     first_line: Option<First>,
     lines: Part,
     frame: Part,
+    bare: Part,
 }
 
 fn put_varint(out: &mut Vec<u8>, mut v: u32) {
@@ -172,8 +174,11 @@ impl Writer<'_, '_, '_, '_> {
 
 impl Store {
     fn add(&mut self, arch: Arch, store: usize, decl: &FuncDecl, code: &Code, cursor: &mut Cursor<'_, '_>, with_debug_info: bool) -> (Option<Piece>, Shape) {
-        let (targets, files, areas) = (self.targets.len(), self.files.len(), self.areas.len());
+        let (targets, files, areas, bare) = (self.targets.len(), self.files.len(), self.areas.len(), self.bare.len());
         self.targets.extend(targets_of(code));
+        if code.unwind != 0 {
+            self.bare.extend(&code.unframed);
+        }
         let mut writer = Writer { store: self, areas, cursor };
         let start = writer.store.bytes.len();
         let first_trap = writer.traps(code);
@@ -197,6 +202,7 @@ impl Store {
             first_line,
             lines,
             frame,
+            bare: Part::since(bare, &self.bare),
         };
         let shape = Shape {
             code: size(code.bytes.len()),
@@ -366,6 +372,9 @@ impl Pieces {
         self.piece(f).is_some()
     }
 
+    pub(crate) fn bare(&self, f: FuncId) -> &[(u32, u32)] {
+        self.piece(f).map_or(&[], |(piece, store)| piece.bare.of(&store.bare))
+    }
     pub(crate) fn traps(&self, f: FuncId, offset: u32, start: &mut Vec<u8>) -> &[u8] {
         let (piece, store) = self.piece(f).expect("what is linked has a piece");
         piece.put_traps(offset, self.lines_moved(f), start);

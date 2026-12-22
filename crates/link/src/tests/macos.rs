@@ -351,6 +351,31 @@ fn large_programs_link_identically_on_every_run() {
 }
 
 #[test]
+fn code_without_a_frame_is_told_to_unwinders() {
+    let mut c = exits_with(0);
+    let user = c.asm("user", |a| {
+        a.nop();
+        a.nop();
+        enter(a);
+        a.b_sym(Sym::Func(FuncId(0)));
+        a.nop();
+    });
+    let size = c.at(user).bytes.len() as u32;
+    c.at(user).unwind = abi::UNWIND_FRAME;
+    c.at(user).unframed = vec![(0, 8), (size - 4, size)];
+    c.module.entry = Some(user);
+    let path = written(&c.link(Options::default()).unwrap(), "bare");
+    let told = |args: &[&str]| String::from_utf8(Command::new("/usr/bin/xcrun").args(args).arg(&path).output().unwrap().stdout).unwrap();
+    let (names, table) = (told(&["nm"]), told(&["objdump", "--macho", "--unwind-info"]));
+    std::fs::remove_file(&path).unwrap();
+    let start = u64::from_str_radix(names.lines().find_map(|l| l.strip_suffix(" t user")).unwrap(), 16).unwrap() & 0xffff_ffff;
+    let at = |offset: u32, encoding: u32| format!("function offset=0x{:08x}, encoding=0x{encoding:08x}", start as u32 + offset);
+    for wanted in [at(0, abi::UNWIND_FRAMELESS), at(8, abi::UNWIND_FRAME), at(size - 4, abi::UNWIND_FRAMELESS)] {
+        assert!(table.contains(&wanted), "{wanted} is not in\n{table}");
+    }
+}
+
+#[test]
 fn large_address_spaces_end_with_an_error() {
     let mut c = exits_with(3);
     let user = c.asm("user", |a| {

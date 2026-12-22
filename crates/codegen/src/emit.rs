@@ -31,7 +31,7 @@ pub struct Emitter<'a, M: Machine> {
     blocks: Label,
     trap_labels: Vec<Label>,
     trap_of: Vec<u32>,
-    trap_list: Vec<u32>,
+    trap_list: Vec<(u32, bool)>,
     pub framed: bool,
     pub loc: [Loc; 24],
     pub callees: Vec<FuncId>,
@@ -69,7 +69,7 @@ where
         frame,
         blocks,
         trap_labels: vec![],
-        trap_of: vec![u32::MAX; f.traps.len()],
+        trap_of: vec![u32::MAX; 2 * f.traps.len()],
         trap_list: vec![],
         framed: false,
         loc: [Loc::None; 24],
@@ -131,7 +131,12 @@ where
             }
         }
         for k in 0..self.trap_list.len() {
-            let (code, span) = self.f.traps[self.trap_list[k] as usize];
+            let (t, framed) = self.trap_list[k];
+            let (code, span) = self.f.traps[t as usize];
+            if framed == unframed {
+                unframed = !framed;
+                self.asm.mark_frame(framed);
+            }
             self.asm.bind(self.trap_labels[k]);
             self.asm.trap(code, span);
         }
@@ -140,17 +145,18 @@ where
         Label(self.blocks.0 + n)
     }
     pub fn trap_label(&mut self, t: u32) -> Label {
-        if self.trap_of[t as usize] == u32::MAX {
-            let key = self.f.traps[t as usize];
-            let k = self.trap_list.iter().position(|&x| self.f.traps[x as usize] == key).unwrap_or_else(|| {
-                self.trap_list.push(t);
+        let place = 2 * t as usize + self.framed as usize;
+        if self.trap_of[place] == u32::MAX {
+            let key = (self.f.traps[t as usize], self.framed);
+            let k = self.trap_list.iter().position(|&(x, framed)| (self.f.traps[x as usize], framed) == key).unwrap_or_else(|| {
+                self.trap_list.push((t, self.framed));
                 let l = self.asm.label();
                 self.trap_labels.push(l);
                 self.trap_list.len() - 1
             });
-            self.trap_of[t as usize] = k as u32;
+            self.trap_of[place] = k as u32;
         }
-        self.trap_labels[self.trap_of[t as usize] as usize]
+        self.trap_labels[self.trap_of[place] as usize]
     }
 
     fn node(&mut self, node: &Node, next: Option<u32>, lay: &Layout) {

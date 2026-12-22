@@ -5,6 +5,24 @@ const REGULAR_PAGE: u32 = 2;
 const HEADER: usize = 28;
 const INDEX_ENTRY: usize = 12;
 
+const WITHOUT_FRAME: u32 = 0x0200_0000;
+
+pub fn of_function(start: u32, size: u32, unwind: u32, bare: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut of = vec![];
+    let mut at = 0;
+    for &(from, to) in bare {
+        if from > at {
+            of.push((start + at, unwind));
+        }
+        of.push((start + from, WITHOUT_FRAME));
+        at = to;
+    }
+    if at < size {
+        of.push((start + at, unwind));
+    }
+    of
+}
+
 pub struct Ranges {
     of: Vec<(u32, u32)>,
 }

@@ -1,6 +1,6 @@
 use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, plan, text_alignment};
 use crate::pieces::Pieces;
-use crate::unwind::Ranges;
+use crate::unwind::{Ranges, of_function};
 use crate::{LinkError, Options, Program, signature, start};
 use dream_base::FxHashMap;
 use dream_ir::Sym;
@@ -263,7 +263,10 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let Plan { live, ref text, readonly_size, .. } = plan;
     let imports = Imports::new(p, &plan);
     let start_size = start::code(p.target.arch).len();
-    let unwind = Ranges::new(std::iter::once((0, 0)).chain(text.functions.iter().map(|f| (f.offset, pieces.shape(f.function).unwind))));
+    let unwind = Ranges::new(std::iter::once((0, 0)).chain(text.functions.iter().flat_map(|f| {
+        let shape = pieces.shape(f.function);
+        of_function(f.offset, shape.code, shape.unwind, pieces.bare(f.function))
+    })));
     let alignment = largest_alignment(p, live).max(64);
 
     let commands_size = size_of_commands(if options.debug_info { DEBUG_SECTIONS.len() } else { 0 });
