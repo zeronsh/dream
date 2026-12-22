@@ -252,6 +252,30 @@ pub fn par_convert<T: Send, U: Send>(items: Vec<T>, grain: usize, f: impl Fn(usi
     par_map(n, grain, |i| f(i, unsafe { t.0.add(i).read() }))
 }
 
+pub fn par_unzip<T: Send, A: Send, B: Send, C: Send>(items: Vec<T>, grain: usize, f: impl Fn(usize, T) -> (A, B, C) + Sync) -> (Vec<A>, Vec<B>, Vec<C>) {
+    struct Taken<T>(*mut T);
+    unsafe impl<T: Send> Sync for Taken<T> {}
+    let mut items = items;
+    let taken = Taken(items.as_mut_ptr());
+    let t = &taken;
+    let n = items.len();
+    let (mut of_b, mut of_c) = (vec![], vec![]);
+    unsafe { items.set_len(0) };
+    let of_a = collect(n, |put_a| {
+        of_b = collect(n, |put_b| {
+            of_c = collect(n, |put_c| {
+                par_for(n, grain, |i| {
+                    let (a, b, c) = f(i, unsafe { t.0.add(i).read() });
+                    put_a(i, a);
+                    put_b(i, b);
+                    put_c(i, c);
+                })
+            })
+        })
+    });
+    (of_a, of_b, of_c)
+}
+
 fn collect<T: Send>(n: usize, fill: impl FnOnce(&(dyn Fn(usize, T) + Sync))) -> Vec<T> {
     struct Out<T>(*mut T);
     unsafe impl<T: Send> Sync for Out<T> {}
@@ -390,6 +414,15 @@ mod tests {
             let items: Vec<String> = (0..n).map(|i| i.to_string()).collect();
             let doubled = super::par_convert(items, 3, |i, s| (i, s.clone() + &s));
             assert!(doubled.len() == n && doubled.iter().enumerate().all(|(i, d)| *d == (i, format!("{i}{i}"))));
+        }
+    }
+
+    #[test]
+    fn every_item_gives_three() {
+        for n in [0, 1, 7, 1000] {
+            let items: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+            let (a, b, c) = super::par_unzip(items, 3, |i, s| (i, s.len(), s));
+            assert!(a.len() == n && (0..n).all(|i| (a[i], b[i], &c[i]) == (i, i.to_string().len(), &i.to_string())));
         }
     }
 

@@ -93,13 +93,34 @@ pub struct Shared {
     pub images: Mutex<FxHashMap<ConstKey, (Image, Arc<Reads>)>>,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct StackNeeds {
+    of: FxHashMap<FuncId, GlobalId>,
+    functions: FxHashMap<GlobalId, FuncId>,
+}
+impl StackNeeds {
+    pub fn add(&mut self, f: FuncId, g: GlobalId) {
+        self.of.insert(f, g);
+        self.functions.insert(g, f);
+    }
+    pub fn global(&self, f: FuncId) -> Option<GlobalId> {
+        self.of.get(&f).copied()
+    }
+    pub fn function(&self, g: GlobalId) -> Option<FuncId> {
+        self.functions.get(&g).copied()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (FuncId, GlobalId)> {
+        self.of.iter().map(|(f, g)| (*f, *g))
+    }
+}
+
 #[derive(Default)]
 pub struct Tables {
     pub(crate) insts: [Mutex<FxHashMap<InstKey, FuncId>>; SHARDS],
     pub(crate) table: RwLock<Vec<&'static Inst>>,
     pub(crate) globals: Mutex<Globals>,
     pub(crate) consts: Mutex<FxHashMap<ConstKey, (Option<GlobalId>, Arc<Reads>)>>,
-    pub stack_needs: Mutex<Vec<(FuncId, GlobalId)>>,
+    pub(crate) stack_needs: Mutex<StackNeeds>,
     pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
 }
 impl Tables {
@@ -226,12 +247,12 @@ impl<'a> Cx<'a> {
     }
     pub fn stack_need(&self, f: FuncId) -> GlobalId {
         let mut needs = self.t.stack_needs.lock().unwrap();
-        if let Some(n) = needs.iter().find(|n| n.0 == f) {
-            return n.1;
+        if let Some(g) = needs.global(f) {
+            return g;
         }
         let g = self.reserve_global();
         self.fill_global(g, Global { data: vec![0; 8], align_log2: 3, writable: true, ..Global::default() });
-        needs.push((f, g));
+        needs.add(f, g);
         g
     }
     pub fn bytes_global(&self, b: &[u8]) -> GlobalId {

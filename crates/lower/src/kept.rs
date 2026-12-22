@@ -1,4 +1,4 @@
-use crate::cx::{ConstKey, Cx, Globals, LangIds, Shared, Tables};
+use crate::cx::{ConstKey, Cx, Globals, LangIds, Shared, StackNeeds, Tables};
 use crate::entry::{self, Compiled};
 use crate::{Opts, run_queue};
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap};
@@ -90,7 +90,9 @@ impl Kept {
             crate::renumber(&mut m.f, found).is_some()
         });
         let needs = self.t.stack_needs.get_mut().unwrap();
-        *needs = needs.iter().filter_map(|(f, g)| Some((of_func(*f)?, of_global(*g)?))).collect();
+        let mut moved = StackNeeds::default();
+        needs.iter().filter_map(|(f, g)| Some((of_func(f)?, of_global(g)?))).for_each(|(f, g)| moved.add(f, g));
+        *needs = moved;
 
         let mut names = FxHashSet::default();
         names.extend(module.decls.iter_enumerated().map(|(f, d)| d.name[..self.written.get(&f).copied().unwrap_or(d.name.len())].to_owned()));
@@ -209,7 +211,7 @@ impl Kept {
                     },
                     Sym::Global(g) if seen.insert(g) => {
                         work.extend(cx.t.globals.lock().unwrap().list[g.0 as usize].relocs.iter().map(|r| r.1));
-                        work.extend(cx.t.stack_needs.lock().unwrap().iter().filter(|n| n.1 == g).map(|n| Sym::Func(n.0)));
+                        work.extend(cx.t.stack_needs.lock().unwrap().function(g).map(Sym::Func));
                     }
                     _ => {}
                 }
@@ -270,8 +272,8 @@ impl Kept {
         }
         done.sort_by_key(|d| d.0);
         let mut globals = std::mem::take(&mut cx.t.globals.get_mut().unwrap().list);
-        for (f, g) in cx.t.stack_needs.get_mut().unwrap() {
-            globals[g.0 as usize].name = crate::need_name(&module.decls[*f].name);
+        for (f, g) in cx.t.stack_needs.get_mut().unwrap().iter() {
+            globals[g.0 as usize].name = crate::need_name(&module.decls[f].name);
         }
         module.globals.raw = globals;
         Some(Again { functions: done, order, renamed })

@@ -47,6 +47,10 @@ fn parts_of_one_text(n: usize) -> Files {
 fn long_sum(n: usize) -> Files {
     main_of("", &format!("    let x = seed{}\n    Out.println(\"{{x}}\")\n", many(n, |i| format!(" +% {i}"))))
 }
+fn many_tasks(n: usize) -> Files {
+    let start = many(n, |i| format!("    let t{i} = Io.spawn(|| {{ {i}u32 }})\n    x = x +% Io.wait(move t{i})\n"));
+    vec![("main.dream".into(), format!("fn main()\n    needs Out, Io\n{{\n    var x = 1u32\n{start}    Out.println(\"{{x}}\")\n}}\n"))]
+}
 fn long_condition(n: usize) -> Files {
     main_of("", &format!("    let x = seed == 9{}\n    Out.println(\"{{x}}\")\n", many(n, |i| format!(" || seed == {}", i * 3 + 11))))
 }
@@ -339,7 +343,7 @@ const SHAPES: &[Shape] = &shapes! {
     variants 300 arms_of_numbers 800 arms_of_texts 300 arms_of_texts_alike 200 arms_of_ranges 300 arms_within_ranges 300 arms_with_guards 300 guards_between_arms 200 guards_within_ranges 200 arms_of_pairs 400 columns_of_a_match 8 uses_of_the_next_module 50 modules 100
     locals 1000 shadowed 1000 inferred_later 500 blocks_in_a_row 600 loops 200
     live_values 600 live_across_branches 300 changed_in_a_loop 200 changed_in_branches 200 moved_values 150 borrowed_parts 200 checked_indices 300
-    contracts 100 assertions 100 instances 200 nested_type 200 closures 200 iterators 50 failures 300 services 60 defers 150
+    contracts 100 assertions 100 instances 200 nested_type 200 closures 200 many_tasks 50 iterators 50 failures 300 services 60 defers 150
     table_made_early 2000 macro_calls 60 one_large_macro_call 50 tests 200 nested_blocks 20
     returns_past_values 80 failures_past_values 80 implementations_alike 150 methods_alike 150 methods_of_one_type 300 proofs_in_a_chain 300 calls_in_a_circle 100 loops_with_proofs 40
     generic_depth 30 calls_through_types 6 parameters 100 nested_loops 12 breaks_out_of_a_loop 200 questions 200 nested_closures 6 work_before_the_program_runs 100

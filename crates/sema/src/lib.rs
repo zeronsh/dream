@@ -235,6 +235,15 @@ fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Ve
     }
 }
 
+#[derive(Default)]
+struct Several {
+    bodies: Vec<(DefId, Option<Box<Body>>)>,
+    refs: Vec<DefId>,
+    diags: Vec<(DefId, Diag)>,
+    hidden: Vec<(DefId, Ty)>,
+    needed: Vec<(DefId, Vec<Ty>)>,
+}
+
 fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId, Diag)>) {
     let n = cx.p.defs.len();
     let mut seen = BitSet::new(n);
@@ -273,21 +282,30 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         let chunk = 32;
         let results = dream_base::par::par_map(work.len().div_ceil(chunk), 1, |i| {
             let mut scratch = body::Scratch::default();
-            work[i * chunk..work.len().min((i + 1) * chunk)].iter().map(|d| (*d, body::check_body(this, *d, &mut scratch))).collect::<Vec<_>>()
+            let mut all = Several::default();
+            for d in &work[i * chunk..work.len().min((i + 1) * chunk)] {
+                let c = body::check_body(this, *d, &mut scratch);
+                all.bodies.push((*d, c.body));
+                all.refs.extend(c.refs);
+                all.diags.extend(c.diags.into_iter().map(|x| (*d, x)));
+                all.hidden.extend(c.hidden.map(|h| (*d, h)));
+                if !c.needs.is_empty() {
+                    all.needed.push((*d, c.needs));
+                }
+            }
+            all
         });
         work.clear();
         let mut reveal = vec![];
         let mut needed = vec![];
-        for (d, c) in results.into_iter().flatten() {
-            diags.extend(c.diags.into_iter().map(|x| (d, x)));
-            bodies[d] = c.body;
-            if !c.needs.is_empty() {
-                needed.push((d, c.needs));
+        for all in results {
+            diags.extend(all.diags);
+            needed.extend(all.needed);
+            reveal.extend(all.hidden);
+            for (d, body) in all.bodies {
+                bodies[d] = body;
             }
-            if let Some(h) = c.hidden {
-                reveal.push((d, h));
-            }
-            for r in c.refs {
+            for r in all.refs {
                 if !seen.insert(r.0 as usize) {
                     continue;
                 }

@@ -55,7 +55,7 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: b
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {
     let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, store.filter(|_| !o.validate)))?;
-    timings.work(code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
+    timings.measured(|| code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
         let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu.get(), &code))?;
         eprint!("{report}");

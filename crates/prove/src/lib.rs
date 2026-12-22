@@ -241,7 +241,8 @@ impl Proof {
 }
 
 pub fn prove_each<'p>(sh: &'p Shared<'p>, defs: &[DefId], options: Options, cache: Option<&dyn ProofCache>) -> (Vec<(DefId, Proof, Evidence)>, keys::Closures) {
-    let work: Vec<DefId> = defs.iter().copied().filter(|d| options.optimize || !sh.is_std(*d) && sh.owes_proof(*d)).collect();
+    let owed = par_map(defs.len(), 256, |i| options.optimize || !sh.is_std(defs[i]) && sh.owes_proof(defs[i]));
+    let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
     let (keys, closures) = cache.map_or_else(Default::default, |_| separately(|| keys::keys(sh, &work, options.optimize as u64)).0);
     let known = |prover: &mut Prover<'p>, i: usize| {

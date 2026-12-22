@@ -110,7 +110,7 @@ fn clean(o: &Options) -> Result<ExitCode, String> {
 }
 
 fn compile(o: &Options) -> Result<ExitCode, String> {
-    let mut timings = Timings::start();
+    let mut timings = Timings::start(o.time);
     let result = compile_timed(o, &mut timings);
     if o.command == Command::Fix {
         fix::apply()?;
@@ -182,7 +182,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let main = loader.loaded.asts.len();
     timings.phase("parse", || loader.load(&files, &[]))?;
     let mut loaded = ManuallyDrop::new(loader.loaded);
-    timings.work(loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
+    timings.measured(|| loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
     loaded.stamps.push(root.clone());
     if let (Some(ast), Some(file)) = (loaded.asts.get(main), loaded.sources.files.get(main)) {
         if o.emit.contains(&Emit::Tokens) {
@@ -368,7 +368,7 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
         return Ok(if diagnostics::hold(diags, sources) { Built::Nothing } else { Built::Printed });
     }
     let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &*program, sources, lower_options(o)));
-    timings.work(generate::instruction_count(&module), "insts");
+    timings.measured(|| generate::instruction_count(&module), "insts");
     if diagnostics::report(&diags, sources) {
         return Ok(Built::Nothing);
     }
@@ -393,6 +393,8 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
     let (program, code, pieces) = image::within(Zone::Scratch, || generate::executable(o, &module, sources, store, output, timings))?;
     if keep && diags.is_empty() && let Some(lowered) = lowered {
         *results = Some(Results { checked, module, code, pieces, found, borrows, proofs: proven.kept, lowered, optimized });
+    } else {
+        std::mem::forget((module, code, pieces, borrows, proven.kept, lowered, optimized));
     }
     Ok(Built::Program(program))
 }

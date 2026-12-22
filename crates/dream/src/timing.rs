@@ -9,12 +9,13 @@ struct Phase {
 
 pub struct Timings {
     start: Instant,
+    wanted: bool,
     phases: Vec<Phase>,
 }
 
 impl Timings {
-    pub fn start() -> Timings {
-        Timings { start: Instant::now(), phases: vec![] }
+    pub fn start(wanted: bool) -> Timings {
+        Timings { start: Instant::now(), wanted, phases: vec![] }
     }
     pub fn phase<T>(&mut self, name: &'static str, run: impl FnOnce() -> T) -> T {
         let start = Instant::now();
@@ -23,8 +24,11 @@ impl Timings {
         result
     }
     pub fn work(&mut self, amount: usize, unit: &'static str) {
-        if let Some(p) = self.phases.last_mut() {
-            p.work = Some((amount as u64, unit));
+        self.measured(|| amount, unit);
+    }
+    pub fn measured(&mut self, amount: impl FnOnce() -> usize, unit: &'static str) {
+        if self.wanted && let Some(p) = self.phases.last_mut() {
+            p.work = Some((amount() as u64, unit));
         }
     }
     pub fn table(&self) -> String {

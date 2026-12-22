@@ -11,12 +11,12 @@ use std::process::ExitCode;
 pub fn run(o: &Options) -> Result<ExitCode, String> {
     let [input] = &o.inputs[..] else { return Err("`dream ir` takes one file".into()) };
     generate::check_target(o)?;
-    let mut timings = Timings::start();
+    let mut timings = Timings::start(o.time);
     let text = std::fs::read_to_string(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
     let mut module = timings.phase("parse", || dream_ir::parse::parse_module(&text)).map_err(|e| format!("{}: {e}", input.display()))?;
     timings.work(text.len(), "bytes");
     timings.phase("verify", || dream_ir::verify::module(&module)).map_err(|e| format!("{}: {e}", input.display()))?;
-    timings.work(generate::instruction_count(&module), "insts");
+    timings.measured(|| generate::instruction_count(&module), "insts");
     generate::optimize(o, &mut module, &mut timings, false);
     if o.engine == Engine::Interpreter {
         return interpret::run(&module, &SourceMap::default(), &o.program_args, false, &|_| None);

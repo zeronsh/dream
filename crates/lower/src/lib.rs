@@ -22,7 +22,7 @@ mod ssa;
 mod text;
 
 pub use cx::Opts;
-use cx::{Cx, InstKey, Part};
+use cx::{Cx, InstKey, Part, StackNeeds};
 pub use homes::{Home, Inside, Mark, Record, scopes};
 pub use kept::Kept;
 pub use show::{Memory, Recorded};
@@ -200,7 +200,7 @@ pub(crate) fn uses_of(f: &Function) -> Vec<Sym> {
     found
 }
 
-pub(crate) fn order(root: FuncId, functions: usize, globals: &[Global], needs: &[(FuncId, GlobalId)], mut each: impl FnMut(FuncId, &mut Vec<Sym>)) -> (Vec<FuncId>, Vec<GlobalId>) {
+pub(crate) fn order(root: FuncId, functions: usize, globals: &[Global], needs: &StackNeeds, mut each: impl FnMut(FuncId, &mut Vec<Sym>)) -> (Vec<FuncId>, Vec<GlobalId>) {
     let (mut order, mut kept) = (vec![], vec![]);
     let mut seen = (BitSet::new(functions), BitSet::new(globals.len()));
     let mut work = vec![Sym::Func(root)];
@@ -214,7 +214,7 @@ pub(crate) fn order(root: FuncId, functions: usize, globals: &[Global], needs: &
             Sym::Global(g) if seen.1.insert(g.0 as usize) => {
                 kept.push(g);
                 work.extend(globals[g.0 as usize].relocs.iter().map(|r| r.1));
-                work.extend(needs.iter().filter(|n| n.1 == g).map(|n| Sym::Func(n.0)));
+                work.extend(needs.function(g).map(Sym::Func));
             }
             _ => {}
         }
@@ -240,9 +240,12 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     }
     let globals = &cx.t.globals.lock().unwrap().list;
     let needs = cx.t.stack_needs.lock().unwrap().clone();
-    let (mut uses, mut starts) = (vec![], vec![0]);
+    let (mut uses, mut starts, mut with_sigs) = (vec![], vec![0], vec![]);
     let (order, kept) = order(root, table.len(), globals, &needs, |f, work| {
         if let Some(c) = &table[f.0 as usize] {
+            if !c.sigs.is_empty() {
+                with_sigs.push(f);
+            }
             uses.extend_from_slice(&c.uses);
             work.extend_from_slice(&c.uses);
         }
@@ -255,15 +258,13 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
 
     let mut m = Module::default();
     let mut sigs: FxHashMap<Sig, SigId> = FxHashMap::default();
-    let ordered: Vec<(FuncId, Option<Box<Compiled>>, Vec<SigId>)> = order
-        .iter()
-        .map(|f| {
-            let c = table[f.0 as usize].take();
-            let ids = c.iter().flat_map(|c| &c.sigs).map(|s| *sigs.entry(s.clone()).or_insert_with(|| m.sigs.push(s.clone()))).collect();
-            (*f, c, ids)
-        })
-        .collect();
-    let made = dream_base::par::par_convert(ordered, FUNCTIONS_PER_TASK, |_, (f, c, ids)| {
+    let mut sig_ids: FxHashMap<FuncId, Vec<SigId>> = FxHashMap::default();
+    for f in with_sigs {
+        let ids = table[f.0 as usize].iter().flat_map(|c| &c.sigs).map(|s| *sigs.entry(s.clone()).or_insert_with(|| m.sigs.push(s.clone())));
+        sig_ids.insert(f, ids.collect());
+    }
+    let ordered: Vec<(FuncId, Option<Box<Compiled>>)> = order.iter().map(|f| (*f, table[f.0 as usize].take())).collect();
+    let (decls, bodies, reads) = dream_base::par::par_unzip(ordered, FUNCTIONS_PER_TASK, |_, (f, c)| {
         let inst = cx.inst_of(f);
         let span = cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span);
         let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.clone(), attrs: inst.abi.attrs, span };
@@ -275,7 +276,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
                 Sym::Global(g) => Sym::Global(global[g.0 as usize]),
             })
         });
-        if !ids.is_empty() {
+        if let Some(ids) = sig_ids.get(&f) {
             callees(&mut body, |c| {
                 if let Callee::Indirect(_, s) = c {
                     *s = ids[s.0 as usize];
@@ -285,13 +286,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         (decl, Some(body), reads)
     });
     let mut written = FxHashMap::default();
-    let mut reads = Vec::with_capacity(order.len());
-    (m.decls, m.bodies) = (IndexVec::with_capacity(order.len()), IndexVec::with_capacity(order.len()));
-    for (decl, body, r) in made {
-        m.decls.push(decl);
-        m.bodies.push(body);
-        reads.push(r);
-    }
+    (m.decls, m.bodies) = (IndexVec::from_raw(decls), IndexVec::from_raw(bodies));
     for (f, number) in entry::repeated(&m.decls) {
         let name = &mut m.decls[f].name;
         written.insert(f, name.len());
@@ -305,8 +300,8 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
                 Sym::Global(g) => Sym::Global(global[g.0 as usize]),
             };
         }
-        d.name = match needs.iter().find(|n| n.1 == *g) {
-            Some((f, _)) => need_name(&m.decls[func[f.0 as usize]].name),
+        d.name = match needs.function(*g) {
+            Some(f) => need_name(&m.decls[func[f.0 as usize]].name),
             None => format!("data{k}"),
         };
         m.globals.push(d);
