@@ -1078,13 +1078,22 @@ struct Pipe {
     to: usize
 }
 
-fn open_pipe() -> Pipe
+fn open_any_pipe() -> Pipe
     fails IoError
 {
     var ends = [0i32; 2]
     let at = addr_of_mut(mut ends).cast<i32>()
     retrying(|| sys.open_pipe(at))?
     Pipe { from: at.load() as usize, to: at.add(1).load() as usize }
+}
+
+fn open_pipe() -> Pipe
+    fails IoError
+{
+    let pipe = open_any_pipe()?
+    if min(pipe.from, pipe.to) > 2 { return pipe }
+    defer close_pipe(Piped, pipe)
+    open_pipe()?
 }
 
 fn pipe_for(stream: Stream, shared: Pipe) -> Pipe
