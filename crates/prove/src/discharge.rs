@@ -66,6 +66,7 @@ const SETTLES_PER_LOOP: usize = 4;
 const MOST_PARTS: usize = 64;
 const SOLVER_CHECKS: u32 = 48;
 const MOST_CASES: u32 = 5;
+const SPLIT_AFTER: u64 = 100_000;
 const SOLVER_MISSES: u32 = 12;
 
 impl Engine {
@@ -369,17 +370,19 @@ impl Engine {
         self.by_cases(o, facts, limits, MOST_CASES)
     }
     fn by_cases(&mut self, o: &mut Ops, facts: &[T], limits: Limits, more: u32) -> Verdict {
-        for first in [Limits::BARE, Limits::NEAR, Limits::DEEP].into_iter().filter(|_| limits.depth > Limits::NEAR.depth) {
+        let (deeper, layered) = (limits.depth > Limits::NEAR.depth, o.layered);
+        let split = facts.last().filter(|_| deeper && more > 0).and_then(|goal| undecided(&o.ar, *goal));
+        for first in [Limits::BARE, Limits::NEAR, Limits::OPEN, Limits::DEEP].into_iter().filter(|l| deeper && (layered || [Limits::NEAR, Limits::DEEP].contains(l))) {
             if first.depth > Limits::NEAR.depth
-                && more > 0
-                && let Some(c) = facts.last().and_then(|goal| undecided(&o.ar, *goal))
+                && let Some(c) = split
             {
                 let other = o.ar.not(c);
                 let (here, there) = (given(&mut o.ar, facts, c), given(&mut o.ar, facts, other));
                 let verdict = self.by_cases(o, &here, limits, more - 1);
                 return if matches!(verdict, Verdict::Unsat) { self.by_cases(o, &there, limits, more - 1) } else { verdict };
             }
-            let verdict = self.attempt(o, facts, first);
+            let work = if layered && split.is_some() { first.work.min(SPLIT_AFTER) } else { first.work };
+            let verdict = self.attempt(o, facts, Limits { work, ..first });
             let done = match verdict {
                 Verdict::Unsat => true,
                 Verdict::Unknown(_) => !self.goes_farther(o),

@@ -29,7 +29,7 @@ impl Unfold for () {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Limits {
     pub conflicts: u32,
     pub rounds: u32,
@@ -48,6 +48,7 @@ impl Limits {
     pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4, large: true };
     pub const DEEP: Limits = Limits { conflicts: 1500, rounds: 200, instances: 600, work: 1_000_000, nodes: 6_000, depth: 4, large: false };
     pub const PART: Limits = Limits { large: true, ..Limits::DEEP };
+    pub const OPEN: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 4, large: true };
     pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1, large: false };
     pub const BARE: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 0, large: false };
     pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1, large: true };

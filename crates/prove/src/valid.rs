@@ -111,6 +111,7 @@ impl<'p> Ops<'p> {
             && ![ids.vec, ids.option, ids.result].contains(&d)
             && (self.sh.hides_its_parts(d) || self.contains_itself(t))
         {
+            self.layered = true;
             let goal = self.app(Key::Prim("valid", t.erase_views()), &[v], K::BOOL);
             out.push(Part { goal, from: None, clause: self.sh.p.defs[d].span, of: d, path });
             return;

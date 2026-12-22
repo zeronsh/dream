@@ -95,6 +95,7 @@ pub struct Ops<'p> {
     pub path: Vec<T>,
     pub depth: u32,
     pub in_math: bool,
+    pub layered: bool,
     pub raw: bool,
     pub proving: Option<DefId>,
     pub in_body: bool,
@@ -139,6 +140,7 @@ impl<'p> Ops<'p> {
             path: vec![],
             depth: 0,
             in_math: false,
+            layered: false,
             raw: false,
             proving: None,
             in_body: false,
@@ -149,6 +151,7 @@ impl<'p> Ops<'p> {
         }
     }
     pub fn reset(&mut self, bounds: Vec<Bound>, raw: bool) {
+        self.layered = false;
         self.ar.reset();
         self.bounds = bounds;
         self.kinds.clear();
@@ -989,7 +992,9 @@ impl<'p> Ops<'p> {
         }
         let k = if sig.flavor == FnFlavor::Ghost { self.math_kind(ret) } else { self.kind(ret) };
         let r = self.app(Key::Fn(def, targs), args, k);
-        if self.needs.is_some() && !self.in_math && self.sh.info(def).heavy {
+        let heavy = self.sh.info(def).heavy;
+        self.layered |= heavy;
+        if self.needs.is_some() && !self.in_math && heavy {
             let ran = self.ran(r);
             self.need(Need::NoOverflow, ran);
         }
@@ -1078,6 +1083,7 @@ impl<'p> Ops<'p> {
         found.is_some_and(|(im, _)| !p.impls[&im].methods.contains_key(&name))
     }
     pub fn ran(&mut self, call: T) -> T {
+        self.layered = true;
         self.app(Key::Prim("ran", Ty::UNIT), &[call], K::BOOL)
     }
     pub fn inline(&mut self, def: DefId, targs: Tys, args: &[T]) -> Option<T> {
