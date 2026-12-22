@@ -1,9 +1,13 @@
+pub mod alias;
 pub mod clone;
 pub mod loops;
 pub mod dce;
+pub mod edit;
 pub mod facts;
 pub mod fold;
+pub mod memory;
 pub mod pm;
+pub mod promote;
 pub mod simplify;
 pub mod summary;
 
@@ -45,7 +49,7 @@ pub struct Stats {
     pub timing: Timing,
 }
 
-const SCALAR: &[Pass] = &[simplify::SIMPLIFY, simplify::SIMPLIFY, simplify::SIMPLIFY_LATE];
+const SCALAR: &[Pass] = &[simplify::SIMPLIFY, promote::PROMOTE, simplify::SIMPLIFY, memory::MEMORY, simplify::SIMPLIFY, simplify::SIMPLIFY_LATE];
 
 pub fn optimize(m: &mut Module, opts: &Opts) -> Stats {
     let mut stats = Stats::default();

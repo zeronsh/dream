@@ -1,0 +1,722 @@
+use crate::alias::{Place, Pointers, Root, UNBOUNDED};
+use crate::edit::{Emitter, append_args};
+use crate::pm::{Body, Change, Pass};
+use dream_base::{BitSet, FxHashMap, List};
+use dream_ir::cfg::Cfg;
+use dream_ir::*;
+
+pub const MEMORY: Pass = Pass { name: "memory", run };
+
+const MAX_PLACES: usize = 512;
+const MAX_TABLE: usize = 1 << 20;
+
+#[derive(Clone, Copy)]
+struct Loc {
+    place: Place,
+    ty: Type,
+    loaded: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Event {
+    Load(u32, InstId),
+    Store(u32, InstId),
+    Fill(u32, u32, u64, InstId),
+    Copy(u32, u32, u32, InstId),
+    Effect(u32, u32),
+    Barrier,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Source {
+    Value(Value),
+    Part(Value, u32),
+    Byte(u8),
+}
+
+struct Memory<'a> {
+    f: &'a mut Function,
+    cfg: &'a Cfg,
+    ptrs: Pointers<'a>,
+    locs: Vec<Loc>,
+    ids: FxHashMap<(Value, i64, u64), u32>,
+    by_ptr: FxHashMap<Value, Vec<u32>>,
+    words: usize,
+    rows: Vec<u64>,
+    overlap: Vec<u32>,
+    contained: Vec<Vec<u32>>,
+    events: Vec<Event>,
+    ranges: Vec<(u32, u32)>,
+    gen_values: FxHashMap<(Block, u32), Source>,
+    made: Vec<u64>,
+    killed: Vec<u64>,
+    avail_in: Vec<u64>,
+    homes: Vec<Block>,
+}
+
+fn run(b: &mut Body) -> Change {
+    let cfg = b.cfg();
+    let mut accesses = 0;
+    for &x in &cfg.rpo {
+        for &i in &b.f.blocks[x].insts {
+            accesses += matches!(b.f.insts[i].op, Inst::Load(..) | Inst::Store(..)) as usize;
+        }
+    }
+    if accesses < 1 {
+        return Change::None;
+    }
+    let ptrs = Pointers::compute(&b.f, &cfg, b.cx);
+    let mut m = Memory {
+        f: &mut b.f,
+        cfg: &cfg,
+        ptrs,
+        locs: vec![],
+        ids: FxHashMap::default(),
+        by_ptr: FxHashMap::default(),
+        words: 0,
+        rows: vec![],
+        overlap: vec![],
+        contained: vec![],
+        events: vec![],
+        ranges: vec![],
+        gen_values: FxHashMap::default(),
+        made: vec![],
+        killed: vec![],
+        avail_in: vec![],
+        homes: vec![],
+    };
+    if !m.collect() {
+        return Change::None;
+    }
+    let changed = m.forward();
+    Change::insts(m.dead_stores() | changed)
+}
+
+fn has(row: &[u64], l: u32) -> bool {
+    row[l as usize / 64] >> (l % 64) & 1 != 0
+}
+fn set(row: &mut [u64], l: u32) {
+    row[l as usize / 64] |= 1 << (l % 64);
+}
+fn clear(row: &mut [u64], l: u32) {
+    row[l as usize / 64] &= !(1 << (l % 64));
+}
+
+impl Memory<'_> {
+    fn loc(&mut self, ptr: Value, off: i32, ty: Type, mem: Mem, load: bool) -> Option<u32> {
+        let size = ty.bytes() as u64;
+        let place = self.ptrs.place(ptr, off, size, mem);
+        if let Some(&l) = self.ids.get(&(ptr, off as i64, size)) {
+            let known = &mut self.locs[l as usize];
+            known.loaded |= load;
+            if known.ty == Type::B1 {
+                known.ty = ty;
+            }
+            known.place.frozen |= place.frozen;
+            if known.place.alias != place.alias {
+                known.place.alias = AliasId::NONE;
+            }
+            return Some(l);
+        }
+        if self.locs.len() >= MAX_PLACES.min(MAX_TABLE * 64 / self.f.blocks.len().max(1)) {
+            return None;
+        }
+        let l = self.locs.len() as u32;
+        self.locs.push(Loc { place, ty, loaded: load });
+        self.ids.insert((ptr, off as i64, size), l);
+        self.by_ptr.entry(ptr).or_default().push(l);
+        Some(l)
+    }
+
+    fn collect(&mut self) -> bool {
+        let cfg = self.cfg;
+        self.homes = vec![Block::NONE; self.f.insts.len()];
+        for &b in &cfg.rpo {
+            for k in 0..self.f.blocks[b].insts.len() {
+                let i = self.f.blocks[b].insts[k];
+                self.homes[i.0 as usize] = b;
+                match self.f.insts[i].op {
+                    Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => {
+                        self.loc(p, off, ty, m, true);
+                    }
+                    Inst::Store(v, p, off, m) if !m.has(Mem::VOLATILE) => {
+                        let ty = self.f.ty(v);
+                        self.loc(p, off, ty, m, false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if self.locs.is_empty() {
+            return false;
+        }
+        self.words = self.locs.len().div_ceil(64);
+        for l in 0..self.locs.len() {
+            let place = self.locs[l].place;
+            let row = self.row(&place, true);
+            self.overlap.push(row);
+            let same = &self.by_ptr[&place.ptr];
+            let inside = |m: &&u32| {
+                let q = &self.locs[**m as usize].place;
+                **m as usize != l && q.off >= place.off && q.off + q.size as i64 <= place.off + place.size as i64
+            };
+            let list = same.iter().filter(inside).copied().collect();
+            self.contained.push(list);
+        }
+        self.ranges = vec![(0, 0); self.f.blocks.len()];
+        for &b in &cfg.rpo {
+            let start = self.events.len() as u32;
+            for k in 0..self.f.blocks[b].insts.len() {
+                let i = self.f.blocks[b].insts[k];
+                self.event(i);
+            }
+            if let Term::Invoke { callee, args, .. } | Term::TailCall(callee, args) = self.f.blocks[b].term {
+                self.call(callee, args);
+            }
+            self.ranges[b.0 as usize] = (start, self.events.len() as u32);
+        }
+        true
+    }
+
+    fn row(&mut self, p: &Place, writes: bool) -> u32 {
+        let id = (self.rows.len() / self.words) as u32;
+        let at = self.rows.len();
+        self.rows.resize(at + self.words, 0);
+        for l in 0..self.locs.len() {
+            let q = &self.locs[l].place;
+            if !(writes && q.frozen) && self.ptrs.may_overlap(self.f, p, q) {
+                set(&mut self.rows[at..], l as u32);
+            }
+        }
+        id
+    }
+    fn row_of(&mut self, hit: impl Fn(&Self, &Place) -> bool) -> u32 {
+        let id = (self.rows.len() / self.words) as u32;
+        let at = self.rows.len();
+        self.rows.resize(at + self.words, 0);
+        for l in 0..self.locs.len() {
+            if hit(self, &self.locs[l].place) {
+                set(&mut self.rows[at..], l as u32);
+            }
+        }
+        id
+    }
+    fn empty_row(&mut self) -> u32 {
+        self.row_of(|_, _| false)
+    }
+    fn bits(&self, row: u32) -> &[u64] {
+        &self.rows[row as usize * self.words..(row as usize + 1) * self.words]
+    }
+
+    fn event(&mut self, i: InstId) {
+        let op = self.f.insts[i].op;
+        let len = |f: &Function, n: Value| f.as_iconst(n).map_or(UNBOUNDED / 2, |n| n as u64);
+        let bulk = |p: Value, n: u64| Place { ptr: p, off: 0, size: n, alias: AliasId::NONE, frozen: false };
+        let e = match op {
+            Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => match self.ids.get(&(p, off as i64, ty.bytes() as u64)) {
+                Some(&l) => Event::Load(l, i),
+                None => {
+                    let place = self.ptrs.place(p, off, ty.bytes() as u64, m);
+                    let (r, w) = (self.row(&place, false), self.empty_row());
+                    Event::Effect(r, w)
+                }
+            },
+            Inst::Store(v, p, off, m) if !m.has(Mem::VOLATILE) => {
+                let size = self.f.ty(v).bytes() as u64;
+                match self.ids.get(&(p, off as i64, size)) {
+                    Some(&l) => Event::Store(l, i),
+                    None => {
+                        let place = self.ptrs.place(p, off, size, m);
+                        let (r, w) = (self.empty_row(), self.row(&place, true));
+                        Event::Effect(r, w)
+                    }
+                }
+            }
+            Inst::MemSet(d, byte, n, _) => {
+                let n = len(self.f, n);
+                let w = self.row(&bulk(d, n), true);
+                match self.f.as_iconst(byte) {
+                    Some(k) => Event::Fill(w, k as u8 as u32, n, i),
+                    None => {
+                        let r = self.empty_row();
+                        Event::Effect(r, w)
+                    }
+                }
+            }
+            Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => {
+                let n = len(self.f, n);
+                let (r, w) = (self.row(&bulk(s, n), false), self.row(&bulk(d, n), true));
+                Event::Copy(r, w, n.min(u32::MAX as u64) as u32, i)
+            }
+            Inst::MemEq(a, b, n) | Inst::MemCmp(a, b, n) => {
+                let n = len(self.f, n);
+                let (x, y, w) = (self.row(&bulk(a, n), false), self.row(&bulk(b, n), false), self.empty_row());
+                self.events.push(Event::Effect(x, w));
+                Event::Effect(y, w)
+            }
+            Inst::Call(c, l) => return self.call(c, l),
+            Inst::Check(..) | Inst::Ck(..) => Event::Barrier,
+            Inst::Load(..) | Inst::Store(..) | Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..) | Inst::Fence(_) | Inst::Syscall(_) | Inst::SwitchStack { .. } => {
+                let mut used = vec![];
+                self.f.operands(&op, |v| used.push(v));
+                used.retain(|v| self.f.ty(*v).is_ptr());
+                let row = self.row_of(|m, q| {
+                    let anywhere = |v: &Value| Place { ptr: *v, off: i64::MIN / 4, size: UNBOUNDED / 2, alias: AliasId::NONE, frozen: false };
+                    !m.ptrs.private(m.ptrs.root(q.ptr)) || used.iter().any(|v| m.ptrs.may_overlap(m.f, &anywhere(v), q))
+                });
+                self.events.push(Event::Barrier);
+                Event::Effect(row, row)
+            }
+            _ => return,
+        };
+        self.events.push(e);
+    }
+    fn call(&mut self, c: Callee, args: List<Value>) {
+        let r = self.row_of(|m, q| m.ptrs.call_reads(m.f, c, args, q));
+        let w = self.row_of(|m, q| m.ptrs.call_writes(m.f, c, args, q));
+        self.events.push(Event::Barrier);
+        self.events.push(Event::Effect(r, w));
+    }
+
+    fn forward(&mut self) -> bool {
+        let (nb, w) = (self.f.blocks.len(), self.words);
+        let cfg = self.cfg;
+        self.made = vec![0; nb * w];
+        self.killed = vec![0; nb * w];
+        let mut exposed: Vec<(Block, u32, InstId, bool)> = vec![];
+        let mut replaced: Vec<(InstId, Source)> = vec![];
+        let mut dropped: Vec<InstId> = vec![];
+        let mut values: Vec<Option<Source>> = vec![None; self.locs.len()];
+        let mut aliases: FxHashMap<Value, Value> = FxHashMap::default();
+        for &b in &cfg.rpo {
+            let row = b.0 as usize * w;
+            let mut made = vec![0u64; w];
+            let mut killed = vec![0u64; w];
+            let mut early = true;
+            let (s, e) = self.ranges[b.0 as usize];
+            for k in s..e {
+                match self.events[k as usize] {
+                    Event::Load(l, i) => {
+                        if has(&made, l) {
+                            let src = values[l as usize].unwrap();
+                            if let Source::Value(v) = src {
+                                if self.f.ty(v) == self.f.ty(self.f.insts[i].first) {
+                                    let v = *aliases.get(&v).unwrap_or(&v);
+                                    aliases.insert(self.f.insts[i].first, v);
+                                }
+                            }
+                            replaced.push((i, src));
+                        } else {
+                            if !has(&killed, l) {
+                                exposed.push((b, l, i, early));
+                            }
+                            set(&mut made, l);
+                            values[l as usize] = Some(Source::Value(self.f.insts[i].first));
+                        }
+                    }
+                    Event::Store(l, i) => {
+                        let Inst::Store(v, ..) = self.f.insts[i].op else { unreachable!() };
+                        let v = *aliases.get(&v).unwrap_or(&v);
+                        if has(&made, l) && values[l as usize] == Some(Source::Value(v)) {
+                            dropped.push(i);
+                            continue;
+                        }
+                        let over = self.bits(self.overlap[l as usize]);
+                        for x in 0..w {
+                            made[x] &= !over[x];
+                            killed[x] |= over[x];
+                        }
+                        set(&mut made, l);
+                        values[l as usize] = Some(Source::Value(v));
+                        let place = self.locs[l as usize].place;
+                        let vt = self.f.ty(v);
+                        for &m in &self.contained[l as usize] {
+                            let q = &self.locs[m as usize];
+                            let at = (q.place.off - place.off) as u32;
+                            let scalar = !vt.is_vector() || matches!(q.place.size, 4 | 8) && !q.ty.is_vector();
+                            if q.loaded && q.place.size.is_power_of_two() && scalar && at as u64 % q.place.size == 0 {
+                                set(&mut made, m);
+                                values[m as usize] = Some(Source::Part(v, at));
+                            }
+                        }
+                    }
+                    Event::Fill(row, byte, n, i) => {
+                        let over = self.bits(row);
+                        for x in 0..w {
+                            made[x] &= !over[x];
+                            killed[x] |= over[x];
+                        }
+                        let Inst::MemSet(d, ..) = self.f.insts[i].op else { unreachable!() };
+                        if n < UNBOUNDED / 2 {
+                            for &m in self.by_ptr.get(&d).map_or(&[][..], |v| v) {
+                                let q = &self.locs[m as usize];
+                                if q.loaded && q.place.off >= 0 && q.place.off as u64 + q.place.size <= n {
+                                    set(&mut made, m);
+                                    values[m as usize] = Some(Source::Byte(byte as u8));
+                                }
+                            }
+                        }
+                    }
+                    Event::Copy(_, row, n, i) => {
+                        let (Inst::MemCopy(d, s, ..) | Inst::MemMove(d, s, ..)) = self.f.insts[i].op else { unreachable!() };
+                        let mut carried = vec![];
+                        for &m in self.by_ptr.get(&d).map_or(&[][..], |v| v) {
+                            let q = &self.locs[m as usize];
+                            if q.loaded && q.place.off >= 0 && q.place.off as u64 + q.place.size <= n as u64 {
+                                if let Some(&from) = self.ids.get(&(s, q.place.off, q.place.size)) {
+                                    if has(&made, from) {
+                                        carried.push((m, values[from as usize]));
+                                    }
+                                }
+                            }
+                        }
+                        let over = self.bits(row);
+                        for x in 0..w {
+                            made[x] &= !over[x];
+                            killed[x] |= over[x];
+                        }
+                        for (m, src) in carried {
+                            set(&mut made, m);
+                            values[m as usize] = src;
+                        }
+                    }
+                    Event::Effect(_, row) => {
+                        let over = self.bits(row);
+                        for x in 0..w {
+                            made[x] &= !over[x];
+                            killed[x] |= over[x];
+                        }
+                    }
+                    Event::Barrier => early = false,
+                }
+            }
+            for l in bits(&made) {
+                self.gen_values.insert((b, l), values[l as usize].unwrap());
+            }
+            self.made[row..row + w].copy_from_slice(&made);
+            self.killed[row..row + w].copy_from_slice(&killed);
+        }
+        self.availability();
+        let mut inserted: FxHashMap<Block, Vec<(InstId, u32)>> = FxHashMap::default();
+        if self.partially_redundant(&exposed, &mut inserted) {
+            self.availability();
+        }
+        let mut params: FxHashMap<(Block, u32), Value> = FxHashMap::default();
+        let mut order: Vec<(Block, u32)> = vec![];
+        for &(b, l, i, _) in &exposed {
+            if has(&self.avail_in[b.0 as usize * w..], l) {
+                let src = self.incoming(b, l, &mut params, &mut order);
+                replaced.push((i, src));
+            }
+        }
+        if replaced.is_empty() && dropped.is_empty() && inserted.is_empty() {
+            return false;
+        }
+        self.rewrite(replaced, dropped, inserted, params, order);
+        true
+    }
+
+    fn availability(&mut self) {
+        let w = self.words;
+        let cfg = self.cfg;
+        self.avail_in = vec![u64::MAX; self.f.blocks.len() * w];
+        self.avail_in[..w].fill(0);
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &b in &cfg.rpo[1..] {
+                for x in 0..w {
+                    let mut v = u64::MAX;
+                    for &p in &cfg.preds[b] {
+                        let r = p.0 as usize * w + x;
+                        v &= self.made[r] | self.avail_in[r] & !self.killed[r];
+                    }
+                    let at = &mut self.avail_in[b.0 as usize * w + x];
+                    changed |= *at != v;
+                    *at = v;
+                }
+            }
+        }
+    }
+    fn available_out(&self, b: Block, l: u32) -> bool {
+        let r = b.0 as usize * self.words..;
+        has(&self.made[r.clone()], l) || has(&self.avail_in[r.clone()], l) && !has(&self.killed[r], l)
+    }
+
+    fn partially_redundant(&mut self, exposed: &[(Block, u32, InstId, bool)], inserted: &mut FxHashMap<Block, Vec<(InstId, u32)>>) -> bool {
+        let cfg = self.cfg;
+        let mut any = false;
+        for &(b, l, i, early) in exposed {
+            let preds = &cfg.preds[b];
+            if preds.len() < 2 || has(&self.avail_in[b.0 as usize * self.words..], l) {
+                continue;
+            }
+            let Inst::Load(ty, ptr, off, mem) = self.f.insts[i].op else { unreachable!() };
+            if !early && !mem.has(Mem::DEREF) && !self.ptrs.dereferenceable(self.f, ptr, off as i64, ty.bytes() as u64) {
+                continue;
+            }
+            let lacking: Vec<Block> = preds.iter().copied().filter(|p| !self.available_out(*p, l)).collect();
+            if lacking.len() != 1 {
+                continue;
+            }
+            let p = lacking[0];
+            let home = match self.f.values[ptr].def {
+                Def::Inst(d, _) if crate::simplify::is_leaf(&self.f.insts[d].op) => Function::ENTRY,
+                Def::Inst(d, _) => self.homes[d.0 as usize],
+                Def::Param(h, _) => h,
+            };
+            if !matches!(self.f.blocks[p].term, Term::Jump(_)) || cfg.dominates(b, p) || !cfg.dominates(home, p) {
+                continue;
+            }
+            let n = self.f.make_inst(Inst::Load(ty, ptr, off, mem), &[ty], self.f.spans[i]);
+            inserted.entry(p).or_default().push((n, l));
+            set(&mut self.made[p.0 as usize * self.words..], l);
+            self.gen_values.insert((p, l), Source::Value(self.f.insts[n].first));
+            any = true;
+        }
+        any
+    }
+    fn incoming(&mut self, b: Block, l: u32, params: &mut FxHashMap<(Block, u32), Value>, order: &mut Vec<(Block, u32)>) -> Source {
+        let cfg = self.cfg;
+        let mut b = b;
+        loop {
+            if let [p] = cfg.preds[b] {
+                if let Some(s) = self.gen_values.get(&(p, l)) {
+                    return *s;
+                }
+                b = p;
+                continue;
+            }
+            let ty = self.locs[l as usize].ty;
+            let v = *params.entry((b, l)).or_insert_with(|| {
+                order.push((b, l));
+                self.f.add_param(b, ty)
+            });
+            return Source::Value(v);
+        }
+    }
+
+    fn rewrite(&mut self, replaced: Vec<(InstId, Source)>, dropped: Vec<InstId>, inserted: FxHashMap<Block, Vec<(InstId, u32)>>, mut params: FxHashMap<(Block, u32), Value>, mut order: Vec<(Block, u32)>) {
+        let cfg = self.cfg;
+        let mut edges: FxHashMap<(Block, Block), Vec<(Type, Source)>> = FxHashMap::default();
+        let mut k = 0;
+        while k < order.len() {
+            let (b, l) = order[k];
+            k += 1;
+            let ty = self.locs[l as usize].ty;
+            let mut last = Block::NONE;
+            for &p in &cfg.preds[b] {
+                if p == last {
+                    continue;
+                }
+                last = p;
+                let src = match self.gen_values.get(&(p, l)) {
+                    Some(s) => *s,
+                    None => self.incoming(p, l, &mut params, &mut order),
+                };
+                edges.entry((p, b)).or_default().push((ty, src));
+            }
+        }
+        let mut gone = BitSet::new(self.f.insts.len());
+        dropped.iter().for_each(|i| {
+            gone.insert(i.0 as usize);
+        });
+        let mut swap: FxHashMap<InstId, Source> = FxHashMap::default();
+        swap.extend(replaced);
+        let mut repl: FxHashMap<Value, Value> = FxHashMap::default();
+        let mut e = Emitter::new(self.f);
+        for &b in &cfg.rpo {
+            let insts = std::mem::take(&mut e.f.blocks[b].insts);
+            e.out = Vec::with_capacity(insts.len());
+            for i in insts {
+                if gone.contains(i.0 as usize) {
+                    continue;
+                }
+                if let Some(s) = swap.get(&i) {
+                    let first = e.f.insts[i].first;
+                    e.span = e.f.spans[i];
+                    let ty = e.f.ty(first);
+                    let v = materialize(&mut e, *s, ty);
+                    repl.insert(first, v);
+                    continue;
+                }
+                e.out.push(i);
+            }
+            if let Some(l) = inserted.get(&b) {
+                e.out.extend(l.iter().map(|i| i.0));
+            }
+            e.span = e.f.blocks[b].term_span;
+            let mut added: Vec<(Block, Vec<Value>)> = vec![];
+            let mut succ = vec![];
+            e.f.successors(b, |t| succ.push(t.block));
+            succ.dedup();
+            for s in succ {
+                if let Some(l) = edges.get(&(b, s)) {
+                    if !added.iter().any(|a| a.0 == s) {
+                        let vals = l.iter().map(|(ty, src)| materialize(&mut e, *src, *ty)).collect();
+                        added.push((s, vals));
+                    }
+                }
+            }
+            if !added.is_empty() {
+                append_args(e.f, b, |_, s| added.iter().find(|a| a.0 == s).map_or(vec![], |a| a.1.clone()));
+            }
+            let out = std::mem::take(&mut e.out);
+            e.f.blocks[b].insts = out;
+        }
+        e.flush_leaves();
+        let find = |mut v: Value| {
+            while let Some(n) = repl.get(&v) {
+                v = *n;
+            }
+            v
+        };
+        for &b in &cfg.rpo {
+            for k in 0..self.f.blocks[b].insts.len() {
+                let i = self.f.blocks[b].insts[k];
+                self.f.map_operands(i, find);
+            }
+            self.f.map_term_operands(b, find);
+        }
+        for ev in &mut self.events {
+            match *ev {
+                Event::Load(_, i) if swap.contains_key(&i) => *ev = Event::Barrier,
+                Event::Store(_, i) if gone.contains(i.0 as usize) => *ev = Event::Barrier,
+                _ => {}
+            }
+        }
+        for (b, l) in inserted {
+            for (i, id) in l {
+                let (s, n) = self.ranges[b.0 as usize];
+                let copied: Vec<Event> = self.events[s as usize..n as usize].to_vec();
+                let start = self.events.len() as u32;
+                self.events.extend(copied);
+                self.events.push(Event::Load(id, i));
+                self.ranges[b.0 as usize] = (start, self.events.len() as u32);
+            }
+        }
+    }
+
+    fn dead_stores(&mut self) -> bool {
+        let w = self.words;
+        let cfg = self.cfg;
+        let mut stores = false;
+        for e in &self.events {
+            stores |= matches!(e, Event::Store(..));
+        }
+        if !stores {
+            return false;
+        }
+        let mut frame = vec![0u64; w];
+        let mut private = vec![0u64; w];
+        for (l, loc) in self.locs.iter().enumerate() {
+            let root = self.ptrs.root(loc.place.ptr);
+            if matches!(root, Root::Slot(_)) {
+                set(&mut frame, l as u32);
+                if self.ptrs.private(root) {
+                    set(&mut private, l as u32);
+                }
+            }
+        }
+        let mut dead_in = vec![u64::MAX; self.f.blocks.len() * w];
+        let mut state = vec![0u64; w];
+        let out = |f: &Function, b: Block, dead_in: &[u64], state: &mut [u64]| {
+            state.fill(u64::MAX);
+            f.successors(b, |t| {
+                for x in 0..w {
+                    state[x] &= dead_in[t.block.0 as usize * w + x];
+                }
+            });
+            match f.blocks[b].term {
+                Term::Ret(_) | Term::Fail(_) => state.copy_from_slice(&frame),
+                Term::TailCall(..) => state.copy_from_slice(&private),
+                _ => {}
+            }
+        };
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &b in cfg.rpo.iter().rev() {
+                out(self.f, b, &dead_in, &mut state);
+                self.backward(b, &mut state, |_| {});
+                let at = &mut dead_in[b.0 as usize * w..(b.0 as usize + 1) * w];
+                if at != state {
+                    at.copy_from_slice(&state);
+                    changed = true;
+                }
+            }
+        }
+        let mut gone = vec![];
+        for &b in &cfg.rpo {
+            out(self.f, b, &dead_in, &mut state);
+            self.backward(b, &mut state, |i| gone.push(i));
+        }
+        if gone.is_empty() {
+            return false;
+        }
+        let mut dead = BitSet::new(self.f.insts.len());
+        gone.iter().for_each(|i| {
+            dead.insert(i.0 as usize);
+        });
+        for &b in &cfg.rpo {
+            self.f.blocks[b].insts.retain(|i| !dead.contains(i.0 as usize));
+        }
+        true
+    }
+
+    fn backward(&self, b: Block, dead: &mut [u64], mut kill: impl FnMut(InstId)) {
+        let (s, e) = self.ranges[b.0 as usize];
+        for ev in self.events[s as usize..e as usize].iter().rev() {
+            match *ev {
+                Event::Store(l, i) => {
+                    if has(dead, l) {
+                        kill(i);
+                        continue;
+                    }
+                    set(dead, l);
+                    self.contained[l as usize].iter().for_each(|m| set(dead, *m));
+                }
+                Event::Load(l, _) => {
+                    let over = self.bits(self.overlap[l as usize]);
+                    dead.iter_mut().zip(over).for_each(|(d, o)| *d &= !o);
+                    clear(dead, l);
+                }
+                Event::Effect(r, _) | Event::Copy(r, ..) => {
+                    let over = self.bits(r);
+                    dead.iter_mut().zip(over).for_each(|(d, o)| *d &= !o);
+                }
+                Event::Fill(..) | Event::Barrier => {}
+            }
+        }
+    }
+}
+
+fn materialize(e: &mut Emitter, s: Source, ty: Type) -> Value {
+    match s {
+        Source::Value(v) => e.coerce(v, ty),
+        Source::Part(v, at) => e.extract_bytes(v, at, ty),
+        Source::Byte(b) => {
+            if ty == Type::B1 {
+                return e.constant(ty, b as u64);
+            }
+            if ty.is_ptr() {
+                let v = e.constant(Type::I64, b as u64 * 0x0101_0101_0101_0101);
+                return e.coerce(v, ty);
+            }
+            e.constant(ty, b as u64 * 0x0101_0101_0101_0101)
+        }
+    }
+}
+
+fn bits(row: &[u64]) -> impl Iterator<Item = u32> + '_ {
+    row.iter().enumerate().flat_map(|(k, w)| {
+        let mut w = *w;
+        std::iter::from_fn(move || {
+            (w != 0).then(|| {
+                let b = w.trailing_zeros();
+                w &= w - 1;
+                k as u32 * 64 + b
+            })
+        })
+    })
+}
