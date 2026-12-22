@@ -214,6 +214,17 @@ fn long_loops_that_look_for_a_record_are_vectorized() {
 }
 
 #[test]
+fn what_a_view_holds_and_what_is_read_beside_it_make_vectors_safe() {
+    let m = parse::parse_module(include_str!("loops/views.ir")).unwrap();
+    for (name, wanted) in [("columns", true), ("between_two_others", true), ("after_both_others", false)] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        f.compact();
+        assert_eq!(f.values.iter().any(|v| v.ty.is_vector()), wanted, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
 fn rows_of_a_nest_are_computed_side_by_side() {
     let m = parse::parse_module(include_str!("loops/outer.ir")).unwrap();
     for (name, wanted) in [("row_sums", true), ("column_sums", true), ("quotients", true), ("smaller_ones", true), ("overlapping_rows", false), ("turned", true), ("met", false)] {

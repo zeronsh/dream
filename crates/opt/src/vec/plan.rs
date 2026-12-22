@@ -13,6 +13,7 @@ pub const WIDE_BITS: u32 = 32;
 const EXTENT_CLAMP: u64 = 1 << 40;
 const MAX_STRIDE: u64 = 1 << 20;
 const MAX_LIMITS: usize = 16;
+const NEAR: i64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CountSrc {
@@ -712,7 +713,11 @@ impl<'a> Planner<'a, '_> {
                 continue;
             }
             let same = |o: &&MemOp| o.base == m.base && o.stride == m.stride && o.ty.bytes() >= m.ty.bytes() && o.shape != Shape::Gather && self.unconditional(p, o.block);
-            let read = all.iter().any(|o| same(&o));
+            let turn = |o: &&MemOp| o.stride == m.stride && o.shape != Shape::Gather && self.unconditional(p, o.block);
+            let apart = |a: &Poly, b: &Poly| b.sub(a).and_then(|d| d.as_const()).is_some_and(|d| (0..NEAR).contains(&d));
+            let end = |o: &MemOp| o.base.plus(o.ty.bytes() as i64);
+            let between = || all.iter().filter(turn).any(|o| apart(&o.base, &m.base)) && all.iter().filter(turn).any(|o| apart(&end(m), &end(o)));
+            let read = all.iter().any(|o| same(&o)) || m.shape != Shape::Gather && between();
             if m.store.is_none() {
                 if !read && !self.speculable(p, m) {
                     no!("conditional load {}", f.insts[m.inst].first);

@@ -763,6 +763,14 @@ impl<'a> Scev<'a> {
         let settled = self.pending == 0 && self.open == 0;
         let facts = self.entry_facts(l);
         let (mut edges, mut spans) = (vec![], vec![]);
+        let n = self.n;
+        if let Some(shape) = &n.shape[l] {
+            for &(_, _, count, size) in n.valid.iter().filter(|v| n.cfg.dominates(v.0, shape.pre)) {
+                let count = self.poly(count);
+                edges.push((count, Poly::konst(i64::MAX / size as i64), false));
+                edges.push((Poly::konst(0), count, false));
+            }
+        }
         for x in facts.iter() {
             let ty = self.f.ty(x.a);
             let wide = ty.scalar_bits() == 64;
@@ -1076,6 +1084,9 @@ impl<'a> Scev<'a> {
             },
         }
     }
+    fn differs(&mut self, l: LoopId, p: &Poly, from: i64) -> bool {
+        self.prove(l, Cc::Ne, &p.plus(p.c.wrapping_neg()), &Poly::konst(from.wrapping_sub(p.c)))
+    }
     pub fn trip_from(&mut self, l: LoopId, cc: Cc, t0: Poly, d: i64, n: Poly, nowrap: bool, prior_exact: bool) -> Option<Trip> {
         let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
         let all = full(Type::I64, signed);
@@ -1159,7 +1170,10 @@ impl<'a> Scev<'a> {
             let limit = self.poly_range(&n, signed);
             let most = if d > 0 { limit.1 - r.0 } else { r.1 - limit.0 };
             if most >= u64::MAX as i128 {
-                return None;
+                let (low, high) = if d > 0 { (&t0, &n) } else { (&n, &t0) };
+                if !self.differs(l, high, all.1 as i64) && !self.differs(l, low, all.0 as i64) {
+                    return None;
+                }
             }
             if self.prove(l, cc, &t0, &n) {
                 let known = num.as_const().map(|c| c as u64 + 1);

@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 16] = [
+pub const KINDS: [(&str, fn(&mut Text)); 17] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -24,6 +24,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 16] = [
     ("truths", truths),
     ("ahead", ahead),
     ("aligned", aligned),
+    ("between", between),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -566,6 +567,56 @@ fn maybe(t: &mut Text) {
     let far = t.v("addr v0 + 512");
     let p = if t.r.chance(75) { &*g } else { "v0" };
     let r = t.v(format_args!("call @f({p}, {far}, {limit}, {n})"));
+    t.end(&r);
+}
+
+fn between(t: &mut Text) {
+    let ty = t.r.pick(&["i8", "i16", "i32", "i64", "i32"]);
+    let size = bytes(ty) as i64;
+    let count = t.r.range(9, 48) as i64;
+    let values: String = (0..count).map(|k| (0..size).map(|b| if b == 0 { format!("{:02x}", k * 7 % 100) } else { "00".into() }).collect::<String>()).collect();
+    t.globals = format!("global $t0 align 32 x{values}\n");
+    let (a, how) = (t.apart(30), t.callee());
+    t.func("f", &[("ptr", a), ("ptr", String::new()), ("i64", String::new()), ("i64", String::new())], "i64", how, "");
+    let (zero, one, none) = (t.i64(0), t.i64(1), t.int(ty, 0));
+    let [top, then, join, out] = t.labels();
+    let (from, last) = (t.r.range(0, 3) as i64, t.r.range(0, 3) as i64);
+    let middle = t.r.range(0, 6) as i64 - 3 + t.r.pick(&[0, 0, 0, 8]);
+    let start = t.i64(from.max(-middle));
+    t.line(format_args!("jump {top}({start}, {none})"));
+    let [i, sum] = t.names();
+    t.open_with(&top, &[(&i, "i64"), (&sum, ty)]);
+    let p = t.v(format_args!("addr v0 + {i} * {size}"));
+    let x = t.v(format_args!("load.{ty} {p} + {} align {size}", -from * size));
+    let y = t.v(format_args!("load.{ty} {p} + {} align {size}", last * size));
+    let found = t.add(&sum, &x);
+    let found = t.add(&found, &y);
+    let c = if t.r.chance(50) {
+        t.v(format_args!("cmp.ult {i}, v3"))
+    } else {
+        let rare = t.r.pick(&[7, 21, 42]);
+        let rare = t.int(ty, rare);
+        t.v(format_args!("cmp.eq {x}, {rare}"))
+    };
+    t.line(format_args!("br {c}, {then}, {join}({found})"));
+    t.open(&then);
+    let z = t.v(format_args!("load.{ty} {p} + {} align {size}", middle * size));
+    let more = t.add(&found, &z);
+    t.line(format_args!("jump {join}({more})"));
+    let [total] = t.names();
+    t.open_with(&join, &[(&total, ty)]);
+    let q = t.v(format_args!("addr v1 + {i} * {size}"));
+    t.line(format_args!("store {total}, {q} + 0 align {size}"));
+    let next = t.add(&i, &one);
+    let more = t.v(format_args!("cmp.ult {next}, v2"));
+    let kept = if t.r.chance(60) { &none } else { &total };
+    t.line(format_args!("br {more}, {top}({next}, {kept}), {out}"));
+    t.open(&out);
+    t.end(&zero);
+    t.main("");
+    let g = t.v("global $t0+0");
+    let (n, limit) = (t.i64((count - last).max(1)), t.i64((count - middle.max(0)).max(0)));
+    let r = t.v(format_args!("call @f({g}, v0, {n}, {limit})"));
     t.end(&r);
 }
 

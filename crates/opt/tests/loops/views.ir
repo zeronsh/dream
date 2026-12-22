@@ -1,0 +1,87 @@
+func @columns(v0: ptr noalias nonnull, v1: i64, v2: i64) {
+b0:
+  valid v0, v1 * 4
+  v3 = iconst.i64 0
+  v4 = cmp.ne v2, v3
+  br v4, b1, b3
+b1:
+  v5 = iconst.i64 1
+  v6 = shl v2, v5
+  jump b2(v3)
+b2(v7: i64):
+  v8 = cmp.ult v7, v1
+  check.bounds v8
+  v9 = addr v0 + v7 * 4 + 0
+  v10 = load.i32 v9 + 0 align 4
+  v11 = add v2, v7
+  v12 = cmp.ult v11, v1
+  check.bounds v12
+  v13 = addr v0 + v11 * 4 + 0
+  v14 = load.i32 v13 + 0 align 4
+  v15 = add v6, v7
+  v16 = cmp.ult v15, v1
+  check.bounds v16
+  v17 = addr v0 + v15 * 4 + 0
+  v18 = load.i32 v17 + 0 align 4
+  v19 = smin v10, v14
+  v20 = smax v10, v18
+  store v19, v9 + 0 align 4
+  store v20, v13 + 0 align 4
+  v21 = add v7, v5
+  v22 = cmp.ult v21, v2
+  br v22, b2(v21), b3
+b3:
+  ret
+}
+
+func @between_two_others(v0: ptr readonly nonnull, v1: ptr noalias nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 1
+  v4 = cmp.ult v3, v2
+  br v4, b1(v3), b4
+b1(v5: i64):
+  v6 = addr v0 + v5 * 1 + 0
+  v7 = load.i8 v6 + -1 align 1
+  v8 = load.i8 v6 + 1 align 1
+  v9 = add v7, v8
+  v10 = iconst.i8 2
+  v11 = cmp.eq v9, v10
+  br v11, b2, b3(v9)
+b2:
+  v12 = load.i8 v6 + 0 align 1
+  jump b3(v12)
+b3(v13: i8):
+  v14 = addr v1 + v5 * 1 + 0
+  store v13, v14 + 0 align 1
+  v15 = add v5, v3
+  v16 = cmp.ult v15, v2
+  br v16, b1(v15), b4
+b4:
+  ret
+}
+
+func @after_both_others(v0: ptr readonly nonnull, v1: ptr noalias nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 1
+  v4 = cmp.ult v3, v2
+  br v4, b1(v3), b4
+b1(v5: i64):
+  v6 = addr v0 + v5 * 1 + 0
+  v7 = load.i8 v6 + -1 align 1
+  v8 = load.i8 v6 + 0 align 1
+  v9 = add v7, v8
+  v10 = iconst.i8 2
+  v11 = cmp.eq v9, v10
+  br v11, b2, b3(v9)
+b2:
+  v12 = load.i8 v6 + 1 align 1
+  jump b3(v12)
+b3(v13: i8):
+  v14 = addr v1 + v5 * 1 + 0
+  store v13, v14 + 0 align 1
+  v15 = add v5, v3
+  v16 = cmp.ult v15, v2
+  br v16, b1(v15), b4
+b4:
+  ret
+}
