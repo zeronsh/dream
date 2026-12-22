@@ -389,4 +389,17 @@ mod tests {
             });
         });
     }
+
+    #[test]
+    fn one_thread_needs_nobody_who_may_hold_the_pool() {
+        let before = threads();
+        let held = POOL.lock().unwrap_or_else(|e| e.into_inner());
+        set_threads(1);
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(par_map_large(16, |i| i)));
+        let done = told.recv_timeout(std::time::Duration::from_secs(20));
+        set_threads(before);
+        drop(held);
+        assert_eq!(done.unwrap(), (0..16).collect::<Vec<_>>());
+    }
 }
