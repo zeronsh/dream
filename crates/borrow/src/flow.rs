@@ -371,6 +371,9 @@ impl Builder<'_> {
             if *mode != Mode::Read {
                 handed_over |= source(i, OWNED) | source(i, DEEP);
             }
+            if *mode == Mode::Mut && (shapes[i].explicit & VIEWS == VIEWS || shapes[i].generics() != 0) {
+                handed_over |= source(i, TOP);
+            }
             if fn_types[i].is_some_and(|ft| ft.params.iter().any(|q| q.0 == Mode::Mut)) {
                 handed_in |= source(i, OWNED) | source(i, DEEP);
             }

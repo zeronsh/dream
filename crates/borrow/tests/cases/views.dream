@@ -302,3 +302,34 @@ fn uses_longest(line: str) -> str
 {
     longest(return_words(line))
 }
+
+struct Shelf { labels: Vec<str>, boxes: Vec<Vec<u8>> }
+struct Walker { shelf: view Shelf, seen: Vec<usize> }
+
+impl Walker {
+    fn walk(mut self, n: usize) -> usize
+        needs Alloc
+    {
+        self.seen.push(n)
+        if n < 2 { return self.shelf.boxes.len }
+        self.walk(n - 1) + self.walk(n - 2)
+    }
+}
+
+fn walks_twice_with_a_view_of_owned_memory(shelf: Shelf) -> usize
+    needs Alloc
+{
+    var w = Walker { shelf, seen: [] }
+    let total = w.walk(3) + w.walk(4)
+    total + w.seen.len
+}
+
+fn e0504_walker_keeps_memory_of_the_block(shelf: Shelf) -> Walker
+    needs Alloc
+{
+    var w = Walker { shelf, seen: [] }
+    provide Alloc = Arena(1.kib)
+    let inner: Shelf = Shelf { labels: [], boxes: [[1]] }
+    w = Walker { shelf: inner, seen: [] }
+    w
+}

@@ -429,7 +429,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let op = self.pending[cx.first + i];
-            if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot == DEEP && self.props(op.ty) & props::VIEWS_OWNED == 0 {
+            if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && self.props(op.ty) & props::VIEWS_OWNED == 0 {
                 continue;
             }
             let s = self.slot(&op, slot, cx.wraps >> i & 1 != 0, cx.exclusive);
