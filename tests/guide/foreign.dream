@@ -5,8 +5,10 @@ use std.c.{CStr, Errno, Foreign}
 foreign "c" {
     type Stream
     struct Division { quotient: i32, rest: i32 }
-    fn tmpfile() -> ptr<Stream>? needs Foreign, Io
-    fn fputs(text: CStr, to: ptr<Stream>) -> i32 fails Errno when result < 0
+    fn tmpfile() -> ptr<Stream>?
+        needs Foreign, Io
+    fn fputs(text: CStr, to: ptr<Stream>) -> i32
+        fails Errno when result < 0
     fn rewind(of: ptr<Stream>)
     fn fgetc(from: ptr<Stream>) -> i32
     fn fclose(stream: ptr<Stream>) -> i32

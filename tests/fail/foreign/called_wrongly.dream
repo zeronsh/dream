@@ -6,9 +6,11 @@ foreign "c" {
     enum Seek: i32 { SET = 0, CUR = 1, END = 2 }
     @flags
     enum Open: i32 { CREAT = 64, TRUNC = 512 }
-    fn abs(x: i32) -> i32 needs ()
+    fn abs(x: i32) -> i32
+        needs ()
     fn lseek(fd: i32, offset: i64, from: Seek) -> i64
-    fn open(path: CStr, flags: Open, ...) -> i32 fails i32 when result == -1
+    fn open(path: CStr, flags: Open, ...) -> i32
+        fails i32 when result == -1
     fn free(p: ptr<u8>?)
 }
 

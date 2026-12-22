@@ -336,8 +336,9 @@ impl Planner<'_> {
                     self.own(at, group);
                 }
                 let close = self.toks.all[open].close_index();
-                let body = f.body_tokens.start as usize;
-                self.head(after_attrs, close + 1, body, if f.body.is_some() && !f.body_tokens.is_empty() { Body::AtEnd } else { Body::Absent });
+                let has_body = f.body.is_some() && !f.body_tokens.is_empty();
+                let body = if has_body { f.body_tokens.start as usize } else { end };
+                self.head(after_attrs, close + 1, body, if has_body { Body::AtEnd } else { Body::Absent });
             }
             ItemKind::Struct { fields, invariants, tuple, .. } => {
                 if tuple {

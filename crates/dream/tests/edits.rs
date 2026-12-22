@@ -43,7 +43,7 @@ fn several_modules() -> Sources {
 }
 
 fn corpus_files() -> Vec<PathBuf> {
-    ["tests/prove", "tests/run", "examples", "tests/run/macros", "tests/run/attributes"].into_iter().flat_map(files_in).collect()
+    ["tests/prove", "tests/run", "examples", "tests/run/macros", "tests/run/attributes", "tests/foreign"].into_iter().flat_map(files_in).collect()
 }
 
 fn alone(p: &Path) -> Sources {
