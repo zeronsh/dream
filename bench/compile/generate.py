@@ -151,7 +151,55 @@ pub fn unit_{i}(seed: u32) -> u32 {{
     before.wrapping_add(mix_{i}(&xs, &ys)).wrapping_add(sum_{i}(&ys) as u32).wrapping_add(xs[{c // 2}])
 }}
 """
-    return dream, cc, rust
+    go = f"""
+func fill_{i}(xs []uint32, seed uint32) {{
+	x := seed
+	for i := range xs {{
+		x = x*1664525 + {a}
+		xs[i] = x >> 16
+	}}
+}}
+
+func sum_{i}(xs []uint32) uint64 {{
+	total := uint64(0)
+	for _, v := range xs {{
+		total += uint64(v)
+	}}
+	return total
+}}
+
+func mix_{i}(xs, ys []uint32) uint32 {{
+	total := uint32({b})
+	for i := 0; i < len(xs); i++ {{
+		if i < len(ys) {{
+			total = (total ^ xs[i]) + ys[i]*{a}
+		}}
+	}}
+	return total
+}}
+
+func sort_{i}(xs []uint32) {{
+	for i := 1; i < len(xs); i++ {{
+		v := xs[i]
+		j := i
+		for j > 0 && xs[j-1] > v {{
+			xs[j] = xs[j-1]
+			j -= 1
+		}}
+		xs[j] = v
+	}}
+}}
+
+func unit_{i}(seed uint32) uint32 {{
+	var xs, ys [{c}]uint32
+	fill_{i}(xs[:], seed)
+	fill_{i}(ys[:], seed^{a})
+	before := mix_{i}(xs[:], ys[:])
+	sort_{i}(xs[:])
+	return before + mix_{i}(xs[:], ys[:]) + uint32(sum_{i}(ys[:])) + xs[{c // 2}]
+}}
+"""
+    return dream, cc, rust, go
 
 
 @kind
@@ -326,7 +374,90 @@ pub fn unit_{i}(seed: u32) -> u32 {{
     t.area.wrapping_add(t.count.wrapping_mul(t.widest))
 }}
 """
-    return dream, cc, rust
+    go = f"""
+const (
+	Circle{i} = iota
+	Rect{i}
+	Line{i}
+	Empty{i}
+)
+
+type Shape{i} struct {{
+	tag  int
+	r    uint32
+	w, h uint32
+}}
+
+type Tally{i} struct {{
+	count, area, widest uint32
+}}
+
+func shape_{i}(n uint32) Shape{i} {{
+	switch n % 4 {{
+	case 0:
+		return Shape{i}{{tag: Circle{i}, r: n % {a}}}
+	case 1:
+		return Shape{i}{{tag: Rect{i}, w: n%{b} + 1, h: n%{c} + {b}}}
+	case 2:
+		return Shape{i}{{tag: Line{i}, r: n % 100}}
+	default:
+		return Shape{i}{{tag: Empty{i}}}
+	}}
+}}
+
+func area_{i}(s *Shape{i}) uint32 {{
+	switch s.tag {{
+	case Circle{i}:
+		return 3 * s.r * s.r
+	case Rect{i}:
+		return s.w * s.h
+	case Line{i}:
+		if s.r > {a} {{
+			return 1
+		}}
+		return 0
+	default:
+		return 0
+	}}
+}}
+
+func width_{i}(s *Shape{i}) uint32 {{
+	switch s.tag {{
+	case Circle{i}:
+		return 2 * s.r
+	case Rect{i}:
+		if s.w > s.h {{
+			return s.w
+		}}
+		return s.h
+	case Line{i}:
+		return s.r
+	default:
+		return {b}
+	}}
+}}
+
+func add_{i}(t *Tally{i}, s *Shape{i}) {{
+	w := width_{i}(s)
+	t.count += 1
+	t.area += area_{i}(s)
+	if w > t.widest {{
+		t.widest = w
+	}}
+}}
+
+func unit_{i}(seed uint32) uint32 {{
+	t := Tally{i}{{}}
+	x := seed
+	for k := 0; k < {c}; k++ {{
+		x = x*69069 + {a}
+		s := shape_{i}(x >> 8)
+		add_{i}(&t, &s)
+	}}
+	return t.area + t.count*t.widest
+}}
+"""
+    return dream, cc, rust, go
 
 
 @kind
@@ -523,7 +654,82 @@ pub fn unit_{i}(seed: u32) -> u32 {{
     total.wrapping_add(lx.line)
 }}
 """
-    return dream, cc, rust
+    go = f"""
+type Lexer{i} struct {{
+	pos  int
+	line uint32
+}}
+
+func is_word_{i}(c byte) bool {{
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+}}
+
+func is_digit_{i}(c byte) bool {{
+	return c >= '0' && c <= '9'
+}}
+
+func next_{i}(lx *Lexer{i}, src []byte) uint32 {{
+	for lx.pos < len(src) && src[lx.pos] == ' ' {{
+		lx.pos += 1
+	}}
+	if lx.pos >= len(src) {{
+		return 0
+	}}
+	first := src[lx.pos]
+	lx.pos += 1
+	if is_word_{i}(first) {{
+		hash := uint32(first)
+		for lx.pos < len(src) && (is_word_{i}(src[lx.pos]) || is_digit_{i}(src[lx.pos])) {{
+			hash = hash*31 + uint32(src[lx.pos])
+			lx.pos += 1
+		}}
+		return hash | 1
+	}}
+	if is_digit_{i}(first) {{
+		value := uint32(first - '0')
+		for lx.pos < len(src) && is_digit_{i}(src[lx.pos]) {{
+			value = value*10 + uint32(src[lx.pos]-'0')
+			lx.pos += 1
+		}}
+		return value | 2
+	}}
+	switch first {{
+	case '(':
+		return {a}
+	case ')':
+		return {a + 1}
+	case '+':
+		return {a + 2}
+	case '=':
+		if lx.pos < len(src) && src[lx.pos] == '=' {{
+			lx.pos += 1
+			return {a + 5}
+		}}
+		return {a + 4}
+	case '<':
+		return {a + 7}
+	case '>':
+		return {a + 9}
+	default:
+		return {a + 11}
+	}}
+}}
+
+func unit_{i}(seed uint32) uint32 {{
+	src := []byte("{words}")
+	lx := Lexer{i}{{line: 1}}
+	total := seed
+	for {{
+		t := next_{i}(&lx, src)
+		if t == 0 {{
+			break
+		}}
+		total = total*{b} + t
+	}}
+	return total + lx.line
+}}
+"""
+    return dream, cc, rust, go
 
 
 @kind
@@ -649,7 +855,54 @@ pub fn unit_{i}(seed: u32) -> u32 {{
     t as u32
 }}
 """
-    return dream, cc, rust
+    go = f"""
+type Matrix{i} struct {{
+	cells [{n * n}]float64
+}}
+
+func matrix_{i}(seed uint32) Matrix{i} {{
+	m := Matrix{i}{{}}
+	for i := 0; i < {n * n}; i++ {{
+		m.cells[i] = float64((seed >> (uint32(i) & 7)) & {a})
+	}}
+	return m
+}}
+
+func product_{i}(a, b *Matrix{i}) Matrix{i} {{
+	c := Matrix{i}{{}}
+	for i := 0; i < {n}; i++ {{
+		for j := 0; j < {n}; j++ {{
+			total := 0.0
+			for k := 0; k < {n}; k++ {{
+				total += a.cells[i*{n}+k] * b.cells[k*{n}+j]
+			}}
+			c.cells[i*{n}+j] = total
+		}}
+	}}
+	return c
+}}
+
+func trace_{i}(m *Matrix{i}) float64 {{
+	total := 0.0
+	for i := 0; i < {n}; i++ {{
+		total += m.cells[i*{n + 1}]
+	}}
+	return total
+}}
+
+func unit_{i}(seed uint32) uint32 {{
+	a := matrix_{i}(seed)
+	b := matrix_{i}(seed ^ {a * 77})
+	ab := product_{i}(&a, &b)
+	c := product_{i}(&ab, &a)
+	t := trace_{i}(&c)
+	for t > 100000.0 {{
+		t = t / {b}.0
+	}}
+	return uint32(t)
+}}
+"""
+    return dream, cc, rust, go
 
 
 @kind
@@ -846,7 +1099,76 @@ pub fn unit_{i}(seed: u32) -> u32 {{
     total
 }}
 """
-    return dream, cc, rust
+    go = f"""
+type Machine{i} struct {{
+	stack [16]uint32
+	top   int
+	steps uint32
+}}
+
+func push_{i}(m *Machine{i}, v uint32) {{
+	if m.top < 16 {{
+		m.stack[m.top] = v
+		m.top += 1
+	}}
+}}
+
+func pop_{i}(m *Machine{i}) uint32 {{
+	if m.top == 0 {{
+		return {b}
+	}}
+	m.top -= 1
+	return m.stack[m.top]
+}}
+
+func step_{i}(m *Machine{i}, op byte, arg uint32) {{
+	m.steps += 1
+	switch op {{
+	case 0:
+		push_{i}(m, arg)
+	case 1:
+		x, y := pop_{i}(m), pop_{i}(m)
+		push_{i}(m, x+y)
+	case 2:
+		x, y := pop_{i}(m), pop_{i}(m)
+		push_{i}(m, x*y+{a})
+	case 3:
+		x := pop_{i}(m)
+		push_{i}(m, x)
+		push_{i}(m, x^{a})
+	case 4:
+		push_{i}(m, m.steps)
+	case 5:
+		x := pop_{i}(m)
+		if x > {a} {{
+			push_{i}(m, x/{b})
+		}} else {{
+			push_{i}(m, x+1)
+		}}
+	case 6:
+		x := pop_{i}(m)
+		push_{i}(m, x>>3|x<<29)
+	default:
+		push_{i}(m, {c})
+	}}
+}}
+
+func unit_{i}(seed uint32) uint32 {{
+	program := [16]byte{{{program}}}
+	m := Machine{i}{{}}
+	for round := uint32(0); round < {b}; round++ {{
+		for _, op := range program {{
+			step_{i}(&m, op, seed+round)
+		}}
+	}}
+	total := m.steps
+	for m.top > 0 {{
+		total = total*33 ^ pop_{i}(&m)
+	}}
+	return total
+}}
+"""
+    return dream, cc, rust, go
 
 
 UNITS_PER_GROUP = 16
@@ -859,20 +1181,23 @@ def group(g, members, r):
     dream = f"\nfn group_{g}(seed: u32, depth: u32) -> u32 {{\n    var total = seed\n"
     cc = f"\nstatic uint32_t group_{g}(uint32_t seed, uint32_t depth) {{\n    uint32_t total = seed;\n"
     rust = f"\npub fn group_{g}(seed: u32, depth: u32) -> u32 {{\n    let mut total = seed;\n"
+    go = f"\nfunc group_{g}(seed, depth uint32) uint32 {{\n\ttotal := seed\n"
     for name in calls:
         dream += f"    total = total *% 31 +% {name}(total)\n"
         cc += f"    total = total * 31 + {name}(total);\n"
         rust += f"    total = total.wrapping_mul(31).wrapping_add({name}(total));\n"
+        go += f"\ttotal = total*31 + {name}(total)\n"
     for e in earlier:
         dream += f"    if depth > 0 {{ total = total ^ group_{e}(total, depth - 1) }}\n"
         cc += f"    if (depth > 0) total = total ^ group_{e}(total, depth - 1);\n"
         rust += f"    if depth > 0 {{\n        total = total ^ group_{e}(total, depth - 1);\n    }}\n"
-    return dream + "    total\n}\n", cc + "    return total;\n}\n", rust + "    total\n}\n"
+        go += f"\tif depth > 0 {{\n\t\ttotal = total ^ group_{e}(total, depth-1)\n\t}}\n"
+    return dream + "    total\n}\n", cc + "    return total;\n}\n", rust + "    total\n}\n", go + "\treturn total\n}\n"
 
 
 def program(lines, seed):
     r = random.Random(seed)
-    parts = [[], [], []]
+    parts = [[], [], [], []]
     written, unit, groups = 0, 0, 0
     members = []
 
@@ -893,13 +1218,14 @@ def program(lines, seed):
     dream = "".join(parts[0]) + "\nfn main()\n    needs Out\n{\n    var total = 1u32\n" + "".join(f"    total = total ^ group_{g}(total, 1)\n" for g in calls) + '    Out.println("{total}")\n}\n'
     cc = "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n" + "".join(parts[1]) + "\nint main(void) {\n    uint32_t total = 1;\n" + "".join(f"    total = total ^ group_{g}(total, 1);\n" for g in calls) + '    printf("%u\\n", total);\n}\n'
     rust = "".join(parts[2]) + "\nfn main() {\n    let mut total = 1u32;\n" + "".join(f"    total = total ^ group_{g}(total, 1);\n" for g in calls) + '    println!("{total}");\n}\n'
-    return dream, cc, rust
+    go = 'package main\n\nimport "fmt"\n' + "".join(parts[3]) + "\nfunc main() {\n\ttotal := uint32(1)\n" + "".join(f"\ttotal = total ^ group_{g}(total, 1)\n" for g in calls) + '\tfmt.Println(total)\n}\n'
+    return dream, cc, rust, go
 
 
 def main():
     lines, out = int(sys.argv[1]), Path(sys.argv[2])
     out.parent.mkdir(parents=True, exist_ok=True)
-    for text, extension in zip(program(lines, 1), ["dream", "c", "rs"]):
+    for text, extension in zip(program(lines, 1), ["dream", "c", "rs", "go"]):
         out.with_suffix("." + extension).write_text(text)
 
 

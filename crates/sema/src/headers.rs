@@ -35,6 +35,8 @@ impl Cx<'_> {
             let mut ds = vec![];
             (this.header(ids[i], &mut ds), ds)
         });
+        self.p.fns.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Fn(..))).count());
+        self.p.adts.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Adt(_))).count());
         for (d, (h, ds)) in ids.into_iter().zip(out) {
             diags.extend(ds);
             match h {

@@ -44,6 +44,10 @@ impl<'a> Collector<'a> {
         for (i, m) in (old.asts..).zip(modules) {
             let ast = &self.cx.asts[i];
             let scope = self.cx.module_scope[&m];
+            self.cx.known.scopes[scope].names.reserve(ast.root.len());
+            self.cx.known.item_defs[i].reserve(ast.items.len());
+            self.cx.known.src.raw.reserve(ast.items.len());
+            self.cx.known.p.defs.raw.reserve(ast.items.len());
             for &it in &ast.root {
                 self.item(i as u32, it, m, scope);
             }
