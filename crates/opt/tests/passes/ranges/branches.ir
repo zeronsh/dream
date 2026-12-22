@@ -1,0 +1,76 @@
+func @implied(v0: i64, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = cmp.ult v0, v1
+  br v3, b1, b2
+b1:
+  v4 = cmp.ule v1, v2
+  br v4, b3, b2
+b2:
+  v5 = iconst.i64 0
+  ret v5
+b3:
+  v6 = cmp.ult v0, v2
+  check.bounds v6
+  v7 = ck.usub v2, v0
+  v8 = ck.usub v0, v1
+  v9 = add v7, v8
+  ret v9
+}
+
+func @signs_matter(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = cmp.slt v0, v1
+  br v2, b1, b2
+b1:
+  v3 = cmp.ult v0, v1
+  check.bounds v3
+  ret v0
+b2:
+  ret v1
+}
+
+func @signed_middle(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  v3 = sub v1, v0
+  v4 = iconst.i64 1
+  v5 = lshr v3, v4
+  v6 = ck.sadd v0, v5
+  v7 = cmp.slt v6, v1
+  check.bounds v7
+  ret v6
+b2:
+  ret v1
+}
+
+func @remainder(v0: i64, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 100
+  v4 = urem v0, v1
+  v5 = cmp.ult v4, v1
+  check.bounds v5
+  v6 = and v0, v3
+  v7 = ck.sadd v6, v3
+  v8 = sdiv v7, v3
+  v9 = ck.smul v8, v2
+  ret v9
+}
+
+func @chosen(v0: i32) -> i32 export {
+b0:
+  switch v0 [4: b1, 9: b3, else b2]
+b1:
+  v1 = iconst.i32 2
+  v2 = ck.sadd v0, v1
+  ret v2
+b2:
+  v3 = iconst.i32 2
+  v4 = ck.sadd v0, v3
+  ret v4
+b3:
+  v5 = iconst.i32 8
+  v6 = cmp.sgt v0, v5
+  br v6, b1, b2
+}

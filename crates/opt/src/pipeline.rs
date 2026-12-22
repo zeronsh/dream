@@ -2,7 +2,7 @@ use crate::ipo::graph::CallGraph;
 use crate::ipo::{inline, merge, schedule, signature, summarize};
 use crate::pm::{Body, ModCx, Pass, Shared, Timing};
 use crate::summary::Summaries;
-use crate::{Opts, control, dce, loops, memory, promote, simplify};
+use crate::{Opts, control, dce, loops, memory, promote, ranges, simplify};
 use dream_base::{BitSet, IndexVec, par};
 use dream_ir::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +17,7 @@ pub const ALL: &[Pass] = &[
     simplify::SIMPLIFY,
     simplify::SIMPLIFY_LATE,
     promote::PROMOTE,
+    ranges::RANGES,
     memory::MEMORY,
     dce::DCE,
     inline::INLINE,
@@ -35,6 +36,8 @@ const SCALAR: &[Pass] = &[
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     memory::MEMORY,
+    simplify::SIMPLIFY,
+    ranges::RANGES,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::THREAD,

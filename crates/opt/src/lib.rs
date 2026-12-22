@@ -11,6 +11,7 @@ pub mod memory;
 pub mod pipeline;
 pub mod pm;
 pub mod promote;
+pub mod ranges;
 pub mod simplify;
 pub mod ssa;
 pub mod summary;
