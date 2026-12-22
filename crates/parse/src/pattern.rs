@@ -35,12 +35,12 @@ impl Parser<'_> {
             KwMut | KwMove => {
                 self.bump();
                 let name = self.ident()?;
-                let sub = if self.eat(At) { self.pattern_single()? } else { PatId::NONE };
+                let sub = if !self.line_break() && self.eat(At) { self.pattern_single()? } else { PatId::NONE };
                 PatKind::Bind { name, mode: if t.kind == KwMut { Mode::Mut } else { Mode::Move }, sub }
             }
             Ident | KwType | KwMacro if self.nth(1).kind != Dot && !is_type_name(t.sym()) && !self.macro_ahead() => {
                 let name = self.ident()?;
-                let sub = if self.eat(At) { self.pattern_single()? } else { PatId::NONE };
+                let sub = if !self.line_break() && self.eat(At) { self.pattern_single()? } else { PatId::NONE };
                 PatKind::Bind { name, mode: Mode::Read, sub }
             }
             Ident if self.macro_ahead() => {

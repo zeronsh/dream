@@ -172,6 +172,7 @@ pub struct Parser<'a> {
     fields: Vec<FieldDecl>,
     params: Vec<Param>,
     inits: Vec<FieldInit>,
+    kept: [usize; 10],
 }
 
 pub type R<T> = Result<T, ()>;
@@ -214,6 +215,7 @@ impl<'a> Parser<'a> {
             fields: vec![],
             params: vec![],
             inits: vec![],
+            kept: [0; 10],
         }
     }
     pub fn position(&self) -> usize {

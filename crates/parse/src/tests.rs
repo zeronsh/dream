@@ -104,6 +104,19 @@ fn errors_recover() {
 }
 
 #[test]
+fn an_error_inside_of_an_item_within_an_expression_keeps_what_was_read() {
+    let (a, d) = parse("const A: i64 = (0, false, ({ impl T { v } }))\nfn ok() {}");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(a.items[*a.root.last().unwrap()].name.sym.as_str(), "ok");
+}
+
+#[test]
+fn an_attribute_after_a_pattern_starts_a_line() {
+    let a = ok("const A: bool = B is v\n@checked\nfn f() {}\nfn g(x: i64) { match x { v @ 1..=3 => {} } }");
+    assert_eq!(a.items[a.root[1]].attrs.len(), 1);
+}
+
+#[test]
 fn never_panics_on_truncation() {
     let text = include_str!("../testdata/design.dream");
     for i in (0..text.len()).filter(|i| text.is_char_boundary(*i)) {

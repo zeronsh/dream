@@ -91,17 +91,28 @@ impl Parser<'_> {
         }
         self.seek(i);
     }
+    fn scratch_lens(&self) -> [usize; 10] {
+        [self.exprs.len(), self.pats.len(), self.tys.len(), self.segs.len(), self.gargs.len(), self.args.len(), self.arms.len(), self.fields.len(), self.params.len(), self.inits.len()]
+    }
     fn clear_scratch(&mut self) {
-        self.exprs.clear();
-        self.pats.clear();
-        self.tys.clear();
-        self.segs.clear();
-        self.gargs.clear();
-        self.args.clear();
-        self.arms.clear();
-        self.fields.clear();
-        self.params.clear();
-        self.inits.clear();
+        let [exprs, pats, tys, segs, gargs, args, arms, fields, params, inits] = self.kept;
+        self.exprs.truncate(exprs);
+        self.pats.truncate(pats);
+        self.tys.truncate(tys);
+        self.segs.truncate(segs);
+        self.gargs.truncate(gargs);
+        self.args.truncate(args);
+        self.arms.truncate(arms);
+        self.fields.truncate(fields);
+        self.params.truncate(params);
+        self.inits.truncate(inits);
+    }
+    pub(crate) fn item_within(&mut self) -> R<ItemId> {
+        let here = self.scratch_lens();
+        let outer = std::mem::replace(&mut self.kept, here);
+        let r = self.item();
+        self.kept = outer;
+        r
     }
 
     pub(crate) fn at_item(&self) -> bool {
