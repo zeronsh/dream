@@ -626,9 +626,9 @@ impl Gen<'_> {
         (if self.p.mirrored { self.p.vf - j * lanes } else { (j + 1) * lanes }) as i64 - 1
     }
     fn reversed(&mut self, x: Value) -> Value {
-        if self.p.mirrored {
-            return x;
-        }
+        if self.p.mirrored { x } else { self.backwards(x) }
+    }
+    fn backwards(&mut self, x: Value) -> Value {
         let l = self.f.ty(x).lanes() as u8;
         self.emit(|e| e.shuffle(x, x, (0..l).rev().collect()))
     }
@@ -995,7 +995,7 @@ impl Gen<'_> {
     }
     fn count(&mut self, k: usize, _src: CountSrc) {
         let w = self.count_width(k);
-        if w < 4 {
+        if w < 4 || self.p.reds[k].bits.is_some() {
             let zero = self.hoisted(|g| g.emit(|e| e.iconst(Type::I64, 0)));
             let phi = self.phi(Type::I64, zero);
             self.red_acc[k].scalar = Some((phi, Value::NONE));
@@ -1069,6 +1069,7 @@ impl Gen<'_> {
                 if let Some((phi, _)) = self.red_acc[k].scalar {
                     let mut acc = phi;
                     match m {
+                        Some(m) if r.bits.is_some() => acc = self.gather_bits(phi, m, r.bits.unwrap()),
                         Some(m) => {
                             for x in m {
                                 let bits = self.ins(Inst::Un(UnOp::MoveMask, x));
@@ -1150,6 +1151,30 @@ impl Gen<'_> {
                 _ => {}
             }
         }
+    }
+
+    fn gather_bits(&mut self, phi: Value, mut m: Parts, bits: Bits) -> Value {
+        let lanes = self.f.ty(m[0]).lanes() as i64;
+        if bits.down != self.p.mirrored {
+            m = m.into_iter().rev().map(|x| self.backwards(x)).collect();
+        }
+        let at = self.scalar(bits.at);
+        let below = if bits.down { self.p.vf as i64 - 1 } else { 0 };
+        let mut all: Option<Value> = None;
+        for (j, x) in m.into_iter().enumerate() {
+            let set = self.ins(Inst::Un(UnOp::MoveMask, x));
+            all = Some(self.emit(|e| {
+                let set = if e.f.ty(set) == Type::I64 { set } else { e.cast(CastOp::Zext, Type::I64, set) };
+                let set = if j == 0 { set } else { e.bini(BinOp::Shl, set, j as i64 * lanes) };
+                all.map_or(set, |a| e.bin(BinOp::Or, a, set))
+            }));
+        }
+        self.emit(|e| {
+            let at = if e.f.ty(at) == Type::I64 { at } else { e.cast(CastOp::Zext, Type::I64, at) };
+            let at = e.bini(BinOp::Add, at, -below);
+            let set = e.bin(if below == 0 { BinOp::Shl } else { BinOp::Rotl }, all.unwrap(), at);
+            e.bin(BinOp::Or, phi, set)
+        })
     }
 
     fn store_all(&mut self) {
@@ -1802,7 +1827,7 @@ fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {
                     };
                     g.emit(|e| {
                         let t = if ty.scalar_bits() < 64 { e.cast(CastOp::Trunc, ty, total) } else { total };
-                        e.bin(BinOp::Add, red.start, t)
+                        e.bin(if red.bits.is_some() { bin_of(red.op) } else { BinOp::Add }, red.start, t)
                     })
                 } else {
                     let parts = if end { g.red_acc[r].next.clone() } else { g.red_acc[r].phis.clone() };

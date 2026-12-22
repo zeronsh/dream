@@ -18,7 +18,6 @@ const SHORT_TRIP: u64 = 16;
 const SHORT_SIZE: u64 = 128;
 const GUESSED_TRIP: u64 = 32;
 const GUESSED_ROWS: f64 = 64.0;
-const START_OF_INNER_VECTORS: f64 = 12.0;
 const LEFT_FOR_SCALARS: u32 = 2;
 const WORTH: f64 = 0.85;
 const LARGER_IS_BETTER_BY: f64 = 0.95;
@@ -79,7 +78,7 @@ fn surveyed(f: &Function, n: &Rc<Nest>, m: &Module, cpu: &Cpu, wanted: impl Fn(B
         .filter_map(|l| {
             alias.depth = n.loops.loops[l].depth;
             let x = survey(&mut s, &alias, l)?;
-            let base = price(f, n, cpu, &x, &x.blocks.iter().map(|b| (*b, *b)).collect::<Vec<_>>(), &[], |c| costs.cycles(cpu, n.shape[c].as_ref().unwrap().header));
+            let base = price(f, n, cpu, &x, &x.blocks.iter().map(|b| (*b, *b)).collect::<Vec<_>>(), &[], |c, turns| costs.cycles_of_all_turns(cpu, n.shape[c].as_ref().unwrap().header, turns));
             Some((x, base))
         })
         .collect()
@@ -173,7 +172,7 @@ fn choose(f: &mut Function, n: &Nest, cpu: &Cpu, x: &Nested, base: f64, most: u3
             }
             let per = Jam::build(f, n, x, mode, vf).and_then(|b| {
                 let blocks: Vec<(Block, Block)> = x.blocks.iter().map(|o| (*o, b.blocks[o])).collect();
-                price(f, n, cpu, x, &blocks, &b.rows, |_| None)
+                price(f, n, cpu, x, &blocks, &b.rows, |_, _| None)
             });
             mark.restore(f);
             if per.is_some() && any() {
@@ -209,7 +208,7 @@ fn choose(f: &mut Function, n: &Nest, cpu: &Cpu, x: &Nested, base: f64, most: u3
     (per < base * WORTH).then_some((per, mode, vf))
 }
 
-fn price(f: &Function, n: &Nest, cpu: &Cpu, x: &Nested, blocks: &[(Block, Block)], rows: &[super::tiles::Rows], mut inner: impl FnMut(LoopId) -> Option<f64>) -> Option<f64> {
+fn price(f: &Function, n: &Nest, cpu: &Cpu, x: &Nested, blocks: &[(Block, Block)], rows: &[super::tiles::Rows], mut inner: impl FnMut(LoopId, u64) -> Option<f64>) -> Option<f64> {
     let turned: FxHashSet<InstId> = rows.iter().flat_map(|r| r.chain(f)).collect();
     let sides: Vec<(InstId, u32)> = rows.iter().map(|r| (r.maker(f), r.loads.len() as u32)).collect();
     let turned = cost::Turned { insts: &turned, sides: &sides };
@@ -219,7 +218,7 @@ fn price(f: &Function, n: &Nest, cpu: &Cpu, x: &Nested, blocks: &[(Block, Block)
         let shape = n.shape[c].as_ref().unwrap();
         let now = |b: Block| blocks.iter().find(|p| p.0 == b).unwrap().1;
         let plain = cost::nest_part(cpu, f, &own, Some((now(shape.header), now(shape.latch))), x.unrolled(c), &turned).map(|p| p * trip as f64);
-        let vectors = inner(c).map(|p| p * trip as f64 + START_OF_INNER_VECTORS);
+        let vectors = inner(c, trip);
         total += match (plain, vectors) {
             (Some(a), Some(b)) => a.min(b),
             (a, b) => a.or(b)?,

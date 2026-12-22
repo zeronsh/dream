@@ -1,0 +1,100 @@
+@noinline
+fn equal_bytes(a: [u8; 16], h: u8) -> u32 {
+    var m = 0u32
+    for j in 0..16usize { m |= (a[j] == h) as u32 << j as u32 }
+    m
+}
+
+@noinline
+fn equal_bytes_first_high(a: [u8; 32], h: u8) -> u32 {
+    var m = 0u32
+    for j in 0..32usize { m |= (a[j] == h) as u32 << (31 - j) as u32 }
+    m
+}
+
+@noinline
+fn nulls(a: [i64], mut b: [u8]) {
+    for i in 0..a.len / 8 {
+        var x = 0u8
+        for j in 0..8usize { if a[i * 8 + j] == 0 { x |= 1 << j as u32 } }
+        b[i] = x
+    }
+}
+
+@noinline
+fn below(a: [f32], limit: f32) -> u64 {
+    var x = 0u64
+    for (j, v) in a[..64].iter().enumerate() { x |= (v < limit) as u64 << j as u32 }
+    x
+}
+
+@noinline
+fn between(a: [i16], n: usize, low: i16, high: i16) -> u64 {
+    var x = 1u64 << 63
+    for j in 0..n.min(60) { if a[j] >= low && a[j] <= high { x += 1 << (j + 2) as u32 } }
+    x
+}
+
+@noinline
+fn from_the_end(a: [u32], n: usize) -> u32 {
+    var x = 5u32
+    var j = n.min(32)
+    while j > 0 {
+        j -= 1
+        x ^= (a[j] > 9) as u32 << j as u32
+    }
+    x
+}
+
+@noinline
+fn signs(a: [i32], mut b: [u8]) {
+    for i in 0..a.len / 8 {
+        var x = 0u8
+        for j in 0..8usize { x = x | (a[i * 8 + j] < 0) as u8 << j as u32 }
+        b[i] = x
+    }
+}
+
+@noinline
+fn wrapped(a: [u8], n: usize) -> u32 {
+    var x = 0u32
+    for j in 0..n { x ^= (a[j] > 9) as u32 << (j % 32) as u32 }
+    x
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let more = args.len as i64
+    var small = [0u8; 80]
+    var words = [0i16; 80]
+    var wide = [0u32; 80]
+    var signed = [0i32; 80]
+    var long = [1i64; 80]
+    var floats = [0.0f32; 80]
+    var x = 12345u32 +% more as u32
+    for i in 0..80usize {
+        x = x *% 1664525 +% 1013904223
+        let v = x >> 16
+        small[i] = (v % 13) as u8
+        words[i] = (v % 40) as i16 - 20
+        wide[i] = v % 20
+        signed[i] = (v % 9) as i32 - 4
+        long[i] = (v % 3) as i64
+        floats[i] = (v % 100) as f32
+    }
+    var first = [0u8; 16]
+    var second = [0u8; 32]
+    for i in 0..16usize { first[i] = small[i] % 3 }
+    for i in 0..32usize { second[i] = small[i] % 3 }
+    Out.println("{equal_bytes(first, 1)} {equal_bytes_first_high(second, 2)}")
+    var bits = [0u8; 10]
+    nulls(long, mut bits)
+    Out.println("{bits:?}")
+    signs(signed, mut bits)
+    Out.println("{bits:?}")
+    Out.println("{below(floats, 50.0)}")
+    for n in 0..70usize {
+        Out.println("{between(words, n, -5, 7)} {from_the_end(wide, n)} {wrapped(small, n)}")
+    }
+}

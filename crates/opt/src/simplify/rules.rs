@@ -1147,6 +1147,11 @@ impl Simplifier<'_> {
     fn unary(&mut self, o: UnOp, a: Value, ty: Type) -> Option<Value> {
         use UnOp::*;
         if o == MoveMask {
+            if let Inst::Cmp(Cc::Slt, x, z) = self.def(a)
+                && self.k(z) == Some(0)
+            {
+                return Some(self.build(Inst::Un(MoveMask, x), ty, None));
+            }
             let (t, c) = self.vector_constant(a)?;
             let bits = t.scalar_bits();
             let r = fold::lanes(t, &self.f.consts[c]).iter().enumerate().fold(0, |r, (k, l)| r | (l >> (bits - 1) & 1) << k);

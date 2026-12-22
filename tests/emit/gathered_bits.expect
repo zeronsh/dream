@@ -1,0 +1,10 @@
+== release asm gathered_bits.equal_bytes
+has vpmovmskb
+lacks vpsllv
+lacks shl
+== release asm gathered_bits.nulls
+has vmovmskp
+lacks vpsllv
+== release asm gathered_bits.below
+has vmovmskp
+lacks vpsllv

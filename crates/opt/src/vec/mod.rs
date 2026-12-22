@@ -50,6 +50,8 @@ pub fn run(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> Vectorized
 
 const NEST_TRIP: u64 = 16;
 const FEWEST_TURNS: u64 = 4;
+const AROUND_VECTORS: f64 = 12.0;
+const FOLDING: f64 = 4.0;
 
 struct Opening {
     outer: Block,
@@ -150,12 +152,24 @@ impl<'a> Costs<'a> {
         Costs { f, n, alias }
     }
     pub fn cycles(&mut self, cpu: &Cpu, header: Block) -> Option<f64> {
+        self.plan(cpu, header).map(|p| p.cycles)
+    }
+    fn plan(&mut self, cpu: &Cpu, header: Block) -> Option<plan::Plan> {
         let Costs { f, n, alias } = self;
         let l = n.loops.of[header].some().filter(|l| n.shape[*l].as_ref().is_some_and(|s| s.header == header && s.innermost))?;
         let mut s = Scev::new(f, n);
         s.focus(l);
         alias.depth = n.loops.loops[l].depth;
-        plan::Planner { s: &mut s, alias, l, users: FxHashMap::default(), max_vf: u32::MAX, most_left: None, cpu }.plan().map(|p| p.cycles)
+        plan::Planner { s: &mut s, alias, l, users: FxHashMap::default(), max_vf: u32::MAX, most_left: None, cpu }.plan()
+    }
+    pub fn cycles_of_all_turns(&mut self, cpu: &Cpu, header: Block, turns: u64) -> Option<f64> {
+        let p = self.plan(cpu, header)?;
+        let around = if p.disappears_at(p.vf) {
+            FOLDING * p.reds.iter().filter(|r| r.bits.is_none()).count() as f64
+        } else {
+            AROUND_VECTORS
+        };
+        Some(p.cycles * turns as f64 + around)
     }
 }
 

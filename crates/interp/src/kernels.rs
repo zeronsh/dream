@@ -32,6 +32,7 @@ struct Kernel<'a> {
     traps: bool,
     size: usize,
     tables: Vec<(GlobalId, usize, Type)>,
+    gathers: bool,
 }
 
 pub fn generate(seed: u64) -> Case {
@@ -106,7 +107,7 @@ pub fn generate(seed: u64) -> Case {
         let fixed: Vec<(Type, Value)> = extra.iter().enumerate().map(|(k, t)| (*t, b.param(REGIONS + 2 + k))).collect();
         let writes = std::array::from_fn(|k| !readonly[k] || overlap && k == 1);
         let traps = r.chance(if looks_up { 10 } else { 45 });
-        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0, tables };
+        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0, tables, gathers: false };
         g.kernel()
     };
     f.sig.rets = rets.clone();
@@ -188,7 +189,9 @@ impl Kernel<'_> {
                 }
             }
         }
-        if self.r.chance(15) {
+        self.gathers = self.r.chance(8);
+        self.traps &= !self.gathers;
+        if self.gathers || self.r.chance(15) {
             self.n = self.small_bound();
             self.top = self.n;
         }
@@ -846,8 +849,43 @@ impl Kernel<'_> {
         let cc = self.r.pick(&[Cc::Ne, Cc::Ne, Cc::Slt, Cc::Ule]);
         self.b.cmp(cc, x, c)
     }
+    fn gather(&mut self, acc: Value, ty: Type) -> Value {
+        let c = self.cond();
+        let mut at = self.i;
+        if self.r.chance(35) {
+            let last = self.b.i64(ty.scalar_bits() as i64 - 1);
+            at = self.b.bin(BinOp::Sub, last, at);
+        } else if self.r.chance(20) {
+            let more = self.b.i64(self.r.range(1, 9) as i64);
+            at = self.b.bin(BinOp::Add, at, more);
+        }
+        let at = if ty == Type::I64 { at } else { self.b.cast(CastOp::Trunc, ty, at) };
+        let op = self.r.pick(&[BinOp::Or, BinOp::Or, BinOp::Add, BinOp::Xor]);
+        let one = self.b.iconst(ty, 1);
+        match self.r.below(4) {
+            0 => {
+                let bit = self.b.bin(BinOp::Shl, one, at);
+                let set = self.b.bin(op, acc, bit);
+                self.b.ins(if self.r.chance(70) { Inst::Select(c, set, acc) } else { Inst::Select(c, acc, set) })
+            }
+            1 => {
+                let bit = self.b.bin(BinOp::Shl, one, at);
+                let none = self.b.iconst(ty, 0);
+                let bit = self.b.ins(Inst::Select(c, bit, none));
+                self.b.bin(op, acc, bit)
+            }
+            _ => {
+                let bit = self.b.cast(CastOp::Zext, ty, c);
+                let bit = self.b.bin(BinOp::Shl, bit, at);
+                self.b.bin(op, acc, bit)
+            }
+        }
+    }
     fn reduce(&mut self, acc: Value) -> Value {
         let ty = self.b.f.ty(acc);
+        if self.gathers && ty.is_int() && ty != Type::B1 && self.r.chance(70) {
+            return self.gather(acc, ty);
+        }
         let x = self.val(ty);
         if ty.is_float() {
             let op = self.r.pick(&[BinOp::FAdd, BinOp::FMul, BinOp::FMin]);
@@ -898,13 +936,14 @@ impl Kernel<'_> {
             0 => Step::Up(2),
             1 => Step::Up(3),
             2 => Step::Down,
+            3 if self.gathers => Step::Down,
             _ => Step::Up(1),
         };
         let shape = self.r.below(3);
         let (head, exit) = (self.b.block(), self.b.block());
         self.exit_block = exit;
-        let turned = self.r.chance(8);
-        let carried = if turned { 3 + self.r.below(5) } else { self.r.below(4) };
+        let turned = !self.gathers && self.r.chance(8);
+        let carried = if turned { 3 + self.r.below(5) } else if self.gathers { 1 + self.r.below(2) } else { self.r.below(4) };
         let mut tys: Vec<Type> = vec![Type::I64];
         for _ in 0..carried {
             if turned && tys.len() > 1 {
@@ -912,7 +951,7 @@ impl Kernel<'_> {
                 continue;
             }
             let k = self.r.below(REGIONS);
-            tys.push(if self.tys[k].is_float() && self.r.chance(60) { self.r.pick(&[Type::I64, Type::I32]) } else { self.tys[k] });
+            tys.push(if self.gathers && self.r.chance(60) || self.tys[k].is_float() && self.r.chance(60) { self.r.pick(&[Type::I64, Type::I32]) } else { self.tys[k] });
         }
         let narrow = self.r.chance(12) && step == Step::Up(1);
         let zero = self.b.i64(0);
@@ -979,7 +1018,7 @@ impl Kernel<'_> {
                 self.store();
             }
         }
-        for _ in 0..if plain { 0 } else { self.r.range(1, 6) } {
+        for _ in 0..if plain { 0 } else { self.r.range(1, if self.gathers { 3 } else { 6 }) } {
             self.statement(&carried);
         }
         let mut next = vec![];
