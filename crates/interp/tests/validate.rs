@@ -463,6 +463,62 @@ fn wrong_functions_that_were_once_proven() {
 }
 
 #[test]
+fn bytes_only_the_new_function_leaves_undefined() {
+    let f = |c: &str| {
+        format!(
+            "func @f(v0: ptr nonnull unshared deref 32 align 8, v1: i64) -> i64 {{
+  slot s0 8 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i16 -32768
+  {c}
+  v4 = iconst.i64 0
+  jump b1(v4)
+b1(v5: i64):
+  v6 = cmp.ult v5, v1
+  br v6, b2, b3
+b2:
+  v7 = load.i16 v2 + 0 align 2
+  store v7, v0 + 22 align 2
+  v8 = iconst.i64 3
+  v9 = add v5, v8
+  jump b1(v9)
+b3:
+  ret v5
+}}"
+        )
+    };
+    let store = f("store v3, v2 + 0 align 2");
+    refuted(&store, &f(""));
+    proven(&f(""), &store);
+    proven(&store, &store);
+}
+
+#[test]
+fn bits_of_a_nan_that_is_computed() {
+    let f = |a: &str, result: &str| {
+        format!(
+            "func @f(v0: f32) -> i32 {{
+b0:
+  v1 = fconst.f32 0x80000000 ; -0
+  v2 = fdiv {a}, {a}
+  v3 = fconst.f32 0x7fc00000 ; NaN
+  v4 = fcmp.uno v2, v2
+  v5 = select v4, v3, v2
+  v6 = bitcast.i32 {result}
+  ret v6
+}}"
+        )
+    };
+    for a in ["v0", "v1"] {
+        refuted(&f(a, "v5"), &f(a, "v2"));
+        proven(&f(a, "v2"), &f(a, "v2"));
+        proven(&f(a, "v5"), &f(a, "v5"));
+    }
+    proven(&f("v1", "v5"), &f("v1", "v3"));
+}
+
+#[test]
 fn values_that_are_used_many_times_take_no_longer() {
     let mut chain = String::new();
     let mut last = 1;

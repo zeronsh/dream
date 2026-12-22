@@ -738,7 +738,7 @@ impl<'a> Prover<'a> {
             for (v, l) in g {
                 let mut home = None;
                 for (i, (w, _)) in merged.iter().enumerate() {
-                    if let Ok(m) = self.e.equal(&mut c.clone(), v, *w) {
+                    if let Ok(m) = self.e.same(c, v, *w) {
                         home = Some((i, m));
                         break;
                     }
@@ -769,7 +769,7 @@ impl<'a> Prover<'a> {
                 None => g.len() == 1,
                 Some(w) => {
                     g.len() == 1
-                        && match self.e.equal(&mut c.clone(), g[0].0, w) {
+                        && match self.e.same(c, g[0].0, w) {
                             Ok(m) => {
                                 used = used.or(m);
                                 true
@@ -793,7 +793,7 @@ impl<'a> Prover<'a> {
             stale.extend(class.symbol);
             let pointer = self.is_pointer(p, k);
             for (i, (v, l)) in g.into_iter().enumerate() {
-                let steady = expected.and_then(|w| self.e.equal(&mut c.clone(), v, w).ok()).inspect(|m| used = used.or(*m)).is_some();
+                let steady = expected.and_then(|w| self.e.same(c, v, w).ok()).inspect(|m| used = used.or(*m)).is_some();
                 let s = if steady { class.val } else { self.symbol(p, v, pointer) };
                 let new = if steady { Class { stride: Stride::Unseen, ..class.clone() } } else { Class { val: s, first: class.first, symbol: Some(s), templated: class.templated, stride: Stride::Unseen } };
                 let at = if i == 0 {

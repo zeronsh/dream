@@ -67,6 +67,7 @@ pub struct Ctx {
     pub steps: u32,
     pub splits: u32,
     depth: u32,
+    strict: bool,
 }
 
 pub enum Goal {
@@ -258,7 +259,7 @@ impl Engine {
         Ok(())
     }
     pub fn forget_validity(&mut self, c: &Ctx) -> Ctx {
-        let mut n = Ctx { steps: c.steps, splits: c.splits, ..Ctx::default() };
+        let mut n = Ctx { steps: c.steps, splits: c.splits, strict: c.strict, ..Ctx::default() };
         let mut effects: Vec<(T, (T, Mask))> = c.known.iter().filter(|k| matches!(self.t.op(*k.0), Op::Effect(_))).map(|(k, v)| (*k, *v)).collect();
         effects.sort_by_key(|e| e.0);
         for (from, (to, m)) in effects {
@@ -379,7 +380,7 @@ impl Engine {
             }
             Op::Defined => {
                 let known: Vec<(T, Mask)> = c.facts.iter().filter(|f| f.val && self.t.op(f.term) == Op::Defined).map(|f| (self.t.arg(f.term, 0), f.deps)).collect();
-                known.into_iter().find_map(|(t, m)| self.equal(&mut c.clone(), t, args[0]).ok().map(|n| m.or(n)))
+                known.into_iter().find_map(|(t, m)| self.same(c, t, args[0]).ok().map(|n| m.or(n)))
             }
             Op::ValidLen { .. } | Op::Pure(Inst::Nop) => None,
             Op::Pure(Inst::Bin(BinOp::And, ..)) => {
@@ -499,13 +500,16 @@ impl Engine {
         Ok(total)
     }
 
+    pub fn same(&mut self, c: &Ctx, a: T, b: T) -> Result<Mask, Mismatch> {
+        self.equal(&mut Ctx { strict: true, ..c.clone() }, a, b)
+    }
     pub fn equal(&mut self, c: &mut Ctx, a: T, b: T) -> Result<Mask, Mismatch> {
         if a == b {
             return Ok(Mask::default());
         }
         let ((a, m), (b, n)) = (self.rewrite(c, a), self.rewrite(c, b));
         let m = m.or(n);
-        if a == b || self.t.uninitialized(a) {
+        if a == b || !c.strict && self.t.uninitialized(a) {
             return Ok(m);
         }
         let fail = |s: &Self| Mismatch::from(format!("values differ: {} and {}", s.t.show(a, 9), s.t.show(b, 9)));
@@ -770,7 +774,7 @@ impl Engine {
         for p in missing {
             let near: Vec<T> = wa.iter().map(|w| w.addr).filter(|q| self.t.root(*q) == self.t.root(p) && wb.iter().all(|w| w.addr != *q)).collect();
             for q in near {
-                if let Ok(n) = self.equal(c, q, p) {
+                if let Ok(n) = self.same(c, q, p) {
                     m = m.or(n);
                     b = self.moved(b, p, q);
                     places.retain(|x| x.0 != p);

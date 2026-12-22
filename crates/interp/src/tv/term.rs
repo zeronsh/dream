@@ -337,7 +337,7 @@ impl Terms {
         use Inst::*;
         if ty != MEM && args.iter().all(|a| matches!(self.op(*a), Op::Const(_))) {
             let vals: Vec<Val> = args.iter().map(|a| self.as_const(*a).unwrap()).collect();
-            if let Some(v) = self.evaluate(&op, ty, &vals) {
+            if let Some(v) = self.evaluate(&op, ty, &vals).filter(|v| !Self::opens_nan(&op, ty, v)) {
                 return self.constant(ty, v.w);
             }
         }
@@ -350,6 +350,7 @@ impl Terms {
             Un(o, _) => self.unary(o, ty, a),
             Cast(o, ..) => self.convert(o, ty, a),
             Cmp(cc, ..) if !self.ty(a).is_vector() => self.compare(cc, a, b),
+            Fcmp(cc, ..) if self.is_open_nan(a) || self.is_open_nan(b) => self.bool(matches!(cc, Fcc::Ne | Fcc::Uno)),
             Fcmp(cc, ..) => {
                 let scalar = !self.ty(a).is_vector();
                 match cc {
@@ -378,6 +379,18 @@ impl Terms {
             Ovf(..) if self.is_int(b, 0) => self.bool(false),
             _ => self.keep(op, ty, args),
         }
+    }
+
+    fn computes_float(op: &Inst) -> bool {
+        use BinOp::*;
+        matches!(op, Inst::Bin(FAdd | FSub | FMul | FDiv, ..) | Inst::Un(UnOp::FSqrt | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound, _) | Inst::Fma(..) | Inst::Cast(CastOp::FpExt | CastOp::FpTrunc, ..) | Inst::Reduce(..))
+    }
+    fn opens_nan(op: &Inst, ty: Type, v: &Val) -> bool {
+        ty.scalar().is_float() && Self::computes_float(op) && (0..ty.lanes()).any(|k| crate::sem::is_nan(ty.scalar(), v.lane(k)))
+    }
+    fn is_open_nan(&self, t: T) -> bool {
+        let Op::Pure(op) = self.op(t) else { return false };
+        Self::computes_float(&op) && !self.ty(t).is_vector() && self.args(t).iter().all(|a| matches!(self.op(*a), Op::Const(_)))
     }
 
     pub fn concat(&mut self, ty: Type, lanes: Vec<T>) -> T {
