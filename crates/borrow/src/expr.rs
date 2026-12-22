@@ -438,6 +438,7 @@ impl<'a> Checker<'a> {
         if self.reach && self.is_linear(t) {
             self.check_overwritten(&pl, place, span);
         }
+        self.check_replaced(&pl, t, span);
         self.access(&pl, Access::Write, span);
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);

@@ -1,0 +1,13 @@
+error[E0502]: what this iterator borrows changes before the iterator ends
+  --> tests/fail/iterator_replaced_after_a_change.dream:16:5
+   |
+14 |     var g = gen(t)
+   |         -       - the iterator points into `t` since here
+   |         |
+   |         a `defer` in it runs when it is left, and reads what it borrows
+15 |     Out.println("{g.next():?}")
+16 |     t.push("two".to_string())
+   |     ^ `push` may change `t` here
+   = change it after the loop, or run the iterator to its end first
+
+1 error; `dream explain E0502` tells more

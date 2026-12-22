@@ -1,4 +1,4 @@
-use crate::check::{Checker, Late, Shared};
+use crate::check::{Checker, Late, Place, Shared};
 use crate::state::{Cell, Val};
 use crate::flow::Flows;
 use crate::token::{Death, Event, NOWHERE, Token};
@@ -105,6 +105,15 @@ impl Checker<'_> {
         if let Some(token) = later {
             self.events.push(Event { death: Death::ScopeEnd, span, token, callee: DefId::NONE });
             self.report_closed(self.b.locals[l].span, self.events.len() as u32 - 1, span);
+        }
+    }
+    pub fn check_replaced(&mut self, pl: &Place, t: Ty, span: Span) {
+        if pl.root == NOWHERE || !self.reach || !self.is_body_local(pl.root) {
+            return;
+        }
+        let c = self.s.state.cells[pl.root as usize];
+        if c.started && c.poison != 0 && self.may_close(t) {
+            self.report_closed(self.b.locals[LocalId(pl.root)].span, c.poison, span);
         }
     }
     pub fn check_iterated(&mut self, scope: usize, span: Span) {

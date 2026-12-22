@@ -1,0 +1,19 @@
+fn gen(v: [String]) -> Iter<u64>
+    needs Out
+{
+    defer Out.println("left with {v[0]}")
+    for x in v { yield x.len as u64 }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let u = ["other".to_string()]
+    var t = Vec.new()
+    t.push("one".to_string())
+    var g = gen(t)
+    Out.println("{g.next():?}")
+    t.push("two".to_string())
+    g = gen(u)
+    Out.println("{g.next():?}")
+}
