@@ -1226,7 +1226,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 6] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 7] = [(
     "a second global variable is written before the first one",
     "fn a() {}\n\nlet y = 1\n\nfn main() {}\n",
     "let x = 1\n\nfn a() {}\n\nlet y = 1\n\nfn main() {}\n",
@@ -1271,6 +1271,60 @@ fn get<T>(xs: [T], i: usize) -> T
 {
 }
 fn skewed(a: Stats, b: Stats) -> Stats {
+}
+",
+), (
+    "the length of an array above a brace that is not closed",
+    "struct Node {
+    w: i64
+}
+
+fn size() -> usize { 0 + 1 }
+
+fn room() -> u8 {
+    let all = [7u8; size() + 1]
+    all[0]
+}
+
+ghost fn has(n: Node)
+    ensures 1 == 2
+{
+}
+
+ghost fn leapfrog(a: i64, b: i64)
+    ensures 1 == 2
+{
+    if a > b {
+        assert 1 == 2 by leapfrog(a - 1, b - 1)
+     else {
+        assert 1 == 2 by leapfrog(b + 1, a)
+    }
+}
+",
+    "struct Other {
+    w: i64
+}
+
+fn size() -> usize { 0 + 1 }
+
+fn room() -> u8 {
+    let all = [7u8; size() + 1]
+    all[0]
+}
+
+ghost fn has(n: Other)
+    ensures 1 == 2
+{
+}
+
+ghost fn leapfrog(a: i64, b: i64)
+    ensures 1 == 2
+{
+    if a > b {
+        assert 1 == 2 by leapfrog(a - 1, b - 1)
+     else {
+        assert 1 == 2 by leapfrog(b + 1, a)
+    }
 }
 ",
 )];

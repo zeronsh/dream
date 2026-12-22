@@ -341,7 +341,7 @@ fn check_numbers(cx: &mut Cx, diags: &mut Vec<(DefId, Diag)>) {
             cx.src.push(src);
             let d = cx.p.defs.push(Def { kind: DefKind::Const, name: sym::LEN, parent, span, is_pub: false, internal: false, sealed: false, trusted: false, raw: false, shared: false, hash: Default::default() });
             cx.p.consts.insert(d, n.ty);
-            let (body, found) = body::check_number(cx, d, src, n.ty);
+            let (body, found) = uses::read_by(uses::Reader::Body(d), || body::check_number(cx, d, src, n.ty));
             diags.extend(found.into_iter().map(|x| (d, x)));
             cx.p.bodies.raw.resize_with(d.0 as usize, || None);
             cx.p.bodies.push(body);
