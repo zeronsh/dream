@@ -6,8 +6,14 @@ use crate::spill::Pressure;
 use crate::timing::Timer;
 use dream_cpu::Cpu;
 use dream_cpu::pipeline::{cycles_once, cycles_per_iteration};
+use dream_ir::{AliasId, classes_disjoint};
+use std::ops::Range;
 
 const LARGEST_BLOCK: usize = 4096;
+const MOST_CLASSES: usize = 16;
+const WORTH_REGISTERS: f64 = 0.98;
+const MOST_COMPARED: usize = 16;
+const KIN_DEPTH: u32 = 4;
 const SINK_WINDOW: u32 = 48;
 const BALANCED_BLOCK: std::ops::RangeInclusive<usize> = 48..=1024;
 
@@ -15,6 +21,15 @@ const BALANCED_BLOCK: std::ops::RangeInclusive<usize> = 48..=1024;
 struct Unit {
     from: u32,
     to: u32,
+}
+
+impl Unit {
+    fn defines<M: Machine>(&self, f: &MFunc<M>, insts: &[MInst<M>], v: VReg) -> bool {
+        insts[self.from as usize..self.to as usize].iter().any(|i| f.opnds(i)[..i.ndefs as usize].iter().any(|o| o.v == v))
+    }
+    fn operands<'a, M: Machine>(&self, f: &'a MFunc<M>, insts: &'a [MInst<M>]) -> impl Iterator<Item = VReg> + 'a {
+        insts[self.from as usize..self.to as usize].iter().flat_map(|i| f.opnds(i)[i.ndefs as usize..].iter().map(|o| o.v)).filter(|v| !f.vregs[*v].is_remat())
+    }
 }
 
 struct Scheduler<M: Machine> {
@@ -31,10 +46,10 @@ pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: 
     let most = f.pressure();
     for b in f.blocks.ids() {
         let p = pressure.block[b.0 as usize];
-        let relieved = (0..CLASSES).any(|c| p[c] > most[c]) && s.relieve(f, live, b, p);
+        let relieved = (0..CLASSES).any(|c| p[c] > most[c]) && s.relieve(f, live, b, p, fl.depth(b));
         changed |= relieved;
         if !relieved && (fl.depth(b) > 0 || f.blocks[b].freq >= 0.9) {
-            changed |= s.balance(f, live, b, p, cpu);
+            changed |= s.balance(f, live, b, p, cpu, fl.depth(b));
         }
         if fl.depth(b) > 0 {
             changed |= s.sink_steps(f, live, b);
@@ -65,6 +80,47 @@ fn units<M: Machine>(insts: &[MInst<M>]) -> Vec<Unit> {
         out.push(Unit { from, to: i + 1 });
     }
     out
+}
+
+struct Before {
+    start: Vec<u32>,
+    list: Vec<u32>,
+}
+impl std::ops::Index<usize> for Before {
+    type Output = [u32];
+    fn index(&self, u: usize) -> &[u32] {
+        &self.list[self.start[u] as usize..self.start[u + 1] as usize]
+    }
+}
+
+struct Memory {
+    classes: Vec<(AliasId, usize)>,
+    count: usize,
+}
+impl Memory {
+    fn of<M: Machine>(f: &MFunc<M>, insts: &[MInst<M>], depth: u32) -> Memory {
+        let mut classes: Vec<(AliasId, usize)> = vec![];
+        for i in insts.iter().filter(|i| i.alias.is_some()) {
+            if classes.iter().any(|c| c.0 == i.alias) {
+                continue;
+            }
+            if classes.len() == MOST_CLASSES {
+                return Memory { classes: vec![], count: 1 };
+            }
+            let own = classes.len();
+            let met: Vec<usize> = classes.iter().filter(|c| !classes_disjoint(&f.alias, c.0, i.alias, depth)).map(|c| c.1).collect();
+            classes.iter_mut().filter(|c| met.contains(&c.1)).for_each(|c| c.1 = own);
+            classes.push((i.alias, own));
+        }
+        let count = classes.len().max(1);
+        Memory { classes, count }
+    }
+    fn touched<M: Machine>(&self, i: &MInst<M>, e: &Effects) -> Range<usize> {
+        match self.classes.iter().find(|c| c.0 == i.alias) {
+            Some(&(_, k)) if !e.barrier => k..k + 1,
+            _ => 0..self.count,
+        }
+    }
 }
 
 impl<M: Machine> Scheduler<M> {
@@ -99,8 +155,11 @@ impl<M: Machine> Scheduler<M> {
                 if ops.iter().any(|o| o.v == s) {
                     last = Some(j);
                 }
+                if last.is_none() {
+                    continue;
+                }
                 flags = f.insts[j as usize + 1..range.end as usize].iter().find(|n| n.reads_flags() || n.writes_flags()).is_some_and(|n| n.reads_flags());
-                if last.is_some() && !flags {
+                if !flags {
                     target = j;
                     break;
                 }
@@ -115,25 +174,35 @@ impl<M: Machine> Scheduler<M> {
         changed
     }
 
-    fn graph(&mut self, f: &MFunc<M>, insts: &[MInst<M>], us: &[Unit]) -> (Vec<Vec<u32>>, Vec<u32>) {
+    fn graph(&mut self, f: &MFunc<M>, insts: &[MInst<M>], us: &[Unit], depth: u32) -> (Before, Vec<u32>) {
         let n = us.len();
-        let mut preds: Vec<Vec<u32>> = vec![vec![]; n];
+        let mut preds = Before { start: Vec::with_capacity(n + 1), list: Vec::with_capacity(2 * n) };
         let mut waiting = vec![0u32; n];
-        let (mut last_write, mut last_barrier) = (u32::MAX, u32::MAX);
-        let mut reads: Vec<u32> = vec![];
+        let memory = Memory::of(f, insts, depth);
+        let mut last_barrier = u32::MAX;
+        let mut last_write = vec![u32::MAX; memory.count];
+        let mut reads: Vec<Vec<u32>> = vec![vec![]; memory.count];
         let defs = self.next_epoch();
         for (u, unit) in us.iter().enumerate() {
             let me = u as u32;
+            let own = preds.list.len();
+            preds.start.push(own as u32);
             let mut e = Effects { reads: false, writes: false, barrier: false };
+            let mut touched = memory.count..0;
             let mut on = |p: u32| {
-                if p != u32::MAX && p != me && !preds[u].contains(&p) {
-                    preds[u].push(p);
+                if p != u32::MAX && p != me && !preds.list[own..].contains(&p) {
+                    preds.list.push(p);
                     waiting[p as usize] += 1;
                 }
             };
             for ins in &insts[unit.from as usize..unit.to as usize] {
                 let x = M::effects(ins);
-                e = Effects { reads: e.reads | x.reads, writes: e.writes | x.writes, barrier: e.barrier | x.barrier || ins.is_term() };
+                let x = Effects { barrier: x.barrier || ins.is_term(), ..x };
+                if x.reads || x.writes || x.barrier {
+                    let t = memory.touched(ins, &x);
+                    touched = touched.start.min(t.start)..touched.end.max(t.end);
+                }
+                e = Effects { reads: e.reads | x.reads, writes: e.writes | x.writes, barrier: e.barrier | x.barrier };
                 let ops = f.opnds(ins);
                 for o in &ops[ins.ndefs as usize..] {
                     if self.stamp[o.v.0 as usize] == defs {
@@ -148,33 +217,36 @@ impl<M: Machine> Scheduler<M> {
             if insts[0].op == M::Op::ARGS {
                 on(0);
             }
-            if e.reads || e.writes || e.barrier {
-                on(last_write);
+            if !touched.is_empty() {
                 on(last_barrier);
             }
-            if e.writes || e.barrier {
-                reads.drain(..).for_each(&mut on);
-            }
-            if e.writes {
-                last_write = me;
+            for k in touched {
+                on(last_write[k]);
+                if e.writes || e.barrier {
+                    reads[k].drain(..).for_each(&mut on);
+                }
+                if e.writes {
+                    last_write[k] = me;
+                }
+                if e.reads {
+                    reads[k].push(me);
+                }
             }
             if e.barrier {
                 last_barrier = me;
             }
-            if e.reads {
-                reads.push(me);
-            }
         }
         for u in 0..n - 1 {
-            if waiting[u] == 0 && !preds[n - 1].contains(&(u as u32)) {
-                preds[n - 1].push(u as u32);
+            if waiting[u] == 0 {
+                preds.list.push(u as u32);
                 waiting[u] += 1;
             }
         }
+        preds.start.push(preds.list.len() as u32);
         (preds, waiting)
     }
 
-    fn balance(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; CLASSES], cpu: &Cpu) -> bool {
+    fn balance(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; CLASSES], cpu: &Cpu, depth: u32) -> bool {
         let most = f.pressure();
         let range = f.blocks[b].insts.clone();
         let insts = &f.insts[range.start as usize..range.end as usize];
@@ -187,7 +259,7 @@ impl<M: Machine> Scheduler<M> {
         let time = |body: &_| if carried.is_some() { cycles_per_iteration(cpu, body) } else { cycles_once(cpu, body) as f64 };
         let us = units(insts);
         let n = us.len();
-        let (preds, _) = self.graph(f, insts, &us);
+        let (preds, _) = self.graph(f, insts, &us, depth);
         let inside = |u: usize| us[u].from as usize..us[u].to as usize;
         let slow: Vec<u32> = (0..n).map(|u| insts[inside(u)].iter().map(|i| M::latency(i, cpu)).sum::<u32>().max(1)).collect();
         let mut height = slow.clone();
@@ -212,7 +284,9 @@ impl<M: Machine> Scheduler<M> {
                 now[f.class(l) as usize] += 1;
             }
         }
-        let limit: [i32; CLASSES] = std::array::from_fn(|c| most[c].max(before[c]) as i32);
+        let mut constants = [false; CLASSES];
+        insts.iter().flat_map(|i| &f.opnds(i)[i.ndefs as usize..]).filter(|o| f.vregs[o.v].is_remat()).for_each(|o| constants[f.class(o.v) as usize] = true);
+        let limit: [i32; CLASSES] = std::array::from_fn(|c| (most[c] - constants[c] as u32).max(before[c]) as i32);
         let mut starts = vec![0u32; n];
         let mut ready: Vec<u32> = (0..n as u32).filter(|u| left[*u as usize] == 0).collect();
         let (mut order, mut cycle, mut room) = (Vec::with_capacity(insts.len()), 0u32, cpu.dispatch);
@@ -266,7 +340,12 @@ impl<M: Machine> Scheduler<M> {
         self.out.clear();
         self.out.extend(order.iter().map(|i| insts[*i as usize]));
         let after = self.peak(f, live, b, &order, range.start);
-        if (f.classes()).any(|c| after[c] > most[c].max(before[c])) || time(&body.reordered(&order)) > time(&body) {
+        let tighter = (f.classes()).any(|c| after[c] > before[c].max(most[c] / 2));
+        if (f.classes()).any(|c| after[c] as i32 > limit[c]) {
+            return false;
+        }
+        let (new, old) = (time(&body.reordered(&order)), time(&body));
+        if new > old || tighter && new > old * WORTH_REGISTERS {
             return false;
         }
         f.insts[range.start as usize..range.end as usize].copy_from_slice(&self.out);
@@ -313,7 +392,22 @@ impl<M: Machine> Scheduler<M> {
         }
     }
 
-    fn relieve(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; CLASSES]) -> bool {
+    fn distance_to_live(&self, f: &MFunc<M>, insts: &[MInst<M>], us: &[Unit], v: VReg, alive: u32, most: u32) -> u32 {
+        let def = self.def_unit[v.0 as usize];
+        if most == 0 || def == u32::MAX || def as usize >= us.len() || !us[def as usize].defines(f, insts, v) {
+            return most;
+        }
+        let mut least = most;
+        for x in us[def as usize].operands(f, insts) {
+            if self.stamp[x.0 as usize] == alive {
+                return 0;
+            }
+            least = least.min(1 + self.distance_to_live(f, insts, us, x, alive, most - 1));
+        }
+        least
+    }
+
+    fn relieve(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; CLASSES], depth: u32) -> bool {
         let most = f.pressure();
         let range = f.blocks[b].insts.clone();
         let insts = &f.insts[range.start as usize..range.end as usize];
@@ -322,7 +416,7 @@ impl<M: Machine> Scheduler<M> {
         }
         let us = units(insts);
         let n = us.len();
-        let (preds, mut waiting) = self.graph(f, insts, &us);
+        let (preds, mut waiting) = self.graph(f, insts, &us, depth);
 
         let alive = self.next_epoch();
         let mut now = [0u32; CLASSES];
@@ -337,8 +431,10 @@ impl<M: Machine> Scheduler<M> {
         let mut order = Vec::with_capacity(n);
         let tight: [bool; CLASSES] = std::array::from_fn(|c| before[c] > most[c]);
         let mut fresh: Vec<VReg> = vec![];
+        let mut equals: Vec<usize> = vec![];
         while !ready.is_empty() {
             let mut best: Option<((i32, bool, i64), usize)> = None;
+            equals.clear();
             for (k, &u) in ready.iter().enumerate() {
                 let mut delta = [0i32; CLASSES];
                 let mut closes = false;
@@ -358,11 +454,27 @@ impl<M: Machine> Scheduler<M> {
                 }
                 let cost: i32 = (f.classes()).filter(|c| tight[*c]).map(|c| delta[c]).sum();
                 let key = (cost, !closes, -(u as i64));
+                if key.0 > 0 && key.1 && best.is_none_or(|b| (key.0, key.1) <= (b.0.0, b.0.1)) {
+                    if best.is_some_and(|b| key.0 < b.0.0) {
+                        equals.clear();
+                    }
+                    equals.push(k);
+                }
                 if best.is_none_or(|b| key < b.0) {
                     best = Some((key, k));
                 }
             }
-            let u = ready.swap_remove(best.unwrap().1);
+            let (key, mut chosen) = best.unwrap();
+            if key.0 > 0 && key.1 && equals.len() > 1 {
+                equals.sort_unstable_by_key(|k| std::cmp::Reverse(ready[*k]));
+                equals.truncate(MOST_COMPARED);
+                let near = |k: &usize| {
+                    let operands = us[ready[*k] as usize].operands(f, insts).filter(|v| self.stamp[v.0 as usize] != alive);
+                    operands.map(|v| self.distance_to_live(f, insts, &us, v, alive, KIN_DEPTH)).min().unwrap_or(KIN_DEPTH)
+                };
+                chosen = *equals.iter().min_by_key(|k| near(k)).unwrap();
+            }
+            let u = ready.swap_remove(chosen);
             order.push(u);
             for ins in insts[us[u as usize].from as usize..us[u as usize].to as usize].iter().rev() {
                 self.step_back(f, ins, alive, &mut now, &mut max);

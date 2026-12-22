@@ -39,6 +39,12 @@ func @main(v0: ptr nonnull ctx unshared deref 32 align 8) {
   alias a10 domain 9 class 1 in a4
   alias a11 domain 9 class 0 in a6
   alias a12 domain 9 class 0 in a8
+  alias a13 domain 10 class 1 depth 1 in a9
+  alias a14 domain 12 class 1 depth 1 in a13
+  alias a15 domain 10 class 0 depth 1 in a9
+  alias a16 domain 11 class 0 depth 1 in a15
+  alias a17 domain 11 class 1 depth 1 in a10
+  alias a18 domain 12 class 0 depth 1 in a17
 b0:
   v1 = iconst.i64 0
   v2 = iconst.ptr 1
@@ -324,94 +330,94 @@ b22:
   v257 = and v244, v256
   br v257, b23, b26(v1)
 b23:
+  v258 = load.i64 v0 + 8 align 8 alias a18
+  v259 = splat.i64x4 v258
   jump b24(v1)
-b24(v258: i64):
-  v259 = sub v209, v258
-  v260 = addr v211 + v259 * 8 + 0
-  v261 = load.i64x4 v260 + -32 align 1 alias a9
-  v262 = shuffle v261, v261, x03020100
-  v263 = load.i64x4 v260 + -64 align 1 alias a9
+b24(v260: i64):
+  v261 = sub v209, v260
+  v262 = addr v211 + v261 * 8 + 0
+  v263 = load.i64x4 v262 + -32 align 1 alias a14
   v264 = shuffle v263, v263, x03020100
-  v265 = load.i64x4 v260 + -96 align 1 alias a9
+  v265 = load.i64x4 v262 + -64 align 1 alias a14
   v266 = shuffle v265, v265, x03020100
-  v267 = load.i64x4 v260 + -128 align 1 alias a9
+  v267 = load.i64x4 v262 + -96 align 1 alias a14
   v268 = shuffle v267, v267, x03020100
-  v269 = addr v211 + v258 * 8 + 0
-  v270 = load.i64x4 v269 + 0 align 1 alias a9
-  v271 = load.i64x4 v269 + 32 align 1 alias a9
-  v272 = load.i64x4 v269 + 64 align 1 alias a9
-  v273 = load.i64x4 v269 + 96 align 1 alias a9
-  v274 = load.i64 v0 + 0 align 1 ahead
-  v275 = splat.i64x4 v274
-  v276 = load.i64 v0 + 8 align 8 alias a10
+  v269 = load.i64x4 v262 + -128 align 1 alias a14
+  v270 = shuffle v269, v269, x03020100
+  v271 = addr v211 + v260 * 8 + 0
+  v272 = load.i64x4 v271 + 0 align 1 alias a16
+  v273 = load.i64x4 v271 + 32 align 1 alias a16
+  v274 = load.i64x4 v271 + 64 align 1 alias a16
+  v275 = load.i64x4 v271 + 96 align 1 alias a16
+  v276 = load.i64 v0 + 0 align 1 ahead
   v277 = splat.i64x4 v276
-  store v262, v269 + 0 align 1 plain alias a9
-  store v264, v269 + 32 align 1 plain alias a9
-  store v266, v269 + 64 align 1 plain alias a9
-  store v268, v269 + 96 align 1 plain alias a9
-  v278 = shuffle v270, v270, x03020100
-  store v278, v260 + -32 align 1 plain alias a9
-  v279 = shuffle v271, v271, x03020100
-  store v279, v260 + -64 align 1 plain alias a9
-  v280 = shuffle v272, v272, x03020100
-  store v280, v260 + -96 align 1 plain alias a9
-  v281 = shuffle v273, v273, x03020100
-  store v281, v260 + -128 align 1 plain alias a9
-  v282 = add v258, v118
+  store v264, v271 + 0 align 1 plain alias a16
+  store v266, v271 + 32 align 1 plain alias a16
+  store v268, v271 + 64 align 1 plain alias a16
+  store v270, v271 + 96 align 1 plain alias a16
+  v278 = shuffle v272, v272, x03020100
+  store v278, v262 + -32 align 1 plain alias a14
+  v279 = shuffle v273, v273, x03020100
+  store v279, v262 + -64 align 1 plain alias a14
+  v280 = shuffle v274, v274, x03020100
+  store v280, v262 + -96 align 1 plain alias a14
+  v281 = shuffle v275, v275, x03020100
+  store v281, v262 + -128 align 1 plain alias a14
+  v282 = add v260, v118
   v283 = cmp.ne v282, v217
-  br v283, b24(v282), b25(v275, v277, v282)
-b25(v284: i64x4, v285: i64x4, v286: i64):
-  v287 = extract v284, 3
-  v288 = extract v285, 3
-  v289 = cmp.eq v217, v214
-  br v289, b29(v287, v288), b26(v286)
-b26(v290: i64):
-  v291 = cmp.ult v290, v214
-  assume v291
-  jump b27(v290)
-b27(v292: i64):
-  v293 = sub v209, v292
-  v294 = addr v211 + v292 * 8 + 0
-  v295 = load.i64 v294 + 0 align 1 alias a9
-  v296 = addr v211 + v293 * 8 + 0
-  v297 = load.i64 v296 + -8 align 1 alias a9
-  store v297, v294 + 0 align 1 plain alias a9
-  v298 = load.i64 v0 + 0 align 1 ahead
-  v299 = load.i64 v0 + 8 align 8 alias a10
-  store v295, v296 + -8 align 1 plain alias a9
-  v300 = load.i64 v0 + 0 align 1 ahead
-  v301 = load.i64 v0 + 8 align 8 alias a10
-  v302 = add v292, v3
-  v303 = cmp.ult v302, v214
-  br v303, b27(v302), b28(v300, v301)
-b28(v304: i64, v305: i64):
-  jump b29(v304, v305)
-b29(v306: i64, v307: i64):
-  jump b30(v306, v307)
-b30(v308: i64, v309: i64):
-  v310 = cmp.ne v210, v1
-  br v310, b31, b35(v308, v309)
+  br v283, b24(v282), b25(v277, v282)
+b25(v284: i64x4, v285: i64):
+  v286 = extract v284, 3
+  v287 = extract v259, 3
+  v288 = cmp.eq v217, v214
+  br v288, b29(v286, v287), b26(v285)
+b26(v289: i64):
+  v290 = cmp.ult v289, v214
+  assume v290
+  jump b27(v289)
+b27(v291: i64):
+  v292 = sub v209, v291
+  v293 = addr v211 + v291 * 8 + 0
+  v294 = load.i64 v293 + 0 align 1 alias a9
+  v295 = addr v211 + v292 * 8 + 0
+  v296 = load.i64 v295 + -8 align 1 alias a9
+  store v296, v293 + 0 align 1 plain alias a9
+  v297 = load.i64 v0 + 0 align 1 ahead
+  v298 = load.i64 v0 + 8 align 8 alias a10
+  store v294, v295 + -8 align 1 plain alias a9
+  v299 = load.i64 v0 + 0 align 1 ahead
+  v300 = load.i64 v0 + 8 align 8 alias a10
+  v301 = add v291, v3
+  v302 = cmp.ult v301, v214
+  br v302, b27(v301), b28(v299, v300)
+b28(v303: i64, v304: i64):
+  jump b29(v303, v304)
+b29(v305: i64, v306: i64):
+  jump b30(v305, v306)
+b30(v307: i64, v308: i64):
+  v309 = cmp.ne v210, v1
+  br v309, b31, b35(v307, v308)
 b31:
-  v311 = shl v210, v7
-  v312 = ptrtoint.i64 v211
-  v313 = add v311, v312
-  v314 = cmp.eq v313, v308
-  br v314, b32, b33
+  v310 = shl v210, v7
+  v311 = ptrtoint.i64 v211
+  v312 = add v310, v311
+  v313 = cmp.eq v312, v307
+  br v313, b32, b33
 b32:
-  jump b35(v312, v309)
+  jump b35(v311, v308)
 b33:
-  v315 = cmp.ugt v311, v8
-  br v315, b34, b35(v308, v309) unlikely
+  v314 = cmp.ugt v310, v8
+  br v314, b34, b35(v307, v308) unlikely
 b34 cold:
   call @freed(v0, v211)
-  v316 = load.i64 v0 + 0 align 1 ahead
-  v317 = load.i64 v0 + 8 align 8 alias a10
-  jump b35(v316, v317)
-b35(v318: i64, v319: i64):
-  v320 = add v119, v3
-  v321 = cmp.slt v320, v4
-  br v321, b1(v320, v318, v319), b36(v318)
-b36(v322: i64):
-  store v322, v0 + 0 align 1
+  v315 = load.i64 v0 + 0 align 1 ahead
+  v316 = load.i64 v0 + 8 align 8 alias a10
+  jump b35(v315, v316)
+b35(v317: i64, v318: i64):
+  v319 = add v119, v3
+  v320 = cmp.slt v319, v4
+  br v320, b1(v319, v317, v318), b36(v317)
+b36(v321: i64):
+  store v321, v0 + 0 align 1
   ret
 }

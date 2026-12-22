@@ -258,6 +258,22 @@ fn digests_beside_more_vectors_than_registers_below_16() {
 }
 
 #[test]
+fn loads_wait_behind_stores_they_cannot_meet() {
+    let n = 40;
+    let loads: String = (0..n).map(|k| format!("  v{} = load.i64 v0 + {} align 8 alias a0\n", 10 + k, 8 * k)).collect();
+    let stores: String = (0..n).map(|k| format!("  v{} = add v{}, v{}\n  store v{}, v1 + {} align 8 alias a1\n", 100 + k, 10 + k, 10 + (k + 1) % n, 100 + k, 8 * k)).collect();
+    let of = |other: u32| format!("func @main(v0: ptr) -> i64 export {{\n  alias a0 domain 0\n  alias a1 domain {other}\nb0:\n  v1 = addr v0 + 320\n{loads}{stores}  v9 = iconst.i64 0\n  ret v9\n}}\n");
+    for (other, apart) in [(0, true), (1, false)] {
+        let m = parse_module(&of(other)).unwrap();
+        let id = m.find("main").unwrap();
+        common::agree(m.clone(), id, (0..=255).cycle().take(1024).collect()).unwrap();
+        let code = compile_all(&m, Cpu::named("x86-64-v3").unwrap(), 0);
+        let Some(text) = disassembly("apart", &code[id.0 as usize].as_ref().unwrap().bytes) else { continue };
+        assert_eq!(!text.contains("[rsp"), apart, "{text}");
+    }
+}
+
+#[test]
 fn independent_chains_are_interleaved() {
     let m = parse_module(include_str!("../examples/kernels/loops.ir")).unwrap();
     let id = m.find("two_chains").unwrap();

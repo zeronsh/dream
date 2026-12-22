@@ -74,8 +74,8 @@ impl Isel<'_, A64> {
                     self.put(Kind::MulWide, word(|e| e.wide3(if signed { SMULH } else { UMULH }, O, O, O)), d, &[x, y]);
                 }
             }
-            Load(ty, p, off, _) => self.load(r, ty, p, off),
-            Store(v, p, off, _) => self.store(v, p, off),
+            Load(ty, p, off, m) => self.load(r, ty, p, off, m),
+            Store(v, p, off, m) => self.store(v, p, off, m),
             Addr { base, index, scale, disp } => self.addr(r, base, index, scale, disp),
             Call(callee, args) => self.call_inst(i, callee, args),
             Syscall(l) => self.syscall(r, l),
@@ -218,7 +218,8 @@ impl Isel<'_, A64> {
     pub fn fold_load(&mut self, v: Value, log2: u32) -> Option<Am> {
         let (i, p, off) = self.load_source(v)?;
         self.mark_done(i);
-        Some(self.amode(p, off, log2))
+        let m = self.memory_of(i);
+        Some(self.amode(p, off, log2).within(m))
     }
 
     pub fn mov32(&mut self, d: VReg, s: VReg) {
@@ -1401,13 +1402,13 @@ impl Isel<'_, A64> {
         }
     }
 
-    pub fn load(&mut self, r: Value, ty: Type, p: Value, off: i32) {
+    pub fn load(&mut self, r: Value, ty: Type, p: Value, off: i32, m: dream_ir::Mem) {
         let form = load_form(!ty.is_gpr(), ty.bytes());
-        let am = self.amode(p, off, form.log2());
+        let am = self.amode(p, off, form.log2()).within(m);
         let d = if self.needed(r) || self.uses[r.0 as usize] > 0 { self.reg(r) } else if ty.is_gpr() { self.gpr() } else { self.vec(16) };
         self.load_as(form, d, am, MInst::READS);
     }
-    fn store(&mut self, v: Value, p: Value, off: i32) {
+    fn store(&mut self, v: Value, p: Value, off: i32, m: dream_ir::Mem) {
         let ty = self.ty(v);
         let form = super::address::store_form(!ty.is_gpr(), ty.bytes());
         let (form, r) = if ty.is_gpr() {
@@ -1418,7 +1419,7 @@ impl Isel<'_, A64> {
         } else {
             (form, self.reg(v))
         };
-        let am = self.amode(p, off, form.log2());
+        let am = self.amode(p, off, form.log2()).within(m);
         self.store_as(form, r, am, MInst::WRITES);
     }
     fn store_source(&self, mut v: Value, bytes: u32) -> Value {

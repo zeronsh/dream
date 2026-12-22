@@ -89,7 +89,7 @@ impl Isel<'_, X64> {
                     self.mul_wide(signed, l, h, x, y);
                 }
             }
-            Load(ty, p, off, _) => self.load(r, ty, p, off),
+            Load(ty, p, off, m) => self.load(r, ty, p, off, m),
             Store(v, p, off, m) => self.store(v, p, off, m),
             Addr { base, index, scale, disp } => self.addr(r, base, index, scale, disp),
             Call(callee, args) => self.call_inst(i, callee, args),
@@ -824,8 +824,8 @@ impl Isel<'_, X64> {
         self.lea(8, d, am);
     }
 
-    pub fn load(&mut self, r: Value, ty: Type, p: Value, off: i32) {
-        let am = self.amode(p, off);
+    pub fn load(&mut self, r: Value, ty: Type, p: Value, off: i32, m: Mem) {
+        let am = self.amode(p, off).within(m);
         self.load_am(r, ty, am, MInst::READS);
     }
     pub fn load_am(&mut self, r: Value, ty: Type, am: Am, flags: u8) {
@@ -854,7 +854,7 @@ impl Isel<'_, X64> {
         if let Some(k) = self.iconst(v)
             && (size < 8 || i32::try_from(k).is_ok())
         {
-            let am = self.amode(p, off);
+            let am = self.amode(p, off).within(m);
             self.store_imm(size, k as i32, am);
             return;
         }
@@ -865,7 +865,7 @@ impl Isel<'_, X64> {
         }
         let v = self.store_source(v, size);
         let r = self.reg(v);
-        let am = self.amode(p, off);
+        let am = self.amode(p, off).within(m);
         self.store_reg(size, r, am);
     }
     fn store_source(&self, mut v: Value, size: u8) -> Value {

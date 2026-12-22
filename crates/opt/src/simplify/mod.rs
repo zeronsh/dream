@@ -40,6 +40,7 @@ pub struct Simplifier<'a> {
     uses: Vec<u32>,
     table: Table,
     const_ids: FxHashMap<Box<[u8]>, ConstId>,
+    divided: Option<FxHashMap<(Value, u64), u32>>,
     truths: FxHashMap<Value, (bool, Block)>,
     relations: FxHashMap<(u8, Value, Value), (bool, Block)>,
     equals: FxHashMap<Value, (Value, Block)>,
@@ -100,6 +101,7 @@ impl<'a> Simplifier<'a> {
             uses,
             table: Table::new(live),
             const_ids: FxHashMap::default(),
+            divided: None,
             truths: FxHashMap::default(),
             relations: FxHashMap::default(),
             equals: FxHashMap::default(),
@@ -797,6 +799,22 @@ impl<'a> Simplifier<'a> {
         self.uses[v.0 as usize] <= 1
     }
 
+    fn divided_once(&mut self, x: Value, d: u64) -> bool {
+        let mut counts = self.divided.take().unwrap_or_else(|| {
+            let mut counts = FxHashMap::default();
+            for &i in self.cfg.rpo.iter().flat_map(|b| &self.f.blocks[*b].insts) {
+                if let Inst::Bin(BinOp::UDiv | BinOp::URem, x, d) = self.f.insts[i].op
+                    && let Some(d) = self.k(d)
+                {
+                    *counts.entry((self.find(x), d)).or_insert(0) += 1;
+                }
+            }
+            counts
+        });
+        let once = *counts.entry((x, d)).or_insert(1) <= 1;
+        self.divided = Some(counts);
+        once
+    }
     fn lookup(&mut self, op: &Inst) -> Option<Value> {
         self.available(table::hash(op), op)
     }

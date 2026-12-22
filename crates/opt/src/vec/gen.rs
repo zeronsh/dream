@@ -40,6 +40,8 @@ pub(super) struct Gen<'a> {
     lanes: FxHashMap<(Value, u32), Value>,
     left: Option<Value>,
     left_masks: FxHashMap<Lanes, Value>,
+    first_domain: u32,
+    known_apart: FxHashMap<(u32, u32, AliasId), AliasId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -595,12 +597,24 @@ impl Gen<'_> {
             }
         }
     }
-    fn mem_flags(&self, m: &MemOp) -> Mem {
+    fn checked_class(&mut self, m: &MemOp) -> AliasId {
+        let mut class = m.mem.alias;
+        if m.mem.has(Mem::AHEAD) {
+            return class;
+        }
+        let depth = self.n.loops.loops[self.p.l].depth - 1;
+        for &(pair, side) in self.p.told_apart.get(&m.inst).into_iter().flatten() {
+            let (f, domain) = (&mut *self.f, self.first_domain + pair);
+            class = *self.known_apart.entry((pair, side, class)).or_insert_with(|| f.alias.push(AliasClass { domain, class: side, depth, parent: class, owned: false }));
+        }
+        class
+    }
+    fn mem_flags(&mut self, m: &MemOp) -> Mem {
         let more = m.store.is_none() && (self.p.ahead || matches!(m.shape, Shape::Strided { .. }));
         if more || !self.n.cfg.dominates(m.block, self.p.shape.latch) {
             return if m.store.is_some() { unclaimed(m.mem) } else { speculative(m.mem) };
         }
-        Mem { align_log2: m.mem.align_log2.min(m.ty.bytes().trailing_zeros() as u8), ..m.mem }
+        Mem { align_log2: m.mem.align_log2.min(m.ty.bytes().trailing_zeros() as u8), alias: self.checked_class(m), ..m.mem }
     }
     fn reversed(&mut self, x: Value) -> Value {
         let l = self.f.ty(x).lanes() as u8;
@@ -1275,6 +1289,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
     }
     e.append_to(sh.pre);
 
+    let first_domain = f.alias.iter().map(|c| c.domain + 1).max().unwrap_or(0);
     let mut g = Gen {
         f,
         n,
@@ -1301,6 +1316,8 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         lanes: FxHashMap::default(),
         left: None,
         left_masks: FxHashMap::default(),
+        first_domain,
+        known_apart: FxHashMap::default(),
     };
     let once = p.masked.is_some_and(|most| most <= vf as u64);
     let remaining = (p.masked.is_some() && !once).then(|| g.phi(Type::I64, trip));

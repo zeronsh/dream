@@ -1,10 +1,10 @@
-import argparse, concurrent.futures, glob, math, os, pathlib, platform, re, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures, contextlib, glob, math, os, pathlib, platform, re, shutil, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 MACOS = sys.platform == "darwin"
-LANGUAGES = ["dream", "clang", "rustc"] if MACOS else ["dream", "native", "clang", "avx2", "rustc"]
-PAIRS = [("dream", "clang"), ("dream", "rustc")] if MACOS else [("native", "clang"), ("dream", "avx2"), ("dream", "rustc")]
+LANGUAGES = ["dream", "clang", "rustc"] if MACOS else ["native", "clang", "rustc", "dream", "avx2", "rust3"]
+PAIRS = [("dream", "clang"), ("dream", "rustc")] if MACOS else [("native", "clang"), ("native", "rustc"), ("dream", "avx2"), ("dream", "rust3")]
 CPU = "-mcpu=native" if platform.machine() == "arm64" else "-march=native"
 
 
@@ -22,6 +22,11 @@ def kernels(group):
     return re.findall(r'(?:VALUE|EFFECT)\("(\w+)"', (HERE / f"{group}.c").read_text().replace('"none"', ""))
 
 
+def up_to_date(group, job):
+    made = pathlib.Path(job[-1])
+    return made.exists() and all(made.stat().st_mtime > f.stat().st_mtime for f in [*HERE.glob(f"{group}.*"), *HERE.glob("common.*")])
+
+
 def compile_all(groups, out, dream):
     jobs = []
     for g in groups:
@@ -30,9 +35,10 @@ def compile_all(groups, out, dream):
             [dream, "build", "--release", "--no-cache", "--cpu=native", f"{g}.dream", "-o", f"{out}/{g}.native"],
             ["clang", "-O3", CPU, "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.clang"],
             ["clang", "-O3", "-march=x86-64-v3", "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.avx2"],
-            ["rustc", "--edition", "2024", "-O", f"{g}.rs", "-o", f"{out}/{g}.rustc"],
+            ["rustc", "--edition", "2024", "-O", "-Ctarget-cpu=native", "--crate-name", f"{g}_native", f"{g}.rs", "-o", f"{out}/{g}.rustc"],
+            ["rustc", "--edition", "2024", "-O", "-Ctarget-cpu=x86-64-v3", "--crate-name", f"{g}_v3", f"{g}.rs", "-o", f"{out}/{g}.rust3"],
         ]
-        jobs += [j for j in made if j[-1].rpartition(".")[2] in LANGUAGES]
+        jobs += [j for j in made if j[-1].rpartition(".")[2] in LANGUAGES and not (j[0] != dream and up_to_date(g, j))]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for job, done in zip(jobs, pool.map(lambda j: subprocess.run(j, cwd=HERE, capture_output=True, text=True), jobs)):
             if done.returncode:
@@ -54,14 +60,17 @@ def cycles(perf, program, name, reps, size, core):
 
 
 def measure(perf, programs, name, options, core):
-    def cost(program, reps, rounds):
-        whole = min(cycles(perf, program, name, reps, options.size, core) for _ in range(rounds))
-        empty = min(cycles(perf, program, "none", reps, options.size, core) for _ in range(rounds))
-        return max(1.0, (whole - empty) / reps)
+    def costs(reps, rounds):
+        least = {}
+        for _ in range(rounds):
+            for program in programs:
+                for what in (name, "none"):
+                    found = cycles(perf, program, what, reps, options.size, core)
+                    least[program, what] = min(found, least.get((program, what), found))
+        return [max(1.0, (least[p, name] - least[p, "none"]) / reps) for p in programs]
 
-    fastest = max(50.0, min(cost(program, 200, 3) for program in programs))
-    reps = max(20, int(options.budget / fastest))
-    return [cost(program, reps, options.rounds) for program in programs]
+    fastest = max(50.0, min(costs(200, 3)))
+    return costs(max(20, int(options.budget / fastest)), options.rounds)
 
 
 def main():
@@ -73,10 +82,12 @@ def main():
     p.add_argument("--jobs", type=int, default=4)
     p.add_argument("--dream", default=str(ROOT / "target/fastrel/dream"))
     p.add_argument("--only-check", action="store_true")
+    p.add_argument("--keep")
     options = p.parse_args()
     groups = sorted(f.stem for f in HERE.glob("*.c"))
     wanted = [(g, k) for g in groups for k in kernels(g) if re.search(options.pattern, f"{g}/{k}")]
-    with tempfile.TemporaryDirectory() as out:
+    with contextlib.nullcontext(options.keep) if options.keep else tempfile.TemporaryDirectory() as out:
+        os.makedirs(out, exist_ok=True)
         compile_all(sorted({g for g, _ in wanted}), out, options.dream)
         wrong = 0
         for g, k in wanted:

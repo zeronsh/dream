@@ -299,7 +299,8 @@ impl Isel<'_, X64> {
     pub fn fold_load(&mut self, v: Value) -> Option<Am> {
         let (i, p, off) = self.load_source(v)?;
         self.done.insert(i.0 as usize);
-        Some(self.amode(p, off))
+        let m = self.memory_of(i);
+        Some(self.amode(p, off).within(m))
     }
 
     fn cmp_imm(&mut self, x: VReg, size: u8, c: i64) {

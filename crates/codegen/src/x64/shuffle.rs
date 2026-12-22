@@ -30,7 +30,8 @@ impl Isel<'_, X64> {
         if !self.needed(a)
             && let Some((p, off)) = self.loaded_part(&Inst::Shuffle(a, b, m))
         {
-            let am = self.amode(p, off);
+            let from = self.memory_behind(a);
+            let am = self.amode(p, off).within(from);
             return self.load_am(r, self.ty(r), am, MInst::READS);
         }
         if self.narrow_both(r, a, b, m) {
@@ -126,7 +127,8 @@ impl Isel<'_, X64> {
         if !self.needed(a)
             && let Some((p, off)) = self.loaded_part(&Inst::Shuffle(a, b, m))
         {
-            let am = self.amode(p, off);
+            let from = self.memory_behind(a);
+            let am = self.amode(p, off).within(from);
             return self.load_am(r, self.ty(r), am, MInst::READS);
         }
         let (sb, lanes) = (ty.scalar_bytes(), ty.lanes());

@@ -1547,7 +1547,7 @@ impl Simplifier<'_> {
                     let low = self.bin_k(And, x, abs - 1);
                     return Some(self.cmp_k(cc, low, 0));
                 }
-                if abs == 0 || o == SRem {
+                if abs == 0 || o == SRem || !self.divided_once(x, d) {
                     return None;
                 }
                 let z = abs.trailing_zeros();

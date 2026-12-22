@@ -109,6 +109,7 @@ pub struct Plan {
     pub clamp: Option<u64>,
     pub start_checks: Vec<(Value, bool)>,
     pub conflicts: Vec<(Span32, Span32)>,
+    pub told_apart: FxHashMap<InstId, Vec<(u32, u32)>>,
     pub bails: Vec<Bail>,
     pub flagged: Vec<InstId>,
     pub deferred: bool,
@@ -275,6 +276,7 @@ impl<'a> Planner<'a, '_> {
             clamp: None,
             start_checks: vec![],
             conflicts: vec![],
+            told_apart: FxHashMap::default(),
             repeatable: true,
             masks: cost::has_masks(self.cpu),
             masked: None,
@@ -1135,6 +1137,7 @@ impl<'a> Planner<'a, '_> {
         ops.sort_by_key(|m| m.order);
         let mut spans: Vec<Span32> = vec![];
         let mut pairs: Vec<(usize, usize)> = vec![];
+        let mut members: Vec<(InstId, usize)> = vec![];
         let span = |m: &MemOp, spans: &mut Vec<Span32>| -> usize {
             let size = m.ty.bytes() as i64;
             for (k, s) in spans.iter_mut().enumerate() {
@@ -1200,6 +1203,7 @@ impl<'a> Planner<'a, '_> {
                     continue;
                 }
                 let (i, j) = (span(a, &mut spans), span(b, &mut spans));
+                members.extend([(a.inst, i), (b.inst, j)]);
                 if i == j {
                     no!("inseparable accesses");
                 }
@@ -1221,6 +1225,12 @@ impl<'a> Planner<'a, '_> {
         }
         if !pairs.is_empty() {
             p.clamp = Some(p.clamp.unwrap_or(EXTENT_CLAMP).min(EXTENT_CLAMP));
+        }
+        members.sort_unstable_by_key(|m| m.0.0);
+        members.dedup();
+        for (inst, at) in members {
+            let sides = pairs.iter().enumerate().filter(|(_, q)| q.0 == at || q.1 == at).map(|(k, q)| (k as u32, (q.1 == at) as u32));
+            p.told_apart.insert(inst, sides.collect());
         }
         p.conflicts = pairs.into_iter().map(|(i, j)| (spans[i], spans[j])).collect();
         Some(max)

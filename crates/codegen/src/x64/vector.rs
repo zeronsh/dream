@@ -230,11 +230,11 @@ impl Isel<'_, X64> {
             && !self.needed(v)
         {
             let s = self.reg(x);
-            let am = self.amode(p, off);
+            let am = self.amode(p, off).within(m);
             return self.vstore_bytes(s, ty.bytes() as u8, am);
         }
         let regs: Vec<VReg> = (0..self.parts_of(ty)).map(|k| self.part(v, k)).collect();
-        let am = self.amode(p, off);
+        let am = self.amode(p, off).within(m);
         let n = self.part_bytes_exact(ty) as u8;
         for (k, r) in regs.into_iter().enumerate() {
             let am = am.offset((self.chunk * k as u32) as i32);

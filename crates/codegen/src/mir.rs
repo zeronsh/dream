@@ -1,5 +1,5 @@
 use dream_base::{BitSet, IndexVec, List, Pool, Span, newtype_index};
-use dream_ir::{FuncId, GlobalId, TrapCode};
+use dream_ir::{AliasClass, AliasId, FuncId, GlobalId, TrapCode};
 
 pub use crate::machine::{Machine, Place, Operation, Reg, RegSet};
 
@@ -131,6 +131,7 @@ pub struct MInst<M: Machine> {
     pub imm: i32,
     pub vop: M::Vop,
     pub at: u32,
+    pub alias: AliasId,
 }
 impl<M: Machine> MInst<M> {
     pub const HAS_MEM: u8 = 1;
@@ -160,6 +161,7 @@ impl<M: Machine> MInst<M> {
             imm: 0,
             vop: M::Vop::default(),
             at: u32::MAX,
+            alias: AliasId::NONE,
         }
     }
     pub fn has(&self, f: u8) -> bool {
@@ -238,6 +240,7 @@ pub struct MFunc<M: Machine> {
     pub returns_to_c: bool,
     pub wide: bool,
     pub low: BitSet,
+    pub alias: IndexVec<AliasId, AliasClass>,
 }
 impl<M: Machine> MFunc<M> {
     pub fn vreg(&mut self, class: Class, bytes: u8) -> VReg {

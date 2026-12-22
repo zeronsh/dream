@@ -574,6 +574,14 @@ impl Inst {
     }
 }
 
+fn chain(classes: &IndexVec<AliasId, AliasClass>, a: AliasId) -> impl Iterator<Item = AliasClass> + '_ {
+    std::iter::successors(classes.get(a).copied(), |c| classes.get(c.parent).copied())
+}
+pub fn classes_disjoint(classes: &IndexVec<AliasId, AliasClass>, a: AliasId, b: AliasId, loop_depth: u32) -> bool {
+    let usable = |c: &AliasClass| c.depth < loop_depth.max(1);
+    a != b && chain(classes, a).filter(usable).any(|x| chain(classes, b).any(|y| x.domain == y.domain && x.class != y.class))
+}
+
 impl Function {
     pub const ENTRY: Block = Block(0);
     pub const LARGEST_FRAME: u64 = (1 << 30) - (1 << 26);
@@ -626,11 +634,10 @@ impl Function {
         self.alias.push(AliasClass { domain, class, depth: 0, parent: AliasId::NONE, owned: false })
     }
     pub fn alias_chain(&self, a: AliasId) -> impl Iterator<Item = AliasClass> + '_ {
-        std::iter::successors(self.alias.get(a).copied(), |c| self.alias.get(c.parent).copied())
+        chain(&self.alias, a)
     }
     pub fn alias_disjoint(&self, a: AliasId, b: AliasId, loop_depth: u32) -> bool {
-        let usable = |c: &AliasClass| c.depth < loop_depth.max(1);
-        a != b && self.alias_chain(a).filter(usable).any(|x| self.alias_chain(b).any(|y| x.domain == y.domain && x.class != y.class))
+        classes_disjoint(&self.alias, a, b, loop_depth)
     }
     pub fn add_block(&mut self) -> Block {
         self.blocks.push(BlockData::default())

@@ -12,11 +12,15 @@ pub struct Am {
     pub sym: MSym,
     pub target: u32,
     pub disp: i32,
+    pub alias: AliasId,
 }
 impl Am {
-    pub const NONE: Am = Am { base: None, index: None, scale: 1, sym: MSym::None, target: 0, disp: 0 };
+    pub const NONE: Am = Am { base: None, index: None, scale: 1, sym: MSym::None, target: 0, disp: 0, alias: AliasId::NONE };
     pub fn base(v: VReg, disp: i32) -> Am {
         Am { base: Some(v), disp, ..Am::NONE }
+    }
+    pub fn within(self, m: Mem) -> Am {
+        Am { alias: if m.has(Mem::VOLATILE) { AliasId::NONE } else { m.alias }, ..self }
     }
     pub fn offset(mut self, by: i32) -> Am {
         self.disp += by;
@@ -116,7 +120,7 @@ where
         m,
         f,
         cx,
-        out: MFunc { fallible: f.sig.errs.is_some(), returns_to_c: f.sig.conv != Conv::Dream && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, ..Default::default() },
+        out: MFunc { fallible: f.sig.errs.is_some(), returns_to_c: f.sig.conv != Conv::Dream && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
@@ -508,6 +512,7 @@ where
         i.msym = am.sym;
         i.mtarget = am.target;
         i.disp = am.disp;
+        i.alias = am.alias;
         i.flags |= MInst::<M>::HAS_MEM;
         self.push(i, defs, &u[..n]);
     }
@@ -550,6 +555,19 @@ where
         }
         let (p, off) = self.readable(i).or_else(|| self.loaded_part(&self.f.insts[i].op))?;
         Some((i, p, off))
+    }
+    pub fn memory_behind(&self, v: Value) -> Mem {
+        match self.def(v) {
+            Some(Inst::Load(.., m)) => m,
+            _ => Mem::align(1),
+        }
+    }
+    pub fn memory_of(&self, i: InstId) -> Mem {
+        match self.f.insts[i].op {
+            Inst::Load(.., m) => m,
+            Inst::Shuffle(a, ..) => self.memory_behind(a),
+            _ => Mem::align(1),
+        }
     }
     pub fn load_foldable(&self, v: Value) -> bool {
         self.load_source(v).is_some()

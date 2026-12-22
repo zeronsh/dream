@@ -288,6 +288,7 @@ impl Isel<'_, X64> {
                 i.msym = am.sym;
                 i.mtarget = am.target;
                 i.disp = am.disp;
+                i.alias = am.alias;
                 i.flags |= MInst::HAS_MEM | MInst::READS;
             }
             Src::I(_) => unreachable!(),
@@ -686,17 +687,17 @@ impl Isel<'_, X64> {
 
     fn wide_vector_inst(&mut self, r: Value, op: Inst) -> bool {
         match op {
-            Inst::MaskLoad(ty, m, p, off, _) => {
+            Inst::MaskLoad(ty, m, p, off, mem) => {
                 let d = self.reg(r);
                 let k = self.mask_of_access(m, ty);
-                let am = self.amode(p, off);
+                let am = self.amode(p, off).within(mem);
                 self.blend_by(ty.scalar_bytes(), self.width(ty), d, k, None, Src::M(am));
             }
-            Inst::MaskStore(v, m, p, off, _) => {
+            Inst::MaskStore(v, m, p, off, mem) => {
                 let ty = self.ty(v);
                 let x = self.reg(v);
                 let k = self.mask_of_access(m, ty);
-                let am = self.amode(p, off);
+                let am = self.amode(p, off).within(mem);
                 let i = MInst { vop: lane_op(MOVE_TO_MEMORY, ty.scalar_bytes()), flags: MInst::WRITES, ..MInst::new(Op::VStore, self.width(ty)) };
                 self.push_mem(i, &[], &[Opnd::reg(x)], am);
                 let last = self.group.last_mut().unwrap();
