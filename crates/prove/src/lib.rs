@@ -29,8 +29,8 @@ use ctx::Why;
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
-use dream_base::{Diag, FxHashMap, FxHashSet, par::par_map};
-use dream_thir::reads::{Read, Reads, separately};
+use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, par::par_map};
+use dream_thir::reads::{Read, Reads, What, separately};
 use dream_thir::*;
 use exec::Exec;
 use memory::Asked;
@@ -386,6 +386,7 @@ pub struct Kept {
     closures: keys::Closures,
     orders: Vec<(DefId, bool, Reads)>,
     summaries: Vec<(DefId, FnInfo, Reads)>,
+    deeds: Vec<(DefId, Hash128)>,
     dependents: Vec<(Read, Dependent)>,
     settled: keys::Settled,
     defs: usize,
@@ -429,6 +430,11 @@ impl Kept {
         self.summaries.iter().enumerate().for_each(|(i, s)| add(&s.2, Dependent::Summary(i as u32)));
         all.sort_unstable();
         self.dependents = all;
+        let seen = self.summaries.iter().flat_map(|s| &s.2).filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None });
+        let mut seen: Vec<DefId> = seen.collect();
+        seen.sort_unstable();
+        seen.dedup();
+        self.deeds = seen.into_iter().filter_map(|d| Some((d, shared::deeds(p.body(d)?)))).collect();
     }
     fn on(&self, r: Read) -> impl Iterator<Item = Dependent> {
         let first = self.dependents.partition_point(|d| d.0 < r);
@@ -437,14 +443,24 @@ impl Kept {
 
     pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], is_reshaped: bool, options: Options, cache: Option<&dyn ProofCache>) -> Option<Redone> {
         let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).collect();
-        let summaries: FxHashSet<u32> = reads.iter().flat_map(|r| self.on(*r)).filter_map(|d| if let Dependent::Summary(i) = d { Some(i) } else { None }).collect();
-        let sh = Shared::after(p, shared::Before { summaries: &self.summaries, touched: summaries.clone(), settled: (!is_reshaped).then_some(&self.settled) });
-        for i in summaries {
-            let (d, old, _) = self.summaries[i as usize];
-            if sh.info(d) != old {
-                reads.push(Read::summary(d));
-            }
+        let summaries_on = |r: Read| self.on(r).filter_map(|d| if let Dependent::Summary(i) = d { Some(i) } else { None });
+        let does_the_same = |d: DefId| !is_reshaped && self.deeds.binary_search_by_key(&d, |x| x.0).is_ok_and(|i| p.body(d).is_some_and(|b| shared::deeds(b) == self.deeds[i].1));
+        let mut touched: FxHashSet<u32> = FxHashSet::default();
+        for d in changed {
+            let is_same = does_the_same(*d);
+            touched.extend(summaries_on(Read::body(*d)).filter(|i| !is_same || self.summaries[*i as usize].0 == *d));
         }
+        let (sh, summaries) = loop {
+            let sh = Shared::after(p, shared::Before { summaries: &self.summaries, touched: touched.clone(), settled: (!is_reshaped).then_some(&self.settled) });
+            let differs = |i: &u32| sh.info(self.summaries[*i as usize].0) != self.summaries[*i as usize].1;
+            let new: Vec<Read> = touched.iter().filter(|i| differs(i)).map(|i| Read::summary(self.summaries[*i as usize].0)).collect();
+            let known = touched.len();
+            touched.extend(new.iter().flat_map(|r| summaries_on(*r)));
+            if touched.len() == known {
+                break (sh, new);
+            }
+        };
+        reads.extend(summaries);
         let mut again: Vec<DefId> = changed.to_vec();
         let mut orders: FxHashSet<u32> = FxHashSet::default();
         for d in reads.iter().flat_map(|r| self.on(*r)) {

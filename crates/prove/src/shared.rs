@@ -1,6 +1,6 @@
 use crate::keys::Settled;
 use crate::visit::children;
-use dream_base::{FxHashMap, FxHashSet, Slots, Symbol, sym};
+use dream_base::{FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
 use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
 use std::sync::{Mutex, OnceLock};
@@ -462,6 +462,25 @@ impl Reach<'_, '_> {
             }
         }
     }
+}
+
+pub fn deeds(b: &Body) -> Hash128 {
+    let mut h = StableHasher::default();
+    for e in &b.exprs.raw {
+        match e.kind {
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => _ = h.u32(1).u32(def.0),
+            ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } => {
+                h.u32(2).u32(method.0).u32(args.len() as u32);
+                args.iter().for_each(|t| _ = h.u32(t.0));
+            }
+            ExprKind::Call { callee: Callee::Service { service, .. }, .. } => _ = h.u32(3).u32(service.0),
+            ExprKind::Call { callee: Callee::Value(f), .. } => _ = h.u32(4 + given(b, f) as u32),
+            ExprKind::FnItem(def, _) => _ = h.u32(6).u32(def.0),
+            ExprKind::Intrinsic { op, .. } => _ = h.u32(7).u32(steady(op) as u32).u32(touch(op) as u32),
+            _ => {}
+        }
+    }
+    h.finish()
 }
 
 fn given(b: &Body, f: ExprId) -> bool {
