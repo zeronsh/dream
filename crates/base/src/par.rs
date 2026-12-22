@@ -31,6 +31,7 @@ struct Pool {
     founded: usize,
     idle: usize,
     spawned: usize,
+    started: usize,
 }
 impl Pool {
     fn crew(&mut self, id: usize) -> Option<&mut Crew> {
@@ -41,9 +42,10 @@ impl Pool {
     }
 }
 
-static POOL: Mutex<Pool> = Mutex::new(Pool { crews: vec![], founded: 0, idle: 0, spawned: 0 });
+static POOL: Mutex<Pool> = Mutex::new(Pool { crews: vec![], founded: 0, idle: 0, spawned: 0, started: 0 });
 static WAKE: Condvar = Condvar::new();
 static DONE: Condvar = Condvar::new();
+static STARTED: Condvar = Condvar::new();
 static STAFFED: AtomicBool = AtomicBool::new(false);
 static THREADS: AtomicUsize = AtomicUsize::new(0);
 thread_local!(static IN_POOL: Cell<bool> = const { Cell::new(false) });
@@ -75,7 +77,7 @@ unsafe extern "C" {
     fn fork_process() -> i32;
 }
 pub fn fork() -> i32 {
-    let _held = POOL.lock().unwrap();
+    let _held = STARTED.wait_while(POOL.lock().unwrap(), |p| p.started < p.spawned).unwrap();
     let child = crate::image::hold_spare(|| unsafe { fork_process() });
     if child == 0 {
         set_threads(1);
@@ -112,6 +114,7 @@ fn rouse_one() {
         }
         if std::thread::Builder::new().stack_size(STACK_SIZE).spawn(help).is_err() {
             POOL.lock().unwrap().spawned -= 1;
+            STARTED.notify_all();
         }
     }
 }
@@ -120,6 +123,8 @@ fn help() {
     IN_POOL.set(true);
     crate::alloc::stays_until_the_end();
     let mut p = POOL.lock().unwrap();
+    p.started += 1;
+    STARTED.notify_all();
     loop {
         let Some(crew) = p.short_of_helpers() else {
             p.idle += 1;
@@ -488,6 +493,35 @@ mod tests {
             over.store(1, Ordering::Relaxed);
             assert_eq!(ends.len(), 100, "a forked process hung or failed");
         });
+    }
+
+    #[test]
+    fn a_forked_process_can_start_threads_whatever_helpers_were_starting() {
+        unsafe extern "C" {
+            fn alarm(seconds: u32) -> u32;
+            fn _exit(status: i32) -> !;
+            fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
+        }
+        let in_a_fork = |run: &dyn Fn() -> i32| {
+            let child = fork();
+            if child == 0 {
+                unsafe { alarm(10) };
+                unsafe { _exit(run()) };
+            }
+            let mut status = -1;
+            unsafe { waitpid(child, &mut status, 0) };
+            (status != 0) as i32
+        };
+        let starts_helpers = |round: usize| {
+            let mut p = POOL.lock().unwrap();
+            (p.crews, p.idle, p.spawned, p.started) = (vec![], 0, 0, 0);
+            drop(p);
+            super::set_threads(8);
+            par_map_large(16, |_| (0..round % 64 * 50).for_each(|_| std::hint::spin_loop()));
+            in_a_fork(&|| std::thread::scope(|s| s.spawn(|| 0).join().unwrap()))
+        };
+        let hung = (0..1500).find(|round| in_a_fork(&|| starts_helpers(*round)) != 0);
+        assert_eq!(hung, None, "a forked process hung or failed");
     }
 
     #[test]
