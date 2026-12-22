@@ -89,6 +89,7 @@ parallel std.thread.par_ranges by std/thread.dream
 parallel std.thread.[T].par_change by std/thread.dream
 parallel std.thread.[T].par_each by std/thread.dream
 parallel std.thread.[T].par_map by std/thread.dream
+parallel std.thread.[T].par_reduce by tests/run/parallel_reduce.dream
 sealed std.alloc.Alloc by std/alloc.dream
 sealed std.alloc.Arena by std/alloc.dream
 sealed std.alloc.Heap by std/alloc.dream
