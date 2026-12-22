@@ -1,0 +1,7 @@
+fn f() { Out.println("{add(a,b)}: { x+1 :>4} {names.iter().map(|n|n.len())} {{x}}")
+let s = "{ if a{1}else{ 2 } } {P{x:1}.x}" }
+----
+fn f() {
+    Out.println("{add(a, b)}: {x + 1:>4} {names.iter().map(|n| n.len())} {{ x }}")
+    let s = "{if a { 1 } else { 2 }} {P { x: 1 }.x}"
+}

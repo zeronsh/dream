@@ -19,6 +19,21 @@ pub fn parse_file(file: Source) -> Ast
     ast
 }
 
+pub fn parse_file_as(file: Source, places: [Token]) -> Ast
+    needs Alloc, Names, Report
+{
+    var Lexed { tokens, damaged } = lex(file)
+    if tokens.len == places.len {
+        for i in 0..tokens.len {
+            tokens[i].lo = places[i].lo
+            tokens[i].hi = places[i].hi
+        }
+    }
+    var ast = parse(tokens, damaged)
+    ast.tokens = move tokens
+    ast
+}
+
 fn parse(tokens: [Token], damaged: Span) -> Ast
     needs Alloc, Names, Report
 {

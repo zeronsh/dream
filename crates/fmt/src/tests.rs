@@ -1,11 +1,29 @@
-use crate::format;
-use dream_base::SourceMap;
-use std::path::Path;
+use crate::{Formatted, apply, format, format_range, format_within};
+use dream_ast::{Token, TokenKind};
+use dream_base::par::par_map;
+use dream_base::{FileId, SourceMap};
+use std::path::{Path, PathBuf};
 
-fn formatted(text: &str) -> String {
+const NARROW: usize = 60;
+
+fn within(text: &str, limit: usize) -> Formatted {
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", text);
-    format(id, sources.file(id)).unwrap_or_else(|d| panic!("{:?}\n{text}", d.iter().map(|d| &d.msg).collect::<Vec<_>>()))
+    format_within(id, sources.file(id), limit).unwrap_or_else(|d| panic!("{} at {:?}\n{text}", d.msg, d.span))
+}
+fn formatted(text: &str) -> String {
+    within(text, crate::LIMIT).text
+}
+fn tokens(text: &str) -> (Vec<Token>, bool) {
+    let mut sources = SourceMap::default();
+    let id = sources.add("a.dream", "a", text);
+    let (ast, problems) = dream_parse::parse_file(id, sources.file(id));
+    (ast.tokens, problems.is_empty())
+}
+fn first_difference(a: &str, b: &str) -> String {
+    let line = a.lines().zip(b.lines()).position(|(a, b)| a != b).unwrap_or(a.lines().count().min(b.lines().count()));
+    let show = |s: &str| s.lines().nth(line).unwrap_or("nothing").to_owned();
+    format!("line {}: `{}` and `{}`", line + 1, show(a), show(b))
 }
 #[track_caller]
 fn becomes(text: &str, wanted: &str) {
@@ -17,112 +35,218 @@ fn becomes(text: &str, wanted: &str) {
 fn stays(text: &str) {
     becomes(text, text);
 }
+fn dream_files() -> Vec<(PathBuf, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let mut found = vec![];
+    let mut pending: Vec<PathBuf> = ["std", "examples", "tests", "bench", "crates"].iter().map(|d| root.join(d)).collect();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "dream") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    assert!(found.len() > 500);
+    found.into_iter().map(|p| (p.clone(), std::fs::read_to_string(p).unwrap())).collect()
+}
+fn check_files(check: impl Fn(usize, &str) -> Option<String> + Sync) {
+    let files = dream_files();
+    let wrong: Vec<String> = par_map(files.len(), 1, |i| check(i, &files[i].1).map(|w| format!("{}: {w}", files[i].0.display()))).into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{} files\n{}", wrong.len(), wrong[..wrong.len().min(12)].join("\n"));
+}
+
+#[test]
+fn layouts() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
+    let bless = std::env::var_os("DREAM_BLESS").is_some();
+    let mut wrong = vec![];
+    let mut count = 0;
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (given, wanted) = text.split_once("----\n").unwrap();
+        let got = within(given, NARROW).text;
+        assert!(within(&got, NARROW).text == got, "{} changes again: {}", path.display(), first_difference(&got, &within(&got, NARROW).text));
+        if bless {
+            std::fs::write(&path, format!("{given}----\n{got}")).unwrap();
+        } else if got != wanted {
+            wrong.push(format!("{}\n--- got\n{got}--- wanted\n{wanted}", path.display()));
+        }
+        count += 1;
+    }
+    assert!(count > 15 && wrong.is_empty(), "{}", wrong.join("\n"));
+}
 
 #[test]
 fn spacing() {
     becomes("fn f( a:i32,b :[ u8 ],c:Vec< T >  )->i32{a+b*- 1}\n", "fn f(a: i32, b: [u8], c: Vec<T>) -> i32 { a + b * -1 }\n");
-    becomes("fn f() {\nlet x=a .b ( c )[ 0 ]? .d\nx+=! y&& ~ z\nreturn - 1\n}\n", "fn f() {\n    let x = a.b(c)[0]?.d\n    x += !y && ~z\n    return -1\n}\n");
     becomes("fn f() { g(1,limit:3 ,mut x) |a,b|{ a<b } }", "fn f() { g(1, limit: 3, mut x) |a, b| { a < b } }\n");
     becomes("fn f() { [1,2].map( |  x:i32 | x*2 ).each(||{ }) }", "fn f() { [1, 2].map(|x: i32| x * 2).each(|| {}) }\n");
-    becomes("use std.fmt.{ Debug,Fmt }\nuse a.b as  c", "use std.fmt.{Debug, Fmt}\nuse a.b as c\n");
-    becomes("fn f() { for i in 0 .. n+1 { a[ i.. ] = b[ ..=i ] } }", "fn f() { for i in 0..n + 1 { a[i..] = b[..=i] } }\n");
-    becomes("impl< T:Ord+Eq > [T] { fn is< U >( self ){} }", "impl<T: Ord + Eq> [T] { fn is<U>(self) {} }\n");
-    becomes("fn f() { let v=parse< Vec<Vec<u8>> >(s); P{x:1,..base} }", "fn f() { let v = parse<Vec<Vec<u8>>>(s); P { x: 1, ..base } }\n");
     becomes("fn f(x : view  [u8],g:fn( i32 )->u8,h : u8 ?) { }", "fn f(x: view [u8], g: fn(i32) -> u8, h: u8?) {}\n");
-    becomes("fn f() { match x { A{ .. }|B( _ ,.. )=>1,n@3=>n,- 5..=9 if y=>2 } }", "fn f() { match x { A { .. } | B(_, ..) => 1, n @ 3 => n, -5..=9 if y => 2 } }\n");
-    becomes("test \"a\" {\nexpect  (a+b).c==1\nexpect [1]==x\n}", "test \"a\" {\n    expect (a + b).c == 1\n    expect [1] == x\n}\n");
-    becomes("@derive( Eq,Ord )   @inline\npub  struct A( i32 )", "@derive(Eq, Ord) @inline\npub struct A(i32)\n");
-}
-
-#[test]
-fn indentation() {
-    becomes(
-        "fn f(\na: A,\nb: B\n)\nneeds Out,\nLog\nfails E\n{\nlet x = a\n.b()\n.c(|x| {\nx\n})\nlet y =\nif a {\n1\n} else {\n2\n}\n}\n",
-        "fn f(\n    a: A,\n    b: B\n)\n    needs Out,\n        Log\n    fails E\n{\n    let x = a\n        .b()\n        .c(|x| {\n            x\n        })\n    let y =\n        if a {\n            1\n        } else {\n            2\n        }\n}\n",
-    );
-    becomes("fn f() {\nif a &&\nb ||\nc {\nd\n}\ng(a, {\nb\n}, |c| {\nd\n})\n}\n", "fn f() {\n    if a &&\n        b ||\n        c {\n        d\n    }\n    g(a, {\n        b\n    }, |c| {\n        d\n    })\n}\n");
-    becomes("fn f() {\nmatch x {\nA =>\nb,\nC => {\nd\n}\n}\nlet t = (\na,\nb\n+ c\n)\n}\n", "fn f() {\n    match x {\n        A =>\n            b,\n        C => {\n            d\n        }\n    }\n    let t = (\n        a,\n        b\n            + c\n    )\n}\n");
-    becomes("trait A {\nfn a()\nneeds X\nfn b()\n}\nfn g() {\nwhile a\ninvariant b\n{\nc\n}\n- d\n-e\n}\n", "trait A {\n    fn a()\n        needs X\n    fn b()\n}\nfn g() {\n    while a\n        invariant b\n    {\n        c\n    }\n        - d\n    -e\n}\n");
-}
-
-#[test]
-fn blank_lines_and_ends() {
-    becomes("\n\n\nfn a() {\n\n\nb\n\n\n\nc\n\n}\n\n\n\nfn d() {}\n\n\n", "fn a() {\n    b\n\n    c\n}\n\nfn d() {}\n");
     becomes("fn a() {}   \r\nfn b() {}\t\r\n", "fn a() {}\nfn b() {}\n");
     stays("");
     becomes("\n\n", "");
-}
-
-#[test]
-fn comments_are_kept() {
-    becomes(
-        "// top  \n\n\n// second\nfn a() { // why\n// first\nlet x = 1    // one\nlet long = 2 // two\n\n// last\n}\n// end",
-        "// top\n\n// second\nfn a() { // why\n    // first\n    let x = 1    // one\n    let long = 2 // two\n\n    // last\n}\n// end\n",
-    );
-    becomes("fn a(/* x */b: i32/*y*/,c: /* /* nested */ */ i32) {}\n", "fn a(/* x */ b: i32 /*y*/, c: /* /* nested */ */ i32) {}\n");
-    becomes("fn a() {\nx // tail\n.y()\n/* two\n   lines */\nz\n}\n", "fn a() {\n    x // tail\n        .y()\n    /* two\n   lines */\n    z\n}\n");
     stays("// only\n");
 }
 
 #[test]
-fn strings_and_macro_input_keep_their_text() {
-    stays("fn a() { f(\"{x  :>4}  {g( a,b )}\", r\"a  b\", b\"x\\n\", '\\'') }\n");
+fn text_is_never_touched() {
+    stays("fn a() { f(r\"a  b\", b\"x\\n\", '\\'') }\n");
     becomes("fn a() {\nlet s = \"one\n  two {x}\n three\"\nb\n}\n", "fn a() {\n    let s = \"one\n  two {x}\n three\"\n    b\n}\n");
-    becomes(
-        "fn a() {\n  let page = html! {\n    <p  class=\"x\">\n      a   b\n\n    </p>\n  }\n  c\n}\n",
-        "fn a() {\n    let page = html! {\n      <p  class=\"x\">\n        a   b\n\n      </p>\n    }\n    c\n}\n",
-    );
-    becomes("macro m(t: Tokens) -> Code {\nquote {\n$for x in t {\nf( $x )  .g\n}\n}\n}\n", "macro m(t: Tokens) -> Code {\n    quote {\n        $for x in t {\n            f( $x ) .g\n        }\n    }\n}\n");
+    becomes("fn a() { f(\"  {x  :>4}  {g( a,b )}  \") }\n", "fn a() { f(\"  {x:>4}  {g(a, b)}  \") }\n");
 }
 
 #[test]
-fn files_with_errors_are_refused() {
-    let mut sources = SourceMap::default();
-    let id = sources.add("a.dream", "a", "fn a( {\n");
-    assert!(format(id, sources.file(id)).is_err());
+fn what_is_broken_stays_as_it_is() {
+    let text = "fn  a( ){ }\nfn  b( {\nfn  c( ){ }\n";
+    let done = within(text, NARROW);
+    assert_eq!(done.text, "fn a() {}\nfn  b( {\nfn  c( ){ }\n");
+    assert_eq!(done.problems[0].code, "E0001");
+    let unclosed = "fn  a( ){ }\nfn  b( ){ \"abc\n";
+    assert!(within(unclosed, NARROW).text.ends_with("fn  b( ){ \"abc\n"));
 }
 
-fn shaken(text: &str, seed: u64) -> String {
+#[test]
+fn a_range_changes_only_what_it_touches() {
+    let text = "fn  a( ){\n  let x=1\n  let y=2\n  let z=3\n}\n\nfn  b( ){ }\n";
+    let ranged = |part: &str| {
+        let mut sources = SourceMap::default();
+        let id = sources.add("a.dream", "a", text);
+        let at = text.find(part).unwrap();
+        apply(text, &format_range(id, sources.file(id), at..at + part.len()).ok().unwrap())
+    };
+    assert_eq!(ranged("y=2"), "fn  a( ){\n  let x=1\n    let y = 2\n  let z=3\n}\n\nfn  b( ){ }\n");
+    assert_eq!(ranged("fn  b( ){ }"), "fn  a( ){\n  let x=1\n  let y=2\n  let z=3\n}\n\nfn b() {}\n");
+    assert_eq!(ranged("x=1\n  let y"), "fn  a( ){\n    let x = 1\n    let y = 2\n  let z=3\n}\n\nfn  b( ){ }\n");
+    assert_eq!(ranged(text), formatted(text));
+}
+
+#[test]
+fn large_files_are_formatted_in_pieces_like_whole_ones() {
+    let files = dream_files();
+    let std: String = files.iter().filter(|(p, _)| p.components().any(|c| c.as_os_str() == "std")).map(|(_, t)| t.as_str()).filter(|t| tokens(t).1).collect();
     let mut sources = SourceMap::default();
-    let id = sources.add("a.dream", "a", text);
-    let (ast, _) = dream_parse::parse_file(id, sources.file(id));
-    let mut state = seed;
+    let id = sources.add("a.dream", "a", &std[..]);
+    assert!(crate::pieces(sources.file(id)).len() > 3);
+    let whole = crate::format_piece(id, sources.file(id), crate::LIMIT).ok().unwrap().text;
+    let pieces = format(id, sources.file(id)).ok().unwrap().text;
+    assert!(whole == pieces, "{}", first_difference(&whole, &pieces));
+}
+
+#[test]
+fn every_file_keeps_its_tokens_and_formats_the_same_twice() {
+    check_files(|_, text| {
+        let before = tokens(text).0;
+        [20, 40, crate::LIMIT, 140].into_iter().find_map(|limit| {
+            let once = within(text, limit).text;
+            let twice = within(&once, limit).text;
+            let after = tokens(&once).0;
+            let same = before.len() == after.len() && before.iter().zip(&after).all(|(a, b)| a.kind == b.kind && (a.val == b.val || a.kind.is_open()));
+            if !same { Some(format!("{limit} columns: the tokens changed")) } else { (once != twice).then(|| format!("{limit} columns, again: {}", first_difference(&once, &twice))) }
+        })
+    });
+}
+
+struct Random(u64);
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % n
+    }
+}
+
+fn mangled(text: &str, r: &mut Random) -> String {
+    let toks = tokens(text).0;
     let mut out = String::new();
-    let mut end = 0;
-    let mut in_string = 0;
-    for t in &ast.tokens {
-        let gap = &text[end..(t.lo as usize - 1).max(end)];
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let free = in_string == 0 && !gap.is_empty();
-        match (state >> 60, free) {
-            (0..4, true) if gap.contains('\n') => out.push_str("\n  "),
-            (4..6, true) if gap.contains('\n') => out.push_str(" // note\n\n\n"),
-            (0..4, true) => out.push_str("   "),
-            (4, true) => out.push_str(" /* note */ "),
-            _ => out.push_str(gap),
+    let mut open: Vec<usize> = vec![];
+    let (mut end, mut kept) = (0, 0);
+    for (i, t) in toks.iter().enumerate() {
+        let lo = (t.lo as usize - 1).min(text.len());
+        let gap = &text[end.min(lo)..lo];
+        let previous = if i > 0 { toks[i - 1].kind } else { TokenKind::Semi };
+        let within = open.last().map(|o| toks[*o].kind);
+        let loose = matches!(within, Some(TokenKind::LParen | TokenKind::LBracket)) && !open.iter().any(|o| toks[*o].kind == TokenKind::StrHead);
+        if i < kept || gap.contains('/') || matches!(t.kind, TokenKind::Eof | TokenKind::FmtSpec) {
+            out.push_str(gap);
+        } else if loose && (gap == " " || gap.contains('\n') || gap.is_empty() && (matches!(previous, TokenKind::LParen | TokenKind::LBracket) || t.kind.is_close())) {
+            let same = if gap.is_empty() { "" } else { " " };
+            out.push_str(["\n", "\n\n\n   ", "\t", same, same][r.below(5)]);
+        } else if t.nl {
+            let lines = gap.matches('\n').count();
+            out.push_str(if lines == 0 { gap } else { ["", "  ", "\t"][r.below(3)] });
+            out.extend(std::iter::repeat_n('\n', if lines > 1 { lines + r.below(3) } else { lines }));
+            out.extend(std::iter::repeat_n(' ', r.below(9)));
+        } else if t.ws {
+            out.push_str([" ", "  ", "\t ", "       "][r.below(4)]);
+        } else {
+            out.push_str(gap);
         }
-        in_string += (t.kind == dream_ast::TokenKind::StrHead) as i32;
-        in_string -= (t.kind == dream_ast::TokenKind::StrTail) as i32;
+        if t.kind.is_open() || t.kind == TokenKind::StrHead {
+            if t.kind.is_open() {
+                let verbatim = t.kind == TokenKind::LBrace && matches!(previous, TokenKind::Bang | TokenKind::KwQuote);
+                let rows = t.kind == TokenKind::LBracket;
+                if verbatim || rows && (toks[i + 1..=t.close_index()].iter().any(|t| t.nl) || t.close_index() - i > 6) {
+                    kept = kept.max(t.close_index() + 1);
+                }
+            }
+            open.push(i);
+        } else if t.kind.is_close() || t.kind == TokenKind::StrTail {
+            open.pop();
+        }
         end = t.hi as usize - 1;
-        out.push_str(&text[(t.lo as usize - 1).min(text.len())..end.min(text.len())]);
-        end = end.min(text.len());
+        if t.kind != TokenKind::Eof {
+            out.push_str(&text[lo..end]);
+        }
     }
     out
 }
 
 #[test]
-fn std_survives_any_spacing() {
-    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    let mut files: Vec<_> = std::fs::read_dir(std).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "dream")).collect();
-    files.sort();
-    assert!(files.len() > 10);
-    for path in files {
-        let text = std::fs::read_to_string(&path).unwrap();
-        let once = formatted(&text);
-        assert!(formatted(&once) == once, "{} changes again", path.display());
-        for seed in 1..4 {
-            let shaken = formatted(&shaken(&text, seed));
-            assert!(formatted(&shaken) == shaken, "{} with other spacing changes again", path.display());
+fn whitespace_does_not_change_the_result() {
+    check_files(|i, text| {
+        if !tokens(text).1 {
+            return None;
         }
-    }
+        let wanted = formatted(text);
+        let mut r = Random(0x9e37_79b9_7f4a_7c15 ^ (i as u64 + 1) << 20);
+        (0..3).find_map(|_| {
+            let mangled = mangled(text, &mut r);
+            assert!(tokens(&mangled).1, "mangling broke a file:\n{mangled}");
+            let got = formatted(&mangled);
+            (got != wanted).then(|| first_difference(&got, &wanted))
+        })
+    });
+}
+
+#[test]
+fn damaged_files_are_formatted_or_left_alone() {
+    const PIECES: [&str; 20] = ["(", ")", "[", "]", "{", "}", ",", ";", ":", ".", "=>", "|", "<", "=", "if", "fn", "\"", "\n", "/*", "'"];
+    check_files(|i, text| {
+        let mut r = Random(0x517c_c1b7_2722_0a95 ^ (i as u64 + 1) << 20);
+        (0..3).find_map(|_| {
+            let boundary = |mut at: usize| {
+                while !text.is_char_boundary(at) {
+                    at -= 1;
+                }
+                at
+            };
+            let from = boundary(r.below(text.len()));
+            let to = boundary((from + r.below(4)).min(text.len())).max(from);
+            let damaged = format!("{}{}{}", &text[..from], PIECES[r.below(PIECES.len())], &text[to..]);
+            let mut sources = SourceMap::default();
+            let id: FileId = sources.add("a.dream", "a", &damaged[..]);
+            let once = match format(id, sources.file(id)) {
+                Ok(done) => done.text,
+                Err(d) => return Some(format!("refused with {} after a change at {from}", d.code)),
+            };
+            let twice = formatted(&once);
+            (once != twice).then(|| format!("after a change at {from}, again: {}", first_difference(&once, &twice)))
+        })
+    });
 }

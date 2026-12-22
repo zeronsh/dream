@@ -76,7 +76,11 @@ fn tree(id: FileId, sources: &SourceMap) -> Option<String> {
 }
 
 fn formatted(id: FileId, sources: &SourceMap) -> Option<String> {
-    is_accepted(id, sources).then(|| dream_fmt::format(id, sources.file(id)).unwrap())
+    formatted_within(id, sources, dream_fmt::LIMIT)
+}
+
+fn formatted_within(id: FileId, sources: &SourceMap, limit: usize) -> Option<String> {
+    is_accepted(id, sources).then(|| dream_fmt::format_within(id, sources.file(id), limit).ok().unwrap().text)
 }
 
 #[test]
@@ -87,6 +91,7 @@ fn every_file_of_the_repository_reads_alike() {
     answers("tokens", &files, tokens);
     answers("tree", &files, tree);
     answers("fmt", &files, formatted);
+    answers("fmt-45", &files, |id, sources| formatted_within(id, sources, 45));
 }
 
 struct Random(u64);

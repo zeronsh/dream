@@ -1,0 +1,24 @@
+fn f() { match x { A{ .. }|B( _ ,.. )=>1,n@3=>n,- 5..=9 if y=>2 }
+match token { Plus | Minus | Star | Slash | Percent | Ampersand | Caret | Less | Greater | Equal | Bang => 1
+Name(text) if text.starts_with("something_long") && text.ends_with("something_else") => describe(text)
+Number(n) => { n }
+_ => first_choice(token, with_an_argument) else { second_choice(token, with_another_argument) } } }
+----
+fn f() {
+    match x {
+        A { .. } | B(_, ..) => 1,
+        n @ 3 => n,
+        -5..=9 if y => 2
+    }
+    match token {
+        Plus | Minus | Star | Slash | Percent | Ampersand |
+            Caret | Less | Greater | Equal | Bang => 1
+        Name(text) if text.starts_with("something_long") &&
+            text.ends_with("something_else") =>
+                describe(text)
+        Number(n) => { n }
+        _ => first_choice(token, with_an_argument) else {
+            second_choice(token, with_another_argument)
+        }
+    }
+}

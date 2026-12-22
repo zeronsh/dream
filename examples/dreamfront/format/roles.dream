@@ -1,6 +1,7 @@
 use source.Span
 use symbol.EMPTY
-use syntax.ast.{Ast, Name}
+use syntax.ast.{Ast, Name, TypeId, UseTree}
+use arena.List
 use syntax.token.{Kind, Token}
 
 @derive(Eq)
@@ -13,6 +14,8 @@ pub enum Role {
     PipeClose
     Word
     ImplClose
+    TightBrace
+    InnerClause
     Quoted
 }
 
@@ -59,7 +62,17 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
     for p in ast.patterns.rows {
         if p.kind is Bind { name, inner, .. } && inner.is_some() { r.of[token_at(r.tokens, name.span.lo) + 1] = Word }
     }
-    for t in ast.types.rows { if t.kind is View(_) { r.word(t.span) } }
+    for t in ast.types.rows {
+        match t.kind {
+            View(_) => r.word(t.span)
+            Function { services, errors, .. } => {
+                r.inner_clause(ast, services)
+                r.inner_clause(ast, errors)
+            }
+            _ => {}
+        }
+    }
+    for u in ast.uses.rows { r.import(ast, u) }
     for s in ast.statements.rows { if s.kind is Expect(_) { r.word(s.span) } }
     for item in ast.items.rows {
         if item.kind is Impl { .. } {
@@ -67,6 +80,8 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
             while r.tokens[i].kind != KwImpl { i += 1 }
             let close = r.angles(i + 1)
             if r.of[close] == AngleClose { r.of[close] = ImplClose }
+        } else if item.kind is Use(tree) {
+            r.import(ast, tree)
         } else {
             r.angles_after(item.name)
         }
@@ -77,6 +92,18 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
 impl Roles {
     fn word(mut self, span: Span) {
         self.of[token_at(self.tokens, span.lo)] = Word
+    }
+    fn inner_clause(mut self, ast: Ast, types: List<TypeId>) {
+        if ast.type_lists.of(types).first() is Some(first) { self.of[token_at(self.tokens, ast.types.at(first).span.lo) - 1] = InnerClause }
+    }
+    fn import(mut self, ast: Ast, tree: UseTree) {
+        if !tree.braced { return }
+        let last = ast.names.of(tree.path).last() else { return }
+        let open = token_at(self.tokens, last.span.hi) + 1
+        if self.tokens[open].kind == LBrace {
+            self.of[open] = TightBrace
+            self.of[self.tokens[open].closing()] = TightBrace
+        }
     }
     fn prefixes(mut self) {
         for i in 0..self.tokens.len {
@@ -135,5 +162,31 @@ impl Roles {
             i = if self.tokens[i].kind.is_open() { self.tokens[i].closing() + 1 } else { i + 1 }
         }
         self.of[i] = PipeClose
+    }
+}
+
+pub fn spaced(tokens: [Token], roles: [Role], i: usize) -> bool {
+    let (p, t) = (tokens[i - 1], tokens[i])
+    let (was, role) = (roles[i - 1], roles[i])
+    if was == Quoted || role == Quoted { return t.spaced }
+    if p.kind == StrHead || p.kind == StrMid || t.kind == StrMid || t.kind == StrTail || t.kind == FmtSpec { return false }
+    if was == TightBrace && p.kind == LBrace || role == TightBrace { return false }
+    let operand = (ends_operand(p.kind) || keyword_as_name(tokens, i - 1) || was == AngleClose) && was != Word
+    if role == AngleOpen { return false }
+    if (role == AngleClose || role == ImplClose || role == PipeClose) && t.kind != PipePipe { return false }
+    match t.kind {
+        Comma | Semi | RParen | RBracket | Question | Colon => return false
+        Dot | DotDot | DotDotEq if operand => return false
+        Bang if role == Plain => return false
+        RBrace => return p.kind != LBrace
+        LParen if operand && p.kind != RBrace || p.kind == KwFn => return false
+        LBracket if operand && p.kind != RBrace => return false
+        _ => {}
+    }
+    match p.kind {
+        At => was == Word
+        LParen | LBracket | Dot | Dollar => false
+        DotDot | DotDotEq => t.kind.is_keyword() || t.kind == FatArrow || t.kind == Eq || t.kind == LBrace
+        _ => was != Prefix && was != AngleOpen && was != PipeOpen
     }
 }

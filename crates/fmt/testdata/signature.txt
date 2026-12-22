@@ -1,0 +1,26 @@
+fn short( a:i32 )->i32{a}
+pub fn a_function_with_a_long_name<T: Ord>(first: Vec<T>, second: Vec<T>, limit: usize) -> Vec<T> needs Alloc, Out fails TooLong, IoError requires limit>0 requires first.len>0 ensures result.len<=limit { first }
+trait A { fn a(self) needs X
+fn b() }
+----
+fn short(a: i32) -> i32 { a }
+
+pub fn a_function_with_a_long_name<T: Ord>(
+    first: Vec<T>,
+    second: Vec<T>,
+    limit: usize
+) -> Vec<T>
+    needs Alloc, Out
+    fails TooLong, IoError
+    requires limit > 0
+    requires first.len > 0
+    ensures result.len <= limit
+{
+    first
+}
+
+trait A {
+    fn a(self)
+        needs X
+    fn b()
+}

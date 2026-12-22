@@ -1,9 +1,12 @@
 use crate::cli::Options;
 use crate::{EXIT_FAILURE, diagnostics};
-use dream_base::SourceMap;
 use dream_base::par::par_map;
+use dream_base::{Diag, FileId, SourceFile, SourceMap};
+use dream_fmt::Formatted;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 fn sources_under(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     if !path.is_dir() {
@@ -25,37 +28,72 @@ fn sources_under(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 pub fn run(o: &Options) -> Result<ExitCode, String> {
     let mut paths = vec![];
     let here = [PathBuf::from(".")];
-    for input in if o.inputs.is_empty() { &here[..] } else { &o.inputs } {
-        sources_under(input, &mut paths)?;
+    let from_stdin = o.inputs.iter().any(|i| i.as_os_str() == "-");
+    if from_stdin && o.inputs.len() > 1 {
+        return Err("`-` cannot be combined with files".into());
     }
-    paths.sort();
-    paths.dedup();
-    if let Some(n) = o.jobs {
-        dream_base::par::set_threads(n);
+    if o.range.is_some() && (o.inputs.len() != 1 || o.inputs[0].is_dir()) {
+        return Err("`--range` works on one file".into());
     }
     let mut sources = SourceMap::default();
-    for path in &paths {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        sources.add(path, "", text);
-    }
-    let formatted = par_map(paths.len(), 1, |i| {
-        let id = dream_base::FileId(i as u32);
-        dream_fmt::format(id, sources.file(id))
-    });
-    let (mut failed, mut unformatted) = (false, false);
-    for (path, (file, result)) in paths.iter().zip(sources.files.iter().zip(formatted)) {
-        match result {
-            Err(diags) => failed |= diagnostics::report(&diags, &sources),
-            Ok(text) if *text == *file.text => {}
-            Ok(_) if o.check_only => {
-                println!("{}", path.display());
-                unformatted = true;
-            }
-            Ok(text) => write_whole(path, &text)?,
+    if from_stdin {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text).map_err(|e| format!("cannot read standard input: {e}"))?;
+        sources.add("<stdin>", "", text);
+    } else {
+        for input in if o.inputs.is_empty() { &here[..] } else { &o.inputs } {
+            sources_under(input, &mut paths)?;
+        }
+        paths.sort();
+        paths.dedup();
+        for path in &paths {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            sources.add(path, "", text);
         }
     }
+    let ids: Vec<FileId> = (0..sources.files.len()).map(|i| FileId(i as u32)).collect();
+    let formatted = par_map(ids.len(), 1, |i| match o.range {
+        Some(lines) => only_lines(ids[i], sources.file(ids[i]), lines),
+        None => dream_fmt::format(ids[i], sources.file(ids[i])),
+    });
+    let (mut failed, mut unformatted) = (false, false);
+    let mut written = SourceMap::default();
+    let mut problems = vec![];
+    for (file, result) in sources.files.iter().zip(formatted) {
+        let text: Arc<str> = match result {
+            Err(refusal) => {
+                failed |= diagnostics::report(&[refusal], &sources);
+                file.text.clone()
+            }
+            Ok(done) => {
+                let text = if done.text == *file.text { file.text.clone() } else { done.text.into() };
+                if !done.problems.is_empty() {
+                    let id = written.add(&file.path, "", text.clone());
+                    problems.extend(dream_parse::parse_file(id, written.file(id)).1);
+                }
+                text
+            }
+        };
+        if from_stdin && !o.check_only {
+            std::io::stdout().write_all(text.as_bytes()).map_err(|e| format!("cannot write to standard output: {e}"))?;
+        } else if text != file.text && o.check_only {
+            println!("{}", file.path.display());
+            unformatted = true;
+        } else if text != file.text {
+            write_whole(&file.path, &text)?;
+        }
+    }
+    failed |= diagnostics::report(&problems, &written);
     diagnostics::summarize();
     Ok(if failed || unformatted { ExitCode::from(EXIT_FAILURE) } else { ExitCode::SUCCESS })
+}
+
+fn only_lines(id: FileId, file: &SourceFile, (first, last): (usize, usize)) -> Result<Formatted, Diag> {
+    let starts: Vec<usize> = std::iter::once(0).chain(file.text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    let start = starts.get(first - 1).copied().unwrap_or(file.text.len());
+    let end = starts.get(last).map_or(file.text.len(), |next| next - 1);
+    let edits = dream_fmt::format_range(id, file, start..end)?;
+    Ok(Formatted { text: dream_fmt::apply(&file.text, &edits), problems: dream_parse::parse_file(id, file).1 })
 }
 
 fn write_whole(path: &Path, text: &str) -> Result<(), String> {

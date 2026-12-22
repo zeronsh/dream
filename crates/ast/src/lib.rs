@@ -75,39 +75,39 @@ pub enum Mode {
     Move,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Path {
     pub segs: List<PathSeg>,
     pub span: Span,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PathSeg {
     pub name: Ident,
     pub args: List<GenericArg>,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GenericArg {
     Ty(TyId),
     Const(ExprId),
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GenericParam {
     pub name: Ident,
     pub bounds: List<TyId>,
     pub const_ty: TyId,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WhereClause {
     pub ty: TyId,
     pub bounds: List<TyId>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ty {
     pub kind: TyKind,
     pub span: Span,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TyKind {
     Error,
     Infer,
@@ -127,20 +127,20 @@ pub enum FnTyKind {
     Once,
     Owned,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FnTyParam {
     pub mode: Mode,
     pub ty: TyId,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attr {
     pub name: Ident,
     pub args: List<ExprId>,
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item {
     pub kind: ItemKind,
     pub name: Ident,
@@ -149,7 +149,7 @@ pub struct Item {
     pub attrs: List<Attr>,
     pub tokens: TokenRange,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ItemKind {
     Error,
     Fn(FnDecl),
@@ -165,12 +165,12 @@ pub enum ItemKind {
     Use(UseTree),
     MacroCall { path: Path, tokens: TokenRange },
 }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Generics {
     pub params: List<GenericParam>,
     pub wheres: List<WhereClause>,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FnDecl {
     pub flavor: FnFlavor,
     pub generics: Generics,
@@ -190,21 +190,21 @@ pub enum FnFlavor {
     Ghost,
     Macro,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Param {
     pub name: Ident,
     pub mode: Mode,
     pub ty: TyId,
     pub default: ExprId,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldDecl {
     pub name: Ident,
     pub ty: TyId,
     pub default: ExprId,
     pub attrs: List<Attr>,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VariantDecl {
     pub name: Ident,
     pub fields: List<FieldDecl>,
@@ -217,7 +217,7 @@ pub enum VariantShape {
     Tuple,
     Record,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UseTree {
     pub path: List<Ident>,
     pub alias: Ident,
@@ -225,12 +225,12 @@ pub struct UseTree {
     pub braced: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pat {
     pub kind: PatKind,
     pub span: Span,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PatKind {
     Error,
     Wild,
@@ -245,18 +245,18 @@ pub enum PatKind {
     Or(List<PatId>),
     MacroCall { path: Path, tokens: TokenRange },
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldPat {
     pub name: Ident,
     pub pat: PatId,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ExprKind {
     Error,
     Int { value: u64, suffix: Symbol },
@@ -305,47 +305,47 @@ pub enum ExprKind {
     MacroCall { path: Path, tokens: TokenRange },
     Quant { forall: bool, var: Ident, range: ExprId, body: ExprId },
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InterpPart {
     Lit(Symbol),
     Expr { value: ExprId, spec: Symbol },
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arg {
     pub name: Ident,
     pub mode: Mode,
     pub value: ExprId,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldInit {
     pub name: Ident,
     pub mode: Mode,
     pub value: ExprId,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClosureParam {
     pub pat: PatId,
     pub mode: Mode,
     pub ty: TyId,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arm {
     pub pat: PatId,
     pub guard: ExprId,
     pub body: ExprId,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LoopSpec {
     Invariant(ExprId),
     Decreases(ExprId),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stmt {
     pub kind: StmtKind,
     pub span: Span,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StmtKind {
     Let { pat: PatId, mutable: bool, ty: TyId, init: ExprId, els: ExprId },
     Expr(ExprId),
@@ -395,6 +395,12 @@ impl Ast {
     }
     pub fn path_string(&self, p: Path) -> String {
         self.segs[p.segs].iter().map(|s| s.name.sym.as_str()).collect::<Vec<_>>().join(".")
+    }
+    pub fn same_tree(&self, other: &Ast) -> bool {
+        macro_rules! same {
+            ($($arena:ident)*) => { self.root == other.root $(&& self.$arena.raw == other.$arena.raw)* };
+        }
+        same!(items exprs pats tys stmts expr_lists pat_lists ty_lists item_lists segs generic_args generic_params args params fn_ty_params closure_params fields variants field_inits field_pats arms interp attrs wheres loop_specs uses idents)
     }
     pub fn append_tokens(&mut self, toks: &[Token]) -> TokenRange {
         let start = self.tokens.len();

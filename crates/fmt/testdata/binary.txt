@@ -1,0 +1,27 @@
+fn f() {
+let ok = first_condition_holds && second_condition_holds || third_condition && a + b * c > limit
+if first_condition_holds && second_condition_holds && third_condition_holds { go() } else if x { y() } else { z() }
+let area = (width_of_the_box + 2 * margin_around_it) * (height_of_the_box + 2 * margin_around_it)
+x += first_summand_of_the_sum + second_summand_of_the_sum + third_summand_of_the_sum_ab
+}
+----
+fn f() {
+    let ok = first_condition_holds &&
+        second_condition_holds ||
+        third_condition && a + b * c > limit
+    if first_condition_holds &&
+        second_condition_holds &&
+        third_condition_holds
+    {
+        go()
+    } else if x {
+        y()
+    } else {
+        z()
+    }
+    let area = (width_of_the_box + 2 * margin_around_it) *
+        (height_of_the_box + 2 * margin_around_it)
+    x += first_summand_of_the_sum +
+        second_summand_of_the_sum +
+        third_summand_of_the_sum_ab
+}

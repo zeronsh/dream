@@ -1,0 +1,41 @@
+@derive( Eq,Ord )   @inline
+pub  struct A( i32 )
+@inline fn f() {}
+enum Colour { Red, Green, Blue }
+enum Shape { Circle { radius: f64 }, Square(f64)
+Empty }
+impl< T:Ord+Eq > Show for Vec<T> where T: Show { type X = i32
+fn is< U >( self ){} }
+struct Empty {}
+law commutes { a: i32, b: i32 => a + b == b + a }
+service Log { fn write(self, line: str) }
+type Pair<T> = (T, T)
+test "a" { expect  (a+b).c==1; expect [1]==x }
+----
+@derive(Eq, Ord)
+@inline
+pub struct A(i32)
+
+@inline
+fn f() {}
+
+enum Colour { Red, Green, Blue }
+
+enum Shape {
+    Circle { radius: f64 },
+    Square(f64)
+    Empty
+}
+
+impl<T: Ord + Eq> Show for Vec<T>
+    where T: Show
+{
+    type X = i32
+    fn is<U>(self) {}
+}
+
+struct Empty {}
+law commutes { a: i32, b: i32 => a + b == b + a }
+service Log { fn write(self, line: str) }
+type Pair<T> = (T, T)
+test "a" { expect (a + b).c == 1; expect [1] == x }

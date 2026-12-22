@@ -13,12 +13,40 @@ pub enum Role {
     PipeClose,
     Word,
     ImplClose,
+    TightBrace,
+    InnerClause,
     Quoted,
 }
 
-pub struct Roles<'a> {
-    toks: &'a [Token],
-    of: Vec<Role>,
+pub struct Tokens<'a> {
+    pub all: &'a [Token],
+    near: usize,
+}
+
+impl<'a> Tokens<'a> {
+    pub fn new(all: &'a [Token]) -> Tokens<'a> {
+        Tokens { all, near: 0 }
+    }
+    pub fn from(&mut self, lo: u32) -> usize {
+        let all = self.all;
+        let (mut low, mut high, mut step) = (self.near, self.near, 1);
+        if all[low].lo < lo {
+            while high < all.len() && all[high].lo < lo {
+                low = high;
+                high += step;
+                step *= 2;
+            }
+        } else {
+            while low > 0 && all[low].lo >= lo {
+                high = low;
+                low = low.saturating_sub(step);
+                step *= 2;
+            }
+        }
+        let high = high.min(all.len());
+        self.near = (low + all[low..high].partition_point(|t| t.lo < lo)).min(all.len() - 1);
+        self.near
+    }
 }
 
 pub fn ends_operand(k: TokenKind) -> bool {
@@ -29,9 +57,14 @@ pub fn keyword_as_name(toks: &[Token], i: usize) -> bool {
     i > 0 && toks[i].kind.is_keyword() && matches!(toks[i - 1].kind, Dot | KwFn)
 }
 
+pub struct Roles<'a> {
+    toks: Tokens<'a>,
+    of: Vec<Role>,
+}
+
 impl<'a> Roles<'a> {
     pub fn of(ast: &'a Ast) -> Vec<Role> {
-        let mut r = Roles { toks: &ast.tokens, of: vec![Role::Plain; ast.tokens.len()] };
+        let mut r = Roles { toks: Tokens::new(&ast.tokens), of: vec![Role::Plain; ast.tokens.len()] };
         r.prefixes();
         for s in &ast.segs.raw {
             if !s.args.is_empty() {
@@ -42,7 +75,7 @@ impl<'a> Roles<'a> {
             match e.kind {
                 ExprKind::Method { name, targs, .. } if !targs.is_empty() => r.angles_after(name),
                 ExprKind::Closure { .. } => {
-                    let at = r.index(e.span.lo);
+                    let at = r.toks.from(e.span.lo);
                     r.pipes(at);
                 }
                 ExprKind::Quote(range) => r.of[range.range()].fill(Role::Quoted),
@@ -53,47 +86,66 @@ impl<'a> Roles<'a> {
             if let PatKind::Bind { name, sub, .. } = p.kind
                 && sub.is_some()
             {
-                let at = r.index(name.span.lo) + 1;
+                let at = r.toks.from(name.span.lo) + 1;
                 r.of[at] = Role::Word;
             }
         }
         for t in &ast.tys.raw {
-            if let TyKind::View(_) = t.kind {
-                let at = r.index(t.span.lo);
-                r.of[at] = Role::Word;
+            match t.kind {
+                TyKind::View(_) => r.set(t.span.lo, Role::Word),
+                TyKind::Fn { needs, fails, .. } => {
+                    for first in [needs, fails].iter().filter_map(|l| ast.ty_lists[*l].first()) {
+                        let at = r.toks.from(ast.tys[*first].span.lo) - 1;
+                        r.of[at] = Role::InnerClause;
+                    }
+                }
+                _ => {}
             }
         }
         for s in &ast.stmts.raw {
             if let StmtKind::Expect(_) = s.kind {
-                let at = r.index(s.span.lo);
-                r.of[at] = Role::Word;
+                r.set(s.span.lo, Role::Word);
             }
+        }
+        for u in &ast.uses.raw {
+            r.import(ast, u);
         }
         for i in &ast.items.raw {
             match i.kind {
                 ItemKind::Impl { .. } => {
                     let from = i.tokens.start as usize;
-                    if let Some(k) = r.toks[from..i.tokens.end as usize].iter().position(|t| t.kind == KwImpl) {
+                    if let Some(k) = r.toks.all[from..i.tokens.end as usize].iter().position(|t| t.kind == KwImpl) {
                         let close = r.angles(from + k + 1);
                         if r.of[close] == Role::AngleClose {
                             r.of[close] = Role::ImplClose;
                         }
                     }
                 }
+                ItemKind::Use(tree) => r.import(ast, &tree),
                 _ => r.angles_after(i.name),
             }
         }
         r.of
     }
-    fn index(&self, lo: u32) -> usize {
-        self.toks.partition_point(|t| t.lo < lo).min(self.toks.len() - 1)
+    fn set(&mut self, lo: u32, role: Role) {
+        let at = self.toks.from(lo);
+        self.of[at] = role;
+    }
+    fn import(&mut self, ast: &Ast, tree: &UseTree) {
+        if let (true, Some(last)) = (tree.braced, ast.idents[tree.path].last()) {
+            let open = self.toks.from(last.span.hi) + 1;
+            if self.toks.all[open].kind == LBrace {
+                self.of[open] = Role::TightBrace;
+                self.of[self.toks.all[open].close_index().min(self.toks.all.len() - 1)] = Role::TightBrace;
+            }
+        }
     }
     fn prefixes(&mut self) {
-        for i in 0..self.toks.len() {
-            let t = self.toks[i];
-            let after_name = || i > 0 && (ends_operand(self.toks[i - 1].kind) || keyword_as_name(self.toks, i - 1));
+        let toks = self.toks.all;
+        for (i, t) in toks.iter().enumerate() {
+            let after_name = || i > 0 && (ends_operand(toks[i - 1].kind) || keyword_as_name(toks, i - 1));
             let prefix = match t.kind {
-                Minus => !after_name() || t.nl && !self.toks[i + 1].ws,
+                Minus => !after_name() || t.nl && !toks[i + 1].ws,
                 Bang => t.nl || t.ws || !after_name(),
                 Tilde => true,
                 _ => false,
@@ -105,17 +157,19 @@ impl<'a> Roles<'a> {
     }
     fn angles_after(&mut self, name: dream_ast::Ident) {
         if name.sym != sym::EMPTY {
-            self.angles(self.index(name.span.lo) + 1);
+            let at = self.toks.from(name.span.lo) + 1;
+            self.angles(at);
         }
     }
     fn angles(&mut self, open: usize) -> usize {
-        if self.toks[open].kind != Lt {
-            return open;
+        let toks = self.toks.all;
+        if toks.get(open).is_none_or(|t| t.kind != Lt) {
+            return open.min(toks.len() - 1);
         }
         let mut depth = 0;
         let mut i = open;
-        while i < self.toks.len() {
-            let t = self.toks[i];
+        while i < toks.len() {
+            let t = toks[i];
             match t.kind {
                 Lt => {
                     depth += 1;
@@ -137,21 +191,52 @@ impl<'a> Roles<'a> {
         open
     }
     fn pipes(&mut self, from: usize) {
+        let toks = self.toks.all;
         let mut i = from;
-        while matches!(self.toks[i].kind, KwMove | Ident) {
+        while matches!(toks[i].kind, KwMove | Ident) {
             i += 1;
         }
-        if self.toks[i].kind == PipePipe {
+        if toks[i].kind == PipePipe {
             self.of[i] = Role::PipeClose;
         }
-        if self.toks[i].kind != Pipe {
+        if toks[i].kind != Pipe {
             return;
         }
         self.of[i] = Role::PipeOpen;
         i += 1;
-        while !matches!(self.toks[i].kind, Pipe | Eof) {
-            i = if self.toks[i].kind.is_open() { self.toks[i].close_index() } else { i } + 1;
+        while !matches!(toks[i].kind, Pipe | Eof) {
+            i = if toks[i].kind.is_open() { toks[i].close_index().min(toks.len() - 2) } else { i } + 1;
         }
         self.of[i] = Role::PipeClose;
+    }
+}
+
+pub fn spaced(toks: &[Token], roles: &[Role], i: usize) -> bool {
+    let (p, t) = (toks[i - 1], toks[i]);
+    let (was, role) = (roles[i - 1], roles[i]);
+    if was == Role::Quoted || role == Role::Quoted {
+        return t.ws;
+    }
+    if matches!(p.kind, StrHead | StrMid) || matches!(t.kind, StrMid | StrTail | FmtSpec) || was == Role::TightBrace && p.kind == LBrace || role == Role::TightBrace {
+        return false;
+    }
+    let operand = (ends_operand(p.kind) || keyword_as_name(toks, i - 1) || was == Role::AngleClose) && was != Role::Word;
+    match t.kind {
+        _ if role == Role::AngleOpen => return false,
+        _ if matches!(role, Role::AngleClose | Role::ImplClose | Role::PipeClose) && t.kind != PipePipe => return false,
+        Comma | Semi | RParen | RBracket | Question | Colon => return false,
+        Dot | DotDot | DotDotEq if operand => return false,
+        Bang if role == Role::Plain => return false,
+        RBrace => return p.kind != LBrace,
+        LParen if operand && p.kind != RBrace => return false,
+        LParen if p.kind == KwFn => return false,
+        LBracket if operand && p.kind != RBrace => return false,
+        _ => {}
+    }
+    match p.kind {
+        At => was == Role::Word,
+        LParen | LBracket | Dot | Dollar => false,
+        DotDot | DotDotEq => t.kind.is_keyword() || matches!(t.kind, FatArrow | Eq | LBrace),
+        _ => !matches!(was, Role::Prefix | Role::AngleOpen | Role::PipeOpen),
     }
 }

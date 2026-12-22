@@ -1,0 +1,709 @@
+use arena.{Id, List}
+use format.comments.comments
+use format.roles.{Role, roles_of, spaced, token_at}
+use source.{Source, Span}
+use syntax.ast.{Arg, Arm, Ast, Attribute, ExprId, Field, Item, Pattern, Statement, UseTree}
+use syntax.exprs.binding_strength
+use syntax.token.{Kind, Token}
+
+pub const SPACE: u16 = 1
+pub const BLANK: u16 = 2
+pub const COMMENT: u16 = 4
+pub const HARD: u16 = 8
+pub const CLAUSE: u16 = 16
+pub const BODY: u16 = 32
+pub const ROW: u16 = 64
+pub const OPENS: u16 = 128
+pub const TALL: u16 = 256
+pub const QUOTED: u16 = 512
+pub const MACRO: u16 = 1024
+
+@derive(Clone, Eq)
+pub enum Form {
+    Root
+    Braces
+    Branches
+    Items
+    Fill
+    Head
+    Operators
+    Chain
+    Value
+    Attributes
+    Stacked
+}
+
+pub struct Group {
+    form: Form
+    start: usize
+    end: usize
+    next: usize = NONE
+    first: usize = 0
+    last: usize = 0
+    hugs: bool = false
+}
+
+pub const NONE: usize = 0
+pub const ROOT: usize = 1
+pub const NEVER: usize = usize.MAX
+const HANDLED: usize = usize.MAX
+const LONGEST_FILLED: u32 = 20
+const SHORTEST_BROKEN: u32 = 4
+
+pub struct Plan {
+    flags: Vec<u16>
+    owner: Vec<usize>
+    first: Vec<usize>
+    groups: Vec<Group>
+}
+
+struct Planner {
+    ast: view Ast
+    text: str
+    base: u32
+    tokens: [Token]
+    roles: Vec<Role>
+    plan: Plan
+    given: Vec<usize>
+}
+
+pub fn is_clause(kind: Kind) -> bool {
+    match kind {
+        KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere => true
+        _ => false
+    }
+}
+
+pub fn assigns(kind: Kind) -> bool {
+    kind as usize >= Kind.PlusEq as usize && kind as usize <= Kind.MinusSEq as usize
+}
+
+fn unwrapped(ast: Ast, e: ExprId) -> ExprId {
+    match ast.exprs.at(e).kind {
+        Comptime(inner) | Move(inner) | ToResult(inner) => unwrapped(ast, inner)
+        _ => e
+    }
+}
+
+pub fn plan(ast: Ast, file: Source) -> Plan
+    needs Alloc
+{
+    let count = ast.tokens.len
+    let nowhere = Group { form: Root, start: 0, end: 0 }
+    var p = Planner {
+        ast
+        text: file.text()
+        base: file.base
+        tokens: ast.tokens
+        roles: roles_of(ast)
+        plan: Plan { flags: [0; count], owner: [NONE; count], first: [NONE; count], groups: [nowhere, nowhere] }
+        given: [NONE; ast.exprs.rows.len]
+    }
+    for id in ast.root { p.plan.owner[ast.items.at(id).tokens.start as usize] = ROOT }
+    for i in (0..ast.items.rows.len).rev() { p.item(ast.items.rows[i]) }
+    for i in (0..ast.exprs.rows.len).rev() { p.expr(Id { index: i as u32 }) }
+    for s in ast.statements.rows { p.statement(s) }
+    for a in ast.arms.rows { p.value(a.body) }
+    for pattern in ast.patterns.rows { p.pattern(pattern) }
+    p.breaks()
+    let Planner { plan: done, .. } = move p
+    done
+}
+
+impl Planner {
+    fn kind(self, i: usize) -> Kind {
+        self.tokens[i].kind
+    }
+    fn at(self, position: u32) -> usize {
+        token_at(self.tokens, position)
+    }
+    fn first_of(self, e: ExprId) -> usize {
+        let node = self.ast.exprs.at(e)
+        let at = self.at(node.span.lo)
+        let after_move = node.kind is Closure { owned: true, .. } && at > 0 && self.kind(at) != KwMove && self.kind(at - 1) == KwMove
+        if after_move { at - 1 } else { at }
+    }
+    fn end_of(self, e: ExprId) -> usize {
+        self.at(self.ast.exprs.at(e).span.hi)
+    }
+    fn set(mut self, i: usize, flag: u16) {
+        self.plan.flags[i] |= flag
+    }
+    fn own(mut self, i: usize, group: usize) {
+        self.plan.owner[i] = group
+    }
+    fn open(mut self, form: Form, start: usize, end: usize) -> usize
+        needs Alloc
+    {
+        let id = self.plan.groups.len
+        var before = NONE
+        var after = self.plan.first[start]
+        while after != NONE && self.plan.groups[after].end >= end {
+            before = after
+            after = self.plan.groups[after].next
+        }
+        self.plan.groups.push(Group { form, start, end, next: after })
+        if before == NONE { self.plan.first[start] = id } else { self.plan.groups[before].next = id }
+        self.set(start, OPENS)
+        id
+    }
+    fn element(self, position: u32) -> usize {
+        var i = self.at(position)
+        while i > 0 && self.kind(i - 1) != Comma && !self.kind(i - 1).is_open() && self.roles[i - 1] != AngleOpen { i -= 1 }
+        i
+    }
+    fn bracket(mut self, form: Form, open: usize) -> usize
+        needs Alloc
+    {
+        let close = self.tokens[open].closing()
+        let group = self.open(form, open, close + 1)
+        if close > open + 1 {
+            self.own(close, group)
+            self.own(open + 1, group)
+            if self.kind(close - 1) == Comma { self.set(open + 1, HARD) }
+        }
+        group
+    }
+    fn braces(mut self, open: usize) -> usize
+        needs Alloc
+    {
+        let group = self.bracket(Braces, open)
+        self.keep_open(open)
+        group
+    }
+    fn keep_open(mut self, open: usize) {
+        if self.tokens[open + 1].first_on_line && !self.kind(open + 1).is_close() { self.set(open + 1, HARD) }
+    }
+
+    fn block(mut self, e: ExprId, given: usize)
+        needs Alloc
+    {
+        let Block { statements, tail } = self.ast.exprs.at(e).kind else { return }
+        let open = self.first_of(e)
+        var group = given
+        if given == NONE {
+            group = self.braces(open)
+        } else {
+            let close = self.tokens[open].closing()
+            if close > open + 1 {
+                self.own(close, given)
+                self.own(open + 1, given)
+                self.keep_open(open)
+            }
+        }
+        for s in self.ast.statements.of(statements) { self.own(self.at(s.span.lo), group) }
+        if tail.is_some() { self.own(self.first_of(tail), group) }
+    }
+
+    fn attributes(mut self, form: Form, list: List<Attribute>, end: usize, always: bool)
+        needs Alloc
+    {
+        let all = self.ast.attributes.of(list)
+        let first = all.first() else { return }
+        let group = self.open(form, self.at(first.span.lo), end)
+        for a in all {
+            if !a.args.is_empty() {
+                let inside = self.bracket(Items, self.at(a.name.span.hi))
+                self.elements(a.args, inside)
+            }
+            let after = self.at(a.span.hi)
+            self.own(after, group)
+            if always { self.set(after, HARD) }
+        }
+    }
+    fn elements(mut self, list: List<ExprId>, group: usize) {
+        for e in self.ast.expr_lists.of(list) { self.own(self.first_of(e), group) }
+    }
+
+    fn head(mut self, start: usize, from: usize, end: usize, has_body: bool) -> Option<usize>
+        needs Alloc
+    {
+        var i = from
+        var angles = 0
+        var clause = NONE
+        var found: Option<usize> = None
+        var has_clauses = false
+        let group = self.open(Head, start, end)
+        while i < end {
+            let t = self.tokens[i]
+            let role = self.roles[i]
+            if t.kind == LBrace && angles <= 0 && !has_body {
+                found = Some(i)
+                break
+            }
+            if is_clause(t.kind) && role != InnerClause && angles <= 0 {
+                self.own(i, group)
+                self.set(i, CLAUSE | HARD)
+                has_clauses = true
+                self.close_clause(clause, i)
+                clause = if t.kind == KwRequires || t.kind == KwEnsures { NONE } else { self.open(Fill, i, i + 1) }
+            }
+            if role == AngleOpen { angles += 1 }
+            if role == AngleClose || role == ImplClose { angles -= if t.kind == Shr || t.kind == ShrEq { 2 } else { 1 } }
+            if t.kind == Comma && clause != NONE && angles <= 0 && i + 1 < end { self.own(i + 1, clause) }
+            i = if t.kind.is_open() { t.closing() + 1 } else { i + 1 }
+        }
+        self.close_clause(clause, min(i, end))
+        self.plan.groups[group].end = min(i, end)
+        if has_body { found = Some(end) }
+        if found is Some(open) {
+            self.body(open, group)
+            if has_clauses { self.after_clauses(open) }
+        }
+        found
+    }
+    fn close_clause(mut self, clause: usize, end: usize) {
+        if clause != NONE { self.plan.groups[clause].end = end }
+    }
+    fn after_clauses(mut self, open: usize) {
+        self.set(open, HARD)
+        if !self.kind(open + 1).is_close() { self.set(open + 1, HARD) }
+    }
+    fn body(mut self, open: usize, head: usize) {
+        self.plan.groups[head].end = open
+        self.own(open, head)
+        self.set(open, BODY)
+    }
+
+    fn item(mut self, item: Item)
+        needs Alloc
+    {
+        let ast = self.ast
+        let (start, end) = (item.tokens.start as usize, item.tokens.end as usize)
+        let is_type = !(item.kind is Function(_) | Const { .. } | Alias { .. })
+        self.attributes(Stacked, item.attributes, end, is_type)
+        let after = match ast.attributes.of(item.attributes).last() {
+            Some(a) => self.at(a.span.hi)
+            None => start
+        }
+        let name = if item.name.is_none() { after } else { self.at(item.name.span.lo) }
+        match item.kind {
+            Function(f) => {
+                var open = name + 1
+                while open < end && self.kind(open) != LParen { open += 1 }
+                if open == end { return }
+                let group = self.bracket(Items, open)
+                for p in ast.params.of(f.params) { self.own(self.element(p.name.span.lo), group) }
+                let has_body = f.body.is_some()
+                let body = if has_body { self.first_of(f.body) } else { end }
+                self.head(after, self.tokens[open].closing() + 1, body, has_body)
+            }
+            Struct { fields, tuple, .. } => {
+                if tuple {
+                    let position = match ast.fields.of(fields).first() {
+                        Some(f) => f.name.span.lo
+                        None => self.tokens[end - 1].lo
+                    }
+                    let open = self.element(position)
+                    if open > 0 && self.kind(open - 1) == LParen {
+                        let group = self.bracket(Items, open - 1)
+                        self.fields(fields, group)
+                        self.head(after, self.tokens[open - 1].closing() + 1, end, false)
+                    }
+                } else if self.head(after, name + 1, end, false) is Some(open) {
+                    let group = self.braces(open)
+                    self.fields(fields, group)
+                }
+            }
+            Enum { variants, .. } => {
+                let open = self.head(after, name + 1, end, false) else { return }
+                let close = self.tokens[open].closing()
+                let all = ast.variants.of(variants)
+                let plain = all.iter().all(|v| v.shape == Unit && v.attributes.is_empty())
+                let group = self.bracket(if plain && self.kind(close - 1) != Comma { Fill } else { Braces }, open)
+                self.keep_open(open)
+                for v in all {
+                    let position = match ast.attributes.of(v.attributes).first() {
+                        Some(a) => a.span.lo
+                        None => v.name.span.lo
+                    }
+                    self.own(self.at(position), group)
+                    let first = self.at(v.name.span.lo)
+                    let end = if v.shape == Unit { first + 1 } else { self.tokens[first + 1].closing() + 1 }
+                    self.attributes(Attributes, v.attributes, end, false)
+                    if v.shape == Unit { continue }
+                    let inside = if v.shape == Tuple { self.bracket(Items, first + 1) } else { self.braces(first + 1) }
+                    self.fields(v.fields, inside)
+                }
+            }
+            Trait { items, .. } | Service { items, .. } | Impl { items, .. } => {
+                let open = self.head(after, name + 1, end, false) else { return }
+                let group = self.braces(open)
+                for id in ast.item_lists.of(items) { self.own(ast.items.at(id).tokens.start as usize, group) }
+            }
+            Law { params, body } => {
+                self.block(body, NONE)
+                self.given[body.index as usize] = HANDLED
+                let group = self.plan.owner[self.first_of(body) + 1]
+                for p in ast.params.of(params) {
+                    let at = self.at(p.name.span.lo) - 1
+                    if self.kind(at) == Ident { self.own(at, group) }
+                }
+            }
+            Const { value, .. } => self.value(value)
+            Use(tree) => self.import(tree)
+            Test { .. } | Alias { .. } | MacroCall { .. } => {}
+        }
+    }
+    fn fields(mut self, list: List<Field>, group: usize) {
+        for f in self.ast.fields.of(list) {
+            let position = match self.ast.attributes.of(f.attributes).first() {
+                Some(a) => a.span.lo
+                None => f.name.span.lo
+            }
+            let at = self.at(position)
+            self.own(if at > 0 && self.kind(at - 1) == KwPub { at - 1 } else { at }, group)
+        }
+    }
+    fn import(mut self, tree: UseTree)
+        needs Alloc
+    {
+        let ast = self.ast
+        if !tree.braced { return }
+        let last = ast.names.of(tree.path).last() else { return }
+        let open = self.at(last.span.hi) + 1
+        if self.kind(open) != LBrace { return }
+        let close = self.tokens[open].closing()
+        let group = self.bracket(if self.kind(close - 1) == Comma { Items } else { Fill }, open)
+        for child in ast.uses.of(tree.children) {
+            if ast.names.of(child.path).first() is Some(first) { self.own(self.at(first.span.lo), group) }
+            self.import(child)
+        }
+    }
+
+    fn statement(mut self, s: Statement)
+        needs Alloc
+    {
+        match s.kind {
+            Let { value, .. } | Provide { value, .. } => self.value(value)
+            _ => {}
+        }
+    }
+    fn value(mut self, value: ExprId)
+        needs Alloc
+    {
+        if value.is_none() || self.ast.exprs.at(value).span.is_none() { return }
+        let start = self.first_of(value)
+        if start == 0 { return }
+        let before = self.kind(start - 1)
+        if before != FatArrow && before != Eq && !assigns(before) { return }
+        let group = self.open(Value, start - 1, self.end_of(value))
+        self.plan.groups[group].hugs = self.hangs(value)
+        self.own(start, group)
+    }
+    fn hangs(self, e: ExprId) -> bool {
+        match self.ast.exprs.at(e).kind {
+            Comptime(inner) | Move(inner) | ToResult(inner) => self.hangs(inner)
+            Return(inner) | Fail(inner) | Yield(inner) if inner.is_some() => self.hangs(inner)
+            Catch { .. } | OrElse { .. } | Repeat(_, _) => true
+            _ => self.huggable(e)
+        }
+    }
+    fn huggable(self, e: ExprId) -> bool {
+        let node = self.ast.exprs.at(unwrapped(self.ast, e))
+        match node.kind {
+            Closure { body, .. } => self.ast.exprs.at(body).kind is Block { .. } | If { .. } | Match { .. }
+            Block { .. } | If { .. } | Match { .. } | Loop { .. } | While { .. } | For { .. } | Quote(_) | MacroCall { .. } => true
+            Struct { fields, base, .. } => !fields.is_empty() || base.is_some()
+            Array(list) | Tuple(list) => !list.is_empty()
+            Str(_) | Interpolation(_) => self.spans_lines(node.span)
+            _ => false
+        }
+    }
+    fn spans_lines(self, span: Span) -> bool {
+        var i = self.at(span.lo)
+        while self.kind(i) != Eof && self.tokens[i].lo < span.hi {
+            if self.is_tall(self.tokens[i]) { return true }
+            i += 1
+        }
+        false
+    }
+    fn is_tall(self, t: Token) -> bool {
+        t.kind is Str | StrHead | StrMid | StrTail | ByteStr && self.text[(t.lo - self.base) as usize..(t.hi - self.base) as usize].contains('\n')
+    }
+    fn ends_huggable(self, e: ExprId) -> bool {
+        match self.ast.exprs.at(e).kind {
+            Call { args, .. } | Method { args, .. } => match self.ast.args.of(args).last() {
+                Some(a) => self.huggable(a.value)
+                None => false
+            }
+            Propagate(inner) => self.ends_huggable(inner)
+            Paren(inner) => self.ast.exprs.at(inner).kind is Binary(_, _, _)
+            _ => self.huggable(e)
+        }
+    }
+    fn is_call(self, e: ExprId) -> bool {
+        match self.ast.exprs.at(e).kind {
+            Call { args, .. } | Method { args, .. } => !args.is_empty()
+            Propagate(inner) => self.is_call(inner)
+            _ => false
+        }
+    }
+
+    fn expr(mut self, id: ExprId)
+        needs Alloc
+    {
+        let ast = self.ast
+        let e = ast.exprs.at(id)
+        let given = self.given[id.index as usize]
+        match e.kind {
+            Block { .. } if given != HANDLED => self.block(id, given)
+            Call { args, .. } => self.arguments(args)
+            Method { args, .. } => {
+                self.arguments(args)
+                if given != HANDLED { self.chain(id) }
+            }
+            Struct { fields, base, .. } => {
+                let values = ast.field_values.of(fields)
+                if values.is_empty() && base.is_none() { return }
+                let at = match values.first() {
+                    Some(f) => self.at(f.name.span.lo)
+                    None => self.first_of(base) - 1
+                }
+                let group = self.braces(at - 1)
+                for f in values { self.own(self.at(f.name.span.lo), group) }
+                if base.is_some() { self.own(self.first_of(base) - 1, group) }
+            }
+            Array(list) => self.array(list, e.span.lo)
+            Tuple(list) if !list.is_empty() => {
+                let open = self.at(e.span.lo)
+                if list.len == 1 && self.kind(self.tokens[open].closing() - 1) == Comma { return }
+                let group = self.bracket(Items, open)
+                self.elements(list, group)
+            }
+            Binary(_, left, right) => self.operators(id, given, left, right)
+            Assign { value, .. } => self.value(value)
+            If { condition, then, otherwise } => {
+                let start = self.at(e.span.lo)
+                let group = if given == NONE { self.open(Branches, start, self.at(e.span.hi)) } else { given }
+                let head = self.open(Head, start, start + 1)
+                self.body(self.end_of(condition), head)
+                self.given[then.index as usize] = group
+                if otherwise.is_some() { self.given[otherwise.index as usize] = group }
+            }
+            Match { subject, arms, .. } => {
+                let start = self.at(e.span.lo)
+                let head = self.open(Head, start, start + 1)
+                let open = self.end_of(subject)
+                self.body(open, head)
+                self.arms(arms, open)
+            }
+            Catch { value, arms } => {
+                let open = self.end_of(value) + 1
+                if self.kind(open) == LBrace { self.arms(arms, open) }
+            }
+            Loop { specs, body, .. } | While { specs, body, .. } | For { specs, body, .. } => {
+                let start = self.at(e.span.lo)
+                let head = self.open(Head, start, start + 1)
+                let open = self.first_of(body)
+                self.body(open, head)
+                for s in ast.loop_specs.of(specs) {
+                    let condition = match s { Invariant(c) | Decreases(c) => c }
+                    let at = self.first_of(condition) - 1
+                    self.own(at, head)
+                    self.set(at, CLAUSE | HARD)
+                }
+                if !specs.is_empty() { self.after_clauses(open) }
+            }
+            Quote(range) => for i in range.start as usize..=range.end as usize { self.set(i, QUOTED) }
+            _ => {}
+        }
+    }
+    fn arms(mut self, list: List<Arm>, open: usize)
+        needs Alloc
+    {
+        let group = self.braces(open)
+        for a in self.ast.arms.of(list) {
+            var at = self.at(self.ast.patterns.at(a.pattern).span.lo)
+            while self.kind(at - 1) == LParen { at -= 1 }
+            self.own(at, group)
+        }
+    }
+    fn arguments(mut self, list: List<Arg>)
+        needs Alloc
+    {
+        var args = self.ast.args.of(list)
+        if args.last() is Some(a) && self.ast.exprs.at(a.value).kind is Closure { trailing: true, .. } { args = args[..args.len - 1] }
+        if args.is_empty() { return }
+        let open = self.element(self.ast.exprs.at(args[0].value).span.lo) - 1
+        if self.kind(open) != LParen { return }
+        let group = self.bracket(Items, open)
+        var at = open + 1
+        for a in args {
+            at = self.element(self.ast.exprs.at(a.value).span.lo)
+            self.own(at, group)
+        }
+        let last = args[args.len - 1].value
+        let text = args.len == 1 && self.ast.exprs.at(last).kind is Str(_) | Interpolation(_)
+        self.plan.groups[group].last = if text { NEVER } else { at }
+        self.plan.groups[group].hugs = text || self.huggable(last) || args.len == 1 && self.is_call(last)
+    }
+    fn is_number(self, e: ExprId) -> bool {
+        self.ast.exprs.at(e).kind is Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_)
+    }
+    fn is_atom(self, e: ExprId) -> bool {
+        let node = self.ast.exprs.at(e)
+        self.is_number(e) || node.kind is Named(_) | Member(_, _) | Str(_) | Unary(_, _) && node.span.hi - node.span.lo <= LONGEST_FILLED
+    }
+    fn array(mut self, list: List<ExprId>, position: u32)
+        needs Alloc
+    {
+        if list.is_empty() { return }
+        let open = self.at(position)
+        let close = self.tokens[open].closing()
+        let all = self.ast.expr_lists.of(list)
+        let numbers = all.iter().all(|e| self.is_number(e) || self.ast.exprs.at(e).kind is Unary(Negate, inner) && self.is_number(inner))
+        let filled = numbers || self.kind(close - 1) != Comma && all.len > 1 && all.iter().all(|e| self.is_atom(e))
+        let group = self.bracket(if filled { Fill } else { Items }, open)
+        self.elements(list, group)
+        if all.len == 1 {
+            self.plan.groups[group].last = open + 1
+            self.plan.groups[group].hugs = self.huggable(all[0]) || self.is_call(all[0])
+        }
+        if filled { self.rows(all, group) }
+    }
+    fn rows(mut self, all: [ExprId], group: usize) {
+        var row = 0usize
+        var length = 0usize
+        for k in 1..all.len {
+            if self.tokens[self.first_of(all[k])].first_on_line {
+                if length != 0 && length != k - row || k - row < 2 { return }
+                length = k - row
+                row = k
+            }
+        }
+        if length == 0 || all.len - row > length { return }
+        self.plan.groups[group].hugs = true
+        for k in 1..all.len { if k % length == 0 { self.set(self.first_of(all[k]), ROW) } }
+    }
+    fn operators(mut self, id: ExprId, given: usize, left: ExprId, right: ExprId)
+        needs Alloc
+    {
+        let at = self.first_of(right)
+        let level = binding_strength(self.kind(at - 1))
+        let group = if given == NONE || given == HANDLED { self.open(Operators, self.first_of(id), self.end_of(id)) } else { given }
+        self.own(at, group)
+        if at > self.plan.groups[group].last {
+            self.plan.groups[group].last = at
+            self.plan.groups[group].hugs = self.ends_huggable(right)
+        }
+        let first = self.plan.groups[group].first
+        if first == 0 || first > at { self.plan.groups[group].first = at }
+        for side in [left, right] {
+            if self.ast.exprs.at(side).kind is Binary(_, _, inner) && binding_strength(self.kind(self.first_of(inner) - 1)) == level {
+                self.given[side.index as usize] = group
+            }
+        }
+    }
+    fn chain(mut self, top: ExprId)
+        needs Alloc
+    {
+        let ast = self.ast
+        var links: Vec<usize> = []
+        var calls = 0
+        var after_last_call = 0usize
+        var hugs = false
+        if ast.exprs.at(top).kind is Method { args, .. } && ast.args.of(args).last() is Some(a) { hugs = self.huggable(a.value) }
+        var e = top
+        loop {
+            match ast.exprs.at(e).kind {
+                Method { receiver, name, .. } => {
+                    links.push(self.at(name.span.lo) - 1)
+                    after_last_call = links.len
+                    calls += 1
+                    self.given[e.index as usize] = HANDLED
+                    e = receiver
+                }
+                Member(of, name) => {
+                    links.push(self.at(name.span.lo) - 1)
+                    e = of
+                }
+                Index(of, _) | Propagate(of) => e = of
+                Call { callee, args } => {
+                    if !args.is_empty() { calls += 1 }
+                    after_last_call = links.len
+                    e = callee
+                }
+                _ => break
+            }
+        }
+        links.truncate(after_last_call)
+        if calls < 2 || links.is_empty() { return }
+        let (start, end) = (self.first_of(top), self.end_of(top))
+        let first = links[links.len - 1]
+        let root = self.tokens[start..first].iter().map(|t| t.hi - t.lo).sum()
+        let at = self.tokens[start]
+        let initial = self.text.bytes()[(at.lo - self.base) as usize]
+        let is_type = at.kind == Ident && initial >= b'A' && initial <= b'Z'
+        if root <= SHORTEST_BROKEN || is_type && first == start + 1 { links.pop() }
+        if links.is_empty() { return }
+        let group = self.open(Chain, start, end)
+        for dot in links { self.own(dot, group) }
+        self.plan.groups[group].first = links[links.len - 1]
+        self.plan.groups[group].last = links[0]
+        self.plan.groups[group].hugs = hugs
+    }
+
+    fn pattern(mut self, p: Pattern)
+        needs Alloc
+    {
+        let ast = self.ast
+        match p.kind {
+            Either(list) => {
+                let group = self.open(Fill, self.at(p.span.lo), self.at(p.span.hi))
+                for option in ast.pattern_lists.of(list)[1..] {
+                    var at = self.at(ast.patterns.at(option).span.lo)
+                    while self.kind(at - 1) != Pipe { at -= 1 }
+                    self.own(at, group)
+                }
+            }
+            Record { path, fields, rest } => {
+                let open = self.at(path.span.hi)
+                if self.kind(open) != LBrace || fields.is_empty() && !rest { return }
+                let group = self.bracket(Items, open)
+                for f in ast.field_patterns.of(fields) {
+                    let at = self.at(f.name.span.lo)
+                    self.own(if self.kind(at - 1) == KwMut || self.kind(at - 1) == KwMove { at - 1 } else { at }, group)
+                }
+                let close = self.tokens[open].closing()
+                let last = if self.kind(close - 1) == Comma { close - 2 } else { close - 1 }
+                if rest && self.kind(last) == DotDot { self.own(last, group) }
+            }
+            _ => {}
+        }
+    }
+
+    fn breaks(mut self)
+        needs Alloc
+    {
+        var end = 0usize
+        for i in 0..self.tokens.len {
+            let t = self.tokens[i]
+            let start = if t.kind == Eof { self.text.len } else { (t.lo - self.base) as usize }
+            var flags = self.plan.flags[i]
+            if start > end {
+                let gap = self.text[end..start]
+                let found = comments(gap)
+                if !found.all.is_empty() {
+                    flags |= COMMENT
+                    if found.all.iter().any(|c| c.ends_line()) { flags |= HARD }
+                }
+                if found.newlines > 1 { flags |= BLANK }
+            }
+            end = (t.hi - self.base) as usize
+            if i > 0 && spaced(self.tokens, self.roles, i) { flags |= SPACE }
+            if flags & QUOTED != 0 && t.first_on_line { flags |= HARD }
+            let owner = self.plan.owner[i]
+            if owner != NONE && !t.kind.is_close() && i > 0 {
+                let g = self.plan.groups[owner]
+                let previous = self.kind(i - 1)
+                let in_braces = g.form is Braces | Items | Fill && self.kind(g.start) == LBrace
+                let separated = previous == Comma || previous == Semi || previous.is_open()
+                if g.form == Root || (in_braces || g.form == Branches) && !separated { flags |= HARD }
+            }
+            if t.kind == Bang && self.roles[i] == Plain && self.kind(i + 1) == LBrace { self.set(i + 1, MACRO) }
+            if self.is_tall(t) { flags |= TALL }
+            self.plan.flags[i] = flags
+        }
+    }
+}

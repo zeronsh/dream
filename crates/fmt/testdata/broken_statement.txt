@@ -1,0 +1,13 @@
+fn a( ){1}
+impl T { fn  b( ) { let = 3 }
+fn  d( ){  }}
+fn  c( ){ }
+----
+fn a() { 1 }
+
+impl T {
+    fn  b( ) { let = 3 }
+    fn d() {}
+}
+
+fn c() {}

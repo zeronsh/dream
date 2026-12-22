@@ -1,0 +1,18 @@
+use std.os.{IoError,MemFs}
+use a.b as  c
+use wide.module.{alpha, beta, gamma, delta, epsilon, zeta, eta, theta, iota, kappa, lambda, mu, nu}
+use tidy.{one, two,}
+fn f() {}
+----
+use std.os.{IoError, MemFs}
+use a.b as c
+use wide.module.{
+    alpha, beta, gamma, delta, epsilon, zeta, eta, theta,
+    iota, kappa, lambda, mu, nu
+}
+use tidy.{
+    one,
+    two,
+}
+
+fn f() {}

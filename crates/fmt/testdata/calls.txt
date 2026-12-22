@@ -1,0 +1,37 @@
+fn f() {
+draw(canvas, Point { x: 10, y: 20 }, "a label that is long", colour.with_alpha(0.5), 12)
+run(first, second, |event| { log(event); count += 1 })
+let value = compute(alpha_beta_gamma, delta_epsilon_zeta, eta_theta_iota, kappa_lambda)
+Out.println("this is one long piece of text that no layout can make any shorter, so it stays")
+spawn(move || { work() })
+send(only(wrapped(argument_one_is_long, argument_two_is_long, argument_three_is_long)))
+g(a, b,)
+}
+----
+fn f() {
+    draw(
+        canvas,
+        Point { x: 10, y: 20 },
+        "a label that is long",
+        colour.with_alpha(0.5),
+        12
+    )
+    run(first, second, |event| { log(event); count += 1 })
+    let value = compute(
+        alpha_beta_gamma,
+        delta_epsilon_zeta,
+        eta_theta_iota,
+        kappa_lambda
+    )
+    Out.println("this is one long piece of text that no layout can make any shorter, so it stays")
+    spawn(move || { work() })
+    send(only(wrapped(
+        argument_one_is_long,
+        argument_two_is_long,
+        argument_three_is_long
+    )))
+    g(
+        a,
+        b,
+    )
+}

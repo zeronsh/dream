@@ -1,0 +1,55 @@
+// top  
+
+
+// second
+fn a() { // why
+// first
+let x = 1    // one
+let long = 2 // two
+
+// last
+}
+fn b(/* x */b: i32/*y*/,c: /* /* nested */ */ i32) {}
+fn c() {
+x // tail
+.y()
+/* two
+   lines */
+z
+f(a, // the first
+b)
+let t = [
+// inside
+1, 2]
+}
+// end
+----
+// top
+
+// second
+fn a() { // why
+    // first
+    let x = 1    // one
+    let long = 2 // two
+
+    // last
+}
+
+fn b(/* x */ b: i32 /*y*/, c: /* /* nested */ */ i32) {}
+
+fn c() {
+    x // tail
+        .y()
+    /* two
+   lines */
+    z
+    f(
+        a, // the first
+        b
+    )
+    let t = [
+        // inside
+        1, 2
+    ]
+}
+// end

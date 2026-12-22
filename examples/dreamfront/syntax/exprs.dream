@@ -40,6 +40,10 @@ pub fn joins_operands(kind: Kind) -> bool {
     OPERATORS[kind.code()].joins
 }
 
+pub fn binding_strength(kind: Kind) -> u8 {
+    OPERATORS[kind.code()].precedence
+}
+
 fn assignment(kind: Kind) -> Option<BinaryOp> {
     Some(match kind {
         PlusEq => Add

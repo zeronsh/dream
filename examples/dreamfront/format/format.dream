@@ -1,12 +1,12 @@
 use diag.{Collected, Diag, Report}
-use format.layout.lay_out
+use format.layout.{LIMIT, lay_out}
 use source.{Source, Sources, Span}
 use symbol.Names
 use syntax.ast.Ast
-use syntax.items.parse_file
+use syntax.items.{parse_file, parse_file_as}
 use syntax.token.Token
 
-pub fn format(file: Source) -> Option<String>
+pub fn format(file: Source, limit: usize = LIMIT) -> Option<String>
     needs Alloc, Names, Report
 {
     var problems: Vec<Diag> = []
@@ -18,14 +18,14 @@ pub fn format(file: Source) -> Option<String>
         for d in problems { Report.add(d) }
         return None
     }
-    let out = lay_out(file, ast)
+    let out = lay_out(file, ast, limit)
     var copy = Sources.new()
     copy.add(file.path, file.module, out.clone())
     let again = {
         provide Report = Collected { into: mut problems }
-        parse_file(copy.files[0])
+        parse_file_as(copy.files[0], ast.tokens)
     }
-    let sound = problems.is_empty() && same_sizes(ast, again)
+    let sound = problems.is_empty() && again.same_tree(ast)
     let at = match first_change(ast.tokens, again.tokens) {
         None => if sound { return Some(move out) } else { 0 }
         Some(i) => i
@@ -35,14 +35,10 @@ pub fn format(file: Source) -> Option<String>
     None
 }
 
-fn same_sizes(a: Ast, b: Ast) -> bool {
-    a.items.rows.len == b.items.rows.len && a.statements.rows.len == b.statements.rows.len && a.exprs.rows.len == b.exprs.rows.len && a.patterns.rows.len == b.patterns.rows.len && a.types.rows.len == b.types.rows.len
-}
-
 fn first_change(before: [Token], after: [Token]) -> Option<usize> {
     for i in 0..min(before.len, after.len) {
         let (a, b) = (before[i], after[i])
-        if (a.kind != b.kind || a.value != b.value || a.first_on_line != b.first_on_line) && a.kind != Eof { return Some(i) }
+        if a.kind != b.kind || a.value != b.value { return Some(i) }
     }
     if before.len != after.len { Some(min(before.len, after.len)) } else { None }
 }

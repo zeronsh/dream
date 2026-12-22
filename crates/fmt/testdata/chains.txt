@@ -1,0 +1,25 @@
+fn f() {
+let total = orders.iter().filter(|o| o.is_open && o.customer == wanted).map(|o| o.amount).sum()
+let names = Vec.new().with_capacity(1000).extended_by_all_of(other_names).sorted_by_length()
+xs.iter().map(|x| x + 1).collect()
+let found = table.find(key)?.entries.iter().filter(|e| e.age > limit).max_by_key(|e| { e.age }) else { return }
+}
+----
+fn f() {
+    let total = orders
+        .iter()
+        .filter(|o| o.is_open && o.customer == wanted)
+        .map(|o| o.amount)
+        .sum()
+    let names = Vec.new()
+        .with_capacity(1000)
+        .extended_by_all_of(other_names)
+        .sorted_by_length()
+    xs.iter().map(|x| x + 1).collect()
+    let found = table
+        .find(key)?
+        .entries
+        .iter()
+        .filter(|e| e.age > limit)
+        .max_by_key(|e| { e.age }) else { return }
+}

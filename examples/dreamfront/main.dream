@@ -13,7 +13,7 @@ struct Usage
 
 impl Display for Usage {
     fn fmt(self, mut out: Fmt) {
-        out.write("usage: dreamfront tokens|tree|fmt|parse|lines|verdict FILE..\n       dreamfront names STD FILE")
+        out.write("usage: dreamfront tokens|tree|fmt|parse|lines|verdict FILE..\n       dreamfront fmt-WIDTH FILE..\n       dreamfront names STD FILE")
     }
 }
 
@@ -25,6 +25,10 @@ fn show(command: str, file: Source)
         "tokens" => Out.print(token_lines(lex(file).tokens, file))
         "tree" => Out.print(tree_lines(parse_file(file), file))
         "fmt" => if format(file) is Some(text) { Out.print(text) }
+        _ if command.strip_prefix("fmt-") is Some(width) => {
+            let limit = width.to_usize() else { fail Usage }
+            if format(file, limit) is Some(text) { Out.print(text) }
+        }
         "parse" | "lines" | "verdict" => {
             let _ = parse_file(file)
         }

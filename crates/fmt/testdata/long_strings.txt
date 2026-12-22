@@ -1,0 +1,20 @@
+fn f() {
+let s = "one
+two {x}"
+write(out, "first {
+a+b } line
+second line")
+Out.println("short\n", "another\n", "and one that does not fit\n")
+}
+----
+fn f() {
+    let s = "one
+two {x}"
+    write(out, "first {a + b} line
+second line")
+    Out.println(
+        "short\n",
+        "another\n",
+        "and one that does not fit\n"
+    )
+}

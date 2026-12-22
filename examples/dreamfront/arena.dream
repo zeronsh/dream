@@ -54,6 +54,13 @@ impl<T> List<T> {
     }
 }
 
+impl<T> Eq for List<T> {
+    @inline
+    fn eq(self, other: List<T>) -> bool {
+        self.start == other.start && self.len == other.len
+    }
+}
+
 pub struct Table<T> {
     rows: Vec<T>
 }

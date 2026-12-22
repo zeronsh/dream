@@ -1,0 +1,34 @@
+fn a() {
+  let page = html! {
+    <p  class="x">
+      a   b
+
+    </p>
+  }
+  c
+}
+macro m(t: Tokens) -> Code {
+quote {
+$for x in t {
+f( $x )  .g
+}
+}
+}
+----
+fn a() {
+    let page = html! {
+        <p  class="x">
+          a   b
+
+        </p>
+    }
+    c
+}
+
+macro m(t: Tokens) -> Code {
+    quote {
+        $for x in t {
+            f( $x ) .g
+        }
+    }
+}

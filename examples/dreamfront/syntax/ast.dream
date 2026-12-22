@@ -8,6 +8,7 @@ pub type ExprId = Id<Expr>
 pub type PatternId = Id<Pattern>
 pub type TypeId = Id<TypeNode>
 
+@derive(Eq)
 pub struct Name {
     symbol: Symbol
     span: Span
@@ -63,32 +64,38 @@ pub enum Mode {
     Move
 }
 
+@derive(Eq)
 pub struct Path {
     segments: List<Segment>
     span: Span
 }
 
+@derive(Eq)
 pub struct Segment {
     name: Name
     args: List<GenericArg>
 }
 
+@derive(Eq)
 pub enum GenericArg {
     Type(TypeId)
     Value(ExprId)
 }
 
+@derive(Eq)
 pub struct GenericParam {
     name: Name
     bounds: List<TypeId>
     const_type: TypeId
 }
 
+@derive(Eq)
 pub struct Where {
     subject: TypeId
     bounds: List<TypeId>
 }
 
+@derive(Eq)
 pub struct Generics {
     params: List<GenericParam>
     wheres: List<Where>
@@ -100,11 +107,13 @@ impl Generics {
     }
 }
 
+@derive(Eq)
 pub struct TypeNode {
     kind: TypeKind
     span: Span
 }
 
+@derive(Eq)
 pub enum TypeKind {
     Infer
     Named(Path)
@@ -125,17 +134,20 @@ pub enum Calls {
     Owned
 }
 
+@derive(Eq)
 pub struct FnTypeParam {
     mode: Mode
     kind: TypeId
 }
 
+@derive(Eq)
 pub struct Attribute {
     name: Name
     args: List<ExprId>
     span: Span
 }
 
+@derive(Eq)
 pub struct Item {
     kind: ItemKind
     name: Name
@@ -145,6 +157,7 @@ pub struct Item {
     tokens: TokenRange
 }
 
+@derive(Eq)
 pub enum ItemKind {
     Function(Function)
     Struct { generics: Generics, fields: List<Field>, linear: bool, tuple: bool }
@@ -160,6 +173,7 @@ pub enum ItemKind {
     MacroCall { path: Path, tokens: TokenRange }
 }
 
+@derive(Eq)
 pub struct Function {
     flavor: Flavor
     generics: Generics
@@ -180,6 +194,7 @@ pub enum Flavor {
     Macro
 }
 
+@derive(Eq)
 pub struct Param {
     name: Name
     mode: Mode
@@ -187,6 +202,7 @@ pub struct Param {
     default: ExprId
 }
 
+@derive(Eq)
 pub struct Field {
     name: Name
     declared: TypeId
@@ -194,6 +210,7 @@ pub struct Field {
     attributes: List<Attribute>
 }
 
+@derive(Eq)
 pub struct Variant {
     name: Name
     fields: List<Field>
@@ -208,6 +225,7 @@ pub enum Shape {
     Record
 }
 
+@derive(Eq)
 pub struct UseTree {
     path: List<Name>
     alias: Name
@@ -215,11 +233,13 @@ pub struct UseTree {
     braced: bool
 }
 
+@derive(Eq)
 pub struct Pattern {
     kind: PatternKind
     span: Span
 }
 
+@derive(Eq)
 pub enum PatternKind {
     Wild
     Bind { name: Name, mode: Mode, inner: PatternId }
@@ -234,16 +254,19 @@ pub enum PatternKind {
     MacroCall { path: Path, tokens: TokenRange }
 }
 
+@derive(Eq)
 pub struct FieldPattern {
     name: Name
     pattern: PatternId
 }
 
+@derive(Eq)
 pub struct Expr {
     kind: ExprKind
     span: Span
 }
 
+@derive(Eq)
 pub enum ExprKind {
     Int { value: u64, suffix: Symbol }
     Float { bits: u64, suffix: Symbol }
@@ -292,45 +315,53 @@ pub enum ExprKind {
     Quantified { all: bool, name: Name, range: ExprId, body: ExprId }
 }
 
+@derive(Eq)
 pub enum Piece {
     Text(Symbol)
     Value { value: ExprId, spec: Symbol }
 }
 
+@derive(Eq)
 pub struct Arg {
     name: Name
     mode: Mode
     value: ExprId
 }
 
+@derive(Eq)
 pub struct FieldValue {
     name: Name
     mode: Mode
     value: ExprId
 }
 
+@derive(Eq)
 pub struct ClosureParam {
     pattern: PatternId
     mode: Mode
     declared: TypeId
 }
 
+@derive(Eq)
 pub struct Arm {
     pattern: PatternId
     guard: ExprId
     body: ExprId
 }
 
+@derive(Eq)
 pub enum LoopSpec {
     Invariant(ExprId)
     Decreases(ExprId)
 }
 
+@derive(Eq)
 pub struct Statement {
     kind: StatementKind
     span: Span
 }
 
+@derive(Eq)
 pub enum StatementKind {
     Let { pattern: PatternId, mutable: bool, declared: TypeId, value: ExprId, otherwise: ExprId }
     Do(ExprId)
@@ -439,6 +470,36 @@ impl Ast {
             uses: Pool.new()
             names: Pool.new()
         }
+    }
+    pub fn same_tree(self, other: Ast) -> bool {
+        self.root == other.root &&
+            self.items.rows == other.items.rows &&
+            self.exprs.rows == other.exprs.rows &&
+            self.patterns.rows == other.patterns.rows &&
+            self.types.rows == other.types.rows &&
+            self.statements.rows == other.statements.rows &&
+            self.expr_lists.rows == other.expr_lists.rows &&
+            self.pattern_lists.rows == other.pattern_lists.rows &&
+            self.type_lists.rows == other.type_lists.rows &&
+            self.item_lists.rows == other.item_lists.rows &&
+            self.segments.rows == other.segments.rows &&
+            self.generic_args.rows == other.generic_args.rows &&
+            self.generic_params.rows == other.generic_params.rows &&
+            self.args.rows == other.args.rows &&
+            self.params.rows == other.params.rows &&
+            self.fn_type_params.rows == other.fn_type_params.rows &&
+            self.closure_params.rows == other.closure_params.rows &&
+            self.fields.rows == other.fields.rows &&
+            self.variants.rows == other.variants.rows &&
+            self.field_values.rows == other.field_values.rows &&
+            self.field_patterns.rows == other.field_patterns.rows &&
+            self.arms.rows == other.arms.rows &&
+            self.pieces.rows == other.pieces.rows &&
+            self.attributes.rows == other.attributes.rows &&
+            self.wheres.rows == other.wheres.rows &&
+            self.loop_specs.rows == other.loop_specs.rows &&
+            self.uses.rows == other.uses.rows &&
+            self.names.rows == other.names.rows
     }
     @inline
     pub fn single_name(self, path: Path) -> Option<Name> {

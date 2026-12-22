@@ -1,0 +1,15 @@
+fn f() { let add = |a: i32, b: i32| a + b
+let work = move |event: Event| { handle(event)
+done() }
+items.each(|item| match item { A => 1, B => 2 })
+pool.run() |worker| { worker.start() } }
+----
+fn f() {
+    let add = |a: i32, b: i32| a + b
+    let work = move |event: Event| {
+        handle(event)
+        done()
+    }
+    items.each(|item| match item { A => 1, B => 2 })
+    pool.run() |worker| { worker.start() }
+}

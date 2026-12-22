@@ -1,0 +1,43 @@
+
+
+
+fn a() {
+
+
+b
+
+
+
+c
+
+}
+fn d() {}
+fn e() {}
+const X: i32 = 1
+
+
+const Y: i32 = 2
+fn g() {
+h()
+}
+fn i() {}
+
+
+----
+fn a() {
+    b
+
+    c
+}
+
+fn d() {}
+fn e() {}
+const X: i32 = 1
+
+const Y: i32 = 2
+
+fn g() {
+    h()
+}
+
+fn i() {}

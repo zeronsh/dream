@@ -1,0 +1,15 @@
+fn f() { for i in 0 .. n+1 { a[ i.. ] = b[ ..=i ] }
+while i < n invariant i <= n decreases n - i { i += 1 }
+'outer: loop { break 'outer }
+}
+----
+fn f() {
+    for i in 0..n + 1 { a[i..] = b[..=i] }
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        i += 1
+    }
+    'outer: loop { break 'outer }
+}
