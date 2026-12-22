@@ -907,7 +907,7 @@ impl<'a> Checker<'a> {
         let copied: Vec<u32> = tokens
             .into_iter()
             .filter(|t| match self.s.tokens.all[*t as usize] {
-                Token::Loan { root, path, exclusive: false, .. } => path.is_root() && self.s.state.born[root as usize] > inside && self.is_captured_by_value(LocalId(root)),
+                Token::Loan { root, path, exclusive: false, .. } => path.is_root() && self.is_body_local(root) && self.s.state.born[root as usize] > inside && self.is_captured_by_value(LocalId(root)),
                 _ => false,
             })
             .collect();

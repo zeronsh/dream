@@ -1,0 +1,19 @@
+fn main()
+    needs Out
+{
+    var total = 0
+    for q in 0..2 {
+        if [1, q] is [..v] {
+            total += (0..3)
+                .iter()
+                .flat_map(
+                    |a| (0..2).iter().map(|b| {
+                        let last = v.iter().map(|x| x + a + b).last()
+                        last else { 0 }
+                    })
+                )
+                .sum()
+        }
+    }
+    Out.println("{total}")
+}
