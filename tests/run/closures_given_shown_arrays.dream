@@ -1,0 +1,51 @@
+struct Pair {
+    left: String,
+    right: String
+}
+
+fn long(p: Pair) -> bool {
+    p.left.len + p.right.len > 2
+}
+
+fn kept<T>(items: [T], test: fn(T) -> bool) -> usize {
+    var n = 0
+    for x in items {
+        if test(x) { n += 1 }
+    }
+    n
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var seen = 0
+    let words = [["a".to_string()], ["bc".to_string()]]
+    let none: Vec<i64> = words
+        .iter()
+        .filter(|w| {
+            seen += w.clone()[0].len
+            false
+        })
+        .map(|w| 4)
+        .collect()
+    Out.println("{seen} {none:?}")
+    var all = "".to_string()
+    let sizes = words
+        .iter()
+        .filter(|w| {
+            all.push_str(w[0].clone())
+            w[0].len > 1
+        })
+        .map(|w| (w[0].len, 2, 3))
+        .map(|w| w.0 + w.1)
+        .collect()
+    Out.println("{all} {sizes:?}")
+    let pairs = [
+        Pair { left: "a".to_string(), right: "b".to_string() },
+        Pair { left: "cd".to_string(), right: "e".to_string() }
+    ]
+    Out.println("{pairs.iter().filter(long).count()} {kept(pairs, long)}")
+    var tests: Vec<move fn(Pair) -> bool> = [move |p| long(p)]
+    tests.push(move |p| p.left == "a")
+    for t in tests { Out.println("{kept(pairs, t)}") }
+}

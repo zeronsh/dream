@@ -689,7 +689,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let mut outs: Vec<(Place, Lay)> = vec![];
         for (p, o) in abi.params.iter().zip(ops) {
-            let place = self.lend(o.place, p.lay);
+            let place = match o.place {
+                Place::Known(_) => self.lend(o.place, p.lay),
+                _ if o.mode == Mode::Mut => o.place,
+                _ => self.fit(o.place, o.lay, p.lay),
+            };
             match p.pass {
                 Pass::Value => args.extend(self.read(place, p.lay).iter()),
                 Pass::InOut => {
