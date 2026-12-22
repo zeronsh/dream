@@ -33,6 +33,40 @@ fn newlines() {
     assert_eq!(body(&a).0.len() + 1, 7);
 }
 
+fn shape(src: &str) -> String {
+    let mut sm = SourceMap::default();
+    let id = sm.add("t.dream", "t", src);
+    let ast = crate::parse_file(id, sm.file(id));
+    assert!(ast.1.is_empty(), "{src}: {}", ast.1[0].msg);
+    let without_place = |l: &str| l.rsplit_once(' ').filter(|(_, place)| place.contains("..")).map_or(l, |(l, _)| l).to_owned();
+    crate::dump::tree(&ast.0, sm.file(id).base).lines().map(without_place).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn lines_may_be_broken_anywhere_they_continue() {
+    for (spread, joined) in [
+        ("let more = sum\n * 2\n + 1\n && d", "let more = sum * 2 + 1 && d"),
+        ("let minus = more\n - 1", "let minus = more - 1"),
+        ("let sum = 1 +\n 2 +\n 3", "let sum = 1 + 2 + 3"),
+        ("let n =\n 1", "let n = 1"),
+        ("let c = four(\n 1,\n 2\n ,\n 3,\n )", "let c = four(1, 2, 3,)"),
+        ("let l = [\n 1\n , 2\n , 3\n ]", "let l = [1, 2, 3]"),
+        ("let y = if x > 3 { a }\n else { b }", "let y = if x > 3 { a } else { b }"),
+        ("let y = f()\n catch { e => 1 }", "let y = f() catch { e => 1 }"),
+        ("let w = text\n .split(' ')\n .map(|w| w.trim())\n .filter { |w| !w.is_empty }\n ?\n .x", "let w = text.split(' ').map(|w| w.trim()).filter { |w| !w.is_empty }?.x"),
+        ("a +%= 1; b *= 2; c >>= 1; d <<= 3", "a +%= 1;\n b *= 2;\n c >>= 1;\n d <<= 3"),
+        ("if a &&\n b\n {\n c\n }", "if a && b { c }"),
+        ("match x {\n A\n => 1\n B |\n C => 2 }", "match x { A => 1\n B | C => 2 }"),
+        ("let t = x\n as u32\n is 3", "let t = x as u32 is 3"),
+    ] {
+        let within = |body: &str| shape(&format!("fn f() {{\n {body}\n}}"));
+        let tree = |body: &str| within(body).lines().filter(|l| !l.contains(" tokens, ")).collect::<Vec<_>>().join("\n");
+        assert_eq!(tree(spread), tree(joined), "{spread}");
+    }
+    assert_eq!(shape("enum E {\n Square(f64), Line(f64, T),\n @cold\n Empty\n}"), shape("enum E { Square(f64), Line(f64, T), @cold Empty }"));
+    assert_eq!(shape("fn f(a: A,\n b: B)\n needs Out,\n Log\n fails E\n{\n}"), shape("fn f(a: A, b: B) needs Out, Log fails E {}"));
+}
+
 #[test]
 fn quotes_in_macro_input_are_prose() {
     ok("fn f() { page! { don't say '\\201C' or 'a' } }");
