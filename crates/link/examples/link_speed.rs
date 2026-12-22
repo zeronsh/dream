@@ -33,7 +33,7 @@ fn main() {
         let (module, code, sources) = program(functions, size);
         let refs: Vec<_> = code.iter().map(|c| Some(CodeRef::from(c))).collect();
         let p = Program { module: &module, code: &refs, sources: &sources };
-        for options in [Options { symbols: true, debug_info: false }, Options { symbols: true, debug_info: true }] {
+        for options in [Options { symbols: true, debug_info: false, ..Options::default() }, Options { symbols: true, debug_info: true, ..Options::default() }] {
             let (mut fastest_link, mut fastest_write, mut len) = (f64::MAX, f64::MAX, 0);
             for _ in 0..30 {
                 let start = Instant::now();

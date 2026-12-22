@@ -1,13 +1,16 @@
 use crate::isel_mem::{INLINE_COPY, INLINE_EQ};
 use crate::isel_vec::b1_op;
+use crate::timing::feature;
+use dream_cpu::Cpu;
 use dream_ir::build::Builder;
 use dream_ir::*;
+use dream_x64::asm::vop;
 
 const BYTES32: Type = Type::I8.vec(32);
 const BYTES16: Type = Type::I8.vec(16);
 
-pub fn expand(f: &Function) -> Option<Function> {
-    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| needed(f, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
+pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| needed(f, cpu, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
     if work.is_empty() {
         return None;
     }
@@ -15,10 +18,10 @@ pub fn expand(f: &Function) -> Option<Function> {
     for b in work {
         let d = &mut f.blocks[b];
         let (insts, term, span, cold) = (std::mem::take(&mut d.insts), std::mem::replace(&mut d.term, Term::None), d.term_span, d.cold);
-        let mut x = Expander { b: Builder::at(&mut f, b) };
+        let mut x = Expander { b: Builder::at(&mut f, b), cpu };
         for i in insts {
             let op = x.b.f.insts[i].op;
-            if needed(x.b.f, cold, &op) {
+            if needed(x.b.f, cpu, cold, &op) {
                 x.b.span = x.b.f.spans[i];
                 let new = x.lower(op);
                 x.b.f.insts[i].op = new;
@@ -55,7 +58,7 @@ fn splat_value(f: &Function, v: Value) -> bool {
     splat_bits(f, v).is_some()
 }
 
-fn needed(f: &Function, cold: bool, op: &Inst) -> bool {
+fn needed(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
     use BinOp::*;
     let known = |n: Value, limit: i64| f.as_iconst(n).is_some_and(|k| (0..=limit).contains(&k));
     match *op {
@@ -72,12 +75,15 @@ fn needed(f: &Function, cold: bool, op: &Inst) -> bool {
                 return b1_op(o).is_none();
             }
             let sb = ty.scalar_bytes();
+            let has = |v| feature(v).is_some_and(|x| cpu.features.has(x));
             match o {
                 Add | Sub | Mul | And | Or | Xor | AndNot => false,
                 Shl | LShr | AShr if splat_value(f, b) => false,
+                Shl | LShr | AShr if sb == 2 => !has(vop::VPSLLVW),
                 Shl | LShr => sb < 4,
-                AShr => sb != 4,
-                SMin | SMax | UMin | UMax => sb == 8,
+                AShr => sb < 4 || sb == 8 && !has(vop::VPSRAVQ),
+                SMin | SMax | UMin | UMax => sb == 8 && !has(vop::VPMINSQ),
+                Rotl | Rotr => sb < 4 || !has(vop::VPROLVD),
                 SAddSat | SSubSat | UAddSat | USubSat => sb >= 4,
                 SMulHi | UMulHi => matches!(sb, 1 | 8),
                 _ => true,
@@ -107,6 +113,7 @@ fn needed(f: &Function, cold: bool, op: &Inst) -> bool {
 
 struct Expander<'a> {
     b: Builder<'a>,
+    cpu: &'a Cpu,
 }
 
 impl Expander<'_> {
@@ -250,7 +257,7 @@ impl Expander<'_> {
     }
     fn shift(&mut self, o: BinOp, x: Value, n: Value) -> Value {
         let op = Inst::Bin(o, x, n);
-        let op = if needed(self.b.f, false, &op) { self.bin(o, x, n) } else { op };
+        let op = if needed(self.b.f, self.cpu, false, &op) { self.bin(o, x, n) } else { op };
         self.b.ins(op)
     }
     fn un(&mut self, o: UnOp, x: Value) -> Inst {

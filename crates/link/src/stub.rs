@@ -1,3 +1,4 @@
+use dream_cpu::{Feature, Features, Leaf};
 use std::arch::global_asm;
 
 global_asm!(
@@ -7,6 +8,89 @@ global_asm!(
 .globl dream_start_begin
 .hidden dream_start_begin
 dream_start_begin:
+    mov r12, rsp
+    sub rsp, 0x800
+    mov eax, 1
+    cpuid
+    mov dword ptr [rsp], ecx
+    xor r13d, r13d
+    bt ecx, 27
+    jnc .Lregisters_not_saved
+    xor ecx, ecx
+    xgetbv
+    mov r13d, eax
+.Lregisters_not_saved:
+    mov dword ptr [rsp + 24], r13d
+    mov dword ptr [rsp + 16], 0
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+    xor eax, eax
+    cpuid
+    cmp eax, 7
+    jb .Lno_extended_features
+    mov eax, 7
+    xor ecx, ecx
+    cpuid
+    mov r8d, ebx
+    mov r9d, ecx
+    mov r10d, edx
+.Lno_extended_features:
+    mov dword ptr [rsp + 4], r8d
+    mov dword ptr [rsp + 8], r9d
+    mov dword ptr [rsp + 12], r10d
+    mov eax, 0x80000001
+    cpuid
+    mov dword ptr [rsp + 20], ecx
+    lea rbx, [rip + .Lneeds]
+    mov rsi, rbx
+    lea rdi, [rsp + 64]
+    xor ebp, ebp
+.Lnext_text_of_needs:
+    lodsb
+    test al, al
+    jnz .Lnext_text_of_needs
+    movzx eax, byte ptr [rsi]
+    cmp eax, 255
+    je .Lneeds_checked
+    movzx ecx, byte ptr [rsi + 1]
+    add rsi, 2
+    mov eax, dword ptr [rsp + rax * 4]
+    bt eax, ecx
+    jc .Lnext_text_of_needs
+    push rsi
+    lea rsi, [rip + .Lalso_needs]
+    inc ebp
+    cmp ebp, 1
+    jne .Lbefore_name
+    lea rsi, [rip + .Lcompiled_for]
+    call .Lput_text
+    mov rsi, rbx
+    call .Lput_text
+    lea rsi, [rip + .Land_needs]
+.Lbefore_name:
+    call .Lput_text
+    mov rsi, qword ptr [rsp]
+    call .Lput_text
+    pop rsi
+    jmp .Lnext_text_of_needs
+.Lneeds_checked:
+    test ebp, ebp
+    jz .Lcpu_is_sufficient
+    lea rsi, [rip + .Lmissing_here]
+    call .Lput_text
+    lea rsi, [rsp + 64]
+    mov rdx, rdi
+    sub rdx, rsi
+    mov edi, 2
+    mov eax, 1
+    syscall
+    mov edi, 132
+    mov eax, 231
+    syscall
+    ud2
+.Lcpu_is_sufficient:
+    mov rsp, r12
     mov rbx, rsp
 
     mov ebp, dword ptr [rip + .Lthread_block]
@@ -305,6 +389,14 @@ dream_start_begin:
     jns .Lhex_digit
     ret
 
+.Lcompiled_for:
+    .asciz "fatal: this program was compiled for "
+.Land_needs:
+    .asciz " and needs "
+.Lalso_needs:
+    .asciz ", "
+.Lmissing_here:
+    .asciz ", which this CPU does not have\n"
 .Lpanic:
     .asciz "panic: "
 .Lstack_overflow:
@@ -348,6 +440,8 @@ dream_start_params:
     .long 0
 .Lfile_names:
     .long 0
+.Lneeds:
+    .zero 384
 .globl dream_start_end
 .hidden dream_start_end
 dream_start_end:
@@ -365,6 +459,12 @@ pub const SCRATCH_SIZE: u64 = 64 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = 16 * 8;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
 
+const NEEDS_SIZE: usize = 384;
+const SAVED_REGISTERS: u8 = 6;
+const YMM_SAVED: u8 = 2;
+const ZMM_SAVED: u8 = 7;
+const END: u8 = 255;
+
 pub struct Params {
     pub scratch_size: u64,
     pub thread_block: u32,
@@ -373,11 +473,34 @@ pub struct Params {
     pub text_start: u32,
     pub trap_table: u32,
     pub file_names: u32,
+    pub needs: Vec<u8>,
 }
 
 pub fn template() -> &'static [u8] {
     let (begin, end) = (&raw const dream_start_begin, &raw const dream_start_end);
     unsafe { std::slice::from_raw_parts(begin, end as usize - begin as usize) }
+}
+
+pub fn needs(compiled_for: &str, features: Features) -> Vec<u8> {
+    let mut out = compiled_for.as_bytes().to_vec();
+    out.push(0);
+    let mut need = |word: u8, bit: u8, name: &str| {
+        out.extend([word, bit]);
+        out.extend(name.as_bytes());
+        out.push(0);
+    };
+    for f in features.iter() {
+        let (leaf, bit) = f.place();
+        assert!(leaf != Leaf::Extended1, "the start-up code does not read this leaf");
+        need(leaf as u8, bit, f.name());
+    }
+    need(SAVED_REGISTERS, YMM_SAVED, "a system that saves the AVX registers");
+    if features.has(Feature::Avx512f) {
+        need(SAVED_REGISTERS, ZMM_SAVED, "a system that saves the AVX-512 registers");
+    }
+    out.push(END);
+    assert!(out.len() <= NEEDS_SIZE);
+    out
 }
 
 pub fn patch(stub: &mut [u8], p: &Params) {
@@ -386,4 +509,5 @@ pub fn patch(stub: &mut [u8], p: &Params) {
     for (i, v) in [p.thread_block, p.signal_stack, p.entry, p.text_start, p.trap_table, p.file_names].into_iter().enumerate() {
         stub[at + 8 + i * 4..][..4].copy_from_slice(&v.to_le_bytes());
     }
+    stub[at + 32..][..p.needs.len()].copy_from_slice(&p.needs);
 }

@@ -137,6 +137,7 @@ pub enum Op {
     VCmov,
     Fma,
     VShift,
+    VTernary,
     VStore,
     VCmp,
     TrapIf,

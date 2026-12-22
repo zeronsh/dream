@@ -1,5 +1,7 @@
 use crate::cli::Engine;
+use dream_base::StableHasher;
 use dream_base::par::par_map;
+use dream_cpu::Cpu;
 use dream_ir::{FuncId, Function, Module};
 use dream_opt::ipo::CallGraph;
 use dream_opt::ipo::schedule::bottom_up;
@@ -10,15 +12,15 @@ use std::sync::OnceLock;
 
 const FUNCTIONS_PER_TASK: usize = 8;
 
-pub fn compile(module: &Module, engine: Engine, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
+pub fn compile(module: &Module, engine: Engine, cpu: &Cpu, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
     match engine {
         Engine::Fast => Ok(par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
             let id = FuncId(i as u32);
             module.bodies[id].as_ref().map(|f| dream_fast::compile(module, id, f))
         })),
         Engine::Optimizing => Ok(callees_first(module, |id, f, clobbers| {
-            let cx = dream_codegen::Ctx { clobbers, ..Default::default() };
-            cached(module, f, store, clobbers, || dream_codegen::compile(module, id, f, &cx))
+            let cx = dream_codegen::Ctx { clobbers, cpu, ..Default::default() };
+            cached(module, f, cpu, store, clobbers, || dream_codegen::compile(module, id, f, &cx))
         })),
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
     }
@@ -38,9 +40,15 @@ fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(
     done.into_iter().map(OnceLock::into_inner).collect()
 }
 
-fn cached(module: &Module, f: &Function, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> RegSet + Sync), generate: impl FnOnce() -> Code) -> Code {
+fn target(cpu: &Cpu) -> u64 {
+    let mut h = StableHasher::default();
+    h.u64(Engine::Optimizing as u64).str(&cpu.name);
+    h.finish().0
+}
+
+fn cached(module: &Module, f: &Function, cpu: &Cpu, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> RegSet + Sync), generate: impl FnOnce() -> Code) -> Code {
     let Some(store) = store else { return generate() };
-    let key = FunctionKey::new(module, f, Engine::Optimizing as u64, |callee| clobbers(callee).0 as u64);
+    let key = FunctionKey::new(module, f, target(cpu), |callee| clobbers(callee).0 as u64);
     if let Some(code) = store.get(key.key).and_then(|data| decode_code(data, &key)) {
         return code;
     }

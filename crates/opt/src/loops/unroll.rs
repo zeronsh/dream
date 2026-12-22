@@ -2,6 +2,7 @@ use super::edit::*;
 use super::scev::*;
 use crate::clone::Cloner;
 use dream_base::{FxHashMap, FxHashSet};
+use dream_cpu::{Cpu, Kind, Width};
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
@@ -9,9 +10,7 @@ const FULL_SIZE: usize = 128;
 const FULL_VECTOR_SIZE: usize = 256;
 const FULL_CALL_SIZE: usize = 48;
 const MAX_COPIES: u64 = 64;
-const PARTIAL_SIZE: usize = 48;
 const PARTIAL_FACTOR: usize = 4;
-const ISSUE_WIDTH: usize = 5;
 const FRESH_CLASSES: usize = 256;
 
 fn weight(f: &Function, i: InstId) -> usize {
@@ -170,7 +169,25 @@ pub fn full_where(f: &mut Function, wanted: impl Fn(Block) -> bool) -> bool {
     !work.is_empty()
 }
 
-pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId]) -> usize {
+fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
+    let k = match f.insts[i].op {
+        Inst::Load(ty, ..) => return if ty.is_gpr() { cpu.load_gpr } else { cpu.load_vector[Width::of_bytes(ty.bytes()) as usize] } as usize,
+        Inst::Bin(BinOp::Mul, ..) => Kind::Mul,
+        Inst::Bin(BinOp::UDiv | BinOp::URem, a, _) => if f.ty(a).bytes() == 8 { Kind::Div64 } else { Kind::Div32 },
+        Inst::Bin(BinOp::SDiv | BinOp::SRem, a, _) => if f.ty(a).bytes() == 8 { Kind::IDiv64 } else { Kind::IDiv32 },
+        Inst::Bin(BinOp::FDiv, a, _) => if f.ty(a).bytes() == 8 { Kind::FDivS64 } else { Kind::FDivS32 },
+        Inst::Bin(BinOp::FMul, ..) => Kind::FMul,
+        Inst::Bin(BinOp::FMin | BinOp::FMax, ..) => Kind::FMinMax,
+        Inst::Bin(o, ..) if o.is_float() => Kind::FAdd,
+        Inst::Fma(..) => Kind::Fma,
+        Inst::Un(UnOp::FSqrt, a) => if f.ty(a).bytes() == 8 { Kind::FSqrtS64 } else { Kind::FSqrt32 },
+        Inst::Un(UnOp::Popcnt, _) => Kind::Popcnt,
+        _ => return weight(f, i),
+    };
+    cpu.latency(k, Width::B16) as usize
+}
+
+pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) -> usize {
     let lp = &n.loops.loops[l];
     let shape = n.shape[l].as_ref().unwrap();
     if lp.blocks.len() > 3 {
@@ -194,13 +211,7 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId]) -> usize {
                 d = Some(d.map_or(*x, |d| d.max(*x)));
             }
         });
-        let latency = match f.insts[*i].op {
-            Inst::Load(..) => 4,
-            Inst::Bin(BinOp::Mul, ..) | Inst::Fma(..) => 3,
-            Inst::Bin(o, ..) if o.is_div() || o == BinOp::FDiv => 10,
-            Inst::Bin(o, ..) if o.is_float() => 3,
-            _ => weight(f, *i),
-        };
+        let latency = latency(f, *i, cpu);
         if let Some(d) = d {
             f.insts[*i].results().for_each(|r| {
                 depth.insert(r, d + latency);
@@ -208,12 +219,13 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId]) -> usize {
         }
     }
     let critical = next.iter().map(|v| depth.get(v).copied().unwrap_or(0)).max().unwrap_or(0);
-    let cycles = (size + ISSUE_WIDTH).div_ceil(ISSUE_WIDTH);
+    let issue = cpu.dispatch as usize;
+    let cycles = (size + issue).div_ceil(issue);
     if critical >= cycles.max(2) {
         return 1;
     }
     let mut u = PARTIAL_FACTOR;
-    while u > 1 && u * size > PARTIAL_SIZE {
+    while u > 1 && u * size > cpu.loop_ops as usize * 3 / 4 {
         u /= 2;
     }
     u

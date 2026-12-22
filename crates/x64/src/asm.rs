@@ -273,6 +273,13 @@ impl Vop {
     const fn new(pp: u32, map: u32, w: u32, opcode: u32) -> Vop {
         Vop(op(pp, map, opcode) | w << 12)
     }
+    const EVEX: u32 = 1 << 13;
+    const fn evex(self) -> Vop {
+        Vop(self.0 | Vop::EVEX)
+    }
+    pub const fn is_evex(self) -> bool {
+        self.0 & Vop::EVEX != 0
+    }
     pub const fn wide(self) -> Vop {
         Vop(self.0 | 1 << 12)
     }
@@ -282,11 +289,11 @@ impl Vop {
 }
 
 macro_rules! vops {
-    ($($name:ident = $pp:ident $map:ident $w:literal $op:literal;)*) => {
+    ($($name:ident = $pp:ident $map:ident $w:literal $op:literal $($evex:ident)?;)*) => {
         #[allow(clippy::unusual_byte_groupings)]
         pub mod vop {
             use super::{Vop, NP, P66, PF2, PF3, M0F, M38, M3A};
-            $(pub const $name: Vop = Vop::new($pp, $map, $w, $op);)*
+            $(pub const $name: Vop = Vop::new($pp, $map, $w, $op)$(.$evex())?;)*
         }
         impl std::fmt::Debug for Vop {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -399,6 +406,13 @@ vops! {
     ANDN = NP M38 0 0xf2; PDEP = PF2 M38 0 0xf5; PEXT = PF3 M38 0 0xf5; MULX = PF2 M38 0 0xf6;
     BZHI = NP M38 0 0xf5; BEXTR = NP M38 0 0xf7; SHLX = P66 M38 0 0xf7; SARX = PF3 M38 0 0xf7; SHRX = PF2 M38 0 0xf7;
     RORX = PF2 M3A 0 0xf0; BLS = NP M38 0 0xf3;
+
+    VPMULLQ = P66 M38 1 0x40 evex; VPSRAVQ = P66 M38 1 0x46 evex; VPABSQ = P66 M38 1 0x1f evex;
+    VPMINSQ = P66 M38 1 0x39 evex; VPMAXSQ = P66 M38 1 0x3d evex; VPMINUQ = P66 M38 1 0x3b evex; VPMAXUQ = P66 M38 1 0x3f evex;
+    VPSLLVW = P66 M38 1 0x12 evex; VPSRLVW = P66 M38 1 0x10 evex; VPSRAVW = P66 M38 1 0x11 evex;
+    VPROLVD = P66 M38 0 0x15 evex; VPROLVQ = P66 M38 1 0x15 evex; VPRORVD = P66 M38 0 0x14 evex; VPRORVQ = P66 M38 1 0x14 evex;
+    VPOPCNTB = P66 M38 0 0x54 evex; VPOPCNTW = P66 M38 1 0x54 evex; VPOPCNTD = P66 M38 0 0x55 evex; VPOPCNTQ = P66 M38 1 0x55 evex;
+    VPTERNLOGD = P66 M3A 0 0x25 evex;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -414,6 +428,16 @@ pub enum VShift {
     Qll = 0x73 & 15 | 6 << 4,
     BytesRight = 0x73 & 15 | 3 << 4,
     BytesLeft = 0x73 & 15 | 7 << 4,
+    RotateD = 0x72 & 15 | 1 << 4,
+    RotateQ = 0x72 & 15 | 1 << 4 | 1 << 7,
+    Qra = 0x72 & 15 | 4 << 4 | 1 << 7,
+}
+impl VShift {
+    pub const ALL: [VShift; 13] =
+        [VShift::Wrl, VShift::Wra, VShift::Wll, VShift::Drl, VShift::Dra, VShift::Dll, VShift::Qrl, VShift::Qll, VShift::BytesRight, VShift::BytesLeft, VShift::RotateD, VShift::RotateQ, VShift::Qra];
+    pub const fn is_evex(self) -> bool {
+        matches!(self, VShift::RotateD | VShift::RotateQ | VShift::Qra)
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -1194,6 +1218,9 @@ impl Asm {
 
     #[inline(always)]
     fn vex(&mut self, o: Vop, l: L, reg: u8, v: u8, rm: Rm, imm: u8, imm_len: usize) {
+        if o.is_evex() {
+            return self.evex(o, l, reg, v, rm, imm, imm_len);
+        }
         let mut c = self.begin();
         let (x, b) = Self::rm_bits(rm);
         let map = o.0 >> 8 & 3;
@@ -1209,6 +1236,22 @@ impl Asm {
                 c.byte(r | (x ^ 1) << 6 | (b ^ 1) << 5 | map as u8);
                 c.byte(w << 7 | tail);
             }
+            c.byte(o.0 as u8);
+            self.modrm(&mut c, reg, rm, imm_len);
+            c.byte_if(imm, imm_len != 0);
+        }
+        self.end(c);
+    }
+    #[cold]
+    fn evex(&mut self, o: Vop, l: L, reg: u8, v: u8, rm: Rm, imm: u8, imm_len: usize) {
+        assert!(matches!(rm, Rm::R(_)), "memory operands need the compressed displacements of EVEX");
+        let (_, b) = Self::rm_bits(rm);
+        let mut c = self.begin();
+        unsafe {
+            c.byte(0x62);
+            c.byte((!reg >> 3 & 1) << 7 | 1 << 6 | (b ^ 1) << 5 | 1 << 4 | (o.0 >> 8 & 3) as u8);
+            c.byte((o.0 >> 12 & 1) as u8 * 0x80 | (!v & 15) << 3 | 4 | (o.0 >> 10 & 3) as u8);
+            c.byte((l as u8) << 5 | 8);
             c.byte(o.0 as u8);
             self.modrm(&mut c, reg, rm, imm_len);
             c.byte_if(imm, imm_len != 0);
@@ -1254,7 +1297,8 @@ impl Asm {
     }
     #[inline]
     pub fn v_shift(&mut self, s: VShift, l: L, dst: Reg, src: Reg, imm: u8) {
-        self.vex(Vop::new(P66, M0F, 0, 0x70 | s as u32 & 15), l, s as u8 >> 4, dst.0, Rm::R(src), imm, 1);
+        let o = Vop::new(P66, M0F, s as u32 >> 7, 0x70 | s as u32 & 15);
+        self.vex(if s.is_evex() { o.evex() } else { o }, l, s as u8 >> 4 & 7, dst.0, Rm::R(src), imm, 1);
     }
     pub fn vzeroupper(&mut self) {
         self.bytes(&[0xc5, 0xf8, 0x77]);

@@ -1,0 +1,864 @@
+func @sum_i64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v3)
+b1(v5: i64, v6: i64):
+  v7 = addr v0 + v5 * 8 + 0
+  v8 = load.i64 v7 + 0 align 1
+  v9 = add v6, v8
+  v10 = add v5, v4
+  v11 = cmp.ult v10, v2
+  br v11, b1(v10, v9), b2(v9)
+b2(v12: i64):
+  v13 = add v12, v3
+  ret v13
+}
+
+func @sum_f64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  jump b1(v3, v5)
+b1(v6: i64, v7: f64):
+  v8 = addr v0 + v6 * 8 + 0
+  v9 = load.f64 v8 + 0 align 1
+  v10 = fadd v7, v9
+  v11 = add v6, v4
+  v12 = cmp.ult v11, v2
+  br v12, b1(v11, v10), b2(v10)
+b2(v13: f64):
+  v14 = bitcast.i64 v13
+  ret v14
+}
+
+func @dot_f64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  jump b1(v3, v5)
+b1(v6: i64, v7: f64):
+  v8 = addr v0 + v6 * 8 + 0
+  v9 = load.f64 v8 + 0 align 1
+  v10 = addr v1 + v6 * 8 + 0
+  v11 = load.f64 v10 + 0 align 1
+  v12 = fma v9, v11, v7
+  v13 = add v6, v4
+  v14 = cmp.ult v13, v2
+  br v14, b1(v13, v12), b2(v12)
+b2(v15: f64):
+  v16 = bitcast.i64 v15
+  ret v16
+}
+
+func @horner(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  v6 = fconst.f64 0x3fe0000000000000
+  jump b1(v3, v5)
+b1(v7: i64, v8: f64):
+  v9 = addr v0 + v7 * 8 + 0
+  v10 = load.f64 v9 + 0 align 1
+  v11 = fma v8, v6, v10
+  v12 = add v7, v4
+  v13 = cmp.ult v12, v2
+  br v13, b1(v12, v11), b2(v11)
+b2(v14: f64):
+  v15 = bitcast.i64 v14
+  ret v15
+}
+
+func @mul_chain(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v4)
+b1(v5: i64, v6: i64):
+  v7 = addr v0 + v5 * 8 + 0
+  v8 = load.i64 v7 + 0 align 1
+  v9 = or v8, v4
+  v10 = mul v6, v9
+  v11 = add v5, v4
+  v12 = cmp.ult v11, v2
+  br v12, b1(v11, v10), b2(v10)
+b2(v13: i64):
+  v14 = add v13, v3
+  ret v14
+}
+
+func @hash_step(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 -7046029254386353131
+  v6 = iconst.i64 32
+  jump b1(v3, v4)
+b1(v7: i64, v8: i64):
+  v9 = addr v0 + v7 * 8 + 0
+  v10 = load.i64 v9 + 0 align 1
+  v11 = xor v8, v10
+  v12 = mul v11, v5
+  v13 = lshr v12, v6
+  v14 = xor v12, v13
+  v15 = add v7, v4
+  v16 = cmp.ult v15, v2
+  br v16, b1(v15, v14), b2(v14)
+b2(v17: i64):
+  v18 = add v17, v3
+  ret v18
+}
+
+func @xorshift(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 13
+  v6 = iconst.i64 7
+  v7 = iconst.i64 17
+  jump b1(v3, v4)
+b1(v8: i64, v9: i64):
+  v10 = shl v9, v5
+  v11 = xor v9, v10
+  v12 = lshr v11, v6
+  v13 = xor v11, v12
+  v14 = shl v13, v7
+  v15 = xor v13, v14
+  v16 = add v8, v4
+  v17 = cmp.ult v16, v2
+  br v17, b1(v16, v15), b2(v15)
+b2(v18: i64):
+  v19 = add v18, v3
+  ret v19
+}
+
+func @popcount(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v3)
+b1(v5: i64, v6: i64):
+  v7 = addr v0 + v5 * 8 + 0
+  v8 = load.i64 v7 + 0 align 1
+  v9 = popcnt v8
+  v10 = add v6, v9
+  v11 = add v5, v4
+  v12 = cmp.ult v11, v2
+  br v12, b1(v11, v10), b2(v10)
+b2(v13: i64):
+  v14 = add v13, v3
+  ret v14
+}
+
+func @copy_i64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v3)
+b1(v5: i64, v6: i64):
+  v7 = addr v0 + v5 * 8 + 0
+  v8 = load.i64 v7 + 0 align 1
+  v9 = addr v1 + v5 * 8 + 0
+  store v8, v9 + 0 align 8
+  v10 = add v5, v4
+  v11 = cmp.ult v10, v2
+  br v11, b1(v10, v6), b2(v6)
+b2(v12: i64):
+  v13 = add v12, v3
+  ret v13
+}
+
+func @increment(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v3)
+b1(v5: i64, v6: i64):
+  v7 = addr v1 + v5 * 8 + 0
+  v8 = load.i64 v7 + 0 align 8
+  v9 = add v8, v4
+  store v9, v7 + 0 align 8
+  v10 = add v5, v4
+  v11 = cmp.ult v10, v2
+  br v11, b1(v10, v6), b2(v6)
+b2(v12: i64):
+  v13 = add v12, v3
+  ret v13
+}
+
+func @accumulate_in_memory(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v3)
+b1(v5: i64, v6: i64):
+  v7 = addr v0 + v5 * 8 + 0
+  v8 = load.i64 v7 + 0 align 1
+  v9 = load.i64 v1 + 0 align 8
+  v10 = add v9, v8
+  store v10, v1 + 0 align 8
+  v11 = add v5, v4
+  v12 = cmp.ult v11, v2
+  br v12, b1(v11, v6), b2(v6)
+b2(v13: i64):
+  v14 = add v13, v3
+  ret v14
+}
+
+func @max_i64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v3)
+b1(v5: i64, v6: i64):
+  v7 = addr v0 + v5 * 8 + 0
+  v8 = load.i64 v7 + 0 align 1
+  v9 = smax v6, v8
+  v10 = add v5, v4
+  v11 = cmp.ult v10, v2
+  br v11, b1(v10, v9), b2(v9)
+b2(v12: i64):
+  v13 = add v12, v3
+  ret v13
+}
+
+func @div_f64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  v6 = fconst.f64 0x3ff8000000000000
+  jump b1(v3, v5)
+b1(v7: i64, v8: f64):
+  v9 = addr v0 + v7 * 8 + 0
+  v10 = load.f64 v9 + 0 align 1
+  v11 = fdiv v6, v10
+  v12 = fadd v8, v11
+  v13 = add v7, v4
+  v14 = cmp.ult v13, v2
+  br v14, b1(v13, v12), b2(v12)
+b2(v15: f64):
+  v16 = bitcast.i64 v15
+  ret v16
+}
+
+func @sqrt_f64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  jump b1(v3, v5)
+b1(v6: i64, v7: f64):
+  v8 = addr v0 + v6 * 8 + 0
+  v9 = load.f64 v8 + 0 align 1
+  v10 = fsqrt v9
+  v11 = fadd v7, v10
+  v12 = add v6, v4
+  v13 = cmp.ult v12, v2
+  br v13, b1(v12, v11), b2(v11)
+b2(v14: f64):
+  v15 = bitcast.i64 v14
+  ret v15
+}
+
+func @div_i64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 9000000000000
+  jump b1(v3, v3)
+b1(v6: i64, v7: i64):
+  v8 = addr v0 + v6 * 8 + 0
+  v9 = load.i64 v8 + 0 align 1
+  v10 = or v9, v4
+  v11 = udiv v5, v10
+  v12 = add v7, v11
+  v13 = add v6, v4
+  v14 = cmp.ult v13, v2
+  br v14, b1(v13, v12), b2(v12)
+b2(v15: i64):
+  v16 = add v15, v3
+  ret v16
+}
+
+func @int_to_float(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  jump b1(v3, v5)
+b1(v6: i64, v7: f64):
+  v8 = sitofp.f64 v6
+  v9 = fadd v7, v8
+  v10 = add v6, v4
+  v11 = cmp.ult v10, v2
+  br v11, b1(v10, v9), b2(v9)
+b2(v12: f64):
+  v13 = bitcast.i64 v12
+  ret v13
+}
+
+func @vec_sum_i32(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i32 0
+  v6 = splat.i32x8 v5
+  jump b1(v3, v6)
+b1(v7: i64, v8: i32x8):
+  v9 = addr v0 + v7 * 32 + 0
+  v10 = load.i32x8 v9 + 0 align 1
+  v11 = add v8, v10
+  v12 = add v7, v4
+  v13 = cmp.ult v12, v2
+  br v13, b1(v12, v11), b2(v11)
+b2(v14: i32x8):
+  v15 = reduce.add v14
+  v16 = zext.i64 v15
+  ret v16
+}
+
+func @vec_dot_i32(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i32 0
+  v6 = splat.i32x8 v5
+  jump b1(v3, v6)
+b1(v7: i64, v8: i32x8):
+  v9 = addr v0 + v7 * 32 + 0
+  v10 = load.i32x8 v9 + 0 align 1
+  v11 = addr v1 + v7 * 32 + 0
+  v12 = load.i32x8 v11 + 0 align 1
+  v13 = mul v10, v12
+  v14 = add v8, v13
+  v15 = add v7, v4
+  v16 = cmp.ult v15, v2
+  br v16, b1(v15, v14), b2(v14)
+b2(v17: i32x8):
+  v18 = reduce.add v17
+  v19 = zext.i64 v18
+  ret v19
+}
+
+func @vec_dot_f64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  v6 = splat.f64x4 v5
+  jump b1(v3, v6)
+b1(v7: i64, v8: f64x4):
+  v9 = addr v0 + v7 * 32 + 0
+  v10 = load.f64x4 v9 + 0 align 1
+  v11 = addr v1 + v7 * 32 + 0
+  v12 = load.f64x4 v11 + 0 align 1
+  v13 = fma v10, v12, v8
+  v14 = add v7, v4
+  v15 = cmp.ult v14, v2
+  br v15, b1(v14, v13), b2(v13)
+b2(v16: f64x4):
+  v17 = reduce.fadd v16
+  v18 = bitcast.i64 v17
+  ret v18
+}
+
+func @vec_dot_f64_four(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  v6 = splat.f64x4 v5
+  jump b1(v3, v6, v6, v6, v6)
+b1(v7: i64, v8: f64x4, v9: f64x4, v10: f64x4, v11: f64x4):
+  v12 = addr v0 + v7 * 32 + 0
+  v13 = load.f64x4 v12 + 32 align 1
+  v14 = addr v1 + v7 * 32 + 0
+  v15 = load.f64x4 v14 + 32 align 1
+  v16 = fma v13, v15, v8
+  v17 = addr v0 + v7 * 32 + 0
+  v18 = load.f64x4 v17 + 64 align 1
+  v19 = addr v1 + v7 * 32 + 0
+  v20 = load.f64x4 v19 + 64 align 1
+  v21 = fma v18, v20, v9
+  v22 = addr v0 + v7 * 32 + 0
+  v23 = load.f64x4 v22 + 96 align 1
+  v24 = addr v1 + v7 * 32 + 0
+  v25 = load.f64x4 v24 + 96 align 1
+  v26 = fma v23, v25, v10
+  v27 = addr v0 + v7 * 32 + 0
+  v28 = load.f64x4 v27 + 128 align 1
+  v29 = addr v1 + v7 * 32 + 0
+  v30 = load.f64x4 v29 + 128 align 1
+  v31 = fma v28, v30, v11
+  v32 = add v7, v4
+  v33 = cmp.ult v32, v2
+  br v33, b1(v32, v16, v21, v26, v31), b2(v16)
+b2(v34: f64x4):
+  v35 = reduce.fadd v34
+  v36 = bitcast.i64 v35
+  ret v36
+}
+
+func @vec_smooth(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f32 0x3e800000
+  v6 = splat.f32x8 v5
+  jump b1(v3, v3)
+b1(v7: i64, v8: i64):
+  v9 = addr v0 + v7 * 32 + 0
+  v10 = load.f32x8 v9 + 0 align 1
+  v11 = addr v0 + v7 * 32 + 0
+  v12 = load.f32x8 v11 + 32 align 1
+  v13 = addr v0 + v7 * 32 + 0
+  v14 = load.f32x8 v13 + 64 align 1
+  v15 = fadd v10, v12
+  v16 = fadd v15, v14
+  v17 = fmul v16, v6
+  v18 = addr v1 + v7 * 32 + 0
+  store v17, v18 + 0 align 1
+  v19 = add v7, v4
+  v20 = cmp.ult v19, v2
+  br v20, b1(v19, v8), b2(v8)
+b2(v21: i64):
+  v22 = add v21, v3
+  ret v22
+}
+
+func @vec_mix(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i32 0
+  v6 = splat.i32x8 v5
+  v7 = iconst.i32 7
+  v8 = splat.i32x8 v7
+  v9 = iconst.i32 25
+  v10 = splat.i32x8 v9
+  v11 = iconst.i32 1540483477
+  v12 = splat.i32x8 v11
+  jump b1(v3, v6)
+b1(v13: i64, v14: i32x8):
+  v15 = addr v0 + v13 * 32 + 0
+  v16 = load.i32x8 v15 + 0 align 1
+  v17 = xor v14, v16
+  v18 = shl v17, v8
+  v19 = lshr v17, v10
+  v20 = or v18, v19
+  v21 = mul v20, v12
+  v22 = add v21, v16
+  v23 = add v13, v4
+  v24 = cmp.ult v23, v2
+  br v24, b1(v23, v22), b2(v22)
+b2(v25: i32x8):
+  v26 = reduce.add v25
+  v27 = zext.i64 v26
+  ret v27
+}
+
+func @vec_mul_i64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = splat.i64x4 v3
+  jump b1(v3, v5)
+b1(v6: i64, v7: i64x4):
+  v8 = addr v0 + v6 * 32 + 0
+  v9 = load.i64x4 v8 + 0 align 1
+  v10 = mul v9, v9
+  v11 = add v7, v10
+  v12 = add v6, v4
+  v13 = cmp.ult v12, v2
+  br v13, b1(v12, v11), b2(v11)
+b2(v14: i64x4):
+  v15 = reduce.add v14
+  ret v15
+}
+
+func @vec_popcount(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = splat.i64x4 v3
+  jump b1(v3, v5)
+b1(v6: i64, v7: i64x4):
+  v8 = addr v0 + v6 * 32 + 0
+  v9 = load.i64x4 v8 + 0 align 1
+  v10 = popcnt v9
+  v11 = add v7, v10
+  v12 = add v6, v4
+  v13 = cmp.ult v12, v2
+  br v13, b1(v12, v11), b2(v11)
+b2(v14: i64x4):
+  v15 = reduce.add v14
+  ret v15
+}
+
+func @vec_div_f64(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f64 0x0
+  v6 = splat.f64x4 v5
+  v7 = fconst.f64 0x3ff8000000000000
+  v8 = splat.f64x4 v7
+  jump b1(v3, v6)
+b1(v9: i64, v10: f64x4):
+  v11 = addr v0 + v9 * 32 + 0
+  v12 = load.f64x4 v11 + 0 align 1
+  v13 = fdiv v8, v12
+  v14 = fadd v10, v13
+  v15 = add v9, v4
+  v16 = cmp.ult v15, v2
+  br v16, b1(v15, v14), b2(v14)
+b2(v17: f64x4):
+  v18 = reduce.fadd v17
+  v19 = bitcast.i64 v18
+  ret v19
+}
+
+func @wide_body(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 2862933555777941757
+  jump b1(v3, v3)
+b1(v6: i64, v7: i64):
+  v8 = addr v0 + v6 * 8 + 0
+  v9 = load.i64 v8 + 0 align 1
+  v10 = mul v9, v5
+  v11 = xor v10, v9
+  v12 = add v11, v6
+  v13 = add v7, v12
+  v14 = addr v0 + v6 * 8 + 0
+  v15 = load.i64 v14 + 8 align 1
+  v16 = mul v15, v5
+  v17 = xor v16, v15
+  v18 = add v17, v6
+  v19 = add v13, v18
+  v20 = addr v0 + v6 * 8 + 0
+  v21 = load.i64 v20 + 16 align 1
+  v22 = mul v21, v5
+  v23 = xor v22, v21
+  v24 = add v23, v6
+  v25 = add v19, v24
+  v26 = addr v0 + v6 * 8 + 0
+  v27 = load.i64 v26 + 24 align 1
+  v28 = mul v27, v5
+  v29 = xor v28, v27
+  v30 = add v29, v6
+  v31 = add v25, v30
+  v32 = addr v0 + v6 * 8 + 0
+  v33 = load.i64 v32 + 32 align 1
+  v34 = mul v33, v5
+  v35 = xor v34, v33
+  v36 = add v35, v6
+  v37 = add v31, v36
+  v38 = addr v0 + v6 * 8 + 0
+  v39 = load.i64 v38 + 40 align 1
+  v40 = mul v39, v5
+  v41 = xor v40, v39
+  v42 = add v41, v6
+  v43 = add v37, v42
+  v44 = addr v0 + v6 * 8 + 0
+  v45 = load.i64 v44 + 48 align 1
+  v46 = mul v45, v5
+  v47 = xor v46, v45
+  v48 = add v47, v6
+  v49 = add v43, v48
+  v50 = addr v0 + v6 * 8 + 0
+  v51 = load.i64 v50 + 56 align 1
+  v52 = mul v51, v5
+  v53 = xor v52, v51
+  v54 = add v53, v6
+  v55 = add v49, v54
+  v56 = addr v0 + v6 * 8 + 0
+  v57 = load.i64 v56 + 64 align 1
+  v58 = mul v57, v5
+  v59 = xor v58, v57
+  v60 = add v59, v6
+  v61 = add v55, v60
+  v62 = addr v0 + v6 * 8 + 0
+  v63 = load.i64 v62 + 72 align 1
+  v64 = mul v63, v5
+  v65 = xor v64, v63
+  v66 = add v65, v6
+  v67 = add v61, v66
+  v68 = addr v0 + v6 * 8 + 0
+  v69 = load.i64 v68 + 80 align 1
+  v70 = mul v69, v5
+  v71 = xor v70, v69
+  v72 = add v71, v6
+  v73 = add v67, v72
+  v74 = addr v0 + v6 * 8 + 0
+  v75 = load.i64 v74 + 88 align 1
+  v76 = mul v75, v5
+  v77 = xor v76, v75
+  v78 = add v77, v6
+  v79 = add v73, v78
+  v80 = add v6, v4
+  v81 = cmp.ult v80, v2
+  br v81, b1(v80, v79), b2(v79)
+b2(v82: i64):
+  v83 = add v82, v3
+  ret v83
+}
+
+func @two_chains(v0: ptr, v1: ptr, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v4, v4)
+b1(v5: i64, v6: i64, v7: i64):
+  v8 = mul v6, v5
+  v9 = xor v8, v5
+  v10 = mul v9, v5
+  v11 = xor v10, v5
+  v12 = mul v11, v5
+  v13 = xor v12, v5
+  v14 = mul v13, v5
+  v15 = xor v14, v5
+  v16 = mul v15, v5
+  v17 = xor v16, v5
+  v18 = mul v17, v5
+  v19 = xor v18, v5
+  v20 = mul v19, v5
+  v21 = xor v20, v5
+  v22 = mul v21, v5
+  v23 = xor v22, v5
+  v24 = mul v23, v5
+  v25 = xor v24, v5
+  v26 = mul v25, v5
+  v27 = xor v26, v5
+  v28 = mul v27, v5
+  v29 = xor v28, v5
+  v30 = mul v29, v5
+  v31 = xor v30, v5
+  v32 = mul v31, v5
+  v33 = xor v32, v5
+  v34 = mul v33, v5
+  v35 = xor v34, v5
+  v36 = mul v35, v5
+  v37 = xor v36, v5
+  v38 = mul v37, v5
+  v39 = xor v38, v5
+  v40 = mul v39, v5
+  v41 = xor v40, v5
+  v42 = mul v41, v5
+  v43 = xor v42, v5
+  v44 = mul v43, v5
+  v45 = xor v44, v5
+  v46 = mul v45, v5
+  v47 = xor v46, v5
+  v48 = mul v47, v5
+  v49 = xor v48, v5
+  v50 = mul v49, v5
+  v51 = xor v50, v5
+  v52 = mul v51, v5
+  v53 = xor v52, v5
+  v54 = mul v53, v5
+  v55 = xor v54, v5
+  v56 = mul v55, v5
+  v57 = xor v56, v5
+  v58 = mul v57, v5
+  v59 = xor v58, v5
+  v60 = mul v59, v5
+  v61 = xor v60, v5
+  v62 = mul v61, v5
+  v63 = xor v62, v5
+  v64 = mul v63, v5
+  v65 = xor v64, v5
+  v66 = mul v65, v5
+  v67 = xor v66, v5
+  v68 = mul v67, v5
+  v69 = xor v68, v5
+  v70 = mul v69, v5
+  v71 = xor v70, v5
+  v72 = mul v71, v5
+  v73 = xor v72, v5
+  v74 = mul v73, v5
+  v75 = xor v74, v5
+  v76 = mul v75, v5
+  v77 = xor v76, v5
+  v78 = mul v77, v5
+  v79 = xor v78, v5
+  v80 = mul v79, v5
+  v81 = xor v80, v5
+  v82 = mul v81, v5
+  v83 = xor v82, v5
+  v84 = mul v83, v5
+  v85 = xor v84, v5
+  v86 = mul v85, v5
+  v87 = xor v86, v5
+  v88 = mul v87, v5
+  v89 = xor v88, v5
+  v90 = mul v89, v5
+  v91 = xor v90, v5
+  v92 = mul v91, v5
+  v93 = xor v92, v5
+  v94 = mul v93, v5
+  v95 = xor v94, v5
+  v96 = mul v95, v5
+  v97 = xor v96, v5
+  v98 = mul v97, v5
+  v99 = xor v98, v5
+  v100 = mul v99, v5
+  v101 = xor v100, v5
+  v102 = mul v101, v5
+  v103 = xor v102, v5
+  v104 = mul v103, v5
+  v105 = xor v104, v5
+  v106 = mul v105, v5
+  v107 = xor v106, v5
+  v108 = mul v107, v5
+  v109 = xor v108, v5
+  v110 = mul v109, v5
+  v111 = xor v110, v5
+  v112 = mul v111, v5
+  v113 = xor v112, v5
+  v114 = mul v113, v5
+  v115 = xor v114, v5
+  v116 = mul v115, v5
+  v117 = xor v116, v5
+  v118 = mul v117, v5
+  v119 = xor v118, v5
+  v120 = mul v119, v5
+  v121 = xor v120, v5
+  v122 = mul v121, v5
+  v123 = xor v122, v5
+  v124 = mul v123, v5
+  v125 = xor v124, v5
+  v126 = mul v125, v5
+  v127 = xor v126, v5
+  v128 = mul v7, v5
+  v129 = xor v128, v5
+  v130 = mul v129, v5
+  v131 = xor v130, v5
+  v132 = mul v131, v5
+  v133 = xor v132, v5
+  v134 = mul v133, v5
+  v135 = xor v134, v5
+  v136 = mul v135, v5
+  v137 = xor v136, v5
+  v138 = mul v137, v5
+  v139 = xor v138, v5
+  v140 = mul v139, v5
+  v141 = xor v140, v5
+  v142 = mul v141, v5
+  v143 = xor v142, v5
+  v144 = mul v143, v5
+  v145 = xor v144, v5
+  v146 = mul v145, v5
+  v147 = xor v146, v5
+  v148 = mul v147, v5
+  v149 = xor v148, v5
+  v150 = mul v149, v5
+  v151 = xor v150, v5
+  v152 = mul v151, v5
+  v153 = xor v152, v5
+  v154 = mul v153, v5
+  v155 = xor v154, v5
+  v156 = mul v155, v5
+  v157 = xor v156, v5
+  v158 = mul v157, v5
+  v159 = xor v158, v5
+  v160 = mul v159, v5
+  v161 = xor v160, v5
+  v162 = mul v161, v5
+  v163 = xor v162, v5
+  v164 = mul v163, v5
+  v165 = xor v164, v5
+  v166 = mul v165, v5
+  v167 = xor v166, v5
+  v168 = mul v167, v5
+  v169 = xor v168, v5
+  v170 = mul v169, v5
+  v171 = xor v170, v5
+  v172 = mul v171, v5
+  v173 = xor v172, v5
+  v174 = mul v173, v5
+  v175 = xor v174, v5
+  v176 = mul v175, v5
+  v177 = xor v176, v5
+  v178 = mul v177, v5
+  v179 = xor v178, v5
+  v180 = mul v179, v5
+  v181 = xor v180, v5
+  v182 = mul v181, v5
+  v183 = xor v182, v5
+  v184 = mul v183, v5
+  v185 = xor v184, v5
+  v186 = mul v185, v5
+  v187 = xor v186, v5
+  v188 = mul v187, v5
+  v189 = xor v188, v5
+  v190 = mul v189, v5
+  v191 = xor v190, v5
+  v192 = mul v191, v5
+  v193 = xor v192, v5
+  v194 = mul v193, v5
+  v195 = xor v194, v5
+  v196 = mul v195, v5
+  v197 = xor v196, v5
+  v198 = mul v197, v5
+  v199 = xor v198, v5
+  v200 = mul v199, v5
+  v201 = xor v200, v5
+  v202 = mul v201, v5
+  v203 = xor v202, v5
+  v204 = mul v203, v5
+  v205 = xor v204, v5
+  v206 = mul v205, v5
+  v207 = xor v206, v5
+  v208 = mul v207, v5
+  v209 = xor v208, v5
+  v210 = mul v209, v5
+  v211 = xor v210, v5
+  v212 = mul v211, v5
+  v213 = xor v212, v5
+  v214 = mul v213, v5
+  v215 = xor v214, v5
+  v216 = mul v215, v5
+  v217 = xor v216, v5
+  v218 = mul v217, v5
+  v219 = xor v218, v5
+  v220 = mul v219, v5
+  v221 = xor v220, v5
+  v222 = mul v221, v5
+  v223 = xor v222, v5
+  v224 = mul v223, v5
+  v225 = xor v224, v5
+  v226 = mul v225, v5
+  v227 = xor v226, v5
+  v228 = mul v227, v5
+  v229 = xor v228, v5
+  v230 = mul v229, v5
+  v231 = xor v230, v5
+  v232 = mul v231, v5
+  v233 = xor v232, v5
+  v234 = mul v233, v5
+  v235 = xor v234, v5
+  v236 = mul v235, v5
+  v237 = xor v236, v5
+  v238 = mul v237, v5
+  v239 = xor v238, v5
+  v240 = mul v239, v5
+  v241 = xor v240, v5
+  v242 = mul v241, v5
+  v243 = xor v242, v5
+  v244 = mul v243, v5
+  v245 = xor v244, v5
+  v246 = mul v245, v5
+  v247 = xor v246, v5
+  v248 = add v5, v4
+  v249 = cmp.ult v248, v2
+  br v249, b1(v248, v127, v247), b2(v127, v247)
+b2(v250: i64, v251: i64):
+  v252 = add v250, v251
+  ret v252
+}

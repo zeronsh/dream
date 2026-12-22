@@ -1,0 +1,152 @@
+name znver4
+features v4 adx aes pclmul sha vaes vpclmul gfni ifma vbmi vbmi2 vnni bitalg vpopcntdq bf16
+fuses cmp test add sub and or xor
+rmw_slots 1
+align_loop 32
+loop_ops 64
+dispatch 6
+retire 8
+window 320
+scheduler 96 64
+op_cache 6912
+fetch 9
+decode 4
+mispredict 13
+load_gpr 4
+load_vector 7 8 8
+store_forward 0 8
+cache 32 1024
+bank alu 012345
+bank agu 0123
+bank st 01
+bank fp 0123
+bank fl 01
+bank fst 01
+bank br 01
+bank div 0
+bank fdiv 0
+Alu 1 1 alu0123
+AluImm 1 1 alu0123
+MovImm 1 1 alu0123
+Move 0 1 -
+Extend 1 1 alu0123
+SignExtend 1 1 alu0123
+Adc 1 1 alu0123
+Lea 2 2 2*alu0123
+Lea2 1 1 alu0123
+LeaS 2 2 2*alu0123
+LeaS2 1 1 alu0123
+Shift 1 1 alu12
+ShiftCl 1 1 alu12
+ShiftX 1 1 alu12
+Rotate 1 1 alu12
+Mul 3 1 alu1
+MulImm 3 1 alu1
+MulWide 3 2 alu1
+Mulx 3 2 alu1
+Div32 12 2 alu2+div~6
+Div64 18 2 alu2+div~7
+IDiv32 12 2 alu2+div~6
+IDiv64 18 2 alu2+div~7
+Popcnt 1 1 alu0123
+Lzcnt 1 1 alu0123
+Tzcnt 1 1 alu0123
+Bls 1 1 alu0123
+Andn 1 1 alu0123
+Bzhi 1 1 alu12
+Pdep 3 1 alu1
+Bswap 1 1 alu0123
+Setcc 1 1 alu03
+Cmov 1 1 alu03
+CmovA 1 1 alu03
+Bt 1 1 alu12
+Xchg 0 2 -
+Load 4 1 agu012
+Store 1 1 agu012+st01
+Jcc 1 1 br01
+Jmp 1 1 br01
+VMove 0 1 -
+VLoad 7 1 agu012+fl01 / 8 1 agu012+fl01 / 8 1 agu012+fl0+fl1
+VStore 1 1 agu012+st01+fst0 / 1 1 agu012+st01+fst0 / 1 2 2*agu012+2*st01+2*fst0
+VLogic 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
+FLogic 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
+VAdd 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
+VAddSat 2 1 fp01 / 2 1 fp01 / 2 1 2*fp01
+VMinMax 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
+VAbs 2 1 fp01 / 2 1 fp01 / 2 1 2*fp01
+VCmpEq 1 1 fp0123 / 1 1 fp0123 / 6 2 2*fp01+2*fp0123
+VCmpGt64 2 1 fp01 / 2 1 fp01 / 6 2 2*fp01+2*fp0123
+VMul16 3 1 fp01 / 3 1 fp01 / 3 1 2*fp01
+VMul32 3 1 fp01 / 3 1 fp01 / 3 1 2*fp01
+VMul64 3 1 fp01 / 3 1 fp01 / 3 1 2*fp01
+VMulWide 3 1 fp01 / 3 1 fp01 / 3 1 2*fp01
+VMadd 3 1 fp01 / 3 1 fp01 / 3 1 2*fp01
+VSad 3 1 fp01 / 3 1 fp01 / 3 1 2*fp01
+VShiftImm 1 1 fp23 / 1 1 fp23 / 1 1 2*fp23
+VShiftVar 1 1 fp23 / 1 1 fp23 / 1 1 2*fp23
+VShiftVar16 1 1 fp23 / 1 1 fp23 / 1 1 2*fp23
+VRotate 2 1 fp01 / 2 1 fp01 / 2 1 2*fp01
+VRotateVar 2 1 fp01 / 2 1 fp01 / 2 1 2*fp01
+VByteShift 2 1 fp12 / 2 1 fp12 / 2 1 2*fp12
+VShuffle 1 1 fp123 / 1 1 fp123 / 1 1 2*fp123
+VShufB 2 1 fp12 / 2 1 fp12 / 2 1 2*fp12
+VUnpack 1 1 fp123 / 1 1 fp123 / 1 1 2*fp123
+VPack 2 1 fp12 / 2 1 fp12 / 2 1 2*fp12
+VAlign 2 1 fp12 / 2 1 fp12 / 2 1 2*fp12
+VPermQ 4 1 fp12 / 4 1 fp12 / 4 1 2*fp12
+VPermD 4 1 fp12 / 4 1 fp12 / 5 1 2*fp12
+VPermB 2 1 fp12 / 4 1 fp12 / 5 1 2*fp12
+VPermT2D 3 1 fp12 / 4 1 fp12 / 5 1 2*fp12
+VPerm2x128 3 1 fp12 / 3 1 fp12 / 4 1 2*fp12
+VInsert128 1 1 fp12 / 1 1 fp12 / 1 1 2*fp12
+VExtract128 3 1 fp12 / 3 1 fp12 / 3 1 2*fp12
+VBroadcast 1 1 fp123 / 1 1 fp12 / 1 1 2*fp12
+VBroadcastB 1 1 fp123 / 1 1 fp12 / 1 1 2*fp12
+VBroadcastGpr 6 2 fp1 / 6 2 fp1 / 6 2 2*fp12
+VBlendImm 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
+VBlendVar 1 1 fp12 / 1 1 fp12 / 1 1 2*fp0123
+VBlendMask 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
+VExtend 2 1 fp12 / 2 1 fp12 / 4 1 2*fp12
+VTrunc 2 1 fp12 / 4 1 fp12 / 4 1 2*fp12
+VMoveMask 5 1 fst0 / 7 1 fst0 / 7 1 fst0
+VToGpr 5 1 fst0
+GprToV 5 1 fp1
+VExtractLane 6 2 fp123+fst0
+VInsertLane 1 2 fp1
+VPopcnt 2 1 fp01 / 2 1 fp01 / 2 1 2*fp01
+VPopcntB 2 1 fp01 / 2 1 fp01 / 2 1 2*fp01
+VLzcnt 2 1 fp01 / 2 1 fp01 / 2 1 2*fp01
+VTernary 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
+VDot 4 1 fp01 / 4 1 fp01 / 4 1 2*fp01
+FAdd 3 1 fp23 / 3 1 fp23 / 3 1 2*fp23
+FMul 3 1 fp01 / 3 1 fp01 / 3 1 2*fp01
+Fma 4 1 fp01 / 4 1 fp01 / 4 1 2*fp01
+FMinMax 2 1 fp23 / 2 1 fp23 / 2 1 2*fp23
+FCmp 2 1 fp23 / 2 1 fp23 / 6 2 2*fp01+2*fp0123
+FComi 6 2 fp23+fst0
+FDiv32 11 1 fp01+fdiv~3 / 11 1 fp01+fdiv~3 / 11 1 fp01+fdiv~6
+FDiv64 13 1 fp01+fdiv~5 / 13 1 fp01+fdiv~5 / 13 1 fp01+fdiv~9
+FDivS32 11 1 fp01+fdiv~3
+FDivS64 13 1 fp01+fdiv~5
+FSqrt32 15 1 fp01+fdiv~5 / 15 1 fp01+fdiv~5 / 15 1 fp01+fdiv~10
+FSqrt64 21 1 fp01+fdiv~8 / 21 1 fp01+fdiv~8 / 21 1 fp01+fdiv~16
+FSqrtS64 21 1 fp01+fdiv~8
+FRound 3 1 fp23 / 3 1 fp23 / 3 1 2*fp23
+FConvert 3 1 fp23 / 3 1 fp23 / 3 1 2*fp23
+FConvertWiden 3 1 fp23 / 4 2 fp12+fp23 / 6 2 3*fp12+3*fp23
+FConvertNarrow 3 1 fp23 / 6 2 fp12+fp23 / 7 2 3*fp12+3*fp23
+IntToFloat 8 2 2*fp23
+FloatToInt 8 2 fp23+fst0
+VCmpMask 3 1 fp01 / 4 1 fp01 / 5 1 2*fp01
+FCmpMask 3 1 fp01 / 4 1 fp01 / 5 1 2*fp01
+VTestMask 3 1 fp01 / 4 1 fp01 / 5 1 2*fp01
+MaskToV 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
+VToMask 3 1 fp01 / 4 1 fp01 / 5 1 2*fp01
+KLogic 1 1 fp23
+KLogic64 1 1 2*fp23
+KShift 1 1 fp23
+KUnpack 1 1 2*fp23
+KToGpr 8 1 fst0
+GprToK 8 2 fp1
+KTest 0 2 fp23+fst0
+Gather 15 24 4*fp01+fp0123+2*fp123+fp23+5*fst0 / 19 42 8*fp01+fp12+6*fp123+2*fp23+9*fst0 / 24 81 fp01+8*fp0123+3*fp12+8*fp123+2*fp23+18*fst0

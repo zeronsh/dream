@@ -1,6 +1,7 @@
 #[path = "../tests/common/mod.rs"]
 mod common;
 
+use dream_cpu::Cpu;
 use dream_fast::jit::Jit;
 use dream_interp::rng::Rng;
 use dream_ir::parse::parse_module;
@@ -152,14 +153,15 @@ fn fastest(run: &Run, functions: &[usize], budget: Duration) -> Vec<f64> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or("native".into())).expect("DREAM_CPU names a known CPU");
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/kernels");
     let mut m = parse_module(&std::fs::read_to_string(format!("{dir}/kernels.ir")).unwrap()).unwrap();
     dream_opt::optimize(&mut m, &dream_opt::Opts::default());
     dream_ir::verify::module(&m).unwrap();
-    let code = common::compile_all(&m, 0);
+    let code = common::compile_all(&m, cpu, 0);
     let jit = Jit::link(&m, &code);
     let library = std::env::temp_dir().join(format!("dream-kernels-{}.so", std::process::id()));
-    let ok = std::process::Command::new("clang").args(["-O3", "-march=znver3", "-shared", "-fPIC", "-fno-math-errno", "-o"]).arg(&library).arg(format!("{dir}/kernels.c")).status().unwrap();
+    let ok = std::process::Command::new("clang").args(["-O3", "-shared", "-fPIC", "-fno-math-errno"]).arg(format!("-march={}", cpu.name)).arg("-o").arg(&library).arg(format!("{dir}/kernels.c")).status().unwrap();
     assert!(ok.success());
     let handle = unsafe { dlopen(CString::new(library.to_str().unwrap()).unwrap().as_ptr(), 2) };
     assert!(!handle.is_null());

@@ -1,0 +1,107 @@
+mod common;
+use common::{compile_all, execute_on, runnable};
+use dream_codegen::{Ctx, estimate_loops};
+use dream_cpu::{Cpu, Feature, Kind, Width};
+use dream_interp::fuzz::{Config, generate};
+use dream_ir::parse::parse_module;
+use dream_ir::{BinOp, FuncId, Module};
+use dream_opt::{Opts, optimize};
+use std::process::Command;
+
+const BEYOND_AVX2: [&str; 10] = ["zmm", "{k", "vprol", "vpror", "vpternlog", "vpmullq", "vpsraq", "vpopcnt", "vpabsq", "vpsravw"];
+
+fn disassembly(name: &str, bytes: &[u8]) -> Option<String> {
+    let path = std::env::temp_dir().join(format!("dream-targets-{name}-{}", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let out = Command::new("objdump").args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel", "--no-show-raw-insn"]).arg(&path).output();
+    std::fs::remove_file(&path).unwrap();
+    out.ok().map(|o| String::from_utf8(o.stdout).unwrap())
+}
+
+fn wide_operations() -> Module {
+    let mut text = String::new();
+    let of = |ty: &str, body: &str| format!("func @{}(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{ty} v0 + 0 align 8\n  v2 = load.{ty} v0 + 32 align 8\n  v3 = load.{ty} v0 + 64 align 8\n{body}  store v9, v0 + 96 align 8\n  v10 = iconst.i64 0\n  ret v10\n}}\n", "f$");
+    let mut n = 0;
+    let mut add = |f: String| {
+        text += &f.replace("f$", &format!("f{n}"));
+        n += 1;
+    };
+    let logic = [BinOp::And, BinOp::Or, BinOp::Xor, BinOp::AndNot];
+    for a in logic {
+        for b in logic {
+            add(of("i32x8", &format!("  v4 = {a} v1, v2\n  v9 = {b} v4, v3\n")));
+            add(of("i64x4", &format!("  v4 = {a} v1, v2\n  v9 = {b} v3, v4\n")));
+            add(of("i32x8", &format!("  v4 = {a} v1, v2\n  v5 = {b} v4, v3\n  v9 = {a} v5, v4\n")));
+        }
+    }
+    for ty in ["i16x16", "i32x8", "i64x4"] {
+        for o in ["mul", "shl", "lshr", "ashr", "rotl", "rotr", "smin", "smax", "umin", "umax"] {
+            add(of(ty, &format!("  v9 = {o} v1, v2\n")));
+        }
+        for o in ["popcnt", "abs"] {
+            add(of(ty, &format!("  v9 = {o} v1\n")));
+        }
+        for o in ["rotl", "rotr", "ashr"] {
+            add(of(ty, &format!("  v4 = iconst.{} 5\n  v5 = splat.{ty} v4\n  v9 = {o} v1, v5\n", ty.split('x').next().unwrap())));
+        }
+    }
+    parse_module(&text).unwrap()
+}
+
+#[test]
+fn every_cpu_computes_the_same() {
+    let m = wide_operations();
+    let input: Vec<u8> = (0..160u32).map(|i| (i.wrapping_mul(0x9e37_79b1) >> 13) as u8).collect();
+    for i in 0..m.bodies.len() as u32 {
+        let mut expected: Option<(String, Vec<u8>)> = None;
+        for cpu in runnable() {
+            let mut mem = input.clone();
+            let result = execute_on(cpu, &m, FuncId(i), &mut mem);
+            assert!(matches!(result, dream_interp::diff::Native::Returned(0)), "{} @f{i}", cpu.name);
+            match &expected {
+                Some((name, e)) => assert!(*e == mem, "{} and {name} differ on @f{i}", cpu.name),
+                None => expected = Some((cpu.name.clone(), mem)),
+            }
+        }
+    }
+}
+
+#[test]
+fn no_cpu_gets_instructions_it_does_not_have() {
+    let mut modules: Vec<Module> = (0..60).map(|seed| generate(seed, &Config::default()).module).collect();
+    modules.push(parse_module(include_str!("../examples/kernels/kernels.ir")).unwrap());
+    modules.push(wide_operations());
+    for name in Cpu::names() {
+        let cpu = Cpu::named(name).unwrap();
+        let mut bytes = vec![];
+        for m in &modules {
+            let mut m = m.clone();
+            optimize(&mut m, &Opts { cpu, ..Opts::default() });
+            compile_all(&m, cpu, 0).iter().flatten().for_each(|c| bytes.extend_from_slice(&c.bytes));
+        }
+        let Some(text) = disassembly(name, &bytes) else { continue };
+        let beyond = BEYOND_AVX2.iter().filter(|x| text.contains(**x)).collect::<Vec<_>>();
+        if cpu.features.has(Feature::Avx512vl) {
+            assert!(beyond.contains(&&"vpternlog") && beyond.contains(&&"vprol") && !beyond.contains(&&"zmm"), "{name} {beyond:?}");
+            assert_eq!(beyond.contains(&&"vpopcnt"), cpu.features.has(Feature::Vpopcntdq), "{name}");
+        } else {
+            assert!(beyond.is_empty(), "{name} {beyond:?}");
+        }
+    }
+}
+
+#[test]
+fn independent_chains_are_interleaved() {
+    let m = parse_module(include_str!("../examples/kernels/loops.ir")).unwrap();
+    let id = m.find("two_chains").unwrap();
+    for name in Cpu::names() {
+        let cpu = Cpu::named(name).unwrap();
+        let code = compile_all(&m, cpu, 0);
+        let Some(text) = disassembly(&format!("chains-{name}"), &code[id.0 as usize].as_ref().unwrap().bytes) else { continue };
+        let results = |lines: &str| lines.lines().filter_map(|l| Some(l.split_once("imul")?.1.trim().split(',').next()?.to_owned())).take(20).collect::<std::collections::BTreeSet<_>>().len();
+        assert_eq!(results(&text), 2, "{name}\n{text}");
+        let [estimate] = estimate_loops(&m, m.bodies[id].as_ref().unwrap(), &Ctx { cpu, ..Ctx::default() })[..] else { panic!() };
+        let chain = 60 * (cpu.latency(Kind::Mul, Width::B16) + cpu.latency(Kind::Alu, Width::B16));
+        assert!((estimate.cycles / chain as f64 - 1.0).abs() < 0.05, "{name}: {estimate:?} for a chain of {chain}");
+    }
+}

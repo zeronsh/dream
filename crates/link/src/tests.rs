@@ -1,4 +1,5 @@
 use crate::*;
+use dream_cpu::{Feature, Features, Leaf};
 use dream_base::{IndexVec, Span};
 use dream_ir::{FuncAttrs, FuncId, Global, GlobalId, Sig, Sym};
 use dream_x64::obj::{RelocKind, RelocTarget};
@@ -60,9 +61,34 @@ fn exits_with_status() {
     let mut c = Case::default();
     c.function("main", &[&mov_edi(42), &EXIT]);
     assert_eq!(c.run(), (42, "".into(), "".into()));
-    assert_eq!(c.run_with(Options { symbols: false, debug_info: false }).0, 42);
-    assert_eq!(c.run_with(Options { symbols: true, debug_info: true }).0, 42);
-    assert!(c.link(Options { symbols: false, debug_info: false }).unwrap().len() < 2500);
+    assert_eq!(c.run_with(Options { symbols: false, debug_info: false, ..Options::default() }).0, 42);
+    assert_eq!(c.run_with(Options { symbols: true, debug_info: true, ..Options::default() }).0, 42);
+    assert!(c.link(Options { symbols: false, debug_info: false, ..Options::default() }).unwrap().len() < 3300);
+}
+
+#[test]
+fn a_cpu_without_what_the_program_needs_is_named_at_the_start() {
+    let mut c = Case::default();
+    c.function("main", &[&mov_edi(42), &EXIT]);
+    let have = Features::of_this_machine();
+    let every = Feature::ALL.iter().copied().filter(|f| f.place().0 != Leaf::Extended1);
+    let with = |f: Feature| Options { compiled_for: "a test", needs: Features::V3.union(Features::of(&[f])), ..Options::default() };
+    let mut missing = vec![];
+    for f in every {
+        let result = c.run_with(with(f));
+        if have.has(f) {
+            assert_eq!(result, (42, "".into(), "".into()), "{}", f.name());
+        } else {
+            missing.push(f);
+            assert_eq!((result.0, &*result.1), (132, ""));
+            let start = format!("fatal: this program was compiled for a test and needs {}", f.name());
+            assert!(result.2.starts_with(&start) && result.2.ends_with(", which this CPU does not have\n"), "{}", result.2);
+        }
+    }
+    if let [first, second, ..] = missing[..] {
+        let text = c.run_with(Options { needs: Features::of(&[first, second]), ..with(first) }).2;
+        assert!(text.contains(&format!("needs {}, {}", first.name(), second.name())), "{text}");
+    }
 }
 
 fn hello(kind: RelocKind) -> Case {
@@ -278,7 +304,7 @@ fn large_programs_link_identically_on_every_run() {
     let after_trap = c.at(last).bytes.len() as u32;
     c.at(last).bytes.extend([0; 4]);
     c.reloc(last, after_trap, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(g)), 0);
-    let options = Options { symbols: true, debug_info: true };
+    let options = Options { symbols: true, debug_info: true, ..Options::default() };
     let image = c.link(options).unwrap();
     for _ in 0..5 {
         assert!(c.link(options).unwrap() == image);

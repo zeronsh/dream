@@ -397,8 +397,7 @@ b0:
 
 #[test]
 fn large_frames() {
-    agrees(
-        "func @main(v0: ptr) -> i64 {
+    let program = "func @main(v0: ptr) -> i64 {
   slot s0 8 align 8
   slot s1 3000000 align 8
   slot s2 8 align 8
@@ -420,8 +419,8 @@ b0:
   v11 = load.i64 v9 + 2000016 align 8
   ret v11
 }
-",
-    );
+";
+    std::thread::Builder::new().stack_size(16 << 20).spawn(|| agrees(program)).unwrap().join().unwrap();
 }
 
 #[test]

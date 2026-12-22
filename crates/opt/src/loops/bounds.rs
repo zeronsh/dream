@@ -158,7 +158,7 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span
     out
 }
 
-pub fn split(f: &mut Function, skip: &mut FxHashSet<Block>) -> bool {
+pub fn split(f: &mut Function, skip: &mut FxHashSet<Block>, cpu: &dream_cpu::Cpu) -> bool {
     let n = Nest::compute(f);
     let mut work: Vec<(LoopId, Survey, usize)> = vec![];
     {
@@ -174,7 +174,7 @@ pub fn split(f: &mut Function, skip: &mut FxHashSet<Block>) -> bool {
             let Some(v) = survey(&mut s, l) else { continue };
             let gain = v.items.iter().filter(|x| x.safe.limit().is_some()).count();
             let Some((_, trip)) = &v.trip else { continue };
-            let copies = if v.items.len() == gain && !v.barrier { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>()) } else { 1 };
+            let copies = if v.items.len() == gain && !v.barrier { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>(), cpu) } else { 1 };
             if gain == 0 && copies == 1 || trip.known.is_some_and(|k| k < 8.max(3 * copies as u64)) {
                 continue;
             }

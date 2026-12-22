@@ -9,6 +9,7 @@ pub use image::link;
 pub use output::write_executable;
 pub use stack::stack_needs;
 
+use dream_cpu::{Cpu, Features};
 use dream_base::{SourceMap, Span};
 use dream_ir::{FuncId, Module, TrapCode};
 use dream_x64::obj::{Code, Reloc};
@@ -56,10 +57,12 @@ pub struct Program<'a> {
 pub struct Options {
     pub symbols: bool,
     pub debug_info: bool,
+    pub compiled_for: &'static str,
+    pub needs: Features,
 }
 impl Default for Options {
     fn default() -> Self {
-        Options { symbols: true, debug_info: false }
+        Options { symbols: true, debug_info: false, compiled_for: Cpu::baseline().name.as_str(), needs: Cpu::baseline().features }
     }
 }
 

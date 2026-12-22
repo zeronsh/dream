@@ -3,6 +3,7 @@ use crate::cli::{Emit, Engine, Options};
 use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
+use dream_cpu::Cpu;
 use dream_ir::Module;
 use dream_link::{CodeRef, Program};
 use dream_store::Store;
@@ -15,7 +16,7 @@ pub fn instruction_count(m: &Module) -> usize {
 pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings) {
     if o.engine == Engine::Optimizing {
         let before = instruction_count(module);
-        timings.phase("optimize", || dream_opt::optimize(module, &dream_opt::Opts::from_env()));
+        timings.phase("optimize", || dream_opt::optimize(module, &dream_opt::Opts { cpu: o.cpu, ..dream_opt::Opts::from_env() }));
         timings.work(before, "insts");
     }
     if o.emit.contains(&Emit::Ir) {
@@ -24,10 +25,11 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings) {
 }
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(), String> {
-    let code = timings.phase("codegen", || backend::compile(module, o.engine, store))?;
+    let code = timings.phase("codegen", || backend::compile(module, o.engine, o.cpu, store))?;
     timings.work(code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     let refs: Vec<_> = code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
-    let options = dream_link::Options { symbols: !o.strip, debug_info: o.debug_info.unwrap_or(o.engine != Engine::Optimizing) && !o.strip };
+    let cpu = if o.engine == Engine::Optimizing { o.cpu } else { Cpu::baseline() };
+    let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu), symbols: !o.strip, debug_info: o.debug_info.unwrap_or(o.engine != Engine::Optimizing) && !o.strip };
     let image = timings.phase("link", || dream_link::link(&Program { module, code: &refs, sources }, options)).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
     let cannot_write = |e: std::io::Error| format!("cannot write {}: {e}", output.display());

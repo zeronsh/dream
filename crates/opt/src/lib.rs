@@ -19,12 +19,14 @@ pub mod vec;
 
 pub use pm::{Body, Change, ModCx, Pass, Timing};
 
+use dream_cpu::Cpu;
 use dream_ir::{FuncId, Function, Module};
 
 pub type Validator<'a> = dyn Fn(&Module, FuncId, &str, &Function, &Function) -> Result<(), String> + Sync + 'a;
 
 pub struct Opts<'a> {
     pub level: u8,
+    pub cpu: &'a Cpu,
     pub verify: bool,
     pub print_after: Option<String>,
     pub print_func: Option<String>,
@@ -35,7 +37,7 @@ pub struct Opts<'a> {
 
 impl Default for Opts<'_> {
     fn default() -> Self {
-        Opts { level: 2, verify: cfg!(debug_assertions), print_after: None, print_func: None, time: false, skip: vec![], validate: None }
+        Opts { level: 2, cpu: Cpu::baseline(), verify: cfg!(debug_assertions), print_after: None, print_func: None, time: false, skip: vec![], validate: None }
     }
 }
 

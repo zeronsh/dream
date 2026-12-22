@@ -137,7 +137,8 @@ fn runs_in_every_mode(path: &Path, command: &[&str], modes: &[&str]) -> Verdict 
     let mut pending = false;
     for mode in modes {
         let output = scratch().join(format!("{tag}{mode}"));
-        let built = compiler(&[command, &[relative, mode, "--no-cache", "-o", output.to_str().unwrap()]].concat());
+        let options: Vec<&str> = mode.split(' ').collect();
+        let built = compiler(&[command, &options, &[relative, "--no-cache", "-o", output.to_str().unwrap()]].concat());
         if built.stderr.contains(UNFINISHED) {
             pending = true;
             continue;
@@ -220,14 +221,14 @@ fn ir_programs() {
                 return Verdict::Failed(message);
             }
         }
-        runs_in_every_mode(path, &["ir"], &["--fast", "--opt"])
+        runs_in_every_mode(path, &["ir"], &["--fast", "--opt", "--opt --cpu=native"])
     });
 }
 
 #[test]
 fn programs() {
     let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("examples", "dream", true)].concat();
-    summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release"]));
+    summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release", "--release --cpu=native"]));
 }
 
 fn tests_pass(path: &Path) -> Verdict {

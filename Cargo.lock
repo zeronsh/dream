@@ -10,6 +10,7 @@ dependencies = [
  "dream-base",
  "dream-borrow",
  "dream-codegen",
+ "dream-cpu",
  "dream-expand",
  "dream-fast",
  "dream-fmt",
@@ -54,12 +55,17 @@ name = "dream-codegen"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+ "dream-cpu",
  "dream-fast",
  "dream-interp",
  "dream-ir",
  "dream-opt",
  "dream-x64",
 ]
+
+[[package]]
+name = "dream-cpu"
+version = "0.1.0"
 
 [[package]]
 name = "dream-expand"
@@ -110,6 +116,7 @@ name = "dream-link"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+ "dream-cpu",
  "dream-ir",
  "dream-x64",
 ]
@@ -132,6 +139,7 @@ name = "dream-opt"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+ "dream-cpu",
  "dream-interp",
  "dream-ir",
 ]
@@ -198,6 +206,7 @@ dependencies = [
  "dream-base",
  "dream-borrow",
  "dream-codegen",
+ "dream-cpu",
  "dream-fast",
  "dream-interp",
  "dream-ir",

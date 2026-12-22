@@ -1,6 +1,8 @@
 use crate::isel::*;
 use crate::isel_scalar::part_bytes_exact;
 use crate::mir::*;
+use crate::timing::feature;
+use dream_cpu::Feature;
 use dream_ir::*;
 use dream_x64::asm::{Alu, Cond, VShift, Vop, vop};
 
@@ -65,7 +67,47 @@ fn int_op(o: BinOp, sb: u32) -> Option<Vop> {
     if v == z { None } else { Some(v) }
 }
 
+fn logic(o: BinOp, a: u8, b: u8) -> Option<u8> {
+    Some(match o {
+        BinOp::And => a & b,
+        BinOp::Or => a | b,
+        BinOp::Xor => a ^ b,
+        BinOp::AndNot => a & !b,
+        _ => return None,
+    })
+}
+
 impl Isel<'_> {
+    fn has(&self, v: Vop) -> bool {
+        let have = self.cx.cpu.features;
+        have.has(Feature::Avx512vl) && feature(v).is_some_and(|f| have.has(f))
+    }
+    fn ternary(&mut self, r: Value, o: BinOp, a: Value, b: Value) -> bool {
+        const FIRST: u8 = 0xf0;
+        const SECOND: u8 = 0xcc;
+        const THIRD: u8 = 0xaa;
+        let ty = self.ty(a);
+        if !self.has(vop::VPTERNLOGD) || ty.scalar() == Type::B1 || logic(o, 0, 0).is_none() {
+            return false;
+        }
+        let inner = |s: &Self, v: Value| match s.def(v) {
+            Some(Inst::Bin(i, x, y)) if s.single(v) && !s.needed(v) && s.def_block(v) == s.cur => logic(i, FIRST, SECOND).map(|t| (t, x, y)),
+            _ => None,
+        };
+        let (table, x, y, z) = if let Some((t, x, y)) = inner(self, a) {
+            (logic(o, t, THIRD), x, y, b)
+        } else if let Some((t, x, y)) = inner(self, b) {
+            (logic(o, THIRD, t), x, y, a)
+        } else {
+            return false;
+        };
+        for k in 0..parts_of(ty) {
+            let (d, x, y, z) = (self.part(r, k), self.part(x, k), self.part(y, k), self.part(z, k));
+            let i = MInst { vop: vop::VPTERNLOGD, imm: table.unwrap() as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::VTernary, width(ty)) };
+            self.push(i, &[Opnd::tied(d, 1)], &[Opnd::reg(x), Opnd::reg(y).late(), Opnd::reg(z).late()]);
+        }
+        true
+    }
     pub fn v2(&mut self, op: Vop, w: u8, d: VReg, s: VReg) {
         self.push(MInst { vop: op, ..MInst::new(Op::V2, w) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);
     }
@@ -91,6 +133,9 @@ impl Isel<'_> {
         self.push(MInst { sub: s as u8, imm: n as i32, ..MInst::new(Op::VShift, w) }, &[Opnd::reg(d)], &[Opnd::reg(a)]);
     }
     fn mem_width(i: &MInst) -> u8 {
+        if i.vop.is_evex() {
+            return 0;
+        }
         let scalar_pp = i.vop.0 >> 10 & 3 >= 2;
         let map = i.vop.0 >> 8 & 3;
         match (map, i.vop.0 as u8) {
@@ -204,8 +249,11 @@ impl Isel<'_> {
         let w = width(ty);
         let sb = ty.scalar_bytes();
         let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
+        if self.ternary(r, o, a, b) {
+            return;
+        }
         let (a, b) = if (o.commutative() && self.load_foldable(a)) && !self.load_foldable(b) { (b, a) } else { (a, b) };
-        let shift_count = if matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr) { self.splat_const(b) } else { None };
+        let shift_count = if matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr | BinOp::Rotl | BinOp::Rotr) { self.splat_const(b) } else { None };
         let widened = if o == BinOp::Mul && sb == 8 { self.widened_mul(a, b) } else { None };
         let foldable = shift_count.is_none() && (ty.is_vector() && o.is_float() && o != BinOp::FCopysign || int_op(o, sb).is_some());
         let source = if foldable && parts_of(ty) > 1 && ty.bytes() % 32 == 0 { self.fold_load(b) } else { None };
@@ -285,6 +333,12 @@ impl Isel<'_> {
             (BinOp::LShr, 8) => VShift::Qrl,
             (BinOp::AShr, 2) => VShift::Wra,
             (BinOp::AShr, 4) => VShift::Dra,
+            (BinOp::AShr, 8) if self.has(vop::VPSRAVQ) => VShift::Qra,
+            (BinOp::Rotl | BinOp::Rotr, _) => {
+                let bits = sb as u8 * 8;
+                let left = if o == BinOp::Rotl { n } else { bits - n };
+                return self.vshift(if sb == 4 { VShift::RotateD } else { VShift::RotateQ }, w, d, x, left);
+            }
             (BinOp::Shl, 1) if n == 1 => return self.v3(vop::VPADDB, w, d, x, x),
             (BinOp::Shl, 1) => {
                 let t = self.vec(w);
@@ -319,6 +373,17 @@ impl Isel<'_> {
             return self.v3(op, w, d, x, y);
         }
         match (o, sb) {
+            (BinOp::Mul, 8) if self.has(vop::VPMULLQ) => self.v3(vop::VPMULLQ, w, d, x, y),
+            (BinOp::SMin, 8) => self.v3(vop::VPMINSQ, w, d, x, y),
+            (BinOp::SMax, 8) => self.v3(vop::VPMAXSQ, w, d, x, y),
+            (BinOp::UMin, 8) => self.v3(vop::VPMINUQ, w, d, x, y),
+            (BinOp::UMax, 8) => self.v3(vop::VPMAXUQ, w, d, x, y),
+            (BinOp::Rotl, _) => self.v3(if sb == 4 { vop::VPROLVD } else { vop::VPROLVQ }, w, d, x, y),
+            (BinOp::Rotr, _) => self.v3(if sb == 4 { vop::VPRORVD } else { vop::VPRORVQ }, w, d, x, y),
+            (BinOp::Shl, 2) => self.masked_vshift(vop::VPSLLVW, 15, sb, w, d, x, y),
+            (BinOp::LShr, 2) => self.masked_vshift(vop::VPSRLVW, 15, sb, w, d, x, y),
+            (BinOp::AShr, 2) => self.masked_vshift(vop::VPSRAVW, 15, sb, w, d, x, y),
+            (BinOp::AShr, 8) => self.masked_vshift(vop::VPSRAVQ, 63, sb, w, d, x, y),
             (BinOp::AndNot, _) => self.v3(vop::VPANDN, w, d, y, x),
             (BinOp::FCopysign, _) => {
                 let (lo, hi) = if sb == 4 { (0x7fff_ffffu32.to_le_bytes().to_vec(), 0x8000_0000u32.to_le_bytes().to_vec()) } else { ((i64::MAX as u64).to_le_bytes().to_vec(), (1u64 << 63).to_le_bytes().to_vec()) };
@@ -399,6 +464,7 @@ impl Isel<'_> {
                     let z = self.constant(Remat::Zero, w);
                     self.v3(lane_op(VSUB, sb), w, d, z, x);
                 }
+                UnOp::Abs if sb == 8 && self.has(vop::VPABSQ) => self.v2(vop::VPABSQ, w, d, x),
                 UnOp::Abs if sb == 8 => {
                     let z = self.constant(Remat::Zero, w);
                     let (s, t) = (self.vec(w), self.vec(w));
@@ -469,6 +535,10 @@ impl Isel<'_> {
         }
     }
     fn vpopcnt(&mut self, sb: u32, w: u8, d: VReg, x: VReg) {
+        let whole = lane_op([vop::VPOPCNTB, vop::VPOPCNTW, vop::VPOPCNTD, vop::VPOPCNTQ], sb);
+        if self.has(whole) {
+            return self.v2(whole, w, d, x);
+        }
         let nib = self.splat_bytes(&[15], w);
         let lut: Vec<u8> = (0..16u8).map(|i| i.count_ones() as u8).collect();
         let lut = self.splat_bytes(&lut, w);
@@ -1009,7 +1079,7 @@ impl Isel<'_> {
         }
     }
     fn lanes_any(&mut self, o: BinOp, sb: u32, w: u8, d: VReg, x: VReg, y: VReg) {
-        if sb == 8 && matches!(o, BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax) {
+        if sb == 8 && !self.has(vop::VPMINSQ) && matches!(o, BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax) {
             let k = match o {
                 BinOp::SMin => Cc::Slt,
                 BinOp::SMax => Cc::Sgt,

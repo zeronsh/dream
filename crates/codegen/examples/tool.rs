@@ -1,10 +1,12 @@
 #[path = "../tests/common/mod.rs"]
 mod common;
 
+use dream_cpu::Cpu;
 use dream_interp::diff::{Campaign, Source, check_native};
 use dream_ir::parse::parse_module;
 
 fn main() {
+    let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or("x86-64-v3".into())).expect("DREAM_CPU names a known CPU");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, d: u64| args.get(i).map_or(d, |s| s.parse().unwrap());
     match args.first().map(|s| s.as_str()) {
@@ -39,7 +41,7 @@ fn main() {
                 return;
             }
             let wanted = |name: &str| args.len() < 4 || args[2..args.len() - 1].iter().any(|a| a == name);
-            for (i, c) in common::compile_all(&m, 0).iter().enumerate() {
+            for (i, c) in common::compile_all(&m, cpu, 0).iter().enumerate() {
                 let name = &m.decls[dream_ir::FuncId(i as u32)].name;
                 let Some(c) = c.as_ref().filter(|_| wanted(name)) else { continue };
                 let path = std::env::temp_dir().join(format!("dream-tool-{}.bin", std::process::id()));

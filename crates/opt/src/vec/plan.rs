@@ -133,6 +133,7 @@ pub struct Planner<'a, 'b> {
     pub l: LoopId,
     pub users: FxHashMap<Value, Vec<User>>,
     pub max_vf: u32,
+    pub cpu: &'b dream_cpu::Cpu,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum User {

@@ -10,12 +10,12 @@ struct Bench {
 }
 
 impl Bench {
-    fn compile(&self, module: &str, cache: &str) -> Vec<u8> {
+    fn compile(&self, module: &str, options: &[&str]) -> Vec<u8> {
         let source = self.dir.join("module.ir");
         let output = self.dir.join("program");
         std::fs::write(&source, module).unwrap();
         let _ = std::fs::remove_file(&output);
-        let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("ir").arg(&source).args([self.mode, cache, "-o"]).arg(&output).output().unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("ir").arg(&source).arg(self.mode).args(options).arg("-o").arg(&output).output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         std::fs::read(&output).unwrap()
     }
@@ -48,11 +48,29 @@ fn cached_builds_are_byte_identical_to_clean_ones() {
         let original = original.to_string();
         let renumbered = format!("global $first align 1 x01\nfunc @first() export {{\nb0:\n  ret\n}}\n{original}");
         for module in [&original, &original, &edited.to_string(), &renumbered, &original] {
-            let clean = bench.compile(module, "--no-cache");
-            assert!(bench.compile(module, &cache) == clean, "seed {seed} {}", bench.mode);
+            let clean = bench.compile(module, &["--no-cache"]);
+            assert!(bench.compile(module, &[&cache]) == clean, "seed {seed} {}", bench.mode);
         }
         std::fs::remove_dir_all(&bench.dir).unwrap();
     });
+}
+
+#[test]
+fn code_for_one_cpu_is_never_used_for_another() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cpus");
+    let _ = std::fs::remove_dir_all(&root);
+    let bench = Bench { dir: root.clone(), mode: "--opt" };
+    std::fs::create_dir_all(&root).unwrap();
+    let cache = format!("--cache={}", root.join("store").display());
+    let module = include_str!("../../codegen/examples/kernels/kernels.ir").replacen("func @dot_i32", "func @main() export {\nb0:\n  ret\n}\nfunc @dot_i32", 1) + "\nentry @main\n";
+    let cpus = ["--cpu=x86-64-v3", "--cpu=znver4", "--cpu=skylake", "--cpu=znver4", "--cpu=x86-64-v3"];
+    let images = cpus.map(|cpu| {
+        let clean = bench.compile(&module, &[cpu, "--no-cache"]);
+        assert!(bench.compile(&module, &[cpu, &cache]) == clean, "{cpu}");
+        clean
+    });
+    assert!(images[0] != images[1] && images[1] != images[2]);
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

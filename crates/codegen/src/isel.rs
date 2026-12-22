@@ -1,6 +1,7 @@
 use crate::Ctx;
 use crate::mir::*;
 use dream_base::{BitSet, FxHashMap, IndexVec, List, Span};
+use dream_cpu::{Kind, Width};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
 use dream_x64::abi::{self, Place, Reg};
@@ -196,7 +197,7 @@ impl<'a> Isel<'a> {
             }
         }
     }
-    fn def_block(&self, v: Value) -> Block {
+    pub fn def_block(&self, v: Value) -> Block {
         match self.f.values[v].def {
             Def::Inst(i, _) => self.inst_block[i.0 as usize],
             Def::Param(b, _) => b,
@@ -625,6 +626,13 @@ impl<'a> Isel<'a> {
         self.push(MInst::new(Op::Copy, 8), &[Opnd::reg(d)], &[Opnd::reg(s)]);
     }
     pub fn lea(&mut self, size: u8, d: VReg, am: Am) {
+        let cpu = self.cx.cpu;
+        let slow = cpu.latency(Kind::Lea, Width::B16) > 2 * cpu.latency(Kind::Lea2, Width::B16);
+        if slow && am.sym == MSym::None && am.base.is_some() && am.index.is_some() && am.disp != 0 {
+            let t = self.gpr();
+            self.push_mem(MInst::new(Op::Lea, 8), &[Opnd::reg(t)], &[], Am { disp: 0, ..am });
+            return self.push_mem(MInst::new(Op::Lea, size), &[Opnd::reg(d)], &[], Am::base(t, am.disp));
+        }
         self.push_mem(MInst::new(Op::Lea, size), &[Opnd::reg(d)], &[], am);
     }
     pub fn shift_imm(&mut self, k: dream_x64::Shift, size: u8, d: VReg, s: VReg, n: u8) {

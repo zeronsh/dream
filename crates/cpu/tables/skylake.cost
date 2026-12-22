@@ -1,0 +1,148 @@
+name skylake
+features v3 adx aes pclmul
+fuses cmp test add sub and
+rmw_slots 2
+align_loop 32
+loop_ops 48
+unlaminates_indexed
+popcnt_reads_result
+dispatch 4
+retire 4
+window 224
+scheduler 97 0
+op_cache 1536
+fetch 6
+decode 4
+mispredict 16
+load_gpr 5
+load_vector 6 7 7
+store_forward 4 6
+cache 32 256
+bank p 0123456789AB
+bank div 0
+bank fdiv 0
+Alu 1 1 p0156
+AluImm 1 1 p0156
+MovImm 0 1 p0156
+Move 0 1 -
+Extend 1 1 p0156
+SignExtend 1 1 p0156
+Adc 1 1 p06
+Lea 3 1 p1
+Lea2 1 1 p15
+LeaS 3 1 p1
+LeaS2 1 1 p15
+Shift 1 1 p06
+ShiftCl 2 3 3*p06
+ShiftX 1 1 p06
+Rotate 1 1 p06
+Mul 3 1 p1
+MulImm 3 1 p1
+MulWide 4 2 p1+p5
+Mulx 4 2 p1+p5
+Div32 26 10 4*p5+2*p0+3*p0156+div~6
+Div64 88 36 8*p5+8*p0+20*p0156+div~21
+IDiv32 26 10 4*p5+2*p0+3*p0156+div~6
+IDiv64 95 57 10*p5+10*p0+35*p0156+div~24
+Popcnt 3 1 p1
+Lzcnt 3 1 p1
+Tzcnt 3 1 p1
+Bls 1 1 p15
+Andn 1 1 p15
+Bzhi 1 1 p15
+Pdep 3 1 p1
+Bswap 2 2 p06+p15
+Setcc 1 1 p06
+Cmov 1 1 p06
+CmovA 2 2 2*p06
+Bt 1 1 p06
+Xchg 2 3 3*p0156
+Load 5 1 p23
+Store 1 1 p237+p4
+Jcc 1 1 p06
+Jmp 1 1 p6
+VMove 0 1 - / 0 1 - / none
+VLoad 6 1 p23 / 7 1 p23 / none
+VStore 1 1 p237+p4 / 1 1 p237+p4 / none
+VLogic 1 1 p015 / 1 1 p015 / none
+FLogic 1 1 p015 / 1 1 p015 / none
+VAdd 1 1 p015 / 1 1 p015 / none
+VAddSat 1 1 p01 / 1 1 p01 / none
+VMinMax 1 1 p01 / 1 1 p01 / none
+VAbs 1 1 p01 / 1 1 p01 / none
+VCmpEq 1 1 p01 / 1 1 p01 / none
+VCmpGt64 3 1 p5 / 3 1 p5 / none
+VMul16 5 1 p01 / 5 1 p01 / none
+VMul32 10 2 2*p01 / 10 2 2*p01 / none
+VMul64 none
+VMulWide 5 1 p01 / 5 1 p01 / none
+VMadd 5 1 p01 / 5 1 p01 / none
+VSad 3 1 p5 / 3 1 p5 / none
+VShiftImm 1 1 p01 / 1 1 p01 / none
+VShiftVar 1 1 p01 / 1 1 p01 / none
+VShiftVar16 none
+VRotate none
+VRotateVar none
+VByteShift 1 1 p5 / 1 1 p5 / none
+VShuffle 1 1 p5 / 1 1 p5 / none
+VShufB 1 1 p5 / 1 1 p5 / none
+VUnpack 1 1 p5 / 1 1 p5 / none
+VPack 1 1 p5 / 1 1 p5 / none
+VAlign 1 1 p5 / 1 1 p5 / none
+VPermQ 3 1 p5 / 3 1 p5 / none
+VPermD 3 1 p5 / 3 1 p5 / none
+VPermB none
+VPermT2D none
+VPerm2x128 3 1 p5 / 3 1 p5 / none
+VInsert128 3 1 p5 / 3 1 p5 / none
+VExtract128 3 1 p5 / 3 1 p5 / none
+VBroadcast 1 1 p5 / 3 1 p5 / none
+VBroadcastB 1 1 p5 / 3 1 p5 / none
+VBroadcastGpr none
+VBlendImm 1 1 p015 / 1 1 p015 / none
+VBlendVar 2 2 2*p015 / 2 2 2*p015 / none
+VBlendMask none
+VExtend 1 1 p5 / 3 1 p5 / none
+VTrunc none
+VMoveMask 3 1 p0 / 4 1 p0 / none
+VToGpr 3 1 p0
+GprToV 3 1 p5
+VExtractLane 4 2 p0+p5
+VInsertLane 1 2 2*p5
+VPopcnt none
+VPopcntB none
+VLzcnt none
+VTernary none
+VDot none
+FAdd 4 1 p01 / 4 1 p01 / none
+FMul 4 1 p01 / 4 1 p01 / none
+Fma 4 1 p01 / 4 1 p01 / none
+FMinMax 4 1 p01 / 4 1 p01 / none
+FCmp 4 1 p01 / 4 1 p01 / none
+FComi 3 1 p0
+FDiv32 12 1 p0+fdiv~3 / 12 1 p0+fdiv~5 / none
+FDiv64 15 1 p0+fdiv~4 / 15 1 p0+fdiv~8 / none
+FDivS32 12 1 p0+fdiv~3
+FDivS64 15 1 p0+fdiv~4
+FSqrt32 13 1 p0+fdiv~3 / 13 1 p0+fdiv~6 / none
+FSqrt64 19 1 p0+fdiv~4 / 19 1 p0+fdiv~9 / none
+FSqrtS64 19 1 p0+fdiv~4
+FRound 8 2 2*p01 / 8 2 2*p01 / none
+FConvert 4 1 p01 / 4 1 p01 / none
+FConvertWiden 5 2 p01+p5 / 7 2 p01+p5 / none
+FConvertNarrow 5 2 p01+p5 / 7 2 p01+p5 / none
+IntToFloat 7 2 p01+p5
+FloatToInt 7 2 p0+p01
+VCmpMask none
+FCmpMask none
+VTestMask none
+MaskToV none
+VToMask none
+KLogic none
+KLogic64 none
+KShift none
+KUnpack none
+KToGpr none
+GprToK none
+KTest none
+Gather 20 4 p0+p015+4*p23+p5 / 22 4 p0+p015+8*p23+p5 / none

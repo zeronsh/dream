@@ -14,6 +14,7 @@ dream-sema.workspace = true
 dream-borrow.workspace = true
 dream-prove.workspace = true
 dream-lower.workspace = true
+dream-cpu.workspace = true
 dream-ir.workspace = true
 dream-interp.workspace = true
 dream-opt.workspace = true

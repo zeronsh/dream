@@ -1,3 +1,4 @@
+use dream_cpu::Cpu;
 use crate::behaviour::Behaviour;
 use crate::{interpret, native};
 use dream::backend;
@@ -82,9 +83,14 @@ impl Checked {
     }
 }
 
+fn target(module: &Module) -> &'static Cpu {
+    let baseline = Cpu::baseline();
+    if module.decls.len() % 2 == 0 { baseline } else { Cpu::native().unwrap_or(baseline) }
+}
+
 pub fn optimized(module: &Module) -> Module {
     let mut m = module.clone();
-    let options = dream_opt::Opts { verify: false, ..Default::default() };
+    let options = dream_opt::Opts { verify: false, cpu: target(module), ..Default::default() };
     dream_opt::optimize(&mut m, &options);
     if let Err(e) = dream_ir::verify::module(&m) {
         panic!("the optimizer made invalid IR: {e}");
@@ -94,7 +100,7 @@ pub fn optimized(module: &Module) -> Module {
 
 pub fn run_native(module: &Module, engine: Engine) -> Behaviour {
     let hosted = native::hosted(module);
-    let code = backend::compile(&hosted, engine, None).expect("both backends generate code");
+    let code = backend::compile(&hosted, engine, target(module), None).expect("both backends generate code");
     native::run(&hosted, &code)
 }
 

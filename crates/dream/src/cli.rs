@@ -1,3 +1,4 @@
+use dream_cpu::Cpu;
 use dream_base::Symbol;
 use dream_base::similar::Closest;
 use std::ffi::OsString;
@@ -73,6 +74,7 @@ pub struct Options {
     pub line: Option<u32>,
     pub program_args: Vec<OsString>,
     pub engine: Engine,
+    pub cpu: &'static Cpu,
     pub output: Option<PathBuf>,
     pub emit: Vec<Emit>,
     pub run: bool,
@@ -105,6 +107,8 @@ pub enum Request {
 
 const OPTIONS: &str = "options:
   -O, --release     optimize
+  --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
+                    (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids)
   -o FILE           where to write the program
   -j N              use at most N threads
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
@@ -155,6 +159,13 @@ fn help_for(c: Command) -> String {
     format!("usage: dream {} {}\n\n{}\n\n`dream help` lists the options.\n", c.name(), c.usage(), c.more())
 }
 
+fn cpu_named(name: &str) -> Result<&'static Cpu, String> {
+    if name == "native" {
+        return Cpu::native().map_err(|missing| format!("compiled programs cannot run on this CPU: it does not have {missing:?}"));
+    }
+    Cpu::named(name).ok_or_else(|| format!("unknown CPU `{name}`; choose from native, {}", Cpu::names().collect::<Vec<_>>().join(", ")))
+}
+
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     let mut args = args.peekable();
     let Some(first) = args.next() else { return Ok(Request::Print(usage())) };
@@ -176,6 +187,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         line: None,
         program_args: vec![],
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
+        cpu: Cpu::baseline(),
         output: None,
         emit: vec![],
         run: false,
@@ -219,7 +231,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -229,6 +241,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--debug" | "--fast" => o.engine = Engine::Fast,
             "--interp" => o.engine = Engine::Interpreter,
             "-o" | "--output" => o.output = Some(value()?.into()),
+            "--cpu" => o.cpu = cpu_named(&value()?.to_string_lossy())?,
             "-j" | "--jobs" => {
                 let v = value()?.to_string_lossy().into_owned();
                 o.jobs = Some(v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("`-j` needs a positive number, not `{v}`"))?);
@@ -300,6 +313,15 @@ mod tests {
         assert_eq!(o.program_args, ["-x"]);
         let o = options("expand src/a.dream:12");
         assert_eq!((o.inputs, o.line), (vec![PathBuf::from("src/a.dream")], Some(12)));
+    }
+
+    #[test]
+    fn programs_are_compiled_for_the_cpu_asked_for() {
+        assert_eq!(options("build a.dream").cpu.name, "x86-64-v3");
+        assert_eq!(options("build -O --cpu=znver4 a.dream").cpu.name, "znver4");
+        assert_eq!(options("build -O --cpu native a.dream").cpu, Cpu::native().unwrap());
+        let error = parse("build --cpu=znver9 a.dream".split(' ').map(OsString::from)).unwrap_err();
+        assert!(error.contains("`znver9`") && error.contains("sapphirerapids"), "{error}");
     }
 
     #[test]

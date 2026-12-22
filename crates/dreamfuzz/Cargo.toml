@@ -17,5 +17,6 @@ dream-opt.workspace = true
 dream-x64.workspace = true
 dream-fast.workspace = true
 dream-codegen.workspace = true
+dream-cpu.workspace = true
 [lints]
 workspace = true

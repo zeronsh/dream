@@ -2,14 +2,15 @@ use crate::flow::Flow;
 use crate::layout::{Layout, Node, Terminal, layout};
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step};
+use crate::timing::{USED, feature};
+use dream_cpu::{Cpu, Feature};
 use dream_ir::{FuncId, GlobalId, Sym};
 use dream_x64::abi::{CALLEE_SAVED, CALLER_SAVED, Reg, RegSet};
-use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Mem, Rm, Shift, Sz, Un1, VShift, Vop, vop};
+use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Mem, Rm, Shift, Sz, Un1, Vop, vop};
 use dream_x64::obj::{Code, RelocTarget};
 
 const ALU: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp];
 const SHIFT: [Shift; 8] = [Shift::Rol, Shift::Ror, Shift::Rcl, Shift::Rcr, Shift::Shl, Shift::Shr, Shift::Shl, Shift::Sar];
-const VSHIFT: [VShift; 10] = [VShift::Wrl, VShift::Wra, VShift::Wll, VShift::Drl, VShift::Dra, VShift::Dll, VShift::Qrl, VShift::Qll, VShift::BytesRight, VShift::BytesLeft];
 const BLS: [Bls; 4] = [Bls::R, Bls::R, Bls::Msk, Bls::I];
 const SAVE_ORDER: [Reg; 6] = [Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15];
 const COPY_TEMP: Reg = Reg::v(15);
@@ -53,6 +54,7 @@ struct Frame {
 struct Emitter<'a> {
     f: &'a MFunc,
     a: &'a Allocation,
+    cpu: &'a Cpu,
     asm: &'a mut Asm,
     frame: Frame,
     blocks: Label,
@@ -65,7 +67,7 @@ struct Emitter<'a> {
     indirect: bool,
 }
 
-pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, asm: &mut Asm) -> Code {
+pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> Code {
     let lay = layout(f, fl, a);
     let written = written(f, a);
     let frame = plan_frame(f, a, written);
@@ -76,6 +78,7 @@ pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, asm: &mut Asm) -> Code {
     let mut e = Emitter {
         f,
         a,
+        cpu,
         asm,
         frame,
         blocks,
@@ -200,7 +203,7 @@ impl Emitter<'_> {
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
             if node.align {
-                self.asm.align(5);
+                self.asm.align(self.cpu.align_loop.trailing_zeros() as u8);
             }
             self.asm.bind(self.label(n));
             if n == 0 {
@@ -561,6 +564,10 @@ impl Emitter<'_> {
         let sz = i.sz();
         let ops = self.f.opnds(i);
         let l = vlen(i.size);
+        let evex = i.op == Op::VShift && asm::VShift::ALL.iter().any(|s| *s as u8 == i.sub && s.is_evex());
+        if let Some(needed) = feature(i.vop).or(evex.then_some(Feature::Avx512vl)) {
+            assert!(self.cpu.features.has(needed) && USED.has(needed), "{:?} needs {}, which {} does not have", i.vop, needed.name(), self.cpu.name);
+        }
         match i.op {
             Args => {}
             Jmp | Jcc | Table => unreachable!(),
@@ -673,7 +680,17 @@ impl Emitter<'_> {
                 self.tied(i);
                 self.asm.bswap(sz, self.r(0));
             }
-            Popcnt => self.asm.popcnt(sz, self.r(0), self.rm(i, 1)),
+            Popcnt => {
+                let (d, s) = (self.r(0), self.rm(i, 1));
+                let reads = match s {
+                    Rm::R(s) => s == d,
+                    Rm::M(m) => m.uses(d),
+                };
+                if self.cpu.popcnt_reads_result && !reads {
+                    self.asm.zero(d);
+                }
+                self.asm.popcnt(sz, d, s);
+            }
             Lzcnt => self.asm.lzcnt(sz, self.r(0), self.rm(i, 1)),
             Tzcnt => self.asm.tzcnt(sz, self.r(0), self.rm(i, 1)),
             BtImm => self.asm.bt_imm(asm::Bt::Test, if i.imm < 32 { Sz::D } else { sz }, self.r(0), i.imm as u8),
@@ -720,8 +737,12 @@ impl Emitter<'_> {
             }
             Fma => self.fma(i, l),
             Op::VShift => {
-                let s = VSHIFT.into_iter().find(|s| *s as u8 == i.sub).unwrap();
+                let s = asm::VShift::ALL.into_iter().find(|s| *s as u8 == i.sub).unwrap();
                 self.asm.v_shift(s, l, self.r(0), self.r(1), i.imm as u8);
+            }
+            VTernary => {
+                self.tied(i);
+                self.asm.v3i(i.vop, l, self.r(0), self.r(2), self.operand(3), i.imm as u8);
             }
             VStore => {
                 let (dst, src) = if nd == 1 { (Rm::R(self.r(0)), self.r(1)) } else { (Rm::M(self.mem(i)), self.r(0)) };

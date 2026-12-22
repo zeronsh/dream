@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 [dependencies]
 dream-base.workspace = true
+dream-cpu.workspace = true
 dream-ir.workspace = true
 dream-interp.workspace = true
 [lints]

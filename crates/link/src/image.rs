@@ -527,6 +527,7 @@ pub fn link(p: &Program<'_>, options: Options) -> Result<Vec<u8>, LinkError> {
             text_start: text_address as u32,
             trap_table: trap_table as u32,
             file_names: (readonly_address + names_in_readonly) as u32,
+            needs: stub::needs(options.compiled_for, options.needs),
         },
     );
     if symbols_offset > 0 {

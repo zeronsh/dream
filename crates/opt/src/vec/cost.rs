@@ -1,42 +1,35 @@
 use super::plan::*;
+use dream_cpu::{Cpu, Kind, Pressure, Width};
 use dream_ir::*;
 
-#[derive(Clone, Copy, Default, Debug)]
-pub struct Res {
-    pub load: f64,
-    pub store: f64,
-    pub alu: f64,
-    pub shuffle: f64,
-    pub fp: f64,
-    pub other: f64,
+const LOOP_OVERHEAD: f64 = 0.6;
+
+struct Work<'a> {
+    cpu: &'a Cpu,
+    total: Pressure,
 }
-impl Res {
-    pub fn add(&mut self, o: Res, k: f64) {
-        self.load += o.load * k;
-        self.store += o.store * k;
-        self.alu += o.alu * k;
-        self.shuffle += o.shuffle * k;
-        self.fp += o.fp * k;
-        self.other += o.other * k;
+impl<'a> Work<'a> {
+    fn new(cpu: &'a Cpu) -> Work<'a> {
+        Work { cpu, total: Pressure::default() }
     }
-    fn uops(&self) -> f64 {
-        self.load + self.store + self.alu + self.shuffle + self.fp + self.other
+    fn scalar(&mut self, k: Kind, times: f64) {
+        self.total.add(&self.cpu.cost(k, Width::B16), times);
     }
-    pub fn vector_cycles(&self) -> f64 {
-        (self.load / 2.0).max(self.store).max((self.alu + self.shuffle) / 4.0).max(self.shuffle / 2.0).max(self.fp / 2.0).max(self.uops() / 5.0) + self.other
+    fn vector(&mut self, k: Kind, times: f64) {
+        self.total.add(&self.cpu.cost(k, Width::B32), times);
     }
-    pub fn scalar_cycles(&self) -> f64 {
-        (self.load / 3.0).max(self.store / 2.0).max(self.alu / 4.0).max(self.fp / 2.0).max(self.uops() / 5.0) + self.other
+    fn alu(&mut self, times: f64) {
+        self.vector(Kind::VAdd, times);
     }
-}
-const fn alu(n: f64) -> Res {
-    Res { load: 0.0, store: 0.0, alu: n, shuffle: 0.0, fp: 0.0, other: 0.0 }
-}
-const fn shuffle(n: f64) -> Res {
-    Res { load: 0.0, store: 0.0, alu: 0.0, shuffle: n, fp: 0.0, other: 0.0 }
-}
-const fn fp(n: f64) -> Res {
-    Res { load: 0.0, store: 0.0, alu: 0.0, shuffle: 0.0, fp: n, other: 0.0 }
+    fn shuffle(&mut self, times: f64) {
+        self.vector(Kind::VShufB, times);
+    }
+    fn has(&self, k: Kind) -> bool {
+        self.cpu.supports(k, Width::B32)
+    }
+    fn cycles(&self) -> f64 {
+        self.total.cycles(self.cpu)
+    }
 }
 
 pub fn supported(f: &Function, op: &Inst) -> bool {
@@ -83,100 +76,172 @@ fn split(vf: u32, bytes: u32) -> f64 {
     ((vf * bytes) as f64 / VBYTES as f64).max(1.0)
 }
 
-fn vector_op(f: &Function, op: &Inst, ty: Type, vf: u32) -> Res {
+fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
     let n = split(vf, ty.scalar_bytes());
     let sb = ty.scalar_bytes();
-    let mut r = Res::default();
+    let wide_integers = r.has(Kind::VTernary);
     match *op {
-        Inst::Bin(o, a, _) if f.ty(a) == Type::B1 => {
-            let _ = o;
-            r.add(alu(1.0), n.max(split(vf, 4)));
-        }
+        Inst::Bin(_, a, _) if f.ty(a) == Type::B1 => r.vector(Kind::VLogic, n.max(split(vf, 4))),
         Inst::Bin(o, a, b) => {
             let known = f.as_iconst(b).is_some() || f.as_iconst(a).is_some();
-            let c = match o {
+            match o {
                 BinOp::Mul => match sb {
-                    1 => alu(5.0),
-                    2 => alu(1.0),
-                    4 => fp(1.0),
-                    _ => alu(7.0),
+                    1 => {
+                        r.vector(Kind::VMul16, 2.0 * n);
+                        r.vector(Kind::VLogic, 3.0 * n);
+                        r.vector(Kind::VShiftImm, n);
+                    }
+                    2 => r.vector(Kind::VMul16, n),
+                    4 => r.vector(Kind::VMul32, n),
+                    _ if r.has(Kind::VMul64) => r.vector(Kind::VMul64, n),
+                    _ => {
+                        r.vector(Kind::VMulWide, 3.0 * n);
+                        r.vector(Kind::VShiftImm, 3.0 * n);
+                        r.alu(2.0 * n);
+                    }
                 },
-                BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax if sb == 8 => alu(if matches!(o, BinOp::SMin | BinOp::SMax) { 2.0 } else { 4.0 }),
-                BinOp::Shl | BinOp::LShr if sb >= 4 => alu(1.0),
-                BinOp::AShr if sb == 4 => alu(1.0),
-                BinOp::Shl | BinOp::LShr | BinOp::AShr if known && sb >= 2 => alu(if sb == 8 { 2.0 } else { 1.0 }),
-                BinOp::Shl | BinOp::LShr | BinOp::AShr => alu(6.0),
-                BinOp::Rotl | BinOp::Rotr => alu(3.0),
-                BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FMin | BinOp::FMax => fp(1.0),
-                BinOp::FDiv => fp(if sb == 8 { 10.0 } else { 7.0 }),
-                BinOp::FCopysign => alu(3.0),
-                BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => {
-                    r.add(if sb == 4 { fp(2.0) } else { alu(1.0) }, n);
-                    alu(6.0)
+                BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax if sb == 8 && !wide_integers => {
+                    r.vector(Kind::VCmpGt64, n);
+                    r.vector(Kind::VBlendVar, n);
+                    if matches!(o, BinOp::UMin | BinOp::UMax) {
+                        r.vector(Kind::VLogic, 2.0 * n);
+                    }
                 }
-                _ => alu(1.0),
-            };
-            r.add(c, n);
+                BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax => r.vector(Kind::VMinMax, n),
+                BinOp::Shl | BinOp::LShr | BinOp::AShr => {
+                    let direct = o != BinOp::AShr || sb < 8 || wide_integers;
+                    if known && sb >= 2 {
+                        r.vector(Kind::VShiftImm, n);
+                        r.alu(if direct { 0.0 } else { 2.0 * n });
+                    } else if sb >= 4 {
+                        r.vector(Kind::VShiftVar, if direct { n } else { 2.0 * n });
+                        r.vector(Kind::VLogic, if direct { n } else { 3.0 * n });
+                    } else if sb == 2 && r.has(Kind::VShiftVar16) {
+                        r.vector(Kind::VShiftVar16, n);
+                        r.vector(Kind::VLogic, n);
+                    } else {
+                        r.vector(Kind::VShiftImm, n);
+                        r.alu(5.0 * n);
+                    }
+                }
+                BinOp::Rotl | BinOp::Rotr if sb >= 4 && wide_integers => r.vector(Kind::VRotate, n),
+                BinOp::Rotl | BinOp::Rotr => {
+                    r.vector(Kind::VShiftImm, 2.0 * n);
+                    r.vector(Kind::VLogic, n);
+                }
+                BinOp::FAdd | BinOp::FSub => r.vector(Kind::FAdd, n),
+                BinOp::FMul => r.vector(Kind::FMul, n),
+                BinOp::FMin | BinOp::FMax => r.vector(Kind::FMinMax, n),
+                BinOp::FDiv => r.vector(if sb == 8 { Kind::FDiv64 } else { Kind::FDiv32 }, n),
+                BinOp::FCopysign => r.vector(Kind::FLogic, 3.0 * n),
+                BinOp::And | BinOp::Or | BinOp::Xor | BinOp::AndNot => r.vector(Kind::VLogic, n),
+                BinOp::SAddSat | BinOp::SSubSat | BinOp::UAddSat | BinOp::USubSat => r.vector(Kind::VAddSat, n),
+                BinOp::SMulHi | BinOp::UMulHi => r.vector(Kind::VMul16, n),
+                BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => {
+                    if sb == 4 {
+                        r.vector(Kind::VMulWide, 2.0 * n);
+                    } else {
+                        r.vector(Kind::VMul16, n);
+                    }
+                    r.alu(6.0 * n);
+                }
+                _ => r.alu(n),
+            }
         }
-        Inst::Ck(o, ..) => r.add(alu(if signed_ck(o) { 5.0 } else { 3.0 }), n),
-        Inst::Un(o, _) => {
-            let c = match o {
-                UnOp::FSqrt => fp(if sb == 8 { 9.0 } else { 6.0 }),
-                UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound => fp(1.0),
-                UnOp::Popcnt => alu(8.0),
-                UnOp::Bitrev => alu(7.0),
-                UnOp::Ctz => alu(10.0),
-                UnOp::Clz => alu(17.0),
-                UnOp::Abs if sb == 8 => alu(3.0),
-                _ => alu(1.0),
-            };
-            r.add(c, n);
-        }
+        Inst::Ck(o, ..) => r.alu(if signed_ck(o) { 5.0 } else { 3.0 } * n),
+        Inst::Un(o, x) => match o {
+            UnOp::FSqrt => r.vector(if sb == 8 { Kind::FSqrt64 } else { Kind::FSqrt32 }, n),
+            UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound => r.vector(Kind::FRound, n),
+            UnOp::Popcnt if r.has(if sb >= 4 { Kind::VPopcnt } else { Kind::VPopcntB }) => r.vector(if sb >= 4 { Kind::VPopcnt } else { Kind::VPopcntB }, n),
+            UnOp::Popcnt => {
+                r.shuffle(2.0 * n);
+                r.alu(6.0 * n);
+            }
+            UnOp::Bitrev => {
+                r.shuffle(3.0 * n);
+                r.alu(4.0 * n);
+            }
+            UnOp::Ctz | UnOp::Clz => {
+                if o == UnOp::Clz {
+                    vector_op(r, f, &Inst::Un(UnOp::Bitrev, x), ty, vf);
+                }
+                vector_op(r, f, &Inst::Un(UnOp::Popcnt, x), ty, vf);
+                r.alu(2.0 * n);
+            }
+            UnOp::Abs if sb == 8 && !wide_integers => r.alu(3.0 * n),
+            UnOp::Abs => r.vector(Kind::VAbs, n),
+            _ => r.alu(n),
+        },
         Inst::Cmp(cc, a, _) => {
             let b = f.ty(a).scalar_bytes();
+            let n = split(vf, b);
             let unsigned = matches!(cc, Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge) && b >= 4;
-            r.add(alu(if unsigned { 3.0 } else { 1.0 }), split(vf, b));
+            r.vector(if b == 8 { Kind::VCmpGt64 } else { Kind::VCmpEq }, n);
+            r.alu(if unsigned { 2.0 * n } else { 0.0 });
         }
-        Inst::Fcmp(_, a, _) => r.add(fp(1.0), split(vf, f.ty(a).scalar_bytes())),
-        Inst::Select(..) => r.add(alu(1.0), n),
-        Inst::Fma(..) => r.add(fp(1.0), n),
+        Inst::Fcmp(_, a, _) => r.vector(Kind::FCmp, split(vf, f.ty(a).scalar_bytes())),
+        Inst::Select(..) => r.vector(Kind::VBlendVar, n),
+        Inst::Fma(..) => r.vector(Kind::Fma, n),
         Inst::Cast(o, to, a) => {
             let from = f.ty(a);
             let (s, t) = (from.scalar_bytes(), to.scalar_bytes());
             let wide = split(vf, s.max(t));
             match o {
-                CastOp::Zext if from == Type::B1 => r.add(alu(1.0), n),
+                CastOp::Zext if from == Type::B1 => r.alu(n),
                 CastOp::Zext | CastOp::Sext => {
-                    r.add(shuffle(1.0), n);
-                    r.add(shuffle(0.5), n);
+                    r.vector(Kind::VExtend, n);
+                    r.vector(Kind::VExtract128, 0.5 * n);
                 }
-                CastOp::Trunc => r.add(shuffle(2.0), split(vf, s)),
+                CastOp::Trunc => {
+                    r.shuffle(split(vf, s));
+                    r.vector(Kind::VPermQ, split(vf, s));
+                }
                 CastOp::Bitcast => {}
-                _ => {
-                    r.add(fp(1.0), wide);
-                    r.add(shuffle(1.0), wide);
-                }
+                CastOp::FpExt => r.vector(Kind::FConvertWiden, wide),
+                CastOp::FpTrunc => r.vector(Kind::FConvertNarrow, wide),
+                CastOp::SiToFp if t == 8 => r.vector(Kind::FConvertWiden, wide),
+                _ => r.vector(Kind::FConvert, wide),
             }
         }
-        _ => r.add(alu(1.0), n),
+        _ => r.alu(n),
     }
-    r
 }
 
-fn scalar_op(op: &Inst) -> Res {
-    match op {
-        Inst::Load(..) => Res { load: 1.0, ..Res::default() },
-        Inst::Store(..) => Res { store: 1.0, ..Res::default() },
-        Inst::Bin(o, ..) if o.is_float() => fp(if *o == BinOp::FDiv { 5.0 } else { 1.0 }),
-        Inst::Fma(..) | Inst::Fcmp(..) => fp(1.0),
-        Inst::Un(UnOp::FSqrt, _) => fp(5.0),
-        Inst::Bin(BinOp::Mul, ..) => alu(2.0),
-        Inst::Ck(..) => alu(1.5),
-        Inst::Check(..) => alu(1.0),
-        Inst::Iconst(..) | Inst::Fconst(..) | Inst::Addr { .. } | Inst::Assume(_) | Inst::Valid(..) | Inst::Nop | Inst::Vconst(..) => Res::default(),
-        Inst::Cast(CastOp::Zext | CastOp::Trunc, ..) => alu(0.5),
-        Inst::Select(..) => alu(1.0),
-        _ => alu(1.0),
+fn scalar_op(r: &mut Work, f: &Function, op: &Inst, w: f64) {
+    let wide = |v: Value| f.ty(v).scalar_bytes() == 8;
+    match *op {
+        Inst::Load(..) => r.scalar(Kind::Load, w),
+        Inst::Store(..) => r.scalar(Kind::Store, w),
+        Inst::Bin(BinOp::FDiv, a, _) => r.scalar(if wide(a) { Kind::FDivS64 } else { Kind::FDivS32 }, w),
+        Inst::Bin(BinOp::FMul, ..) => r.scalar(Kind::FMul, w),
+        Inst::Bin(BinOp::FMin | BinOp::FMax, ..) => r.scalar(Kind::FMinMax, w),
+        Inst::Bin(o, ..) if o.is_float() => r.scalar(Kind::FAdd, w),
+        Inst::Fma(..) => r.scalar(Kind::Fma, w),
+        Inst::Fcmp(..) => r.scalar(Kind::FComi, w),
+        Inst::Un(UnOp::FSqrt, a) => r.scalar(if wide(a) { Kind::FSqrtS64 } else { Kind::FSqrt32 }, w),
+        Inst::Un(UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound, _) => r.scalar(Kind::FRound, w),
+        Inst::Un(UnOp::Popcnt, _) => r.scalar(Kind::Popcnt, w),
+        Inst::Bin(BinOp::Mul, ..) => r.scalar(Kind::Mul, w),
+        Inst::Bin(o, a, b) if o.is_div() => {
+            if f.as_iconst(b).is_some() {
+                r.scalar(Kind::Mul, w);
+                r.scalar(Kind::Alu, 2.0 * w);
+            } else {
+                r.scalar(if wide(a) { Kind::Div64 } else { Kind::Div32 }, w);
+            }
+        }
+        Inst::Bin(BinOp::Shl | BinOp::LShr | BinOp::AShr | BinOp::Rotl | BinOp::Rotr, _, n) => r.scalar(if f.as_iconst(n).is_some() { Kind::Shift } else { Kind::ShiftX }, w),
+        Inst::Ck(..) => {
+            r.scalar(Kind::Alu, w);
+            r.scalar(Kind::Jcc, 0.5 * w);
+        }
+        Inst::Check(..) => r.scalar(Kind::Jcc, w),
+        Inst::Iconst(..) | Inst::Fconst(..) | Inst::Addr { .. } | Inst::Assume(_) | Inst::Valid(..) | Inst::Nop | Inst::Vconst(..) => {}
+        Inst::Cast(CastOp::Zext | CastOp::Trunc, ..) => r.scalar(Kind::Extend, 0.5 * w),
+        Inst::Cast(CastOp::SiToFp, ..) => r.scalar(Kind::IntToFloat, w),
+        Inst::Cast(CastOp::FpExt | CastOp::FpTrunc, ..) => r.scalar(Kind::FConvert, w),
+        Inst::Select(..) => r.scalar(Kind::Cmov, w),
+        _ => r.scalar(Kind::Alu, w),
     }
 }
 
@@ -215,15 +280,16 @@ pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
 
 pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32)> {
     let f = pl.function();
-    let mut scalar = Res::default();
+    let cpu = pl.cpu;
+    let mut scalar = Work::new(cpu);
     let mut branches = 0.0;
     for &b in &p.blocks {
         let w = if pl.unconditional(p, b) { 1.0 } else { 0.5 };
         for &i in &f.blocks[b].insts {
-            scalar.add(scalar_op(&f.insts[i].op), w);
+            scalar_op(&mut scalar, f, &f.insts[i].op, w);
         }
         if let Term::Br { then, els, .. } = f.blocks[b].term {
-            scalar.add(alu(0.5), w);
+            scalar.scalar(Kind::Alu, 0.5 * w);
             let inner = [then, els].iter().all(|t| pl.s.n.loops.contains(p.l, t.block));
             if inner && b != p.shape.latch {
                 branches += 1.5 * w;
@@ -231,7 +297,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32)> {
         }
     }
     let chain = p.reds.iter().map(|r| r.terms.len()).max().unwrap_or(0) as f64;
-    let scalar_cycles = scalar.scalar_cycles().max(chain).max(1.0) + branches;
+    let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(1.0) + branches;
     let (small, big) = widths(f, p);
     let top = (4 * VBYTES / small).min(8 * VBYTES / big).min(max_vf).min(128);
     let mut best: Option<(f64, u32)> = None;
@@ -240,10 +306,10 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32)> {
         if p.trip.known.is_some_and(|k| k < vf as u64 + p.leave_one as u64) {
             break;
         }
-        let r = vector_cost(f, p, vf);
+        let r = vector_cost(cpu, f, p, vf);
         let regs: f64 = p.reds.iter().map(|r| split(vf, f.ty(r.param).scalar_bytes())).sum::<f64>();
         if regs <= 12.0 {
-            let mut cycles = r.vector_cycles().max(chain) + 0.6;
+            let mut cycles = r.cycles().max(chain * cpu.latency(Kind::VAdd, Width::B32) as f64) + LOOP_OVERHEAD;
             if let Some(k) = p.trip.known {
                 let whole = k / vf as u64;
                 cycles += scalar_cycles * (k - whole * vf as u64) as f64 / whole as f64;
@@ -265,43 +331,46 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32)> {
     Some((per, vf))
 }
 
-fn vector_cost(f: &Function, p: &Plan, vf: u32) -> Res {
-    let mut r = alu(2.0);
+fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32) -> Work<'a> {
+    let mut r = Work::new(cpu);
+    r.scalar(Kind::AluImm, 1.0);
+    r.scalar(Kind::Jcc, 1.0);
     for m in p.mem.values() {
         let used = m.store.is_some() || p.need.contains(&f.insts[m.inst].first);
         if !used {
             continue;
         }
         let n = split(vf, m.ty.bytes());
-        let access = if m.store.is_some() { Res { store: 1.0, ..Res::default() } } else { Res { load: 1.0, ..Res::default() } };
+        let access = if m.store.is_some() { Kind::VStore } else { Kind::VLoad };
         match m.shape {
-            Shape::Consecutive => r.add(access, n),
+            Shape::Consecutive => r.vector(access, n),
             Shape::Reverse => {
-                r.add(access, n);
-                r.add(shuffle(1.5), n);
+                r.vector(access, n);
+                r.shuffle(1.5 * n);
             }
             Shape::Uniform => {
-                r.add(access, 1.0);
-                r.add(shuffle(1.0), 1.0);
+                r.vector(access, 1.0);
+                r.shuffle(1.0);
             }
             Shape::Strided { factor, .. } => {
-                r.add(access, n * if m.store.is_some() { 1.0 } else { 0.7 * factor as f64 });
-                r.add(shuffle(1.5), n * (factor - 1) as f64);
+                r.vector(access, n * if m.store.is_some() { 1.0 } else { 0.7 * factor as f64 });
+                r.shuffle(1.5 * n * (factor - 1) as f64);
             }
             Shape::Gather => {
-                r.add(access, vf as f64);
-                r.add(shuffle(2.0), vf as f64);
-                r.add(alu(0.5), vf as f64);
+                r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, vf as f64);
+                r.scalar(Kind::VInsertLane, vf as f64);
+                r.scalar(Kind::VToGpr, 0.5 * vf as f64);
             }
         }
         if m.store.is_some() && !p.same_mask.contains_key(&m.block) && m.block != p.shape.header {
-            r.add(Res { load: 1.0, alu: 1.0, ..Res::default() }, n);
+            r.vector(Kind::VLoad, n);
+            r.vector(Kind::VBlendVar, n);
         }
     }
     for &v in &p.need {
         let ty = f.ty(v);
         if p.polys.contains_key(&v) {
-            r.add(alu(1.0), split(vf, ty.scalar_bytes()));
+            r.alu(split(vf, ty.scalar_bytes()));
             continue;
         }
         match f.values[v].def {
@@ -309,34 +378,34 @@ fn vector_cost(f: &Function, p: &Plan, vf: u32) -> Res {
                 let op = f.insts[i].op;
                 if !matches!(op, Inst::Load(..)) {
                     let ck_free = matches!(op, Inst::Ck(..)) && !p.flagged.contains(&i);
-                    if ck_free { r.add(alu(1.0), split(vf, ty.scalar_bytes())) } else { r.add(vector_op(f, &op, ty, vf), 1.0) }
+                    if ck_free { r.alu(split(vf, ty.scalar_bytes())) } else { vector_op(&mut r, f, &op, ty, vf) }
                 }
             }
-            Def::Param(b, _) if b != p.shape.header => r.add(alu(1.0), split(vf, ty.scalar_bytes().max(4))),
+            Def::Param(b, _) if b != p.shape.header => r.alu(split(vf, ty.scalar_bytes().max(4))),
             _ => {}
         }
     }
     for h in &p.headers {
         if let Header::Rec(v) = h {
-            r.add(shuffle(2.0), split(vf, f.ty(*v).scalar_bytes()));
+            r.shuffle(2.0 * split(vf, f.ty(*v).scalar_bytes()));
         }
     }
     for x in &p.reds {
         let n = split(vf, f.ty(x.param).scalar_bytes());
         match (x.count, x.overflow) {
-            (Some(_), _) => r.add(alu(1.0), split(vf, 4)),
-            (_, Overflow::Magnitude) => r.add(alu(1.0 + x.signed as u32 as f64), n * x.terms.len() as f64),
+            (Some(_), _) => r.alu(split(vf, 4)),
+            (_, Overflow::Magnitude) => r.alu((1.0 + x.signed as u32 as f64) * n * x.terms.len() as f64),
             (_, Overflow::AbsSum) => {
-                r.add(alu(1.5), 2.0 * n * x.terms.len() as f64);
-                r.add(shuffle(1.5), 2.0 * n * x.terms.len() as f64);
+                r.alu(3.0 * n * x.terms.len() as f64);
+                r.shuffle(3.0 * n * x.terms.len() as f64);
             }
             _ => {}
         }
     }
     let bails = p.bails.len() as f64;
     if bails > 0.0 || !p.deferred && !p.flagged.is_empty() {
-        r.add(alu(3.0), 1.0);
-        r.add(alu(1.0), bails * split(vf, 1).max(1.0));
+        r.alu(3.0);
+        r.alu(bails * split(vf, 1).max(1.0));
     }
     r
 }

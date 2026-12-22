@@ -17,21 +17,26 @@ mod resolve;
 mod rodata;
 mod sched;
 mod spill;
+mod timing;
 
+use dream_cpu::{Cpu, Features};
 use dream_ir::{FuncId, Function, Module};
 use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::asm::Asm;
 use dream_x64::obj::Code;
 use std::cell::RefCell;
 
+pub use timing::LoopEstimate;
+
 pub struct Ctx<'a> {
     pub clobbers: &'a (dyn Fn(FuncId) -> RegSet + Sync),
     pub check: bool,
+    pub cpu: &'a Cpu,
     pub withheld_registers: u32,
 }
 impl Default for Ctx<'_> {
     fn default() -> Self {
-        Ctx { clobbers: &|_| CALLER_SAVED, check: cfg!(debug_assertions), withheld_registers: 0 }
+        Ctx { clobbers: &|_| CALLER_SAVED, check: cfg!(debug_assertions), cpu: Cpu::baseline(), withheld_registers: 0 }
     }
 }
 
@@ -39,17 +44,38 @@ thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
 const SHRINK_LIMIT: u32 = 6;
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
-    let expanded = expand::expand(f);
-    let mut mf = isel::select(m, expanded.as_ref().unwrap_or(f), cx);
-    let fl = flow::Flow::compute(&mut mf);
-    let mut live = live::Live::compute(&mf, &fl);
-    let mut pressure = spill::pressure(&mf, &live);
-    if sched::schedule(&mut mf, &fl, &mut live, &pressure) {
-        pressure = spill::pressure(&mf, &live);
-    }
+    let Selected { f: mf, fl, live, pressure } = select(m, f, cx);
     let wanted = spill::callee_saved_wanted(&mf, &pressure);
     let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
-    ASM.with_borrow_mut(|asm| emit::emit(&mf, &fl, &allocation, asm))
+    ASM.with_borrow_mut(|asm| emit::emit(&mf, &fl, &allocation, cx.cpu, asm))
+}
+
+struct Selected {
+    f: mir::MFunc,
+    fl: flow::Flow,
+    live: live::Live,
+    pressure: spill::Pressure,
+}
+
+fn select(m: &Module, f: &Function, cx: &Ctx) -> Selected {
+    let expanded = expand::expand(f, cx.cpu);
+    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), cx);
+    let fl = flow::Flow::compute(&mut f);
+    let mut live = live::Live::compute(&f, &fl);
+    let mut pressure = spill::pressure(&f, &live);
+    if sched::schedule(&mut f, &fl, &mut live, &pressure, cx.cpu) {
+        pressure = spill::pressure(&f, &live);
+    }
+    Selected { f, fl, live, pressure }
+}
+
+pub fn features_used(cpu: &Cpu) -> Features {
+    cpu.features.minus(cpu.features.minus(timing::USED))
+}
+
+pub fn estimate_loops(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate> {
+    let s = select(m, f, cx);
+    timing::estimate(&s.f, &s.fl, cx.cpu)
 }
 
 fn allocate(f: &mir::MFunc, fl: &flow::Flow, live: &live::Live, pressure: &spill::Pressure, wanted: usize, cx: &Ctx) -> Result<resolve::Allocation, String> {

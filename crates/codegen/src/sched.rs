@@ -2,10 +2,14 @@ use crate::flow::Flow;
 use crate::live::Live;
 use crate::mir::*;
 use crate::spill::Pressure;
+use crate::timing::{Timer, latency};
+use dream_cpu::Cpu;
+use dream_cpu::pipeline::{cycles_once, cycles_per_iteration};
 
 const LIMIT: [u32; 2] = [14, 16];
 const LARGEST_BLOCK: usize = 4096;
 const SINK_WINDOW: u32 = 48;
+const BALANCED_BLOCK: std::ops::RangeInclusive<usize> = 48..=1024;
 
 struct Effects {
     reads: bool,
@@ -33,14 +37,16 @@ struct Scheduler {
     out: Vec<MInst>,
 }
 
-pub fn schedule(f: &mut MFunc, fl: &Flow, live: &mut Live, pressure: &Pressure) -> bool {
+pub fn schedule(f: &mut MFunc, fl: &Flow, live: &mut Live, pressure: &Pressure, cpu: &Cpu) -> bool {
     let nv = f.vregs.len();
     let mut s = Scheduler { stamp: vec![0; nv], epoch: 0, def_unit: vec![u32::MAX; nv], out: vec![] };
     let mut changed = false;
     for b in f.blocks.ids() {
         let p = pressure.block[b.0 as usize];
-        if p[0] > LIMIT[0] || p[1] > LIMIT[1] {
-            changed |= s.relieve(f, live, b, p);
+        let relieved = (p[0] > LIMIT[0] || p[1] > LIMIT[1]) && s.relieve(f, live, b, p);
+        changed |= relieved;
+        if !relieved && (fl.depth(b) > 0 || f.blocks[b].freq >= 0.9) {
+            changed |= s.balance(f, live, b, p, cpu);
         }
         if fl.depth(b) > 0 {
             changed |= s.sink_steps(f, live, b);
@@ -125,13 +131,7 @@ impl Scheduler {
         changed
     }
 
-    fn relieve(&mut self, f: &mut MFunc, live: &Live, b: MBlock, before: [u32; 2]) -> bool {
-        let range = f.blocks[b].insts.clone();
-        let insts = &f.insts[range.start as usize..range.end as usize];
-        if insts.len() < 4 || insts.len() > LARGEST_BLOCK {
-            return false;
-        }
-        let us = units(insts);
+    fn graph(&mut self, f: &MFunc, insts: &[MInst], us: &[Unit]) -> (Vec<Vec<u32>>, Vec<u32>) {
         let n = us.len();
         let mut preds: Vec<Vec<u32>> = vec![vec![]; n];
         let mut waiting = vec![0u32; n];
@@ -187,6 +187,156 @@ impl Scheduler {
                 waiting[u] += 1;
             }
         }
+        (preds, waiting)
+    }
+
+    fn balance(&mut self, f: &mut MFunc, live: &Live, b: MBlock, before: [u32; 2], cpu: &Cpu) -> bool {
+        let range = f.blocks[b].insts.clone();
+        let insts = &f.insts[range.start as usize..range.end as usize];
+        if !BALANCED_BLOCK.contains(&insts.len()) || insts.iter().any(|i| matches!(i.op, Op::Call | Op::CallInd | Op::Syscall)) {
+            return false;
+        }
+        let mut timer = Timer::new(f, cpu);
+        let carried = timer.loop_body(b);
+        let body = timer.body(insts, carried.as_deref().unwrap_or(&[]));
+        let time = |body: &_| if carried.is_some() { cycles_per_iteration(cpu, body) } else { cycles_once(cpu, body) as f64 };
+        let us = units(insts);
+        let n = us.len();
+        let (preds, _) = self.graph(f, insts, &us);
+        let inside = |u: usize| us[u].from as usize..us[u].to as usize;
+        let slow: Vec<u32> = (0..n).map(|u| insts[inside(u)].iter().map(|i| latency(i, cpu)).sum::<u32>().max(1)).collect();
+        let mut height = slow.clone();
+        let mut left = vec![0u32; n];
+        let mut succs: Vec<Vec<u32>> = vec![vec![]; n];
+        for u in (0..n).rev() {
+            for &p in &preds[u] {
+                height[p as usize] = height[p as usize].max(slow[p as usize] + height[u]);
+                left[u] += 1;
+                succs[p as usize].push(u as u32);
+            }
+        }
+        let mut uses = vec![0u32; f.vregs.len()];
+        let count = |v: VReg, uses: &mut Vec<u32>| uses[v.0 as usize] += 1;
+        insts.iter().flat_map(|i| &f.opnds(i)[i.ndefs as usize..]).for_each(|o| count(o.v, &mut uses));
+        live_out(f, live, b, |v| count(v, &mut uses));
+        let mut now = [0i32; 2];
+        let entering = self.next_epoch();
+        for l in live.at(b).iter().map(|l| l.v).chain(f.regs[f.blocks[b].params].iter().copied()) {
+            if self.stamp[l.0 as usize] != entering && !f.vregs[l].is_remat() && uses[l.0 as usize] > 0 {
+                self.stamp[l.0 as usize] = entering;
+                now[f.class(l) as usize] += 1;
+            }
+        }
+        let limit: [i32; 2] = std::array::from_fn(|c| LIMIT[c].max(before[c]) as i32);
+        let mut starts = vec![0u32; n];
+        let mut ready: Vec<u32> = (0..n as u32).filter(|u| left[*u as usize] == 0).collect();
+        let (mut order, mut cycle, mut room) = (Vec::with_capacity(insts.len()), 0u32, cpu.dispatch);
+        while !ready.is_empty() {
+            let mut best: Option<((bool, i32, u32, u32, u32), usize, [i32; 2])> = None;
+            for (k, &u) in ready.iter().enumerate() {
+                let mut delta = [0i32; 2];
+                for i in &insts[inside(u as usize)] {
+                    let ops = f.opnds(i);
+                    for (j, o) in ops.iter().enumerate() {
+                        let c = f.class(o.v) as usize;
+                        if j < i.ndefs as usize {
+                            delta[c] += (uses[o.v.0 as usize] > 0) as i32;
+                        } else if !f.vregs[o.v].is_remat() && uses[o.v.0 as usize] == 1 {
+                            delta[c] -= 1;
+                        }
+                    }
+                }
+                let over: i32 = (0..2).map(|c| (now[c] + delta[c] - limit[c]).max(0)).sum();
+                let wait = starts[u as usize].saturating_sub(cycle);
+                let key = (over > 0, over, wait, u32::MAX - height[u as usize], u);
+                if best.as_ref().is_none_or(|b| key < b.0) {
+                    best = Some((key, k, delta));
+                }
+            }
+            let (_, k, delta) = best.unwrap();
+            let u = ready.swap_remove(k) as usize;
+            (0..2).for_each(|c| now[c] += delta[c]);
+            cycle = cycle.max(starts[u]);
+            for i in inside(u) {
+                order.push(i as u32);
+                f.opnds(&insts[i])[insts[i].ndefs as usize..].iter().for_each(|o| uses[o.v.0 as usize] -= 1);
+                if room == 0 {
+                    cycle += 1;
+                    room = cpu.dispatch;
+                }
+                room -= 1;
+            }
+            for &s in &succs[u] {
+                starts[s as usize] = starts[s as usize].max(cycle + slow[u]);
+                left[s as usize] -= 1;
+                if left[s as usize] == 0 {
+                    ready.push(s);
+                }
+            }
+        }
+        debug_assert_eq!(order.len(), insts.len());
+        if order.iter().enumerate().all(|(k, i)| k as u32 == *i) {
+            return false;
+        }
+        self.out.clear();
+        self.out.extend(order.iter().map(|i| insts[*i as usize]));
+        let after = self.peak(f, live, b, &order, range.start);
+        if (0..2).any(|c| after[c] > LIMIT[c].max(before[c])) || time(&body.reordered(&order)) > time(&body) {
+            return false;
+        }
+        f.insts[range.start as usize..range.end as usize].copy_from_slice(&self.out);
+        true
+    }
+
+    fn peak(&mut self, f: &MFunc, live: &Live, b: MBlock, order: &[u32], first: u32) -> [u32; 2] {
+        let alive = self.next_epoch();
+        let mut now = [0u32; 2];
+        live_out(f, live, b, |v| {
+            if self.stamp[v.0 as usize] != alive && !f.vregs[v].is_remat() {
+                self.stamp[v.0 as usize] = alive;
+                now[f.class(v) as usize] += 1;
+            }
+        });
+        let mut max = now;
+        for &i in order.iter().rev() {
+            let ins = &f.insts[(first + i) as usize];
+            self.step_back(f, ins, alive, &mut now, &mut max);
+        }
+        max
+    }
+
+    fn step_back(&mut self, f: &MFunc, ins: &MInst, alive: u32, now: &mut [u32; 2], max: &mut [u32; 2]) {
+        let (d, uses) = f.opnds(ins).split_at(ins.ndefs as usize);
+        let mut during = *now;
+        for o in d {
+            let c = f.class(o.v) as usize;
+            if self.stamp[o.v.0 as usize] == alive {
+                self.stamp[o.v.0 as usize] = 0;
+                now[c] -= 1;
+            } else {
+                during[c] += 1;
+            }
+        }
+        for o in uses {
+            if self.stamp[o.v.0 as usize] != alive && !f.vregs[o.v].is_remat() {
+                self.stamp[o.v.0 as usize] = alive;
+                now[f.class(o.v) as usize] += 1;
+            }
+        }
+        for c in 0..2 {
+            max[c] = max[c].max(now[c]).max(during[c]);
+        }
+    }
+
+    fn relieve(&mut self, f: &mut MFunc, live: &Live, b: MBlock, before: [u32; 2]) -> bool {
+        let range = f.blocks[b].insts.clone();
+        let insts = &f.insts[range.start as usize..range.end as usize];
+        if insts.len() < 4 || insts.len() > LARGEST_BLOCK {
+            return false;
+        }
+        let us = units(insts);
+        let n = us.len();
+        let (preds, mut waiting) = self.graph(f, insts, &us);
 
         let alive = self.next_epoch();
         let mut now = [0u32; 2];
@@ -229,26 +379,7 @@ impl Scheduler {
             let u = ready.swap_remove(best.unwrap().1);
             order.push(u);
             for ins in insts[us[u as usize].from as usize..us[u as usize].to as usize].iter().rev() {
-                let (d, uses) = f.opnds(ins).split_at(ins.ndefs as usize);
-                let mut during = now;
-                for o in d {
-                    let c = f.class(o.v) as usize;
-                    if self.stamp[o.v.0 as usize] == alive {
-                        self.stamp[o.v.0 as usize] = 0;
-                        now[c] -= 1;
-                    } else {
-                        during[c] += 1;
-                    }
-                }
-                for o in uses {
-                    if self.stamp[o.v.0 as usize] != alive && !f.vregs[o.v].is_remat() {
-                        self.stamp[o.v.0 as usize] = alive;
-                        now[f.class(o.v) as usize] += 1;
-                    }
-                }
-                for c in 0..2 {
-                    max[c] = max[c].max(now[c]).max(during[c]);
-                }
+                self.step_back(f, ins, alive, &mut now, &mut max);
             }
             for &p in &preds[u as usize] {
                 waiting[p as usize] -= 1;

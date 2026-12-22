@@ -422,7 +422,25 @@ fn vector_three_operand() {
             }
         }
     }
+    for (n, o) in ops!(VPMULLQ VPSRAVQ VPMINSQ VPMAXSQ VPMINUQ VPMAXUQ VPSLLVW VPSRLVW VPSRAVW VPROLVD VPROLVQ VPRORVD VPRORVQ) {
+        for l in LS {
+            for (a, b, c) in vecs() {
+                t.t(format!("{n} {},{},{}", v(l, a), v(l, b), v(l, c)), |x| x.v3(o, l, a, b, c));
+            }
+        }
+    }
+    for l in LS {
+        for (a, b, c) in vecs() {
+            t.t(format!("vpternlogd {},{},{},0x96", v(l, a), v(l, b), v(l, c)), |x| x.v3i(vop::VPTERNLOGD, l, a, b, c, 0x96));
+            for (n, o) in ops!(VPABSQ VPOPCNTB VPOPCNTW VPOPCNTD VPOPCNTQ) {
+                t.t(format!("{n} {},{}", v(l, a), v(l, b)), |x| x.v2(o, l, a, b));
+            }
+        }
+    }
     let shifts = [
+        ("vprold", VShift::RotateD),
+        ("vprolq", VShift::RotateQ),
+        ("vpsraq", VShift::Qra),
         ("vpsrlw", VShift::Wrl),
         ("vpsraw", VShift::Wra),
         ("vpsllw", VShift::Wll),
