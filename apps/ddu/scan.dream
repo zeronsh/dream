@@ -30,6 +30,7 @@ pub struct Wish {
     dead_links: bool = false
     first_seen: bool = false
     keep_unwanted: bool = false
+    only_total: bool = false
     imported: bool = false
     root: str = ""
 }
@@ -85,11 +86,36 @@ pub struct Kept {
     note: Note = Counted
 }
 
+const NO_PARENT: u32 = u32.MAX
+
 pub struct Made {
-    id: usize
-    folder: Folder
+    id: u32
+    parent: u32
+    depth: u32
+    name_len: u32
     name_at: usize
-    name_len: usize
+    order: u64
+    disk: u64
+    apparent: u64
+    device: u64
+    inode: u64
+    modified: i64
+}
+
+fn made_from(id: usize, folder: Folder, name_at: usize, name_len: usize) -> Made {
+    Made {
+        id: id as u32,
+        parent: if folder.parent == NOWHERE { NO_PARENT } else { folder.parent as u32 },
+        depth: folder.depth as u32,
+        name_len: name_len as u32,
+        name_at,
+        order: folder.order,
+        disk: folder.disk,
+        apparent: folder.apparent,
+        device: folder.device,
+        inode: folder.inode,
+        modified: folder.modified
+    }
 }
 
 pub struct Part {
@@ -293,7 +319,7 @@ impl Worker {
         if known.device != 0 && stat.device != known.device {
             return self.leave_out(wish, entry, OtherDevice)
         }
-        let folder = entry.folder as usize
+        let folder = if wish.only_total && entry.depth > 0 { 1 } else { entry.folder as usize }
         var step: Step = Continue
         if entry.is_folder {
             if known.folders.len > 0 && known.folders.contains((stat.device, stat.inode)) {
@@ -306,6 +332,11 @@ impl Worker {
         }
         let disk = if step is Skip { 0 } else { stat.blocks * 512 }
         self.enter(folder)
+        if entry.is_folder && wish.only_total && entry.depth > 0 {
+            self.folders += 1
+            self.now.disk += disk
+            return step
+        }
         if entry.is_folder {
             let name = if entry.depth == 0 { entry.path } else { entry.name }
             self.add_folder(
@@ -382,23 +413,7 @@ impl Worker {
         needs Alloc
     {
         self.folders += 1
-        self.made.push(Made {
-            id,
-            folder: Folder {
-                parent: folder.parent,
-                order: folder.order,
-                depth: folder.depth,
-                disk: folder.disk,
-                apparent: folder.apparent,
-                device: folder.device,
-                inode: folder.inode,
-                own: folder.own,
-                own_apparent: folder.own_apparent,
-                modified: folder.modified
-            },
-            name_at: self.names.len,
-            name_len: name.len
-        })
+        self.made.push(made_from(id, folder, self.names.len, name.len))
         self.names.extend(name)
     }
 }
@@ -788,7 +803,7 @@ pub fn identities(workers: [Worker]) -> (Vec<(u64, u64)>, Vec<(u64, u64)>)
     var folders: Vec<(u64, u64)> = []
     var files: Vec<(u64, u64)> = []
     for w in workers {
-        for m in w.made { folders.push((m.folder.device, m.folder.inode)) }
+        for m in w.made { folders.push((m.device, m.inode)) }
         for k in w.shared { files.push((k.device, k.inode)) }
     }
     (move folders, move files)
@@ -808,13 +823,24 @@ pub fn gather(workers: [Worker], root: str, wish: Wish, known: Known) -> Tree
 {
     var tree = Tree { root }
     var most = 0usize
-    for w in workers { for m in w.made { most = max(most, m.id + 1) } }
+    for w in workers { for m in w.made { most = max(most, m.id as usize + 1) } }
+    tree.folders = Vec.with_capacity(most)
     for _ in 0..most { tree.folders.push(Folder {}) }
     for w in workers {
         for m in w.made {
-            var folder = m.folder
-            folder.name = w.names[m.name_at..m.name_at + m.name_len]
-            tree.folders[m.id] = folder
+            tree.folders[m.id as usize] = Folder {
+                parent: if m.parent == NO_PARENT { NOWHERE } else { m.parent as usize },
+                order: m.order,
+                depth: m.depth as usize,
+                name: w.names[m.name_at..m.name_at + m.name_len as usize],
+                disk: m.disk,
+                apparent: m.apparent,
+                device: m.device,
+                inode: m.inode,
+                own: m.disk,
+                own_apparent: m.apparent,
+                modified: m.modified
+            }
         }
         tree.file_count += w.files
         tree.link_count += w.links

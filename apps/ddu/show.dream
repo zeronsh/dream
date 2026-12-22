@@ -197,6 +197,24 @@ impl Tree {
     fn rank(self, o: Options, mut rows: Vec<Row>, most: usize)
         needs Alloc
     {
+        let room = min(most, 1 << 40) * 2 + 64
+        if rows.len > room {
+            var (kept, seen) = (room, room)
+            rows[..room].sort_unstable_by(|a, b| self.compare(o, a, b))
+            kept = most
+            while seen < rows.len {
+                let row = rows[seen]
+                seen += 1
+                if most == 0 || self.compare(o, rows[most - 1], row) is Less { continue }
+                rows[kept] = row
+                kept += 1
+                if kept == room {
+                    rows[..room].sort_unstable_by(|a, b| self.compare(o, a, b))
+                    kept = most
+                }
+            }
+            rows.truncate(kept)
+        }
         rows.sort_unstable_by(|a, b| self.compare(o, a, b))
         rows.truncate(most)
     }

@@ -23,6 +23,7 @@ const SPINS: usize = 400
 const EVERYONE: usize = 1 << 20
 const NO_FOLDER: isize = -1
 const LINK_LOOP: i32 = 40
+const OPEN_AT_ONCE: usize = 4096
 
 @derive(Eq, Debug)
 pub enum Kind {
@@ -397,7 +398,7 @@ fn describe(folder: isize, place: usize, follow: bool) -> Stat
 {
     var words = [0u64; 32]
     let into = addr_of_mut(mut words).address()
-    let flags = 0x4000 | 0x1000 | if follow { 0usize } else { 0x100 }
+    let flags = 0x4000 | if follow { 0usize } else { 0x100 }
     let result = sys.describe_fully(folder as usize, place, flags, into)
     if result < 0 { fail -result as i32 }
     let w = addr_of_mut(mut words).load()
@@ -1410,6 +1411,7 @@ impl Walk {
             if try Fs.load(self.global_file) is Ok(text) { global.add_lines(text) }
         }
         let bytes = (size_of<Shared>() + count * size_of<Queue>() + 4095) & ~4095
+        let most_open = min(sys.most_open_files(), OPEN_AT_ONCE)
         let s = int_to_ptr<Shared>(map_memory(bytes))
         let queues = s.address() + size_of<Shared>()
         s.store(Shared {
@@ -1418,7 +1420,7 @@ impl Walk {
             roots: 0,
             global: if global.is_empty() { 0 } else { addr_of(global).address() },
             explicit: if explicit.is_empty() { 0 } else { addr_of(explicit).address() },
-            budget: (sys.most_open_files() * 3 / 4) as u32,
+            budget: (most_open * 3 / 4) as u32,
             rules: self.chosen is Some(_) || !global.is_empty() || !explicit.is_empty(),
             pending: 0,
             padding: [0; 8],
@@ -1451,6 +1453,7 @@ impl Walk {
         self.start<S>(s, mut worker_at.place(), mut state_at.place(), failed, visit)
         worker_at.place().run<S>(self, ALONE, mut state_at.place(), failed, visit)
         if count > 1 && atomic_load(addr_of(s.place().pending)) > 0 {
+            sys.make_room_for_files(most_open)
             par_workers(count, |i| {
                 worker_at
                     .add(i)

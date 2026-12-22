@@ -36,6 +36,11 @@ fn wish_of(o: Options, root: str) -> Wish {
         follow: o.follow,
         dead_links: o.paths_only || o.tree || o.export_to is Some(_),
         first_seen: o.as_du,
+        only_total: o.as_du &&
+            o.total_only &&
+            !o.follow &&
+            o.paths.len == 1 &&
+            o.import_from is None,
         keep_unwanted: o.export_to is Some(_),
         imported: o.import_from is Some(_),
         root
@@ -301,7 +306,6 @@ fn measure(o: Options, rules: Rules) -> i32
         }
         for i in 0..workers.len { workers[i].close() }
         var tree = gather(workers, root, wish, known)
-        let (folders, files) = identities(workers)
         tree.millis = (Clock.now().nanos - started) / 1000000
         if o.export_to is Some(place) {
             if !export_or_say(tree, o, place) { return 2 }
@@ -312,6 +316,7 @@ fn measure(o: Options, rules: Rules) -> i32
         total += if o.apparent { tree.apparent } else { tree.disk }
         if tree.errors > 0 { good = false }
         if known.remembers {
+            let (folders, files) = identities(workers)
             for id in folders { known.folders.insert(id, true) }
             for id in files { known.files.insert(id, true) }
         }
