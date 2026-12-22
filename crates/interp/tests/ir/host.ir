@@ -1,0 +1,24 @@
+global $hi align 1 x6869
+declare @twice(i64) -> i64 fails i32
+func @main(v0: i64) -> i64 {
+b0:
+  v1 = iconst.i64 9
+  v2 = iconst.i64 0
+  v3 = iconst.i64 4096
+  v4 = syscall(v1, v2, v3)
+  v5 = inttoptr.ptr v4
+  v6 = global $hi+0
+  v7 = iconst.i64 2
+  memcopy v5, v6, v7 align 1
+  v8 = addr v5 + 2
+  memcopy v8, v6, v7 align 1
+  v9 = iconst.i64 1
+  v10 = iconst.i64 4
+  v11 = syscall(v9, v9, v5, v10)
+  invoke @twice(v0) ok b1 err b2
+b1(v12: i64):
+  ret v12
+b2(v13: i32):
+  v14 = sext.i64 v13
+  ret v14
+}

@@ -1,4 +1,5 @@
 use dream_interp::diff::*;
+use dream_interp::fuzz::mutate;
 use dream_ir::{BinOp, Inst, Module};
 
 #[test]
@@ -44,4 +45,30 @@ fn miscompiles_are_found_and_reduced() {
 #[test]
 fn compact_preserves_meaning() {
     Campaign::new(5000, 1000).expect_clean(&|c| check_transform(c, &|m| m.bodies.iter_mut().flatten().for_each(|f| f.compact())));
+}
+
+#[test]
+fn both_engines_agree() {
+    Campaign::new(20_000, 3000).expect_clean(&|c| check_native(c, &run_fast));
+}
+
+#[test]
+fn fast_engine_survives_broken_programs() {
+    Campaign::new(40_000, 2000).expect_clean(&|c| {
+        let mut k = c.clone();
+        mutate(k.mem[8] as u64 | (k.mem[17] as u64) << 8, &mut k.module);
+        run_fast_with(&k.module, k.entry, &mut k.mem.clone(), 1_000_000);
+        check_native(&k, &run_fast)
+    });
+}
+
+#[test]
+fn native_differences_are_found() {
+    let c = Campaign { max_failures: 1, reduce: false, ..Campaign::new(0, 50) };
+    let wrong_memory = |m: &Module, f, mem: &mut [u8]| {
+        let r = run_fast(m, f, mem);
+        mem[900] ^= 1;
+        r
+    };
+    assert!(!c.run(&|c| check_native(c, &wrong_memory)).is_empty());
 }

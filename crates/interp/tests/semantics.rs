@@ -174,39 +174,9 @@ fn fuel_and_depth() {
     trapped(run("func @f() {\nb0:\n call @f()\n ret\n}", &[]), TrapCode::StackOverflow);
 }
 
-pub const FIBERS: &str = "
-func @task(v0: i64) {
-b0:
-  v1 = threadptr
-  jump b1(v0)
-b1(v2: i64):
-  v3 = load.ptr v1 + 32 align 8
-  v4 = iconst.i64 100
-  v5 = add v2, v4
-  v6 = addr v1 + 24
-  v7 = switchstack v6, v3, v5
-  jump b1(v7)
-}
-func @f(v0: i64) -> i64 {
-  slot s0 256 align 16
-b0:
-  v1 = slotaddr s0+128
-  v2 = iconst.i64 48
-  v3 = iconst.i8 0
-  memset v1, v3, v2 align 8
-  v4 = funcaddr @task
-  store v4, v1 + 48 align 8
-  v5 = threadptr
-  v6 = addr v5 + 32
-  v7 = switchstack v6, v1, v0
-  v8 = load.ptr v5 + 24 align 8
-  v9 = switchstack v6, v8, v7
-  ret v9
-}";
-
 #[test]
 fn switch_stack() {
-    assert_eq!(run(FIBERS, &[Val::i64(1)]), Outcome::Returned(vec![Val::i64(201)]));
+    assert_eq!(run(&include_str!("ir/fibers.ir").replace("@main", "@f"), &[Val::i64(1)]), Outcome::Returned(vec![Val::i64(201)]));
 }
 
 #[test]

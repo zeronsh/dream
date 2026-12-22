@@ -1,3 +1,4 @@
+use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
 use crate::machine::{Event, Machine, NoHost};
 use crate::reduce::reduce;
@@ -8,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub const FUZZ_LIMITS: Limits = Limits { fuel: 2_000_000, memory: 64 << 20, depth: 200 };
+pub const FUZZ_LIMITS: Limits = Limits { fuel: 2_000_000, memory: 64 << 20, depth: 200, stack: 1 << 16 };
 
 #[derive(Clone, Debug)]
 pub struct Run {
@@ -140,6 +141,21 @@ pub fn check_native(c: &Case, exec: &dyn Fn(&Module, FuncId, &mut [u8]) -> Nativ
         Some(i) => Err(format!("memory differs at byte {i}: interpreter {:02x?}, native {:02x?}", &want.mem[i / 8 * 8..i / 8 * 8 + 8], &after.mem[i / 8 * 8..i / 8 * 8 + 8])),
         None => Ok(()),
     }
+}
+
+pub fn run_fast(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
+    run_fast_with(m, f, mem, FUZZ_LIMITS.fuel * 100)
+}
+pub fn run_fast_with(m: &Module, f: FuncId, mem: &mut [u8], fuel: u64) -> Native {
+    let mut vm = Vm::with(m, Limits { fuel, ..FUZZ_LIMITS }, Box::new(NoHost));
+    let p = vm.buffer(mem).unwrap();
+    let r = match vm.call(f, &[p]) {
+        Outcome::Returned(v) => Native::Returned(v[0].as_i64()),
+        Outcome::Trapped(c, _) => Native::Trapped(Some(c)),
+        o => Native::Crashed(format!("{o:?}")),
+    };
+    mem.copy_from_slice(vm.read(p, mem.len() as u64).unwrap());
+    r
 }
 
 #[derive(Clone, Debug)]

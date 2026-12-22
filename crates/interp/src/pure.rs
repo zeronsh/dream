@@ -1,0 +1,186 @@
+use crate::sem;
+use crate::val::*;
+use dream_ir::*;
+
+pub fn eval(f: &Function, op: &Inst, ty: Type, get: impl Fn(Value) -> Val) -> Res<(Val, Val)> {
+    use Inst::*;
+    let mut second = Val::new(Type::B1, 0);
+    let first = match *op {
+        Iconst(ty, v) => Val::new(ty, v as u64 & sem::mask(ty.scalar_bits())),
+        Fconst(ty, b) => Val::new(ty, b & sem::mask(ty.scalar_bits())),
+        Vconst(ty, c) => Val::from_bytes(ty, &f.consts[c]),
+        Bin(op, a, b) => bin(op, get(a), get(b))?,
+        Un(op, a) => un(op, get(a)),
+        Cast(op, ty, a) => cast(op, ty, get(a)),
+        Cmp(cc, a, b) => cmp(cc, ty, get(a), get(b)),
+        Fcmp(cc, a, b) => fcmp(cc, ty, get(a), get(b)),
+        Select(c, a, b) => select(get(c), get(a), get(b))?,
+        Fma(a, b, c) => {
+            let (a, b, c) = (get(a), get(b), get(c));
+            Val::build(ty, |i| (sem::fma(ty, a.lane(i), b.lane(i), c.lane(i)), whole(ty, a.lane_undef(i) | b.lane_undef(i) | c.lane_undef(i))))
+        }
+        Ck(op, a, b) => {
+            let (a, b) = (get(a), get(b));
+            if a.is_undef() || b.is_undef() {
+                return ub("checked arithmetic on an uninitialized value");
+            }
+            let (v, o) = sem::ovf(op, ty.scalar_bits(), a.w[0], b.w[0]);
+            if o {
+                return Err(Stop::Trap(TrapCode::Overflow));
+            }
+            Val::new(ty, v)
+        }
+        Ovf(op, a, b) => {
+            let (a, b) = (get(a), get(b));
+            let u = a.is_undef() || b.is_undef();
+            let (v, o) = sem::ovf(op, ty.scalar_bits(), a.w[0], b.w[0]);
+            second = if u { Val::uninit(Type::B1) } else { Val::b1(o) };
+            Val::build(ty, |_| (v, sem::bin_undef(op.wrapping(), ty, a.w[0], a.undef[0], b.w[0], b.undef[0])))
+        }
+        MulWide(s, a, b) => {
+            let (a, b) = (get(a), get(b));
+            let (lo, hi) = sem::mul_wide(s, a.w[0], b.w[0]);
+            let u = a.is_undef() || b.is_undef();
+            second = if u { Val::uninit(Type::I64) } else { Val::i64(hi as i64) };
+            Val::build(ty, |_| (lo, sem::bin_undef(BinOp::Mul, ty, a.w[0], a.undef[0], b.w[0], b.undef[0])))
+        }
+        Addr { base, index, scale, disp } => {
+            let mut p = get(base);
+            let mut d = disp as i64 as u64;
+            if index.is_some() {
+                let ix = get(index);
+                d = d.wrapping_add(ix.w[0].wrapping_mul(scale as u64));
+                if ix.is_undef() {
+                    p.undef[0] = u64::MAX;
+                }
+            }
+            offset(p, d as i64)
+        }
+        Splat(ty, a) => {
+            let a = get(a);
+            Val::build(ty, |_| (a.w[0], a.undef[0]))
+        }
+        Extract(a, l) => {
+            let a = get(a);
+            Val::build(ty, |_| (a.lane(l as u32), a.lane_undef(l as u32)))
+        }
+        Insert(a, x, l) => {
+            let (mut a, x) = (get(a), get(x));
+            a.set_lane(l as u32, x.w[0]);
+            a.set_lane_undef(l as u32, x.undef[0]);
+            a
+        }
+        Shuffle(a, b, c) => {
+            let (a, b) = (get(a), get(b));
+            let lanes = a.ty.lanes();
+            Val::build(ty, |i| {
+                let k = f.consts[c][i as usize] as u32;
+                if k < lanes { (a.lane(k), a.lane_undef(k)) } else { (b.lane(k - lanes), b.lane_undef(k - lanes)) }
+            })
+        }
+        ShuffleBytes(a, ix) => {
+            let (a, ix) = (get(a), get(ix));
+            Val::build(ty, |i| {
+                let (k, u) = (ix.lane(i), ix.lane_undef(i));
+                let from = i & !15 | (k & 15) as u32;
+                if u != 0 {
+                    (0, 0xff)
+                } else if k & 0x80 != 0 {
+                    (0, 0)
+                } else {
+                    (a.lane(from), a.lane_undef(from))
+                }
+            })
+        }
+        Reduce(op, a) => reduce(op, get(a)),
+        BlackBox(a) => get(a),
+        _ => return Err(Stop::Unsupported(format!("{op:?} is not a pure operation"))),
+    };
+    Ok((first, second))
+}
+
+pub fn natural(ty: Type) -> u8 {
+    ty.bytes().trailing_zeros() as u8
+}
+pub fn whole(ty: Type, u: u64) -> u64 {
+    if u == 0 { 0 } else { sem::mask(ty.scalar_bits()) }
+}
+pub fn offset(mut p: Val, d: i64) -> Val {
+    p.w[0] = p.w[0].wrapping_add(d as u64);
+    p
+}
+
+pub fn bin(op: BinOp, a: Val, b: Val) -> Res<Val> {
+    let ty = a.ty;
+    if op.is_div() {
+        for i in 0..ty.lanes() {
+            let n = ty.scalar_bits();
+            let signed = matches!(op, BinOp::SDiv | BinOp::SRem);
+            let maybe_min = a.lane_undef(i) != 0 || a.lane(i) == 1 << (n - 1);
+            if b.lane_undef(i) != 0 || b.lane(i) == 0 || signed && maybe_min && b.lane(i) == sem::mask(n) {
+                return ub(format!("undefined division: {op} {:?}, {:?}", a, b));
+            }
+        }
+    }
+    Ok(Val::build(ty, |i| {
+        let (x, y) = (a.lane(i), b.lane(i));
+        (sem::bin(op, ty, x, y).unwrap_or(0), sem::bin_undef(op, ty, x, a.lane_undef(i), y, b.lane_undef(i)))
+    }))
+}
+pub fn un(op: UnOp, a: Val) -> Val {
+    if op == UnOp::MoveMask {
+        let top = a.ty.scalar_bits() - 1;
+        let bits = |get: &dyn Fn(u32) -> u64| (0..a.ty.lanes()).fold(0, |m, i| m | (get(i) >> top & 1) << i);
+        return Val::build(Type::I32, |_| (bits(&|i| a.lane(i)), bits(&|i| a.lane_undef(i))));
+    }
+    Val::build(a.ty, |i| (sem::un(op, a.ty, a.lane(i)), sem::un_undef(op, a.ty, a.lane_undef(i))))
+}
+pub fn cast(op: CastOp, to: Type, a: Val) -> Val {
+    if op == CastOp::Bitcast {
+        return Val { ty: to, prov: 0, w: a.w, undef: a.undef };
+    }
+    Val::build(to, |i| (sem::cast(op, a.ty, to, a.lane(i)), sem::cast_undef(op, a.ty, to, a.lane_undef(i))))
+}
+pub fn cmp(cc: Cc, ty: Type, a: Val, b: Val) -> Val {
+    let m = sem::mask(ty.scalar_bits());
+    let bits = a.ty.scalar_bits();
+    Val::build(ty, |i| {
+        let (x, y) = (a.lane(i), b.lane(i));
+        let u = sem::cmp_undef(cc, x, a.lane_undef(i), y, b.lane_undef(i));
+        (if sem::cmp(cc, bits, x, y) { m } else { 0 }, if u { m } else { 0 })
+    })
+}
+pub fn fcmp(cc: Fcc, ty: Type, a: Val, b: Val) -> Val {
+    let m = sem::mask(ty.scalar_bits());
+    Val::build(ty, |i| (if sem::fcmp(cc, a.ty, a.lane(i), b.lane(i)) { m } else { 0 }, whole(ty, a.lane_undef(i) | b.lane_undef(i))))
+}
+pub fn select(c: Val, a: Val, b: Val) -> Res<Val> {
+    if c.ty == Type::B1 {
+        if c.is_undef() {
+            return Ok(Val::uninit(a.ty));
+        }
+        return Ok(if c.w[0] != 0 { a } else { b });
+    }
+    let m = sem::mask(c.ty.scalar_bits());
+    if (0..c.ty.lanes()).any(|i| c.lane_undef(i) == 0 && c.lane(i) != 0 && c.lane(i) != m) {
+        return ub("vector select with a mask lane that is neither all ones nor zero");
+    }
+    Ok(Val::build(a.ty, |i| {
+        if c.lane_undef(i) != 0 {
+            (0, sem::mask(a.ty.scalar_bits()))
+        } else if c.lane(i) != 0 {
+            (a.lane(i), a.lane_undef(i))
+        } else {
+            (b.lane(i), b.lane_undef(i))
+        }
+    }))
+}
+pub fn reduce(op: RedOp, a: Val) -> Val {
+    let (ty, op) = (a.ty.scalar(), sem::red(op));
+    let mut v: Vec<(u64, u64)> = (0..a.ty.lanes()).map(|i| (a.lane(i), a.lane_undef(i))).collect();
+    while v.len() > 1 {
+        let h = v.len() / 2;
+        v = (0..h).map(|i| (sem::bin(op, ty, v[i].0, v[i + h].0).unwrap(), sem::bin_undef(op, ty, v[i].0, v[i].1, v[i + h].0, v[i + h].1))).collect();
+    }
+    Val::build(ty, |_| v[0])
+}

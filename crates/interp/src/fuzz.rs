@@ -640,6 +640,11 @@ impl Gen<'_> {
     }
     fn place(&mut self, r: Region, bytes: u32, align: u32) -> (Value, i32, u32, bool) {
         let base = self.base(r);
+        if self.r.chance(4) {
+            let n = self.r.below(r.size as usize + 1) as i64;
+            let n = self.iconst(Type::I64, n);
+            self.eff(Inst::Valid(base, n));
+        }
         let align = align.min(r.align);
         let last = (r.size - bytes) / align;
         if self.r.chance(45) || last == 0 {
@@ -1606,6 +1611,30 @@ fn shuffle_blocks(r: &mut Rng, f: &mut Function) {
         for k in 0..f.blocks[b].params.len() {
             let v = f.blocks[b].params[k];
             f.values[v].def = Def::Param(b, k as u32);
+        }
+    }
+}
+
+pub fn mutate(seed: u64, m: &mut Module) {
+    let mut r = Rng::new(seed);
+    for f in m.bodies.iter_mut().flatten() {
+        for _ in 0..r.below(6) {
+            let live: Vec<InstId> = f.blocks.iter().flat_map(|b| b.insts.iter().copied()).collect();
+            if live.is_empty() {
+                continue;
+            }
+            let i = r.pick(&live);
+            match &mut f.insts[i].op {
+                Inst::Iconst(ty, c) => *c = crate::sem::sx(r.int(ty.scalar_bits()), ty.scalar_bits().max(8)),
+                Inst::Load(_, _, o, _) | Inst::Store(_, _, o, _) | Inst::SlotAddr(_, o) | Inst::GlobalAddr(_, o) => *o = r.int(32) as i32,
+                Inst::Addr { scale, disp, .. } => {
+                    *disp = r.int(32) as i32;
+                    *scale = (r.int(20) as u32).max(1);
+                }
+                Inst::Check(c, _) => f.insts[i].op = Inst::Assume(*c),
+                Inst::Ck(o, a, b) => f.insts[i].op = Inst::Bin(o.wrapping(), *a, *b),
+                _ => {}
+            }
         }
     }
 }

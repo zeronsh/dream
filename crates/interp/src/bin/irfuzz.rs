@@ -1,14 +1,16 @@
 use dream_base::FxHashMap;
-use dream_interp::Outcome;
+use dream_interp::{Machine, Outcome, Val, Vm};
 use dream_interp::diff::*;
+use dream_interp::fuzz::{Case, mutate};
+use dream_ir::{parse::parse_module, verify};
 use std::time::Instant;
 
-const USAGE: &str = "usage: irfuzz gen SEED | run SEED | stats COUNT [FIRST] | self COUNT [FIRST]";
+const USAGE: &str = "usage: irfuzz gen SEED | run SEED | stats COUNT [FIRST] | self COUNT [FIRST] | fast COUNT [FIRST] | mutants COUNT [FIRST] | bench FILE [N]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, d: u64| args.get(i).map_or(d, |s| s.parse().unwrap_or_else(|_| fail(&format!("not a number: {s}"))));
-    let count = num(1, 1000);
+    let count = if args.first().is_some_and(|a| a == "bench") { 0 } else { num(1, 1000) };
     let campaign = Campaign::new(num(2, 0), count);
     let start = Instant::now();
     match args.first().map(|s| s.as_str()) {
@@ -20,8 +22,48 @@ fn main() {
         }
         Some("stats") => stats(&campaign),
         Some("self") => report(&campaign, campaign.run(&|c| well_defined(c).map(|_| ())), start),
+        Some("fast") => report(&campaign, campaign.run(&|c| check_native(c, &run_fast)), start),
+        Some("mutants") => report(&campaign, campaign.run(&mutant), start),
+        Some("bench") => bench(args.get(1).unwrap_or_else(|| fail(USAGE)), num(2, 100)),
         _ => fail(USAGE),
     }
+}
+
+fn mutant(c: &Case) -> Result<(), String> {
+    let mut k = c.clone();
+    mutate(c.mem.iter().fold(0, |h: u64, b| h.wrapping_mul(31).wrapping_add(*b as u64)), &mut k.module);
+    if verify::module(&k.module).is_err() {
+        return Ok(());
+    }
+    run_fast_with(&k.module, k.entry, &mut k.mem.clone(), 1_000_000);
+    check_native(&k, &run_fast)
+}
+
+fn bench(path: &str, n: u64) {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
+    let m = parse_module(&text).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
+    verify::module(&m).unwrap_or_else(|e| fail(&e));
+    let f = m.find("main").unwrap_or_else(|| fail("no @main"));
+    let steps = |n: u64| {
+        let mut k = Machine::new(&m);
+        let t = Instant::now();
+        let o = k.call(f, &[Val::i64(n as i64)]);
+        (k.limits.fuel - k.fuel, t.elapsed().as_secs_f64(), o)
+    };
+    let (small, large) = (n / 100, n / 100 * 2);
+    let ((a, _, _), (b, slow, _)) = (steps(small), steps(large));
+    let total = a as f64 + (b - a) as f64 * (n - small) as f64 / (large - small) as f64;
+    let mut best = f64::MAX;
+    for _ in 0..5 {
+        let mut vm = Vm::new(&m);
+        let t = Instant::now();
+        let o = vm.call(f, &[Val::i64(n as i64)]);
+        best = best.min(t.elapsed().as_secs_f64());
+        if !matches!(o, Outcome::Returned(_)) {
+            fail(&format!("{o:?}"));
+        }
+    }
+    println!("{path}: fast {:.0}M instructions/s, checked {:.0}M instructions/s", total / best / 1e6, b as f64 / slow / 1e6);
 }
 
 fn fail(m: &str) -> ! {

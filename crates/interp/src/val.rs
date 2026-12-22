@@ -192,9 +192,10 @@ pub struct Limits {
     pub fuel: u64,
     pub memory: u64,
     pub depth: u32,
+    pub stack: u64,
 }
 impl Default for Limits {
     fn default() -> Self {
-        Limits { fuel: 1 << 32, memory: 1 << 30, depth: 1 << 16 }
+        Limits { fuel: 1 << 32, memory: 1 << 30, depth: 1 << 16, stack: 16 << 20 }
     }
 }
