@@ -51,7 +51,10 @@ pub fn is_current(store: &Store, key: Hash128) -> bool {
 }
 
 pub fn record(store: &Store, key: Hash128, sources: &[Stamp], output: &Path) {
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    record_at(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default(), store, key, sources, output);
+}
+
+fn record_at(now: Duration, store: &Store, key: Hash128, sources: &[Stamp], output: &Path) {
     let settled = |s: &Stamp| s.state.is_none_or(|f| Duration::new(f.modified.0.max(0) as u64, f.modified.1 as u32) + TIMESTAMP_GRANULARITY < now);
     if !sources.iter().all(settled) {
         return;
@@ -75,10 +78,11 @@ mod tests {
         let write = |path: &Path, text: &str| std::fs::write(path, text).unwrap();
         let id = Hash128(5, 6);
         let current = || is_current(&Store::open(dir.join("store"), id), id);
-        let build = || {
+        let written = || FileState::of(&source).map(|f| Duration::new(f.modified.0 as u64, f.modified.1 as u32)).unwrap();
+        let build = |after: Duration| {
             let store = Store::open(dir.join("store"), id);
             let stamps = [&source, &absent].map(|p| Stamp { path: p.clone(), state: FileState::of(p) });
-            record(&store, id, &stamps, &output);
+            record_at(written() + after, &store, id, &stamps, &output);
             store.commit().unwrap();
         };
         let changes: [&dyn Fn(); 5] = [&|| write(&source, "same"), &|| write(&source, "longer text"), &|| std::fs::remove_file(&source).unwrap(), &|| write(&absent, ""), &|| write(&output, "other")];
@@ -87,11 +91,11 @@ mod tests {
             let _ = std::fs::remove_file(&absent);
             write(&source, "text");
             write(&output, "program");
-            build();
+            build(TIMESTAMP_GRANULARITY / 2);
             assert!(!current(), "a source written just before the build could still change unnoticed");
-            std::thread::sleep(TIMESTAMP_GRANULARITY * 2);
-            build();
+            build(TIMESTAMP_GRANULARITY * 2);
             assert!(current());
+            std::thread::sleep(TIMESTAMP_GRANULARITY);
             change();
             assert!(!current());
         }
