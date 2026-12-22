@@ -516,7 +516,13 @@ impl Gen<'_> {
                 } else {
                     self.val(Type::B1)
                 };
-                let (a, b) = (self.val(ty), self.val(ty));
+                let (mut a, b) = (self.val(ty), self.val(ty));
+                if vector && self.r.chance(40) {
+                    let op = self.r.pick(&[BinOp::Add, BinOp::Or, BinOp::Xor, BinOp::Sub]);
+                    let (x, y) = if self.r.chance(50) { (a, b) } else { (b, a) };
+                    a = self.raw(Inst::Bin(op, x, y));
+                }
+                let (a, b) = if self.r.chance(50) { (a, b) } else { (b, a) };
                 self.ins(Inst::Select(c, a, b));
             }
             4 => {
@@ -645,6 +651,12 @@ impl Gen<'_> {
                     } as u8)
                     .collect();
                 let c = self.f.consts.push(idx);
+                if s.is_int() && self.r.chance(25) {
+                    let parts = [a, b].map(|x| self.raw(Inst::Shuffle(x, x, c)));
+                    let op = self.r.pick(&[BinOp::And, BinOp::AndNot]);
+                    self.ins(Inst::Bin(op, parts[0], parts[1]));
+                    return;
+                }
                 self.ins(Inst::Shuffle(a, b, c));
             }
             5 => {
@@ -681,6 +693,13 @@ impl Gen<'_> {
                 let t = to.vec(ty.lanes());
                 let min = if self.c.tiny_vectors { 2 } else if self.c.small_vectors { 8 } else { 16 };
                 if to == s || t.bytes() > self.widest() || t.bytes() < min || !self.c.floats && to.is_float() {
+                    return;
+                }
+                if s.is_int() && to.is_int() && to.bytes() > s.bytes() && self.r.chance(25) {
+                    let b = self.val(ty);
+                    let parts = [a, b].map(|x| self.raw(Inst::Cast(CastOp::Sext, t, x)));
+                    let op = self.r.pick(&[BinOp::And, BinOp::AndNot]);
+                    self.ins(Inst::Bin(op, parts[0], parts[1]));
                     return;
                 }
                 self.convert(a, t);
