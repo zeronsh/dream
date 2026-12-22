@@ -108,7 +108,9 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     if diagnostics::report(std::mem::take(&mut loaded.diags), &loaded.sources) {
         return Ok(Built::Nothing);
     }
-    build_program(o, &loaded, &output, timings)?;
+    if !build_program(o, &mut loaded, &output, timings)? {
+        return Ok(Built::Nothing);
+    }
     if let (Some(store), Some(key)) = (store, build_key) {
         fingerprint::record(&store, key, &loaded.stamps, &output);
         store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
@@ -116,6 +118,14 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     Ok(Built::Program(output))
 }
 
-fn build_program(_o: &Options, _loaded: &Loaded, _output: &Path, _timings: &mut Timings) -> Result<(), String> {
-    Err("type checking is not part of this compiler yet".into())
+fn build_program(o: &Options, loaded: &mut Loaded, _output: &Path, timings: &mut Timings) -> Result<bool, String> {
+    let (program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, Default::default()));
+    timings.work(program.bodies.iter().flatten().count(), "bodies");
+    if o.emit.contains(&Emit::Thir) {
+        print!("{}", dream_sema::print::user_program(&program, &loaded.sources));
+    }
+    if diagnostics::report(diags, &loaded.sources) && o.command == Command::Check {
+        return Ok(false);
+    }
+    Err("borrow checking is not part of this compiler yet".into())
 }
