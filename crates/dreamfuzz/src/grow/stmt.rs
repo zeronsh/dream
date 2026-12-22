@@ -52,7 +52,8 @@ impl Grow {
                     return Some(Stmt::Return(None));
                 }
                 let e = self.own(&ty, true, 1);
-                Some(Stmt::Return(Some(self.outliving(e, &ty))))
+                let e = self.outliving(e, &ty);
+                Some(Stmt::Return(Some(self.promised(e))))
             }
             _ => None,
         }
@@ -73,7 +74,7 @@ impl Grow {
         self.f.budget = self.f.budget.saturating_sub(1);
         let d = d.min(3);
         let calm = self.f.calm > 0;
-        let made = match self.d.weighted(&[24, 16, 14, 9, 8, 5, 5, 11, 4, 6, 3, 3, 3, 2, if self.f.effects.io { 9 } else { 0 }]) {
+        let made = match self.d.weighted(&[24, 16, 14, 9, 8, 5, 5, 11, 4, 6, 3, 3, 3, 2, if self.f.effects.io { 9 } else { 0 }, 2]) {
             0 => Some(self.let_stmt(d)),
             1 => self.assign(d),
             2 => self.mutate(out, d),
@@ -100,6 +101,7 @@ impl Grow {
             12 if !calm => self.each(d.min(1)).map(Stmt::Expr),
             13 => self.revive(),
             14 if self.d.chance(60) => Some(Stmt::Pause),
+            15 => self.kernel(out),
             14 => {
                 let one = |g: &mut Self| Some(g.any_ty(1, false)).filter(|t| g.heapless(t));
                 let (a, b) = (one(self), one(self));
@@ -470,7 +472,8 @@ impl Grow {
                     Some(g.looped(|g, label| {
                         g.scoped(|g| {
                             let pat = g.pattern(&flow.item, &flow.origins, false, 1).0;
-                            Stmt::For { pat, over: Over::Chain(flow.chain), body: g.then(n, d - 1), label }
+                            let over = if g.d.chance(30) { Over::Stepped(flow.chain) } else { Over::Chain(flow.chain) };
+                            Stmt::For { pat, over, body: g.then(n, d - 1), label }
                         })
                     }))
                 })

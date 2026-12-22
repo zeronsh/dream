@@ -176,7 +176,7 @@ impl Grow {
             return self.made(ty, demand, d);
         }
         let e = self.made(ty, true, d);
-        if matches!(e.kind, Kind::Local(_) | Kind::Moved(_) | Kind::Const(_) | Kind::Field(..) | Kind::Index(..) | Kind::Clone(_) | Kind::Call(_, _, Handle::Plain | Handle::Question)) { e } else { self.annotated(ty, e) }
+        if matches!(e.kind, Kind::Local(_) | Kind::Moved(_) | Kind::Const(_) | Kind::Field(..) | Kind::Index(..) | Kind::Clone(_) | Kind::Call(_, _, Handle::Plain | Handle::Question | Handle::Convert(_))) { e } else { self.annotated(ty, e) }
     }
 
     fn made(&mut self, ty: &Ty, demand: bool, d: usize) -> Expr {
@@ -678,7 +678,11 @@ impl Grow {
                 (Ty::Slice(x), Ty::Vec(y) | Ty::Array(y, _) | Ty::Slice(y)) => x == y,
                 (a, b) => a == b,
             };
-            let all: Vec<_> = self.paths(true, &fits).into_iter().filter(|p| !exclusive.contains(&p.root)).collect();
+            let all: Vec<_> = {
+                let origins = |l: usize| self.f.locals.get(l).map_or(&[][..], |l| &l.origins);
+                let apart = |p: &super::scope::Path| exclusive.iter().all(|l| *l != p.root && !origins(p.root).contains(l) && !origins(*l).contains(&p.root));
+                self.paths(true, &fits).into_iter().filter(apart).collect()
+            };
             let p = self.d.maybe(&all)?;
             exclusive.push(p.root);
             let place = self.calmly(|g| g.place(&p));
@@ -818,6 +822,13 @@ impl Grow {
         let error_ty = Ty::Named(error, vec![]);
         let handle = match self.d.below(4) {
             _ if self.f.effects.fails == Some(error) && self.f.lambdas == 0 && self.f.yields.is_none() && self.d.chance(40) => Handle::Question,
+            _ if self.f.lambdas == 0
+                && self.f.yields.is_none()
+                && let Some(f) = self.p.froms.iter().position(|f| f.from == error && Some(f.to) == self.f.effects.fails)
+                && self.d.chance(70) =>
+            {
+                Handle::Convert(f)
+            }
             0 => Handle::Else(self.handled(ty, demand, d)),
             1 => self.scoped(|g| {
                 let l = g.declare(&error_ty, Bind::View, vec![]);

@@ -183,6 +183,7 @@ pub struct Function {
     pub attribute: Option<&'static str>,
     pub method: bool,
     pub requires: Option<Expr>,
+    pub ensures: Option<i128>,
 }
 
 #[derive(Clone)]
@@ -200,6 +201,13 @@ pub struct ImplDef {
     pub of: usize,
     pub ty: Ty,
     pub methods: Vec<Option<Function>>,
+}
+
+#[derive(Clone)]
+pub struct FromDef {
+    pub from: usize,
+    pub to: usize,
+    pub body: Function,
 }
 
 #[derive(Clone)]
@@ -235,6 +243,7 @@ pub struct Program {
     pub consts: Vec<ConstDef>,
     pub traits: Vec<TraitDef>,
     pub impls: Vec<ImplDef>,
+    pub froms: Vec<FromDef>,
     pub services: Vec<ServiceDef>,
     pub handlers: Vec<HandlerDef>,
     pub functions: Vec<Function>,
@@ -276,6 +285,7 @@ pub enum Over {
     Elements(Expr),
     Exclusive(Expr),
     Chain(Chain),
+    Stepped(Chain),
 }
 
 #[derive(Clone)]
@@ -419,6 +429,7 @@ pub struct Lambda {
 pub enum Handle {
     Plain,
     Question,
+    Convert(usize),
     Else(Block),
     Catch(Vec<Arm>),
     CatchAll(usize, Block),

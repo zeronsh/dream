@@ -459,7 +459,7 @@ impl<'p> Eval<'p> {
                     }
                 }
             }
-            Over::Chain(c) => {
+            Over::Chain(c) | Over::Stepped(c) => {
                 let home = self.frame;
                 let token = self.token();
                 let r = self.chain(c, &mut |s, v| {
@@ -934,6 +934,10 @@ impl<'p> Eval<'p> {
         };
         match handle {
             Handle::Plain | Handle::Question => Err(Ctl::Fail(error)),
+            Handle::Convert(f) => {
+                let new = self.function(&self.p.froms[*f].body, Bound::default(), vec![error], None)?.0;
+                Err(Ctl::Fail(new))
+            }
             Handle::Else(b) => self.plain_block(b),
             Handle::Catch(arms) => self.select(arms, &error),
             Handle::CatchAll(l, b) => {

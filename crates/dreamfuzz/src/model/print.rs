@@ -40,6 +40,15 @@ pub fn program(p: &Program) -> String {
     for i in &p.impls {
         x.impl_def(i);
     }
+    for f in &p.froms {
+        let _ = write!(x.out, "impl From<{}> for {} {{", type_name(f.from), type_name(f.to));
+        x.depth += 1;
+        x.line();
+        x.function("from", &f.body, vec![]);
+        x.depth -= 1;
+        x.line();
+        x.out.push_str("}\n\n");
+    }
     for (i, s) in p.services.iter().enumerate() {
         x.service(i, s);
     }
@@ -400,6 +409,10 @@ impl Printer<'_> {
             self.out.push_str("requires ");
             self.expr(e, 0);
         }
+        if let Some(k) = f.ensures {
+            self.line();
+            let _ = write!(self.out, "ensures result < {k}");
+        }
         self.depth -= 1;
         self.line();
         let method = std::mem::replace(&mut self.method, f.method);
@@ -493,6 +506,18 @@ impl Printer<'_> {
                 self.out.push_str("loop ");
                 self.block(body);
             }
+            Stmt::For { pat, over: Over::Stepped(c), body, label } => {
+                self.tasks += 1;
+                let name = format!("steps{}", self.tasks);
+                let _ = write!(self.out, "var {name} = ");
+                self.chain(c);
+                self.line();
+                self.label(label);
+                let _ = write!(self.out, "while {name}.next() is Some(");
+                self.pat(pat);
+                self.out.push_str(") ");
+                self.block(body);
+            }
             Stmt::For { pat, over, body, label } => {
                 self.label(label);
                 self.out.push_str("for ");
@@ -508,7 +533,7 @@ impl Printer<'_> {
                         p.out.push_str("mut ");
                         p.expr(e, POSTFIX);
                     }
-                    Over::Chain(c) => p.chain(c),
+                    Over::Chain(c) | Over::Stepped(c) => p.chain(c),
                 });
                 self.out.push(' ');
                 self.block(body);
@@ -871,8 +896,8 @@ impl Printer<'_> {
             Kind::ElseValue(..) | Kind::MapTasks(..) => HANDLED,
             Kind::Struct(..) | Kind::Variant(..) if self.head => 0,
             Kind::Call(callee, args, handle) => match handle {
-                Handle::Plain | Handle::Question if self.head && matches!(args.last(), Some(Arg::Lambda(_))) => POSTFIX,
-                Handle::Plain | Handle::Question => POSTFIX,
+                Handle::Plain | Handle::Question | Handle::Convert(_) if self.head && matches!(args.last(), Some(Arg::Lambda(_))) => POSTFIX,
+                Handle::Plain | Handle::Question | Handle::Convert(_) => POSTFIX,
                 Handle::Try => 0,
                 _ if matches!(callee, Callee::Local(_)) => HANDLED,
                 _ => HANDLED,
@@ -1132,7 +1157,7 @@ impl Printer<'_> {
         }
         match handle {
             Handle::Plain | Handle::Try => {}
-            Handle::Question => self.out.push('?'),
+            Handle::Question | Handle::Convert(_) => self.out.push('?'),
             Handle::Else(b) => {
                 self.out.push_str(" else ");
                 self.short_block(b);

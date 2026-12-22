@@ -1,6 +1,7 @@
 mod chain;
 mod expr;
 mod items;
+mod kernel;
 mod repair;
 mod scope;
 mod stmt;
@@ -37,6 +38,15 @@ pub fn program(seed: u64) -> Program {
 impl Grow {
     pub fn int_ty(&mut self) -> Ty {
         Ty::Int(IntTy::ALL[self.d.weighted(&[20, 14, 14, 12, 16, 12, 6, 6, 6, 4])])
+    }
+    fn key_ty(&mut self) -> Ty {
+        let named: Vec<Ty> = (0..self.p.types.len()).filter(|t| self.p.types[*t].generics == 0).map(|t| Ty::Named(t, vec![])).filter(|t| self.p.ordered(t) && self.p.copies(t) && !self.p.views(t)).collect();
+        if self.d.chance(20)
+            && let Some(t) = self.d.maybe(&named)
+        {
+            return t;
+        }
+        self.d.pick(&[Ty::I64, Ty::U32, Ty::Int(IntTy::U8), Ty::Text, Ty::Char, Ty::Tuple(vec![Ty::Int(IntTy::U8), Ty::Bool])])
     }
     pub fn any_error(&mut self) -> Option<usize> {
         self.d.maybe(&self.errors)
@@ -97,7 +107,7 @@ impl Grow {
                 2 => Ty::Array(Box::new(self.any_ty(below, views)), self.d.pick(&[1, 2, 3, 4, 7])),
                 3 => self.any_ty(below, false).vec(),
                 4 => Ty::Text,
-                5 => Ty::Map(Box::new(self.d.pick(&[Ty::I64, Ty::U32, Ty::Int(IntTy::U8), Ty::Text])), Box::new(self.scalar())),
+                5 => Ty::Map(Box::new(self.key_ty()), Box::new(self.scalar())),
                 6 => Ty::Str,
                 _ => Ty::Slice(Box::new(self.scalar())),
             },

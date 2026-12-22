@@ -24,6 +24,7 @@ pub fn bodies(p: &mut Program) -> Vec<&mut Block> {
     let mut all: Vec<&mut Block> = vec![];
     all.extend(p.traits.iter_mut().flat_map(|t| &mut t.methods).filter_map(|m| m.default.as_mut()).map(|f| &mut f.body));
     all.extend(p.impls.iter_mut().flat_map(|i| &mut i.methods).flatten().map(|f| &mut f.body));
+    all.extend(p.froms.iter_mut().map(|f| &mut f.body.body));
     all.extend(p.handlers.iter_mut().flat_map(|h| &mut h.methods).map(|f| &mut f.body));
     all.extend(p.functions.iter_mut().map(|f| &mut f.body));
     all
@@ -69,7 +70,7 @@ pub fn stmt(s: &mut Stmt, v: &mut dyn Visit) {
                     expr(b, v);
                 }
                 Over::Elements(e) | Over::Exclusive(e) => expr(e, v),
-                Over::Chain(c) => chain(c, v),
+                Over::Chain(c) | Over::Stepped(c) => chain(c, v),
             }
             block(body, v);
         }
@@ -175,7 +176,7 @@ pub fn expr(e: &mut Expr, v: &mut dyn Visit) {
             match handle {
                 Handle::Else(b) | Handle::CatchAll(_, b) => block(b, v),
                 Handle::Catch(all) => arms(all, v),
-                Handle::Plain | Handle::Question | Handle::Try => {}
+                Handle::Plain | Handle::Question | Handle::Convert(_) | Handle::Try => {}
             }
         }
         Kind::Std(_, all) => args(all, v),

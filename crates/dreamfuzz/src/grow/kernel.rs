@@ -1,0 +1,256 @@
+use super::Grow;
+use super::expr::{node, read, std};
+use super::scope::Bind;
+use crate::model::tree::*;
+use std::rc::Rc;
+
+struct Lanes {
+    ty: Ty,
+    len: usize,
+    lists: Vec<usize>,
+    others: Vec<usize>,
+}
+
+fn local(ty: &Ty, l: usize) -> Expr {
+    node(ty, Kind::Local(l))
+}
+fn number(x: usize) -> Expr {
+    node(&Ty::USIZE, Kind::Int(x as i128, false))
+}
+fn binary(op: BinOp, ty: &Ty, a: Expr, b: Expr) -> Expr {
+    node(ty, Kind::Binary(op, Box::new(a), Box::new(b)))
+}
+fn only(e: Expr) -> Block {
+    Block { stmts: vec![], tail: Some(Box::new(e)) }
+}
+fn element(ty: &Ty, l: usize, at: Expr) -> Expr {
+    node(ty, Kind::Index(Box::new(local(&ty.clone().vec(), l)), Box::new(at)))
+}
+
+impl Grow {
+    pub fn kernel(&mut self, out: &mut Vec<Stmt>) -> Option<Stmt> {
+        if !self.f.effects.alloc || !self.f.effects.out || self.f.calm > 0 || self.f.yields.is_some() {
+            return None;
+        }
+        let number = |g: &mut Self| if g.d.chance(25) { Ty::Float } else { g.int_ty() };
+        let (ty, second) = (number(self), number(self));
+        let len = self.d.pick(&[3, 5, 8, 9, 16, 17, 31, 33, 48, 64, 70]);
+        let mut lanes = Lanes { ty: ty.clone(), len, lists: vec![], others: vec![] };
+        for _ in 0..self.d.between(1, 3) {
+            lanes.lists.push(self.filled(&ty, len, out));
+        }
+        if self.d.chance(40) && second != ty {
+            lanes.others.push(self.filled(&second, len, out));
+        }
+        for _ in 0..self.d.between(1, 3) {
+            self.lane_loop(&lanes, &second, out);
+        }
+        let shown = lanes.lists.iter().map(|l| local(&ty.clone().vec(), *l));
+        let mut pieces = vec![];
+        for e in shown {
+            if ty == Ty::Float {
+                let bits = self.bits_of(e);
+                pieces.push(Piece::Show(bits, Spec::Debug));
+            } else {
+                pieces.push(Piece::Show(e, Spec::Debug));
+            }
+        }
+        Some(Stmt::Print(pieces))
+    }
+
+    fn bits_of(&mut self, list: Expr) -> Expr {
+        let l = self.hidden(&Ty::Float);
+        let body = only(std(Std::FloatBits, &Ty::U64, vec![read(local(&Ty::Float, l))]));
+        let map = Adapter::Map(Rc::new(Lambda { params: vec![(Mode::Read, l, Ty::Float)], body, annotated: false }));
+        let chain = Chain { source: Source::Elements(Box::new(list)), adapters: vec![map] };
+        node(&Ty::U64, Kind::Chain(Box::new(chain), Box::new(Sink::Fold(node(&Ty::U64, Kind::Int(0, true)), self.mixing()))))
+    }
+    fn mixing(&mut self) -> Rc<Lambda> {
+        let (a, b) = (self.hidden(&Ty::U64), self.hidden(&Ty::U64));
+        let grown = binary(BinOp::WrapMul, &Ty::U64, local(&Ty::U64, a), node(&Ty::U64, Kind::Int(31, false)));
+        let body = only(binary(BinOp::WrapAdd, &Ty::U64, grown, local(&Ty::U64, b)));
+        Rc::new(Lambda { params: vec![(Mode::Read, a, Ty::U64), (Mode::Read, b, Ty::U64)], body, annotated: false })
+    }
+    fn hidden(&mut self, ty: &Ty) -> usize {
+        let l = self.declare(ty, Bind::View, vec![]);
+        self.f.visible.pop();
+        l
+    }
+
+    fn filled(&mut self, ty: &Ty, len: usize, out: &mut Vec<Stmt>) -> usize {
+        let i = self.hidden(&Ty::USIZE);
+        let cast = node(ty, Kind::Cast(Box::new(local(&Ty::USIZE, i))));
+        let (scale, offset) = (self.lane_constant(ty), self.lane_constant(ty));
+        let floats = *ty == Ty::Float;
+        let scaled = binary(if floats { BinOp::Mul } else { BinOp::WrapMul }, ty, cast, scale);
+        let body = only(binary(if floats { BinOp::Add } else { self.d.pick(&[BinOp::WrapAdd, BinOp::Xor]) }, ty, scaled, offset));
+        let map = Adapter::Map(Rc::new(Lambda { params: vec![(Mode::Read, i, Ty::USIZE)], body, annotated: false }));
+        let source = Source::Range(Box::new(node(&Ty::USIZE, Kind::Int(0, true))), Box::new(number(len)), false);
+        let list = ty.clone().vec();
+        let init = node(&list, Kind::Chain(Box::new(Chain { source, adapters: vec![map] }), Box::new(Sink::Collect)));
+        let l = self.declare(&list, Bind::Var, vec![]);
+        out.push(Stmt::Let { pat: Pat::Bind(l), ty: Some(list), init, mutable: true, otherwise: None });
+        l
+    }
+
+    fn lane_constant(&mut self, ty: &Ty) -> Expr {
+        match ty {
+            Ty::Int(t) => {
+                let x = self.literal(*t);
+                node(ty, Kind::Int(x, false))
+            }
+            _ => node(ty, Kind::Float((self.d.below(64) as f64 / 8.0 - 2.0).to_bits())),
+        }
+    }
+
+    fn lane(&mut self, x: &Lanes, at: &Expr, d: usize) -> Expr {
+        let ty = &x.ty;
+        if d == 0 || self.d.chance(20) {
+            return match self.d.below(10) {
+                0..=5 => element(ty, self.d.pick(&x.lists), at.clone()),
+                6 => node(ty, Kind::Cast(Box::new(at.clone()))),
+                7 if !x.others.is_empty() => {
+                    let l = x.others[0];
+                    let Ty::Vec(other) = self.f.locals[l].ty.clone() else { unreachable!() };
+                    let e = element(&other, l, at.clone());
+                    if *other == Ty::Float { element(ty, x.lists[0], at.clone()) } else { node(ty, Kind::Cast(Box::new(e))) }
+                }
+                _ => self.lane_constant(ty),
+            };
+        }
+        let a = self.lane(x, at, d - 1);
+        if self.d.chance(15) {
+            let b = self.lane(x, at, d - 1);
+            let c = self.lane_condition(x, at);
+            return node(ty, Kind::If(Box::new(c), only(a), Some(only(b))));
+        }
+        if *ty == Ty::Float {
+            let b = self.lane(x, at, d - 1);
+            return binary(self.d.pick(&[BinOp::Add, BinOp::Sub, BinOp::Mul]), ty, a, b);
+        }
+        let Ty::Int(t) = ty else { unreachable!() };
+        match self.d.below(14) {
+            0 | 1 => {
+                let b = self.lane(x, at, d - 1);
+                std(self.d.pick(&[Std::MinOf, Std::MaxOf]), ty, vec![read(a), read(b)])
+            }
+            2 | 3 => {
+                let by = node(&Ty::U32, Kind::Int(self.d.below(t.bits() as usize) as i128, false));
+                binary(self.d.pick(&[BinOp::MaskShl, BinOp::MaskShr]), ty, a, by)
+            }
+            4 => {
+                let by = node(ty, Kind::Int(self.d.between(1, 100) as i128, false));
+                binary(self.d.pick(&[BinOp::Div, BinOp::Rem]), ty, a, by)
+            }
+            5 => {
+                let b = self.lane(x, at, d - 1);
+                binary(self.d.pick(&[BinOp::Add, BinOp::Sub, BinOp::Mul]), ty, a, b)
+            }
+            6 => {
+                let b = self.lane(x, at, d - 1);
+                binary(self.d.pick(&[BinOp::SatAdd, BinOp::SatSub]), ty, a, b)
+            }
+            7 => {
+                let narrow = self.int_ty();
+                let inner = node(&narrow, Kind::Cast(Box::new(a)));
+                if narrow == *ty { inner } else { node(ty, Kind::Cast(Box::new(inner))) }
+            }
+            _ => {
+                let b = self.lane(x, at, d - 1);
+                binary(self.d.pick(&[BinOp::WrapAdd, BinOp::WrapSub, BinOp::WrapMul, BinOp::Xor, BinOp::And, BinOp::Or]), ty, a, b)
+            }
+        }
+    }
+    fn lane_condition(&mut self, x: &Lanes, at: &Expr) -> Expr {
+        let a = self.lane(x, at, 0);
+        let b = self.lane(x, at, 0);
+        let op = self.d.pick(&[BinOp::Lt, BinOp::Le, BinOp::Gt, BinOp::Ge, BinOp::Eq, BinOp::Ne]);
+        binary(op, &Ty::Bool, annotated_first(a), b)
+    }
+
+    fn lane_loop(&mut self, x: &Lanes, second: &Ty, out: &mut Vec<Stmt>) {
+        let ty = x.ty.clone();
+        let floats = ty == Ty::Float;
+        let target = self.d.pick(&x.lists);
+        let op = if floats { self.d.pick(&[BinOp::Add, BinOp::Mul, BinOp::Sub]) } else { self.d.pick(&[BinOp::WrapAdd, BinOp::Xor, BinOp::WrapMul, BinOp::Or, BinOp::And]) };
+        let len = std(Std::Len, &Ty::USIZE, vec![Arg::Read(local(&ty.clone().vec(), target))]);
+        let end = if self.d.chance(50) { len } else { number(x.len) };
+        let kind = self.d.below(8);
+        let mut total = None;
+        if kind == 1 || kind == 2 {
+            let sum = if kind == 1 { ty.clone() } else { second.clone() };
+            let l = self.declare(&sum, Bind::Var, vec![]);
+            let zero = if sum == Ty::Float { Kind::Float(0) } else { Kind::Int(0, true) };
+            out.push(Stmt::Let { pat: Pat::Bind(l), ty: None, init: node(&sum, zero), mutable: true, otherwise: None });
+            total = Some((l, sum));
+        }
+        let i = self.hidden(&Ty::USIZE);
+        let at = local(&Ty::USIZE, i);
+        let assign = |place, op, value| Stmt::Assign { place, op, value };
+        let (from, end, inner) = match kind {
+            0 => {
+                let value = self.lane(x, &at, 3);
+                (0, end, assign(element(&ty, target, at.clone()), None, value))
+            }
+            1 => {
+                let (l, sum) = total.clone().expect("a sum");
+                let value = self.lane(x, &at, 2);
+                (0, end, assign(local(&sum, l), Some(op), value))
+            }
+            2 => {
+                let (l, sum) = total.clone().expect("a sum");
+                let one = if sum == Ty::Float { node(&sum, Kind::Float(1.5f64.to_bits())) } else { node(&sum, Kind::Int(1, false)) };
+                let step = assign(local(&sum, l), Some(if sum == Ty::Float { BinOp::Add } else { BinOp::WrapAdd }), one);
+                let c = self.lane_condition(x, &at);
+                (0, end, Stmt::Expr(node(&Ty::Unit, Kind::If(Box::new(c), Block { stmts: vec![step], tail: None }, None))))
+            }
+            3 => {
+                let c = self.lane_condition(x, &at);
+                let value = self.lane(x, &at, 2);
+                let step = assign(element(&ty, target, at.clone()), None, value);
+                (0, end, Stmt::Expr(node(&Ty::Unit, Kind::If(Box::new(c), Block { stmts: vec![step], tail: None }, None))))
+            }
+            4 => {
+                let by = self.d.between(1, 2);
+                let before = binary(BinOp::Sub, &Ty::USIZE, at.clone(), number(by));
+                (by, end, assign(element(&ty, target, at.clone()), Some(op), element(&ty, self.d.pick(&x.lists), before)))
+            }
+            5 => {
+                let last = binary(BinOp::Sub, &Ty::USIZE, number(x.len - 1), at.clone());
+                let value = self.lane(x, &at, 1);
+                (0, end, assign(element(&ty, target, last), Some(op), value))
+            }
+            6 => {
+                let every = self.d.between(2, 3);
+                let place = binary(BinOp::Mul, &Ty::USIZE, at.clone(), number(every));
+                let value = self.lane(x, &at, 1);
+                (0, number(x.len.div_ceil(every)), assign(element(&ty, target, place), Some(op), value))
+            }
+            _ => {
+                let rows = self.d.between(2, 4).min(x.len);
+                let row = x.len / rows;
+                let j = self.hidden(&Ty::USIZE);
+                let start = binary(BinOp::Mul, &Ty::USIZE, at.clone(), number(row));
+                let place = binary(BinOp::Add, &Ty::USIZE, start, local(&Ty::USIZE, j));
+                let value = self.lane(x, &local(&Ty::USIZE, j), 1);
+                let body = Block { stmts: vec![assign(element(&ty, target, place), Some(op), value)], tail: None };
+                let over = Over::Range(node(&Ty::USIZE, Kind::Int(0, true)), number(row), false);
+                (0, number(rows), Stmt::For { pat: Pat::Bind(j), over, body, label: None })
+            }
+        };
+        let over = Over::Range(node(&Ty::USIZE, Kind::Int(from as i128, true)), end, false);
+        out.push(Stmt::For { pat: Pat::Bind(i), over, body: Block { stmts: vec![inner], tail: None }, label: None });
+        if let Some((l, sum)) = total {
+            let e = local(&sum, l);
+            let e = if sum == Ty::Float { std(Std::FloatBits, &Ty::U64, vec![Arg::Read(e)]) } else { e };
+            out.push(Stmt::Print(vec![Piece::Lit("total ".into()), Piece::Show(e, Spec::Plain)]));
+        }
+    }
+}
+
+fn annotated_first(e: Expr) -> Expr {
+    match e.kind {
+        Kind::Int(x, _) => Expr { kind: Kind::Int(x, true), ty: e.ty },
+        _ => e,
+    }
+}

@@ -59,6 +59,7 @@ pub struct Frame {
     pub own_methods: usize,
     pub budget: usize,
     pub caller_alloc: bool,
+    pub promise: Option<i128>,
 }
 
 #[derive(Clone)]

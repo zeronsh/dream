@@ -25,6 +25,9 @@ impl Grow {
             self.trait_def(t);
         }
         for _ in 0..self.d.below(3) {
+            self.conversion();
+        }
+        for _ in 0..self.d.below(3) {
             self.service_def();
         }
         let n = self.d.between(2, 6);
@@ -115,14 +118,15 @@ impl Grow {
                 return Block { stmts, tail: None };
             }
             let e = g.own(ret, true, d);
-            Block { stmts, tail: Some(Box::new(g.outliving(e, ret))) }
+            let e = g.outliving(e, ret);
+            Block { stmts, tail: Some(Box::new(g.promised(e))) }
         })
     }
 
     fn done(&mut self, params: Vec<ParamDef>, ret: Ty, body: Block, method: bool) -> Function {
         let f = std::mem::take(&mut self.f);
         let attribute = if self.d.chance(25) { Some(self.d.pick(&["inline", "noinline", "cold"])) } else { None };
-        Function { generics: f.bounds, params, ret, yields: f.yields.is_some(), effects: f.effects, locals: f.locals.len(), body, attribute: if method { None } else { attribute }, method, requires: None }
+        Function { generics: f.bounds, params, ret, yields: f.yields.is_some(), effects: f.effects, locals: f.locals.len(), body, attribute: if method { None } else { attribute }, method, requires: None, ensures: None }
     }
 
     fn effects(&mut self) -> Effects {
@@ -256,8 +260,29 @@ impl Grow {
         };
         let n = self.d.between(1, 6);
         let requires = if self.d.chance(25) { self.requirement(&params) } else { None };
+        let ensures = if matches!(ret, Ty::Int(t) if !t.signed()) && self.d.chance(40) { Some(self.d.between(1, 40) as i128) } else { None };
+        self.f.promise = ensures;
         let body = self.finish(&ret, n, 3);
-        Function { requires, ..self.done(params, ret, body, false) }
+        Function { requires, ensures, ..self.done(params, ret, body, false) }
+    }
+
+    pub fn promised(&mut self, e: Expr) -> Expr {
+        let Some(most) = self.f.promise else { return e };
+        let ty = e.ty.clone();
+        node(&ty, Kind::Binary(BinOp::Rem, Box::new(e), Box::new(node(&ty, Kind::Int(most, false)))))
+    }
+
+    fn conversion(&mut self) {
+        let (Some(from), Some(to)) = (self.any_error(), self.any_error()) else { return };
+        if from == to || self.p.froms.iter().any(|f| (f.from, f.to) == (from, to)) {
+            return;
+        }
+        self.enter(Effects::default(), vec![], 20);
+        let params = vec![self.param(&Ty::Named(from, vec![]), Mode::Move)];
+        let to_ty = Ty::Named(to, vec![]);
+        let body = self.finish(&to_ty, 1, 2);
+        let body = self.done(params, to_ty, body, true);
+        self.p.froms.push(FromDef { from, to, body: Function { method: false, ..body } });
     }
 
     fn requirement(&mut self, params: &[ParamDef]) -> Option<Expr> {
