@@ -195,7 +195,7 @@ impl<'a> Fcx<'a> {
 
     fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked<'a> {
         let has_body = d.body.is_some();
-        if !has_body && !sig.has_contracts {
+        if !has_body && !sig.has_contracts || sig.flavor == FnFlavor::Macro {
             return self.nothing();
         }
         let item = match (sig.generator, sig.ret.kind()) {
@@ -504,7 +504,7 @@ impl<'a> Fcx<'a> {
     }
     fn fits(&mut self, from: Ty, to: Ty, source: Ty, target: Ty, read: bool) -> bool {
         if self.s.infer.kind(to) == Some(Kind::Any) {
-            return self.s.infer.unify(to, from);
+            return self.s.infer.unify(to, if read { source } else { from });
         }
         if read || target != to { self.s.infer.unify(target, source) } else { self.s.infer.unify(to, from) }
     }

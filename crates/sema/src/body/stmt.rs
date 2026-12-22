@@ -82,13 +82,32 @@ impl<'a> Fcx<'a> {
                 let want = if ty.is_some() { self.lower_ty(ty) } else { NO };
                 if init.is_none() {
                     let t = if want == NO { self.s.infer.fresh(Kind::Any, self.ast.pats[pat].span) } else { want };
-                    let p = self.let_pattern(pat, t, mutable);
+                    let p = self.let_pattern(pat, t, pat::By::Value, mutable);
                     out.push(Stmt { kind: StmtKind::Let { pat: p, init: ExprId::NONE, els: ExprId::NONE }, span });
                     return;
                 }
                 let at = init;
-                let init = if want == NO { self.expr(init, NO) } else { self.expr_to(init, want) };
-                self.hand_over(at, init);
+                let mut els = els;
+                let whole = matches!(self.ast.pats[pat].kind, ast::PatKind::Bind { sub: ast::PatId::NONE, .. } | ast::PatKind::Wild);
+                let init = if els.is_some() && want == NO && matches!(self.ast.pats[pat].kind, ast::PatKind::Tuple(_)) {
+                    let v = self.fallible(init, NO);
+                    self.settle();
+                    let t = self.shallow_ty(v);
+                    if self.fails_of(v).is_some() || self.is_lang(t, self.cx.lang.option) || self.is_lang(t, self.cx.lang.result) {
+                        self.else_on(v, std::mem::replace(&mut els, ast::ExprId::NONE), NO, span)
+                    } else {
+                        v
+                    }
+                } else if want == NO {
+                    self.expr(init, NO)
+                } else {
+                    self.expr_to(init, want)
+                };
+                let borrows = !whole && !mutable && self.is_place(init) && !matches!(self.ast.exprs[at].kind, E::Move(_));
+                let by = if borrows { pat::By::Borrow } else { pat::By::Value };
+                if !borrows {
+                    self.hand_over(at, init);
+                }
                 let t = if want == NO { self.shallow_ty(init) } else { want };
                 let els = if els.is_some() {
                     let b = self.expr(els, NO);
@@ -100,7 +119,7 @@ impl<'a> Fcx<'a> {
                 } else {
                     ExprId::NONE
                 };
-                let p = self.let_pattern(pat, t, mutable);
+                let p = self.let_pattern(pat, t, by, mutable);
                 if els.is_none() {
                     self.coverage.push(Coverage { kind: CoverKind::Irrefutable(p, "`let` without `else`"), span: self.ast.pats[pat].span, ty: t });
                 }
@@ -144,9 +163,9 @@ impl<'a> Fcx<'a> {
         self.old_ok = old;
         r
     }
-    fn let_pattern(&mut self, pat: ast::PatId, t: Ty, mutable: bool) -> PatId {
+    fn let_pattern(&mut self, pat: ast::PatId, t: Ty, by: pat::By, mutable: bool) -> PatId {
         let from = self.body.locals.len();
-        let p = self.pattern(pat, t, pat::By::Value);
+        let p = self.pattern(pat, t, by);
         if mutable {
             self.body.locals.raw[from..].iter_mut().for_each(|l| l.mutable = true);
         }

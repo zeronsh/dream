@@ -84,8 +84,20 @@ impl<'a> Fcx<'a> {
             }
             let src = self.cx.sm.text(span);
             let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
-            let d = Diag::error("E0205", span, format!("`{}` is not copyable: write `move {short}` to hand it over", self.show(t)));
-            self.diags.push(d.note(format!("or `{short}.clone()` to keep the original")));
+            let shown = self.show(t);
+            let d = if self.owns_place(v) {
+                Diag::error("E0205", span, format!("`{shown}` is not copyable: write `move {short}` to hand it over")).note(format!("or `{short}.clone()` to keep the original"))
+            } else {
+                Diag::error("E0205", span, format!("`{shown}` is not copyable, and it is only borrowed here")).note(format!("use it in place, or `{short}.clone()` it to get a value of your own"))
+            };
+            self.diags.push(d);
+        }
+    }
+    fn owns_place(&self, v: ExprId) -> bool {
+        match self.body.exprs[v].kind {
+            ExprKind::Field(b, _) => self.owns_place(b),
+            ExprKind::Local(l) => matches!(self.body.locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && !matches!(self.body.locals[l].ty.kind(), TyKind::View(_)),
+            _ => false,
         }
     }
 

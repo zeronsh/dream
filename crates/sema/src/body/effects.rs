@@ -112,6 +112,10 @@ impl<'a> Fcx<'a> {
         if self.in_defer {
             self.diags.push(Diag::error("E0302", span, "an error cannot leave a `defer`; handle it with `catch` or `else`"));
         }
+        if self.leaves_test() {
+            let block = self.fail_test(ty, span);
+            return self.push(ExprKind::ElseFail { value: call, block }, ty, span);
+        }
         let errors = self.error_types(set);
         let mut maps: Vec<ErrorMap> = vec![];
         for t in errors {
@@ -129,6 +133,16 @@ impl<'a> Fcx<'a> {
             _ => return self.convert_errors(call, set, errors, &maps, ty, span),
         };
         self.push(ExprKind::Propagate { call, map }, ty, span)
+    }
+    pub fn leaves_test(&self) -> bool {
+        self.cx.p.defs[self.owner].kind == dream_thir::DefKind::Test && self.frames.len() == 1 && !self.in_defer
+    }
+    pub fn fail_test(&mut self, ty: Ty, span: Span) -> ExprId {
+        let no = self.push(ExprKind::Bool(false), Ty::BOOL, span);
+        let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Expect(no), span }]);
+        let leave = self.push(ExprKind::Return(ExprId::NONE), Ty::NEVER, span);
+        let block = self.push(ExprKind::Block { stmts, tail: leave }, Ty::NEVER, span);
+        self.push(ExprKind::Coerce(Coercion::NeverToAny, block), ty, span)
     }
     fn convert_errors(&mut self, call: ExprId, set: Ty, errors: Tys, maps: &[ErrorMap], ty: Ty, span: Span) -> ExprId {
         let mut arms = vec![];

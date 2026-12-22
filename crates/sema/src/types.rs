@@ -365,6 +365,10 @@ impl Cx<'_> {
             }
             TypeRes::Builtin(name) => {
                 let args = &a.generic_args[last.args];
+                if let ([], Some(infer)) = (args, &mut s.infer) {
+                    let el = infer.fresh(Kind::Any, p.span);
+                    return if name == sym::PTR { Ty::ptr(el) } else { Ty::new(TyKind::Simd(el, infer.fresh(Kind::Any, p.span))) };
+                }
                 match (name, args) {
                     (sym::PTR, []) if s.infer.is_some() => Ty::ptr(fresh_arg(s, p.span)),
                     (sym::SIMD, []) if s.infer.is_some() => {

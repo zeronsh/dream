@@ -273,7 +273,17 @@ impl<'a> Fcx<'a> {
             Value::Bad => self.error(span),
         }
     }
+    pub fn only_in_expansion(&mut self, d: DefId, span: Span) -> bool {
+        let only = self.cx.p.fns[&d].flavor == dream_thir::FnFlavor::Macro;
+        if only {
+            self.diags.push(Diag::error("E0305", span, format!("`{}` runs while macros are expanded and cannot be used here", self.cx.name(d))));
+        }
+        only
+    }
     fn fn_item(&mut self, d: DefId, targs: List<GenericArg>, span: Span) -> ExprId {
+        if self.only_in_expansion(d, span) {
+            return self.error(span);
+        }
         let sig = &self.cx.p.fns[&d];
         let mut inst = self.fresh_args(&sig.generics);
         self.explicit_args(d, sig, &mut inst, targs, span);

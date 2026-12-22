@@ -120,9 +120,19 @@ impl<'a> Fcx<'a> {
             }
             Base::Service(s) => self.service_call(s, name, targs, args, want, span),
             Base::Trait(t) => {
-                self.diags.push(Diag::error("E0111", span, format!("`{}` is a trait; call the method on a value or name the type", self.cx.name(t))));
-                self.check_args_loosely(args);
-                self.error(span)
+                let methods = &self.cx.p.traits[&t].methods;
+                let Some(&(_, m)) = methods.iter().find(|m| m.0 == name.sym) else {
+                    let mut c = Closest::new(name.sym);
+                    methods.iter().for_each(|m| c.offer(m.0));
+                    self.diags.push(did_you_mean(Diag::error("E0112", name.span, format!("trait `{}` has no method `{}`", self.cx.name(t), name.sym)), c.get()));
+                    self.check_args_loosely(args);
+                    return self.error(span);
+                };
+                let me = self.s.infer.fresh(Kind::Any, name.span);
+                let target = self.trait_target(t, m, me, None, name.span);
+                let of = intern_tys(&target.inst[1..]);
+                self.require(me, TraitRef { def: t, args: of }, name.span);
+                self.call(target, None, targs, args, want, span, name.span)
             }
             Base::Bad => {
                 self.check_args_loosely(args);
@@ -152,6 +162,9 @@ impl<'a> Fcx<'a> {
         if self.cx.p.defs[d].kind != DefKind::Fn {
             let f = self.value(Value::Const(d), List::EMPTY, NO, name_span);
             return self.call_value(f, args, want, span);
+        }
+        if self.only_in_expansion(d, name_span) {
+            return self.error(span);
         }
         self.call(Target { def: d, inst: vec![], trait_: false }, None, targs, args, want, span, name_span)
     }

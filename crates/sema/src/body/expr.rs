@@ -1083,6 +1083,15 @@ impl<'a> Fcx<'a> {
         if t == Ty::ERROR {
             return v;
         }
+        if self.leaves_test()
+            && let TyKind::Adt(d, args) = t.kind()
+            && d.is_some()
+            && (d == self.cx.lang.option || d == self.cx.lang.result)
+        {
+            let block = self.fail_test(args[0], span);
+            let kind = if d == self.cx.lang.option { ExprKind::ElseOption { value: v, block } } else { ExprKind::ElseResult { value: v, block } };
+            return self.push(kind, args[0], span);
+        }
         if self.in_defer {
             self.diags.push(Diag::error("E0302", span, "`?` cannot leave a `defer`"));
         }
@@ -1142,6 +1151,9 @@ impl<'a> Fcx<'a> {
     }
     fn else_expr(&mut self, value: ast::ExprId, block: ast::ExprId, want: Ty, span: Span) -> ExprId {
         let v = self.fallible(value, NO);
+        self.else_on(v, block, want, span)
+    }
+    pub fn else_on(&mut self, v: ExprId, block: ast::ExprId, want: Ty, span: Span) -> ExprId {
         let mut t = self.shallow_ty(v);
         if self.fails_of(v).is_some() {
             let b = self.expr_to_or_diverge(block, t);
