@@ -100,10 +100,8 @@ fn loop_back(body: &mut Body) -> Change {
     if found.is_empty() {
         return Change::None;
     }
-    let own = &body.f.blocks[Function::ENTRY].params;
-    let promised = |k: usize| body.f.sig.params[k].has(Param::NOALIAS | Param::READONLY);
-    let changes = |s: &Site| body.f.vals[s.args].iter().zip(own).enumerate().any(|(k, (v, p))| v != p && promised(k));
-    if found.iter().any(|s| matches!(body.f.blocks[s.block].term, Term::TailCall(..)) && changes(s)) {
+    let promised = body.f.sig.params.iter().any(|p| p.has(Param::NOALIAS) || p.has(Param::READONLY));
+    if promised && found.iter().any(|s| matches!(body.f.blocks[s.block].term, Term::TailCall(..))) {
         return Change::None;
     }
     let cfg = body.cfg();

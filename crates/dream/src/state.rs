@@ -161,7 +161,6 @@ impl Place {
                 });
             }
             dream_base::system::close_files_from(KEPT_FILE + 1);
-            dream_base::par::set_threads(1);
             let file: File = std::os::fd::FromRawFd::from_raw_fd(KEPT_FILE);
             (*state).settle();
             let _ = image::write_state(&file, &self.belongs, state as usize);

@@ -79,6 +79,27 @@ fn generated_reductions_by_lawful_functions_use_every_law() {
 }
 
 #[test]
+fn generated_corners_survive_the_optimizer() {
+    let c = Campaign { source: Source::Corners, ..programs(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 4000)) };
+    c.expect_clean(&|c| {
+        check_transform_of(Source::Corners, c, &|m| {
+            optimize(m, &Opts { verify: true, ..Opts::from_env() });
+        })
+    });
+}
+
+#[test]
+fn variants_of_hard_programs_survive_the_optimizer() {
+    let known = programs_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/soundness")).into_iter().map(|p| p.1).collect();
+    let c = Campaign { source: Source::Mutants, known, ..programs(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 4000)) };
+    c.expect_clean(&|c| {
+        check_transform_of(Source::Mutants, c, &|m| {
+            optimize(m, &Opts { verify: true, ..Opts::from_env() });
+        })
+    });
+}
+
+#[test]
 fn generated_edge_cases_are_worth_running() {
     let c = Campaign::edges(0, 2000);
     let runs: Vec<Run> = (0..c.count).map(|seed| c.case(seed)).map(|c| run(&c.module, c.entry, &c.mem, FUZZ_LIMITS)).collect();
@@ -129,6 +150,21 @@ fn generated_kernels_are_worth_running() {
     assert!(defined > 500 && finished > 300 && vectors > 100 && bulk >= 4 && gone >= 15, "{defined} defined, {finished} finished, {vectors} vectorized");
 }
 
+#[test]
+fn generated_corners_are_worth_running() {
+    use dream_interp::corners::KINDS;
+    let c = Campaign::corners(0, 200 * KINDS.len() as u64);
+    let mut defined = vec![0; KINDS.len()];
+    for seed in 0..c.count {
+        let case = c.case(seed);
+        dream_ir::verify::module(&case.module).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{}", case.module));
+        defined[seed as usize % KINDS.len()] += Source::Corners.expected(&case).is_ok() as usize;
+    }
+    let text: Vec<String> = KINDS.iter().zip(&defined).map(|(k, d)| format!("{} {d}", k.0)).collect();
+    eprintln!("well defined of 200: {}", text.join(", "));
+    assert!(defined.iter().all(|d| *d > 40), "{}", text.join(", "));
+}
+
 fn split_by_size(m: &dream_ir::Module) -> bool {
     m.bodies.iter().flatten().any(|f| f.values.ids().any(|v| matches!(f.def_inst(v), Some(dream_ir::Inst::Bin(dream_ir::BinOp::And, _, k)) if matches!(f.as_iconst(k), Some(0x7fff_ffff | 0x1ff_ffff)))))
 }
@@ -151,7 +187,7 @@ fn chosen_seeds_survive_every_single_pass() {
     if seed == u64::MAX {
         return;
     }
-    for c in [Campaign::new(seed, 1), Campaign::kernels(seed, 1), Campaign::edges(seed, 1)] {
+    for c in [Campaign::new(seed, 1), Campaign::kernels(seed, 1), Campaign::edges(seed, 1), Campaign::corners(seed, 1)] {
         let case = c.case(seed);
         if well_defined(&case).is_err() {
             continue;

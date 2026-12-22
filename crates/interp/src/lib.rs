@@ -1,4 +1,5 @@
 pub mod comptime;
+pub mod corners;
 pub mod diff;
 pub mod edges;
 pub mod explore;
@@ -9,6 +10,7 @@ pub mod lawful;
 pub mod nests;
 pub mod machine;
 pub mod memory;
+pub mod mutate;
 pub mod pure;
 pub mod reduce;
 pub mod rng;

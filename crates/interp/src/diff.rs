@@ -1,17 +1,21 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
-use crate::{edges, kernels, lawful};
+use crate::{corners, edges, kernels, lawful};
 use crate::machine::{Event, Host, Machine, NoHost};
 use crate::memory::HostMem;
+use crate::mutate::mutate;
 use crate::reduce::reduce;
+use crate::rng::Rng;
 use crate::val::*;
 use dream_base::par;
-use dream_ir::{FuncId, Module, TrapCode, Type, verify};
+use dream_ir::parse::parse_module;
+use dream_ir::{FuncId, Inst, Module, TrapCode, Type, verify};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const FUZZ_LIMITS: Limits = Limits { fuel: 2_000_000, memory: 64 << 20, depth: 200, stack: 1 << 16 };
+const WILD_LIMITS: Limits = Limits { fuel: 50_000, ..FUZZ_LIMITS };
 
 #[derive(Clone, Debug)]
 pub struct Run {
@@ -21,6 +25,7 @@ pub struct Run {
     pub trace: Vec<Event>,
     pub at: String,
     pub steps: u64,
+    pub loaded_undefined: bool,
 }
 
 pub const MISSING_SYSCALL: i64 = 1 << 20;
@@ -33,14 +38,19 @@ impl Host for NoCalls {
 }
 
 pub fn run(m: &Module, f: FuncId, mem: &[u8], limits: Limits) -> Run {
+    run_after(m, f, mem, limits, [0, 0])
+}
+fn run_after(m: &Module, f: FuncId, mem: &[u8], limits: Limits, others: [u32; 2]) -> Run {
     let mut k = match Machine::with(m, limits, Box::new(NoCalls)) {
         Ok(k) => k,
-        Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0 },
+        Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0, loaded_undefined: false },
     };
+    k.mem.leave_out(others[0]);
     let p = k.buffer(mem, MEM_ALIGN).unwrap();
+    k.mem.leave_out(others[1]);
     let (outcome, at) = k.call_located(f, &[p]);
     let (mem, undef) = k.read(p, mem.len() as u64).unwrap();
-    Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel }
+    Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel, loaded_undefined: k.mem.loaded_undefined }
 }
 
 pub fn val_refines(b: &Val, a: &Val) -> bool {
@@ -101,8 +111,11 @@ pub fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, String> {
 }
 
 pub fn well_defined(c: &Case) -> Result<Run, String> {
+    well_defined_within(c, FUZZ_LIMITS)
+}
+fn well_defined_within(c: &Case, limits: Limits) -> Result<Run, String> {
     verify::module(&c.module)?;
-    let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
+    let r = run(&c.module, c.entry, &c.mem, limits);
     match &r.outcome {
         Outcome::UndefinedBehaviour(s) => Err(format!("undefined behaviour: {s} {}", r.at)),
         o if o.is_inconclusive() => Err(format!("{o:?}")),
@@ -111,15 +124,17 @@ pub fn well_defined(c: &Case) -> Result<Run, String> {
 }
 
 pub fn check_transform(c: &Case, f: &dyn Fn(&mut Module)) -> Result<(), String> {
-    let Ok(before) = well_defined(c) else { return Ok(()) };
+    check_transform_of(Source::Programs, c, f)
+}
+pub fn check_transform_of(source: Source, c: &Case, f: &dyn Fn(&mut Module)) -> Result<(), String> {
+    let Ok(before) = source.expected(c) else { return Ok(()) };
     let m = guarded("the transformation", || {
         let mut m = c.module.clone();
         f(&mut m);
         m
     })?;
     verify::module(&m).map_err(|e| format!("the transformed module is malformed: {e}"))?;
-    let after = run(&m, c.entry, &c.mem, FUZZ_LIMITS);
-    refines(&before, &after)
+    source.compare(&before, &run(&m, c.entry, &c.mem, FUZZ_LIMITS))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,7 +170,7 @@ fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
     if matches!(got, Native::Trapped(_)) {
         return Ok(());
     }
-    let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0 };
+    let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0, loaded_undefined: false };
     match bytes_refine(want, &after) {
         Some(i) => Err(format!("memory differs at byte {i}: interpreter {:02x?}, native {:02x?}", &want.mem[i / 8 * 8..i / 8 * 8 + 8], &after.mem[i / 8 * 8..i / 8 * 8 + 8])),
         None => Ok(()),
@@ -195,13 +210,65 @@ pub fn failure_kind(message: &str) -> String {
     message[..end].chars().take(60).collect()
 }
 
+pub fn programs_in(directory: &std::path::Path) -> Vec<(String, Case)> {
+    let mut paths: Vec<_> = std::fs::read_dir(directory).unwrap().map(|e| e.unwrap().path()).collect();
+    paths.sort();
+    let mem: Vec<u8> = (0..512u32).map(|i| (i / 8 * 7 + 1) as u8 * (i % 8 == 0) as u8).collect();
+    let read = |path: &std::path::PathBuf| {
+        let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let module = parse_module(&std::fs::read_to_string(path).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        verify::module(&module).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let entry = module.find("main").unwrap_or_else(|| panic!("{name}: no @main"));
+        (name, Case { module, entry, mem: mem.clone() })
+    };
+    paths.iter().map(read).collect()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
     Programs,
     Kernels,
     Edges,
+    Corners,
+    Mutants,
     Native,
     Laws,
+}
+
+impl Source {
+    fn is_wild(self) -> bool {
+        matches!(self, Source::Corners | Source::Mutants)
+    }
+    pub fn expected(self, c: &Case) -> Result<Run, String> {
+        let r = well_defined_within(c, if self.is_wild() { WILD_LIMITS } else { FUZZ_LIMITS })?;
+        if self.is_wild() {
+            if matches!(r.outcome, Outcome::Trapped(TrapCode::StackOverflow, _)) {
+                return Err("the stack overflows".into());
+            }
+            if r.loaded_undefined {
+                return Err("memory is read before it is written".into());
+            }
+            let mut m = c.module.clone();
+            for f in m.bodies.iter_mut().flatten() {
+                f.slots.raw.reverse();
+                let last = f.slots.len() as u32;
+                for i in f.insts.iter_mut() {
+                    if let Inst::SlotAddr(s, _) = &mut i.op {
+                        s.0 = last - 1 - s.0;
+                    }
+                }
+            }
+            let moved = run_after(&m, c.entry, &c.mem, FUZZ_LIMITS, [1_000_003, 77]);
+            if moved.outcome != r.outcome || moved.mem != r.mem {
+                return Err("the result depends on where the memory lies".into());
+            }
+        }
+        Ok(r)
+    }
+    pub fn compare(self, before: &Run, after: &Run) -> Result<(), String> {
+        let trap_put_off = matches!(before.outcome, Outcome::Trapped(..)) && after.outcome == Outcome::OutOfFuel;
+        if self.is_wild() && trap_put_off { Ok(()) } else { refines(before, after) }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -212,10 +279,11 @@ pub struct Campaign {
     pub reduce: bool,
     pub config: Option<Config>,
     pub source: Source,
+    pub known: Vec<Case>,
 }
 impl Campaign {
     pub fn new(first: u64, count: u64) -> Campaign {
-        Campaign { first, count, max_failures: 5, reduce: true, config: None, source: Source::Programs }
+        Campaign { first, count, max_failures: 5, reduce: true, config: None, source: Source::Programs, known: vec![] }
     }
     pub fn kernels(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Kernels, ..Campaign::new(first, count) }
@@ -226,6 +294,12 @@ impl Campaign {
     pub fn laws(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Laws, ..Campaign::new(first, count) }
     }
+    pub fn corners(first: u64, count: u64) -> Campaign {
+        Campaign { source: Source::Corners, ..Campaign::new(first, count) }
+    }
+    pub fn mutants(first: u64, count: u64, known: Vec<Case>) -> Campaign {
+        Campaign { source: Source::Mutants, known, ..Campaign::new(first, count) }
+    }
     pub fn native(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Native, ..Campaign::new(first, count) }
     }
@@ -235,6 +309,14 @@ impl Campaign {
             Source::Kernels => kernels::generate(seed),
             Source::Edges => edges::generate(seed),
             Source::Laws => lawful::generate(seed),
+            Source::Corners => corners::generate(seed),
+            Source::Mutants => {
+                let mut r = Rng::new(seed ^ 0x6d75_7461);
+                let mut c = self.known[r.below(self.known.len())].clone();
+                let changes = r.range(1, 6);
+                mutate(&mut c.module, &mut r, changes);
+                c
+            }
             Source::Native => generate(seed, &self.config.clone().unwrap_or_else(|| Config::native(seed))),
         }
     }

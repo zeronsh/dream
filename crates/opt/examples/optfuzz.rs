@@ -6,7 +6,7 @@ use dream_opt::{Opts, loops, optimize, optimize_with, pipeline};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const USAGE: &str = "usage: optfuzz whole|loops|passes|all programs|kernels|edges|laws|all COUNT [FIRST]";
+const USAGE: &str = "usage: optfuzz whole|loops|passes|all programs|kernels|edges|laws|corners|mutants|all COUNT [FIRST]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,6 +18,7 @@ fn main() {
     if ways.is_empty() || sources.is_empty() {
         usage();
     }
+    let known: Vec<Case> = programs_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/soundness")).into_iter().map(|p| p.1).collect();
     std::panic::set_hook(Box::new(|_| {}));
     let share = count.div_ceil((ways.len() * sources.len()) as u64);
     let (mut total, mut failed) = (0, 0);
@@ -28,10 +29,10 @@ fn main() {
             let mut at = first;
             while at < first + share {
                 let n = way.chunk.min(first + share - at);
-                let c = Campaign { source: *kind, ..Campaign::new(at, n) };
-                for f in c.run(&|c| test(way, at, c, &defined)) {
+                let c = Campaign { source: *kind, known: known.clone(), ..Campaign::new(at, n) };
+                for f in c.run(&|c| test(*kind, way, at, c, &defined)) {
                     bad += 1;
-                    println!("{} {source} culprit: {}\n{f}\n", way.name, culprit(way, at, &f.reduced));
+                    println!("{} {source} culprit: {}\n{f}\n", way.name, culprit(*kind, way, at, &f.reduced));
                 }
                 at += n;
             }
@@ -50,7 +51,8 @@ fn usage() -> ! {
     std::process::exit(2)
 }
 
-const SOURCES: [(&str, Source); 4] = [("laws", Source::Laws), ("programs", Source::Programs), ("kernels", Source::Kernels), ("edges", Source::Edges)];
+const SOURCES: [(&str, Source); 6] =
+    [("laws", Source::Laws), ("programs", Source::Programs), ("kernels", Source::Kernels), ("edges", Source::Edges), ("corners", Source::Corners), ("mutants", Source::Mutants)];
 
 #[derive(Clone, Copy)]
 struct Way {
@@ -82,23 +84,23 @@ fn some_passes(m: &mut Module, seed: u64, opts: &Opts) {
     optimize_with(m, opts, &passes);
 }
 
-fn test(way: &Way, at: u64, c: &Case, defined: &AtomicU64) -> Result<(), String> {
-    let Ok(before) = well_defined(c) else { return Ok(()) };
+fn test(source: Source, way: &Way, at: u64, c: &Case, defined: &AtomicU64) -> Result<(), String> {
+    let Ok(before) = source.expected(c) else { return Ok(()) };
     defined.fetch_add(1, Ordering::Relaxed);
     let mut m = c.module.clone();
     (way.run)(&mut m, at, &Opts { verify: true, ..Opts::from_env() });
     dream_ir::verify::module(&m).map_err(|e| format!("the transformed module is malformed: {e}"))?;
-    refines(&before, &run(&m, c.entry, &c.mem, FUZZ_LIMITS))
+    source.compare(&before, &run(&m, c.entry, &c.mem, FUZZ_LIMITS))
 }
 
-fn culprit(way: &Way, at: u64, c: &Case) -> String {
+fn culprit(source: Source, way: &Way, at: u64, c: &Case) -> String {
     let step = |m: &Module, id: FuncId, _: &str, before: &Function, after: &Function| {
         let with = |f: &Function| {
             let mut m = m.clone();
             m.bodies[id] = Some(f.clone());
             run(&m, c.entry, &c.mem, FUZZ_LIMITS)
         };
-        refines(&with(before), &with(after))
+        source.compare(&with(before), &with(after))
     };
     let opts = Opts { verify: true, validate: Some(&step), ..Opts::from_env() };
     match guarded("the optimizer", || (way.run)(&mut c.module.clone(), at, &opts)) {

@@ -112,6 +112,7 @@ pub struct Memory {
     pub fiber: usize,
     pub closed: u64,
     pub pure_since: u64,
+    pub loaded_undefined: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,8 +122,11 @@ pub enum Access {
 }
 
 impl Memory {
+    pub fn leave_out(&mut self, places: u32) {
+        self.next += places;
+    }
     pub fn new(limit: u64) -> Memory {
-        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX }
+        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
         if self.next >= INPUT_BASE {
@@ -373,6 +377,7 @@ impl Memory {
         let mut v = Val::from_bytes(ty, &a.data[at..at + n]);
         if a.undef[at..at + n].iter().any(|u| *u != 0) {
             v.undef = Val::from_bytes(ty, &a.undef[at..at + n]).w;
+            self.loaded_undefined = true;
         }
         if ty.scalar() == Type::B1 {
             for i in 0..ty.lanes() {
