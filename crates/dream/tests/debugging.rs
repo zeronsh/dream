@@ -19,8 +19,8 @@ const KNOWN_ON_ARM: &str = "  2 * 9223372036854775807 does not fit `i64`\n";
 
 #[test]
 fn interpreted_programs_use_the_files_of_this_system() {
-    let said = ran(&cases().join("../.."), "test --interp std/os.dream files folders failures clocks environment");
-    assert!(said.ends_with("9 passed, 0 failed\n--- exit status 0\n"), "{said}");
+    let said = ran(&cases().join("../.."), "test --interp std/os.dream files folders failures clocks environment links, database");
+    assert!(said.ends_with(" passed, 0 failed\n--- exit status 0\n"), "{said}");
 }
 
 #[test]

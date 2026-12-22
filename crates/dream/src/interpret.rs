@@ -17,6 +17,7 @@ const MUNMAP: i64 = 11;
 const IOCTL: i64 = 16;
 const PREAD: i64 = 17;
 const PWRITE: i64 = 18;
+const WRITEV: i64 = 20;
 const MREMAP: i64 = 25;
 const MADVISE: i64 = 28;
 const NANOSLEEP: i64 = 35;
@@ -26,11 +27,13 @@ const EXIT: i64 = 60;
 const WAIT_FOR_CHILD: i64 = 61;
 const FCNTL: i64 = 72;
 const FSYNC: i64 = 74;
+const FDATASYNC: i64 = 75;
 const FTRUNCATE: i64 = 77;
 const GETCWD: i64 = 79;
 const RENAME: i64 = 82;
 const MKDIR: i64 = 83;
 const RMDIR: i64 = 84;
+const LINK: i64 = 86;
 const UNLINK: i64 = 87;
 const AFFINITY: i64 = 204;
 const GETDENTS: i64 = 217;
@@ -38,11 +41,22 @@ const CLOCK_GETTIME: i64 = 228;
 const EXIT_GROUP: i64 = 231;
 const OPENAT: i64 = 257;
 const NEWFSTATAT: i64 = 262;
+const LINKAT: i64 = 265;
+const SYMLINKAT: i64 = 266;
+const READLINKAT: i64 = 267;
+const FCHMODAT: i64 = 268;
+const UTIMENSAT: i64 = 280;
+const FALLOCATE: i64 = 285;
+const PWRITEV: i64 = 296;
 const GETRANDOM: i64 = 318;
 const MEMFD_CREATE: i64 = 319;
 const RING_SETUP: i64 = 425;
 const SIZE_OF_STAT: i64 = 144;
 const SIZE_OF_TIME: i64 = 16;
+const SIZE_OF_PART: i64 = 16;
+const PAST_THE_CACHE: i64 = 0o40000;
+const ABOUT_THE_INTERPRETER: &[u8] = b"/proc/self/";
+const NOT_THERE: i64 = -2;
 const NOT_OFFERED: i64 = -38;
 const NO_CHILDREN: i64 = -10;
 const NOT_A_TERMINAL: i64 = -25;
@@ -153,13 +167,26 @@ impl Host for Terminal {
                 }
                 really(n, [a, bytes.as_ptr() as i64, c, d])
             }
+            WRITEV | PWRITEV => {
+                let mut bytes = vec![];
+                for part in 0..c {
+                    let at = (b + part * SIZE_OF_PART) as u64;
+                    let start = u64::from_le_bytes(mem.read(at, 8)?.try_into().unwrap());
+                    let size = u64::from_le_bytes(mem.read(at + 8, 8)?.try_into().unwrap());
+                    bytes.extend(mem.read(start, size)?);
+                }
+                really(if n == WRITEV { WRITE } else { PWRITE }, [a, bytes.as_ptr() as i64, bytes.len() as i64, d])
+            }
             NANOSLEEP => {
                 let time = mem.read(a as u64, SIZE_OF_TIME as u64)?;
                 really(n, [time.as_ptr() as i64, 0, 0, 0])
             }
             OPENAT => {
                 let name = path(mem, b)?;
-                really(n, [a, name.as_ptr() as i64, c, d])
+                if name.starts_with(ABOUT_THE_INTERPRETER) {
+                    return Ok(NOT_THERE);
+                }
+                really(n, [a, name.as_ptr() as i64, c & !PAST_THE_CACHE, d])
             }
             NEWFSTATAT => {
                 let name = path(mem, b)?;
@@ -173,7 +200,27 @@ impl Host for Terminal {
                 let (from, to) = (path(mem, a)?, path(mem, b)?);
                 really(n, [from.as_ptr() as i64, to.as_ptr() as i64, 0, 0])
             }
-            CLOSE | SEEK | GETPID | FCNTL | FSYNC | FTRUNCATE => really(n, [a, b, c, 0]),
+            FCHMODAT => {
+                let name = path(mem, b)?;
+                really(n, [a, name.as_ptr() as i64, c, d])
+            }
+            UTIMENSAT => {
+                let (name, times) = (path(mem, b)?, mem.read(c as u64, 2 * SIZE_OF_TIME as u64)?);
+                really(n, [a, name.as_ptr() as i64, times.as_ptr() as i64, d])
+            }
+            READLINKAT => {
+                let name = path(mem, b)?;
+                into(mem, c, d, |p| really(n, [a, name.as_ptr() as i64, p, d]))?
+            }
+            SYMLINKAT => {
+                let (target, name) = (path(mem, a)?, path(mem, c)?);
+                really(n, [target.as_ptr() as i64, b, name.as_ptr() as i64, 0])
+            }
+            LINKAT => {
+                let (from, to) = (path(mem, b)?, path(mem, d)?);
+                really(LINK, [from.as_ptr() as i64, to.as_ptr() as i64, 0, 0])
+            }
+            CLOSE | SEEK | GETPID | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, [a, b, c, d]),
             MMAP => {
                 let at = mem.alloc(b as u64, PAGE)?;
                 let mut bytes = vec![0; b as usize];

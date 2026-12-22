@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of_mut, c_call, call_addr, int_to_ptr, on_arm, on_macos, ptr_set, slice_ptr, syscall,
-    thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, int_to_ptr, on_arm, on_macos, ptr_set, slice_ptr,
+    syscall, thread_ptr
 }
 
 pub const INTERRUPTED: isize = -4
@@ -19,6 +19,7 @@ const NOT_PERMITTED: isize = -1
 const SET_FLAGS: usize = 4
 const APPENDING: usize = 1024
 const IS_A_FOLDER: isize = -21
+const NOT_SUPPORTED: isize = -95
 
 fn number_on_arm(number: usize) -> usize {
     match number {
@@ -35,6 +36,13 @@ fn number_on_arm(number: usize) -> usize {
         25 => 216
         24 => 124
         17 => 67
+        18 => 68
+        20 => 66
+        75 => 83
+        77 => 46
+        285 => 47
+        290 => 19
+        296 => 70
         28 => 233
         33 => 24
         35 => 101
@@ -384,7 +392,6 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
         var id = [0usize]
         c_call("pthread_attr_init", about, 0, 0, 0, 0, 0)
         c_call("pthread_attr_setstack", about, stack, block - stack, 0, 0, 0)
-        c_call("pthread_attr_setdetachstate", about, 2, 0, 0, 0, 0)
         let result = c_call(
             "pthread_create",
             addr_of_mut(mut id).address(),
@@ -395,6 +402,7 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
             0
         )
         c_call("pthread_attr_destroy", about, 0, 0, 0, 0, 0)
+        words.add(21).store(id[0])
         result as i32 == 0
     } else {
         let top = int_to_ptr<usize>(block - 64)
@@ -404,6 +412,40 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
         let request = [top.address(), block, words.add(17).address()]
         call_addr(starter, slice_ptr(request).address()) as isize > 0
     }
+}
+
+pub fn wait_for_thread(block: usize) {
+    let words = int_to_ptr<usize>(block)
+    if on_macos() {
+        c_call("pthread_join", words.add(21).load(), 0, 0, 0, 0, 0)
+    } else {
+        let running = words.add(17).cast<u32>()
+        while atomic_load(running) != 0 { linux(202, running.address(), 0, 1, 0, 0, 0) }
+    }
+}
+
+pub fn new_bell() -> (isize, isize) {
+    if on_macos() {
+        var ends = [0i32; 2]
+        let result = open_pipe(addr_of_mut(mut ends).cast<i32>())
+        if result < 0 { return (result, result) }
+        never_block(ends[0] as usize, 0)
+        never_block(ends[1] as usize, 0)
+        (ends[0] as isize, ends[1] as isize)
+    } else {
+        let bell = linux(290, 0, 0o2004000, 0, 0, 0, 0)
+        (bell, bell)
+    }
+}
+
+pub fn ring_bell(bell: usize) {
+    let once = [1u64]
+    write(bell, slice_ptr(once).address(), 8)
+}
+
+pub fn quiet_bell(bell: usize) {
+    var said = [0u64; 64]
+    read(bell, addr_of_mut(mut said).address(), if on_macos() { 512 } else { 8 })
 }
 
 @inline
@@ -422,6 +464,65 @@ pub fn read_from(fd: usize, at: usize, len: usize, position: usize) -> isize {
     } else {
         linux(17, fd, at, len, position, 0, 0)
     }
+}
+
+@inline
+pub fn write_to(fd: usize, at: usize, len: usize, position: usize) -> isize {
+    if on_macos() {
+        long(c_call("pwrite", fd, at, len, position, 0, 0))
+    } else {
+        linux(18, fd, at, len, position, 0, 0)
+    }
+}
+
+pub fn write_parts(fd: usize, parts: usize, count: usize, position: usize) -> isize {
+    let at_its_place = position == NO_FILE
+    if on_macos() {
+        if at_its_place { return long(c_call("writev", fd, parts, count, 0, 0, 0)) }
+        long(c_call("pwritev", fd, parts, count, position, 0, 0))
+    } else {
+        if at_its_place { return linux(20, fd, parts, count, 0, 0, 0) }
+        linux(296, fd, parts, count, position, 0, 0)
+    }
+}
+
+pub fn flags_for_folders() -> u32 {
+    if on_macos() { 0x110_0000 } else if on_arm() { 0o2040000 } else { 0o2200000 }
+}
+
+pub fn flag_for_direct() -> u32 {
+    if on_macos() { 0 } else if on_arm() { 0o200000 } else { 0o40000 }
+}
+
+pub fn cut(fd: usize, size: usize) -> isize {
+    if on_macos() {
+        short(c_call("ftruncate", fd, size, 0, 0, 0, 0))
+    } else {
+        linux(77, fd, size, 0, 0, 0, 0)
+    }
+}
+
+pub fn allocate(fd: usize, size: usize) -> isize {
+    if !on_macos() {
+        let result = linux(285, fd, 0, 0, size, 0, 0)
+        if result != NOT_SUPPORTED { return result }
+    }
+    var stat = [0u64; 18]
+    let into = addr_of_mut(mut stat)
+    let described = describe_file(fd, into.address())
+    if described < 0 { return described }
+    let has = size_of_file(into.load()) as usize
+    if has >= size { return 0 }
+    if on_macos() {
+        let wanted = [4 | 3 << 32, 0, size - has, 0]
+        let result = short(c_call("fcntl", fd, 42, slice_ptr(wanted).address(), 0, 0, 0))
+        if result < 0 { return result }
+    }
+    cut(fd, size)
+}
+
+pub fn pass_by_memory(fd: usize) -> isize {
+    if on_macos() { short(c_call("fcntl", fd, 48, 1, 0, 0, 0)) } else { 0 }
 }
 
 pub fn seek(fd: usize, position: usize) -> isize {
@@ -474,6 +575,11 @@ pub fn sync(fd: usize) -> isize {
     } else {
         linux(74, fd, 0, 0, 0, 0, 0)
     }
+}
+
+@inline
+pub fn sync_data(fd: usize) -> isize {
+    if on_macos() { sync(fd) } else { linux(75, fd, 0, 0, 0, 0, 0) }
 }
 
 @inline
@@ -929,8 +1035,7 @@ pub fn set_mode(path: usize, mode: u32) -> isize {
     }
 }
 
-pub fn set_times(path: usize, times: [i64; 4]) -> isize {
-    let at = slice_ptr(times).address()
+pub fn set_times(path: usize, at: usize) -> isize {
     if on_macos() {
         short(c_call("utimensat", HERE_ON_MACOS, path, at, 0, 0, 0))
     } else {
@@ -981,22 +1086,6 @@ pub fn remove_folder(path: usize) -> isize {
     } else {
         syscall(84, path, 0, 0, 0, 0, 0)
     }
-}
-
-pub fn open_listing(fd: usize) -> isize {
-    let listing = c_call("fdopendir", fd, 0, 0, 0, 0, 0)
-    if listing == 0 { -last_error() } else { listing }
-}
-
-pub fn next_in_listing(listing: usize) -> isize {
-    let error = int_to_ptr<i32>(c_call("__error", 0, 0, 0, 0, 0, 0) as usize)
-    error.store(0)
-    let entry = c_call("readdir", listing, 0, 0, 0, 0, 0)
-    if entry == 0 { -(error.load() as isize) } else { entry }
-}
-
-pub fn close_listing(listing: usize) {
-    c_call("closedir", listing, 0, 0, 0, 0, 0)
 }
 
 @inline
@@ -1051,6 +1140,14 @@ pub fn never_block(fd: usize, others: usize) -> isize {
     } else {
         linux(72, fd, 4, 0o4000 | others, 0, 0, 0)
     }
+}
+
+pub fn is_ready(fd: usize, writing: bool) -> bool {
+    let watched = [fd as u64 & 0xffff_ffff | (if writing { 4u64 } else { 1 }) << 32]
+    let at = slice_ptr(watched).address()
+    if on_macos() { return short(c_call("poll", at, 1, 0, 0, 0, 0)) != 0 }
+    let at_once = [0u64; 2]
+    linux(271, at, 1, slice_ptr(at_once).address(), 0, 8, 0) != 0
 }
 
 @inline

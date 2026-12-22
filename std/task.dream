@@ -3,7 +3,11 @@ use std.intrinsics.{
     on_arm, on_macos, stack_need, switch_stack, thread_ptr
 }
 use std.os.IoError
-use std.ring.{FOREVER, POLL, Request, Ring, SEND}
+use std.crew.{
+    Errand, bell_of, close_inbox, errand_at, falls_asleep, new_inbox, send_errand, take_all,
+    take_back, wakes_up
+}
+use std.ring.{FOREVER, ONLY_DATA, OPEN, POLL, Request, Ring, SEND, SYNC, WRITE, WRITE_PARTS}
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
 use std.sync.Confined
 use std.sys
@@ -20,6 +24,10 @@ const ENDED: u32 = sys.FINISHED
 const NEVER_BLOCKS: u32 = 16
 const LONGEST_STREAK: u32 = 32
 const LARGEST_KEPT: usize = 1048576
+const POOL_WORD: usize = 14
+const DESK_BYTES: usize = 65536
+const BELL: usize = 2
+const SURELY_FITS: usize = 4096
 
 pub enum Cancelled {
     Cancelled
@@ -50,6 +58,9 @@ struct Fiber {
     group_previous: usize
     cut: u32
     depth: u32
+    asked: usize
+    synced: i32
+    stopping: bool
     class: u32
     finished: u32
     waiter: usize
@@ -65,6 +76,7 @@ struct Fiber {
 const NOT_CUT: u32 = 0xffff_ffff
 const UNDER_WAY: u32 = 1
 const COMPLETE: u32 = 2
+const HALFWAY: u32 = 3
 
 struct Timer {
     deadline: u64
@@ -113,6 +125,10 @@ pub struct Loop {
     free_stacks: [usize; 32] = [0; 32]
     blocks: usize = 0
     outer: usize = 0
+    others: usize = 0
+    desk: usize = 0
+    inbox: usize = 0
+    bell_is_heard: bool = false
 }
 
 @inline
@@ -297,6 +313,7 @@ impl Loop {
         self.expire()
     }
     fn glance(mut self) {
+        if self.inbox != 0 { self.collect() }
         let cycles = cycle_count()
         if cycles -% self.looked_at <= sys.patience() { return }
         self.looked_at = cycles
@@ -312,22 +329,81 @@ impl Loop {
     }
     fn look(mut self, limit: u64) -> bool {
         self.start_driver()
-        if self.driver is Completion {
+        if self.inbox != 0 {
+            if self.collect() { return true }
+            if limit != 0 {
+                self.hear_bell()
+                if !falls_asleep(self.inbox) {
+                    self.collect()
+                    return true
+                }
+            }
+        }
+        let any = if self.driver is Completion {
             self.take_completions(limit)
         } else {
             self.take_events(limit)
         }
+        if self.inbox == 0 { return any }
+        wakes_up(self.inbox)
+        self.collect() || any
+    }
+    fn collect(mut self) -> bool {
+        var at = take_all(self.inbox)
+        let any = at != 0
+        while at != 0 {
+            let errand = errand_at(at).load()
+            at = errand.next
+            self.complete(errand.owner, errand.result)
+        }
+        any
+    }
+    fn complete(mut self, at: usize, result: isize) {
+        let f = fiber_at(at)
+        addr_of(f.place().result).store(result as i32)
+        addr_of(f.place().phase).store(COMPLETE)
+        self.watching -= 1
+        self.wake(at)
+    }
+    fn hear_bell(mut self) {
+        if self.bell_is_heard { return }
+        self.bell_is_heard = true
+        let bell = bell_of(self.inbox) as i32
+        if self.driver is Completion {
+            self.ring.submit(Request { code: POLL, fd: bell, flags: 1 }, BELL)
+        } else if sys.watch_file(self.events - 1, bell as usize) < 0 {
+            panic("the system cannot wake a waiting thread")
+        }
+    }
+    fn send_out(mut self, at: usize) -> bool {
+        if self.inbox == 0 { self.inbox = new_inbox() }
+        self.inbox != 0 && send_errand(self.inbox, at)
     }
     fn take_completions(mut self, limit: u64) -> bool {
         self.ring.exchange(limit)
         var any = false
         while self.ring.next() is Some(done) {
-            if done.owner == 0 { continue }
-            let f = fiber_at(done.owner)
-            addr_of(f.place().result).store(done.result)
+            if done.owner <= BELL {
+                if done.owner == BELL {
+                    sys.quiet_bell(bell_of(self.inbox) as usize)
+                    self.bell_is_heard = false
+                }
+                continue
+            }
+            let at = done.owner & ~1
+            let f = fiber_at(at)
+            if done.owner == at {
+                addr_of(f.place().result).store(done.result)
+            } else {
+                addr_of(f.place().synced).store(done.result)
+            }
+            if f.peek().phase == HALFWAY {
+                addr_of(f.place().phase).store(UNDER_WAY)
+                continue
+            }
             addr_of(f.place().phase).store(COMPLETE)
             self.watching -= 1
-            self.wake(done.owner)
+            self.wake(at)
             any = true
         }
         any
@@ -341,6 +417,10 @@ impl Loop {
         }
         for i in 0..max(n, 0) as usize {
             let (fd, marks) = sys.event_at(base, i)
+            if self.inbox != 0 && fd == bell_of(self.inbox) as usize {
+                sys.quiet_bell(fd)
+                continue
+            }
             let watch = self.watch_of(fd)
             addr_of(watch.place().state).store(watch.peek().state | marks)
             if marks & READ_READY != 0 { self.release_waiters(addr_of(watch.place().readers)) }
@@ -381,6 +461,9 @@ impl Loop {
         int_to_ptr<Watch>(self.watches + fd * 64)
     }
     fn release(mut self) {
+        if self.inbox != 0 { close_inbox(self.inbox) }
+        self.inbox = 0
+        self.bell_is_heard = false
         if self.events != 0 {
             sys.close(self.events - 1)
             unmap_memory(self.watches, HIGHEST_FD * 64)
@@ -533,6 +616,153 @@ fn switch_with_scratch(me: usize, next: usize) {
 }
 
 @internal
+@inline
+pub fn works_alone() -> bool {
+    let at = thread_ptr().add(LOOP_WORD).load()
+    if at == 0 { return true }
+    let l = int_to_ptr<Loop>(at)
+    l.peek().others == 0 && l.peek().timers == 0 && !is_cancelled() ||
+        thread_ptr().add(POOL_WORD).load() == 1
+}
+
+@internal
+@noinline
+pub fn wait_for(request: Request) -> isize {
+    var errand = Errand { owner: 0, request: request.again() }
+    let given = addr_of_mut(mut errand)
+    let me = current()
+    let f = fiber_at(me)
+    var written = 0isize
+    loop {
+        addr_of(f.place().asked).store(given.address())
+        while f.peek().phase != COMPLETE {
+            let desk = active_loop().peek().desk
+            switch_stack(addr_of(f.place().stack_at), desk, me)
+            restore_scratch(me)
+        }
+        addr_of(f.place().phase).store(0)
+        addr_of(f.place().stopping).store(false)
+        let (result, synced) = (f.peek().result as isize, f.peek().synced as isize)
+        addr_of(f.place().synced).store(0)
+        let stray = f.peek().cut == NOT_CUT
+        if result == sys.INTERRUPTED || result == sys.cancelled() && stray {
+            if request.code == WRITE_PARTS { return sys.INTERRUPTED }
+            given.store(Errand { owner: 0, request: request.again() })
+            continue
+        }
+        if result < 0 { return result }
+        written = max(written, result)
+        if synced == 0 { return written }
+        if synced != sys.INTERRUPTED && !(synced == sys.cancelled() && stray) { return synced }
+        let again = Request { code: SYNC, fd: request.fd, flags: ONLY_DATA }
+        given.store(Errand { owner: 0, request: move again })
+    }
+}
+
+fn serve_desk(first: usize) -> usize {
+    loop {
+        let me = current()
+        let l = active_loop()
+        keep_scratch(me)
+        l.change(|mut s| s.take_order(me))
+        let next = next_ready(l)
+        thread_ptr().add(CURRENT_WORD).store(next)
+        switch_stack(addr_of(l.place().desk), fiber_at(next).peek().stack_at, 0)
+    }
+}
+
+fn kept_place(f: ptr<Fiber>, at: usize) -> usize {
+    for i in 0..2usize {
+        let start = f.peek().scratch_start[i]
+        if at -% start < f.peek().kept_size[i] { return f.peek().kept[i] + (at - start) }
+    }
+    at
+}
+
+fn has_an_end(request: Request) -> bool {
+    if request.fd < 0 { return request.code != OPEN }
+    var stat = [0u64; 18]
+    let into = addr_of_mut(mut stat)
+    if sys.describe_file(request.fd as usize, into.address()) < 0 { return true }
+    let kind = sys.mode_of(into.load()) >> 12 & 15
+    kind != 1 && kind != 2 && kind != 12
+}
+
+impl Loop {
+    fn take_order(mut self, me: usize) {
+        let f = fiber_at(me)
+        let errand = errand_at(f.peek().asked)
+        let cut = f.peek().cut != NOT_CUT
+        if f.peek().phase == UNDER_WAY || f.peek().phase == HALFWAY {
+            if cut && !f.peek().stopping { self.stop(me, errand) }
+            return
+        }
+        let request = errand.peek().request
+        self.watching += 1
+        if cut && !request.gives_back() { return self.complete(me, sys.cancelled()) }
+        addr_of(f.place().phase).store(UNDER_WAY)
+        if self.others == 0 && has_an_end(request) {
+            self.complete(me, request.directly())
+            return self.expire()
+        }
+        self.start_driver()
+        addr_of(errand.place().owner).store(me)
+        self.use_kept_text(f, errand)
+        if self.driver is Completion && request.fits_ring() {
+            addr_of(f.place().phase).store(if request.then_sync { HALFWAY } else { UNDER_WAY })
+            return self.ring.submit(errand.peek().request, me)
+        }
+        if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
+            return self.wait_until_ready(f, request)
+        }
+        if !self.send_out(errand.address()) { self.complete(me, request.directly()) }
+    }
+    fn use_kept_text(self, f: ptr<Fiber>, errand: ptr<Errand>) {
+        if f.peek().kept_size[0] == 0 && f.peek().kept_size[1] == 0 { return }
+        let request = errand.peek().request
+        addr_of(errand.place().request.at).store(kept_place(f, request.at))
+        if request.code != WRITE_PARTS { return }
+        for i in 0..request.len {
+            let part = int_to_ptr<usize>(request.at).add(i * 2)
+            part.store(kept_place(f, part.load()))
+        }
+    }
+    fn wait_until_ready(mut self, f: ptr<Fiber>, request: Request) {
+        let watch = self.watch_of(request.fd as usize)
+        let state = addr_of(watch.place().state)
+        if state.load() & REGISTERED == 0 {
+            let result = sys.watch_file(self.events - 1, request.fd as usize)
+            if result < 0 { return self.complete(f.address(), request.directly()) }
+            state.store(state.load() | REGISTERED)
+        }
+        let writing = request.code == WRITE
+        state.store(state.load() & ~ready_marks(writing))
+        if sys.is_ready(request.fd as usize, writing) {
+            var some = request.again()
+            if writing { some.len = min(some.len, SURELY_FITS) }
+            return self.complete(f.address(), some.directly())
+        }
+        addr_of(f.place().result).store(sys.INTERRUPTED as i32)
+        if writing {
+            push_back(addr_of(watch.place().writers), f.address())
+        } else {
+            push_back(addr_of(watch.place().readers), f.address())
+        }
+    }
+    fn stop(mut self, me: usize, errand: ptr<Errand>) {
+        addr_of(fiber_at(me).place().stopping).store(true)
+        let request = errand.peek().request
+        if self.driver is Completion && request.fits_ring() {
+            self.ring.cancel(me)
+        } else if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
+            self.complete(me, sys.cancelled())
+        } else if take_back(self.inbox, errand.address()) {
+            self.complete(me, sys.cancelled())
+        }
+    }
+}
+
+@internal
 pub fn suspend() {
     switch_to(next_ready(active_loop()))
 }
@@ -574,6 +804,9 @@ fn begin_with(
         group_previous: 0
         cut: NOT_CUT
         depth: 0
+        asked: 0
+        synced: 0
+        stopping: false
         class
         finished: 0
         waiter: 0
@@ -596,6 +829,7 @@ fn begin_with(
     info.add(2).store(group.address())
     info.add(3).store(extra)
     let me = current()
+    addr_of(l.place().others).store(l.peek().others + 1)
     push_front(addr_of(l.place().ready), me)
     keep_scratch(me)
     thread_ptr().add(CURRENT_WORD).store(at)
@@ -622,6 +856,7 @@ fn enter_task(at: usize) -> usize {
         l.change(|mut s| s.wake_all(addr_of(group.place().waiting)))
     }
     unlink(at)
+    addr_of(l.place().others).store(l.peek().others - 1)
     let next_fiber = next_ready(l)
     drop_kept(f, 0)
     drop_kept(f, 1)
@@ -1195,7 +1430,8 @@ impl TaskIo {
         if self.at != NOT_STARTED {
             panic("tasks of one `Io` handler cannot be used while another one is running")
         }
-        let at = reserve(size_of<Scheduler>())
+        let block = reserve(DESK_BYTES)
+        let at = block + DESK_BYTES - ((size_of<Scheduler>() + 63) & ~63)
         self.at = at
         let s = int_to_ptr<Scheduler>(at)
         let before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(CURRENT_WORD).load()]
@@ -1208,7 +1444,8 @@ impl TaskIo {
             tasks: Loop {
                 outer: before[0],
                 prefers_epoll: self.manner is OnEpoll,
-                is_virtual: self.manner is WithFakeTime
+                is_virtual: self.manner is WithFakeTime,
+                desk: sys.prepare_stack(at, fn_addr(serve_desk))
             }
             root: Fiber {
                 home: at,
@@ -1222,6 +1459,9 @@ impl TaskIo {
                 group_previous: 0,
                 cut: NOT_CUT,
                 depth: 0,
+                asked: 0,
+                synced: 0,
+                stopping: false,
                 class: 0,
                 finished: 0,
                 waiter: 0,
@@ -1252,7 +1492,8 @@ impl Release for TaskIo {
         thread_ptr().add(CURRENT_WORD).store(s.peek().before[1])
         publish()
         addr_of(s.place().tasks).change(|mut l| l.release())
-        unmap_memory(self.at, size_of<Scheduler>())
+        let size = (size_of<Scheduler>() + 63) & ~63
+        unmap_memory(self.at + size - DESK_BYTES, DESK_BYTES)
         self.at = NOT_STARTED
     }
 }

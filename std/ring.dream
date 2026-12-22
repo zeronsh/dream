@@ -13,22 +13,52 @@ const SETUP_FLAGS: u32 = 0x3208
 const SHARED_POPULATED: usize = 0x8001
 const WAITS: usize = 1
 const WAITS_WITH_LIMIT: usize = 9
-const TASKS_PENDING: u32 = 1
+const TASKS_PENDING: u32 = 4
 const COMPLETIONS_PENDING: u32 = 2
 const QUIET: u32 = 64
+const FOLLOWED: u32 = 4
 const NO_FD: i32 = -1
 
+pub const WRITE_PARTS: u32 = 2
+pub const SYNC: u32 = 3
 pub const POLL: u32 = 6
 pub const SEND_MESSAGE: u32 = 9
 pub const RECEIVE_MESSAGE: u32 = 10
 pub const ACCEPT: u32 = 13
 pub const CANCEL: u32 = 14
 pub const CONNECT: u32 = 16
+pub const ALLOCATE: u32 = 17
+pub const OPEN: u32 = 18
+pub const READ: u32 = 22
+pub const WRITE: u32 = 23
 pub const SEND: u32 = 26
 pub const RECEIVE: u32 = 27
+pub const RENAME: u32 = 35
+pub const REMOVE: u32 = 36
+pub const CREATE_FOLDER: u32 = 37
+const LAST_OF_RING: u32 = 63
+pub const CUT: u32 = 64
+pub const DESCRIBE: u32 = 65
+pub const DESCRIBE_FILE: u32 = 66
+pub const LIST: u32 = 67
+pub const REAL_PATH: u32 = 68
+pub const DESCRIBE_LINK: u32 = 69
+pub const SET_MODE: u32 = 70
+pub const SET_TIMES: u32 = 71
+pub const TARGET_OF_LINK: u32 = 72
+pub const MAKE_LINK: u32 = 73
+pub const MAKE_NAME: u32 = 74
+
+pub const HERE: i32 = -100
+pub const HERE_AS_LENGTH: usize = 0xffff_ff9c
+pub const AT_ITS_PLACE: usize = 0xffff_ffff_ffff_ffff
+pub const ONLY_DATA: u32 = 1
+pub const A_FOLDER: u32 = 0x200
+pub const LONGEST: usize = 0x7fff_f000
 
 pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 
+@sealed
 pub struct Request {
     code: u32
     fd: i32
@@ -38,6 +68,7 @@ pub struct Request {
     payload: usize = 0
     flags: u32 = 0
     hint: u32 = 0
+    then_sync: bool = false
 }
 
 pub struct Completion {
@@ -127,10 +158,19 @@ impl Ring {
         self.tail -% atomic_load(self.taken)
     }
     pub fn submit(mut self, request: Request, owner: usize) {
+        if request.then_sync {
+            while self.waiting_entries() + 1 > self.entry_mask { self.enter(0, 0) }
+        }
+        self.add(request, owner, if request.then_sync { FOLLOWED } else { 0 })
+        if request.then_sync {
+            self.add(Request { code: SYNC, fd: request.fd, flags: ONLY_DATA }, owner | 1, 0)
+        }
+    }
+    fn add(mut self, request: Request, owner: usize, link: u32) {
         while self.waiting_entries() > self.entry_mask { self.enter(0, 0) }
         let entry = int_to_ptr<u64>(self.entries + (self.tail & self.entry_mask) as usize * 64)
         ptr_set(entry.cast<u8>(), 0, 64)
-        let quiet = if owner == 0 { QUIET } else { 0 }
+        let quiet = if owner == 0 { QUIET } else { link }
         entry.store(
             request.code as u64 |
                 (quiet << 8) as u64 |
@@ -193,6 +233,77 @@ impl Ring {
 }
 
 impl Request {
+    @internal
+    pub fn again(self) -> Request {
+        Request {
+            code: self.code,
+            fd: self.fd,
+            at: self.at,
+            len: self.len,
+            extra: self.extra,
+            payload: self.payload,
+            flags: self.flags,
+            hint: self.hint,
+            then_sync: self.then_sync
+        }
+    }
+
+    @inline
+    @internal
+    pub fn fits_ring(self) -> bool { self.code <= LAST_OF_RING }
+    @inline
+    @internal
+    pub fn gives_back(self) -> bool { self.code == REMOVE }
+    @inline
+    @internal
+    pub fn waits_for_others(self) -> bool {
+        (self.code == READ || self.code == WRITE) && self.extra == AT_ITS_PLACE
+    }
+    @inline
+    @internal
+    pub fn directly(self) -> isize {
+        let fd = self.fd as isize as usize
+        let flags = self.flags as usize
+        let written = match self.code {
+            READ => return if self.extra == AT_ITS_PLACE {
+                sys.read(fd, self.at, self.len)
+            } else {
+                sys.read_from(fd, self.at, self.len, self.extra)
+            }
+            WRITE => if self.extra == AT_ITS_PLACE {
+                sys.write(fd, self.at, self.len)
+            } else {
+                sys.write_to(fd, self.at, self.len, self.extra)
+            }
+            WRITE_PARTS => sys.write_parts(fd, self.at, self.len, self.extra)
+            SYNC => return if self.flags == ONLY_DATA { sys.sync_data(fd) } else { sys.sync(fd) }
+            OPEN => return sys.open(self.at, flags, flags, flags, self.len)
+            RENAME => return sys.rename(self.at, self.extra)
+            REMOVE => return if self.flags == A_FOLDER {
+                sys.remove_folder(self.at)
+            } else {
+                sys.remove(self.at)
+            }
+            CREATE_FOLDER => return sys.create_folder(self.at)
+            ALLOCATE => return sys.allocate(fd, self.at)
+            CUT => return sys.cut(fd, self.at)
+            DESCRIBE => return sys.describe_path(self.at, self.extra)
+            DESCRIBE_FILE => return sys.describe_file(fd, self.extra)
+            LIST => return sys.read_folder(fd, self.at, self.len)
+            REAL_PATH => return sys.real_path(self.at, self.extra, self.len)
+            DESCRIBE_LINK => return sys.describe_entry(sys.HERE, self.at, self.extra)
+            SET_MODE => return sys.set_mode(self.at, self.flags)
+            SET_TIMES => return sys.set_times(self.at, self.extra)
+            TARGET_OF_LINK => return sys.target_of_link(self.at, self.extra, self.len)
+            MAKE_LINK => return sys.make_link(self.at, self.extra)
+            MAKE_NAME => return sys.make_name(self.at, self.extra)
+            _ => panic("an operation without a system call")
+        }
+        if !self.then_sync || written < 0 { return written }
+        let synced = sys.sync_data(fd)
+        if synced < 0 { synced } else { written }
+    }
+    @internal
     pub fn attempt(self) -> isize {
         let fd = self.fd as usize
         let flags = self.flags as usize

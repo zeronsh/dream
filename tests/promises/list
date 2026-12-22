@@ -5,6 +5,7 @@ address std.alloc.Fixed.used by std/alloc.dream
 address std.alloc.Heap.large by std/alloc.dream
 address std.alloc.Heap.lists by std/alloc.dream
 address std.alloc.Hole.from by std/alloc.dream
+address std.crew.Errand.request by std/crew.dream
 address std.fakenet.World.boxes by std/fakenet.dream
 address std.fakenet.World.doors by std/fakenet.dream
 address std.fakenet.World.pipes by std/fakenet.dream
@@ -14,6 +15,7 @@ address std.io.OsOut.used by std/io.dream
 address std.net.Post.fd by std/net.dream
 address std.os.OsIn.at by std/os.dream
 address std.os.OsIn.buffer by std/os.dream
+address std.ring.Request.at by std/ring.dream
 address std.ring.Ring.completion_mask by std/ring.dream
 address std.ring.Ring.completions by std/ring.dream
 address std.ring.Ring.entries by std/ring.dream
@@ -126,6 +128,8 @@ sealed std.alloc.Heap by std/alloc.dream
 sealed std.alloc.SharedArena by std/alloc.dream
 sealed std.btree.BTree by std/btree.dream, tests/run/collection_models.dream
 sealed std.collections.Deque by tests/run/collection_models.dream
+sealed std.crew.Errand by std/crew.dream
+sealed std.crew.Inbox by std/crew.dream
 sealed std.fakenet.FakeNet by tests/std/net.dream
 sealed std.fakenet.FakeNetHandler by std/fakenet.dream
 sealed std.fmt.Fmt by tests/run/formatting.dream
@@ -146,6 +150,7 @@ sealed std.os.File by std/os.dream
 sealed std.os.Files by std/os.dream
 sealed std.os.Mapped by std/os.dream
 sealed std.os.OsIn by std/os.dream
+sealed std.os.Pages by std/os.dream, tests/std/files.dream
 sealed std.os.Reader by tests/run/buffers_a_handler_may_read.dream
 sealed std.os.Writer by std/os.dream
 sealed std.pattern.Cache by std/pattern.dream
@@ -153,12 +158,13 @@ sealed std.pattern.Matcher by std/pattern.dream
 sealed std.patternliterals.Finder by std/patternliterals.dream
 sealed std.refs.Cells by std/refs.dream
 sealed std.refs.Ref by tests/run/refs.dream, tests/fail/refs.dream
-sealed std.room.Blank by tests/fail/room_made_by_hand.dream
-sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
 sealed std.regex.Dfa by std/regex.dream
 sealed std.regex.Regex by tests/run/regex_like_python.dream
 sealed std.regex.Skip by std/regex.dream
+sealed std.ring.Request by std/ring.dream
 sealed std.ring.Ring by std/ring.dream
+sealed std.room.Blank by tests/fail/room_made_by_hand.dream
+sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
 sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
 sealed std.sync.Atomic by std/sync.dream
 sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cells.dream

@@ -11,6 +11,9 @@ use std.vec.Vec
 const STACK_BYTES: usize = 8388608
 const SIGNAL_BYTES: usize = 65536
 const SCRATCH_BYTES: usize = 17179869184
+const HELPER_STACK_BYTES: usize = 262144
+const HELPER_SCRATCH_BYTES: usize = 1048576
+const SCRATCH_START_WORD: usize = 11
 const POOL_WORD: usize = 14
 const CPU_FEATURES_WORD: usize = 16
 const PIECE_WORD: usize = 15
@@ -34,29 +37,51 @@ fn enter_thread(arg: usize) -> usize {
 
 @internal
 pub fn start_thread(code: usize, arg: usize) -> bool {
+    prepare_thread(code, arg, STACK_BYTES, SCRATCH_BYTES) != 0
+}
+
+@internal
+pub fn start_helper(code: usize, arg: usize) -> usize {
+    prepare_thread(code, arg, HELPER_STACK_BYTES, HELPER_SCRATCH_BYTES)
+}
+
+@internal
+pub fn end_of_thread(block: usize) {
+    sys.wait_for_thread(block)
     let guard = sys.guard_bytes()
-    let base = reserve(STACK_BYTES + SIGNAL_BYTES + 2 * guard)
+    unmap_memory(int_to_ptr<usize>(block).add(SCRATCH_START_WORD).load(), HELPER_SCRATCH_BYTES)
+    let base = block + SIGNAL_BYTES - HELPER_STACK_BYTES - guard
+    unmap_memory(base, HELPER_STACK_BYTES + SIGNAL_BYTES + 2 * guard)
+}
+
+fn prepare_thread(code: usize, arg: usize, stack_bytes: usize, scratch_bytes: usize) -> usize {
+    let guard = sys.guard_bytes()
+    let base = reserve(stack_bytes + SIGNAL_BYTES + 2 * guard)
     sys.forbid(base, guard)
-    let block_at = base + STACK_BYTES + guard - SIGNAL_BYTES
-    let scratch = reserve(SCRATCH_BYTES)
-    let limit = scratch + SCRATCH_BYTES - guard
+    let block_at = base + stack_bytes + guard - SIGNAL_BYTES
+    let scratch = reserve(scratch_bytes)
+    let limit = scratch + scratch_bytes - guard
     sys.forbid(limit, guard)
     let block = int_to_ptr<usize>(block_at)
     block.store(block_at)
     block.add(1).store(scratch)
     block.add(2).store(limit)
     block.add(5).store(base + guard + 61440)
-    block.add(6).store(scratch + SCRATCH_BYTES / 2)
+    block.add(6).store(scratch + scratch_bytes / 2)
     block.add(10).store(thread_ptr().add(10).load())
-    block.add(11).store(scratch)
-    block.add(12).store(scratch + SCRATCH_BYTES / 2)
+    block.add(SCRATCH_START_WORD).store(scratch)
+    block.add(12).store(scratch + scratch_bytes / 2)
     block.add(13).store(thread_ptr().add(13).load())
     block.add(14).store(thread_ptr().add(POOL_WORD).load())
     block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
     let given = block.add(24)
     given.store(code)
     given.add(1).store(arg)
-    sys.start_thread(base + guard, block_at, fn_addr(enter_thread), given.address())
+    let started = sys.start_thread(base + guard, block_at, fn_addr(enter_thread), given.address())
+    if started { return block_at }
+    unmap_memory(scratch, scratch_bytes)
+    unmap_memory(base, stack_bytes + SIGNAL_BYTES + 2 * guard)
+    0
 }
 
 struct Pool {

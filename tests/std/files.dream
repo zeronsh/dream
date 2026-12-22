@@ -1,0 +1,189 @@
+use std.os.{File, IoError, Mode, OsFs, OsProc, Pages}
+use std.sync.Atomic
+use std.task.{Cancelled, Channel, TaskIo}
+use std.time.{Duration, millis, seconds}
+
+fn folder_for(name: str) -> String
+    needs Alloc
+{
+    "/tmp/dream-files-{name}-{OsProc {}.id()}"
+}
+
+fn write_and_check(folder: str, i: usize)
+    needs Fs, Alloc
+    fails IoError
+{
+    let path: String = "{folder}/{i % 7}/{i}"
+    Fs.create_dirs("{folder}/{i % 7}")?
+    Fs.write_text(path, "number {i}\n".repeat(i % 50 + 1))?
+    Fs.append_text(path, "end {i}")?
+    expect Fs.read_text(path)? == "{"number {i}\n".repeat(i % 50 + 1)}end {i}"
+    expect Fs.info(path)?.size > 0 && Fs.exists(path) && !Fs.exists("{path}.missing")
+    Fs.rename(path, "{path}.done")?
+    let file = Fs.open("{path}.done", ReadWrite)?
+    defer Fs.close(move file)
+    Fs.write_synced(file, ["{i}:".bytes(), b"first", b" second"])?
+    Fs.cut(file, "{i}:".len as u64 + 5)?
+    expect Fs.read_text("{path}.done")? == "{i}:first"
+}
+
+test "many tasks work with files at once" {
+    provide Fs = OsFs {}
+    for (round, name) in [(0, "ring"), (1, "helpers")] {
+        let folder = folder_for(name)
+        Fs.create_dir(folder)?
+        {
+            provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
+            Io.each((0..300usize).iter(), 40, |i| write_and_check(folder, i)?)?
+            let sizes = Io.map((0..7usize).iter().collect(), 7, |i| Fs.list("{folder}/{i}")?.len)?
+            expect sizes.iter().sum() == 300
+        }
+        Fs.remove_all(folder)?
+    }
+}
+
+test "a file operation does not stop the others" {
+    provide Fs = OsFs {}
+    let path = folder_for("beside")
+    for round in 0..2 {
+        provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
+        let steps = Atomic.new(0u64)
+        let done = Atomic.new(0u32)
+        Io.both(
+            || {
+                let file = Fs.open(path, Write)?
+                defer Fs.close(move file)
+                for i in 0..20 { Fs.write_synced(file, [[i as u8; 5000]])? }
+                done.store(1)
+            },
+            || {
+                while done.load() == 0 {
+                    steps.add(1)
+                    Io.yield()?
+                }
+            }
+        )?
+        expect steps.load() > 20
+    }
+    Fs.remove(path)?
+}
+
+test "a read that nobody answers can be cancelled and leaves its buffer alone" {
+    provide Fs = OsFs {}
+    let path = folder_for("fifo")
+    expect (OsProc {}).run(["mkfifo", path], "")?.code == 0
+    for round in 0..2 {
+        provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
+        let file = Fs.open(path, ReadWrite)?
+        defer Fs.close(move file)
+        for _ in 0..20 {
+            var block = [7u8; 100]
+            let late = Io.within(millis(1), || {
+                let (n, _) = Io.both(|| Fs.read(file, mut block)?, || Io.sleep(seconds(60))?)?
+                n
+            })?
+            expect late is None && block == [7u8; 100]
+        }
+        Fs.write_all(file, b"late but here")?
+        var block = [0u8; 100]
+        let (n, _) = Io.both(|| Fs.read(file, mut block)?, || Io.yield()?)?
+        expect n == 13 && block[..13] == b"late but here"
+        let (n, _) = Io.both(|| Fs.read(file, mut block)?, || {
+            Io.sleep(millis(2))?;
+            Fs.write_all(file, b"after a while")?
+        })?
+        expect n == 13 && block[..13] == b"after a while"
+    }
+    Fs.remove(path)?
+}
+
+test "a limit ends a task that is alone with its files" {
+    provide Fs = OsFs {}
+    let path = folder_for("limit")
+    Fs.write_text(path, "x".repeat(4096))?
+    provide Io = TaskIo.new()
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    var count = 0u64
+    let outcome: Option<()> = Io.within(millis(3), || {
+        var block = [0u8; 4096]
+        loop {
+            Fs.read_from(file, 0, mut block)?
+            count += 1
+        }
+    })?
+    expect outcome is None && count > 100
+    Fs.remove(path)?
+}
+
+test "files are closed and removed by a cancelled task, nothing else is done" {
+    provide Fs = OsFs {}
+    let path = folder_for("cancelled")
+    provide Io = TaskIo.new()
+    let started = Channel<bool>.new(1)
+    let task = Io.spawn(|| {
+        let file = Fs.open(path, Write)?
+        defer Fs.remove(path) else {}
+        defer Fs.close(move file)
+        defer Fs.write_all(file, b"too late") else {}
+        started.send(true) else {}
+        Io.sleep(seconds(60))?
+    })
+    started.receive()?
+    expect Fs.exists(path)
+    Io.cancel(task)
+    expect try Io.wait(move task) is Err(_)
+    expect !Fs.exists(path)
+}
+
+test "text of a statement stays readable while its task is away" {
+    provide Fs = OsFs {}
+    let folder = folder_for("text")
+    Fs.create_dir(folder)?
+    for round in 0..2 {
+        provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
+        Io.each((0..64usize).iter(), 64, |i| {
+            let file = Fs.open("{folder}/{i}", Write)?
+            defer Fs.close(move file)
+            for k in 0..20 {
+                Fs.write_all(file, "{i}.{k} ".bytes())?
+                Fs.write_synced(file, ["{k}".bytes(), "-{i}\n".bytes()])?
+            }
+        })?
+        for i in 0..64usize {
+            let want: Vec<String> =
+                (0..20).iter().map(|k| "{i}.{k} {k}-{i}\n".to_string()).collect()
+            expect Fs.read_text("{folder}/{i}")? == want.join("")
+        }
+    }
+    Fs.remove_all(folder)?
+}
+
+test "pages read past the memory of the system arrive whole" {
+    provide Fs = OsFs {}
+    let path = folder_for("direct")
+    {
+        var pages = Pages.new(256)
+        pages.change(|mut bytes| {
+            for i in 0..bytes.len { bytes[i] = (i / 4096 * 7 + i % 13) as u8 }
+        })
+        Fs.save(path, pages.bytes())?
+    }
+    for round in 0..2 {
+        provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
+        let file = Fs.open_direct(path)?
+        defer Fs.close(move file)
+        Io.each((0..512usize).iter(), 32, |i| {
+            provide Alloc = Arena(8192)
+            let page = i * 37 % 256
+            var into = Pages.new(1)
+            let n = into.change(|mut bytes| Fs.read_from(file, page as u64 * 4096, mut bytes)?)?
+            expect n == 4096
+            for k in 0..4096usize {
+                let at = page * 4096 + k
+                if into.bytes()[k] != (at / 4096 * 7 + at % 13) as u8 { expect false }
+            }
+        })?
+    }
+    Fs.remove(path)?
+}

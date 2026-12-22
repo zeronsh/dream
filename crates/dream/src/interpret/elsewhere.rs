@@ -160,7 +160,7 @@ pub fn really(n: i64, [a, b, c, d]: [i64; 4]) -> i64 {
             2 => with_file(a, |f| f.seek(SeekFrom::End(b))),
             _ => INVALID,
         },
-        FSYNC => with_file(a, |f| f.sync_all().map(|()| 0)),
+        FSYNC | FDATASYNC => with_file(a, |f| f.sync_all().map(|()| 0)),
         FTRUNCATE => with_file(a, |f| f.set_len(b as u64).map(|()| 0)),
         FSTAT => with_file(a, |f| Ok(describe(&f.metadata()?, b))),
         CLOSE => {

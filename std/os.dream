@@ -1,16 +1,25 @@
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, slice_from_raw, slice_ptr}
+use std.intrinsics.{
+    addr_of_mut, int_to_ptr, mut_slice_from_raw, on_macos, ptr_set, slice_from_raw, slice_ptr
+}
 use std.map.Map
 use std.option.Option
 use std.path.parent
+use std.ring.{
+    ALLOCATE, AT_ITS_PLACE, A_FOLDER, CREATE_FOLDER, CUT, DESCRIBE, DESCRIBE_LINK, HERE,
+    HERE_AS_LENGTH, LIST, LONGEST, MAKE_LINK, MAKE_NAME, ONLY_DATA, OPEN, READ, REAL_PATH, REMOVE,
+    RENAME, Request, SET_MODE, SET_TIMES, SYNC, TARGET_OF_LINK, WRITE, WRITE_PARTS
+}
 use std.rt.{c_str, env_block, exit, map_memory, unmap_memory, write_and_exit}
 use std.str.is_utf8
 use std.string.String
 use std.sys
+use std.task.{forget_fd, wait_for, works_alone}
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
 const LONGEST_PATH: usize = 4096
+const PAGE: usize = 4096
 
 pub enum IoError {
     NotFound
@@ -33,6 +42,7 @@ pub enum IoError {
     TimedOut
     Cancelled
     UnexpectedEnd
+    NotSupported
     Other(i32)
 }
 
@@ -62,6 +72,7 @@ fn from_linux(code: i32) -> IoError {
         90 => MessageTooLong
         110 => TimedOut
         125 => Cancelled
+        38 | 95 => NotSupported
         _ => Other(code)
     }
 }
@@ -86,6 +97,7 @@ fn from_macos(code: i32) -> IoError {
         40 => MessageTooLong
         60 => TimedOut
         89 => Cancelled
+        45 | 78 | 102 => NotSupported
         _ => Other(code)
     }
 }
@@ -113,6 +125,7 @@ impl Display for IoError {
             TimedOut => out.write("timed out")
             Cancelled => out.write("cancelled")
             UnexpectedEnd => out.write("unexpected end of data")
+            NotSupported => out.write("not supported here")
             Other(code) => out.write("system error {code}")
         }
     }
@@ -135,6 +148,14 @@ fn retrying(attempt: fn() -> isize) -> usize
         let n = attempt()
         if n != sys.INTERRUPTED { return check(n)? }
     }
+}
+
+@inline
+fn run(request: Request) -> usize
+    fails IoError
+{
+    if !works_alone() { return check(wait_for(request))? }
+    retrying(|| request.directly())?
 }
 
 struct PathBuffer {
@@ -311,6 +332,61 @@ pub service Fs {
     }
     fn write(file: File, bytes: [u8]) -> usize
         fails IoError
+    fn write_to(file: File, position: u64, bytes: [u8]) -> usize
+        fails IoError
+    {
+        Fs.seek(file, position)?
+        Fs.write(file, bytes)?
+    }
+    fn write_synced(file: File, parts: [[u8]], position: Option<u64> = None)
+        fails IoError
+    {
+        if position is Some(place) { Fs.seek(file, place)? }
+        for part in parts { Fs.write_all(file, part)? }
+        Fs.sync_data(file)?
+    }
+    fn open_direct(path: str, mode: Mode = Read) -> File
+        fails IoError
+    {
+        Fs.open(path, mode)?
+    }
+    fn sync_data(file: File)
+        fails IoError
+    {
+        Fs.sync(file)?
+    }
+    fn sync_folder(path: str)
+        fails IoError
+    {
+        let folder = Fs.open(path)?
+        defer Fs.close(move folder)
+        Fs.sync(folder)?
+    }
+    fn allocate(file: File, size: u64)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn cut(file: File, size: u64)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn replace(path: str, bytes: [u8])
+        needs Alloc
+        fails IoError
+    {
+        let fresh: String = "{path}.fresh"
+        {
+            let file = Fs.open(fresh, Write)?
+            defer Fs.close(move file)
+            Fs.write_all(file, bytes)?
+            Fs.sync(file)?
+        }
+        Fs.rename(fresh, path)?
+        let folder = parent(path).or("")
+        Fs.sync_folder(if folder == "" { "." } else { folder })?
+    }
     fn seek(file: File, position: u64)
         fails IoError
     fn info(path: str) -> Info
@@ -713,6 +789,33 @@ fn finish_line(mut line: String)
 
 pub struct OsFs {}
 
+@align(4096)
+struct Page { bytes: [u8; 4096] }
+
+@sealed
+pub struct Pages {
+    held: Vec<Page>
+}
+
+impl Pages {
+    pub fn new(count: usize) -> Pages
+        needs Alloc
+    {
+        var held: Vec<Page> = Vec.with_capacity(count)
+        ptr_set(held.spare().cast<u8>(), 0, count * PAGE)
+        held.set_len(count)
+        Pages { move held }
+    }
+    pub fn bytes(self) -> [u8] {
+        slice_from_raw(slice_ptr(self.held).cast<u8>(), self.held.len * PAGE)
+    }
+    pub fn change<R, E>(mut self, f: once fn(mut [u8]) -> R fails E) -> R
+        fails E
+    {
+        f(mut mut_slice_from_raw(slice_ptr(self.held).cast<u8>(), self.held.len * PAGE))?
+    }
+}
+
 fn kind_of_entry(number: u8) -> Option<FileKind> {
     match number {
         0 => None
@@ -748,6 +851,82 @@ fn parse_info(stat: [u64; 18]) -> Info {
     }
 }
 
+fn open_file(path: [u8], mode: Mode, direct: bool) -> File
+    fails IoError
+{
+    let (linux, macos) = match mode {
+        Read => (0usize, 0usize)
+        Write => (0o1101, 0x601)
+        Append => (0o2101, 0x209)
+        ReadWrite => (0o102, 0x202)
+        CreateNew => (0o302, 0xa02)
+    }
+    let buffer = PathBuffer.raw(path)?
+    let flags = if on_macos() { macos | 0x100_0000 } else { linux | 0o2000000 }
+    let fd = run(Request {
+        code: OPEN,
+        fd: HERE,
+        at: buffer.address(),
+        len: 0o666,
+        flags: flags as u32 | if direct { sys.flag_for_direct() } else { 0 }
+    })?
+    if direct { sys.pass_by_memory(fd) }
+    File { fd: fd as i32 }
+}
+
+const MOST_PARTS: usize = 16
+
+fn write_parts(file: File, parts: [[u8]], position: Option<u64>)
+    fails IoError
+{
+    var (first, offset) = (0usize, 0usize)
+    var at = position
+    loop {
+        while first < parts.len && offset == parts[first].len {
+            first += 1
+            offset = 0
+        }
+        if first == parts.len {
+            run(Request { code: SYNC, fd: file.fd, flags: ONLY_DATA })?
+            return
+        }
+        var list = [[0usize; 2]; MOST_PARTS]
+        var (count, bytes, next) = (0usize, 0usize, first)
+        while next < parts.len && count < MOST_PARTS && bytes < LONGEST {
+            let part = if next == first { parts[next][offset..] } else { parts[next] }
+            let size = min(part.len, LONGEST - bytes)
+            list[count] = [slice_ptr(part).address(), size]
+            count += 1
+            bytes += size
+            if size < part.len { break }
+            next += 1
+        }
+        let last = next == parts.len
+        let request = Request {
+            code: WRITE_PARTS,
+            fd: file.fd,
+            at: addr_of_mut(mut list).address(),
+            len: count,
+            extra: if at is Some(place) { place as usize } else { AT_ITS_PLACE },
+            then_sync: last
+        }
+        let done = if works_alone() { request.directly() } else { wait_for(request) }
+        if done == sys.INTERRUPTED { continue }
+        var n = check(done)?
+        if n == bytes && last { return }
+        if at is Some(place) { at = Some(place + n as u64) }
+        while n > 0 {
+            let step = min(n, parts[first].len - offset)
+            n -= step
+            offset += step
+            if offset == parts[first].len {
+                first += 1
+                offset = 0
+            }
+        }
+    }
+}
+
 @root
 impl Fs for OsFs {
     fn only_fills(self) -> bool { true }
@@ -759,7 +938,8 @@ impl Fs for OsFs {
         let from = PathBuffer.of(path)?
         var place = [0u8; 4096]
         let into = addr_of_mut(mut place).address()
-        let size = check(sys.real_path(from.address(), into, 4096))?
+        let size =
+            run(Request { code: REAL_PATH, fd: HERE, at: from.address(), len: 4096, extra: into })?
         String.from_utf8(place[..min(size, place.len)].to_vec()) else { fail NotText }
     }
     fn open(self, path: str, mode: Mode) -> File
@@ -770,20 +950,12 @@ impl Fs for OsFs {
     fn open_raw(self, path: [u8], mode: Mode) -> File
         fails IoError
     {
-        let (linux, macos) = match mode {
-            Read => (0usize, 0usize)
-            Write => (0o1101, 0x601)
-            Append => (0o2101, 0x209)
-            ReadWrite => (0o102, 0x202)
-            CreateNew => (0o302, 0xa02)
-        }
-        let buffer = PathBuffer.raw(path)?
-        let flags = linux | 0o2000000
-        File {
-            fd: retrying(
-                || sys.open(buffer.address(), flags, flags, macos | 0x100_0000, 0o666)
-            )? as i32
-        }
+        open_file(path, mode, false)?
+    }
+    fn open_direct(self, path: str, mode: Mode) -> File
+        fails IoError
+    {
+        open_file(path.bytes(), mode, true)?
     }
     fn standard(self, which: Standard) -> File
         fails IoError
@@ -792,13 +964,20 @@ impl Fs for OsFs {
     }
     fn close(self, move file: File) {
         let File { fd } = move file
+        forget_fd(fd)
         sys.close(fd as usize)
     }
     fn read(self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
         let (at, len) = (slice_ptr(into).address(), into.len)
-        let n = retrying(|| sys.read(file.fd as usize, at, len))?
+        let n = run(Request {
+            code: READ,
+            fd: file.fd,
+            at,
+            len: min(len, LONGEST),
+            extra: AT_ITS_PLACE
+        })?
         assert n <= into.len
         n
     }
@@ -806,14 +985,26 @@ impl Fs for OsFs {
         fails IoError
     {
         let (at, len) = (slice_ptr(into).address(), into.len)
-        let n = retrying(|| sys.read_from(file.fd as usize, at, len, position as usize))?
+        let n = run(Request {
+            code: READ,
+            fd: file.fd,
+            at,
+            len: min(len, LONGEST),
+            extra: position as usize
+        })?
         assert n <= into.len
         n
     }
     fn write(self, file: File, bytes: [u8]) -> usize
         fails IoError
     {
-        retrying(|| sys.write(file.fd as usize, slice_ptr(bytes).address(), bytes.len))?
+        run(Request {
+            code: WRITE,
+            fd: file.fd,
+            at: slice_ptr(bytes).address(),
+            len: min(bytes.len, LONGEST),
+            extra: AT_ITS_PLACE
+        })?
     }
     fn seek(self, file: File, position: u64)
         fails IoError
@@ -831,7 +1022,7 @@ impl Fs for OsFs {
         let buffer = PathBuffer.raw(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
-        retrying(|| sys.describe_path(buffer.address(), into.address()))?
+        run(Request { code: DESCRIBE, fd: HERE, at: buffer.address(), extra: into.address() })?
         parse_info(into.load())
     }
     fn link_info(self, path: str) -> Info
@@ -845,7 +1036,7 @@ impl Fs for OsFs {
         let buffer = PathBuffer.raw(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
-        retrying(|| sys.describe_entry(sys.HERE, buffer.address(), into.address()))?
+        run(Request { code: DESCRIBE_LINK, fd: HERE, at: buffer.address(), extra: into.address() })?
         parse_info(into.load())
     }
     fn info_of(self, file: File) -> Info
@@ -860,7 +1051,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = PathBuffer.of(path)?
-        retrying(|| sys.set_mode(buffer.address(), mode))?
+        run(Request { code: SET_MODE, fd: HERE, at: buffer.address(), flags: mode })?
     }
     fn set_times(self, path: str, accessed: Time, modified: Time)
         fails IoError
@@ -872,7 +1063,12 @@ impl Fs for OsFs {
             modified.seconds,
             modified.nanos as i64
         ]
-        retrying(|| sys.set_times(buffer.address(), times))?
+        run(Request {
+            code: SET_TIMES,
+            fd: HERE,
+            at: buffer.address(),
+            extra: slice_ptr(times).address()
+        })?
     }
     fn read_link(self, path: str) -> String
         needs Alloc
@@ -881,20 +1077,26 @@ impl Fs for OsFs {
         let buffer = PathBuffer.of(path)?
         var place = [0u8; 4096]
         let into = addr_of_mut(mut place).address()
-        let size = retrying(|| sys.target_of_link(buffer.address(), into, 4096))?
+        let size = run(Request {
+            code: TARGET_OF_LINK,
+            fd: HERE,
+            at: buffer.address(),
+            len: 4096,
+            extra: into
+        })?
         String.from_utf8(place[..min(size, place.len)].to_vec()) else { fail NotText }
     }
     fn create_link(self, path: str, target: str)
         fails IoError
     {
         let (from, to) = (PathBuffer.of(target)?, PathBuffer.of(path)?)
-        retrying(|| sys.make_link(from.address(), to.address()))?
+        run(Request { code: MAKE_LINK, fd: HERE, at: from.address(), extra: to.address() })?
     }
     fn create_hard_link(self, path: str, existing: str)
         fails IoError
     {
         let (from, to) = (PathBuffer.of(existing)?, PathBuffer.of(path)?)
-        retrying(|| sys.make_name(from.address(), to.address()))?
+        run(Request { code: MAKE_NAME, fd: HERE, at: from.address(), extra: to.address() })?
     }
     fn size(self, file: File) -> u64
         fails IoError
@@ -907,7 +1109,38 @@ impl Fs for OsFs {
     fn sync(self, file: File)
         fails IoError
     {
-        retrying(|| sys.sync(file.fd as usize))?
+        run(Request { code: SYNC, fd: file.fd })?
+    }
+    fn write_to(self, file: File, position: u64, bytes: [u8]) -> usize
+        fails IoError
+    {
+        run(Request {
+            code: WRITE,
+            fd: file.fd,
+            at: slice_ptr(bytes).address(),
+            len: min(bytes.len, LONGEST),
+            extra: position as usize
+        })?
+    }
+    fn write_synced(self, file: File, parts: [[u8]], position: Option<u64>)
+        fails IoError
+    {
+        write_parts(file, parts, position)?
+    }
+    fn sync_data(self, file: File)
+        fails IoError
+    {
+        run(Request { code: SYNC, fd: file.fd, flags: ONLY_DATA })?
+    }
+    fn allocate(self, file: File, size: u64)
+        fails IoError
+    {
+        run(Request { code: ALLOCATE, fd: file.fd, at: size as usize })?
+    }
+    fn cut(self, file: File, size: u64)
+        fails IoError
+    {
+        run(Request { code: CUT, fd: file.fd, at: size as usize })?
     }
     fn remove(self, path: str)
         fails IoError
@@ -918,19 +1151,25 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = PathBuffer.raw(path)?
-        retrying(|| sys.remove(buffer.address()))?
+        run(Request { code: REMOVE, fd: HERE, at: buffer.address() })?
     }
     fn rename(self, from: str, to: str)
         fails IoError
     {
         let (a, b) = (PathBuffer.of(from)?, PathBuffer.of(to)?)
-        retrying(|| sys.rename(a.address(), b.address()))?
+        run(Request {
+            code: RENAME,
+            fd: HERE,
+            at: a.address(),
+            len: HERE_AS_LENGTH,
+            extra: b.address()
+        })?
     }
     fn create_dir(self, path: str)
         fails IoError
     {
         let buffer = PathBuffer.of(path)?
-        retrying(|| sys.create_folder(buffer.address()))?
+        run(Request { code: CREATE_FOLDER, fd: HERE, at: buffer.address(), len: 0o777 })?
     }
     fn remove_dir(self, path: str)
         fails IoError
@@ -941,7 +1180,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = PathBuffer.raw(path)?
-        retrying(|| sys.remove_folder(buffer.address()))?
+        run(Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
     }
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
@@ -958,14 +1197,15 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = PathBuffer.raw(path)?
-        let fd = retrying(|| sys.open(buffer.address(), 0o2200000, 0o2040000, 0x110_0000, 0))?
+        let fd = run(Request {
+            code: OPEN,
+            fd: HERE,
+            at: buffer.address(),
+            flags: sys.flags_for_folders()
+        })?
+        defer sys.close(fd)
         var found: Vec<RawEntry> = []
-        if on_macos() {
-            read_listing(fd, mut found)?
-        } else {
-            defer sys.close(fd)
-            read_entries(fd, mut found)?
-        }
+        read_entries(fd, mut found)?
         found.sort_by(|a, b| a.name.cmp(b.name))
         found
     }
@@ -980,14 +1220,7 @@ pub fn number_of_account(name: str, is_group: bool) -> Option<u32>
     if number < 0 { None } else { Some(number as u32) }
 }
 
-fn add_entry(folder: usize, name_at: usize, number: u8, mut found: Vec<RawEntry>)
-    needs Alloc
-{
-    let name = c_str(name_at)
-    if name == "." || name == ".." { return }
-    let kind = kind_of_entry(number) else { kind_at(folder, name_at) }
-    found.push(RawEntry { name: name.bytes().to_vec(), kind })
-}
+const LISTING_BYTES: usize = 32768
 
 fn read_entries(fd: usize, mut found: Vec<RawEntry>)
     needs Alloc
@@ -996,30 +1229,21 @@ fn read_entries(fd: usize, mut found: Vec<RawEntry>)
     var block = [0u64; 4096]
     let base = addr_of_mut(mut block).address()
     loop {
-        let n = retrying(|| sys.linux(217, fd, base, 32768, 0, 0, 0))?
+        let n = run(Request { code: LIST, fd: fd as i32, at: base, len: LISTING_BYTES })?
         if n == 0 { return }
-        var at = 0usize
-        while at < n {
-            add_entry(fd, base + at + 19, int_to_ptr<u8>(base + at + 18).load(), mut found)
-            at += int_to_ptr<u16>(base + at + 16).load() as usize
+        var at = base
+        while at < base + n {
+            let entry = at
+            at += sys.size_of_entry(entry)
+            if sys.is_left_empty(entry) { continue }
+            let name = c_str(sys.name_of_entry(entry))
+            if name == "." || name == ".." { continue }
+            let kind = kind_of_entry(sys.kind_of_entry(entry)) else {
+                kind_at(fd, sys.name_of_entry(entry))
+            }
+            found.push(RawEntry { name: name.bytes().to_vec(), kind })
         }
-    }
-}
-
-fn read_listing(fd: usize, mut found: Vec<RawEntry>)
-    needs Alloc
-    fails IoError
-{
-    let listing = sys.open_listing(fd)
-    if listing < 0 && listing > -4096 {
-        sys.close(fd)
-        fail IoError.from_errno(-listing as i32)
-    }
-    defer sys.close_listing(listing as usize)
-    loop {
-        let entry = check(sys.next_in_listing(listing as usize))?
-        if entry == 0 { return }
-        add_entry(fd, entry + 21, int_to_ptr<u8>(entry + 20).load(), mut found)
+        if sys.was_the_end(base, LISTING_BYTES) { return }
     }
 }
 
@@ -1764,6 +1988,26 @@ impl Fs for MemFs {
     fn sync(self, file: File)
         fails IoError
     {}
+    fn sync_folder(self, path: str)
+        fails IoError
+    {
+        if clean(path) != "." && self.place(path) is None { fail NotFound }
+    }
+    fn allocate(mut self, file: File, size: u64)
+        needs Alloc
+        fails IoError
+    {
+        let i = self.handles[file.fd as usize].entry
+        if self.entries[i].bytes.len < size as usize {
+            self.entries[i].bytes.resize(size as usize, 0)
+        }
+    }
+    fn cut(mut self, file: File, size: u64)
+        needs Alloc
+        fails IoError
+    {
+        self.entries[self.handles[file.fd as usize].entry].bytes.resize(size as usize, 0)
+    }
     fn remove(mut self, path: str)
         fails IoError
     {
@@ -1885,6 +2129,64 @@ test "files on disk" {
     Fs.remove(path)?
     Fs.remove_dir(folder)?
     expect !Fs.exists(folder) && try Fs.open("a\0b") is Err(BadPath)
+}
+
+fn exercise_database(folder: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    Fs.create_dirs(folder)?
+    let path: String = "{folder}/log"
+    {
+        let log = Fs.open(path, ReadWrite)?
+        defer Fs.close(move log)
+        Fs.allocate(log, 10000)?
+        expect Fs.size(log)? == 10000
+        Fs.write_synced(log, [b"one ", b"", b"two ", b"three"])?
+        Fs.write_synced(log, [b"four"], position: Some(9996))?
+        Fs.write_synced(log, [])?
+        expect Fs.write_to(log, 5000, b"middle")? == 6
+        Fs.sync_data(log)?
+        var some = [0u8; 13]
+        expect Fs.read_from(log, 0, mut some)? == 13 && some == b"one two three"
+        expect Fs.read_from(log, 5000, mut some[..6])? == 6 && some[..6] == b"middle"
+        Fs.cut(log, 7)?
+    }
+    expect Fs.load(path)? == b"one two"
+    let words: Vec<String> = (0..40).iter().map(|i| "{i},".to_string()).collect()
+    {
+        let more = Fs.open(path, Append)?
+        defer Fs.close(move more)
+        Fs.write_synced(more, words.iter().map(|w| w.bytes()).collect())?
+    }
+    expect Fs.read_text(path)? == "one two{words.join("")}"
+    Fs.replace(path, b"new")?
+    expect Fs.read_text(path)? == "new" && Fs.list(folder)? == ["log"]
+    var pages = Pages.new(3)
+    pages.change(|mut bytes| { for i in 0..bytes.len { bytes[i] = (i % 251) as u8 } })
+    {
+        let file = Fs.open_direct(path, Write)?
+        defer Fs.close(move file)
+        Fs.write_synced(file, [pages.bytes()[..8192], pages.bytes()[8192..]])?
+    }
+    var again = Pages.new(4)
+    {
+        let file = Fs.open_direct(path)?
+        defer Fs.close(move file)
+        expect again.change(|mut bytes| Fs.read_from(file, 0, mut bytes)?)? == 12288
+    }
+    expect again.bytes()[..12288] == pages.bytes()
+    Fs.remove_all(folder)?
+}
+
+test "what a database needs of files" {
+    provide Fs = OsFs {}
+    exercise_database("/tmp/dream-std-database-{OsProc {}.id()}")?
+}
+
+test "what a database needs of files in memory" {
+    provide Fs = MemFs {}
+    exercise_database("data")?
 }
 
 test "lines of input" {
