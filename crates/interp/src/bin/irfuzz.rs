@@ -1,6 +1,7 @@
 use dream_base::FxHashMap;
 use dream_interp::{Machine, Outcome, Val, Vm};
 use dream_interp::diff::*;
+use dream_interp::explore::test_refinement;
 use dream_interp::fuzz::{Case, mutate};
 use dream_ir::{parse::parse_module, verify};
 use std::time::Instant;
@@ -23,10 +24,35 @@ fn main() {
         Some("stats") => stats(&campaign),
         Some("self") => report(&campaign, campaign.run(&|c| well_defined(c).map(|_| ())), start),
         Some("fast") => report(&campaign, campaign.run(&|c| check_native(c, &run_fast)), start),
+        Some("explore") => explore(&campaign),
         Some("mutants") => report(&campaign, campaign.run(&mutant), start),
         Some("bench") => bench(args.get(1).unwrap_or_else(|| fail(USAGE)), num(2, 100)),
         _ => fail(USAGE),
     }
+}
+
+fn explore(c: &Campaign) {
+    let (mut functions, mut idle, mut runs) = (0, 0, 0);
+    let (mut broken, mut caught) = (0, 0);
+    let start = Instant::now();
+    for seed in c.first..c.first + c.count {
+        let k = c.case(seed);
+        let mut m = k.module.clone();
+        mutate(seed, &mut m);
+        for (id, f) in k.module.bodies.iter_enumerated() {
+            let (f, g) = (f.as_ref().unwrap(), m.bodies[id].as_ref().unwrap());
+            let n = test_refinement(&k.module, id, f, f, seed, 16).unwrap_or_else(|e| fail(&format!("seed {seed} {id}: {e}")));
+            functions += 1;
+            idle += (n == 0) as u32;
+            runs += n;
+            if verify::function(&k.module, g).is_ok() && f.insts.iter().zip(g.insts.iter()).any(|(a, b)| a.op != b.op) {
+                broken += 1;
+                caught += test_refinement(&k.module, id, f, g, seed, 16).is_err() as u32;
+            }
+        }
+    }
+    println!("{functions} functions, {idle} never ran, {:.1} runs each, {:.0}us per run", runs as f64 / functions as f64, start.elapsed().as_micros() as f64 / runs as f64 / 2.0);
+    println!("{caught} of {broken} mutants caught");
 }
 
 fn mutant(c: &Case) -> Result<(), String> {

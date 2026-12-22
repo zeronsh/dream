@@ -3,6 +3,7 @@ use dream_base::FxHashMap;
 use dream_ir::{FuncId, GlobalId, Type};
 use std::collections::BTreeMap;
 
+pub const INPUT_BASE: u32 = 0x4000_0000;
 pub const FUNC_BASE: u32 = 0x8000_0000;
 pub const CONT_BASE: u32 = 0xc000_0000;
 
@@ -118,13 +119,18 @@ impl Memory {
         Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, pure_since: u64::MAX }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
+        if self.next >= INPUT_BASE {
+            return Err(Stop::Memory);
+        }
+        self.next += 1;
+        self.allocate_as(self.next - 1, kind, size, align_log2, writable)
+    }
+    pub fn allocate_as(&mut self, id: u32, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
         let cost = size + 64;
-        if size >= 1 << 31 || self.used + cost > self.limit || self.next >= FUNC_BASE {
+        if size >= 1 << 31 || self.used + cost > self.limit {
             return Err(Stop::Memory);
         }
         self.used += cost;
-        let id = self.next;
-        self.next += 1;
         let tag = self.tags.len() as u32;
         self.tags.push(Tag { alloc: id, parent: 0 });
         let undef = if kind == Kind::Slot { 0xff } else { 0 };
@@ -409,6 +415,17 @@ impl Memory {
         let (id, at) = self.locate(&Val::ptr(p), 0, 8, 0)?;
         self.allocs.get_mut(&id).unwrap().provs.insert(at as u32, v.prov);
         Ok(())
+    }
+    pub fn unwritten_input(&self, p: &Val, off: i64) -> Option<(u32, u32)> {
+        let addr = p.w[0].wrapping_add(off as u64);
+        let id = (addr >> 32) as u32;
+        if !(INPUT_BASE..FUNC_BASE).contains(&id) {
+            return None;
+        }
+        let a = self.allocs.get(&id)?;
+        let at = (addr & 0xffff_ffff).wrapping_sub(a.base()) as usize;
+        let fresh = at + 8 <= a.data.len() && (a.stamps.is_empty() || a.stamps[at..at + 8].iter().all(|s| *s == 0));
+        fresh.then_some((id, at as u32))
     }
     pub fn absolute(&self, p: &Val, off: i64) -> u64 {
         p.w[0].wrapping_add(off as u64)

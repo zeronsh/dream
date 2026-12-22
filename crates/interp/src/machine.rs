@@ -58,6 +58,9 @@ pub struct Machine<'m> {
     uid: u64,
     thread: Option<Val>,
     cycles: i64,
+    replaced: Option<(FuncId, &'m Function)>,
+    pub watch_pointers: bool,
+    pub wanted: Vec<(u32, u32)>,
 }
 
 enum Flow {
@@ -106,7 +109,14 @@ impl<'m> Machine<'m> {
             uid: 0,
             thread: None,
             cycles: 0,
+            replaced: None,
+            watch_pointers: false,
+            wanted: vec![],
         })
+    }
+    pub fn replace(&mut self, id: FuncId, f: &'m Function) {
+        self.replaced = Some((id, f));
+        self.mem.track_stamps = true;
     }
     pub fn hook(&mut self, f: FuncId) {
         self.hooked.insert(f);
@@ -164,12 +174,18 @@ impl<'m> Machine<'m> {
             None => f.blocks[fr.block].term_span,
         }
     }
+    fn body_of(&self, f: FuncId) -> Option<&'m Function> {
+        match self.replaced {
+            Some((id, b)) if id == f => Some(b),
+            _ => self.m.bodies[f].as_ref(),
+        }
+    }
     fn body(&self, f: FuncId) -> &'m Function {
-        self.m.bodies[f].as_ref().unwrap()
+        self.body_of(f).unwrap()
     }
 
     fn enter(&mut self, id: FuncId, mut args: Vec<Val>) -> Res<Option<Result<Vec<Val>, Vec<Val>>>> {
-        let f = match &self.m.bodies[id] {
+        let f = match self.body_of(id) {
             Some(f) if !self.hooked.contains(&id) => f,
             _ => {
                 let d = &self.m.decls[id];
@@ -265,7 +281,7 @@ impl<'m> Machine<'m> {
         fr.ip = 0;
     }
     fn deliver(&mut self, r: Result<Vec<Val>, Vec<Val>>) -> Res<Option<Outcome>> {
-        let Some(fr) = self.frames.last_mut() else {
+        let Some(fr) = self.frames.last() else {
             if self.fiber != 0 {
                 return ub("the entry function of a switched stack returned");
             }
@@ -274,10 +290,10 @@ impl<'m> Machine<'m> {
                 Err(v) => Outcome::Failed(v),
             }));
         };
-        let f = self.m.bodies[fr.func].as_ref().unwrap();
+        let f = self.body(fr.func);
         let bd = &f.blocks[fr.block];
         if let Some(&i) = bd.insts.get(fr.ip) {
-            fr.ip += 1;
+            self.frames.last_mut().unwrap().ip += 1;
             let Ok(vals) = r else { return ub("a called function failed without an invoke") };
             for (d, v) in f.insts[i].results().zip(vals) {
                 self.set(d, v);
@@ -474,6 +490,12 @@ impl<'m> Machine<'m> {
             Load(ty, p, o, m) => {
                 let p = self.get(p);
                 let v = self.mem.load(ty, &p, o as i64, m.align_log2)?;
+                if self.watch_pointers && ty.is_ptr() && v.prov == 0 {
+                    if let Some(at) = self.mem.unwritten_input(&p, o as i64) {
+                        self.wanted.push(at);
+                        return Err(Stop::Unsupported("a pointer of the input is needed".into()));
+                    }
+                }
                 self.alias(f, m, &p, o as i64, ty.bytes() as u64, false)?;
                 if m.has(Mem::INVARIANT) {
                     let fr = self.frames.last_mut().unwrap();
