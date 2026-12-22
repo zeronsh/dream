@@ -69,3 +69,9 @@ b0:
   v2 = insert v0, v1, 2
   ret v2
 }
+
+func @a_lane_taken_out_as_bits(v0: f64x4) -> f64 export {
+b0:
+  v1 = extract v0, 3
+  ret v1
+}

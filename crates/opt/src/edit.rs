@@ -79,6 +79,9 @@ impl<'a> Emitter<'a> {
         if from.bytes() == ty.bytes() {
             return self.coerce(v, ty);
         }
+        if from.is_vector() && from.scalar() == ty {
+            return self.emit(Inst::Extract(v, (at / ty.bytes()) as u8));
+        }
         let int = Type::int_of_bytes(ty.bytes());
         let part = if from.is_vector() {
             let v = self.coerce(v, int.vec(from.bytes() / ty.bytes()));

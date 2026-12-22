@@ -1228,6 +1228,9 @@ impl Simplifier<'_> {
             if let Inst::Cast(Bitcast, _, x) = self.def(a) {
                 return Some(self.cast(Bitcast, to, x));
             }
+            if let Inst::Extract(v, l) = self.def(a) && let Inst::Cast(Bitcast, _, x) = self.def(v) && self.f.ty(x).is_vector() && self.f.ty(x).scalar() == to {
+                return Some(self.build(Inst::Extract(x, l), to, None));
+            }
             if let Some((_, c)) = self.vector_constant(a) {
                 let bytes = self.f.consts[c].clone();
                 return Some(self.konst_bytes(to, &bytes));
