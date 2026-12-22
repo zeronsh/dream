@@ -177,7 +177,7 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
             return otherwise;
         }
         let (cc, v, n) = if inv { (cc.swap(), py, px) } else { (cc, px, py) };
-        let Some((a, d)) = v.split_iter(l).filter(|(a, _)| s.n.invariant(l, a)) else { return otherwise };
+        let Some((a, d)) = v.split_iter(l).filter(|(a, d)| s.n.invariant(l, a) && s.n.invariant(l, d)) else { return otherwise };
         if let Some(r) = trip.and_then(|x| ascending(s, l, cc, &a, &d, &n, x, t)) {
             return r;
         }
