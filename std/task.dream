@@ -1019,14 +1019,22 @@ pub fn is_cancelled() -> bool {
     fiber_at(current()).peek().cut != NOT_CUT
 }
 
-fn enter_scope() -> u32 {
+@internal
+pub fn this_run() -> usize { current() }
+
+@internal
+pub fn cancel_run(run: usize, depth: u32) { active_loop().change(|mut s| s.cancel(run, depth)) }
+
+@internal
+pub fn enter_scope() -> u32 {
     let f = fiber_at(current())
     let depth = f.peek().depth + 1
     addr_of(f.place().depth).store(depth)
     depth
 }
 
-fn leave_scope(depth: u32) -> bool {
+@internal
+pub fn leave_scope(depth: u32) -> bool {
     let f = fiber_at(current())
     let cut = f.peek().cut
     addr_of(f.place().depth).store(depth - 1)

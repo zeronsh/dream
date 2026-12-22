@@ -187,6 +187,7 @@ sealed std.ring.Ring by std/ring.dream
 sealed std.room.Blank by tests/fail/room_made_by_hand.dream
 sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
 sealed std.sim.World by tests/std/sim.dream
+sealed std.signal.Watched by std/signal.dream
 sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
 sealed std.sync.Atomic by std/sync.dream
 sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cells.dream

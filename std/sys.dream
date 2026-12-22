@@ -111,6 +111,9 @@ fn number_on_arm(number: usize) -> usize {
         203 => 122
         204 => 123
         217 => 61
+        222 => 107
+        223 => 110
+        226 => 111
         228 => 113
         231 => 94
         233 => 21
@@ -508,7 +511,116 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
         top.add(1).store(arg)
         words.add(17).store(1)
         let request = [top.address(), block, words.add(17).address()]
-        call_addr(starter, slice_ptr(request).address()) as isize > 0
+        let before = change_blocked(ADDED, SENT_FROM_OUTSIDE)
+        let thread = call_addr(starter, slice_ptr(request).address()) as isize
+        change_blocked(EXACTLY, before)
+        thread > 0
+    }
+}
+
+const ADDED: usize = 0
+const TAKEN_AWAY: usize = 1
+const EXACTLY: usize = 2
+const SENT_FROM_OUTSIDE: u64 = ~0x4000_14f8
+
+fn change_blocked(how: usize, signals: u64) -> u64 {
+    let given = [signals]
+    var before = [0u64]
+    let kept = addr_of_mut(mut before).address()
+    linux(14, how, slice_ptr(given).address(), kept, 8, 0, 0)
+    before[0]
+}
+
+pub fn is_first_thread() -> bool {
+    if on_macos() {
+        c_call("pthread_main_np", 0, 0, 0, 0, 0, 0) as i32 != 0
+    } else {
+        linux(186, 0, 0, 0, 0, 0, 0) == linux(39, 0, 0, 0, 0, 0, 0)
+    }
+}
+
+const WATCHED_SIGNALS_WORD: usize = 26
+const HARMLESS_ON_MACOS: u64 = 0x184c_8000
+
+pub fn watched_signals() -> u64 { thread_ptr().add(WATCHED_SIGNALS_WORD).load() as u64 }
+
+fn each_signal(signals: u64, visit: fn(usize)) {
+    var left = signals
+    while left != 0 {
+        visit(left.trailing_zeros() as usize + 1)
+        left &= left - 1
+    }
+}
+
+fn answer_signals(signals: u64, how: usize) {
+    each_signal(signals & ~HARMLESS_ON_MACOS, |s| c_call("signal", s, how, 0, 0, 0, 0))
+}
+
+pub fn watch_signals(signals: u64) -> isize {
+    const FROM_NOW_ON: usize = 0x21_fffa
+    if on_macos() {
+        let queue = create_events()
+        if queue < 0 { return queue }
+        each_signal(signals, |s| {
+            let change = [s, FROM_NOW_ON, 0, 0]
+            c_call("kevent", queue as usize, slice_ptr(change).address(), 1, 0, 0, 0)
+        })
+        answer_signals(signals, 1)
+        thread_ptr().add(WATCHED_SIGNALS_WORD).store((watched_signals() | signals) as usize)
+        return queue
+    }
+    let given = [signals]
+    let fd = linux(289, 0xffff_ffff_ffff_ffff, slice_ptr(given).address(), 8, 0o2004000, 0, 0)
+    if fd < 0 { return fd }
+    change_blocked(ADDED, signals)
+    thread_ptr().add(WATCHED_SIGNALS_WORD).store((watched_signals() | signals) as usize)
+    fd
+}
+
+pub fn take_signal(fd: usize) -> isize {
+    if on_macos() {
+        var event = [0usize; 4]
+        let at_once = [0usize; 2]
+        let into = addr_of_mut(mut event).address()
+        let n = short(c_call("kevent", fd, 0, 0, into, 1, slice_ptr(at_once).address()))
+        return if n == 1 { event[0] as isize } else if n == 0 { again() } else { n }
+    }
+    var about = [0u32; 32]
+    let n = linux(0, fd, addr_of_mut(mut about).address(), 128, 0, 0, 0)
+    if n < 0 { n } else { about[0] as isize }
+}
+
+pub fn answer_signals_as_usual(signals: u64) {
+    let watched = watched_signals()
+    thread_ptr().add(WATCHED_SIGNALS_WORD).store((watched & ~signals) as usize)
+    if on_macos() {
+        answer_signals(signals, 0)
+    } else {
+        change_blocked(TAKEN_AWAY, signals)
+    }
+}
+
+pub fn end_by_signal_after(nanos: u64, signal: usize) -> usize {
+    let after = [0, 0, nanos / 1_000_000_000, nanos % 1_000_000_000]
+    if on_macos() {
+        let after = [0, 0, nanos / 1_000_000_000, nanos % 1_000_000_000 / 1000]
+        c_call("setitimer", 0, slice_ptr(after).address(), 0, 0, 0, 0)
+        return 0
+    }
+    let how = [0, signal, 0, 0, 0, 0, 0, 0]
+    var timer = [0u64]
+    let into = addr_of_mut(mut timer).address()
+    if linux(222, 1, slice_ptr(how).address(), into, 0, 0, 0) < 0 { return NO_FILE }
+    linux(223, timer[0] as usize, 0, slice_ptr(after).address(), 0, 0, 0)
+    timer[0] as usize
+}
+
+pub fn stop_waiting_for_end(timer: usize) {
+    if on_macos() {
+        let never = [0usize; 4]
+        c_call("setitimer", 0, slice_ptr(never).address(), 0, 0, 0, 0)
+    } else if timer != NO_FILE {
+        linux(226, timer, 0, 0, 0, 0, 0)
     }
 }
 
@@ -1451,7 +1563,7 @@ fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
             c_call("posix_spawnattr_setpgroup", how, leader, 0, 0, 0, 0)
         }
     }
-    let usual = [0x6000_0006u32]
+    let usual = [0x6804_7006 | watched_signals() as u32]
     let none = [0u32]
     c_call("posix_spawnattr_setsigdefault", how, slice_ptr(usual).address(), 0, 0, 0, 0)
     c_call("posix_spawnattr_setsigmask", how, slice_ptr(none).address(), 0, 0, 0, 0)
