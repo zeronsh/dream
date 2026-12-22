@@ -1,0 +1,9 @@
+None None 0
+Some(0) Some(0) 0
+Some(1) Some(2) 1
+Some(5) Some(5) 5
+None None 6
+Some((0, 5)) None
+Some(8) None Some(0)
+[0, 0, 1, 0, 1, 2, 3, 0]
+5 3 2

@@ -11,10 +11,11 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 pub struct Opts {
     pub tests: bool,
     pub inline: bool,
+    pub check_facts: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { tests: false, inline: true }
+        Opts { tests: false, inline: true, check_facts: false }
     }
 }
 

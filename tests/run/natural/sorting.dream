@@ -1,0 +1,165 @@
+fn insertion_sort(mut xs: [i64]) {
+    for i in 1..xs.len {
+        let held = xs[i]
+        var j = i
+        while j > 0 && xs[j - 1] > held {
+            xs[j] = xs[j - 1]
+            j -= 1
+        }
+        xs[j] = held
+    }
+}
+
+fn selection_sort(mut xs: [i64]) {
+    for i in 0..xs.len {
+        var least = i
+        for j in i + 1..xs.len {
+            if xs[j] < xs[least] { least = j }
+        }
+        xs.swap(i, least)
+    }
+}
+
+fn bubble_sort(mut xs: [i64]) {
+    var n = xs.len
+    while n > 1 {
+        var last = 0
+        for i in 1..n {
+            if xs[i - 1] > xs[i] {
+                xs.swap(i - 1, i)
+                last = i
+            }
+        }
+        n = last
+    }
+}
+
+fn sift_down(mut xs: [i64], start: usize, end: usize)
+    requires end <= xs.len
+{
+    var at = start
+    loop {
+        if at >= end / 2 { return }
+        var child = 2 * at + 1
+        if child + 1 < end && xs[child] < xs[child + 1] { child += 1 }
+        if xs[at] >= xs[child] { return }
+        xs.swap(at, child)
+        at = child
+    }
+}
+
+fn heap_sort(mut xs: [i64]) {
+    let n = xs.len
+    for i in (0..n / 2).rev() { sift_down(mut xs, i, n) }
+    var end = n
+    while end > 1 {
+        end -= 1
+        xs.swap(0, end)
+        sift_down(mut xs, 0, end)
+    }
+}
+
+fn partition(mut xs: [i64]) -> usize
+    requires xs.len > 0
+    ensures result < xs.len
+{
+    let last = xs.len - 1
+    let pivot = xs[last]
+    var store = 0
+    for i in 0..last {
+        if xs[i] < pivot {
+            xs.swap(i, store)
+            store += 1
+        }
+    }
+    xs.swap(store, last)
+    store
+}
+
+fn quick_sort(mut xs: [i64]) {
+    if xs.len < 2 { return }
+    let p = partition(mut xs)
+    quick_sort(mut xs[..p])
+    quick_sort(mut xs[p + 1..])
+}
+
+fn merge(a: [i64], b: [i64], mut out: [i64])
+    requires a.len + b.len == out.len
+{
+    var i = 0
+    var j = 0
+    for k in 0..out.len {
+        if j >= b.len || i < a.len && a[i] <= b[j] {
+            out[k] = a[i]
+            i += 1
+        } else {
+            out[k] = b[j]
+            j += 1
+        }
+    }
+}
+
+fn merge_sort(mut xs: [i64])
+    needs Alloc
+{
+    if xs.len < 2 { return }
+    let mid = xs.len / 2
+    var left = xs[..mid].to_vec()
+    var right = xs[mid..].to_vec()
+    merge_sort(mut left)
+    merge_sort(mut right)
+    merge(left, right, mut xs)
+}
+
+fn counting_sort(mut xs: [u8]) {
+    var counts = [0usize; 256]
+    for x in xs { counts[x as usize] += 1 }
+    var at = 0
+    for v in 0..256usize {
+        for _ in 0..counts[v] {
+            if at < xs.len { xs[at] = v as u8 }
+            at += 1
+        }
+    }
+}
+
+fn scramble(n: usize) -> Vec<i64>
+    needs Alloc
+{
+    var out: Vec<i64> = []
+    var x = 7u64
+    for _ in 0..n {
+        x = x *% 6364136223846793005 +% 1442695040888963407
+        out.push((x >> 40) as i64 % 1000)
+    }
+    out
+}
+
+fn ascending(xs: [i64]) -> bool {
+    for i in 1..xs.len { if xs[i - 1] > xs[i] { return false } }
+    true
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for n in [0usize, 1, 2, 3, 10, 57, 200] {
+        let xs = scramble(n)
+        var a = xs.clone()
+        insertion_sort(mut a)
+        var b = xs.clone()
+        selection_sort(mut b)
+        var c = xs.clone()
+        bubble_sort(mut c)
+        var d = xs.clone()
+        heap_sort(mut d)
+        var e = xs.clone()
+        quick_sort(mut e)
+        var f = xs.clone()
+        merge_sort(mut f)
+        Out.println("{n} {ascending(a)} {a == b} {a == c} {a == d} {a == e} {a == f}")
+    }
+    var bytes = [5u8, 3, 255, 0, 3, 9]
+    counting_sort(mut bytes)
+    Out.println("{bytes:?}")
+}

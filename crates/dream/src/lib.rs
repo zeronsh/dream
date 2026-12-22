@@ -1,5 +1,6 @@
 pub mod backend;
 mod bench;
+mod checks;
 pub mod cli;
 pub mod diagnostics;
 pub mod driver;

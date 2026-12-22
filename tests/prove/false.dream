@@ -1,0 +1,236 @@
+fn off_by_one(xs: [i64]) -> usize
+    ensures result < xs.len
+{
+    xs.len
+}
+
+fn rounding(n: usize) -> usize
+    ensures result * 2 == n
+{
+    n / 2
+}
+
+fn negative_division(a: i32) -> i32
+    requires a > -100
+    requires a < 100
+    ensures result * 4 <= a
+{
+    a / 4
+}
+
+fn negative_remainder(a: i32) -> i32
+    ensures result >= 0
+{
+    a % 8
+}
+
+fn wraps(a: u8) -> u8
+    ensures result > a
+{
+    a +% 1
+}
+
+fn saturates(a: u8) -> u8
+    ensures result > a
+{
+    a +| 1
+}
+
+fn narrowed(a: u32) -> u8
+    ensures result as u32 == a
+{
+    a as u8
+}
+
+fn sign_lost(a: i8) -> u8
+    ensures result as i32 == a as i32
+{
+    a as u8
+}
+
+fn masked(a: u32) -> u32
+    ensures result < 7
+{
+    a & 7
+}
+
+fn shifted(a: i32) -> i32
+    ensures result >= 0
+{
+    a >> 1
+}
+
+fn product_of_smaller(a: u32, b: u32, n: u32)
+    requires n < 1000
+    requires a < n
+    requires b <= n
+{
+    assert a * b + b < n * n
+}
+
+fn product_of_negatives(a: i32, b: i32)
+    requires a > -100
+    requires a < 0
+    requires b > -100
+    requires b < 0
+{
+    assert a * b <= a
+}
+
+fn counts_fast(xs: [u8]) -> usize
+    ensures result <= xs.len
+{
+    var n = 0
+    for x in xs { if x > 9 { n +%= 2 } }
+    n
+}
+
+fn balanced(xs: [u8]) {
+    var up = 0usize
+    var down = 100usize
+    for x in 0..xs.len {
+        if up < 50 && down > 1 {
+            up += 1
+            down -= if xs[x] == 0 { 2 } else { 1 }
+        }
+    }
+    assert up + down == 100
+}
+
+fn early_exit(xs: [u8]) -> usize {
+    var i = 0
+    while i < xs.len {
+        if xs[i] == 7 { break }
+        i += 1
+    }
+    assert i == xs.len
+    i
+}
+
+fn skips(xs: [u8]) -> usize {
+    var seen = 0
+    for x in xs {
+        if x == 0 { continue }
+        seen +%= 1
+    }
+    assert seen == xs.len
+    seen
+}
+
+fn last_remainder(xs: [u32]) {
+    var at = 0u32
+    for x in xs { at = x % 10 }
+    assert at < 9
+}
+
+fn nested_total(rows: usize) {
+    var n = 0u32
+    for _ in 0..4 { for _ in 0..4 { n += 1 } }
+    assert n < 16
+}
+
+fn both_branches(a: i64, b: i64) -> i64
+    ensures result == a
+{
+    if a > b { a } else { b }
+}
+
+fn written_elsewhere(mut xs: [u32], i: usize, j: usize)
+    requires i < xs.len
+    requires j < xs.len
+{
+    xs[i] = 1
+    xs[j] = 2
+    assert xs[i] == 1
+}
+
+fn swapped(mut xs: [u32], i: usize, j: usize)
+    requires i < xs.len
+    requires j < xs.len
+    ensures xs[i] == old(xs[i])
+{
+    xs.swap(i, j)
+}
+
+fn guessed_in_an_earlier_loop(mut xs: [i64], mut ys: [usize], a: usize) {
+    for v in 0..ys.len {
+        if a != v / 2 { xs[a] = 0 }
+    }
+    for w in 2..9usize {
+        ys[1] = a
+        assert ys.len <= 1
+        if ys.len != xs.len { break }
+    }
+}
+
+fn grows(mut xs: Vec<u32>)
+    needs Alloc
+    ensures xs.len == old(xs.len)
+{
+    xs.push(1)
+}
+
+fn pops(mut xs: Vec<u32>) -> Option<u32>
+    ensures xs.len < old(xs.len)
+{
+    xs.pop()
+}
+
+fn one_is_not_all(xs: [u32]) -> bool
+    requires exists i in 0..xs.len: xs[i] == 3
+{
+    assert forall i in 0..xs.len: xs[i] == 3
+    true
+}
+
+fn empty_has_no_element(xs: [u32])
+    requires forall i in 0..xs.len: xs[i] == 3
+{
+    assert exists i in 0..xs.len: xs[i] == 3
+}
+
+fn permuted_is_equal(a: [u32], b: [u32])
+    requires permutation(a, b)
+{
+    assert a == b
+}
+
+fn sorted_is_strict(a: [u32])
+    requires sorted(a)
+    requires a.len == 2
+{
+    assert a[0] < a[1]
+}
+
+@derive(Eq)
+struct Total { count: u32, sum: u32 }
+
+fn merged(a: Total, b: Total) -> Total {
+    Total { count: a.count +% b.count, sum: a.sum -% b.sum }
+}
+
+law merged_is_commutative {
+    any a: Total, b: Total
+    merged(a, b) == merged(b, a)
+}
+
+law merged_is_associative {
+    any a: Total, b: Total, c: Total
+    merged(merged(a, b), c) == merged(a, merged(b, c))
+}
+
+law floats_are_associative {
+    any a: f64, b: f64, c: f64
+    (a + b) + c == a + (b + c)
+}
+
+law floats_equal_themselves {
+    any a: f64
+    a == a
+}
+
+fn main() {
+    var xs: [i64; 3] = [50, 0, 7]
+    var ys: [usize; 2] = [1, 2]
+    guessed_in_an_earlier_loop(mut xs, mut ys, 1)
+}

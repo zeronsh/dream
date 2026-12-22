@@ -1,0 +1,183 @@
+struct Ring {
+    items: [i64; 8]
+    start: usize
+    len: usize
+}
+
+impl Ring {
+    fn new() -> Ring { Ring { items: [0; 8], start: 0, len: 0 } }
+    fn push(mut self, x: i64) -> bool {
+        if self.len >= 8 { return false }
+        self.items[(self.start +% self.len) % 8] = x
+        self.len += 1
+        true
+    }
+    fn pop(mut self) -> Option<i64> {
+        if self.len == 0 { return None }
+        let x = self.items[self.start % 8]
+        self.start = (self.start +% 1) % 8
+        self.len -= 1
+        Some(x)
+    }
+}
+
+struct Stack { items: Vec<i64> }
+
+impl Stack {
+    fn top(self) -> Option<i64> {
+        if self.items.is_empty { None } else { Some(self.items[self.items.len - 1]) }
+    }
+}
+
+struct Heap { items: Vec<i64> }
+
+impl Heap {
+    fn push(mut self, x: i64)
+        needs Alloc
+    {
+        self.items.push(x)
+        var i = self.items.len - 1
+        while i > 0 {
+            let parent = (i - 1) / 2
+            if self.items[parent] <= self.items[i] { break }
+            self.items.swap(i, parent)
+            i = parent
+        }
+    }
+    fn pop(mut self) -> Option<i64> {
+        if self.items.is_empty { return None }
+        let top = self.items[0]
+        let last = self.items.pop() else { return None }
+        if self.items.is_empty { return Some(top) }
+        self.items[0] = last
+        var i = 0
+        loop {
+            var least = i
+            for c in [2 * i + 1, 2 * i + 2] {
+                if c < self.items.len && self.items[c] < self.items[least] { least = c }
+            }
+            if least == i { break }
+            self.items.swap(i, least)
+            i = least
+        }
+        Some(top)
+    }
+}
+
+struct Bits { words: Vec<u64> }
+
+impl Bits {
+    fn has(self, i: usize) -> bool {
+        i / 64 < self.words.len && self.words[i / 64] >> (i % 64) as u32 & 1 == 1
+    }
+    fn set(mut self, i: usize)
+        needs Alloc
+    {
+        while self.words.len <= i / 64 { self.words.push(0) }
+        self.words[i / 64] |= 1 << (i % 64) as u32
+    }
+    fn count(self) -> usize {
+        var n = 0
+        for w in self.words { n +%= w.count_ones() as usize }
+        n
+    }
+}
+
+fn find_root(parent: [usize], x: usize) -> usize
+    requires x < parent.len
+    requires forall i in 0..parent.len: parent[i] < parent.len
+    ensures result < parent.len
+{
+    var at = x
+    while parent[at] != at { at = parent[at] }
+    at
+}
+
+fn add_big(a: [u32], b: [u32]) -> Vec<u32>
+    needs Alloc
+{
+    var out: Vec<u32> = []
+    var carry = 0u64
+    for i in 0..max(a.len, b.len) {
+        let x = if i < a.len { a[i] as u64 } else { 0 }
+        let y = if i < b.len { b[i] as u64 } else { 0 }
+        let sum = x + y + carry
+        out.push(sum as u32)
+        carry = sum >> 32
+    }
+    if carry > 0 { out.push(carry as u32) }
+    out
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    var (x, y) = (a, b)
+    while y != 0 {
+        let rest = x % y
+        x = y
+        y = rest
+    }
+    x
+}
+
+fn power(base: u64, exponent: u32, modulus: u64) -> u64
+    requires modulus > 0
+    requires modulus < 1 << 32
+{
+    var (result, square, left) = (1 % modulus, base % modulus, exponent)
+    while left > 0 {
+        if left & 1 == 1 { result = result * square % modulus }
+        square = square * square % modulus
+        left >>= 1
+    }
+    result
+}
+
+fn average(xs: [u32]) -> u32 {
+    if xs.is_empty { return 0 }
+    var sum = 0u64
+    for x in xs { sum +%= x as u64 }
+    (sum / xs.len as u64) as u32
+}
+
+fn breadth_first(edges: [Vec<usize>], start: usize) -> Vec<usize>
+    needs Alloc
+{
+    var seen: Vec<bool> = [false; edges.len]
+    var queue: Vec<usize> = []
+    if start < edges.len {
+        queue.push(start)
+        seen[start] = true
+    }
+    var head = 0
+    while head < queue.len {
+        let at = queue[head]
+        head += 1
+        if at >= edges.len { continue }
+        for to in edges[at] {
+            if to < seen.len && !seen[to] {
+                seen[to] = true
+                queue.push(to)
+            }
+        }
+    }
+    queue
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var ring = Ring.new()
+    for i in 0..10 { ring.push(i) }
+    let first = ring.pop()
+    Out.println("{first:?} {ring.push(42)} {ring.push(43)} {ring.len}")
+    var heap = Heap { items: [] }
+    for x in [5, 2, 9, 1, 7] { heap.push(x) }
+    while heap.pop() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+    var bits = Bits { words: [] }
+    for i in [3usize, 64, 200] { bits.set(i) }
+    Out.println("{bits.has(64)} {bits.has(65)} {bits.has(9999)} {bits.count()}")
+    let parent = [1usize, 2, 2, 2]
+    Out.println("{find_root(parent, 0)} {add_big([0xffff_ffff, 1], [1]):?} {gcd(84, 36)} {power(3, 200, 1000007)} {average([1, 2, 6])}")
+    Out.println("{Stack { items: [1, 5] }.top():?} {breadth_first([[1, 2], [3], [3], []], 0):?}")
+}

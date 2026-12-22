@@ -1,7 +1,8 @@
 use crate::ctx::*;
+use crate::infer::growth;
 use crate::ops::{Frame, Need, Ops, Place, Proj};
 use crate::shared::Source;
-use crate::term::{Arena, K, Op, Sort, T};
+use crate::term::{Arena, INF, K, Op, Sort, T};
 use crate::visit::{Change, Changes, pat_nodes};
 use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
@@ -1612,9 +1613,13 @@ impl<'a, 'p> Exec<'a, 'p> {
         for ((_, _, t), h) in cells.iter().zip(&heads) {
             self.leaves(*h, *t, 0, &mut leaves);
         }
+        leaves.truncate(8 - index_term.is_some() as usize);
         leaves.extend(index_term);
-        leaves.truncate(8);
-        self.loops.push(Loop { before, first, heads, entry, leaves, inner: 0, backs: vec![], obligations: (self.obligations.len() as u32, 0), hints: vec![], wanted: vec![], settled: false, kept: vec![] });
+        let trips = counter.as_ref().map_or((0, INF), |c| {
+            let n = self.o.ar.sub(c.1, c.0);
+            (0, self.o.ar.range(n).1)
+        });
+        self.loops.push(Loop { before, first, heads, entry, leaves, index: index_term, trips, growth: vec![], inner: 0, backs: vec![], obligations: (self.obligations.len() as u32, 0), hints: vec![], wanted: vec![], settled: false, kept: vec![], pool: None });
         let named = counter.as_ref().and_then(|c| c.2.map(|p| (p, index_term.unwrap())));
         let cells: Vec<Cell> = cells.into_iter().map(|c| c.0).collect();
         let mark = self.fr.log.len();
@@ -1697,6 +1702,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let t = self.targets.pop().unwrap();
         self.loops[index].obligations.1 = self.obligations.len() as u32;
         self.loops[index].inner = self.loops.len() as u32;
+        self.loops[index].growth = growth(&mut self.o.ar, &self.loops[index], &self.loops[index + 1..]);
         let from = self.loops[index].obligations.0 as usize;
         hints.extend(self.obligations[from..].iter().filter(|o| matches!(o.why, Why::Check(..))).map(|o| o.goal).take(12));
         self.loops[index].hints = hints;

@@ -1,6 +1,8 @@
+pub mod audit;
 mod ctx;
 mod discharge;
 mod exec;
+mod infer;
 mod keys;
 mod law;
 pub mod ledger;

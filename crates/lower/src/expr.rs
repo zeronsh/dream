@@ -2,7 +2,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::scan;
 use crate::ssa::*;
-use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, TrapCode, Type, UnOp as U, Value};
+use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, TrapCode, Type, UnOp as U, Value};
 use dream_thir::*;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -34,6 +34,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let x = &self.body().exprs[e];
         let old = self.enter(x.span);
+        if self.cx.opts.check_facts && self.fact(e, fact::UNREACHABLE) {
+            let never = self.b.iconst(Type::B1, 0);
+            self.b.emit(Inst::Check(never, TrapCode::Unreachable));
+        }
         let r = self.node(e, l, dst);
         self.b.span = old;
         if self.b.dead() {
@@ -161,7 +165,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let from = self.type_of(a);
                 let v = self.scalar(a);
                 let to = l.ty;
-                one(self.numeric_cast(v, from, to))
+                let r = self.numeric_cast(v, from, to);
+                if self.cx.opts.check_facts && self.fact(e, fact::CAST_EXACT) {
+                    self.check_exact_cast(v, from, r, to);
+                }
+                one(r)
             }
             ExprKind::Coerce(c, a) => self.coerce(c, a, l, dst),
             ExprKind::Len(a) => {
@@ -537,9 +545,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let i64_ = self.to_index(i0, ity);
                 let (ptr, n, el) = self.elements(p, l);
-                if !self.fact(e, fact::IN_BOUNDS) {
+                if let Some(code) = self.guard(e, fact::IN_BOUNDS, TrapCode::Bounds) {
                     let c = self.b.cmp(Cc::Ult, i64_, n);
-                    self.b.check(c, TrapCode::Bounds);
+                    self.b.check(c, code);
                 }
                 let a = self.elem_addr(ptr, i64_, el);
                 self.fit(Place::Mem(a), el, want)
@@ -552,20 +560,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return self.dead_place(want);
                 }
                 let (ptr, n, el) = self.elements(p, l);
-                let proven = self.fact(e, fact::IN_BOUNDS);
+                let guard = self.guard(e, fact::IN_BOUNDS, TrapCode::Bounds);
                 let hi_v = match hi_v {
                     Some(h) if inclusive => {
-                        if !proven {
+                        if let Some(code) = guard {
                             let c = self.b.cmp(Cc::Ult, h, n);
-                            self.b.check(c, TrapCode::Bounds);
+                            self.b.check(c, code);
                         }
                         let one = self.b.i64(1);
                         Some(self.b.bin(B::Add, h, one))
                     }
                     Some(h) => {
-                        if !proven {
+                        if let Some(code) = guard {
                             let c = self.b.cmp(Cc::Ule, h, n);
-                            self.b.check(c, TrapCode::Bounds);
+                            self.b.check(c, code);
                         }
                         Some(h)
                     }
@@ -575,9 +583,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 match lo_v {
                     None => Place::Val(self.pair(ptr, end)),
                     Some(s) => {
-                        if !proven {
+                        if let Some(code) = guard {
                             let c = self.b.cmp(Cc::Ule, s, end);
-                            self.b.check(c, TrapCode::Bounds);
+                            self.b.check(c, code);
                         }
                         let a = self.elem_addr(ptr, s, el);
                         let q = self.pointer(a);
@@ -874,20 +882,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Provide { service, handler, value } => self.provide(service, handler, value),
             StmtKind::Defer(e) => self.defer(Action::Expr(e)),
             StmtKind::Assert { cond, .. } => {
-                if !self.fact(cond, fact::HOLDS) {
-                    self.require(cond, None);
+                if let Some(code) = self.guard(cond, fact::HOLDS, TrapCode::Assert) {
+                    self.require(cond, code, None);
                 }
             }
             StmtKind::Assume(_) => {}
             StmtKind::Expect(e) => self.expect(e, s.span),
         }
     }
-    pub fn require(&mut self, cond: ExprId, broken: Option<&str>) {
+    pub fn require(&mut self, cond: ExprId, code: TrapCode, broken: Option<&str>) {
         let (ok, bad) = (self.b.join(0), self.b.join(0));
         self.b.set_cold(bad);
         if broken.is_none() && self.is_simple_condition(cond) {
             let v = self.scalar(cond);
-            self.b.check(v, TrapCode::Assert);
+            self.b.check(v, code);
             self.b.goto(ok, &[]);
         } else {
             self.cond(cond, ok, bad);
@@ -900,7 +908,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.call_def(self.cx.lang.report, &[], vec![message], unit, None, out);
                 self.b.trap(TrapCode::Panic);
             }
-            _ => self.b.trap(TrapCode::Assert),
+            _ => self.b.trap(code),
         }
         self.b.seal(ok);
     }
@@ -1175,9 +1183,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             UnOp::Not | UnOp::BitNot => self.b.un(U::Not, v),
             UnOp::Neg if ty.is_float() => self.b.un(U::FNeg, v),
             UnOp::Neg => {
-                if ov == Overflow::Trap && !self.fact(e, fact::NO_OVERFLOW) {
+                if ov == Overflow::Trap {
                     let z = self.b.iconst(ty, 0);
-                    return self.b.checked(CkOp::SSub, z, v);
+                    return self.trapping(e, CkOp::SSub, z, v);
                 }
                 self.b.un(U::Neg, v)
             }
@@ -1205,25 +1213,30 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     (_, false) => (CkOp::UMul, B::Mul, B::Mul),
                 };
                 match ov {
-                    Overflow::Trap if !self.fact(e, fact::NO_OVERFLOW) => self.b.checked(ck, x, y),
+                    Overflow::Trap => self.trapping(e, ck, x, y),
                     Overflow::Saturate => self.b.bin(sat, x, y),
                     _ => self.b.bin(plain, x, y),
                 }
             }
             BinOp::Div | BinOp::Rem => {
                 let c = self.b.as_const(y);
-                if !self.fact(e, fact::NONZERO) && !c.is_some_and(|c| c != 0) {
+                if let Some(code) = self.guard(e, fact::NONZERO, TrapCode::DivZero)
+                    && c.is_none_or(|c| c == 0)
+                {
                     let z = self.b.iconst(t, 0);
                     let ok = self.b.cmp(Cc::Ne, y, z);
-                    self.b.check(ok, TrapCode::DivZero);
+                    self.b.check(ok, code);
                 }
-                if signed && !self.fact(e, fact::NO_OVERFLOW) && !c.is_some_and(|c| c != -1) {
+                if let Some(code) = self.guard(e, fact::NO_OVERFLOW, TrapCode::Overflow)
+                    && signed
+                    && c.is_none_or(|c| c == -1)
+                {
                     let min = self.b.iconst(t, i64::MIN >> (64 - t.scalar_bits()));
                     let m1 = self.b.iconst(t, -1);
                     let a = self.b.cmp(Cc::Ne, x, min);
                     let b = self.b.cmp(Cc::Ne, y, m1);
                     let ok = self.b.bin(B::Or, a, b);
-                    self.b.check(ok, TrapCode::Overflow);
+                    self.b.check(ok, code);
                 }
                 let o = match (op, signed) {
                     (BinOp::Div, true) => B::SDiv,
@@ -1235,10 +1248,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             BinOp::Shl | BinOp::Shr => {
                 let yt = self.b.ty(y);
-                if trap && !self.fact(e, fact::SHIFT_OK) {
+                if let Some(code) = self.guard(e, fact::SHIFT_OK, TrapCode::Shift)
+                    && trap
+                {
                     let n = self.b.iconst(yt, t.scalar_bits() as i64);
                     let ok = if yt.scalar_bits() == 8 && t.scalar_bits() > 127 { self.b.iconst(Type::B1, 1) } else { self.b.cmp(Cc::Ult, y, n) };
-                    self.b.check(ok, TrapCode::Shift);
+                    self.b.check(ok, code);
                 }
                 let y = self.b.resize(y, t, false);
                 self.b.bin(if op == BinOp::Shl { B::Shl } else if signed { B::AShr } else { B::LShr }, x, y)
@@ -1249,6 +1264,36 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => {
                 let cc = int_cc(op, signed);
                 self.b.cmp(cc, x, y)
+            }
+        }
+    }
+    fn check_exact_cast(&mut self, v: Value, from: Ty, r: Value, to: Ty) {
+        if self.b.dead() {
+            return;
+        }
+        let signed = |t: Ty| matches!(t.kind(), TyKind::Int(i) if i.signed());
+        let back = self.b.resize(r, self.b.ty(v), signed(to));
+        let same = self.b.cmp(Cc::Eq, back, v);
+        self.b.check(same, TrapCode::Unreachable);
+        if signed(from) != signed(to) {
+            let x = if signed(from) { v } else { r };
+            let zero = self.b.iconst(self.b.ty(x), 0);
+            let positive = self.b.cmp(Cc::Sge, x, zero);
+            self.b.check(positive, TrapCode::Unreachable);
+        }
+    }
+    fn trapping(&mut self, e: ExprId, op: CkOp, x: Value, y: Value) -> Value {
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        match self.guard(e, fact::NO_OVERFLOW, TrapCode::Overflow) {
+            None => self.b.bin(op.wrapping(), x, y),
+            Some(TrapCode::Overflow) => self.b.checked(op, x, y),
+            Some(code) => {
+                let (r, over) = self.b.ins2(Inst::Ovf(op, x, y));
+                let ok = self.b.not(over);
+                self.b.check(ok, code);
+                r
             }
         }
     }

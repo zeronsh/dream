@@ -1,7 +1,7 @@
 use crate::cli::{Cache, Command, Emit, Engine, Options};
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
-use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, diagnostics, fingerprint, format, generate, process};
+use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, checks, diagnostics, fingerprint, format, generate, process};
 use dream_base::{Hash128, SourceMap};
 use dream_prove::ledger::Ledger;
 use dream_store::{Kind, Store};
@@ -100,6 +100,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
     match (result?, o.command) {
         (Built::Program(program), Command::Bench) => bench::run(&program, &o.program_args),
         (Built::Program(program), Command::Run | Command::Test) => Err(process::replace_with(&program, &o.program_args)),
+        (Built::Counted(status), _) => Ok(status),
         (Built::Nothing, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
         _ => Ok(ExitCode::SUCCESS),
     }
@@ -108,6 +109,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
 enum Built {
     Program(PathBuf),
     Printed,
+    Counted(ExitCode),
     Nothing,
 }
 
@@ -115,7 +117,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let project = Project::locate(o)?;
     let output = project.output(o);
     let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
-    let build_key = if o.emit.is_empty() && !matches!(o.command, Command::Check | Command::Expand) { fingerprint::build_key(o, &project.file, &output) } else { None };
+    let build_key = if o.emit.is_empty() && !o.count_checks && !matches!(o.command, Command::Check | Command::Expand) { fingerprint::build_key(o, &project.file, &output) } else { None };
     if let (Some(store), Some(key)) = (&store, build_key)
         && fingerprint::is_current(store, key)
     {
@@ -159,8 +161,9 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let mut loaded = loader.loaded;
     let ledger = project.modules_root.join("dream.assume");
     let read = Stamp::of(&ledger);
-    if !build_program(o, &ledger, files.len(), &mut loaded, store.as_ref(), &output, timings)? {
-        return Ok(Built::Nothing);
+    let built = build_program(o, &ledger, files.len(), &mut loaded, store.as_ref(), &output, timings)?;
+    if !matches!(built, Built::Program(_)) {
+        return Ok(built);
     }
     if let (Some(store), Some(key)) = (store, build_key) {
         let mut written = vec![Stamp::of(&output)];
@@ -169,7 +172,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         fingerprint::record(&store, key, &loaded.stamps, &written);
         store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
     }
-    Ok(Built::Program(output))
+    Ok(built)
 }
 
 fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &dream_ast::Ast, written_tokens: usize, sources: &SourceMap) {
@@ -221,34 +224,37 @@ impl dream_prove::ProofCache for Proofs<'_> {
     }
 }
 
-fn build_program(o: &Options, ledger: &Path, tested: usize, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<bool, String> {
+fn build_program(o: &Options, ledger: &Path, tested: usize, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<Built, String> {
     let (mut program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() }));
     timings.work(program.bodies.iter().flatten().count(), "bodies");
     if o.emit.contains(&Emit::Thir) {
         print!("{}", dream_sema::print::user_program(&program, &loaded.sources));
     }
     if diagnostics::report(diags, &loaded.sources) {
-        return Ok(false);
+        return Ok(Built::Nothing);
     }
     let diags = timings.phase("borrow", || dream_borrow::check(&program));
     timings.work(program.bodies.iter().flatten().count(), "bodies");
     if diagnostics::report(diags, &loaded.sources) {
-        return Ok(false);
+        return Ok(Built::Nothing);
     }
     let options = dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing };
     let proofs = store.map(Proofs);
     let (diags, assumptions, stats) = timings.phase("prove", || dream_prove::prove_all(&mut program, options, proofs.as_ref().map(|c| c as _)));
     timings.work(stats.checks as usize, "checks");
     if diagnostics::report(diags, &loaded.sources) || diagnostics::report(keep_ledger(ledger, &program, &assumptions, o)?, &loaded.sources) {
-        return Ok(false);
+        return Ok(Built::Nothing);
+    }
+    if o.emit.contains(&Emit::Checks) {
+        print!("{}", checks::unproven(&program, &loaded.sources, o.check_all));
     }
     if o.command == Command::Check {
-        return Ok(true);
+        return Ok(Built::Printed);
     }
-    let (mut module, diags) = timings.phase("lower", || dream_lower::lower(&program, &loaded.sources, dream_lower::Opts { tests: o.command == Command::Test, ..Default::default() }));
+    let (mut module, diags) = timings.phase("lower", || dream_lower::lower(&program, &loaded.sources, dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, ..Default::default() }));
     timings.work(generate::instruction_count(&module), "insts");
     if diagnostics::report(diags, &loaded.sources) {
-        return Ok(false);
+        return Ok(Built::Nothing);
     }
     if cfg!(debug_assertions)
         && let Err(e) = dream_ir::verify::module(&module)
@@ -256,6 +262,14 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, loaded: &mut Loaded,
         return Err(format!("internal compiler error: {e}"));
     }
     generate::optimize(o, &mut module, timings);
+    if o.emit.contains(&Emit::Checks) && o.engine == Engine::Optimizing {
+        print!("{}", checks::remaining(&module, &loaded.sources));
+    }
+    if o.count_checks {
+        let counters = checks::Counters::insert(&mut module);
+        generate::executable(o, &module, &loaded.sources, None, output, timings)?;
+        return counters.run(output, &o.program_args, &loaded.sources).map(Built::Counted);
+    }
     generate::executable(o, &module, &loaded.sources, store, output, timings)?;
-    Ok(true)
+    Ok(Built::Program(output.into()))
 }

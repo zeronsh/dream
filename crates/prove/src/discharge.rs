@@ -1,9 +1,10 @@
 use crate::ctx::*;
 use crate::exec::bit;
+use crate::infer::{candidates, pairs};
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
 use crate::smt::{Limits, Model, Solver, Verdict, check::check};
-use crate::term::{Arena, Op, Sort, T};
+use crate::term::{Arena, Op, T};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_thir::{ExprId, fact};
 
@@ -51,9 +52,7 @@ pub struct Engine {
     hasty: bool,
 }
 
-const ROUNDS: usize = 6;
-const CANDIDATES: usize = 28;
-const ENTRY_FACTS: usize = 24;
+const ROUNDS: usize = 16;
 const SETTLES: usize = 64;
 const SETTLES_PER_LOOP: usize = 4;
 const SOLVER_CHECKS: u32 = 48;
@@ -168,10 +167,8 @@ impl Engine {
             }
             at = tree.nodes[at as usize].prev;
         }
-        if !self.hasty
-            && let Some(join) = todo.iter().copied().find(|&id| matches!(tree.nodes[id as usize].kind, NodeKind::Join { .. }))
-            && let Some(l) = loops.iter().position(|l| !l.settled && l.before < join)
-        {
+        let open = if self.hasty { None } else { todo.iter().rev().find_map(|&id| unsettled(tree, loops, id)) };
+        if let Some(l) = open {
             let before = loops[l].before;
             if self.goto(o, tree, loops, before) {
                 (loops[l].settled, loops[l].kept) = (true, vec![]);
@@ -202,11 +199,11 @@ impl Engine {
                 dead = !match kind {
                     NodeKind::Root => true,
                     NodeKind::Fact(f) => self.quick.assume(&mut o.ar, f),
-                    NodeKind::Head(l) => loops[l as usize].kept.iter().all(|f| self.quick.assume(&mut o.ar, *f)),
+                    NodeKind::Head(l) => self.quick.assume_all(&mut o.ar, &loops[l as usize].kept),
                     NodeKind::Join { .. } => {
                         let mut list = vec![];
-                        joined(&mut o.ar, tree, loops, id, 12, &mut list);
-                        list.iter().all(|f| self.quick.assume(&mut o.ar, *f))
+                        joined(&mut o.ar, tree, loops, id, 24, &mut list);
+                        self.quick.assume_all(&mut o.ar, &list)
                     }
                 };
             }
@@ -228,7 +225,10 @@ impl Engine {
             return;
         }
         self.settles -= 1;
-        let (mut list, wanted) = candidates(o, tree, &loops[l]);
+        let (mut list, wanted) = match loops[l].pool.take() {
+            Some(p) => p,
+            None => candidates(o, tree, loops, l),
+        };
         let entry: Vec<(T, T)> = pairs(&loops[l].heads, &loops[l].entry);
         let before = loops[l].before;
         list.retain(|c| {
@@ -243,6 +243,7 @@ impl Engine {
                 list.clear();
             }
             loops[l].kept = list.clone();
+            loops[l].pool = Some((list.clone(), wanted.clone()));
             for i in inner.clone() {
                 loops[i].settled = false;
                 loops[i].kept.clear();
@@ -264,13 +265,15 @@ impl Engine {
                 });
             }
             if list.len() == before {
+                loops[l].kept = strongest(&o.ar, &list);
                 return;
             }
         }
     }
 
     fn holds(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, wanted: bool) -> bool {
-        self.quick.supports(&mut o.ar, goal) || wanted && matches!(self.prove(o, tree, loops, node, goal, Limits::SHORT), Verdict::Unsat)
+        let hard = wanted || self.quick.quantified > 0 && self.thorough && mentions(&o.ar, goal, Op::Sel);
+        self.quick.supports(&mut o.ar, goal) || hard && matches!(self.prove(o, tree, loops, node, goal, Limits::SHORT), Verdict::Unsat)
     }
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
         let mut facts = vec![];
@@ -355,8 +358,28 @@ impl Engine {
     }
 }
 
-fn pairs(a: &[T], b: &[T]) -> Vec<(T, T)> {
-    a.iter().copied().zip(b.iter().copied()).filter(|x| x.0 != x.1).collect()
+fn mentions(ar: &Arena, t: T, op: Op) -> bool {
+    ar.op(t) == op || ar.args(t).iter().any(|a| mentions(ar, *a, op))
+}
+
+fn strongest(ar: &Arena, facts: &[T]) -> Vec<T> {
+    let mut best: FxHashMap<Vec<(T, i128)>, (i128, T)> = FxHashMap::default();
+    let shape = |f: T| {
+        let (atom, truth) = if ar.op(f) == Op::Not { (ar.arg(f, 0), false) } else { (f, true) };
+        (ar.op(atom) == Op::Le).then(|| {
+            let l = ar.lin(ar.arg(atom, 0));
+            if truth { (l.v, l.k) } else { (l.v.into_iter().map(|x| (x.0, -x.1)).collect(), 1 - l.k) }
+        })
+    };
+    for f in facts {
+        if let Some((v, k)) = shape(*f) {
+            let e = best.entry(v).or_insert((k, *f));
+            if k > e.0 {
+                *e = (k, *f);
+            }
+        }
+    }
+    facts.iter().copied().filter(|f| shape(*f).is_none_or(|(v, _)| best[&v].1 == *f)).collect()
 }
 
 pub fn parts(ar: &mut Arena, g: T) -> Vec<T> {
@@ -387,6 +410,15 @@ pub fn parts(ar: &mut Arena, g: T) -> Vec<T> {
     }
 }
 
+fn unsettled(tree: &Tree, loops: &[Loop], join: u32) -> Option<usize> {
+    let NodeKind::Join { a, b, .. } = tree.nodes[join as usize].kind else { return None };
+    let base = tree.nodes[join as usize].prev;
+    [a, b].into_iter().flat_map(|end| tree.between(end, base)).find_map(|id| match tree.nodes[id as usize].kind {
+        NodeKind::Head(l) => (!loops[l as usize].settled).then_some(l as usize),
+        _ => unsettled(tree, loops, id),
+    })
+}
+
 fn joined(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, out: &mut Vec<T>) {
     let n = tree.nodes[join as usize];
     let NodeKind::Join { cond, a, b } = n.kind else { return };
@@ -407,118 +439,6 @@ fn joined(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, 
             if f != Arena::TRUE {
                 out.push(f);
             }
-        }
-    }
-}
-
-fn atoms(ar: &Arena, t: T, out: &mut Vec<T>) {
-    match ar.op(t) {
-        Op::Not | Op::And | Op::Or | Op::Iff => ar.args(t).iter().for_each(|a| atoms(ar, *a, out)),
-        Op::Le => out.push(t),
-        Op::Eq if ar.sort(ar.arg(t, 0)) == Sort::Int => out.push(t),
-        _ => {}
-    }
-}
-
-fn candidates(o: &mut Ops, tree: &Tree, l: &Loop) -> (Vec<T>, FxHashSet<T>) {
-    let ar = &mut o.ar;
-    let entry = pairs(&l.heads, &l.entry);
-    let mut out: Vec<T> = vec![];
-    let first: Vec<T> = l.leaves.iter().map(|t| ar.replace(*t, &entry)).collect();
-    let mut allowed: FxHashSet<T> = FxHashSet::default();
-    for h in &l.heads {
-        syms(ar, *h, &mut |s| {
-            allowed.insert(s);
-        });
-    }
-    let (mut found, mut wanted) = (vec![], FxHashSet::default());
-    l.wanted.iter().for_each(|h| atoms(ar, *h, &mut found));
-    for a in std::mem::take(&mut found) {
-        for c in weaker(ar, a) {
-            if wanted.insert(c) {
-                out.push(c);
-            }
-        }
-    }
-    for (t, e) in l.leaves.iter().zip(&first) {
-        out.push(ar.le(*e, *t));
-        out.push(ar.le(*t, *e));
-    }
-    for i in 0..l.leaves.len().min(5) {
-        for j in 0..i {
-            let (d, e) = (ar.sub(l.leaves[i], l.leaves[j]), ar.sub(first[i], first[j]));
-            out.push(ar.le(d, e));
-            out.push(ar.le(e, d));
-            out.push(ar.le(l.leaves[i], l.leaves[j]));
-            out.push(ar.le(l.leaves[j], l.leaves[i]));
-        }
-    }
-    let start: Vec<(T, T)> = first.iter().copied().zip(l.leaves.iter().copied()).filter(|x| ar.as_int(x.0).is_none()).collect();
-    let mut at = l.before;
-    for _ in 0..ENTRY_FACTS {
-        if at == ROOT || start.is_empty() {
-            break;
-        }
-        if let NodeKind::Fact(f) = tree.nodes[at as usize].kind {
-            let g = ar.replace(f, &start);
-            if g != f {
-                atoms(ar, g, &mut found);
-            }
-        }
-        at = tree.nodes[at as usize].prev;
-    }
-    l.hints.iter().for_each(|h| atoms(ar, *h, &mut found));
-    let mut seen = FxHashSet::default();
-    for a in found {
-        for c in weaker(ar, a) {
-            if seen.insert(c) {
-                out.push(c);
-            }
-        }
-    }
-    out.retain(|c| {
-        let (mut inside, mut ok) = (false, true);
-        syms(ar, *c, &mut |s| {
-            inside |= allowed.contains(&s);
-            ok &= s < l.first || allowed.contains(&s);
-        });
-        inside && ok && *c != Arena::TRUE && *c != Arena::FALSE
-    });
-    let mut unique = FxHashSet::default();
-    out.retain(|c| unique.insert(*c));
-    out.truncate(CANDIDATES);
-    (out, wanted)
-}
-fn weaker(ar: &mut Arena, a: T) -> Vec<T> {
-    let zero = ar.int(0);
-    let mut out = vec![];
-    if ar.op(a) == Op::Eq {
-        let (x, y) = (ar.arg(a, 0), ar.arg(a, 1));
-        out.push(ar.le(x, y));
-        out.push(ar.le(y, x));
-        return out;
-    }
-    let l = ar.arg(a, 0);
-    out.push(a);
-    let less = ar.add_k(l, -1);
-    out.push(ar.le(less, zero));
-    let n = ar.not(a);
-    if ar.op(n) == Op::Le || ar.op(n) == Op::Not {
-        let flip = ar.neg(l);
-        out.push(ar.le(flip, zero));
-        let next = ar.add_k(flip, 1);
-        out.push(ar.le(next, zero));
-    }
-    out
-}
-fn syms(ar: &Arena, t: T, f: &mut dyn FnMut(T)) {
-    let (mut stack, mut seen) = (vec![t], FxHashSet::default());
-    while let Some(t) = stack.pop() {
-        if seen.insert(t) {
-            if ar.op(t) == Op::Sym {
-                f(t);
-            }
-            stack.extend_from_slice(ar.args(t));
         }
     }
 }

@@ -1,0 +1,197 @@
+use dream_base::{SourceMap, Span};
+use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::{Block, BlockData, Function, Global, Inst, InstId, Module, Order, RmwOp, Term, TrapCode, Type, Value};
+use dream_prove::audit::{checks, code_exprs};
+use dream_thir::{FnFlavor, Program, fact};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fmt::Write;
+use std::io::{Read, Seek};
+use std::os::fd::AsRawFd;
+use std::path::Path;
+use std::process::ExitCode;
+
+const KINDS: [(u8, &str); 4] = [(fact::IN_BOUNDS, "bounds"), (fact::NO_OVERFLOW, "overflow"), (fact::NONZERO, "zero"), (fact::SHIFT_OK, "shift")];
+const COUNTED: [TrapCode; 4] = [TrapCode::Bounds, TrapCode::Overflow, TrapCode::DivZero, TrapCode::Shift];
+const COUNTS_FILE: i32 = 1000;
+const WRITE: i64 = 1;
+const EXIT: [i64; 2] = [60, 231];
+
+fn place(sources: &SourceMap, span: Span) -> String {
+    sources.loc(span.lo).map_or("?".into(), |l| format!("{}:{}:{}", l.file.path.display(), l.line, l.col))
+}
+fn excerpt(sources: &SourceMap, span: Span) -> String {
+    if span.is_none() { String::new() } else { sources.text(span).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect() }
+}
+
+pub fn unproven(p: &Program, sources: &SourceMap, all: bool) -> String {
+    let mut out = String::new();
+    let mut totals = [(0, 0); KINDS.len()];
+    for (d, b) in p.bodies.iter_enumerated() {
+        let Some(b) = b else { continue };
+        if p.fns.get(&d).is_none_or(|s| s.flavor != FnFlavor::Normal) || !all && p.path(d).starts_with("std.") {
+            continue;
+        }
+        let mut open: Vec<(Span, String)> = vec![];
+        for e in code_exprs(b) {
+            let needed = checks(b, &b.exprs[e]);
+            let mut names = vec![];
+            for (k, (bit, name)) in KINDS.iter().enumerate() {
+                if needed & bit != 0 {
+                    totals[k].0 += 1;
+                    if !b.has_fact(e, *bit) {
+                        totals[k].1 += 1;
+                        names.push(*name);
+                    }
+                }
+            }
+            if !names.is_empty() {
+                open.push((b.exprs[e].span, names.join(" ")));
+            }
+        }
+        open.sort();
+        for (span, names) in open {
+            let _ = writeln!(out, "{} {names}: {}", place(sources, span), excerpt(sources, span));
+        }
+    }
+    for ((_, name), (needed, open)) in KINDS.iter().zip(totals) {
+        let _ = writeln!(out, "{name:<9} {needed:>6} checks {:>6} proven {open:>6} left", needed - open);
+    }
+    out
+}
+
+struct Site {
+    code: TrapCode,
+    span: Span,
+    depth: u32,
+    at: (Block, Option<InstId>),
+}
+
+fn sites(f: &Function) -> Vec<Site> {
+    let cfg = Cfg::compute(f);
+    let loops = Loops::compute(f, &cfg);
+    let mut out = vec![];
+    for (b, data) in f.blocks.iter_enumerated().filter(|b| cfg.reachable(b.0)) {
+        let mut add = |code, span, at| {
+            if COUNTED.contains(&code) {
+                out.push(Site { code, span, depth: loops.depth(b), at: (b, at) });
+            }
+        };
+        for i in &data.insts {
+            match f.insts[*i].op {
+                Inst::Check(_, code) => add(code, f.spans[*i], Some(*i)),
+                Inst::Ck(..) => add(TrapCode::Overflow, f.spans[*i], Some(*i)),
+                _ => {}
+            }
+        }
+        if let Term::Br { then, els, .. } = data.term {
+            for t in [then, els] {
+                if let BlockData { term: Term::Trap(code), term_span, .. } = &f.blocks[t.block] {
+                    add(*code, *term_span, None);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn remaining(m: &Module, sources: &SourceMap) -> String {
+    let mut by_place: BTreeMap<(Span, &str), (u32, usize)> = BTreeMap::new();
+    let mut totals: BTreeMap<&str, usize> = BTreeMap::new();
+    for s in m.bodies.iter().flatten().flat_map(sites) {
+        let e = by_place.entry((s.span, s.code.name())).or_default();
+        *e = (e.0.max(s.depth), e.1 + 1);
+        *totals.entry(s.code.name()).or_default() += 1;
+    }
+    let mut list: Vec<_> = by_place.into_iter().collect();
+    list.sort_by_key(|((span, _), (depth, n))| (std::cmp::Reverse((*depth, *n)), *span));
+    let mut out = String::new();
+    for ((span, code), (depth, n)) in list {
+        let _ = writeln!(out, "depth {depth} {n:>4}x {} {code}: {}", place(sources, span), excerpt(sources, span));
+    }
+    for (code, n) in totals {
+        let _ = writeln!(out, "{code:<9} {n:>6} left after optimizing");
+    }
+    out
+}
+
+pub struct Counters {
+    sites: Vec<(TrapCode, Span)>,
+}
+
+impl Counters {
+    pub fn insert(m: &mut Module) -> Counters {
+        let table = m.globals.push(Global { name: "dream.check_counts".into(), align_log2: 6, writable: true, ..Global::default() });
+        let mut all = vec![];
+        for f in m.bodies.iter_mut().flatten() {
+            for s in sites(f) {
+                let before = f.blocks[s.at.0].insts.iter().position(|i| Some(*i) == s.at.1).unwrap_or(f.blocks[s.at.0].insts.len());
+                let mut new = vec![];
+                let address = push(f, &mut new, Inst::GlobalAddr(table, all.len() as i32 * 8));
+                let one = push(f, &mut new, Inst::Iconst(Type::I64, 1));
+                push(f, &mut new, Inst::AtomicRmw(RmwOp::Add, address, one, Order::Relaxed));
+                f.blocks[s.at.0].insts.splice(before..before, new);
+                all.push((s.code, s.span));
+            }
+        }
+        for f in m.bodies.iter_mut().flatten() {
+            for b in f.blocks.ids() {
+                let mut i = 0;
+                while i < f.blocks[b].insts.len() {
+                    if let Inst::Syscall(args) = f.insts[f.blocks[b].insts[i]].op
+                        && f.vals[args].first().and_then(|v| f.as_iconst(*v)).is_some_and(|n| EXIT.contains(&n))
+                    {
+                        let mut new = vec![];
+                        let mut write = vec![push(f, &mut new, Inst::Iconst(Type::I64, WRITE)), push(f, &mut new, Inst::Iconst(Type::I64, COUNTS_FILE as i64))];
+                        write.push(push(f, &mut new, Inst::GlobalAddr(table, 0)));
+                        write.push(push(f, &mut new, Inst::Iconst(Type::I64, all.len() as i64 * 8)));
+                        let write = f.vals.extend(write);
+                        push(f, &mut new, Inst::Syscall(write));
+                        i += new.len();
+                        f.blocks[b].insts.splice(i - new.len()..i - new.len(), new);
+                    }
+                    i += 1;
+                }
+            }
+        }
+        m.globals[table].zeroed = all.len().max(1) as u64 * 8;
+        Counters { sites: all }
+    }
+
+    pub fn run(&self, program: &Path, args: &[OsString], sources: &SourceMap) -> Result<ExitCode, String> {
+        let failed = |e: std::io::Error| format!("cannot count checks: {e}");
+        let path = program.with_extension("counts");
+        let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).map_err(failed)?;
+        std::fs::remove_file(&path).map_err(failed)?;
+        unsafe extern "C" {
+            fn dup2(old: i32, new: i32) -> i32;
+        }
+        if unsafe { dup2(file.as_raw_fd(), COUNTS_FILE) } < 0 {
+            return Err(failed(std::io::Error::last_os_error()));
+        }
+        let status = crate::process::command(program, args).status().map_err(failed)?;
+        let mut data = vec![];
+        file.rewind().and_then(|()| file.read_to_end(&mut data)).map_err(failed)?;
+        let mut merged: BTreeMap<(Span, &str), u64> = BTreeMap::new();
+        let mut total = 0;
+        for ((code, span), n) in self.sites.iter().zip(data.chunks_exact(8)) {
+            let n = u64::from_le_bytes(n.try_into().unwrap());
+            *merged.entry((*span, code.name())).or_default() += n;
+            total += n;
+        }
+        let mut list: Vec<_> = merged.into_iter().filter(|x| x.1 > 0).collect();
+        list.sort_by_key(|((span, _), n)| (std::cmp::Reverse(*n), *span));
+        for ((span, code), n) in list {
+            eprintln!("{n:>12} {} {code}: {}", place(sources, span), excerpt(sources, span));
+        }
+        eprintln!("{total:>12} checks executed");
+        Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+    }
+}
+
+fn push(f: &mut Function, to: &mut Vec<InstId>, op: Inst) -> Value {
+    let types = f.result_types(&op).expect("not a call");
+    let i = f.make_inst(op, types.as_slice(), Span::NONE);
+    to.push(i);
+    f.insts[i].first
+}

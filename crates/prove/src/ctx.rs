@@ -1,6 +1,6 @@
 use crate::ops::Need;
 use crate::term::{Arena, T};
-use dream_base::Span;
+use dream_base::{FxHashSet, Span};
 use dream_thir::{DefId, ExprId, LocalId};
 
 pub const ROOT: u32 = 0;
@@ -83,6 +83,9 @@ pub struct Loop {
     pub heads: Vec<T>,
     pub entry: Vec<T>,
     pub leaves: Vec<T>,
+    pub index: Option<T>,
+    pub trips: (i128, i128),
+    pub growth: Vec<(T, (i128, i128))>,
     pub inner: u32,
     pub backs: Vec<(u32, Vec<T>)>,
     pub obligations: (u32, u32),
@@ -90,6 +93,7 @@ pub struct Loop {
     pub wanted: Vec<T>,
     pub settled: bool,
     pub kept: Vec<T>,
+    pub pool: Option<(Vec<T>, FxHashSet<T>)>,
 }
 
 pub type Scene = Vec<(LocalId, T)>;

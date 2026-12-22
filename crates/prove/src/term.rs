@@ -227,7 +227,7 @@ fn sat_mul(a: i128, b: i128) -> i128 {
     }
     a.checked_mul(b).unwrap_or(if neg { NEG_INF } else { INF })
 }
-fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
+pub fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
     let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
     (*c.iter().min().unwrap(), *c.iter().max().unwrap())
 }

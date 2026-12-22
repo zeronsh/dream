@@ -51,7 +51,7 @@ macro_rules! emits {
         const EMIT_NAMES: &[&str] = &[$($name),*];
     };
 }
-emits! { Tokens "tokens", Ast "ast", Thir "thir", Ir "ir", Asm "asm" }
+emits! { Tokens "tokens", Ast "ast", Thir "thir", Ir "ir", Asm "asm", Checks "checks" }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Engine {
@@ -84,6 +84,8 @@ pub struct Options {
     pub strip: bool,
     pub check_all: bool,
     pub check_proofs: bool,
+    pub check_facts: bool,
+    pub count_checks: bool,
     pub accept_assume: bool,
     pub check_only: bool,
     pub cache: Cache,
@@ -113,7 +115,7 @@ const OPTIONS: &str = "options:
   -j N              use at most N threads
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --strip           leave out the symbol table too
-  --emit=KIND,..    print tokens, ast, thir, ir or asm
+  --emit=KIND,..    print tokens, ast, thir, ir or asm, or the run-time checks that are left
   --diagnostics=json   report errors as one JSON object per line
   --color=WHEN      auto (default: only on terminals, unless NO_COLOR is set), always or never
   --cache DIR       keep the definition store in DIR instead of `.dream`
@@ -121,6 +123,8 @@ const OPTIONS: &str = "options:
   --all             for `check`: also report errors in unused parts of std
   --accept-assume   record every `assume` of the program in `dream.assume`
   --check-proofs    let a second, independent checker verify every proof
+  --check-facts     test at run time everything that was proven (with -O: before optimizing)
+  --count-checks    for `run`: count how often each remaining check runs
   --time            print how long each phase took
   --fast --opt --interp   for `ir`: the debug backend, the optimizer and optimizing backend, or the interpreter
   --run             for `ir`: run the program after building it
@@ -197,6 +201,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         strip: false,
         check_all: false,
         check_proofs: false,
+        check_facts: false,
+        count_checks: false,
         accept_assume: false,
         check_only: false,
         cache: Cache::Project,
@@ -277,6 +283,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--check" if command == Command::Fmt => o.check_only = true,
             "--all" => o.check_all = true,
             "--check-proofs" => o.check_proofs = true,
+            "--check-facts" => o.check_facts = true,
+            "--count-checks" if command == Command::Run => o.count_checks = true,
             "--accept-assume" => o.accept_assume = true,
             _ => return Err(format!("unknown option `{name}`")),
         }

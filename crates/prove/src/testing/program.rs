@@ -1,3 +1,4 @@
+use crate::audit::{checks, code_exprs};
 use crate::ledger::Ledger;
 use crate::shared::Shared;
 use crate::{Options, prove_all};
@@ -39,56 +40,6 @@ pub fn load(name: &str, text: &str, all: bool) -> (Program, SourceMap, Vec<Diag>
 
 const NAMES: [(u8, &str); 6] =
     [(fact::IN_BOUNDS, "bounds"), (fact::NO_OVERFLOW, "overflow"), (fact::NONZERO, "zero"), (fact::SHIFT_OK, "shift"), (fact::HOLDS, "assert"), (fact::CAST_EXACT, "cast")];
-
-fn checks(b: &Body, e: &Expr) -> u8 {
-    let int = |x: ExprId| if let TyKind::Int(i) = b.ty(x).kind() { Some(i) } else { None };
-    let op = |op: BinOp, ov: Overflow, x: ExprId| match (op, int(x)) {
-        (_, None) => 0,
-        (BinOp::Add | BinOp::Sub | BinOp::Mul, _) if ov == Overflow::Trap => fact::NO_OVERFLOW,
-        (BinOp::Div | BinOp::Rem, Some(i)) => fact::NONZERO | if i.signed() { fact::NO_OVERFLOW } else { 0 },
-        (BinOp::Shl | BinOp::Shr, _) if ov != Overflow::Wrap => fact::SHIFT_OK,
-        _ => 0,
-    };
-    match e.kind {
-        ExprKind::Index(..) | ExprKind::Slice { .. } => fact::IN_BOUNDS,
-        ExprKind::Binary(o, ov, x, _) => op(o, ov, x),
-        ExprKind::AssignOp { op: o, ov, place, .. } => op(o, ov, place),
-        ExprKind::Unary(UnOp::Neg, Overflow::Trap, x) if int(x).is_some() => fact::NO_OVERFLOW,
-        _ => 0,
-    }
-}
-
-fn code_exprs(b: &Body) -> Vec<ExprId> {
-    let mut out = vec![];
-    let mut stack = vec![b.value.0];
-    while let Some(e) = stack.pop() {
-        if e.is_none() || b.has_fact(e, fact::UNREACHABLE) {
-            continue;
-        }
-        out.push(e);
-        crate::visit::children(b, e, &mut |c| stack.push(c));
-        let spec: Vec<ExprId> = match b.exprs[e].kind {
-            ExprKind::While { invariants, decreases, .. } => b.expr_lists[invariants].iter().chain(&b.expr_lists[decreases]).copied().collect(),
-            ExprKind::For { invariants, .. } => b.expr_lists[invariants].to_vec(),
-            ExprKind::Block { stmts, .. } => b.stmts[stmts]
-                .iter()
-                .flat_map(|s| match s.kind {
-                    StmtKind::Assert { cond, by } => {
-                        if !b.has_fact(cond, fact::HOLDS) {
-                            out.push(cond);
-                        }
-                        vec![cond, by]
-                    }
-                    StmtKind::Assume(c) => vec![c],
-                    _ => vec![],
-                })
-                .collect(),
-            _ => vec![],
-        };
-        stack.retain(|s| !spec.contains(s));
-    }
-    out
-}
 
 pub fn describe(p: &Program, sm: &SourceMap, diags: &[Diag], assumptions: &[Assumption]) -> String {
     let line = |s: dream_base::Span| sm.loc(s.lo).map_or((0, 0), |l| (l.line, l.col));
@@ -140,20 +91,32 @@ pub fn run(name: &str, text: &str) -> (String, String) {
     (describe(&p, &sm, &diags, &assumptions), rendered(&diags))
 }
 
-#[test]
-fn programs() {
-    let dir = root().join("tests/prove");
+fn compare(dir: &str, expectation: &str) {
     let only = std::env::var("PROVE_ONLY").unwrap_or_default();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream") && p.to_str().unwrap().contains(&only)).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(dir)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream") && p.to_str().unwrap().contains(&only)).collect();
     files.sort();
     let results = dream_base::par::par_map(files.len(), 1, |i| {
         let f = &files[i];
         let (got, full) = run(f.to_str().unwrap(), &std::fs::read_to_string(f).unwrap());
-        let want = std::fs::read_to_string(f.with_extension("expect")).unwrap_or_default();
+        let want = std::fs::read_to_string(f.with_extension(expectation)).unwrap_or_default();
+        if got != want && std::env::var_os("ACCEPT_PROOFS").is_some() {
+            std::fs::write(f.with_extension(expectation), &got).unwrap();
+            return None;
+        }
         (got != want).then(|| format!("--- {}\nwanted:\n{want}got:\n{got}{full}", f.file_name().unwrap().display()))
     });
     let failed: Vec<String> = results.into_iter().flatten().collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn programs() {
+    compare("tests/prove", "expect");
+}
+
+#[test]
+fn ordinary_code_needs_few_checks() {
+    compare("tests/run/natural", "open");
 }
 
 #[test]

@@ -1,0 +1,148 @@
+fn sieve(n: usize) -> usize
+    needs Alloc
+{
+    var composite: Vec<bool> = [false; n + 1]
+    var count = 0
+    for i in 2..=n {
+        if composite[i] { continue }
+        count += 1
+        if i > n / i { continue }
+        var j = i * i
+        while j <= n {
+            composite[j] = true
+            if j > n - i { break }
+            j += i
+        }
+    }
+    count
+}
+
+fn multiply(a: [f64], b: [f64], mut c: [f64], n: usize)
+    requires a.len == n * n
+    requires b.len == n * n
+    requires c.len == n * n
+{
+    for i in 0..n {
+        for j in 0..n {
+            var sum = 0.0
+            for k in 0..n { sum += a[i * n + k] * b[k * n + j] }
+            c[i * n + j] = sum
+        }
+    }
+}
+
+fn transpose(a: [i64], mut b: [i64], rows: usize, cols: usize)
+    requires a.len == rows * cols
+    requires b.len == rows * cols
+{
+    for r in 0..rows {
+        for c in 0..cols { b[c * rows + r] = a[r * cols + c] }
+    }
+}
+
+fn edit_distance(a: str, b: str) -> usize
+    needs Alloc
+{
+    var row: Vec<usize> = [0; b.len + 1]
+    for j in 0..row.len { row[j] = j }
+    for i in 1..=a.len {
+        var diagonal = row[0]
+        row[0] = i
+        for j in 1..=b.len {
+            let up = row[j]
+            let changed = if a[i - 1] == b[j - 1] { diagonal } else { diagonal +| 1 }
+            row[j] = min(changed, min(up, row[j - 1]) +| 1)
+            diagonal = up
+        }
+    }
+    row[b.len]
+}
+
+fn knapsack(weights: [usize], values: [i64], capacity: usize) -> i64
+    needs Alloc
+    requires weights.len == values.len
+    requires capacity < 1 << 40
+{
+    var best: Vec<i64> = [0; capacity + 1]
+    for i in 0..weights.len {
+        let w = weights[i]
+        var c = capacity
+        while c >= w && c > 0 {
+            best[c] = max(best[c], best[c - w] +% values[i])
+            c -= 1
+        }
+    }
+    best[capacity]
+}
+
+fn alive_neighbours(cells: [[bool; 16]; 16], r: usize, c: usize) -> u32 {
+    var n = 0
+    for dr in 0..3usize {
+        for dc in 0..3usize {
+            if dr == 1 && dc == 1 { continue }
+            let (y, x) = ((r + dr +% 15) % 16, (c + dc +% 15) % 16)
+            if cells[y][x] { n += 1 }
+        }
+    }
+    n
+}
+
+fn life(cells: [[bool; 16]; 16]) -> [[bool; 16]; 16] {
+    var next = [[false; 16]; 16]
+    for r in 0..16usize {
+        for c in 0..16usize {
+            let n = alive_neighbours(cells, r, c)
+            next[r][c] = n == 3 || n == 2 && cells[r][c]
+        }
+    }
+    next
+}
+
+fn shortest(mut d: Vec<Vec<i64>>) {
+    let n = d.len
+    for k in 0..n {
+        for i in 0..n {
+            for j in 0..n {
+                if k < d[i].len && j < d[k].len && j < d[i].len {
+                    d[i][j] = min(d[i][j], d[i][k] +| d[k][j])
+                }
+            }
+        }
+    }
+}
+
+fn blur(src: [u8], mut dst: [u8], w: usize, h: usize)
+    requires src.len == w * h
+    requires dst.len == w * h
+{
+    if w < 3 || h < 3 { return }
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            var sum = 0u32
+            for dy in 0..3usize { for dx in 0..3usize { sum += src[(y + dy - 1) * w + x + dx - 1] as u32 } }
+            dst[y * w + x] = (sum / 9) as u8
+        }
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{sieve(1000)} {sieve(0)} {sieve(2)}")
+    var c = [0.0; 4]
+    multiply([1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], mut c, 2)
+    var t = [0; 6]
+    transpose([1, 2, 3, 4, 5, 6], mut t, 2, 3)
+    Out.println("{c:?} {t:?}")
+    Out.println("{edit_distance("kitten", "sitting")} {knapsack([1, 3, 4, 5], [1, 4, 5, 7], 7)}")
+    var cells = [[false; 16]; 16]
+    for i in 0..3usize { cells[1][i] = true }
+    let next = life(cells)
+    Out.println("{next[0][1]} {next[1][1]} {next[2][1]} {next[1][0]}")
+    var d: Vec<Vec<i64>> = [[0, 3, 100], [100, 0, 4], [1, 100, 0]]
+    shortest(mut d)
+    Out.println("{d:?}")
+    var dst = [0u8; 12]
+    blur([9, 9, 9, 9, 9, 18, 18, 9, 9, 9, 9, 9], mut dst, 4, 3)
+    Out.println("{dst:?}")
+}

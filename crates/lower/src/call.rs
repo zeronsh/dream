@@ -4,7 +4,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::FxHashMap;
-use dream_ir::{Callee as Target, Inst, SigId, Value};
+use dream_ir::{Callee as Target, Inst, SigId, TrapCode, Value};
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -174,7 +174,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         for clause in &body.requires {
             let wanted = self.cx.sources.text(body.exprs[*clause].span);
-            self.require(*clause, Some(&format!("`{}` requires `{wanted}`", self.cx.p.defs[def].name)));
+            self.require(*clause, TrapCode::Assert, Some(&format!("`{}` requires `{wanted}`", self.cx.p.defs[def].name)));
         }
         self.fr = caller;
         self.b.span = span;
