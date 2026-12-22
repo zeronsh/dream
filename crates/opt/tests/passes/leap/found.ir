@@ -1,0 +1,22 @@
+func @found(v0: ptr, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v2)
+b1(v5: i64, v6: i64):
+  v7 = cmp.ult v5, v1
+  br v7, b2, b5
+b2:
+  v8 = cmp.eq v6, v3
+  br v8, b3, b4
+b3:
+  v9 = addr v0 + v5 * 8 + 0
+  v10 = load.i64 v9 + 0 align 8
+  ret v10
+b4:
+  v11 = sub v6, v4
+  v12 = add v5, v4
+  jump b1(v12, v11)
+b5:
+  ret v3
+}

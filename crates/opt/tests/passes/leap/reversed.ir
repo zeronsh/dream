@@ -1,0 +1,23 @@
+func @reversed(v0: ptr, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v1, v3, v3)
+b1(v5: i64, v6: i64, v7: i64):
+  v8 = cmp.ne v5, v3
+  br v8, b2, b5
+b2:
+  v9 = sub v5, v4
+  v10 = cmp.eq v6, v3
+  br v10, b3, b4(v6, v7)
+b3:
+  v11 = addr v0 + v9 * 8 + 0
+  v12 = load.i64 v11 + 0 align 8
+  v13 = add v7, v12
+  jump b4(v2, v13)
+b4(v14: i64, v15: i64):
+  v16 = sub v14, v4
+  jump b1(v9, v16, v15)
+b5:
+  ret v7
+}

@@ -21,7 +21,7 @@ class G:
         for _ in range(s.r.randrange(4)): t,f=s.ad(t,f,d)
         return t,f
     def ad(s,t,f,d):
-        r=s.r;k=r.randrange(18);c=r.randrange(1,5)
+        r=s.r;k=r.randrange(21);c=r.randrange(1,5)
         if k==0: return f'{t}.map(|x| x *% {c} +% k)',lambda e:[w(x*c+e['k']) for x in f(e)]
         if k==1: return f'{t}.filter(|x| x & {c} != 0)',lambda e:[x for x in f(e) if x&c]
         if k==2: return f'{t}.skip({c})',lambda e:f(e)[c:]
@@ -39,6 +39,9 @@ class G:
         if k==12: return f'pairs({t})',lambda e:prs(f(e))
         if k==13: return f'{t}.peekable()',f
         if k==14: return f'{t}.filter_map(|x| if x & 1 == 0 {{ Some(x +% {c}) }} else {{ None }})',lambda e:[w(x+c) for x in f(e) if not x&1]
+        if k==18: return f'{t}.step_by((k & 7) as usize + {c})',lambda e:f(e)[::(e['k']&7)+c]
+        if k==19: return f'{t}.skip((k & 7) as usize + {c})',lambda e:f(e)[(e['k']&7)+c:]
+        if k==20: return f'picked({t}, {c})',lambda e:pk(f(e),c)
         if k==15: return f'{t}.inspect(|x| {{ seen = seen +% x }})' if False else f'sums({t})',lambda e:sm(f(e))
         return f'bounded({t}, {c*5})',lambda e:bd(f(e),c*5)
 def walk(d,k): return [k] if d==0 else walk(d-1,w(k*2))+[d]+walk(d-1,w(k*2+1))
@@ -62,6 +65,7 @@ def sc(l):
         o.append(s)
     return o
 def prs(l): return [w(l[i]*3+l[i+1]) for i in range(0,len(l)-1,2)]
+def pk(l,c): return l[c:c+1]
 def sm(l):
     s=0;o=[]
     for x in l: s=w(s+x);o.append(s)
@@ -114,6 +118,9 @@ fn pairs(move it: Iter<i64>) -> Iter<i64> {
         let b = rest.next() else { return }
         yield a *% 3 +% b
     }
+}
+fn picked(move it: Iter<i64>, n: usize) -> Iter<i64> {
+    if it.nth(n) is Some(x) { yield x }
 }
 fn sums(move it: Iter<i64>) -> Iter<i64> {
     var s = 0

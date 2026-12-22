@@ -13,7 +13,7 @@ b1(v10: i64, v11: i64, v12: i64, v13: i64):
   v14 = cmp.ult v10, v1
   br v14, b2, b5
 b2:
-  v15 = cmp.eq v3, v6
+  v15 = cmp.eq v11, v6
   jump b3
 b3:
   v16 = addr v0 + v10 * 8 + 0

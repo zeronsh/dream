@@ -2,23 +2,33 @@
 func @seen(v0: ptr, v1: i64, v2: i64) -> i64 export {
 b0:
   v3 = iconst.i64 0
-  v4 = iconst.i64 1
-  jump b1(v3, v3, v3)
-b1(v5: i64, v6: i64, v7: i64):
-  v8 = cmp.ult v5, v1
-  br v8, b2, b5
+  v4 = iconst.i64 9223372036854775807
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = usubsat v1, v5
+  v8 = umin v5, v7
+  v9 = sub v5, v8
+  v10 = add v5, v8
+  jump b1(v10, v9, v5)
+b1(v11: i64, v12: i64, v13: i64):
+  v14 = cmp.ult v11, v1
+  br v14, b2, b5
 b2:
-  v9 = cmp.eq v6, v3
-  br v9, b3, b4(v6, v7)
+  v15 = cmp.eq v12, v5
+  jump b3
 b3:
-  v10 = addr v0 + v5 * 8 + 0
-  v11 = load.i64 v10 + 0 align 8
-  v12 = add v7, v11
-  jump b4(v2, v12)
-b4(v13: i64, v14: i64):
-  v15 = sub v13, v4
-  v16 = add v5, v4
-  jump b1(v16, v15, v14)
+  v16 = addr v0 + v11 * 8 + 0
+  v17 = load.i64 v16 + 0 align 8
+  v18 = add v13, v17
+  jump b4(v2, v18)
+b4(v19: i64, v20: i64):
+  v21 = sub v19, v6
+  v22 = add v11, v6
+  v23 = usubsat v1, v22
+  v24 = umin v21, v23
+  v25 = sub v21, v24
+  v26 = add v22, v24
+  jump b1(v26, v25, v20)
 b5:
-  ret v5
+  ret v11
 }

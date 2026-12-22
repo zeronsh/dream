@@ -226,6 +226,36 @@ fn step_by_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     h
 }
 
+fn step_by_reversed_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs.rev().step_by(4) { h = (h ^ x) *% 31 }
+    h
+}
+fn step_by_reversed_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var i = xs.len
+    while i > 0 {
+        h = (h ^ xs[i - 1]) *% 31
+        i = if i > 4 { i - 4 } else { 0 }
+    }
+    h
+}
+
+fn step_by_zipped_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for (x, y) in xs.iter().zip(ys.iter()).step_by(4) { h = (h ^ x) *% 31 +% y }
+    h
+}
+fn step_by_zipped_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var i = 0usize
+    while i < xs.len && i < ys.len {
+        h = (h ^ xs[i]) *% 31 +% ys[i]
+        i += 4
+    }
+    h
+}
+
 fn step_by_mapped_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs.iter().map(|x| x ^ k).step_by(3) { h = (h ^ x) *% 31 }

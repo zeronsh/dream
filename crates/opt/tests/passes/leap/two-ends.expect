@@ -1,0 +1,48 @@
+
+func @two_ends(v0: ptr, v1: i64, v2: i64, v3: i64) -> i64 export {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 9223372036854775807
+  v6 = iconst.i64 0
+  v7 = iconst.i64 1
+  v8 = usubsat v1, v6
+  v9 = umin v6, v8
+  v10 = cmp.slt v6, v2
+  v11 = sub v2, v6
+  v12 = select v10, v11, v4
+  v13 = umin v9, v12
+  v14 = sub v6, v13
+  v15 = add v6, v13
+  jump b1(v15, v14, v6)
+b1(v16: i64, v17: i64, v18: i64):
+  v19 = cmp.ult v16, v1
+  br v19, b2, b7
+b2:
+  v20 = cmp.slt v16, v2
+  br v20, b3, b6
+b3:
+  v21 = cmp.eq v17, v6
+  jump b4
+b4:
+  v22 = addr v0 + v16 * 8 + 0
+  v23 = load.i64 v22 + 0 align 8
+  v24 = add v18, v23
+  jump b5(v3, v24)
+b5(v25: i64, v26: i64):
+  v27 = sub v25, v7
+  v28 = add v16, v7
+  v29 = usubsat v1, v28
+  v30 = umin v27, v29
+  v31 = cmp.slt v28, v2
+  v32 = sub v2, v28
+  v33 = select v31, v32, v4
+  v34 = umin v30, v33
+  v35 = sub v27, v34
+  v36 = add v28, v34
+  jump b1(v36, v35, v26)
+b6:
+  v37 = sub v18, v17
+  ret v37
+b7:
+  ret v18
+}

@@ -14,7 +14,7 @@ b1(v11: i64, v12: i64, v13: i64):
   v14 = cmp.slt v11, v1
   br v14, b2, b5
 b2:
-  v15 = cmp.eq v3, v5
+  v15 = cmp.eq v12, v5
   jump b3
 b3:
   v16 = addr v0 + v11 * 8 + 0
