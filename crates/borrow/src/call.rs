@@ -485,11 +485,12 @@ impl<'a> Checker<'a> {
             _ => self.props(t) & props::VIEWS_OWNED != 0,
         }
     }
+    fn item_of(&self, t: Ty) -> Option<Ty> {
+        let TyKind::Opaque(f, args) = t.kind() else { return None };
+        Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))
+    }
     fn only_reads(&mut self, op: &Operand, slot: usize) -> bool {
-        if let TyKind::Opaque(f, args) = op.ty.kind()
-            && let Some(o) = self.p.opaque.get(&f)
-        {
-            let item = dream_sema::resolve::normalize(self.p, o.item.subst(args));
+        if let Some(item) = self.item_of(op.ty) {
             return self.props(item) & (props::O | props::RAW) == 0;
         }
         let k = self.props(op.ty);
@@ -636,6 +637,16 @@ impl<'a> Checker<'a> {
         let mut site = self.site(callee, contract, needs, targs, first, exclusive, gives_task);
         let places = contract.places_as_views || is_view(t) || exclusive;
         let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&contract.result, t, &site, places) };
+        if let Some(item) = self.item_of(t) {
+            let each = self.gather_all(&contract.item, item, &site, places);
+            let shares = self.props(item) & props::RAW != 0;
+            let kept = self.gather(contract.result[OWNED], OWNED, shares, &site, places);
+            let kept = self.regions(kept);
+            ok.owned = self.union(kept, each.owned);
+            if k & props::V1 != 0 {
+                ok.deep = each.all(&mut self.s.sets);
+            }
+        }
         if let Callee::Service { .. } = callee {
             let builder = Builder { p: self.p, props: &mut self.s.props };
             let from_caller = sig.is_some_and(|s| builder.needs_alloc(s));

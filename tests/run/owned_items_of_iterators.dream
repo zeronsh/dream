@@ -1,0 +1,48 @@
+struct Named { name: String, at: i32 }
+
+fn copies(v: Vec<String>) -> Vec<String>
+    needs Alloc
+{
+    v.iter().map(|x| x.clone()).collect()
+}
+
+fn first(v: Vec<String>) -> Option<String>
+    needs Alloc
+{
+    v.iter().map(|x| x.clone()).first()
+}
+
+fn longest(v: [String]) -> Option<String>
+    needs Alloc
+{
+    let found = v.iter().filter(|x| x.len > 1).map(|x| x.clone()).first()
+    found
+}
+
+fn names(v: Vec<Named>) -> Vec<String>
+    needs Alloc
+{
+    v.iter().map(|x| x.name.clone()).collect()
+}
+
+fn named(v: Vec<String>) -> Vec<Named>
+    needs Alloc
+{
+    v.iter().enumerate().map(|(i, x)| Named { name: x.clone(), at: i as i32 }).collect()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let words: Vec<String> = ["a".to_string(), "bc".to_string()]
+    Out.println("{copies(words):?}")
+    Out.println("{first(words):?}")
+    Out.println("{longest(words[..]):?}")
+    let all = named(words)
+    Out.println("{names(all):?} {all[1].at}")
+    let r: Option<String> = {
+        let keep: Vec<i32> = [1]
+        words.iter().filter(|x| keep.len == 1).map(|x| x.clone()).first()
+    }
+    Out.println("{r:?}")
+}

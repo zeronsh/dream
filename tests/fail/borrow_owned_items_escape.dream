@@ -1,0 +1,28 @@
+fn arena_item() -> Option<String>
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    let v: Vec<String> = ["a".to_string()]
+    v.iter().map(|x| x.clone()).first()
+}
+
+fn moved_item() -> Option<String>
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    let v: Vec<String> = ["a".to_string()]
+    v.into_iter().first()
+}
+
+fn view_item() -> Option<str>
+    needs Alloc
+{
+    let v: Vec<String> = ["a".to_string()]
+    v.iter().map(|x| x.as_str()).first()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{arena_item():?}{moved_item():?}{view_item():?}")
+}
