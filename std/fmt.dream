@@ -297,6 +297,30 @@ pub fn put_digits(to: ptr<u8>, value: u64, count: usize) {
 }
 
 @inline
+pub fn eight_places(x: u64) -> u64 {
+    let fours = x / 10000 | (x % 10000) << 32
+    let hundreds = fours *% 10486 >> 20 & 0x0000_007f_0000_007f
+    let twos = hundreds | (fours -% hundreds *% 100) << 16
+    let tens = twos *% 103 >> 10 & 0x000f_000f_000f_000f
+    tens | (twos -% tens *% 10) << 8
+}
+
+pub fn put_all_digits(to: ptr<u8>, value: u64, count: usize) {
+    var x = value
+    var at = count
+    while at >= 2 {
+        let q = x / 100
+        at -= 2
+        put_pair(to.add(at), x -% q *% 100)
+        x = q
+    }
+    if at == 1 { to.store(48 +% x as u8) }
+}
+
+@inline
+pub fn ten_to_the(count: usize) -> u64 { slice_ptr(POWERS).add(count).load() }
+
+@inline
 pub fn write_u64(mut out: Fmt, x: u64) {
     let to = out.tail()
     let n = digit_count(x)
