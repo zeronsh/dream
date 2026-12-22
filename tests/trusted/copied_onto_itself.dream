@@ -1,0 +1,10 @@
+@trusted
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(8, 1)
+    for i in 0..8 { p.add(i).store(i as u8) }
+    p.add(1).copy_from(p, 4)
+    Out.println("{p.add(4).load()}")
+}

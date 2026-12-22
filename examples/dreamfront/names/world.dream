@@ -20,11 +20,14 @@ pub enum DefKind {
     Law
 }
 
+@derive(Eq)
+pub enum Audience { Everyone, Trusted, Std }
+
 pub struct Def {
     kind: DefKind
     name: Name
     is_pub: bool
-    internal: bool
+    for_whom: Audience
     module: ModuleId
     file: usize
     item: ItemId
@@ -35,6 +38,7 @@ pub struct Module {
     parent: ModuleId
     scope: ScopeId
     in_std: bool
+    is_trusted: bool
     open: bool
 }
 
@@ -136,6 +140,7 @@ pub enum Miss {
     NotType { span: Span, text: String }
     Private { at: Name, module: ModuleId }
     Internal(Name)
+    Raw(Name)
     Absent { at: Name, module: ModuleId }
 }
 
@@ -190,10 +195,19 @@ impl World {
         self.modules.at(self.scopes.at(scope).module).open
     }
 
-    pub fn is_internal(self, e: Entry, from: ModuleId) -> bool {
-        let hidden = e.kind.is_some() && self.defs.at(e.kind).internal ||
-            e.value.is_some() && self.defs.at(e.value).internal
-        hidden && !self.modules.at(from).in_std
+    pub fn check_audience(self, e: Entry, name: Name, from: ModuleId)
+        fails Miss
+    {
+        let home = self.modules.at(from)
+        if home.in_std { return }
+        for d in [e.kind, e.value] {
+            if d.is_none() { continue }
+            match self.defs.at(d).for_whom {
+                Everyone => {}
+                Trusted => { if !home.is_trusted { fail Raw(name) } }
+                Std => fail Internal(name)
+            }
+        }
     }
 
     pub fn member(self, from: ModuleId, module: ModuleId, name: Name) -> Entry
@@ -201,7 +215,7 @@ impl World {
     {
         let all = self.entry(self.scope_of(module), name.symbol)
         let seen = if from == module { all } else { all.only_exported() }
-        if self.is_internal(seen, from) { fail Internal(name) }
+        self.check_audience(seen, name, from)?
         if !seen.is_empty() { return seen }
         if !all.is_empty() { fail Private { at: name, module } }
         fail Absent { at: name, module }
@@ -248,6 +262,7 @@ impl World {
                 "`{Names.text(at.symbol)}` is private to module `{Names.text(self.modules.at(module).path)}`"
             )
             Internal(at) => Diag.error(103, at.span, "`{Names.text(at.symbol)}` is internal to std")
+            Raw(at) => Diag.error(103, at.span, "`{Names.text(at.symbol)}` works on raw memory")
             Absent { at, module } => Diag.error(
                 101,
                 at.span,

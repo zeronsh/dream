@@ -62,6 +62,8 @@ pub struct Shared<'p> {
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub any_invariant: bool,
     any_ghost: OnceLock<bool>,
+    pub lending: Mutex<FxHashMap<DefId, bool>>,
+    pub handing_out: Mutex<FxHashMap<DefId, bool>>,
 }
 
 #[derive(Clone, Copy)]
@@ -114,7 +116,7 @@ impl<'p> Shared<'p> {
             identical: id(Symbol::intern("identical")),
         };
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty())));
-        Shared { p, any_invariant, any_ghost: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
+        Shared { p, any_invariant, any_ghost: OnceLock::new(), lending: Mutex::default(), handing_out: Mutex::default(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
     }
     pub fn any_ghost(&self) -> bool {
         let ghost = self.ids.ghost;
@@ -176,7 +178,7 @@ impl<'p> Shared<'p> {
     fn is_shared(&self, t: Ty) -> bool {
         fn holds(sh: &Shared, t: Ty, seen: &mut Vec<Ty>) -> bool {
             t.any(&mut |x| match x.kind() {
-                TyKind::Adt(d, _) if d == sh.ids.confined => true,
+                TyKind::Adt(d, _) if d == sh.ids.confined || sh.p.is_handle(d) => true,
                 TyKind::Adt(d, args) if !seen.contains(&x) => {
                     seen.push(x);
                     seen.len() > 200 || sh.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| holds(sh, f.ty.subst(args), seen)))
@@ -370,7 +372,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | CCall | ThreadPtr | SwitchStack | CallAddr | StackNeed | EntryStack | CycleCount | BlackBox | ServiceData | SpentBuffer | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | CCall | ThreadPtr | WatchTable | SwitchStack | CallAddr | StackNeed | EntryStack | CycleCount | BlackBox | ServiceData | SpentBuffer | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 
@@ -386,7 +388,7 @@ fn touch(op: Intrinsic) -> Touch {
     use Intrinsic::*;
     match op {
         AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Syscall | CCall | SwitchStack | CallAddr => Touch::Acts,
-        AtomicLoad | AtomicPeek | AtomicObserve | RefPlace | ThreadPtr | StackNeed | EntryStack | CycleCount | ServiceData => Touch::Varies,
+        AtomicLoad | AtomicPeek | AtomicObserve | RefPlace | ThreadPtr | WatchTable | StackNeed | EntryStack | CycleCount | ServiceData => Touch::Varies,
         PtrStore | PtrCopy | PtrMove | PtrSet | SimdStore => Touch::Writes,
         PtrLoad | PtrPeek | PtrEqBytes | PtrCmpBytes | SimdLoad => Touch::Reads,
         _ => Touch::Nothing,

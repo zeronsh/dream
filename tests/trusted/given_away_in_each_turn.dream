@@ -1,0 +1,22 @@
+@trusted
+
+use std.memory.owned
+
+struct Room {
+    at: ptr<u8>
+    invariant owned(at, 64)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let at = Alloc.alloc(64, 8)
+    var rooms: Vec<Room> = []
+    for _ in 0..2 {
+        rooms.push(Room { at })
+    }
+    while rooms.pop() is Some(room) {
+        Alloc.free(room.at, 64, 8)
+    }
+    Out.println("closed")
+}

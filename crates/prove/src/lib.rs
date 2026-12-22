@@ -129,7 +129,8 @@ impl<'p> Prover<'p> {
         if !acting.is_empty() {
             return Proof { facts: vec![0; body.exprs.len()], diags: acting, ..Proof::default() };
         }
-        self.ops.reset(bounds_of(sh.p, def), sh.is_std(def) && uses_pointers(body));
+        self.ops.reset(bounds_of(sh.p, def), (sh.is_std(def) || sh.p.is_trusted(def)) && uses_pointers(body));
+        self.ops.home = Some(sh.p.module_of(def));
         self.engine.reset();
         self.engine.stats = Stats::default();
         if sh.p.defs[def].kind == DefKind::Law {
@@ -240,6 +241,7 @@ impl<'p> Prover<'p> {
     fn conditions(&mut self, def: DefId, body: &'p Body, out: &mut Conditions) {
         let sh = self.ops.sh;
         self.ops.reset(bounds_of(sh.p, def), true);
+        self.ops.home = Some(sh.p.module_of(def));
         self.ops.memory.on = true;
         self.engine.reset();
         let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
@@ -267,12 +269,21 @@ impl<'p> Prover<'p> {
             out.stated[a.by as usize] += 1;
             out.proven[a.by as usize] += !open as usize;
             if open {
-                out.assumed.push(Assumption { span: a.span, owner: def, what: dream_base::Symbol::intern(&a.what) });
+                out.assumed.push(Assumption { span: a.span, owner: def, what: dream_base::Symbol::intern(&a.what), raw: true });
             }
         }
     }
 }
 
+pub fn conditions_of_trusted(p: &Program) -> Conditions {
+    if !p.trusts() {
+        return Conditions::default();
+    }
+    let mut all = conditions(p, |d| p.is_trusted(d));
+    let shared = p.defs.iter_enumerated().filter(|(d, x)| x.shared && p.is_trusted(*d));
+    all.assumed.extend(shared.map(|(owner, x)| Assumption { span: x.span, owner, what: dream_base::Symbol::intern("several threads may use it at once"), raw: true }));
+    all
+}
 pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
     let sh = Shared::new(p);
     let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.as_ref().is_some_and(|b| b.value.0.is_some())).map(|b| b.0).filter(|d| of(*d)).collect();

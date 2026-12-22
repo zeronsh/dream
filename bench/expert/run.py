@@ -17,9 +17,11 @@ def find_perf():
 
 
 def build(name, out, dream):
+    main = f"{name}/main.dream" if name.endswith("_raw") else f"{name}.dream"
+    c = name.removesuffix("_raw")
     jobs = [
-        ["clang", "-O3", "-mcpu=native" if MACOS else "-march=native", "-ffp-contract=off", "-pthread", f"{name}.c", "-o", f"{out}/{name}.c"],
-        [dream, "build", "--release", "--no-cache", "--cpu=native", f"{name}.dream", "-o", f"{out}/{name}.dream"],
+        ["clang", "-O3", "-mcpu=native" if MACOS else "-march=native", "-ffp-contract=off", "-pthread", f"{c}.c", "-o", f"{out}/{name}.c"],
+        [dream, "build", "--release", "--no-cache", "--cpu=native", main, "-o", f"{out}/{name}.dream"],
     ]
     for job in jobs:
         done = subprocess.run(job, cwd=HERE, capture_output=True, text=True)
@@ -55,9 +57,9 @@ def main():
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--dream", default=str(ROOT / "target/fastrel/dream"))
     options = p.parse_args()
-    names = [n for n in sorted(f.stem for f in HERE.glob("*.c")) if re.search(options.pattern, n)]
+    names = [n for n in sorted([f.stem for f in HERE.glob("*.c")] + [f.name for f in HERE.glob("*_raw")]) if re.search(options.pattern, n)]
     if platform.machine() == "arm64":
-        names = [n for n in names if not re.search(r"immintrin\.h|__builtin_ia32", (HERE / f"{n}.c").read_text())]
+        names = [n for n in names if not re.search(r"immintrin\.h|__builtin_ia32", (HERE / f"{n.removesuffix('_raw')}.c").read_text())]
     perf = find_perf()
     with tempfile.TemporaryDirectory() as out:
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:

@@ -16,7 +16,7 @@ impl<'a> Fcx<'a> {
     }
     fn may_use(&self, d: DefId) -> bool {
         let def = &self.cx.p.defs[d];
-        (!def.internal || self.cx.in_std(self.owner)) && (def.is_pub || self.by_interface(d) || self.cx.module_of(d) == self.cx.scopes[self.scope].module)
+        self.cx.may_use(d, self.owner) && (def.is_pub || self.by_interface(d) || self.cx.module_of(d) == self.cx.scopes[self.scope].module)
     }
     fn by_interface(&self, d: DefId) -> bool {
         let parent = self.cx.p.defs[d].parent;
@@ -29,7 +29,7 @@ impl<'a> Fcx<'a> {
                 let Some(v) = self.cx.p.adts.get(&d).and_then(|a| a.variants.get(variant as usize)) else { return vec![] };
                 let field = |(i, f): (usize, &dream_thir::Field)| Choice { ty: Some(self.show(f.ty.subst(args))), ..Choice::of(f.name, Meaning::Field(d, variant, i as u32), NEAR) };
                 let secret = |f: &dream_thir::Field| f.name.as_str().starts_with('_') || matches!(f.ty.kind(), TyKind::Ptr(_));
-                let sealed = self.cx.in_std(d) && !self.cx.in_std(self.owner) && (self.cx.p.defs[d].sealed || v.fields.iter().any(secret));
+                let sealed = !self.cx.unsealed_for(d, self.owner) || self.cx.in_std(d) && !self.cx.in_std(self.owner) && v.fields.iter().any(secret);
                 v.fields.iter().enumerate().filter(|(_, f)| !sealed || f.name == sym::LEN).map(field).collect()
             }
             TyKind::Tuple(ts) => ts.iter().enumerate().map(|(i, t)| Choice { name: Symbol::intern(&i.to_string()), meaning: None, ty: Some(self.show(*t)), distance: NEAR }).collect(),

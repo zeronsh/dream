@@ -1,0 +1,21 @@
+error[E0111]: there is no `slice_ptr` in scope
+ --> tests/fail/raw_unnamed.dream:3:30
+  |
+3 | fn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }
+  |                              ^^^^^^^^^
+  = bring it into scope with `use std.intrinsics.slice_ptr`
+  = try:
+        use std.intrinsics.slice_ptr
+        fn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }
+
+error[E0110]: there is no type `Keeps` in scope
+ --> tests/fail/raw_unnamed.dream:8:15
+  |
+8 |     let kept: Keeps<u32> = 3
+  |               ^^^^^
+  = bring it into scope with `use std.memory.Keeps`
+  = try:
+        use std.memory.Keeps
+        fn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }
+
+2 errors; `dream explain E0111` tells more

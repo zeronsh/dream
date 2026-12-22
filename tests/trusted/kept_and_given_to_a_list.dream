@@ -1,0 +1,25 @@
+@trusted
+
+use std.memory.owned
+
+struct Room {
+    at: ptr<u8>
+    invariant owned(at, 64)
+}
+
+fn share(mut room: Room, mut rooms: Vec<Room>)
+    needs Alloc
+{
+    rooms.push(Room { at: room.at })
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var room = Room { at: Alloc.alloc(64, 8) }
+    var rooms: Vec<Room> = []
+    share(mut room, mut rooms)
+    if rooms.pop() is Some(other) { Alloc.free(other.at, 64, 8) }
+    Alloc.free(room.at, 64, 8)
+    Out.println("closed")
+}

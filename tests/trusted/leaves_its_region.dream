@@ -1,0 +1,28 @@
+@trusted
+
+use std.memory.{inside, ready}
+
+struct Cell {
+    at: ptr<u32>
+    invariant ready(at, 1) && inside(at, 1)
+}
+
+fn cell(value: u32) -> Cell
+    needs Alloc
+{
+    let at = Alloc.alloc(4, 4).cast<u32>()
+    at.store(value)
+    Cell { at }
+}
+
+fn made() -> Cell {
+    provide Alloc = Arena(100)
+    cell(1)
+}
+
+fn main()
+    needs Out
+{
+    let c = made()
+    Out.println("{c.at.load()}")
+}

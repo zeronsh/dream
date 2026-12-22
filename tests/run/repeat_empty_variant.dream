@@ -1,0 +1,14 @@
+struct Big { name: String, xs: Vec<u32> }
+enum Slot { Free, Used(Big), }
+fn main() needs Alloc, Out {
+    var a: [Big?; 5] = [None; 5]
+    let n = 3usize
+    var v: Vec<Big?> = [None; n]
+    var s = [Slot.Free; 4]
+    a[2] = Some(Big { name: "two".to_string(), xs: [1, 2] })
+    v[1] = Some(Big { name: "one".to_string(), xs: [3] })
+    s[3] = Used(Big { name: "three".to_string(), xs: [4] })
+    for x in a { Out.println("{if x is Some(b) { b.name.clone() } else { "-" }}") }
+    for x in v { Out.println("{if x is Some(b) { b.name.clone() } else { "-" }}") }
+    for x in s { Out.println("{if x is Used(b) { b.name.clone() } else { "-" }}") }
+}

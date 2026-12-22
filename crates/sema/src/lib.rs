@@ -339,7 +339,7 @@ fn check_numbers(cx: &mut Cx, diags: &mut Vec<(DefId, Diag)>) {
             let parent = cx.scopes[n.scope].module;
             let src = cx::Src { ast: n.ast, item: dream_ast::ItemId::NONE, scope: n.scope, thunk: n.expr, thunk_ty: dream_ast::TyId::NONE };
             cx.src.push(src);
-            let d = cx.p.defs.push(Def { kind: DefKind::Const, name: sym::LEN, parent, span, is_pub: false, internal: false, sealed: false, hash: Default::default() });
+            let d = cx.p.defs.push(Def { kind: DefKind::Const, name: sym::LEN, parent, span, is_pub: false, internal: false, sealed: false, trusted: false, raw: false, shared: false, hash: Default::default() });
             cx.p.consts.insert(d, n.ty);
             let (body, found) = body::check_number(cx, d, src, n.ty);
             diags.extend(found.into_iter().map(|x| (d, x)));
@@ -378,6 +378,8 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         let mut lang: Vec<DefId> = cx.p.lang.items.values().copied().filter(|d| cx.p.defs[*d].kind == DefKind::Fn && seen.insert(d.0 as usize)).collect();
         lang.sort();
         work.extend(lang);
+        let stated = cx.p.fns.iter().filter(|(_, s)| s.intrinsic.is_some() && s.has_contracts).map(|(d, _)| *d);
+        work.extend(stated.filter(|d| seen.insert(d.0 as usize)));
     }
     let mut bodies = std::mem::take(&mut cx.p.bodies);
     bodies.raw.resize_with(n, || None);
@@ -466,6 +468,7 @@ fn hash_defs(cx: &mut Cx) {
                 }
             }
         }
+        h.u64(this.trusts(d) as u64);
         h.finish()
     });
     for (d, h) in cx.p.defs.iter_mut().zip(hashes) {

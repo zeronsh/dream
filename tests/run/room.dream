@@ -1,0 +1,85 @@
+use std.room.Room
+use std.traits.Copy
+
+fn digits(number: u64) -> Room<u8, 20> {
+    var n = number
+    var out: Room<u8, 20> = Room.new()
+    loop {
+        out.push(b'0' + (n % 10) as u8)
+        n /= 10
+        if n == 0 { break }
+    }
+    out.change_slice().reverse()
+    out
+}
+
+struct Window<T, const N: usize> {
+    seen: Room<T, N>
+    dropped: usize = 0
+}
+
+impl<T: Copy, const N: usize> Window<T, N> {
+    fn add(mut self, x: T) {
+        if self.seen.left() == 0 {
+            for i in 1..N { self.seen.change_slice().swap(i - 1, i) }
+            let _ = self.seen.pop()
+            self.dropped += 1
+        }
+        self.seen.push(x)
+    }
+}
+
+struct Job {
+    at: (u32, u32)
+    depth: u8
+}
+
+fn visited(size: u32) -> u64 {
+    var (open, sum): (Room<Job, 64>, u64) = (Room.new(), 0)
+    open.push(Job { at: (0, size), depth: 0 })
+    while open.pop() is Some(job) {
+        let (from, end) = job.at
+        if end - from < 2 {
+            sum = sum * 31 % 1_000_003 + from as u64 * job.depth as u64
+            continue
+        }
+        let middle = from + (end - from) / 3 + 1
+        open.push(Job { at: (min(middle, end - 1), end), depth: job.depth + 1 })
+        open.push(Job { at: (from, min(middle, end - 1)), depth: job.depth + 1 })
+    }
+    sum
+}
+
+fn boxes(names: [str]) -> usize
+    needs Alloc
+{
+    var held: Room<Vec<String>, 4> = Room.new()
+    for name in names {
+        if held.left() == 0 { held.truncate(1) }
+        held.push([name.to_string(), "{name}!"])
+    }
+    for mut v in mut held.change_slice() { v.push("last".to_string()) }
+    let whole = Some(move held)
+    if whole is Some(h) {
+        h.as_slice().iter().map(|v| v.iter().map(|s| s.len).sum()).sum()
+    } else {
+        0
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for n in [0u64, 7, 1984, u64.MAX] { Out.print("{str.from_utf8(digits(n).as_slice()):?} ") }
+    var w: Window<i16, 3> = Window { seen: Room.new() }
+    for i in 0..10i16 { w.add(i * i) }
+    Out.println("{w.seen:?} {w.dropped} {w.seen.len()}")
+    Out.println("{visited(100)} {boxes(["a", "bc", "def", "g", "hi", "j"])}")
+    var none: Room<u64, 0> = Room.new()
+    Out.println("{none.is_empty()} {none.left()} {none.pop():?} {none:?}")
+    var masks: [Room<u32, 3>; 2] = [Room.new(), Room.new()]
+    masks[1].extend([1, 2])
+    masks[0] = masks[1].clone()
+    masks[0].push(9)
+    Out.println("{masks:?} {masks[0] == masks[1]}")
+}

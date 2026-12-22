@@ -44,6 +44,7 @@ fn every_promise_of_std_has_its_test() {
             wrong += &format!("nothing tests: {line}\n");
             continue;
         };
+        let what = what.replace(", ", ",");
         let name = what.split(' ').nth(1).unwrap().rsplit('.').nth((what.starts_with("hidden_type") || what.starts_with("address") || what.starts_with("open")) as usize).unwrap();
         for file in by.split(", ") {
             let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();

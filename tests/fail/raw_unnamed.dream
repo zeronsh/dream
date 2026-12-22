@@ -1,0 +1,10 @@
+@trusted
+
+fn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }
+
+fn main()
+    needs Out
+{
+    let kept: Keeps<u32> = 3
+    Out.println("{first([1])}")
+}

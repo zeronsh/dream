@@ -1,0 +1,11 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+
+fn third(xs: [u32]) -> u32 { slice_ptr(xs).add(3).load() }
+
+fn main()
+    needs Out
+{
+    Out.println("{third([1, 2, 3])}")
+}

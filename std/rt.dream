@@ -1,9 +1,10 @@
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
     addr_of_mut, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes,
-    on_macos, slice_ptr, thread_ptr, trap
+    on_macos, slice_ptr, thread_ptr, trap, watch_table
 }
 use std.sys
+use std.watch.forget
 
 const HUGE_THRESHOLD: usize = 2097152
 const PENDING_WORD: usize = 7
@@ -64,10 +65,11 @@ pub fn write_and_exit(code: i32) -> never {
     exit(code)
 }
 
+@internal
 @cold
 @noinline
 @lang("rt.report")
-fn report(message: str) {
+pub fn report(message: str) {
     let word = thread_ptr().add(PENDING_WORD)
     write_pending(word.load())
     write_err("panic: {message}")
@@ -90,6 +92,7 @@ pub fn map_memory(bytes: usize) -> usize {
 
 @internal
 pub fn unmap_memory(at: usize, bytes: usize) {
+    if watch_table().address() != 0 { forget(at, bytes) }
     sys.unmap(at, bytes)
 }
 

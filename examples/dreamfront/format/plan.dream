@@ -114,6 +114,7 @@ pub fn plan(ast: Ast, file: Source) -> Plan
         }
         given: [NONE; ast.exprs.rows.len]
     }
+    if ast.is_trusted { p.plan.owner[0] = ROOT }
     for id in ast.root { p.plan.owner[ast.items.at(id).tokens.start as usize] = ROOT }
     for i in (0..ast.items.rows.len).rev() { p.item(ast.items.rows[i]) }
     for i in (0..ast.exprs.rows.len).rev() { p.expr(Id { index: i as u32 }) }

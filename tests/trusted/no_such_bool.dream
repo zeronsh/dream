@@ -1,0 +1,11 @@
+@trusted
+
+use std.intrinsics.addr_of
+
+fn main()
+    needs Out
+{
+    let x = 7u8
+    let b = addr_of(x).cast<bool>().load()
+    Out.println("{b}")
+}

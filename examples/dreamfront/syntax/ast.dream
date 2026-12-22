@@ -27,6 +27,7 @@ impl Name {
 
 pub struct Ast {
     tokens: Vec<Token>
+    is_trusted: bool
     root: Vec<ItemId>
     items: Table<Item>
     exprs: Table<Expr>
@@ -472,6 +473,7 @@ impl Ast {
     {
         Ast {
             tokens: []
+            is_trusted: false
             root: []
             items: Table.with_capacity(token_count / 64)
             exprs: Table.with_capacity(token_count / 3)
@@ -503,7 +505,8 @@ impl Ast {
         }
     }
     pub fn same_tree(self, other: Ast) -> bool {
-        self.root == other.root &&
+        self.is_trusted == other.is_trusted &&
+            self.root == other.root &&
             self.items.rows == other.items.rows &&
             self.exprs.rows == other.exprs.rows &&
             self.patterns.rows == other.patterns.rows &&

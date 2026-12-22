@@ -1,38 +1,53 @@
-use std.intrinsics.{addr_of, addr_of_mut}
-use std.memory.{aligned, alone, apart, inside, ready}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr}
+use std.memory.{aligned, alone, apart, inside, ready, within}
 use std.traits.{Copy, Eq}
 
 impl<T> ptr<T> {
     @intrinsic("ptr_load")
+    @raw
     pub fn load(self) -> T
         requires ready(self, 1)
     @intrinsic("ptr_peek")
+    @raw
     pub fn peek(self) -> view T
         requires ready(self, 1)
     @intrinsic("ptr_load")
+    @raw
     pub fn place(self) -> mut T
         requires ready(self, 1)
         requires alone(self, 1)
     @intrinsic("ptr_store")
+    @raw
     pub fn store(self, move value: T)
         requires inside(self, 1)
     @intrinsic("ptr_add")
+    @raw
     pub fn add(self, count: usize) -> ptr<T>
-        requires inside(self, count)
+        requires within(self, count)
     @intrinsic("ptr_cast")
+    @raw
     pub fn cast<U>(self) -> ptr<U>
         requires aligned<U>(self.address())
     @intrinsic("ptr_to_int")
+    @raw
     pub fn address(self) -> usize
     @intrinsic("ptr_copy")
+    @raw
     pub fn copy_from(self, from: ptr<T>, count: usize)
         requires inside(self, count)
         requires ready(from, count)
         requires apart(self, from, count)
     @intrinsic("ptr_move")
+    @raw
     pub fn move_from(self, from: ptr<T>, count: usize)
         requires inside(self, count)
         requires ready(from, count)
+    @internal
+    @raw
+    @inline
+    pub fn at(self, address: usize) -> ptr<T> { int_to_ptr<T>(address) }
+    @internal
+    @raw
     @inline
     pub fn change<R>(self, f: once fn(mut T) -> R) -> R
         requires ready(self, 1)

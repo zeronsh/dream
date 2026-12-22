@@ -1,0 +1,28 @@
+use pool.{Block, Pool}
+
+const HELD: usize = 4096
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let turns = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 4000 }
+    var pool = Pool.new(65536)
+    var held: [Block?; 4096] = [None; 4096]
+    var (s, sum) = (3u64, 0u64)
+    for t in 0..turns {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let i = (s >> 52) as usize
+        if held[i].take() is Some(p) {
+            sum +%= p.first() ^ p.second()
+            pool.give(move p)
+        }
+        held[i] = Some(pool.take(1 + (s >> 40 & 15) as usize, t, s))
+    }
+    let base = pool.used()
+    for t in 0..turns {
+        if t & 1023 == 0 { pool.back_to(base - 8192) }
+        let p = pool.take(1 + (t & 3) as usize, t, sum)
+        sum = sum.rotate_left(1) +% p.first()
+    }
+    Out.println("{sum}")
+}

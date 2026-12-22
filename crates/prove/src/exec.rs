@@ -37,6 +37,7 @@ struct Deferred {
 struct Target {
     id: LoopId,
     index: usize,
+    span: Span,
     cells: Vec<Cell>,
     step: Option<(T, T)>,
     invariants: Vec<ExprId>,
@@ -82,6 +83,7 @@ pub struct Exec<'a, 'p> {
     fail_at: Option<Failing>,
     leaving: Span,
     guarded: bool,
+    pub gives: bool,
     runs_with: ExprId,
     items: FxHashMap<T, Items>,
     pub asked: Vec<crate::memory::Asked>,
@@ -134,6 +136,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             fail_at: None,
             leaving: Span::NONE,
             guarded,
+            gives: false,
             runs_with: ExprId::NONE,
             items: FxHashMap::default(),
             asked: vec![],
@@ -485,11 +488,18 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
     }
+    fn plainly<R>(&mut self, plain: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let was = std::mem::replace(&mut self.o.memory.plain, plain);
+        let r = f(self);
+        self.o.memory.plain = was;
+        r
+    }
     pub fn trust_local(&mut self, l: LocalId) {
         let t = self.fr.local_ty(l);
         if self.guarded && (self.o.memory.on || self.o.carries(t)) {
             let v = self.o.local(&self.fr, l);
-            self.trust(v, t);
+            let plain = matches!(self.fr.body.locals[l].kind, LocalKind::Param(Mode::Read) | LocalKind::Borrow);
+            self.plainly(plain, |x| x.trust(v, t));
         }
     }
     pub fn owe(&mut self, v: T, t: Ty, at: Span, when: When, path: Symbol) {
@@ -612,7 +622,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             None => b.params.iter().copied().filter(|l| b.locals[*l].kind == LocalKind::Param(Mode::Mut)).collect(),
         };
         for l in changed {
-            self.owe_local(l, at, how);
+            self.giving(true, |x| x.owe_local(l, at, how));
         }
     }
     fn fail_out(&mut self) {
@@ -651,7 +661,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             let ret = self.fr.subst(b.closures[*c].ret);
             if self.guarded {
                 self.leave_values(When::Left);
-                self.owe(value, ret, self.leaving, When::Returned, sym::EMPTY);
+                self.giving(true, |x| x.owe(value, ret, x.leaving, When::Returned, sym::EMPTY));
             }
             self.dead = true;
             return;
@@ -659,7 +669,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         if self.guarded {
             self.leave_values(When::Left);
             let ret = self.o.sh.p.fns.get(&self.fr.def).map_or(b.exprs[b.value.0].ty, |s| if s.generator.is_some() { Ty::UNIT } else { s.ret });
-            self.owe(value, self.fr.subst(ret), self.leaving, When::Returned, sym::EMPTY);
+            self.giving(true, |x| x.owe(value, x.fr.subst(ret), x.leaving, When::Returned, sym::EMPTY));
         } else {
             self.run_deferred(0);
         }
@@ -955,7 +965,19 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::VecLit(_) => {
                 let Some(v) = self.values(e) else { return JUNK };
-                if matches!(x.kind, ExprKind::Tuple(_)) { self.o.ar.mk(0, 1, &v) } else { self.o.sequence(&v, ty) }
+                if let ExprKind::Array(l) | ExprKind::VecLit(l) = x.kind {
+                    for (v, e) in v.iter().zip(&b.expr_lists[l]) {
+                        self.stored_away(*v, self.fr.ty(*e), x.span);
+                    }
+                }
+                if matches!(x.kind, ExprKind::Tuple(_)) {
+                    return self.o.ar.mk(0, 1, &v);
+                }
+                let r = self.o.sequence(&v, ty);
+                if self.o.memory.on && matches!(x.kind, ExprKind::VecLit(_)) {
+                    self.trust_pointers(r, ty);
+                }
+                r
             }
             ExprKind::Repeat(a, n) => {
                 let v = ev!(self, a);
@@ -969,6 +991,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.owe(v, self.fr.ty(a), x.span, When::Passed, sym::EMPTY);
                 let r = self.o.repeat(v, n, ty);
                 self.flush();
+                if self.o.memory.on {
+                    self.trust_pointers(r, ty);
+                }
                 r
             }
             ExprKind::Range { .. } => {
@@ -988,7 +1013,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             ExprKind::Intrinsic { op, targs, args } => {
                 let Some(v) = self.values(e) else { return JUNK };
                 if self.o.memory.on
-                    && let Some(r) = self.raw_operation(op, targs, &v, ty, &b.expr_lists[args], x.span)
+                    && let Some(r) = self.raw_operation(op, targs, &v, ty, &b.expr_lists[args], x.span, e)
                 {
                     return r;
                 }
@@ -1213,9 +1238,15 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             ExprKind::Closure(c) => self.closure(c),
             ExprKind::Assign { place, .. } => {
+                self.changes_at_once(place);
                 let Some(ops) = self.operands(e, false) else { return JUNK };
                 match &ops[0].place {
-                    Some(p) => self.write(p, ops[1].value, x.span),
+                    Some(p) => {
+                        self.write(p, ops[1].value, x.span);
+                        if matches!(b.exprs[place].kind, ExprKind::Index(..)) {
+                            self.stored_away(ops[1].value, self.fr.ty(place), x.span);
+                        }
+                    }
                     None => self.changed_unseen(place),
                 }
                 self.flush();
@@ -1223,6 +1254,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             ExprKind::AssignOp { op, ov, place, .. } => {
                 let t = self.fr.ty(place);
+                self.changes_at_once(place);
                 let Some(ops) = self.operands(e, false) else { return JUNK };
                 let (p, by) = (&ops[0].place, ops[1].value);
                 let old = match p {
@@ -1455,7 +1487,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             StmtKind::Assume(c) => {
                 self.fr.math = true;
                 let v = self.supposing(|x| x.o.eval(&mut x.fr, c));
-                self.assumptions.push(Assumption { span: s.span, owner: self.fr.def, what: Symbol::intern(&crate::words::Words { p: self.o.sh.p, b, names: &Default::default() }.whole(c)) });
+                self.assumptions.push(Assumption { span: s.span, owner: self.fr.def, what: Symbol::intern(&crate::words::Words { p: self.o.sh.p, b, names: &Default::default() }.whole(c)), raw: false });
                 self.assume(v);
             }
             StmtKind::Expect(c) => {
@@ -1625,6 +1657,10 @@ impl<'a, 'p> Exec<'a, 'p> {
         for &(l, _) in &captured {
             self.owe_local(l, at, When::Captured);
         }
+        for x in cl.captures.iter().filter(|x| x.mode == Mode::Move) {
+            let v = self.o.local(&self.fr, x.local);
+            self.stored_away(v, self.fr.local_ty(x.local), at);
+        }
         let base = if self.guarded { self.at } else { base };
         for &(l, c) in &captured {
             self.havoc(l, c);
@@ -1722,7 +1758,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         if self.guarded {
             for (a, v) in args.iter().zip(&vals) {
                 let name = if let ExprKind::Local(l) = b.exprs[a.value].kind { b.locals[l].name } else { sym::EMPTY };
-                self.owe(*v, self.fr.ty(a.value), b.exprs[a.value].span, When::Passed, name);
+                self.plainly(a.mode == Mode::Read, |x| x.giving(a.mode == Mode::Move, |x| x.owe(*v, x.fr.ty(a.value), b.exprs[a.value].span, When::Passed, name)));
             }
         }
         let sources = target.map_or(vec![], |(d, a)| self.o.sh.contracts(d, a));
@@ -1785,7 +1821,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let result = match (model.and_then(|m| m.1), target) {
             (Some(v), _) => v,
             (_, Some((def, targs))) if self.o.memory.on && let Some(v) = self.o.follow(def, targs, &vals, 4) => v,
-            (_, Some((def, targs))) if outs.is_empty() && !self.o.raw => self.result(callee, def, targs, &vals, ty),
+            (_, Some((def, targs))) if outs.is_empty() && (!self.o.raw || args.iter().all(|a| matches!(self.o.bare(self.fr.ty(a.value)).kind(), TyKind::Int(_) | TyKind::Bool | TyKind::Char))) => self.result(callee, def, targs, &vals, ty),
             _ => self.o.fresh(ty, sym::EMPTY),
         };
         self.flush();
@@ -2155,9 +2191,11 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         let cells = self.targets[i].cells.clone();
         if self.o.memory.on {
+            let at = self.targets[i].span;
             for c in &cells {
-                self.owe_local(c.local, self.fr.body.exprs[self.fr.body.value.0].span, When::Passed);
+                self.owe_local(c.local, at, When::Passed);
             }
+            self.gives_in_a_loop(self.loops[self.targets[i].index].first, at);
         }
         let mut vals: Vec<T> = cells.iter().map(|c| self.cell(*c)).collect();
         vals.extend(next);
@@ -2343,7 +2381,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.flush();
         let top = self.at;
         let one = self.o.ar.int(1);
-        self.targets.push(Target { id: spec.0, index, cells: cells.clone(), step: index_term.map(|i| (i, one)), invariants: spec.2, measure, decreases: spec.3, counter: named, deferred: self.deferred.len(), exits: vec![] });
+        self.targets.push(Target { id: spec.0, index, span: b.exprs[e].span, cells: cells.clone(), step: index_term.map(|i| (i, one)), invariants: spec.2, measure, decreases: spec.3, counter: named, deferred: self.deferred.len(), exits: vec![] });
         let mut done = None;
         match b.exprs[e].kind {
             ExprKind::While { cond, .. } => {

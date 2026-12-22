@@ -115,16 +115,17 @@ impl Props {
             TyKind::Adt(d, args) => {
                 let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
                 let confined = p.lang.items.get(&Symbol::intern("Confined")) == Some(&d);
-                let mut r = if a.linear { LINEAR } else { 0 } | if confined { CONFINED | SHARED | CHANNELS } else { 0 };
+                let handle = p.is_handle(d);
+                let bound = if confined || handle && !p.defs[d].shared { CONFINED } else { 0 };
+                let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle { SHARED | CHANNELS } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
-                    r |= match f.ty.kind() {
-                        TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),
-                        _ => self.of(p, f.ty.subst(args)),
-                    };
+                    r |= self.field(p, f.ty.subst(args), handle);
                 }
                 if p.lang.items.get(&sym::REF) == Some(&d) {
                     r = r & !(GROWS | CHANNELS) | REFS;
                     r |= if self.of(p, args[0]) & (REFS | GENERIC) != 0 { LINKS } else { 0 };
+                } else if handle && self.keeps_only_cells(p, a) {
+                    r = r & !(GROWS | CHANNELS) | REFS | LINKS;
                 }
                 if r & O != 0 && dream_sema::resolve::is_copy(p, t) {
                     r |= RAW;
@@ -146,6 +147,29 @@ impl Props {
                 UNKNOWN_CONTENT & !views | GENERIC | shared | if linear { LINEAR } else { 0 }
             }
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
+        }
+    }
+    fn field(&mut self, p: &Program, t: Ty, handle: bool) -> u32 {
+        match t.kind() {
+            TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x)),
+            TyKind::Adt(d, args) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => O | LENDS | GROWS | behind_ptr(self.of(p, args[0])),
+            TyKind::Adt(d, args) if handle && p.lang.items.get(&sym::OPTION) == Some(&d) => self.field(p, args[0], handle),
+            TyKind::Array(x, _) if handle => LENDS | self.field(p, x, handle),
+            TyKind::Tuple(ts) if handle => ts.iter().fold(0, |r, x| r | self.field(p, *x, handle)),
+            _ => self.of(p, t),
+        }
+    }
+    fn keeps_only_cells(&mut self, p: &Program, a: &Adt) -> bool {
+        a.variants.iter().flat_map(|v| &v.fields).all(|f| self.behind(p, f.ty) & (V0 | V1 | GROWS | LINEAR | STORES_LINEAR | GENERIC) == 0)
+    }
+    fn behind(&mut self, p: &Program, t: Ty) -> u32 {
+        match t.kind() {
+            TyKind::Ptr(x) => self.of(p, x),
+            TyKind::Array(x, _) => self.behind(p, x),
+            TyKind::Tuple(ts) => ts.iter().fold(0, |r, x| r | self.behind(p, *x)),
+            TyKind::Adt(d, args) if p.lang.items.get(&sym::OPTION) == Some(&d) => self.behind(p, args[0]),
+            TyKind::Adt(d, args) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => self.of(p, args[0]),
+            _ => self.of(p, t),
         }
     }
 }

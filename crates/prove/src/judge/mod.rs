@@ -71,6 +71,7 @@ impl Judge {
             let claim = match &s.origin {
                 Origin::Unfold(app, fact) => {
                     self.unfolded.extend(result_of(ar, *app, *fact, &[]));
+                    self.unfolded.extend(returns(ar, *app, *fact));
                     continue;
                 }
                 Origin::Input(_) | Origin::Learned => continue,
@@ -173,6 +174,14 @@ fn longer_than_tried(m: &mut Model, sorted: T) -> bool {
     steps.is_some_and(|n| (0..n).any(|i| !tried.contains(&i)))
 }
 
+fn returns(ar: &Arena, app: T, fact: T) -> Option<Unfolded> {
+    let parts = if ar.op(fact) == Op::And { ar.args(fact) } else { return None };
+    let call = |t: T| ar.op(t) == Op::App && t != app;
+    parts.iter().find_map(|&t| match ar.args(t) {
+        &[a, b] if ar.op(t) == Op::Iff => [(a, b), (b, a)].into_iter().find(|x| call(x.0)).map(|(app, is)| Unfolded { app, is, unless: vec![] }),
+        _ => call(t).then_some(Unfolded { app: t, is: Arena::TRUE, unless: vec![] }),
+    })
+}
 fn result_of(ar: &Arena, app: T, fact: T, unless: &[T]) -> Option<Unfolded> {
     let a = ar.args(fact);
     match ar.op(fact) {

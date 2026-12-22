@@ -39,7 +39,7 @@ impl Shared<'_> {
     }
     fn hides_its_parts(&self, d: DefId) -> bool {
         let points = |f: &Field| f.ty.any(&mut |t| matches!(t.kind(), TyKind::Ptr(_)));
-        self.is_std(d) && d != self.ids.vec && self.p.adts.get(&d).is_some_and(|a| a.variants.iter().any(|v| v.fields.iter().any(points)))
+        self.p.lang.items.get(&sym::BLANK) == Some(&d) || (self.is_std(d) || self.p.is_trusted(d)) && d != self.ids.vec && self.p.adts.get(&d).is_some_and(|a| a.variants.iter().any(|v| v.fields.iter().any(points)))
     }
     fn parts(&self, t: Ty, out: &mut Vec<Ty>) {
         match t.kind() {
@@ -80,6 +80,9 @@ impl<'p> Ops<'p> {
         self.carrying.insert(t, c);
         c
     }
+    fn is_opaque(&self, d: DefId) -> bool {
+        self.sh.hides_its_parts(d) && !(self.sh.p.is_trusted(d) && self.home == Some(self.sh.p.module_of(d)))
+    }
     fn contains_itself(&mut self, t: Ty) -> bool {
         if let Some(c) = self.recursive.get(&t) {
             return *c;
@@ -109,7 +112,7 @@ impl<'p> Ops<'p> {
         let ids = &self.sh.ids;
         if let TyKind::Adt(d, _) = t.kind()
             && ![ids.vec, ids.option, ids.result].contains(&d)
-            && (self.sh.hides_its_parts(d) || self.contains_itself(t))
+            && (self.is_opaque(d) || self.contains_itself(t))
         {
             self.layered = true;
             let goal = self.app(Key::Prim("valid", t.erase_views()), &[v], K::BOOL);
@@ -123,7 +126,7 @@ impl<'p> Ops<'p> {
         if self.carries(t) {
             let t = self.bare(t);
             match t.kind() {
-                TyKind::Adt(d, _) if self.sh.hides_its_parts(d) => self.valid_parts(v, t, path, &mut out),
+                TyKind::Adt(d, _) if self.is_opaque(d) => self.valid_parts(v, t, path, &mut out),
                 _ => self.valid_inside(v, t, path, &mut out),
             }
         }
@@ -131,7 +134,7 @@ impl<'p> Ops<'p> {
     }
     pub fn valid_unfolded(&mut self, v: T, t: Ty) -> Option<T> {
         match t.kind() {
-            TyKind::Adt(d, _) if !self.sh.hides_its_parts(d) => {
+            TyKind::Adt(d, _) if !self.is_opaque(d) => {
                 let mut out = vec![];
                 self.valid_inside(v, t, sym::EMPTY, &mut out);
                 let all: Vec<T> = out.into_iter().map(|p| p.goal).collect();

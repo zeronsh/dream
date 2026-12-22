@@ -477,7 +477,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn vec_repeat(&mut self, e: ExprId, l: Lay, dst: Option<Addr>) -> Place {
         let TyKind::Adt(_, args) = l.ty.kind() else { panic!("list of type {}", self.cx.p.ty_str(l.ty)) };
-        let copied = dream_sema::resolve::is_copy(self.cx.p, args[0]);
+        let ExprKind::VecRepeat(value, _) = self.body().exprs[e].kind else { panic!("a list that repeats nothing") };
+        let copied = dream_sema::resolve::is_copy(self.cx.p, args[0]) || self.cx.p.is_empty_variant(&self.body().exprs[value]);
         let (repeat, mode) = if copied { (self.cx.lang.vec_repeat, Mode::Read) } else { (self.cx.lang.vec_repeat_clones, Mode::Move) };
         let mut ops = vec![];
         order::turns(self.body(), e, &mut |k, _, x| ops.push(self.argument(x, if k == 0 { mode } else { Mode::Read })));

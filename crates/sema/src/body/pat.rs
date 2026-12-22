@@ -367,10 +367,9 @@ impl<'a> Fcx<'a> {
     fn wrap_fields(&mut self, t: Ty, i: u32, fields: Vec<(u32, PatId)>, viewed: bool, span: Span) -> PatId {
         let is_enum = t.as_adt().is_some_and(|(d, _)| self.cx.p.adts[&d].is_enum);
         if let Some((d, _)) = t.as_adt()
-            && self.cx.p.defs[d].sealed
-            && !self.cx.in_std(self.owner)
+            && !self.cx.unsealed_for(d, self.owner)
         {
-            self.diags.push(Diag::error("E0103", span, format!("only std can take a `{}` apart", self.cx.name(d))).note("use one of its methods"));
+            self.diags.push(Diag::error("E0103", span, format!("{} can take a `{}` apart", self.cx.who_may(d), self.cx.name(d))).note("use one of its methods"));
         }
         let fields = self.body.field_pats.extend(fields);
         self.mkp(if is_enum { PatKind::Variant { variant: i, fields } } else { PatKind::Struct { fields } }, self.part(t, viewed), span)

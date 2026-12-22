@@ -1,0 +1,7 @@
+use std.room.{Blank, Room}
+
+fn beyond(r: Room<u32, 8>) -> u32 { r.places.held[7] }
+
+fn made_by_hand() -> Room<u32, 8> { Room { count: 8 } }
+
+fn main() {}

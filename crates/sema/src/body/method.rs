@@ -428,9 +428,9 @@ impl<'a> Fcx<'a> {
         self.error(span)
     }
     pub fn check_internal(&mut self, def: DefId, name: ast::Ident) -> bool {
-        let hidden = self.cx.p.defs[def].internal && !self.cx.in_std(self.owner);
+        let hidden = !self.cx.may_use(def, self.owner);
         if hidden {
-            self.diags.push(Diag::error("E0103", name.span, format!("`{}` is internal to std", name.sym)));
+            self.diags.push(self.cx.internal(def, name));
         }
         hidden
     }

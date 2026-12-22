@@ -11,8 +11,16 @@ impl Parser<'_> {
         self.all_items(&mut out);
         out
     }
+    fn mark_of_the_module(&mut self) {
+        if self.at(At) && self.nth(1).kind == Ident && self.nth(1).sym() == sym::TRUSTED {
+            let at = self.bump().span();
+            self.bump();
+            self.ast.trusted = Some(self.spanning(at));
+        }
+    }
     pub(crate) fn file_items(&mut self, resumes: Option<u32>) -> Vec<ItemId> {
         let mut out = vec![];
+        self.mark_of_the_module();
         if let Some(at) = resumes.map(|at| at as usize).filter(|at| self.item_starts_at(*at)) {
             let (end, eof) = (self.end, self.eof);
             let t = self.toks[at];

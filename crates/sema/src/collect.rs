@@ -54,6 +54,7 @@ impl<'a> Collector<'a> {
         for (i, (m, proof)) in (old.asts..).zip(modules) {
             let ast = &self.cx.asts[i];
             let scope = self.scope_of(m, proof);
+            self.cx.known.p.defs[m].trusted |= ast.trusted.is_some() && !proof;
             if proof {
                 self.only_proofs(ast, &ast.root);
             }
@@ -180,7 +181,7 @@ impl<'a> Collector<'a> {
 
     fn def(&mut self, kind: DefKind, name: Symbol, parent: DefId, span: Span, is_pub: bool, src: Src) -> DefId {
         self.cx.src.push(src);
-        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: false, sealed: false, hash: Hash128::default() })
+        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: false, sealed: false, trusted: false, raw: false, shared: false, hash: Hash128::default() })
     }
 
     pub(crate) fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
@@ -230,16 +231,20 @@ impl<'a> Collector<'a> {
             self.bind(scope, it.name, d, ns, it.is_pub);
         }
         let derives = a.attrs[it.attrs].iter().any(|at| at.name.sym == sym::DERIVE);
-        let in_std = self.cx.in_std(d);
+        let (in_std, trusts) = (self.cx.in_std(d), self.cx.trusts(d));
         for at in &a.attrs[it.attrs] {
             let name = at.name.sym;
             if ast::attribute::FOR_STD.contains(&name) {
-                if !in_std {
+                if !in_std && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) {
                     self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
                     continue;
                 }
                 self.cx.p.defs[d].internal |= name == sym::INTERNAL || name == sym::INTRINSIC && !HARMLESS_INTRINSICS.contains(&it.name.sym.as_str());
                 self.cx.p.defs[d].sealed |= name == sym::SEALED;
+                self.cx.p.defs[d].raw |= name == sym::RAW;
+                self.cx.p.defs[d].shared |= name == sym::SHARED;
+            } else if name == sym::TRUSTED {
+                self.complain(d, Diag::error("E0104", at.name.span, "`@trusted` marks a whole module").note("write it on a line of its own at the very beginning of the file"));
             } else if !derives && !at.applied && !ast::attribute::FOR_ALL.contains(&name) {
                 self.unknown_attributes.push((d, scope, at.name));
             }

@@ -1,0 +1,9 @@
+error[E0714]: `E0714.total` needs `ready(ptr_add(p, i), 1)`, which is not proven
+ --> tests/fail/codes/E0714.dream:9:32
+  |
+9 |     for i in 0..=len { sum +%= p.add(i).load() }
+  |                                ^^^^^^^^^^^^^^^
+  = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+1 error; `dream explain E0714` tells more

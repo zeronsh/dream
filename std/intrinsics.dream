@@ -1,4 +1,4 @@
-use std.memory.{agreed, aligned, alone, apart, inside, is_text, ready}
+use std.memory.{agreed, aligned, alone, apart, inside, is_text, ready, within}
 
 @intrinsic("size_of")
 pub fn size_of<T>() -> usize
@@ -22,7 +22,7 @@ pub fn ptr_store<T>(p: ptr<T>, move value: T)
 
 @intrinsic("ptr_add")
 pub fn ptr_add<T>(p: ptr<T>, count: usize) -> ptr<T>
-    requires inside(p, count)
+    requires within(p, count)
 
 @intrinsic("ptr_cast")
 pub fn ptr_cast<T, U>(p: ptr<T>) -> ptr<U>
@@ -50,35 +50,43 @@ pub fn ptr_move<T>(to: ptr<T>, from: ptr<T>, count: usize)
     requires ready(from, count)
 
 @intrinsic("ptr_set")
+@raw
 pub fn ptr_set(to: ptr<u8>, byte: u8, count: usize)
     requires inside(to, count)
 
 @intrinsic("ptr_eq_bytes")
+@raw
 pub fn ptr_eq_bytes(a: ptr<u8>, b: ptr<u8>, count: usize) -> bool
     requires ready(a, count)
     requires ready(b, count)
 
 @intrinsic("ptr_cmp_bytes")
+@raw
 pub fn ptr_cmp_bytes(a: ptr<u8>, b: ptr<u8>, count: usize) -> i32
     requires ready(a, count)
     requires ready(b, count)
 
 @intrinsic("addr_of")
+@raw
 pub fn addr_of<T>(place: T) -> ptr<T>
 
 @intrinsic("addr_of")
+@raw
 pub fn addr_of_mut<T>(mut place: T) -> ptr<T>
 
 @intrinsic("slice_from_raw")
+@raw
 pub fn slice_from_raw<T>(p: ptr<T>, len: usize) -> [T]
     requires ready(p, len)
 
 @intrinsic("mut_slice_from_raw")
+@raw
 pub fn mut_slice_from_raw<T>(p: ptr<T>, len: usize) -> mut [T]
     requires ready(p, len)
     requires alone(p, len)
 
 @intrinsic("slice_ptr")
+@raw
 pub fn slice_ptr<T>(s: [T]) -> ptr<T>
 
 @intrinsic("str_from_bytes")
@@ -167,10 +175,12 @@ pub fn float_from_bits<U, F>(bits: U) -> F
 pub fn simd_splat<T, const N: usize>(x: T) -> Simd<T, N>
 
 @intrinsic("simd_load")
+@raw
 pub fn simd_load<T, const N: usize>(p: ptr<T>) -> Simd<T, N>
     requires ready(p, N)
 
 @intrinsic("simd_store")
+@raw
 pub fn simd_store<T, const N: usize>(p: ptr<T>, v: Simd<T, N>)
     requires inside(p, N)
 
@@ -334,54 +344,67 @@ pub fn aes_undo_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
 pub fn aes_undo_last_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
 
 @intrinsic("atomic_load")
+@raw
 pub fn atomic_load<T>(p: ptr<T>) -> T
     requires ready(p, 1)
 
 @intrinsic("atomic_store")
+@raw
 pub fn atomic_store<T>(p: ptr<T>, x: T)
     requires ready(p, 1)
 
 @intrinsic("atomic_peek")
+@raw
 pub fn atomic_peek<T>(p: ptr<T>) -> T
     requires ready(p, 1)
 
 @intrinsic("atomic_observe")
+@raw
 pub fn atomic_observe<T>(p: ptr<T>) -> T
     requires ready(p, 1)
 
 @intrinsic("atomic_put")
+@raw
 pub fn atomic_put<T>(p: ptr<T>, x: T)
     requires ready(p, 1)
 
 @intrinsic("atomic_publish")
+@raw
 pub fn atomic_publish<T>(p: ptr<T>, x: T)
     requires ready(p, 1)
 
 @intrinsic("atomic_tally")
+@raw
 pub fn atomic_tally<T>(p: ptr<T>, x: T)
     requires ready(p, 1)
 
 @intrinsic("atomic_add")
+@raw
 pub fn atomic_add<T>(p: ptr<T>, x: T) -> T
     requires ready(p, 1)
 
 @intrinsic("atomic_sub")
+@raw
 pub fn atomic_sub<T>(p: ptr<T>, x: T) -> T
     requires ready(p, 1)
 
 @intrinsic("atomic_and")
+@raw
 pub fn atomic_and<T>(p: ptr<T>, x: T) -> T
     requires ready(p, 1)
 
 @intrinsic("atomic_or")
+@raw
 pub fn atomic_or<T>(p: ptr<T>, x: T) -> T
     requires ready(p, 1)
 
 @intrinsic("atomic_xchg")
+@raw
 pub fn atomic_xchg<T>(p: ptr<T>, x: T) -> T
     requires ready(p, 1)
 
 @intrinsic("atomic_cas")
+@raw
 pub fn atomic_cas<T>(p: ptr<T>, expected: T, new: T) -> (T, bool)
     requires ready(p, 1)
 
@@ -407,7 +430,10 @@ pub fn on_arm() -> bool
 
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
-    ensures ready(result, 16)
+    ensures ready(result, 16) && inside(result, 16)
+
+@intrinsic("watch_table")
+pub fn watch_table() -> ptr<usize>
 
 @intrinsic("switch_stack")
 pub fn switch_stack(save: ptr<usize>, to: usize, arg: usize) -> usize
@@ -437,6 +463,7 @@ pub fn likely(cond: bool) -> bool
 pub fn unlikely(cond: bool) -> bool
 
 @intrinsic("prefetch")
+@raw
 pub fn prefetch<T>(p: ptr<T>)
 
 @intrinsic("cycle_count")
@@ -445,6 +472,8 @@ pub fn cycle_count() -> u64
 @intrinsic("black_box")
 pub fn black_box<T>(x: T) -> T
 
+@intrinsic("blank")
+pub fn blank<T>() -> T
 @intrinsic("zeroed")
 pub fn zeroed<T>() -> T
 

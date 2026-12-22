@@ -218,12 +218,34 @@ impl<'a> Cx<'a> {
     pub fn in_std(&self, d: DefId) -> bool {
         self.name(self.package_of(d)) == sym::STD
     }
+    pub fn trusts(&self, d: DefId) -> bool {
+        self.p.defs[self.module_of(d)].trusted
+    }
+    pub fn may_use(&self, inside: DefId, from: DefId) -> bool {
+        let d = &self.p.defs[inside];
+        !d.internal || self.in_std(from) || d.raw && self.trusts(from)
+    }
+    pub fn unsealed_for(&self, d: DefId, from: DefId) -> bool {
+        if !self.p.defs[d].sealed {
+            return true;
+        }
+        if self.in_std(d) { self.in_std(from) } else { self.module_of(d) == self.module_of(from) }
+    }
+    pub fn who_may(&self, d: DefId) -> String {
+        if self.in_std(d) { "only std".into() } else { format!("only the module `{}`", self.p.path(self.module_of(d))) }
+    }
     pub fn written_in_std(name: Symbol) -> bool {
         name.as_str().split_once('#').is_some_and(|(_, home)| home.starts_with("std."))
     }
     pub fn internal_name(&self, n: Names, from: DefId, name: dream_ast::Ident) -> Option<Diag> {
-        let internal = [n.ty, n.val].into_iter().any(|d| d.is_some() && self.p.defs[d].internal);
-        (internal && !self.in_std(from) && !Cx::written_in_std(name.sym)).then(|| Diag::error("E0103", name.span, format!("`{}` is internal to std", name.sym)))
+        let hidden = [n.ty, n.val].into_iter().find(|d| d.is_some() && !self.may_use(*d, from));
+        hidden.filter(|_| !Cx::written_in_std(name.sym)).map(|d| self.internal(d, name))
+    }
+    pub fn internal(&self, d: DefId, name: dream_ast::Ident) -> Diag {
+        if self.p.defs[d].raw {
+            return Diag::error("E0103", name.span, format!("`{}` works on raw memory", name.sym)).note("only a module that begins with the line `@trusted` may use it");
+        }
+        Diag::error("E0103", name.span, format!("`{}` is internal to std", name.sym))
     }
     pub fn lookup(&self, mut s: ScopeId, name: Symbol, ns: u8) -> Names {
         while s.is_some() {
@@ -257,7 +279,7 @@ impl<'a> Cx<'a> {
             let Some(n) = self.scopes[s].names.get(&name) else { continue };
             let n = n.only_exported();
             let d = if ns & TY != 0 && n.ty.is_some() { n.ty } else if ns & VAL != 0 { n.val } else { DefId::NONE };
-            if d.is_some() && m != home && self.module_of(d) == m && !self.p.defs[d].internal {
+            if d.is_some() && m != home && self.module_of(d) == m && (!self.p.defs[d].internal || self.p.defs[d].raw && self.p.defs[home].trusted) {
                 paths.push(format!("{}.{name}", self.p.path(m)));
             }
         }
@@ -277,6 +299,11 @@ impl<'a> Cx<'a> {
         let mut rest = file.text.trim_start();
         while let Some(comment) = rest.strip_prefix("//") {
             rest = comment.split_once('\n').map_or("", |c| c.1).trim_start();
+        }
+        if let Some((mark, below)) = rest.split_once('\n')
+            && mark.trim_end() == "@trusted"
+        {
+            rest = below.trim_start();
         }
         let at = self.sm.unsettled(file.base + (file.text.len() - rest.len()) as u32);
         let is_use = rest.starts_with("use ") || rest.starts_with("pub use ");

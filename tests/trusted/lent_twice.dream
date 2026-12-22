@@ -1,0 +1,17 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+
+fn both(mut a: u32, mut b: u32) -> u32 {
+    a = 1
+    b = 2
+    a
+}
+
+fn main()
+    needs Out
+{
+    var x = 0u32
+    let p = addr_of_mut(mut x)
+    Out.println("{both(mut p.place(), mut p.place())}")
+}

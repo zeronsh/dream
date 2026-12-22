@@ -21,10 +21,11 @@ pub struct Opts {
     pub homes: bool,
     pub record: bool,
     pub choices: bool,
+    pub watched: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false }
     }
 }
 
@@ -45,6 +46,8 @@ lang_ids! {
     fmt_to_string = "fmt.to_string", ghost = "Ghost",
     rt_args = "rt.args", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
+    watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned",
+    watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free",
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -458,7 +461,8 @@ impl<'a> Cx<'a> {
                     true => enumeration(ty, &vs, Tagging::Any),
                     false if d == self.lang.vec => holding(Holds::Header, structure(ty, &vs[0])),
                     false if a.ordered || a.align > 1 => arranged(ty, &vs[0], a.ordered, a.align),
-                    false if self.p.lang.items.get(&sym::LOOSE) == Some(&d) => opaque_bytes(ty, vs[0][0].size),
+                    false if self.p.lang.items.get(&sym::LOOSE) == Some(&d) => opaque_bytes(ty, vs[0][0].size, 1),
+                    false if self.p.lang.items.get(&sym::BLANK) == Some(&d) => opaque_bytes(ty, vs[0][0].size, vs[0][0].align),
                     false => structure(ty, &vs[0]),
                 }
             }

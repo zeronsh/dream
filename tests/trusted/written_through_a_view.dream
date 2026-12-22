@@ -1,0 +1,18 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+
+fn change(xs: [u32])
+    requires xs.len > 0
+{
+    slice_ptr(xs).store(9)
+}
+
+fn main()
+    needs Out
+{
+    let xs = [1u32, 2, 3]
+    let x = xs[0]
+    change(xs)
+    Out.println("{x} {xs[0]}")
+}

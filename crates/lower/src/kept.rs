@@ -22,6 +22,7 @@ pub struct Kept {
     twins: Vec<FuncId>,
     twin_names: FxHashSet<String>,
     dependents: Vec<(Read, Dependent)>,
+    watched: bool,
 }
 
 pub struct Again {
@@ -177,8 +178,8 @@ impl Checked {
 
 impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering) -> Kept {
-        let Cx { shared, t, .. } = cx;
-        Kept { shared, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![] }
+        let Cx { shared, t, opts, .. } = cx;
+        Kept { shared, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], watched: opts.watched }
     }
 
     pub fn settle(&mut self, module: &Module) {
@@ -271,6 +272,9 @@ impl Kept {
     }
 
     pub fn redo(&mut self, p: &Program, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], with_order: bool) -> Option<Again> {
+        if opts.watched != self.watched {
+            return None;
+        }
         let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
         let headers = &[headers, &lawful].concat();
         let mut changed = with_summaries(&mut self.shared, p, changed)?;

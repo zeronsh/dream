@@ -189,7 +189,10 @@ pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
 pub const PLAIN_RULE: &str = "numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment";
 
 pub fn is_plain(p: &Program, t: Ty) -> bool {
-    plain(p, &[], t, 0).is_some()
+    is_plain_in(p, &[], t)
+}
+pub fn is_plain_in(p: &Program, env: &[Bound], t: Ty) -> bool {
+    plain(p, env, t, 0).is_some()
 }
 
 #[derive(Clone, Copy)]
@@ -329,10 +332,10 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
                 return true;
             }
             let Some(a) = p.adts.get(&d) else { return false };
-            if a.linear || depth > NESTED || t.size() > LARGEST || p.defs[d].sealed && p.lang.items.get(&sym::LOOSE) != Some(&d) || p.own_clone.contains(&d) {
+            let declared = copy.is_some_and(|c| p.impl_index.contains_key(&(c, head_key(t).unwrap())));
+            if a.linear || depth > NESTED || t.size() > LARGEST || !declared && p.defs[d].sealed && p.lang.items.get(&sym::LOOSE) != Some(&d) || p.own_clone.contains(&d) {
                 return false;
             }
-            let declared = copy.is_some_and(|c| p.impl_index.contains_key(&(c, head_key(t).unwrap())));
             let r = declared || a.variants.iter().flat_map(|v| &v.fields).all(|f| !matches!(f.ty.kind(), TyKind::Ptr(_)) && copyable(p, env, f.ty.subst(args), depth + 1));
             if closed {
                 p.impl_cache.set_copyable(t, r);

@@ -184,6 +184,31 @@ NAME` or `dream query FILE:LINE:COLUMN` shows the definition, uses and callers, 
         notes: &[],
         session: include_str!("../../../tests/debug/session.expect"),
     },
+    topic!("speed", "references into a region, vectors, bytes, dispatch, what to look at first", "\
+Build with `-O`; `--cpu=native` uses all that this machine has. Bounds and overflow checks that can be proven away are gone, so say what is known: `let xs = xs[0..n]` before a loop,
+`requires`, or `for x in xs` instead of an index. `provide Alloc = Arena.new(size)` makes allocation a few instructions and frees everything at once.
+`std.refs.Ref<T>` is a pointer to a cell in the current region: no check, no count, cycles allowed; `Cells` are many neighbouring ones, `Slots` with `Key` frees one by one.
+`std.room.Room<T, N>` has room for N values without writing them first and without `Alloc`. `Simd<T, N>` gives the same lanes on every machine. A `match` on an opcode in a
+`loop` jumps from each arm straight to the next. `@ordered` keeps the order of fields, `@align(64)` raises the alignment, `std.mem.Plain` data is viewed as bytes and back;
+`bytes.read<u32>(at)` checks once. `std.cpu.{likely, unlikely}`, `xs.prefetch(i)`, `Atomic` with `publish`, `observe`, `peek` and `put` for weaker orders than `load` and `store`.
+Modules that begin with `@trusted` may use raw pointers: `dream guide raw`.", [
+        ("next: Ref<Node>?", "8 bytes, None is zero"),
+        ("Cells.new(", "one check in `at`, none when a `Ref` is followed"),
+        ("while rest is [_, ..]", "the last piece is shorter than a vector"),
+        ("bytes.read(0)", "little endian on every machine"),
+        ("Room.new()", "nothing is written yet"),
+    ]),
+    topic!("raw", "raw pointers in modules marked `@trusted`", "\
+Only a module whose first line is `@trusted` may use `ptr<T>`. The rest of the program cannot tell, and it stays safe as long as the conditions of the module hold. Every operation states what it needs, in words of
+std.memory: `load` and `peek` need `ready(p, 1)`, `store` needs `inside(p, 1)`, `add(n)` needs `within(p, n)`, `free` needs `owned(p, n)`, `copy_from` needs `apart(a, b, n)`, a cast needs `aligned`.
+The compiler tries to prove each one from `requires`, from the `invariant` of types and loops and from what was done before; E0714 names the ones it cannot. `--accept-assume` records
+those in `dream.assume`, where a review sees them and a change is noticed; `--no-assume` or `--no-assume=MODULE` refuses a build that rests on them. Builds without `-O`, `dream test` and `--interp`
+check bounds, lifetime, initialization and alignment while the program runs. A type with a pointer in it cannot be built, copied or opened by other modules, stays in the region its
+memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@shared` lets threads share it. Use `std.refs` first: it is as fast and needs none of this.", [
+        ("@trusted", "alone on the first line"),
+        ("invariant owned(", "true whenever others see a Stack"),
+        (".store(value)", "follows from `len < room` and the invariant"),
+    ]),
     topic!("macros", "derive, JSON, compile-time code, macros", "\
 `comptime f(x)` and `const` run ordinary functions while compiling. A macro gets the tokens between its braces and returns code; `quote` builds it and `$name` or `$(expr)`
 fills in; `$$name` is left to a `quote` inside the `quote`. A macro with `args: Tokens, item: Item` is an attribute, `@name(args)` above a function, type, `impl`,

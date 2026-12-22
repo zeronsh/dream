@@ -1,0 +1,41 @@
+error[E0103]: `slice_ptr` works on raw memory
+ --> tests/fail/raw_outside.dream:1:20
+  |
+1 | use std.intrinsics.slice_ptr
+  |                    ^^^^^^^^^
+  = only a module that begins with the line `@trusted` may use it
+
+error[E0103]: `Keeps` works on raw memory
+ --> tests/fail/raw_outside.dream:2:16
+  |
+2 | use std.memory.Keeps
+  |                ^^^^^
+  = only a module that begins with the line `@trusted` may use it
+
+error[E0103]: raw pointers belong into a module that begins with `@trusted`
+ --> tests/fail/raw_outside.dream:5:9
+  |
+5 |     at: ptr<u32>
+  |         ^^^^^^^^
+  = elsewhere use `view T`, a slice, a `Ref`, or an index into a collection
+
+error[E0104]: `@shared` can only be used inside std
+ --> tests/fail/raw_outside.dream:8:2
+  |
+8 | @shared
+  |  ^^^^^^
+
+error[E0111]: there is no `slice_ptr` in scope
+  --> tests/fail/raw_outside.dream:13:30
+   |
+13 | fn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }
+   |                              ^^^^^^^^^
+
+error[E0104]: `@trusted` marks a whole module
+  --> tests/fail/raw_outside.dream:15:2
+   |
+15 | @trusted
+   |  ^^^^^^^
+   = write it on a line of its own at the very beginning of the file
+
+6 errors; `dream explain E0103` tells more

@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.{Source, Span}
-use symbol.{ANY, DERIVE, EMPTY, LAW, LINEAR, Names, SELF_VALUE, Symbol, TEST}
+use symbol.{ANY, DERIVE, EMPTY, LAW, LINEAR, Names, SELF_VALUE, Symbol, TEST, TRUSTED}
 use syntax.exprs
 use syntax.patterns
 use syntax.types
@@ -14,18 +14,22 @@ use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
 pub const ATTRIBUTES: [str; 10] = [
-    "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves", "ordered", "align"
+    "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves", "ordered",
+    "align"
 ]
 
-pub const STD_ATTRIBUTES: [str; 8] = [
-    "intrinsic", "lang", "root", "native", "internal", "sealed", "moves", "never_loses"
+pub const STD_ATTRIBUTES: [str; 10] = [
+    "raw", "shared", "intrinsic", "lang", "root", "native", "internal", "sealed", "moves",
+    "never_loses"
 ]
+
+pub const TRUSTED_ATTRIBUTES: [str; 2] = ["sealed", "shared"]
 
 fn is_of_the_language(name: Symbol) -> bool
     needs Names
 {
     let text = Names.text(name)
-    name == DERIVE || ATTRIBUTES.contains(text) || STD_ATTRIBUTES.contains(text)
+    name == DERIVE || name == TRUSTED || ATTRIBUTES.contains(text) || STD_ATTRIBUTES.contains(text)
 }
 
 pub fn parse_file(file: Source) -> Ast
@@ -57,6 +61,11 @@ fn parse(tokens: [Token], damaged: Span) -> Ast
 {
     var p = Parser.new(tokens, damaged)
     var root: Vec<ItemId> = []
+    if p.at(At) && p.next_kind() == Ident && p.nth(1).name() == TRUSTED {
+        p.ast.is_trusted = true
+        p.bump()
+        p.bump()
+    }
     loop {
         p.items(mut root)
         if p.at_end() { break }
@@ -553,7 +562,9 @@ impl Parser {
             let name = p.ident()?
             var declared = TypeId.none()
             if p.eat(Colon) {
-                if p.cur.kind == KwMut { p.complain("a type, `mut` stands before the name of the parameter") }
+                if p.cur.kind == KwMut {
+                    p.complain("a type, `mut` stands before the name of the parameter")
+                }
                 declared = p.type_node()?
             } else if name.symbol != SELF_VALUE {
                 p.unexpected("`:` and a type")?

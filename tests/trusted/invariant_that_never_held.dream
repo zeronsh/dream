@@ -1,0 +1,20 @@
+@trusted
+
+use std.memory.ready
+
+struct Cell {
+    at: ptr<u32>
+    invariant ready(at, 1)
+}
+
+fn cell() -> Cell
+    needs Alloc
+{
+    Cell { at: Alloc.alloc(4, 4).cast<u32>() }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{cell().at.load()}")
+}

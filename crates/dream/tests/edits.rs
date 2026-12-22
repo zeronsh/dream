@@ -689,6 +689,25 @@ fn builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_build
     assert!(quick > 0.5, "{quick}");
 }
 
+fn edit_trust(r: &mut Rng, sources: &mut Sources) {
+    const PARTS: [(&str, &str); 6] = [("    invariant ready(words, count) && inside(words, count)\n", ""), ("impl Pool {\n", "impl Copy for Block {}\nimpl Pool {\n"), ("pub struct Block", "@shared\npub struct Block"), ("at.store(first)", "at.add(count).store(first)"), ("class < 17", "class < 18"), ("ready(at, 2)", "ready(at, 1)")];
+    let file = r.below(sources.len());
+    let text = &mut sources[file].1;
+    let (from, to) = PARTS[r.below(PARTS.len())];
+    match r.below(3) {
+        0 => *text = text.strip_prefix("@trusted\n").map_or_else(|| format!("@trusted\n{text}"), str::to_owned),
+        1 => *text = if text.contains(from) { text.replacen(from, to, 1) } else { text.replacen(to, from, 1) },
+        _ => *text = edit(r, text),
+    }
+}
+
+#[test]
+fn builds_after_edits_of_trusted_modules_equal_clean_builds() {
+    let pool: Sources = files_in("tests/programs/trusted/allocators").iter().map(|p| (p.file_name().unwrap().to_str().unwrap().to_owned(), std::fs::read_to_string(p).unwrap())).collect();
+    let wrong = files_in("tests/trusted");
+    campaign("edits-trusted", 40, 16, &MODES, edit_trust, |i| if i % 4 != 0 { pool.clone() } else { vec![("main.dream".into(), std::fs::read_to_string(&wrong[i % wrong.len()]).unwrap())] });
+}
+
 #[test]
 fn a_branch_taken_over_from_the_last_build_is_as_long_as_in_a_clean_one() {
     let dir = fresh("edits-branch");

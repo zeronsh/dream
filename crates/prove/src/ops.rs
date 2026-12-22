@@ -97,6 +97,7 @@ pub struct Ops<'p> {
     pub sh: &'p Shared<'p>,
     pub ar: Arena,
     pub bounds: Vec<Bound>,
+    pub home: Option<DefId>,
     kinds: FxHashMap<Ty, K>,
     orders: FxHashMap<(Ty, bool), Option<bool>>,
     pub carrying: FxHashMap<Ty, bool>,
@@ -145,6 +146,7 @@ impl<'p> Ops<'p> {
             sh,
             ar: Arena::new(),
             bounds: vec![],
+            home: None,
             kinds: FxHashMap::default(),
             orders: FxHashMap::default(),
             carrying: FxHashMap::default(),
@@ -174,6 +176,7 @@ impl<'p> Ops<'p> {
         self.layered = false;
         self.ar.reset();
         self.bounds = bounds;
+        self.home = None;
         self.kinds.clear();
         self.orders.clear();
         self.carrying.clear();
@@ -994,7 +997,9 @@ impl<'p> Ops<'p> {
                 let r = self.ar.ite(c, a[0], n);
                 self.ar.wrap(i, r)
             }
-            (Intrinsic::SizeOf | Intrinsic::AlignOf | Intrinsic::IsCopy | Intrinsic::TypeName, _) => {
+            (Intrinsic::SizeOf, _) => self.size_of(targs[0]),
+            (Intrinsic::AlignOf, _) => self.align_of(targs[0]),
+            (Intrinsic::IsCopy | Intrinsic::TypeName, _) => {
                 let k = self.kind(ret);
                 self.app(Key::Prim(op.name(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)
             }

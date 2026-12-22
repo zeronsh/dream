@@ -1,0 +1,32 @@
+@trusted
+
+use std.memory.owned
+
+struct Room {
+    at: ptr<u8>
+    invariant owned(at, 64)
+}
+
+impl Room {
+    fn new() -> Room
+        needs Alloc
+    {
+        Room { at: Alloc.alloc(64, 8) }
+    }
+    fn twin(mut self) -> Room { Room { at: self.at } }
+    fn close(move self)
+        needs Alloc
+    {
+        Alloc.free(self.at, 64, 8)
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var room = Room.new()
+    let twin = room.twin()
+    room.close()
+    twin.close()
+    Out.println("closed")
+}

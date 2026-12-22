@@ -358,12 +358,16 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, assu
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
-    let raw = if of_std { dream_prove::conditions(program, |_| true).assumed } else { vec![] };
-    let diags = ledger.update(program, &[assumptions, &raw].concat(), o.accept_assume);
+    let raw = if of_std { dream_prove::conditions(program, |_| true).assumed } else { dream_prove::conditions_of_trusted(program).assumed };
+    let all = [assumptions, &raw].concat();
+    let mut diags = ledger.update(program, &all, o.accept_assume);
     let new = ledger.render();
     if is_kept && diags.is_empty() && new != text {
         let written = if new.is_empty() { std::fs::remove_file(path) } else { std::fs::write(path, new) };
         written.map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    if let Some(modules) = o.no_assume.as_ref().filter(|_| !of_std) {
+        diags = dream_prove::ledger::refused(program, &all, modules);
     }
     Ok(diags)
 }
@@ -393,9 +397,9 @@ pub struct Listener<'a> {
     pub before_proofs: Option<&'a dyn Fn(&dream_thir::Program)>,
 }
 
-pub fn lower_options(o: &Options) -> dream_lower::Opts {
+pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter { Target::X64_LINUX } else { o.target };
-    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), ..Default::default() }
+    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: o.engine != Engine::Optimizing && program.trusts(), inline: o.engine != Engine::Interpreter || !program.trusts(), ..Default::default() }
 }
 
 pub struct Whole<'a> {
@@ -481,7 +485,7 @@ impl Whole<'_> {
             let built = if diagnostics::hold(settled(diags), &real) { Built::Nothing } else { Built::Printed };
             return Ok((built, kept.map_or(Lowered::Nothing, Lowered::Checked)));
         }
-        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, program, sources, lower_options(o)));
+        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, program, sources, lower_options(o, program)));
         timings.measured(|| generate::instruction_count(&module), "insts");
         if diagnostics::hold(settled(diags), &real) {
             return Ok((Built::Nothing, Lowered::Nothing));

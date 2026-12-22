@@ -1,0 +1,10 @@
+@trusted
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(80, 8).cast<u64>()
+    p.store(5)
+    Alloc.free(p.cast<u8>(), 80, 8)
+    Out.println("{p.load()}")
+}

@@ -1,0 +1,29 @@
+use objects.{Heap, Value}
+
+const ROOTS: usize = 4096
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let turns = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 12000000 }
+    var h = Heap.new(400000)
+    var roots: Vec<Value> = [Value.nil(); ROOTS]
+    var s = 12345u64
+    var sum = 0.0
+    for t in 0..turns {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let a = (s >> 40) as usize & (ROOTS - 1)
+        let b = (s >> 52) as usize
+        let o = h.allocate(roots, 1)
+        o.set(0, Value.number((t & 1023) as f64))
+        if t & 7 != 0 { o.set(1, roots[a]) }
+        let other = roots[b]
+        if s >> 36 & 15 == 0 && other.to_object() is Some(p) {
+            p.set(2, o.value())
+            o.set(3, other)
+            if p.get(0).to_number() is Some(x) { sum += x }
+        }
+        roots[a] = o.value()
+    }
+    Out.println("{sum:.0} {h.collections} {h.live}")
+}

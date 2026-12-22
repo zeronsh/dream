@@ -1,0 +1,3 @@
+== check E0714 9
+== debug panic: reading 7 as a type that has no such value
+== interp panic: reading 7 as a type that has no such value

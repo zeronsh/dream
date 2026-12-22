@@ -11,6 +11,7 @@ use dream_thir::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum State {
+    Within,
     Inside,
     Ready,
     Owned,
@@ -18,6 +19,7 @@ pub enum State {
 impl State {
     fn name(self) -> &'static str {
         match self {
+            State::Within => "within",
             State::Inside => "inside",
             State::Ready => "ready",
             State::Owned => "owned",
@@ -33,6 +35,7 @@ struct Mark {
     from: T,
     count: T,
     known: T,
+    shown: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -48,8 +51,13 @@ pub struct Memory {
     pub on: bool,
     pub now: T,
     pub assuming: bool,
+    pub plain: bool,
+    at_once: ExprId,
+    lending: bool,
+    provided: T,
+    held: FxHashSet<T>,
     pub earlier: T,
-    answers: FxHashMap<(State, [T; 5]), T>,
+    answers: FxHashMap<(State, bool, [T; 5]), T>,
     work: u32,
     marks: Vec<Mark>,
     carried: Vec<Carried>,
@@ -59,7 +67,7 @@ pub struct Memory {
 }
 impl Default for Memory {
     fn default() -> Memory {
-        Memory { on: false, now: Arena::TRUE, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], assuming: false, marks: vec![], owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default() }
+        Memory { on: false, now: Arena::TRUE, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], assuming: false, plain: false, at_once: ExprId::NONE, lending: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default() }
     }
 }
 
@@ -103,9 +111,9 @@ impl<'p> Shared<'p> {
             return Loses::Nothing;
         }
         match self.p.body(d) {
-            Some(b) => b.exprs.raw.iter().map(|e| self.loses_here(b, d, e, seen)).max().unwrap_or(Loses::Nothing),
-            None if self.p.fns.get(&d).is_some_and(|s| s.intrinsic.is_some() || s.flavor == FnFlavor::Ghost) => Loses::Nothing,
-            None => Loses::Everything,
+            Some(b) if b.value.0.is_some() => b.exprs.raw.iter().map(|e| self.loses_here(b, d, e, seen)).max().unwrap_or(Loses::Nothing),
+            _ if self.p.fns.get(&d).is_some_and(|s| s.intrinsic.is_some() || s.flavor == FnFlavor::Ghost) => Loses::Nothing,
+            _ => Loses::Everything,
         }
     }
     fn loses_here(&self, b: &Body, d: DefId, e: &Expr, seen: &mut FxHashSet<DefId>) -> Loses {
@@ -146,9 +154,64 @@ impl<'p> Shared<'p> {
         b.exprs.raw.iter().any(|e| match e.kind {
             ExprKind::Intrinsic { op, .. } => self.condition_of(op, false).is_some(),
             ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Service { method: def, .. }, .. } => stated(def),
-            ExprKind::Adt { .. } => e.ty.as_adt().is_some_and(|(d, _)| self.raw_promises(d).is_some()),
+            ExprKind::Adt { .. } => self.promises_memory(e.ty),
+            ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => self.changes_a_part(b, place),
+            ExprKind::Match { scrut, mode: Mode::Mut, .. } => self.promises_memory(b.exprs[scrut].ty) || self.changes_a_part(b, scrut),
+            ExprKind::Call { args, .. } if b.args[args].iter().any(|a| a.mode == Mode::Mut && self.changes_a_part(b, a.value)) => true,
             _ => false,
         })
+    }
+    fn promises_memory(&self, t: Ty) -> bool {
+        let t = if let TyKind::View(x) | TyKind::MutRef(x) = t.kind() { x } else { t };
+        t.as_adt().is_some_and(|(d, _)| self.raw_promises(d).is_some())
+    }
+    fn changes_a_part(&self, b: &Body, mut place: ExprId) -> bool {
+        while let ExprKind::Field(x, _) | ExprKind::Index(x, _) = b.exprs[place].kind {
+            if self.promises_memory(b.exprs[x].ty) {
+                return true;
+            }
+            place = x;
+        }
+        false
+    }
+    fn lends_views(&self, d: DefId) -> bool {
+        let home = self.p.module_of(d);
+        *self.lending.lock().unwrap().entry(home).or_insert_with(|| {
+            let shows = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Str));
+            let holds = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Adt(d, _) if self.raw_promises(d).is_some() && self.p.module_of(d) == home));
+            let given = |bounds: &[Bound], t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Fn(f) if f.params.iter().any(|(m, t)| *m == Mode::Mut || shows(*t) || !resolve::is_copy_in(self.p, bounds, *t))));
+            let functions = self.p.fns.iter().filter(|(f, s)| self.p.module_of(**f) == home && s.params.iter().any(|x| holds(x.ty)));
+            functions.map(|(_, s)| s).any(|s| shows(s.ret) || s.params.iter().any(|x| given(&s.generics.bounds, x.ty)))
+        })
+    }
+    fn hands_out(&self, d: DefId) -> bool {
+        if !self.p.is_trusted(d) {
+            return false;
+        }
+        *self.handing_out.lock().unwrap().entry(d).or_insert_with(|| {
+            let home = self.p.module_of(d);
+            let others = |t: Ty| self.holds(t, &|x| x != d && self.p.is_handle(x));
+            let given = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Fn(f) if f.params.iter().any(|(_, t)| others(*t))));
+            self.p.fns.iter().filter(|(f, _)| self.p.module_of(**f) == home).any(|(_, s)| {
+                let speaks = s.params.iter().map(|x| x.ty).chain([s.ret]).any(|t| self.holds(t, &|x| x == d));
+                speaks && (others(s.ret) || s.params.iter().any(|x| x.mode == Mode::Mut && others(x.ty) || given(x.ty)))
+            })
+        })
+    }
+    fn holds(&self, t: Ty, wanted: &dyn Fn(DefId) -> bool) -> bool {
+        let (mut open, mut seen, mut found) = (vec![t], FxHashSet::default(), false);
+        while let Some(t) = open.pop().filter(|_| !found) {
+            t.any(&mut |x| {
+                if let TyKind::Adt(d, _) = x.kind()
+                    && seen.insert(d)
+                {
+                    found = found || wanted(d);
+                    open.extend(self.p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).map(|f| f.ty));
+                }
+                false
+            });
+        }
+        found
     }
     pub fn raw_promises(&self, d: DefId) -> Option<DefId> {
         self.p.adts.get(&d)?.invariant.filter(|i| self.p.contract(*i).is_some_and(|b| !b.raw_requires.is_empty()))
@@ -226,20 +289,18 @@ impl<'p> Ops<'p> {
             _ => self.prim("int_to_ptr", t, &[address], K::VAL),
         }
     }
-    pub fn pointer_to_slice(&mut self, s: T) -> T {
+    pub fn pointer_to_slice(&mut self, s: T, shown: bool) -> T {
         if let Some(p) = self.memory.lies_at.get(&s) {
             return *p;
         }
-        self.prim("slice_ptr", Ty::UNIT, &[s], K::VAL)
+        self.prim("slice_ptr", Ty::UNIT, &[s, Arena::TRUE][..1 + shown as usize], K::VAL)
     }
-    pub fn pointer_to(&mut self, v: T, place: Option<u32>) -> T {
+    pub fn pointer_to(&mut self, v: T, place: Option<u32>, shown: bool) -> T {
         if let Some(p) = self.memory.lies_at.get(&v) {
             return *p;
         }
-        match place {
-            Some(l) => self.prim("addr_of", Ty::const_int(l as i128), &[], K::VAL),
-            None => self.prim("addr_of", Ty::const_int(self.ar.len() as i128 + (1 << 40)), &[], K::VAL),
-        }
+        let place = place.map_or(self.ar.len() as i128 + (1 << 40), i128::from);
+        self.prim("addr_of", Ty::const_int(place), &[Arena::TRUE][..shown as usize], K::VAL)
     }
     pub fn found_at(&mut self, v: T, p: T) {
         if !self.ar.is_empty() && self.ar.as_int(v).is_none() && ![Arena::TRUE, Arena::FALSE].contains(&v) {
@@ -247,6 +308,18 @@ impl<'p> Ops<'p> {
         }
     }
 
+    pub fn size_of(&mut self, t: Ty) -> T {
+        self.measure("size_of", t, size)
+    }
+    pub fn align_of(&mut self, t: Ty) -> T {
+        self.measure("align_of", t, alignment)
+    }
+    fn measure(&mut self, name: &'static str, t: Ty, known: fn(Ty) -> Option<i128>) -> T {
+        match known(self.bare(t)) {
+            Some(n) => self.ar.int(n),
+            None => self.prim(name, t, &[], K::int(IntTy::Usize)),
+        }
+    }
     fn after(&mut self, name: &'static str, args: &[T]) -> T {
         self.prim(name, Ty::UNIT, args, K::VAL)
     }
@@ -257,6 +330,11 @@ impl<'p> Ops<'p> {
     pub fn taken(&mut self, m: T, p: T, count: T) -> T {
         let (base, from) = self.split(p);
         self.after("taken", &[m, base, from, count])
+    }
+    fn given(&mut self, m: T, p: T, count: T) -> T {
+        let (base, _) = self.split(p);
+        let when = self.memory.provided;
+        self.after("given", &[m, base, count, when])
     }
     pub fn at_a_loop(&mut self, m: T, loses: Loses) -> T {
         let id = Ty::const_int(self.ar.len() as i128);
@@ -298,13 +376,26 @@ impl<'p> Ops<'p> {
     fn made_here(&self, base: T) -> bool {
         matches!(self.prim_of(base), Some(("slice_ptr" | "addr_of", _)))
     }
+    fn is_shown(&self, base: T) -> bool {
+        self.made_here(base) && self.ar.args(base).last() == Some(&Arena::TRUE)
+    }
     fn is_owned(&mut self, base: T) -> bool {
         let base = self.origin(base);
         self.made_here(base) || self.memory.owned.contains(&base)
     }
+    fn is_held(&mut self, base: T) -> bool {
+        let base = self.origin(base);
+        self.memory.held.contains(&base)
+    }
     fn distinct(&mut self, a: T, b: T) -> bool {
         let (x, y) = (self.origin(a), self.origin(b));
-        x != y && self.is_owned(x) && self.is_owned(y)
+        let same = match (self.prim_of(x), self.prim_of(y)) {
+            (Some(("addr_of", s)), Some(("addr_of", t))) => s == t,
+            (Some(("slice_ptr", _)), Some(("slice_ptr", _))) => self.ar.arg(x, 0) == self.ar.arg(y, 0),
+            _ => x == y,
+        };
+        let owned = [x, y].map(|p| self.is_owned(p));
+        !same && (owned[0] && (owned[1] || self.memory.held.contains(&y)) || owned[1] && self.memory.held.contains(&x)) && !(self.is_shown(x) && self.is_shown(y))
     }
 
     pub fn state(&mut self, def: DefId, targs: Tys, a: &[T]) -> T {
@@ -313,13 +404,18 @@ impl<'p> Ops<'p> {
         }
         let one = if a.len() > 1 { a[1] } else { Arena::TRUE };
         match self.sh.p.defs[def].name.as_str() {
+            "within" => self.known_or_asked(State::Within, a[0], one),
             "inside" => self.known_or_asked(State::Inside, a[0], one),
             "ready" => self.known_or_asked(State::Ready, a[0], one),
             "owned" => {
                 if self.memory.assuming {
                     self.own(a[0]);
                 }
-                self.known_or_asked(State::Owned, a[0], one)
+                let r = self.known_or_asked(State::Owned, a[0], one);
+                if !self.memory.assuming {
+                    self.memory.now = self.given(self.memory.now, a[0], one);
+                }
+                r
             }
             "carried" => {
                 if self.memory.assuming {
@@ -353,18 +449,11 @@ impl<'p> Ops<'p> {
         {
             return Arena::TRUE;
         }
-        let k = K::int(IntTy::Usize);
-        let by = self.prim("align_of", t, &[], k);
+        let by = self.align_of(t);
         if by == address {
             return Arena::TRUE;
         }
-        let left = match alignment(t) {
-            Some(n) => {
-                let n = self.ar.int(n);
-                self.ar.rem(address, n)
-            }
-            None => self.ar.rem(address, by),
-        };
+        let left = self.ar.rem(address, by);
         let zero = self.ar.int(0);
         self.ar.eq(left, zero)
     }
@@ -391,15 +480,16 @@ impl<'p> Ops<'p> {
         self.memory.answers.clear();
         let (base, from) = self.split(p);
         let known = self.prim(state.name(), Ty::UNIT, &[m, base, from, count], K::BOOL);
-        if !self.memory.marks.iter().any(|x| x.known == known) {
-            self.memory.marks.push(Mark { state, memory: m, base, from, count, known });
+        if !self.memory.marks.iter().any(|x| x.known == known && !x.shown) {
+            let shown = self.memory.plain && (state == State::Owned || state == State::Inside && self.memory.lending);
+            self.memory.marks.push(Mark { state, memory: m, base, from, count, known, shown });
         }
         known
     }
 
     #[allow(clippy::too_many_arguments)]
     fn holds(&mut self, state: State, m: T, p: T, from: T, count: T, by: Option<T>, steps: u32) -> T {
-        let asked = (state, [m, p, from, count, by.unwrap_or(T::NONE)]);
+        let asked = (state, self.memory.plain, [m, p, from, count, by.unwrap_or(T::NONE)]);
         if let Some(known) = self.memory.answers.get(&asked) {
             return *known;
         }
@@ -436,7 +526,7 @@ impl<'p> Ops<'p> {
         if let Some(("ptr_cast", pair)) = self.prim_of(base)
             && let TyKind::Tuple(pair) = pair.kind()
             && let inner = self.ar.arg(base, 0)
-            && let whole = self.prim("size_of", pair[0], &[], K::int(IntTy::Usize))
+            && let whole = self.size_of(pair[0])
             && by.is_none_or(|by| by == whole && size(pair[1]) == Some(1))
         {
             if by.is_some() {
@@ -476,6 +566,12 @@ impl<'p> Ops<'p> {
     }
     #[allow(clippy::too_many_arguments)]
     fn recounted(&mut self, state: State, m: T, p: T, (old, new): (Ty, Ty), from: T, count: T, steps: u32) -> T {
+        if state == State::Ready && old != new && !self.any_bits(new) {
+            return self.moved_whole(m, p, new, from, count);
+        }
+        if state == State::Inside && !self.any_bits(old) {
+            return Arena::FALSE;
+        }
         match (size(old), size(new)) {
             (Some(a), Some(b)) if a > 0 && b > 0 && b % a == 0 => {
                 let (from, count) = (self.ar.scale(b / a, from), self.ar.scale(b / a, count));
@@ -490,17 +586,46 @@ impl<'p> Ops<'p> {
                 self.holds(state, m, p, first, count, None, steps)
             }
             (Some(1), None) => {
-                let by = self.prim("size_of", new, &[], K::int(IntTy::Usize));
+                let by = self.size_of(new);
                 self.holds(state, m, p, from, count, Some(by), steps)
             }
             (None, Some(1)) if self.ar.as_int(from) == Some(0) => {
-                let by = self.prim("size_of", old, &[], K::int(IntTy::Usize));
+                let by = self.size_of(old);
                 match self.divided(count, by) {
                     Some(count) => self.holds(state, m, p, from, count, None, steps),
                     None => Arena::FALSE,
                 }
             }
             _ => Arena::FALSE,
+        }
+    }
+    fn moved_whole(&mut self, m: T, p: T, of: Ty, from: T, count: T) -> T {
+        let by = self.size_of(of);
+        let (base, _) = self.split(p);
+        let carried: Vec<Carried> = self.memory.carried.iter().filter(|c| c.memory == m && c.to == base).copied().collect();
+        let mut ways = vec![];
+        for c in carried {
+            if let Some(("ptr_cast", pair)) = self.prim_of(c.from)
+                && let TyKind::Tuple(pair) = pair.kind()
+                && pair[0] == of
+                && let Some(some) = self.divided(c.count, by)
+            {
+                let was = self.ar.arg(c.from, 0);
+                let end = self.ar.add(from, count);
+                let within = self.ar.le(end, some);
+                let then = self.holds(State::Ready, c.earlier, was, from, count, None, STEPS / 2);
+                ways.push(self.ar.and(&[within, then]));
+            }
+        }
+        self.ar.or(&ways)
+    }
+    fn any_bits(&self, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Ptr(_) => true,
+            TyKind::Simd(x, _) | TyKind::Array(x, _) => self.any_bits(x),
+            TyKind::Tuple(ts) => ts.iter().all(|t| self.any_bits(*t)),
+            TyKind::Adt(d, args) => self.sh.p.adts.get(&d).is_some_and(|a| a.variants.len() == 1 && !self.sh.p.defs[d].sealed && a.invariant.is_none() && !a.linear && a.variants[0].fields.iter().all(|f| self.any_bits(f.ty.subst(args)))),
+            _ => resolve::is_plain_in(self.sh.p, &self.bounds, t),
         }
     }
     fn divided(&mut self, t: T, by: T) -> Option<T> {
@@ -513,6 +638,10 @@ impl<'p> Ops<'p> {
         let args: Vec<T> = self.ar.args(t).to_vec();
         match self.ar.op(t) {
             Op::Wrap => self.divided(args[0], by),
+            Op::Ite => {
+                let (x, y) = (self.divided(args[1], by)?, self.divided(args[2], by)?);
+                Some(self.ar.ite(args[0], x, y))
+            }
             Op::Mul => {
                 let at = args.iter().position(|x| *x == by)?;
                 let one = self.ar.int(1);
@@ -537,16 +666,16 @@ impl<'p> Ops<'p> {
     }
     #[allow(clippy::too_many_arguments)]
     fn marked(&mut self, state: State, m: T, base: T, from: T, count: T, by: Option<T>, ways: &mut Vec<T>) {
-        let mut found: Vec<Mark> = self.memory.marks.iter().filter(|x| x.memory == m && x.base == base && (x.state == state || state == State::Inside)).copied().collect();
+        let mut found: Vec<Mark> = self.memory.marks.iter().filter(|x| x.memory == m && x.base == base && (state == State::Within || (self.memory.plain || !x.shown) && (x.state == state || state == State::Inside && x.state == State::Owned))).copied().collect();
         let zero = self.ar.int(0);
         let known = Arena::TRUE;
         match self.prim_of(base) {
-            _ if state == State::Owned => {}
-            Some(("addr_of", _)) if self.is_the_start(m, base) => found.push(Mark { state, memory: m, base, from: zero, count: self.ar.int(1), known }),
+            _ if state == State::Owned || state == State::Inside && self.is_shown(base) => {}
+            Some(("addr_of", _)) if self.is_the_start(m, base) => found.push(Mark { state, memory: m, base, from: zero, count: self.ar.int(1), known, shown: false }),
             Some(("slice_ptr", _)) if self.is_the_start(m, base) => {
                 let s = self.ar.arg(base, 0);
                 let count = self.ar.seq_len(s);
-                found.push(Mark { state, memory: m, base, from: zero, count, known })
+                found.push(Mark { state, memory: m, base, from: zero, count, known, shown: false })
             }
             _ => {}
         }
@@ -606,15 +735,27 @@ impl<'p> Ops<'p> {
             "loop takes" if state == State::Ready => Arena::FALSE,
             "loop takes" => same(self),
             "loop calls" => {
-                if self.is_owned(base) { same(self) } else { Arena::FALSE }
+                if self.is_owned(base) || self.is_held(base) { same(self) } else { Arena::FALSE }
             }
             "call takes" if state != State::Ready => same(self),
             "call takes" | "call frees" => {
                 let lost: Vec<T> = self.ar.args(m)[1..].to_vec();
                 let here = self.origin(base);
-                if lost.contains(&here) || !self.is_owned(here) { Arena::FALSE } else { same(self) }
+                if lost.contains(&here) || !self.is_owned(here) && !self.is_held(here) { Arena::FALSE } else { same(self) }
             }
             "stored" | "taken" if state != State::Ready => same(self),
+            "given" if state == State::Owned => {
+                let [there, some, when] = [1, 2, 3].map(|i| self.ar.arg(m, i));
+                let old = self.holds(state, old, base, from, count, by, steps + 1);
+                if there != base && self.choice(there).is_none() {
+                    return old;
+                }
+                let zero = self.ar.int(0);
+                let (nothing, not) = (self.ar.le(some, zero), self.ar.not(when));
+                let either = self.ar.or(&[nothing, not]);
+                self.ar.and(&[either, old])
+            }
+            "given" => self.holds(state, old, base, from, count, by, steps + 1),
             "stored" | "taken" => {
                 let [there, at, some] = [1, 2, 3].map(|i| self.ar.arg(m, i));
                 if there != base {
@@ -722,9 +863,17 @@ impl<'p> Ops<'p> {
             return;
         }
         let t = self.bare(t);
+        let given = (self.memory.plain, self.memory.lending);
+        let copied = t.as_adt().is_some_and(|(d, _)| self.sh.p.defs[d].shared || self.sh.hands_out(d)) || !self.moves(t);
+        if copied && self.memory.assuming {
+            (self.memory.plain, self.memory.lending) = (true, true);
+        } else if copied {
+            self.memory.plain = true;
+        }
         if let TyKind::Adt(d, args) = t.kind()
             && let Some(def) = self.sh.raw_promises(d)
         {
+            self.memory.lending = self.sh.lends_views(d);
             let body = self.sh.p.contract(def).unwrap();
             let mut vals = vec![v];
             for i in 0..self.field_count(t, 0) {
@@ -741,19 +890,24 @@ impl<'p> Ops<'p> {
             if self.memory.assuming {
                 for i in 0..self.field_count(t, 0) {
                     if matches!(self.field_ty(t, 0, i).kind(), TyKind::Ptr(_)) {
-                        let base = self.origin(vals[i as usize + 1]);
-                        self.memory.owned.insert(base);
+                        if !copied {
+                            self.own(vals[i as usize + 1]);
+                        }
                     }
                 }
             }
         }
         for (given, x, ft) in self.parts_of(v, t) {
             let from = out.len();
+            let before = self.memory.provided;
+            self.memory.provided = self.ar.and(&[before, given]);
             self.sound(x, ft, depth + 1, out);
+            self.memory.provided = before;
             for p in &mut out[from..] {
                 p.0 = self.ar.implies(given, p.0);
             }
         }
+        (self.memory.plain, self.memory.lending) = given;
     }
     pub fn follow(&mut self, def: DefId, targs: Tys, args: &[T], depth: u32) -> Option<T> {
         let body = self.sh.p.body(def)?;
@@ -785,9 +939,24 @@ impl<'p> Ops<'p> {
             _ => None,
         }
     }
+    fn gone(&mut self, before: T) {
+        let mut m = self.memory.now;
+        while m != before {
+            let base = self.ar.arg(m, 1);
+            let base = self.origin(base);
+            self.memory.owned.remove(&base);
+            self.memory.held.remove(&base);
+            m = self.ar.arg(m, 0);
+        }
+        self.memory.answers.clear();
+    }
     pub fn own(&mut self, p: T) {
         let base = self.origin(p);
-        self.memory.owned.insert(base);
+        if self.memory.plain {
+            self.memory.held.insert(base);
+        } else {
+            self.memory.owned.insert(base);
+        }
     }
     pub fn moves(&self, t: Ty) -> bool {
         !resolve::is_copy_in(self.sh.p, &self.bounds, self.bare(t))
@@ -887,7 +1056,10 @@ impl<'p> Exec<'_, 'p> {
     pub fn owes_what_is_stated(&mut self, args: &[T], result: T, at: Span) {
         if self.o.memory.on {
             for s in self.o.sh.raw_contracts(self.fr.def, &[]) {
-                for (goal, c) in self.stated(&s, args, Some(result), &s.body.raw_ensures).into_iter().zip(&s.body.raw_ensures) {
+                let now = self.o.memory.now;
+                let goals = self.stated(&s, args, Some(result), &s.body.raw_ensures);
+                self.o.memory.now = now;
+                for (goal, c) in goals.into_iter().zip(&s.body.raw_ensures) {
                     let what = format!("ensures {}", Words { p: self.o.sh.p, b: s.body, names: &Names::default() }.whole(*c));
                     self.ask(goal, Asker::Contract, at, what);
                 }
@@ -895,7 +1067,9 @@ impl<'p> Exec<'_, 'p> {
         }
     }
     pub fn asks_before(&mut self, by: Asker, s: &Source<'p>, vals: &[T], args: &[ExprId], at: Span) {
+        let now = self.o.memory.now;
         let goals = self.stated(s, vals, None, &s.body.raw_requires);
+        let then = std::mem::replace(&mut self.o.memory.now, now);
         let none = Names::default();
         let caller = Words { p: self.o.sh.p, b: self.fr.body, names: &none };
         let names: Names = s.body.params.iter().zip(args.get(s.skip..).unwrap_or_default()).map(|(l, a)| (*l, caller.expr(*a))).collect();
@@ -903,6 +1077,10 @@ impl<'p> Exec<'_, 'p> {
             let what = Words { p: self.o.sh.p, b: s.body, names: &names }.whole(*c);
             self.ask(goal, by, at, what);
             self.suppose(s, vals, None, &[*c]);
+        }
+        if by == Asker::Contract && then != now {
+            self.set_memory(then);
+            self.o.gone(now);
         }
     }
     pub fn told_after(&mut self, sources: &[Source<'p>], vals: &[T], result: T) {
@@ -929,6 +1107,29 @@ impl<'p> Exec<'_, 'p> {
         if let Some(loses) = loses {
             let m = self.o.at_a_loop(self.o.memory.now, loses);
             self.set_memory(m);
+        }
+    }
+    pub fn gives_in_a_loop(&mut self, first: T, at: Span) {
+        let (mut open, mut seen, mut given) = (vec![self.o.memory.now], FxHashSet::default(), vec![]);
+        while let Some(m) = open.pop() {
+            if m < first || !seen.insert(m) {
+                continue;
+            }
+            match self.o.prim_of(m) {
+                Some((name, _)) => {
+                    let args = self.o.ar.args(m).to_vec();
+                    if name == "given" && args[1] < first {
+                        given.push((args[1], args[2]));
+                    }
+                    open.push(args[0]);
+                }
+                None if self.o.ar.op(m) == Op::Ite => open.extend(&self.o.ar.args(m)[1..]),
+                None => {}
+            }
+        }
+        for (p, count) in given {
+            let goal = self.o.known_or_asked(State::Owned, p, count);
+            self.ask(goal, Asker::Invariant, at, "what a turn of this loop gives away is owned again in the next".into());
         }
     }
     fn lost_within(&mut self, e: ExprId, loses: &mut Option<Loses>) {
@@ -970,7 +1171,9 @@ impl<'p> Exec<'_, 'p> {
     }
     pub fn owe_pointers(&mut self, v: T, t: Ty, at: Span, when: When) {
         let mut out = vec![];
+        let now = self.o.memory.now;
         self.o.sound(v, t, 0, &mut out);
+        let then = std::mem::replace(&mut self.o.memory.now, now);
         self.flush();
         for (goal, of, c) in out {
             let p = self.o.sh.p;
@@ -979,13 +1182,51 @@ impl<'p> Exec<'_, 'p> {
             self.ask(goal, Asker::Invariant, at, what);
         }
         self.trust_pointers(v, t);
+        if then != now && std::mem::take(&mut self.gives) {
+            self.set_memory(then);
+            if !matches!(when, When::Left | When::Returned | When::Failed) {
+                self.o.gone(now);
+            }
+        }
+    }
+    pub fn giving<R>(&mut self, gives: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let was = std::mem::replace(&mut self.gives, gives);
+        let r = f(self);
+        self.gives = was;
+        r
+    }
+    pub fn stored_away(&mut self, v: T, t: Ty, at: Span) {
+        if self.o.memory.on && self.o.points(t) {
+            self.giving(true, |x| x.owe_pointers(v, t, at, When::Passed));
+        }
     }
 
-    pub fn raw_operation(&mut self, op: Intrinsic, targs: Tys, v: &[T], ty: Ty, args: &[ExprId], at: Span) -> Option<T> {
+    pub fn changes_at_once(&mut self, mut place: ExprId) {
+        while let ExprKind::Field(x, _) | ExprKind::Index(x, _) = self.fr.body.exprs[place].kind {
+            place = x;
+        }
+        self.o.memory.at_once = place;
+    }
+    fn may_change(&self, mut place: ExprId) -> bool {
+        let b = self.fr.body;
+        loop {
+            match (b.exprs[place].ty.kind(), &b.exprs[place].kind) {
+                (TyKind::MutRef(_), _) => return true,
+                (TyKind::View(_), _) => return false,
+                (_, ExprKind::Field(x, _) | ExprKind::Index(x, _)) => place = *x,
+                (_, ExprKind::Local(l)) => return b.locals[*l].mutable,
+                (_, ExprKind::Intrinsic { .. } | ExprKind::Call { .. }) => return false,
+                _ => return true,
+            }
+        }
+    }
+    pub fn raw_operation(&mut self, op: Intrinsic, targs: Tys, v: &[T], ty: Ty, args: &[ExprId], at: Span, e: ExprId) -> Option<T> {
         use Intrinsic::*;
         let of = targs.first().map_or(Ty::UNIT, |t| self.fr.subst(*t));
         let lends = op == PtrLoad && matches!(ty.kind(), TyKind::MutRef(_));
-        if let Some(def) = self.o.sh.condition_of(op, lends) {
+        let at_once = lends && self.o.memory.at_once == e;
+        let v = &[v, &[Arena::TRUE][..at_once as usize]].concat()[..];
+        for def in if at_once { [self.o.sh.condition_of(PtrLoad, false), self.o.sh.condition_of(PtrStore, false)] } else { [self.o.sh.condition_of(op, lends), None] }.into_iter().flatten() {
             let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();
             let s = Source { def, body: self.o.sh.p.contract(def).unwrap(), targs: intern_tys(&targs), requires: true, skip: 0 };
             self.asks_before(Asker::Operation, &s, v, args, at);
@@ -1009,13 +1250,17 @@ impl<'p> Exec<'_, 'p> {
                 r
             }
             IntToPtr => self.o.pointer_from(v[0], of),
-            SlicePtr => self.o.pointer_to_slice(v[0]),
+            SlicePtr => {
+                let shown = !self.may_change(args[0]);
+                self.o.pointer_to_slice(v[0], shown)
+            }
             AddrOf => {
                 let local = match self.fr.body.exprs[args[0]].kind {
                     ExprKind::Local(l) if !self.fr.alias.contains_key(&l) => Some(l.0),
                     _ => None,
                 };
-                self.o.pointer_to(v[0], local)
+                let shown = !self.may_change(args[0]);
+                self.o.pointer_to(v[0], local, shown)
             }
             PtrLoad | PtrPeek => {
                 let r = self.o.fresh(ty, sym::EMPTY);
@@ -1038,7 +1283,7 @@ impl<'p> Exec<'_, 'p> {
                 r
             }
             PtrStore => {
-                self.owe(v[1], of, at, When::Passed, sym::EMPTY);
+                self.giving(true, |x| x.owe(v[1], of, at, When::Passed, sym::EMPTY));
                 let m = self.o.put_at(m, v[0], one);
                 self.set_memory(m);
                 self.o.unit()

@@ -1,0 +1,22 @@
+@trusted
+
+use std.memory.{inside, ready}
+
+struct Counter {
+    at: ptr<u64>
+    invariant ready(at, 1) && inside(at, 1)
+}
+
+impl Counter {
+    fn tick(self) { self.at.store(self.at.load() +% 1) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let at = Alloc.alloc(8, 8).cast<u64>()
+    at.store(0)
+    let c = Counter { at }
+    [1, 2, 3].par_each(|n| c.tick())
+    Out.println("{c.at.load()}")
+}

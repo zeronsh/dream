@@ -31,6 +31,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match op {
             I::PtrLoad => {
                 let p = self.scalar(args[0]);
+                self.watch_value(p, targs[0]);
                 let refers = match l.ty.kind() {
                     TyKind::MutRef(t) => self.type_of(args[0]) == Ty::ptr(t),
                     TyKind::View(t) => self.type_of(args[0]) == Ty::ptr(t) && !self.lay(t).ssa,
@@ -46,6 +47,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.copy_as(d, Addr::ptr(p), l, 1, false);
                 return Place::Mem(d);
             }
+            I::Blank => return if l.ssa { self.dead_place(l) } else { Place::Mem(dst.unwrap_or_else(|| self.temp(l))) },
             I::Zeroed => {
                 if self.b.dead() {
                     return self.dead_place(l);
@@ -75,6 +77,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::PtrPeek => {
                 let p = self.scalar(args[0]);
+                self.watch_value(p, targs[0]);
                 let shown = self.viewed(l);
                 return match (shown.ssa, shown.ty == l.ty) {
                     (true, _) => Place::Val(self.load_all(Addr::ptr(p), l)),
@@ -96,6 +99,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.b.dead() {
                     return Self::unit();
                 }
+                self.watch_writes(p, vl.ty, None);
                 if vl.ssa {
                     let parts = self.read(v, vl);
                     let typed = self.body().exprs[args[0]].ty.has(flags::PARAM);
@@ -174,6 +178,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let t0 = targs.first().copied().unwrap_or(Ty::UNIT);
         let ty = l.comps.first().map_or(Type::I64, |c| c.ty);
+        self.watch_operation(op, t0, targs, &v);
         let r = match op {
             I::SizeOf => {
                 let x = self.solid_lay(t0).size;
@@ -434,6 +439,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.iconst(Type::B1, is as i64)
             }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
+            I::WatchTable => self.watch_table(),
             I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 => {
                 let known = if self.cx.opts.target.os == Os::MacOs { CARRYLESS | CRC32C } else { 0 };
                 self.b.iconst(ty, known)
@@ -509,7 +515,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
+            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
         };
         one(r)
     }

@@ -3,7 +3,7 @@ use std.intrinsics.{
     atomic_publish, atomic_put, atomic_store, atomic_sub, atomic_tally, atomic_xchg, size_of
 }
 use std.mem.Apart
-use std.memory.ready
+use std.memory.{inside, ready}
 use std.sys
 use std.thread.{most_workers, par_workers}
 
@@ -31,7 +31,7 @@ pub struct Confined {}
 @sealed
 pub struct Atomic<T> {
     cell: ptr<T>
-    invariant ready(cell, 1)
+    invariant ready(cell, 1) && inside(cell, 1)
 }
 
 impl<T: Int> Atomic<T> {
@@ -90,6 +90,7 @@ pub struct Atomics<T> {
     first: ptr<T>
     len: usize
     invariant ready(first, len)
+    invariant inside(first, len)
 }
 
 impl<T: Int> Atomics<T> {

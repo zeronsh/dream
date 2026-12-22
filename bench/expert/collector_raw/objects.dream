@@ -1,0 +1,148 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{Keeps, inside, ready}
+
+const TAG: u64 = 0xfffc_0000_0000_0000
+const ADDRESS: u64 = 0x0000_ffff_ffff_ffff
+const NIL: u64 = 0xfff8_0000_0000_0001
+const LAST: u32 = 0xffff_ffff
+const SLOTS: usize = 4
+
+struct Cell {
+    marked: u32
+    kind: u32
+    slots: [Value; 4]
+}
+
+pub struct Object {
+    at: ptr<Cell>
+    invariant ready(at, 1) && inside(at, 1)
+}
+impl Copy for Object {}
+
+pub struct Value {
+    bits: u64
+    heap: Keeps<Cell>
+}
+impl Copy for Value {}
+
+pub struct Heap {
+    cells: ptr<Cell>
+    stack: ptr<Object>
+    count: usize
+    free: u32
+    pub collections: usize = 0
+    pub live: usize = 0
+    invariant ready(cells, count) && inside(cells, count)
+    invariant ready(stack, count) && inside(stack, count)
+}
+
+impl Value {
+    @inline
+    pub fn number(x: f64) -> Value { Value { bits: x.to_bits(), heap: Keeps {} } }
+    @inline
+    pub fn nil() -> Value { Value { bits: NIL, heap: Keeps {} } }
+    @inline
+    pub fn to_number(self) -> f64? {
+        if self.bits & TAG == TAG { None } else { Some(f64.from_bits(self.bits)) }
+    }
+    @inline
+    pub fn to_object(self) -> Object? {
+        if self.bits & TAG != TAG { return None }
+        Some(Object { at: self.heap.at((self.bits & ADDRESS) as usize) })
+    }
+}
+
+impl Object {
+    @inline
+    pub fn value(self) -> Value {
+        Value { bits: TAG | self.at.address() as u64, heap: Keeps.of(self.at) }
+    }
+    @inline
+    pub fn get(self, slot: usize) -> Value
+        requires slot < 4
+    {
+        self.at.peek().slots[slot]
+    }
+    @inline
+    pub fn set(self, slot: usize, value: Value)
+        requires slot < 4
+    {
+        self.at.place().slots[slot] = value
+    }
+}
+
+impl Heap {
+    pub fn new(count: usize) -> Heap
+        needs Alloc
+        requires count < 0xffff_ffff
+    {
+        let cells = Alloc.alloc(count * size_of<Cell>(), align_of<Cell>()).cast<Cell>()
+        let stack = Alloc.alloc(count * size_of<Object>(), align_of<Object>()).cast<Object>()
+        for i in 0..count
+            invariant ready(cells, i)
+            invariant ready(stack, i)
+        {
+            let next = if i + 1 < count { i as u32 + 1 } else { LAST }
+            cells.add(i).store(Cell { marked: 0, kind: next, slots: [Value.nil(); 4] })
+            stack.add(i).store(Object { at: cells })
+        }
+        Heap { cells, stack, count, free: if count == 0 { LAST } else { 0 } }
+    }
+    @inline
+    fn push(mut self, v: Value, mut top: usize)
+        requires top <= self.count
+        ensures top <= self.count && self.count == old(self.count)
+    {
+        if v.to_object() is Some(o) && o.at.peek().marked == 0 && top < self.count {
+            o.at.place().marked = 1
+            self.stack.add(top).store(o)
+            top += 1
+        }
+    }
+    @noinline
+    fn collect(mut self, roots: [Value]) {
+        var top = 0usize
+        for v in roots
+            invariant top <= self.count
+        {
+            self.push(v, mut top)
+        }
+        while top > 0
+            invariant top <= self.count
+        {
+            top -= 1
+            let o = self.stack.add(top).load()
+            for v in o.at.peek().slots
+                invariant top <= self.count
+            {
+                self.push(v, mut top)
+            }
+        }
+        var free = LAST
+        for i in (0..self.count).rev() {
+            let cell = self.cells.add(i)
+            if cell.peek().marked != 0 {
+                cell.place().marked = 0
+                self.live += 1
+            } else {
+                cell.place().kind = free
+                free = i as u32
+            }
+        }
+        self.free = free
+        self.collections += 1
+    }
+    @inline
+    pub fn allocate(mut self, roots: [Value], kind: u32) -> Object {
+        if self.free as usize >= self.count {
+            self.collect(roots)
+            if self.free as usize >= self.count { panic("no room") }
+        }
+        let at = self.cells.add(self.free as usize)
+        self.free = at.peek().kind
+        at.store(Cell { marked: 0, kind, slots: [Value.nil(); 4] })
+        Object { at }
+    }
+}

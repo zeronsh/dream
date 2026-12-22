@@ -2,7 +2,7 @@ use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{align_of, prefetch, size_of}
 use std.mem.replace
-use std.memory.ready
+use std.memory.{inside, ready}
 use std.option.Option
 use std.sync.Confined
 use std.traits.{Clone, Copy, Eq}
@@ -13,7 +13,7 @@ use std.vec.Vec
 pub struct Ref<T> {
     cell: ptr<T>
     thread: Confined = Confined {}
-    invariant ready(cell, 1)
+    invariant ready(cell, 1) && inside(cell, 1)
 }
 
 impl<T: Copy> Ref<T> {
@@ -47,6 +47,7 @@ pub struct Cells<T> {
     first: Ref<T>
     len: usize
     invariant ready(first.cell, len)
+    invariant inside(first.cell, len)
 }
 
 impl<T: Copy> Cells<T> {

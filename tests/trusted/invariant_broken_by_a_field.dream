@@ -1,0 +1,25 @@
+@trusted
+
+use std.memory.ready
+
+struct Buffer {
+    at: ptr<u8>
+    len: usize
+    invariant ready(at, len)
+}
+
+impl Buffer {
+    fn grow(mut self) { self.len += 1 }
+    fn last(self) -> u8 {
+        if self.len == 0 { return 0 }
+        self.at.add(self.len - 1).load()
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var b = Buffer { at: Alloc.alloc(1, 1), len: 0 }
+    b.grow()
+    Out.println("{b.last()}")
+}

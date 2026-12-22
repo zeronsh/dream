@@ -1,0 +1,46 @@
+@trusted
+
+use std.memory.{owned, ready}
+
+pub struct Block {
+    at: ptr<u64>
+    invariant ready(at, 1)
+}
+
+pub struct Pool {
+    words: ptr<u64>
+    invariant ready(words, 8) && owned(words, 8)
+}
+
+impl Block {
+    fn first(self) -> u64 { self.at.load() }
+}
+
+impl Pool {
+    fn new() -> Pool
+        needs Alloc
+    {
+        let words = Alloc.alloc(64, 8).cast<u64>()
+        for i in 0..8
+            invariant ready(words, i)
+        {
+            words.add(i).store(i as u64)
+        }
+        Pool { words }
+    }
+    fn block(self) -> Block { Block { at: self.words.add(3) } }
+    fn close(move self)
+        needs Alloc
+    {
+        Alloc.free(self.words.cast<u8>(), 64, 8)
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let pool = Pool.new()
+    let block = pool.block()
+    pool.close()
+    Out.println("{block.first()}")
+}

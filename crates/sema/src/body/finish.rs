@@ -30,8 +30,8 @@ impl<'a> Fcx<'a> {
         let raw = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Ptr(_)));
         let exposed = self.body.exprs.iter().find(|x| raw(x.ty)).map(|x| x.span);
         let exposed = exposed.or_else(|| self.body.locals.iter().find(|l| raw(l.ty)).map(|l| l.span));
-        if let Some(span) = exposed {
-            self.diags.push(Diag::error("E0103", span, "raw pointers are internal to std").note("use `view T`, a slice, or an index into a collection"));
+        if let Some(span) = exposed.filter(|_| !self.cx.trusts(self.owner)) {
+            self.diags.push(Diag::error("E0103", span, "raw pointers belong into a module that begins with `@trusted`").note("elsewhere use `view T`, a slice, a `Ref`, or an index into a collection"));
         }
         let mut changed: Vec<ExprId> = vec![];
         for x in self.body.exprs.iter() {
@@ -62,9 +62,9 @@ impl<'a> Fcx<'a> {
                         t = x;
                     }
                     if let TyKind::Adt(d, _) = t.kind()
-                        && self.cx.p.defs[d].sealed
+                        && !self.cx.unsealed_for(d, self.owner)
                     {
-                        let d = Diag::error("E0103", self.body.exprs[e].span, format!("only std can change the fields of a `{}`", self.cx.p.defs[d].name));
+                        let d = Diag::error("E0103", self.body.exprs[e].span, format!("{} can change the fields of a `{}`", self.cx.who_may(d), self.cx.p.defs[d].name));
                         self.diags.push(d.note("use one of its methods"));
                         return;
                     }
@@ -181,7 +181,7 @@ impl<'a> Fcx<'a> {
             let Expr { kind, span, .. } = self.body.exprs[list];
             let (ExprKind::VecRepeat(value, _) | ExprKind::Repeat(value, _)) = kind else { continue };
             let el = self.body.exprs[value].ty;
-            if el.has(flags::ERROR) || self.is_copy(el) {
+            if el.has(flags::ERROR) || self.is_copy(el) || self.cx.p.is_empty_variant(&self.body.exprs[value]) {
                 continue;
             }
             let shown = self.show(el);

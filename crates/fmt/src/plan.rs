@@ -108,6 +108,9 @@ pub fn plan(ast: &Ast, text: &str, base: u32, raw: &[Region]) -> Plan {
     p.plan.groups.extend([nowhere; 2]);
     let spans: Vec<Span> = raw.iter().map(|r| Span::new(ast.tokens[r.start].lo, ast.tokens[r.end].lo)).collect();
     let sound = |s: Span| spans.is_empty() || !spans.iter().any(|r| r.lo <= s.lo && s.lo < r.hi);
+    if ast.trusted.is_some() {
+        p.plan.owner[0] = ROOT;
+    }
     for item in &ast.root {
         let at = ast.items[*item].tokens.start as usize;
         p.plan.owner[at] = ROOT;

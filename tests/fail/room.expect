@@ -1,0 +1,41 @@
+error[E0504]: the result would point into `r`, which ends here
+  --> tests/fail/room.dream:10:5
+   |
+ 8 |     var r: Room<u32, 8> = Room.new()
+   |         - local variable
+ 9 |     r.push(1)
+10 |     r.as_slice()
+   |     ^^^^^^^^^^^^
+   |     |
+   |     borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `seen` points into something that has changed
+  --> tests/fail/room.dream:18:5
+   |
+16 |     let seen = r.as_slice()
+   |                - `seen` points into `r` since here
+17 |     r.clear()
+   |     - `clear` may change `r` here
+18 |     seen[0]
+   |     ^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0508]: `r` is linear and is not consumed on every path
+  --> tests/fail/room.dream:22:9
+   |
+22 |     var r: Room<Ticket, 2> = Room.new()
+   |         ^
+23 |     r.push(move t)
+24 |     r.clear()
+   |     --------- still there when this path ends
+   = consume `r` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0521]: `push` may lose the `Ticket` it is given, which must be finished
+  --> tests/fail/room.dream:23:5
+   |
+23 |     r.push(move t)
+   |     ^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+4 errors; `dream explain E0504` tells more

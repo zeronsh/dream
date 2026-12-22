@@ -65,6 +65,8 @@ checked std.iter.Iter.chunks by tests/promises/broken_requirements.dream
 checked std.iter.Iter.step_by by tests/promises/broken_requirements.dream
 checked std.range.Range<T>.step_by by tests/promises/broken_requirements.dream
 checked std.refs.Cells<T>.at by tests/promises/broken_requirements.dream
+checked std.room.Room<T, N>.extend by tests/promises/broken_requirements.dream
+checked std.room.Room<T, N>.push by tests/promises/broken_requirements.dream
 checked std.slice.[T].chunks by tests/promises/broken_requirements.dream
 checked std.slice.[T].copy_from by tests/promises/broken_requirements.dream
 checked std.slice.[T].copy_within by tests/promises/broken_requirements.dream
@@ -151,6 +153,8 @@ sealed std.pattern.Matcher by std/pattern.dream
 sealed std.patternliterals.Finder by std/patternliterals.dream
 sealed std.refs.Cells by std/refs.dream
 sealed std.refs.Ref by tests/run/refs.dream, tests/fail/refs.dream
+sealed std.room.Blank by tests/fail/room_made_by_hand.dream
+sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
 sealed std.regex.Dfa by std/regex.dream
 sealed std.regex.Regex by tests/run/regex_like_python.dream
 sealed std.regex.Skip by std/regex.dream

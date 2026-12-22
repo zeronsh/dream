@@ -1350,8 +1350,8 @@ impl<'a> Fcx<'a> {
     fn check_struct_access(&mut self, d: DefId, path: ast::Path, by_defaults: bool) {
         let (def, span) = (&self.cx.p.defs[d], path.span);
         let expanded = self.ast.segs[path.segs].iter().any(|s| Cx::written_in_std(s.name.sym));
-        if def.sealed && !expanded && !by_defaults && !self.cx.in_std(self.owner) {
-            self.diags.push(Diag::error("E0103", span, format!("only std can build `{}` from its fields", def.name)).note("use one of its functions, such as `new`"));
+        if !expanded && !by_defaults && !self.cx.unsealed_for(d, self.owner) {
+            self.diags.push(Diag::error("E0103", span, format!("{} can build `{}` from its fields", self.cx.who_may(d), def.name)).note("use one of its functions, such as `new`"));
         }
         if !def.is_pub && self.cx.package_of(d) != self.cx.package_of(self.owner) {
             self.diags.push(Diag::error("E0103", span, format!("`{}` is private to its package", def.name)));

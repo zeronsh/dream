@@ -1,0 +1,269 @@
+use std.alloc.Alloc
+use std.intrinsics.{atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, watch_table}
+use std.rt.{map_memory, report}
+
+const PIECE: usize = 65536
+const PLACES: usize = 65536
+const TRIES: usize = 64
+const KEPT_WORD: usize = 131072
+const MOST_KEPT: usize = 67108864
+const EDGE: usize = 16
+const NEAR: usize = 128
+
+const ROOM: u8 = 1
+const WRITTEN: u8 = 2
+const FREED: u8 = 3
+const BEYOND: u8 = 4
+const FIRST: u8 = 8
+
+const ONES: u64 = 0x0101_0101_0101_0101
+
+fn states(at: usize, make: bool) -> usize {
+    let table = watch_table()
+    let key = at / PIECE + 1
+    let first = (key *% 0x9e37_79b9_7f4a_7c15) >> 48
+    for n in 0..TRIES {
+        let place = table.add((first + n) % PLACES * 2)
+        var found = atomic_load(place)
+        if found == 0 {
+            if !make { return 0 }
+            let (was, mine) = atomic_cas(place, 0usize, key)
+            if mine { atomic_store(place.add(1), map_memory(PIECE)) }
+            found = if mine { key } else { was }
+        }
+        if found == key {
+            loop {
+                let piece = atomic_load(place.add(1))
+                if piece != 0 { return piece + at % PIECE }
+            }
+        }
+    }
+    0
+}
+
+fn mark(at: usize, size: usize, state: u8, make: bool) {
+    var (from, left) = (at, size)
+    while left > 0 {
+        let n = min(left, PIECE - from % PIECE)
+        let s = states(from, make)
+        if s != 0 { ptr_set(int_to_ptr<u8>(s), state, n) }
+        from +%= n
+        left -= n
+    }
+}
+
+fn state(at: usize) -> u8 {
+    let s = states(at, false)
+    if s == 0 { 0 } else { int_to_ptr<u8>(s).load() }
+}
+
+fn wrong(at: usize, size: usize, room: bool) -> u8 {
+    var (from, left) = (at, size)
+    while left > 0 {
+        let n = min(left, PIECE - from % PIECE)
+        let s = states(from, false)
+        var i = 0usize
+        while s != 0 && i < n {
+            if (s + i) % 8 == 0 && n - i >= 8 {
+                let x = int_to_ptr<u64>(s + i).load()
+                let bad = (x >> 2 | x & (x >> 1) | if room { 0 } else { x }) & ONES
+                if bad == 0 {
+                    i += 8
+                    continue
+                }
+            }
+            let x = int_to_ptr<u8>(s + i).load() & 7
+            if x > WRITTEN || !room && x == ROOM { return x }
+            i += 1
+        }
+        from +%= n
+        left -= n
+    }
+    0
+}
+
+fn fill(at: usize, size: usize) {
+    var (from, left) = (at, size)
+    while left > 0 {
+        let n = min(left, PIECE - from % PIECE)
+        let s = states(from, false)
+        var i = 0usize
+        while s != 0 && i < n {
+            if (s + i) % 8 == 0 && n - i >= 8 {
+                let p = int_to_ptr<u64>(s + i)
+                let x = p.load()
+                p.store(x & ONES << 3 | ((x | x >> 1) & ONES) << 1)
+                i += 8
+            } else {
+                let p = int_to_ptr<u8>(s + i)
+                let x = p.load()
+                p.store(x & FIRST | (x | x >> 1) % 2 * WRITTEN)
+                i += 1
+            }
+        }
+        from +%= n
+        left -= n
+    }
+}
+
+@cold
+@noinline
+fn tell(what: str, size: usize, state: u8) -> bool {
+    let why = match state {
+        ROOM => "that nothing was written to"
+        FREED => "that were freed"
+        _ => "past the end of their object"
+    }
+    report("{what} {size} bytes {why}")
+    false
+}
+
+@cold
+@noinline
+fn tell_place(at: usize, align: usize) -> bool {
+    if at < 4096 {
+        report("a pointer to address {at}, where nothing is")
+    } else {
+        report("a pointer to address {at}, which is no multiple of {align}")
+    }
+    false
+}
+
+@lang("watch.aligned")
+@noinline
+fn aligned(at: usize, align: usize) -> bool {
+    if at & (align - 1) == 0 { return true }
+    tell_place(at, align)
+}
+
+@lang("watch.reads")
+@noinline
+fn reads(at: usize, size: usize, align: usize) -> bool {
+    if size == 0 { return true }
+    if at < 4096 || at & (align - 1) != 0 { return tell_place(at, align) }
+    let bad = wrong(at, size, false)
+    bad == 0 || tell("reading", size, bad)
+}
+
+@lang("watch.writes")
+@noinline
+fn writes(at: usize, size: usize, align: usize) -> bool {
+    if size == 0 { return true }
+    if at < 4096 || at & (align - 1) != 0 { return tell_place(at, align) }
+    let bad = wrong(at, size, true)
+    if bad != 0 { return tell("writing", size, bad) }
+    fill(at, size)
+    true
+}
+
+@lang("watch.within")
+@noinline
+fn within(at: usize, size: usize) -> bool {
+    if size == 0 { return true }
+    let bad = if size > 1 << 47 {
+        BEYOND
+    } else if size <= 2 * NEAR {
+        wrong(at, size, true)
+    } else {
+        max(wrong(at, NEAR, true), wrong(at + size - NEAR, NEAR, true))
+    }
+    bad == 0 || tell("going over", size, bad)
+}
+
+@lang("watch.apart")
+@noinline
+fn apart(a: usize, b: usize, size: usize) -> bool {
+    if a -% b >= size && b -% a >= size { return true }
+    report("copying {size} bytes onto themselves")
+    false
+}
+
+@lang("watch.below")
+@noinline
+fn below(at: usize, size: usize, most: usize) -> bool {
+    let value = match size {
+        1 => int_to_ptr<u8>(at).load() as usize
+        2 => int_to_ptr<u16>(at).load() as usize
+        _ => int_to_ptr<u32>(at).load() as usize
+    }
+    if value <= most && !(most == 0x10_ffff && value >= 0xd800 && value < 0xe000) { return true }
+    report("reading {value} as a type that has no such value")
+    false
+}
+
+@lang("watch.owned")
+@noinline
+fn owned(at: usize, size: usize) -> bool {
+    let first = state(at)
+    if first == 0 { return true }
+    if first == FREED {
+        report("freeing {size} bytes a second time")
+        return false
+    }
+    if first & FIRST != 0 && wrong(at, size, true) == 0 && state(at +% size) & 7 == BEYOND { return true }
+    report("freeing {size} bytes that are not what was allocated")
+    false
+}
+
+@lang("watch.alloc")
+@noinline
+fn alloc(size: usize, align: usize) -> ptr<u8>
+    needs Alloc
+{
+    let p = Alloc.alloc(size + EDGE, align)
+    let at = p.address()
+    mark(at, size, ROOM, true)
+    mark(at + size, EDGE, BEYOND, true)
+    let first = states(at, false)
+    if first != 0 {
+        let s = int_to_ptr<u8>(first)
+        s.store(s.load() | FIRST)
+    }
+    p
+}
+
+@lang("watch.free")
+@noinline
+fn free(p: ptr<u8>, size: usize, align: usize)
+    needs Alloc
+{
+    let at = p.address()
+    if state(at) == 0 {
+        Alloc.free(p, size, align)
+        return
+    }
+    let kept = watch_table().add(KEPT_WORD)
+    if atomic_load(kept) < MOST_KEPT {
+        atomic_add(kept, size + EDGE)
+        mark(at, size + EDGE, FREED, false)
+    } else {
+        mark(at, size + EDGE, 0, false)
+        Alloc.free(p, size + EDGE, align)
+    }
+}
+
+@lang("watch.grow")
+@noinline
+fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
+    needs Alloc
+{
+    let to = alloc(new, align)
+    let (a, b) = (p.address(), to.address())
+    let n = min(old, new)
+    to.copy_from(p, n)
+    for i in 0..n {
+        let (from, onto) = (state(a + i), states(b + i, false))
+        if onto != 0 {
+            let s = int_to_ptr<u8>(onto)
+            s.store(s.load() & FIRST | if from & 7 == ROOM { ROOM } else { WRITTEN })
+        }
+    }
+    free(p, old, align)
+    to
+}
+
+@internal
+@noinline
+pub fn forget(at: usize, size: usize) {
+    mark(at, size, 0, false)
+}

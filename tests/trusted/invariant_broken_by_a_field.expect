@@ -1,0 +1,3 @@
+== check E0714 12
+== debug panic: reading 1 bytes that nothing was written to
+== interp panic: reading 1 bytes that nothing was written to

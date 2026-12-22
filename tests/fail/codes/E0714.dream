@@ -1,0 +1,20 @@
+@trusted
+
+use std.memory.ready
+
+fn total(p: ptr<u32>, len: usize) -> u32
+    requires ready(p, len)
+{
+    var sum = 0u32
+    for i in 0..=len { sum +%= p.add(i).load() }
+    sum
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(8, 4).cast<u32>()
+    p.store(1)
+    p.add(1).store(2)
+    Out.println("{total(p, 2)}")
+}

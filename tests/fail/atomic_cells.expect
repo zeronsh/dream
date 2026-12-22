@@ -40,12 +40,12 @@ error[E0103]: only std can build `Atomics` from its fields
   |                                                 ^^^^^^^
   = use one of its functions, such as `new`
 
-error[E0103]: raw pointers are internal to std
+error[E0103]: raw pointers belong into a module that begins with `@trusted`
  --> tests/fail/atomic_cells.dream:7:66
   |
 7 | fn by_hand(all: Atomics<u32>) -> Atomics<u32> { Atomics { first: all.first, len: all.len + 1 } }
   |                                                                  ^^^^^^^^^
-  = use `view T`, a slice, or an index into a collection
+  = elsewhere use `view T`, a slice, a `Ref`, or an index into a collection
 
 error[E0504]: the result uses memory that is freed when this `provide` block ends
   --> tests/fail/atomic_cells.dream:11:5

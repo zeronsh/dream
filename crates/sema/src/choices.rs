@@ -80,7 +80,7 @@ impl Cx<'_> {
         }
         let kinds = [(VAL, n.val), (TY, n.ty), (MODULE, n.module)];
         let d = kinds.into_iter().find(|(k, d)| ns & k != 0 && d.is_some())?.1;
-        (!self.p.defs[d].internal || self.in_std(home)).then(|| Choice::of(name, Meaning::Def(d), distance))
+        self.may_use(d, home).then(|| Choice::of(name, Meaning::Def(d), distance))
     }
     pub fn names_around(&self, mut s: ScopeId, ns: u8) -> Vec<Choice> {
         let home = self.scopes[s].module;

@@ -51,7 +51,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if let Some((def, args)) = self.unmet(e, method, targs) {
                     self.check_requirements(def, args, &mut ops);
                 }
-                self.call_handler(node, method, targs, ops, l, dst, on_fail)
+                match self.watched_allocation(service, method, ops, l, dst) {
+                    Ok(r) => r,
+                    Err(ops) => self.call_handler(node, method, targs, ops, l, dst, on_fail),
+                }
             }
             Callee::Value(v) => {
                 let vl = self.lay_of(v);

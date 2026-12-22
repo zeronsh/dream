@@ -40,6 +40,9 @@ impl Ledger {
             if !new.is_empty() && !accept {
                 let instead = left.first().map_or(String::new(), |x| format!(", where `{x}` is recorded"));
                 diags.extend(new.iter().map(|a| {
+                    if a.raw {
+                        return unproven(a, "E0714", format!("`{site}` needs `{}`, which is not proven{instead}", a.what)).note("state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption");
+                    }
                     let d = Diag::error("E0709", a.span, "this assumption is not in `dream.assume`");
                     d.note(format!("`{site}` assumes `{}`{instead}: prove it, or run with `--accept-assume` to record it", a.what))
                 }));
@@ -51,4 +54,31 @@ impl Ledger {
         }
         diags
     }
+}
+
+const MEANINGS: &[(&str, &str)] = &[
+    ("within(", "the places of the pointer up to there belong to one object that is alive"),
+    ("inside(", "the places belong to one object that is alive and may be written now: nobody holds a view of them"),
+    ("ready(", "the places belong to one object that is alive, and hold values of this type"),
+    ("owned(", "the memory was allocated with this size and is not freed yet"),
+    ("apart(", "the two parts of memory have no place in common"),
+    ("alone(", "nobody else reads or writes the places while they are lent"),
+    ("aligned(", "the address is a multiple of what the type needs"),
+    ("carried(", "the memory holds what the other one held"),
+    ("is_text(", "the bytes are UTF-8"),
+];
+fn unproven(a: &Assumption, code: &'static str, message: String) -> Diag {
+    let mut d = Diag::error(code, a.span, message);
+    for (name, meaning) in MEANINGS.iter().filter(|m| a.what.as_str().contains(m.0)) {
+        d = d.note(format!("`{})` says that {meaning}", name.trim_end_matches('(').to_owned() + "(..."));
+    }
+    d
+}
+
+pub fn refused(p: &Program, assumptions: &[Assumption], modules: &[String]) -> Vec<Diag> {
+    let within = |a: &&Assumption| {
+        let path = p.path(a.owner);
+        !path.starts_with("std.") && (modules.is_empty() || modules.iter().any(|m| path.strip_prefix(m.as_str()).is_some_and(|rest| rest.starts_with('.'))))
+    };
+    assumptions.iter().filter(within).map(|a| unproven(a, "E0715", format!("`{}` rests on `{}`, which is not proven, and this build allows no assumptions", p.path(a.owner), a.what))).collect()
 }

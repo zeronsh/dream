@@ -98,7 +98,7 @@ impl Tables {
         let proofs = store.as_ref().map(Proofs);
         dream_prove::prove_and_keep(program, prove_options(o, first), proofs.as_ref().map(|c| c as _));
         let program: &'static Program = program;
-        let recorded = dream_lower::lower_recorded(program, sources, lower_options(o))?;
+        let recorded = dream_lower::lower_recorded(program, sources, lower_options(o, program))?;
         let module = &recorded.module;
         let code: Vec<_> = par_map(module.bodies.len(), 8, |i| {
             let id = FuncId(i as u32);

@@ -283,8 +283,8 @@ pub fn arranged(ty: Ty, fields: &[Lay], ordered: bool, align: u32) -> Layout {
     p.align = p.align.max(align);
     placed(ty, fields, p)
 }
-pub fn opaque_bytes(ty: Ty, size: u64) -> Layout {
-    Layout { size, ssa: size == 0, kind: Kind::Struct(Box::default()), ..empty(ty, false) }
+pub fn opaque_bytes(ty: Ty, size: u64, align: u32) -> Layout {
+    Layout { size, align, ssa: size == 0, kind: Kind::Struct(Box::default()), ..empty(ty, false) }
 }
 fn place_in_order(fields: &[Lay]) -> Placed {
     let mut p = Placed { offs: vec![], size: 0, align: 1 };

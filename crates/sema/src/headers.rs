@@ -70,7 +70,13 @@ impl Cx<'_> {
             found.extend(ds.into_iter().map(|x| (d, x)));
             match h {
                 Head::None => {}
-                Head::Adt(a) => drop(self.p.adts.insert(d, a)),
+                Head::Adt(a) => {
+                    let fields = || a.variants.iter().flat_map(|v| &v.fields);
+                    if self.trusts(d) && fields().any(|f| self.p.holds_memory(f.ty)) {
+                        self.p.defs[d].sealed = true;
+                    }
+                    self.p.adts.insert(d, a);
+                }
                 Head::Trait(t) => drop(self.p.traits.insert(d, t)),
                 Head::Service(s) => drop(self.p.services.insert(d, s)),
                 Head::Impl(i, root) => {
@@ -369,7 +375,7 @@ impl Cx<'_> {
                     TypeRes::Error => {}
                     _ => {
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
-                            if Some(&t.def) == self.p.lang.items.get(&sym::COPY) {
+                            if Some(&t.def) == self.p.lang.items.get(&sym::COPY) && !(self.trusts(d) && self_ty.as_adt().is_some_and(|(s, _)| self.module_of(s) == self.module_of(d))) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
                             } else if t.def == self.lang.owned && self.lang.owned.is_some() {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Owned` cannot be implemented by hand").note(crate::owned::RULE).note("remove this `impl`: where the type borrows nothing, the bound holds already"));

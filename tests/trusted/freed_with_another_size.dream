@@ -1,0 +1,9 @@
+@trusted
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(64, 8)
+    Alloc.free(p, 32, 8)
+    Out.println("freed")
+}

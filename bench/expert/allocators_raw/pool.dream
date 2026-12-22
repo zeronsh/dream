@@ -1,0 +1,75 @@
+@trusted
+
+use std.intrinsics.align_of
+use std.memory.{inside, ready}
+
+const CLASSES: usize = 17
+
+pub struct Block {
+    at: ptr<u64>
+    class: usize
+    invariant ready(at, 2) && inside(at, 2)
+    invariant class < 17
+}
+
+pub struct Pool {
+    lists: [u64; 17] = [0xffff_ffff_ffff_ffff; 17]
+    words: ptr<u64>
+    count: usize
+    used: usize = 0
+    invariant ready(words, count) && inside(words, count)
+}
+
+impl Block {
+    @inline
+    pub fn first(self) -> u64 { self.at.load() }
+    @inline
+    pub fn second(self) -> u64 { self.at.add(1).load() }
+}
+
+impl Pool {
+    pub fn new(count: usize) -> Pool
+        needs Alloc
+        requires count < 0x1000_0000_0000
+    {
+        let words = Alloc.alloc(count * 8, align_of<u64>()).cast<u64>()
+        for i in 0..count
+            invariant ready(words, i)
+        {
+            words.add(i).store(0)
+        }
+        Pool { words, count }
+    }
+    @inline
+    fn block(self, start: usize, class: usize, first: u64, second: u64) -> Block
+        requires start < self.count && self.count - start >= 2 && class < 17
+    {
+        let at = self.words.add(start)
+        at.store(first)
+        at.add(1).store(second)
+        Block { at, class }
+    }
+    @inline
+    pub fn take(mut self, class: usize, first: u64, second: u64) -> Block
+        requires class >= 1 && class < 17
+    {
+        let free = self.lists[class] as usize
+        if free < self.count && self.count - free >= 2 {
+            self.lists[class] = self.words.add(free).load()
+            return self.block(free, class, first, second)
+        }
+        let start = self.used
+        if start >= self.count || self.count - start < class * 2 { panic("no room") }
+        self.used = start + class * 2
+        self.block(start, class, first, second)
+    }
+    @inline
+    pub fn give(mut self, move b: Block) {
+        b.at.store(self.lists[b.class])
+        self.lists[b.class] = (b.at.address() -% self.words.address()) as u64 / 8
+    }
+    @inline
+    pub fn used(self) -> usize { self.used }
+    @inline
+    pub fn back_to(mut self, used: usize) { self.used = used }
+}

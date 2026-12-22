@@ -1,0 +1,20 @@
+use std.intrinsics.slice_ptr
+use std.memory.Keeps
+
+struct Place {
+    at: ptr<u32>
+}
+
+@shared
+struct Kept {
+    count: u32
+}
+
+fn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }
+
+@trusted
+fn main()
+    needs Out
+{
+    Out.println("{first([1])}")
+}

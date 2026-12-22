@@ -581,7 +581,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             reads.push(Read::line(at));
         }
     }
-    let Some(lowered) = timings.phase("lower", || lowered.redo(program, sources, lower_options(o), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
+    let Some(lowered) = timings.phase("lower", || lowered.redo(program, sources, lower_options(o, program), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
     let functions = lowered.functions;
     timings.work(functions.len(), "functions");
     for (f, body) in &functions {

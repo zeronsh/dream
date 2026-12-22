@@ -106,6 +106,13 @@ fn a_signature_without_a_body_keeps_the_braces_of_its_patterns() {
 }
 
 #[test]
+fn the_mark_of_a_trusted_module_stands_alone() {
+    becomes("  @trusted\nuse a.b\nfn c() {}\n", "@trusted\n\nuse a.b\n\nfn c() {}\n");
+    becomes("@trusted\n// c\nfn c() {}", "@trusted\n\n// c\nfn c() {}\n");
+    becomes("\n  @trusted\n\n\n", "@trusted\n");
+}
+
+#[test]
 fn text_is_never_touched() {
     stays("fn a() { f(r\"a  b\", b\"x\\n\", '\\'') }\n");
     becomes("fn a() {\nlet s = \"one\n  two {x}\n three\"\nb\n}\n", "fn a() {\n    let s = \"one\n  two {x}\n three\"\n    b\n}\n");

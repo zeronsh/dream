@@ -456,8 +456,8 @@ impl Cx<'_> {
                 t
             }
             TypeRes::Builtin(name) => {
-                if name == sym::PTR && !self.in_std(self.scopes[env.scope].module) {
-                    s.diags.push(Diag::error("E0103", p.span, "raw pointers are internal to std").note("use `view T`, a slice, or an index into a collection"));
+                if name == sym::PTR && !self.in_std(self.scopes[env.scope].module) && !self.trusts(self.scopes[env.scope].module) {
+                    s.diags.push(Diag::error("E0103", p.span, "raw pointers belong into a module that begins with `@trusted`").note("elsewhere use `view T`, a slice, a `Ref`, or an index into a collection"));
                     return Ty::ERROR;
                 }
                 let args = &a.generic_args[last.args];

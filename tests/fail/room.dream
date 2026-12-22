@@ -1,0 +1,27 @@
+use std.room.Room
+
+linear struct Ticket {
+    number: u32
+}
+
+fn kept_too_long() -> [u32] {
+    var r: Room<u32, 8> = Room.new()
+    r.push(1)
+    r.as_slice()
+}
+
+fn changed_while_seen() -> u32 {
+    var r: Room<u32, 8> = Room.new()
+    r.push(1)
+    let seen = r.as_slice()
+    r.clear()
+    seen[0]
+}
+
+fn lost(move t: Ticket) {
+    var r: Room<Ticket, 2> = Room.new()
+    r.push(move t)
+    r.clear()
+}
+
+fn main() {}

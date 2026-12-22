@@ -1,0 +1,41 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{inside, owned, ready}
+
+pub struct Stack<T> {
+    items: ptr<T>
+    len: usize
+    room: usize
+    invariant len <= room
+    invariant owned(items, room) && inside(items, room) && ready(items, len)
+}
+
+impl<T: Copy> Stack<T> {
+    pub fn new(room: usize) -> Stack<T>
+        needs Alloc
+        requires room > 0
+        ensures result.len == 0 && result.room == room
+    {
+        let items = Alloc.alloc(room * size_of<T>(), align_of<T>()).cast<T>()
+        Stack { items, len: 0, room }
+    }
+    pub fn push(mut self, value: T) -> bool {
+        if self.len == self.room { return false }
+        self.items.add(self.len).store(value)
+        self.len += 1
+        true
+    }
+    pub fn pop(mut self) -> T? {
+        if self.len == 0 { return None }
+        self.len -= 1
+        Some(self.items.add(self.len).load())
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var s: Stack<u32> = Stack.new(2)
+    Out.println("{s.push(4)} {s.push(5)} {s.push(6)} {s.pop():?} {s.len}")
+}

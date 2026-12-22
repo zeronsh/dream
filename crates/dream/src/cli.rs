@@ -160,6 +160,7 @@ pub struct Options {
     pub count_checks: bool,
     pub validate: bool,
     pub accept_assume: bool,
+    pub no_assume: Option<Vec<String>>,
     pub check_only: bool,
     pub words: Vec<String>,
     pub search: bool,
@@ -221,6 +222,7 @@ const MORE_OPTIONS: &str = "more options:
   --no-cache        neither read nor write the definition store
   --all             for `check`: also report errors in unused parts of std
   --accept-assume   record every `assume` of the program in `dream.assume`
+  --no-assume[=MODULE,..]   refuse what is assumed and not proven, in the whole program or in these modules and folders
   --check-proofs    let a second, independent checker verify every proof
   --check-facts     test at run time everything that was proven (with -O: before optimizing)
   --count-checks    for `run`: count how often each remaining check runs
@@ -352,6 +354,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         count_checks: false,
         validate: false,
         accept_assume: false,
+        no_assume: None,
         check_only: false,
         words: vec![],
         search: false,
@@ -400,7 +403,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -470,6 +473,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--count-checks" if command == Command::Run => o.count_checks = true,
             "--validate" => o.validate = true,
             "--accept-assume" => o.accept_assume = true,
+            "--no-assume" => o.no_assume = Some(inline.iter().flat_map(|all| all.split(',')).map(str::to_owned).collect()),
             _ => return Err(format!("unknown option `{name}`")),
         }
     }

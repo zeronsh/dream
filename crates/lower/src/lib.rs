@@ -24,6 +24,7 @@ mod scan;
 mod show;
 mod ssa;
 mod text;
+mod watch;
 
 pub use cx::Opts;
 use cx::{Cx, InstKey, Part, StackNeeds};

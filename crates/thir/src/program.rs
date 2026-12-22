@@ -32,6 +32,9 @@ pub struct Def {
     pub is_pub: bool,
     pub internal: bool,
     pub sealed: bool,
+    pub trusted: bool,
+    pub raw: bool,
+    pub shared: bool,
     pub hash: Hash128,
 }
 
@@ -406,6 +409,7 @@ pub struct Assumption {
     pub span: Span,
     pub owner: DefId,
     pub what: Symbol,
+    pub raw: bool,
 }
 
 pub trait Bodies: Sync {
@@ -427,7 +431,7 @@ impl Bodies for Program {
     }
 }
 
-pub const MEMORY_STATES: [&str; 9] = ["inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
+pub const MEMORY_STATES: [&str; 10] = ["within", "inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
 
 impl Program {
     pub fn reserve(&mut self, defs: usize) {
@@ -471,6 +475,25 @@ impl Program {
     }
     pub fn sig(&self, d: DefId) -> &FnSig {
         &self.fns[&d]
+    }
+    pub fn holds_memory(&self, t: Ty) -> bool {
+        let keeps = self.lang.items.get(&dream_base::sym::KEEPS_TYPE).copied();
+        t.any(&mut |x| matches!(x.kind(), TyKind::Ptr(_)) || matches!(x.kind(), TyKind::Adt(d, _) if Some(d) == keeps))
+    }
+    pub fn is_handle(&self, d: DefId) -> bool {
+        self.is_trusted(d) && self.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| self.holds_memory(f.ty)))
+    }
+    pub fn is_empty_variant(&self, e: &crate::Expr) -> bool {
+        matches!(e.kind, crate::ExprKind::Adt { fields, base, .. } if fields.is_empty() && base.is_none()) && e.ty.as_adt().is_some_and(|(d, _)| self.adts[&d].is_enum && !self.adts[&d].linear)
+    }
+    pub fn module_of(&self, mut d: DefId) -> DefId {
+        while self.defs[d].kind != DefKind::Module && self.defs[d].parent.is_some() {
+            d = self.defs[d].parent;
+        }
+        d
+    }
+    pub fn is_trusted(&self, d: DefId) -> bool {
+        self.defs[self.module_of(d)].trusted
     }
     pub fn is_std(&self, d: DefId) -> bool {
         let mut at = d;
@@ -539,6 +562,9 @@ impl Program {
     pub fn body(&self, d: DefId) -> Option<&Body> {
         self.changeable.note(d);
         self.contract(d)
+    }
+    pub fn trusts(&self) -> bool {
+        self.defs.iter().any(|d| d.trusted)
     }
     pub fn states_of_memory(&self, d: DefId) -> bool {
         MEMORY_STATES.contains(&self.defs[d].name.as_str()) && self.lang.items.get(&self.defs[d].name) == Some(&d)

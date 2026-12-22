@@ -1,0 +1,12 @@
+@trusted
+
+use std.intrinsics.ptr_eq_bytes
+
+fn main()
+    needs Out, Alloc
+{
+    let (a, b) = (Alloc.alloc(4, 1), Alloc.alloc(8, 1))
+    for i in 0..4 { a.add(i).store(1) }
+    for i in 0..8 { b.add(i).store(1) }
+    Out.println("{ptr_eq_bytes(a, b, 8)}")
+}

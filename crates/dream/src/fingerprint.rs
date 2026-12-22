@@ -13,6 +13,7 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
     h.str(o.cpu.as_str()).str(o.target.name());
     h.u64(if o.command == Command::Fix { Command::Check } else { o.command } as u64).u64((o.engine == Engine::Optimizing) as u64).u64(o.strip as u64).u64(o.debug_info.map_or(2, |d| d as u64));
     h.u64(o.check_all as u64).u64(o.check_proofs as u64).u64(o.accept_assume as u64 | (o.check_facts as u64) << 1).u64(diagnostics::style());
+    h.u64(o.no_assume.is_some() as u64).str(&o.no_assume.iter().flatten().map(|m| format!("{m},")).collect::<String>());
     for path in [std::env::current_dir().ok()?.as_path(), root, output] {
         h.bytes(path.as_os_str().as_bytes());
     }

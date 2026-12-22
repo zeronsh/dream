@@ -1,0 +1,16 @@
+@trusted
+
+use std.intrinsics.addr_of
+
+enum Color {
+    Red
+    Green
+}
+
+fn main()
+    needs Out
+{
+    let x = 2u8
+    let c = addr_of(x).cast<Color>().load()
+    Out.println("{if c is Red { 1 } else { 2 }}")
+}

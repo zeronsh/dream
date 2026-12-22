@@ -24,9 +24,9 @@ macro_rules! arenas {
                 self.tokens.put(by.tokens as usize, tokens.iter().map(|t| if t.kind.is_open() { Token { val: t.val + by.tokens, ..*t } } else { *t }));
                 $(self.$arena.put(by.$arena as usize, a.$arena.raw.iter().map(|x| x.moved(by)));)*
             }
-            fn finish(self, file: FileIdOpt, sites: Vec<u32>, root: Vec<ItemId>) -> Ast {
+            fn finish(self, file: FileIdOpt, trusted: Option<Span>, sites: Vec<u32>, root: Vec<ItemId>) -> Ast {
                 let tokens = self.tokens.finish();
-                Ast { damaged: Span::NONE, strays: 0, file, sites, root, written: tokens.len(), tokens, $($arena: from_raw(self.$arena.finish())),* }
+                Ast { damaged: Span::NONE, strays: 0, file, trusted, sites, root, written: tokens.len(), tokens, $($arena: from_raw(self.$arena.finish())),* }
             }
         }
     };
@@ -193,13 +193,13 @@ impl Ast {
             sites.extend(p.sites.iter().map(|s| s + by.tokens));
             root.extend(p.root.iter().map(|i| i.moved(by)));
         }
-        let file = parts[0].file;
+        let (file, trusted) = (parts[0].file, parts[0].trusted);
         let last = parts.len() - 1;
         let parts: Vec<std::sync::Mutex<Option<Ast>>> = parts.into_iter().map(|p| std::sync::Mutex::new(Some(p))).collect();
         par_map_large(parts.len(), |i| {
             let part = parts[i].lock().unwrap().take().expect("a part is joined once");
             whole.put(&part, &at[i], i == last);
         });
-        whole.finish(file, sites, root)
+        whole.finish(file, trusted, sites, root)
     }
 }

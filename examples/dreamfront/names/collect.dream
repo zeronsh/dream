@@ -1,13 +1,13 @@
 use arena.{List, Pool}
 use diag.{Diag, Report}
 use names.world.{
-    BlockKey, Def, DefId, DefKind, Entry, Marked, Miss, Module, ModuleId, Scope, ScopeId, TYPE, Use,
-    VALUE, MODULE, VARIANT, World
+    Audience, BlockKey, Def, DefId, DefKind, Entry, Marked, Miss, Module, ModuleId, Scope, ScopeId,
+    TYPE, Use, VALUE, MODULE, VARIANT, World
 }
 use source.{Source, Span}
-use symbol.{DERIVE, Names, Symbol}
+use symbol.{DERIVE, Names, Symbol, TRUSTED}
 use syntax.ast.{Ast, Attribute, ExprId, Flavor, Item, ItemId, Name, UseTree}
-use syntax.items.{ATTRIBUTES, STD_ATTRIBUTES}
+use syntax.items.{ATTRIBUTES, STD_ATTRIBUTES, TRUSTED_ATTRIBUTES}
 
 const DERIVES: [str; 8] = ["Clone", "Debug", "Default", "Display", "Eq", "Hash", "Ord", "Json"]
 
@@ -31,6 +31,8 @@ pub fn collect(move trees: Vec<Ast>, files: [Source]) -> World
     }
     for file in 0..w.trees.len {
         let scope = w.scope_of(w.homes[file])
+        let is_trusted = w.trees[file].is_trusted
+        w.modules.change(w.scopes.at(scope).module, |mut m| { m.is_trusted = is_trusted })
         for id in w.trees[file].root.clone() { w.item(file, id, scope, true) }
         w.local_items(file, scope)
     }
@@ -59,6 +61,7 @@ impl World {
             parent,
             scope,
             in_std: path == "std" || path.starts_with("std."),
+            is_trusted: false,
             open: false
         })
         self.scopes.change(scope, |mut s| { s.module = id })
@@ -128,13 +131,13 @@ impl World {
                 return
             }
         }
-        let internal = self.attributes(file, it, scope)
+        let for_whom = self.attributes(file, it, scope)
         if binds {
             let d = self.defs.push(Def {
                 kind,
                 name: it.name,
                 is_pub: it.is_pub,
-                internal,
+                for_whom,
                 module,
                 file,
                 item: id
@@ -160,26 +163,31 @@ impl World {
         }
     }
 
-    fn attributes(mut self, file: usize, it: Item, scope: ScopeId) -> bool
+    fn attributes(mut self, file: usize, it: Item, scope: ScopeId) -> Audience
         needs Alloc, Names, Report
     {
-        if it.attributes.is_empty() { return false }
+        if it.attributes.is_empty() { return Everyone }
         let all: Vec<Attribute> = self.trees[file].attributes.of(it.attributes).to_vec()
         let module = self.scopes.at(scope).module
         let in_std = self.modules.at(module).in_std
         let derives = all.iter().any(|a| a.name.symbol == DERIVE)
-        var internal = false
+        var is_internal = false
+        var is_raw = false
         for a in all {
             let text = Names.text(a.name.symbol)
             if STD_ATTRIBUTES.contains(text) {
-                if !in_std {
+                let trusts = self.trees[file].is_trusted && TRUSTED_ATTRIBUTES.contains(text)
+                if !in_std && !trusts {
                     Report.add(Diag.error(
                         104,
                         a.name.span,
                         "`@{text}` can only be used inside std"
                     ))
                 }
-                internal |= text == "internal"
+                is_internal |= text == "internal"
+                is_raw |= text == "raw"
+            } else if a.name.symbol == TRUSTED {
+                Report.add(Diag.error(104, a.name.span, "`@trusted` marks a whole module"))
             } else if a.name.symbol == DERIVE {
                 if self.derives_unknown(file, a) {
                     self.modules.change(module, |mut m| { m.open = true })
@@ -188,7 +196,7 @@ impl World {
                 self.attributes.push(Marked { name: a.name, scope })
             }
         }
-        internal
+        if !is_internal { Everyone } else if is_raw { Trusted } else { Std }
     }
     fn own_attributes(mut self)
         needs Alloc, Names, Report
@@ -390,7 +398,7 @@ impl World {
             let all = self.entry(self.scope_of(at), name.symbol)
             let e = if at == home { all } else { all.only_exported() }
             if i + 1 == path.len {
-                if self.is_internal(e, home) { fail Internal(name) }
+                self.check_audience(e, name, home)?
                 if !e.is_empty() { return e }
             } else if e.module.is_some() {
                 at = e.module

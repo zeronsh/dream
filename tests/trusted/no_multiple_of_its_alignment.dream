@@ -1,0 +1,10 @@
+@trusted
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(16, 8)
+    for i in 0..16 { p.add(i).store(1) }
+    let odd = p.add(1).cast<u64>()
+    Out.println("{odd.load()}")
+}

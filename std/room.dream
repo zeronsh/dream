@@ -1,0 +1,155 @@
+use std.fmt.{Debug, Fmt}
+use std.intrinsics.{
+    addr_of, addr_of_mut, blank, loose_cast, mut_slice_from_raw, slice_from_raw, slice_ptr
+}
+use std.traits.{Clone, Copy, Eq}
+
+@lang("Blank")
+@sealed
+struct Blank<T, const N: usize> {
+    held: [T; N]
+}
+
+@sealed
+pub struct Room<T, const N: usize> {
+    places: Blank<T, N>
+    count: usize
+    invariant count <= N
+}
+
+impl<T, const N: usize> Room<T, N> {
+    @inline
+    pub fn new() -> Room<T, N>
+        ensures result.count == 0
+    {
+        Room { places: blank<Blank<T, N>>(), count: 0 }
+    }
+    @inline
+    pub fn len(self) -> usize
+        ensures result == self.count
+    {
+        self.count
+    }
+    @inline
+    pub fn is_empty(self) -> bool
+        ensures result == (self.count == 0)
+    {
+        self.count == 0
+    }
+    @inline
+    pub fn left(self) -> usize
+        ensures result == N - self.count
+    {
+        N - self.count
+    }
+    @inline
+    fn from(mut self, at: usize) -> ptr<T>
+        requires at <= N
+        ensures self.count == old(self.count)
+    {
+        loose_cast<Blank<T, N>, T>(addr_of_mut(mut self.places)).add(at)
+    }
+    @inline
+    @checked
+    pub fn push(mut self, move value: T)
+        requires self.count < N
+        ensures self.count == old(self.count) + 1
+    {
+        self.from(self.count).store(move value)
+        self.count += 1
+    }
+    @inline
+    pub fn pop(mut self) -> T?
+        ensures result is Some(_) implies self.count == old(self.count) - 1
+    {
+        if self.count == 0 { return None }
+        self.count -= 1
+        Some(self.from(self.count).load())
+    }
+    @inline
+    pub fn clear(mut self)
+        ensures self.count == 0
+    {
+        self.count = 0
+    }
+    @inline
+    pub fn truncate(mut self, len: usize)
+        ensures self.count <= len
+    {
+        if len < self.count { self.count = len }
+    }
+    @inline
+    @checked
+    pub fn extend(mut self, items: [T])
+        where T: Copy
+        requires items.len <= N - self.count
+        ensures self.count == old(self.count) + items.len
+    {
+        self.from(self.count).copy_from(slice_ptr(items), items.len)
+        self.count += items.len
+    }
+    fn copied(self) -> Room<T, N>
+        where T: Clone
+        needs Alloc
+    {
+        var out: Room<T, N> = Room.new()
+        for x in self.as_slice() { out.push(x.clone()) }
+        out
+    }
+    @inline
+    pub fn as_slice(self) -> [T]
+        ensures result.len == self.count
+    {
+        slice_from_raw(loose_cast<Blank<T, N>, T>(addr_of(self.places)), self.count)
+    }
+    @inline
+    pub fn change_slice(mut self) -> mut [T]
+        ensures result.len == old(self.count)
+    {
+        let n = self.count
+        mut_slice_from_raw(self.from(0), n)
+    }
+}
+
+impl<T: Clone, const N: usize> Clone for Room<T, N> {
+    fn clone(self) -> Room<T, N>
+        needs Alloc
+    {
+        self.copied()
+    }
+}
+
+impl<T: Debug, const N: usize> Debug for Room<T, N> {
+    fn debug(self, mut out: Fmt) { self.as_slice().debug(mut out) }
+}
+
+impl<T: Eq, const N: usize> Eq for Room<T, N> {
+    fn eq(self, other: Room<T, N>) -> bool { self.as_slice() == other.as_slice() }
+}
+
+test "a room holds what was put into it" {
+    var r: Room<u32, 4> = Room.new()
+    expect r.is_empty() && r.left() == 4 && r.pop() == None
+    r.push(3)
+    r.extend([5, 7])
+    r.change_slice().swap(1, 2)
+    expect r.as_slice() == [3, 7, 5] && r.pop() == Some(5) && r.len() == 2
+    r.truncate(1)
+    expect "{r:?}" == "[3]"
+    var other: Room<u32, 4> = Room.new()
+    other.push(3)
+    expect r == other
+    r.clear()
+    expect r.is_empty()
+}
+
+test "a room for values that own memory" {
+    var r: Room<String, 3> = Room.new()
+    for i in 0..3 { r.push("n{i}") }
+    expect r.pop() == Some("n2") && r.as_slice() == ["n0", "n1"]
+    var kept: Room<String, 3>? = None
+    expect kept is None
+    expect r.clone() == r
+    kept = Some(move r)
+    expect kept is Some(k) && k.len() == 2
+}

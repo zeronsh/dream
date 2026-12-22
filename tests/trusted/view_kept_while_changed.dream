@@ -1,0 +1,28 @@
+@trusted
+
+use std.memory.{inside, ready}
+
+struct Cell {
+    at: ptr<Vec<u32>>
+    invariant ready(at, 1) && inside(at, 1)
+}
+
+impl Copy for Cell {}
+
+impl Cell {
+    fn get(self) -> view Vec<u32> { self.at.peek() }
+    fn set(self, move value: Vec<u32>) { self.at.store(move value) }
+}
+
+fn show(a: Cell, b: Cell)
+    needs Out, Alloc
+{
+    let v = a.get()
+    b.set([4, 5])
+    Out.println("{v[0]}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+}

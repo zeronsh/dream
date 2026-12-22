@@ -1,5 +1,6 @@
 use std.bytes.{copy_back, copy_over}
 use std.refs.Cells
+use std.room.Room
 use std.str.parse_int
 use std.sync.Atomics
 
@@ -53,6 +54,15 @@ fn broken(which: usize, one: usize)
         39 => v.extend_within(one, big)
         40 => v.extend_within(0, huge)
         41 => { let _ = Atomics.new(big, 5u8).at(huge) }
+        42 => {
+            var r: Room<u8, 3> = Room.new()
+            for _ in 0..3 + one { r.push(1) }
+        }
+        43 => {
+            var r: Room<u8, 3> = Room.new()
+            r.push(1)
+            r.extend([7; 3])
+        }
         _ => { Out.println("none left"); return }
     }
     Out.println("it went on")

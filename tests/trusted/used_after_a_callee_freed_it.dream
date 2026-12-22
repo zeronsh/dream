@@ -1,0 +1,21 @@
+@trusted
+
+use std.memory.{owned, ready}
+
+fn finish(p: ptr<u32>) -> u32
+    needs Alloc
+    requires owned(p.cast<u8>(), 4)
+    requires ready(p, 1)
+{
+    let last = p.load()
+    Alloc.free(p.cast<u8>(), 4, 4)
+    last
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(4, 4).cast<u32>()
+    p.store(3)
+    Out.println("{finish(p)} {p.load()}")
+}

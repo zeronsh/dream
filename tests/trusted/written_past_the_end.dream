@@ -1,0 +1,13 @@
+@trusted
+
+fn fill(p: ptr<u32>, len: usize) {
+    for i in 0..=len { p.add(i).store(7) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(12, 4).cast<u32>()
+    fill(p, 3)
+    Out.println("filled")
+}

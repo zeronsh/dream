@@ -1,0 +1,325 @@
+use dream_base::par::par_map;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn wrong_modules() -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/trusted");
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "dream")).collect();
+    all.sort();
+    all
+}
+fn dream(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap()
+}
+fn errors(said: &str) -> Vec<(String, u32)> {
+    let mut out = vec![];
+    let mut code = None;
+    for l in said.lines() {
+        if let Some(rest) = l.strip_prefix("error[") {
+            code = rest.split_once(']').map(|x| x.0.to_owned());
+        } else if let Some((_, at)) = l.split_once("--> main.dream:")
+            && let Some(code) = code.take()
+        {
+            out.push((code, at.split(':').next().unwrap().parse().unwrap()));
+        }
+    }
+    out
+}
+fn folder(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("trusted").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn a_wrong_module_is_refused_and_stops_when_its_conditions_are_accepted() {
+    let all = wrong_modules();
+    assert!(all.len() >= 24);
+    let wrong = par_map(all.len(), 1, |i| {
+        let name = all[i].file_stem().unwrap().to_str().unwrap();
+        let dir = folder(name);
+        std::fs::copy(&all[i], dir.join("main.dream")).unwrap();
+        let expected = std::fs::read_to_string(all[i].with_extension("expect")).unwrap();
+        let mut wrong = vec![];
+        let checked = dream(&dir, &["check", "main.dream"]);
+        let found = errors(&String::from_utf8_lossy(&checked.stderr));
+        let mut wanted = vec![];
+        for line in expected.lines() {
+            let (what, value) = line.strip_prefix("== ").unwrap().split_once(' ').unwrap();
+            if what == "check" {
+                let (code, at) = value.split_once(' ').unwrap();
+                wanted.push((code.to_owned(), at.parse().unwrap()));
+                continue;
+            }
+            let accepted = dream(&dir, &["check", "--accept-assume", "main.dream"]);
+            let ran = dream(&dir, &["run", &format!("--{what}"), "main.dream"]);
+            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+            if !accepted.status.success() || ran.status.success() || !said.contains(value) {
+                wrong.push(format!("{name} {what}: {said}"));
+            }
+        }
+        if found != wanted {
+            wrong.push(format!("{name}: found {found:?} instead of {wanted:?}"));
+        }
+        wrong
+    });
+    let wrong = wrong.concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_build_can_refuse_what_was_only_assumed() {
+    let dir = folder("refused");
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::write(dir.join("lib/raw.dream"), "@trusted\n\nuse std.intrinsics.slice_ptr\n\npub fn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }\n").unwrap();
+    std::fs::write(dir.join("main.dream"), "use lib.raw.first\n\nfn main()\n    needs Out\n{\n    Out.println(\"{first([4, 5])}\")\n}\n").unwrap();
+    let said = |args: &[&str]| {
+        let o = dream(&dir, args);
+        (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let (ok, text) = said(&["run", "main.dream"]);
+    assert!(!ok && text.contains("error[E0714]"), "{text}");
+    let (ok, text) = said(&["run", "--accept-assume", "main.dream"]);
+    assert!(ok && text == "4\n", "{text}");
+    assert_eq!(std::fs::read_to_string(dir.join("dream.assume")).unwrap(), "lib.raw.first: ready(slice_ptr(xs), 1)\n");
+    for (modules, fine) in [("", false), ("=lib", false), ("=lib.raw", false), ("=other,lib.raw", false), ("=main", true), ("=li", true)] {
+        let (ok, text) = said(&["run", &format!("--no-assume{modules}"), "main.dream"]);
+        assert!(ok == fine && fine != text.contains("error[E0715]"), "{modules}: {text}");
+    }
+    let text = std::fs::read_to_string(dir.join("lib/raw.dream")).unwrap();
+    std::fs::write(dir.join("lib/raw.dream"), text.replace(".load()", ".add(1).load()")).unwrap();
+    let (ok, text) = said(&["run", "main.dream"]);
+    assert!(!ok && text.contains("error[E0714]") && text.contains("is recorded"), "{text}");
+}
+
+struct Random(u64);
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % n
+    }
+    fn one_of(&mut self, all: &[String]) -> String {
+        all[self.below(all.len())].clone()
+    }
+}
+
+struct Writer {
+    r: Random,
+    out: String,
+    names: usize,
+    places: Vec<String>,
+    numbers: Vec<String>,
+    boxes: Vec<String>,
+}
+
+impl Writer {
+    fn line(&mut self, depth: usize, text: &str) {
+        self.out += &format!("{}{text}\n", "    ".repeat(depth));
+    }
+    fn fresh(&mut self, kind: &str) -> String {
+        self.names += 1;
+        format!("{kind}{}", self.names)
+    }
+    fn number(&mut self) -> String {
+        match self.r.below(5) {
+            0 => self.r.one_of(&self.numbers.clone()),
+            1 => format!("{} + {}", self.r.one_of(&self.numbers.clone()), self.r.below(3)),
+            _ => self.r.below(5).to_string(),
+        }
+    }
+    fn place(&mut self) -> String {
+        let p = self.r.one_of(&self.places.clone());
+        if self.r.below(2) == 0 { p } else { format!("{p}.add({})", self.number()) }
+    }
+    fn state(&mut self, p: &str, n: &str) -> String {
+        match self.r.below(6) {
+            0 => format!("inside({p}, {n})"),
+            1 => format!("ready({p}, {n})"),
+            2 => format!("within({p}, {n})"),
+            _ => format!("inside({p}, {n}) && ready({p}, {n})"),
+        }
+    }
+    fn block(&mut self, depth: usize, count: usize) {
+        let known = (self.places.len(), self.numbers.len(), self.boxes.len());
+        for _ in 0..count {
+            self.statement(depth);
+        }
+        self.places.truncate(known.0);
+        self.numbers.truncate(known.1);
+        self.boxes.truncate(known.2);
+    }
+    fn statement(&mut self, depth: usize) {
+        match self.r.below(if depth > 3 { 10 } else { 16 }) {
+            0 | 1 => {
+                let (p, n) = (self.place(), self.number());
+                self.line(depth, &format!("{p}.store({n})"));
+            }
+            2 | 3 => {
+                let p = self.place();
+                self.line(depth, &format!("sum = sum * 3 + {p}.load()"));
+            }
+            4 => {
+                let (name, p) = (self.fresh("p"), self.place());
+                self.line(depth, &format!("let {name} = {p}"));
+                self.places.push(name);
+            }
+            5 => {
+                let (p, n) = (self.r.one_of(&self.places.clone()), 1 + self.r.below(4));
+                self.line(depth, &format!("for i in 0..{n} {{ {p}.add(i).store(i) }}"));
+            }
+            6 => {
+                let (name, n) = (self.fresh("p"), 1 + self.r.below(5));
+                self.line(depth, &format!("let {name} = Alloc.alloc({}, 8).cast<usize>()", n * 8));
+                if self.r.below(4) > 0 {
+                    self.line(depth, &format!("for i in 0..{n} invariant ready({name}, i) {{ {name}.add(i).store(i * 2) }}"));
+                }
+                self.places.push(name);
+            }
+            7 => {
+                let (p, q, n) = (self.place(), self.place(), self.number());
+                let how = if self.r.below(2) == 0 { "copy_from" } else { "move_from" };
+                self.line(depth, &format!("{p}.{how}({q}, {n})"));
+            }
+            8 => {
+                let (p, n) = (self.r.one_of(&self.places.clone()), 1 + self.r.below(5));
+                self.line(depth, &format!("Alloc.free({p}.cast<u8>(), {}, 8)", n * 8));
+            }
+            9 => {
+                let (name, p, n) = (self.fresh("b"), self.place(), self.number());
+                self.line(depth, &format!("let {name} = Row {{ at: {p}, len: {n} }}"));
+                self.boxes.push(name);
+            }
+            10 | 11 => {
+                let (a, b) = (self.number(), self.number());
+                self.line(depth, &format!("if {a} < {b} {{"));
+                let count = 1 + self.r.below(3);
+                self.block(depth + 1, count);
+                self.line(depth, "}");
+            }
+            12 => {
+                let (name, n) = (self.fresh("i"), self.number());
+                self.line(depth, &format!("for {name} in 0..{n}"));
+                for _ in 0..self.r.below(3) {
+                    let (p, n) = (self.r.one_of(&self.places.clone()), if self.r.below(2) == 0 { name.clone() } else { self.number() });
+                    let state = self.state(&p, &n);
+                    self.line(depth + 1, &format!("invariant {state}"));
+                }
+                self.line(depth, "{");
+                self.numbers.push(name);
+                let count = 1 + self.r.below(3);
+                self.block(depth + 1, count);
+                self.numbers.pop();
+                self.line(depth, "}");
+            }
+            13 => {
+                let (p, q, n) = (self.place(), self.place(), self.number());
+                self.line(depth, &format!("sum = sum * 3 + helper({p}, {q}, {n})"));
+            }
+            _ if !self.boxes.is_empty() => {
+                let b = self.r.one_of(&self.boxes.clone());
+                let (n, m) = (self.number(), self.number());
+                match self.r.below(3) {
+                    0 => self.line(depth, &format!("sum = sum * 3 + {b}.total()")),
+                    1 => self.line(depth, &format!("if {n} < {b}.len {{ {b}.at.add({n}).store({m}) }}")),
+                    _ => self.line(depth, &format!("{b}.put({n}, {m})")),
+                }
+            }
+            _ => {
+                let (name, n) = (self.fresh("n"), self.number());
+                self.line(depth, &format!("let {name} = {n}"));
+                self.numbers.push(name);
+            }
+        }
+    }
+}
+
+fn written(seed: u64) -> String {
+    let mut w = Writer { r: Random(seed), out: String::new(), names: 0, places: vec!["p".into(), "q".into()], numbers: vec!["n".into()], boxes: vec![] };
+    w.line(0, "@trusted\n\nuse std.memory.{inside, ready, within}\n");
+    let promise = w.state("at", "len");
+    w.line(0, &format!("struct Row {{\n    at: ptr<usize>\n    len: usize\n    invariant {promise}\n}}\n"));
+    w.line(0, "impl Row {\n    fn total(self) -> usize {\n        var sum = 0usize\n        for i in 0..self.len { sum = sum * 5 % 1000 + self.at.add(i).load() % 10 }\n        sum\n    }");
+    let bound = if w.r.below(3) == 0 { "<=" } else { "<" };
+    w.line(0, &format!("    fn put(self, i: usize, x: usize) {{ if i {bound} self.len {{ self.at.add(i).store(x) }} }}\n}}\n"));
+    w.line(0, "fn helper(p: ptr<usize>, q: ptr<usize>, n: usize) -> usize\n    needs Alloc");
+    for p in ["p", "q"] {
+        for _ in 0..w.r.below(3) {
+            let n = w.number();
+            let state = w.state(p, &n);
+            w.line(1, &format!("requires {state}"));
+        }
+    }
+    w.line(0, "{\n    var sum = 0usize");
+    let count = 2 + w.r.below(4);
+    w.block(1, count);
+    w.line(0, "    sum % 1000\n}\n\nfn main(args: [str])\n    needs Alloc, Out\n{\n    var sum = 0usize\n    let one = args.len");
+    (w.places, w.numbers) = (vec![], vec!["one".into()]);
+    for name in ["a", "b"] {
+        let n = 2 + w.r.below(4);
+        w.line(1, &format!("let {name} = Alloc.alloc({}, 8).cast<usize>()", n * 8));
+        w.line(1, &format!("for i in 0..{n} invariant ready({name}, i) {{ {name}.add(i).store(i + 1) }}"));
+        w.places.push(name.into());
+    }
+    let count = 3 + w.r.below(6);
+    w.block(1, count);
+    w.line(0, "    Out.println(\"{sum}\")\n}");
+    w.out.replace("sum = sum * 3 + ", "sum = sum * 3 % 1000 + ")
+}
+
+fn without_what_is_open(dir: &Path, mut text: String) -> Option<String> {
+    for _ in 0..12 {
+        std::fs::write(dir.join("main.dream"), &text).unwrap();
+        let checked = dream(dir, &["check", "main.dream"]);
+        if checked.status.success() {
+            return Some(text);
+        }
+        let open: Vec<usize> = errors(&String::from_utf8_lossy(&checked.stderr)).into_iter().map(|e| e.1 as usize - 1).collect();
+        let is_whole = |l: &str| l.matches('{').count() == l.matches('}').count() && !l.trim_start().starts_with("for ") || l.trim_end().ends_with('}') && l.contains(" { ");
+        let kept: Vec<&str> = text.lines().enumerate().filter(|(i, l)| !(open.contains(i) && is_whole(l))).map(|x| x.1).collect();
+        if open.is_empty() || kept.len() == text.lines().count() {
+            return None;
+        }
+        text = kept.join("\n") + "\n";
+    }
+    None
+}
+
+#[test]
+fn a_module_whose_conditions_are_all_proven_never_stops() {
+    let asked = |name: &str, usual: u64| std::env::var(name).ok().and_then(|r| r.parse().ok()).unwrap_or(usual);
+    let (rounds, first) = (asked("DREAM_ROUNDS", 64) as usize, asked("DREAM_SEED", 1));
+    let run = |dir: &Path| ["--interp", "--debug", "--release"].map(|how| dream(dir, &["run", how, "--accept-assume", "main.dream"]));
+    let said = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    let found = par_map(rounds, 1, |i| {
+        let dir = folder(&format!("random{i}"));
+        let text = written((first + i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        std::fs::write(dir.join("main.dream"), &text).unwrap();
+        let open = errors(&said(&dream(&dir, &["check", "main.dream"])));
+        if let Some(other) = open.iter().find(|e| e.0 != "E0714") {
+            return (Some(format!("round {i}: {other:?}\n{text}")), 0, 0);
+        }
+        let [stepped, watched, _] = run(&dir);
+        let stops = !stepped.status.success();
+        let clear = |o: &Output| o.status.success() || said(o).contains("panic: ");
+        let same = stops || watched.status.success() && stepped.stdout == watched.stdout;
+        let mut wrong = (stops && open.is_empty() || !same || !clear(&stepped) || !clear(&watched)).then(|| format!("round {i}, {} open\n{text}\n{}\n{}\n", open.len(), said(&stepped), said(&watched)));
+        let _ = std::fs::remove_file(dir.join("dream.assume"));
+        let proven = without_what_is_open(&dir, text);
+        if let Some(text) = &proven {
+            let all = run(&dir);
+            if all.iter().any(|o| !o.status.success() || o.stdout != all[0].stdout) {
+                wrong = Some(format!("round {i}, everything is proven\n{text}\n{}", all.iter().map(|o| format!("{}{}\n", String::from_utf8_lossy(&o.stdout), said(o))).collect::<String>()));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        (wrong, proven.map_or(0, |t| t.matches(".store(").count() + t.matches(".load()").count()), stops as usize)
+    });
+    let wrong: Vec<&str> = found.iter().filter_map(|x| x.0.as_deref()).collect();
+    assert!(wrong.is_empty(), "{} of {rounds}\n{}", wrong.len(), wrong[..wrong.len().min(3)].join("\n"));
+    let (proven, uses, stopped) = (found.iter().filter(|x| x.1 > 0).count(), found.iter().map(|x| x.1).sum::<usize>(), found.iter().map(|x| x.2).sum::<usize>());
+    println!("{proven} proven with {uses} uses of memory, {stopped} stopped");
+    assert!(proven * 2 >= rounds && stopped * 4 >= rounds, "{proven} proven, {stopped} stopped of {rounds}");
+}

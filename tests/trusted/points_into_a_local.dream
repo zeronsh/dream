@@ -1,0 +1,20 @@
+@trusted
+
+use std.intrinsics.addr_of
+use std.memory.ready
+
+struct Cell {
+    at: ptr<u32>
+    invariant ready(at, 1)
+}
+
+fn cell(value: u32) -> Cell {
+    let x = value + 1
+    Cell { at: addr_of(x) }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{cell(1).at.load()}")
+}

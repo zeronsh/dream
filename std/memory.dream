@@ -1,35 +1,66 @@
+use std.intrinsics.int_to_ptr
+
+@lang("within")
+@internal
+@raw
+pub ghost fn within<T>(p: ptr<T>, count: usize) -> bool
+
 @lang("inside")
 @internal
+@raw
 pub ghost fn inside<T>(p: ptr<T>, count: usize) -> bool
 
 @lang("ready")
 @internal
+@raw
 pub ghost fn ready<T>(p: ptr<T>, count: usize) -> bool
 
 @lang("apart")
 @internal
+@raw
 pub ghost fn apart<T>(a: ptr<T>, b: ptr<T>, count: usize) -> bool
 
 @lang("alone")
 @internal
+@raw
 pub ghost fn alone<T>(p: ptr<T>, count: usize) -> bool
 
 @lang("owned")
 @internal
+@raw
 pub ghost fn owned<T>(p: ptr<T>, count: usize) -> bool
 
 @lang("carried")
 @internal
+@raw
 pub ghost fn carried<T>(to: ptr<T>, from: ptr<T>, count: usize) -> bool
 
 @lang("aligned")
 @internal
+@raw
 pub ghost fn aligned<T>(address: usize) -> bool
 
 @lang("is_text")
 @internal
+@raw
 pub ghost fn is_text(bytes: [u8]) -> bool
 
 @lang("agreed")
 @internal
 pub ghost fn agreed() -> bool
+
+@lang("Keeps")
+@internal
+@raw
+pub struct Keeps<T> {}
+
+impl<T> Keeps<T> {
+    @internal
+    @raw
+    @inline
+    pub fn of(p: ptr<T>) -> Keeps<T> { Keeps {} }
+    @internal
+    @raw
+    @inline
+    pub fn at(self, address: usize) -> ptr<T> { int_to_ptr<T>(address) }
+}
