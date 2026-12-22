@@ -70,10 +70,12 @@ fn commits(path: str, clients: usize, count: usize)
     let start = Clock.now()
     let took = Io.map(numbers(clients), clients, |_| {
         var took: Vec<u64> = Vec.with_capacity(count / clients)
+        var since = Clock.now()
         for _ in 0..count / clients {
-            let since = Clock.now()
             journal.append(record)?
-            took.push(Clock.now().since(since).nanos as u64)
+            let now = Clock.now()
+            took.push(now.since(since).nanos as u64)
+            since = now
         }
         took
     })?
