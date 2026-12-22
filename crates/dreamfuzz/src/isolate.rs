@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
-pub const PROCESSOR_TIME: u64 = 20;
-const WAIT_AT_MOST: Duration = Duration::from_secs(120);
+pub const PROCESSOR_TIME: u64 = 60;
+const WAIT_AT_MOST: Duration = Duration::from_secs(300);
 const MEMORY: u64 = 3 << 30;
 const PANICKED: i32 = 70;
 

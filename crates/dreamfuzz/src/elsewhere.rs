@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::time::Duration;
 
-pub const PROCESSOR_TIME: u64 = 20;
+pub const PROCESSOR_TIME: u64 = 60;
 pub const SIGXFSZ: i32 = 25;
 pub const LIMIT_CPU: i32 = 0;
 pub const LIMIT_FILE: i32 = 1;
