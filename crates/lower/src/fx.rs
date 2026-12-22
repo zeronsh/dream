@@ -545,7 +545,7 @@ where
                 let t = self.tag_of(p, l);
                 self.b.switch(t, &cases, if all { None } else { default });
             }
-            Tag::Niche { dataful, .. } => {
+            Tag::Niche { dataful, ty, .. } => {
                 let t = self.tag_of(p, l);
                 let rest = find(dataful);
                 let explicit = wanted.iter().any(|w| w.0 == dataful);
@@ -560,6 +560,8 @@ where
                         None => self.b.unreachable(),
                     }
                 } else {
+                    let several = cases.len() + rest.is_some() as usize > 2;
+                    let t = if several && ty == Type::PTR { self.b.cast(CastOp::PtrToInt, Type::I64, t) } else { t };
                     self.b.switch(t, &cases, rest);
                 }
             }

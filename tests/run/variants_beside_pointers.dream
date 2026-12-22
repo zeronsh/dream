@@ -1,0 +1,47 @@
+enum Shape {
+    Empty
+    Point
+    Path(Vec<u32>)
+}
+
+enum Name {
+    Unknown
+    Hidden
+    Shared
+    Known(String)
+}
+
+fn size(s: Shape) -> usize {
+    match s {
+        Empty => 0
+        Point => 1
+        Path(steps) => steps.len
+    }
+}
+
+fn guarded(s: Shape, k: i32) -> usize {
+    match s {
+        Empty if k == 3 => 10
+        Path(steps) if k == 3 => 20 + steps.len
+        Point => 30
+        _ => 40
+    }
+}
+
+fn shown(n: Name) -> str {
+    match n {
+        Hidden => "hidden"
+        Known(text) => text.as_str()
+        Unknown => "unknown"
+        Shared => "shared"
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let shapes: Vec<Shape> = [Shape.Empty, Shape.Point, Shape.Path([4, 5, 6])]
+    for s in shapes { Out.println("{size(s)} {guarded(s, 3)} {guarded(s, 4)}") }
+    let names: Vec<Name> = [Name.Unknown, Name.Hidden, Name.Shared, Name.Known("dream".to_string())]
+    for n in names { Out.println("{shown(n)}") }
+}

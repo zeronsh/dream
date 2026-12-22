@@ -1,5 +1,4 @@
 use dream_ir::TrapCode;
-use std::fmt::Write;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum End {
@@ -18,21 +17,6 @@ pub struct Behaviour {
 }
 
 impl Behaviour {
-    pub fn describe(&self) -> String {
-        let mut out = String::from_utf8_lossy(&self.stdout).into_owned();
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        if !self.stderr.is_empty() {
-            let _ = write!(out, "stderr: {}", String::from_utf8_lossy(&self.stderr));
-            if !out.ends_with('\n') {
-                out.push('\n');
-            }
-        }
-        let _ = writeln!(out, "=> {:?}", self.end);
-        out
-    }
-
     pub fn difference(&self, other: &Behaviour) -> Option<String> {
         if self == other {
             return None;

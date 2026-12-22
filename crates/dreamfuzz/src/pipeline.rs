@@ -5,8 +5,6 @@ use dream::cli::Engine;
 use dream::modules::{Loaded, Loader};
 use dream_base::{Diag, SourceMap};
 use dream_ir::Module;
-use dream_link::{CodeRef, Program as LinkInput};
-use dream_store::Store;
 use dream_thir::Program;
 use std::path::Path;
 
@@ -84,9 +82,9 @@ impl Checked {
     }
 }
 
-pub fn optimized(module: &Module, skip: &[String]) -> Module {
+pub fn optimized(module: &Module) -> Module {
     let mut m = module.clone();
-    let options = dream_opt::Opts { verify: false, skip: skip.to_vec(), ..Default::default() };
+    let options = dream_opt::Opts { verify: false, ..Default::default() };
     dream_opt::optimize(&mut m, &options);
     if let Err(e) = dream_ir::verify::module(&m) {
         panic!("the optimizer made invalid IR: {e}");
@@ -102,11 +100,4 @@ pub fn run_native(module: &Module, engine: Engine) -> Behaviour {
 
 pub fn run_interpreted(module: &Module, fuel: u64) -> Behaviour {
     interpret::run(module, fuel)
-}
-
-pub fn executable(module: &Module, sources: &SourceMap, engine: Engine, store: Option<&Store>) -> Vec<u8> {
-    let code = backend::compile(module, engine, store).expect("both backends generate code");
-    let refs: Vec<_> = code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
-    let options = dream_link::Options { symbols: true, debug_info: engine == Engine::Fast };
-    dream_link::link(&LinkInput { module, code: &refs, sources }, options).expect("a verified module links")
 }
