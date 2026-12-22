@@ -13,7 +13,7 @@ impl Sink {
     fn put(mut self, text: str)
         needs Alloc
     {
-        self.bytes.extend(text.bytes())
+        self.bytes.push_str(text)
     }
 
     fn put_name(mut self, name: [u8])
@@ -168,15 +168,6 @@ struct Source {
     at: usize = 0
 }
 
-fn digit_of(b: u8) -> Option<u32> {
-    match b {
-        b'0'..=b'9' => Some((b - b'0') as u32)
-        b'a'..=b'f' => Some((b - b'a') as u32 + 10)
-        b'A'..=b'F' => Some((b - b'A') as u32 + 10)
-        _ => None
-    }
-}
-
 impl Source {
     fn wrong(self, wanted: str) -> Broken
         needs Alloc
@@ -276,7 +267,7 @@ impl Source {
         var code = 0u32
         for _ in 0..4 {
             if self.at >= self.text.len { fail self.wrong("four digits") }
-            let digit = digit_of(self.text[self.at]) else { fail self.wrong("four digits") }
+            let digit = self.text[self.at].digit(16) else { fail self.wrong("four digits") }
             code = code * 16 + digit
             self.at += 1
         }
@@ -313,7 +304,7 @@ impl Source {
                     }
                 }
                 let c = char.from_u32(code).or('\u{FFFD}')
-                into.extend("{c}".bytes())
+                into.push_str("{c}")
             }
             _ => fail self.wrong("a known escape")
         }
@@ -402,29 +393,28 @@ impl Source {
                 key.clear()
                 self.text(mut key)?
                 self.take(b':', "a colon")?
-                let name = str.from_utf8(key).or("")
-                match name {
-                    "name" => {
+                match key {
+                    b"name" => {
                         info.name.clear()
                         self.text(mut info.name)?
                     }
-                    "asize" => info.asize = self.number()?
-                    "dsize" => info.dsize = self.number()?
-                    "dev" => info.device = Some(self.number()?)
-                    "ino" => info.inode = self.number()?
-                    "nlink" => info.links = min(self.number()?, 0xFFFF_FFFF) as u32
-                    "hlnkc" => info.shared = self.truth()?
-                    "notreg" => info.other = self.truth()?
-                    "symlink" => info.link = self.truth()?
-                    "mode" => if self.number()? >> 12 == 10 { info.link = true }
-                    "read_error" => info.failed = self.truth()?
-                    "mtime" => info.modified = self.moment()?
-                    "excluded" => {
+                    b"asize" => info.asize = self.number()?
+                    b"dsize" => info.dsize = self.number()?
+                    b"dev" => info.device = Some(self.number()?)
+                    b"ino" => info.inode = self.number()?
+                    b"nlink" => info.links = min(self.number()?, 0xFFFF_FFFF) as u32
+                    b"hlnkc" => info.shared = self.truth()?
+                    b"notreg" => info.other = self.truth()?
+                    b"symlink" => info.link = self.truth()?
+                    b"mode" => if self.number()? >> 12 == 10 { info.link = true }
+                    b"read_error" => info.failed = self.truth()?
+                    b"mtime" => info.modified = self.moment()?
+                    b"excluded" => {
                         key.clear()
                         self.text(mut key)?
-                        info.note = match str.from_utf8(key).or("") {
-                            "otherfs" | "othfs" => OtherDevice
-                            "kernfs" => KernelFolder
+                        info.note = match key {
+                            b"otherfs" | b"othfs" => OtherDevice
+                            b"kernfs" => KernelFolder
                             _ => Unwanted
                         }
                     }

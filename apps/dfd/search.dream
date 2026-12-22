@@ -3,7 +3,7 @@ use std.pattern.Cache
 use std.sync.Atomic
 use std.walk.{Entry, Failure, Kind, Step}
 use colors.Colors
-use command.{Command, Template, cleaned, put, text_of}
+use command.{Command, Template, put}
 use filter.{Types, earlier, later}
 use matcher.Matcher
 use options.Options
@@ -151,12 +151,11 @@ impl Search {
         if parent > path.len { parent = 0 }
         if parent > 0 {
             var text: Vec<u8> = []
-            put(cleaned(path[..parent]), separator, mut text)
+            put(str.from_utf8_lossy(path[..parent]).bytes(), separator, mut text)
             paint(text, colors.folder, mut into)
         }
         let name = path[parent..]
-        let shown = text_of(name.to_vec())
-        paint(shown.bytes(), colors.of_entry(entry), mut into)
+        paint(str.from_utf8_lossy(name).bytes(), colors.of_entry(entry), mut into)
         if entry.is_folder {
             let slash = separator.or("/")
             paint(slash.bytes(), colors.folder, mut into)
@@ -182,7 +181,7 @@ impl Search {
             self.put_colored(colors, path, entry, mut w.out)
         } else {
             if o.separator is Some(_) {
-                put(cleaned(path), o.separator, mut w.out)
+                put(str.from_utf8_lossy(path).bytes(), o.separator, mut w.out)
             } else {
                 w.out.extend(path)
             }
@@ -381,10 +380,10 @@ fn run_command(words: [Vec<u8>], alone: bool) -> bool
     } else {
         let done = Proc.capture(words, []) else { Captured { code: 127, out: [], err: [] } }
         if done.out.len > 0 { Out.write(done.out) }
-        if done.err.len > 0 { Err.print(text_of(move done.err)) }
+        if done.err.len > 0 { Err.print(str.from_utf8_lossy(done.err)) }
         done.code
     }
-    let program = text_of(words[0].to_vec())
+    let program = str.from_utf8_lossy(words[0])
     if code == 127 && !can_be_found(program) {
         Err.println("[dfd error]: Command not found: {program:?}")
     }
@@ -394,5 +393,5 @@ fn run_command(words: [Vec<u8>], alone: bool) -> bool
 pub fn tell(failure: Failure)
     needs Alloc, Err
 {
-    Err.println("[dfd error]: {text_of(failure.path.to_vec())}: {failure.error}")
+    Err.println("[dfd error]: {str.from_utf8_lossy(failure.path)}: {failure.error}")
 }

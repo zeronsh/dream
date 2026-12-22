@@ -3,7 +3,7 @@ use std.os.MemFs
 use std.terminal.{PretendTerminal, Room, Terminal}
 use std.time.Duration
 use ncdu.import_tree
-use scan.{Index, Known, NOWHERE, Tree, Wish, gather, shown}
+use scan.{Index, Known, NOWHERE, Tree, Wish, gather}
 use show.{human, percent, rounded}
 
 @derive(Eq)
@@ -121,7 +121,7 @@ fn width_of(text: str) -> usize {
 fn readable(name: [u8]) -> String
     needs Alloc
 {
-    let text = shown(name)
+    let text = str.from_utf8_lossy(name)
     var out = String.new()
     for c in text.chars() {
         match c {
@@ -265,7 +265,9 @@ fn list(folder: usize, look: Look, move wanted: String, tree: Tree, index: Index
                 name: f.name
             }
         }
-        if wanted.len > 0 && !shown(line.name).to_lower().contains(wanted.as_str()) { continue }
+        if wanted.len > 0 && !str.from_utf8_lossy(line.name).to_lower().contains(wanted.as_str()) {
+            continue
+        }
         lines.push(line)
     }
     lines.sort_unstable_by(|a, b| {
@@ -534,14 +536,10 @@ impl Screen {
         tree.path_of(self.folder, mut path)
         if path.len > 0 && path[path.len - 1] != b'/' { path.push(b'/') }
         path.extend(line.name)
-        let place = str.from_utf8(path) else {
-            self.message = "not deleted: the name is not UTF-8"
-            return false
-        }
         let done = if line.folder != NOWHERE {
-            try Fs.remove_all(place)
+            try Fs.remove_all_raw(path)
         } else {
-            try Fs.remove(place)
+            try Fs.remove_raw(path)
         }
         if done is Err(e) {
             self.message = "not deleted: {e}"

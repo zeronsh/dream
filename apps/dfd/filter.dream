@@ -1,7 +1,7 @@
+use std.calendar.{Moment, Zone}
 use std.os.{FakeEnv, MemFs, number_of_account}
-use std.time.{Date, civil_from_days, days_from_civil}
+use std.time.{Date, Time}
 use std.walk.{Entry, Kind, Stat}
-use zone.Zone
 
 pub struct Types {
     files: bool = false
@@ -76,8 +76,7 @@ impl SizeRule {
 
 pub fn read_size(text: str) -> Option<SizeRule> {
     let rest = text.strip_prefix("+").or(text.strip_prefix("-").or(text))
-    var digits = 0usize
-    while digits < rest.len && rest[digits].is_digit() { digits += 1 }
+    let digits = rest.bytes().first_digits().len
     let count = rest[..digits].to_u64()?
     let unit = rest[digits..]
     if unit.len == 0 || unit.len > 3 { return None }
@@ -107,12 +106,6 @@ pub fn read_size(text: str) -> Option<SizeRule> {
     })
 }
 
-@derive(Eq)
-pub struct Moment {
-    seconds: i64
-    nanos: u32 = 0
-}
-
 fn unit_seconds(unit: str) -> Option<i64> {
     match unit {
         "s" | "sec" | "secs" | "second" | "seconds" => Some(1)
@@ -138,8 +131,7 @@ fn read_span(text: str) -> Option<(i64, i64)> {
     if rest.len == 0 { return None }
     var (months, seconds) = (0i64, 0i64)
     while rest.len > 0 {
-        var digits = 0usize
-        while digits < rest.len && rest[digits].is_digit() { digits += 1 }
+        let digits = rest.bytes().first_digits().len
         let count = rest[..digits].to_i64()?
         rest = rest[digits..].trim()
         var letters = 0usize
@@ -157,8 +149,7 @@ fn read_span(text: str) -> Option<(i64, i64)> {
 }
 
 fn digits_of(text: str, size: usize) -> Option<u32> {
-    if text.len != size { return None }
-    for b in text.bytes() { if !b.is_digit() { return None } }
+    if text.len != size || text.bytes().first_digits().len != size { return None }
     text.to_u32()
 }
 
@@ -221,38 +212,34 @@ fn read_offset(text: str) -> Option<i64> {
     Some(sign * (hours * 3600 + minutes * 60))
 }
 
-pub fn read_moment(text: str, now: i64) -> Option<Moment>
+pub fn read_moment(text: str, now: i64) -> Option<Time>
     needs Alloc, Env, Fs
 {
-    if text.strip_prefix("@") is Some(seconds) {
-        return Some(Moment { seconds: seconds.to_i64()? })
-    }
+    if text.strip_prefix("@") is Some(seconds) { return Some(Time { seconds: seconds.to_i64()? }) }
     if read_span(text) is Some((months, seconds)) {
-        if months == 0 { return Some(Moment { seconds: now.checked_sub(seconds)? }) }
+        if months == 0 { return Some(Time { seconds: now.checked_sub(seconds)? }) }
         let zone = Zone.local()
-        let local = zone.local_time(now)
-        let date = civil_from_days(local.div_floor(86400))
-        let count = date.year as i64 * 12 + date.month as i64 - 1 - months
-        let (year, month) = (count.div_floor(12) as i32, modulo(count, 12) as u32 + 1)
-        var day = date.day
-        while day > 28 && Date.new(year, month, day) is None { day -= 1 }
-        let days = days_from_civil(Date { year, month, day })
-        let start = zone.instant(days * 86400 + modulo(local, 86400))
-        return Some(Moment { seconds: start - seconds })
+        let from = Time { seconds: now }.moment(zone)
+        let count = from.year * 12 + from.month - 1 - months
+        let (year, month) = (count.div_floor(12), count.rem_floor(12) + 1)
+        var day = from.day
+        while day > 28 && Date.new(year as i32, month as u32, day as u32) is None { day -= 1 }
+        let start = zone.time(Moment { year, month, day, ..from })
+        return Some(Time { seconds: start.seconds - seconds })
     }
     let cut = text.find('T').or(text.find('t').or(text.find(' ').or(text.len)))
-    let days = days_from_civil(read_date(text[..cut])?)
-    if cut == text.len { return Some(Moment { seconds: Zone.local().instant(days * 86400) }) }
+    let date = read_date(text[..cut])?
+    var moment = Moment { year: date.year as i64, month: date.month as i64, day: date.day as i64 }
+    if cut == text.len { return Some(Zone.local().time(moment)) }
     let tail = text[cut + 1..].trim()
     let zone_at =
         tail.find('+').or(tail.find('-').or(tail.find('Z').or(tail.find('z').or(tail.len))))
     let (clock, nanos) = read_clock(tail[..zone_at].trim())?
-    let local = days * 86400 + clock
-    if zone_at == tail.len { return Some(Moment { seconds: Zone.local().instant(local), nanos }) }
-    Some(Moment { seconds: local - read_offset(tail[zone_at..])?, nanos })
+    moment = Moment { second: clock, nanos, ..moment }
+    if zone_at == tail.len { return Some(Zone.local().time(moment)) }
+    moment.offset = read_offset(tail[zone_at..])?
+    Some(moment.time())
 }
-
-fn modulo(a: i64, b: i64) -> i64 { a - a.div_floor(b) * b }
 
 @derive(Eq, Debug)
 pub enum Who {
@@ -326,12 +313,12 @@ pub fn read_owner(text: str) -> Option<Owner>
     if owner.user is Anyone && owner.group is Anyone { None } else { Some(owner) }
 }
 
-pub fn later(stat: Stat, than: Moment) -> bool {
+pub fn later(stat: Stat, than: Time) -> bool {
     let t = stat.modified
     t.seconds > than.seconds || t.seconds == than.seconds && t.nanos > than.nanos
 }
 
-pub fn earlier(stat: Stat, than: Moment) -> bool {
+pub fn earlier(stat: Stat, than: Time) -> bool {
     let t = stat.modified
     t.seconds < than.seconds || t.seconds == than.seconds && t.nanos < than.nanos
 }

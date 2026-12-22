@@ -429,13 +429,11 @@ fn describe(wish: Wish, entry: Entry) -> Stat
 }
 
 pub fn identity_of(path: str, follow: bool) -> (u64, u64)
-    needs Alloc
+    needs Fs
 {
-    var place = path.bytes().to_vec()
-    place.push(0)
-    if place.len < 2 || place[place.len - 1] != 0 { return (0, 0) }
-    let stat = describe(Wish { follow }, Entry.known(place, 0, Link)) catch { _ => return (0, 0) }
-    (stat.device, stat.inode)
+    let known = if follow { try Fs.info(path) } else { try Fs.link_info(path) }
+    let Ok(info) = known else { return (0, 0) }
+    (info.device, info.inode)
 }
 
 pub fn kind_of(path: str, follow: bool) -> Option<Kind>
@@ -460,18 +458,6 @@ pub fn visit_alone(mut w: Worker, wish: Wish, known: Known, rules: Rules, path: 
     w.visit(wish, known, rules, Entry.known(place, 0, kind))
 }
 
-fn leads_somewhere(path: [u8]) -> bool
-    needs Alloc
-{
-    var place = path.to_vec()
-    place.push(0)
-    if place.len < 2 || place[place.len - 1] != 0 { return false }
-    match try Entry.known(place, 0, Link).target() {
-        Ok(_) => true
-        Err(_) => false
-    }
-}
-
 pub fn reason(e: IoError) -> str
     needs Alloc
 {
@@ -484,21 +470,10 @@ pub fn reason(e: IoError) -> str
     }
 }
 
-pub fn shown(path: [u8]) -> String
-    needs Alloc
-{
-    var text = String.new()
-    {
-        provide Out = CollectOut { into: mut text }
-        Out.write(path)
-    }
-    text
-}
-
 fn complain(path: [u8], e: IoError)
     needs Alloc, Err
 {
-    Err.println("ddu: cannot access '{shown(path)}': {reason(e)}")
+    Err.println("ddu: cannot access '{str.from_utf8_lossy(path)}': {reason(e)}")
 }
 
 pub struct Tree {
@@ -587,9 +562,13 @@ impl Tree {
         needs Alloc
     {
         for f in self.folders {
-            if f.name.len > 0 && f.parent == NOWHERE { self.root = shown(f.name).leak() }
+            if f.name.len > 0 && f.parent == NOWHERE {
+                self.root = String.from_utf8_lossy(f.name.to_vec()).leak()
+            }
         }
-        for f in self.files { if f.folder == NOWHERE { self.root = shown(f.name).leak() } }
+        for f in self.files {
+            if f.folder == NOWHERE { self.root = String.from_utf8_lossy(f.name.to_vec()).leak() }
+        }
     }
 
     pub fn path_of(self, folder: usize, mut into: Vec<u8>)
@@ -784,16 +763,16 @@ fn file_of(k: Kept, names: [u8]) -> File {
 }
 
 pub fn know_kernel_folders(mut known: Known)
-    needs Alloc
+    needs Alloc, Fs
 {
     for name in ["/proc", "/sys", "/dev"] { known.folders.insert(identity_of(name, true), true) }
 }
 
 pub fn note(mut w: Worker, wish: Wish, failure: Failure)
-    needs Alloc, Err
+    needs Alloc, Err, Fs
 {
     if failure.action is Looping {
-        if leads_somewhere(failure.path) { return }
+        if (try Fs.info_raw(failure.path)) is Ok(_) { return }
         w.add_dead_link(wish, failure.path, failure.depth, failure.folder as usize)
     }
     w.errors += 1

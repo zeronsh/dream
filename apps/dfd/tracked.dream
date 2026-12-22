@@ -1,4 +1,6 @@
 use std.ignore.Rules
+use std.intrinsics.size_of
+use std.mem.Plain
 use std.walk.{Entry, Kind}
 use options.Options
 use search.{Search, Worker}
@@ -12,11 +14,8 @@ struct Index {
     name: Vec<u8> = []
 }
 
-fn big(bytes: [u8], at: usize, size: usize) -> Option<u32> {
-    if at + size > bytes.len { return None }
-    var n = 0u32
-    for i in 0..size { n = n << 8 | bytes[at + i] as u32 }
-    Some(n)
+fn big<T: Int + Plain>(bytes: [u8], at: usize) -> Option<T> {
+    if at + size_of<T>() > bytes.len { None } else { Some(bytes.read_be<T>(at)) }
 }
 
 impl Index {
@@ -24,9 +23,9 @@ impl Index {
         needs Alloc
     {
         if !bytes.starts_with(b"DIRC") { return None }
-        let version = big(bytes, 4, 4)?
+        let version = big<u32>(bytes, 4)?
         if version < 2 || version > 4 { return None }
-        Some(Index { bytes, version, left: big(bytes, 8, 4)?, hash })
+        Some(Index { bytes, version, left: big<u32>(bytes, 8)?, hash })
     }
 
     fn cut(mut self) -> Option<usize> {
@@ -47,8 +46,8 @@ impl Index {
         if self.left == 0 { return None }
         self.left -= 1
         let start = self.at
-        let mode = big(self.bytes, start + 24, 4)?
-        let flags = big(self.bytes, start + 40 + self.hash, 2)?
+        let mode = big<u32>(self.bytes, start + 24)?
+        let flags = big<u16>(self.bytes, start + 40 + self.hash)?
         self.at = start + 42 + self.hash
         if self.version >= 3 && flags & 0x4000 != 0 { self.at += 2 }
         if self.version == 4 {

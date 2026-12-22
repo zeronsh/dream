@@ -1,4 +1,3 @@
-use std.io.CollectOut
 use std.option.Option
 
 enum Token {
@@ -14,15 +13,6 @@ pub struct Template {
     tokens: Vec<Token> = []
 }
 
-fn last_slash(path: [u8]) -> Option<usize> {
-    var i = path.len
-    while i > 0 {
-        i -= 1
-        if path[i] == b'/' { return Some(i) }
-    }
-    None
-}
-
 fn trimmed(path: [u8]) -> [u8] {
     var end = path.len
     while end > 1 && path[end - 1] == b'/' { end -= 1 }
@@ -31,7 +21,7 @@ fn trimmed(path: [u8]) -> [u8] {
 
 fn name_of(path: [u8]) -> [u8] {
     let short = trimmed(path)
-    match last_slash(short) {
+    match short.rfind(b'/') {
         Some(i) if short.len > 1 => short[i + 1..]
         _ => short
     }
@@ -39,7 +29,7 @@ fn name_of(path: [u8]) -> [u8] {
 
 fn folder_of(path: [u8]) -> [u8] {
     let short = trimmed(path)
-    match last_slash(short) {
+    match short.rfind(b'/') {
         Some(0) => b"/"
         Some(i) => trimmed(short[..i])
         None => b"."
@@ -77,25 +67,6 @@ pub fn put(part: [u8], separator: Option<str>, mut into: Vec<u8>)
         }
         None => into.extend(part)
     }
-}
-
-pub fn cleaned(bytes: [u8]) -> Vec<u8>
-    needs Alloc
-{
-    text_of(bytes.to_vec()).into_bytes()
-}
-
-pub fn text_of(move bytes: Vec<u8>) -> String
-    needs Alloc
-{
-    let valid = str.from_utf8(bytes) is Some(_)
-    if valid { return String.from_utf8(move bytes) else { String.new() } }
-    var text = String.new()
-    {
-        provide Out = CollectOut { into: mut text }
-        Out.write(bytes)
-    }
-    text
 }
 
 impl Template {
@@ -210,7 +181,7 @@ fn filled(template: str, path: str) -> String
 {
     var out: Vec<u8> = []
     Template.new(template).fill(path.bytes(), None, mut out)
-    text_of(move out)
+    String.from_utf8_lossy(move out)
 }
 
 test "places in templates" {

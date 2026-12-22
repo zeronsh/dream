@@ -2,7 +2,7 @@ use std.float.Decimals
 use std.json.Writer
 use std.walk.Kind
 use options.Options
-use scan.{File, Folder, NOWHERE, Sum, Tree, shown}
+use scan.{File, Folder, NOWHERE, Sum, Tree}
 
 pub struct Row {
     folder: usize
@@ -111,7 +111,7 @@ pub fn percent(part: u64, whole: u64) -> f64 {
 fn put_name(name: [u8])
     needs Alloc, Out
 {
-    let text = shown(name)
+    let text = str.from_utf8_lossy(name)
     for c in text.chars() {
         match c {
             '\n' => Out.print("\\n")
@@ -497,8 +497,8 @@ impl Tree {
         }
         w.item()
         w.begin_object()
-        w.field("path", shown(path))
-        w.field("name", shown(row.name))
+        w.field("path", str.from_utf8_lossy(path))
+        w.field("name", str.from_utf8_lossy(row.name))
         w.field("kind", kind)
         w.field("bytes", row.size)
         w.field("disk_bytes", disk)

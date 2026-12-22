@@ -1,5 +1,6 @@
 use std.flags.{Flag, Flags, FlagError}
-use filter.{Moment, Owner, SizeRule, Types, read_moment, read_owner, read_size}
+use std.time.Time
+use filter.{Owner, SizeRule, Types, read_moment, read_owner, read_size}
 
 pub enum Trouble {
     Usage(String)
@@ -55,8 +56,8 @@ pub struct Options {
     types: Option<Types> = None
     endings: Vec<str> = []
     sizes: Vec<SizeRule> = []
-    newer: Option<Moment> = None
-    older: Option<Moment> = None
+    newer: Option<Time> = None
+    older: Option<Time> = None
     owner: Option<Owner> = None
     format: Option<str> = None
     each: Vec<[str]> = []
@@ -358,7 +359,7 @@ impl Options {
     }
 }
 
-fn moment(value: str, now: i64) -> Moment
+fn moment(value: str, now: i64) -> Time
     needs Alloc, Env, Fs
     fails Trouble
 {
