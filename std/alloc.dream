@@ -26,6 +26,8 @@ const LARGEST_STEP: usize = 67108864
 const DEDICATED: usize = 1048576
 const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
+const LINE: usize = 64
+const LONG: usize = 1024
 
 @lang("Arena")
 @sealed
@@ -44,6 +46,11 @@ impl Arena {
     @noinline
     fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
+        let line = (self.pos +% (LINE - 1)) & ~(LINE - 1)
+        if align <= LINE && size <= self.end -% line {
+            self.pos = line +% size
+            return int_to_ptr<u8>(line)
+        }
         let needed = size + align + CHUNK_HEADER
         if needed > self.step && needed >= DEDICATED && self.chunk != 0 {
             return self.dedicated(needed, align)
@@ -128,7 +135,7 @@ impl Alloc for Arena {
     @inline
     fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
         let p = (self.pos +% (align -% 1)) & ~(align -% 1)
-        if align <= 64 && size <= self.end -% p {
+        if align <= 64 && size < LONG && size <= self.end -% p {
             self.pos = p +% size
             return int_to_ptr<u8>(p)
         }
@@ -157,6 +164,11 @@ impl Release for Arena {
     fn release(mut self) {
         self.reset()
     }
+}
+
+@inline
+fn edge_for(size: usize, align: usize) -> usize {
+    (align -% 1) | if size >= LONG { LINE - 1 } else { 0 }
 }
 
 fn chunk_size_for(size: usize) -> usize {
@@ -263,7 +275,8 @@ impl SharedArena {
 impl Alloc for SharedArena {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
         let slot = self.slot()
-        let p = (slot.add(1).load() +% (align -% 1)) & ~(align -% 1)
+        let edge = edge_for(size, align)
+        let p = (slot.add(1).load() +% edge) & ~edge
         if align <= 64 && p <= slot.add(2).load() && size <= slot.add(2).load() - p && p != 0 {
             slot.add(1).store(p + size)
             return int_to_ptr<u8>(p)
@@ -459,6 +472,30 @@ test "arena grows in place and across chunks" {
     let e = Alloc.alloc(3000000, 64)
     let f = Alloc.grow(d, 5000000, 9000000, 16)
     expect f.add(4999999).load() == 9 && e.address() % 64 == 0
+}
+
+fn lines_of_long_blocks()
+    needs Alloc
+{
+    for size in [1024, 5000, 40000, 2000000] {
+        let small = Alloc.alloc(24, 8)
+        let long = Alloc.alloc(size, 4)
+        expect small.address() != long.address()
+        expect long.address() % LINE == 0
+    }
+}
+
+test "long blocks start on a line of the cache" {
+    {
+        provide Alloc = Arena(1.kib)
+        lines_of_long_blocks()
+    }
+    {
+        provide Alloc = SharedArena.new()
+        lines_of_long_blocks()
+    }
+    provide Alloc = Heap {}
+    lines_of_long_blocks()
 }
 
 test "size classes grow tightly" {
