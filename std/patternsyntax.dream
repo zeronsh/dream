@@ -241,6 +241,15 @@ fn parse_once(texts: [str], options: Options, fold: bool) -> Tree
     }
     tree.root = root
     tree.line_end = options.line_end
+    if options.multi_line && options.line_end is Some(_) {
+        for mut part in mut tree.parts {
+            match part {
+                Look(Start, _) => part = Look(LineStart, false)
+                Look(End, _) => part = Look(if options.crlf { LineEndCrlf } else { LineEnd }, false)
+                _ => {}
+            }
+        }
+    }
     tree
 }
 

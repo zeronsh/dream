@@ -20,6 +20,8 @@ const PLACE: u32 = 0x07ff_ffff
 const SPECIAL: u32 = RESTING
 const BETWEEN: u32 = u32.MAX
 const MOST_STATES: usize = 16384
+const STEP_ROOM: usize = 4096
+const LEAST_ROOM: usize = 524288
 const INDEX: usize = 32768
 const NO_CLASS: u16 = u16.MAX
 
@@ -256,10 +258,11 @@ impl Matcher {
     pub fn cache(self) -> Cache
         needs Alloc
     {
+        let room = clamp(self.forward.steps.len * STEP_ROOM, LEAST_ROOM, self.memory)
         Cache {
             classes: self.classes.clone()
-            forward: Automaton.new(self.forward, self.samples.len + 1, self.memory)
-            backward: Automaton.new(self.backward, self.samples.len + 1, self.memory)
+            forward: Automaton.new(self.forward, self.samples.len + 1, room)
+            backward: Automaton.new(self.backward, self.samples.len + 1, room)
             walkers: match self.groups {
                 Some(program) => [Walker.new(program)]
                 None => []
@@ -287,6 +290,13 @@ impl Matcher {
         self.forward.steps.iter().any(|step| match step {
             Look { look, unicode: _, next: _ } =>
                 look is LineStart || look is LineEnd || look is LineStartCrlf || look is LineEndCrlf
+            _ => false
+        })
+    }
+
+    pub fn looks_at_ends(self) -> bool {
+        self.forward.steps.iter().any(|step| match step {
+            Look { look, unicode: _, next: _ } => look is Start || look is End
             _ => false
         })
     }
@@ -332,7 +342,42 @@ fn first_bytes(program: Program) -> Option<Finder>
     finder_of_first(starts)
 }
 
+impl Cache {
+    pub fn none() -> Cache {
+        Cache {
+            classes: []
+            forward: Automaton.none()
+            backward: Automaton.none()
+            walkers: []
+            trails: []
+            found: []
+            reached_end: false
+        }
+    }
+}
+
 impl Automaton {
+    fn none() -> Automaton {
+        Automaton {
+            table: []
+            states: []
+            lists: []
+            index: []
+            starts: [UNKNOWN; 16]
+            shift: 0
+            most_entries: 0
+            most_items: 0
+            now: []
+            now_len: 0
+            next: []
+            next_len: 0
+            seen: []
+            round: 0
+            pending: []
+            flushes: 0
+        }
+    }
+
     fn new(program: Program, classes: usize, memory: usize) -> Automaton
         needs Alloc
     {
@@ -1214,4 +1259,29 @@ test "a small cache is emptied and goes on" {
     input[90000] = b'a'
     input[90013] = b'c'
     expect matcher.find(mut cache, input, 0) == Some((0, 90014))
+}
+
+test "lines of their own begin and end the text" {
+    let lines = Options { multi_line: true, line_end: Some(10) }
+    for (text, wanted) in [
+        (r"\Afoo", [0usize, 4, 17]),
+        (r"foo\z", [0, 12, 17]),
+        (r"o\z|\Ax", [0, 12, 17])
+    ] {
+        for perl in [false, true] {
+            let matcher = Matcher.new(text, Options { ..lines, perl })?
+            var cache = matcher.cache()
+            var found: Vec<usize> = []
+            var at = 0usize
+            let input = b"foo\nfoo bar\nxfoo\nfoo\n"
+            while matcher.find_line(mut cache, input, at) is Some((start, end)) {
+                found.push(start)
+                at = end + 1
+            }
+            expect found == wanted
+        }
+    }
+    let whole = Matcher.new(r"foo\z", Options { multi_line: true })?
+    var cache = whole.cache()
+    expect whole.find(mut cache, b"foo\nfoo", 0) == Some((4, 7))
 }
