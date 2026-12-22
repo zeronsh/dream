@@ -1,0 +1,811 @@
+use std.fmt.{Debug, Fmt}
+use std.option.Option
+use std.os.{Env, Fs}
+use std.string.String
+use std.time.{Time, day_of_days, days_of}
+use std.traits.Eq
+use std.vec.Vec
+
+const DAYS: [str; 7] = [
+    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
+]
+
+const MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December"
+]
+
+const DAY: i64 = 86400
+
+@derive(Eq, Debug)
+pub struct Moment {
+    year: i64 = 1970
+    month: i64 = 1
+    day: i64 = 1
+    hour: i64 = 0
+    minute: i64 = 0
+    second: i64 = 0
+    nanos: u32 = 0
+    weekday: i64 = 4
+    yearday: i64 = 0
+    offset: i64 = 0
+}
+
+struct Rule {
+    month: i64 = 0
+    week: i64 = 0
+    day: i64 = 0
+    counted: Counted = FromZero
+    time: i64 = 7200
+}
+
+@derive(Eq)
+enum Counted {
+    FromZero
+    WithoutLeapDay
+    InMonth
+}
+
+struct Kind {
+    offset: i64
+    name: String
+}
+
+pub struct Zone {
+    changes: Vec<(i64, usize)> = []
+    kinds: Vec<Kind> = []
+    first: usize = 0
+    usual: Kind = Kind { offset: 0, name: String.new() }
+    summer: Kind = Kind { offset: 0, name: String.new() }
+    summers: Option<(Rule, Rule)> = None
+}
+
+fn weekday_of(days: i64) -> i64 { (days + 4).rem_floor(7) }
+
+impl Moment {
+    pub fn time(self) -> Time {
+        Time {
+            seconds: seconds_of(
+                self.year,
+                self.month,
+                self.day,
+                self.hour,
+                self.minute,
+                self.second
+            ) - self.offset,
+            nanos: self.nanos
+        }
+    }
+    pub fn week(self) -> (i64, i64) {
+        let monday = (self.weekday + 6).rem_floor(7)
+        let week = (self.yearday - monday + 10) / 7
+        let days = |year: i64| days_of(year + 1, 1, 1) - days_of(year, 1, 1)
+        if week < 1 {
+            return (self.year - 1, (self.yearday + days(self.year - 1) - monday + 10) / 7)
+        }
+        if week == 53 && self.yearday - monday + 3 >= days(self.year) { return (self.year + 1, 1) }
+        (self.year, week)
+    }
+}
+
+pub fn seconds_of(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
+    days_of(year, month, day) * DAY + hour * 3600 + minute * 60 + second
+}
+
+impl Time {
+    pub fn moment(self, zone: Zone) -> Moment {
+        let offset = zone.offset(self)
+        let local = self.seconds + offset
+        let days = local.div_floor(DAY)
+        let (year, month, day) = day_of_days(days)
+        let left = local - days * DAY
+        Moment {
+            year,
+            month,
+            day,
+            hour: left / 3600,
+            minute: left / 60 % 60,
+            second: left % 60,
+            nanos: self.nanos,
+            weekday: weekday_of(days),
+            yearday: days - days_of(year, 1, 1),
+            offset
+        }
+    }
+    pub fn format(self, pattern: str, zone: Zone) -> String
+        needs Alloc
+    {
+        var out: Vec<u8> = []
+        self.write(mut out, pattern.bytes(), zone)
+        String.from_utf8_lossy(move out)
+    }
+    pub fn write(self, mut out: Vec<u8>, pattern: [u8], zone: Zone)
+        needs Alloc
+    {
+        write_time(mut out, pattern, self.moment(zone), self.seconds, zone.name(self), Style {})
+    }
+    pub fn parse_as(text: str, pattern: str, zone: Zone) -> Option<Time> {
+        var m = Moment { offset: i64.MIN }
+        let rest = m.read(text.bytes(), pattern.bytes(), zone)?
+        if rest.len > 0 { return None }
+        if m.offset != i64.MIN { return Some(m.time()) }
+        m.offset = 0
+        Some(zone.time(m))
+    }
+}
+
+impl Zone {
+    pub fn fixed(name: str, offset: i64) -> Zone
+        needs Alloc
+    {
+        Zone { usual: Kind { offset, name: name.to_string() } }
+    }
+    pub fn utc() -> Zone
+        needs Alloc
+    {
+        Zone.fixed("UTC", 0)
+    }
+    pub fn local() -> Zone
+        needs Alloc, Env, Fs
+    {
+        let name = Env.get("TZ") else {
+            let bytes = Fs.load("/etc/localtime") else { return Zone.utc() }
+            return Zone.read(bytes) else { Zone.utc() }
+        }
+        let name = name.strip_prefix(':').or(name)
+        Zone.named(name) else { Zone.rules(name) else { Zone.utc() } }
+    }
+    pub fn named(name: str) -> Option<Zone>
+        needs Alloc, Fs
+    {
+        if name.len == 0 { return Some(Zone.utc()) }
+        let bytes = Fs.load(
+            if name.starts_with('/') { name.to_string() } else { "/usr/share/zoneinfo/{name}" }
+        ) else {
+            return None
+        }
+        Zone.read(bytes)
+    }
+    pub fn rules(text: str) -> Option<Zone>
+        needs Alloc
+    {
+        var zone = Zone {}
+        if zone.read_rules(text.bytes()) { Some(move zone) } else { None }
+    }
+    pub fn read(b: [u8]) -> Option<Zone>
+        needs Alloc
+    {
+        if b.len < 44 || !b.starts_with(b"TZif") { return None }
+        var at = 0usize
+        var wide = 4usize
+        if b[4] >= b'2' {
+            at = 44 + size_of_tables(b, 0, 4)?
+            wide = 8
+            if b.len < at + 44 { return None }
+        }
+        let count = |i: usize| b.read_be<u32>(at + 20 + 4 * i) as usize
+        let (times, kinds, letters) = (count(3), count(4), count(5))
+        let end = at + 44 + size_of_tables(b, at, wide)?
+        if end > b.len || kinds == 0 || kinds > 256 { return None }
+        let start = at + 44
+        let which = start + times * wide
+        let about = which + times
+        let names = b[about + kinds * 6..about + kinds * 6 + letters]
+        var zone = Zone {}
+        for i in 0..kinds {
+            let one = b[about + i * 6..about + i * 6 + 6]
+            let name = names[min(one[5] as usize, names.len)..]
+            let name = name[..name.find(0).or(name.len)]
+            zone.kinds.push(Kind {
+                offset: one.read_be<i32>(0) as i64,
+                name: String.from_utf8_lossy(name.to_vec())
+            })
+        }
+        for i in 0..times {
+            let kind = b[which + i] as usize
+            if kind >= kinds { return None }
+            zone.changes.push((
+                if wide == 8 {
+                    b.read_be<i64>(start + i * 8)
+                } else {
+                    b.read_be<i32>(start + i * 4) as i64
+                },
+                kind
+            ))
+        }
+        let last = if zone.changes.last() is Some((_, kind)) { kind } else { 0 }
+        zone.usual = Kind { offset: zone.kinds[last].offset, name: zone.kinds[last].name.clone() }
+        if wide == 8 && end < b.len && b[end] == b'\n' {
+            let rest = b[end + 1..]
+            zone.read_rules(rest[..rest.find(b'\n').or(rest.len)])
+        }
+        Some(move zone)
+    }
+    fn read_rules(mut self, text: [u8]) -> bool
+        needs Alloc
+    {
+        var p = Letters { text }
+        let name = p.name()
+        if name.len < 3 { return false }
+        let away = p.offset() else { return false }
+        let usual = Kind { offset: -away, name: String.from_utf8_lossy(name.to_vec()) }
+        if p.at == text.len {
+            self.usual = move usual
+            return true
+        }
+        let name = p.name()
+        if name.len < 3 { return false }
+        var offset = usual.offset + 3600
+        if p.at < text.len && text[p.at] != b',' { offset = -(p.offset() else { return false }) }
+        var from = Rule { month: 3, week: 2, counted: InMonth }
+        var until = Rule { month: 11, week: 1, counted: InMonth }
+        if p.take(b',') {
+            from = p.rule() else { return false }
+            if !p.take(b',') { return false }
+            until = p.rule() else { return false }
+        }
+        if p.at != text.len { return false }
+        self.usual = move usual
+        self.summer = Kind { offset, name: String.from_utf8_lossy(name.to_vec()) }
+        self.summers = Some((from, until))
+        true
+    }
+    fn kind(self, seconds: i64) -> view Kind {
+        let n = self.changes.len
+        if n > 0 && seconds < self.changes[n - 1].0 {
+            let i = self.changes.lower_bound(|change| change.0 <= seconds)
+            return self.kinds[if i == 0 { self.first } else { self.changes[i - 1].1 }]
+        }
+        if self.summers is Some((from, until)) {
+            let (year, ..) = day_of_days((seconds +| self.usual.offset).div_floor(DAY))
+            let (a, b) = (from.at(year) - self.usual.offset, until.at(year) - self.summer.offset)
+            let is_summer = if a < b {
+                seconds >= a && seconds < b
+            } else {
+                !(seconds >= b && seconds < a)
+            }
+            if is_summer { return self.summer }
+        }
+        self.usual
+    }
+    pub fn offset(self, time: Time) -> i64 { self.kind(time.seconds).offset }
+    pub fn name(self, time: Time) -> str { self.kind(time.seconds).name }
+    pub fn time(self, local: Moment) -> Time {
+        let seconds = Moment { offset: 0, ..local }.time().seconds
+        let early = self.kind(seconds - DAY).offset
+        let late = self.kind(seconds + DAY).offset
+        let fits = |offset: i64| self.kind(seconds - offset).offset == offset
+        let offset = if !fits(early) && fits(late) { late } else { early }
+        Time { seconds: seconds - offset, nanos: local.nanos }
+    }
+}
+
+fn size_of_tables(b: [u8], at: usize, wide: usize) -> Option<usize> {
+    let count = |i: usize| b.read_be<u32>(at + 20 + 4 * i) as usize
+    Some(
+        count(3) * (wide + 1) +
+            count(4) * 6 +
+            count(5) +
+            count(2) * (wide + 4) +
+            count(1) +
+            count(0)
+    )
+}
+
+impl Rule {
+    fn at(self, year: i64) -> i64 {
+        let start = days_of(year, 1, 1)
+        let day = match self.counted {
+            FromZero => start + self.day
+            WithoutLeapDay => days_of(year, 1, 1) +
+                self.day -
+                1 +
+                (self.day >= 60 && days_of(year, 3, 1) - start == 60) as i64
+            InMonth => {
+                let first = days_of(year, self.month, 1)
+                var day = first + (self.day - weekday_of(first)).rem_floor(7) + (self.week - 1) * 7
+                while day >= days_of(year, self.month + 1, 1) { day -= 7 }
+                day
+            }
+        }
+        day * DAY + self.time
+    }
+}
+
+struct Letters {
+    text: [u8]
+    at: usize = 0
+}
+
+impl Letters {
+    fn take(mut self, b: u8) -> bool {
+        if self.at >= self.text.len || self.text[self.at] != b { return false }
+        self.at += 1
+        true
+    }
+    fn name(mut self) -> [u8] {
+        let start = self.at
+        if self.take(b'<') {
+            let rest = self.text[self.at..]
+            let end = rest.find(b'>') else { return [] }
+            self.at += end + 1
+            return rest[..end]
+        }
+        while self.at < self.text.len && self.text[self.at].is_alpha() { self.at += 1 }
+        self.text[start..self.at]
+    }
+    fn number(mut self) -> Option<i64> {
+        let (x, rest) = self.text[self.at..].first_int<u16>()?
+        self.at = self.text.len - rest.len
+        Some(x as i64)
+    }
+    fn offset(mut self) -> Option<i64> {
+        let negative = self.take(b'-')
+        if !negative { self.take(b'+') }
+        var x = self.number()? * 3600
+        if self.take(b':') { x += self.number()? * 60 }
+        if self.take(b':') { x += self.number()? }
+        Some(if negative { -x } else { x })
+    }
+    fn rule(mut self) -> Option<Rule> {
+        var r = Rule {}
+        if self.take(b'M') {
+            r.counted = InMonth
+            r.month = self.number()?
+            self.take(b'.')
+            r.week = self.number()?
+            self.take(b'.')
+            if r.month < 1 || r.month > 12 || r.week < 1 || r.week > 5 { return None }
+        } else if self.take(b'J') {
+            r.counted = WithoutLeapDay
+        }
+        r.day = self.number()?
+        if r.day > 366 { return None }
+        if self.take(b'/') { r.time = self.offset()? }
+        Some(r)
+    }
+}
+
+struct Style {
+    pad: u8 = 0
+    upper: bool = false
+    swap: bool = false
+    width: usize = 0
+}
+
+fn width_of(x: u64) -> usize {
+    var (n, left) = (1usize, x / 10)
+    while left > 0 {
+        left /= 10
+        n += 1
+    }
+    n
+}
+
+fn put_number(mut out: Vec<u8>, x: i64, digits: usize, pad: u8, s: Style)
+    needs Alloc
+{
+    let fill = match if s.pad == 0 { pad } else { s.pad } {
+        b'_' => b' '
+        b'-' => if s.width > 0 { b' ' } else { 0 }
+        other => other
+    }
+    let size = width_of(x.magnitude()) + (x < 0) as usize
+    let wanted = max(if s.width > 0 { s.width } else { digits }, size)
+    if x < 0 && fill != b' ' { out.push(b'-') }
+    if fill != 0 { for _ in size..wanted { out.push(fill) } }
+    if x < 0 && fill == b' ' { out.push(b'-') }
+    out.push_str("{x.magnitude()}")
+}
+
+fn put_text(mut out: Vec<u8>, text: [u8], s: Style)
+    needs Alloc
+{
+    for _ in text.len..max(s.width, text.len) { out.push(if s.pad == b'0' { b'0' } else { b' ' }) }
+    for b in text {
+        out.push(if s.upper { b.to_upper() } else if s.swap { b.to_lower() } else { b })
+    }
+}
+
+fn whole_form(kind: u8) -> [u8] {
+    match kind {
+        b'c' => b"%a %b %e %H:%M:%S %Y"
+        b'D' | b'x' => b"%m/%d/%y"
+        b'F' => b"%Y-%m-%d"
+        b'T' | b'X' => b"%H:%M:%S"
+        b'R' => b"%H:%M"
+        b'r' => b"%I:%M:%S %p"
+        _ => b""
+    }
+}
+
+fn write_time(mut out: Vec<u8>, form: [u8], m: Moment, seconds: i64, zone: str, outer: Style)
+    needs Alloc
+{
+    var i = 0usize
+    while i < form.len {
+        let plain = form[i..].find(b'%').or(form.len - i)
+        out.extend(form[i..i + plain])
+        i += plain
+        if i == form.len { return }
+        let start = i
+        i += 1
+        var s = Style { upper: outer.upper }
+        while i < form.len {
+            match form[i] {
+                b'-' | b'_' | b'0' => s.pad = form[i]
+                b'^' => s.upper = true
+                b'#' => s.swap = true
+                _ => break
+            }
+            i += 1
+        }
+        while i < form.len && form[i].is_digit() {
+            s.width = min(s.width * 10 + (form[i] - b'0') as usize, 4096)
+            i += 1
+        }
+        let other = if i < form.len { form[i] } else { 0 }
+        if other == b'E' || other == b'O' { i += 1 }
+        if i >= form.len {
+            out.extend(form[start..])
+            return
+        }
+        let kind = form[i]
+        i += 1
+        let fits = match other {
+            b'E' => !b"aAbBdDeFgGhHIjklmMSUVwW".contains(kind)
+            b'O' => !b"aAcDFxXY".contains(kind)
+            _ => true
+        }
+        if !fits {
+            out.extend(form[start..i])
+            continue
+        }
+        let inner = whole_form(kind)
+        if inner.len > 0 {
+            var text: Vec<u8> = []
+            write_time(mut text, inner, m, seconds, zone, s)
+            put_text(mut out, text, Style { pad: s.pad, width: s.width })
+            continue
+        }
+        let twelve = (m.hour + 11) % 12 + 1
+        let named = Style { upper: s.upper || s.swap, swap: false, ..s }
+        match kind {
+            b'a' | b'A' => {
+                let name = DAYS[m.weekday.rem_floor(7) as usize].bytes()
+                put_text(mut out, if kind == b'a' { name[..3] } else { name }, named)
+            }
+            b'b' | b'B' | b'h' => {
+                let name = MONTHS[(m.month - 1).rem_floor(12) as usize].bytes()
+                put_text(mut out, if kind == b'B' { name } else { name[..3] }, named)
+            }
+            b'C' => put_number(mut out, m.year.div_floor(100), 2, b'0', s)
+            b'd' => put_number(mut out, m.day, 2, b'0', s)
+            b'e' => put_number(mut out, m.day, 2, b'_', s)
+            b'g' => put_number(mut out, m.week().0.rem_floor(100), 2, b'0', s)
+            b'G' => put_number(mut out, m.week().0, 1, b'0', s)
+            b'H' => put_number(mut out, m.hour, 2, b'0', s)
+            b'I' => put_number(mut out, twelve, 2, b'0', s)
+            b'j' => put_number(mut out, m.yearday + 1, 3, b'0', s)
+            b'k' => put_number(mut out, m.hour, 2, b'_', s)
+            b'l' => put_number(mut out, twelve, 2, b'_', s)
+            b'm' => put_number(mut out, m.month, 2, b'0', s)
+            b'M' => put_number(mut out, m.minute, 2, b'0', s)
+            b'n' => put_text(mut out, b"\n", s)
+            b't' => put_text(mut out, b"\t", s)
+            b'%' => put_text(mut out, b"%", s)
+            b'p' => put_text(mut out, if m.hour < 12 { b"AM" } else { b"PM" }, s)
+            b'P' => put_text(mut out, if m.hour < 12 { b"am" } else { b"pm" }, Style {
+                upper: false,
+                ..s
+            })
+            b's' => put_number(mut out, seconds, 1, b'0', s)
+            b'S' => put_number(mut out, m.second, 2, b'0', s)
+            b'u' => put_number(mut out, (m.weekday + 6) % 7 + 1, 1, b'0', s)
+            b'U' => put_number(mut out, (m.yearday + 7 - m.weekday) / 7, 2, b'0', s)
+            b'V' => put_number(mut out, m.week().1, 2, b'0', s)
+            b'w' => put_number(mut out, m.weekday, 1, b'0', s)
+            b'W' => put_number(mut out, (m.yearday + 7 - (m.weekday + 6) % 7) / 7, 2, b'0', s)
+            b'y' => put_number(mut out, m.year.rem_floor(100), 2, b'0', s)
+            b'Y' => put_number(mut out, m.year, 1, b'0', s)
+            b'z' => {
+                out.push(if m.offset < 0 { b'-' } else { b'+' })
+                let minutes = m.offset.magnitude() as i64 / 60
+                put_number(mut out, minutes / 60 * 100 + minutes % 60, 4, b'0', s)
+            }
+            b'Z' => put_text(mut out, zone.bytes(), s)
+            _ => out.extend(form[start..i])
+        }
+    }
+}
+
+struct Reading {
+    m: Moment
+    text: [u8]
+    at: usize = 0
+    has_date: bool = false
+    has_weekday: bool = false
+    has_yearday: bool = false
+    has_month: bool = false
+    has_day: bool = false
+    is_afternoon: bool = false
+    is_twelve: bool = false
+    century: i64 = -1
+    short_year: bool = false
+    week: i64 = -1
+    from_monday: bool = false
+}
+
+impl Moment {
+    pub fn read(mut self, text: [u8], pattern: [u8], zone: Zone) -> Option<[u8]> {
+        var from = Reading { m: self, text }
+        if !from.run(pattern, zone) { return None }
+        from.finish()
+        self = from.m
+        Some(text[from.at..])
+    }
+}
+
+impl Reading {
+    fn blanks(mut self) {
+        while self.at < self.text.len && self.text[self.at].is_space() { self.at += 1 }
+    }
+    fn next_is(mut self, b: u8) -> bool {
+        if self.at >= self.text.len || self.text[self.at] != b { return false }
+        self.at += 1
+        true
+    }
+    fn number(mut self, low: i64, high: i64, digits: usize) -> Option<i64> {
+        self.blanks()
+        let start = self.at
+        var x = 0i64
+        while self.at < self.text.len && self.text[self.at].is_digit() {
+            x = x * 10 + (self.text[self.at] - b'0') as i64
+            self.at += 1
+            if self.at - start == digits || x * 10 > high { break }
+        }
+        if self.at == start { return None }
+        if x < low || x > high { return None }
+        Some(x)
+    }
+    fn name(mut self, names: [str]) -> Option<i64> {
+        let rest = self.text[self.at..]
+        for (i, name) in names.iter().enumerate() {
+            for size in [name.len, 3] {
+                if rest.len >= size && rest[..size].eq_ignore_case(name.bytes()[..size]) {
+                    self.at += size
+                    return Some(i as i64)
+                }
+            }
+        }
+        None
+    }
+    fn run(mut self, form: [u8], zone: Zone) -> bool {
+        var i = 0usize
+        while i < form.len {
+            let b = form[i]
+            i += 1
+            if b.is_space() {
+                self.blanks()
+                continue
+            }
+            if b != b'%' || i >= form.len {
+                if !self.next_is(b) { return false }
+                continue
+            }
+            while i < form.len && b"-_0^#".contains(form[i]) { i += 1 }
+            if i < form.len && (form[i] == b'E' || form[i] == b'O') { i += 1 }
+            if i >= form.len || !self.field(form[i], zone) { return false }
+            i += 1
+        }
+        true
+    }
+    fn field(mut self, kind: u8, zone: Zone) -> bool {
+        let inner = whole_form(kind)
+        if inner.len > 0 { return self.run(inner, zone) }
+        match kind {
+            b'%' => return self.next_is(b'%')
+            b'n' | b't' => self.blanks()
+            b'z' => return self.offset()
+            b'Z' => {
+                self.blanks()
+                while self.at < self.text.len && !self.text[self.at].is_space() { self.at += 1 }
+            }
+            b'p' | b'P' => {
+                let rest = self.text[self.at..]
+                if rest.len < 2 || rest[1].to_lower() != b'm' { return false }
+                let first = rest[0].to_lower()
+                if first != b'a' && first != b'p' { return false }
+                self.is_afternoon = first == b'p'
+                self.at += 2
+            }
+            b's' => {
+                let (x, rest) = self.text[self.at..].first_int<i64>() else { return false }
+                if !self.text[self.at].is_digit() { return false }
+                self.at = self.text.len - rest.len
+                self.m = Time { seconds: min(x, 1 << 55) }.moment(zone)
+                self.has_weekday = true
+                self.has_yearday = true
+                self.has_month = true
+                self.has_day = true
+            }
+            b'a' | b'A' => {
+                self.m.weekday = self.name(DAYS) else { return false }
+                self.has_weekday = true
+            }
+            b'b' | b'B' | b'h' => {
+                self.m.month = (self.name(MONTHS) else { return false }) + 1
+                self.has_month = true
+                self.has_date = true
+            }
+            _ => return self.counted(kind) is Some(_)
+        }
+        true
+    }
+    fn counted(mut self, kind: u8) -> Option<i64> {
+        let (low, high, digits): (i64, i64, usize) = match kind {
+            b'C' | b'g' | b'y' => (0, 99, 2)
+            b'd' | b'e' => (1, 31, 2)
+            b'H' | b'k' => (0, 23, 2)
+            b'I' | b'l' | b'm' => (1, 12, 2)
+            b'j' => (1, 366, 3)
+            b'M' => (0, 59, 2)
+            b'S' => (0, 61, 2)
+            b'u' => (1, 7, 1)
+            b'w' => (0, 6, 1)
+            b'U' | b'V' | b'W' => (0, 53, 2)
+            b'G' | b'Y' => (0, 9999, 4)
+            _ => return None
+        }
+        let x = self.number(low, high, digits)?
+        match kind {
+            b'C' => self.century = x
+            b'd' | b'e' => {
+                self.m.day = x
+                self.has_day = true
+            }
+            b'H' | b'k' => {
+                self.m.hour = x
+                self.is_twelve = false
+            }
+            b'I' | b'l' => {
+                self.m.hour = x % 12
+                self.is_twelve = true
+            }
+            b'j' => {
+                self.m.yearday = x - 1
+                self.has_yearday = true
+            }
+            b'm' => {
+                self.m.month = x
+                self.has_month = true
+            }
+            b'M' => self.m.minute = x
+            b'S' => self.m.second = x
+            b'u' | b'w' => {
+                self.m.weekday = x % 7
+                self.has_weekday = true
+            }
+            b'U' | b'W' => {
+                self.week = x
+                self.from_monday = kind == b'W'
+            }
+            b'y' => {
+                self.m.year = if x >= 69 { 1900 + x } else { 2000 + x }
+                self.short_year = true
+            }
+            b'Y' => {
+                self.m.year = x
+                self.century = -1
+                self.short_year = false
+            }
+            _ => {}
+        }
+        if b"CdemyY".contains(kind) { self.has_date = true }
+        Some(x)
+    }
+    fn offset(mut self) -> bool {
+        self.blanks()
+        if self.next_is(b'Z') {
+            self.m.offset = 0
+            return true
+        }
+        let negative = self.next_is(b'-')
+        if !negative && !self.next_is(b'+') { return false }
+        var count = 0usize
+        var x = 0i64
+        while count < 4 {
+            if count == 2 { self.next_is(b':') }
+            if self.at >= self.text.len || !self.text[self.at].is_digit() { break }
+            x = x * 10 + (self.text[self.at] - b'0') as i64
+            count += 1
+            self.at += 1
+        }
+        if count == 2 { x *= 100 }
+        if count != 2 && count != 4 || x % 100 >= 60 { return false }
+        let offset = x / 100 * 3600 + x % 100 * 60
+        self.m.offset = if negative { -offset } else { offset }
+        true
+    }
+    fn finish(mut self) {
+        if self.is_twelve && self.is_afternoon { self.m.hour += 12 }
+        if self.century >= 0 {
+            self.m.year = self.century * 100 + if self.short_year { self.m.year % 100 } else { 0 }
+        }
+        let start = days_of(self.m.year, 1, 1)
+        if !(self.has_month && self.has_day) && self.has_yearday {
+            let (_, month, day) = day_of_days(start + self.m.yearday)
+            if !self.has_month { self.m.month = month }
+            if !self.has_day { self.m.day = day }
+            self.has_month = true
+            self.has_day = true
+            self.has_date = true
+        }
+        if self.week >= 0 && self.has_weekday && !(self.has_month && self.has_day) {
+            let shift = self.from_monday as i64
+            let yearday = (shift - weekday_of(start)).rem_floor(7) +
+                (self.week - 1) * 7 +
+                (self.m.weekday - shift).rem_floor(7)
+            let (_, month, day) = day_of_days(start + yearday)
+            self.m.month = month
+            self.m.day = day
+            self.m.yearday = yearday
+            self.has_yearday = true
+        }
+        if self.has_date {
+            let days = days_of(self.m.year, self.m.month, self.m.day)
+            if !self.has_weekday { self.m.weekday = weekday_of(days) }
+            if !self.has_yearday { self.m.yearday = days - start }
+        }
+    }
+}
+
+test "moments are written as strftime writes them" {
+    let zone = Zone.utc()
+    let t = Time { seconds: 1_000_000_000 }
+    expect t.format("%Y-%m-%d %H:%M:%S %j %U %W %V %G %u %a %B %y %I%p", zone) ==
+        "2001-09-09 01:46:40 252 36 36 36 2001 7 Sun September 01 01AM"
+    expect t.format("%-d|%5e|%05H|%^a|%#B|%_m|%10F|%C%%%n%P %s %z %Z %q%", zone) ==
+        "9|    9|00001|SUN|SEPTEMBER| 9|2001-09-09|20%\nam 1000000000 +0000 UTC %q%"
+    expect Time { seconds: -62167219201 }.format("%F %y %C", zone) == "-1-12-31 99 -1"
+}
+
+test "zones" {
+    let berlin = Zone.rules("CET-1CEST,M3.5.0,M10.5.0/3") else { return }
+    let (winter, summer) = (Time { seconds: 1_700_000_000 }, Time { seconds: 1_690_000_000 })
+    expect winter.format("%H:%M %z %Z", berlin) == "23:13 +0100 CET" &&
+        summer.format("%H:%M %z %Z", berlin) == "06:26 +0200 CEST"
+    for seconds in [1_679_792_399i64, 1_679_792_400, 1_698_541_199, 1_698_541_200] {
+        let t = Time { seconds }
+        expect berlin.time(t.moment(berlin)) == t || seconds == 1_698_541_200
+    }
+    expect Zone.rules("nonsense") is None && Zone.rules("") is None && Zone.rules("A1") is None
+    let south = Zone.rules("<-03>3<-02>,M10.1.0/0,M2.3.0/0") else { return }
+    expect winter.format("%z%Z", south) == "-0200-02" && summer.format("%z%Z", south) == "-0300-03"
+    let file =
+        b"TZif\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\x04\0\0\x03\xe8\x01\xff\xff\xf1\xf0\0\0\0\0\0\0\0\0ABC\0"
+    let read = Zone.read(file) else { return }
+    expect read.offset(Time { seconds: 999 }) == -3600 && read.offset(Time { seconds: 1000 }) == 0
+    for n in 0..file.len { expect Zone.read(file[..n]) is None }
+}
+
+test "moments from text" {
+    let zone = Zone.utc()
+    expect Time.parse_as("2001-09-09 01:46:40", "%F %T", zone) ==
+        Some(Time { seconds: 1_000_000_000 })
+    expect Time.parse_as("9 sep 2001  3:46:40 AM +0200", "%d %b %Y %I:%M:%S %p %z", zone) ==
+        Some(Time { seconds: 1_000_000_000 })
+    expect Time.parse_as("2001-252", "%Y-%j", zone) == Some(Time { seconds: 999_993_600 })
+    for (text, form) in [
+        ("2001-13-01", "%F"),
+        ("1 x", "%d"),
+        ("", "%Y"),
+        ("12", "%Q"),
+        ("+3", "%s")
+    ] {
+        expect Time.parse_as(text, form, zone) == None
+    }
+    var m = Moment {}
+    expect m.read(b"Thu 12:30 rest", b"%a %R", zone) == Some(b" rest")
+    expect m.weekday == 4 && m.hour == 12 && m.minute == 30 && m.year == 1970
+}
