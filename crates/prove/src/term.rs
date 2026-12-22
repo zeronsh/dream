@@ -7,7 +7,7 @@ newtype_index!(pub struct T, "t");
 pub const INF: i128 = i128::MAX;
 pub const NEG_INF: i128 = i128::MIN;
 const COEF_LIMIT: i128 = 1 << 100;
-const MOST_TERMS: usize = 256;
+const MOST_TERMS: usize = 64;
 const MOST_UNWRAPPED: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
@@ -916,6 +916,13 @@ impl Arena {
         if let Some((c, x, y, z)) = self.const_split(a, b) {
             let (p, q) = if self.op(a) == Op::Ite && self.as_int(b).is_some() { (self.le(x, z), self.le(y, z)) } else { (self.le(x, y), self.le(x, z)) };
             return self.ite(c, p, q);
+        }
+        let (ra, rb) = (self.range(a), self.range(b));
+        if ra.1 <= rb.0 && ra.1 < INF && rb.0 > NEG_INF {
+            return Self::TRUE;
+        }
+        if ra.0 > rb.1 && ra.0 > NEG_INF && rb.1 < INF {
+            return Self::FALSE;
         }
         match self.lin(a).add_scaled(-1, &self.lin(b)) {
             Some(l) => self.le0(&l),

@@ -401,6 +401,7 @@ impl Ssa {
             self.spare_edges.push(edges);
             return e.args;
         }
+        self.narrow(&mut edges, cold);
         let b = self.f.add_block();
         self.f.blocks[b].cold = cold;
         self.cur = b;
@@ -470,6 +471,64 @@ impl Ssa {
         }
         self.spare_edges.push(edges);
         out
+    }
+    fn narrow(&mut self, edges: &mut Vec<Edge>, cold: bool) {
+        const WIDE: usize = 4096;
+        const GROUP: usize = 8;
+        while edges.len() > GROUP {
+            let ep = self.next_epoch();
+            let (mut columns, mut changes) = (0, 0);
+            for c in edges.iter().flat_map(|e| &e.delta) {
+                let s = &mut self.stamp[c.var as usize];
+                columns += (s.0 != ep) as usize;
+                s.0 = ep;
+                changes += 1;
+            }
+            if edges.len() * columns < WIDE || changes * GROUP * 2 > edges.len() * columns {
+                return;
+            }
+            let all = std::mem::take(edges);
+            let mut all = all.into_iter().peekable();
+            while all.peek().is_some() {
+                let group: Vec<Edge> = all.by_ref().take(GROUP).collect();
+                edges.push(if group.len() == 1 { group.into_iter().next().unwrap() } else { self.gather(group, cold) });
+            }
+        }
+    }
+    fn gather(&mut self, mut group: Vec<Edge>, cold: bool) -> Edge {
+        let b = self.f.add_block();
+        self.f.blocks[b].cold = cold;
+        let level = self.loops.len() as u32;
+        let args: Vals = (0..group[0].args.len())
+            .map(|k| {
+                let ty = self.f.ty(group[0].args[k]);
+                self.f.add_param(b, ty)
+            })
+            .collect();
+        let ep = self.next_epoch();
+        let mut delta = self.spare.pop().unwrap_or_default();
+        for c in group.iter().flat_map(|e| &e.delta) {
+            let s = &mut self.stamp[c.var as usize];
+            if s.0 != ep {
+                *s = (ep, delta.len() as u32);
+                let value = self.f.add_param(b, self.types[c.var as usize]);
+                delta.push(Changed { var: c.var, value, level });
+            }
+        }
+        let base: Vec<Value> = delta.iter().map(|c| self.read(c.var)).collect();
+        for mut e in group.drain(..) {
+            let mut out = e.args.to_vec();
+            out.extend_from_slice(&base);
+            for c in &e.delta {
+                let s = self.stamp[c.var as usize];
+                debug_assert_eq!(s.0, ep);
+                out[args.len() + s.1 as usize] = c.value;
+            }
+            self.patch(e.block, e.succ, b, &out);
+            e.delta.clear();
+            self.spare.push(e.delta);
+        }
+        Edge { block: b, succ: JUMP, args, delta }
     }
     fn patch(&mut self, from: Block, succ: u32, to: Block, args: &[Value]) {
         let args = self.f.vals.extend(args.iter().copied());

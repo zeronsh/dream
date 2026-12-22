@@ -313,6 +313,6 @@ impl<'a> Fcx<'a> {
         if !a.is_enum {
             return None;
         }
-        a.variants.iter().position(|v| v.name == name).map(|i| i as u32)
+        self.place_of(d, &a.variants, name, |v| v.name)
     }
 }

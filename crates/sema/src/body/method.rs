@@ -161,17 +161,17 @@ impl<'a> Fcx<'a> {
             TyKind::Adt(d, args) => {
                 if let Some(a) = self.cx.p.adts.get(&d)
                     && !a.is_enum
-                    && let Some(i) = a.variants[0].fields.iter().position(|f| f.name == name.sym)
+                    && let Some(i) = self.place_of(d, &a.variants[0].fields, name.sym, |f| f.name)
                 {
                     self.check_field_access(d, name);
-                    self.cx.note(name, crate::uses::Meaning::Field(d, 0, i as u32));
-                    let mut ty = a.variants[0].fields[i].ty.subst(args);
+                    self.cx.note(name, crate::uses::Meaning::Field(d, 0, i));
+                    let mut ty = a.variants[0].fields[i as usize].ty.subst(args);
                     if let TyKind::MutRef(x) = ty.kind() {
                         ty = x;
                     }
                     let ty = self.normalize(ty);
                     let ty = self.part(ty, viewed);
-                    let v = self.push(ExprKind::Field(b, i as u32), ty, span);
+                    let v = self.push(ExprKind::Field(b, i), ty, span);
                     return self.unveiled(v, name.sym);
                 }
             }
@@ -346,11 +346,11 @@ impl<'a> Fcx<'a> {
         if let Some((d, targs2)) = self.see_through(t).as_adt()
             && let Some(a) = self.cx.p.adts.get(&d)
             && !a.is_enum
-            && let Some(i) = a.variants[0].fields.iter().position(|f| f.name == name.sym)
+            && let Some(i) = self.place_of(d, &a.variants[0].fields, name.sym, |f| f.name)
         {
-            let ty = a.variants[0].fields[i].ty.subst(targs2);
+            let ty = a.variants[0].fields[i as usize].ty.subst(targs2);
             if matches!(ty.kind(), TyKind::Fn(_)) {
-                self.cx.note(name, crate::uses::Meaning::Field(d, 0, i as u32));
+                self.cx.note(name, crate::uses::Meaning::Field(d, 0, i));
                 let f = self.push(ExprKind::Field(r, i as u32), ty, span);
                 return self.call_value(f, args, want, span);
             }

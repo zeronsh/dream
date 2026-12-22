@@ -5,6 +5,7 @@ use dream_ast as ast;
 use dream_ast::{Ast, ExprKind, ItemId, ItemKind, StmtKind};
 use dream_base::{Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
+use std::collections::VecDeque;
 
 pub struct Collector<'a> {
     pub cx: Cx<'a>,
@@ -239,26 +240,29 @@ impl<'a> Collector<'a> {
                 flat.push(Use { prefix: path, ..u });
             }
         }
-        loop {
-            let mut progress = false;
-            for u in flat.iter_mut().filter(|u| !u.done) {
-                if let Ok(n) = self.find_use(u) {
-                    u.done = true;
-                    progress = true;
-                    self.import(u, n);
-                }
+        let mut waiting: FxHashMap<(ScopeId, Symbol), Vec<usize>> = FxHashMap::default();
+        let mut next: VecDeque<usize> = (0..flat.len()).collect();
+        let mut asked = vec![];
+        while let Some(i) = next.pop_front() {
+            if flat[i].done {
+                continue;
             }
-            if !progress {
-                break;
+            asked.clear();
+            match self.find_use(&flat[i], Some(&mut asked)) {
+                Ok(n) => {
+                    flat[i].done = true;
+                    let u = &flat[i];
+                    self.import(u, n);
+                    next.extend(waiting.remove(&(u.scope, u.tree.alias.sym)).into_iter().flatten());
+                }
+                Err(_) => asked.iter().for_each(|k| waiting.entry(*k).or_default().push(i)),
             }
         }
-        for u in flat.iter_mut() {
-            if !u.done {
-                if let Err(d) = self.find_use(u) {
-                    self.diags.push(d);
-                }
-            } else if let Ok(n) = self.find_use(u) {
-                self.import(u, n);
+        for u in &flat {
+            match self.find_use(u, None) {
+                Ok(n) if u.done => self.import(u, n),
+                Err(Some(d)) if !u.done => self.diags.push(d),
+                _ => {}
             }
         }
     }
@@ -293,27 +297,39 @@ impl<'a> Collector<'a> {
             }
         }
     }
-    fn find_use(&self, u: &Use) -> Result<Names, Diag> {
+    fn find_use(&self, u: &Use, mut asked: Option<&mut Vec<(ScopeId, Symbol)>>) -> Result<Names, Option<Diag>> {
         let cx = &self.cx;
         let home = cx.scopes[u.scope].module;
         let first = u.prefix[0];
         if cx.asks(first) {
             cx.offer(Place::Import, cx.root_modules());
         }
+        let mut ask = |scope: ScopeId, name: Symbol| asked.as_mut().map(|a| a.push((scope, name))).is_some();
         let mut cur = match self.cx.modules.get(&first.sym) {
             Some(m) => *m,
             None => {
                 let sibling = cx.p.defs[home].parent;
+                let mut early = false;
+                if sibling.is_some() {
+                    early = ask(cx.module_scope[&sibling], first.sym);
+                }
+                let mut s = u.scope;
+                while s.is_some() {
+                    early |= ask(s, first.sym);
+                    s = cx.scopes[s].parent;
+                }
                 let n = if sibling.is_some() { cx.scopes[cx.module_scope[&sibling]].names.get(&first.sym).copied().unwrap_or(Names::NONE) } else { Names::NONE };
                 let n = if n.module.is_some() { n } else { cx.lookup(u.scope, first.sym, MODULE | TY) };
                 if n.module.is_some() && u.prefix.len() > 1 {
                     n.module
                 } else if n.ty.is_some() && u.prefix.len() > 1 {
-                    return self.variant_use(n.ty, u, 1);
+                    return self.variant_use(n.ty, u, 1).map_err(|d| (!early).then_some(d));
+                } else if early {
+                    return Err(None);
                 } else {
                     let mut c = Closest::new(first.sym.as_str());
                     self.cx.modules.keys().filter(|m| !m.as_str().contains('.')).for_each(|m| c.offer(*m));
-                    return Err(did_you_mean(Diag::error("E0101", first.span, format!("there is no module `{}`", first.sym)), c.get()));
+                    return Err(Some(did_you_mean(Diag::error("E0101", first.span, format!("there is no module `{}`", first.sym)), c.get())));
                 }
             }
         };
@@ -326,13 +342,14 @@ impl<'a> Collector<'a> {
             if cx.asks(*seg) {
                 cx.offer(Place::Import, cx.names_of(home, cur, TY | VAL | MODULE));
             }
+            let early = ask(scope, seg.sym);
             let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE);
             let n = if cur == home || u.tree.alias.sym.as_str().contains('#') { all } else { all.only_exported() };
             if i + 1 == u.prefix.len() {
                 if !Cx::written_in_std(u.tree.alias.sym)
                     && let Some(d) = cx.internal_name(n, home, *seg)
                 {
-                    return Err(d);
+                    return Err(Some(d));
                 }
                 if !n.is_empty() {
                     cx.note_names(*seg, n);
@@ -343,18 +360,21 @@ impl<'a> Collector<'a> {
                 cur = n.module;
                 continue;
             } else if n.ty.is_some() {
-                return self.variant_use(n.ty, u, i + 1);
+                return self.variant_use(n.ty, u, i + 1).map_err(|d| (!early).then_some(d));
+            }
+            if early {
+                return Err(None);
             }
             let path = cx.p.path(cur);
             if !all.is_empty() {
                 let d = Diag::error("E0103", seg.span, format!("`{}` is private to module `{path}`", seg.sym));
                 let at = if all.ty.is_some() { all.ty } else { all.val };
-                return Err(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d });
+                return Err(Some(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d }));
             }
             let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
             let d = Diag::error("E0101", seg.span, format!("module `{path}` has no `{}`", seg.sym));
-            return Err(self.imported_from(u, d).unwrap_or_else(|d| crate::types::absent(d, &path, seg.sym, c.get())));
+            return Err(Some(self.imported_from(u, d).unwrap_or_else(|d| crate::types::absent(d, &path, seg.sym, c.get()))));
         }
         unreachable!()
     }

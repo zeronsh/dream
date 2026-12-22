@@ -315,23 +315,19 @@ where
     fn stack_moves(&mut self, moves: &mut [Move]) {
         let mut borrowed: [i32; 8] = [-1; 8];
         let mut n = 0;
-        for k in 0..moves.len() {
-            let d = moves[k].dst_slot;
-            if moves[k].dst != ON_STACK {
+        let mut written: Vec<i32> = moves.iter().filter(|m| m.dst == ON_STACK).map(|m| m.dst_slot).collect();
+        written.sort_unstable();
+        for m in moves.iter_mut() {
+            if m.src != ON_STACK || m.src_slot < 0 || written.binary_search(&m.src_slot).is_err() {
                 continue;
             }
-            for j in 0..moves.len() {
-                if j != k && moves[j].src_slot == d && moves[j].src == ON_STACK {
-                    let ty = moves[j].ty;
-                    let t = self.new_slot(M::WIDEST_SLOT);
-                    self.load_slot(M::VEC_SCRATCH, vec_like(ty), d);
-                    self.store_slot(t, vec_like(ty), M::VEC_SCRATCH);
-                    moves[j].src_slot = t;
-                    if n < borrowed.len() {
-                        borrowed[n] = t;
-                        n += 1;
-                    }
-                }
+            let t = self.new_slot(M::WIDEST_SLOT);
+            self.load_slot(M::VEC_SCRATCH, vec_like(m.ty), m.src_slot);
+            self.store_slot(t, vec_like(m.ty), M::VEC_SCRATCH);
+            m.src_slot = t;
+            if n < borrowed.len() {
+                borrowed[n] = t;
+                n += 1;
             }
         }
         for m in moves.iter() {

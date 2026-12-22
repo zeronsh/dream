@@ -3,7 +3,7 @@ use crate::iter::IterState;
 use crate::world::{ItemRef, ModId};
 use dream_ast::{Token, TokenKind, VariantShape};
 use dream_base::{FxHashMap, Span, Symbol};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -337,6 +337,38 @@ fn shape_of(shape: &mut Shape, p: &Piece, next: Option<&Piece>) {
 pub struct TokenText {
     pub tokens: Vec<Token>,
     pub end: Span,
+    in_order: OnceCell<Vec<u32>>,
+    starts: OnceCell<Vec<u32>>,
+}
+impl TokenText {
+    pub fn new(tokens: Vec<Token>, end: Span) -> TokenText {
+        TokenText { tokens, end, in_order: OnceCell::new(), starts: OnceCell::new() }
+    }
+    pub fn in_order_until(&self, i: usize) -> usize {
+        let ends = self.in_order.get_or_init(|| {
+            let mut ends = vec![self.tokens.len() as u32; self.tokens.len()];
+            for i in (1..self.tokens.len()).rev() {
+                ends[i - 1] = if self.tokens[i - 1].hi <= self.tokens[i].lo { ends[i] } else { i as u32 };
+            }
+            ends
+        });
+        ends[i] as usize
+    }
+    pub fn start(&self, i: usize) -> usize {
+        let starts = self.starts.get_or_init(|| {
+            let (mut text, mut starts) = (String::new(), Vec::with_capacity(self.tokens.len()));
+            let mut at = 0;
+            for (i, t) in self.tokens.iter().enumerate() {
+                at += (i > 0 && (t.nl || t.ws)) as u32;
+                starts.push(at);
+                text.clear();
+                crate::quote::write_token(&mut text, t);
+                at += text.len() as u32;
+            }
+            starts
+        });
+        starts[i] as usize
+    }
 }
 #[derive(Clone)]
 pub struct Tokens {

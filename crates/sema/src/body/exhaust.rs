@@ -235,6 +235,19 @@ impl<'a> Coverer<'a> {
         let live = |v: &Variant| !v.fields.iter().any(|f| self.has_no_value(f.ty.subst(args)));
         self.p.adts[&d].variants.iter().enumerate().filter(|(_, v)| live(v)).map(|(i, _)| Ctor::Variant(i as u32)).collect()
     }
+    fn told_apart(&self, rows: &[Row], ty: Ty) -> Option<Vec<Ctor>> {
+        let (d, args) = ty.as_adt().filter(|(d, _)| self.p.adts[d].is_enum)?;
+        let variants = &self.p.adts[&d].variants;
+        let live = |i: u32| !variants[i as usize].fields.iter().any(|f| self.has_no_value(f.ty.subst(args)));
+        let mut named: Vec<u32> = rows.iter().filter_map(|r| if let Some(Shape::Ctor(Ctor::Variant(i), _)) = r.todo.last() { Some(*i) } else { None }).collect();
+        named.sort_unstable();
+        named.dedup();
+        let other = (0..variants.len() as u32).find(|i| named.binary_search(i).is_err() && live(*i));
+        named.retain(|i| live(*i));
+        named.extend(other);
+        named.sort_unstable();
+        Some(named.into_iter().map(Ctor::Variant).collect())
+    }
     fn closed(&self, ty: Ty, longest: u32) -> Option<Vec<Ctor>> {
         Some(match ty.kind() {
             TyKind::Never => vec![],
@@ -292,7 +305,7 @@ impl<'a> Coverer<'a> {
             starts.dedup();
             groups.extend(starts.windows(2).map(|w| Group { ctor: Some(Ctor::Range(w[0], w[1] - 1)), rows: vec![] }));
             open = false;
-        } else if !literals && let Some(all) = self.closed(ty, longest) {
+        } else if !literals && let Some(all) = self.told_apart(rows, ty).or_else(|| self.closed(ty, longest)) {
             index.extend(all.iter().enumerate().map(|(i, c)| (*c, i)));
             groups.extend(all.into_iter().map(|c| Group { ctor: Some(c), rows: vec![] }));
             open = false;
@@ -331,18 +344,34 @@ impl<'a> Coverer<'a> {
         if open {
             kept.push(Group::default());
         }
+        let groups_kept = kept.len();
+        let mut next_open: Vec<usize> = (0..=groups_kept).collect();
         for (at, r) in rows.iter().enumerate() {
-            match r.todo.last().unwrap() {
+            let (top, rest) = r.todo.split_last().unwrap();
+            let wild = |s: &Shape| matches!(s, Shape::Wild);
+            let whole = !r.guarded && rest.iter().all(|s| wild(s)) && if let Shape::Ctor(_, fields) = top { fields.iter().all(wild) } else { wild(top) };
+            let mut cover = |mut from: usize, to: usize| loop {
+                from = open_from(&mut next_open, from);
+                if from >= to {
+                    break;
+                }
+                kept[from].rows.push(at);
+                if whole {
+                    next_open[from] = from + 1;
+                }
+                from += 1;
+            };
+            match top {
                 Shape::Ctor(Ctor::Range(a, b), _) => {
                     let from = starts.partition_point(|s| s < a).min(known);
                     let to = starts.partition_point(|s| s <= b).min(known);
-                    for i in from..to {
-                        kept[place[i]].rows.push(at);
+                    if from < to {
+                        cover(place[from], place[to - 1] + 1);
                     }
                 }
                 Shape::Ctor(c, _) => {
                     if let Some(i) = index.get(c) {
-                        kept[place[*i]].rows.push(at);
+                        cover(place[*i], place[*i] + 1);
                     }
                 }
                 Shape::Seq { before, rest, after } => {
@@ -353,42 +382,43 @@ impl<'a> Coverer<'a> {
                         }
                     }
                 }
-                Shape::Wild | Shape::Or(_) => kept.iter_mut().for_each(|g| g.rows.push(at)),
+                Shape::Wild | Shape::Or(_) => cover(0, groups_kept),
             }
         }
         kept
     }
 
-    fn uncovered(&mut self, rows: Vec<Row>, tys: &[Ty]) -> Option<Vec<String>> {
+    fn uncovered(&mut self, mut rows: Vec<Row>, tys: &[Ty]) -> Option<Vec<String>> {
         self.work += 1 + rows.len() * (tys.len() + 1);
-        if self.work >= MOST_WORK {
+        if self.work >= MOST_WORK || tys.contains(&Ty::NEVER) {
             return None;
         }
-        let Some((ty, below)) = tys.split_last() else {
-            for r in &rows {
-                self.useful[r.arm] = true;
-                if !r.guarded {
-                    return None;
-                }
+        let mut guarded = 0;
+        let column = loop {
+            let Some(r) = rows.get(guarded) else { return Some(vec!["_".into(); tys.len()]) };
+            if let Some(column) = r.todo.iter().rposition(|s| !matches!(s, Shape::Wild)) {
+                break column;
             }
-            return Some(vec![]);
+            self.useful[r.arm] = true;
+            if !r.guarded {
+                return None;
+            }
+            guarded += 1;
         };
-        let ty = *ty;
-        if ty != Ty::NEVER && rows.iter().all(|r| matches!(r.todo.last(), Some(Shape::Wild))) {
-            let mut rows = rows;
-            rows.iter_mut().for_each(|r| {
-                r.todo.pop();
-            });
-            let mut w = self.uncovered(rows, below)?;
-            w.push("_".into());
-            return Some(w);
-        }
+        rows.drain(..guarded);
+        rows.iter_mut().for_each(|r| {
+            let s = r.todo.remove(column);
+            r.todo.push(s);
+        });
+        let ty = tys[column];
+        let mut below = tys.to_vec();
+        below.remove(column);
         let rows = if rows.iter().any(|r| matches!(r.todo.last(), Some(Shape::Or(_)))) { alternatives(rows) } else { rows };
         let mut found = None;
         for g in self.groups(&rows, ty) {
             let fields = g.ctor.map_or(vec![], |c| self.field_tys(c, ty));
             let arity = fields.len();
-            let mut next = below.to_vec();
+            let mut next = below.clone();
             next.extend(fields.iter().rev());
             let narrowed = g.rows.iter().map(|i| {
                 let r = &rows[*i];
@@ -412,7 +442,7 @@ impl<'a> Coverer<'a> {
             {
                 let mut fields = w.split_off(below.len());
                 fields.reverse();
-                w.push(g.ctor.map_or("_".into(), |c| self.describe(c, ty, fields)));
+                w.insert(column, g.ctor.map_or("_".into(), |c| self.describe(c, ty, fields)));
                 found = Some(w);
             }
         }
@@ -459,6 +489,17 @@ impl<'a> Coverer<'a> {
             _ => "_".into(),
         }
     }
+}
+fn open_from(next: &mut [usize], from: usize) -> usize {
+    let mut end = from;
+    while next[end] != end {
+        end = next[end];
+    }
+    let mut at = from;
+    while at != end {
+        at = std::mem::replace(&mut next[at], end);
+    }
+    end
 }
 fn alternatives(rows: Vec<Row>) -> Vec<Row> {
     let mut out = Vec::with_capacity(rows.len());

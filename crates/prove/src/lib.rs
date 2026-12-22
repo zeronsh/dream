@@ -125,13 +125,9 @@ impl<'p> Prover<'p> {
         x.run();
         let Exec { tree, mut loops, obligations, expected, scenes, assumptions, .. } = x;
         out.assumptions = assumptions;
+        self.engine.testable = obligations.iter().filter_map(|o| if let Why::Assert(e) = o.why { report::checkable(sh, body, e).then_some(e) } else { None }).collect();
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
         for f in failures {
-            if let Why::Assert(e) = f.obligation.why
-                && report::checkable(sh, body, e)
-            {
-                continue;
-            }
             let runs_with = f.obligation.runs_with;
             if runs_with.is_some() && out.facts[runs_with.0 as usize] & fact::HOLDS != 0 {
                 continue;

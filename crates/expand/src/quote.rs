@@ -57,7 +57,7 @@ fn escaped(o: &mut String, s: &str, quote: char, braces: bool) {
 fn source_span(t: &Tokens) -> Option<Span> {
     let items = t.items();
     let (a, b) = (items.first()?, items.last()?);
-    let whole = !a.span().is_none() && items.windows(2).all(|w| w[0].hi <= w[1].lo) && b.hi - a.lo < 1 << 26;
+    let whole = !a.span().is_none() && t.rc.in_order_until(t.lo as usize) >= t.hi as usize && b.hi - a.lo < 1 << 26;
     whole.then(|| a.span().to(b.span()))
 }
 pub fn located(c: &Code, span: Span) -> Code {
@@ -172,7 +172,7 @@ impl Evaluator<'_> {
         match (items.get(i), source_span(t)) {
             (None, _) => self.tokens_text(t).len(),
             (Some(x), Some(span)) => (x.lo - span.lo) as usize,
-            (Some(x), None) => render(&items[..=i]).len() - render(&[*x]).len(),
+            (Some(_), None) => t.rc.start(t.lo as usize + i) - t.rc.start(t.lo as usize),
         }
     }
     pub fn code_text(&self, c: &Code) -> String {
@@ -664,7 +664,7 @@ pub fn input(toks: &[Token], range: TokenRange, end: Span) -> Tokens {
         }
     }
     let hi = tokens.len() as u32;
-    Tokens { rc: Rc::new(TokenText { tokens, end }), lo: 0, hi }
+    Tokens { rc: Rc::new(TokenText::new(tokens, end)), lo: 0, hi }
 }
 
 pub fn list_iter(v: Vec<Value>) -> Value {

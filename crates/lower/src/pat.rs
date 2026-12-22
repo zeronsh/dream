@@ -1,9 +1,12 @@
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_base::FxHashMap;
-use dream_ir::{BinOp as B, Cc, Hint, Inst, TrapCode, Type, Value};
+use dream_base::{FxHashMap, Symbol};
+use dream_ir::{BinOp as B, Cc, Hint, Inst, Mem, TrapCode, Type, Value};
 use dream_thir::*;
+
+const FEW_TEXTS: usize = 3;
+const MANY_RANGES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Step {
@@ -22,7 +25,7 @@ enum Test {
     Range(i128, i128),
     Float(u64),
     FloatRange(u64, u64, bool),
-    Str(dream_base::Symbol),
+    Str(Symbol),
     Len { min: u32, exact: bool },
 }
 
@@ -556,6 +559,30 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return None;
         }
         match test {
+            Test::Str(_) => {
+                let mut groups = Groups::default();
+                for (i, r) in rows.iter().enumerate() {
+                    match self.test_at(r, path, l) {
+                        Some(Test::Str(s)) => groups.add(s, i),
+                        _ => groups.open.push(i),
+                    }
+                }
+                let joins: Vec<(Symbol, JoinId)> = groups.values.iter().map(|s| (*s, self.b.join(0))).collect();
+                let other = self.b.join(0);
+                let v = if l.n() == 2 { self.read(p, l) } else { let (a, n, _) = self.string_parts(p, l); Vals::of(&[a, n]) };
+                self.branch_on_text((v[0], v[1]), &joins, other);
+                for (k, (s, j)) in joins.iter().enumerate() {
+                    self.b.seal(*j);
+                    let (yes, _) = self.specialize(m, groups.rows(k).map(|i| &rows[i]), path, Test::Str(*s));
+                    self.tree(m, yes);
+                }
+                self.b.seal(other);
+                Some(groups.rest(rows))
+            }
+            Test::Range(..) if self.tests_at(&rows, path) >= MANY_RANGES => {
+                self.branch_on_ranges(m, &rows, path, p, l);
+                None
+            }
             Test::Variant(_) => {
                 let mut groups = Groups::default();
                 for (i, r) in rows.iter().enumerate() {
@@ -602,13 +629,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let j = other?;
                 self.b.seal(j);
-                let mut open = groups.open.iter().copied().peekable();
-                let mut i = 0;
-                rows.retain(|_| {
-                    i += 1;
-                    open.next_if_eq(&(i - 1)).is_some()
-                });
-                Some(rows)
+                Some(groups.rest(rows))
             }
             _ => {
                 let (yes, no) = (self.b.join(0), self.b.join(0));
@@ -618,6 +639,142 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.tree(m, a);
                 self.b.seal(no);
                 Some(b)
+            }
+        }
+    }
+    fn tests_at(&self, rows: &[Row], path: u32) -> usize {
+        rows.iter().filter(|r| r.tests.iter().any(|t| t.0 == path)).count()
+    }
+    fn branch_on_text(&mut self, v: (Value, Value), texts: &[(Symbol, JoinId)], other: JoinId) {
+        if texts.len() <= FEW_TEXTS {
+            for (s, yes) in texts {
+                let no = self.b.join(0);
+                let k = self.str_value(s.as_str());
+                self.branch_bytes_equal(v, (k[0], k[1]), 1, *yes, no);
+                self.b.seal(no);
+            }
+            return self.b.goto(other, &[]);
+        }
+        let mut lengths = Groups::default();
+        texts.iter().enumerate().for_each(|(i, t)| lengths.add(t.0.as_str().len(), i));
+        let joins: Vec<(i64, JoinId)> = lengths.values.iter().map(|n| (*n as i64, self.b.join(0))).collect();
+        self.b.switch(v.1, &joins, Some(other));
+        for ((n, j), members) in joins.iter().zip(&lengths.members) {
+            self.b.seal(*j);
+            let same: Vec<(Symbol, JoinId)> = members.iter().map(|i| texts[*i]).collect();
+            self.branch_on_bytes(v.0, *n as usize, &same, other);
+        }
+    }
+    fn branch_on_bytes(&mut self, ptr: Value, length: usize, texts: &[(Symbol, JoinId)], other: JoinId) {
+        if texts.len() <= FEW_TEXTS || length == 0 {
+            for (s, yes) in texts {
+                if length == 0 {
+                    return self.b.goto(*yes, &[]);
+                }
+                let no = self.b.join(0);
+                let k = self.str_value(s.as_str());
+                let n = self.b.i64(length as i64);
+                let same = self.b.ins(Inst::MemEq(ptr, k[0], n));
+                self.b.branch(same, *yes, no, Hint::None);
+                self.b.seal(no);
+            }
+            return self.b.goto(other, &[]);
+        }
+        let kinds = |at: usize| {
+            let mut seen = [0u64; 4];
+            texts.iter().for_each(|t| seen[t.0.as_str().as_bytes()[at] as usize / 64] |= 1 << (t.0.as_str().as_bytes()[at] % 64));
+            seen.iter().map(|w| w.count_ones()).sum::<u32>()
+        };
+        let at = (0..length).max_by_key(|at| (kinds(*at), std::cmp::Reverse(*at))).unwrap();
+        let mut bytes = Groups::default();
+        texts.iter().enumerate().for_each(|(i, t)| bytes.add(t.0.as_str().as_bytes()[at], i));
+        let joins: Vec<(i64, JoinId)> = bytes.values.iter().map(|b| (narrow(*b as i128, Type::I8), self.b.join(0))).collect();
+        let byte = self.b.load(Type::I8, ptr, at as i32, Mem::align(1));
+        self.b.switch(byte, &joins, Some(other));
+        for ((_, j), members) in joins.iter().zip(&bytes.members) {
+            self.b.seal(*j);
+            let same: Vec<(Symbol, JoinId)> = members.iter().map(|i| texts[*i]).collect();
+            self.branch_on_bytes(ptr, length, &same, other);
+        }
+    }
+    fn branch_on_ranges(&mut self, m: &mut Match, rows: &[Row], path: u32, p: Place, l: Lay) {
+        let v = self.read(p, l)[0];
+        if self.b.dead() {
+            return;
+        }
+        let ty = l.comps[0].ty;
+        let signed = matches!(l.ty.kind(), TyKind::Int(i) if i.signed());
+        let bits = ty.scalar_bits();
+        let (least, most) = if signed { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) };
+        let mut covers: Vec<Option<(i128, i128)>> = Vec::with_capacity(rows.len());
+        let mut starts = vec![least];
+        for r in rows {
+            let range = self.test_at(r, path, l).map(|t| match t {
+                Test::Int(v) => (v, v),
+                Test::Range(a, b) => (a.max(least), b.min(most)),
+                _ => unreachable!(),
+            });
+            if let Some((a, b)) = range.filter(|(a, b)| a <= b) {
+                starts.extend([a, b + 1].into_iter().filter(|s| (least..=most).contains(s)));
+            }
+            covers.push(range);
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        let last = rows.iter().position(|r| r.tests.is_empty() && m.guards[r.arm as usize].is_none()).unwrap_or(rows.len());
+        let mut inside: Vec<Vec<u32>> = vec![vec![]; starts.len()];
+        let mut open: Vec<usize> = (0..=starts.len()).collect();
+        for (i, r) in rows.iter().enumerate().take(last + 1) {
+            let (a, b) = covers[i].map_or((least, most), |r| r);
+            if a > b {
+                continue;
+            }
+            let ends = m.guards[r.arm as usize].is_none() && r.tests.iter().all(|t| t.0 == path);
+            let to = starts.partition_point(|s| *s <= b);
+            let mut k = find(&mut open, starts.partition_point(|s| *s < a));
+            while k < to {
+                inside[k].push(i as u32);
+                if ends {
+                    open[k] = k + 1;
+                }
+                k = find(&mut open, k + 1);
+            }
+        }
+        let mut joins: FxHashMap<&[u32], JoinId> = FxHashMap::default();
+        let mut order: Vec<(&[u32], JoinId)> = vec![];
+        let mut parts: Vec<(i128, JoinId)> = vec![];
+        for (s, list) in starts.iter().zip(&inside) {
+            let j = *joins.entry(list).or_insert_with(|| {
+                let j = self.b.join(0);
+                order.push((list, j));
+                j
+            });
+            if parts.last().is_none_or(|p| p.1 != j) {
+                parts.push((*s, j));
+            }
+        }
+        self.branch_between(v, ty, signed, &parts);
+        for (list, j) in order {
+            self.b.seal(j);
+            let mut next: Vec<Row> = list.iter().map(|i| rows[*i as usize].clone()).collect();
+            next.iter_mut().for_each(|r| r.tests.retain(|t| t.0 != path));
+            self.tree(m, next);
+        }
+    }
+    fn branch_between(&mut self, v: Value, ty: Type, signed: bool, parts: &[(i128, JoinId)]) {
+        if let [(_, j)] = parts {
+            return self.b.goto(*j, &[]);
+        }
+        let (below, above) = parts.split_at(parts.len() / 2);
+        let k = self.b.iconst(ty, narrow(above[0].0, ty));
+        let c = self.b.cmp(if signed { Cc::Slt } else { Cc::Ult }, v, k);
+        let side = |fx: &mut Self, p: &[(i128, JoinId)]| if let [(_, j)] = p { (*j, false) } else { (fx.b.join(0), true) };
+        let (yes, no) = (side(self, below), side(self, above));
+        self.b.branch(c, yes.0, no.0, Hint::None);
+        for ((j, more), part) in [(yes, below), (no, above)] {
+            if more {
+                self.b.seal(j);
+                self.branch_between(v, ty, signed, part);
             }
         }
     }
@@ -681,18 +838,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let c = self.b.bin(B::And, x, y);
                 self.b.branch(c, yes, no, Hint::None);
             }
-            Test::Str(s) => {
-                let v = if l.n() == 2 { self.read(p, l) } else { let (a, n, _) = self.string_parts(p, l); Vals::of(&[a, n]) };
-                let k = self.str_value(s.as_str());
-                self.branch_bytes_equal((v[0], v[1]), (k[0], k[1]), 1, yes, no);
-            }
             Test::Len { min, exact } => {
                 let n = self.length(p, l);
                 let k = self.b.i64(min as i64);
                 let c = self.b.cmp(if exact { Cc::Eq } else { Cc::Uge }, n, k);
                 self.b.branch(c, yes, no, Hint::None);
             }
-            Test::Variant(_) | Test::Int(_) => unreachable!(),
+            Test::Variant(_) | Test::Int(_) | Test::Str(_) => unreachable!(),
         }
     }
     fn string_parts(&mut self, p: Place, l: Lay) -> (Value, Value, Lay) {
@@ -856,6 +1008,15 @@ impl<V: Copy + Eq + std::hash::Hash> Groups<V> {
         });
         self.members[k].push(row);
     }
+    fn rest(&self, mut rows: Vec<Row>) -> Vec<Row> {
+        let mut open = self.open.iter().copied().peekable();
+        let mut i = 0;
+        rows.retain(|_| {
+            i += 1;
+            open.next_if_eq(&(i - 1)).is_some()
+        });
+        rows
+    }
     fn rows(&self, k: usize) -> impl Iterator<Item = usize> {
         let (mut a, mut b) = (self.members[k].iter().copied().peekable(), self.open.iter().copied().peekable());
         std::iter::from_fn(move || match (a.peek(), b.peek()) {
@@ -864,6 +1025,18 @@ impl<V: Copy + Eq + std::hash::Hash> Groups<V> {
             _ => b.next(),
         })
     }
+}
+
+fn find(next: &mut [usize], k: usize) -> usize {
+    let mut end = k;
+    while next[end] != end {
+        end = next[end];
+    }
+    let mut k = k;
+    while k != end {
+        k = std::mem::replace(&mut next[k], end);
+    }
+    end
 }
 
 enum Relation {

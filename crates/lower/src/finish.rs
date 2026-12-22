@@ -138,6 +138,7 @@ pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: 
     let (live, preds) = (s.live, s.preds);
 
     let mut subst: Vec<Value> = vec![Value::NONE; f.values.len()];
+    let mut moved: Vec<Value> = vec![];
     let mut absorbed = vec![Block::NONE; n];
     let mut next = vec![Block::NONE; n];
     for (i, reached) in reach.iter().enumerate().skip(1) {
@@ -151,16 +152,10 @@ pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: 
             next[p.0 as usize] = b;
             for (q, a) in f.blocks[b].params.iter().zip(&f.vals[args]) {
                 subst[q.0 as usize] = *a;
+                moved.push(*q);
             }
         }
     }
-    let head = |mut b: Block| {
-        while absorbed[b.0 as usize].is_some() {
-            b = absorbed[b.0 as usize];
-        }
-        b
-    };
-
     let mut out = Function { sig: f.sig.clone(), attrs: f.attrs, slots: std::mem::take(&mut f.slots), consts: std::mem::take(&mut f.consts), alias: std::mem::take(&mut f.alias), ..Function::default() };
     out.insts = IndexVec::with_capacity(f.insts.len());
     out.values = IndexVec::with_capacity(f.values.len());
@@ -183,6 +178,7 @@ pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: 
         let nb = blocks[b.0 as usize];
         let mut c = *b;
         loop {
+            blocks[c.0 as usize] = nb;
             for i in &f.blocks[c].insts {
                 let node = f.insts[*i];
                 let keep = node.op.has_effect() || node.results().any(|v| live[v.0 as usize]);
@@ -211,15 +207,10 @@ pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: 
             r.terms.push(r.made.terms.iter().rev().find(|t| t.0 == c).map_or(0, |t| t.1));
         }
     }
-    let name = |mut v: Value| {
-        if v.is_none() {
-            return v;
-        }
-        while subst[v.0 as usize].is_some() {
-            v = subst[v.0 as usize];
-        }
-        renamed[v.0 as usize]
-    };
+    for v in moved {
+        renamed[v.0 as usize] = renamed[last(&mut subst, v).0 as usize];
+    }
+    let name = |v: Value| if v.is_none() { v } else { renamed[v.0 as usize] };
     for i in 0..out.insts.len() as u32 {
         let i = InstId(i);
         let mut op = out.insts[i].op;
@@ -266,7 +257,7 @@ pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: 
     }
     homes.retain(|h| h.0.is_some());
     for t in tracked {
-        *t = if reach[t.0 as usize] { blocks[head(*t).0 as usize] } else { Block::NONE };
+        *t = if reach[t.0 as usize] { blocks[t.0 as usize] } else { Block::NONE };
     }
     let slots = drop_slots(&mut out);
     if let (Some(r), Some(map)) = (record, slots) {
@@ -276,6 +267,17 @@ pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: 
         });
     }
     out
+}
+fn last(next: &mut [Value], v: Value) -> Value {
+    let mut end = v;
+    while next[end.0 as usize].is_some() {
+        end = next[end.0 as usize];
+    }
+    let mut v = v;
+    while v != end {
+        v = std::mem::replace(&mut next[v.0 as usize], end);
+    }
+    end
 }
 fn callee(c: Callee, name: impl Fn(Value) -> Value) -> Callee {
     match c {
@@ -310,11 +312,13 @@ pub fn drop_slots(f: &mut Function) -> Option<Vec<Slot>> {
 }
 
 fn skip_empty(f: &mut Function, fixed: &[Block]) {
+    let mut kept = vec![false; f.blocks.len()];
+    fixed.iter().filter(|b| b.is_some()).for_each(|b| kept[b.0 as usize] = true);
     let through = |f: &Function, mut t: Target| {
         for _ in 0..8 {
             let b = &f.blocks[t.block];
             match b.term {
-                Term::Jump(n) if b.insts.is_empty() && b.params.is_empty() && n.block != t.block && !fixed.contains(&t.block) => t = n,
+                Term::Jump(n) if b.insts.is_empty() && b.params.is_empty() && n.block != t.block && !kept[t.block.0 as usize] => t = n,
                 _ => break,
             }
         }

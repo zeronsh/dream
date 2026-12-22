@@ -218,7 +218,7 @@ impl Evaluator<'_> {
         }
         let args = src.generics.iter().map(|g| self.type_of_tokens(std::slice::from_ref(g), TokenRange { start: 0, end: 1 }, ModId(r.file))).collect();
         let hi = tokens.len() as u32;
-        let code = Tokens { rc: Rc::new(TokenText { tokens, end: it.name.span }), lo: 0, hi };
+        let code = Tokens { rc: Rc::new(TokenText::new(tokens, it.name.span)), lo: 0, hi };
         Value::Type(Rc::new(TypeInfo { name: Symbol::intern(base_name(it.name.sym)), module: ModId(r.file), item: Some(r), args, code, span: it.name.span }))
     }
     pub fn type_of_tokens(&mut self, toks: &[Token], r: TokenRange, module: ModId) -> Value {

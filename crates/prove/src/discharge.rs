@@ -49,6 +49,7 @@ pub struct Engine {
     pub certify: bool,
     pub thorough: bool,
     pub budget: Limits,
+    pub testable: FxHashSet<ExprId>,
     settles: usize,
     hasty: bool,
 }
@@ -72,10 +73,12 @@ impl Engine {
         }
         self.settles = SETTLES + SETTLES_PER_LOOP * loops.len();
         let mut failures = vec![];
-        let (mut tries, mut misses) = (0, 0);
+        let (mut tries, mut misses) = ([0; 2], [0; 2]);
         let open = self.first_pass(o, tree, loops, obligations, facts);
         for ob in open.into_iter().map(|i| &obligations[i]) {
-            let contract = ob.why.is_contract();
+            let contract = self.must_hold(ob.why);
+            let assertion = matches!(ob.why, Why::Assert(_));
+            let (tries, misses) = (&mut tries[assertion as usize], &mut misses[assertion as usize]);
             let dead = self.goto(o, tree, loops, ob.node);
             if let Why::Unreachable(e) = ob.why {
                 if dead {
@@ -92,24 +95,24 @@ impl Engine {
                     self.stats.quick += 1;
                     continue;
                 }
-                let attempt = contract || self.thorough && tries < SOLVER_CHECKS && misses < SOLVER_MISSES && !matches!(ob.why, Why::Exact(_));
+                let attempt = contract || self.thorough && *tries < SOLVER_CHECKS && *misses < SOLVER_MISSES && !matches!(ob.why, Why::Exact(_));
                 let verdict = if attempt {
-                    tries += !contract as u32;
-                    self.prove(o, tree, loops, ob.node, part, if contract { self.budget } else { Limits::SHORT })
+                    *tries += !contract as u32;
+                    self.prove(o, tree, loops, ob.node, part, if contract || assertion { self.budget } else { Limits::SHORT })
                 } else {
                     Verdict::Exhausted
                 };
                 let model = match verdict {
                     Verdict::Unsat => {
                         self.stats.solved += 1;
-                        misses = 0;
+                        *misses = 0;
                         continue;
                     }
                     Verdict::Unknown(m) => Some(m),
                     Verdict::Exhausted => None,
                 };
                 self.stats.open += 1;
-                misses += !contract as u32;
+                *misses += !contract as u32;
                 self.deny(ob.why, facts);
                 if contract {
                     failures.push(Failure { obligation: ob.clone(), part, model });
@@ -127,7 +130,7 @@ impl Engine {
         let mut open = vec![];
         for (i, ob) in obligations.iter().enumerate() {
             self.stats.checks += 1;
-            if !self.thorough && !ob.why.is_contract() {
+            if !self.thorough && !self.must_hold(ob.why) && !matches!(ob.why, Why::Assert(_)) {
                 self.stats.open += 1;
                 self.deny(ob.why, facts);
             } else if self.goto(o, tree, loops, ob.node) || parts(&mut o.ar, ob.goal).into_iter().all(|p| self.quick.proves(&mut o.ar, p)) {
@@ -135,8 +138,11 @@ impl Engine {
                 if let Why::Unreachable(e) = ob.why {
                     facts[e.0 as usize] |= fact::UNREACHABLE;
                 }
-            } else {
+            } else if self.thorough || self.must_hold(ob.why) {
                 open.push(i);
+            } else {
+                self.stats.open += 1;
+                self.deny(ob.why, facts);
             }
         }
         self.hasty = false;
@@ -145,6 +151,9 @@ impl Engine {
             open.clear();
         }
         open
+    }
+    fn must_hold(&self, why: Why) -> bool {
+        why.is_contract() && !matches!(why, Why::Assert(e) if self.testable.contains(&e))
     }
     fn deny(&self, why: Why, facts: &mut [u8]) {
         match why {

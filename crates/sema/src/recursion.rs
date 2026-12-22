@@ -16,7 +16,8 @@ impl Cx<'_> {
             self.field_types(*d).for_each(|t| held_types(t, &held, &mut out));
             inside.insert(*d, out);
         }
-        for (d, _) in self.p.adts.iter() {
+        let round = in_circles(&inside);
+        for d in self.p.adts.iter().map(|x| x.0).filter(|d| round.contains(d)) {
             if let Some(through) = way_back(*d, &inside) {
                 let through = if through == *d { String::new() } else { format!(" through `{}`", self.name(through)) };
                 diags.push(Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("store an index, or put the recursive part in a `Vec`"));
@@ -29,7 +30,8 @@ impl Cx<'_> {
             return;
         }
         let above: FxHashMap<DefId, Vec<DefId>> = self.p.traits.iter().map(|(d, t)| (*d, t.supers.iter().map(|s| s.def).collect())).collect();
-        for (d, _) in self.p.traits.iter() {
+        let round = in_circles(&above);
+        for d in self.p.traits.iter().map(|x| x.0).filter(|d| round.contains(d)) {
             if let Some(through) = way_back(*d, &above) {
                 let through = if through == *d { String::new() } else { format!(" through `{}`", self.name(through)) };
                 diags.push(Diag::error("E0219", def_span(self, *d), format!("trait `{}` requires itself{through}", self.name(*d))));
@@ -113,6 +115,23 @@ fn held_types(t: Ty, held: &FxHashMap<DefId, Vec<bool>>, out: &mut Vec<DefId>) {
         }
         _ => {}
     }
+}
+fn in_circles(next: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
+    let mut incoming: FxHashMap<DefId, u32> = FxHashMap::default();
+    next.values().flatten().for_each(|n| *incoming.entry(*n).or_default() += 1);
+    let mut round: FxHashSet<DefId> = next.keys().copied().collect();
+    let mut work: Vec<DefId> = next.keys().copied().filter(|d| !incoming.contains_key(d)).collect();
+    while let Some(d) = work.pop() {
+        round.remove(&d);
+        for n in next.get(&d).into_iter().flatten() {
+            let left = incoming.get_mut(n).unwrap();
+            *left -= 1;
+            if *left == 0 {
+                work.push(*n);
+            }
+        }
+    }
+    round
 }
 fn way_back(d: DefId, inside: &FxHashMap<DefId, Vec<DefId>>) -> Option<DefId> {
     inside[&d].iter().copied().find(|x| reaches(*x, d, |n| inside.get(&n).map_or(&[][..], |v| &v[..])))

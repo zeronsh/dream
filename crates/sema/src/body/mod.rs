@@ -9,6 +9,7 @@ mod offer;
 mod order;
 mod pat;
 mod path;
+mod places;
 mod pure;
 mod select;
 mod stmt;
@@ -137,6 +138,7 @@ pub struct Fcx<'a> {
     yields: u32,
     deferred: Vec<expr::DeferredOp>,
     given: Vec<(ExprId, Span)>,
+    places: places::Places,
     repeated: Vec<ExprId>,
     handlers: Vec<DefId>,
     missing: Vec<Ty>,
@@ -206,6 +208,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         asserting: false,
         deferred: vec![],
         given: std::mem::take(&mut s.given),
+        places: Default::default(),
         repeated: vec![],
         s,
         handlers: vec![],

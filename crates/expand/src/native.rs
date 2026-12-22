@@ -299,14 +299,15 @@ impl Evaluator<'_> {
     }
     fn native_str(&mut self, n: Nat, s: &Str, a: &mut [Value]) -> R<Option<Value>> {
         let t = s.as_str();
-        self.burn(t.len() / 32)?;
+        if !matches!(n, Nat::len | Nat::is_empty | Nat::bytes | Nat::to_string | Nat::as_str | Nat::clone | Nat::starts_with | Nat::ends_with) {
+            self.burn(t.len() / 32)?;
+        }
         Ok(Some(match n {
             Nat::len => Value::usize(t.len()),
             Nat::is_empty => Value::Bool(t.is_empty()),
             Nat::to_string | Nat::as_str | Nat::clone => Value::Str(s.clone()),
             Nat::bytes | Nat::into_bytes => {
-                self.charge(t.len() * 24)?;
-                Value::list(t.bytes().map(|b| Value::typed(b as i128, IntTy::U8)).collect())
+                Value::List(self.bytes_of(s)?)
             }
             Nat::at | Nat::get => {
                 let i = self.size(&arg(a, 0))?;

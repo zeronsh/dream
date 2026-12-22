@@ -7,7 +7,7 @@ use crate::world::{Head, ItemRef, ModId, World};
 use dream_ast::{BinOp, Mode};
 use dream_base::{Diag, FxHashMap, Span, Symbol, sym};
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ctl {
@@ -63,6 +63,8 @@ pub struct Evaluator<'w> {
     pub mark_cache: FxHashMap<(Symbol, ModId), Symbol>,
     pub mark: Mark,
     pub parts: FxHashMap<(ItemRef, Symbol), Value>,
+    bytes: [(Weak<String>, Rc<Vec<Value>>); 4],
+    next_bytes: usize,
 }
 
 pub enum Step {
@@ -91,6 +93,7 @@ impl std::fmt::Display for Mark {
 pub const STACK_SIZE: usize = 1 << 30;
 const STACK_ROOM: usize = 256 << 20;
 const MARGIN: usize = 256 << 10;
+const SHORT_TEXT: usize = 64;
 
 fn stack_pointer() -> usize {
     let x = 0u8;
@@ -125,6 +128,8 @@ impl<'w> Evaluator<'w> {
             mark_cache: Default::default(),
             mark: Mark::Site(0),
             parts: Default::default(),
+            bytes: Default::default(),
+            next_bytes: 0,
         }
     }
     pub fn begin(&mut self, limits: &Limits, mark: u32) {
@@ -136,10 +141,33 @@ impl<'w> Evaluator<'w> {
         self.frames.clear();
         self.services.clear();
         self.sinks.clear();
+        self.bytes = Default::default();
+        self.next_bytes = 0;
         self.trap = None;
         self.fuel = limits.fuel;
         self.memory = limits.memory;
         self.stack_floor = stack_pointer().saturating_sub(STACK_ROOM - MARGIN);
+    }
+
+    pub fn bytes_of(&mut self, s: &Str) -> R<List> {
+        let list = |t: &str| t.bytes().map(|b| Value::typed(b as i128, IntTy::U8)).collect::<Vec<_>>();
+        if s.rc.len() < SHORT_TEXT {
+            self.charge(s.len() * 24)?;
+            return Ok(List::new(list(s.as_str())));
+        }
+        let known = self.bytes.iter().find(|k| std::ptr::eq(k.0.as_ptr(), Rc::as_ptr(&s.rc)) && k.0.strong_count() > 0);
+        let rc = match known {
+            Some(k) => k.1.clone(),
+            None => {
+                self.charge(s.rc.len() * 24)?;
+                self.burn(s.rc.len() / 32)?;
+                let all = Rc::new(list(&s.rc));
+                self.bytes[self.next_bytes] = (Rc::downgrade(&s.rc), all.clone());
+                self.next_bytes = (self.next_bytes + 1) % self.bytes.len();
+                all
+            }
+        };
+        Ok(List { rc, lo: s.lo, hi: s.hi, code: false })
     }
 
     pub fn function(&mut self, r: ItemRef) -> Rc<Func> {
