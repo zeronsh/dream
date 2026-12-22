@@ -716,11 +716,15 @@ fn called(t: &mut Text) {
             let p = t.v(format_args!("addr {p} + v0 * 8 + 0"));
             t.v(format_args!("load.i64 {p} + 0 align 8"))
         }
-        4 => t.v("ck.umul v0, v1"),
+        4 => {
+            let op = t.r.pick(&["usub", "usub", "ssub", "umul"]);
+            t.v(format_args!("ck.{op} v0, v1"))
+        }
         5 => {
             let c = t.v("cmp.ult v0, v1");
             t.line(format_args!("check.bounds {c}"));
-            t.v(format_args!("udiv {k}, v1"))
+            let op = t.r.pick(&["udiv", "mul"]);
+            t.v(format_args!("{op} {k}, v1"))
         }
         6 => {
             let [top, out] = t.labels();
@@ -816,7 +820,11 @@ fn called(t: &mut Text) {
 fn grown(t: &mut Text) {
     let ty = t.r.pick(&INTS);
     let size = bytes(ty) as i64;
-    t.globals = "global $room align 32 writable x00 zero 65536\nglobal $used align 8 writable x00 zero 8\nglobal $first align 32 writable x010203040506070809 zero 512\n".into();
+    let by_two = t.r.chance(15);
+    let slots = t.r.range(1, 20) as i64 * if by_two { 2 } else { 1 };
+    let held = slots * size;
+    let start: String = (1..=held.min(9)).map(|k| format!("{k:02x}")).collect();
+    t.globals = format!("global $room align 32 writable x00 zero 65536\nglobal $used align 8 writable x00 zero 8\nglobal $first align 32 writable x{start} zero {}\n", held - held.min(9));
     t.func("grow", &[("ptr", String::new()), ("ptr", String::new()), ("i64", String::new()), ("i64", String::new()), ("i64", String::new())], "ptr, i64, i64", &format!("noinline cold grows {size}"), "");
     let need = t.v("add v2, v4");
     let two = t.i64(2);
@@ -878,14 +886,19 @@ fn grown(t: &mut Text) {
     let c = t.v(format_args!("cmp.eq {len}, {cap}"));
     t.line(format_args!("br {c}, {grow}, {full}({p}, {cap}) unlikely"));
     t.open(&grow);
+    let more_of = if by_two { t.i64(2) } else { one.clone() };
     let [new, same, more] = t.names();
-    t.line(format_args!("{new}, {same}, {more} = call @grow(v0, {p}, {len}, {cap}, {one})"));
+    t.line(format_args!("{new}, {same}, {more} = call @grow(v0, {p}, {len}, {cap}, {more_of})"));
     t.line(format_args!("jump {full}({new}, {more})"));
     let [to, room] = t.names();
     t.open_with(&full, &[(&to, "ptr"), (&room, "i64")]);
     let q = t.v(format_args!("addr {to} + {len} * {size}"));
     t.line(format_args!("store {value}, {q} + 0 align {size}"));
-    let longer = t.add(&len, &one);
+    let step = if by_two { t.i64(2) } else { one.clone() };
+    if by_two {
+        t.line(format_args!("store {value}, {q} + {size} align {size}"));
+    }
+    let longer = t.add(&len, &step);
     t.line(format_args!("jump {join}({to}, {longer}, {room})"));
     let [p, len, cap] = t.names();
     t.open_with(&join, &[(&p, "ptr"), (&len, "i64"), (&cap, "i64")]);
@@ -912,10 +925,9 @@ fn grown(t: &mut Text) {
     let sum = t.v(format_args!("xor {sum}, {len}"));
     t.end(&sum);
     t.main("");
-    let cap = t.r.range(1, 20) as i64;
-    let len = t.r.range(reads_back as usize, cap as usize) as i64;
+    let len = if by_two { slots - 2 * t.r.range(0, (slots / 2) as usize) as i64 } else { t.r.range(reads_back as usize, slots as usize) as i64 };
     let n = t.r.range(1, 40) as i64;
-    let [len, cap, n] = [len, cap, n].map(|c| {
+    let [len, cap, n] = [len, slots, n].map(|c| {
         let c = t.i64(c);
         t.hidden(c, 60)
     });
