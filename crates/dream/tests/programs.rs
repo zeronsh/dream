@@ -12,6 +12,7 @@ struct Expectation {
     stdout: Option<String>,
     stderr: Vec<String>,
     errors: Vec<(String, usize)>,
+    found_by_build: bool,
 }
 
 impl Expectation {
@@ -34,6 +35,7 @@ impl Expectation {
                     let (code, line) = value.trim().split_once(' ').expect("error needs a code and a line");
                     e.errors.push((code.into(), line.parse().expect("error needs a line number")));
                 }
+                "build" => e.found_by_build = true,
                 _ => panic!("unknown section `{key}`"),
             }
         }
@@ -181,6 +183,8 @@ fn is_rejected(path: &Path) -> Verdict {
         return Verdict::Failed(format!("{relative}: the messages differ (`DREAM_BLESS=1` accepts them)\n--- expected\n{expected}\n--- got\n{}", ran.stderr));
     }
     let e = Expectation::parse(&expected);
+    let checked = ran.exit == 0;
+    let ran = if e.found_by_build && checked { compiler(&["build", relative, "--no-cache", "-o", scratch().join("rejected").to_str().unwrap()]) } else { ran };
     let mut lines = ran.stderr.lines();
     let mut got = vec![];
     while let Some(line) = lines.next() {
@@ -189,7 +193,7 @@ fn is_rejected(path: &Path) -> Verdict {
             got.push((code.to_owned(), position));
         }
     }
-    if ran.exit == 1 && !e.errors.is_empty() && got == e.errors {
+    if ran.exit == 1 && !e.errors.is_empty() && got == e.errors && checked == e.found_by_build {
         Verdict::Passed
     } else {
         Verdict::Failed(format!("{relative}: expected errors {:?}, got {got:?} and exit status {}\n{}", e.errors, ran.exit, ran.stderr))
