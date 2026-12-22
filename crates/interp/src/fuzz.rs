@@ -659,7 +659,22 @@ impl Gen<'_> {
             7 => {
                 let t = Type::I8.vec(self.r.pick(if self.c.wide_vectors { &[16, 32, 64] } else { &[16, 32] }));
                 let (a, b) = (self.val(t), self.val(t));
-                self.ins(Inst::ShuffleBytes(a, b));
+                if self.r.chance(50) {
+                    self.ins(Inst::ShuffleBytes(a, b));
+                    return;
+                }
+                let turned = self.r.below(16);
+                let places: Vec<u8> = (0..t.lanes() as usize).map(|k| if self.r.chance(80) { (k + turned) as u8 & 127 } else { self.r.below(128) as u8 }).collect();
+                let cleared: Vec<bool> = (0..places.len()).map(|k| if turned % 2 == 0 { k % 16 < turned } else { self.r.chance(50) }).collect();
+                let strays = self.r.chance(20);
+                let parts = [false, true].map(|second| {
+                    let mask: Vec<u8> = (0..places.len()).map(|k| if cleared[k] == second || strays && self.r.chance(5) { places[k] } else { 128 | places[k] }).collect();
+                    let c = self.f.consts.push(mask.into());
+                    let mask = self.raw(Inst::Vconst(t, c));
+                    self.raw(Inst::ShuffleBytes(if second { b } else { a }, mask))
+                });
+                let op = self.r.pick(&[BinOp::Or, BinOp::Or, BinOp::Xor]);
+                self.ins(Inst::Bin(op, parts[0], parts[1]));
             }
             _ => {
                 let to = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64, Type::F32, Type::F64]);
