@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 29] = [
+pub const KINDS: [(&str, fn(&mut Text)); 30] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -37,6 +37,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 29] = [
     ("waits", waits),
     ("sums", sums),
     ("keys", keys),
+    ("falling", falling),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -2066,5 +2067,84 @@ fn keys(t: &mut Text) {
     let n = t.i64(n);
     let n = t.hidden(n, 90);
     let r = t.v(format_args!("call @f(v0, {far}, {n})"));
+    t.end(&r);
+}
+
+fn falling(t: &mut Text) {
+    let how = t.callee();
+    t.func("f", &[("ptr", String::new()), ("i64", String::new()), ("i64", String::new()), ("i64", String::new())], "i64", how, "");
+    let (zero, one) = (t.i64(0), t.i64(1));
+    if t.r.chance(75) {
+        t.line("valid v0, v1 * 8");
+    }
+    let step = t.r.pick(&[1, 1, 1, 2, 3]);
+    let step = t.i64(step);
+    let ahead = t.r.chance(35);
+    let [top, out] = t.labels();
+    let [i, j, sum, last] = t.names();
+    let start = if t.r.chance(30) { t.v(format_args!("sub v3, {one}")) } else { "v3".into() };
+    match t.r.below(4) {
+        0 => {
+            let least = t.r.pick(&["v2", &*zero]).to_string();
+            let c = t.v(format_args!("cmp.ult {least}, {start}"));
+            t.line(format_args!("br {c}, {top}(v2, {start}, {zero}), {out}({zero})"));
+        }
+        1 => {
+            let c = t.v(format_args!("cmp.ne {start}, {zero}"));
+            t.line(format_args!("br {c}, {top}(v2, {start}, {zero}), {out}({zero})"));
+        }
+        _ => t.line(format_args!("jump {top}(v2, {start}, {zero})")),
+    }
+    t.open_with(&top, &[(&i, "i64"), (&j, "i64"), (&sum, "i64")]);
+    let down = |t: &mut Text| {
+        let op = t.r.pick(&["sub", "sub", "ck.usub"]);
+        t.v(format_args!("{op} {j}, {step}"))
+    };
+    let mut lower = if ahead { down(t) } else { j.clone() };
+    let mut total = sum.clone();
+    let mut places = vec![];
+    for at in [lower.clone(), i.clone()] {
+        if t.r.chance(if places.is_empty() { 90 } else { 60 }) {
+            let cc = t.r.pick(&["ult", "ult", "ult", "ule", "ugt"]);
+            let c = if cc == "ugt" { format!("cmp.ugt v1, {at}") } else { format!("cmp.{cc} {at}, v1") };
+            let c = t.v(c);
+            t.line(format_args!("check.bounds {c}"));
+            let p = t.v(format_args!("addr v0 + {at} * 8"));
+            let v = t.v(format_args!("load.i64 {p} + 0 align 8"));
+            total = t.add(&total, &v);
+            places.push((p, v));
+        }
+    }
+    if let [(p, x), (q, y)] = &places[..]
+        && t.r.chance(60)
+    {
+        t.line(format_args!("store {y}, {p} + 0 align 8"));
+        t.line(format_args!("store {x}, {q} + 0 align 8"));
+    }
+    let up = t.add(&i, &one);
+    if !ahead {
+        lower = down(t);
+    }
+    let bound = t.r.pick(&[up.as_str(), &up, &up, &i, "v2", &zero, &one]).to_string();
+    let c = match t.r.below(8) {
+        0..=3 => t.v(format_args!("cmp.ult {bound}, {lower}")),
+        4 | 5 => t.v(format_args!("cmp.ugt {lower}, {bound}")),
+        6 => t.v(format_args!("cmp.ule {bound}, {lower}")),
+        _ => t.v(format_args!("cmp.ne {lower}, {bound}")),
+    };
+    t.line(format_args!("br {c}, {top}({up}, {lower}, {total}), {out}({total})"));
+    t.open_with(&out, &[(&last, "i64")]);
+    t.end(&last);
+    t.main("");
+    let args = [0, 1, 2].map(|k| {
+        let v = match k {
+            0 => t.r.pick(&[0, 1, 5, 64, 127, 128]),
+            1 => t.r.pick(&[0, 0, 1, 3, 60]),
+            _ => t.r.pick(&[0, 0, 1, 2, 4, 5, 6, 64, 127, 128, 129, -1]),
+        };
+        let v = t.i64(v);
+        t.hidden(v, 90)
+    });
+    let r = t.v(format_args!("call @f(v0, {}, {}, {})", args[0], args[1], args[2]));
     t.end(&r);
 }
