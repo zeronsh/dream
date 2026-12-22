@@ -1,0 +1,35 @@
+use std.refs.{Cells, Ref}
+
+struct Node { key: u64, kids: Cells<Ref<Node>?>? = None }
+struct Pair { left: Cells<u32>, right: Cells<u32> }
+
+fn node(key: u64) -> Ref<Node>
+    needs Alloc
+{
+    Ref.new(Node { key })
+}
+
+fn grown(old: Cells<u32>, len: usize) -> Cells<u32>
+    needs Alloc
+{
+    let more = Cells.new(len, 0u32)
+    for i in 0..old.len { more.at(i).set(old.at(i).get()) }
+    more
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let a = node(1)
+    let kids: Cells<Ref<Node>?> = Cells.new(3, None)
+    a.kids = Some(kids)
+    kids.at(1).set(Some(node(5)))
+    if a.kids is Some(k) && k.at(1).get() is Some(n) { Out.println("{n.key} {k.len}") }
+    let first = Cells.new(2, 7u32)
+    var p = Pair { left: first, right: first }
+    p.right.at(1).set(9)
+    Out.println("{p.left.at(1).get()} {first.at(1).get()}")
+    p.left = grown(first, 4)
+    p.left.at(1).set(3)
+    Out.println("{p.left.len} {p.left.at(0).get()} {p.left.at(1).get()} {p.right.at(1).get()}")
+}

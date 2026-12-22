@@ -50,6 +50,8 @@ pub struct Cells<T> {
     invariant inside(first.cell, len)
 }
 
+impl<T: Copy> Copy for Cells<T> {}
+
 impl<T: Copy> Cells<T> {
     pub fn new(len: usize, value: T) -> Cells<T>
         needs Alloc

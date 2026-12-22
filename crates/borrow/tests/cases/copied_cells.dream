@@ -1,0 +1,136 @@
+use std.refs.{Cells, Ref}
+
+struct Kid { v: u64, kids: Cells<Ref<Kid>?>? = None }
+struct Crowd { all: Cells<Ref<Kid>?> }
+
+fn kid(v: u64) -> Ref<Kid>
+    needs Alloc
+{
+    Ref.new(Kid { v })
+}
+
+fn copied(a: Ref<Kid>)
+    needs Alloc
+{
+    let kids: Cells<Ref<Kid>?> = Cells.new(3, None)
+    a.kids = Some(kids)
+    kids.at(1).set(Some(kid(5)))
+    let twin = kids
+    twin.at(0).set(Some(a))
+}
+
+fn copied_param(c: Cells<Ref<Kid>?>, x: Ref<Kid>) {
+    let d = c
+    d.at(0).set(Some(x))
+}
+
+fn handed(c: Cells<Ref<Kid>?>) -> Cells<Ref<Kid>?> { c }
+
+fn within_a_block() {
+    provide Alloc = Arena(4.kib)
+    let cells: Cells<Ref<Kid>?> = Cells.new(3, None)
+    copied_param(cells, kid(1))
+    let crowd = Crowd { all: cells }
+    crowd.all.at(1).set(Some(kid(2)))
+}
+
+fn from_outer_to_inner_copy() -> u64
+    needs Alloc
+{
+    let numbers = Cells.new(3, 1u64)
+    provide Alloc = Arena(4.kib)
+    let twin = numbers
+    twin.at(0).set(2)
+    twin.at(0).get()
+}
+
+fn e0520_through_a_copy()
+    needs Alloc
+{
+    let outer: Cells<Ref<Kid>?> = Cells.new(3, None)
+    let twin = outer
+    {
+        provide Alloc = Arena(4.kib)
+        let inner = kid(2)
+        twin.at(0).set(Some(inner))
+    }
+}
+
+fn e0520_a_copy_of_inner_cells()
+    needs Alloc
+{
+    let a = kid(1)
+    {
+        provide Alloc = Arena(4.kib)
+        let inner: Cells<Ref<Kid>?> = Cells.new(3, None)
+        let twin = inner
+        a.kids = Some(twin)
+    }
+}
+
+fn e0504_returned_copy() -> Cells<u32>
+    needs Alloc
+{
+    provide Alloc = Arena(4.kib)
+    let c = Cells.new(3, 1u32)
+    let d = c
+    d
+}
+
+fn e0502_kept_copy() -> u32
+    needs Alloc
+{
+    var kept = Cells.new(1, 0u32)
+    {
+        provide Alloc = Arena(4.kib)
+        let c = Cells.new(3, 1u32)
+        kept = c
+    }
+    kept.at(0).get()
+}
+
+fn e0520_through_a_field()
+    needs Alloc
+{
+    let outer: Cells<Ref<Kid>?> = Cells.new(3, None)
+    let a = kid(1)
+    a.kids = Some(outer)
+    {
+        provide Alloc = Arena(4.kib)
+        let inner = kid(2)
+        if a.kids is Some(k) { k.at(0).set(Some(inner)) }
+    }
+}
+
+fn e0520_in_a_callee()
+    needs Alloc
+{
+    let outer: Cells<Ref<Kid>?> = Cells.new(3, None)
+    {
+        provide Alloc = Arena(4.kib)
+        let inner = kid(2)
+        copied_param(outer, inner)
+    }
+}
+
+fn e0520_through_a_returned_copy()
+    needs Alloc
+{
+    let outer: Cells<Ref<Kid>?> = Cells.new(3, None)
+    {
+        provide Alloc = Arena(4.kib)
+        let inner = kid(2)
+        handed(outer).at(0).set(Some(inner))
+    }
+}
+
+fn e0520_in_a_struct()
+    needs Alloc
+{
+    let crowd = Crowd { all: Cells.new(3, None) }
+    {
+        provide Alloc = Arena(4.kib)
+        let twin = crowd
+        twin.all.at(0).set(Some(kid(2)))
+    }
+}

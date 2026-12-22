@@ -375,7 +375,7 @@ impl Cx<'_> {
                     TypeRes::Error => {}
                     _ => {
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
-                            if Some(&t.def) == self.p.lang.items.get(&sym::COPY) && !(self.trusts(d) && self_ty.as_adt().is_some_and(|(s, _)| self.module_of(s) == self.module_of(d))) {
+                            if Some(&t.def) == self.p.lang.items.get(&sym::COPY) && !((self.trusts(d) || self.in_std(d)) && self_ty.as_adt().is_some_and(|(s, _)| self.module_of(s) == self.module_of(d))) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
                             } else if t.def == self.lang.owned && self.lang.owned.is_some() {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Owned` cannot be implemented by hand").note(crate::owned::RULE).note("remove this `impl`: where the type borrows nothing, the bound holds already"));
