@@ -426,7 +426,7 @@ impl Stages<'_> {
                 (affected, &b.changes[..])
             });
             let wanted: Vec<u32> = last_plan.as_ref().map_or_else(|| (0..n as u32).collect(), |(a, _)| a.iter().map(|i| i as u32).collect());
-            let planned = signature::plan(self.m, &open, &all, calls, &wanted);
+            let planned = signature::plan(self.m, self.opts.cpu.arch, &open, &all, calls, &wanted);
             let mut changes: Vec<Option<&signature::Change>> = (0..n).map(|i| last_plan.as_ref().and_then(|(_, c)| c.get(i)?.as_ref())).collect();
             wanted.iter().zip(&planned).for_each(|(i, c)| changes[*i as usize] = c.as_ref());
             if self.before.is_some() {

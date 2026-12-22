@@ -1,10 +1,10 @@
 
-func @grow(v0: ptr, v1: i64) -> ptr, i64 noinline {
+func @grow(v0: ptr, v1: i64) -> i64, ptr noinline {
 b0:
   v2 = iconst.i64 1
   v3 = shl v1, v2
   v4 = addr v0 + 8
-  ret v4, v3
+  ret v3, v4
 }
 
 declare @push(ptr noalias nonnull deref 24 align 8, i64)
@@ -23,7 +23,7 @@ b2(v5: i64, v6: ptr, v7: ptr, v8: i64):
   br v9, b3, b4(v6, v7, v8) unlikely
 b3:
   v10, v11 = call @grow(v7, v8)
-  jump b4(v10, v10, v11)
+  jump b4(v11, v11, v10)
 b4(v12: ptr, v13: ptr, v14: i64):
   v15 = addr v12 + v5 * 8 + 0
   store v5, v15 + 0 align 8 alias a0

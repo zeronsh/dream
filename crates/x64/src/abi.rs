@@ -87,7 +87,7 @@ impl RegSet {
 
 pub const INT_ARGS: [Reg; 8] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9, Reg::R10, Reg::R11];
 pub const VEC_ARGS: [Reg; 8] = [Reg::v(0), Reg::v(1), Reg::v(2), Reg::v(3), Reg::v(4), Reg::v(5), Reg::v(6), Reg::v(7)];
-pub const INT_RETS: [Reg; 8] = [Reg::RAX, Reg::RDX, Reg::RCX, Reg::RSI, Reg::RDI, Reg::R8, Reg::R9, Reg::R10];
+pub const INT_RETS: [Reg; 8] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9, Reg::R10];
 pub const VEC_RETS: [Reg; 8] = VEC_ARGS;
 pub const CTX: Reg = Reg::R15;
 pub const CALLEE_SAVED: RegSet = RegSet::of(&[Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15]);

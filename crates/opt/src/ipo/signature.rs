@@ -3,6 +3,7 @@ use super::graph::{GLOBAL, Links, Order};
 use crate::pm::ModCx;
 use crate::summary::{Summary, Touch};
 use dream_base::{BitSet, FxHashMap, List, Span, par};
+use dream_cpu::Arch;
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
@@ -217,7 +218,7 @@ pub fn open<'l>(m: &Module, order: Option<&Order>, links: impl Fn(FuncId) -> Opt
     open
 }
 
-pub fn plan<'l>(m: &Module, open: &[bool], scans: &[Option<&Scan>], calls: impl Fn(usize) -> &'l [u32], which: &[u32]) -> Vec<Option<Change>> {
+pub fn plan<'l>(m: &Module, arch: Arch, open: &[bool], scans: &[Option<&Scan>], calls: impl Fn(usize) -> &'l [u32], which: &[u32]) -> Vec<Option<Change>> {
     let n = scans.len();
     let all = which.len() == n;
     let mut asked = BitSet::new(n);
@@ -285,6 +286,10 @@ pub fn plan<'l>(m: &Module, open: &[bool], scans: &[Option<&Scan>], calls: impl 
         }
         if params.iter().all(|p| *p == Fate::Keep) && rets.iter().all(|r| *r == Ret::Keep) {
             return None;
+        }
+        let own = old.rets.iter().zip(&rets).any(|(ty, r)| *r == Ret::Keep && ty.is_gpr());
+        if arch == Arch::X64 && !own && outs.len() > 1 && outs.iter().all(|o| o.1.ty.is_gpr()) {
+            outs.rotate_right(1);
         }
         let mut sig = Sig { params: vec![], rets: vec![], errs: old.errs.clone() };
         for (p, fate) in old.params.iter().zip(&params) {
