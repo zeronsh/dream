@@ -1,0 +1,81 @@
+@derive(Debug)
+struct Big { a: [i64; 6], n: i64 }
+
+struct Machine {
+    stack: Vec<i64>,
+    xs: [i64; 4],
+    at: usize,
+    pair: (i64, i64),
+    big: Big,
+    bigs: Vec<Big>
+}
+
+impl Machine {
+    fn two(mut self, a: i64, p: (i64, i64)) -> i64 {
+        self.pair.0 += 100
+        self.at += a as usize
+        p.0 + a
+    }
+    fn all(mut self, b: Big) -> i64 {
+        self.big.a[0] = 77
+        self.big.n = 88
+        b.a[0] + b.n
+    }
+    fn more(mut self, b: Big)
+        needs Alloc
+    {
+        self.bigs.push(b)
+        self.bigs[0].n = 1000
+        self.bigs.push(b)
+    }
+}
+
+fn swap_in(mut m: Machine, x: Big, y: Big) -> i64 {
+    m.big = y
+    m.bigs[0] = x
+    m.big.n * 10 + m.bigs[0].n + x.n + y.n
+}
+
+fn after(x: Big, mut m: Machine) -> i64 {
+    m.big.n = 5
+    m.big.a[1] = 6
+    x.n * 100 + x.a[1]
+}
+
+trait Takes { fn takes(mut self, x: Big) -> i64 }
+
+impl Takes for Machine {
+    fn takes(mut self, x: Big) -> i64 {
+        self.big.n += 1
+        self.big.n * 1000 + x.n
+    }
+}
+
+fn any<T: Takes>(mut t: T, x: Big) -> i64 { t.takes(x) }
+fn twice(mut m: Machine) -> i64 { any(mut m, m.big) + m.takes(m.big) }
+
+fn main()
+    needs Out, Alloc
+{
+    var m = Machine {
+        stack: [1],
+        xs: [1, 2, 3, 4],
+        at: 0,
+        pair: (3, 4),
+        big: Big { a: [1, 2, 3, 4, 5, 6], n: 7 },
+        bigs: []
+    }
+    Out.println("{m.two(5, m.pair)} {m.pair:?}")
+    Out.println("{m.all(m.big)} {m.big:?}")
+    m.more(m.big)
+    m.more(m.bigs[0])
+    Out.println("{m.bigs.len} {m.bigs[0].n} {m.bigs[1].n} {m.bigs[2].n} {m.bigs[3].n}")
+    Out.println("{swap_in(mut m, m.big, m.bigs[0])} {m.big.n} {m.bigs[0].n}")
+    Out.println("{after(m.big, mut m)} {m.big.n} {m.big.a[1]}")
+    let change = |mut k: Machine, x: Big| {
+        k.big.n = 50
+        x.n + k.big.n
+    }
+    Out.println("{change(mut m, m.big)}")
+    Out.println("{twice(mut m)} {m.big.n}")
+}

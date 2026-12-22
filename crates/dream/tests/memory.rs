@@ -20,7 +20,7 @@ fn what_dies_gives_its_memory_back() {
         let program = folder.join(&mode[2..]);
         let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        for case in ["lists", "words", "texts", "unnamed", "read_once", "large", "structs", "walked", "grown", "own_arena"].iter().flat_map(|c| if *c == "grown" { vec![vec![*c]] } else { vec![vec![*c], vec![*c, "heap"]] }) {
+        for case in ["lists", "words", "texts", "viewed", "unnamed", "read_once", "large", "structs", "walked", "grown", "own_arena"].iter().flat_map(|c| if *c == "grown" { vec![vec![*c]] } else { vec![vec![*c], vec![*c, "heap"]] }) {
             let mut run = Command::new(&program);
             run.args(&case);
             unsafe {

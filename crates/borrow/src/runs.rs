@@ -62,6 +62,37 @@ impl Checker<'_> {
         let others_plain = adt.variants.iter().enumerate().all(|(i, v)| i as u32 == variant || v.fields.iter().all(|f| !self.is_linear(f.ty.subst(args))));
         others_plain && self.b.field_pats[fields].iter().all(|f| self.is_irrefutable(f.1))
     }
+    pub fn forget_unmatched(&mut self, cond: ExprId, holds: bool) {
+        if !self.reach || self.linears.is_empty() {
+            return;
+        }
+        match self.b.exprs[cond].kind {
+            ExprKind::Coerce(_, x) => self.forget_unmatched(x, holds),
+            ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => self.forget_unmatched(tail, holds),
+            ExprKind::Unary(UnOp::Not, _, x) => self.forget_unmatched(x, !holds),
+            ExprKind::Logic(op, a, b) => {
+                let both = op == if holds { LogicOp::And } else { LogicOp::Or };
+                if both {
+                    self.forget_unmatched(a, holds);
+                }
+                if both || !holds {
+                    self.forget_unmatched(b, holds);
+                }
+            }
+            ExprKind::Is(_, pat) if !holds => {
+                let whole = self.b.pats[pat].span;
+                for l in self.linears.clone() {
+                    let span = self.b.locals[l].span;
+                    if whole.lo <= span.lo && span.hi <= whole.hi {
+                        let mut c = self.s.state.cells[l.0 as usize];
+                        self.take(&mut c, Path::ROOT, span, true);
+                        self.s.state.set(l.0 as usize, c);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     pub fn is_irrefutable(&self, pat: PatId) -> bool {
         match self.b.pats[pat].kind {
             PatKind::Wild => true,

@@ -104,11 +104,13 @@ impl<'a> Checker<'a> {
                 let before = self.reach;
                 let known = self.facts.len();
                 self.learn(cond, true);
+                self.forget_unmatched(cond, true);
                 let a = self.expr(then);
                 self.facts.truncate(known);
                 self.passed = (self.reach || els.is_some()).then_some(ExprId::NONE).unwrap_or(e);
                 let left = self.leave_branch(m, before);
                 self.learn(cond, false);
+                self.forget_unmatched(cond, false);
                 let b = if els.is_some() { self.expr(els) } else { Val::NONE };
                 self.facts.truncate(known);
                 let right = self.leave_branch(m, before);
@@ -130,9 +132,14 @@ impl<'a> Checker<'a> {
                 c.expr(cond);
                 let ended = c.s.state.mark();
                 c.free_text(from, c.span(cond));
+                c.forget_unmatched(cond, false);
+                for k in c.scopes.last().unwrap().linears as usize..c.linears.len() {
+                    c.check_consumed(c.linears[k], c.span(cond));
+                }
                 let out = c.reach.then(|| c.s.state.capture(m));
                 c.s.state.undo(ended);
                 c.s.state.unmark();
+                c.forget_unmatched(cond, true);
                 c.expr(body);
                 c.close(Span::NONE);
                 out
@@ -501,6 +508,7 @@ impl<'a> Checker<'a> {
                 self.learn(cond, false);
             }
         }
+        let before = self.locals.len();
         let v = if tail.is_some() { self.tail(tail) } else { Val::NONE };
         self.facts.truncate(known);
         if v.is_none() && !(tail.is_some() && self.is_linear(self.ty(tail))) {
@@ -508,10 +516,27 @@ impl<'a> Checker<'a> {
             return v;
         }
         self.hold(v, tail);
+        let outliving = if is_body { vec![] } else { self.take_outliving(before) };
         self.end_scope(!is_body, self.span(tail));
+        self.locals.extend(outliving);
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
         if op.poison != 0 { Val::NONE } else { v }
+    }
+    fn take_outliving(&mut self, from: usize) -> Vec<u32> {
+        let mut kept = vec![];
+        for k in (from..self.locals.len()).rev() {
+            let root = self.locals[k];
+            if (root as usize) < self.b.locals.len() || !self.s.tokens.is_lent(root) {
+                continue;
+            }
+            if let Some(e) = self.temps.iter().find(|t| *t.1 == root).map(|t| *t.0)
+                && self.props(self.ty(e)) & (props::O | props::LINEAR | props::ITERATOR | props::GENERIC | props::STORES_LINEAR) == 0
+            {
+                kept.push(self.locals.remove(k));
+            }
+        }
+        kept
     }
     fn tail(&mut self, tail: ExprId) -> Val {
         let from = self.scratch.len();
@@ -1030,9 +1055,12 @@ impl<'a> Checker<'a> {
                 self.check_operand(&matched);
                 fell = self.reach.then(|| self.s.state.capture(m));
             }
+            let from = self.locals.len();
             let v = self.expr(arm.body);
             self.hold(v, arm.body);
+            let outliving = self.take_outliving(from);
             self.close(self.span(arm.body));
+            self.locals.extend(outliving);
             let op = self.pending.pop().unwrap();
             self.check_operand(&op);
             out = self.join(out, v);

@@ -1,0 +1,42 @@
+warning[W0521]: `m` is `mut` but never changed
+ --> tests/fail/copies_beside_what_changes.dream:9:10
+  |
+9 | fn g(mut m: M, b: Big) -> [i64] { b.a }
+  |          ^
+  = a plain parameter `m` lets callers keep using it
+
+warning[W0521]: `m` is `mut` but never changed
+  --> tests/fail/copies_beside_what_changes.dream:10:10
+   |
+10 | fn k(mut m: M, b: [i64]) {}
+   |          ^
+   = a plain parameter `m` lets callers keep using it
+
+error[E0504]: the result would point into `this temporary value`, which ends here
+  --> tests/fail/copies_beside_what_changes.dream:12:31
+   |
+12 | fn outer(mut m: M) -> [i64] { g(mut m, m.b) }
+   |                               ^^^^^^^^^^^^^
+   |                                        |
+   |                                        borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0503]: `m` is passed as `mut` while the same call also gets `m.b.a`
+  --> tests/fail/copies_beside_what_changes.dream:21:11
+   |
+21 |     k(mut m, m.b.a)
+   |           ^  ----- read by the same call here
+   = copy what the call needs from `m.b.a` into a `let` first, or pass separate fields
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/copies_beside_what_changes.dream:24:19
+   |
+22 |     let s = g(mut m, m.b)
+   |                   - `s` points into `m` since here
+23 |     m.b.a[0] = 9
+   |     ------------ `m` is overwritten here
+24 |     Out.println("{s[0]}")
+   |                   ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+3 errors, 2 warnings; `dream explain E0504` tells more

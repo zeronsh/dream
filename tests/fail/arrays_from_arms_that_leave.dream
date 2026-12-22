@@ -1,0 +1,35 @@
+fn items(n: i32) -> Iter<i32>
+    needs Alloc
+{
+    let xs: [i32] = if n == 1 { [1, 2, 3] } else { [n] }
+    for x in xs { yield x }
+}
+
+struct P { name: str, xs: [i32] }
+
+fn bad(n: i32) -> [i32] {
+    let v: [i32] = if n == 1 { [n, 2] } else { [3] }
+    v
+}
+
+fn bad2(n: i32) {
+    var v: [i32] = []
+    for i in 0..n {
+        let a = [i, 2]
+        v = if i == 1 { a } else { [i] }
+    }
+    if v.len > 0 {}
+}
+
+fn bad3(n: i32) {
+    let s: [[i32]] = match n {
+        1 => {
+            let q = [n, 4]
+            [q[..], q[..]]
+        }
+        _ => []
+    }
+    if s.len > 0 {}
+}
+
+fn main() {}

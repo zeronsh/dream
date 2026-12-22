@@ -34,7 +34,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let adopts = self.adopts(iter, mode, p);
                 self.for_elements(c, p, l, adopts);
                 let unit = self.lay(Ty::UNIT);
-                self.give_back_loose(loose, Self::unit(), unit, None);
+                self.give_back_loose(e, loose, Self::unit(), unit, None);
             }
             IterSource::Generator | IterSource::Next { .. } => {
                 let l = self.lay_of(iter);

@@ -1,7 +1,7 @@
 use crate::homes::Mark;
 use crate::fx::*;
 use crate::layout::*;
-use crate::scan;
+use crate::scan::{self, Until};
 use crate::ssa::*;
 use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, TrapCode, Type, UnOp as U, Value};
 use dream_obj::{Arch, Os};
@@ -51,9 +51,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
-        if dst.is_none() && self.frames[self.fr].info.loose.contains(e.0 as usize) && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
+        if dst.is_none() && let Some(until) = self.frames[self.fr].info.loose.get(&e).copied() && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
             let place = Place::Val(self.read(r, l));
-            self.loose.push(Bind { place, lay: l });
+            self.loose.push((self.fr, until, Bind { place, lay: l }));
             return place;
         }
         match dst {
@@ -149,6 +149,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Unary(op, ov, a) => one(self.unary(e, op, ov, a)),
             ExprKind::Binary(op, ov, a, b) => {
                 let ta = self.type_of(a);
+                let loose = self.loose.len();
                 let mut sides = [(Self::unit(), self.lay_of(a)), (Self::unit(), self.lay_of(b))];
                 order::turns(body, e, &mut |k, _, x| {
                     let (p, l) = self.operand(x);
@@ -159,7 +160,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return self.dead_place(l);
                 }
                 if !matches!(la.kind, Kind::Scalar) || la.n() != 1 {
-                    return one(self.compare(op, pa, la, pb, lb));
+                    let r = one(self.compare(op, pa, la, pb, lb));
+                    return self.give_back_loose(e, loose, r, l, None);
                 }
                 let x = self.read(pa, la)[0];
                 let y = self.read(pb, lb)[0];
@@ -194,7 +196,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let loose = self.loose.len();
                 let (p, al) = self.operand(a);
                 let n = one(self.length(p, al));
-                self.give_back_loose(loose, n, l, None)
+                self.give_back_loose(e, loose, n, l, None)
             }
             ExprKind::Adt { variant, fields, base } => self.construct(e, l, variant, fields, base, dst),
             ExprKind::Tuple(items) => {
@@ -556,7 +558,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = self.settle(p, l);
                 let (p, fl) = if l.is_enum() { self.variant_field(p, l, 0, i) } else { self.field(p, l, i) };
                 let r = self.fit(p, fl, want);
-                self.give_back_loose(loose, r, want, None)
+                self.give_back_loose(e, loose, r, want, None)
             }
             ExprKind::Index(..) => {
                 let loose = self.loose.len();
@@ -572,7 +574,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let a = self.elem_addr(ptr, i64_, el);
                 let r = self.fit(Place::Mem(a), el, want);
-                self.give_back_loose(loose, r, want, None)
+                self.give_back_loose(e, loose, r, want, None)
             }
             ExprKind::Slice { lo, hi, inclusive, .. } => {
                 let ((p, l), [lo_v, hi_v]) = self.indexed(e);
@@ -879,7 +881,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let deferred = body.stmts[stmts].iter().any(|s| match s.kind {
             StmtKind::Defer(_) => true,
             StmtKind::Provide { .. } => true,
-            StmtKind::Let { pat, .. } => self.may_start(pat) || self.dropped(s).is_some(),
+            StmtKind::Let { pat, .. } => self.may_start(pat) || self.dropped(s).is_some() || self.viewer(s).is_some(),
             _ => false,
         });
         let d = if deferred { self.error_dst(l, dst) } else { dst };
@@ -888,9 +890,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 break;
             }
             self.enter(s.span);
+            let loose = self.loose.len();
             self.stmt(s);
             if let Some(l) = self.dropped(s) {
                 self.defer(Action::Drop(l));
+            }
+            if let Some(l) = self.viewer(s) {
+                let ending = self.take_loose(loose, Until::EndOf(l));
+                if !self.b.dead() {
+                    ending.into_iter().for_each(|b| self.defer(Action::GiveBack(b)));
+                }
             }
         }
         let mut r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() || scan::holds_no_text(body.exprs[tail].ty) { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
@@ -945,6 +954,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.with_scratch(x, |s| s.eval(x, None));
             }
             Action::Release { ty, addr } => self.release_handler(ty, addr),
+            Action::GiveBack(b) => self.give_back(b),
             Action::Drop(l) => {
                 let b = self.bind_of(l);
                 self.give_back(b);
@@ -963,6 +973,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn gives_back_what(&self, is_made_here: bool) -> bool {
         self.gives_back() || is_made_here && self.current_alloc().is_some_and(|record| self.cx.is_heap(record))
+    }
+    fn viewer(&self, s: &Stmt) -> Option<LocalId> {
+        let StmtKind::Let { pat, .. } = s.kind else { return None };
+        let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return None };
+        self.frames[self.fr].info.viewing.contains(local.0 as usize).then_some(local)
     }
     fn dropped(&self, s: &Stmt) -> Option<LocalId> {
         let StmtKind::Let { pat, .. } = s.kind else { return None };
@@ -997,8 +1012,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
         self.call_def(drop, args, vec![crate::call::Operand { place, lay, mode: Mode::Read }], unit, None, out);
     }
-    pub fn give_back_loose(&mut self, from: usize, r: Place, l: Lay, dst: Option<Addr>) -> Place {
-        let loose = self.loose.split_off(from);
+    fn take_loose(&mut self, from: usize, until: Until) -> Vec<Bind> {
+        if self.loose.len() == from {
+            return vec![];
+        }
+        let mut taken = vec![];
+        for x in self.loose.split_off(from) {
+            if x.0 == self.fr && x.1 == until { taken.push(x.2) } else { self.loose.push(x) }
+        }
+        taken
+    }
+    pub fn give_back_loose(&mut self, e: ExprId, from: usize, r: Place, l: Lay, dst: Option<Addr>) -> Place {
+        let loose = self.take_loose(from, Until::After(e));
         if loose.is_empty() || self.b.dead() || !l.ssa {
             return r;
         }

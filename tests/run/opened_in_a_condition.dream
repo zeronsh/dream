@@ -1,0 +1,47 @@
+fn cond() -> bool { true }
+
+fn g2()
+    needs Fs
+{
+    if cond() && try Fs.open("x") is Ok(f) {
+        Fs.close(move f)
+    } else if try Fs.open("y") is Ok(g) {
+        Fs.close(move g)
+    }
+}
+
+fn g3()
+    needs Fs
+{
+    while try Fs.open("x") is Ok(f) { Fs.close(move f) }
+}
+
+fn g4()
+    needs Fs
+{
+    for i in 0..3 {
+        if try Fs.open("x") is Ok(f) {
+            defer Fs.close(move f)
+            if cond() { continue }
+        }
+    }
+}
+
+fn g6()
+    needs Fs
+{
+    if try Fs.open("x") is Ok(f) {
+        if try Fs.open("y") is Ok(g) { Fs.close(move g) }
+        Fs.close(move f)
+    }
+}
+
+fn main()
+    needs Fs, Out
+{
+    g2()
+    g3()
+    g4()
+    g6()
+    Out.println("ok")
+}

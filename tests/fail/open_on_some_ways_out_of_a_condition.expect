@@ -1,0 +1,39 @@
+error[E0508]: `f` is linear and is not consumed on every path
+ --> tests/fail/open_on_some_ways_out_of_a_condition.dream:6:31
+  |
+6 |     if try Fs.open("x") is Ok(f) && cond() { Fs.close(move f) }
+  |     --------------------------^--------------------------------
+  |     |                                                      |
+  |     |                                                      consumed here on another path
+  |     still there when this path ends
+  = consume `f` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `f` is linear and is not consumed on every path
+  --> tests/fail/open_on_some_ways_out_of_a_condition.dream:12:34
+   |
+12 |     while try Fs.open("x") is Ok(f) && cond() { Fs.close(move f) }
+   |           -----------------------^----------- still there when this path ends
+   = consume `f` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `f` is linear and is not consumed on every path
+  --> tests/fail/open_on_some_ways_out_of_a_condition.dream:18:34
+   |
+18 |     while try Fs.open("x") is Ok(f) { if cond() { Fs.close(move f) } }
+   |                                  ^                              - consumed here on another path
+   = consume `f` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `f` is linear and is not consumed on every path
+  --> tests/fail/open_on_some_ways_out_of_a_condition.dream:24:37
+   |
+24 |     let ok = try Fs.open("x") is Ok(f)
+   |                                     ^
+   = consume `f` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `f` is linear and is not consumed on every path
+  --> tests/fail/open_on_some_ways_out_of_a_condition.dream:30:33
+   |
+30 |     if !(try Fs.open("x") is Ok(f)) { return }
+   |     ----------------------------^------------- still there when this path ends
+   = consume `f` on this path too, or right after creating it write `defer` with the call that consumes it
+
+5 errors; `dream explain E0508` tells more

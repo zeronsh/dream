@@ -470,6 +470,12 @@ impl<'a> Checker<'a> {
                     && pl.path.overlaps(q.path)
                     && !self.provably_disjoint(op.expr, other.expr)
                 {
+                    if other.mode == Mode::Read && !other.sliced && self.is_copy(other.ty) && self.b.is_inside(op.expr, other.expr) {
+                        let v = self.load(&q, other.expr);
+                        let copied = self.temp_place(other.expr, v);
+                        (self.pending[j].place, self.pending[j].val) = (Some(copied), v);
+                        continue;
+                    }
                     self.report_overlap(&op, &other, self.span(e));
                     return;
                 }

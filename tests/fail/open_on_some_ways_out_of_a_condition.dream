@@ -1,0 +1,33 @@
+fn cond() -> bool { true }
+
+fn bad1()
+    needs Fs
+{
+    if try Fs.open("x") is Ok(f) && cond() { Fs.close(move f) }
+}
+
+fn bad2()
+    needs Fs
+{
+    while try Fs.open("x") is Ok(f) && cond() { Fs.close(move f) }
+}
+
+fn bad3()
+    needs Fs
+{
+    while try Fs.open("x") is Ok(f) { if cond() { Fs.close(move f) } }
+}
+
+fn bad4()
+    needs Fs
+{
+    let ok = try Fs.open("x") is Ok(f)
+}
+
+fn bad5()
+    needs Fs
+{
+    if !(try Fs.open("x") is Ok(f)) { return }
+}
+
+fn main() {}

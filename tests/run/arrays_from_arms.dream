@@ -1,0 +1,42 @@
+fn items(n: i32) -> Iter<i32> {
+    let xs: [i32] = if n == 1 { [n, 2, 3] } else { [n] }
+    for x in xs { yield x }
+}
+
+struct P { name: str, xs: [i32] }
+
+fn total(xs: [i32]) -> i32 {
+    var t = 0
+    for x in xs { t += x }
+    t
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = args.len as i32
+    for x in items(1) { Out.print("{x} ") }
+    for x in items(8) { Out.print("{x} ") }
+    let ps: [P] = match n {
+        1 => [P { name: "a", xs: [n, n + 1] }]
+        _ => []
+    }
+    var all: Vec<i32> = []
+    for i in 0..4 {
+        let t: [i32] = if i % 2 == 0 { [i, i * 2] } else { { [i] } }
+        let u = if i == 2 { P { name: "u", xs: [i, i, i] } } else { ps[0] }
+        all.extend(t)
+        all.extend(u.xs)
+    }
+    Out.println("{all:?} {ps[0].xs:?}")
+    let o: Option<i32> = None
+    let e: [i32] = if o is Some(x) { [x] } else if n == 1 { [n, n] } else { return }
+    Out.println("{e:?}")
+    Out.println("{total(if n == 1 { [1, 2, n] } else { [n] })}")
+    let v = match n {
+        1 => [n, 2, 3][..]
+        _ => [n][..]
+    }
+    for x in if n == 2 { [1, n] } else { [5, 6] } { Out.print("{x} ") }
+    Out.println("{v:?}")
+}

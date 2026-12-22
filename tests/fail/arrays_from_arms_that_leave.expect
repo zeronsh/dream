@@ -1,0 +1,33 @@
+error[E0504]: the result would point into `this temporary value`, which ends here
+  --> tests/fail/arrays_from_arms_that_leave.dream:12:5
+   |
+11 |     let v: [i32] = if n == 1 { [n, 2] } else { [3] }
+   |                                ------ borrowed here
+12 |     v
+   |     ^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/arrays_from_arms_that_leave.dream:21:8
+   |
+19 |         v = if i == 1 { a } else { [i] }
+   |         --------------------------------
+   |         |               |
+   |         |               `v` points into `a` since here
+   |         `a` ends with this block
+20 |     }
+21 |     if v.len > 0 {}
+   |        ^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/arrays_from_arms_that_leave.dream:28:13
+   |
+28 |             [q[..], q[..]]
+   |             ^^^^^^^^^^^^^^
+   |             ||
+   |             |this value points into `q` since here
+   |             `q` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+3 errors; `dream explain E0504` tells more

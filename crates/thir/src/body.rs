@@ -305,6 +305,31 @@ pub enum PatKind {
 }
 
 impl Body {
+    fn steps_of(&self, mut e: ExprId) -> Option<(LocalId, Vec<Option<u32>>)> {
+        let mut steps = vec![];
+        loop {
+            e = match self.exprs[e].kind {
+                ExprKind::Local(l) => {
+                    steps.reverse();
+                    return Some((l, steps));
+                }
+                ExprKind::Field(x, i) => {
+                    steps.push(Some(i));
+                    x
+                }
+                ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } => {
+                    steps.push(None);
+                    x
+                }
+                ExprKind::Coerce(_, x) => x,
+                _ => return None,
+            };
+        }
+    }
+    pub fn is_inside(&self, whole: ExprId, part: ExprId) -> bool {
+        let (Some((a, outer)), Some((b, inner))) = (self.steps_of(whole), self.steps_of(part)) else { return false };
+        a == b && inner.starts_with(&outer) && !outer.contains(&None)
+    }
     pub fn stated_of(&self, mut e: ExprId) -> Vec<LocalId> {
         let mut bound = vec![];
         loop {

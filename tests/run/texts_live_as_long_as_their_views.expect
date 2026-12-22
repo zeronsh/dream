@@ -1,0 +1,26 @@
+value 0 7 48 48 108 [122, 48] bbbbb0
+727 201 MADE 0
+[101, 115, 99, 32, 48] sc 0 two k0 7 48 0 0a+0b+c
+10 closure 0
+even 0 false true
+0 deeper
+value 1 7 49 49 108 [122, 49] bbbbb1
+730 201 MADE 1
+[101, 115, 99, 32, 49] sc 1 two k1 7 49 1 1a+1b+c
+10 closure 1
+odd false true
+1 deeper
+value 2 7 50 50 108 [122, 50] bbbbb2
+733 201 MADE 2
+[101, 115, 99, 32, 50] sc 2 two k2 7 50 2 2a+2b+c
+10 closure 2
+even 2 true false
+2 deeper
+9
+value 3 7 51 51 108 [122, 51] bbbbb3
+736 201 MADE 3
+[101, 115, 99, 32, 51] sc 3 two k3 7 51 3 3a+3b+c
+10 closure 3
+odd false false
+3 deeper
+["esc 0 three", "esc 1 three", "esc 2 three", "esc 3 three"]

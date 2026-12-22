@@ -1,0 +1,108 @@
+struct Keep { a: str, b: [u8] }
+fn first(s: str) -> str { s[..1] }
+fn both(a: str, b: str) -> usize { a.len * 100 + b.len }
+fn pick(a: str, b: str) -> str { if a.len > b.len { a } else { b } }
+
+fn made(n: i32) -> str
+    needs Alloc
+{
+    "made {n}"
+}
+
+fn escapes(n: i32) -> [u8]
+    needs Alloc
+{
+    let b = "esc {n}".bytes()
+    b
+}
+
+fn escapes2(n: i32) -> str
+    needs Alloc
+{
+    let b = "esc {n} two"[1..]
+    let c = b.trim()
+    c
+}
+
+fn escapes3(n: i32, mut out: Vec<str>)
+    needs Alloc
+{
+    let b = "esc {n} three".trim()
+    out.push(b)
+}
+
+fn escapes4(n: i32) -> Keep
+    needs Alloc
+{
+    let b = "k{n}".trim()
+    let c = "bytes {n}".bytes()
+    Keep { a: b, b: c }
+}
+
+fn noise(n: i32)
+    needs Alloc
+{
+    for i in 0..5 {
+        let s = "noise {i} {n} zzzzzzzzzzzzzzzz".to_string()
+        if s.len == 0 { return }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var kept: Vec<str> = []
+    for i in 0..4 {
+        let a = "  value {i}  ".trim()
+        let b = "bytes {i}".bytes()
+        let c = a.bytes()
+        let d = c[2..]
+        noise(i)
+        let e = "z{i}".bytes()
+        let g = pick("aa{i}".trim(), "bbbbb{i}".trim())
+        noise(i)
+        Out.println("{a} {b.len} {b[6]} {c[6]} {d[0]} {e:?} {g}")
+        var sum = 0
+        for x in "{i}{i}".bytes() {
+            noise(i)
+            sum += x as i32
+        }
+        for x in b {
+            noise(i)
+            sum += x as i32
+        }
+        Out.println("{sum} {both("x{i}".trim(), first("yy{i}"))} {pick("q{i}", made(i)).to_upper()}")
+        let w = escapes(i)
+        let x = escapes2(i)
+        escapes3(i, mut kept)
+        let y = escapes4(i)
+        noise(i)
+        let z = "maybe {i}".split(" ").nth(1).or("none")
+        noise(i)
+        let t = ["{i}a", "{i}b", "c"].join("+")
+        noise(i)
+        Out.println("{w:?} {x} {y.a} {y.b.len} {y.b[6]} {z} {t}")
+        let f = "closure {i}".trim()
+        let h = |n: i32| f.len as i32 + n
+        noise(i)
+        Out.println("{h(1)} {f}")
+        let cut = if i % 2 == 0 { "even {i}".trim() } else { "odd" }
+        noise(i)
+        Out.println("{cut} {"cmp {i}".trim() == "cmp 2"} {"cmp {i}".to_string() < "cmp 2"}")
+        let deep = "deep {i} deeper".trim()
+        let deeper = {
+            let q = deep.trim()
+            q[5..]
+        }
+        noise(i)
+        Out.println("{deeper}")
+        if i == 2 {
+            let last = "leaving {i}".bytes()
+            noise(i)
+            Out.println("{last.len}")
+            continue
+        }
+    }
+    noise(9)
+    Out.println("{kept:?}")
+}

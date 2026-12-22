@@ -3,7 +3,7 @@ use crate::homes::Mark;
 use crate::abi::FnAbi;
 use crate::cx::{Cx, Word};
 use crate::layout::*;
-use crate::scan::Info;
+use crate::scan::{Info, Until};
 use crate::ssa::*;
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
@@ -178,6 +178,7 @@ pub enum Action {
     Expr(ExprId),
     Release { ty: Ty, addr: Addr },
     Drop(LocalId),
+    GiveBack(Bind),
     Close { ty: Ty, addr: Addr },
     EndState { frame: Value, size: u64, align: u32 },
 }
@@ -222,7 +223,7 @@ pub struct Fx<'a, 'c> {
     pub active: Vec<DefId>,
     pub sigs: Vec<Sig>,
     pub writebacks: Vec<Writeback>,
-    pub loose: Vec<Bind>,
+    pub loose: Vec<(usize, Until, Bind)>,
     pub suspends: crate::machine::Suspends,
     pub apart: u8,
     pub in_memory: bool,

@@ -63,7 +63,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.call_value(p, vl, ops, l, dst, on_fail)
             }
         };
-        self.give_back_loose(loose, r, l, dst)
+        self.give_back_loose(e, loose, r, l, dst)
     }
     pub fn arguments(&mut self, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());
@@ -73,6 +73,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 && let Place::Mem(a) = o.place
                 && a.refilled
                 && args[i + 1..].iter().any(|later| self.assigns(later.value, &mut 64))
+            {
+                let t = self.temp(o.lay);
+                self.copy(t, a, o.lay, false);
+                o.place = Place::Mem(t);
+            }
+            if o.mode == Mode::Read
+                && !o.lay.ssa
+                && let Place::Mem(a) = o.place
+                && resolve::is_copy(self.cx.p, o.lay.ty)
+                && args.iter().any(|x| x.mode == Mode::Mut && self.body().is_inside(x.value, args[i].value))
             {
                 let t = self.temp(o.lay);
                 self.copy(t, a, o.lay, false);
