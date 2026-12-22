@@ -18,6 +18,9 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
         println!("cargo::rustc-link-arg-bins=-no-pie");
+        for registration in ["__register_frame_info", "__deregister_frame_info"] {
+            println!("cargo::rustc-link-arg-bins=-Wl,--wrap={registration}");
+        }
     }
     let root = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..").canonicalize().unwrap();
     let mut files = vec![];

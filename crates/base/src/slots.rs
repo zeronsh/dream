@@ -1,9 +1,11 @@
 use std::sync::OnceLock;
 
-const CHUNK: usize = 512;
+const CHUNK: usize = 32;
+
+type Chunk<T> = Box<[OnceLock<T>]>;
 
 pub struct Slots<T> {
-    chunks: Vec<OnceLock<Box<[OnceLock<T>; CHUNK]>>>,
+    chunks: Vec<OnceLock<Chunk<T>>>,
 }
 impl<T> Slots<T> {
     pub fn new(len: usize) -> Slots<T> {
@@ -11,7 +13,7 @@ impl<T> Slots<T> {
     }
     #[inline]
     fn slot(&self, i: usize) -> &OnceLock<T> {
-        &self.chunks[i / CHUNK].get_or_init(|| Box::new([const { OnceLock::new() }; CHUNK]))[i % CHUNK]
+        &self.chunks[i / CHUNK].get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect())[i % CHUNK]
     }
     #[inline]
     pub fn get(&self, i: usize) -> Option<&T> {
@@ -42,11 +44,12 @@ mod tests {
 
     #[test]
     fn slots_hold_the_first_value_they_get() {
-        let mut s = Slots::new(2 * CHUNK + 1);
-        assert!(s.get(700).is_none() && s.set(700, 7) && !s.set(700, 8));
-        assert_eq!((*s.get_or_init(700, || 9), *s.get_or_init(2 * CHUNK, || 10)), (7, 10));
+        let mut s = Slots::new(4 * CHUNK + 1);
+        let (middle, last) = (2 * CHUNK + 5, 4 * CHUNK);
+        assert!(s.get(middle).is_none() && s.set(middle, 7) && !s.set(middle, 8));
+        assert_eq!((*s.get_or_init(middle, || 9), *s.get_or_init(last, || 10)), (7, 10));
         s.replace(3, 1);
-        s.replace(700, 2);
-        assert_eq!(s.iter().map(|(i, v)| (i, *v)).collect::<Vec<_>>(), [(3, 1), (700, 2), (2 * CHUNK, 10)]);
+        s.replace(middle, 2);
+        assert_eq!(s.iter().map(|(i, v)| (i, *v)).collect::<Vec<_>>(), [(3, 1), (middle, 2), (last, 10)]);
     }
 }

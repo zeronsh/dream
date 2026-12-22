@@ -62,3 +62,13 @@ fn run() -> ExitCode {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+mod unwind_tables_are_found_by_the_program_headers {
+    #[unsafe(no_mangle)]
+    extern "C" fn __wrap___register_frame_info(_: *const u8, _: *mut u8) {}
+    #[unsafe(no_mangle)]
+    extern "C" fn __wrap___deregister_frame_info(_: *const u8) -> *mut u8 {
+        std::ptr::null_mut()
+    }
+}
