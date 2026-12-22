@@ -7,6 +7,7 @@ pub mod similar;
 pub mod hash;
 pub mod image;
 pub mod index;
+pub mod json;
 pub mod map;
 pub mod par;
 pub mod slots;
