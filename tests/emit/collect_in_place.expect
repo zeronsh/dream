@@ -5,7 +5,7 @@ has store
 == release ir collect_in_place.evens
 lacks call
 == release ir collect_in_place.wider
-count 2 call @
+count 1 call @
 has sext.i64x4
 == release ir collect_in_place.filled
-count 2 call @
+count 1 call @

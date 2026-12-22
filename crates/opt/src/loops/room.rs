@@ -9,7 +9,6 @@ use dream_ir::*;
 
 const DEPTH: u32 = 8;
 const FEW_TURNS: u64 = 8;
-const MOST_BYTES: u64 = 1 << 46;
 const MOST_BYTES_ON_TRUST: u64 = 1 << 28;
 
 struct Push {
@@ -27,7 +26,7 @@ struct Growth {
     cap: Value,
     ptrs: Vec<usize>,
     caps: Vec<usize>,
-    most: u64,
+    most: Option<u64>,
 }
 
 pub fn run(f: &mut Function, k: &mut Known, m: &Module) -> bool {
@@ -169,7 +168,7 @@ fn growth(s: &mut Scev, l: LoopId, p: &Push) -> Option<Growth> {
     }
     let may_leave = |i: &InstId| *i != p.grows && matches!(f.insts[*i].op, Inst::Check(..) | Inst::Ck(..) | Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. });
     let ends_early = s.n.loops.loops[l].blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Invoke { .. }) || f.blocks[*b].insts.iter().any(may_leave));
-    let most = if ends_early { MOST_BYTES_ON_TRUST } else { MOST_BYTES } / p.size as u64;
+    let most = ends_early.then_some(MOST_BYTES_ON_TRUST / p.size as u64).filter(|most| turns.known.is_none_or(|n| n > *most));
     Some(Growth { turns, len, ptr, cap, ptrs, caps, most })
 }
 
@@ -197,12 +196,21 @@ fn reserve(f: &mut Function, n: &Nest, l: LoopId, p: &Push, g: &Growth) {
     let len = emit_int(&mut e, &g.len);
     let room = e.bin(BinOp::Sub, g.cap, len);
     let short = e.cmp(Cc::Ult, room, turns);
-    let most = e.iconst(Type::I64, g.most as i64);
-    let sane = e.cmp(Cc::Ule, turns, most);
-    let wanted = e.and(short, sane);
-    let (to_grow, to_ready) = (e.target(grow, &[]), e.target(ready, &[g.ptr, g.cap]));
+    let mut to_grow = e.target(grow, &[]);
+    let to_ready = e.target(ready, &[g.ptr, g.cap]);
+    if let Some(most) = g.most {
+        let mut ask = Emit::new(e.f, span);
+        let most = ask.iconst(Type::I64, most as i64);
+        let sane = ask.cmp(Cc::Ule, turns, most);
+        let slow = ask.target(shape.header, &entry);
+        let at = ask.f.add_block();
+        ask.append_to(at);
+        e.f.blocks[at].term = Term::Br { cond: sane, then: to_grow, els: slow, hint: Hint::Likely };
+        e.f.blocks[at].term_span = span;
+        to_grow = e.target(at, &[]);
+    }
     e.append_to(shape.pre);
-    f.blocks[shape.pre].term = Term::Br { cond: wanted, then: to_grow, els: to_ready, hint: Hint::None };
+    f.blocks[shape.pre].term = Term::Br { cond: short, then: to_grow, els: to_ready, hint: Hint::None };
 
     let args = f.vals.extend([context, g.ptr, len, g.cap, turns]);
     let call = f.make_inst(Inst::Call(callee, args), &[Type::PTR, Type::I64, Type::I64], span);
@@ -214,12 +222,8 @@ fn reserve(f: &mut Function, n: &Nest, l: LoopId, p: &Push, g: &Growth) {
     let mut first = entry;
     g.ptrs.iter().for_each(|k| first[*k] = ptr);
     g.caps.iter().for_each(|k| first[*k] = cap);
-    let mut e = Emit::new(f, span);
-    let room = e.bin(BinOp::Sub, cap, len);
-    let enough = e.cmp(Cc::Uge, room, turns);
-    let (fast, slow) = (e.target(twin.block(shape.header), &first), e.target(shape.header, &first));
-    e.append_to(ready);
-    f.blocks[ready].term = Term::Br { cond: enough, then: fast, els: slow, hint: Hint::Likely };
+    let first = f.vals.extend(first);
+    f.blocks[ready].term = Term::Jump(Target { block: twin.block(shape.header), args: first });
     for b in [grow, ready] {
         f.blocks[b].term_span = span;
     }

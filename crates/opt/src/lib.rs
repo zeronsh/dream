@@ -2,6 +2,7 @@ pub mod alias;
 pub mod balance;
 pub mod bits;
 pub mod bytes;
+pub mod calls;
 pub mod clone;
 pub mod control;
 pub mod dce;

@@ -16,11 +16,9 @@ b0:
 
 func @use(v0: i32, v1: i32) -> i32, i32, i32, i32, i32 noinline export {
 b0:
-  v2 = iconst.i32 3
-  v3 = iconst.i32 4
-  v4 = call @capped(v0, v1)
-  v5 = call @capped(v2, v3)
-  v6 = call @capped(v0, v5)
-  v7 = call @grow(v0)
-  ret v4, v4, v0, v6, v7
+  v2 = iconst.i32 7
+  v3 = call @capped(v0, v1)
+  v4 = call @capped(v0, v2)
+  v5 = call @grow(v0)
+  ret v3, v3, v0, v4, v5
 }

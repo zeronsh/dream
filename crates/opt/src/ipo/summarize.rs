@@ -1,4 +1,6 @@
 use crate::alias::{Pointers, Root};
+use crate::loops::known::Known;
+use crate::loops::{canon, licm::finite};
 use crate::pm::Body;
 use crate::summary::{Codes, Summary, Touch};
 use dream_ir::cfg::Cfg;
@@ -28,7 +30,17 @@ pub fn finish(body: &mut Body) -> (Summary, Cost) {
     let cfg = body.cfg();
     let loops = body.loops();
     let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
-    let summary = summarize(body, &cfg, &ptrs, !loops.loops.is_empty() || cfg.has_loops_with_several_entries());
+    let has_loops = !loops.loops.is_empty();
+    let endless = cfg.has_loops_with_several_entries();
+    let mut own = Summary { io: false, reads: Touch::Nothing, writes: Touch::Nothing, fails: Codes::default(), ..Summary::UNKNOWN };
+    let mut summary = summarize(body, &cfg, &ptrs, has_loops || endless, &own);
+    while calls_itself(body) && own != summary {
+        own = summary;
+        summary = summarize(body, &cfg, &ptrs, has_loops || endless, &own);
+    }
+    if summary.diverges && has_loops && !endless && !summary.io && summary.writes == Touch::Nothing && all_loops_end(&body.f) {
+        summary = summarize(body, &cfg, &ptrs, false, &own);
+    }
     let mut cost = measure(&body.f);
     cost.recursive = calls_unfinished(body);
     if cost.size <= MAX_INLINE_SIZE {
@@ -46,17 +58,31 @@ fn touch(ptrs: &Pointers, v: Value, write: bool) -> Touch {
     }
 }
 
-fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, has_loops: bool) -> Summary {
+fn calls_itself(body: &Body) -> bool {
+    let own = Callee::Func(body.id);
+    body.f.blocks.iter().any(|b| {
+        b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(c, _) if c == own)) || matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if callee == own)
+    })
+}
+
+fn all_loops_end(f: &Function) -> bool {
+    let (mut f, mut k) = (f.clone(), Known::default());
+    canon::run(&mut f, &mut k);
+    let n = k.nest(&f);
+    n.loops.loops.ids().all(|l| finite(&f, &n, l))
+}
+
+fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summary) -> Summary {
     let (f, cx) = (&body.f, body.cx);
     let captures = (0..f.sig.params.len() as u32).fold(0u64, |m, k| if ptrs.is_captured(Root::Param(k)) { m | 1u64.checked_shl(k).unwrap_or(0) } else { m });
-    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, fails: Codes::default(), diverges: has_loops, returns: false, removable: false };
+    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, fails: Codes::default(), diverges, returns: false, removable: false };
     let call = |s: &mut Summary, c: Callee, args: dream_base::List<Value>| {
         let Callee::Func(g) = c else {
             let returns = s.returns;
             *s = Summary { captures: s.captures, returns, ..Summary::UNKNOWN };
             return;
         };
-        let t = cx.summary(g);
+        let t = if g == body.id { own } else { cx.summary(g) };
         let through = |mask: Touch, write: bool| match mask {
             Touch::Params(m) => {
                 let passed = f.vals[args].iter().enumerate().filter(|(k, v)| (*k >= 64 || m >> k & 1 != 0) && f.ty(**v).is_ptr());

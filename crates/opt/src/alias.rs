@@ -43,6 +43,21 @@ pub struct Effects {
     pub args: Vec<(usize, Place)>,
 }
 
+#[derive(Clone, Default)]
+pub struct Reach {
+    anything: bool,
+    places: Vec<Place>,
+}
+impl Reach {
+    pub fn is_nothing(&self) -> bool {
+        !self.anything && self.places.is_empty()
+    }
+    pub fn changes(&self, f: &Function, read: &Reach) -> bool {
+        let open = |r: &Reach| r.anything || r.places.iter().any(|p| !p.private && !p.frozen);
+        self.anything && open(read) || read.anything && open(self) || read.places.iter().filter(|r| !r.frozen).any(|r| self.places.iter().any(|w| may_meet(f, w, r)))
+    }
+}
+
 struct Group {
     like: Place,
     members: Vec<u64>,
@@ -287,6 +302,37 @@ impl<'a> Pointers<'a> {
         };
         let args = if (reads, writes) == (Touch::Nothing, Touch::Nothing) { vec![] } else { f.vals[args].iter().enumerate().filter(|(_, v)| f.ty(**v).is_ptr()).map(|(k, v)| (k, self.anywhere(f, *v))).collect() };
         Effects { reads, writes, args }
+    }
+
+    fn passed(&self, f: &Function, t: Touch, args: List<Value>) -> Reach {
+        let mask = match t {
+            Touch::Nothing => return Reach::default(),
+            Touch::Params(mask) => mask,
+            Touch::Anything => u64::MAX,
+        };
+        let given = f.vals[args].iter().enumerate().filter(|(k, v)| f.ty(**v).is_ptr() && (*k >= 64 || mask >> k & 1 != 0));
+        Reach { anything: t == Touch::Anything, places: given.map(|(_, v)| self.anywhere(f, *v)).collect() }
+    }
+    pub fn read_by_call(&self, f: &Function, g: FuncId, args: List<Value>) -> Reach {
+        self.passed(f, self.cx.summary(g).reads, args)
+    }
+    pub fn written_by(&self, f: &Function, op: &Inst) -> Reach {
+        match *op {
+            Inst::Store(v, p, off, m) if !m.has(Mem::VOLATILE) => Reach { anything: false, places: vec![self.place(f, p, off as i64, f.ty(v).bytes() as u64, m)] },
+            Inst::MemSet(p, ..) | Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) | Inst::MaskStore(_, _, p, ..) => Reach { anything: false, places: vec![self.anywhere(f, p)] },
+            Inst::Call(Callee::Func(g), args) if !self.cx.summary(g).io => self.passed(f, self.cx.summary(g).writes, args),
+            Inst::Check(..) | Inst::Ck(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => Reach::default(),
+            _ if !op.has_effect() => Reach::default(),
+            _ => {
+                let mut places = vec![];
+                f.operands(op, |v| {
+                    if f.ty(v).is_ptr() {
+                        places.push(self.anywhere(f, v));
+                    }
+                });
+                Reach { anything: true, places }
+            }
+        }
     }
 
     pub fn dereferenceable(&self, f: &Function, ptr: Value, off: i64, size: u64) -> bool {

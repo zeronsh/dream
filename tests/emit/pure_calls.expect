@@ -1,0 +1,16 @@
+== release ir pure_calls.main
+lacks call @pure_calls.fib
+== release ir pure_calls.twice
+count 1 call @
+has call @pure_calls.steps
+== release ir pure_calls.normal
+count 1 call @
+== release loops pure_calls.normal
+lacks call
+has load.f64x4
+== release loops pure_calls.keyed
+lacks call
+== release ir pure_calls.both
+count 1 call @
+== release ir pure_calls.changed_between
+count 2 call @

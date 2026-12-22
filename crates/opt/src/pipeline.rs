@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{balance, bits, bytes, control, dce, laws, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
+use crate::{balance, bits, bytes, calls, control, dce, laws, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -21,6 +21,8 @@ pub const ALL: &[Pass] = &[
     dce::DCE,
     inline::INLINE,
     laws::LAWS,
+    calls::CALLS,
+    calls::HOIST_CALLS,
     tail::TAIL_RECURSION,
     tail::TAIL_CALLS,
     bits::BIT_ORDERS,
@@ -55,7 +57,9 @@ const SCALAR: &[Pass] = &[
 ];
 
 const LATE: &[Pass] = &[
+    calls::CALLS,
     loops::EARLY,
+    calls::HOIST_CALLS,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::IF_CONVERT,
@@ -127,6 +131,9 @@ pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) 
     if laws::has_lawful_calls(&b) {
         b.run(laws::LAWS);
         inline_calls(&mut b);
+        b.run_all(SCALAR);
+    }
+    if b.run(calls::CALLS) {
         b.run_all(SCALAR);
     }
     if b.run(tail::TAIL_RECURSION) {

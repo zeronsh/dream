@@ -1,0 +1,57 @@
+@noinline
+fn fib(n: i64) -> i64 { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+@noinline
+fn steps(n: u64) -> u32 {
+    var (x, steps) = (n, 0u32)
+    while x != 1 { x = if x % 2 == 0 { x / 2 } else { 3 * x + 1 }; steps += 1 }
+    steps
+}
+@noinline
+fn weight(xs: [f64]) -> f64 {
+    var t = 0.0
+    for x in xs { t += x.sqrt() }
+    t
+}
+@noinline
+fn mixed(x: u64) -> u64 {
+    var h = x
+    for k in 0..12u64 { h = (h ^ (h >> 29)) *% 0x9e3779b97f4a7c15 +% k }
+    h
+}
+@noinline
+fn twice(n: u64) -> u64 { steps(n) as u64 * 3 + steps(n) as u64 }
+@noinline
+fn normal(mut xs: [f64], by: [f64]) {
+    for i in 0..xs.len { xs[i] = xs[i] / weight(by) }
+}
+@noinline
+fn keyed(mut xs: [u64], seed: u64) {
+    for i in 0..xs.len { xs[i] = xs[i] ^ mixed(seed) }
+}
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = args.len as u64 + 96
+    Out.println("{fib(20) + steps(27) as i64} {twice(n)} {twice(n + 1)}")
+    var a: Vec<f64> = (0..1000).iter().map(|x| x as f64).collect()
+    let b: Vec<f64> = (0..1000).iter().map(|x| x as f64).collect()
+    normal(mut a, b)
+    var k: Vec<u64> = (0..1000u64).iter().collect()
+    keyed(mut k, n)
+    keyed(mut k, n + 1)
+    Out.println("{a[999]} {k[5]}")
+    var o = [0.0; 1]
+    Out.println("{both(b, mut o)} {changed_between(mut a)} {o[0]}")
+}
+@noinline
+fn both(xs: [f64], mut out: [f64]) -> f64 {
+    let a = weight(xs)
+    out[0] = a
+    a + weight(xs)
+}
+@noinline
+fn changed_between(mut xs: [f64]) -> f64 {
+    let a = weight(xs)
+    xs[0] = a
+    a + weight(xs)
+}
