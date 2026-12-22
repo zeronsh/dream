@@ -1,0 +1,14 @@
+struct Other { code: i32 }
+struct Wrapped {}
+
+impl From<Other> for Wrapped {
+    fn from() -> Wrapped { Wrapped {} }
+}
+
+fn wrapped() -> i32
+    fails Wrapped
+{
+    fail Other { code: 1 }
+}
+
+fn main() {}

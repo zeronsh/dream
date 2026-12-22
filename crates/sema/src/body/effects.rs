@@ -220,8 +220,9 @@ impl<'a> Fcx<'a> {
     }
     fn fail_as(&mut self, mut value: ExprId, mut single: Ty, map: ErrorMap, span: Span) -> ExprId {
         if let ErrorMap::From { def, args } = map {
-            single = self.cx.p.fns[&def].ret.subst(args);
-            let mode = self.cx.p.fns[&def].params[0].mode;
+            let sig = &self.cx.p.fns[&def];
+            single = sig.ret.subst(args);
+            let Some(mode) = sig.params.first().map(|p| p.mode) else { return self.error(span) };
             let list = self.body.args.extend([Arg { mode, value }]);
             value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: list, fails: self.no_fails }, single, span);
         }
