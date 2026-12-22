@@ -1,0 +1,23 @@
+fn odd(x: i64) -> bool {
+    let a = x + 1
+    let b = a ^ (a >> 3)
+    let c = b ^ (b >> 5)
+    let d = match c & 7 { 0 => a, 1 => b, 2 => a ^ b, 3 => b & 1, 4 => a & 3, _ => c }
+    let e = match d & 7 { 0 => a, 1 => b, 2 => a ^ b, 3 => b & 1, 4 => a & 3, _ => d }
+    let f = match e & 7 { 0 => a, 1 => b, 2 => a ^ b, 3 => b & 1, 4 => a & 3, _ => e }
+    let g = match f & 7 { 0 => a, 1 => b, 2 => a ^ b, 3 => b & 1, 4 => a & 3, _ => f }
+    let h = match g & 7 { 0 => a, 1 => b, 2 => a ^ b, 3 => b & 1, 4 => a & 3, _ => g }
+    h & 1 == 1
+}
+
+ghost fn nearly_two_values(a: i64, b: i64, c: i64)
+    requires a < 100 && b < 100 && odd(a) && !odd(b) && (c < 100 implies odd(c))
+    ensures c < i64.max_value()
+{}
+
+fn seen_twice(a: i64, b: i64, c: i64)
+    requires a < 100 && b < 100 && odd(a) && !odd(b) && (c < 100 implies odd(c))
+    ensures c < i64.max_value()
+{}
+
+fn main() {}

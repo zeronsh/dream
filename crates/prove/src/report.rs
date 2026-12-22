@@ -151,6 +151,7 @@ impl<'p> Shown<'_, 'p> {
             Op::Sorted | Op::Perm | Op::Not | Op::And | Op::Or | Op::Le | Op::Eq | Op::Iff | Op::Forall | Op::True | Op::False => self.formula(t, true),
             Op::App => match self.o.keys.get((ar.payload(t) as usize).wrapping_sub(16)) {
                 Some(Key::Fn(d, _)) => format!("{}({})", self.o.sh.p.defs[*d].name, self.list(t)),
+                Some(Key::Ran(d, _)) => format!("{}({}) returns", self.o.sh.p.defs[*d].name, self.list(t)),
                 Some(Key::Prim(n, _)) => format!("{n}({})", self.list(t)),
                 None => "_".into(),
             },

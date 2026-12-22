@@ -8,6 +8,7 @@ use dream_thir::*;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
     Fn(DefId, Tys),
+    Ran(DefId, Tys),
     Prim(&'static str, Ty),
 }
 
@@ -1061,7 +1062,7 @@ impl<'p> Ops<'p> {
         let heavy = self.sh.info(def).heavy;
         self.layered |= heavy;
         if self.needs.is_some() && !self.in_math && heavy {
-            let ran = self.ran(r);
+            let ran = self.ran(def, targs, args);
             self.need(Need::NoOverflow, ran);
         }
         if sig.flavor != FnFlavor::Ghost {
@@ -1149,9 +1150,9 @@ impl<'p> Ops<'p> {
         let found = resolve::find_impl_in(p, &self.bounds, parent, self.bare(targs[0]), intern_tys(&targs[1..n]), 0);
         found.is_some_and(|(im, _)| !p.impls[&im].methods.contains_key(&name))
     }
-    pub fn ran(&mut self, call: T) -> T {
+    pub fn ran(&mut self, def: DefId, targs: Tys, args: &[T]) -> T {
         self.layered = true;
-        self.app(Key::Prim("ran", Ty::UNIT), &[call], K::BOOL)
+        self.app(Key::Ran(def, targs), args, K::BOOL)
     }
     fn typed(&mut self, v: T, t: Ty) -> T {
         let t = self.bare(t);
@@ -1266,7 +1267,7 @@ impl Unfold for Unfolder<'_, '_> {
         match key {
             Some(Key::Fn(def, _)) => self.sh.info(*def).heavy,
             Some(Key::Prim(name, _)) => *name == "valid",
-            None => false,
+            Some(Key::Ran(..)) | None => false,
         }
     }
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {
@@ -1291,7 +1292,7 @@ impl Unfold for Unfolder<'_, '_> {
         within.push(ok);
         let (mut g, mut defined) = (self.ops.ar.and(&within), Arena::TRUE);
         if info.heavy {
-            let ran = self.ops.ran(app);
+            let ran = self.ops.ran(def, targs, &args);
             defined = self.ops.ar.iff(ran, g);
             g = ran;
         }

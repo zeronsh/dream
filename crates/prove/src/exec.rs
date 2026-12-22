@@ -2018,7 +2018,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         if info.inline && !info.recursive && info.heavy && self.o.is_whole(ty) {
             let r = self.o.call(def, targs, vals, ty);
-            let ran = self.o.ran(r);
+            let ran = self.o.ran(def, targs, vals);
             self.assume(ran);
             return r;
         }
