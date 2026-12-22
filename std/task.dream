@@ -840,7 +840,13 @@ impl TaskIo {
 impl Release for TaskIo {
     fn release(mut self) {
         if !self.active { return }
+        if active_loop().address() != addr_of(self.tasks).address() { panic("an `Io` handler ended while one that was provided later still runs its tasks") }
         self.active = false
+        while self.before[0] != 0 && self.tasks.ready.first != 0 {
+            let at = self.tasks.ready.first
+            unlink(at)
+            push_back(addr_of(int_to_ptr<Loop>(self.before[0]).place().ready), at)
+        }
         thread_ptr().add(LOOP_WORD).store(self.before[0])
         thread_ptr().add(CURRENT_WORD).store(self.before[1])
         publish()

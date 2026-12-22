@@ -1,0 +1,30 @@
+use std.task.TaskIo
+
+fn main()
+    needs Out, Alloc, Io
+{
+    let numbers = Channel<u32>.new(1)
+    numbers.send(1) else {}
+    let first = Io.spawn(|| {
+        numbers.send(2) else {}
+        numbers.send(3) else {}
+        77
+    })
+    let second = Io.spawn(|| {
+        numbers.send(4) else {}
+        78
+    })
+    Io.yield() else {}
+    {
+        provide Io = TaskIo {}
+        Io.yield() else {}
+        Out.println("{numbers.receive() else { None }:?}")
+    }
+    let third = Io.spawn(|| {
+        Io.yield() else {}
+        5
+    })
+    Io.cancel(second)
+    for _ in 0..2 { Out.println("{numbers.receive() else { None }:?}") }
+    Out.println("{Io.wait(move third)} {Io.wait(move first)} {Io.wait(move second)}")
+}
