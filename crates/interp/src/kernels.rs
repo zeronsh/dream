@@ -553,7 +553,7 @@ impl Kernel<'_> {
                     let step = self.r.pick(&[1i64, 1, 2, 9]);
                     let step = self.b.i64(step);
                     let sum = self.b.ins(Inst::Ck(CkOp::UAdd, at, step));
-                    self.b.cast(CastOp::Trunc, ty, sum)
+                    if ty == Type::I64 { sum } else { self.b.cast(CastOp::Trunc, ty, sum) }
                 }
                 4 if self.traps && ty != Type::B1 => {
                     let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::USub]);

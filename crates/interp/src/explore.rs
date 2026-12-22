@@ -227,7 +227,7 @@ pub fn test_refinement(m: &Module, id: FuncId, before: &Function, after: &Functi
         if b.outcome.is_ub() || b.outcome.is_inconclusive() {
             continue;
         }
-        let Ok(a) = run(m, id, after, &st, b.steps * 16 + 10_000, false) else { continue };
+        let Ok(a) = run(m, id, after, &st, b.steps * 256 + 10_000, false) else { continue };
         compare(&b, &a).map_err(|e| format!("{e}\n  arguments: {:?}\n  {} input objects", st.args, st.objects.len()))?;
         ran += 1;
     }

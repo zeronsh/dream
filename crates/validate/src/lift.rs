@@ -135,7 +135,7 @@ impl Sites {
     }
 }
 
-fn strays(f: &Function) -> bool {
+pub fn strays(f: &Function) -> bool {
     let outside = |mut p: Value, off: i32, bytes: u32| {
         let mut at = off as i64;
         loop {

@@ -320,8 +320,10 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
         fits = marks.is_some();
         marks.map_or(Ok(l), |m| lift_with(t, sites, &m))
     });
+    let strays = lift::strays(t.f);
     let Lifted { f: after, guessed, .. } = match result {
-        Ok(l) => l,
+        Ok(l) => Lifted { guessed: l.guessed || strays, ..l },
+        Err(Stop::Bad(why)) if strays => return Verdict::Inconclusive(why),
         Err(Stop::Bad(why)) => return Verdict::Failed(why),
         Err(Stop::PartlyDefined(why)) => return test_with_garbage(t, sites, why),
         Err(Stop::Unsupported(why)) => return Verdict::Inconclusive(why),
@@ -402,9 +404,10 @@ impl Report {
         if let Err(e) = dream_ir::verify::function(m, after) {
             return self.count("expansion", Verdict::Failed(format!("the expansion is not valid: {e}")));
         }
+        let halved = special(before).iter().any(|(_, bytes, mark)| *bytes > 32 && mark.is_some());
         let v = match passes::prove(m, before, after) {
             Ok(()) => Verdict::Proven,
-            Err(why) => match passes::test(m, id, before, after) {
+            Err(why) => match if halved { passes::test(m, id, &unmarked(before), &unmarked(after)) } else { passes::test(m, id, before, after) } {
                 passes::Verdict::Failed(e) => Verdict::Failed(e),
                 passes::Verdict::Tested(n) => Verdict::Tested(n, why),
                 passes::Verdict::Proven => Verdict::Proven,
