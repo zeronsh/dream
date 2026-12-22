@@ -1,0 +1,205 @@
+use std.glob.{Glob, GlobError, GlobOptions, GlobSet}
+use std.option.Option
+use std.os.{Env, FakeEnv, Fs, MemFs}
+use std.string.String
+use std.vec.Vec
+
+@derive(Eq, Debug)
+pub enum Verdict {
+    Unknown
+    Ignored
+    Wanted
+}
+
+pub struct Rules {
+    globs: GlobSet = GlobSet.new()
+    wanted: Vec<bool> = []
+    any_wanted: bool = false
+    needs_path: bool = false
+    ignore_case: bool = false
+}
+
+pub struct BadLine {
+    line: usize
+    error: GlobError
+}
+
+fn without_blanks(line: [u8]) -> [u8] {
+    if line.ends_with(b"\\ ") { return line }
+    var n = line.len
+    while n > 0 && line[n - 1].is_space() { n -= 1 }
+    line[..n]
+}
+
+impl Rules {
+    pub fn new(ignore_case: bool = false) -> Rules {
+        Rules { globs: GlobSet.new(ignore_case), ignore_case }
+    }
+
+    pub fn is_empty(self) -> bool { self.wanted.len == 0 }
+
+    pub fn add(mut self, text: [u8])
+        needs Alloc
+        fails GlobError
+    {
+        var line = text
+        if line.starts_with(b"#") { return }
+        line = without_blanks(line)
+        if line.len == 0 { return }
+        var wanted = false
+        var anchored = false
+        if line.starts_with(b"\\!") || line.starts_with(b"\\#") {
+            line = line[1..]
+        } else {
+            if line[0] == b'!' {
+                wanted = true
+                line = line[1..]
+            }
+            if line.starts_with(b"/") {
+                anchored = true
+                line = line[1..]
+            }
+        }
+        var only_folders = false
+        if line.ends_with(b"/") {
+            only_folders = true
+            line = line[..line.len - 1]
+            if line.ends_with(b"\\") { line = line[..line.len - 1] }
+        }
+        let by_name = !anchored && !line.contains(b'/')
+        let options = GlobOptions { ignore_case: self.ignore_case }
+        let glob = if line.ends_with(b"/**") {
+            var longer = line.to_vec()
+            longer.extend(b"/*")
+            Glob.new(longer, options)?
+        } else {
+            Glob.new(line, options)?
+        }
+        self.globs.add(move glob, by_name, only_folders)
+        self.wanted.push(wanted)
+        if wanted { self.any_wanted = true }
+        self.needs_path = self.globs.needs_path()
+    }
+
+    pub fn add_lines(mut self, text: [u8]) -> Vec<BadLine>
+        needs Alloc
+    {
+        var bad: Vec<BadLine> = []
+        let rest = if text.starts_with(b"\xef\xbb\xbf") { text[3..] } else { text }
+        for (i, line) in rest.split_by(|b| b == b'\n').enumerate() {
+            self.add(line) catch { error => bad.push(BadLine { line: i + 1, error }) }
+        }
+        bad
+    }
+
+    pub fn decide(self, path: [u8], name: [u8], folder: bool) -> Verdict {
+        match self.globs.last_match(path, name, folder) {
+            Some(i) => if self.wanted[i] { Wanted } else { Ignored }
+            None => Unknown
+        }
+    }
+
+    pub fn choose(self, path: [u8], name: [u8], folder: bool) -> Verdict {
+        match self.globs.last_match(path, name, folder) {
+            Some(i) => if self.wanted[i] { Ignored } else { Wanted }
+            None => {
+                if folder || self.wanted.iter().all(|w| w) { Unknown } else { Ignored }
+            }
+        }
+    }
+}
+
+fn under_home(path: str) -> Option<String>
+    needs Alloc, Env
+{
+    if path == "~" || path.starts_with("~/") {
+        let home = Env.get("HOME")?
+        return Some("{home}{path[1..]}")
+    }
+    Some(path.to_string())
+}
+
+fn excludes_file(config: str) -> Option<str> {
+    var found: Option<str> = None
+    var in_core = false
+    for line in config.lines() {
+        let line = line.trim()
+        if line.starts_with('[') {
+            in_core = line.eq_ignore_case("[core]")
+            continue
+        }
+        if !in_core { continue }
+        let (key, value) = line.split_once('=') else { continue }
+        if key.trim().eq_ignore_case("excludesfile") {
+            found = Some(value.trim().trim_matches(|c| c == '"'))
+        }
+    }
+    found
+}
+
+pub fn git_excludes_file() -> Option<String>
+    needs Alloc, Env, Fs
+{
+    let home = Env.get("HOME")
+    let config: Option<String> = match Env.get("XDG_CONFIG_HOME") {
+        Some(folder) if folder.len > 0 => Some(folder.to_string())
+        _ => match home {
+            Some(h) => Some("{h}/.config")
+            None => None
+        }
+    }
+    if home is Some(h) && try Fs.read_text("{h}/.gitconfig") is Ok(text) {
+        if excludes_file(text) is Some(path) { return under_home(path) }
+    }
+    if config is Some(folder) {
+        if try Fs.read_text("{folder}/git/config") is Ok(text) {
+            if excludes_file(text) is Some(path) { return under_home(path) }
+        }
+        return Some("{folder}/git/ignore")
+    }
+    None
+}
+
+test "lines of an ignore file" {
+    var rules = Rules.new()
+    let text =
+        b"\xef\xbb\xbf*.o\n# no\n\n!keep.o  \r\n/dist\nnode_modules/\n\\#x\ndoc/**\n[a\nq\\ \n"
+    let bad = rules.add_lines(text)
+    expect bad.len == 1 && bad[0].line == 9
+    let of = |path: str, folder: bool| {
+        let name = path[path.rfind('/').map(|i| i + 1).or(0)..]
+        rules.decide(path.bytes(), name.bytes(), folder)
+    }
+    expect of("a/x.o", false) == Ignored && of("a/keep.o", false) == Wanted
+    expect of("dist", false) == Ignored && of("a/dist", false) == Unknown
+    expect of("a/node_modules", true) == Ignored && of("node_modules", false) == Unknown
+    expect of("#x", false) == Ignored && of("# no", false) == Unknown
+    expect of("doc", true) == Unknown &&
+        of("doc/a", false) == Ignored &&
+        of("doc/a/b", false) == Ignored
+    expect of("q ", false) == Ignored
+}
+
+test "chosen globs" {
+    var some = Rules.new()
+    some.add(b"*.rs")?
+    some.add(b"!a.rs")?
+    expect some.choose(b"b.rs", b"b.rs", false) == Wanted &&
+        some.choose(b"a.rs", b"a.rs", false) == Ignored &&
+        some.choose(b"x", b"x", false) == Ignored &&
+        some.choose(b"x", b"x", true) == Unknown
+    var none = Rules.new()
+    none.add(b"!*.txt")?
+    expect none.choose(b"x", b"x", false) == Unknown &&
+        none.choose(b"x.txt", b"x.txt", false) == Ignored
+}
+
+test "the global excludes of git" {
+    provide Env = FakeEnv { entries: [("HOME", "/h")] }
+    var fs = MemFs {}
+    fs.add("/h/.gitconfig", "[user]\n name = x\n[core]\n\texcludesFile = ~/ig\n")
+    provide Fs = move fs
+    expect git_excludes_file() == Some("/h/ig")
+    Fs.write_text("/h/.gitconfig", "")?
+    expect git_excludes_file() == Some("/h/.config/git/ignore")
+}

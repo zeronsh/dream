@@ -226,6 +226,57 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
     thread_ptr().add(POOL_WORD).store(before)
 }
 
+struct Post {
+    base: usize
+    body: usize
+    limit: usize
+    padding: [u64; 5]
+}
+
+fn run_post(at: usize) -> usize {
+    let me = int_to_ptr<Post>(at)
+    let index = (at - me.peek().base) / 64
+    if index >= me.peek().limit { return 0 }
+    let body = int_to_ptr<usize>(me.peek().body)
+    let piece = [index]
+    thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
+    call_addr(body.load(), body.add(1).load())
+    0
+}
+
+@internal
+pub fn most_workers() -> usize {
+    if thread_ptr().add(POOL_WORD).load() == 1 { 1 } else { min(cpu_count(), MOST_WORKERS) }
+}
+
+@internal
+@parallel
+pub fn par_workers(limit: usize, body: fn(usize)) {
+    if limit <= 1 || thread_ptr().add(POOL_WORD).load() == 1 {
+        body(0)
+        return
+    }
+    let pool_at = pool()
+    let workers = pool_at.peek().workers
+    let call = || { body(int_to_ptr<usize>(thread_ptr().add(PIECE_WORD).load()).load()) }
+    let held = [fn_addr(call), addr_of(call).address()]
+    var memory = [0u64; 2064]
+    let posts = int_to_ptr<Post>((addr_of_mut(mut memory).address() + 63) & ~63)
+    for i in 0..workers {
+        posts.add(i).store(Post {
+            base: posts.address(),
+            body: slice_ptr(held).address(),
+            limit,
+            padding: [0; 5]
+        })
+    }
+    let before = thread_ptr().add(POOL_WORD).load()
+    thread_ptr().add(POOL_WORD).store(1)
+    publish()
+    run_everywhere(pool_at, fn_addr(run_post), posts.address())
+    thread_ptr().add(POOL_WORD).store(before)
+}
+
 impl<T> [T] {
     @parallel
     pub fn par_each(self, f: fn(T)) {

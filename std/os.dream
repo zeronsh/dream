@@ -289,6 +289,8 @@ pub service Fs {
     }
     @internal
     fn only_fills() -> bool { false }
+    @internal
+    fn on_disk() -> bool { false }
     fn read_bytes(file: File) -> Vec<u8>
         needs Alloc
         fails IoError
@@ -575,6 +577,7 @@ fn parse_info(stat: [u64; 18]) -> Info {
 @root
 impl Fs for OsFs {
     fn only_fills(self) -> bool { true }
+    fn on_disk(self) -> bool { true }
     fn open(self, path: str, mode: Mode) -> File
         fails IoError
     {

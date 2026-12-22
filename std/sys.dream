@@ -11,7 +11,7 @@ pub const FINISHED: u32 = 8
 pub const EVENTS_BYTES: usize = 3072
 pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 
-const HERE: usize = 0xffff_ffff_ffff_ff9c
+pub const HERE: usize = 0xffff_ffff_ffff_ff9c
 const HERE_ON_MACOS: usize = 0xffff_ffff_ffff_fffe
 const NO_FILE: usize = 0xffff_ffff_ffff_ffff
 const READ_WRITE: usize = 3
@@ -32,6 +32,7 @@ fn number_on_arm(number: usize) -> usize {
         11 => 215
         14 => 135
         25 => 216
+        24 => 124
         28 => 233
         33 => 24
         35 => 101
@@ -67,11 +68,15 @@ fn number_on_arm(number: usize) -> usize {
         233 => 21
         257 => 56
         262 => 79
+        267 => 78
+        269 => 48
         288 => 242
         291 => 20
         293 => 59
         318 => 278
+        302 => 261
         319 => 279
+        332 => 291
         _ => number
     }
 }
@@ -477,6 +482,43 @@ pub fn describe_entry(folder: usize, name: usize, into: usize) -> isize {
     } else {
         linux(262, folder, name, into, 0x100, 0, 0)
     }
+}
+
+@inline
+pub fn open_inside(folder: usize, name: usize, x64: usize, arm: usize) -> isize {
+    linux(257, folder, name, if on_arm() { arm } else { x64 }, 0, 0, 0)
+}
+
+@inline
+pub fn read_folder(fd: usize, into: usize, len: usize) -> isize {
+    linux(217, fd, into, len, 0, 0, 0)
+}
+
+@inline
+pub fn describe_fully(folder: usize, name: usize, flags: usize, into: usize) -> isize {
+    linux(332, folder, name, flags, 0xfff, into, 0)
+}
+
+@inline
+pub fn exists_inside(folder: usize, name: usize) -> bool {
+    linux(269, folder, name, 0, 0, 0, 0) == 0
+}
+
+@inline
+pub fn target_of_link(path: usize, into: usize, len: usize) -> isize {
+    linux(267, HERE, path, into, len, 0, 0)
+}
+
+pub fn most_open_files() -> usize {
+    var limits = [0u64; 2]
+    if linux(302, 0, 7, 0, slice_ptr(limits).address(), 0, 0) < 0 { return 256 }
+    let soft = int_to_ptr<u64>(slice_ptr(limits).address()).load()
+    min(soft, 1 << 20) as usize
+}
+
+@inline
+pub fn give_way() {
+    if on_macos() { c_call("sched_yield", 0, 0, 0, 0, 0, 0) } else { linux(24, 0, 0, 0, 0, 0, 0) }
 }
 
 @inline

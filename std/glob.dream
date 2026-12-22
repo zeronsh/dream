@@ -1,0 +1,712 @@
+use std.fmt.{Debug, Display, Fmt}
+use std.intrinsics.slice_ptr
+use std.option.Option
+use std.vec.Vec
+
+const MOST_VARIANTS: usize = 4096
+const MOST_STATES: usize = 1024
+const NOTHING: u32 = 0xffff_ffff
+
+@derive(Eq)
+pub enum GlobError {
+    UnclosedClass
+    BadRange { from: u8, to: u8 }
+    UnclosedChoice
+    UnopenedChoice
+    DanglingEscape
+    TooLarge
+}
+
+impl Display for GlobError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            UnclosedClass => out.write("unclosed character class; missing ']'")
+            BadRange { from, to } => {
+                out.write("invalid range; '{from as char}' > '{to as char}'")
+            }
+            UnclosedChoice => {
+                out.write("unclosed alternate group; missing '\}' (maybe escape '\{' with '[\{]'?)")
+            }
+            UnopenedChoice => {
+                out.write("unopened alternate group; missing '\{' (maybe escape '\}' with '[\}]'?)")
+            }
+            DanglingEscape => out.write("dangling '\\'")
+            TooLarge => out.write("the pattern is too large")
+        }
+    }
+}
+
+impl Debug for GlobError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+pub struct GlobOptions {
+    ignore_case: bool = false
+    crosses_folders: bool = false
+}
+
+enum Op {
+    Text { from: u32, to: u32 }
+    One
+    Any
+    Set(u32)
+    Star
+    Deep
+    Folders
+}
+
+struct Plan {
+    from: u32
+    to: u32
+    exact: bool
+}
+
+pub struct Glob {
+    plans: Vec<Plan> = []
+    ops: Vec<Op> = []
+    text: Vec<u8> = []
+    sets: Vec<[u64; 4]> = []
+    ignore_case: bool = false
+}
+
+@inline
+fn fold(byte: u8) -> u8 {
+    if byte -% b'A' < 26 { byte + 32 } else { byte }
+}
+
+@inline
+fn same(a: [u8], b: [u8], ignore_case: bool) -> bool {
+    if a.len != b.len { return false }
+    if !ignore_case { return a == b }
+    for i in 0..a.len {
+        if fold(a[i]) != fold(b[i]) { return false }
+    }
+    true
+}
+
+@inline
+fn holds(set: [u64; 4], byte: u8) -> bool {
+    set[(byte >> 6) as usize] >> (byte & 63) & 1 == 1
+}
+
+fn include(mut set: [u64; 4], byte: u8) {
+    set[(byte >> 6) as usize] |= 1u64 << (byte & 63)
+}
+
+fn class_end(pattern: [u8], open: usize) -> usize
+    fails GlobError
+{
+    var i = open + 1
+    if i < pattern.len && (pattern[i] == b'!' || pattern[i] == b'^') { i += 1 }
+    if i < pattern.len && pattern[i] == b']' { i += 1 }
+    while i < pattern.len {
+        if pattern[i] == b']' { return i }
+        i += 1
+    }
+    fail UnclosedClass
+}
+
+fn skip_part(pattern: [u8], at: usize) -> usize
+    fails GlobError
+{
+    match pattern[at] {
+        b'\\' => {
+            if at + 1 >= pattern.len { fail DanglingEscape }
+            at + 2
+        }
+        b'[' => class_end(pattern, at)? + 1
+        _ => at + 1
+    }
+}
+
+fn variants(pattern: [u8]) -> Vec<Vec<u8>>
+    needs Alloc
+    fails GlobError
+{
+    var open: Vec<Vec<u8>> = [pattern.to_vec()]
+    var done: Vec<Vec<u8>> = []
+    while open.pop() is Some(whole) {
+        if open.len + done.len > MOST_VARIANTS { fail TooLarge }
+        var first = usize.MAX
+        var depth = 0usize
+        var cuts: Vec<usize> = []
+        var last = usize.MAX
+        var i = 0usize
+        while i < whole.len && last == usize.MAX {
+            let next = skip_part(whole, i)?
+            match whole[i] {
+                b'{' => {
+                    if depth == 0 { first = i }
+                    depth += 1
+                }
+                b'}' => {
+                    if depth == 0 { fail UnopenedChoice }
+                    depth -= 1
+                    if depth == 0 { last = i }
+                }
+                b',' if depth == 1 => cuts.push(i)
+                _ => {}
+            }
+            i = next
+        }
+        if depth > 0 { fail UnclosedChoice }
+        if last == usize.MAX {
+            done.push(move whole)
+            continue
+        }
+        cuts.push(last)
+        var made: Vec<Vec<u8>> = []
+        var from = first + 1
+        for cut in cuts {
+            var one: Vec<u8> = Vec.with_capacity(whole.len)
+            one.extend(whole[..first])
+            one.extend(whole[from..cut])
+            one.extend(whole[last + 1..])
+            made.push(move one)
+            from = cut + 1
+        }
+        while made.pop() is Some(one) { open.push(move one) }
+    }
+    done
+}
+
+impl Glob {
+    pub fn new(pattern: [u8], options: GlobOptions = GlobOptions {}) -> Glob
+        needs Alloc
+        fails GlobError
+    {
+        var glob = Glob { ignore_case: options.ignore_case }
+        for one in variants(pattern)? { glob.add_plan(one, options.crosses_folders)? }
+        glob
+    }
+
+    fn add_plan(mut self, pattern: [u8], crosses: bool)
+        needs Alloc
+        fails GlobError
+    {
+        let from = self.ops.len
+        var exact = false
+        var i = 0usize
+        while i < pattern.len {
+            let next = skip_part(pattern, i)?
+            match pattern[i] {
+                b'\\' => self.add_byte(from, pattern[i + 1])
+                b'[' => {
+                    let set = self.class(pattern[i + 1..next - 1])?
+                    if holds(set, b'/') { exact = true }
+                    self.ops.push(Set(self.sets.len as u32))
+                    self.sets.push(set)
+                }
+                b'?' => self.ops.push(if crosses { Any } else { One })
+                b'*' => {
+                    var end = i
+                    while end < pattern.len && pattern[end] == b'*' && end < i + 2 { end += 1 }
+                    if end - i == 2 && self.add_folders(from, pattern, i) is Some(after) {
+                        i = after
+                        continue
+                    }
+                    if !(self.ops.len > from && self.ops[self.ops.len - 1] is Star) {
+                        self.ops.push(if crosses { Deep } else { Star })
+                    }
+                    i = end
+                    continue
+                }
+                c => self.add_byte(from, c)
+            }
+            i = next
+        }
+        self.plans.push(Plan { from: from as u32, to: self.ops.len as u32, exact })
+        if exact && self.states(self.plans[self.plans.len - 1]) > MOST_STATES { fail TooLarge }
+    }
+
+    fn add_byte(mut self, from: usize, byte: u8)
+        needs Alloc
+    {
+        let at = self.text.len as u32
+        self.text.push(byte)
+        if self.ops.len > from {
+            let last = self.ops.len - 1
+            if self.ops[last] is Text { from: start, to } && to == at {
+                self.ops[last] = Text { from: start, to: at + 1 }
+                return
+            }
+        }
+        self.ops.push(Text { from: at, to: at + 1 })
+    }
+
+    fn add_folders(mut self, from: usize, pattern: [u8], at: usize) -> Option<usize>
+        needs Alloc
+    {
+        let after = at + 2
+        let ends = after >= pattern.len
+        if self.ops.len == from {
+            if !ends && pattern[after] != b'/' { return None }
+            self.ops.push(if ends { Deep } else { Folders })
+            return Some(min(after + 1, pattern.len))
+        }
+        if self.ops[self.ops.len - 1] is Folders { return Some(min(after + 1, pattern.len)) }
+        if pattern[at - 1] != b'/' || !ends && pattern[after] != b'/' { return None }
+        self.ops.push(if ends { Deep } else { Folders })
+        Some(min(after + 1, pattern.len))
+    }
+
+    fn class(self, inside: [u8]) -> [u64; 4]
+        fails GlobError
+    {
+        var set = [0u64; 4]
+        var i = 0usize
+        let negated = inside.len > 0 && (inside[0] == b'!' || inside[0] == b'^')
+        if negated { i = 1 }
+        while i < inside.len {
+            let low = inside[i]
+            var high = low
+            if i + 2 < inside.len && inside[i + 1] == b'-' {
+                high = inside[i + 2]
+                if high < low { fail BadRange { from: low, to: high } }
+                i += 2
+            }
+            for b in low as u32..high as u32 + 1 {
+                let byte = b as u8
+                include(mut set, byte)
+                if self.ignore_case && byte.is_alpha() {
+                    include(mut set, byte.to_lower())
+                    include(mut set, byte.to_upper())
+                }
+            }
+            i += 1
+        }
+        if negated { for mut word in mut set { word = ~word } }
+        set
+    }
+
+    pub fn matches(self, text: [u8]) -> bool {
+        for i in 0..self.plans.len {
+            if self.plan_matches(i, text) { return true }
+        }
+        false
+    }
+
+    fn plan_matches(self, index: usize, text: [u8]) -> bool {
+        let plan = self.plans[index]
+        if plan.exact { self.simulate(plan, text) } else { self.scan(plan, text) }
+    }
+
+    fn scan(self, plan: Plan, text: [u8]) -> bool {
+        let (first, end) = (plan.from as usize, plan.to as usize)
+        if end > first && self.ops[end - 1] is Text { from, to } {
+            let tail = self.text[from as usize..to as usize]
+            if text.len < tail.len || !same(text[text.len - tail.len..], tail, self.ignore_case) {
+                return false
+            }
+        }
+        var (op, at) = (first, 0usize)
+        var (star_op, star_at) = (0usize, usize.MAX)
+        var (deep_op, deep_at) = (0usize, usize.MAX)
+        var whole_folders = false
+        loop {
+            if op == end {
+                if at == text.len { return true }
+            } else {
+                match self.ops[op] {
+                    Text { from, to } => {
+                        let wanted = self.text[from as usize..to as usize]
+                        if text.len - at >= wanted.len &&
+                            same(text[at..at + wanted.len], wanted, self.ignore_case)
+                        {
+                            at += wanted.len
+                            op += 1
+                            continue
+                        }
+                    }
+                    One => {
+                        if at < text.len && text[at] != b'/' {
+                            at += 1
+                            op += 1
+                            continue
+                        }
+                    }
+                    Any => {
+                        if at < text.len {
+                            at += 1
+                            op += 1
+                            continue
+                        }
+                    }
+                    Set(i) => {
+                        if at < text.len && holds(self.sets[i as usize], text[at]) {
+                            at += 1
+                            op += 1
+                            continue
+                        }
+                    }
+                    Star => {
+                        op += 1
+                        star_op = op
+                        star_at = at
+                        continue
+                    }
+                    Deep => {
+                        op += 1
+                        if op == end { return true }
+                        deep_op = op
+                        deep_at = at
+                        star_at = usize.MAX
+                        whole_folders = false
+                        continue
+                    }
+                    Folders => {
+                        op += 1
+                        deep_op = op
+                        deep_at = at
+                        star_at = usize.MAX
+                        whole_folders = true
+                        continue
+                    }
+                }
+            }
+            if star_at < text.len && text[star_at] != b'/' {
+                star_at += 1
+                at = star_at
+                op = star_op
+                continue
+            }
+            star_at = usize.MAX
+            if deep_at >= text.len { return false }
+            if whole_folders {
+                while deep_at < text.len && text[deep_at] != b'/' { deep_at += 1 }
+                if deep_at == text.len { return false }
+            }
+            deep_at += 1
+            at = deep_at
+            op = deep_op
+        }
+    }
+
+    fn states(self, plan: Plan) -> usize {
+        var count = 1usize
+        for i in plan.from as usize..plan.to as usize {
+            count += match self.ops[i] {
+                Text { from, to } => (to - from) as usize
+                Folders => 2
+                _ => 1
+            }
+        }
+        count
+    }
+
+    fn enter(self, plan: Plan, mut live: [u64; 17], state: usize) {
+        var at = 0usize
+        var s = state
+        for i in plan.from as usize..plan.to as usize {
+            let size = match self.ops[i] {
+                Text { from, to } => (to - from) as usize
+                Folders => 2
+                _ => 1
+            }
+            if s < at + size {
+                live[s / 64] |= 1u64 << (s % 64)
+                match self.ops[i] {
+                    Star | Deep => s = at + 1
+                    Folders if s == at => s = at + 2
+                    _ => return
+                }
+            }
+            at += size
+        }
+        live[s / 64] |= 1u64 << (s % 64)
+    }
+
+    fn simulate(self, plan: Plan, text: [u8]) -> bool {
+        var live = [0u64; 17]
+        self.enter(plan, mut live, 0)
+        let last = self.states(plan) - 1
+        for byte in text {
+            var next = [0u64; 17]
+            var at = 0usize
+            for i in plan.from as usize..plan.to as usize {
+                let on = |s: usize| live[s / 64] >> (s % 64) & 1 == 1
+                match self.ops[i] {
+                    Text { from, to } => {
+                        for k in from as usize..to as usize {
+                            if on(at) && same([byte], [self.text[k]], self.ignore_case) {
+                                self.enter(plan, mut next, at + 1)
+                            }
+                            at += 1
+                        }
+                        continue
+                    }
+                    One => if on(at) && byte != b'/' { self.enter(plan, mut next, at + 1) }
+                    Any => if on(at) { self.enter(plan, mut next, at + 1) }
+                    Set(k) => {
+                        if on(at) && holds(self.sets[k as usize], byte) {
+                            self.enter(plan, mut next, at + 1)
+                        }
+                    }
+                    Star => if on(at) && byte != b'/' { self.enter(plan, mut next, at) }
+                    Deep => if on(at) { self.enter(plan, mut next, at) }
+                    Folders => {
+                        if on(at) || on(at + 1) {
+                            self.enter(plan, mut next, at + 1)
+                            if byte == b'/' { self.enter(plan, mut next, at + 2) }
+                        }
+                        at += 1
+                    }
+                }
+                at += 1
+            }
+            live = next
+        }
+        live[last / 64] >> (last % 64) & 1 == 1
+    }
+}
+
+struct Entry {
+    hash: u32
+    next: u32
+    from: u32
+    to: u32
+    rule: u32
+}
+
+struct General {
+    rule: u32
+    plan: u32
+}
+
+struct Rule {
+    glob: Glob
+    by_name: bool
+    only_folders: bool
+}
+
+pub struct GlobSet {
+    rules: Vec<Rule> = []
+    names: Table = Table {}
+    endings: Table = Table {}
+    paths: Table = Table {}
+    general: Vec<General> = []
+    ignore_case: bool = false
+}
+
+struct Table {
+    heads: Vec<u32> = []
+    entries: Vec<Entry> = []
+    text: Vec<u8> = []
+}
+
+fn hash_of(key: [u8]) -> u32 {
+    let mask = 0x2020_2020_2020_2020u64
+    var (a, b) = (0u64, 0u64)
+    if key.len >= 8 {
+        let at = slice_ptr(key)
+        a = at.cast<u64>().load()
+        b = at.add(key.len - 8).cast<u64>().load()
+    } else {
+        for byte in key { a = a << 8 | byte as u64 }
+    }
+    let mixed = ((a | mask) *% 0x9e37_79b9_7f4a_7c15) ^ ((b | mask) *% 0xc2b2_ae3d_27d4_eb4f)
+    ((mixed ^ key.len as u64 *% 0xff51_afd7_ed55_8ccd) *% 0x9e37_79b9_7f4a_7c15 >> 32) as u32
+}
+
+impl Table {
+    fn add(mut self, key: [u8], rule: usize)
+        needs Alloc
+    {
+        if self.entries.len * 2 >= self.heads.len { self.widen() }
+        let hash = hash_of(key)
+        let slot = hash as usize & self.heads.len - 1
+        let from = self.text.len as u32
+        self.text.extend(key)
+        self.entries.push(Entry {
+            hash,
+            next: self.heads[slot],
+            from,
+            to: self.text.len as u32,
+            rule: rule as u32
+        })
+        self.heads[slot] = self.entries.len as u32 - 1
+    }
+    fn widen(mut self)
+        needs Alloc
+    {
+        let size = max(self.heads.len * 2, 16)
+        self.heads.clear()
+        self.heads.resize(size, NOTHING)
+        for i in 0..self.entries.len {
+            let slot = self.entries[i].hash as usize & size - 1
+            self.entries[i].next = self.heads[slot]
+            self.heads[slot] = i as u32
+        }
+    }
+}
+
+impl GlobSet {
+    pub fn new(ignore_case: bool = false) -> GlobSet { GlobSet { ignore_case } }
+
+    pub fn len(self) -> usize { self.rules.len }
+
+    pub fn add(mut self, move glob: Glob, by_name: bool, only_folders: bool = false)
+        needs Alloc
+    {
+        let rule = self.rules.len
+        for i in 0..glob.plans.len {
+            let (from, to) = (glob.plans[i].from as usize, glob.plans[i].to as usize)
+            if to - from == 1 && glob.ops[from] is Text { from: a, to: b } {
+                let key = glob.text[a as usize..b as usize]
+                if by_name { self.names.add(key, rule) } else { self.paths.add(key, rule) }
+                continue
+            }
+            if by_name && to - from == 2 && glob.ops[from] is Star {
+                if glob.ops[from + 1] is Text { from: a, to: b } {
+                    let key = glob.text[a as usize..b as usize]
+                    if key[0] == b'.' && !key[1..].contains(b'.') {
+                        self.endings.add(key, rule)
+                        continue
+                    }
+                }
+            }
+            self.general.push(General { rule: rule as u32, plan: i as u32 })
+        }
+        self.rules.push(Rule { glob: move glob, by_name, only_folders })
+    }
+
+    fn look_up(self, table: Table, key: [u8], folder: bool, best: usize) -> usize {
+        let hash = hash_of(key)
+        var at = table.heads[hash as usize & table.heads.len - 1]
+        var found = best
+        while at != NOTHING {
+            let e = table.entries[at as usize]
+            let rule = e.rule as usize + 1
+            if e.hash == hash &&
+                rule > found &&
+                (folder || !self.rules[e.rule as usize].only_folders) &&
+                same(table.text[e.from as usize..e.to as usize], key, self.ignore_case)
+            {
+                found = rule
+            }
+            at = e.next
+        }
+        found
+    }
+
+    pub fn needs_path(self) -> bool {
+        self.paths.entries.len > 0 || self.rules.iter().any(|r| !r.by_name)
+    }
+
+    pub fn last_match(self, path: [u8], name: [u8], folder: bool) -> Option<usize> {
+        var best = 0usize
+        if self.names.entries.len > 0 { best = self.look_up(self.names, name, folder, best) }
+        if self.endings.entries.len > 0 && name.rfind(b'.') is Some(dot) {
+            best = self.look_up(self.endings, name[dot..], folder, best)
+        }
+        if self.paths.entries.len > 0 { best = self.look_up(self.paths, path, folder, best) }
+        var i = self.general.len
+        while i > 0 {
+            i -= 1
+            let General { rule, plan } = self.general[i]
+            if (rule as usize) < best { break }
+            let r: view Rule = self.rules[rule as usize]
+            if r.only_folders && !folder { continue }
+            if r.glob.plan_matches(plan as usize, if r.by_name { name } else { path }) {
+                return Some(rule as usize)
+            }
+        }
+        if best == 0 { None } else { Some(best - 1) }
+    }
+}
+
+fn check(pattern: str, yes: [str], no: [str], options: GlobOptions = GlobOptions {})
+    needs Alloc
+{
+    let glob = Glob.new(pattern.bytes(), options) catch { e => panic("{pattern}: {e}") }
+    for text in yes {
+        if !glob.matches(text.bytes()) { panic("{pattern} should match {text}") }
+    }
+    for text in no {
+        if glob.matches(text.bytes()) { panic("{pattern} should not match {text}") }
+    }
+}
+
+test "stars and marks" {
+    check("*.rs", ["a.rs", ".rs", "a.b.rs"], ["a.rsx", "a/b.rs", "rs"])
+    check("a*b*c", ["abc", "axxbyyc", "abcbc"], ["ab", "a/bc", "acb"])
+    check("?", ["a", "."], ["", "/", "ab"])
+    check("a?c", ["abc"], ["a/c", "ac"])
+    check("", [""], ["a"])
+    check("*", ["", "abc"], ["a/b"])
+    check("a\\*b", ["a*b"], ["axb"])
+}
+
+test "folders of any depth" {
+    check("**/a", ["a", "x/a", "x/y/a", "/a"], ["xa", "a/b"])
+    check("a/**/b", ["a/b", "a/x/b", "a/x/y/b"], ["ab", "a/xb", "x/a/b"])
+    check("a/**", ["a/b", "a/b/c", "a/"], ["a", "ab"])
+    check("**", ["", "a", "a/b"], [])
+    check("a**b", ["ab", "axxb"], ["a/b"])
+    check("**/x/**/y*", ["x/y", "a/x/b/c/yz"], ["x/ay", "y"])
+    check("**/**/a", ["a", "q/w/a"], ["b"])
+    check("*/b", ["a/b"], ["b", "a/a/b"])
+}
+
+test "classes and choices" {
+    check("[a-c]x", ["ax", "cx"], ["dx", "x"])
+    check("[!a-c]x", ["dx", "/x"], ["ax"])
+    check("[]a]", ["]", "a"], ["b"])
+    check("[a-]", ["a", "-"], ["b"])
+    check("\{a,b\}.\{c,d\}", ["a.c", "b.d"], ["a.b", "\{a,b\}.c"])
+    check("x\{,\{y,z\}w\}", ["x", "xyw", "xzw"], ["xw", "xy"])
+    check("*[a/]*c", ["xa/c", "xac", "x/c"], ["xbc", "a/x/c"])
+    check("d[/]a", ["d/a"], ["da"])
+}
+
+test "cases and crossing" {
+    check("A[b-c]*", ["ab", "ACx"], ["bb"], GlobOptions { ignore_case: true })
+    check("a*c?", ["a/b/c/"], ["ac"], GlobOptions { crosses_folders: true })
+}
+
+test "patterns that are wrong" {
+    expect try Glob.new(b"[a") is Err(UnclosedClass)
+    expect try Glob.new(b"a\\") is Err(DanglingEscape)
+    expect try Glob.new(b"\{a") is Err(UnclosedChoice)
+    expect try Glob.new(b"a\}") is Err(UnopenedChoice)
+    expect try Glob.new(b"[b-a]") is Err(BadRange { from: b'b', to: b'a' })
+    var many: Vec<u8> = []
+    for _ in 0..40 { many.extend(b"\{a,b\}") }
+    expect try Glob.new(many) is Err(TooLarge)
+}
+
+test "the last of many globs wins" {
+    var set = GlobSet.new()
+    for text in ["*.o", "keep.o", "build", "a/*.c", "te?t", "*.tar.gz", "a/b"] {
+        set.add(Glob.new(text.bytes())?, !text.contains('/'), text == "build")
+    }
+    let find = |path: str, folder: bool| {
+        let name = path[path.rfind('/').map(|i| i + 1).or(0)..]
+        set.last_match(path.bytes(), name.bytes(), folder)
+    }
+    expect find("x/y.o", false) == Some(0) && find("keep.o", false) == Some(1)
+    expect find("build", false) is None && find("q/build", true) == Some(2)
+    expect find("a/x.c", false) == Some(3) && find("b/x.c", false) is None
+    expect find("test", false) == Some(4) && find("a.tar.gz", false) == Some(5)
+    expect find("a/b", false) == Some(6) && find("", false) is None
+}
+
+test "both ways to match agree" {
+    var seed = 7u64
+    let roll = |mut s: u64, n: usize| {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        (s >> 33) as usize % n
+    }
+    let parts = ["a", "b", "/", "*", "?", "**/", "/**", "[ab]", "ab", "/**/", "."]
+    for _ in 0..3000 {
+        var pattern: Vec<u8> = []
+        for _ in 0..roll(mut seed, 7) { pattern.extend(parts[roll(mut seed, parts.len)].bytes()) }
+        let glob = Glob.new(pattern)?
+        for _ in 0..12 {
+            var text: Vec<u8> = []
+            for _ in 0..roll(mut seed, 9) { text.push(b"ab/."[roll(mut seed, 4)]) }
+            let plan = glob.plans[0]
+            if glob.scan(plan, text) != glob.simulate(plan, text) {
+                panic("{str.from_utf8(pattern):?} {str.from_utf8(text):?}")
+            }
+        }
+    }
+}
