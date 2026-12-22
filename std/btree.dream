@@ -201,10 +201,15 @@ fn close_gap<T>(items: ptr<T>, index: usize, count: usize) -> T {
 }
 
 impl<K: Ord, V> BTree<K, V> {
+    @inline
     fn search(node: usize, key: view K) -> (usize, bool) {
         let keys = Self.keys_at(node)
         let n = Self.count_at(node).load()
         var i = 0usize
+        if K.key_bits() != 0 {
+            for at in 0..n { i +%= (keys.add(at).peek() < key) as usize }
+            return (i, i < n && keys.add(i).peek() == key)
+        }
         while i < n {
             match keys.add(i).peek().cmp(key) {
                 Less => i += 1
@@ -241,14 +246,9 @@ impl<K: Ord, V> BTree<K, V> {
     pub fn insert(mut self, move key: K, move value: V) -> Option<V>
         needs Alloc
     {
-        if self.find(key) is Some(p) {
-            let old = p.load()
-            p.store(move value)
-            return Some(move old)
-        }
         if self.root == 0 { self.root = Self.new_node(true) }
-        self.len += 1
-        if Self.insert_below(self.root, self.height, move key, move value) is Some(split) {
+        var old: Option<V> = None
+        if Self.insert_below(self.root, self.height, move key, move value, mut old) is Some(split) {
             let Split { key: middle, value: held, right } = move split
             let top = Self.new_node(false)
             Self.keys_at(top).store(move middle)
@@ -259,14 +259,21 @@ impl<K: Ord, V> BTree<K, V> {
             self.root = top
             self.height += 1
         }
-        None
+        if old.is_none() { self.len += 1 }
+        old
     }
-    fn insert_below(node: usize, height: usize, move key: K, move value: V) -> Option<Split<K, V>>
+    fn insert_below(node: usize, height: usize, move key: K, move value: V, mut old: Option<V>) -> Option<Split<K, V>>
         needs Alloc
     {
-        let (i, _) = Self.search(node, key)
+        let (i, found) = Self.search(node, key)
+        if found {
+            let p = Self.values_at(node).add(i)
+            old = Some(p.load())
+            p.store(move value)
+            return None
+        }
         if height == 0 { return Self.insert_here(node, true, i, move key, move value, 0) }
-        let below = Self.insert_below(Self.children_at(node).add(i).load(), height - 1, move key, move value)?
+        let below = Self.insert_below(Self.children_at(node).add(i).load(), height - 1, move key, move value, mut old)?
         let Split { key: middle, value: held, right } = move below
         Self.insert_here(node, false, i, move middle, move held, right)
     }

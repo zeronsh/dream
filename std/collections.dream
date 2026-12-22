@@ -1,6 +1,6 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
-use std.intrinsics.{align_of, size_of, slice_from_raw, slice_ptr}
+use std.intrinsics.{align_of, size_of, slice_from_raw}
 use std.mem.{dangling, replace}
 use std.option.Option
 use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
@@ -230,21 +230,32 @@ impl<T: Ord> MinHeap<T> {
         items
     }
     fn sift_down(mut self, start: usize) {
-        let items = self.items.as_slice()
-        let p = slice_ptr(items)
-        let n = items.len
+        let (p, n) = (self.items.ptr, self.items.len)
+        let held = p.add(start).load()
         var i = start
-        let held = p.add(i).load()
         loop {
             let first = i *% 4 +% 1
-            if first >= n { break }
-            var best = first
-            for c in first + 1..min(first + 4, n) {
-                if items[c] < items[best] { best = c }
+            if first +% 4 > n {
+                if first >= n { break }
+                var best = first
+                for c in first +% 1..n {
+                    if p.add(c).peek() < p.add(best).peek() { best = c }
+                }
+                p.add(i).copy_from(p.add(best), 1)
+                i = best
+                break
             }
-            if !(items[best] < held) { break }
+            let a = first +% (p.add(first +% 1).peek() < p.add(first).peek()) as usize
+            let b = first +% 2 +% (p.add(first +% 3).peek() < p.add(first +% 2).peek()) as usize
+            let best = a +% (b -% a & 0 -% (p.add(b).peek() < p.add(a).peek()) as usize)
             p.add(i).copy_from(p.add(best), 1)
             i = best
+        }
+        while i > start {
+            let parent = (i -% 1) / 4
+            if !(held < p.add(parent).peek()) { break }
+            p.add(i).copy_from(p.add(parent), 1)
+            i = parent
         }
         p.add(i).store(move held)
     }

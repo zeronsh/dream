@@ -1,0 +1,51 @@
+enum Shape {
+    Dot
+    Line(u32)
+    Box(u32, u32)
+    Named { size: u32, name: str }
+}
+
+fn pick(x: usize, limit: usize) -> usize {
+    var n = 7usize
+    match x {
+        0 | 1 => { n = 1 }
+        2 | 3 if limit < 200 => { n += 2 }
+        3 | 4 if limit > 250 => { n = n * 10 + x }
+        _ => {}
+    }
+    n
+}
+
+fn size(s: Shape, limit: u32) -> str {
+    var text = "other"
+    var seen = 0u32
+    match s {
+        Dot => { text = "dot"; seen = 1 }
+        Line(n) | Box(n, _) if n > limit => { text = if n > 8 { "huge" } else { "large" }; seen = n }
+        Box(_, n) | Named { size: n, .. } if n == 3 => { seen += n; text = "three" }
+        Line(n) | Box(n, _) | Named { size: n, .. } => seen += n
+    }
+    if seen == 0 { "nothing" } else { text }
+}
+
+fn main()
+    needs Out
+{
+    for x in 0..6usize { Out.println("{pick(x, 100)} {pick(x, 220)} {pick(x, 300)}") }
+    for limit in [0u32, 5] {
+        for s in [Dot, Line(3), Line(9), Box(6, 1), Box(2, 3), Box(2, 4), Named { size: 3, name: "x" }, Named { size: 4, name: "y" }, Line(0)] {
+            Out.print("{size(s, limit)} ")
+        }
+        Out.println("")
+    }
+    var (count, total) = (0u32, 0u32)
+    for step in 0..100u32 {
+        match step * 7 % 10 {
+            0 | 1 | 2 if count < 20 => count += 1
+            4 | 5 if count % 2 == 0 => { total += count; count = count -| 3 }
+            5 | 6 | 7 => total += 1
+            _ => {}
+        }
+    }
+    Out.println("{count} {total}")
+}

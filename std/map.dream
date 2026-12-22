@@ -138,9 +138,7 @@ impl<K, V> Map<K, V> {
     pub fn each_mut(mut self, change: fn(K, mut V)) {
         for i in self.occupied() {
             let p = self.slots.add(i)
-            var s = p.load()
-            change(s.key, mut s.value)
-            p.store(move s)
+            change(p.peek().key, mut p.place().value)
         }
     }
     pub fn clear(mut self) {
@@ -241,10 +239,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         let hash = hash_of(key)
         if self.find(key, hash) is Some(i) {
             let p = self.slots.add(i)
-            var s = p.load()
-            let old = replace(mut s.value, move value)
-            p.store(move s)
-            return Some(move old)
+            return Some(replace(mut p.place().value, move value))
         }
         self.place(hash, move key, move value)
         None
@@ -265,16 +260,12 @@ impl<K: Hash + Eq, V> Map<K, V> {
             None => self.place(hash, move key, move start)
         }
         let p = self.slots.add(i)
-        var s = p.load()
-        change(mut s.value)
-        p.store(move s)
+        change(mut p.place().value)
     }
     pub fn change(mut self, key: view K, change: once fn(mut V)) -> bool {
         let Some(i) = self.find(key, hash_of(key)) else { return false }
         let p = self.slots.add(i)
-        var s = p.load()
-        change(mut s.value)
-        p.store(move s)
+        change(mut p.place().value)
         true
     }
     pub fn reserve(mut self, extra: usize)
@@ -533,4 +524,27 @@ test "set operations" {
     expect only.len == 5 && only == Set.from_iter((0..5i32)) && a.contains_all(a) && !a.contains_all(b) && a.contains_all(a.intersect(b))
     a.retain(|x| x > 7)
     expect a.len() == 2 && a.insert(1) && !a.insert(1) && a.remove(1) && a == Set.from_iter([9, 8].iter())
+}
+
+enum Stopped { Early }
+
+fn stop(now: bool)
+    fails Stopped
+{
+    if now { fail Early }
+}
+
+test "changes that are given up are kept as far as they went" {
+    var m: Map<u32, Vec<u32>> = Map.new()
+    for i in 0..10u32 { m.insert(i, [i]) }
+    var left = 5u32
+    m.change(3, |mut v| { for i in 0..100u32 { v.push(i) }; stop(true)? }) catch { Early => false }
+    m.update(4, [], |mut v| { for i in 0..100u32 { v.push(i) }; stop(true)? }) catch { Early => {} }
+    m.each_mut(|_, mut v| { for i in 0..50u32 { v.push(i) }; left -= 1; stop(left == 0)? }) catch { Early => {} }
+    var total = 0usize
+    for (k, v) in m.iter() {
+        expect v[0] == k
+        total += v.len
+    }
+    expect total == 10 + 200 + 250
 }

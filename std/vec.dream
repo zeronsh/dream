@@ -170,16 +170,18 @@ impl<T> Vec<T> {
         self.len = len
     }
     pub fn retain(mut self, keep: fn(T) -> bool) {
-        let n = self.len
-        var kept = 0usize
-        for i in 0..n {
-            let p = self.ptr.add(i)
-            if keep(p.peek()) {
-                if kept != i { self.ptr.add(kept).store(p.load()) }
-                kept +%= 1
-            }
+        let (p, n) = (self.ptr, self.len)
+        var (kept, seen) = (0usize, 0usize)
+        defer {
+            p.add(kept).move_from(p.add(seen), n -% seen)
+            self.len = kept +% (n -% seen)
         }
-        self.len = kept
+        while seen < n {
+            let stays = keep(p.add(seen).peek())
+            p.add(kept).move_from(p.add(seen), 1)
+            kept +%= stays as usize
+            seen +%= 1
+        }
     }
     pub fn dedup(mut self)
         where T: Eq
@@ -195,15 +197,19 @@ impl<T> Vec<T> {
         self.len = kept
     }
     pub fn dedup_by_key<K: Eq>(mut self, key: fn(T) -> K) {
-        if self.len < 2 { return }
-        var kept = 1usize
-        for i in 1..self.len {
-            if key(self[i]) != key(self[kept - 1]) {
-                if kept != i { self.ptr.add(kept).store(self.ptr.add(i).load()) }
-                kept +%= 1
-            }
+        let (p, n) = (self.ptr, self.len)
+        if n < 2 { return }
+        var (kept, seen) = (1usize, 1usize)
+        defer {
+            p.add(kept).move_from(p.add(seen), n -% seen)
+            self.len = kept +% (n -% seen)
         }
-        self.len = kept
+        while seen < n {
+            let stays = key(p.add(seen).peek()) != key(p.add(kept -% 1).peek())
+            p.add(kept).move_from(p.add(seen), 1)
+            kept +%= stays as usize
+            seen +%= 1
+        }
     }
     @checked
     pub fn split_off(mut self, at: usize) -> Vec<T>
@@ -443,4 +449,30 @@ test "reserved room" {
     let (a, b): (Vec<u64>, Vec<u64>) = ([1, 2], [1, 2, 0])
     expect a < b && a != b && b > a
     v.free()
+}
+
+enum Stopped { Early }
+
+fn counted(mut left: usize)
+    fails Stopped
+{
+    if left == 0 { fail Early }
+    left -= 1
+}
+
+test "filtering that is given up keeps the rest" {
+    for limit in 0..25usize {
+        var names: Vec<String> = []
+        for i in 0..20u32 { names.push("{i / 2}") }
+        var again = names.clone()
+        var left = limit
+        names.retain(|x| { counted(mut left)?; x.len == 2 }) catch { Early => {} }
+        let looked = min(limit, 20)
+        expect names.len == 20 - looked
+        for i in 0..20 - looked { expect names[names.len - 1 - i] == "{(19 - i) / 2}" }
+        left = limit * 2
+        again.dedup_by_key(|x| { counted(mut left)?; x.len }) catch { Early => {} }
+        let compared = min(limit, 19)
+        expect again.len == 20 - compared && again[0] == "0" && (compared == 19 || again[1] == "{(1 + compared) / 2}")
+    }
 }

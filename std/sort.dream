@@ -1,25 +1,119 @@
-use std.intrinsics.{align_of, int_to_ptr, slice_ptr, size_of, thread_ptr}
+use std.intrinsics.{align_of, int_to_ptr, is_copy, slice_ptr, size_of, thread_ptr}
 use std.option.Option
 use std.traits.{Copy, Ord, Ordering}
 
-const SMALL: usize = 24
 const RADIX_SMALLEST: usize = 800
+const SPARE: usize = 16
+const TINY: usize = 20
 
 @inline
-fn work_space<T>() -> ptr<T> {
-    int_to_ptr<T>((thread_ptr().add(1).load() + 63) & ~63)
+fn few<T>() -> usize {
+    if size_of<T>() <= 32 { 32 } else { 16 }
+}
+
+fn borrow_space<T>(count: usize) -> (ptr<T>, usize) {
+    let word = thread_ptr().add(1)
+    let before = word.load()
+    let space = (before + 63) & ~63
+    word.store(space + (count + SPARE) * size_of<T>())
+    (int_to_ptr<T>(space), before)
+}
+
+@inline
+fn return_space(before: usize) {
+    thread_ptr().add(1).store(before)
+}
+
+@inline
+fn insert_one<T>(p: ptr<T>, at: usize, less: fn(T, T) -> bool) {
+    if !less(p.add(at).peek(), p.add(at -% 1).peek()) { return }
+    let held = p.add(at).load()
+    var j = at
+    loop {
+        p.add(j).copy_from(p.add(j -% 1), 1)
+        j -%= 1
+        if j == 0 || !less(held, p.add(j -% 1).peek()) { break }
+    }
+    p.add(j).store(move held)
 }
 
 fn insert_tail<T>(p: ptr<T>, sorted_len: usize, n: usize, less: fn(T, T) -> bool) {
-    for i in sorted_len..n {
-        let held = p.add(i).load()
-        var j = i
-        while j > 0 && less(held, p.add(j -% 1).peek()) {
-            p.add(j).copy_from(p.add(j -% 1), 1)
-            j -%= 1
-        }
-        p.add(j).store(move held)
+    for i in max(sorted_len, 1)..n { insert_one(p, i, less) }
+}
+
+@inline
+fn choose(first: bool, a: usize, b: usize) -> usize {
+    b ^ (a ^ b) & 0 -% first as usize
+}
+
+@inline
+fn sort_four<T>(p: ptr<T>, to: ptr<T>, less: fn(T, T) -> bool) {
+    let x = less(p.add(1).peek(), p.peek()) as usize
+    let y = less(p.add(3).peek(), p.add(2).peek()) as usize
+    let (a, b) = (x, x ^ 1)
+    let (c, d) = (2 +% y, 3 -% y)
+    let first = less(p.add(c).peek(), p.add(a).peek())
+    let last = less(p.add(d).peek(), p.add(b).peek())
+    let left = choose(first, a, choose(last, c, b))
+    let right = choose(last, d, choose(first, b, c))
+    let crossed = less(p.add(right).peek(), p.add(left).peek())
+    to.copy_from(p.add(choose(first, c, a)), 1)
+    to.add(1).copy_from(p.add(choose(crossed, right, left)), 1)
+    to.add(2).copy_from(p.add(choose(crossed, left, right)), 1)
+    to.add(3).copy_from(p.add(choose(last, b, d)), 1)
+}
+
+@inline
+fn merge_halves<T>(from: ptr<T>, middle: usize, n: usize, to: ptr<T>, less: fn(T, T) -> bool) {
+    var (left, right) = (0usize, middle)
+    var (left_end, right_end) = (middle, n)
+    for i in 0..n / 2 {
+        let take_right = less(from.add(right).peek(), from.add(left).peek())
+        to.add(i).copy_from(from.add(choose(take_right, right, left)), 1)
+        right +%= take_right as usize
+        left +%= !take_right as usize
+        let take_left = less(from.add(right_end -% 1).peek(), from.add(left_end -% 1).peek())
+        to.add(n -% 1 -% i).copy_from(from.add(choose(take_left, left_end, right_end) -% 1), 1)
+        left_end -%= take_left as usize
+        right_end -%= !take_left as usize
     }
+    if n % 2 == 1 {
+        let take_left = left < left_end
+        to.add(n / 2).copy_from(from.add(if take_left { left } else { right }), 1)
+        left +%= take_left as usize
+        right +%= !take_left as usize
+    }
+    if left != left_end || right != right_end { to.copy_from(from, n) }
+}
+
+fn sort_few<T>(p: ptr<T>, n: usize, space: ptr<T>, less: fn(T, T) -> bool) {
+    if n < 8 || size_of<T>() > 32 {
+        insert_tail(p, 1, n, less)
+        return
+    }
+    let middle = n / 2
+    var done = 4usize
+    if n >= 16 {
+        done = 8
+        for start in [0, middle] {
+            let part = space.add(n)
+            sort_four(p.add(start), part, less)
+            sort_four(p.add(start +% 4), part.add(4), less)
+            merge_halves(part, 4, 8, space.add(start), less)
+        }
+    } else {
+        sort_four(p, space, less)
+        sort_four(p.add(middle), space.add(middle), less)
+    }
+    for i in done..middle {
+        space.add(i).copy_from(p.add(i), 1)
+        insert_one(space, i, less)
+    }
+    for i in done..n -% middle {
+        space.add(middle +% i).copy_from(p.add(middle +% i), 1)
+        insert_one(space.add(middle), i, less)
+    }
+    merge_halves(space, middle, n, p, less)
 }
 
 fn run_length<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) -> usize {
@@ -76,8 +170,7 @@ fn stable_partition<T>(p: ptr<T>, n: usize, space: ptr<T>, goes_left: fn(T) -> b
     var left = 0usize
     for i in 0..n {
         let to_left = goes_left(p.add(i).peek())
-        let q = space.add(if to_left { left } else { n -% 1 -% (i -% left) })
-        q.copy_from(p.add(i), 1)
+        space.add(left +% (n -% 1 -% i & to_left as usize -% 1)).copy_from(p.add(i), 1)
         left +%= to_left as usize
     }
     p.copy_from(space, left)
@@ -106,7 +199,7 @@ fn stable_quicksort<T>(start: ptr<T>, count: usize, space: ptr<T>, depth: u32, l
     var p = start
     var n = count
     var left_depth = depth
-    while n > SMALL {
+    while n > few<T>() {
         if left_depth == 0 {
             merge_runs(p, n, space, 0, less)
             return
@@ -123,28 +216,20 @@ fn stable_quicksort<T>(start: ptr<T>, count: usize, space: ptr<T>, depth: u32, l
         stable_quicksort(p.add(smaller), n - smaller, space, left_depth, less)
         n = smaller
     }
-    insert_tail(p, min(n, 1), n, less)
-}
-
-fn sort_piece<T>(p: ptr<T>, n: usize, space: ptr<T>, quick_depth: u32, less: fn(T, T) -> bool) {
-    if quick_depth > 0 && n > SMALL {
-        stable_quicksort(p, n, space, quick_depth, less)
-    } else {
-        insert_tail(p, min(n, 1), n, less)
-    }
+    sort_few(p, n, space, less)
 }
 
 fn next_run<T>(p: ptr<T>, n: usize, space: ptr<T>, quick_depth: u32, less: fn(T, T) -> bool) -> usize {
     let found = run_length(p, n, less)
-    let wanted = if quick_depth > 0 { max((n as f64).sqrt() as usize, 256) } else { SMALL }
+    let wanted = if quick_depth > 0 { max((n as f64).sqrt() as usize, 256) } else { few<T>() }
     if found >= wanted || found == n { return found }
     if quick_depth > 0 {
         let piece = min(n, max(n / 2, 65536))
-        sort_piece(p, piece, space, quick_depth, less)
+        stable_quicksort(p, piece, space, quick_depth, less)
         return piece
     }
-    let piece = min(n, SMALL)
-    insert_tail(p, found, piece, less)
+    let piece = min(n, few<T>())
+    sort_few(p, piece, space, less)
     piece
 }
 
@@ -181,23 +266,17 @@ fn merge_runs<T>(p: ptr<T>, n: usize, space: ptr<T>, quick_depth: u32, less: fn(
     }
 }
 
-fn radix_sort<T: Ord>(p: ptr<T>, n: usize) -> bool {
-    let space = work_space<u32>()
-    let counts = space
+fn radix_sort<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) -> bool {
+    let counts = space.cast<u32>()
     let digits = (T.key_bits() / 8) as usize
     for i in 0..digits * 256 { counts.add(i).store(0) }
-    var sorted_already = true
-    var last = 0u64
     for i in 0..n {
         let key = p.add(i).peek().sort_key()
-        sorted_already = sorted_already && last <= key
-        last = key
         for d in 0..digits {
             let c = counts.add(d * 256 + (key >> (d * 8) as u32 & 255) as usize)
             c.store(c.load() +% 1)
         }
     }
-    if sorted_already { return true }
     let key = p.peek().sort_key()
     var passes = 0usize
     for d in 0..digits { passes += (counts.add(d * 256 + (key >> (d * 8) as u32 & 255) as usize).load() != n as u32) as usize }
@@ -274,11 +353,11 @@ fn heap_sort<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) {
     }
 }
 
-fn unstable_quicksort<T>(start: ptr<T>, count: usize, depth: u32, less: fn(T, T) -> bool) {
+fn unstable_quicksort<T>(start: ptr<T>, count: usize, space: ptr<T>, depth: u32, less: fn(T, T) -> bool) {
     var p = start
     var n = count
     var left_depth = depth
-    while n > SMALL {
+    while n > few<T>() {
         if left_depth == 0 {
             heap_sort(p, n, less)
             return
@@ -293,23 +372,23 @@ fn unstable_quicksort<T>(start: ptr<T>, count: usize, depth: u32, less: fn(T, T)
             continue
         }
         if smaller < n - smaller {
-            unstable_quicksort(p, smaller, left_depth, less)
+            unstable_quicksort(p, smaller, space, left_depth, less)
             p = p.add(smaller)
             n -= smaller
         } else {
-            unstable_quicksort(p.add(smaller), n - smaller, left_depth, less)
+            unstable_quicksort(p.add(smaller), n - smaller, space, left_depth, less)
             n = smaller
         }
     }
-    insert_tail(p, min(n, 1), n, less)
+    sort_few(p, n, space, less)
 }
 
-fn select_with<T>(start: ptr<T>, count: usize, wanted: usize, less: fn(T, T) -> bool) {
+fn select_with<T>(start: ptr<T>, count: usize, wanted: usize, space: ptr<T>, less: fn(T, T) -> bool) {
     var p = start
     var n = count
     var index = wanted
     var depth = depth_for(count)
-    while n > SMALL {
+    while n > few<T>() {
         if depth == 0 {
             heap_sort(p, n, less)
             return
@@ -333,7 +412,7 @@ fn select_with<T>(start: ptr<T>, count: usize, wanted: usize, less: fn(T, T) -> 
         n -= smaller
         index -= smaller
     }
-    insert_tail(p, min(n, 1), n, less)
+    sort_few(p, n, space, less)
 }
 
 @inline
@@ -341,12 +420,51 @@ fn depth_for(n: usize) -> u32 {
     2 * (64 - n.leading_zeros())
 }
 
+fn with_space<T>(p: ptr<T>, n: usize, count: usize, work: fn(ptr<T>)) {
+    let kept = if is_copy<T>() { 0 } else { n }
+    let (block, before) = borrow_space<T>(count + kept)
+    var finished = false
+    block.copy_from(p, kept)
+    defer {
+        if !finished { p.copy_from(block, kept) }
+        return_space(before)
+    }
+    work(block.add(kept))
+    finished = true
+}
+
 fn sort_with<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) {
-    if n <= SMALL {
-        insert_tail(p, min(n, 1), n, less)
+    if n <= TINY && is_copy<T>() {
+        insert_tail(p, 1, n, less)
         return
     }
-    merge_runs(p, n, work_space<T>(), depth_for(n), less)
+    with_space(p, n, n) |space| {
+        if n <= few<T>() { sort_few(p, n, space, less) } else { merge_runs(p, n, space, depth_for(n), less) }
+    }
+}
+
+fn sort_unstable_with<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) {
+    if n <= TINY && is_copy<T>() {
+        insert_tail(p, 1, n, less)
+        return
+    }
+    with_space(p, n, few<T>()) |space| {
+        if n <= few<T>() {
+            sort_few(p, n, space, less)
+        } else if run_length(p, n, less) < n {
+            unstable_quicksort(p, n, space, depth_for(n), less)
+        }
+    }
+}
+
+fn sort_numbers<T: Ord>(p: ptr<T>, n: usize) {
+    if n >= RADIX_SMALLEST && n < u32.MAX as usize && run_length(p, n, |a, b| a < b) < n {
+        let (space, before) = borrow_space<T>(n + 8192)
+        let sorted = radix_sort(p, n, space)
+        return_space(before)
+        if sorted { return }
+    }
+    sort_unstable_with(p, n, |a, b| a < b)
 }
 
 impl<T> [T] {
@@ -355,14 +473,10 @@ impl<T> [T] {
         ensures sorted(self)
         ensures permutation(old(self), self)
     {
-        let p = slice_ptr(self)
-        let n = self.len
         if T.key_bits() != 0 {
-            if n < RADIX_SMALLEST || n >= u32.MAX as usize || !radix_sort(p, n) {
-                if run_length(p, n, |a, b| a < b) < n { unstable_quicksort(p, n, depth_for(n), |a, b| a < b) }
-            }
+            sort_numbers(slice_ptr(self), self.len)
         } else {
-            sort_with(p, n, |a, b| a < b)
+            sort_with(slice_ptr(self), self.len, |a, b| a < b)
         }
         assume sorted(self)
         assume permutation(old(self), self)
@@ -382,14 +496,14 @@ impl<T> [T] {
     pub fn sort_unstable_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
     {
-        unstable_quicksort(slice_ptr(self), self.len, depth_for(self.len), |a, b| order(a, b) is Less)
+        sort_unstable_with(slice_ptr(self), self.len, |a, b| order(a, b) is Less)
         assume permutation(old(self), self)
     }
     pub fn sort_unstable(mut self)
         where T: Ord
         ensures permutation(old(self), self)
     {
-        unstable_quicksort(slice_ptr(self), self.len, depth_for(self.len), |a, b| a < b)
+        sort_unstable_with(slice_ptr(self), self.len, |a, b| a < b)
         assume permutation(old(self), self)
     }
     @checked
@@ -398,14 +512,17 @@ impl<T> [T] {
         requires index < self.len
         ensures permutation(old(self), self)
     {
-        select_with(slice_ptr(self), self.len, index, |a, b| a < b)
+        let (p, n) = (slice_ptr(self), self.len)
+        with_space(p, n, few<T>()) |space| { select_with(p, n, index, space, |a, b| a < b) }
         assume permutation(old(self), self)
     }
     pub fn partition(mut self, goes_left: fn(T) -> bool) -> usize
         ensures permutation(old(self), self)
         ensures result <= self.len
     {
-        let left = if self.len == 0 { 0 } else { unstable_partition(slice_ptr(self), self.len, goes_left) }
+        let (p, n) = (slice_ptr(self), self.len)
+        var left = 0usize
+        if n > 0 { with_space(p, n, 0) |_| { left = unstable_partition(p, n, goes_left) } }
         assume permutation(old(self), self)
         assume left <= self.len
         left
@@ -434,18 +551,14 @@ impl<T> [T] {
     {
         var base = 0usize
         var n = self.len
-        while n > 0
+        while n > 1
             invariant base + n <= self.len
         {
             let half = n / 2
-            if before(self[base + half]) {
-                base += half + 1
-                n -= half + 1
-            } else {
-                n = half
-            }
+            if before(self[base + half - 1]) { base += half }
+            n -= half
         }
-        base
+        if n == 1 && before(self[base]) { base + 1 } else { base }
     }
 }
 
@@ -550,4 +663,90 @@ test "partition in place" {
     expect v == (0..100i32).iter().collect()
     v.clear()
     expect v.partition(|_| true) == 0
+}
+
+fn smallest(x: u32) -> u32 {
+    var parts = [0u32; 40]
+    for i in 0..40usize { parts[i] = (x *% 2654435761 +% i as u32 *% 40503) % 1000 }
+    parts.sort_by(|a, b| a.cmp(b))
+    parts[0]
+}
+
+test "sorting inside a sort" {
+    var v = (0..2000u32).iter().map(|i| i * 7919 % 2003).collect()
+    var ordered = v.clone()
+    ordered.sort()
+    v.sort_by_key(|x| smallest(x))
+    for i in 1..v.len { expect smallest(v[i - 1]) <= smallest(v[i]) }
+    v.sort_by(|a, b| "{a:04}".cmp("{b:04}"))
+    expect v == ordered
+}
+
+enum Stopped { Early }
+
+fn limited(mut left: u32, answer: Ordering) -> Ordering
+    fails Stopped
+{
+    if left == 0 { fail Early }
+    left -= 1
+    answer
+}
+
+test "a sort that is given up keeps every element" {
+    for n in [5u32, 12, 20, 40, 300] {
+        for step in 0..40u32 {
+            for kind in 0..3u32 {
+                var names: Vec<String> = []
+                for i in 0..n { names.push("{i * 7 % n + 1000}") }
+                var left = step * step
+                match kind {
+                    0 => names.sort_by(|a, b| limited(mut left, a.cmp(b))?) catch { Early => {} }
+                    1 => names.sort_unstable_by(|a, b| limited(mut left, a.cmp(b))?) catch { Early => {} }
+                    _ => { names.partition(|a| limited(mut left, a.cmp("1003"))? is Less) catch { Early => 0 } }
+                }
+                names.sort()
+                for i in 0..n { expect names[i as usize] == "{i + 1000}" }
+            }
+        }
+    }
+}
+
+test "an order that contradicts itself keeps every element" {
+    for n in [3usize, 8, 15, 16, 31, 32, 33, 100, 2000] {
+        for kind in 0..4u32 {
+            var x = 1u32
+            let answer = |a: u64, b: u64| match kind {
+                0 => Less
+                1 => Greater
+                2 => if a % 3 < b % 2 { Less } else { Greater }
+                _ => { x = x *% 1103515245 +% 12345; if x >> 16 & 1 == 0 { Less } else { Greater } }
+            }
+            var v = (0..n as u64).iter().map(|i| i * 48271 % 65537).collect()
+            var expected = v.clone()
+            expected.sort()
+            var w = v.clone()
+            v.sort_by(|a, b| answer(a, b))
+            w.sort_unstable_by(|a, b| answer(a, b))
+            v.sort()
+            w.sort()
+            expect v == expected && w == expected
+        }
+    }
+}
+
+test "order of equal elements at every size" {
+    var x = 3u32
+    for n in 0..140u32 {
+        var v: Vec<(u32, u32)> = []
+        var wide: Vec<[u64; 5]> = []
+        for i in 0..n {
+            x = x *% 1103515245 +% 12345
+            v.push((x >> 16 & 7, i))
+            wide.push([(x >> 16 & 7) as u64, i as u64, 0, 0, 0])
+        }
+        v.sort_by_key(|p| p.0)
+        wide.sort_by_key(|p| p[0])
+        for i in 1..v.len { expect v[i - 1] < v[i] }
+        for i in 1..wide.len { expect wide[i - 1] < wide[i] }
+    }
 }

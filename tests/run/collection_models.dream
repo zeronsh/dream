@@ -1,0 +1,322 @@
+use std.btree.{BTree, SortedSet}
+use std.collections.{Bits, Deque, MinHeap, Slab}
+
+struct Dice {
+    state: u64
+}
+
+impl Dice {
+    fn roll(mut self, sides: usize) -> usize {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % sides
+    }
+}
+
+fn name(n: usize) -> String
+    needs Alloc
+{
+    if n % 3 == 0 { "{n}" } else { "a longer name with number {n}" }
+}
+
+fn named(n: Option<usize>) -> Option<String>
+    needs Alloc
+{
+    Some(name(n?))
+}
+
+fn vectors(seed: u64)
+    needs Alloc
+{
+    var d = Dice { state: seed }
+    var v: Vec<String> = []
+    var model = [0usize; 256]
+    var len = 0usize
+    for step in 0..1500usize {
+        let at = d.roll(len + 1)
+        match d.roll(10) {
+            0 | 1 | 2 if len < 250 => {
+                assert at <= v.len
+                v.insert(at, name(step))
+                for i in (at..len).rev() { model[i + 1] = model[i] }
+                model[at] = step
+                len += 1
+            }
+            3 | 4 | 5 if len < 250 => {
+                v.push(name(step))
+                model[len] = step
+                len += 1
+            }
+            6 if at < len => {
+                assert at < v.len
+                assert v.remove(at) == name(model[at])
+                for i in at + 1..len { model[i - 1] = model[i] }
+                len -= 1
+            }
+            7 if at < len => {
+                assert at < v.len
+                assert v.swap_remove(at) == name(model[at])
+                len -= 1
+                model[at] = model[len]
+            }
+            8 if len > 0 => {
+                assert v.pop() == Some(name(model[len - 1]))
+                len -= 1
+            }
+            9 if d.roll(8) == 0 => {
+                let odd = d.roll(2)
+                v.retain(|s| s.len % 2 == odd)
+                var kept = 0usize
+                for i in 0..len {
+                    if name(model[i]).len % 2 == odd {
+                        model[kept] = model[i]
+                        kept += 1
+                    }
+                }
+                len = kept
+            }
+            _ => {}
+        }
+        assert v.len == len
+        if step % 50 == 0 {
+            for i in 0..len { assert v[i] == name(model[i]) }
+        }
+    }
+}
+
+fn deques(seed: u64)
+    needs Alloc
+{
+    var d = Dice { state: seed }
+    var q: Deque<String> = Deque.new()
+    var model: Vec<usize> = []
+    for step in 0..3000usize {
+        match d.roll(7) {
+            0 | 1 => {
+                q.push_back(name(step))
+                model.push(step)
+            }
+            2 | 3 if model.len < 200 => {
+                q.push_front(name(step))
+                model.insert(0, step)
+            }
+            4 => {
+                let expected = if model.len == 0 { None } else { Some(name(model.remove(0))) }
+                assert q.pop_front() == expected
+            }
+            5 => { assert q.pop_back() == named(model.pop()) }
+            _ if model.len > 0 => {
+                let at = d.roll(model.len)
+                assert q.at(at) == Some(name(model[at])) && q.at(model.len) is None
+            }
+            _ => {}
+        }
+        assert q.len == model.len
+        if step % 97 == 0 {
+            let copy = q.clone()
+            for (i, s) in copy.iter().enumerate() { assert s == name(model[i]) }
+        }
+    }
+}
+
+fn heaps(seed: u64)
+    needs Alloc
+{
+    var d = Dice { state: seed }
+    var h: MinHeap<(u32, usize)> = MinHeap.new()
+    var model: Vec<(u32, usize)> = []
+    for step in 0..2500usize {
+        let x = (d.roll(50) as u32, step)
+        match d.roll(5) {
+            0 | 1 | 2 => {
+                h.push(x)
+                model.push(x)
+            }
+            3 => {
+                var best = 0usize
+                for i in 0..model.len { if model[i] < model[best] { best = i } }
+                let expected = if model.len == 0 { None } else { Some(model.swap_remove(best)) }
+                assert h.pop() == expected
+            }
+            _ => {
+                var best = 0usize
+                for i in 0..model.len { if model[i] < model[best] { best = i } }
+                let first = h.replace_first(x)
+                if model.len == 0 {
+                    assert first is None
+                } else {
+                    assert first == Some(model[best])
+                    model[best] = x
+                }
+            }
+        }
+        assert h.len == model.len
+    }
+    model.sort()
+    assert MinHeap.from_vec(h.clone_items()).into_sorted() == model
+    while h.pop() is Some(x) { assert x == model.remove(0) }
+    assert model.is_empty
+}
+
+impl MinHeap<(u32, usize)> {
+    fn clone_items(self) -> Vec<(u32, usize)>
+        needs Alloc
+    {
+        self.iter().collect()
+    }
+}
+
+fn tables(seed: u64)
+    needs Alloc
+{
+    var d = Dice { state: seed }
+    var map: Map<String, usize> = Map.new()
+    var tree: BTree<String, usize> = BTree.new()
+    var numbers: BTree<u16, usize> = BTree.new()
+    var set: SortedSet<usize> = SortedSet.new()
+    var model: Vec<Option<usize>> = [None; 300]
+    for step in 0..6000usize {
+        let growing = step / 1000 % 2 == 0
+        let k = d.roll(300)
+        if (d.roll(4) == 0) != growing {
+            assert map.insert(name(k), step) == model[k] && tree.insert(name(k), step) == model[k]
+            assert numbers.insert(k as u16, step) == model[k] && set.insert(k) == model[k].is_none()
+            model[k] = Some(step)
+        } else if d.roll(5) == 0 {
+            let was = model[k]
+            map.update(name(k), 7, |mut n| { n += 1 })
+            tree.update(name(k), 7, |mut n| { n += 1 })
+            numbers.update(k as u16, 7, |mut n| { n += 1 })
+            set.insert(k)
+            model[k] = Some(was.or(7) + 1)
+        } else {
+            assert map.remove(name(k)) == model[k] && tree.remove(name(k)) == model[k]
+            assert numbers.remove(k as u16) == model[k] && set.remove(k) == model[k].is_some()
+            model[k] = None
+        }
+        let look = d.roll(320)
+        let there = if look < 300 { model[look] } else { None }
+        assert map.get(name(look)) == there && tree.get(name(look)) == there
+        assert numbers.get(look as u16) == there && set.contains(look) == there.is_some()
+        if step % 200 == 0 {
+            var expected: Vec<(u16, usize)> = []
+            for i in 0..300usize { if model[i] is Some(x) { expected.push((i as u16, x)) } }
+            assert map.len == expected.len && tree.len == expected.len && set.len() == expected.len
+            assert numbers.iter().collect() == expected && map.iter().count() == expected.len
+            assert numbers.rev().collect() == expected.iter().collect().rev().collect()
+            let from = expected.lower_bound(|p| p.0 < look as u16)
+            assert numbers.from(look as u16).collect() == expected[from..] && set.iter().count() == expected.len
+            for (s, x) in map.iter() { assert tree.get(s) == Some(x) }
+            assert tree.keys().is_sorted() && tree.clone() == tree && map.clone() == map
+        }
+    }
+}
+
+fn slots(seed: u64)
+    needs Alloc
+{
+    var d = Dice { state: seed }
+    var slab: Slab<String> = Slab.new()
+    var bits = Bits.new(200)
+    var model: Vec<Option<usize>> = [None; 200]
+    var live = 0usize
+    for step in 0..3000usize {
+        if d.roll(5) < 3 && live < 200 {
+            let id = slab.insert(name(step)) as usize
+            assert model[id] is None && !bits.has(id)
+            model[id] = Some(step)
+            bits.insert(id)
+            live += 1
+        } else {
+            let id = d.roll(200)
+            assert slab.remove(id as u32) == named(model[id])
+            if model[id].is_some() { live -= 1 }
+            model[id] = None
+            bits.remove(id)
+        }
+        let look = d.roll(200)
+        assert (if model[look] is Some(n) { slab.get(look as u32) == Some(name(n)) } else { slab.get(look as u32) is None }) && bits.has(look) == model[look].is_some()
+        assert slab.len == live && bits.count() == live
+        if step % 100 == 0 {
+            assert slab.iter().map(|p| p.0 as usize).collect() == bits.iter().collect()
+        }
+    }
+}
+
+fn slowly_sorted(v: [(u32, u32)]) -> Vec<(u32, u32)>
+    needs Alloc
+{
+    var out: Vec<(u32, u32)> = []
+    for x in v {
+        var at = 0usize
+        while at < out.len && out[at].0 <= x.0 { at += 1 }
+        assert at <= out.len
+        out.insert(at, x)
+    }
+    out
+}
+
+fn sorts(seed: u64)
+    needs Alloc
+{
+    var d = Dice { state: seed }
+    for n in [0usize, 1, 2, 7, 8, 15, 16, 20, 21, 33, 64, 200, 700] {
+        for kinds in [1usize, 3, 40, 1 << 30] {
+            var v: Vec<(u32, u32)> = []
+            for i in 0..n { v.push((d.roll(kinds) as u32, i as u32)) }
+            for i in 0..n / 2 { if kinds == 40 { v[i].0 = i as u32 / 8 } }
+            let expected = slowly_sorted(v)
+            var w = v.clone()
+            w.sort_by_key(|p| p.0)
+            assert w == expected
+            w = v.clone()
+            w.sort_unstable()
+            assert w == expected
+            var names: Vec<String> = []
+            for p in v { names.push(name(p.0 as usize)) }
+            var ordered = names.clone()
+            ordered.sort()
+            names.sort_unstable()
+            assert ordered == names && ordered.is_sorted()
+            if n > 0 {
+                let k = d.roll(n)
+                assert k < v.len
+                v.select(k)
+                assert v[k] == expected[k]
+                assert expected.lower_bound(|p| p < expected[k]) == k
+            }
+        }
+    }
+}
+
+fn everything(seed: u64)
+    needs Alloc
+{
+    vectors(seed)
+    deques(seed)
+    heaps(seed)
+    tables(seed)
+    slots(seed)
+    sorts(seed)
+}
+
+fn main()
+    needs Out
+{
+    for seed in 1..4u64 {
+        {
+            provide Alloc = Arena(1.kib)
+            everything(seed)
+        }
+        {
+            provide Alloc = Heap {}
+            everything(seed)
+        }
+        {
+            provide Alloc = Arena(1.kib)
+            var space: Vec<u8> = [0; 100000000]
+            provide Alloc = Fixed { buffer: mut space }
+            everything(seed)
+        }
+    }
+    Out.println("all collections agree with their models")
+}

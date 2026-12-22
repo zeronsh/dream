@@ -259,7 +259,7 @@ impl Clone for usize { @inline fn clone(self) -> usize needs Alloc { self } }
 
 impl Eq for f32 { @inline fn eq(self, other: f32) -> bool { self == other }; @inline fn ne(self, other: f32) -> bool { self != other } }
 impl Ord for f32 {
-    @inline fn cmp(self, other: f32) -> Ordering { if self < other { Less } else if self > other { Greater } else if self == other { Equal } else if self == self { Less } else if other == other { Greater } else { Equal } }
+    @inline fn cmp(self, other: f32) -> Ordering { if !(self >= other) & (self == self) { Less } else if !(other >= self) & (other == other) { Greater } else { Equal } }
     @inline fn lt(self, other: f32) -> bool { self < other }
     @inline fn le(self, other: f32) -> bool { self <= other }
     @inline fn gt(self, other: f32) -> bool { self > other }
@@ -277,7 +277,7 @@ impl Clone for f32 { @inline fn clone(self) -> f32 needs Alloc { self } }
 
 impl Eq for f64 { @inline fn eq(self, other: f64) -> bool { self == other }; @inline fn ne(self, other: f64) -> bool { self != other } }
 impl Ord for f64 {
-    @inline fn cmp(self, other: f64) -> Ordering { if self < other { Less } else if self > other { Greater } else if self == other { Equal } else if self == self { Less } else if other == other { Greater } else { Equal } }
+    @inline fn cmp(self, other: f64) -> Ordering { if !(self >= other) & (self == self) { Less } else if !(other >= self) & (other == other) { Greater } else { Equal } }
     @inline fn lt(self, other: f64) -> bool { self < other }
     @inline fn le(self, other: f64) -> bool { self <= other }
     @inline fn gt(self, other: f64) -> bool { self > other }

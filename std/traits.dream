@@ -175,5 +175,10 @@ test "orderings" {
     expect 1.cmp(2).reverse() is Greater && 1.cmp(1).then(2.cmp(1)) is Greater && 1.cmp(2).then(2.cmp(1)) is Less
     expect max(3, 4) == 4 && min("a", "b") == "a" && 15.clamp(0, 10) == 10 && (-5).clamp(0, 10) == 0 && 5.max(6) == 6
     expect (1, "b") < (2, "a") && (1, "a") < (1, "b") && [1, 2] < [1, 3] && () == ()
+    let floats = [-f64.INFINITY, -1.0, 0.0, 1.0, f64.INFINITY, f64.NAN]
+    for (i, a) in floats.iter().enumerate() {
+        for (j, b) in floats.iter().enumerate() { expect (a.cmp(b) is Less) == (i < j) && (a.cmp(b) is Greater) == (i > j) }
+    }
+    expect (-0.0f64).cmp(0.0) is Equal
     expect !(f64.NAN < 1.0) && !(f64.NAN >= 1.0) && -0.0f64 == 0.0
 }

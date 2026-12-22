@@ -9,7 +9,7 @@ static HEAP: ThreadHeap = ThreadHeap;
 fn main() -> ExitCode {
     memory::grow_heaps_in_large_steps();
     std::panic::set_hook(Box::new(|info| {
-        if dream_base::crash::note(info) {
+        if cfg!(panic = "unwind") && dream_base::crash::note(info) {
             return;
         }
         diagnostics::failure(&format!("internal compiler error: {info}\n\nthis is a bug in the compiler, not in your program"));

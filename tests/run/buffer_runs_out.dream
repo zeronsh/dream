@@ -1,0 +1,18 @@
+use std.btree.BTree
+use std.collections.Deque
+
+fn main(args: [str])
+    needs Out
+{
+    var space = [0u8; 4096]
+    provide Alloc = Fixed { buffer: mut space }
+    var tree: BTree<u32, u32> = BTree.new()
+    var queue: Deque<u32> = Deque.new()
+    for i in 0..100000u32 {
+        tree.insert(i, i)
+        queue.push_back(i)
+        assert tree.len == queue.len && tree.get(i / 2) == Some(i / 2) && queue.front() == Some(0)
+        if i == 50 { Out.println("fifty fit") }
+    }
+    Out.println("unreachable")
+}
