@@ -144,6 +144,7 @@ sealed std.regex.Dfa by std/regex.dream
 sealed std.regex.Regex by tests/run/regex_like_python.dream
 sealed std.regex.Skip by std/regex.dream
 sealed std.ring.Ring by std/ring.dream
+sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
 sealed std.sync.Atomic by std/sync.dream
 sealed std.sync.Confined by std/sync.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream

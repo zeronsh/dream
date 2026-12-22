@@ -553,6 +553,7 @@ impl Parser {
             let name = p.ident()?
             var declared = TypeId.none()
             if p.eat(Colon) {
+                if p.cur.kind == KwMut { p.complain("a type, `mut` stands before the name of the parameter") }
                 declared = p.type_node()?
             } else if name.symbol != SELF_VALUE {
                 p.unexpected("`:` and a type")?
