@@ -107,6 +107,7 @@ pub struct Plan {
     pub bails: Vec<Bail>,
     pub flagged: Vec<InstId>,
     pub deferred: bool,
+    pub ahead: bool,
     pub leave_one: bool,
     pub gap: bool,
     pub steps: FxHashMap<Value, i64>,
@@ -236,6 +237,7 @@ impl<'a> Planner<'a, '_> {
             bails: vec![],
             flagged: vec![],
             deferred: false,
+            ahead: false,
             leave_one: latch_exit.is_none(),
             gap: false,
             steps: FxHashMap::default(),
@@ -264,8 +266,8 @@ impl<'a> Planner<'a, '_> {
         self.demand(&mut p)?;
         self.recurrences(&p)?;
         let max_vf = self.dependences(&mut p)?;
-        let speculative = !p.bails.is_empty() || !p.flagged.is_empty() || p.reds.iter().any(|r| matches!(r.overflow, Overflow::Magnitude | Overflow::AbsSum));
-        if speculative {
+        p.ahead = !p.bails.is_empty() || !p.flagged.is_empty() || p.reds.iter().any(|r| matches!(r.overflow, Overflow::Magnitude | Overflow::AbsSum));
+        if p.ahead {
             let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none()).copied().collect();
             for m in loads {
                 if !(m.shape == Shape::Uniform && self.starts_with(&p, &m)) && !self.speculable(&p, &m) {

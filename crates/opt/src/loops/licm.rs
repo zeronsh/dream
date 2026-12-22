@@ -67,7 +67,7 @@ fn collect_writes(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Writes> {
     Some(w)
 }
 
-fn speculative(mem: Mem) -> Mem {
+pub fn speculative(mem: Mem) -> Mem {
     Mem { align_log2: 0, flags: mem.flags & !(Mem::INVARIANT | Mem::APART), alias: AliasId::NONE }
 }
 

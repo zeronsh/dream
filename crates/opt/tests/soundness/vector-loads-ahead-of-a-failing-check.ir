@@ -1,0 +1,61 @@
+func @nest(v0: ptr, v1: ptr readonly nonnull, v2: ptr, v3: i64, v4: i64, v5: i64) {
+b0:
+  valid v1, v5
+  v6 = iconst.i64 0
+  jump b1(v6)
+b1(v7: i64):
+  v8 = cmp.ult v7, v3
+  br v8, b2, b9
+b2:
+  jump b3(v7)
+b3(v9: i64):
+  v10 = cmp.ult v9, v3
+  br v10, b4, b8
+b4:
+  v11 = iconst.i64 0
+  jump b5(v11)
+b5(v12: i64):
+  v13 = cmp.ult v12, v3
+  br v13, b6, b7
+b6:
+  v14 = iconst.i64 0
+  v15 = ck.umul v9, v3
+  v16 = iconst.i64 1
+  v17 = ck.uadd v12, v16
+  v18 = ck.uadd v15, v17
+  v19 = cmp.ult v18, v5
+  check.bounds v19
+  v20 = addr v0 + v18 * 8 + 0
+  store v14, v20 + 0 align 8
+  v21 = addr v1 + v12 * 8 + 0
+  v22 = load.i64 v21 + 0 align 8
+  v23 = iconst.i64 1
+  v24 = ck.usub v7, v23
+  v25 = ck.umul v24, v3
+  v26 = ck.uadd v25, v12
+  v27 = addr v0 + v26 * 8 + 0
+  store v22, v27 + 0 align 8
+  v28 = iconst.i64 1
+  v29 = add v12, v28
+  jump b5(v29)
+b7:
+  v30 = iconst.i64 1
+  v31 = add v9, v30
+  jump b3(v31)
+b8:
+  v32 = iconst.i64 1
+  v33 = add v7, v32
+  jump b1(v33)
+b9:
+  ret
+}
+
+func @main(v0: ptr) export {
+b0:
+  v1 = iconst.i64 16
+  v2 = iconst.i64 0
+  v3 = iconst.i64 128
+  call @nest(v0, v0, v0, v1, v2, v3)
+  ret
+}
+

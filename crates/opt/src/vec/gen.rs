@@ -1,5 +1,6 @@
 use super::plan::*;
 use crate::loops::edit::*;
+use crate::loops::licm::speculative;
 use crate::loops::poly::Poly;
 use crate::loops::scev::*;
 use dream_base::{FxHashMap, FxHashSet, List, Span};
@@ -535,7 +536,11 @@ impl Gen<'_> {
         }
     }
     fn mem_flags(&self, m: &MemOp) -> Mem {
-        Mem { align_log2: m.mem.align_log2.min(m.ty.bytes().trailing_zeros() as u8), flags: m.mem.flags, alias: m.mem.alias }
+        let more = m.store.is_none() && (self.p.ahead || matches!(m.shape, Shape::Strided { .. }));
+        if more || !self.n.cfg.dominates(m.block, self.p.shape.latch) {
+            return speculative(m.mem);
+        }
+        Mem { align_log2: m.mem.align_log2.min(m.ty.bytes().trailing_zeros() as u8), ..m.mem }
     }
     fn reversed(&mut self, x: Value) -> Value {
         let l = self.f.ty(x).lanes() as u8;
