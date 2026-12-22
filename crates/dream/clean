@@ -1,0 +1,5 @@
+main.dream:14:19: error E0111: there is no `LIMIT` in scope
+    Out.println("{outer! { 1 }}")
+  in the code made by `outer!` (main.dream:3:26):
+    P { size: kept + LIMIT }.size
+1 error; `dream explain E0111` tells more

@@ -150,7 +150,13 @@ impl SourceMap {
         s.is_made() && self.made_range(s).is_some_and(|r| self.quoted_at(r).is_none())
     }
     fn quoted_at(&self, r: Range) -> Span {
-        let origin = r.piece.origin(r.first, r.last);
+        let mut origin = r.piece.origin(r.first, r.last);
+        while let Some(from) = self.made_range(origin).filter(|_| origin.is_made()).map(|r| r.piece.origin(r.first, r.last))
+            && !from.is_none()
+            && from.lo < origin.lo
+        {
+            origin = from;
+        }
         let in_std = self.file_of(origin.lo).is_none_or(|f| self.file(f).module.starts_with("std"));
         if in_std { Span::NONE } else { self.called(origin) }
     }

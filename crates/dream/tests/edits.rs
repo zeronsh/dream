@@ -671,6 +671,19 @@ fn a_branch_taken_over_from_the_last_build_is_as_long_as_in_a_clean_one() {
 }
 
 #[test]
+fn code_made_by_a_macro_inside_of_a_macro_names_the_place_where_it_is_written() {
+    let dir = fresh("edits-made-twice");
+    let macros = "macro inner(input: Tokens) -> Code {\n    quote { quote { let kept = 4\n        P { size: kept + LIMIT }.size } }\n}\n\nmacro outer(input: Tokens) -> Code { inner! {} }\nstruct P { size: u32 }\n";
+    for text in [macros.to_string(), format!("{macros}\nfn main()\n    needs Out\n{{\n    Out.println(\"{{outer! {{ 1 }}}}\")\n}}\n")] {
+        save(&dir, &vec![("main.dream".into(), text)]);
+        let (clean, reused) = (build(&dir, MODES[2], "--no-cache", "clean"), build(&dir, MODES[2], "--cache=store", "program"));
+        assert!(reused == clean, "incremental: {}\nclean: {}", reused.describe(), clean.describe());
+        assert!(!clean.diagnostics.contains("LIMIT") || clean.diagnostics.contains("main.dream:3:26"), "{}", clean.describe());
+    }
+    remove(&dir);
+}
+
+#[test]
 fn an_import_is_suggested_at_the_start_of_the_file_after_any_edit() {
     let dir = fresh("edits-import");
     let start = "struct P { x: i64 }\nfn turn(a: i64) -> i64 { a * 2 }\nfn step(p: P) -> i64 { p.x / 1 }\nfn main()\n    needs Out\n{\n    let p = P { x: 1 }\n    Out.println(\"{step(p)} {turn(3)}\")\n}\n";
