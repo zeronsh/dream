@@ -1,0 +1,49 @@
+struct Pair { a: u8, b: u8 }
+
+fn sum(xs: [u8]) -> u64 {
+    var s = 0u64
+    for x in xs { s += x as u64 }
+    s
+}
+
+fn next(mut count: u32) -> usize {
+    count += 1
+    count as usize * 3
+}
+
+fn order(a: i64, b: i64) -> Ordering { a.cmp(b) }
+
+fn grade(n: i32) -> i32 { if n < 0 { -1 } else if n == 0 { 0 } else { 1 } }
+
+fn kind(n: i32) -> str {
+    let g = grade(n)
+    if g == -1 { "below" } else if g == 0 { "zero" } else { "above" }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let one = args.len as u8
+    var count = 0u32
+    let bytes: Vec<u8> = [one + 6; next(mut count)]
+    let none: Vec<u8> = [one; args.len - 1]
+    let zeros: Vec<u64> = [0u64; 5]
+    let ones: Vec<i32> = [-1i32; 4]
+    let mixed: Vec<u16> = [258u16; 3]
+    let same: Vec<u16> = [0x4141u16; 3]
+    let floats: Vec<f64> = [0.0; 3]
+    let flags: Vec<bool> = [args.len == 1; 9]
+    let pairs: Vec<Pair> = [Pair { a: 3, b: 3 }; 2]
+    Out.println("{bytes.len} {sum(bytes)} {none.len} {count}")
+    Out.println("{zeros:?} {ones:?} {mixed:?} {same:?} {floats:?}")
+    Out.println("{flags:?} {pairs[1].a} {pairs[1].b}")
+    for (a, b) in [(1i64, 2i64), (2, 2), (3, 2)] {
+        let o = order(a, b)
+        Out.println("{o is Less} {o is Equal} {o is Greater} {order(b, a) is Less}")
+    }
+    for n in [-5, 0, 7] {
+        let low = if n < 3 { n } else { 3 }
+        let (x, y) = if n > 0 { (n, low) } else { (low, n) }
+        Out.println("{grade(n)} {kind(n)} {low} {x} {y} {if n != 0 { false } else { true }}")
+    }
+}

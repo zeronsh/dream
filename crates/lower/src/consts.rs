@@ -473,10 +473,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn vec_repeat(&mut self, e: ExprId, l: Lay, dst: Option<Addr>) -> Place {
         let TyKind::Adt(_, args) = l.ty.kind() else { panic!("list of type {}", self.cx.p.ty_str(l.ty)) };
-        let (repeat, mode) = if dream_sema::resolve::is_copy(self.cx.p, args[0]) { (self.cx.lang.vec_repeat, Mode::Read) } else { (self.cx.lang.vec_repeat_clones, Mode::Move) };
+        let copied = dream_sema::resolve::is_copy(self.cx.p, args[0]);
+        let (repeat, mode) = if copied { (self.cx.lang.vec_repeat, Mode::Read) } else { (self.cx.lang.vec_repeat_clones, Mode::Move) };
         let mut ops = vec![];
         order::turns(self.body(), e, &mut |k, _, x| ops.push(self.argument(x, if k == 0 { mode } else { Mode::Read })));
         let out = self.frames[self.fr].out;
+        let elem = self.lay(args[0]);
+        if self.cx.opts.choices && copied && elem.ssa && !elem.zero() && !self.b.dead() {
+            let value = self.settle(ops[0].place, elem);
+            let value = self.read(value, elem);
+            if self.byte_of(&value, elem).is_some() {
+                let n = ops.remove(1);
+                let len = self.read(n.place, n.lay)[0];
+                let v = self.call_def(self.cx.lang.vec_with_len, args, vec![n], l, None, out);
+                let v = Place::Val(self.read(v, l));
+                let (ptr, _, _) = self.elements(v, l);
+                self.fill(ptr, Place::Val(value), elem, len);
+                return v;
+            }
+            ops[0].place = Place::Val(value);
+        }
         self.call_def(repeat, args, ops, l, dst, out)
     }
 
@@ -487,8 +503,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let x = self.settle(x, el);
         if el.ssa {
             let v = self.read(x, el);
-            if let Some(byte) = self.uniform_byte(&v, el) {
-                let b = self.b.iconst(Type::I8, byte as i8 as i64);
+            if let Some(b) = self.byte_of(&v, el) {
                 let size = self.b.i64(el.size as i64);
                 let bytes = self.b.bin(B::Mul, n, size);
                 self.b.emit(Inst::MemSet(ptr, b, bytes, el.align.trailing_zeros() as u8));
@@ -514,6 +529,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.b.loop_end();
         self.b.seal(done);
+    }
+    fn byte_of(&mut self, v: &[Value], el: Lay) -> Option<Value> {
+        match v {
+            [v] if el.size == 1 && self.b.f.ty(*v) == Type::I8 => Some(*v),
+            _ => self.uniform_byte(v, el).map(|byte| self.b.iconst(Type::I8, byte as i8 as i64)),
+        }
     }
     fn uniform_byte(&self, v: &[Value], el: Lay) -> Option<u8> {
         let covered: u32 = el.comps.iter().map(|c| c.ty.bytes()).sum();
