@@ -74,6 +74,12 @@ static uint64_t files(const char *what, size_t reps, const char *folder) {
     }
     else if (IS("load_small")) TIMES free(load(small, &size)), sum += size;
     else if (IS("load_large")) TIMES free(load(large, &size)), sum += size;
+    else if (IS("cat")) TIMES {
+        char *bytes = load(small, &size);
+        fwrite(bytes, 1, size, stdout);
+        fflush(stdout);
+        free(bytes);
+    }
     else if (IS("save_small")) TIMES save(made, "twenty bytes of text", 20);
     else if (IS("save_large")) {
         char *bytes = load(large, &size);

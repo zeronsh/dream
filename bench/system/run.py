@@ -1,4 +1,4 @@
-import argparse, collections, concurrent.futures, json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures, os, pathlib, re, shutil, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -11,8 +11,12 @@ REPS = {
     "create_remove": 10000, "rename": 10000, "folder": 5000, "list": 100, "walk": 40, "read_lines": 8, "write_lines": 8,
     "print_lines": 500000, "error_lines": 40000, "run_true": 40, "start_true": 60, "capture_echo": 40,
     "parallel": 3000, "memory_1m": 200, "memory_64m": 4,
-    "tcp_accept": 1500, "tcp_echo": 3000, "tcp_bulk": 1000, "udp_echo": 4000,
+    "tcp_accept": 1500, "tcp_echo": 3000, "tcp_bulk": 1000, "request": 4000, "cat": 5000, "udp_echo": 4000,
 }
+
+
+START = ["empty", "hello"]
+STARTS = 300
 
 
 def prepare(folder):
@@ -33,6 +37,10 @@ def prepare(folder):
 
 def build(out, dream):
     jobs = [
+        *([dream, "build", "--release", "--no-cache", f"start/{n}.dream", "-o", f"{out}/dream.{n}"] for n in START),
+        *(["gcc", "-O2", "-static", "-nostdlib", "-s", f"start/best_{n}.c", "-o", f"{out}/best.{n}"] for n in START),
+        *(["gcc", "-O2", "-s", f"start/libc_{n}.c", "-o", f"{out}/libc.{n}"] for n in START),
+        *(["rustc", "--edition", "2024", "-O", "-Cstrip=symbols", f"start/{n}.rs", "-o", f"{out}/rust.{n}"] for n in START),
         [dream, "build", "--release", "--no-cache", "system.dream", "-o", f"{out}/dream"],
         ["gcc", "-O2", "-static", "-pthread", "best.c", "-o", f"{out}/best"],
         ["gcc", "-O2", "-pthread", "libc.c", "-o", f"{out}/libc"],
@@ -63,7 +71,7 @@ def calls(program, name, reps, folder, note):
 
 
 def missing(kind, name):
-    return kind == "rust" and name in ("recent", "rand", "map_large")
+    return kind == "rust" and name in ("recent", "rand", "map_large") or kind == "before" and name in ("cat", "request", "recent") or kind != "dream" and name == "request"
 
 
 def measure(out, folder, names, rounds):
@@ -97,6 +105,24 @@ def trace(out, folder, names):
         return dict(zip(jobs, pool.map(one, jobs)))
 
 
+def starts(out, kinds, rounds):
+    rows = {}
+    for name in START:
+        for kind in kinds:
+            program, note, least = f"{out}/{kind}.{name}", f"{out}/note", None
+            if not os.path.exists(program):
+                continue
+            for _ in range(rounds):
+                quiet(["perf", "stat", "-x,", "-r", str(STARTS), "-o", note, "-e", ",".join(EVENTS), program])
+                text = pathlib.Path(note).read_text()
+                new = [float(re.search(rf"^([\d.]+),[^\n]*{e}", text, re.M).group(1)) for e in EVENTS]
+                least = [min(a, b) for a, b in zip(new, least or new)]
+            quiet(["strace", "-f", "-qq", "-o", note, program])
+            asked = collections.Counter(m.group(1) for l in pathlib.Path(note).read_text().splitlines() if (m := re.match(r"\d+ +(\w+)\(", l)))
+            rows.setdefault(f"start {name}", {})[kind] = {"cost": least, "calls": asked, "size": os.path.getsize(program)}
+    return rows
+
+
 def in_words(counts):
     return " ".join(f"{n}{'' if c == 1 else f' x{c:g}'}" for n, c in sorted(counts.items(), key=lambda c: -c[1]))
 
@@ -111,28 +137,35 @@ def main():
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--dream", default=str(ROOT / "target/fastrel/dream"))
     p.add_argument("--folder", default="/dev/shm")
-    p.add_argument("--save")
-    p.add_argument("--against")
+    p.add_argument("--before", help="a program made of system.dream by an earlier compiler")
     options = p.parse_args()
     names = [n for n in REPS if re.search(options.pattern, n)]
-    before = json.loads(pathlib.Path(options.against).read_text()) if options.against else {}
+    if options.before:
+        KINDS.append("before")
     with tempfile.TemporaryDirectory(dir=options.folder) as folder, tempfile.TemporaryDirectory() as out:
         folder = f"{folder}/files"
         prepare(pathlib.Path(folder))
         build(out, options.dream)
+        if options.before:
+            shutil.copy(options.before, f"{out}/before")
+            for name in START:
+                if os.path.exists(f"{options.before}.{name}"):
+                    shutil.copy(f"{options.before}.{name}", f"{out}/before.{name}")
         asked = trace(out, folder, names)
         found = measure(out, folder, names, options.rounds)
+        begun = starts(out, KINDS, options.rounds) if re.search(options.pattern, "start empty start hello") else {}
     rows = {n: {k: {"cost": found[n][k], "calls": asked[k, n]} for k in found[n]} for n in names}
-    if options.save:
-        pathlib.Path(options.save).write_text(json.dumps(rows))
-    ratio = lambda n: rows[n]["dream"]["cost"][3] / max(rows[n]["best"]["cost"][3], 0.1)
+    rows.update(begun)
+    ratio = lambda n: rows[n]["dream"]["cost"][3] / max(rows[n]["best"]["cost"][3], 0.1) if "best" in rows[n] else 0
     print(f"{'operation':<14}{'ns: dream':>10}{'before':>9}{'best C':>9}{'libc':>9}{'rust':>9}{'ratio':>7}{'user i.':>9}{'best C':>8}{'faults':>8}{'best C':>7}  system calls")
-    for n in sorted(names, key=ratio, reverse=True):
+    for n in sorted(rows, key=ratio, reverse=True):
         r = rows[n]
         ns = lambda k: short(r[k]["cost"][3]) if k in r else "-"
-        old = short(before[n]["dream"]["cost"][3]) if n in before else ""
-        d, b = r["dream"], r["best"]
-        print(f"{n:<14}{ns('dream'):>10}{old:>9}{ns('best'):>9}{ns('libc'):>9}{ns('rust'):>9}{ratio(n):>7.2f}{short(d['cost'][0]):>9}{short(b['cost'][0]):>8}{d['cost'][2]:>8.1f}{b['cost'][2]:>7.1f}  {in_words(d['calls'])}")
+        d, b = r["dream"], r.get("best", r["dream"])
+        print(f"{n:<14}{ns('dream'):>10}{ns('before'):>9}{ns('best'):>9}{ns('libc'):>9}{ns('rust'):>9}{ratio(n):>7.2f}{short(d['cost'][0]):>9}{short(b['cost'][0]):>8}{d['cost'][2]:>8.1f}{b['cost'][2]:>7.1f}  {in_words(d['calls'])}")
+        if "size" in d:
+            sizes = " ".join(f"{k} {x['size']}" for k, x in r.items())
+            print(f"{'':<99}bytes of the file: {sizes}")
         for k in KINDS[1:]:
             if k in r and r[k]["calls"] != d["calls"]:
                 print(f"{'':<99}{k}: {in_words(r[k]['calls'])}")

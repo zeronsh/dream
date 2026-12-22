@@ -813,6 +813,14 @@ pub fn least_length_of_name(entry: usize) -> usize {
 }
 
 @inline
+pub fn length_of_name(entry: usize) -> usize {
+    let name = int_to_ptr<u8>(name_of_entry(entry))
+    var len = least_length_of_name(entry)
+    while name.add(len).load() != 0 { len +%= 1 }
+    len
+}
+
+@inline
 pub fn is_left_empty(entry: usize) -> bool {
     on_macos() && int_to_ptr<u64>(entry).load() == 0
 }

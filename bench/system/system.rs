@@ -47,6 +47,11 @@ fn files(what: &str, reps: usize, folder: &str) -> io::Result<u64> {
         },
         "load_small" => for _ in 0..reps { sum += fs::read(&small)?.len() as u64 },
         "load_large" => for _ in 0..reps { sum += fs::read(&large)?.len() as u64 },
+        "cat" => for _ in 0..reps {
+            let mut out = std::io::stdout();
+            out.write_all(&fs::read(&small)?)?;
+            out.flush()?;
+        },
         "save_small" => for _ in 0..reps { fs::write(&made, "twenty bytes of text")? },
         "save_large" => {
             let bytes = fs::read(&large)?;

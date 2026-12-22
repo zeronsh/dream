@@ -1259,14 +1259,13 @@ impl Worker {
             let name_at = int_to_ptr<u8>(sys.name_of_entry(at))
             let number = sys.kind_of_entry(at)
             let inode = int_to_ptr<u64>(at).load()
-            var len = sys.least_length_of_name(at)
+            let len = if sys.is_left_empty(at) { 0 } else { sys.length_of_name(at) }
             let facts = if on_macos() && walk.wants_facts { sys.facts_of_entry(at) } else { 0 }
             if sys.is_left_empty(at) {
                 at +%= size
                 continue
             }
             at +%= size
-            while name_at.add(len).load() != 0 { len +%= 1 }
             if name_at.load() == b'.' && (len == 1 || len == 2 && name_at.add(1).load() == b'.') {
                 continue
             }

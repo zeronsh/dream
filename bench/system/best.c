@@ -174,6 +174,11 @@ static uint64_t files(const char *what, size_t reps, const char *folder) {
         sum += size;
         drop(bytes, size);
     }
+    else if (IS("cat")) TIMES {
+        size_t size = load(small, &bytes);
+        write_all(1, bytes, size);
+        drop(bytes, size);
+    }
     else if (IS("save_small")) TIMES save(made, "twenty bytes of text", 20);
     else if (IS("save_large")) {
         size_t size = load(large, &bytes);

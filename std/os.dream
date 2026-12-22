@@ -1272,12 +1272,13 @@ fn read_entries(fd: usize, mut found: Vec<RawEntry>)
             let entry = at
             at += sys.size_of_entry(entry)
             if sys.is_left_empty(entry) { continue }
-            let name = c_str(sys.name_of_entry(entry))
-            if name == "." || name == ".." { continue }
+            let name_at = int_to_ptr<u8>(sys.name_of_entry(entry))
+            let name = slice_from_raw(name_at, sys.length_of_name(entry))
+            if name == b"." || name == b".." { continue }
             let kind = kind_of_entry(sys.kind_of_entry(entry)) else {
                 kind_at(fd, sys.name_of_entry(entry))
             }
-            found.push(RawEntry { name: name.bytes().to_vec(), kind })
+            found.push(RawEntry { name: name.to_vec(), kind })
         }
         if sys.was_the_end(base, LISTING_BYTES) { return }
     }
@@ -1472,11 +1473,25 @@ pub service Env {
 
 pub struct OsEnv {}
 
+fn value_of(entry: usize, name: [u8]) -> Option<usize> {
+    let text = int_to_ptr<u8>(entry)
+    var i = 0usize
+    while i < name.len {
+        if text.add(i).load() != name[i] { return None }
+        i += 1
+    }
+    if text.add(i).load() == b'=' { Some(entry + i + 1) } else { None }
+}
+
 @root
 impl Env for OsEnv {
     fn get(self, name: str) -> Option<str> {
-        for (key, value) in self.all() {
-            if key == name { return Some(value) }
+        if name.contains('=') || name.contains('\0') { return None }
+        let block = env_block()
+        var i = 0usize
+        while block.add(i).load() != 0 {
+            if value_of(block.add(i).load(), name.bytes()) is Some(at) { return Some(c_str(at)) }
+            i += 1
         }
         None
     }
