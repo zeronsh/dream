@@ -1,4 +1,6 @@
-use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, ptr_set, slice_ptr, thread_ptr}
+use std.intrinsics.{
+    atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, slice_ptr, thread_ptr
+}
 use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{carried, inside, owned}
 use std.rt.panic
@@ -28,6 +30,81 @@ const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
 const LINE: usize = 64
 const LONG: usize = 1024
+const SPARE: usize = 2
+const LARGEST_SPARE: usize = 67108864
+
+fn add_dedicated(first: ptr<usize>, needed: usize, align: usize) -> ptr<u8> {
+    let bytes = (needed + 4095) & ~4095
+    let chunk = map_memory(bytes)
+    let header = int_to_ptr<usize>(chunk)
+    header.store(first.load())
+    header.add(1).store(bytes)
+    header.add(2).store(1)
+    first.store(chunk)
+    int_to_ptr<u8>((chunk + CHUNK_HEADER + align - 1) & ~(align - 1))
+}
+
+@cold
+@noinline
+fn before_dedicated(first: usize, p: ptr<u8>) -> Option<ptr<usize>> {
+    var previous = int_to_ptr<usize>(first)
+    for _ in 0..16 {
+        let chunk = previous.load()
+        if chunk == 0 { break }
+        let header = int_to_ptr<usize>(chunk)
+        if p.address() == chunk + CHUNK_HEADER && header.add(2).load() == 1 {
+            return Some(previous)
+        }
+        previous = header
+    }
+    None
+}
+
+fn grow_dedicated(previous: ptr<usize>, new: usize) -> ptr<u8> {
+    let chunk = previous.load()
+    let bytes = (new + CHUNK_HEADER + 4095) & ~4095
+    let had = int_to_ptr<usize>(chunk).add(1).load()
+    if bytes <= had { return int_to_ptr<u8>(chunk + CHUNK_HEADER) }
+    let moved = remap_memory(chunk, had, bytes)
+    int_to_ptr<usize>(moved).add(1).store(bytes)
+    previous.store(moved)
+    int_to_ptr<u8>(moved + CHUNK_HEADER)
+}
+
+fn drop_dedicated(previous: ptr<usize>) {
+    let header = int_to_ptr<usize>(previous.load())
+    previous.store(header.load())
+    unmap_memory(header.address(), header.add(1).load())
+}
+
+fn before_spare(first: usize) -> Option<ptr<usize>> {
+    var previous = int_to_ptr<usize>(first)
+    for _ in 0..16 {
+        let chunk = previous.load()
+        if chunk == 0 { break }
+        let header = int_to_ptr<usize>(chunk)
+        if header.add(2).load() == SPARE { return Some(previous) }
+        previous = header
+    }
+    None
+}
+
+fn take_dedicated(first: ptr<usize>, needed: usize, align: usize) -> ptr<u8> {
+    if align <= CHUNK_HEADER && before_spare(first.address()) is Some(previous) {
+        int_to_ptr<usize>(previous.load()).add(2).store(1)
+        return grow_dedicated(previous, needed)
+    }
+    add_dedicated(first, needed, align)
+}
+
+fn give_dedicated(first: ptr<usize>, previous: ptr<usize>) {
+    let header = int_to_ptr<usize>(previous.load())
+    if header.add(1).load() > LARGEST_SPARE || before_spare(first.address()) is Some(_) {
+        drop_dedicated(previous)
+    } else {
+        header.add(2).store(SPARE)
+    }
+}
 
 @lang("Arena")
 @sealed
@@ -53,7 +130,7 @@ impl Arena {
         }
         let needed = size + align + CHUNK_HEADER
         if needed > self.step && needed >= DEDICATED && self.chunk != 0 {
-            return self.dedicated(needed, align)
+            return add_dedicated(int_to_ptr<usize>(self.chunk), needed, align)
         }
         let bytes = chunk_size_for(if needed > self.step { needed } else { self.step })
         let chunk = take_chunk(bytes)
@@ -68,40 +145,13 @@ impl Arena {
         self.pos = p + size
         int_to_ptr<u8>(p)
     }
-    fn dedicated(mut self, needed: usize, align: usize) -> ptr<u8> {
-        let bytes = (needed + 4095) & ~4095
-        let chunk = map_memory(bytes)
-        let header = int_to_ptr<usize>(chunk)
-        let current = int_to_ptr<usize>(self.chunk)
-        header.store(current.load())
-        header.add(1).store(bytes)
-        header.add(2).store(1)
-        current.store(chunk)
-        int_to_ptr<u8>((chunk + CHUNK_HEADER + align - 1) & ~(align - 1))
-    }
     fn before_dedicated(self, p: ptr<u8>) -> Option<ptr<usize>> {
-        if self.chunk == 0 { return None }
-        var previous = int_to_ptr<usize>(self.chunk)
-        for _ in 0..16 {
-            let chunk = previous.load()
-            if chunk == 0 { break }
-            let header = int_to_ptr<usize>(chunk)
-            if p.address() == chunk + CHUNK_HEADER && header.add(2).load() == 1 {
-                return Some(previous)
-            }
-            previous = header
-        }
-        None
+        if self.chunk == 0 { None } else { before_dedicated(self.chunk, p) }
     }
     @cold
     fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         if old >= DEDICATED && align <= CHUNK_HEADER && self.before_dedicated(p) is Some(previous) {
-            let chunk = previous.load()
-            let bytes = (new + CHUNK_HEADER + 4095) & ~4095
-            let moved = remap_memory(chunk, int_to_ptr<usize>(chunk).add(1).load(), bytes)
-            int_to_ptr<usize>(moved).add(1).store(bytes)
-            previous.store(moved)
-            return int_to_ptr<u8>(moved + CHUNK_HEADER)
+            return grow_dedicated(previous, new)
         }
         let q = self.alloc(new, align)
         q.copy_from(p, old)
@@ -110,11 +160,7 @@ impl Arena {
     @cold
     @noinline
     fn free_dedicated(mut self, p: ptr<u8>) {
-        if self.before_dedicated(p) is Some(previous) {
-            let header = int_to_ptr<usize>(previous.load())
-            previous.store(header.load())
-            unmap_memory(header.address(), header.add(1).load())
-        }
+        if self.before_dedicated(p) is Some(previous) { drop_dedicated(previous) }
     }
     pub fn reset(mut self) {
         var chunk = self.chunk
@@ -252,6 +298,10 @@ impl SharedArena {
     fn refill(self, slot: ptr<usize>, size: usize, align: usize) -> ptr<u8> {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
         let needed = size + align + CHUNK_HEADER
+        if size >= DEDICATED {
+            atomic_store(self.table.add(1), 1)
+            return take_dedicated(slot.add(4), needed, align)
+        }
         let step = max(slot.add(3).load(), FIRST_CHUNK)
         let bytes = max(step, (needed + 4095) & ~4095)
         let chunk = map_memory(bytes)
@@ -270,6 +320,38 @@ impl SharedArena {
         }
         int_to_ptr<u8>(p)
     }
+    @cold
+    @noinline
+    fn grow_slow(
+        self,
+        slot: ptr<usize>,
+        p: ptr<u8>,
+        old: usize,
+        new: usize,
+        align: usize
+    ) -> ptr<u8> {
+        if old >= DEDICATED &&
+            align <= CHUNK_HEADER &&
+            before_dedicated(slot.add(4).address(), p) is Some(previous)
+        {
+            return grow_dedicated(previous, new)
+        }
+        let q = self.alloc(new, align)
+        q.copy_from(p, old)
+        q
+    }
+    @cold
+    @noinline
+    fn free_dedicated(self, slot: ptr<usize>, p: ptr<u8>) {
+        if before_dedicated(slot.add(4).address(), p) is Some(previous) {
+            give_dedicated(slot.add(4), previous)
+        }
+    }
+    @cold
+    @noinline
+    fn release_dedicated(self) {
+        for i in 0..SHARED_SLOTS { unmap_chunks(self.table.add(12 + i * 8).load()) }
+    }
 }
 
 impl Alloc for SharedArena {
@@ -277,7 +359,8 @@ impl Alloc for SharedArena {
         let slot = self.slot()
         let edge = edge_for(size, align)
         let p = (slot.add(1).load() +% edge) & ~edge
-        if align <= 64 && p <= slot.add(2).load() && size <= slot.add(2).load() - p && p != 0 {
+        let end = slot.add(2).load()
+        if align <= 64 && p <= end && size <= end - p && p != 0 && size < DEDICATED {
             slot.add(1).store(p + size)
             return int_to_ptr<u8>(p)
         }
@@ -290,25 +373,33 @@ impl Alloc for SharedArena {
             slot.add(1).store(at + new)
             return p
         }
-        let q = self.alloc(new, align)
-        q.copy_from(p, old)
-        q
+        self.grow_slow(slot, p, old, new, align)
     }
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
         let slot = self.slot()
-        if p.address() +% size == slot.add(1).load() { slot.add(1).store(p.address()) }
+        if p.address() +% size == slot.add(1).load() {
+            slot.add(1).store(p.address())
+        } else if size >= DEDICATED {
+            self.free_dedicated(slot, p)
+        }
+    }
+}
+
+@noinline
+fn unmap_chunks(first: usize) {
+    var chunk = first
+    while chunk != 0 {
+        let header = int_to_ptr<usize>(chunk)
+        let next = header.load()
+        unmap_memory(chunk, header.add(1).load())
+        chunk = next
     }
 }
 
 impl Release for SharedArena {
     fn release(mut self) {
-        var chunk = self.table.load()
-        while chunk != 0 {
-            let header = int_to_ptr<usize>(chunk)
-            let next = header.load()
-            unmap_memory(chunk, header.add(1).load())
-            chunk = next
-        }
+        unmap_chunks(self.table.load())
+        if self.table.add(1).load() != 0 { self.release_dedicated() }
         unmap_memory(self.table.address(), SHARED_BYTES)
     }
 }
@@ -536,46 +627,56 @@ struct Block {
     mark: u8
 }
 
-fn exercise_blocks()
+fn exercise_blocks(turns: usize, alive: usize, often: usize, longest: usize, step: usize)
     needs Alloc
 {
     var blocks: Vec<Block> = []
     var seed = 12345u64
-    for turn in 0..3000usize {
+    for turn in 0..turns {
         seed = seed *% 6364136223846793005 +% 1442695040888963407
         let pick = (seed >> 33) as usize
-        let size = 1 + pick % if turn % 50 == 0 { 100000 } else { 300 }
+        let size = 1 + pick % if turn % often == 0 { longest } else { 300 }
         let mark = (turn % 251) as u8
-        if blocks.len < 64 {
+        if blocks.len < alive {
             let at = Alloc.alloc(size, 8)
             ptr_set(at, mark, size)
             blocks.push(Block { at, size, mark })
             continue
         }
         let old = blocks.swap_remove(pick % blocks.len)
-        for i in 0..old.size { expect old.at.add(i).load() == old.mark }
+        for i in (0..old.size).step_by(step) { expect old.at.add(i).load() == old.mark }
         if turn % 3 == 0 {
             Alloc.free(old.at, old.size, 8)
         } else {
             let at = Alloc.grow(old.at, old.size, old.size + size, 8)
-            for i in 0..old.size { expect at.add(i).load() == old.mark }
+            for i in (0..old.size).step_by(step) { expect at.add(i).load() == old.mark }
             ptr_set(at, mark, old.size + size)
             blocks.push(Block { at, size: old.size + size, mark })
         }
     }
     for b in blocks {
-        for i in 0..b.size { expect b.at.add(i).load() == b.mark }
+        for i in (0..b.size).step_by(step) { expect b.at.add(i).load() == b.mark }
     }
 }
 
 test "blocks of a heap never overlap" {
     provide Alloc = Heap {}
-    exercise_blocks()
+    exercise_blocks(3000, 64, 50, 100000, 1)
 }
 
 test "blocks of an arena never overlap" {
     provide Alloc = Arena(1.kib)
-    exercise_blocks()
+    exercise_blocks(3000, 64, 50, 100000, 1)
+}
+
+test "long blocks of shared arenas and arenas never overlap" {
+    {
+        provide Alloc = SharedArena.new()
+        exercise_blocks(3000, 64, 50, 100000, 1)
+        exercise_blocks(2000, 24, 5, 3000000, 1021)
+    }
+    provide Alloc = Arena(1.kib)
+    exercise_blocks(2000, 24, 5, 3000000, 1021)
 }
 
 test "arenas inside arenas" {
@@ -608,3 +709,27 @@ test "threads allocate from one arena" {
     let texts = sizes.par_map(|n| { let text: String = "<{n}>"; text })
     expect texts[2999] == "<2999>" && texts[0] == "<0>"
 }
+
+test "a long block of a shared arena grows where it is and is given back" {
+    let sizes: Vec<usize> = [300000, 10, 500000, 200000, 7, 400000]
+    provide Alloc = SharedArena.new()
+    var lists = sizes.par_map(|n| {
+        var list: Vec<usize> = []
+        var other: Vec<usize> = []
+        for i in 0..n {
+            list.push(n + i)
+            if i % 3 == 0 { other.push(i) }
+        }
+        for i in 0..other.len { if other[i] != i * 3 { list.clear() } }
+        list
+    })
+    for i in 0..lists.len {
+        for k in 0..200000 { lists[i].push(k) }
+        let n = sizes[i]
+        expect lists[i].len == n + 200000
+        for k in 0..n { if lists[i][k] != n + k { fail_here(k) } }
+        for k in 0..200000 { if lists[i][n + k] != k { fail_here(k) } }
+    }
+}
+
+fn fail_here(at: usize) { panic("wrong at {at}") }
