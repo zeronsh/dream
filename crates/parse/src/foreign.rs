@@ -118,18 +118,18 @@ impl Parser<'_> {
         if self.i >= n { self.token_at(self.i - n) } else { self.eof }
     }
     fn line_start(&self, i: usize) -> usize {
-        let mut i = i.min(self.toks.len() - 1);
-        while i > 0 && !self.toks[i].nl {
-            i -= 1;
-        }
-        i
+        let from = i.min(self.toks.len() - 1);
+        let (known, start) = self.last_line.get();
+        let stop = if known <= from { known } else { 0 };
+        let line = self.toks[stop + 1..from + 1].iter().rposition(|t| t.nl).map_or(if stop == 0 { 0 } else { start }, |k| stop + 1 + k);
+        self.last_line.set((from, line));
+        line
     }
     fn enclosing_brace(&self, i: usize) -> usize {
         self.toks[..i].iter().rposition(|t| t.kind == LBrace && t.close_index() > i).unwrap_or(0)
     }
     fn mention_once(&mut self, scope: usize, d: Diag) {
-        if !self.mentioned.iter().any(|(s, m)| *s == scope && *m == d.msg) {
-            self.mentioned.push((scope, d.msg.clone()));
+        if self.mentioned.insert((scope, d.msg.clone())) {
             self.last_error = Some(d.span.lo);
             self.diags.push(d);
         }
