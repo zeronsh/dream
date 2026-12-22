@@ -1,0 +1,74 @@
+type Row = [u32; 6]
+
+enum Shape {
+    Wide(Row)
+    Narrow(u32)
+}
+
+struct Holder {
+    row: Row
+    extra: u32
+}
+
+impl Holder {
+    fn bump(move self) -> u32 {
+        var me = move self
+        me.row[0] += 1
+        me.row[0]
+    }
+}
+
+fn consume(move s: Shape) -> u32 {
+    match move s {
+        Wide(mut r) => {
+            r[0] += 1
+            r[0]
+        }
+        Narrow(n) => n
+    }
+}
+
+fn main() needs Out, Alloc {
+    let row: Row = [1, 2, 3, 4, 5, 6]
+    let shape = Shape.Wide(row)
+    Out.println("{consume(shape)} {row[0]}")
+    match move shape {
+        Wide(mut r) => {
+            r[0] = 50
+            Out.println("{r[0]}")
+        }
+        Narrow(_) => {}
+    }
+    if shape is Wide(r) { Out.println("{r[0]}") }
+    let rows = [row, row]
+    for mut r in move rows {
+        r[0] += 9
+        Out.println("{r[0]}")
+    }
+    Out.println("{rows[0][0]} {rows[1][0]}")
+    let holder = Holder { row, extra: 1 }
+    Out.println("{holder.bump()} {holder.bump()} {holder.row[0]}")
+    let counter = row
+    let next = move || {
+        var counter = counter
+        counter[0] += 1
+        counter[0]
+    }
+    Out.println("{next()} {next()} {counter[0]}")
+    let list: Vec<Row> = [row, row]
+    var first = list[0]
+    first[0] = 7
+    Out.println("{list[0][0]} {first[0]}")
+    let Holder { row: mut inner, extra } = move holder
+    inner[0] = 70 + extra
+    Out.println("{holder.row[0]} {inner[0]}")
+    if Some(holder) is Some(mut h) {
+        h.row[0] = 80
+        Out.println("{holder.row[0]} {h.row[0]}")
+    }
+    var picked = if holder.extra == 1 { row } else { inner }
+    picked[0] = 90
+    var blocked = { row }
+    blocked[1] = 91
+    Out.println("{row[0]} {row[1]} {picked[0]} {blocked[1]}")
+}

@@ -1,0 +1,123 @@
+struct Grid {
+    cells: [u32; 6]
+    name: str
+}
+
+struct Pair {
+    left: Grid
+    right: Grid
+}
+
+fn grid(first: u32) -> Grid { Grid { cells: [first, 0, 0, 0, 0, 0], name: "grid" } }
+
+fn from_parameter(a: [u32; 6]) -> u32 {
+    var b = a
+    b[0] = 100
+    b[0] + a[0]
+}
+
+fn owned(move a: [u32; 6]) -> u32 {
+    var b = move a
+    b[0] += 1
+    b[0]
+}
+
+fn owned_grid(move g: Grid) -> u32 {
+    var h = move g
+    h.cells[1] = 50
+    h.cells[1]
+}
+
+fn changed(mut a: [u32; 6]) -> [u32; 6] {
+    let before = a
+    a[0] += 5
+    before
+}
+
+fn swapped(a: Pair) -> Pair { Pair { left: a.right, right: a.left } }
+
+fn keep(mut into: Vec<[u32; 6]>, a: [u32; 6])
+    needs Alloc
+{
+    into.push(a)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var a = [1u32, 2, 3, 4, 5, 6]
+    Out.println("{from_parameter(a)} {a[0]}")
+    Out.println("{owned(a)} {a[0]}")
+    let old = changed(mut a)
+    Out.println("{old[0]} {a[0]}")
+
+    var g = grid(7)
+    var h = g
+    h.cells[0] = 9
+    g.cells[1] = 3
+    Out.println("{g.cells[0]} {g.cells[1]} {h.cells[0]} {h.cells[1]}")
+    Out.println("{owned_grid(g)} {g.cells[1]}")
+
+    let snapshot = g
+    g.cells[2] = 77
+    Out.println("{snapshot.cells[2]} {g.cells[2]}")
+
+    var p = Pair { left: g, right: h }
+    p.left.cells[0] = 1000
+    Out.println("{g.cells[0]} {p.left.cells[0]} {p.right.cells[0]}")
+    p = swapped(p)
+    Out.println("{p.left.cells[0]} {p.right.cells[0]}")
+    p.left = p.right
+    p.right.cells[0] = 5
+    Out.println("{p.left.cells[0]} {p.right.cells[0]}")
+
+    var rows = [a, a, a]
+    rows[1][0] = 42
+    var row = rows[1]
+    row[0] += 1
+    Out.println("{rows[0][0]} {rows[1][0]} {row[0]} {a[0]}")
+    rows[2] = rows[1]
+    rows[1][0] = 0
+    Out.println("{rows[2][0]}")
+
+    var kept: Vec<[u32; 6]> = []
+    for i in 0..3u32 {
+        a[0] = i
+        keep(mut kept, a)
+    }
+    Out.println("{kept[0][0]} {kept[1][0]} {kept[2][0]}")
+    var last = kept[2]
+    last[0] = 8
+    for k in kept {
+        var mine = k
+        mine[0] += 10
+        Out.println("{mine[0]} {k[0]}")
+    }
+
+    var maybe = Some(a)
+    if maybe is Some(inside) {
+        var mine = inside
+        mine[0] = 99
+        Out.println("{mine[0]}")
+    }
+    match maybe {
+        Some(inside) => {
+            maybe = None
+            Out.println("{inside[0]} {maybe.is_none()}")
+        }
+        None => {}
+    }
+    let (first, second) = (a, a)
+    a[0] = 500
+    Out.println("{first[0]} {second[0]} {a[0]}")
+    var both = (a, h)
+    both.0[0] = 1
+    both.1.cells[0] = 2
+    Out.println("{a[0]} {h.cells[0]} {both.0[0]} {both.1.cells[0]}")
+    let change = |x: u32| {
+        var local = a
+        local[0] += x
+        local[0]
+    }
+    Out.println("{change(1)} {change(2)} {a[0]}")
+}

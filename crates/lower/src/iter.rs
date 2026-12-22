@@ -22,7 +22,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let c = Consumer { id, pat, body };
         match source {
             IterSource::Range => self.for_range(c, iter),
-            IterSource::Slice | IterSource::Array => self.for_elements(c, iter, mode == Mode::Move),
+            IterSource::Slice | IterSource::Array => {
+                let adopts = self.adopts(iter, mode);
+                self.for_elements(c, iter, adopts)
+            }
             IterSource::Generator | IterSource::Next { .. } => {
                 let l = self.lay_of(iter);
                 let p = if self.is_place(iter) { self.place(iter) } else { self.eval(iter, None) };

@@ -252,7 +252,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Match { scrut, mode, arms } => {
                 let d = self.error_dst(l, dst);
                 let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
-                self.match_arms(p, sl, arms, l, d, mode == Mode::Move)
+                let adopts = self.adopts(scrut, mode);
+                self.match_arms(p, sl, arms, l, d, adopts)
             }
             ExprKind::Loop { id, body: inner } => {
                 let d = self.error_dst(l, dst);
@@ -488,9 +489,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.through(p, l)
     }
-    fn leaves_original(&mut self, e: ExprId) -> bool {
+    pub fn adopts(&mut self, e: ExprId, mode: Mode) -> bool {
         let t = self.type_of(e);
-        self.is_place(e) && dream_sema::resolve::is_copy(self.cx.p, t)
+        mode == Mode::Move && !dream_sema::resolve::is_copy(self.cx.p, t)
     }
     pub fn is_place(&mut self, e: ExprId) -> bool {
         match self.kind(e) {
@@ -842,7 +843,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 self.with_scratch(init, |s| {
                     let l = s.lay_of(init);
-                    let adopts = mode == Mode::Read || !s.leaves_original(init);
+                    let adopts = s.adopts(init, mode);
                     if els.is_none() {
                         let p = s.eval(init, None);
                         if !s.b.dead() {
