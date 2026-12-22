@@ -980,6 +980,10 @@ impl Asm {
     pub fn push_rm(&mut self, rm: impl Into<Rm>) {
         self.legacy(0xff, Sz::D, ByteRegs::None, 6, rm.into(), 0, 0);
     }
+    #[inline]
+    pub fn pop_rm(&mut self, rm: impl Into<Rm>) {
+        self.legacy(0x8f, Sz::D, ByteRegs::None, 0, rm.into(), 0, 0);
+    }
     pub fn push_imm(&mut self, imm: i32) {
         let mut c = self.begin();
         unsafe {

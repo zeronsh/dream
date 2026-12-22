@@ -1,0 +1,1 @@
+../../fast/tests/fuzz.rs

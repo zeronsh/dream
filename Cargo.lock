@@ -49,6 +49,8 @@ name = "dream-codegen"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+ "dream-fast",
+ "dream-interp",
  "dream-ir",
  "dream-x64",
 ]

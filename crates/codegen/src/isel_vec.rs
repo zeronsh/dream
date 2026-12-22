@@ -1,0 +1,1320 @@
+use crate::isel::*;
+use crate::isel_scalar::part_bytes_exact;
+use crate::mir::*;
+use dream_ir::*;
+use dream_x64::asm::{Alu, Cond, VShift, Vop, vop};
+
+fn width(ty: Type) -> u8 {
+    if ty.bytes() > 16 { 32 } else { 16 }
+}
+
+pub fn lane_op(ops: [Vop; 4], sb: u32) -> Vop {
+    ops[sb.trailing_zeros() as usize]
+}
+pub const VADD: [Vop; 4] = [vop::VPADDB, vop::VPADDW, vop::VPADDD, vop::VPADDQ];
+pub const VSUB: [Vop; 4] = [vop::VPSUBB, vop::VPSUBW, vop::VPSUBD, vop::VPSUBQ];
+pub const VCMPEQ: [Vop; 4] = [vop::VPCMPEQB, vop::VPCMPEQW, vop::VPCMPEQD, vop::VPCMPEQQ];
+pub const VCMPGT: [Vop; 4] = [vop::VPCMPGTB, vop::VPCMPGTW, vop::VPCMPGTD, vop::VPCMPGTQ];
+const VBROADCAST: [Vop; 4] = [vop::VPBROADCASTB, vop::VPBROADCASTW, vop::VPBROADCASTD, vop::VPBROADCASTQ];
+
+fn float_op(o: BinOp, ty: Type) -> Vop {
+    let k = (ty.scalar() == Type::F64) as usize + 2 * !ty.is_vector() as usize;
+    match o {
+        BinOp::FAdd => [vop::VADDPS, vop::VADDPD, vop::VADDSS, vop::VADDSD][k],
+        BinOp::FSub => [vop::VSUBPS, vop::VSUBPD, vop::VSUBSS, vop::VSUBSD][k],
+        BinOp::FMul => [vop::VMULPS, vop::VMULPD, vop::VMULSS, vop::VMULSD][k],
+        BinOp::FDiv => [vop::VDIVPS, vop::VDIVPD, vop::VDIVSS, vop::VDIVSD][k],
+        BinOp::FMin => [vop::VMINPS, vop::VMINPD, vop::VMINSS, vop::VMINSD][k],
+        BinOp::FMax => [vop::VMAXPS, vop::VMAXPD, vop::VMAXSS, vop::VMAXSD][k],
+        _ => unreachable!(),
+    }
+}
+pub fn b1_op(o: BinOp) -> Option<BinOp> {
+    use BinOp::*;
+    Some(match o {
+        Add | Sub | Xor => Xor,
+        And | Mul | UMin | SMax => And,
+        Or | UMax | SMin | UAddSat | SAddSat => Or,
+        AndNot | USubSat | SSubSat => AndNot,
+        _ => return None,
+    })
+}
+fn int_op(o: BinOp, sb: u32) -> Option<Vop> {
+    use BinOp::*;
+    let z = Vop(0);
+    let t = match o {
+        Add => VADD,
+        Sub => VSUB,
+        Mul => [z, vop::VPMULLW, vop::VPMULLD, z],
+        And => [vop::VPAND; 4],
+        Or => [vop::VPOR; 4],
+        Xor => [vop::VPXOR; 4],
+        SMin => [vop::VPMINSB, vop::VPMINSW, vop::VPMINSD, z],
+        SMax => [vop::VPMAXSB, vop::VPMAXSW, vop::VPMAXSD, z],
+        UMin => [vop::VPMINUB, vop::VPMINUW, vop::VPMINUD, z],
+        UMax => [vop::VPMAXUB, vop::VPMAXUW, vop::VPMAXUD, z],
+        SAddSat => [vop::VPADDSB, vop::VPADDSW, z, z],
+        SSubSat => [vop::VPSUBSB, vop::VPSUBSW, z, z],
+        UAddSat => [vop::VPADDUSB, vop::VPADDUSW, z, z],
+        USubSat => [vop::VPSUBUSB, vop::VPSUBUSW, z, z],
+        SMulHi => [z, vop::VPMULHW, z, z],
+        UMulHi => [z, vop::VPMULHUW, z, z],
+        _ => [z; 4],
+    };
+    let v = lane_op(t, sb);
+    if v == z { None } else { Some(v) }
+}
+
+impl Isel<'_> {
+    pub fn v2(&mut self, op: Vop, w: u8, d: VReg, s: VReg) {
+        self.push(MInst { vop: op, ..MInst::new(Op::V2, w) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);
+    }
+    pub fn v2i(&mut self, op: Vop, w: u8, d: VReg, s: VReg, imm: u8) {
+        self.push(MInst { vop: op, imm: imm as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::V2, w) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);
+    }
+    pub fn v2m(&mut self, op: Vop, w: u8, d: VReg, s: Src) {
+        self.push_vrm(MInst { vop: op, ..MInst::new(Op::V2, w) }, &[Opnd::reg(d)], &[], s);
+    }
+    pub fn v3(&mut self, op: Vop, w: u8, d: VReg, a: VReg, b: VReg) {
+        self.v3m(op, w, d, a, Src::R(b));
+    }
+    pub fn v3m(&mut self, op: Vop, w: u8, d: VReg, a: VReg, b: Src) {
+        self.push_vrm(MInst { vop: op, ..MInst::new(Op::V3, w) }, &[Opnd::reg(d)], &[Opnd::reg(a)], b);
+    }
+    pub fn v3i(&mut self, op: Vop, w: u8, d: VReg, a: VReg, b: VReg, imm: u8) {
+        self.push_vrm(MInst { vop: op, imm: imm as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, w) }, &[Opnd::reg(d)], &[Opnd::reg(a)], Src::R(b));
+    }
+    pub fn v4(&mut self, op: Vop, w: u8, d: VReg, a: VReg, b: VReg, m: VReg) {
+        self.push(MInst { vop: op, ..MInst::new(Op::V4, w) }, &[Opnd::reg(d)], &[Opnd::reg(a), Opnd::reg(b), Opnd::reg(m)]);
+    }
+    pub fn vshift(&mut self, s: VShift, w: u8, d: VReg, a: VReg, n: u8) {
+        self.push(MInst { sub: s as u8, imm: n as i32, ..MInst::new(Op::VShift, w) }, &[Opnd::reg(d)], &[Opnd::reg(a)]);
+    }
+    fn mem_width(i: &MInst) -> u8 {
+        let scalar_pp = i.vop.0 >> 10 & 3 >= 2;
+        let map = i.vop.0 >> 8 & 3;
+        match (map, i.vop.0 as u8) {
+            (1, 0x51 | 0x58 | 0x59 | 0x5c..=0x5f | 0xc2) if scalar_pp => if i.vop.0 >> 10 & 3 == 2 { 4 } else { 8 },
+            (1, 0x2a..=0x2f) => if i.vop.0 >> 10 & 3 == 2 || i.vop.0 >> 10 & 3 == 0 { 4 } else { 8 },
+            (3, 0x0a) => 4,
+            (3, 0x0b) => 8,
+            (2, 0x20..=0x25 | 0x30..=0x35 | 0x18 | 0x19 | 0x1a | 0x5a | 0x58 | 0x59 | 0x78 | 0x79) => 0,
+            (1, 0x6e | 0x7e | 0x12 | 0x16 | 0x10 | 0xe6 | 0x5a) => 0,
+            (3, 0x18 | 0x38 | 0x20..=0x22) | (1, 0xc4 | 0xd7 | 0x50) => 0,
+            (1, 0xd1..=0xd3 | 0xe1 | 0xe2 | 0xf1..=0xf3) => 16,
+            _ => i.size,
+        }
+    }
+    pub fn push_vrm(&mut self, i: MInst, defs: &[Opnd], uses: &[Opnd], s: Src) {
+        match s {
+            Src::R(b) => {
+                let n = Self::mem_width(&i);
+                let o = if n != 0 && self.out.vregs[b].bytes >= n { Opnd::mem_ok(b) } else { Opnd::reg(b) };
+                let mut u = [Opnd::reg(VReg::NONE); 4];
+                u[..uses.len()].copy_from_slice(uses);
+                u[uses.len()] = o;
+                self.push(i, defs, &u[..uses.len() + 1]);
+            }
+            Src::M(m) => self.push_mem(MInst { flags: i.flags | MInst::READS, ..i }, defs, uses, m),
+            Src::I(_) => unreachable!(),
+        }
+    }
+    pub fn vrm(&mut self, v: Value, bytes: u8) -> Src {
+        if self.ty(v).bytes() == bytes as u32 && (bytes < 16 || self.ty(v).bytes() >= 16) { self.rm(v) } else { Src::R(self.reg(v)) }
+    }
+    fn vrm_part(&mut self, v: Value, k: u32) -> Src {
+        let ty = self.ty(v);
+        if ty.bytes() == 16 || ty.bytes() == 32 {
+            return self.rm(v);
+        }
+        Src::R(self.part(v, k))
+    }
+    pub fn splat_bytes(&mut self, pattern: &[u8], w: u8) -> VReg {
+        let data: Vec<u8> = pattern.iter().copied().cycle().take(w as usize).collect();
+        self.rodata(&data)
+    }
+
+    pub fn vload_bytes(&mut self, d: VReg, bytes: u32, am: Am, flags: u8) {
+        let op = match bytes {
+            1 | 2 => {
+                let t = self.gpr();
+                self.push_mem(MInst { flags, ..MInst::new(Op::Movzx, bytes as u8) }, &[Opnd::reg(t)], &[], am);
+                return self.v2(vop::VMOVD, 16, d, t);
+            }
+            4 => vop::VMOVSS,
+            8 => vop::VMOVSD,
+            16 | 32 => vop::VMOVUPS,
+            _ => unreachable!(),
+        };
+        self.push_mem(MInst { vop: op, flags, ..MInst::new(Op::V2, bytes.max(16) as u8) }, &[Opnd::reg(d)], &[], am);
+    }
+    pub fn vstore_bytes(&mut self, v: VReg, bytes: u8, am: Am) {
+        let op = match bytes {
+            1 | 2 => {
+                let t = self.gpr();
+                self.vstore_reg(vop::VMOVD_ST, 16, t, v);
+                return self.store_reg(bytes, t, am);
+            }
+            4 => vop::VMOVSS_ST,
+            8 => vop::VMOVSD_ST,
+            _ => vop::VMOVUPS_ST,
+        };
+        self.vstore_op(op, bytes.max(16), v, am, None);
+    }
+    fn vstore_op(&mut self, op: Vop, w: u8, v: VReg, am: Am, imm: Option<u8>) {
+        let flags = MInst::WRITES | if imm.is_some() { MInst::HAS_IMM } else { 0 };
+        self.push_mem(MInst { vop: op, flags, imm: imm.unwrap_or(0) as i32, ..MInst::new(Op::VStore, w) }, &[], &[Opnd::reg(v)], am);
+    }
+    pub fn vstore_reg(&mut self, op: Vop, w: u8, d: VReg, s: VReg) {
+        self.push(MInst { vop: op, ..MInst::new(Op::VStore, w) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);
+    }
+    fn vextract(&mut self, op: Vop, w: u8, d: VReg, s: VReg, imm: u8) {
+        self.push(MInst { vop: op, flags: MInst::HAS_IMM, imm: imm as i32, ..MInst::new(Op::VStore, w) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);
+    }
+    fn high_half(&mut self, s: VReg) -> VReg {
+        let d = self.vec(16);
+        self.vextract(vop::VEXTRACTI128_ST, 32, d, s, 1);
+        d
+    }
+    pub fn vec_store(&mut self, v: Value, p: Value, off: i32, m: Mem) {
+        let ty = self.ty(v);
+        if !m.has(Mem::VOLATILE)
+            && let Some(Inst::Extract(x, 0)) = self.def(v)
+            && !self.needed(v)
+        {
+            let s = self.reg(x);
+            let am = self.amode(p, off);
+            return self.vstore_bytes(s, ty.bytes() as u8, am);
+        }
+        let regs: Vec<VReg> = (0..parts_of(ty)).map(|k| self.part(v, k)).collect();
+        let am = self.amode(p, off);
+        let n = part_bytes_exact(ty) as u8;
+        for (k, r) in regs.into_iter().enumerate() {
+            let am = am.offset(32 * k as i32);
+            if m.has(Mem::NONTEMPORAL) && n >= 16 && 1u32 << m.align_log2 >= n as u32 {
+                self.vstore_op(vop::VMOVNTPS_ST, n, r, am, None);
+            } else {
+                self.vstore_bytes(r, n, am);
+            }
+        }
+    }
+
+    pub fn vec_bin(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
+        let ty = self.ty(a);
+        let w = width(ty);
+        let sb = ty.scalar_bytes();
+        let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
+        let (a, b) = if (o.commutative() && self.load_foldable(a).is_some()) && self.load_foldable(b).is_none() { (b, a) } else { (a, b) };
+        let shift_count = if matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr) { self.splat_const(b) } else { None };
+        for k in 0..parts_of(ty) {
+            let d = self.part(r, k);
+            let x = self.part(a, k);
+            if let Some(n) = shift_count {
+                self.shift_const(o, sb, w, d, x, (n as u32 & (sb * 8 - 1)) as u8);
+                continue;
+            }
+            if o.is_float() && o != BinOp::FCopysign {
+                let y = if ty.is_vector() { self.vrm_part(b, k) } else { self.vrm(b, sb as u8) };
+                self.v3m(float_op(o, ty), w, d, x, y);
+                continue;
+            }
+            if let Some(op) = int_op(o, sb) {
+                let y = self.vrm_part(b, k);
+                self.v3m(op, w, d, x, y);
+                continue;
+            }
+            let y = self.part(b, k);
+            self.lanes(o, sb, w, d, x, y);
+        }
+    }
+    pub fn splat_const(&self, v: Value) -> Option<i64> {
+        match self.def(v)? {
+            Inst::Splat(_, x) => self.iconst(x),
+            Inst::Vconst(ty, c) => {
+                let n = ty.scalar_bytes() as usize;
+                let data = &self.f.consts[c];
+                let first = &data[..n];
+                if !data.chunks(n).all(|l| l == first) {
+                    return None;
+                }
+                let mut b = [0u8; 8];
+                b[..n].copy_from_slice(first);
+                Some(i64::from_le_bytes(b))
+            }
+            _ => None,
+        }
+    }
+    fn shift_const(&mut self, o: BinOp, sb: u32, w: u8, d: VReg, x: VReg, n: u8) {
+        if n == 0 {
+            return self.copy(d, x);
+        }
+        let k = match (o, sb) {
+            (BinOp::Shl, 2) => VShift::Wll,
+            (BinOp::Shl, 4) => VShift::Dll,
+            (BinOp::Shl, 8) => VShift::Qll,
+            (BinOp::LShr, 2) => VShift::Wrl,
+            (BinOp::LShr, 4) => VShift::Drl,
+            (BinOp::LShr, 8) => VShift::Qrl,
+            (BinOp::AShr, 2) => VShift::Wra,
+            (BinOp::AShr, 4) => VShift::Dra,
+            (BinOp::Shl, 1) if n == 1 => return self.v3(vop::VPADDB, w, d, x, x),
+            (BinOp::Shl, 1) => {
+                let t = self.vec(w);
+                self.vshift(VShift::Wll, w, t, x, n);
+                let m = self.splat_bytes(&[0xffu8 << n], w);
+                return self.v3(vop::VPAND, w, d, t, m);
+            }
+            (BinOp::LShr, 1) => {
+                let t = self.vec(w);
+                self.vshift(VShift::Wrl, w, t, x, n);
+                let m = self.splat_bytes(&[0xffu8 >> n], w);
+                return self.v3(vop::VPAND, w, d, t, m);
+            }
+            (BinOp::AShr, _) => {
+                if n as u32 == sb * 8 - 1 {
+                    let z = self.constant(Remat::Zero, w);
+                    return self.v3(lane_op(VCMPGT, sb), w, d, z, x);
+                }
+                let (t, u) = (self.vec(w), self.vec(w));
+                self.shift_const(BinOp::LShr, sb, w, t, x, n);
+                let m = if sb == 1 { vec![0x80u8 >> n] } else { (1u64 << (63 - n)).to_le_bytes().to_vec() };
+                let m = self.splat_bytes(&m, w);
+                self.v3(vop::VPXOR, w, u, t, m);
+                return self.v3(lane_op(VSUB, sb), w, d, u, m);
+            }
+            _ => unreachable!(),
+        };
+        self.vshift(k, w, d, x, n);
+    }
+    pub fn lanes(&mut self, o: BinOp, sb: u32, w: u8, d: VReg, x: VReg, y: VReg) {
+        if let Some(op) = int_op(o, sb) {
+            return self.v3(op, w, d, x, y);
+        }
+        match (o, sb) {
+            (BinOp::AndNot, _) => self.v3(vop::VPANDN, w, d, y, x),
+            (BinOp::FCopysign, _) => {
+                let (lo, hi) = if sb == 4 { (0x7fff_ffffu32.to_le_bytes().to_vec(), 0x8000_0000u32.to_le_bytes().to_vec()) } else { ((i64::MAX as u64).to_le_bytes().to_vec(), (1u64 << 63).to_le_bytes().to_vec()) };
+                let (lo, hi) = (self.splat_bytes(&lo, w), self.splat_bytes(&hi, w));
+                let (t, u) = (self.vec(w), self.vec(w));
+                self.v3(vop::VANDPS, w, t, x, lo);
+                self.v3(vop::VANDPS, w, u, y, hi);
+                self.v3(vop::VORPS, w, d, t, u);
+            }
+            (BinOp::Shl, 4) => self.masked_vshift(vop::VPSLLVD, 31, sb, w, d, x, y),
+            (BinOp::Shl, 8) => self.masked_vshift(vop::VPSLLVQ, 63, sb, w, d, x, y),
+            (BinOp::LShr, 4) => self.masked_vshift(vop::VPSRLVD, 31, sb, w, d, x, y),
+            (BinOp::LShr, 8) => self.masked_vshift(vop::VPSRLVQ, 63, sb, w, d, x, y),
+            (BinOp::AShr, 4) => self.masked_vshift(vop::VPSRAVD, 31, sb, w, d, x, y),
+            (BinOp::Mul, 1) => {
+                let (e, a1, b1, o1, em) = (self.vec(w), self.vec(w), self.vec(w), self.vec(w), self.vec(w));
+                let lo = self.splat_bytes(&[0xff, 0], w);
+                self.v3(vop::VPMULLW, w, e, x, y);
+                self.v3(vop::VPAND, w, em, e, lo);
+                self.vshift(VShift::Wrl, w, a1, x, 8);
+                self.v3(vop::VPANDN, w, b1, lo, y);
+                self.v3(vop::VPMULLW, w, o1, a1, b1);
+                self.v3(vop::VPOR, w, d, em, o1);
+            }
+            (BinOp::Mul, 8) => {
+                let t: [VReg; 7] = std::array::from_fn(|_| self.vec(w));
+                self.v3(vop::VPMULUDQ, w, t[0], x, y);
+                self.vshift(VShift::Qrl, w, t[1], x, 32);
+                self.v3(vop::VPMULUDQ, w, t[2], t[1], y);
+                self.vshift(VShift::Qrl, w, t[3], y, 32);
+                self.v3(vop::VPMULUDQ, w, t[4], x, t[3]);
+                self.v3(vop::VPADDQ, w, t[5], t[2], t[4]);
+                self.vshift(VShift::Qll, w, t[6], t[5], 32);
+                self.v3(vop::VPADDQ, w, d, t[0], t[6]);
+            }
+            (BinOp::SMulHi | BinOp::UMulHi, 4) => {
+                let op = if o == BinOp::SMulHi { vop::VPMULDQ } else { vop::VPMULUDQ };
+                let t: [VReg; 5] = std::array::from_fn(|_| self.vec(w));
+                self.v3(op, w, t[0], x, y);
+                self.vshift(VShift::Qrl, w, t[1], x, 32);
+                self.vshift(VShift::Qrl, w, t[2], y, 32);
+                self.v3(op, w, t[3], t[1], t[2]);
+                self.vshift(VShift::Qrl, w, t[4], t[0], 32);
+                self.v3i(vop::VPBLENDD, w, d, t[4], t[3], 0xaa);
+            }
+            _ => panic!("vector {o} on {}-byte lanes must be expanded", sb),
+        }
+    }
+    fn masked_vshift(&mut self, op: Vop, m: u8, sb: u32, w: u8, d: VReg, x: VReg, n: VReg) {
+        let mut pat = vec![0u8; sb as usize];
+        pat[0] = m;
+        let k = self.splat_bytes(&pat, w);
+        let t = self.vec(w);
+        self.v3(vop::VPAND, w, t, n, k);
+        self.v3(op, w, d, x, t);
+    }
+
+    pub fn vec_un(&mut self, r: Value, o: UnOp, a: Value) {
+        let ty = self.ty(a);
+        let (w, sb) = (width(ty), ty.scalar_bytes());
+        if o == UnOp::MoveMask {
+            return self.movemask(r, a);
+        }
+        for k in 0..parts_of(ty) {
+            let d = self.part(r, k);
+            let x = self.part(a, k);
+            let f64_ = ty.scalar() == Type::F64;
+            match o {
+                UnOp::Not if ty.scalar() == Type::B1 => {
+                    let m = self.splat_bytes(&[1], w);
+                    self.v3(vop::VPXOR, w, d, x, m);
+                }
+                UnOp::Not => {
+                    let m = self.constant(Remat::Ones, w);
+                    self.v3(vop::VPXOR, w, d, x, m);
+                }
+                UnOp::Neg => {
+                    let z = self.constant(Remat::Zero, w);
+                    self.v3(lane_op(VSUB, sb), w, d, z, x);
+                }
+                UnOp::Abs if sb == 8 => {
+                    let z = self.constant(Remat::Zero, w);
+                    let (s, t) = (self.vec(w), self.vec(w));
+                    self.v3(vop::VPCMPGTQ, w, s, z, x);
+                    self.v3(vop::VPXOR, w, t, x, s);
+                    self.v3(vop::VPSUBQ, w, d, t, s);
+                }
+                UnOp::Abs => self.v2(lane_op([vop::VPABSB, vop::VPABSW, vop::VPABSD, vop::VPABSD], sb), w, d, x),
+                UnOp::FNeg | UnOp::FAbs => {
+                    let bits: Vec<u8> = match (o, f64_) {
+                        (UnOp::FNeg, false) => (1u32 << 31).to_le_bytes().to_vec(),
+                        (UnOp::FNeg, true) => (1u64 << 63).to_le_bytes().to_vec(),
+                        (_, false) => (i32::MAX as u32).to_le_bytes().to_vec(),
+                        (_, true) => (i64::MAX as u64).to_le_bytes().to_vec(),
+                    };
+                    let m = self.splat_bytes(&bits, w);
+                    self.v3(if o == UnOp::FNeg { vop::VXORPS } else { vop::VANDPS }, w, d, x, m);
+                }
+                UnOp::FSqrt => {
+                    if ty.is_vector() {
+                        self.v2(if f64_ { vop::VSQRTPD } else { vop::VSQRTPS }, w, d, x);
+                    } else {
+                        self.v3(if f64_ { vop::VSQRTSD } else { vop::VSQRTSS }, w, d, x, x);
+                    }
+                }
+                UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound => {
+                    let imm = match o {
+                        UnOp::FFloor => 9,
+                        UnOp::FCeil => 10,
+                        UnOp::FTrunc => 11,
+                        _ => 8,
+                    };
+                    if ty.is_vector() {
+                        self.v2i(if f64_ { vop::VROUNDPD } else { vop::VROUNDPS }, w, d, x, imm);
+                    } else {
+                        self.v3i(if f64_ { vop::VROUNDSD } else { vop::VROUNDSS }, w, d, x, x, imm);
+                    }
+                }
+                UnOp::Popcnt if ty.scalar() == Type::B1 => self.copy(d, x),
+                UnOp::Popcnt => self.vpopcnt(sb, w, d, x),
+                UnOp::Bswap => {
+                    if sb == 1 {
+                        self.copy(d, x);
+                    } else {
+                        let m: Vec<u8> = (0..w).map(|i| (i & 15) ^ (sb as u8 - 1)).collect();
+                        let m = self.rodata(&m);
+                        self.v3(vop::VPSHUFB, w, d, x, m);
+                    }
+                }
+                UnOp::Bitrev => {
+                    let m: Vec<u8> = (0..w).map(|i| (i & 15) ^ (sb as u8 - 1)).collect();
+                    let m = self.rodata(&m);
+                    let nib = self.splat_bytes(&[15], w);
+                    let lut_lo: Vec<u8> = (0..16u8).map(|i| i.reverse_bits()).collect();
+                    let lut_hi: Vec<u8> = (0..16u8).map(|i| i.reverse_bits() >> 4).collect();
+                    let (ll, lh) = (self.splat_bytes(&lut_lo, w), self.splat_bytes(&lut_hi, w));
+                    let t: [VReg; 6] = std::array::from_fn(|_| self.vec(w));
+                    self.v3(vop::VPSHUFB, w, t[0], x, m);
+                    self.v3(vop::VPAND, w, t[1], t[0], nib);
+                    self.vshift(VShift::Wrl, w, t[2], t[0], 4);
+                    self.v3(vop::VPAND, w, t[3], t[2], nib);
+                    self.v3(vop::VPSHUFB, w, t[4], ll, t[1]);
+                    self.v3(vop::VPSHUFB, w, t[5], lh, t[3]);
+                    self.v3(vop::VPOR, w, d, t[4], t[5]);
+                }
+                UnOp::Clz | UnOp::Ctz | UnOp::MoveMask => panic!("vector {o} must be expanded"),
+            }
+        }
+    }
+    fn vpopcnt(&mut self, sb: u32, w: u8, d: VReg, x: VReg) {
+        let nib = self.splat_bytes(&[15], w);
+        let lut: Vec<u8> = (0..16u8).map(|i| i.count_ones() as u8).collect();
+        let lut = self.splat_bytes(&lut, w);
+        let t: [VReg; 5] = std::array::from_fn(|_| self.vec(w));
+        self.v3(vop::VPAND, w, t[0], x, nib);
+        self.vshift(VShift::Wrl, w, t[1], x, 4);
+        self.v3(vop::VPAND, w, t[2], t[1], nib);
+        self.v3(vop::VPSHUFB, w, t[3], lut, t[0]);
+        self.v3(vop::VPSHUFB, w, t[4], lut, t[2]);
+        let bytes = if sb == 1 { d } else { self.vec(w) };
+        self.v3(vop::VPADDB, w, bytes, t[3], t[4]);
+        match sb {
+            1 => {}
+            8 => {
+                let z = self.constant(Remat::Zero, w);
+                self.v3(vop::VPSADBW, w, d, bytes, z);
+            }
+            _ => {
+                let one = self.splat_bytes(&[1], w);
+                let u = if sb == 2 { d } else { self.vec(w) };
+                self.v3(vop::VPMADDUBSW, w, u, bytes, one);
+                if sb == 4 {
+                    let one = self.splat_bytes(&[1, 0], w);
+                    self.v3(vop::VPMADDWD, w, d, u, one);
+                }
+            }
+        }
+    }
+    fn movemask(&mut self, r: Value, a: Value) {
+        let ty = self.ty(a);
+        let (w, sb) = (width(ty), ty.scalar_bytes());
+        let parts = parts_of(ty);
+        let per = ty.lanes() / parts;
+        let mut acc: Option<VReg> = None;
+        for k in 0..parts {
+            let mut x = self.part(a, k);
+            if ty.scalar() == Type::B1 {
+                let t = self.vec(w);
+                self.vshift(VShift::Wll, w, t, x, 7);
+                x = t;
+            }
+            let narrow = ty.bytes() < 16;
+            let m = if parts == 1 && !narrow { self.reg(r) } else { self.gpr() };
+            match sb {
+                1 => self.v2(vop::VPMOVMSKB, w, m, x),
+                2 => {
+                    let t = self.vec(16);
+                    if w == 32 {
+                        let h = self.high_half(x);
+                        self.v3(vop::VPACKSSWB, 16, t, x, h);
+                    } else {
+                        let z = self.constant(Remat::Zero, 16);
+                        self.v3(vop::VPACKSSWB, 16, t, x, z);
+                    }
+                    self.v2(vop::VPMOVMSKB, 16, m, t);
+                }
+                4 => self.v2(vop::VMOVMSKPS, w, m, x),
+                _ => self.v2(vop::VMOVMSKPD, w, m, x),
+            }
+            if narrow {
+                let d = self.reg(r);
+                self.alu_ri(Alu::And, 4, d, m, ((1u64 << ty.lanes()) - 1) as i32);
+                return;
+            }
+            if parts == 1 {
+                return;
+            }
+            let shifted = if k * per >= 32 {
+                continue;
+            } else if k == 0 {
+                m
+            } else {
+                let t = self.gpr();
+                self.shift_imm(dream_x64::Shift::Shl, 4, t, m, (k * per) as u8);
+                t
+            };
+            acc = Some(match acc {
+                None => shifted,
+                Some(p) => {
+                    let t = self.gpr();
+                    self.alu_rr(Alu::Or, 4, t, p, shifted);
+                    t
+                }
+            });
+        }
+        let d = self.reg(r);
+        self.mov32(d, acc.unwrap());
+    }
+
+    pub fn vec_cmp(&mut self, r: Value, k: Cc, a: Value, b: Value) {
+        let ty = self.ty(a);
+        let (w, sb) = (width(ty), ty.scalar_bytes());
+        let b1 = ty.scalar() == Type::B1;
+        let k = match k {
+            Cc::Slt if b1 => Cc::Ugt,
+            Cc::Sgt if b1 => Cc::Ult,
+            Cc::Sle if b1 => Cc::Uge,
+            Cc::Sge if b1 => Cc::Ule,
+            k => k,
+        };
+        for p in 0..parts_of(ty) {
+            let d = self.part(r, p);
+            if matches!(k, Cc::Eq | Cc::Sgt) {
+                let x = self.part(a, p);
+                let y = self.vrm_part(b, p);
+                self.v3m(lane_op(if k == Cc::Eq { VCMPEQ } else { VCMPGT }, sb), w, d, x, y);
+                continue;
+            }
+            if k == Cc::Slt {
+                let y = self.part(b, p);
+                let x = self.vrm_part(a, p);
+                self.v3m(lane_op(VCMPGT, sb), w, d, y, x);
+                continue;
+            }
+            let (x, y) = (self.part(a, p), self.part(b, p));
+            self.cmp_part(k, sb, w, d, x, y);
+        }
+    }
+    fn vnot(&mut self, w: u8, d: VReg, x: VReg) {
+        let m = self.constant(Remat::Ones, w);
+        self.v3(vop::VPXOR, w, d, x, m);
+    }
+    fn cmp_part(&mut self, k: Cc, sb: u32, w: u8, d: VReg, x: VReg, y: VReg) {
+        match k {
+            Cc::Eq => self.v3(lane_op(VCMPEQ, sb), w, d, x, y),
+            Cc::Sgt => self.v3(lane_op(VCMPGT, sb), w, d, x, y),
+            Cc::Slt => self.v3(lane_op(VCMPGT, sb), w, d, y, x),
+            Cc::Ne | Cc::Sle | Cc::Sge if k == Cc::Ne || sb == 8 => {
+                let t = self.vec(w);
+                self.cmp_part(k.negate(), sb, w, t, x, y);
+                self.vnot(w, d, t);
+            }
+            Cc::Ugt | Cc::Ult | Cc::Uge | Cc::Ule if sb == 8 => {
+                let m = self.splat_bytes(&(1u64 << 63).to_le_bytes(), w);
+                let (p, q) = (self.vec(w), self.vec(w));
+                self.v3(vop::VPXOR, w, p, x, m);
+                self.v3(vop::VPXOR, w, q, y, m);
+                let k = match k {
+                    Cc::Ugt => Cc::Sgt,
+                    Cc::Ult => Cc::Slt,
+                    Cc::Uge => Cc::Sge,
+                    _ => Cc::Sle,
+                };
+                self.cmp_part(k, sb, w, d, p, q);
+            }
+            Cc::Ugt | Cc::Ult => {
+                let t = self.vec(w);
+                self.cmp_part(k.negate(), sb, w, t, x, y);
+                self.vnot(w, d, t);
+            }
+            _ => {
+                let o = match k {
+                    Cc::Sle => BinOp::SMin,
+                    Cc::Sge => BinOp::SMax,
+                    Cc::Ule => BinOp::UMin,
+                    _ => BinOp::UMax,
+                };
+                let t = self.vec(w);
+                self.lanes(o, sb, w, t, x, y);
+                self.v3(lane_op(VCMPEQ, sb), w, d, t, x);
+            }
+        }
+    }
+    fn fpred(k: Fcc) -> u8 {
+        match k {
+            Fcc::Eq => 0,
+            Fcc::Lt => 17,
+            Fcc::Le => 18,
+            Fcc::Uno => 3,
+            Fcc::Ne => 4,
+            Fcc::Ord => 7,
+            Fcc::Gt => 30,
+            Fcc::Ge => 29,
+        }
+    }
+    pub fn vec_fcmp(&mut self, r: Value, k: Fcc, a: Value, b: Value) {
+        let ty = self.ty(a);
+        let w = width(ty);
+        let op = if ty.scalar() == Type::F64 { vop::VCMPPD } else { vop::VCMPPS };
+        for p in 0..parts_of(ty) {
+            let d = self.part(r, p);
+            let x = self.part(a, p);
+            let y = self.vrm_part(b, p);
+            self.push_vrm(MInst { vop: op, imm: Self::fpred(k) as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, w) }, &[Opnd::reg(d)], &[Opnd::reg(x)], y);
+        }
+    }
+
+    fn is_zero(&self, v: Value) -> bool {
+        match self.def(v) {
+            Some(Inst::Fconst(_, 0)) => true,
+            Some(Inst::Vconst(_, c)) => self.f.consts[c].iter().all(|b| *b == 0),
+            Some(Inst::Splat(_, x)) => self.iconst(x) == Some(0) || matches!(self.def(x), Some(Inst::Fconst(_, 0))),
+            _ => false,
+        }
+    }
+    fn min_max_pattern(&self, k: Value, a: Value, b: Value) -> Option<(BinOp, Value, Value)> {
+        if !self.ty(a).is_float() {
+            return None;
+        }
+        let Some(Inst::Fcmp(c, x, y)) = self.def(k) else { return None };
+        let (c, x, y) = match c {
+            Fcc::Gt => (Fcc::Lt, y, x),
+            c => (c, x, y),
+        };
+        if c != Fcc::Lt {
+            return None;
+        }
+        if (x, y) == (a, b) {
+            Some((BinOp::FMin, a, b))
+        } else if (x, y) == (b, a) {
+            Some((BinOp::FMax, a, b))
+        } else {
+            None
+        }
+    }
+    pub fn vec_select(&mut self, r: Value, k: Value, a: Value, b: Value) {
+        let ty = self.ty(a);
+        let w = width(ty);
+        if let Some((o, x, y)) = self.min_max_pattern(k, a, b) {
+            return self.vec_bin(r, o, x, y);
+        }
+        let op = match ty.scalar() {
+            Type::F32 => vop::VBLENDVPS,
+            Type::F64 => vop::VBLENDVPD,
+            _ => vop::VPBLENDVB,
+        };
+        for p in 0..parts_of(ty) {
+            let d = self.part(r, p);
+            let mut m = self.part(k, p);
+            if self.ty(k).scalar() == Type::B1 {
+                let (z, t) = (self.constant(Remat::Zero, w), self.vec(w));
+                self.v3(vop::VPCMPGTB, w, t, m, z);
+                m = t;
+            }
+            if self.is_zero(b) {
+                let x = self.vrm_part(a, p);
+                self.v3m(vop::VPAND, w, d, m, x);
+            } else if self.is_zero(a) {
+                let x = self.vrm_part(b, p);
+                self.v3m(vop::VPANDN, w, d, m, x);
+            } else {
+                let (x, y) = (self.part(a, p), self.part(b, p));
+                self.v4(op, w, d, y, x, m);
+            }
+        }
+    }
+    pub fn select_vec_by_flag(&mut self, r: Value, k: Value, a: Value, b: Value) {
+        let ty = self.ty(a);
+        if let Some((o, x, y)) = self.min_max_pattern(k, a, b) {
+            return self.vec_bin(r, o, x, y);
+        }
+        if let Some(Inst::Fcmp(c, x, y)) = self.def(k)
+            && !ty.is_vector()
+            && ty.is_float()
+            && self.ty(x) == ty
+            && !self.needed(k)
+            && self.single(k)
+        {
+            let f64_ = ty == Type::F64;
+            let d = self.reg(r);
+            let m = self.vec(16);
+            let xr = self.reg(x);
+            let yr = self.vrm(y, ty.bytes() as u8);
+            let op = if f64_ { vop::VCMPSD } else { vop::VCMPSS };
+            self.push_vrm(MInst { vop: op, imm: Self::fpred(c) as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, 16) }, &[Opnd::reg(m)], &[Opnd::reg(xr)], yr);
+            if self.is_zero(b) {
+                let t = self.reg(a);
+                self.v3(vop::VANDPS, 16, d, m, t);
+            } else if self.is_zero(a) {
+                let t = self.reg(b);
+                self.v3(vop::VANDNPS, 16, d, m, t);
+            } else {
+                let (t, e) = (self.reg(a), self.reg(b));
+                self.v4(if f64_ { vop::VBLENDVPD } else { vop::VBLENDVPS }, 16, d, e, t, m);
+            }
+            return;
+        }
+        let n = parts_of(ty);
+        let t: Vec<VReg> = (0..n).map(|p| self.part(a, p)).collect();
+        let e: Vec<VReg> = (0..n).map(|p| self.part(b, p)).collect();
+        let d: Vec<VReg> = (0..n).map(|p| self.part(r, p)).collect();
+        let mut c = self.cond(k);
+        let (mut t, mut e) = (t, e);
+        if c == cc::TRUE || c == cc::FALSE {
+            for p in 0..n as usize {
+                self.copy(d[p], if c == cc::TRUE { t[p] } else { e[p] });
+            }
+            return;
+        }
+        if c == cc::EQ_ORD {
+            c = cc::NE_UNO;
+            std::mem::swap(&mut t, &mut e);
+        }
+        for p in 0..n as usize {
+            self.push(MInst { sub: c, ..MInst::new(Op::VCmov, width(ty)) }, &[Opnd::tied(d[p], 1)], &[Opnd::reg(e[p]), Opnd::reg(t[p]).late()]);
+        }
+    }
+
+    pub fn fma(&mut self, r: Value, a: Value, b: Value, c: Value) {
+        let ty = self.ty(a);
+        let w = width(ty);
+        let strip = |s: &Self, v: Value| match s.def(v) {
+            Some(Inst::Un(UnOp::FNeg, x)) if !s.needed(v) && s.single(v) => (x, true),
+            _ => (v, false),
+        };
+        let (a, na) = strip(self, a);
+        let (b, nb) = strip(self, b);
+        let (c, nc) = strip(self, c);
+        let kind = ((na ^ nb) as u8) << 1 | nc as u8;
+        let scalar = !ty.is_vector();
+        let mw = if scalar { ty.bytes() as u8 } else { w };
+        let sub = kind | (scalar as u8) << 2 | ((ty.scalar() == Type::F64) as u8) << 3;
+        for p in 0..parts_of(ty) {
+            let d = self.part(r, p);
+            let i = MInst { sub, imm: 3, ..MInst::new(Op::Fma, w) };
+            let whole = scalar || matches!(ty.bytes(), 16 | 32);
+            let pick = [c, b, a].into_iter().position(|v| whole && self.load_foldable(v).is_some());
+            match pick {
+                Some(j) => {
+                    let which = 2 - j;
+                    let regs: Vec<VReg> = [a, b, c].into_iter().enumerate().filter(|(n, _)| *n != which).map(|(_, v)| v).collect::<Vec<_>>().into_iter().map(|v| self.reg(v)).collect();
+                    let m = self.fold_load([a, b, c][which]).unwrap();
+                    self.push_mem(MInst { imm: which as i32, flags: MInst::READS, ..i }, &[Opnd::tied(d, 3)], &[Opnd::reg(regs[0]), Opnd::reg(regs[1])], m);
+                }
+                None => {
+                    let (x, y, z) = (self.part(a, p), self.part(b, p), self.part(c, p));
+                    let o = |s: &Self, v: VReg| if s.out.vregs[v].bytes >= mw { Opnd::mem_ok(v) } else { Opnd::reg(v) };
+                    let u = [o(self, x), o(self, y), o(self, z)];
+                    self.push(i, &[Opnd::tied(d, 7)], &u);
+                }
+            }
+        }
+    }
+
+    pub fn splat(&mut self, r: Value, ty: Type, a: Value) {
+        let w = width(ty);
+        let sb = ty.scalar_bytes();
+        let first = self.reg(r);
+        if let Some(am) = self.fold_load(a) {
+            let op = match ty.scalar() {
+                Type::F32 => vop::VBROADCASTSS,
+                Type::F64 if w == 32 => vop::VBROADCASTSD,
+                Type::F64 => vop::VMOVDDUP,
+                _ => lane_op(VBROADCAST, sb),
+            };
+            self.v2m(op, w, first, Src::M(am));
+        } else {
+            let x = self.reg(a);
+            let x = if ty.is_float() {
+                x
+            } else {
+                let t = self.vec(16);
+                self.v2(if sb == 8 { vop::VMOVQ_GPR } else { vop::VMOVD }, 16, t, x);
+                t
+            };
+            let op = match ty.scalar() {
+                Type::F32 => vop::VBROADCASTSS,
+                Type::F64 if w == 32 => vop::VBROADCASTSD,
+                Type::F64 => vop::VMOVDDUP,
+                _ => lane_op(VBROADCAST, sb),
+            };
+            self.v2(op, w, first, x);
+        }
+        for k in 1..parts_of(ty) {
+            let d = self.part(r, k);
+            self.copy(d, first);
+        }
+    }
+
+    pub fn extract(&mut self, r: Value, a: Value, lane: u32) {
+        let ty = self.ty(a);
+        let sb = ty.scalar_bytes();
+        let per = 32 / sb;
+        let mut x = self.part(a, lane / per);
+        let mut lane = lane % per;
+        let d = self.reg(r);
+        if lane * sb >= 16 {
+            x = self.high_half(x);
+            lane -= 16 / sb;
+        }
+        self.extract_low(d, x, lane, ty.scalar());
+    }
+    fn extract_low(&mut self, d: VReg, x: VReg, lane: u32, ty: Type) {
+        match (ty, lane) {
+            (Type::F32 | Type::F64, 0) => self.copy(d, x),
+            (Type::F64, _) => self.v2i(vop::VPERMILPD, 16, d, x, 1),
+            (Type::F32, 1) => self.v2(vop::VMOVSHDUP, 16, d, x),
+            (Type::F32, _) => self.v2i(vop::VPERMILPS, 16, d, x, lane as u8),
+            (Type::I64 | Type::PTR, 0) => self.vstore_reg(vop::VMOVQ_GPR_ST, 16, d, x),
+            (_, 0) => self.vstore_reg(vop::VMOVD_ST, 16, d, x),
+            (Type::I64 | Type::PTR, k) => self.vextract(vop::VPEXTRQ_ST, 16, d, x, k as u8),
+            (Type::I32, k) => self.vextract(vop::VPEXTRD_ST, 16, d, x, k as u8),
+            (Type::I16, k) => self.vextract(vop::VPEXTRW_ST, 16, d, x, k as u8),
+            (_, k) => self.vextract(vop::VPEXTRB_ST, 16, d, x, k as u8),
+        }
+    }
+    pub fn insert(&mut self, r: Value, a: Value, v: Value, lane: u32) {
+        let ty = self.ty(a);
+        let sb = ty.scalar_bytes();
+        let per = 32 / sb;
+        for k in 0..parts_of(ty) {
+            if k != lane / per {
+                let (d, x) = (self.part(r, k), self.part(a, k));
+                self.copy(d, x);
+            }
+        }
+        let d = self.part(r, lane / per);
+        let x = self.part(a, lane / per);
+        let lane = lane % per;
+        if lane * sb >= 16 {
+            let h = self.high_half(x);
+            let t = self.vec(16);
+            self.insert_low(t, h, v, lane - 16 / sb, ty.scalar());
+            self.v3i(vop::VINSERTI128, 32, d, x, t, 1);
+        } else if ty.bytes() >= 32 {
+            let t = self.vec(16);
+            self.insert_low(t, x, v, lane, ty.scalar());
+            self.v3i(vop::VPBLENDD, 32, d, x, t, 0x0f);
+        } else {
+            self.insert_low(d, x, v, lane, ty.scalar());
+        }
+    }
+    fn insert_low(&mut self, d: VReg, x: VReg, v: Value, lane: u32, ty: Type) {
+        let k = lane as u8;
+        match ty {
+            Type::F32 => {
+                let y = self.reg(v);
+                self.v3i(vop::VINSERTPS, 16, d, x, y, k << 4);
+            }
+            Type::F64 => {
+                let y = self.reg(v);
+                if k == 0 {
+                    self.v3i(vop::VBLENDPD, 16, d, x, y, 1);
+                } else {
+                    self.v3(vop::VUNPCKLPD, 16, d, x, y);
+                }
+            }
+            _ => {
+                let op = match ty.scalar_bytes() {
+                    1 => vop::VPINSRB,
+                    2 => vop::VPINSRW,
+                    4 => vop::VPINSRD,
+                    _ => vop::VPINSRQ,
+                };
+                let y = self.rm(v);
+                self.push_vrm(MInst { vop: op, imm: k as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, 16) }, &[Opnd::reg(d)], &[Opnd::reg(x)], y);
+            }
+        }
+    }
+
+    pub fn shuffle_bytes(&mut self, r: Value, a: Value, b: Value) {
+        let ty = self.ty(a);
+        for k in 0..parts_of(ty) {
+            let d = self.part(r, k);
+            let x = self.part(a, k);
+            let y = self.vrm_part(b, k);
+            self.v3m(vop::VPSHUFB, width(ty), d, x, y);
+        }
+    }
+
+    pub fn reduce(&mut self, r: Value, o: RedOp, a: Value) {
+        let ty = self.ty(a);
+        let sb = ty.scalar_bytes();
+        let st = ty.scalar();
+        let bin = match o {
+            RedOp::Add => BinOp::Add,
+            RedOp::Mul => BinOp::Mul,
+            RedOp::And => BinOp::And,
+            RedOp::Or => BinOp::Or,
+            RedOp::Xor => BinOp::Xor,
+            RedOp::SMin => BinOp::SMin,
+            RedOp::SMax => BinOp::SMax,
+            RedOp::UMin => BinOp::UMin,
+            RedOp::UMax => BinOp::UMax,
+            RedOp::FAdd => BinOp::FAdd,
+            RedOp::FMin => BinOp::FMin,
+            RedOp::FMax => BinOp::FMax,
+        };
+        let bin = if st == Type::B1 { b1_op(bin).unwrap() } else { bin };
+        let apply = |s: &mut Self, w: u8, d: VReg, x: VReg, y: VReg| {
+            if bin.is_float() {
+                s.v3(float_op(bin, st.vec(2)), w, d, x, y);
+            } else {
+                s.lanes_any(bin, sb, w, d, x, y);
+            }
+        };
+        let mut parts: Vec<VReg> = (0..parts_of(ty)).map(|k| self.part(a, k)).collect();
+        while parts.len() > 1 {
+            let h = parts.len() / 2;
+            for k in 0..h {
+                let t = self.vec(32);
+                apply(self, 32, t, parts[k], parts[k + h]);
+                parts[k] = t;
+            }
+            parts.truncate(h);
+        }
+        let mut x = parts[0];
+        let mut n = ty.bytes().min(32);
+        if n == 32 {
+            let h = self.high_half(x);
+            let t = self.vec(16);
+            apply(self, 16, t, x, h);
+            x = t;
+            n = 16;
+        }
+        let d = self.reg(r);
+        if bin == BinOp::Add && sb == 1 && n >= 8 {
+            let z = self.constant(Remat::Zero, 16);
+            let t = self.vec(16);
+            self.v3(vop::VPSADBW, 16, t, x, z);
+            let mut s = t;
+            if n == 16 {
+                let (h, u) = (self.vec(16), self.vec(16));
+                self.v2i(vop::VPSHUFD, 16, h, t, 0xee);
+                self.v3(vop::VPADDD, 16, u, t, h);
+                s = u;
+            }
+            return self.vstore_reg(vop::VMOVD_ST, 16, d, s);
+        }
+        while n > sb {
+            n /= 2;
+            let h = self.vec(16);
+            match n {
+                8 => self.v2i(vop::VPSHUFD, 16, h, x, 0xee),
+                4 => self.v2i(vop::VPSHUFD, 16, h, x, 0x55),
+                2 => self.vshift(VShift::Drl, 16, h, x, 16),
+                _ => self.vshift(VShift::Wrl, 16, h, x, 8),
+            }
+            let t = if n == sb && ty.is_float() { d } else { self.vec(16) };
+            apply(self, 16, t, x, h);
+            x = t;
+        }
+        if !ty.is_float() {
+            self.extract_low(d, x, 0, st);
+        }
+    }
+    fn lanes_any(&mut self, o: BinOp, sb: u32, w: u8, d: VReg, x: VReg, y: VReg) {
+        if sb == 8 && matches!(o, BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax) {
+            let k = match o {
+                BinOp::SMin => Cc::Slt,
+                BinOp::SMax => Cc::Sgt,
+                BinOp::UMin => Cc::Ult,
+                _ => Cc::Ugt,
+            };
+            let m = self.vec(w);
+            self.cmp_part(k, sb, w, m, x, y);
+            return self.v4(vop::VBLENDVPD, w, d, y, x, m);
+        }
+        self.lanes(o, sb, w, d, x, y);
+    }
+
+    pub fn float_cast(&mut self, r: Value, o: CastOp, to: Type, a: Value) {
+        let from = self.ty(a);
+        let d = self.reg(r);
+        match o {
+            CastOp::Bitcast => {
+                if from.is_gpr() == to.is_gpr() {
+                    let x = self.reg(a);
+                    return self.copy(d, x);
+                }
+                if to.is_gpr() {
+                    let x = self.reg(a);
+                    self.vstore_reg(if to.bytes() == 8 { vop::VMOVQ_GPR_ST } else { vop::VMOVD_ST }, 16, d, x);
+                } else {
+                    let x = self.reg(a);
+                    self.v2(if to.bytes() == 8 { vop::VMOVQ_GPR } else { vop::VMOVD }, 16, d, x);
+                }
+            }
+            CastOp::FpExt | CastOp::FpTrunc => {
+                let x = self.reg(a);
+                self.v3(if o == CastOp::FpExt { vop::VCVTSS2SD } else { vop::VCVTSD2SS }, 16, d, x, x);
+            }
+            CastOp::SiToFp => {
+                let size = if from.bytes() == 8 { 8 } else { 4 };
+                let x = if from.bytes() >= 4 { self.rm(a) } else { Src::R(if from == Type::B1 { let t = self.gpr(); self.sext_to(a, 4, t); t } else { self.ext(a, true) }) };
+                self.int_to_float(d, x, size, to);
+            }
+            CastOp::UiToFp => self.uint_to_float(d, a, from, to),
+            CastOp::FpToSi | CastOp::FpToUi => self.float_to_int(d, a, from, to, o == CastOp::FpToSi),
+            _ => unreachable!(),
+        }
+    }
+    fn int_to_float(&mut self, d: VReg, x: Src, size: u8, to: Type) {
+        let z = self.constant(Remat::Zero, 16);
+        let op = if to == Type::F64 { vop::VCVTSI2SD } else { vop::VCVTSI2SS }.wide_if(size == 8);
+        let i = MInst { vop: op, ..MInst::new(Op::V3, 16) };
+        match x {
+            Src::R(x) => self.push(i, &[Opnd::reg(d)], &[Opnd::reg(z), Opnd::mem_ok(x)]),
+            Src::M(m) => self.push_mem(MInst { flags: MInst::READS, ..i }, &[Opnd::reg(d)], &[Opnd::reg(z)], m),
+            Src::I(_) => unreachable!(),
+        }
+    }
+    fn uint_to_float(&mut self, d: VReg, a: Value, from: Type, to: Type) {
+        if from.bytes() < 8 {
+            let x = if from.bytes() == 4 {
+                if self.upper_zero(a) {
+                    self.reg(a)
+                } else {
+                    let (x, t) = (self.reg(a), self.gpr());
+                    self.mov32(t, x);
+                    t
+                }
+            } else {
+                self.ext(a, false)
+            };
+            return self.int_to_float(d, Src::R(x), 8, to);
+        }
+        let x = self.reg(a);
+        if to == Type::F64 {
+            let magic: Vec<u8> = [0x4330_0000u32, 0x4530_0000, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+            let magic = self.rodata(&magic);
+            let bias: Vec<u8> = [0x4330_0000_0000_0000u64, 0x4530_0000_0000_0000].iter().flat_map(|v| v.to_le_bytes()).collect();
+            let bias = self.rodata(&bias);
+            let t: [VReg; 4] = std::array::from_fn(|_| self.vec(16));
+            self.v2(vop::VMOVQ_GPR, 16, t[0], x);
+            self.v3(vop::VPUNPCKLDQ, 16, t[1], t[0], magic);
+            self.v3(vop::VSUBPD, 16, t[2], t[1], bias);
+            self.v2i(vop::VPERMILPD, 16, t[3], t[2], 1);
+            return self.v3(vop::VADDSD, 16, d, t[3], t[2]);
+        }
+        let (h, l, m, s) = (self.gpr(), self.gpr(), self.gpr(), self.gpr());
+        self.shift_imm(dream_x64::Shift::Shr, 8, h, x, 1);
+        self.alu_ri(Alu::And, 4, l, x, 1);
+        self.alu_rr(Alu::Or, 8, m, h, l);
+        self.push(MInst::new(Op::Test, 8), &[], &[Opnd::reg(x), Opnd::reg(x)]);
+        self.cmov(Cond::S as u8, 8, s, x, m);
+        let (f, g) = (self.vec(4), self.vec(4));
+        self.int_to_float(f, Src::R(s), 8, to);
+        self.v3(vop::VADDSS, 16, g, f, f);
+        self.push(MInst::new(Op::Test, 8), &[], &[Opnd::reg(x), Opnd::reg(x)]);
+        self.push(MInst { sub: Cond::S as u8, ..MInst::new(Op::VCmov, 16) }, &[Opnd::tied(d, 1)], &[Opnd::reg(f), Opnd::reg(g).late()]);
+    }
+    fn fconst(&mut self, ty: Type, v: f64) -> VReg {
+        if ty == Type::F32 { self.rodata(&(v as f32).to_le_bytes()) } else { self.rodata(&v.to_le_bytes()) }
+    }
+    fn float_to_int(&mut self, d: VReg, a: Value, from: Type, to: Type, signed: bool) {
+        let mut x = self.reg(a);
+        let mut from = from;
+        let bits = to.scalar_bits();
+        if from == Type::F32 && bits == 32 {
+            let t = self.vec(8);
+            self.v3(vop::VCVTSS2SD, 16, t, x, x);
+            x = t;
+            from = Type::F64;
+        }
+        let f64_ = from == Type::F64;
+        let pick = |a: Vop, b: Vop| if f64_ { b } else { a };
+        let fb = from.bytes() as u8;
+        let cvtt = pick(vop::VCVTTSS2SI, vop::VCVTTSD2SI);
+        if bits == 1 {
+            let hi = self.fconst(from, 1.0);
+            if signed {
+                let lo = self.fconst(from, -1.0);
+                self.push_vrm(MInst { vop: pick(vop::VUCOMISS, vop::VUCOMISD), ..MInst::new(Op::VCmp, 16) }, &[], &[Opnd::reg(lo)], Src::R(x));
+            } else {
+                self.push_vrm(MInst { vop: pick(vop::VUCOMISS, vop::VUCOMISD), ..MInst::new(Op::VCmp, 16) }, &[], &[Opnd::reg(x)], Src::R(hi));
+            }
+            return self.setcc(Cond::Ae as u8, d);
+        }
+        if !signed {
+            let z = self.constant(Remat::Zero, 16);
+            let t = self.vec(fb);
+            self.v3(pick(vop::VMAXSS, vop::VMAXSD), 16, t, x, z);
+            x = t;
+        } else {
+            let (m, t) = (self.vec(16), self.vec(fb));
+            self.push_vrm(MInst { vop: pick(vop::VCMPSS, vop::VCMPSD), imm: 7, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, 16) }, &[Opnd::reg(m)], &[Opnd::reg(x)], Src::R(x));
+            self.v3(vop::VANDPS, 16, t, m, x);
+            x = t;
+        }
+        if bits < 64 {
+            let max = if signed { (1u64 << (bits - 1)) - 1 } else { (1u64 << bits) - 1 } as f64;
+            let hi = self.fconst(from, max);
+            let t = self.vec(fb);
+            self.v3(pick(vop::VMINSS, vop::VMINSD), 16, t, x, hi);
+            x = t;
+            if signed && bits < 32 {
+                let lo = self.fconst(from, -((1u64 << (bits - 1)) as f64));
+                let t = self.vec(fb);
+                self.v3(pick(vop::VMAXSS, vop::VMAXSD), 16, t, x, lo);
+                x = t;
+            }
+            let wide = !signed && bits == 32;
+            return self.v2(cvtt.wide_if(wide), 16, d, x);
+        }
+        let two63 = self.fconst(from, 9223372036854775808.0);
+        let ucomi = pick(vop::VUCOMISS, vop::VUCOMISD);
+        let lo = self.gpr();
+        self.v2(cvtt.wide(), 16, lo, x);
+        if signed {
+            let max = self.int(i64::MAX);
+            self.push_vrm(MInst { vop: ucomi, ..MInst::new(Op::VCmp, 16) }, &[], &[Opnd::reg(x)], Src::R(two63));
+            return self.cmov(Cond::Ae as u8, 8, d, lo, max);
+        }
+        let y = self.vec(fb);
+        self.v3(pick(vop::VSUBSS, vop::VSUBSD), 16, y, x, two63);
+        let (hi, s, m, o) = (self.gpr(), self.gpr(), self.gpr(), self.gpr());
+        self.v2(cvtt.wide(), 16, hi, y);
+        self.shift_imm(dream_x64::Shift::Sar, 8, s, lo, 63);
+        self.alu_rr(Alu::And, 8, m, s, hi);
+        self.alu_rr(Alu::Or, 8, o, lo, m);
+        let two64 = self.fconst(from, 18446744073709551616.0);
+        let max = self.int(-1);
+        self.push_vrm(MInst { vop: ucomi, ..MInst::new(Op::VCmp, 16) }, &[], &[Opnd::reg(x)], Src::R(two64));
+        self.cmov(Cond::Ae as u8, 8, d, o, max);
+    }
+
+    fn lanes_at(&mut self, a: Value, off: u32) -> VReg {
+        let x = self.part(a, off / 32);
+        let mut o = off % 32;
+        let mut x = x;
+        if o >= 16 {
+            x = self.high_half(x);
+            o -= 16;
+        }
+        if o == 0 {
+            return x;
+        }
+        let d = self.vec(16);
+        self.vshift(VShift::BytesRight, 16, d, x, o as u8);
+        d
+    }
+    pub fn vec_cast(&mut self, r: Value, o: CastOp, to: Type, a: Value) {
+        let from = self.ty(a);
+        let (fb, tb) = (from.scalar_bytes(), to.scalar_bytes());
+        let parts = parts_of(to);
+        let per = (32 / tb).min(to.lanes());
+        let w = width(to);
+        match o {
+            CastOp::Bitcast => {
+                if from.is_gpr() || to.is_gpr() || !to.is_vector() || !from.is_vector() {
+                    return self.float_cast(r, o, to, a);
+                }
+                for k in 0..parts {
+                    let (d, x) = (self.part(r, k), self.part(a, k));
+                    self.copy(d, x);
+                }
+            }
+            CastOp::Zext | CastOp::Sext if fb == tb => {
+                for k in 0..parts {
+                    let (d, x) = (self.part(r, k), self.part(a, k));
+                    if o == CastOp::Zext {
+                        self.copy(d, x);
+                    } else {
+                        let z = self.constant(Remat::Zero, w);
+                        self.v3(vop::VPSUBB, w, d, z, x);
+                    }
+                }
+            }
+            CastOp::Zext | CastOp::Sext => {
+                let op = |f: u32, t: u32, s: bool| {
+                    let i = match (f, t) {
+                        (1, 2) => 0,
+                        (1, 4) => 1,
+                        (1, 8) => 2,
+                        (2, 4) => 3,
+                        (2, 8) => 4,
+                        _ => 5,
+                    };
+                    if s {
+                        [vop::VPMOVSXBW, vop::VPMOVSXBD, vop::VPMOVSXBQ, vop::VPMOVSXWD, vop::VPMOVSXWQ, vop::VPMOVSXDQ][i]
+                    } else {
+                        [vop::VPMOVZXBW, vop::VPMOVZXBD, vop::VPMOVZXBQ, vop::VPMOVZXWD, vop::VPMOVZXWQ, vop::VPMOVZXDQ][i]
+                    }
+                };
+                let b1_sext = from.scalar() == Type::B1 && o == CastOp::Sext;
+                let v = op(fb, tb, o == CastOp::Sext && !b1_sext);
+                for k in 0..parts {
+                    let d = self.part(r, k);
+                    let t = if b1_sext { self.vec(w) } else { d };
+                    if parts == 1 && self.load_foldable(a).is_some() {
+                        let m = self.fold_load(a).unwrap();
+                        self.v2m(v, w, t, Src::M(m));
+                    } else {
+                        let x = self.lanes_at(a, k * per * fb);
+                        self.v2(v, w, t, x);
+                    }
+                    if b1_sext {
+                        let z = self.constant(Remat::Zero, w);
+                        self.v3(lane_op(VSUB, tb), w, d, z, t);
+                    }
+                }
+            }
+            CastOp::Trunc => {
+                let mask: Vec<u32> = (0..to.lanes()).flat_map(|l| (0..tb).map(move |b| l * fb + b)).collect();
+                let b1 = to.scalar() == Type::B1;
+                for k in 0..parts {
+                    let d = self.part(r, k);
+                    let t = if b1 { self.vec(w) } else { d };
+                    let n = to.bytes().min(32) as usize;
+                    let m = &mask[k as usize * 32..][..n];
+                    let m: Vec<Option<(VReg, u8)>> = m.iter().map(|&i| Some((self.part(a, i / 32), (i % 32) as u8))).collect();
+                    self.shuffle_part(t, &m);
+                    if b1 {
+                        let one = self.splat_bytes(&[1], w);
+                        self.v3(vop::VPAND, w, d, t, one);
+                    }
+                }
+            }
+            CastOp::SiToFp if from.scalar() == Type::I32 && tb == 4 => {
+                for k in 0..parts {
+                    let d = self.part(r, k);
+                    let x = self.vrm_part(a, k);
+                    self.v2m(vop::VCVTDQ2PS, w, d, x);
+                }
+            }
+            CastOp::SiToFp if from.scalar() == Type::I32 => {
+                for k in 0..parts {
+                    let d = self.part(r, k);
+                    let x = self.lanes_at(a, k * per * 4);
+                    self.v2(vop::VCVTDQ2PD, w, d, x);
+                }
+            }
+            CastOp::UiToFp if from.scalar() == Type::I32 && tb == 8 => {
+                let magic = self.splat_bytes(&0x4330_0000_0000_0000u64.to_le_bytes(), w);
+                for k in 0..parts {
+                    let d = self.part(r, k);
+                    let x = self.lanes_at(a, k * per * 4);
+                    let (t, u) = (self.vec(w), self.vec(w));
+                    self.v2(vop::VPMOVZXDQ, w, t, x);
+                    self.v3(vop::VPOR, w, u, t, magic);
+                    self.v3(vop::VSUBPD, w, d, u, magic);
+                }
+            }
+            CastOp::FpExt => {
+                for k in 0..parts {
+                    let d = self.part(r, k);
+                    if parts == 1 && self.load_foldable(a).is_some() {
+                        let m = self.fold_load(a).unwrap();
+                        self.v2m(vop::VCVTPS2PD, w, d, Src::M(m));
+                    } else {
+                        let x = self.lanes_at(a, k * per * 4);
+                        self.v2(vop::VCVTPS2PD, w, d, x);
+                    }
+                }
+            }
+            CastOp::FpTrunc => self.narrow_halves(r, to, a, |s, w, d, x| s.v2(vop::VCVTPD2PS, w, d, x)),
+            CastOp::FpToSi if from.scalar() == Type::F32 && to.scalar() == Type::I32 => {
+                let lim = self.splat_bytes(&2147483648f32.to_le_bytes(), w);
+                for k in 0..parts {
+                    let d = self.part(r, k);
+                    let x = self.part(a, k);
+                    let t: [VReg; 4] = std::array::from_fn(|_| self.vec(w));
+                    self.v2(vop::VCVTTPS2DQ, w, t[0], x);
+                    self.v3i(vop::VCMPPS, w, t[1], x, lim, 29);
+                    self.v3(vop::VPXOR, w, t[2], t[0], t[1]);
+                    self.v3i(vop::VCMPPS, w, t[3], x, x, 7);
+                    self.v3(vop::VPAND, w, d, t[2], t[3]);
+                }
+            }
+            CastOp::FpToSi if from.scalar() == Type::F64 && to.scalar() == Type::I32 => self.narrow_halves(r, to, a, |s, w, d, x| {
+                let hi = s.splat_bytes(&2147483647f64.to_le_bytes(), w);
+                let (m, t, u) = (s.vec(w), s.vec(w), s.vec(w));
+                s.v3i(vop::VCMPPD, w, m, x, x, 7);
+                s.v3(vop::VPAND, w, t, m, x);
+                s.v3(vop::VMINPD, w, u, t, hi);
+                s.v2(vop::VCVTTPD2DQ, w, d, u);
+            }),
+            _ => panic!("vector {o} {from} to {to} must be expanded"),
+        }
+    }
+    fn narrow_halves(&mut self, r: Value, to: Type, a: Value, f: impl Fn(&mut Self, u8, VReg, VReg)) {
+        let from = self.ty(a);
+        if parts_of(from) == 1 {
+            let (d, x) = (self.reg(r), self.reg(a));
+            return f(self, width(from), d, x);
+        }
+        for k in 0..parts_of(to) {
+            let d = self.part(r, k);
+            let (x, y) = (self.part(a, 2 * k), self.part(a, 2 * k + 1));
+            let (l, h) = (self.vec(16), self.vec(16));
+            f(self, 32, l, x);
+            f(self, 32, h, y);
+            self.v3i(vop::VINSERTI128, 32, d, l, h, 1);
+        }
+    }
+}

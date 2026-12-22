@@ -325,6 +325,7 @@ fn integer_moves() {
         t.t(format!("call QWORD PTR {s}"), |x| x.call_rm(*m));
         t.t(format!("jmp QWORD PTR {s}"), |x| x.jmp_rm(*m));
         t.t(format!("push QWORD PTR {s}"), |x| x.push_rm(*m));
+        t.t(format!("pop QWORD PTR {s}"), |x| x.pop_rm(*m));
         t.t(format!("movnti QWORD PTR {s},rax"), |x| x.movnti(Sz::Q, *m, Reg::RAX));
         t.t(format!("lock cmpxchg16b OWORD PTR {s}"), |x| {
             x.lock();

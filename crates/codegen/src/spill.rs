@@ -1,0 +1,629 @@
+use crate::flow::Flow;
+use crate::live::{CALL, LOOP_EXIT, Live, NEVER};
+use crate::mir::*;
+use dream_x64::abi::{CALLEE_SAVED, CALLER_SAVED, Reg, RegSet};
+
+pub const MEM: u32 = u32::MAX;
+pub const CALLEE_ORDER: [Reg; 6] = [Reg::RBX, Reg::RBP, Reg::R14, Reg::R12, Reg::R13, Reg::R15];
+
+#[derive(Clone, Copy, Debug)]
+pub struct Frag {
+    pub v: VReg,
+    pub block: MBlock,
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum StoreAt {
+    AfterDef,
+    BlockStart(MBlock),
+}
+
+#[derive(Default)]
+pub struct Plan {
+    pub avail: RegSet,
+    pub frags: Vec<Frag>,
+    pub op_frag: Vec<u32>,
+    pub entry: Vec<Vec<(VReg, u32)>>,
+    pub exit: Vec<Vec<(VReg, u32)>>,
+    pub reloads: Vec<u32>,
+    pub spilled: Vec<bool>,
+    pub born_in_memory: Vec<bool>,
+    pub stores: Vec<(VReg, StoreAt)>,
+}
+
+pub struct Pressure {
+    pub block: Vec<[u32; 2]>,
+    calls: Vec<(f32, u32)>,
+}
+
+const GPR_MASK: u32 = 0xffff;
+fn class_mask(c: usize) -> u32 {
+    if c == 0 { GPR_MASK } else { !GPR_MASK }
+}
+
+pub fn pressure(f: &MFunc, live: &Live) -> Pressure {
+    let mut stamp = vec![0u32; f.vregs.len()];
+    let mut p = Pressure { block: vec![[0; 2]; f.blocks.len()], calls: vec![] };
+    let mut epoch = 0;
+    for (b, d) in f.blocks.iter_enumerated() {
+        epoch += 1;
+        let mut n = [0u32; 2];
+        let mut max = [0u32; 2];
+        let enter = |v: VReg, n: &mut [u32; 2], stamp: &mut [u32]| {
+            let s = &mut stamp[v.0 as usize];
+            let vd = f.vregs[v];
+            if *s != epoch && !vd.is_remat() {
+                *s = epoch;
+                n[vd.class as usize] += 1;
+            }
+        };
+        for s in &f.succs[d.succs] {
+            for l in live.at(s.block) {
+                enter(l.v, &mut n, &mut stamp);
+            }
+            for &a in &f.regs[s.args] {
+                enter(a, &mut n, &mut stamp);
+            }
+        }
+        for c in 0..2 {
+            max[c] = max[c].max(n[c]);
+        }
+        for i in d.insts.clone().rev() {
+            let ins = &f.insts[i as usize];
+            let ops = f.opnds(ins);
+            let (defs, uses) = ops.split_at(ins.ndefs as usize);
+            let mut late = n;
+            for o in defs {
+                let s = &mut stamp[o.v.0 as usize];
+                let c = f.class(o.v) as usize;
+                if *s == epoch {
+                    *s = 0;
+                    n[c] -= 1;
+                } else {
+                    late[c] += 1;
+                }
+            }
+            if matches!(ins.op, Op::Call | Op::CallInd) {
+                let kept = (CALLER_SAVED.minus(f.clobbers(ins)).0 & GPR_MASK).count_ones();
+                p.calls.push((d.freq, n[0].saturating_sub(kept)));
+            }
+            for o in uses {
+                enter(o.v, &mut n, &mut stamp);
+            }
+            for c in 0..2 {
+                max[c] = max[c].max(n[c]).max(late[c]);
+            }
+        }
+        p.block[b.0 as usize] = max;
+    }
+    p
+}
+
+pub fn callee_saved_wanted(f: &MFunc, p: &Pressure) -> usize {
+    let mut weight = [0.0f32; 7];
+    for &(freq, across) in &p.calls {
+        weight[across.min(6) as usize] += freq;
+    }
+    let mut sum = 0.0;
+    let mut n = 0;
+    for k in (1..7).rev() {
+        sum += weight[k];
+        if sum >= 0.99 {
+            n = k;
+            break;
+        }
+    }
+    let base = (CALLER_SAVED.0 & GPR_MASK).count_ones();
+    for (b, m) in f.blocks.iter().zip(&p.block) {
+        if b.freq >= 0.3 {
+            n = n.max(m[0].saturating_sub(base).min(6) as usize);
+        }
+    }
+    n
+}
+
+pub fn available(callee_saved: usize, ctx: bool) -> RegSet {
+    let mut s = RegSet(CALLER_SAVED.0);
+    for r in &CALLEE_ORDER[..callee_saved] {
+        s.add(*r);
+    }
+    if ctx {
+        s.add(Reg::R15);
+    }
+    s
+}
+
+#[derive(Clone, Copy)]
+struct Held {
+    v: VReg,
+    next: u32,
+    frag: u32,
+    used: u8,
+}
+const USED: u8 = 1;
+const USED_LATE: u8 = 2;
+const BORN_FIXED: u8 = 4;
+
+struct Spiller<'a> {
+    f: &'a MFunc,
+    fl: &'a Flow,
+    live: &'a Live,
+    plan: Plan,
+    k: [u32; 2],
+    w: [Vec<Held>; 2],
+    evictions: Vec<(VReg, MBlock)>,
+    after: Vec<u32>,
+    next: Vec<u32>,
+    in_home: Vec<bool>,
+}
+
+pub fn plan(f: &MFunc, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; 2]) -> Option<Plan> {
+    let nb = f.blocks.len();
+    let nv = f.vregs.len();
+    let mut in_home = vec![false; nv];
+    let mut spilled = vec![false; nv];
+    for &(v, _) in &f.in_homes {
+        in_home[v.0 as usize] = true;
+        spilled[v.0 as usize] = true;
+    }
+    let k = [(avail.0 & GPR_MASK).count_ones() - shrink[0], (avail.0 >> 16).count_ones() - shrink[1]];
+    let mut s = Spiller {
+        f,
+        fl,
+        live,
+        plan: Plan {
+            avail,
+            op_frag: vec![MEM; f.ops.len()],
+            entry: vec![vec![]; nb],
+            exit: vec![vec![]; nb],
+            spilled,
+            born_in_memory: vec![false; nv],
+            frags: Vec::with_capacity(f.ops.len()),
+            ..Default::default()
+        },
+        k,
+        w: [vec![], vec![]],
+        evictions: vec![],
+        after: vec![NEVER; f.ops.len()],
+        next: vec![NEVER; nv],
+        in_home,
+    };
+    let mut loop_max = vec![[0u32; 2]; fl.loops.len()];
+    for (l, m) in fl.loops.iter().zip(&mut loop_max) {
+        for p in &pressure.block[l.start as usize..=l.end as usize] {
+            for c in 0..2 {
+                m[c] = m[c].max(p[c]);
+            }
+        }
+    }
+    for i in 0..nb as u32 {
+        s.block(MBlock(i), &loop_max)?;
+    }
+    s.place_stores();
+    Some(s.plan)
+}
+
+impl Spiller<'_> {
+    fn is_remat(&self, v: VReg) -> bool {
+        self.f.vregs[v].is_remat()
+    }
+
+    fn annotate(&mut self, b: MBlock) {
+        let d = &self.f.blocks[b];
+        let len = d.insts.len() as u32;
+        let next = &mut self.next;
+        for s in &self.f.succs[d.succs] {
+            let extra = LOOP_EXIT * self.fl.depth(b).saturating_sub(self.fl.depth(s.block));
+            for e in self.live.at(s.block) {
+                let x = &mut next[e.v.0 as usize];
+                *x = (*x).min(e.dist.saturating_add(extra + len).min(NEVER - 1));
+            }
+            for &a in &self.f.regs[s.args] {
+                next[a.0 as usize] = next[a.0 as usize].min(len);
+            }
+        }
+        for (n, i) in d.insts.clone().enumerate().rev() {
+            let ins = &self.f.insts[i as usize];
+            let r = ins.range();
+            for k in r.clone() {
+                self.after[k] = next[self.f.ops[k].v.0 as usize];
+            }
+            for k in r.clone().take(ins.ndefs as usize) {
+                next[self.f.ops[k].v.0 as usize] = NEVER;
+            }
+            for k in r.skip(ins.ndefs as usize) {
+                next[self.f.ops[k].v.0 as usize] = n as u32;
+            }
+        }
+    }
+    fn clear_annotations(&mut self, b: MBlock) {
+        let d = &self.f.blocks[b];
+        for s in &self.f.succs[d.succs] {
+            for e in self.live.at(s.block) {
+                self.next[e.v.0 as usize] = NEVER;
+            }
+            for &a in &self.f.regs[s.args] {
+                self.next[a.0 as usize] = NEVER;
+            }
+        }
+        for i in d.insts.clone() {
+            for o in self.f.opnds(&self.f.insts[i as usize]) {
+                self.next[o.v.0 as usize] = NEVER;
+            }
+        }
+    }
+
+    fn choose_entry(&mut self, b: MBlock, loop_max: &[[u32; 2]]) -> [Vec<(VReg, u32)>; 2] {
+        let f = self.f;
+        let mut have: Vec<(VReg, f32)> = vec![];
+        let mut total = 0.0;
+        let header = self.fl.is_header(b);
+        for &(p, s) in self.fl.preds(b) {
+            if p >= b {
+                continue;
+            }
+            let w = f.blocks[p].freq * f.succs.raw[s as usize].prob;
+            total += w;
+            for &(v, _) in &self.plan.exit[p.0 as usize] {
+                have.push((v, w));
+            }
+        }
+        have.sort_by_key(|h| h.0);
+        let share = |v: VReg| {
+            let i = have.partition_point(|h| h.0 < v);
+            have[i..].iter().take_while(|h| h.0 == v).map(|h| h.1).sum::<f32>() / total.max(1e-12)
+        };
+        let params = &f.regs[f.blocks[b].params];
+        let mut picks: [Vec<(VReg, u32)>; 2] = [vec![], vec![]];
+        let live = self.live.at(b);
+        let first_uses = params.iter().map(|&p| (p, self.next[p.0 as usize], true)).chain(live.iter().map(|l| (l.v, l.dist, false)));
+        if header {
+            let lm = loop_max[self.fl.loop_of[b] as usize];
+            let mut cands: [Vec<(u32, VReg, bool)>; 2] = [vec![], vec![]];
+            let mut through: [Vec<(u32, VReg)>; 2] = [vec![], vec![]];
+            for (v, dist, param) in first_uses {
+                if dist == NEVER {
+                    continue;
+                }
+                let c = f.class(v) as usize;
+                let remat = self.is_remat(v);
+                if dist < LOOP_EXIT {
+                    cands[c].push((dist, v, remat));
+                } else if !remat && (param || share(v) > 0.5) {
+                    through[c].push((dist, v));
+                }
+            }
+            for c in 0..2 {
+                let k = self.k[c] as usize;
+                let through_n = live.iter().filter(|l| l.dist >= LOOP_EXIT && !self.is_remat(l.v) && f.class(l.v) as usize == c).count();
+                cands[c].sort_by_key(|x| (x.2, x.0, x.1));
+                through[c].sort();
+                let survivors = if c == 0 { (self.plan.avail.0 & CALLEE_SAVED.0).count_ones() as usize } else { 0 };
+                let mut after_call = 0;
+                let peak = (lm[c] as usize).saturating_sub(through_n);
+                let mut remats = 0;
+                for &(dist, v, remat) in &cands[c] {
+                    if picks[c].len() >= k {
+                        break;
+                    }
+                    if dist >= CALL {
+                        if after_call >= survivors || remat {
+                            continue;
+                        }
+                        after_call += 1;
+                    }
+                    if remat {
+                        if peak + remats >= k {
+                            break;
+                        }
+                        remats += 1;
+                    }
+                    picks[c].push((v, dist));
+                }
+                let mut room = k.saturating_sub((peak + remats).max(picks[c].len()));
+                for &(dist, v) in &through[c] {
+                    if room == 0 {
+                        break;
+                    }
+                    room -= 1;
+                    picks[c].push((v, dist));
+                }
+            }
+            return picks;
+        }
+        let mut cands: [Vec<(bool, u32, VReg)>; 2] = [vec![], vec![]];
+        for (v, dist, param) in first_uses {
+            if dist == NEVER {
+                continue;
+            }
+            let s = if param { 1.0 } else { share(v) };
+            let c = f.class(v) as usize;
+            let far = dist > f.blocks[b].insts.len() as u32;
+            let take = if self.is_remat(v) { s > 0.99 || s > 0.5 && !far } else { s > 0.99 || s >= 0.5 || s > 0.0 && !far };
+            if take {
+                cands[c].push((self.is_remat(v), dist, v));
+            }
+        }
+        for c in 0..2 {
+            cands[c].sort();
+            picks[c].extend(cands[c].iter().take(self.k[c] as usize).map(|x| (x.2, x.1)));
+        }
+        picks
+    }
+
+    fn new_frag(&mut self, v: VReg, block: MBlock, start: u32) -> u32 {
+        self.plan.frags.push(Frag { v, block, start, end: start });
+        self.plan.frags.len() as u32 - 1
+    }
+
+    fn evict(&mut self, h: Held, b: MBlock, pt: u32) {
+        let end = if h.used & USED_LATE != 0 {
+            pt + 2
+        } else if h.used != 0 {
+            pt + 1
+        } else {
+            pt
+        };
+        let fr = &mut self.plan.frags[h.frag as usize];
+        fr.end = end;
+        let empty = fr.start == end;
+        if !self.is_remat(h.v) {
+            self.plan.spilled[h.v.0 as usize] = true;
+            if !self.in_home[h.v.0 as usize] {
+                let entry = 2 * self.f.blocks[b].insts.start;
+                if empty && end == entry {
+                    self.implicit_eviction(h.v, b);
+                } else {
+                    self.evictions.push((h.v, b));
+                }
+            }
+        }
+    }
+    fn implicit_eviction(&mut self, v: VReg, b: MBlock) {
+        self.plan.spilled[v.0 as usize] = true;
+        if self.live.def_block[v.0 as usize] == b {
+            self.plan.born_in_memory[v.0 as usize] = true;
+        } else {
+            self.evictions.push((v, self.fl.idom[b]));
+        }
+    }
+
+    fn victim(&self, c: usize, late: bool) -> Option<usize> {
+        let mut best: Option<(u64, usize)> = None;
+        for (i, h) in self.w[c].iter().enumerate() {
+            if !late && h.used & (USED | USED_LATE) != 0 || h.next == NEVER {
+                continue;
+            }
+            let remat = self.is_remat(h.v);
+            let cheap = remat || self.plan.spilled[h.v.0 as usize];
+            let score = if late && remat { u64::MAX / 2 + h.next as u64 } else { (h.next as u64 + 1) * if cheap { 3 } else { 2 } };
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, i));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    fn block(&mut self, b: MBlock, loop_max: &[[u32; 2]]) -> Option<()> {
+        let f = self.f;
+        let d = &f.blocks[b];
+        self.annotate(b);
+        let start = 2 * d.insts.start;
+        let picks = if b.0 == 0 { [vec![], vec![]] } else { self.choose_entry(b, loop_max) };
+        let mut entry = vec![];
+        for (c, ps) in picks.into_iter().enumerate() {
+            self.w[c].clear();
+            for (v, _) in ps {
+                let frag = self.new_frag(v, b, start);
+                let next = self.next[v.0 as usize];
+                self.w[c].push(Held { v, next, frag, used: 0 });
+                entry.push((v, frag));
+            }
+        }
+        if b.0 != 0 {
+            let missing: Vec<VReg> = f.regs[d.params]
+                .iter()
+                .copied()
+                .filter(|p| self.next[p.0 as usize] != NEVER)
+                .chain(self.live.at(b).iter().map(|l| l.v))
+                .filter(|v| !entry.iter().any(|e| e.0 == *v) && !self.is_remat(*v))
+                .collect();
+            for v in missing {
+                let had = self.fl.preds(b).iter().any(|(p, _)| *p >= b || self.plan.exit[p.0 as usize].iter().any(|e| e.0 == v));
+                if (had || self.live.def_block[v.0 as usize] == b) && !self.in_home[v.0 as usize] {
+                    self.implicit_eviction(v, b);
+                }
+            }
+        }
+        for i in d.insts.clone() {
+            self.inst(b, i)?;
+        }
+        let end = 2 * d.insts.end;
+        let mut exit = vec![];
+        for c in 0..2 {
+            for h in &self.w[c] {
+                self.plan.frags[h.frag as usize].end = end;
+                exit.push((h.v, h.frag));
+            }
+        }
+        entry.retain(|e| self.plan.frags[e.1 as usize].end > start);
+        self.plan.entry[b.0 as usize] = entry;
+        self.plan.exit[b.0 as usize] = exit;
+        self.clear_annotations(b);
+        Some(())
+    }
+
+    fn inst(&mut self, b: MBlock, i: u32) -> Option<()> {
+        let f = self.f;
+        let ins = &f.insts[i as usize];
+        let pt = 2 * i;
+        let base = ins.ops as usize;
+        let ops = f.opnds(ins);
+        let nd = ins.ndefs as usize;
+        let mut fixed_early = 0u32;
+        let mut fixed_late = f.clobbers(ins).0;
+        let mut early = [0u32; 2];
+        let mut late = [0u32; 2];
+        for o in &ops[..nd] {
+            let c = f.class(o.v) as usize;
+            match o.con {
+                Con::Fixed => {
+                    fixed_late |= 1 << o.arg;
+                    if o.has(Opnd::EARLY) {
+                        fixed_early |= 1 << o.arg;
+                    }
+                }
+                Con::Reg => {
+                    late[c] += 1;
+                    early[c] += o.has(Opnd::EARLY) as u32;
+                }
+                Con::Tied => late[c] += 1,
+            }
+        }
+        for w in &mut self.w {
+            for h in w.iter_mut() {
+                h.used = 0;
+            }
+        }
+        let mut can_fold = !ins.has(MInst::HAS_MEM);
+        for k in nd..ops.len() {
+            let o = ops[k];
+            let c = f.class(o.v) as usize;
+            let at = self.w[c].iter().position(|h| h.v == o.v);
+            if o.con == Con::Fixed {
+                fixed_early |= 1 << o.arg;
+                if o.has(Opnd::LATE) {
+                    fixed_late |= 1 << o.arg;
+                }
+                if let Some(p) = at {
+                    let h = &mut self.w[c][p];
+                    h.next = self.after[base + k];
+                    if self.plan.frags[h.frag as usize].start == pt {
+                        h.used |= BORN_FIXED;
+                    }
+                    self.plan.op_frag[base + k] = h.frag;
+                }
+                continue;
+            }
+            let used = if o.has(Opnd::LATE) { USED | USED_LATE } else { USED };
+            if let Some(p) = at {
+                let h = &mut self.w[c][p];
+                h.next = self.after[base + k];
+                h.used |= used;
+                self.plan.op_frag[base + k] = h.frag;
+                continue;
+            }
+            let after = self.after[base + k];
+            let again = ops[k + 1..].iter().any(|p| p.v == o.v && p.con != Con::Fixed);
+            let foldable = o.has(Opnd::MEM_OK) && can_fold && !again && self.foldable(o.v);
+            if foldable && (after == NEVER || after > (i - f.blocks[b].insts.start) + 12 || self.w[c].len() as u32 >= self.k[c]) {
+                can_fold = false;
+                continue;
+            }
+            let frag = self.new_frag(o.v, b, pt);
+            self.plan.reloads.push(frag);
+            self.plan.op_frag[base + k] = frag;
+            self.w[c].push(Held { v: o.v, next: after, frag, used });
+        }
+        let mut separate = false;
+        for o in ops[..nd].iter().filter(|o| o.con == Con::Tied) {
+            separate = !(0..ins.nuses as usize).any(|k| o.arg >> k & 1 != 0 && self.after[base + nd + k] == NEVER && self.plan.op_frag[base + nd + k] != MEM);
+            early[f.class(o.v) as usize] += separate as u32;
+        }
+        let avail = self.plan.avail.0;
+        for c in 0..2 {
+            let fixed = (fixed_early & avail & class_mask(c)).count_ones();
+            loop {
+                let n = self.w[c].iter().filter(|h| h.used & (USED | USED_LATE) != 0 || h.next != NEVER).count() as u32;
+                if n + fixed + early[c] <= self.k[c] {
+                    break;
+                }
+                let v = self.victim(c, false)?;
+                let mut h = self.w[c].swap_remove(v);
+                if h.used & BORN_FIXED != 0 {
+                    h.used = 0;
+                    self.plan.op_frag[base + nd..base + ops.len()].iter_mut().filter(|f| **f == h.frag).for_each(|f| *f = MEM);
+                }
+                self.evict(h, b, pt);
+            }
+            let mut j = 0;
+            let mut dying_late = 0;
+            while j < self.w[c].len() {
+                let h = self.w[c][j];
+                if h.next == NEVER {
+                    let end = if h.used & USED_LATE != 0 {
+                        dying_late += 1;
+                        pt + 2
+                    } else if h.used != 0 {
+                        pt + 1
+                    } else {
+                        pt
+                    };
+                    self.plan.frags[h.frag as usize].end = end;
+                    self.w[c].swap_remove(j);
+                } else {
+                    j += 1;
+                }
+            }
+            let forbidden = (fixed_late & avail & class_mask(c)).count_ones();
+            let room = self.k[c].saturating_sub(forbidden + late[c] + dying_late);
+            while self.w[c].len() as u32 > room {
+                let v = self.victim(c, true)?;
+                let h = self.w[c].swap_remove(v);
+                self.evict(h, b, pt);
+            }
+        }
+        for (k, o) in ops[..nd].iter().enumerate() {
+            let c = f.class(o.v) as usize;
+            let frag = self.new_frag(o.v, b, if o.has(Opnd::EARLY) || o.con == Con::Tied && separate { pt } else { pt + 1 });
+            self.plan.op_frag[base + k] = frag;
+            let next = self.after[base + k];
+            if next == NEVER {
+                self.plan.frags[frag as usize].end = pt + 2;
+            } else {
+                self.w[c].push(Held { v: o.v, next, frag, used: 0 });
+            }
+        }
+        Some(())
+    }
+    fn foldable(&self, v: VReg) -> bool {
+        match self.f.remat(v) {
+            None => true,
+            Some(Remat::Rodata { load, .. }) => matches!(load, ConstLoad::Full | ConstLoad::Scalar32 | ConstLoad::Scalar64),
+            _ => false,
+        }
+    }
+
+    fn place_stores(&mut self) {
+        let mut ev = std::mem::take(&mut self.evictions);
+        ev.sort();
+        ev.dedup();
+        let mut i = 0;
+        while i < ev.len() {
+            let v = ev[i].0;
+            let mut at = ev[i].1;
+            while i < ev.len() && ev[i].0 == v {
+                at = self.fl.intersect(at, ev[i].1);
+                i += 1;
+            }
+            if self.plan.born_in_memory[v.0 as usize] {
+                continue;
+            }
+            let def = self.live.def_block[v.0 as usize];
+            let mut best = def;
+            let mut best_freq = self.f.blocks[def].freq;
+            let mut b = at;
+            while b != def {
+                if self.f.blocks[b].freq < best_freq * 0.9 && self.plan.entry[b.0 as usize].iter().any(|e| e.0 == v) {
+                    best = b;
+                    best_freq = self.f.blocks[b].freq;
+                }
+                b = self.fl.idom[b];
+            }
+            let is_param = self.f.regs[self.f.blocks[def].params].contains(&v);
+            self.plan.stores.push((v, if best != def || is_param { StoreAt::BlockStart(best) } else { StoreAt::AfterDef }));
+        }
+    }
+}

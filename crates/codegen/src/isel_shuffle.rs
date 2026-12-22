@@ -1,0 +1,307 @@
+use crate::isel::*;
+use crate::mir::*;
+use dream_ir::*;
+use dream_x64::asm::{Vop, vop};
+
+type Pick = Option<(usize, u8)>;
+
+fn elements(m: &[Pick], e: usize) -> Option<Vec<Pick>> {
+    m.chunks(e)
+        .map(|c| {
+            let Some(k) = c.iter().position(|p| p.is_some()) else { return Some(None) };
+            let (s, i) = c[k].unwrap();
+            let base = i as usize - k.min(i as usize);
+            if (i as usize) < k || base % e != 0 {
+                return None;
+            }
+            let ok = c.iter().enumerate().all(|(j, p)| p.is_none_or(|(t, x)| t == s && x as usize == base + j));
+            if ok { Some(Some((s, (base / e) as u8))) } else { None }
+        })
+        .collect()
+}
+fn imm4(el: &[Pick]) -> u8 {
+    el.iter().take(4).enumerate().fold(0, |a, (k, p)| a | (p.map_or(k as u8, |p| p.1) & 3) << (2 * k))
+}
+
+impl Isel<'_> {
+    pub fn shuffle(&mut self, r: Value, a: Value, b: Value, m: ConstId) {
+        let ty = self.ty(a);
+        let sb = ty.scalar_bytes();
+        let lanes = ty.lanes();
+        let mask = &self.f.consts[m];
+        let rt = self.ty(r);
+        let per = (32 / sb) as usize;
+        for k in 0..parts_of(rt) {
+            let d = self.part(r, k);
+            let part = &mask[k as usize * per..mask.len().min((k as usize + 1) * per)];
+            let mut bytes = Vec::with_capacity(32);
+            for &l in part {
+                let l = l as u32;
+                let (v, l) = if l >= lanes { (b, l - lanes) } else { (a, l) };
+                let off = l * sb;
+                let src = self.part(v, off / 32);
+                bytes.extend((0..sb).map(|j| Some((src, (off % 32 + j) as u8))));
+            }
+            self.shuffle_part(d, &bytes);
+        }
+    }
+
+    pub fn shuffle_part(&mut self, d: VReg, m: &[Option<(VReg, u8)>]) {
+        let w = if m.len() > 16 { 32 } else { 16 };
+        let mut srcs: Vec<VReg> = vec![];
+        let mut mask: Vec<Pick> = m
+            .iter()
+            .map(|p| {
+                p.map(|(v, i)| {
+                    let s = srcs.iter().position(|x| *x == v).unwrap_or_else(|| {
+                        srcs.push(v);
+                        srcs.len() - 1
+                    });
+                    (s, i)
+                })
+            })
+            .collect();
+        mask.resize(w, None);
+        self.shuffle_srcs(d, &mut srcs, mask);
+    }
+
+    fn shuffle_srcs(&mut self, d: VReg, srcs: &mut [VReg], mut mask: Vec<Pick>) {
+        let w = mask.len() as u8;
+        if srcs.is_empty() {
+            let z = self.constant(Remat::Zero, w);
+            return self.copy(d, z);
+        }
+        if w == 16 {
+            for s in 0..srcs.len() {
+                if mask.iter().flatten().filter(|p| p.0 == s).all(|p| p.1 >= 16) {
+                    let h = self.vec(16);
+                    self.push(MInst { vop: vop::VEXTRACTI128_ST, flags: MInst::HAS_IMM, imm: 1, ..MInst::new(Op::VStore, 32) }, &[Opnd::reg(h)], &[Opnd::reg(srcs[s])]);
+                    srcs[s] = h;
+                    mask.iter_mut().flatten().filter(|p| p.0 == s).for_each(|p| p.1 -= 16);
+                }
+            }
+        }
+        match srcs.len() {
+            1 => self.permute(d, srcs[0], &mask),
+            2 => {
+                if !self.two_source(d, srcs[0], srcs[1], &mask) {
+                    self.permute_and_combine(d, srcs, &mask);
+                }
+            }
+            _ => self.permute_and_combine(d, srcs, &mask),
+        }
+    }
+
+    fn permute_and_combine(&mut self, d: VReg, srcs: &[VReg], mask: &[Pick]) {
+        let w = mask.len() as u8;
+        let mut acc: Option<VReg> = None;
+        for (s, &v) in srcs.iter().enumerate() {
+            let only: Vec<Pick> = mask.iter().map(|p| p.filter(|p| p.0 == s).map(|p| (0, p.1))).collect();
+            let t = self.vec(w);
+            self.permute(t, v, &only);
+            acc = Some(match acc {
+                None => t,
+                Some(a) => {
+                    let merged: Vec<Pick> = mask.iter().enumerate().map(|(i, p)| p.filter(|p| p.0 <= s).map(|p| ((p.0 == s) as usize, i as u8))).collect();
+                    let o = if s == srcs.len() - 1 { d } else { self.vec(w) };
+                    assert!(self.blend(o, a, t, &merged));
+                    o
+                }
+            });
+        }
+    }
+
+    fn permute(&mut self, d: VReg, x: VReg, m: &[Pick]) {
+        let w = m.len() as u8;
+        if m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize == i)) {
+            return self.copy(d, x);
+        }
+        let low = m.iter().flatten().all(|p| p.1 < 16);
+        for (e, op) in [(1usize, vop::VPBROADCASTB), (2, vop::VPBROADCASTW), (4, vop::VPBROADCASTD), (8, vop::VPBROADCASTQ)] {
+            if let Some(el) = elements(m, e)
+                && el.iter().all(|p| p.is_none_or(|p| p.1 == 0))
+                && (w == 32 || e < 4)
+            {
+                return self.v2(op, w, d, x);
+            }
+        }
+        if w == 16 && low {
+            if let Some(el) = elements(m, 4) {
+                return self.v2i(vop::VPSHUFD, 16, d, x, imm4(&el));
+            }
+            let c = self.byte_mask(m, |p| p.1);
+            return self.v3(vop::VPSHUFB, 16, d, x, c);
+        }
+        if w == 32 {
+            if let Some(el) = elements(m, 8) {
+                return self.v2i(vop::VPERMQ, 32, d, x, imm4(&el));
+            }
+            let in_lane = m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize / 16 == i / 16));
+            if let Some(el) = elements(m, 4) {
+                if in_lane && (0..4).all(|k| el[k].is_none() || el[k + 4].is_none() || el[k].unwrap().1 & 3 == el[k + 4].unwrap().1 & 3) {
+                    let one: Vec<Pick> = (0..4).map(|k| el[k].or(el[k + 4])).collect();
+                    return self.v2i(vop::VPSHUFD, 32, d, x, imm4(&one));
+                }
+                let idx: Vec<u8> = el.iter().enumerate().flat_map(|(k, p)| (p.map_or(k as u8, |p| p.1) as u32).to_le_bytes()).collect();
+                let c = self.rodata(&idx);
+                return self.v3(vop::VPERMD, 32, d, c, x);
+            }
+            if in_lane {
+                let c = self.byte_mask(m, |p| p.1 & 15);
+                return self.v3(vop::VPSHUFB, 32, d, x, c);
+            }
+        }
+        if self.shuffle_then_permute(d, x, m) {
+            return;
+        }
+        let swapped = self.vec(32);
+        self.v2i(vop::VPERMQ, 32, swapped, x, 0x4e);
+        let same: Vec<Pick> = m.iter().enumerate().map(|(i, p)| p.filter(|p| p.1 as usize / 16 == i / 16)).collect();
+        let cross: Vec<Pick> = m.iter().enumerate().map(|(i, p)| p.filter(|p| p.1 as usize / 16 != i / 16)).collect();
+        let (c0, c1) = (self.byte_mask(&same, |p| p.1 & 15), self.byte_mask(&cross, |p| p.1 & 15));
+        let (t0, t1) = (self.vec(w), self.vec(w));
+        self.v3(vop::VPSHUFB, w, t0, x, c0);
+        self.v3(vop::VPSHUFB, w, t1, swapped, c1);
+        self.v3(vop::VPOR, w, d, t0, t1);
+    }
+    fn shuffle_then_permute(&mut self, d: VReg, x: VReg, m: &[Pick]) -> bool {
+        let mut slots: [Vec<[u8; 8]>; 2] = [vec![], vec![]];
+        let mut order = 0u8;
+        for (k, c) in m.chunks(8).enumerate() {
+            let Some(lane) = c.iter().flatten().map(|p| p.1 / 16).next() else { continue };
+            if !c.iter().flatten().all(|p| p.1 / 16 == lane) {
+                return false;
+            }
+            let pat: [u8; 8] = std::array::from_fn(|j| c[j].map_or(0x80, |p| p.1 & 15));
+            let l = lane as usize;
+            let at = slots[l].iter().position(|s| *s == pat).unwrap_or_else(|| {
+                slots[l].push(pat);
+                slots[l].len() - 1
+            });
+            if at >= 2 {
+                return false;
+            }
+            order |= ((l * 2 + at) as u8) << (2 * k);
+        }
+        let bytes: Vec<u8> = slots.iter().flat_map(|s| (0..2).flat_map(move |k| s.get(k).copied().unwrap_or([0x80; 8]))).collect();
+        let c = self.rodata(&bytes);
+        let t = self.vec(32);
+        self.v3(vop::VPSHUFB, 32, t, x, c);
+        self.v2i(vop::VPERMQ, 32, d, t, order);
+        true
+    }
+    fn byte_mask(&mut self, m: &[Pick], f: impl Fn((usize, u8)) -> u8) -> VReg {
+        let b: Vec<u8> = m.iter().map(|p| p.map_or(0x80, &f)).collect();
+        self.rodata(&b)
+    }
+
+    fn blend(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
+        let w = m.len() as u8;
+        if !m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize == i)) {
+            return false;
+        }
+        let bits = |el: &[Pick]| el.iter().enumerate().fold(0u32, |x, (k, p)| x | (p.is_some_and(|p| p.0 == 1) as u32) << k);
+        if let Some(el) = elements(m, 4) {
+            self.v3i(vop::VPBLENDD, w, d, a, b, bits(&el) as u8);
+            return true;
+        }
+        if let Some(el) = elements(m, 2)
+            && w == 16
+        {
+            self.v3i(vop::VPBLENDW, w, d, a, b, bits(&el) as u8);
+            return true;
+        }
+        let sel: Vec<u8> = m.iter().map(|p| if p.is_some_and(|p| p.0 == 1) { 0xff } else { 0 }).collect();
+        let c = self.rodata(&sel);
+        self.v4(vop::VPBLENDVB, w, d, a, b, c);
+        true
+    }
+
+    fn two_source(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
+        let w = m.len() as u8;
+        let lanes = w as usize / 16;
+        if self.blend(d, a, b, m) {
+            return true;
+        }
+        if w == 16 && m.iter().flatten().any(|p| p.1 >= 16) {
+            return false;
+        }
+        if let Some(el) = elements(m, 16)
+            && w == 32
+        {
+            let code = |p: Pick| p.map_or(0, |p| (p.0 as u8) << 1 | p.1);
+            if el[0].is_none_or(|p| p.1 == 0 && p.0 == 0) && el[1].is_some_and(|p| p.1 == 0) {
+                let hi = if el[1].unwrap().0 == 0 { a } else { b };
+                self.v3i(vop::VINSERTI128, 32, d, a, hi, 1);
+            } else {
+                self.v3i(vop::VPERM2I128, 32, d, a, b, code(el[0]) | code(el[1]) << 4);
+            }
+            return true;
+        }
+        let in_lane = m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize / 16 == i / 16));
+        if !in_lane {
+            return false;
+        }
+        const LO: [Vop; 4] = [vop::VPUNPCKLBW, vop::VPUNPCKLWD, vop::VPUNPCKLDQ, vop::VPUNPCKLQDQ];
+        const HI: [Vop; 4] = [vop::VPUNPCKHBW, vop::VPUNPCKHWD, vop::VPUNPCKHDQ, vop::VPUNPCKHQDQ];
+        for (k, e) in [1usize, 2, 4, 8].into_iter().enumerate() {
+            let Some(el) = elements(m, e) else { continue };
+            let per = 16 / e;
+            for (op, base) in [(LO[k], 0), (HI[k], per / 2)] {
+                for swap in [0usize, 1] {
+                    let ok = el.iter().enumerate().all(|(i, p)| {
+                        let (lane, j) = (i / per, i % per);
+                        p.is_none_or(|p| p.0 == (j & 1) ^ swap && p.1 as usize == lane * per + base + j / 2)
+                    });
+                    if ok {
+                        let (x, y) = if swap == 0 { (a, b) } else { (b, a) };
+                        self.v3(op, w, d, x, y);
+                        return true;
+                    }
+                }
+            }
+        }
+        if let Some(el) = elements(m, 8) {
+            for swap in [0usize, 1] {
+                if el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.0 == (i & 1) ^ swap)) {
+                    let imm = el.iter().enumerate().fold(0, |x, (i, p)| x | (p.map_or(0, |p| p.1) & 1) << i);
+                    let (x, y) = if swap == 0 { (a, b) } else { (b, a) };
+                    self.v3i(vop::VSHUFPD, w, d, x, y, imm);
+                    return true;
+                }
+            }
+        }
+        if let Some(el) = elements(m, 4) {
+            for swap in [0usize, 1] {
+                let side = el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.0 == (i % 4 / 2) ^ swap));
+                let uniform = lanes == 1 || (0..4).all(|k| el[k].is_none() || el[k + 4].is_none() || el[k].unwrap().1 & 3 == el[k + 4].unwrap().1 & 3);
+                if side && uniform {
+                    let one: Vec<Pick> = (0..4).map(|k| el[k].or(if lanes == 2 { el[k + 4] } else { None })).collect();
+                    let (x, y) = if swap == 0 { (a, b) } else { (b, a) };
+                    self.v3i(vop::VSHUFPS, w, d, x, y, imm4(&one));
+                    return true;
+                }
+            }
+        }
+        for swap in [0usize, 1] {
+            for n in 1..16usize {
+                let ok = m.iter().enumerate().all(|(i, p)| {
+                    let (lane, j) = (i / 16, i % 16 + n);
+                    p.is_none_or(|p| if j < 16 { p.0 == swap && p.1 as usize == lane * 16 + j } else { p.0 != swap && p.1 as usize == lane * 16 + j - 16 })
+                });
+                if ok {
+                    let (lo, hi) = if swap == 0 { (a, b) } else { (b, a) };
+                    self.v3i(vop::VPALIGNR, w, d, hi, lo, n as u8);
+                    return true;
+                }
+            }
+        }
+        let parts: [Vec<Pick>; 2] = std::array::from_fn(|s| m.iter().map(|p| p.filter(|p| p.0 == s)).collect());
+        let (c0, c1) = (self.byte_mask(&parts[0], |p| p.1 & 15), self.byte_mask(&parts[1], |p| p.1 & 15));
+        let (t0, t1) = (self.vec(w), self.vec(w));
+        self.v3(vop::VPSHUFB, w, t0, a, c0);
+        self.v3(vop::VPSHUFB, w, t1, b, c1);
+        self.v3(vop::VPOR, w, d, t0, t1);
+        true
+    }
+}

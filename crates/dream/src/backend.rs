@@ -16,7 +16,10 @@ pub fn compile(module: &Module, engine: Engine, store: Option<&Store>) -> Result
             let id = FuncId(i as u32);
             module.bodies[id].as_ref().map(|f| dream_fast::compile(module, id, f))
         })),
-        Engine::Optimizing => Ok(callees_first(module, |id, f, clobbers| cached(module, f, store, clobbers, || dream_fast::compile(module, id, f)))),
+        Engine::Optimizing => Ok(callees_first(module, |id, f, clobbers| {
+            let cx = dream_codegen::Ctx { clobbers, ..Default::default() };
+            cached(module, f, store, clobbers, || dream_codegen::compile(module, id, f, &cx))
+        })),
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
     }
 }
