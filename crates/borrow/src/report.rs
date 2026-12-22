@@ -245,6 +245,16 @@ impl<'a> Checker<'a> {
         };
         self.report(d);
     }
+    pub fn report_shared_store(&mut self, t: u32, holder: Ty, span: Span) {
+        let what = match self.s.tokens.all[t as usize] {
+            Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
+            Token::Param { local, .. } => format!("a view from `{}`", self.root_text(local.0)),
+            Token::Region { .. } => "memory of this `provide` block".into(),
+            Token::Caller { .. } => "memory of a service".into(),
+        };
+        let holder = self.p.ty_str(crate::shared::content(holder));
+        self.report(Diag::error("E0520", span, format!("this puts {what} in a `{holder}`, where it could be read after it ends")).note("everyone who can reach the channel may take it out later: send a value that owns its memory, from the same `Alloc` as the channel"));
+    }
     pub fn report_stored(&mut self, t: u32, l: LocalId, span: Span) {
         if matches!(self.s.tokens.all[t as usize], Token::Region { .. }) && self.diags.iter().any(|d| d.code == "E0519") {
             return;

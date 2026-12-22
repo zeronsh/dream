@@ -1,0 +1,203 @@
+use crate::check::{Checker, NOT_A_PARAM};
+use crate::flow::{Builder, DEEP, OWNED, PLACE, TOP};
+use crate::props;
+use crate::sets::Set;
+use crate::state::Val;
+use crate::token::Token;
+use dream_base::{Span, sym};
+use dream_thir::*;
+
+#[derive(Default)]
+struct Reached {
+    locals: Vec<u32>,
+    params: Vec<LocalId>,
+    passed: Vec<u32>,
+}
+
+impl<'a> Checker<'a> {
+    pub fn is_shared(&mut self, t: Ty) -> bool {
+        self.props(t) & props::SHARED != 0
+    }
+
+    pub fn known_when_shared(&mut self, t: Ty) -> Val {
+        let mut v = Val::NONE;
+        let mut params = vec![];
+        for (r, run) in self.runs.iter().enumerate() {
+            let c = &self.b.closures[run.closure];
+            params.extend(c.params.iter().map(|q| (q.local, c.ret, Some(r))));
+        }
+        let ret = self.sig.map_or(Ty::UNIT, |s| s.ret);
+        params.extend(self.b.params.iter().filter(|l| self.params[l.0 as usize] != NOT_A_PARAM).map(|l| (*l, ret, None)));
+        for (l, ret, run) in params {
+            let leaves = self.is_shared(ret);
+            if leaves && run.is_some() {
+                continue;
+            }
+            let k = self.props(self.b.locals[l].ty);
+            for (slot, bit) in [(OWNED, props::O), (TOP, props::V0), (DEEP, props::V1), (PLACE, props::SLOTS)] {
+                if k & bit == 0 {
+                    continue;
+                }
+                let t = self.token(Token::Param { local: l, slot: slot as u8 });
+                let mask = self.flow.map_or(0, |f| f.result[if slot == OWNED { OWNED } else { DEEP }]);
+                if leaves && self.first_forbidden(t, mask, false).is_some() {
+                    continue;
+                }
+                match slot {
+                    OWNED => v.owned = self.union(v.owned, t),
+                    _ => v.deep = self.union(v.deep, t),
+                }
+            }
+        }
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        let mut memory = vec![Token::Caller { alloc: true }];
+        let needs = self.sig.map_or(&[][..], |s| &s.needs);
+        if needs.iter().any(|s| self.lends_own_memory(*s)) {
+            memory.push(Token::Caller { alloc: false });
+        }
+        memory.extend(self.provides.iter().filter(|(s, _)| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)).map(|(_, h)| Token::Region { handler: *h }));
+        let leaves = self.is_shared(ret);
+        for t in memory {
+            let t = self.token(t);
+            let allowed = |c: &mut Self, slot: usize| !leaves || c.first_forbidden(t, c.flow.map_or(0, |f| f.result[slot]), false).is_none();
+            if allowed(self, OWNED) {
+                v.owned = self.union(v.owned, t);
+            }
+            if allowed(self, DEEP) {
+                v.deep = self.union(v.deep, t);
+            }
+        }
+        self.mask(v, t)
+    }
+
+    fn lends_own_memory(&mut self, service: Ty) -> bool {
+        let mut builder = Builder { p: self.p, props: &mut self.s.props };
+        !builder.hands_back(service) && builder.lends_views(service)
+    }
+    fn only_refers(&mut self, l: LocalId) -> bool {
+        matches!(self.b.locals[l].kind, LocalKind::Borrow | LocalKind::MutBorrow) || self.props(self.b.locals[l].ty) & props::O == 0
+    }
+    fn reach_shared(&mut self, from: Set, out: &mut Reached) {
+        let mut work = self.s.sets.get(from).to_vec();
+        while let Some(t) = work.pop() {
+            let (root, is_param) = match self.s.tokens.all[t as usize] {
+                Token::Loan { root, .. } => (root, self.is_body_local(root) && matches!(self.b.locals[LocalId(root)].kind, LocalKind::Param(Mode::Read | Mode::Mut))),
+                Token::Param { local, .. } => (local.0, true),
+                _ => continue,
+            };
+            self.reach_root(root, is_param, out, &mut work);
+        }
+    }
+    fn reach_root(&mut self, root: u32, is_param: bool, out: &mut Reached, work: &mut Vec<u32>) {
+        if !self.is_body_local(root) {
+            if !out.locals.contains(&root) {
+                out.locals.push(root);
+            }
+            return;
+        }
+        let l = LocalId(root);
+        if !self.is_shared(self.b.locals[l].ty) {
+            return;
+        }
+        if is_param {
+            if !out.params.contains(&l) {
+                out.params.push(l);
+            }
+        } else if !out.locals.contains(&root) && !out.passed.contains(&root) {
+            if self.only_refers(l) {
+                out.passed.push(root);
+            } else {
+                out.locals.push(root);
+            }
+            let c = self.s.state.cells[root as usize];
+            let behind = c.val.all(&mut self.s.sets);
+            let behind = self.union(behind, c.place);
+            work.extend_from_slice(self.s.sets.get(behind));
+        }
+    }
+
+    pub fn share(&mut self, operand: usize, v: Val, span: Span) {
+        let op = self.pending[operand];
+        if !self.reach || v.is_none() || op.poison != 0 {
+            return;
+        }
+        let mut found = Reached::default();
+        let held = op.val.all(&mut self.s.sets);
+        self.reach_shared(held, &mut found);
+        if let (Some(pl), Mode::Read) = (op.place, op.mode) {
+            self.reach_shared(pl.lent, &mut found);
+            let is_param = self.is_body_local(pl.root) && matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Param(Mode::Read | Mode::Mut));
+            let mut work = vec![];
+            if pl.root != crate::token::NOWHERE {
+                self.reach_root(pl.root, is_param, &mut found, &mut work);
+            }
+            let more = work.iter().fold(Set::EMPTY, |s, t| {
+                let t = self.s.sets.one(*t);
+                self.union(s, t)
+            });
+            self.reach_shared(more, &mut found);
+        }
+        for l in found.params {
+            let t = self.b.locals[l].ty;
+            let given = self.accepted(v, t);
+            let known = self.diags.len();
+            self.check_param_store(l, given, span);
+            if self.diags.len() > known {
+                return;
+            }
+        }
+        if !found.locals.is_empty() {
+            self.check_outlives_sharing(&found.locals, op.ty, v, span);
+        }
+    }
+    fn accepted(&mut self, v: Val, t: Ty) -> Val {
+        let k = self.props(t);
+        let views = v.views(&mut self.s.sets);
+        let keep = |s: Set, bits: u16| if k & bits != 0 { s } else { Set::EMPTY };
+        let deep = keep(views, props::V1);
+        Val { owned: keep(v.owned, props::O | props::VIEWS_OWNED), top: deep, deep, home: Set::EMPTY }
+    }
+    fn check_outlives_sharing(&mut self, roots: &[u32], t: Ty, v: Val, span: Span) {
+        let mut holders = vec![];
+        for r in roots {
+            if self.is_body_local(*r) {
+                let c = self.s.state.cells[*r as usize];
+                holders.push((c.val.all(&mut self.s.sets), self.b.locals[LocalId(*r)].ty));
+            }
+        }
+        let locals = holders.len();
+        for i in 0..self.holders.len() {
+            let h = self.holders[i];
+            if self.is_body_local(h) {
+                let c = self.s.state.cells[h as usize];
+                let all = c.val.all(&mut self.s.sets);
+                holders.push((self.union(all, c.place), self.b.locals[LocalId(h)].ty));
+            }
+        }
+        for op in self.pending.clone() {
+            holders.push((op.val.all(&mut self.s.sets), op.ty));
+        }
+        for (i, (known, holder)) in holders.into_iter().enumerate() {
+            let first = i < locals;
+            let aliases = |c: &Self| c.s.sets.get(known).iter().any(|t| matches!(c.s.tokens.all[*t as usize], Token::Loan { root, .. } if roots.contains(&root)));
+            if !first && (!aliases(self) || self.props(holder) & (props::SHARED | props::CONFINED) == 0 && !matches!(holder.kind(), TyKind::Closure(..))) {
+                continue;
+            }
+            let given = self.accepted(v, if first { holder } else { t });
+            let given = given.all(&mut self.s.sets);
+            let tokens = &self.s.tokens;
+            let known = self.s.sets.get(known);
+            let late = self.s.sets.get(given).iter().copied().find(|t| matches!(tokens.all[*t as usize], Token::Loan { .. }) || !known.contains(t));
+            if let Some(token) = late {
+                return self.report_shared_store(token, t, span);
+            }
+        }
+    }
+}
+
+pub fn content(t: Ty) -> Ty {
+    match t.kind() {
+        TyKind::View(x) | TyKind::Slice(x) | TyKind::MutRef(x) => content(x),
+        _ => t,
+    }
+}

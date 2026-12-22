@@ -1,0 +1,22 @@
+use std.task.{Cancelled, Channel, SendError}
+
+fn main()
+    needs Out, Io
+    fails SendError, Cancelled
+{
+    provide Alloc = Arena(1.mib)
+    let lines = Channel<str>.new(4)
+    let names = Channel<String>.new(4)
+    {
+        var line = "hello".to_string()
+        lines.send(line)?
+        line.clear()
+        line.push_str("other")
+    }
+    {
+        provide Alloc = Arena(1.kib)
+        names.send("ann".to_string())?
+    }
+    if lines.receive()? is Some(line) { Out.println(line) }
+    if names.receive()? is Some(name) { Out.println(name) }
+}

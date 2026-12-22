@@ -14,6 +14,7 @@ pub const VIEWS_OWNED: u16 = 256;
 pub const CONFINED: u16 = 512;
 pub const GENERIC: u16 = 1024;
 pub const GROWS: u16 = 2048;
+pub const SHARED: u16 = 4096;
 const KNOWN: u16 = 1 << 15;
 const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED | GROWS;
 
@@ -27,12 +28,12 @@ pub struct Props {
 fn behind_view(content: u16) -> u16 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC)
+    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED)
 }
 fn behind_ptr(content: u16) -> u16 {
     let views = if content & (V0 | V1) != 0 { V1 } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC)
+    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED)
 }
 
 impl Props {
@@ -90,7 +91,7 @@ impl Props {
             TyKind::Adt(d, args) => {
                 let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
                 let confined = p.lang.items.get(&Symbol::intern("Confined")) == Some(&d);
-                let mut r = if a.linear { LINEAR } else { 0 } | if confined { CONFINED } else { 0 };
+                let mut r = if a.linear { LINEAR } else { 0 } | if confined { CONFINED | SHARED } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     r |= match f.ty.kind() {
                         TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),

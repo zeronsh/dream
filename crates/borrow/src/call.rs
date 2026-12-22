@@ -533,24 +533,42 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn site(&mut self, callee: Callee, contract: &Flow, needs: &[Ty], targs: Tys, first: usize, exclusive: bool) -> Site {
-        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, alloc: Set::EMPTY, services: Set::EMPTY, exclusive };
+    fn site(&mut self, callee: Callee, contract: &Flow, needs: &[Ty], targs: Tys, first: usize, exclusive: bool, gives_task: bool) -> Site {
+        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, exclusive };
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         for s in needs {
             let s = s.subst(targs);
             if matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc) {
                 site.alloc = self.alloc_region();
             } else {
-                let t = self.service_views(s);
-                site.services = self.union(site.services, t);
+                self.reach_service(&mut site, s, gives_task);
             }
         }
         if let Callee::Service { service, .. } = callee {
-            let t = self.service_views(service);
-            let region = if matches!(service.kind(), TyKind::Service(d, _) if Some(d) == alloc) { self.alloc_region() } else { t };
-            site.services = self.union(site.services, region);
+            if matches!(service.kind(), TyKind::Service(d, _) if Some(d) == alloc) {
+                let region = self.alloc_region();
+                site.services = self.union(site.services, region);
+            } else {
+                self.reach_service(&mut site, service, gives_task);
+            }
         }
         site
+    }
+    fn reach_service(&mut self, site: &mut Site, service: Ty, gives_task: bool) {
+        let hands_back = Builder { p: self.p, props: &mut self.s.props }.hands_back(service);
+        if hands_back && !gives_task {
+            return;
+        }
+        let views = self.service_views(service);
+        let into = if hands_back { &mut site.ties } else { &mut site.services };
+        *into = self.s.sets.union(*into, views);
+    }
+    fn tied(&mut self, v: Val, t: Ty, site: &Site) -> Val {
+        if site.ties.is_empty() || !(Builder { p: self.p, props: &mut self.s.props }).holds_task(t) {
+            return v;
+        }
+        let tie = self.mask(Val { top: site.ties, ..Val::NONE }, t);
+        self.join(v, tie)
     }
     pub fn service_views(&mut self, service: Ty) -> Set {
         let Some(h) = self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) else {
@@ -576,6 +594,7 @@ impl<'a> Checker<'a> {
             }
         }
         let writes = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Mut && self.pending[i].place.is_some());
+        let shares = contract.params.iter().enumerate().any(|(i, s)| *s != [0; 3] && self.pending.get(first + i).is_some_and(|op| self.s.props.of(self.p, op.ty) & props::SHARED != 0));
         let fails = match self.b.exprs[e].kind {
             ExprKind::Call { fails, .. } => fails,
             _ => Ty::error_set(&[]),
@@ -587,11 +606,14 @@ impl<'a> Checker<'a> {
         if let Callee::Service { service, .. } = callee {
             self.service_views(service);
         }
-        if k & props::SLOTS == 0 && !writes && !fails_with_views {
+        if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views {
             return (Val::NONE, thrown);
         }
         let exclusive = k & (props::EXCLUSIVE | props::ITERATOR) != 0;
-        let mut site = self.site(callee, contract, needs, targs, first, exclusive);
+        let mut given = vec![t, fails];
+        given.extend(self.pending[first..].iter().filter(|op| op.mode == Mode::Mut).map(|op| op.ty));
+        let gives_task = given.iter().any(|t| Builder { p: self.p, props: &mut self.s.props }.holds_task(*t));
+        let mut site = self.site(callee, contract, needs, targs, first, exclusive, gives_task);
         let places = contract.places_as_views || is_view(t) || exclusive;
         let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&contract.result, t, &site, places) };
         if let Callee::Service { .. } = callee {
@@ -601,6 +623,7 @@ impl<'a> Checker<'a> {
             let v = self.mask(v, t);
             ok = self.join(ok, v);
         }
+        ok = self.tied(ok, t, &site);
         site.exclusive = false;
         if matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) && self.is_iterator_next(self.callee) && matches!(self.pending[first].ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) {
             let v = self.pending[first].val;
@@ -614,13 +637,28 @@ impl<'a> Checker<'a> {
             if let Callee::Service { .. } = callee {
                 v.top = self.union(v.top, site.services);
             }
+            v = self.tied(v, fails, &site);
             err = self.join(err, v);
+        }
+        if k & props::SHARED != 0 {
+            let known = self.known_when_shared(t);
+            ok = self.join(ok, known);
         }
         if k & props::GROWS != 0 {
             ok.home = self.union(ok.home, homes);
         }
         if fails_with_views && self.props(fails) & props::GROWS != 0 {
             err.home = self.union(err.home, homes);
+        }
+        for i in (first..self.pending.len()).filter(|_| shares) {
+            let t = self.pending[i].ty;
+            let sink = contract.params.get(i - first).copied().filter(|s| *s != [0; 3]);
+            if let Some(sink) = sink && self.is_shared(t) {
+                let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
+                let sink = sink.map(|s| s & !own);
+                let v = self.gather_all(&sink, crate::shared::content(t), &site, false);
+                self.share(i, v, self.span(e));
+            }
         }
         for i in first..self.pending.len() {
             let op = self.pending[i];
@@ -639,6 +677,7 @@ impl<'a> Checker<'a> {
             } else {
                 self.gather_all(&sink, op.ty, &site, false)
             };
+            let v = self.tied(v, op.ty, &site);
             let own = self.pending[i].val;
             let fresh = Val { owned: self.minus(v.owned, own.owned), top: self.minus(v.top, own.top), deep: self.minus(v.deep, own.deep), home: Set::EMPTY };
             if !fresh.is_none() {
@@ -727,7 +766,7 @@ impl<'a> Checker<'a> {
                 if let Some((cb, first)) = &given
                     && let Some(a) = cb.params.get(j)
                 {
-                    let site = Site { first: *first, has_callee: false, wraps: 0, alloc: Set::EMPTY, services: Set::EMPTY, exclusive: false };
+                    let site = Site { first: *first, has_callee: false, wraps: 0, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, exclusive: false };
                     let t = self.b.locals[q.local].ty;
                     let alloc = self.alloc_region();
                     let from = self.gather_all(&a.from, t, &Site { alloc, ..site }, false);
@@ -1018,6 +1057,7 @@ struct Site {
     wraps: u32,
     alloc: Set,
     services: Set,
+    ties: Set,
     exclusive: bool,
 }
 

@@ -289,13 +289,22 @@ impl Builder<'_> {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         matches!(sig.flavor, FnFlavor::Comptime | FnFlavor::Macro) || sig.needs.iter().any(|t| matches!(t.kind(), TyKind::Service(d, _) if Some(d) == alloc))
     }
-    fn ambient(&mut self, needs: &[Ty]) -> Sources {
+    pub fn hands_back(&self, service: Ty) -> bool {
+        matches!(service.kind(), TyKind::Service(d, _) if self.p.defs[d].sealed && self.p.lang.items.get(&sym::ALLOC) != Some(&d))
+    }
+    pub fn holds_task(&mut self, t: Ty) -> bool {
+        self.props.of(self.p, t) & (props::CONFINED | props::SHARED | props::GENERIC) != 0
+    }
+    fn gives_task(&mut self, sig: &FnSig) -> bool {
+        self.holds_task(sig.ret) || sig.generator.is_some_and(|t| self.holds_task(t)) || sig.fails.iter().any(|t| self.holds_task(*t)) || sig.params.iter().any(|q| q.mode == Mode::Mut && self.holds_task(q.ty))
+    }
+    fn ambient(&mut self, needs: &[Ty], gives_task: bool) -> Sources {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         needs.iter().fold(0, |a, t| {
             let is_alloc = matches!(t.kind(), TyKind::Service(d, _) if Some(d) == alloc);
             a | if is_alloc {
                 ALLOC
-            } else if self.lends_views(*t) {
+            } else if (gives_task || !self.hands_back(*t)) && self.lends_views(*t) {
                 SERVICES
             } else {
                 0
@@ -305,11 +314,12 @@ impl Builder<'_> {
 
     pub fn of_fn(&mut self, sig: &FnSig, handler: Option<&FnSig>, allocates: bool) -> Flow {
         let mut params: Vec<(Mode, Ty)> = sig.params.iter().map(|q| (q.mode, q.ty)).collect();
-        let ambient = self.ambient(&sig.needs) | if self.needs_alloc(sig) { ALLOC } else { 0 };
+        let gives_task = self.gives_task(sig);
+        let ambient = self.ambient(&sig.needs, gives_task) | if self.needs_alloc(sig) { ALLOC } else { 0 };
         let mut kept = None;
         if let Some(h) = handler {
             params.insert(0, (h.params.first().map_or(Mode::Read, |q| q.mode), Ty::UNIT));
-            kept = Some(self.ambient(&h.needs) & !ambient);
+            kept = Some(self.ambient(&h.needs, true) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
         Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps }, &sig.generics) }
@@ -341,7 +351,7 @@ impl Builder<'_> {
     }
     fn carries_nothing(&mut self, sig: &Signature) -> bool {
         let mut plain = |t: Ty| self.props.of(self.p, t) & props::SLOTS == 0;
-        sig.item.is_none() && plain(sig.ret) && sig.fails.iter().all(|t| plain(*t)) && sig.params.iter().all(|q| q.0 != Mode::Mut && callback_type(q.1, &Generics::default()).is_none() || plain(q.1))
+        sig.item.is_none() && plain(sig.ret) && sig.fails.iter().all(|t| plain(*t)) && sig.params.iter().all(|q| q.0 != Mode::Mut && callback_type(q.1, &Generics::default()).is_none() || plain(q.1)) && !sig.params.iter().any(|q| self.props.of(self.p, q.1) & props::SHARED != 0)
     }
     fn of_signature(&mut self, sig: &Signature, generics: &Generics) -> Flow {
         let n = sig.params.len();
@@ -443,6 +453,11 @@ impl Builder<'_> {
                         s[OWNED] &= !source(i, DEEP);
                     }
                     s
+                }
+                _ if !sig.in_callback && fn_types[i].is_none() && self.props.of(self.p, *t) & props::SHARED != 0 => {
+                    let s = sink(&self.shape(&cx, crate::shared::content(*t)), Some(i), [0; 3]);
+                    let own = source(i, OWNED) | source(i, TOP) | source(i, DEEP) | source(i, PLACE);
+                    s.map(|x| (x | own) & !SERVICES)
                 }
                 _ => [0; 3],
             });

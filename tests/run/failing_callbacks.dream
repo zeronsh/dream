@@ -1,0 +1,145 @@
+struct Stop
+
+fn words(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push("w{i * 7919 % 1000:04}".to_string()) }
+    all
+}
+
+fn intact(mut found: Vec<String>, wanted: Vec<String>) -> bool
+    needs Alloc
+{
+    var all = wanted.clone()
+    for i in 0..found.len { found[i].push('!') }
+    for i in 0..all.len { all[i].push('!') }
+    found.sort()
+    all.sort()
+    found == all
+}
+
+fn sort_until(mut xs: Vec<String>, limit: usize)
+    fails Stop
+{
+    var n = 0usize
+    xs.sort_by(|a, b| {
+        n += 1
+        if n == limit { fail Stop }
+        a.cmp(b)
+    })?
+}
+
+fn sort_unstable_until(mut xs: Vec<String>, limit: usize)
+    fails Stop
+{
+    var n = 0usize
+    xs.sort_unstable_by(|a, b| {
+        n += 1
+        if n == limit { fail Stop }
+        a.cmp(b)
+    })?
+}
+
+fn partition_until(mut xs: Vec<String>, limit: usize)
+    fails Stop
+{
+    var n = 0usize
+    xs.partition(|a| {
+        n += 1
+        if n == limit { fail Stop }
+        a.len % 2 == 0
+    })?
+}
+
+fn retain_until(mut xs: Vec<String>, limit: usize)
+    fails Stop
+{
+    var n = 0usize
+    xs.retain(|a| {
+        n += 1
+        if n == limit { fail Stop }
+        n % 3 != 0
+    })?
+}
+
+fn dedup_until(mut xs: Vec<String>, limit: usize)
+    fails Stop
+{
+    var n = 0usize
+    xs.dedup_by_key(|a| {
+        n += 1
+        if n == limit { fail Stop }
+        a.bytes[4]
+    })?
+}
+
+fn grow_until(mut counts: Map<str, String>, limit: usize)
+    needs Alloc
+    fails Stop
+{
+    var n = 0usize
+    counts.each_mut(|_, mut text| {
+        n += 1
+        for i in 0..100 { text.push('x') }
+        if n == limit { fail Stop }
+    })?
+}
+
+fn update_and_stop(mut counts: Map<str, String>)
+    needs Alloc
+    fails Stop
+{
+    counts.update("a", String.new(), |mut text| {
+        for i in 0..100 { text.push('y') }
+        fail Stop
+    })?
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for n in [2usize, 8, 24, 60, 300] {
+        let original = words(n)
+        var failed = 0
+        for limit in [1usize, 2, 3, 7, 8, 20, 55, 90, 200, 700, 1500] {
+            var a = original.clone()
+            sort_until(mut a, limit) else { failed += 1 }
+            var b = original.clone()
+            sort_unstable_until(mut b, limit) else { failed += 1 }
+            var c = original.clone()
+            partition_until(mut c, limit) else { failed += 1 }
+            if !intact(mut a, original) || !intact(mut b, original) || !intact(mut c, original) { Out.println("changed: {n} {limit}") }
+        }
+        var kept = original.clone()
+        retain_until(mut kept, 7) else { failed += 1 }
+        var single = original.clone()
+        dedup_until(mut single, 8) else { failed += 1 }
+        Out.println("{n}: {failed > 0}, {kept.len} kept, {single.len} single")
+        for i in 0..kept.len { kept[i].push('?') }
+        for i in 0..kept.len { if kept[i].len != 6 { Out.println("shared memory at {i}") } }
+        for i in 0..single.len { single[i].push('?') }
+        for i in 0..single.len { if single[i].len != 6 { Out.println("shared memory at {i}") } }
+    }
+
+    var texts: Map<str, String> = Map.new()
+    texts.insert("a", "1".to_string())
+    texts.insert("b", "2".to_string())
+    grow_until(mut texts, 1) else {}
+    update_and_stop(mut texts) else {}
+    let filler: Vec<u8> = [66; 4096]
+    var total = 0
+    for (_, text) in texts.iter() { total += text.len }
+    Out.println("{total} {filler.len}")
+
+    var numbers: Vec<u64> = []
+    for i in 0..300u64 { numbers.push(i * 7919 % 1000) }
+    var sorted = numbers.clone()
+    sorted.sort()
+    numbers.sort_by(|a, b| {
+        let (x, y) = ("{a:020}", "{b:020}")
+        x.cmp(y)
+    })
+    Out.println("{numbers == sorted}")
+}

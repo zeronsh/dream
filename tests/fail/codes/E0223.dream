@@ -1,0 +1,5 @@
+struct Name { text: String }
+
+impl Copy for Name {}
+
+fn main() {}

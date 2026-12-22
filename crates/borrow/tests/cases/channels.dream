@@ -1,0 +1,284 @@
+use std.task.{Cancelled, Channel, SendError, Task, TaskIo}
+
+struct Bus { lines: Channel<String>, words: Channel<str> }
+struct Seen { bus: view Bus, words: Vec<str> }
+trait Sink {
+    fn put(self, s: str)
+        needs Io
+        fails SendError
+}
+
+impl Sink for Bus {
+    fn put(self, s: str)
+        needs Io
+        fails SendError
+    {
+        self.words.send("fixed")?
+    }
+}
+impl Bus {
+    fn say(self, move s: String)
+        needs Io
+        fails SendError
+    {
+        self.lines.send(move s)?
+    }
+    fn count(self, n: u32)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.lines.send("{n}".to_string())?
+    }
+    fn e0505_view_of_an_argument(self, s: str)
+        needs Io
+        fails SendError
+    {
+        self.words.send(s)?
+    }
+    fn next(self) -> Option<String>
+        needs Io
+        fails Cancelled
+    {
+        self.lines.receive()?
+    }
+}
+
+fn put<T>(c: Channel<T>, move value: T)
+    needs Io, Alloc
+    fails SendError
+{
+    c.send(move value)?
+}
+fn send_owned()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<String>.new(4)
+    let name = "ann".to_string()
+    c.send(name.clone())?
+    c.send("{name}!".to_string())?
+    put(c, "x".to_string())?
+    c.send(move name)?
+}
+fn send_fixed_text()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<str>.new(4)
+    c.send("a")?
+    put(c, "b")?
+}
+fn send_parts_of_an_argument(text: str) -> usize
+    needs Io, Alloc
+    fails SendError, Cancelled
+{
+    let c = Channel<str>.new(4)
+    for line in text.lines() { c.send(line)? }
+    var n = 0
+    while c.receive()? is Some(line) { n += line.len }
+    n
+}
+fn tasks_share_an_argument(text: str)
+    needs Io, Alloc
+    fails SendError, Cancelled
+{
+    let c = Channel<str>.new(4)
+    Io.both(|| {
+        for line in text.lines() { c.send(line)? }
+    }, || {
+        while c.receive()? is Some(line) {}
+    })?
+}
+fn move_into(move c: Channel<String>, move s: String) -> Channel<String>
+    needs Io, Alloc
+    fails SendError
+{
+    c.send(move s)?
+    c
+}
+fn from_a_list(channels: [Channel<String>])
+    needs Io, Alloc
+    fails SendError
+{
+    for c in channels { c.send("x".to_string())? }
+}
+fn collected(n: u32) -> Vec<Channel<u32>>
+    needs Alloc
+{
+    var all: Vec<Channel<u32>> = []
+    for i in 0..n { all.push(Channel.new(4)) }
+    all
+}
+fn made(words: Vec<String>) -> Channel<String>
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<String>.new(4)
+    for w in words { c.send(w.clone())? }
+    c
+}
+fn in_a_field(bus: Bus)
+    needs Io, Alloc
+    fails SendError
+{
+    bus.say("x".to_string())?
+    bus.count(3)?
+    var seen = Seen { bus, words: [] }
+    seen.words.push("a")
+    seen.bus.say("x".to_string())?
+}
+
+fn e0520_view_of_a_local()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<str>.new(4)
+    let s = "hello".to_string()
+    c.send(s)?
+}
+fn e0520_view_of_a_local_in_a_block()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<str>.new(4)
+    {
+        var s = "hello".to_string()
+        c.send(s)?
+        s.clear()
+    }
+    c.close()
+}
+fn e0520_through_a_function()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<str>.new(4)
+    let s = "hello".to_string()
+    put(c, s)?
+}
+fn e0520_through_a_view()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<str>.new(4)
+    let s = "hello".to_string()
+    let d: view Channel<str> = c
+    d.send(s)?
+}
+fn e0520_memory_of_an_inner_block()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<String>.new(4)
+    {
+        provide Alloc = Arena(1.kib)
+        c.send("hello".to_string())?
+    }
+    c.close()
+}
+fn e0520_memory_of_an_inner_block_through_a_method(bus: u32)
+    needs Io, Alloc
+    fails SendError
+{
+    let bus = Bus { lines: Channel.new(4), words: Channel.new(4) }
+    {
+        provide Alloc = Arena(1.kib)
+        bus.count(3)?
+    }
+    bus.lines.close()
+}
+fn e0520_from_a_task()
+    needs Io, Alloc
+    fails SendError, Cancelled
+{
+    let c = Channel<str>.new(4)
+    Io.both(|| {
+        let s = "hello".to_string()
+        c.send(s)?
+    }, || {
+        while c.receive()? is Some(line) {}
+    })?
+}
+fn e0505_into_an_argument(c: Channel<str>, s: str)
+    needs Io, Alloc
+    fails SendError
+{
+    c.send(s)?
+}
+fn e0505_into_an_argument_through_a_view(c: Channel<str>, s: str)
+    needs Io, Alloc
+    fails SendError
+{
+    let d: view Channel<str> = c
+    d.send(s)?
+}
+fn e0505_memory_of_this_block(c: Channel<String>)
+    needs Io, Alloc
+    fails SendError
+{
+    provide Alloc = Arena(1.kib)
+    c.send("x".to_string())?
+}
+fn received_text_comes_from_the_argument(text: Vec<String>) -> str
+    needs Io, Alloc
+    fails SendError, Cancelled
+{
+    let c = Channel<str>.new(4)
+    c.send(text[0])?
+    match c.receive()? { Some(s) => s, None => "" }
+}
+fn pairs(c: Channel<(u32, String)>) -> u32
+    needs Io, Alloc
+    fails SendError, Cancelled
+{
+    c.send((1, "a".to_string()))?
+    match c.receive()? { Some((n, s)) => n + s.len as u32, None => 0 }
+}
+fn asked(n: u32) -> String
+    needs Io, Alloc
+    fails Cancelled
+{
+    Io.yield()?
+    "{n}"
+}
+fn answers_of_functions_that_wait()
+    needs Alloc
+    fails SendError, Cancelled
+{
+    provide Io = TaskIo.with_fake_time()
+    let c = Channel<String>.new(4)
+    c.send(asked(1)?)?
+    let task = Io.spawn(|| asked(2)?)
+    c.send(Io.wait(move task)?)?
+}
+fn started(n: u32) -> Task<u32, Cancelled>
+    needs Io
+{
+    Io.spawn(move { Io.yield()?; n + 1 })
+}
+fn started_and_waited_for() -> u32
+    needs Io
+    fails Cancelled
+{
+    let task = started(1)
+    Io.wait(move task)?
+}
+fn e0503_task_outlives_its_scheduler() -> u32
+    needs Io
+    fails Cancelled
+{
+    let task = {
+        provide Io = TaskIo.with_fake_time()
+        started(1)
+    }
+    Io.wait(move task)?
+}
+fn e0503_spawned_task_outlives_its_scheduler() -> u32
+    needs Io
+{
+    let task = {
+        provide Io = TaskIo.with_fake_time()
+        Io.spawn(|| 1u32)
+    }
+    Io.wait(move task)
+}

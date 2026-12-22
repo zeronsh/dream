@@ -1,0 +1,16 @@
+use std.os.{IoError, Mapped}
+
+fn main()
+    needs Out, Fs
+    fails IoError
+{
+    let file = Fs.open("/etc/passwd")?
+    let mapped = Mapped.open(file) else {
+        Fs.close(move file)
+        return
+    }
+    let bytes = mapped.bytes()
+    mapped.close()
+    Fs.close(move file)
+    Out.println("{bytes[0]}")
+}

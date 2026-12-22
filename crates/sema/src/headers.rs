@@ -294,7 +294,7 @@ impl Cx<'_> {
                     _ => {
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
                             if Some(&t.def) == self.p.lang.items.get(&sym::COPY) {
-                                diags.push(Diag::error("E0225", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
+                                diags.push(Diag::error("E0223", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
                             } else if !self.in_std(d)
                                 && let Some(m) = a.item_lists[items].iter().map(|m| a.items[*m].name).find(|m| self.p.defs.iter().any(|x| x.internal && x.parent == t.def && x.name == m.sym))
                             {

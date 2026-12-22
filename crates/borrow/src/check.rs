@@ -136,7 +136,7 @@ pub struct Checker<'a> {
     pub reported: FxHashSet<(&'static str, Span)>,
 }
 
-const NOT_A_PARAM: u8 = u8::MAX;
+pub const NOT_A_PARAM: u8 = u8::MAX;
 
 impl<'a> Checker<'a> {
     pub fn new(p: &'a Program, flows: &'a Flows<'a>, s: &'a mut Shared, def: DefId, b: &'a Body) -> Self {
@@ -549,6 +549,12 @@ impl<'a> Checker<'a> {
         let mut slot = |bit: u16, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
         let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY };
         let val = Val { home: if k & props::GROWS != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
+        let val = if mode == Mode::Move && k & props::SHARED != 0 {
+            let known = self.known_when_shared(t);
+            self.join(val, known)
+        } else {
+            val
+        };
         let started = mode == Mode::Mut && self.holds_iterator(t);
         let place = if mode != Mode::Read || is_scalar(t) {
             Set::EMPTY

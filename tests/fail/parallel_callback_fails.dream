@@ -1,0 +1,22 @@
+use std.sync.Atomic
+
+struct Stop
+
+fn small(xs: [u64]) -> Vec<str>
+    needs Alloc
+    fails Stop
+{
+    xs.par_map(|x| {
+        if x > 1 { fail Stop }
+        "ok"
+    })?
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let words = Atomic<[u8]>.new([])
+    let r = small([1, 2, 3]) else { return }
+    Out.println("{r[0]}")
+}

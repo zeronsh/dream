@@ -1,0 +1,10 @@
+use std.task.{Channel, SendError}
+
+fn main()
+    needs Io, Alloc
+    fails SendError
+{
+    let words = Channel<str>.new(4)
+    let word = "hello".to_string()
+    words.send(word)?
+}

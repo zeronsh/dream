@@ -25,7 +25,7 @@ pub struct Atomic<T> {
     cell: ptr<T>
 }
 
-impl<T: Copy> Atomic<T> {
+impl<T: Int> Atomic<T> {
     pub fn new(value: T) -> Atomic<T>
         needs Alloc
     {

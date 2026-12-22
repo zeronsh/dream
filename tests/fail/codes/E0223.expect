@@ -1,0 +1,8 @@
+error[E0223]: `Copy` cannot be implemented by hand
+ --> tests/fail/codes/E0223.dream:3:6
+  |
+3 | impl Copy for Name {}
+  |      ^^^^
+  = a type is copyable when all its parts are
+
+1 error; `dream explain E0223` tells more

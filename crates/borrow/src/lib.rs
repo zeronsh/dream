@@ -12,6 +12,7 @@ mod props;
 mod report;
 mod runs;
 mod sets;
+mod shared;
 mod state;
 mod token;
 
@@ -94,6 +95,8 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     c.open();
     for (i, l) in b.params.iter().enumerate() {
         c.params[l.0 as usize] = i.min(254) as u8;
+    }
+    for l in &b.params {
         let mode = match b.locals[*l].kind {
             LocalKind::Param(m) => m,
             _ => Mode::Read,
