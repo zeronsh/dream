@@ -67,6 +67,8 @@ pub struct Loop {
 }
 
 pub struct Run {
+    pub callbacks: Callbacks,
+    pub provides: u32,
     pub closure: ClosureId,
     pub born: u32,
     pub mark: Mark,
@@ -117,6 +119,9 @@ pub struct Checker<'a> {
     pub params: Vec<u8>,
     pub mutated: BitSet,
     pub single_use: BitSet,
+    pub stateful: BitSet,
+    pub served: BitSet,
+    pub callbacks: Callbacks,
     pub joining: bool,
     pub pinned: bool,
     pub callee: DefId,
@@ -163,6 +168,9 @@ impl<'a> Checker<'a> {
             params: vec![NOT_A_PARAM; n],
             mutated: BitSet::new(n),
             single_use: BitSet::new(b.closures.len()),
+            stateful: BitSet::new(b.closures.len()),
+            served: BitSet::new(b.closures.len()),
+            callbacks: p.fns.get(&Flows::contract(p, def).0).map_or(Callbacks::InTurn, |s| s.callbacks),
             joining: false,
             pinned: false,
             callee: DefId::NONE,
@@ -252,7 +260,7 @@ impl<'a> Checker<'a> {
 
     pub fn borrow(&mut self, pl: &Place, exclusive: bool) -> Set {
         let mut s = pl.lent;
-        if pl.root != NOWHERE && pl.reach != Reach::Shared {
+        if pl.root != NOWHERE && (pl.reach != Reach::Shared || exclusive) {
             let site = if pl.expr.is_some() { self.span(pl.expr) } else { Span::NONE };
             let t = self.token(Token::Loan { root: pl.root, path: pl.path, exclusive, site });
             s = self.union(s, t);
@@ -301,7 +309,7 @@ impl<'a> Checker<'a> {
     #[inline]
     pub fn disturb(&mut self, root: u32, path: Path, how: Access, span: Span) {
         if !self.runs.is_empty() {
-            self.log_capture(root, path, how != Access::Read);
+            self.log_capture(root, path, how != Access::Read, span);
         }
         let lent = if how == Access::Read { self.s.tokens.is_lent_exclusively(root) } else { self.s.tokens.is_lent(root) };
         if lent {
@@ -314,17 +322,36 @@ impl<'a> Checker<'a> {
             self.kill(root, path, death, span);
         }
     }
-    fn log_capture(&mut self, root: u32, path: Path, exclusive: bool) {
+    fn log_capture(&mut self, root: u32, path: Path, exclusive: bool, span: Span) {
         if !self.is_body_local(root) {
             return;
         }
         let born = self.s.state.born[root as usize];
+        let mut overlap = Callbacks::InTurn;
         for r in self.runs.iter_mut().rev() {
             if born > r.born {
                 break;
             }
+            overlap = overlap.max(r.callbacks);
             if !r.log.contains(&(root, path, exclusive)) {
                 r.log.push((root, path, exclusive));
+            }
+        }
+        if exclusive && overlap != Callbacks::InTurn {
+            self.report_shared_change(LocalId(root), overlap, span);
+        }
+    }
+    pub fn use_service(&mut self, service: Ty, span: Span) {
+        let at = self.provides.iter().rposition(|x| x.0 == service).map_or(0, |i| i as u32 + 1);
+        for k in (0..self.runs.len()).rev() {
+            if at > self.runs[k].provides {
+                break;
+            }
+            let c = self.runs[k].closure.0 as usize;
+            let known = self.served.contains(c);
+            self.served.insert(c);
+            if !known && self.runs[k].callbacks == Callbacks::Parallel {
+                return self.report_shared_service(service, span);
             }
         }
     }

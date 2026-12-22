@@ -64,14 +64,14 @@ impl<'a> Checker<'a> {
                 let base = self.pending.len();
                 self.b.expr_lists[l].iter().for_each(|x| self.operand_value(*x));
                 let v = self.collect(base);
-                if l.is_empty() { Val::NONE } else { self.boxed(v) }
+                if l.is_empty() { Val::NONE } else { self.boxed(v, e) }
             }
             ExprKind::VecRepeat(v, n) => {
                 let base = self.pending.len();
                 self.operand_value(v);
                 self.read(n);
                 let v = self.collect(base);
-                self.boxed(v)
+                self.boxed(v, e)
             }
             ExprKind::Call { callee, args, .. } => self.call(e, callee, args).0,
             ExprKind::Intrinsic { op, args, .. } => self.intrinsic(e, op, args),
@@ -162,7 +162,7 @@ impl<'a> Checker<'a> {
                 let ok = self.mask(v, x.ty);
                 self.otherwise(value, ok, block)
             }
-            ExprKind::Closure(c) => self.closure(e, c, None).0,
+            ExprKind::Closure(c) => self.closure(e, c, None, Callbacks::InTurn).0,
             ExprKind::Assign { place, value } => self.assign(place, value, x.span),
             ExprKind::AssignOp { place, value, .. } => {
                 let pl = self.place(place);
@@ -247,9 +247,9 @@ impl<'a> Checker<'a> {
         self.pending.truncate(base);
         v
     }
-    fn boxed(&mut self, v: Val) -> Val {
+    fn boxed(&mut self, v: Val, e: ExprId) -> Val {
         let deep = v.views(&mut self.s.sets);
-        let region = self.alloc_region();
+        let region = self.allocate(self.span(e));
         Val { owned: self.union(v.owned, region), top: Set::EMPTY, deep }
     }
 
@@ -267,7 +267,7 @@ impl<'a> Checker<'a> {
                 if v.is_none() {
                     return v;
                 }
-                let region = self.alloc_region();
+                let region = self.allocate(self.span(e));
                 Val { owned: self.union(v.owned, region), ..v }
             }
             _ if self.reborrows(c, e, a) => {
@@ -289,7 +289,7 @@ impl<'a> Checker<'a> {
             let top = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e) });
             return Val { top, ..Val::NONE };
         }
-        let region = self.alloc_region();
+        let region = self.allocate(self.span(e));
         self.mask(Val { owned: region, top: region, deep: Set::EMPTY }, self.ty(e))
     }
 
@@ -919,6 +919,12 @@ impl<'a> Checker<'a> {
         Val::NONE
     }
 
+    pub fn allocate(&mut self, span: Span) -> Set {
+        if !self.runs.is_empty() && let Some(d) = self.p.lang.items.get(&dream_base::sym::ALLOC) {
+            self.use_service(Ty::new(TyKind::Service(*d, &[])), span);
+        }
+        self.alloc_region()
+    }
     pub fn alloc_region(&mut self) -> Set {
         let alloc = self.p.lang.items.get(&dream_base::sym::ALLOC).copied();
         let local = self.provides.iter().rev().find(|(s, _)| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)).map(|x| x.1);

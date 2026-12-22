@@ -306,6 +306,25 @@ impl<'a> Checker<'a> {
     pub fn report_single_use(&mut self, e: ExprId) {
         self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note("it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`"));
     }
+    pub fn report_shared_change(&mut self, l: LocalId, overlap: Callbacks, span: Span) {
+        let name = self.b.locals[l].name;
+        let d = Diag::error("E0513", span, format!("this closure cannot change `{name}`: {}", how_it_runs(overlap)));
+        self.report(d.label(self.b.locals[l].span, "shared by all of them").note("return the result from the closure and combine the results afterwards, or use `Atomic` for a counter"));
+    }
+    pub fn report_overlap_state(&mut self, f: ExprId, overlap: Callbacks) {
+        let name = self.text(f).unwrap_or_else(|| "this callback".into());
+        let d = Diag::error("E0513", self.span(f), format!("`{name}` may change what it captured, but {}", how_it_runs(overlap)));
+        self.report(d.note(format!("if `{name}` is a parameter, mark this function `@{}` so that callers know", if overlap == Callbacks::Parallel { "parallel" } else { "overlapping" })));
+    }
+    pub fn report_shared_closure(&mut self, f: ExprId) {
+        let name = self.text(f).unwrap_or_else(|| "this closure".into());
+        self.report(Diag::error("E0514", self.span(f), format!("`{name}` uses a service, which cannot be shared by several threads")).note("return what is needed and use the service after the parallel part"));
+    }
+    pub fn report_shared_service(&mut self, service: Ty, span: Span) {
+        let name = self.p.ty_str(service);
+        let d = Diag::error("E0514", span, format!("`{name}` cannot be used here: this closure runs on several threads at once"));
+        self.report(d.note(if name == "Alloc" { "give each run its own memory: `provide Alloc = Arena.new(4096)` inside the closure".into() } else { format!("return what is needed and use `{name}` after the parallel part") }));
+    }
     pub fn report_dropped(&mut self, e: ExprId) {
         let t = self.p.ty_str(self.ty(e));
         self.report(Diag::error("E0509", self.span(e), format!("this `{t}` is linear and must not be dropped")).note("bind it and consume it: pass it on with `move`, or take it apart with a pattern"));
@@ -379,6 +398,7 @@ impl<'a> Checker<'a> {
         }
         self.reach = true;
         let mut raw = None;
+        let in_interface = matches!(self.p.defs[self.p.defs[self.def].parent].kind, DefKind::Trait | DefKind::Service);
         for (l, local) in self.b.locals.iter_enumerated() {
             if self.s.state.born[l.0 as usize] == u32::MAX || self.mutated.contains(l.0 as usize) || !local.mutable || local.name == sym::EMPTY || local.name.as_str().starts_with('_') {
                 continue;
@@ -392,9 +412,13 @@ impl<'a> Checker<'a> {
             let name = local.name;
             match local.kind {
                 LocalKind::Var => self.report(Diag::warning("W0520", local.span, format!("`{name}` is never changed")).note(format!("write `let {name}`"))),
-                LocalKind::Param(Mode::Mut) if !self.checks_contract => self.report(Diag::warning("W0521", local.span, format!("`{name}` is `mut` but never changed")).note(format!("a plain parameter `{name}` lets callers keep using it"))),
+                LocalKind::Param(Mode::Mut) if !self.checks_contract && !in_interface => self.report(Diag::warning("W0521", local.span, format!("`{name}` is `mut` but never changed")).note(format!("a plain parameter `{name}` lets callers keep using it"))),
                 _ => {}
             }
         }
     }
+}
+
+fn how_it_runs(overlap: Callbacks) -> &'static str {
+    if overlap == Callbacks::Parallel { "it runs on several threads at once" } else { "several runs of it overlap" }
 }

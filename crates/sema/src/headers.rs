@@ -443,6 +443,8 @@ impl Cx<'_> {
                 sym::INLINE => sig.inline = InlineHint::Always,
                 sym::NOINLINE => sig.inline = InlineHint::Never,
                 sym::COLD => sig.cold = true,
+                sym::OVERLAPPING => sig.callbacks = Callbacks::Overlapping,
+                sym::PARALLEL => sig.callbacks = Callbacks::Parallel,
                 sym::NATIVE => {
                     native = true;
                     sig.flavor = FnFlavor::Comptime;
@@ -852,6 +854,7 @@ pub fn plain_sig() -> FnSig {
         fails: vec![],
         inline: InlineHint::Auto,
         cold: false,
+        callbacks: Callbacks::InTurn,
         intrinsic: None,
         has_body: true,
         has_contracts: false,

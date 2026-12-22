@@ -175,7 +175,7 @@ symbols! {
     ADD = "Add", SUB = "Sub", MUL = "Mul", DIV = "Div", REM = "Rem", NEG = "Neg", INDEX = "Index",
     TYPE = "Type", CODE = "Code", TOKENS = "Tokens", MACRO_ERROR = "MacroError",
     DERIVE = "derive", INTRINSIC = "intrinsic", LANG = "lang", ROOT = "root", INLINE = "inline", COLD = "cold",
-    LINEAR = "linear", ONCE = "once", BY = "by", EXPECT = "expect", TEST = "test", LAW = "law", ANY = "any", NOINLINE = "noinline", NATIVE = "native",
+    LINEAR = "linear", ONCE = "once", BY = "by", EXPECT = "expect", TEST = "test", LAW = "law", ANY = "any", NOINLINE = "noinline", NATIVE = "native", PARALLEL = "parallel", OVERLAPPING = "overlapping",
     FROM = "From", STRING = "String", MAP = "Map", SET = "Set", SORTED = "sorted", PERMUTATION = "permutation",
     CMP = "cmp", EQ_FN = "eq", NE_FN = "ne", LT_FN = "lt", LE_FN = "le", GT_FN = "gt", GE_FN = "ge", FMT_WITH = "fmt_with", DEBUG_FN = "debug", NEW = "new", NEXT = "next", FMT = "fmt", WRITE = "write", RANGE = "Range", VIEW = "view",
 }

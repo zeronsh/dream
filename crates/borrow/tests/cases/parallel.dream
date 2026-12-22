@@ -1,0 +1,105 @@
+use std.thread.par_ranges
+use std.sync.Atomic
+service Log { fn write(s: str) }
+struct Adder { by: u32, change: move fn(u32) -> u32 }
+
+fn e0513_total(xs: [u32]) -> u32 {
+    var total = 0u32
+    xs.par_each(|x| total += x)
+    total
+}
+fn e0513_clear(xs: [u32]) -> usize {
+    var v: Vec<u32> = []
+    xs.par_each(|x| v.clear())
+    v.len
+}
+fn e0513_mut_param(mut v: Vec<u32>, xs: [u32])
+    needs Alloc
+{
+    xs.par_each(|x| v[0] = x)
+}
+fn e0513_field(mut a: Adder, xs: [u32]) { xs.par_each(|x| a.by += x) }
+fn e0513_split(mut xs: [u32], ys: [u32]) {
+    ys.par_each(|y| xs[1..][0] = y)
+}
+fn e0513_named_closure(xs: [u32]) -> u32 {
+    var total = 0u32
+    let add = |x: u32| total += x
+    xs.par_each(add)
+    total
+}
+fn e0513_through_another(xs: [u32]) -> u32 {
+    var total = 0u32
+    let add = |x: u32| total += x
+    xs.par_each(|x| add(x + 1))
+    total
+}
+fn e0513_unknown_callback(xs: [u32], f: fn(u32)) { xs.par_each(f) }
+fn e0513_unknown_callback_inside(xs: [u32], f: fn(u32)) { xs.par_each(|x| f(x)) }
+fn e0513_stored_callback(a: Adder, xs: [u32]) {
+    xs.par_each(|x| { let y = (a.change)(x) })
+}
+fn e0514_service(xs: [u32])
+    needs Log
+{
+    xs.par_each(|x| Log.write("x"))
+}
+fn helper(x: u32)
+    needs Log
+{
+    Log.write("x")
+}
+fn e0514_service_in_helper(xs: [u32])
+    needs Log
+{
+    xs.par_each(|x| helper(x))
+}
+fn e0514_allocates(xs: [u32]) -> Vec<String>
+    needs Alloc
+{
+    xs.par_map(|x| "a".to_string())
+}
+fn e0514_allocates_text(xs: [u32]) -> Vec<String>
+    needs Alloc
+{
+    xs.par_map(|x| "{x}")
+}
+fn e0514_named(xs: [u32])
+    needs Log
+{
+    let f = |x: u32| Log.write("x")
+    xs.par_each(f)
+}
+@parallel
+fn forwards(xs: [u32], f: fn(u32)) { xs.par_each(|x| f(x)) }
+@overlapping
+fn e0513_overlapping_is_not_parallel(xs: [u32], f: fn(u32)) { xs.par_each(f) }
+fn e0513_through_forward(xs: [u32]) -> u32 {
+    var n = 0u32
+    forwards(xs, |x| n += 1)
+    n
+}
+fn own_memory(xs: [u32]) -> Vec<usize>
+    needs Alloc
+{
+    xs.par_map(|x| {
+        provide Alloc = Arena.new(4096)
+        var v: Vec<u32> = []
+        for i in 0..x { v.push(i) }
+        v.len
+    })
+}
+fn counts(xs: [u32]) -> u32
+    needs Alloc
+{
+    let n = Atomic.new(0u32)
+    xs.par_each(|x| { if x > 3 { n.add(1) } })
+    n.load()
+}
+fn reads_shared(xs: [u32], ys: [u32]) -> Vec<u32>
+    needs Alloc
+{
+    xs.par_map(|x| ys[(x % 4) as usize] * 2)
+}
+fn changes_elements(mut xs: [u32], ys: [u32]) { xs.par_change(|mut x| x += ys[0]) }
+fn e0503_changes_and_reads(mut xs: [u32]) { xs.par_change(|mut x| x += xs[0]) }

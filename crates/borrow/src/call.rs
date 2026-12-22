@@ -81,6 +81,10 @@ impl<'a> Checker<'a> {
         }
         let first = self.pending.len();
         let expected = self.expected_types(callee, sig, targs);
+        let overlap = sig.map_or(Callbacks::InTurn, |s| s.callbacks);
+        if !self.runs.is_empty() {
+            self.services_used(callee, sig, targs, self.span(e));
+        }
         for (i, a) in list.iter().enumerate() {
             let wanted = sig.and_then(|s| flow::callback_type(s.params.get(i)?.ty, &s.generics)).map(|ft| ft.kind);
             if self.closure_in(a.value).is_some() {
@@ -90,7 +94,14 @@ impl<'a> Checker<'a> {
                 let v = self.callee_value(a.value);
                 self.hold(v, a.value);
             } else {
+                if overlap != Callbacks::InTurn && wanted == Some(FnKind::Many) {
+                    self.check_overlap(a.value, overlap);
+                }
                 self.argument(a, expected.map_or(Ty::ERROR, |x| x.get(i)));
+                let op = self.pending.last_mut().unwrap();
+                if wanted.is_some() && op.place.is_some() && op.mode == Mode::Read && self.is_stateful(self.ty(a.value)) {
+                    self.pending.last_mut().unwrap().mode = Mode::Mut;
+                }
                 wanted.into_iter().for_each(|kind| self.check_reuse(a.value, kind));
             }
         }
@@ -99,9 +110,9 @@ impl<'a> Checker<'a> {
             for (i, a) in list.iter().enumerate() {
                 if let Some((c, owned)) = self.closure_in(a.value) {
                     let cb = contract.callbacks.get(i).and_then(|c| c.as_ref()).cloned();
-                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)));
+                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)), overlap);
                     if owned && !v.is_none() {
-                        let region = self.alloc_region();
+                        let region = self.allocate(self.span(a.value));
                         v.owned = self.union(v.owned, region);
                     }
                     self.pending[first + i].val = v;
@@ -117,6 +128,16 @@ impl<'a> Checker<'a> {
         if let Some(sig) = sig {
             self.check_running_arguments(sig, first);
         }
+        if let Callee::Value(f) = callee
+            && self.is_place(f)
+            && self.is_stateful(self.ty(f))
+            && !self.runs_once(self.ty(f))
+        {
+            let pl = self.place(f);
+            self.siblings = first;
+            self.access(&pl, Access::Borrow, self.span(f));
+            self.siblings = usize::MAX;
+        }
         self.activate(e, first);
         let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown);
         self.callee = DefId::NONE;
@@ -127,6 +148,41 @@ impl<'a> Checker<'a> {
         out
     }
 
+    fn services_used(&mut self, callee: Callee, sig: Option<&FnSig>, targs: Tys, span: Span) {
+        if let Callee::Service { service, .. } = callee {
+            self.use_service(service, span);
+        }
+        for s in sig.map_or(&[][..], |s| &s.needs) {
+            self.use_service(s.subst(targs), span);
+        }
+        if let Callee::Value(f) = callee {
+            let overlap = self.runs.iter().map(|r| r.callbacks).max().unwrap();
+            if overlap != Callbacks::InTurn {
+                self.check_overlap(f, overlap);
+            }
+        }
+    }
+    fn check_overlap(&mut self, f: ExprId, overlap: Callbacks) {
+        let ok = match self.ty(f).kind() {
+            TyKind::Closure(_, i, _) => {
+                if self.stateful.contains(i as usize) {
+                    return self.report_overlap_state(f, overlap);
+                }
+                if overlap == Callbacks::Parallel && self.served.contains(i as usize) {
+                    self.report_shared_closure(f);
+                }
+                true
+            }
+            TyKind::Fn(ft) => ft.kind == FnKind::Owned && overlap != Callbacks::Parallel,
+            _ => !self.is_callback(self.ty(f)) || self.callbacks >= overlap,
+        };
+        if !ok {
+            self.report_overlap_state(f, overlap);
+        }
+    }
+    fn is_callback(&self, t: Ty) -> bool {
+        flow::callback_type(t, self.sig.map_or(&Generics::default(), |s| &s.generics)).is_some()
+    }
     fn check_running_arguments(&mut self, sig: &FnSig, first: usize) {
         for (i, q) in sig.params.iter().enumerate() {
             let Some(op) = self.pending.get(first + i).copied() else { continue };
@@ -166,8 +222,14 @@ impl<'a> Checker<'a> {
             let callback = Place { reach: Reach::Owned, ..pl };
             return self.move_out(if matches!(self.b.exprs[f].kind, ExprKind::Local(_)) { &callback } else { &pl }, self.ty(f), self.span(f));
         }
-        self.access(&pl, Access::Read, self.span(f));
+        self.access(&pl, if self.is_stateful(self.ty(f)) { Access::Borrow } else { Access::Read }, self.span(f));
         self.load(&pl, f)
+    }
+    pub fn is_stateful(&self, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Closure(_, i, _) => self.stateful.contains(i as usize),
+            _ => self.callbacks == Callbacks::InTurn && flow::callback_type(t, self.sig.map_or(&Generics::default(), |s| &s.generics)).is_some_and(|ft| ft.kind == FnKind::Many),
+        }
     }
 
     pub fn runs_once(&self, t: Ty) -> bool {
@@ -228,7 +290,7 @@ impl<'a> Checker<'a> {
         let n = self.pending.len();
         for i in first..n {
             let op = self.pending[i];
-            let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
+            let (Some(pl), Mode::Mut, 0) = (op.place, op.mode, op.poison) else { continue };
             for j in first..n {
                 let other = self.pending[j];
                 if i == j || other.poison != 0 || other.mode == Mode::Mut && j < i {
@@ -472,7 +534,7 @@ impl<'a> Checker<'a> {
         let (Some(p), Some(flow)) = (self.param_index(l), self.flow) else { return };
         let Some(Some(cb)) = flow.callbacks.get(p) else { return };
         for (j, a) in cb.params.iter().enumerate() {
-            let Some(op) = self.pending.get(first + j).copied() else { continue };
+            let Some(op) = self.pending.get(first + j).copied().filter(|op| op.poison == 0) else { continue };
             let v = [self.slot(&op, OWNED, false, false), self.slot(&op, TOP, false, false), self.slot(&op, DEEP, false, false)];
             for (slot, set) in v.into_iter().enumerate() {
                 if a.explicit >> slot & 1 == 0 && let Some(t) = self.first_forbidden(set, a.from[slot], false) {
@@ -482,7 +544,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>) -> (Val, Val) {
+    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, overlap: Callbacks) -> (Val, Val) {
         let closure = &self.b.closures[c];
         let owned = closure.kind == FnKind::Owned;
         let mut captured = Val::NONE;
@@ -518,6 +580,8 @@ impl<'a> Checker<'a> {
             let head = self.s.state.here(m);
             self.runs.push(Run {
                 closure: c,
+                callbacks: if given.is_some() { overlap } else { Callbacks::InTurn },
+                provides: provides as u32,
                 born: self.s.state.clock,
                 mark: head,
                 scope: self.scopes.len() as u32,
@@ -574,6 +638,9 @@ impl<'a> Checker<'a> {
             self.s.state.set(i, was);
         }
         self.s.state.unmark();
+        if log.iter().any(|l| l.2) || owned && closure.captures.iter().any(|q| self.is_stateful(self.b.locals[q.local].ty)) {
+            self.stateful.insert(c.0 as usize);
+        }
         let produced = self.outside_closure(value, c);
         if owned {
             return (self.closure_value(captured, produced), error);
@@ -650,7 +717,7 @@ impl<'a> Checker<'a> {
                     return self.is_body_local(root) && !self.born_in_run(root) || !self.is_body_local(root) && !self.temp_in_run(root);
                 }
                 match self.is_body_local(root).then(|| self.param_index(LocalId(root))).flatten() {
-                    Some(i) => self.kind_of(root) == Some(LocalKind::Param(Mode::Mut)) && self.allowed(mask, i, PLACE),
+                    Some(i) => matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Mut | Mode::Read))) && self.allowed(mask, i, PLACE),
                     None => false,
                 }
             }

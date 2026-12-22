@@ -566,6 +566,7 @@ pub service Io {
             Err(e) => { if late { None } else { fail e } }
         }
     }
+    @overlapping
     fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
         requires limit > 0
         fails E, Cancelled
@@ -593,6 +594,7 @@ pub service Io {
         if slot.load() is Some(e) { fail e }
         stop_if_cancelled()?
     }
+    @overlapping
     fn map<T, U, E>(items: [T], limit: usize, body: fn(T) -> U fails E) -> Vec<U>
         needs Alloc
         requires limit > 0

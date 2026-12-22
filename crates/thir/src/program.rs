@@ -193,6 +193,13 @@ pub enum InlineHint {
     Always,
     Never,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Callbacks {
+    #[default]
+    InTurn,
+    Overlapping,
+    Parallel,
+}
 #[derive(Clone, Debug)]
 pub struct FnSig {
     pub generics: Generics,
@@ -205,6 +212,7 @@ pub struct FnSig {
     pub fails: Vec<Ty>,
     pub inline: InlineHint,
     pub cold: bool,
+    pub callbacks: Callbacks,
     pub intrinsic: Option<Intrinsic>,
     pub has_body: bool,
     pub has_contracts: bool,

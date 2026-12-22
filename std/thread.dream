@@ -176,6 +176,7 @@ fn run_share(at: usize) -> usize {
     }
 }
 
+@parallel
 pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
     if count == 0 { return }
     if count <= grain || thread_ptr().add(POOL_WORD).load() == 1 || count > 0xffff_fff0 {
@@ -204,12 +205,14 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
 }
 
 impl<T> [T] {
+    @parallel
     pub fn par_each(self, f: fn(T)) {
         let p = slice_ptr(self)
         par_ranges(self.len, 1, |start, end| {
             for i in start..end { f(p.add(i).peek()) }
         })
     }
+    @parallel
     pub fn par_change(mut self, f: fn(mut T)) {
         let p = slice_ptr(self)
         par_ranges(self.len, 1, |start, end| {
@@ -220,6 +223,7 @@ impl<T> [T] {
             }
         })
     }
+    @parallel
     pub fn par_map<U>(self, f: fn(T) -> U) -> Vec<U>
         needs Alloc
     {
@@ -256,6 +260,9 @@ test "parallel loops cover every element once" {
     var ys = (0..5000u32).iter().collect()
     ys.par_change(|mut y| { y += 1 })
     expect ys == (1..5001u32).iter().collect()
-    let nested = (0..50u64).iter().collect().par_map(|x| xs[..x as usize].par_map(|y| y).len)
+    let nested = (0..50u64).iter().collect().par_map(|x| {
+        provide Alloc = Arena.new(4096)
+        xs[..x as usize].par_map(|y| y).len
+    })
     expect nested == (0..50usize).iter().collect()
 }
