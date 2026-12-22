@@ -249,8 +249,12 @@ impl Resolver<'_> {
         let f = self.f;
         self.out.edges = vec![(0, 0); f.succs.raw.len()];
         let mut hoisted: Vec<(u32, Vec<Step>)> = vec![];
+        let mut leaving = vec![(MBlock::NONE, MEM); f.vregs.len()];
         for (b, d) in f.blocks.iter_enumerated() {
-            let mut edges: Vec<(usize, u32, Vec<Step>)> = d.succs.range().map(|k| self.edge(b, k)).collect();
+            for &(v, frag) in &self.p.exit[b.0 as usize] {
+                leaving[v.0 as usize] = (b, frag);
+            }
+            let mut edges: Vec<(usize, u32, Vec<Step>)> = d.succs.range().map(|k| self.edge(b, k, &leaving)).collect();
             if d.succs.range().len() == 2 {
                 self.hoist(d, &mut edges, &mut hoisted);
             }
@@ -275,16 +279,16 @@ impl Resolver<'_> {
         }
     }
 
-    fn edge(&mut self, b: MBlock, k: usize) -> (usize, u32, Vec<Step>) {
+    fn edge(&mut self, b: MBlock, k: usize, leaving: &[(MBlock, u32)]) -> (usize, u32, Vec<Step>) {
         let f = self.f;
         let s = f.succs.raw[k];
         let t = &f.blocks[s.block];
         let (end, start) = (2 * f.blocks[b].insts.end - 1, 2 * t.insts.start);
         let params = &f.regs[t.params];
         let args = &f.regs[s.args];
-        let locate = |v: VReg| match self.p.exit[b.0 as usize].iter().find(|e| e.0 == v) {
-            Some(&(_, frag)) => Loc::Reg(self.c.at(frag, end)),
-            None => self.memory(v),
+        let locate = |v: VReg| match leaving[v.0 as usize] {
+            (at, frag) if at == b => Loc::Reg(self.c.at(frag, end)),
+            _ => self.memory(v),
         };
         let mut group = vec![];
         for &(v, frag) in &self.p.entry[s.block.0 as usize] {

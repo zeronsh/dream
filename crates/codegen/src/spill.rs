@@ -168,6 +168,8 @@ struct Spiller<'a> {
     after: Vec<u32>,
     next: Vec<u32>,
     in_home: Vec<bool>,
+    entered: Vec<MBlock>,
+    left: Vec<MBlock>,
 }
 
 pub fn plan(f: &MFunc, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; 2]) -> Option<Plan> {
@@ -200,6 +202,8 @@ pub fn plan(f: &MFunc, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSe
         after: vec![NEVER; f.ops.len()],
         next: vec![NEVER; nv],
         in_home,
+        entered: vec![MBlock::NONE; nv],
+        left: vec![MBlock::NONE; nv],
     };
     let mut loop_max = vec![[0u32; 2]; fl.loops.len()];
     for (l, m) in fl.loops.iter().zip(&mut loop_max) {
@@ -436,15 +440,22 @@ impl Spiller<'_> {
             }
         }
         if b.0 != 0 {
+            entry.iter().for_each(|(v, _)| self.entered[v.0 as usize] = b);
             let missing: Vec<VReg> = f.regs[d.params]
                 .iter()
                 .copied()
                 .filter(|p| self.next[p.0 as usize] != NEVER)
                 .chain(self.live.at(b).iter().map(|l| l.v))
-                .filter(|v| !entry.iter().any(|e| e.0 == *v) && !self.is_remat(*v))
+                .filter(|v| self.entered[v.0 as usize] != b && !self.is_remat(*v))
                 .collect();
+            let repeats = self.fl.preds(b).iter().any(|(p, _)| *p >= b);
+            if !missing.is_empty() && !repeats {
+                for (p, _) in self.fl.preds(b) {
+                    self.plan.exit[p.0 as usize].iter().for_each(|(v, _)| self.left[v.0 as usize] = b);
+                }
+            }
             for v in missing {
-                let had = self.fl.preds(b).iter().any(|(p, _)| *p >= b || self.plan.exit[p.0 as usize].iter().any(|e| e.0 == v));
+                let had = repeats || self.left[v.0 as usize] == b;
                 if (had || self.live.def_block[v.0 as usize] == b) && !self.in_home[v.0 as usize] {
                     self.implicit_eviction(v, b);
                 }

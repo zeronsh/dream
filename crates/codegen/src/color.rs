@@ -53,10 +53,46 @@ struct Affinity {
 }
 
 struct Unit {
-    frags: Vec<u32>,
-    fixed: Vec<u32>,
-    hot: f32,
-    len: u32,
+    order: (i32, u32, u32),
+    root: u32,
+}
+
+impl Unit {
+    fn members<'a>(&'a self, lists: &'a [Vec<u32>]) -> &'a [u32] {
+        members(lists, &self.root)
+    }
+}
+
+fn members<'a>(lists: &'a [Vec<u32>], root: &'a u32) -> &'a [u32] {
+    match &lists[*root as usize][..] {
+        [] => std::slice::from_ref(root),
+        list => list,
+    }
+}
+
+#[derive(Default)]
+struct Groups<T> {
+    start: Vec<u32>,
+    list: Vec<T>,
+}
+impl<T: Copy + Default> Groups<T> {
+    fn new(n: usize, all: impl Iterator<Item = (u32, T)> + Clone) -> Self {
+        let mut start = vec![0u32; n + 2];
+        all.clone().for_each(|(i, _)| start[i as usize + 2] += 1);
+        for i in 2..n + 2 {
+            start[i] += start[i - 1];
+        }
+        let mut list = vec![T::default(); start[n + 1] as usize];
+        for (i, x) in all {
+            let at = &mut start[i as usize + 1];
+            list[*at as usize] = x;
+            *at += 1;
+        }
+        Groups { start, list }
+    }
+    fn at(&self, i: u32) -> &[T] {
+        &self.list[self.start[i as usize] as usize..self.start[i as usize + 1] as usize]
+    }
 }
 
 struct Colorer<'a> {
@@ -67,7 +103,7 @@ struct Colorer<'a> {
     parent: Vec<u32>,
     lists: Vec<Vec<u32>>,
     fixed: Vec<FixedUse>,
-    links: Vec<Vec<(u32, f32)>>,
+    links: Groups<(u32, f32)>,
     hot: Vec<f32>,
     quiet: Option<Vec<bool>>,
     rank: Vec<u32>,
@@ -127,9 +163,9 @@ pub fn color(f: &MFunc, fl: &Flow, p: &Plan) -> Option<Coloring> {
         p,
         out: Coloring { reg: vec![UNSET; n], occ: vec![0; 2 * f.insts.len()], ..Default::default() },
         parent: (0..n as u32).collect(),
-        lists: (0..n as u32).map(|i| vec![i]).collect(),
+        lists: vec![vec![]; n],
         fixed: vec![],
-        links: vec![vec![]; n],
+        links: Groups::default(),
         hot: vec![0.0; n],
         quiet: if p.avail.inter(CALLEE_SAVED).0 == 0 { None } else { quiet_blocks(f) },
         rank: vec![],
@@ -198,10 +234,13 @@ impl Colorer<'_> {
                 }
             }
         }
+        let mut leaving = vec![(MBlock::NONE, MEM); f.vregs.len()];
         for (b, d) in f.blocks.iter_enumerated() {
+            for &(v, frag) in &self.p.exit[b.0 as usize] {
+                leaving[v.0 as usize] = (b, frag);
+            }
             for s in &f.succs[d.succs] {
                 let w = d.freq * s.prob;
-                let from = &self.p.exit[b.0 as usize];
                 let to = &self.p.entry[s.block.0 as usize];
                 let params = &f.regs[f.blocks[s.block].params];
                 for &(v, t) in to {
@@ -209,7 +248,8 @@ impl Colorer<'_> {
                         Some(k) => f.regs[s.args][k],
                         None => v,
                     };
-                    if let Some(&(_, a)) = from.iter().find(|e| e.0 == src) {
+                    let (at, a) = leaving[src.0 as usize];
+                    if at == b {
                         self.hot[a as usize] = self.hot[a as usize].max(if src == v { 0.0 } else { w });
                         aff.push(Affinity { a, b: t, weight: if src == v { w * 1.1 } else { w }, firm: true });
                     }
@@ -219,8 +259,12 @@ impl Colorer<'_> {
         aff
     }
 
+    fn members(&self, root: u32) -> &[u32] {
+        members(&self.lists, &self.parent[root as usize])
+    }
+
     fn overlaps(&self, a: u32, b: u32) -> bool {
-        let (x, y) = (&self.lists[a as usize], &self.lists[b as usize]);
+        let (x, y) = (self.members(a), self.members(b));
         let (x, y) = if x.len() <= y.len() { (x, y) } else { (y, x) };
         if y.len() > 8 * x.len() {
             return x.iter().any(|&i| {
@@ -244,70 +288,69 @@ impl Colorer<'_> {
     }
 
     fn coalesce(&mut self, aff: &[Affinity]) {
-        let mut order: Vec<u32> = (0..aff.len() as u32).filter(|i| aff[*i as usize].firm).collect();
-        order.sort_by(|a, b| aff[*b as usize].weight.total_cmp(&aff[*a as usize].weight));
+        let firm = aff.iter().enumerate().filter(|(_, a)| a.firm);
+        let mut order: Vec<u64> = firm.map(|(i, a)| (!a.weight.to_bits() as u64) << 32 | i as u64).collect();
+        order.sort_unstable();
+        let frags = &self.p.frags;
+        let key = |i: u32| (frags[i as usize].start, frags[i as usize].end, i);
         for i in order {
-            let a = &aff[i as usize];
+            let a = &aff[i as u32 as usize];
             let (x, y) = (find(&mut self.parent, a.a), find(&mut self.parent, a.b));
             if x == y || self.overlaps(x, y) {
                 continue;
             }
-            let (x, y) = if self.lists[x as usize].len() >= self.lists[y as usize].len() { (x, y) } else { (y, x) };
-            let small = std::mem::take(&mut self.lists[y as usize]);
-            self.parent[y as usize] = x;
+            let (x, y) = if self.members(x).len() >= self.members(y).len() { (x, y) } else { (y, x) };
             let mut big = std::mem::take(&mut self.lists[x as usize]);
-            let frags = &self.p.frags;
-            let key = |i: u32| (frags[i as usize].start, frags[i as usize].end, i);
+            if big.is_empty() {
+                big.push(x);
+            }
+            let small = self.members(y);
             if small.len() * 8 < big.len() {
-                for s in small {
+                for &s in small {
                     let k = big.partition_point(|&j| key(j) < key(s));
                     big.insert(k, s);
                 }
             } else {
-                big.extend(small);
-                big.sort_unstable_by_key(|&i| key(i));
+                let (mut i, mut j) = (big.len(), small.len());
+                big.resize(i + j, 0);
+                while j > 0 {
+                    let from_big = i > 0 && key(big[i - 1]) > key(small[j - 1]);
+                    big[i + j - 1] = if from_big { big[i - 1] } else { small[j - 1] };
+                    (i, j) = if from_big { (i - 1, j) } else { (i, j - 1) };
+                }
             }
+            self.lists[y as usize] = vec![];
+            self.parent[y as usize] = x;
             self.lists[x as usize] = big;
         }
     }
 
     fn assign(&mut self, aff: &[Affinity]) {
-        for a in aff {
-            self.links[a.a as usize].push((a.b, a.weight));
-            self.links[a.b as usize].push((a.a, a.weight));
-        }
         let n = self.p.frags.len();
+        self.links = Groups::new(n, aff.iter().flat_map(|a| [(a.a, (a.b, a.weight)), (a.b, (a.a, a.weight))]));
+        let roots: Vec<u32> = (0..n as u32).map(|i| find(&mut self.parent, i)).collect();
         let mut hot = vec![0.0f32; n];
-        for i in 0..n as u32 {
-            let r = find(&mut self.parent, i) as usize;
-            hot[r] = hot[r].max(self.hot[i as usize]);
+        for (i, r) in roots.iter().enumerate() {
+            hot[*r as usize] = hot[*r as usize].max(self.hot[i]);
         }
-        let mut fixed_of: Vec<Vec<u32>> = vec![vec![]; n];
-        for k in 0..self.fixed.len() {
-            let fr = self.fixed[k].frag;
-            if fr != MEM {
-                let r = find(&mut self.parent, fr);
-                fixed_of[r as usize].push(k as u32);
-            }
-        }
-        let mut units: Vec<Unit> = vec![];
-        for i in 0..n {
-            if self.parent[i] == i as u32 {
-                let frags = std::mem::take(&mut self.lists[i]);
-                let len = frags.iter().map(|&j| self.frag(j).end - self.frag(j).start).sum();
-                units.push(Unit { frags, fixed: std::mem::take(&mut fixed_of[i]), hot: hot[i], len });
-            }
-        }
+        let fixed_of = Groups::new(n, self.fixed.iter().enumerate().filter(|(_, x)| x.frag != MEM).map(|(k, x)| (roots[x.frag as usize], k as u32)));
         let bucket = |x: f32| (x.max(1e-6).log2() * 0.5).round() as i32;
-        units.sort_by(|a, b| (bucket(b.hot), b.len).cmp(&(bucket(a.hot), a.len)).then(a.frags[0].cmp(&b.frags[0])));
-        let failed: Vec<&Unit> = units.iter().filter(|u| !self.place(&u.frags, &u.fixed)).collect();
+        let mut units: Vec<Unit> = vec![];
+        for i in (0..n as u32).filter(|i| roots[*i as usize] == *i) {
+            let frags = self.members(i);
+            let len: u32 = frags.iter().map(|&j| self.frag(j).end - self.frag(j).start).sum();
+            units.push(Unit { order: (-bucket(hot[i as usize]), !len, frags[0]), root: i });
+        }
+        units.sort_unstable_by_key(|u| u.order);
+        let lists = std::mem::take(&mut self.lists);
+        let failed: Vec<&Unit> = units.iter().filter(|u| !self.place(u.members(&lists), fixed_of.at(u.root))).collect();
         for u in failed {
-            self.split(&u.frags, &u.fixed, NO_LOOP);
+            self.split(u.members(&lists), fixed_of.at(u.root), NO_LOOP);
         }
         if !self.stuck.is_empty() {
             self.rank = vec![0; n];
             for (k, u) in units.iter().enumerate() {
-                u.frags.iter().for_each(|&i| self.rank[i as usize] = k as u32);
+                u.members(&lists).iter().for_each(|&i| self.rank[i as usize] = k as u32);
             }
         }
     }
@@ -514,7 +557,7 @@ impl Colorer<'_> {
             each(x.reg, x.weight);
         }
         for &i in frags {
-            for &(j, w) in &self.links[i as usize] {
+            for &(j, w) in self.links.at(i) {
                 let r = self.out.reg[j as usize];
                 if r < 32 {
                     each(r, w);
