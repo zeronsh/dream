@@ -407,7 +407,7 @@ impl<'a> Checker<'a> {
             if pl.reach != Reach::Owned && self.reach {
                 self.report_move_from_borrow(pl, ty, span);
             }
-            return val;
+            return Val { owned: Set::EMPTY, ..val };
         }
         if !self.is_body_local(pl.root) {
             return val;
@@ -417,7 +417,7 @@ impl<'a> Checker<'a> {
             if self.reach {
                 self.report_move_from_borrow(pl, ty, span);
             }
-            return val;
+            return Val { owned: Set::EMPTY, ..val };
         }
         self.access(pl, Access::Move, span);
         let i = pl.root as usize;

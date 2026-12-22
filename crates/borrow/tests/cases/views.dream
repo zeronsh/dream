@@ -447,3 +447,53 @@ fn e0504_name_of_local(text: str) -> str {
     let o = Owner { text, names: [], tag: [1, 2, 3, 4] }
     o.newest()
 }
+
+@derive(Clone)
+struct Remark { text: String, marks: Vec<u32> }
+struct Kept { all: Vec<Remark>, texts: Vec<String> }
+
+impl Kept {
+    fn keep(mut self, r: Remark)
+        needs Alloc
+    {
+        self.all.push(r.clone())
+        self.texts.push(r.text.clone())
+        self.all.push(Remark { text: r.text.clone(), marks: r.marks.clone() })
+    }
+    fn keep_all(mut self, rs: [Remark])
+        needs Alloc
+    {
+        for r in rs { self.all.push(r.clone()) }
+    }
+    fn e0505_keep_what_was_viewed(mut self, r: Remark, mut into: Vec<str>)
+        needs Alloc
+    {
+        into.push(r.text)
+    }
+}
+
+service Remarks {
+    fn note(r: Remark)
+}
+
+impl Remarks for Kept {
+    fn note(mut self, r: Remark)
+        needs Alloc
+    {
+        self.all.push(r.clone())
+    }
+}
+
+fn a_clone_outlives_its_source() -> Remark
+    needs Alloc
+{
+    let first = Remark { text: "a", marks: [1] }
+    first.clone()
+}
+
+fn e0504_a_clone_belongs_to_the_block(r: Remark) -> Remark
+    needs Alloc
+{
+    provide Alloc = Arena(1.kib)
+    r.clone()
+}

@@ -415,13 +415,20 @@ impl Builder<'_> {
             }
         }
 
+        let mut kept_by_owner = 0;
+        for (i, (mode, t)) in sig.params.iter().enumerate() {
+            if *mode == Mode::Read && self.props.of(self.p, *t) & props::SHARES == 0 {
+                kept_by_owner |= source(i, OWNED);
+            }
+        }
+
         let mut fresh = 0;
         let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all, sig.ambient, &mut fresh)).collect();
-        let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3]| -> Sink {
+        let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
             let explicit = |slot: usize| match own {
                 Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over,
                 _ if s.explicit >> slot & 1 == 0 => 0,
-                None if slot == OWNED => all & REGIONS,
+                None if slot == OWNED => all & REGIONS & !if shares { 0 } else { kept_by_owner },
                 None => all & !unable[slot],
                 Some(i) if slot == OWNED => source(i, OWNED) | handed_over,
                 Some(i) => handed_in | (TOP..=DEEP).filter(|o| s.explicit >> o & 1 != 0).fold(0, |a, o| a | source(i, o)),
@@ -438,24 +445,26 @@ impl Builder<'_> {
             ]
         };
         let failed = self.shape_of_all(&cx, sig.fails);
-        let error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails)) } else { [0; 3] });
+        let mut shares = |t: Ty| self.props.of(self.p, t) & props::SHARES != 0;
+        let (error_shares, result_shares) = (sig.fails.iter().any(|t| shares(*t)), shares(sig.ret));
+        let error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails)) } else { [0; 3] }, error_shares);
         let mut params: Vec<Sink> = Vec::with_capacity(n);
         for (i, (mode, t)) in sig.params.iter().enumerate() {
             params.push(match (mode, t.kind()) {
                 (Mode::Mut, TyKind::Slice(x)) => {
-                    let s = sink(&self.shape(&cx, x), Some(i), [0; 3]);
+                    let s = sink(&self.shape(&cx, x), Some(i), [0; 3], true);
                     let own = source(i, DEEP);
                     [s[OWNED] | own, 0, (s[TOP] | s[DEEP] | own) & !source(i, TOP)]
                 }
                 (Mode::Mut, _) => {
-                    let mut s = sink(&shapes[i], Some(i), [0; 3]);
+                    let mut s = sink(&shapes[i], Some(i), [0; 3], true);
                     if !shapes[i].viewed {
                         s[OWNED] &= !source(i, DEEP);
                     }
                     s
                 }
                 _ if !sig.in_callback && fn_types[i].is_none() && self.props.of(self.p, *t) & props::SHARED != 0 => {
-                    let s = sink(&self.shape(&cx, crate::shared::content(*t)), Some(i), [0; 3]);
+                    let s = sink(&self.shape(&cx, crate::shared::content(*t)), Some(i), [0; 3], true);
                     let own = source(i, OWNED) | source(i, TOP) | source(i, DEEP) | source(i, PLACE);
                     s.map(|x| (x | own) & !SERVICES)
                 }
@@ -473,18 +482,18 @@ impl Builder<'_> {
             TyKind::Opaque(f, args) => sig.item.or_else(|| Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))),
             _ => sig.item,
         };
-        let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret) } else { [0; 3] });
+        let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret) } else { [0; 3] }, result_shares);
         let mut item = [0; 3];
         if let Some(t) = item_ty {
             let each = self.shape(&cx, t);
-            item = sink(&each, None, if each.explicit & VIEWS != 0 { self.unable(sig, generics, t) } else { [0; 3] });
+            item = sink(&each, None, if each.explicit & VIEWS != 0 { self.unable(sig, generics, t) } else { [0; 3] }, true);
             result = [all & REGIONS, all, item[0] | item[1] | item[2]];
         }
         let mut callbacks = Vec::with_capacity(n);
         for ft in &fn_types {
             callbacks.push(ft.map(|ft| {
                 let params = ft.params.iter().map(|q| self.shape(&cx, q.1));
-                let params = params.map(|s| Argument { explicit: s.explicit, from: sink(&Shape { explicit: 0, ..s }, None, [0; 3]) }).collect();
+                let params = params.map(|s| Argument { explicit: s.explicit, from: sink(&Shape { explicit: 0, ..s }, None, [0; 3], true) }).collect();
                 Callback { params, body: Box::new(self.of_callback(ft, generics)) }
             }));
         }

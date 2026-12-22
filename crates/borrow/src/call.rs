@@ -484,7 +484,7 @@ impl<'a> Checker<'a> {
             _ => self.props(t) & props::VIEWS_OWNED != 0,
         }
     }
-    fn gather(&mut self, from: Sources, into: usize, cx: &Site, places: bool) -> Set {
+    fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool) -> Set {
         let mut out = Set::EMPTY;
         let mut m = from & !(ALLOC | SERVICES | PARAMETRIC);
         while m != 0 {
@@ -506,6 +506,9 @@ impl<'a> Checker<'a> {
             if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && !self.views_owned_memory(op.ty) {
                 continue;
             }
+            if into == OWNED && op.mode == Mode::Read && !shares && self.props(op.ty) & props::SHARES == 0 {
+                continue;
+            }
             let s = self.slot(&op, slot, cx.wraps >> i & 1 != 0, cx.exclusive);
             out = self.union(out, s);
         }
@@ -519,7 +522,7 @@ impl<'a> Checker<'a> {
     }
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
-        let mut slot = |i: usize, bit: u16| if k & bit != 0 { self.gather(sink[i], i, cx, places) } else { Set::EMPTY };
+        let mut slot = |i: usize, bit: u16| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARES != 0, cx, places) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         Val { owned: self.regions(v.owned), ..v }
     }

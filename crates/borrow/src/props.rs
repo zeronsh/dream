@@ -15,8 +15,11 @@ pub const CONFINED: u16 = 512;
 pub const GENERIC: u16 = 1024;
 pub const GROWS: u16 = 2048;
 pub const SHARED: u16 = 4096;
+}
+
+pub const SHARES: u16 = 8192;
 const KNOWN: u16 = 1 << 15;
-const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED | GROWS;
+const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED | GROWS | SHARES;
 
 #[derive(Default)]
 pub struct Props {
@@ -85,7 +88,7 @@ impl Props {
                 let content = self.of(p, x);
                 V0 | EXCLUSIVE | behind_view(content) | content & GROWS
             }
-            TyKind::Ptr(x) => O | V0 | behind_ptr(self.of(p, x)),
+            TyKind::Ptr(x) => O | V0 | SHARES | behind_ptr(self.of(p, x)),
             TyKind::Array(x, _) => LENDS | self.of(p, x),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
             TyKind::Adt(d, args) => {
@@ -97,6 +100,9 @@ impl Props {
                         TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),
                         _ => self.of(p, f.ty.subst(args)),
                     };
+                }
+                if r & O != 0 && dream_sema::resolve::is_copy(p, t) {
+                    r |= SHARES;
                 }
                 r
             }
