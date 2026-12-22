@@ -20,6 +20,7 @@ pub const CHANNELS: u32 = 1 << 14;
 pub const REFS: u32 = 1 << 15;
 pub const LINKS: u32 = 1 << 16;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
+pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
 const UNKNOWN_CONTENT: u32 = SLOTS | LENDS | VIEWS_OWNED | GROWS | RAW;
 

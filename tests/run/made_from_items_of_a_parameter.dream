@@ -1,0 +1,27 @@
+struct Label { text: String }
+
+fn named<T>(v: [T; 3]) -> Vec<String>
+    needs Alloc
+{
+    v.iter().map(|x| "t".to_string()).collect()
+}
+
+fn first<T: Copy + Debug>(v: [T]) -> Option<Label>
+    needs Alloc
+{
+    v.iter().map(|x| Label { text: "{x:?}".to_string() }).first()
+}
+
+fn shown<T: Debug>(v: [T]) -> Vec<Label>
+    needs Alloc
+{
+    v.iter().enumerate().map(|(i, x)| Label { text: "{i}={x:?}".to_string() }).collect()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{named([1, 2, 3]):?}")
+    if first([true, false]) is Some(l) { Out.println(l.text) }
+    for l in shown(["a", "b"]) { Out.println(l.text) }
+}

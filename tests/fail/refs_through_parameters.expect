@@ -1,0 +1,59 @@
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/refs_through_parameters.dream:31:5
+   |
+28 |         provide Alloc = Arena(4.kib())
+   |                         -------------- the memory belongs to this `provide` block
+29 |         kept = copies([Ref.new(5u64)])
+   |         ------------------------------ `the block's memory` ends with this block
+30 |     }
+31 |     kept[0].get()
+   |     ^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/refs_through_parameters.dream:42:5
+   |
+39 |         provide Alloc = Arena(4.kib())
+   |                         -------------- the memory belongs to this `provide` block
+40 |         kept = made([Ref.new(5u64)], |x| Some(x))
+   |         ----------------------------------------- `the block's memory` ends with this block
+41 |     }
+42 |     kept.len
+   |     ^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/refs_through_parameters.dream:53:5
+   |
+50 |         provide Alloc = Arena(4.kib())
+   |                         -------------- the memory belongs to this `provide` block
+51 |         crated([Ref.new(5u64)], mut kept)
+   |         --------------------------------- `the block's memory` ends with this block
+52 |     }
+53 |     kept.len
+   |     ^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/refs_through_parameters.dream:64:5
+   |
+61 |         provide Alloc = Arena(4.kib())
+   |                         -------------- the memory belongs to this `provide` block
+62 |         all = v.iter().map(|x| [x].iter().collect()).collect()
+   |         ------------------------------------------------------ `the block's memory` ends with this block
+63 |     }
+64 |     all
+   |     ^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/refs_through_parameters.dream:64:5
+   |
+61 |         provide Alloc = Arena(4.kib())
+   |                         -------------- the block's memory comes from here
+...
+64 |     all
+   |     ^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+5 errors; `dream explain E0502` tells more

@@ -543,11 +543,11 @@ impl<'a> Checker<'a> {
             if matches!(item.kind(), TyKind::Param(..)) && dream_sema::resolve::is_copy_in(self.p, bounds, item) {
                 return true;
             }
-            return self.props(item) & (props::O | props::COPIED_OWNERS) == 0;
+            return self.props(item) & (props::O | props::SHARED_OWNERS) == 0;
         }
         let k = self.props(op.ty);
         let through_views = slot != OWNED && !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_)) && k & props::EXCLUSIVE == 0;
-        k & props::COPIED_OWNERS == 0 && (op.mode == Mode::Read || through_views)
+        k & props::SHARED_OWNERS == 0 && (op.mode == Mode::Read || through_views)
     }
     fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool) -> Set {
         let mut out = Set::EMPTY;
@@ -586,7 +586,7 @@ impl<'a> Checker<'a> {
     }
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
-        let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::COPIED_OWNERS != 0, cx, places) } else { Set::EMPTY };
+        let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         Val { owned: self.regions(v.owned), ..v }
     }
@@ -694,7 +694,7 @@ impl<'a> Checker<'a> {
         let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&contract.result, t, &site, places) };
         if let Some(item) = self.item_of(t) {
             let each = self.gather_all(&contract.item, item, &site, places);
-            let shares = self.props(item) & props::COPIED_OWNERS != 0;
+            let shares = self.props(item) & props::SHARED_OWNERS != 0;
             let kept = self.gather(contract.result[OWNED], OWNED, shares, &site, places);
             let kept = self.regions(kept);
             ok.owned = self.union(kept, each.owned);

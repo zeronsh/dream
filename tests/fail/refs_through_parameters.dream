@@ -1,0 +1,71 @@
+use std.refs.Ref
+
+struct Crate<T> { held: T }
+
+fn copies<T: Copy>(v: [T]) -> Vec<T>
+    needs Alloc
+{
+    v.iter().collect()
+}
+
+fn made<T: Copy, U>(v: [T], f: fn(T) -> U) -> Vec<U>
+    needs Alloc
+{
+    v.iter().map(|x| f(x)).collect()
+}
+
+fn crated<T: Copy>(v: [T], mut out: Vec<Crate<T>>)
+    needs Alloc
+{
+    v.iter().map(|x| Crate { held: x }).each |b| { out.push(b) }
+}
+
+fn kept_as_copies() -> u64
+    needs Alloc
+{
+    var kept: Vec<Ref<u64>> = []
+    {
+        provide Alloc = Arena(4.kib())
+        kept = copies([Ref.new(5u64)])
+    }
+    kept[0].get()
+}
+
+fn kept_as_options() -> usize
+    needs Alloc
+{
+    var kept: Vec<Option<Ref<u64>>> = []
+    {
+        provide Alloc = Arena(4.kib())
+        kept = made([Ref.new(5u64)], |x| Some(x))
+    }
+    kept.len
+}
+
+fn kept_in_structs() -> usize
+    needs Alloc
+{
+    var kept: Vec<Crate<Ref<u64>>> = []
+    {
+        provide Alloc = Arena(4.kib())
+        crated([Ref.new(5u64)], mut kept)
+    }
+    kept.len
+}
+
+fn of_an_inner_arena<T: Copy>(v: [T]) -> Vec<Vec<T>>
+    needs Alloc
+{
+    var all: Vec<Vec<T>> = []
+    {
+        provide Alloc = Arena(4.kib())
+        all = v.iter().map(|x| [x].iter().collect()).collect()
+    }
+    all
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{kept_as_copies()} {kept_as_options()} {kept_in_structs()} {of_an_inner_arena([1]).len}")
+}
