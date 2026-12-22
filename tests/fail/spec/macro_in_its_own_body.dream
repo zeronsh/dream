@@ -1,0 +1,14 @@
+macro spin(input: Tokens) -> Code {
+    let first = spin! { }
+    let second = turn! { }
+    loop {}
+}
+
+macro turn(input: Tokens) -> Code {
+    let other = spin! { }
+    turn! { }
+}
+
+fn main() {
+    let x = spin! { }
+}

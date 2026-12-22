@@ -58,6 +58,7 @@ pub struct Evaluator<'w> {
     pub where_: Span,
     stack_floor: usize,
     pub nesting: u32,
+    pub compiling: Vec<ItemRef>,
     limits: Limits,
     unit: Mark,
     pub marks: MarkMap,
@@ -125,6 +126,7 @@ impl<'w> Evaluator<'w> {
             where_: Span::NONE,
             stack_floor: 0,
             nesting: 0,
+            compiling: vec![],
             limits: Limits { fuel: 0, memory: 0 },
             unit: Mark::Site(0),
             marks: Default::default(),
@@ -182,7 +184,9 @@ impl<'w> Evaluator<'w> {
         if let Some(f) = self.funcs.get(&r) {
             return f.clone();
         }
+        self.compiling.push(r);
         let f = self.compiled(r, 0, |ev| Compiler::function(ev, r));
+        self.compiling.pop();
         self.funcs.insert(r, f.clone());
         f
     }

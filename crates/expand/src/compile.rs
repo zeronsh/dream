@@ -1131,7 +1131,10 @@ impl<'c, 'w> Compiler<'c, 'w> {
         let out = match self.ev.expand_inside(self.module, name, &toks, span) {
             Ok(out) => out,
             Err(Ctl::Unknown) => return self.unknown(span, "a macro used by this function is not known"),
-            Err(_) => return self.trap(span, "a macro used by this function failed"),
+            Err(_) => {
+                let why = self.ev.trap.take().map(|t| t.msg);
+                return self.trap(span, why.unwrap_or_else(|| "a macro used by this function failed".into()));
+            }
         };
         let mut ast = Ast { file: src.ast.file, ..Default::default() };
         let (root, diags) = dream_parse::parse_fragment(&mut ast, &out, None, |p| p.block_contents());

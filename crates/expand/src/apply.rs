@@ -304,6 +304,9 @@ impl Evaluator<'_> {
         let Some(r) = self.world.find_macro(module, name) else {
             return self.trapped(format!("there is no macro `{}` here", base_name(name))).map_err(|_: Ctl| Ctl::Unknown);
         };
+        if self.compiling.contains(&r) {
+            return self.trapped(format!("`{}!` is used in its own body, which is expanded before the macro can run", base_name(name)));
+        }
         if self.nesting >= MAX_DEPTH {
             return self.trapped(format!("macros used by macros nest more than {MAX_DEPTH} levels deep"));
         }
