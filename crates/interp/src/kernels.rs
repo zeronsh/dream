@@ -649,6 +649,58 @@ impl Kernel<'_> {
             }
         }
     }
+    fn squeezed(&mut self) {
+        let small: Vec<(Type, Value)> = self.vals.iter().copied().filter(|x| matches!(x.0, Type::I8 | Type::I16)).collect();
+        if small.is_empty() {
+            return self.load();
+        }
+        let (to, a) = self.r.pick(&small);
+        let same: Vec<Value> = small.iter().filter(|x| x.0 == to).map(|x| x.1).collect();
+        let b = self.r.pick(&same);
+        let ty = if to == Type::I8 { self.r.pick(&[Type::I16, Type::I32, Type::I64]) } else { self.r.pick(&[Type::I32, Type::I64]) };
+        let widen = self.r.pick(&[CastOp::Zext, CastOp::Zext, CastOp::Zext, CastOp::Zext, CastOp::Sext]);
+        let (x, y) = (self.b.cast(widen, ty, a), self.b.cast(CastOp::Zext, ty, b));
+        let top = (1i64 << to.scalar_bits()) - 1;
+        let off = if self.r.chance(15) { self.r.pick(&[-1i64, 1]) } else { 0 };
+        let one = self.b.iconst(ty, 1 + off);
+        let v = match self.r.below(5) {
+            0 | 1 => {
+                let (sum, last) = if self.r.chance(50) { (self.b.bin(BinOp::Add, x, y), one) } else { (self.b.bin(BinOp::Add, x, one), y) };
+                let sum = if self.r.chance(50) { self.b.bin(BinOp::Add, sum, last) } else { self.b.bin(BinOp::Add, last, sum) };
+                let (op, by) = self.r.pick(&[(BinOp::LShr, 1i64), (BinOp::LShr, 1), (BinOp::AShr, 1), (BinOp::UDiv, 2), (BinOp::SDiv, 2), (BinOp::LShr, 2)]);
+                let by = self.b.iconst(ty, by);
+                self.b.bin(op, sum, by)
+            }
+            2 => {
+                let sum = self.b.bin(BinOp::Add, x, y);
+                let most = self.b.iconst(ty, (top + off) & if ty == Type::I16 { 0x7fff } else { -1 });
+                let op = self.r.pick(&[BinOp::UMin, BinOp::SMin]);
+                self.b.bin(op, sum, most)
+            }
+            3 => {
+                let gap = self.b.bin(BinOp::Sub, x, y);
+                let least = self.b.iconst(ty, off);
+                self.b.bin(BinOp::SMax, gap, least)
+            }
+            _ => {
+                let by = self.r.pick(&[1i64, 3, 5, 8]);
+                let by = self.b.iconst(ty, by);
+                let v = self.b.bin(BinOp::Mul, x, by);
+                let v = self.b.bin(BinOp::Sub, v, y);
+                let (low, high) = if self.r.chance(60) { (0, top) } else { (-(top / 2) - 1, top / 2) };
+                let (low, high) = (self.b.iconst(ty, low), self.b.iconst(ty, high + off));
+                if self.r.chance(50) {
+                    let v = self.b.bin(BinOp::SMin, v, high);
+                    self.b.bin(BinOp::SMax, v, low)
+                } else {
+                    let v = self.b.bin(BinOp::SMax, v, low);
+                    self.b.bin(BinOp::SMin, v, high)
+                }
+            }
+        };
+        let v = self.b.cast(CastOp::Trunc, to, v);
+        self.vals.push((to, v));
+    }
     fn arm(&mut self, ty: Type, store: bool, to: Block) {
         let mark = self.vals.len();
         for _ in 0..self.r.below(3) {
@@ -697,7 +749,8 @@ impl Kernel<'_> {
         match self.r.below(16) {
             0 if self.r.chance(35) => self.look_up(),
             0..=3 => self.load(),
-            4 if self.r.chance(60) => self.wide_tree(),
+            4 if self.r.chance(50) => self.wide_tree(),
+            4 if self.r.chance(60) => self.squeezed(),
             5 if self.r.chance(50) => self.recur(),
             6 if self.r.chance(50) => self.side_by_side(),
             4..=8 => self.arith(),

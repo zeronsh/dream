@@ -495,6 +495,20 @@ impl Lifter<'_> {
                 }
                 self.write(d, 0, out)
             }
+            VPAVGB | VPAVGW => {
+                let lane = if o == VPAVGB { I8 } else { I16 };
+                let wide = if o == VPAVGB { I16 } else { I32 };
+                let (a, b) = (self.read(d, 1)?, self.read(d, 2)?);
+                let r = self.lanes(vec![a, b], lane, &mut |l, v, t| {
+                    let to = wide.vec(t.lanes());
+                    let (a, b, one) = (l.cast(CastOp::Zext, to, v[0]), l.cast(CastOp::Zext, to, v[1]), l.splat(to, 1));
+                    let sum = l.bin(BinOp::Add, a, b);
+                    let sum = l.bin(BinOp::Add, sum, one);
+                    let half = l.bin(BinOp::LShr, sum, one);
+                    Ok(l.cast(CastOp::Trunc, t, half))
+                })?;
+                self.write(d, 0, r)
+            }
             VPACKSSWB | VPACKSSDW | VPACKUSWB | VPACKUSDW => {
                 let (from, to) = if matches!(o, VPACKSSWB | VPACKUSWB) { (I16, I8) } else { (I32, I16) };
                 let signed = matches!(o, VPACKSSWB | VPACKSSDW);

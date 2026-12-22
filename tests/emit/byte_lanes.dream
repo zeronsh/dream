@@ -1,0 +1,53 @@
+@noinline
+fn mean(mut out: [u8], other: [u8]) {
+    for i in 0..min(out.len, other.len) {
+        out[i] = ((out[i] as u32 + other[i] as u32 + 1) >> 1) as u8
+    }
+}
+
+@noinline
+fn brighter(mut out: [u8], other: [u8]) {
+    for i in 0..min(out.len, other.len) {
+        out[i] = min(out[i] as i32 + other[i] as i32, 255) as u8
+    }
+}
+
+@noinline
+fn darker(mut out: [u8], other: [u8]) {
+    for i in 0..min(out.len, other.len) {
+        out[i] = max(out[i] as i32 - other[i] as i32, 0) as u8
+    }
+}
+
+@noinline
+fn contrast(mut out: [u8], other: [u8]) {
+    for i in 0..min(out.len, other.len) {
+        out[i] = max(0, min(5 * out[i] as i32 - 3 * other[i] as i32, 255)) as u8
+    }
+}
+
+@noinline
+fn lower_mean(mut out: [u8], other: [u8]) {
+    for i in 0..min(out.len, other.len) {
+        out[i] = ((out[i] as u32 + other[i] as u32) >> 1) as u8
+    }
+}
+
+fn main()
+    needs Out
+{
+    var a = [0u8; 100]
+    var b = [0u8; 100]
+    for i in 0..100 {
+        a[i] = (i * 37 % 256) as u8
+        b[i] = (i * 91 % 256) as u8
+    }
+    mean(mut a, b)
+    brighter(mut a, b)
+    darker(mut b, a)
+    contrast(mut a, b)
+    lower_mean(mut a, b)
+    var sum = 0u64
+    for x in a { sum = sum * 31 % 1000003 + x as u64 }
+    Out.println("{sum}")
+}

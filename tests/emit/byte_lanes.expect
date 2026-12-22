@@ -1,0 +1,16 @@
+== release asm byte_lanes.mean
+has vpavgb
+lacks vpmovzxbw
+lacks vpackuswb
+== release asm byte_lanes.brighter
+has vpaddusb
+lacks vpmovzxbw
+== release asm byte_lanes.darker
+has vpsubusb
+lacks vpmovzxbw
+== release asm byte_lanes.contrast
+has vpackuswb
+lacks vpminsw
+lacks vpminsd
+== release asm byte_lanes.lower_mean
+lacks vpavgb

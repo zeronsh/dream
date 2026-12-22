@@ -297,6 +297,28 @@ where
     pub fn repeats(&self) -> bool {
         self.loops.of[self.cur].is_some()
     }
+    pub fn splat_const(&self, v: Value) -> Option<i64> {
+        match self.def(v)? {
+            Inst::Splat(_, x) => self.iconst(x),
+            Inst::Vconst(ty, c) => {
+                let n = ty.scalar_bytes() as usize;
+                let data = &self.f.consts[c];
+                let first = &data[..n];
+                if !data.chunks(n).all(|l| l == first) {
+                    return None;
+                }
+                let mut b = [0u8; 8];
+                b[..n].copy_from_slice(first);
+                Some(i64::from_le_bytes(b))
+            }
+            _ => None,
+        }
+    }
+    pub fn lane_mean(&self, o: BinOp, a: Value, b: Value) -> Option<(Value, Value)> {
+        let (BinOp::Sub, Some(Inst::Bin(BinOp::Or, x, y)), Some(Inst::Bin(BinOp::LShr, odd, by))) = (o, self.def(a), self.def(b)) else { return None };
+        let Some(Inst::Bin(BinOp::Xor, p, q)) = self.def(odd) else { return None };
+        (self.splat_const(by) == Some(1) && ((p, q) == (x, y) || (q, p) == (x, y))).then_some((x, y))
+    }
     pub fn iconst(&self, v: Value) -> Option<i64> {
         self.f.as_iconst(v)
     }

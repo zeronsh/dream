@@ -1,19 +1,6 @@
 @inline
-fn word_at(text: [u8], at: usize) -> u64 {
-    let b = text[at..at + 8]
-    b[0] as u64 |
-        (b[1] as u64) << 8 |
-        (b[2] as u64) << 16 |
-        (b[3] as u64) << 24 |
-        (b[4] as u64) << 32 |
-        (b[5] as u64) << 40 |
-        (b[6] as u64) << 48 |
-        (b[7] as u64) << 56
-}
-
-@inline
 fn digits(text: [u8], at: usize, len: usize) -> u64 {
-    var w = word_at(text, at) <<% (64 -% len *% 8)
+    var w = text.read<u64>(at) <<% (64 -% len *% 8)
     w = (w & 0x0f0f_0f0f_0f0f_0f0f) *% 2561 >> 8
     w = (w & 0x00ff_00ff_00ff_00ff) *% 6553601 >> 16
     (w & 0x0000_ffff_0000_ffff) *% 42949672960001 >> 32
@@ -36,10 +23,7 @@ fn main(args: [str])
             k += 1
             if v == 0 || k == 8 { break }
         }
-        while k > 0 {
-            k -= 1
-            text.push(tmp[k])
-        }
+        for c in tmp[..k].rev() { text.push(c) }
         text.push(if i & 7 == 7 { b'\n' } else { b',' })
     }
     let len = text.len

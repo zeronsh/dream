@@ -251,6 +251,17 @@ impl Isel<'_, X64> {
         let w = self.width(ty);
         let sb = ty.scalar_bytes();
         let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
+        if ty.is_vector()
+            && sb <= 2
+            && let Some((x, y)) = self.lane_mean(o, a, b)
+        {
+            for k in 0..self.parts_of(ty) {
+                let (d, x) = (self.part(r, k), self.part(x, k));
+                let y = self.vrm_part(y, k);
+                self.v3m(if sb == 1 { vop::VPAVGB } else { vop::VPAVGW }, w, d, x, y);
+            }
+            return;
+        }
         if self.ternary(r, o, a, b) {
             return;
         }
@@ -311,23 +322,6 @@ impl Isel<'_, X64> {
             Some(vop::VPMULUDQ)
         } else {
             None
-        }
-    }
-    pub fn splat_const(&self, v: Value) -> Option<i64> {
-        match self.def(v)? {
-            Inst::Splat(_, x) => self.iconst(x),
-            Inst::Vconst(ty, c) => {
-                let n = ty.scalar_bytes() as usize;
-                let data = &self.f.consts[c];
-                let first = &data[..n];
-                if !data.chunks(n).all(|l| l == first) {
-                    return None;
-                }
-                let mut b = [0u8; 8];
-                b[..n].copy_from_slice(first);
-                Some(i64::from_le_bytes(b))
-            }
-            _ => None,
         }
     }
     fn shift_const(&mut self, o: BinOp, sb: u32, w: u8, d: VReg, x: VReg, n: u8) {
@@ -1365,6 +1359,7 @@ impl Isel<'_, X64> {
                     }
                 }
             }
+            CastOp::Trunc if self.narrow_in_one(r, to, a) => {}
             CastOp::Trunc => {
                 let mask: Vec<u32> = (0..to.lanes()).flat_map(|l| (0..tb).map(move |b| l * fb + b)).collect();
                 let b1 = to.scalar() == Type::B1;

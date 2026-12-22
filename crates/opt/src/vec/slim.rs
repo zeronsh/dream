@@ -18,6 +18,55 @@ impl Plan {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Idiom {
+    Mean,
+    AddSat,
+    SubSat,
+}
+
+fn idiom(f: &Function, p: &Plan, v: Value, lane: Type) -> Option<(Idiom, Value, Value)> {
+    use BinOp::*;
+    let bin = |v: Value| match f.def_inst(v)? {
+        Inst::Bin(o, a, b) => Some((o, a, b)),
+        Inst::Ck(o, a, b) if !p.flagged.iter().any(|i| f.insts[*i].first == v) => Some((o.wrapping(), a, b)),
+        _ => None,
+    };
+    let widened = |v: Value| match f.def_inst(v)? {
+        Inst::Cast(CastOp::Zext, _, x) if f.ty(x) == lane => Some(x),
+        _ => None,
+    };
+    let is = |v: Value, k: i64| f.as_iconst(v) == Some(k);
+    let sum = |v: Value| bin(v).filter(|b| b.0 == Add).map(|b| (b.1, b.2));
+    let (o, a, b) = match p.minmax.get(&v) {
+        Some(m) => *m,
+        None => bin(v)?,
+    };
+    match o {
+        LShr | AShr | UDiv | SDiv if is(b, if matches!(o, LShr | AShr) { 1 } else { 2 }) => {
+            let (x, y) = sum(a)?;
+            let pairs = [(x, y), (y, x)];
+            let (x, y) = pairs.iter().find_map(|&(one, both)| if is(one, 1) { sum(both) } else { None }).or_else(|| {
+                pairs.iter().find_map(|&(part, other)| {
+                    let (p, q) = sum(part)?;
+                    if is(q, 1) { Some((p, other)) } else if is(p, 1) { Some((q, other)) } else { None }
+                })
+            })?;
+            Some((Idiom::Mean, widened(x)?, widened(y)?))
+        }
+        SMin | UMin => {
+            let top = (1i64 << lane.scalar_bits()) - 1;
+            let (x, y) = sum(if is(b, top) { a } else if is(a, top) { b } else { return None })?;
+            Some((Idiom::AddSat, widened(x)?, widened(y)?))
+        }
+        SMax => {
+            let (Sub, x, y) = bin(if is(b, 0) { a } else if is(a, 0) { b } else { return None })? else { return None };
+            Some((Idiom::SubSat, widened(x)?, widened(y)?))
+        }
+        _ => None,
+    }
+}
+
 pub fn find(pl: &mut Planner, p: &mut Plan) {
     let f = pl.function();
     let mut roots: Vec<Value> = p.need.iter().copied().filter(|v| matches!(f.def_inst(*v), Some(Inst::Cast(CastOp::Trunc, ..)))).collect();
@@ -27,7 +76,7 @@ pub fn find(pl: &mut Planner, p: &mut Plan) {
         if to == Type::B1 || !pl.inside(a) || p.slim_lane(to, a).is_some() {
             continue;
         }
-        for lane in [Type::I16, Type::I32] {
+        for lane in [Type::I8, Type::I16, Type::I32] {
             if lane.scalar_bits() < to.scalar_bits() || lane.scalar_bits() >= f.ty(a).scalar_bits() {
                 continue;
             }
@@ -63,11 +112,18 @@ fn exact(pl: &mut Planner, p: &Plan, v: Value, lane: Type, depth: u32, found: &m
         found.insert(v, Slim { lane, exact: whole });
         return Some(whole);
     }
+    if idiom(f, p, v, lane).is_some() {
+        found.insert(v, Slim { lane, exact: whole });
+        return Some(whole);
+    }
     let small = |c: Value| f.as_iconst(c).filter(|k| (0..whole as i64).contains(k));
     let op = match f.def_inst(v)? {
         Inst::Ck(o, a, b) if !p.flagged.iter().any(|i| f.insts[*i].first == v) => Inst::Bin(o.wrapping(), a, b),
         op => op,
     };
+    if lane == Type::I8 && matches!(op, Inst::Bin(Mul | Shl | LShr | AShr | UDiv | URem | SDiv | SRem, ..)) {
+        return None;
+    }
     let mut part = |pl: &mut Planner, x: Value| exact(pl, p, x, lane, depth - 1, found);
     let mut full = |pl: &mut Planner, x: Value, signed: bool| (holds(pl, x, lane, signed) && part(pl, x)? == whole).then_some(whole);
     let exact = match op {
@@ -125,6 +181,23 @@ fn build(g: &mut Gen, v: Value, lane: Type) -> Vec<Value> {
         let (x, y) = (vector(g, a, lane), vector(g, b, lane));
         x.into_iter().zip(y).map(|(x, y)| g.ins(Inst::Bin(o, x, y))).collect::<Vec<_>>()
     };
+    if let Some((what, a, b)) = idiom(g.f, g.p, v, lane) {
+        let (x, y) = (g.vec(a), g.vec(b));
+        let one = g.splat_const(lane, lanes, 1);
+        return x
+            .into_iter()
+            .zip(y)
+            .map(|(x, y)| match what {
+                Idiom::AddSat => g.ins(Inst::Bin(BinOp::UAddSat, x, y)),
+                Idiom::SubSat => g.ins(Inst::Bin(BinOp::USubSat, x, y)),
+                Idiom::Mean => {
+                    let (all, odd) = (g.ins(Inst::Bin(BinOp::Or, x, y)), g.ins(Inst::Bin(BinOp::Xor, x, y)));
+                    let half = g.ins(Inst::Bin(BinOp::LShr, odd, one));
+                    g.ins(Inst::Bin(BinOp::Sub, all, half))
+                }
+            })
+            .collect();
+    }
     if let Some(&(o, a, b)) = g.p.minmax.get(&v) {
         return zip(g, o, a, b);
     }

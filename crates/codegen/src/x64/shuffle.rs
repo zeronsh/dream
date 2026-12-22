@@ -33,6 +33,9 @@ impl Isel<'_, X64> {
             let am = self.amode(p, off);
             return self.load_am(r, self.ty(r), am, MInst::READS);
         }
+        if self.narrow_both(r, a, b, m) {
+            return;
+        }
         let sb = ty.scalar_bytes();
         let lanes = ty.lanes();
         let mask = &self.f.consts[m];

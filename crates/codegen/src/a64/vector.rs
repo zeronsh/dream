@@ -648,6 +648,12 @@ impl Isel<'_, A64> {
         let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
         let (arr, size, bits) = (arr(ty), lane_log2(ty), ty.scalar_bytes() * 8);
         let d = self.reg(r);
+        if size < 3
+            && let Some((x, y)) = self.lane_mean(o, a, b)
+        {
+            let (x, y) = (self.reg(x), self.reg(y));
+            return self.put(Kind::VAdd, word(|e| e.v3(URHADD, arr, V, V, V)), d, &[x, y]);
+        }
         if matches!(o, Add | Sub) {
             let sides = if o == Add { [(a, b), (b, a)] } else { [(a, b), (a, b)] };
             for (p, q) in sides {

@@ -22,6 +22,7 @@ const ANY: &[&str] = &[
     "shl and a k n", "shl or a k n", "shl xor a k n", "shl add a k n", "lshr and a k n", "lshr or a k n", "lshr xor a k n", "ashr and a k n", "ashr u n",
     "@M a a", "@M u -1", "@M u imin", "@M a b", "@M lshr a n rest", "@Q a 0", "@Q u k", "@Q a a", "@Q u u2", "@Q lshr a n lshr b n", "uaddsat or a imin or b imin", "usubsat lshr a n imin", "usubsat u imin",
     "ssubsat ashr a 2 ashr b 2", "saddsat ashr a 2 ashr b 2",
+    "sub or a b lshr xor a b 1", "sub or a b lshr xor b a 1", "sub or a b lshr xor a b 2", "sub or a b lshr xor a c 1", "sub or a b ashr xor a b 1",
     "smulhi a 0", "umulhi a 0", "umulhi a 1", "umulhi a p", "umulhi a b", "smulhi a k",
     "neg neg a", "not not a", "bswap bswap a", "bitrev bitrev a", "abs abs a", "neg sub a b", "neg not a", "neg add a k", "neg mul a k", "not neg a", "not add a k", "abs neg a", "abs u",
     "popcnt lshr a n", "clz lshr a n", "ctz shl a n",
@@ -358,7 +359,7 @@ impl Gen<'_> {
         let (s, n) = (ty.scalar(), ty.lanes() as usize);
         let (a, b) = (self.val(ty), self.val(ty));
         let (l, k) = (self.r.below(n) as u8, self.r.below(n) as u8);
-        match self.r.below(12) {
+        match self.r.below(14) {
             0 => {
                 let x = self.raw(Inst::Extract(a, l));
                 self.ins(Inst::Insert(a, x, l));
@@ -415,6 +416,7 @@ impl Gen<'_> {
                 let m = self.lanes_const(t, |_| bits);
                 self.ins(Inst::Select(m, a, b));
             }
+            11 | 12 => self.narrowed_lanes(),
             _ => {
                 let (x, y) = (self.constant(ty), self.constant(ty));
                 let idx = (0..n).map(|_| self.r.below(2 * n) as u8).collect();
@@ -422,6 +424,59 @@ impl Gen<'_> {
                 self.ins(Inst::Shuffle(x, y, c));
             }
         }
+    }
+
+    fn narrowed_lanes(&mut self) {
+        let (to, from) = self.r.pick(&[(Type::I8, Type::I16), (Type::I8, Type::I16), (Type::I16, Type::I32), (Type::I32, Type::I64), (Type::I8, Type::I32)]);
+        let lanes = self.r.pick(&[4, 8, 16, 32]);
+        let (small, big) = (to.vec(lanes), from.vec(lanes));
+        if big.bytes() > 64 || small.bytes() < 8 {
+            return;
+        }
+        let (a, b) = (self.val(small), self.val(small));
+        let widen = self.r.pick(&[CastOp::Zext, CastOp::Zext, CastOp::Zext, CastOp::Sext]);
+        let (x, y) = (self.raw(Inst::Cast(widen, big, a)), self.raw(Inst::Cast(CastOp::Zext, big, b)));
+        let top = (1u64 << to.scalar_bits()) - 1;
+        let near = |g: &mut Self, k: u64| if g.r.chance(85) { k } else { k.wrapping_add(g.r.pick(&[1, u64::MAX])) };
+        let wide = match self.r.below(4) {
+            0 => {
+                let (one, by) = (near(self, 1), near(self, 1).max(1));
+                let (one, by) = (self.lanes_const(big, |_| one), self.lanes_const(big, |_| by));
+                let (p, q) = self.r.pick(&[(x, y), (x, one), (one, y)]);
+                let last = if (p, q) == (x, y) { one } else if p == one { x } else { y };
+                let sum = self.raw(Inst::Bin(BinOp::Add, p, q));
+                let sum = if self.r.chance(50) { self.raw(Inst::Bin(BinOp::Add, sum, last)) } else { self.raw(Inst::Bin(BinOp::Add, last, sum)) };
+                self.raw(Inst::Bin(BinOp::LShr, sum, by))
+            }
+            1 => {
+                let v = if self.r.chance(60) { self.val(big) } else { self.raw(Inst::Bin(BinOp::Sub, x, y)) };
+                let (low, high) = if self.r.chance(50) { (0, top) } else { ((top / 2).wrapping_neg().wrapping_sub(1), top / 2) };
+                let (low, high) = (near(self, low), near(self, high));
+                let (low, high) = (self.lanes_const(big, |_| low), self.lanes_const(big, |_| high));
+                if self.r.chance(50) {
+                    let v = self.raw(Inst::Bin(BinOp::SMax, v, low));
+                    self.raw(Inst::Bin(BinOp::SMin, v, high))
+                } else {
+                    let v = self.raw(Inst::Bin(BinOp::SMin, v, high));
+                    self.raw(Inst::Bin(BinOp::SMax, v, low))
+                }
+            }
+            2 => {
+                let by = self.r.pick(&[1, to.scalar_bits() as u64 - 1, to.scalar_bits() as u64]);
+                let by = self.lanes_const(big, |_| by);
+                let op = self.r.pick(&[BinOp::Mul, BinOp::Add, BinOp::Or]);
+                let v = self.raw(Inst::Bin(op, x, y));
+                self.raw(Inst::Bin(BinOp::LShr, v, by))
+            }
+            _ => {
+                let v = self.val(big);
+                let mask = self.r.pick(&[top, top >> 1, top << 1, top << 1 | 1]);
+                let mask = self.lanes_const(big, |_| mask);
+                let op = self.r.pick(&[BinOp::And, BinOp::UMin]);
+                self.raw(Inst::Bin(op, v, mask))
+            }
+        };
+        self.ins(Inst::Cast(CastOp::Trunc, small, wide));
     }
 
     fn pointer_idiom(&mut self) {

@@ -207,6 +207,9 @@ fn described(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
             "missing trap"
         }
         2 => {
+            if all.iter().map(|d| d.end() - d.at).sum::<u32>() as usize != code.bytes.len() {
+                return None;
+            }
             code.frame_size = code.frame_size.checked_sub(if realigned(all) { 40 } else { 8 })?;
             "frame size"
         }

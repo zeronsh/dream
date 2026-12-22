@@ -2,6 +2,7 @@ mod address;
 pub mod emit;
 mod expand;
 pub mod memory;
+mod narrow;
 mod scalar;
 mod shuffle;
 pub mod timing;
