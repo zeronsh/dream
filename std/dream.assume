@@ -441,11 +441,10 @@ std.collections.Deque<T>.pop_front: ready(ptr_add(self.ptr, self.head), 1)
 std.collections.MinHeap<T>.push: Vec keeps `ready(ptr, len)` when left
 std.collections.MinHeap<T>.push: ready(ptr_add(p, parent), 1)
 std.collections.MinHeap<T>.sift_down: Vec keeps `ready(ptr, len)` when left
-std.collections.MinHeap<T>.sift_down: apart(ptr_add(p, i), ptr_add(p, best), 1)
-std.collections.MinHeap<T>.sift_down: apart(ptr_add(p, i), ptr_add(p, best), 1)
 std.collections.MinHeap<T>.sift_down: inside(p, a)
 std.collections.MinHeap<T>.sift_down: inside(p, best)
 std.collections.MinHeap<T>.sift_down: inside(p, first +% 1)
+std.collections.MinHeap<T>.sift_down: inside(p, first +% 3)
 std.collections.MinHeap<T>.sift_down: inside(p, i)
 std.collections.MinHeap<T>.sift_down: inside(p, i)
 std.collections.MinHeap<T>.sift_down: inside(p, i)
