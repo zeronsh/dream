@@ -361,7 +361,56 @@ fn write_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
     if rest.trimmed() > 0 || last & 1 == 1 { round_text_up(mut out, start) }
 }
 
+const MOST_DIGITS: usize = 17
+
+fn rounded_digits(c: u64, q: i32, count: usize) -> Option<(u64, i32)>
+    requires c != 0 && count >= 1 && count <= MOST_DIGITS
+{
+    let up = c.leading_zeros() as i32
+    let (x, two) = (c << up as u32, q - up)
+    var ten = (two + 63) * 1262611 >> 22
+    let limit = 10u64.pow(count as u32)
+    loop {
+        let power = count as i32 - 1 - ten
+        if power < LOWEST || power > HIGHEST { return None }
+        let (_, low) = mul_wide(x, power_low(power))
+        let (middle, high) = mul_wide(x, power_high(power))
+        let (rest, carry) = middle.overflowing_add(low)
+        let top = high +% carry as u64
+        let shift = -1 - two - (power * 1741647 >> 19)
+        if shift < 1 || shift > 63 { return None }
+        let whole = top >> shift
+        if whole >= limit {
+            ten += 1
+            continue
+        }
+        let fraction = top & (1 << shift) - 1
+        let half = 1u64 << shift - 1
+        if fraction == half && rest <= 1 || fraction == half - 1 && rest >= u64.MAX - 1 {
+            return None
+        }
+        let rounded = whole + (fraction >= half) as u64
+        return Some(if rounded == limit { (limit / 10, ten + 1) } else { (rounded, ten) })
+    }
+}
+
 fn write_scientific_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
+    if c != 0 &&
+        precision < MOST_DIGITS &&
+        rounded_digits(c, q, precision + 1) is Some((digits, ten))
+    {
+        let to = out.tail()
+        put_digits(to.add(1), digits, precision + 1)
+        to.store(to.add(1).load())
+        if precision > 0 { to.add(1).store(b'.') }
+        out.advance_to(to.add(if precision > 0 { precision + 2 } else { 1 }))
+        write_exponent(mut out, ten)
+        return
+    }
+    write_scientific_slowly(mut out, c, q, precision)
+}
+
+fn write_scientific_slowly(mut out: Fmt, c: u64, q: i32, precision: usize) {
     if c == 0 {
         out.byte(b'0')
         if precision > 0 {
@@ -502,6 +551,52 @@ impl Display for f64 {
             DOUBLE,
             spec
         )
+    }
+}
+
+pub struct Decimals {
+    value: f64
+    count: usize
+}
+
+pub struct Scientific {
+    value: f64
+    count: usize
+}
+
+const MOST_DECIMALS: usize = 1100
+
+impl f64 {
+    pub fn with_decimals(self, count: usize) -> Decimals { Decimals { value: self, count } }
+    pub fn scientific(self, count: usize) -> Scientific { Scientific { value: self, count } }
+}
+
+fn write_counted(mut out: Fmt, value: f64, count: usize, write: fn(mut Fmt, u64, i32, usize)) {
+    if !value.is_finite() {
+        value.fmt(mut out)
+        return
+    }
+    let b = value.to_bits()
+    if b >> 63 == 1 { out.byte(b'-') }
+    let exponent = (b >> 52 & 2047) as i32
+    let fraction = b & 0xf_ffff_ffff_ffff
+    write(
+        mut out,
+        if exponent == 0 { fraction } else { fraction | 1 << 52 },
+        if exponent == 0 { -1074 } else { exponent - 1075 },
+        min(count, MOST_DECIMALS)
+    )
+}
+
+impl Display for Decimals {
+    fn fmt(self, mut out: Fmt) {
+        write_counted(mut out, self.value, self.count, write_fixed)
+    }
+}
+
+impl Display for Scientific {
+    fn fmt(self, mut out: Fmt) {
+        write_counted(mut out, self.value, self.count, write_scientific_exact)
     }
 }
 
@@ -646,7 +741,9 @@ fn eight_digits(b: [u8], i: usize) -> Option<u64>
 {
     let x = ptr_cast<u8, u64>(slice_ptr(b).add(i)).load()
     let high = 0xf0f0_f0f0_f0f0_f0f0u64
-    if x & high | ((x +% 0x0606_0606_0606_0606) & high) >> 4 != 0x3333_3333_3333_3333 { return None }
+    if x & high | ((x +% 0x0606_0606_0606_0606) & high) >> 4 != 0x3333_3333_3333_3333 {
+        return None
+    }
     let ones = x & 0x0f0f_0f0f_0f0f_0f0f
     let pairs = (ones *% 2561) >> 8 & 0x00ff_00ff_00ff_00ff
     let fours = (pairs *% 6553601) >> 16 & 0x0000_ffff_0000_ffff
@@ -689,7 +786,15 @@ fn scan_number(b: [u8], from: usize) -> Option<Number>
     if last == first { return None }
     if last - first > most { return scan_long_number(b, first, negative) }
     let (exponent, end) = scan_exponent(b, last)
-    Some(Number { digits: value, exponent: exponent - fraction as i64, negative, truncated: false, first, last, end })
+    Some(Number {
+        digits: value,
+        exponent: exponent - fraction as i64,
+        negative,
+        truncated: false,
+        first,
+        last,
+        end
+    })
 }
 
 @inline
@@ -896,6 +1001,38 @@ fn remainder(x: f64, y: f64) -> f64 {
     f64.from_bits(sign | bits)
 }
 
+struct Slowly {
+    value: f64
+    count: usize
+}
+
+impl Display for Slowly {
+    fn fmt(self, mut out: Fmt) {
+        write_counted(mut out, self.value, self.count, write_scientific_slowly)
+    }
+}
+
+test "rounding to a number of digits is exact" {
+    var seed = 0x1234_5678_9abc_def1u64
+    for i in 0..4000 {
+        seed ^= seed <<% 13
+        seed ^= seed >>% 7
+        seed ^= seed <<% 17
+        let x = match i % 3 {
+            0 => f64.from_bits(seed)
+            1 => (seed >> 50) as f64 / 64.0
+            _ => (seed >> 40) as f64 / 1000.0
+        }
+        let count = (seed >> 7) as usize % 19
+        expect "{x.scientific(count)}" == "{Slowly { value: x, count }}"
+    }
+    expect "{2.5.scientific(0)} {3.5.scientific(0)} {9.9996.scientific(3)}" == "2e0 4e0 1.000e1"
+    expect "{0.0.scientific(2)} {(-1.0).scientific(1)}" == "0.00e0 -1.0e0"
+    expect "{2.675.with_decimals(2)} {1e22.with_decimals(1)} {0.5.with_decimals(0)}" ==
+        "2.67 10000000000000000000000.0 0"
+    expect "{f64.INFINITY.scientific(3)}" == "inf"
+}
+
 test "remainders" {
     expect 7.5 % 2.0 == 1.5 &&
         -7.5 % 2.0 == -1.5 &&
@@ -961,19 +1098,30 @@ test "parsing floats" {
 
 test "floats of every length" {
     for text in [
-        "0.12345678", "0.1234567891234567", "12345678.12345678", "0.00012345678901234567",
-        "1234567890123456789", "1.234567890123456789", "12345678901234567890", "0.12345678901234567890",
-        "00000000000000000000.5", "5.00000000000000000000000001"
+        "0.12345678",
+        "0.1234567891234567",
+        "12345678.12345678",
+        "0.00012345678901234567",
+        "1234567890123456789",
+        "1.234567890123456789",
+        "12345678901234567890",
+        "0.12345678901234567890",
+        "00000000000000000000.5",
+        "5.00000000000000000000000001"
     ] {
         let x = text.to_f64().unwrap()
         let y = "{text}e0".to_f64().unwrap()
         let z = "0{text}000000000000000000000e-1".replace(".", "").to_f64().unwrap()
         expect x == y && x.is_finite() && z > 0.0
-        expect "{text}:".to_f64() == None && "{text}..".to_f64() == None && "-{text}".to_f64() == Some(-x)
+        expect "{text}:".to_f64() == None &&
+            "{text}..".to_f64() == None &&
+            "-{text}".to_f64() == Some(-x)
     }
     expect "0.12345678901234567890".to_f64() == Some(0.12345678901234568) &&
         "12345678901234567890".to_f64() == Some(12345678901234567000.0) &&
-        "-.".to_f64() == None && "+".to_f64() == None && "1.5e".to_f64() == None
+        "-.".to_f64() == None &&
+        "+".to_f64() == None &&
+        "1.5e".to_f64() == None
 }
 
 test "floats survive a round trip" {
