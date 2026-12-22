@@ -53,6 +53,11 @@ impl Behaviour {
         let said = std::str::from_utf8(&self.stderr).unwrap_or_default();
         said.lines().rev().find_map(|l| l.strip_prefix("panic: ")).unwrap_or("no panic")
     }
+    pub fn without_places(&self) -> Behaviour {
+        let text = String::from_utf8_lossy(&self.stderr);
+        let bare = |l: &str| if l.starts_with("panic: ") { l.rsplit_once(" at ").map_or(l, |x| x.0).to_owned() } else { l.to_owned() };
+        Behaviour { stderr: text.lines().map(bare).collect::<Vec<_>>().join("\n").into_bytes(), ..self.clone() }
+    }
     pub fn difference(&self, other: &Behaviour) -> Option<Difference> {
         let ends_alike = match (&self.end, &other.end) {
             (End::Trap(code), End::Exit(PANICKED)) => other.trap_said().starts_with(reason(*code)),

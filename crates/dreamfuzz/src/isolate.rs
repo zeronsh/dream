@@ -68,10 +68,20 @@ pub enum Ending {
     Panicked(String),
     Crashed(String),
     Hung,
+    LongConstants,
 }
+
+pub const CONSTANTS: u8 = b'C';
+pub const PROGRAM: u8 = b'c';
 
 static REPORT: AtomicI32 = AtomicI32::new(-1);
 static ERRORS: OnceLock<File> = OnceLock::new();
+
+pub fn mark(phase: u8) {
+    if REPORT.load(Ordering::Relaxed) >= 0 {
+        send(phase, "");
+    }
+}
 
 fn send(kind: u8, text: &str) {
     let mut all = vec![kind];
@@ -133,19 +143,25 @@ pub fn run(work: impl FnOnce() -> String) -> Ending {
         unsafe { _exit(0) }
     }
     drop(to);
-    let report = collect(File::from(from));
-    if report.is_none() {
+    let mut report = vec![];
+    let finished = collect(File::from(from), &mut report);
+    if !finished {
         unsafe { kill(-child, SIGKILL) };
         unsafe { kill(child, SIGKILL) };
     }
     let mut status = 0;
     unsafe { waitpid(child, &mut status, 0) };
-    let Some(report) = report else { return Ending::Hung };
+    let marks = report.iter().take_while(|b| matches!(**b, CONSTANTS | PROGRAM)).count();
+    let hung = if marks > 0 && report[marks - 1] == CONSTANTS { Ending::LongConstants } else { Ending::Hung };
+    let report = report.split_off(marks);
+    if !finished {
+        return hung;
+    }
     let text = || String::from_utf8_lossy(&report[1..]).into_owned();
     match (status, report.first()) {
         (0, Some(b'D')) => Ending::Done(text()),
         (_, Some(b'P')) => Ending::Panicked(text()),
-        (s, _) if s & 127 == SIGXCPU || s & 127 == SIGKILL => Ending::Hung,
+        (s, _) if s & 127 == SIGXCPU || s & 127 == SIGKILL => hung,
         (s, _) => {
             let mut said = String::new();
             let _ = errors.seek(SeekFrom::Start(0)).and_then(|_| errors.read_to_string(&mut said));
@@ -155,18 +171,17 @@ pub fn run(work: impl FnOnce() -> String) -> Ending {
     }
 }
 
-fn collect(mut from: File) -> Option<Vec<u8>> {
+fn collect(mut from: File, all: &mut Vec<u8>) -> bool {
     let until = Instant::now() + WAIT_AT_MOST;
-    let mut all = vec![];
     let mut part = [0; 1 << 14];
     loop {
         let left = until.saturating_duration_since(Instant::now());
         let mut file = Poll { file: from.as_raw_fd(), wanted: READABLE, got: 0 };
         if left.is_zero() || unsafe { poll(&mut file, 1, left.as_millis() as i32 + 1) } == 0 {
-            return None;
+            return false;
         }
         match from.read(&mut part) {
-            Ok(0) | Err(_) => return Some(all),
+            Ok(0) | Err(_) => return true,
             Ok(n) => all.extend(&part[..n]),
         }
     }

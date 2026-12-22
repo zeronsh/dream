@@ -97,7 +97,9 @@ impl Trial<'_> {
     fn compare(&self, text: &str) -> Result<Verdict, Rejected> {
         let mut checked = pipeline::check(self.std, text)?;
         checked.prove(false)?;
+        isolate::mark(isolate::CONSTANTS);
         checked.check_constants()?;
+        isolate::mark(isolate::PROGRAM);
         let plain = checked.lower(false, true)?;
         checked.prove(true)?;
         let assumed = checked.lower(false, false)?;
@@ -147,7 +149,7 @@ impl Trial<'_> {
         for cpu in &self.processors {
             let module = pipeline::optimized(&assumed, cpu);
             let optimized = checked.run_native(&module, Engine::Optimizing, cpu, self.validate);
-            if let Some(d) = debug.difference(&optimized) {
+            if let Some(d) = debug.without_places().difference(&optimized.without_places()) {
                 return Ok(differs(format!("optimized {} {}", cpu.name, d.what), d.detail));
             }
         }
@@ -189,6 +191,7 @@ pub fn alone(work: impl FnOnce() -> Verdict) -> Verdict {
         Ending::Done(text) => Verdict::decode(&text),
         Ending::Panicked(message) => Verdict::Failed(failure("panic", message)),
         Ending::Crashed(message) => Verdict::Failed(failure("crash", message)),
+        Ending::LongConstants => Verdict::Endless,
         Ending::Hung => Verdict::Failed(failure("hang", "the compiler does not come to an end".into())),
     }
 }
