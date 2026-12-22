@@ -1,0 +1,22 @@
+use std.os.{Fs, OsFs}
+
+test "a sparse arena takes only the pages that are touched" {
+    provide Fs = OsFs {}
+    provide Alloc = Arena.sparse()
+    fn resident() -> Option<usize>
+        needs Alloc, Fs
+    {
+        let text = Fs.read_text("/proc/self/statm") else { return None }
+        text.split(" ").nth(1)?.to_int<usize>(10)
+    }
+    let before = resident() else { return }
+    var tables: Vec<Vec<u64>> = []
+    for i in 0..20u64 {
+        var table: Vec<u64> = Vec.with_capacity(500000)
+        table.push(i)
+        tables.push(move table)
+    }
+    let after = resident() else { return }
+    expect after < before + 2000
+    for i in 0..20 { expect tables[i][0] == i as u64 }
+}
