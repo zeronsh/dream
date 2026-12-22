@@ -446,6 +446,15 @@ impl<'a> Checker<'a> {
         let t = self.p.ty_str(t);
         self.report(Diag::error("E0509", span, format!("this pattern drops the linear field `{field}` of type `{t}`")).note(format!("name `{field}` in the pattern and consume it")));
     }
+    pub fn report_elements_ignored(&mut self, span: Span, t: Ty) {
+        let t = self.p.ty_str(t);
+        self.report(Diag::error("E0509", span, format!("`..` would drop elements of the linear type `{t}`")).note("name every element in the pattern and consume it"));
+    }
+    pub fn report_items_lost(&mut self, span: Span, taken: Ty) {
+        let item = taken.as_adt().and_then(|a| a.1.first().copied()).unwrap_or(taken);
+        let t = self.p.ty_str(item);
+        self.report(Diag::error("E0509", span, format!("the items taken from this iterator, each a linear `{t}`, would be lost when their number does not match")).note("take the items one by one with `for` and consume each"));
+    }
     pub fn report_lost_operand(&mut self, op: &Operand, span: Span) {
         let t = self.p.ty_str(op.ty);
         let at = self.span(op.expr);

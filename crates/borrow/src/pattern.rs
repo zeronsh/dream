@@ -37,9 +37,12 @@ impl<'a> Checker<'a> {
                 }
             }
             PatKind::ErrorCase { pat, .. } => self.bind(pat, pl, owned),
-            PatKind::Seq { before, rest, after, .. } => {
+            PatKind::Seq { before, rest, has_rest, after } => {
                 let base = self.pattern_elements(pl, q.ty);
                 let by_value = owned && matches!(q.ty.kind(), TyKind::Array(..));
+                if by_value && has_rest && self.reach && self.is_linear(q.ty) {
+                    self.check_elements_consumed(q, (before.len + after.len) as u64);
+                }
                 for (i, x) in self.b.pat_lists[before].iter().enumerate() {
                     let part = self.step(&base, Step::Index(Some(i as u64)));
                     self.bind(*x, part, by_value);
@@ -52,7 +55,13 @@ impl<'a> Checker<'a> {
                     self.bind_rest(rest, &base);
                 }
             }
-            PatKind::IterSeq { items, .. } => {
+            PatKind::IterSeq { items, next } => {
+                if let Callee::Fn { def: f, args } | Callee::Trait { method: f, args, .. } = next {
+                    let taken = self.p.fns[&f].ret.subst(args);
+                    if self.reach && self.is_linear(taken) {
+                        self.report_items_lost(q.span, taken);
+                    }
+                }
                 for x in &self.b.pat_lists[items] {
                     let val = self.items_of(pl.val, q.ty, self.b.pats[*x].ty);
                     let item = Place { val, ..pl };
@@ -146,6 +155,13 @@ impl<'a> Checker<'a> {
             if !list.iter().any(|x| x.0 == i as u32) && self.is_linear(t) {
                 self.report_field_ignored(q.span, f.name, t);
             }
+        }
+    }
+
+    fn check_elements_consumed(&mut self, q: Pat, named: u64) {
+        let TyKind::Array(t, n) = q.ty.kind() else { return };
+        if n.as_const().is_none_or(|n| n > named as i128) {
+            self.report_elements_ignored(q.span, t);
         }
     }
 

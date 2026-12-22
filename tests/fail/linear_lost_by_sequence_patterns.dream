@@ -1,0 +1,34 @@
+linear struct Ticket { id: u32 }
+enum Load { Pair([Ticket; 2]), Empty }
+
+fn finish(move t: Ticket) { let Ticket { .. } = move t }
+
+fn first<T>(move both: [T; 2]) -> T {
+    let [a, ..] = move both
+    a
+}
+fn is_done<T>(move items: Iter<T>) -> bool { items is [] }
+
+fn tickets(n: u32) -> Iter<Ticket> { (0..n).iter().map(|i| Ticket { id: i }) }
+
+fn main() {
+    let [a, ..] = [Ticket { id: 1 }, Ticket { id: 2 }]
+    finish(move a)
+    let ([.., b], _) = ([Ticket { id: 1 }, Ticket { id: 2 }], 1u32)
+    finish(move b)
+    match Load.Pair([Ticket { id: 1 }, Ticket { id: 2 }]) {
+        Pair([c, ..]) => finish(move c)
+        Empty => {}
+    }
+    match tickets(3) {
+        [d, e] => { finish(move d); finish(move e) }
+        _ => {}
+    }
+    finish(first([Ticket { id: 1 }, Ticket { id: 2 }]))
+    is_done(tickets(1))
+    let [f, .., g] = [Ticket { id: 1 }, Ticket { id: 2 }]
+    finish(move f)
+    finish(move g)
+    is_done((0..3u32).iter())
+    first([1u32, 2])
+}
