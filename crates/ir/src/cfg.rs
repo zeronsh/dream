@@ -3,26 +3,32 @@ use crate::*;
 use dream_base::BitSet;
 
 pub fn reverse_postorder(f: &Function) -> Vec<Block> {
+    search(f, |_| {})
+}
+
+fn search(f: &Function, mut edge: impl FnMut(Block)) -> Vec<Block> {
     let n = f.blocks.len();
     let mut rpo = Vec::with_capacity(n);
     if n == 0 {
         return rpo;
     }
+    const DONE: u32 = 1 << 31;
     let mut seen = BitSet::new(n);
-    let mut stack: Vec<(Block, bool)> = Vec::with_capacity(32);
-    stack.push((Function::ENTRY, false));
-    while let Some((b, done)) = stack.pop() {
-        if done {
-            rpo.push(b);
+    let mut stack: Vec<u32> = Vec::with_capacity(32);
+    stack.push(Function::ENTRY.0);
+    while let Some(top) = stack.pop() {
+        if top & DONE != 0 {
+            rpo.push(Block(top & !DONE));
             continue;
         }
-        if !seen.insert(b.0 as usize) {
+        if !seen.insert(top as usize) {
             continue;
         }
-        stack.push((b, true));
-        f.successors(b, |t| {
+        stack.push(top | DONE);
+        f.successors(Block(top), |t| {
+            edge(t.block);
             if !seen.contains(t.block.0 as usize) {
-                stack.push((t.block, false));
+                stack.push(t.block.0);
             }
         });
     }
@@ -70,44 +76,57 @@ impl Cfg {
         let mut c = Cfg {
             rpo: vec![],
             order: IndexVec::from_elem(u32::MAX, n),
-            preds: Edges { start: vec![0; n + 1], list: vec![] },
+            preds: Edges::default(),
             idom: IndexVec::from_elem(Block::NONE, n),
             dom_in: IndexVec::from_elem(0, n),
             dom_out: IndexVec::from_elem(0, n),
         };
         if n == 0 {
+            c.preds.start = vec![0];
             return c;
         }
-        c.rpo = reverse_postorder(f);
-        let mut edges: Vec<(Block, Block)> = Vec::with_capacity(c.rpo.len() * 2);
+        let mut into = vec![0u32; n + 2];
+        c.rpo = search(f, |t| into[t.0 as usize + 2] += 1);
+        for i in 2..n + 2 {
+            into[i] += into[i - 1];
+        }
+        c.preds.list = vec![Block::NONE; into[n + 1] as usize];
         for (i, &b) in c.rpo.iter().enumerate() {
             c.order[b] = i as u32;
             f.successors(b, |t| {
-                c.preds.start[t.block.0 as usize + 1] += 1;
-                edges.push((b, t.block));
+                let k = &mut into[t.block.0 as usize + 1];
+                c.preds.list[*k as usize] = b;
+                *k += 1;
             });
         }
-        for i in 0..n {
-            c.preds.start[i + 1] += c.preds.start[i];
-        }
-        c.preds.list = vec![Block::NONE; edges.len()];
-        let mut at = c.preds.start.clone();
-        for (from, to) in edges {
-            let k = &mut at[to.0 as usize];
-            c.preds.list[*k as usize] = from;
-            *k += 1;
-        }
+        into.truncate(n + 1);
+        c.preds.start = into;
         let mut idom = vec![u32::MAX; c.rpo.len()];
         idom[0] = 0;
+        let (mut met, mut stamp) = (vec![0u32; c.rpo.len()], 0);
         loop {
             let mut changed = false;
             let mut irreducible = false;
             for (i, &b) in c.rpo.iter().enumerate().skip(1) {
                 let mut new = u32::MAX;
+                stamp += 1;
                 for &p in &c.preds[b] {
-                    let p = c.order[p];
-                    if idom[p as usize] != u32::MAX {
-                        new = if new == u32::MAX { p } else { nearest(&idom, p, new) };
+                    let mut p = c.order[p];
+                    if idom[p as usize] == u32::MAX {
+                        continue;
+                    }
+                    if new == u32::MAX {
+                        new = p;
+                        met[p as usize] = stamp;
+                    }
+                    while met[p as usize] != stamp {
+                        if p > new {
+                            met[p as usize] = stamp;
+                            p = idom[p as usize];
+                        } else {
+                            new = idom[new as usize];
+                            met[new as usize] = stamp;
+                        }
                     }
                 }
                 changed |= idom[i] != new;

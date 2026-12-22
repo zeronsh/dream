@@ -221,15 +221,14 @@ impl Canon<'_> {
     }
     fn entries_and_latches(&mut self) {
         for id in self.loops.loops.ids() {
-            let l = self.loops.loops[id].clone();
-            let h = l.header;
+            let (h, parent) = (self.loops.loops[id].header, self.loops.loops[id].parent);
             let (mut inside, mut outside): (Vec<Block>, Vec<Block>) = self.preds.of(h).iter().copied().partition(|p| self.loops.contains(id, *p));
             let pre = if outside.len() == 1 && matches!(self.f.blocks[outside[0]].term, Term::Jump(_)) {
                 outside[0]
             } else {
                 outside.sort();
                 outside.dedup();
-                self.funnel(&outside, h, l.parent)
+                self.funnel(&outside, h, parent)
             };
             let latch = if inside.len() == 1
                 && match self.f.blocks[inside[0]].term {
@@ -387,9 +386,8 @@ impl Canon<'_> {
     }
     fn exits(&mut self) {
         for id in self.loops.loops.ids().rev() {
-            let blocks = self.loops.loops[id].blocks.clone();
             let mut targets: Vec<Block> = vec![];
-            for b in blocks {
+            for &b in &self.loops.loops[id].blocks {
                 self.f.successors(b, |t| {
                     if !self.loops.contains(id, t.block) && !targets.contains(&t.block) {
                         targets.push(t.block);
@@ -409,26 +407,28 @@ impl Canon<'_> {
     }
     fn close(&mut self, cfg: &Cfg) -> bool {
         let loops = &self.loops;
-        let mut block_of: IndexVec<Value, Block> = IndexVec::from_elem(Block::NONE, self.f.values.len());
+        let mut loop_of: IndexVec<Value, LoopId> = IndexVec::from_elem(LoopId::NONE, self.f.values.len());
         for &b in &cfg.rpo {
-            if loops.of[b].is_none() {
+            let l = loops.of[b];
+            if l.is_none() {
                 continue;
             }
             for &p in &self.f.blocks[b].params {
-                block_of[p] = b;
+                loop_of[p] = l;
             }
             for &i in &self.f.blocks[b].insts {
                 for r in self.f.insts[i].results() {
-                    block_of[r] = b;
+                    loop_of[r] = l;
                 }
             }
         }
         let mut order: Vec<Value> = vec![];
         let mut seen = BitSet::new(self.f.values.len());
         for &b in &cfg.rpo {
+            let here = loops.of[b];
             let mut note = |v: Value| {
-                let d = block_of[v];
-                if d.is_some() && !loops.contains(loops.of[d], b) && seen.insert(v.0 as usize) {
+                let l = loop_of[v];
+                if l != here && l.is_some() && !loops.contains(l, b) && seen.insert(v.0 as usize) {
                     order.push(v);
                 }
             };
@@ -457,7 +457,7 @@ impl Canon<'_> {
         }
         let mut exits: FxHashMap<LoopId, Vec<Block>> = FxHashMap::default();
         for v in order {
-            let l = loops.of[block_of[v]];
+            let l = loop_of[v];
             let ty = self.f.ty(v);
             let outside: Vec<(Block, Site)> = uses[&v].iter().copied().filter(|(b, _)| !loops.contains(l, *b)).collect();
             let es = exits.entry(l).or_insert_with(|| {

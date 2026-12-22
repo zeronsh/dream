@@ -20,13 +20,13 @@ fn divides(f: &Function) -> bool {
 
 fn run(b: &mut Body, late: bool) -> Change {
     let cfg = b.cfg();
-    let mut s = Simplifier::new(b.cx.m, &mut b.f, cfg, late);
+    let mut s = Simplifier::new(b.cx.m, &mut b.f, cfg.clone(), late);
     s.function();
     let (changed, cfg_changed) = (s.changed, s.cfg_changed);
     if cfg_changed {
         b.invalidate(Change::Cfg);
     }
-    crate::dce::sweep(b).max(Change::insts(changed || cfg_changed))
+    crate::dce::sweep_with(b, &cfg).max(Change::insts(changed || cfg_changed))
 }
 
 pub struct Simplifier<'a> {

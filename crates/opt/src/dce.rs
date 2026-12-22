@@ -26,6 +26,9 @@ pub fn sweep(b: &mut Body) -> Change {
     let cfg = b.cfg();
     eliminate(&mut b.f, b.cx, &cfg)
 }
+pub fn sweep_with(b: &mut Body, cfg: &Cfg) -> Change {
+    eliminate(&mut b.f, b.cx, cfg)
+}
 
 struct Marks {
     live: BitSet,

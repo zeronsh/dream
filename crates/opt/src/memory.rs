@@ -55,6 +55,7 @@ struct Memory<'a> {
     killed: Vec<u64>,
     avail_in: Vec<u64>,
     homes: Vec<Block>,
+    cyclic: bool,
 }
 
 fn run(b: &mut Body) -> Change {
@@ -88,6 +89,7 @@ fn run(b: &mut Body) -> Change {
         killed: vec![],
         avail_in: vec![],
         homes: vec![],
+        cyclic: false,
     };
     if !m.collect() {
         return Change::None;
@@ -170,10 +172,10 @@ impl Memory<'_> {
             self.contained.push(list);
         }
         self.ranges = vec![(0, 0); self.f.blocks.len()];
-        let cyclic = cfg.rpo.iter().any(|b| cfg.preds[*b].iter().any(|p| cfg.order[*p] >= cfg.order[*b]));
+        self.cyclic = cfg.rpo.iter().any(|b| cfg.preds[*b].iter().any(|p| cfg.order[*p] >= cfg.order[*b]));
         for &b in &cfg.rpo {
             let start = self.events.len() as u32;
-            if cyclic {
+            if self.cyclic {
                 for k in 0..self.f.blocks[b].params.len() {
                     self.redefined(self.f.blocks[b].params[k]);
                 }
@@ -181,7 +183,7 @@ impl Memory<'_> {
             for k in 0..self.f.blocks[b].insts.len() {
                 let i = self.f.blocks[b].insts[k];
                 self.event(i);
-                if cyclic && self.f.insts[i].count > 0 && !crate::simplify::is_leaf(&self.f.insts[i].op) {
+                if self.cyclic && self.f.insts[i].count > 0 && !crate::simplify::is_leaf(&self.f.insts[i].op) {
                     self.redefined(self.f.insts[i].first);
                 }
             }
@@ -322,10 +324,11 @@ impl Memory<'_> {
         let mut dropped: Vec<InstId> = vec![];
         let mut values: Vec<Option<Source>> = vec![None; self.locs.len()];
         let mut aliases: FxHashMap<Value, Value> = FxHashMap::default();
+        let (mut made, mut killed) = (vec![0u64; w], vec![0u64; w]);
         for &b in &cfg.rpo {
             let row = b.0 as usize * w;
-            let mut made = vec![0u64; w];
-            let mut killed = vec![0u64; w];
+            made.fill(0);
+            killed.fill(0);
             let mut early = true;
             let (s, e) = self.ranges[b.0 as usize];
             for k in s..e {
@@ -466,7 +469,7 @@ impl Memory<'_> {
                         v &= self.made[r] | self.avail_in[r] & !self.killed[r];
                     }
                     let at = &mut self.avail_in[b.0 as usize * w + x];
-                    changed |= *at != v;
+                    changed |= self.cyclic && *at != v;
                     *at = v;
                 }
             }
@@ -706,7 +709,7 @@ impl Memory<'_> {
                 let at = &mut dead_in[b.0 as usize * w..(b.0 as usize + 1) * w];
                 if at != state {
                     at.copy_from_slice(&state);
-                    changed = true;
+                    changed = self.cyclic;
                 }
             }
         }
