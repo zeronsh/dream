@@ -1,5 +1,5 @@
 use dream_interp::*;
-use dream_ir::{Module, parse::parse_module, verify};
+use dream_ir::{BinOp, Cc, Def, Inst, Module, Value, parse::parse_module, verify};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -25,6 +25,25 @@ fn sample_programs() {
     assert_eq!(r("sum", 3), 0);
     r("mix", 1000);
     assert_eq!(r("fibers", 5), 205);
+}
+
+#[test]
+fn truth_vectors() {
+    let program = |result: &str, ty: &str| parse_module(&format!("func @main(v0: i64, v1: i64) -> {ty} {{\nb0:\n v2 = splat.i64x2 v0\n v3 = splat.i64x2 v1\n v4 = bitcast.i8x16 v2\n v5 = bitcast.i8x16 v3\n v6 = trunc.b1x16 v4\n v7 = trunc.b1x16 v5\n v8 = {result} v6, v7\n ret v8\n}}")).unwrap();
+    let compares = Cc::ALL.iter().map(|cc| ("cmp.eq", "i8x16", Inst::Cmp(*cc, Value(6), Value(7))));
+    let operations = BinOp::ALL.iter().map(|op| ("xor", "b1x16", Inst::Bin(*op, Value(6), Value(7))));
+    let mut checked = 0;
+    for (shape, ty, inst) in compares.chain(operations) {
+        let mut m = program(shape, ty);
+        let f = m.bodies.raw[0].as_mut().unwrap();
+        let Def::Inst(at, _) = f.values[Value(8)].def else { unreachable!() };
+        f.insts[at].op = inst;
+        if verify::module(&m).is_ok() {
+            both(&m, &[Val::i64(0x0100_0100_0101_0000), Val::i64(0x0001_0100_0100_0001)]);
+            checked += 1;
+        }
+    }
+    assert!(checked > Cc::ALL.len());
 }
 
 #[test]

@@ -969,6 +969,7 @@ impl Dec<'_> {
                 let t = f.ty(a);
                 if t.is_vector() {
                     let (a, b) = (self.r(a), self.r(b));
+                    let (a, b) = if t.scalar() == Type::B1 { (b, a) } else { (a, b) };
                     match cc {
                         Cc::Eq => self.op(Opc::VEq, t.0 as u16, d, a, b),
                         Cc::Sgt => self.op(Opc::VSgt, t.0 as u16, d, a, b),
@@ -1178,6 +1179,7 @@ fn scalar_bin(o: BinOp, ty: Type) -> Option<(Opc, u16)> {
 fn vector_bin(o: BinOp, ty: Type) -> Option<(Opc, u16)> {
     use BinOp::*;
     let k = match o {
+        Add | Sub if ty.scalar() == Type::B1 => Opc::VXor,
         Add => Opc::VAdd,
         Sub => Opc::VSub,
         And => Opc::VAnd,
