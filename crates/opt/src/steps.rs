@@ -7,7 +7,7 @@ pub const REUSE_STEPS: Pass = Pass { name: "reuse-steps", run };
 
 fn run(body: &mut Body) -> Change {
     let f = &mut body.f;
-    let entry = f.blocks[Function::ENTRY].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Iconst(_, 0)));
+    let entry = f.blocks[Function::ENTRY].insts.iter().take_while(|i| !matches!(f.insts[**i].op, Inst::Cmp(..))).filter(|i| matches!(f.insts[**i].op, Inst::Iconst(_, 0)));
     let mut zeros: Vec<(Type, Value)> = entry.map(|i| (f.ty(f.insts[*i].first), f.insts[*i].first)).collect();
     let present = zeros.len();
     let mut changed = false;

@@ -1564,7 +1564,15 @@ fn fenced(t: &mut Text) {
         };
         let k = close(t);
         let k = t.int(ty, k);
-        match t.r.below(12) {
+        match t.r.below(13) {
+            12 => {
+                let by = t.r.pick(&[1, 2, 3, -1, -4]);
+                let (step, less) = (t.int(ty, by), t.int(ty, narrow(-by)));
+                last = t.add(&moved, &step);
+                let cc = t.r.pick(&["ne", "ne", "ne", "eq"]);
+                let c = t.v(format_args!("cmp.{cc} {moved}, {less}"));
+                t.line(format_args!("check.assert {c}"));
+            }
             0..=3 => {
                 let cc = t.r.pick(&["ult", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "eq", "ne"]);
                 let c = if t.r.chance(70) { format!("cmp.{cc} {moved}, {k}") } else { format!("cmp.{cc} {k}, {moved}") };
