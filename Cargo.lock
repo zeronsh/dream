@@ -69,6 +69,7 @@ dependencies = [
  "dream-base",
  "dream-interp",
  "dream-ir",
+ "dream-opt",
  "dream-x64",
 ]
 

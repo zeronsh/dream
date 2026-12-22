@@ -9,5 +9,6 @@ dream-ir.workspace = true
 dream-x64.workspace = true
 [dev-dependencies]
 dream-interp.workspace = true
+dream-opt.workspace = true
 [lints]
 workspace = true

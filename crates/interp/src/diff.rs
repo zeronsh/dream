@@ -127,7 +127,7 @@ pub fn check_native(c: &Case, exec: &dyn Fn(&Module, FuncId, &mut [u8]) -> Nativ
     mem.copy_from_slice(&c.mem);
     let got = guarded("the backend", || exec(&c.module, c.entry, mem))?;
     let ok = match (&want.outcome, &got) {
-        (Outcome::Returned(v), Native::Returned(x)) => val_refines(&v[0], &Val::i64(*x)),
+        (Outcome::Returned(v), Native::Returned(x)) => v.first().is_none_or(|v| val_refines(v, &Val::i64(*x))),
         (Outcome::Trapped(c, _), Native::Trapped(g)) => g.is_none_or(|g| g == *c),
         _ => false,
     };
@@ -151,7 +151,7 @@ pub fn run_fast_with(m: &Module, f: FuncId, mem: &mut [u8], fuel: u64) -> Native
     let mut vm = Vm::with(m, Limits { fuel, ..FUZZ_LIMITS }, Box::new(NoHost));
     let p = vm.buffer(mem).unwrap();
     let r = match vm.call(f, &[p]) {
-        Outcome::Returned(v) => Native::Returned(v[0].as_i64()),
+        Outcome::Returned(v) => Native::Returned(v.first().map_or(0, |v| v.as_i64())),
         Outcome::Trapped(c, _) => Native::Trapped(Some(c)),
         o => Native::Crashed(format!("{o:?}")),
     };

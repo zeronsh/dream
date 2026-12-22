@@ -235,10 +235,8 @@ impl Jit {
         let image = unsafe { std::slice::from_raw_parts_mut(base as *mut u8, size) };
         let base = base as u64;
         let address = |s: Sym| match s {
-            Sym::Func(f) => {
-                assert!(functions[f.0 as usize] != usize::MAX, "no code for @{}", m.decls[f].name);
-                base + functions[f.0 as usize] as u64
-            }
+            Sym::Func(f) if functions[f.0 as usize] == usize::MAX => 0,
+            Sym::Func(f) => base + functions[f.0 as usize] as u64,
             Sym::Global(g) => base + globals[g.0 as usize] as u64,
         };
         let mut traps = vec![];
