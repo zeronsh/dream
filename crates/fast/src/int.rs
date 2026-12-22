@@ -202,6 +202,7 @@ impl<'a> Compiler<'a> {
         let o = self.opnd(b);
         let d = self.take(a, v);
         self.alu_op(op, w, d, o);
+        self.tested = (self.a.pos(), d, w);
         self.release(b);
         self.define(v, d);
     }
@@ -572,6 +573,7 @@ impl<'a> Compiler<'a> {
             };
         }
         match (x, y) {
+            (Opnd::R(r), Opnd::I(0)) if matches!(cc, Cc::Eq | Cc::Ne) && self.tested == (self.a.pos(), r, sz) => {}
             (Opnd::R(r), Opnd::I(0)) => self.a.test(sz, r, r),
             (Opnd::R(r), Opnd::I(i)) => self.a.alu_imm(Alu::Cmp, sz, r, i),
             (Opnd::M(m), Opnd::I(i)) => self.a.alu_imm(Alu::Cmp, sz, m, i),

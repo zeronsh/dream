@@ -396,6 +396,7 @@ impl<'a> Compiler<'a> {
 
     pub fn enter_block(&mut self, b: u32) {
         self.cur = b;
+        self.tested.0 = 0;
         self.loop_regs = 0;
         let l = self.blocks[b as usize].loop_;
         if l != NONE {

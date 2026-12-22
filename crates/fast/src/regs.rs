@@ -56,11 +56,13 @@ pub fn slot_class(ty: Type) -> usize {
 impl<'a> Compiler<'a> {
     #[inline(always)]
     pub fn inf(&self, v: Value) -> &Info {
-        &self.info[v.0 as usize]
+        debug_assert!((v.0 as usize) < self.info.len());
+        unsafe { self.info.get_unchecked(v.0 as usize) }
     }
     #[inline(always)]
     pub fn inf_mut(&mut self, v: Value) -> &mut Info {
-        &mut self.info[v.0 as usize]
+        debug_assert!((v.0 as usize) < self.info.len());
+        unsafe { self.info.get_unchecked_mut(v.0 as usize) }
     }
     #[inline]
     pub fn class_of(&self, ty: Type) -> u32 {
@@ -69,8 +71,9 @@ impl<'a> Compiler<'a> {
     #[inline(always)]
     pub fn reg_of(&self, v: Value) -> Option<Reg> {
         let i = self.inf(v);
-        if i.reg < 32 && self.r.occ >> i.reg & 1 != 0 && self.r.v[i.reg as usize] == v.0 {
-            Some(Reg(i.reg))
+        let r = i.reg & 31;
+        if self.r.occ >> r & 1 != 0 && self.r.v[r as usize] == v.0 {
+            Some(Reg(r))
         } else if i.kind == Kind::Ctx {
             Some(CTX)
         } else {
@@ -79,10 +82,10 @@ impl<'a> Compiler<'a> {
     }
     #[inline(always)]
     pub fn place(&mut self, v: Value, r: Reg, clean: bool) {
-        self.r.v[r.0 as usize] = v.0;
+        self.r.v[(r.0 & 31) as usize] = v.0;
         self.r.occ |= bit(r);
         self.r.clean = self.r.clean & !bit(r) | (clean as u32) << r.0;
-        self.info[v.0 as usize].reg = r.0;
+        self.inf_mut(v).reg = r.0;
     }
     #[inline(always)]
     pub fn unlock(&mut self) {
@@ -106,12 +109,12 @@ impl<'a> Compiler<'a> {
     }
     #[inline]
     pub fn slot_of(&mut self, v: Value) -> i32 {
-        let i = self.info[v.0 as usize];
+        let i = *self.inf(v);
         if i.slot >= 0 {
             return i.slot;
         }
         let s = self.new_slot(slot_class(i.ty));
-        self.info[v.0 as usize].slot = s;
+        self.inf_mut(v).slot = s;
         s
     }
     #[inline(always)]
@@ -206,7 +209,7 @@ impl<'a> Compiler<'a> {
         self.take_reg(r)
     }
     pub fn alloc_for(&mut self, v: Value) -> Reg {
-        let i = self.info[v.0 as usize];
+        let i = *self.inf(v);
         let class = self.class_of(i.ty);
         let free = class & !self.r.occ & !self.locked;
         if i.next != NONE {
@@ -386,7 +389,7 @@ impl<'a> Compiler<'a> {
 
     #[inline(always)]
     pub fn release(&mut self, v: Value) {
-        let i = &mut self.info[v.0 as usize];
+        let i = self.inf_mut(v);
         debug_assert!(i.uses > 0, "{v} released too often");
         i.uses -= 1;
         if i.uses == 0 {
@@ -394,29 +397,29 @@ impl<'a> Compiler<'a> {
         }
     }
     pub fn dead(&mut self, v: Value) {
-        let i = self.info[v.0 as usize];
+        let i = *self.inf(v);
         match i.kind {
             Kind::Addr | Kind::Load | Kind::Cmp => {
                 let f = self.f;
                 f.operands(&f.insts[InstId(i.aux as u32)].op, |o| self.release(o));
             }
             _ if i.last > self.cur * 2 => {
-                let e = &mut self.blocks[(i.last >> 1) as usize].expire;
-                self.info[v.0 as usize].next = *e;
-                *e = v.0;
+                let first = std::mem::replace(&mut self.blocks[(i.last >> 1) as usize].expire, v.0);
+                self.inf_mut(v).next = first;
             }
             _ => self.forget(v),
         }
     }
     #[inline]
     pub fn forget(&mut self, v: Value) {
-        let i = self.info[v.0 as usize];
-        if i.reg < 32 && self.r.v[i.reg as usize] == v.0 {
-            self.r.occ &= !(1 << i.reg);
+        let i = *self.inf(v);
+        let r = i.reg & 31;
+        if self.r.v[r as usize] == v.0 {
+            self.r.occ &= !(1 << r);
         }
         if i.slot >= 0 {
             self.limbo.push((slot_class(i.ty), i.slot));
-            self.info[v.0 as usize].slot = -1;
+            self.inf_mut(v).slot = -1;
         }
     }
 

@@ -48,11 +48,11 @@ impl Type {
     }
     #[inline]
     pub const fn scalar_bytes(self) -> u32 {
-        [1, 1, 2, 4, 8, 4, 8, 8][(self.0 & 7) as usize]
+        0x8848_4211 >> ((self.0 & 7) * 4) & 15
     }
     #[inline]
     pub const fn bytes(self) -> u32 {
-        self.scalar_bytes() * self.lanes()
+        self.scalar_bytes() << (self.0 >> 4)
     }
     pub const fn scalar_bits(self) -> u32 {
         if self.0 & 15 == 0 { 1 } else { self.scalar_bytes() * 8 }
@@ -71,7 +71,7 @@ impl Type {
     }
     #[inline]
     pub const fn is_gpr(self) -> bool {
-        !self.is_vector() && !self.is_float()
+        self.0 < 8 && 0b1001_1111 >> self.0 & 1 != 0
     }
     pub const fn int_of_bytes(n: u32) -> Type {
         match n {

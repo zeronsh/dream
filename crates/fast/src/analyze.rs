@@ -250,25 +250,31 @@ struct Scan<'a> {
 
 impl Scan<'_> {
     #[inline(always)]
+    fn at(&mut self, v: Value) -> &mut Info {
+        debug_assert!((v.0 as usize) < self.info.len());
+        unsafe { self.info.get_unchecked_mut(v.0 as usize) }
+    }
+    #[inline(always)]
     fn define(&mut self, v: Value, kind: Kind, aux: i64) {
-        let ty = self.f.values[v].ty;
-        self.info[v.0 as usize] = Info { aux, uses: 0, last: 0, def: self.cur, slot: -1, next: NONE, reg: 0xff, kind, ty, flags: 0 };
+        let (ty, def) = (self.f.values[v].ty, self.cur);
+        *self.at(v) = Info { aux, uses: 0, last: 0, def, slot: -1, next: NONE, reg: 0xff, kind, ty, flags: 0 };
     }
     #[inline(always)]
     fn touch(&mut self, v: Value, flags: u8) {
-        let i = &mut self.info[v.0 as usize];
+        let (cur, calls) = (self.cur, self.calls);
+        let i = self.at(v);
         i.uses += 1;
-        i.last = i.last.max(self.cur * 2);
-        if i.kind == Kind::Normal && i.aux != self.calls as i64 {
+        i.last = i.last.max(cur * 2);
+        if i.kind == Kind::Normal && i.aux != calls as i64 {
             i.flags |= CROSSES_CALL;
         }
-        if i.def == self.cur {
+        if i.def == cur {
             i.flags |= flags;
             return;
         }
         i.flags |= ESCAPES;
-        if self.loop_ != NONE && self.loops[self.loop_ as usize].start > i.def {
-            let def = i.def;
+        let def = i.def;
+        if self.loop_ != NONE && self.loops[self.loop_ as usize].start > def {
             let mut l = self.loop_;
             self.loops[l as usize].hint(v.0);
             loop {
@@ -278,7 +284,9 @@ impl Scan<'_> {
                 }
                 l = p;
             }
-            i.last = i.last.max(self.loops[l as usize].end * 2 + 1);
+            let end = self.loops[l as usize].end * 2 + 1;
+            let i = self.at(v);
+            i.last = i.last.max(end);
         }
     }
     #[inline(always)]

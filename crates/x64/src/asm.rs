@@ -1306,7 +1306,9 @@ impl Asm {
     }
     pub fn finish_from(&mut self, skip: u32) -> Code {
         let bytes = self.patched(skip as usize);
-        self.labels.iter_mut().filter(|l| **l != UNBOUND).for_each(|l| *l -= skip.min(*l));
+        if !(self.label_relocs.is_empty() && self.tables.is_empty()) {
+            self.labels.iter_mut().filter(|l| **l != UNBOUND).for_each(|l| *l -= skip.min(*l));
+        }
         self.relocs.iter_mut().for_each(|r| r.offset -= skip);
         self.traps.iter_mut().for_each(|t| t.0 -= skip);
         self.lines.iter_mut().for_each(|t| t.0 -= skip.min(t.0));
