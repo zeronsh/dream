@@ -1,0 +1,63 @@
+struct Named {
+    name: str
+    n: i32
+}
+
+fn renamed(mut s: str) {
+    s = "abc"
+}
+
+fn unnamed(mut x: Named) {
+    x.name = ""
+}
+
+fn emptied(mut v: [u32]) {
+    v = []
+}
+
+fn main()
+    needs Out
+{
+    var s = "x"
+    renamed(mut s)
+    if s.len == 1 {
+        Out.println("one")
+    } else {
+        Out.println("{s} {s.len}")
+    }
+    var x = Named { name: "hello", n: 1 }
+    let before = x.name.len
+    unnamed(mut x)
+    if x.name.len == before {
+        Out.println("still named")
+    } else {
+        Out.println("{x.name.len} {x.n}")
+    }
+    var text = "x"
+    var left = 2u32
+    let zero = (0..1).iter().sum() as i64
+    while true {
+        if left == 0 {
+            break
+        }
+        left -= 1
+        assert (zero == 0)
+        text = ""
+    }
+    Out.println("{left} {text.len}")
+    var a = [1u32, 2, 3]
+    var rest: [u32] = a[..]
+    var rounds = 3
+    while rounds > 0 {
+        rounds -= 1
+        if rest.len == 3 {
+            Out.println("three")
+        }
+        if rest.len > 0 {
+            rest = rest[1..]
+        }
+    }
+    Out.println("{rest:?} {rest.len}")
+    emptied(mut a)
+    Out.println("{a:?}")
+}
