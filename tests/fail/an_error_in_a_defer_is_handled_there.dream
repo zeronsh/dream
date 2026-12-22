@@ -1,0 +1,20 @@
+linear struct Lease { number: u32 }
+
+enum Failure { Lost }
+
+impl Lease {
+    fn end(move self)
+        fails Failure
+    {
+        let Lease { number } = move self
+        if number == 7 { fail Lost }
+    }
+}
+
+fn main()
+    needs Out
+{
+    let lease = Lease { number: 7 }
+    defer lease.end()
+    Out.println("{lease.number}")
+}

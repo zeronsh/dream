@@ -2,8 +2,9 @@ use runtime.{Actor, Durable, Failure, Hall, host}
 use std.json
 use std.json.Json
 use std.os.MemFs
+use std.sim
 use std.task.TaskIo
-use std.time.Duration
+use std.time.{Duration, micros, millis}
 
 struct Account { owner: String, balance: u64 = 0, refused: usize = 0 }
 
@@ -121,6 +122,7 @@ fn show(name: str)
     fails Failure
 {
     let actor = Durable.wake(open_account(name), "bank/{name}.log")?
+    defer actor.sleep()
     Out.println("{name} has {actor.state.balance} after {actor.replayed} bookings, {actor.state.refused} refused; the last ones: {actor.recent.to_json()}")
 }
 
@@ -161,4 +163,64 @@ fn main()
         Damaged { journal, line } => Out.println("{journal} is damaged in line {line}")
         _ => Out.println("the disk failed")
     }
+}
+
+struct Counter { total: u64 = 0 }
+
+@derive(Json)
+struct Added { by: u64, note: String }
+
+impl Actor for Counter {
+    type Message = u64
+    type Reply = u64
+    type Event = Added
+    fn decide(self, message: u64) -> Vec<Added>
+        needs Alloc
+    {
+        [Added { by: message, note: "x".repeat(message as usize * 13 % 900) }]
+    }
+    fn apply(mut self, event: Added) { self.total += event.by }
+    fn answer(self, message: u64, events: [Added]) -> u64 { self.total }
+}
+
+fn ask_forever(hall: Hall<Counter>, name: str, mut confirmed: u64, mut asked: u64)
+    needs Io, Rand
+    fails Failure
+{
+    loop {
+        let by = Rand.below(100) + 1
+        asked += by
+        confirmed = hall.ask(name, by)?
+        Io.sleep(micros(Rand.below(300) as i64))?
+    }
+}
+
+test "what was answered survives when the power fails" {
+    sim.each_seed(1000, |world| {
+        provide Alloc = Arena.new(65536)
+        provide Io = world.tasks()
+        provide Rand = world.random()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        var (ann, bob) = ((0u64, 0u64), (0u64, 0u64))
+        for _ in 0..3 {
+            let live = || {
+                host("bank", ["ann", "bob"], |_| Counter {}, |hall| {
+                    let (a, b) = (hall.ask("ann", 0)?, hall.ask("bob", 0)?)
+                    expect (a == ann.0 || a == ann.1) && (b == bob.0 || b == bob.1)
+                    (ann, bob) = ((a, a), (b, b))
+                    Io.scope(|mut tasks| {
+                        tasks.spawn(|| ask_forever(hall, "ann", mut ann.0, mut ann.1)?)
+                        tasks.spawn(|| ask_forever(hall, "bob", mut bob.0, mut bob.1)?)
+                    })?
+                })?
+            }
+            let ended = if world.chance(0.3) {
+                try Io.within(micros(world.roll(20_000) as i64), live)
+            } else {
+                try sim.until_power_fails(disk, millis(20), live)
+            }
+            expect ended is Ok(None)
+        }
+    })
 }

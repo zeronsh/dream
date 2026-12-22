@@ -76,7 +76,7 @@ fn session(folder: str)
     fails StoreError
 {
     var store = Store.open(folder, limit: 256)?
-    defer store.close()
+    defer store.close() catch { e => Err.println("{e}") }
     for lost in store.recovered {
         Err.println("segment {lost.segment}: dropped {lost.dropped} bytes after {lost.kept}")
     }
@@ -84,8 +84,8 @@ fn session(folder: str)
         if line.trim().is_empty() { continue }
         let command = parse(line) catch { e => { Err.println("{e}"); continue } }
         if command is Reopen {
-            Store.open(folder, limit: 256)?.close()
-            replace(mut store, Store.open(folder, limit: 256)?).close()
+            Store.open(folder, limit: 256)?.close()?
+            replace(mut store, Store.open(folder, limit: 256)?).close()?
             continue
         }
         run(mut store, command) catch { e => Err.println("{e}") }

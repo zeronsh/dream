@@ -256,6 +256,7 @@ impl<'a> Fcx<'a> {
             Some(&".unwrap()") => d.note("the call gives its value directly: `?` passes the error on, `else { .. }` or `catch { .. }` handles it").replace(Span::new(span.hi, span.hi + 9), "?"),
             Some(_) => d.note("the call gives its value directly, not a `Result`: `f()?` passes the error on, `f() else { default }` ignores it, `f() catch { e => .. }` looks at it"),
             None if as_result => d.note("`f() catch { Pattern => value }` handles the error and gives the value; `try f()` makes a `Result` of it").insert_before(span, "try "),
+            None if self.in_defer() => d.note("an error cannot leave a `defer`: handle it with `catch { .. }` or `else { .. }`"),
             None => d.note("add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`").insert_after(span, "?"),
         };
         self.diags.push(d);

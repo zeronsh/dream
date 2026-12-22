@@ -1,10 +1,12 @@
 use record.{START_LEN, append_record, append_start, encoded_len, read_record, Damage}
 use std.btree.BTree
+use std.fakedisk.Wear
 use std.os.{DirEntry, File, Info, IoError, MemFs, Mode}
 use std.path.parent
 use std.rand.Random
 use std.sim
-use std.time.millis
+use std.task.Cancelled
+use std.time.{micros, millis, seconds}
 
 const SEGMENT_LIMIT: usize = 64 * 1024
 
@@ -198,6 +200,7 @@ impl Store {
         if !Fs.exists(folder) { Fs.create_dir(folder)? }
         let above = parent(folder).or("")
         Fs.sync_folder(if above == "" { "." } else { above })?
+        Fs.sync_folder(folder)?
         var loading = Loading { index: BTree.new(), segments: [], recovered: [] }
         let ids = list_segments(folder)?
         let first = first_segment(folder, ids)?
@@ -227,10 +230,13 @@ impl Store {
 
     pub fn close(move self)
         needs Fs
+        fails StoreError
     {
-        let Store { log, .. } = move self
-        Fs.sync(log) else {}
+        var me = move self
+        let kept = try me.sync()
+        let Store { log, .. } = move me
         Fs.close(move log)
+        kept?
     }
 
     pub fn len(self) -> usize {
@@ -481,9 +487,9 @@ test "values survive closing and opening" {
     s.put("b", "2")?
     s.put("a", "3")?
     expect s.remove("b")? && !s.remove("missing")?
-    s.close()
+    s.close()?
     let again = Store.open("db")?
-    defer again.close()
+    defer again.close() else {}
     expect again.get("a")? == Some("3") && again.get("b")? == None && again.len() == 1
     expect again.recovered.is_empty()
 }
@@ -498,9 +504,9 @@ test "segments fill up and are compacted" {
     s.compact()?
     expect s.wasted() == 0 && s.segment_count() <= 2
     s.put("key1", "after")?
-    s.close()
+    s.close()?
     let again = Store.open("db")?
-    defer again.close()
+    defer again.close() else {}
     expect again.get("key4")? == Some("value 36") && again.get("key1")? == Some("after")
     expect again.keys().collect() == ["key0", "key1", "key2", "key3", "key4"]
 }
@@ -510,17 +516,17 @@ test "a torn record is dropped and the rest is kept" {
     var s = Store.open("db")?
     s.put("first", "1")?
     s.put("second", "2")?
-    s.close()
+    s.close()?
     let bytes = read_file("db/00000001.log")?
     Fs.replace("db/00000001.log", bytes[..bytes.len - 3])?
     {
         let again = Store.open("db")?
-        defer again.close()
+        defer again.close() else {}
         expect again.recovered.len == 1 && again.recovered[0].dropped > 0
         expect again.get("first")? == Some("1") && again.get("second")? == None
     }
     let third = Store.open("db")?
-    defer third.close()
+    defer third.close() else {}
     expect third.recovered.is_empty() && third.get("first")? == Some("1")
 }
 
@@ -559,7 +565,7 @@ test "running out of space at any byte loses nothing that was acknowledged" {
         {
             var bytes_left = budget * 13
             var s = Store.open("db", limit: 300)?
-            defer s.close()
+            defer s.close() else {}
             {
                 provide Fs = Failing { bytes_left: mut bytes_left }
                 work(mut s, mut acknowledged, mut pending, 60) else {}
@@ -571,7 +577,7 @@ test "running out of space at any byte loses nothing that was acknowledged" {
             work(mut s, mut acknowledged, mut pending, 20)?
         }
         let s = Store.open("db", limit: 300)?
-        defer s.close()
+        defer s.close() else {}
         for (key, value) in acknowledged.iter() {
             expect s.get(key)? == value.clone()
         }
@@ -606,11 +612,25 @@ fn holds(s: Store, state: BTree<String, String>) -> bool
 }
 
 fn one_life(mut history: History)
+    needs Alloc, Fs, Io, Rand
+    fails StoreError, Cancelled
+{
+    var s = Store.open("db", limit: 1500) catch {
+        Io(_) => {
+            Io.sleep(seconds(1))?
+            return
+        }
+        e => fail e
+    }
+    let ended = try work_and_look(mut s, mut history)
+    if try s.close() is Err(Io(_)) { Io.sleep(seconds(1))? }
+    ended?
+}
+
+fn work_and_look(mut s: Store, mut history: History)
     needs Alloc, Fs, Rand
     fails StoreError
 {
-    var s = Store.open("db", limit: 1500)?
-    defer s.close()
     var kept = history.changes.len
     while !holds(s, state_after(history, kept))? {
         expect kept > history.confirmed
@@ -618,34 +638,56 @@ fn one_life(mut history: History)
         kept -= 1
     }
     history.changes.truncate(kept)
-    history.confirmed = min(history.confirmed, kept)
-    for step in 0..40 {
-        let key: String = "k{Rand.below(6)}"
-        let old = s.get(key)?
+    for _ in 0..40 {
         if Rand.chance(0.04) {
-            s.compact()?
-            history.confirmed = history.changes.len
-        } else if Rand.chance(0.3) {
-            history.changes.push((key.clone(), None))
-            s.remove(key)?
+            if try s.compact() is Ok(_) { history.confirmed = history.changes.len }
+        }
+        let key: String = "k{Rand.below(6)}"
+        let value: Option<String> = if Rand.chance(0.3) {
+            None
         } else {
-            let value: String = "{Rand.next()}".repeat(Rand.below(30) as usize)
-            history.changes.push((key.clone(), Some(value.clone())))
-            s.put(key, value)?
+            Some("{Rand.next()}".repeat(Rand.below(30) as usize))
+        }
+        history.changes.push((key.clone(), value.clone()))
+        let changed = match value {
+            Some(text) => try s.put(key, text)
+            None => (try s.remove(key)).map(|_| {})
+        }
+        match changed {
+            Ok(_) => {}
+            Err(Io(IoError.Cancelled)) => return
+            Err(_) => { history.changes.pop() }
         }
         if Rand.chance(0.4) {
-            s.sync()?
-            history.confirmed = history.changes.len
+            if try s.sync() is Ok(_) { history.confirmed = history.changes.len }
         }
     }
 }
 
-test "what was synced survives when the power fails" {
+test "what was synced survives when the program is stopped or the power fails" {
     sim.each_seed(1000, |world| {
         provide Alloc = Arena.new(65536)
         provide Io = world.tasks()
         provide Rand = world.random()
         let disk = world.disk()
+        provide Fs = disk.files()
+        var history = History {}
+        for _ in 0..4 {
+            if world.chance(0.3) {
+                Io.within(micros(world.roll(40_000) as i64), || one_life(mut history)?)?
+            } else {
+                sim.until_power_fails(disk, millis(40), || one_life(mut history)?)?
+            }
+        }
+    })
+}
+
+test "nothing is confirmed after a sync that failed" {
+    sim.each_seed(1000, |world| {
+        provide Alloc = Arena.new(65536)
+        provide Io = world.tasks()
+        provide Rand = world.random()
+        let disk = world.disk(Wear { failing_syncs: 0.05 })
         provide Fs = disk.files()
         var history = History {}
         for _ in 0..4 { sim.until_power_fails(disk, millis(40), || one_life(mut history)?)? }

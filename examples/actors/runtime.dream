@@ -1,7 +1,9 @@
+use std.checksum.crc32c
 use std.json
 use std.json.Json
 use std.mail.{Answer, Letter, Mailbox, Unanswered, ask}
-use std.os.{IoError, Mode}
+use std.os.{File, IoError}
+use std.path.parent
 use std.task.{Cancelled, SendError}
 
 pub trait Actor: Owned {
@@ -31,23 +33,29 @@ impl From<Cancelled> for Failure { fn from(move e: Cancelled) -> Failure { Failu
 
 impl From<Unanswered> for Failure { fn from(move e: Unanswered) -> Failure { Failure.Cancelled } }
 
-pub struct Durable<A: Actor> {
+pub linear struct Durable<A: Actor> {
     pub state: A
     pub recent: Vec<A.Event>
     pub replayed: usize
-    path: String
+    journal: File
 }
 
 const REMEMBERED: usize = 3
 
-fn write_down(path: str, mode: Mode, text: str)
-    needs Fs
-    fails IoError
+fn entry<E: Json>(events: Vec<E>) -> String
+    needs Alloc
 {
-    let file = Fs.open(path, mode)?
-    defer Fs.close(move file)
-    Fs.write_all(file, text.bytes())?
-    Fs.sync(file)?
+    let text = events.to_json()
+    "{crc32c(text.bytes()):08x} {text}\n"
+}
+
+fn read_entry<E: Json>(line: [u8]) -> Option<Vec<E>>
+    needs Alloc
+{
+    if line.len < 9 || line[..8].to_int<u32>(16)? != crc32c(line[9..]) { return None }
+    let text = str.from_utf8(line[9..])?
+    let events: Vec<E> = json.parse(text) else { return None }
+    Some(move events)
 }
 
 impl<A: Actor> Durable<A> {
@@ -55,24 +63,45 @@ impl<A: Actor> Durable<A> {
         needs Alloc, Fs
         fails Failure
     {
-        var me = Durable { state: move fresh, recent: [], replayed: 0, path: path.to_string() }
-        if !Fs.exists(path) { return me }
-        let journal = Fs.read_text(path)?
-        let whole = if journal.rfind("\n") is Some(last) { last + 1 } else { 0 }
-        if whole < journal.len {
-            let mended = "{path}.mended"
-            write_down(mended, Mode.Write, journal[..whole])?
-            Fs.rename(mended, path)?
-        }
-        for line in journal[..whole].lines() {
-            me.replayed += 1
-            let event: A.Event = json.parse(line) else {
-                fail Damaged { journal: path.to_string(), line: me.replayed }
+        let journal = Fs.open(path, Append)?
+        var me = Durable { state: move fresh, recent: [], replayed: 0, journal: move journal }
+        me.read_journal(path) catch {
+            e => {
+                me.sleep()
+                fail e
             }
-            me.state.apply(event)
-            me.remember(move event)
         }
         me
+    }
+    pub fn sleep(move self)
+        needs Fs
+    {
+        let Durable { journal, .. } = move self
+        Fs.close(move journal)
+    }
+    fn read_journal(mut self, path: str)
+        needs Alloc, Fs
+        fails Failure
+    {
+        let folder = parent(path).or("")
+        Fs.sync_folder(if folder == "" { "." } else { folder })?
+        let bytes = Fs.load(path)?
+        var (good, line) = (0usize, 0usize)
+        while bytes[good..].find(b'\n') is Some(len) {
+            line += 1
+            let Some(events) = read_entry<A.Event>(bytes[good..good + len]) else {
+                if good + len + 1 == bytes.len { break }
+                fail Damaged { journal: path.to_string(), line }
+            }
+            good += len + 1
+            for event in move events {
+                self.replayed += 1
+                self.state.apply(event)
+                self.remember(move event)
+            }
+        }
+        if good < bytes.len { Fs.cut(self.journal, good as u64)? }
+        Fs.sync(self.journal)?
     }
     fn remember(mut self, move event: A.Event)
         needs Alloc
@@ -85,9 +114,9 @@ impl<A: Actor> Durable<A> {
         fails Failure
     {
         let events = self.state.decide(message)
-        var lines = "".to_string()
-        for e in events { lines.push_str("{e.to_json()}\n") }
-        if !lines.is_empty() { write_down(self.path, Mode.Append, lines)? }
+        if !events.is_empty() {
+            Fs.write_synced(self.journal, [entry(events).bytes()])?
+        }
         for e in events { self.state.apply(e) }
         let reply = self.state.answer(message, events)
         for e in move events { self.remember(move e) }
@@ -132,14 +161,18 @@ pub fn host<A: Actor>(
 {
     var hall: Hall<A> = Hall { doors: Map.new() }
     for n in names { hall.doors.insert(n.to_string(), Mailbox.new(8)) }
-    var awake: Vec<(Durable<A>, String)> = []
-    for n in names { awake.push((Durable.wake(fresh(n), "{folder}/{n}.log")?, n.to_string())) }
+    if !Fs.exists(folder) { Fs.create_dir(folder)? }
+    let above = parent(folder).or("")
+    Fs.sync_folder(if above == "" { "." } else { above })?
+    var asleep: Vec<(A, String)> = []
+    for n in names { asleep.push((fresh(n), n.to_string())) }
     let open: view Hall<A> = hall
     Io.scope(|mut tasks| {
-        for (actor, name) in move awake {
+        for (state, name) in move asleep {
             tasks.spawn(move {
-                var actor = move actor
                 let Some(door) = open.doors.get(name) else { fail Unknown }
+                var actor = Durable.wake(move state, "{folder}/{name}.log")?
+                defer actor.sleep()
                 actor.run(door)?
             })
         }
