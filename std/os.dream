@@ -160,6 +160,7 @@ fn on_path(number: usize, path: str, extra: usize) -> usize
     retrying(number, buffer.address(), extra, 0, 0)?
 }
 
+@sealed
 pub linear struct File {
     fd: i32
 }
@@ -578,6 +579,7 @@ impl Fs for OsFs {
     }
 }
 
+@sealed
 pub struct Mapped {
     at: usize = 0
     len: usize = 0
@@ -641,6 +643,7 @@ pub service In {
     }
 }
 
+@sealed
 pub struct OsIn {
     buffer: usize = 0
     at: usize = 0

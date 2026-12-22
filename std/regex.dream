@@ -4,6 +4,7 @@ use std.simd.scan
 use std.str.Pattern
 use std.vec.vec_repeat
 
+@sealed
 pub struct Dfa {
     next: [u8]
     starts: [u8]
@@ -11,12 +12,14 @@ pub struct Dfa {
     accepting: usize
 }
 
+@sealed
 pub struct Skip {
     active: bool
     low: [u8; 3]
     width: [u8; 3]
 }
 
+@sealed
 pub struct Regex {
     source: str
     classes: [u8]

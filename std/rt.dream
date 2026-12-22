@@ -70,6 +70,7 @@ pub fn out_of_memory(size: usize) -> never {
     panic("out of memory: cannot allocate {size} bytes")
 }
 
+@internal
 pub fn map_memory(bytes: usize) -> usize {
     let at = syscall(SYS_MMAP, 0, bytes, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS, 0xffff_ffff_ffff_ffff, 0)
     if at < 0 && at > -4096 { out_of_memory(bytes) }
@@ -77,10 +78,12 @@ pub fn map_memory(bytes: usize) -> usize {
     at as usize
 }
 
+@internal
 pub fn unmap_memory(at: usize, bytes: usize) {
     syscall(SYS_MUNMAP, at, bytes, 0, 0, 0, 0)
 }
 
+@internal
 pub fn remap_memory(at: usize, old: usize, new: usize) -> usize {
     let moved = syscall(SYS_MREMAP, at, old, new, 1, 0, 0)
     if moved < 0 && moved > -4096 { out_of_memory(new) }
@@ -92,6 +95,7 @@ fn entry_stack() -> ptr<usize> {
     int_to_ptr<usize>(thread_ptr().add(ENTRY_STACK_WORD).load())
 }
 
+@internal
 pub fn c_str(at: usize) -> str {
     let p = int_to_ptr<u8>(at)
     var n = 0usize
@@ -156,6 +160,7 @@ fn test_worker(names: [str], run: fn(usize), next: ptr<usize>, status: ptr<u8>) 
 }
 
 @lang("rt.run_tests")
+@internal
 pub fn run_tests(names: [str], run: fn(usize)) -> never {
     let shared = syscall(SYS_MMAP, 0, 4096 + names.len, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS, 0xffff_ffff_ffff_ffff, 0) as usize
     let next = int_to_ptr<usize>(shared)

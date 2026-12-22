@@ -32,6 +32,7 @@ fn enter_thread(arg: usize) -> usize {
     syscall(SYS_EXIT, 0, 0, 0, 0, 0, 0) as usize
 }
 
+@internal
 pub fn start_thread(code: usize, arg: usize) -> bool {
     let base = reserve(STACK_BYTES + SIGNAL_BYTES + 8192)
     syscall(SYS_MPROTECT, base, 4096, 0, 0, 0, 0)

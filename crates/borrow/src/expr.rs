@@ -461,6 +461,7 @@ impl<'a> Checker<'a> {
         if els.is_some() {
             let v = self.expr(init);
             self.hold(v, init);
+            self.pending.last_mut().unwrap().linear = false;
             self.maybe(|c| c.expr(els));
             let op = self.pending.pop().unwrap();
             self.check_operand(&op);
@@ -798,6 +799,7 @@ impl<'a> Checker<'a> {
     }
     fn recover(&mut self, value: ExprId, ok: Val, err: Val, arms: List<Arm>) -> Val {
         self.hold(ok, value);
+        self.pending.last_mut().unwrap().linear = false;
         let m = self.s.state.mark();
         let before = self.reach;
         let pl = self.temp_place(value, err);
@@ -811,6 +813,7 @@ impl<'a> Checker<'a> {
     }
     fn otherwise(&mut self, value: ExprId, ok: Val, block: ExprId) -> Val {
         self.hold(ok, value);
+        self.pending.last_mut().unwrap().linear = false;
         let v = self.maybe(|c| c.expr(block));
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);

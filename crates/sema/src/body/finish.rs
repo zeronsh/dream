@@ -19,6 +19,54 @@ impl<'a> Fcx<'a> {
         self.check_repeated();
         self.captures();
         self.cover();
+        if !self.cx.in_std(self.owner) {
+            self.keep_out_of_std();
+        }
+    }
+
+    fn keep_out_of_std(&mut self) {
+        let raw = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Ptr(_)));
+        let exposed = self.body.exprs.iter().find(|x| raw(x.ty)).map(|x| x.span);
+        let exposed = exposed.or_else(|| self.body.locals.iter().find(|l| raw(l.ty)).map(|l| l.span));
+        if let Some(span) = exposed {
+            self.diags.push(Diag::error("E0103", span, "raw pointers are internal to std").note("use `view T`, a slice, or an index into a collection"));
+        }
+        let mut changed: Vec<ExprId> = vec![];
+        for x in self.body.exprs.iter() {
+            match x.kind {
+                ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => changed.push(place),
+                ExprKind::Call { args, .. } => changed.extend(self.body.args[args].iter().filter(|a| a.mode == Mode::Mut).map(|a| a.value)),
+                ExprKind::Adt { fields, .. } => changed.extend(self.body.field_inits[fields].iter().filter(|f| f.mode == Mode::Mut).map(|f| f.value)),
+                ExprKind::For { iter, mode: Mode::Mut, .. } => changed.push(iter),
+                ExprKind::Match { scrut, mode: Mode::Mut, .. } => changed.push(scrut),
+                _ => {}
+            }
+        }
+        for e in changed {
+            self.check_unsealed(e);
+        }
+    }
+    fn check_unsealed(&mut self, mut e: ExprId) {
+        loop {
+            e = match self.body.exprs[e].kind {
+                ExprKind::Field(b, _) => {
+                    let mut t = self.body.exprs[b].ty;
+                    while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+                        t = x;
+                    }
+                    if let TyKind::Adt(d, _) = t.kind()
+                        && self.cx.p.defs[d].sealed
+                    {
+                        let d = Diag::error("E0103", self.body.exprs[e].span, format!("only std can change the fields of a `{}`", self.cx.p.defs[d].name));
+                        self.diags.push(d.note("use one of its methods"));
+                        return;
+                    }
+                    b
+                }
+                ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } | ExprKind::Coerce(_, b) => b,
+                _ => return,
+            };
+        }
     }
 
     fn literals_by_bounds(&mut self) {

@@ -133,3 +133,21 @@ fn option_taken_apart() {
         None => {}
     }
 }
+fn held_while_the_other_branch_leaves(id: u32) -> u32 {
+    let h = try_open(id) else { return 0 }
+    let n = peek(h)
+    close(move h)
+    n
+}
+fn held_while_the_catch_leaves(id: u32) -> u32 {
+    let h = try_open(id) catch { Bad {} => return 0 }
+    close(move h)
+    1
+}
+fn e0508_another_one_is_lost(id: u32) -> u32 {
+    let g = open(2)
+    let h = try_open(id) else { return 0 }
+    close(move h)
+    close(move g)
+    1
+}

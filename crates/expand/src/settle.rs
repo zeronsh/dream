@@ -1,6 +1,6 @@
 use crate::quote::base_name;
 use crate::value::IntTy;
-use crate::world::{ModId, World};
+use crate::world::{Def, ModId, World};
 use dream_ast::*;
 use dream_base::{Diag, FxHashMap, FxHashSet, Symbol, sym};
 
@@ -147,6 +147,11 @@ impl Settler<'_, '_> {
     fn at_home(&self, base: Symbol, home: ModId) -> Symbol {
         Symbol::intern(&format!("{base}#{}", self.world.module(home).name))
     }
+    fn is_guarded(&self, def: Def) -> bool {
+        let Def::Item(r) = def else { return false };
+        let ast = &self.world.asts[r.file as usize];
+        ast.attrs[ast.items[r.item].attrs].iter().any(|a| matches!(a.name.sym, sym::SEALED | sym::INTERNAL))
+    }
     fn free(&mut self, name: Ident) -> Symbol {
         let (base, home) = self.marks[&name.sym];
         let text = base.as_str();
@@ -161,7 +166,7 @@ impl Settler<'_, '_> {
             }
             return base;
         };
-        if !lower && self.world.lookup(self.call, base) == Some(def) {
+        if !lower && !self.is_guarded(def) && self.world.lookup(self.call, base) == Some(def) {
             return base;
         }
         let alias = self.at_home(base, home);

@@ -8,6 +8,7 @@ use std.rt.panic
 use std.traits.{Clone, Copy, Default, Eq, From, Ord, Ordering, max}
 
 @lang("Vec")
+@sealed
 pub struct Vec<T> {
     ptr: ptr<T>
     len: usize
@@ -264,6 +265,7 @@ impl<T> Vec<T> {
         self.ptr.add(self.len)
     }
     @inline
+    @internal
     pub fn spare_slice(mut self) -> mut [T]
         ensures self.len == old(self.len)
         ensures self.cap == old(self.cap)
@@ -276,6 +278,7 @@ impl<T> Vec<T> {
         slice_from_raw(self.ptr, self.len)
     }
     @inline
+    @internal
     pub fn set_len(mut self, len: usize)
         requires len <= self.cap
         ensures self.len == len
@@ -290,6 +293,7 @@ impl<T> Vec<T> {
 }
 
 @lang("Vec.with_len")
+@internal
 pub fn vec_with_len<T>(n: usize) -> Vec<T>
     needs Alloc
     ensures result.len == n

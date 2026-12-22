@@ -6,6 +6,7 @@ use std.option.Option
 use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
 use std.vec.Vec
 
+@sealed
 pub struct Deque<T> {
     ptr: ptr<T>
     mask: usize

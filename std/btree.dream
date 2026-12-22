@@ -15,6 +15,7 @@ struct Layout {
     branch: usize
 }
 
+@sealed
 pub struct BTree<K, V> {
     root: usize = 0
     height: usize = 0

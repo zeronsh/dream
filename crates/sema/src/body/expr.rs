@@ -1029,7 +1029,7 @@ impl<'a> Fcx<'a> {
             };
             out.push(FieldInit { field: i as u32, mode, value });
         }
-        self.check_struct_access(d, path.span);
+        self.check_struct_access(d, path, fields.is_empty() && base.is_none());
         let base = if base.is_some() { self.expr_to(base, ty) } else { ExprId::NONE };
         if base.is_none() {
             let mut missing = vec![];
@@ -1050,8 +1050,12 @@ impl<'a> Fcx<'a> {
         let fields = self.body.field_inits.extend(out);
         self.push(ExprKind::Adt { variant, fields, base }, ty, span)
     }
-    fn check_struct_access(&mut self, d: DefId, span: Span) {
-        let def = &self.cx.p.defs[d];
+    fn check_struct_access(&mut self, d: DefId, path: ast::Path, by_defaults: bool) {
+        let (def, span) = (&self.cx.p.defs[d], path.span);
+        let expanded = self.ast.segs[path.segs].iter().any(|s| Cx::written_in_std(s.name.sym));
+        if def.sealed && !expanded && !by_defaults && !self.cx.in_std(self.owner) {
+            self.diags.push(Diag::error("E0103", span, format!("only std can build `{}` from its fields", def.name)).note("use one of its functions, such as `new`"));
+        }
         if !def.is_pub && self.cx.package_of(d) != self.cx.package_of(self.owner) {
             self.diags.push(Diag::error("E0103", span, format!("`{}` is private to its package", def.name)));
         }

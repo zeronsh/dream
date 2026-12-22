@@ -73,6 +73,7 @@ struct Group {
     waiting: Queue
 }
 
+@sealed
 pub struct Loop {
     ready: Queue = Queue { first: 0, last: 0 }
     timers: usize = 0
@@ -346,6 +347,7 @@ fn switch_to(next: usize) {
     restore_scratch(me)
 }
 
+@internal
 pub fn suspend() {
     switch_to(next_ready(active_loop()))
 }
@@ -445,6 +447,7 @@ fn wait_for_room(group: ptr<Group>, limit: usize) {
     }
 }
 
+@internal
 pub fn wait_ready(fd: i32, writing: bool)
     fails IoError
 {
@@ -474,12 +477,14 @@ pub fn wait_ready(fd: i32, writing: bool)
     addr_of(watch.place().state).store(watch.peek().state & ~flag)
 }
 
+@internal
 pub fn forget_fd(fd: i32) {
     let l = active_loop()
     if l.address() != 0 && l.peek().watches != 0 { addr_of(l.peek().watch_of(fd as usize).place().state).store(0) }
 }
 
 @lang("Io")
+@sealed
 pub service Io {
     fn start()
 
@@ -610,6 +615,7 @@ pub service Io {
     }
 }
 
+@sealed
 pub struct TaskIo {
     tasks: Loop = Loop {}
     root: Fiber = Fiber { stack_at: 0, next: 0, previous: 0, queue: 0, deadline: 0, left: 0, right: 0, up: 0, group_next: 0, group_previous: 0, cancelled: 0, class: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0] }
@@ -650,6 +656,7 @@ struct ChannelState<T> {
     senders: Queue
 }
 
+@sealed
 pub struct Channel<T> {
     state: ptr<ChannelState<T>>
     thread: Confined = Confined {}

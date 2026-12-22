@@ -18,6 +18,7 @@ struct Slot<K, V> {
 }
 
 @lang("Map")
+@sealed
 pub struct Map<K, V> {
     control: ptr<u8>
     slots: ptr<Slot<K, V>>

@@ -17,8 +17,10 @@ pub fn futex_wake(at: ptr<u32>, count: usize) {
 }
 
 @lang("Confined")
+@sealed
 pub struct Confined {}
 
+@sealed
 pub struct Atomic<T> {
     cell: ptr<T>
 }

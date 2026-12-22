@@ -1,0 +1,28 @@
+use std.mem
+use std.rt.{unmap_memory}
+
+struct Held { name: String }
+
+impl Copy for Held {}
+
+struct Fake {}
+
+impl Alloc for Fake {}
+
+@internal
+fn mine() {}
+
+fn forged(p: ptr<u8>) -> u8 { 0 }
+
+fn longer(mut v: Vec<i32>) {
+    v.set_len(100)
+    v.len = 100
+}
+
+fn swapped(mut v: Vec<i32>, mut n: usize) { mem.swap(mut v.len, mut n) }
+
+fn read(v: Vec<i32>) -> i32 { v.ptr.add(5).load() }
+
+fn main() {
+    let a = Arena { pos: 8, end: 4096 }
+}

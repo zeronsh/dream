@@ -127,6 +127,16 @@ impl<'a> Cx<'a> {
         }
         d
     }
+    pub fn in_std(&self, d: DefId) -> bool {
+        self.name(self.package_of(d)) == sym::STD
+    }
+    pub fn written_in_std(name: Symbol) -> bool {
+        name.as_str().split_once('#').is_some_and(|(_, home)| home.starts_with("std."))
+    }
+    pub fn internal_name(&self, n: Names, from: DefId, name: dream_ast::Ident) -> Option<Diag> {
+        let internal = [n.ty, n.val].into_iter().any(|d| d.is_some() && self.p.defs[d].internal);
+        (internal && !self.in_std(from) && !Cx::written_in_std(name.sym)).then(|| Diag::error("E0103", name.span, format!("`{}` is internal to std", name.sym)))
+    }
     pub fn lookup(&self, mut s: ScopeId, name: Symbol, ns: u8) -> Names {
         while s.is_some() {
             let sc = &self.scopes[s];

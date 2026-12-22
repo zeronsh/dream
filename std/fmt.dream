@@ -7,6 +7,7 @@ const WRITE_WORD: usize = 1
 const OTHER_WORD: usize = 6
 
 @lang("Fmt")
+@sealed
 pub struct Fmt {}
 
 @lang("Spec")
@@ -86,10 +87,12 @@ impl Fmt {
         thread_ptr().add(WRITE_WORD).store(end.address())
     }
     @inline
+    @internal
     pub fn mark(mut self) -> usize {
         thread_ptr().add(WRITE_WORD).load()
     }
     @inline
+    @internal
     pub fn since(mut self, mark: usize) -> str {
         str_from_bytes(slice_from_raw(int_to_ptr<u8>(mark), self.mark() -% mark))
     }
@@ -113,6 +116,7 @@ impl Fmt {
     pub fn repeat(mut self, c: char, count: usize) {
         for _ in 0..count { self.char(c) }
     }
+    @internal
     pub fn pad(mut self, start: usize, spec: Spec, default: Align) {
         let width = spec.width()
         if width == 0 { return }
@@ -300,6 +304,7 @@ fn write_int_with(mut out: Fmt, magnitude: u64, wrapped: u64, negative: bool, sp
     }
 }
 
+@internal
 pub fn zero_fill(mut out: Fmt, start: usize, digits: usize, width: usize) {
     let end = out.mark()
     let shown = end - start

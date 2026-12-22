@@ -278,6 +278,9 @@ impl Cx<'_> {
             if let A::Path(p) = a.tys[of].kind {
                 match self.type_path(a, env, p, diags) {
                     TypeRes::Def(t) if self.p.defs[t].kind == DefKind::Service => {
+                        if self.p.defs[t].sealed && !self.in_std(d) {
+                            diags.push(Diag::error("E0103", a.tys[of].span, format!("only std can implement `{}`", self.p.defs[t].name)).note("std relies on what its handlers do to memory"));
+                        }
                         if let TyKind::Service(s, args) = self.lower_service(a, env, of, &mut Sink { diags, infer: None }).kind() {
                             target = ImplOf::Service(s, args);
                             ok = self_ty != Ty::ERROR;
@@ -286,6 +289,13 @@ impl Cx<'_> {
                     TypeRes::Error => {}
                     _ => {
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
+                            if Some(&t.def) == self.p.lang.items.get(&sym::COPY) {
+                                diags.push(Diag::error("E0225", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
+                            } else if !self.in_std(d)
+                                && let Some(m) = a.item_lists[items].iter().map(|m| a.items[*m].name).find(|m| self.p.defs.iter().any(|x| x.internal && x.parent == t.def && x.name == m.sym))
+                            {
+                                diags.push(Diag::error("E0103", m.span, format!("`{}` is internal to std", m.sym)));
+                            }
                             target = ImplOf::Trait(t);
                             ok = self_ty != Ty::ERROR;
                         }

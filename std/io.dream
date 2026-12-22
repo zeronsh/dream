@@ -27,6 +27,7 @@ pub service Err {
 const BUFFER_SIZE: usize = 65536
 const PENDING_WORD: usize = 7
 
+@sealed
 pub struct OsOut {
     buffer: usize = 0
     used: usize = 0

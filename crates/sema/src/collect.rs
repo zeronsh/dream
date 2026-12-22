@@ -19,7 +19,8 @@ struct Use {
     done: bool,
 }
 
-const ATTRIBUTES: [dream_base::Symbol; 11] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::INLINE, sym::COLD, sym::NOINLINE, sym::NATIVE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
+const ATTRIBUTES: [dream_base::Symbol; 7] = [sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
+const STD_ATTRIBUTES: [dream_base::Symbol; 6] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED];
 
 impl<'a> Collector<'a> {
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> Self {
@@ -94,7 +95,7 @@ impl<'a> Collector<'a> {
 
     fn def(&mut self, kind: DefKind, name: Symbol, parent: DefId, span: Span, is_pub: bool, src: Src) -> DefId {
         self.cx.src.push(src);
-        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, hash: Hash128::default() })
+        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: false, sealed: false, hash: Hash128::default() })
     }
 
     fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
@@ -144,9 +145,18 @@ impl<'a> Collector<'a> {
             self.bind(scope, it.name, d, ns, it.is_pub);
         }
         let derives = a.attrs[it.attrs].iter().any(|at| at.name.sym == sym::DERIVE);
+        let in_std = self.cx.in_std(d);
         for at in &a.attrs[it.attrs] {
-            if !derives && !ATTRIBUTES.contains(&at.name.sym) {
-                self.diags.push(Diag::error("E0104", at.name.span, format!("there is no attribute `@{}`", at.name.sym)));
+            let name = at.name.sym;
+            if STD_ATTRIBUTES.contains(&name) {
+                if !in_std {
+                    self.diags.push(Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
+                    continue;
+                }
+                self.cx.p.defs[d].internal |= name == sym::INTERNAL;
+                self.cx.p.defs[d].sealed |= name == sym::SEALED;
+            } else if !derives && !ATTRIBUTES.contains(&name) {
+                self.diags.push(Diag::error("E0104", at.name.span, format!("there is no attribute `@{name}`")));
             }
             if at.name.sym == sym::LANG
                 && let [arg] = a.expr_lists[at.args]
@@ -317,6 +327,11 @@ impl<'a> Collector<'a> {
             let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE);
             let n = if cur == home || u.tree.alias.sym.as_str().contains('#') { all } else { all.only_exported() };
             if i + 1 == u.prefix.len() {
+                if !Cx::written_in_std(u.tree.alias.sym)
+                    && let Some(d) = cx.internal_name(n, home, *seg)
+                {
+                    return Err(d);
+                }
                 if !n.is_empty() {
                     return Ok(n);
                 }

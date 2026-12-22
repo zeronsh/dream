@@ -251,6 +251,10 @@ impl Cx<'_> {
         let sc = &self.scopes[self.module_scope[&module]];
         let all = sc.names.get(&name.sym).copied().unwrap_or(Names::NONE);
         let n = if home == module { all } else { all.only_exported() };
+        if let Some(d) = self.internal_name(n, home, name) {
+            diags.push(d);
+            return None;
+        }
         if !n.is_empty() {
             return Some(n);
         }
@@ -371,6 +375,10 @@ impl Cx<'_> {
                 t
             }
             TypeRes::Builtin(name) => {
+                if name == sym::PTR && !self.in_std(self.scopes[env.scope].module) {
+                    s.diags.push(Diag::error("E0103", p.span, "raw pointers are internal to std").note("use `view T`, a slice, or an index into a collection"));
+                    return Ty::ERROR;
+                }
                 let args = &a.generic_args[last.args];
                 if let ([], Some(infer)) = (args, &mut s.infer) {
                     let el = infer.fresh(Kind::Any, p.span);

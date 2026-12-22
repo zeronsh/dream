@@ -68,10 +68,12 @@ pub trait Ord: Eq {
         self.max(low).min(high)
     }
     @inline
+    @internal
     fn key_bits() -> u32 {
         0
     }
     @inline
+    @internal
     fn sort_key(self) -> u64 {
         0
     }

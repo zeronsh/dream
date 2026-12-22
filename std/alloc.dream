@@ -4,6 +4,7 @@ use std.traits.{Release, max, min}
 use std.vec.Vec
 
 @lang("Alloc")
+@sealed
 pub service Alloc {
     fn alloc(size: usize, align: usize) -> ptr<u8>
     fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
@@ -17,6 +18,7 @@ const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
 
 @lang("Arena")
+@sealed
 pub struct Arena {
     pos: usize = 64
     end: usize = 64
@@ -168,6 +170,7 @@ fn give_chunk(chunk: usize, bytes: usize) {
 const SIZE_CLASSES: usize = 41
 const LARGE: usize = 41
 
+@sealed
 pub struct Heap {
     lists: [usize; 41] = [0; 41]
     large: usize = 0

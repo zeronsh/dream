@@ -29,6 +29,8 @@ pub struct Def {
     pub parent: DefId,
     pub span: Span,
     pub is_pub: bool,
+    pub internal: bool,
+    pub sealed: bool,
     pub hash: Hash128,
 }
 
