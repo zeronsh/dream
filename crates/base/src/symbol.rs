@@ -108,7 +108,7 @@ impl Interner {
                 i = (i + 1) & mask;
             }
         }
-        if g.left < s.len() {
+        if g.chunk.is_null() || g.left < s.len() {
             let n = s.len().max(16 << 10);
             g.chunk = Box::leak(vec![0u8; n].into_boxed_slice()).as_mut_ptr();
             g.left = n;
