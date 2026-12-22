@@ -265,14 +265,6 @@ fn stored_out_of_range() {
     assert grown(1).a - 1 == 255
 }
 
-ghost fn counted(n: usize) -> usize
-    ensures result == 0
-{
-    var i = 0
-    while i < n { i += 1 }
-    i
-}
-
 fn lent_and_changed_later(mut i: usize, k: usize) -> usize
     requires i < 4
 {

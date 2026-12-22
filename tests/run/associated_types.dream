@@ -1,6 +1,6 @@
 trait Holds<T> {
-    type Out
-    fn held(self) -> Self.Out
+    type Held
+    fn held(self) -> Self.Held
 }
 
 trait Counts: Holds<u8> {
@@ -10,23 +10,23 @@ trait Counts: Holds<u8> {
 struct Box { n: i64 }
 
 impl Holds<u16> for Box {
-    type Out = str
-    fn held(self) -> Self.Out { "sixteen" }
+    type Held = str
+    fn held(self) -> Self.Held { "sixteen" }
 }
 
 impl Holds<u8> for Box {
-    type Out = i64
-    fn held(self) -> Self.Out { self.n }
+    type Held = i64
+    fn held(self) -> Self.Held { self.n }
 }
 
 impl Counts for Box {
     fn count(self) -> i64 { self.n }
 }
 
-fn first<T: Counts>(xs: [T]) -> Vec<T.Out>
+fn first<T: Counts>(xs: [T]) -> Vec<T.Held>
     needs Alloc
 {
-    var all: Vec<T.Out> = []
+    var all: Vec<T.Held> = []
     for x in xs { all.push(x.held()) }
     all
 }

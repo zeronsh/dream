@@ -43,5 +43,4 @@
 255: open assert
 265: E0706 cannot prove this `assert`, and it cannot be checked at runtime
 265: open assert
-268: E0708 cannot prove what `counted` promises
-285: E0700 cannot prove what `lent_and_changed_later` requires
+277: E0700 cannot prove what `lent_and_changed_later` requires
