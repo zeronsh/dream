@@ -116,5 +116,4 @@ def JOIN($index; key): [.[] | [., $index[key]]];
 def JOIN($index; stream; key): stream | [., $index[key]];
 def JOIN($index; stream; key; join): stream | [., $index[key]] | join;
 def halt_error: halt_error(5);
-def inputs: def go: input | (., go); try go catch if . == "break" then empty else error end;
 "#

@@ -204,7 +204,7 @@ impl Compiler {
         needs Alloc
     {
         match i {
-            Fork(_) | Try { .. } | Label(_) | Next { .. } | RangeNext { .. } | DescendNext { .. } | Enter { .. } | EnterParam { .. } => {
+            Fork(_) | Try { .. } | Label(_) | Next { .. } | InputNext(_) | RangeNext { .. } | DescendNext { .. } | Enter { .. } | EnterParam { .. } => {
                 self.tally.forks += 1
                 self.tally.all += 1
             }
@@ -1227,6 +1227,11 @@ impl Compiler {
                 let to = self.slot()
                 self.emit(Path { to, path: r.p, v: r.v })
                 self.made(at, to)
+            }
+            Inputs => {
+                let to = self.slot()
+                self.emit(InputNext(to))
+                self.fresh(at, to)
             }
             Range => {
                 let from = self.value(mut h, self.program.tree.part(first, 0), at.v, env)

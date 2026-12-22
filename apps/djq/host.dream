@@ -1,3 +1,4 @@
+use collect.Collector
 use modules.{Loader, reason}
 use paths.wrong
 use print.{COMPACT, Format, write}
@@ -34,6 +35,7 @@ enum Source {
 }
 
 const CHUNK: usize = 1 << 18
+const WINDOW_LIMIT: usize = 1 << 21
 const OUT_CHUNK: usize = 65536
 
 pub struct Host {
@@ -48,7 +50,7 @@ pub struct Host {
     scanner: Scanner = Scanner {}
     is_quick: bool = true
     column: usize = 0
-    must_keep: bool = false
+    loose: usize = 0
     lines: usize = 0
     starts_line: bool = true
     is_slurped: bool = false
@@ -104,7 +106,11 @@ impl Host {
                         fail e
                     }
                 }
-                let v = next else { return Some(self.slurped) }
+                let v = next else {
+                    let all = self.slurped
+                    self.slurped = ABSENT
+                    return Some(all)
+                }
                 self.slurped = h.push(self.slurped, v)
             }
         }
@@ -197,7 +203,14 @@ impl Host {
     fn more(mut self, mut h: Heap, is_inside: bool)
         needs Alloc, Fs, In, Err
     {
-        if !is_inside && !(self.settings.slurp && self.scanner.refers) { self.dropped(mut h) }
+        if !h.refers || !is_inside && !self.settings.slurp {
+            self.dropped(mut h, self.parser.at)
+            h.shift = 0
+        } else {
+            self.dropped(mut h, self.loose)
+            if h.window.len > WINDOW_LIMIT { h.wants_room = true }
+        }
+        self.loose = 0
         if !self.fill(mut h) { self.at_end = true }
     }
 
@@ -212,7 +225,7 @@ impl Host {
     {
         loop {
             let used = h.window.len
-            h.window.resize(used + max(CHUNK, used), 0)
+            h.window.resize(used + max(CHUNK, used - min(used, self.parser.at)), 0)
             let got = match self.source {
                 Nothing => Ok(0)
                 Standard => try In.read(mut h.window[used..])
@@ -267,12 +280,13 @@ impl Host {
         self.parser.at = if h.window[self.parser.at..].find(b'\n') is Some(n) { self.parser.at + n + 1 } else { h.window.len }
     }
 
-    fn dropped(mut self, mut h: Heap) {
-        let at = self.parser.at
+    fn dropped(mut self, mut h: Heap, at: usize) {
+        if at == 0 { return }
         if at > 0 { self.starts_line = h.window[at - 1] == b'\n' }
         self.column = if h.window[..at].rfind(b'\n') is Some(n) { at - n - 1 } else { self.column + at }
-        h.window.drain_front(self.parser.at)
-        self.parser.at = 0
+        h.window.drain_front(at)
+        h.shift += at
+        self.parser.at -= at
     }
 
     pub fn has_events(self) -> bool { self.parser.streams && self.parser.events.has_waiting() }
@@ -372,6 +386,23 @@ impl Host {
             }
             _ => NULL
         }
+    }
+
+    pub fn collect(mut self, mut h: Heap, mut stack: [u64])
+        needs Alloc
+    {
+        var c = Collector.begin(h)
+        c.move_all(mut h, mut stack)
+        c.move_all(mut h, mut self.parser.events.queue)
+        var next = [self.parser.events.next]
+        c.move_all(mut h, mut next)
+        c.finish_words(mut h)
+        c.settle_all(mut stack)
+        c.settle_all(mut self.parser.events.queue)
+        c.settle_all(mut next)
+        self.parser.events.next = next[0]
+        c.finish(mut h)
+        self.loose = self.parser.at
     }
 
     pub fn place(self) -> str {

@@ -132,6 +132,7 @@ impl Machine {
         needs Alloc, Clock, Env, Fs, In, Out, Err
     {
         self.forks.clear()
+        self.error = NULL
         self.fp = 0
         self.labels = 0
         let size = self.code.units[0].size as usize
@@ -155,6 +156,18 @@ impl Machine {
             }
             return ended
         }
+    }
+
+    @cold
+    fn collect(mut self, mut h: Heap, mut host: Host)
+        needs Alloc
+    {
+        self.stack.resize(max(self.stack.len, self.top + 1), 0)
+        let kept = self.stack[self.top]
+        self.stack[self.top] = self.error
+        host.collect(mut h, mut self.stack[..self.top + 1])
+        self.error = self.stack[self.top]
+        self.stack[self.top] = kept
     }
 
     fn load_consts(mut self, unit: usize) {
@@ -330,11 +343,13 @@ impl Machine {
             self.at = pc
             match ins {
                 Jump(to) => {
+                    if to as usize <= pc && h.is_full() { self.collect(mut h, mut host) }
                     pc = to as usize
                     continue
                 }
                 Backtrack => {
                     pc = self.back() else { return Done }
+                        if h.is_full() { self.collect(mut h, mut host) }
                     continue
                 }
                 Fork(to) => self.fork(to as usize, Plain)
@@ -412,6 +427,7 @@ impl Machine {
                     let n = h.len(v)
                     if i >= n {
                         pc = self.back() else { return Done }
+                        if h.is_full() { self.collect(mut h, mut host) }
                         continue
                     }
                     self.set(at, i as u64 + 1)
@@ -424,7 +440,7 @@ impl Machine {
                     let v = self.get(of)
                     let i = self.get(at) as usize - 1
                     let key = if is_array(v) { count(i) } else { h.key(v, i) }
-                    self.set(to, shared(h.array_of([self.get(path), key, shared(self.get(x))])))
+                    self.set(to, shared(h.array_of([self.get(path), key, self.give(x)])))
                 }
                 StepSlice { to, path, of, from, until } => {
                     let key = shared(slice_key(mut h, self.get(from), self.get(until)))
@@ -432,9 +448,9 @@ impl Machine {
                 }
                 Reach { path, v } => {
                     let cell = self.get(path)
-                    h.set_item(cell, 2, shared(self.get(v)))
+                    h.set_item(cell, 2, self.give(v))
                 }
-                Root { to, v } => self.set(to, shared(h.array_of([NULL, NULL, shared(self.get(v))])))
+                Root { to, v } => self.set(to, shared(h.array_of([NULL, NULL, self.give(v)])))
                 Fresh { to, path, v } => {
                     let from = self.get(path)
                     if is_number(self.get(v)) {
@@ -455,7 +471,7 @@ impl Machine {
                     if is_identical(h.item(at, 2), self.get(of)) {
                         let list = self.get(keys)
                         for i in 0..h.len(list) { at = shared(h.array_of([at, h.item(list, i), ABSENT])) }
-                        at = shared(h.array_of([h.item(at, 0), h.item(at, 1), shared(self.get(v))]))
+                        at = shared(h.array_of([h.item(at, 0), h.item(at, 1), self.give(v)]))
                     }
                     self.set(to, at)
                 }
@@ -562,6 +578,17 @@ impl Machine {
                         _ => self.set(to, host.serve(mut h, f, v, x)?)
                     }
                 }
+                InputNext(to) => {
+                    let next = host.next(mut h, true) catch { e => fail wrong(mut h, e.message) }
+                    if next is Some(v) {
+                        self.fork(pc, Plain)
+                        self.set(to, v)
+                    } else {
+                        pc = self.back() else { return Done }
+                        if h.is_full() { self.collect(mut h, mut host) }
+                        continue
+                    }
+                }
                 Range { at, from, until } => {
                     if !is_number(self.get(from)) || !is_number(self.get(until)) { fail wrong(mut h, "Range bounds must be numeric") }
                     self.set(at, number(h.to_f64(self.get(from))))
@@ -571,6 +598,7 @@ impl Machine {
                     let end = h.to_f64(self.get(until))
                     if !(x < end) {
                         pc = self.back() else { return Done }
+                        if h.is_full() { self.collect(mut h, mut host) }
                         continue
                     }
                     self.set(at, (x + 1.0).to_bits())
@@ -587,6 +615,7 @@ impl Machine {
                     if !is_number(n) || h.to_f64(n) > 0.0 {
                         self.set(left, difference(mut h, n, count(1))?)
                         pc = self.back() else { return Done }
+                        if h.is_full() { self.collect(mut h, mut host) }
                         continue
                     }
                 }
@@ -654,6 +683,7 @@ impl Machine {
                     if h.len(self.get(paths)) > 0 { self.set(of, delete_paths(mut h, self.get(of), self.get(paths))?) }
                 }
                 Enter { is_tail, unit, hops, input, input_path, first, count, .. } => {
+                    if h.is_full() { self.collect(mut h, mut host) }
                     var args: Vec<u64> = Vec.with_capacity(3 * count as usize)
                     for i in 0..count {
                         let (code, env) = match self.code.args[(first + 2 * i) as usize] {

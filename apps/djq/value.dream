@@ -1,3 +1,5 @@
+use collect.RAW_IN_TEXT
+
 pub const NULL: u64 = 0xfffa_0000_0000_0000
 pub const FALSE: u64 = 0xfffa_0000_0000_0001
 pub const TRUE: u64 = 0xfffa_0000_0000_0002
@@ -142,9 +144,12 @@ pub struct Heap {
     words: Vec<u64> = []
     text: Vec<u8> = []
     window: Vec<u8> = []
+    shift: usize = 0
     fixed: Mark = Mark { words: 0, text: 0 }
-    limit: usize = 1 << 21
-    text_limit: usize = 1 << 25
+    limit: usize = 1 << 18
+    text_limit: usize = 1 << 22
+    refers: bool = false
+    wants_room: bool = false
     is_spaced: bool = false
 }
 
@@ -156,10 +161,12 @@ impl Heap {
     pub fn reset(mut self) {
         self.words.truncate(self.fixed.words)
         self.text.truncate(self.fixed.text)
+        self.refers = false
+        self.wants_room = false
     }
 
     @inline
-    pub fn is_full(self) -> bool { self.words.len > self.limit || self.text.len > self.text_limit }
+    pub fn is_full(self) -> bool { self.words.len > self.limit || self.text.len > self.text_limit || self.wants_room }
 
     pub fn text_value(mut self, from: usize) -> u64
         needs Alloc
@@ -193,7 +200,8 @@ impl Heap {
     @inline
     pub fn bytes(self, v: u64) -> [u8] {
         let (at, n) = self.extent(v)
-        if tag(v) == TAG_WINDOW || tag(v) == TAG_RAW { self.window[at..at + n] } else { self.text[at..at + n] }
+        if tag(v) == TAG_TEXT { return self.text[at..at + n] }
+        if at >= RAW_IN_TEXT { self.text[at - RAW_IN_TEXT..at - RAW_IN_TEXT + n] } else { self.window[at - self.shift..at - self.shift + n] }
     }
     @inline
     pub fn text_len(self, v: u64) -> usize { self.extent(v).1 }
@@ -210,7 +218,7 @@ impl Heap {
     {
         let (at, _) = self.extent(v)
         if tag(v) == TAG_WINDOW {
-            self.text.extend(self.window[at + from..at + to])
+            self.text.extend(self.window[at - self.shift + from..at - self.shift + to])
         } else {
             self.text.extend_within(at + from, at + to)
         }

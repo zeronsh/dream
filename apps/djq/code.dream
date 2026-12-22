@@ -53,6 +53,7 @@ pub enum Ins {
     Call3 { to: u32, f: Native, a: u32, b: u32, c: u32 }
     CallMore { to: u32, f: Native, first: u32 }
     Host { to: u32, f: Special, a: u32, b: u32 }
+    InputNext(u32)
     Range { at: u32, from: u32, until: u32 }
     RangeNext { to: u32, at: u32, until: u32 }
     CountDown { count: u32, mark: u32 }
@@ -83,11 +84,12 @@ impl Code {
             Raise(a) | Leave(a) | KeyText(a) | Emit(a) | SkipDown(a) => all.push(a)
             Falsy { a, .. } | Truthy { a, .. } | Negate { a, .. } | Bool { a, .. } | Format { a, .. } | Call { a, .. } => all.push(a)
             Move { from, .. } | Take { from, .. } => all.push(from)
-            Field { of, .. } | Each { of, .. } | Next { of, .. } | StepAt { of, .. } | GuardEach { of, .. } | Loop { of, .. } | TakeNext { of, .. } =>
+            Field { of, .. } | Each { of, .. } | Next { of, .. } | GuardEach { of, .. } | Loop { of, .. } | TakeNext { of, .. } =>
                 all.push(of)
             Index { of, key, .. } | Step { of, key, .. } | TakeKey { of, key, .. } => all.extend([of, key])
             Slice { of, from, until, .. } | StepSlice { of, from, until, .. } => all.extend([of, from, until])
             Reach { v, .. } | Root { v, .. } | Fresh { v, .. } | Path { v, .. } => all.push(v)
+            StepAt { of, v, .. } => all.extend([of, v])
             Follow { of, keys, v, .. } => all.extend([of, keys, v])
             Arith { a, b, .. } | Compare { a, b, .. } | Unless { a, b, .. } | Call2 { a, b, .. } | Host { a, b, .. } => all.extend([a, b])
             Push { list, x } => all.extend([list, x])

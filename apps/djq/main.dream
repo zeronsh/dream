@@ -1,6 +1,7 @@
 use code.Code
 use compile.{INPUT, compile}
 use demand.demands_of
+use flow.improve
 use host.{Host, Settings}
 use machine.Machine
 use modules.{Loader, folder_of, is_file, read_values, reason}
@@ -8,6 +9,7 @@ use natives.to_json
 use prelude.PRELUDE
 use resolve.Program
 use scan.Scanner
+use std.alloc.Heap as Pages
 use strict.{Strict, repaired}
 use syntax.{NONE, Place, parse}
 use value.{ABSENT, Heap, NULL, is_text, truthy}
@@ -73,8 +75,9 @@ program
 "
 
 fn main(args: [str])
-    needs Alloc, In, Out, Err, Proc, Env, Fs, Clock
+    needs In, Out, Err, Proc, Env, Fs, Clock
 {
+    provide Alloc = Pages {}
     let status = started(args)
     Out.flush()
     Proc.exit(status)
@@ -130,7 +133,8 @@ fn started(args: [str]) -> i32
         program.resolve_all(mut h, body, scope)
         if program.tree.errors.is_empty {
             program.find_recursion()
-            let code = compile(move program, mut h, body, parsed.funcs)
+            var code = compile(move program, mut h, body, parsed.funcs)
+            improve(mut code)
             return execute(mut h, move code, move options, move loader, move folder)
         }
     }

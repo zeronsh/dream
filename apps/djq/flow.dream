@@ -1,0 +1,191 @@
+use code.{Code, Ins, NOWHERE, TAKE}
+
+const MOST: usize = 1 << 22
+const NONE: u32 = 0xffff_ffff
+
+struct Lives {
+    width: usize
+    bits: Vec<u64> = []
+}
+
+impl Lives {
+    @inline
+    fn has(self, row: usize, x: u32) -> bool { self.bits[row * self.width + x as usize / 64] >> x % 64 & 1 == 1 }
+    @inline
+    fn set(mut self, row: usize, x: u32) { self.bits[row * self.width + x as usize / 64] |= 1 << x % 64 }
+    @inline
+    fn clear(mut self, row: usize, x: u32) { self.bits[row * self.width + x as usize / 64] &= ~(1u64 << x % 64) }
+    fn merge(mut self, into: usize, from: usize) -> bool {
+        var is_new = false
+        for k in 0..self.width {
+            let was = self.bits[into * self.width + k]
+            let now = was | self.bits[from * self.width + k]
+            if now != was {
+                self.bits[into * self.width + k] = now
+                is_new = true
+            }
+        }
+        is_new
+    }
+}
+
+fn written(i: Ins) -> (u32, u32) {
+    match i {
+        Move { to, .. } | Up { to, .. } | Field { to, .. } | Index { to, .. } | Slice { to, .. } | Next { to, .. } | Arith { to, .. } | Compare { to, .. } |
+            Negate { to, .. } | Bool { to, .. } | Record { to, .. } | Shape { to, .. } | Text { to, .. } | Format { to, .. } | Call { to, .. } |
+            Call2 { to, .. } | Call3 { to, .. } | CallMore { to, .. } | Host { to, .. } | RangeNext { to, .. } | Delete { to, .. } | TakeKey { to, .. } |
+            TakeAt { to, .. } | TakeNext { to, .. } | Path { to, .. } | Root { to, .. } | Fresh { to, .. } | Follow { to, .. } | Step { to, .. } |
+            StepAt { to, .. } | StepSlice { to, .. } => (to, NONE)
+        Take { to, from } => (to, from)
+        InputNext(to) | NewList(to) | Caught(to) | Mark(to) | Label(to) => (to, NONE)
+        Enter { to, path, .. } | EnterParam { to, path, .. } | DescendNext { to, path, .. } => (to, if path == NOWHERE { NONE } else { path })
+        _ => (NONE, NONE)
+    }
+}
+
+fn taken(x: u32, wanted: fn(u32) -> bool) -> u32 { if x & TAKE == 0 && wanted(x) { x | TAKE } else { x } }
+
+fn marked(mut code: Code, i: Ins, wanted: fn(u32) -> bool) -> Ins {
+    match i {
+        Move { to, from } => Move { to, from: taken(from, wanted) }
+        Arith { op, to, a, b } => Arith { op, to, a: taken(a, wanted), b: taken(b, wanted) }
+        Push { list, x } => Push { list, x: taken(x, wanted) }
+        Record { first, count, .. } | Shape { first, count, .. } => {
+            for k in 0..count {
+                let at = (first + 2 * k + 1) as usize
+                code.operands[at] = taken(code.operands[at], wanted)
+            }
+            i
+        }
+        Call { to, f, a } => Call { to, f, a: taken(a, wanted) }
+        Call2 { to, f, a, b } => Call2 { to, f, a: taken(a, wanted), b: taken(b, wanted) }
+        Call3 { to, f, a, b, c } => Call3 { to, f, a: taken(a, wanted), b: taken(b, wanted), c: taken(c, wanted) }
+        Delete { to, of, first, count } => Delete { to, of: taken(of, wanted), first, count }
+        PutAt { of, path, x } => PutAt { of, path, x: taken(x, wanted) }
+        PutKey { of, key, x } => PutKey { of, key, x: taken(x, wanted) }
+        PutNext { of, at, x } => PutNext { of, at, x: taken(x, wanted) }
+        Enter { is_tail, to, path, unit, hops, input, input_path, first, count } => {
+            for k in 0..count {
+                let at = (first + 2 * k + 1) as usize
+                if code.args[at] is Value(slot) { code.args[at] = Value(taken(slot, wanted)) }
+            }
+            Enter { is_tail, to, path, unit, hops, input: taken(input, wanted), input_path, first, count }
+        }
+        EnterParam { to, path, hops, index, input, input_path } => EnterParam { to, path, hops, index, input: taken(input, wanted), input_path }
+        Return { v, path } => Return { v: taken(v, wanted), path }
+        _ => i
+    }
+}
+
+fn next_of(code: Code, at: u32) -> (u32, u32) {
+    match code.ins[at as usize] {
+        Jump(to) => (to, NONE)
+        Backtrack | Raise(_) | Leave(_) | Return { .. } => (NONE, NONE)
+        Falsy { to, .. } | Truthy { to, .. } | Unless { to, .. } => (at + 1, to)
+        TakeNext { done, .. } => (at + 1, done)
+        _ => (at + 1, NONE)
+    }
+}
+
+fn mark_takes(mut code: Code, unit: usize, captured: Set<u32>)
+    needs Alloc
+{
+    let (entry, end) = (code.units[unit].entry, code.units[unit].end)
+    let n = (end - entry) as usize
+    let width = code.units[unit].size as usize / 64 + 1
+    if (n + 2) * width > MOST { return }
+    var lives = Lives { width }
+    lives.bits.resize((n + 2) * width, 0)
+    let (back, spare) = (n, n + 1)
+    var resumed: Vec<usize> = []
+    for at in entry..end {
+        let row = (at - entry) as usize
+        match code.ins[at as usize] {
+            Fork(to) => resumed.push((to - entry) as usize)
+            Try { handler, .. } => resumed.push((handler - entry) as usize)
+            Next { .. } | InputNext(_) | RangeNext { .. } | DescendNext { .. } => resumed.push(row)
+            Enter { .. } | EnterParam { .. } => resumed.push(row + 1)
+            _ => {}
+        }
+        if code.handlers[at as usize] != NONE { resumed.push((code.handlers[at as usize] - entry) as usize) }
+    }
+    var is_changed = true
+    while is_changed {
+        is_changed = false
+        for r in resumed {
+            if r < n && lives.merge(back, r) { is_changed = true }
+        }
+        for k in 0..n {
+            let row = n - 1 - k
+            let at = entry + row as u32
+            for w in 0..width { lives.bits[spare * width + w] = 0 }
+            let (a, b) = next_of(code, at)
+            if a != NONE && a < end { lives.merge(spare, (a - entry) as usize) }
+            if b != NONE && b < end { lives.merge(spare, (b - entry) as usize) }
+            let i = code.ins[at as usize]
+            let (x, y) = written(i)
+            if x != NONE { lives.clear(spare, x & ~TAKE) }
+            if y != NONE { lives.clear(spare, y & ~TAKE) }
+            lives.merge(spare, back)
+            for r in code.reads(i) { lives.set(spare, r & ~TAKE) }
+            if lives.merge(row, spare) { is_changed = true }
+        }
+    }
+    var consts: Set<u32> = Set.new()
+    for c in code.units[unit].consts { consts.insert(c.0) }
+    for at in entry..end {
+        for w in 0..width { lives.bits[spare * width + w] = 0 }
+        let (a, b) = next_of(code, at)
+        if a != NONE && a < end { lives.merge(spare, (a - entry) as usize) }
+        if b != NONE && b < end { lives.merge(spare, (b - entry) as usize) }
+        let i = code.ins[at as usize]
+        let (x, y) = written(i)
+        if x != NONE { lives.clear(spare, x & ~TAKE) }
+        if y != NONE { lives.clear(spare, y & ~TAKE) }
+        lives.merge(spare, back)
+        let read = code.reads(i)
+        let wanted = |x: u32| {
+            var times = 0u32
+            for r in read { times += (r & ~TAKE == x) as u32 }
+            times == 1 && !lives.has(spare, x) && !consts.contains(x) && !captured.contains(x)
+        }
+        let made = marked(mut code, i, wanted)
+        code.ins[at as usize] = made
+    }
+}
+
+fn is_tail(code: Code, at: u32) -> bool {
+    let Enter { to, path, hops, first, count, .. } = code.ins[at as usize] else { return false }
+    if code.handlers[at as usize] != NONE || hops == 0 { return false }
+    for k in 0..count {
+        if code.args[(first + 2 * k) as usize] is Closure { hops, .. } && hops == 0 { return false }
+    }
+    var (v, p, i) = (to, path, at + 1)
+    for _ in 0..64 {
+        match code.ins[i as usize] {
+            Jump(next) => i = next
+            Move { to, from } => {
+                if from & ~TAKE == v { v = to } else if from == p { p = to } else { return false }
+                i += 1
+            }
+            Return { v: x, path } => return x & ~TAKE == v && path == p
+            _ => return false
+        }
+    }
+    false
+}
+
+pub fn improve(mut code: Code)
+    needs Alloc
+{
+    var captured: Set<u32> = Set.new()
+    for i in code.ins {
+        if i is Up { slot, .. } { captured.insert(slot) }
+    }
+    for unit in 0..code.units.len { mark_takes(mut code, unit, captured) }
+    for at in 0..code.ins.len as u32 {
+        if is_tail(code, at) && code.ins[at as usize] is Enter { to, path, unit, hops, input, input_path, first, count, .. } {
+            code.ins[at as usize] = Enter { is_tail: true, to, path, unit, hops, input, input_path, first, count }
+        }
+    }
+}

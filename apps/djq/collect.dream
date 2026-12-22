@@ -1,0 +1,218 @@
+use std.mem.replace
+use value.{Heap, TAG_ARRAY, TAG_LITERAL, TAG_OBJECT, TAG_RAW, TAG_TEXT, TAG_WINDOW, tag}
+
+const OWNED: u64 = 1 << 47
+const PLACE: u64 = OWNED - 1
+const LONG: usize = 0xfff
+const MOVED: u64 = 1 << 63
+const GRAIN: usize = 32
+pub const RAW_IN_TEXT: usize = 1 << 34
+
+struct Marks {
+    base: usize
+    bits: Vec<u64> = []
+    before: Vec<u32> = []
+}
+
+impl Marks {
+    fn over(base: usize, len: usize) -> Marks
+        needs Alloc
+    {
+        var m = Marks { base }
+        m.bits.resize((len - min(base, len)) / (GRAIN * 64) + 1, 0)
+        m
+    }
+    fn mark(mut self, from: usize, n: usize) {
+        if n == 0 || from < self.base { return }
+        let (first, last) = ((from - self.base) / GRAIN, (from - self.base + n - 1) / GRAIN)
+        if last / 64 == first / 64 {
+            self.bits[first / 64] |= (u64.MAX >> 63 - (last - first) as u32) << first as u32 % 64
+            return
+        }
+        for g in first..last + 1 { self.bits[g / 64] |= 1 << g as u32 % 64 }
+    }
+    fn count(mut self) -> usize
+        needs Alloc
+    {
+        var total = 0usize
+        for w in self.bits {
+            self.before.push(total as u32)
+            total += w.count_ones() as usize
+        }
+        total * GRAIN
+    }
+    fn moved(self, from: usize) -> usize {
+        let g = (from - self.base) / GRAIN
+        let below = self.bits[g / 64] & (1u64 << g as u32 % 64) - 1
+        (self.before[g / 64] as usize + below.count_ones() as usize) * GRAIN + (from - self.base) % GRAIN
+    }
+    fn runs(self, each: fn(usize, usize))
+    {
+        var start = usize.MAX
+        for g in 0..self.bits.len * 64 {
+            let is_set = self.bits[g / 64] >> g as u32 % 64 & 1 == 1
+            if is_set && start == usize.MAX { start = g }
+            if !is_set && start != usize.MAX {
+                each(self.base + start * GRAIN, self.base + g * GRAIN)
+                start = usize.MAX
+            }
+        }
+        if start != usize.MAX { each(self.base + start * GRAIN, self.base + self.bits.len * 64 * GRAIN) }
+    }
+}
+
+pub struct Collector {
+    words: Vec<u64>
+    longs: Vec<(usize, u64)> = []
+    text: Marks
+    window: Marks
+    window_from: usize = 0
+    fixed: usize
+}
+
+impl Collector {
+    pub fn begin(h: Heap) -> Collector
+        needs Alloc
+    {
+        var words: Vec<u64> = Vec.with_capacity(h.fixed.words + h.words.len / 4)
+        words.extend(h.words[..h.fixed.words])
+        Collector { words: move words, text: Marks.over(h.fixed.text, h.text.len), window: Marks.over(h.shift, h.window.len + h.shift), fixed: h.fixed.words }
+    }
+
+    pub fn move_all(mut self, mut h: Heap, mut roots: [u64])
+        needs Alloc
+    {
+        for mut v in mut roots { v = self.moved(mut h, v) }
+    }
+
+    fn mark(mut self, kind: u64, from: usize, n: usize) {
+        if kind == TAG_TEXT {
+            self.text.mark(from, n)
+        } else if kind == TAG_RAW && from >= RAW_IN_TEXT {
+            self.text.mark(from - RAW_IN_TEXT, n)
+        } else {
+            self.window.mark(from, n)
+        }
+    }
+
+    fn moved(mut self, mut h: Heap, v: u64) -> u64
+        needs Alloc
+    {
+        let kind = tag(v)
+        if kind < TAG_LITERAL || kind == TAG_LITERAL + 1 { return v }
+        if kind == TAG_LITERAL {
+            let at = (v & PLACE) as usize
+            if at < self.fixed { return v }
+            if h.words[at + 1] >> 48 == MOVED >> 48 { return TAG_LITERAL << 48 | h.words[at + 1] & PLACE }
+            let to = self.words.len
+            self.words.push(h.words[at])
+            self.words.push(h.words[at + 1])
+            h.words[at + 1] = MOVED | to as u64
+            return TAG_LITERAL << 48 | to as u64
+        }
+        if kind < TAG_ARRAY {
+            let at = (v & PLACE) as usize >> 12
+            let n = v as usize & LONG
+            if n != LONG {
+                self.mark(kind, at, n)
+                return v
+            }
+            if at < self.fixed { return v }
+            if h.words[at + 1] & MOVED != 0 { return kind << 48 | (h.words[at + 1] & ~MOVED) << 12 | LONG as u64 }
+            let to = self.words.len
+            let (from, len) = (h.words[at], h.words[at + 1])
+            self.words.push(from)
+            self.words.push(len)
+            self.longs.push((to, kind))
+            h.words[at + 1] = MOVED | to as u64
+            self.mark(kind, from as usize, len as usize)
+            return kind << 48 | to as u64 << 12 | LONG as u64
+        }
+        let at = (v & PLACE) as usize
+        if at < self.fixed { return v }
+        let head = h.words[at]
+        if head & MOVED != 0 { return v & ~PLACE | head & PLACE }
+        let to = self.words.len
+        let n = head as u32 as usize
+        self.words.push(n as u64 << 32 | n as u64)
+        if kind == TAG_OBJECT {
+            self.words.push(0)
+            self.words.extend(h.words[at + 2..at + 2 + 2 * n])
+        } else {
+            self.words.extend(h.words[at + 1..at + 1 + n])
+        }
+        h.words[at] = MOVED | to as u64
+        v & ~PLACE | to as u64
+    }
+
+    pub fn finish_words(mut self, mut h: Heap)
+        needs Alloc
+    {
+        var i = self.fixed
+        while i < self.words.len {
+            let v = self.words[i]
+            if tag(v) >= TAG_LITERAL { self.words[i] = self.moved(mut h, v) }
+            i += 1
+        }
+        let base = h.fixed.text
+        let spare = (GRAIN - (h.text.len - base) % GRAIN) % GRAIN
+        h.text.resize(h.text.len + spare, 0)
+        self.window_from = base + self.text.count()
+        let window_len = self.window.count()
+        var to = base
+        self.text.runs(|from, end| {
+            let end = min(end, h.text.len)
+            if from != to { h.text.copy_within(from, end - from, to) }
+            to += end - from
+        })
+        h.text.truncate(self.window_from)
+        h.text.reserve(window_len)
+        self.window.runs(|from, end| {
+            let last = min(end, h.window.len + h.shift)
+            h.text.extend(h.window[from - h.shift..last - h.shift])
+            h.text.resize(h.text.len + (end - last) % GRAIN, 0)
+        })
+        for (at, kind) in self.longs {
+            let from = self.words[at] as usize
+            self.words[at] = self.place(kind, from) as u64
+        }
+        for i in self.fixed..self.words.len {
+            let v = self.words[i]
+            if tag(v) >= TAG_LITERAL { self.words[i] = self.settled(v) }
+        }
+    }
+
+    fn place(self, kind: u64, from: usize) -> usize {
+        if kind == TAG_TEXT { return if from < self.text.base { from } else { self.text.base + self.text.moved(from) } }
+        if kind == TAG_WINDOW { return self.window_from + self.window.moved(from) }
+        if from < RAW_IN_TEXT { return RAW_IN_TEXT + self.window_from + self.window.moved(from) }
+        let from = from - RAW_IN_TEXT
+        RAW_IN_TEXT + (if from < self.text.base { from } else { self.text.base + self.text.moved(from) })
+    }
+
+    fn settled(self, v: u64) -> u64 {
+        let kind = tag(v)
+        if kind < TAG_RAW || kind >= TAG_ARRAY { return v }
+        let n = v as usize & LONG
+        let at = (v & PLACE) as usize >> 12
+        let to = if kind == TAG_RAW { TAG_RAW } else { TAG_TEXT }
+        if n == LONG || n == 0 { return to << 48 | v & PLACE }
+        to << 48 | self.place(kind, at) as u64 << 12 | n as u64
+    }
+
+    pub fn settle_all(self, mut roots: [u64]) {
+        for mut v in mut roots { v = self.settled(v) }
+    }
+
+    pub fn finish(move self, mut h: Heap)
+        needs Alloc
+    {
+        let Collector { words, .. } = move self
+        h.words = move words
+        h.limit = (1 << 18) + h.words.len * 4
+        h.text_limit = (1 << 22) + h.text.len * 2
+        h.refers = false
+        h.shift = 0
+        h.wants_room = false
+    }
+}
