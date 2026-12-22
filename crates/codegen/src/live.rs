@@ -5,6 +5,7 @@ pub const FAR: u32 = 1_000_000;
 pub const LOOP_EXIT: u32 = 50_000;
 pub const CALL: u32 = 2_000;
 pub const NEVER: u32 = u32::MAX;
+const MOST_CARRIED: u32 = 256;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LiveIn {
@@ -65,11 +66,13 @@ impl Live {
                 *d = if d.is_none() { b } else { fl.intersect(*d, b) };
             }
         }
+        let mut carried = vec![0u32; fl.loops.len()];
         for v in 0..nv {
             if f.vregs.raw[v].is_remat() && def_block[v].is_some() {
                 let mut d = def_block[v];
                 let mut l = fl.loop_of[d];
-                while l != NO_LOOP {
+                while l != NO_LOOP && carried[l as usize] < MOST_CARRIED {
+                    carried[l as usize] += 1;
                     let lp = fl.loops[l as usize];
                     let h = MBlock(lp.start);
                     if fl.dominates(h, d) {
