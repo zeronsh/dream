@@ -1,0 +1,59 @@
+error[E0508]: `socket` is linear and is not consumed on every path
+ --> tests/fail/sockets_that_leak.dream:7:9
+  |
+7 |     let socket = Net.connect(Address.local(80))?
+  |         ^^^^^^
+8 |     Net.write_all(socket, b"hello")?
+  |     -------------------------------- still there when this path ends
+  = consume `socket` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `socket` is linear and is not consumed on every path
+  --> tests/fail/sockets_that_leak.dream:15:9
+   |
+15 |     let socket = Net.connect(Address.local(80))?
+   |         ^^^^^^
+16 |     Net.write_all(socket, b"hello")?
+   |     -------------------------------- still there when this path ends
+   = consume `socket` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `listener` is linear and is not consumed on every path
+  --> tests/fail/sockets_that_leak.dream:24:9
+   |
+24 |     let listener = Net.listen(Address.local(0))?
+   |         ^^^^^^^^
+25 |     let peer = Net.accept(listener)?
+   |                --------------------- still there when this path ends
+   = consume `listener` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `socket` was moved and can no longer be used
+  --> tests/fail/sockets_that_leak.dream:35:19
+   |
+34 |     Net.close(move socket)
+   |                    ------ `socket` moved here
+35 |     Net.write_all(socket, b"hello")?
+   |                   ^^^^^^
+   = `Socket` is linear: it is consumed exactly once
+
+error[E0502]: `tasks` points into memory that no longer exists
+  --> tests/fail/sockets_that_leak.dream:44:26
+   |
+44 |     Io.scope(|mut tasks| {
+   |                          ^
+45 |         let peer = Net.accept(listener)?
+46 |         tasks.spawn(|| Net.write_all(peer, b"hello")?)
+   |         ----------------------------------------------
+   |         |           |
+   |         |           `tasks` points into `peer` since here
+   |         `peer` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0508]: `peer` is linear and is not consumed on every path
+  --> tests/fail/sockets_that_leak.dream:45:13
+   |
+45 |         let peer = Net.accept(listener)?
+   |             ^^^^
+46 |         tasks.spawn(|| Net.write_all(peer, b"hello")?)
+   |         ---------------------------------------------- still there when this path ends
+   = consume `peer` on this path too, or right after creating it write `defer` with the call that consumes it
+
+6 errors; `dream explain E0508` tells more

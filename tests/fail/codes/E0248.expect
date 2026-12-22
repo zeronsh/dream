@@ -1,0 +1,8 @@
+error[E0248]: `Full` could mean `Disk.Full` or `Queue.Full`
+  --> tests/fail/codes/E0248.dream:21:13
+   |
+21 |         Err(Full) => {}
+   |             ^^^^
+   = write the one you mean, with its type; `A.X | B.X` matches both
+
+1 error; `dream explain E0248` tells more
