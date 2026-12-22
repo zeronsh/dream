@@ -768,6 +768,7 @@ std.pattern.Matcher.run_forward: inside(table, state as usize + ptr_load(ptr_add
 std.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
 std.pattern.Matcher.run_forward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize), 1)
 std.pattern.put: inside(into.spare(), 1)
+std.patternexact.put: inside(into.spare(), 1)
 std.patternliterals.Finder.next_masked: inside(p, at)
 std.patternliterals.Finder.next_masked: ready(ptr_add(p, at), N)
 std.patternliterals.Finder.next_pair: inside(p, at + pair.first_at)

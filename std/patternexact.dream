@@ -1,0 +1,826 @@
+use std.option.Option
+use std.patternsteps.{Program, decode, decode_before, holds, width_of, word_map}
+use std.patternsyntax.{FOREVER, Look, Options, Part, PatternError, Tree, parse}
+use std.unicode.{fold_table, letter_in}
+use std.vec.Vec
+
+const UNSET: usize = usize.MAX
+const MOST_ACTS: usize = 200_000
+const PLAIN_STEPS: usize = 4096
+const MOST_STEPS: usize = 20_000_000
+const MOST_WORDS: usize = 1 << 21
+const MOST_POINTS: usize = 1 << 20
+const WAYS: usize = 257
+const NOBODY: u32 = u32.MAX
+const MOST_TABLES: usize = 1024
+const MOST_LOOKED_AT: u32 = 256
+
+enum Act {
+    Accept
+    Never
+    Byte { byte: u8, back: bool, next: u32 }
+    Char { char: u32, back: bool, next: u32 }
+    Bytes { set: u32, back: bool, next: u32 }
+    Chars { set: u32, back: bool, next: u32 }
+    Split { first: u32, second: u32, ways: u32 }
+    Run(u32)
+    Look { look: Look, unicode: bool, next: u32 }
+    Mark { slot: u32, next: u32 }
+    Moved { slot: u32, again: u32, out: u32 }
+    Keep { next: u32 }
+    Back { group: u32, fold: bool, unicode: bool, back: bool, next: u32 }
+    Around { start: u32, negated: bool, next: u32 }
+    Atomic { start: u32, next: u32 }
+}
+
+struct Run {
+    set: u32
+    wide: bool
+    least: u32
+    most: u32
+    plain: u32
+    next: u32
+    after: u32
+}
+
+pub struct Exact {
+    acts: Vec<Act>
+    sets: Vec<Vec<(u32, u32)>>
+    runs: Vec<Run>
+    members: Vec<u8>
+    ways: Vec<u8>
+    starts: u32
+    groups: Vec<u32>
+    start: u32
+    slots: usize
+    remembers: bool
+    kinds: Program
+    letters: Vec<(u32, u32)>
+    line_by_line: bool
+}
+
+@derive(Eq)
+enum Does {
+    Goes
+    Gives
+    Restores
+    Fails
+}
+
+struct Point {
+    act: u32
+    does: Does
+    at: usize
+    low: usize
+}
+
+struct Known {
+    set: u32 = NOBODY
+    from: usize = 0
+    to: usize = 0
+}
+
+pub struct Trail {
+    points: Vec<Point>
+    slots: Vec<usize>
+    failed: Vec<u64>
+    noted: bool
+    known: Known
+    steps: usize
+    pub gave_up: bool
+}
+
+struct Maker {
+    tree: Tree
+    acts: Vec<Act>
+    runs: Vec<Run>
+    slots: usize
+    back: bool
+}
+
+pub fn exact_of(move tree: Tree, line_end: u8) -> Exact
+    needs Alloc
+    fails PatternError
+{
+    let count = tree.names.len * 2
+    let line_by_line = tree.line_end is Some(_)
+    let root = tree.root
+    var maker = Maker { tree: move tree, acts: [Accept], runs: [], slots: count, back: false }
+    let start = maker.part(root, 0)?
+    var wide = false
+    var remembers = true
+    var folds = false
+    for act in maker.acts {
+        match act {
+            Look { unicode, .. } => wide = wide || unicode
+            Back { fold, .. } => {
+                remembers = false
+                folds = folds || fold
+            }
+            _ => {}
+        }
+    }
+    var ways: Vec<u8> = [3; WAYS]
+    for i in 0..maker.acts.len {
+        if maker.acts[i] is Split { first, second, .. } {
+            let table = maker.ways_of(first, Some(second), mut ways)
+            maker.acts[i] = Split { first, second, ways: table }
+        }
+    }
+    for i in 0..maker.runs.len {
+        maker.runs[i].after = maker.ways_of(maker.runs[i].next, None, mut ways)
+    }
+    let starts = maker.ways_of(start, None, mut ways)
+    let members = members_of(maker.tree.sets)
+    Exact {
+        acts: take(mut maker.acts),
+        runs: take(mut maker.runs),
+        members: move members,
+        ways: move ways,
+        starts,
+        sets: take(mut maker.tree.sets),
+        groups: take(mut maker.tree.groups),
+        start,
+        slots: maker.slots,
+        remembers,
+        kinds: Program {
+            wide_looks: wide,
+            words: if wide { word_map() } else { [] },
+            line_end
+        },
+        letters: if folds { fold_table() } else { [] },
+        line_by_line
+    }
+}
+
+impl Maker {
+    fn add(mut self, act: Act) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        if self.acts.len >= MOST_ACTS {
+            fail PatternError { trouble: TooLarge, from: 0, to: 0 }
+        }
+        self.acts.push(act)
+        (self.acts.len - 1) as u32
+    }
+
+    fn part(mut self, index: u32, next: u32) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        let back = self.back
+        match self.tree.parts[index as usize] {
+            Empty => next
+            Never => self.add(Never)?
+            Byte(byte) => self.add(Byte { byte, back, next })?
+            Char(c) => if c < 128 {
+                self.add(Byte { byte: c as u8, back, next })?
+            } else {
+                self.add(Char { char: c, back, next })?
+            }
+            Bytes(set) => self.add(Bytes { set, back, next })?
+            Chars(set) => self.add(Chars { set, back, next })?
+            Look(look, unicode) => {
+                let wide =
+                    !(look is Start | End | LineStart | LineEnd | LineStartCrlf | LineEndCrlf)
+                self.add(Look { look, unicode: unicode && wide, next })?
+            }
+            Sequence(first, count) => {
+                var to = next
+                for i in 0..count {
+                    let at = if back { first + i } else { first + count - 1 - i }
+                    let item = self.tree.children[at as usize]
+                    to = self.part(item, to)?
+                }
+                to
+            }
+            Choice(first, count) => {
+                var to = NOBODY
+                for i in 0..count {
+                    let item = self.tree.children[(first + count - 1 - i) as usize]
+                    let way = self.part(item, next)?
+                    to = if to == NOBODY {
+                        way
+                    } else {
+                        self.add(Split { first: way, second: to, ways: 0 })?
+                    }
+                }
+                to
+            }
+            Repeat { inner, least, most, lazy } => self.repeat(inner, least, most, lazy, next)?
+            Group(inner, index) => {
+                let (opens, closes) = if back {
+                    (index * 2 + 1, index * 2)
+                } else {
+                    (index * 2, index * 2 + 1)
+                }
+                let end = self.add(Mark { slot: closes, next })?
+                let body = self.part(inner, end)?
+                self.add(Mark { slot: opens, next: body })?
+            }
+            Around { inner, ahead, negated } => {
+                self.back = !ahead
+                let end = self.add(Accept)?
+                let start = self.part(inner, end)?
+                self.back = back
+                self.add(Around { start, negated, next })?
+            }
+            Atomic(inner) => {
+                let end = self.add(Accept)?
+                let start = self.part(inner, end)?
+                self.add(Atomic { start, next })?
+            }
+            Back { group, fold, unicode } => self.add(Back { group, fold, unicode, back, next })?
+            Keep => self.add(Keep { next })?
+        }
+    }
+
+    fn repeat(mut self, inner: u32, least: u32, most: u32, lazy: bool, next: u32) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        var to = next
+        if most == FOREVER {
+            let hub = self.add(Never)?
+            if self.can_be_empty(inner) {
+                let slot = self.slots as u32
+                self.slots += 1
+                let check = self.add(Moved { slot, again: hub, out: next })?
+                let body = self.part(inner, check)?
+                let enter = self.add(Mark { slot, next: body })?
+                self.acts[hub as usize] = split(enter, next, lazy)
+            } else {
+                let body = self.part(inner, hub)?
+                self.acts[hub as usize] = split(body, next, lazy)
+            }
+            to = hub
+        } else {
+            for _ in least..most {
+                let body = self.part(inner, to)?
+                to = self.add(split(body, next, lazy))?
+            }
+        }
+        for _ in 0..least { to = self.part(inner, to)? }
+        if lazy || self.back || most < 2 { return to }
+        let (set, wide) = match self.tree.parts[inner as usize] {
+            Bytes(set) => (set, false)
+            Chars(set) => (set, true)
+            Byte(byte) => {
+                self.tree.sets.push([(byte as u32, byte as u32)])
+                ((self.tree.sets.len - 1) as u32, false)
+            }
+            _ => return to
+        }
+        self.runs.push(Run { set, wide, least, most, plain: to, next, after: 0 })
+        self.add(Run((self.runs.len - 1) as u32))?
+    }
+
+    fn ways_of(self, first: u32, second: Option<u32>, mut ways: Vec<u8>) -> u32
+        needs Alloc
+    {
+        if ways.len >= MOST_TABLES * WAYS { return 0 }
+        var table = [0u8; WAYS]
+        var left = MOST_LOOKED_AT
+        if !self.begins(first, 1, mut table, mut left) { for mut b in mut table { b |= 1 } }
+        if second is Some(act) {
+            left = MOST_LOOKED_AT
+            if !self.begins(act, 2, mut table, mut left) { for mut b in mut table { b |= 2 } }
+        }
+        ways.extend(table[..])
+        (ways.len / WAYS - 1) as u32
+    }
+
+    fn begins(self, act: u32, bit: u8, mut table: [u8], mut left: u32) -> bool {
+        if left == 0 { return false }
+        left -= 1
+        match self.acts[act as usize] {
+            Never => true
+            Byte { byte, back: false, .. } => {
+                table[byte as usize] |= bit
+                true
+            }
+            Char { back: false, .. } => {
+                for mut b in mut table[128..256] { b |= bit }
+                true
+            }
+            Bytes { set, back: false, .. } => {
+                mark(self.tree.sets[set as usize], false, bit, mut table)
+                true
+            }
+            Chars { set, back: false, .. } => {
+                mark(self.tree.sets[set as usize], true, bit, mut table)
+                true
+            }
+            Run(which) => {
+                let run = self.runs[which as usize]
+                mark(self.tree.sets[run.set as usize], run.wide, bit, mut table)
+                run.least > 0 || self.begins(run.next, bit, mut table, mut left)
+            }
+            Split { first, second, .. } => self.begins(first, bit, mut table, mut left) &&
+                self.begins(second, bit, mut table, mut left)
+            Moved { again, out, .. } => self.begins(again, bit, mut table, mut left) &&
+                self.begins(out, bit, mut table, mut left)
+            Look { next, .. } | Mark { next, .. } | Keep { next } | Around { next, .. } =>
+                self.begins(next, bit, mut table, mut left)
+            _ => false
+        }
+    }
+
+    fn can_be_empty(self, index: u32) -> bool {
+        match self.tree.parts[index as usize] {
+            Empty | Look(_, _) | Around { .. } | Back { .. } | Keep => true
+            Never | Byte(_) | Char(_) | Bytes(_) | Chars(_) => false
+            Sequence(first, count) =>
+                self.tree.items(first, count).iter().all(|i| self.can_be_empty(i))
+            Choice(first, count) =>
+                self.tree.items(first, count).iter().any(|i| self.can_be_empty(i))
+            Repeat { inner, least, .. } => least == 0 || self.can_be_empty(inner)
+            Group(inner, _) | Atomic(inner) => self.can_be_empty(inner)
+        }
+    }
+}
+
+fn split(body: u32, next: u32, lazy: bool) -> Act {
+    if lazy {
+        Split { first: next, second: body, ways: 0 }
+    } else {
+        Split { first: body, second: next, ways: 0 }
+    }
+}
+
+fn mark(set: [(u32, u32)], wide: bool, bit: u8, mut table: [u8]) {
+    let edge: u32 = if wide { 127 } else { 255 }
+    for (low, high) in set {
+        if low <= edge { for b in low..=min(high, edge) { table[b as usize] |= bit } }
+        if high > edge { for b in edge + 1..256 { table[b as usize] |= bit } }
+    }
+}
+
+fn members_of(sets: Vec<Vec<(u32, u32)>>) -> Vec<u8>
+    needs Alloc
+{
+    let count = min(sets.len, MOST_TABLES)
+    var out: Vec<u8> = [0; (count + 1) * 256]
+    for i in 0..count { mark(sets[i], false, 1, mut out[i * 256..i * 256 + 256]) }
+    out[count * 256..].fill(2)
+    out
+}
+
+fn has(set: [(u32, u32)], c: u32) -> bool {
+    if set.len < 8 {
+        for (low, high) in set { if low <= c && c <= high { return true } }
+        return false
+    }
+    var (low, high) = (0usize, set.len)
+    while low < high {
+        let middle = low + (high - low) / 2
+        if set[middle].1 < c { low = middle + 1 } else { high = middle }
+    }
+    low < set.len && set[low].0 <= c
+}
+
+fn same_letter(letters: [(u32, u32)], a: u32, b: u32, unicode: bool) -> bool {
+    if a == b { return true }
+    if a < 128 && b < 128 { return a | 32 == b | 32 && (a | 32) -% 97 < 26 }
+    unicode && letter_in(letters, a) == letter_in(letters, b)
+}
+
+fn put<T: Copy>(mut into: Vec<T>, value: T) -> bool {
+    let n = into.len
+    if n >= into.cap { return false }
+    into.spare().store(value)
+    into.set_len(n + 1)
+    true
+}
+
+impl Exact {
+    @inline
+    fn way(self, table: u32, text: [u8], at: usize) -> u8 {
+        self.ways[table as usize * WAYS + if at < text.len { text[at] as usize } else { 256 }]
+    }
+
+    @inline
+    fn is_in(self, set: u32, byte: u8) -> bool {
+        let kind = self.members[min(set as usize, self.members.len / 256 - 1) * 256 + byte as usize]
+        kind == 1 || kind == 2 && has(self.sets[set as usize], byte as u32)
+    }
+
+    fn stretch(self, run: Run, text: [u8], from: usize, known: Known) -> Option<(usize, usize)> {
+        let start = min(run.set as usize, self.members.len / 256 - 1) * 256
+        let members = self.members[start..start + 256]
+        var (low, at) = (from, from)
+        var count = 0u32
+        while count < run.most && at < text.len {
+            if count == run.least {
+                low = at
+                if run.most == FOREVER &&
+                    known.set == run.set &&
+                    known.from <= at &&
+                    at < known.to
+                {
+                    return Some((low, known.to))
+                }
+            }
+            let byte = text[at]
+            if byte < 128 || !run.wide {
+                let kind = members[byte as usize]
+                if kind == 0 || kind == 2 && !has(self.sets[run.set as usize], byte as u32) {
+                    break
+                }
+                at += 1
+            } else {
+                let Some((c, n)) = decode(text, at) else { break }
+                if !has(self.sets[run.set as usize], c) { break }
+                at += n
+            }
+            count += 1
+        }
+        if count < run.least { return None }
+        Some((if count == run.least { at } else { low }, at))
+    }
+}
+
+fn step_back(text: [u8], wide: bool, low: usize, from: usize) -> usize {
+    var at = from - 1
+    if wide { while at > low && text[at] & 0xc0 == 0x80 { at -= 1 } }
+    at
+}
+
+impl Trail {
+    pub fn new(exact: Exact) -> Trail
+        needs Alloc
+    {
+        Trail {
+            points: Vec.with_capacity(MOST_POINTS),
+            slots: [UNSET; exact.slots],
+            failed: if exact.remembers { Vec.with_capacity(MOST_WORDS) } else { [] },
+            noted: false,
+            known: Known {},
+            steps: 0,
+            gave_up: false
+        }
+    }
+
+    pub fn find(mut self, exact: Exact, text: [u8], from: usize, mut into: [usize]) -> bool {
+        self.noted = false
+        self.known = Known {}
+        self.steps = 0
+        self.slots.fill(UNSET)
+        self.points.clear()
+        var at = from
+        while at <= text.len {
+            if exact.way(exact.starts, text, at) & 1 == 0 {
+                at += 1
+                continue
+            }
+            if self.run(exact, text, exact.start, at) is Some(end) {
+                into.fill(UNSET)
+                let start = if self.slots[0] == UNSET { at } else { self.slots[0] }
+                for i in 2..min(into.len, exact.groups.len * 2) { into[i] = self.slots[i] }
+                if into.len > 1 {
+                    into[0] = min(start, end)
+                    into[1] = end
+                }
+                return true
+            }
+            if self.gave_up { return false }
+            at += 1
+            while at < text.len && text[at] & 0xc0 == 0x80 { at += 1 }
+        }
+        false
+    }
+
+    fn bit(self, exact: Exact, act: u32, at: usize) -> usize { at * exact.acts.len + act as usize }
+
+    fn note_from_now(mut self, exact: Exact, text: [u8]) {
+        let words = (text.len + 1) * exact.acts.len / 64 + 1
+        if words > MOST_WORDS { return }
+        self.failed.clear()
+        for _ in 0..words { put(mut self.failed, 0) }
+        self.noted = true
+    }
+
+    fn run(mut self, exact: Exact, text: [u8], from: u32, start: usize) -> Option<usize> {
+        let floor = self.points.len
+        var act = from
+        var at = start
+        loop {
+            self.steps += 1
+            if self.steps == PLAIN_STEPS && exact.remembers { self.note_from_now(exact, text) }
+            if self.steps > MOST_STEPS && !self.noted { self.gave_up = true }
+            if self.gave_up { return None }
+            var next = NOBODY
+            match exact.acts[act as usize] {
+                Accept => {
+                    self.keep_restores(floor)
+                    return Some(at)
+                }
+                Never => {}
+                Byte { byte, back, next: to } => {
+                    if back {
+                        if at > 0 && text[at - 1] == byte { at -= 1; next = to }
+                    } else if at < text.len && text[at] == byte {
+                        at += 1
+                        next = to
+                    }
+                }
+                Char { char, back, next: to } => {
+                    let found = if back { decode_before(text, at) } else { decode(text, at) }
+                    if found is Some((c, n)) && c == char {
+                        at = if back { at - min(n, at) } else { at + n }
+                        next = to
+                    }
+                }
+                Bytes { set, back, next: to } => {
+                    if back {
+                        if at > 0 && exact.is_in(set, text[at - 1]) {
+                            at -= 1
+                            next = to
+                        }
+                    } else if at < text.len && exact.is_in(set, text[at]) {
+                        at += 1
+                        next = to
+                    }
+                }
+                Chars { set, back, next: to } => if !back && at < text.len && text[at] < 128 {
+                    if exact.is_in(set, text[at]) {
+                        at += 1
+                        next = to
+                    }
+                } else {
+                    let found = if back { decode_before(text, at) } else { decode(text, at) }
+                    if found is Some((c, n)) && has(exact.sets[set as usize], c) {
+                        at = if back { at - min(n, at) } else { at + n }
+                        next = to
+                    }
+                }
+                Split { first, second, ways } => {
+                    let way = exact.way(ways, text, at)
+                    if self.noted {
+                        let bit = self.bit(exact, act, at)
+                        if way != 0 && self.failed[bit >> 6] >> (bit & 63) as u32 & 1 == 0 {
+                            self.push(act, Fails, at)
+                            self.push(second, Goes, at)
+                            next = first
+                        }
+                    } else if way == 3 {
+                        self.push(second, Goes, at)
+                        next = first
+                    } else if way == 1 {
+                        next = first
+                    } else if way == 2 {
+                        next = second
+                    }
+                }
+                Run(which) => {
+                    let run = exact.runs[which as usize]
+                    if self.noted {
+                        next = run.plain
+                    } else if exact.stretch(run, text, at, self.known) is Some((low, end)) {
+                        if run.most == FOREVER {
+                            self.known = Known { set: run.set, from: at, to: end }
+                        }
+                        self.steps += (end - at) / 16
+                        if self.give(exact, text, act, low, end) is Some(place) {
+                            at = place
+                            next = run.next
+                        }
+                    }
+                }
+                Look { look, unicode, next: to } => {
+                    let kinds = exact.kinds
+                    if holds(
+                        look,
+                        unicode,
+                        kinds.kind_before(text, at),
+                        kinds.kind_after(text, at)
+                    ) {
+                        next = to
+                    }
+                }
+                Mark { slot, next: to } => {
+                    self.set_slot(slot, at)
+                    next = to
+                }
+                Moved { slot, again, out } => {
+                    next = if self.slots[slot as usize] == at { out } else { again }
+                }
+                Keep { next: to } => {
+                    self.set_slot(0, at)
+                    next = to
+                }
+                Back { group, fold, unicode, back, next: to } => {
+                    let (a, b) = (
+                        self.slots[group as usize * 2],
+                        self.slots[group as usize * 2 + 1]
+                    )
+                    if a <= b && b <= text.len {
+                        if repeated(
+                            exact.letters,
+                            text,
+                            text[a..b],
+                            at,
+                            fold,
+                            unicode,
+                            back
+                        ) is Some(place) {
+                            at = place
+                            next = to
+                        }
+                    }
+                }
+                Around { start: inner, negated, next: to } => {
+                    let below = self.points.len
+                    let found = self.run(exact, text, inner, at) is Some(_)
+                    if self.gave_up { return None }
+                    if found && negated { self.undo(below) }
+                    if found != negated { next = to }
+                }
+                Atomic { start: inner, next: to } => {
+                    if self.run(exact, text, inner, at) is Some(place) {
+                        at = place
+                        next = to
+                    }
+                    if self.gave_up { return None }
+                }
+            }
+            if next != NOBODY {
+                act = next
+                continue
+            }
+            loop {
+                if self.points.len <= floor { return None }
+                let Some(point) = self.points.pop() else { return None }
+                match point.does {
+                    Restores => self.slots[point.act as usize] = point.at
+                    Fails => {
+                        let bit = self.bit(exact, point.act, point.at)
+                        self.failed[bit >> 6] |= 1u64 << (bit & 63) as u32
+                    }
+                    Gives => {
+                        if exact.acts[point.act as usize] is Run(which) {
+                            if self.give(
+                                exact,
+                                text,
+                                point.act,
+                                point.low,
+                                point.at
+                            ) is Some(place) {
+                                act = exact.runs[which as usize].next
+                                at = place
+                                break
+                            }
+                        }
+                    }
+                    Goes => {
+                        act = point.act
+                        at = point.at
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    @inline
+    fn push(mut self, act: u32, does: Does, at: usize, low: usize = 0) {
+        if !put(mut self.points, Point { act, does, at, low }) { self.gave_up = true }
+    }
+
+    fn give(mut self, exact: Exact, text: [u8], act: u32, low: usize, end: usize) -> Option<usize> {
+        let Run(which) = exact.acts[act as usize] else { return None }
+        let run = exact.runs[which as usize]
+        var at = end
+        while exact.way(run.after, text, at) & 1 == 0 {
+            if at <= low { return None }
+            at = step_back(text, run.wide, low, at)
+        }
+        if at > low { self.push(act, Gives, step_back(text, run.wide, low, at), low) }
+        Some(at)
+    }
+
+    fn set_slot(mut self, slot: u32, at: usize) {
+        let before = self.slots[slot as usize]
+        self.push(slot, Restores, before)
+        self.slots[slot as usize] = at
+    }
+
+    fn keep_restores(mut self, floor: usize) {
+        var kept = floor
+        for i in floor..self.points.len {
+            if self.points[i].does is Restores {
+                self.points[kept] = self.points[i]
+                kept += 1
+            }
+        }
+        self.points.truncate(kept)
+    }
+
+    fn undo(mut self, floor: usize) {
+        while self.points.len > floor {
+            let Some(point) = self.points.pop() else { return }
+            if point.does is Restores { self.slots[point.act as usize] = point.at }
+        }
+    }
+}
+
+fn repeated(
+    letters: [(u32, u32)],
+    text: [u8],
+    wanted: [u8],
+    at: usize,
+    fold: bool,
+    unicode: bool,
+    back: bool
+) -> Option<usize> {
+    if !fold {
+        if back {
+            if at < wanted.len || text[at - wanted.len..at] != wanted { return None }
+            return Some(at - wanted.len)
+        }
+        if text.len - at < wanted.len || text[at..at + wanted.len] != wanted { return None }
+        return Some(at + wanted.len)
+    }
+    var place = at
+    if back {
+        var i = wanted.len
+        while i > 0 {
+            let (a, n) = decode_before(wanted, i)?
+            let (b, m) = decode_before(text, place)?
+            if !same_letter(letters, a, b, unicode) { return None }
+            i -= n
+            place -= m
+        }
+        return Some(place)
+    }
+    var i = 0usize
+    while i < wanted.len {
+        let (a, n) = decode(wanted, i)?
+        let (b, m) = decode(text, place)?
+        if !same_letter(letters, a, b, unicode) { return None }
+        i += n
+        place += m
+    }
+    Some(place)
+}
+
+fn found(pattern: str, text: str) -> Vec<str>
+    needs Alloc
+    fails PatternError
+{
+    let tree = parse([pattern], Options { perl: true })?
+    let exact = exact_of(move tree, 10)?
+    var trail = Trail.new(exact)
+    var slots: Vec<usize> = [0; exact.groups.len * 2]
+    var out: Vec<str> = []
+    if trail.find(exact, text.bytes(), 0, mut slots) {
+        for i in 0..exact.groups.len {
+            out.push(if slots[i * 2] == UNSET { "-" } else { text[slots[i * 2]..slots[i * 2 + 1]] })
+        }
+    }
+    out
+}
+
+test "what a pattern of Perl finds" {
+    for (pattern, text, wanted) in [
+        (r"foo(?=bar)", "foo foobar", "foo"),
+        (r"foo(?!bar)\w+", "foobar foobaz", "foobaz"),
+        (r"(?<=\$)\d+", "12 $34", "34"),
+        (r"(?<!\$)\b\d+", "$34 12", "12"),
+        (r"(\w)\1", "abccd", "cc,c"),
+        (r"(?i)(ab)\1", "xabAB", "abAB,ab"),
+        (r"(?i)(é)\1", "Éé", "Éé,É"),
+        (r"(?<n>a+)b\k<n>c", "aabaabac", "abac,a"),
+        (r"(?'n'a)\g{n}\g1\g{-1}", "aaaa", "aaaa,a"),
+        (r"(?>a+)ab", "aaab", ""),
+        (r"a++b", "aaab", "aaab"),
+        (r"a*+a", "aaa", ""),
+        (r"foo\Kbar", "foobar", "bar"),
+        (r"(a*)*b", "aaab", "aaab,"),
+        (r"(a|b)*?c", "abac", "abac,a"),
+        (r"(?=(\w+))\1:", "ab:", "ab:,ab"),
+        (r"\Qa.b\E+", "a.bb", "a.bb"),
+        (r"[[:digit:]\]]+", "x1]", "1]"),
+        (r"[a&&b]+", "&a&", "&a&"),
+        (r"(?<=a(?=b))b", "ab", "b"),
+        (r"(?<=(\w)x)y", "axy", "y,a"),
+        (r"x{a}", "x\{a\}", "x\{a\}"),
+        (r"^(?!.*foo).*$", "a bar", "a bar"),
+        (r"(?:(a)|b)\1", "ba bb aa", "aa,a"),
+        (r"(?#note)a\x41\101\o{101}", "aAAA", "aAAA"),
+        (r"\R\h", "a\r\n b", "\r\n "),
+        (r"((a)|(b))+", "ab", "ab,b,a,b")
+    ] {
+        let got = found(pattern, text) else { panic("{pattern} is refused") }
+        expect got.join(",") == wanted
+    }
+}
+
+test "a pattern of Perl ends in time" {
+    let text = "a".repeat(5000)
+    expect (try found(r"(?=a)(a*)*(a*)*(?!a)b", text)) is Ok([])
+    expect (try found("(a", "")) is Err(PatternError { trouble: UnclosedGroup, .. })
+    expect (try found(r"(a)\2", "")) is Err(PatternError { trouble: UnknownGroup, .. })
+    expect (try found(r"(?R)", "")) is Err(PatternError { trouble: NotOffered, .. })
+}

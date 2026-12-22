@@ -712,6 +712,58 @@ pub fn folded(ranges: [(u32, u32)], unicode: bool) -> Vec<(u32, u32)>
     all
 }
 
+pub fn fold_table() -> Vec<(u32, u32)>
+    needs Alloc
+{
+    let text = FOLDS.bytes()
+    var pairs: Vec<(u32, u32)> = [(0x212a, 75), (0x17f, 83)]
+    for c in 65..91u32 { pairs.push((c, c + 32)) }
+    var at = 0usize
+    var start = 0u32
+    while at < text.len {
+        start +%= number(text, mut at)
+        let shape = number(text, mut at)
+        let shift = number(text, mut at)
+        for i in 0..=shape >> 1 {
+            let c = start +% (i << (shape & 1))
+            pairs.push((c, if shift & 1 == 1 { c -% (shift >> 1) } else { c +% (shift >> 1) }))
+        }
+    }
+    for i in 0..pairs.len { pairs.push((pairs[i].1, pairs[i].0)) }
+    pairs.sort()
+    var table: Vec<(u32, u32)> = []
+    for (c, _) in pairs { if table.len == 0 || table[table.len - 1].0 != c { table.push((c, c)) } }
+    for _ in 0..3 {
+        var i = 0usize
+        for (c, other) in pairs {
+            while table[i].0 != c { i += 1 }
+            table[i].1 = min(table[i].1, letter_in(table, other))
+        }
+    }
+    table
+}
+
+pub fn letter_in(table: [(u32, u32)], c: u32) -> u32 {
+    var (low, high) = (0usize, table.len)
+    while low < high {
+        let middle = low + (high - low) / 2
+        if table[middle].0 < c { low = middle + 1 } else { high = middle }
+    }
+    if low < table.len && table[low].0 == c { table[low].1 } else { c }
+}
+
+test "letters that differ only in case have one name in the table" {
+    let table = fold_table()
+    for c in 0..0x1f000u32 {
+        let name = letter_in(table, c)
+        for (from, to) in folded([(c, c)], true) {
+            for other in from..=to {
+                if letter_in(table, other) != name { panic("{c:x} {other:x}") }
+            }
+        }
+    }
+}
+
 fn other_case(c: u32, upper: bool) -> u32
     needs Alloc
 {

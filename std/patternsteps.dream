@@ -121,7 +121,7 @@ pub fn program_of(tree: Tree, backward: bool, marks: bool, line_end: u8 = 10) ->
 
 const MAPPED: u32 = 0x34000
 
-fn word_map() -> Vec<u64>
+pub fn word_map() -> Vec<u64>
     needs Alloc
 {
     var map: Vec<u64> = [0; (MAPPED / 64) as usize]
@@ -254,6 +254,9 @@ impl Builder {
                 self.choice(ways)?
             }
             Repeat { inner, least, most, lazy } => self.repeat(inner, least, most, lazy, next)?
+            Around { .. } | Back { .. } | Atomic(_) | Keep => {
+                fail PatternError { trouble: NotOffered, from: 0, to: 0 }
+            }
             Group(inner, index) => {
                 if !self.program.marks { return self.part(inner, next)? }
                 let end = self.program.add(Mark { slot: index * 2 + 1, next })?
@@ -312,14 +315,14 @@ impl Builder {
 
     fn can_be_empty(self, index: u32) -> bool {
         match self.tree.parts[index as usize] {
-            Empty | Look(_, _) => true
+            Empty | Look(_, _) | Around { .. } | Back { .. } | Keep => true
             Never | Byte(_) | Char(_) | Bytes(_) | Chars(_) => false
             Sequence(first, count) =>
                 self.tree.items(first, count).iter().all(|i| self.can_be_empty(i))
             Choice(first, count) =>
                 self.tree.items(first, count).iter().any(|i| self.can_be_empty(i))
             Repeat { inner, least, .. } => least == 0 || self.can_be_empty(inner)
-            Group(inner, _) => self.can_be_empty(inner)
+            Group(inner, _) | Atomic(inner) => self.can_be_empty(inner)
         }
     }
 

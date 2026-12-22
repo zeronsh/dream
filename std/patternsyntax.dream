@@ -30,6 +30,8 @@ pub enum Trouble {
     EndOfLine
     TooDeep
     TooLarge
+    UnknownGroup
+    NotOffered
 }
 
 @derive(Eq, Debug)
@@ -65,6 +67,8 @@ impl Display for Trouble {
             EndOfLine => "the line terminator is not allowed in a pattern"
             TooDeep => "exceeded the maximum number of nested parentheses/brackets"
             TooLarge => "the compiled pattern is too large"
+            UnknownGroup => "reference to a group that does not exist"
+            NotOffered => "recursion, conditions, callouts and verbs are not supported"
         })
     }
 }
@@ -91,6 +95,7 @@ pub struct Options {
     crlf: bool = false
     literal: bool = false
     longest: bool = false
+    perl: bool = false
     groups: bool = false
     whole: Whole = Anywhere
     line_end: Option<u8> = None
@@ -126,6 +131,10 @@ pub enum Part {
     Choice(u32, u32)
     Repeat { inner: u32, least: u32, most: u32, lazy: bool }
     Group(u32, u32)
+    Around { inner: u32, ahead: bool, negated: bool }
+    Back { group: u32, fold: bool, unicode: bool }
+    Atomic(u32)
+    Keep
 }
 
 pub const FOREVER: u32 = u32.MAX
@@ -135,7 +144,11 @@ pub struct Tree {
     children: Vec<u32> = []
     sets: Vec<Vec<(u32, u32)>> = []
     names: Vec<String> = []
+    groups: Vec<u32> = []
+    named: Vec<(String, usize)> = []
+    special: bool = false
     root: u32 = 0
+    line_end: Option<u8> = None
     has_letters: bool = false
     has_uppercase: bool = false
     ignore_case: bool = false
@@ -157,9 +170,12 @@ struct Reader {
     depth: usize
     line_end: Option<u8>
     tree: Tree
+    perl: bool
 }
 
 const MOST_NESTED: usize = 250
+const MOST_COPIES: usize = 3
+const FIRST_NAMED: u32 = 0xff00_0000
 
 pub fn parse(texts: [str], options: Options) -> Tree
     needs Alloc
@@ -176,11 +192,19 @@ fn parse_once(texts: [str], options: Options, fold: bool) -> Tree
     needs Alloc
     fails PatternError
 {
-    var tree = Tree { ignore_case: fold, names: ["".to_string()] }
+    var tree = Tree { ignore_case: fold, names: ["".to_string()], groups: [0] }
     var choices: Vec<u32> = []
     for text in texts {
-        let chars: Vec<u32> = text.chars().map(|c| c as u32).collect()
-        var r = Reader { chars, at: 0, depth: 0, line_end: options.line_end, tree: take(mut tree) }
+        let plain: Vec<u32> = text.chars().map(|c| c as u32).collect()
+        let chars = if options.perl && !options.literal { unquoted(plain) } else { move plain }
+        var r = Reader {
+            chars,
+            at: 0,
+            depth: 0,
+            line_end: options.line_end,
+            tree: take(mut tree),
+            perl: options.perl
+        }
         var flags = Flags {
             fold
             lines: options.multi_line
@@ -195,6 +219,7 @@ fn parse_once(texts: [str], options: Options, fold: bool) -> Tree
         choices.push(root)
         tree = take(mut r.tree)
     }
+    if tree.special { tree.name_groups()? }
     var root = tree.choice_of(choices)
     match options.whole {
         Anywhere => {}
@@ -215,14 +240,182 @@ fn parse_once(texts: [str], options: Options, fold: bool) -> Tree
         }
     }
     tree.root = root
+    tree.line_end = options.line_end
     tree
+}
+
+fn unquoted(chars: [u32]) -> Vec<u32>
+    needs Alloc
+{
+    var out: Vec<u32> = []
+    var inside = false
+    var i = 0usize
+    while i < chars.len {
+        let c = chars[i]
+        let next = if i + 1 < chars.len { chars[i + 1] } else { 0u32 }
+        i += 1
+        if inside {
+            if c == 92 && next == 69 {
+                inside = false
+                i += 1
+            } else {
+                if c < 128 && c -% 48 >= 10 && (c | 32) -% 97 >= 26 { out.push(92) }
+                out.push(c)
+            }
+        } else if c == 92 && next == 81 {
+            inside = true
+            i += 1
+        } else if c == 92 && next == 69 {
+            i += 1
+        } else {
+            out.push(c)
+            if c == 92 && i < chars.len {
+                out.push(next)
+                i += 1
+            }
+        }
+    }
+    out
 }
 
 impl Default for Tree {
     fn default() -> Tree { Tree {} }
 }
 
+struct Place {
+    copied: bool
+    front: bool
+    rear: bool
+    depth: usize
+}
+
 impl Tree {
+    fn name_groups(mut self)
+        fails PatternError
+    {
+        for i in 0..self.parts.len {
+            let Back { group, fold, unicode } = self.parts[i] else { continue }
+            var index = group
+            if group > FIRST_NAMED {
+                let (name, from) = self.named[(FOREVER - group) as usize - 1]
+                let found = self.names.iter().position(|n| n == name) else {
+                    fail PatternError { trouble: UnknownGroup, from, to: from + 1 }
+                }
+                index = found as u32
+            }
+            if index as usize >= self.names.len || index == 0 {
+                fail PatternError { trouble: UnknownGroup, from: 0, to: 1 }
+            }
+            self.parts[i] = Back { group: index, fold, unicode }
+        }
+    }
+
+    pub fn loosened(self) -> Tree
+        needs Alloc
+    {
+        var loose = Tree {
+            sets: self.sets.clone(),
+            names: self.names.clone(),
+            groups: self.groups.clone(),
+            has_letters: self.has_letters,
+            has_uppercase: self.has_uppercase,
+            ignore_case: self.ignore_case
+        }
+        let any = loose.anything(self.line_end)
+        let by_line = self.line_end is Some(_)
+        let place = Place { copied: false, front: by_line, rear: by_line, depth: 0 }
+        loose.root = self.loosen(self.root, place, any, mut loose)
+        loose
+    }
+
+    fn anything(mut self, line_end: Option<u8>) -> u32
+        needs Alloc
+    {
+        self.sets.push(match line_end {
+            Some(b) => complement([(b as u32, b as u32)], 255)
+            None => [(0, 255)]
+        })
+        let one = self.add(Bytes((self.sets.len - 1) as u32))
+        self.add(Repeat { inner: one, least: 0, most: FOREVER, lazy: false })
+    }
+
+    fn adds_nothing(self, part: u32) -> bool {
+        match self.parts[part as usize] {
+            Empty | Keep => true
+            Around { negated, .. } => negated
+            _ => false
+        }
+    }
+
+    fn loosen(self, part: u32, place: Place, any: u32, mut into: Tree) -> u32
+        needs Alloc
+    {
+        let within = Place { ..place, front: false, rear: false }
+        match self.parts[part as usize] {
+            Sequence(first, count) => {
+                let parts = self.items(first, count)
+                var items: Vec<u32> = []
+                for (i, item) in parts.iter().enumerate() {
+                    items.push(self.loosen(
+                        item,
+                        Place {
+                            ..place,
+                            front: place.front && parts[..i].iter().all(|p| self.adds_nothing(p)),
+                            rear: place.rear && parts[i + 1..].iter().all(|p| self.adds_nothing(p))
+                        },
+                        any,
+                        mut into
+                    ))
+                }
+                into.sequence_of(items)
+            }
+            Choice(first, count) => {
+                let items: Vec<u32> = self.items(first, count)
+                    .iter()
+                    .map(|i| self.loosen(i, place, any, mut into))
+                    .collect()
+                into.choice_of(items)
+            }
+            Repeat { inner, least, most, lazy } => {
+                let inner = self.loosen(inner, within, any, mut into)
+                into.add(Repeat { inner, least, most, lazy })
+            }
+            Group(inner, index) => {
+                let inner = self.loosen(inner, place, any, mut into)
+                into.add(Group(inner, index))
+            }
+            Atomic(inner) => self.loosen(inner, place, any, mut into)
+            Around { inner, ahead, negated } => {
+                if negated || !(if ahead { place.rear } else { place.front }) {
+                    into.add(Empty)
+                } else {
+                    let inside = Place { ..place, front: !ahead, rear: ahead }
+                    self.loosen(inner, inside, any, mut into)
+                }
+            }
+            Keep => into.add(Empty)
+            Look(look, unicode) => into.add(if place.copied {
+                Empty
+            } else {
+                Look(look, unicode)
+            })
+            Back { group, fold, .. } => {
+                if fold != self.ignore_case || place.depth >= MOST_COPIES {
+                    any
+                } else {
+                    let copy = Place {
+                        copied: true,
+                        front: false,
+                        rear: false,
+                        depth: place.depth + 1
+                    }
+                    self.loosen(self.groups[group as usize], copy, any, mut into)
+                }
+            }
+            part => into.add(part)
+        }
+    }
+
     fn add(mut self, part: Part) -> u32
         needs Alloc
     {
@@ -331,6 +524,7 @@ impl Reader {
         fails PatternError
     {
         if self.line_end is Some(end) && (c == end as u32 || flags.crlf && c == 13) {
+            if self.perl { return self.tree.add(Never) }
             fail self.trouble(EndOfLine, from)
         }
         if flags.fold && (c < 128 && (c | 32) -% 97 < 26 || c >= 128 && flags.unicode) {
@@ -350,7 +544,9 @@ impl Reader {
         var ranges = move ranges
         if self.line_end is Some(end) {
             let c = end as u32
-            if ranges.len == 1 && ranges[0] == (c, c) { fail self.trouble(EndOfLine, from) }
+            if ranges.len == 1 && ranges[0] == (c, c) && !self.perl {
+                fail self.trouble(EndOfLine, from)
+            }
             ranges = common(ranges, complement([(c, c)]))
             if flags.crlf { ranges = common(ranges, complement([(13, 13)])) }
         }
@@ -405,13 +601,42 @@ impl Reader {
                 self.at += 1
                 (0u32, 1u32)
             } else if c == '{' as u32 {
+                if self.perl && !self.is_count() { return part }
                 self.counts(flags)?
             } else {
                 return part
             }
-            let lazy = self.eat('?') != flags.swap
+            let short = self.eat('?')
+            let possessive = !short && self.perl && self.eat('+')
+            let lazy = short != flags.swap && !possessive
             part = self.tree.add(Repeat { inner: part, least, most, lazy })
+            if possessive { part = self.special(Atomic(part)) }
         }
+    }
+
+    fn special(mut self, part: Part) -> u32
+        needs Alloc
+    {
+        self.tree.special = true
+        self.tree.add(part)
+    }
+
+    fn is_count(self) -> bool {
+        var i = self.at + 1
+        var digits = 0usize
+        var commas = 0usize
+        while i < self.chars.len {
+            let c = self.chars[i]
+            if c -% 48 < 10 {
+                digits += 1
+            } else if c == ',' as u32 {
+                commas += 1
+            } else if c != 32 {
+                return c == '}' as u32 && digits > 0 && commas < 2
+            }
+            i += 1
+        }
+        false
     }
 
     fn counts(mut self, flags: Flags) -> (u32, u32)
@@ -494,6 +719,7 @@ impl Reader {
                 }
                 return Some(self.tree.add(Look(look, false)))
             }
+            123 if self.perl => {}
             42 | 43 | 63 | 123 => fail self.trouble(NothingToRepeat, from)
             92 => return Some(self.escaped_atom(flags, from)?)
             _ => {}
@@ -507,12 +733,16 @@ impl Reader {
         fails PatternError
     {
         if self.done() { fail self.trouble(UnfinishedEscape, from) }
+        if self.perl && self.perl_escape(flags, from)? is Some(part) { return part }
         let look = match self.peek() {
             65 => Some(Start)
             122 => Some(End)
             98 => {
                 self.at += 1
-                if self.eat_all(r"{start-half}") {
+                if self.perl {
+                    self.at -= 1
+                    Some(Edge)
+                } else if self.eat_all(r"{start-half}") {
                     self.at -= 1
                     Some(WordStartHalf)
                 } else if self.eat_all(r"{end-half}") {
@@ -530,8 +760,8 @@ impl Reader {
                 }
             }
             66 => Some(NotEdge)
-            60 => Some(WordStart)
-            62 => Some(WordEnd)
+            60 if !self.perl => Some(WordStart)
+            62 if !self.perl => Some(WordEnd)
             _ => None
         }
         if look is Some(l) {
@@ -549,6 +779,102 @@ impl Reader {
         self.character(c, flags, from)?
     }
 
+    fn perl_escape(mut self, flags: Flags, from: usize) -> Option<u32>
+        needs Alloc
+        fails PatternError
+    {
+        let c = self.peek()
+        let start = self.at
+        self.at += 1
+        match c {
+            49..=57 => {
+                self.at = start
+                let number = self.decimal(from)?
+                if number < 10 || (number as usize) < self.tree.names.len {
+                    return Some(self.back(number, flags))
+                }
+                self.at = start
+                None
+            }
+            103 => {
+                let close = if self.eat('{') { Some('}') } else { None }
+                if self.peek() == '<' as u32 || self.peek() == 39 {
+                    fail self.trouble(NotOffered, from)
+                }
+                let below = self.eat('-')
+                let part = if self.peek() -% 48 < 10 {
+                    let number = self.decimal(from)?
+                    let known = self.tree.names.len as u32
+                    if below && number > known - 1 { fail self.trouble(UnknownGroup, from) }
+                    self.back(if below { known - number } else { number }, flags)
+                } else {
+                    if close is None { fail self.trouble(UnknownGroup, from) }
+                    return Some(self.back_named('}', flags, from)?)
+                }
+                if close is Some(end) && !self.eat(end) { fail self.trouble(UnknownGroup, from) }
+                Some(part)
+            }
+            107 => {
+                let end = if self.eat('<') {
+                    '>'
+                } else if self.eat('{') {
+                    '}'
+                } else if self.eat('\'') {
+                    '\''
+                } else {
+                    fail self.trouble(BadGroupName, from)
+                }
+                Some(self.back_named(end, flags, from)?)
+            }
+            75 => Some(self.special(Keep))
+            78 => {
+                let last = if flags.unicode { 0x10ffffu32 } else { 255 }
+                Some(self.set(complement([(10, 10)], last), flags, from)?)
+            }
+            90 => {
+                let line = self.tree.add(Char(10))
+                let some = self.tree.add(Repeat { inner: line, least: 0, most: 1, lazy: false })
+                let end = self.tree.add(Look(End, false))
+                let rest = self.tree.sequence_of([some, end])
+                Some(self.special(Around { inner: rest, ahead: true, negated: false }))
+            }
+            82 => {
+                let (cr, lf) = (self.tree.add(Char(13)), self.tree.add(Char(10)))
+                let both = self.tree.sequence_of([cr, lf])
+                var breaks: Vec<(u32, u32)> = [(10, 13), (0x85, 0x85)]
+                if flags.unicode { breaks.push((0x2028, 0x2029)) }
+                let one = self.set(move breaks, flags, from)?
+                let either = self.tree.choice_of([both, one])
+                Some(self.special(Atomic(either)))
+            }
+            71 | 88 | 67 => fail self.trouble(NotOffered, from)
+            _ => {
+                self.at = start
+                None
+            }
+        }
+    }
+
+    fn back(mut self, group: u32, flags: Flags) -> u32
+        needs Alloc
+    {
+        self.special(Back { group, fold: flags.fold, unicode: flags.unicode })
+    }
+
+    fn back_named(mut self, end: char, flags: Flags, from: usize) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        var name = String.new()
+        while !self.done() && self.peek() != end as u32 {
+            name.push(as_char(self.peek()))
+            self.at += 1
+        }
+        if !self.eat(end) || name.is_empty() { fail self.trouble(BadGroupName, from) }
+        self.tree.named.push((move name, from))
+        self.back(FOREVER - self.tree.named.len as u32, flags)
+    }
+
     fn shorthand(mut self, flags: Flags) -> Option<Vec<(u32, u32)>>
         needs Alloc
         fails PatternError
@@ -556,6 +882,26 @@ impl Reader {
         let from = self.at
         let c = self.peek()
         let last = if flags.unicode { 0x10ffffu32 } else { 255 }
+        if self.perl && (c | 32 == 104 || c | 32 == 118) {
+            var ranges: Vec<(u32, u32)> = if c | 32 == 118 {
+                [(10, 13), (0x85, 0x85), (0x2028, 0x2029)]
+            } else {
+                [
+                    (9, 9),
+                    (32, 32),
+                    (0xa0, 0xa0),
+                    (0x1680, 0x1680),
+                    (0x180e, 0x180e),
+                    (0x2000, 0x200a),
+                    (0x202f, 0x202f),
+                    (0x205f, 0x205f),
+                    (0x3000, 0x3000)
+                ]
+            }
+            if !flags.unicode { ranges.retain(|r| r.0 < 256) }
+            self.at += 1
+            return Some(if c < 97 { complement(ranges, last) } else { move ranges })
+        }
         let ranges: Vec<(u32, u32)> = match c | 32 {
             100 => if flags.unicode { digit_ranges() } else { [(48, 57)] }
             115 => if flags.unicode { space_ranges() } else { [(9, 13), (32, 32)] }
@@ -598,6 +944,7 @@ impl Reader {
         if self.done() { fail self.trouble(UnfinishedEscape, from) }
         let c = self.peek()
         self.at += 1
+        if self.perl && self.perl_code(c, from)? is Some(code) { return (code, true) }
         let code = match c {
             97 => 7u32
             102 => 12
@@ -617,6 +964,56 @@ impl Reader {
             }
         }
         (code, false)
+    }
+
+    fn perl_code(mut self, c: u32, from: usize) -> Option<u32>
+        fails PatternError
+    {
+        match c {
+            101 => Some(27)
+            99 => {
+                if self.done() { fail self.trouble(UnfinishedEscape, from) }
+                let of = self.peek()
+                self.at += 1
+                Some((if (of | 32) -% 97 < 26 { of & 0xdf } else { of }) ^ 64)
+            }
+            111 => {
+                if !self.eat('{') { fail self.trouble(BadNumber, from) }
+                let value = self.octal(from, 8)?
+                if !self.eat('}') { fail self.trouble(BadNumber, from) }
+                Some(value)
+            }
+            48..=55 => {
+                self.at -= 1
+                Some(self.octal(from, 3)?)
+            }
+            120 if self.peek() != '{' as u32 => {
+                var value = 0u32
+                for _ in 0..2usize {
+                    if self.done() { break }
+                    let d = as_char(self.peek()).digit(16) else { break }
+                    value = value * 16 + d
+                    self.at += 1
+                }
+                Some(value)
+            }
+            _ => None
+        }
+    }
+
+    fn octal(mut self, from: usize, most: usize) -> u32
+        fails PatternError
+    {
+        var value = 0u32
+        for _ in 0..most {
+            if self.done() || self.peek() -% 48 >= 8 { break }
+            value = value * 8 + self.peek() - 48
+            self.at += 1
+        }
+        if value > 0x10ffff || value >= 0xd800 && value < 0xe000 {
+            fail self.trouble(BadNumber, from)
+        }
+        value
     }
 
     fn hexadecimal(mut self, digits: usize, from: usize) -> u32
@@ -645,14 +1042,17 @@ impl Reader {
     {
         var inside = flags
         var index: Option<u32> = None
-        if self.eat_all("?P<") ||
+        if self.perl && self.perl_group(flags, from)? is Some(part) { return part }
+        if self.perl && self.eat_all("?'") {
+            index = Some(self.group_name(from, '\'')?)
+        } else if self.eat_all("?P<") ||
             self.peek() == '?' as u32 &&
                 self.after(1) == '<' as u32 &&
                 self.after(2) != '=' as u32 &&
                 self.after(2) != '!' as u32 &&
                 self.eat_all("?<")
         {
-            index = Some(self.group_name(from)?)
+            index = Some(self.group_name(from, '>')?)
         } else if self.eat('?') {
             var on = true
             var seen = false
@@ -687,19 +1087,75 @@ impl Reader {
             self.tree.names.push("".to_string())
             index = Some((self.tree.names.len - 1) as u32)
         }
+        let inner = self.inside(mut inside, from)?
+        if index is Some(i) {
+            while self.tree.groups.len <= i as usize { self.tree.groups.push(0) }
+            self.tree.groups[i as usize] = inner
+            return Some(self.tree.add(Group(inner, i)))
+        }
+        Some(inner)
+    }
+
+    fn perl_group(mut self, flags: Flags, from: usize) -> Option<Option<u32>>
+        needs Alloc
+        fails PatternError
+    {
+        if self.peek() == '*' as u32 { fail self.trouble(NotOffered, from) }
+        if self.peek() != '?' as u32 { return None }
+        if self.eat_all("?#") {
+            while !self.done() && self.peek() != ')' as u32 { self.at += 1 }
+            if !self.eat(')') { fail self.trouble(UnclosedGroup, from) }
+            return Some(None)
+        }
+        if self.eat_all("?P=") { return Some(Some(self.back_named(')', flags, from)?)) }
+        let next = self.after(1)
+        if next == '|' as u32 ||
+            next == '(' as u32 ||
+            next == '&' as u32 ||
+            next == 'R' as u32 ||
+            next == 'C' as u32 ||
+            next == '+' as u32 ||
+            next -% 48 < 10 ||
+            next == '-' as u32 && self.after(2) -% 48 < 10 ||
+            next == 'P' as u32 && self.after(2) == '>' as u32
+        {
+            fail self.trouble(NotOffered, from)
+        }
+        let (ahead, negated, atomic) = if self.eat_all("?=") {
+            (true, false, false)
+        } else if self.eat_all("?!") {
+            (true, true, false)
+        } else if self.eat_all("?<=") {
+            (false, false, false)
+        } else if self.eat_all("?<!") {
+            (false, true, false)
+        } else if self.eat_all("?>") {
+            (true, false, true)
+        } else {
+            return None
+        }
+        var inside = flags
+        let inner = self.inside(mut inside, from)?
+        let part = if atomic { Atomic(inner) } else { Around { inner, ahead, negated } }
+        Some(Some(self.special(part)))
+    }
+
+    fn inside(mut self, mut flags: Flags, from: usize) -> u32
+        needs Alloc
+        fails PatternError
+    {
         self.depth += 1
         if self.depth > MOST_NESTED { fail self.trouble(TooDeep, from) }
-        let inner = self.choice(mut inside)?
+        let inner = self.choice(mut flags)?
         self.depth -= 1
         if !self.eat(')') {
             self.at = from + 1
             fail self.trouble(UnclosedGroup, from)
         }
-        if index is Some(i) { return Some(self.tree.add(Group(inner, i))) }
-        Some(inner)
+        inner
     }
 
-    fn group_name(mut self, from: usize) -> u32
+    fn group_name(mut self, from: usize, end: char) -> u32
         needs Alloc
         fails PatternError
     {
@@ -708,7 +1164,7 @@ impl Reader {
             if self.done() { fail self.trouble(BadGroupName, from) }
             let c = self.peek()
             self.at += 1
-            if c == '>' as u32 { break }
+            if c == end as u32 { break }
             let letter = c == 95 || (c | 32) -% 97 < 26 && c < 128 || c >= 128
             let later = c -% 48 < 10 || c == 46 || c == 91 || c == 93
             if !(letter || later && name.len > 0) { fail self.trouble(BadGroupName, self.at - 1) }
@@ -734,6 +1190,7 @@ impl Reader {
         var left: Vec<(u32, u32)> = []
         var operator = 0u32
         var ranges: Vec<(u32, u32)> = []
+        var as_written: Vec<(u32, u32)> = []
         self.skip_space(flags)
         while self.peek() == '-' as u32 && !self.done() {
             ranges.push((45, 45))
@@ -749,7 +1206,10 @@ impl Reader {
             }
             let c = self.peek()
             if c == ']' as u32 { break }
-            if (c == '&' as u32 || c == '-' as u32 || c == '~' as u32) && self.after(1) == c {
+            if !self.perl &&
+                (c == '&' as u32 || c == '-' as u32 || c == '~' as u32) &&
+                self.after(1) == c
+            {
                 left = combined(operator, move left, folded_if(flags, union(move ranges)))
                 ranges = []
                 operator = c
@@ -757,12 +1217,18 @@ impl Reader {
                 continue
             }
             if c == '[' as u32 {
-                if self.named_class() is Some(set) {
-                    ranges.extend(set)
-                } else {
-                    ranges.extend(self.class(flags)?)
+                if self.named_class(flags) is Some(set) {
+                    if self.perl && flags.unicode {
+                        as_written.extend(set)
+                    } else {
+                        ranges.extend(set)
+                    }
+                    continue
                 }
-                continue
+                if !self.perl {
+                    ranges.extend(self.class(flags)?)
+                    continue
+                }
             }
             let start = self.at
             let low = self.class_member(flags, mut ranges)? else { continue }
@@ -786,7 +1252,8 @@ impl Reader {
         }
         self.at += 1
         self.depth -= 1
-        let whole = combined(operator, move left, folded_if(flags, union(move ranges)))
+        as_written.extend(folded_if(flags, union(move ranges)))
+        let whole = combined(operator, move left, union(move as_written))
         if negated { complement(whole, last) } else { whole }
     }
 
@@ -803,6 +1270,7 @@ impl Reader {
             return Some(c)
         }
         if self.done() { fail self.trouble(UnfinishedEscape, from) }
+        if self.perl && self.eat('b') { return Some(8) }
         if self.shorthand(flags)? is Some(set) {
             ranges.extend(set)
             return None
@@ -813,7 +1281,7 @@ impl Reader {
         Some(code)
     }
 
-    fn named_class(mut self) -> Option<Vec<(u32, u32)>>
+    fn named_class(mut self, flags: Flags) -> Option<Vec<(u32, u32)>>
         needs Alloc
     {
         let from = self.at
@@ -824,24 +1292,30 @@ impl Reader {
             name.push(as_char(self.peek()))
             self.at += 1
         }
-        let ranges: Vec<(u32, u32)> = match name.as_str() {
-            "alnum" => [(48, 57), (65, 90), (97, 122)]
-            "alpha" => [(65, 90), (97, 122)]
-            "ascii" => [(0, 127)]
-            "blank" => [(9, 9), (32, 32)]
-            "cntrl" => [(0, 31), (127, 127)]
-            "digit" => [(48, 57)]
-            "graph" => [(33, 126)]
-            "lower" => [(97, 122)]
-            "print" => [(32, 126)]
-            "punct" => [(33, 47), (58, 64), (91, 96), (123, 126)]
-            "space" => [(9, 13), (32, 32)]
-            "upper" => [(65, 90)]
-            "word" => [(48, 57), (65, 90), (95, 95), (97, 122)]
-            "xdigit" => [(48, 57), (65, 70), (97, 102)]
-            _ => {
-                self.at = from
-                return None
+        let wide = if self.perl && flags.unicode { of_all_scripts(name) } else { None }
+        let ranges: Vec<(u32, u32)> = if wide is Some(all) {
+            all.clone()
+        } else {
+            let any_letter = self.perl && flags.fold && (name == "upper" || name == "lower")
+            match if any_letter { "alpha" } else { name.as_str() } {
+                "alnum" => [(48, 57), (65, 90), (97, 122)]
+                "alpha" => [(65, 90), (97, 122)]
+                "ascii" => [(0, 127)]
+                "blank" => [(9, 9), (32, 32)]
+                "cntrl" => [(0, 31), (127, 127)]
+                "digit" => [(48, 57)]
+                "graph" => [(33, 126)]
+                "lower" => [(97, 122)]
+                "print" => [(32, 126)]
+                "punct" => [(33, 47), (58, 64), (91, 96), (123, 126)]
+                "space" => [(9, 13), (32, 32)]
+                "upper" => [(65, 90)]
+                "word" => [(48, 57), (65, 90), (95, 95), (97, 122)]
+                "xdigit" => [(48, 57), (65, 70), (97, 102)]
+                _ => {
+                    self.at = from
+                    return None
+                }
             }
         }
         if !self.eat_all(":]") {
@@ -850,6 +1324,31 @@ impl Reader {
         }
         Some(if negated { complement(ranges) } else { move ranges })
     }
+}
+
+fn of_all_scripts(name: str) -> Option<Vec<(u32, u32)>>
+    needs Alloc
+{
+    let sorts = match name {
+        "alpha" => "L"
+        "lower" => "Ll"
+        "upper" => "Lu"
+        "alnum" => "L N"
+        "digit" => "Nd"
+        "cntrl" => "Cc"
+        "graph" => "L M N P S Cf"
+        "print" => "L M N P S Cf Zs"
+        "punct" => "P"
+        "space" => return Some(space_ranges())
+        "word" => return Some(word_ranges())
+        _ => return None
+    }
+    var all: Vec<(u32, u32)> = []
+    for sort in sorts.split(' ') { all.extend(property(sort)?) }
+    if name == "punct" {
+        all.extend([(36, 36), (43, 43), (60, 62), (94, 94), (96, 96), (124, 124), (126, 126)])
+    }
+    Some(union(move all))
 }
 
 fn is_blank(c: u32) -> bool {
@@ -906,6 +1405,12 @@ fn shape(tree: Tree, part: u32) -> String
             "{shape(tree, inner)}\{{least},{end}\}{if lazy { "?" } else { "" }}"
         }
         Group(inner, index) => "{index}:{shape(tree, inner)}"
+        Around { inner, ahead, negated } => {
+            "<{if ahead { "" } else { "<" }}{if negated { "!" } else { "=" }}{shape(tree, inner)}>"
+        }
+        Back { group, .. } => "\\{group}"
+        Atomic(inner) => "<>{shape(tree, inner)}>"
+        Keep => "<K>"
     }
 }
 

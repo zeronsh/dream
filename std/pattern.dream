@@ -2,6 +2,7 @@ use std.hash.Hasher
 use std.intrinsics.{ctz, simd_eq, simd_load, simd_mask, simd_splat, slice_ptr}
 use std.option.Option
 use std.patternliterals.{ByteSet, Finder, Stretch, finder_of_first, literals_of, stretch_of}
+use std.patternexact.{Exact, Trail, exact_of}
 use std.patternsteps.{
     BROKEN, EDGE, KINDS, NEWLINE, OTHER, Program, RETURN, Step, WIDE_OTHER, WIDE_WORD, WORD, Walker,
     holds, program_of
@@ -42,6 +43,8 @@ pub struct Matcher {
     memory: usize
     groups: Option<Program>
     folds: bool
+    is_perl: bool
+    perl: Option<Exact>
 }
 
 struct State {
@@ -78,6 +81,8 @@ pub struct Cache {
     forward: Automaton
     backward: Automaton
     walkers: Vec<Walker>
+    trails: Vec<Trail>
+    found: Vec<usize>
     reached_end: bool
 }
 
@@ -90,7 +95,9 @@ fn put<T: Copy>(mut into: Vec<T>, value: T) {
 
 fn lengths(tree: Tree, part: u32) -> (usize, usize) {
     match tree.parts[part as usize] {
-        Empty | Look(_, _) => (0, 0)
+        Empty | Look(_, _) | Around { .. } | Keep => (0, 0)
+        Back { .. } => (0, usize.MAX)
+        Atomic(inner) => lengths(tree, inner)
         Never => (0, usize.MAX)
         Byte(_) => (1, 1)
         Bytes(_) => (1, 1)
@@ -202,7 +209,9 @@ impl Matcher {
         needs Alloc
         fails PatternError
     {
-        let tree = parse(texts, options)?
+        let written = parse(texts, options)?
+        let special = written.special
+        let tree = if special { written.loosened() } else { move written }
         let line_end = options.line_end.or(10u8)
         let forward = program_of(tree, false, false, line_end)?
         let backward = program_of(tree, true, false, line_end)?
@@ -210,7 +219,12 @@ impl Matcher {
         var literals = literals_of(tree, forward.looks)
         let alphabet = alphabet_of(forward)
         let first = if literals.prefix is None { first_bytes(forward) } else { None }
-        let groups = if tree.names.len > 1 && options.groups {
+        let perl = if special {
+            Some(exact_of(parse(texts, options)?, line_end)?)
+        } else {
+            None
+        }
+        let groups = if tree.names.len > 1 && options.groups && !special {
             Some(program_of(tree, false, true, line_end)?)
         } else {
             None
@@ -234,6 +248,8 @@ impl Matcher {
             memory: clamp(options.memory, 65536, 1 << 28)
             groups: move groups
             folds: tree.ignore_case
+            is_perl: options.perl
+            perl: move perl
         }
     }
 
@@ -248,6 +264,11 @@ impl Matcher {
                 Some(program) => [Walker.new(program)]
                 None => []
             }
+            trails: match self.perl {
+                Some(exact) => [Trail.new(exact)]
+                None => []
+            }
+            found: [usize.MAX; self.names.len * 2]
             reached_end: false
         }
     }
@@ -269,6 +290,8 @@ impl Matcher {
             _ => false
         })
     }
+
+    pub fn written_as_perl(self) -> bool { self.is_perl }
 
     pub fn group_count(self) -> usize { self.names.len }
 
@@ -715,8 +738,36 @@ impl Matcher {
         }
     }
 
+    fn find_exactly(self, exact: Exact, mut cache: Cache, bytes: [u8], from: usize) -> bool {
+        cache.reached_end = true
+        if !exact.line_by_line {
+            let Some((start, _)) = self.find_loosely(mut cache, bytes, from) else { return false }
+            return cache.trails[0].find(exact, bytes, start, mut cache.found)
+        }
+        var at = from
+        var inside = from > 0 && bytes[from - 1] != self.line_end
+        loop {
+            let (first, last) = if inside || at == bytes.len {
+                self.line_around(bytes, 0, at)
+            } else {
+                let Some(line) = self.find_line_loosely(mut cache, bytes, at) else { return false }
+                line
+            }
+            let line = self.text_of_line(bytes[first..last])
+            let start = max(at, first) - first
+            if start <= line.len && cache.trails[0].find(exact, line, start, mut cache.found) {
+                for mut place in mut cache.found { if place != usize.MAX { place += first } }
+                return true
+            }
+            if last >= bytes.len || cache.trails[0].gave_up { return false }
+            at = last + 1
+            inside = false
+        }
+    }
+
     pub fn is_match(self, mut cache: Cache, bytes: [u8], from: usize = 0) -> bool {
         if from > bytes.len { return false }
+        if self.perl is Some(exact) { return self.find_exactly(exact, mut cache, bytes, from) }
         if self.stretch is Some(s) && s.grows() { return s.first(bytes, from) is Some(_) }
         if self.exact && self.prefix is Some(f) { return f.next(bytes, from) is Some(_) }
         if self.inner is Some(f) && f.next(bytes, from) is None { return false }
@@ -729,6 +780,14 @@ impl Matcher {
 
     pub fn find(self, mut cache: Cache, bytes: [u8], from: usize = 0) -> Option<(usize, usize)> {
         if from > bytes.len { return None }
+        if self.perl is Some(exact) {
+            if !self.find_exactly(exact, mut cache, bytes, from) { return None }
+            return Some((cache.found[0], cache.found[1]))
+        }
+        self.find_loosely(mut cache, bytes, from)
+    }
+
+    fn find_loosely(self, mut cache: Cache, bytes: [u8], from: usize) -> Option<(usize, usize)> {
         if self.stretch is Some(s) {
             cache.reached_end = true
             let start = s.first(bytes, from)?
@@ -754,6 +813,12 @@ impl Matcher {
 
     pub fn match_at(self, mut cache: Cache, bytes: [u8], from: usize) -> Option<usize> {
         if from > bytes.len { return None }
+        if self.perl is Some(exact) {
+            if !self.find_exactly(exact, mut cache, bytes, from) || cache.found[0] != from {
+                return None
+            }
+            return Some(cache.found[1])
+        }
         self.run_forward(mut cache, bytes, from, Run {
             searching: false,
             earliest: false,
@@ -769,6 +834,11 @@ impl Matcher {
         mut slots: [usize]
     ) -> bool {
         let Some((start, end)) = self.find(mut cache, bytes, from) else { return false }
+        if self.perl is Some(_) {
+            slots.fill(usize.MAX)
+            for i in 0..min(slots.len, cache.found.len) { slots[i] = cache.found[i] }
+            return true
+        }
         if self.groups is Some(program) {
             if cache.walkers.len > 0 {
                 return cache.walkers[0].fill(program, bytes, start, end, mut slots)
@@ -789,6 +859,21 @@ impl Matcher {
         from: usize = 0
     ) -> Option<(usize, usize)> {
         if from >= bytes.len { return None }
+        if self.perl is Some(exact) {
+            if !self.find_exactly(exact, mut cache, bytes, from) { return None }
+            let at = cache.found[0]
+            if at == bytes.len && bytes[at - 1] == self.line_end { return None }
+            return Some(self.line_around(bytes, from, at))
+        }
+        self.find_line_loosely(mut cache, bytes, from)
+    }
+
+    fn find_line_loosely(
+        self,
+        mut cache: Cache,
+        bytes: [u8],
+        from: usize
+    ) -> Option<(usize, usize)> {
         if self.exact && self.prefix is Some(f) {
             let (at, _) = f.next(bytes, from)?
             return Some(self.line_around(bytes, from, at))
@@ -864,6 +949,10 @@ fn last_byte(bytes: [u8], from: usize, to: usize, wanted: u8) -> Option<usize> {
 
 impl Cache {
     pub fn reached_end(self) -> bool { self.reached_end }
+    pub fn gave_up(mut self) -> bool {
+        if self.trails.is_empty() { return false }
+        replace(mut self.trails[0].gave_up, false)
+    }
     pub fn flushes(self) -> usize { self.forward.flushes + self.backward.flushes }
 }
 
