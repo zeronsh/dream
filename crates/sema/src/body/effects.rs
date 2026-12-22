@@ -302,7 +302,7 @@ impl<'a> Fcx<'a> {
     }
     pub fn variant_named(&self, t: Ty, name: Symbol) -> Option<u32> {
         let (d, _) = t.as_adt()?;
-        let a = &self.cx.p.adts[&d];
+        let a = self.cx.p.adts.get(&d)?;
         if !a.is_enum {
             return None;
         }

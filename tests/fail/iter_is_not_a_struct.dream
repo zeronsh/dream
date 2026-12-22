@@ -1,0 +1,6 @@
+fn main() {
+    let a = Iter.map()
+    let b = Iter.of
+    let c = Iter {}
+    let d = Iter { a: 1 }
+}

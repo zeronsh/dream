@@ -1150,7 +1150,7 @@ impl<'a> Fcx<'a> {
             }
             return self.error(span);
         };
-        let Some((d, _)) = ty.as_adt() else {
+        let Some((d, _)) = ty.as_adt().filter(|(d, _)| self.cx.p.adts.contains_key(d)) else {
             self.diags.push(Diag::error("E0202", path.span, format!("`{}` is not a struct", self.show(ty))));
             return self.error(span);
         };
