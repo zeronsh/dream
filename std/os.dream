@@ -398,8 +398,16 @@ pub service Fs {
         needs Alloc
         fails IoError
     {
-        if !(Fs.info(path)?.kind is Directory) { return Fs.remove(path)? }
-        for name in Fs.list(path)? { Fs.remove_all("{path}/{name}")? }
+        match try Fs.remove_dir(path) {
+            Ok(_) => return
+            Err(NotADirectory) => return Fs.remove(path)?
+            Err(NotEmpty) => {}
+            Err(e) => fail e
+        }
+        for entry in Fs.entries(path)? {
+            let inner: String = "{path}/{entry.name}"
+            if entry.kind is Directory { Fs.remove_all(inner)? } else { Fs.remove(inner)? }
+        }
         Fs.remove_dir(path)?
     }
     fn walk(path: str) -> Vec<String>
@@ -409,9 +417,9 @@ pub service Fs {
         var files: Vec<String> = []
         var pending: Vec<String> = [path.to_string()]
         while pending.pop() is Some(folder) {
-            for name in Fs.list(folder)? {
-                let whole: String = "{folder}/{name}"
-                if Fs.info(whole)?.kind is Directory {
+            for entry in Fs.entries(folder)? {
+                let whole: String = "{folder}/{entry.name}"
+                if entry.kind is Directory {
                     pending.push(move whole)
                 } else {
                     files.push(move whole)
@@ -1755,6 +1763,31 @@ test "folders in memory" {
 test "folders on disk" {
     provide Fs = OsFs {}
     exercise_folders("/tmp/dream-std-folders-{OsProc {}.id()}")?
+}
+
+test "links are removed and what they lead to stays" {
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    let root: String = "/tmp/dream-std-links-{Proc.id()}"
+    Fs.create_dirs("{root}/kept/inner")?
+    Fs.create_dirs("{root}/gone/sub")?
+    Fs.write_text("{root}/kept/inner/precious", "x")?
+    let made = Proc.run([
+        "sh",
+        "-c",
+        "cd $0/gone && ln -s ../../kept sub/far && ln -s nowhere broken && ln -s . loop && ln -s ../kept/inner/precious one",
+        root
+    ])?
+    expect made.code == 0
+    expect Fs.walk("{root}/gone")?.iter().map(|p| p[root.len..]).collect() ==
+        ["/gone/broken", "/gone/loop", "/gone/one", "/gone/sub/far"]
+    Fs.remove_all("{root}/gone")?
+    expect !Fs.exists("{root}/gone") && Fs.read_text("{root}/kept/inner/precious")? == "x"
+    expect Proc.run(["ln", "-s", "kept", "{root}/link"])?.code == 0
+    Fs.remove_all("{root}/link")?
+    expect Fs.list(root)? == ["kept"] && Fs.exists("{root}/kept/inner/precious")
+    Fs.remove_all(root)?
+    expect !Fs.exists(root)
 }
 
 test "buffered files" {
