@@ -1165,6 +1165,9 @@ impl<'a> Fcx<'a> {
         let mut out: Vec<FieldInit> = vec![];
         let mut seen = vec![false; v.fields.len()];
         for f in &self.ast.field_inits[fields] {
+            if self.cx.asks(f.name) {
+                self.offer_fields(ty, variant, self.ast.field_inits[fields].iter().filter(|x| x.name.span != f.name.span).map(|x| x.name.sym));
+            }
             let Some(i) = v.fields.iter().position(|x| x.name == f.name.sym) else {
                 let mut c = Closest::new(f.name.sym.as_str());
                 v.fields.iter().for_each(|x| c.offer(x.name));
@@ -1236,6 +1239,9 @@ impl<'a> Fcx<'a> {
     fn struct_target(&mut self, path: ast::Path, want: Ty) -> Option<(Ty, u32)> {
         let segs = &self.ast.segs[path.segs];
         let last = segs[segs.len() - 1];
+        if self.cx.asks(last.name) && segs.len() == 1 {
+            self.offer_values(want);
+        }
         if segs.len() == 1 {
             let w = if want == NO { want } else { self.s.infer.shallow(want) };
             if want != NO

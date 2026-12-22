@@ -1,5 +1,7 @@
-use super::text::{Lines, Units, range_of};
-use crate::analysis::{Analysis, Texts};
+use super::answers::Answers;
+use super::complete::complete;
+use super::text::{Lines, Units, position_of, range_of};
+use crate::analysis::{Analysis, Look, Texts};
 use crate::diagnostics;
 use dream_base::json::Json;
 use dream_base::{Diag, FxHashMap, SourceMap, Span, crash};
@@ -97,7 +99,7 @@ fn report(a: &Analysis, units: Units, main: &Path, done: bool) {
 }
 
 fn analyze(texts: Texts, files: &[PathBuf], units: Units) -> Result<(), String> {
-    let mut a = Analysis::of(files, texts)?;
+    let mut a = Analysis::of(files, texts, Look::Everything)?;
     for path in files {
         if let Some(file) = a.file(path) {
             send(&Json::object([("tokens", (*path.to_string_lossy()).into())]).to_string());
@@ -108,6 +110,24 @@ fn analyze(texts: Texts, files: &[PathBuf], units: Units) -> Result<(), String> 
     a.prove();
     report(&a, units, &files[0], true);
     Ok(())
+}
+
+fn answer(task: &str, job: &Json, path: &Path, texts: Texts, units: Units) -> Result<Json, String> {
+    let text = texts.get(path).cloned().unwrap_or_default();
+    let at = position_of(job.get("position")).map_or(0, |p| Lines::new(&text, units).offset(p));
+    if task == "completion" {
+        return complete(path, texts, at, job.get("snippets") == &Json::Bool(true));
+    }
+    let a = Analysis::of(&[path.to_owned()], texts, Look::Names)?;
+    let file = a.file(path).ok_or("the file is not part of the program")?;
+    let at = a.sources().file(file).base + at as u32;
+    let answers = Answers::new(&a);
+    Ok(match task {
+        "hover" => answers.hover(at, units),
+        "definition" => answers.definition(at, units),
+        "highlight" => answers.references(at, units, true, Some(path)),
+        _ => answers.references(at, units, job.get("declaration") == &Json::Bool(true), None),
+    })
 }
 
 fn format(path: &Path, text: Arc<str>, range: &Json, units: Units) -> Result<Json, Diag> {
@@ -131,12 +151,12 @@ pub fn run() -> ExitCode {
     let units = if job.get("units").text() == Some("utf-8") { Units::Utf8 } else { Units::Utf16 };
     let documents: Vec<(PathBuf, Arc<str>)> = job.get("documents").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into()))).collect();
     let Some((path, text)) = documents.first().cloned() else { return ExitCode::from(crate::EXIT_USAGE) };
+    let files: Vec<PathBuf> = documents.iter().map(|d| d.0.clone()).collect();
+    let others = job.get("others").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into())));
+    let texts: Texts = documents.into_iter().chain(others).collect();
     let failed = match job.get("task").text() {
-        Some("analyze") => {
-            let files: Vec<PathBuf> = documents.iter().map(|d| d.0.clone()).collect();
-            let others = job.get("others").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into())));
-            analyze(documents.into_iter().chain(others).collect(), &files, units).err()
-        }
+        Some("analyze") => analyze(texts, &files, units).err(),
+        Some(task @ ("hover" | "definition" | "references" | "highlight" | "completion")) => answer(task, &job, &path, texts, units).map(|a| send(&a.to_string())).err(),
         Some("tokens") => {
             send(&tokens(&text, units, &crate::highlight::from_tokens(&path, text.clone())));
             None

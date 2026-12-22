@@ -34,7 +34,7 @@ impl Client {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp").join(name);
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).arg("lsp").current_dir(&root).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).arg("lsp").current_dir(&root).env("XDG_CACHE_HOME", root.join("cache")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let (send, from) = channel();
         std::thread::spawn(move || {
@@ -134,6 +134,28 @@ impl Client {
     fn colors(&mut self, name: &str, text: &str) -> Vec<(String, String, u32)> {
         let answer = self.request("textDocument/semanticTokens/full", object(&[("textDocument", self.document(name))]));
         decoded(text, answer.at("result.data").list())
+    }
+    fn at(&self, name: &str, text: &str, place: usize) -> Json {
+        let line = text[..place].matches('\n').count() as u32;
+        let column = text[..place].rsplit('\n').next().unwrap().encode_utf16().count() as u32;
+        let context = object(&[("includeDeclaration", true.into())]);
+        object(&[("textDocument", self.document(name)), ("position", range((line, column), (0, 0)).get("start").clone()), ("context", context)])
+    }
+    fn hover(&mut self, name: &str, text: &str, place: usize) -> String {
+        let answer = self.request("textDocument/hover", self.at(name, text, place));
+        answer.at("result.contents.value").text().unwrap_or("").to_owned()
+    }
+    fn places(&mut self, method: &str, name: &str, text: &str, place: usize) -> Vec<String> {
+        let answer = self.request(method, self.at(name, text, place));
+        let shown = |l: &Json| {
+            let uri = l.get("uri").text().unwrap_or("").rsplit('/').next().unwrap();
+            format!("{uri} {}:{}", l.at("range.start.line").index().unwrap(), l.at("range.start.character").index().unwrap())
+        };
+        answer.get("result").list().iter().map(shown).collect()
+    }
+    fn choices(&mut self, name: &str, text: &str, place: usize) -> Vec<Json> {
+        let answer = self.request("textDocument/completion", self.at(name, text, place));
+        answer.get("result").list().to_vec()
     }
     fn finish(mut self) {
         let answer = self.request("shutdown", Json::Null);
@@ -378,6 +400,175 @@ fn columns_can_be_bytes() {
     assert_eq!(c.found("a.dream", 1)[0].get("range"), &range((1, 20), (1, 21)));
     c.change("a.dream", 2, &[(Some(range((1, 20), (1, 21))), "\"\"")]);
     assert!(c.codes("a.dream", 2).is_empty());
+    c.finish();
+}
+
+const SHAPES: &str = "use tools.{area}
+
+struct Point { x: i32, y: i32 }
+enum Shape { Circle { r: f64 }, Square(f64), Empty }
+
+// Doubles a number.
+fn twice(n: i32) -> i32
+    requires n < 100
+{
+    n * 2
+}
+impl Point {
+    pub fn new(x: i32) -> Point { Point { x, y: 0 } }
+    fn sum(self) -> i32 { self.x + self.y }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var names = Vec<String>.new()
+    names.push(\"é\".to_string())
+    let p = Point.new(twice(2))
+    Out.println(\"{p.sum()} {area(3)}\")
+}
+";
+
+fn nth(text: &str, word: &str, n: usize) -> usize {
+    text.match_indices(word).nth(n).unwrap_or_else(|| panic!("no {word}")).0
+}
+
+#[test]
+fn names_are_explained_and_followed() {
+    let mut c = Client::ready("names", EVERYTHING);
+    let tools = "pub fn area(side: i32) -> i32\n    requires side < 1000 && side > -1000\n{\n    side * side\n}\n";
+    c.save("tools.dream", tools);
+    c.save("main.dream", SHAPES);
+    c.open("main.dream", SHAPES);
+    c.open("tools.dream", tools);
+    let hover = |c: &mut Client, word: &str, n: usize| c.hover("main.dream", SHAPES, nth(SHAPES, word, n));
+    assert_eq!(hover(&mut c, "twice", 1), "```dream\nfn twice(n: i32) -> i32\n    requires n < 100\n```\n\nin `main`\n\nDoubles a number.");
+    assert!(hover(&mut c, "names", 1).starts_with("```dream\nvar names: Vec<String>\n```"));
+    assert!(hover(&mut c, "push", 0).contains("fn push(mut self, move value: T)"));
+    assert!(hover(&mut c, "Point", 1).contains("struct Point { x: i32, y: i32 }"));
+    assert!(hover(&mut c, "Square", 0).contains("Square(f64)\n```\n\na case of `Shape`"));
+    assert!(hover(&mut c, "sum()", 0).contains("fn sum(self) -> i32\n```\n\nin `impl Point`"));
+    assert!(hover(&mut c, "area(3)", 0).contains("in `tools`"));
+    assert_eq!(hover(&mut c, "requires", 0), "");
+    assert_eq!(hover(&mut c, "\n\n", 0), "");
+
+    let go = |c: &mut Client, word: &str, n: usize| c.places("textDocument/definition", "main.dream", SHAPES, nth(SHAPES, word, n));
+    assert_eq!(go(&mut c, "twice", 1), ["main.dream 6:3"]);
+    assert_eq!(go(&mut c, "names", 1), ["main.dream 19:8"]);
+    assert_eq!(go(&mut c, "sum()", 0), ["main.dream 13:7"]);
+    assert_eq!(go(&mut c, "x + self", 0), ["main.dream 2:15"]);
+    assert_eq!(go(&mut c, "area(3)", 0), ["tools.dream 0:7"]);
+    assert_eq!(go(&mut c, "tools", 0), ["tools.dream 0:0"]);
+    let answer = c.request("textDocument/definition", c.at("main.dream", SHAPES, nth(SHAPES, "push", 0)));
+    let place = &answer.get("result").list()[0];
+    let file = std::fs::read_to_string(place.get("uri").text().unwrap().strip_prefix("file://").unwrap()).unwrap();
+    assert!(file[offset(&file, place.at("range.start"))..].starts_with("push(mut self"));
+
+    let uses = |c: &mut Client, word: &str, n: usize| c.places("textDocument/references", "main.dream", SHAPES, nth(SHAPES, word, n));
+    assert_eq!(uses(&mut c, "twice", 0), ["main.dream 6:3", "main.dream 21:22"]);
+    assert_eq!(uses(&mut c, "x: i32", 0), ["main.dream 2:15", "main.dream 12:42", "main.dream 13:31"]);
+    let mut both = uses(&mut c, "area", 0);
+    both.sort();
+    assert_eq!(both, ["main.dream 0:11", "main.dream 22:28", "tools.dream 0:7"]);
+    let marked = c.places("textDocument/documentHighlight", "main.dream", SHAPES, nth(SHAPES, "names", 0));
+    assert_eq!(marked, [" 19:8", " 20:4"]);
+
+    c.change("main.dream", 2, &[(Some(range((6, 3), (6, 8))), "thrice")]);
+    let changed = SHAPES.replacen("twice", "thrice", 1);
+    assert!(c.places("textDocument/definition", "main.dream", &changed, nth(&changed, "twice", 0)).is_empty());
+    assert!(c.hover("main.dream", &changed, nth(&changed, "thrice", 0)).contains("fn thrice"));
+    c.finish();
+}
+
+#[test]
+fn completion_knows_types_and_places() {
+    let snippets = "{\"textDocument\":{\"completion\":{\"completionItem\":{\"snippetSupport\":true}}}}";
+    let mut c = Client::ready("completion", snippets);
+    c.save("tools.dream", "pub fn area(side: i32) -> i32 { side }\nfn secret() {}\n");
+    c.save("main.dream", SHAPES);
+    c.open("main.dream", SHAPES);
+    let mut version = 1;
+    let mut choose = |body: &str| {
+        let text = if body.contains("\n#") { body.replace("\n#", "") } else { SHAPES.replace("    let p =", &format!("    {}\n    let p =", body.replace("$", "$$"))).replace("$$", "$") };
+        let at = text.find('$').unwrap();
+        let text = text.replacen('$', "", 1);
+        version += 1;
+        c.change("main.dream", version, &[(None, &text)]);
+        c.choices("main.dream", &text, at)
+    };
+    let labels = |found: &[Json]| found.iter().map(|i| i.get("label").text().unwrap().to_owned()).collect::<Vec<_>>();
+    let all = |wanted: &[&str], found: Vec<Json>| {
+        let found = labels(&found);
+        wanted.iter().for_each(|w| assert!(found.iter().any(|f| f == w), "no {w} in {found:?}"));
+        found
+    };
+    assert_eq!(labels(&choose("Point.new(1).$"))[..3], ["x", "y", "sum"]);
+    assert_eq!(labels(&choose("if Point.new(1).$"))[..3], ["x", "y", "sum"]);
+    assert_eq!(labels(&choose("Out.println(\"{Point.new(1).s$}\")"))[..3], ["x", "y", "sum"]);
+    all(&["push", "len", "first", "iter"], choose("names.$"));
+    all(&["push", "len"], choose("for name in names.$ {}"));
+    assert_eq!(labels(&choose("Point.$")), ["new"]);
+    assert_eq!(labels(&choose("Shape.$")), ["Circle", "Empty", "Square"]);
+    assert_eq!(labels(&choose("match Shape.Empty { $ }")), ["Circle", "Empty", "Square"]);
+    assert_eq!(labels(&choose("match Shape.Empty {\n        Empty => {}\n        C$\n    }"))[..1], ["Circle"]);
+    assert_eq!(labels(&choose("let q = Point { x: 1, $ }")), ["y"]);
+    let found = all(&["names", "twice", "area", "Point", "Shape", "Some", "let", "match"], choose("$"));
+    assert!(!found.contains(&"secret".to_owned()) && !found.contains(&"fn".to_owned()));
+    assert_eq!(found[0], "names");
+    all(&["i32", "Vec", "Point"], choose("let q: $"));
+    assert!(choose("// na$").is_empty());
+    assert!(choose("let na$").is_empty());
+    assert!(choose("let q = \"na$\"").is_empty());
+    assert!(choose("let q = 12$").is_empty());
+    all(&["fn", "struct", "use"], choose("fn main() {}\n#$\n"));
+    assert_eq!(labels(&choose("fn f()\n#    $\n{}\n"))[..5], ["ensures", "fails", "needs", "requires", "where"]);
+    let services = all(&["Out", "Alloc", "Fs"], choose("fn f()\n#    needs $\n{}\n"));
+    assert!(!services.contains(&"Vec".to_owned()));
+    all(&["std", "tools"], choose("use $\n#\nfn main() {}\n"));
+    assert_eq!(labels(&choose("use tools.{$}\n#\nfn main() {}\n")), ["area"]);
+    all(&["Eq", "Debug"], choose("@derive($)\n#struct A {}\n"));
+    all(&["derive", "inline"], choose("@$\n#struct A {}\n"));
+
+    let find = |found: Vec<Json>, name: &str| found.into_iter().find(|i| i.get("label").text() == Some(name)).unwrap();
+    let push = find(choose("names.pu$"), "push");
+    assert_eq!((push.get("insertText").text(), push.get("insertTextFormat").index(), push.get("kind").index()), (Some("push($0)"), Some(2), Some(2)));
+    assert!(push.get("detail").text().unwrap().starts_with("fn push(mut self, move value: T)"));
+    assert!(find(choose("names.pu$(1)"), "push").get("insertText").is_null());
+    let twice = find(choose("tw$"), "twice");
+    assert_eq!(twice.get("documentation").text(), Some("Doubles a number."));
+    assert_eq!(find(choose("let q: Shape = $"), "Circle").get("insertText").text(), Some("Circle { $0 }"));
+
+    let ids: Vec<u32> = (0..4).map(|_| c.ask("textDocument/completion", c.at("main.dream", SHAPES, 0))).collect();
+    ids.iter().for_each(|id| c.notify("$/cancelRequest", object(&[("id", (*id).into())])));
+    for id in ids {
+        let answer = c.answer(id);
+        assert!(answer.at("error.code").number() == Some(-32800.0) || !answer.get("result").is_null());
+    }
+    c.finish();
+}
+
+#[test]
+fn completion_offers_what_was_written() {
+    let mut c = Client::ready("written", "{}");
+    let mut r = Random(0x2545_f491_4f6c_dd1d);
+    let mut version = 0;
+    for name in ["spreadsheet", "bytecode_vm", "text_buffer"] {
+        let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../examples/{name}.dream"))).unwrap();
+        let names: Vec<usize> = text.match_indices('.').map(|m| m.0 + 1).filter(|i| text[*i..].starts_with(|c: char| c.is_ascii_lowercase()) && text[..*i - 1].ends_with(|c: char| c.is_ascii_lowercase() || c == ')')).collect();
+        for _ in 0..12 {
+            let at = names[r.below(names.len())];
+            let name = &text[at..at + text[at..].find(|c: char| !c.is_alphanumeric() && c != '_').unwrap()];
+            let line = text[..at].rsplit('\n').next().unwrap();
+            if line.contains("//") || line.starts_with("use") {
+                continue;
+            }
+            let cut = format!("{}{}", &text[..at], &text[at + name.len()..]);
+            version += 1;
+            if version == 1 { c.open("a.dream", &cut) } else { c.change("a.dream", version, &[(None, &cut)]) }
+            let found = c.choices("a.dream", &cut, at);
+            assert!(found.iter().any(|i| i.get("label").text() == Some(name)), "`{name}` is not offered in {line}");
+        }
+    }
     c.finish();
 }
 

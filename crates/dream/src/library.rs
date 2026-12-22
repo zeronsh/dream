@@ -60,7 +60,11 @@ impl Library {
 
 fn image_paths() -> Vec<PathBuf> {
     let beside = std::env::current_exe().ok().map(|p| p.with_extension("std"));
+    beside.into_iter().chain(cache_directory().map(|c| c.join("std"))).collect()
+}
+
+pub fn cache_directory() -> Option<PathBuf> {
     let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache"));
     let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(home);
-    beside.into_iter().chain(cache.map(|c| c.join("dream/std"))).collect()
+    cache.map(|c| c.join("dream"))
 }

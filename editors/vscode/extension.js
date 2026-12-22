@@ -130,6 +130,7 @@ class Session {
     if (this.can.hoverProvider) this.keep(languages.registerHoverProvider(SELECTOR, this));
     if (this.can.definitionProvider) this.keep(languages.registerDefinitionProvider(SELECTOR, this));
     if (this.can.referencesProvider) this.keep(languages.registerReferenceProvider(SELECTOR, this));
+    if (this.can.documentHighlightProvider) this.keep(languages.registerDocumentHighlightProvider(SELECTOR, this));
     if (this.can.completionProvider) this.keep(languages.registerCompletionItemProvider(SELECTOR, this, ...(this.can.completionProvider.triggerCharacters ?? [])));
     const tokens = this.can.semanticTokensProvider;
     if (tokens) {
@@ -228,6 +229,10 @@ class Session {
   async provideReferences(document, position, context, cancellation) {
     const answer = await this.ask("textDocument/references", { ...this.at(document, position), context }, cancellation);
     return (answer ?? []).map(toLocation);
+  }
+  async provideDocumentHighlights(document, position, cancellation) {
+    const answer = await this.ask("textDocument/documentHighlight", this.at(document, position), cancellation);
+    return (answer ?? []).map((h) => new vscode.DocumentHighlight(toRange(h.range)));
   }
   async provideCompletionItems(document, position, cancellation) {
     const answer = await this.ask("textDocument/completion", this.at(document, position), cancellation);

@@ -87,6 +87,9 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn static_call(&mut self, b: Base, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
+        if self.cx.asks(name) {
+            self.offer_statics(b);
+        }
         match b {
             Base::Module(m) => match self.module_value(m, name) {
                 Value::Fn(d) => self.def_call(d, targs, args, want, span, name.span),

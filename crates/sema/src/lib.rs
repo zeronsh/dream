@@ -11,6 +11,7 @@ mod signatures;
 #[cfg(test)]
 mod tests;
 mod types;
+pub mod choices;
 pub mod uses;
 #[cfg(test)]
 mod verify;

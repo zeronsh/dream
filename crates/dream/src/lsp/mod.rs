@@ -1,4 +1,6 @@
 mod actions;
+mod answers;
+mod complete;
 mod text;
 mod wire;
 pub mod worker;
@@ -56,8 +58,25 @@ struct Early {
 enum Task {
     Analyze { program: PathBuf, revisions: FxHashMap<PathBuf, u64>, tokens_of: Option<PathBuf> },
     Tokens { path: PathBuf },
-    Format { id: Json, path: PathBuf, revision: u64, answer: Option<String> },
+    Answer { id: Json, kind: Kind, path: PathBuf, revision: u64, answer: Option<String> },
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Format,
+    Hover,
+    Definition,
+    References,
+    Highlight,
+    Completion,
+}
+const QUESTIONS: [(&str, &str, Kind); 5] = [
+    ("textDocument/hover", "hover", Kind::Hover),
+    ("textDocument/definition", "definition", Kind::Definition),
+    ("textDocument/references", "references", Kind::References),
+    ("textDocument/documentHighlight", "highlight", Kind::Highlight),
+    ("textDocument/completion", "completion", Kind::Completion),
+];
 
 struct Job {
     child: Child,
@@ -83,6 +102,7 @@ struct Abilities {
     watch_files: bool,
     related: bool,
     versioned: bool,
+    snippets: bool,
 }
 
 struct Server<W> {
@@ -232,7 +252,23 @@ impl<W: Write> Server<W> {
         }
         let path = params.at("textDocument.uri").text().map(wire::path_of);
         let document = path.as_ref().and_then(|p| self.documents.get(p));
+        let question = QUESTIONS.iter().find(|q| q.0 == method);
+        if let (Some((_, task, kind)), Some(d)) = (question, document) {
+            let others = self.documents.values().filter(|o| o.path != d.path).map(shown).collect();
+            let fields = [
+                ("task", (*task).into()),
+                ("units", self.units_name().into()),
+                ("documents", vec![shown(d)].into()),
+                ("others", Json::List(others)),
+                ("position", params.get("position").clone()),
+                ("declaration", params.at("context.includeDeclaration").clone()),
+                ("snippets", self.can.snippets.into()),
+            ];
+            let task = Task::Answer { id: id.clone(), kind: *kind, path: d.path.clone(), revision: d.revision, answer: None };
+            return self.start(task, Json::object(fields));
+        }
         let problem = match (method, document) {
+            _ if question.is_some() => (wire::INVALID_PARAMS, "this document is not open".to_owned()),
             ("shutdown", _) => {
                 self.shut_down = true;
                 self.jobs.clear();
@@ -247,7 +283,7 @@ impl<W: Write> Server<W> {
                 return self.answer_tokens();
             }
             ("textDocument/formatting" | "textDocument/rangeFormatting", Some(d)) => {
-                let task = Task::Format { id: id.clone(), path: d.path.clone(), revision: d.revision, answer: None };
+                let task = Task::Answer { id: id.clone(), kind: Kind::Format, path: d.path.clone(), revision: d.revision, answer: None };
                 let range = if method == "textDocument/rangeFormatting" { params.get("range").clone() } else { Json::Null };
                 let input = Json::object([("task", "format".into()), ("units", self.units_name().into()), ("documents", vec![shown(d)].into()), ("range", range)]);
                 return self.start(task, input);
@@ -272,6 +308,7 @@ impl<W: Write> Server<W> {
             watch_files: can("workspace.didChangeWatchedFiles.dynamicRegistration"),
             related: can("textDocument.publishDiagnostics.relatedInformation"),
             versioned: can("textDocument.publishDiagnostics.versionSupport"),
+            snippets: can("textDocument.completion.completionItem.snippetSupport"),
         };
         let offered = params.at("capabilities.general.positionEncodings").list();
         if offered.iter().any(|e| e.text() == Some("utf-8")) {
@@ -287,6 +324,11 @@ impl<W: Write> Server<W> {
             ("documentFormattingProvider", true.into()),
             ("documentRangeFormattingProvider", true.into()),
             ("codeActionProvider", kinds),
+            ("hoverProvider", true.into()),
+            ("definitionProvider", true.into()),
+            ("referencesProvider", true.into()),
+            ("documentHighlightProvider", true.into()),
+            ("completionProvider", Json::object([("triggerCharacters", vec!["."].into())])),
         ]);
         let info = Json::object([("name", "dream".into()), ("version", env!("CARGO_PKG_VERSION").into())]);
         Json::object([("capabilities", capabilities), ("serverInfo", info)])
@@ -349,7 +391,7 @@ impl<W: Write> Server<W> {
     fn cancel(&mut self, id: &Json) -> io::Result<()> {
         let count = self.waiting.len() + self.jobs.len();
         self.waiting.retain(|w| w.id != *id);
-        self.jobs.retain(|_, j| !matches!(&j.task, Task::Format { id: i, .. } if i == id));
+        self.jobs.retain(|_, j| !matches!(&j.task, Task::Answer { id: i, .. } if i == id));
         if self.waiting.len() + self.jobs.len() < count { self.send(&wire::refuse(id, wire::REQUEST_CANCELLED, "cancelled")) } else { Ok(()) }
     }
 
@@ -392,7 +434,7 @@ impl<W: Write> Server<W> {
         let job = self.count;
         let mut child = match command.spawn() {
             Ok(child) => child,
-            Err(e) => return self.log(&format!("cannot start {}: {e}", compiler.display())),
+            Err(e) => return self.log(&format!("cannot start {}: {e}", self.compiler.display())),
         };
         let (mut to, from, mut problems) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let events = self.events.clone();
@@ -450,7 +492,7 @@ impl<W: Write> Server<W> {
     fn line(&mut self, job: u64, line: String) -> io::Result<()> {
         let Some(j) = self.jobs.get_mut(&job) else { return Ok(()) };
         match &mut j.task {
-            Task::Format { answer, .. } => *answer = Some(line),
+            Task::Answer { answer, .. } => *answer = Some(line),
             Task::Tokens { path } => {
                 let path = path.clone();
                 self.send_tokens(&path, &line)?;
@@ -559,6 +601,21 @@ impl<W: Write> Server<W> {
         }
         Json::Object(fields.into_iter().map(|(n, x)| (n.to_owned(), x)).collect())
     }
+    fn with_uris(&self, kind: Kind, found: &str) -> String {
+        if matches!(kind, Kind::Hover | Kind::Completion) {
+            return found.to_owned();
+        }
+        let found = Json::parse(found).unwrap_or_default();
+        let place = |f: &Json| {
+            let range = ("range", f.get("range").clone());
+            if kind == Kind::Highlight {
+                return Some(Json::object([range]));
+            }
+            let uri = self.uri(Path::new(f.get("path").text()?))?;
+            Some(Json::object([("uri", uri.into()), range]))
+        };
+        Json::List(found.list().iter().filter_map(place).collect()).to_string()
+    }
     fn log(&mut self, message: &str) -> io::Result<()> {
         self.notify("window/logMessage", Json::object([("type", 2u32.into()), ("message", message.into())]))
     }
@@ -571,11 +628,13 @@ impl<W: Write> Server<W> {
             self.log(reason)?;
         }
         match &mut j.task {
-            Task::Format { id, path, revision, answer } => {
-                let current = self.documents.get(path).is_some_and(|d| d.revision == *revision);
+            Task::Answer { id, kind, path, revision, answer } => {
+                let current = *kind == Kind::Completion || self.documents.get(path).is_some_and(|d| d.revision == *revision);
                 let reply = match answer.take() {
                     _ if !current => wire::refuse(id, wire::CONTENT_MODIFIED, "the document has changed"),
-                    Some(edits) if worked => wire::reply(id, &edits),
+                    Some(edits) if worked && *kind == Kind::Format => wire::reply(id, &edits),
+                    Some(found) if worked => wire::reply(id, &self.with_uris(*kind, &found)),
+                    _ if *kind != Kind::Format => wire::reply(id, "null"),
                     _ => wire::refuse(id, wire::REQUEST_FAILED, if problems.is_empty() { "this document cannot be formatted" } else { problems }),
                 };
                 self.send(&reply)

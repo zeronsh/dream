@@ -119,6 +119,9 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn value_name(&mut self, name: ast::Ident, want: Ty) -> Option<Value> {
+        if self.cx.asks(name) {
+            self.offer_values(want);
+        }
         let v = self.find_value(name, want)?;
         if self.cx.uses.is_some() {
             self.note_value(name, &v);
@@ -271,6 +274,9 @@ impl<'a> Fcx<'a> {
         let env = self.env();
         if let TypeRes::Def(_) | TypeRes::Ty(_) = self.cx.type_path(self.ast, env, head, &mut vec![]) {
             let t = self.path_type(head);
+            if self.cx.asks(last.name) {
+                self.offer_statics(Base::Ty(t));
+            }
             return self.type_member(t, last.name, want, p.span);
         }
         match self.cx.module_path(self.scope, segs, &mut self.diags) {
@@ -385,6 +391,9 @@ impl<'a> Fcx<'a> {
     pub fn field_expr(&mut self, e: ast::ExprId, base: ast::ExprId, name: ast::Ident, want: Ty) -> ExprId {
         let span = self.ast.exprs[e].span;
         if let Some(b) = self.static_base(base) {
+            if self.cx.asks(name) {
+                self.offer_statics(b);
+            }
             return match b {
                 Base::Module(m) => {
                     let v = self.module_value(m, name);

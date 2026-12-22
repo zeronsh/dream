@@ -6,6 +6,8 @@ use crate::modules::{Loaded, Loader};
 use dream_base::{Diag, FileId, FxHashMap, SourceMap, Span};
 use dream_highlight::{Meanings, Piece};
 use dream_prove::ledger::Ledger;
+use dream_index::Index;
+use dream_sema::choices::Choices;
 use dream_sema::uses::{Meaning, Uses};
 use dream_thir::{Assumption, DefId, Program};
 use std::mem::ManuallyDrop;
@@ -14,7 +16,15 @@ use std::sync::Arc;
 
 pub type Texts = FxHashMap<PathBuf, Arc<str>>;
 
+#[derive(Clone, Copy)]
+pub enum Look<'a> {
+    Everything,
+    Names,
+    Choices(&'a Path, usize),
+}
+
 pub struct Analysis {
+    pub choices: Option<Choices>,
     pub diags: Vec<Diag>,
     names: Vec<(u32, Meaning)>,
     moves: Vec<Span>,
@@ -52,13 +62,17 @@ fn root_files(files: &[PathBuf], main: Option<PathBuf>, project: &Project) -> Ve
 }
 
 impl Analysis {
-    pub fn of(files: &[PathBuf], texts: Texts) -> Result<Analysis, String> {
+    pub fn of(files: &[PathBuf], texts: Texts, look: Look) -> Result<Analysis, String> {
+        Analysis::after(ManuallyDrop::new(Library::std()?), files, texts, look)
+    }
+    pub fn after(std: ManuallyDrop<Library>, files: &[PathBuf], texts: Texts, look: Look) -> Result<Analysis, String> {
         let first_file = files.first().ok_or("nothing to look at")?;
         let text = texts.get(first_file).cloned().or_else(|| std::fs::read_to_string(first_file).ok().map(Into::into)).unwrap_or_default();
         let main = program_around(first_file, &text);
         let root = main.as_ref().unwrap_or(first_file);
         let project = Project::around(root.parent().unwrap_or(Path::new("")), root)?;
-        let library = if project.std.is_some() { Library::default() } else { Library::std()? };
+        let in_std = project.std.is_some();
+        let library = if in_std { Library::default() } else { ManuallyDrop::into_inner(std) };
         let names = ManuallyDrop::new(library.names);
         let files = root_files(files, main, &project);
         let ledger = project.modules_root.join("dream.assume");
@@ -80,9 +94,15 @@ impl Analysis {
         let expanded = dream_expand::expand_with(asts, sources, &names, Default::default()).diags;
         judge(expanded.iter().filter(|d| !damage.caused(d)).cloned().collect(), &expanded, &loaded, &mut damage);
 
-        let uses = Uses::default();
+        let uses = match look {
+            Look::Choices(path, at) => {
+                let file = loaded.asts[main..].iter().map(|a| loaded.sources.file(a.file.0)).find(|f| f.path == path).ok_or("the file is not part of the program")?;
+                Uses::asking(file.base + at as u32)
+            }
+            _ => Uses::default(),
+        };
         let first = library.checked.program().defs.len();
-        let options = dream_sema::Options { tested_files: loaded.asts.len() - main, ..Default::default() };
+        let options = dream_sema::Options { tested_files: loaded.asts.len() - main, check_all: in_std, ..Default::default() };
         let (checked, found) = dream_sema::check_noting(library.checked, &loaded.asts, &loaded.sources, options, Some(&uses));
         let mut checked = ManuallyDrop::new(checked);
         let found = without_owners(&found);
@@ -94,13 +114,18 @@ impl Analysis {
         if !damage.is_empty() {
             damage.leave_out(program, users.iter().copied());
         }
-        let found = dream_borrow::check_places(program, &users);
-        judge(found.diags.clone(), &found.diags, &loaded, &mut damage);
+        let mut moves = vec![];
+        if let Look::Everything = look {
+            let found = dream_borrow::check_places(program, &users);
+            judge(found.diags.clone(), &found.diags, &loaded, &mut damage);
+            moves = found.moves;
+        }
         let declared = |d: &DefId| (program.defs[*d].span.lo, Meaning::Def(*d));
+        let choices = uses.take_choices();
         let mut names = uses.sorted();
         names.extend(users.iter().filter(|d| !program.defs[**d].span.is_none()).map(declared));
         names.sort_unstable();
-        Ok(Analysis { diags, names, moves: found.moves, first: DefId(first as u32), main, loaded, checked, damage, ledger })
+        Ok(Analysis { choices, diags, names, moves, first: DefId(first as u32), main, loaded, checked, damage, ledger })
     }
 
     pub fn prove(&mut self) {
@@ -124,6 +149,9 @@ impl Analysis {
     }
     pub fn program(&self) -> &Program {
         self.checked.program()
+    }
+    pub fn index(&self) -> Index<'_> {
+        Index::new(&self.checked, &self.loaded.asts, &self.loaded.sources, self.main)
     }
     pub fn names(&self) -> &[(u32, Meaning)] {
         &self.names

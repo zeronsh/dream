@@ -1,3 +1,4 @@
+use crate::choices::{Choice, NEAR, Place};
 use crate::cx::*;
 use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
@@ -291,6 +292,9 @@ impl<'a> Collector<'a> {
         let cx = &self.cx;
         let home = cx.scopes[u.scope].module;
         let first = u.prefix[0];
+        if cx.asks(first) {
+            cx.offer(Place::Import, cx.root_modules());
+        }
         let mut cur = match self.cx.modules.get(&first.sym) {
             Some(m) => *m,
             None => {
@@ -314,6 +318,9 @@ impl<'a> Collector<'a> {
         }
         for (i, seg) in u.prefix.iter().enumerate().skip(1) {
             let scope = cx.module_scope[&cur];
+            if cx.asks(*seg) {
+                cx.offer(Place::Import, cx.names_of(home, cur, TY | VAL | MODULE));
+            }
             let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE);
             let n = if cur == home || u.tree.alias.sym.as_str().contains('#') { all } else { all.only_exported() };
             if i + 1 == u.prefix.len() {
@@ -353,6 +360,10 @@ impl<'a> Collector<'a> {
             && let ItemKind::Enum { variants, .. } = cx.item(ty).kind
         {
             let vs = &cx.ast(ty).variants[variants];
+            if cx.asks(name) {
+                let all = vs.iter().enumerate().map(|(i, v)| Choice::of(v.name.sym, Meaning::Variant(ty, i as u32), NEAR));
+                cx.offer(Place::Import, all.collect());
+            }
             if let Some(i) = vs.iter().position(|v| v.name.sym == name.sym) {
                 cx.note(name, Meaning::Variant(ty, i as u32));
                 return Ok(Names { variant: (ty, i as u32), ..Names::NONE });

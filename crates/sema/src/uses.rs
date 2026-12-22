@@ -1,3 +1,4 @@
+use crate::choices::Cursor;
 use crate::cx::{Cx, Names};
 use dream_ast::Ident;
 use dream_thir::DefId;
@@ -17,6 +18,7 @@ const SHARDS: usize = 16;
 #[derive(Default)]
 pub struct Uses {
     shards: [Mutex<Vec<(u32, Meaning)>>; SHARDS],
+    pub(crate) cursor: Cursor,
 }
 impl Uses {
     fn add(&self, at: u32, meaning: Meaning) {

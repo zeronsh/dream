@@ -145,6 +145,9 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn member(&mut self, b: ExprId, name: ast::Ident, want: Ty, span: Span) -> ExprId {
+        if self.cx.asks(name) {
+            self.offer_members(b);
+        }
         let mut t = self.shallow_ty(b);
         if matches!(t.kind(), TyKind::Infer(_)) {
             self.settle();
@@ -318,6 +321,9 @@ impl<'a> Fcx<'a> {
             return self.static_call(b, name, targs, args, want, span);
         }
         let r = self.expr(recv, NO);
+        if self.cx.asks(name) {
+            self.offer_members(r);
+        }
         let t = self.shallow_ty(r);
         if t == Ty::ERROR {
             self.check_args_loosely(args);

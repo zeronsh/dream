@@ -1,4 +1,4 @@
-use crate::analysis::{Analysis, Texts};
+use crate::analysis::{Analysis, Look, Texts};
 use crate::cli::{Options, Shape};
 use dream_base::{SourceMap, crash};
 use dream_highlight::Piece;
@@ -18,7 +18,7 @@ pub fn from_tokens(path: &Path, text: Arc<str>) -> Vec<Piece> {
 
 fn from_compiler(path: &Path, text: Arc<str>) -> Option<Vec<Piece>> {
     let texts = Texts::from_iter([(path.to_owned(), text)]);
-    let analysis = Analysis::of(&[path.to_owned()], texts).ok()?;
+    let analysis = Analysis::of(&[path.to_owned()], texts, Look::Everything).ok()?;
     Some(analysis.highlight(analysis.file(path)?))
 }
 

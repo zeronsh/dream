@@ -5,6 +5,7 @@ mod exhaust;
 mod expr;
 mod finish;
 mod method;
+mod offer;
 mod pat;
 mod path;
 mod select;

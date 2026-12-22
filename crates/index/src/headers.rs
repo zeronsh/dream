@@ -18,9 +18,13 @@ fn joined(text: &str) -> String {
     out
 }
 
+fn in_order(ast: &Ast, from: usize, to: usize) -> bool {
+    from < to && to <= ast.tokens.len() && ast.tokens[from].lo < ast.tokens[to - 1].hi
+}
+
 impl Index<'_> {
     fn text_between(&self, ast: &Ast, from: usize, to: usize) -> String {
-        if from >= to {
+        if !in_order(ast, from, to) {
             return String::new();
         }
         joined(self.sources.text(Span::new(ast.tokens[from].lo, ast.tokens[to - 1].hi)))
@@ -30,29 +34,40 @@ impl Index<'_> {
         let it = &ast.items[item];
         let mut at = it.tokens.start as usize;
         if let Some(last) = ast.attrs[it.attrs].last() {
-            while ast.tokens[at].lo < last.span.hi {
+            while ast.tokens.get(at).is_some_and(|t| t.lo < last.span.hi) {
                 at += 1;
             }
         }
-        if ast.tokens[at].kind == KwPub { at + 1 } else { at }
+        if ast.tokens.get(at).is_some_and(|t| t.kind == KwPub) { at + 1 } else { at }
     }
 
-    fn head_of(&self, ast: &Ast, item: ItemId) -> String {
+    fn head_range(&self, ast: &Ast, item: ItemId) -> (usize, usize) {
         let it = &ast.items[item];
         let from = self.after_attributes(ast, item);
         let end = it.tokens.end as usize;
         let to = match it.kind {
             ItemKind::Fn(f) if !f.body_tokens.is_empty() => f.body_tokens.start as usize,
             ItemKind::Fn(_) | ItemKind::Use(_) | ItemKind::Const { .. } | ItemKind::TypeAlias { .. } | ItemKind::Struct { tuple: true, .. } => end,
-            _ => (from..end).find(|i| ast.tokens[*i].kind == LBrace).unwrap_or(end),
+            _ => (from..end.min(ast.tokens.len())).find(|i| ast.tokens[*i].kind == LBrace).unwrap_or(end),
         };
+        (from, to)
+    }
+    fn head_of(&self, ast: &Ast, item: ItemId) -> String {
+        let (from, to) = self.head_range(ast, item);
         self.text_between(ast, from, to)
+    }
+
+    pub fn written(&self, d: DefId, whole: bool) -> Option<Span> {
+        let (ast, item) = self.item(d)?;
+        let (from, to) = self.head_range(ast, item);
+        let to = if whole { ast.items[item].tokens.end as usize } else { to };
+        in_order(ast, from, to).then(|| Span::new(ast.tokens[from].lo, ast.tokens[to - 1].hi))
     }
 
     pub fn header(&self, d: DefId) -> String {
         match self.item(d) {
-            Some((ast, item)) => self.head_of(ast, item),
-            None => self.program.path(d),
+            Some((ast, item)) if !self.head_of(ast, item).is_empty() => self.head_of(ast, item),
+            _ => self.program.path(d),
         }
     }
 

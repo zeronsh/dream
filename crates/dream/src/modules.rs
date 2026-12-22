@@ -1,7 +1,8 @@
 use dream_ast::{Ast, ItemKind, UseTree};
 use crate::analysis::Texts;
+use crate::library::cache_directory;
 use dream_base::par::{par_map, par_map_large};
-use dream_base::{Diag, FileId, FxHashSet, List, SourceMap};
+use dream_base::{Diag, FileId, FxHashSet, List, SourceMap, StableHasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,6 +13,25 @@ pub struct Embedded {
 }
 
 include!(concat!(env!("OUT_DIR"), "/std_modules.rs"));
+
+pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
+    let name = embedded.strip_prefix("std").ok()?;
+    let mut h = StableHasher::default();
+    MODULES.iter().for_each(|m| _ = h.str(m.path).str(m.text));
+    let directory = cache_directory()?.join(format!("std-{:?}", h.finish()));
+    if !directory.is_dir() {
+        let new = directory.with_extension(std::process::id().to_string());
+        for m in MODULES {
+            let file = new.join(Path::new(m.path).strip_prefix("std").ok()?);
+            std::fs::create_dir_all(file.parent()?).ok()?;
+            std::fs::write(&file, m.text).ok()?;
+        }
+        if std::fs::rename(&new, &directory).is_err() {
+            let _ = std::fs::remove_dir_all(&new);
+        }
+    }
+    Some(directory.join(name)).filter(|f| f.is_file())
+}
 
 pub const PRELUDE: &str = "std.prelude";
 

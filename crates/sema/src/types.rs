@@ -1,3 +1,4 @@
+use crate::choices::Place;
 use crate::cx::*;
 use crate::uses::Meaning;
 use crate::vocabulary;
@@ -161,6 +162,9 @@ impl Cx<'_> {
         let segs = &a.segs[p.segs];
         let first = segs[0].name;
         if segs.len() == 1 {
+            if self.asks(first) {
+                self.offer_types(env);
+            }
             if first.sym == sym::SELF_TYPE {
                 return match env.self_ty {
                     Some(t) => TypeRes::Ty(t),
@@ -241,6 +245,9 @@ impl Cx<'_> {
         None
     }
     pub fn member(&self, home: DefId, module: DefId, name: ast::Ident, diags: &mut Vec<Diag>) -> Option<Names> {
+        if self.asks(name) {
+            self.offer(Place::Member, self.names_of(home, module, TY | VAL | MODULE | VARIANT));
+        }
         let sc = &self.scopes[self.module_scope[&module]];
         let all = sc.names.get(&name.sym).copied().unwrap_or(Names::NONE);
         let n = if home == module { all } else { all.only_exported() };

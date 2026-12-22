@@ -52,6 +52,14 @@ impl<'a> Fcx<'a> {
         let inner = self.see_through(t);
         let viewed = matches!(t.kind(), TyKind::View(_));
         let within = if viewed { By::Value } else { by };
+        let head = match kind {
+            P::Bind { name, .. } => Some(name),
+            P::Path(path) | P::TupleVariant { path, .. } | P::Record { path, .. } => self.ast.segs[path.segs].last().map(|s| s.name),
+            _ => None,
+        };
+        if head.is_some_and(|name| self.cx.asks(name)) {
+            self.offer_patterns(t);
+        }
         if let TyKind::ErrorSet(set) = t.kind() {
             return self.error_pattern(p, t, set, by);
         }
@@ -382,6 +390,9 @@ impl<'a> Fcx<'a> {
         let v = &self.cx.p.adts[&d].variants[i as usize];
         let mut fields: Vec<(u32, PatId)> = vec![];
         for f in fs {
+            if self.cx.asks(f.name) {
+                self.offer_fields(t, i, fs.iter().filter(|x| x.name.span != f.name.span).map(|x| x.name.sym));
+            }
             match v.fields.iter().position(|x| x.name == f.name.sym) {
                 Some(k) => {
                     if fields.iter().any(|x| x.0 == k as u32) {
