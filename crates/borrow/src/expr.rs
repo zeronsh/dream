@@ -421,6 +421,7 @@ impl<'a> Checker<'a> {
         let TyKind::Adt(d, args) = self.ty(base).kind() else { return self.expr(base) };
         let adt = &self.p.adts[&d];
         let mut v = Val::NONE;
+        let mut moved = vec![];
         for (i, f) in adt.variants[0].fields.iter().enumerate() {
             if self.b.field_inits[given].iter().any(|g| g.field == i as u32) {
                 continue;
@@ -431,9 +432,13 @@ impl<'a> Checker<'a> {
                 self.access(&part, Access::Read, self.span(base));
                 self.mask(part.val, t)
             } else {
+                moved.push(part);
                 self.move_out(&part, t, self.span(base))
             };
             v = self.join(v, got);
+        }
+        if self.reach {
+            moved.iter().for_each(|m| self.stays_in_place(&v, m, self.span(base)));
         }
         v
     }

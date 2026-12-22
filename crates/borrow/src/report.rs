@@ -185,6 +185,15 @@ impl<'a> Checker<'a> {
         let d = self.remedy(ev, d);
         self.report(d);
     }
+    pub fn report_moved_with_view(&mut self, moved: &Place, token: u32, span: Span) {
+        let name = self.place_text(moved);
+        let d = Diag::error("E0502", span, format!("`{name}` points into itself, so it cannot move"));
+        let d = match self.s.tokens.all[token as usize] {
+            Token::Loan { site, .. } if !site.is_none() => d.label(site, "this view of it is stored in it"),
+            _ => d,
+        };
+        self.report(d.note("keep the owner and what points into it in two variables, or store positions instead of views"));
+    }
     pub fn report_operand(&mut self, op: &Operand) {
         let ev = self.events[op.poison as usize];
         let span = self.span(op.expr);

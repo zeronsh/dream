@@ -1,0 +1,138 @@
+struct Line { buf: String, part: str }
+struct Lines { buf: String, parts: Vec<str>, n: usize }
+struct Turned { parts: Vec<str>, buf: String, n: usize }
+struct Pair<A, B> { a: A, b: B }
+
+fn eat(move l: Line) -> usize { l.part.len }
+fn change(mut l: Line) { l.buf.clear() }
+fn look(l: Line) -> usize { l.part.len }
+
+fn e0502_moved_by_let(move s: String) -> usize
+needs Alloc
+{
+    var l = Line { buf: move s, part: "" }
+    l.part = l.buf[0..1]
+    var t = move l
+    t.buf.clear()
+    t.part.len
+}
+fn e0502_moved_into_a_call(move s: String) -> usize
+needs Alloc
+{
+    var l = Line { buf: move s, part: "" }
+    l.part = l.buf[0..1]
+    eat(move l)
+}
+fn e0502_moved_into_a_list(move s: String)
+needs Alloc
+{
+    var l = Line { buf: move s, part: "" }
+    l.part = l.buf[0..1]
+    var out: Vec<Line> = []
+    out.push(move l)
+}
+fn e0502_moved_in_a_struct(move s: String) -> usize
+needs Alloc
+{
+    var p = Pair { a: Line { buf: move s, part: "" }, b: 1 }
+    p.a.part = p.a.buf[0..1]
+    var q = Pair { a: move p.a, b: 2 }
+    q.a.buf.clear()
+    q.a.part.len
+}
+fn e0502_views_in_a_list(move s: String) -> usize
+needs Alloc
+{
+    var l = Lines { buf: move s, parts: [], n: 0 }
+    l.parts.push(l.buf[0..1])
+    let t = move l
+    t.parts.len
+}
+fn e0502_rest_of_a_struct(move s: String) -> usize
+needs Alloc
+{
+    var l = Lines { buf: move s, parts: [], n: 0 }
+    l.parts.push(l.buf[0..1])
+    var t = Lines { n: 1, ..move l }
+    t.buf.clear()
+    t.parts[0].len
+}
+fn e0502_rest_of_a_turned_struct(move s: String) -> usize
+needs Alloc
+{
+    var l = Turned { buf: move s, parts: [], n: 0 }
+    l.parts.push(l.buf[0..1])
+    var t = Turned { n: 1, ..move l }
+    t.buf.clear()
+    t.parts[0].len
+}
+fn e0502_taken_apart(move s: String) -> usize
+needs Alloc
+{
+    var l = Lines { buf: move s, parts: [], n: 0 }
+    l.parts.push(l.buf[0..1])
+    let Lines { buf, parts, n } = move l
+    buf.len + parts[0].len + n
+}
+fn e0503_changed_by_a_call(move s: String) -> usize
+needs Alloc
+{
+    var l = Line { buf: move s, part: "" }
+    l.part = l.buf[0..1]
+    change(mut l)
+    0
+}
+fn read_in_place(move s: String) -> usize
+needs Alloc
+{
+    var l = Line { buf: move s, part: "" }
+    l.part = l.buf[0..1]
+    look(l) + l.part.len
+}
+fn views_move_away(move s: String) -> usize
+needs Alloc
+{
+    var l = Lines { buf: move s, parts: [], n: 0 }
+    l.parts.push(l.buf[0..1])
+    let parts = move l.parts
+    parts[0].len
+}
+fn moved_after_reset(move s: String) -> Line
+needs Alloc
+{
+    var l = Line { buf: move s, part: "" }
+    l.part = l.buf[0..1]
+    l = Line { buf: "b".to_string(), part: "" }
+    move l
+}
+fn e0502_moved_by_a_match(move s: String) -> usize
+needs Alloc
+{
+    var l = Turned { buf: move s, parts: [], n: 0 }
+    l.parts.push(l.buf[0..1])
+    match move l {
+        Turned { parts, buf, n } => buf.len + parts[0].len + n,
+    }
+}
+fn e0502_moved_as_an_option(move s: String) -> usize
+needs Alloc
+{
+    var l: Line? = Some(Line { buf: move s, part: "" })
+    match mut l {
+        Some(mut x) => x.part = x.buf[0..1],
+        None => {}
+    }
+    let t = move l
+    match t {
+        Some(x) => x.part.len,
+        None => 0,
+    }
+}
+fn e0502_moved_into_a_closure(move s: String) -> usize
+needs Alloc
+{
+    var l = Line { buf: move s, part: "" }
+    l.part = l.buf[0..1]
+    let f = move || l.part.len
+    f()
+}

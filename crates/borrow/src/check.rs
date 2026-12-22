@@ -558,6 +558,9 @@ impl<'a> Checker<'a> {
             }
             return Val { owned: Set::EMPTY, ..val };
         }
+        if self.reach {
+            self.stays_in_place(&val, pl, span);
+        }
         self.access(pl, Access::Move, span);
         self.moves.push(span);
         let i = pl.root as usize;
@@ -568,6 +571,12 @@ impl<'a> Checker<'a> {
         self.take(&mut c, pl.path, span, false);
         self.s.state.set(i, c);
         val
+    }
+    pub fn stays_in_place(&mut self, v: &Val, moved: &Place, span: Span) {
+        let s = &mut *self.s;
+        if let Some(t) = [v.top, v.deep, v.owned].into_iter().find_map(|x| s.tokens.hit(&s.sets, x, moved.root, moved.path, Death::Moved)) {
+            self.report_moved_with_view(moved, t, span);
+        }
     }
     pub fn take(&mut self, c: &mut Cell, path: Path, span: Span, unset: bool) {
         let g = self.s.tokens.gone_id(Gone { path, span, unset });
