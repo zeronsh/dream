@@ -10,6 +10,8 @@ use dream_base::{List, Span, Symbol, sym};
 use dream_thir::*;
 use std::sync::Arc;
 
+const NAMES: u32 = props::V0 | props::V1 | props::VIEWS_OWNED | props::COPIED_OWNERS | props::ITERATOR | props::EXCLUSIVE;
+
 pub enum Contract<'a> {
     Declared(&'a Flow),
     Callback(Arc<Flow>),
@@ -100,7 +102,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, hands_out: false, places_as_views: true, refs: !0 }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0 }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert(t, made.clone());
@@ -588,7 +590,17 @@ impl<'a> Checker<'a> {
         let k = self.props(t);
         let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
-        Val { owned: self.regions(v.owned), ..v }
+        let owned = self.regions(v.owned);
+        let unnamed = self.flow.map_or(0, |f| f.unnamed);
+        if unnamed == 0 || k & NAMES != 0 {
+            return Val { owned, ..v };
+        }
+        let (tokens, params) = (&self.s.tokens, &self.params);
+        let stays = |t: u32| match tokens.all[t as usize] {
+            Token::Param { local, .. } => unnamed.checked_shr(params[local.0 as usize] as u32).is_none_or(|u| u & 1 == 0),
+            _ => true,
+        };
+        Val { owned: self.s.sets.filter(owned, stays), ..v }
     }
 
     pub fn regions(&mut self, s: Set) -> Set {
@@ -1264,7 +1276,7 @@ impl<'a> Checker<'a> {
             return self.mask(Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY }, content_of(t));
         }
         let v = match op {
-            PtrLoad | PtrPeek | AtomicLoad | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
+            PtrLoad | PtrPeek | AtomicLoad | AtomicPeek | AtomicObserve | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
             SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY },
             _ => all,
         };

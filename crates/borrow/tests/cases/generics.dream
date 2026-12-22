@@ -252,3 +252,18 @@ fn e0504_owners_leave_arena(names: [String]) -> Vec<String>
     provide Alloc = Arena(1.kib)
     names.iter().map(|n| n.clone()).collect()
 }
+
+fn numbers_made_beside_a_value<A: Copy>(x: A, n: usize) -> Vec<i64>
+    needs Alloc
+{
+    let first: Option<Vec<i64>> = (0..n).iter().map(|i| x).map(|c| [1i64].to_vec()).first()
+    move first else { [] }
+}
+
+fn e0504_values_made_beside_a_value<A: Copy, B: Copy>(x: A, y: B, n: usize) -> Vec<A>
+    needs Alloc
+{
+    provide Alloc = Arena(1.kib)
+    let first: Option<Vec<A>> = (0..n).iter().map(|i| y).map(|c| [x].to_vec()).first()
+    move first else { [] }
+}

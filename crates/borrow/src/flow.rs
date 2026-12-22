@@ -98,6 +98,7 @@ pub struct Flow {
     pub hands_out: bool,
     pub places_as_views: bool,
     pub refs: u32,
+    pub unnamed: u32,
 }
 #[derive(Clone, Debug)]
 pub struct Callback {
@@ -453,10 +454,10 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, hands_out: false, places_as_views: true, refs: !0 };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0 };
         }
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, hands_out: false, places_as_views: false, refs: 0 };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, hands_out: false, places_as_views: false, refs: 0, unnamed: 0 };
         }
         let mut cx = self.context(generics);
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
@@ -527,7 +528,8 @@ impl Builder<'_> {
 
         let sealed_in = if sig.handler.is_some() || !cx.producers.is_empty() { 0 } else { self.never_taken_apart(&cx, generics) };
         let opaque = |s: &Shape| s.explicit == 0 && !s.wraps && s.generics() != 0 && s.generics() & !sealed_in == 0;
-        let opaque = shapes.iter().enumerate().filter(|(_, s)| opaque(s)).fold(0, |a, (i, _)| a | source(i, OWNED) | source(i, DEEP));
+        let unnamed = shapes.iter().enumerate().take(MAX_PARAMS).filter(|(_, s)| opaque(s)).fold(0u32, |a, (i, _)| a | 1 << i);
+        let opaque = bits(unnamed as u64).fold(0, |a, i| a | source(i, OWNED) | source(i, DEEP));
         let mut fresh = 0;
         let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all, sig.ambient, &mut fresh)).collect();
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
@@ -643,7 +645,7 @@ impl Builder<'_> {
             }));
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, fresh, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs }
+        Flow { result, error, item, params, callbacks, wraps, fresh, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs, unnamed }
     }
 }
 
