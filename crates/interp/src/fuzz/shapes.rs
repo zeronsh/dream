@@ -742,9 +742,10 @@ impl Gen<'_> {
     fn any_vector(&mut self) -> Type {
         loop {
             let s = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64, Type::F32, Type::F64]);
-            let t = s.vec(self.r.pick(&[2, 2, 4, 4, 8, 16, 32]));
+            let wide = self.c.wide_vectors && self.r.chance(40);
+            let t = if wide { s.vec(64 / s.scalar_bytes()) } else { s.vec(self.r.pick(&[2, 2, 4, 4, 8, 16, 32])) };
             let least = if self.c.tiny_vectors { 2 } else { 8 };
-            if (least..=32).contains(&t.bytes()) && (self.c.floats || !s.is_float()) {
+            if (least..=self.widest()).contains(&t.bytes()) && (self.c.floats || !s.is_float()) {
                 return t;
             }
         }
@@ -769,7 +770,7 @@ impl Gen<'_> {
                 self.bin(op, a, n)
             }
             2 => {
-                let to = Type::I64.vec(self.r.pick(&[2, 4]));
+                let to = Type::I64.vec(self.r.pick(if self.c.wide_vectors { &[2, 4, 8] } else { &[2, 4] }));
                 let from = self.r.pick(&[Type::I32, Type::I32, Type::I16, Type::I8]).vec(to.lanes());
                 let (a, b) = (self.operand(from), self.operand(from));
                 let ext = self.r.pick(&[CastOp::Sext, CastOp::Zext]);
@@ -793,7 +794,7 @@ impl Gen<'_> {
             }
             4 => {
                 let to = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64, Type::F32, Type::F64]).vec(lanes);
-                if to.scalar_bits() == s.scalar_bits() && to.is_float() == s.is_float() || to.bytes() > 32 || to.bytes() < 2 || !self.c.floats && to.is_float() {
+                if to.scalar_bits() == s.scalar_bits() && to.is_float() == s.is_float() || to.bytes() > self.widest() || to.bytes() < 2 || !self.c.floats && to.is_float() {
                     return;
                 }
                 let x = self.operand(ty);
@@ -879,7 +880,7 @@ impl Gen<'_> {
         self.keep(v);
     }
     fn lane_flags(&mut self) {
-        let lanes = self.r.pick(&[2, 4, 8, 16, 32]);
+        let lanes = self.r.pick(if self.c.wide_vectors { &[2, 4, 8, 16, 32, 64] } else { &[2, 4, 8, 16, 32] });
         if lanes < 8 && !self.c.tiny_vectors {
             return;
         }
@@ -911,7 +912,7 @@ impl Gen<'_> {
                 let cc = self.r.pick(Cc::ALL);
                 self.raw(Inst::Cmp(cc, a, b))
             }
-            4 | 5 if wide.bytes() <= 32 => {
+            4 | 5 if wide.bytes() <= self.widest() => {
                 let op = self.r.pick(&[CastOp::Zext, CastOp::Sext]);
                 self.raw(Inst::Cast(op, wide, a))
             }
@@ -934,7 +935,12 @@ impl Gen<'_> {
     }
     fn float_shape(&mut self) {
         let s = self.r.pick(&[Type::F32, Type::F64]);
-        let ty = if self.c.vectors && self.r.chance(40) { s.vec(self.r.pick(&[2, 4])) } else { s };
+        let ty = if self.c.vectors && self.r.chance(40) {
+            let n = self.r.pick(&[2, 4]);
+            s.vec(if self.c.wide_vectors && self.r.chance(40) { 64 / s.scalar_bytes() } else { n })
+        } else {
+            s
+        };
         let v = match self.r.below(5) {
             0 | 1 => {
                 let part = |g: &mut Self| {
@@ -970,7 +976,7 @@ impl Gen<'_> {
         let c = self.c;
         let on = |b: bool, w: usize| if b { w } else { 0 };
         let nest = depth < 4 && self.f.blocks.len() < 120;
-        let w = [16, 16, on(c.memory, 5), on(c.memory, 4), on(c.memory, 8), on(c.memory, 3), on(c.memory, 5), on(c.memory && c.atomics, 5), 1, on(c.loops, 3), on(c.loops, 1), on(nest, 3), on(c.vectors, 18), on(c.floats, 6)];
+        let w = [16, 16, on(c.memory, 5), on(c.memory, 4), on(c.memory, 8), on(c.memory, 3), on(c.memory, 5), on(c.memory && c.atomics, 5), 1, on(c.loops, 3), on(c.loops, 1), on(nest, 3), on(c.vectors, 18), on(c.floats, 6), on(c.vectors && c.masks, 14)];
         match self.r.weighted(&w) {
             0 => return self.use_condition(depth),
             1 => self.arithmetic_shape(),
@@ -985,7 +991,8 @@ impl Gen<'_> {
             10 => self.two_entry_cycle(),
             11 => return self.varied_switch(depth),
             12 => self.vector_shape(),
-            _ => self.float_shape(),
+            13 => self.float_shape(),
+            _ => self.masks(),
         }
         true
     }
