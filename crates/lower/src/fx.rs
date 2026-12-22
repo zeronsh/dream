@@ -337,7 +337,7 @@ where
         if slot == ty && shift == 0 {
             return v;
         }
-        let v = if slot == Type::PTR { self.b.cast(CastOp::PtrToInt, Type::I64, v) } else if slot.is_float() { self.b.cast(CastOp::Bitcast, Type::int_of_bytes(slot.bytes()), v) } else { v };
+        let v = self.to_int(v);
         let v = if shift > 0 {
             let n = self.b.iconst(self.b.ty(v), shift as i64);
             self.b.bin(BinOp::LShr, v, n)
@@ -346,41 +346,44 @@ where
         };
         let int = if ty == Type::B1 { Type::B1 } else { Type::int_of_bytes(ty.bytes()) };
         let v = self.b.resize(v, int, false);
+        self.from_int(v, ty)
+    }
+    fn to_int(&mut self, v: Value) -> Value {
+        let ty = self.b.ty(v);
+        match ty {
+            Type::PTR => self.b.cast(CastOp::PtrToInt, Type::I64, v),
+            t if t.is_float() => self.b.cast(CastOp::Bitcast, Type::int_of_bytes(t.bytes()), v),
+            _ => v,
+        }
+    }
+    fn from_int(&mut self, v: Value, ty: Type) -> Value {
         match ty {
             Type::PTR => self.b.cast(CastOp::IntToPtr, ty, v),
             t if t.is_float() => self.b.cast(CastOp::Bitcast, ty, v),
             _ => v,
         }
     }
-    fn pack(&mut self, old: Option<Value>, slot: Type, shift: u8, v: Value) -> Value {
+    fn shifted(&mut self, v: Value, slot: Type, shift: u8) -> Value {
+        let v = self.to_int(v);
+        let int = Type::int_of_bytes(slot.bytes());
+        let v = self.b.resize(v, int, false);
+        if shift == 0 {
+            return v;
+        }
+        let n = self.b.iconst(int, shift as i64);
+        self.b.bin(BinOp::Shl, v, n)
+    }
+    fn insert(&mut self, old: Value, shift: u8, v: Value) -> Value {
         if self.b.dead() {
             return Value::NONE;
         }
-        let ty = self.b.ty(v);
-        if ty == slot && shift == 0 {
-            return v;
-        }
-        let v = match ty {
-            Type::PTR => self.b.cast(CastOp::PtrToInt, Type::I64, v),
-            t if t.is_float() => self.b.cast(CastOp::Bitcast, Type::int_of_bytes(ty.bytes()), v),
-            _ => v,
-        };
-        let v = self.b.resize(v, slot, false);
-        let v = if shift > 0 {
-            let n = self.b.iconst(slot, shift as i64);
-            self.b.bin(BinOp::Shl, v, n)
-        } else {
-            v
-        };
-        let bits = ty.bytes() * 8;
-        match old {
-            Some(o) if bits < slot.scalar_bits() => {
-                let m = self.b.iconst(slot, !(((1i64 << bits) - 1) << shift));
-                let o = self.b.bin(BinOp::And, o, m);
-                self.b.bin(BinOp::Or, o, v)
-            }
-            _ => v,
-        }
+        let (slot, bits) = (self.b.ty(old), self.b.ty(v).bytes() * 8);
+        let new = self.shifted(v, slot, shift);
+        let old = self.to_int(old);
+        let mask = self.b.iconst(self.b.ty(old), !(((1i64 << bits) - 1) << shift));
+        let kept = self.b.bin(BinOp::And, old, mask);
+        let all = self.b.bin(BinOp::Or, kept, new);
+        self.from_int(all, slot)
     }
     pub fn zero_of(&mut self, ty: Type) -> Value {
         if ty.is_vector() {
@@ -419,30 +422,13 @@ where
                     let p = self.pieces[i as usize];
                     let old = self.b.get(p.var);
                     let slot = self.b.var_type(p.var);
-                    let as_int = |s: &mut Self, o| match slot {
-                        Type::PTR => s.b.cast(CastOp::PtrToInt, Type::I64, o),
-                        t if t.is_float() => s.b.cast(CastOp::Bitcast, Type::int_of_bytes(t.bytes()), o),
-                        _ => o,
-                    };
-                    let new = if p.ty.bytes() == slot.bytes() {
-                        self.unpack_whole(*v, slot)
-                    } else {
-                        let o = as_int(self, old);
-                        self.pack(Some(o), slot, p.shift, *v)
-                    };
+                    let new = if p.ty.bytes() == slot.bytes() { self.unpack(*v, 0, slot) } else { self.insert(old, p.shift, *v) };
                     self.b.set(p.var, new);
                 }
             }
             Place::Val(_) | Place::Known(_) => debug_assert!(l.n() == 0 || self.b.dead(), "write to a value"),
         }
     }
-    fn unpack_whole(&mut self, v: Value, slot: Type) -> Value {
-        if self.b.dead() {
-            return Value::NONE;
-        }
-        if slot.is_float() || slot == Type::PTR { self.unpack(v, 0, slot) } else { self.pack(None, slot, 0, v) }
-    }
-
     fn project(&mut self, p: Place, leaves: &[Leaf], off: u32, first: Option<u8>) -> Place {
         match p {
             Place::Mem(a) => Place::Mem(a.add(off)),
@@ -605,16 +591,28 @@ where
                 self.pack_into(&mut out, l, leaf, c);
             }
         }
-        out.iter().zip(&l.comps).map(|(o, c)| o.unwrap_or_else(|| self.zero_of(c.ty))).collect()
+        self.packed(&out, l)
+    }
+    fn packed(&mut self, out: &[Option<Value>], l: Lay) -> Vals {
+        out.iter()
+            .zip(&l.comps)
+            .map(|(o, c)| match o {
+                Some(v) if self.b.ty(*v) != c.ty => self.from_int(*v, c.ty),
+                Some(v) => *v,
+                None => self.zero_of(c.ty),
+            })
+            .collect()
     }
     fn pack_into(&mut self, out: &mut [Option<Value>], l: Lay, leaf: Leaf, x: Value) {
-        let slot = l.comps[leaf.comp as usize].ty;
         let k = leaf.comp as usize;
-        let whole = leaf.ty.bytes() == slot.bytes();
-        let v = if whole { self.unpack_whole(x, slot) } else { self.pack(None, slot, leaf.shift, x) };
+        let slot = l.comps[k].ty;
         out[k] = Some(match out[k] {
-            Some(o) => self.b.bin(BinOp::Or, o, v),
-            None => v,
+            _ if leaf.ty.bytes() == slot.bytes() => self.unpack(x, 0, slot),
+            Some(o) => {
+                let v = self.shifted(x, slot, leaf.shift);
+                self.b.bin(BinOp::Or, o, v)
+            }
+            None => self.shifted(x, slot, leaf.shift),
         });
     }
 
@@ -643,7 +641,7 @@ where
                 let k = to.comps.iter().position(|s| s.off <= c.off && c.off < s.off + s.ty.bytes()).expect("a slot of the narrower set has no home");
                 self.pack_into(&mut out, to, Leaf { comp: k as u8, shift: ((c.off - to.comps[k].off) * 8) as u8, ty: c.ty }, *x);
             }
-            return Place::Val(out.iter().zip(&to.comps).map(|(o, c)| o.unwrap_or_else(|| self.zero_of(c.ty))).collect());
+            return Place::Val(self.packed(&out, to));
         }
         let d = dst.unwrap_or_else(|| self.temp(to));
         self.put(d, p, from);

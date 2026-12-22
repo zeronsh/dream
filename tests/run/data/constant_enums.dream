@@ -1,0 +1,81 @@
+enum Value {
+    Nil
+    Bool(bool)
+    Int(i64)
+    Text(str)
+    List([Value])
+}
+
+enum Entry {
+    Known { name: str, code: u16 }
+    Number(u64)
+    Missing
+}
+
+struct Row {
+    entry: Entry
+    alias: Option<Option<str>>
+}
+
+const NAMES: [Option<Option<str>>; 4] = [Some(None), None, Some(Some("")), Some(Some("x"))]
+const INNER: [Value; 3] = [Value.Text("deep"), Value.Nil, Value.Int(-7)]
+const VALUES: [Value; 5] = [Value.Nil, Value.Bool(true), Value.Int(1 << 40), Value.Text("text"), Value.List(INNER)]
+const COMPUTED: [Row; 3] = comptime rows()
+const FLAGS: [Option<[bool; 3]>; 2] = [None, Some([true, false, true])]
+
+comptime fn rows() -> [Row; 3] {
+    [
+        Row { entry: Entry.Known { name: "one", code: 1 }, alias: Some(None) },
+        Row { entry: Entry.Number(99), alias: None },
+        Row { entry: Entry.Missing, alias: Some(Some("m")) }
+    ]
+}
+
+fn name_of(n: Option<Option<str>>) -> str {
+    match n {
+        None => "none"
+        Some(None) => "some none"
+        Some(Some("")) => "empty"
+        Some(Some(s)) => s
+    }
+}
+
+fn show(v: Value)
+    needs Out
+{
+    match v {
+        Nil => Out.print("nil ")
+        Bool(b) => Out.print("{b} ")
+        Int(n) => Out.print("{n} ")
+        Text(s) => Out.print("'{s}' ")
+        List(xs) => {
+            Out.print("[")
+            for x in xs { show(x) }
+            Out.print("] ")
+        }
+    }
+}
+
+fn main()
+    needs Out
+{
+    for n in NAMES { Out.print("{name_of(n)}, ") }
+    Out.println("")
+    for v in VALUES { show(v) }
+    Out.println("")
+    for r in COMPUTED {
+        match r.entry {
+            Known { name, code } => Out.print("{name}={code}")
+            Number(n) => Out.print("{n}")
+            Missing => Out.print("missing")
+        }
+        Out.println(" {name_of(r.alias)}")
+    }
+    for f in FLAGS {
+        match f {
+            None => Out.print("- ")
+            Some([a, b, c]) => Out.print("{a}{b}{c} ")
+        }
+    }
+    Out.println("")
+}

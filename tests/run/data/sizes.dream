@@ -1,0 +1,181 @@
+use std.intrinsics.{align_of, size_of}
+
+struct Mixed {
+    a: u8
+    b: u32
+    c: u16
+    d: u64
+    e: bool
+}
+
+struct Pad {
+    a: u64
+    b: bool
+}
+
+struct Small {
+    a: u32
+    b: u16
+}
+
+struct Arr {
+    flags: [bool; 3]
+    n: u16
+}
+
+enum E3 {
+    A
+    B
+    C
+}
+
+enum Inner {
+    X(bool)
+    Y(u8)
+    Z
+}
+
+enum Outer {
+    P(Inner)
+    Q
+    R
+}
+
+enum Value {
+    Nil
+    Bool(bool)
+    Int(i64)
+    Num(f64)
+    Text(String)
+    List(Vec<u32>)
+}
+
+enum Two {
+    S(String)
+    I(i64)
+    N
+}
+
+enum Tok {
+    Ident(str)
+    Num(f64)
+    Op(char)
+    End
+}
+
+enum Shape {
+    Circle(f64)
+    Rect(f64, f64)
+    Tri(f64, f64, f64)
+    Empty
+}
+
+enum Op {
+    Push(i32)
+    Jump(u32)
+    Add
+    Load(u16, u8)
+}
+
+enum Short {
+    S(str)
+    B(u8)
+    W(u32)
+}
+
+enum Deep {
+    A(Option<Option<bool>>)
+    B(u8)
+}
+
+enum BigPad {
+    A(Pad)
+    B(u8)
+    C(u32)
+}
+
+enum One {
+    Only(u64)
+}
+
+enum Res {
+    Good(Vec<u8>)
+    Bad(u32)
+}
+
+enum Expr {
+    Lit(i64)
+    Var(u32)
+    Bin(E3, u32, u32)
+    If(u32, u32, u32)
+    Call(u32, Vec<u32>)
+}
+
+enum Frame {
+    Enter(Pad)
+    Leave(bool, u16)
+    Skip
+}
+
+fn show<T>(name: str)
+    needs Out
+{
+    Out.println("{name} {size_of<T>()} {align_of<T>()}")
+}
+
+fn main()
+    needs Out
+{
+    show<Mixed>("Mixed")
+    show<Pad>("Pad")
+    show<Option<Pad>>("Option<Pad>")
+    show<Option<Small>>("Option<Small>")
+    show<Option<Arr>>("Option<Arr>")
+    show<Option<[bool; 4]>>("Option<[bool;4]>")
+    show<E3>("E3")
+    show<Option<E3>>("Option<E3>")
+    show<Option<Option<Option<E3>>>>("Option<Option<Option<E3>>>")
+    show<Inner>("Inner")
+    show<Outer>("Outer")
+    show<Option<Outer>>("Option<Outer>")
+    show<Value>("Value")
+    show<Option<Value>>("Option<Value>")
+    show<Two>("Two")
+    show<Tok>("Tok")
+    show<Option<Tok>>("Option<Tok>")
+    show<Shape>("Shape")
+    show<Op>("Op")
+    show<Option<Op>>("Option<Op>")
+    show<Short>("Short")
+    show<Deep>("Deep")
+    show<BigPad>("BigPad")
+    show<One>("One")
+    show<Res>("Res")
+    show<Expr>("Expr")
+    show<Option<Expr>>("Option<Expr>")
+    show<Frame>("Frame")
+    show<Option<bool>>("Option<bool>")
+    show<Option<Option<bool>>>("Option<Option<bool>>")
+    show<Option<char>>("Option<char>")
+    show<Option<str>>("Option<str>")
+    show<Option<Option<str>>>("Option<Option<str>>")
+    show<Option<String>>("Option<String>")
+    show<Option<Option<String>>>("Option<Option<String>>")
+    show<Option<Vec<u8>>>("Option<Vec<u8>>")
+    show<Option<u8>>("Option<u8>")
+    show<Option<u64>>("Option<u64>")
+    show<Option<()>>("Option<()>")
+    show<Option<(u8, bool)>>("Option<(u8,bool)>")
+    show<(u8, u32, u8)>("(u8,u32,u8)")
+    show<Result<u32, E3>>("Result<u32,E3>")
+    show<Result<String, E3>>("Result<String,E3>")
+    show<Result<(), E3>>("Result<(),E3>")
+    show<Result<u8, bool>>("Result<u8,bool>")
+    show<Option<Result<u32, str>>>("Option<Result<u32,str>>")
+    show<[Option<bool>; 5]>("[Option<bool>;5]")
+    show<Option<(char, u8)>>("Option<(char,u8)>")
+    show<Result<Vec<u8>, Option<str>>>("Result<Vec<u8>,Option<str>>")
+    show<Option<Value>>("Option<Value>")
+    show<(Option<bool>, u32, bool)>("(Option<bool>,u32,bool)")
+    show<Option<Option<(str, u8)>>>("Option<Option<(str,u8)>>")
+}

@@ -1,0 +1,6 @@
+true; true; 0; "t!"; [ "!" 10 nil ]; 
+false; false; 1; "t!!"; [ "!!" 11 true nil ]; 
+true; true; 2; "t!!!"; [ "!!!" 12 false true nil ]; 
+some none some none 2 "t!!!" [ "!!!" 12 false true nil ] 
+number -5 missing zero n7 code 255 
+32 32 16 24

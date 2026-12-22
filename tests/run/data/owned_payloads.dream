@@ -1,0 +1,94 @@
+use std.intrinsics.size_of
+
+enum Value {
+    Nil
+    Bool(bool)
+    Int(i64)
+    Text(String)
+    List(Vec<Value>)
+}
+
+enum Problem {
+    Missing { name: str }
+    Number(i64)
+    Code(u8)
+}
+
+fn describe(v: Value)
+    needs Out
+{
+    match v {
+        Nil => Out.print("nil")
+        Bool(b) => Out.print("{b}")
+        Int(n) => Out.print("{n}")
+        Text(s) => Out.print("\"{s}\"")
+        List(xs) => {
+            Out.print("[")
+            for x in xs { Out.print(" "); describe(x) }
+            Out.print(" ]")
+        }
+    }
+}
+
+@noinline
+fn grow(mut v: Value)
+    needs Alloc
+{
+    match mut v {
+        Nil => v = Value.Bool(true)
+        Bool(mut b) => b = !b
+        Int(mut n) => n += 1
+        Text(mut s) => s.push('!')
+        List(mut xs) => {
+            for mut x in mut xs { grow(mut x) }
+            xs.push(Value.Nil)
+        }
+    }
+}
+
+@noinline
+fn wrap(move v: Value) -> Option<Option<Value>> {
+    match move v {
+        Nil => None
+        Bool(_) => Some(None)
+        other => Some(Some(move other))
+    }
+}
+
+fn check(n: i64) -> Result<String, Problem>
+    needs Alloc
+{
+    if n < 0 { return Err(Problem.Number(n)) }
+    if n == 0 { return Err(Problem.Missing { name: "zero" }) }
+    if n > 100 { return Err(Problem.Code(255)) }
+    Ok("n{n}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var all: Vec<Value> = [Value.Nil, Value.Bool(false), Value.Int(-1), Value.Text("t"), Value.List([Value.Text(""), Value.Int(9)])]
+    for round in 0..3 {
+        for mut v in mut all { grow(mut v) }
+        for v in all { describe(v); Out.print("; ") }
+        Out.println("")
+    }
+    for v in move all {
+        match wrap(move v) {
+            None => Out.print("none ")
+            Some(None) => Out.print("some none ")
+            Some(Some(x)) => { describe(x); Out.print(" ") }
+        }
+    }
+    Out.println("")
+    for n in [-5, 0, 7, 101] {
+        match check(n) {
+            Ok(s) => Out.print("{s} ")
+            Err(Missing { name }) => Out.print("missing {name} ")
+            Err(Number(k)) => Out.print("number {k} ")
+            Err(Code(c)) => Out.print("code {c} ")
+        }
+    }
+    Out.println("")
+    Out.println("{size_of<Value>()} {size_of<Option<Option<Value>>>()} {size_of<Problem>()} {size_of<Result<String, Problem>>()}")
+}

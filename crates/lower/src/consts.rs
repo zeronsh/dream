@@ -104,28 +104,30 @@ impl Shapes<'_, '_> {
             }
             (_, Kind::Enum { tag, variants }) => match *tag {
                 Tag::None { only } => variants[only as usize].fields.iter().for_each(|f| self.fields(f.lay, at + f.off as u64, out)),
-                Tag::Niche { dataful, .. } => variants[dataful as usize].fields.iter().for_each(|f| self.fields(f.lay, at + f.off as u64, out)),
-                Tag::Direct { ty } => {
-                    let mut cases = vec![];
-                    for v in variants.iter().filter(|v| !v.absent) {
-                        let mut inner = vec![];
-                        v.fields.iter().for_each(|f| self.fields(f.lay, f.off as u64, &mut inner));
-                        if !inner.is_empty() {
-                            self.list.push(Shape { size: l.size, align_log2: l.align.trailing_zeros() as u8, fields: inner });
-                            cases.push((v.tag, self.list.len() - 1));
-                        }
-                    }
-                    if !cases.is_empty() {
-                        self.list.push(Shape { size: l.size, align_log2: l.align.trailing_zeros() as u8, fields: vec![(0, Field::Variant { tag: ty, cases })] });
-                        out.push((at, Field::Array { of: self.list.len() - 1, count: 1 }));
-                    }
-                }
+                Tag::Direct { ty } => self.variants(l, variants, ty, 0, None, at, out),
+                Tag::Niche { ty, off, dataful, .. } => self.variants(l, variants, ty, off as u64, Some(dataful), at, out),
             },
             (TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..), _) => {}
             _ => {
                 let t = self.cx.p.ty_str(l.ty);
                 self.problem.get_or_insert(format!("a constant cannot hold a value of type `{t}`"));
             }
+        }
+    }
+    fn variants(&mut self, l: Lay, variants: &[VariantLay], tag: Type, tag_at: u64, dataful: Option<u32>, at: u64, out: &mut Vec<(u64, Field)>) {
+        let mut cases = vec![];
+        let mut other = None;
+        for (i, v) in variants.iter().enumerate().filter(|(_, v)| !v.absent) {
+            let mut inner = vec![];
+            v.fields.iter().for_each(|f| self.fields(f.lay, f.off as u64, &mut inner));
+            let shape = (!inner.is_empty()).then(|| {
+                self.list.push(Shape { size: l.size, align_log2: l.align.trailing_zeros() as u8, fields: inner });
+                self.list.len() - 1
+            });
+            if dataful == Some(i as u32) { other = shape } else { cases.push((v.tag, shape)) }
+        }
+        if other.is_some() || cases.iter().any(|c| c.1.is_some()) {
+            out.push((at, Field::Variant { tag, at: tag_at, cases, other }));
         }
     }
 }

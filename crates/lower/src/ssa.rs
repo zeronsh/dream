@@ -318,6 +318,7 @@ impl Ssa {
             let c = self.cmp(Cc::Eq, val, k);
             return self.branch(c, j, default, Hint::None);
         }
+        let val = if self.f.ty(val) == Type::PTR { self.cast(CastOp::PtrToInt, Type::I64, val) } else { val };
         let b = self.cur;
         let none = Target { block: Block::NONE, args: List::EMPTY };
         for (i, (_, j)) in cases.iter().enumerate() {

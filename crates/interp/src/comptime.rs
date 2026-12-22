@@ -15,7 +15,7 @@ pub enum Field {
     Func,
     Ptr { to: usize, count: Count },
     Array { of: usize, count: u64 },
-    Variant { tag: Type, cases: Vec<(i64, usize)> },
+    Variant { tag: Type, at: u64, cases: Vec<(i64, Option<usize>)>, other: Option<usize> },
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Count {
@@ -131,10 +131,10 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
             let here = at + off;
             match field {
                 Field::Array { of, count } => work.extend((0..*count).map(|i| (here + i * shapes[*of].size, *of))),
-                Field::Variant { tag, cases } => {
-                    let v = Val::from_bytes(*tag, vm.mem.slice(here, tag.bytes() as u64).map_err(stopped)?).as_i64();
-                    if let Some((_, s)) = cases.iter().find(|c| c.0 == v) {
-                        work.push((at, *s));
+                Field::Variant { tag, at: tag_at, cases, other } => {
+                    let v = Val::from_bytes(*tag, vm.mem.slice(here + tag_at, tag.bytes() as u64).map_err(stopped)?).as_i64();
+                    if let Some(s) = cases.iter().find(|c| c.0 == v).map_or(*other, |c| c.1) {
+                        work.push((here, s));
                     }
                 }
                 Field::Func => match vm.resolve(word(here)?) {

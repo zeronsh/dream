@@ -134,12 +134,23 @@ struct Placed {
     size: u64,
     align: u32,
 }
-fn place(fields: &[Lay], start: u64, ascending: bool) -> Placed {
+#[derive(Clone, Copy, PartialEq)]
+enum Lead {
+    Any,
+    First(usize),
+    Last(usize),
+}
+fn place(fields: &[Lay], start: u64, ascending: bool, lead: Lead) -> Placed {
     let mut order: Vec<usize> = (0..fields.len()).collect();
     order.sort_by_key(|i| {
         let l = fields[*i];
         let a = if l.zero() { 0 } else { l.align as i64 };
-        if ascending { a } else { -a }
+        let turn = match lead {
+            Lead::First(k) if k == *i => -1,
+            Lead::Last(k) if k == *i => 1,
+            _ => 0,
+        };
+        (if ascending { a } else { -a }, turn)
     });
     let mut offs = vec![0; fields.len()];
     let (mut at, mut align) = (start, 1);
@@ -152,9 +163,50 @@ fn place(fields: &[Lay], start: u64, ascending: bool) -> Placed {
     }
     Placed { offs, size: at, align }
 }
+fn place_around(fields: &[Lay], mut holes: Vec<(u64, u64)>) -> Option<Placed> {
+    let mut order: Vec<usize> = (0..fields.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse((fields[*i].align, fields[*i].size)));
+    let mut offs = vec![0; fields.len()];
+    let (mut size, mut align) = (0, 1);
+    for i in order {
+        let l = fields[i];
+        if l.zero() {
+            continue;
+        }
+        let (k, at) = holes.iter().enumerate().find_map(|(k, h)| {
+            let at = round_up(h.0, l.align);
+            (at + l.size <= h.1).then_some((k, at))
+        })?;
+        let (from, to) = holes[k];
+        holes.splice(k..=k, [(from, at), (at + l.size, to)].into_iter().filter(|h| h.0 < h.1));
+        offs[i] = at as u32;
+        size = size.max(at + l.size);
+        align = align.max(l.align);
+    }
+    Some(Placed { offs, size, align })
+}
+fn place_after(fields: &[Lay], start: u64) -> Placed {
+    let ascending = place(fields, start, true, Lead::Any);
+    match place_around(fields, vec![(start, u64::MAX)]) {
+        Some(p) if p.size < ascending.size => Placed { align: ascending.align, ..p },
+        _ => ascending,
+    }
+}
+
+fn best_niche(fields: &[Lay]) -> Option<(usize, Niche)> {
+    fields.iter().enumerate().filter_map(|(i, l)| Some((i, l.niche?))).reduce(|a, b| if b.1.count > a.1.count { b } else { a })
+}
+fn lead(fields: &[Lay]) -> Lead {
+    let align = fields.iter().map(|f| f.align).max().unwrap_or(1);
+    match best_niche(fields) {
+        Some((i, _)) if fields[i].align == align => Lead::First(i),
+        Some((i, _)) => Lead::Last(i),
+        None => Lead::Any,
+    }
+}
 
 pub fn structure(ty: Ty, fields: &[Lay]) -> Layout {
-    let p = place(fields, 0, false);
+    let p = place(fields, 0, false, lead(fields));
     let ssa = fields.iter().all(|f| f.ssa) && fields.iter().map(|f| f.n()).sum::<usize>() <= MAX_COMPS;
     let mut comps = vec![];
     let mut out = vec![];
@@ -166,7 +218,7 @@ pub fn structure(ty: Ty, fields: &[Lay]) -> Layout {
         let leaves = if ssa { l.comps.iter().enumerate().map(|(k, c)| Leaf { comp: (first + k) as u8, shift: 0, ty: c.ty }).collect() } else { Box::default() };
         out.push(FieldLay { off, lay: l, first: first as u8, leaves });
     }
-    let niche = fields.iter().zip(&p.offs).filter_map(|(l, off)| l.niche.map(|n| Niche { off: n.off + off, ..n })).reduce(|a, b| if b.count > a.count { b } else { a });
+    let niche = best_niche(fields).map(|(i, n)| Niche { off: n.off + p.offs[i], ..n });
     Layout {
         ty,
         size: round_up(p.size, p.align),
@@ -185,6 +237,7 @@ pub fn array(ty: Ty, elem: Lay, count: u64) -> Layout {
     l.size = size;
     l.align = elem.align;
     l.ssa = size == 0;
+    l.niche = if size > 0 { elem.niche } else { None };
     l.kind = Kind::Array { elem, count };
     l
 }
@@ -214,29 +267,37 @@ pub fn enumeration(ty: Ty, variants: &[Vec<Lay>], tagging: Tagging) -> Layout {
             .collect();
         return Layout { kind: Kind::Enum { tag: Tag::None { only: *only as u32 }, variants: finish_variants(lays, &absent, |_| 0) }, ..s };
     }
+    let (tag_ty, start) = match tagging {
+        Tagging::Fixed(_) => (Type::I32, 8),
+        Tagging::Any => {
+            let t = match variants.len() {
+                ..=0x100 => Type::I8,
+                ..=0x1_0000 => Type::I16,
+                _ => Type::I32,
+            };
+            (t, t.bytes() as u64)
+        }
+    };
+    let placed: Vec<Placed> = variants.iter().zip(&absent).map(|(v, a)| place_after(if *a { &[] } else { v }, start)).collect();
+    let align = placed.iter().map(|p| p.align).max().unwrap_or(1).max(tag_ty.bytes());
+    let size = round_up(placed.iter().map(|p| p.size).max().unwrap_or(0).max(tag_ty.bytes() as u64), align);
     if let Tagging::Any = tagging
-        && let Some(l) = with_niche(ty, variants, &live, &absent)
+        && let Some(l) = with_niche(ty, variants, &live, &absent, size)
     {
         return l;
     }
-    let (tag_ty, start) = match tagging {
-        Tagging::Fixed(_) => (Type::I32, 8),
-        Tagging::Any if variants.len() <= 256 => (Type::I8, 1),
-        Tagging::Any => (Type::I32, 4),
-    };
-    let placed: Vec<Placed> = variants.iter().zip(&absent).map(|(v, a)| if *a { place(&[], 0, true) } else { place(v, start, true) }).collect();
-    let align = placed.iter().map(|p| p.align).max().unwrap_or(1).max(tag_ty.bytes());
-    let size = round_up(placed.iter().map(|p| p.size).max().unwrap_or(0).max(tag_ty.bytes() as u64), align);
     let comps = merge(variants, &placed, &absent, vec![Comp { ty: tag_ty, off: 0 }], None);
     let n = variants.len();
     let tag_of = |i: usize| match &tagging {
-        Tagging::Any => i as i64,
+        Tagging::Any => narrow_tag(i as i64, tag_ty),
         Tagging::Fixed(t) => t[i],
     };
     let lays = variants.iter().zip(&placed).zip(&absent).map(|((v, p), a)| if *a { variant_fields(v, &vec![0; v.len()], None, 0) } else { variant_fields(v, &p.offs, comps.as_deref(), 1) }).collect();
     let niche = match tagging {
-        Tagging::Any if n < 256 => Some(Niche { ty: tag_ty, off: 0, first: n as i64, step: 1, count: 256 - n as u32 }),
-        Tagging::Any => Some(Niche { ty: tag_ty, off: 0, first: n as i64, step: 1, count: 1 << 16 }),
+        Tagging::Any => {
+            let count = if tag_ty == Type::I32 { 1 << 16 } else { (1 << tag_ty.scalar_bits()) - n as u32 };
+            (count > 0).then_some(Niche { ty: tag_ty, off: 0, first: n as i64, step: 1, count })
+        }
         Tagging::Fixed(_) => None,
     };
     Layout {
@@ -255,24 +316,60 @@ fn finish_variants(lays: Vec<Box<[FieldLay]>>, absent: &[bool], tag: impl Fn(usi
     lays.into_iter().enumerate().map(|(i, fields)| VariantLay { fields, tag: tag(i), absent: absent[i] }).collect()
 }
 
-fn with_niche(ty: Ty, variants: &[Vec<Lay>], live: &[usize], absent: &[bool]) -> Option<Layout> {
-    let mut sized = live.iter().copied().filter(|i| variants[*i].iter().any(|f| !f.zero()));
-    let dataful = sized.next()?;
-    if sized.next().is_some() {
-        return None;
-    }
-    let inner = structure(ty, &variants[dataful]);
-    let n = inner.niche?;
+const NICHE_CANDIDATES: usize = 4;
+
+struct Around {
+    niche: Niche,
+    dataful: usize,
+    placed: Vec<Placed>,
+}
+fn around_niche(variants: &[Vec<Lay>], live: &[usize], size: u64, align: u32) -> Option<Around> {
     let others = live.len() as u32 - 1;
-    if n.count < others {
-        return None;
+    let big = live.iter().copied().filter(|i| round_up(place(&variants[*i], 0, false, Lead::Any).size, align) == size);
+    for dataful in big.take(NICHE_CANDIDATES) {
+        let v = &variants[dataful];
+        let holders = v.iter().enumerate().filter_map(|(i, l)| Some((i, l.niche.filter(|n| n.count >= others)?)));
+        for (i, n) in holders.take(NICHE_CANDIDATES) {
+            for (ascending, lead) in [(false, Lead::First(i)), (false, Lead::Last(i)), (true, Lead::First(i)), (true, Lead::Last(i))] {
+                let data = place(v, 0, ascending, lead);
+                if data.size > size {
+                    continue;
+                }
+                let niche = Niche { off: data.offs[i] + n.off, ..n };
+                let holes = || vec![(0, niche.off as u64), ((niche.off + niche.ty.bytes()) as u64, size)];
+                let mut placed: Vec<Option<Placed>> = (0..variants.len()).map(|_| None).collect();
+                let fits = live.iter().filter(|k| **k != dataful).all(|k| {
+                    placed[*k] = place_around(&variants[*k], holes());
+                    placed[*k].is_some()
+                });
+                if fits {
+                    placed[dataful] = Some(data);
+                    let placed = placed.into_iter().enumerate().map(|(k, p)| p.unwrap_or_else(|| Placed { offs: vec![0; variants[k].len()], size: 0, align: 1 })).collect();
+                    return Some(Around { niche, dataful, placed });
+                }
+            }
+        }
     }
-    let placed: Vec<Placed> = variants
-        .iter()
-        .enumerate()
-        .map(|(i, v)| if i == dataful { place(v, 0, false) } else { Placed { offs: vec![0; v.len()], size: 0, align: 1 } })
-        .collect();
-    let comps = if inner.ssa { merge(variants, &placed, absent, vec![], Some(n)) } else { None };
+    None
+}
+
+fn with_niche(ty: Ty, variants: &[Vec<Lay>], live: &[usize], absent: &[bool], tagged_size: u64) -> Option<Layout> {
+    let sized: Vec<usize> = live.iter().copied().filter(|i| variants[*i].iter().any(|f| !f.zero())).collect();
+    let align = live.iter().flat_map(|i| &variants[*i]).map(|f| f.align).max().unwrap_or(1);
+    let size = sized.iter().map(|i| round_up(place(&variants[*i], 0, false, Lead::Any).size, align)).max()?;
+    let others = live.len() as u32 - 1;
+    let Around { niche: n, dataful, placed } = match sized[..] {
+        [only] => {
+            let v = &variants[only];
+            let (i, n) = best_niche(v).filter(|(_, n)| n.count >= others)?;
+            let placed: Vec<Placed> =
+                variants.iter().enumerate().map(|(k, w)| if k == only { place(w, 0, false, lead(w)) } else { Placed { offs: vec![0; w.len()], size: 0, align: 1 } }).collect();
+            Around { niche: Niche { off: n.off + placed[only].offs[i], ..n }, dataful: only, placed }
+        }
+        _ if size < tagged_size => around_niche(variants, live, size, align)?,
+        _ => return None,
+    };
+    let comps = merge(variants, &placed, absent, vec![], Some(n));
     let leaf = comps.as_ref().map_or(Leaf { comp: 0, shift: 0, ty: n.ty }, |c| find_leaf(c, 0, Comp { ty: n.ty, off: n.off }));
     let mut next = n.first;
     let tags: Vec<i64> = (0..variants.len())
@@ -280,22 +377,26 @@ fn with_niche(ty: Ty, variants: &[Vec<Lay>], live: &[usize], absent: &[bool]) ->
             if i == dataful || absent[i] {
                 return 0;
             }
-            let t = next;
+            let t = narrow_tag(next, niche_type(n.ty));
             next += n.step;
             t
         })
         .collect();
-    let lays = variants.iter().zip(&placed).map(|(v, p)| variant_fields(v, &p.offs, comps.as_deref(), 0)).collect();
+    let lays = variants.iter().zip(&placed).zip(absent).map(|((v, p), a)| variant_fields(v, &p.offs, if *a { None } else { comps.as_deref() }, 0)).collect();
     Some(Layout {
         ty,
-        size: inner.size,
-        align: inner.align,
+        size,
+        align,
         ssa: comps.is_some(),
         dead: false,
         comps: comps.unwrap_or_default().into(),
         niche: (n.count > others).then_some(Niche { first: next, count: n.count - others, ..n }),
         kind: Kind::Enum { tag: Tag::Niche { ty: niche_type(n.ty), off: n.off, leaf: Leaf { ty: niche_type(n.ty), ..leaf }, dataful: dataful as u32 }, variants: finish_variants(lays, absent, |i| tags[i]) },
     })
+}
+
+fn narrow_tag(v: i64, t: Type) -> i64 {
+    dream_interp::sem::sx(v as u64, t.scalar_bits())
 }
 
 pub fn niche_type(t: Type) -> Type {
@@ -326,10 +427,11 @@ fn merge(variants: &[Vec<Lay>], placed: &[Placed], absent: &[bool], fixed: Vec<C
         if comps.len() > skip && off < end {
             let last = comps.last_mut().unwrap();
             if last.ty != ty || last.off != off {
-                if last.ty.is_vector() {
+                if last.ty.is_vector() || ty.is_vector() {
                     return None;
                 }
-                last.ty = Type::int_of_bytes(last.ty.bytes());
+                let pointer = last.off == off && (last.ty == Type::PTR || ty == Type::PTR);
+                last.ty = if pointer { Type::PTR } else { Type::int_of_bytes(last.ty.bytes()) };
             }
             continue;
         }
