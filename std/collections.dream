@@ -1,0 +1,352 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Fmt}
+use std.intrinsics.{align_of, size_of, slice_from_raw, slice_ptr}
+use std.mem.{dangling, replace}
+use std.option.Option
+use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
+use std.vec.Vec
+
+pub struct Deque<T> {
+    ptr: ptr<T>
+    mask: usize
+    head: usize
+    len: usize
+    cap: usize
+}
+
+impl<T> Deque<T> {
+    pub fn new() -> Deque<T> {
+        Deque { ptr: dangling<T>(), mask: 0, head: 0, len: 0, cap: 0 }
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+    @noinline
+    fn grow(mut self)
+        needs Alloc
+    {
+        let cap = if self.cap == 0 { 8 } else { self.cap * 2 }
+        let p = Alloc.alloc(cap * size_of<T>(), align_of<T>()).cast<T>()
+        let first = min(self.len, self.cap - self.head)
+        p.copy_from(self.ptr.add(self.head), first)
+        p.add(first).copy_from(self.ptr, self.len - first)
+        if self.cap != 0 { Alloc.free(self.ptr.cast<u8>(), self.cap * size_of<T>(), align_of<T>()) }
+        self.ptr = p
+        self.head = 0
+        self.cap = cap
+        self.mask = cap - 1
+    }
+    @inline
+    pub fn push_back(mut self, move value: T)
+        needs Alloc
+    {
+        if self.len == self.cap { self.grow() }
+        self.ptr.add((self.head +% self.len) & self.mask).store(move value)
+        self.len +%= 1
+    }
+    @inline
+    pub fn push_front(mut self, move value: T)
+        needs Alloc
+    {
+        if self.len == self.cap { self.grow() }
+        self.head = (self.head -% 1) & self.mask
+        self.ptr.add(self.head).store(move value)
+        self.len +%= 1
+    }
+    @inline
+    pub fn pop_front(mut self) -> Option<T> {
+        if self.len == 0 { return None }
+        let x = self.ptr.add(self.head).load()
+        self.head = (self.head +% 1) & self.mask
+        self.len -%= 1
+        Some(move x)
+    }
+    @inline
+    pub fn pop_back(mut self) -> Option<T> {
+        if self.len == 0 { return None }
+        self.len -%= 1
+        Some(self.ptr.add((self.head +% self.len) & self.mask).load())
+    }
+    @inline
+    pub fn at(self, index: usize) -> Option<view T> {
+        if index >= self.len { return None }
+        Some(self.ptr.add((self.head +% index) & self.mask).peek())
+    }
+    pub fn front(self) -> Option<view T> {
+        self.at(0)
+    }
+    pub fn back(self) -> Option<view T> {
+        if self.len == 0 { None } else { self.at(self.len - 1) }
+    }
+    pub fn iter(self) -> Iter<view T> {
+        let (a, b) = self.as_slices()
+        for x in a { yield x }
+        for x in b { yield x }
+    }
+    pub fn as_slices(self) -> ([T], [T]) {
+        let first = min(self.len, self.cap - self.head)
+        (slice_from_raw(self.ptr.add(self.head), first), slice_from_raw(self.ptr, self.len - first))
+    }
+    pub fn clear(mut self) {
+        self.head = 0
+        self.len = 0
+    }
+}
+
+impl<T> Default for Deque<T> {
+    fn default() -> Deque<T> {
+        Deque.new()
+    }
+}
+
+impl<T: Debug> Debug for Deque<T> {
+    fn debug(self, mut out: Fmt) {
+        var first = true
+        out.write("[")
+        for x in self.iter() {
+            if !first { out.write(", ") }
+            first = false
+            x.debug(mut out)
+        }
+        out.write("]")
+    }
+}
+
+pub struct MinHeap<T> {
+    items: Vec<T>
+}
+
+impl<T: Ord> MinHeap<T> {
+    pub fn new() -> MinHeap<T> {
+        MinHeap { items: Vec.new() }
+    }
+    pub fn from_vec(move items: Vec<T>) -> MinHeap<T> {
+        var h = MinHeap { items: move items }
+        var i = h.items.len / 4 + 1
+        while i > 0 {
+            i -= 1
+            if i < h.items.len { h.sift_down(i) }
+        }
+        h
+    }
+    @inline
+    pub fn len(self) -> usize {
+        self.items.len
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.items.len == 0
+    }
+    @inline
+    pub fn peek(self) -> Option<view T> {
+        self.items.first()
+    }
+    pub fn push(mut self, move value: T)
+        needs Alloc
+    {
+        self.items.push(move value)
+        let p = self.items.ptr
+        var i = self.items.len - 1
+        let held = p.add(i).load()
+        while i > 0 {
+            let parent = (i - 1) / 4
+            if !(held < p.add(parent).peek()) { break }
+            p.add(i).copy_from(p.add(parent), 1)
+            i = parent
+        }
+        p.add(i).store(move held)
+    }
+    pub fn pop(mut self) -> Option<T> {
+        let last = self.items.pop()?
+        if self.items.len == 0 { return Some(move last) }
+        let p = self.items.ptr
+        let top = p.load()
+        p.store(move last)
+        self.sift_down(0)
+        Some(move top)
+    }
+    fn sift_down(mut self, start: usize) {
+        let items = self.items.as_slice()
+        let p = slice_ptr(items)
+        let n = items.len
+        var i = start
+        let held = p.add(i).load()
+        loop {
+            let first = i *% 4 +% 1
+            if first >= n { break }
+            var best = first
+            for c in first + 1..min(first + 4, n) {
+                if items[c] < items[best] { best = c }
+            }
+            if !(items[best] < held) { break }
+            p.add(i).copy_from(p.add(best), 1)
+            i = best
+        }
+        p.add(i).store(move held)
+    }
+}
+
+pub struct Reverse<T> {
+    value: T
+}
+
+impl<T: Eq> Eq for Reverse<T> { fn eq(self, other: Reverse<T>) -> bool { self.value == other.value } }
+impl<T: Ord> Ord for Reverse<T> { fn cmp(self, other: Reverse<T>) -> Ordering { other.value.cmp(self.value) } }
+
+pub struct Bits {
+    words: Vec<u64>
+}
+
+impl Bits {
+    pub fn new(count: usize) -> Bits
+        needs Alloc
+    {
+        Bits { words: [0; count.div_ceil(64)] }
+    }
+    @inline
+    pub fn has(self, i: usize) -> bool {
+        self.words[i / 64] >> (i % 64) & 1 == 1
+    }
+    @inline
+    pub fn insert(mut self, i: usize) {
+        self.words[i / 64] |= 1 << i % 64
+    }
+    @inline
+    pub fn remove(mut self, i: usize) {
+        self.words[i / 64] &= ~(1 << i % 64)
+    }
+    pub fn count(self) -> usize {
+        var n = 0usize
+        for w in self.words { n += w.count_ones() as usize }
+        n
+    }
+    pub fn iter(self) -> Iter<usize> {
+        for i in 0..self.words.len {
+            var w = self.words[i]
+            while w != 0 {
+                yield i * 64 + w.trailing_zeros() as usize
+                w &= w - 1
+            }
+        }
+    }
+    pub fn unite(mut self, other: Bits) -> bool {
+        var changed = false
+        for i in 0..min(self.words.len, other.words.len) {
+            let w = self.words[i] | other.words[i]
+            changed = changed || w != self.words[i]
+            self.words[i] = w
+        }
+        changed
+    }
+    pub fn clear(mut self) {
+        self.words.fill(0)
+    }
+}
+
+enum Entry<T> {
+    Free(u32)
+    Used(T)
+}
+
+const NO_ENTRY: u32 = 0xffff_ffff
+
+pub struct Slab<T> {
+    entries: Vec<Entry<T>>
+    free: u32
+    len: usize
+}
+
+impl<T> Slab<T> {
+    pub fn new() -> Slab<T> {
+        Slab { entries: Vec.new(), free: NO_ENTRY, len: 0 }
+    }
+    pub fn insert(mut self, move value: T) -> u32
+        needs Alloc
+    {
+        self.len += 1
+        if self.free != NO_ENTRY {
+            let id = self.free
+            if replace(mut self.entries[id as usize], Entry.Used(move value)) is Free(next) { self.free = next }
+            return id
+        }
+        self.entries.push(Entry.Used(move value))
+        self.entries.len as u32 - 1
+    }
+    pub fn remove(mut self, id: u32) -> Option<T> {
+        if id as usize >= self.entries.len || self.entries[id as usize] is Free(_) { return None }
+        let old = replace(mut self.entries[id as usize], Entry.Free(self.free))
+        self.free = id
+        self.len -= 1
+        match move old {
+            Used(x) => Some(move x)
+            Free(_) => None
+        }
+    }
+    pub fn get(self, id: u32) -> Option<view T> {
+        match self.entries.at(id as usize)? {
+            Used(x) => Some(x)
+            Free(_) => None
+        }
+    }
+    pub fn change(mut self, id: u32, change: once fn(mut T)) -> bool {
+        if id as usize >= self.entries.len { return false }
+        match mut self.entries[id as usize] {
+            Used(mut x) => { change(mut x); true }
+            Free(_) => false
+        }
+    }
+    pub fn iter(self) -> Iter<(u32, view T)> {
+        for i in 0..self.entries.len {
+            if self.entries[i] is Used(x) { yield (i as u32, x) }
+        }
+    }
+}
+
+test "deque" {
+    var d: Deque<i32> = Deque.new()
+    for i in 0..6 { d.push_back(i) }
+    for i in 1..6 { d.push_front(-i) }
+    expect d.len == 11 && d.front() == Some(-5) && d.back() == Some(5) && d.at(5) == Some(0)
+    expect d.pop_front() == Some(-5) && d.pop_back() == Some(5)
+    for i in 0..100 {
+        d.push_back(i)
+        expect d.pop_front().is_some()
+    }
+    expect d.iter().collect() == [91, 92, 93, 94, 95, 96, 97, 98, 99]
+}
+
+test "min heap" {
+    var h: MinHeap<u32> = MinHeap.new()
+    var x = 1u32
+    for _ in 0..1000 {
+        x = x *% 1103515245 +% 12345
+        h.push(x >> 16)
+    }
+    var last = 0u32
+    while h.pop() is Some(y) {
+        expect y >= last
+        last = y
+    }
+    var g = MinHeap.from_vec([5, 2, 8, 1, 9, 3])
+    expect g.pop() == Some(1) && g.pop() == Some(2) && g.len == 4
+}
+
+test "bits" {
+    var b = Bits.new(200)
+    for i in [3usize, 64, 199, 3] { b.insert(i) }
+    expect b.count() == 3 && b.has(64) && !b.has(65)
+    b.remove(64)
+    expect b.iter().collect() == [3, 199]
+}
+
+test "slab" {
+    var s: Slab<String> = Slab.new()
+    let a = s.insert("a")
+    let b = s.insert("b")
+    expect s.remove(a) == Some("a") && s.remove(a) == None && s.get(a) == None
+    let c = s.insert("c")
+    expect c == a && s.len == 2 && s.get(b) == Some("b")
+    s.change(b) |mut x| { x.push_str("!") }
+    expect s.iter().map(|(id, x)| "{id}{x}").collect() == ["0c", "1b!"]
+}

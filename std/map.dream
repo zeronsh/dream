@@ -1,0 +1,513 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Fmt}
+use std.hash.{Hash, hash_of}
+use std.intrinsics.{align_of, ctz, likely, ptr_set, simd_eq, simd_load, simd_mask, simd_splat, size_of, slice_ptr}
+use std.mem.{dangling, replace}
+use std.option.Option
+use std.traits.{Clone, Default, Eq, max}
+use std.vec.Vec
+
+const GROUP: usize = 16
+const EMPTY: u8 = 0xff
+const DELETED: u8 = 0x80
+const SMALLEST: usize = 16
+
+struct Slot<K, V> {
+    key: K
+    value: V
+}
+
+@lang("Map")
+pub struct Map<K, V> {
+    control: ptr<u8>
+    slots: ptr<Slot<K, V>>
+    mask: usize
+    len: usize
+    left: usize
+}
+
+const NO_CONTROL: [u8; 16] = [0xff; 16]
+
+@inline
+fn matches(at: ptr<u8>, byte: u8) -> u32 {
+    simd_mask(simd_eq(simd_load<u8, 16>(at), simd_splat<u8, 16>(byte)))
+}
+
+@inline
+fn vacancies(at: ptr<u8>) -> u32 {
+    simd_mask(simd_load<u8, 16>(at))
+}
+
+@inline
+fn tag_of(hash: u64) -> u8 {
+    (hash >> 57) as u8
+}
+
+@inline
+fn usable(slots: usize) -> usize {
+    slots / 8 * 7
+}
+
+impl<K, V> Map<K, V> {
+    pub fn new() -> Map<K, V> {
+        Map { control: slice_ptr(NO_CONTROL), slots: dangling<Slot<K, V>>(), mask: 0, len: 0, left: 0 }
+    }
+    pub fn with_capacity(count: usize) -> Map<K, V>
+        needs Alloc
+    {
+        var m: Map<K, V> = Map.new()
+        if count > 0 { m.allocate(max(SMALLEST, (count * 8).div_ceil(7).next_power_of_two())) }
+        m
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+    fn allocate(mut self, count: usize)
+        needs Alloc
+    {
+        let bytes = count * size_of<Slot<K, V>>()
+        let align = max(align_of<Slot<K, V>>(), 16)
+        let block = Alloc.alloc(bytes + count + GROUP, align)
+        self.slots = block.cast<Slot<K, V>>()
+        self.control = block.add(bytes)
+        self.mask = count - 1
+        self.left = usable(count)
+        ptr_set(self.control, EMPTY, count + GROUP)
+    }
+    fn release_block(self)
+        needs Alloc
+    {
+        if self.mask != 0 {
+            let count = self.mask + 1
+            Alloc.free(self.slots.cast<u8>(), count * size_of<Slot<K, V>>() + count + GROUP, max(align_of<Slot<K, V>>(), 16))
+        }
+    }
+    @inline
+    fn mark(mut self, at: usize, tag: u8) {
+        self.control.add(at).store(tag)
+        self.control.add(((at -% GROUP) & self.mask) +% GROUP).store(tag)
+    }
+    @inline
+    fn vacancy(self, hash: u64) -> usize {
+        var at = hash as usize & self.mask
+        var stride = 0usize
+        loop {
+            let found = vacancies(self.control.add(at))
+            if found != 0 { return (at +% ctz(found) as usize) & self.mask }
+            stride +%= GROUP
+            at = (at +% stride) & self.mask
+        }
+    }
+    @inline
+    fn slot_view(self, at: usize) -> view Slot<K, V> {
+        self.slots.add(at).peek()
+    }
+    fn occupied(self) -> Iter<usize> {
+        var at = 0usize
+        var left = self.len
+        while left > 0 {
+            var full = ~vacancies(self.control.add(at)) & 0xffff
+            while full != 0 {
+                yield at +% ctz(full) as usize
+                full &= full -% 1
+                left -%= 1
+            }
+            at +%= GROUP
+        }
+    }
+    pub fn iter(self) -> Iter<(view K, view V)> {
+        for i in self.occupied() {
+            let s = self.slot_view(i)
+            yield (s.key, s.value)
+        }
+    }
+    pub fn keys(self) -> Iter<view K> {
+        for i in self.occupied() { yield self.slot_view(i).key }
+    }
+    pub fn values(self) -> Iter<view V> {
+        for i in self.occupied() { yield self.slot_view(i).value }
+    }
+    pub fn into_iter(move self) -> Iter<(K, V)> {
+        for i in self.occupied() {
+            let Slot { key, value } = self.slots.add(i).load()
+            yield (move key, move value)
+        }
+    }
+    pub fn each_mut(mut self, change: fn(K, mut V)) {
+        for i in self.occupied() {
+            let p = self.slots.add(i)
+            var s = p.load()
+            change(s.key, mut s.value)
+            p.store(move s)
+        }
+    }
+    pub fn clear(mut self) {
+        if self.mask != 0 {
+            ptr_set(self.control, EMPTY, self.mask + 1 + GROUP)
+            self.left = usable(self.mask + 1)
+            self.len = 0
+        }
+    }
+    @inline
+    fn erase(mut self, at: usize) {
+        let before = matches(self.control.add((at -% GROUP) & self.mask), EMPTY)
+        let after = matches(self.control.add(at), EMPTY)
+        let run = (before << 16).leading_zeros() + (after | 0x10000).trailing_zeros()
+        if run >= GROUP as u32 {
+            self.mark(at, DELETED)
+        } else {
+            self.mark(at, EMPTY)
+            self.left +%= 1
+        }
+        self.len -%= 1
+    }
+    pub fn retain(mut self, keep: fn(K, V) -> bool) {
+        var at = 0usize
+        while self.mask != 0 && at <= self.mask {
+            if self.control.add(at).load() < 0x80 {
+                let s = self.slot_view(at)
+                if !keep(s.key, s.value) { self.erase(at) }
+            }
+            at += 1
+        }
+    }
+}
+
+impl<K: Hash + Eq, V> Map<K, V> {
+    @inline
+    fn find(self, key: view K, hash: u64) -> Option<usize> {
+        let tag = tag_of(hash)
+        var at = hash as usize & self.mask
+        var stride = 0usize
+        loop {
+            let group = self.control.add(at)
+            var found = matches(group, tag)
+            while found != 0 {
+                let i = (at +% ctz(found) as usize) & self.mask
+                if likely(self.slot_view(i).key == key) { return Some(i) }
+                found &= found -% 1
+            }
+            if likely(matches(group, EMPTY) != 0) { return None }
+            stride +%= GROUP
+            at = (at +% stride) & self.mask
+        }
+    }
+    @noinline
+    fn rebuild(mut self)
+        needs Alloc
+    {
+        let count = if self.mask == 0 { SMALLEST } else if self.len > usable(self.mask + 1) / 2 { (self.mask + 1) * 2 } else { self.mask + 1 }
+        var next: Map<K, V> = Map.new()
+        next.allocate(count)
+        for i in self.occupied() {
+            let p = self.slots.add(i)
+            let hash = hash_of(self.slot_view(i).key)
+            let at = next.vacancy(hash)
+            next.mark(at, tag_of(hash))
+            next.slots.add(at).copy_from(p, 1)
+        }
+        next.len = self.len
+        next.left -%= self.len
+        self.release_block()
+        self = move next
+    }
+    @inline
+    fn place(mut self, hash: u64, move key: K, move value: V) -> usize
+        needs Alloc
+    {
+        if self.left == 0 { self.rebuild() }
+        let at = self.vacancy(hash)
+        self.left -%= (self.control.add(at).load() & 1) as usize
+        self.mark(at, tag_of(hash))
+        self.slots.add(at).store(Slot { key: move key, value: move value })
+        self.len +%= 1
+        at
+    }
+
+    pub fn get(self, key: view K) -> Option<view V> {
+        match self.find(key, hash_of(key)) {
+            Some(i) => Some(self.slot_view(i).value)
+            None => None
+        }
+    }
+    pub fn contains(self, key: view K) -> bool {
+        self.find(key, hash_of(key)) is Some(_)
+    }
+    pub fn insert(mut self, move key: K, move value: V) -> Option<V>
+        needs Alloc
+    {
+        let hash = hash_of(key)
+        if self.find(key, hash) is Some(i) {
+            let p = self.slots.add(i)
+            var s = p.load()
+            let old = replace(mut s.value, move value)
+            p.store(move s)
+            return Some(move old)
+        }
+        self.place(hash, move key, move value)
+        None
+    }
+    pub fn remove(mut self, key: view K) -> Option<V> {
+        let i = self.find(key, hash_of(key))?
+        let Slot { value, .. } = self.slots.add(i).load()
+        self.erase(i)
+        Some(move value)
+    }
+    @inline
+    pub fn update(mut self, move key: K, move start: V, change: once fn(mut V))
+        needs Alloc
+    {
+        let hash = hash_of(key)
+        let i = match self.find(key, hash) {
+            Some(i) => i
+            None => self.place(hash, move key, move start)
+        }
+        let p = self.slots.add(i)
+        var s = p.load()
+        change(mut s.value)
+        p.store(move s)
+    }
+    pub fn change(mut self, key: view K, change: once fn(mut V)) -> bool {
+        let Some(i) = self.find(key, hash_of(key)) else { return false }
+        let p = self.slots.add(i)
+        var s = p.load()
+        change(mut s.value)
+        p.store(move s)
+        true
+    }
+    pub fn reserve(mut self, extra: usize)
+        needs Alloc
+    {
+        if self.left < extra { self.grow_to(usable_slots(self.len + extra)) }
+    }
+    fn grow_to(mut self, count: usize)
+        needs Alloc
+    {
+        var next: Map<K, V> = Map.new()
+        next.allocate(count)
+        for (k, v) in self.take_all() {
+            let hash = hash_of(k)
+            next.place(hash, move k, move v)
+        }
+        self.release_block()
+        self = move next
+    }
+    fn take_all(self) -> Iter<(K, V)> {
+        for i in self.occupied() {
+            let Slot { key, value } = self.slots.add(i).load()
+            yield (move key, move value)
+        }
+    }
+    pub fn from_iter(move items: Iter<(K, V)>) -> Map<K, V>
+        needs Alloc
+    {
+        var m: Map<K, V> = Map.new()
+        for (k, v) in move items { m.insert(move k, move v) }
+        m
+    }
+}
+
+fn usable_slots(count: usize) -> usize {
+    max(SMALLEST, (count * 8).div_ceil(7).next_power_of_two())
+}
+
+impl<K, V> Default for Map<K, V> {
+    fn default() -> Map<K, V> {
+        Map.new()
+    }
+}
+
+impl<K: Hash + Eq, V: Eq> Eq for Map<K, V> {
+    fn eq(self, other: Map<K, V>) -> bool {
+        if self.len != other.len { return false }
+        for (k, v) in self.iter() {
+            match other.get(k) {
+                Some(w) if w == v => {}
+                _ => return false
+            }
+        }
+        true
+    }
+}
+
+impl<K: Hash + Eq + Clone, V: Clone> Clone for Map<K, V> {
+    fn clone(self) -> Map<K, V>
+        needs Alloc
+    {
+        var m: Map<K, V> = Map.with_capacity(self.len)
+        for (k, v) in self.iter() { m.place(hash_of(k), k.clone(), v.clone()) }
+        m
+    }
+}
+
+impl<K: Debug, V: Debug> Debug for Map<K, V> {
+    fn debug(self, mut out: Fmt) {
+        out.write("\{")
+        var first = true
+        for (k, v) in self.iter() {
+            if !first { out.write(", ") }
+            first = false
+            k.debug(mut out)
+            out.write(": ")
+            v.debug(mut out)
+        }
+        out.write("\}")
+    }
+}
+
+@lang("Set")
+pub struct Set<K> {
+    map: Map<K, ()>
+}
+
+impl<K> Set<K> {
+    pub fn new() -> Set<K> {
+        Set { map: Map.new() }
+    }
+    @inline
+    pub fn len(self) -> usize {
+        self.map.len
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.map.len == 0
+    }
+    pub fn iter(self) -> Iter<view K> {
+        for k in self.map.keys() { yield k }
+    }
+    pub fn clear(mut self) {
+        self.map.clear()
+    }
+}
+
+impl<K: Hash + Eq> Set<K> {
+    pub fn insert(mut self, move key: K) -> bool
+        needs Alloc
+    {
+        self.map.insert(move key, ()).is_none()
+    }
+    pub fn contains(self, key: view K) -> bool {
+        self.map.contains(key)
+    }
+    pub fn remove(mut self, key: view K) -> bool {
+        self.map.remove(key).is_some()
+    }
+    pub fn from_iter(move items: Iter<K>) -> Set<K>
+        needs Alloc
+    {
+        var s: Set<K> = Set.new()
+        for k in move items { s.insert(move k) }
+        s
+    }
+    pub fn union(self, other: Set<K>) -> Set<K>
+        needs Alloc
+        where K: Clone
+    {
+        var s: Set<K> = Set.new()
+        for k in self.iter() { s.insert(k.clone()) }
+        for k in other.iter() { if !s.contains(k) { s.insert(k.clone()) } }
+        s
+    }
+    pub fn intersect(self, other: Set<K>) -> Set<K>
+        needs Alloc
+        where K: Clone
+    {
+        var s: Set<K> = Set.new()
+        for k in self.iter() { if other.contains(k) { s.insert(k.clone()) } }
+        s
+    }
+}
+
+impl<K> Default for Set<K> {
+    fn default() -> Set<K> {
+        Set.new()
+    }
+}
+
+impl<K: Hash + Eq> Eq for Set<K> {
+    fn eq(self, other: Set<K>) -> bool {
+        self.map == other.map
+    }
+}
+
+impl<K: Hash + Eq + Clone> Clone for Set<K> {
+    fn clone(self) -> Set<K>
+        needs Alloc
+    {
+        Set { map: self.map.clone() }
+    }
+}
+
+impl<K: Debug> Debug for Set<K> {
+    fn debug(self, mut out: Fmt) {
+        out.write("\{")
+        var first = true
+        for k in self.iter() {
+            if !first { out.write(", ") }
+            first = false
+            k.debug(mut out)
+        }
+        out.write("\}")
+    }
+}
+
+test "map basics" {
+    var m: Map<str, u32> = Map.new()
+    expect m.get("a") == None && m.is_empty
+    expect m.insert("a", 1) == None
+    expect m.insert("a", 2) == Some(1)
+    m.insert("b", 7)
+    expect m.len == 2 && m.get("a") == Some(2) && m.contains("b") && !m.contains("c")
+    expect m.remove("a") == Some(2) && m.remove("a") == None && m.len == 1
+    m.update("b", 0) |mut n| { n += 1 }
+    m.update("c", 10) |mut n| { n += 1 }
+    expect m.get("b") == Some(8) && m.get("c") == Some(11)
+}
+
+test "map against a model" {
+    var m: Map<u32, u32> = Map.new()
+    var model: Vec<u32> = [u32.MAX; 512]
+    var x = 12345u32
+    for step in 0..20000u32 {
+        x = x *% 1664525 +% 1013904223
+        let key = x >> 23
+        if x & 0x300 == 0 {
+            let was = m.remove(key)
+            expect was.or(u32.MAX) == model[key as usize]
+            model[key as usize] = u32.MAX
+        } else {
+            m.insert(key, step)
+            model[key as usize] = step
+        }
+    }
+    var live = 0usize
+    for k in 0..512u32 {
+        expect m.get(k).or(u32.MAX) == model[k as usize]
+        live += (model[k as usize] != u32.MAX) as usize
+    }
+    expect m.len == live && m.iter().count() == live
+    for (k, v) in m.iter() { expect model[k as usize] == v }
+    m.retain(|k, _| k < 100)
+    for k in 0..512u32 { expect m.contains(k) == (k < 100 && model[k as usize] != u32.MAX) }
+}
+
+test "map with owned keys" {
+    var m: Map<String, Vec<i32>> = Map.new()
+    for i in 0..50 {
+        m.update("key {i % 7}", []) |mut v| { v.push(i) }
+    }
+    expect m.len == 7
+    let v = m.get("key 3") else { panic("missing") }
+    expect v.len == 7 && v[1] == 10
+    let copy = m.clone()
+    expect copy == m
+    m.change("key 3") |mut v| { v.clear() }
+    expect copy != m
+}
+
+test "sets" {
+    let a = Set.from_iter([1, 2, 3, 2].iter())
+    let b = Set.from_iter([3, 4].iter())
+    expect a.len == 3 && a.union(b).len == 4 && a.intersect(b).contains(3) && !a.contains(4)
+}

@@ -162,7 +162,7 @@ impl<T> Vec<T> {
         var kept = 0usize
         for i in 0..n {
             let p = self.ptr.add(i)
-            if keep(slice_from_raw(p, 1)[0]) {
+            if keep(p.peek()) {
                 if kept != i { self.ptr.add(kept).store(p.load()) }
                 kept +%= 1
             }

@@ -5,6 +5,7 @@ pub use std.fmt.{Debug, Display, Fmt, to_string}
 pub use std.hash.{Hash, Hasher}
 pub use std.io.{Err, Out}
 pub use std.iter.Iter
+pub use std.map.{Map, Set}
 pub use std.mem.{replace, swap, take}
 pub use std.num.{Float, Int, Num}
 pub use std.option.Option
@@ -16,6 +17,7 @@ pub use std.result.Result
 pub use std.result.Result.{Err as Failed, Ok}
 pub use std.rt.panic
 pub use std.slice
+pub use std.sort
 pub use std.spec.{permutation, sorted}
 pub use std.str
 pub use std.string.String

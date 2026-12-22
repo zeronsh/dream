@@ -4,6 +4,8 @@ use std.traits.{Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, Mul, 
 
 impl Eq for i8 { @inline fn eq(self, other: i8) -> bool { self == other }; @inline fn ne(self, other: i8) -> bool { self != other } }
 impl Ord for i8 {
+    @inline fn key_bits() -> u32 { 8 }
+    @inline fn sort_key(self) -> u64 { (self as u8 ^ 1 << 7) as u64 }
     @inline fn cmp(self, other: i8) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: i8) -> bool { self < other }
     @inline fn le(self, other: i8) -> bool { self <= other }
@@ -28,6 +30,8 @@ impl Clone for i8 { @inline fn clone(self) -> i8 needs Alloc { self } }
 
 impl Eq for i16 { @inline fn eq(self, other: i16) -> bool { self == other }; @inline fn ne(self, other: i16) -> bool { self != other } }
 impl Ord for i16 {
+    @inline fn key_bits() -> u32 { 16 }
+    @inline fn sort_key(self) -> u64 { (self as u16 ^ 1 << 15) as u64 }
     @inline fn cmp(self, other: i16) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: i16) -> bool { self < other }
     @inline fn le(self, other: i16) -> bool { self <= other }
@@ -52,6 +56,8 @@ impl Clone for i16 { @inline fn clone(self) -> i16 needs Alloc { self } }
 
 impl Eq for i32 { @inline fn eq(self, other: i32) -> bool { self == other }; @inline fn ne(self, other: i32) -> bool { self != other } }
 impl Ord for i32 {
+    @inline fn key_bits() -> u32 { 32 }
+    @inline fn sort_key(self) -> u64 { (self as u32 ^ 1 << 31) as u64 }
     @inline fn cmp(self, other: i32) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: i32) -> bool { self < other }
     @inline fn le(self, other: i32) -> bool { self <= other }
@@ -76,6 +82,8 @@ impl Clone for i32 { @inline fn clone(self) -> i32 needs Alloc { self } }
 
 impl Eq for i64 { @inline fn eq(self, other: i64) -> bool { self == other }; @inline fn ne(self, other: i64) -> bool { self != other } }
 impl Ord for i64 {
+    @inline fn key_bits() -> u32 { 64 }
+    @inline fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
     @inline fn cmp(self, other: i64) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: i64) -> bool { self < other }
     @inline fn le(self, other: i64) -> bool { self <= other }
@@ -100,6 +108,8 @@ impl Clone for i64 { @inline fn clone(self) -> i64 needs Alloc { self } }
 
 impl Eq for isize { @inline fn eq(self, other: isize) -> bool { self == other }; @inline fn ne(self, other: isize) -> bool { self != other } }
 impl Ord for isize {
+    @inline fn key_bits() -> u32 { 64 }
+    @inline fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
     @inline fn cmp(self, other: isize) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: isize) -> bool { self < other }
     @inline fn le(self, other: isize) -> bool { self <= other }
@@ -124,6 +134,8 @@ impl Clone for isize { @inline fn clone(self) -> isize needs Alloc { self } }
 
 impl Eq for u8 { @inline fn eq(self, other: u8) -> bool { self == other }; @inline fn ne(self, other: u8) -> bool { self != other } }
 impl Ord for u8 {
+    @inline fn key_bits() -> u32 { 8 }
+    @inline fn sort_key(self) -> u64 { self as u64 }
     @inline fn cmp(self, other: u8) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: u8) -> bool { self < other }
     @inline fn le(self, other: u8) -> bool { self <= other }
@@ -147,6 +159,8 @@ impl Clone for u8 { @inline fn clone(self) -> u8 needs Alloc { self } }
 
 impl Eq for u16 { @inline fn eq(self, other: u16) -> bool { self == other }; @inline fn ne(self, other: u16) -> bool { self != other } }
 impl Ord for u16 {
+    @inline fn key_bits() -> u32 { 16 }
+    @inline fn sort_key(self) -> u64 { self as u64 }
     @inline fn cmp(self, other: u16) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: u16) -> bool { self < other }
     @inline fn le(self, other: u16) -> bool { self <= other }
@@ -170,6 +184,8 @@ impl Clone for u16 { @inline fn clone(self) -> u16 needs Alloc { self } }
 
 impl Eq for u32 { @inline fn eq(self, other: u32) -> bool { self == other }; @inline fn ne(self, other: u32) -> bool { self != other } }
 impl Ord for u32 {
+    @inline fn key_bits() -> u32 { 32 }
+    @inline fn sort_key(self) -> u64 { self as u64 }
     @inline fn cmp(self, other: u32) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: u32) -> bool { self < other }
     @inline fn le(self, other: u32) -> bool { self <= other }
@@ -193,6 +209,8 @@ impl Clone for u32 { @inline fn clone(self) -> u32 needs Alloc { self } }
 
 impl Eq for u64 { @inline fn eq(self, other: u64) -> bool { self == other }; @inline fn ne(self, other: u64) -> bool { self != other } }
 impl Ord for u64 {
+    @inline fn key_bits() -> u32 { 64 }
+    @inline fn sort_key(self) -> u64 { self as u64 }
     @inline fn cmp(self, other: u64) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: u64) -> bool { self < other }
     @inline fn le(self, other: u64) -> bool { self <= other }
@@ -216,6 +234,8 @@ impl Clone for u64 { @inline fn clone(self) -> u64 needs Alloc { self } }
 
 impl Eq for usize { @inline fn eq(self, other: usize) -> bool { self == other }; @inline fn ne(self, other: usize) -> bool { self != other } }
 impl Ord for usize {
+    @inline fn key_bits() -> u32 { 64 }
+    @inline fn sort_key(self) -> u64 { self as u64 }
     @inline fn cmp(self, other: usize) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
     @inline fn lt(self, other: usize) -> bool { self < other }
     @inline fn le(self, other: usize) -> bool { self <= other }
