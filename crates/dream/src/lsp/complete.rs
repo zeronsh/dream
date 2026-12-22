@@ -210,6 +210,11 @@ fn derives(p: &Program) -> Vec<Choice> {
     names.map(|n| Choice { name: dream_base::Symbol::intern(&camel(n)), meaning: None, ty: None, distance: HERE }).collect()
 }
 
+fn own_attributes(p: &Program) -> Vec<&'static str> {
+    let macros = p.fns.iter().filter(|(_, f)| f.flavor == FnFlavor::Macro && f.params.len() == 2);
+    macros.map(|(d, _)| p.defs[*d].name.as_str()).filter(|n| !n.contains('#')).collect()
+}
+
 fn marked_clause(before: &str) -> Option<TokenKind> {
     let tokens = dream_parse::lexer::lex(before, 0).tokens;
     let last = tokens.iter().rfind(|t| !matches!(t.kind, Ident | Comma | Dot | Eof))?;
@@ -261,7 +266,11 @@ pub fn complete(path: &Path, texts: Texts, at: usize, snippets: bool) -> Result<
     };
     let named = text[word.clone()].starts_with(|c: char| c.is_ascii_uppercase());
     if spot == Spot::Attribute {
-        return Ok(plain(ATTRIBUTES.iter().copied(), 14));
+        let a = ask(marked.clone())?;
+        let mut own = own_attributes(a.program());
+        own.sort_unstable();
+        own.dedup();
+        return Ok(plain(ATTRIBUTES.iter().copied().chain(own), 14));
     }
     if spot == Spot::Name && !named {
         return Ok(Json::List(vec![]));

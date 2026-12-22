@@ -295,7 +295,7 @@ impl Evaluator<'_> {
         match v {
             Value::Struct(r) => self.world.adt(r.adt).field_index(name).map(|i| r.fields[i].clone()),
             Value::Tuple(l) => name.as_str().parse::<usize>().ok().and_then(|i| l.get(i).cloned()),
-            Value::Type(_) | Value::Field(_) | Value::VariantInfo(_) | Value::Attr(_) | Value::Token(_) => self.reflected(v, name),
+            Value::Type(_) | Value::Field(_) | Value::VariantInfo(_) | Value::Attr(_) | Value::Token(_) | Value::Item(_) | Value::Param(_) | Value::Module(_) => self.reflected(v, name),
             _ => None,
         }
     }
@@ -400,6 +400,8 @@ impl Evaluator<'_> {
             Value::Field(f) => self.identifier(f.name.as_str())?,
             Value::VariantInfo(f) => self.identifier(f.name.as_str())?,
             Value::Attr(f) => self.identifier(f.name.as_str())?,
+            Value::Item(i) => Code::new(vec![Piece::Slice(i.tokens.clone(), Lead::default())]),
+            Value::Param(p) => Code::new(vec![Piece::Token(Token { nl: false, ws: false, ..p.name })]),
             Value::Int(i) if i.wide() < 0 => {
                 let digits = Symbol::intern(&(-i.wide()).to_string());
                 let minus = Token::synth(TokenKind::Minus, sym::EMPTY, Span::NONE);

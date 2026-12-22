@@ -1,3 +1,4 @@
+pub mod attribute;
 mod join;
 pub mod token;
 
@@ -138,6 +139,8 @@ pub struct FnTyParam {
 pub struct Attr {
     pub name: Ident,
     pub args: List<ExprId>,
+    pub arguments: TokenRange,
+    pub applied: bool,
     pub span: Span,
 }
 

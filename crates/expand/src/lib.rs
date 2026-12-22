@@ -1,5 +1,6 @@
 mod apply;
 mod compile;
+mod declared;
 mod eval;
 mod iter;
 mod native;
@@ -72,8 +73,16 @@ impl Known {
 pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, known: &Known, o: Options) -> Expanded {
     let mut out = Expanded::default();
     let mut work: Vec<FileState> = (known.0.files()..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
+    let mut asleep: Vec<FileState> = vec![];
     let mut depth = 0;
-    while !work.is_empty() {
+    loop {
+        let settled = work.is_empty();
+        if settled {
+            wake(&mut asleep, &mut work, |s| std::mem::take(&mut s.waiting));
+            if work.is_empty() {
+                break;
+            }
+        }
         depth += 1;
         if depth > MAX_DEPTH {
             for s in &work {
@@ -89,25 +98,49 @@ pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, known: &Known, o: Options) 
             break;
         }
         let results = {
-            let world = World::new(asts, sm, &known.0);
+            let mut world = World::new(asts, sm, &known.0);
+            world.is_settled = settled;
+            work.iter_mut().for_each(|s| s.prepare(&world));
+            asleep.extend(work.extract_if(.., |s| s.sites.is_empty()));
             let results = on_workers(&world, work, depth, &o);
             out.looked_into.extend(world.looked_into().into_iter().map(|r| (r.file, r.item)));
             results
         };
         work = vec![];
-        for Outcome { ast, state, diags, expansions } in results {
+        let mut made_macros = false;
+        for Outcome { ast, made_macros: more, state, diags, expansions } in results {
             asts[state.file as usize] = ast;
+            made_macros |= more;
             out.diags.extend(diags);
             out.expansions.extend(expansions);
-            if !state.sites.is_empty() {
-                work.push(state);
+            if !state.is_done() {
+                asleep.push(state);
             }
         }
         if out.diags.iter().any(Diag::is_error) {
             break;
         }
+        wake(&mut asleep, &mut work, |s| {
+            let known = if made_macros { std::mem::take(&mut s.unknown).into_iter().map(|u| u.0).collect() } else { vec![] };
+            [std::mem::take(&mut s.sites), known].concat()
+        });
     }
+    asleep.append(&mut work);
+    asleep.sort_by_key(|s| s.file);
+    for s in &asleep {
+        let sites = s.sites.iter().chain(&s.waiting).chain(s.unknown.iter().filter(|u| u.1.is_some()).map(|u| &u.0));
+        sites.for_each(|site| apply::silence(&mut asts[s.file as usize], *site));
+    }
+    out.diags.extend(asleep.into_iter().flat_map(|s| s.unknown).filter_map(|u| u.1));
     out
+}
+
+fn wake(asleep: &mut Vec<FileState>, work: &mut Vec<FileState>, sites: impl Fn(&mut FileState) -> Vec<apply::Site>) {
+    for mut s in std::mem::take(asleep) {
+        s.sites = sites(&mut s);
+        if s.sites.is_empty() { &mut *asleep } else { &mut *work }.push(s);
+    }
+    work.sort_by_key(|s| s.file);
 }
 
 const BATCH: usize = 32;
@@ -128,7 +161,7 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> V
         })
         .collect();
     let jobs: Vec<(usize, usize)> = files.iter().enumerate().flat_map(|(f, w)| (0..w.batches.len()).map(move |b| (f, b))).collect();
-    let threads = dream_base::par::threads().clamp(1, jobs.len());
+    let threads = dream_base::par::threads().min(jobs.len());
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
         let start = |_| {

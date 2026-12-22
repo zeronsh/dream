@@ -67,6 +67,39 @@ fn a_project_of_several_modules_is_rebuilt_exactly_when_it_changed() {
 }
 
 #[test]
+fn a_table_of_marked_functions_follows_every_change_of_the_modules_it_lists() {
+    let dir = fresh("marked");
+    let write = |name: &str, text: &str| {
+        let path = dir.join("src").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    write(
+        "web/route.dream",
+        "pub macro route(args: Tokens, item: Item) -> Code { Code.empty() }\n\npub macro answers(input: Tokens) -> Code\n    fails MacroError\n{\n    var arms: Vec<Code> = []\n    for name in input.split(\",\") {\n        let m = Module.named(name.raw()) else { fail MacroError { msg: \"there is no such module\", span: name.span() } }\n        for h in m.marked(\"route\") {\n            arms.push(quote { $(h.attr(\"route\").unwrap().args.code()) => $(h.path)(), })\n        }\n    }\n    quote { fn answer(path: str) -> i64 { match path { $arms _ => -1 } } }\n}\n",
+    );
+    let books = |body: &str| format!("use web.route\n\nfn seven() -> i64 {{ 7 }}\n\n@web.route.route(\"/books\")\npub fn all() -> i64 {{ seven() }}\n{body}");
+    write("books.dream", &books(""));
+    write("people.dream", "use web.route.route\n\n@route(\"/people\")\npub fn all() -> i64 { 2 }\n");
+    let main = |modules: &str| format!("use books\nuse people\nuse web.route.answers\n\nanswers! {{ {modules} }}\n\nfn main() needs Out {{\n    Out.println(\"{{answer(\"/books\")}} {{answer(\"/people\")}} {{answer(\"/new\")}}\")\n}}\n");
+    write("main.dream", &main("books, people"));
+    assert_eq!(succeeds(&dir, &["run"]), "7 2 -1\n");
+    write("books.dream", &books("").replace("{ 7 }", "{ 8 }"));
+    assert_eq!(succeeds(&dir, &["run"]), "8 2 -1\n");
+    write("books.dream", &books("\n@web.route.route(\"/new\")\npub fn new() -> i64 { 3 }\n"));
+    assert_eq!(succeeds(&dir, &["run"]), "7 2 3\n");
+    write("people.dream", "use web.route.route\n\n@route(\"/new\")\npub fn all() -> i64 { 2 }\n");
+    write("main.dream", &main("people, books"));
+    assert_eq!(succeeds(&dir, &["run"]), "7 -1 2\n");
+    write("people.dream", "pub fn all() -> i64 { 2 }\n");
+    assert_eq!(succeeds(&dir, &["run"]), "7 -1 3\n");
+    write("main.dream", &main("people, bookz"));
+    let failed = dream(&dir, &["check"]);
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("there is no such module"));
+}
+
+#[test]
 fn assumptions_count_once_they_are_accepted() {
     let dir = fresh("assumptions");
     let source = |fact: &str| format!("fn known(n: u32) -> u32\n    ensures result < 7\n{{\n    let r = n\n    {fact}\n    r\n}}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{known(3)}}\")\n}}\n");

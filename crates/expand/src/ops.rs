@@ -382,6 +382,9 @@ impl Evaluator<'_> {
             Value::Field(f) => o.push_str(f.name.as_str()),
             Value::VariantInfo(f) => o.push_str(f.name.as_str()),
             Value::Attr(f) => o.push_str(f.name.as_str()),
+            Value::Item(i) => o.push_str(i.name()),
+            Value::Param(p) => o.push_str(token_text(&p.name)),
+            Value::Module(m) => o.push_str(&self.world.module(*m).name),
             Value::Code(c) => o.push_str(&self.code_text(c)),
             _ => return false,
         }

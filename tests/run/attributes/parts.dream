@@ -1,0 +1,144 @@
+use std.str
+
+struct Lost {
+    book: i64
+}
+
+service Shelf {
+    fn count() -> i64
+}
+
+fn mode(p: Param) -> str {
+    match p.mode {
+        Passing.Read => "read",
+        Passing.Mut => "mut",
+        Passing.Move => "move",
+    }
+}
+
+comptime fn listed(all: [Type]) -> str {
+    var names: Vec<str> = []
+    for t in all {
+        names.push(t.text)
+    }
+    names.join("+")
+}
+
+comptime fn clauses(all: [Code]) -> str {
+    var names: Vec<String> = []
+    for c in all {
+        names.push("{c}")
+    }
+    names.join(" and ")
+}
+
+macro told(args: Tokens, item: Item) -> Code {
+    var lines: Vec<String> = []
+    let kind = match item.kind {
+        ItemKind.Fn => "fn",
+        ItemKind.Struct => "struct",
+        ItemKind.Enum => "enum",
+        ItemKind.Impl => "impl",
+        ItemKind.Service => "service",
+        ItemKind.Trait => "trait",
+        _ => "other",
+    }
+    lines.push("{kind} {item.name} pub={item.is_pub} method={item.is_method} generics={item.generics.join(",")}")
+    for p in item.params {
+        let ty = match p.ty {
+            Some(t) => t.text
+            None => "-"
+        }
+        let default = match p.default {
+            Some(d) => " = {d}"
+            None => ""
+        }
+        lines.push("  {mode(p)} {p.name}: {ty}{default}")
+    }
+    if item.result is Some(r) {
+        lines.push("  gives {r.text}")
+    }
+    lines.push("  needs {listed(item.services)} fails {listed(item.errors)}")
+    lines.push("  requires {clauses(item.preconditions)} ensures {clauses(item.postconditions)}")
+    for f in item.fields {
+        lines.push("  field {f.name}: {f.ty.text}")
+    }
+    for v in item.variants {
+        lines.push("  variant {v.name}")
+    }
+    for i in item.items {
+        lines.push("  member {i.name} of {i.params.len()}")
+    }
+    let text = lines.join("\n")
+    let name = Code.ident(args[0].text)
+    quote { const $name: str = $text }
+}
+
+@told(a)
+pub fn borrow(
+    shelf: Vec<i64>,
+    mut log: Vec<String>,
+    move name: String,
+    days: i64 = 7 + 7
+) -> Option<i64>
+    needs Shelf, Alloc
+    fails Lost
+    requires days > 0
+    requires shelf.len() < 10
+    ensures result is None || days > 0
+{
+    log.push(move name)
+    if shelf.is_empty() {
+        fail Lost { book: days }
+    }
+    Some(shelf[0])
+}
+
+@told(b)
+fn largest<T: Ord + Copy>(items: [T]) -> T
+    requires items.len() > 0
+{
+    var best = items[0]
+    for i in items {
+        if i > best {
+            best = i
+        }
+    }
+    best
+}
+
+@told(c)
+struct Pair<A, B> {
+    left: A
+    right: B
+}
+
+@told(d)
+enum Shape {
+    Dot
+    Circle(f64)
+}
+
+@told(e)
+impl<A, B> Pair<A, B> {
+    fn first(self) -> A
+        where A: Copy
+    {
+        self.left
+    }
+    fn set(mut self, move left: A, move right: B) {
+        self.left = move left
+        self.right = move right
+    }
+}
+
+fn main()
+    needs Out
+{
+    for t in [a, b, c, d, e] {
+        Out.println(t)
+    }
+    var p = Pair { left: 1, right: "x" }
+    p.set(2, "y")
+    Out.println("{largest([3, 9, 4])} {p.first()}")
+}

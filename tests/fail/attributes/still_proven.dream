@@ -1,0 +1,14 @@
+macro negated(args: Tokens, item: Item) -> Item {
+    let body = item.body.unwrap()
+    item.with_body(quote { -$body })
+}
+
+@negated
+fn size(x: i32) -> i32
+    requires x > 0 && x < 100
+    ensures result > 0
+{
+    x
+}
+
+fn main() {}

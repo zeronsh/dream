@@ -1,0 +1,9 @@
+use dream_base::{Symbol, sym};
+
+pub const FOR_ALL: [Symbol; 8] = [sym::SAMPLED, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
+pub const FOR_STD: [Symbol; 8] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES];
+
+pub fn is_of_the_language(name: Symbol) -> bool {
+    let known = |n: Symbol| n == sym::DERIVE || FOR_ALL.contains(&n) || FOR_STD.contains(&n);
+    known(name) || name.as_str().split_once('#').is_some_and(|(base, _)| known(Symbol::intern(base)))
+}

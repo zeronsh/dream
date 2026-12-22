@@ -154,7 +154,7 @@ pub struct Parser<'a> {
     site: usize,
     depth: u32,
     links: u32,
-    last_error: u32,
+    last_error: Option<u32>,
     item_start: usize,
     mentioned: Vec<(usize, String)>,
     source: (&'a str, u32),
@@ -195,7 +195,7 @@ impl<'a> Parser<'a> {
             site: 0,
             depth: 0,
             links: 0,
-            last_error: u32::MAX,
+            last_error: None,
             item_start: start,
             mentioned: vec![],
             source: ("", 0),
@@ -288,8 +288,8 @@ impl<'a> Parser<'a> {
 
     #[cold]
     fn report(&mut self, d: Diag) {
-        if self.last_error != d.span.lo {
-            self.last_error = d.span.lo;
+        if self.last_error != Some(d.span.lo) {
+            self.last_error = Some(d.span.lo);
             self.diags.push(d);
         }
     }

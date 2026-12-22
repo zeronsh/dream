@@ -1,3 +1,4 @@
+use crate::declared::{ItemInfo, Sort};
 use crate::eval::{Evaluator, R};
 use crate::native::Nat;
 use crate::quote::{base_name, input, list_iter, token_is, token_text};
@@ -23,7 +24,7 @@ fn kind_name(k: TokenKind) -> &'static str {
         _ => "Punct",
     }
 }
-fn unit(adt: AdtId, name: &str) -> Value {
+pub fn unit(adt: AdtId, name: &str) -> Value {
     Value::Enum(Variant { adt, name: Symbol::intern(name), fields: None })
 }
 fn token(t: &Token) -> Value {
@@ -50,19 +51,19 @@ pub struct ItemSource {
     pub variants: Vec<VariantSource>,
 }
 
-struct Scan<'a> {
-    toks: &'a [Token],
-    i: usize,
-    end: usize,
+pub struct Scan<'a> {
+    pub toks: &'a [Token],
+    pub i: usize,
+    pub end: usize,
 }
 impl Scan<'_> {
-    fn kind(&self) -> TokenKind {
+    pub fn kind(&self) -> TokenKind {
         if self.i < self.end { self.toks[self.i].kind } else { TokenKind::Eof }
     }
-    fn close(&self) -> usize {
+    pub fn close(&self) -> usize {
         self.toks[self.i].close_index().min(self.end)
     }
-    fn part(&mut self, f: impl FnOnce(&mut Parser) -> bool) -> TokenRange {
+    pub fn part(&mut self, f: impl FnOnce(&mut Parser) -> bool) -> TokenRange {
         let mut ast = Ast::default();
         let mut p = Parser::new(&mut ast, self.toks, TokenRange { start: self.i as u32, end: self.end as u32 });
         f(&mut p);
@@ -70,18 +71,26 @@ impl Scan<'_> {
         self.i = r.end as usize;
         r
     }
+    pub fn attribute(&mut self) -> (Token, TokenRange) {
+        let mut name = self.toks[self.i + 1];
+        self.i += 2;
+        while self.kind() == TokenKind::Dot && self.i + 1 < self.end && self.toks[self.i + 1].kind == TokenKind::Ident && name.kind == TokenKind::Ident && !self.toks[self.i].nl {
+            let next = self.toks[self.i + 1];
+            name = Token::synth(TokenKind::Ident, Symbol::intern(&format!("{}.{}", name.sym(), base_name(next.sym()))), name.span().to(next.span()));
+            self.i += 2;
+        }
+        let mut args = TokenRange::default();
+        if self.kind() == TokenKind::LParen {
+            let close = self.close().min(self.end - 1);
+            args = TokenRange { start: self.i as u32 + 1, end: close.max(self.i + 1) as u32 };
+            self.i = close + 1;
+        }
+        (name, args)
+    }
     fn attrs(&mut self) -> Vec<(Token, TokenRange)> {
         let mut out = vec![];
         while self.kind() == TokenKind::At && self.i + 1 < self.end {
-            let name = self.toks[self.i + 1];
-            self.i += 2;
-            let mut args = TokenRange::default();
-            if self.kind() == TokenKind::LParen {
-                let close = self.close().min(self.end - 1);
-                args = TokenRange { start: self.i as u32 + 1, end: close.max(self.i + 1) as u32 };
-                self.i = close + 1;
-            }
-            out.push((name, args));
+            out.push(self.attribute());
         }
         out
     }
@@ -131,6 +140,32 @@ impl Scan<'_> {
         self.end = end;
         out
     }
+    pub fn generic_names(&mut self) -> Vec<Token> {
+        let mut out = vec![];
+        if self.kind() != TokenKind::Lt {
+            return out;
+        }
+        let mut depth = 0;
+        let mut fresh = true;
+        while self.i < self.end {
+            match self.kind() {
+                TokenKind::Lt => depth += 1,
+                TokenKind::Gt => depth -= 1,
+                TokenKind::Shr => depth -= 2,
+                TokenKind::Comma if depth == 1 => fresh = true,
+                TokenKind::Ident if depth == 1 && fresh => {
+                    out.push(self.toks[self.i]);
+                    fresh = false;
+                }
+                _ => {}
+            }
+            self.i += 1;
+            if depth <= 0 {
+                break;
+            }
+        }
+        out
+    }
     fn item(&mut self) -> ItemSource {
         let mut out = ItemSource { attrs: self.attrs(), ..Default::default() };
         while self.i < self.end && !matches!(self.kind(), TokenKind::KwStruct | TokenKind::KwEnum) {
@@ -138,27 +173,7 @@ impl Scan<'_> {
         }
         let is_enum = self.kind() == TokenKind::KwEnum;
         self.i += 2;
-        if self.kind() == TokenKind::Lt {
-            let mut depth = 0;
-            let mut fresh = true;
-            while self.i < self.end {
-                match self.kind() {
-                    TokenKind::Lt => depth += 1,
-                    TokenKind::Gt => depth -= 1,
-                    TokenKind::Shr => depth -= 2,
-                    TokenKind::Comma if depth == 1 => fresh = true,
-                    TokenKind::Ident if depth == 1 && fresh => {
-                        out.generics.push(self.toks[self.i]);
-                        fresh = false;
-                    }
-                    _ => {}
-                }
-                self.i += 1;
-                if depth <= 0 {
-                    break;
-                }
-            }
-        }
+        out.generics = self.generic_names();
         while self.i < self.end && !matches!(self.kind(), TokenKind::LBrace | TokenKind::LParen) {
             self.i += 1;
         }
@@ -205,21 +220,30 @@ impl Evaluator<'_> {
     pub fn type_value(&mut self, r: ItemRef) -> Value {
         let ast = self.world.ast(r);
         let it = &ast.items[r.item];
-        let src = read_item(ast, r.item);
-        let head = Token::synth(TokenKind::Ident, it.name.sym, it.name.span);
-        let mut tokens = vec![head];
-        let tight = |k: TokenKind, s: Span| Token { ws: false, ..Token::synth(k, sym::EMPTY, s) };
-        for (i, g) in src.generics.iter().enumerate() {
-            tokens.push(tight(if i == 0 { TokenKind::Lt } else { TokenKind::Comma }, it.name.span));
+        let generics = read_item(ast, r.item).generics;
+        self.declared_type(it.name.sym, it.name.span, &generics, ModId(r.file), Some(r), None)
+    }
+    pub fn type_from_item(&mut self, i: &Rc<ItemInfo>) -> Value {
+        if let Some(r) = i.source {
+            return self.type_value(r);
+        }
+        let generics = Scan { toks: &i.tokens.rc.tokens, i: 0, end: i.tokens.rc.tokens.len() }.item().generics;
+        self.declared_type(Symbol::intern(i.name()), i.span(), &generics, i.module, None, Some(i.clone()))
+    }
+    fn declared_type(&mut self, name: Symbol, span: Span, generics: &[Token], module: ModId, item: Option<ItemRef>, own: Option<Rc<ItemInfo>>) -> Value {
+        let mut tokens = vec![Token::synth(TokenKind::Ident, name, span)];
+        let tight = |k: TokenKind| Token { ws: false, ..Token::synth(k, sym::EMPTY, span) };
+        for (i, g) in generics.iter().enumerate() {
+            tokens.push(tight(if i == 0 { TokenKind::Lt } else { TokenKind::Comma }));
             tokens.push(Token { ws: i > 0, nl: false, ..*g });
         }
-        if !src.generics.is_empty() {
-            tokens.push(tight(TokenKind::Gt, it.name.span));
+        if !generics.is_empty() {
+            tokens.push(tight(TokenKind::Gt));
         }
-        let args = src.generics.iter().map(|g| self.type_of_tokens(std::slice::from_ref(g), TokenRange { start: 0, end: 1 }, ModId(r.file))).collect();
+        let args = generics.iter().map(|g| self.type_of_tokens(std::slice::from_ref(g), TokenRange { start: 0, end: 1 }, module)).collect();
         let hi = tokens.len() as u32;
-        let code = Tokens { rc: Rc::new(TokenText::new(tokens, it.name.span)), lo: 0, hi };
-        Value::Type(Rc::new(TypeInfo { name: Symbol::intern(base_name(it.name.sym)), module: ModId(r.file), item: Some(r), args, code, span: it.name.span }))
+        let code = Tokens { rc: Rc::new(TokenText::new(tokens, span)), lo: 0, hi };
+        Value::Type(Rc::new(TypeInfo { name: Symbol::intern(base_name(name)), module, item, own, args, code, span }))
     }
     pub fn type_of_tokens(&mut self, toks: &[Token], r: TokenRange, module: ModId) -> Value {
         let mut code = input(toks, r, Span::NONE);
@@ -263,7 +287,7 @@ impl Evaluator<'_> {
                 args.push(self.type_of_tokens(&toks, TokenRange { start: lo, end: hi }, module));
             }
         }
-        Value::Type(Rc::new(TypeInfo { name, module, item, args, code, span }))
+        Value::Type(Rc::new(TypeInfo { name, module, item, own: None, args, code, span }))
     }
     fn split_args(&self, code: &Tokens) -> Vec<(u32, u32)> {
         let items = code.items();
@@ -282,19 +306,24 @@ impl Evaluator<'_> {
         Value::list(out)
     }
     fn item_part(&mut self, t: &TypeInfo, name: &str) -> Value {
-        let Some(r) = t.item else { return Value::list(vec![]) };
-        let ast = self.world.ast(r);
-        let src = read_item(ast, r.item);
-        let module = ModId(r.file);
+        let own = t.own.clone();
+        let (toks, src, module) = match (&own, t.item) {
+            (Some(i), _) => (&i.tokens.rc.tokens[..], Scan { toks: &i.tokens.rc.tokens, i: 0, end: i.tokens.rc.tokens.len() }.item(), i.module),
+            (None, Some(r)) => {
+                let ast = self.world.ast(r);
+                (&ast.tokens[..], read_item(ast, r.item), ModId(r.file))
+            }
+            (None, None) => return Value::list(vec![]),
+        };
         match name {
-            "fields" => self.field_values(&ast.tokens, &src.fields, module),
+            "fields" => self.field_values(toks, &src.fields, module),
             "generics" => Value::list(src.generics.iter().map(|g| Value::str(token_text(g))).collect()),
-            "attrs" => self.attrs(&ast.tokens, &src.attrs),
+            "attrs" => self.attrs(toks, &src.attrs),
             _ => {
                 let mut out = vec![];
                 for (i, v) in src.variants.iter().enumerate() {
-                    let fields = self.field_values(&ast.tokens, &v.fields, module);
-                    let attrs = self.attrs(&ast.tokens, &v.attrs);
+                    let fields = self.field_values(toks, &v.fields, module);
+                    let attrs = self.attrs(toks, &v.attrs);
                     out.push(Value::VariantInfo(Rc::new(VariantInfo { name: Symbol::intern(token_text(&v.name)), index: i as u32, fields, shape: v.shape, attrs, span: v.name.span() })));
                 }
                 Value::list(out)
@@ -302,6 +331,10 @@ impl Evaluator<'_> {
         }
     }
     fn item_kind(&self, t: &TypeInfo) -> (bool, bool, bool, bool) {
+        if let Some(i) = &t.own {
+            let is_struct = i.parts.sort == Sort::Struct;
+            return (is_struct, i.parts.sort == Sort::Enum, is_struct && i.parts.is_tuple(), i.parts.linear);
+        }
         match t.item.map(|r| self.world.item(r).kind) {
             Some(ItemKind::Struct { tuple, linear, .. }) => (true, false, tuple, linear),
             Some(ItemKind::Enum { .. }) => (false, true, false, false),
@@ -326,6 +359,9 @@ impl Evaluator<'_> {
                     "span" => Value::Span(t.span),
                     "text" => Value::str(self.type_text(t)),
                     "fields" | "variants" | "generics" | "attrs" => {
+                        if t.own.is_some() {
+                            return Some(self.item_part(t, n));
+                        }
                         let key = (t.item?, name);
                         if let Some(v) = self.parts.get(&key) {
                             return Some(v.clone());
@@ -355,6 +391,18 @@ impl Evaluator<'_> {
                 "is_record" => Value::Bool(f.shape == VariantShape::Record),
                 "attrs" => f.attrs.clone(),
                 "span" => Value::Span(f.span),
+                _ => return None,
+            },
+            Value::Item(i) => {
+                let i = i.clone();
+                self.item_field(&i, name)?
+            }
+            Value::Param(p) => {
+                let p = p.clone();
+                self.param_field(&p, n)?
+            }
+            Value::Module(m) => match n {
+                "name" => Value::str(self.world.module(*m).name.clone()),
                 _ => return None,
             },
             Value::Attr(f) => match n {
@@ -395,6 +443,16 @@ impl Evaluator<'_> {
     }
 
     pub fn native_meta(&mut self, n: Nat, v: &Value, a: &mut [Value]) -> R<Option<Value>> {
+        match v {
+            Value::Item(i) => return self.change_item(n, i, a),
+            Value::Module(m) if n == Nat::items => return self.items_of(*m).map(Some),
+            Value::Module(m) if n == Nat::marked => {
+                let Some(Value::Str(name)) = a.first() else { return Ok(None) };
+                return self.items_marked(*m, name.as_str()).map(Some);
+            }
+            Value::Param(_) | Value::Module(_) => return Ok(None),
+            _ => {}
+        }
         let text = match a.first() {
             Some(Value::Str(s)) => s.as_str().to_owned(),
             _ => String::new(),

@@ -338,6 +338,7 @@ impl<'a> Fcx<'a> {
     pub fn runs_too_late(&mut self, d: DefId, span: Span) -> bool {
         let name = self.cx.name(d);
         let problem = match self.cx.p.fns[&d].flavor {
+            dream_thir::FnFlavor::Macro if self.cx.p.fns[&d].params.len() == 2 => Diag::error("E0305", span, format!("`{name}` is an attribute")).note(format!("write `@{name}` above the item it is for")),
             dream_thir::FnFlavor::Macro => Diag::error("E0305", span, format!("`{name}` is a macro")).note(format!("write `{name}! {{ .. }}`")),
             dream_thir::FnFlavor::Comptime if self.early.is_none() => Diag::error("E0305", span, format!("`{name}` only runs at compile time")).note("write `comptime` before the expression"),
             _ => return false,

@@ -453,8 +453,12 @@ impl Cx<'_> {
             if let Some((_, at)) = needs.iter().zip(&a.ty_lists[f.needs]).find(|(n, _)| **n != alloc && **n != Ty::ERROR) {
                 sink.diags.push(Diag::error("E0316", a.tys[*at].span, format!("the macro `{}` cannot need a service", name.sym)).note("macros are pure: the same input always makes the same code"));
             }
-            if params.len() != 1 {
-                sink.diags.push(Diag::error("E0316", name.span, format!("the macro `{}` takes {} parameters", name.sym, params.len())).note(format!("a macro takes the tokens of its block: `macro {}(input: Tokens) -> Code`", name.sym)));
+            let of_item = params.len() == 2 && matches!(params[1].ty.kind(), TyKind::Adt(x, _) if x == self.lang.item);
+            if of_item && ast::attribute::is_of_the_language(name.sym) {
+                sink.diags.push(Diag::error("E0316", name.span, format!("`@{}` is an attribute of the language", name.sym)).note("an attribute of your own needs another name"));
+            }
+            if params.len() != 1 && !of_item {
+                sink.diags.push(Diag::error("E0316", name.span, format!("the macro `{}` takes {} parameters", name.sym, params.len())).note(format!("a macro takes the tokens of its block, `macro {0}(input: Tokens) -> Code`, or as an attribute its arguments and the item, `macro {0}(args: Tokens, item: Item) -> Code`", name.sym)));
             }
         }
         let fails = self.lower_fails(a, env, f.fails, sink);

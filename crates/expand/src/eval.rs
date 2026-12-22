@@ -17,6 +17,7 @@ pub enum Ctl {
     Fail,
     Trap,
     Enough,
+    Later,
 }
 pub type R<T> = Result<T, Ctl>;
 
@@ -65,6 +66,8 @@ pub struct Evaluator<'w> {
     pub parts: FxHashMap<(ItemRef, Symbol), Value>,
     bytes: [(Weak<String>, Rc<Vec<Value>>); 4],
     next_bytes: usize,
+    pub here: ModId,
+    pub site: Span,
 }
 
 pub enum Step {
@@ -130,9 +133,13 @@ impl<'w> Evaluator<'w> {
             parts: Default::default(),
             bytes: Default::default(),
             next_bytes: 0,
+            here: ModId(0),
+            site: Span::NONE,
         }
     }
-    pub fn begin(&mut self, limits: &Limits, mark: u32) {
+    pub fn begin(&mut self, limits: &Limits, mark: u32, here: ModId, site: Span) {
+        self.here = here;
+        self.site = site;
         self.limits = *limits;
         self.mark = Mark::Site(mark);
         self.mark_cache.clear();
@@ -1391,6 +1398,9 @@ impl<'w> Evaluator<'w> {
             Value::Field(_) => [Some(known.field), None],
             Value::VariantInfo(_) => [Some(known.variant), None],
             Value::Attr(_) => [Some(known.attr), None],
+            Value::Item(_) => [Some(known.item), None],
+            Value::Param(_) => [Some(known.param), None],
+            Value::Module(_) => [Some(known.module), None],
             Value::Span(_) => [Some(known.span), None],
             Value::Func(_) | Value::Closure(_) | Value::Iter(_) => [None, None],
         };

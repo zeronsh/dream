@@ -11,6 +11,7 @@ pub struct Collector<'a> {
     pub cx: Cx<'a>,
     pub diags: Vec<Diag>,
     uses: Vec<Use>,
+    unknown_attributes: Vec<(ScopeId, ast::Ident)>,
 }
 struct Use {
     ast: u32,
@@ -21,16 +22,14 @@ struct Use {
     done: bool,
 }
 
-const ATTRIBUTES: [dream_base::Symbol; 8] = [sym::SAMPLED, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
 const HARMLESS_INTRINSICS: [&str; 7] = ["size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
-const STD_ATTRIBUTES: [dream_base::Symbol; 8] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES];
 
 impl<'a> Collector<'a> {
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
         known.old = known.extent();
         known.item_defs.resize_with(asts.len(), Default::default);
         known.block_scopes.resize_with(asts.len(), Default::default);
-        Collector { cx: Cx { asts, sm, uses, known }, diags: vec![], uses: vec![] }
+        Collector { cx: Cx { asts, sm, uses, known }, diags: vec![], uses: vec![], unknown_attributes: vec![] }
     }
 
     pub fn run(mut self) -> (Cx<'a>, Vec<Diag>) {
@@ -57,7 +56,41 @@ impl<'a> Collector<'a> {
         }
         self.cx.lang = LangIds::load(&self.cx.p);
         self.resolve_uses();
+        self.report_unknown_attributes();
         (self.cx, self.diags)
+    }
+    fn report_unknown_attributes(&mut self) {
+        for (scope, name) in std::mem::take(&mut self.unknown_attributes) {
+            let mut closest = Closest::new(name.sym.as_str());
+            ast::attribute::FOR_ALL.iter().for_each(|a| closest.offer(*a));
+            let mut s = scope;
+            while s.is_some() {
+                let sc = &self.cx.scopes[s];
+                sc.names.iter().filter(|(_, n)| n.val.is_some() && self.is_attribute_macro(n.val)).for_each(|(k, _)| closest.offer(*k));
+                s = sc.parent;
+            }
+            let mut d = Diag::error("E0104", name.span, format!("there is no attribute `@{}`", name.sym));
+            let same = self.cx.lookup(scope, name.sym, VAL).val;
+            if same.is_some() && self.cx.p.defs[same].kind == DefKind::Fn && matches!(self.cx.item(same).kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Macro) {
+                d = d.note(format!("the macro `{0}` is called as `{0}! {{ .. }}`; an attribute takes its arguments and the item, `macro {0}(args: Tokens, item: Item) -> Code`", name.sym));
+            } else if let Some(n) = closest.get() {
+                d = d.note(format!("did you mean `@{n}`?")).replace(name.span, n.as_str());
+            } else if let [path, ..] = &self.macros_elsewhere(name.sym)[..] {
+                d = d.note(format!("`use {path}` brings one into scope"));
+            }
+            self.diags.push(d);
+        }
+    }
+    fn is_attribute_macro(&self, d: DefId) -> bool {
+        self.cx.p.defs[d].kind == DefKind::Fn && matches!(self.cx.item(d).kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Macro && f.params.len() == 2)
+    }
+    fn macros_elsewhere(&self, name: Symbol) -> Vec<String> {
+        let mut out: Vec<String> = self.cx.module_scope.iter().filter_map(|(m, s)| {
+            let n = self.cx.scopes[*s].names.get(&name)?;
+            (n.exported & VAL != 0 && n.val.is_some() && self.is_attribute_macro(n.val)).then(|| format!("{}.{name}", self.cx.p.path(*m)))
+        }).collect();
+        out.sort();
+        out
     }
 
     fn module_name(&self, a: &Ast) -> String {
@@ -142,15 +175,15 @@ impl<'a> Collector<'a> {
         let in_std = self.cx.in_std(d);
         for at in &a.attrs[it.attrs] {
             let name = at.name.sym;
-            if STD_ATTRIBUTES.contains(&name) {
+            if ast::attribute::FOR_STD.contains(&name) {
                 if !in_std {
                     self.diags.push(Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
                     continue;
                 }
                 self.cx.p.defs[d].internal |= name == sym::INTERNAL || name == sym::INTRINSIC && !HARMLESS_INTRINSICS.contains(&it.name.sym.as_str());
                 self.cx.p.defs[d].sealed |= name == sym::SEALED;
-            } else if !derives && !ATTRIBUTES.contains(&name) {
-                self.diags.push(Diag::error("E0104", at.name.span, format!("there is no attribute `@{name}`")));
+            } else if !derives && !at.applied && !ast::attribute::FOR_ALL.contains(&name) {
+                self.unknown_attributes.push((scope, at.name));
             }
             if name == sym::SAMPLED && !matches!(it.kind, ItemKind::Law { .. }) {
                 self.diags.push(Diag::error("E0104", at.name.span, "only a `law` can be `@sampled`"));

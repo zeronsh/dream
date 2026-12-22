@@ -1,0 +1,23 @@
+macro say(input: Tokens) -> Code {
+    quote { 1 }
+}
+
+macro timed(args: Tokens, item: Item) -> Code {
+    Code.empty()
+}
+
+@tmied
+fn a() {}
+
+@inlin
+fn b() {}
+
+@say
+fn c() {}
+
+@nothing_like_it
+fn d() {}
+
+fn main() {
+    let x = timed! {}
+}

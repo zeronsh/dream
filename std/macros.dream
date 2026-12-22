@@ -97,6 +97,68 @@ pub struct Attr {
     span: Span
 }
 
+pub enum ItemKind {
+    Fn
+    Macro
+    Struct
+    Enum
+    Trait
+    Service
+    Impl
+    Const
+    Alias
+    Test
+    Law
+    Other
+}
+
+@lang("Item")
+pub struct Item {
+    name: str
+    kind: ItemKind
+    module: str
+    path: Code
+    is_pub: bool
+    is_linear: bool
+    is_method: bool
+    attrs: [Attr]
+    generics: [str]
+    params: [Param]
+    arguments: Code
+    result: Option<Type>
+    services: [Type]
+    errors: [Type]
+    preconditions: [Code]
+    postconditions: [Code]
+    body: Option<Code>
+    ty: Option<Type>
+    of: Option<Type>
+    fields: [Field]
+    variants: [Variant]
+    items: [Item]
+    span: Span
+}
+
+pub enum Passing {
+    Read
+    Mut
+    Move
+}
+
+pub struct Param {
+    name: str
+    mode: Passing
+    ty: Option<Type>
+    default: Option<Code>
+    is_self: bool
+    passed: Code
+    span: Span
+}
+
+pub struct Module {
+    name: str
+}
+
 impl Span {
     @native
     pub fn none() -> Span
@@ -114,6 +176,18 @@ impl Eq for TokenKind {
 
 impl Eq for TypeKind {
     fn eq(self, other: TypeKind) -> bool {
+        self as u8 == other as u8
+    }
+}
+
+impl Eq for ItemKind {
+    fn eq(self, other: ItemKind) -> bool {
+        self as u8 == other as u8
+    }
+}
+
+impl Eq for Passing {
+    fn eq(self, other: Passing) -> bool {
         self as u8 == other as u8
     }
 }
@@ -276,4 +350,58 @@ impl Variant {
     pub fn has(self, name: str) -> bool
     @native
     pub fn attr(self, name: str) -> Option<Attr>
+}
+
+impl Item {
+    @native
+    pub fn of(code: Code) -> Item
+        fails MacroError
+    @native
+    pub fn has(self, name: str) -> bool
+    @native
+    pub fn attr(self, name: str) -> Option<Attr>
+    @native
+    pub fn with_name(self, name: str) -> Item
+    @native
+    pub fn with_body(self, code: Code) -> Item
+    @native
+    pub fn with_result(self, code: Code) -> Item
+    @native
+    pub fn add_needs(self, code: Code) -> Item
+    @native
+    pub fn add_fails(self, code: Code) -> Item
+    @native
+    pub fn add_requires(self, code: Code) -> Item
+    @native
+    pub fn add_ensures(self, code: Code) -> Item
+    @native
+    pub fn add_param(self, code: Code) -> Item
+    @native
+    pub fn add_field(self, code: Code) -> Item
+    @native
+    pub fn add_item(self, code: Code) -> Item
+    @native
+    pub fn add_attr(self, code: Code) -> Item
+    @native
+    pub fn without_attr(self, name: str) -> Item
+    @native
+    pub fn without_contracts(self) -> Item
+    @native
+    pub fn beside(self, code: Code) -> Item
+}
+
+impl Display for Item {
+    @native
+    fn fmt(self, mut out: Fmt)
+}
+
+impl Module {
+    @native
+    pub fn here() -> Module
+    @native
+    pub fn named(name: str) -> Option<Module>
+    @native
+    pub fn items(self) -> [Item]
+    @native
+    pub fn marked(self, name: str) -> [Item]
 }

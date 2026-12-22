@@ -1,0 +1,32 @@
+macro inline(args: Tokens, item: Item) -> Code {
+    Code.empty()
+}
+
+macro broken(args: Tokens, item: Item) -> Code {
+    quote { fn 1() {} }
+}
+
+macro two(args: Tokens, item: Item) -> Item {
+    item.with_name("a b")
+}
+
+macro refuses(args: Tokens, item: Item) -> Code
+    fails MacroError
+{
+    fail MacroError { msg: "`{item.name}` takes no arguments", span: args.span() }
+}
+
+macro three(args: Tokens, item: Item, more: i64) -> Code {
+    Code.empty()
+}
+
+@broken
+fn a() {}
+
+@two
+fn b() {}
+
+@refuses(12)
+fn c() {}
+
+fn main() {}

@@ -10,6 +10,6 @@ error[E0316]: the macro `pair` takes 2 parameters
   |
 7 | macro pair(input: Tokens, more: Tokens) -> Code { quote { 1 } }
   |       ^^^^
-  = a macro takes the tokens of its block: `macro pair(input: Tokens) -> Code`
+  = a macro takes the tokens of its block, `macro pair(input: Tokens) -> Code`, or as an attribute its arguments and the item, `macro pair(args: Tokens, item: Item) -> Code`
 
 2 errors; `dream explain E0316` tells more

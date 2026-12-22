@@ -190,6 +190,7 @@ pub struct Compiler<'c, 'w> {
     names: crate::settle::Names,
 }
 
+#[derive(Clone, Copy)]
 enum Target {
     Module(ModId),
     Item(ItemRef),
@@ -518,7 +519,10 @@ impl<'c, 'w> Compiler<'c, 'w> {
         if segs.len() == 1 && name == sym::UNDERSCORE {
             return self.push(Node::Nowhere, span);
         }
-        if let Some(t) = self.target(src, e) {
+        let target = self.target(src, e);
+        if let Some(t) = target
+            && self.is_value(t)
+        {
             return self.target_value(t, name, span);
         }
         if segs.len() == 1
@@ -526,7 +530,21 @@ impl<'c, 'w> Compiler<'c, 'w> {
         {
             return self.target_value(Target::Variant(a, v), name, span);
         }
-        self.trap(span, format!("`{}` is not known to the macro", src.ast.path_string(p)))
+        match target {
+            Some(t) => self.target_value(t, name, span),
+            None => self.trap(span, format!("`{}` is not known to the macro", src.ast.path_string(p))),
+        }
+    }
+    fn is_value(&self, t: Target) -> bool {
+        match t {
+            Target::Variant(..) => true,
+            Target::Item(r) => matches!(self.ev.world.item(r).kind, ItemKind::Const { .. } | ItemKind::Fn(_)),
+            Target::Type(StaticTy::Adt(a)) => {
+                let adt = self.ev.world.adt(a);
+                !adt.is_enum && adt.variants[0].shape != VariantShape::Record
+            }
+            _ => false,
+        }
     }
     fn target_value(&mut self, t: Target, name: Symbol, span: Span) -> N {
         match t {
@@ -874,7 +892,18 @@ impl<'c, 'w> Compiler<'c, 'w> {
     }
 
     fn call(&mut self, src: Src, callee: ExprId, args: Range<Arg>, span: Span, want: Option<AdtId>) -> N {
-        if let Some(t) = self.target(src, callee) {
+        let name = match src.ast.exprs[callee].kind {
+            ExprKind::Path(p) => src.ast.single_ident(p).filter(|n| self.local(n.sym).is_none()),
+            _ => None,
+        };
+        let target = self.target(src, callee);
+        if let (Some(t), Some(n)) = (target, name)
+            && !self.is_value(t)
+            && let Some((a, v)) = self.variant(n.sym, want)
+        {
+            return self.construct(src, a, v, args, span);
+        }
+        if let Some(t) = target {
             match t {
                 Target::Item(r) if matches!(self.ev.world.item(r).kind, ItemKind::Fn(_)) => {
                     let a = self.args(src, args);
@@ -900,10 +929,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 _ => return self.trap(span, "this cannot be called"),
             }
         }
-        if let ExprKind::Path(p) = src.ast.exprs[callee].kind
-            && let Some(n) = src.ast.single_ident(p)
-            && self.local(n.sym).is_none()
-        {
+        if let Some(n) = name {
             if let Some((a, v)) = self.variant(n.sym, want) {
                 return self.construct(src, a, v, args, span);
             }
@@ -974,12 +1000,18 @@ impl<'c, 'w> Compiler<'c, 'w> {
         let found = if name == sym::SELF_TYPE {
             self.self_ty.map(|a| (a, None))
         } else {
-            match w.resolve_path(self.module, &segs) {
+            let named = match w.resolve_path(self.module, &segs) {
                 Some(Def::Item(r)) => w.adt_of(r).map(|a| (a, None)),
                 Some(Def::Variant(a, v)) => Some((a, Some(v))),
                 _ => None,
-            }
-            .or_else(|| self.variant(name, want).map(|(a, v)| (a, Some(v))))
+            };
+            let variant = self.variant(name, want).filter(|_| segs.len() == 1 || named.is_none()).map(|(a, v)| (a, Some(v)));
+            let has_fields = |c: &(AdtId, Option<u32>)| {
+                let names = &w.adt(c.0).variants[c.1.unwrap_or(0) as usize].names;
+                src.ast.field_inits[fields].iter().all(|f| names.contains(&f.name.sym))
+            };
+            let wanted = variant.filter(|v| want == Some(v.0));
+            [wanted, named, variant].into_iter().flatten().find(has_fields).or(named).or(variant)
             .or_else(|| (0..w.adt_count()).map(|i| AdtId(i as u32)).find(|a| !w.adt(*a).is_enum && w.adt(*a).name == name).map(|a| (a, None)))
         };
         let Some((adt, variant)) = found else {

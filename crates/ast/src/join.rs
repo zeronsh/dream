@@ -124,7 +124,7 @@ structs! {
     WhereClause { ty, bounds }
     Ty { kind, span }
     FnTyParam { mode, ty }
-    Attr { name, args, span }
+    Attr { name, args, arguments, applied, span }
     Item { kind, name, span, is_pub, attrs, tokens }
     Generics { params, wheres }
     FnDecl { flavor, generics, params, ret, needs, fails, requires, ensures, body, body_tokens }

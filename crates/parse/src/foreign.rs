@@ -130,7 +130,7 @@ impl Parser<'_> {
     fn mention_once(&mut self, scope: usize, d: Diag) {
         if !self.mentioned.iter().any(|(s, m)| *s == scope && *m == d.msg) {
             self.mentioned.push((scope, d.msg.clone()));
-            self.last_error = d.span.lo;
+            self.last_error = Some(d.span.lo);
             self.diags.push(d);
         }
     }

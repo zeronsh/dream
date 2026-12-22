@@ -1,0 +1,132 @@
+trait Named {
+    fn title(self) -> String
+        needs Alloc
+    fn twice(self) -> String
+        needs Alloc
+    {
+        "{self.title()}{self.title()}"
+    }
+}
+
+macro named(args: Tokens, item: Item) -> Code {
+    let ty = item.ty.unwrap()
+    let text = args.code()
+    quote {
+        impl Named for $ty {
+            fn title(self) -> String needs Alloc { $text.to_string() }
+        }
+    }
+}
+
+macro loud(args: Tokens, item: Item) -> Item {
+    let body = item.body.unwrap()
+    item.with_body(quote { $body.to_upper() })
+}
+
+macro also(args: Tokens, item: Item) -> Code {
+    let name = Code.ident(args[0].text)
+    let me = item.path
+    let given = item.arguments
+    let receiver = if item.is_method { quote { self.$(Code.ident(item.name)) } } else { me }
+    let copy =
+        item.with_name(args[0].text).without_attr("also").with_body(quote { $receiver($given) })
+    quote { $copy }
+}
+
+macro counted(args: Tokens, item: Item) -> Item {
+    let n = item.items.len() as i64
+    item.add_item(quote { fn members() -> i64 { $n } })
+}
+
+macro with_id(args: Tokens, item: Item) -> Item {
+    item.add_field(quote { id: i64 = 7 }).add_attr(quote { @derive(Debug) })
+}
+
+macro default_service(args: Tokens, item: Item) -> Code {
+    let of = Code.ident(item.name)
+    let handler = Code.ident("Zero{item.name}")
+    var methods: Vec<Code> = []
+    for m in item.items {
+        methods.push(quote { fn $(Code.ident(m.name))(self) -> i64 { 0 } })
+    }
+    quote {
+        struct $handler {}
+        impl $of for $handler {
+            $(methods.join("\n"))
+        }
+    }
+}
+
+macro make(input: Tokens) -> Code {
+    quote {
+        @loud
+        @also(shouted)
+        fn made(x: str) -> String needs Alloc { x.to_string() }
+    }
+}
+
+make! {}
+
+@named("point")
+@with_id
+struct Point {
+    x: i64
+}
+
+@named("either")
+enum Either<A, B> {
+    Left(A)
+    Right(B)
+}
+
+@counted
+impl Point {
+    @also(right_of)
+    fn moved(self, by: i64) -> i64 {
+        self.x + by
+    }
+
+    @loud
+    fn text(self) -> String
+        needs Alloc
+    {
+        "x{self.x}"
+    }
+}
+
+@default_service
+service Meter {
+    fn read() -> i64
+    fn total() -> i64
+}
+
+@also(biggest)
+fn largest<T: Ord + Copy>(items: [T]) -> T
+    requires items.len() > 0
+{
+    var best = items[0]
+    for i in items {
+        if i > best {
+            best = i
+        }
+    }
+    best
+}
+
+fn main()
+    needs Out, Alloc
+{
+    @loud
+    fn inner() -> String
+        needs Alloc
+    {
+        "inner"
+    }
+
+    let p = Point { x: 3 }
+    Out.println("{p.twice()} {p:?} {p.right_of(2)} {p.text()} {Point.members()}")
+    let e: Either<Point, Point> = Either.Left(p)
+    Out.println("{e.title()} {inner()} {made("a")} {shouted("b")} {biggest([1, 5, 2])}")
+    provide Meter = ZeroMeter {}
+    Out.println("{Meter.read() + Meter.total()}")
+}

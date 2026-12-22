@@ -120,6 +120,12 @@ impl Settler<'_, '_> {
             ast.segs.raw[i].name.sym = settled;
         }
 
+        for i in from.attrs..ast.attrs.raw.len() {
+            let name = ast.attrs.raw[i].name.sym;
+            let Some((base, _)) = self.marks.get(name) else { continue };
+            ast.attrs.raw[i].name.sym = if dream_ast::attribute::is_of_the_language(base) { base } else { self.macro_name(name) };
+        }
+
         let marks = self.marks;
         let bound = &self.names.bound;
         let bare = |n: &mut Ident| {
@@ -145,7 +151,6 @@ impl Settler<'_, '_> {
         ast.variants.raw[from.variants..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.field_inits.raw[from.field_inits..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.field_pats.raw[from.field_pats..].iter_mut().for_each(|x| bare(&mut x.name));
-        ast.attrs.raw[from.attrs..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.idents.raw[from.idents..].iter_mut().for_each(&bare);
         ast.uses.raw[from.uses..].iter_mut().for_each(|x| bare(&mut x.alias));
         for e in &mut ast.exprs.raw[from.exprs..] {

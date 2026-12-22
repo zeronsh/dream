@@ -1,0 +1,55 @@
+macro forgets(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    let body = item.body.unwrap()
+    Item.of(quote { fn $(Code.ident(item.name))(x: i64) -> i64 $body })?
+}
+
+macro forgets_members(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    let ty = item.ty.unwrap()
+    Item.of(quote {
+        impl $ty {
+            fn half(self) -> i64 { self.n }
+        }
+    })?
+}
+
+macro gives_up(args: Tokens, item: Item) -> Item {
+    item.without_contracts()
+}
+
+macro negated(args: Tokens, item: Item) -> Item {
+    let body = item.body.unwrap()
+    item.with_body(quote { -$body })
+}
+
+struct Even {
+    n: i64
+}
+
+@forgets
+fn one(x: i64) -> i64
+    requires x > 0
+{
+    x
+}
+
+@forgets_members
+impl Even {
+    fn half(self) -> i64
+        requires self.n > 0
+    {
+        self.n
+    }
+}
+
+@gives_up
+fn two(x: i64) -> i64
+    requires x > 0
+{
+    x
+}
+
+fn main() {}

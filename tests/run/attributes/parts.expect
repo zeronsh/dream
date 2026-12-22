@@ -1,0 +1,29 @@
+fn borrow pub=true method=false generics=
+  read shelf: Vec<i64>
+  mut log: Vec<String>
+  move name: String
+  read days: i64 = 7 + 7
+  gives Option<i64>
+  needs Shelf+Alloc fails Lost
+  requires days > 0 and shelf.len() < 10 ensures result is None || days > 0
+fn largest pub=false method=false generics=T
+  read items: [T]
+  gives T
+  needs  fails 
+  requires items.len() > 0 ensures 
+struct Pair pub=false method=false generics=A,B
+  needs  fails 
+  requires  ensures 
+  field left: A
+  field right: B
+enum Shape pub=false method=false generics=
+  needs  fails 
+  requires  ensures 
+  variant Dot
+  variant Circle
+impl  pub=false method=false generics=A,B
+  needs  fails 
+  requires  ensures 
+  member first of 1
+  member set of 3
+9 2

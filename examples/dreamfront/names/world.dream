@@ -100,6 +100,12 @@ pub struct Use {
     done: bool
 }
 
+@derive(Clone)
+pub struct Marked {
+    name: Name
+    scope: ScopeId
+}
+
 @derive(Eq, Hash)
 pub struct BlockKey {
     file: usize
@@ -117,6 +123,7 @@ pub struct World {
     blocks: Map<BlockKey, ScopeId>
     variants: Set<Symbol>
     uses: Vec<Use>
+    attributes: Vec<Marked>
     paths: Pool<Name>
 }
 
@@ -152,7 +159,8 @@ impl World {
             prelude: ScopeId.none()
             blocks: Map.new()
             variants: Set.new()
-            uses: []
+            uses: [],
+            attributes: []
             paths: Pool.new()
         }
     }

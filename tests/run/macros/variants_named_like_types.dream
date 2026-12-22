@@ -1,0 +1,40 @@
+enum Shape {
+    Param
+    Item(i64)
+    Module { size: i64 }
+}
+
+comptime fn listed() -> Vec<i64> {
+    let shapes: [Shape] = [Param, Item(3), Module { size: 4 }, Item(5)]
+    var out: Vec<i64> = []
+    for s in shapes {
+        out.push(match s {
+            Param => 1,
+            Item(n) => n,
+            Module { size } => size,
+        })
+    }
+    if shapes[0] is Param {
+        out.push(9)
+    }
+    out
+}
+
+const LISTED: [i64] = listed()
+
+macro sum(input: Tokens) -> Code {
+    var all = 0
+    for n in listed() {
+        all += n
+    }
+    let s: Shape = Item(all)
+    let n = match s {
+        Item(n) => n,
+        _ => 0,
+    }
+    quote { $n }
+}
+
+fn main() needs Out {
+    Out.println("{LISTED:?} {sum! {}}")
+}

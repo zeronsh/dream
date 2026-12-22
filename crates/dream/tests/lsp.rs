@@ -548,6 +548,8 @@ fn completion_knows_types_and_places() {
     assert_eq!(labels(&choose("use tools.{$}\n#\nfn main() {}\n")), ["area"]);
     all(&["Eq", "Debug"], choose("@derive($)\n#struct A {}\n"));
     all(&["derive", "inline"], choose("@$\n#struct A {}\n"));
+    let attributes = all(&["derive", "route"], choose("macro route(args: Tokens, item: Item) -> Code { Code.empty() }\n#macro plain(input: Tokens) -> Code { Code.empty() }\n#@$\n#fn a() {}\n"));
+    assert!(!attributes.contains(&"plain".to_owned()));
 
     let find = |found: Vec<Json>, name: &str| found.into_iter().find(|i| i.get("label").text() == Some(name)).unwrap();
     let push = find(choose("names.pu$"), "push");

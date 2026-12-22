@@ -10,7 +10,8 @@ pub use std.io.{Err, Out}
 pub use std.json.derive_json
 pub use std.iter.Iter
 pub use std.macros.{
-    Attr, Code, Field, MacroError, Parser, Span, Token, TokenKind, Tokens, Type, TypeKind, Variant
+    Attr, Code, Field, Item, ItemKind, MacroError, Module, Param, Parser, Passing, Span, Token, TokenKind, Tokens,
+    Type, TypeKind, Variant
 }
 pub use std.map.{Map, Set}
 pub use std.math

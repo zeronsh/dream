@@ -115,17 +115,38 @@ impl Parser<'_> {
         }
         while self.at(At) {
             let s = self.bump().span();
-            let name = self.ident()?;
+            let name = self.attribute_name()?;
+            let mut arguments = TokenRange::default();
             let args = if self.at(LParen) && !self.tok().ws {
-                let from = self.exprs.len();
-                self.delimited(LParen, false, |p| p.expr(), |p, e| p.exprs.push(e))?;
-                self.ast.expr_lists.commit(&mut self.exprs, from)
+                arguments = TokenRange { start: self.i as u32 + 1, end: self.cur.close_index().min(self.end) as u32 };
+                self.attribute_arguments(name.sym)?
             } else {
                 List::EMPTY
             };
-            v.push(Attr { name, args, span: self.spanning(s) });
+            v.push(Attr { name, args, arguments, applied: false, span: self.spanning(s) });
         }
         Ok(self.ast.attrs.extend(v))
+    }
+
+    fn attribute_name(&mut self) -> R<Name> {
+        let first = self.ident()?;
+        let mut name = first;
+        while self.at(Dot) && !self.tok().ws && !self.tok().nl && self.nth(1).kind == Ident {
+            self.bump();
+            let next = self.ident()?;
+            name = Name { sym: Symbol::intern(&format!("{}.{}", name.sym, next.sym)), span: self.spanning(first.span) };
+        }
+        Ok(name)
+    }
+    fn attribute_arguments(&mut self, name: Symbol) -> R<List<ExprId>> {
+        let from = self.exprs.len();
+        let close = self.cur.close_index();
+        if attribute::is_of_the_language(name) || close >= self.end {
+            self.delimited(LParen, false, |p| p.expr(), |p, e| p.exprs.push(e))?;
+            return Ok(self.ast.expr_lists.commit(&mut self.exprs, from));
+        }
+        self.seek(close + 1);
+        Ok(List::EMPTY)
     }
 
     pub(crate) fn item_kind(&mut self, s: Span) -> R<(Name, ItemKind)> {
@@ -440,7 +461,7 @@ impl Parser<'_> {
         if self.at(LParen) {
             self.method_receiver();
         }
-        let name = self.member_name()?;
+        let name = if self.at(Int) { self.ident()? } else { self.member_name()? };
         let mut generics = self.generics()?;
         if self.at(LBrace) {
             return self.unexpected("the parameters in `( )`, which are written even if there are none");

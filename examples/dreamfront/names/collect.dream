@@ -1,20 +1,13 @@
 use arena.{List, Pool}
 use diag.{Diag, Report}
 use names.world.{
-    BlockKey, Def, DefId, DefKind, Entry, Miss, Module, ModuleId, Scope, ScopeId, TYPE, Use, VALUE,
-    MODULE, VARIANT, World
+    BlockKey, Def, DefId, DefKind, Entry, Marked, Miss, Module, ModuleId, Scope, ScopeId, TYPE, Use,
+    VALUE, MODULE, VARIANT, World
 }
 use source.{Source, Span}
 use symbol.{DERIVE, Names, Symbol}
-use syntax.ast.{Ast, Attribute, ExprId, Item, ItemId, Name, UseTree}
-
-const ATTRIBUTES: [str; 8] = [
-    "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves"
-]
-
-const STD_ATTRIBUTES: [str; 8] = [
-    "intrinsic", "lang", "root", "native", "internal", "sealed", "moves", "never_loses"
-]
+use syntax.ast.{Ast, Attribute, ExprId, Flavor, Item, ItemId, Name, UseTree}
+use syntax.items.{ATTRIBUTES, STD_ATTRIBUTES}
 
 const DERIVES: [str; 8] = ["Clone", "Debug", "Default", "Display", "Eq", "Hash", "Ord", "Json"]
 
@@ -42,6 +35,7 @@ pub fn collect(move trees: Vec<Ast>, files: [Source]) -> World
         w.local_items(file, scope)
     }
     w.resolve_uses()
+    w.own_attributes()
     w
 }
 
@@ -129,12 +123,12 @@ impl World {
                 return
             }
             Impl { .. } | Test { .. } => {
-                self.attributes(file, it, module)
+                self.attributes(file, it, scope)
                 self.members(file, it, scope)
                 return
             }
         }
-        let internal = self.attributes(file, it, module)
+        let internal = self.attributes(file, it, scope)
         if binds {
             let d = self.defs.push(Def {
                 kind,
@@ -166,11 +160,12 @@ impl World {
         }
     }
 
-    fn attributes(mut self, file: usize, it: Item, module: ModuleId) -> bool
+    fn attributes(mut self, file: usize, it: Item, scope: ScopeId) -> bool
         needs Alloc, Names, Report
     {
         if it.attributes.is_empty() { return false }
         let all: Vec<Attribute> = self.trees[file].attributes.of(it.attributes).to_vec()
+        let module = self.scopes.at(scope).module
         let in_std = self.modules.at(module).in_std
         let derives = all.iter().any(|a| a.name.symbol == DERIVE)
         var internal = false
@@ -190,10 +185,31 @@ impl World {
                     self.modules.change(module, |mut m| { m.open = true })
                 }
             } else if !derives && !ATTRIBUTES.contains(text) {
-                Report.add(Diag.error(104, a.name.span, "there is no attribute `@{text}`"))
+                self.attributes.push(Marked { name: a.name, scope })
             }
         }
         internal
+    }
+    fn own_attributes(mut self)
+        needs Alloc, Names, Report
+    {
+        for a in self.attributes.clone() {
+            let text = Names.text(a.name.symbol)
+            if text.contains(".") || self.is_attribute(a) {
+                let module = self.scopes.at(a.scope).module
+                self.modules.change(module, |mut m| { m.open = true })
+            } else {
+                Report.add(Diag.error(104, a.name.span, "there is no attribute `@{text}`"))
+            }
+        }
+    }
+    fn is_attribute(self, a: Marked) -> bool {
+        let found = self.lookup(a.scope, a.name.symbol, VALUE).value
+        if found.is_none() { return false }
+        let d = self.defs.at(found)
+        self.trees[d.file].items.at(d.item).kind is Function(f) &&
+            f.flavor == Flavor.Macro &&
+            f.params.len == 2
     }
     fn derives_unknown(self, file: usize, a: Attribute) -> bool
         needs Names

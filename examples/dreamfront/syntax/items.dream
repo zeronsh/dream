@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.{Source, Span}
-use symbol.{ANY, EMPTY, LAW, LINEAR, Names, SELF_VALUE, TEST}
+use symbol.{ANY, DERIVE, EMPTY, LAW, LINEAR, Names, SELF_VALUE, Symbol, TEST}
 use syntax.exprs
 use syntax.patterns
 use syntax.types
@@ -12,6 +12,21 @@ use syntax.ast.{
 use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
+
+pub const ATTRIBUTES: [str; 8] = [
+    "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves"
+]
+
+pub const STD_ATTRIBUTES: [str; 8] = [
+    "intrinsic", "lang", "root", "native", "internal", "sealed", "moves", "never_loses"
+]
+
+fn is_of_the_language(name: Symbol) -> bool
+    needs Names
+{
+    let text = Names.text(name)
+    name == DERIVE || ATTRIBUTES.contains(text) || STD_ATTRIBUTES.contains(text)
+}
 
 pub fn parse_file(file: Source) -> Ast
     needs Alloc, Names, Report
@@ -143,9 +158,15 @@ impl Parser {
         while self.at(At) {
             let start = self.cur.span()
             self.bump()
-            let name = self.ident()?
+            let name = self.attribute_name()?
             var args: List<ExprId> = List.empty()
             if self.at(LParen) && !self.cur.spaced {
+                let close = self.cur.closing()
+                if close < self.end && !is_of_the_language(name.symbol) {
+                    self.seek(close + 1)
+                    all.push(Attribute { name, args, span: self.from(start) })
+                    continue
+                }
                 let from = self.exprs.len
                 self.delimited(LParen, false, |mut p| p.exprs.push(p.expr()?))?
                 args = self.ast.expr_lists.commit(mut self.exprs, from)
@@ -153,6 +174,26 @@ impl Parser {
             all.push(Attribute { name, args, span: self.from(start) })
         }
         self.ast.attributes.add(all)
+    }
+    fn attribute_name(mut self) -> Name
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let first = self.ident()?
+        var name = first
+        while self.at(Dot) &&
+            !self.cur.spaced &&
+            !self.cur.first_on_line &&
+            self.next_kind() == Ident
+        {
+            self.bump()
+            let next = self.ident()?
+            name = Name {
+                symbol: Names.intern("{Names.text(name.symbol)}.{Names.text(next.symbol)}"),
+                span: self.from(first.span)
+            }
+        }
+        name
     }
 
     fn item_kind(mut self, start: Span) -> (Name, ItemKind)

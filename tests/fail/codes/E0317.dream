@@ -1,0 +1,15 @@
+macro doubled(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    let body = item.body.unwrap()
+    Item.of(quote { fn half(n: i64) -> i64 $body })?
+}
+
+@doubled
+fn half(n: i64) -> i64
+    requires n > 0
+{
+    n / 2
+}
+
+fn main() {}

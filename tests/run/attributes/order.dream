@@ -1,0 +1,64 @@
+macro twice(args: Tokens, item: Item) -> Item {
+    let body = item.body.unwrap()
+    item.with_body(quote { $body * 2 })
+}
+
+macro plus(args: Tokens, item: Item) -> Item {
+    let body = item.body.unwrap()
+    let n = args.code()
+    item.with_body(quote { $body + $n })
+}
+
+macro without_plus(args: Tokens, item: Item) -> Item {
+    item.without_attr("plus")
+}
+
+macro attributes_left(args: Tokens, item: Item) -> Code {
+    var names: Vec<str> = []
+    for a in item.attrs {
+        names.push(a.name)
+    }
+    let name = Code.ident("{item.name}_attributes")
+    let text = names.join(" ")
+    quote { const $name: str = $text }
+}
+
+macro mark(args: Tokens, item: Item) -> Code {
+    Code.empty()
+}
+
+@twice
+@plus(1)
+fn first_twice() -> i64 {
+    10
+}
+
+@plus(1)
+@twice
+fn first_plus() -> i64 {
+    10
+}
+
+@without_plus
+@attributes_left
+@mark
+@plus(1)
+fn taken_away() -> i64 {
+    10
+}
+
+@attributes_left
+@without_plus
+@mark
+@plus(1)
+fn seen_before() -> i64 {
+    10
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{first_twice()} {first_plus()} {taken_away()} {seen_before()}")
+    Out.println(taken_away_attributes)
+    Out.println(seen_before_attributes)
+}

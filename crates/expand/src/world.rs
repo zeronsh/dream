@@ -84,9 +84,10 @@ pub struct World<'a> {
     old: &'a Layer,
     new: Layer,
     looked_into: Mutex<Vec<ItemRef>>,
+    pub is_settled: bool,
 }
 
-const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 7] = [
+const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 9] = [
     ("Option", &[("None", &[]), ("Some", &["0"])]),
     ("Result", &[("Ok", &["0"]), ("Err", &["0"])]),
     ("Ordering", &[("Less", &[]), ("Equal", &[]), ("Greater", &[])]),
@@ -94,6 +95,8 @@ const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 7] = [
     ("TokenKind", &[("Name", &[]), ("Keyword", &[]), ("Int", &[]), ("Float", &[]), ("Str", &[]), ("Char", &[]), ("Open", &[]), ("Close", &[]), ("Punct", &[])]),
     ("TypeKind", &[("Struct", &[]), ("Enum", &[]), ("Other", &[])]),
     ("range", &[("range", &["start", "end", "inclusive"])]),
+    ("ItemKind", &[("Fn", &[]), ("Macro", &[]), ("Struct", &[]), ("Enum", &[]), ("Trait", &[]), ("Service", &[]), ("Impl", &[]), ("Const", &[]), ("Alias", &[]), ("Test", &[]), ("Law", &[]), ("Other", &[])]),
+    ("Passing", &[("Read", &[]), ("Mut", &[]), ("Move", &[])]),
 ];
 
 macro_rules! heads {
@@ -112,7 +115,7 @@ macro_rules! heads {
         }
     };
 }
-heads! { string = "String", vec = "Vec", map = "Map", set = "Set", code = "Code", token = "Token", parser = "Parser", ty = "Type", field = "Field", variant = "Variant", attr = "Attr", span = "Span" }
+heads! { string = "String", vec = "Vec", map = "Map", set = "Set", code = "Code", token = "Token", parser = "Parser", ty = "Type", field = "Field", variant = "Variant", attr = "Attr", span = "Span", item = "Item", param = "Param", module = "Module" }
 
 impl<'a> World<'a> {
     pub fn std_head(&self, name: Symbol) -> Head {
@@ -122,7 +125,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), is_settled: false };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -379,6 +382,23 @@ impl<'a> World<'a> {
             Some(Def::Module(m)) => own(m),
             _ => None,
         }
+    }
+    pub fn find_attribute(&self, m: ModId, name: Symbol) -> Option<ItemRef> {
+        let found = if name.as_str().contains('.') {
+            let path: Vec<Symbol> = name.as_str().split('.').map(Symbol::intern).collect();
+            self.macro_at(m, &path)
+        } else {
+            self.find_macro(m, name)
+        };
+        found.filter(|r| self.takes_an_item(*r))
+    }
+    pub fn takes_an_item(&self, r: ItemRef) -> bool {
+        matches!(self.item(r).kind, ItemKind::Fn(f) if f.params.len() == 2)
+    }
+    pub fn returns_an_item(&self, r: ItemRef) -> bool {
+        let ItemKind::Fn(f) = self.item(r).kind else { return false };
+        let ast = self.ast(r);
+        f.ret.is_some() && matches!(ast.tys[f.ret].kind, TyKind::Path(p) if ast.segs[p.segs].last().is_some_and(|s| crate::quote::base_name(s.name.sym) == "Item"))
     }
     pub fn macro_at(&self, m: ModId, path: &[Symbol]) -> Option<ItemRef> {
         let (last, prefix) = path.split_last()?;

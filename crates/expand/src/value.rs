@@ -1,4 +1,5 @@
 use crate::compile::Func;
+use crate::declared::ItemInfo;
 use crate::iter::IterState;
 use crate::world::{ItemRef, ModId};
 use dream_ast::{Token, TokenKind, VariantShape};
@@ -185,6 +186,8 @@ impl AdtId {
     pub const TOKEN_KIND: AdtId = AdtId(4);
     pub const TYPE_KIND: AdtId = AdtId(5);
     pub const RANGE: AdtId = AdtId(6);
+    pub const ITEM_KIND: AdtId = AdtId(7);
+    pub const PASSING: AdtId = AdtId(8);
 }
 
 #[derive(Clone)]
@@ -399,6 +402,7 @@ pub struct TypeInfo {
     pub name: Symbol,
     pub module: ModId,
     pub item: Option<ItemRef>,
+    pub own: Option<Rc<ItemInfo>>,
     pub args: Vec<Value>,
     pub code: Tokens,
     pub span: Span,
@@ -418,6 +422,12 @@ pub struct VariantInfo {
     pub shape: VariantShape,
     pub attrs: Value,
     pub span: Span,
+}
+pub struct ParamInfo {
+    pub name: Token,
+    pub mode: TokenKind,
+    pub ty: Value,
+    pub default: Value,
 }
 pub struct AttrInfo {
     pub name: Symbol,
@@ -469,6 +479,9 @@ pub enum Value {
     Field(Rc<FieldInfo>),
     VariantInfo(Rc<VariantInfo>),
     Attr(Rc<AttrInfo>),
+    Item(Rc<ItemInfo>),
+    Param(Rc<ParamInfo>),
+    Module(ModId),
     Code(Code),
     Tokens(Tokens),
     Token(Rc<Token>),
@@ -529,6 +542,9 @@ impl Value {
             Value::Field(_) => "a Field",
             Value::VariantInfo(_) => "a Variant",
             Value::Attr(_) => "an Attr",
+            Value::Item(_) => "an Item",
+            Value::Param(_) => "a Param",
+            Value::Module(_) => "a Module",
             Value::Code(_) => "Code",
             Value::Tokens(_) => "Tokens",
             Value::Token(_) => "a Token",
