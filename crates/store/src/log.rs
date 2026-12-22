@@ -1,7 +1,7 @@
 use crate::file::{self, Commit, HEADER_SIZE, Segment};
 use dream_base::{FxHashSet, Hash128, Mapping};
 use std::fs::{File, OpenOptions};
-use std::io::{Result, Write};
+use std::io::{ErrorKind, IoSlice, Result, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const SHARDS: usize = 16;
 const DEFAULT_LIMIT: u64 = 256 << 20;
+const BLOCK: usize = 256 << 10;
 const NEW_SEGMENT_SHARE: u64 = 2;
 
 struct Snapshot {
@@ -48,7 +49,8 @@ impl Snapshot {
 
 #[derive(Default)]
 struct Pending {
-    records: Vec<u8>,
+    blocks: Vec<Vec<u8>>,
+    size: u64,
     entries: Vec<(Hash128, u64)>,
     keys: FxHashSet<Hash128>,
 }
@@ -88,8 +90,13 @@ impl Store {
     pub fn put(&self, key: Hash128, payload: &[u8]) {
         let mut p = self.pending[key.1 as usize % SHARDS].lock().unwrap();
         if p.keys.insert(key) {
-            let at = p.records.len() as u64;
-            file::append_record(&mut p.records, key, payload);
+            let needed = file::record_size(payload.len());
+            if p.blocks.last().is_none_or(|b| b.capacity() - b.len() < needed as usize) {
+                p.blocks.push(Vec::with_capacity(BLOCK.max(needed as usize)));
+            }
+            let at = p.size;
+            p.size += needed;
+            file::append_record(p.blocks.last_mut().expect("a block was just added"), key, payload);
             p.entries.push((key, at));
         }
     }
@@ -118,7 +125,7 @@ impl Store {
                 None => return replace(&path, identity, None, &[], &pending, limit),
             }
         }
-        let added: u64 = pending.iter().map(|p| p.records.len() as u64).sum();
+        let added: u64 = pending.iter().map(|p| p.size).sum();
         if current.commit.end + added > limit.max(current.commit.floor * 2) {
             return replace(&path, identity, Some(&current), &used, &pending, limit);
         }
@@ -126,15 +133,35 @@ impl Store {
     }
 }
 
+fn lay_out(pending: &[Pending], start: u64) -> (Vec<&[u8]>, Vec<(u64, u64)>, u64) {
+    let mut blocks = vec![];
+    let mut entries = vec![];
+    let mut at = start;
+    for p in pending {
+        blocks.extend(p.blocks.iter().map(|b| &b[..]));
+        entries.extend(p.entries.iter().map(|(k, offset)| (k.0, at + offset)));
+        at += p.size;
+    }
+    (blocks, entries, at)
+}
+
+fn write_blocks(mut file: &File, start: u64, blocks: &[&[u8]]) -> Result<()> {
+    file.seek(SeekFrom::Start(start))?;
+    let mut slices: Vec<IoSlice> = blocks.iter().map(|b| IoSlice::new(b)).collect();
+    let mut left = &mut slices[..];
+    while !left.is_empty() {
+        let written = file.write_vectored(left)?;
+        if written == 0 {
+            return Err(ErrorKind::WriteZero.into());
+        }
+        IoSlice::advance_slices(&mut left, written);
+    }
+    Ok(())
+}
+
 fn append(current: &Snapshot, pending: &[Pending]) -> Result<()> {
     let start = current.commit.end.next_multiple_of(file::ALIGN);
-    let mut out = Vec::with_capacity(pending.iter().map(|p| p.records.len()).sum());
-    let mut entries = vec![];
-    for p in pending {
-        let base = start + out.len() as u64;
-        out.extend(&p.records);
-        entries.extend(p.entries.iter().map(|(k, at)| (k.0, base + at)));
-    }
+    let (blocks, mut entries, records_end) = lay_out(pending, start);
     let mut previous = current.commit.root;
     for s in &current.segments {
         if s.count > entries.len() as u64 * NEW_SEGMENT_SHARE {
@@ -143,23 +170,18 @@ fn append(current: &Snapshot, pending: &[Pending]) -> Result<()> {
         entries.extend(s.entries(&current.data));
         previous = s.previous;
     }
-    let root = start + out.len() as u64;
-    Segment::append(&mut out, previous, &entries);
-    current.file.write_all_at(&out, start)?;
-    let commit = Commit { sequence: current.commit.sequence + 1, end: start + out.len() as u64, root, floor: current.commit.floor };
+    let mut index = vec![];
+    Segment::append(&mut index, previous, &entries);
+    write_blocks(&current.file, start, &blocks)?;
+    current.file.write_all_at(&index, records_end)?;
+    let commit = Commit { sequence: current.commit.sequence + 1, end: records_end + index.len() as u64, root: records_end, floor: current.commit.floor };
     current.file.write_all_at(&commit.encode(), commit.slot())
 }
 
 fn replace(path: &Path, identity: Hash128, old: Option<&Snapshot>, used: &[AtomicU64], pending: &[Pending], limit: u64) -> Result<()> {
-    let mut out = vec![0; HEADER_SIZE as usize];
-    let mut entries = vec![];
-    let mut fresh = FxHashSet::default();
-    for p in pending {
-        let base = out.len() as u64;
-        out.extend(&p.records);
-        entries.extend(p.entries.iter().map(|(k, at)| (k.0, base + at)));
-        fresh.extend(p.keys.iter().copied());
-    }
+    let (mut blocks, mut entries, kept_start) = lay_out(pending, HEADER_SIZE);
+    let mut fresh: FxHashSet<Hash128> = pending.iter().flat_map(|p| p.keys.iter().copied()).collect();
+    let mut kept = vec![];
     if let Some(old) = old {
         let was_used = |at: u64| {
             let unit = at / file::ALIGN;
@@ -170,26 +192,26 @@ fn replace(path: &Path, identity: Hash128, old: Option<&Snapshot>, used: &[Atomi
         for (kept_always, at) in offsets {
             let Some(key) = file::record_key(&old.data, at) else { continue };
             let Some(payload) = file::record(&old.data, at, key) else { continue };
-            if !kept_always && out.len() as u64 + file::record_size(payload.len()) > limit / 2 {
+            if !kept_always && kept_start + kept.len() as u64 + file::record_size(payload.len()) > limit / 2 {
                 break;
             }
             if fresh.insert(key) {
-                entries.push((key.0, out.len() as u64));
-                file::append_record(&mut out, key, payload);
+                entries.push((key.0, kept_start + kept.len() as u64));
+                file::append_record(&mut kept, key, payload);
             }
         }
     }
-    let root = out.len() as u64;
-    Segment::append(&mut out, 0, &entries);
-    let end = out.len() as u64;
+    let root = kept_start + kept.len() as u64;
+    Segment::append(&mut kept, 0, &entries);
+    let end = kept_start + kept.len() as u64;
     let header = file::new_header(identity, Commit { sequence: 1, end, root, floor: end });
-    out[..header.len()].copy_from_slice(&header);
+    blocks.insert(0, &header);
+    blocks.push(&kept);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let temporary = path.with_extension(format!("{}.new", std::process::id()));
-    let mut file = File::create(&temporary)?;
-    file.write_all(&out)?;
+    write_blocks(&File::create(&temporary)?, 0, &blocks)?;
     std::fs::rename(&temporary, path)
 }
 
