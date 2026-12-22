@@ -1,11 +1,11 @@
 use std.address.{Address, Ip}
 use std.dns.{Failure, Resolver}
-use std.intrinsics.{addr_of, addr_of_mut, slice_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, on_macos, slice_ptr}
 use std.os.IoError
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
 use std.sync.Confined
 use std.sys
-use std.task.{forget_fd, perform}
+use std.task.{forget_fd, is_alone_in_real_time, perform}
 use std.time.{Duration, seconds}
 
 const STREAM: usize = 1
@@ -238,6 +238,11 @@ impl Net for OsNet {
         let fd = checked(sys.create_socket(is_v4(to), STREAM))?
         sys.choose(fd, NoDelay)
         let name = encode(to)
+        if !on_macos() && limit.nanos > 0 && is_alone_in_real_time() {
+            let (at, nanos) = (slice_ptr(name.words).address(), limit.nanos as u64)
+            end_on_failure(fd, sys.connect_within(fd, at, name.len, nanos))?
+            return Socket { fd: fd as i32 }
+        }
         let outcome = try Io.within(limit, || {
             let result = perform(Request {
                 code: CONNECT,

@@ -737,6 +737,14 @@ pub fn works_alone() -> bool {
 pub fn runs_beside_others() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
 
 @internal
+pub fn is_alone_in_real_time() -> bool {
+    let at = thread_ptr().add(LOOP_WORD).load()
+    if at == 0 { return true }
+    let l = int_to_ptr<Loop>(at)
+    works_alone() && l.peek().others == 0 && !l.peek().is_virtual && !is_cancelled()
+}
+
+@internal
 @noinline
 pub fn wait_for(request: Request) -> isize {
     var errand = Errand { slip: Slip { owner: 0 }, request: request.again() }

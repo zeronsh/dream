@@ -1708,6 +1708,16 @@ fn prepare_socket(fd: usize) {
     c_call("setsockopt", fd, 0xffff, 0x1022, slice_ptr(on).address(), 4, 0)
 }
 
+pub fn connect_within(fd: usize, name: usize, len: usize, nanos: u64) -> isize {
+    let limit = [nanos / 1_000_000_000, (nanos % 1_000_000_000 + 999) / 1000]
+    linux(54, fd, 1, 21, slice_ptr(limit).address(), 16, 0)
+    var result = INTERRUPTED
+    while result == INTERRUPTED { result = connect_at_once(fd, name, len) }
+    let none = [0u64; 2]
+    linux(54, fd, 1, 21, slice_ptr(none).address(), 16, 0)
+    if result == in_progress() { timed_out() } else { result }
+}
+
 pub enum Choice {
     ReuseAddress
     ReusePort

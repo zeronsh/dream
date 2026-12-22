@@ -188,7 +188,6 @@ sealed std.room.Blank by tests/fail/room_made_by_hand.dream
 sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
 sealed std.room.Space by std/room.dream
 sealed std.sim.World by tests/std/sim.dream
-sealed std.space.Space by std/space.dream
 sealed std.space.SystemPath by std/space.dream
 sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
 sealed std.sync.Atomic by std/sync.dream

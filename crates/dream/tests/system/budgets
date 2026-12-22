@@ -20,7 +20,7 @@ env 150
 print_lines 41
 error_lines 34 write
 start_true 1100 clone sigprocmask*2 wait4
-tcp_accept 20000 accept4 close*2 ring_enter setsockopt socket
+tcp_accept 2000 accept4 close*2 connect setsockopt*3 socket
 tcp_echo 469 recvfrom*2 sendto*2
 udp_echo 554 recvfrom*2 sendto*2
 request 20000 ring_enter*2

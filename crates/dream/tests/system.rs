@@ -86,6 +86,7 @@ const NAMES: &[(i64, &str)] = &[
     (28, "madvise"),
     (33, "dup2"),
     (41, "socket"),
+    (42, "connect"),
     (44, "sendto"),
     (45, "recvfrom"),
     (54, "setsockopt"),
