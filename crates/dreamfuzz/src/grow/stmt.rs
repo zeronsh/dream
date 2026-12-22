@@ -67,7 +67,7 @@ impl Grow {
             let l = &g.f.locals[l];
             l.block == 0 && !l.writable && !(l.owned && !g.p.copies(&l.ty))
         };
-        if self.p.views(ty) && !self.origins(&e).into_iter().all(|l| lasts(self, l)) { self.simplest(ty, true) } else { e }
+        if (self.p.views(ty) || self.mentions_param(ty)) && !self.origins(&e).into_iter().all(|l| lasts(self, l)) { self.simplest(ty, true) } else { e }
     }
 
     fn stmt(&mut self, out: &mut Vec<Stmt>, d: usize) {

@@ -113,12 +113,15 @@ impl Trial<'_> {
         if let End::Crash(why) = &debug.end {
             return Ok(Verdict::Failed(failure("debug crash", why.clone())));
         }
+        if String::from_utf8_lossy(&debug.stderr).contains("cannot reserve memory for a ") {
+            return Ok(if self.expected.is_some() { Verdict::Discarded } else { Verdict::Endless });
+        }
         if let Some(expected) = &self.expected
             && let Some(d) = expected.difference(&debug)
         {
             return Ok(Verdict::Failed(Failure { signature: format!("reference {}", d.what), detail: d.detail }));
         }
-        let exhausted = |b: &Behaviour| ["stack overflow", "out of memory", "cannot reserve memory"].iter().any(|why| String::from_utf8_lossy(&b.stderr).contains(why));
+        let exhausted = |b: &Behaviour| ["stack overflow", "out of memory"].iter().any(|why| String::from_utf8_lossy(&b.stderr).contains(why));
         if self.expected.is_none() && (exhausted(&debug) || debug.end == End::Waits) {
             return Ok(Verdict::Endless);
         }

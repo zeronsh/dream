@@ -17,7 +17,7 @@ impl Grow {
             self.const_def();
         }
         for (h, _) in HELPERS.iter().enumerate() {
-            if self.d.chance(18) {
+            if self.d.chance(14) {
                 self.p.helpers.push(h);
             }
         }

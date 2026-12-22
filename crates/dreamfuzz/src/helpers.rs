@@ -25,6 +25,18 @@ fn count(n: usize) -> Value {
 }
 const U64: IntTy = IntTy::U64;
 
+fn heap_order(xs: &[i128], at: usize, upto: i128, count: &mut i128, log: &mut Vec<i128>) -> bool {
+    let Some(x) = xs.get(at) else { return true };
+    let goes_on = *count < upto;
+    if goes_on {
+        log.push(x ^ 1);
+        *count += 1;
+    }
+    let goes_on = goes_on && heap_order(xs, 2 * at + 1, upto, count, log) && heap_order(xs, 2 * at + 2, upto, count, log);
+    log.push(*x);
+    goes_on
+}
+
 pub static HELPERS: &[Helper] = &[
     Helper {
         name: "bounded_sum",
@@ -368,5 +380,221 @@ fn tree_shape(xs: [u64]) -> Vec<u64>
             let gaps = (0..xs.len()).flat_map(|i| xs[i + 1..].iter().map(|y| (xs[i] - y).abs()).collect::<Vec<_>>());
             Ok(Value::option(gaps.min().map(Value::Int)))
         },
+    },
+    Helper {
+        name: "heap_walk",
+        text: "service Note { fn note(n: u64) }
+
+struct Noted { all: mut Vec<u64> }
+
+impl Note for Noted {
+    fn note(mut self, n: u64)
+        needs Alloc
+    {
+        self.all.push(n)
+    }
+}
+
+fn heap_order(xs: [u64], at: usize) -> Iter<u64>
+    needs Alloc, Note
+{
+    if at >= xs.len { return }
+    defer Note.note(xs[at])
+    yield xs[at] ^ 1
+    for x in heap_order(xs, 2 * at + 1) { yield x }
+    for x in heap_order(xs, 2 * at + 2) { yield x }
+}
+
+fn heap_walk(xs: [u64], upto: usize) -> Vec<u64>
+    needs Alloc
+{
+    var all: Vec<u64> = []
+    {
+        provide Note = Noted { all: mut all }
+        for (i, x) in heap_order(xs, 0).enumerate() {
+            if i >= upto { break }
+            Note.note(x)
+        }
+    }
+    all
+}",
+        params: || vec![(Mode::Read, u64s()), (Mode::Read, Ty::USIZE)],
+        ret: || Ty::U64.vec(),
+        allocates: true,
+        run: |v| {
+            let (xs, upto) = (ints(&v[0]), v[1].int());
+            let (mut log, mut count) = (vec![], 0);
+            heap_order(&xs, 0, upto, &mut count, &mut log);
+            Ok(list(log))
+        },
+    },
+    Helper {
+        name: "spots_seen",
+        text: "@derive(Eq, Hash, Debug)
+struct Spot { row: u8, tall: bool, name: str, bend: Option<i16> }
+
+fn spot_of(x: u32) -> Spot {
+    let name = match x % 5 {
+        0 => \"\"
+        1 => \"one\"
+        2 => \"a name of more than sixteen bytes\"
+        _ => \"rest\"
+    }
+    Spot { row: (x % 7) as u8, tall: x % 3 == 0, name, bend: if x % 4 == 0 { None } else { Some((x % 2) as i16 - 1) } }
+}
+
+fn spots_seen(xs: [u32]) -> Vec<usize>
+    needs Alloc
+{
+    var seen: Map<Spot, usize> = Map.new()
+    for x in xs {
+        let before = seen.get(spot_of(x)) else { 0 }
+        seen.insert(spot_of(x), before + 1)
+    }
+    var all: Vec<usize> = [seen.len]
+    for x in xs { all.push(seen.get(spot_of(x)) else { 99 }) }
+    all
+}",
+        params: || vec![(Mode::Read, Ty::Slice(Box::new(Ty::U32)))],
+        ret: || Ty::USIZE.vec(),
+        allocates: true,
+        run: |v| {
+            let spot = |x: i128| (x % 7, x % 3 == 0, (x % 5).min(3), if x % 4 == 0 { None } else { Some(x % 2) });
+            let seen: Vec<_> = ints(&v[0]).into_iter().map(spot).collect();
+            let kinds = (0..seen.len()).filter(|i| !seen[..*i].contains(&seen[*i])).count();
+            let counts = seen.iter().map(|s| seen.iter().filter(|t| *t == s).count());
+            Ok(list(std::iter::once(kinds).chain(counts).map(|n| n as i128)))
+        },
+    },
+    Helper {
+        name: "run_steps",
+        text: "fn run_all(steps: [move fn(u64) -> u64], start: u64) -> u64 {
+    var x = start
+    for s in steps { x = s(x) }
+    x
+}
+
+fn run_steps(start: u64, kinds: [u64]) -> u64
+    needs Alloc
+{
+    var steps: Vec<move fn(u64) -> u64> = []
+    for k in kinds {
+        let text = \"{k}\"
+        match k % 4 {
+            0 => steps.push(move |x| x ^ k)
+            1 => {
+                let own = text.to_string()
+                steps.push(move |x| x *% 31 +% own.len as u64)
+            }
+            2 => {
+                let parts = [k, k >> 7, 3]
+                steps.push(move |x| x +% parts[(x % 3) as usize])
+            }
+            _ => steps.push(move |x| x.rotate_left(9))
+        }
+    }
+    let once = run_all(steps, start)
+    run_all(steps, once)
+}",
+        params: || vec![(Mode::Read, Ty::U64), (Mode::Read, u64s())],
+        ret: || Ty::U64,
+        allocates: true,
+        run: |v| {
+            let mut x = v[0].int() as u64;
+            for k in ints(&v[1]).repeat(2) {
+                let k = k as u64;
+                x = match k % 4 {
+                    0 => x ^ k,
+                    1 => x.wrapping_mul(31).wrapping_add(k.to_string().len() as u64),
+                    2 => x.wrapping_add([k, k >> 7, 3][(x % 3) as usize]),
+                    _ => x.rotate_left(9),
+                };
+            }
+            Ok(Value::Int(x as i128))
+        },
+    },
+    Helper {
+        name: "all_accepted",
+        text: "struct TooLow { by: i64 }
+struct Uneven { digits: String }
+enum Unwanted {
+    Low(i64)
+    Odd { digits: String, len: usize }
+}
+
+impl From<TooLow> for Unwanted {
+    fn from(move e: TooLow) -> Unwanted { Low(e.by) }
+}
+
+impl From<Uneven> for Unwanted {
+    fn from(move e: Uneven) -> Unwanted {
+        let len = e.digits.len
+        Odd { digits: move e.digits, len }
+    }
+}
+
+fn not_low(x: i64) -> i64
+    fails TooLow
+{
+    if x < -9 { fail TooLow { by: -9 -% x } }
+    x >> 1
+}
+
+fn even(x: i64) -> i64
+    needs Alloc
+    fails Uneven
+{
+    if x % 2 != 0 { fail Uneven { digits: \"{x}\".to_string() } }
+    x
+}
+
+fn accepted(x: i64) -> i64
+    needs Alloc
+    fails Unwanted
+{
+    even(not_low(x)?)? +% 1
+}
+
+fn all_accepted(xs: [i64]) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for x in xs {
+        let r = try accepted(x)
+        total = total +% match r {
+            Ok(v) => v
+            Err(Low(by)) => by
+            Err(Odd { digits, len }) => (digits.len * 100 + len) as i64
+        }
+    }
+    total
+}",
+        params: || vec![(Mode::Read, Ty::Slice(Box::new(Ty::I64)))],
+        ret: || Ty::I64,
+        allocates: true,
+        run: |v| {
+            let one = |x: i128| {
+                let x = x as i64;
+                let half = x >> 1;
+                match () {
+                    _ if x < -9 => (-9i64).wrapping_sub(x),
+                    _ if half % 2 != 0 => half.to_string().len() as i64 * 101,
+                    _ => half.wrapping_add(1),
+                }
+            };
+            Ok(Value::Int(ints(&v[0]).into_iter().map(one).fold(0i64, i64::wrapping_add) as i128))
+        },
+    },
+    Helper {
+        name: "small_floats",
+        text: "fn small_floats(xs: [u16]) -> u32 {
+    var s = 0.0f32
+    for x in xs { s = s * 0.5 + x as f32 / 3.0 }
+    s.to_bits()
+}",
+        params: || vec![(Mode::Read, Ty::Slice(Box::new(Ty::Int(IntTy::U16))))],
+        ret: || Ty::U32,
+        allocates: false,
+        run: |v| Ok(Value::Int(ints(&v[0]).into_iter().fold(0f32, |s, x| s * 0.5 + x as f32 / 3.0).to_bits() as i128)),
     },
 ];

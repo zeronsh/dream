@@ -407,6 +407,10 @@ impl Grow {
                 covered += arm(self, &mut |g| g.variant_pattern(subject, n, origins)) as usize;
             }
             open = covered < choices;
+        } else if let Some(many) = if self.d.chance(18) { self.many_patterns(subject) } else { None } {
+            for p in many {
+                arm(self, &mut |_| (p.clone(), false));
+            }
         } else {
             let n = self.d.between(1, 3);
             for _ in 0..n {
@@ -424,6 +428,43 @@ impl Grow {
             });
         }
         arms
+    }
+
+    fn many_patterns(&mut self, ty: &Ty) -> Option<Vec<Pat>> {
+        const WORDS: [&str; 12] = ["", "a", "b", "ab", "ac", "abc", "abd", "none", "nine", "zebra stripes", "zebra strides", "a word longer than sixteen"];
+        let n = self.d.between(4, 9);
+        Some(match ty {
+            Ty::Int(t) => {
+                let t = *t;
+                let step = self.d.pick(&[1, 1, 2, 7, 40]);
+                let mut at = if self.d.chance(60) { 0 } else { self.literal(t) };
+                let mut all = vec![];
+                while all.len() < n && at + 3 * step <= t.max() {
+                    all.push(match self.d.below(5) {
+                        0 => Pat::Range(at, at + step),
+                        1 => Pat::Or(vec![Pat::Int(at), Pat::Range(at + 1, at + step)]),
+                        _ => Pat::Int(at),
+                    });
+                    at += step + 1 + self.d.below(3) as i128;
+                }
+                for _ in 0..self.d.below(4) {
+                    let (i, j) = (self.d.below(all.len().max(1)), self.d.below(all.len().max(1)));
+                    if !all.is_empty() {
+                        all.swap(i, j);
+                    }
+                }
+                all
+            }
+            Ty::Str => {
+                let first = self.d.below(WORDS.len());
+                (first..first + n).map(|i| Pat::Str(WORDS[i * 5 % WORDS.len()].into())).collect()
+            }
+            Ty::Char => {
+                let first = self.d.pick(&['0', 'a', 'x', '\u{fc}']) as u32;
+                (0..n as u32).map(|i| Pat::Char(first + 2 * i)).collect()
+            }
+            _ => return None,
+        })
     }
 
     fn outliving_the_arm(&mut self, mut body: Block) -> Block {
@@ -726,7 +767,7 @@ impl Grow {
                 (_, t) if method && i == 0 => Arg::Read(self.read(t, false, d)),
                 (_, t) => Arg::Read(self.read_or_text(t, d)),
             });
-            if let Some(a @ Arg::Lambda(_)) = args.last() {
+            if let Some(a) = args.last().filter(|a| matches!(a, Arg::Lambda(_)) || self.p.views(ty)) {
                 let kept: Vec<usize> = self.origins_of(&Uses::of_arg(a)).into_iter().filter(|l| *l < self.f.locals.len()).collect();
                 kept.iter().for_each(|l| self.f.locals[*l].frozen += 1);
                 held.extend(kept);
