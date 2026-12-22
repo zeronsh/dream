@@ -335,7 +335,8 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32)> {
     let chain = p.reds.iter().map(|r| r.terms.len()).max().unwrap_or(0) as f64;
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(1.0) + branches;
     let (small, big) = widths(f, p);
-    let top = (4 * LARGEST / small).min(8 * LARGEST / big).min(max_vf).min(128);
+    let largest = if p.reds.is_empty() { cpu.vector_width().bytes() } else { LARGEST };
+    let top = (4 * largest / small).min(8 * largest / big).min(max_vf).min(128);
     let mut best: Option<(f64, u32)> = None;
     let mut vf = 2;
     while vf <= top {

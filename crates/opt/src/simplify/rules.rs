@@ -127,7 +127,7 @@ impl Simplifier<'_> {
                     let n = self.un(UnOp::Not, b);
                     return Some(self.bin(And, a, n));
                 }
-                None
+                self.before_extension(AndNot, a, b, ty)
             }
             Shl | LShr | AShr | Rotl | Rotr => self.shift(o, a, b, kb, ty),
             UDiv | SDiv | URem | SRem => self.divide(o, a, b, kb, ty),
@@ -467,7 +467,25 @@ impl Simplifier<'_> {
         if ty == Type::B1 {
             return self.join_compares(a, b, true);
         }
-        None
+        self.before_extension(And, a, b, ty)
+    }
+
+    fn before_extension(&mut self, o: BinOp, a: Value, b: Value, ty: Type) -> Option<Value> {
+        if let (Inst::Shuffle(x, p, m), Inst::Shuffle(y, q, k)) = (self.def(a), self.def(b)) {
+            let one_each = x == p && y == q && self.f.ty(x) == self.f.ty(y) && self.f.ty(x).scalar() != Type::B1 && self.single(a) && self.single(b);
+            if !one_each || self.f.consts[m] != self.f.consts[k] {
+                return None;
+            }
+            let both = self.bin(o, x, y);
+            return Some(self.build(Inst::Shuffle(both, both, m), ty, None));
+        }
+        let (Inst::Cast(CastOp::Sext, _, x), Inst::Cast(CastOp::Sext, _, y)) = (self.def(a), self.def(b)) else { return None };
+        let alike = ty.is_vector() && self.f.ty(x) == self.f.ty(y) && self.f.ty(x).scalar() != Type::B1;
+        if !alike || !self.single(a) && !self.single(b) {
+            return None;
+        }
+        let both = self.bin(o, x, y);
+        Some(self.cast(CastOp::Sext, ty, both))
     }
 
     fn join_compares(&mut self, a: Value, b: Value, and: bool) -> Option<Value> {
@@ -1514,10 +1532,11 @@ impl Simplifier<'_> {
             return Some(self.select(x, b, a));
         }
         if self.f.ty(c) != Type::B1 {
-            return match self.k(c)? {
-                0 => Some(b),
-                k if k == mask(self.f.ty(c).scalar_bits()) => Some(a),
-                _ => None,
+            return match self.k(c) {
+                Some(0) => Some(b),
+                Some(k) if k == mask(self.f.ty(c).scalar_bits()) => Some(a),
+                Some(_) => None,
+                None => self.changed_where(c, a, b, ty),
             };
         }
         if let Some(t) = self.truth(c) {
@@ -1577,6 +1596,25 @@ impl Simplifier<'_> {
             }
             _ => None,
         }
+    }
+
+    fn changed_where(&mut self, c: Value, a: Value, b: Value, ty: Type) -> Option<Value> {
+        use BinOp::*;
+        if self.f.ty(c) != ty {
+            return None;
+        }
+        for (changed, kept, keep) in [(a, b, And), (b, a, AndNot)] {
+            let (o, by) = match self.def(changed) {
+                Inst::Bin(o @ (Add | Or | Xor | Sub), x, by) if x == kept => (o, by),
+                Inst::Bin(o @ (Add | Or | Xor), by, y) if y == kept => (o, by),
+                _ => continue,
+            };
+            if self.single(changed) {
+                let by = self.bin(keep, by, c);
+                return Some(self.bin(o, kept, by));
+            }
+        }
+        None
     }
 
     fn select_compare(&mut self, cc: Cc, x: Value, y: Value, a: Value, b: Value, ty: Type) -> Option<Value> {

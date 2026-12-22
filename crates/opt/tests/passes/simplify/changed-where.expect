@@ -1,0 +1,81 @@
+
+func @sum_where(v0: i64x4, v1: i32x4, v2: i32x4) -> i64x4 export {
+b0:
+  v3 = cmp.slt v2, v1
+  v4 = and v1, v3
+  v5 = sext.i64x4 v4
+  v6 = add v0, v5
+  ret v6
+}
+
+func @sum_unless(v0: i32x4, v1: i32x4, v2: i32x4) -> i32x4 export {
+b0:
+  v3 = cmp.eq v1, v2
+  v4 = andnot v1, v3
+  v5 = add v0, v4
+  ret v5
+}
+
+func @sum_of_the_others(v0: i64x4, v1: i32x4, v2: i32x4) -> i64x4 export {
+b0:
+  v3 = cmp.eq v1, v2
+  v4 = andnot v1, v3
+  v5 = sext.i64x4 v4
+  v6 = add v0, v5
+  ret v6
+}
+
+func @halves_of_a_sum(v0: i64x2, v1: i64x2, v2: i32x4, v3: i32x4) -> i64x2 export {
+b0:
+  v4 = cmp.eq v2, v3
+  v5 = and v2, v4
+  v6 = shuffle v5, v5, x0100
+  v7 = sext.i64x2 v6
+  v8 = add v0, v7
+  v9 = shuffle v5, v5, x0302
+  v10 = sext.i64x2 v9
+  v11 = add v1, v10
+  v12 = add v8, v11
+  ret v12
+}
+
+func @less_where(v0: i32x4, v1: i32x4, v2: i32x4) -> i32x4 export {
+b0:
+  v3 = cmp.eq v1, v2
+  v4 = and v1, v3
+  v5 = sub v0, v4
+  ret v5
+}
+
+func @from_the_other(v0: i32x4, v1: i32x4, v2: i32x4) -> i32x4 export {
+b0:
+  v3 = sub v1, v0
+  v4 = cmp.eq v1, v2
+  v5 = select v4, v3, v0
+  ret v5
+}
+
+func @flipped_where(v0: i32x4, v1: i32x4, v2: i32x4) -> i32x4 export {
+b0:
+  v3 = cmp.ult v1, v2
+  v4 = and v1, v3
+  v5 = xor v0, v4
+  ret v5
+}
+
+func @used_twice(v0: i32x4, v1: i32x4, v2: i32x4) -> i32x4 export {
+b0:
+  v3 = add v0, v1
+  v4 = cmp.eq v1, v2
+  v5 = select v4, v3, v0
+  v6 = mul v3, v5
+  ret v6
+}
+
+func @floats_keep_their_zeros(v0: f32x4, v1: f32x4, v2: f32x4) -> f32x4 export {
+b0:
+  v3 = fadd v0, v1
+  v4 = fcmp.olt v1, v2
+  v5 = select v4, v3, v0
+  ret v5
+}
