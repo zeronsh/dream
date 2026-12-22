@@ -246,6 +246,9 @@ impl Isel<'_, A64> {
                         v = base;
                         continue;
                     };
+                    if log2 != NO_INDEX && total != 0 && (scale == 1 || scale == 1 << log2) && let Some(b) = self.fixed_base(base, total) {
+                        return Am { base: Some(b), index: Some(x.reg), scale: indexed(x.extend, scale != 1), ..Am::NONE };
+                    }
                     if log2 != NO_INDEX && total == 0 && (scale == 1 || scale == 1 << log2) {
                         let b = self.reg(base);
                         return Am { base: Some(b), index: Some(x.reg), scale: indexed(x.extend, scale != 1), ..Am::NONE };
@@ -274,6 +277,14 @@ impl Isel<'_, A64> {
             }
         }
         Am::base(self.reg(v), disp as i32)
+    }
+    fn fixed_base(&mut self, base: Value, off: i64) -> Option<VReg> {
+        let at = match self.def(base)? {
+            Inst::SlotAddr(s, o) if self.f.slots[s].align_log2 <= 4 && near_total(o as i64 + off) => Remat::Slot(s.0, o + off as i32),
+            Inst::GlobalAddr(g, o) if self.repeats() && near_total(o as i64 + off) => Remat::Global(g, o + off as i32),
+            _ => return None,
+        };
+        Some(self.constant(at, 8))
     }
     pub fn base_and_offset(&mut self, am: Am) -> (VReg, i64) {
         match am.sym {

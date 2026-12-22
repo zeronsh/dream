@@ -93,6 +93,7 @@ where
 {
     let expanded = M::expand(f, cx.cpu);
     let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), cx);
+    M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);
     let mut pressure = spill::pressure(&f, &live);

@@ -146,6 +146,7 @@ impl Machine for X64 {
     type Op = Op;
     type Vop = Vop;
     type Asm = Asm;
+    type Notes = ();
     const REGS: usize = 32;
     const GPRS: RegSet = RegSet(0xffff);
     const VECS: RegSet = RegSet(0xffff_0000);
@@ -169,6 +170,7 @@ impl Machine for X64 {
     fn needs_expansion(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
         expand::needed(f, cpu, cold, op)
     }
+    fn share(_: &mut crate::mir::MFunc<X64>) {}
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
         thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
         &ASM

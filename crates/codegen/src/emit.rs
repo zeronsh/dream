@@ -37,6 +37,7 @@ pub struct Emitter<'a, M: Machine> {
     pub callees: Vec<FuncId>,
     pub indirect: bool,
     pub extra_stack: u32,
+    pub notes: M::Notes,
 }
 
 pub trait Emit<M: Machine> {
@@ -73,6 +74,7 @@ where
         callees: vec![],
         indirect: false,
         extra_stack: 0,
+        notes: M::Notes::default(),
     };
     e.begin();
     e.run(&lay);

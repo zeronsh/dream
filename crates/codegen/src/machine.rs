@@ -1,6 +1,6 @@
 use crate::emit::Assembler;
 use crate::frame::Frame;
-use crate::mir::MInst;
+use crate::mir::{MFunc, MInst};
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Function, Inst, Param, Type};
 use std::borrow::Cow;
@@ -101,6 +101,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     type Op: Operation;
     type Vop: Copy + PartialEq + Debug + Default;
     type Asm: Assembler;
+    type Notes: Default;
     const REGS: usize;
     const GPRS: RegSet;
     const VECS: RegSet;
@@ -120,6 +121,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const MASKS: bool;
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function>;
     fn needs_expansion(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool;
+    fn share(f: &mut MFunc<Self>);
     fn idle() -> &'static LocalKey<RefCell<Self::Asm>>;
     fn restored(written: RegSet) -> RegSet;
     fn frame_size(locals: u32, align: u32, saved: u32) -> u32;

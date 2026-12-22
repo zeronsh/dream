@@ -5,13 +5,14 @@ mod expand;
 mod float;
 mod int;
 pub mod memory;
+mod share;
 pub mod timing;
 mod vector;
 
 use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
-use crate::mir::{Class, Opnd, VReg};
+use crate::mir::{Class, MFunc, Opnd, VReg};
 use dream_a64::abi::{self, Assigner, Reg as R};
 use dream_a64::op::Cond;
 use dream_a64::{Asm, Width, Word, decode};
@@ -156,6 +157,7 @@ impl Machine for A64 {
     type Op = Op;
     type Vop = Code;
     type Asm = Asm;
+    type Notes = emit::Stored;
     const REGS: usize = 64;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
@@ -181,6 +183,9 @@ impl Machine for A64 {
     }
     fn needs_expansion(f: &Function, _: &Cpu, _: bool, op: &Inst) -> bool {
         expand::needed(f, op)
+    }
+    fn share(f: &mut MFunc<A64>) {
+        share::share(f)
     }
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
         thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));

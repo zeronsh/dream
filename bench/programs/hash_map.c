@@ -1,4 +1,8 @@
+#ifdef __aarch64__
+#include <arm_neon.h>
+#else
 #include <emmintrin.h>
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -24,6 +28,21 @@ static uint64_t hash(uint64_t x) {
     return (uint64_t)wide ^ (uint64_t)(wide >> 64);
 }
 
+#ifdef __aarch64__
+static uint32_t gathered(uint8x16_t mask) {
+    static const uint8_t weights[GROUP] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+    uint8x16_t bits = vandq_u8(mask, vld1q_u8(weights));
+    return vaddv_u8(vget_low_u8(bits)) | (uint32_t)vaddv_u8(vget_high_u8(bits)) << 8;
+}
+
+static uint32_t matches(const uint8_t *at, uint8_t byte) {
+    return gathered(vceqq_u8(vld1q_u8(at), vdupq_n_u8(byte)));
+}
+
+static uint32_t vacancies(const uint8_t *at) {
+    return gathered(vcltzq_s8(vld1q_s8((const int8_t *)at)));
+}
+#else
 static uint32_t matches(const uint8_t *at, uint8_t byte) {
     return _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)at), _mm_set1_epi8(byte)));
 }
@@ -31,6 +50,7 @@ static uint32_t matches(const uint8_t *at, uint8_t byte) {
 static uint32_t vacancies(const uint8_t *at) {
     return _mm_movemask_epi8(_mm_loadu_si128((const __m128i *)at));
 }
+#endif
 
 static void mark(Map *m, size_t at, uint8_t tag) {
     m->control[at] = tag;

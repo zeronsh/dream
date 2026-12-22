@@ -29,6 +29,17 @@ const LARGEST_FRAMELESS: u32 = 0xfff * 16;
 const FURTHEST_PAIR: u32 = 504;
 const FUNCTION_ALIGN: u8 = 4;
 
+#[derive(Default)]
+pub struct Stored(u64);
+impl Stored {
+    fn field(at: i32) -> u64 {
+        1 << (at >> 3 & 63)
+    }
+    fn touches(&self, at: i32) -> bool {
+        self.0 & Stored::field(at) != 0
+    }
+}
+
 type Emitter<'a> = crate::emit::Emitter<'a, A64>;
 
 pub fn pairs(frame: &Frame) -> impl DoubleEndedIterator<Item = usize> + Clone + use<'_> {
@@ -83,7 +94,13 @@ fn reg(l: Loc) -> Option<Reg> {
 }
 
 impl Emit<A64> for Emitter<'_> {
-    fn begin(&mut self) {}
+    fn begin(&mut self) {
+        for i in &self.f.insts {
+            if i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND {
+                self.notes.0 |= Stored::field(i.disp);
+            }
+        }
+    }
     fn prologue(&mut self) {
         let below = A64::frame_bytes(&self.frame);
         if !keeps_record(&self.frame) {
@@ -391,8 +408,8 @@ impl Emitter<'_> {
             && let Some((first, first_off)) = self.previous(form, b)
         {
             let step = 1 << form.log2();
-            let is_load = form.0 >> 22 & 3 != 0 && form != STR_Q;
-            let clash = is_load && (first == t || first == b);
+            let is_load = is_load(form);
+            let clash = is_load && (first == t || first == b || b == Reg::SP || self.notes.touches(first_off) || self.notes.touches(off));
             let low = off.min(first_off);
             if !clash && (off - first_off).abs() == step && low % step == 0 && (-64..64).contains(&(low / step)) {
                 self.asm.buf.pop();
@@ -611,6 +628,9 @@ impl Emitter<'_> {
     }
 }
 
+fn is_load(form: Access) -> bool {
+    form.0 >> 22 & 3 != 0 && form != STR_Q
+}
 fn pair_of(form: Access) -> Option<Pair> {
     Some(match form {
         LDR_W => LDP_W,
