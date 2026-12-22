@@ -1,0 +1,133 @@
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/callbacks_that_feed_each_other.dream:21:19
+   |
+19 |         feed(|x| kept.push(x), || a[..])
+   |         --------------------------------
+   |         |                         |
+   |         |                         `kept` points into `a` since here
+   |         `a` ends with this block
+20 |     }
+21 |     Out.println("{kept:?}")
+   |                   ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into something that has changed
+  --> tests/fail/callbacks_that_feed_each_other.dream:31:19
+   |
+29 |     feed(|x| kept.push(x), || a[..])
+   |                               ----- `kept` points into `a` since here
+30 |     a[0] = 5
+   |     -------- `a` is overwritten here
+31 |     Out.println("{kept:?}")
+   |                   ^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/callbacks_that_feed_each_other.dream:46:19
+   |
+41 |         again(z[..], |x| {
+   |         ------------------ `a` ends with this block
+42 |             kept.push(x)
+43 |             a[..]
+   |             ----- `kept` points into `a` since here
+...
+46 |     Out.println("{kept:?}")
+   |                   ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/callbacks_that_feed_each_other.dream:65:19
+   |
+56 |         both(
+   |         ----- `a` ends with this block
+...
+62 |             |_| a[..]
+   |                 ----- `kept` points into `a` since here
+...
+65 |     Out.println("{kept:?}")
+   |                   ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/callbacks_that_feed_each_other.dream:83:19
+   |
+74 |         three(
+   |         ------ `a` ends with this block
+...
+80 |             || a[..]
+   |                ----- `kept` points into `a` since here
+...
+83 |     Out.println("{kept:?}")
+   |                   ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0519]: `push` may grow or free the memory of `kept`, but it is from the `Alloc` around the current one
+  --> tests/fail/callbacks_that_feed_each_other.dream:90:19
+   |
+89 |     provide Alloc = Arena(4096)
+   |                     ----------- the current `Alloc`
+90 |     hand(|move x| kept.push(move x), || "a{1}")
+   |                   ^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `kept` inside of it, or go on with a copy (`.clone()`)
+
+error[E0505]: this stores memory of this `provide` block in `kept`, which the caller keeps
+  --> tests/fail/callbacks_that_feed_each_other.dream:90:19
+   |
+89 |     provide Alloc = Arena(4096)
+   |                     ----------- freed when this block ends
+90 |     hand(|move x| kept.push(move x), || "a{1}")
+   |                   ^^^^^^^^^^^^^^^^^
+   = fill `kept` outside the `provide` block, or build a local value and copy the result
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/callbacks_that_feed_each_other.dream:105:19
+    |
+103 |         caught(|x| kept.push(x), || fail At { s: a[..] })
+    |         -------------------------------------------------
+    |         |                                        |
+    |         |                                        `kept` points into `a` since here
+    |         `a` ends with this block
+104 |     }
+105 |     Out.println("{kept[0].s:?}")
+    |                   ^^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/callbacks_that_feed_each_other.dream:121:19
+    |
+119 |         kept.push(kept_error(|| fail At { s: a[..] }))
+    |         ----------------------------------------------
+    |         |                                    |
+    |         |                                    `kept` points into `a` since here
+    |         `a` ends with this block
+120 |     }
+121 |     Out.println("{kept.len}")
+    |                   ^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/callbacks_that_feed_each_other.dream:133:19
+    |
+130 |         let f = || fail At { s: a[..] }
+    |                                 ----- `kept` points into `a` since here
+131 |         caught(|x| kept.push(x), f)
+    |         --------------------------- `a` ends with this block
+132 |     }
+133 |     Out.println("{kept[0].s:?}")
+    |                   ^^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/callbacks_that_feed_each_other.dream:153:19
+    |
+143 |             if n > 0 { fail At { s: a[n..] } }
+    |                                     ------ `kept` points into `a` since here
+...
+146 |         f(1) catch {
+    |         ------------ `a` ends with this block
+...
+153 |     Out.println("{kept:?}")
+    |                   ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+11 errors; `dream explain E0502` tells more

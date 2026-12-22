@@ -31,6 +31,8 @@ fn without_views(t: Ty, contents: &[Ty]) -> Ty {
     }
 }
 
+type GivenClosure = (usize, ClosureId, bool, Option<Callback>);
+
 impl<'a> Checker<'a> {
     pub fn callee_contract(&mut self, callee: Callee) -> (Contract<'a>, Option<&'a FnSig>, Tys) {
         let (d, args) = match callee {
@@ -183,17 +185,43 @@ impl<'a> Checker<'a> {
             let needs: &[Ty] = sig.map_or(&[], |s| &s.needs);
             let site = self.site(callee, &contract, needs, targs, first, false, true);
             let services = self.union(site.services, site.ties);
-            for (i, a) in list.iter().enumerate() {
-                if let Some((c, owned)) = self.closure_in(a.value) {
-                    let homes = self.homes_given(callee, &contract, sig, targs, list, first);
-                    let cb = contract.callbacks.get(i).and_then(|c| c.as_ref()).cloned();
-                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first, services)), (overlap, entered, homes), Some((callee, i)));
-                    if owned && !(v.is_none() && self.b.closures[c].captures.is_empty()) {
-                        let region = self.allocate(self.span(a.value));
+            let given: Vec<GivenClosure> = list.iter().enumerate().filter_map(|(i, a)| self.closure_in(a.value).map(|(c, owned)| (i, c, owned, contract.callbacks.get(i).and_then(|c| c.clone())))).collect();
+            let homes = |c: &mut Self| c.homes_given(callee, &contract, sig, targs, list, first);
+            let mut made = vec![Val::NONE; given.len()];
+            loop {
+                let m = self.s.state.mark();
+                let mut handed = vec![];
+                for (k, (i, c, owned, cb)) in given.iter().enumerate() {
+                    let e = list[*i].value;
+                    let now = self.handed_to_closure(&given, &made, k, first, services, &homes);
+                    let (mut v, err) = self.closure(e, *c, cb.clone().map(|cb| (cb, now.clone(), services)), (overlap, entered), Some((callee, *i)));
+                    handed.push(now);
+                    let hands_errors_on = sig.and_then(|s| flow::callback_type(s.params.get(*i)?.ty, &s.generics)).is_none_or(|ft| !ft.fails.is_empty());
+                    if hands_errors_on {
+                        v = self.with_errors(v, err);
+                    }
+                    if *owned && !(v.is_none() && self.b.closures[*c].captures.is_empty()) {
+                        let region = self.allocate(self.span(e));
                         v.owned = self.union(v.owned, region);
                     }
-                    self.pending[first + i].val = v;
+                    made[k] = self.join(made[k], v);
+                    self.pending[first + i].val = made[k];
                     thrown = self.join(thrown, err);
+                }
+                let mut is_known = true;
+                for (k, before) in handed.into_iter().enumerate() {
+                    let now = self.handed_to_closure(&given, &made, k, first, services, &homes);
+                    for (now, before) in now.into_iter().zip(before) {
+                        is_known &= self.join(now, before) == before;
+                    }
+                }
+                if !is_known {
+                    self.s.state.undo(m);
+                    given.iter().for_each(|g| self.pending[first + g.0].val = Val::NONE);
+                }
+                self.s.state.unmark();
+                if is_known {
+                    break;
                 }
             }
         }
@@ -761,7 +789,27 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize, Set)>, (overlap, entered, homes): (Callbacks, Option<Entered>, Set), passed: Option<(Callee, usize)>) -> (Val, Val) {
+    fn handed_to_closure(&mut self, given: &[GivenClosure], made: &[Val], k: usize, first: usize, services: Set, homes: &dyn Fn(&mut Self) -> Set) -> Vec<Val> {
+        let (_, c, _, Some(cb)) = &given[k] else { return vec![] };
+        let is_once = self.b.closures[*c].kind == FnKind::Once;
+        let held: Vec<Val> = given.iter().map(|g| self.pending[first + g.0].val).collect();
+        for (j, g) in given.iter().enumerate() {
+            self.pending[first + g.0].val = if j == k && is_once { Val::NONE } else { made[j] };
+        }
+        let alloc = self.alloc_region();
+        let homes = homes(self);
+        let mut handed = vec![];
+        for (q, a) in self.b.closures[*c].params.iter().zip(&cb.params) {
+            let t = self.b.locals[q.local].ty;
+            let v = self.gather_all(&a.from, t, &Site { first, has_callee: false, wraps: 0, alloc, services, ties: Set::EMPTY, exclusive: false }, false);
+            handed.push(Val { home: if self.props(t) & props::GROWS != 0 { homes } else { Set::EMPTY }, ..v });
+        }
+        for (g, v) in given.iter().zip(held) {
+            self.pending[first + g.0].val = v;
+        }
+        handed
+    }
+    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, Vec<Val>, Set)>, (overlap, entered): (Callbacks, Option<Entered>), passed: Option<(Callee, usize)>) -> (Val, Val) {
         let closure = &self.b.closures[c];
         let owned = closure.moves;
         let mut captured = Val::NONE;
@@ -827,22 +875,16 @@ impl<'a> Checker<'a> {
             self.linears.extend(kept.iter().copied());
             for (j, q) in closure.params.iter().enumerate() {
                 let mut cell = self.param_cell(q.local, q.mode);
-                if let Some((cb, first, services)) = &given
-                    && let Some(a) = cb.params.get(j)
+                if let Some((cb, handed, services)) = &given
+                    && let (Some(a), Some(from)) = (cb.params.get(j), handed.get(j))
                 {
-                    let site = Site { first: *first, has_callee: false, wraps: 0, alloc: Set::EMPTY, services: *services, ties: Set::EMPTY, exclusive: false };
                     let t = self.b.locals[q.local].ty;
-                    let alloc = self.alloc_region();
-                    let from = self.gather_all(&a.from, t, &Site { alloc, ..site }, false);
                     let keep = |s: Set, slot: usize| if a.explicit >> slot & 1 != 0 { s } else { Set::EMPTY };
                     cell.val = Val { owned: keep(cell.val.owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP), ..cell.val };
-                    cell.val = self.join(cell.val, from);
+                    cell.val = self.join(cell.val, *from);
                     if matches!(passed, Some((Callee::Service { .. }, _))) {
                         let v = self.mask(Val { owned: *services, top: *services, deep: *services, home: Set::EMPTY }, t);
                         cell.val = self.join(cell.val, v);
-                    }
-                    if self.props(t) & props::GROWS != 0 {
-                        cell.val.home = self.union(cell.val.home, homes);
                     }
                 }
                 if q.mode == Mode::Mut {
@@ -896,6 +938,7 @@ impl<'a> Checker<'a> {
             self.stateful.insert(c.0 as usize);
         }
         let produced = self.outside_closure(value, c);
+        let error = self.outside_closure(error, c);
         for k in 0..self.served.len() {
             let (user, service) = self.served[k];
             if user == c {
@@ -959,6 +1002,10 @@ impl<'a> Checker<'a> {
         }
         let mut keep = |s: Set| self.s.sets.filter(s, |t| !copied.contains(&t));
         Val { top: keep(v.top), deep: keep(v.deep), ..v }
+    }
+    pub fn with_errors(&mut self, v: Val, err: Val) -> Val {
+        let views = err.views(&mut self.s.sets);
+        self.join(v, Val { owned: err.owned, top: views, deep: views, home: err.home })
     }
     fn closure_value(&mut self, held: Val, produced: Val) -> Val {
         let held = held.all(&mut self.s.sets);

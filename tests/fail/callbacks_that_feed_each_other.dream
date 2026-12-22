@@ -1,0 +1,156 @@
+fn feed<T>(f: fn(T), make: fn() -> T) { f(make()) }
+
+fn hand<T>(f: fn(move T), make: fn() -> T) { f(make()) }
+
+fn again<T>(x: T, f: fn(T) -> T) { f(f(x)) }
+
+fn both<T>(xs: [T], f: fn(T) -> T, g: fn(T) -> T) {
+    for x in xs { g(f(g(f(x)))) }
+}
+
+fn three<T>(a: fn(T) -> T, b: fn(T) -> T, c: fn() -> T) { a(b(c())) }
+
+fn fed_by_a_later_one()
+    needs Alloc, Out
+{
+    var kept: Vec<[i64]> = []
+    {
+        let a = [1, 2, 3]
+        feed(|x| kept.push(x), || a[..])
+    }
+    Out.println("{kept:?}")
+}
+
+fn changed_after()
+    needs Alloc, Out
+{
+    var kept: Vec<[i64]> = []
+    var a = [1, 2, 3]
+    feed(|x| kept.push(x), || a[..])
+    a[0] = 5
+    Out.println("{kept:?}")
+}
+
+fn fed_by_itself()
+    needs Alloc, Out
+{
+    var kept: Vec<[i64]> = []
+    let z = [0]
+    {
+        let a = [1, 2, 3]
+        again(z[..], |x| {
+            kept.push(x)
+            a[..]
+        })
+    }
+    Out.println("{kept:?}")
+}
+
+fn fed_by_each_other()
+    needs Alloc, Out
+{
+    var kept: Vec<[i64]> = []
+    let z = [0]
+    {
+        let a = [1, 2, 3]
+        both(
+            [z[..]],
+            |x| {
+                kept.push(x)
+                x
+            },
+            |_| a[..]
+        )
+    }
+    Out.println("{kept:?}")
+}
+
+fn over_two_steps()
+    needs Alloc, Out
+{
+    var kept: Vec<[i64]> = []
+    {
+        let a = [1, 2, 3]
+        three(
+            |x| {
+                kept.push(x)
+                x
+            },
+            |x| x,
+            || a[..]
+        )
+    }
+    Out.println("{kept:?}")
+}
+
+fn memory_of_another_alloc(mut kept: Vec<String>)
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    hand(|move x| kept.push(move x), || "a{1}")
+}
+
+struct At { s: [i64] }
+
+fn caught<E>(h: fn(E), f: fn() fails E) { f() catch { e => h(e) } }
+
+fn view_in_an_error()
+    needs Alloc, Out
+{
+    var kept: Vec<At> = []
+    {
+        let a = [1, 2, 3]
+        caught(|x| kept.push(x), || fail At { s: a[..] })
+    }
+    Out.println("{kept[0].s:?}")
+}
+
+fn kept_error<E>(f: fn() fails E) -> Option<E> {
+    f() catch { e => return Some(move e) }
+    None
+}
+
+fn error_as_result()
+    needs Alloc, Out
+{
+    var kept: Vec<Option<At>> = []
+    {
+        let a = [1, 2, 3]
+        kept.push(kept_error(|| fail At { s: a[..] }))
+    }
+    Out.println("{kept.len}")
+}
+
+fn error_of_a_named_one()
+    needs Alloc, Out
+{
+    var kept: Vec<At> = []
+    {
+        let a = [1, 2, 3]
+        let f = || fail At { s: a[..] }
+        caught(|x| kept.push(x), f)
+    }
+    Out.println("{kept[0].s:?}")
+}
+
+fn called_by_name()
+    needs Alloc, Out
+{
+    var kept: Vec<[i64]> = []
+    {
+        let a = [1, 2, 3]
+        let f = |n: usize| {
+            if n > 0 { fail At { s: a[n..] } }
+            n
+        }
+        f(1) catch {
+            At { s } => {
+                kept.push(s)
+                0
+            }
+        }
+    }
+    Out.println("{kept:?}")
+}
+
+fn main() {}

@@ -1,0 +1,37 @@
+enum Bad {
+    Low,
+    High { by: i64 }
+}
+
+struct At { s: [i64] }
+
+fn caught<E>(f: fn() fails E, h: fn(E)) { f() catch { e => h(e) } }
+
+fn kept<E>(f: fn() fails E) -> Option<E> {
+    f() catch { e => return Some(move e) }
+    None
+}
+
+fn is_high(b: Bad) -> bool { b is High { .. } }
+
+fn low()
+    fails Bad
+{
+    fail Low
+}
+
+fn main()
+    needs Alloc, Out
+{
+    caught(|| fail Low, |x: Bad| Out.println("{is_high(x)}"))
+    caught(|| fail High { by: 3 }, |x| match x {
+        Low => Out.println("low"),
+        High { by } => Out.println("high by {by}"),
+    })
+    caught(low, |x| Out.println("{is_high(x)}"))
+    let a = [1, 2, 3]
+    let r: Option<At> = kept(|| fail At { s: a[1..] })
+    if r is Some(e) { Out.println("{e.s:?}") }
+    let none: Option<Bad> = kept(|| if a.len > 9 { fail Low })
+    Out.println("{none is None}")
+}

@@ -770,7 +770,8 @@ impl<'a> Fcx<'a> {
         match open {
             Some(v) => {
                 let set = Ty::error_set(&extra);
-                self.s.infer.unify(v, set);
+                let one = if let TyKind::ErrorSet([t]) = set.kind() { *t } else { set };
+                self.s.infer.unify(v, one);
             }
             None => {
                 hidden.extend_from_slice(&extra);

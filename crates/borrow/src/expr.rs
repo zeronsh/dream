@@ -203,7 +203,10 @@ impl<'a> Checker<'a> {
                 }
                 self.otherwise(value, ok, block)
             }
-            ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None, Set::EMPTY), None).0,
+            ExprKind::Closure(c) => {
+                let (v, err) = self.closure(e, c, None, (Callbacks::InTurn, None), None);
+                self.with_errors(v, err)
+            }
             ExprKind::Assign { place, .. } => self.assign(e, place, x.span),
             ExprKind::AssignOp { place, .. } => {
                 order::turns(self.b, e, &mut |_, turn, x| {

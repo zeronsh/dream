@@ -1,0 +1,34 @@
+fn feed<T>(f: fn(T), make: fn() -> T) { f(make()) }
+
+fn hand<T>(f: fn(move T), make: fn() -> T) { f(make()) }
+
+fn again<T>(x: T, f: fn(T) -> T) -> T { f(f(x)) }
+
+fn both<T>(xs: [T], f: fn(T) -> T, g: fn(T) -> T) {
+    for x in xs { g(f(g(f(x)))) }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let a = [1, 2, 3]
+    let b = [7]
+    var kept: Vec<[i64]> = []
+    feed(|x| kept.push(x), || a[1..])
+    Out.println("{again(b[..], |x| if x.len < 2 { a[..] } else { x[1..] }):?}")
+    both(
+        [b[..]],
+        |x| {
+            kept.push(x)
+            x
+        },
+        |x| if x.len == 1 { a[..2] } else { b[..] }
+    )
+    Out.println("{kept:?}")
+    var names: Vec<String> = []
+    hand(|move s| names.push(move s), || "a{1}")
+    Out.println("{names:?}")
+    let longest =
+        ["ab", "abcd", "c"].iter().fold("", |best, s| if s.len > best.len { s } else { best })
+    Out.println(longest)
+}
