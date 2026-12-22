@@ -31,7 +31,7 @@ fn compile(m: &Module, optimizing: bool) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
-        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
+        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
         let code = dream_codegen::compile(m, id, m.bodies[id].as_ref().unwrap(), &dream_codegen::Ctx { clobbers: &clobbers, ..Default::default() });
         done[id.0 as usize] = Some(code);
     }

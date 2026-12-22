@@ -21,7 +21,6 @@ pub use expand::expand;
 
 use dream_cpu::{Cpu, Features};
 use dream_ir::{FuncId, Function, Module};
-use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::asm::Asm;
 use dream_x64::obj::Code;
 use std::cell::RefCell;
@@ -31,14 +30,14 @@ use x64::{MFunc, X64, emit, timing::USED};
 pub use timing::LoopEstimate;
 
 pub struct Ctx<'a> {
-    pub clobbers: &'a (dyn Fn(FuncId) -> RegSet + Sync),
+    pub clobbers: &'a (dyn Fn(FuncId) -> Option<u64> + Sync),
     pub check: bool,
     pub cpu: &'a Cpu,
     pub withheld_registers: u32,
 }
 impl Default for Ctx<'_> {
     fn default() -> Self {
-        Ctx { clobbers: &|_| CALLER_SAVED, check: cfg!(debug_assertions), cpu: Cpu::baseline(), withheld_registers: 0 }
+        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), withheld_registers: 0 }
     }
 }
 

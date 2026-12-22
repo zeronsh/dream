@@ -1,6 +1,6 @@
 use crate::isel::*;
 use crate::mir::*;
-use super::{MInst, Op};
+use super::{MInst, Op, X64};
 use dream_ir::*;
 use dream_x64::abi::Reg;
 use dream_x64::asm::{Alu, Cond, vop};
@@ -27,7 +27,7 @@ fn chunks(n: u32) -> Vec<(u32, u32)> {
 
 const MEM_EFFECT: u8 = MInst::EFFECT | MInst::READS | MInst::WRITES;
 
-impl Isel<'_> {
+impl Isel<'_, X64> {
     fn load_chunk(&mut self, am: Am, size: u32) -> VReg {
         let flags = MInst::READS;
         if size >= 16 {

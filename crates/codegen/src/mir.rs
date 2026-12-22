@@ -1,7 +1,7 @@
 use dream_base::{IndexVec, List, Pool, Span, newtype_index};
 use dream_ir::{FuncId, GlobalId, TrapCode};
 
-pub use crate::machine::{Machine, Operation, Reg, RegSet};
+pub use crate::machine::{Machine, Place, Operation, Reg, RegSet};
 
 newtype_index!(pub struct VReg, "r");
 newtype_index!(pub struct MBlock, "m");

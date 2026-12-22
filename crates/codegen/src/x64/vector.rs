@@ -1,7 +1,7 @@
 use crate::isel::*;
 use crate::x64::scalar::part_bytes_exact;
 use crate::mir::*;
-use super::{MInst, Op};
+use super::{MInst, Op, X64};
 use crate::x64::timing::feature;
 use dream_cpu::Feature;
 use dream_ir::*;
@@ -78,7 +78,7 @@ fn logic(o: BinOp, a: u8, b: u8) -> Option<u8> {
     })
 }
 
-impl Isel<'_> {
+impl Isel<'_, X64> {
     fn has(&self, v: Vop) -> bool {
         let have = self.cx.cpu.features;
         have.has(Feature::Avx512vl) && feature(v).is_some_and(|f| have.has(f))

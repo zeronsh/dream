@@ -1,7 +1,7 @@
 use crate::isel::*;
 use crate::magic;
 use crate::mir::*;
-use super::{MInst, Op};
+use super::{MInst, Op, X64};
 use dream_ir::*;
 use dream_x64::abi::Reg;
 use dream_x64::asm::{Alu, Cond, Shift, Un1, vop};
@@ -21,8 +21,8 @@ pub struct Choice {
     e: VReg,
 }
 
-impl Isel<'_> {
-    pub fn inst(&mut self, i: InstId) {
+impl Isel<'_, X64> {
+    pub fn instruction(&mut self, i: InstId) {
         use Inst::*;
         let node = &self.f.insts[i];
         let r = node.first;

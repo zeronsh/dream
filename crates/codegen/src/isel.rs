@@ -1,11 +1,8 @@
 use crate::Ctx;
 use crate::mir::*;
-use crate::x64::{MFunc, MInst, Op};
 use dream_base::{BitSet, FxHashMap, IndexVec, List, Span};
-use dream_cpu::{Kind, Width};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
-use dream_x64::abi::{self, Place};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Am {
@@ -41,21 +38,41 @@ struct Built {
     succs: List<Succ>,
 }
 
-pub struct Isel<'a> {
+pub enum Jump {
+    Always(bool),
+    If,
+    Unless,
+}
+
+pub trait Select<M: Machine> {
+    fn inst(&mut self, i: InstId);
+    fn jump_on(&mut self, v: Value, pinned: bool) -> Jump;
+    fn jump_failed(&mut self);
+    fn jump_compared(&mut self, x: VReg, size: u8, k: Cc, c: i64);
+    fn jump_bit(&mut self, mask: u64, y: VReg);
+    fn switch_key(&mut self, v: Value, size: u8, x: VReg);
+    fn is_clean(&self, v: Value, size: u8) -> bool;
+    fn less(&mut self, size: u8, clean: bool, d: VReg, x: VReg, lo: i64);
+    fn store_out(&mut self, v: VReg, at: u32);
+    fn callee(&mut self, v: Value, in_memory: bool) -> Src;
+    fn load_callee(&mut self, d: VReg, am: Am);
+}
+
+pub struct Isel<'a, M: Machine> {
     pub m: &'a Module,
     pub f: &'a Function,
     pub cx: &'a Ctx<'a>,
-    pub out: MFunc,
+    pub out: MFunc<M>,
     vmap: Vec<VReg>,
     pub uses: Vec<u32>,
     local_use: Vec<u32>,
-    foldable: BitSet,
+    pub foldable: BitSet,
     inst_block: Vec<Block>,
     epoch: Vec<u32>,
     pos: Vec<u32>,
-    done: BitSet,
-    pub group: Vec<MInst>,
-    rev: Vec<MInst>,
+    pub done: BitSet,
+    pub group: Vec<MInst<M>>,
+    rev: Vec<MInst<M>>,
     consts: FxHashMap<(Remat, u8), VReg>,
     pub cur: Block,
     cur_epoch: u32,
@@ -70,13 +87,16 @@ pub struct Isel<'a> {
     cfg: Cfg,
 }
 
-pub fn select(m: &Module, f: &Function, cx: &Ctx) -> MFunc {
+pub fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> MFunc<M>
+where
+    for<'a> Isel<'a, M>: Select<M>,
+{
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     let order = contiguous_order(&cfg, &loops, f.blocks.len());
     let nv = f.values.len();
     let ni = f.insts.len();
-    let mut s = Isel {
+    let mut s: Isel<M> = Isel {
         m,
         f,
         cx,
@@ -151,9 +171,6 @@ pub fn parts_of(ty: Type) -> u32 {
 pub fn part_bytes(ty: Type) -> u8 {
     if ty.is_gpr() { 8 } else { ty.bytes().clamp(4, 32) as u8 }
 }
-fn reaches(offset: i32) -> bool {
-    offset.unsigned_abs() < 1 << 30
-}
 pub fn near(offset: i32) -> bool {
     (-(1 << 20)..1 << 24).contains(&offset)
 }
@@ -161,7 +178,10 @@ pub fn alu_size(ty: Type) -> u8 {
     if ty.scalar_bytes() == 8 { 8 } else { 4 }
 }
 
-impl<'a> Isel<'a> {
+impl<M: Machine> Isel<'_, M>
+where
+    Self: Select<M>,
+{
     fn scan(&mut self, order: &[Block]) {
         let f = self.f;
         let mut addrs = vec![];
@@ -208,7 +228,7 @@ impl<'a> Isel<'a> {
         }
     }
 
-    fn finish(mut self) -> MFunc {
+    fn finish(mut self) -> MFunc<M> {
         self.built.reverse();
         self.prune();
         let n = self.built.len();
@@ -394,7 +414,7 @@ impl<'a> Isel<'a> {
         self.vmap[v.0 as usize].is_some()
     }
 
-    pub fn push(&mut self, mut i: MInst, defs: &[Opnd], uses: &[Opnd]) {
+    pub fn push(&mut self, mut i: MInst<M>, defs: &[Opnd], uses: &[Opnd]) {
         i.ops = self.out.ops.len() as u32;
         i.ndefs = defs.len() as u8;
         i.nuses = uses.len() as u8;
@@ -403,8 +423,8 @@ impl<'a> Isel<'a> {
         self.out.ops.extend_from_slice(uses);
         self.group.push(i);
     }
-    pub fn push_mem(&mut self, mut i: MInst, defs: &[Opnd], uses: &[Opnd], am: Am) {
-        let mut u: [Opnd; 8] = [Opnd::reg(VReg::NONE); 8];
+    pub fn push_mem(&mut self, mut i: MInst<M>, defs: &[Opnd], uses: &[Opnd], am: Am) {
+        let mut u: [Opnd; 24] = [Opnd::reg(VReg::NONE); 24];
         let mut n = uses.len();
         u[..n].copy_from_slice(uses);
         let d = defs.len();
@@ -422,10 +442,10 @@ impl<'a> Isel<'a> {
         i.msym = am.sym;
         i.mtarget = am.target;
         i.disp = am.disp;
-        i.flags |= MInst::HAS_MEM;
+        i.flags |= MInst::<M>::HAS_MEM;
         self.push(i, defs, &u[..n]);
     }
-    pub fn push_rm(&mut self, i: MInst, defs: &[Opnd], uses: &[Opnd], rm: Src) {
+    pub fn push_rm(&mut self, i: MInst<M>, defs: &[Opnd], uses: &[Opnd], rm: Src) {
         match rm {
             Src::R(r) => {
                 let mut u = [Opnd::reg(VReg::NONE); 8];
@@ -468,195 +488,9 @@ impl<'a> Isel<'a> {
     pub fn load_foldable(&self, v: Value) -> bool {
         self.load_source(v).is_some()
     }
-    pub fn fold_load(&mut self, v: Value) -> Option<Am> {
-        let (i, p, off) = self.load_source(v)?;
-        self.done.insert(i.0 as usize);
-        Some(self.amode(p, off))
-    }
-
-    pub fn rm(&mut self, v: Value) -> Src {
-        match self.fold_load(v) {
-            Some(am) => Src::M(am),
-            None => Src::R(self.reg(v)),
-        }
-    }
-    pub fn rm_sized(&mut self, v: Value, size: u8) -> Src {
-        if self.ty(v).bytes() == size as u32 { self.rm(v) } else { Src::R(self.reg(v)) }
-    }
-    pub fn rmi_sized(&mut self, v: Value, size: u8) -> Src {
-        match self.imm32(v) {
-            Some(c) => Src::I(c),
-            None => self.rm_sized(v, size),
-        }
-    }
-
-    pub fn amode(&mut self, p: Value, off: i32) -> Am {
-        if !reaches(off) {
-            return self.plain(p, off);
-        }
-        let mut am = Am { disp: off, ..Am::NONE };
-        let mut v = p;
-        loop {
-            match self.def(v) {
-                Some(Inst::Addr { base, index, scale, disp }) if self.foldable.contains(v.0 as usize) && !self.needed(v) => {
-                    let Some(d) = am.disp.checked_add(disp).filter(|d| reaches(*d)) else { break };
-                    if index.is_none() {
-                        am.disp = d;
-                        v = base;
-                        continue;
-                    }
-                    if am.index.is_some() {
-                        break;
-                    }
-                    am.disp = d;
-                    self.scaled_index(&mut am, index, scale);
-                    v = base;
-                }
-                Some(Inst::SlotAddr(s, o)) if self.f.slots[s].align_log2 <= 4 => {
-                    let Some(d) = am.disp.checked_add(o).filter(|d| near(*d)) else { break };
-                    am.disp = d;
-                    am.sym = MSym::Slot;
-                    am.target = s.0;
-                    return am;
-                }
-                Some(Inst::GlobalAddr(g, o)) => {
-                    let Some(d) = am.disp.checked_add(o).filter(|d| near(*d)) else { break };
-                    am.disp = d;
-                    am.sym = MSym::Global;
-                    am.target = g.0;
-                    return am;
-                }
-                Some(Inst::Cast(CastOp::IntToPtr, _, x)) if self.iconst(x).is_none() => v = x,
-                _ => break,
-            }
-        }
-        am.base = Some(self.reg(v));
-        am
-    }
-
-    fn plain(&mut self, p: Value, off: i32) -> Am {
-        let b = self.reg(p);
-        if reaches(off) {
-            return Am::base(b, off);
-        }
-        let t = self.gpr();
-        self.lea(8, t, Am::base(b, off));
-        Am::base(t, 0)
-    }
-    pub fn amode_indexed(&mut self, base: Value, index: Value, scale: u32, disp: i32) -> Am {
-        let mut am = self.amode(base, disp);
-        if am.index.is_some() {
-            am = self.plain(base, disp);
-        }
-        self.scaled_index(&mut am, index, scale);
-        am
-    }
-    fn scaled_index(&mut self, am: &mut Am, mut idx: Value, scale: u32) {
-        let mut scale = scale as u64;
-        let symbolic = am.sym != MSym::None;
-        let displace = |c: i64, scale: u64, from: i32| {
-            let d = c.checked_mul(scale as i64)?.checked_add(from as i64)?;
-            i32::try_from(d).ok().filter(|d| if symbolic { near(*d) } else { reaches(*d) })
-        };
-        loop {
-            match self.def(idx) {
-                Some(Inst::Iconst(_, c)) => {
-                    if let Some(d) = displace(c, scale, am.disp) {
-                        am.disp = d;
-                        return;
-                    }
-                }
-                Some(Inst::Bin(BinOp::Add, a, b)) if self.single(idx) && !self.needed(idx) => {
-                    if let Some(d) = self.iconst(b).and_then(|c| displace(c, scale, am.disp)) {
-                        am.disp = d;
-                        idx = a;
-                        continue;
-                    }
-                }
-                Some(Inst::Bin(BinOp::Shl, a, b)) if !self.needed(idx) => {
-                    if let Some(k) = self.iconst(b).filter(|k| (0..=3).contains(k) && scale << k <= 8) {
-                        scale <<= k;
-                        idx = a;
-                        continue;
-                    }
-                }
-                _ => {}
-            }
-            break;
-        }
-        let r = self.index_reg(idx);
-        if matches!(scale, 1 | 2 | 4 | 8) {
-            am.index = Some(r);
-            am.scale = scale as u8;
-            return;
-        }
-        for m in [3u64, 5, 9] {
-            if scale % m == 0 && matches!(scale / m, 1 | 2 | 4 | 8) {
-                let t = self.gpr();
-                self.lea(8, t, Am { base: Some(r), index: Some(r), scale: (m - 1) as u8, ..Am::NONE });
-                am.index = Some(t);
-                am.scale = (scale / m) as u8;
-                return;
-            }
-        }
-        let t = self.gpr();
-        if scale.is_power_of_two() {
-            self.shift_imm(dream_x64::Shift::Shl, 8, t, r, scale.trailing_zeros() as u8);
-        } else if let Ok(c) = i32::try_from(scale) {
-            self.imul_imm(8, t, Src::R(r), c);
-        } else {
-            let c = self.int(scale as i64);
-            self.push(MInst::new(Op::Imul, 8), &[Opnd::tied(t, 3)], &[Opnd::reg(r), Opnd::reg(c)]);
-        }
-        am.index = Some(t);
-    }
-    fn index_reg(&mut self, idx: Value) -> VReg {
-        if let Some(Inst::Cast(CastOp::Zext, _, x)) = self.def(idx)
-            && !self.needed(idx)
-            && self.upper_zero(x)
-        {
-            return self.reg(x);
-        }
-        self.reg(idx)
-    }
-
-    pub fn upper_zero(&self, v: Value) -> bool {
-        let ty = self.ty(v);
-        let Some(op) = self.def(v) else { return false };
-        if ty == Type::I32 {
-            return match op {
-                Inst::Bin(..) | Inst::Load(..) | Inst::Select(..) | Inst::Iconst(..) | Inst::Ck(..) | Inst::Un(..) => true,
-                Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::FpToSi | CastOp::FpToUi, ..) => true,
-                _ => false,
-            };
-        }
-        match op {
-            Inst::Load(..) => !ty.is_vector() && ty != Type::I64,
-            Inst::Bin(BinOp::LShr | BinOp::UDiv | BinOp::URem, ..) => matches!(ty, Type::I8 | Type::I16),
-            Inst::Iconst(_, c) => c >= 0,
-            _ => false,
-        }
-    }
 
     pub fn copy(&mut self, d: VReg, s: VReg) {
-        self.push(MInst::new(Op::Copy, 8), &[Opnd::reg(d)], &[Opnd::reg(s)]);
-    }
-    pub fn lea(&mut self, size: u8, d: VReg, am: Am) {
-        let cpu = self.cx.cpu;
-        let slow = cpu.latency(Kind::Lea, Width::B16) > 2 * cpu.latency(Kind::Lea2, Width::B16);
-        if slow && am.sym == MSym::None && am.base.is_some() && am.index.is_some() && am.disp != 0 {
-            let t = self.gpr();
-            self.push_mem(MInst::new(Op::Lea, 8), &[Opnd::reg(t)], &[], Am { disp: 0, ..am });
-            return self.push_mem(MInst::new(Op::Lea, size), &[Opnd::reg(d)], &[], Am::base(t, am.disp));
-        }
-        self.push_mem(MInst::new(Op::Lea, size), &[Opnd::reg(d)], &[], am);
-    }
-    pub fn shift_imm(&mut self, k: dream_x64::Shift, size: u8, d: VReg, s: VReg, n: u8) {
-        let i = MInst { sub: k as u8, imm: n as i32, ..MInst::new(Op::ShiftImm, size) };
-        self.push(i, &[Opnd::tied(d, 1)], &[Opnd::reg(s)]);
-    }
-    pub fn imul_imm(&mut self, size: u8, d: VReg, s: Src, c: i32) {
-        self.push_rm(MInst { imm: c, ..MInst::new(Op::ImulImm, size) }, &[Opnd::reg(d)], &[], s);
+        self.push(MInst::new(M::Op::COPY, 8), &[Opnd::reg(d)], &[Opnd::reg(s)]);
     }
     pub fn trap_if(&mut self, c: u8, code: TrapCode) {
         if c == cc::FALSE {
@@ -665,7 +499,7 @@ impl<'a> Isel<'a> {
         let span = if self.at == u32::MAX { Span::NONE } else { self.out.spans[self.at as usize] };
         self.out.traps.push((code, span));
         let t = self.out.traps.len() as i32 - 1;
-        self.push(MInst { sub: c, imm: t, flags: MInst::EFFECT, ..MInst::new(Op::TrapIf, 8) }, &[], &[]);
+        self.push(MInst { sub: c, imm: t, flags: MInst::<M>::EFFECT, ..MInst::new(M::Op::TRAP_IF, 8) }, &[], &[]);
     }
 
     fn flush(&mut self) {
@@ -795,7 +629,7 @@ impl<'a> Isel<'a> {
 
     fn entry(&mut self) {
         let f = self.f;
-        let asg = abi::args(&f.sig.params);
+        let asg = M::args(&f.sig.params);
         self.out.in_args = asg.stack;
         let mut defs = vec![];
         for ((&p, pl), sp) in f.blocks[Function::ENTRY].params.iter().zip(&asg.places).zip(&f.sig.params) {
@@ -812,7 +646,7 @@ impl<'a> Isel<'a> {
                 Place::Stack(o) => self.out.in_homes.push((v, o)),
             }
         }
-        self.push(MInst { flags: MInst::EFFECT, ..MInst::new(Op::Args, 8) }, &defs, &[]);
+        self.push(MInst { flags: MInst::<M>::EFFECT, ..MInst::new(M::Op::ARGS, 8) }, &defs, &[]);
     }
 
     fn succ_args(&mut self, from: Block, t: Target, lead: &[VReg], out: &mut Vec<VReg>) {
@@ -900,7 +734,7 @@ impl<'a> Isel<'a> {
             Term::Jump(t) => {
                 let s = self.succ(b, t, &[], 1.0);
                 self.sink_increments(t);
-                self.push(MInst::new(Op::Jmp, 8), &[], &[]);
+                self.push(MInst::new(M::Op::JMP, 8), &[], &[]);
                 self.out.succs.extend([s])
             }
             Term::Br { cond, then, els, hint } => {
@@ -924,8 +758,8 @@ impl<'a> Isel<'a> {
             }
             Term::Invoke { callee, args, ok, err } => {
                 let sig = self.m.callee_sig(callee);
-                let ok_p = abi::rets(&sig.rets);
-                let err_p = abi::rets(sig.errs.as_ref().unwrap());
+                let ok_p = M::rets(&sig.rets);
+                let err_p = M::rets(sig.errs.as_ref().unwrap());
                 let mut defs: Vec<Opnd> = vec![];
                 let mut lead = |s: &mut Self, tys: &[Type], places: &[Place], t: Target| -> Vec<VReg> {
                     let mut out = vec![];
@@ -956,7 +790,7 @@ impl<'a> Isel<'a> {
                 let se = self.succ(b, err, &le, 0.005);
                 let so = self.succ(b, ok, &lo, 0.995);
                 self.call(callee, args, &defs);
-                self.push(MInst { sub: dream_x64::Cond::B as u8, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
+                self.jump_failed();
                 self.out.succs.extend([se, so])
             }
             Term::TailCall(c, args) => {
@@ -967,11 +801,11 @@ impl<'a> Isel<'a> {
                 let span = f.blocks[b].term_span;
                 self.out.traps.push((code, span));
                 let t = self.out.traps.len() as i32 - 1;
-                self.push(MInst { imm: t, flags: MInst::EFFECT, ..MInst::new(Op::Trap, 8) }, &[], &[]);
+                self.push(MInst { imm: t, flags: MInst::<M>::EFFECT, ..MInst::new(M::Op::TRAP, 8) }, &[], &[]);
                 List::EMPTY
             }
             Term::Unreachable => {
-                self.push(MInst::new(Op::Unreachable, 8), &[], &[]);
+                self.push(MInst::new(M::Op::UNREACHABLE, 8), &[], &[]);
                 List::EMPTY
             }
         }
@@ -1002,21 +836,15 @@ impl<'a> Isel<'a> {
             let (t, e) = if and { (Succ { prob: t.prob, ..rest }, e) } else { (t, Succ { prob: e.prob, ..rest }) };
             return self.branch(x, t, e);
         }
-        let selects = if self.pinned { vec![] } else { self.sink_selects(v) };
-        let mut c = self.cond(v);
-        for s in selects {
-            self.select_by(c, s);
+        match self.jump_on(v, self.pinned) {
+            Jump::Always(yes) => {
+                self.push(MInst::new(M::Op::JMP, 8), &[], &[]);
+                let s = if yes { st } else { se };
+                return self.out.succs.extend([Succ { prob: 1.0, ..s }]);
+            }
+            Jump::If => {}
+            Jump::Unless => std::mem::swap(&mut st, &mut se),
         }
-        if c == cc::TRUE || c == cc::FALSE {
-            self.push(MInst::new(Op::Jmp, 8), &[], &[]);
-            let s = if c == cc::TRUE { st } else { se };
-            return self.out.succs.extend([Succ { prob: 1.0, ..s }]);
-        }
-        if c == cc::EQ_ORD {
-            c = cc::NE_UNO;
-            std::mem::swap(&mut st, &mut se);
-        }
-        self.push(MInst { sub: c, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
         self.out.succs.extend([st, se])
     }
 
@@ -1024,7 +852,7 @@ impl<'a> Isel<'a> {
         let f = self.f;
         let vals = &f.vals[l];
         let tys: Vec<Type> = vals.iter().map(|v| self.ty(*v)).collect();
-        let pl = abi::rets(&tys);
+        let pl = M::rets(&tys);
         let mut uses = vec![];
         for (&v, p) in vals.iter().zip(&pl.places) {
             let Place::Reg(r) = *p else { unreachable!() };
@@ -1032,13 +860,13 @@ impl<'a> Isel<'a> {
             let x = self.reg(v);
             uses.push(Opnd::fixed(x, r));
         }
-        self.push(MInst { sub: mode, ..MInst::new(Op::Ret, 8) }, &[], &uses);
+        self.push(MInst { sub: mode, ..MInst::new(M::Op::RET, 8) }, &[], &uses);
     }
 
-    fn call_uses(&mut self, callee: Callee, args: List<Value>) -> (Vec<Opnd>, MInst, Option<Src>, Vec<(VReg, u32)>, u32) {
+    fn call_uses(&mut self, callee: Callee, args: List<Value>) -> (Vec<Opnd>, MInst<M>, Option<Src>, Vec<(VReg, u32)>, u32) {
         let f = self.f;
         let sig = self.m.callee_sig(callee);
-        let asg = abi::args(&sig.params);
+        let asg = M::args(&sig.params);
         let mut uses = vec![];
         let mut stack = vec![];
         for (&v, p) in f.vals[args].iter().zip(&asg.places) {
@@ -1050,27 +878,21 @@ impl<'a> Isel<'a> {
             }
         }
         let clobbers = match callee {
-            Callee::Func(id) => RegSet((self.cx.clobbers)(id).bits()),
-            Callee::Indirect(..) => RegSet(abi::CALLER_SAVED.bits()),
+            Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::CALLER_SAVED, RegSet),
+            Callee::Indirect(..) => M::CALLER_SAVED,
         };
         self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, });
         let imm = self.out.calls.len() as i32 - 1;
-        let i = MInst { imm, flags: MInst::EFFECT | MInst::READS | MInst::WRITES, ..MInst::new(Op::Call, 8) };
+        let i = MInst { imm, flags: MInst::<M>::EFFECT | MInst::<M>::READS | MInst::<M>::WRITES, ..MInst::new(M::Op::CALL, 8) };
         let ind = match callee {
             Callee::Func(_) => None,
-            Callee::Indirect(v, _) => Some(if stack.is_empty() { self.rm(v) } else { Src::R(self.reg(v)) }),
+            Callee::Indirect(v, _) => Some(self.callee(v, stack.is_empty())),
         };
         (uses, i, ind, stack, asg.stack)
     }
     fn store_args(&mut self, stack: &[(VReg, u32)]) {
         for &(v, o) in stack {
-            let am = Am { sym: MSym::Out, disp: o as i32, ..Am::NONE };
-            let bytes = self.out.vregs[v].bytes;
-            if self.out.class(v) == Class::Gpr {
-                self.push_mem(MInst { flags: MInst::WRITES | MInst::EFFECT, ..MInst::new(Op::Store, 8) }, &[], &[Opnd::reg(v)], am);
-            } else {
-                self.vstore_bytes(v, bytes, am);
-            }
+            self.store_out(v, o);
         }
     }
     pub fn call(&mut self, callee: Callee, args: List<Value>, defs: &[Opnd]) {
@@ -1080,11 +902,11 @@ impl<'a> Isel<'a> {
         match ind {
             None => self.push(i, defs, &uses),
             Some(Src::M(am)) => {
-                i.op = Op::CallInd;
-                self.push_call_mem(i, defs, uses, am);
+                i.op = M::Op::CALL_IND;
+                self.push_mem(i, defs, &uses, am);
             }
             Some(Src::R(r)) => {
-                i.op = Op::CallInd;
+                i.op = M::Op::CALL_IND;
                 let mut uses = uses;
                 uses.push(Opnd::mem_ok(r));
                 self.push(i, defs, &uses);
@@ -1092,32 +914,15 @@ impl<'a> Isel<'a> {
             Some(Src::I(_)) => unreachable!(),
         }
     }
-    fn push_call_mem(&mut self, mut i: MInst, defs: &[Opnd], mut uses: Vec<Opnd>, am: Am) {
-        let d = defs.len();
-        if let Some(b) = am.base {
-            i.mbase = (d + uses.len()) as u8;
-            uses.push(Opnd::reg(b));
-        }
-        if let Some(x) = am.index {
-            i.mindex = (d + uses.len()) as u8;
-            uses.push(Opnd::reg(x));
-        }
-        i.mscale = am.scale;
-        i.msym = am.sym;
-        i.mtarget = am.target;
-        i.disp = am.disp;
-        i.flags |= MInst::HAS_MEM;
-        self.push(i, defs, &uses);
-    }
     fn tail_call(&mut self, callee: Callee, args: List<Value>) {
         let sig = self.m.callee_sig(callee);
-        let need = abi::args(&sig.params).stack;
+        let need = M::args(&sig.params).stack;
         let f = self.f;
         let own = f.sig.params.iter().position(|p| p.has(Param::CTX)).map(|k| f.blocks[Function::ENTRY].params[k]);
         let other_context = sig.params.iter().zip(&f.vals[args]).any(|(p, v)| p.has(Param::CTX) && Some(*v) != own);
-        if other_context || need > abi::args(&f.sig.params).stack {
-            let rets = abi::rets(&sig.rets);
-            let errs = sig.errs.as_ref().map(|e| abi::rets(e));
+        if other_context || need > M::args(&f.sig.params).stack {
+            let rets = M::rets(&sig.rets);
+            let errs = sig.errs.as_ref().map(|e| M::rets(e));
             let mut defs: Vec<Opnd> = vec![];
             let all = sig.rets.iter().zip(&rets.places).chain(sig.errs.iter().flatten().zip(errs.iter().flat_map(|e| &e.places)));
             for (&ty, p) in all {
@@ -1135,7 +940,7 @@ impl<'a> Isel<'a> {
             }
             self.call(callee, args, &defs);
             let mode = if self.out.fallible { 3 } else { 0 };
-            self.push(MInst { sub: mode, ..MInst::new(Op::Ret, 8) }, &[], &defs);
+            self.push(MInst { sub: mode, ..MInst::new(M::Op::RET, 8) }, &[], &defs);
             return;
         }
         let (mut uses, mut i, ind, stack, size) = self.call_uses(callee, args);
@@ -1144,26 +949,26 @@ impl<'a> Isel<'a> {
             self.store_args(&stack);
         }
         i.disp = size as i32;
-        i.op = Op::TailCall;
+        i.op = M::Op::TAIL_CALL;
         if let Some(s) = ind {
-            i.op = Op::TailCallInd;
+            i.op = M::Op::TAIL_CALL_IND;
             let r = match s {
                 Src::R(r) => r,
                 Src::M(am) => {
                     let t = self.gpr();
-                    self.push_mem(MInst { flags: MInst::READS, ..MInst::new(Op::Load, 8) }, &[Opnd::reg(t)], &[], am);
+                    self.load_callee(t, am);
                     t
                 }
                 Src::I(_) => unreachable!(),
             };
-            uses.push(Opnd::fixed(r, abi::Reg::RAX));
+            uses.push(Opnd::fixed(r, M::TAIL_TARGET));
         }
         self.push(i, &[], &uses);
     }
 
     pub fn call_inst(&mut self, i: InstId, callee: Callee, args: List<Value>) {
         let sig = self.m.callee_sig(callee);
-        let pl = abi::rets(&sig.rets);
+        let pl = M::rets(&sig.rets);
         let mut defs = vec![];
         for (v, p) in self.f.insts[i].results().zip(&pl.places) {
             let Place::Reg(r) = *p else { unreachable!() };
@@ -1173,11 +978,6 @@ impl<'a> Isel<'a> {
             }
         }
         self.call(callee, args, &defs);
-    }
-
-    fn jcc_block(&mut self, c: u8, a: Succ, b: Succ) -> MBlock {
-        self.push(MInst { sub: c, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
-        self.extra_block(&[a, b])
     }
 
     fn switch(&mut self, b: Block, val: Value, cases: List<(i64, Target)>, default: Target) -> List<Succ> {
@@ -1197,29 +997,19 @@ impl<'a> Isel<'a> {
         cs.sort_by_key(|c| c.0);
         cs.dedup_by_key(|c| c.0);
         if cs.is_empty() {
-            self.push(MInst::new(Op::Jmp, 8), &[], &[]);
+            self.push(MInst::new(M::Op::JMP, 8), &[], &[]);
             return self.out.succs.extend([d]);
         }
         let x = self.gpr();
         let size = alu_size(ty);
-        let clean = size != 4 || ty.bytes() < 4 || self.upper_zero(val);
+        let clean = self.is_clean(val, size);
         let root = self.switch_tree(x, clean, size, &cs, d);
         let mut pre = std::mem::take(&mut self.group);
-        self.sext_to(val, size, x);
+        self.switch_key(val, size, x);
         self.group.append(&mut pre);
         root
     }
 
-    fn cmp_imm(&mut self, x: VReg, size: u8, c: i64) {
-        if c == 0 {
-            self.push(MInst::new(Op::Test, size), &[], &[Opnd::reg(x), Opnd::reg(x)]);
-        } else if let Ok(c) = i32::try_from(c) {
-            self.push(MInst { imm: c, flags: MInst::HAS_IMM, ..MInst::new(Op::CmpImm, size) }, &[], &[Opnd::reg(x)]);
-        } else {
-            let k = self.int(c);
-            self.push(MInst::new(Op::Cmp, size), &[], &[Opnd::reg(x), Opnd::reg(k)]);
-        }
-    }
     fn switch_tree(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ) -> List<Succ> {
         let n = cs.len();
         let lo = cs[0].0;
@@ -1230,12 +1020,11 @@ impl<'a> Isel<'a> {
             els.prob = 0.5;
             for k in (1..n).rev() {
                 let s = Succ { prob: 0.5, ..cs[k].1 };
-                self.cmp_imm(x, size, cs[k].0);
-                let e = self.jcc_block(dream_x64::Cond::E as u8, s, Succ { prob: 0.5, ..els });
+                self.jump_compared(x, size, Cc::Eq, cs[k].0);
+                let e = self.extra_block(&[s, Succ { prob: 0.5, ..els }]);
                 els = Succ { block: e, args: List::EMPTY, prob: 0.5 };
             }
-            self.cmp_imm(x, size, cs[0].0);
-            self.push(MInst { sub: dream_x64::Cond::E as u8, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
+            self.jump_compared(x, size, Cc::Eq, cs[0].0);
             return self.out.succs.extend([Succ { prob: 0.5, ..cs[0].1 }, Succ { prob: 0.5, ..els }]);
         }
         let distinct = {
@@ -1247,12 +1036,10 @@ impl<'a> Isel<'a> {
         if span < 64 && distinct.len() == 1 {
             let y = self.gpr();
             let mask = cs.iter().fold(0u64, |m, c| m | 1 << (c.0 - lo));
-            let m = self.int(mask as i64);
-            self.push(MInst::new(Op::Bt, 8), &[], &[Opnd::reg(m), Opnd::reg(y)]);
-            let inner = self.jcc_block(dream_x64::Cond::B as u8, Succ { prob: 0.7, ..cs[0].1 }, Succ { prob: 0.3, ..d });
-            self.sub_const(size, clean, y, x, lo);
-            self.cmp_imm(y, size, span as i64);
-            self.push(MInst { sub: dream_x64::Cond::A as u8, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
+            self.jump_bit(mask, y);
+            let inner = self.extra_block(&[Succ { prob: 0.7, ..cs[0].1 }, Succ { prob: 0.3, ..d }]);
+            self.less(size, clean, y, x, lo);
+            self.jump_compared(y, size, Cc::Ugt, span as i64);
             return self.out.succs.extend([Succ { prob: p(1), ..d }, Succ { block: inner, args: List::EMPTY, prob: 1.0 - p(1) }]);
         }
         if span < 2 * n as u128 + 8 {
@@ -1269,11 +1056,10 @@ impl<'a> Isel<'a> {
             }
             let each = 1.0 / ts.len() as f32;
             ts.iter_mut().for_each(|s| s.prob = each);
-            self.push(MInst::new(Op::Table, 8), &[], &[Opnd::reg(y)]);
+            self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
             let table = self.extra_block(&ts);
-            self.sub_const(size, clean, y, x, lo);
-            self.cmp_imm(y, size, span as i64);
-            self.push(MInst { sub: dream_x64::Cond::A as u8, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
+            self.less(size, clean, y, x, lo);
+            self.jump_compared(y, size, Cc::Ugt, span as i64);
             return self.out.succs.extend([Succ { prob: p(1), ..d }, Succ { block: table, args: List::EMPTY, prob: 1.0 - p(1) }]);
         }
         let mid = n / 2;
@@ -1283,22 +1069,7 @@ impl<'a> Isel<'a> {
         let right = self.switch_tree(x, clean, size, &cs[mid..], d);
         let rs: Vec<Succ> = self.out.succs[right].to_vec();
         let r = self.extra_block(&rs);
-        self.cmp_imm(x, size, cs[mid].0);
-        self.push(MInst { sub: dream_x64::Cond::L as u8, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
+        self.jump_compared(x, size, Cc::Slt, cs[mid].0);
         self.out.succs.extend([Succ { block: l, args: List::EMPTY, prob: 0.5 }, Succ { block: r, args: List::EMPTY, prob: 0.5 }])
-    }
-    fn sub_const(&mut self, size: u8, clean: bool, d: VReg, x: VReg, lo: i64) {
-        match i32::try_from(lo.wrapping_neg()) {
-            Ok(0) if !clean => self.mov32(d, x),
-            Ok(0) => self.copy(d, x),
-            Ok(c) => self.add_imm(size, d, x, c),
-            Err(_) => {
-                let k = self.int(lo.wrapping_neg());
-                self.push(MInst::new(Op::Add, size), &[Opnd::reg(d)], &[Opnd::reg(x), Opnd::reg(k)]);
-            }
-        }
-    }
-    pub fn add_imm(&mut self, size: u8, d: VReg, s: VReg, c: i32) {
-        self.push(MInst { imm: c, flags: MInst::HAS_IMM, ..MInst::new(Op::AddImm, size) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);
     }
 }

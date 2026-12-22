@@ -1,3 +1,4 @@
+mod address;
 pub mod emit;
 pub mod memory;
 mod scalar;
@@ -5,8 +6,9 @@ mod shuffle;
 pub mod timing;
 pub mod vector;
 
-use crate::machine::{Effects, Machine, Operation, Reg, RegSet};
+use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
 use dream_cpu::{Cost, Cpu};
+use dream_ir::{Param, Type};
 use dream_x64::abi::{self, Reg as R};
 use dream_x64::asm::{Vop, vop};
 
@@ -111,6 +113,9 @@ impl Operation for Op {
     const JCC: Op = Op::Jcc;
     const TABLE: Op = Op::Table;
     const RET: Op = Op::Ret;
+    const TRAP: Op = Op::Trap;
+    const TRAP_IF: Op = Op::TrapIf;
+    const UNREACHABLE: Op = Op::Unreachable;
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -124,6 +129,13 @@ const fn regs<const N: usize>(rs: [R; N]) -> [Reg; N] {
         i += 1;
     }
     out
+}
+
+fn place(p: abi::Place) -> Place {
+    match p {
+        abi::Place::Reg(r) => Place::Reg(r.into()),
+        abi::Place::Stack(at) => Place::Stack(at),
+    }
 }
 
 impl Machine for X64 {
@@ -140,9 +152,21 @@ impl Machine for X64 {
     const CTX: Reg = Reg(abi::CTX.0);
     const STACK: Reg = Reg(R::RSP.0);
     const COPY_TEMP: Reg = Reg(R::v(15).0);
+    const TAIL_TARGET: Reg = Reg(R::RAX.0);
     const PRESSURE: [u32; 2] = [14, 16];
     fn name(r: Reg) -> String {
         format!("{:?}", R(r.0))
+    }
+    fn args(params: &[Param]) -> Assignment {
+        let mut a = abi::Assigner::default();
+        let places = params.iter().map(|p| place(a.arg(p))).collect();
+        Assignment { places, stack: a.stack_bytes() }
+    }
+    fn rets(tys: &[Type]) -> Assignment {
+        let mut a = abi::Assigner::default();
+        let places = tys.iter().map(|t| place(a.ret(*t))).collect();
+        assert_eq!(a.stack, 0, "too many results for registers");
+        Assignment { places, stack: 0 }
     }
     fn reads_flags(i: &MInst) -> bool {
         matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || i.op == Op::Alu && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3

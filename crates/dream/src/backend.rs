@@ -10,7 +10,6 @@ use dream_opt::ipo::schedule::{bottom_up, bottom_up_some};
 use dream_opt::kept::Again;
 use dream_store::{FunctionKey, Store, decode_code, encode_code};
 use dream_validate::{Machine, Report};
-use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::obj::Code;
 use std::sync::OnceLock;
 
@@ -51,12 +50,11 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
     code.resize_with(n, || None);
     let old = &*code;
     let done: Vec<OnceLock<Option<Code>>> = (0..n).map(|_| OnceLock::new()).collect();
-    let before = |f: FuncId| old[f.0 as usize].as_ref().map(|c| RegSet::from_bits(c.clobbers));
-    let now = |f: FuncId| match done[f.0 as usize].get()? {
-        Some(c) => Some(RegSet::from_bits(c.clobbers)),
+    let before = |f: FuncId| old[f.0 as usize].as_ref().map(|c| c.clobbers);
+    let clobbers = |f: FuncId| match done[f.0 as usize].get()? {
+        Some(c) => Some(c.clobbers),
         None => before(f),
     };
-    let clobbers = |f: FuncId| now(f).unwrap_or(CALLER_SAVED);
     let Again { finished, places, resigned, .. } = again;
     let components = again.components();
     let same_input = |i: usize| kept.finished().get(i) == Some(&finished[i]) && kept.places().get(i) == Some(&places[i]) && old[i].is_some();
@@ -76,7 +74,7 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
         let mut anew = false;
         for &id in components.members(c) {
             let i = id.0 as usize;
-            let same = |g: FuncId| !resigned.contains(g.0 as usize) && (components.members(c).contains(&g) || now(g) == before(g));
+            let same = |g: FuncId| !resigned.contains(g.0 as usize) && (components.members(c).contains(&g) || clobbers(g) == before(g));
             if !anew && same_input(i) && kept.calls(finished[i]).iter().all(|g| same(FuncId(*g))) {
                 let _ = done[i].set(None);
                 continue;
@@ -100,10 +98,10 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
     changed
 }
 
-fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(FuncId) -> RegSet + Sync)) -> Code + Sync) -> Vec<Option<Code>> {
+fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(FuncId) -> Option<u64> + Sync)) -> Code + Sync) -> Vec<Option<Code>> {
     let components = CallGraph::build(module).components();
     let done: Vec<OnceLock<Code>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
-    let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(OnceLock::get).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
+    let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(OnceLock::get).map(|c| c.clobbers);
     bottom_up(&components, |c| {
         for &id in components.members(c) {
             let f = module.bodies[id].as_ref().expect("components list functions with bodies");
@@ -120,9 +118,9 @@ fn tuned_for(cpu: &Cpu) -> u64 {
     h.finish().0
 }
 
-fn cached(module: &Module, f: &Function, cpu: &Cpu, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> RegSet + Sync), generate: impl FnOnce() -> Code) -> Code {
+fn cached(module: &Module, f: &Function, cpu: &Cpu, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> Option<u64> + Sync), generate: impl FnOnce() -> Code) -> Code {
     let Some(store) = store else { return generate() };
-    let key = FunctionKey::new(module, f, tuned_for(cpu), |callee| clobbers(callee).0 as u64);
+    let key = FunctionKey::new(module, f, tuned_for(cpu), |callee| clobbers(callee).unwrap_or(u64::MAX));
     if let Some(code) = store.get(key.key).and_then(|data| decode_code(data, &key)) {
         return code;
     }
@@ -144,19 +142,20 @@ mod tests {
         )
         .unwrap();
         let id = |name: &str| module.decls.ids().find(|f| &*module.decls[*f].name == name).unwrap();
-        let own = |f: FuncId| RegSet(1 << (20 + f.0));
+        let own = |f: FuncId| 1u64 << f.0;
+        const UNKNOWN: u64 = 1 << 63;
         let callees = [(id("top"), vec![id("middle"), id("loop_a")]), (id("middle"), vec![id("leaf")]), (id("leaf"), vec![]), (id("loop_a"), vec![id("loop_b")]), (id("loop_b"), vec![id("loop_a")])];
         for _ in 0..50 {
             let code = callees_first(&module, |f, _, clobbers| {
                 let below = &callees.iter().find(|c| c.0 == f).unwrap().1;
-                Code { clobbers: below.iter().fold(own(f), |all, c| all.union(clobbers(*c))).bits(), ..Code::default() }
+                Code { clobbers: below.iter().fold(own(f), |all, c| all | clobbers(*c).unwrap_or(UNKNOWN)), ..Code::default() }
             });
-            let of = |name: &str| code[id(name).0 as usize].as_ref().map(|c| RegSet::from_bits(c.clobbers)).unwrap();
+            let of = |name: &str| code[id(name).0 as usize].as_ref().unwrap().clobbers;
             assert_eq!(of("leaf"), own(id("leaf")));
-            assert_eq!(of("middle"), own(id("middle")).union(of("leaf")));
-            assert_eq!(of("loop_a"), CALLER_SAVED.union(own(id("loop_a"))));
-            assert_eq!(of("loop_b"), of("loop_a").union(own(id("loop_b"))));
-            assert_eq!(of("top"), own(id("top")).union(of("middle")).union(of("loop_a")));
+            assert_eq!(of("middle"), own(id("middle")) | of("leaf"));
+            assert_eq!(of("loop_a"), UNKNOWN | own(id("loop_a")));
+            assert_eq!(of("loop_b"), of("loop_a") | own(id("loop_b")));
+            assert_eq!(of("top"), own(id("top")) | of("middle") | of("loop_a"));
         }
     }
 }

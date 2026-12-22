@@ -9,7 +9,6 @@ use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_d
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{FuncId, Module};
 use dream_opt::ipo::CallGraph;
-use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::obj::Code;
 use dream_validate::{Machine, Report};
 use std::sync::LazyLock;
@@ -38,7 +37,7 @@ pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
-        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
+        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
         let body = m.bodies[id].as_ref().unwrap();
         let code = if debug(id) { dream_fast::compile(m, id, body) } else { compile(m, id, body, &Ctx { clobbers: &clobbers, check: true, cpu, withheld_registers }) };
         done[id.0 as usize] = Some(code);

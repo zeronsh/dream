@@ -1,6 +1,6 @@
 use crate::isel::*;
 use crate::mir::*;
-use super::{MInst, Op};
+use super::{MInst, Op, X64};
 use dream_ir::*;
 use dream_x64::asm::{Vop, vop};
 
@@ -24,7 +24,7 @@ fn imm4(el: &[Pick]) -> u8 {
     el.iter().take(4).enumerate().fold(0, |a, (k, p)| a | (p.map_or(k as u8, |p| p.1) & 3) << (2 * k))
 }
 
-impl Isel<'_> {
+impl Isel<'_, X64> {
     pub fn shuffle(&mut self, r: Value, a: Value, b: Value, m: ConstId) {
         let ty = self.ty(a);
         if !self.needed(a)

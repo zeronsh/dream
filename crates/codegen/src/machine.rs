@@ -1,5 +1,6 @@
 use crate::mir::MInst;
 use dream_cpu::{Cost, Cpu};
+use dream_ir::{Param, Type};
 use std::fmt::Debug;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
@@ -48,6 +49,16 @@ impl RegSet {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Reg(Reg),
+    Stack(u32),
+}
+pub struct Assignment {
+    pub places: Vec<Place>,
+    pub stack: u32,
+}
+
 pub trait Operation: Copy + PartialEq + Debug + 'static {
     const COPY: Self;
     const ARGS: Self;
@@ -61,6 +72,9 @@ pub trait Operation: Copy + PartialEq + Debug + 'static {
     const JCC: Self;
     const TABLE: Self;
     const RET: Self;
+    const TRAP: Self;
+    const TRAP_IF: Self;
+    const UNREACHABLE: Self;
     fn is_call(self) -> bool {
         self == Self::CALL || self == Self::CALL_IND
     }
@@ -92,8 +106,11 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const CTX: Reg;
     const STACK: Reg;
     const COPY_TEMP: Reg;
+    const TAIL_TARGET: Reg;
     const PRESSURE: [u32; 2];
     fn name(r: Reg) -> String;
+    fn args(params: &[Param]) -> Assignment;
+    fn rets(tys: &[Type]) -> Assignment;
     fn reads_flags(i: &MInst<Self>) -> bool;
     fn writes_flags(i: &MInst<Self>) -> bool;
     fn is_term(i: &MInst<Self>) -> bool;
