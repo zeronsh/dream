@@ -3,9 +3,6 @@ address std.alloc.Arena.pos by std/alloc.dream
 address std.alloc.Fixed.used by std/alloc.dream
 address std.alloc.Heap.large by std/alloc.dream
 address std.alloc.Heap.lists by std/alloc.dream
-address std.btree.Layout.children by std/btree.dream
-address std.btree.Layout.count by std/btree.dream
-address std.btree.Layout.values by std/btree.dream
 address std.fakenet.World.boxes by std/fakenet.dream
 address std.fakenet.World.doors by std/fakenet.dream
 address std.fakenet.World.pipes by std/fakenet.dream
