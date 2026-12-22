@@ -1297,6 +1297,92 @@ impl Gen<'_> {
         self.open(exit);
         true
     }
+    fn dispatch(&mut self, depth: usize) -> bool {
+        let room = self.c.dynamic.saturating_sub(self.cost) / self.mult;
+        if room < 120 {
+            return true;
+        }
+        let (n, bound) = self.trip_count((room / 60).clamp(2, 24));
+        let accs: Vec<Type> = (0..self.r.range(1, 3)).map(|_| self.any_ty()).collect();
+        let head = self.block_with(&[&[Type::I64][..], &accs].concat());
+        let (body, latch, exit) = (self.f.add_block(), self.block_with(&accs), self.block_with(&accs));
+        let mut a = vec![self.iconst(Type::I64, 0)];
+        a.extend(self.args(&accs));
+        self.b().jump(head, &a);
+        let mark = self.vals.len();
+        let outer = self.mult;
+        self.mult = outer * (bound + 1);
+        self.open(head);
+        let i = self.f.blocks[head].params[0];
+        self.bounds.insert(i, (bound, true));
+        let c = self.raw(Inst::Cmp(Cc::Ult, i, n));
+        let state = self.f.blocks[head].params[1..].to_vec();
+        self.b().br(c, body, &[], exit, &state);
+        self.cur = body;
+        let ty = self.r.pick(&[Type::I8, Type::I8, Type::I16, Type::I32, Type::I64]);
+        let (odd, any) = (self.iconst(Type::I64, 0x9e37_79b9_7f4a_7c15u64 as i64), self.val(Type::I64));
+        let mixed = self.raw(Inst::Bin(BinOp::Mul, i, odd));
+        let mixed = self.raw(Inst::Bin(BinOp::Xor, mixed, any));
+        let shift = self.iconst(Type::I64, 32);
+        let mixed = self.raw(Inst::Bin(BinOp::LShr, mixed, shift));
+        let word = if ty == Type::I64 { mixed } else { self.raw(Inst::Cast(CastOp::Trunc, ty, mixed)) };
+        let most = self.r.pick(&[7, 15, 15, 31, 127]);
+        let mask = self.iconst(ty, most);
+        let key = if ty == Type::I8 && self.r.chance(30) { word } else { self.raw(Inst::Bin(BinOp::And, word, mask)) };
+        let one = self.iconst(Type::I64, 1);
+        let next = self.raw(Inst::Bin(BinOp::Add, i, one));
+        self.vals.push((ty, word));
+        for _ in 0..self.r.below(3) {
+            self.arith();
+        }
+        let arms: Vec<Block> = (0..self.r.range(4, 10)).map(|_| self.f.add_block()).collect();
+        let first = self.r.pick(&[0, 0, 0, 1, 3]);
+        let holes = self.r.chance(30);
+        let mut cases = vec![];
+        for (k, b) in arms[1..].iter().chain(&arms[..self.r.below(3)]).enumerate() {
+            if k == 0 || !holes || self.r.chance(80) {
+                let t = self.target(*b, &[]);
+                cases.push((first + k as i64, t));
+            }
+        }
+        let default = self.target(arms[0], &[]);
+        let used: Vec<Block> = arms.iter().copied().filter(|b| *b == arms[0] || cases.iter().any(|(_, t): &(i64, Target)| t.block == *b)).collect();
+        for b in arms.iter().filter(|b| !used.contains(b)) {
+            self.f.blocks[*b].term = Term::Unreachable;
+        }
+        let cases = self.f.cases.extend(cases);
+        self.b().term(Term::Switch { val: key, cases, default });
+        self.loops.push(LoopCx { exit, exit_tys: accs.clone(), latch, latch_tys: accs.clone() });
+        let (start, shared) = (self.cost, self.vals.len());
+        let mut dearest = start;
+        for (k, b) in used.into_iter().enumerate() {
+            self.cost = start;
+            self.open(b);
+            let more = if self.r.chance(20) { self.body(1, depth + 2) } else { true };
+            if more && k == 0 && self.r.chance(50) {
+                self.go(exit);
+            } else if more {
+                for _ in 0..self.r.below(3) {
+                    self.arith();
+                }
+                let mut a = vec![next];
+                a.extend(self.args(&accs));
+                self.b().jump(head, &a);
+            }
+            dearest = dearest.max(self.cost);
+            self.vals.truncate(shared);
+        }
+        self.cost = dearest;
+        self.loops.pop();
+        self.open(latch);
+        let mut a = vec![next];
+        a.extend(self.f.blocks[latch].params.clone());
+        self.b().jump(head, &a);
+        self.mult = outer;
+        self.vals.truncate(mark);
+        self.open(exit);
+        true
+    }
     fn array_loop(&mut self) {
         let room = self.c.dynamic.saturating_sub(self.cost) / self.mult;
         let ty = if self.c.floats && self.r.chance(35) { self.r.pick(&[Type::F32, Type::F64]) } else { self.int_ty() };
@@ -1404,6 +1490,7 @@ impl Gen<'_> {
             on(nest, 11),
             on(nest, 4),
             on(nest && c.loops, 8),
+            on(nest && c.loops && self.f.blocks.len() < 120, 2),
             on(c.loops && c.memory && self.f.blocks.len() < 120, 5),
             on(c.idioms, 45),
             2,
@@ -1426,8 +1513,9 @@ impl Gen<'_> {
             10 => return self.branch(depth),
             11 => return self.switch(depth),
             12 => return self.looped(depth),
-            13 => self.array_loop(),
-            14 => self.idiom(),
+            13 => return self.dispatch(depth),
+            14 => self.array_loop(),
+            15 => self.idiom(),
             _ => {
                 let t = self.any_ty();
                 let v = self.val(t);
