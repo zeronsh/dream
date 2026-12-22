@@ -207,18 +207,21 @@ impl Search {
         if w.found > KEPT { w.streams = true }
     }
 
-    fn run_each(self, mut w: Worker, entry: Entry)
+    pub fn run_each(self, mut w: Worker, paths: [[u8]], next: Atomic<usize>)
         needs Alloc, Out, Err, Fs, Env, Proc
     {
-        let path = self.shown(entry)
-        for command in self.commands {
-            let words = command.for_path(path, self.options.separator)
-            if !run_command(words, self.alone) {
-                w.failed = true
-                break
+        loop {
+            let at = next.add(1)
+            if at >= paths.len { return }
+            for command in self.commands {
+                let words = command.for_path(paths[at], self.options.separator)
+                if !run_command(words, self.alone) {
+                    w.failed = true
+                    break
+                }
             }
+            if self.options.zero { Out.print("\0") }
         }
-        if self.options.zero { Out.print("\0") }
     }
 
     pub fn visit(self, mut w: Worker, entry: Entry) -> Step
@@ -237,8 +240,7 @@ impl Search {
         if o.max_results > 0 && self.count.add(1) >= o.max_results { return Stop }
         match self.task {
             Print => self.print(mut w, entry)
-            Each => self.run_each(mut w, entry)
-            Collect => {
+            Each | Collect => {
                 let path = self.shown(entry)
                 w.marks.push(Mark { line: 0, line_len: 0, key: w.keys.len, key_len: path.len })
                 w.keys.extend(path)
@@ -280,10 +282,7 @@ impl Search {
     pub fn run_batches(self, workers: [Worker]) -> bool
         needs Alloc, Out, Err, Fs, Env, Proc
     {
-        var paths: Vec<[u8]> = []
-        for w in workers {
-            for m in w.marks { paths.push(w.keys[m.key..m.key + m.key_len]) }
-        }
+        var paths = paths_of(workers)
         if paths.len == 0 { return true }
         paths.sort_by(|a, b| in_order(a, b))
         var good = true
@@ -304,6 +303,16 @@ impl Search {
         }
         good
     }
+}
+
+pub fn paths_of(workers: [Worker]) -> Vec<[u8]>
+    needs Alloc
+{
+    var paths: Vec<[u8]> = []
+    for w in workers {
+        for m in w.marks { paths.push(w.keys[m.key..m.key + m.key_len]) }
+    }
+    paths
 }
 
 const LONGEST_COMMAND: usize = 1 << 20

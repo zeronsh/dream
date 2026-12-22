@@ -8,7 +8,7 @@ use colors.Colors
 use command.{Command, Template}
 use matcher.{make_matchers, only_hidden}
 use options.{Options, Trouble, read_options}
-use search.{Search, Task, Worker, tell}
+use search.{paths_of, Search, Task, Worker, tell}
 use tracked.list_tracked
 
 fn complain(text: str)
@@ -212,10 +212,18 @@ fn run_search(search: Search, walk: Walk, count: usize) -> i32 {
                 return 1
             }
         }
-        return finish(search, mut workers)
+    } else {
+        walk.run(mut workers, |mut w, failure| { if shows { tell(failure) } }) |mut w, entry| {
+            search.visit(mut w, entry)
+        }
     }
-    walk.run(mut workers, |mut w, failure| { if shows { tell(failure) } }) |mut w, entry| {
-        search.visit(mut w, entry)
+    if search.task is Each {
+        let paths = paths_of(workers)
+        let next = Atomic.new(0usize)
+        var runners: Vec<Worker> = []
+        for _ in 0..min(count, paths.len) { runners.push(Worker {}) }
+        runners.par_change(|mut w| search.run_each(mut w, paths, next))
+        return if runners.iter().any(|w| w.failed) { 1 } else { 0 }
     }
     finish(search, mut workers)
 }
@@ -225,7 +233,7 @@ fn finish(search: Search, mut workers: [Worker]) -> i32
 {
     match search.task {
         Print => search.finish(mut workers)
-        Each => if workers.iter().any(|w| w.failed) { return 1 }
+        Each => {}
         Collect => if !search.run_batches(workers) { return 1 }
         Ask => if !workers.iter().any(|w| w.found > 0) { return 1 }
     }
