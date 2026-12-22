@@ -459,18 +459,13 @@ impl Evaluator<'_> {
                         let at = out.len();
                         let ws = out[at - 1].ws;
                         self.lay(inner, Lead::default(), site, out, depth + 1);
-                        if let Some(t) = out.get_mut(at) {
-                            t.nl = false;
-                            t.ws = ws;
-                        }
+                        lead_in(&mut out[at..], Lead { nl: false, ws });
                         out.push(edge(TokenKind::GroupClose));
                     } else {
                         let at = out.len();
                         self.lay(inner, Lead::default(), site, out, depth + 1);
-                        if let Some(t) = out.get_mut(at) {
-                            t.nl = lead.nl;
-                            t.ws |= lead.ws;
-                        }
+                        let ws = lead.ws || out[at..].first().is_some_and(|t| t.ws);
+                        lead_in(&mut out[at..], Lead { nl: lead.nl, ws });
                         lead = Lead::default();
                     }
                 }
@@ -483,6 +478,18 @@ impl Evaluator<'_> {
         let n = out.len();
         link_brackets(&mut out, 0..n);
         out
+    }
+}
+
+fn lead_in(toks: &mut [Token], lead: Lead) {
+    if let Some(t) = toks.first_mut() {
+        t.nl = lead.nl;
+    }
+    for t in toks {
+        t.ws = lead.ws;
+        if t.kind != TokenKind::GroupOpen {
+            break;
+        }
     }
 }
 
