@@ -197,3 +197,26 @@ b2(v8: i64):
 b3:
   ret
 }
+
+func @at_most_sixteen(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 17
+  v6 = cmp.ult v2, v5
+  br v6, b1(v3), b3
+b1(v7: i64):
+  v8 = cmp.ult v7, v2
+  br v8, b2, b3
+b2:
+  v9 = addr v1 + v7 * 1 + 0
+  v10 = load.i8 v9 + 0 align 1
+  v12 = trunc.i8 v7
+  v13 = add v10, v12
+  v14 = addr v0 + v7 * 1 + 0
+  store v13, v14 + 0 align 1
+  v15 = add v7, v4
+  jump b1(v15)
+b3:
+  ret
+}

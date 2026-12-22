@@ -282,6 +282,14 @@ fn a_short_rest_is_a_vector_that_overlaps_the_last_one() {
     }
 }
 
+#[test]
+fn vectors_are_not_wider_than_a_loop_is_long() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    let f = optimized(&m, "at_most_sixteen");
+    let most = f.values.iter().filter(|v| v.ty.is_vector()).map(|v| v.ty.lanes()).max();
+    assert_eq!(most, Some(16), "{}", print::function(Some(&m), "at_most_sixteen", &f));
+}
+
 fn optimized(m: &Module, name: &str) -> Function {
     let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
     dream_opt::loops::optimize(&mut f, m);

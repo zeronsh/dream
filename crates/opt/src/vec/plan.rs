@@ -1166,6 +1166,15 @@ impl<'a> Planner<'a, '_> {
     pub fn unconditional(&self, p: &Plan, b: Block) -> bool {
         self.s.n.cfg.dominates(b, p.shape.latch)
     }
+    pub fn most_turns(&mut self, t: &Trip) -> u64 {
+        const SHORT: [u64; 3] = [16, 32, 64];
+        let l = self.l;
+        let mut within = |k: &u64| {
+            let most = Poly::konst((k * t.den) as i64);
+            self.s.prove(l, Cc::Ule, &t.num, &most) || self.s.prove(l, Cc::Ult, &t.num, &most.plus(1))
+        };
+        t.known.or_else(|| SHORT.into_iter().find(|k| within(k))).unwrap_or(u64::MAX)
+    }
     pub fn function(&self) -> &'a Function {
         self.s.f
     }

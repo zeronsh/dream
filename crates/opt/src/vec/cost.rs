@@ -337,9 +337,10 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32)> {
     let (small, big) = widths(f, p);
     let largest = if p.reds.is_empty() { cpu.vector_width().bytes() } else { LARGEST };
     let top = (4 * largest / small).min(8 * largest / big).min(max_vf).min(128);
+    let most = pl.most_turns(&p.trip);
     let mut best: Option<(f64, u32)> = None;
     let mut vf = 2;
-    while vf <= top {
+    while vf <= top && vf as u64 <= most {
         if p.trip.known.is_some_and(|k| k < vf as u64 + p.leave_one as u64) {
             break;
         }
