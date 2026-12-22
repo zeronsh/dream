@@ -42,11 +42,12 @@ fn miscompiles_are_found_and_reduced() {
         }
     };
     let mut c = Campaign::new(0, 400);
-    c.max_failures = 1;
+    c.max_failures = 8;
     let f = c.run(&|c| check_transform(c, &broken));
-    assert!(!f.is_empty());
-    let size: usize = f[0].reduced.module.bodies.iter().flatten().map(|f| f.live_insts()).sum();
-    assert!(size < 20, "{}", f[0]);
+    assert!(f.len() == 8);
+    let size = |m: &Module| m.bodies.iter().flatten().map(|f| f.live_insts()).sum::<usize>();
+    let large: Vec<_> = f.iter().filter(|x| size(&x.reduced.module) >= 20).collect();
+    assert!(large.len() <= 1, "{} are not reduced far enough\n{}", large.len(), large[0]);
 }
 
 #[test]
