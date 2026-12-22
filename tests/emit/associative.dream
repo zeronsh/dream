@@ -1,0 +1,33 @@
+fn capped(a: u32, b: u32) -> u32 { a +| b }
+law capped_monoid {
+    any a: u32, b: u32, c: u32
+    capped(capped(a, b), c) == capped(a, capped(b, c))
+}
+fn unproven(a: u32, b: u32) -> u32 { a +| b }
+
+@noinline
+fn proven(xs: [u32]) -> Option<u32> needs Alloc { xs.par_reduce(|x| x, |a, b| capped(a, b)) }
+@noinline
+fn turned(xs: [u32]) -> Option<u32> needs Alloc { xs.par_reduce(|x| x, |a, b| capped(b, a)) }
+@noinline
+fn unsigned(xs: [u32]) -> Option<u32> needs Alloc { xs.par_reduce(|x| x, |a, b| a + b) }
+@noinline
+fn wrapping(xs: [u32]) -> Option<i64> needs Alloc { xs.par_reduce(|x| x as i64, |a, b| a *% b) }
+@noinline
+fn no_law(xs: [u32]) -> Option<u32> needs Alloc { xs.par_reduce(|x| x, |a, b| unproven(a, b)) }
+@noinline
+fn other_arguments(xs: [u32]) -> Option<u32> needs Alloc { xs.par_reduce(|x| x, |a, b| capped(a, b & 1)) }
+@noinline
+fn signed(xs: [u32]) -> Option<i64> needs Alloc { xs.par_reduce(|x| x as i64, |a, b| a + b) }
+@noinline
+fn product(xs: [u32]) -> Option<u32> needs Alloc { xs.par_reduce(|x| x, |a, b| a * b) }
+@noinline
+fn floats(xs: [u32]) -> Option<f64> needs Alloc { xs.par_reduce(|x| x as f64, |a, b| a + b) }
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    let xs = [1u32, 2, 3]
+    Out.println("{proven(xs):?} {turned(xs):?} {unsigned(xs):?} {wrapping(xs):?} {no_law(xs):?} {other_arguments(xs):?} {signed(xs):?} {product(xs):?} {floats(xs):?}")
+}

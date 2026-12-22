@@ -1,6 +1,6 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, fn_addr, int_to_ptr, publish, slice_ptr, thread_ptr
+    call_addr, fn_addr, int_to_ptr, is_associative, publish, slice_ptr, thread_ptr
 }
 use std.option.Option
 use std.rt.{cpu_count, map_memory, unmap_memory}
@@ -15,6 +15,7 @@ const POOL_WORD: usize = 14
 const PIECE_WORD: usize = 15
 const MOST_WORKERS: usize = 256
 const SPINS: u32 = 2000
+const MOST_PIECES: usize = 256
 
 fn reserve(bytes: usize) -> usize {
     let at = sys.map_reserved(bytes)
@@ -254,6 +255,38 @@ impl<T> [T] {
         results.set_len(self.len)
         results
     }
+    @parallel
+    pub fn par_reduce<U>(self, each: fn(T) -> U, join: fn(U, U) -> U) -> Option<U>
+        needs Alloc
+    {
+        if !is_associative(join) { return joined(self.par_map(each), join) }
+        let (count, pieces) = (self.len, min(self.len, MOST_PIECES))
+        var results: Vec<U> = Vec.with_capacity(pieces)
+        let (from, to) = (slice_ptr(self), results.spare())
+        par_ranges(pieces, 1, |start, end| {
+            for k in start..end {
+                let first = piece_start(count, pieces, k)
+                var total = each(from.add(first).peek())
+                for i in first + 1..piece_start(count, pieces, k + 1) {
+                    total = join(total, each(from.add(i).peek()))
+                }
+                to.add(k).store(move total)
+            }
+        })
+        results.set_len(pieces)
+        joined(move results, join)
+    }
+}
+
+fn piece_start(count: usize, pieces: usize, k: usize) -> usize {
+    count / pieces * k + min(k, count % pieces)
+}
+
+fn joined<U>(move parts: Vec<U>, join: fn(U, U) -> U) -> Option<U> {
+    var parts = parts.into_iter()
+    var total = parts.next()?
+    for x in parts { total = join(total, x) }
+    Some(move total)
 }
 
 test "a thread runs and ends" {

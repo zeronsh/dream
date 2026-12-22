@@ -1,0 +1,26 @@
+fn capped(a: u32, b: u32) -> u32 { a +| b }
+law capped_monoid {
+    any a: u32, b: u32, c: u32
+    capped(capped(a, b), c) == capped(a, capped(b, c))
+}
+@derive(Eq, Debug)
+struct Affine { m: u64, k: u64 }
+fn after(a: Affine, b: Affine) -> Affine { Affine { m: a.m *% b.m, k: a.k *% b.m +% b.k } }
+law affine_monoid {
+    any a: Affine, b: Affine, c: Affine
+    after(after(a, b), c) == after(a, after(b, c))
+}
+fn unproven(a: i64, b: i64) -> i64 { a *% 31 +% b }
+fn main() needs Out, Alloc {
+    provide Alloc = SharedArena.new()
+    for n in [0usize, 1, 2, 255, 256, 257, 1000, 100000] {
+        let xs = (0..n as u64).iter().collect()
+        let a = xs.par_reduce(|x| x as u32, |a, b| capped(a, b))
+        let b = xs.par_reduce(|x| Affine { m: x * 2 + 1, k: x }, |a, b| after(a, b))
+        let c = xs.par_reduce(|x| x as i64, |a, b| unproven(a, b))
+        let d = xs.par_reduce(|x| x, |a, b| a ^ b)
+        let e = xs.par_reduce(|x| x, |a, b| a + b)
+        let f = xs.par_reduce(|x| "{x % 10}".to_string(), |a, b| if a.len > 40 { a.clone() } else { "{a}{b}".to_string() })
+        Out.println("{a:?} {b:?} {c:?} {d:?} {e:?} {f:?}")
+    }
+}

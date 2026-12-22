@@ -792,16 +792,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         Place::Val(self.b.seal(end))
     }
-    fn known(&self, e: ExprId) -> Option<bool> {
-        let op = match self.kind(e) {
-            ExprKind::Intrinsic { op, .. } => op,
-            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.cx.p.fns.get(&def)?.intrinsic?,
+    fn known(&mut self, e: ExprId) -> Option<bool> {
+        let (op, first) = match self.kind(e) {
+            ExprKind::Intrinsic { op, args, .. } => (op, self.body().expr_lists[args].first().copied()),
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => (self.cx.p.fns.get(&def)?.intrinsic?, self.body().args[args].first().map(|a| a.value)),
             ExprKind::Unary(UnOp::Not, _, a) => return Some(!self.known(a)?),
             _ => return None,
         };
         match op {
             Intrinsic::OnMacos => Some(self.cx.opts.target.os == Os::MacOs),
             Intrinsic::OnArm => Some(self.cx.opts.target.arch == Arch::A64),
+            Intrinsic::IsAssociative => {
+                let of = self.type_of(first?);
+                Some(crate::laws::associative(self.cx, of))
+            }
             _ => None,
         }
     }

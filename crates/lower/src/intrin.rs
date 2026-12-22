@@ -346,6 +346,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let list = self.b.f.vals.extend(v.iter().copied());
                 self.b.ins(Inst::Syscall(list))
             }
+            I::IsAssociative => {
+                let is = crate::laws::associative(self.cx, tys[0]);
+                self.b.iconst(Type::B1, is as i64)
+            }
             I::OnMacos | I::OnArm => {
                 let target = self.cx.opts.target;
                 let is = if op == I::OnMacos { target.os == Os::MacOs } else { target.arch == Arch::A64 };

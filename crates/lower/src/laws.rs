@@ -83,6 +83,47 @@ pub fn of(cx: &Cx, key: InstKey) -> Laws {
     laws
 }
 
+pub fn associative(cx: &Cx, callback: Ty) -> bool {
+    let TyKind::Closure(def, id, _) = callback.kind() else { return false };
+    if cx.opts.check_facts || !cx.opts.laws {
+        return false;
+    }
+    let Some(body) = cx.bodies.body(def) else { return false };
+    let c = &body.closures[ClosureId(id)];
+    let [a, b] = c.params[..] else { return false };
+    let given = |e: ExprId, p: &ClosureParam| {
+        let ExprKind::Local(v) = body.exprs[e].kind else { return false };
+        let named = p.pat.is_some() && matches!(body.pats[p.pat].kind, PatKind::Bind { local, sub } if sub.is_none() && v == local);
+        p.mode != Mode::Mut && (named || v == p.local)
+    };
+    let both = |x: ExprId, y: ExprId| given(x, &a) && given(y, &b) || given(x, &b) && given(y, &a);
+    let mut e = c.body;
+    while let ExprKind::Block { stmts, tail } = body.exprs[e].kind {
+        if !stmts.is_empty() || tail.is_none() {
+            return false;
+        }
+        e = tail;
+    }
+    match body.exprs[e].kind {
+        ExprKind::Call { callee: Callee::Fn { def, args: &[] }, args, .. } => {
+            let [x, y] = body.args[args] else { return false };
+            let holds = |k: &(DefId, LawShape)| k.1.kind == LawKind::Associative && k.1.defined_alike;
+            both(x.value, y.value) && cx.shared.laws.of.get(&def).is_some_and(|all| all.iter().any(holds))
+        }
+        ExprKind::Binary(op, overflow, x, y) => {
+            let ty = body.exprs[e].ty;
+            let bits = matches!(op, BinOp::And | BinOp::Or | BinOp::Xor);
+            both(x, y)
+                && match ty.kind() {
+                    TyKind::Bool => bits,
+                    TyKind::Int(i) => bits || matches!(op, BinOp::Add | BinOp::Mul) && overflow == Overflow::Wrap || op == BinOp::Add && !i.signed(),
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
 fn exact(l: Lay) -> bool {
     match &l.kind {
         Kind::Struct(fields) => fields.iter().all(|f| exact(f.lay)),
