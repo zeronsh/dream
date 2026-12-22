@@ -103,7 +103,7 @@ impl Props {
             TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE,
             TyKind::Opaque(f, args) => {
                 let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, o.item.subst(args)));
-                let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 };
+                let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & (O | VIEWS_OWNED) == 0 { VIEWS_OWNED } else { 0 };
                 (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS)
             }
             TyKind::Param(..) | TyKind::Assoc { .. } => UNKNOWN_CONTENT | GENERIC,

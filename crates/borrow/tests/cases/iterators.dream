@@ -125,3 +125,61 @@ fn e0504_iterators_over_a_captured_owner(n: usize) -> Vec<str>
     }
     found
 }
+
+struct Tally { text: str, count: u32 }
+fn collected_pieces(text: str) -> Vec<str>
+    needs Alloc
+{
+    text.words().collect()
+}
+fn collected_structs(text: str) -> Vec<Tally>
+    needs Alloc
+{
+    text.words().map(|text| Tally { text, count: 1 }).collect()
+}
+fn copied_keys_outlive_the_map(text: str) -> Vec<str>
+    needs Alloc
+{
+    var counts: Map<str, u32> = Map.new()
+    for word in text.words() { counts.insert(word, 0) }
+    counts.keys().collect()
+}
+fn copied_entries_outlive_the_map(text: str) -> Vec<Tally>
+    needs Alloc
+{
+    var counts: Map<str, u32> = Map.new()
+    for word in text.words() { counts.update(word, 0) |mut n| { n += 1 } }
+    counts.iter().map(|(text, count)| Tally { text, count }).collect()
+}
+fn e0504_viewed_keys_die_with_the_map(text: str) -> Vec<str>
+    needs Alloc
+{
+    var counts: Map<String, u32> = Map.new()
+    for word in text.words() { counts.insert(word.to_string(), 0) }
+    counts.keys().map(|k| k.as_str()).collect()
+}
+fn e0504_collected_pieces_of_a_local(text: str) -> Vec<str>
+    needs Alloc
+{
+    let copy = text.to_string()
+    copy.words().collect()
+}
+fn e0502_copied_key_of_a_changed_source(mut text: String) -> usize
+    needs Alloc
+{
+    var counts: Map<str, u32> = Map.new()
+    for word in text.words() { counts.insert(word, 0) }
+    let keys = counts.keys().collect()
+    text.clear()
+    keys[0].len
+}
+fn e0503_pieces_of_an_arena(text: str) -> usize
+    needs Alloc
+{
+    let kept = {
+        provide Alloc = Arena(1.kib)
+        let copy = text.to_string().leak()
+        copy.words().collect()
+    }
+    kept.len
+}

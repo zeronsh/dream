@@ -90,6 +90,7 @@ pub struct Shared {
     pub sets: Sets,
     pub tokens: Tokens,
     pub callbacks: FxHashMap<Ty, std::sync::Arc<Flow>>,
+    pub with_copies: FxHashMap<(DefId, u64), std::sync::Arc<Flow>>,
 }
 
 pub struct Checker<'a> {

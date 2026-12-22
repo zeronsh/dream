@@ -1,5 +1,5 @@
 use crate::check::{Access, Checker, Operand, Place, Reach, Run};
-use crate::flow::{self, ALLOC, Builder, Callback, DEEP, Flow, OWNED, PARAMETRIC, PLACE, PRODUCED, SERVICES, Sink, Sources, TOP, source};
+use crate::flow::{self, ALLOC, Builder, Callback, DEEP, Flow, Flows, OWNED, PARAMETRIC, PLACE, PRODUCED, SERVICES, Sink, Sources, TOP, source};
 use crate::path::Path;
 use crate::place::{content_of, is_view};
 use crate::props::{self, is_scalar};
@@ -24,6 +24,13 @@ impl std::ops::Deref for Contract<'_> {
     }
 }
 
+fn without_views(t: Ty, contents: &[Ty]) -> Ty {
+    match t.kind() {
+        TyKind::View(content) if contents.contains(&content) => content,
+        _ => t.map(&mut |x| without_views(x, contents)),
+    }
+}
+
 impl<'a> Checker<'a> {
     pub fn callee_contract(&mut self, callee: Callee) -> (Contract<'a>, Option<&'a FnSig>, Tys) {
         let (d, args) = match callee {
@@ -32,7 +39,54 @@ impl<'a> Checker<'a> {
             Callee::Value(f) => return (Contract::Callback(self.value_contract(f)), None, &[]),
         };
         let sig = self.p.sig(d);
-        (Contract::Declared(self.flows.of(self.p, &mut self.s.props, d)), Some(sig), args)
+        let declared = self.flows.of(self.p, &mut self.s.props, d);
+        let contract = match self.copied_views(d, sig, args) {
+            0 => Contract::Declared(declared),
+            copied => Contract::Callback(self.contract_with_copies(d, sig, copied)),
+        };
+        (contract, Some(sig), args)
+    }
+    fn copied_views(&self, d: DefId, sig: &FnSig, args: Tys) -> u64 {
+        if args.is_empty() || Flows::contract(self.p, d) != (d, false) {
+            return 0;
+        }
+        let bounds = self.sig.map_or(&[][..], |s| &s.generics.bounds);
+        let (mut copied, mut index) = (0, 0);
+        for t in [Some(sig.ret), sig.generator].into_iter().flatten().filter(|t| flow::has_view(*t)) {
+            t.any(&mut |x| {
+                if let TyKind::View(content) = x.kind() {
+                    let is_copy = index < 64 && matches!(content.kind(), TyKind::Param(..)) && dream_sema::resolve::is_copy_in(self.p, bounds, content.subst(args));
+                    copied |= (is_copy as u64) << (index & 63);
+                    index += 1;
+                }
+                false
+            });
+        }
+        copied
+    }
+    fn contract_with_copies(&mut self, d: DefId, sig: &FnSig, copied: u64) -> Arc<Flow> {
+        if let Some(known) = self.s.with_copies.get(&(d, copied)) {
+            return known.clone();
+        }
+        let mut contents = vec![];
+        let mut index = 0;
+        for t in [Some(sig.ret), sig.generator].into_iter().flatten().filter(|t| flow::has_view(*t)) {
+            t.any(&mut |x| {
+                if let TyKind::View(content) = x.kind() {
+                    if index < 64 && copied >> index & 1 != 0 {
+                        contents.push(content);
+                    }
+                    index += 1;
+                }
+                false
+            });
+        }
+        let mut settled = sig.clone();
+        settled.ret = without_views(sig.ret, &contents);
+        settled.generator = sig.generator.map(|t| without_views(t, &contents));
+        let made = Arc::new(Builder { p: self.p, props: &mut self.s.props }.of_fn(&settled, None, false));
+        self.s.with_copies.insert((d, copied), made.clone());
+        made
     }
     fn value_contract(&mut self, f: ExprId) -> Arc<Flow> {
         let t = self.ty(f);
@@ -416,6 +470,16 @@ impl<'a> Checker<'a> {
             _ => Set::EMPTY,
         }
     }
+    fn views_owned_memory(&mut self, t: Ty) -> bool {
+        let body = self.b;
+        match t.kind() {
+            TyKind::Closure(_, i, _) if let Some(c) = body.closures.raw.get(i as usize) => {
+                let changed = c.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| body.locals[q.local].ty);
+                changed.chain([c.ret]).chain(c.fails.iter().copied()).any(|t| self.props(t) & (props::O | props::VIEWS_OWNED) != 0)
+            }
+            _ => self.props(t) & props::VIEWS_OWNED != 0,
+        }
+    }
     fn gather(&mut self, from: Sources, into: usize, cx: &Site, places: bool) -> Set {
         let mut out = Set::EMPTY;
         let mut m = from & !(ALLOC | SERVICES | PARAMETRIC);
@@ -435,7 +499,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let op = self.pending[cx.first + i];
-            if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && self.props(op.ty) & props::VIEWS_OWNED == 0 {
+            if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && !self.views_owned_memory(op.ty) {
                 continue;
             }
             let s = self.slot(&op, slot, cx.wraps >> i & 1 != 0, cx.exclusive);
