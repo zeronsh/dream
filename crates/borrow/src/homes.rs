@@ -2,7 +2,7 @@ use crate::check::{Checker, Operand};
 use crate::flow::{self, Builder, Flow, Flows};
 use crate::props;
 use crate::sets::Set;
-use crate::state::Cell;
+use crate::state::{Cell, Val};
 use crate::token::{NOWHERE, Token};
 use dream_base::sym;
 use dream_thir::*;
@@ -174,12 +174,41 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let from_caller = self.is_callback(op.ty);
+            let (own, made_here) = if from_caller { self.kept_by_handler() } else { (None, false) };
             let (sets, tokens) = (&self.s.sets, &self.s.tokens);
             let known = sets.get(op.val.home);
-            let foreign = sets.get(handed).iter().copied().find(|t| !known.contains(t) && !(from_caller && matches!(tokens.all[*t as usize], Token::Param { .. })));
+            let foreign = sets.get(handed).iter().copied().find(|t| {
+                let is_announced = match tokens.all[*t as usize] {
+                    Token::Param { local, .. } => from_caller && own != Some(local),
+                    Token::Caller { alloc: true } => made_here,
+                    _ => false,
+                };
+                !known.contains(t) && !is_announced
+            });
             if let Some(t) = foreign {
                 return self.report_foreign_memory(&op, t, true);
             }
+        }
+    }
+    fn kept_by_handler(&mut self) -> (Option<LocalId>, bool) {
+        let (contract, is_handler) = Flows::contract(self.p, self.def);
+        if !is_handler {
+            return (None, false);
+        }
+        if !self.needs_alloc(self.p.fns.get(&contract)) {
+            return (None, true);
+        }
+        (self.b.params.first().copied().filter(|l| self.is_handler_self(*l)), false)
+    }
+    pub fn check_handed_by_handler(&mut self, v: Val, e: ExprId) {
+        let (Some(own), _) = self.kept_by_handler() else { return };
+        let mut out = vec![(v.home, None)];
+        for l in self.b.params.iter().filter(|l| **l != own && self.b.locals[**l].kind == LocalKind::Param(Mode::Mut)) {
+            out.push((self.s.state.cells[l.0 as usize].val.home, Some(*l)));
+        }
+        let foreign = |home: Set| self.s.sets.get(home).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == own));
+        if let Some((_, into)) = out.into_iter().find(|x| foreign(x.0)) {
+            self.report_handler_memory(into, e);
         }
     }
     fn outside(&self, homes: Set, here: Set) -> Option<u32> {

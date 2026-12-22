@@ -1,0 +1,81 @@
+fn give(n: usize, f: fn(move String))
+    needs Alloc
+{
+    for i in 0..n { f("line {i}") }
+}
+
+fn take_apart(move xs: Vec<Vec<i64>>, f: fn(move Vec<i64>)) {
+    var xs = move xs
+    while xs.pop() is Some(x) { f(move x) }
+}
+
+service Lines {
+    fn each(f: fn(move String))
+        needs Alloc
+}
+
+struct Numbered { n: usize }
+
+impl Lines for Numbered {
+    fn each(self, f: fn(move String))
+        needs Alloc
+    {
+        for i in 0..self.n { f("{i} of {self.n}") }
+    }
+}
+
+service Kept {
+    fn hand_out(f: fn(move String))
+}
+
+struct Own { s: String }
+
+impl Kept for Own {
+    fn hand_out(mut self, f: fn(move String)) { f(replace(mut self.s, String.new())) }
+}
+
+fn all_lines() -> Vec<String>
+    needs Alloc, Lines
+{
+    var all: Vec<String> = []
+    Lines.each(|move s| all.push(move s))
+    all
+}
+
+struct Pair {
+    name: String
+    of: Vec<i64>
+}
+
+fn pairs(f: fn(move Pair))
+    needs Alloc
+{
+    f(Pair { name: "a{1}", of: [1, 2] })
+    f(Pair { name: "b", of: [] })
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var all: Vec<String> = []
+    give(3, |move s| {
+        var s = move s
+        s.push('!')
+        all.push(move s)
+    })
+    Out.println("{all:?}")
+    var parts: Vec<Vec<i64>> = []
+    take_apart([[1, 2], [3]], |move x| parts.push(move x))
+    Out.println("{parts:?}")
+    provide Lines = Numbered { n: 2 }
+    Out.println("{all_lines():?}")
+    Lines.each(|move s| all.push(move s))
+    provide Kept = Own { s: "own{1}" }
+    Kept.hand_out(|move s| Out.println(s))
+    var of: Vec<i64> = []
+    pairs(|move p| {
+        of.push(p.name.len as i64)
+        parts.push(move p.of)
+    })
+    Out.println("{all.len} {parts:?} {of:?}")
+}

@@ -1,0 +1,159 @@
+error[E0520]: this puts memory of this `provide` block in a `Channel<String>`, where it could be read after it ends
+  --> tests/fail/given_values_and_other_allocs.dream:23:28
+   |
+23 |         give_e(1, |move s| ch.send(move s)?)?
+   |                            ^^^^^^^^^^^^^^^
+   = everyone who can reach the channel may take it out later: send a value that owns its memory, from the same `Alloc` as the channel
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/given_values_and_other_allocs.dream:39:24
+   |
+39 |     with_view(|move p| all.push(move p))
+   |                        ^^^------------- `p` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/given_values_and_other_allocs.dream:40:19
+   |
+39 |     with_view(|move p| all.push(move p))
+   |                        ---------------- `p` ends with this block
+40 |     Out.println("{all.len}")
+   |                   ^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0519]: `push` may grow or free the memory of `all`, but it is from the `Alloc` around the current one
+  --> tests/fail/given_values_and_other_allocs.dream:51:25
+   |
+49 |     provide Alloc = Arena(4096)
+   |                     ----------- the current `Alloc`
+50 |     var all: Vec<String> = []
+51 |     passes(mk, |move s| all.push(move s))
+   |                         ^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `all` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `push` may grow or free the memory of `all[0]`, but it is from the `Alloc` around the current one
+  --> tests/fail/given_values_and_other_allocs.dream:52:5
+   |
+49 |     provide Alloc = Arena(4096)
+   |                     ----------- the current `Alloc`
+...
+52 |     all[0].push('x')
+   |     ^^^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `all[0]` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/given_values_and_other_allocs.dream:64:19
+   |
+60 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+61 |         let mk = || "inner{1}".to_string()
+62 |         passes(mk, |move s| all.push(move s))
+   |         ------------------------------------- `the block's memory` ends with this block
+63 |     }
+64 |     Out.println("{all:?}")
+   |                   ^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/given_values_and_other_allocs.dream:81:19
+   |
+77 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+78 |         var v: Vec<String> = ["a{1}"]
+79 |         from_param(move v, |move s| all.push(move s))
+   |         --------------------------------------------- `the block's memory` ends with this block
+80 |     }
+81 |     Out.println("{all:?}")
+   |                   ^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `each` may grow or free the memory of `h`, but it is from the `Alloc` around the current one
+   --> tests/fail/given_values_and_other_allocs.dream:104:5
+    |
+103 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+104 |     h.each(|move s| { var s = move s; s.push('x') })
+    |     ^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `h` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `push` may grow or free the memory of `s`, but it is from the `Alloc` around the current one
+   --> tests/fail/given_values_and_other_allocs.dream:104:39
+    |
+103 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+104 |     h.each(|move s| { var s = move s; s.push('x') })
+    |                                       ^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/given_values_and_other_allocs.dream:116:19
+    |
+112 |         provide Alloc = Arena(4096)
+    |                         ----------- the memory belongs to this `provide` block
+113 |         var h = H { s: "a{1}" }
+114 |         h.each(|move s| all.push(move s))
+    |         --------------------------------- `the block's memory` ends with this block
+115 |     }
+116 |     Out.println("{all:?}")
+    |                   ^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it belongs to a service
+   --> tests/fail/given_values_and_other_allocs.dream:124:5
+    |
+124 |     f(G.get())
+    |     ^
+    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0519]: `push` may grow or free the memory of `all`, but it belongs to a service
+   --> tests/fail/given_values_and_other_allocs.dream:137:31
+    |
+135 |         provide Alloc = Arena(4096)
+    |                         ----------- the current `Alloc`
+136 |         provide G = GH { s: "a{1}" }
+    |                     ---------------- the memory is from here
+137 |         from_service(|move s| all.push(move s))
+    |                               ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `all` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/given_values_and_other_allocs.dream:139:19
+    |
+136 |         provide G = GH { s: "a{1}" }
+    |                     ---------------- this handler serves only its `provide` block
+137 |         from_service(|move s| all.push(move s))
+    |         --------------------------------------- `the handler` ends with this block
+138 |     }
+139 |     Out.println("{all:?}")
+    |                   ^^^
+    = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+   --> tests/fail/given_values_and_other_allocs.dream:148:5
+    |
+145 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+    |                     |
+    |                     the memory is from here
+...
+148 |     f(move v)
+    |     ^
+    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/given_values_and_other_allocs.dream:155:19
+    |
+155 |     kept(|move v| all.push(move v))
+    |                   ^^^------------- `v` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/given_values_and_other_allocs.dream:156:19
+    |
+155 |     kept(|move v| all.push(move v))
+    |                   ---------------- `v` ends with this block
+156 |     Out.println("{all.len}")
+    |                   ^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+16 errors; `dream explain E0520` tells more

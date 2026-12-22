@@ -789,6 +789,9 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn owns_what_it_can_grow(&mut self, t: Ty) -> bool {
+        self.props(t) & (props::GROWS | props::ITERATOR | props::CONFINED | props::SHARED | props::EXCLUSIVE | props::GENERIC | props::LINEAR | props::STORES_LINEAR) == props::GROWS
+    }
     fn handed_to_closure(&mut self, given: &[GivenClosure], made: &[Val], k: usize, first: usize, services: Set, homes: &dyn Fn(&mut Self) -> Set) -> Vec<Val> {
         let (_, c, _, Some(cb)) = &given[k] else { return vec![] };
         let is_once = self.b.closures[*c].kind == FnKind::Once;
@@ -880,10 +883,13 @@ impl<'a> Checker<'a> {
                 {
                     let t = self.b.locals[q.local].ty;
                     let keep = |s: Set, slot: usize| if a.explicit >> slot & 1 != 0 { s } else { Set::EMPTY };
-                    cell.val = Val { owned: keep(cell.val.owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP), ..cell.val };
+                    let owned = if q.mode == Mode::Move && self.owns_what_it_can_grow(t) { self.union(from.home, cell.val.home) } else { cell.val.owned };
+                    cell.val = Val { owned: keep(owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP), ..cell.val };
                     cell.val = self.join(cell.val, *from);
-                    if matches!(passed, Some((Callee::Service { .. }, _))) {
-                        let v = self.mask(Val { owned: *services, top: *services, deep: *services, home: Set::EMPTY }, t);
+                    if let Some((Callee::Service { method, .. }, _)) = passed {
+                        let builder = Builder { p: self.p, props: &mut self.s.props };
+                        let from_caller = self.p.fns.get(&method).is_some_and(|s| builder.needs_alloc(s)) && self.owns_what_it_can_grow(t);
+                        let v = self.mask(Val { owned: if from_caller { Set::EMPTY } else { *services }, top: *services, deep: *services, home: Set::EMPTY }, t);
                         cell.val = self.join(cell.val, v);
                     }
                 }

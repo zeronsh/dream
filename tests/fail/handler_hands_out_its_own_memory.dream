@@ -1,0 +1,168 @@
+enum Lost { Text { s: String } }
+
+service Lines {
+    fn take(f: fn(move String))
+        needs Alloc
+    fn fill(mut into: Vec<String>)
+        needs Alloc
+    fn fails_with() -> i64
+        needs Alloc
+        fails Lost
+}
+
+struct Own {
+    s: String
+}
+
+impl Lines for Own {
+    fn take(mut self, f: fn(move String))
+        needs Alloc
+    {
+        f(replace(mut self.s, String.new()))
+    }
+    fn fill(mut self, mut into: Vec<String>)
+        needs Alloc
+    {
+        into.push(replace(mut self.s, String.new()))
+    }
+    fn fails_with(mut self) -> i64
+        needs Alloc
+        fails Lost
+    {
+        fail Text { s: replace(mut self.s, String.new()) }
+    }
+}
+
+service Keeps {
+    fn keep(move s: String)
+        needs Alloc
+    fn get() -> String
+        needs Alloc
+    fn each(f: fn(move String))
+        needs Alloc
+}
+
+struct Kept {
+    all: Vec<String>
+}
+
+impl Keeps for Kept {
+    fn keep(mut self, move s: String)
+        needs Alloc
+    {
+        self.all.push(move s)
+    }
+    fn get(mut self) -> String
+        needs Alloc
+    {
+        self.all.pop() else { "none {1}" }
+    }
+    fn each(mut self, f: fn(move String))
+        needs Alloc
+    {
+        while self.all.pop() is Some(s) { f(move s) }
+    }
+}
+
+fn under_another_alloc()
+    needs Alloc
+{
+    provide Keeps = Kept { all: ["a{1}"] }
+    provide Alloc = Arena(4096)
+    var s = Keeps.get()
+    s.push('x')
+    Keeps.each(|move s| {
+        var s = move s
+        s.push('x')
+    })
+}
+
+service Quiet {
+    fn take(f: fn(move String))
+}
+
+impl Quiet for Own {
+    fn take(mut self, f: fn(move String)) { f(replace(mut self.s, String.new())) }
+}
+
+fn grown_elsewhere()
+    needs Alloc, Out
+{
+    provide Quiet = Own { s: "a{1}" }
+    provide Alloc = Arena(4096)
+    Quiet.take(|move s| {
+        var s = move s
+        s.push('x')
+    })
+}
+
+fn kept_too_long()
+    needs Alloc, Out
+{
+    var all: Vec<String> = []
+    {
+        provide Alloc = Arena(4096)
+        provide Quiet = Own { s: "a{1}" }
+        Quiet.take(|move s| all.push(move s))
+    }
+    Out.println("{all:?}")
+}
+
+fn inner_memory(f: fn(move String))
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    f("a{1}")
+}
+
+fn nested_inner_memory(f: fn(move Vec<Vec<i64>>))
+    needs Alloc
+{
+    var all: Vec<Vec<i64>> = []
+    provide Alloc = Arena(4096)
+    all = [[1, 2], [3]]
+    f(move all)
+}
+
+fn literal_of_inner_memory(f: fn(move Vec<i64>))
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    f([1, 2, 3])
+}
+
+fn filled_later(f: fn(move Option<Vec<i64>>))
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    var v: Vec<i64> = Vec.new()
+    v.push(1)
+    f(Some(move v))
+}
+
+fn give(n: usize, f: fn(move String))
+    needs Alloc
+{
+    for i in 0..n { f("line {i}") }
+}
+
+fn block_ends_first()
+    needs Alloc, Out
+{
+    var all: Vec<String> = []
+    {
+        provide Alloc = Arena(4096)
+        give(3, |move s| all.push(move s))
+    }
+    Out.println("{all:?}")
+}
+
+fn view_of_what_was_given()
+    needs Alloc, Out
+{
+    var all: Vec<str> = []
+    give(3, |move s| all.push(s))
+    Out.println("{all:?}")
+}
+
+fn main() {}

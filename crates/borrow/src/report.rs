@@ -445,6 +445,7 @@ impl<'a> Checker<'a> {
             Token::Region { handler } if self.is_alloc_handler(handler) => "it is from another `Alloc`",
             Token::Region { .. } | Token::Caller { alloc: false } => "it belongs to a service",
             Token::Caller { alloc: true } => "it is from the `Alloc` around the current one",
+            Token::Param { local, .. } if self.is_handler_self(local) => "it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own",
             _ => "it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`",
         }
     }
@@ -474,6 +475,14 @@ impl<'a> Checker<'a> {
         } else {
             format!("an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create {name} inside of it, or go on with a copy (`.clone()`)")
         }));
+    }
+    pub fn report_handler_memory(&mut self, into: Option<LocalId>, e: ExprId) {
+        let (span, what) = match into {
+            Some(l) => (self.b.locals[l].span, format!("`{}` gets", self.b.locals[l].name)),
+            None => (self.span(e), "this hands out".into()),
+        };
+        let d = Diag::error("E0519", span, format!("{what} memory of the handler, which may be from another `Alloc` than the caller's"));
+        self.report(d.note("the method declares `needs Alloc`, so callers grow and free what it hands out with their own `Alloc`: hand out a copy (`.clone()`), or leave `needs Alloc` out of the service's method"));
     }
     pub fn report_foreign_handler(&mut self, service: Ty, value: ExprId, foreign: u32) {
         let origin = self.origin_of_memory(foreign);

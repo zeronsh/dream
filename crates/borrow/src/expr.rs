@@ -1127,6 +1127,7 @@ impl<'a> Checker<'a> {
                 let n = self.pending.len() - 1;
                 self.leave_with_value(0, 0, n, span);
                 self.note_skipped_callbacks();
+                self.check_handed_by_handler(v, e);
                 if let Some(f) = self.flow {
                     self.check_sink(v, if failing { f.error } else { f.result }, e, failing);
                 }

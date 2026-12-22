@@ -1,0 +1,159 @@
+use std.task.{SendError, Cancelled}
+
+fn give(n: usize, f: fn(move String))
+    needs Alloc
+{
+    for i in 0..n { f("line {i}") }
+}
+
+fn give_e<E>(n: usize, f: fn(move String) fails E)
+    needs Alloc
+    fails E
+{
+    for i in 0..n { f("line {i}")? }
+}
+
+fn channel_outlives()
+    needs Alloc, Io, Out
+    fails SendError, Cancelled
+{
+    let ch: Channel<String> = Channel.new(4)
+    {
+        provide Alloc = Arena(4096)
+        give_e(1, |move s| ch.send(move s)?)?
+    }
+    if ch.receive()? is Some(s) { Out.println(s) }
+}
+
+fn with_view(f: fn(move (String, str)))
+    needs Alloc
+{
+    let t = "loc{1}";
+    f(("a{1}", t))
+}
+
+fn view_escapes()
+    needs Alloc, Out
+{
+    var all: Vec<(String, str)> = []
+    with_view(|move p| all.push(move p))
+    Out.println("{all.len}")
+}
+
+fn passes(make: fn() -> String, f: fn(move String)) { f(make()) }
+
+fn other_alloc()
+    needs Alloc, Out
+{
+    let mk = || "outer{1}".to_string()
+    provide Alloc = Arena(4096)
+    var all: Vec<String> = []
+    passes(mk, |move s| all.push(move s))
+    all[0].push('x')
+}
+
+fn other_alloc_out()
+    needs Alloc, Out
+{
+    var all: Vec<String> = []
+    {
+        provide Alloc = Arena(4096)
+        let mk = || "inner{1}".to_string()
+        passes(mk, |move s| all.push(move s))
+    }
+    Out.println("{all:?}")
+}
+
+fn from_param(move v: Vec<String>, f: fn(move String)) {
+    var v = move v;
+    while v.pop() is Some(s) { f(move s) }
+}
+
+fn param_of_inner()
+    needs Alloc, Out
+{
+    var all: Vec<String> = []
+    {
+        provide Alloc = Arena(4096)
+        var v: Vec<String> = ["a{1}"]
+        from_param(move v, |move s| all.push(move s))
+    }
+    Out.println("{all:?}")
+}
+
+trait Each {
+    fn each(mut self, f: fn(move String))
+        needs Alloc
+}
+
+struct H { s: String }
+
+impl Each for H {
+    fn each(mut self, f: fn(move String))
+        needs Alloc
+    {
+        f(replace(mut self.s, String.new()))
+    }
+}
+
+fn trait_inner()
+    needs Alloc, Out
+{
+    var h = H { s: "a{1}" }
+    provide Alloc = Arena(4096)
+    h.each(|move s| { var s = move s; s.push('x') })
+}
+
+fn trait_out()
+    needs Alloc, Out
+{
+    var all: Vec<String> = []
+    {
+        provide Alloc = Arena(4096)
+        var h = H { s: "a{1}" }
+        h.each(|move s| all.push(move s))
+    }
+    Out.println("{all:?}")
+}
+
+service G { fn get() -> String }
+
+fn from_service(f: fn(move String))
+    needs G
+{
+    f(G.get())
+}
+
+struct GH { s: String }
+impl G for GH { fn get(mut self) -> String { replace(mut self.s, String.new()) } }
+
+fn service_out()
+    needs Alloc, Out
+{
+    var all: Vec<String> = []
+    {
+        provide Alloc = Arena(4096)
+        provide G = GH { s: "a{1}" }
+        from_service(|move s| all.push(move s))
+    }
+    Out.println("{all:?}")
+}
+
+fn kept(f: fn(move Vec<move fn() -> i64>))
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    let k = "abc{1}"
+    let v: Vec<move fn() -> i64> = [move || k.len as i64]
+    f(move v)
+}
+
+fn callbacks_out()
+    needs Alloc, Out
+{
+    var all: Vec<Vec<move fn() -> i64>> = []
+    kept(|move v| all.push(move v))
+    Out.println("{all.len}")
+}
+
+fn main() {}

@@ -1,0 +1,165 @@
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
+  --> tests/fail/handler_hands_out_its_own_memory.dream:21:9
+   |
+21 |         f(replace(mut self.s, String.new()))
+   |         ^
+   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0519]: `into` gets memory of the handler, which may be from another `Alloc` than the caller's
+  --> tests/fail/handler_hands_out_its_own_memory.dream:23:27
+   |
+23 |     fn fill(mut self, mut into: Vec<String>)
+   |                           ^^^^
+   = the method declares `needs Alloc`, so callers grow and free what it hands out with their own `Alloc`: hand out a copy (`.clone()`), or leave `needs Alloc` out of the service's method
+
+error[E0504]: the error takes a view from `self` that the signature does not announce
+  --> tests/fail/handler_hands_out_its_own_memory.dream:32:14
+   |
+32 |         fail Text { s: replace(mut self.s, String.new()) }
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type
+
+error[E0519]: this hands out memory of the handler, which may be from another `Alloc` than the caller's
+  --> tests/fail/handler_hands_out_its_own_memory.dream:32:14
+   |
+32 |         fail Text { s: replace(mut self.s, String.new()) }
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the method declares `needs Alloc`, so callers grow and free what it hands out with their own `Alloc`: hand out a copy (`.clone()`), or leave `needs Alloc` out of the service's method
+
+error[E0519]: this hands out memory of the handler, which may be from another `Alloc` than the caller's
+  --> tests/fail/handler_hands_out_its_own_memory.dream:57:5
+   |
+57 |     {
+   |     ^
+   = the method declares `needs Alloc`, so callers grow and free what it hands out with their own `Alloc`: hand out a copy (`.clone()`), or leave `needs Alloc` out of the service's method
+
+error[E0504]: the result takes a view from `self` that the signature does not announce
+  --> tests/fail/handler_hands_out_its_own_memory.dream:58:9
+   |
+58 |         self.all.pop() else { "none {1}" }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type
+
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
+  --> tests/fail/handler_hands_out_its_own_memory.dream:63:43
+   |
+63 |         while self.all.pop() is Some(s) { f(move s) }
+   |                                           ^
+   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0519]: `push` may grow or free the memory of `s`, but it belongs to a service
+  --> tests/fail/handler_hands_out_its_own_memory.dream:95:9
+   |
+91 |     provide Quiet = Own { s: "a{1}" }
+   |                     ----------------- the memory is from here
+92 |     provide Alloc = Arena(4096)
+   |                     ----------- the current `Alloc`
+...
+95 |         s.push('x')
+   |         ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `push` may grow or free the memory of `all`, but it belongs to a service
+   --> tests/fail/handler_hands_out_its_own_memory.dream:106:29
+    |
+104 |         provide Alloc = Arena(4096)
+    |                         ----------- the current `Alloc`
+105 |         provide Quiet = Own { s: "a{1}" }
+    |                         ----------------- the memory is from here
+106 |         Quiet.take(|move s| all.push(move s))
+    |                             ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `all` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/handler_hands_out_its_own_memory.dream:108:19
+    |
+105 |         provide Quiet = Own { s: "a{1}" }
+    |                         ----------------- this handler serves only its `provide` block
+106 |         Quiet.take(|move s| all.push(move s))
+    |         ------------------------------------- `the handler` ends with this block
+107 |     }
+108 |     Out.println("{all:?}")
+    |                   ^^^
+    = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+   --> tests/fail/handler_hands_out_its_own_memory.dream:115:5
+    |
+114 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+    |                     |
+    |                     the memory is from here
+115 |     f("a{1}")
+    |     ^
+    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+   --> tests/fail/handler_hands_out_its_own_memory.dream:124:5
+    |
+122 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+    |                     |
+    |                     the memory is from here
+123 |     all = [[1, 2], [3]]
+124 |     f(move all)
+    |     ^
+    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+   --> tests/fail/handler_hands_out_its_own_memory.dream:131:5
+    |
+130 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+    |                     |
+    |                     the memory is from here
+131 |     f([1, 2, 3])
+    |     ^
+    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+   --> tests/fail/handler_hands_out_its_own_memory.dream:140:5
+    |
+137 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+    |                     |
+    |                     the memory is from here
+...
+140 |     f(Some(move v))
+    |     ^
+    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/handler_hands_out_its_own_memory.dream:157:19
+    |
+154 |         provide Alloc = Arena(4096)
+    |                         ----------- the memory belongs to this `provide` block
+155 |         give(3, |move s| all.push(move s))
+    |         ---------------------------------- `the block's memory` ends with this block
+156 |     }
+157 |     Out.println("{all:?}")
+    |                   ^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/handler_hands_out_its_own_memory.dream:164:22
+    |
+164 |     give(3, |move s| all.push(s))
+    |                      ^^^--------
+    |                      |        |
+    |                      |        `all` points into `s` since here
+    |                      `s` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/handler_hands_out_its_own_memory.dream:165:19
+    |
+164 |     give(3, |move s| all.push(s))
+    |                      -----------
+    |                      |        |
+    |                      |        `all` points into `s` since here
+    |                      `s` ends with this block
+165 |     Out.println("{all:?}")
+    |                   ^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+17 errors; `dream explain E0519` tells more
