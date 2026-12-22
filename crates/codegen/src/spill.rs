@@ -170,6 +170,7 @@ struct Spiller<'a> {
     in_home: Vec<bool>,
     entered: Vec<MBlock>,
     left: Vec<MBlock>,
+    touched: [bool; 2],
 }
 
 pub fn plan(f: &MFunc, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; 2]) -> Option<Plan> {
@@ -204,6 +205,7 @@ pub fn plan(f: &MFunc, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSe
         in_home,
         entered: vec![MBlock::NONE; nv],
         left: vec![MBlock::NONE; nv],
+        touched: [true; 2],
     };
     let mut loop_max = vec![[0u32; 2]; fl.loops.len()];
     for (l, m) in fl.loops.iter().zip(&mut loop_max) {
@@ -507,16 +509,21 @@ impl Spiller<'_> {
                 Con::Tied => late[c] += 1,
             }
         }
-        for w in &mut self.w {
-            for h in w.iter_mut() {
-                h.used = 0;
+        for (w, touched) in self.w.iter_mut().zip(&mut self.touched) {
+            if std::mem::take(touched) {
+                w.iter_mut().for_each(|h| h.used = 0);
             }
         }
+        let mut dying = [false; 2];
+        let mut any_fixed = false;
         let mut can_fold = !ins.has(MInst::HAS_MEM);
         for k in nd..ops.len() {
             let o = ops[k];
             let c = f.class(o.v) as usize;
             let at = self.w[c].iter().position(|h| h.v == o.v);
+            self.touched[c] = true;
+            dying[c] |= self.after[base + k] == NEVER;
+            any_fixed |= o.con == Con::Fixed;
             if o.con == Con::Fixed {
                 fixed_early |= 1 << o.arg;
                 if o.has(Opnd::LATE) {
@@ -560,7 +567,7 @@ impl Spiller<'_> {
         let avail = self.plan.avail.0;
         for c in 0..2 {
             let fixed = (fixed_early & avail & class_mask(c)).count_ones();
-            loop {
+            while self.w[c].len() as u32 + fixed + early[c] > self.k[c] {
                 let n = self.w[c].iter().filter(|h| h.used & (USED | USED_LATE) != 0 || h.next != NEVER).count() as u32;
                 if n + fixed + early[c] <= self.k[c] {
                     break;
@@ -575,7 +582,7 @@ impl Spiller<'_> {
             }
             let mut j = 0;
             let mut dying_late = 0;
-            while j < self.w[c].len() {
+            while dying[c] && j < self.w[c].len() {
                 let h = self.w[c][j];
                 if h.next == NEVER {
                     let end = if h.used & USED_LATE != 0 {
@@ -593,9 +600,9 @@ impl Spiller<'_> {
                 }
             }
             let forbidden = (fixed_late & avail & class_mask(c)).count_ones();
-            let tied_down: Vec<VReg> = ops[nd..].iter().filter(|o| o.con == Con::Fixed && fixed_late >> o.arg & 1 == 0).map(|o| o.v).collect();
             loop {
-                for (k, o) in ops.iter().enumerate().skip(nd).filter(|(_, o)| o.con == Con::Fixed && f.class(o.v) as usize == c) {
+                let last = if any_fixed { ops.len() } else { nd };
+                for (k, o) in ops[..last].iter().enumerate().skip(nd).filter(|(_, o)| o.con == Con::Fixed && f.class(o.v) as usize == c) {
                     let housed = ops[nd..k].iter().any(|p| p.v == o.v && p.con == Con::Fixed && fixed_late >> p.arg & 1 == 0);
                     if housed || self.after[base + k] == NEVER || !self.w[c].iter().any(|h| h.v == o.v) {
                         passing |= 1 << o.arg;
@@ -606,6 +613,7 @@ impl Spiller<'_> {
                 if self.w[c].len() as u32 <= room {
                     break;
                 }
+                let tied_down: Vec<VReg> = ops[nd..].iter().filter(|o| o.con == Con::Fixed && fixed_late >> o.arg & 1 == 0).map(|o| o.v).collect();
                 let v = self.victim(c, true, &tied_down)?;
                 let h = self.w[c].swap_remove(v);
                 self.evict(h, b, pt);
