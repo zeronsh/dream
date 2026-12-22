@@ -1,0 +1,50 @@
+fn flips(start: [u8; 16]) -> u32 {
+    var p = start
+    var count = 0u32
+    loop {
+        let first = p[0] as usize
+        if first == 0 { return count }
+        var (lo, hi) = (0usize, first)
+        while lo < hi {
+            let kept = p[lo]
+            p[lo] = p[hi]
+            p[hi] = kept
+            lo += 1
+            hi -= 1
+        }
+        count += 1
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = if args.len > 1 { args[1].to_usize() else { 7 } } else { 10 }
+    var perm = [0u8; 16]
+    for i in 0..n { perm[i] = i as u8 }
+    var count = [0usize; 16]
+    var (most, checksum, index) = (0u32, 0i64, 0u32)
+    var r = n
+    loop {
+        while r > 1 {
+            count[r - 1] = r
+            r -= 1
+        }
+        let f = flips(perm)
+        most = max(most, f)
+        checksum += if index % 2 == 0 { f as i64 } else { -(f as i64) }
+        index += 1
+        loop {
+            if r == n {
+                Out.println("{checksum}\nPfannkuchen({n}) = {most}")
+                return
+            }
+            let first = perm[0]
+            for i in 0..r { perm[i] = perm[i + 1] }
+            perm[r] = first
+            count[r] -= 1
+            if count[r] > 0 { break }
+            r += 1
+        }
+    }
+}

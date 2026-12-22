@@ -1,0 +1,40 @@
+fn entry(i: usize, j: usize) -> f64 {
+    1.0 / ((i + j) * (i + j + 1) / 2 + i + 1) as f64
+}
+
+fn times(x: [f64], mut out: [f64]) {
+    for i in 0..out.len {
+        var sum = 0.0
+        for j in 0..x.len { sum += entry(i, j) * x[j] }
+        out[i] = sum
+    }
+}
+
+fn times_transposed(x: [f64], mut out: [f64]) {
+    for i in 0..out.len {
+        var sum = 0.0
+        for j in 0..x.len { sum += entry(j, i) * x[j] }
+        out[i] = sum
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = if args.len > 1 { args[1].to_usize() else { 0 } } else { 2000 }
+    var u: Vec<f64> = [1.0; n]
+    var v: Vec<f64> = [0.0; n]
+    var between: Vec<f64> = [0.0; n]
+    for _ in 0..10 {
+        times(u, mut between)
+        times_transposed(between, mut v)
+        times(v, mut between)
+        times_transposed(between, mut u)
+    }
+    var (uv, vv) = (0.0, 0.0)
+    for i in 0..n {
+        uv += u[i] * v[i]
+        vv += v[i] * v[i]
+    }
+    Out.println("{(uv / vv).sqrt():.9}")
+}
