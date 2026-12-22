@@ -1002,14 +1002,17 @@ fn relaxation_shrinks() {
     assert_eq!(c.bytes[..2], [0x74, 102]);
 }
 
-fn accepted(starts: impl Iterator<Item = Vec<u8>>) -> (Vec<u8>, Vec<u32>) {
+fn without_prefixes(text: &str) -> String {
+    text.split(' ').filter(|w| !w.starts_with("rex") && !matches!(*w, "{evex}" | "data16")).collect::<Vec<_>>().join(" ")
+}
+
+fn accepted(starts: impl Iterator<Item = Vec<u8>>, fields: impl Fn(u8) -> std::ops::Range<u8>) -> (Vec<u8>, Vec<u32>) {
     let (mut all, mut places) = (vec![], vec![]);
     for start in starts {
         for op in 0..=255 {
-            let fields = if matches!(op, 0x71..=0x73 | 0xf3) { 0..8 } else { 1..2 };
-            for modrm in fields.flat_map(|k| [k * 8 | 1, k * 8 | 0xc1]) {
+            for modrm in fields(op).flat_map(|k| [k * 8 | 1, k * 8 | 0xc1]) {
                 let mut code = start.clone();
-                code.extend([op, modrm, 0]);
+                code.extend([op, modrm, 0, 0, 0, 0, 0, 0, 0, 0]);
                 if let Ok(d) = decode::decode(&code, 0) {
                     places.push(all.len() as u32);
                     all.extend(&code[..d.end() as usize]);
@@ -1023,18 +1026,22 @@ fn accepted(starts: impl Iterator<Item = Vec<u8>>) -> (Vec<u8>, Vec<u32>) {
 
 #[test]
 fn only_encodings_that_exist_are_decoded() {
+    let some = |op: u8| if matches!(op, 0x71..=0x73 | 0xf3) { 0..8 } else { 1..2 };
     let vex = (0..32).flat_map(|map| (0..=255).filter(|b| matches!(b >> 3 & 15, 14 | 15)).map(move |b| vec![0xc4, 0xe0 | map, b]));
     let evex = (0..16).flat_map(|map| {
         let second = (0..=255).filter(|b| matches!(b >> 3 & 15, 14 | 15));
         second.flat_map(move |b| (0..=255).filter(|c| c & 14 == 8).map(move |c| vec![0x62, 0xf0 | map, b, c]))
     });
-    for (name, (all, places)) in [("vex", accepted(vex)), ("evex", accepted(evex))] {
+    let prefixes: &[&[u8]] = &[&[], &[0x66], &[0xf2], &[0xf3], &[0xf0], &[0x66, 0xf0]];
+    let maps: &[&[u8]] = &[&[], &[0x0f], &[0x0f, 0x38], &[0x0f, 0x3a]];
+    let old = prefixes.iter().flat_map(|p| [&[][..], &[0x40], &[0x41], &[0x48]].into_iter().flat_map(move |rex| maps.iter().map(move |m| [p, rex, m].concat())));
+    for (name, (all, places)) in [("old", accepted(old, |_| 0..8)), ("vex", accepted(vex, some)), ("evex", accepted(evex, some))] {
         let Some(got) = disassemble(name, &all) else { return };
-        let texts: std::collections::HashMap<u32, &str> = got.iter().map(|g| (g.0, g.1.trim_start_matches("{evex} "))).collect();
+        let texts: std::collections::HashMap<u32, String> = got.iter().map(|g| (g.0, without_prefixes(&g.1))).collect();
         let mut bad = 0;
         for at in &places {
             let d = decode::decode(&all, *at).unwrap();
-            if texts.get(at) != Some(&d.to_string().as_str()) {
+            if texts.get(at) != Some(&d.to_string()) {
                 bad += 1;
                 if bad <= 40 {
                     eprintln!("want {:?}\n got `{d}` {:02x?}", texts.get(at), &all[*at as usize..d.end() as usize]);

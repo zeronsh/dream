@@ -253,7 +253,7 @@ impl Decoder<'_> {
                 0x66 => self.wide16 = true,
                 0xf2 => repne = true,
                 0xf3 => rep = true,
-                0xf0 => lock = true,
+                0xf0 if !lock => lock = true,
                 0x64 => self.fs = true,
                 _ => break,
             }
@@ -279,6 +279,16 @@ impl Decoder<'_> {
         d.lock = lock;
         if lock && !(matches!(d.op, Op::Alu(_) | Op::Xadd | Op::Cmpxchg | Op::Cmpxchg16b | Op::Inc | Op::Dec) && matches!(d.arg(0), Arg::M(_))) {
             return self.bad("lock prefix");
+        }
+        if self.wide16 && matches!(d.op, Op::Push | Op::Pop | Op::Ret | Op::Call | Op::Jmp | Op::Jcc(_)) {
+            return self.bad("size prefix");
+        }
+        let memory = d.args().iter().find_map(|(a, _)| if let Arg::M(m) = a { Some(*m) } else { None });
+        if self.fs && memory.is_none_or(|m| m.base.is_some() || m.index.is_some() || m.rip) {
+            return self.bad("segment prefix");
+        }
+        if matches!(d.op, Op::Movbe | Op::Movnti | Op::Prefetch(_) | Op::Prefetchw) && (memory.is_none() || d.op == Op::Movnti && self.wide16) {
+            return self.bad("unknown instruction");
         }
         Ok(d)
     }
@@ -331,12 +341,15 @@ impl Decoder<'_> {
                 if let Arg::R(_) = d.arg(1) { self.bad("lea of a register") } else { Ok(d) }
             }
             0x8f => {
-                let (_, rm) = self.modrm()?;
+                let (op, rm) = self.modrm()?;
+                if op & 7 != 0 {
+                    return self.bad("unknown instruction");
+                }
                 Ok(self.done(Op::Pop, Sz::Q, &[(rm, 8)]))
             }
             0x90 if rep => self.plain(Op::Pause),
-            0x90 if self.wide16 => Ok(self.done(Op::Nop, Sz::W, &[])),
-            0x90 if self.rex & 1 == 0 => self.plain(Op::Nop),
+            0x90 if self.wide16 && self.rex & 9 == 0 => Ok(self.done(Op::Nop, Sz::W, &[])),
+            0x90 if !self.wide16 && self.rex & 1 == 0 => self.plain(Op::Nop),
             0x99 => Ok(self.done(Op::SignToDx, word, &[])),
             0xa8 | 0xa9 => {
                 let d = self.done(Op::Test, sz, &[(Arg::R(Reg::RAX), bytes as u8)]);
@@ -421,7 +434,7 @@ impl Decoder<'_> {
         let sz = self.sz(b);
         let word = self.word();
         let cond = Cond::ALL[b as usize & 15];
-        let scalar = matches!(b, 0x01 | 0xae | 0xb8 | 0xbc | 0xbd | 0x38);
+        let scalar = matches!(b, 0xae | 0xb8 | 0xbc | 0xbd | 0x38);
         if (rep || repne) && !scalar {
             return self.bad("repeat prefix");
         }
@@ -451,7 +464,7 @@ impl Decoder<'_> {
                 match b {
                     0xf0 | 0xf1 if repne => {
                         let from = self.sz(b);
-                        let to = if from == Sz::Q { Sz::Q } else { Sz::D };
+                        let to = if self.rex & 8 != 0 { Sz::Q } else { Sz::D };
                         self.reg_rm(Op::Crc32, to, from)
                     }
                     0xcb..=0xcd if !rep && !repne && !self.wide16 => {
@@ -461,8 +474,8 @@ impl Decoder<'_> {
                         let op = [Op::Sha256rnds2, Op::Sha256msg1, Op::Sha256msg2][b as usize - 0xcb];
                         Ok(self.done(op, Sz::D, if b == 0xcb { &args } else { &args[..2] }))
                     }
-                    0xf0 => self.reg_rm(Op::Movbe, word, word),
-                    0xf1 => self.rm_reg(Op::Movbe, word),
+                    0xf0 if !rep => self.reg_rm(Op::Movbe, word, word),
+                    0xf1 if !rep => self.rm_reg(Op::Movbe, word),
                     0xf6 if rep || self.wide16 => {
                         let sz = if self.rex & 8 != 0 { Sz::Q } else { Sz::D };
                         self.reg_rm(if rep { Op::Adox } else { Op::Adcx }, sz, sz)
