@@ -177,7 +177,8 @@ impl<'a> Checker<'a> {
             }
             ExprKind::PropagateResult { value, .. } => {
                 let val = self.expr(value);
-                self.may_leave(val, val, e, true);
+                let err = self.mask(val, self.part(value, 1));
+                self.may_leave(val, err, e, true);
                 self.mask(val, x.ty)
             }
             ExprKind::ToResult(v) => {
@@ -193,7 +194,8 @@ impl<'a> Checker<'a> {
                 let v = self.expr(value);
                 let ok = self.mask(v, x.ty);
                 self.check_kept(value, self.part(value, 0), x.ty);
-                self.recover(value, ok, v, arms)
+                let err = self.mask(v, self.part(value, 1));
+                self.recover(value, ok, err, arms)
             }
             ExprKind::ElseFail { value, block } => {
                 let (ok, _) = self.fallible(value);

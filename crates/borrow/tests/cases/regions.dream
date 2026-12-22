@@ -336,3 +336,49 @@ fn passed_through_and_grown(move a: Vec<i32>) -> Vec<i32>
     b.push(1)
     b
 }
+
+enum Wrong { Code(i32) }
+enum Told { Text(String) }
+
+fn wrong(n: usize) -> String
+    needs Alloc
+    fails Wrong
+{
+    if n == 0 { fail Wrong.Code(1) }
+    "n".to_string()
+}
+
+fn told(n: usize) -> String
+    needs Alloc
+    fails Told
+{
+    if n == 0 { fail Told.Text("none".to_string()) }
+    "n".to_string()
+}
+
+fn an_error_without_memory_leaves_a_kept_result() -> usize
+    needs Alloc
+    fails Wrong
+{
+    let first = try wrong(1)
+    let second = try wrong(2)
+    first?.len + second?.len
+}
+
+fn e0504_an_error_with_a_text_of_an_ended_arena() -> usize
+    needs Alloc
+    fails Told
+{
+    provide Alloc = Arena.new(1000)
+    let first = try told(1)
+    first?.len
+}
+
+fn an_error_without_memory_leaves_an_arena() -> usize
+    needs Alloc
+    fails Wrong
+{
+    provide Alloc = Arena.new(1000)
+    let first = try wrong(1)
+    first?.len
+}
