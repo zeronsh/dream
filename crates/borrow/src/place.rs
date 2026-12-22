@@ -52,19 +52,19 @@ impl<'a> Checker<'a> {
                 pl
             }
             ExprKind::Index(b, i) => {
-                let at = match self.b.exprs[i].kind {
-                    ExprKind::Int(n) => u64::try_from(n).ok(),
-                    _ => None,
-                };
+                let at = self.constant(i);
                 let base = self.indexed(e);
                 let mut pl = self.step(&base, Step::Index(at));
                 pl.expr = e;
                 pl.viewed = is_view(self.ty(e)) && !matches!(self.ty(b).kind(), TyKind::Slice(x) | TyKind::Array(x, _) if is_view(x));
                 pl
             }
-            ExprKind::Slice { .. } => {
+            ExprKind::Slice { lo, .. } => {
+                let first = if lo.is_some() { self.constant(lo) } else { Some(0) };
                 let mut pl = self.indexed(e);
                 pl.expr = e;
+                pl.sliced = true;
+                pl.skipped = pl.skipped.zip(first).and_then(|(a, b)| a.checked_add(b));
                 pl
             }
             ExprKind::Coerce(c, b) if self.reborrows(c, e, b) => {
@@ -83,6 +83,9 @@ impl<'a> Checker<'a> {
             }
             _ => self.temp(e),
         }
+    }
+    fn constant(&self, e: ExprId) -> Option<u64> {
+        if let ExprKind::Int(n) = self.b.exprs[e].kind { u64::try_from(n).ok() } else { None }
     }
     fn indexed(&mut self, e: ExprId) -> Place {
         order::turns(self.b, e, &mut |_, turn, x| {
@@ -108,7 +111,7 @@ impl<'a> Checker<'a> {
             LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
             LocalKind::Param(Mode::Move) | LocalKind::Var => Reach::Owned,
         };
-        Place { root: l.0, path: Path::ROOT, lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), expr: e }
+        Place { root: l.0, path: Path::ROOT, skipped: Some(0), lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), expr: e }
     }
     pub fn place_or_temp(&mut self, e: ExprId) -> Place {
         let projection = matches!(self.b.exprs[e].kind, ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. });
@@ -121,7 +124,7 @@ impl<'a> Checker<'a> {
         }
     }
     fn static_place(&self, e: ExprId) -> Place {
-        Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, sliced: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, sliced: false, expr: e }
     }
     fn is_static(&self, e: ExprId) -> bool {
         match self.b.exprs[e].kind {
@@ -136,7 +139,7 @@ impl<'a> Checker<'a> {
     }
     pub fn temp_place(&mut self, e: ExprId, val: Val) -> Place {
         let root = self.temp_root(e, false);
-        Place { root, path: Path::ROOT, lent: Set::EMPTY, val, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: e }
+        Place { root, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: e }
     }
     fn is_handed_in(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Param(i, _) if i < 64 && self.flow.is_some_and(|f| f.fresh >> i & 1 == 0))
@@ -148,7 +151,7 @@ impl<'a> Checker<'a> {
             val.top = self.s.sets.filter(val.deep, |t| !matches!(tokens.all[t as usize], Token::Param { slot, .. } if slot as usize == flow::OWNED));
             val.deep = val.top;
         }
-        Place { root: NOWHERE, path: Path::ROOT, lent: pointer.top, val, reach: Reach::Shared, behind: true, viewed: true, sliced: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: pointer.top, val, reach: Reach::Shared, behind: true, viewed: true, sliced: false, expr: e }
     }
     pub fn through_view(&mut self, pl: Place, e: ExprId) -> Place {
         if pl.viewed || !is_view(self.ty(e)) {
@@ -159,6 +162,10 @@ impl<'a> Checker<'a> {
     }
 
     pub fn elements(&mut self, e: ExprId) -> Place {
+        let pl = self.elements_of(e);
+        Place { sliced: matches!(self.ty(e).kind(), TyKind::Slice(_) | TyKind::Str), ..pl }
+    }
+    fn elements_of(&mut self, e: ExprId) -> Place {
         match (self.b.exprs[e].kind, self.ty(e).kind()) {
             (ExprKind::Coerce(c @ (Coercion::VecToSlice | Coercion::StringToStr | Coercion::ArrayToSlice), b), _) => {
                 let mut pl = self.place_or_temp(b);

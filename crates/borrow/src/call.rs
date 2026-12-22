@@ -954,7 +954,7 @@ impl<'a> Checker<'a> {
             LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
             _ => Reach::Owned,
         };
-        Place { root: l.0, path: Path::ROOT, lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), expr: ExprId::NONE }
+        Place { root: l.0, path: Path::ROOT, skipped: Some(0), lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), expr: ExprId::NONE }
     }
 
     pub fn first_forbidden(&mut self, set: Set, mask: Sources, in_closure: bool) -> Option<u32> {

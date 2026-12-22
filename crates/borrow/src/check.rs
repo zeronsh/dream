@@ -28,6 +28,7 @@ pub enum Reach {
 pub struct Place {
     pub root: u32,
     pub path: Path,
+    pub skipped: Option<u64>,
     pub lent: Set,
     pub val: Val,
     pub reach: Reach,
@@ -605,6 +606,10 @@ impl<'a> Checker<'a> {
     }
 
     pub fn step(&mut self, pl: &Place, step: Step) -> Place {
-        Place { path: if pl.root == NOWHERE { Path::ROOT } else { pl.path.push(step) }, sliced: false, ..*pl }
+        let step = match step {
+            Step::Index(at) => Step::Index(at.zip(pl.skipped).and_then(|(at, skipped)| at.checked_add(skipped))),
+            field => field,
+        };
+        Place { path: if pl.root == NOWHERE { Path::ROOT } else { pl.path.push(step) }, skipped: Some(0), sliced: false, ..*pl }
     }
 }

@@ -712,7 +712,7 @@ impl<'a> Checker<'a> {
         let cell = self.b.locals.len() + id.0 as usize;
         self.s.state.grow(cell + 1);
         self.s.tokens.ensure_root(cell as u32);
-        let mut item = Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: iter };
+        let mut item = Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val: Val::NONE, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: iter };
         let mut held = Cell::default();
         let mut owned = true;
         match source {
@@ -964,7 +964,7 @@ impl<'a> Checker<'a> {
             }
         }
         let val = self.collect(base);
-        Place { root: NOWHERE, path: Path::ROOT, lent, val, reach: Reach::Shared, behind: true, viewed: false, sliced: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent, val, reach: Reach::Shared, behind: true, viewed: false, sliced: false, expr: e }
     }
 
     fn may_leave(&mut self, ok: Val, value: Val, e: ExprId, failing: bool) {

@@ -83,7 +83,7 @@ impl<'a> Checker<'a> {
     }
     fn pattern_elements(&mut self, pl: Place, t: Ty) -> Place {
         match t.kind() {
-            TyKind::Slice(_) if pl.sliced => {
+            TyKind::Slice(_) | TyKind::Str if pl.sliced => {
                 let val = self.inside(pl.val);
                 Place { val, behind: true, viewed: false, ..pl }
             }
@@ -116,7 +116,7 @@ impl<'a> Checker<'a> {
             }
             PatKind::Wild => {}
             _ => {
-                let pl = Place { root: NOWHERE, path: Path::ROOT, lent: view.top, val: view, reach: Reach::Shared, behind: true, viewed: false, sliced: false, expr: base.expr };
+                let pl = Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: view.top, val: view, reach: Reach::Shared, behind: true, viewed: false, sliced: false, expr: base.expr };
                 self.bind(rest, pl, false);
             }
         }
@@ -189,6 +189,9 @@ impl<'a> Checker<'a> {
                 let val = if is_view(t) && pl.viewed {
                     let v = self.as_view(pl, content_of(t), false);
                     self.mask(v, t)
+                } else if pl.sliced {
+                    let val = self.inside(pl.val);
+                    self.as_view(&Place { val, ..*pl }, content_of(t), false)
                 } else if owned || self.is_copy(t) {
                     self.mask(pl.val, t)
                 } else {
