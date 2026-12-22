@@ -41,8 +41,8 @@ const LONG: usize = 1024
 const SPARE: usize = 2
 const LARGEST_SPARE: usize = 67108864
 
-fn add_dedicated(first: ptr<usize>, needed: usize, align: usize, sparse: bool = false) -> ptr<u8> {
-    let bytes = dedicated_size_for(needed, sparse)
+fn add_dedicated(first: ptr<usize>, needed: usize, align: usize, extra: usize) -> ptr<u8> {
+    let bytes = dedicated_size_for(needed) + extra
     let chunk = take_chunk(bytes)
     let header = int_to_ptr<usize>(chunk)
     header.store(first.load())
@@ -68,11 +68,11 @@ fn before_dedicated(first: usize, p: ptr<u8>) -> Option<ptr<usize>> {
     None
 }
 
-fn grow_dedicated(previous: ptr<usize>, new: usize, sparse: bool = false) -> ptr<u8> {
+fn grow_dedicated(previous: ptr<usize>, new: usize) -> ptr<u8> {
     let chunk = previous.load()
     let had = int_to_ptr<usize>(chunk).add(1).load()
     if new <= had - CHUNK_HEADER { return int_to_ptr<u8>(chunk + CHUNK_HEADER) }
-    let bytes = dedicated_size_for(new + CHUNK_HEADER, sparse)
+    let bytes = dedicated_size_for(new + CHUNK_HEADER) + (had & SMALL_PAGE)
     let moved = remap_memory(chunk, had, bytes)
     int_to_ptr<usize>(moved).add(1).store(bytes)
     previous.store(moved)
@@ -102,7 +102,7 @@ fn take_dedicated(first: ptr<usize>, needed: usize, align: usize) -> ptr<u8> {
         int_to_ptr<usize>(previous.load()).add(2).store(1)
         return grow_dedicated(previous, needed)
     }
-    add_dedicated(first, needed, align)
+    add_dedicated(first, needed, align, 0)
 }
 
 fn give_dedicated(first: ptr<usize>, previous: ptr<usize>) {
@@ -136,7 +136,7 @@ impl Arena {
     pub fn sparse(size: usize = FIRST_CHUNK) -> Arena {
         Arena { step: chunk_size_for(size) | 1 }
     }
-    fn is_sparse(self) -> bool { self.step & 1 == 1 }
+    fn extra(self) -> usize { (self.step & 1) * SMALL_PAGE }
     @cold
     @noinline
     fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
@@ -151,11 +151,10 @@ impl Arena {
         }
         let needed = size + align + CHUNK_HEADER
         if needed >= DEDICATED && self.chunk != 0 {
-            return add_dedicated(int_to_ptr<usize>(self.chunk), needed, align, self.is_sparse())
+            return add_dedicated(int_to_ptr<usize>(self.chunk), needed, align, self.extra())
         }
         let step = self.step & ~1
-        var bytes = chunk_size_for(if needed > step { needed } else { step })
-        if self.is_sparse() && bytes >= LARGE_PAGE { bytes += SMALL_PAGE }
+        let bytes = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
         let chunk = take_chunk(bytes)
         let header = int_to_ptr<usize>(chunk)
         header.store(self.chunk)
@@ -175,10 +174,10 @@ impl Arena {
     @cold
     fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         if old >= DEDICATED && align <= CHUNK_HEADER && self.before_dedicated(p) is Some(previous) {
-            let bytes = dedicated_size_for(new + CHUNK_HEADER, self.is_sparse())
+            let bytes = dedicated_size_for(new + CHUNK_HEADER)
             let had = int_to_ptr<usize>(previous.load()).add(1).load()
             if bytes <= had || bytes > LARGEST_KEPT || !has_chunk(bytes) {
-                return grow_dedicated(previous, new, self.is_sparse())
+                return grow_dedicated(previous, new)
             }
         }
         let q = self.alloc(new, align)
@@ -300,11 +299,7 @@ fn chunk_size_for(size: usize) -> usize {
     if size <= FIRST_CHUNK { FIRST_CHUNK } else { size.next_power_of_two() }
 }
 
-fn dedicated_size_for(size: usize, sparse: bool = false) -> usize {
-    if sparse && size > DEDICATED {
-        let pages = (size + SMALL_PAGE - 1) & ~(SMALL_PAGE - 1)
-        return if pages % LARGE_PAGE == 0 { pages + SMALL_PAGE } else { pages }
-    }
+fn dedicated_size_for(size: usize) -> usize {
     if size <= LARGEST_KEPT {
         size.next_power_of_two()
     } else {
