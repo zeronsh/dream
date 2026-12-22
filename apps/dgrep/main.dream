@@ -135,6 +135,14 @@ fn compiled(flags: Flags, patterns: [String], end: Option<u8>) -> Matcher
     needs Alloc
     fails PatternError
 {
+    if !flags.hybrid { return compiled_as(flags, patterns, end, flags.backtracking)? }
+    compiled_as(flags, patterns, end, false) catch { _ => compiled_as(flags, patterns, end, true)? }
+}
+
+fn compiled_as(flags: Flags, patterns: [String], end: Option<u8>, perl: bool) -> Matcher
+    needs Alloc
+    fails PatternError
+{
     var texts: Vec<str> = []
     for pattern in patterns { if !texts.contains(pattern) { texts.push(pattern) } }
     let options = Options {
@@ -145,6 +153,7 @@ fn compiled(flags: Flags, patterns: [String], end: Option<u8>) -> Matcher
         unicode: flags.unicode,
         crlf: flags.crlf,
         literal: flags.plain,
+        perl,
         groups: if flags.replacement is Some(r) { r.contains('$') } else { false },
         whole: match flags.edge {
             Free => Anywhere
@@ -293,6 +302,9 @@ fn search_one(plan: Plan, mut runner: Runner, path: [u8], move file: File, expli
         runner.worker.search_file(plan.job, shown, file, binary) catch {
             e => complain(plan, mut runner, path, "{e}")
         }
+    }
+    if runner.worker.gave_up() {
+        complain(plan, mut runner, path, "the pattern takes too long, a line was given up")
     }
     !(plan.quits && runner.worker.found)
 }

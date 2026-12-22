@@ -184,6 +184,9 @@ impl Worker {
                 return false
             }
             self.left -|= 1
+            if job.matcher.written_as_perl() && !job.blocks {
+                return self.show_context(job, path, text, from, to)
+            }
         } else {
             self.left = if job.pass_all { usize.MAX } else { job.after }
         }
@@ -435,6 +438,8 @@ impl Worker {
     {
         self.search_with(job, path, binary, first, |mut into| Fs.read(file, mut into)?)?
     }
+
+    pub fn gave_up(mut self) -> bool { self.cache.gave_up() }
 
     pub fn search_packed(
         mut self,

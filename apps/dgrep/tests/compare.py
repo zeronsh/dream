@@ -20,6 +20,11 @@ PATTERNS = [
     "(?x) f o o", "a{2}|b{1,3}", r"\Afoo", r"\x66oo", r"[[:alpha:]]+\(", r"foo(?:\w|-)",
 ]
 LONG_PATTERNS = [r"foo\n", r"\n", r"o\n+b", "(?s)foo.*bar", "foo[^x]*x", r"\s+", r"x\s*\n\s*f"]
+PERL_PATTERNS = [
+    r"foo(?=bar)", r"foo(?!bar)", r"(?<=foo) bar", r"(?<!foo)bar", r"(\w)\1", r"(?i)(foo|bar).*\1", r"\b(\w+) \1\b", r"(?<n>o)\k<n>", r"(?>fo*)o", r"o++\b",
+    r"foo\Kbar", r"^(?!.*foo).+$", r"(?=.*bar)(?=.*foo).*", r"\d++(?! )", r"x{1}(?=x)", r"[[:upper:]]\h", r"\Qfoo(\E|\(", r"(?<=\s|^)foo(?=\s|$)",
+    r"(?<=(?<!x)x )\w+", r"\R", r"foo\n", r"(?s).(?<=\xc3)", r"é(?!x)", r"(?<=é) ", r"\w+(?<!o)\b", r"(?:(f)|b)\w*(?!\1)", r"\N{2}$",
+]
 PATH_ORDER = ["--sort", "path"]
 
 
@@ -134,6 +139,9 @@ def fixed():
         -w foo- plain/words.txt | -or [$0] \\w+ plain/words.txt | --count --only-matching foo plain/words.txt | -vo foo plain/words.txt
         --column -v foo plain/words.txt | -0 --files --sort path plain
     """
+    for pattern in PERL_PATTERNS:
+        for flags, place in [("-n", "."), ("-o -i", "plain"), ("-w -c", "code"), ("-r <$0|$1>", "plain"), ("--vimgrep -v", "odd"), ("-x", ".")]:
+            add("-P", *flags.split(), *PATH_ORDER, "-e", pattern, place)
     for line in rest.strip().splitlines():
         for words in line.split(" | "):
             add(*words.split())
@@ -182,6 +190,9 @@ def at_random(seed, files):
     patterns = [r.choice(PATTERNS + (LONG_PATTERNS * 4 if across else []))]
     while r.random() < 0.12:
         patterns.append(r.choice(PATTERNS))
+    if not across and r.random() < 0.1:
+        words.append("-P")
+        patterns = [r.choice(PERL_PATTERNS + PATTERNS) for _ in patterns]
     named = [name for name in files if not name.startswith(("rules", "lists", "norepo"))]
     stdin = ""
     where = r.random()

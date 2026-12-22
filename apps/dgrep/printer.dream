@@ -393,7 +393,8 @@ impl Printer {
                 self.out.extend(" [... omitted end of long line]".bytes())
             } else {
                 var more = 0u64
-                for (a, _) in all { more += (a >= from + end) as u64 }
+                let last = from + if look.paints() { end } else { end - start }
+                for (a, _) in all { more += (a >= last) as u64 }
                 self.out.extend(" [... ".bytes())
                 push_number(mut self.out, more)
                 self.out.extend(if more == 1 { " more match]" } else { " more matches]" }.bytes())
@@ -533,8 +534,10 @@ impl Printer {
             self.replaced.clear()
             if look.replacement is Some(pattern) {
                 self.slots.resize(matcher.group_count() * 2, 0)
-                for (a, _) in spans[first..next] {
-                    self.put_replacement(pattern, matcher, mut cache, text, a)
+                var before = 0usize
+                for span in spans[first..next] {
+                    self.put_replacement(pattern, matcher, mut cache, text, span, before)
+                    before = span.1
                     self.ends.push(self.replaced.len)
                 }
             }
@@ -667,12 +670,16 @@ impl Printer {
         matcher: Matcher,
         mut cache: Cache,
         text: [u8],
-        at: usize
+        span: (usize, usize),
+        before: usize
     )
         needs Alloc
     {
         if pattern.contains(b'$') {
-            matcher.find_groups(mut cache, text, at, mut self.slots)
+            matcher.find_groups(mut cache, text, span.0, mut self.slots)
+            if self.slots[0] != span.0 || self.slots[1] != span.1 {
+                matcher.find_groups(mut cache, text, before, mut self.slots)
+            }
             fill_in(pattern, matcher, text, self.slots, mut self.replaced)
         } else {
             self.replaced.extend(pattern)
@@ -691,7 +698,7 @@ impl Printer {
         for (a, b) in spans {
             self.replaced.extend(text[at..a])
             let start = self.replaced.len
-            self.put_replacement(pattern, matcher, mut cache, shown, a)
+            self.put_replacement(pattern, matcher, mut cache, shown, (a, b), at)
             self.moved.push((start, self.replaced.len))
             at = b
         }
