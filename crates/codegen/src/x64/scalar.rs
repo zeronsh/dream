@@ -21,6 +21,17 @@ pub struct Choice {
     e: VReg,
 }
 
+const SIBLINGS: usize = 12;
+
+fn extreme(o: BinOp) -> Cond {
+    match o {
+        BinOp::SMin => Cond::L,
+        BinOp::SMax => Cond::G,
+        BinOp::UMin => Cond::B,
+        _ => Cond::A,
+    }
+}
+
 impl Isel<'_, X64> {
     pub fn instruction(&mut self, i: InstId) {
         use Inst::*;
@@ -696,7 +707,6 @@ impl Isel<'_, X64> {
         self.select_by(k, Choice { size, d, t, e });
     }
     fn sibling_selects(&mut self, k: Value, used: &[Value]) -> Vec<Choice> {
-        const WINDOW: usize = 12;
         let mut found = vec![];
         if self.single(k) {
             return found;
@@ -705,7 +715,7 @@ impl Isel<'_, X64> {
         let f = self.f;
         let insts = &f.blocks[self.cur].insts;
         let end = (self.root_pos as usize - 1).min(insts.len());
-        for &i in insts[end.saturating_sub(WINDOW)..end].iter().rev() {
+        for &i in insts[end.saturating_sub(SIBLINGS)..end].iter().rev() {
             let r = f.insts[i].first;
             let Inst::Select(c, a, b) = f.insts[i].op else { continue };
             if c != k || !self.ty(a).is_gpr() || !self.needed(r) || used.contains(&r) || !self.can_sink(i) {
@@ -962,7 +972,11 @@ impl Isel<'_, X64> {
                 let d = self.reg(r);
                 let signed = matches!(o, SMin | SMax);
                 let (x, y) = (self.ext(a, signed), self.ext(b, signed));
+                let other = self.other_extreme(o, a, b);
                 self.min_max(o, size, d, x, y);
+                if let Some((o, d)) = other {
+                    self.cmov(extreme(o) as u8, size, d, y, x);
+                }
             }
             SAddSat | SSubSat | UAddSat | USubSat => self.saturating(r, o, a, b, ty, size, bits),
             SMulHi | UMulHi => {
@@ -1000,13 +1014,25 @@ impl Isel<'_, X64> {
     }
     fn min_max(&mut self, o: BinOp, size: u8, d: VReg, x: VReg, y: VReg) {
         self.push(MInst::new(Op::Cmp, size), &[], &[Opnd::reg(x), Opnd::reg(y)]);
-        let k = match o {
-            BinOp::SMin => Cond::L,
-            BinOp::SMax => Cond::G,
-            BinOp::UMin => Cond::B,
-            _ => Cond::A,
+        self.cmov(extreme(o) as u8, size, d, y, x);
+    }
+    fn other_extreme(&mut self, o: BinOp, a: Value, b: Value) -> Option<(BinOp, VReg)> {
+        let f = self.f;
+        let wanted = match o {
+            BinOp::SMin => BinOp::SMax,
+            BinOp::SMax => BinOp::SMin,
+            BinOp::UMin => BinOp::UMax,
+            _ => BinOp::UMin,
         };
-        self.cmov(k as u8, size, d, y, x);
+        let insts = &f.blocks[self.cur].insts;
+        let end = (self.root_pos as usize - 1).min(insts.len());
+        let i = *insts[end.saturating_sub(SIBLINGS)..end].iter().rev().find(|&&i| matches!(f.insts[i].op, Inst::Bin(p, x, y) if p == wanted && ((x, y) == (a, b) || (y, x) == (a, b))))?;
+        let r = f.insts[i].first;
+        if !self.needed(r) || !self.can_sink(i) {
+            return None;
+        }
+        self.mark_done(i);
+        Some((wanted, self.reg(r)))
     }
     fn prefer_load_second(&self, a: Value, b: Value, size: u8) -> (Value, Value) {
         if self.iconst(b).is_none() && self.ty(a).bytes() == size as u32 && self.load_foldable(a) && !self.load_foldable(b) { (b, a) } else { (a, b) }
