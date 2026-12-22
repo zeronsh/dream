@@ -57,15 +57,15 @@ impl<'a> Fcx<'a> {
         match self.lacking(ty, tr) {
             Some(a) => {
                 let d = d.note(format!("add `@derive({})` to `{}`", self.cx.name(tr), self.cx.name(a)));
-                let src = &self.cx.src[a];
-                if self.cx.in_std(a) || self.cx.asts.get(src.ast as usize).is_none_or(|x| x.file.0 != self.ast.file.0) {
+                if self.cx.in_std(a) || self.cx.asts.get(self.cx.src[a].ast as usize).is_none_or(|x| x.file.0 != self.ast.file.0) {
                     return d;
                 }
-                let item = &self.ast.items[src.item];
-                if let Some(at) = self.ast.attrs[item.attrs].iter().find(|x| x.name.sym == sym::DERIVE) {
+                let ast = self.cx.ast(a);
+                let item = self.cx.item(a);
+                if let Some(at) = ast.attrs[item.attrs].iter().find(|x| x.name.sym == sym::DERIVE) {
                     return d.insert_after(Span::new(at.span.lo, at.span.hi - 1), format!(", {}", self.cx.name(tr)));
                 }
-                match self.ast.tokens.get(self.ast.items[src.item].tokens.start as usize) {
+                match ast.tokens.get(item.tokens.start as usize) {
                     Some(t) => d.insert_before(t.span(), format!("@derive({})\n", self.cx.name(tr))),
                     None => d,
                 }
