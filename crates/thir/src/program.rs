@@ -440,7 +440,37 @@ impl Program {
             TyKind::Adt(d, _) => self.unlawful.contains(&d),
             _ => false,
         };
-        !args.iter().any(|t| t.any(&mut |t| broken(t))) || !self.fns.get(&d).is_some_and(|s| !s.generics.bounds.is_empty())
+        !args.iter().any(|t| t.any(&mut |t| broken(t))) || !self.fns.get(&d).is_some_and(|s| s.generics.bounds.iter().any(|b| self.promises_something(b.trait_.def)))
+    }
+    fn promises_something(&self, trait_: DefId) -> bool {
+        let of_order = [dream_base::sym::EQ, dream_base::sym::ORD].iter().any(|s| self.lang.items.get(s) == Some(&trait_));
+        of_order || self.traits.get(&trait_).is_some_and(|t| t.methods.iter().any(|m| self.fns.get(&m.1).is_some_and(|s| s.has_contracts)) || t.supers.iter().any(|s| self.promises_something(s.def)))
+    }
+    pub fn trait_method(&self, trait_: DefId, name: Symbol) -> Option<DefId> {
+        self.traits.get(&trait_)?.methods.iter().find(|m| m.0 == name).map(|m| m.1)
+    }
+    pub fn promised(&self, def: DefId, targs: Tys) -> Option<(DefId, Tys)> {
+        let parent = self.defs[def].parent;
+        let im = self.impls.get(&parent)?;
+        let name = self.defs[def].name;
+        let own_args = |targs: Tys| targs.get(im.generics.params.len()..).unwrap_or(&[]);
+        let subst = |t: Ty| if targs.is_empty() { t } else { t.subst(targs) };
+        match im.of {
+            ImplOf::Inherent => None,
+            ImplOf::Trait(t) => {
+                let m = self.trait_method(t.def, name)?;
+                let mut v = vec![subst(im.ty)];
+                v.extend(t.args.iter().map(|x| subst(*x)));
+                v.extend_from_slice(own_args(targs));
+                Some((m, crate::intern_tys(&v)))
+            }
+            ImplOf::Service(s, a) => {
+                let m = self.services.get(&s)?.methods.iter().find(|m| m.0 == name)?.1;
+                let mut v: Vec<Ty> = a.iter().map(|x| subst(*x)).collect();
+                v.extend_from_slice(own_args(targs));
+                Some((m, crate::intern_tys(&v)))
+            }
+        }
     }
     #[inline]
     pub fn body(&self, d: DefId) -> Option<&Body> {

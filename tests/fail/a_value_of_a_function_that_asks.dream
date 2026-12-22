@@ -1,0 +1,8 @@
+fn half(i: u8) -> u8 requires i < 100 { i / 2 }
+fn same(i: u8) -> u8 { i }
+fn run(f: fn(u8) -> u8, x: u8) -> u8 { f(x) }
+fn odd<T: Ord>(a: T, x: u8) -> u8 {
+    if a == a { return 0 }
+    run(if x > 3 { half } else { same }, x)
+}
+fn main() needs Out { Out.println("{odd(0.5, 200)}") }

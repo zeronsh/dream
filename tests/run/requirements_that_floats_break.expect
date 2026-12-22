@@ -1,0 +1,8 @@
+== stderr panic: `get` requires `i < xs.len` at
+== stderr requirements_that_floats_break.dream:18:
+== exit 101
+== stdout
+1 2
+1 2
+1 2
+1 5

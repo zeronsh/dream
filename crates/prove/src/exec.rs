@@ -1029,6 +1029,8 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn any_call(&mut self, def: DefId, targs: Tys, call: Span) {
         let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();
         let targs = intern_tys(&targs);
+        self.flush();
+        let here = std::mem::replace(&mut self.at, ROOT);
         for s in self.o.sh.contracts(def, targs) {
             if s.requires && !s.body.requires.is_empty() {
                 let vals: Vec<T> = self.o.sh.p.fns[&def].params.iter().map(|p| self.o.fresh(p.ty.subst(targs), p.name)).collect();
@@ -1037,6 +1039,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
             }
         }
+        self.at = here;
     }
     pub fn lemma(&mut self, by: ExprId) {
         let b = self.fr.body;

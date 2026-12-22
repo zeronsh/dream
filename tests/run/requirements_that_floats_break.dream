@@ -1,0 +1,35 @@
+@noinline fn get(xs: [u8], i: usize) -> u8 requires i < xs.len { xs[i] }
+@noinline fn picked(xs: [u8], at: [u32], i: usize) -> u8
+    requires i < at.len && forall k in 0..at.len: at[k] as usize < xs.len
+{
+    xs[at[i] as usize]
+}
+trait Shelf { fn take(self, i: usize) -> u8 requires i < 3 }
+struct Few { items: [u8; 3] }
+impl Shelf for Few { @noinline fn take(self, i: usize) -> u8 { self.items[i] } }
+service Store { fn load(i: usize) -> u8 requires i < 3 }
+impl Store for Few { fn load(self, i: usize) -> u8 { self.items[i] } }
+fn half(i: u8) -> u8 requires i < 100 { i / 2 }
+
+@noinline
+fn broken<T: Ord>(a: T, way: str, xs: [u8], i: usize) -> u8 needs Store {
+    if a == a { return 1 }
+    match way {
+        "direct" => get(xs, i),
+        "each" => picked(xs, [0, i as u32], 1),
+        "trait" => Few { items: [1, 2, 3] }.take(i),
+        "service" => Store.load(i),
+        _ => applied(half, i as u8),
+    }
+}
+@noinline fn applied(f: fn(u8) -> u8, i: u8) -> u8 { f(i) }
+
+fn main(args: [str]) needs Out {
+    provide Store = Few { items: [4, 5, 6] }
+    let xs = [1u8, 2, 3]
+    let zero = args.len as f64 - args.len as f64
+    let ways = ["direct", "each", "trait", "service"]
+    for w in ways { Out.println("{broken(zero, w, xs, 200)} {broken(zero / zero, w, xs, args.len)}") }
+    let way = if args.len > 1 { args[1] } else { "direct" }
+    Out.println("{broken(zero / zero, way, xs, 200)}")
+}

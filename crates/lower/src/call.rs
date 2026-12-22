@@ -49,6 +49,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 for a in args {
                     ops.push(self.argument(a.value, a.mode));
                 }
+                if let Some((def, args)) = self.unmet(e, method, targs) {
+                    self.check_requirements(def, args, &mut ops);
+                }
                 self.call_handler(node, method, targs, ops, l, dst, on_fail)
             }
             Callee::Value(v) => {
@@ -166,7 +169,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn unmet(&self, e: ExprId, def: DefId, args: Tys) -> Option<(DefId, Tys)> {
-        (self.cx.p.sig(def).checked && !self.fact(e, fact::REQUIREMENTS_MET)).then_some((def, args))
+        if self.cx.p.sig(def).checked {
+            return (!self.fact(e, fact::REQUIREMENTS_MET)).then_some((def, args));
+        }
+        if self.frames[self.fr].proven {
+            return None;
+        }
+        let asks = |of: &(DefId, Tys)| self.cx.bodies.contract(of.0).is_some_and(|b| !b.requires.is_empty());
+        let runs = if self.cx.p.traits.contains_key(&self.cx.p.defs[def].parent) { self.resolve_trait(def, args)? } else { (def, args) };
+        Some(runs).filter(asks).or_else(|| self.cx.p.promised(runs.0, runs.1).filter(asks))
     }
 
     fn fit_operands(&mut self, def: DefId, args: Tys, ops: &mut [Operand]) {

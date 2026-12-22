@@ -653,7 +653,7 @@ impl<'p> Ops<'p> {
                 if d == ids.option || d == ids.result {
                     return self.equal_variants(a, b, t);
                 }
-                let method = self.sh.trait_method(ids.eq, Symbol::intern("eq"));
+                let method = self.sh.p.trait_method(ids.eq, Symbol::intern("eq"));
                 let found = method.and_then(|m| {
                     let args = intern_tys(&[t]);
                     let (im, iargs) = resolve::find_impl_in(self.sh.p, &self.bounds, ids.eq, t, &[], 0)?;

@@ -94,9 +94,6 @@ impl<'p> Shared<'p> {
     pub fn is_std(&self, d: DefId) -> bool {
         self.std_modules[d.0 as usize]
     }
-    pub fn trait_method(&self, trait_: DefId, name: Symbol) -> Option<DefId> {
-        self.p.traits.get(&trait_)?.methods.iter().find(|m| m.0 == name).map(|m| m.1)
-    }
 
     pub fn info(&self, d: DefId) -> FnInfo {
         self.p.changeable.note_summary(d);
@@ -156,36 +153,13 @@ impl<'p> Shared<'p> {
         if let Some(body) = own {
             out.push(Source { def, body, targs, requires: true, skip: 0 });
         }
-        if let Some((t, args)) = self.promised(def, targs)
+        if let Some((t, args)) = self.p.promised(def, targs)
             && let Some(body) = self.p.contract(t).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty())
         {
             let receivers = |d: DefId| self.p.fns[&d].has_self as usize;
             out.push(Source { def: t, body, targs: args, requires: own.is_none_or(|b| b.requires.is_empty()), skip: receivers(def) - receivers(t) });
         }
         out
-    }
-    pub fn promised(&self, def: DefId, targs: Tys) -> Option<(DefId, Tys)> {
-        let parent = self.p.defs[def].parent;
-        let im = self.p.impls.get(&parent)?;
-        let name = self.p.defs[def].name;
-        let own_args = |targs: Tys| targs.get(im.generics.params.len()..).unwrap_or(&[]);
-        let subst = |t: Ty| if targs.is_empty() { t } else { t.subst(targs) };
-        match im.of {
-            ImplOf::Inherent => None,
-            ImplOf::Trait(t) => {
-                let m = self.trait_method(t.def, name)?;
-                let mut v = vec![subst(im.ty)];
-                v.extend(t.args.iter().map(|x| subst(*x)));
-                v.extend_from_slice(own_args(targs));
-                Some((m, intern_tys(&v)))
-            }
-            ImplOf::Service(s, a) => {
-                let m = self.p.services.get(&s)?.methods.iter().find(|m| m.0 == name)?.1;
-                let mut v: Vec<Ty> = a.iter().map(|x| subst(*x)).collect();
-                v.extend_from_slice(own_args(targs));
-                Some((m, intern_tys(&v)))
-            }
-        }
     }
     pub fn comparison_impl(&self, def: DefId) -> Option<(DefId, &'p Impl)> {
         let im = self.p.impls.get(&self.p.defs[def].parent)?;

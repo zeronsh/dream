@@ -1,0 +1,11 @@
+error[E0700]: cannot prove what `half` requires
+ --> tests/fail/a_value_of_a_function_that_asks.dream:6:20
+  |
+1 | fn half(i: u8) -> u8 requires i < 100 { i / 2 }
+  |                               ------- required here
+...
+6 |     run(if x > 3 { half } else { same }, x)
+  |                    ^^^^
+  = missing: `i <= 99`
+
+1 error; `dream explain E0700` tells more
