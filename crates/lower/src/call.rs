@@ -373,22 +373,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match &self.known[k as usize] {
             Known::Closure { frame, id, .. } => {
                 let f = &self.frames[*frame];
-                f.body.closures[*id].captures.iter().filter_map(|c| Some((c.mode, f.binds[c.local.0 as usize].as_ref()?.place))).any(|(mode, place)| mode == Mode::Mut && matches!(place, Place::Vars(_) | Place::Packed(..)) || self.changes_homeless(place))
+                f.body.closures[*id].captures.iter().filter_map(|c| Some((c.mode, f.binds.get(c.local)?.place))).any(|(mode, place)| mode == Mode::Mut && matches!(place, Place::Vars(_) | Place::Packed(..)) || self.changes_homeless(place))
             }
             Known::Iter { params, .. } => params.iter().any(|(b, mode)| *mode == Mode::Mut && matches!(b.place, Place::Vars(_) | Place::Packed(..)) || self.changes_homeless(b.place)),
         }
     }
 
     pub fn new_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize) -> usize {
+        self.open_frame(def, args, env, ret, fail, Binds::of_whole)
+    }
+    pub fn part_frame(&mut self, def: DefId, args: Tys) -> usize {
+        self.open_frame(def, args, NO_ENV, 0, 0, Binds::of_part)
+    }
+    fn open_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize, binds: fn(usize) -> Binds) -> usize {
         let body: &'a Body = self.cx.bodies.body(def).expect("function without a body");
         let info = self.cx.info(def);
         let site = match self.frames.get(self.fr) {
             Some(caller) if self.cx.p.is_std(def) => if caller.site.is_none() && !self.cx.p.is_std(caller.def) { self.b.span } else { caller.site },
             _ => dream_base::Span::NONE,
         };
-        let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(|| vec![None; body.locals.len() + 2]);
+        let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(FxHashMap::default);
         let visit = self.visit(self.frames.len(), false);
-        self.frames.push(Frame { visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: self.cx.facts_hold(def, args), yields: None });
+        self.frames.push(Frame { visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: self.cx.facts_hold(def, args), yields: None });
         self.frames.len() - 1
     }
 
@@ -618,7 +624,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     None => Place::Val(Vals::of(&payload[..k])),
                 };
                 self.raise(p, el, on_fail);
-                self.b.rollback(&mark);
+                self.b.rollback(mark);
                 self.b.cur = next;
                 ok
             }

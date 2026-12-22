@@ -65,6 +65,7 @@ struct Changed {
 }
 struct Join {
     mark: u32,
+    highest: u32,
     vars: u32,
     loops: u32,
     nargs: u32,
@@ -90,6 +91,7 @@ struct Undo {
     var: Var,
     value: Value,
     level: u32,
+    latest: u32,
 }
 
 #[derive(Default)]
@@ -109,6 +111,8 @@ pub struct Ssa {
     types: Vec<Type>,
     level: Vec<u32>,
     journal: Vec<Undo>,
+    latest: Vec<u32>,
+    held: Vec<(u32, u32)>,
     joins: Vec<Join>,
     loops: Vec<Loop>,
     forward: FxHashMap<Value, Value>,
@@ -121,7 +125,7 @@ pub struct Ssa {
 }
 
 pub struct Mark(u32);
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct BaseMark {
     mark: u32,
     vars: u32,
@@ -147,6 +151,8 @@ impl Ssa {
             types: vec![],
             level: vec![],
             journal: vec![],
+            latest: vec![],
+            held: vec![],
             joins: vec![],
             loops: vec![],
             forward: FxHashMap::default(),
@@ -177,6 +183,7 @@ impl Ssa {
         self.state.push(v);
         self.types.push(ty);
         self.level.push(self.loops.len() as u32);
+        self.latest.push(u32::MAX);
         self.stamp.push((0, 0));
         id
     }
@@ -237,15 +244,41 @@ impl Ssa {
             return;
         }
         let i = v as usize;
-        self.journal.push(Undo { var: v, value: self.state[i], level: self.level[i] });
+        let latest = self.latest[i];
+        if latest == u32::MAX || latest < self.last_mark() {
+            self.latest[i] = self.journal.len() as u32;
+            self.journal.push(Undo { var: v, value: self.state[i], level: self.level[i], latest });
+        }
         self.state[i] = value;
         self.level[i] = self.loops.len() as u32;
     }
-    pub fn mark(&self) -> Mark {
-        Mark(self.journal.len() as u32)
+    fn last_mark(&self) -> u32 {
+        let of_joins = self.joins.last().map_or(0, |j| j.highest);
+        let of_loops = self.loops.last().map_or(0, |l| l.mark);
+        of_joins.max(of_loops).max(self.highest_held())
     }
-    pub fn rollback(&mut self, m: &Mark) {
+    fn hold(&mut self) -> u32 {
+        let mark = self.journal.len() as u32;
+        self.held.push((mark, mark.max(self.highest_held())));
+        mark
+    }
+    fn highest_held(&self) -> u32 {
+        self.held.last().map_or(0, |h| h.1)
+    }
+    fn release(&mut self, mark: u32) {
+        let at = self.held.iter().rposition(|h| h.0 == mark).expect("a mark is released once");
+        let after = self.held.split_off(at + 1);
+        self.held.pop();
+        for (mark, _) in after {
+            self.held.push((mark, mark.max(self.highest_held())));
+        }
+    }
+    pub fn mark(&mut self) -> Mark {
+        Mark(self.hold())
+    }
+    pub fn rollback(&mut self, m: Mark) {
         self.undo_to(m.0);
+        self.release(m.0);
     }
     pub fn rewind_to(&mut self, j: JoinId) {
         self.undo_to(self.joins[j.0 as usize].mark);
@@ -255,6 +288,7 @@ impl Ssa {
             let u = self.journal.pop().unwrap();
             self.state[u.var as usize] = u.value;
             self.level[u.var as usize] = u.level;
+            self.latest[u.var as usize] = u.latest;
         }
     }
     fn next_epoch(&mut self) -> u32 {
@@ -272,16 +306,20 @@ impl Ssa {
     }
 
     pub fn join(&mut self, nargs: usize) -> JoinId {
-        let base = self.base();
+        let base = BaseMark { mark: self.journal.len() as u32, vars: self.state.len() as u32, loops: self.loops.len() as u32 };
         self.join_at(nargs, &base)
     }
-    pub fn base(&self) -> BaseMark {
-        BaseMark { mark: self.journal.len() as u32, vars: self.state.len() as u32, loops: self.loops.len() as u32 }
+    pub fn base(&mut self) -> BaseMark {
+        BaseMark { mark: self.hold(), vars: self.state.len() as u32, loops: self.loops.len() as u32 }
+    }
+    pub fn done_with(&mut self, base: BaseMark) {
+        self.release(base.mark);
     }
     pub fn join_at(&mut self, nargs: usize, base: &BaseMark) -> JoinId {
         let id = JoinId(self.joins.len() as u32);
         let edges = self.spare_edges.pop().unwrap_or_default();
-        self.joins.push(Join { mark: base.mark, vars: base.vars, loops: base.loops, nargs: nargs as u32, open: true, cold: false, edges });
+        let highest = self.joins.last().map_or(0, |j| j.highest).max(base.mark);
+        self.joins.push(Join { mark: base.mark, highest, vars: base.vars, loops: base.loops, nargs: nargs as u32, open: true, cold: false, edges });
         id
     }
     pub fn set_cold(&mut self, j: JoinId) {

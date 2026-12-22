@@ -88,7 +88,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn home_slot(&mut self, l: LocalId, size: u64, align: u32) -> Slot {
-        let kept = self.frames[self.fr].homes.as_ref().and_then(|h| h[l.0 as usize]);
+        let kept = self.frames[self.fr].homes.as_ref().and_then(|h| h.get(&l).copied());
         if let Some(s) = kept
             && self.b.f.slots[s].size as u64 >= size
         {
@@ -96,7 +96,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let slot = self.b.slot(size, align);
         if let Some(h) = &mut self.frames[self.fr].homes {
-            h[l.0 as usize] = Some(slot);
+            h.insert(l, slot);
         }
         slot
     }

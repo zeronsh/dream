@@ -113,6 +113,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let shared = self.share(&locals);
         let base = self.b.base();
         let end = self.b.join_at(0, &base);
+        self.b.done_with(base);
         for x in leaves {
             self.b.seal(x.join);
             if self.b.dead() {
@@ -310,6 +311,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         m.room = 8 * rows.iter().map(|r| r.tests.len() + 1).sum::<usize>() + 64;
         self.tree(&mut m, rows);
+        self.b.done_with(m.base);
         (m.leaves, m.bound)
     }
 

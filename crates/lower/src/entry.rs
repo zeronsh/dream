@@ -118,7 +118,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.return_place(r);
     }
     fn closure(&mut self, key: InstKey, id: u32, owned: bool) {
-        let frame = self.new_frame(key.def, key.args, NO_ENV, 0, 0);
+        let frame = self.part_frame(key.def, key.args);
         self.visits.iter_mut().for_each(|v| v.callback = true);
         self.go(frame);
         let env = self.incoming(0, false);
@@ -151,7 +151,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.keeps_homes = false;
         let to = self.abi.params[0].at as usize;
         let to = Addr::ptr(self.b.param(to));
-        let frame = self.new_frame(key.def, key.args, NO_ENV, 0, 0);
+        let frame = self.part_frame(key.def, key.args);
         self.go(frame);
         self.root_handler(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
         let e = if k == WHOLE { self.body().value.0 } else { ExprId(k) };
@@ -286,7 +286,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.call_def(lang.rt_exit, &[], vec![Operand { place: Place::Val(Vals::of(&[c])), lay: il, mode: Mode::Read }], never, None, 0);
             self.b.unreachable();
         } else {
-            self.scopes.truncate(depth);
+            self.forget_scopes(depth);
         }
     }
     fn tests_entry(&mut self, never: Lay) {
@@ -338,7 +338,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 s.call_def(s.cx.lang.expect_failed, &[], ops, unit, None, 0);
             });
             if self.b.dead() {
-                self.scopes.truncate(depth);
+                self.forget_scopes(depth);
             } else {
                 self.close_scopes(depth);
             }

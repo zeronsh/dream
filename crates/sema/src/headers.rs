@@ -3,7 +3,7 @@ use crate::infer::{Infer, Kind};
 use crate::types::*;
 use dream_ast as ast;
 use dream_ast::{Ast, ExprKind, ItemKind, TyKind as A, token::TokenKind};
-use dream_base::{Diag, FxHashMap, List, Span, Symbol, sym};
+use dream_base::{Diag, FxHashMap, FxHashSet, List, Span, Symbol, sym};
 use dream_thir::*;
 
 pub enum Head {
@@ -730,10 +730,27 @@ impl Cx<'_> {
             }
         }
         self.inherent = inherent;
-        let State { p, old, handler_methods, trait_methods, .. } = &mut self.known;
+        let mut crowds: [FxHashSet<(u64, Symbol)>; 2] = Default::default();
+        crowds[0].extend(told_apart.keys().map(|k| (k.0, k.1)));
+        let State { p, old, handler_methods, trait_methods, inherent, crowded, .. } = &mut self.known;
         for (d, i) in p.impls.iter_from(old.impls) {
             if let (ImplOf::Service(..), Some(head)) = (i.of, head_key(i.ty)) {
-                i.methods.iter().for_each(|(s, m)| handler_methods.entry((head, *s)).or_default().push((*d, *m)));
+                i.methods.iter().for_each(|(s, m)| {
+                    handler_methods.entry((head, *s)).or_default().push((*d, *m));
+                    crowds[1].insert((head, *s));
+                });
+            }
+        }
+        for ((map, crowd), into) in [&*inherent, &*handler_methods].into_iter().zip(crowds).zip(crowded) {
+            for (head, name) in crowd {
+                let list = &map[&(head, name)];
+                if list.len() > CROWDED {
+                    let before = list.partition_point(|x| (x.0.0 as usize) < old.defs);
+                    let had = if before > CROWDED { before } else { 0 };
+                    for x in &list[had..] {
+                        into.entry((head, name, inner_key(p.impls[&x.0].ty))).or_default().push(*x);
+                    }
+                }
             }
         }
         for (d, t) in p.traits.iter_from(old.traits) {

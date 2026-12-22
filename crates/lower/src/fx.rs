@@ -56,6 +56,37 @@ pub enum Place {
     Known(u32),
 }
 
+#[derive(Clone)]
+pub enum Binds {
+    All(Vec<Option<Bind>>),
+    Some(FxHashMap<LocalId, Bind>),
+}
+impl Binds {
+    pub fn of_whole(locals: usize) -> Binds {
+        Binds::All(vec![None; locals])
+    }
+    pub fn of_part(locals: usize) -> Binds {
+        if locals <= FEW_LOCALS { Self::of_whole(locals) } else { Binds::Some(FxHashMap::default()) }
+    }
+    #[inline]
+    pub fn get(&self, l: LocalId) -> Option<&Bind> {
+        match self {
+            Binds::All(v) => v[l.0 as usize].as_ref(),
+            Binds::Some(m) => m.get(&l),
+        }
+    }
+    #[inline]
+    pub fn set(&mut self, l: LocalId, b: Bind) {
+        match self {
+            Binds::All(v) => v[l.0 as usize] = Some(b),
+            Binds::Some(m) => {
+                m.insert(l, b);
+            }
+        }
+    }
+}
+const FEW_LOCALS: usize = 64;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Bind {
     pub place: Place,
@@ -82,7 +113,7 @@ pub struct Frame<'a> {
     pub body: &'a Body,
     pub info: &'a Info,
     pub args: Tys,
-    pub binds: Vec<Option<Bind>>,
+    pub binds: Binds,
     pub mono: FxHashMap<Ty, Ty>,
     pub held: RefCell<FxHashMap<(DefId, Tys), Tys>>,
     pub env: u32,
@@ -94,7 +125,7 @@ pub struct Frame<'a> {
     pub yields: Option<YieldTo>,
     pub visit: u32,
     pub kept: u32,
-    pub homes: Option<Vec<Option<Slot>>>,
+    pub homes: Option<FxHashMap<LocalId, Slot>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -791,8 +822,8 @@ where
         Place::Vars(first)
     }
     pub fn bind_of(&mut self, l: LocalId) -> Bind {
-        match self.frames[self.fr].binds[l.0 as usize] {
-            Some(b) => b,
+        match self.frames[self.fr].binds.get(l) {
+            Some(b) => *b,
             None if self.b.dead() => {
                 let t = self.body().locals[l].ty;
                 let t = self.mono(t);
@@ -803,7 +834,7 @@ where
         }
     }
     pub fn set_bind(&mut self, l: LocalId, place: Place, lay: Lay) {
-        self.frames[self.fr].binds[l.0 as usize] = Some(Bind { place, lay });
+        self.frames[self.fr].binds.set(l, Bind { place, lay });
         if self.frames[self.fr].homes.is_some() && !self.b.dead() {
             self.keep_home(l, place, lay);
         }

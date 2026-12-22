@@ -762,7 +762,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn trivial(&self, e: ExprId) -> bool {
         match self.kind(e) {
             ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Char(_) => true,
-            ExprKind::Local(l) => matches!(self.frames[self.fr].binds[l.0 as usize], Some(Bind { place: Place::Val(_) | Place::Vars(_), .. })),
+            ExprKind::Local(l) => matches!(self.frames[self.fr].binds.get(l), Some(Bind { place: Place::Val(_) | Place::Vars(_), .. })),
             ExprKind::Unary(UnOp::Not, _, a) => self.trivial(a),
             ExprKind::Binary(op, _, a, b) => {
                 matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or | BinOp::Xor)
@@ -866,6 +866,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[self.fr].env = env;
         if self.b.dead() { self.dead_place(l) } else { r }
     }
+    pub fn forget_scopes(&mut self, depth: usize) {
+        while self.scopes.len() > depth {
+            if let Some(Scope::Defer { base, .. }) = self.scopes.pop() {
+                self.b.done_with(base);
+            }
+        }
+    }
     pub fn close_scopes(&mut self, depth: usize) {
         while self.scopes.len() > depth {
             match self.scopes.pop().unwrap() {
@@ -879,6 +886,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         self.exit(ex, &v);
                     }
                     self.b.seal(after);
+                    self.b.done_with(base);
                 }
                 Scope::Scratch { start } => self.release_scratch(start),
                 _ => panic!("unbalanced scopes"),

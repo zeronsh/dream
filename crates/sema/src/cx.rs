@@ -77,6 +77,8 @@ lang_items! {
 }
 
 pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;
+pub type InnerMap = FxHashMap<(u64, Symbol, Option<u64>), Vec<(DefId, DefId)>>;
+pub const CROWDED: usize = 16;
 
 pub struct Cx<'a> {
     pub asts: &'a [Ast],
@@ -110,6 +112,7 @@ pub struct State {
     pub thunks: FxHashMap<(u32, ExprId), DefId>,
     pub inherent: MemberMap,
     pub handler_methods: MemberMap,
+    pub crowded: [InnerMap; 2],
     pub own_variants: FxHashMap<(DefId, Symbol), (DefId, u32)>,
     pub trait_methods: FxHashMap<Symbol, Vec<(DefId, DefId)>>,
     pub lang: LangIds,
@@ -130,6 +133,7 @@ impl Default for State {
             thunks: FxHashMap::default(),
             inherent: FxHashMap::default(),
             handler_methods: FxHashMap::default(),
+            crowded: Default::default(),
             own_variants: FxHashMap::default(),
             trait_methods: FxHashMap::default(),
             lang: LangIds::NONE,

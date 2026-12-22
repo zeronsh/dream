@@ -11,13 +11,24 @@ pub struct Found {
 
 impl<'a> Fcx<'a> {
     pub fn inherent(&mut self, t: Ty, name: Symbol) -> Option<Target> {
-        self.member_of(&self.cx.inherent, t, name)
+        self.member_of(&self.cx.inherent, 0, t, name)
     }
     fn handler_method(&mut self, t: Ty, name: Symbol) -> Option<Target> {
-        self.member_of(&self.cx.handler_methods, t, name)
+        self.member_of(&self.cx.handler_methods, 1, t, name)
     }
-    fn member_of(&mut self, map: &'a MemberMap, t: Ty, name: Symbol) -> Option<Target> {
-        let list = map.get(&(head_key(t)?, name))?;
+    fn member_of(&mut self, map: &'a MemberMap, which: usize, t: Ty, name: Symbol) -> Option<Target> {
+        let head = head_key(t)?;
+        let list = map.get(&(head, name))?;
+        let mut near = vec![];
+        let list = match inner_key(t) {
+            Some(k) if list.len() > CROWDED => {
+                let like = |k| self.cx.crowded[which].get(&(head, name, k)).into_iter().flatten().copied();
+                near.extend(like(Some(k)).chain(like(None)));
+                near.sort_unstable();
+                &near
+            }
+            _ => list,
+        };
         for &(im, m) in list {
             let i = &self.cx.p.impls[&im];
             if differ_inside(i.ty, t) {

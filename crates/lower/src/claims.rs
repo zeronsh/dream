@@ -85,7 +85,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn is_at_hand(&self, e: ExprId) -> bool {
         let ExprKind::Local(l) = self.kind(e) else { return false };
-        matches!(self.frames[self.fr].binds[l.0 as usize], Some(Bind { place: Place::Val(_) | Place::Vars(_), .. }))
+        matches!(self.frames[self.fr].binds.get(l), Some(Bind { place: Place::Val(_) | Place::Vars(_), .. }))
     }
 
     fn is_exact(&mut self, e: ExprId, side: Side) -> bool {
