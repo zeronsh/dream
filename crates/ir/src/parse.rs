@@ -152,7 +152,7 @@ pub fn parse_module(s: &str) -> R<Module> {
                 let id = p.funcs[&n];
                 let mut names = vec![];
                 let sig = p.sig(if w == "func" { Some(&mut names) } else { None })?;
-                let attrs = p.attrs();
+                let attrs = p.attrs()?;
                 p.m.decls[id].sig = sig;
                 p.m.decls[id].attrs = attrs;
                 if w == "func" {
@@ -325,7 +325,7 @@ impl P {
         }
         Ok(s)
     }
-    fn attrs(&mut self) -> FuncAttrs {
+    fn attrs(&mut self) -> R<FuncAttrs> {
         let mut a = FuncAttrs::default();
         loop {
             if self.eat_id("inline") {
@@ -340,10 +340,35 @@ impl P {
                 a.task_entry = true
             } else if self.eat_id("export") {
                 a.export = true
+            } else if self.eat_id("law") {
+                self.law(&mut a.laws)?
             } else {
-                return a;
+                return Ok(a);
             }
         }
+    }
+    fn law(&mut self, l: &mut Laws) -> R<()> {
+        if self.eat_id("identity") {
+            let mut all = vec![];
+            while matches!(self.peek(), Tok::Int(_) | Tok::P('-')) {
+                all.push(self.int()?);
+            }
+            l.identity = Box::leak(all.into_boxed_slice());
+            return Ok(());
+        }
+        if self.eat_id("name") {
+            l.name = self.int()? as u32;
+            return Ok(());
+        }
+        let Some((b, _)) = Laws::NAMES.into_iter().find(|n| self.eat_id(n.1)) else { return self.err("unknown law") };
+        l.hold |= b;
+        if self.eat_id("alike") {
+            l.defined_alike |= b;
+        }
+        if b == Laws::UNDOES {
+            l.undoes = self.int()? as u32;
+        }
+        Ok(())
     }
     fn global(&mut self) -> R<()> {
         let Tok::Global(n) = self.next() else { return self.err("expected $name") };

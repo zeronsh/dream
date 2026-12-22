@@ -1,11 +1,12 @@
 use crate::ctx::*;
 use crate::discharge::{Engine, Failure};
 use crate::exec::Exec;
-use crate::ops::{Frame, Key, Ops};
+use crate::ops::{Frame, INLINE_DEPTH, Key, Ops};
 use crate::shared::Shared;
 use crate::smt::{Limits, Verdict};
 use crate::term::{Arena, K, Sort, T};
 use dream_base::{FxHashMap, Symbol, sym};
+use dream_sema::resolve;
 use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
@@ -265,13 +266,13 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
         params.push((v, b.locals[*l].ty));
     }
     x.flush();
-    let mut total = vec![];
+    let mut stated = vec![];
     if let ExprKind::Block { stmts, .. } = b.exprs[b.value.0].kind {
         for s in &b.stmts[stmts] {
             if let StmtKind::Expr(e) = s.kind {
                 let (v, ok) = holds(x.o, &mut x.fr, e);
                 let goal = x.o.ar.implies(ok, v);
-                total.push((e, s.span, ok == Arena::TRUE));
+                stated.push((e, s.span));
                 x.oblige(goal, Why::Law(s.span));
             } else {
                 x.stmt(s);
@@ -302,20 +303,24 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
             !valid(engine, o, &facts, f.part)
         });
     }
-    let mut shapes = vec![];
-    for (e, span, total) in total {
-        if total
-            && !failures.iter().any(|f| f.obligation.why == Why::Law(span))
-            && let Some((s, l, r)) = shape(o.sh, b, e)
-            && !shapes.contains(&s)
+    let mut shapes: Vec<LawShape> = vec![];
+    for (e, span) in stated {
+        if !failures.iter().any(|f| f.obligation.why == Why::Law(span))
+            && let Some((mut s, l, r)) = shape(o.sh, b, e)
+            && !shapes.iter().any(|x| (x.kind, x.of) == (s.kind, s.of))
         {
             let mut fr = Frame::new(def, b, &[]);
             for (l, v) in b.params.iter().zip(&params) {
                 fr.env[l.0 as usize] = v.0;
             }
-            let (l, r) = (o.eval(&mut fr, l), o.eval(&mut fr, r));
+            let ((l, left), (r, right)) = (holds(o, &mut fr, l), holds(o, &mut fr, r));
             let same = identical(o, l, r, operand(b, e), 0);
-            if valid(engine, o, &[], same) {
+            let same = o.ar.implies(left, same);
+            let involved = [Some(s.of), if let LawKind::Undoes(g) = s.kind { Some(g) } else { None }];
+            let mut involved = involved.into_iter().flatten();
+            if involved.clone().all(|f| !o.sh.demands(f)) && valid(engine, o, &[], same) {
+                let alike = o.ar.iff(left, right);
+                s.defined_alike = involved.all(|f| nothing_hidden(o.sh, f, &[], 1)) && valid(engine, o, &[], alike);
                 shapes.push(s);
             }
         }
@@ -461,17 +466,32 @@ fn shape<'p>(sh: &'p Shared<'p>, b: &Body, e: ExprId) -> Option<(LawShape, ExprI
         }
         _ => return None,
     };
-    let op = |e: ExprId| -> Option<(DefId, ExprId, ExprId)> {
-        let e = peel(b, e);
-        if let ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } = b.exprs[e].kind
-            && let [p, q] = &b.args[args]
-        {
-            return Some((def, peel(b, p.value), peel(b, q.value)));
-        }
-        None
+    let call = |e: ExprId| -> Option<(DefId, Vec<ExprId>)> {
+        let ExprKind::Call { callee, args, .. } = b.exprs[peel(b, e)].kind else { return None };
+        let (def, targs) = match callee {
+            Callee::Fn { def, args } => (def, args),
+            Callee::Trait { method, args, .. } => resolve::resolve_method(sh.p, method, args)?,
+            _ => return None,
+        };
+        let plain = |a: &Arg| a.mode != Mode::Mut;
+        (targs.is_empty() && b.args[args].iter().all(plain)).then(|| (def, b.args[args].iter().map(|a| peel(b, a.value)).collect()))
     };
+    let op = |e: ExprId| match call(e) {
+        Some((f, args)) if args.len() == 2 => Some((f, args[0], args[1])),
+        _ => None,
+    };
+    let known = |kind: LawKind, of: DefId| Some((LawShape { kind, of, at: ExprId::NONE, defined_alike: false }, x, y));
     let param = |e: ExprId| if let ExprKind::Local(l) = b.exprs[peel(b, e)].kind { b.params.contains(&l).then_some(l) } else { None };
     for (l, r) in [(x, y), (y, x)] {
+        if let Some((f, inner)) = call(l)
+            && let [inner] = inner[..]
+            && let Some((g, given)) = call(inner)
+            && let [given] = given[..]
+            && param(given).is_some()
+            && param(given) == param(r)
+        {
+            return known(LawKind::Undoes(g), f);
+        }
         let Some((f, p, q)) = op(l) else { continue };
         if let (Some((g, a, b1)), Some(c), Some((h, a2, r2))) = (op(p), param(q), op(r))
             && let Some((i, b2, c2)) = op(r2)
@@ -482,14 +502,14 @@ fn shape<'p>(sh: &'p Shared<'p>, b: &Body, e: ExprId) -> Option<(LawShape, ExprI
             && b1 != c
             && a != c
         {
-            return Some((LawShape::Associative(f), x, y));
+            return known(LawKind::Associative, f);
         }
         if let (Some(a), Some(c), Some((g, c2, a2))) = (param(p), param(q), op(r))
             && g == f
             && a != c
             && (param(c2), param(a2)) == (Some(c), Some(a))
         {
-            return Some((LawShape::Commutative(f), x, y));
+            return known(LawKind::Commutative, f);
         }
         if let Some(v) = param(r) {
             let fixed = |e: ExprId| {
@@ -498,14 +518,30 @@ fn shape<'p>(sh: &'p Shared<'p>, b: &Body, e: ExprId) -> Option<(LawShape, ExprI
                 free
             };
             match (param(p), param(q)) {
-                (Some(a), Some(c)) if a == v && c == v => return Some((LawShape::Idempotent(f), x, y)),
-                (Some(a), None) if a == v && fixed(q) => return Some((LawShape::RightIdentity(f), x, y)),
-                (None, Some(c)) if c == v && fixed(p) => return Some((LawShape::LeftIdentity(f), x, y)),
+                (Some(a), Some(c)) if a == v && c == v => return known(LawKind::Idempotent, f),
+                (Some(a), None) if a == v && fixed(q) => return Some((LawShape { kind: LawKind::RightIdentity, of: f, at: q, defined_alike: false }, x, y)),
+                (None, Some(c)) if c == v && fixed(p) => return Some((LawShape { kind: LawKind::LeftIdentity, of: f, at: p, defined_alike: false }, x, y)),
                 _ => {}
             }
         }
     }
     None
+}
+fn nothing_hidden(sh: &Shared, f: DefId, targs: Tys, depth: u32) -> bool {
+    let info = sh.info(f);
+    let Some(b) = sh.p.body(f) else { return false };
+    let given = |args: Tys| intern_tys(&args.iter().map(|t| t.subst(targs)).collect::<Vec<_>>());
+    let calls = |x: &Expr| match x.kind {
+        ExprKind::Call { callee: Callee::Fn { def, args }, .. } => nothing_hidden(sh, def, given(args), depth + 1),
+        ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } => {
+            let args = given(args);
+            let compares = [sh.ids.eq, sh.ids.ord].contains(&sh.p.defs[method].parent) && matches!(args[0].kind(), TyKind::Int(_) | TyKind::Bool | TyKind::Char);
+            compares || resolve::resolve_method(sh.p, method, args).is_some_and(|m| nothing_hidden(sh, m.0, m.1, depth + 1))
+        }
+        ExprKind::Call { .. } => false,
+        _ => true,
+    };
+    depth < INLINE_DEPTH && info.inline && !info.recursive && b.requires.is_empty() && b.exprs.raw.iter().all(calls)
 }
 fn operand(b: &Body, e: ExprId) -> Ty {
     match b.exprs[e].kind {

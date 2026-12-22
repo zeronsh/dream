@@ -220,6 +220,10 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
     let reads = if more.is_empty() { reads } else { Arc::new([&reads[..], &more].concat().into()) };
     cx.store_const(key, id, reads)
 }
+pub fn bytes_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Option<Vec<u8>> {
+    let image = dream_base::crash::catch(|| evaluate(cx, key, ty)).ok()?.ok()?;
+    image.first().filter(|b| b.links.is_empty()).map(|b| b.data.clone())
+}
 fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
     let mut ids: Vec<Option<dream_ir::GlobalId>> = vec![None; image.len()];
     fn place(cx: &Cx, image: &ConstImage, ids: &mut Vec<Option<dream_ir::GlobalId>>, open: &mut Vec<usize>, k: usize) -> dream_ir::GlobalId {

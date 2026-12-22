@@ -7,9 +7,27 @@
 54: E0701 cannot prove this `ensures`
 65: law proven Associative Commutative RightIdentity
 72: law proven Associative Commutative Idempotent
-79: law proven
+79: law proven Undoes
 84: law open
 86: E0704 cannot prove this law
 89: law proven Associative
-116: E0707 this law is used in its own proof
-116: law open
+96: open overflow
+97: open overflow
+98: open overflow
+116: law proven Associative Commutative
+122: law proven Associative? Commutative
+128: law open
+130: E0704 cannot prove this law
+133: law proven Associative? Commutative
+139: law proven Associative Commutative LeftIdentity
+146: law proven Associative?
+151: law proven
+156: law proven Associative LeftIdentity RightIdentity
+163: law open
+165: E0704 cannot prove this law
+168: law proven Associative Commutative RightIdentity
+175: law proven Undoes Undoes
+181: law open
+183: E0704 cannot prove this law
+208: E0707 this law is used in its own proof
+208: law open

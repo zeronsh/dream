@@ -10,6 +10,7 @@ mod fx;
 mod intrin;
 mod iter;
 mod kept;
+mod laws;
 mod layout;
 mod machine;
 mod pat;

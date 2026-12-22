@@ -368,6 +368,35 @@ pub struct FuncAttrs {
     pub cold: bool,
     pub task_entry: bool,
     pub export: bool,
+    pub laws: Laws,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Laws {
+    pub hold: u8,
+    pub defined_alike: u8,
+    pub identity: &'static [i64],
+    pub name: u32,
+    pub undoes: u32,
+}
+impl Laws {
+    pub const NONE: Laws = Laws { hold: 0, defined_alike: 0, identity: &[], name: 0, undoes: 0 };
+    pub const ASSOCIATIVE: u8 = 1;
+    pub const COMMUTATIVE: u8 = 2;
+    pub const IDEMPOTENT: u8 = 4;
+    pub const LEFT_IDENTITY: u8 = 8;
+    pub const RIGHT_IDENTITY: u8 = 16;
+    pub const UNDOES: u8 = 32;
+    pub const NAMES: [(u8, &'static str); 6] = [
+        (Laws::ASSOCIATIVE, "associative"),
+        (Laws::COMMUTATIVE, "commutative"),
+        (Laws::IDEMPOTENT, "idempotent"),
+        (Laws::LEFT_IDENTITY, "left_identity"),
+        (Laws::RIGHT_IDENTITY, "right_identity"),
+        (Laws::UNDOES, "undoes"),
+    ];
+    pub fn usable(self, wanted: u8, traps: bool) -> bool {
+        wanted & !if traps { self.hold & self.defined_alike } else { self.hold } == 0
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Inline {

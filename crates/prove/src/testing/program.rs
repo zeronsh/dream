@@ -52,7 +52,7 @@ pub fn describe(p: &Program, sm: &SourceMap, diags: &[Diag], assumptions: &[Assu
             continue;
         }
         if let Some(l) = p.laws.get(&d) {
-            let shapes: Vec<String> = l.shapes.iter().map(|s| format!("{s:?}").split('(').next().unwrap().to_string()).collect();
+            let shapes: Vec<String> = l.shapes.iter().map(|s| format!("{:?}{}", s.kind, if s.defined_alike { "" } else { "?" }).split('(').next().unwrap().to_string()).collect();
             out.push((line(p.defs[d].span), format!("law {} {}", if l.proven { "proven" } else { "open" }, shapes.join(" ")).trim_end().to_string()));
             continue;
         }

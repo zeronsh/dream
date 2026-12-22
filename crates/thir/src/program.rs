@@ -1,7 +1,7 @@
 use crate::body::Body;
 use crate::ty::{Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
-use crate::{Intrinsic, LocalId};
+use crate::{ExprId, Intrinsic, LocalId};
 use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index};
 use std::sync::Mutex;
 
@@ -283,12 +283,20 @@ pub struct Law {
     pub shapes: Vec<LawShape>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LawShape {
-    Associative(DefId),
-    Commutative(DefId),
-    LeftIdentity(DefId),
-    RightIdentity(DefId),
-    Idempotent(DefId),
+pub struct LawShape {
+    pub kind: LawKind,
+    pub of: DefId,
+    pub at: ExprId,
+    pub defined_alike: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LawKind {
+    Associative,
+    Commutative,
+    LeftIdentity,
+    RightIdentity,
+    Idempotent,
+    Undoes(DefId),
 }
 
 #[derive(Clone, Debug, Default)]

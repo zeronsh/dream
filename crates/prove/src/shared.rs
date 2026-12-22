@@ -130,7 +130,7 @@ impl<'p> Shared<'p> {
         FnInfo { deterministic, inline, recursive: reach.recursive }
     }
 
-    fn demands(&self, d: DefId) -> bool {
+    pub fn demands(&self, d: DefId) -> bool {
         *self.demands.get_or_init(d.0 as usize, || self.contracts(d, &[]).iter().any(|s| !s.body.requires.is_empty()))
     }
     pub fn owes_proof(&self, d: DefId) -> bool {

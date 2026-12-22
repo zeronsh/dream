@@ -317,6 +317,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || self.splices > MAX_SPLICES {
             return false;
         }
+        if self.cx.shared.laws.lawful(def) {
+            return false;
+        }
         if self.active.len() >= MAX_DEPTH || self.active.iter().filter(|d| **d == def).count() > 1 {
             return false;
         }

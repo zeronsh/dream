@@ -1624,6 +1624,7 @@ impl Gen<'_> {
             cold: self.r.chance(8),
             task_entry: false,
             export: false,
+            laws: Laws::NONE,
         };
         let mut f = std::mem::take(&mut self.f);
         if self.c.shuffle_blocks {

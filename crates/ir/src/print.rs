@@ -181,6 +181,22 @@ fn attrs(a: &FuncAttrs) -> String {
             s += n;
         }
     }
+    let l = a.laws;
+    for (b, n) in Laws::NAMES {
+        if l.hold & b != 0 {
+            let _ = write!(s, " law {n}{}", if l.defined_alike & b != 0 { " alike" } else { "" });
+            if b == Laws::UNDOES {
+                let _ = write!(s, " {}", l.undoes);
+            }
+        }
+    }
+    if !l.identity.is_empty() {
+        let _ = write!(s, " law identity");
+        l.identity.iter().for_each(|x| _ = write!(s, " {x}"));
+    }
+    if l.name != 0 {
+        let _ = write!(s, " law name {}", l.name);
+    }
     s
 }
 

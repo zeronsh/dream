@@ -91,6 +91,98 @@ law plus_wraps {
     plus(plus(a, b), c) == plus(a, plus(b, c))
 }
 
+fn ring(a: u32, b: u32) -> u32 { ((a as u64 + b as u64) % 1000003) as u32 }
+fn ring_product(a: u32, b: u32) -> u32 { (a as u64 * b as u64 % 1000003) as u32 }
+fn signed_sum(a: i64, b: i64) -> i64 { a + b }
+fn sum_of_counts(a: u64, b: u64) -> u64 { a + b }
+fn guarded(a: u32, b: u32) -> u32 { if a == 7 { a + b - b } else { a } }
+fn first<T: Copy>(a: T, b: T) -> T { a }
+fn halved(a: u32) -> u32 { a / 2 }
+fn turned(a: u32) -> u32 { a ^ 0xffff }
+fn turned_back(a: u32) -> u32 { a ^ 0xffff }
+
+@derive(Eq)
+struct Step { m: u32, k: u32 }
+
+fn then(a: Step, b: Step) -> Step { Step { m: a.m *% b.m, k: a.k *% b.m +% b.k } }
+
+@derive(Eq)
+struct Angle { ticks: u16 }
+
+impl Add for Angle {
+    fn add(self, other: Self) -> Self { Angle { ticks: self.ticks +% other.ticks } }
+}
+
+law ring_monoid {
+    any a: u32, b: u32, c: u32
+    ring(ring(a, b), c) == ring(a, ring(b, c))
+    ring(a, b) == ring(b, a)
+}
+
+law ring_product_monoid {
+    any a: u32, b: u32, c: u32
+    ring_product(ring_product(a, b), c) == ring_product(a, ring_product(b, c))
+    ring_product(a, b) == ring_product(b, a)
+}
+
+law ring_has_no_zero {
+    any a: u32
+    ring(a, 0) == a
+}
+
+law signed_sum_may_overflow_on_one_side {
+    any a: i64, b: i64, c: i64
+    signed_sum(signed_sum(a, b), c) == signed_sum(a, signed_sum(b, c))
+    signed_sum(a, b) == signed_sum(b, a)
+}
+
+law counts_overflow_on_both {
+    any a: u64, b: u64, c: u64
+    sum_of_counts(sum_of_counts(a, b), c) == sum_of_counts(a, sum_of_counts(b, c))
+    sum_of_counts(a, b) == sum_of_counts(b, a)
+    sum_of_counts(0, a) == a
+}
+
+law guarded_keeps_the_first {
+    any a: u32, b: u32, c: u32
+    guarded(guarded(a, b), c) == guarded(a, guarded(b, c))
+}
+
+law only_for_one_type {
+    any a: u8, b: u8, c: u8
+    first(first(a, b), c) == first(a, first(b, c))
+}
+
+law steps_compose {
+    any a: Step, b: Step, c: Step
+    then(then(a, b), c) == then(a, then(b, c))
+    then(Step { m: 1, k: 0 }, a) == a
+    then(a, Step { m: 1, k: 0 }) == a
+}
+
+law steps_do_not_commute {
+    any a: Step, b: Step
+    then(a, b) == then(b, a)
+}
+
+law angles_add {
+    any a: Angle, b: Angle, c: Angle
+    (a + b) + c == a + (b + c)
+    a + b == b + a
+    a + Angle { ticks: 0 } == a
+}
+
+law turned_twice {
+    any a: u32
+    turned(turned(a)) == a
+    turned_back(turned(a)) == a
+}
+
+law halved_does_not_undo {
+    any a: u32
+    halved(a *% 2) == a
+}
+
 ghost fn count(xs: [u32], v: u32) -> usize
     ensures result <= xs.len
 {

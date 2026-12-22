@@ -93,7 +93,7 @@ pub struct Ops<'p> {
     pub watch: Option<(DefId, Vec<(T, Vec<T>)>)>,
 }
 
-const INLINE_DEPTH: u32 = 6;
+pub const INLINE_DEPTH: u32 = 6;
 
 impl<'p> Ops<'p> {
     pub fn new(sh: &'p Shared<'p>) -> Ops<'p> {

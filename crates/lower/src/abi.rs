@@ -204,6 +204,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                     InlineHint::Never => Inline::Never,
                 },
                 cold: sig.cold,
+                laws: crate::laws::of(cx, k),
                 ..FuncAttrs::default()
             };
             build(cx, Shape { params: &params, ret: cx.mono_inside(k.def, sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, attrs)

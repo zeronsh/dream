@@ -482,16 +482,27 @@ impl Arena {
     }
     fn combine(&mut self, a: T, c: i128, b: T) -> T {
         debug_assert!(self.sort(a) == Sort::Int && self.sort(b) == Sort::Int);
+        let ((lo, hi), (x, y)) = (self.range(a), self.range(b));
+        let (x, y) = if c > 0 { (sat_mul(x, c), sat_mul(y, c)) } else { (sat_mul(y, c), sat_mul(x, c)) };
+        let (least, most) = (sat_add(lo, x), if hi == INF || y == INF { INF } else { hi.saturating_add(y) });
         match self.lin(a).add_scaled(c, &self.lin(b)) {
-            Some(l) if l.v.len() <= MOST_TERMS => self.mk_lin(&l),
+            Some(l) if l.v.len() <= MOST_TERMS => {
+                let t = self.mk_lin(&l);
+                self.within(t, least, most)
+            }
             _ => {
-                let ((lo, hi), (x, y)) = (self.range(a), self.range(b));
-                let (x, y) = if c > 0 { (sat_mul(x, c), sat_mul(y, c)) } else { (sat_mul(y, c), sat_mul(x, c)) };
-                let up = if hi == INF || y == INF { INF } else { hi.saturating_add(y) };
                 let c = self.int(c);
-                self.intern(Op::Big, K::MATH, 0, &[a, c, b], sat_add(lo, x), up)
+                self.intern(Op::Big, K::MATH, 0, &[a, c, b], least, most)
             }
         }
+    }
+    fn within(&mut self, t: T, lo: i128, hi: i128) -> T {
+        let i = t.0 as usize;
+        if self.op(t) == Op::Lin && self.nodes[i].len > 0 {
+            self.lo[i] = self.lo[i].max(lo);
+            self.hi[i] = self.hi[i].min(hi);
+        }
+        t
     }
     pub fn add(&mut self, a: T, b: T) -> T {
         self.combine(a, 1, b)
@@ -554,7 +565,11 @@ impl Arena {
         }
         let l = acc.and_then(|l| l.add_scaled(1, &Lin::konst(la.k.checked_mul(lb.k)?)));
         match l {
-            Some(l) => self.mk_lin(&l),
+            Some(l) => {
+                let (lo, hi) = mul_range(self.range(a), self.range(b));
+                let t = self.mk_lin(&l);
+                self.within(t, lo, hi)
+            }
             None => self.mul_atoms(a.min(b), a.max(b)),
         }
     }
@@ -570,6 +585,15 @@ impl Arena {
                 let l = self.lin(a);
                 if l.k % d == 0 && l.v.iter().all(|x| x.1 % d == 0) {
                     return self.mk_lin(&Lin { k: l.k / d, v: l.v.iter().map(|x| (x.0, x.1 / d)).collect() });
+                }
+                if d > 0 && self.range(a).0 >= 0 && l.v.iter().any(|x| x.1 % d == 0) {
+                    let (whole, rest): (Vec<_>, Vec<_>) = l.v.iter().copied().partition(|x| x.1 % d == 0);
+                    let rest = self.mk_lin(&Lin { k: l.k, v: rest });
+                    if self.range(rest).0 >= 0 {
+                        let whole = self.mk_lin(&Lin { k: 0, v: whole.into_iter().map(|x| (x.0, x.1 / d)).collect() });
+                        let q = self.div(rest, b);
+                        return self.combine(whole, 1, q);
+                    }
                 }
             }
         }
@@ -588,7 +612,9 @@ impl Arena {
             && d != 0
         {
             let q = self.div(a, b);
-            return self.combine(a, -d, q);
+            let r = self.combine(a, -d, q);
+            let ((lo, hi), most) = (self.range(a), d.abs() - 1);
+            return self.within(r, if lo >= 0 { 0 } else { lo.max(-most) }, if hi <= 0 { 0 } else { hi.min(most) });
         }
         let (ra, rb) = (self.range(a), self.range(b));
         let (mut lo, mut hi) = (NEG_INF, INF);

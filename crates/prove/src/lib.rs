@@ -154,15 +154,17 @@ impl Proof {
         let shapes = self.law.as_ref().map_or(&[][..], |l| &l.shapes);
         let mut out = vec![if self.law.is_some() { shapes.len() as u8 + 1 } else { 0 }];
         for s in shapes {
-            let (kind, d) = match *s {
-                LawShape::Associative(d) => (0, d),
-                LawShape::Commutative(d) => (1, d),
-                LawShape::LeftIdentity(d) => (2, d),
-                LawShape::RightIdentity(d) => (3, d),
-                LawShape::Idempotent(d) => (4, d),
+            let place = |d: DefId| Some(mentions.iter().position(|m| *m == d)? as u32);
+            let (kind, other) = match s.kind {
+                LawKind::Associative => (0, s.of),
+                LawKind::Commutative => (1, s.of),
+                LawKind::LeftIdentity => (2, s.of),
+                LawKind::RightIdentity => (3, s.of),
+                LawKind::Idempotent => (4, s.of),
+                LawKind::Undoes(d) => (5, d),
             };
-            out.push(kind);
-            out.extend((mentions.iter().position(|m| *m == d)? as u32).to_le_bytes());
+            out.push(kind << 1 | s.defined_alike as u8);
+            [place(s.of)?, place(other)?, s.at.0].iter().for_each(|x| out.extend(x.to_le_bytes()));
         }
         out.extend(&self.facts);
         Some(out)
@@ -171,9 +173,18 @@ impl Proof {
         let (count, mut data) = data.split_first()?;
         let mut shapes = vec![];
         for _ in 1..*count {
-            let (shape, rest) = data.split_at_checked(5)?;
-            let d = *mentions.get(u32::from_le_bytes(shape[1..].try_into().ok()?) as usize)?;
-            shapes.push([LawShape::Associative, LawShape::Commutative, LawShape::LeftIdentity, LawShape::RightIdentity, LawShape::Idempotent].get(shape[0] as usize)?(d));
+            let (shape, rest) = data.split_at_checked(13)?;
+            let word = |i: usize| u32::from_le_bytes(shape[1 + i * 4..][..4].try_into().unwrap());
+            let named = |i: usize| mentions.get(word(i) as usize).copied();
+            let kind = match shape[0] >> 1 {
+                0 => LawKind::Associative,
+                1 => LawKind::Commutative,
+                2 => LawKind::LeftIdentity,
+                3 => LawKind::RightIdentity,
+                4 => LawKind::Idempotent,
+                _ => LawKind::Undoes(named(1)?),
+            };
+            shapes.push(LawShape { kind, of: named(0)?, at: ExprId(word(2)), defined_alike: shape[0] & 1 != 0 });
             data = rest;
         }
         (data.len() == exprs).then(|| Proof { facts: data.to_vec(), law: (*count > 0).then_some(Law { proven: true, shapes }), ..Proof::default() })

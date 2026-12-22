@@ -14,10 +14,11 @@ pub struct Opts {
     pub tests: bool,
     pub inline: bool,
     pub check_facts: bool,
+    pub laws: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { tests: false, inline: true, check_facts: false }
+        Opts { tests: false, inline: true, check_facts: false, laws: false }
     }
 }
 
@@ -81,6 +82,7 @@ pub struct Shared {
     pub(crate) layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     lazy: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     handlers: BitSet,
+    pub(crate) laws: crate::laws::Known,
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
     pub images: Mutex<FxHashMap<ConstKey, (Image, Arc<Reads>)>>,
 }
@@ -152,6 +154,7 @@ impl<'a> Cx<'a> {
             layouts: Default::default(),
             lazy: Default::default(),
             handlers,
+            laws: if opts.laws { crate::laws::Known::new(p) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
             images: Mutex::default(),
         };
