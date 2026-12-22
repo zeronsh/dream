@@ -898,7 +898,7 @@ impl Parser<'_> {
         }
         let counted = match called {
             _ if !simple => format!("({xs}).iter().enumerate()"),
-            Some(m) if m.as_str() == "enumerate" => xs,
+            Some(m) if matches!(m.as_str(), "enumerate" | "zip") => xs,
             Some(_) => format!("{xs}.enumerate()"),
             None => format!("{xs}.iter().enumerate()"),
         };
