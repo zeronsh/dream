@@ -607,6 +607,14 @@ impl<'a> Fcx<'a> {
         }
     }
 
+    fn repeatable(&self, e: ExprId) -> bool {
+        match self.body.exprs[e].kind {
+            ExprKind::Local(_) | ExprKind::Int(_) | ExprKind::Const(..) | ExprKind::ConstParam(_) => true,
+            ExprKind::Field(b, _) | ExprKind::Coerce(_, b) | ExprKind::Len(b) => self.repeatable(b),
+            ExprKind::Index(b, i) | ExprKind::Binary(_, _, b, i) => self.repeatable(b) && self.repeatable(i),
+            _ => false,
+        }
+    }
     fn assign(&mut self, op: Option<ast::BinOp>, place: ast::ExprId, value: ast::ExprId, span: Span) -> ExprId {
         if let E::Path(p) = self.ast.exprs[place].kind
             && op.is_none()
@@ -619,6 +627,8 @@ impl<'a> Fcx<'a> {
         let t = self.shallow_ty(p);
         if t != Ty::ERROR && !matches!(self.body.exprs[p].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. }) {
             self.diags.push(Diag::error("E0208", self.span_of(p), "this expression cannot be assigned to"));
+            self.expr(value, NO);
+            return self.push(ExprKind::Error, Ty::UNIT, span);
         }
         let Some(op) = op else {
             let t = if let TyKind::MutRef(x) = t.kind() { x } else { t };
@@ -644,6 +654,10 @@ impl<'a> Fcx<'a> {
                 return self.push(ExprKind::Error, Ty::UNIT, span);
             }
             return self.push(ExprKind::AssignOp { op: bop, ov, place: p, value: v }, Ty::UNIT, span);
+        }
+        if !self.repeatable(p) {
+            self.diags.push(Diag::error("E0208", self.span_of(p), "the place would be evaluated twice").note("store the index in a variable first"));
+            return self.push(ExprKind::Error, Ty::UNIT, span);
         }
         let again = self.expr(place, NO);
         let r = self.operator(op, again, v, span);

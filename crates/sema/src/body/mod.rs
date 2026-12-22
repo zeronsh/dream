@@ -422,12 +422,15 @@ impl<'a> Fcx<'a> {
         self.cx.lower_ty(self.ast, env, t, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) })
     }
 
+    fn quoted(&self, t: Ty) -> String {
+        if self.s.infer.kind(t).is_some() { self.show(t) } else { format!("`{}`", self.show(t)) }
+    }
     fn mismatch(&mut self, span: Span, want: Ty, got: Ty) {
         let (w, g) = (self.s.infer.zonk(want), self.s.infer.zonk(got));
         if w.has(flags::ERROR) || g.has(flags::ERROR) {
             return;
         }
-        let mut d = Diag::error("E0200", span, format!("expected `{}`, found `{}`", self.show(w), self.show(g)));
+        let mut d = Diag::error("E0200", span, format!("expected {}, found {}", self.quoted(w), self.quoted(g)));
         let lang = &self.cx.lang;
         match (w.kind(), g.kind()) {
             _ if w.is_numeric() && g.is_numeric() => d = d.note(format!("convert it explicitly with `as {}`", self.show(w))),
