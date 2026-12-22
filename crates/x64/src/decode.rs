@@ -268,6 +268,12 @@ impl Decoder<'_> {
             }
             return self.vex(b);
         }
+        if b == 0x62 {
+            if self.wide16 | rep | repne | lock {
+                return self.bad("prefix before EVEX");
+            }
+            return self.evex();
+        }
         if b & 0xf0 == 0x40 {
             (self.rex, self.has_rex) = (b, true);
             b = self.byte()?;
@@ -511,6 +517,37 @@ impl Decoder<'_> {
         }
     }
 
+    fn evex(&mut self) -> Res<Decoded> {
+        let (p0, p1, p2) = (self.byte()?, self.byte()?, self.byte()?);
+        if p0 & 0x1c != 0x10 || p1 & 4 == 0 || !matches!(p2, 0x08 | 0x28) {
+            return self.bad("a form of EVEX that is not emitted");
+        }
+        self.rex = (!p0 >> 7) << 2 | (!p0 >> 6 & 1) << 1 | !p0 >> 5 & 1;
+        let (l, v, w) = (if p2 & 0x20 != 0 { L::Y } else { L::X }, !p1 >> 3 & 15, p1 >> 7);
+        let op = self.byte()?;
+        let (reg, rm) = self.modrm()?;
+        let Arg::R(rm) = rm else { return self.bad("EVEX with a memory operand") };
+        let n = 16 << l as u8;
+        let vec = |r: u8| (Arg::R(Reg::v(r)), n);
+        let key = op as u32 | (p0 as u32 & 3) << 8 | (p1 as u32 & 3) << 10 | (w as u32) << 12;
+        if key & 0xfff == 0x572 {
+            let shift = SHIFTS.iter().find(|s| s.is_evex() && **s as u8 == op & 15 | (reg & 7) << 4 | w << 7);
+            let Some(s) = shift else { return self.bad("unknown instruction") };
+            let mut d = self.done(Op::VecShift(*s), Sz::Q, &[vec(v), vec(rm.0)]);
+            d.l = l;
+            return self.byte_imm(d);
+        }
+        let Some(o) = EVEX.into_iter().find(|o| o.0 & 0x1fff == key) else { return self.bad("unknown instruction") };
+        let unary = matches!(o, vop::VPABSQ | vop::VPOPCNTB | vop::VPOPCNTW | vop::VPOPCNTD | vop::VPOPCNTQ);
+        if unary && v != 0 {
+            return self.bad("unused operand is set");
+        }
+        let args = [vec(reg), vec(v), vec(rm.0)];
+        let mut d = if unary { self.done(Op::Vec(o), Sz::Q, &[args[0], args[2]]) } else { self.done(Op::Vec(o), Sz::Q, &args) };
+        d.l = l;
+        if o == vop::VPTERNLOGD { self.byte_imm(d) } else { Ok(d) }
+    }
+
     fn vex(&mut self, first: u8) -> Res<Decoded> {
         let mut map = 1;
         let mut tail = self.byte()?;
@@ -531,7 +568,7 @@ impl Decoder<'_> {
         let narrow = Vop(op as u32 | (map as u32) << 8 | (tail as u32 & 3) << 10);
         let as_vec = |a: Arg| if let Arg::R(r) = a { Arg::R(Reg::v(r.0)) } else { a };
         if map == 1 && matches!(op, 0x71..=0x73) {
-            let shift = SHIFTS.iter().find(|s| **s as u8 == op & 15 | (reg & 7) << 4);
+            let shift = SHIFTS.iter().find(|s| !s.is_evex() && **s as u8 == op & 15 | (reg & 7) << 4);
             let (Some(s), Arg::R(_)) = (shift, rm) else { return self.bad("unknown instruction") };
             let n = 16 << l as u8;
             let mut d = self.done(Op::VecShift(*s), Sz::Q, &[(Arg::R(Reg::v(v)), n), (as_vec(rm), n)]);
@@ -582,17 +619,27 @@ impl Decoder<'_> {
 
 const ALUS: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp];
 const BTS: [Bt; 4] = [Bt::Test, Bt::Set, Bt::Reset, Bt::Flip];
-const SHIFTS: [VShift; 10] = [
-    VShift::Wrl,
-    VShift::Wra,
-    VShift::Wll,
-    VShift::Drl,
-    VShift::Dra,
-    VShift::Dll,
-    VShift::Qrl,
-    VShift::Qll,
-    VShift::BytesRight,
-    VShift::BytesLeft,
+const SHIFTS: [VShift; 13] = VShift::ALL;
+const EVEX: [Vop; 19] = [
+    vop::VPMULLQ,
+    vop::VPSRAVQ,
+    vop::VPABSQ,
+    vop::VPMINSQ,
+    vop::VPMAXSQ,
+    vop::VPMINUQ,
+    vop::VPMAXUQ,
+    vop::VPSLLVW,
+    vop::VPSRLVW,
+    vop::VPSRAVW,
+    vop::VPROLVD,
+    vop::VPROLVQ,
+    vop::VPRORVD,
+    vop::VPRORVQ,
+    vop::VPOPCNTB,
+    vop::VPOPCNTW,
+    vop::VPOPCNTD,
+    vop::VPOPCNTQ,
+    vop::VPTERNLOGD,
 ];
 const G: i8 = -1;
 
@@ -672,6 +719,9 @@ fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
 }
 
 pub fn decode(code: &[u8], at: u32) -> Result<Decoded, String> {
+    if at as usize >= code.len() {
+        return Err(format!("no code at {at:#x}"));
+    }
     Decoder { code, at: at as usize, pos: at as usize, rex: 0, has_rex: false, wide16: false, fs: false }.one()
 }
 
@@ -757,7 +807,7 @@ impl Decoded {
             Op::Nop if self.count == 0 && self.sz == Sz::W => "xchg".into(),
             Op::RepMovs => "rep movs".into(),
             Op::RepStos => "rep stos".into(),
-            Op::VecShift(s) => ["vpsrlw", "vpsraw", "vpsllw", "vpsrld", "vpsrad", "vpslld", "vpsrlq", "vpsllq", "vpsrldq", "vpslldq"][SHIFTS.iter().position(|x| *x == s).unwrap()].into(),
+            Op::VecShift(s) => ["vpsrlw", "vpsraw", "vpsllw", "vpsrld", "vpsrad", "vpslld", "vpsrlq", "vpsllq", "vpsrldq", "vpslldq", "vprold", "vprolq", "vpsraq"][SHIFTS.iter().position(|x| *x == s).unwrap()].into(),
             Op::Vec(vop::VPERMILPSV) => "vpermilps".into(),
             Op::Vec(vop::VPERMILPDV) => "vpermilpd".into(),
             Op::Vec(o) => {
