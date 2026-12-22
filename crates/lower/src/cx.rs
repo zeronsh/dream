@@ -342,7 +342,7 @@ impl<'a> Cx<'a> {
             return l;
         }
         let (l, reads) = tracked(|| self.compute_layout(ty));
-        let l: Lay = Box::leak(Box::new(Layout { reads, size: l.size.min(TOO_LARGE), ..l }));
+        let l: Lay = Box::leak(Box::new(Layout { reads, size: l.size.min(TOO_LARGE), endless: l.is_endless(), ..l }));
         shard.lock().unwrap().entry(ty).or_insert(l)
     }
 
@@ -425,7 +425,7 @@ impl<'a> Cx<'a> {
                 if !l.ssa {
                     return pointer(NONNULL);
                 }
-                Layout { ty, size: l.size, align: l.align, ssa: true, dead: l.dead, comps: l.comps.clone(), niche: l.niche, kind: l.kind.clone(), reads: Reads::default() }
+                Layout { ty, size: l.size, align: l.align, ssa: true, dead: l.dead, comps: l.comps.clone(), niche: l.niche, kind: l.kind.clone(), reads: Reads::default(), endless: false }
             }
             TyKind::Never => empty(ty, true),
             TyKind::Array(t, n) => {

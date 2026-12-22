@@ -1,0 +1,189 @@
+fn deep(x: i64) -> i64 {
+    let f0 = |x: i64| x + 1
+    let f1 = |x: i64| if x <= 0 { 0 } else { f0(x - 1) + f0(x - 2) }
+    let f2 = |x: i64| if x <= 0 { 1 } else { f1(x - 1) + f1(x - 2) }
+    let f3 = |x: i64| if x <= 0 { 2 } else { f2(x - 1) + f2(x - 2) }
+    let f4 = |x: i64| if x <= 0 { 3 } else { f3(x - 1) + f3(x - 2) }
+    let f5 = |x: i64| if x <= 0 { 4 } else { f4(x - 1) + f4(x - 2) }
+    let f6 = |x: i64| if x <= 0 { 5 } else { f5(x - 1) + f5(x - 2) }
+    let f7 = |x: i64| if x <= 0 { 6 } else { f6(x - 1) + f6(x - 2) }
+    let f8 = |x: i64| if x <= 0 { 7 } else { f7(x - 1) + f7(x - 2) }
+    let f9 = |x: i64| if x <= 0 { 8 } else { f8(x - 1) + f8(x - 2) }
+    let f10 = |x: i64| if x <= 0 { 9 } else { f9(x - 1) + f9(x - 2) }
+    let f11 = |x: i64| if x <= 0 { 10 } else { f10(x - 1) + f10(x - 2) }
+    let f12 = |x: i64| if x <= 0 { 11 } else { f11(x - 1) + f11(x - 2) }
+    let f13 = |x: i64| if x <= 0 { 12 } else { f12(x - 1) + f12(x - 2) }
+    let f14 = |x: i64| if x <= 0 { 13 } else { f13(x - 1) + f13(x - 2) }
+    let f15 = |x: i64| if x <= 0 { 14 } else { f14(x - 1) + f14(x - 2) }
+    let f16 = |x: i64| if x <= 0 { 15 } else { f15(x - 1) + f15(x - 2) }
+    let f17 = |x: i64| if x <= 0 { 16 } else { f16(x - 1) + f16(x - 2) }
+    let f18 = |x: i64| if x <= 0 { 17 } else { f17(x - 1) + f17(x - 2) }
+    let f19 = |x: i64| if x <= 0 { 18 } else { f18(x - 1) + f18(x - 2) }
+    let f20 = |x: i64| if x <= 0 { 19 } else { f19(x - 1) + f19(x - 2) }
+    let f21 = |x: i64| if x <= 0 { 20 } else { f20(x - 1) + f20(x - 2) }
+    let f22 = |x: i64| if x <= 0 { 21 } else { f21(x - 1) + f21(x - 2) }
+    let f23 = |x: i64| if x <= 0 { 22 } else { f22(x - 1) + f22(x - 2) }
+    let f24 = |x: i64| if x <= 0 { 23 } else { f23(x - 1) + f23(x - 2) }
+    let f25 = |x: i64| if x <= 0 { 24 } else { f24(x - 1) + f24(x - 2) }
+    let f26 = |x: i64| if x <= 0 { 25 } else { f25(x - 1) + f25(x - 2) }
+    let f27 = |x: i64| if x <= 0 { 26 } else { f26(x - 1) + f26(x - 2) }
+    let f28 = |x: i64| if x <= 0 { 27 } else { f27(x - 1) + f27(x - 2) }
+    let f29 = |x: i64| if x <= 0 { 28 } else { f28(x - 1) + f28(x - 2) }
+    let f30 = |x: i64| if x <= 0 { 29 } else { f29(x - 1) + f29(x - 2) }
+    let f31 = |x: i64| if x <= 0 { 30 } else { f30(x - 1) + f30(x - 2) }
+    let f32 = |x: i64| if x <= 0 { 31 } else { f31(x - 1) + f31(x - 2) }
+    let f33 = |x: i64| if x <= 0 { 32 } else { f32(x - 1) + f32(x - 2) }
+    let f34 = |x: i64| if x <= 0 { 33 } else { f33(x - 1) + f33(x - 2) }
+    let f35 = |x: i64| if x <= 0 { 34 } else { f34(x - 1) + f34(x - 2) }
+    let f36 = |x: i64| if x <= 0 { 35 } else { f35(x - 1) + f35(x - 2) }
+    let f37 = |x: i64| if x <= 0 { 36 } else { f36(x - 1) + f36(x - 2) }
+    let f38 = |x: i64| if x <= 0 { 37 } else { f37(x - 1) + f37(x - 2) }
+    let f39 = |x: i64| if x <= 0 { 38 } else { f38(x - 1) + f38(x - 2) }
+    let f40 = |x: i64| if x <= 0 { 39 } else { f39(x - 1) + f39(x - 2) }
+    f40(x)
+}
+
+fn counted(x: i64) -> (i64, i64) {
+    var calls = 0
+    let f0 = |x: i64| {
+        calls += 1
+        calls + x
+    }
+    let f1 = |x: i64| {
+        let before = calls
+        let one = f0(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f0(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f2 = |x: i64| {
+        let before = calls
+        let one = f1(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f1(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f3 = |x: i64| {
+        let before = calls
+        let one = f2(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f2(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f4 = |x: i64| {
+        let before = calls
+        let one = f3(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f3(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f5 = |x: i64| {
+        let before = calls
+        let one = f4(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f4(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f6 = |x: i64| {
+        let before = calls
+        let one = f5(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f5(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f7 = |x: i64| {
+        let before = calls
+        let one = f6(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f6(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f8 = |x: i64| {
+        let before = calls
+        let one = f7(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f7(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f9 = |x: i64| {
+        let before = calls
+        let one = f8(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f8(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f10 = |x: i64| {
+        let before = calls
+        let one = f9(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f9(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f11 = |x: i64| {
+        let before = calls
+        let one = f10(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f10(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f12 = |x: i64| {
+        let before = calls
+        let one = f11(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f11(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f13 = |x: i64| {
+        let before = calls
+        let one = f12(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f12(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f14 = |x: i64| {
+        let before = calls
+        let one = f13(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f13(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f15 = |x: i64| {
+        let before = calls
+        let one = f14(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f14(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let f16 = |x: i64| {
+        let before = calls
+        let one = f15(x - 1) & 0xffff
+        let between = calls
+        if x < 0 { return between - before + one }
+        let two = f15(x + one % 3 - 3) & 0xffff
+        (between - before) * 7 + (calls - between) * 3 + one ^ two
+    }
+    let all = f16(x)
+    (all, calls)
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{deep(6)} {deep(9)}")
+    Out.println("{counted(6):?} {counted(9):?}")
+}

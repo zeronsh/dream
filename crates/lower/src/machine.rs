@@ -184,7 +184,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).collect();
     let me = me(&f);
     let (f, size, align) = split(f, &pairs, &homes, me, size, align);
-    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), reads: Reads::default() }, f, sigs, reads: Reads::default(), closes: !closing.is_empty() })
+    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), endless: hl.endless, reads: Reads::default() }, f, sigs, reads: Reads::default(), closes: !closing.is_empty() })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {

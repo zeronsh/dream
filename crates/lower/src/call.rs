@@ -576,11 +576,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
-        if let Place::Known(k) = p {
+        let known = matches!(p, Place::Known(_));
+        if let Place::Known(k) = p
+            && self.splices <= MAX_SPLICES
+        {
             let Known::Closure { frame, id, env, .. } = self.known[k as usize].clone() else { panic!("calling an iterator") };
             return self.splice_closure(frame, id, env, ops, l, dst, on_fail);
         }
-        let (p, vl) = self.through(p, vl);
+        if known && !self.in_memory {
+            self.start_over_in_memory();
+            return self.dead_place(l);
+        }
+        let (p, vl) = if known { (p, vl) } else { self.through(p, vl) };
         match vl.ty.kind() {
             TyKind::Closure(d, 1, _) if d.is_none() => {
                 let key = InstKey { def: DefId::NONE, part: Part::TestTable, args: &[] };

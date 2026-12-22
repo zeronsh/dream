@@ -79,6 +79,7 @@ pub struct Layout {
     pub niche: Option<Niche>,
     pub kind: Kind,
     pub reads: Reads,
+    pub endless: bool,
 }
 pub type Lay = &'static Layout;
 
@@ -89,13 +90,13 @@ impl Layout {
     pub fn lazy(&self) -> bool {
         self.size == u64::MAX
     }
-    pub fn has_endless_array(&self) -> bool {
-        let any = |fields: &[FieldLay]| fields.iter().any(|f| f.lay.has_endless_array());
+    pub fn is_endless(&self) -> bool {
+        let any = |fields: &[FieldLay]| fields.iter().any(|f| f.lay.endless);
         match &self.kind {
             Kind::Scalar => false,
             Kind::Struct(fields) => any(fields),
             Kind::Enum { variants, .. } => variants.iter().any(|v| any(&v.fields)),
-            Kind::Array { elem, count } => *count > MOST_ELEMENTS || elem.has_endless_array(),
+            Kind::Array { elem, count } => *count > MOST_ELEMENTS || elem.endless,
         }
     }
     pub fn n(&self) -> usize {
@@ -128,7 +129,7 @@ impl Layout {
 
 pub fn scalar(ty: Ty, t: Type, niche: Option<(i64, i64, u32)>) -> Layout {
     let niche = niche.map(|(first, step, count)| Niche { ty: t, off: 0, first, step, count });
-    Layout { ty, size: t.bytes() as u64, align: t.bytes(), ssa: true, dead: false, comps: Box::new([Comp { ty: t, off: 0, holds: Holds::Anything }]), niche, kind: Kind::Scalar, reads: Reads::default() }
+    Layout { ty, size: t.bytes() as u64, align: t.bytes(), ssa: true, dead: false, comps: Box::new([Comp { ty: t, off: 0, holds: Holds::Anything }]), niche, kind: Kind::Scalar, reads: Reads::default(), endless: false }
 }
 
 pub fn plain(ty: Ty, t: Type, niche: Option<(i64, i64, u32)>) -> Layout {
@@ -140,7 +141,7 @@ pub fn holding(what: Holds, l: Layout) -> Layout {
 }
 
 pub fn empty(ty: Ty, dead: bool) -> Layout {
-    Layout { ty, size: 0, align: 1, ssa: true, dead, comps: Box::new([]), niche: None, kind: Kind::Scalar, reads: Reads::default() }
+    Layout { ty, size: 0, align: 1, ssa: true, dead, comps: Box::new([]), niche: None, kind: Kind::Scalar, reads: Reads::default(), endless: false }
 }
 
 pub const NONNULL: Option<(i64, i64, u32)> = Some((0, -1, 256));
@@ -152,7 +153,7 @@ fn round_up(v: u64, a: u32) -> u64 {
 
 pub fn fat(ty: Ty) -> Layout {
     let n = NONNULL.map(|(first, step, count)| Niche { ty: Type::PTR, off: 0, first, step, count });
-    Layout { ty, size: 16, align: 8, ssa: true, dead: false, comps: Box::new([Comp { ty: Type::PTR, off: 0, holds: Holds::Header }, Comp { ty: Type::I64, off: 8, holds: Holds::Header }]), niche: n, kind: Kind::Scalar, reads: Reads::default() }
+    Layout { ty, size: 16, align: 8, ssa: true, dead: false, comps: Box::new([Comp { ty: Type::PTR, off: 0, holds: Holds::Header }, Comp { ty: Type::I64, off: 8, holds: Holds::Header }]), niche: n, kind: Kind::Scalar, reads: Reads::default(), endless: false }
 }
 
 pub fn code_and_env(ty: Ty) -> Layout {
@@ -317,6 +318,7 @@ fn placed(ty: Ty, fields: &[Lay], p: Placed) -> Layout {
         niche,
         kind: Kind::Struct(out.into()),
         reads: Reads::default(),
+        endless: false,
     }
 }
 
@@ -400,6 +402,7 @@ pub fn enumeration(ty: Ty, variants: &[Vec<Lay>], tagging: Tagging) -> Layout {
         niche,
         kind: Kind::Enum { tag: Tag::Direct { ty: tag_ty }, variants: finish_variants(lays, &absent, tag_of) },
         reads: Reads::default(),
+        endless: false,
     }
 }
 
@@ -484,6 +487,7 @@ fn with_niche(ty: Ty, variants: &[Vec<Lay>], live: &[usize], absent: &[bool], ta
         niche: (n.count > others).then_some(Niche { first: next, count: n.count - others, ..n }),
         kind: Kind::Enum { tag: Tag::Niche { ty: niche_type(n.ty), off: n.off, leaf: Leaf { ty: niche_type(n.ty), ..leaf }, dataful: dataful as u32 }, variants: finish_variants(lays, absent, |i| tags[i]) },
         reads: Reads::default(),
+        endless: false,
     })
 }
 
