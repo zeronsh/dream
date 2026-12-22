@@ -1,0 +1,2934 @@
+const NONE: u32 = 0xffff_ffff
+
+@derive(Eq, Debug)
+enum Kind {
+    Whole
+    Real
+    Text
+    Day
+    Truth
+}
+
+struct Span {
+    at: u32
+    len: u32
+}
+
+const EMPTY: Span = Span { at: 0, len: 0 }
+
+struct Texts {
+    base: str
+    own: String
+}
+
+impl Texts {
+    fn get(self, s: Span) -> str {
+        let at = s.at as usize
+        if at < self.base.len {
+            self.base[at..][..s.len as usize]
+        } else {
+            self.own[at - self.base.len..][..s.len as usize]
+        }
+    }
+    fn add(mut self, text: str) -> Span
+        needs Alloc
+    {
+        let at = self.base.len + self.own.len
+        self.own.push_str(text)
+        Span { at: at as u32, len: text.len as u32 }
+    }
+    fn since(self, at: usize) -> Span {
+        Span { at: (self.base.len + at) as u32, len: (self.own.len - at) as u32 }
+    }
+    fn same(self, a: Span, b: Span) -> bool {
+        a.len == b.len && (a.at == b.at || self.get(a) == self.get(b))
+    }
+    fn is(self, a: Span, text: str) -> bool { self.get(a) == text }
+    fn string(self, a: Span) -> String
+        needs Alloc
+    {
+        self.get(a).to_string()
+    }
+}
+
+enum Value {
+    Null
+    Whole(i64)
+    Real(f64)
+    Text(Span)
+    Day(i32)
+    Truth(bool)
+}
+
+@derive(Eq, Debug)
+enum SqlError {
+    Unexpected { at: usize, found: String, wanted: String }
+    OpenText { at: usize }
+    BadNumber { at: usize, text: String }
+    BadDate { text: String }
+    UnknownTable { name: String }
+    UnknownColumn { name: String }
+    Ambiguous { name: String }
+    UnknownFunction { name: String }
+    WrongKinds { what: String }
+    WrongCount { what: String, takes: usize, given: usize }
+    Misplaced { what: String }
+    Taken { name: String }
+}
+
+impl Display for SqlError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unexpected { at, found, wanted } =>
+                out.write("at {at}: expected {wanted}, found {found}")
+            OpenText { at } => out.write("at {at}: this text has no end")
+            BadNumber { at, text } => out.write("at {at}: {text} is not a number")
+            BadDate { text } => out.write("{text} is not a date")
+            UnknownTable { name } => out.write("there is no table {name}")
+            UnknownColumn { name } => out.write("there is no column {name}")
+            Ambiguous { name } => out.write("{name} is a column of several tables")
+            UnknownFunction { name } => out.write("there is no function {name}")
+            WrongKinds { what } => out.write("{what} does not fit its operands")
+            WrongCount { what, takes, given } =>
+                out.write("{what} takes {takes} values, {given} given")
+            Misplaced { what } => out.write("{what} cannot stand here")
+            Taken { name } => out.write("{name} exists already")
+        }
+    }
+}
+
+fn day_of(year: i64, month: i64, day: i64) -> i32 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let of_era = y - era * 400
+    let shifted = if month > 2 { month - 3 } else { month + 9 }
+    let of_year = (153 * shifted + 2) / 5 + day - 1
+    let total = of_era * 365 + of_era / 4 - of_era / 100 + of_year
+    (era * 146097 + total - 719468) as i32
+}
+
+fn date_of(days: i32) -> (i64, i64, i64) {
+    let z = days as i64 + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let of_era = z - era * 146097
+    let year = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+    let of_year = of_era - (365 * year + year / 4 - year / 100)
+    let shifted = (5 * of_year + 2) / 153
+    let day = of_year - (153 * shifted + 2) / 5 + 1
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 }
+    (year + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day)
+}
+
+fn parse_date(text: str) -> i32? {
+    if text.len != 10 { return None }
+    let (year, rest) = text.split_once('-')?
+    let (month, day) = rest.split_once('-')?
+    let (y, m, d) = (year.to_i64()?, month.to_i64()?, day.to_i64()?)
+    if m < 1 || m > 12 || d < 1 || d > 31 { return None }
+    Some(day_of(y, m, d))
+}
+
+impl Value {
+    fn kind(self) -> Kind? {
+        match self {
+            Null => None
+            Whole(_) => Some(Kind.Whole)
+            Real(_) => Some(Kind.Real)
+            Text(_) => Some(Kind.Text)
+            Day(_) => Some(Kind.Day)
+            Truth(_) => Some(Kind.Truth)
+        }
+    }
+    fn is_null(self) -> bool { self is Null }
+    fn real(self) -> f64 {
+        match self {
+            Whole(x) => x as f64
+            Real(x) => x
+            _ => 0.0
+        }
+    }
+    fn key(self) -> i64? {
+        match self {
+            Whole(x) => Some(x)
+            Day(x) => Some(x as i64)
+            _ => None
+        }
+    }
+    fn rank(self) -> u32 {
+        match self {
+            Null => 0
+            Truth(_) => 1
+            Whole(_) => 2
+            Real(_) => 2
+            Day(_) => 3
+            Text(_) => 4
+        }
+    }
+    fn order(self, other: Value, texts: Texts) -> Ordering {
+        match (self, other) {
+            (Whole(a), Whole(b)) => a.cmp(b)
+            (Text(a), Text(b)) => if a.at == b.at && a.len == b.len {
+                Equal
+            } else {
+                texts.get(a).cmp(texts.get(b))
+            }
+            (Day(a), Day(b)) => a.cmp(b)
+            (Truth(a), Truth(b)) => (a as u32).cmp(b as u32)
+            (a, b) if a.rank() == 2 && b.rank() == 2 => {
+                let (x, y) = (a.real(), b.real())
+                if x < y { Less } else if x > y { Greater } else { Equal }
+            }
+            (a, b) => a.rank().cmp(b.rank())
+        }
+    }
+    fn same(self, other: Value, texts: Texts) -> bool { self.order(other, texts) is Equal }
+    fn hash(self, texts: Texts) -> u64 {
+        match self {
+            Null => 0x9e37_79b9
+            Whole(x) => mixed(x as u64)
+            Real(x) => if x == x.floor() && x.abs() < 1e15 {
+                mixed(x as i64 as u64)
+            } else {
+                mixed(x.to_bits())
+            }
+            Day(x) => mixed(x as u64 ^ 0x5555_0000_0000)
+            Truth(x) => mixed(x as u64 ^ 0x7777_0000_0000)
+            Text(x) => hash_text(texts.get(x))
+        }
+    }
+    fn show(self, texts: Texts, mut out: String)
+        needs Alloc
+    {
+        match self {
+            Null => out.push_str("null")
+            Whole(x) => out.push_str("{x}")
+            Real(x) => out.push_str("{x:.2}")
+            Text(x) => out.push_str(texts.get(x))
+            Truth(x) => out.push_str(if x { "true" } else { "false" })
+            Day(x) => {
+                let (y, m, d) = date_of(x)
+                out.push_str("{y:04}-{m:02}-{d:02}")
+            }
+        }
+    }
+}
+
+fn mixed(x: u64) -> u64 {
+    let a = (x ^ (x >> 32)) *% 0xd6e8_feb8_6659_fd93
+    let b = (a ^ (a >> 32)) *% 0xd6e8_feb8_6659_fd93
+    b ^ (b >> 32)
+}
+
+fn hash_text(text: str) -> u64 {
+    var h = 0xcbf2_9ce4_8422_2325u64
+    for b in text.bytes() { h = (h ^ b as u64) *% 0x100_0000_01b3 }
+    mixed(h)
+}
+
+const ORDER: usize = 32
+const HALF: usize = 16
+
+struct Leaf {
+    count: usize
+    next: u32
+    keys: [i64; 32]
+    rows: [u32; 32]
+}
+
+struct Branch {
+    count: usize
+    keys: [i64; 32]
+    firsts: [u32; 32]
+    children: [u32; 33]
+}
+
+struct Tree {
+    leaves: Vec<Leaf>
+    branches: Vec<Branch>
+    root: u32
+    depth: u32
+    len: usize
+}
+
+fn precedes(a: i64, x: u32, b: i64, y: u32) -> bool { a < b || a == b && x < y }
+
+impl Tree {
+    fn new() -> Tree
+        needs Alloc
+    {
+        var leaves: Vec<Leaf> = []
+        leaves.push(Leaf { count: 0, next: NONE, keys: [0; 32], rows: [0; 32] })
+        Tree { leaves: move leaves, branches: [], root: 0, depth: 0, len: 0 }
+    }
+    fn descend(self, at: u32, key: i64, row: u32) -> usize {
+        let b = self.branches[at as usize]
+        var k = 0usize
+        while k < b.count && !precedes(key, row, b.keys[k], b.firsts[k]) { k += 1 }
+        k
+    }
+    fn leaf_for(self, key: i64, row: u32) -> u32 {
+        var at = self.root
+        for _ in 0..self.depth {
+            at = self.branches[at as usize].children[self.descend(at, key, row)]
+        }
+        at
+    }
+    fn insert(mut self, key: i64, row: u32)
+        needs Alloc
+    {
+        self.len += 1
+        let (root, depth) = (self.root, self.depth)
+        if self.insert_below(root, depth, key, row) is Some((k, r, right)) {
+            var top = Branch { count: 1, keys: [0; 32], firsts: [0; 32], children: [NONE; 33] }
+            top.keys[0] = k
+            top.firsts[0] = r
+            top.children[0] = root
+            top.children[1] = right
+            self.branches.push(top)
+            self.root = self.branches.len as u32 - 1
+            self.depth += 1
+        }
+    }
+    fn insert_below(mut self, at: u32, depth: u32, key: i64, row: u32) -> (i64, u32, u32)?
+        needs Alloc
+    {
+        if depth == 0 { return self.insert_in_leaf(at as usize, key, row) }
+        let k = self.descend(at, key, row)
+        let child = self.branches[at as usize].children[k]
+        let (split_key, split_row, right) = self.insert_below(child, depth - 1, key, row)?
+        if self.branches[at as usize].count < ORDER {
+            self.put_in_branch(at as usize, k, split_key, split_row, right)
+            return None
+        }
+        let old = self.branches[at as usize]
+        var other = Branch {
+            count: ORDER - HALF - 1,
+            keys: [0; 32],
+            firsts: [0; 32],
+            children: [NONE; 33]
+        }
+        for i in 0..other.count {
+            other.keys[i] = old.keys[HALF + 1 + i]
+            other.firsts[i] = old.firsts[HALF + 1 + i]
+        }
+        for i in 0..=other.count { other.children[i] = old.children[HALF + 1 + i] }
+        let (up_key, up_row) = (old.keys[HALF], old.firsts[HALF])
+        self.branches[at as usize].count = HALF
+        self.branches.push(other)
+        let made = self.branches.len - 1
+        if k <= HALF {
+            self.put_in_branch(at as usize, k, split_key, split_row, right)
+        } else {
+            self.put_in_branch(made, k - HALF - 1, split_key, split_row, right)
+        }
+        Some((up_key, up_row, made as u32))
+    }
+    fn put_in_branch(mut self, at: usize, k: usize, key: i64, row: u32, right: u32) {
+        var i = self.branches[at].count
+        while i > k {
+            self.branches[at].keys[i] = self.branches[at].keys[i - 1]
+            self.branches[at].firsts[i] = self.branches[at].firsts[i - 1]
+            self.branches[at].children[i + 1] = self.branches[at].children[i]
+            i -= 1
+        }
+        self.branches[at].keys[k] = key
+        self.branches[at].firsts[k] = row
+        self.branches[at].children[k + 1] = right
+        self.branches[at].count += 1
+    }
+    fn insert_in_leaf(mut self, at: usize, key: i64, row: u32) -> (i64, u32, u32)?
+        needs Alloc
+    {
+        if self.leaves[at].count < ORDER {
+            self.put_in_leaf(at, key, row)
+            return None
+        }
+        let old = self.leaves[at]
+        var other = Leaf { count: ORDER - HALF, next: old.next, keys: [0; 32], rows: [0; 32] }
+        for i in 0..other.count {
+            other.keys[i] = old.keys[HALF + i]
+            other.rows[i] = old.rows[HALF + i]
+        }
+        let made = self.leaves.len
+        self.leaves[at].count = HALF
+        self.leaves[at].next = made as u32
+        let (first_key, first_row) = (other.keys[0], other.rows[0])
+        self.leaves.push(other)
+        if precedes(key, row, first_key, first_row) {
+            self.put_in_leaf(at, key, row)
+        } else {
+            self.put_in_leaf(made, key, row)
+        }
+        Some((self.leaves[made].keys[0], self.leaves[made].rows[0], made as u32))
+    }
+    fn put_in_leaf(mut self, at: usize, key: i64, row: u32) {
+        var i = self.leaves[at].count
+        while i > 0 &&
+            precedes(key, row, self.leaves[at].keys[i - 1], self.leaves[at].rows[i - 1])
+        {
+            self.leaves[at].keys[i] = self.leaves[at].keys[i - 1]
+            self.leaves[at].rows[i] = self.leaves[at].rows[i - 1]
+            i -= 1
+        }
+        self.leaves[at].keys[i] = key
+        self.leaves[at].rows[i] = row
+        self.leaves[at].count += 1
+    }
+    fn remove(mut self, key: i64, row: u32) -> bool {
+        let at = self.leaf_for(key, row) as usize
+        let count = self.leaves[at].count
+        for i in 0..count {
+            if self.leaves[at].keys[i] == key && self.leaves[at].rows[i] == row {
+                for j in i + 1..count {
+                    self.leaves[at].keys[j - 1] = self.leaves[at].keys[j]
+                    self.leaves[at].rows[j - 1] = self.leaves[at].rows[j]
+                }
+                self.leaves[at].count -= 1
+                self.len -= 1
+                return true
+            }
+        }
+        false
+    }
+    fn range(self, low: i64, high: i64, mut found: Vec<u32>)
+        needs Alloc
+    {
+        var at = self.leaf_for(low, 0)
+        while at != NONE {
+            let leaf = self.leaves[at as usize]
+            for i in 0..leaf.count {
+                if leaf.keys[i] > high { return }
+                if leaf.keys[i] >= low { found.push(leaf.rows[i]) }
+            }
+            at = leaf.next
+        }
+    }
+}
+
+struct Field {
+    name: String
+    kind: Kind
+}
+
+struct Column {
+    name: Span
+    kind: Kind
+}
+
+struct Index {
+    column: usize
+    tree: Tree
+}
+
+struct Table {
+    name: String
+    columns: Vec<Field>
+    cells: Vec<Value>
+    alive: Vec<bool>
+    live: usize
+    indexes: Vec<Index>
+}
+
+impl Table {
+    fn width(self) -> usize { self.columns.len }
+    fn row(self, at: usize) -> [Value] { self.cells[at * self.columns.len..][..self.columns.len] }
+    fn find(self, name: str) -> usize? { self.columns.iter().position(|c| c.name == name) }
+    fn index_on(self, column: usize) -> usize? {
+        self.indexes.iter().position(|i| i.column == column)
+    }
+    fn add(mut self, row: [Value])
+        needs Alloc
+    {
+        let at = self.alive.len as u32
+        for v in row { self.cells.push(v) }
+        self.alive.push(true)
+        self.live += 1
+        for mut i in mut self.indexes {
+            if row[i.column].key() is Some(key) { i.tree.insert(key, at) }
+        }
+    }
+    fn drop_row(mut self, at: usize) {
+        if !self.alive[at] { return }
+        self.alive[at] = false
+        self.live -= 1
+        let width = self.columns.len
+        for mut i in mut self.indexes {
+            if self.cells[at * width + i.column].key() is Some(key) {
+                i.tree.remove(key, at as u32)
+            }
+        }
+    }
+    fn change(mut self, at: usize, column: usize, value: Value)
+        needs Alloc
+    {
+        let place = at * self.columns.len + column
+        let old = self.cells[place]
+        self.cells[place] = value
+        for mut i in mut self.indexes {
+            if i.column == column {
+                if old.key() is Some(key) { i.tree.remove(key, at as u32) }
+                if value.key() is Some(key) { i.tree.insert(key, at as u32) }
+            }
+        }
+    }
+    fn add_index(mut self, column: usize)
+        needs Alloc
+    {
+        var tree = Tree.new()
+        for at in 0..self.alive.len {
+            if self.alive[at] && self.cells[at * self.columns.len + column].key() is Some(key) {
+                tree.insert(key, at as u32)
+            }
+        }
+        self.indexes.push(Index { column, tree: move tree })
+    }
+}
+
+fn read_value(text: str, at: Span, kind: Kind) -> Value? {
+    if text.len == 0 { return Some(Null) }
+    match kind {
+        Whole => Some(Value.Whole(text.to_i64()?))
+        Real => Some(Value.Real(text.to_f64()?))
+        Text => Some(Value.Text(at))
+        Day => Some(Value.Day(parse_date(text)?))
+        Truth => Some(Value.Truth(text == "true"))
+    }
+}
+
+fn next_field(text: str, mut at: usize, mut unquoted: String) -> (usize, usize)
+    needs Alloc
+{
+    let bytes = text.bytes()
+    let start = at
+    var i = start
+    if start < bytes.len && bytes[start] == b'"' {
+        var plain = true
+        i += 1
+        while i < bytes.len {
+            if bytes[i] == b'"' {
+                if i + 1 < bytes.len && bytes[i + 1] == b'"' {
+                    plain = false
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            i += 1
+        }
+        at = i + 1
+        if plain { return (start + 1, i) }
+        let from = text.len + unquoted.len
+        unquoted.push_str(text[start + 1..i].replace("\"\"", "\""))
+        return (from, text.len + unquoted.len)
+    }
+    while i < bytes.len && bytes[i] != b',' && bytes[i] != b'\n' { i += 1 }
+    at = i
+    (start, i)
+}
+
+fn load_csv(mut table: Table, text: str, base: usize, mut unquoted: String) -> usize
+    needs Alloc
+{
+    var at = 0usize
+    var row: Vec<Value> = []
+    var bad = 0usize
+    while at < text.len {
+        row.clear()
+        for k in 0..table.columns.len {
+            let (from, to) = next_field(text, mut at, mut unquoted)
+            let field = if from < text.len {
+                text[from..to]
+            } else {
+                unquoted[from - text.len..to - text.len]
+            }
+            let value = read_value(
+                field,
+                Span { at: (base + from) as u32, len: (to - from) as u32 },
+                table.columns[k].kind
+            ) else {
+                bad += 1
+                Null
+            }
+            row.push(value)
+            if at < text.len && text[at] == b',' { at += 1 }
+        }
+        while at < text.len && text[at] != b'\n' { at += 1 }
+        at += 1
+        table.add(row)
+    }
+    bad
+}
+
+@derive(Eq, Debug)
+enum TokenKind {
+    Word
+    Quoted
+    Number
+    Symbol
+    End
+}
+
+struct Token {
+    kind: TokenKind
+    from: usize
+    to: usize
+}
+
+fn tokenize(text: str) -> Vec<Token>
+    needs Alloc
+    fails SqlError
+{
+    let bytes = text.bytes()
+    var tokens: Vec<Token> = []
+    var i = 0usize
+    while i < bytes.len {
+        let b = bytes[i]
+        let start = i
+        if b == b' ' || b == b'\n' || b == b'\t' {
+            i += 1
+        } else if b.is_alpha() || b == b'_' {
+            while i < bytes.len && (bytes[i].is_alnum() || bytes[i] == b'_') { i += 1 }
+            tokens.push(Token { kind: Word, from: start, to: i })
+        } else if b.is_digit() {
+            while i < bytes.len && (bytes[i].is_digit() || bytes[i] == b'.') { i += 1 }
+            tokens.push(Token { kind: Number, from: start, to: i })
+        } else if b == b'\'' {
+            i += 1
+            while i < bytes.len && bytes[i] != b'\'' { i += 1 }
+            if i >= bytes.len { fail OpenText { at: start } }
+            tokens.push(Token { kind: Quoted, from: start + 1, to: i })
+            i += 1
+        } else {
+            i += 1
+            if i < bytes.len {
+                let pair = text[start..i + 1]
+                if pair == "<=" || pair == ">=" || pair == "<>" || pair == "||" || pair == "!=" {
+                    i += 1
+                }
+            }
+            tokens.push(Token { kind: Symbol, from: start, to: i })
+        }
+    }
+    tokens.push(Token { kind: End, from: bytes.len, to: bytes.len })
+    tokens
+}
+
+@derive(Eq, Debug)
+enum BinaryOp {
+    Add
+    Sub
+    Mul
+    Div
+    Rem
+    Join
+    Same
+    Differ
+    Below
+    AtMost
+    Above
+    AtLeast
+    And
+    Or
+}
+
+@derive(Eq, Debug)
+enum Function {
+    Upper
+    Lower
+    Length
+    Slice
+    Year
+    Month
+    Round
+    First
+    Size
+    Report
+}
+
+@derive(Eq, Debug)
+enum Total {
+    Count
+    Sum
+    Mean
+    Low
+    High
+}
+
+enum Expr {
+    Constant(Value)
+    Name { table: Span, column: Span }
+    Slot(u32)
+    Negate(u32)
+    Invert(u32)
+    Binary { op: BinaryOp, a: u32, b: u32 }
+    Between { a: u32, low: u32, high: u32, negated: bool }
+    InList { a: u32, first: u32, count: u32, negated: bool }
+    Like { a: u32, pattern: u32, negated: bool }
+    IsNull { a: u32, negated: bool }
+    Case { first: u32, count: u32, other: u32 }
+    Call { function: Function, first: u32, count: u32 }
+    Aggregate { total: Total, a: u32, distinct: bool }
+}
+
+struct Nodes {
+    list: Vec<Expr>
+    parts: Vec<u32>
+}
+
+fn like(text: [u8], pattern: [u8]) -> bool {
+    var (t, p) = (0usize, 0usize)
+    var (star, mark) = (usize.MAX, 0usize)
+    while t < text.len {
+        if p < pattern.len && pattern[p] == b'%' {
+            star = p
+            mark = t
+            p += 1
+        } else if p < pattern.len && (pattern[p] == b'_' || pattern[p] == text[t]) {
+            p += 1
+            t += 1
+        } else if star != usize.MAX {
+            p = star + 1
+            mark += 1
+            t = mark
+        } else {
+            return false
+        }
+    }
+    while p < pattern.len && pattern[p] == b'%' { p += 1 }
+    p == pattern.len
+}
+
+fn arithmetic(op: BinaryOp, a: Value, b: Value) -> Value {
+    match (a, b) {
+        (Null, _) => Null
+        (_, Null) => Null
+        (Whole(x), Whole(y)) => {
+            match op {
+                Add => Value.Whole(x +% y)
+                Sub => Value.Whole(x -% y)
+                Mul => Value.Whole(x *% y)
+                Div => if y == 0 { Null } else { Value.Whole(x / y) }
+                _ => if y == 0 { Null } else { Value.Whole(x % y) }
+            }
+        }
+        (Day(x), Whole(y)) => if op == Sub {
+            Value.Day(x -% y as i32)
+        } else {
+            Value.Day(x +% y as i32)
+        }
+        (Day(x), Day(y)) => Value.Whole(x as i64 - y as i64)
+        (x, y) => {
+            let (p, q) = (x.real(), y.real())
+            match op {
+                Add => Value.Real(p + q)
+                Sub => Value.Real(p - q)
+                Mul => Value.Real(p * q)
+                Div => if q == 0.0 { Null } else { Value.Real(p / q) }
+                _ => Null
+            }
+        }
+    }
+}
+
+fn compare(op: BinaryOp, a: Value, b: Value, texts: Texts) -> Value {
+    if a.is_null() || b.is_null() { return Null }
+    let order = a.order(b, texts)
+    let holds = match op {
+        Same => order is Equal
+        Differ => !(order is Equal)
+        Below => order is Less
+        AtMost => !(order is Greater)
+        Above => order is Greater
+        _ => !(order is Less)
+    }
+    Value.Truth(holds)
+}
+
+impl Nodes {
+    fn new() -> Nodes { Nodes { list: [], parts: [] } }
+    fn add(mut self, e: Expr) -> u32
+        needs Alloc
+    {
+        self.list.push(e)
+        self.list.len as u32 - 1
+    }
+    fn holds(self, e: u32, row: [Value], mut texts: Texts) -> bool
+        needs Alloc
+    {
+        self.eval(e, row, mut texts) is Truth(true)
+    }
+    fn eval(self, e: u32, row: [Value], mut texts: Texts) -> Value
+        needs Alloc
+    {
+        match self.list[e as usize] {
+            Constant(v) => v
+            Slot(k) => row[k as usize]
+            Name { .. } => Null
+            Aggregate { .. } => Null
+            Negate(a) => {
+                match self.eval(a, row, mut texts) {
+                    Whole(x) => Value.Whole(0 -% x)
+                    Real(x) => Value.Real(-x)
+                    _ => Null
+                }
+            }
+            Invert(a) => if self.eval(a, row, mut texts) is Truth(x) {
+                Value.Truth(!x)
+            } else {
+                Null
+            }
+            Binary { op, a, b } => self.binary(op, a, b, row, mut texts)
+            Between { a, low, high, negated } => {
+                let v = self.eval(a, row, mut texts)
+                let (l, h) = (self.eval(low, row, mut texts), self.eval(high, row, mut texts))
+                if v.is_null() || l.is_null() || h.is_null() { return Null }
+                let inside = !(v.order(l, texts) is Less) && !(v.order(h, texts) is Greater)
+                Value.Truth(inside != negated)
+            }
+            InList { a, first, count, negated } => {
+                let v = self.eval(a, row, mut texts)
+                if v.is_null() { return Null }
+                for part in self.parts[first as usize..][..count as usize] {
+                    let p = self.eval(part, row, mut texts)
+                    if p.same(v, texts) { return Value.Truth(!negated) }
+                }
+                Value.Truth(negated)
+            }
+            Like { a, pattern, negated } => {
+                let (v, p) = (self.eval(a, row, mut texts), self.eval(pattern, row, mut texts))
+                match (v, p) {
+                    (Text(x), Text(y)) =>
+                        Value.Truth(like(texts.get(x).bytes(), texts.get(y).bytes()) != negated)
+                    _ => Null
+                }
+            }
+            IsNull { a, negated } => Value.Truth(self.eval(a, row, mut texts).is_null() != negated)
+            Case { first, count, other } => {
+                for k in 0..count as usize {
+                    let at = first as usize + 2 * k
+                    if self.holds(self.parts[at], row, mut texts) {
+                        return self.eval(self.parts[at + 1], row, mut texts)
+                    }
+                }
+                if other == NONE { Null } else { self.eval(other, row, mut texts) }
+            }
+            Call { function, first, count } =>
+                self.call(function, self.parts[first as usize..][..count as usize], row, mut texts)
+        }
+    }
+    fn binary(self, op: BinaryOp, a: u32, b: u32, row: [Value], mut texts: Texts) -> Value
+        needs Alloc
+    {
+        match op {
+            And => {
+                let x = self.eval(a, row, mut texts)
+                if x is Truth(false) { return x }
+                let y = self.eval(b, row, mut texts)
+                if y is Truth(false) || x is Truth(_) { y } else { Null }
+            }
+            Or => {
+                let x = self.eval(a, row, mut texts)
+                if x is Truth(true) { return x }
+                let y = self.eval(b, row, mut texts)
+                if y is Truth(true) || x is Truth(_) { y } else { Null }
+            }
+            Join => {
+                let (x, y) = (self.eval(a, row, mut texts), self.eval(b, row, mut texts))
+                if x.is_null() || y.is_null() { return Null }
+                var text: String = ""
+                x.show(texts, mut text)
+                y.show(texts, mut text)
+                Value.Text(texts.add(text))
+            }
+            Same | Differ | Below | AtMost | Above | AtLeast => {
+                let (x, y) = (self.eval(a, row, mut texts), self.eval(b, row, mut texts))
+                compare(op, x, y, texts)
+            }
+            _ => arithmetic(op, self.eval(a, row, mut texts), self.eval(b, row, mut texts))
+        }
+    }
+    fn call(self, function: Function, given: [u32], row: [Value], mut texts: Texts) -> Value
+        needs Alloc
+    {
+        if function == First {
+            for g in given {
+                let v = self.eval(g, row, mut texts)
+                if !v.is_null() { return v }
+            }
+            return Null
+        }
+        let v = self.eval(given[0], row, mut texts)
+        match (function, v) {
+            (Upper, Text(x)) => {
+                let text = texts.get(x).to_upper()
+                Value.Text(texts.add(text))
+            }
+            (Lower, Text(x)) => {
+                let text = texts.get(x).to_lower()
+                Value.Text(texts.add(text))
+            }
+            (Length, Text(x)) => Value.Whole(x.len as i64)
+            (Slice, Text(x)) => {
+                let (Whole(from), Whole(count)) = (
+                    self.eval(given[1], row, mut texts),
+                    self.eval(given[2], row, mut texts)
+                ) else { return Null }
+                let start = min(max(from - 1, 0) as u32, x.len)
+                let end = min(start + max(count, 0) as u32, x.len)
+                Value.Text(Span { at: x.at + start, len: end - start })
+            }
+            (Year, Day(x)) => Value.Whole(date_of(x).0)
+            (Month, Day(x)) => Value.Whole(date_of(x).1)
+            (Round, Real(x)) => Value.Whole((x + 0.5).floor() as i64)
+            (Round, Whole(_)) => v
+            (Size, Whole(x)) => Value.Whole(x.abs())
+            (Size, Real(x)) => Value.Real(x.abs())
+            _ => Null
+        }
+    }
+    fn same(self, a: u32, b: u32, texts: Texts) -> bool {
+        if a == b { return true }
+        if a == NONE || b == NONE { return false }
+        match (self.list[a as usize], self.list[b as usize]) {
+            (Constant(x), Constant(y)) => x.rank() == y.rank() && x.same(y, texts)
+            (Slot(x), Slot(y)) => x == y
+            (Name { table: t, column: c }, Name { table: u, column: d }) =>
+                texts.same(t, u) && texts.same(c, d)
+            (Negate(x), Negate(y)) => self.same(x, y, texts)
+            (Invert(x), Invert(y)) => self.same(x, y, texts)
+            (Binary { op, a: x, b: y }, Binary { op: p, a: u, b: v }) =>
+                op == p && self.same(x, u, texts) && self.same(y, v, texts)
+            (IsNull { a: x, negated: n }, IsNull { a: y, negated: m }) =>
+                n == m && self.same(x, y, texts)
+            (Call { function: f, first: x, count: n }, Call { function: g, first: y, count: m }) =>
+                f == g && self.same_parts(x, n, y, m, texts)
+            (Case { first: x, count: n, other: o }, Case { first: y, count: m, other: p }) =>
+                self.same_parts(x, 2 * n, y, 2 * m, texts) && (o == p || self.same(o, p, texts))
+            (Aggregate { total: t, a: x, distinct: d }, Aggregate {
+                total: u,
+                a: y,
+                distinct: e
+            }) => t == u && d == e && self.same(x, y, texts)
+            _ => false
+        }
+    }
+    fn same_parts(self, x: u32, n: u32, y: u32, m: u32, texts: Texts) -> bool {
+        n == m &&
+            (0..n as usize).all(
+                |k| self.same(self.parts[x as usize + k], self.parts[y as usize + k], texts)
+            )
+    }
+    fn children(self, e: u32, mut out: Vec<u32>)
+        needs Alloc
+    {
+        match self.list[e as usize] {
+            Constant(_) | Name { .. } | Slot(_) => {}
+            Negate(a) | Invert(a) | IsNull { a, .. } => out.push(a)
+            Binary { a, b, .. } => out.extend([a, b])
+            Between { a, low, high, .. } => out.extend([a, low, high])
+            Like { a, pattern, .. } => out.extend([a, pattern])
+            InList { a, first, count, .. } => {
+                out.push(a)
+                out.extend(self.parts[first as usize..][..count as usize])
+            }
+            Case { first, count, other } => {
+                out.extend(self.parts[first as usize..][..2 * count as usize])
+                if other != NONE { out.push(other) }
+            }
+            Call { first, count, .. } => out.extend(self.parts[first as usize..][..count as usize])
+            Aggregate { a, .. } => if a != NONE { out.push(a) }
+        }
+    }
+    fn has_aggregate(self, e: u32) -> bool
+        needs Alloc
+    {
+        if self.list[e as usize] is Aggregate { .. } { return true }
+        var below: Vec<u32> = []
+        self.children(e, mut below)
+        below.iter().any(|c| self.has_aggregate(c))
+    }
+    fn highest_slot(self, e: u32) -> i64
+        needs Alloc
+    {
+        if self.list[e as usize] is Slot(k) { return k as i64 }
+        var below: Vec<u32> = []
+        self.children(e, mut below)
+        var top = -1
+        for c in below { top = max(top, self.highest_slot(c)) }
+        top
+    }
+    fn lowest_slot(self, e: u32) -> i64
+        needs Alloc
+    {
+        if self.list[e as usize] is Slot(k) { return k as i64 }
+        var below: Vec<u32> = []
+        self.children(e, mut below)
+        var bottom = i64.MAX
+        for c in below { bottom = min(bottom, self.lowest_slot(c)) }
+        bottom
+    }
+    fn show(self, e: u32, texts: Texts, mut out: String)
+        needs Alloc
+    {
+        match self.list[e as usize] {
+            Constant(Text(x)) => out.push_str("'{texts.get(x)}'")
+            Constant(v) => v.show(texts, mut out)
+            Name { table, column } => {
+                if table.len > 0 { out.push_str("{texts.get(table)}.") }
+                out.push_str(texts.get(column))
+            }
+            Slot(k) => out.push_str("#{k}")
+            Negate(a) => {
+                out.push('-')
+                self.show(a, texts, mut out)
+            }
+            Invert(a) => {
+                out.push_str("not ")
+                self.show(a, texts, mut out)
+            }
+            Binary { op, a, b } => {
+                out.push('(')
+                self.show(a, texts, mut out)
+                out.push_str(match op {
+                    Add => " + "
+                    Sub => " - "
+                    Mul => " * "
+                    Div => " / "
+                    Rem => " % "
+                    Join => " || "
+                    Same => " = "
+                    Differ => " <> "
+                    Below => " < "
+                    AtMost => " <= "
+                    Above => " > "
+                    AtLeast => " >= "
+                    And => " and "
+                    Or => " or "
+                })
+                self.show(b, texts, mut out)
+                out.push(')')
+            }
+            Between { a, low, high, negated } => {
+                self.show(a, texts, mut out)
+                out.push_str(if negated { " not between " } else { " between " })
+                self.show(low, texts, mut out)
+                out.push_str(" and ")
+                self.show(high, texts, mut out)
+            }
+            Like { a, pattern, negated } => {
+                self.show(a, texts, mut out)
+                out.push_str(if negated { " not like " } else { " like " })
+                self.show(pattern, texts, mut out)
+            }
+            InList { a, first, count, negated } => {
+                self.show(a, texts, mut out)
+                out.push_str(if negated { " not in (" } else { " in (" })
+                self.show_parts(first, count, texts, mut out)
+                out.push(')')
+            }
+            IsNull { a, negated } => {
+                self.show(a, texts, mut out)
+                out.push_str(if negated { " is not null" } else { " is null" })
+            }
+            Case { first, count, other } => {
+                out.push_str("case")
+                for k in 0..count as usize {
+                    out.push_str(" when ")
+                    self.show(self.parts[first as usize + 2 * k], texts, mut out)
+                    out.push_str(" then ")
+                    self.show(self.parts[first as usize + 2 * k + 1], texts, mut out)
+                }
+                if other != NONE {
+                    out.push_str(" else ")
+                    self.show(other, texts, mut out)
+                }
+                out.push_str(" end")
+            }
+            Call { function, first, count } => {
+                out.push_str(match function {
+                    Upper => "upper("
+                    Lower => "lower("
+                    Length => "length("
+                    Slice => "substr("
+                    Year => "year("
+                    Month => "month("
+                    Round => "round("
+                    First => "coalesce("
+                    Size => "abs("
+                    Report => "report("
+                })
+                self.show_parts(first, count, texts, mut out)
+                out.push(')')
+            }
+            Aggregate { total, a, distinct } => {
+                out.push_str(match total {
+                    Count => "count("
+                    Sum => "sum("
+                    Mean => "avg("
+                    Low => "min("
+                    High => "max("
+                })
+                if distinct { out.push_str("distinct ") }
+                if a == NONE { out.push('*') } else { self.show(a, texts, mut out) }
+                out.push(')')
+            }
+        }
+    }
+    fn show_parts(self, first: u32, count: u32, texts: Texts, mut out: String)
+        needs Alloc
+    {
+        for k in 0..count as usize {
+            if k > 0 { out.push_str(", ") }
+            self.show(self.parts[first as usize + k], texts, mut out)
+        }
+    }
+}
+
+struct Item {
+    expr: u32
+    label: Span
+}
+
+struct Source {
+    table: Span
+    alias: Span
+    on: u32
+}
+
+struct Key {
+    expr: u32
+    down: bool
+}
+
+struct Select {
+    items: Vec<Item> = []
+    star: bool = false
+    distinct: bool = false
+    sources: Vec<Source> = []
+    filter: u32 = NONE
+    groups: Vec<u32> = []
+    having: u32 = NONE
+    order: Vec<Key> = []
+    limit: usize = usize.MAX
+    offset: usize = 0
+}
+
+struct Setting {
+    column: Span
+    value: u32
+}
+
+enum Statement {
+    Query { select: Select, explain: bool }
+    CreateTable { name: Span, columns: Vec<Column> }
+    CreateIndex { table: Span, column: Span }
+    Insert { table: Span, values: Vec<u32>, rows: usize }
+    Update { table: Span, settings: Vec<Setting>, filter: u32 }
+    Delete { table: Span, filter: u32 }
+}
+
+const KEYWORDS: [str; 22] = [
+    "from", "where", "group", "having", "order", "limit", "offset", "join", "inner", "on", "and",
+    "or", "not", "in", "like", "between", "is", "as", "asc", "desc", "then", "set"
+]
+
+fn is_keyword(text: str) -> bool { KEYWORDS.iter().any(|k| k.eq_ignore_case(text)) }
+
+struct Parser {
+    source: str
+    base: usize
+    tokens: Vec<Token>
+    at: usize
+    nodes: Nodes
+}
+
+impl Parser {
+    fn token(self) -> Token { self.tokens[self.at] }
+    fn text(self, t: Token) -> str { self.source[t.from..t.to] }
+    fn span(self, t: Token) -> Span {
+        Span { at: (self.base + t.from) as u32, len: (t.to - t.from) as u32 }
+    }
+    fn advance(mut self) -> Token {
+        let t = self.tokens[self.at]
+        if self.at + 1 < self.tokens.len { self.at += 1 }
+        t
+    }
+    fn is_word(self, word: str) -> bool {
+        let t = self.token()
+        t.kind == Word && self.text(t).eq_ignore_case(word)
+    }
+    fn take_word(mut self, word: str) -> bool {
+        let found = self.is_word(word)
+        if found { self.advance() }
+        found
+    }
+    fn take_symbol(mut self, symbol: str) -> bool {
+        let t = self.token()
+        let found = t.kind == Symbol && self.text(t) == symbol
+        if found { self.advance() }
+        found
+    }
+    fn wrong(self, wanted: str) -> SqlError
+        needs Alloc
+    {
+        let t = self.token()
+        Unexpected {
+            at: t.from,
+            found: (if t.kind == End { "the end" } else { self.text(t) }).to_string(),
+            wanted: wanted.to_string()
+        }
+    }
+    fn expect_word(mut self, word: str)
+        needs Alloc
+        fails SqlError
+    {
+        if !self.take_word(word) { fail self.wrong(word) }
+    }
+    fn expect_symbol(mut self, symbol: str)
+        needs Alloc
+        fails SqlError
+    {
+        if !self.take_symbol(symbol) { fail self.wrong(symbol) }
+    }
+    fn name(mut self) -> Span
+        needs Alloc
+        fails SqlError
+    {
+        let t = self.token()
+        if t.kind != Word || is_keyword(self.text(t)) { fail self.wrong("a name") }
+        self.advance()
+        self.span(t)
+    }
+    fn count(mut self) -> usize
+        needs Alloc
+        fails SqlError
+    {
+        let t = self.token()
+        let n = self.text(t).to_usize() else { fail self.wrong("a number") }
+        self.advance()
+        n
+    }
+    fn statement(mut self) -> Statement
+        needs Alloc
+        fails SqlError
+    {
+        let explain = self.take_word("explain")
+        if self.is_word("select") {
+            let select = self.select()?
+            return Query { select: move select, explain }
+        }
+        if self.take_word("create") {
+            if self.take_word("index") {
+                self.expect_word("on")?
+                let table = self.name()?
+                self.expect_symbol("(")?
+                let column = self.name()?
+                self.expect_symbol(")")?
+                return CreateIndex { table, column }
+            }
+            self.expect_word("table")?
+            let name = self.name()?
+            self.expect_symbol("(")?
+            var columns: Vec<Column> = []
+            loop {
+                let column = self.name()?
+                columns.push(Column { name: column, kind: self.kind()? })
+                if !self.take_symbol(",") { break }
+            }
+            self.expect_symbol(")")?
+            return CreateTable { name, columns: move columns }
+        }
+        if self.take_word("insert") {
+            self.expect_word("into")?
+            let table = self.name()?
+            self.expect_word("values")?
+            var values: Vec<u32> = []
+            var rows = 0usize
+            loop {
+                self.expect_symbol("(")?
+                loop {
+                    values.push(self.expression()?)
+                    if !self.take_symbol(",") { break }
+                }
+                self.expect_symbol(")")?
+                rows += 1
+                if !self.take_symbol(",") { break }
+            }
+            return Insert { table, values: move values, rows }
+        }
+        if self.take_word("update") {
+            let table = self.name()?
+            self.expect_word("set")?
+            var settings: Vec<Setting> = []
+            loop {
+                let column = self.name()?
+                self.expect_symbol("=")?
+                settings.push(Setting { column, value: self.expression()? })
+                if !self.take_symbol(",") { break }
+            }
+            let filter = if self.take_word("where") { self.expression()? } else { NONE }
+            return Update { table, settings: move settings, filter }
+        }
+        self.expect_word("delete")?
+        self.expect_word("from")?
+        let table = self.name()?
+        let filter = if self.take_word("where") { self.expression()? } else { NONE }
+        Delete { table, filter }
+    }
+    fn kind(mut self) -> Kind
+        needs Alloc
+        fails SqlError
+    {
+        let t = self.token()
+        let kind: Kind = match self.text(t) {
+            "integer" => Whole
+            "real" => Real
+            "text" => Text
+            "date" => Day
+            "boolean" => Truth
+            _ => fail self.wrong("a type")
+        }
+        self.advance()
+        kind
+    }
+    fn select(mut self) -> Select
+        needs Alloc
+        fails SqlError
+    {
+        self.expect_word("select")?
+        var s = Select {}
+        s.distinct = self.take_word("distinct")
+        if self.take_symbol("*") {
+            s.star = true
+        } else {
+            loop {
+                let expr = self.expression()?
+                var label = EMPTY
+                if self.take_word("as") {
+                    label = self.name()?
+                } else if self.token().kind == Word && !is_keyword(self.text(self.token())) {
+                    label = self.name()?
+                }
+                s.items.push(Item { expr, label })
+                if !self.take_symbol(",") { break }
+            }
+        }
+        self.expect_word("from")?
+        s.sources.push(self.source()?)
+        loop {
+            if self.take_symbol(",") {
+                s.sources.push(self.source()?)
+                continue
+            }
+            let inner = self.take_word("inner")
+            if !self.take_word("join") {
+                if inner { fail self.wrong("join") }
+                break
+            }
+            var source = self.source()?
+            self.expect_word("on")?
+            source.on = self.expression()?
+            s.sources.push(source)
+        }
+        if self.take_word("where") { s.filter = self.expression()? }
+        if self.take_word("group") {
+            self.expect_word("by")?
+            loop {
+                s.groups.push(self.expression()?)
+                if !self.take_symbol(",") { break }
+            }
+        }
+        if self.take_word("having") { s.having = self.expression()? }
+        if self.take_word("order") {
+            self.expect_word("by")?
+            loop {
+                let expr = self.expression()?
+                let down = self.take_word("desc")
+                if !down { self.take_word("asc") }
+                s.order.push(Key { expr, down })
+                if !self.take_symbol(",") { break }
+            }
+        }
+        if self.take_word("limit") { s.limit = self.count()? }
+        if self.take_word("offset") { s.offset = self.count()? }
+        s
+    }
+    fn source(mut self) -> Source
+        needs Alloc
+        fails SqlError
+    {
+        let table = self.name()?
+        self.take_word("as")
+        let t = self.token()
+        let alias = if t.kind == Word && !is_keyword(self.text(t)) { self.name()? } else { table }
+        Source { table, alias, on: NONE }
+    }
+    fn end(self)
+        needs Alloc
+        fails SqlError
+    {
+        if self.token().kind != End { fail self.wrong("the end") }
+    }
+    fn expression(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        var a = self.conjunction()?
+        while self.take_word("or") {
+            let b = self.conjunction()?
+            a = self.nodes.add(Binary { op: Or, a, b })
+        }
+        a
+    }
+    fn conjunction(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        var a = self.negation()?
+        while self.take_word("and") {
+            let b = self.negation()?
+            a = self.nodes.add(Binary { op: And, a, b })
+        }
+        a
+    }
+    fn negation(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        if self.take_word("not") {
+            let a = self.negation()?
+            return self.nodes.add(Invert(a))
+        }
+        self.comparison()?
+    }
+    fn comparison(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        let a = self.sum()?
+        if self.take_word("is") {
+            let negated = self.take_word("not")
+            self.expect_word("null")?
+            return self.nodes.add(IsNull { a, negated })
+        }
+        let negated = self.take_word("not")
+        if self.take_word("between") {
+            let low = self.sum()?
+            self.expect_word("and")?
+            let high = self.sum()?
+            return self.nodes.add(Between { a, low, high, negated })
+        }
+        if self.take_word("like") {
+            let pattern = self.sum()?
+            return self.nodes.add(Like { a, pattern, negated })
+        }
+        if self.take_word("in") {
+            self.expect_symbol("(")?
+            let (first, count) = self.list()?
+            return self.nodes.add(InList { a, first, count, negated })
+        }
+        if negated { fail self.wrong("between, like or in") }
+        let t = self.token()
+        if t.kind != Symbol { return a }
+        let op: BinaryOp = match self.text(t) {
+            "=" => Same
+            "<>" => Differ
+            "!=" => Differ
+            "<" => Below
+            "<=" => AtMost
+            ">" => Above
+            ">=" => AtLeast
+            _ => return a
+        }
+        self.advance()
+        let b = self.sum()?
+        self.nodes.add(Binary { op, a, b })
+    }
+    fn list(mut self) -> (u32, u32)
+        needs Alloc
+        fails SqlError
+    {
+        var parts: Vec<u32> = []
+        if !self.take_symbol(")") {
+            loop {
+                parts.push(self.expression()?)
+                if !self.take_symbol(",") { break }
+            }
+            self.expect_symbol(")")?
+        }
+        let first = self.nodes.parts.len as u32
+        self.nodes.parts.extend(parts)
+        (first, parts.len as u32)
+    }
+    fn sum(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        var a = self.product()?
+        loop {
+            let op: BinaryOp = if self.take_symbol("+") {
+                Add
+            } else if self.take_symbol("-") {
+                Sub
+            } else if self.take_symbol("||") {
+                Join
+            } else {
+                return a
+            }
+            let b = self.product()?
+            a = self.nodes.add(Binary { op, a, b })
+        }
+    }
+    fn product(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        var a = self.factor()?
+        loop {
+            let op: BinaryOp = if self.take_symbol("*") {
+                Mul
+            } else if self.take_symbol("/") {
+                Div
+            } else if self.take_symbol("%") {
+                Rem
+            } else {
+                return a
+            }
+            let b = self.factor()?
+            a = self.nodes.add(Binary { op, a, b })
+        }
+    }
+    fn factor(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        let t = self.token()
+        match t.kind {
+            Number => {
+                self.advance()
+                let text = self.text(t)
+                if text.contains('.') {
+                    let x = text.to_f64() else {
+                        fail BadNumber { at: t.from, text: text.to_string() }
+                    }
+                    return self.nodes.add(Constant(Value.Real(x)))
+                }
+                let x = text.to_i64() else { fail BadNumber { at: t.from, text: text.to_string() } }
+                self.nodes.add(Constant(Value.Whole(x)))
+            }
+            Quoted => {
+                self.advance()
+                self.nodes.add(Constant(Value.Text(self.span(t))))
+            }
+            Symbol => {
+                if self.take_symbol("-") {
+                    let a = self.factor()?
+                    return self.nodes.add(Negate(a))
+                }
+                self.expect_symbol("(")?
+                let a = self.expression()?
+                self.expect_symbol(")")?
+                a
+            }
+            Word => self.word()?
+            End => fail self.wrong("an expression")
+        }
+    }
+    fn word(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        if self.take_word("null") { return self.nodes.add(Constant(Null)) }
+        if self.take_word("true") { return self.nodes.add(Constant(Value.Truth(true))) }
+        if self.take_word("false") { return self.nodes.add(Constant(Value.Truth(false))) }
+        if self.take_word("case") { return self.choice()? }
+        if self.is_word("date") && self.tokens[self.at + 1].kind == Quoted {
+            self.advance()
+            let t = self.advance()
+            let day = parse_date(self.text(t)) else {
+                fail BadDate { text: self.text(t).to_string() }
+            }
+            return self.nodes.add(Constant(Value.Day(day)))
+        }
+        let name = self.name()?
+        if self.take_symbol("(") { return self.call(name)? }
+        if self.take_symbol(".") {
+            let column = self.name()?
+            return self.nodes.add(Name { table: name, column })
+        }
+        self.nodes.add(Name { table: EMPTY, column: name })
+    }
+    fn choice(mut self) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        var parts: Vec<u32> = []
+        while self.take_word("when") {
+            parts.push(self.expression()?)
+            self.expect_word("then")?
+            parts.push(self.expression()?)
+        }
+        let other = if self.take_word("else") { self.expression()? } else { NONE }
+        self.expect_word("end")?
+        let first = self.nodes.parts.len as u32
+        self.nodes.parts.extend(parts)
+        self.nodes.add(Case { first, count: parts.len as u32 / 2, other })
+    }
+    fn call(mut self, called: Span) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        let name = self.source[called.at as usize - self.base..][..called.len as usize].to_string()
+        let total: Total? = match name.as_str() {
+            "count" => Some(Count)
+            "sum" => Some(Sum)
+            "avg" => Some(Mean)
+            "min" => Some(Low)
+            "max" => Some(High)
+            _ => None
+        }
+        if total is Some(t) {
+            if self.take_symbol("*") {
+                self.expect_symbol(")")?
+                return self.nodes.add(Aggregate { total: t, a: NONE, distinct: false })
+            }
+            let distinct = self.take_word("distinct")
+            let a = self.expression()?
+            self.expect_symbol(")")?
+            return self.nodes.add(Aggregate { total: t, a, distinct })
+        }
+        let (function, takes): (Function, usize) = match name.as_str() {
+            "upper" => (Upper, 1)
+            "lower" => (Lower, 1)
+            "length" => (Length, 1)
+            "substr" => (Slice, 3)
+            "year" => (Year, 1)
+            "month" => (Month, 1)
+            "round" => (Round, 1)
+            "coalesce" => (First, 0)
+            "abs" => (Size, 1)
+            _ => fail UnknownFunction { name: name.clone() }
+        }
+        let (first, count) = self.list()?
+        if takes != 0 && takes != count as usize || count == 0 {
+            fail WrongCount { what: name.clone(), takes: max(takes, 1), given: count as usize }
+        }
+        self.nodes.add(Call { function, first, count })
+    }
+}
+
+struct Slot {
+    alias: Span
+    column: Span
+    kind: Kind
+}
+
+enum Access {
+    Scan
+    Range { index: usize, low: i64, high: i64 }
+    Hash { own: u32, other: u32 }
+    Lookup { index: usize, key: u32 }
+}
+
+struct Step {
+    table: usize
+    base: usize
+    width: usize
+    access: Access
+    filters: Vec<u32>
+}
+
+struct Plan {
+    steps: Vec<Step>
+    grouped: bool
+    groups: Vec<u32>
+    totals: Vec<u32>
+    having: u32
+    items: Vec<Item>
+    order: Vec<Key>
+    distinct: bool
+    limit: usize
+    offset: usize
+}
+
+struct Planner {
+    texts: Texts
+    nodes: Nodes
+    slots: Vec<Slot>
+}
+
+fn fits(a: Kind?, b: Kind?) -> bool {
+    match (a, b) {
+        (None, _) => true
+        (_, None) => true
+        (Some(x), Some(y)) => x == y || is_number(x) && is_number(y)
+    }
+}
+
+fn is_number(k: Kind) -> bool { k == Whole || k == Real }
+
+impl Planner {
+    fn add_slots(mut self, table: Table, alias: Span)
+        needs Alloc
+    {
+        for c in table.columns {
+            let column = self.texts.add(c.name)
+            self.slots.push(Slot { alias, column, kind: c.kind })
+        }
+    }
+    fn resolve(mut self, e: u32)
+        needs Alloc
+        fails SqlError
+    {
+        if self.nodes.list[e as usize] is Name { table, column } {
+            var found = NONE
+            for (k, s) in self.slots.iter().enumerate() {
+                if self.texts.same(s.column, column) &&
+                    (table.len == 0 || self.texts.same(s.alias, table))
+                {
+                    if found != NONE { fail Ambiguous { name: self.texts.string(column) } }
+                    found = k as u32
+                }
+            }
+            if found == NONE { fail UnknownColumn { name: self.texts.string(column) } }
+            self.nodes.list[e as usize] = Expr.Slot(found)
+            return
+        }
+        var below: Vec<u32> = []
+        self.nodes.children(e, mut below)
+        for c in below { self.resolve(c)? }
+    }
+    fn kind_of(self, e: u32) -> Kind?
+        needs Alloc
+        fails SqlError
+    {
+        match self.nodes.list[e as usize] {
+            Constant(v) => v.kind()
+            Slot(k) => Some(self.slots[k as usize].kind)
+            Name { column, .. } => fail UnknownColumn { name: self.texts.string(column) }
+            Negate(a) => {
+                let k = self.kind_of(a)?
+                if k is Some(x) && !is_number(x) { fail WrongKinds { what: "-".to_string() } }
+                k
+            }
+            Invert(a) => {
+                self.truth(a)?
+                Some(Truth)
+            }
+            Binary { op, a, b } => {
+                let (x, y) = (self.kind_of(a)?, self.kind_of(b)?)
+                match op {
+                    And | Or => {
+                        self.truth(a)?
+                        self.truth(b)?
+                        Some(Truth)
+                    }
+                    Join => Some(Text)
+                    Same | Differ | Below | AtMost | Above | AtLeast => {
+                        if !fits(x, y) { fail WrongKinds { what: "a comparison".to_string() } }
+                        Some(Truth)
+                    }
+                    _ => {
+                        match (x, y) {
+                            (Some(Day), Some(Whole)) => Some(Day)
+                            (Some(Day), Some(Day)) => Some(Whole)
+                            (Some(p), Some(q)) => {
+                                if !is_number(p) || !is_number(q) {
+                                    fail WrongKinds { what: "arithmetic".to_string() }
+                                }
+                                if p == Whole && q == Whole { Some(Whole) } else { Some(Real) }
+                            }
+                            (p, None) => p
+                            (None, q) => q
+                        }
+                    }
+                }
+            }
+            Between { a, low, high, .. } => {
+                let k = self.kind_of(a)?
+                if !fits(k, self.kind_of(low)?) || !fits(k, self.kind_of(high)?) {
+                    fail WrongKinds { what: "between".to_string() }
+                }
+                Some(Truth)
+            }
+            InList { a, first, count, .. } => {
+                let k = self.kind_of(a)?
+                for part in self.nodes.parts[first as usize..][..count as usize] {
+                    if !fits(k, self.kind_of(part)?) { fail WrongKinds { what: "in".to_string() } }
+                }
+                Some(Truth)
+            }
+            Like { a, pattern, .. } => {
+                if !fits(self.kind_of(a)?, Some(Text)) ||
+                    !fits(self.kind_of(pattern)?, Some(Text))
+                {
+                    fail WrongKinds { what: "like".to_string() }
+                }
+                Some(Truth)
+            }
+            IsNull { a, .. } => {
+                self.kind_of(a)?
+                Some(Truth)
+            }
+            Case { first, count, other } => {
+                var k = if other == NONE { None } else { self.kind_of(other)? }
+                for i in 0..count as usize {
+                    self.truth(self.nodes.parts[first as usize + 2 * i])?
+                    let v = self.kind_of(self.nodes.parts[first as usize + 2 * i + 1])?
+                    if !fits(k, v) { fail WrongKinds { what: "case".to_string() } }
+                    if k is None { k = v }
+                }
+                k
+            }
+            Call { function, first, count } => {
+                let k = self.kind_of(self.nodes.parts[first as usize])?
+                for part in self.nodes.parts[first as usize..][1..count as usize] {
+                    self.kind_of(part)?
+                }
+                match function {
+                    Upper | Lower | Slice => {
+                        if !fits(k, Some(Text)) {
+                            fail WrongKinds { what: "a function of text".to_string() }
+                        }
+                        Some(Text)
+                    }
+                    Length => {
+                        if !fits(k, Some(Text)) { fail WrongKinds { what: "length".to_string() } }
+                        Some(Whole)
+                    }
+                    Year | Month => {
+                        if !fits(k, Some(Day)) {
+                            fail WrongKinds { what: "a function of dates".to_string() }
+                        }
+                        Some(Whole)
+                    }
+                    Round => Some(Whole)
+                    First | Size | Report => k
+                }
+            }
+            Aggregate { total, a, .. } => {
+                let k = if a == NONE { None } else { self.kind_of(a)? }
+                match total {
+                    Count => Some(Whole)
+                    Sum => {
+                        if k is Some(x) && !is_number(x) {
+                            fail WrongKinds { what: "sum".to_string() }
+                        }
+                        k
+                    }
+                    Mean => Some(Real)
+                    Low | High => k
+                }
+            }
+        }
+    }
+    fn truth(self, e: u32)
+        needs Alloc
+        fails SqlError
+    {
+        if !fits(self.kind_of(e)?, Some(Truth)) {
+            fail WrongKinds { what: "a condition".to_string() }
+        }
+    }
+    fn fold(mut self, e: u32)
+        needs Alloc
+    {
+        var below: Vec<u32> = []
+        self.nodes.children(e, mut below)
+        for c in below { self.fold(c) }
+        if below.len == 0 || self.nodes.list[e as usize] is Aggregate { .. } { return }
+        if below.iter().all(|c| self.nodes.list[c as usize] is Constant(_)) {
+            let v = self.nodes.eval(e, [], mut self.texts)
+            self.nodes.list[e as usize] = Constant(v)
+        }
+    }
+    fn prepare(mut self, e: u32)
+        needs Alloc
+        fails SqlError
+    {
+        self.resolve(e)?
+        self.kind_of(e)?
+        self.fold(e)
+    }
+    fn split(self, e: u32, mut out: Vec<u32>)
+        needs Alloc
+    {
+        if self.nodes.list[e as usize] is Binary { op: And, a, b } {
+            self.split(a, mut out)
+            self.split(b, mut out)
+        } else {
+            out.push(e)
+        }
+    }
+    fn replace_groups(mut self, e: u32, groups: [u32], mut totals: Vec<u32>) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        for (k, g) in groups.iter().enumerate() {
+            if self.nodes.same(e, g, self.texts) { return self.nodes.add(Expr.Slot(k as u32)) }
+        }
+        if self.nodes.list[e as usize] is Aggregate { a, .. } {
+            if a != NONE && self.nodes.has_aggregate(a) {
+                fail Misplaced { what: "an aggregate".to_string() }
+            }
+            for (k, t) in totals.iter().enumerate() {
+                if self.nodes.same(e, t, self.texts) {
+                    return self.nodes.add(Expr.Slot((groups.len + k) as u32))
+                }
+            }
+            totals.push(e)
+            return self.nodes.add(Expr.Slot((groups.len + totals.len - 1) as u32))
+        }
+        match self.nodes.list[e as usize] {
+            Constant(_) => e
+            Slot(k) => fail Misplaced { what: self.texts.string(self.slots[k as usize].column) }
+            Name { column, .. } => fail UnknownColumn { name: self.texts.string(column) }
+            Negate(a) => {
+                let x = self.replace_groups(a, groups, mut totals)?
+                self.nodes.add(Negate(x))
+            }
+            Invert(a) => {
+                let x = self.replace_groups(a, groups, mut totals)?
+                self.nodes.add(Invert(x))
+            }
+            Binary { op, a, b } => {
+                let x = self.replace_groups(a, groups, mut totals)?
+                let y = self.replace_groups(b, groups, mut totals)?
+                self.nodes.add(Binary { op, a: x, b: y })
+            }
+            Between { a, low, high, negated } => {
+                let x = self.replace_groups(a, groups, mut totals)?
+                let l = self.replace_groups(low, groups, mut totals)?
+                let h = self.replace_groups(high, groups, mut totals)?
+                self.nodes.add(Between { a: x, low: l, high: h, negated })
+            }
+            Like { a, pattern, negated } => {
+                let x = self.replace_groups(a, groups, mut totals)?
+                self.nodes.add(Like { a: x, pattern, negated })
+            }
+            IsNull { a, negated } => {
+                let x = self.replace_groups(a, groups, mut totals)?
+                self.nodes.add(IsNull { a: x, negated })
+            }
+            InList { a, first, count, negated } => {
+                let x = self.replace_groups(a, groups, mut totals)?
+                let made = self.replace_parts(first, count, groups, mut totals)?
+                self.nodes.add(InList { a: x, first: made, count, negated })
+            }
+            Case { first, count, other } => {
+                let made = self.replace_parts(first, 2 * count, groups, mut totals)?
+                let o = if other == NONE {
+                    NONE
+                } else {
+                    self.replace_groups(other, groups, mut totals)?
+                }
+                self.nodes.add(Case { first: made, count, other: o })
+            }
+            Call { function, first, count } => {
+                let made = self.replace_parts(first, count, groups, mut totals)?
+                self.nodes.add(Call { function, first: made, count })
+            }
+            Aggregate { .. } => e
+        }
+    }
+    fn replace_parts(mut self, first: u32, count: u32, groups: [u32], mut totals: Vec<u32>) -> u32
+        needs Alloc
+        fails SqlError
+    {
+        var made: Vec<u32> = []
+        for k in 0..count as usize {
+            made.push(self.replace_groups(
+                self.nodes.parts[first as usize + k],
+                groups,
+                mut totals
+            )?)
+        }
+        let at = self.nodes.parts.len as u32
+        self.nodes.parts.extend(made)
+        at
+    }
+    fn bounds(self, e: u32, slot: usize) -> (i64, i64)? {
+        match self.nodes.list[e as usize] {
+            Between { a, low, high, negated: false } => {
+                let Slot(k) = self.nodes.list[a as usize] else { return None }
+                if k as usize != slot { return None }
+                Some((self.constant(low)?, self.constant(high)?))
+            }
+            Binary { op, a, b } => {
+                let Slot(k) = self.nodes.list[a as usize] else { return None }
+                if k as usize != slot { return None }
+                let x = self.constant(b)?
+                match op {
+                    Same => Some((x, x))
+                    Below => Some((i64.MIN, x - 1))
+                    AtMost => Some((i64.MIN, x))
+                    Above => Some((x + 1, i64.MAX))
+                    AtLeast => Some((x, i64.MAX))
+                    _ => None
+                }
+            }
+            _ => None
+        }
+    }
+    fn constant(self, e: u32) -> i64? {
+        if self.nodes.list[e as usize] is Constant(v) { v.key() } else { None }
+    }
+    fn access(self, table: Table, base: usize, filters: [u32]) -> Access
+        needs Alloc
+    {
+        let end = (base + table.width()) as i64
+        if base > 0 {
+            var hashed: Access = Scan
+            for f in filters {
+                if self.nodes.list[f as usize] is Binary { op: Same, a, b } {
+                    let (low, high) = (self.nodes.lowest_slot(a), self.nodes.highest_slot(a))
+                    let a_is_own = low >= base as i64 && high < end
+                    let b_is_own =
+                        self.nodes.lowest_slot(b) >= base as i64 && self.nodes.highest_slot(b) < end
+                    if a_is_own == b_is_own { continue }
+                    let (own, other) = if a_is_own { (a, b) } else { (b, a) }
+                    if self.nodes.highest_slot(other) >= base as i64 ||
+                        self.nodes.highest_slot(own) < 0
+                    {
+                        continue
+                    }
+                    if self.nodes.list[own as usize] is Slot(k) &&
+                        table.index_on(k as usize - base) is Some(index)
+                    {
+                        return Lookup { index, key: other }
+                    }
+                    if hashed is Scan { hashed = Hash { own, other } }
+                }
+            }
+            if !(hashed is Scan) { return hashed }
+        }
+        for (k, index) in table.indexes.iter().enumerate() {
+            var (low, high) = (i64.MIN, i64.MAX)
+            for f in filters {
+                if self.bounds(f, base + index.column) is Some((l, h)) {
+                    low = max(low, l)
+                    high = min(high, h)
+                }
+            }
+            if low != i64.MIN || high != i64.MAX { return Range { index: k, low, high } }
+        }
+        Scan
+    }
+    fn plan(mut self, move s: Select, tables: [Table]) -> Plan
+        needs Alloc
+        fails SqlError
+    {
+        var steps: Vec<Step> = []
+        var conditions: Vec<u32> = []
+        for source in s.sources {
+            let table = tables.iter().position(|t| self.texts.is(source.table, t.name)) else {
+                fail UnknownTable { name: self.texts.string(source.table) }
+            }
+            if self.slots.iter().any(|x| self.texts.same(x.alias, source.alias)) {
+                fail Taken { name: self.texts.string(source.alias) }
+            }
+            steps.push(Step {
+                table,
+                base: self.slots.len,
+                width: tables[table].width(),
+                access: Scan,
+                filters: []
+            })
+            self.add_slots(tables[table], source.alias)
+            if source.on != NONE {
+                self.prepare(source.on)?
+                self.truth(source.on)?
+                self.split(source.on, mut conditions)
+            }
+        }
+        if s.filter != NONE {
+            self.prepare(s.filter)?
+            self.truth(s.filter)?
+            if self.nodes.has_aggregate(s.filter) {
+                fail Misplaced { what: "an aggregate".to_string() }
+            }
+            self.split(s.filter, mut conditions)
+        }
+        for c in conditions {
+            let top = self.nodes.highest_slot(c)
+            var k = 0usize
+            while k + 1 < steps.len && top >= (steps[k].base + steps[k].width) as i64 { k += 1 }
+            steps[k].filters.push(c)
+        }
+        for k in 0..steps.len {
+            steps[k].access = self.access(tables[steps[k].table], steps[k].base, steps[k].filters)
+        }
+        var items: Vec<Item> = move s.items
+        if s.star {
+            for k in 0..self.slots.len {
+                let expr = self.nodes.add(Expr.Slot(k as u32))
+                items.push(Item { expr, label: self.slots[k].column })
+            }
+        }
+        for mut item in mut items {
+            if item.label.len == 0 {
+                var text: String = ""
+                self.nodes.show(item.expr, self.texts, mut text)
+                item.label = self.texts.add(text)
+            }
+            if !s.star { self.prepare(item.expr)? }
+        }
+        var groups: Vec<u32> = move s.groups
+        for mut g in mut groups {
+            if self.nodes.list[g as usize] is Name { table, column } &&
+                table.len == 0 &&
+                items.iter().position(|i| self.texts.same(i.label, column)) is Some(k)
+            {
+                g = items[k].expr
+            } else {
+                self.prepare(g)?
+            }
+        }
+        var order: Vec<Key> = move s.order
+        for mut key in mut order {
+            let e = self.nodes.list[key.expr as usize]
+            if e is Constant(Whole(n)) {
+                if n < 1 || n as usize > items.len {
+                    fail WrongCount {
+                        what: "order by".to_string(),
+                        takes: items.len,
+                        given: n as usize
+                    }
+                }
+                key.expr = items[n as usize - 1].expr
+            } else if e is Name { table, column } &&
+                table.len == 0 &&
+                items.iter().position(|i| self.texts.same(i.label, column)) is Some(k)
+            {
+                key.expr = items[k].expr
+            } else {
+                self.prepare(key.expr)?
+            }
+        }
+        var having = s.having
+        if having != NONE { self.prepare(having)? }
+        let grouped = groups.len > 0 ||
+            having != NONE ||
+            items.iter().any(|i| self.nodes.has_aggregate(i.expr))
+        var totals: Vec<u32> = []
+        if grouped {
+            for mut item in mut items {
+                item.expr = self.replace_groups(item.expr, groups, mut totals)?
+            }
+            for mut key in mut order {
+                key.expr = self.replace_groups(key.expr, groups, mut totals)?
+            }
+            if having != NONE { having = self.replace_groups(having, groups, mut totals)? }
+        }
+        Plan {
+            steps: move steps,
+            grouped,
+            groups: move groups,
+            totals: move totals,
+            having,
+            items: move items,
+            order: move order,
+            distinct: s.distinct,
+            limit: s.limit,
+            offset: s.offset
+        }
+    }
+}
+
+struct Rows {
+    width: usize
+    cells: Vec<Value>
+    hashes: Vec<u64>
+    buckets: Vec<u32>
+    next: Vec<u32>
+}
+
+impl Rows {
+    fn new(width: usize) -> Rows
+        needs Alloc
+    {
+        Rows { width, cells: [], hashes: [], buckets: [NONE; 64], next: [] }
+    }
+    fn len(self) -> usize { self.hashes.len }
+    fn find(self, row: [Value], hash: u64, texts: Texts) -> u32 {
+        var at = self.buckets[hash as usize & (self.buckets.len - 1)]
+        while at != NONE {
+            if self.hashes[at as usize] == hash {
+                let other = self.cells[at as usize * self.width..][..self.width]
+                if row.len == other.len && (0..row.len).all(|k| row[k].same(other[k], texts)) {
+                    return at
+                }
+            }
+            at = self.next[at as usize]
+        }
+        NONE
+    }
+    fn place(mut self, row: [Value], texts: Texts) -> (u32, bool)
+        needs Alloc
+    {
+        var hash = 0u64
+        for v in row { hash = mixed(hash *% 31 +% v.hash(texts)) }
+        let found = self.find(row, hash, texts)
+        if found != NONE { return (found, false) }
+        if self.hashes.len >= self.buckets.len { self.widen() }
+        let at = self.hashes.len as u32
+        let bucket = hash as usize & (self.buckets.len - 1)
+        for v in row { self.cells.push(v) }
+        self.hashes.push(hash)
+        self.next.push(self.buckets[bucket])
+        self.buckets[bucket] = at
+        (at, true)
+    }
+    fn widen(mut self)
+        needs Alloc
+    {
+        let count = self.buckets.len * 2
+        self.buckets = [NONE; count]
+        for k in 0..self.hashes.len {
+            let bucket = self.hashes[k] as usize & (count - 1)
+            self.next[k] = self.buckets[bucket]
+            self.buckets[bucket] = k as u32
+        }
+    }
+}
+
+struct Built {
+    keys: Vec<Value>
+    hashes: Vec<u64>
+    rows: Vec<u32>
+    buckets: Vec<u32>
+    next: Vec<u32>
+}
+
+fn build_side(step: Step, table: Table, nodes: Nodes, slots: usize, mut texts: Texts) -> Built
+    needs Alloc
+{
+    var b = Built { keys: [], hashes: [], rows: [], buckets: [], next: [] }
+    let Hash { own, .. } = step.access else { return b }
+    var row: Vec<Value> = [Value.Null; slots]
+    for at in 0..table.alive.len {
+        if !table.alive[at] { continue }
+        row[step.base..][..step.width].copy_from(table.row(at))
+        let key = nodes.eval(own, row, mut texts)
+        if key.is_null() { continue }
+        b.keys.push(key)
+        b.hashes.push(key.hash(texts))
+        b.rows.push(at as u32)
+    }
+    let count = max(b.rows.len, 16).next_power_of_two()
+    b.buckets = [NONE; count]
+    b.next = [NONE; b.rows.len]
+    for k in (0..b.rows.len).rev() {
+        let bucket = b.hashes[k] as usize & (count - 1)
+        b.next[k] = b.buckets[bucket]
+        b.buckets[bucket] = k as u32
+    }
+    b
+}
+
+struct State {
+    count: i64 = 0
+    whole: i64 = 0
+    real: f64 = 0.0
+    low: Value = Null
+    high: Value = Null
+}
+
+struct Sink {
+    grouped: Rows
+    seen: Rows
+    states: Vec<State>
+    key: Vec<Value>
+    rows: Vec<Value>
+    visited: usize
+}
+
+struct Job {
+    plan: view Plan
+    nodes: view Nodes
+    tables: [Table]
+    built: [Built]
+}
+
+fn collect(job: Job, row: [Value], mut sink: Sink, mut texts: Texts)
+    needs Alloc
+{
+    let plan = job.plan
+    if !plan.grouped {
+        for item in plan.items { sink.rows.push(job.nodes.eval(item.expr, row, mut texts)) }
+        for key in plan.order { sink.rows.push(job.nodes.eval(key.expr, row, mut texts)) }
+        return
+    }
+    sink.key.clear()
+    for g in plan.groups { sink.key.push(job.nodes.eval(g, row, mut texts)) }
+    let (at, fresh) = sink.grouped.place(sink.key, texts)
+    if fresh {
+        for _ in plan.totals { sink.states.push(State {}) }
+    }
+    for (k, t) in plan.totals.iter().enumerate() {
+        let Aggregate { total, a, distinct } = job.nodes.list[t as usize] else { continue }
+        let v = if a == NONE { Value.Whole(1) } else { job.nodes.eval(a, row, mut texts) }
+        if v.is_null() { continue }
+        if distinct &&
+            !sink.seen.place([Value.Whole(at as i64), Value.Whole(k as i64), v], texts).1
+        {
+            continue
+        }
+        let place = at as usize * plan.totals.len + k
+        sink.states[place].count += 1
+        match total {
+            Count => {}
+            Sum | Mean => {
+                match v {
+                    Whole(x) => sink.states[place].whole += x
+                    Real(x) => sink.states[place].real += x
+                    _ => {}
+                }
+            }
+            Low => {
+                let old = sink.states[place].low
+                if old.is_null() || v.order(old, texts) is Less { sink.states[place].low = v }
+            }
+            High => {
+                let old = sink.states[place].high
+                if old.is_null() || v.order(old, texts) is Greater { sink.states[place].high = v }
+            }
+        }
+    }
+}
+
+fn offer(job: Job, k: usize, at: usize, mut row: [Value], mut sink: Sink, mut texts: Texts)
+    needs Alloc
+{
+    let step = job.plan.steps[k]
+    let table = job.tables[step.table]
+    if !table.alive[at] { return }
+    sink.visited += 1
+    row[step.base..][..step.width].copy_from(table.row(at))
+    for f in step.filters {
+        if !job.nodes.holds(f, row, mut texts) { return }
+    }
+    if k + 1 == job.plan.steps.len {
+        collect(job, row, mut sink, mut texts)
+    } else {
+        run_step(job, k + 1, mut row, mut sink, mut texts)
+    }
+}
+
+fn run_step(job: Job, k: usize, mut row: [Value], mut sink: Sink, mut texts: Texts)
+    needs Alloc
+{
+    let step = job.plan.steps[k]
+    let table = job.tables[step.table]
+    match step.access {
+        Scan => {
+            for at in 0..table.alive.len { offer(job, k, at, mut row, mut sink, mut texts) }
+        }
+        Range { index, low, high } => {
+            var found: Vec<u32> = []
+            table.indexes[index].tree.range(low, high, mut found)
+            for at in found { offer(job, k, at as usize, mut row, mut sink, mut texts) }
+        }
+        Lookup { index, key } => {
+            let Some(x) = job.nodes.eval(key, row, mut texts).key() else { return }
+            var found: Vec<u32> = []
+            table.indexes[index].tree.range(x, x, mut found)
+            for at in found { offer(job, k, at as usize, mut row, mut sink, mut texts) }
+        }
+        Hash { other, .. } => {
+            let v = job.nodes.eval(other, row, mut texts)
+            if v.is_null() { return }
+            let hash = v.hash(texts)
+            let b = job.built[k]
+            var at = b.buckets[hash as usize & (b.buckets.len - 1)]
+            while at != NONE {
+                let i = at as usize
+                if b.hashes[i] == hash && b.keys[i].same(v, texts) {
+                    offer(job, k, b.rows[i] as usize, mut row, mut sink, mut texts)
+                }
+                at = b.next[i]
+            }
+        }
+    }
+}
+
+struct Answer {
+    labels: Vec<Span>
+    width: usize
+    cells: Vec<Value>
+    visited: usize
+}
+
+fn finish_total(total: Total, s: State, kind: Kind?) -> Value {
+    match total {
+        Count => Value.Whole(s.count)
+        Sum => if s.count == 0 {
+            Null
+        } else if kind == Some(Kind.Whole) {
+            Value.Whole(s.whole)
+        } else {
+            Value.Real(s.real + s.whole as f64)
+        }
+        Mean => if s.count == 0 {
+            Null
+        } else {
+            Value.Real((s.real + s.whole as f64) / s.count as f64)
+        }
+        Low => s.low
+        High => s.high
+    }
+}
+
+fn execute(plan: Plan, planner: Planner, tables: [Table], mut texts: Texts) -> Answer
+    needs Alloc
+    fails SqlError
+{
+    let nodes = planner.nodes
+    let slots = planner.slots.len
+    var built: Vec<Built> = []
+    for step in plan.steps {
+        built.push(build_side(step, tables[step.table], nodes, slots, mut texts))
+    }
+    var sink = Sink {
+        grouped: Rows.new(plan.groups.len),
+        seen: Rows.new(3),
+        states: [],
+        key: [],
+        rows: [],
+        visited: 0
+    }
+    var row: Vec<Value> = [Value.Null; slots]
+    let job = Job { plan, nodes, tables, built }
+    run_step(job, 0, mut row, mut sink, mut texts)
+    let width = plan.items.len
+    let full = width + plan.order.len
+    if plan.grouped {
+        if plan.groups.len == 0 && sink.grouped.len() == 0 {
+            sink.grouped.place([], texts)
+            for _ in plan.totals { sink.states.push(State {}) }
+        }
+        var kinds: Vec<Kind?> = []
+        for t in plan.totals { kinds.push(planner.kind_of(t)?) }
+        var group: Vec<Value> = []
+        for g in 0..sink.grouped.len() {
+            group.clear()
+            group.extend(sink.grouped.cells[g * plan.groups.len..][..plan.groups.len])
+            for (k, t) in plan.totals.iter().enumerate() {
+                let Aggregate { total, .. } = nodes.list[t as usize] else { continue }
+                group.push(finish_total(total, sink.states[g * plan.totals.len + k], kinds[k]))
+            }
+            if plan.having != NONE && !nodes.holds(plan.having, group, mut texts) { continue }
+            for item in plan.items { sink.rows.push(nodes.eval(item.expr, group, mut texts)) }
+            for key in plan.order { sink.rows.push(nodes.eval(key.expr, group, mut texts)) }
+        }
+    }
+    let rows = sink.rows.as_slice()
+    var chosen: Vec<u32> = []
+    if plan.distinct {
+        var seen = Rows.new(width)
+        for at in 0..rows.len / full {
+            if seen.place(rows[at * full..][..width], texts).1 { chosen.push(at as u32) }
+        }
+    } else {
+        chosen = (0..(rows.len / full) as u32).iter().collect()
+    }
+    if plan.order.len > 0 {
+        chosen.sort_by(|a, b| {
+            let (x, y) = (
+                rows[a as usize * full + width..][..full - width],
+                rows[b as usize * full + width..][..full - width]
+            )
+            for k in 0..x.len {
+                let o = x[k].order(y[k], texts)
+                if !(o is Equal) { return if plan.order[k].down { o.reverse() } else { o } }
+            }
+            a.cmp(b)
+        })
+    }
+    var cells: Vec<Value> = []
+    let from = min(plan.offset, chosen.len)
+    let count = min(plan.limit, chosen.len - from)
+    for at in chosen[from..][..count] { cells.extend(rows[at as usize * full..][..width]) }
+    Answer {
+        labels: plan.items.iter().map(|i| i.label).collect(),
+        width,
+        cells: move cells,
+        visited: sink.visited
+    }
+}
+
+fn explain(plan: Plan, planner: Planner, tables: [Table], mut out: String)
+    needs Alloc
+{
+    let nodes = planner.nodes
+    for step in plan.steps {
+        let table = tables[step.table]
+        out.push_str("  {table.name}: ")
+        match step.access {
+            Scan => out.push_str("scan of {table.live} rows")
+            Range { index, low, high } => {
+                out.push_str("index on {table.columns[table.indexes[index].column].name}")
+                if low != i64.MIN { out.push_str(" from {low}") }
+                if high != i64.MAX { out.push_str(" to {high}") }
+            }
+            Hash { own, other } => {
+                out.push_str("hash of ")
+                nodes.show(own, planner.texts, mut out)
+                out.push_str(" with ")
+                nodes.show(other, planner.texts, mut out)
+            }
+            Lookup { index, key } => {
+                out.push_str("index on {table.columns[table.indexes[index].column].name} at ")
+                nodes.show(key, planner.texts, mut out)
+            }
+        }
+        for (k, f) in step.filters.iter().enumerate() {
+            out.push_str(if k == 0 { " where " } else { " and " })
+            nodes.show(f, planner.texts, mut out)
+        }
+        out.push('\n')
+    }
+    if plan.grouped {
+        out.push_str("  grouped by {plan.groups.len} values into {plan.totals.len} totals\n")
+    }
+    if plan.order.len > 0 { out.push_str("  sorted by {plan.order.len} keys\n") }
+}
+
+struct Database {
+    tables: Vec<Table>
+    pool: String
+}
+
+fn parse(text: str, base: usize) -> (Statement, Nodes)
+    needs Alloc
+    fails SqlError
+{
+    var parser = Parser { source: text, base, tokens: tokenize(text)?, at: 0, nodes: Nodes.new() }
+    let statement = parser.statement()?
+    parser.end()?
+    (move statement, move parser.nodes)
+}
+
+fn answer(tables: [Table], pool: str, text: str, mut out: String)
+    needs Alloc
+    fails SqlError
+{
+    let (statement, nodes) = parse(text, pool.len)?
+    let Query { select, explain: only } = move statement else {
+        fail Misplaced { what: "a change".to_string() }
+    }
+    var planner = Planner {
+        texts: Texts { base: pool, own: text.to_string() },
+        nodes: move nodes,
+        slots: []
+    }
+    let plan = planner.plan(move select, tables)?
+    if only { return explain(plan, planner, tables, mut out) }
+    var texts = Texts { base: pool, own: planner.texts.own.clone() }
+    let found = execute(plan, planner, tables, mut texts)?
+    print_answer(found, texts, mut out)
+}
+
+fn matching(
+    t: Table,
+    pool: str,
+    text: str,
+    move nodes: Nodes,
+    values: [u32],
+    filter: u32
+) -> (Vec<u32>, Vec<Value>, String)
+    needs Alloc
+    fails SqlError
+{
+    var planner = Planner {
+        texts: Texts { base: pool, own: text.to_string() },
+        nodes: move nodes,
+        slots: []
+    }
+    planner.add_slots(t, EMPTY)
+    for v in values { planner.prepare(v)? }
+    if filter != NONE {
+        planner.prepare(filter)?
+        planner.truth(filter)?
+    }
+    var texts = Texts { base: pool, own: planner.texts.own.clone() }
+    var rows: Vec<u32> = []
+    var made: Vec<Value> = []
+    for at in 0..t.alive.len {
+        if !t.alive[at] { continue }
+        if filter != NONE && !planner.nodes.holds(filter, t.row(at), mut texts) { continue }
+        rows.push(at as u32)
+        for v in values { made.push(planner.nodes.eval(v, t.row(at), mut texts)) }
+    }
+    (move rows, move made, move texts.own)
+}
+
+impl Database {
+    fn table(self, name: str) -> usize
+        needs Alloc
+        fails SqlError
+    {
+        self.tables.iter().position(|t| t.name == name) else {
+            fail UnknownTable { name: name.to_string() }
+        }
+    }
+    fn change(mut self, text: str, mut out: String)
+        needs Alloc
+        fails SqlError
+    {
+        let base = if text.starts_with("update") || text.starts_with("delete") {
+            self.pool.len
+        } else {
+            0
+        }
+        let (statement, nodes) = parse(text, base)?
+        let named = |s: Span| text[s.at as usize - base..][..s.len as usize]
+        match move statement {
+            Query { .. } => fail Misplaced { what: "a query".to_string() }
+            CreateTable { name, columns } => {
+                if self.tables.iter().any(|t| t.name == named(name)) {
+                    fail Taken { name: named(name).to_string() }
+                }
+                let fields: Vec<Field> = columns
+                    .iter()
+                    .map(|c| Field { name: named(c.name).to_string(), kind: c.kind })
+                    .collect()
+                self.tables.push(Table {
+                    name: named(name).to_string(),
+                    columns: move fields,
+                    cells: [],
+                    alive: [],
+                    live: 0,
+                    indexes: []
+                })
+                out.push_str("table {named(name)}\n")
+            }
+            CreateIndex { table, column } => {
+                let t = self.table(named(table))?
+                let c = self.tables[t].find(named(column)) else {
+                    fail UnknownColumn { name: named(column).to_string() }
+                }
+                self.tables[t].add_index(c)
+                out.push_str("index on {named(table)}.{named(column)}: {self.tables[t].indexes[self.tables[t].indexes.len - 1].tree.len} keys\n")
+            }
+            Insert { table, values, rows } => {
+                let t = self.table(named(table))?
+                let width = self.tables[t].width()
+                if values.len != rows * width {
+                    fail WrongCount {
+                        what: named(table).to_string(),
+                        takes: width,
+                        given: values.len / rows
+                    }
+                }
+                let start = self.pool.len
+                self.pool.push_str(text)
+                var texts = Texts { base: "", own: text.to_string() }
+                var row: Vec<Value> = []
+                for r in 0..rows {
+                    row.clear()
+                    for k in 0..width {
+                        let v = nodes.eval(values[r * width + k], [], mut texts)
+                        if !fits(v.kind(), Some(self.tables[t].columns[k].kind)) {
+                            fail WrongKinds { what: "a value".to_string() }
+                        }
+                        row.push(if v is Text(s) {
+                            Value.Text(Span { at: start as u32 + s.at, len: s.len })
+                        } else {
+                            v
+                        })
+                    }
+                    self.tables[t].add(row)
+                }
+                out.push_str("{rows} rows added\n")
+            }
+            Update { table, settings, filter } => {
+                let t = self.table(named(table))?
+                var columns: Vec<usize> = []
+                for s in settings {
+                    columns.push(
+                        self.tables[t].find(named(s.column)) else {
+                            fail UnknownColumn { name: named(s.column).to_string() }
+                        }
+                    )
+                }
+                let values: Vec<u32> = settings.iter().map(|s| s.value).collect()
+                let start = self.pool.len
+                let (rows, made, own) =
+                    matching(self.tables[t], self.pool, text, move nodes, values, filter)?
+                self.pool.push_str(own)
+                for (k, at) in rows.iter().enumerate() {
+                    for (j, c) in columns.iter().enumerate() {
+                        self.tables[t].change(at as usize, c, made[k * columns.len + j])
+                    }
+                }
+                out.push_str("{rows.len} rows changed, {self.pool.len - start > 0}\n")
+            }
+            Delete { table, filter } => {
+                let t = self.table(named(table))?
+                let (rows, _, _) =
+                    matching(self.tables[t], self.pool, text, move nodes, [], filter)?
+                for at in rows { self.tables[t].drop_row(at as usize) }
+                out.push_str("{rows.len} rows deleted\n")
+            }
+        }
+    }
+}
+
+const SHOWN: usize = 12
+
+fn print_answer(answer: Answer, texts: Texts, mut out: String)
+    needs Alloc
+{
+    let count = answer.cells.len / answer.width
+    let shown = min(count, SHOWN)
+    var shows: Vec<String> = []
+    var widths: Vec<usize> = answer.labels.iter().map(|l| l.len as usize).collect()
+    for at in 0..shown * answer.width {
+        var text: String = ""
+        answer.cells[at].show(texts, mut text)
+        let k = at % answer.width
+        widths[k] = max(widths[k], text.len)
+        shows.push(move text)
+    }
+    for (k, label) in answer.labels.iter().enumerate() {
+        if k > 0 { out.push_str(" | ") }
+        pad(texts.get(label), widths[k], false, mut out)
+    }
+    out.push('\n')
+    for (k, w) in widths.iter().enumerate() {
+        if k > 0 { out.push_str("-+-") }
+        for _ in 0..w { out.push('-') }
+    }
+    out.push('\n')
+    for at in 0..shows.len {
+        let k = at % answer.width
+        if k > 0 { out.push_str(" | ") }
+        let numeric = answer.cells[at] is Whole(_) || answer.cells[at] is Real(_)
+        pad(shows[at], widths[k], numeric, mut out)
+        if k + 1 == answer.width { out.push('\n') }
+    }
+    var sum = 0u64
+    var text: String = ""
+    for v in answer.cells {
+        text.clear()
+        v.show(texts, mut text)
+        sum = sum *% 31 +% hash_text(text)
+    }
+    out.push_str("{count} rows, {answer.visited} visited, sum {sum:016x}\n")
+}
+
+fn pad(text: str, width: usize, right: bool, mut out: String)
+    needs Alloc
+{
+    if right { for _ in text.len..width { out.push(' ') } }
+    out.push_str(text)
+    if !right { for _ in text.len..width { out.push(' ') } }
+}
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % sides
+    }
+}
+
+const FIRST_NAMES: [str; 12] = [
+    "Ada", "Alan", "Barbara", "Claude", "Donald", "Edsger", "Frances", "Grace", "John", "Leslie",
+    "Niklaus", "Tony"
+]
+
+const LAST_NAMES: [str; 10] = [
+    "Allen", "Backus", "Dijkstra", "Hoare", "Hopper", "Knuth", "Lamport", "Liskov", "Shannon",
+    "Wirth"
+]
+
+const CITIES: [str; 8] = [
+    "Amsterdam",
+    "Berlin",
+    "Cambridge",
+    "Geneva",
+    "\"Den Haag, Centrum\"",
+    "Paris",
+    "Stockholm",
+    "Zurich"
+]
+
+const COUNTRIES: [str; 8] = ["NL", "DE", "UK", "CH", "NL", "FR", "SE", "CH"]
+const GROUPS: [str; 6] = ["books", "garden", "kitchen", "music", "tools", "toys"]
+
+const ADJECTIVES: [str; 7] = [
+    "blue",
+    "folding",
+    "heavy",
+    "quiet",
+    "small",
+    "\"so-called \"\"smart\"\"\"",
+    "wooden"
+]
+
+const THINGS: [str; 9] = [
+    "chair", "drum", "hammer", "kettle", "lamp", "novel", "puzzle", "spade", "whistle"
+]
+
+const STATES: [str; 4] = ["open", "paid", "sent", "returned"]
+
+fn customers(count: usize, mut dice: Dice) -> String
+    needs Alloc
+{
+    var text: String = ""
+    for id in 1..=count {
+        let (first, last) = (
+            FIRST_NAMES[dice.roll(12) as usize],
+            LAST_NAMES[dice.roll(10) as usize]
+        )
+        let place = dice.roll(8) as usize
+        let (y, m, d) = date_of(15000 + dice.roll(3000) as i32)
+        text.push_str("{id},{first} {last},{CITIES[place]},{COUNTRIES[place]},{y:04}-{m:02}-{d:02},")
+        if dice.roll(10) != 0 { text.push_str("{dice.roll(5000)}.{dice.roll(100):02}") }
+        text.push('\n')
+    }
+    text
+}
+
+fn products(count: usize, mut dice: Dice) -> String
+    needs Alloc
+{
+    var text: String = ""
+    for id in 1..=count {
+        let thing = THINGS[dice.roll(9) as usize]
+        let adjective = ADJECTIVES[dice.roll(7) as usize]
+        let group = GROUPS[dice.roll(6) as usize]
+        if adjective.ends_with('"') {
+            text.push_str("{id},{adjective[..adjective.len - 1]} {thing}\",{group},")
+        } else {
+            text.push_str("{id},{adjective} {thing},{group},")
+        }
+        text.push_str("{dice.roll(200)}.{dice.roll(100):02},{dice.roll(500)}\n")
+    }
+    text
+}
+
+fn orders(count: usize, customers: usize, mut dice: Dice) -> String
+    needs Alloc
+{
+    var text: String = ""
+    for id in 1..=count {
+        let (y, m, d) = date_of(18000 + dice.roll(1500) as i32)
+        text.push_str("{id},{1 + dice.roll(customers as u64)},{y:04}-{m:02}-{d:02},{STATES[dice.roll(4) as usize]},{dice.roll(3) == 0}\n")
+    }
+    text
+}
+
+fn lines(count: usize, orders: usize, products: usize, mut dice: Dice) -> String
+    needs Alloc
+{
+    var text: String = ""
+    for _ in 0..count {
+        text.push_str("{1 + dice.roll(orders as u64)},{1 + dice.roll(products as u64)},{1 + dice.roll(9)},0.{dice.roll(30):02}\n")
+    }
+    text
+}
+
+const SETUP: [str; 4] = [
+    "create table customers (id integer, name text, city text, country text, joined date, credit real)",
+    "create table products (id integer, name text, category text, price real, stock integer)",
+    "create table orders (id integer, customer integer, placed date, state text, gift boolean)",
+    "create table lines (ordered integer, product integer, quantity integer, discount real)"
+]
+
+const INDEXES: [str; 4] = [
+    "create index on customers (id)",
+    "create index on orders (placed)",
+    "create index on lines (ordered)",
+    "create index on orders (customer)"
+]
+
+const QUERIES: [str; 26] = [
+    "select count(*), min(joined), max(joined), avg(credit), sum(credit) from customers",
+    "select country, count(*) as people, count(credit) as known, round(avg(credit)) as mean from customers group by country order by people desc, country",
+    "select * from products where category = 'tools' and price < 30 order by price, id limit 10",
+    "select category, count(*), min(price), max(price), sum(stock) from products group by category order by category",
+    "select year(placed) as y, month(placed) as m, count(*) as n from orders group by y, m having count(*) > 700 order by y, m",
+    "select state, gift, count(*) from orders group by state, gift order by 1, 2",
+    "select c.name, count(*) as n from customers c join orders o on o.customer = c.id where c.country in ('CH', 'SE') and o.state <> 'returned' group by c.name order by n desc, c.name limit 8",
+    "select p.category, sum(l.quantity * p.price * (1.0 - l.discount)) as revenue from lines l join products p on p.id = l.product group by p.category order by revenue desc",
+    "select c.country, p.category, sum(l.quantity) as units from orders o join customers c on c.id = o.customer join lines l on l.ordered = o.id join products p on p.id = l.product where o.placed between date '2020-01-01' and date '2020-12-31' group by c.country, p.category order by units desc, c.country, p.category limit 12",
+    "select o.id, c.name, sum(l.quantity * p.price) as total from orders o join customers c on c.id = o.customer join lines l on l.ordered = o.id join products p on p.id = l.product where o.placed >= date '2023-01-01' and o.state = 'open' group by o.id, c.name order by total desc, o.id limit 10",
+    "select name, length(name) as size, upper(substr(name, 1, 4)) as short from products where name like '%smart%' and stock > 250 order by size desc, name, stock limit 9",
+    "select distinct city, country from customers where name like 'A% %a%' order by city",
+    "select case when price < 20 then 'cheap' when price < 100 then 'usual' else 'dear' end as class, count(*), avg(stock) from products group by class order by 2 desc",
+    "select customer, count(distinct state) as states, count(distinct placed) as days, max(placed) - min(placed) as span from orders group by customer having count(*) >= 30 order by span desc, customer limit 10",
+    "select count(*) from orders a, products b where a.id <= 40 and b.price * 2 > a.id * 9.5",
+    "select id, coalesce(credit, -1.0), joined + 30 from customers where credit is null and joined < date '2011-06-01' order by id limit 8",
+    "select lower(country) || '-' || city as place, count(*) from customers where not (credit > 100 and credit < 4000) group by place order by 2 desc, 1",
+    "select l.product, sum(l.quantity) from lines l where l.discount = 0 group by l.product order by sum(l.quantity) desc, l.product limit 5",
+    "select o.state, avg(l.quantity * 1.0), max(l.discount) from orders o join lines l on l.ordered = o.id where o.id % 7 = 3 group by o.state order by o.state",
+    "select a.name, b.name, a.city from customers a join customers b on a.credit = b.credit where a.id < b.id order by a.id, b.id limit 10",
+    "explain select c.name, p.name from customers c join orders o on o.customer = c.id join lines l on l.ordered = o.id join products p on l.product = p.id where o.placed = date '2021-03-04' and c.credit > 10 * 40 + 1 and p.price > 5",
+    "explain select state, count(*) from orders where placed > date '2022-01-01' and placed <= date '2022-01-31' and not gift group by state order by 2",
+    "select nothing from customers",
+    "select sum(name) from customers",
+    "select c.name from customers c join products c on c.id = c.id",
+    "select id from customers where credit > 5 group by country"
+]
+
+const CHANGES: [str; 7] = [
+    "insert into customers values (100001, 'Konrad Zuse', 'Berlin', 'DE', date '2021-05-12', 1941.0), (100002, 'Emmy Noether', 'Erlangen', 'DE', date '2022-03-23', null)",
+    "update orders set state = 'paid', placed = placed + 1 where state = 'open' and placed < date '2020-02-01'",
+    "delete from lines where discount > 0.27",
+    "update products set price = price * 1.05, stock = stock + 10 where category = 'music' or stock < 5",
+    "delete from orders where state = 'returned' and gift",
+    "insert into products values (1, 2)",
+    "delete from nowhere"
+]
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let scale = if args.at(1) is Some(a) { a.to_usize() else { 1 } } else { 4 }
+    var dice = Dice { state: 7 }
+    var db = Database { tables: [], pool: "" }
+    var out: String = ""
+    for text in SETUP { db.change(text, mut out) catch { e => out.push_str("error: {e}\n") } }
+    let (people, things, bought) = (1000 * scale, 250 * scale, 12000 * scale)
+    let sources = [
+        customers(people, mut dice),
+        products(things, mut dice),
+        orders(bought, people, mut dice),
+        lines(3 * bought, bought, things, mut dice)
+    ]
+    for (k, text) in sources.iter().enumerate() {
+        var unquoted: String = ""
+        let bad = load_csv(mut db.tables[k], text, db.pool.len, mut unquoted)
+        db.pool.push_str(text)
+        db.pool.push_str(unquoted)
+        out.push_str("{db.tables[k].name}: {db.tables[k].live} rows, {bad} bad fields\n")
+    }
+    for round in 0..3 {
+        if round == 1 {
+            for text in INDEXES {
+                db.change(text, mut out) catch { e => out.push_str("error: {e}\n") }
+            }
+        }
+        if round == 2 {
+            for text in CHANGES {
+                db.change(text, mut out) catch { e => out.push_str("error: {e}\n") }
+            }
+        }
+        Out.println("{out}")
+        out.clear()
+        for text in QUERIES { ask(db, text) }
+    }
+}
+
+fn ask(db: Database, text: str)
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    var out: String = ""
+    answer(db.tables, db.pool, text, mut out) catch { e => out.push_str("error: {e}\n") }
+    Out.print("> {text}\n{out}")
+}

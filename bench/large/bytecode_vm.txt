@@ -1,0 +1,37 @@
+
+fn fib(n) {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+fn collatz(limit) {
+    let best = 0
+    let start = 1
+    while start < limit {
+        let x = start
+        let steps = 0
+        while x != 1 {
+            if x % 2 == 0 { x = x / 2 } else { x = 3 * x + 1 }
+            steps = steps + 1
+        }
+        if steps > best { best = steps }
+        start = start + 1
+    }
+    return best
+}
+fn sieve(limit) {
+    let composite = [false; limit + 1]
+    let count = 0
+    let p = 2
+    while p <= limit {
+        if !composite[p] {
+            count = count + 1
+            let k = p * p
+            while k <= limit { composite[k] = true k = k + p }
+        }
+        p = p + 1
+    }
+    return count
+}
+print(fib(32))
+print(collatz(100000))
+print(sieve(3000000))

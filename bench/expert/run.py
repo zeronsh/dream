@@ -27,19 +27,19 @@ def build(name, out, dream):
             sys.exit(f"{' '.join(job)}\n{done.stdout}{done.stderr}")
 
 
-def measure_on_macos(program):
+def measure_on_macos(program, args):
     with open(program + ".out", "wb") as out:
-        done = subprocess.run(["/usr/bin/time", "-l", program], stdout=out, stderr=subprocess.PIPE, text=True)
+        done = subprocess.run(["/usr/bin/time", "-l", program, *args], stdout=out, stderr=subprocess.PIPE, text=True)
     if done.returncode:
         sys.exit(f"{program} ended with {done.returncode}")
     count = lambda what: int(re.search(rf"(\d+)\s+{what}", done.stderr)[1])
     return [count("instructions retired"), count("cycles elapsed"), 0, count("maximum resident set size") / (1 << 20)]
 
 
-def measure(perf, program):
+def measure(perf, program, args=()):
     if MACOS:
-        return measure_on_macos(program)
-    pid = os.posix_spawn(perf, [perf, "stat", "-x,", "-o", program + ".stat", "-e", ",".join(EVENTS), program], os.environ,
+        return measure_on_macos(program, args)
+    pid = os.posix_spawn(perf, [perf, "stat", "-x,", "-o", program + ".stat", "-e", ",".join(EVENTS), program, *args], os.environ,
                          file_actions=[(os.POSIX_SPAWN_OPEN, 1, program + ".out", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)])
     _, status, usage = os.wait4(pid, 0)
     if status:
@@ -80,4 +80,5 @@ def main():
         print(f"geometric mean: instructions {means[0]:.2f}, cycles {means[1]:.2f}")
 
 
-main()
+if __name__ == "__main__":
+    main()
