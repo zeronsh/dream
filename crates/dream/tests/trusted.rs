@@ -214,7 +214,7 @@ impl Writer {
                 self.numbers.pop();
                 self.line(depth, "}");
             }
-            13 => {
+            13 if self.places.iter().any(|p| p == "a") => {
                 let (p, q, n) = (self.place(), self.place(), self.number());
                 self.line(depth, &format!("sum = sum * 3 + helper({p}, {q}, {n})"));
             }
