@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 pub const PROCESSOR_TIME: u64 = 60;
-const WAIT_AT_MOST: Duration = Duration::from_secs(300);
+const TIME_TO_VALIDATE: u64 = 60;
+const MOST_PROCESSOR_TIME: u64 = 600;
+const WAIT_AT_MOST: Duration = Duration::from_secs(900);
 const MEMORY: u64 = 3 << 30;
 const PANICKED: i32 = 70;
 
@@ -110,6 +112,17 @@ fn panicked(info: &PanicHookInfo) {
     unsafe { _exit(PANICKED) }
 }
 
+pub fn take_time_to_validate() {
+    if REPORT.load(Ordering::Relaxed) < 0 {
+        return;
+    }
+    let mut now = Limit { soft: 0, hard: 0 };
+    if unsafe { prlimit(0, LIMIT_CPU, std::ptr::null(), &mut now) } == 0 {
+        let more = Limit { soft: (now.soft + TIME_TO_VALIDATE).min(now.hard), hard: now.hard };
+        unsafe { prlimit(0, LIMIT_CPU, &more, std::ptr::null_mut()) };
+    }
+}
+
 pub fn prepare() {
     dream_base::system::grow_heaps_in_large_steps();
     dream_base::par::set_threads(1);
@@ -135,8 +148,9 @@ pub fn run(work: impl FnOnce() -> String) -> Ending {
     if child == 0 {
         drop(from);
         REPORT.store(to.as_raw_fd(), Ordering::Relaxed);
-        for (what, most) in [(LIMIT_CPU, PROCESSOR_TIME), (LIMIT_MEMORY, mapped_already() + MEMORY), (LIMIT_CORE, 0)] {
-            unsafe { setrlimit(what, &Limit { soft: most, hard: most + 1 }) };
+        let memory = mapped_already() + MEMORY;
+        for (what, soft, hard) in [(LIMIT_CPU, PROCESSOR_TIME, MOST_PROCESSOR_TIME), (LIMIT_MEMORY, memory, memory + 1), (LIMIT_CORE, 0, 1)] {
+            unsafe { setrlimit(what, &Limit { soft, hard }) };
         }
         unsafe { setpgid(0, 0) };
         send(b'D', &work());

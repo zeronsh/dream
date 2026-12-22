@@ -43,6 +43,7 @@ pub fn run(_: impl FnOnce() -> String) -> Ending {
     refuse()
 }
 pub fn mark(_: u8) {}
+pub fn take_time_to_validate() {}
 pub fn say(line: &str) {
     println!("{line}");
 }

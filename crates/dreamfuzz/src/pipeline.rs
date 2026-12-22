@@ -115,7 +115,11 @@ impl Checked {
     }
     pub fn run_native(&self, module: &Module, engine: Engine, cpu: &'static Cpu, validate: bool, processor_time: u64) -> Behaviour {
         let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), None).expect("both backends generate code");
-        if validate && instructions(module) < MOST_VALIDATED && let Err(why) = backend::validate(module, engine, cpu, &code) {
+        let is_validated = validate && instructions(module) < MOST_VALIDATED;
+        if is_validated {
+            crate::isolate::take_time_to_validate();
+        }
+        if is_validated && let Err(why) = backend::validate(module, engine, cpu, &code) {
             panic!("the translation is wrong: {why}");
         }
         let program = Program { target: dream_obj::Target::host(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };

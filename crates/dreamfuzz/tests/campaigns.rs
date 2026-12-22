@@ -70,12 +70,12 @@ fn programs_behave_the_same_everywhere() {
 
 #[test]
 fn valid_programs_print_what_the_reference_expects() {
-    let done = fuzzer(&["run", "valid", "160", "1", "4", "600", "valid", "0"]);
+    let done = fuzzer(&["run", "valid", "160", "1", "4", "1200", "valid", "0"]);
     assert!(done.status.success() && text(&done).contains("160 valid"), "{}", text(&done));
 }
 
 #[test]
 fn damaged_programs_get_a_clean_error() {
-    let done = fuzzer(&["run", "damaged", "1200", "1", "4", "600", "damaged", "0"]);
+    let done = fuzzer(&["run", "damaged", "1200", "1", "4", "1200", "damaged", "0"]);
     assert!(done.status.success() && text(&done).contains("1200 damaged"), "{}", text(&done));
 }
