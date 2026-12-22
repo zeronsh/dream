@@ -1206,7 +1206,7 @@ impl Connection {
             Some(response) => move response
             None => {
                 self.reusable = false
-                fail TimedOut
+                fail IoError.TimedOut
             }
         }
     }

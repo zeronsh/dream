@@ -515,9 +515,7 @@ impl<'a> Fcx<'a> {
             return self.mkp(PatKind::Error, t, span);
         }
         if let Some(e) = self.variant_among(set, last.sym) {
-            let all: Vec<String> = set.iter().filter(|t| self.variant_named(**t, last.sym).is_some()).map(|t| format!("`{}.{}`", self.show(*t), last.sym)).collect();
-            if all.len() > 1 {
-                self.diags.push(Diag::error("E0248", last.span, format!("`{}` could mean {}", last.sym, all.join(" or "))).note("write the one you mean, with its type; `A.X | B.X` matches both"));
+            if self.is_shared_name(set, last) {
                 return self.mkp(PatKind::Error, t, span);
             }
             let inner = self.pattern(p, e, by);
@@ -532,6 +530,19 @@ impl<'a> Fcx<'a> {
         }
         self.diags.push(did_you_mean(Diag::error("E0112", last.span, format!("`{}` is not one of the errors `{}`", last.sym, self.show(t))), c.get()));
         self.mkp(PatKind::Error, t, span)
+    }
+    pub fn is_shared_name(&mut self, set: &[Ty], name: ast::Ident) -> bool {
+        let mut having: Vec<Ty> = vec![];
+        for t in set.iter().filter(|t| self.variant_named(**t, name.sym).is_some()) {
+            if !having.contains(t) {
+                having.push(*t);
+            }
+        }
+        let all: Vec<String> = having.iter().map(|t| format!("`{}.{}`", self.show(*t), name.sym)).collect();
+        if all.len() > 1 {
+            self.diags.push(Diag::error("E0248", name.span, format!("`{}` could mean {}", name.sym, all.join(" or "))).note("write the one you mean, with its type; `A.X | B.X` matches both"));
+        }
+        all.len() > 1
     }
     fn variant_among(&self, set: Tys, name: Symbol) -> Option<Ty> {
         set.iter().copied().find(|t| self.variant_named(*t, name).is_some())

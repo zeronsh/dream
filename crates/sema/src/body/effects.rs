@@ -256,7 +256,10 @@ impl<'a> Fcx<'a> {
         }
         let listed = self.listed_errors();
         let hint = match self.bare_variant(e) {
-            Some(n) => listed.iter().copied().find(|t| self.variant_named(*t, n).is_some()).unwrap_or(NO),
+            Some(n) => {
+                self.is_shared_name(&listed, n);
+                listed.iter().copied().find(|t| self.variant_named(*t, n.sym).is_some()).unwrap_or(NO)
+            }
             None => match listed[..] {
                 [t] => t,
                 _ => NO,
@@ -288,7 +291,7 @@ impl<'a> Fcx<'a> {
             _ => self.push(ExprKind::Fail { value: v, set: Ty::error_set(&[t]) }, Ty::NEVER, span),
         }
     }
-    fn bare_variant(&self, e: ast::ExprId) -> Option<Symbol> {
+    fn bare_variant(&self, e: ast::ExprId) -> Option<ast::Ident> {
         let path = match self.ast.exprs[e].kind {
             ast::ExprKind::Path(p) | ast::ExprKind::Struct { path: p, .. } => p,
             ast::ExprKind::Paren(e) => return self.bare_variant(e),
@@ -298,7 +301,7 @@ impl<'a> Fcx<'a> {
             },
             _ => return None,
         };
-        self.ast.single_ident(path).map(|i| i.sym)
+        self.ast.single_ident(path)
     }
     pub fn variant_named(&self, t: Ty, name: Symbol) -> Option<u32> {
         let (d, _) = t.as_adt()?;

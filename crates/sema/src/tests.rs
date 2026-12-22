@@ -407,8 +407,11 @@ fn rejects_wrong_ranges_and_ambiguous_cases() {
         ("fn f(xs: [i64]) -> [i64] { let r = 'a'..'b'\n xs[r] }", &[("E0200", 2, "`usize`")]),
         ("fn f(xs: [i64]) -> [i64] { let r = 1..3\n let n: i64 = r.start\n xs[r] }", &[("E0200", 3, "`usize`")]),
         ("const N: u8 = 200\nfn f() -> usize { [0; N + 100].len }", &[("E0222", 2, "`300`")]),
+        ("enum A { No\n X }\nenum B { No\n Y }\nfn g() fails A, B {}\nfn f() { g() catch { No => {}, _ => {} } }", &[("E0248", 6, "`A.No` or `B.No`")]),
+        ("enum A { No\n X }\nenum B { No\n Y }\nfn f() fails A, B { fail No }", &[("E0248", 5, "`A.No` or `B.No`")]),
     ]);
     accept(&["fn f(xs: [i64]) -> [i64] { let r = 1..3\n xs[r] }"]);
+    accept(&["enum A { No\n X }\nenum B { Y }\nfn on(g: fn() fails A, B) fails A, B { g()? }\nfn f(b: bool) fails A, B { on(|| { if b { fail Y }\n fail No })? }"]);
 }
 
 #[test]
