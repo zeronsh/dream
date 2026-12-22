@@ -1,0 +1,27 @@
+fn read(k: usize) -> i64 {
+    loop {
+        if k > 4 { return -1 }
+        if k < 100 { break }
+    }
+}
+
+fn first_nothing_then_a_value(k: usize) -> i64 {
+    loop {
+        if k < 100 { break }
+        break 5
+    }
+}
+
+fn first_a_value_then_nothing(k: usize) -> i64 {
+    let x: i64 = loop {
+        if k < 100 { break 7 }
+        break
+    }
+    x
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{read(2)} {first_nothing_then_a_value(2)} {first_a_value_then_nothing(3)}")
+}

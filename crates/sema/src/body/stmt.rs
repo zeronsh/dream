@@ -370,9 +370,11 @@ impl<'a> Fcx<'a> {
                 }
                 self.loops[i].value = t;
             }
-        } else if self.loops[i].value != NO && self.loops[i].breaks {
+        } else if self.loops[i].breaks && self.loops[i].value != NO {
             let t = self.loops[i].value;
             self.mismatch(span, t, Ty::UNIT);
+        } else {
+            self.loops[i].value = NO;
         }
         self.loops[i].breaks = true;
         self.push(ExprKind::Break { id, value: v }, Ty::NEVER, span)

@@ -1,0 +1,21 @@
+error[E0200]: expected `i64`, found `()`
+ --> tests/fail/loops_that_give_nothing.dream:2:5
+  |
+2 |     loop {
+  |     ^^^^^^
+  = this expression gives no value
+
+error[E0200]: expected `()`, found an integer
+  --> tests/fail/loops_that_give_nothing.dream:11:9
+   |
+11 |         break 5
+   |         ^^^^^^^
+
+error[E0200]: expected `i64`, found `()`
+  --> tests/fail/loops_that_give_nothing.dream:18:9
+   |
+18 |         break
+   |         ^^^^^
+   = this expression gives no value
+
+3 errors; `dream explain E0200` tells more
