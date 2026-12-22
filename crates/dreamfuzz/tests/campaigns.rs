@@ -1,0 +1,63 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const FUZZER: &str = env!("CARGO_BIN_EXE_dreamfuzz");
+const NEEDS_THE_STACK_OF_A_PROCESS: [&str; 1] = ["frames_past_the_guard_page"];
+
+fn fuzzer(words: &[&str]) -> Output {
+    Command::new(FUZZER).args(words).current_dir(env!("CARGO_TARGET_TMPDIR")).output().unwrap()
+}
+fn text(done: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr))
+}
+
+fn programs_in(folder: &Path, found: &mut Vec<PathBuf>) {
+    for path in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
+        if path.is_dir() {
+            programs_in(&path, found);
+        } else if path.extension().is_some_and(|e| e == "dream") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn a_panic_ends_a_program_the_same_way_everywhere() {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("over.dream");
+    for main in ["fn main() needs Out {", "fn main(args: [str]) needs Out { Out.println(\"{args.len}\")"] {
+        std::fs::write(&file, format!("{main}\n    Out.println(\"before\")\n    panic(\"over\") }}\n")).unwrap();
+        let said = text(&fuzzer(&[file.to_str().unwrap()]));
+        assert!(said.ends_with(": agreed, Trap(Panic)\n"), "{said}");
+    }
+}
+
+#[test]
+fn programs_behave_the_same_everywhere() {
+    let mut programs = vec![];
+    programs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run"), &mut programs);
+    programs.retain(|p| !NEEDS_THE_STACK_OF_A_PROCESS.contains(&p.file_stem().unwrap().to_str().unwrap()));
+    let names: Vec<&str> = programs.iter().map(|p| p.to_str().unwrap()).collect();
+    let jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let said: String = std::thread::scope(|s| {
+        let started: Vec<_> = (0..jobs).map(|k| names.iter().copied().skip(k).step_by(jobs).collect::<Vec<_>>()).map(|mine| s.spawn(move || text(&fuzzer(&mine)))).collect();
+        started.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let count = |what: &str| said.lines().filter(|l| l.contains(what)).count();
+    let wrong: Vec<&str> = said.lines().filter(|l| l.contains(".dream: failed, ") || l.contains(".dream: rejected, ")).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(count(".dream: agreed, ") * 10 > programs.len() * 9, "only {} of {} programs could be judged\n{said}", count(".dream: agreed, "), programs.len());
+}
+
+#[test]
+fn valid_programs_print_what_the_reference_expects() {
+    let done = fuzzer(&["run", "valid", "160", "1", "4", "600", "valid", "0"]);
+    assert!(done.status.success() && text(&done).contains("160 valid"), "{}", text(&done));
+}
+
+#[test]
+fn damaged_programs_get_a_clean_error() {
+    let done = fuzzer(&["run", "damaged", "1200", "1", "4", "600", "damaged", "0"]);
+    assert!(done.status.success() && text(&done).contains("1200 damaged"), "{}", text(&done));
+}

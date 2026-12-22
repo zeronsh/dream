@@ -1,45 +1,116 @@
 mod behaviour;
+mod campaign;
+mod cases;
+mod corpus;
+mod damage;
+mod dice;
+mod execute;
+mod grow;
+mod helpers;
 mod interpret;
+#[cfg_attr(not(target_os = "linux"), path = "elsewhere.rs")]
+mod isolate;
 mod judge;
-#[cfg_attr(not(all(target_arch = "x86_64", target_os = "linux")), path = "elsewhere.rs")]
-mod native;
+mod library;
+mod model;
 mod pipeline;
+mod reduce;
 mod system;
 
+use campaign::Plan;
+use cases::{Bench, Kind};
 use dream_base::alloc::ThreadHeap;
-use judge::{Verdict, judge};
+use judge::{Verdict, alone};
 use std::process::ExitCode;
 
 #[global_allocator]
 static HEAP: ThreadHeap = ThreadHeap;
 
-fn main() -> ExitCode {
-    let files: Vec<String> = std::env::args().skip(1).collect();
-    if files.is_empty() {
-        println!("dreamfuzz FILES");
-        return ExitCode::from(2);
+const USAGE: &str = "dreamfuzz FILES
+dreamfuzz run valid|damaged [count] [first seed] [jobs] [seconds] [folder] [seconds to reduce a failure]
+dreamfuzz print valid|damaged SEED
+dreamfuzz raw SEED
+dreamfuzz case valid|damaged SEED
+dreamfuzz reduce valid|damaged SEED [seconds]
+dreamfuzz shrink valid|damaged FILE [seconds]
+dreamfuzz check FILES
+dreamfuzz survive FILES";
+
+fn show(name: &str, v: &Verdict) -> bool {
+    match v {
+        Verdict::Agreed { end, .. } => println!("{name}: agreed, {end}"),
+        Verdict::Endless => println!("{name}: does not end"),
+        Verdict::Discarded => println!("{name}: discarded"),
+        Verdict::Rejected(f) => println!("{name}: rejected, {}\n{}", f.signature, f.detail),
+        Verdict::Failed(f) => println!("{name}: failed, {}: {}", f.signature, f.detail),
     }
-    dream_base::par::set_threads(1);
+    !matches!(v, Verdict::Rejected(_) | Verdict::Failed(_))
+}
+
+fn files(names: &[&str], judged: impl Fn(&Bench, &str) -> Verdict) -> bool {
+    isolate::prepare();
+    let bench = Bench::new();
     let mut fine = true;
-    for file in files {
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(e) => {
-                println!("cannot read {file}: {e}");
-                return ExitCode::from(2);
-            }
-        };
-        match judge(&text) {
-            Verdict::Agreed(b) => println!("{file}: agreed, {:?}", b.end),
-            Verdict::Rejected(f) => {
-                fine = false;
-                println!("{file}: rejected, {}\n{}", f.signature, f.detail);
-            }
-            Verdict::Failed(f) => {
-                fine = false;
-                println!("{file}: failed, {}", f.detail);
-            }
-        }
+    for name in names {
+        let bytes = std::fs::read(name).unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
+        let text = String::from_utf8_lossy(&bytes);
+        fine &= show(name, &alone(|| judged(&bench, &text)));
     }
+    fine
+}
+
+fn main() -> ExitCode {
+    dream_base::par::on_large_stack(run)
+}
+
+fn run() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let number = |i: usize, default: u64| words.get(i).map_or(default, |w| w.parse().unwrap_or_else(|_| panic!("`{w}` is not a number")));
+    let kind = words.get(1).and_then(|w| Kind::named(w));
+    let processors = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
+    let fine = match (words.first(), kind) {
+        (Some(file), _) if file.ends_with(".dream") => files(&words, |bench, text| bench.of_text(text, None, 1, None)),
+        (Some(&"check"), _) => files(&words[1..], |bench, text| bench.of_text(text, None, 1, None)),
+        (Some(&"survive"), _) => files(&words[1..], |bench, text| bench.damaged(text, 1, None)),
+        (Some(&"run"), Some(kind)) => {
+            isolate::prepare();
+            campaign::run(&Plan { kind, count: number(2, 10_000), from: number(3, 1), jobs: number(4, processors), seconds: number(5, u32::MAX as u64), out: words.get(6).unwrap_or(&"target/dreamfuzz").into(), reducing: number(7, 60) })
+        }
+        (Some(&"worker"), Some(kind)) => {
+            isolate::prepare();
+            campaign::work(kind, number(2, 1), number(3, 1), number(4, 2), number(5, 60));
+            true
+        }
+        (Some(&"print"), Some(kind)) => {
+            print!("{}", campaign::text_of(&Bench::new(), kind, number(2, 1)));
+            true
+        }
+        (Some(&"raw"), _) => {
+            print!("{}", model::print::program(&grow::unrepaired(number(1, 1)).p));
+            true
+        }
+        (Some(&"case"), Some(kind)) => {
+            isolate::prepare();
+            show(words[2], &Bench::new().case(kind, number(2, 1)))
+        }
+        (Some(&"shrink"), Some(kind)) => {
+            isolate::prepare();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(number(3, 45));
+            let text = String::from_utf8_lossy(&std::fs::read(words[2]).unwrap_or_else(|e| panic!("cannot read {}: {e}", words[2]))).into_owned();
+            let bench = Bench::new();
+            println!("{}", if let Kind::Valid = kind { reduce::valid_text(&bench, &text, until) } else { reduce::text(&bench, &text, 0, until) });
+            true
+        }
+        (Some(&"reduce"), Some(kind)) => {
+            isolate::prepare();
+            println!("{}", campaign::reduced(kind, number(2, 1), number(3, 120)));
+            true
+        }
+        _ => {
+            println!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
     if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

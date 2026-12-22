@@ -1,11 +1,39 @@
-use crate::behaviour::{Behaviour, End};
-use dream_ir::Module;
-use dream_x64::obj::Code;
+use std::fs::File;
 
-pub fn hosted(module: &Module) -> Module {
-    module.clone()
+pub const PROCESSOR_TIME: u64 = 20;
+pub const SIGXFSZ: i32 = 25;
+pub const LIMIT_CPU: i32 = 0;
+pub const LIMIT_FILE: i32 = 1;
+
+pub struct Limit {
+    pub soft: u64,
+    pub hard: u64,
 }
 
-pub fn run(_: &Module, _: &[Option<Code>]) -> Behaviour {
-    Behaviour { stdout: vec![], stderr: vec![], end: End::Crash("this fuzzer runs programs on x86-64 Linux only".into()) }
+pub enum Ending {
+    Done(String),
+    Panicked(String),
+    Crashed(String),
+    Hung,
+}
+
+fn refuse() -> ! {
+    eprintln!("this fuzzer runs on Linux only");
+    std::process::exit(2)
+}
+
+pub unsafe fn prlimit(_: i32, _: i32, _: *const Limit, _: *mut Limit) -> i32 {
+    refuse()
+}
+pub fn memory_file() -> File {
+    refuse()
+}
+pub fn prepare() {
+    refuse()
+}
+pub fn run(_: impl FnOnce() -> String) -> Ending {
+    refuse()
+}
+pub fn say(line: &str) {
+    println!("{line}");
 }

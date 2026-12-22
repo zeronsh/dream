@@ -1,0 +1,170 @@
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::panic::PanicHookInfo;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant};
+
+pub const PROCESSOR_TIME: u64 = 20;
+const WAIT_AT_MOST: Duration = Duration::from_secs(120);
+const MEMORY: u64 = 3 << 30;
+const PANICKED: i32 = 70;
+
+const SIGKILL: i32 = 9;
+const SIGXCPU: i32 = 24;
+pub const SIGXFSZ: i32 = 25;
+const CLOSE_ON_EXEC: i32 = 0o2000000;
+const READABLE: i16 = 1;
+pub const LIMIT_CPU: i32 = 0;
+pub const LIMIT_FILE: i32 = 1;
+const LIMIT_CORE: i32 = 4;
+const LIMIT_MEMORY: i32 = 9;
+
+#[repr(C)]
+pub struct Limit {
+    pub soft: u64,
+    pub hard: u64,
+}
+#[repr(C)]
+struct Poll {
+    file: i32,
+    wanted: i16,
+    got: i16,
+}
+
+unsafe extern "C" {
+    fn _exit(status: i32) -> !;
+    fn pipe2(ends: *mut i32, flags: i32) -> i32;
+    fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
+    fn setpgid(process: i32, group: i32) -> i32;
+    fn kill(process: i32, signal: i32) -> i32;
+    fn poll(files: *mut Poll, count: u64, milliseconds: i32) -> i32;
+    fn setrlimit(what: i32, limit: *const Limit) -> i32;
+    pub fn prlimit(process: i32, what: i32, new: *const Limit, old: *mut Limit) -> i32;
+    fn dup2(from: i32, to: i32) -> i32;
+    fn memfd_create(name: *const i8, flags: u32) -> i32;
+    fn write(file: i32, bytes: *const u8, count: usize) -> isize;
+}
+
+pub fn memory_file() -> File {
+    let file = unsafe { memfd_create(c"dreamfuzz".as_ptr(), 1) };
+    assert!(file >= 0, "cannot make a file in memory: {}", std::io::Error::last_os_error());
+    unsafe { File::from_raw_fd(file) }
+}
+
+pub enum Ending {
+    Done(String),
+    Panicked(String),
+    Crashed(String),
+    Hung,
+}
+
+static REPORT: AtomicI32 = AtomicI32::new(-1);
+static ERRORS: OnceLock<File> = OnceLock::new();
+
+fn send(kind: u8, text: &str) {
+    let mut all = vec![kind];
+    all.extend(text.as_bytes());
+    let mut left = &all[..];
+    while !left.is_empty() {
+        let n = unsafe { write(REPORT.load(Ordering::Relaxed), left.as_ptr(), left.len()) };
+        if n <= 0 {
+            return;
+        }
+        left = &left[n as usize..];
+    }
+}
+
+fn panicked(info: &PanicHookInfo) {
+    if cfg!(panic = "unwind") && dream_base::crash::note(info) {
+        return;
+    }
+    let message = info.payload_as_str().unwrap_or("no message").trim().replace('\n', " | ");
+    let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+    if REPORT.load(Ordering::Relaxed) < 0 {
+        println!("dreamfuzz itself panics at {at}: {message}");
+        std::process::exit(PANICKED);
+    }
+    send(b'P', &format!("{at} {message}"));
+    unsafe { _exit(PANICKED) }
+}
+
+pub fn prepare() {
+    dream_base::system::grow_heaps_in_large_steps();
+    dream_base::par::set_threads(1);
+    std::panic::set_hook(Box::new(panicked));
+    let file = memory_file();
+    unsafe { dup2(file.as_raw_fd(), 2) };
+    let _ = ERRORS.set(file);
+}
+
+fn mapped_already() -> u64 {
+    let statm = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+    statm.split(' ').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) * 4096
+}
+
+pub fn run(work: impl FnOnce() -> String) -> Ending {
+    let mut ends = [0; 2];
+    assert_eq!(unsafe { pipe2(ends.as_mut_ptr(), CLOSE_ON_EXEC) }, 0, "cannot make a pipe");
+    let (from, to) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
+    let mut errors = ERRORS.get().expect("this process is prepared");
+    errors.set_len(0).and_then(|_| errors.seek(SeekFrom::Start(0))).expect("the error output can be emptied");
+    let child = dream_base::par::fork();
+    assert!(child >= 0, "cannot start a process: {}", std::io::Error::last_os_error());
+    if child == 0 {
+        drop(from);
+        REPORT.store(to.as_raw_fd(), Ordering::Relaxed);
+        for (what, most) in [(LIMIT_CPU, PROCESSOR_TIME), (LIMIT_MEMORY, mapped_already() + MEMORY), (LIMIT_CORE, 0)] {
+            unsafe { setrlimit(what, &Limit { soft: most, hard: most + 1 }) };
+        }
+        unsafe { setpgid(0, 0) };
+        send(b'D', &work());
+        unsafe { _exit(0) }
+    }
+    drop(to);
+    let report = collect(File::from(from));
+    if report.is_none() {
+        unsafe { kill(-child, SIGKILL) };
+        unsafe { kill(child, SIGKILL) };
+    }
+    let mut status = 0;
+    unsafe { waitpid(child, &mut status, 0) };
+    let Some(report) = report else { return Ending::Hung };
+    let text = || String::from_utf8_lossy(&report[1..]).into_owned();
+    match (status, report.first()) {
+        (0, Some(b'D')) => Ending::Done(text()),
+        (_, Some(b'P')) => Ending::Panicked(text()),
+        (s, _) if s & 127 == SIGXCPU || s & 127 == SIGKILL => Ending::Hung,
+        (s, _) => {
+            let mut said = String::new();
+            let _ = errors.seek(SeekFrom::Start(0)).and_then(|_| errors.read_to_string(&mut said));
+            let said = said.lines().find(|l| !l.trim().is_empty()).unwrap_or("nothing said").to_owned();
+            Ending::Crashed(format!("signal {} status {}: {said}", s & 127, s >> 8))
+        }
+    }
+}
+
+fn collect(mut from: File) -> Option<Vec<u8>> {
+    let until = Instant::now() + WAIT_AT_MOST;
+    let mut all = vec![];
+    let mut part = [0; 1 << 14];
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let mut file = Poll { file: from.as_raw_fd(), wanted: READABLE, got: 0 };
+        if left.is_zero() || unsafe { poll(&mut file, 1, left.as_millis() as i32 + 1) } == 0 {
+            return None;
+        }
+        match from.read(&mut part) {
+            Ok(0) | Err(_) => return Some(all),
+            Ok(n) => all.extend(&part[..n]),
+        }
+    }
+}
+
+pub fn say(line: &str) {
+    let mut out = std::io::stdout().lock();
+    if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
+        std::process::exit(0);
+    }
+}

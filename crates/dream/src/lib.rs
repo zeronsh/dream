@@ -19,7 +19,7 @@ mod highlight;
 mod incremental;
 mod interpret;
 pub mod ir_command;
-mod library;
+pub mod library;
 pub mod lsp;
 pub mod modules;
 mod outline;

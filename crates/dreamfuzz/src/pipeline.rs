@@ -1,17 +1,21 @@
-use dream_cpu::Cpu;
 use crate::behaviour::Behaviour;
-use crate::{interpret, native};
+use crate::{execute, interpret};
 use dream::backend;
 use dream::cli::Engine;
+use dream::library::Library;
 use dream::modules::{Loaded, Loader};
-use dream_base::{Diag, SourceMap};
+use dream_base::{Diag, FileId, SourceMap};
+use dream_cpu::{Cpu, Features};
 use dream_ir::Module;
-use dream_thir::Program;
-use dream_x64::obj::Target;
+use dream_link::{Pieces, Program};
+use dream_thir::DefId;
+use std::mem::ManuallyDrop;
 use std::path::Path;
 
 pub const FILE: &str = "case.dream";
 const MODULE: &str = "case";
+const MOST_VALIDATED: usize = 8000;
+const MOST_SHOWN: usize = 100;
 
 pub struct Rejected {
     pub phase: &'static str,
@@ -23,57 +27,81 @@ impl Rejected {
         self.diags.iter().filter(|d| d.is_error())
     }
     pub fn render(&self) -> String {
-        self.errors().map(|d| d.render(&self.sources, false)).collect::<Vec<_>>().join("\n")
+        self.diags.iter().filter(|d| !d.is_error()).take(MOST_SHOWN).for_each(|d| _ = d.render(&self.sources, false));
+        self.errors().take(MOST_SHOWN).map(|d| d.render(&self.sources, false)).collect::<Vec<_>>().join("\n")
+    }
+    pub fn json(&self) -> String {
+        self.diags.iter().map(|d| d.json(&self.sources)).collect::<Vec<_>>().join("\n")
+    }
+}
+
+pub struct Std(ManuallyDrop<Library>);
+impl Std {
+    pub fn load() -> Std {
+        Std(ManuallyDrop::new(Library::std().expect("the standard library is fine")))
+    }
+    fn for_this_process(&self) -> Library {
+        unsafe { std::ptr::read(&*self.0) }
     }
 }
 
 pub struct Checked {
-    pub program: Program,
-    pub sources: SourceMap,
+    known: ManuallyDrop<dream_sema::Known>,
+    loaded: ManuallyDrop<Loaded>,
+    first: usize,
 }
 
 fn rejects(diags: &[Diag]) -> bool {
     diags.iter().any(Diag::is_error)
 }
 
-pub fn check(text: &str) -> Result<Checked, Rejected> {
-    let mut loader = Loader::new(Path::new("."), None, Loaded::default());
-    let refused = |phase, diags, loaded: &mut Loaded| Rejected { phase, diags, sources: std::mem::take(&mut loaded.sources) };
-    let internal = |message: String| panic!("the loader failed: {message}");
-    loader.load_texts(vec![(FILE.into(), MODULE.into(), text.into())], &[]).unwrap_or_else(internal);
-    let loaded = &mut loader.loaded;
+pub fn check(std: &Std, text: &str) -> Result<Checked, Rejected> {
+    let library = std.for_this_process();
+    let names = ManuallyDrop::new(library.names);
+    let first = library.checked.program().defs.len();
+    let mut loader = Loader::new(Path::new("/nowhere"), None, library.loaded);
+    loader.load_texts(vec![(FILE.into(), MODULE.into(), text.into())], &[]).unwrap_or_else(|e| panic!("the loader failed: {e}"));
+    let mut loaded = ManuallyDrop::new(loader.loaded);
+    let refused = |phase, diags, loaded: &mut Loaded| Err(Rejected { phase, diags, sources: std::mem::take(&mut loaded.sources) });
     let diags = std::mem::take(&mut loaded.diags);
     if rejects(&diags) {
-        return Err(refused("parse", diags, loaded));
+        return refused("parse", diags, &mut loaded);
     }
-    let diags = dream_expand::expand(&mut loaded.asts, &loaded.sources);
+    let Loaded { asts, sources, .. } = &mut *loaded;
+    let diags = dream_expand::expand_with(asts, sources, &names, Default::default()).diags;
     if rejects(&diags) {
-        return Err(refused("expand", diags, loaded));
+        return refused("expand", diags, &mut loaded);
     }
-    let (program, diags) = dream_sema::check(&loaded.asts, &loaded.sources, Default::default());
+    let (known, diags) = dream_sema::check_after(library.checked, &loaded.asts, &loaded.sources, Default::default());
+    let known = ManuallyDrop::new(known);
     if rejects(&diags) {
-        return Err(refused("check", diags, loaded));
+        return refused("check", diags, &mut loaded);
     }
-    let diags = dream_borrow::check(&program);
+    let program = known.program();
+    let own: Vec<DefId> = program.defs.ids().skip(first).collect();
+    let diags: Vec<Diag> = dream_borrow::check_tracked(program, &own).0.into_iter().map(|d| d.1).collect();
     if rejects(&diags) {
-        return Err(refused("borrow", diags, loaded));
+        return refused("borrow", diags, &mut loaded);
     }
-    Ok(Checked { program, sources: std::mem::take(&mut loaded.sources) })
+    Ok(Checked { known, loaded, first })
 }
 
 impl Checked {
     fn refuse(&mut self, phase: &'static str, diags: Vec<Diag>) -> Rejected {
-        Rejected { phase, diags, sources: std::mem::take(&mut self.sources) }
+        Rejected { phase, diags, sources: std::mem::take(&mut self.loaded.sources) }
+    }
+    pub fn check_constants(&mut self) -> Result<(), Rejected> {
+        let diags = dream_lower::check(self.known.program(), &self.loaded.sources, dream_obj::Target::host());
+        if rejects(&diags) { Err(self.refuse("constants", diags)) } else { Ok(()) }
     }
     pub fn prove(&mut self, optimize: bool) -> Result<(), Rejected> {
-        let (diags, _, _) = dream_prove::prove_all(&mut self.program, dream_prove::Options { optimize, ..Default::default() }, None);
-        if rejects(&diags) {
-            return Err(self.refuse("prove", diags));
-        }
-        Ok(())
+        let options = dream_prove::Options { optimize, first: self.first, ..Default::default() };
+        let (diags, _, _) = dream_prove::prove_all(self.known.program_mut(), options, None);
+        if rejects(&diags) { Err(self.refuse("prove", diags)) } else { Ok(()) }
     }
     pub fn lower(&mut self, check_facts: bool) -> Result<Module, Rejected> {
-        let (module, diags) = dream_lower::lower(&self.program, &self.sources, dream_lower::Opts { check_facts, ..Default::default() });
+        let options = dream_lower::Opts { check_facts, ..Default::default() };
+        let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));
         }
@@ -82,16 +110,31 @@ impl Checked {
         }
         Ok(module)
     }
+    pub fn run_native(&self, module: &Module, engine: Engine, cpu: &'static Cpu, validate: bool) -> Behaviour {
+        let code = backend::compile(module, dream_obj::Target::host(), engine, cpu, None).expect("both backends generate code");
+        if validate && instructions(module) < MOST_VALIDATED && let Err(why) = backend::validate(module, engine, cpu, &code) {
+            panic!("the translation is wrong: {why}");
+        }
+        let program = Program { target: dream_obj::Target::host(), module, code: &code, sources: &self.loaded.sources };
+        let debug_info = engine == Engine::Fast;
+        let pieces = Pieces::new(&program, debug_info);
+        let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu), symbols: true, debug_info };
+        execute::run(&dream_link::link_pieces(&program, &pieces, options).expect("the program can be linked"))
+    }
 }
 
-fn target(module: &Module) -> &'static Cpu {
-    let baseline = Cpu::baseline();
-    if module.decls.len() % 2 == 0 { baseline } else { Cpu::native().unwrap_or(baseline) }
+fn instructions(module: &Module) -> usize {
+    module.bodies.iter().flatten().map(|f| f.insts.len()).sum()
 }
 
-pub fn optimized(module: &Module) -> Module {
+pub fn processors() -> Vec<&'static Cpu> {
+    let here = Features::of_this_machine();
+    Cpu::names().filter_map(Cpu::named).filter(|c| dream_codegen::features_used(c).minus(here).is_empty()).collect()
+}
+
+pub fn optimized(module: &Module, cpu: &'static Cpu) -> Module {
     let mut m = module.clone();
-    let options = dream_opt::Opts { verify: false, cpu: target(module), ..Default::default() };
+    let options = dream_opt::Opts { verify: false, cpu, ..Default::default() };
     dream_opt::optimize(&mut m, &options);
     if let Err(e) = dream_ir::verify::module(&m) {
         panic!("the optimizer made invalid IR: {e}");
@@ -99,12 +142,14 @@ pub fn optimized(module: &Module) -> Module {
     m
 }
 
-pub fn run_native(module: &Module, engine: Engine) -> Behaviour {
-    let hosted = native::hosted(module);
-    let code = backend::compile(&hosted, Target::X64_LINUX, engine, target(module), None).expect("both backends generate code");
-    native::run(&hosted, &code)
-}
-
 pub fn run_interpreted(module: &Module, fuel: u64) -> Behaviour {
     interpret::run(module, fuel)
+}
+
+pub fn formatted(text: &str) -> Result<String, Diag> {
+    let mut sources = SourceMap::default();
+    let id: FileId = sources.add(FILE, MODULE, text);
+    let done = dream_fmt::format(id, sources.file(id))?;
+    done.problems.iter().take(MOST_SHOWN).for_each(|d| _ = d.render(&sources, false));
+    Ok(done.text)
 }

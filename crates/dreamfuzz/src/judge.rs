@@ -1,27 +1,41 @@
 use crate::behaviour::{Behaviour, End};
-use crate::pipeline::{self, Rejected};
+use crate::isolate::{self, Ending};
+use crate::pipeline::{self, Rejected, Std};
 use dream::cli::Engine;
+use dream_cpu::Cpu;
 
-const FUEL: u64 = 1 << 27;
+const FUEL: u64 = 1 << 24;
+const FUEL_OF_DAMAGED: u64 = 1 << 21;
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    Agreed { end: String, trapped: bool },
+    Endless,
+    Discarded,
+    Rejected(Failure),
+    Failed(Failure),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Failure {
     pub signature: String,
     pub detail: String,
 }
 
-pub enum Verdict {
-    Agreed(Behaviour),
-    Rejected(Failure),
-    Failed(Failure),
-}
-
 pub fn signature(kind: &str, message: &str) -> String {
     let mut out = format!("{kind}: ");
+    let mut quoted = false;
     let mut last = ' ';
-    for c in message.lines().next().unwrap_or_default().chars().take(220) {
+    for c in message.lines().next().unwrap_or_default().chars().take(260) {
+        if c == '`' {
+            quoted = !quoted;
+        }
+        if quoted && c != '`' {
+            continue;
+        }
         let c = if c.is_ascii_digit() { '#' } else { c };
         if c != '#' || last != '#' {
-            out.push(c);
+            out.push(if c == '\t' { ' ' } else { c });
         }
         last = c;
     }
@@ -29,104 +43,152 @@ pub fn signature(kind: &str, message: &str) -> String {
 }
 
 fn failure(kind: &str, message: String) -> Failure {
-    Failure { signature: signature(kind, &message), detail: format!("{kind}: {message}") }
+    Failure { signature: signature(kind, &message), detail: message }
+}
+
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
+pub enum Depth {
+    Compiled,
+    Debug,
+    Interpreted,
+    Facts,
+    Optimized,
+}
+impl Depth {
+    pub fn showing(signature: &str) -> Depth {
+        let early = ["parse", "expand", "sema", "borrow", "prove", "lower", "fmt"];
+        match signature.split([' ', ':']).next().unwrap_or_default() {
+            "parse" | "expand" | "check" | "borrow" | "prove" | "constants" | "lower" => Depth::Compiled,
+            "reference" | "debug" => Depth::Debug,
+            "interpreter" | "undefined" => Depth::Interpreted,
+            "facts" => Depth::Facts,
+            "panic" if early.iter().any(|c| signature.contains(&format!("crates/{c}/"))) => Depth::Compiled,
+            _ => Depth::Optimized,
+        }
+    }
+}
+
+pub struct Trial<'s> {
+    pub std: &'s Std,
+    pub processors: Vec<&'static Cpu>,
+    pub depth: Depth,
+    pub expected: Option<Behaviour>,
+    pub validate: bool,
 }
 
 fn rejected(r: Rejected) -> Verdict {
-    let first = r.errors().next().map(|d| d.msg.clone()).unwrap_or_default();
-    Verdict::Rejected(Failure { signature: signature(r.phase, &first), detail: r.render() })
+    let detail = r.render();
+    let _ = r.json();
+    if let Some(d) = r.errors().find(|d| d.code == dream::diagnostics::INTERNAL) {
+        return Verdict::Failed(failure("panic", format!("{} {}", r.phase, d.msg)));
+    }
+    let first = r.errors().next().map(|d| format!("{} {}", d.code, d.msg)).unwrap_or_default();
+    Verdict::Rejected(Failure { signature: signature(r.phase, &first), detail })
 }
 
-pub fn judge(text: &str) -> Verdict {
-    let lowered = pipeline::check(text).and_then(|mut c| {
-        c.prove(false)?;
-        let plain = c.lower(false)?;
-        c.prove(true)?;
-        let assumed = c.lower(false)?;
-        Ok((plain, assumed, c.lower(true).ok()))
-    });
-    let (plain, assumed, checked) = match lowered {
-        Ok(modules) => modules,
-        Err(r) => return rejected(r),
-    };
-    let debug = pipeline::run_native(&plain, Engine::Fast);
-    if let Some(checked) = checked {
-        let tested = pipeline::run_interpreted(&checked, FUEL);
-        if let (End::Exit(_) | End::Trap(_), Some(difference)) = (&tested.end, tested.difference(&debug)) {
-            return Verdict::Failed(failure("facts", difference));
-        }
-    }
-    let interpreted = pipeline::run_interpreted(&assumed, FUEL);
-    match &interpreted.end {
-        End::Undefined(why) => return Verdict::Failed(failure("undefined", why.clone())),
-        End::Crash(why) => return Verdict::Failed(failure("interpreter", why.clone())),
-        End::TooLong => return Verdict::Failed(failure("interpreter", "ran out of fuel".into())),
-        End::Exit(_) | End::Trap(_) => {}
-    }
-    let optimized = pipeline::run_native(&pipeline::optimized(&assumed), Engine::Optimizing);
-    for (kind, other) in [("debug", &debug), ("optimized", &optimized)] {
-        if let Some(difference) = interpreted.difference(other) {
-            return Verdict::Failed(failure(kind, difference));
-        }
-    }
-    Verdict::Agreed(interpreted)
-}
-
-#[cfg(all(test, target_arch = "x86_64", target_os = "linux"))]
-mod tests {
-    use super::*;
-    use dream_base::par::par_for;
-    use std::path::{Path, PathBuf};
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[test]
-    fn a_panic_ends_a_program_the_same_way_everywhere() {
-        for main in ["fn main() needs Out {", "fn main(args: [str]) needs Out { Out.println(\"{args.len}\")"] {
-            let text = format!("{main}\n    Out.println(\"before\")\n    panic(\"over\") }}\n");
-            match judge(&text) {
-                Verdict::Agreed(b) => assert!(matches!(b.end, End::Trap(_)) && b.stdout.ends_with(b"before\n") && b.stderr.starts_with(b"panic: over"), "{b:?}"),
-                Verdict::Rejected(f) | Verdict::Failed(f) => panic!("{}", f.detail),
-            }
+impl Trial<'_> {
+    pub fn judge(&self, text: &str) -> Verdict {
+        match self.compare(text) {
+            Ok(v) => v,
+            Err(r) => rejected(r),
         }
     }
 
-    const NEEDS_THE_STACK_OF_A_PROCESS: [&str; 1] = ["frames_past_the_guard_page"];
-
-    fn programs_in(folder: &Path, found: &mut Vec<PathBuf>) {
-        for path in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
-            if path.is_dir() {
-                programs_in(&path, found);
-            } else if path.extension().is_some_and(|e| e == "dream") {
-                found.push(path);
-            }
+    fn compare(&self, text: &str) -> Result<Verdict, Rejected> {
+        let mut checked = pipeline::check(self.std, text)?;
+        checked.prove(false)?;
+        checked.check_constants()?;
+        let plain = checked.lower(false)?;
+        checked.prove(true)?;
+        let assumed = checked.lower(false)?;
+        let tested = checked.lower(true)?;
+        if self.depth == Depth::Compiled {
+            return Ok(Verdict::Discarded);
         }
-    }
-
-    #[test]
-    fn programs_behave_the_same_everywhere() {
-        let mut programs = vec![];
-        programs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run"), &mut programs);
-        let agreed = AtomicUsize::new(0);
-        let wrong = Mutex::new(vec![]);
-        par_for(programs.len(), 1, |i| {
-            let name = programs[i].file_stem().unwrap().to_str().unwrap();
-            match judge(&std::fs::read_to_string(&programs[i]).unwrap()) {
-                Verdict::Agreed(b) => {
-                    agreed.fetch_add(1, Ordering::Relaxed);
-                    let written = std::fs::read(programs[i].with_extension("expect")).unwrap_or_default();
-                    if matches!(b.end, End::Exit(0)) && !written.starts_with(b"== ") && written != b.stdout {
-                        wrong.lock().unwrap().push(format!("{name}: other output than expected"));
-                    }
+        let baseline = Cpu::baseline();
+        let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validate);
+        if let End::Crash(why) = &debug.end {
+            return Ok(Verdict::Failed(failure("debug crash", why.clone())));
+        }
+        if let Some(expected) = &self.expected
+            && let Some(d) = expected.difference(&debug)
+        {
+            return Ok(Verdict::Failed(Failure { signature: format!("reference {}", d.what), detail: d.detail }));
+        }
+        let exhausted = |b: &Behaviour| ["stack overflow", "out of memory", "cannot reserve memory"].iter().any(|why| String::from_utf8_lossy(&b.stderr).contains(why));
+        if self.expected.is_none() && exhausted(&debug) {
+            return Ok(Verdict::Endless);
+        }
+        if self.depth == Depth::Debug {
+            return Ok(Verdict::Discarded);
+        }
+        let unstable = || self.expected.is_none() && (0..3).any(|_| checked.run_native(&plain, Engine::Fast, baseline, false).difference(&debug).is_some());
+        let differs = |what: String, detail: String| if unstable() { Verdict::Endless } else { Verdict::Failed(Failure { signature: what, detail }) };
+        let fuel = if self.expected.is_some() { FUEL } else { FUEL_OF_DAMAGED };
+        let interpreted = pipeline::run_interpreted(&assumed, fuel);
+        match &interpreted.end {
+            End::Undefined(why) => return Ok(Verdict::Failed(failure("undefined", why.clone()))),
+            End::Crash(why) if why.contains("Unsupported") => {}
+            End::Crash(why) => return Ok(Verdict::Failed(failure("interpreter", why.clone()))),
+            End::TooLong => {}
+            End::Exit(_) | End::Trap(_) => {
+                if let Some(d) = interpreted.difference(&debug) {
+                    return Ok(differs(format!("interpreter against debug {}", d.what), d.detail));
                 }
-                Verdict::Failed(f) if f.detail.contains("Unsupported(\"system call") || f.detail.contains("ran out of fuel") => {}
-                Verdict::Failed(_) if NEEDS_THE_STACK_OF_A_PROCESS.contains(&name) => {}
-                Verdict::Rejected(f) | Verdict::Failed(f) => wrong.lock().unwrap().push(format!("{name}: {}", f.detail)),
             }
-        });
-        let wrong = wrong.into_inner().unwrap();
-        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-        let agreed = agreed.into_inner();
-        assert!(agreed * 10 > programs.len() * 8, "only {agreed} of {} programs could be judged", programs.len());
+        }
+        if debug.end == End::TooLong {
+            return Ok(if self.expected.is_some() { Verdict::Failed(failure("debug", "takes too long".into())) } else { Verdict::Endless });
+        }
+        let facts = checked.run_native(&tested, Engine::Fast, baseline, false);
+        if let Some(d) = debug.difference(&facts) {
+            return Ok(differs(format!("facts {}", d.what), d.detail));
+        }
+        for cpu in &self.processors {
+            let module = pipeline::optimized(&assumed, cpu);
+            let optimized = checked.run_native(&module, Engine::Optimizing, cpu, self.validate);
+            if let Some(d) = debug.difference(&optimized) {
+                return Ok(differs(format!("optimized {} {}", cpu.name, d.what), d.detail));
+            }
+        }
+        let panicked = String::from_utf8_lossy(&debug.stderr).contains("panic: ");
+        let end = if interpreted.end == End::TooLong || matches!(interpreted.end, End::Crash(_)) { &debug.end } else { &interpreted.end };
+        Ok(Verdict::Agreed { end: format!("{end:?}"), trapped: panicked })
+    }
+}
+
+const DIVIDER: char = '\u{1f}';
+
+impl Verdict {
+    fn encode(&self) -> String {
+        match self {
+            Verdict::Agreed { end, trapped } => format!("A{trapped}{DIVIDER}{end}"),
+            Verdict::Endless => "E".into(),
+            Verdict::Discarded => "D".into(),
+            Verdict::Rejected(f) => format!("R{}{DIVIDER}{}", f.signature, f.detail),
+            Verdict::Failed(f) => format!("F{}{DIVIDER}{}", f.signature, f.detail),
+        }
+    }
+    fn decode(text: &str) -> Verdict {
+        let failure = || {
+            let (signature, detail) = text[1..].split_once(DIVIDER).unwrap_or((&text[1..], ""));
+            Failure { signature: signature.into(), detail: detail.into() }
+        };
+        match text.as_bytes().first() {
+            Some(b'A') => Verdict::Agreed { end: failure().detail, trapped: text.starts_with("Atrue") },
+            Some(b'E') => Verdict::Endless,
+            Some(b'D') => Verdict::Discarded,
+            Some(b'R') => Verdict::Rejected(failure()),
+            _ => Verdict::Failed(failure()),
+        }
+    }
+}
+
+pub fn alone(work: impl FnOnce() -> Verdict) -> Verdict {
+    match isolate::run(|| work().encode()) {
+        Ending::Done(text) => Verdict::decode(&text),
+        Ending::Panicked(message) => Verdict::Failed(failure("panic", message)),
+        Ending::Crashed(message) => Verdict::Failed(failure("crash", message)),
+        Ending::Hung => Verdict::Failed(failure("hang", "the compiler does not come to an end".into())),
     }
 }

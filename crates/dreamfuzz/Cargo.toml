@@ -15,9 +15,11 @@ dream-lower.workspace = true
 dream-ir.workspace = true
 dream-interp.workspace = true
 dream-opt.workspace = true
-dream-x64.workspace = true
 dream-fast.workspace = true
 dream-codegen.workspace = true
+dream-link.workspace = true
+dream-obj.workspace = true
+dream-fmt.workspace = true
 dream-cpu.workspace = true
 [lints]
 workspace = true
