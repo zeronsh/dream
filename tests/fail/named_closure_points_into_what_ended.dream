@@ -1,0 +1,63 @@
+fn of_a_list(xs: [i64]) -> Iter<i64>
+    needs Alloc
+{
+    let seen: Vec<i64> = [1, 2]
+    let ok = |x: i64| seen.iter().any(|s| s == x)
+    xs.iter().filter(ok)
+}
+
+fn inside_another(xs: [i64]) -> Iter<i64>
+    needs Alloc
+{
+    let seen: Vec<i64> = [1, 2]
+    let ok = |x: i64| seen.iter().any(|s| s == x)
+    xs.iter().filter(|x| ok(x))
+}
+
+fn of_a_variable(xs: [i64]) -> Iter<i64> {
+    var least = 1
+    least += xs.len as i64
+    let ok = |x: i64| x >= least
+    xs.iter().filter(|x| ok(x))
+}
+
+fn that_counts(xs: [i64]) -> Iter<i64> {
+    var n = 0
+    let ok = |x: i64| {
+        n += 1
+        x > n
+    }
+    xs.iter().filter(ok)
+}
+
+fn replaced(xs: [i64]) -> Iter<i64> {
+    let limits = [xs.len as i64, 2]
+    let seen = limits[..]
+    let ok = |x: i64| x > seen[0]
+    xs.iter().filter(|x| ok(x))
+}
+
+fn changed_while_held(xs: [i64])
+    needs Out
+{
+    var least = 1
+    let ok = |x: i64| x >= least
+    let it = xs.iter().filter(ok)
+    least = 9
+    for x in move it { Out.println("{x}") }
+}
+
+fn out_of_its_block(xs: [i64])
+    needs Out
+{
+    var kept: Option<i64> = None
+    let it = {
+        let a = [xs.len as i64]
+        let v = a[..]
+        let ok = |x: i64| x >= v[0]
+        xs.iter().filter(|x| ok(x))
+    }
+    for x in move it { Out.println("{x}") }
+}
+
+fn main() {}

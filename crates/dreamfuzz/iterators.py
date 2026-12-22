@@ -5,7 +5,7 @@ def w(x): return (x+2**63)%2**64-2**63
 class G:
     def __init__(s,r): s.r=r; s.n=0
     def src(s,d):
-        r=s.r; k=r.choice([0,1,2,3,4,5,8]+([6,7] if d>0 else []))
+        r=s.r; k=r.choice([0,1,2,3,4,5,8,9]+([6,7] if d>0 else []))
         if k==0: return 'xs.iter()',lambda e:list(e['xs'])
         if k==1: return 'ys.iter()',lambda e:list(e['ys'])
         if k==2:
@@ -14,6 +14,8 @@ class G:
             a=r.randrange(2,4); return f'evens({a}, xs)',lambda e:[x for x in e['xs'] if x%a==0]+[e['xs'].__len__()]
         if k==4: return 'xs.rev()',lambda e:list(e['xs'])[::-1]
         if k==5: return 'walk(3, k)',lambda e:walk(3,e['k'])
+        if k==9:
+            a,b=r.randrange(2,4),r.randrange(-3,4); return f'named({a}, {b}, xs)',lambda e:[x+(1 if x>b else 0) for x in e['xs'] if x%a!=0 or x>b]
         if k==8:
             c=r.randrange(4); return f'tree({c}, k, xs, open)',lambda e:tree(c,e['k'],e['xs'])
         a,fa=s.chain(d-1);b,fb=s.chain(d-1)
@@ -96,18 +98,13 @@ def bd(l,c):
         if x>c*100: return o+[-1]
         o+= [x] if x&1 else [x,w(x+c)]
     return o
-PRE='''fn evens(d: i64, xs: [i64]) -> Iter<i64> {
-    for x in xs { if x %% d == 0 { yield x } }
-    yield xs.len as i64
-}
-fn walk(d: i64, k: i64) -> Iter<i64> {
-    if d == 0 { yield k } else {
-        yield walk_fixed()
-    }
-}
-'''
 PRE='''use std.sync.Atomic
 
+fn named(n: i64, b: i64, xs: [i64]) -> Iter<i64> {
+    let above = |x: i64| x > b
+    let ok = |x: i64| x % n != 0 || above(x)
+    xs.iter().filter(|x| ok(x)).map(|x| if above(x) { x + 1 } else { x })
+}
 fn evens(d: i64, xs: [i64]) -> Iter<i64> {
     for x in xs { if x % d == 0 { yield x } }
     yield xs.len as i64

@@ -1,0 +1,81 @@
+error[E0504]: the result would point into `seen`, which ends here
+ --> tests/fail/named_closure_points_into_what_ended.dream:6:5
+  |
+4 |     let seen: Vec<i64> = [1, 2]
+  |         ---- local variable
+5 |     let ok = |x: i64| seen.iter().any(|s| s == x)
+  |              ------------------------------------ borrowed here
+6 |     xs.iter().filter(ok)
+  |     ^^^^^^^^^^^^^^^^^^^^
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `seen`, which ends here
+  --> tests/fail/named_closure_points_into_what_ended.dream:14:5
+   |
+12 |     let seen: Vec<i64> = [1, 2]
+   |         ---- local variable
+13 |     let ok = |x: i64| seen.iter().any(|s| s == x)
+   |              ------------------------------------ borrowed here
+14 |     xs.iter().filter(|x| ok(x))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `least`, which ends here
+  --> tests/fail/named_closure_points_into_what_ended.dream:21:5
+   |
+18 |     var least = 1
+   |         ----- local variable
+19 |     least += xs.len as i64
+20 |     let ok = |x: i64| x >= least
+   |              ------------------- borrowed here
+21 |     xs.iter().filter(|x| ok(x))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `n`, which ends here
+  --> tests/fail/named_closure_points_into_what_ended.dream:30:5
+   |
+25 |     var n = 0
+   |         - local variable
+26 |     let ok = |x: i64| {
+   |              ---------- borrowed here
+...
+30 |     xs.iter().filter(ok)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `limits`, which ends here
+  --> tests/fail/named_closure_points_into_what_ended.dream:37:5
+   |
+34 |     let limits = [xs.len as i64, 2]
+   |         ------ local variable
+35 |     let seen = limits[..]
+   |                ---------- borrowed here
+36 |     let ok = |x: i64| x > seen[0]
+37 |     xs.iter().filter(|x| ok(x))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `it` points into something that has changed
+  --> tests/fail/named_closure_points_into_what_ended.dream:47:19
+   |
+44 |     let ok = |x: i64| x >= least
+   |              ------------------- `it` points into `least` since here
+45 |     let it = xs.iter().filter(ok)
+46 |     least = 9
+   |     --------- `least` is overwritten here
+47 |     for x in move it { Out.println("{x}") }
+   |                   ^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/named_closure_points_into_what_ended.dream:58:9
+   |
+56 |         let v = a[..]
+   |                 ----- this value points into `a` since here
+57 |         let ok = |x: i64| x >= v[0]
+58 |         xs.iter().filter(|x| ok(x))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `a` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+7 errors; `dream explain E0504` tells more

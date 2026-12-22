@@ -128,6 +128,9 @@ impl<'a> Fcx<'a> {
             let mut k = 0;
             while let Some(&c) = returned.get(k) {
                 closures_in(self.owner, b.closures[c].ret, &mut returned);
+                for q in all[c.0 as usize].iter().filter(|q| !b.locals[q.local].mutable) {
+                    closures_in(self.owner, q.ty, &mut returned);
+                }
                 k += 1;
             }
             for c in returned {

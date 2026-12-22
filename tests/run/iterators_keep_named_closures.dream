@@ -1,0 +1,57 @@
+fn evens(xs: [i64]) -> Iter<i64> {
+    let is_even = |x: i64| x % 2 == 0
+    xs.iter().filter(|x| is_even(x))
+}
+
+fn above(xs: [i64], least: i64) -> Iter<i64> {
+    let ok = |x: i64| x >= least
+    xs.iter().filter(ok)
+}
+
+struct Limits {
+    low: i64
+    high: i64
+    names: [str; 3]
+}
+
+fn between(xs: [i64], limits: Limits) -> Iter<i64> {
+    let (low, high) = (limits.low, limits.high)
+    let is_high = |x: i64| x > high
+    let is_low = |x: i64| x < low
+    let ok = |x: i64| !is_low(x) && !is_high(x)
+    xs.iter().filter(|x| ok(x) && !is_high(x + 1)).map(|x| if ok(x) { x + low } else { 0 })
+}
+
+fn named(xs: [str], of: [str]) -> Iter<str> {
+    let listed = |x: str| of.iter().any(|o| o == x)
+    xs.iter().filter(|x| listed(x))
+}
+
+fn nested(xs: [i64], ks: [i64]) -> Iter<i64> {
+    let far = |x: i64, k: i64| x > k * 3
+    ks.iter().flat_map(|k| {
+        let near = |x: i64| x > k
+        let ok = |x: i64| near(x) && !far(x, k)
+        xs.iter().filter(ok)
+    })
+}
+
+fn own(xs: [i64], n: i64) -> Iter<i64> {
+    let ok = |x: i64| x % n == 0
+    for i in 0..2 {
+        for x in xs.iter().filter(|x| ok(x + i as i64)) { yield x }
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let xs = [1, 2, 4, 5, 8, 9]
+    Out.println("{evens(xs).collect():?} {above(xs, 5).collect():?}")
+    Out.println("{between(xs, Limits { low: 2, high: 9, names: ["", "a", "b"] }).collect():?}")
+    Out.println("{named(["a", "b", "c"], ["c", "a"]).collect():?}")
+    Out.println("{nested(xs, [1, 2]).collect():?} {own(xs, 3).collect():?}")
+    var many = above(xs, 4)
+    let other = above(xs, 8)
+    Out.println("{many.next():?} {other.sum()} {many.collect():?}")
+}

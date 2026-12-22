@@ -414,6 +414,15 @@ impl<'a> Checker<'a> {
             self.pending.last_mut().unwrap().ty = content;
             return;
         }
+        if let (Mode::Read, ExprKind::Local(l)) = (a.mode, self.b.exprs[e].kind)
+            && self.is_fixed_closure(l)
+        {
+            let pl = self.place(e);
+            self.access(&pl, Access::Read, self.span(e));
+            let v = self.load(&pl, e);
+            self.hold(v, e);
+            return;
+        }
         let sliced = matches!(t.kind(), TyKind::Slice(_) | TyKind::Str);
         match a.mode {
             Mode::Mut => {
@@ -1046,6 +1055,12 @@ impl<'a> Checker<'a> {
                 held = self.join(held, v);
                 continue;
             }
+            if !exclusive && self.is_fixed_closure(l) {
+                let pl = self.capture_place(l);
+                self.access(&pl, Access::Read, self.span(e));
+                held = self.join(held, cell.val);
+                continue;
+            }
             let mut pl = self.capture_place(l);
             pl.path = path;
             pl.expr = e;
@@ -1055,6 +1070,12 @@ impl<'a> Checker<'a> {
             held = self.join(held, Val { owned: cell.val.owned, top: inner, deep: inner, home: Set::EMPTY });
         }
         (self.closure_value(held, produced), error)
+    }
+    fn is_fixed_closure(&self, l: LocalId) -> bool {
+        let local = &self.b.locals[l];
+        let TyKind::Closure(d, i, _) = local.ty.kind() else { return false };
+        let is_held = |q: &Capture| q.mode == Mode::Read || q.mode == Mode::Move && self.is_copy(q.ty);
+        d == self.def && !local.mutable && local.kind == LocalKind::Var && !self.is_stateful(local.ty) && !self.runs_once(local.ty) && self.b.closures.raw.get(i as usize).is_some_and(|c| c.captures.iter().all(is_held))
     }
     fn is_captured_by_value(&self, l: LocalId) -> bool {
         let local = &self.b.locals[l];
