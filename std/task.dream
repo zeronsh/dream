@@ -56,6 +56,7 @@ struct Queue {
 }
 
 struct Fiber {
+    home: usize
     stack_at: usize
     next: usize
     previous: usize
@@ -245,14 +246,20 @@ impl Loop {
     }
     fn wake(mut self, at: usize) {
         unlink(at)
-        push_back(addr_of_mut(mut self.ready), at)
+        let home = fiber_at(at).peek().home
+        if home == addr_of_mut(mut self).address() {
+            push_back(addr_of_mut(mut self.ready), at)
+        } else {
+            push_back(addr_of(int_to_ptr<Loop>(home).place().ready), at)
+        }
     }
     fn wake_all(mut self, q: ptr<Queue>) {
         while q.peek().first != 0 { self.wake(q.peek().first) }
     }
     fn is_waiting(self, at: usize) -> bool {
         let queue = fiber_at(at).peek().queue
-        queue != addr_of(self.ready).address() && queue != addr_of(self.later).address()
+        let home = int_to_ptr<Loop>(fiber_at(at).peek().home)
+        queue != addr_of(home.place().ready).address() && queue != addr_of(home.place().later).address()
     }
     fn cut(mut self, at: usize, depth: u32) {
         let f = fiber_at(at)
@@ -526,6 +533,7 @@ fn begin_with(group: ptr<Group>, code: usize, env: usize, need: usize, kept: usi
     let lent = fiber_at(current()).peek().scratch_start
     let head = if group.address() == 0 { 0 } else { group.peek().first }
     f.store(Fiber {
+        home: l.address()
         stack_at: info_at - 64
         next: 0
         previous: 0
@@ -582,6 +590,7 @@ fn enter_task(at: usize) -> usize {
         addr_of(group.place().live).store(group.peek().live - 1)
         l.change(|mut s| s.wake_all(addr_of(group.place().waiting)))
     }
+    unlink(at)
     let next_fiber = next_ready(l)
     drop_kept(f, 0)
     drop_kept(f, 1)
@@ -1064,7 +1073,7 @@ pub struct TaskIo {
     active: bool = false
     before: [usize; 2] = [0, 0]
     tasks: Loop = Loop {}
-    root: Fiber = Fiber { stack_at: 0, next: 0, previous: 0, queue: 0, phase: 0, result: 0, group_next: 0, group_previous: 0, cut: NOT_CUT, depth: 0, class: 0, finished: 0, waiter: 0, outcome: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0], kept_class: [0, 0] }
+    root: Fiber = Fiber { home: 0, stack_at: 0, next: 0, previous: 0, queue: 0, phase: 0, result: 0, group_next: 0, group_previous: 0, cut: NOT_CUT, depth: 0, class: 0, finished: 0, waiter: 0, outcome: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0], kept_class: [0, 0] }
 }
 
 impl TaskIo {
@@ -1093,6 +1102,7 @@ impl TaskIo {
         if self.active { panic("tasks of one `Io` handler cannot be used while another one is running") }
         self.active = true
         self.before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(CURRENT_WORD).load()]
+        self.root.home = addr_of(self.tasks).address()
         self.root.scratch_start = if self.before[0] == 0 { [thread_ptr().add(11).load(), thread_ptr().add(12).load()] } else { fiber_at(self.before[1]).peek().scratch_start }
         thread_ptr().add(LOOP_WORD).store(addr_of(self.tasks).address())
         thread_ptr().add(CURRENT_WORD).store(addr_of(self.root).address())
@@ -1105,11 +1115,6 @@ impl Release for TaskIo {
         if !self.active { return }
         if active_loop().address() != addr_of(self.tasks).address() { panic("an `Io` handler ended while one that was provided later still runs its tasks") }
         self.active = false
-        while self.before[0] != 0 && self.tasks.ready.first != 0 {
-            let at = self.tasks.ready.first
-            unlink(at)
-            push_back(addr_of(int_to_ptr<Loop>(self.before[0]).place().ready), at)
-        }
         thread_ptr().add(LOOP_WORD).store(self.before[0])
         thread_ptr().add(CURRENT_WORD).store(self.before[1])
         publish()
