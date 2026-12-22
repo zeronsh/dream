@@ -28,7 +28,12 @@ fn ran_in(room: u64, program: &Path, args: &[&str]) -> Output {
     unsafe {
         run.pre_exec(move || if setrlimit(ADDRESS_SPACE, &[room, room]) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
     }
-    run.output().unwrap()
+    loop {
+        match run.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
+            r => break r.unwrap(),
+        }
+    }
 }
 
 #[test]
