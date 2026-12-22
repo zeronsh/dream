@@ -1,0 +1,485 @@
+use std.intrinsics.str_from_bytes
+use std.simd.scan
+use std.str.{find_byte, is_utf8}
+
+pub struct Refused {
+    status: u16
+    why: str
+}
+
+impl Display for Refused {
+    fn fmt(self, mut out: Fmt) { out.write("{self.status}: {self.why}") }
+}
+
+pub struct Limits {
+    head: usize = 16384
+    fields: usize = 100
+    target: usize = 8000
+    body: u64 = 1048576
+}
+
+const TOKEN: u8 = 1
+const TARGET: u8 = 2
+const HOST: u8 = 4
+
+const CLASS: [u8; 256] = comptime classes()
+
+fn classes() -> [u8; 256] {
+    var table = [0u8; 256]
+    for c in 0x21..0x7fusize { if c != 0x23 { table[c] |= TARGET } }
+    for b in "!#$%&'*+-.^_`|~".bytes() { table[b as usize] |= TOKEN }
+    for b in "-._~!$&'()*+,;=:[]%".bytes() { table[b as usize] |= HOST }
+    for c in 0..256usize {
+        let b = c as u8
+        if b >= b'0' && b <= b'9' || b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' { table[c] |= TOKEN | HOST }
+    }
+    table
+}
+
+fn run_of(bytes: [u8], class: u8) -> usize {
+    var i = 0usize
+    while i < bytes.len && CLASS[bytes[i] as usize] & class != 0 { i += 1 }
+    i
+}
+
+pub fn is_token(text: str) -> bool {
+    text.len > 0 && run_of(text.bytes(), TOKEN) == text.len
+}
+
+pub fn is_target(text: str) -> bool {
+    text.len > 0 && run_of(text.bytes(), TARGET) == text.len
+}
+
+pub fn is_host(text: str) -> bool {
+    run_of(text.bytes(), HOST) == text.len
+}
+
+pub fn is_value(bytes: [u8]) -> bool {
+    let (space, tab, delete): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(0x20), Simd.splat(9), Simd.splat(127))
+    let end = scan(bytes, 0, |v| v.lanes_lt(space).and_not(v.lanes_eq(tab)) | v.lanes_eq(delete) | v.lanes_gt(delete), |b| b < 0x20 && b != 9 || b >= 127)
+    if end == bytes.len { return true }
+    for b in bytes[end..] { if b < 0x20 && b != 9 || b == 127 { return false } }
+    is_utf8(bytes)
+}
+
+pub fn same_word(bytes: [u8], lower: str) -> bool {
+    let wanted = lower.bytes()
+    if bytes.len != wanted.len { return false }
+    for i in 0..bytes.len {
+        let b = bytes[i]
+        if (if b >= b'A' && b <= b'Z' { b + 32 } else { b }) != wanted[i] { return false }
+    }
+    true
+}
+
+fn trimmed(bytes: [u8], from: usize, to: usize) -> (usize, usize)
+    requires to <= bytes.len
+{
+    var (start, end) = (from, to)
+    while start < end && (bytes[start] == b' ' || bytes[start] == 9) { start += 1 }
+    while end > start && (bytes[end - 1] == b' ' || bytes[end - 1] == 9) { end -= 1 }
+    (start, end)
+}
+
+pub struct Field {
+    name: u32
+    name_end: u32
+    value: u32
+    value_end: u32
+}
+
+pub fn text_of(bytes: [u8], from: u32, to: u32) -> str {
+    str_from_bytes(bytes[from as usize..to as usize])
+}
+
+pub enum Kind {
+    Request
+    Response
+}
+
+pub struct Head {
+    kind: Kind = Request
+    fields: Vec<Field> = []
+    at: usize = 0
+    started: bool = false
+    skipped: bool = false
+    minor: u8 = 1
+    status: u16 = 0
+    method_end: u32 = 0
+    method: u32 = 0
+    target: u32 = 0
+    target_end: u32 = 0
+    path: u32 = 0
+    path_end: u32 = 0
+    host: u32 = 0
+    host_end: u32 = 0
+    hosts: u32 = 0
+    length: Option<u64> = None
+    chunked: bool = false
+    coded: bool = false
+    closes: bool = false
+    keeps: bool = false
+    waits: bool = false
+}
+
+pub const BAD_LINE: str = "a line must end with CR LF"
+
+impl Head {
+    pub fn begin(mut self, kind: Kind) {
+        self.fields.clear()
+        self.kind = kind
+        self.at = 0
+        self.started = false
+        self.skipped = false
+        self.hosts = 0
+        self.host = 0
+        self.host_end = 0
+        self.length = None
+        self.chunked = false
+        self.coded = false
+        self.closes = false
+        self.keeps = false
+        self.waits = false
+    }
+    pub fn read(mut self, bytes: [u8], limits: Limits) -> bool
+        needs Alloc
+        fails Refused
+    {
+        loop {
+            let from = self.at
+            if from > bytes.len { return false }
+            let end = match find_byte(bytes[from..], b'\n') {
+                Some(n) => from + n
+                None => {
+                    if !self.started && bytes.len - from > limits.target + 64 { fail Refused { status: 414, why: "the first line is too long" } }
+                    if bytes.len >= limits.head { fail Refused { status: 431, why: "the head is too large" } }
+                    return false
+                }
+            }
+            if end >= limits.head { fail Refused { status: 431, why: "the head is too large" } }
+            if end == from || bytes[end - 1] != b'\r' { fail Refused { status: 400, why: BAD_LINE } }
+            self.at = end + 1
+            if end - 1 == from {
+                if self.started {
+                    self.check()?
+                    return true
+                }
+                if self.skipped || self.kind is Response { fail Refused { status: 400, why: "the first line is empty" } }
+                self.skipped = true
+                continue
+            }
+            if self.started {
+                if self.fields.len >= limits.fields { fail Refused { status: 431, why: "too many header fields" } }
+                self.field(bytes, from, end - 1)?
+            } else {
+                self.started = true
+                match self.kind {
+                    Request => self.request_line(bytes, from, end - 1, limits)?
+                    Response => self.status_line(bytes, from, end - 1)?
+                }
+            }
+        }
+    }
+    fn version(mut self, bytes: [u8])
+        fails Refused
+    {
+        if bytes == b"HTTP/1.1" { self.minor = 1; return }
+        if bytes == b"HTTP/1.0" { self.minor = 0; return }
+        if bytes.len == 8 && bytes.starts_with(b"HTTP/") && is_digit(bytes[5]) && bytes[6] == b'.' && is_digit(bytes[7]) { fail Refused { status: 505, why: "only HTTP/1.0 and HTTP/1.1 are spoken here" } }
+        fail Refused { status: 400, why: "the version is malformed" }
+    }
+    fn request_line(mut self, bytes: [u8], from: usize, to: usize, limits: Limits)
+        fails Refused
+    {
+        let line = bytes[from..to]
+        let method = run_of(line, TOKEN)
+        if method == 0 || method == line.len || line[method] != b' ' { fail Refused { status: 400, why: "the method is malformed" } }
+        let start = method + 1
+        let size = run_of(line[start..], TARGET)
+        if size > limits.target { fail Refused { status: 414, why: "the target is too long" } }
+        let end = start + size
+        if size == 0 || end == line.len || line[end] != b' ' { fail Refused { status: 400, why: "the target is malformed" } }
+        self.version(line[end + 1..])?
+        self.method = from as u32
+        self.method_end = (from + method) as u32
+        self.target = (from + start) as u32
+        self.target_end = (from + end) as u32
+        self.path = self.target
+        self.path_end = self.target_end
+        let target = line[start..end]
+        if line[..method] == b"CONNECT" { fail Refused { status: 501, why: "tunnels are not offered" } }
+        if target[0] == b'/' { return }
+        if target == b"*" && line[..method] == b"OPTIONS" { return }
+        let scheme = if target.len > 7 && same_word(target[..7], "http://") { 7usize } else if target.len > 8 && same_word(target[..8], "https://") { 8usize } else { 0usize }
+        let host = if scheme > 0 { run_of(target[scheme..], HOST) } else { 0 }
+        let after = scheme + host
+        if host == 0 || after < target.len && target[after] != b'/' && target[after] != b'?' { fail Refused { status: 400, why: "the target is malformed" } }
+        self.host = (from + start + scheme) as u32
+        self.host_end = (from + start + after) as u32
+        self.path = (from + start + after) as u32
+    }
+    fn status_line(mut self, bytes: [u8], from: usize, to: usize)
+        fails Refused
+    {
+        let line = bytes[from..to]
+        if line.len < 12 || line[8] != b' ' { fail Refused { status: 502, why: "the status line is malformed" } }
+        self.version(line[..8])?
+        var status = 0u16
+        for b in line[9..12] {
+            if !is_digit(b) { fail Refused { status: 502, why: "the status is malformed" } }
+            status = status * 10 + (b - b'0') as u16
+        }
+        if status < 100 || line.len > 12 && line[12] != b' ' || !is_value(line[12..]) { fail Refused { status: 502, why: "the status line is malformed" } }
+        self.status = status
+    }
+    fn field(mut self, bytes: [u8], from: usize, to: usize)
+        needs Alloc
+        fails Refused
+    {
+        let line = bytes[from..to]
+        if line[0] == b' ' || line[0] == 9 { fail Refused { status: 400, why: "a header field continues on the next line" } }
+        let name = run_of(line, TOKEN)
+        if name == 0 || name == line.len || line[name] != b':' { fail Refused { status: 400, why: "the name of a header field is malformed" } }
+        let (start, end) = trimmed(line, name + 1, line.len)
+        let value = line[start..end]
+        if !is_value(value) { fail Refused { status: 400, why: "a header field holds characters that are not allowed" } }
+        self.fields.push(Field { name: from as u32, name_end: (from + name) as u32, value: (from + start) as u32, value_end: (from + end) as u32 })
+        let word = line[..name]
+        match name {
+            4 => if same_word(word, "host") {
+                self.hosts += 1
+                if self.hosts > 1 || run_of(value, HOST) != value.len { fail Refused { status: 400, why: "the host is malformed" } }
+                if self.host_end == self.host {
+                    self.host = (from + start) as u32
+                    self.host_end = (from + end) as u32
+                }
+            }
+            6 => if same_word(word, "expect") {
+                if !same_word(value, "100-continue") { fail Refused { status: 417, why: "only 100-continue can be expected" } }
+                self.waits = true
+            }
+            10 => if same_word(word, "connection") {
+                for option in value.split_by(|b| b == b',') {
+                    let (a, z) = trimmed(option, 0, option.len)
+                    if same_word(option[a..z], "close") { self.closes = true }
+                    if same_word(option[a..z], "keep-alive") { self.keeps = true }
+                }
+            }
+            14 => if same_word(word, "content-length") {
+                if self.length is Some(_) { fail Refused { status: 400, why: "the length is given twice" } }
+                self.length = Some(read_length(value)?)
+            }
+            17 => if same_word(word, "transfer-encoding") {
+                if self.coded { fail Refused { status: 400, why: "the transfer encoding is given twice" } }
+                self.coded = true
+                if !same_word(value, "chunked") { fail Refused { status: 501, why: "chunked is the only transfer encoding" } }
+                self.chunked = true
+            }
+            _ => {}
+        }
+    }
+    fn check(self)
+        fails Refused
+    {
+        if self.chunked && self.length is Some(_) { fail Refused { status: 400, why: "a length and a transfer encoding contradict each other" } }
+        if self.chunked && self.minor == 0 { fail Refused { status: 400, why: "HTTP/1.0 has no transfer encodings" } }
+        if self.kind is Request && self.minor == 1 && self.hosts == 0 { fail Refused { status: 400, why: "the host is missing" } }
+    }
+    pub fn stays_open(self) -> bool {
+        !self.closes && (self.minor == 1 || self.keeps)
+    }
+}
+
+fn is_digit(b: u8) -> bool { b >= b'0' && b <= b'9' }
+
+fn read_length(value: [u8]) -> u64
+    fails Refused
+{
+    if value.len == 0 || value.len > 18 { fail Refused { status: 400, why: "the length is malformed" } }
+    var n = 0u64
+    for b in value {
+        if !is_digit(b) { fail Refused { status: 400, why: "the length is malformed" } }
+        n = n * 10 + (b - b'0') as u64
+    }
+    n
+}
+
+@derive(Eq)
+pub enum Framing {
+    Sized
+    Chunked
+    UntilEnd
+}
+
+@derive(Eq)
+enum Place {
+    Size
+    Extension
+    SizeEnd
+    Data
+    DataReturn
+    DataEnd
+    LineStart
+    TrailerName
+    TrailerValue
+    TrailerEnd
+    LastEnd
+    Done
+}
+
+pub struct Body {
+    framing: Framing = Sized
+    left: u64 = 0
+    place: Place = Done
+    digits: u32 = 0
+    extra: u32 = 0
+}
+
+const MOST_DIGITS: u32 = 15
+const MOST_EXTRA: u32 = 8192
+
+fn bad_chunk() -> Refused { Refused { status: 400, why: "a chunk is malformed" } }
+
+impl Body {
+    pub fn sized(length: u64) -> Body {
+        Body { left: length, place: if length == 0 { Done } else { Data } }
+    }
+    pub fn chunked() -> Body {
+        Body { framing: Chunked, place: Size }
+    }
+    pub fn until_end() -> Body {
+        Body { framing: UntilEnd, left: u64.MAX, place: Data }
+    }
+    @inline
+    pub fn ended(self) -> bool { self.place == Done }
+    fn count_extra(mut self)
+        fails Refused
+    {
+        self.extra += 1
+        if self.extra > MOST_EXTRA { fail Refused { status: 431, why: "chunks carry too much beside their data" } }
+    }
+    pub fn read(mut self, from: [u8], mut into: [u8]) -> (usize, usize)
+        fails Refused
+        ensures result.0 <= from.len && result.1 <= into.len
+    {
+        var taken = 0usize
+        var given = 0usize
+        while taken < from.len && self.place != Done
+            invariant taken <= from.len && given <= into.len
+        {
+            if self.place == Data {
+                let most = min(from.len - taken, into.len - given)
+                let n = if most as u64 > self.left { self.left as usize } else { most }
+                if n == 0 { break }
+                assert n <= most
+                into[given..given + n].copy_from(from[taken..taken + n])
+                taken += n
+                given += n
+                if self.framing != UntilEnd { self.left -= n as u64 }
+                if self.left == 0 { self.place = if self.framing == Chunked { DataReturn } else { Done } }
+                continue
+            }
+            let b = from[taken]
+            taken += 1
+            match self.place {
+                Size => {
+                    let digit = if is_digit(b) { b - b'0' } else if b >= b'a' && b <= b'f' { b - b'a' + 10 } else if b >= b'A' && b <= b'F' { b - b'A' + 10 } else { 255 }
+                    if digit != 255 {
+                        self.digits += 1
+                        if self.digits > MOST_DIGITS { fail bad_chunk() }
+                        self.left = self.left << 4 | digit as u64
+                        continue
+                    }
+                    if self.digits == 0 { fail bad_chunk() }
+                    self.place = match b {
+                        b'\r' => SizeEnd
+                        b';' => Extension
+                        _ => fail bad_chunk()
+                    }
+                }
+                Extension => {
+                    self.count_extra()?
+                    if b == b'\r' { self.place = SizeEnd } else if b < 0x20 && b != 9 || b == 127 { fail bad_chunk() }
+                }
+                SizeEnd => {
+                    if b != b'\n' { fail bad_chunk() }
+                    self.digits = 0
+                    self.place = if self.left == 0 { LineStart } else { Data }
+                }
+                DataReturn => {
+                    if b != b'\r' { fail bad_chunk() }
+                    self.place = DataEnd
+                }
+                DataEnd => {
+                    if b != b'\n' { fail bad_chunk() }
+                    self.place = Size
+                }
+                LineStart => {
+                    self.count_extra()?
+                    if b == b'\r' { self.place = LastEnd } else if CLASS[b as usize] & TOKEN != 0 { self.place = TrailerName } else { fail bad_chunk() }
+                }
+                TrailerName => {
+                    self.count_extra()?
+                    if b == b':' { self.place = TrailerValue } else if CLASS[b as usize] & TOKEN == 0 { fail bad_chunk() }
+                }
+                TrailerValue => {
+                    self.count_extra()?
+                    if b == b'\r' { self.place = TrailerEnd } else if b < 0x20 && b != 9 || b == 127 { fail bad_chunk() }
+                }
+                TrailerEnd => {
+                    if b != b'\n' { fail bad_chunk() }
+                    self.place = LineStart
+                }
+                LastEnd => {
+                    if b != b'\n' { fail bad_chunk() }
+                    self.place = Done
+                }
+                Data | Done => {}
+            }
+        }
+        (taken, given)
+    }
+}
+
+pub fn reason(status: u16) -> str {
+    match status {
+        100 => "Continue"
+        101 => "Switching Protocols"
+        200 => "OK"
+        201 => "Created"
+        202 => "Accepted"
+        204 => "No Content"
+        206 => "Partial Content"
+        301 => "Moved Permanently"
+        302 => "Found"
+        303 => "See Other"
+        304 => "Not Modified"
+        307 => "Temporary Redirect"
+        308 => "Permanent Redirect"
+        400 => "Bad Request"
+        401 => "Unauthorized"
+        403 => "Forbidden"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        406 => "Not Acceptable"
+        408 => "Request Timeout"
+        409 => "Conflict"
+        410 => "Gone"
+        411 => "Length Required"
+        412 => "Precondition Failed"
+        413 => "Content Too Large"
+        414 => "URI Too Long"
+        415 => "Unsupported Media Type"
+        417 => "Expectation Failed"
+        422 => "Unprocessable Content"
+        429 => "Too Many Requests"
+        431 => "Request Header Fields Too Large"
+        500 => "Internal Server Error"
+        501 => "Not Implemented"
+        502 => "Bad Gateway"
+        503 => "Service Unavailable"
+        504 => "Gateway Timeout"
+        505 => "HTTP Version Not Supported"
+        _ => "Other"
+    }
+}
