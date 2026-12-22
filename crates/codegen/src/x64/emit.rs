@@ -1,12 +1,11 @@
-use crate::flow::Flow;
-use super::{MFunc, MInst, Op, X64};
-use crate::frame::{self, Frame};
-use crate::layout::{FrameState, Layout, NONE, Node, Terminal, layout};
+use super::{MInst, Op, X64};
+use crate::emit::{Assembler, Emit};
 use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat, cc};
-use crate::resolve::{Allocation, Loc, Step, Tie, tie};
+use crate::resolve::{Loc, Step, Tie, tie};
 use crate::x64::timing::{USED, feature};
-use dream_cpu::{Cpu, Feature};
-use dream_ir::{FuncId, GlobalId, Sym};
+use dream_base::Span;
+use dream_cpu::Feature;
+use dream_ir::{GlobalId, Sym, TrapCode};
 use dream_x64::abi::Reg;
 use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Mem, Rm, Shift, Sz, Un1, Vop, vop};
 use dream_x64::obj::{Code, RelocTarget};
@@ -30,124 +29,53 @@ fn vlen(bytes: u8) -> L {
     if bytes > 16 { L::Y } else { L::X }
 }
 
-struct Emitter<'a> {
-    f: &'a MFunc,
-    a: &'a Allocation,
-    cpu: &'a Cpu,
-    asm: &'a mut Asm,
-    frame: Frame,
-    blocks: Label,
-    trap_labels: Vec<Label>,
-    trap_of: Vec<u32>,
-    trap_list: Vec<u32>,
-    framed: bool,
-    loc: [Loc; 24],
-    callees: Vec<FuncId>,
-    indirect: bool,
-    pushed: u32,
+type Emitter<'a> = crate::emit::Emitter<'a, X64>;
+
+impl Assembler for Asm {
+    fn clear(&mut self) {
+        self.clear();
+    }
+    fn labels(&mut self, n: usize) -> Label {
+        self.labels(n)
+    }
+    fn label(&mut self) -> Label {
+        self.label()
+    }
+    fn bind(&mut self, l: Label) {
+        self.bind(l);
+    }
+    fn jump(&mut self, l: Label) {
+        self.jmp(l);
+    }
+    fn line(&mut self, span: Span) {
+        self.line(span);
+    }
+    fn trap(&mut self, code: TrapCode, span: Span) {
+        self.trap(code, span);
+    }
+    fn align(&mut self, log2: u8) {
+        self.align(log2);
+    }
+    fn align_loop(&mut self, log2: u8, end: Label) {
+        self.align_loop(log2, end);
+    }
+    fn mark_prologue(&mut self) {
+        let l = self.label();
+        self.bind(l);
+        self.prologue = Some(l);
+    }
+    fn mark_frame(&mut self, _: bool) {
+        let l = self.label();
+        self.bind(l);
+        self.unframed.push(l);
+    }
 }
 
-pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> Code {
-    let (written, needs) = frame::demands(f, a);
-    let frame = Frame::plan(f, a, written);
-    let lay = layout(f, fl, a, &needs);
-    asm.clear();
-    asm.rodata.extend_from_slice(&f.rodata.bytes);
-    asm.rodata_align = f.rodata.align;
-    let blocks = asm.labels(lay.nodes.len());
-    let mut e = Emitter {
-        f,
-        a,
-        cpu,
-        asm,
-        frame,
-        blocks,
-        trap_labels: vec![],
-        trap_of: vec![u32::MAX; f.traps.len()],
-        trap_list: vec![],
-        framed: false,
-        loc: [Loc::None; 24],
-        callees: vec![],
-        indirect: false,
-        pushed: 0,
-    };
-    e.run(&lay);
-    let saves = 8 * e.frame.saved.len() as u32;
-    let (below, pushed, mut callees, indirect) = (e.frame.size + saves, e.pushed, e.callees, e.indirect);
-    let slots = e.frame.slots.iter().map(|at| at.map(|at| at as i32 - below as i32)).collect();
-    callees.sort();
-    callees.dedup();
-    let mut c = asm.finish(true);
-    c.align_log2 = c.align_log2.max(4);
-    c.frame_size = 8 + below + 8 * pushed;
-    c.slots = slots;
-    c.callees = callees;
-    c.has_indirect_calls = indirect;
-    c.clobbers = written.inter(X64::CALLER_SAVED).0;
-    c
-}
-
-impl Emitter<'_> {
-    fn run(&mut self, lay: &Layout) {
-        let mut ends: Vec<(u32, Label)> = vec![];
-        for k in 0..lay.order.len() {
-            let n = lay.order[k];
-            let node = &lay.nodes[n as usize];
-            let next = lay.order.get(k + 1).copied();
-            if node.align {
-                let log2 = self.cpu.align_loop.trailing_zeros() as u8;
-                if node.repeats == NONE {
-                    self.asm.align(log2);
-                } else {
-                    let end = self.asm.label();
-                    self.asm.align_loop(log2, end);
-                    ends.push((node.repeats, end));
-                }
-            }
-            self.asm.bind(self.label(n));
-            if (node.frame == FrameState::None) != (self.asm.unframed.len() % 2 == 1) {
-                let l = self.mark();
-                self.asm.unframed.push(l);
-            }
-            self.framed = node.frame == FrameState::Built;
-            if node.frame == FrameState::Starts {
-                let l = self.mark();
-                self.asm.prologue = Some(l);
-                self.prologue();
-            }
-            self.node(node, next, lay);
-            for (_, end) in ends.extract_if(.., |x| x.0 == k as u32) {
-                self.asm.bind(end);
-            }
-        }
-        for k in 0..self.trap_list.len() {
-            let (code, span) = self.f.traps[self.trap_list[k] as usize];
-            self.asm.bind(self.trap_labels[k]);
-            self.asm.trap(code, span);
-        }
+impl Emit<X64> for Emitter<'_> {
+    fn begin(&mut self) {
+        self.asm.rodata.extend_from_slice(&self.f.rodata.bytes);
+        self.asm.rodata_align = self.f.rodata.align;
     }
-    fn mark(&mut self) -> Label {
-        let l = self.asm.label();
-        self.asm.bind(l);
-        l
-    }
-    fn label(&self, n: u32) -> Label {
-        Label(self.blocks.0 + n)
-    }
-    fn trap_label(&mut self, t: u32) -> Label {
-        if self.trap_of[t as usize] == u32::MAX {
-            let key = self.f.traps[t as usize];
-            let k = self.trap_list.iter().position(|&x| self.f.traps[x as usize] == key).unwrap_or_else(|| {
-                self.trap_list.push(t);
-                let l = self.asm.label();
-                self.trap_labels.push(l);
-                self.trap_list.len() - 1
-            });
-            self.trap_of[t as usize] = k as u32;
-        }
-        self.trap_labels[self.trap_of[t as usize] as usize]
-    }
-
     fn prologue(&mut self) {
         for k in 0..self.frame.saved.len() {
             self.asm.push(Reg(self.frame.saved[k].0));
@@ -156,42 +84,7 @@ impl Emitter<'_> {
             self.asm.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, self.frame.size as i32);
             self.asm.probe_stack(self.frame.size as i32, 0);
         }
-        self.framed = true;
     }
-    fn epilogue(&mut self, keep_flags: bool) -> bool {
-        if !self.framed {
-            return false;
-        }
-        let n = self.frame.size as i32;
-        if n > 0 {
-            if keep_flags {
-                self.asm.lea(Sz::Q, Reg::RSP, Mem::base(Reg::RSP, n));
-            } else {
-                self.asm.alu_imm(Alu::Add, Sz::Q, Reg::RSP, n);
-            }
-        }
-        for k in (0..self.frame.saved.len()).rev() {
-            self.asm.pop(Reg(self.frame.saved[k].0));
-        }
-        n > 0 && !keep_flags
-    }
-    fn incoming(&self, off: u32) -> i32 {
-        let below = if self.framed { self.frame.size + 8 * self.frame.saved.len() as u32 } else { 0 };
-        (below + 8 + off) as i32
-    }
-
-    fn slot_mem(&self, l: Loc) -> Mem {
-        match l {
-            Loc::Spill(k) => Mem::base(Reg::RSP, self.frame.spills[k as usize] as i32),
-            Loc::In(o) => Mem::base(Reg::RSP, self.incoming(o)),
-            Loc::Remat(k) => match self.f.remats[k as usize] {
-                Remat::Rodata { off, .. } => Mem::rodata(off),
-                r => panic!("{r:?} has no address"),
-            },
-            l => panic!("{l:?} is not in memory"),
-        }
-    }
-
     fn steps(&mut self, steps: &[Step], flags_live: bool) {
         for s in steps {
             if s.swap {
@@ -237,7 +130,7 @@ impl Emitter<'_> {
                 (d, Loc::Remat(k)) => self.materialize_in_memory(d, k, s.bytes),
                 (d, a) => {
                     let (d, a) = (self.slot_mem(d), self.slot_mem(a));
-                    self.pushed = self.pushed.max(1);
+                    self.extra_stack = self.extra_stack.max(8);
                     for o in (0..s.bytes.max(8) as i32).step_by(8) {
                         self.asm.push_rm(a.offset(o));
                         self.asm.pop_rm(d.offset(o));
@@ -246,247 +139,9 @@ impl Emitter<'_> {
             }
         }
     }
-    fn fill(&mut self, d: Reg, m: Mem, bytes: u8, class: Class) {
-        if class == Class::Gpr {
-            return self.asm.mov(Sz::Q, d, m);
-        }
-        let (o, l) = match bytes {
-            4 => (vop::VMOVSS, L::X),
-            8 => (vop::VMOVSD, L::X),
-            n => (vop::VMOVUPS, vlen(n)),
-        };
-        self.asm.v2(o, l, d, m);
-    }
-    fn materialize(&mut self, d: Reg, k: u32, bytes: u8, flags_live: bool) {
-        match self.f.remats[k as usize] {
-            Remat::Int(0) if !flags_live => self.asm.zero(d),
-            Remat::Int(c) => self.asm.mov_imm(d, c),
-            Remat::Zero => self.asm.v3(vop::VXORPS, L::X, d, d, d),
-            Remat::Ones => self.asm.v3(vop::VPCMPEQD, vlen(bytes), d, d, d),
-            Remat::Rodata { off, load } => {
-                let n = match load {
-                    ConstLoad::Full => bytes,
-                    ConstLoad::Scalar32 => 4,
-                    ConstLoad::Scalar64 => 8,
-                };
-                self.fill(d, Mem::rodata(off), n, Class::Vec);
-            }
-            Remat::Global(g, o) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Global(g)), o as i64),
-            Remat::Func(g) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Func(g)), 0),
-            Remat::Slot(s, o) => {
-                let o = self.frame.slots[s as usize].unwrap() as i32 + o;
-                if o == 0 {
-                    self.asm.mov(Sz::Q, d, Reg::RSP);
-                } else {
-                    self.asm.lea(Sz::Q, d, Mem::base(Reg::RSP, o));
-                }
-            }
-        }
-    }
-    fn materialize_in_memory(&mut self, d: Loc, k: u32, bytes: u8) {
-        let m = self.slot_mem(d);
-        match self.f.remats[k as usize] {
-            Remat::Int(c) if c as i32 as i64 == c => self.asm.mov_store_imm(Sz::Q, m, c as i32),
-            Remat::Int(c) => {
-                self.asm.mov_store_imm(Sz::D, m, c as i32);
-                self.asm.mov_store_imm(Sz::D, m.offset(4), (c >> 32) as i32);
-            }
-            Remat::Zero | Remat::Ones => {
-                let c = if self.f.remats[k as usize] == Remat::Zero { 0 } else { -1 };
-                for o in (0..bytes.max(8) as i32).step_by(8) {
-                    self.asm.mov_store_imm(Sz::Q, m.offset(o), c);
-                }
-            }
-            Remat::Rodata { off, .. } => {
-                for o in (0..bytes as usize).step_by(4) {
-                    let at = off as usize + o;
-                    let c = i32::from_le_bytes(self.f.rodata.bytes[at..at + 4].try_into().unwrap());
-                    self.asm.mov_store_imm(Sz::D, m.offset(o as i32), c);
-                }
-            }
-            _ => {
-                let t = Reg::RAX;
-                self.pushed = self.pushed.max(1);
-                self.asm.push(t);
-                self.materialize_pushed(t, k);
-                self.asm.mov_store(Sz::Q, m.offset(8), t);
-                self.asm.pop(t);
-            }
-        }
-    }
-    fn materialize_pushed(&mut self, t: Reg, k: u32) {
-        match self.f.remats[k as usize] {
-            Remat::Slot(s, o) => {
-                let o = self.frame.slots[s as usize].unwrap() as i32 + o + 8;
-                self.asm.lea(Sz::Q, t, Mem::base(Reg::RSP, o));
-            }
-            _ => self.materialize(t, k, 8, true),
-        }
-    }
-
-    fn node(&mut self, node: &Node, next: Option<u32>, lay: &Layout) {
-        let (f, a) = (self.f, self.a);
-        if let Some(e) = node.enter {
-            self.steps(a.edge(e), false);
-        }
-        if let Some(b) = node.block {
-            let d = &f.blocks[b];
-            let mut at = a.before.partition_point(|x| x.0 < d.insts.start);
-            for i in d.insts.clone() {
-                let ins = &f.insts[i as usize];
-                while at < a.before.len() && a.before[at].0 == i {
-                    let (_, from, to) = a.before[at];
-                    self.steps(&a.steps[from as usize..to as usize], ins.reads_flags());
-                    at += 1;
-                }
-                if ins.at != u32::MAX {
-                    self.asm.line(f.spans[ins.at as usize]);
-                }
-                if ins.is_term() && !matches!(ins.op, Op::Ret | Op::Trap | Op::Unreachable | Op::TailCall | Op::TailCallInd) {
-                    break;
-                }
-                self.inst(ins);
-            }
-        }
-        if let Some(e) = node.leave {
-            self.steps(a.edge(e), false);
-        }
-        match node.term {
-            Terminal::None => {}
-            Terminal::Jump(t) => {
-                if next != Some(t) {
-                    self.asm.jmp(self.label(t));
-                }
-            }
-            Terminal::Branch(t, e) => {
-                let d = &f.blocks[node.block.unwrap()];
-                self.branch(f.insts[d.insts.end as usize - 1].sub, t, e, next)
-            }
-            Terminal::Table => {
-                let d = &f.blocks[node.block.unwrap()];
-                let ins = &f.insts[d.insts.end as usize - 1];
-                let Loc::Reg(x) = a.loc[ins.ops as usize] else { unreachable!() };
-                let targets: Vec<Label> = d.succs.range().map(|s| self.label(lay.target[s])).collect();
-                let off = self.asm.jump_table(targets);
-                self.asm.jmp_rm(Mem::index(Reg(x.0), 8, 0).linked_rodata(off));
-            }
-        }
-    }
-    fn branch(&mut self, c: u8, t: u32, e: u32, next: Option<u32>) {
-        let (lt, le) = (self.label(t), self.label(e));
-        if t == e {
-            if next != Some(t) {
-                self.asm.jmp(lt);
-            }
-            return;
-        }
-        if c == cc::NE_UNO || c == cc::EQ_ORD {
-            let (t, lt, e, le) = if c == cc::NE_UNO { (t, lt, e, le) } else { (e, le, t, lt) };
-            self.asm.jcc(Cond::Ne, lt);
-            if next == Some(t) {
-                self.asm.jcc(Cond::Np, le);
-            } else {
-                self.asm.jcc(Cond::P, lt);
-                if next != Some(e) {
-                    self.asm.jmp(le);
-                }
-            }
-            return;
-        }
-        if next == Some(t) {
-            self.asm.jcc(cond(c).negate(), le);
-        } else {
-            self.asm.jcc(cond(c), lt);
-            if next != Some(e) {
-                self.asm.jmp(le);
-            }
-        }
-    }
-
-    fn r(&self, k: usize) -> Reg {
-        match self.loc[k] {
-            Loc::Reg(r) => Reg(r.0),
-            l => panic!("operand {k} is in {l:?}, not in a register"),
-        }
-    }
-    fn operand(&self, k: usize) -> Rm {
-        match self.loc[k] {
-            Loc::Reg(r) => Rm::R(Reg(r.0)),
-            l => Rm::M(self.slot_mem(l)),
-        }
-    }
-    fn mem(&self, i: &MInst) -> Mem {
-        let base = if i.mbase == NO_OPND { None } else { Some(self.r(i.mbase as usize)) };
-        let index = if i.mindex == NO_OPND { None } else { Some(self.r(i.mindex as usize)) };
-        let build = |base: Option<Reg>, disp: i32| match (base, index) {
-            (Some(b), Some(x)) => {
-                let swap = i.mscale == 1 && disp == 0 && b.0 & 7 == 5 && x.0 & 7 != 5;
-                if swap { Mem::base_index(x, b, 1, 0) } else { Mem::base_index(b, x, i.mscale, disp) }
-            }
-            (Some(b), None) => Mem::base(b, disp),
-            (None, Some(x)) if i.mscale == 2 => Mem::base_index(x, x, 1, disp),
-            (None, Some(x)) => Mem::index(x, i.mscale, disp),
-            (None, None) => Mem::abs(disp),
-        };
-        let stack = |at: i32| {
-            debug_assert!(base.is_none());
-            build(Some(Reg::RSP), at + i.disp)
-        };
-        match i.msym {
-            MSym::None => build(base, i.disp),
-            MSym::Slot => stack(self.frame.slots[i.mtarget as usize].unwrap() as i32),
-            MSym::Out => stack(0),
-            MSym::Global if base.is_none() && index.is_none() => Mem::sym(Sym::Global(GlobalId(i.mtarget)), i.disp),
-            MSym::Global => build(base, i.disp).linked_sym(Sym::Global(GlobalId(i.mtarget))),
-        }
-    }
-    fn rm(&self, i: &MInst, k: usize) -> Rm {
-        if i.has(MInst::HAS_MEM) { Rm::M(self.mem(i)) } else { self.operand(k) }
-    }
-
-    fn tied(&mut self, i: &MInst) -> usize {
-        let nd = i.ndefs as usize;
-        let n = i.n();
-        let ops = self.f.opnds(i);
-        let t = tie(i, ops, &self.loc[..n]);
-        match t {
-            Tie::Same(k) => k,
-            Tie::Move(k) => {
-                let (d, a) = (self.r(0), self.r(nd + k));
-                if d.is_vec() {
-                    let l = vlen(self.f.vregs[ops[nd + k].v].bytes);
-                    self.asm.vmov(l, d, a);
-                } else if i.size == 4 && !i.has(MInst::HAS_MEM) && matches!(i.op, Op::Alu | Op::AddImm | Op::Add | Op::Imul | Op::ShiftImm | Op::ShiftCl | Op::Neg | Op::Not | Op::Bswap | Op::Cmov) {
-                    self.asm.mov(Sz::D, d, a);
-                } else {
-                    self.asm.mov(Sz::Q, d, a);
-                }
-                self.loc[nd + k] = self.loc[0];
-                k
-            }
-            Tie::Exchange(k) => {
-                let (ld, la) = (self.loc[0], self.loc[nd + k]);
-                self.asm.xchg(Sz::Q, self.r(0), self.r(nd + k));
-                for l in &mut self.loc[nd..n] {
-                    if *l == ld {
-                        *l = la;
-                    } else if *l == la {
-                        *l = ld;
-                    }
-                }
-                k
-            }
-        }
-    }
-
     fn inst(&mut self, i: &MInst) {
         use Op::*;
         let nd = i.ndefs as usize;
-        let n = i.n();
-        let r = i.range();
-        if n <= self.loc.len() {
-            self.loc[..n].copy_from_slice(&self.a.loc[r]);
-        }
         let sz = size(i);
         let ops = self.f.opnds(i);
         let l = vlen(i.size);
@@ -699,8 +354,8 @@ impl Emitter<'_> {
             }
             CallInd => {
                 self.indirect = true;
-                self.load_tail(i);
-                let t = self.rm_tail(i);
+                let skipped = self.load_tail(i);
+                let t = self.rm_tail(i, skipped);
                 self.asm.call_rm(t);
             }
             TailCall | TailCallInd => {
@@ -764,7 +419,7 @@ impl Emitter<'_> {
             RepMovs => self.asm.rep_movs(sz),
             RepStos => self.asm.rep_stos(sz),
             SwitchStack => {
-                self.pushed = self.pushed.max(1 + X64::SAVE_ORDER.len() as u32);
+                self.extra_stack = self.extra_stack.max(8 + 8 * X64::SAVE_ORDER.len() as u32);
                 let resume = self.asm.label();
                 self.asm.lea(Sz::Q, Reg::RAX, Mem::label(resume));
                 self.asm.push(Reg::RAX);
@@ -801,15 +456,233 @@ impl Emitter<'_> {
             Unreachable => self.asm.ud2(),
         }
     }
-    fn load_tail(&mut self, i: &MInst) {
-        let r = i.range();
-        if i.n() > self.loc.len() {
-            let from = r.end - self.loc.len();
-            self.loc.copy_from_slice(&self.a.loc[from..r.end]);
+    fn branch(&mut self, last: &MInst, t: u32, e: u32, next: Option<u32>) {
+        let c = last.sub;
+        let (lt, le) = (self.label(t), self.label(e));
+        if c == cc::NE_UNO || c == cc::EQ_ORD {
+            let (t, lt, e, le) = if c == cc::NE_UNO { (t, lt, e, le) } else { (e, le, t, lt) };
+            self.asm.jcc(Cond::Ne, lt);
+            if next == Some(t) {
+                self.asm.jcc(Cond::Np, le);
+            } else {
+                self.asm.jcc(Cond::P, lt);
+                if next != Some(e) {
+                    self.asm.jmp(le);
+                }
+            }
+            return;
+        }
+        if next == Some(t) {
+            self.asm.jcc(cond(c).negate(), le);
+        } else {
+            self.asm.jcc(cond(c), lt);
+            if next != Some(e) {
+                self.asm.jmp(le);
+            }
         }
     }
-    fn rm_tail(&self, i: &MInst) -> Rm {
-        let skip = i.n().saturating_sub(self.loc.len());
+
+    fn table(&mut self, x: crate::mir::Reg, targets: Vec<Label>) {
+        let off = self.asm.jump_table(targets);
+        self.asm.jmp_rm(Mem::index(Reg(x.0), 8, 0).linked_rodata(off));
+    }
+    fn finish(&mut self) -> Code {
+        let mut c = self.asm.finish(true);
+        c.align_log2 = c.align_log2.max(4);
+        c
+    }
+}
+
+impl Emitter<'_> {
+    fn epilogue(&mut self, keep_flags: bool) -> bool {
+        if !self.framed {
+            return false;
+        }
+        let n = self.frame.size as i32;
+        if n > 0 {
+            if keep_flags {
+                self.asm.lea(Sz::Q, Reg::RSP, Mem::base(Reg::RSP, n));
+            } else {
+                self.asm.alu_imm(Alu::Add, Sz::Q, Reg::RSP, n);
+            }
+        }
+        for k in (0..self.frame.saved.len()).rev() {
+            self.asm.pop(Reg(self.frame.saved[k].0));
+        }
+        n > 0 && !keep_flags
+    }
+    fn incoming(&self, off: u32) -> i32 {
+        let below = if self.framed { self.frame.size + 8 * self.frame.saved.len() as u32 } else { 0 };
+        (below + 8 + off) as i32
+    }
+
+    fn slot_mem(&self, l: Loc) -> Mem {
+        match l {
+            Loc::Spill(k) => Mem::base(Reg::RSP, self.frame.spills[k as usize] as i32),
+            Loc::In(o) => Mem::base(Reg::RSP, self.incoming(o)),
+            Loc::Remat(k) => match self.f.remats[k as usize] {
+                Remat::Rodata { off, .. } => Mem::rodata(off),
+                r => panic!("{r:?} has no address"),
+            },
+            l => panic!("{l:?} is not in memory"),
+        }
+    }
+
+    fn fill(&mut self, d: Reg, m: Mem, bytes: u8, class: Class) {
+        if class == Class::Gpr {
+            return self.asm.mov(Sz::Q, d, m);
+        }
+        let (o, l) = match bytes {
+            4 => (vop::VMOVSS, L::X),
+            8 => (vop::VMOVSD, L::X),
+            n => (vop::VMOVUPS, vlen(n)),
+        };
+        self.asm.v2(o, l, d, m);
+    }
+    fn materialize(&mut self, d: Reg, k: u32, bytes: u8, flags_live: bool) {
+        match self.f.remats[k as usize] {
+            Remat::Int(0) if !flags_live => self.asm.zero(d),
+            Remat::Int(c) => self.asm.mov_imm(d, c),
+            Remat::Zero => self.asm.v3(vop::VXORPS, L::X, d, d, d),
+            Remat::Ones => self.asm.v3(vop::VPCMPEQD, vlen(bytes), d, d, d),
+            Remat::Rodata { off, load } => {
+                let n = match load {
+                    ConstLoad::Full => bytes,
+                    ConstLoad::Scalar32 => 4,
+                    ConstLoad::Scalar64 => 8,
+                };
+                self.fill(d, Mem::rodata(off), n, Class::Vec);
+            }
+            Remat::Global(g, o) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Global(g)), o as i64),
+            Remat::Func(g) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Func(g)), 0),
+            Remat::Slot(s, o) => {
+                let o = self.frame.slots[s as usize].unwrap() as i32 + o;
+                if o == 0 {
+                    self.asm.mov(Sz::Q, d, Reg::RSP);
+                } else {
+                    self.asm.lea(Sz::Q, d, Mem::base(Reg::RSP, o));
+                }
+            }
+        }
+    }
+    fn materialize_in_memory(&mut self, d: Loc, k: u32, bytes: u8) {
+        let m = self.slot_mem(d);
+        match self.f.remats[k as usize] {
+            Remat::Int(c) if c as i32 as i64 == c => self.asm.mov_store_imm(Sz::Q, m, c as i32),
+            Remat::Int(c) => {
+                self.asm.mov_store_imm(Sz::D, m, c as i32);
+                self.asm.mov_store_imm(Sz::D, m.offset(4), (c >> 32) as i32);
+            }
+            Remat::Zero | Remat::Ones => {
+                let c = if self.f.remats[k as usize] == Remat::Zero { 0 } else { -1 };
+                for o in (0..bytes.max(8) as i32).step_by(8) {
+                    self.asm.mov_store_imm(Sz::Q, m.offset(o), c);
+                }
+            }
+            Remat::Rodata { off, .. } => {
+                for o in (0..bytes as usize).step_by(4) {
+                    let at = off as usize + o;
+                    let c = i32::from_le_bytes(self.f.rodata.bytes[at..at + 4].try_into().unwrap());
+                    self.asm.mov_store_imm(Sz::D, m.offset(o as i32), c);
+                }
+            }
+            _ => {
+                let t = Reg::RAX;
+                self.extra_stack = self.extra_stack.max(8);
+                self.asm.push(t);
+                self.materialize_pushed(t, k);
+                self.asm.mov_store(Sz::Q, m.offset(8), t);
+                self.asm.pop(t);
+            }
+        }
+    }
+    fn materialize_pushed(&mut self, t: Reg, k: u32) {
+        match self.f.remats[k as usize] {
+            Remat::Slot(s, o) => {
+                let o = self.frame.slots[s as usize].unwrap() as i32 + o + 8;
+                self.asm.lea(Sz::Q, t, Mem::base(Reg::RSP, o));
+            }
+            _ => self.materialize(t, k, 8, true),
+        }
+    }
+
+    fn r(&self, k: usize) -> Reg {
+        match self.loc[k] {
+            Loc::Reg(r) => Reg(r.0),
+            l => panic!("operand {k} is in {l:?}, not in a register"),
+        }
+    }
+    fn operand(&self, k: usize) -> Rm {
+        match self.loc[k] {
+            Loc::Reg(r) => Rm::R(Reg(r.0)),
+            l => Rm::M(self.slot_mem(l)),
+        }
+    }
+    fn mem(&self, i: &MInst) -> Mem {
+        let base = if i.mbase == NO_OPND { None } else { Some(self.r(i.mbase as usize)) };
+        let index = if i.mindex == NO_OPND { None } else { Some(self.r(i.mindex as usize)) };
+        let build = |base: Option<Reg>, disp: i32| match (base, index) {
+            (Some(b), Some(x)) => {
+                let swap = i.mscale == 1 && disp == 0 && b.0 & 7 == 5 && x.0 & 7 != 5;
+                if swap { Mem::base_index(x, b, 1, 0) } else { Mem::base_index(b, x, i.mscale, disp) }
+            }
+            (Some(b), None) => Mem::base(b, disp),
+            (None, Some(x)) if i.mscale == 2 => Mem::base_index(x, x, 1, disp),
+            (None, Some(x)) => Mem::index(x, i.mscale, disp),
+            (None, None) => Mem::abs(disp),
+        };
+        let stack = |at: i32| {
+            debug_assert!(base.is_none());
+            build(Some(Reg::RSP), at + i.disp)
+        };
+        match i.msym {
+            MSym::None => build(base, i.disp),
+            MSym::Slot => stack(self.frame.slots[i.mtarget as usize].unwrap() as i32),
+            MSym::Out => stack(0),
+            MSym::Global if base.is_none() && index.is_none() => Mem::sym(Sym::Global(GlobalId(i.mtarget)), i.disp),
+            MSym::Global => build(base, i.disp).linked_sym(Sym::Global(GlobalId(i.mtarget))),
+        }
+    }
+    fn rm(&self, i: &MInst, k: usize) -> Rm {
+        if i.has(MInst::HAS_MEM) { Rm::M(self.mem(i)) } else { self.operand(k) }
+    }
+
+    fn tied(&mut self, i: &MInst) -> usize {
+        let nd = i.ndefs as usize;
+        let n = i.n();
+        let ops = self.f.opnds(i);
+        let t = tie(i, ops, &self.loc[..n]);
+        match t {
+            Tie::Same(k) => k,
+            Tie::Move(k) => {
+                let (d, a) = (self.r(0), self.r(nd + k));
+                if d.is_vec() {
+                    let l = vlen(self.f.vregs[ops[nd + k].v].bytes);
+                    self.asm.vmov(l, d, a);
+                } else if i.size == 4 && !i.has(MInst::HAS_MEM) && matches!(i.op, Op::Alu | Op::AddImm | Op::Add | Op::Imul | Op::ShiftImm | Op::ShiftCl | Op::Neg | Op::Not | Op::Bswap | Op::Cmov) {
+                    self.asm.mov(Sz::D, d, a);
+                } else {
+                    self.asm.mov(Sz::Q, d, a);
+                }
+                self.loc[nd + k] = self.loc[0];
+                k
+            }
+            Tie::Exchange(k) => {
+                let (ld, la) = (self.loc[0], self.loc[nd + k]);
+                self.asm.xchg(Sz::Q, self.r(0), self.r(nd + k));
+                for l in &mut self.loc[nd..n] {
+                    if *l == ld {
+                        *l = la;
+                    } else if *l == la {
+                        *l = ld;
+                    }
+                }
+                k
+            }
+        }
+    }
+
+    fn rm_tail(&self, i: &MInst, skip: usize) -> Rm {
         if i.has(MInst::HAS_MEM) {
             let shift = |k: u8| if k == NO_OPND { NO_OPND } else { k - skip as u8 };
             let j = MInst { mbase: shift(i.mbase), mindex: shift(i.mindex), ..*i };

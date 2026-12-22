@@ -1,6 +1,6 @@
 use super::*;
 use dream_a64::op::{self, LDR_W, LDR_X, LDRB, STP_X, STR_W, STR_X, STRB};
-use dream_a64::{Asm, Cond, Mem, Reg, Width::*, abi};
+use dream_a64::{Asm, Encode, Cond, Mem, Reg, Width::*, abi};
 use dream_ir::{Global, GlobalId};
 
 impl Case {

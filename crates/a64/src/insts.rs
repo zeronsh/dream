@@ -1,54 +1,63 @@
 use crate::abi::Reg;
-use crate::asm::Asm;
 use crate::imm;
 use crate::op::*;
 
-impl Asm {
+#[derive(Default)]
+pub struct Word(pub u32);
+impl Encode for Word {
+    #[inline(always)]
+    fn word(&mut self, w: u32) {
+        self.0 = w;
+    }
+}
+
+pub trait Encode {
+    fn word(&mut self, w: u32);
     #[inline]
-    pub fn alu(&mut self, o: Alu, w: Width, d: Reg, n: Reg, m: Reg) {
+    fn alu(&mut self, o: Alu, w: Width, d: Reg, n: Reg, m: Reg) {
         self.word(o.0 | w.sf() | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn alu_shift(&mut self, o: Alu, w: Width, d: Reg, n: Reg, m: Reg, shift: Shift, amount: u32) {
+    fn alu_shift(&mut self, o: Alu, w: Width, d: Reg, n: Reg, m: Reg, shift: Shift, amount: u32) {
         debug_assert!(amount < w.bits());
         self.word(o.0 | w.sf() | (shift as u32) << 22 | m.enc() << 16 | amount << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn alu_extend(&mut self, o: Alu, w: Width, d: Reg, n: Reg, m: Reg, extend: Extend, amount: u32) {
+    fn alu_extend(&mut self, o: Alu, w: Width, d: Reg, n: Reg, m: Reg, extend: Extend, amount: u32) {
         debug_assert!(amount <= 4 && o.0 & 0x1f00_0000 == 0x0b00_0000);
         self.word(o.0 | w.sf() | 1 << 21 | m.enc() << 16 | (extend as u32) << 13 | amount << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn alu_imm12(&mut self, o: Alu, w: Width, d: Reg, n: Reg, field: u32) {
+    fn alu_imm12(&mut self, o: Alu, w: Width, d: Reg, n: Reg, field: u32) {
         debug_assert!(field < 1 << 13);
         self.word(o.0 & 0x6000_0000 | 0x1100_0000 | w.sf() | field << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn logic_field(&mut self, o: Alu, w: Width, d: Reg, n: Reg, field: u32) {
+    fn logic_field(&mut self, o: Alu, w: Width, d: Reg, n: Reg, field: u32) {
         debug_assert!(field < 1 << 13);
         self.word(o.0 & 0x6000_0000 | 0x1200_0000 | w.sf() | field << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn mov(&mut self, w: Width, d: Reg, s: Reg) {
+    fn mov(&mut self, w: Width, d: Reg, s: Reg) {
         self.word(0x2a00_03e0 | w.sf() | s.enc() << 16 | d.enc());
     }
-    pub fn mov_sp(&mut self, d: Reg, s: Reg) {
+    fn mov_sp(&mut self, d: Reg, s: Reg) {
         self.word(0x9100_0000 | s.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn movz(&mut self, w: Width, d: Reg, v: u16, shift: u32) {
+    fn movz(&mut self, w: Width, d: Reg, v: u16, shift: u32) {
         self.word(0x5280_0000 | w.sf() | shift / 16 << 21 | (v as u32) << 5 | d.enc());
     }
     #[inline]
-    pub fn movn(&mut self, w: Width, d: Reg, v: u16, shift: u32) {
+    fn movn(&mut self, w: Width, d: Reg, v: u16, shift: u32) {
         self.word(0x1280_0000 | w.sf() | shift / 16 << 21 | (v as u32) << 5 | d.enc());
     }
     #[inline]
-    pub fn movk(&mut self, w: Width, d: Reg, v: u16, shift: u32) {
+    fn movk(&mut self, w: Width, d: Reg, v: u16, shift: u32) {
         self.word(0x7280_0000 | w.sf() | shift / 16 << 21 | (v as u32) << 5 | d.enc());
     }
     #[inline]
-    pub fn mov_imm(&mut self, d: Reg, v: u64) {
+    fn mov_imm(&mut self, d: Reg, v: u64) {
         if v <= 0xffff {
             return self.movz(Width::W, d, v as u16, 0);
         }
@@ -88,69 +97,69 @@ impl Asm {
     }
 
     #[inline]
-    pub fn wide3(&mut self, o: Wide3, d: Reg, n: Reg, m: Reg) {
+    fn wide3(&mut self, o: Wide3, d: Reg, n: Reg, m: Reg) {
         self.word(o.0 | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn mul4(&mut self, o: Mul4, w: Width, d: Reg, n: Reg, m: Reg, a: Reg) {
+    fn mul4(&mut self, o: Mul4, w: Width, d: Reg, n: Reg, m: Reg, a: Reg) {
         self.word(o.0 | w.sf() | m.enc() << 16 | a.enc() << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn alu2(&mut self, o: Alu2, w: Width, d: Reg, n: Reg) {
+    fn alu2(&mut self, o: Alu2, w: Width, d: Reg, n: Reg) {
         self.word(o.0 | w.sf() | n.enc() << 5 | d.enc());
     }
-    pub fn rev(&mut self, w: Width, d: Reg, n: Reg) {
+    fn rev(&mut self, w: Width, d: Reg, n: Reg) {
         self.word(0x5ac0_0800 | w.sf() | (w as u32) << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn bits(&mut self, o: Bits, w: Width, d: Reg, n: Reg, rotate: u32, last: u32) {
+    fn bits(&mut self, o: Bits, w: Width, d: Reg, n: Reg, rotate: u32, last: u32) {
         debug_assert!(rotate < w.bits() && last < w.bits());
         self.word(o.0 | w.sf() | (w as u32) << 22 | rotate << 16 | last << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn lsl(&mut self, w: Width, d: Reg, n: Reg, by: u32) {
+    fn lsl(&mut self, w: Width, d: Reg, n: Reg, by: u32) {
         self.bits(UBFM, w, d, n, w.bits().wrapping_sub(by) & (w.bits() - 1), w.bits() - 1 - by);
     }
     #[inline]
-    pub fn lsr(&mut self, w: Width, d: Reg, n: Reg, by: u32) {
+    fn lsr(&mut self, w: Width, d: Reg, n: Reg, by: u32) {
         self.bits(UBFM, w, d, n, by, w.bits() - 1);
     }
     #[inline]
-    pub fn asr(&mut self, w: Width, d: Reg, n: Reg, by: u32) {
+    fn asr(&mut self, w: Width, d: Reg, n: Reg, by: u32) {
         self.bits(SBFM, w, d, n, by, w.bits() - 1);
     }
     #[inline]
-    pub fn field(&mut self, o: Bits, w: Width, d: Reg, n: Reg, at: u32, len: u32) {
+    fn field(&mut self, o: Bits, w: Width, d: Reg, n: Reg, at: u32, len: u32) {
         self.bits(o, w, d, n, at, at + len - 1);
     }
     #[inline]
-    pub fn insert_bits(&mut self, w: Width, d: Reg, n: Reg, at: u32, len: u32) {
+    fn insert_bits(&mut self, w: Width, d: Reg, n: Reg, at: u32, len: u32) {
         self.bits(BFM, w, d, n, w.bits().wrapping_sub(at) & (w.bits() - 1), len - 1);
     }
     #[inline]
-    pub fn extr(&mut self, w: Width, d: Reg, n: Reg, m: Reg, by: u32) {
+    fn extr(&mut self, w: Width, d: Reg, n: Reg, m: Reg, by: u32) {
         self.word(0x1380_0000 | w.sf() | (w as u32) << 22 | m.enc() << 16 | by << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn sel(&mut self, o: Sel, w: Width, d: Reg, n: Reg, m: Reg, c: Cond) {
+    fn sel(&mut self, o: Sel, w: Width, d: Reg, n: Reg, m: Reg, c: Cond) {
         self.word(o.0 | w.sf() | m.enc() << 16 | (c as u32) << 12 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn cset(&mut self, d: Reg, c: Cond) {
+    fn cset(&mut self, d: Reg, c: Cond) {
         self.sel(CSINC, Width::W, d, Reg::ZR, Reg::ZR, c.negate());
     }
     #[inline]
-    pub fn ccmp(&mut self, o: Ccmp, w: Width, n: Reg, m: Reg, flags: u32, c: Cond) {
+    fn ccmp(&mut self, o: Ccmp, w: Width, n: Reg, m: Reg, flags: u32, c: Cond) {
         self.word(o.0 | w.sf() | m.enc() << 16 | (c as u32) << 12 | n.enc() << 5 | flags);
     }
     #[inline]
-    pub fn ccmp_imm(&mut self, o: Ccmp, w: Width, n: Reg, v: u32, flags: u32, c: Cond) {
+    fn ccmp_imm(&mut self, o: Ccmp, w: Width, n: Reg, v: u32, flags: u32, c: Cond) {
         debug_assert!(v < 32);
         self.word(o.0 | w.sf() | v << 16 | (c as u32) << 12 | 1 << 11 | n.enc() << 5 | flags);
     }
 
     #[inline]
-    pub fn load(&mut self, a: Access, t: Reg, m: Mem) {
+    fn load(&mut self, a: Access, t: Reg, m: Mem) {
         let w = 0x3800_0000 | a.0 | t.enc();
         let near = |off: i32| {
             debug_assert!((-256..256).contains(&off), "offset {off} does not fit");
@@ -165,11 +174,11 @@ impl Asm {
         });
     }
     #[inline]
-    pub fn store(&mut self, a: Access, t: Reg, m: Mem) {
+    fn store(&mut self, a: Access, t: Reg, m: Mem) {
         self.load(a, t, m);
     }
     #[inline]
-    pub fn pair(&mut self, p: Pair, t: Reg, u: Reg, m: Mem) {
+    fn pair(&mut self, p: Pair, t: Reg, u: Reg, m: Mem) {
         let (b, off, mode) = match m {
             Mem::Off(b, off) => (b, off, 0x0100_0000),
             Mem::Post(b, off) => (b, off, 0x0080_0000),
@@ -180,106 +189,106 @@ impl Asm {
         debug_assert!(k << p.log2() == off && (-64..64).contains(&k), "offset {off} does not fit");
         self.word(p.0 | mode | (k as u32 & 0x7f) << 15 | u.enc() << 10 | b.enc() << 5 | t.enc());
     }
-    pub fn prefetch(&mut self, hint: u32, m: Mem) {
+    fn prefetch(&mut self, hint: u32, m: Mem) {
         self.load(PRFM, Reg(hint as u8), m);
     }
 
     #[inline]
-    pub fn rmw(&mut self, o: Rmw, log2: u32, acquire: bool, release: bool, s: Reg, t: Reg, b: Reg) {
+    fn rmw(&mut self, o: Rmw, log2: u32, acquire: bool, release: bool, s: Reg, t: Reg, b: Reg) {
         self.word(o.0 | log2 << 30 | (acquire as u32) << 23 | (release as u32) << 22 | s.enc() << 16 | b.enc() << 5 | t.enc());
     }
     #[inline]
-    pub fn cas(&mut self, log2: u32, acquire: bool, release: bool, s: Reg, t: Reg, b: Reg) {
+    fn cas(&mut self, log2: u32, acquire: bool, release: bool, s: Reg, t: Reg, b: Reg) {
         self.word(0x08a0_7c00 | log2 << 30 | (acquire as u32) << 22 | (release as u32) << 15 | s.enc() << 16 | b.enc() << 5 | t.enc());
     }
-    pub fn casp(&mut self, w: Width, acquire: bool, release: bool, s: Reg, t: Reg, b: Reg) {
+    fn casp(&mut self, w: Width, acquire: bool, release: bool, s: Reg, t: Reg, b: Reg) {
         debug_assert!(s.0 & 1 == 0 && t.0 & 1 == 0);
         self.word(0x0820_7c00 | (w as u32) << 30 | (acquire as u32) << 22 | (release as u32) << 15 | s.enc() << 16 | b.enc() << 5 | t.enc());
     }
     #[inline]
-    pub fn sync(&mut self, o: Sync, log2: u32, t: Reg, b: Reg) {
+    fn sync(&mut self, o: Sync, log2: u32, t: Reg, b: Reg) {
         self.word(o.0 | log2 << 30 | b.enc() << 5 | t.enc());
     }
-    pub fn store_exclusive(&mut self, o: StoreX, log2: u32, status: Reg, t: Reg, b: Reg) {
+    fn store_exclusive(&mut self, o: StoreX, log2: u32, status: Reg, t: Reg, b: Reg) {
         self.word(o.0 | log2 << 30 | status.enc() << 16 | b.enc() << 5 | t.enc());
     }
-    pub fn barrier(&mut self, b: Barrier) {
+    fn barrier(&mut self, b: Barrier) {
         self.word(b.0);
     }
 
-    pub fn br(&mut self, r: Reg) {
+    fn br(&mut self, r: Reg) {
         self.word(0xd61f_0000 | r.enc() << 5);
     }
-    pub fn blr(&mut self, r: Reg) {
+    fn blr(&mut self, r: Reg) {
         self.word(0xd63f_0000 | r.enc() << 5);
     }
-    pub fn ret(&mut self) {
+    fn ret(&mut self) {
         self.word(0xd65f_03c0);
     }
-    pub fn brk(&mut self, v: u32) {
+    fn brk(&mut self, v: u32) {
         debug_assert!(v < 1 << 16);
         self.word(0xd420_0000 | v << 5);
     }
-    pub fn svc(&mut self, v: u32) {
+    fn svc(&mut self, v: u32) {
         self.word(0xd400_0001 | v << 5);
     }
-    pub fn nop(&mut self) {
+    fn nop(&mut self) {
         self.word(0xd503_201f);
     }
-    pub fn yield_(&mut self) {
+    fn yield_(&mut self) {
         self.word(0xd503_203f);
     }
-    pub fn mrs(&mut self, d: Reg, s: SysReg) {
+    fn mrs(&mut self, d: Reg, s: SysReg) {
         self.word(0xd520_0000 | s.0 | d.enc());
     }
-    pub fn msr(&mut self, s: SysReg, r: Reg) {
+    fn msr(&mut self, s: SysReg, r: Reg) {
         self.word(0xd500_0000 | s.0 | r.enc());
     }
 
     #[inline]
-    pub fn fp3(&mut self, o: Fp3, double: bool, d: Reg, n: Reg, m: Reg) {
+    fn fp3(&mut self, o: Fp3, double: bool, d: Reg, n: Reg, m: Reg) {
         self.word(o.0 | (double as u32) << 22 | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn fp2(&mut self, o: Fp2, double: bool, d: Reg, n: Reg) {
+    fn fp2(&mut self, o: Fp2, double: bool, d: Reg, n: Reg) {
         self.word(o.0 | (double as u32) << 22 | n.enc() << 5 | d.enc());
     }
-    pub fn fcvt_from_half(&mut self, double: bool, d: Reg, n: Reg) {
+    fn fcvt_from_half(&mut self, double: bool, d: Reg, n: Reg) {
         self.word(0x1ee2_4000 | (double as u32) << 15 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn fp4(&mut self, o: Fp4, double: bool, d: Reg, n: Reg, m: Reg, a: Reg) {
+    fn fp4(&mut self, o: Fp4, double: bool, d: Reg, n: Reg, m: Reg, a: Reg) {
         self.word(o.0 | (double as u32) << 22 | m.enc() << 16 | a.enc() << 10 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn fcmp(&mut self, double: bool, n: Reg, m: Reg) {
+    fn fcmp(&mut self, double: bool, n: Reg, m: Reg) {
         self.word(0x1e20_2000 | (double as u32) << 22 | m.enc() << 16 | n.enc() << 5);
     }
     #[inline]
-    pub fn fcmp_zero(&mut self, double: bool, n: Reg) {
+    fn fcmp_zero(&mut self, double: bool, n: Reg) {
         self.word(0x1e20_2008 | (double as u32) << 22 | n.enc() << 5);
     }
-    pub fn fccmp(&mut self, double: bool, n: Reg, m: Reg, flags: u32, c: Cond) {
+    fn fccmp(&mut self, double: bool, n: Reg, m: Reg, flags: u32, c: Cond) {
         self.word(0x1e20_0400 | (double as u32) << 22 | m.enc() << 16 | (c as u32) << 12 | n.enc() << 5 | flags);
     }
     #[inline]
-    pub fn fcsel(&mut self, double: bool, d: Reg, n: Reg, m: Reg, c: Cond) {
+    fn fcsel(&mut self, double: bool, d: Reg, n: Reg, m: Reg, c: Cond) {
         self.word(FCSEL.0 | (double as u32) << 22 | m.enc() << 16 | (c as u32) << 12 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn fmov_imm(&mut self, double: bool, d: Reg, field: u32) {
+    fn fmov_imm(&mut self, double: bool, d: Reg, field: u32) {
         self.word(0x1e20_1000 | (double as u32) << 22 | field << 13 | d.enc());
     }
     #[inline]
-    pub fn to_int(&mut self, o: ToInt, w: Width, double: bool, d: Reg, n: Reg) {
+    fn to_int(&mut self, o: ToInt, w: Width, double: bool, d: Reg, n: Reg) {
         self.word(o.0 | w.sf() | (double as u32) << 22 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn from_int(&mut self, o: FromInt, w: Width, double: bool, d: Reg, n: Reg) {
+    fn from_int(&mut self, o: FromInt, w: Width, double: bool, d: Reg, n: Reg) {
         self.word(o.0 | w.sf() | (double as u32) << 22 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn fmov(&mut self, w: Width, d: Reg, s: Reg) {
+    fn fmov(&mut self, w: Width, d: Reg, s: Reg) {
         let wide = w.sf() | (w as u32) << 22;
         match (d.is_vec(), s.is_vec()) {
             (true, false) => self.word(0x1e27_0000 | wide | s.enc() << 5 | d.enc()),
@@ -290,11 +299,11 @@ impl Asm {
     }
 
     #[inline]
-    pub fn v3(&mut self, o: Vec3, arr: Arr, d: Reg, n: Reg, m: Reg) {
+    fn v3(&mut self, o: Vec3, arr: Arr, d: Reg, n: Reg, m: Reg) {
         self.word(lanes(o.0, o.1, arr) | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn v2(&mut self, o: Vec2, arr: Arr, d: Reg, n: Reg) {
+    fn v2(&mut self, o: Vec2, arr: Arr, d: Reg, n: Reg) {
         let mut w = lanes(o.0, o.1, arr);
         if matches!(o, FCVTN | FCVTL) {
             w = o.0 | arr.q() | (arr.size() - 1) << 22;
@@ -304,94 +313,94 @@ impl Asm {
         self.word(w | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn s3(&mut self, o: Vec3, lane_log2: u32, d: Reg, n: Reg, m: Reg) {
+    fn s3(&mut self, o: Vec3, lane_log2: u32, d: Reg, n: Reg, m: Reg) {
         self.word(lanes(o.0, o.1, Arr::new(lane_log2, true)) | 1 << 28 | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn s2(&mut self, o: Vec2, lane_log2: u32, d: Reg, n: Reg) {
+    fn s2(&mut self, o: Vec2, lane_log2: u32, d: Reg, n: Reg) {
         self.word(lanes(o.0, o.1, Arr::new(lane_log2, true)) | 1 << 28 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn vmov(&mut self, d: Reg, s: Reg) {
+    fn vmov(&mut self, d: Reg, s: Reg) {
         self.word(0x4ea0_1c00 | s.enc() << 16 | s.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn across(&mut self, o: Across, arr: Arr, d: Reg, n: Reg) {
+    fn across(&mut self, o: Across, arr: Arr, d: Reg, n: Reg) {
         self.word(o.0 | arr.q() | arr.size() << 22 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn across_float(&mut self, o: AcrossFloat, d: Reg, n: Reg) {
+    fn across_float(&mut self, o: AcrossFloat, d: Reg, n: Reg) {
         self.word(o.0 | Arr::S4.q() | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn long3(&mut self, o: Long3, narrow: Arr, d: Reg, n: Reg, m: Reg) {
+    fn long3(&mut self, o: Long3, narrow: Arr, d: Reg, n: Reg, m: Reg) {
         self.word(o.0 | narrow.q() | narrow.size() << 22 | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn v_shl(&mut self, o: ShiftLeft, arr: Arr, d: Reg, n: Reg, by: u32) {
+    fn v_shl(&mut self, o: ShiftLeft, arr: Arr, d: Reg, n: Reg, by: u32) {
         let bits = 8 << arr.size();
         debug_assert!(by < bits);
         self.word(o.0 | arr.q() | (bits + by) << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn v_shr(&mut self, o: ShiftRight, arr: Arr, d: Reg, n: Reg, by: u32) {
+    fn v_shr(&mut self, o: ShiftRight, arr: Arr, d: Reg, n: Reg, by: u32) {
         let bits = 8 << arr.size();
         debug_assert!((1..=bits).contains(&by));
         self.word(o.0 | arr.q() | (2 * bits - by) << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn permute(&mut self, o: Permute, arr: Arr, d: Reg, n: Reg, m: Reg) {
+    fn permute(&mut self, o: Permute, arr: Arr, d: Reg, n: Reg, m: Reg) {
         self.word(o.0 | arr.q() | arr.size() << 22 | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn ext(&mut self, full: bool, d: Reg, n: Reg, m: Reg, first: u32) {
+    fn ext(&mut self, full: bool, d: Reg, n: Reg, m: Reg, first: u32) {
         debug_assert!(first < if full { 16 } else { 8 });
         self.word(0x2e00_0000 | (full as u32) << 30 | m.enc() << 16 | first << 11 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn tbl(&mut self, full: bool, keep: bool, d: Reg, first: Reg, tables: u32, m: Reg) {
+    fn tbl(&mut self, full: bool, keep: bool, d: Reg, first: Reg, tables: u32, m: Reg) {
         debug_assert!((1..=4).contains(&tables));
         self.word(0x0e00_0000 | (full as u32) << 30 | m.enc() << 16 | (tables - 1) << 13 | (keep as u32) << 12 | first.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn dup(&mut self, arr: Arr, d: Reg, s: Reg) {
+    fn dup(&mut self, arr: Arr, d: Reg, s: Reg) {
         let form = if s.is_vec() { 0x0e00_0400 } else { 0x0e00_0c00 };
         self.word(form | arr.q() | 1 << (16 + arr.size()) | s.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn dup_lane(&mut self, arr: Arr, d: Reg, n: Reg, lane: u32) {
+    fn dup_lane(&mut self, arr: Arr, d: Reg, n: Reg, lane: u32) {
         self.word(0x0e00_0400 | arr.q() | pick(arr.size(), lane) << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn s_dup_lane(&mut self, lane_log2: u32, d: Reg, n: Reg, lane: u32) {
+    fn s_dup_lane(&mut self, lane_log2: u32, d: Reg, n: Reg, lane: u32) {
         self.word(0x5e00_0400 | pick(lane_log2, lane) << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn umov(&mut self, lane_log2: u32, d: Reg, n: Reg, lane: u32) {
+    fn umov(&mut self, lane_log2: u32, d: Reg, n: Reg, lane: u32) {
         self.word(0x0e00_3c00 | ((lane_log2 == 3) as u32) << 30 | pick(lane_log2, lane) << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn smov(&mut self, w: Width, lane_log2: u32, d: Reg, n: Reg, lane: u32) {
+    fn smov(&mut self, w: Width, lane_log2: u32, d: Reg, n: Reg, lane: u32) {
         self.word(0x0e00_2c00 | (w as u32) << 30 | pick(lane_log2, lane) << 16 | n.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn ins(&mut self, lane_log2: u32, d: Reg, lane: u32, s: Reg) {
+    fn ins(&mut self, lane_log2: u32, d: Reg, lane: u32, s: Reg) {
         self.word(0x4e00_1c00 | pick(lane_log2, lane) << 16 | s.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn ins_lane(&mut self, lane_log2: u32, d: Reg, lane: u32, s: Reg, from: u32) {
+    fn ins_lane(&mut self, lane_log2: u32, d: Reg, lane: u32, s: Reg, from: u32) {
         self.word(0x6e00_0400 | pick(lane_log2, lane) << 16 | (from << lane_log2) << 11 | s.enc() << 5 | d.enc());
     }
     #[inline]
-    pub fn movi(&mut self, full: bool, d: Reg, m: imm::Modified) {
+    fn movi(&mut self, full: bool, d: Reg, m: imm::Modified) {
         let high = m.byte as u32 >> 5;
         self.word(0x0f00_0400 | (full as u32) << 30 | (m.invert as u32) << 29 | high << 16 | m.mode << 12 | (m.byte as u32 & 31) << 5 | d.enc());
     }
-    pub fn v_fmov_imm(&mut self, arr: Arr, d: Reg, field: u32) {
+    fn v_fmov_imm(&mut self, arr: Arr, d: Reg, field: u32) {
         let double = (arr.size() == 3) as u32;
         self.word(0x0f00_f400 | arr.q() | double << 29 | (field >> 5) << 16 | (field & 31) << 5 | d.enc());
     }
-    pub fn by_lane(&mut self, o: ByLane, arr: Arr, d: Reg, n: Reg, m: Reg, lane: u32) {
+    fn by_lane(&mut self, o: ByLane, arr: Arr, d: Reg, n: Reg, m: Reg, lane: u32) {
         let size = arr.size();
         let (field, room) = match (o.1, size) {
             (Lanes::Float, 1) => (0, 4),
@@ -407,16 +416,16 @@ impl Asm {
         };
         self.word(o.0 | arr.q() | field | index | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
-    pub fn crypto2(&mut self, o: Crypto2, d: Reg, n: Reg) {
+    fn crypto2(&mut self, o: Crypto2, d: Reg, n: Reg) {
         self.word(o.0 | n.enc() << 5 | d.enc());
     }
-    pub fn crypto3(&mut self, o: Crypto3, d: Reg, n: Reg, m: Reg) {
+    fn crypto3(&mut self, o: Crypto3, d: Reg, n: Reg, m: Reg) {
         self.word(o.0 | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
-    pub fn multi(&mut self, o: Multi, arr: Arr, first: Reg, b: Reg, post: Option<Reg>) {
+    fn multi(&mut self, o: Multi, arr: Arr, first: Reg, b: Reg, post: Option<Reg>) {
         self.word(o.0 | arr.q() | arr.size() << 10 | advance(post) | b.enc() << 5 | first.enc());
     }
-    pub fn one_lane(&mut self, o: OneLane, lane_log2: u32, t: Reg, lane: u32, b: Reg, post: Option<Reg>) {
+    fn one_lane(&mut self, o: OneLane, lane_log2: u32, t: Reg, lane: u32, b: Reg, post: Option<Reg>) {
         let (form, index) = match lane_log2 {
             0 => (0, lane),
             1 => (0x4000, lane << 1),

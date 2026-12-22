@@ -1,5 +1,6 @@
 use crate::abi::{Reg, STACK_PAGE, TRAP};
 use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget};
+use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
 use dream_ir::{Sym, TrapCode};
@@ -51,6 +52,20 @@ pub struct Asm {
     pub lines: Vec<(u32, Span)>,
 }
 
+impl Encode for Asm {
+    #[inline(always)]
+    fn word(&mut self, w: u32) {
+        if self.buf.len() >= self.limit {
+            self.make_room(1);
+        }
+        unsafe {
+            let n = self.buf.len();
+            *self.buf.as_mut_ptr().add(n) = w;
+            self.buf.set_len(n + 1);
+        }
+    }
+}
+
 impl Asm {
     pub fn new() -> Asm {
         Asm { deadline: NEVER, ..Asm::default() }
@@ -67,17 +82,6 @@ impl Asm {
         self.lines.clear();
     }
 
-    #[inline(always)]
-    pub fn word(&mut self, w: u32) {
-        if self.buf.len() >= self.limit {
-            self.make_room(1);
-        }
-        unsafe {
-            let n = self.buf.len();
-            *self.buf.as_mut_ptr().add(n) = w;
-            self.buf.set_len(n + 1);
-        }
-    }
     #[cold]
     #[inline(never)]
     fn make_room(&mut self, words: usize) {

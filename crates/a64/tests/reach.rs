@@ -3,7 +3,7 @@ use common::Rng;
 use dream_a64::decode::{Arg, Decoded, Offset, decode};
 use dream_a64::obj::{Code, Label};
 use dream_a64::op::*;
-use dream_a64::{Asm, Reg};
+use dream_a64::{Asm, Encode, Reg};
 use std::collections::HashMap;
 
 const END: u32 = 0xffff;

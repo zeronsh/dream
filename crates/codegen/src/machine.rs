@@ -1,7 +1,11 @@
+use crate::emit::Assembler;
+use crate::frame::Frame;
 use crate::mir::MInst;
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Param, Type};
+use std::cell::RefCell;
 use std::fmt::Debug;
+use std::thread::LocalKey;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 pub struct Reg(pub u8);
@@ -95,6 +99,7 @@ pub struct Effects {
 pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     type Op: Operation;
     type Vop: Copy + PartialEq + Debug + Default;
+    type Asm: Assembler;
     const REGS: usize;
     const GPRS: RegSet;
     const VECS: RegSet;
@@ -108,6 +113,10 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const COPY_TEMP: Reg;
     const TAIL_TARGET: Reg;
     const PRESSURE: [u32; 2];
+    const RETURN_ADDRESS: u32;
+    fn idle() -> &'static LocalKey<RefCell<Self::Asm>>;
+    fn frame_size(locals: u32, align: u32, saved: u32) -> u32;
+    fn frame_bytes(frame: &Frame) -> u32;
     fn name(r: Reg) -> String;
     fn args(params: &[Param]) -> Assignment;
     fn rets(tys: &[Type]) -> Assignment;

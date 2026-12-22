@@ -1,0 +1,213 @@
+use crate::flow::Flow;
+use crate::frame::{self, Frame};
+use crate::layout::{FrameState, Layout, NONE, Node, Terminal, layout};
+use crate::mir::*;
+use crate::resolve::{Allocation, Loc, Step};
+use dream_base::Span;
+use dream_cpu::Cpu;
+use dream_ir::{FuncId, TrapCode};
+use dream_obj::{Code, Label};
+
+pub trait Assembler: 'static {
+    fn clear(&mut self);
+    fn labels(&mut self, n: usize) -> Label;
+    fn label(&mut self) -> Label;
+    fn bind(&mut self, l: Label);
+    fn jump(&mut self, l: Label);
+    fn line(&mut self, span: Span);
+    fn trap(&mut self, code: TrapCode, span: Span);
+    fn align(&mut self, log2: u8);
+    fn align_loop(&mut self, log2: u8, end: Label);
+    fn mark_prologue(&mut self);
+    fn mark_frame(&mut self, framed: bool);
+}
+
+pub struct Emitter<'a, M: Machine> {
+    pub f: &'a MFunc<M>,
+    pub a: &'a Allocation,
+    pub cpu: &'a Cpu,
+    pub asm: &'a mut M::Asm,
+    pub frame: Frame,
+    blocks: Label,
+    trap_labels: Vec<Label>,
+    trap_of: Vec<u32>,
+    trap_list: Vec<u32>,
+    pub framed: bool,
+    pub loc: [Loc; 24],
+    pub callees: Vec<FuncId>,
+    pub indirect: bool,
+    pub extra_stack: u32,
+}
+
+pub trait Emit<M: Machine> {
+    fn begin(&mut self);
+    fn prologue(&mut self);
+    fn steps(&mut self, steps: &[Step], flags_live: bool);
+    fn inst(&mut self, i: &MInst<M>);
+    fn branch(&mut self, last: &MInst<M>, t: u32, e: u32, next: Option<u32>);
+    fn table(&mut self, x: Reg, targets: Vec<Label>);
+    fn finish(&mut self) -> Code;
+}
+
+pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut M::Asm) -> Code
+where
+    for<'a> Emitter<'a, M>: Emit<M>,
+{
+    let (written, needs) = frame::demands(f, a);
+    let frame = Frame::plan(f, a, written);
+    let lay = layout(f, fl, a, &needs);
+    asm.clear();
+    let blocks = asm.labels(lay.nodes.len());
+    let mut e = Emitter {
+        f,
+        a,
+        cpu,
+        asm,
+        frame,
+        blocks,
+        trap_labels: vec![],
+        trap_of: vec![u32::MAX; f.traps.len()],
+        trap_list: vec![],
+        framed: false,
+        loc: [Loc::None; 24],
+        callees: vec![],
+        indirect: false,
+        extra_stack: 0,
+    };
+    e.begin();
+    e.run(&lay);
+    let mut c = e.finish();
+    let below = M::frame_bytes(&e.frame);
+    c.frame_size = M::RETURN_ADDRESS + below + e.extra_stack;
+    c.slots = e.frame.slots.iter().map(|at| at.map(|at| at as i32 - below as i32)).collect();
+    c.callees = e.callees;
+    c.callees.sort();
+    c.callees.dedup();
+    c.has_indirect_calls = e.indirect;
+    c.clobbers = written.inter(M::CALLER_SAVED).0;
+    c
+}
+
+impl<M: Machine> Emitter<'_, M>
+where
+    Self: Emit<M>,
+{
+    fn run(&mut self, lay: &Layout) {
+        let mut ends: Vec<(u32, Label)> = vec![];
+        let mut unframed = false;
+        for k in 0..lay.order.len() {
+            let n = lay.order[k];
+            let node = &lay.nodes[n as usize];
+            let next = lay.order.get(k + 1).copied();
+            if node.align {
+                let log2 = self.cpu.align_loop.trailing_zeros() as u8;
+                if node.repeats == NONE {
+                    self.asm.align(log2);
+                } else {
+                    let end = self.asm.label();
+                    self.asm.align_loop(log2, end);
+                    ends.push((node.repeats, end));
+                }
+            }
+            self.asm.bind(self.label(n));
+            if (node.frame == FrameState::None) != unframed {
+                unframed = !unframed;
+                self.asm.mark_frame(!unframed);
+            }
+            self.framed = node.frame == FrameState::Built;
+            if node.frame == FrameState::Starts {
+                self.asm.mark_prologue();
+                self.prologue();
+                self.framed = true;
+            }
+            self.node(node, next, lay);
+            for (_, end) in ends.extract_if(.., |x| x.0 == k as u32) {
+                self.asm.bind(end);
+            }
+        }
+        for k in 0..self.trap_list.len() {
+            let (code, span) = self.f.traps[self.trap_list[k] as usize];
+            self.asm.bind(self.trap_labels[k]);
+            self.asm.trap(code, span);
+        }
+    }
+    pub fn label(&self, n: u32) -> Label {
+        Label(self.blocks.0 + n)
+    }
+    pub fn trap_label(&mut self, t: u32) -> Label {
+        if self.trap_of[t as usize] == u32::MAX {
+            let key = self.f.traps[t as usize];
+            let k = self.trap_list.iter().position(|&x| self.f.traps[x as usize] == key).unwrap_or_else(|| {
+                self.trap_list.push(t);
+                let l = self.asm.label();
+                self.trap_labels.push(l);
+                self.trap_list.len() - 1
+            });
+            self.trap_of[t as usize] = k as u32;
+        }
+        self.trap_labels[self.trap_of[t as usize] as usize]
+    }
+
+    fn node(&mut self, node: &Node, next: Option<u32>, lay: &Layout) {
+        let (f, a) = (self.f, self.a);
+        if let Some(e) = node.enter {
+            self.steps(a.edge(e), false);
+        }
+        if let Some(b) = node.block {
+            let d = &f.blocks[b];
+            let mut at = a.before.partition_point(|x| x.0 < d.insts.start);
+            for i in d.insts.clone() {
+                let ins = &f.insts[i as usize];
+                while at < a.before.len() && a.before[at].0 == i {
+                    let (_, from, to) = a.before[at];
+                    self.steps(&a.steps[from as usize..to as usize], ins.reads_flags());
+                    at += 1;
+                }
+                if ins.at != u32::MAX {
+                    self.asm.line(f.spans[ins.at as usize]);
+                }
+                if ins.op == M::Op::JMP || ins.op == M::Op::JCC || ins.op == M::Op::TABLE {
+                    break;
+                }
+                let n = ins.n();
+                if n <= self.loc.len() {
+                    self.loc[..n].copy_from_slice(&a.loc[ins.range()]);
+                }
+                self.inst(ins);
+            }
+        }
+        if let Some(e) = node.leave {
+            self.steps(a.edge(e), false);
+        }
+        let last = || &f.insts[f.blocks[node.block.unwrap()].insts.end as usize - 1];
+        match node.term {
+            Terminal::None => {}
+            Terminal::Jump(t) => self.jump(t, next),
+            Terminal::Branch(t, e) if t == e => self.jump(t, next),
+            Terminal::Branch(t, e) => {
+                let ins = last();
+                self.loc[..ins.n()].copy_from_slice(&a.loc[ins.range()]);
+                self.branch(ins, t, e, next);
+            }
+            Terminal::Table => {
+                let Loc::Reg(x) = a.loc[last().ops as usize] else { unreachable!() };
+                let targets: Vec<Label> = f.blocks[node.block.unwrap()].succs.range().map(|s| self.label(lay.target[s])).collect();
+                self.table(x, targets);
+            }
+        }
+    }
+    pub fn jump(&mut self, t: u32, next: Option<u32>) {
+        if next != Some(t) {
+            self.asm.jump(self.label(t));
+        }
+    }
+
+    pub fn load_tail(&mut self, i: &MInst<M>) -> usize {
+        let r = i.range();
+        let skipped = i.n().saturating_sub(self.loc.len());
+        if skipped > 0 {
+            self.loc.copy_from_slice(&self.a.loc[r.start + skipped..r.end]);
+        }
+        skipped
+    }
+}

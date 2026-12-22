@@ -10,7 +10,7 @@ use crate::machine::*;
 use crate::regs::*;
 use dream_a64::abi::{self, Assigner, CTX, SAVED_PAIRS, THREAD};
 use dream_a64::op::*;
-use dream_a64::{Asm, imm};
+use dream_a64::{Asm, Encode, imm};
 use dream_base::{List, Span};
 use dream_ir::*;
 use dream_obj::{Code, Label, Os};

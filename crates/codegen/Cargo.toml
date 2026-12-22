@@ -9,12 +9,12 @@ arm = []
 dream-base.workspace = true
 dream-cpu.workspace = true
 dream-ir.workspace = true
+dream-obj.workspace = true
 dream-x64.workspace = true
 [dev-dependencies]
 dream-validate.workspace = true
 dream-interp.workspace = true
 dream-fast.workspace = true
-dream-obj.workspace = true
 dream-opt.workspace = true
 [lints]
 workspace = true

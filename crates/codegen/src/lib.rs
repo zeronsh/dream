@@ -1,6 +1,7 @@
 mod check;
 mod color;
 mod dump;
+mod emit;
 mod expand;
 mod flow;
 mod frame;
@@ -21,11 +22,9 @@ pub use expand::expand;
 
 use dream_cpu::{Cpu, Features};
 use dream_ir::{FuncId, Function, Module};
-use dream_x64::asm::Asm;
-use dream_x64::obj::Code;
-use std::cell::RefCell;
+use dream_obj::Code;
 use machine::Machine;
-use x64::{MFunc, X64, emit, timing::USED};
+use x64::{MFunc, X64, timing::USED};
 
 pub use timing::LoopEstimate;
 
@@ -41,7 +40,6 @@ impl Default for Ctx<'_> {
     }
 }
 
-thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
 const SHRINK_LIMIT: u32 = 6;
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
@@ -51,7 +49,7 @@ pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
     let Selected { f: mf, fl, live, pressure } = select(m, f, cx);
     let wanted = spill::callee_saved_wanted(&mf, &pressure);
     let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
-    ASM.with_borrow_mut(|asm| emit::emit(&mf, &fl, &allocation, cx.cpu, asm))
+    X64::idle().with_borrow_mut(|asm| emit::emit(&mf, &fl, &allocation, cx.cpu, asm))
 }
 
 struct Selected {

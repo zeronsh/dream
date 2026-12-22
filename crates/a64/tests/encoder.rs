@@ -2,7 +2,7 @@ mod common;
 use common::{Rng, objdump};
 use dream_a64::decode::{Arg, decode};
 use dream_a64::op::*;
-use dream_a64::{Asm, Reg, imm};
+use dream_a64::{Asm, Encode, Reg, imm};
 
 struct Bench {
     a: Asm,

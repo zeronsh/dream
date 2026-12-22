@@ -159,10 +159,7 @@ impl Frame {
             }
         }
         let saved: Vec<Reg> = M::SAVE_ORDER.iter().copied().filter(|r| written.inter(M::CALLEE_SAVED).has(*r)).collect();
-        let mut size = at.next_multiple_of(8);
-        if align == 16 && (size + 8 * saved.len() as u32) % 16 != 8 {
-            size += 8;
-        }
+        let size = M::frame_size(at, align, saved.len() as u32);
         Frame { spills, slots, size, saved }
     }
 }

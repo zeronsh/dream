@@ -6,11 +6,14 @@ mod shuffle;
 pub mod timing;
 pub mod vector;
 
+use crate::frame::Frame;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Param, Type};
 use dream_x64::abi::{self, Reg as R};
-use dream_x64::asm::{Vop, vop};
+use dream_x64::asm::{Asm, Vop, vop};
+use std::cell::RefCell;
+use std::thread::LocalKey;
 
 pub type MInst = crate::mir::MInst<X64>;
 pub type MFunc = crate::mir::MFunc<X64>;
@@ -141,6 +144,7 @@ fn place(p: abi::Place) -> Place {
 impl Machine for X64 {
     type Op = Op;
     type Vop = Vop;
+    type Asm = Asm;
     const REGS: usize = 32;
     const GPRS: RegSet = RegSet(0xffff);
     const VECS: RegSet = RegSet(0xffff_0000);
@@ -154,6 +158,18 @@ impl Machine for X64 {
     const COPY_TEMP: Reg = Reg(R::v(15).0);
     const TAIL_TARGET: Reg = Reg(R::RAX.0);
     const PRESSURE: [u32; 2] = [14, 16];
+    const RETURN_ADDRESS: u32 = 8;
+    fn idle() -> &'static LocalKey<RefCell<Asm>> {
+        thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
+        &ASM
+    }
+    fn frame_size(locals: u32, align: u32, saved: u32) -> u32 {
+        let size = locals.next_multiple_of(8);
+        if align == 16 && (size + 8 * saved) % 16 != 8 { size + 8 } else { size }
+    }
+    fn frame_bytes(frame: &Frame) -> u32 {
+        frame.size + 8 * frame.saved.len() as u32
+    }
     fn name(r: Reg) -> String {
         format!("{:?}", R(r.0))
     }
