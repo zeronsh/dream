@@ -25,6 +25,8 @@ pub struct CodeRef<'a> {
     pub traps: &'a [(u32, TrapCode, Span)],
     pub lines: &'a [(u32, Span)],
     pub frame_size: u32,
+    pub prologue: u32,
+    pub unframed: &'a [(u32, u32)],
     pub callees: &'a [FuncId],
     pub has_indirect_calls: bool,
 }
@@ -41,6 +43,8 @@ impl<'a> From<&'a Code> for CodeRef<'a> {
             traps: &c.traps,
             lines: &c.lines,
             frame_size: c.frame_size,
+            prologue: c.prologue,
+            unframed: &c.unframed,
             callees: &c.callees,
             has_indirect_calls: c.has_indirect_calls,
         }

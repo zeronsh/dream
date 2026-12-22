@@ -1,19 +1,18 @@
 use crate::flow::Flow;
-use crate::layout::{Layout, Node, Terminal, layout};
+use crate::frame::{self, COPY_TEMP, Frame, SAVE_ORDER};
+use crate::layout::{FrameState, Layout, Node, Terminal, layout};
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step};
 use crate::timing::{USED, feature};
 use dream_cpu::{Cpu, Feature};
 use dream_ir::{FuncId, GlobalId, Sym};
-use dream_x64::abi::{CALLEE_SAVED, CALLER_SAVED, Reg, RegSet};
+use dream_x64::abi::{CALLER_SAVED, Reg};
 use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Mem, Rm, Shift, Sz, Un1, Vop, vop};
 use dream_x64::obj::{Code, RelocTarget};
 
 const ALU: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp];
 const SHIFT: [Shift; 8] = [Shift::Rol, Shift::Ror, Shift::Rcl, Shift::Rcr, Shift::Shl, Shift::Shr, Shift::Shl, Shift::Sar];
 const BLS: [Bls; 4] = [Bls::R, Bls::R, Bls::Msk, Bls::I];
-const SAVE_ORDER: [Reg; 6] = [Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15];
-const COPY_TEMP: Reg = Reg::v(15);
 
 fn un1(k: u8) -> Un1 {
     [Un1::Not, Un1::Neg, Un1::Mul, Un1::Imul, Un1::Div, Un1::Idiv][k as usize - 2]
@@ -44,13 +43,6 @@ pub fn tie(ins: &MInst, ops: &[Opnd], locs: &[Loc]) -> Tie {
     if locs[nd..].contains(&d) { Tie::Exchange(k) } else { Tie::Move(k) }
 }
 
-struct Frame {
-    spills: Vec<u32>,
-    slots: Vec<u32>,
-    size: u32,
-    saved: Vec<Reg>,
-}
-
 struct Emitter<'a> {
     f: &'a MFunc,
     a: &'a Allocation,
@@ -68,9 +60,9 @@ struct Emitter<'a> {
 }
 
 pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> Code {
-    let lay = layout(f, fl, a);
-    let written = written(f, a);
-    let frame = plan_frame(f, a, written);
+    let (written, needs) = frame::demands(f, a);
+    let frame = Frame::plan(f, a, written);
+    let lay = layout(f, fl, a, &needs);
     asm.clear();
     asm.rodata.extend_from_slice(&f.rodata.bytes);
     asm.rodata_align = f.rodata.align;
@@ -104,98 +96,6 @@ pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> C
     c
 }
 
-fn written(f: &MFunc, a: &Allocation) -> RegSet {
-    let mut w = RegSet::default();
-    let mut add = |l: Loc| {
-        if let Loc::Reg(r) = l {
-            w.add(r);
-        }
-    };
-    for s in &a.steps {
-        add(s.dst);
-        if s.swap {
-            add(s.src);
-        }
-    }
-    for ins in &f.insts {
-        if ins.op == Op::Args {
-            continue;
-        }
-        let r = ins.range();
-        for &l in &a.loc[r.start..r.start + ins.ndefs as usize] {
-            add(l);
-        }
-        let ops = f.opnds(ins);
-        if ops.first().is_some_and(|o| o.con == Con::Tied)
-            && let Tie::Exchange(k) = tie(ins, ops, &a.loc[r.clone()])
-        {
-            add(a.loc[r.start + ins.ndefs as usize + k]);
-        }
-        if matches!(ins.op, Op::TailCall | Op::TailCallInd) {
-            if ins.disp > 0 {
-                add(Loc::Reg(COPY_TEMP));
-            }
-            for r in f.calls[ins.imm as usize].clobbers.iter() {
-                add(Loc::Reg(r));
-            }
-        }
-        for r in f.clobbers(ins).iter() {
-            add(Loc::Reg(r));
-        }
-    }
-    w
-}
-
-fn plan_frame(f: &MFunc, a: &Allocation, written: RegSet) -> Frame {
-    let mut used = vec![false; f.slots.len()];
-    let mut calls = false;
-    for i in &f.insts {
-        if i.msym == MSym::Slot {
-            used[i.mtarget as usize] = true;
-        }
-        calls |= matches!(i.op, Op::Call | Op::CallInd | Op::SwitchStack);
-    }
-    let mut remat = |l: Loc| {
-        if let Loc::Remat(k) = l
-            && let Remat::Slot(s, _) = f.remats[k as usize]
-        {
-            used[s as usize] = true;
-        }
-    };
-    a.steps.iter().for_each(|s| remat(s.src));
-    a.loc.iter().for_each(|l| remat(*l));
-    let mut at = f.out_args;
-    let mut align = if calls || f.out_args > 0 { 16 } else { 8 };
-    let mut spills = vec![0; a.slots.len()];
-    for size in [8u8, 16, 32] {
-        for (k, &s) in a.slots.iter().enumerate() {
-            if s == size {
-                let al = size.min(16) as u32;
-                align = align.max(al);
-                at = at.next_multiple_of(al);
-                spills[k] = at;
-                at += size as u32;
-            }
-        }
-    }
-    let mut slots = vec![0; f.slots.len()];
-    for (k, &(size, log2)) in f.slots.iter().enumerate() {
-        if used[k] {
-            let al = (1u32 << log2).clamp(1, 16);
-            align = align.max(al);
-            at = at.next_multiple_of(al);
-            slots[k] = at;
-            at += size + (1u32 << log2).max(16) - 16;
-        }
-    }
-    let saved: Vec<Reg> = SAVE_ORDER.into_iter().filter(|r| written.inter(CALLEE_SAVED).has(*r)).collect();
-    let mut size = at.next_multiple_of(8);
-    if align == 16 && (size + 8 * saved.len() as u32) % 16 != 8 {
-        size += 8;
-    }
-    Frame { spills, slots, size, saved }
-}
-
 impl Emitter<'_> {
     fn run(&mut self, lay: &Layout) {
         for k in 0..lay.order.len() {
@@ -206,7 +106,14 @@ impl Emitter<'_> {
                 self.asm.align(self.cpu.align_loop.trailing_zeros() as u8);
             }
             self.asm.bind(self.label(n));
-            if n == 0 {
+            if (node.frame == FrameState::None) != (self.asm.unframed.len() % 2 == 1) {
+                let l = self.mark();
+                self.asm.unframed.push(l);
+            }
+            self.framed = node.frame == FrameState::Built;
+            if node.frame == FrameState::Starts {
+                let l = self.mark();
+                self.asm.prologue = Some(l);
                 self.prologue();
             }
             self.node(node, next, lay);
@@ -216,6 +123,11 @@ impl Emitter<'_> {
             self.asm.bind(self.trap_labels[k]);
             self.asm.trap(code, span);
         }
+    }
+    fn mark(&mut self) -> Label {
+        let l = self.asm.label();
+        self.asm.bind(l);
+        l
     }
     fn label(&self, n: u32) -> Label {
         Label(self.blocks.0 + n)
@@ -244,6 +156,9 @@ impl Emitter<'_> {
         self.framed = true;
     }
     fn epilogue(&mut self, keep_flags: bool) -> bool {
+        if !self.framed {
+            return false;
+        }
         let n = self.frame.size as i32;
         if n > 0 {
             if keep_flags {

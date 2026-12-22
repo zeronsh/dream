@@ -1,0 +1,220 @@
+mod common;
+use common::{agree, compile_all};
+use dream_cpu::Cpu;
+use dream_ir::*;
+use dream_ir::parse::parse_module;
+
+const SHAPES: [(&str, &str); 7] = [
+    (
+        "early_exit",
+        "
+  v1 = iconst.i64 100
+  v2 = cmp.slt v0, v1
+  br v2, b1(v0), b2
+b2:
+  v3 = call @leaf(v0)
+  v4 = call @leaf(v3)
+  v5 = mul v4, v0
+  jump b1(v5)
+b1(v6: i64):
+  v7 = add v6, v0
+  ret v7
+",
+    ),
+    (
+        "loop_before_calls",
+        "
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v20 = iconst.i64 63
+  v21 = and v0, v20
+  jump b1(v1, v0)
+b1(v3: i64, v4: i64):
+  v5 = add v3, v2
+  v6 = xor v4, v5
+  v7 = cmp.slt v5, v21
+  br v7, b1(v5, v6), b2
+b2:
+  v8 = and v6, v2
+  v9 = cmp.eq v8, v2
+  br v9, b3, b4(v6)
+b3:
+  v10 = call @leaf(v6)
+  v11 = add v10, v6
+  v12 = add v11, v0
+  jump b4(v12)
+b4(v13: i64):
+  ret v13
+",
+    ),
+    (
+        "two_separate_regions",
+        "
+  v1 = iconst.i64 7
+  v2 = and v0, v1
+  switch v2 [0: b1, 1: b2, else b3(v2)]
+b1:
+  v3 = call @leaf(v0)
+  v4 = add v3, v0
+  jump b3(v4)
+b2:
+  v5 = call @leaf(v2)
+  v6 = sub v5, v0
+  jump b3(v6)
+b3(v7: i64):
+  v8 = add v7, v0
+  ret v8
+",
+    ),
+    (
+        "cold_calls_inside_a_loop",
+        "
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 31
+  v20 = and v0, v3
+  v21 = cmp.eq v20, v1
+  br v21, b9(v1), b1(v1, v0)
+b1(v4: i64, v5: i64):
+  v6 = add v4, v2
+  v7 = and v5, v3
+  v8 = cmp.eq v7, v3
+  br v8, b2, b3(v5) unlikely
+b2:
+  v9 = call @leaf(v5)
+  v10 = add v9, v0
+  jump b3(v10)
+b3(v11: i64):
+  v12 = add v11, v6
+  v13 = cmp.slt v6, v20
+  br v13, b1(v6, v12), b9(v12)
+b9(v14: i64):
+  ret v14
+",
+    ),
+    (
+        "tail_call_without_a_frame",
+        "
+  v1 = iconst.i64 500
+  v2 = cmp.slt v0, v1
+  br v2, b1, b2
+b1:
+  tailcall @leaf(v0)
+b2:
+  v3 = call @leaf(v0)
+  v4 = call @leaf(v3)
+  v5 = add v4, v0
+  tailcall @leaf(v5)
+",
+    ),
+    (
+        "stack_slot_on_one_path",
+        "
+  slot s0 16 align 8
+  v1 = iconst.i64 300
+  v2 = cmp.slt v0, v1
+  br v2, b1(v0), b2
+b2:
+  v3 = slotaddr s0
+  store v0, v3 + 0 align 8
+  store v1, v3 + 8 align 8
+  v4 = call @through(v3)
+  v5 = load.i64 v3 + 0 align 8
+  v6 = add v4, v5
+  jump b1(v6)
+b1(v7: i64):
+  ret v7
+",
+    ),
+    (
+        "nested_exits",
+        "
+  v1 = iconst.i64 3
+  v2 = and v0, v1
+  v3 = iconst.i64 0
+  v4 = cmp.eq v2, v3
+  br v4, b9(v0), b1
+b1:
+  v5 = call @leaf(v0)
+  v6 = cmp.eq v2, v1
+  br v6, b9(v5), b2
+b2:
+  v7 = call @leaf(v5)
+  v8 = add v7, v5
+  v9 = add v8, v0
+  jump b9(v9)
+b9(v10: i64):
+  v11 = xor v10, v2
+  ret v11
+",
+    ),
+];
+
+fn module(name: &str, body: &str) -> Module {
+    let (slots, body) = match body.trim_start_matches('\n').split_once('\n') {
+        Some((s, rest)) if s.trim().starts_with("slot ") => (format!("{s}\n"), rest.to_string()),
+        _ => (String::new(), body.trim_start_matches('\n').to_string()),
+    };
+    let text = format!(
+        "
+func @leaf(v0: i64) -> i64 noinline {{
+b0:
+  v1 = iconst.i64 -7046029254386353131
+  v2 = mul v0, v1
+  v3 = iconst.i64 29
+  v4 = lshr v2, v3
+  ret v4
+}}
+func @through(v0: ptr) -> i64 noinline {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = add v1, v2
+  store v3, v0 + 0 align 8
+  ret v1
+}}
+func @{name}(v0: i64) -> i64 noinline {{
+{slots}b0:
+{body}}}
+func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 8
+  v3 = iconst.i64 512
+  v4 = iconst.i64 1023
+  v12 = iconst.i64 31
+  jump b1(v1, v1)
+b1(v5: i64, v6: i64):
+  v7 = addr v0 + v5*1
+  v8 = load.i64 v7 + 0 align 8
+  v9 = and v8, v4
+  v10 = call @{name}(v9)
+  v11 = add v10, v5
+  v13 = mul v6, v12
+  v14 = xor v13, v11
+  v15 = add v5, v2
+  v16 = cmp.slt v15, v3
+  br v16, b1(v15, v14), b2
+b2:
+  ret v14
+}}
+"
+    );
+    let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    verify::module(&m).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    m
+}
+
+#[test]
+fn frames_are_built_at_the_first_block_that_dominates_every_need() {
+    for (name, body) in SHAPES {
+        let m = module(name, body);
+        for seed in 0..8u64 {
+            let mem = (0..1024u64).map(|i| ((i + 3).wrapping_mul(seed * 0x1234_5677 + 0x9e37_79b9) >> 13) as u8).collect();
+            agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        let code = compile_all(&m, Cpu::baseline(), 0)[m.find(name).unwrap().0 as usize].clone().unwrap();
+        let late = code.prologue > 0 && code.unframed.first().is_some_and(|r| *r == (0, code.prologue));
+        assert_eq!(late, name != "two_separate_regions", "{name}");
+    }
+}

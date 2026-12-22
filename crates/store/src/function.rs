@@ -194,11 +194,11 @@ fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>
 }
 
 pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
-    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, callees, has_indirect_calls, clobbers } = code;
+    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unframed, callees, has_indirect_calls, clobbers } = code;
     let spans = &key.spans.index;
     let symbols = &key.symbols.index;
     let mut out = Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 20 + traps.len() * 12 + lines.len() * 8 + 64);
-    for v in [bytes.len() as u32, rodata.len() as u32, *rodata_align, *align_log2 as u32, *frame_size, *has_indirect_calls as u32, clobbers.0] {
+    for v in [bytes.len() as u32, rodata.len() as u32, *rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32, clobbers.0] {
         put(&mut out, v);
     }
     out.extend(bytes);
@@ -215,6 +215,11 @@ pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
     for (offset, span) in lines {
         put(&mut out, *offset);
         put(&mut out, *spans.get(span)?);
+    }
+    put(&mut out, unframed.len() as u32);
+    for (start, end) in unframed {
+        put(&mut out, *start);
+        put(&mut out, *end);
     }
     put(&mut out, callees.len() as u32);
     for f in callees {
@@ -265,18 +270,19 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
     let (spans, symbols) = (&key.spans.items, &key.symbols.items);
     let mut r = Reader(data);
     let sizes = [r.u32()?, r.u32()?].map(|n| n as usize);
-    let (rodata_align, align_log2, frame_size, has_indirect_calls, clobbers) = (r.u32()?, r.u32()? as u8, r.u32()?, r.u32()? != 0, RegSet(r.u32()?));
+    let (rodata_align, align_log2, frame_size, prologue, has_indirect_calls, clobbers) = (r.u32()?, r.u32()? as u8, r.u32()?, r.u32()?, r.u32()? != 0, RegSet(r.u32()?));
     let bytes = r.take(sizes[0])?.to_vec();
     let rodata = r.take(sizes[1])?.to_vec();
     let relocs = r.relocs(symbols)?;
     let rodata_relocs = r.relocs(symbols)?;
     let traps = r.list(12, |r| Some((r.u32()?, *TrapCode::ALL.get(r.u32()? as usize)?, *spans.get(r.u32()? as usize)?)))?;
     let lines = r.list(8, |r| Some((r.u32()?, *spans.get(r.u32()? as usize)?)))?;
+    let unframed = r.list(8, |r| Some((r.u32()?, r.u32()?)))?;
     let callees = r.list(4, |r| match symbols.get(r.u32()? as usize)? {
         Sym::Func(f) => Some(*f),
         Sym::Global(_) => None,
     })?;
-    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, callees, has_indirect_calls, clobbers })
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unframed, callees, has_indirect_calls, clobbers })
 }
 
 #[cfg(test)]
@@ -348,6 +354,8 @@ entry @main
             traps: vec![(3, TrapCode::Bounds, Span::new(at + 4, at + 5))],
             lines: vec![(0, Span::new(at, at + 1)), (2, Span::new(at + 2, at + 3))],
             frame_size: 24,
+            prologue: 3,
+            unframed: vec![(0, 3), (9, 12)],
             callees: vec![m.find("callee").unwrap()],
             has_indirect_calls: true,
             clobbers: RegSet(0x1234),

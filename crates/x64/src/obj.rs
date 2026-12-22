@@ -13,6 +13,8 @@ pub struct Code {
     pub traps: Vec<(u32, TrapCode, Span)>,
     pub lines: Vec<(u32, Span)>,
     pub frame_size: u32,
+    pub prologue: u32,
+    pub unframed: Vec<(u32, u32)>,
     pub callees: Vec<FuncId>,
     pub has_indirect_calls: bool,
     pub clobbers: crate::abi::RegSet,

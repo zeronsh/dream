@@ -479,6 +479,8 @@ pub struct Asm {
     tables: Vec<(u32, Label)>,
     consts: Vec<(u32, u32)>,
     slack: Vec<i32>,
+    pub prologue: Option<Label>,
+    pub unframed: Vec<Label>,
     align_log2: u8,
     last_align: u32,
 }
@@ -1344,6 +1346,8 @@ impl Asm {
         self.label_relocs.clear();
         self.tables.clear();
         self.consts.clear();
+        self.prologue = None;
+        self.unframed.clear();
         self.align_log2 = 0;
         self.last_align = 0;
     }
@@ -1374,7 +1378,13 @@ impl Asm {
             r.target = code_target(Label(l), &self.labels);
         }
         let rodata_relocs = self.tables.iter().map(|&(offset, l)| Reloc { offset, kind: RelocKind::Abs64, target: code_target(l, &self.labels), addend: 0 }).collect();
+        let end = bytes.len() as u32;
+        let at = |l: &Label| self.labels[l.0 as usize];
+        let prologue = self.prologue.as_ref().map_or(0, at);
+        let unframed = self.unframed.chunks(2).map(|p| (at(&p[0]), p.get(1).map_or(end, at))).filter(|r| r.0 < r.1).collect();
         let code = Code {
+            prologue,
+            unframed,
             bytes,
             rodata: self.rodata.as_slice().into(),
             rodata_align: self.rodata_align.max(1),

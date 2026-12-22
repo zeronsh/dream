@@ -1,4 +1,5 @@
 use crate::flow::{Flow, NO_LOOP};
+use crate::frame::quiet_blocks;
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan};
 use dream_x64::abi::{CALLEE_SAVED, Reg, RegSet};
@@ -67,6 +68,7 @@ struct Colorer<'a> {
     fixed: Vec<FixedUse>,
     links: Vec<Vec<(u32, f32)>>,
     hot: Vec<f32>,
+    quiet: Option<Vec<bool>>,
 }
 
 fn find(p: &mut [u32], mut x: u32) -> u32 {
@@ -89,6 +91,7 @@ pub fn color(f: &MFunc, fl: &Flow, p: &Plan) -> Option<Coloring> {
         fixed: vec![],
         links: vec![vec![]; n],
         hot: vec![0.0; n],
+        quiet: if p.avail.inter(CALLEE_SAVED).0 == 0 { None } else { quiet_blocks(f) },
     };
     let aff = c.collect();
     c.coalesce(&aff);
@@ -362,11 +365,37 @@ impl Colorer<'_> {
             return false;
         }
         let r = self.choose(frags, fixed, free);
+        if CALLEE_SAVED.has(r) && self.leave_quiet_blocks(frags, fixed, free) {
+            return true;
+        }
+        self.settle(frags, r);
+        true
+    }
+
+    fn settle(&mut self, frags: &[u32], r: Reg) {
         for &i in frags {
             let fr = *self.frag(i);
             self.occupy(fr.start, fr.end, r);
             self.out.reg[i as usize] = r.0;
         }
+    }
+
+    fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: u32) -> bool {
+        let Some(quiet) = &self.quiet else { return false };
+        let (calm, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| quiet[self.frag(i).block.0 as usize]);
+        if calm.is_empty() || rest.is_empty() || self.frag(frags[0]).v == self.f.ctx.unwrap_or(VReg::NONE) {
+            return false;
+        }
+        let calm_fixed = self.fixed_in(&calm, fixed);
+        let scratch = self.free_mask(&calm, &calm_fixed) & !CALLEE_SAVED.0;
+        if scratch == 0 {
+            return false;
+        }
+        let r = self.choose(&calm, &calm_fixed, scratch);
+        self.settle(&calm, r);
+        let rest_fixed = self.fixed_in(&rest, fixed);
+        let r = self.choose(&rest, &rest_fixed, free);
+        self.settle(&rest, r);
         true
     }
 

@@ -4,6 +4,7 @@ mod dump;
 mod emit;
 mod expand;
 mod flow;
+mod frame;
 mod isel;
 mod isel_mem;
 mod isel_scalar;

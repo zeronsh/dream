@@ -1,4 +1,5 @@
 use crate::flow::Flow;
+use crate::frame::{Needs, is_short_tail};
 use crate::mir::*;
 use crate::resolve::Allocation;
 
@@ -10,12 +11,21 @@ pub enum Terminal {
     Table,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FrameState {
+    None,
+    Starts,
+    Built,
+}
+
+#[derive(Clone)]
 pub struct Node {
     pub block: Option<MBlock>,
     pub enter: Option<u32>,
     pub leave: Option<u32>,
     pub term: Terminal,
     pub align: bool,
+    pub frame: FrameState,
     freq: f32,
 }
 
@@ -27,11 +37,12 @@ pub struct Layout {
 
 const NONE: u32 = u32::MAX;
 const ALIGN_FREQUENCY: f32 = 2.0;
+const WRAP_FREQUENCY: f32 = 0.95;
 const BACK_EDGE_BONUS: f32 = 1.5;
 
-pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation) -> Layout {
+pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
     let nb = f.blocks.len();
-    let mut nodes: Vec<Node> = f.blocks.iter_enumerated().map(|(b, d)| Node { block: Some(b), enter: None, leave: None, term: Terminal::None, align: false, freq: d.freq }).collect();
+    let mut nodes: Vec<Node> = f.blocks.iter_enumerated().map(|(b, d)| Node { block: Some(b), enter: None, leave: None, term: Terminal::None, align: false, frame: FrameState::Built, freq: d.freq }).collect();
     let mut target: Vec<u32> = f.succs.raw.iter().map(|s| s.block.0).collect();
     for (b, d) in f.blocks.iter_enumerated() {
         let single = d.succs.len() == 1;
@@ -46,7 +57,7 @@ pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation) -> Layout {
                 nodes[t.0 as usize].enter = Some(s as u32);
             } else {
                 target[s] = nodes.len() as u32;
-                nodes.push(Node { block: None, enter: None, leave: Some(s as u32), term: Terminal::Jump(t.0), align: false, freq: d.freq * f.succs.raw[s].prob });
+                nodes.push(Node { block: None, enter: None, leave: Some(s as u32), term: Terminal::Jump(t.0), align: false, frame: FrameState::Built, freq: d.freq * f.succs.raw[s].prob });
             }
         }
     }
@@ -68,28 +79,35 @@ pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation) -> Layout {
         }
         n
     };
-    let target: Vec<u32> = target.iter().map(|t| forward(*t)).collect();
+    let mut target: Vec<u32> = target.iter().map(|t| forward(*t)).collect();
     let edge_targets: Vec<Terminal> = nodes[nb..].iter().map(|n| if let Terminal::Jump(t) = n.term { Terminal::Jump(forward(t)) } else { unreachable!() }).collect();
     for (n, t) in nodes[nb..].iter_mut().zip(edge_targets) {
         n.term = t;
     }
-    let mut edges: Vec<(f32, u32, u32)> = vec![];
     for (b, d) in f.blocks.iter_enumerated() {
         let last = &f.insts[d.insts.end as usize - 1];
         let s = d.succs.range();
-        let term = match last.op {
+        nodes[b.0 as usize].term = match last.op {
             Op::Jmp => Terminal::Jump(target[s.start]),
             Op::Jcc => Terminal::Branch(last.sub, target[s.start], target[s.start + 1]),
             Op::Table => Terminal::Table,
             _ => Terminal::None,
         };
-        nodes[b.0 as usize].term = term;
-        if term != Terminal::Table {
-            edges.extend(s.map(|k| {
-                let back = last.op == Op::Jmp && target[k] <= b.0;
-                (d.freq * f.succs.raw[k].prob * if back { BACK_EDGE_BONUS } else { 1.0 }, b.0, target[k])
-            }));
-        }
+    }
+    place_frame(f, fl, &mut nodes, &mut target, needs);
+    let mut edges: Vec<(f32, u32, u32)> = vec![];
+    for (b, d) in f.blocks.iter_enumerated() {
+        let last = &f.insts[d.insts.end as usize - 1];
+        let s = d.succs.range();
+        let to = match nodes[b.0 as usize].term {
+            Terminal::Jump(t) => [t, NONE],
+            Terminal::Branch(_, t, e) => [t, e],
+            Terminal::Table | Terminal::None => continue,
+        };
+        edges.extend(s.zip(to).map(|(k, t)| {
+            let back = last.op == Op::Jmp && t <= b.0;
+            (d.freq * f.succs.raw[k].prob * if back { BACK_EDGE_BONUS } else { 1.0 }, b.0, t)
+        }));
     }
     for (i, n) in nodes.iter().enumerate().skip(nb) {
         if let Terminal::Jump(t) = n.term {
@@ -105,28 +123,123 @@ pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation) -> Layout {
     out
 }
 
-fn reachable(nodes: &[Node], f: &MFunc, target: &[u32]) -> Vec<bool> {
+fn each_next(node: &Node, f: &MFunc, target: &[u32], mut go: impl FnMut(u32)) {
+    match node.term {
+        Terminal::None => {}
+        Terminal::Jump(t) => go(t),
+        Terminal::Branch(_, t, e) => {
+            go(e);
+            go(t);
+        }
+        Terminal::Table => f.blocks[node.block.unwrap()].succs.range().for_each(|s| go(target[s])),
+    }
+}
+
+fn spread(nodes: &[Node], f: &MFunc, target: &[u32], mut work: Vec<u32>, enters: impl Fn(u32) -> bool) -> Vec<bool> {
     let mut seen = vec![false; nodes.len()];
-    let mut work = vec![0u32];
-    seen[0] = true;
+    work.iter().for_each(|n| seen[*n as usize] = true);
     while let Some(n) = work.pop() {
-        let mut go = |t: u32| {
-            if !seen[t as usize] {
+        each_next(&nodes[n as usize], f, target, |t| {
+            if !seen[t as usize] && enters(t) {
                 seen[t as usize] = true;
                 work.push(t);
             }
-        };
-        match nodes[n as usize].term {
-            Terminal::None => {}
-            Terminal::Jump(t) => go(t),
-            Terminal::Branch(_, t, e) => {
-                go(e);
-                go(t);
-            }
-            Terminal::Table => f.blocks[nodes[n as usize].block.unwrap()].succs.range().for_each(|s| go(target[s])),
-        }
+        });
     }
     seen
+}
+
+fn reachable(nodes: &[Node], f: &MFunc, target: &[u32]) -> Vec<bool> {
+    spread(nodes, f, target, vec![0], |_| true)
+}
+
+fn place_frame(f: &MFunc, fl: &Flow, nodes: &mut Vec<Node>, target: &mut [u32], needs: &Needs) {
+    let reached = reachable(nodes, f, target);
+    let need = |n: &Node| n.block.is_some_and(|b| needs.blocks[b.0 as usize]) || [n.enter, n.leave].into_iter().flatten().any(|e| needs.edges[e as usize]);
+    let mut seeds: Vec<u32> = (0..nodes.len() as u32).filter(|n| reached[*n as usize] && need(&nodes[*n as usize])).collect();
+    if seeds.is_empty() {
+        nodes.iter_mut().for_each(|n| n.frame = FrameState::None);
+        return;
+    }
+    let tail: Vec<bool> = nodes.iter().map(|n| n.enter.is_none() && !need(n) && n.block.is_some_and(|b| b.0 != 0 && is_short_tail(f, b))).collect();
+    let source = |n: u32| match nodes[n as usize].block {
+        Some(b) => b,
+        None => fl.edge_source(nodes[n as usize].leave.unwrap()),
+    };
+    let (start, mixed, framed) = loop {
+        let framed = spread(nodes, f, target, seeds.clone(), |t| !tail[t as usize]);
+        if framed[0] {
+            nodes[0].frame = FrameState::Starts;
+            return;
+        }
+        let mut inside = vec![false; nodes.len()];
+        let mut entered = vec![false; nodes.len()];
+        for (i, n) in nodes.iter().enumerate().filter(|n| reached[n.0]) {
+            let from = if framed[i] { &mut inside } else { &mut entered };
+            each_next(n, f, target, |t| from[t as usize] = true);
+        }
+        let entries: Vec<u32> = (0..nodes.len() as u32).filter(|&n| framed[n as usize] && entered[n as usize]).collect();
+        if let [only] = entries[..] {
+            break (only, inside[only as usize], framed);
+        }
+        let mut above = entries.iter().map(|&n| if nodes[n as usize].block.is_some() { fl.idom[source(n)] } else { source(n) }).reduce(|a, b| fl.intersect(a, b)).unwrap();
+        while !reached[above.0 as usize] || framed[above.0 as usize] {
+            above = fl.idom[above];
+        }
+        seeds.push(above.0);
+    };
+    let probability = |n: &Node, k: usize| n.block.map_or(1.0, |b| f.succs.raw[f.blocks[b].succs.range().start + k].prob);
+    let mut freq = 0.0;
+    for (_, n) in nodes.iter().enumerate().filter(|n| reached[n.0] && !framed[n.0]) {
+        match n.term {
+            Terminal::Branch(_, t, e) => freq += n.freq * [(t, 0), (e, 1)].iter().filter(|x| x.0 == start).map(|x| probability(n, x.1)).sum::<f32>(),
+            _ => each_next(n, f, target, |t| if t == start { freq += n.freq }),
+        }
+    }
+    if freq > WRAP_FREQUENCY {
+        nodes[0].frame = FrameState::Starts;
+        return;
+    }
+    for (n, inside) in nodes.iter_mut().zip(&framed) {
+        n.frame = if *inside { FrameState::Built } else { FrameState::None };
+    }
+    if mixed {
+        let edge = nodes.len() as u32;
+        nodes.push(Node { block: None, enter: None, leave: None, term: Terminal::Jump(start), align: false, frame: FrameState::Starts, freq });
+        for i in (0..edge as usize).filter(|i| !framed[*i]) {
+            redirect(f, nodes, target, i, |_, t| if t == start { edge } else { t });
+        }
+    } else {
+        nodes[start as usize].frame = FrameState::Starts;
+    }
+    let mut copies = vec![NONE; tail.len()];
+    for i in (0..tail.len()).filter(|i| framed[*i]) {
+        redirect(f, nodes, target, i, |nodes, t| {
+            if t as usize >= tail.len() || !tail[t as usize] {
+                return t;
+            }
+            if copies[t as usize] == NONE {
+                copies[t as usize] = nodes.len() as u32;
+                nodes.push(Node { frame: FrameState::Built, freq: 0.0, ..nodes[t as usize].clone() });
+            }
+            copies[t as usize]
+        });
+    }
+}
+
+fn redirect(f: &MFunc, nodes: &mut Vec<Node>, target: &mut [u32], n: usize, mut to: impl FnMut(&mut Vec<Node>, u32) -> u32) {
+    let term = match nodes[n].term {
+        Terminal::None => Terminal::None,
+        Terminal::Jump(t) => Terminal::Jump(to(nodes, t)),
+        Terminal::Branch(c, t, e) => Terminal::Branch(c, to(nodes, t), to(nodes, e)),
+        Terminal::Table => {
+            for s in f.blocks[nodes[n].block.unwrap()].succs.range() {
+                target[s] = to(nodes, target[s]);
+            }
+            Terminal::Table
+        }
+    };
+    nodes[n].term = term;
 }
 
 fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool]) -> Vec<u32> {

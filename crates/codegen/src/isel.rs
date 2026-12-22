@@ -1184,7 +1184,8 @@ impl<'a> Isel<'a> {
         }
         let x = self.gpr();
         let size = alu_size(ty);
-        let root = self.switch_tree(x, size, &cs, d);
+        let clean = size != 4 || ty.bytes() < 4 || self.upper_zero(val);
+        let root = self.switch_tree(x, clean, size, &cs, d);
         let mut pre = std::mem::take(&mut self.group);
         self.sext_to(val, size, x);
         self.group.append(&mut pre);
@@ -1201,7 +1202,7 @@ impl<'a> Isel<'a> {
             self.push(MInst::new(Op::Cmp, size), &[], &[Opnd::reg(x), Opnd::reg(k)]);
         }
     }
-    fn switch_tree(&mut self, x: VReg, size: u8, cs: &[(i64, Succ)], d: Succ) -> List<Succ> {
+    fn switch_tree(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ) -> List<Succ> {
         let n = cs.len();
         let lo = cs[0].0;
         let span = (cs[n - 1].0 as i128 - lo as i128) as u128;
@@ -1231,7 +1232,7 @@ impl<'a> Isel<'a> {
             let m = self.int(mask as i64);
             self.push(MInst::new(Op::Bt, 8), &[], &[Opnd::reg(m), Opnd::reg(y)]);
             let inner = self.jcc_block(dream_x64::Cond::B as u8, Succ { prob: 0.7, ..cs[0].1 }, Succ { prob: 0.3, ..d });
-            self.sub_const(size, y, x, lo);
+            self.sub_const(size, clean, y, x, lo);
             self.cmp_imm(y, size, span as i64);
             self.push(MInst { sub: dream_x64::Cond::A as u8, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
             return self.out.succs.extend([Succ { prob: p(1), ..d }, Succ { block: inner, args: List::EMPTY, prob: 1.0 - p(1) }]);
@@ -1252,25 +1253,25 @@ impl<'a> Isel<'a> {
             ts.iter_mut().for_each(|s| s.prob = each);
             self.push(MInst::new(Op::Table, 8), &[], &[Opnd::reg(y)]);
             let table = self.extra_block(&ts);
-            self.sub_const(size, y, x, lo);
+            self.sub_const(size, clean, y, x, lo);
             self.cmp_imm(y, size, span as i64);
             self.push(MInst { sub: dream_x64::Cond::A as u8, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
             return self.out.succs.extend([Succ { prob: p(1), ..d }, Succ { block: table, args: List::EMPTY, prob: 1.0 - p(1) }]);
         }
         let mid = n / 2;
-        let left = self.switch_tree(x, size, &cs[..mid], d);
+        let left = self.switch_tree(x, clean, size, &cs[..mid], d);
         let ls: Vec<Succ> = self.out.succs[left].to_vec();
         let l = self.extra_block(&ls);
-        let right = self.switch_tree(x, size, &cs[mid..], d);
+        let right = self.switch_tree(x, clean, size, &cs[mid..], d);
         let rs: Vec<Succ> = self.out.succs[right].to_vec();
         let r = self.extra_block(&rs);
         self.cmp_imm(x, size, cs[mid].0);
         self.push(MInst { sub: dream_x64::Cond::L as u8, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
         self.out.succs.extend([Succ { block: l, args: List::EMPTY, prob: 0.5 }, Succ { block: r, args: List::EMPTY, prob: 0.5 }])
     }
-    fn sub_const(&mut self, size: u8, d: VReg, x: VReg, lo: i64) {
+    fn sub_const(&mut self, size: u8, clean: bool, d: VReg, x: VReg, lo: i64) {
         match i32::try_from(lo.wrapping_neg()) {
-            Ok(0) if size == 4 => self.mov32(d, x),
+            Ok(0) if !clean => self.mov32(d, x),
             Ok(0) => self.copy(d, x),
             Ok(c) => self.add_imm(size, d, x, c),
             Err(_) => {

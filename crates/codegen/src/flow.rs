@@ -23,6 +23,9 @@ impl Flow {
     pub fn preds(&self, b: MBlock) -> &[(MBlock, u32)] {
         &self.pred_list[self.pred_start[b.0 as usize] as usize..self.pred_start[b.0 as usize + 1] as usize]
     }
+    pub fn edge_source(&self, edge: u32) -> MBlock {
+        self.pred_list.iter().find(|p| p.1 == edge).unwrap().0
+    }
     pub fn depth(&self, b: MBlock) -> u32 {
         match self.loop_of[b] {
             NO_LOOP => 0,
