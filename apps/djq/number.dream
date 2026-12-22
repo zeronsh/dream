@@ -5,28 +5,10 @@ const HIGHEST: i64 = 999_999_999
 const LOWEST: i64 = 1_147_483_646
 const MOST_DIGITS: usize = 17
 
-pub fn write_u64(mut out: Vec<u8>, x: u64)
-    needs Alloc
-{
-    var buffer = [0u8; 20]
-    var at = 20usize
-    var rest = x
-    loop
-        invariant at <= 20
-    {
-        if at == 0 { break }
-        at -= 1
-        buffer[at] = b'0' + (rest % 10) as u8
-        rest /= 10
-        if rest == 0 { break }
-    }
-    out.extend(buffer[at..])
-}
-
 fn write_zeros(mut out: Vec<u8>, n: usize)
     needs Alloc
 {
-    for _ in 0..n { out.push(b'0') }
+    out.resize(out.len + n, b'0')
 }
 
 pub fn write_f64(mut out: Vec<u8>, x: f64)
@@ -40,12 +22,12 @@ pub fn write_f64(mut out: Vec<u8>, x: f64)
     let y = min(x.abs(), f64.MAX)
     if y < 1e15 {
         let whole = y as u64
-        if whole as f64 == y { return write_u64(mut out, whole) }
+        if whole as f64 == y { return out.push_str("{whole}") }
     }
     let (d, exponent) = shortest_decimal(y)
     var text: Vec<u8> = Vec.with_capacity(20)
     defer text.free()
-    write_u64(mut text, d)
+    text.push_str("{d}")
     let n = text.len as i32
     let point = n + exponent
     if point <= -4 || point > n + 15 {
@@ -57,9 +39,7 @@ pub fn write_f64(mut out: Vec<u8>, x: f64)
         out.push(b'e')
         let e = point - 1
         out.push(if e < 0 { b'-' } else { b'+' })
-        let size = e.abs() as u64
-        if size < 10 { out.push(b'0') }
-        write_u64(mut out, size)
+        out.push_str("{e.abs():02}")
     } else if point <= 0 {
         out.extend(b"0.")
         write_zeros(mut out, -point as usize)
@@ -85,14 +65,14 @@ struct Parts {
 fn parts(t: [u8]) -> Parts? {
     let negative = t.len > 0 && t[0] == b'-'
     let start = if t.len > 0 && (negative || t[0] == b'+') { 1usize } else { 0 }
-    var i = start
-    while i < t.len && t[i].is_digit() { i += 1 }
-    let whole = i
+    let whole = start + t[start..].first_digits().len
+    var i = whole
     var any = i > start
     if i < t.len && t[i] == b'.' {
         i += 1
-        if i < t.len && t[i].is_digit() { any = true }
-        while i < t.len && t[i].is_digit() { i += 1 }
+        let more = t[i..].first_digits().len
+        any = any || more > 0
+        i += more
     }
     if !any { return None }
     let end = i
@@ -116,9 +96,9 @@ fn parts(t: [u8]) -> Parts? {
 fn special(t: [u8]) -> u64? {
     let negative = t.len > 0 && t[0] == b'-'
     let start = if t.len > 0 && (negative || t[0] == b'+') { 1usize } else { 0 }
-    let name = str.from_utf8(t[start..])?
-    if name.eq_ignore_case("nan") { return Some(CANONICAL_NAN) }
-    if name.eq_ignore_case("infinity") || name.eq_ignore_case("inf") {
+    let name = t[start..]
+    if name.eq_ignore_case(b"nan") { return Some(CANONICAL_NAN) }
+    if name.eq_ignore_case(b"infinity") || name.eq_ignore_case(b"inf") {
         return Some(number(if negative { -f64.INFINITY } else { f64.INFINITY }))
     }
     None
@@ -179,7 +159,7 @@ pub fn finish(mut h: Heap, negative: bool, exact: [u8], exponent: i64) -> u64
         }
         h.text.push(b'E')
         h.text.push(if top < 0 { b'-' } else { b'+' })
-        write_u64(mut h.text, top.abs() as u64)
+        h.text.push_str("{top.abs()}")
     }
     if n <= 15 {
         var plain: Vec<u8> = Vec.with_capacity(32)

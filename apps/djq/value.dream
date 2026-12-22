@@ -1,4 +1,5 @@
 use collect.RAW_IN_TEXT
+use std.calendar.Zone
 
 pub const NULL: u64 = 0xfffa_0000_0000_0000
 pub const FALSE: u64 = 0xfffa_0000_0000_0001
@@ -163,6 +164,7 @@ pub struct Heap {
     refers: bool = false
     wants_room: bool = false
     is_spaced: bool = false
+    zones: Vec<Zone> = []
 }
 
 impl Heap {

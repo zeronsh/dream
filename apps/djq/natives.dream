@@ -1,12 +1,12 @@
 use formats.{apply_format, format_name}
 use number.{negate, parse_number}
-use numeric.{ONES, One, TWOS, Two, frexp, lgamma_r, math1, math2, modf}
+use numeric.{ONES, One, TWOS, Two, lgamma_r, math1, math2, modf}
 use paths.{
-    array_index, contains, count_chars, delete_paths, get_path, index, places_of, put, same,
-    set_path, shown, wrong
+    array_index, contains, delete_paths, get_path, index, places_of, put, same, set_path, shown,
+    wrong
 }
 use print.{COMPACT, write}
-use std.str.{find_byte, find_bytes}
+use std.str.{count_starts, find_byte, find_bytes}
 use strict.{Strict, push_code}
 use times.{broken_time, clock_time, format_time, parse_time}
 use value.{
@@ -254,7 +254,7 @@ pub fn length(mut h: Heap, v: u64) -> u64
     needs Alloc
     fails Raised
 {
-    if is_text(v) { return count(count_chars(h.bytes(v))) }
+    if is_text(v) { return count(count_starts(h.bytes(v))) }
     if is_container(v) { return count(h.len(v)) }
     if v == NULL { return count(0) }
     if is_plain(v) { return number(f64.from_bits(v).abs()) }
@@ -911,7 +911,7 @@ fn text_places(mut h: Heap, v: u64, part: u64) -> u64
     var at = 0usize
     var chars = 0usize
     while find_bytes(t[at..], p) is Some(i) {
-        chars += count_chars(t[at..at + i])
+        chars += count_starts(t[at..at + i])
         out.push(count(chars))
         chars += (t[at + i] & 0xc0 != 0x80) as usize
         at += i + 1
@@ -1091,7 +1091,10 @@ pub fn native1(mut h: Heap, f: Native, a: u64) -> u64
             if !is_number(a) { fail fault(mut h, a, "number required") }
             let x = h.to_f64(a)
             let (p, q) = match f {
-                Frexp => frexp(x)
+                Frexp => {
+                    let (part, power) = x.frexp()
+                    (part, power as f64)
+                }
                 Modf => modf(x)
                 _ => lgamma_r(x)
             }

@@ -1,5 +1,6 @@
 use paths.{shown, wrong}
 use print.{COMPACT, write}
+use std.checksum.to_base64
 use strict.repaired
 use value.{FALSE, Heap, NULL, Raised, TRUE, is_array, is_container, is_number, is_text}
 
@@ -55,7 +56,6 @@ fn refused(mut h: Heap, v: u64, message: str) -> Raised
     wrong(mut h, text)
 }
 
-const HEX: [u8] = b"0123456789ABCDEF"
 const DIGITS: [u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 fn is_unreserved(b: u8) -> bool { b.is_alnum() || b == b'-' || b == b'_' || b == b'.' || b == b'~' }
@@ -157,7 +157,7 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
                 if is_unreserved(b) {
                     out.push(b)
                 } else {
-                    out.extend([b'%', HEX[b as usize >> 4], HEX[b as usize & 15]])
+                    out.push_str("%{b:02X}")
                 }
             }
         }
@@ -171,8 +171,8 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
                     i += 1
                     continue
                 }
-                let high = if i + 2 < t.len { (t[i + 1] as char).digit(16) } else { None }
-                let low = if i + 2 < t.len { (t[i + 2] as char).digit(16) } else { None }
+                let high = if i + 2 < t.len { t[i + 1].digit(16) } else { None }
+                let low = if i + 2 < t.len { t[i + 2].digit(16) } else { None }
                 if high is Some(a) && low is Some(b) {
                     out.push((a * 16 + b) as u8)
                 } else {
@@ -202,18 +202,9 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
         Base64 => {
             let t = as_text(h, v)
             defer t.free()
-            var i = 0usize
-            while i < t.len {
-                let n = min(3, t.len - i)
-                let code = (t[i] as usize) << 16 |
-                    (if n > 1 { t[i + 1] as usize } else { 0 }) << 8 |
-                    (if n > 2 { t[i + 2] as usize } else { 0 })
-                out.push(DIGITS[code >> 18])
-                out.push(DIGITS[code >> 12 & 63])
-                out.push(if n > 1 { DIGITS[code >> 6 & 63] } else { b'=' })
-                out.push(if n > 2 { DIGITS[code & 63] } else { b'=' })
-                i += 3
-            }
+            let digits = to_base64(t)
+            defer digits.free()
+            out.push_str(digits)
         }
         FromBase64 => {
             let t = as_text(h, v)

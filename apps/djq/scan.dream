@@ -96,14 +96,7 @@ fn past_blanks(b: [u8], from: usize) -> usize
 }
 
 @inline
-fn run_of_digits(b: [u8], from: usize) -> usize {
-    var at = from
-    while at < b.len && b[at].is_digit() { at += 1 }
-    at
-}
-
-@inline
-fn nibble(b: u8) -> u32 { (b as char).digit(16) else { 99 } }
+fn nibble(b: u8) -> u32 { b.digit(16) else { 99 } }
 
 fn is_plain_zero(t: [u8]) -> bool {
     let from = (t.len > 0 && t[0] == b'-') as usize
@@ -747,7 +740,7 @@ impl Scanner {
             at += 1
             let c = byte_at(b, at)?
             if c == b'+' || c == b'-' { at += 1 }
-            let end = run_of_digits(b, at)
+            let end = at + b[at..].first_digits().len
             if end == at { fail Odd }
             if end == b.len { fail Short }
             at = end
@@ -903,12 +896,12 @@ impl Scanner {
                 if is_done && b[end] | 32 != b'e' { return end }
             }
         }
-        var at = run_of_digits(b, start)
+        var at = start + b[start..].first_digits().len
         if at >= b.len { fail Short }
         if at == start || (b[start] == b'0' && at > start + 1) { fail Odd }
         if b[at] == b'.' {
             let point = at + 1
-            at = run_of_digits(b, point)
+            at = point + b[point..].first_digits().len
             if at >= b.len { fail Short }
             if at == point { fail Odd }
             if b[start] == b'0' && is_plain_zero(b[from..at]) { self.is_neat = false }
@@ -919,7 +912,7 @@ impl Scanner {
             at += 1
             let c = byte_at(b, at)?
             if c == b'+' || c == b'-' { at += 1 }
-            let end = run_of_digits(b, at)
+            let end = at + b[at..].first_digits().len
             if end == at { fail Odd }
             if end >= b.len { fail Short }
             return end

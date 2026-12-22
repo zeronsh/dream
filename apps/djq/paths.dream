@@ -1,4 +1,4 @@
-use std.str.find_bytes
+use std.str.{count_starts, end_of_chars, find_bytes}
 use syntax.shortened
 use value.{Heap, NULL, Raised, TooDeep, is_array, is_number, is_object, is_text, kind_name}
 
@@ -68,41 +68,6 @@ fn slice_ends(mut h: Heap, key: u64) -> (u64, u64)
     fail wrong(mut h, "Array/string slice indices must be integers")
 }
 
-fn char_at(t: [u8], n: usize) -> usize {
-    var left = n
-    var i = 0usize
-    while t.len - i >= 32 {
-        let first = firsts(Simd.load(t[i..i + 32]))
-        if first > left { break }
-        left -= first
-        i += 32
-    }
-    while i < t.len {
-        if t[i] & 0xc0 != 0x80 {
-            if left == 0 { return i }
-            left -= 1
-        }
-        i += 1
-    }
-    t.len
-}
-
-pub fn count_chars(t: [u8]) -> usize {
-    var n = 0usize
-    var i = 0usize
-    while t.len - i >= 32 {
-        n += firsts(Simd.load(t[i..i + 32]))
-        i += 32
-    }
-    for b in t[i..] { n += (b & 0xc0 != 0x80) as usize }
-    n
-}
-
-@inline
-fn firsts(v: Simd<u8, 32>) -> usize {
-    32 - (v & Simd.splat(0xc0)).lanes_eq(Simd.splat(0x80)).mask().count_ones() as usize
-}
-
 pub fn slice(mut h: Heap, v: u64, from: u64, until: u64) -> u64
     needs Alloc
     fails Raised
@@ -112,14 +77,14 @@ pub fn slice(mut h: Heap, v: u64, from: u64, until: u64) -> u64
         let key = slice_key(mut h, from, until)
         fail no_index(mut h, v, key)
     }
-    let n = if is_text(v) { count_chars(h.bytes(v)) } else { h.len(v) }
+    let n = if is_text(v) { count_starts(h.bytes(v)) } else { h.len(v) }
     let b = bounds(h, n, from, until) else {
         fail wrong(mut h, "Array/string slice indices must be integers")
     }
     if is_array(v) { return h.slice(v, b.from, b.to) }
     if n == h.text_len(v) { return h.part_of(v, b.from, b.to) }
-    let x = char_at(h.bytes(v), b.from)
-    let y = x + char_at(h.bytes(v)[x..], b.to - b.from)
+    let x = end_of_chars(h.bytes(v), b.from)
+    let y = x + end_of_chars(h.bytes(v)[x..], b.to - b.from)
     h.part_of(v, x, y)
 }
 

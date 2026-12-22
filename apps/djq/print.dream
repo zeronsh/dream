@@ -47,11 +47,7 @@ pub fn plain_end(b: [u8], from: usize) -> usize
 fn hex(mut out: Vec<u8>, x: u32)
     needs Alloc
 {
-    out.extend(b"\\u")
-    for shift in [12u32, 8, 4, 0] {
-        let d = (x >> shift & 15) as u8
-        out.push(if d < 10 { b'0' + d } else { b'a' + d - 10 })
-    }
+    out.push_str("\\u{x:04x}")
 }
 
 fn escape(mut out: Vec<u8>, b: u8)

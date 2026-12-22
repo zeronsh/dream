@@ -271,11 +271,11 @@ impl Host {
     {
         loop {
             let used = h.window.len
-            h.window.resize(used + max(self.step, used - min(used, self.parser.at)), 0)
+            let room = max(self.step, used - min(used, self.parser.at))
             let got = match self.source {
                 Nothing => Ok(0)
-                Standard => try In.read(mut h.window[used..])
-                Named(file) => try Fs.read(file, mut h.window[used..])
+                Standard => try In.read_more(mut h.window, room)
+                Named(file) => try Fs.read_more(file, mut h.window, room)
             }
             let n = match got {
                 Ok(n) => n
@@ -285,7 +285,6 @@ impl Host {
                     0
                 }
             }
-            h.window.truncate(used + n)
             if n > 0 {
                 self.step = if n >= self.step / 2 { CHUNK } else { max(n * 2, 4096) }
                 let more = h.window[used..].count(b'\n')
