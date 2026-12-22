@@ -55,15 +55,15 @@ impl<K, V> BTree<K, V> {
     }
     @inline
     fn values_at(node: usize) -> ptr<V> {
-        int_to_ptr<V>(node + layout<K, V>().values)
+        int_to_ptr<u8>(node).add(layout<K, V>().values).cast<V>()
     }
     @inline
     fn count_at(node: usize) -> ptr<usize> {
-        int_to_ptr<usize>(node + layout<K, V>().count)
+        int_to_ptr<u8>(node).add(layout<K, V>().count).cast<usize>()
     }
     @inline
     fn children_at(node: usize) -> ptr<usize> {
-        int_to_ptr<usize>(node + layout<K, V>().children)
+        int_to_ptr<u8>(node).add(layout<K, V>().children).cast<usize>()
     }
     fn new_node(leaf: bool) -> usize
         needs Alloc

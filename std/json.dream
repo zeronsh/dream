@@ -206,7 +206,7 @@ impl Writer {
 @inline
 fn plain_end(b: [u8], from: usize) -> usize
     requires from <= b.len
-    ensures result <= b.len
+    ensures from <= result && result <= b.len
 {
     let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
     let slash: Simd<u8, 32> = Simd.splat(b'\\')
@@ -224,6 +224,7 @@ pub struct Reader {
     at: usize = 0
     depth: u32 = 0
     fresh: bool = false
+    invariant at <= bytes.len
 }
 
 impl Reader {
@@ -285,6 +286,7 @@ impl Reader {
     }
     @inline
     fn separate(mut self, b: u8)
+        requires self.at < self.bytes.len
         fails JsonError
     {
         if self.fresh {
@@ -326,13 +328,16 @@ impl Reader {
     }
     @cold
     fn escaped(mut self, start: usize, first: usize) -> str
+        requires start <= first && first <= self.bytes.len
         needs Alloc
         fails JsonError
     {
         var text = String.new()
         var from = start
         var end = first
-        loop {
+        loop
+            invariant from <= end && end <= self.bytes.len
+        {
             let piece = str.from_utf8(self.bytes[from..end]) else { fail BadText { at: from } }
             text.push_str(piece)
             self.at = end
@@ -401,19 +406,28 @@ impl Reader {
     }
     fn number_end(self) -> (usize, bool)
         fails JsonError
+        ensures self.at <= result.0 && result.0 <= self.bytes.len
     {
         let b = self.bytes
         var i = self.at
         if i < b.len && b[i] == b'-' { i += 1 }
         let digits = i
-        while i < b.len && b[i].is_digit() { i += 1 }
+        while i < b.len && b[i].is_digit()
+            invariant digits <= i && i <= b.len
+        {
+            i += 1
+        }
         if i == digits || (b[digits] == b'0' && i > digits + 1) { fail BadNumber { at: self.at } }
         var whole = true
         if i < b.len && b[i] == b'.' {
             whole = false
             i += 1
             let fraction = i
-            while i < b.len && b[i].is_digit() { i += 1 }
+            while i < b.len && b[i].is_digit()
+                invariant fraction <= i && i <= b.len
+            {
+                i += 1
+            }
             if i == fraction { fail BadNumber { at: self.at } }
         }
         if i < b.len && (b[i] | 32) == b'e' {
@@ -421,7 +435,11 @@ impl Reader {
             i += 1
             if i < b.len && (b[i] == b'+' || b[i] == b'-') { i += 1 }
             let exponent = i
-            while i < b.len && b[i].is_digit() { i += 1 }
+            while i < b.len && b[i].is_digit()
+                invariant exponent <= i && i <= b.len
+            {
+                i += 1
+            }
             if i == exponent { fail BadNumber { at: self.at } }
         }
         (i, whole)
@@ -594,12 +612,10 @@ impl Json for Value {
                 Null
             }
             _ => {
-                let start = from.at
                 let (_, whole) = from.number_end()?
                 if whole {
                     let x = try from.int<i64>()
                     if x is Ok(n) { return Int(n) }
-                    from.at = start
                 }
                 Number(from.float()?)
             }

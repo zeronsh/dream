@@ -259,6 +259,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         for i in releases.into_iter().flatten() {
             work.extend(cx.p.impls[i].methods.values().filter(|m| seen.insert(m.0 as usize)));
         }
+        work.extend(cx.p.adts.iter().filter_map(|a| a.1.invariant).filter(|d| seen.insert(d.0 as usize)));
         let mut lang: Vec<DefId> = cx.p.lang.items.values().copied().filter(|d| cx.p.defs[*d].kind == DefKind::Fn && seen.insert(d.0 as usize)).collect();
         lang.sort();
         work.extend(lang);
