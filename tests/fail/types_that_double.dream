@@ -1,0 +1,107 @@
+fn both<T: Copy>(x: T) -> (T, T) { (x, x) }
+
+type X = fn(X) -> X
+
+type A = (B, B)
+
+type B = (A, A)
+
+type i64 = fn(i64) -> i64
+
+type V<T> = Vec<V<Option<T>>>
+
+type T0<P> = (T1<P>, T1<P>)
+
+type T1<P> = (T2<P>, T2<P>)
+
+type T2<P> = (T3<P>, T3<P>)
+
+type T3<P> = (T4<P>, T4<P>)
+
+type T4<P> = (T5<P>, T5<P>)
+
+type T5<P> = (T6<P>, T6<P>)
+
+type T6<P> = (T7<P>, T7<P>)
+
+type T7<P> = (T8<P>, T8<P>)
+
+type T8<P> = (T9<P>, T9<P>)
+
+type T9<P> = (T10<P>, T10<P>)
+
+type T10<P> = (T11<P>, T11<P>)
+
+type T11<P> = (T12<P>, T12<P>)
+
+type T12<P> = (T13<P>, T13<P>)
+
+type T13<P> = (T14<P>, T14<P>)
+
+type T14<P> = (T15<P>, T15<P>)
+
+type T15<P> = (T16<P>, T16<P>)
+
+type T16<P> = (T17<P>, T17<P>)
+
+type T17<P> = (T18<P>, T18<P>)
+
+type T18<P> = (T19<P>, T19<P>)
+
+type T19<P> = (T20<P>, T20<P>)
+
+type T20<P> = (T21<P>, T21<P>)
+
+type T21<P> = (T22<P>, T22<P>)
+
+type T22<P> = (T23<P>, T23<P>)
+
+type T23<P> = (T24<P>, T24<P>)
+
+type T24<P> = (T25<P>, T25<P>)
+
+type T25<P> = (T26<P>, T26<P>)
+
+type T26<P> = (T27<P>, T27<P>)
+
+type T27<P> = (T28<P>, T28<P>)
+
+type T28<P> = (T29<P>, T29<P>)
+
+type T29<P> = (T30<P>, T30<P>)
+
+type T30<P> = (T31<P>, T31<P>)
+
+type T31<P> = (T32<P>, T32<P>)
+
+type T32<P> = (T33<P>, T33<P>)
+
+type T33<P> = (T34<P>, T34<P>)
+
+type T34<P> = (T35<P>, T35<P>)
+
+type T35<P> = (T36<P>, T36<P>)
+
+type T36<P> = (T37<P>, T37<P>)
+
+type T37<P> = (T38<P>, T38<P>)
+
+type T38<P> = (T39<P>, T39<P>)
+
+type T39<P> = (T40<P>, T40<P>)
+
+type T40<P> = P
+
+fn takes(x: T0<u8>) -> u8 { 1 }
+
+fn nested() {
+    let x = both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(
+        both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(
+            both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(
+                both(both(both(both(both(both(both(both(1u8))))))))
+            )))))))))))))))))
+        ))))))))))))))))))
+    )))))))))))))))))
+}
+
+fn main() {}

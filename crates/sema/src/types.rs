@@ -1,8 +1,9 @@
 use crate::choices::Place;
 use crate::cx::*;
-use crate::uses::Meaning;
+use crate::uses::{Meaning, Reader, read_by};
 use crate::vocabulary;
 use crate::infer::{Fresh, Kind};
+use crate::resolve::LARGEST;
 use dream_ast as ast;
 use dream_ast::{Ast, BinOp, ExprKind, GenericArg, ItemKind, TyKind as A, UnOp};
 use dream_base::{Diag, Span, Symbol, sym};
@@ -41,6 +42,20 @@ macro_rules! primitives {
 }
 primitives! { I8 I16 I32 I64 ISIZE U8 U16 U32 U64 USIZE F32 F64 BOOL CHAR STR NEVER }
 const ALIAS_DEPTH: u32 = 64;
+const MAX_LINKS: usize = 1000;
+
+#[derive(Default)]
+struct Aliases {
+    open: Vec<DefId>,
+    broken: bool,
+}
+thread_local! {
+    static ALIASES: RefCell<Aliases> = RefCell::default();
+}
+
+pub fn too_large(span: Span) -> Diag {
+    Diag::error("E0249", span, format!("this type is too large: it is made of more than {LARGEST} parts")).note("a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list")
+}
 thread_local!(static TYPE_WANTED: RefCell<Vec<DefId>> = const { RefCell::new(vec![]) });
 
 const RUN_TIME_LENGTH: &str = "a length known only at run time needs a `Vec`: `let xs: Vec<u8> = [0; n]`";
@@ -493,17 +508,43 @@ impl Cx<'_> {
         }
     }
     pub fn expand_alias(&self, d: DefId, args: &[Ty], span: Span, diags: &mut Vec<Diag>, depth: u32) -> Ty {
-        if depth > ALIAS_DEPTH {
-            diags.push(Diag::error("E0219", span, format!("type alias `{}` refers to itself", self.name(d))));
+        let known = self.numbers.aliases.lock().unwrap().get(&d).copied();
+        let ty = match known {
+            Some(t) => t,
+            None => self.alias(d, span, diags, depth),
+        };
+        let all = ty.subst(args);
+        if all.size() > LARGEST {
+            diags.push(too_large(span));
             return Ty::ERROR;
         }
+        all
+    }
+    fn alias(&self, d: DefId, span: Span, diags: &mut Vec<Diag>, depth: u32) -> Ty {
         let ItemKind::TypeAlias { ty, .. } = self.item(d).kind else { return Ty::ERROR };
-        if ty.is_none() {
+        if ty.is_none() || ALIASES.with_borrow(|a| a.broken) {
+            return Ty::ERROR;
+        }
+        let (again, links) = ALIASES.with_borrow(|a| (a.open.contains(&d), a.open.len()));
+        if again || links > MAX_LINKS {
+            diags.push(if again { Diag::error("E0219", span, format!("type alias `{}` refers to itself", self.name(d))) } else { too_large(span) });
+            ALIASES.with_borrow_mut(|a| a.broken = true);
             return Ty::ERROR;
         }
         let g = self.plain_generics(d);
         let env = TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None, assoc: &[] };
-        self.ty_at(self.ast(d), env, ty, &mut Sink { diags, infer: None }, depth + 1).subst(args)
+        let before = diags.len();
+        ALIASES.with_borrow_mut(|a| a.open.push(d));
+        let t = read_by(Reader::Header(d), || self.ty_at(self.ast(d), env, ty, &mut Sink { diags, infer: None }, depth + 1));
+        let sound = diags.len() == before;
+        ALIASES.with_borrow_mut(|a| {
+            a.open.pop();
+            a.broken = !sound && links > 0;
+        });
+        if sound {
+            self.numbers.aliases.lock().unwrap().insert(d, t);
+        }
+        t
     }
     fn plain_generics(&self, d: DefId) -> Generics {
         let params = self

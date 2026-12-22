@@ -1,0 +1,8 @@
+error[E0249]: this type is too large: it is made of more than 10000 parts
+  --> tests/fail/codes/E0249.dream:14:15
+   |
+14 |     let a12 = (a11, a11)
+   |               ^^^^^^^^^^
+   = a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list
+
+1 error; `dream explain E0249` tells more

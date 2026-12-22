@@ -19,7 +19,8 @@ use crate::uses::{Reader, read_by};
 use crate::vocabulary;
 use crate::headers::EMPTY;
 use crate::infer::{Infer, Kind};
-use crate::types::{Sink, TyEnv};
+use crate::resolve::LARGEST;
+use crate::types::{Sink, TyEnv, too_large};
 use dream_ast as ast;
 use dream_ast::{Ast, ItemKind};
 use dream_base::{Diag, Severity, Span, Symbol, sym};
@@ -491,7 +492,15 @@ impl<'a> Fcx<'a> {
 
     #[inline]
     fn push(&mut self, kind: ExprKind, ty: Ty, span: Span) -> ExprId {
+        let ty = if ty != NO && ty.size() > LARGEST || self.s.infer.outgrown() { self.too_large(span) } else { ty };
         self.body.exprs.push(Expr { kind, ty, span })
+    }
+    #[cold]
+    fn too_large(&mut self, span: Span) -> Ty {
+        if self.diags.iter().all(|d| d.code != "E0249") {
+            self.diags.push(too_large(span));
+        }
+        Ty::ERROR
     }
     fn error(&mut self, span: Span) -> ExprId {
         self.push(ExprKind::Error, Ty::ERROR, span)

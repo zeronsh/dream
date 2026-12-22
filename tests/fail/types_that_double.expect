@@ -1,0 +1,59 @@
+error[E0219]: type alias `X` refers to itself
+ --> tests/fail/types_that_double.dream:3:13
+  |
+3 | type X = fn(X) -> X
+  |             ^
+
+error[E0219]: type alias `B` refers to itself
+ --> tests/fail/types_that_double.dream:5:11
+  |
+5 | type A = (B, B)
+  |           ^
+
+error[E0219]: type alias `A` refers to itself
+ --> tests/fail/types_that_double.dream:7:11
+  |
+7 | type B = (A, A)
+  |           ^
+
+error[E0219]: type alias `i64` refers to itself
+ --> tests/fail/types_that_double.dream:9:15
+  |
+9 | type i64 = fn(i64) -> i64
+  |               ^^^
+
+error[E0219]: type alias `V` refers to itself
+  --> tests/fail/types_that_double.dream:11:17
+   |
+11 | type V<T> = Vec<V<Option<T>>>
+   |                 ^^^^^^^^^^^^
+
+error[E0249]: this type is too large: it is made of more than 10000 parts
+  --> tests/fail/types_that_double.dream:65:16
+   |
+65 | type T26<P> = (T27<P>, T27<P>)
+   |                ^^^^^^
+   = a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list
+
+error[E0249]: this type is too large: it is made of more than 10000 parts
+  --> tests/fail/types_that_double.dream:65:24
+   |
+65 | type T26<P> = (T27<P>, T27<P>)
+   |                        ^^^^^^
+   = a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list
+
+error[E0249]: this type is too large: it is made of more than 10000 parts
+  --> tests/fail/types_that_double.dream:67:6
+   |
+67 | type T27<P> = (T28<P>, T28<P>)
+   |      ^^^
+   = a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list
+
+error[E0249]: this type is too large: it is made of more than 10000 parts
+   --> tests/fail/types_that_double.dream:100:68
+    |
+100 |             both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list
+
+9 errors; `dream explain E0219` tells more

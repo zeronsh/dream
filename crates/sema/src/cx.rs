@@ -93,10 +93,11 @@ pub struct Numbers {
     pub values: dream_expand::Numbers,
     pub constants: Mutex<FxHashMap<(DefId, Ty), i128>>,
     pub used: Mutex<Vec<Number>>,
+    pub aliases: Mutex<FxHashMap<DefId, Ty>>,
 }
 impl Numbers {
     pub fn new(whole: bool) -> Numbers {
-        Numbers { values: dream_expand::Numbers::new(whole), constants: Mutex::default(), used: Mutex::default() }
+        Numbers { values: dream_expand::Numbers::new(whole), constants: Mutex::default(), used: Mutex::default(), aliases: Mutex::default() }
     }
 }
 

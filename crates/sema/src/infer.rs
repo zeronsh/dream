@@ -1,5 +1,7 @@
+use crate::resolve::LARGEST;
 use dream_base::Span;
 use dream_thir::{Bound, Program, Ty, TyKind, flags};
+use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -24,6 +26,7 @@ pub struct Infer<'a> {
     tys: Vec<Ty>,
     probing: u32,
     overlaps: bool,
+    outgrown: Cell<bool>,
 }
 pub trait Fresh {
     fn fresh(&mut self, kind: Kind, span: Span) -> Ty;
@@ -41,6 +44,10 @@ impl<'a> Infer<'a> {
         self.known = Some((p, env));
         self.vars.clear();
         self.trail.clear();
+        self.outgrown.set(false);
+    }
+    pub fn outgrown(&self) -> bool {
+        self.outgrown.take()
     }
     pub fn overlapping(p: &'a Program) -> Self {
         Infer { known: Some((p, &[])), overlaps: true, ..Infer::default() }
@@ -130,7 +137,15 @@ impl<'a> Infer<'a> {
                 if v == OPEN { t } else { self.zonk(v) }
             }
             TyKind::View(x) => self.view(self.zonk(x)),
-            _ => t.map(&mut |x| self.zonk(x)),
+            _ if self.outgrown.get() => Ty::ERROR,
+            _ => {
+                let t = t.map(&mut |x| self.zonk(x));
+                if t.size() <= LARGEST {
+                    return t;
+                }
+                self.outgrown.set(true);
+                Ty::ERROR
+            }
         }
     }
     fn set(&mut self, i: u32, v: Var) {

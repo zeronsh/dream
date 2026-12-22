@@ -288,7 +288,10 @@ impl<'a> Fcx<'a> {
         for i in 0..self.body.exprs.len() {
             let id = ExprId(i as u32);
             let x = self.body.exprs[id];
-            let ty = self.final_ty(x.ty);
+            let mut ty = self.final_ty(x.ty);
+            if self.s.infer.outgrown() {
+                ty = self.too_large(x.span);
+            }
             let kind = match x.kind {
                 ExprKind::Int(n) => match ty.kind() {
                     TyKind::Float(f) => ExprKind::Float(if f == FloatTy::F32 { (n as f32) as f64 } else { n as f64 }.to_bits()),

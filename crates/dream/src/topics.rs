@@ -102,6 +102,7 @@ pub const TOPICS: &[Topic] = &[
     shown!("E0246", "alternatives that bind different names", "The code after `A(x) | B(x)` runs for either one, so each alternative must bind the same names with the same types."),
     shown!("E0247", "a pattern that an iterator cannot match", "An iterator delivers its items once and in order, so the number of remaining ones is unknown. Collect them into a `Vec` and match on that."),
     shown!("E0248", "an error name that several errors share", "The call can fail in ways that belong to different types, and more than one of them has a variant with this name. Write the type too: `Err(IoError.Cancelled)`. Two of them can share an arm: `Err(IoError.Cancelled | Cancelled.Cancelled)`."),
+    shown!("E0249", "a type that is too large", "A tuple of two copies of a type is twice as large as the type, so a few dozen such steps make a type nobody can compile. Declare a `struct` for the part that is repeated, or keep the values in a list."),
     shown!("E0250", "a case is missing", "`match` covers every possible value, so that nothing is forgotten when a type grows. The message names an uncovered value. `_ => ..` covers all the rest."),
     shown!("W0250", "an arm that is never reached", "Arms are tried from top to bottom, and those above already cover every value this one would match. Move it up, or remove it."),
     told!("E0251", "patterns too complex to check", "The compiler gave up proving that every case is covered. Add a last arm `_ => ..`, or split the `match`."),
