@@ -1,5 +1,10 @@
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
-use dream_ir::{Function, Module, Type, parse, print, verify};
+use dream_ir::{FuncId, Function, Module, Type, parse, print, verify};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const THREADS: usize = 4;
+const CHUNKS: usize = 8;
+const SEEDS: u64 = 400;
 
 struct Rng(u64);
 impl Rng {
@@ -102,29 +107,50 @@ fn check(name: &str, text: &str, pass: &dyn Fn(&mut Function, &Module)) {
         verify::function(&before, &f).unwrap_or_else(|e| panic!("{name}: @{}: {e}\n{}", before.decls[id].name, print::function(Some(&before), &before.decls[id].name, &f)));
         after.bodies[id] = Some(f);
     }
-    for id in before.bodies.ids() {
-        let func = &before.decls[id].name;
-        let mut useful = 0;
-        for seed in 0..400 {
-            let (a, am) = run(&before, func, seed);
-            if matches!(a, Outcome::UndefinedBehaviour(_) | Outcome::OutOfFuel) {
-                continue;
-            }
-            useful += 1;
-            let (b, bm) = run(&after, func, seed);
-            let same = match (&a, &b) {
-                (Outcome::Returned(x), Outcome::Returned(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| x.w == y.w || x.ty.is_float() && f64::from_bits(x.w[0]).is_nan() && f64::from_bits(y.w[0]).is_nan()),
-                (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
-                _ => a == b,
-            };
-            let traps = matches!(a, Outcome::Trapped(..));
-            if !same || !traps && am != bm {
-                let show = |m: &Module| print::function(Some(m), func, m.bodies[id].as_ref().unwrap());
-                panic!("{name}: @{func} seed {seed}: {a:?} became {b:?}, memory equal: {}\n{}\n{}", am == bm, show(&before), show(&after));
-            }
+    let ids: Vec<_> = before.bodies.ids().collect();
+    let next = AtomicUsize::new(0);
+    let useful: Vec<AtomicUsize> = ids.iter().map(|_| AtomicUsize::new(0)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&id) = ids.get(k / CHUNKS) else { break };
+                    let part = (k % CHUNKS) as u64;
+                    let n = compare(name, &before, &after, id, part * SEEDS / CHUNKS as u64..(part + 1) * SEEDS / CHUNKS as u64);
+                    useful[k / CHUNKS].fetch_add(n, Ordering::Relaxed);
+                }
+            });
         }
-        assert!(useful > 40, "{name}: @{func}: only {useful} runs were defined");
+    });
+    for (id, n) in ids.iter().zip(&useful) {
+        let n = n.load(Ordering::Relaxed);
+        assert!(n > 40, "{name}: @{}: only {n} runs were defined", before.decls[*id].name);
     }
+}
+
+fn compare(name: &str, before: &Module, after: &Module, id: FuncId, seeds: std::ops::Range<u64>) -> usize {
+    let func = &before.decls[id].name;
+    let mut useful = 0;
+    for seed in seeds {
+        let (a, am) = run(before, func, seed);
+        if matches!(a, Outcome::UndefinedBehaviour(_) | Outcome::OutOfFuel) {
+            continue;
+        }
+        useful += 1;
+        let (b, bm) = run(after, func, seed);
+        let same = match (&a, &b) {
+            (Outcome::Returned(x), Outcome::Returned(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| x.w == y.w || x.ty.is_float() && f64::from_bits(x.w[0]).is_nan() && f64::from_bits(y.w[0]).is_nan()),
+            (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
+            _ => a == b,
+        };
+        let traps = matches!(a, Outcome::Trapped(..));
+        if !same || !traps && am != bm {
+            let show = |m: &Module| print::function(Some(m), func, m.bodies[id].as_ref().unwrap());
+            panic!("{name}: @{func} seed {seed}: {a:?} became {b:?}, memory equal: {}\n{}\n{}", am == bm, show(before), show(after));
+        }
+    }
+    useful
 }
 
 fn all_files(pass: &dyn Fn(&mut Function, &Module)) {

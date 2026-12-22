@@ -84,7 +84,7 @@ pub fn replace_uses(f: &mut Function, blocks: impl IntoIterator<Item = Block>, m
     }
 }
 
-pub fn remove_params(f: &mut Function, m: &Module, b: Block, preds: &[Block], dead: &[bool]) {
+pub fn remove_params(f: &mut Function, b: Block, preds: &[Block], dead: &[bool]) {
     let mut n = 0u32;
     let ps = std::mem::take(&mut f.blocks[b].params);
     let mut keep = vec![];
@@ -102,12 +102,11 @@ pub fn remove_params(f: &mut Function, m: &Module, b: Block, preds: &[Block], de
             continue;
         }
         done.push(p);
-        let lead = invoke_results(f, m, p, b);
         for_targets(f, p, |t, vals| {
             if t.block == b {
                 let start = vals.raw.len() as u32;
                 for (k, r) in t.args.range().enumerate() {
-                    if !dead[k + lead] {
+                    if !dead[k] {
                         let v = vals.raw[r];
                         vals.raw.push(v);
                     }
@@ -209,7 +208,10 @@ impl<'a> SsaFix<'a> {
     pub fn read_end(&mut self, b: Block, s: Site) {
         self.wants.push((s, b, true));
     }
-    pub fn finish(mut self, f: &mut Function) -> Vec<(Site, Value)> {
+    pub fn finish(self, f: &mut Function) -> Vec<(Site, Value)> {
+        self.finish_tracked(f).0
+    }
+    pub fn finish_tracked(mut self, f: &mut Function) -> (Vec<(Site, Value)>, Vec<(Block, Value)>) {
         for (s, b, end) in std::mem::take(&mut self.wants) {
             let n = if end { self.end(b) } else { self.start(b) };
             self.drain();
@@ -273,6 +275,7 @@ impl<'a> SsaFix<'a> {
             Node::Val(v) => v,
             Node::Phi(i) => vals[i as usize],
         };
+        let mut pushed = vec![];
         for i in 0..n {
             if live[i] {
                 let b = self.phis[i].block;
@@ -281,11 +284,13 @@ impl<'a> SsaFix<'a> {
                     if self.preds[b][..k].contains(&p) {
                         continue;
                     }
-                    push_args(f, p, b, &[val(self.phis[i].args[k])]);
+                    let v = val(self.phis[i].args[k]);
+                    push_args(f, p, b, &[v]);
+                    pushed.push((p, v));
                 }
             }
         }
-        self.reads.iter().map(|&(s, x)| (s, val(x))).collect()
+        (self.reads.iter().map(|&(s, x)| (s, val(x))).collect(), pushed)
     }
 }
 

@@ -20,6 +20,7 @@ pub struct Nest {
     pub shape: IndexVec<LoopId, Option<LoopShape>>,
     pub home: IndexVec<Value, Block>,
     pub facts: Vec<(Block, Value)>,
+    pub valid: Vec<(Block, Value, Value)>,
     pub cold: BitSet,
 }
 
@@ -32,6 +33,7 @@ impl Nest {
     pub fn with(f: &Function, cfg: Rc<Cfg>, loops: Rc<Loops>) -> Nest {
         let mut home = IndexVec::from_elem(Block::NONE, f.values.len());
         let mut facts = vec![];
+        let mut valid = vec![];
         for &b in &cfg.rpo {
             for &p in &f.blocks[b].params {
                 home[p] = b;
@@ -43,6 +45,9 @@ impl Nest {
                 }
                 if let Inst::Assume(c) | Inst::Check(c, _) = n.op {
                     facts.push((b, c));
+                }
+                if let Inst::Valid(p, len) = n.op {
+                    valid.push((b, p, len));
                 }
             }
         }
@@ -58,7 +63,7 @@ impl Nest {
             }
         }
         let cold = cold_blocks(f, &cfg);
-        Nest { cfg, loops, shape, home, facts, cold }
+        Nest { cfg, loops, shape, home, facts, valid, cold }
     }
     fn shape_of(f: &Function, cfg: &Cfg, loops: &Loops, id: LoopId, header: Block) -> Option<LoopShape> {
         let ps = &cfg.preds[header];

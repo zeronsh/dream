@@ -1,6 +1,6 @@
 use super::edit::*;
 use crate::clone::Cloner;
-use dream_base::{BitSet, FxHashMap, IndexVec};
+use dream_base::{BitSet, FxHashMap, IndexVec, List};
 use dream_ir::cfg::{Cfg, Edges, LoopId, Loops};
 use dream_ir::*;
 
@@ -29,13 +29,79 @@ pub fn run(f: &mut Function) -> bool {
     changed
 }
 
+fn trivial_params(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
+    let mut home: IndexVec<Value, Block> = IndexVec::from_elem(Block::NONE, f.values.len());
+    for &b in &cfg.rpo {
+        for &p in &f.blocks[b].params {
+            home[p] = b;
+        }
+        for &i in &f.blocks[b].insts {
+            for r in f.insts[i].results() {
+                home[r] = b;
+            }
+        }
+    }
+    let mut map = Subst::default();
+    let mut dead: FxHashMap<Block, Vec<bool>> = FxHashMap::default();
+    loop {
+        let before = map.len();
+        for &b in &cfg.rpo[1..] {
+            let preds = &cfg.preds[b];
+            if f.blocks[b].params.is_empty() || preds.iter().any(|p| !matches!(f.blocks[*p].term, Term::Jump(_) | Term::Br { .. } | Term::Switch { .. })) {
+                continue;
+            }
+            for k in 0..f.blocks[b].params.len() {
+                let q = f.blocks[b].params[k];
+                if map.contains_key(&q) {
+                    continue;
+                }
+                let mut only: Option<Value> = None;
+                let mut same = true;
+                for &p in preds {
+                    f.successors(p, |t| {
+                        if t.block == b {
+                            let mut v = f.vals[t.args][k];
+                            while let Some(&x) = map.get(&v) {
+                                v = x;
+                            }
+                            if v != q {
+                                same &= only.is_none_or(|o| o == v);
+                                only = Some(v);
+                            }
+                        }
+                    });
+                }
+                if let (true, Some(v)) = (same, only)
+                    && (loops.of[home[v]].is_none() || loops.contains(loops.of[home[v]], b))
+                {
+                    map.insert(q, v);
+                    dead.entry(b).or_insert_with(|| vec![false; f.blocks[b].params.len()])[k] = true;
+                }
+            }
+        }
+        if map.len() == before {
+            break;
+        }
+    }
+    if map.is_empty() {
+        return false;
+    }
+    resolve_map(&mut map);
+    replace_uses(f, cfg.rpo.iter().copied(), &map);
+    for (b, dead) in dead {
+        remove_params(f, b, &cfg.preds[b], &dead);
+    }
+    true
+}
+
 pub fn simplify(f: &mut Function) -> bool {
     let mut cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     if loops.loops.is_empty() {
         return false;
     }
-    let mut c = Canon { f, loops, preds: edges(&cfg), ends: vec![], changed: false };
+    let trimmed = trivial_params(f, &cfg, &loops);
+    let mut c = Canon { f, loops, preds: edges(&cfg), ends: vec![], changed: trimmed };
     c.entries_and_latches();
     c.exits();
     if c.changed {
@@ -70,9 +136,11 @@ impl Canon<'_> {
         let n = self.f.add_block();
         self.preds.push(vec![]);
         self.loops.of.push(owner);
-        let tys: Vec<Type> = self.f.blocks[to].params.iter().map(|p| self.f.ty(*p)).collect();
-        let ps: Vec<Value> = tys.into_iter().map(|t| self.f.add_param(n, t)).collect();
-        let args = self.f.vals.extend(ps);
+        let args = self.pass_through(froms, to).unwrap_or_else(|| {
+            let tys: Vec<Type> = self.f.blocks[to].params.iter().map(|p| self.f.ty(*p)).collect();
+            let ps: Vec<Value> = tys.into_iter().map(|t| self.f.add_param(n, t)).collect();
+            self.f.vals.extend(ps)
+        });
         self.f.blocks[n].term = Term::Jump(Target { block: to, args });
         self.f.blocks[n].term_span = self.f.blocks[to].term_span;
         self.f.blocks[n].cold = self.f.blocks[to].cold || froms.iter().all(|b| self.f.blocks[*b].cold);
@@ -81,6 +149,21 @@ impl Canon<'_> {
         }
         self.preds[to].push(n);
         n
+    }
+    fn pass_through(&mut self, froms: &[Block], to: Block) -> Option<List<Value>> {
+        let &[from] = froms else { return None };
+        if !matches!(self.f.blocks[from].term, Term::Jump(_) | Term::Br { .. } | Term::Switch { .. }) {
+            return None;
+        }
+        let mut found = vec![];
+        self.f.successors(from, |t| if t.block == to { found.push(t.args) });
+        let &[args] = &found[..] else { return None };
+        for_targets(self.f, from, |t, _| {
+            if t.block == to {
+                t.args = List::EMPTY;
+            }
+        });
+        Some(args)
     }
     fn entries_and_latches(&mut self) {
         for id in self.loops.loops.ids() {
@@ -216,7 +299,7 @@ impl Canon<'_> {
             self.f.term_operands(&self.f.blocks[b].term, |v| note(v, Site::Term(b)));
         }
         let mut queue: Vec<(Value, u32, Value)> = vec![];
-        for (k, (_, _, pairs)) in fixes.iter().enumerate() {
+        for (k, (_, _, pairs)) in fixes.iter().enumerate().rev() {
             for &(v, x) in pairs {
                 queue.push((v, k as u32, x));
             }
@@ -227,11 +310,24 @@ impl Canon<'_> {
             let mut fix = SsaFix::new(&cfg.preds, self.f.ty(v));
             fix.define(h, v);
             fix.define(pre, x);
-            for (b, s) in us {
+            for &(b, s) in &us {
                 fix.read_start(b, s);
             }
-            for (s, r) in fix.finish(self.f) {
+            let (reads, pushed) = fix.finish_tracked(self.f);
+            let mut follow = |b: Block, s: Site, r: Value| {
+                if r != v
+                    && let Some(&x) = home.get(&r)
+                    && fixes[x as usize].0 != b
+                {
+                    uses.entry(r).or_default().push((b, s));
+                }
+            };
+            for ((s, r), (b, _)) in reads.into_iter().zip(us) {
+                follow(b, s, r);
                 set_operand(self.f, s, v, r);
+            }
+            for (p, r) in pushed {
+                follow(p, Site::Term(p), r);
             }
         }
     }

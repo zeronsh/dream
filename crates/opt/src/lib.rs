@@ -2,6 +2,7 @@ pub mod alias;
 pub mod clone;
 pub mod control;
 pub mod loops;
+pub mod vec;
 pub mod dce;
 pub mod edit;
 pub mod facts;

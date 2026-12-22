@@ -202,6 +202,13 @@ impl Poly {
     pub fn all_factors(&self, mut f: impl FnMut(Fac) -> bool) -> bool {
         self.terms().iter().all(|m| f(m.a) && (m.b == Fac::ONE || f(m.b)))
     }
+    pub fn map_coefficients(&self, f: impl Fn(i64) -> i64) -> Poly {
+        let mut r = Poly::konst(f(self.c));
+        for m in self.terms() {
+            r.add_mono(Mono { k: f(m.k), ..*m });
+        }
+        r
+    }
     pub fn divisible(&self, d: i64) -> bool {
         self.c % d == 0 && self.terms().iter().all(|m| m.k % d == 0)
     }
