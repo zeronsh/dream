@@ -1,9 +1,10 @@
-use crate::cli::{Emit, Engine, Options};
+use crate::cli::{Cache, Emit, Engine, Options};
 use crate::timing::Timings;
 use crate::{backend, interpret, process};
 use dream_base::SourceMap;
 use dream_ir::Module;
 use dream_link::{CodeRef, Program};
+use dream_store::Store;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -34,8 +35,12 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     if !wants_program && !o.emit.is_empty() {
         return Ok(ExitCode::SUCCESS);
     }
-    let code = timings.phase("codegen", || backend::compile(&module, o.engine))?;
+    let store = if let Cache::At(directory) = &o.cache { Some(Store::open(directory.join("store"), dream_store::compiler_identity())) } else { None };
+    let code = timings.phase("codegen", || backend::compile(&module, o.engine, store.as_ref()))?;
     timings.work(code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
+    if let Some(store) = store {
+        timings.phase("store", || store.commit()).map_err(|e| format!("cannot write the definition store: {e}"))?;
+    }
     if !wants_program {
         return finish(o, &timings);
     }
