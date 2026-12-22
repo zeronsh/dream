@@ -192,7 +192,7 @@ impl<'a> Checker<'a> {
                 let (ok, _) = self.fallible(value);
                 self.check_kept(value, self.ty(value), x.ty);
                 self.check_kept(value, self.errors_of(value), Ty::UNIT);
-                self.otherwise(value, ok, block)
+                self.otherwise(ok, block)
             }
             ExprKind::ElseOption { value, block } | ExprKind::ElseResult { value, block } => {
                 let v = self.expr(value);
@@ -201,7 +201,7 @@ impl<'a> Checker<'a> {
                 if matches!(x.kind, ExprKind::ElseResult { .. }) {
                     self.check_kept(value, self.part(value, 1), Ty::UNIT);
                 }
-                self.otherwise(value, ok, block)
+                self.otherwise(ok, block)
             }
             ExprKind::Closure(c) => {
                 let (v, err) = self.closure(e, c, None, (Callbacks::InTurn, None), None);
@@ -605,8 +605,7 @@ impl<'a> Checker<'a> {
                 self.pending.last_mut().unwrap().linear = false;
             }
             self.maybe(|c| c.expr(els));
-            let op = self.pending.pop().unwrap();
-            self.check_operand(&op);
+            self.pending.pop();
             let pl = self.temp_place(init, v);
             self.bind(pat, pl, true);
             return;
@@ -1043,8 +1042,6 @@ impl<'a> Checker<'a> {
         }
     }
     fn recover(&mut self, value: ExprId, ok: Val, err: Val, arms: List<Arm>) -> Val {
-        self.hold(ok, value);
-        self.pending.last_mut().unwrap().linear = false;
         let m = self.s.state.mark();
         let before = self.reach;
         let pl = self.temp_place(value, err);
@@ -1052,8 +1049,6 @@ impl<'a> Checker<'a> {
         let left = self.leave_branch(m, before);
         let right = before.then(Delta::default);
         self.meet(m, left, right);
-        let op = self.pending.pop().unwrap();
-        self.check_operand(&op);
         self.join(ok, v)
     }
     fn part(&self, e: ExprId, i: usize) -> Ty {
@@ -1071,12 +1066,8 @@ impl<'a> Checker<'a> {
             self.report_lost(e, given);
         }
     }
-    fn otherwise(&mut self, value: ExprId, ok: Val, block: ExprId) -> Val {
-        self.hold(ok, value);
-        self.pending.last_mut().unwrap().linear = false;
+    fn otherwise(&mut self, ok: Val, block: ExprId) -> Val {
         let v = self.maybe(|c| c.expr(block));
-        let op = self.pending.pop().unwrap();
-        self.check_operand(&op);
         self.join(ok, v)
     }
 

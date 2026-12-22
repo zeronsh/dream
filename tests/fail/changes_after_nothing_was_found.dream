@@ -1,0 +1,71 @@
+fn first(xs: [String]) -> str? {
+    if xs.len > 0 { Some(xs[0]) } else { None }
+}
+
+fn known(xs: [String]) -> str
+    fails str
+{
+    if xs.len > 0 { xs[0] } else { fail "none" }
+}
+
+fn later(mut xs: Vec<String>)
+    needs Alloc, Out
+{
+    let v = first(xs) else {
+        xs.push("b".to_string())
+        xs[0]
+    }
+    xs.push("c".to_string())
+    Out.println(v)
+}
+
+fn inside(mut xs: Vec<String>)
+    needs Alloc, Out
+{
+    let v = first(xs) else {
+        let w = first(xs) else { "" }
+        xs.push("b".to_string())
+        w
+    }
+    Out.println(v)
+}
+
+fn beside(mut xs: Vec<String>)
+    needs Alloc, Out
+{
+    let v = [
+        xs[0].as_str(),
+        first(xs) else {
+            xs.push("b".to_string())
+            "x"
+        }
+    ]
+    Out.println(v[0])
+}
+
+fn caught(mut xs: Vec<String>)
+    needs Alloc, Out
+{
+    let v = known(xs) catch {
+        e => {
+            xs = []
+            e
+        }
+    }
+    Out.println(v)
+}
+
+fn again(mut xs: Vec<String>)
+    needs Alloc, Out
+{
+    var last = ""
+    for _ in 0..3 {
+        last = first(xs) else {
+            xs.push("b".to_string())
+            last
+        }
+    }
+    Out.println(last)
+}
+
+fn main() {}

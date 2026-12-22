@@ -1,0 +1,64 @@
+struct Page {
+    title: str
+    text: String
+}
+
+fn first(xs: [String]) -> str? {
+    if xs.len > 0 { Some(xs[0]) } else { None }
+}
+
+fn best(xs: [String]) -> str
+    fails i32
+{
+    if xs.len > 1 { xs[1] } else { fail xs.len as i32 }
+}
+
+fn known(xs: [String], at: usize) -> Result<str, usize> {
+    if at < xs.len { Ok(xs[at]) } else { Err(at) }
+}
+
+fn moved(move page: Page, found: bool) -> String
+    needs Alloc
+{
+    let title = (if found { Some(page.text.as_str()) } else { None }) else {
+        let gone = move page
+        gone.title
+    }
+    title.to_string()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var xs: Vec<String> = []
+    let a = first(xs) else {
+        xs.push("one".to_string())
+        "nothing"
+    }
+    Out.println("{a} {xs.len}")
+    let b = best(xs) catch {
+        n => {
+            xs.push("two".to_string())
+            if n == 1 { "only one" } else { "none" }
+        }
+    }
+    Out.println("{b} {xs.len}")
+    let c = known(xs, 5) else {
+        xs.push("three".to_string())
+        "unknown"
+    }
+    Out.println("{c} {xs.len}")
+    for i in 0..5 {
+        let Ok(d) = known(xs, i) else {
+            xs = []
+            break
+        }
+        Out.println(d)
+    }
+    Out.println("{xs.len}")
+    let e = first(xs) else {
+        xs.push("last".to_string())
+        return Out.println("{xs[0]} {moved(Page { title: "t", text: "x".to_string() }, true)} {moved(Page { title: "t", text: "x".to_string() }, false)}")
+    }
+    Out.println(e)
+}

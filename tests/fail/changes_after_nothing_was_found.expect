@@ -1,0 +1,59 @@
+error[E0502]: `v` points into something that has changed
+  --> tests/fail/changes_after_nothing_was_found.dream:19:17
+   |
+14 |     let v = first(xs) else {
+   |                   -- `v` points into `xs` since here
+...
+18 |     xs.push("c".to_string())
+   |     -- `push` may change `xs` here
+19 |     Out.println(v)
+   |                 ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `w` points into something that has changed
+  --> tests/fail/changes_after_nothing_was_found.dream:28:9
+   |
+26 |         let w = first(xs) else { "" }
+   |                       -- `w` points into `xs` since here
+27 |         xs.push("b".to_string())
+   |         -- `push` may change `xs` here
+28 |         w
+   |         ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: this value is passed to a call that also changes what it points into
+  --> tests/fail/changes_after_nothing_was_found.dream:37:9
+   |
+37 |         xs[0].as_str(),
+   |         ^^^^^^^^^^^^^^
+   |         |
+   |         this value points into `xs[0]` since here
+38 |         first(xs) else {
+39 |             xs.push("b".to_string())
+   |             -- `push` may change `xs[0]` here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `e` points into something that has changed
+  --> tests/fail/changes_after_nothing_was_found.dream:52:13
+   |
+49 |     let v = known(xs) catch {
+   |                   -- `e` points into `xs` since here
+50 |         e => {
+51 |             xs = []
+   |             ------- `xs` is overwritten here
+52 |             e
+   |             ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `last` points into something that has changed
+  --> tests/fail/changes_after_nothing_was_found.dream:65:13
+   |
+63 |         last = first(xs) else {
+   |                      -- `last` points into `xs` since here
+64 |             xs.push("b".to_string())
+   |             -- `push` may change `xs` here
+65 |             last
+   |             ^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+5 errors; `dream explain E0502` tells more
