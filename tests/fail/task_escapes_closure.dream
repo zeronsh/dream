@@ -1,11 +1,13 @@
 fn start(xs: [i64])
-    needs Io
+    needs Io, Alloc
 {
-    for t in xs.iter().map(|x| Io.spawn(|| x * 2)) { let r = Io.wait(move t) }
+    for t in xs.iter().map(|x| { let word = "{x}".to_string(); Io.spawn(|| word.len) }) {
+        let r = Io.wait(move t)
+    }
 }
 
 fn main()
-    needs Io
+    needs Io, Alloc
 {
     start([1, 2])
 }

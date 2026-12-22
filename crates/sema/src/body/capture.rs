@@ -109,7 +109,7 @@ impl<'a> Fcx<'a> {
             let changed = self.changed_by_kept(&all, c);
             all[c.0 as usize].iter_mut().filter(|q| q.mode == Mode::Read && !q.ghost && changed.contains(&q.local)).for_each(|q| q.mode = Mode::Mut);
         }
-        for (c, l) in self.copied_captures(&all) {
+        for (c, l) in self.copied_captures(&all).into_iter().chain(self.captures_kept_by_callee(&all)) {
             all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
         }
         for (c, f) in self.body.closures.iter_mut().zip(all) {
@@ -161,6 +161,22 @@ impl<'a> Fcx<'a> {
             for c in returned {
                 let read = all[c.0 as usize].iter().filter(|q| q.mode == Mode::Read && self.owners[q.local.0 as usize] == maker);
                 out.extend(read.filter(|q| self.is_fixed(q.local, maker) && self.is_copy(q.ty)).map(|q| (c, q.local)));
+            }
+        }
+        out
+    }
+    fn captures_kept_by_callee(&self, all: &[Vec<Capture>]) -> Vec<(ClosureId, LocalId)> {
+        let b = &self.body;
+        let mut out = vec![];
+        for x in b.exprs.iter() {
+            let ExprKind::Call { callee: Callee::Fn { def: callee, .. } | Callee::Trait { method: callee, .. } | Callee::Service { method: callee, .. }, args, .. } = x.kind else { continue };
+            if !self.cx.p.fns.get(&callee).is_some_and(|s| s.keeps) {
+                continue;
+            }
+            for a in &b.args[args] {
+                let ExprKind::Closure(c) = b.exprs[a.value].kind else { continue };
+                let read = all[c.0 as usize].iter().filter(|q| q.mode == Mode::Read && !q.ghost);
+                out.extend(read.filter(|q| self.is_fixed(q.local, self.owners[q.local.0 as usize]) && self.is_copy(q.ty)).map(|q| (c, q.local)));
             }
         }
         out

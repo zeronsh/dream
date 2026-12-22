@@ -1,6 +1,6 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, cycle_count, fn_addr, int_to_ptr, publish, size_of, slice_ptr,
-    on_arm, on_libc, on_macos, stack_need, switch_stack, thread_ptr
+    on_arm, on_libc, on_macos, stack_need, switch_stack, thread_ptr, unlikely
 }
 use std.cells.close_cells
 use std.dice.roll_at
@@ -13,6 +13,7 @@ use std.ring.{FOREVER, ONLY_DATA, OPEN, POLL, Request, Ring, SEND, SYNC, WHOLE, 
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
 use std.sync.Confined
 use std.sys
+use std.thread.runs_beside_others
 use std.time.{Duration, Instant, seconds}
 
 const CURRENT_WORD: usize = 3
@@ -27,6 +28,7 @@ const NEVER_BLOCKS: u32 = 16
 const LONGEST_STREAK: u32 = 32
 const LARGEST_KEPT: usize = 1048576
 const POOL_WORD: usize = 14
+const HELD_WORD: usize = 28
 const DESK_BYTES: usize = 65536
 const BELL: usize = 2
 const CALLED: usize = 1
@@ -235,7 +237,8 @@ fn meld(a: usize, b: usize) -> usize {
     }
 }
 
-fn now_nanos() -> u64 {
+@internal
+pub fn now_nanos() -> u64 {
     let parts = sys.clock(true)
     parts[0] as u64 * 1_000_000_000 + parts[1] as u64
 }
@@ -704,12 +707,22 @@ pub fn works_alone() -> bool {
     let at = thread_ptr().add(LOOP_WORD).load()
     if at == 0 || on_libc() && is_below_c() { return true }
     let l = int_to_ptr<Loop>(at)
-    l.peek().others == 0 && l.peek().timers == 0 && !is_cancelled() || runs_beside_others()
+    l.peek().others == 0 && l.peek().timers == 0 && !is_cancelled() ||
+        is_in_loop_of_pool() ||
+        holds_lock()
 }
 
-@internal
 @inline
-pub fn runs_beside_others() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
+fn is_in_loop_of_pool() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
+
+@inline
+fn holds_lock() -> bool { thread_ptr().add(HELD_WORD).load() != 0 }
+
+@cold
+@noinline
+fn paused_with_lock() -> never {
+    panic("a task cannot wait while it holds a lock: the whole thread would stop")
+}
 
 @internal
 @noinline
@@ -855,6 +868,7 @@ pub fn let_others_first() {
 
 @internal
 pub fn suspend() {
+    if unlikely(holds_lock()) { paused_with_lock() }
     switch_to(next_ready(active_loop()))
 }
 

@@ -12,10 +12,11 @@ use std.memory.Passes
 use std.os.IoError
 use std.rt.cpu_count
 use std.sync.{Atomic, end_turn, take_turn}
+use std.thread.runs_beside_others
 use std.time.millis
 use std.task.{
     Cancelled, SendError, TaskIo, call_back, cells_of_loop, inbox_of_loop, is_cancelled, loop_here,
-    rest, runs_beside_others, task_here
+    rest, task_here
 }
 
 const OPEN: u32 = 0

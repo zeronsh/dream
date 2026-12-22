@@ -1,0 +1,174 @@
+use std.lock.{Lock, Once}
+use std.os.OsFs
+use std.sync.Atomic
+use std.task.Io
+use std.thread.{outside, set_name, stay_on, threads}
+use std.time.millis
+
+test "lock" {
+    let l = Lock.new(5)
+    l.change(|mut x| x += 1)
+    expect l.read(|x| x) == 6
+    let words: Lock<Vec<String>> = Lock.new([])
+    words.change(|mut w| w.push("a".to_string()))
+    expect words.read(|w| w.len) == 1
+    threads(|mut t| {
+        for i in 0..8 { t.start(|| { for _ in 0..10000 { l.change(|mut x| x += 1) } }) }
+    })
+    expect l.read(|x| x) == 80006
+}
+
+enum No { No }
+
+test "once" {
+    let o: Once<String> = Once.new()
+    expect (try o.get(|| fail No)) is Err(_)
+    expect o.get(|| "a".to_string()) == "a" && o.get(|| "b".to_string()) == "a"
+}
+
+test "queue" {
+    let q: Lock<Vec<u64>> = Lock.new([])
+    let sum = Lock.new((0u64, 0u32))
+    threads(|mut t| {
+        for i in 0..4 {
+            t.start(|| {
+                loop {
+                    let x = q.change_when(|q| q.len > 0, |mut q| q.pop().unwrap())
+                    if x == 0 { break }
+                    sum.change(|mut s| { s.0 += x; s.1 += 1 })
+                }
+            })
+        }
+        for x in 1..=5000u64 { q.change(|mut q| q.push(x)) }
+        for _ in 0..4 { q.change(|mut q| q.insert(0, 0)) }
+    })
+    expect sum.read(|s| s) == (12502500u64, 5000u32)
+}
+
+test "different watchers are all served" {
+    let turn = Lock.new(0u32)
+    threads(|mut t| {
+        for i in 0..8u32 {
+            t.start(|| {
+                for round in 0..200u32 {
+                    turn.change_when(|t| t == round * 8 + i, |mut t| { t += 1 })
+                }
+            })
+        }
+    })
+    expect turn.read(|t| t) == 1600
+}
+
+test "limits" {
+    let l = Lock.new(1)
+    threads(|mut t| {
+        t.start(|| { expect l.change_within(millis(20), |x| x == 2, |mut x| x = 3) is None })
+    })
+    expect l.try_change(|mut x| { x += 1; x }) == Some(2)
+    expect l.read(|x| l.try_change(|mut y| y) is None)
+}
+
+test "readers and changers" {
+    let l = Lock.new([0u64; 8])
+    let bad = Lock.new(0)
+    threads(|mut t| {
+        for i in 0..3 {
+            t.start(|| for _ in 0..20000 { l.change(|mut a| for k in 0..8 { a[k] += 1 }) })
+        }
+        for i in 0..5 {
+            t.start(
+                || for _ in 0..20000 {
+                    if l.read(|a| a[0] != a[7]) { bad.change(|mut b| b += 1) }
+                }
+            )
+        }
+    })
+    expect bad.read(|b| b) == 0 && l.read(|a| a[3]) == 60000
+}
+
+test "one makes it, all get it" {
+    let calls = Lock.new(0)
+    for _ in 0..50 {
+        let o: Once<u64> = Once.new()
+        threads(
+            |mut t| for _ in 0..4 {
+                t.start(|| { expect o.get(|| { calls.change(|mut c| c += 1); 77 }) == 77 })
+            }
+        )
+    }
+    expect calls.read(|c| c) == 50
+}
+
+enum Bad { Odd }
+
+fn work(total: Atomic<u64>, i: u64) {
+    total.add(i)
+}
+
+fn odd(i: u64)
+    fails Bad
+{
+    if i % 2 == 1 { fail Odd }
+}
+
+test "threads" {
+    let total = Atomic.new(0u64)
+    let text = "hello".to_string()
+    let n = threads(|mut t| {
+        for i in 0..10u64 {
+            t.start(|| { set_name("counter {i}"); total.add(i + text.len as u64) })
+        }
+        7
+    })
+    expect n == 7 && total.load() == 95
+}
+
+test "errors of threads" {
+    let r = try threads(|mut t| {
+        t.start(|| odd(2)?)
+        t.start(|| odd(3)?)
+        t.start(|| odd(4)?)
+    })
+    expect r is Err(_)
+}
+
+test "outside" {
+    let ticks = Atomic.new(0u64)
+    let (a, b) = Io.both(
+        || outside(|| {
+            var x = 0u64
+            for i in 0..1000000u64 { x = x *% 31 + i }
+            x
+        }),
+        || {
+            for _ in 0..3 { Io.sleep(millis(1))?; ticks.add(1) }
+            5
+        }
+    )?
+    expect b == 5 && a != 0 && ticks.load() == 3
+}
+
+test "threads have names" {
+    provide Fs = OsFs {}
+    let met = Lock.new(false)
+    let found = threads(|mut t| {
+        t.start(|| {
+            set_name("worker ä 12345")
+            met.change(|mut m| m = true)
+            met.change_when(|m| !m, |mut m| {})
+        })
+        met.change_when(|m| m, |mut m| {})
+        var found = false
+        for task in Fs.entries("/proc/self/task") else { [] } {
+            let name = Fs.read_text("/proc/self/task/{task.name}/comm") else { continue }
+            if name.trim() == "worker ä 12345" { found = true }
+        }
+        met.change(|mut m| m = false)
+        found
+    })
+    expect found || !Fs.exists("/proc/self/task")
+}
+
+test "cores" {
+    threads(|mut t| t.start(|| stay_on([0])?))?
+}

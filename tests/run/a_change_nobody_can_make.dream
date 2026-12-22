@@ -1,0 +1,8 @@
+use std.lock.Lock
+
+fn main()
+    needs Alloc
+{
+    let a = Lock.new(1)
+    a.change_when(|x| x == 9, |mut x| x = 3)
+}

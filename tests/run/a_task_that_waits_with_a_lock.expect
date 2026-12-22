@@ -1,0 +1,2 @@
+== exit 101
+== stderr panic: a task cannot wait while it holds a lock

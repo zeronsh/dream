@@ -1,0 +1,34 @@
+use std.lock.Lock
+use std.task.Io
+use std.thread.threads
+use std.time.millis
+
+fn start(xs: [i64]) -> i64
+    needs Io
+{
+    var sum = 0
+    for t in xs.iter().map(|x| Io.spawn(|| x * 2)) { sum += Io.wait(move t) }
+    sum
+}
+
+fn main()
+    needs Io, Out
+{
+    provide Alloc = SharedArena.new()
+    let found: Lock<Vec<(usize, i32)>> = Lock.new([])
+    let words = ["zero", "one", "two"]
+    Io.scope(|mut tasks| {
+        for i in 0..3usize {
+            let (word, pair) = (words[i], [i as i32, 10])
+            tasks.spawn(|| {
+                Io.sleep(millis(2 - i as i64)) else {}
+                found.change(|mut f| f.push((word.len, pair[0] * pair[1])))
+            })
+        }
+    })
+    threads(|mut t| {
+        for i in 5..8 { t.start(|| found.change(|mut f| f.push((0, i)))) }
+    })
+    found.change(|mut f| f.sort())
+    Out.println("{found.read(|f| f.len)} {found.read(|f| "{f:?}".to_string())} {start([1, 2, 3])}")
+}

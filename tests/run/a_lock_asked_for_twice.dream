@@ -1,0 +1,8 @@
+use std.lock.Lock
+
+fn main()
+    needs Alloc
+{
+    let a = Lock.new(1)
+    a.change(|mut x| a.read(|y| x = y))
+}
