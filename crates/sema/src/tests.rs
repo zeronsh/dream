@@ -429,6 +429,15 @@ fn rejects_hidden_members_however_they_are_named() {
 }
 
 #[test]
+fn rejects_what_main_cannot_be() {
+    for (text, words) in [("fn main(args: [str]) requires args.len > 5 {}", "keeps no `requires`"), ("ghost fn main() {}", "ghost"), ("comptime fn main() {}", "compile-time")] {
+        let c = run(&[("main", text)], Options::default());
+        let found = render(&c.diags, &c.sm);
+        assert!(found.contains("E0260") && found.contains(words), "{text}\n{found}");
+    }
+}
+
+#[test]
 fn rejects_missing_cases() {
     reject(&[
         ("enum E { A\n B\n C }\nfn f(e: E) -> i32 { match e { A => 1 } }", &[("E0250", 4, "`B`")]),

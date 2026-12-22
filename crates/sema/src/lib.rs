@@ -183,6 +183,14 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
     let sig = &cx.p.fns[&d];
     let span = cx.p.defs[d].span;
     let strs = |t: Ty| t == Ty::slice(Ty::STR);
+    if sig.flavor != FnFlavor::Normal {
+        diags.push(Diag::error("E0260", span, "`main` runs when the program starts, so it cannot be a ghost or compile-time function"));
+    }
+    if let dream_ast::ItemKind::Fn(f) = cx.item(d).kind
+        && let [first, ..] = cx.ast(d).expr_lists[f.requires]
+    {
+        diags.push(Diag::error("E0260", cx.ast(d).exprs[first].span, "the system calls `main` and keeps no `requires`").note("test it inside `main` with `if`"));
+    }
     if !sig.generics.params.is_empty() || sig.params.len() > 1 || sig.params.iter().any(|p| !strs(p.ty) || p.mode != Mode::Read) {
         let d = Diag::error("E0260", span, "`main` takes no parameters, or one `args: [str]`");
         let item = &asts[user].items[*found.unwrap()];
