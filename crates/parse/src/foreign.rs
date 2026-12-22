@@ -1227,7 +1227,7 @@ fn interpolated(word: &str, given: &str) -> Option<String> {
             rest = after;
             continue;
         }
-        let end = rest.find('}')?;
+        let end = rest.find('}').filter(|end| *end > 0)?;
         let (value, spec) = rest[1..end].split_once(':').map_or((&rest[1..end], ""), |(v, s)| (v, s));
         let value = match value.parse::<usize>() {
             _ if value.is_empty() => positional.next()?,
