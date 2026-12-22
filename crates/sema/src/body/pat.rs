@@ -279,6 +279,20 @@ impl<'a> Fcx<'a> {
     }
 
     fn pattern_target(&mut self, path: ast::Path, t: Ty) -> Option<(Ty, u32)> {
+        let found = self.find_pattern_target(path, t)?;
+        self.note_variant(path, found);
+        Some(found)
+    }
+    pub fn note_variant(&self, path: ast::Path, (t, i): (Ty, u32)) {
+        if self.cx.uses.is_some()
+            && let Some((d, _)) = self.s.infer.shallow(t).as_adt()
+            && let Some(a) = self.cx.p.adts.get(&d)
+        {
+            let last = self.ast.segs[path.segs].last().unwrap().name;
+            self.cx.note(last, if a.is_enum { crate::uses::Meaning::Variant(d, i) } else { crate::uses::Meaning::Def(d) });
+        }
+    }
+    fn find_pattern_target(&mut self, path: ast::Path, t: Ty) -> Option<(Ty, u32)> {
         let segs = &self.ast.segs[path.segs];
         let last = segs[segs.len() - 1].name;
         if t == Ty::ERROR {
@@ -374,6 +388,7 @@ impl<'a> Fcx<'a> {
                         self.diags.push(Diag::error("E0202", f.name.span, format!("field `{}` is matched twice", f.name.sym)));
                     }
                     self.check_field_access(d, f.name);
+                    self.cx.note(f.name, crate::uses::Meaning::Field(d, i, k as u32));
                     let ft = self.normalize(v.fields[k].ty.subst(args));
                     let ft = self.part(ft, viewed);
                     fields.push((k as u32, self.pattern(f.pat, ft, by)));

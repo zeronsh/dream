@@ -81,6 +81,7 @@ pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;
 pub struct Cx<'a> {
     pub asts: &'a [Ast],
     pub sm: &'a SourceMap,
+    pub uses: Option<&'a crate::uses::Uses>,
     pub known: State,
 }
 impl Deref for Cx<'_> {

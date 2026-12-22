@@ -450,7 +450,11 @@ impl<'a> Fcx<'a> {
 
     fn local(&mut self, name: Symbol, ty: Ty, mutable: bool, kind: LocalKind, span: Span) -> LocalId {
         self.owners.push(self.frames.last().map_or(ClosureId::NONE, |f| f.closure));
-        self.body.locals.push(Local { name, ty, mutable, kind, span })
+        let l = self.body.locals.push(Local { name, ty, mutable, kind, span });
+        if self.cx.uses.is_some() {
+            self.cx.note(ast::Ident { sym: name, span }, self.local_meaning(l));
+        }
+        l
     }
     fn bind(&mut self, name: Symbol, l: LocalId) {
         let i = name.0 as usize;

@@ -1,4 +1,5 @@
 use crate::cx::*;
+use crate::uses::Meaning;
 use crate::vocabulary;
 use crate::infer::{Fresh, Kind};
 use dream_ast as ast;
@@ -24,27 +25,18 @@ pub fn mode(m: ast::Mode) -> Mode {
         ast::Mode::Move => Mode::Move,
     }
 }
-pub fn primitive(s: Symbol) -> Option<Ty> {
-    Some(match s {
-        sym::I8 => Ty::I8,
-        sym::I16 => Ty::I16,
-        sym::I32 => Ty::I32,
-        sym::I64 => Ty::I64,
-        sym::ISIZE => Ty::ISIZE,
-        sym::U8 => Ty::U8,
-        sym::U16 => Ty::U16,
-        sym::U32 => Ty::U32,
-        sym::U64 => Ty::U64,
-        sym::USIZE => Ty::USIZE,
-        sym::F32 => Ty::F32,
-        sym::F64 => Ty::F64,
-        sym::BOOL => Ty::BOOL,
-        sym::CHAR => Ty::CHAR,
-        sym::STR => Ty::STR,
-        sym::NEVER => Ty::NEVER,
-        _ => return None,
-    })
+macro_rules! primitives {
+    ($($name:ident)*) => {
+        pub const PRIMITIVES: &[Symbol] = &[$(sym::$name),*];
+        pub fn primitive(s: Symbol) -> Option<Ty> {
+            Some(match s {
+                $(sym::$name => Ty::$name,)*
+                _ => return None,
+            })
+        }
+    };
 }
+primitives! { I8 I16 I32 I64 ISIZE U8 U16 U32 U64 USIZE F32 F64 BOOL CHAR STR NEVER }
 const ALIAS_DEPTH: u32 = 64;
 
 const RUN_TIME_LENGTH: &str = "a length known only at run time needs a `Vec`: `let xs: Vec<u8> = [0; n]`";
@@ -179,10 +171,12 @@ impl Cx<'_> {
                 };
             }
             if let Some(i) = self.param_index(env, first.sym) {
+                self.note(first, Meaning::TypeParam);
                 return TypeRes::Ty(Ty::param(i, first.sym));
             }
             let n = self.lookup(env.scope, first.sym, TY);
             if n.ty.is_some() {
+                self.note_def(first, n.ty);
                 return TypeRes::Def(n.ty);
             }
             if let Some(t) = primitive(first.sym) {
@@ -234,6 +228,7 @@ impl Cx<'_> {
             diags.push(did_you_mean(d, self.suggest(scope, first.sym, MODULE)));
             return None;
         }
+        self.note_def(first, n.module);
         let home = self.scopes[scope].module;
         let mut cur = n.module;
         for (i, s) in segs.iter().enumerate().skip(1) {
@@ -254,6 +249,7 @@ impl Cx<'_> {
             return None;
         }
         if !n.is_empty() {
+            self.note_names(name, n);
             return Some(n);
         }
         let path = self.p.path(module);

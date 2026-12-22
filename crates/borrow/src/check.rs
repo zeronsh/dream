@@ -137,6 +137,7 @@ pub struct Checker<'a> {
     pub skipped: u64,
     pub callee: DefId,
     pub diags: Vec<Diag>,
+    pub moves: Vec<Span>,
     pub reported: FxHashSet<(&'static str, Span)>,
 }
 
@@ -189,6 +190,7 @@ impl<'a> Checker<'a> {
             skipped: 0,
             callee: DefId::NONE,
             diags: vec![],
+            moves: vec![],
             reported: FxHashSet::default(),
         }
     }
@@ -434,6 +436,7 @@ impl<'a> Checker<'a> {
             return Val { owned: Set::EMPTY, ..val };
         }
         self.access(pl, Access::Move, span);
+        self.moves.push(span);
         let i = pl.root as usize;
         let mut c = self.s.state.cells[i];
         if c.started && self.reach && self.holds_iterator(ty) && !self.can_move_running(ty) {

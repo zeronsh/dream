@@ -1,4 +1,5 @@
 use crate::cx::*;
+use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
 use dream_ast::{Ast, ExprKind, ItemId, ItemKind, StmtKind};
 use dream_base::{Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
@@ -23,11 +24,11 @@ const HARMLESS_INTRINSICS: [&str; 7] = ["size_of", "align_of", "type_name", "is_
 const STD_ATTRIBUTES: [dream_base::Symbol; 8] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES];
 
 impl<'a> Collector<'a> {
-    pub fn new(asts: &'a [Ast], sm: &'a SourceMap, mut known: State) -> Self {
+    pub fn new(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
         known.old = known.extent();
         known.item_defs.resize_with(asts.len(), Default::default);
         known.block_scopes.resize_with(asts.len(), Default::default);
-        Collector { cx: Cx { asts, sm, known }, diags: vec![], uses: vec![] }
+        Collector { cx: Cx { asts, sm, uses, known }, diags: vec![], uses: vec![] }
     }
 
     pub fn run(mut self) -> (Cx<'a>, Vec<Diag>) {
@@ -256,6 +257,7 @@ impl<'a> Collector<'a> {
         }
     }
     fn import(&mut self, u: &Use, found: Names) {
+        self.cx.note_names(u.tree.alias, found);
         let e = self.cx.scopes[u.scope].names.entry(u.tree.alias.sym).or_insert(Names::NONE);
         let mut clash = DefId::NONE;
         for (ns, slot, new) in [(TY, &mut e.ty, found.ty), (VAL, &mut e.val, found.val), (MODULE, &mut e.module, found.module)] {
@@ -306,6 +308,7 @@ impl<'a> Collector<'a> {
                 }
             }
         };
+        cx.note_def(first, cur);
         if u.prefix.len() == 1 {
             return Ok(Names { module: cur, ..Names::NONE });
         }
@@ -320,9 +323,11 @@ impl<'a> Collector<'a> {
                     return Err(d);
                 }
                 if !n.is_empty() {
+                    cx.note_names(*seg, n);
                     return Ok(n);
                 }
             } else if n.module.is_some() {
+                cx.note_def(*seg, n.module);
                 cur = n.module;
                 continue;
             } else if n.ty.is_some() {
@@ -343,11 +348,13 @@ impl<'a> Collector<'a> {
     fn variant_use(&self, ty: DefId, u: &Use, at: usize) -> Result<Names, Diag> {
         let cx = &self.cx;
         let name = u.prefix[at];
+        cx.note_def(u.prefix[at - 1], ty);
         if at + 1 == u.prefix.len()
             && let ItemKind::Enum { variants, .. } = cx.item(ty).kind
         {
             let vs = &cx.ast(ty).variants[variants];
             if let Some(i) = vs.iter().position(|v| v.name.sym == name.sym) {
+                cx.note(name, Meaning::Variant(ty, i as u32));
                 return Ok(Names { variant: (ty, i as u32), ..Names::NONE });
             }
             let mut c = Closest::new(name.sym.as_str());

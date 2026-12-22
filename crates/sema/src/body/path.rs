@@ -1,6 +1,7 @@
 use super::call::Target;
 use super::*;
 use crate::types::{TypeRes, primitive};
+use crate::uses::Meaning;
 use dream_ast::GenericArg;
 use dream_base::List;
 
@@ -39,6 +40,9 @@ impl<'a> Fcx<'a> {
                             return Some(Base::Ty(t));
                         }
                         let n = self.cx.lookup(self.scope, first.sym, MODULE | VAL);
+                        if n.val.is_none() {
+                            self.cx.note_def(first, n.module);
+                        }
                         return (n.val.is_none() && n.module.is_some()).then_some(Base::Module(n.module)).or_else(|| (first.sym == sym::PTR && !segs[0].args.is_empty()).then(|| Base::Ty(self.path_type(p))));
                     }
                     if self.cx.param_index(self.env(), first.sym).is_none() && first.sym != sym::SELF_TYPE {
@@ -115,6 +119,28 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn value_name(&mut self, name: ast::Ident, want: Ty) -> Option<Value> {
+        let v = self.find_value(name, want)?;
+        if self.cx.uses.is_some() {
+            self.note_value(name, &v);
+        }
+        Some(v)
+    }
+    fn note_value(&self, name: ast::Ident, v: &Value) {
+        let meaning = match *v {
+            Value::Local(l) => self.local_meaning(l),
+            Value::Fn(d) | Value::Const(d) | Value::Struct(d) => Meaning::Def(d),
+            Value::ConstParam(_) => Meaning::TypeParam,
+            Value::Variant(d, i) => Meaning::Variant(d, i),
+            Value::Result(_) | Value::Bad => return,
+        };
+        self.cx.note(name, meaning);
+    }
+    pub fn local_meaning(&self, l: LocalId) -> Meaning {
+        let local = &self.body.locals[l];
+        let changes = matches!(local.kind, LocalKind::MutBorrow | LocalKind::Param(Mode::Mut));
+        Meaning::Local { declared: local.span.lo, mutable: local.mutable || changes, param: matches!(local.kind, LocalKind::Param(_)) }
+    }
+    fn find_value(&mut self, name: ast::Ident, want: Ty) -> Option<Value> {
         if let Some(l) = self.find_local(name.sym) {
             return Some(if name.sym == sym::RESULT { Value::Result(l) } else { Value::Local(l) });
         }
@@ -375,6 +401,7 @@ impl<'a> Fcx<'a> {
         if let Some((d, _)) = t.as_adt()
             && let Some(v) = self.variant_named(t, name.sym)
         {
+            self.cx.note(name, Meaning::Variant(d, v));
             if !self.cx.p.adts[&d].variants[v as usize].fields.is_empty() {
                 return self.value(Value::Variant(d, v), List::EMPTY, want, span);
             }
@@ -383,6 +410,7 @@ impl<'a> Fcx<'a> {
         }
         match self.find_static(t, name.sym) {
             Some(Target { def, inst, .. }) if self.cx.p.defs[def].kind == DefKind::Const => {
+                self.cx.note_def(name, def);
                 let ty = self.cx.p.consts[&def].subst(&inst);
                 self.push(ExprKind::Const(def, intern_tys(&inst)), ty, span)
             }

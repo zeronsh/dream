@@ -161,6 +161,7 @@ impl<'a> Fcx<'a> {
                     && let Some(i) = a.variants[0].fields.iter().position(|f| f.name == name.sym)
                 {
                     self.check_field_access(d, name);
+                    self.cx.note(name, crate::uses::Meaning::Field(d, 0, i as u32));
                     let mut ty = a.variants[0].fields[i].ty.subst(args);
                     if let TyKind::MutRef(x) = ty.kind() {
                         ty = x;
@@ -189,6 +190,7 @@ impl<'a> Fcx<'a> {
             }
         }
         if let Some(f) = self.find_method(b, name.sym, name.span) {
+            self.cx.note_def(name, f.target.def);
             if let Some(sig) = self.cx.p.fns.get(&f.target.def)
                 && sig.has_self
                 && sig.params.len() == 1
@@ -276,6 +278,7 @@ impl<'a> Fcx<'a> {
         }
         if let Some(f) = self.find_method(r, name.sym, name.span) {
             let def = f.target.def;
+            self.cx.note_def(name, def);
             self.check_visible(def, name);
             let sig = self.cx.p.fns.get(&def);
             if sig.is_some_and(|s| !s.has_self) {
@@ -292,6 +295,7 @@ impl<'a> Fcx<'a> {
         {
             let ty = a.variants[0].fields[i].ty.subst(targs2);
             if matches!(ty.kind(), TyKind::Fn(_)) {
+                self.cx.note(name, crate::uses::Meaning::Field(d, 0, i as u32));
                 let f = self.push(ExprKind::Field(r, i as u32), ty, span);
                 return self.call_value(f, args, want, span);
             }

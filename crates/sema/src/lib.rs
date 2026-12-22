@@ -11,12 +11,14 @@ mod signatures;
 #[cfg(test)]
 mod tests;
 mod types;
+pub mod uses;
 #[cfg(test)]
 mod verify;
 mod vocabulary;
 
 use cx::{Cx, State};
 pub use session::Session;
+pub use types::PRIMITIVES;
 use dream_ast::Ast;
 use dream_base::{BitSet, Diag, SourceMap, sym};
 use dream_thir::*;
@@ -71,7 +73,11 @@ pub fn check_after(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) ->
 }
 
 pub fn check_by_owner(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Vec<(DefId, Diag)>) {
-    let (mut cx, diags) = headers(asts, sm, known.0);
+    check_noting(known, asts, sm, opts, None)
+}
+
+pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, uses: Option<&uses::Uses>) -> (Known, Vec<(DefId, Diag)>) {
+    let (mut cx, diags) = headers(asts, sm, uses, known.0);
     let mut found = diags.into_iter().map(|d| (DefId::NONE, d)).collect();
     check_bodies(&mut cx, asts, opts, &mut found);
     if opts.hashes {
@@ -114,7 +120,7 @@ impl Known {
         }
         signatures::renew(self, asts, sm, bodies)?;
         let s = &mut self.0;
-        let cx = Cx { asts, sm, known: std::mem::take(s) };
+        let cx = Cx { asts, sm, uses: None, known: std::mem::take(s) };
         let checked = dream_base::par::par_map(bodies.len(), 1, |i| {
             let c = body::check_body(&cx, bodies[i].def, &mut Default::default());
             (c.body, c.diags, c.hidden, c.needs)
@@ -135,8 +141,8 @@ impl Known {
     }
 }
 
-fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap, known: State) -> (Cx<'a>, Vec<Diag>) {
-    let (mut cx, mut diags) = collect::Collector::new(asts, sm, known).run();
+fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a uses::Uses>, known: State) -> (Cx<'a>, Vec<Diag>) {
+    let (mut cx, mut diags) = collect::Collector::new(asts, sm, uses, known).run();
     cx.build_headers(&mut diags);
     find_main(&mut cx, asts, &mut diags);
     (cx, diags)

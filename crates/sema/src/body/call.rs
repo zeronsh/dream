@@ -1,5 +1,6 @@
 use super::path::{Base, Value};
 use super::*;
+use crate::uses::Meaning;
 use dream_ast::GenericArg;
 use dream_base::List;
 
@@ -104,10 +105,12 @@ impl<'a> Fcx<'a> {
                 if let Some((d, _)) = t.as_adt()
                     && let Some(v) = self.variant_named(t, name.sym)
                 {
+                    self.cx.note(name, Meaning::Variant(d, v));
                     return self.construct(d, v, args, want, t, span);
                 }
                 match self.find_static(t, name.sym) {
                     Some(target) => {
+                        self.cx.note_def(name, target.def);
                         self.check_visible(target.def, name);
                         self.call(target, None, targs, args, want, span, name.span)
                     }
@@ -156,6 +159,7 @@ impl<'a> Fcx<'a> {
             return self.error(span);
         };
         let m = *m;
+        self.cx.note_def(name, m);
         self.check_internal(m, name);
         self.use_service(s, name.span, Some(m));
         self.call(Target { def: m, inst: sargs.to_vec(), trait_: false }, None, targs, args, want, span, name.span)
@@ -722,6 +726,7 @@ impl<'a> Fcx<'a> {
                         return (!self.cx.p.adts[&d].variants[v as usize].fields.is_empty()).then_some(Value::Variant(d, v));
                     }
                     let t = self.find_static(t, name.sym)?;
+                    self.cx.note_def(name, t.def);
                     (self.cx.p.defs[t.def].kind == DefKind::Fn).then_some(Value::Fn(t.def))
                 }
                 _ => None,

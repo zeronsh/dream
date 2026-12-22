@@ -18,7 +18,7 @@ mod state;
 mod token;
 
 use check::{Checker, Shared};
-use dream_base::Diag;
+use dream_base::{Diag, Span};
 use dream_base::par::par_map;
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
@@ -37,6 +37,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 #[derive(Default)]
 pub struct Checked {
     pub diags: Vec<Diag>,
+    pub moves: Vec<Span>,
 }
 
 thread_local! {
@@ -58,7 +59,8 @@ impl<'p> Borrow<'p> {
                 *shared = Shared::default();
             }
             shared.callbacks.clear();
-            Checked { diags: check_body(self.program, &self.flows, shared, def, body).diags }
+            let Outcome { diags, moves, .. } = check_body(self.program, &self.flows, shared, def, body);
+            Checked { diags, moves }
         })
     }
     pub fn check_all(&self) -> Vec<Diag> {
@@ -110,6 +112,18 @@ pub fn check_tracked(program: &Program, defs: &[DefId]) -> (Vec<(DefId, Diag)>, 
     (found, Kept { reads, dependents: vec![] })
 }
 
+pub fn check_places(program: &Program, defs: &[DefId]) -> Checked {
+    let borrow = Borrow::new(program);
+    let found = par_map(defs.len(), 16, |i| borrow.check(defs[i]));
+    SHARED.with_borrow_mut(|s| s.0 = 0);
+    let mut all = Checked::default();
+    for c in found {
+        all.diags.extend(c.diags);
+        all.moves.extend(c.moves);
+    }
+    all
+}
+
 pub fn check(program: &Program) -> Vec<Diag> {
     check_from(program, 0)
 }
@@ -121,6 +135,7 @@ pub fn check_from(program: &Program, first: usize) -> Vec<Diag> {
 #[derive(Default)]
 struct Outcome {
     diags: Vec<Diag>,
+    moves: Vec<Span>,
     pinned: bool,
     skipped: u64,
 }
@@ -149,5 +164,5 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
         c.leave_fn(v, value, false);
     }
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), pinned: c.pinned, skipped: c.skipped }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), pinned: c.pinned, skipped: c.skipped }
 }

@@ -1111,6 +1111,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0202", path.span, format!("`{}` is not a struct", self.show(ty))));
             return self.error(span);
         };
+        self.note_variant(path, (ty, variant));
         let v = &self.cx.p.adts[&d].variants[variant as usize];
         if want != NO && ty.has(flags::INFER) {
             let snap = self.s.infer.snapshot();
@@ -1128,6 +1129,7 @@ impl<'a> Fcx<'a> {
                 self.expr(f.value, NO);
                 continue;
             };
+            self.cx.note(f.name, crate::uses::Meaning::Field(d, variant, i as u32));
             if std::mem::replace(&mut seen[i], true) {
                 self.diags.push(Diag::error("E0202", f.name.span, format!("field `{}` is given twice", f.name.sym)));
             }
