@@ -1,0 +1,702 @@
+pub enum Problem {
+    Unknown { flag: String }
+    NoValue { flag: String }
+    BadValue { flag: String, value: String }
+    TakesNone { flag: String }
+    NoPattern
+    TooUnrestricted
+    Clash
+}
+
+impl Display for Problem {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unknown { flag } => out.write("unrecognized flag {flag}")
+            NoValue { flag } => out.write("missing value for flag {flag}")
+            BadValue { flag, value } =>
+                out.write("error parsing flag {flag}: value {value:?} is not valid")
+            TakesNone { flag } => out.write("flag {flag} takes no value")
+            NoPattern => out.write("dgrep requires at least one pattern to execute a search; `dgrep --help` shows how")
+            TooUnrestricted => out.write("flag can only be repeated up to 3 times (-u)")
+            Clash => out.write("--json is only for results; it cannot be used with flags that print other things")
+        }
+    }
+}
+
+@derive(Eq)
+pub enum Mode {
+    Search
+    Files
+    Types
+}
+
+@derive(Eq)
+pub enum Show {
+    Lines
+    Counts
+    Matches
+    With
+    Without
+    Json
+}
+
+@derive(Eq)
+pub enum Letters {
+    Exact
+    Ignored
+    Smart
+}
+
+@derive(Eq)
+pub enum Edge {
+    Free
+    Word
+    Line
+}
+
+@derive(Eq)
+pub enum Binary {
+    Skip
+    Note
+    Text
+}
+
+@derive(Eq)
+pub enum When {
+    Auto
+    Always
+    Never
+}
+
+@derive(Eq)
+pub enum Order {
+    Path
+    Modified
+    Accessed
+    Created
+}
+
+@derive(Eq)
+pub enum Coding {
+    Sniffed
+    Raw
+    Utf8
+    Utf16
+    LittleEndian
+    BigEndian
+    Latin
+}
+
+pub enum Source {
+    Text { pattern: String }
+    From { path: String }
+}
+
+pub enum Place {
+    One { path: String }
+    Listed { path: String, end: u8 }
+}
+
+pub enum TypeRule {
+    Add { spec: String }
+    Clear { name: String }
+}
+
+pub struct Flags {
+    patterns: Vec<Source> = []
+    places: Vec<Place> = []
+    mode: Mode = Search
+    show: Show = Lines
+    letters: Letters = Exact
+    edge: Edge = Free
+    binary: Binary = Skip
+    color: When = Auto
+    colors: Vec<String> = []
+    order: Option<Order> = None
+    backwards: bool = false
+    coding: Coding = Sniffed
+    plain: bool = false
+    inverted: bool = false
+    only: bool = false
+    each: bool = false
+    quiet: bool = false
+    stats: bool = false
+    unicode: bool = true
+    crlf: bool = false
+    zeros: bool = false
+    multi_line: bool = false
+    dot_all: bool = false
+    backtracking: bool = false
+    hybrid: bool = false
+    unzip: bool = false
+    mapped: Option<bool> = None
+    limit: Option<u64> = None
+    byte_limit: Option<u64> = None
+    stop_after_run: bool = false
+    memory: Option<u64> = None
+    threads: usize = 0
+    before: Option<usize> = None
+    after: Option<usize> = None
+    around: Option<usize> = None
+    pass_all: bool = false
+    offsets: bool = false
+    columns: Option<bool> = None
+    numbers: Option<bool> = None
+    names: Option<bool> = None
+    heading: Option<bool> = None
+    zero_after_name: bool = false
+    zero_counts: bool = false
+    trimmed: bool = false
+    width: Option<u64> = None
+    preview: bool = false
+    replacement: Option<String> = None
+    by_line: Option<bool> = None
+    match_separator: Option<String> = None
+    context_separator: Option<String> = None
+    group_separator: Option<String> = None
+    no_group_separator: bool = false
+    path_separator: Option<u8> = None
+    link: Option<String> = None
+    silent: bool = false
+    follow: bool = false
+    hidden: bool = false
+    depth: Option<usize> = None
+    largest: Option<u64> = None
+    one_system: bool = false
+    globs: Vec<(String, bool)> = []
+    globs_ignore_case: bool = false
+    rules_ignore_case: bool = false
+    rule_files: Vec<String> = []
+    no_rule_files: bool = false
+    no_dot_rules: bool = false
+    no_vcs_rules: bool = false
+    no_global_rules: bool = false
+    no_exclude_rules: bool = false
+    no_parent_rules: bool = false
+    no_git_needed: bool = false
+    types: Vec<(String, bool)> = []
+    type_rules: Vec<TypeRule> = []
+    help: bool = false
+    version: bool = false
+    unrestricted: usize = 0
+}
+
+fn long_name(short: u8) -> Option<str> {
+    Some(match short {
+        b'e' => "regexp"
+        b'f' => "file"
+        b'A' => "after-context"
+        b'B' => "before-context"
+        b'C' => "context"
+        b'E' => "encoding"
+        b'M' => "max-columns"
+        b'T' => "type-not"
+        b'd' => "max-depth"
+        b'g' => "glob"
+        b'G' => "glob-not"
+        b'j' => "threads"
+        b'm' => "max-count"
+        b'r' => "replace"
+        b't' => "type"
+        b'0' => "null"
+        b'.' => "hidden"
+        b'F' => "fixed-strings"
+        b'H' => "with-filename"
+        b'I' => "no-filename"
+        b'L' => "follow"
+        b'N' => "no-line-number"
+        b'P' => "pcre2"
+        b'S' => "smart-case"
+        b'U' => "multiline"
+        b'V' => "version"
+        b'a' => "text"
+        b'b' => "byte-offset"
+        b'c' => "count"
+        b'h' => "help"
+        b'i' => "ignore-case"
+        b'l' => "files-with-matches"
+        b'n' => "line-number"
+        b'o' => "only-matching"
+        b'p' => "pretty"
+        b'q' => "quiet"
+        b's' => "case-sensitive"
+        b'u' => "unrestricted"
+        b'v' => "invert-match"
+        b'w' => "word-regexp"
+        b'x' => "line-regexp"
+        b'z' => "search-zip"
+        _ => return None
+    })
+}
+
+fn takes_value(name: str) -> bool {
+    match name {
+        "regexp" | "file" | "in" | "in0" | "after-context" | "before-context" | "context" |
+            "encoding" | "engine" | "max-columns" | "type" | "type-not" | "type-add" |
+            "type-clear" | "max-depth" | "maxdepth" | "glob" | "glob-not" | "iglob" |
+            "ignore-file" | "threads" | "max-count" | "max-bytes" | "max-filesize" | "replace" |
+            "sort" | "sortr" | "color" | "colors" | "context-separator" |
+            "field-context-separator" | "field-match-separator" | "path-separator" |
+            "hyperlink-format" | "dfa-size-limit" | "regex-size-limit" => true
+        _ => false
+    }
+}
+
+fn bad(flag: str, value: str) -> Problem
+    needs Alloc
+{
+    BadValue { flag: flag.to_string(), value: value.to_string() }
+}
+
+fn number(flag: str, value: str) -> u64
+    needs Alloc
+    fails Problem
+{
+    if value.starts_with('+') { fail bad(flag, value) }
+    value.to_u64() else { fail bad(flag, value) }
+}
+
+fn size(flag: str, value: str) -> u64
+    needs Alloc
+    fails Problem
+{
+    let (digits, factor) = match value.bytes().last() {
+        Some(b'K') => (value[..value.len - 1], 1024u64)
+        Some(b'M') => (value[..value.len - 1], 1048576)
+        Some(b'G') => (value[..value.len - 1], 1073741824)
+        _ => (value, 1)
+    }
+    number(flag, digits)?.checked_mul(factor) else { fail bad(flag, value) }
+}
+
+fn coding(value: str) -> Option<Coding> {
+    let known: [(str, Coding); 36] = [
+        ("auto", Sniffed),
+        ("none", Raw),
+        ("utf-8", Utf8),
+        ("utf8", Utf8),
+        ("unicode-1-1-utf-8", Utf8),
+        ("unicode11utf8", Utf8),
+        ("unicode20utf8", Utf8),
+        ("x-unicode20utf8", Utf8),
+        ("utf-16", Utf16),
+        ("utf-16le", LittleEndian),
+        ("csunicode", LittleEndian),
+        ("iso-10646-ucs-2", LittleEndian),
+        ("ucs-2", LittleEndian),
+        ("unicode", LittleEndian),
+        ("unicodefeff", LittleEndian),
+        ("utf-16be", BigEndian),
+        ("unicodefffe", BigEndian),
+        ("latin1", Latin),
+        ("latin-1", Latin),
+        ("l1", Latin),
+        ("ascii", Latin),
+        ("us-ascii", Latin),
+        ("ansi_x3.4-1968", Latin),
+        ("cp1252", Latin),
+        ("x-cp1252", Latin),
+        ("cp819", Latin),
+        ("ibm819", Latin),
+        ("csisolatin1", Latin),
+        ("iso-8859-1", Latin),
+        ("iso8859-1", Latin),
+        ("iso88591", Latin),
+        ("iso_8859-1", Latin),
+        ("iso_8859-1:1987", Latin),
+        ("iso-ir-100", Latin),
+        ("windows-1252", Latin),
+        ("utf-16 ", Utf16)
+    ]
+    for (name, what) in known {
+        if name.eq_ignore_case(value.trim()) { return Some(what) }
+    }
+    None
+}
+
+impl Flags {
+    fn show_as(mut self, show: Show) {
+        self.mode = if self.mode is Search { Search } else { self.mode }
+        self.show = show
+    }
+
+    fn switch(mut self, name: str) -> bool {
+        match name {
+            "null" => self.zero_after_name = true
+            "null-data" => { self.zeros = true; self.crlf = false }
+            "no-null-data" => self.zeros = false
+            "hidden" => self.hidden = true
+            "no-hidden" => self.hidden = false
+            "fixed-strings" => self.plain = true
+            "no-fixed-strings" => self.plain = false
+            "with-filename" => self.names = Some(true)
+            "no-filename" => self.names = Some(false)
+            "follow" => self.follow = true
+            "no-follow" => self.follow = false
+            "line-number" => self.numbers = Some(true)
+            "no-line-number" => self.numbers = Some(false)
+            "pcre2" => { self.backtracking = true; self.hybrid = false }
+            "no-pcre2" => { self.backtracking = false; self.hybrid = false }
+            "auto-hybrid-regex" => { self.backtracking = false; self.hybrid = true }
+            "no-auto-hybrid-regex" => { self.backtracking = false; self.hybrid = false }
+            "smart-case" => self.letters = Smart
+            "ignore-case" => self.letters = Ignored
+            "case-sensitive" => self.letters = Exact
+            "multiline" => { self.multi_line = true; self.stop_after_run = false }
+            "no-multiline" => self.multi_line = false
+            "multiline-dotall" => self.dot_all = true
+            "no-multiline-dotall" => self.dot_all = false
+            "text" => self.binary = Text
+            "no-text" | "no-binary" => self.binary = Skip
+            "binary" => self.binary = Note
+            "byte-offset" => self.offsets = true
+            "no-byte-offset" => self.offsets = false
+            "count" => self.show_as(Counts)
+            "count-matches" => self.show_as(Matches)
+            "files-with-matches" => self.show_as(With)
+            "files-without-match" => self.show_as(Without)
+            "json" => self.show_as(Json)
+            "no-json" => self.show_as(Lines)
+            "files" => self.mode = Files
+            "type-list" => self.mode = Types
+            "help" => self.help = true
+            "version" => self.version = true
+            "only-matching" => self.only = true
+            "pretty" => {
+                self.color = Always
+                self.heading = Some(true)
+                self.numbers = Some(true)
+            }
+            "quiet" => self.quiet = true
+            "invert-match" => self.inverted = true
+            "no-invert-match" => self.inverted = false
+            "word-regexp" => self.edge = Word
+            "line-regexp" => self.edge = Line
+            "search-zip" => self.unzip = true
+            "no-search-zip" => self.unzip = false
+            "vimgrep" => self.each = true
+            "column" => self.columns = Some(true)
+            "no-column" => self.columns = Some(false)
+            "heading" => self.heading = Some(true)
+            "no-heading" => self.heading = Some(false)
+            "stats" => self.stats = true
+            "no-stats" => self.stats = false
+            "passthru" | "passthrough" => {
+                self.pass_all = true
+                self.before = None
+                self.after = None
+                self.around = None
+            }
+            "crlf" => { self.crlf = true; self.zeros = false }
+            "no-crlf" => self.crlf = false
+            "no-unicode" | "no-pcre2-unicode" => self.unicode = false
+            "unicode" | "pcre2-unicode" => self.unicode = true
+            "max-columns-preview" => self.preview = true
+            "no-max-columns-preview" => self.preview = false
+            "trim" => self.trimmed = true
+            "no-trim" => self.trimmed = false
+            "include-zero" => self.zero_counts = true
+            "no-include-zero" => self.zero_counts = false
+            "no-context-separator" => self.no_group_separator = true
+            "line-buffered" => self.by_line = Some(true)
+            "no-line-buffered" | "no-block-buffered" => self.by_line = None
+            "block-buffered" => self.by_line = Some(false)
+            "mmap" => self.mapped = Some(true)
+            "no-mmap" => self.mapped = Some(false)
+            "stop-on-nonmatch" => { self.stop_after_run = true; self.multi_line = false }
+            "no-messages" => self.silent = true
+            "messages" => self.silent = false
+            "sort-files" => { self.order = Some(Path); self.backwards = false }
+            "no-sort-files" => self.order = None
+            "no-encoding" => self.coding = Sniffed
+            "glob-case-insensitive" => self.globs_ignore_case = true
+            "no-glob-case-insensitive" => self.globs_ignore_case = false
+            "ignore-file-case-insensitive" => self.rules_ignore_case = true
+            "no-ignore-file-case-insensitive" => self.rules_ignore_case = false
+            "one-file-system" => self.one_system = true
+            "no-one-file-system" => self.one_system = false
+            "no-ignore" => self.follow_rules(false)
+            "ignore" => self.follow_rules(true)
+            "no-ignore-dot" => self.no_dot_rules = true
+            "ignore-dot" => self.no_dot_rules = false
+            "no-ignore-vcs" => self.no_vcs_rules = true
+            "ignore-vcs" => self.no_vcs_rules = false
+            "no-ignore-global" => self.no_global_rules = true
+            "ignore-global" => self.no_global_rules = false
+            "no-ignore-exclude" => self.no_exclude_rules = true
+            "ignore-exclude" => self.no_exclude_rules = false
+            "no-ignore-parent" => self.no_parent_rules = true
+            "ignore-parent" => self.no_parent_rules = false
+            "no-ignore-files" => self.no_rule_files = true
+            "ignore-files" => self.no_rule_files = false
+            "no-require-git" => self.no_git_needed = true
+            "require-git" => self.no_git_needed = false
+            "no-config" | "no-ignore-messages" | "ignore-messages" | "no-pre" | "debug" | "trace" => {}
+            "unrestricted" => {
+                self.unrestricted += 1
+                match self.unrestricted {
+                    1 => self.follow_rules(false)
+                    2 => self.hidden = true
+                    3 => self.binary = Note
+                    _ => {}
+                }
+            }
+            _ => return false
+        }
+        true
+    }
+
+    fn follow_rules(mut self, yes: bool) {
+        self.no_dot_rules = !yes
+        self.no_vcs_rules = !yes
+        self.no_global_rules = !yes
+        self.no_exclude_rules = !yes
+        self.no_parent_rules = !yes
+    }
+
+    fn value(mut self, flag: str, name: str, value: str)
+        needs Alloc
+        fails Problem
+    {
+        match name {
+            "regexp" => self.patterns.push(Text { pattern: value.to_string() })
+            "file" => self.patterns.push(From { path: value.to_string() })
+            "in" => self.places.push(Listed { path: value.to_string(), end: b'\n' })
+            "in0" => self.places.push(Listed { path: value.to_string(), end: 0 })
+            "after-context" => {
+                self.after = Some(number(flag, value)? as usize)
+                self.pass_all = false
+            }
+            "before-context" => {
+                self.before = Some(number(flag, value)? as usize)
+                self.pass_all = false
+            }
+            "context" => {
+                self.around = Some(number(flag, value)? as usize)
+                self.pass_all = false
+            }
+            "encoding" => self.coding = coding(value) else { fail bad(flag, value) }
+            "engine" => {
+                self.backtracking = value == "pcre2"
+                self.hybrid = value == "auto"
+                if value != "default" && !self.backtracking && !self.hybrid {
+                    fail bad(flag, value)
+                }
+            }
+            "max-columns" => {
+                let width = number(flag, value)?
+                self.width = if width > 0 { Some(width) } else { None }
+            }
+            "type" => self.types.push((value.to_string(), true))
+            "type-not" => self.types.push((value.to_string(), false))
+            "type-add" => self.type_rules.push(Add { spec: value.to_string() })
+            "type-clear" => self.type_rules.push(Clear { name: value.to_string() })
+            "max-depth" | "maxdepth" => self.depth = Some(number(flag, value)? as usize)
+            "glob" => self.globs.push((value.to_string(), false))
+            "glob-not" => {
+                let excluded: String = "!{value}"
+                self.globs.push((move excluded, false))
+            }
+            "iglob" => self.globs.push((value.to_string(), true))
+            "ignore-file" => self.rule_files.push(value.to_string())
+            "threads" => self.threads = number(flag, value)? as usize
+            "max-count" => self.limit = Some(number(flag, value)?)
+            "max-bytes" => self.byte_limit = Some(number(flag, value)?)
+            "max-filesize" => self.largest = Some(size(flag, value)?)
+            "replace" => self.replacement = Some(value.to_string())
+            "sort" | "sortr" => {
+                self.order = match value {
+                    "none" => None
+                    "path" => Some(Path)
+                    "modified" => Some(Modified)
+                    "accessed" => Some(Accessed)
+                    "created" => Some(Created)
+                    _ => fail bad(flag, value)
+                }
+                self.backwards = name == "sortr"
+            }
+            "color" => {
+                self.color = match value {
+                    "never" => Never
+                    "always" | "ansi" => Always
+                    "auto" => Auto
+                    _ => fail bad(flag, value)
+                }
+            }
+            "colors" => self.colors.push(value.to_string())
+            "context-separator" => {
+                self.group_separator = Some(value.to_string())
+                self.no_group_separator = false
+            }
+            "field-context-separator" => self.context_separator = Some(value.to_string())
+            "field-match-separator" => self.match_separator = Some(value.to_string())
+            "path-separator" => {
+                let bytes = unescaped(value)
+                if bytes.len > 1 { fail bad(flag, value) }
+                self.path_separator = bytes.first()
+            }
+            "hyperlink-format" => self.link = Some(value.to_string())
+            "dfa-size-limit" | "regex-size-limit" => self.memory = Some(size(flag, value)?)
+            _ => fail Unknown { flag: flag.to_string() }
+        }
+    }
+
+    fn long(mut self, args: [str], at: usize) -> usize
+        needs Alloc
+        fails Problem
+    {
+        let arg = args[at]
+        let (name, given) = match arg[2..].split_once('=') {
+            Some((name, value)) => (name, Some(value))
+            None => (arg[2..], None)
+        }
+        let flag = arg[..name.len + 2]
+        if takes_value(name) {
+            if given is Some(value) {
+                self.value(flag, name, value)?
+                return at + 1
+            }
+            self.value(
+                flag,
+                name,
+                args.at(at + 1) else { fail NoValue { flag: flag.to_string() } }
+            )?
+            return at + 2
+        }
+        if !self.switch(name) { fail Unknown { flag: flag.to_string() } }
+        if given is Some(_) { fail TakesNone { flag: flag.to_string() } }
+        at + 1
+    }
+
+    fn short(mut self, args: [str], at: usize) -> usize
+        needs Alloc
+        fails Problem
+    {
+        let arg = args[at]
+        var i = 1usize
+        while i < arg.len {
+            let name = long_name(arg[i]) else { fail Unknown { flag: arg.to_string() } }
+            i += 1
+            if takes_value(name) {
+                if i < arg.len {
+                    let start = if arg[i] == b'=' { i + 1 } else { i }
+                    self.value(arg[..i], name, arg[start..])?
+                    return at + 1
+                }
+                self.value(
+                    arg,
+                    name,
+                    args.at(at + 1) else { fail NoValue { flag: arg.to_string() } }
+                )?
+                return at + 2
+            }
+            if !self.switch(name) { fail Unknown { flag: arg.to_string() } }
+        }
+        at + 1
+    }
+
+    pub fn read(mut self, args: [str])
+        needs Alloc
+        fails Problem
+    {
+        var words: Vec<str> = []
+        var i = 0usize
+        while i < args.len {
+            let arg = args[i]
+            if arg == "--" {
+                words.extend(args[i + 1..])
+                break
+            }
+            if arg.len > 2 && arg.starts_with("--") {
+                i = self.long(args, i)?
+            } else if arg.len > 1 && arg[0] == b'-' {
+                i = self.short(args, i)?
+            } else {
+                words.push(arg)
+                i += 1
+            }
+        }
+        if self.help || self.version { return }
+        if self.unrestricted > 3 { fail TooUnrestricted }
+        var rest = words[..]
+        if self.mode is Search && self.patterns.is_empty() {
+            let pattern = rest.first() else { fail NoPattern }
+            self.patterns.push(Text { pattern: pattern.to_string() })
+            rest = rest[1..]
+        }
+        for path in rest { self.places.push(One { path: path.to_string() }) }
+    }
+}
+
+pub fn unescaped(text: str) -> Vec<u8>
+    needs Alloc
+{
+    var bytes: Vec<u8> = []
+    let from = text.bytes()
+    var i = 0usize
+    while i < from.len {
+        let b = from[i]
+        i += 1
+        if b != b'\\' || i >= from.len {
+            bytes.push(b)
+            continue
+        }
+        let code = from[i]
+        i += 1
+        match code {
+            b'n' => bytes.push(b'\n')
+            b'r' => bytes.push(b'\r')
+            b't' => bytes.push(b'\t')
+            b'0' => bytes.push(0)
+            b'\\' => bytes.push(b'\\')
+            b'x' if i + 2 <= from.len && hex(from[i..i + 2]) is Some(value) => {
+                bytes.push(value)
+                i += 2
+            }
+            _ => { bytes.push(b'\\'); bytes.push(code) }
+        }
+    }
+    bytes
+}
+
+fn hex(digits: [u8]) -> Option<u8> {
+    var value = 0u32
+    for d in digits {
+        let digit = match d {
+            b'0'..=b'9' => d - b'0'
+            b'a'..=b'f' => d - b'a' + 10
+            b'A'..=b'F' => d - b'A' + 10
+            _ => return None
+        }
+        value = value * 16 + digit as u32
+    }
+    Some(value as u8)
+}
+
+fn read(args: [str]) -> Flags
+    needs Alloc
+    fails Problem
+{
+    var flags = Flags {}
+    flags.read(args)?
+    flags
+}
+
+test "flags, their values and what stands alone" {
+    let flags = read(["-inA3", "-C", "1", "foo", "--max-count=2", "src", "--", "-x"]) else {
+        panic("refused")
+    }
+    expect flags.letters is Ignored && flags.numbers == Some(true) && flags.after == Some(3)
+    expect flags.around == Some(1) && flags.limit == Some(2)
+    expect flags.places.len == 2 && flags.places[1] is One { path: "-x" }
+    expect flags.patterns[0] is Text { pattern: "foo" }
+    let some = read(["-e", "a", "-e=b", "x"]) else { panic("refused") }
+    expect some.patterns.len == 2 &&
+        some.patterns[1] is Text { pattern: "b" } &&
+        some.places.len == 1
+    expect try read(["--nope", "x"]) is Err(Unknown { flag: "--nope" })
+    expect try read(["x", "-A"]) is Err(NoValue { flag: "-A" })
+    expect try read(["x", "-A=y"]) is Err(BadValue { flag: _, value: "y" })
+    expect try read([]) is Err(NoPattern)
+    expect unescaped(r"a\tb\x41\q") == "a\tbA\\q".bytes()
+}

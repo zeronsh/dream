@@ -102,6 +102,7 @@ fn remove(folder: &Path) {
 
 struct Case {
     words: Vec<OsString>,
+    input: Option<PathBuf>,
     unordered: bool,
     code: i32,
     out: Vec<u8>,
@@ -112,9 +113,9 @@ fn read_cases(text: &str) -> Vec<Case> {
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("$ ").or(line.strip_prefix("~ ")) {
             let mut parts = rest.split('\t');
-            let code = parts.next().unwrap().parse().unwrap();
+            let (code, input) = parts.next().map(|p| p.split_once('<').map_or((p, None), |(code, input)| (code, Some(OsString::from_vec(unescaped(input)).into())))).unwrap();
             let words = parts.map(|p| OsString::from_vec(unescaped(p))).collect();
-            cases.push(Case { words, unordered: line.starts_with('~'), code, out: Vec::new() });
+            cases.push(Case { words, input, unordered: line.starts_with('~'), code: code.parse().unwrap(), out: Vec::new() });
         } else {
             cases.last_mut().unwrap().out.extend(unescaped(&line[1..]));
         }
@@ -159,6 +160,21 @@ fn masked(text: &[u8]) -> Vec<u8> {
     out
 }
 
+fn without_times(text: &[u8]) -> Vec<u8> {
+    let before = ["\"nanos\":", "\"human\":\"", " bytes searched\n", "seconds spent searching\n"];
+    let mut out: Vec<u8> = Vec::new();
+    let mut rest = text;
+    while let Some((&b, more)) = rest.split_first() {
+        rest = more;
+        if !(b.is_ascii_digit() && before.iter().any(|d| out.ends_with(d.as_bytes()))) {
+            out.push(b);
+            continue;
+        }
+        rest = &rest[rest.iter().take_while(|b| b.is_ascii_digit() || **b == b'.').count()..];
+    }
+    out
+}
+
 fn answers_as_recorded(app: &str) {
     let folder = repository().join("apps").join(app);
     let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-{app}-{}", std::process::id()));
@@ -181,12 +197,16 @@ fn answers_as_recorded(app: &str) {
                 .env("LC_ALL", "C")
                 .env("TZ", "UTC")
                 .env("LS_COLORS", "di=01;34:ln=01;36:pi=33:so=01;35:ex=01;32:su=37;41:sg=30;43:tw=30;42:ow=34;42:st=37;44:or=31;01:*.txt=31:*.gz=01;31:mh=44:fi=90")
-                .stdin(Stdio::null())
+                .stdin(case.input.as_ref().map_or(Stdio::null(), |p| std::fs::File::open(tree.join(p)).unwrap().into()))
                 .output()
                 .unwrap();
             let out = replaced(&ran.stdout, tree.to_str().unwrap().as_bytes(), b"<TREE>");
             let out = replaced(&out, format!("file://{}", host.trim()).as_bytes(), b"file://<HOST>");
-            let out = if app == "ddu" { masked(&out) } else { out };
+            let out = match app {
+                "ddu" => masked(&out),
+                "dgrep" => without_times(&out),
+                _ => out,
+            };
             let same = if case.unordered { pieces(&out) == pieces(&case.out) } else { out == case.out };
             if ran.status.code() != Some(case.code) || !same {
                 wrong.lock().unwrap().push(format!("{app} {:?}\nexit status {:?}, wanted {}\n{}wanted\n{}{}", case.words, ran.status.code(), case.code, String::from_utf8_lossy(&out), String::from_utf8_lossy(&case.out), String::from_utf8_lossy(&ran.stderr)));
@@ -199,6 +219,11 @@ fn answers_as_recorded(app: &str) {
         assert!(wrong.is_empty(), "{mode}: {} of {} cases\n{}", wrong.len(), cases.len(), wrong[..wrong.len().min(5)].join("\n"));
     }
     remove(&outside);
+}
+
+#[test]
+fn dgrep_answers_as_recorded() {
+    answers_as_recorded("dgrep");
 }
 
 #[test]

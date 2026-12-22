@@ -1,0 +1,811 @@
+use flags.Show
+use json
+use std.pattern.{Cache, Matcher}
+use std.sync.Atomic
+use std.time.micros
+
+pub const FULL: usize = 32768
+
+pub struct Styles {
+    path: Vec<u8> = []
+    line: Vec<u8> = []
+    column: Vec<u8> = []
+    matched: Vec<u8> = []
+    highlight: Vec<u8> = []
+}
+
+pub struct Look {
+    show: Show = Lines
+    only: bool = false
+    each: bool = false
+    replacement: Option<Vec<u8>> = None
+    heading: bool = false
+    names: bool = false
+    zero_after_name: bool = false
+    numbers: bool = false
+    columns: bool = false
+    offsets: bool = false
+    trimmed: bool = false
+    width: usize = 0
+    preview: bool = false
+    match_separator: Vec<u8> = []
+    context_separator: Vec<u8> = []
+    group_separator: Option<Vec<u8>> = None
+    path_separator: Option<u8> = None
+    colored: bool = false
+    styles: Styles = Styles {}
+    link: Vec<u8> = []
+    quiet: bool = false
+    stats: bool = false
+    zero_counts: bool = false
+    multi_line: bool = false
+    inverted: bool = false
+    end: u8 = b'\n'
+    crlf: bool = false
+    between: Vec<u8> = []
+    alone: bool = false
+    by_line: bool = false
+    begun: Atomic<u32>
+}
+
+impl Look {
+    fn paints(self) -> bool { self.colored && !self.styles.matched.is_empty() }
+
+    pub fn needs_spans(self) -> bool {
+        self.paints() ||
+            self.only ||
+            self.each ||
+            self.columns ||
+            self.stats ||
+            self.replacement is Some(_) ||
+            self.show is Matches ||
+            self.show is Json
+    }
+}
+
+pub struct Line {
+    text: [u8]
+    offset: u64
+    number: u64
+}
+
+pub struct Printer {
+    counted: u64 = 0
+    unseen: usize = 0
+    rows: u64 = 0
+    out: Vec<u8> = []
+    spans: Vec<(usize, usize)> = []
+    moved: Vec<(usize, usize)> = []
+    slots: Vec<usize> = []
+    ends: Vec<usize> = []
+    replaced: Vec<u8> = []
+    lines: u64 = 0
+    matches: u64 = 0
+    named: bool = false
+    printed: u64 = 0
+    mark: usize = 0
+    sent: usize = 0
+    opened: bool = false
+    wrote: bool = false
+    omitted: bool = false
+    aside: bool = false
+}
+
+pub fn push_number(mut out: Vec<u8>, value: u64)
+    needs Alloc
+{
+    var digits = [0u8; 20]
+    var at = 20usize
+    var rest = value
+    loop {
+        at -= 1
+        digits[at] = b'0' + (rest % 10) as u8
+        rest /= 10
+        if rest == 0 { break }
+    }
+    out.extend(digits[at..])
+}
+
+pub fn count_of(text: [u8], wanted: u8) -> usize {
+    var count = 0usize
+    for b in text { count += (b == wanted) as usize }
+    count
+}
+
+pub fn end_of(text: [u8], end: u8, crlf: bool) -> usize {
+    if text.len == 0 || text[text.len - 1] != end { return text.len }
+    if crlf && text.len > 1 && text[text.len - 2] == b'\r' { return text.len - 2 }
+    text.len - 1
+}
+
+fn is_blank(b: u8) -> bool {
+    match b {
+        b' ' | b'\t' | b'\n' | b'\r' | 11 | 12 => true
+        _ => false
+    }
+}
+
+fn spans_of(
+    matcher: Matcher,
+    mut cache: Cache,
+    text: [u8],
+    end: u8,
+    crlf: bool,
+    multi_line: bool,
+    mut spans: Vec<(usize, usize)>
+)
+    needs Alloc
+{
+    spans.clear()
+    let shown = if multi_line { text } else { text[..end_of(text, end, crlf)] }
+    var at = 0usize
+    var last = usize.MAX
+    while at <= shown.len {
+        let Some((from, to)) = matcher.find(mut cache, shown, at) else { break }
+        if from >= text.len { break }
+        if from == to {
+            if from != last { spans.push((from, to)) }
+            at = to + 1
+        } else {
+            spans.push((from, to))
+            at = to
+        }
+        last = to
+    }
+}
+
+impl Printer {
+    pub fn lone_note(self) -> bool { self.rows == 0 }
+
+    pub fn start(mut self) {
+        self.rows = 0
+        self.lines = 0
+        self.matches = 0
+        self.counted = 0
+        self.unseen = 0
+        self.named = false
+        self.printed = 0
+        self.mark = self.out.len
+        self.sent = 0
+        self.opened = false
+    }
+
+    pub fn separate(mut self, look: Look)
+        needs Alloc
+    {
+        if self.opened || self.out.len == self.mark { return }
+        self.opened = true
+        let wrote = if look.alone { replace(mut self.wrote, true) } else { self.mark > 0 }
+        if !wrote || look.between.is_empty() || look.alone && self.lone_note() { return }
+        self.out.insert_all(self.mark, look.between)
+        if !look.alone { self.mark += look.between.len }
+    }
+
+    pub fn flush(mut self, look: Look)
+        needs Alloc, Out, Clock
+    {
+        if self.out.is_empty() { return }
+        if look.alone || look.between.is_empty() {
+            Out.write(self.out)
+        } else if look.begun.replace(0, 1) {
+            Out.write(self.out)
+            look.begun.store(2)
+        } else {
+            while look.begun.load() != 2 { Clock.pause(micros(20)) }
+            self.out.insert_all(0, look.between)
+            Out.write(self.out)
+        }
+        self.out.clear()
+    }
+
+    pub fn passes_on(mut self, look: Look)
+        needs Alloc, Out, Clock
+    {
+        if !look.alone || self.out.len < FULL && !look.by_line { return }
+        self.separate(look)
+        self.sent += self.out.len - self.mark
+        self.flush(look)
+        self.mark = 0
+    }
+
+    fn escape(mut self, code: [u8])
+        needs Alloc
+    {
+        self.unseen += code.len
+        self.out.extend(code)
+    }
+
+    pub fn path(mut self, look: Look, path: [u8])
+        needs Alloc
+    {
+        if look.colored { self.escape("\x1b[0m".bytes()); self.escape(look.styles.path) }
+        match look.path_separator {
+            None => self.out.extend(path)
+            Some(separator) => {
+                for b in path { self.out.push(if b == b'/' { separator } else { b }) }
+            }
+        }
+        if look.colored { self.escape("\x1b[0m".bytes()) }
+    }
+
+    fn number(mut self, look: Look, style: [u8], value: u64)
+        needs Alloc
+    {
+        if look.colored { self.escape("\x1b[0m".bytes()); self.escape(style) }
+        push_number(mut self.out, value)
+        if look.colored { self.escape("\x1b[0m".bytes()) }
+    }
+
+    fn prelude(
+        mut self,
+        look: Look,
+        path: [u8],
+        separator: [u8],
+        number: u64,
+        column: Option<usize>,
+        offset: u64
+    )
+        needs Alloc
+    {
+        self.rows += 1
+        if look.names {
+            if look.heading {
+                self.head(look, path)
+            } else {
+                self.path(look, path)
+                if look.zero_after_name { self.out.push(0) } else { self.out.extend(separator) }
+            }
+        }
+        if look.numbers {
+            self.number(look, look.styles.line, number)
+            self.out.extend(separator)
+        }
+        if look.columns && column is Some(at) {
+            self.number(look, look.styles.column, at as u64)
+            self.out.extend(separator)
+        }
+        if look.offsets {
+            self.number(look, look.styles.column, offset)
+            self.out.extend(separator)
+        }
+    }
+
+    fn head(mut self, look: Look, path: [u8])
+        needs Alloc
+    {
+        if self.named { return }
+        self.named = true
+        self.path(look, path)
+        if look.zero_after_name { self.out.push(0) } else { self.finish_line(look) }
+    }
+
+    pub fn finish_line(mut self, look: Look)
+        needs Alloc
+    {
+        if look.crlf { self.out.push(b'\r') }
+        self.out.push(look.end)
+    }
+
+    fn content(
+        mut self,
+        look: Look,
+        text: [u8],
+        from: usize,
+        spans: [(usize, usize)],
+        all: [(usize, usize)],
+        kind: str
+    )
+        needs Alloc
+    {
+        let shown = end_of(text, look.end, look.crlf)
+        var start = 0usize
+        if look.trimmed {
+            while start < shown && is_blank(text[start]) { start += 1 }
+        }
+        let long = if look.each && look.multi_line && !all.is_empty() {
+            max(shown, start)
+        } else {
+            text.len
+        }
+        let measured = if look.paints() && !all.is_empty() { long } else { long - start }
+        if look.width > 0 && measured > look.width {
+            self.shortened(look, text, start, from, spans, all, kind)
+            self.omitted = true
+            return
+        }
+        self.pieces(look, text, start, shown, from, spans)
+        if shown < text.len && (all.is_empty() || !look.paints() && !look.multi_line) {
+            self.out.extend(text[shown..])
+        } else {
+            self.finish_line(look)
+        }
+    }
+
+    fn pieces(
+        mut self,
+        look: Look,
+        text: [u8],
+        start: usize,
+        end: usize,
+        from: usize,
+        spans: [(usize, usize)]
+    )
+        needs Alloc
+    {
+        if !look.colored ||
+            spans.is_empty() ||
+            look.styles.matched.is_empty() && look.styles.highlight.is_empty()
+        {
+            self.out.extend(text[min(start, end)..end])
+            return
+        }
+        let highlight = if self.aside { b""[..] } else { look.styles.highlight[..] }
+        let plain = highlight.is_empty()
+        if !plain { self.style(highlight) }
+        var at = start
+        var joined = false
+        for (a, b) in spans {
+            if b <= from + at { continue }
+            if a >= from + end { break }
+            let first = max(a -| from, at)
+            let last = min(b - from, end)
+            if first >= last { continue }
+            if first > at || !joined {
+                if joined {
+                    self.style(highlight)
+                }
+                self.out.extend(text[at..first])
+                self.style(look.styles.matched)
+            }
+            self.out.extend(text[first..last])
+            joined = true
+            at = last
+        }
+        if joined { self.style(highlight) }
+        if at < end { self.out.extend(text[at..end]) }
+        if !plain { self.style([]) }
+    }
+
+    fn style(mut self, codes: [u8])
+        needs Alloc
+    {
+        self.escape("\x1b[0m".bytes())
+        self.escape(codes)
+    }
+
+    fn shortened(
+        mut self,
+        look: Look,
+        text: [u8],
+        start: usize,
+        from: usize,
+        spans: [(usize, usize)],
+        all: [(usize, usize)],
+        kind: str
+    )
+        needs Alloc
+    {
+        if look.preview {
+            let end = start + prefix_of(text[start..], look.width)
+            let shown = end_of(text, look.end, look.crlf)
+            self.pieces(look, text, start, min(end, shown), from, spans)
+            if all.is_empty() {
+                self.out.extend(" [... omitted end of long line]".bytes())
+            } else {
+                var more = 0u64
+                for (a, _) in all { more += (a >= from + end) as u64 }
+                self.out.extend(" [... ".bytes())
+                push_number(mut self.out, more)
+                self.out.extend(if more == 1 { " more match]" } else { " more matches]" }.bytes())
+            }
+        } else if all.is_empty() || look.only {
+            self.out.extend("[Omitted long {kind} line]".bytes())
+        } else {
+            self.out.extend("[Omitted long line with ".bytes())
+            push_number(mut self.out, all.len as u64)
+            self.out.extend(" matches]".bytes())
+        }
+        self.finish_line(look)
+    }
+
+    pub fn matched(
+        mut self,
+        look: Look,
+        matcher: Matcher,
+        mut cache: Cache,
+        path: [u8],
+        line: Line,
+        hidden: bool
+    )
+        needs Alloc, Out, Clock
+    {
+        self.lines += 1
+        if !look.needs_spans() && !look.multi_line {
+            if look.quiet || hidden || !(look.show is Lines) { return }
+            self.prelude(look, path, look.match_separator, line.number, None, line.offset)
+            self.content(look, line.text, 0, [], [], "matching")
+            return
+        }
+        self.find_spans(look, matcher, mut cache, line.text, !look.inverted)
+        self.matches += if look.inverted &&
+            (look.quiet || !(look.show is Lines) && !(look.show is Json))
+        {
+            1
+        } else {
+            self.spans.len as u64
+        }
+        self.counted += max(self.spans.len, 1) as u64
+        if look.multi_line { self.lines += (rows(line.text, look.end) -| 1) as u64 }
+        if !hidden { self.show(look, matcher, mut cache, path, line, "matching") }
+    }
+
+    pub fn context(mut self, look: Look, matcher: Matcher, mut cache: Cache, path: [u8], line: Line)
+        needs Alloc, Out, Clock
+    {
+        self.find_spans(look, matcher, mut cache, line.text, look.inverted && look.needs_spans())
+        self.aside = true
+        self.show(look, matcher, mut cache, path, line, "context")
+        self.aside = false
+    }
+
+    fn find_spans(
+        mut self,
+        look: Look,
+        matcher: Matcher,
+        mut cache: Cache,
+        text: [u8],
+        wanted: bool
+    )
+        needs Alloc
+    {
+        if wanted {
+            spans_of(matcher, mut cache, text, look.end, look.crlf, look.multi_line, mut self.spans)
+        } else {
+            self.spans.clear()
+        }
+    }
+
+    fn show(
+        mut self,
+        look: Look,
+        matcher: Matcher,
+        mut cache: Cache,
+        path: [u8],
+        line: Line,
+        kind: str
+    )
+        needs Alloc, Out, Clock
+    {
+        if look.quiet { return }
+        if look.show is Json {
+            self.show_json(look, matcher, mut cache, path, line, kind)
+            return
+        }
+        if !(look.show is Lines) { return }
+        if look.replacement is Some(pattern) && self.spans.len > 0 {
+            let last = self.spans[self.spans.len - 1].1
+            self.replace(pattern, matcher, mut cache, line.text, look)
+            if look.multi_line && self.replaced.is_empty() && last == line.text.len { return }
+            let text = replace(mut self.replaced, [])
+            self.lay_out(look, path, Line { text, ..line }, kind)
+            self.replaced = move text
+        } else {
+            self.lay_out(look, path, line, kind)
+        }
+    }
+
+    fn show_json(
+        mut self,
+        look: Look,
+        matcher: Matcher,
+        mut cache: Cache,
+        path: [u8],
+        line: Line,
+        kind: str
+    )
+        needs Alloc, Out, Clock
+    {
+        if !self.named {
+            self.named = true
+            json.begin(mut self.out, path)
+        }
+        let word = if kind == "context" { "context" } else { "match" }
+        let spans = replace(mut self.spans, [])
+        let text = line.text
+        var first = 0usize
+        var from = 0usize
+        var number = line.number
+        while from < text.len {
+            var to = text.len
+            var next = spans.len
+            if look.multi_line {
+                next = first
+                to = from
+                loop {
+                    to = match text[to..].find(look.end) { Some(i) => to + i + 1, None => text.len }
+                    while next < spans.len && spans[next].0 < to { next += 1 }
+                    if next == first || spans[next - 1].1 <= to { break }
+                }
+            }
+            self.moved.clear()
+            for (a, b) in spans[first..next] { self.moved.push((a - from, b - from)) }
+            self.ends.clear()
+            self.replaced.clear()
+            if look.replacement is Some(pattern) {
+                self.slots.resize(matcher.group_count() * 2, 0)
+                for (a, _) in spans[first..next] {
+                    self.put_replacement(pattern, matcher, mut cache, text, a)
+                    self.ends.push(self.replaced.len)
+                }
+            }
+            json.line(
+                mut self.out,
+                word,
+                path,
+                text[from..to],
+                if look.numbers { Some(number) } else { None },
+                line.offset + from as u64,
+                self.moved,
+                self.ends,
+                self.replaced
+            )
+            if look.multi_line { number += count_of(text[from..to], look.end) as u64 }
+            first = next
+            from = to
+        }
+        self.spans = move spans
+    }
+
+    fn lay_out(mut self, look: Look, path: [u8], line: Line, kind: str)
+        needs Alloc, Out, Clock
+    {
+        let spans = replace(mut self.spans, [])
+        let separator = if kind == "context" {
+            look.context_separator[..]
+        } else {
+            look.match_separator[..]
+        }
+        let text = line.text
+        if look.only && spans.len > 0 {
+            for (a, b) in spans {
+                var number = line.number
+                if look.multi_line { number += count_of(text[..a], look.end) as u64 }
+                let column = Some(a + 1)
+                let offset = line.offset + a as u64
+                self.passes_on(look)
+                if !look.multi_line {
+                    self.prelude(look, path, separator, number, column, offset)
+                    self.one(look, text[a..b], kind)
+                    continue
+                }
+                for (x, y) in lines_of(text[a..b], look.end) {
+                    var first = a + x
+                    if look.trimmed {
+                        var line = first
+                        while line > 0 && text[line - 1] != look.end { line -= 1 }
+                        while line < a + y && is_blank(text[line]) { line += 1 }
+                        first = max(first, line)
+                    }
+                    let part = text[first..a + y]
+                    let shown = part[..end_of(part, look.end, look.crlf)]
+                    if shown.len > 0 {
+                        self.prelude(look, path, separator, number, column, offset)
+                        self.one(look, shown, kind)
+                    }
+                    number += 1
+                }
+            }
+        } else if look.each && spans.len > 0 {
+            for span in spans {
+                self.passes_on(look)
+                let (a, b) = span
+                if !look.multi_line {
+                    let offset = line.offset + a as u64
+                    self.prelude(look, path, separator, line.number, Some(a + 1), offset)
+                    self.content(look, text, 0, [span], spans, kind)
+                    continue
+                }
+                var number = line.number
+                for (x, y) in lines_of(text, look.end) {
+                    if y > a && b > x {
+                        let offset = line.offset + x as u64
+                        self.prelude(look, path, separator, number, Some((a -| x) + 1), offset)
+                        self.omitted = false
+                        self.content(look, text[x..y], x, [span], spans, kind)
+                        if !self.omitted { break }
+                    }
+                    number += 1
+                }
+            }
+        } else {
+            let column = if spans.first() is Some((a, _)) { Some(a + 1) } else { None }
+            let all = if look.needs_spans() { spans[..] } else { spans[..0] }
+            if !look.multi_line {
+                self.prelude(look, path, separator, line.number, column, line.offset)
+                self.content(look, text, 0, spans, all, kind)
+            } else {
+                var number = line.number
+                for (x, y) in lines_of(text, look.end) {
+                    self.prelude(look, path, separator, number, column, line.offset + x as u64)
+                    self.content(look, text[x..y], x, spans, all, kind)
+                    number += 1
+                }
+            }
+        }
+        self.spans = move spans
+    }
+
+    fn one(mut self, look: Look, text: [u8], kind: str)
+        needs Alloc
+    {
+        var text = text
+        if look.trimmed && !look.multi_line {
+            while text.len > 0 && is_blank(text[0]) { text = text[1..] }
+        }
+        let whole = [(0usize, text.len)]
+        if look.width > 0 && text.len > look.width {
+            self.shortened(look, text, 0, 0, whole, whole, kind)
+            return
+        }
+        self.pieces(look, text, 0, text.len, 0, whole)
+        self.finish_line(look)
+    }
+
+    pub fn gap(mut self, look: Look)
+        needs Alloc
+    {
+        if look.quiet || !(look.show is Lines) { return }
+        if look.group_separator is Some(text) {
+            self.out.extend(text)
+            self.finish_line(look)
+        }
+    }
+
+    fn put_replacement(
+        mut self,
+        pattern: [u8],
+        matcher: Matcher,
+        mut cache: Cache,
+        text: [u8],
+        at: usize
+    )
+        needs Alloc
+    {
+        if pattern.contains(b'$') {
+            matcher.find_groups(mut cache, text, at, mut self.slots)
+            fill_in(pattern, matcher, text, self.slots, mut self.replaced)
+        } else {
+            self.replaced.extend(pattern)
+        }
+    }
+
+    fn replace(mut self, pattern: [u8], matcher: Matcher, mut cache: Cache, text: [u8], look: Look)
+        needs Alloc
+    {
+        self.replaced.clear()
+        self.moved.clear()
+        let shown = if look.multi_line { text } else { text[..end_of(text, look.end, look.crlf)] }
+        var at = 0usize
+        self.slots.resize(matcher.group_count() * 2, 0)
+        let spans = replace(mut self.spans, [])
+        for (a, b) in spans {
+            self.replaced.extend(text[at..a])
+            let start = self.replaced.len
+            self.put_replacement(pattern, matcher, mut cache, shown, a)
+            self.moved.push((start, self.replaced.len))
+            at = b
+        }
+        let end = if look.multi_line { end_of(text, look.end, look.crlf) } else { text.len }
+        if at < end { self.replaced.extend(text[at..end]) }
+        self.spans = move spans
+        self.spans.clear()
+        self.spans.extend(self.moved)
+    }
+}
+
+fn fill_in(pattern: [u8], matcher: Matcher, text: [u8], slots: [usize], mut out: Vec<u8>)
+    needs Alloc
+{
+    var i = 0usize
+    while i < pattern.len {
+        if pattern[i] != b'$' {
+            out.push(pattern[i])
+            i += 1
+            continue
+        }
+        if pattern.at(i + 1) == Some(b'$') {
+            out.push(b'$')
+            i += 2
+            continue
+        }
+        let braced = pattern.at(i + 1) == Some(b'\{')
+        let from = i + 1 + braced as usize
+        var to = from
+        while to < pattern.len {
+            if braced { if pattern[to] == b'\}' { break } } else if !is_name(pattern[to]) { break }
+            to += 1
+        }
+        if to == from && !braced || braced && to == pattern.len {
+            out.push(b'$')
+            i += 1
+            continue
+        }
+        let name = str.from_utf8(pattern[from..to]) else { "" }
+        let group = if name.to_usize() is Some(n) { Some(n) } else { matcher.group_named(name) }
+        if group is Some(n) && n < slots.len / 2 && slots[2 * n] != usize.MAX {
+            out.extend(text[slots[2 * n]..slots[2 * n + 1]])
+        }
+        i = to + braced as usize
+    }
+}
+
+fn is_name(b: u8) -> bool {
+    match b {
+        b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_' => true
+        _ => false
+    }
+}
+
+pub fn rows(text: [u8], end: u8) -> usize {
+    count_of(text, end) + (text.len > 0 && text[text.len - 1] != end) as usize
+}
+
+fn lines_of(text: [u8], end: u8) -> Iter<(usize, usize)> {
+    var at = 0usize
+    if text.is_empty() { yield (0, 0) }
+    while at < text.len {
+        let next = match text[at..].find(end) { Some(i) => at + i + 1, None => text.len }
+        yield (at, next)
+        at = next
+    }
+}
+
+fn prefix_of(text: [u8], count: usize) -> usize {
+    var at = 0usize
+    for _ in 0..count {
+        if at >= text.len { break }
+        at += piece_at(text, at)
+    }
+    at
+}
+
+fn piece_at(text: [u8], at: usize) -> usize {
+    if text[at..].starts_with(b"\r\n") { return 2 }
+    var len = letter_at(text, at)
+    while at + len < text.len {
+        let next = letter_at(text, at + len)
+        if next < 2 { break }
+        let letter = str.from_utf8(text[at + len..at + len + next]) else { break }
+        let c = letter.first_char() else { break }
+        if !joins(c) { break }
+        len += next
+    }
+    len
+}
+
+fn joins(c: char) -> bool {
+    match c as u32 {
+        0x300..=0x36f | 0x1ab0..=0x1aff | 0x20d0..=0x20ff | 0xfe00..=0xfe0f | 0x200d => true
+        _ => false
+    }
+}
+
+fn letter_at(text: [u8], at: usize) -> usize {
+    let first = text[at]
+    let len = match first {
+        0..=0x7f => return 1
+        0xc2..=0xdf => 2usize
+        0xe0..=0xef => 3
+        0xf0..=0xf4 => 4
+        _ => return 1
+    }
+    if at + len <= text.len && str.from_utf8(text[at..at + len]) is Some(_) { return len }
+    let second = if at + 1 < text.len { text[at + 1] } else { 0 }
+    let begins = second & 0xc0 == 0x80 &&
+        !(first == 0xe0 && second < 0xa0) &&
+        !(first == 0xed && second > 0x9f) &&
+        !(first == 0xf0 && second < 0x90) &&
+        !(first == 0xf4 && second > 0x8f)
+    if !begins { return 1 }
+    if len == 4 && at + 2 < text.len && text[at + 2] & 0xc0 == 0x80 { 3 } else { 2 }
+}

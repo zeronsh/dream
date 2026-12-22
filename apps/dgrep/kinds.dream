@@ -1,0 +1,408 @@
+use std.ignore.Rules
+use flags.TypeRule
+use std.unicode.is_word
+use std.glob.{Glob, GlobOptions, GlobSet}
+
+pub enum TypeProblem {
+    Missing { name: String }
+    Spec { spec: String }
+}
+
+impl Display for TypeProblem {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Missing { name } => out.write("unrecognized file type: {name}")
+            Spec { spec } =>
+                out.write("invalid file type definition {spec:?} (use the form name:glob)")
+        }
+    }
+}
+
+pub struct Kinds {
+    names: Vec<String> = []
+    globs: Vec<Vec<String>> = []
+}
+
+impl Kinds {
+    pub fn known(rules: [TypeRule]) -> Kinds
+        needs Alloc
+        fails TypeProblem
+    {
+        var kinds = Kinds {}
+        for (name, globs) in KNOWN {
+            kinds.names.push(name.to_string())
+            kinds.globs.push(globs.split(", ").map(|g| g.to_string()).collect())
+        }
+        for rule in rules {
+            match rule {
+                Clear { name } => {
+                    if kinds.place_of(name) is Some(i) {
+                        kinds.names.remove(i)
+                        kinds.globs.remove(i)
+                    }
+                }
+                Add { spec } => kinds.add(spec)?
+            }
+        }
+        kinds
+    }
+
+    fn place_of(self, name: str) -> Option<usize> {
+        for i in 0..self.names.len {
+            if self.names[i] == name { return Some(i) }
+        }
+        None
+    }
+
+    fn add(mut self, spec: str)
+        needs Alloc
+        fails TypeProblem
+    {
+        let (name, glob) = spec.split_once(':') else { fail Spec { spec: spec.to_string() } }
+        if name.is_empty() ||
+            glob.is_empty() ||
+            name.chars().any(|c| !is_word(c as u32) || c == '_')
+        {
+            fail Spec { spec: spec.to_string() }
+        }
+        var added: Vec<String> = []
+        if glob.strip_prefix("include:") is Some(others) {
+            for other in others.split(',') {
+                let i = self.place_of(other) else { fail Missing { name: other.to_string() } }
+                for g in self.globs[i] { added.push(g.clone()) }
+            }
+        } else {
+            added.push(glob.to_string())
+        }
+        if self.place_of(name) is Some(i) {
+            for g in added {
+                if !self.globs[i].contains(g) { self.globs[i].push(g.clone()) }
+            }
+            return
+        }
+        self.names.push(name.to_string())
+        self.globs.push(move added)
+    }
+
+    pub fn listing(mut self) -> String
+        needs Alloc
+    {
+        var lines: Vec<String> = []
+        for i in 0..self.names.len {
+            self.globs[i].sort()
+            lines.push(
+                "{self.names[i]}: {self.globs[i].iter().map(|g| g.as_str()).join(", ")}\n".to_string()
+            )
+        }
+        lines.sort()
+        var out = String.new()
+        for line in lines { out.push_str(line) }
+        out
+    }
+
+    pub fn selected(self, chosen: [(String, bool)]) -> Rules
+        needs Alloc
+        fails TypeProblem
+    {
+        var rules = Rules.new()
+        for (name, wanted) in chosen {
+            let place = self.place_of(name)
+            if place is None && name != "all" { fail Missing { name: name.to_string() } }
+            for i in 0..self.names.len {
+                if place is Some(p) && p != i { continue }
+                for text in self.globs[i] {
+                    let line = if wanted { text.to_string() } else { "!{text}" }
+                    rules.add(line.bytes()) catch { _ => fail Spec { spec: text.to_string() } }
+                }
+            }
+        }
+        rules
+    }
+}
+
+const KNOWN: [(str, str); 231] = [
+    ("ada", r"*.adb, *.ads"),
+    ("agda", r"*.agda, *.lagda"),
+    ("aidl", r"*.aidl"),
+    ("alire", r"alire.toml"),
+    ("amake", r"*.bp, *.mk"),
+    ("asciidoc", r"*.adoc, *.asc, *.asciidoc"),
+    ("asm", r"*.S, *.asm, *.s"),
+    ("asp", r"*.ascx, *.ascx.cs, *.ascx.vb, *.asp, *.aspx, *.aspx.cs, *.aspx.vb"),
+    ("ats", r"*.ats, *.dats, *.hats, *.sats"),
+    ("avro", r"*.avdl, *.avpr, *.avsc"),
+    ("awk", r"*.awk"),
+    ("bat", r"*.bat"),
+    ("batch", r"*.bat"),
+    (
+        "bazel",
+        r"*.BUILD, *.bazel, *.bazelrc, *.bzl, BUILD, MODULE.bazel, WORKSPACE, WORKSPACE.bazel, WORKSPACE.bzlmod"
+    ),
+    ("bitbake", r"*.bb, *.bbappend, *.bbclass, *.conf, *.inc"),
+    ("boxlang", r"*.bx, *.bxm, *.bxs"),
+    ("brotli", r"*.br"),
+    ("buildstream", r"*.bst"),
+    ("bzip2", r"*.bz2, *.tbz2"),
+    ("c", r"*.[chH], *.[chH].in, *.cats"),
+    ("c3", r"*.c3, *.c3i, *.c3t"),
+    ("cabal", r"*.cabal"),
+    ("candid", r"*.did"),
+    ("carp", r"*.carp"),
+    ("cbor", r"*.cbor"),
+    ("ceylon", r"*.ceylon"),
+    ("cfml", r"*.cfc, *.cfm"),
+    ("clojure", r"*.clj, *.cljc, *.cljs, *.cljx"),
+    ("cmake", r"*.cmake, CMakeLists.txt"),
+    ("cmd", r"*.bat, *.cmd"),
+    ("cml", r"*.cml"),
+    ("coffeescript", r"*.coffee"),
+    ("config", r"*.cfg, *.conf, *.config, *.ini"),
+    ("container", r"*Containerfile*, *Dockerfile*"),
+    ("coq", r"*.v"),
+    (
+        "cpp",
+        r"*.[ChH], *.[ChH].in, *.[ch]pp, *.[ch]pp.in, *.[ch]xx, *.[ch]xx.in, *.cc, *.cc.in, *.hh, *.hh.in, *.inl"
+    ),
+    ("creole", r"*.creole"),
+    ("crystal", r"*.cr, *.ecr, Projectfile, shard.yml"),
+    ("cs", r"*.cs"),
+    ("csharp", r"*.cs"),
+    ("cshtml", r"*.cshtml"),
+    ("csproj", r"*.csproj"),
+    ("css", r"*.css, *.scss"),
+    ("csv", r"*.csv"),
+    ("cuda", r"*.cu, *.cuh"),
+    ("cython", r"*.pxd, *.pxi, *.pyx"),
+    ("d", r"*.d"),
+    ("dart", r"*.dart"),
+    ("devicetree", r"*.dts, *.dtsi, *.dtso"),
+    ("dhall", r"*.dhall"),
+    ("diff", r"*.diff, *.patch"),
+    ("dita", r"*.dita, *.ditamap, *.ditaval"),
+    ("docker", r"*Dockerfile*"),
+    ("dockercompose", r"docker-compose.*.yml, docker-compose.yml"),
+    ("dts", r"*.dts, *.dtsi"),
+    ("dvc", r"*.dvc, Dvcfile"),
+    ("ebuild", r"*.ebuild, *.eclass"),
+    ("edn", r"*.edn"),
+    ("elisp", r"*.el"),
+    ("elixir", r"*.eex, *.ex, *.exs, *.heex, *.leex, *.livemd"),
+    ("elm", r"*.elm"),
+    ("erb", r"*.erb"),
+    ("erlang", r"*.erl, *.hrl"),
+    ("fennel", r"*.fnl"),
+    ("fidl", r"*.fidl"),
+    ("fish", r"*.fish"),
+    ("flatbuffers", r"*.fbs"),
+    ("fortran", r"*.F, *.F77, *.F90, *.F95, *.f, *.f77, *.f90, *.f95, *.pfo"),
+    ("fsharp", r"*.fs, *.fsi, *.fsx"),
+    ("fut", r"*.fut"),
+    ("gap", r"*.g, *.gap, *.gd, *.gi, *.tst"),
+    ("gdscript", r"*.gd"),
+    ("gleam", r"*.gleam"),
+    ("gn", r"*.gn, *.gni"),
+    ("go", r"*.go"),
+    ("gprbuild", r"*.gpr"),
+    (
+        "gradle",
+        r"*.gradle, *.gradle.kts, gradle-wrapper.*, gradle.properties, gradlew, gradlew.bat"
+    ),
+    ("graphql", r"*.graphql, *.graphqls"),
+    ("groovy", r"*.gradle, *.groovy"),
+    ("gzip", r"*.gz, *.tgz"),
+    ("h", r"*.h, *.hh, *.hpp"),
+    ("haml", r"*.haml"),
+    ("hare", r"*.ha"),
+    ("haskell", r"*.c2hs, *.cpphs, *.hs, *.hsc, *.lhs"),
+    ("hbs", r"*.hbs"),
+    ("hs", r"*.hs, *.lhs"),
+    ("html", r"*.ejs, *.htm, *.html"),
+    ("hurl", r"*.hurl"),
+    ("hy", r"*.hy"),
+    ("idris", r"*.idr, *.lidr"),
+    ("janet", r"*.janet"),
+    ("java", r"*.java, *.jsp, *.jspx, *.properties"),
+    ("jinja", r"*.j2, *.jinja, *.jinja2"),
+    ("jl", r"*.jl"),
+    ("js", r"*.cjs, *.js, *.jsx, *.mjs, *.vue"),
+    ("json", r"*.json, *.sarif, composer.lock"),
+    ("jsonl", r"*.jsonl"),
+    ("julia", r"*.jl"),
+    ("jupyter", r"*.ipynb, *.jpynb"),
+    ("k", r"*.k"),
+    ("kconfig", r"Kconfig, Kconfig.*"),
+    ("kotlin", r"*.kt, *.kts"),
+    ("lean", r"*.lean"),
+    ("less", r"*.less"),
+    (
+        "license",
+        r"*[.-]LICEN[CS]E*, AGPL-*[0-9]*, APACHE-*[0-9]*, BSD-*[0-9]*, CC-BY-*, COPYING, COPYING[.-]*, COPYRIGHT, COPYRIGHT[.-]*, EULA, EULA[.-]*, GFDL-*[0-9]*, GNU-*[0-9]*, GPL-*[0-9]*, LGPL-*[0-9]*, LICEN[CS]E, LICEN[CS]E[.-]*, MIT-*[0-9]*, MPL-*[0-9]*, NOTICE, NOTICE[.-]*, OFL-*[0-9]*, PATENTS, PATENTS[.-]*, UNLICEN[CS]E, UNLICEN[CS]E[.-]*, agpl[.-]*, gpl[.-]*, lgpl[.-]*, licen[cs]e, licen[cs]e.*"
+    ),
+    ("lilypond", r"*.ily, *.ly"),
+    ("lisp", r"*.el, *.jl, *.lisp, *.lsp"),
+    ("llvm", r"*.ll"),
+    (
+        "lock",
+        r"*.lock, .terraform.lock.hcl, gradle.lockfile, package-lock.json, pnpm-lock.yaml, pylock*.toml"
+    ),
+    ("log", r"*.log"),
+    ("lua", r"*.lua"),
+    ("lz4", r"*.lz4"),
+    ("lzma", r"*.lzma"),
+    ("m4", r"*.ac, *.m4"),
+    (
+        "make",
+        r"*.mak, *.mk, Makefile.*, [Gg][Nn][Uu]makefile, [Gg][Nn][Uu]makefile.am, [Gg][Nn][Uu]makefile.in, [Mm]akefile, [Mm]akefile.am, [Mm]akefile.in"
+    ),
+    ("mako", r"*.mako, *.mao"),
+    ("man", r"*.[0-9][cEFMmpSx], *.[0-9lnpx]"),
+    ("markdown", r"*.markdown, *.md, *.mdown, *.mdwn, *.mdx, *.mkd, *.mkdn"),
+    ("matlab", r"*.m"),
+    ("md", r"*.markdown, *.md, *.mdown, *.mdwn, *.mdx, *.mkd, *.mkdn"),
+    ("meson", r"meson.build, meson.options, meson_options.txt"),
+    ("minified", r"*.min.css, *.min.html, *.min.js"),
+    ("mint", r"*.mint"),
+    ("mk", r"mkfile"),
+    ("ml", r"*.ml"),
+    ("mojo", r"*.mojo"),
+    ("motoko", r"*.mo"),
+    (
+        "msbuild",
+        r"*.csproj, *.fsproj, *.proj, *.props, *.sln, *.slnf, *.slnx, *.targets, *.vcxproj"
+    ),
+    ("nim", r"*.nim, *.nimble, *.nimf, *.nims"),
+    ("ninja", r"*.ninja"),
+    ("nix", r"*.nix"),
+    ("objc", r"*.h, *.m"),
+    ("objcpp", r"*.h, *.mm"),
+    ("ocaml", r"*.ml, *.mli, *.mll, *.mly"),
+    ("org", r"*.org, *.org_archive"),
+    ("pants", r"BUILD"),
+    ("pascal", r"*.dpr, *.inc, *.lpr, *.pas, *.pp"),
+    ("pdf", r"*.pdf"),
+    ("perl", r"*.PL, *.perl, *.pl, *.plh, *.plx, *.pm, *.t"),
+    ("php", r"*.php, *.php3, *.php4, *.php5, *.php7, *.php8, *.pht, *.phtml"),
+    ("pkgbuild", r"PKGBUILD"),
+    ("po", r"*.po"),
+    ("pod", r"*.pod"),
+    ("postscript", r"*.eps, *.ps"),
+    (
+        "powershell",
+        r"*.cdxml, *.ps1, *.ps1xml, *.psc1, *.psd1, *.psm1, *.psr, *.psrc, *.pssc, *.psxml"
+    ),
+    ("prolog", r"*.P, *.pl, *.pro, *.prolog"),
+    ("proto", r"*.proto"),
+    ("protobuf", r"*.proto"),
+    ("ps", r"*.cdxml, *.ps1, *.ps1xml, *.psc1, *.psd1, *.psm1, *.psr, *.psrc, *.pssc, *.psxml"),
+    ("puppet", r"*.epp, *.erb, *.pp, *.rb"),
+    ("purs", r"*.purs"),
+    ("pwsh", r"*.cdxml, *.ps1, *.ps1xml, *.psc1, *.psd1, *.psm1, *.psr, *.psrc, *.pssc, *.psxml"),
+    ("py", r"*.py, *.pyi"),
+    ("python", r"*.py, *.pyi"),
+    ("qmake", r"*.prf, *.pri, *.pro"),
+    ("qml", r"*.qml"),
+    ("qrc", r"*.qrc"),
+    ("qui", r"*.ui"),
+    ("r", r"*.R, *.Rmd, *.Rnw, *.r, *.rmd, *.rnw"),
+    ("racket", r"*.rkt"),
+    ("raku", r"*.p6, *.pl6, *.pm6, *.raku, *.rakudoc, *.rakumod, *.rakutest"),
+    ("rdoc", r"*.rdoc"),
+    ("readme", r"*README, README*"),
+    ("reasonml", r"*.re, *.rei"),
+    ("red", r"*.r, *.red, *.reds"),
+    ("rego", r"*.rego"),
+    ("rescript", r"*.res, *.resi"),
+    ("robot", r"*.robot"),
+    ("rocq", r"*.v"),
+    ("rst", r"*.rst"),
+    ("ruby", r"*.gemspec, *.rake, *.rb, *.rbw, .irbrc, Gemfile, Rakefile, config.ru"),
+    ("rust", r"*.rs"),
+    ("sass", r"*.sass, *.scss"),
+    ("scala", r"*.sbt, *.scala"),
+    ("scdoc", r"*.scd, *.scdoc"),
+    ("scheme", r"*.sc, *.scm, *.sld, *.ss"),
+    ("seed7", r"*.s7i, *.sd7"),
+    (
+        "sh",
+        r"*.bash, *.bashrc, *.csh, *.cshrc, *.env, *.ksh, *.kshrc, *.sh, *.tcsh, *.zsh, .bash_login, .bash_logout, .bash_profile, .bashrc, .cshrc, .env, .kshrc, .login, .logout, .profile, .tcshrc, .zlogin, .zlogout, .zprofile, .zshenv, .zshrc, bash_login, bash_logout, bash_profile, bashrc, profile, zlogin, zlogout, zprofile, zshenv, zshrc"
+    ),
+    ("slim", r"*.skim, *.slim, *.slime"),
+    ("smarty", r"*.tpl"),
+    ("sml", r"*.sig, *.sml"),
+    ("solidity", r"*.sol"),
+    ("soy", r"*.soy"),
+    ("spark", r"*.spark"),
+    ("spec", r"*.spec"),
+    ("sql", r"*.psql, *.sql"),
+    ("ssa", r"*.ssa"),
+    ("stylus", r"*.styl"),
+    ("sv", r"*.h, *.sv, *.svh, *.v, *.vg"),
+    ("svelte", r"*.svelte, *.svelte.ts"),
+    ("svg", r"*.svg"),
+    ("swift", r"*.swift"),
+    ("swig", r"*.def, *.i"),
+    (
+        "systemd",
+        r"*.automount, *.conf, *.device, *.link, *.mount, *.path, *.scope, *.service, *.slice, *.socket, *.swap, *.target, *.timer"
+    ),
+    ("taskpaper", r"*.taskpaper"),
+    ("tcl", r"*.tcl"),
+    ("tex", r"*.bib, *.cls, *.dtx, *.ins, *.ltx, *.sty, *.tex"),
+    ("texinfo", r"*.texi"),
+    ("textile", r"*.textile"),
+    (
+        "tf",
+        r"*.terraform.lock.hcl, *.terraformrc, *.tf, *.tf.json, *.tfrc, *.tfvars, *.tfvars.json, terraform.rc"
+    ),
+    ("thrift", r"*.thrift"),
+    ("toit", r"*.toit"),
+    ("toml", r"*.toml, Cargo.lock"),
+    ("ts", r"*.cts, *.mts, *.ts, *.tsx"),
+    ("twig", r"*.twig"),
+    ("txt", r"*.txt"),
+    ("typescript", r"*.cts, *.mts, *.ts, *.tsx"),
+    ("typoscript", r"*.ts, *.typoscript"),
+    ("typst", r"*.typ"),
+    ("usd", r"*.usd, *.usda, *.usdc"),
+    ("v", r"*.v, *.vsh"),
+    ("vala", r"*.vala"),
+    ("vb", r"*.vb"),
+    ("vcl", r"*.vcl"),
+    ("verilog", r"*.sv, *.svh, *.v, *.vh"),
+    ("vhdl", r"*.vhd, *.vhdl"),
+    ("vim", r"*.vim, .gvimrc, .vimrc, _gvimrc, _vimrc, gvimrc, vimrc"),
+    ("vimscript", r"*.vim, .gvimrc, .vimrc, _gvimrc, _vimrc, gvimrc, vimrc"),
+    ("vue", r"*.vue"),
+    ("webidl", r"*.idl, *.webidl, *.widl"),
+    ("wgsl", r"*.wgsl"),
+    ("wiki", r"*.mediawiki, *.wiki"),
+    ("xml", r"*.dtd, *.rng, *.sch, *.xhtml, *.xjb, *.xml, *.xml.dist, *.xsd, *.xsl, *.xslt"),
+    ("xz", r"*.txz, *.xz"),
+    ("yacc", r"*.y"),
+    ("yaml", r"*.yaml, *.yml"),
+    ("yang", r"*.yang"),
+    ("z", r"*.Z"),
+    ("zig", r"*.zig"),
+    (
+        "zsh",
+        r"*.zsh, .zlogin, .zlogout, .zprofile, .zshenv, .zshrc, zlogin, zlogout, zprofile, zshenv, zshrc"
+    ),
+    ("zstd", r"*.zst, *.zstd")
+]
+
+test "types are added, taken away and chosen" {
+    let rules: [TypeRule; 3] = [
+        Clear { name: "c" },
+        Add { spec: "c:*.see" },
+        Add { spec: "both:include:c,rust" }
+    ]
+    var kinds = Kinds.known(rules) else { panic("refused") }
+    expect kinds.listing().contains("\nboth: *.rs, *.see\n")
+    let both = kinds.selected([("both", true)]) else { panic("refused") }
+    expect both.choose(b"a.see", b"a.see", false) is Wanted
+    expect both.choose(b"a.c", b"a.c", false) is Ignored
+    let neither = kinds.selected([("both", false)]) else { panic("refused") }
+    expect neither.choose(b"a.see", b"a.see", false) is Ignored
+    expect neither.choose(b"a.c", b"a.c", false) is Unknown
+    expect try kinds.selected([("nope", true)]) is Err(Missing { name: "nope" })
+}

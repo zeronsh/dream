@@ -1,0 +1,744 @@
+use flags.{unescaped, Binary, Flags, Order, Problem, Show, Source, When}
+use json
+use packed.packing_of
+use kinds.{Kinds, TypeProblem}
+use printer.{Look, Printer, Styles}
+use search.{Job, Worker}
+use std.glob.GlobError
+use std.ignore.{Rules, git_excludes_file}
+use std.option.Option
+use std.os.{File, IoError, Mapped}
+use std.pattern.{Matcher, Options, PatternError}
+use std.sync.Atomic
+use std.rt.cpu_count
+use std.io.SharedOut
+use std.time.Time
+use std.walk.{Entry, Kind, Stat, Step, Walk}
+
+struct Runner {
+    worker: Worker
+    failed: bool = false
+    kept: Vec<Kept> = []
+}
+
+struct Kept {
+    path: Vec<u8>
+    time: Time
+    explicit: bool
+}
+
+struct Plan {
+    job: Job
+    mapped: bool
+    lists: bool
+    explicit: Binary
+    found: Binary
+    silent: bool
+    strip: bool
+    keeps: bool
+    order: Option<Order>
+    follows: bool
+    quits: bool
+}
+
+fn refuse(problem: str) -> never
+    needs Err, Proc
+{
+    Err.println("dgrep: {problem}")
+    Proc.exit(2)
+}
+
+fn words_of_config(args: [str], name: str) -> Vec<String>
+    needs Alloc, Env, Err, Fs
+{
+    if args.contains("--no-config") { return [] }
+    let path = Env.get(name) else { return [] }
+    if path.is_empty() { return [] }
+    let text = Fs.load(path) catch {
+        e => {
+            Err.println("dgrep: {path}: {e}")
+            return []
+        }
+    }
+    var words: Vec<String> = []
+    for line in text.split_by(|b| b == b'\n') {
+        let word = str.from_utf8(line) else { continue }
+        let word = word.trim()
+        if !word.is_empty() && word[0] != b'#' { words.push(word.to_string()) }
+    }
+    words
+}
+
+fn patterns_of(sources: [Source]) -> Vec<String>
+    needs Alloc, Fs, In, Err, Proc
+{
+    var patterns: Vec<String> = []
+    for source in sources {
+        match source {
+            Text { pattern } => patterns.push(pattern.clone())
+            From { path } => {
+                let bytes = read_all(path) catch { e => refuse("{path}: {e}") }
+                var rest = bytes[..]
+                while rest.len > 0 {
+                    let end = rest.find(b'\n').or(rest.len)
+                    var line = rest[..end]
+                    if line.len > 0 && line[line.len - 1] == b'\r' { line = line[..line.len - 1] }
+                    let text = str.from_utf8(line) else {
+                        refuse("{path}: the pattern is no valid UTF-8")
+                    }
+                    patterns.push(text.to_string())
+                    rest = rest[min(end + 1, rest.len)..]
+                }
+            }
+        }
+    }
+    patterns
+}
+
+fn read_all(path: str) -> Vec<u8>
+    needs Alloc, Fs, In
+    fails IoError
+{
+    if path != "-" { return Fs.load(path)? }
+    var bytes: Vec<u8> = []
+    var block = [0u8; 65536]
+    loop {
+        let n = In.read(mut block)?
+        if n == 0 { return bytes }
+        bytes.extend(block[..n])
+    }
+}
+
+fn places_of(flags: Flags) -> Vec<String>
+    needs Alloc, Fs, In, Err, Proc
+{
+    var paths: Vec<String> = []
+    for place in flags.places {
+        match place {
+            One { path } => paths.push(path.clone())
+            Listed { path, end } => {
+                let bytes = read_all(path) catch { e => refuse("{path}: {e}") }
+                for piece in bytes.split_by(|b| b == end) {
+                    var name = piece
+                    if end == b'\n' && name.len > 0 && name[name.len - 1] == b'\r' {
+                        name = name[..name.len - 1]
+                    }
+                    if name.len > 0 { paths.push(str.from_utf8(name).or("").to_string()) }
+                }
+            }
+        }
+    }
+    paths
+}
+
+fn compiled(flags: Flags, patterns: [String], end: Option<u8>) -> Matcher
+    needs Alloc
+    fails PatternError
+{
+    var texts: Vec<str> = []
+    for pattern in patterns { if !texts.contains(pattern) { texts.push(pattern) } }
+    let options = Options {
+        ignore_case: flags.letters is Ignored,
+        smart_case: flags.letters is Smart,
+        multi_line: true,
+        dot_all: flags.multi_line && flags.dot_all,
+        unicode: flags.unicode,
+        crlf: flags.crlf,
+        literal: flags.plain,
+        groups: if flags.replacement is Some(r) { r.contains('$') } else { false },
+        whole: match flags.edge {
+            Free => Anywhere
+            Word => Words
+            Line => Lines
+        },
+        line_end: end,
+        memory: if flags.memory is Some(size) { max(size, 65536) as usize } else { 4194304 }
+    }
+    Matcher.any_of(texts, options)?
+}
+
+fn color_code(text: str, front: bool, intense: bool) -> Option<String>
+    needs Alloc
+{
+    let names: [str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+    let base = if front { 3 } else { 4 }
+    for (i, name) in names.iter().enumerate() {
+        if name == text.to_lower() {
+            return Some(if intense { "\x1b[{base}8;5;{i + 8}m" } else { "\x1b[{base}{i}m" })
+        }
+    }
+    var parts: Vec<u32> = []
+    for word in text.split(',') {
+        let value = match word.strip_prefix("0x") {
+            Some(digits) => digits.to_int<u32>(16)
+            None => word.to_u32()
+        }
+        let n = value?
+        if n > 255 { return None }
+        parts.push(n)
+    }
+    match parts.len {
+        1 => Some("\x1b[{base}8;5;{parts[0]}m")
+        3 => Some("\x1b[{base}8;2;{parts[0]};{parts[1]};{parts[2]}m")
+        _ => None
+    }
+}
+
+@derive(Default)
+struct Paint {
+    front: str = ""
+    back: str = ""
+    bold: bool = false
+    intense: bool = false
+    italic: bool = false
+    underline: bool = false
+}
+
+impl Paint {
+    fn set(move self, what: str, value: str) -> Option<Paint> {
+        var out = move self
+        match what {
+            "fg" => out.front = value
+            "bg" => out.back = value
+            "style" => match value {
+                "bold" => out.bold = true
+                "nobold" => out.bold = false
+                "intense" => out.intense = true
+                "nointense" => out.intense = false
+                "underline" => out.underline = true
+                "nounderline" => out.underline = false
+                "italic" => out.italic = true
+                "noitalic" => out.italic = false
+                _ => return None
+            }
+            _ => return None
+        }
+        Some(move out)
+    }
+
+    fn codes(self) -> Option<Vec<u8>>
+        needs Alloc
+    {
+        var out: Vec<u8> = []
+        if self.bold { out.extend("\x1b[1m".bytes()) }
+        if self.italic { out.extend("\x1b[3m".bytes()) }
+        if self.underline { out.extend("\x1b[4m".bytes()) }
+        if self.front != "" { out.extend(color_code(self.front, true, self.intense)?.bytes()) }
+        if self.back != "" { out.extend(color_code(self.back, false, self.intense)?.bytes()) }
+        Some(move out)
+    }
+}
+
+fn styles_of(specs: [String]) -> Option<Styles>
+    needs Alloc
+{
+    let places: [str; 5] = ["path", "line", "column", "match", "highlight"]
+    var paints: Vec<Paint> = []
+    for _ in places { paints.push(Paint {}) }
+    paints[0].front = "magenta"
+    paints[1].front = "green"
+    paints[3].front = "red"
+    paints[3].bold = true
+    for spec in specs {
+        let (place, rest) = spec.split_once(':')?
+        let i = places.iter().position(|p| p == place)?
+        if rest == "none" {
+            paints[i] = Paint {}
+            continue
+        }
+        let (what, value) = rest.split_once(':')?
+        paints[i] = (take(mut paints[i])).set(what, value)?
+    }
+    Some(Styles {
+        path: paints[0].codes()?,
+        line: paints[1].codes()?,
+        column: paints[2].codes()?,
+        matched: paints[3].codes()?,
+        highlight: paints[4].codes()?
+    })
+}
+
+fn shown_path(plan: Plan, path: [u8]) -> [u8] {
+    if plan.strip && path.starts_with("./".bytes()) { path[2..] } else { path }
+}
+
+fn search_one(plan: Plan, mut runner: Runner, path: [u8], move file: File, explicit: bool) -> bool
+    needs Alloc, Fs, Err, Clock, Proc, Out
+{
+    defer Fs.close(move file)
+    let binary = if explicit { plan.explicit } else { plan.found }
+    let shown = shown_path(plan, path)
+    let packing = if plan.job.unzip { packing_of(path) } else { None }
+    runner.worker.peek = if plan.job.unzip && packing is None { 8 } else { 3 }
+    if packing is Some(packing) {
+        let mapped = Mapped.open(file) catch {
+            e => {
+                complain(plan, mut runner, path, "{e}")
+                return true
+            }
+        }
+        defer mapped.close()
+        let trouble = runner.worker.search_packed(plan.job, shown, mapped.bytes(), packing, binary)
+        if trouble is Some(text) { complain(plan, mut runner, path, text) }
+    } else if plan.mapped && !plan.job.unzip {
+        let mapped = Mapped.open(file) catch {
+            e => {
+                complain(plan, mut runner, path, "{e}")
+                return true
+            }
+        }
+        defer mapped.close()
+        runner.worker.search_mapped(plan.job, shown, mapped.bytes(), binary)
+    } else {
+        runner.worker.search_file(plan.job, shown, file, binary) catch {
+            e => complain(plan, mut runner, path, "{e}")
+        }
+    }
+    !(plan.quits && runner.worker.found)
+}
+
+fn complain(plan: Plan, mut runner: Runner, path: [u8], problem: str)
+    needs Err
+{
+    runner.failed = true
+    if !plan.silent { Err.println("dgrep: {str.from_utf8_prefix(path)}: {problem}") }
+}
+
+fn visit(plan: Plan, mut runner: Runner, entry: Entry) -> Step
+    needs Alloc, Fs, Err, Clock, Proc, Out
+{
+    if entry.is_folder() { return Continue }
+    let explicit = entry.explicit()
+    if !explicit {
+        if plan.follows && entry.kind() is Link {
+            complain(plan, mut runner, entry.path(), "{IoError.NotFound}")
+        }
+        if !(entry.kind() is File) { return Continue }
+    }
+    if plan.keeps {
+        let stat = entry.stat() else { Stat {} }
+        let time = match plan.order {
+            Some(Accessed) => stat.accessed
+            Some(Created) => stat.created
+            _ => stat.modified
+        }
+        runner.kept.push(Kept { path: entry.path().to_vec(), time, explicit })
+        return Continue
+    }
+    if plan.lists {
+        list_one(plan, mut runner, entry.path())
+        return if plan.quits { Stop } else { Continue }
+    }
+    let file = entry.open() catch {
+        e => {
+            complain(plan, mut runner, entry.path(), "{e}")
+            return Continue
+        }
+    }
+    if search_one(plan, mut runner, entry.path(), move file, explicit) {
+        Continue
+    } else {
+        Stop
+    }
+}
+
+fn list_one(plan: Plan, mut runner: Runner, path: [u8])
+    needs Alloc, Fs, Proc, Clock, Out
+{
+    runner.worker.found = true
+    if plan.job.look.quiet { return }
+    let look = plan.job.look
+    runner.worker.printer.path(look, shown_path(plan, path))
+    runner.worker.printer.out.push(if look.zero_after_name { 0 } else { b'\n' })
+    if plan.job.look.by_line || runner.worker.printer.out.len > 32768 {
+        runner.worker.printer.flush(plan.job.look)
+    }
+}
+
+fn separator(given: Option<String>, usual: str) -> Vec<u8>
+    needs Alloc
+{
+    match given {
+        Some(text) => unescaped(text)
+        None => usual.bytes().to_vec()
+    }
+}
+
+fn help() -> str {
+    "dgrep searches folders for lines that match a pattern\n\n  dgrep [FLAGS] PATTERN [PATH ..]\n  dgrep [FLAGS] -e PATTERN .. | -f FILE .. [PATH ..]\n  dgrep [FLAGS] --files [PATH ..]\n\nThe flags are those of ripgrep 16.\n"
+}
+
+fn main(args: [str])
+    needs Fs, In, Out, Err, Proc, Env, Clock
+{
+    let began = Clock.now()
+    provide Out = SharedOut.new()
+    provide Alloc = SharedArena.new()
+    var words: Vec<str> = []
+    let config = words_of_config(args[1..], "RIPGREP_CONFIG_PATH")
+    for word in config { words.push(word) }
+    words.extend(args[1..])
+    var flags = Flags {}
+    flags.read(words) catch { e => refuse("{e}") }
+    if flags.help {
+        Out.print(help())
+        return
+    }
+    if flags.version {
+        Out.println("dgrep 0.1.0")
+        return
+    }
+    let types = Kinds.known(flags.type_rules) catch { e => refuse("{e}") }
+    if flags.mode is Types {
+        var types = move types
+        Out.print(types.listing())
+        return
+    }
+    let selection = if flags.types.is_empty() {
+        None
+    } else {
+        Some(types.selected(flags.types) catch { e => refuse("{e}") })
+    }
+    let patterns = patterns_of(flags.patterns)
+    let end = if flags.zeros { 0u8 } else { b'\n' }
+    var blocks = flags.multi_line
+    var matcher = compiled(flags, patterns, if blocks { None } else { Some(end) }) catch {
+        e => refuse("{e}")
+    }
+    if blocks && !matcher.can_take(end) && (flags.zeros || !matcher.looks_at_lines()) {
+        blocks = false
+        matcher = compiled(flags, patterns, Some(end)) catch { e => refuse("{e}") }
+    }
+
+    var paths = places_of(flags)
+    let default = paths.is_empty()
+    if default {
+        let piped = !(flags.mode is Files) && stdin_has_text()
+        paths.push(if piped { "-" } else { "./" })
+    }
+    let one_file = paths.len == 1 && (paths[0] == "-" || !Fs.is_dir(paths[0]))
+    let all_files = paths.len <= 10 && paths.iter().all(|p| p != "-" && is_file(p))
+
+    var show = flags.show
+    if show is Matches && flags.inverted { show = Counts }
+    if show is Counts && flags.only && !flags.inverted { show = Matches }
+    let terminal = Proc.on_terminal(1)
+    let columns = flags.columns.or(flags.each)
+    let numbers = match show {
+        Json => flags.numbers.or(true)
+        Lines => flags.numbers.or(
+            columns || flags.each || terminal && !(paths.len == 1 && paths[0] == "-")
+        )
+        _ => false
+    }
+    let colored = is_colored(flags.color, terminal) && (flags.mode is Files || !(show is Json))
+    let styles = styles_of(flags.colors) else { refuse("invalid color specification") }
+    let context = if flags.pass_all { None } else { flags.around }
+    var look = Look {
+        show,
+        only: flags.only,
+        each: flags.each,
+        replacement: if flags.replacement is Some(r) { Some(r.bytes().to_vec()) } else { None },
+        heading: flags.heading.or(terminal) && !flags.each,
+        names: flags.names.or(flags.each || !one_file),
+        zero_after_name: flags.zero_after_name,
+        numbers,
+        columns,
+        offsets: flags.offsets,
+        trimmed: flags.trimmed,
+        width: flags.width.or(0) as usize,
+        preview: flags.preview,
+        match_separator: separator(flags.match_separator, ":"),
+        context_separator: separator(flags.context_separator, "-"),
+        group_separator: if flags.no_group_separator {
+            None
+        } else {
+            Some(separator(flags.group_separator, "--"))
+        },
+        path_separator: flags.path_separator,
+        colored,
+        styles: move styles,
+        quiet: flags.quiet,
+        stats: flags.stats || show is Json,
+        zero_counts: flags.zero_counts,
+        multi_line: blocks,
+        inverted: flags.inverted,
+        end,
+        crlf: flags.crlf,
+        begun: Atomic.new(0)
+    }
+    let first_only = (show is With || show is Without || flags.quiet) && !look.stats
+    let before = flags.before.or(context.or(0))
+    let after = flags.after.or(context.or(0))
+    let sorted = flags.order is Some(_)
+    let threads = if sorted || one_file {
+        1
+    } else if flags.threads > 0 {
+        flags.threads
+    } else {
+        min(cpu_count(), 12)
+    }
+    var between: Vec<u8> = []
+    if show is Lines && !flags.quiet {
+        if look.heading {
+            if look.crlf && threads == 1 { between.push(b'\r') }
+            between.push(if threads == 1 { look.end } else { b'\n' })
+        } else if (before > 0 || after > 0) && look.group_separator is Some(text) {
+            between.extend(text)
+            if look.crlf && threads == 1 { between.push(b'\r') }
+            between.push(if threads == 1 { look.end } else { b'\n' })
+        }
+    }
+    let keeps = match flags.order {
+        None => false
+        Some(Path) => flags.backwards
+        _ => true
+    }
+    let by_line = flags.by_line.or(terminal)
+    look.between = move between
+    look.alone = threads == 1
+    look.by_line = by_line
+    let job = Job {
+        matcher: move matcher,
+        look: move look,
+        before,
+        after,
+        pass_all: flags.pass_all,
+        limit: flags.limit.or(u64.MAX),
+        byte_limit: flags.byte_limit.or(u64.MAX),
+        stop_after_run: flags.stop_after_run,
+        blocks,
+        coding: flags.coding,
+        unzip: flags.unzip,
+        counts_lines: numbers,
+        first_only
+    }
+    let as_text = flags.binary is Text || flags.zeros
+    let plan = Plan {
+        job: move job,
+        mapped: flags.mapped.or(all_files) && !(flags.mapped == Some(false)),
+        lists: flags.mode is Files,
+        explicit: if as_text { Text } else { Note },
+        found: if as_text { Text } else { flags.binary },
+        silent: flags.silent,
+        strip: default,
+        keeps,
+        order: flags.order,
+        follows: flags.follow,
+        quits: flags.quiet && !(flags.stats || show is Json)
+    }
+
+    var chosen = Rules.new(flags.globs_ignore_case)
+    let late = flags.globs.iter().filter(|g| g.1)
+    for (text, any_case) in flags.globs.iter().filter(|g| !g.1).chain(late) {
+        let glob: String = if any_case && !flags.globs_ignore_case {
+            in_any_case(text)
+        } else {
+            text.to_string()
+        }
+        chosen.add(glob.bytes()) catch { e => refuse("error parsing glob '{text}': {e}") }
+    }
+    let excludes = if flags.no_global_rules { "" } else { git_excludes_file().or("") }
+    let rule_files: Vec<str> = if flags.no_rule_files {
+        []
+    } else {
+        flags.rule_files.iter().map(|p| p.as_str()).collect()
+    }
+    var roots: Vec<str> = []
+    for path in paths { if path != "-" { roots.push(path) } }
+    let custom: [str; 1] = [".rgignore"]
+    let walk = Walk {
+        roots,
+        hidden: flags.hidden,
+        custom_names: if flags.no_dot_rules { [] } else { custom },
+        dot_ignore: !flags.no_dot_rules,
+        git_ignore: !flags.no_vcs_rules,
+        git_exclude: !flags.no_vcs_rules && !flags.no_exclude_rules,
+        require_git: !flags.no_git_needed,
+        parents: !flags.no_parent_rules,
+        ignore_case: flags.rules_ignore_case,
+        global_file: excludes,
+        ignore_files: rule_files,
+        file_names: if selection is Some(rules) { Some(rules) } else { None },
+        chosen: if flags.globs.is_empty() { None } else { Some(chosen) },
+        max_depth: flags.depth.or(usize.MAX),
+        max_size: flags.largest.or(u64.MAX),
+        follow: flags.follow,
+        one_device: flags.one_system,
+        sorted
+    }
+
+    var runners: Vec<Runner> = []
+    for _ in 0..threads {
+        runners.push(Runner { worker: Worker { cache: plan.job.matcher.cache() } })
+    }
+    let hopeless = plan.job.limit == 0 || patterns.is_empty() && !flags.inverted
+    if hopeless && !plan.lists { Proc.exit(1) }
+    if true {
+        if paths.contains("-") {
+            if plan.lists {
+                list_one(plan, mut runners[0], "<stdin>".bytes())
+            } else {
+                search_input(plan, mut runners[0])
+            }
+        }
+        if roots.len > 0 && !(plan.quits && runners[0].worker.found) {
+            walk.run(mut runners, |mut runner, failure| {
+                complain(plan, mut runner, failure.path, "{failure.error()}")
+            }) |mut runner, entry| {
+                visit(plan, mut runner, entry)
+            }
+        }
+    }
+    if plan.keeps { search_kept(plan, mut runners[0], flags.backwards) }
+    var totals = json.Counts {}
+    var found = false
+    var failed = false
+    for mut runner in mut runners {
+        runner.worker.printer.flush(plan.job.look)
+        totals.add(runner.worker.totals)
+        found = found || runner.worker.found
+        failed = failed || runner.failed
+    }
+    if plan.job.look.stats && !plan.lists {
+        print_stats(plan, totals, Clock.now().since(began).as_nanos() as u64)
+    }
+    if found && (!failed || flags.quiet) { return }
+    Proc.exit(if failed { 2 } else { 1 })
+}
+
+fn print_stats(plan: Plan, totals: json.Counts, nanos: u64)
+    needs Alloc, Fs, Proc, Out
+{
+    var out: Vec<u8> = []
+    if plan.job.look.show is Json {
+        json.summary(mut out, nanos, totals)
+    } else {
+        out.extend(
+            "\n{totals.matches} matches\n{totals.lines} matched lines\n{totals.with_match} files contained matches\n{totals.searched} files searched\n{totals.bytes_printed} bytes printed\n{totals.bytes_searched} bytes searched\n{totals.nanos as f64 / 1e9:.6} seconds spent searching\n{nanos as f64 / 1e9:.6} seconds total\n".bytes()
+        )
+    }
+    let look = plan.job.look
+    if !look.alone && look.begun.load() == 2 { out.insert_all(0, look.between) }
+    Out.write(out)
+}
+
+fn by_parts(a: [u8], b: [u8]) -> Ordering {
+    for i in 0..min(a.len, b.len) {
+        if a[i] == b[i] { continue }
+        if a[i] == b'/' { return Less }
+        if b[i] == b'/' { return Greater }
+        return a[i].cmp(b[i])
+    }
+    a.len.cmp(b.len)
+}
+
+fn search_kept(plan: Plan, mut runner: Runner, backwards: bool)
+    needs Alloc, Fs, Err, Clock, Proc, Out
+{
+    var kept = replace(mut runner.kept, [])
+    kept.sort_by(|a, b| {
+        let order = if plan.order is Some(Path) {
+            by_parts(a.path, b.path)
+        } else {
+            a.time.cmp(b.time)
+        }
+        if backwards { order.reverse() } else { order }
+    })
+    for one in kept {
+        if plan.lists {
+            list_one(plan, mut runner, one.path)
+            continue
+        }
+        var place = one.path.clone()
+        place.push(0)
+        if place.len < 2 { continue }
+        let file = Entry.known(place, 1, File).open() catch {
+            e => {
+                complain(plan, mut runner, one.path, "{e}")
+                continue
+            }
+        }
+        if !search_one(plan, mut runner, one.path, move file, one.explicit) { return }
+    }
+}
+
+fn in_any_case(glob: str) -> String
+    needs Alloc
+{
+    var out = String.new()
+    var inside = false
+    var last: Option<char> = None
+    let letters: Vec<char> = glob.chars().collect()
+    for (i, c) in letters.iter().enumerate() {
+        let escaped = last == Some('\\')
+        last = if escaped { None } else { Some(c) }
+        let ranged = inside && letters.len > i + 2 && letters[i + 1] == '-' && letters[i + 2] != ']'
+        if !escaped && c == '[' { inside = true }
+        if !escaped && c == ']' { inside = false }
+        if !c.is_ascii_alpha() {
+            out.push(c)
+        } else if ranged {
+            let end = letters[i + 2]
+            out.push_str("{c.to_ascii_lower()}-{end.to_ascii_lower()}{c.to_ascii_upper()}")
+        } else if inside && i > 1 && letters[i - 1] == '-' {
+            out.push(c.to_ascii_upper())
+        } else if inside {
+            out.push_str("{c.to_ascii_lower()}{c.to_ascii_upper()}")
+        } else {
+            out.push_str("[{c.to_ascii_lower()}{c.to_ascii_upper()}]")
+        }
+    }
+    out
+}
+
+fn is_colored(wish: When, terminal: bool) -> bool
+    needs Env
+{
+    match wish {
+        Always => true
+        Never => false
+        Auto => {
+            let term = Env.get("TERM")
+            terminal && term is Some(name) && name != "dumb" && Env.get("NO_COLOR") is None
+        }
+    }
+}
+
+fn is_file(path: str) -> bool
+    needs Fs
+{
+    match try Fs.info(path) {
+        Ok(info) => info.kind is Regular
+        Err(_) => false
+    }
+}
+
+fn stdin_has_text() -> bool
+    needs Alloc, Fs
+{
+    var kinds: Vec<Kind> = [Unknown]
+    Walk { roots: ["/dev/stdin"], follow: true }.run(
+        mut kinds,
+        |mut kind, f| {}
+    ) |mut kind, entry| {
+        kind = (entry.stat() else { Stat {} }).kind
+        Step.Stop
+    }
+    kinds[0] is File || kinds[0] is Pipe || kinds[0] is Socket
+}
+
+fn search_input(plan: Plan, mut runner: Runner)
+    needs Alloc, Fs, Err, Clock, Out
+{
+    let file = Fs.open("/dev/stdin") catch {
+        e => {
+            complain(plan, mut runner, "-".bytes(), "{e}")
+            return
+        }
+    }
+    defer Fs.close(move file)
+    runner.worker.search_file(plan.job, "<stdin>".bytes(), file, plan.explicit, 8192) catch {
+        e => complain(plan, mut runner, "-".bytes(), "{e}")
+    }
+}

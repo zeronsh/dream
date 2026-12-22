@@ -1,0 +1,86 @@
+dir	code	755	1600000000
+dir	code/lib	755	1600000000
+dir	code/lib/deep	755	1600000000
+dir	links	755	1600000000
+dir	lists	755	1600000000
+dir	norepo	755	1600000000
+dir	odd	755	1600000000
+dir	packed	755	1600000000
+dir	plain	755	1600000000
+dir	rules	755	1600000000
+dir	rules/.git	755	1600000000
+dir	rules/.git/info	755	1600000000
+dir	rules/.hidden	755	1600000000
+dir	rules/build	755	1600000000
+dir	rules/sub	755	1600000000
+dir	rules/sub/build	755	1600000000
+dir	rules/sub/gen	755	1600000000
+text	plain/a.txt	644	1600000000	\xc3\x89 xx 1 xx\n\xc3\xa9\n   \\n 1 foobar    \xc5\xbf \t\n\nfoo $5 x xx\nx \xc3\x89 \xc3\x89 FOO Foo   \n   $5 xx 1\nFoo Foo xx\n\\n    Foo FOO xx \xc3\x89 Foo\n"q"\nFoo    FOO 42 (z) \xc5\xbf   \n\xc3\x9f\n
+text	plain/b.txt	644	1600000919	\n"q" \\n \t 1 1 "q"\nword_a foobar word_a foo bar bar $5\n\na-b FOO 42 \t "q"\nbar \xc5\xbf $5 \xc5\xbf FOO foobar \xc3\xa9
+text	plain/c.md	644	1600000838	foo\n\nbar\nfoo bar\nfoo\n\nbar\nfoo bar\nfoo\n\nbar\nfoo bar\n
+text	plain/empty.txt	644	1600000757	
+text	plain/nl.txt	644	1600000676	\n
+text	plain/crlf.txt	644	1600000595	foo\x0d\n\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n\x0d\n\x0d\nFoo (z) FOO\x0d\n$5 FOO foobar 1 42 xx\x0d\nx\x0d\nfoobar foo\x0d\n\x0d\n
+text	plain/words.txt	644	1600000514	foo foobar foo_bar foo-bar\nbarfoo foo.\n(foo)\n
+text	plain/long.txt	644	1600000433	foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42\nshort foo\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy foo\n
+text	plain/sp ace.txt	644	1600000352	foo 1\n
+text	plain/many.txt	644	1600000271	line 0 foo\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7 foo\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14 foo\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21 foo\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28 foo\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35 foo\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42 foo\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49 foo\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56 foo\nline 57\nline 58\nline 59\n
+text	code/main.rs	644	1600000190	fn main() {\n    let foo = 42;\n    println!("{foo}");\n}\n
+text	code/lib/util.c	644	1600000109	#include <foo.h>\nint foo(int x) {\n\treturn x + 1;\n}\n
+text	code/lib/util.h	644	1600000028	int foo(int x);\n
+text	code/lib/deep/x.py	644	1600000947	def foo():\n    return "bar"\n
+text	code/Makefile	644	1600000866	all: foo\n\tcc foo.c\n
+text	code/README.md	644	1600000785	# foo\n\nSee bar.\n
+text	code/a.test.js	644	1600000704	foo();\n
+text	code/UP.TXT	644	1600000623	FOO\n
+text	odd/nul.dat	644	1600000542	foo x\nbar\x00 foo\nfoo 1\n
+text	odd/late.dat	644	1600000461	\t word_a "q"\n$5 \t 42 \\n FOO $5\n\xc3\xa9    42 \xc3\xa9 (z) xx\n\nFoo bar foo foobar foo Foo FOO\nFoo a-b x\nword_a\n(z) $5    word_a\n\xc5\xbf a-b 42\nFoo \t \xc3\x89 \xc3\x89\n42 \xc3\x9f $5\n\t    word_a 42 word_a   \nFoo 42 FOO foobar\n\xc3\x9f bar\n"q" \\n   \n\n\n\xc5\xbf\n42 x\nbar \t \\n "q" word_a\nfoo\n\x00bar\nfoo\n
+text	odd/bad.txt	644	1600000380	foo \xff\xfe bar\n\xc3 foo\n x\xe2\x82 1\nfoo\n
+text	odd/zeros.txt	644	1600000299	\xc3\xa9\x00\xc3\x9f\x00\xc5\xbf \\n foo bar (z) foobar $5\x00   Foo a-b foo FOO bar\x00foobar bar \xc5\xbf 42 \\n 42\x00   Foo\x00bar\x00\t Foo x $5 xx   \x00
+text	odd/bom8.txt	644	1600000218	\xef\xbb\xbffoo bar\nfoo\n
+text	odd/u16le.txt	644	1600000137	\xff\xfe\xc9\x00 \x00$\x005\x00 \x001\x00 \x00x\x00x\x00 \x00$\x005\x00\n\x00"\x00q\x00"\x00 \x00w\x00o\x00r\x00d\x00_\x00a\x00 \x00 \x00 \x00 \x00x\x00x\x00 \x00w\x00o\x00r\x00d\x00_\x00a\x00 \x00F\x00O\x00O\x00\n\x00\\\x00n\x00 \x00\x7f\x01 \x00\x7f\x01\n\x00\x7f\x01 \x00\xc9\x00 \x00\xc9\x00 \x00\x7f\x01\n\x00x\x00x\x00 \x00\t\x00 \x00\t\x00 \x00\xdf\x00 \x00\x7f\x01 \x00x\x00x\x00\n\x00\xdf\x00 \x001\x00 \x00x\x00 \x00\xdf\x00\n\x004\x002\x00 \x00\t\x00\n\x00\xe9\x00 \x00\xe9\x00 \x00$\x005\x00 \x001\x00 \x00F\x00O\x00O\x00 \x00$\x005\x00 \x00"\x00q\x00"\x00\n\x004\x002\x00\n\x00
+text	odd/u16be.txt	644	1600000056	\xfe\xff\x00x\x00 \x00f\x00o\x00o\x00 \x00\xe9\x00 \x00"\x00q\x00"\x00\n\x00a\x00-\x00b\x00 \x00\t\x00 \x00\t\x00 \x00\\\x00n\x00 \x00a\x00-\x00b\x00 \x00w\x00o\x00r\x00d\x00_\x00a\x00\n\x00(\x00z\x00)\x00\n\x00$\x005\x00 \x00$\x005\x00 \x00w\x00o\x00r\x00d\x00_\x00a\x00 \x00x\x00 \x00w\x00o\x00r\x00d\x00_\x00a\x00\n\x00 \x00 \x00 \x00a\x00-\x00b\x00 \x00\\\x00n\x00 \x004\x002\x00 \x00f\x00o\x00o\x00 \x00\\\x00n\x00\n\x00\xe9\x00 \x00(\x00z\x00)\x00 \x00\t\x00 \x00(\x00z\x00)\x00\n\x00\n\x00w\x00o\x00r\x00d\x00_\x00a\x00\n\x00\xdf\x00 \x004\x002\x00 \x00\\\x00n\x00 \x00F\x00O\x00O\x00 \x00\xdf\x00\n
+text	odd/latin.txt	644	1600000975	foo \xe9 bar\n\xdf\n
+text	odd/n\xff.txt	644	1600000894	foo\n
+text	rules/.gitignore	644	1600000813	*.log\n/top.txt\nbuild/\n!keep.log\n**/gen/*.c\n
+text	rules/.git/HEAD	644	1600000732	ref: refs/heads/main\n
+text	rules/.git/info/exclude	644	1600000651	excluded.txt\n
+text	rules/.ignore	644	1600000570	ignored.txt\n!a.log\n
+text	rules/.rgignore	644	1600000489	rg.txt\n
+text	rules/sub/.gitignore	644	1600000408	*.h\n!/gen/g.h\nq?.txt\n[ab]*.md\n
+text	rules/a.log	644	1600000327	foo\n
+text	rules/keep.log	644	1600000246	foo\n
+text	rules/top.txt	644	1600000165	foo\n
+text	rules/sub/top.txt	644	1600000084	foo\n
+text	rules/build/o.txt	644	1600000003	foo\n
+text	rules/sub/build/o.txt	644	1600000922	foo\n
+text	rules/sub/gen/g.c	644	1600000841	foo\n
+text	rules/sub/gen/g.h	644	1600000760	foo\n
+text	rules/excluded.txt	644	1600000679	foo\n
+text	rules/ignored.txt	644	1600000598	foo\n
+text	rules/rg.txt	644	1600000517	foo\n
+text	rules/.hidden/x.txt	644	1600000436	foo\n
+text	rules/.dot	644	1600000355	foo\n
+text	rules/sub/q1.txt	644	1600000274	foo\n
+text	rules/sub/b.md	644	1600000193	foo\n
+text	rules/sub/c.md	644	1600000112	foo\n
+text	norepo/.gitignore	644	1600000031	*.log\n
+text	norepo/.ignore	644	1600000950	*.tmp\n
+text	norepo/a.log	644	1600000869	foo\n
+text	norepo/b.txt	644	1600000788	foo\n
+text	norepo/c.tmp	644	1600000707	foo\n
+text	packed/a.txt.gz	644	1600000626	\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03K\xcb\xcf\xe7JJ,\xe2J\xcb\xcfW\x00\xd1\x00\xab{\x954\x10\x00\x00\x00
+text	packed/two.gz	644	1600000545	\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03K\xcb\xcf\xe7JJ,\xe2J\xcb\xcfW\x00\xd1\x00\xab{\x954\x10\x00\x00\x00\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03K\xcb\xcf\xe7JJ,\xe2J\xcb\xcfW\x00\xd1\x00\xab{\x954\x10\x00\x00\x00
+text	packed/a.tgz	644	1600000464	\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03K\xcb\xcf\xe7JJ,\xe2J\xcb\xcfW\x00\xd1\x00\xab{\x954\x10\x00\x00\x00
+text	packed/fake.gz	644	1600000383	foo\n
+text	packed/cut.gz	644	1600000302	\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03K\xcb\xcf\xe7JJ,\xe2J\xcb\xcfW\x00\xd1
+text	packed/plain.txt	644	1600000221	foo\n
+text	packed/bin.gz	644	1600000140	\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03K\xcb\xcfg\xe0J\xcb\xcf\xe7\x02\x00\x8e\xc0\x83\xa8\t\x00\x00\x00
+text	packed/a.zst	644	1600000059	(\xb5/\xfd\x04h\xbd\x00\x00\x80foo\nbar\nfoo bar\n\x01\x00\xfa\xa4s\t\xd3\xf6\xe7\x87
+text	lists/pats	644	1600000978	foo\n4.\n
+text	lists/none	644	1600000897	
+text	lists/blank	644	1600000816	foo\n\n
+text	lists/ig	644	1600000735	*.rs\nplain/\n
+link	links/file	../plain/a.txt
+link	links/dir	../code/lib
+link	links/broken	nowhere

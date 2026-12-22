@@ -1,0 +1,35 @@
+use std.gzip.Gunzip
+use std.zstd.Unzstd
+
+pub enum Packing {
+    Gzip
+    Zstd
+    Program { words: [str] }
+}
+
+const PROGRAMS: [(str, [str]); 9] = [
+    (".bz2", ["bzip2", "-d", "-c"]),
+    (".tbz2", ["bzip2", "-d", "-c"]),
+    (".xz", ["xz", "-d", "-c"]),
+    (".txz", ["xz", "-d", "-c"]),
+    (".lz4", ["lz4", "-d", "-c"]),
+    (".lzma", ["xz", "--format=lzma", "-d", "-c"]),
+    (".br", ["brotli", "-d", "-c"]),
+    (".Z", ["uncompress", "-c"]),
+    (".taz", ["uncompress", "-c"]),
+]
+
+pub fn packing_of(name: [u8]) -> Option<Packing> {
+    for end in [".gz", ".tgz"] { if name.ends_with(end.bytes()) { return Some(Gzip) } }
+    for end in [".zst", ".zstd"] { if name.ends_with(end.bytes()) { return Some(Zstd) } }
+    for (end, words) in PROGRAMS {
+        if name.ends_with(end.bytes()) { return Some(Program { words }) }
+    }
+    None
+}
+
+test "names tell how a file is packed" {
+    expect packing_of(b"a/b.tar.gz") is Some(Gzip) && packing_of(b"x.tgz") is Some(Gzip)
+    expect packing_of(b"x.zst") is Some(Zstd) && packing_of(b"x.gzip") is None
+    expect packing_of(b"x.xz") is Some(Program { .. })
+}
