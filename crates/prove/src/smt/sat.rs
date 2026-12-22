@@ -139,6 +139,7 @@ pub struct Solver {
     pub(super) cur_gen: u8,
     pub(super) pending: Vec<(Task, u8)>,
     pub(super) done: FxHashSet<Task>,
+    pub(super) factored: FxHashMap<(T, T, T), T>,
     pub(super) instances: FxHashSet<(T, Vec<T>)>,
     pub(super) touched: FxHashSet<(u32, u32)>,
     pub(super) foralls: Vec<T>,
@@ -181,6 +182,7 @@ impl Solver {
         self.cur_gen = 0;
         self.pending.clear();
         self.done.clear();
+        self.factored.clear();
         self.instances.clear();
         self.touched.clear();
         self.foralls.clear();

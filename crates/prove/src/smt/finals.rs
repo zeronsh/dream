@@ -345,7 +345,22 @@ impl Solver {
                     if self.done.contains(&Task::Rule(r)) {
                         continue;
                     }
-                    let Some(&result) = super::rules::clause(ar, r).last().filter(|c| **c != Arena::TRUE) else { continue };
+                    self.sx.work += 1;
+                    let result = match self.factored.get(&(m, s, t)) {
+                        Some(&result) => result,
+                        None => {
+                            self.sx.work += 15;
+                            let result = super::rules::clause(ar, r).last().copied().unwrap_or(Arena::TRUE);
+                            self.factored.insert((m, s, t), result);
+                            result
+                        }
+                    };
+                    if self.sx.work > self.limits.unwrap().work {
+                        return None;
+                    }
+                    if result == Arena::TRUE {
+                        continue;
+                    }
                     let known = ar.op(result) == Op::Eq && self.poly_value(ar, ar.arg(result, 0)).is_some_and(|x| x == have) && self.poly_value(ar, ar.arg(result, 1)).is_some_and(|x| x == have);
                     if !known {
                         out.push(Lemma::Rule(r, g));
