@@ -1,0 +1,32 @@
+pub linear struct Ticket {
+    id: u32
+}
+
+pub fn open(id: u32) -> Ticket { Ticket { id } }
+
+pub fn close(move t: Ticket) -> u32 {
+    let Ticket { id } = move t
+    id
+}
+
+pub trait Sink {
+    fn take<T>(self, move x: T, f: fn(move T))
+}
+
+pub struct Whole {}
+
+impl Sink for Whole {
+    fn take<T>(self, move x: T, f: fn(move T)) { f(move x) }
+}
+
+pub trait Rate {
+    fn rate(self) -> u32
+}
+
+pub struct Fixed {
+    pub at: u32
+}
+
+impl Rate for Fixed {
+    fn rate(self) -> u32 { self.at }
+}

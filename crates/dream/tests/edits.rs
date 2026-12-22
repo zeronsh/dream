@@ -34,8 +34,12 @@ fn files_in(directory: &str) -> Vec<PathBuf> {
     files
 }
 
+fn modules_in(dir: &str) -> Sources {
+    files_in(dir).iter().map(|p| (p.file_name().unwrap().to_str().unwrap().to_owned(), std::fs::read_to_string(p).unwrap())).collect()
+}
+
 fn several_modules() -> Sources {
-    files_in("tests/edit").iter().map(|p| (p.file_name().unwrap().to_str().unwrap().to_owned(), std::fs::read_to_string(p).unwrap())).collect()
+    modules_in("tests/edit")
 }
 
 fn corpus_files() -> Vec<PathBuf> {
@@ -703,6 +707,38 @@ fn builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_build
     assert!(quick > 0.55, "{quick}");
 }
 
+const FELT_FAR_AWAY: [(&str, &str, &str); 10] = [
+    ("services.dream", "    fn put(mut self, line: str)\n        needs Alloc\n    {\n", "    fn put(mut self, line: str)\n        needs Alloc, Io\n    {\n        Io.yield() catch { _ => {} }\n"),
+    ("services.dream", "    fn touch(self) {}", "    fn touch(mut self) { self.uses +%= 1 }"),
+    ("services.dream", "impl Log for Through {", "pub struct Slow {\n    pub n: u32\n}\nimpl Log for Slow {\n    fn note(mut self, line: str)\n        needs Io\n    {\n        Io.yield() catch { _ => {} }\n        self.n +%= 1\n    }\n}\n\nimpl Log for Through {"),
+    ("services.dream", "        needs Store, Rows\n    {\n        Rows.touch()\n", "        needs Store\n    {\n"),
+    ("kinds.dream", "pub trait Rate {", "pub struct Loses {}\nimpl Sink for Loses {\n    fn take<T>(self, move x: T, f: fn(move T)) {}\n}\n\npub trait Rate {"),
+    ("kinds.dream", "pub struct Fixed {", "use std.sync.Atomic\npub struct Endless {\n    n: Atomic<u32>\n}\nimpl Rate for Endless {\n    fn rate(self) -> u32 { self.n.add(1) }\n}\npub struct Fixed {"),
+    ("kinds.dream", "pub struct Fixed {", "pub struct Held {\n    t: Ticket\n}\npub struct Fixed {"),
+    ("pool.dream", "    pub fn half(self)", "    pub fn look(self) -> view u64\n        requires self.count > 0\n    {\n        self.at.peek()\n    }\n    pub fn half(self)"),
+    ("pool.dream", "    pub fn half(self)", "    pub fn other(self, mut b: Block) { b.at = self.at }\n    pub fn half(self)"),
+    ("pool.dream", "@trusted\n", ""),
+];
+
+fn edit_far(r: &mut Rng, sources: &mut Sources) {
+    if r.chance(20) {
+        return edit_items(r, sources);
+    }
+    let (file, from, to) = FELT_FAR_AWAY[r.below(FELT_FAR_AWAY.len())];
+    for text in sources.iter_mut().filter(|s| s.0 == file).map(|s| &mut s.1) {
+        *text = if text.contains(to) { text.replacen(to, from, 1) } else { text.replacen(from, to, 1) };
+    }
+}
+
+#[test]
+fn builds_after_edits_that_only_far_code_feels_equal_clean_builds() {
+    let start = modules_in("tests/edit_far");
+    for (file, from, _) in FELT_FAR_AWAY {
+        assert!(start.iter().any(|s| s.0 == file && s.1.contains(from)), "{file}: {from}");
+    }
+    campaign("edits-far", 24, 20, &[MODES[0], MODES[1], MODES[2], EDITOR], edit_far, |_| start.clone());
+}
+
 fn edit_trust(r: &mut Rng, sources: &mut Sources) {
     const PARTS: [(&str, &str); 6] = [("    invariant ready(words, count) && inside(words, count)\n", ""), ("impl Pool {\n", "impl Copy for Block {}\nimpl Pool {\n"), ("pub struct Block", "@shared\npub struct Block"), ("at.store(first)", "at.add(count).store(first)"), ("class < 17", "class < 18"), ("ready(at, 2)", "ready(at, 1)")];
     let file = r.below(sources.len());
@@ -717,7 +753,7 @@ fn edit_trust(r: &mut Rng, sources: &mut Sources) {
 
 #[test]
 fn builds_after_edits_of_trusted_modules_equal_clean_builds() {
-    let pool: Sources = files_in("tests/programs/trusted/allocators").iter().map(|p| (p.file_name().unwrap().to_str().unwrap().to_owned(), std::fs::read_to_string(p).unwrap())).collect();
+    let pool = modules_in("tests/programs/trusted/allocators");
     let wrong = files_in("tests/trusted");
     campaign("edits-trusted", 40, 16, &[MODES[0], MODES[1], MODES[2], EDITOR], edit_trust, |i| if i % 4 != 0 { pool.clone() } else { vec![("main.dream".into(), std::fs::read_to_string(&wrong[i % wrong.len()]).unwrap())] });
 }

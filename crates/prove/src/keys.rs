@@ -1,7 +1,7 @@
 use crate::shared::{FnInfo, Shared};
 use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, StableHasher, Symbol, par::par_map};
-use dream_thir::reads::{Read, Reads, tracked};
+use dream_thir::reads::{Read, Reads, note, tracked};
 use dream_thir::*;
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
@@ -101,6 +101,9 @@ impl<'a, 'p> Keys<'a, 'p> {
             d.n(a.linear as u32 | (a.is_enum as u32) << 1 | (a.ordered as u32) << 2 | a.align << 3);
             d.n(a.variants.len() as u32);
             d.n(a.invariant.is_some() as u32);
+            if p.is_trusted(def) && !p.is_std(def) {
+                d.n(self.sh.hands_out(def) as u32 | (self.sh.raw_promises(def).is_some() && self.sh.lends_views(def)) as u32 * 2);
+            }
             a.invariant.iter().for_each(|i| d.def(*i));
             for v in &a.variants {
                 d.sym(v.name);
@@ -117,6 +120,7 @@ impl<'a, 'p> Keys<'a, 'p> {
                 d.bound(&b.1);
             });
             d.methods(&t.methods);
+            note(Read::around(def));
             for i in p.impls_of_trait.get(&def).into_iter().flatten() {
                 d.def(*i);
                 d.n(crate::law::lawful_if_compared(self.sh, *i) as u32);
@@ -310,7 +314,7 @@ pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> (Vec<Key>, Closu
     let impls = sh.settled().map_or_else(|| k.impls(), |s| s.impls);
     let keys = par_map(roots.len(), 32, |i| {
         let r = roots[i];
-        let hash = StableHasher::default().u64(configuration).hash(impls).hash(closed[&r]).finish();
+        let hash = StableHasher::default().u64(configuration | (sh.any_invariant as u64) << 1 | (sh.any_ghost() as u64) << 2).hash(impls).hash(closed[&r]).finish();
         Key { hash, mentions: own[&r].0.mentions.clone(), node: r }
     });
     (keys, Closures(own))

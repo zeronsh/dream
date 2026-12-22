@@ -99,10 +99,9 @@ impl Kept {
         self.dependents = std::mem::take(&mut self.reads).iter().flat_map(|(d, reads)| reads.iter().map(|r| (*r, *d))).collect();
         self.dependents.sort_unstable();
     }
-    pub fn redo(&self, program: &Program, changed: &[DefId]) -> (Vec<DefId>, Tracked) {
+    pub fn redo(&self, program: &Program, changed: &[DefId], around: &[DefId]) -> (Vec<DefId>, Tracked) {
         let mut again = changed.to_vec();
-        for d in changed {
-            let r = Read::body(*d);
+        for r in changed.iter().map(|d| Read::body(*d)).chain(around.iter().map(|d| Read::around(*d))) {
             let first = self.dependents.partition_point(|x| x.0 < r);
             again.extend(self.dependents[first..].iter().take_while(|x| x.0 == r).map(|x| x.1));
         }

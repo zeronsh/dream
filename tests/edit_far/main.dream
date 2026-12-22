@@ -1,0 +1,18 @@
+use kinds.{Fixed, Whole}
+use pool.Block
+use services.{Kept, Log, Rows, Store, Table, Through}
+use std.task.TaskIo
+use using.{echo, pass, same, twice}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = TaskIo.new()
+    provide Store = Kept { lines: ["a".to_string()] }
+    provide Rows = Table { rows: ["r".to_string()], uses: 0 }
+    provide Log = Through { notes: 0 }
+    twice()
+    echo()
+    let b = Block.new(4)
+    Out.println("{Store.count()} {pass(Whole {})} {same(Fixed { at: 3 })} {b.get(1)}")
+}

@@ -7,6 +7,7 @@ use crate::shared::{Shared, Source};
 use crate::term::{Arena, K, Op, T};
 use dream_base::{FxHashMap, FxHashSet, Span, sym};
 use dream_sema::resolve;
+use dream_thir::reads::{Read, note};
 use dream_thir::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -174,8 +175,9 @@ impl<'p> Shared<'p> {
         }
         false
     }
-    fn lends_views(&self, d: DefId) -> bool {
+    pub fn lends_views(&self, d: DefId) -> bool {
         let home = self.p.module_of(d);
+        note(Read::around(home));
         *self.lending.lock().unwrap().entry(home).or_insert_with(|| {
             let shows = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Str));
             let holds = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Adt(d, _) if self.raw_promises(d).is_some() && self.p.module_of(d) == home));
@@ -184,10 +186,11 @@ impl<'p> Shared<'p> {
             functions.map(|(_, s)| s).any(|s| shows(s.ret) || s.params.iter().any(|x| given(&s.generics.bounds, x.ty)))
         })
     }
-    fn hands_out(&self, d: DefId) -> bool {
+    pub fn hands_out(&self, d: DefId) -> bool {
         if !self.p.is_trusted(d) {
             return false;
         }
+        note(Read::around(self.p.module_of(d)));
         *self.handing_out.lock().unwrap().entry(d).or_insert_with(|| {
             let home = self.p.module_of(d);
             let others = |t: Ty| self.holds(t, &|x| x != d && self.p.is_handle(x));

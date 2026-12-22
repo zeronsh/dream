@@ -401,6 +401,7 @@ pub struct Kept {
     deeds: Vec<(DefId, Hash128)>,
     dependents: Vec<(Read, Dependent)>,
     settled: keys::Settled,
+    rare: (bool, bool),
     defs: usize,
 }
 
@@ -433,6 +434,7 @@ pub struct Redone {
 impl Kept {
     pub fn settle(&mut self, p: &Program) {
         self.defs = p.defs.len();
+        self.rare = Shared::new(p).rare();
         self.settled = keys::Settled::new(p, std::mem::take(&mut self.closures));
         self.known.sort_unstable();
         let mut all: Vec<(Read, Dependent)> = vec![];
@@ -453,8 +455,10 @@ impl Kept {
         self.dependents[first..].iter().take_while(move |d| d.0 == r).map(|d| d.1)
     }
 
-    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], is_reshaped: bool, options: Options, cache: Option<&dyn ProofCache>) -> Option<Redone> {
-        let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).collect();
+    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], reshaped: Option<&[DefId]>, options: Options, cache: Option<&dyn ProofCache>) -> Option<Redone> {
+        let is_reshaped = reshaped.is_some();
+        let around: Vec<Read> = reshaped.into_iter().flatten().map(|d| Read::around(*d)).collect();
+        let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().copied()).collect();
         let summaries_on = |r: Read| self.on(r).filter_map(|d| if let Dependent::Summary(i) = d { Some(i) } else { None });
         let does_the_same = |d: DefId| !is_reshaped && self.deeds.binary_search_by_key(&d, |x| x.0).is_ok_and(|i| p.body(d).is_some_and(|b| shared::deeds(b) == self.deeds[i].1));
         let mut touched: FxHashSet<u32> = FxHashSet::default();
@@ -462,6 +466,7 @@ impl Kept {
             let is_same = does_the_same(*d);
             touched.extend(summaries_on(Read::body(*d)).filter(|i| !is_same || self.summaries[*i as usize].0 == *d));
         }
+        touched.extend(around.iter().flat_map(|r| summaries_on(*r)));
         let (sh, summaries) = loop {
             let sh = Shared::after(p, shared::Before { summaries: &self.summaries, touched: touched.clone(), settled: (!is_reshaped).then_some(&self.settled) });
             let differs = |i: &u32| sh.info(self.summaries[*i as usize].0) != self.summaries[*i as usize].1;
@@ -472,6 +477,9 @@ impl Kept {
                 break (sh, new);
             }
         };
+        if is_reshaped && self.rare != sh.rare() {
+            return None;
+        }
         reads.extend(summaries);
         let mut again: Vec<DefId> = changed.to_vec();
         let mut orders: FxHashSet<u32> = FxHashSet::default();

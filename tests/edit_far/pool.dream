@@ -1,0 +1,31 @@
+@trusted
+
+use std.memory.{inside, ready}
+
+pub struct Block {
+    at: ptr<u64>
+    count: usize
+    invariant ready(at, count) && inside(at, count)
+}
+
+impl Block {
+    pub fn new(count: usize) -> Block
+        needs Alloc
+        requires count < 0x1000_0000
+        ensures result.count == count
+    {
+        let at = Alloc.alloc(count * 8, 8).cast<u64>()
+        for i in 0..count
+            invariant ready(at, i)
+        {
+            at.add(i).store(0)
+        }
+        Block { at, count }
+    }
+    pub fn get(self, i: usize) -> u64
+        requires i < self.count
+    {
+        self.at.add(i).load()
+    }
+    pub fn half(self) -> Block { Block { at: self.at, count: self.count / 2 } }
+}

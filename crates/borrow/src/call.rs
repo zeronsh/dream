@@ -7,6 +7,7 @@ use crate::sets::Set;
 use crate::state::{Cell, Val};
 use crate::token::{NOWHERE, Token};
 use dream_base::{List, Span, Symbol, sym};
+use dream_thir::reads::{Read, note};
 use dream_thir::*;
 use std::sync::Arc;
 
@@ -366,6 +367,7 @@ impl<'a> Checker<'a> {
     fn runs_in_place(&self, t: Ty) -> bool {
         let TyKind::Adt(d, args) = t.kind() else { return matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..) | TyKind::Assoc { .. }) };
         let iter = self.p.lang.items.get(&sym::ITER).copied();
+        iter.into_iter().for_each(|i| note(Read::around(i)));
         self.p.impls.values().filter(|im| matches!(im.of, ImplOf::Trait(t) if Some(t.def) == iter)).all(|im| match im.ty.kind() {
             TyKind::Adt(of, pattern) if of == d => pattern.iter().zip(args).all(|(p, a)| self.can_move_running(*a) || self.is_iterator(&im.generics, *p) && self.runs_in_place(*a)),
             _ => true,

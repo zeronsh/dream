@@ -4,6 +4,7 @@ use crate::flow;
 use crate::props;
 use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
+use dream_thir::reads::{Read, note};
 use dream_thir::*;
 
 #[derive(Default)]
@@ -71,6 +72,7 @@ impl Handlers {
         let mut work = vec![from];
         let mut next = 0;
         while next < work.len() {
+            note(Read::around(work[next]));
             for d in self.of.get(&work[next]).map_or(&[][..], |f| &f.reaches) {
                 if !work.contains(d) {
                     work.push(*d);
@@ -98,6 +100,7 @@ impl Checker<'_> {
     pub fn entered_by(&self, callee: Callee) -> Option<Entered> {
         let Callee::Service { service, method, .. } = callee else { return None };
         let s = service_of(service)?;
+        note(Read::around(s));
         let h = self.flows.handlers(self.p);
         let facts = h.of.get(&s)?;
         (facts.changes && facts.entered.contains(&self.p.defs[method].name)).then(|| Entered { service, at: self.provided_at(service) })
@@ -137,6 +140,7 @@ impl Checker<'_> {
     fn serves_threads(&mut self, service: Ty, provided: usize) -> bool {
         let p = self.p;
         let Some(s) = service_of(service) else { return false };
+        note(Read::around(s));
         let (handler, ty) = if provided > 0 {
             let ty = self.b.locals[self.provides[provided - 1].1].ty;
             (resolve::find_handler(p, service, ty).map(|x| x.0), ty)
@@ -169,6 +173,7 @@ impl Checker<'_> {
         let p = self.p;
         let h = self.flows.handlers(p);
         let Some(s) = service_of(service) else { return false };
+        note(Read::around(s));
         let known = provided.checked_sub(1).and_then(|i| {
             let (im, _) = resolve::find_handler(p, service, self.b.locals[self.provides[i].1].ty)?;
             Some((i, im))
@@ -195,6 +200,7 @@ impl Checker<'_> {
     }
     pub fn captured_services(&self, service: Ty, handler: Ty) -> Vec<Ty> {
         let TyKind::Service(s, sargs) = service.kind() else { return vec![] };
+        note(Read::around(s));
         let Some((im, args)) = resolve::find_handler(self.p, service, handler) else { return vec![] };
         let mut out: Vec<Ty> = vec![];
         let mut add = |sig: &FnSig, args: Tys, declared: &[Ty]| {
@@ -210,7 +216,9 @@ impl Checker<'_> {
             let by_caller: Vec<Ty> = self.p.fns[declared].needs.iter().map(|n| n.subst(sargs)).collect();
             add(sig, args, &by_caller);
         }
-        if let Some(tr) = self.p.lang.get("Release")
+        let releases = self.p.lang.get("Release");
+        releases.into_iter().for_each(|tr| note(Read::around(tr)));
+        if let Some(tr) = releases
             && let Some((im, args)) = resolve::find_impl(self.p, tr, handler, &[])
         {
             self.p.impls[&im].methods.values().filter_map(|m| self.p.fns.get(m)).for_each(|sig| add(sig, args, &[]));

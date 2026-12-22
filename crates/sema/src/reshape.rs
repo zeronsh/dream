@@ -26,6 +26,7 @@ pub type Shape = Vec<Option<Vec<Unit>>>;
 pub struct Reshaped {
     pub changed: Vec<DefId>,
     pub gone: Vec<DefId>,
+    pub around: Vec<DefId>,
     pub noted: Noted,
 }
 
@@ -317,6 +318,16 @@ impl<'a> Spread<'a> {
         let users = (first.0..self.s.p.defs.len() as u32).map(DefId);
         users.filter(|d| regrouped.contains(d) || self.s.src[*d].item.is_some() && is_lost(&self.s.src[*d])).collect()
     }
+}
+
+fn surroundings(p: &Program, defs: &[DefId]) -> Vec<DefId> {
+    let of = |d: &DefId| match p.impls.get(d).map(|i| i.of) {
+        Some(ImplOf::Trait(t)) => Some(t.def),
+        Some(ImplOf::Service(s, _)) => Some(s),
+        Some(ImplOf::Inherent) => None,
+        None => Some(p.module_of(*d)).filter(|m| p.fns.contains_key(d) && m.is_some() && p.defs[*m].trusted),
+    };
+    defs.iter().filter_map(of).collect()
 }
 
 fn forget(s: &mut State, gone: &[DefId]) {
@@ -648,6 +659,7 @@ impl Known {
         }
         gone.extend(&lengths);
         gone.sort_unstable();
+        let mut around = surroundings(&self.0.p, &gone);
         forget(&mut self.0, &gone);
         self.0.p.lengths.retain(|l| !lengths.contains(&l.0));
 
@@ -662,6 +674,9 @@ impl Known {
         crate::find_main_again(&mut cx, asts, first_file, had_main, &mut headers);
 
         let fresh: Vec<DefId> = cx.new_defs().collect();
+        around.extend(surroundings(&cx.p, &fresh));
+        around.sort_unstable();
+        around.dedup();
         let has_code = |d: &DefId| matches!(cx.p.defs[*d].kind, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test);
         let mut list: Vec<DefId> = again.into_iter().chain(fresh).filter(has_code).collect();
         list.sort_unstable();
@@ -698,6 +713,6 @@ impl Known {
         if !crate::recursion::iterators_in_circles(s).is_empty() {
             return None;
         }
-        Some(Reshaped { changed: list, gone, noted: Noted { headers, bodies } })
+        Some(Reshaped { changed: list, gone, around, noted: Noted { headers, bodies } })
     }
 }

@@ -1,7 +1,7 @@
 use crate::check::{Checker, Shared};
 use crate::flow::Flows;
 use dream_base::Span;
-use dream_thir::reads::tracked;
+use dream_thir::reads::{Read, note, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -77,6 +77,7 @@ impl Checker<'_> {
     }
     fn an_impl_may_lose(&self, method: DefId, self_ty: Option<Ty>) -> bool {
         let (owner, name) = (self.p.defs[method].parent, self.p.defs[method].name);
+        note(Read::around(owner));
         let impls = self.p.impls_of_trait.get(&owner).or_else(|| self.p.impls_of_service.get(&owner));
         let fits = |t: Ty| match (self_ty.map(|s| s.kind()), t.kind()) {
             (Some(TyKind::Adt(a, _)), TyKind::Adt(b, _)) => a == b,

@@ -240,6 +240,7 @@ fn drop_owned(all: &mut Vec<(DefId, Diag)>, gone: &[DefId]) {
 struct Remade {
     changed: Vec<DefId>,
     reads_names: Vec<DefId>,
+    around: Vec<DefId>,
     is_reshaped: bool,
 }
 
@@ -398,10 +399,10 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         let noting = state.read.is_some().then(Uses::default);
         let State { loaded, checked, left_out, first_file, found, .. } = &mut *state;
         let (asts, sources) = (&loaded.asts, &loaded.sources);
-        let mut lost = vec![];
+        let (mut lost, mut around) = (vec![], vec![]);
         let changed = if is_reshaped {
             let noted = Noted { headers: std::mem::take(&mut found.headers), bodies: std::mem::take(&mut found.checked) };
-            let Reshaped { changed, gone, noted: new } = timings.phase("check", || checked.reshape(asts, sources, &taken.shape, *first_file, &noted, left_out, noting.as_ref()))?;
+            let Reshaped { changed, gone, around: near, noted: new } = timings.phase("check", || checked.reshape(asts, sources, &taken.shape, *first_file, &noted, left_out, noting.as_ref()))?;
             (found.headers, found.checked) = (noted.headers, noted.bodies);
             for all in [&mut found.headers, &mut found.checked, &mut found.borrowed, &mut found.proven] {
                 drop_owned(all, &gone);
@@ -409,7 +410,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
             found.assumptions.retain(|a| gone.binary_search(&a.owner).is_err());
             found.headers.extend(new.headers);
             replace(&mut found.checked, &changed, new.bodies);
-            lost = gone;
+            (lost, around) = (gone, near);
             changed
         } else {
             let Some((changed, diags)) = timings.phase("check", || checked.recheck(asts, sources, &taken.bodies, left_out, noting.as_ref())) else {
@@ -431,7 +432,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         if let (Some(read), Some(new)) = (&mut state.read, noting) {
             read.renewed = Renewed { names: new.take_names(), gone: lost, changed: changed.clone(), headers: headers.clone(), regions: if is_reshaped { std::mem::take(&mut taken.regions) } else { vec![] }, ..Renewed::default() };
         }
-        return Some((Remade { changed, reads_names: headers, is_reshaped }, taken));
+        return Some((Remade { changed, reads_names: headers, around, is_reshaped }, taken));
     }
     None
 }
@@ -500,7 +501,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let mut old = SourceMap { files: state.loaded.sources.files.clone(), ..SourceMap::default() };
     dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
-    let Some((Remade { mut changed, reads_names: headers, is_reshaped }, Taken { edits, numbers, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
+    let Some((Remade { mut changed, reads_names: headers, around, is_reshaped }, Taken { edits, numbers, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
@@ -525,7 +526,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         Some(&looked_at),
         |program, left_out| {
             let mut t = timings.borrow_mut();
-            let (again, new) = t.phase("borrow", || borrows.redo(program, &with(left_out)));
+            let (again, new) = t.phase("borrow", || borrows.redo(program, &with(left_out), &around));
             t.work(again.len(), "bodies");
             replace(&mut borrowed, &again, new.diags);
             if let Some(read) = read {
@@ -537,7 +538,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let changed = with(left_out);
             stale.extend(&changed);
             let mut t = timings.borrow_mut();
-            let redone = t.phase("prove", || proofs.redo(program, &changed, is_reshaped, prove_options(o, first), store.map(Proofs).as_ref().map(|p| p as _)))?;
+            let redone = t.phase("prove", || proofs.redo(program, &changed, is_reshaped.then_some(&around), prove_options(o, first), store.map(Proofs).as_ref().map(|p| p as _)))?;
             t.work(redone.stats.checks as usize, "checks");
             if let Some(unlawful) = redone.unlawful {
                 program.unlawful = unlawful;

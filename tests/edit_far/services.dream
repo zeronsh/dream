@@ -1,0 +1,51 @@
+pub service Store {
+    fn put(line: str)
+    fn count() -> usize
+}
+
+pub service Rows {
+    fn each(f: fn(str))
+    fn touch()
+}
+
+pub service Log {
+    fn note(line: str)
+}
+
+pub struct Kept {
+    pub lines: Vec<String>
+}
+
+pub struct Table {
+    pub rows: Vec<String>
+    pub uses: u32
+}
+
+pub struct Through {
+    pub notes: u32
+}
+
+impl Store for Kept {
+    fn put(mut self, line: str)
+        needs Alloc
+    {
+        self.lines.push(line.to_string())
+    }
+    fn count(self) -> usize { self.lines.len }
+}
+
+impl Rows for Table {
+    fn each(self, f: fn(str)) {
+        for r in self.rows { f(r) }
+    }
+    fn touch(self) {}
+}
+
+impl Log for Through {
+    fn note(self, line: str)
+        needs Store, Rows
+    {
+        Rows.touch()
+        Store.put(line)
+    }
+}

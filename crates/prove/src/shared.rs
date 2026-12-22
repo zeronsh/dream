@@ -1,7 +1,7 @@
 use crate::keys::Settled;
 use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
-use dream_thir::reads::{Reads, separately};
+use dream_thir::reads::{Read, Reads, note, separately};
 use dream_thir::*;
 use std::sync::{Mutex, OnceLock};
 
@@ -121,6 +121,9 @@ impl<'p> Shared<'p> {
     pub fn any_ghost(&self) -> bool {
         let ghost = self.ids.ghost;
         *self.any_ghost.get_or_init(|| self.p.adts.iter().any(|a| a.1.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ghost && ghost.is_some())))))
+    }
+    pub fn rare(&self) -> (bool, bool) {
+        (self.any_invariant, self.any_ghost())
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().and_then(|b| b.settled)
@@ -308,6 +311,7 @@ impl<'p> Shared<'p> {
         if [self.ids.eq, self.ids.ord].contains(&trait_) {
             return vec![];
         }
+        note(Read::around(trait_));
         let name = self.p.defs[method].name;
         let mut all: Vec<DefId> = self.p.impls_of_trait.get(&trait_).into_iter().flatten().filter_map(|i| self.p.impls[i].methods.get(&name).copied()).collect();
         all.extend(self.p.fns.get(&method).filter(|s| s.has_body).map(|_| method));

@@ -1,0 +1,26 @@
+use kinds.{Rate, Sink, Ticket, close, open}
+use services.{Log, Rows}
+
+pub fn twice()
+    needs Log, Io
+{
+    Io.both(|| Log.note("b"), || Log.note("c"))
+}
+
+pub fn echo()
+    needs Log, Rows
+{
+    Rows.each(|line| Log.note(line))
+}
+
+pub fn pass<S: Sink>(s: S) -> u32 {
+    var closed = 0u32
+    s.take(open(7), |move t| { closed += close(move t) })
+    closed
+}
+
+pub fn same<R: Rate>(r: R) -> bool {
+    let (a, b) = (r.rate(), r.rate())
+    assert a == b
+    a == b
+}

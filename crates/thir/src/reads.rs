@@ -7,17 +7,23 @@ pub type Reads = Box<[Read]>;
 
 const PLACE: u32 = 1 << 31;
 const SUMMARY: u32 = 1 << 30;
+const AROUND: u32 = 1 << 29;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
     Body(DefId),
     Summary(DefId),
+    Around(DefId),
     Line(u32),
 }
 impl Read {
     pub fn body(d: DefId) -> Read {
-        debug_assert!(d.0 < SUMMARY);
+        debug_assert!(d.0 < AROUND);
         Read(d.0)
+    }
+    pub fn around(d: DefId) -> Read {
+        debug_assert!(d.0 < AROUND);
+        Read(AROUND | d.0)
     }
     pub fn summary(d: DefId) -> Read {
         debug_assert!(d.0 < SUMMARY);
@@ -34,6 +40,7 @@ impl Read {
         match self.0 {
             n if n & PLACE != 0 => What::Line(n & !PLACE),
             n if n & SUMMARY != 0 => What::Summary(DefId(n & !SUMMARY)),
+            n if n & AROUND != 0 => What::Around(DefId(n & !AROUND)),
             n => What::Body(DefId(n)),
         }
     }
