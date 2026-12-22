@@ -1344,7 +1344,7 @@ impl Asm {
     fn relaxed(&mut self) -> Vec<u8> {
         let Asm { buf, fixes, labels, slack, .. } = self;
         let n = fixes.len();
-        let first_at = |fixes: &[Fix], p: u32| fixes.partition_point(|f| f.at < p);
+        let first_at = |fixes: &[Fix], p: u32| fixes.partition_point(|f| f.at < p || f.at == p && f.kind == FixKind::Align && f.label == 0);
         slack.clear();
         slack.resize(n + 1, 0);
         for _ in 0..4 {
