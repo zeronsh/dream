@@ -27,6 +27,8 @@ fn hash_ops(f: &Function) -> u64 {
     h.finish()
 }
 
+const FEW: usize = 8;
+
 struct Same<'a> {
     a: &'a Function,
     b: &'a Function,
@@ -100,6 +102,7 @@ pub struct Merged {
     pub given: Vec<Version>,
     hashes: Vec<u64>,
     home: Vec<FuncId>,
+    keys: Vec<u64>,
     pub kept: Vec<Version>,
 }
 
@@ -107,30 +110,89 @@ impl Merged {
     pub fn home(&self, f: FuncId) -> Option<FuncId> {
         self.home.get(f.0 as usize).copied()
     }
+    fn moved(&self, f: FuncId) -> bool {
+        self.home[f.0 as usize] != f
+    }
+    pub fn settle(&mut self) {
+        self.keys.sort_unstable();
+    }
     pub fn moved_since(&self, before: &Merged) -> bool {
         before.home.iter().zip(&self.home).any(|(a, b)| a != b)
     }
 }
 
-pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps: &Components, last: Option<&Merged>, undo: &mut Vec<(GlobalId, u32, FuncId)>) -> Merged {
+fn is_merged_alone(m: &Module, f: FuncId) -> bool {
+    let d = &m.decls[f].attrs;
+    d.export || d.task_entry || m.entry == Some(f)
+}
+
+fn key(hash: u64, functions: impl Iterator<Item = FuncId>, home: &[FuncId]) -> u64 {
+    functions.fold(hash, |h, c| (h.rotate_left(5) ^ home[c.0 as usize].0 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+}
+
+fn with_the_same_homes(m: &mut Module, versions: &mut Versions, given: &[Version], comps: &Components, last: &Merged, undo: &mut Vec<(GlobalId, u32, FuncId)>) -> Option<Merged> {
+    if given.len() != last.given.len() {
+        return None;
+    }
+    let changed: Vec<FuncId> = (0..given.len()).filter(|i| given[*i] != last.given[*i]).map(|i| FuncId(i as u32)).take(FEW + 1).collect();
+    if changed.len() > FEW {
+        return None;
+    }
+    let home = &last.home;
+    let mut hashes = vec![];
+    for f in &changed {
+        let i = f.0 as usize;
+        let has_a_double = home.iter().enumerate().any(|(j, h)| (j == i) != (h == f));
+        let at = comps.members.iter().position(|g| g == f)?;
+        let c = comps.start.partition_point(|s| *s as usize <= at) - 1;
+        if has_a_double || comps.members(c).len() > 1 {
+            return None;
+        }
+        let hash = hash_ops(versions.get(given[i]));
+        let key = key(hash, versions.links(given[i]).functions(), home);
+        if !is_merged_alone(m, *f) && last.keys.binary_search(&key).is_ok() {
+            return None;
+        }
+        hashes.push((hash, key));
+    }
+    let is_new = |k: usize| !hashes[..k].iter().any(|h| h.1 == hashes[k].1);
+    if !(0..hashes.len()).all(is_new) {
+        return None;
+    }
+    let mut all = Merged { given: given.to_vec(), keys: vec![], ..last.clone() };
+    for (f, (hash, _)) in changed.iter().zip(hashes) {
+        all.hashes[f.0 as usize] = hash;
+        all.kept[f.0 as usize] = given[f.0 as usize];
+    }
+    lead_home(m, versions, &changed, &mut all, undo);
+    Some(all)
+}
+
+pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps: &Components, last: Option<(&Merged, bool)>, undo: &mut Vec<(GlobalId, u32, FuncId)>) -> Merged {
+    if let Some((last, true)) = last
+        && let Some(merged) = with_the_same_homes(m, versions, &given, comps, last, undo)
+    {
+        return merged;
+    }
+    let last = last.map(|l| l.0);
     let n = given.len();
-    let same = |f: usize| last.is_some_and(|l| l.given.get(f) == Some(&given[f]));
-    let hashes = par::par_map(n, 16, |i| if same(i) { last.unwrap().hashes[i] } else if given[i].is_some() { hash_ops(versions.get(given[i])) } else { 0 });
+    let same = |given: &[Version], f: usize| last.is_some_and(|l| l.given.get(f) == Some(&given[f]));
+    let hashes = par::par_map(n, 16, |i| if same(&given, i) { last.unwrap().hashes[i] } else if given[i].is_some() { hash_ops(versions.get(given[i])) } else { 0 });
     let mut home: Vec<FuncId> = (0..n as u32).map(FuncId).collect();
     let mut first: FxHashMap<u64, FuncId> = FxHashMap::with_capacity_and_hasher(comps.members.len(), Default::default());
     let mut next: Vec<FuncId> = vec![FuncId::NONE; n];
     let mut settled = BitSet::new(n);
     let mut taken: Vec<FuncId> = vec![FuncId::NONE; last.map_or(0, |l| l.home.len())];
+    let mut keys = vec![];
     let mut merged = 0;
     for &g in &comps.members {
         let i = g.0 as usize;
-        let d = &m.decls[g].attrs;
-        if d.export || d.task_entry || m.entry == Some(g) {
+        if is_merged_alone(m, g) {
             continue;
         }
         let version = given[i];
         let functions = || versions.links(version).functions();
-        let was = last.filter(|l| same(i) && functions().all(|c| l.home(c) == Some(home[c.0 as usize]))).map(|l| l.home[i].0 as usize);
+        let was = last.filter(|l| same(&given, i) && functions().all(|c| l.home(c) == Some(home[c.0 as usize]))).map(|l| l.home[i].0 as usize);
         if let Some(home_then) = was {
             settled.insert(i);
             if taken[home_then].is_some() {
@@ -139,7 +201,10 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
                 continue;
             }
         }
-        let key = functions().fold(hashes[i], |h, c| (h.rotate_left(5) ^ home[c.0 as usize].0 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let key = key(hashes[i], functions(), &home);
+        if versions.keep && last.is_none() {
+            keys.push(key);
+        }
         let mut other = first.get(&key).copied().unwrap_or(FuncId::NONE);
         while other.is_some() {
             let known_to_differ = was.is_some() && settled.contains(other.0 as usize);
@@ -158,39 +223,46 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
             taken[home_then] = home[i];
         }
     }
-    let mut kept = given.clone();
+    let mut all = Merged { kept: given.clone(), given, hashes, home, keys };
     if merged != 0 {
-        let moved = |f: FuncId| home[f.0 as usize] != f;
-        (0..n).filter(|f| moved(FuncId(*f as u32))).for_each(|f| kept[f] = Version::NONE);
-        for (id, g) in m.globals.iter_mut().enumerate() {
-            for (k, (_, s, _)) in g.relocs.iter_mut().enumerate() {
-                if let Sym::Func(f) = s
-                    && moved(*f)
-                {
-                    undo.push((GlobalId(id as u32), k as u32, *f));
-                    *f = home[f.0 as usize];
-                }
-            }
-        }
         let mut again = vec![];
         for f in 0..n {
-            if !kept[f].is_some() || !versions.links(kept[f]).functions().any(moved) {
+            if all.home[f].0 as usize != f {
+                all.kept[f] = Version::NONE;
                 continue;
             }
-            let as_before = |l: &&Merged| same(f) && l.kept[f].is_some() && versions.links(kept[f]).functions().all(|g| l.home.get(g.0 as usize) == Some(&home[g.0 as usize]));
+            if !all.kept[f].is_some() || !versions.links(all.kept[f]).functions().any(|g| all.moved(g)) {
+                continue;
+            }
+            let as_before = |l: &&Merged| same(&all.given, f) && l.kept[f].is_some() && versions.links(all.kept[f]).functions().all(|g| l.home.get(g.0 as usize) == Some(&all.home[g.0 as usize]));
             match last.filter(as_before) {
-                Some(l) => kept[f] = l.kept[f],
-                None => again.push((FuncId(f as u32), kept[f])),
+                Some(l) => all.kept[f] = l.kept[f],
+                None => again.push(FuncId(f as u32)),
             }
         }
-        let new = versions.change(&again, |_, _, mut f| {
-            redirect(&mut f, &home);
-            f
-        });
-        let new = versions.add_all(new.into_iter().map(Some).collect());
-        again.iter().zip(new).for_each(|((f, _), v)| kept[f.0 as usize] = v);
+        lead_home(m, versions, &again, &mut all, undo);
     }
-    Merged { given, hashes, home, kept }
+    all
+}
+
+fn lead_home(m: &mut Module, versions: &mut Versions, again: &[FuncId], all: &mut Merged, undo: &mut Vec<(GlobalId, u32, FuncId)>) {
+    for (id, g) in m.globals.iter_mut().enumerate() {
+        for (k, (_, s, _)) in g.relocs.iter_mut().enumerate() {
+            if let Sym::Func(f) = s
+                && all.moved(*f)
+            {
+                undo.push((GlobalId(id as u32), k as u32, *f));
+                *f = all.home[f.0 as usize];
+            }
+        }
+    }
+    let again: Vec<(FuncId, Version)> = again.iter().map(|f| (*f, all.kept[f.0 as usize])).filter(|(_, v)| versions.links(*v).functions().any(|g| all.moved(g))).collect();
+    let new = versions.change(&again, |_, _, mut f| {
+        redirect(&mut f, &all.home);
+        f
+    });
+    let new = versions.add_all(new.into_iter().map(Some).collect());
+    again.iter().zip(new).for_each(|((f, _), v)| all.kept[f.0 as usize] = v);
 }
 
 fn redirect(f: &mut Function, home: &[FuncId]) {

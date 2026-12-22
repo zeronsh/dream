@@ -55,6 +55,7 @@ struct Spread<'a> {
     node_of: FxHashMap<(u32, ItemId), u32>,
     inside: FxHashMap<u32, Vec<u32>>,
     types: FxHashSet<Symbol>,
+    aliases: FxHashSet<Symbol>,
     traits: FxHashMap<Symbol, Vec<Symbol>>,
     names: FxHashSet<Symbol>,
     members: FxHashSet<Symbol>,
@@ -74,6 +75,7 @@ impl<'a> Spread<'a> {
             node_of: nodes.iter().enumerate().map(|(i, n)| ((n.ast, n.item), i as u32)).collect(),
             inside: FxHashMap::default(),
             types: FxHashSet::default(),
+            aliases: FxHashSet::default(),
             traits: FxHashMap::default(),
             names: FxHashSet::default(),
             members: FxHashSet::default(),
@@ -99,6 +101,11 @@ impl<'a> Spread<'a> {
             ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => {
                 let methods = a.item_lists[items].iter().map(|m| plain(a.items[*m].name.sym));
                 self.traits.entry(plain(it.name.sym)).or_default().extend(methods);
+            }
+            ItemKind::Use(u) => {
+                let mut all = vec![];
+                aliases(a, &u, &mut all);
+                self.aliases.extend(all);
             }
             _ => {}
         }
@@ -161,7 +168,14 @@ impl<'a> Spread<'a> {
         if !traits.is_empty() {
             return;
         }
-        self.failed = true;
+        match tokens[middle..end] {
+            [_, t] if t.kind == TokenKind::Ident && !names(&tokens[..middle]).contains(&plain(t.sym())) && !self.is_known(t.sym()) => self.name(t.sym()),
+            _ => self.failed = true,
+        }
+    }
+
+    fn is_known(&self, s: Symbol) -> bool {
+        crate::types::primitive(s).is_some() || self.aliases.contains(&s) || self.s.p.defs.iter().any(|d| d.name == s)
     }
 
     fn check_again(&mut self, i: u32) {

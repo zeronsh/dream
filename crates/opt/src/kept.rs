@@ -262,8 +262,9 @@ impl Stages<'_> {
 
     fn run(&mut self, given: Vec<Version>) -> Records {
         let before = self.before;
+        let is_old = |g: &Arc<Graph>, which: usize| before.and_then(|b| b.graphs[which].as_ref()).is_some_and(|b| Arc::ptr_eq(b, g));
         let first = self.graph(0, &given);
-        let lowered = merge(self.m, self.versions, given, &first.components, before.map(|b| &b.lowered), &mut self.undo.relocs);
+        let lowered = merge(self.m, self.versions, given, &first.components, before.map(|b| (&b.lowered, is_old(&first, 0))), &mut self.undo.relocs);
         self.rehomed = before.is_some_and(|b| lowered.moved_since(&b.lowered));
         let second = self.graph(1, &lowered.kept);
         let (middle, summaries) = self.middle(&lowered, &second);
@@ -271,7 +272,7 @@ impl Stages<'_> {
         let (rounds, prepared, summaries) = self.rounds(&mut now, summaries);
         let last = self.last(now, prepared, summaries);
         let third = self.graph(2, &last.made);
-        let finished = merge(self.m, self.versions, last.made.clone(), &third.components, before.map(|b| &b.finished), &mut self.undo.relocs);
+        let finished = merge(self.m, self.versions, last.made.clone(), &third.components, before.map(|b| (&b.finished, is_old(&third, 2))), &mut self.undo.relocs);
         self.rehomed |= before.is_some_and(|b| finished.moved_since(&b.finished));
         let graphs = if self.records() { [Some(first), Some(second), Some(third), None] } else { [const { None }; 4] };
         Records { order: Order::default(), graphs, lowered, middle, rounds, last, finished }
@@ -611,6 +612,8 @@ impl Kept {
             m.decls[f].sig = sig;
         }
         self.versions.settle();
+        self.records.lowered.settle();
+        self.records.finished.settle();
         let mut records = self.records.clone();
         records.graphs.iter_mut().flatten().for_each(|g| *g = Arc::new(Graph::clone(g)));
         self.records = records;
