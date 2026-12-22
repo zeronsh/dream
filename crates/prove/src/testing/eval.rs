@@ -148,7 +148,10 @@ impl<'a> Eval<'a> {
             },
             Op::Upd => {
                 let V::Mk(v, mut f) = a[0].clone() else { return None };
-                f[ar.upd_shape(t).0 as usize] = a[1].clone();
+                let (variant, i) = ar.upd_place(t);
+                if v == variant {
+                    f[i as usize] = a[1].clone();
+                }
                 V::Mk(v, f)
             }
             Op::Len => V::Int(a[0].seq().len() as i128),

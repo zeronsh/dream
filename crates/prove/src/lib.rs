@@ -109,6 +109,10 @@ impl<'p> Prover<'p> {
         if body.ensures.is_empty() {
             return;
         }
+        if !shared::simple(body, body.value.0) {
+            out.diags.push(Diag::error("E0708", sh.p.defs[def].span, format!("cannot prove what `{}` promises", sh.p.defs[def].name)).note("a ghost function with `ensures` is one expression: no loops, assignments or early exits"));
+            return;
+        }
         let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
         x.ghost();
         let Exec { tree, mut loops, obligations, expected, scenes, .. } = x;

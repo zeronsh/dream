@@ -96,29 +96,29 @@ impl<'p> Ops<'p> {
                 self.slice(v, lo, hi, n)
             }
             ExprKind::Adt { variant, fields, base } => {
-                let vals: Vec<(u32, T)> = b.field_inits[fields].iter().map(|f| (f.field, self.eval(fr, f.value))).collect();
+                let vals: Vec<(u32, T)> = b.field_inits[fields].iter().map(|f| (f.field, self.element_of(fr, f.value))).collect();
                 let base = if base.is_some() { Some(self.eval(fr, base)) } else { None };
                 self.build(ty, variant, &vals, base)
             }
             ExprKind::Tuple(l) => {
-                let v: Vec<T> = b.expr_lists[l].iter().map(|x| self.eval(fr, *x)).collect();
+                let v: Vec<T> = b.expr_lists[l].iter().map(|x| self.element_of(fr, *x)).collect();
                 self.ar.mk(0, 1, &v)
             }
             ExprKind::Array(l) | ExprKind::VecLit(l) => {
-                let v: Vec<T> = b.expr_lists[l].iter().map(|x| self.eval(fr, *x)).collect();
+                let v: Vec<T> = b.expr_lists[l].iter().map(|x| self.element_of(fr, *x)).collect();
                 self.sequence(&v, ty)
             }
             ExprKind::Repeat(a, n) => {
-                let v = self.eval(fr, a);
+                let v = self.element_of(fr, a);
                 let n = self.const_ty(fr.subst(n));
                 self.repeat(v, n, ty)
             }
             ExprKind::VecRepeat(a, n) => {
-                let (v, n) = (self.eval(fr, a), self.eval(fr, n));
+                let (v, n) = (self.element_of(fr, a), self.eval(fr, n));
                 self.repeat(v, n, ty)
             }
             ExprKind::Range { lo, hi, .. } => {
-                let v = [self.eval(fr, lo), self.eval(fr, hi)];
+                let v = [self.element_of(fr, lo), self.element_of(fr, hi)];
                 self.ar.mk(0, 1, &v)
             }
             ExprKind::Call { callee, args, .. } => {
@@ -227,6 +227,10 @@ impl<'p> Ops<'p> {
             ExprKind::Comptime(a) => self.eval(fr, a),
             _ => self.fresh(ty, sym::EMPTY),
         }
+    }
+    fn element_of(&mut self, fr: &mut Frame<'p>, e: ExprId) -> T {
+        let v = self.eval(fr, e);
+        self.stored(v, fr.ty(e), fr.math)
     }
     fn quantify(&mut self, vars: &[T], body: T) -> T {
         if self.ar.op(body) == Op::Forall && vars.len() == 1 {
@@ -443,18 +447,29 @@ impl<'p> Ops<'p> {
                     let x = self.fresh(fr.subst(b.pats[*p].ty), sym::EMPTY);
                     self.pattern(fr, *p, x, None);
                 }
-                self.ar.sym(K::BOOL, sym::EMPTY)
+                self.fresh(Ty::BOOL, sym::EMPTY)
             }
             PatKind::Or(l) => {
                 let mut arms: Vec<(T, Vec<(LocalId, T)>)> = vec![];
+                let mut lent: Vec<(LocalId, Place)> = vec![];
                 for p in &b.pat_lists[l] {
                     let c = self.pattern(fr, *p, v, place);
                     let mut bound = vec![];
                     crate::visit::pat_nodes(b, *p, &mut |q| {
-                        if let PatKind::Bind { local, .. } = b.pats[q].kind
-                            && b.locals[local].kind != LocalKind::MutBorrow
-                        {
-                            bound.push((local, fr.env[local.0 as usize]));
+                        let PatKind::Bind { local, .. } = b.pats[q].kind else { return };
+                        match place {
+                            Some(within) if b.locals[local].kind == LocalKind::MutBorrow => {
+                                let at = fr.alias[&local].clone();
+                                match lent.iter().find(|x| x.0 == local) {
+                                    None => lent.push((local, at)),
+                                    Some(x) if x.1 == at => {}
+                                    Some(_) => {
+                                        let k = self.kind(fr.local_ty(local));
+                                        fr.alias.insert(local, within.then(Proj::Somewhere(k)));
+                                    }
+                                }
+                            }
+                            _ => bound.push((local, fr.env[local.0 as usize])),
                         }
                     });
                     arms.push((c, bound));

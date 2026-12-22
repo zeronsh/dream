@@ -234,3 +234,53 @@ fn main() {
     var ys: [usize; 2] = [1, 2]
     guessed_in_an_earlier_loop(mut xs, mut ys, 1)
 }
+
+law holds_for_bytes {
+    any a: u8
+    a <= 255
+}
+
+fn lawful_only_for_bytes(x: u8, y: u8) {
+    assert x + y <= 255 by holds_for_bytes(x + y)
+}
+
+ghost fn small(a: u8) -> bool
+    ensures a <= 255
+{
+    if a == 0 { true } else { small(a - 1) }
+}
+
+fn promised_only_for_bytes(x: u8, y: u8) {
+    assert small(x + y) || !small(x + y)
+    assert x + y <= 255
+}
+
+struct Byte { a: u8 }
+
+ghost fn grown(n: usize) -> Byte {
+    if n == 0 { Byte { a: 255 } } else { Byte { a: grown(n - 1).a + 1 } }
+}
+
+fn stored_out_of_range() {
+    assert grown(1).a - 1 == 255
+}
+
+ghost fn counted(n: usize) -> usize
+    ensures result == 0
+{
+    var i = 0
+    while i < n { i += 1 }
+    i
+}
+
+fn lent_and_changed_later(mut i: usize, k: usize) -> usize
+    requires i < 4
+{
+    i = k
+    i
+}
+
+fn changed_by_a_later_argument() -> usize {
+    var i = 0
+    lent_and_changed_later(mut i, { i = 9; 1 })
+}

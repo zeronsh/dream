@@ -1,0 +1,20 @@
+enum E {
+    A(i64)
+    B(bool)
+    C
+}
+@noinline
+fn f(mut e: E, xs: [i64; 4]) -> i64 {
+    match mut e { A(mut x) => x = 5, _ => {} }
+    if e is B(b) { if b { 1 } else { 2 } } else { 3 }
+}
+@noinline
+fn g() -> i64 {
+    var e = E.C
+    match mut e { A(mut x) => x = 5, _ => {} }
+    if e is A(n) { n } else { 3 }
+}
+fn main() needs Out {
+    var e = E.B(true)
+    Out.println("{f(mut e, [1,2,3,4])} {g()}")
+}

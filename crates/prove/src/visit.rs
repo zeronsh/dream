@@ -184,6 +184,22 @@ fn fixed_length(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Slice(_) | TyKind::Array(..))
 }
 
+pub fn distinct(changes: impl IntoIterator<Item = (LocalId, Change)>) -> Vec<(LocalId, Change)> {
+    let mut v: Vec<(LocalId, Change)> = vec![];
+    for (l, c) in changes {
+        match v.iter().position(|x| x.0 == l) {
+            None => v.push((l, c)),
+            Some(_) if v.iter().any(|x| x.0 == l && (x.1 == c || x.1 == Change::Whole)) => {}
+            Some(_) if matches!(c, Change::Field(_)) && v.iter().filter(|x| x.0 == l).all(|x| matches!(x.1, Change::Field(_))) => v.push((l, c)),
+            Some(_) => {
+                v.retain(|x| x.0 != l);
+                v.push((l, Change::Whole));
+            }
+        }
+    }
+    v
+}
+
 impl Changes {
     pub fn collect(b: &Body, root: ExprId) -> Changes {
         let mut c = Changes::default();
@@ -199,19 +215,7 @@ impl Changes {
         self.summary(a, z)
     }
     fn summary(&self, a: u32, z: u32) -> Vec<(LocalId, Change)> {
-        let mut v: Vec<(LocalId, Change)> = vec![];
-        for &(l, c) in &self.log[a as usize..z as usize] {
-            match v.iter().position(|x| x.0 == l) {
-                None => v.push((l, c)),
-                Some(_) if v.iter().any(|x| x.0 == l && (x.1 == c || x.1 == Change::Whole)) => {}
-                Some(_) if matches!(c, Change::Field(_)) && v.iter().filter(|x| x.0 == l).all(|x| matches!(x.1, Change::Field(_))) => v.push((l, c)),
-                Some(_) => {
-                    v.retain(|x| x.0 != l);
-                    v.push((l, Change::Whole));
-                }
-            }
-        }
-        v
+        distinct(self.log[a as usize..z as usize].iter().copied())
     }
     fn note(&mut self, b: &Body, place: ExprId, whole_view: bool) {
         let Some((l, c)) = place_root(b, place) else { return };
@@ -254,8 +258,18 @@ impl Changes {
             ExprKind::Closure(c) => {
                 for x in &b.closures[c].captures {
                     if x.mode == Mode::Mut {
-                        self.log.push(self.resolve(x.local, Change::Whole));
+                        let c = if matches!(b.locals[x.local].ty.kind(), TyKind::Slice(_)) { Change::Elements } else { Change::Whole };
+                        self.log.push(self.resolve(x.local, c));
                     }
+                }
+                for p in b.closures[c].params.iter().filter(|p| p.mode == Mode::Mut) {
+                    pat_nodes(b, p.pat, &mut |q| {
+                        if let PatKind::Bind { local, .. } = b.pats[q].kind
+                            && b.locals[local].kind == LocalKind::MutBorrow
+                        {
+                            self.borrowed.insert(local, (p.local, Change::Whole));
+                        }
+                    });
                 }
             }
             ExprKind::Match { scrut, mode: Mode::Mut, arms } => {

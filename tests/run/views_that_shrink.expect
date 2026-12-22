@@ -1,0 +1,6 @@
+== exit 101
+== stderr panic: index out of bounds at
+== stderr views_that_shrink.dream:16:
+== stdout
+104
+6

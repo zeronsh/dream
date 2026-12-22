@@ -1,0 +1,26 @@
+struct Cursor { rest: [i64] }
+
+@noinline
+fn in_a_variable(text: str, at: usize) -> u8 {
+    var s = text
+    let n = s.len
+    while s.len > 2 { s = s[1..] }
+    if at < n { s[at] } else { 0 }
+}
+
+@noinline
+fn in_a_field(xs: [i64], at: usize) -> i64 {
+    var c = Cursor { rest: xs }
+    let n = c.rest.len
+    while c.rest.len > 2 { c.rest = c.rest[1..] }
+    if at < n { c.rest[at] } else { 0 }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len - args.len
+    Out.println("{in_a_variable("abcdefgh", n + 1)}")
+    Out.println("{in_a_field([1, 2, 3, 4, 5, 6], n + 1)}")
+    Out.println("{in_a_field([1, 2, 3, 4, 5, 6], n + 5)}")
+}

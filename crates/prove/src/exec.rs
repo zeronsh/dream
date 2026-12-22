@@ -3,7 +3,7 @@ use crate::infer::growth;
 use crate::ops::{Frame, Need, Ops, Place, Proj};
 use crate::shared::Source;
 use crate::term::{Arena, INF, K, Op, Sort, T};
-use crate::visit::{Change, Changes, pat_nodes};
+use crate::visit::{Change, Changes, distinct, pat_nodes};
 use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::*;
@@ -322,11 +322,14 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.o.put(cur, &[Proj::VecSeq(k)], new)
             }
             Change::Elements if self.o.ar.is_seq(cur) => self.same_length(cur),
-            Change::Elements => self.like(cur, t, name),
+            Change::Elements => self.o.fresh(t, name),
         }
     }
     fn like(&mut self, cur: T, t: Ty, name: Symbol) -> T {
-        if self.o.ar.is_seq(cur) { self.same_length(cur) } else { self.o.fresh(t, name) }
+        if self.o.ar.is_seq(cur) && matches!(self.o.bare(t).kind(), TyKind::Array(..)) { self.same_length(cur) } else { self.o.fresh(t, name) }
+    }
+    fn lent(&self, t: Ty) -> Change {
+        if matches!(self.o.bare(t).kind(), TyKind::Slice(_)) { Change::Elements } else { Change::Whole }
     }
     fn same_length(&mut self, old: T) -> T {
         let k = self.o.ar.node(old).k;
@@ -415,7 +418,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let p = self.place(a)?;
                 Some(p.then(Proj::VecSeq(self.o.vec_kind(self.fr.ty(a)))))
             }
-            ExprKind::Coerce(Coercion::StringToStr, a) => Some(self.place(a)?.then(Proj::Field { variant: 0, i: 0, n: 1, k: K::VAL }).then(Proj::VecSeq(K::STR))),
+            ExprKind::Coerce(Coercion::StringToStr, a) => Some(self.place(a)?.then(Proj::Field { variant: 0, i: 0, k: K::VAL }).then(Proj::VecSeq(K::STR))),
             _ => None,
         }
     }
@@ -580,29 +583,29 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.o.slice(v, l, h, n)
             }
             ExprKind::Adt { variant, fields, base } => {
-                let mut vals = vec![];
+                let (mut vals, mut lent) = (vec![], vec![]);
                 for f in &b.field_inits[fields] {
-                    if f.mode == Mode::Mut {
-                        let p = self.place(f.value);
-                        if self.dead {
-                            return JUNK;
-                        }
-                        let v = match &p {
-                            Some(p) => self.o.read(&self.fr, p),
-                            None => ev!(self, f.value),
-                        };
-                        vals.push((f.field, v));
-                        if let Some(p) = p {
-                            let t = self.fr.ty(f.value);
-                            let n = self.changed(v, t, Change::Whole, sym::EMPTY);
-                            self.o.write(&mut self.fr, &p, n);
-                            self.flush();
-                        }
-                    } else {
-                        vals.push((f.field, ev!(self, f.value)));
+                    let place = if f.mode == Mode::Mut { self.place(f.value) } else { None };
+                    if self.dead {
+                        return JUNK;
                     }
+                    let v = match place {
+                        Some(p) => {
+                            lent.push((vals.len(), p, self.fr.ty(f.value)));
+                            JUNK
+                        }
+                        None => ev!(self, f.value),
+                    };
+                    vals.push((f.field, v));
                 }
                 let base = if base.is_some() { Some(ev!(self, base)) } else { None };
+                for (i, p, t) in lent {
+                    let v = self.o.read(&self.fr, &p);
+                    vals[i].1 = v;
+                    let n = self.changed(v, t, self.lent(t), sym::EMPTY);
+                    self.o.write(&mut self.fr, &p, n);
+                    self.flush();
+                }
                 let r = self.o.build(ty, variant, &vals, base);
                 self.flush();
                 r
@@ -1049,12 +1052,17 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             return;
         }
+        if self.o.sh.p.fns.get(&def).is_none_or(|s| s.flavor != FnFlavor::Ghost) {
+            return self.oblige(Arena::FALSE, Why::Unsupported(span, "a lemma is a call of a law or a ghost function"));
+        }
         for s in self.o.sh.contracts(def, targs) {
             for (c, clause) in self.clauses(&s, &vals, &s.body.requires) {
                 self.oblige(c, Why::Requires { call: span, clause, callee: def });
                 self.assume(c);
             }
+            let fits = self.o.fits(s.body, targs, &vals);
             for (c, _) in self.clauses(&s, &vals, &s.body.ensures) {
+                let c = self.o.ar.implies(fits, c);
                 self.assume(c);
             }
         }
@@ -1064,9 +1072,11 @@ impl<'a, 'p> Exec<'a, 'p> {
         let cl = &self.fr.body.closures[c];
         self.flush();
         let (base, mark) = (self.at, self.fr.log.len());
-        let captured: Vec<LocalId> = cl.captures.iter().filter(|x| x.mode == Mode::Mut).map(|x| x.local).collect();
-        for l in &captured {
-            self.havoc(*l, Change::Whole);
+        let inside = Changes::within(self.fr.body, cl.body);
+        let replaced = |l: LocalId| inside.contains(&(l, Change::Whole));
+        let captured: Vec<(LocalId, Change)> = cl.captures.iter().filter(|x| x.mode == Mode::Mut).map(|x| (x.local, if replaced(x.local) { Change::Whole } else { self.lent(self.fr.local_ty(x.local)) })).collect();
+        for &(l, c) in &captured {
+            self.havoc(l, c);
         }
         for p in &cl.params {
             let v = self.o.fresh(self.fr.local_ty(p.local), self.fr.body.locals[p.local].name);
@@ -1089,8 +1099,8 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.dead = false;
         self.undo(mark);
         self.at = base;
-        for l in captured {
-            self.havoc(l, Change::Whole);
+        for (l, c) in captured {
+            self.havoc(l, c);
         }
         self.o.ar.sym(K::VAL, sym::EMPTY)
     }
@@ -1134,12 +1144,15 @@ impl<'a, 'p> Exec<'a, 'p> {
                     return JUNK;
                 }
                 if let Some(p) = p {
-                    vals.push(self.o.read(&self.fr, &p));
+                    vals.push(JUNK);
                     outs.push((i, p, t));
                     continue;
                 }
             }
             vals.push(ev!(self, a.value));
+        }
+        for (i, p, _) in &outs {
+            vals[*i] = self.o.read(&self.fr, p);
         }
         self.flush();
         let p = self.o.sh.p;
@@ -1173,7 +1186,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         for (i, pl, t) in &outs {
             let n = match model.as_ref().and_then(|m| m.0) {
                 Some(v) if *i == 0 => v,
-                _ => self.changed(vals[*i], *t, Change::Whole, self.o.ar.hint(vals[*i]).unwrap_or(sym::EMPTY)),
+                _ => self.changed(vals[*i], *t, self.lent(*t), self.o.ar.hint(vals[*i]).unwrap_or(sym::EMPTY)),
             };
             vals[*i] = n;
             self.o.write(&mut self.fr, pl, n);
@@ -1217,7 +1230,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         if ty.any(&mut |x| matches!(x.kind(), TyKind::MutRef(_))) {
             for (i, pl, t) in outs {
                 let within = self.o.is_vec(t);
-                let n = self.changed(vals[i], t, if within { Change::Elements } else { Change::Whole }, self.o.ar.hint(vals[i]).unwrap_or(sym::EMPTY));
+                let n = self.changed(vals[i], t, if within { Change::Elements } else { self.lent(t) }, self.o.ar.hint(vals[i]).unwrap_or(sym::EMPTY));
                 self.o.write(&mut self.fr, &pl, n);
             }
             self.flush();
@@ -1523,7 +1536,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             Some(c) => c,
             None => Changes::collect(b, b.value.0),
         };
-        let changed = changes.of(e);
+        let changed: Vec<(LocalId, Change)> = changes.of(e).into_iter().map(|(l, c)| self.fr.alias.get(&l).map_or((l, c), |p| (p.root, Change::Whole))).collect();
         self.changes = Some(changes);
         let spec;
         let mut iter = None;
@@ -1584,7 +1597,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.undo(mark);
         let outer = self.fr.log.len();
         let mut cells = vec![];
-        for (l, c) in changed {
+        for (l, c) in distinct(changed) {
             if self.fr.env[l.0 as usize].is_none() {
                 continue;
             }

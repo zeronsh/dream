@@ -115,11 +115,11 @@ pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
             if let ExprKind::Call { callee, .. } = x.kind {
                 let other = match callee {
                     Callee::Fn { def: d, .. } if d == def => continue,
-                    Callee::Fn { def: d, .. } => d,
-                    Callee::Trait { method, args, .. } => dream_sema::resolve::resolve_method(sh.p, method, args).map_or(method, |x| x.0),
+                    Callee::Fn { def: d, .. } => vec![d],
+                    Callee::Trait { method, args, .. } => sh.may_run(method, args),
                     _ => return false,
                 };
-                if sh.reaches(other, def) {
+                if other.iter().any(|d| sh.reaches(*d, def)) {
                     return false;
                 }
             }
@@ -201,6 +201,7 @@ pub fn statement<'p>(o: &mut Ops<'p>, def: DefId, targs: Tys, vals: &[T]) -> Opt
         fr.env[l.0 as usize] = *v;
     }
     let ExprKind::Block { stmts, .. } = b.exprs[b.value.0].kind else { return None };
+    let fits = o.fits(b, targs, vals);
     let mut all = vec![];
     for s in &b.stmts[stmts] {
         match s.kind {
@@ -215,7 +216,8 @@ pub fn statement<'p>(o: &mut Ops<'p>, def: DefId, targs: Tys, vals: &[T]) -> Opt
             _ => {}
         }
     }
-    Some(o.ar.and(&all))
+    let all = o.ar.and(&all);
+    Some(o.ar.implies(fits, all))
 }
 
 pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<Failure>, Vec<LawShape>, Vec<Scene>, Vec<Assumption>) {

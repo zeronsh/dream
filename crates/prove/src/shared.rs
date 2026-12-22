@@ -169,6 +169,21 @@ impl<'p> Shared<'p> {
         let named = self.is_std(def) || matches!(self.p.defs[def].name.as_str(), "eq" | "cmp");
         if let (ImplOf::Trait(t), true) = (im.of, named) { Some((t.def, im)) } else { None }
     }
+    pub fn may_run(&self, method: DefId, args: Tys) -> Vec<DefId> {
+        let trait_ = self.p.defs[method].parent;
+        if !args[0].has(flags::PARAM)
+            && let Some((def, _)) = dream_sema::resolve::resolve_method(self.p, method, args)
+        {
+            return vec![def];
+        }
+        if [self.ids.eq, self.ids.ord].contains(&trait_) {
+            return vec![];
+        }
+        let name = self.p.defs[method].name;
+        let mut all: Vec<DefId> = self.p.impls_of_trait.get(&trait_).into_iter().flatten().filter_map(|i| self.p.impls[i].methods.get(&name).copied()).collect();
+        all.extend(self.p.fns.get(&method).filter(|s| s.has_body).map(|_| method));
+        all
+    }
     pub fn reaches(&self, from: DefId, to: DefId) -> bool {
         let mut seen = FxHashSet::default();
         let mut stack = vec![from];
@@ -183,7 +198,7 @@ impl<'p> Shared<'p> {
                 if let ExprKind::Call { callee, .. } = e.kind {
                     match callee {
                         Callee::Fn { def, .. } => stack.push(def),
-                        Callee::Trait { method, args, .. } => stack.push(dream_sema::resolve::resolve_method(self.p, method, args).map_or(method, |x| x.0)),
+                        Callee::Trait { method, args, .. } => stack.extend(self.may_run(method, args)),
                         _ => {}
                     }
                 }
@@ -240,14 +255,13 @@ impl Reach<'_, '_> {
                         self.recursive |= def == self.target;
                         self.visit(def);
                     }
-                    Callee::Trait { method, self_ty, args } => {
-                        if let Some((def, _)) = Some(self_ty).filter(|t| !t.has(flags::PARAM)).and_then(|_| dream_sema::resolve::resolve_method(self.sh.p, method, args)) {
+                    Callee::Trait { method, args, .. } => {
+                        for def in self.sh.may_run(method, args) {
                             self.recursive |= def == self.target;
                             self.visit(def);
                         }
                     }
-                    Callee::Service { .. } => self.deterministic = false,
-                    Callee::Value(_) => {}
+                    Callee::Service { .. } | Callee::Value(_) => self.deterministic = false,
                 },
                 ExprKind::Intrinsic { op, .. } => self.deterministic &= steady(op),
                 _ => {}
@@ -256,7 +270,7 @@ impl Reach<'_, '_> {
     }
 }
 
-fn simple(b: &Body, e: ExprId) -> bool {
+pub fn simple(b: &Body, e: ExprId) -> bool {
     let ok = match b.exprs[e].kind {
         ExprKind::Loop { .. }
         | ExprKind::While { .. }

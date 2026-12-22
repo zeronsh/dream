@@ -38,3 +38,10 @@
 224: E0704 cannot prove this law
 227: law open
 229: E0704 cannot prove this law
+238: law proven
+244: open assert
+255: open assert
+265: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+265: open assert
+268: E0708 cannot prove what `counted` promises
+285: E0700 cannot prove what `lent_and_changed_later` requires

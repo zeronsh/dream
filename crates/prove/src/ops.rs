@@ -13,12 +13,13 @@ pub enum Key {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Proj {
-    Field { variant: u32, i: u32, n: u32, k: K },
+    Field { variant: u32, i: u32, k: K },
     VecSeq(K),
     VecLen(K),
     VecRep(u32, K),
     Index(T),
     Sub(T, T),
+    Somewhere(K),
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Place {
@@ -168,7 +169,12 @@ impl<'p> Ops<'p> {
     }
     pub fn fresh(&mut self, t: Ty, hint: Symbol) -> T {
         let k = self.kind(t);
-        let s = self.ar.sym(k, hint);
+        let s = if self.bound.is_empty() {
+            self.ar.sym(k, hint)
+        } else {
+            let (id, bound) = (Ty::const_int(self.ar.len() as i128), self.bound.clone());
+            self.app(Key::Prim("unknown", id), &bound, k)
+        };
         self.array_len(s, t);
         s
     }
@@ -282,7 +288,7 @@ impl<'p> Ops<'p> {
             return if i == 1 { Proj::VecLen(k) } else { Proj::VecRep(i, self.kind(ft)) };
         }
         let k = self.kind(ft);
-        Proj::Field { variant, i, n: self.field_count(t, variant), k }
+        Proj::Field { variant, i, k }
     }
     pub fn get(&mut self, v: T, p: Proj) -> T {
         match p {
@@ -298,6 +304,7 @@ impl<'p> Ops<'p> {
             }
             Proj::Index(i) => self.element(v, i),
             Proj::Sub(a, b) => self.ar.sub_seq(v, a, b),
+            Proj::Somewhere(k) => self.ar.sym(k, sym::EMPTY),
         }
     }
     pub fn element(&mut self, s: T, i: T) -> T {
@@ -310,27 +317,27 @@ impl<'p> Ops<'p> {
     pub fn put(&mut self, v: T, p: &[Proj], new: T) -> T {
         let Some((&first, rest)) = p.split_first() else { return new };
         match first {
-            Proj::Field { i, n, .. } => {
+            Proj::Field { variant, i, .. } => {
                 let old = if rest.is_empty() { new } else { self.get(v, first) };
                 let x = self.put(old, rest, new);
-                self.ar.upd(i, n, v, x)
+                self.ar.upd(variant, i, v, x)
             }
             Proj::VecSeq(_) => {
                 let old = if rest.is_empty() { new } else { self.get(v, first) };
                 let x = self.put(old, rest, new);
-                self.ar.upd(0, 2, v, x)
+                self.ar.upd(0, 0, v, x)
             }
             Proj::VecLen(k) => {
                 let s = self.ar.sym(k, sym::EMPTY);
                 let l = self.ar.seq_len(s);
                 let f = self.ar.eq(l, new);
                 self.fact(f);
-                self.ar.upd(0, 2, v, s)
+                self.ar.upd(0, 0, v, s)
             }
             Proj::VecRep(i, _) => {
                 let r = self.ar.fld(0, 1, v, K::VAL);
-                let r = self.ar.upd(i, 3, r, new);
-                self.ar.upd(1, 2, v, r)
+                let r = self.ar.upd(0, i, r, new);
+                self.ar.upd(0, 1, v, r)
             }
             Proj::Index(i) => {
                 let old = if rest.is_empty() { new } else { self.get(v, first) };
@@ -344,6 +351,16 @@ impl<'p> Ops<'p> {
                 let (pre, post) = (self.ar.sub_seq(v, z, a), self.ar.sub_seq(v, b, n));
                 let y = self.ar.cat(x, post);
                 self.ar.cat(pre, y)
+            }
+            Proj::Somewhere(_) => {
+                let k = self.ar.node(v).k;
+                let changed = self.ar.sym(k, sym::EMPTY);
+                if self.ar.is_seq(v) {
+                    let (n, m) = (self.ar.seq_len(changed), self.ar.seq_len(v));
+                    let same = self.ar.eq(n, m);
+                    self.fact(same);
+                }
+                changed
             }
         }
     }
@@ -390,6 +407,27 @@ impl<'p> Ops<'p> {
         let (l, h) = (self.ar.int(lo), self.ar.int(hi));
         let (a, b) = (self.ar.le(l, v), self.ar.le(v, h));
         self.ar.and(&[a, b])
+    }
+
+    pub fn fits(&mut self, b: &Body, targs: Tys, args: &[T]) -> T {
+        let mut all = vec![];
+        for (l, a) in b.params.iter().zip(args) {
+            let t = b.locals[*l].ty;
+            if let TyKind::Int(i) = self.bare(if targs.is_empty() { t } else { t.subst(targs) }).kind() {
+                all.push(self.in_range(i, *a));
+            }
+        }
+        self.ar.and(&all)
+    }
+    pub fn stored(&mut self, v: T, t: Ty, math: bool) -> T {
+        let TyKind::Int(i) = self.bare(t).kind() else { return v };
+        let ok = if math { self.in_range(i, v) } else { Arena::TRUE };
+        if ok == Arena::TRUE {
+            return v;
+        }
+        let k = self.kind(t);
+        let other = self.app(Key::Prim("beyond", t), &[v], k);
+        self.ar.ite(ok, v, other)
     }
 
     pub fn unary(&mut self, op: UnOp, ov: Overflow, a: T, t: Ty, math: bool) -> T {
@@ -831,6 +869,8 @@ impl<'p> Ops<'p> {
             self.needs = needs;
             self.depth -= 1;
             let (r, e) = (self.ar.and(&r), self.ar.and(&e));
+            let fits = self.fits(s.body, s.targs, args);
+            let e = self.ar.implies(fits, e);
             all.push(self.ar.implies(r, e));
         }
         self.ar.and(&all)

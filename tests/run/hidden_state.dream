@@ -1,0 +1,43 @@
+use std.sync.Atomic
+
+trait Source { fn get(self) -> usize }
+
+struct Cell { a: Atomic<usize> }
+
+impl Source for Cell { fn get(self) -> usize { self.a.load() } }
+
+struct Held { f: move fn() -> usize }
+
+@noinline
+fn read<T: Source>(t: T) -> usize { t.get() }
+
+@noinline
+fn called(h: Held) -> usize { (h.f)() }
+
+@noinline
+fn through_a_trait(c: Cell, xs: [i64; 4]) -> i64 {
+    if read(c) < 4 {
+        c.a.store(1000)
+        if read(c) == 1000 { return -1 }
+        return xs[read(c)]
+    }
+    0
+}
+
+@noinline
+fn through_a_callback(h: Held, a: Atomic<usize>, xs: [i64; 4]) -> i64 {
+    if called(h) < 4 {
+        a.store(1000000)
+        return xs[called(h)]
+    }
+    0
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{through_a_trait(Cell { a: Atomic(1) }, [1, 2, 3, 4])}")
+    let a = Atomic<usize>(1)
+    let v: view Atomic<usize> = a
+    Out.println("{through_a_callback(Held { f: move { v.load() } }, a, [1, 2, 3, 4])}")
+}

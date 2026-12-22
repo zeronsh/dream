@@ -124,7 +124,7 @@ impl Gen {
             }
             1 => {
                 let (x, v, i) = (self.structure(d - 1), self.int(d - 1), self.r.below(2) as u32);
-                self.ar.upd(i, 2, x, v)
+                self.ar.upd(0, i, x, v)
             }
             _ => {
                 let (c, a, b) = (self.formula(d - 1), self.structure(d - 1), self.structure(d - 1));
