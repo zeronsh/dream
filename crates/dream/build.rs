@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const LOADED_WHEN_MENTIONED: [&str; 8] = ["std.derive", "std.float", "std.json", "std.map", "std.math", "std.os", "std.rand", "std.sort"];
+const LOADED_WHEN_MENTIONED: [&str; 10] = ["std.derive", "std.float", "std.json", "std.map", "std.math", "std.os", "std.rand", "std.sort", "std.task", "std.thread"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
 
 struct Module {
@@ -76,13 +76,14 @@ fn callable_without(own: &[&str], ast: &Ast, items: List<ItemId>) -> Vec<&'stati
 fn reachable_without_an_import(m: &Module) -> Option<Vec<&'static str>> {
     let ast = &m.ast;
     let own: Vec<&str> = ast.root.iter().filter(|i| matches!(ast.items[**i].kind, ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::Trait { .. })).map(|i| ast.items[*i].name.sym.as_str()).collect();
+    let mentions_own = |item: ItemId, ty: TyId| ast.tys[ty].span.lo < ast.tys[ty].span.hi && ast.tokens[ast.items[item].tokens.range()].iter().any(|t| t.kind == TokenKind::Ident && (ast.tys[ty].span.lo..ast.tys[ty].span.hi).contains(&t.lo) && own.contains(&t.sym().as_str()));
     let is_own = |ty: TyId| head(ast, ty).is_some_and(|h| own.contains(&h));
     let mut found = vec![];
     for i in &ast.root {
         match ast.items[*i].kind {
             ItemKind::Trait { items, .. } => found.extend(callable_without(&own, ast, items)),
             ItemKind::Impl { of, ty, items, .. } if of.is_none() && !is_own(ty) => found.extend(callable_without(&own, ast, items)),
-            ItemKind::Impl { of, ty, .. } if of.is_some() && !is_own(of) && !is_own(ty) => {
+            ItemKind::Impl { of, ty, .. } if of.is_some() && !mentions_own(*i, of) && !is_own(ty) => {
                 let float = head(ast, ty).filter(|h| FLOATS.contains(h))?;
                 found.push(float);
             }

@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn prelude_modules_load_when_something_of_theirs_is_mentioned() {
-        assert_eq!(OPTIONAL.len(), 8, "a module that was optional can now be reached without being mentioned");
+        assert_eq!(OPTIONAL.len(), 10, "a module that was optional can now be reached without being mentioned");
         let hello = std_modules("fn main() { print(\"hi\") }", false);
         assert!(OPTIONAL.iter().all(|m| !hello.contains(&m.to_string())), "{hello:?}");
         assert!(["std.prelude", "std.str", "std.fmt"].iter().all(|m| hello.contains(&m.to_string())), "{hello:?}");
@@ -331,6 +331,8 @@ mod tests {
             ("x.to_json()", "std.json"),
             ("Fs.read(p)", "std.os"),
             ("Rand.u64()", "std.rand"),
+            ("Io.yield()", "std.task"),
+            ("xs.par_map(f)", "std.thread"),
         ] {
             let loaded = std_modules(&format!("fn main() {{ {text} }}"), false);
             assert!(loaded.contains(&module.to_string()), "{text}: {loaded:?}");
