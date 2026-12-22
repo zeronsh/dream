@@ -12,6 +12,7 @@ mod fix;
 mod format;
 mod frontend;
 mod generate;
+pub mod guide;
 mod incremental;
 mod interpret;
 pub mod ir_command;

@@ -1,0 +1,11 @@
+== args 5
+== stdin
+ann 5
+bob x
+ann 7
+cy 9
+zz
+== stdout
+ann         12
+cy           9
+mean 7.00, best Total { amount: 12, name: "ann" }

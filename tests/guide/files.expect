@@ -1,0 +1,5 @@
+== args target/guide-files
+== stdout
+a.txt: 3 lines
+no such file
+0 hi None

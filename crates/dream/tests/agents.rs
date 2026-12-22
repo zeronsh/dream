@@ -109,3 +109,41 @@ fn queries_answer_where_who_and_why() {
     assert_eq!(of(&["query", "main.dream:20:19", "--json"]).matches("\"callers\":[{\"file\":\"").count(), 1);
     assert_eq!(of(&["query", "main.dream:19:9"]), "local s: Shape\n  defined at main.dream:19:9\n  uses:\n    main.dream:20:17 Out.println(s.label())\n    main.dream:21:26 Out.println(\"{middle(s.name)?}\")\n");
 }
+
+const AROUND: &str = "enum Bad { Bad }\n\nfn read(text: str) -> i64 fails Bad { fail Bad }\n\nfn around(args: [str], x: i64, f: f64, text: str, o: Option<i64>, mut xs: Vec<i64>, mut m: Map<String, i64>, mut s: String)\n    needs Alloc, In, Out, Proc\n    fails IoError, Bad\n{\n    HERE\n}\n\nfn main() needs Out { Out.print(\"\") }\n";
+
+fn judged(name: &str, programs: Vec<(String, bool)>) {
+    let dir = fresh(name);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wrong = std::sync::Mutex::new(String::new());
+    std::thread::scope(|s| {
+        let work = || {
+            while let Some((i, (text, right))) = Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).and_then(|i| Some((i, programs.get(i)?))) {
+                let file = format!("p{i}.dream");
+                std::fs::write(dir.join(&file), text).unwrap();
+                let o = dream(&dir, &["check", "--no-cache", &file]);
+                if o.status.code() != Some(if *right { 0 } else { 1 }) {
+                    *wrong.lock().unwrap() += &format!("{text}\n{}\n", stderr(&o));
+                }
+            }
+        };
+        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        all.into_iter().for_each(|t| t.join().unwrap());
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn habits_of_other_languages_are_errors_and_what_the_guide_shows_instead_is_right() {
+    let mut programs = vec![];
+    for h in dream::guide::ITEMS {
+        let main = if h.right.starts_with("fn main") { "" } else { "fn main() needs Out { Out.print(\"\") }\n" };
+        programs.push((format!("enum Bad {{ Bad }}\n\n{}\n\n{main}", h.right), true));
+    }
+    for h in dream::guide::STATEMENTS {
+        programs.push((AROUND.replace("HERE", h.right), true));
+        programs.push((AROUND.replace("HERE", h.wrong), false));
+    }
+    judged("habits", programs);
+}

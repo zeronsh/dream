@@ -1,0 +1,53 @@
+fn clamp(x: i32, low: i32, high: i32) -> i32
+    requires low <= high
+    ensures low <= result && result <= high
+{
+    max(low, min(x, high))
+}
+
+fn index_of(xs: [i32], wanted: i32) -> usize?
+    ensures result is Some(i) implies i < xs.len && xs[i] == wanted
+{
+    for i in 0..xs.len
+        invariant forall j in 0..i: xs[j] != wanted
+    {
+        if xs[i] == wanted { return Some(i) }
+    }
+    None
+}
+
+fn sum_to(n: u32) -> u64
+    requires n <= 1000
+{
+    var total = 0u64
+    var i = 0u32
+    while i < n
+        invariant i <= n && total <= i as u64 * 1000
+        decreases n - i
+    {
+        i += 1
+        total += i as u64
+    }
+    total
+}
+
+fn halves(n: usize) -> (usize, usize)
+    ensures result.0 + result.1 == n
+{
+    let a = n / 2
+    assert a <= n
+    (a, n - a)
+}
+
+law clamp_keeps_order {
+    any a: i32, b: i32
+    a <= b implies clamp(a, 0, 9) <= clamp(b, 0, 9)
+}
+
+fn main(args: [str])
+    needs Out
+{
+    Out.println("{clamp(12, 0, 9)} {index_of([4, 5], 5):?} {halves(7):?}")
+    let n = args.len as u32
+    if n <= 1000 { Out.println("{sum_to(n)}") }
+}

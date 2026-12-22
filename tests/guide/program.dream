@@ -1,0 +1,65 @@
+enum LineError {
+    NoAmount
+    BadAmount { text: str }
+}
+
+impl Display for LineError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NoAmount => out.write("no amount")
+            BadAmount { text } => out.write("bad amount {text:?}")
+        }
+    }
+}
+
+@derive(Eq, Ord, Debug)
+struct Total {
+    amount: i64 = 0
+    name: str
+}
+
+struct Stats {
+    count: usize = 0
+    seen: Vec<i64> = []
+}
+
+impl Stats {
+    fn add(mut self, amount: i64)
+        needs Alloc
+    {
+        self.count += 1
+        self.seen.push(amount)
+    }
+    fn mean(self) -> f64 { self.seen.iter().sum() as f64 / self.count as f64 }
+}
+
+fn parse(line: str) -> (str, i64)
+    fails LineError
+{
+    let (name, text) = line.split_once(' ') else { fail NoAmount }
+    let amount = text.to_i64() else { fail BadAmount { text } }
+    (name, amount)
+}
+
+fn main(args: [str])
+    needs Alloc, In, Out, Err, Proc
+    fails IoError
+{
+    let text = In.read_all()?
+    let limit = if args.at(1) is Some(a) { a.to_usize() else { 10 } } else { 10 }
+    var stats = Stats {}
+    var totals: Map<str, i64> = Map.new()
+    for (i, line) in text.lines().enumerate() {
+        let (name, amount) = parse(line) catch { e => { Err.println("line {i + 1}: {e}"); continue } }
+        stats.add(amount)
+        totals.update(name, 0) |mut t| { t += amount }
+    }
+    if stats.count == 0 {
+        Err.println("nothing to do")
+        Proc.exit(1)
+    }
+    var order: Vec<Total> = totals.iter().map(|(name, amount)| Total { amount, name }).collect()
+    order.sort_by(|a, b| b.amount.cmp(a.amount).then(a.name.cmp(b.name)))
+    for t in order.iter().take(limit) { Out.println("{t.name:<8}{t.amount:>6}") }
+    Out.println("mean {stats.mean():.2}, best {order[0]:?}")
+}

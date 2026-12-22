@@ -1,0 +1,236 @@
+use crate::{EXIT_FAILURE, diagnostics};
+use dream_base::{Symbol, similar::Closest};
+use std::io::Write as _;
+use std::process::ExitCode;
+
+pub struct Topic {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub text: &'static str,
+    pub program: &'static str,
+    pub notes: &'static [(&'static str, &'static str)],
+}
+
+macro_rules! topic {
+    ($name:literal, $title:literal, $text:literal, $notes:expr) => {
+        Topic { name: $name, title: $title, text: $text, program: include_str!(concat!("../../../tests/guide/", $name, ".dream")), notes: &$notes }
+    };
+}
+
+const START: &str = "\
+Dream: a compiled language with explicit effects, no garbage collector and no references to annotate.
+Put a program in main.dream. Then:
+  dream run main.dream ARGS     build and run (`dream check` only looks for errors, `-O` optimizes)
+  dream fix main.dream          apply every fix the compiler is sure of; run it first when there are errors
+  dream test main.dream         run the `test` blocks
+  dream api NAME..              exact signatures of a type, service or module: `dream api Vec Map str In Fs`
+  dream api --search WORDS      find a function: `dream api --search read line`
+  dream guide TOPIC             more about one topic, listed at the end
+Do not guess names of std: ask `dream api`, one call with several names.
+
+";
+
+const RULES: &str = "\
+RULES
+- A newline ends a statement. Blocks are expressions and give their last value. `let` never changes, `var` does. No semicolons,
+  no parentheses around conditions. Comments are `// ..`. A field is read and a method called with `.`, also on types: `Vec.new()`.
+- Clauses follow the signature: `needs` lists the services a function uses (directly or through callees), `fails` its errors.
+  `dream fix` adds missing ones. Common services: Alloc (growing a Vec, String or Map), Out, Err, In, Fs, Env, Proc, Clock, Rand,
+  Net, Io (tasks). `main` may need all of these; std provides them. Services are always in scope and are called by name: `Out.println(..)`.
+- `fail E` leaves with an error. A call that can fail is handled where it stands: `f()?` passes the error on,
+  `f() else { value or return }` ignores it, `f() catch { Pattern => .., e => .. }` looks at it. `Option` takes `?` and `else` too.
+  There is no exception and no need for `Result` in signatures; `try f()` makes one.
+- Parameters are borrowed for reading. `mut` parameters may be changed, `move` parameters are taken; the caller repeats the word:
+  `change(mut xs)`, `take(move xs)`. The receiver of a method is written without it: `xs.push(1)`.
+- `str` is a view of text, `String` owns it; `[T]` is a view of a list, `Vec<T>` owns it. Owned ones are accepted where a view is
+  expected. A view cannot outlive what it points into: return `.to_string()` or `.clone()` of it instead. Numbers, `bool`, `char`, `str` and
+  structs of only such are copied; everything else moves with `move x`.
+- `\"{expr}\"` formats: `{x:?}` debug, `{x:.2}`, `{x:>8}`, `{x:08x}`; `\\{` is a brace. It is a `str` where it is used at once; ask for the
+  owned one with a type: `let s: String = \"{x}\"`.
+- Integers: a literal is `i64` unless the context says otherwise; nothing converts by itself: `x as u32`. Lengths and indices are `usize`.
+  Overflow, a bad index and division by zero stop the program with a panic. `+% -% *%` wrap, `+| -|` saturate.
+- `requires`, `ensures` and `invariant` are proven when compiling; use them only when you want a proof. `assert` is a proof too: for a run-time
+  test write `if !ok { panic(\"..\") }`, and `expect` inside a `test`.
+
+";
+
+pub struct Habit {
+    pub wrong: &'static str,
+    pub right: &'static str,
+}
+const fn habit(wrong: &'static str, right: &'static str) -> Habit {
+    Habit { wrong, right }
+}
+
+pub const ITEMS: &[Habit] = &[
+    habit("fn main() -> Result<(), E>", "fn main(args: [str]) needs Out fails IoError { Out.println(\"{args.len}\") }"),
+    habit("fn f(x: &str) -> Result<u32, Bad>", "fn f(x: str) -> u32 fails Bad { x.to_u32() else { fail Bad } }"),
+    habit("needs Out + In   fails A | B", "fn g() needs Out, In fails Bad, IoError { fail Bad }"),
+    habit("#[derive(Clone, Debug)] struct P {}", "@derive(Eq, Clone, Debug) struct P { x: i64 = 0, tags: Vec<str> = [] }"),
+];
+
+pub const STATEMENTS: &[Habit] = &[
+    habit("let mut n = 1", "var n = 1"),
+    habit("println!(\"{} {:.1}\", x, f)", "Out.println(\"{x} {f:.1}\")"),
+    habit("let s = format!(\"{x}\")", "let s: String = \"{x}\""),
+    habit("let n: i64 = text.parse()?", "let n = text.to_i64() else { return }"),
+    habit("std::env::args()", "let first = args.at(1) else { \"none\" }"),
+    habit("io::stdin().read_to_string(..)", "let input = In.read_all()?"),
+    habit("std::process::exit(1)", "Proc.exit(1)"),
+    habit("return Err(Bad)", "fail Bad"),
+    habit("match read(text) { Ok(v) => v, Err(e) => 0 }", "let v = read(text) catch { Bad => 0 }"),
+    habit("if let Some(v) = o { }", "if o is Some(v) && v > 0 { Out.println(\"{v}\") }"),
+    habit("while let Some(v) = xs.pop() { }", "while xs.pop() is Some(v) { Out.println(\"{v}\") }"),
+    habit("let c = x > 0 ? 1 : 2", "let c = if x > 0 { 1 } else { 2 }"),
+    habit("for v in xs.iter_mut() { *v += 1 }", "for mut v in mut xs { v += 1 }"),
+    habit("for i in range(3) { }", "for i in 0..3 { Out.println(\"{i}\") }"),
+    habit("xs.iter().map(|v| v * 2).collect::<Vec<_>>()", "let ys: Vec<i64> = xs.iter().map(|v| v * 2).collect()"),
+    habit("let zeros = vec![0; n]", "let zeros: Vec<u8> = [0; xs.len]"),
+    habit("xs.sort_by_key(|v| Reverse(v))", "xs.sort_by(|a, b| b.cmp(a))"),
+    habit("HashMap::new()", "var ages: Map<String, i64> = Map.new()"),
+    habit("let v = m[\"a\"]", "let v = m.get(\"a\") else { 0 }"),
+    habit("*m.entry(k).or_insert(0) += 1", "m.update(\"a\".to_string(), 0) |mut n| { n += 1 }"),
+    habit("s = s + text", "s.push_str(text)"),
+    habit("text[0] == 'a'", "if text.len > 0 && text[0] == b'a' { return }"),
+    habit("panic!(\"no {x}\")", "panic(\"no {x}\")"),
+];
+
+pub const TOPICS: &[Topic] = &[
+    topic!("types", "structs, enums, traits, generics, numbers", "\
+Variants are written without the name of their enum wherever the type is known. A `match` covers every case; its arms are separated by
+newlines or commas, and `_` stands for the rest. `T?` is `Option<T>`. A trait may have default bodies. `@derive(Eq, Ord, Hash, Clone, Debug, Default,
+Display, Json)` writes the usual ones; a struct whose parts are all copyable is copied without asking. `/` truncates toward zero.", [
+        ("Rect { w, h } if w == h", "a guard"),
+    ]),
+    topic!("effects", "services, handlers, errors", "\
+A service is a set of functions whose meaning the caller decides. `provide S = handler` sets it for the rest of the block, also for everything
+called from there: that is how tests replace the file system, the clock or the output. Handlers are structs that implement the service; a field
+`mut T` borrows a variable for that time. An error is any struct or enum. `impl From<A> for B` lets `?` turn an A into a B.
+Std has handlers for tests: std.io.{CollectOut, CollectErr}, std.os.{MemFs, TextIn, FakeEnv, FakeClock}, std.rand.Random.", [
+        ("provide Log = ToErr {}", "for the rest of `main`"),
+        ("Io(NotFound) => 2", "patterns nest"),
+        ("into: mut Vec<String>", "borrowed while it is provided"),
+    ]),
+    topic!("ownership", "borrowing, moving, views, linear values, defer", "\
+`let x = place` borrows when the type is not copyable; `let x = move place` takes. While a view of something is still used later, the thing cannot be
+changed, moved or freed: E0503 and E0505 tell which view. The usual ways out: use the view before the change, copy it (`.to_string()`, `.clone()`), or keep
+an index instead of a view. A function may return a view of its arguments, never of its locals. A struct may hold views (`text: str`); then it cannot
+outlive them. In one call an argument that is `mut` or `move` may not overlap another argument: read what is needed into a `let` first.
+A `linear` value must be used up exactly once on every path. `defer` runs its expression when the block ends, however it ends.", [
+        ("let size = longest(b.lines).len", "a number, not a view: `b` is free again"),
+        ("let lines = finish(move b)", "`b` is gone from here on"),
+        ("for mut n in mut numbers", "changes the elements in place"),
+    ]),
+    topic!("contracts", "requires, ensures, invariant, law", "\
+Contracts are proven for all inputs when compiling, never tested at run time; what cannot be proven is an error (E0700 at a call, E0701 for a result).
+`result` is the result, `old(x)` the value at entry, `implies` the arrow, `forall i in a..b: P` and `exists` speak about ranges, `sorted(xs)` and
+`permutation(a, b)` about lists. Loops need an `invariant`: what holds before every round; `decreases` shows that they end. `assert P` adds a step.
+If a `requires` cannot be proven at a call, test it with `if` before the call.", [
+        ("invariant forall j", "true at the start of every round"),
+        ("if n <= 1000", "proves the `requires` of sum_to"),
+    ]),
+    topic!("collections", "Vec, Map, Set, MinHeap, iterators, generators", "\
+`[a, b]` is an array, or a Vec where one is expected. `Map` and `Set` keep the order of insertion; std.btree has sorted ones. Methods of `[T]` also work on Vec,
+those of `str` also on String. Iterators are lazy; `collect()` makes a Vec. The elements of `for x in xs` are borrowed. A function that returns `Iter<T>`
+and contains `yield` is a generator.", [
+        ("ages.update(", "insert the start value if missing, then change it"),
+        ("xs.pop() else", "an Option with a default"),
+    ]),
+    topic!("text", "str, String, char, bytes, formatting", "\
+Text is UTF-8; `len`, indices and slices count bytes, and `text[i]` is a `u8`: compare it with `b'x'`. `chars()` gives `char`s: compare them with `'x'`.
+Conversions give an `Option`: to_i64 to_u32 to_usize to_f64. `words()` splits at white space, `lines()` at line ends, `split(p)` at a char, a str or a function.
+Formats: `{x:>8}` right, `{x:<8}` left, `{x:^8}` middle, `{x:08}` zeros, `{x:x}` hex, `{x:b}` binary, `{x:.2}` decimals, `{x:?}` debug.", [
+        ("r\"raw", "nothing is replaced in a raw string"),
+        ("let owned: String", "the type asks for an owned copy"),
+    ]),
+    topic!("files", "files, folders, arguments, environment, processes", "\
+`args[0]` is the program. Relative paths start at the current folder. `Fs.read_text` and `Fs.write_text` handle a whole file at once; `Fs.open` gives a linear `File`
+that must be closed on every path, which `defer` does. A failing `main` prints `error: ..` and exits with status 1; `Proc.exit(n)` ends at once.", [
+        ("defer Fs.close(move file)", "runs on every way out"),
+        ("e => fail e", "all other errors go on"),
+    ]),
+    topic!("concurrency", "tasks, channels, threads", "\
+Tasks of `Io` run on one thread and switch only where they wait. `Io.both` runs two things, `Io.scope` any number and ends when all have ended; the first failure cancels
+the others, which then fail with `Cancelled` where they wait. `par_map`, `par_each` and `par_change` of lists use all cores; their closures may not change captured variables.", [
+        ("Io.within(millis(5))", "None: the time was up"),
+    ]),
+    topic!("macros", "derive, JSON, compile-time code, macros", "\
+`comptime f(x)` and `const` run ordinary functions while compiling. A macro gets the tokens between its braces and returns code; `quote` builds it and `$name` or `$(expr)`
+fills in. `dream expand FILE` shows the result. Macros come last: a function is nearly always enough.", [
+        ("let p: Point = parse(", "JSON into any type that derives Json"),
+    ]),
+];
+
+pub const PROGRAM: Topic = topic!("program", "a whole program", "", [
+    ("impl Display for LineError", "how `{e}` prints it"),
+    ("amount: i64 = 0", "a default: may be left out of `Stats {}`"),
+    ("fn add(mut self", "`self` reads, `mut self` changes, `move self` takes"),
+    ("-> f64 { self", "the last expression is the result"),
+    ("line.split_once(' ') else", "an Option: the block gives a value or leaves"),
+]);
+
+const IN_OVERVIEW: &[&str] = &["collections", "text"];
+
+fn shown(t: &Topic) -> String {
+    let mut out = String::new();
+    for line in t.program.lines() {
+        out += line;
+        if let Some((_, note)) = t.notes.iter().find(|(place, note)| !note.is_empty() && line.contains(place)) {
+            out += &format!("  // {note}");
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn overview() -> String {
+    let mut out = START.to_owned() + "A WHOLE PROGRAM\n" + &shown(&PROGRAM) + "\n" + RULES + "LISTS, MAPS, ITERATORS, TEXT\n";
+    for t in TOPICS.iter().filter(|t| IN_OVERVIEW.contains(&t.name)) {
+        out += &shown(t);
+    }
+    out += "\nINSTEAD OF .. WRITE\n";
+    for h in ITEMS.iter().chain(STATEMENTS) {
+        out += &format!("{}  ==>  {}\n", h.wrong, h.right);
+    }
+    out += "\nTOPICS (`dream guide TOPIC`)\n";
+    for t in TOPICS {
+        out += &format!("  {}: {}\n", t.name, t.title);
+    }
+    out
+}
+
+pub fn run(name: Option<&str>) -> ExitCode {
+    let text = match name {
+        None => overview(),
+        Some("all") => TOPICS.iter().fold(overview(), |out, t| out + "\n" + &t.title.to_uppercase() + "\n" + t.text + "\n\n" + &shown(t)),
+        Some(name) => match TOPICS.iter().find(|t| t.name == name).or_else(|| TOPICS.iter().find(|t| t.title.split([',', ' ']).any(|w| w.eq_ignore_ascii_case(name)))) {
+            Some(t) => format!("{}\n{}\n\n{}", t.title.to_uppercase(), t.text, shown(t)),
+            None => {
+                let mut closest = Closest::new(name);
+                TOPICS.iter().for_each(|t| closest.offer(Symbol::intern(t.name)));
+                let names: Vec<&str> = TOPICS.iter().map(|t| t.name).collect();
+                let guess = closest.get().map_or(String::new(), |c| format!("did you mean `{c}`? "));
+                diagnostics::failure(&format!("the guide has no topic `{name}`; {guess}topics: {}; `dream api --search {name}` searches std", names.join(" ")));
+                return ExitCode::from(EXIT_FAILURE);
+            }
+        },
+    };
+    let _ = std::io::stdout().write_all(text.as_bytes());
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_have_a_place_and_texts_stay_short() {
+        for t in TOPICS.iter().chain([&PROGRAM]) {
+            for (place, _) in t.notes {
+                assert_eq!(t.program.matches(place).count(), 1, "{}: `{place}`", t.name);
+            }
+            assert!(t.text.len() + t.program.len() < 5000, "{}", t.name);
+        }
+        assert!(overview().len() < 12_500, "{} bytes are more than 4,000 tokens", overview().len());
+    }
+}

@@ -1,0 +1,50 @@
+struct Buffer {
+    lines: Vec<String> = []
+}
+
+linear struct Ticket {
+    number: u32
+}
+
+fn longest(lines: [String]) -> str {
+    var best = ""
+    for l in lines {
+        if l.len > best.len { best = l }
+    }
+    best
+}
+
+fn append(mut b: Buffer, line: str)
+    needs Alloc
+{
+    b.lines.push(line.to_string())
+}
+
+fn finish(move b: Buffer) -> Vec<String> { move b.lines }
+
+fn redeem(move t: Ticket) -> u32 {
+    let Ticket { number } = move t
+    number
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var b = Buffer {}
+    append(mut b, "one")
+    append(mut b, "three")
+    let copy = b.lines.clone()
+    let size = longest(b.lines).len
+    append(mut b, "size {size}")
+    let word = longest(b.lines)
+    Out.println("{word} {copy.len}")
+    let lines = finish(move b)
+    for l in lines { Out.println(l) }
+    var numbers = [3, 1, 2]
+    for mut n in mut numbers { n *= 10 }
+    numbers.swap(0, 2)
+    Out.println("{numbers:?}")
+    let t = Ticket { number: 7 }
+    defer Out.println("done")
+    Out.println("{redeem(move t)}")
+}

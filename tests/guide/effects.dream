@@ -1,0 +1,78 @@
+@derive(Debug)
+enum ConfigError {
+    Missing(String)
+    Io(IoError)
+}
+
+impl From<IoError> for ConfigError {
+    fn from(move e: IoError) -> ConfigError { Io(e) }
+}
+
+service Log {
+    fn note(text: str)
+}
+
+struct ToErr {}
+
+impl Log for ToErr {
+    fn note(self, text: str)
+        needs Err
+    {
+        Err.println("note: {text}")
+    }
+}
+
+struct Collect {
+    into: mut Vec<String>
+}
+
+impl Log for Collect {
+    fn note(mut self, text: str)
+        needs Alloc
+    {
+        self.into.push(text.to_string())
+    }
+}
+
+fn setting(text: str, key: str) -> str
+    needs Alloc, Log
+    fails ConfigError
+{
+    for line in text.lines() {
+        let (k, v) = line.split_once('=') else { continue }
+        if k == key { return v }
+    }
+    Log.note("no {key}")
+    fail Missing(key.to_string())
+}
+
+fn load(path: str) -> u16
+    needs Alloc, Fs, Log
+    fails ConfigError
+{
+    let text = Fs.read_text(path)?
+    setting(text, "port")?.to_u16() else { 80 }
+}
+
+fn main()
+    needs Alloc, Fs, Out, Err
+{
+    provide Log = ToErr {}
+    let port = load("no-such-file") catch {
+        Missing(key) => { Out.println("{key} is missing"); 1 }
+        Io(NotFound) => 2
+        Io(e) => { Out.println("{e}"); 3 }
+    }
+    Out.println("port {port}")
+    if try setting("a=1", "b") is Err(e) { Out.println("{e:?}") }
+}
+
+test "a missing key is noted" {
+    var notes: Vec<String> = []
+    {
+        provide Log = Collect { into: mut notes }
+        expect setting("a=1\nport=9", "port")? == "9"
+        let _ = setting("", "port") else { "none" }
+    }
+    expect notes.len == 1 && notes[0] == "no port"
+}

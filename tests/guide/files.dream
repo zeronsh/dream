@@ -1,0 +1,41 @@
+use std.path.{extension, join}
+
+fn count(path: str) -> usize
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    var block = [0u8; 4096]
+    var lines = 0
+    loop {
+        let n = Fs.read(file, mut block)?
+        if n == 0 { break }
+        lines += block[..n].count(b'\n')
+    }
+    lines
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Err, Proc, Env
+    fails IoError
+{
+    let dir = args.at(1) else {
+        Err.println("usage: files FOLDER")
+        Proc.exit(2)
+    }
+    Fs.create_dirs(dir)?
+    let path = join(dir, "a.txt")
+    Fs.write_text(path, "x\ny\n")?
+    Fs.append_text(path, "z\n")?
+    for name in Fs.list(dir)? {
+        if extension(name) is Some("txt") { Out.println("{name}: {count(join(dir, name))?} lines") }
+    }
+    Fs.read_text(join(dir, "none")) catch {
+        NotFound => Out.println("no such file")
+        e => fail e
+    }
+    let done = Proc.run(["echo", "hi"])?
+    Out.println("{done.code} {done.out.trim()} {Env.get("NO_SUCH"):?}")
+    Fs.remove_all(dir)?
+}

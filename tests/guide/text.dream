@@ -1,0 +1,23 @@
+fn main()
+    needs Alloc, Out
+{
+    let line = "  key = 42, 7  "
+    let (k, v) = line.trim().split_once('=') else { return }
+    let numbers: Vec<i32> = v.split(',').filter_map(|w| w.trim().to_i32()).collect()
+    Out.println("{k.trim():?} {numbers:?}")
+    let text = "Grüße, x9"
+    Out.println("{text.len} {text.char_count()} {text.to_upper()} {text[0..2]} {text.find("x"):?}")
+    for c in text.chars() {
+        if c.is_digit() { Out.println("{c} {c as u32 - '0' as u32}") }
+    }
+    let bytes = "a b".bytes()
+    Out.println("{bytes[1] == b' '} {(bytes[0] + 1) as char}")
+    var out: String = ""
+    out.push_str("ab")
+    out.push('c')
+    out.push_str("{1 + 1}")
+    let owned: String = "{out}!"
+    Out.println("{owned} {owned.replace("b", "-")} {"=".repeat(5)}")
+    Out.println("[{42:>6}] [{42:<6}] [{42:^6}] [{42:06}] [{255:x}] [{3.14159:.2}] [{"q":>3}] [{"q":?}] \{\}")
+    Out.println(r"raw \n {text}")
+}

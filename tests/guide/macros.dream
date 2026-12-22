@@ -1,0 +1,39 @@
+use std.json.{JsonError, parse}
+
+@derive(Eq, Ord, Hash, Clone, Debug, Default, Json)
+struct Point {
+    x: i32 = 0
+    y: i32 = 0
+}
+
+comptime fn powers(base: u64) -> [u64; 8] {
+    var out = [1u64; 8]
+    for i in 1..8 { out[i] = out[i - 1] * base }
+    out
+}
+
+const TENS: [u64; 8] = powers(10)
+
+macro assert_all(input: Tokens) -> Code
+    fails MacroError
+{
+    var out = Code.empty
+    for part in input.split(",") {
+        out = out + quote { if !($part) { return false }; }
+    }
+    out
+}
+
+fn small(p: Point) -> bool {
+    assert_all! { p.x < 10, p.y < 10 }
+    true
+}
+
+fn main()
+    needs Alloc, Out
+    fails JsonError
+{
+    let p: Point = parse("\{\"x\": 3\}")?
+    Out.println("{p:?} {p.to_json()} {p == Point { x: 3 }} {small(p)}")
+    Out.println("{TENS[3]} {comptime powers(2)[7]}")
+}

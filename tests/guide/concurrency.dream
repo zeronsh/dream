@@ -1,0 +1,31 @@
+use std.time.millis
+
+fn work(name: str, ms: i64) -> usize
+    needs Io, Out
+    fails Cancelled
+{
+    Io.sleep(millis(ms))?
+    Out.println("{name} is done")
+    name.len
+}
+
+fn main()
+    needs Alloc, Io, Out
+    fails Cancelled
+{
+    let (a, b) = Io.both(|| work("slow", 20)?, || work("fast", 5)?)?
+    Out.println("{a + b}")
+    let late = Io.within(millis(5)) || { work("never", 500)? }?
+    Out.println("{late:?}")
+    let queue: Channel<u32> = Channel.new(2)
+    Io.scope |mut tasks| {
+        tasks.spawn || {
+            for i in 0..4 { queue.send(i) else { break } }
+            queue.close()
+        }
+        while queue.receive()? is Some(i) { Out.print("{i} ") }
+        Out.println("")
+    }?
+    let squares = [1, 2, 3, 4].par_map(|x| x * x)
+    Out.println("{squares:?}")
+}

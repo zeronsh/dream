@@ -1,0 +1,62 @@
+enum Shape {
+    Circle(f64)
+    Rect { w: f64, h: f64 }
+    Empty
+}
+
+trait Area {
+    fn area(self) -> f64
+    fn describe(self) -> String
+        needs Alloc
+    {
+        "area {self.area():.1}"
+    }
+}
+
+impl Area for Shape {
+    fn area(self) -> f64 {
+        match self {
+            Circle(r) => 3.0 * r * r
+            Rect { w, h } if w == h => w * w
+            Rect { w, h } => w * h
+            Empty => 0.0
+        }
+    }
+}
+
+struct Grid<T, const W: usize> {
+    cells: Vec<T>
+}
+
+impl<T: Copy, const W: usize> Grid<T, W> {
+    fn new(height: usize, start: T) -> Grid<T, W>
+        needs Alloc
+    {
+        Grid { cells: [start; W * height] }
+    }
+    fn get(self, x: usize, y: usize) -> T? { self.cells.at(y * W + x) }
+    fn set(mut self, x: usize, y: usize, value: T) { self.cells[y * W + x] = value }
+}
+
+fn largest<T: Ord>(xs: [T]) -> view T? {
+    var best = xs.first()?
+    for x in xs {
+        if x > best { best = x }
+    }
+    Some(best)
+}
+
+const SIZE: usize = 2 * 4
+
+fn main()
+    needs Alloc, Out
+{
+    let shapes = [Circle(1.0), Rect { w: 2.0, h: 2.0 }, Empty]
+    for s in shapes { Out.println(s.describe()) }
+    var g: Grid<u8, SIZE> = Grid.new(3, 0)
+    g.set(1, 2, 7)
+    Out.println("{g.get(1, 2):?} {g.get(0, 9):?}")
+    Out.println("{largest([3, 9, 4]):?} {largest(["b", "a"]):?}")
+    let n = 300
+    Out.println("{n as u8} {-7 / 2} {-7 % 2} {250u8 +% 10} {250u8 +| 10} {i64.MAX}")
+}

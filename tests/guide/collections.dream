@@ -1,0 +1,47 @@
+use std.collections.MinHeap
+
+fn evens(limit: u32) -> Iter<u32> {
+    var n = 0
+    while n < limit {
+        yield n
+        n += 2
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var xs: Vec<i64> = [5, 3, 8]
+    xs.push(1)
+    xs.extend([9, 9])
+    xs.sort()
+    Out.println("{xs:?} {xs.len} {xs[1..3]:?} {xs.last():?} {xs.contains(8)}")
+    let last = xs.pop() else { 0 }
+    xs.retain(|x| x != 3)
+    let zeros: Vec<u8> = [0; xs.len]
+    Out.println("{last} {xs:?} {zeros.len}")
+    let squares: Vec<i64> = xs.iter().filter(|x| x > 1).map(|x| x * x).collect()
+    Out.println("{squares:?} {squares.iter().sum()} {xs.iter().max():?} {evens(9).join("-")}")
+
+    var ages: Map<String, u32> = Map.new()
+    ages.insert("ann".to_string(), 30)
+    ages.update("ann".to_string(), 0) |mut n| { n += 1 }
+    ages.insert("bo".to_string(), 7)
+    if ages.get("ann") is Some(n) { Out.println("ann {n}") }
+    let missing = ages.get("cy") else { 0 }
+    for (name, age) in ages.iter() { Out.println("{name} {age} {missing}") }
+    var names: Vec<str> = ages.keys().map(|k| k.as_str()).collect()
+    names.sort_by(|a, b| b.cmp(a))
+    Out.println("{names.join(" ")}")
+
+    var seen: Set<i64> = Set.new()
+    Out.println("{seen.insert(4)} {seen.insert(4)} {seen.contains(5)}")
+    var heap: MinHeap<(u32, str)> = MinHeap.new()
+    heap.push((5, "late"))
+    heap.push((2, "soon"))
+    while heap.pop() is Some((at, what)) { Out.print("{at} {what}; ") }
+    Out.println("")
+    var grid: Vec<Vec<char>> = "ab\ncd".lines().map(|l| l.chars().collect()).collect()
+    grid[1][0] = '#'
+    Out.println("{grid:?}")
+}
