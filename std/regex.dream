@@ -425,7 +425,7 @@ impl Reader {
         match c {
             '(' => self.group(mut flags, from)?
             '[' => {
-                let ranges = self.class(from)?
+                let ranges = self.class(from, flags.fold)?
                 self.set(move ranges, flags)
             }
             '.' => self.set(if flags.all { [(0, 0x10ffff)] } else { [(0, 9), (11, 0x10ffff)] }, Flags {})
@@ -529,7 +529,7 @@ impl Reader {
         value
     }
 
-    comptime fn class(mut self, from: usize) -> Vec<(u32, u32)>
+    comptime fn class(mut self, from: usize, fold: bool) -> Vec<(u32, u32)>
         fails MacroError
     {
         let negated = self.eat('^')
@@ -557,7 +557,7 @@ impl Reader {
             if high.len != 1 || high[0].0 != high[0].1 || high[0].0 < low[0].0 { fail self.error("this range is empty", start) }
             ranges.push((low[0].0, high[0].0))
         }
-        let set = tidy(move ranges)
+        let set = if fold { folded(ranges) } else { tidy(move ranges) }
         if negated { inverted(set) } else { set }
     }
     comptime fn class_member(mut self) -> Vec<(u32, u32)>

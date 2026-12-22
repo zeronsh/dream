@@ -92,6 +92,12 @@ impl Writer {
     {
         self.text.push_str(text)
     }
+    fn float(mut self, text: str)
+        needs Alloc
+    {
+        self.raw(text)
+        if text.bytes().iter().all(|b| b.is_digit() || b == b'-') { self.raw(".0") }
+    }
     fn new_line(mut self)
         needs Alloc
     {
@@ -427,6 +433,7 @@ impl Reader {
         if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
         let (end, _) = self.number_end()?
         let Some((x, _)) = parse_f64_prefix(self.bytes[..end], self.at) else { fail BadNumber { at: self.at } }
+        if !x.is_finite() { fail BadNumber { at: self.at } }
         self.at = end
         x
     }
@@ -616,7 +623,7 @@ impl Json for f64 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        if self.is_finite() { out.raw("{self}") } else { out.raw("null") }
+        if self.is_finite() { out.float("{self}") } else { out.raw("null") }
     }
     fn read(mut from: Reader) -> f64
         needs Alloc
@@ -630,13 +637,16 @@ impl Json for f32 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        if self.is_finite() { out.raw("{self}") } else { out.raw("null") }
+        if self.is_finite() { out.float("{self}") } else { out.raw("null") }
     }
     fn read(mut from: Reader) -> f32
         needs Alloc
         fails JsonError
     {
-        from.float()? as f32
+        let at = from.at
+        let x = from.float()? as f32
+        if !x.is_finite() { fail BadNumber { at } }
+        x
     }
 }
 
@@ -1023,8 +1033,18 @@ test "values" {
     expect Value.parse(v.to_json_pretty())? == v
 }
 
+test "floats stay floats" {
+    for text in ["1.0", "-0.0", "1e22", "1e300", "0.1", "5e-324", "123456789012345680.0"] {
+        let v = Value.parse(text)?
+        expect v is Number(_) && Value.parse(v.to_json())? is Number(_)
+        expect Value.parse(v.to_json())?.as_f64()?.to_bits() == v.as_f64()?.to_bits()
+    }
+    expect (-0.0).to_json() == "-0.0" && 100000.0.to_json() == "100000.0" && f64.INFINITY.to_json() == "null"
+    expect try parse<f32>("1e300") is Err(BadNumber { .. })
+}
+
 test "bad documents" {
-    for text in ["", "[1,]", "[1 2]", "\{\"a\"\}", "\{a:1\}", "01", "1.", "-", "\"\\x\"", "\"\\ud800\"", "\"a\nb\"", "tru", "[1] 2", "nul", "[", "\"abc", "1e", "+1", "\{\"a\":1,\}"] {
+    for text in ["", "[1,]", "[1 2]", "\{\"a\"\}", "\{a:1\}", "01", "1.", "-", "\"\\x\"", "\"\\ud800\"", "\"a\nb\"", "tru", "[1] 2", "nul", "[", "\"abc", "1e", "+1", "1e400", "-1e999", "NaN", "Infinity", ".5", "0x1", "[1,,2]", "\"\\u12\"", "\"\\udc00\\ud800\"", "\u{feff}1", "1\u{a0}", "\{\"a\":1,\}"] {
         expect try Value.parse(text) is Err(_)
     }
     expect try Value.parse("[".repeat(100000)) is Err(TooDeep { .. })
