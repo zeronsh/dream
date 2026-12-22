@@ -38,6 +38,13 @@ fn errors_of_every_phase_are_reported_at_once() {
 }
 
 #[test]
+fn a_file_without_main_can_be_checked_whatever_it_declares() {
+    let dir = with("without_main", "fn ones() -> Iter<i32> {\n    yield 1\n}\n\nfn twice<T>(f: fn(T) -> T, x: T) -> T {\n    f(f(x))\n}\n\nfn four() -> i32 {\n    twice(|x| x * 2, 1)\n}\n");
+    let o = dream(&dir, &["check", "main.dream"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+}
+
+#[test]
 fn a_function_is_not_blamed_for_the_error_in_another_one_it_relies_on() {
     let working = "fn least(n: usize) -> usize\n    ensures result <= n\n{\n    n / 2\n}\n\nfn relies(n: usize) -> usize\n    ensures result <= n\n{\n    least(n)\n}\n\nfn wrong(n: usize) -> usize\n    ensures result <= n\n{\n    n\n}\n\nfn main() {\n    relies(3)\n    wrong(3)\n}\n";
     let broken = working.replace("n / 2", "\"half\"").replace("{\n    n\n}", "{\n    n / 1 | 1\n}");

@@ -73,7 +73,7 @@ fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap) {
     if let Some(main) = p.main {
         cx.inst(InstKey { def: main, part: Part::Entry, args: &[] });
     } else {
-        let alone = |d: &DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, *d) && is_users(p, sources, *d) && !p.services.contains_key(&p.defs[*d].parent);
+        let alone = |d: &DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, *d) && is_users(p, sources, *d) && !p.services.contains_key(&p.defs[*d].parent);
         for (d, _) in p.fns.iter().filter(|(d, s)| p.body(**d).is_some() && alone(d, s)) {
             cx.inst(InstKey { def: *d, part: Part::Fn, args: &[] });
         }
