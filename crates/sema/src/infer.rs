@@ -23,6 +23,7 @@ pub struct Infer<'a> {
     trail: Vec<(u32, Var)>,
     tys: Vec<Ty>,
     probing: u32,
+    overlaps: bool,
 }
 pub trait Fresh {
     fn fresh(&mut self, kind: Kind, span: Span) -> Ty;
@@ -40,6 +41,12 @@ impl<'a> Infer<'a> {
         self.known = Some((p, env));
         self.vars.clear();
         self.trail.clear();
+    }
+    pub fn overlapping(p: &'a Program) -> Self {
+        Infer { known: Some((p, &[])), overlaps: true, ..Infer::default() }
+    }
+    fn reads_as_itself(&self, t: Ty) -> bool {
+        if self.overlaps { self.settles_copy(t) != Some(false) } else { self.is_copy(t) }
     }
     pub fn fresh(&mut self, kind: Kind, span: Span) -> Ty {
         let i = self.vars.len();
@@ -201,15 +208,16 @@ impl<'a> Infer<'a> {
         match (ka, kb) {
             (TyKind::Infer(i), k) => {
                 return match k {
-                    TyKind::View(x) if self.vars[i as usize].kind != Kind::Any => self.unify(a, x),
+                    TyKind::View(x) if self.vars[i as usize].kind != Kind::Any || self.overlaps && self.shallow(x) == a => self.unify(a, x),
                     _ => self.bind(i, b),
                 };
             }
             (_, TyKind::Infer(_)) => return self.unify(b, a),
             (TyKind::Error, _) | (_, TyKind::Error) => return true,
             (TyKind::View(x), TyKind::View(y)) => return self.unify(x, y),
-            (TyKind::View(x), _) => return self.is_copy(b) && self.unify(x, b),
-            (_, TyKind::View(y)) => return self.is_copy(a) && self.unify(a, y),
+            (TyKind::View(x), _) => return self.reads_as_itself(b) && self.unify(x, b),
+            (_, TyKind::View(y)) => return self.reads_as_itself(a) && self.unify(a, y),
+            (TyKind::Assoc { .. }, _) | (_, TyKind::Assoc { .. }) if self.overlaps => return true,
             _ => {}
         }
         const OPEN_TYPE: u8 = flags::INFER | flags::ERROR | flags::VIEW;

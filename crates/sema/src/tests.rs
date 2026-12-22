@@ -377,9 +377,12 @@ fn rejects_impls_that_do_not_fit() {
         ("trait T { fn run<A>(self, x: A) -> i64 }\nstruct S {}\nimpl T for S { fn run(self, x: fn() -> i64) -> i64 { x() } }", &[("E0238", 3, "generic parameters")]),
         ("trait T { fn run<A>(self) -> i64 }\nstruct S {}\nimpl T for S { fn run<const N: usize>(self) -> i64 { N as i64 } }", &[("E0238", 3, "generic parameters")]),
         ("trait C<R> { fn conv(self) -> R }\ntrait T { fn run<A: C<u8>>(self, x: A) -> i64 }\nstruct S {}\nimpl T for S { fn run<A: C<str>>(self, x: A) -> i64 { x.conv().len as i64 } }", &[("E0238", 4, "requires")]),
+        ("trait K { fn kind(self) -> i64 }\nimpl<T> K for (view T, T) { fn kind(self) -> i64 { 1 } }\nimpl K for (u32, u32) { fn kind(self) -> i64 { 2 } }", &[("E0232", 3, "")]),
+        ("trait H { type T }\ntrait C<R> { fn conv(self) -> i64 }\nimpl<Q: H> C<Q.T> for Q { fn conv(self) -> i64 { 1 } }\nimpl<Q: H> C<u8> for Q { fn conv(self) -> i64 { 2 } }", &[("E0232", 4, "")]),
     ]);
     accept(&[
         "trait T { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len }\nstruct S {}\nimpl T for S { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len\n { xs[i] } }",
+        "trait C<R> { fn conv(self) -> i64 }\nstruct S {}\nimpl C<view String> for S { fn conv(self) -> i64 { 1 } }\nimpl C<u8> for S { fn conv(self) -> i64 { 2 } }",
     ]);
 }
 

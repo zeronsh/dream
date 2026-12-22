@@ -637,7 +637,7 @@ impl Cx<'_> {
             ImplOf::Service(_, a) => a,
             ImplOf::Inherent => &[],
         };
-        let mut inf = Infer::default();
+        let mut inf = Infer::overlapping(&self.p);
         let mut fresh = |i: &Impl| -> Vec<Ty> { i.generics.params.iter().map(|_| inf.fresh(Kind::Any, Span::NONE)).collect() };
         let (ga, gb) = (fresh(a), fresh(b));
         if !inf.unify(a.ty.subst(&ga), b.ty.subst(&gb)) || !args(a).iter().zip(args(b)).all(|(s, t)| inf.unify(s.subst(&ga), t.subst(&gb))) {
