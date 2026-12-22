@@ -35,6 +35,7 @@ address std.thread.Post.body by std/thread.dream
 address std.thread.Share.body by std/thread.dream
 address std.thread.Share.shares by std/thread.dream
 address std.walk.Bytes.at by std/walk.dream
+address std.walk.Entry.facts by std/walk.dream
 address std.walk.Entry.held by std/walk.dream
 address std.walk.Kept.arena by std/walk.dream
 address std.walk.Level.above by std/walk.dream
