@@ -136,7 +136,7 @@ impl Parser<'_> {
             return true;
         }
         let next = self.token_at(self.tok().close_index().saturating_add(1));
-        !(matches!(next.kind, LBrace | AmpAmp | PipePipe | KwImplies | RParen | KwInvariant | KwDecreases | KwEnsures | KwRequires | KwNeeds | KwFails) || a.kind == DotDot)
+        !(matches!(next.kind, LBrace | AmpAmp | PipePipe | KwImplies | RParen | FatArrow | KwInvariant | KwDecreases | KwEnsures | KwRequires | KwNeeds | KwFails) || a.kind == DotDot)
     }
     fn literal(&mut self) -> R<ExprId> {
         let s = self.span();

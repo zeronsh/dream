@@ -185,7 +185,7 @@ impl Parser {
         }
         if a == DotDot { return false }
         match self.token_at(self.cur.closing() + 1).kind {
-            LBrace | AmpAmp | PipePipe | KwImplies | RParen | KwInvariant | KwDecreases |
+            LBrace | AmpAmp | PipePipe | KwImplies | RParen | FatArrow | KwInvariant | KwDecreases |
                 KwEnsures | KwRequires | KwNeeds | KwFails => false
             _ => true
         }

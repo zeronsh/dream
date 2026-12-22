@@ -1,0 +1,20 @@
+enum E {
+    A { x: i32, y: i32 }
+    B
+}
+
+fn number(n: i32, e: E) -> i32 {
+    match n {
+        5 if e is A { x: 1, y } => y
+        6 if e is A { x, y } && x < y => x
+        _ if e is B => -1
+        _ => 0
+    }
+}
+
+fn main()
+    needs Out
+{
+    let e = E.A { x: 1, y: 7 }
+    Out.println("{number(5, e)} {number(6, e)} {number(7, e)} {number(5, E.B)}")
+}
