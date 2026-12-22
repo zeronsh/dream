@@ -135,6 +135,9 @@ impl<'a> Checker<'a> {
     }
     pub fn temp(&mut self, e: ExprId) -> Place {
         let val = self.expr(e);
+        if self.reach && self.is_linear(self.ty(e)) {
+            self.report_dropped(e);
+        }
         self.temp_place(e, val)
     }
     pub fn temp_place(&mut self, e: ExprId, val: Val) -> Place {

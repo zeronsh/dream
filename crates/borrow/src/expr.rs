@@ -13,6 +13,7 @@ use dream_thir::*;
 impl<'a> Checker<'a> {
     pub fn expr(&mut self, e: ExprId) -> Val {
         let x = self.b.exprs[e];
+        let must_hold = std::mem::take(&mut self.must_hold);
         match x.kind {
             ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) => Val::NONE,
             ExprKind::Const(..) if !self.is_copy(x.ty) => self.place_value(e),
@@ -44,14 +45,22 @@ impl<'a> Checker<'a> {
                 self.both(e);
                 Val::NONE
             }
-            ExprKind::Logic(_, a, b) => {
+            ExprKind::Logic(op, a, b) => {
+                let both_hold = must_hold && op == LogicOp::And;
+                self.must_hold = both_hold;
                 self.expr(a);
+                self.must_hold = both_hold;
                 self.maybe(|c| c.expr(b));
                 Val::NONE
             }
             ExprKind::Coerce(c, a) => self.coerce(e, c, a),
             ExprKind::Is(a, pat) => {
-                self.scrutinee(a, Mode::Read, |c, pl, owned| c.bind(pat, pl, owned));
+                self.scrutinee(a, Mode::Read, |c, pl, owned| {
+                    c.bind(pat, pl, owned);
+                    if owned && !must_hold && c.reach && c.is_linear(c.ty(a)) && !c.is_irrefutable(pat) && !c.rejects_only_plain(pat) {
+                        c.report_dropped(a);
+                    }
+                });
                 Val::NONE
             }
             ExprKind::Range { .. } => {
@@ -164,20 +173,28 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Catch { value, arms } => {
                 let (ok, err) = self.fallible(value);
+                self.check_kept(value, self.ty(value), x.ty);
                 self.recover(value, ok, err, arms)
             }
             ExprKind::CatchResult { value, arms } => {
                 let v = self.expr(value);
                 let ok = self.mask(v, x.ty);
+                self.check_kept(value, self.part(value, 0), x.ty);
                 self.recover(value, ok, v, arms)
             }
             ExprKind::ElseFail { value, block } => {
                 let (ok, _) = self.fallible(value);
+                self.check_kept(value, self.ty(value), x.ty);
+                self.check_kept(value, self.errors_of(value), Ty::UNIT);
                 self.otherwise(value, ok, block)
             }
             ExprKind::ElseOption { value, block } | ExprKind::ElseResult { value, block } => {
                 let v = self.expr(value);
                 let ok = self.mask(v, x.ty);
+                self.check_kept(value, self.part(value, 0), x.ty);
+                if matches!(x.kind, ExprKind::ElseResult { .. }) {
+                    self.check_kept(value, self.part(value, 1), Ty::UNIT);
+                }
                 self.otherwise(value, ok, block)
             }
             ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None, Set::EMPTY), None).0,
@@ -347,7 +364,11 @@ impl<'a> Checker<'a> {
     }
     fn rest_of(&mut self, base: ExprId, given: List<FieldInit>) -> Val {
         if !self.is_place(base) || self.is_copy(self.ty(base)) {
-            return self.expr(base);
+            let v = self.expr(base);
+            if self.replaces_linear(self.ty(base), given) && self.reach {
+                self.report_dropped(base);
+            }
+            return v;
         }
         let pl = self.place(base);
         let TyKind::Adt(d, args) = self.ty(base).kind() else { return self.expr(base) };
@@ -368,6 +389,14 @@ impl<'a> Checker<'a> {
             v = self.join(v, got);
         }
         v
+    }
+    fn replaces_linear(&mut self, t: Ty, given: List<FieldInit>) -> bool {
+        if !self.is_linear(t) {
+            return false;
+        }
+        let Some((d, args)) = t.as_adt() else { return true };
+        let adt = &self.p.adts[&d];
+        adt.linear || self.b.field_inits[given].iter().any(|g| self.is_linear(adt.variants[0].fields[g.field as usize].ty.subst(args)))
     }
     pub fn element_or_place(&mut self, e: ExprId) -> Place {
         if matches!(self.ty(e).kind(), TyKind::Slice(_)) { self.elements(e) } else { self.place_or_temp(e) }
@@ -452,7 +481,9 @@ impl<'a> Checker<'a> {
             }
             StmtKind::Defer(e) => self.defers.push((e, self.provides.len() as u32)),
             StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
+                self.must_hold = true;
                 self.expr(cond);
+                self.must_hold = false;
             }
             StmtKind::Assume(_) => {}
         }
@@ -749,6 +780,7 @@ impl<'a> Checker<'a> {
                     held.place = self.borrow(&pl, true);
                     pl.val
                 } else {
+                    self.check_kept(iter, self.ty(iter), Ty::UNIT);
                     self.consume_iterator(iter)
                 };
                 held.val = v;
@@ -913,6 +945,21 @@ impl<'a> Checker<'a> {
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
         self.join(ok, v)
+    }
+    fn part(&self, e: ExprId, i: usize) -> Ty {
+        self.ty(e).as_adt().and_then(|(_, args)| args.get(i).copied()).unwrap_or(Ty::UNIT)
+    }
+    fn errors_of(&self, e: ExprId) -> Ty {
+        match self.b.exprs[e].kind {
+            ExprKind::Call { fails, .. } => fails,
+            ExprKind::Coerce(_, x) => self.errors_of(x),
+            _ => Ty::UNIT,
+        }
+    }
+    fn check_kept(&mut self, e: ExprId, given: Ty, used: Ty) {
+        if self.reach && self.is_linear(given) && !self.is_linear(used) {
+            self.report_lost(e, given);
+        }
     }
     fn otherwise(&mut self, value: ExprId, ok: Val, block: ExprId) -> Val {
         self.hold(ok, value);

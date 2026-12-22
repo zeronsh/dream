@@ -454,7 +454,10 @@ impl<'a> Checker<'a> {
         self.report(Diag::error("E0500", g.span, format!("`{name}` is moved by a guard, but the next arms still need it when the guard is false")).label(self.b.locals[l].span, "bound by the pattern here").note(format!("only look at `{name}` in the guard, and move it in the body of the arm")));
     }
     pub fn report_dropped(&mut self, e: ExprId) {
-        let t = self.p.ty_str(self.ty(e));
+        self.report_lost(e, self.ty(e));
+    }
+    pub fn report_lost(&mut self, e: ExprId, t: Ty) {
+        let t = self.p.ty_str(t);
         self.report(Diag::error("E0509", self.span(e), format!("this `{t}` is linear and must not be dropped")).note("bind it and consume it: pass it on with `move`, or take it apart with a pattern"));
     }
     pub fn report_ignored(&mut self, span: Span, t: Ty) {

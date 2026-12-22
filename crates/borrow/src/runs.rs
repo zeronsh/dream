@@ -62,7 +62,7 @@ impl Checker<'_> {
         let others_plain = adt.variants.iter().enumerate().all(|(i, v)| i as u32 == variant || v.fields.iter().all(|f| !self.is_linear(f.ty.subst(args))));
         others_plain && self.b.field_pats[fields].iter().all(|f| self.is_irrefutable(f.1))
     }
-    fn is_irrefutable(&self, pat: PatId) -> bool {
+    pub fn is_irrefutable(&self, pat: PatId) -> bool {
         match self.b.pats[pat].kind {
             PatKind::Wild => true,
             PatKind::Bind { sub, .. } => sub.is_none() || self.is_irrefutable(sub),
