@@ -1,0 +1,116 @@
+sig 0 (i64) -> i64
+global $table align 8 x00000000000000000000000000000000 reloc 0 @double+0 reloc 8 @triple+0
+global $back align 8 writable x0000000000000000
+global $here align 8 writable x0000000000000000
+global $stack align 16 writable x00 zero 65535
+global $digits align 1 x30313233343536373839
+func @double(v0: i64) -> i64 {
+b0:
+  v1 = add v0, v0
+  ret v1
+}
+func @triple(v0: i64) -> i64 {
+b0:
+  v1 = iconst.i64 3
+  v2 = mul v0, v1
+  ret v2
+}
+func @many(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64, v9: i64) -> i64 {
+b0:
+  v10 = sub v8, v9
+  v11 = add v0, v7
+  v12 = mul v10, v11
+  ret v12
+}
+func @worker(v0: i64) {
+b0:
+  v1 = global $back+0
+  v2 = global $here+0
+  jump b1(v0, v0)
+b1(v3: i64, v4: i64):
+  v5 = load.ptr v1 + 0 align 8
+  v6 = add v3, v4
+  v7 = switchstack v2, v5, v6
+  jump b1(v7, v6)
+}
+func @pick(v0: i64) -> i64 {
+b0:
+  switch v0 [0: b1, 1: b2, 2: b3, 3: b4, 4: b1, 6: b3, else b5]
+b1:
+  v1 = iconst.i64 11
+  ret v1
+b2:
+  v2 = iconst.i64 22
+  ret v2
+b3:
+  v3 = global $table+8
+  v4 = load.ptr v3 + 0 align 8
+  tailcall v4:sig0(v0)
+b4:
+  v5 = global $table+0
+  v6 = load.ptr v5 + 0 align 8
+  tailcall v6:sig0(v0)
+b5:
+  v7 = iconst.i64 99
+  ret v7
+}
+func @print(v0: i64) {
+  slot s0 24 align 8
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i64 22
+  v3 = addr v1 + v2 * 1 + 0
+  v4 = iconst.i8 10
+  store v4, v3 + 0 align 1
+  jump b1(v0, v2)
+b1(v5: i64, v6: i64):
+  v7 = iconst.i64 10
+  v8 = urem v5, v7
+  v9 = udiv v5, v7
+  v10 = global $digits+0
+  v11 = addr v10 + v8 * 1 + 0
+  v12 = load.i8 v11 + 0 align 1
+  v13 = iconst.i64 1
+  v14 = sub v6, v13
+  v15 = addr v1 + v14 * 1 + 0
+  store v12, v15 + 0 align 1
+  v16 = iconst.i64 0
+  v17 = cmp.ne v9, v16
+  br v17, b1(v9, v14), b2
+b2:
+  v18 = iconst.i64 23
+  v19 = sub v18, v14
+  v20 = syscall(v13, v13, v15, v19)
+  ret
+}
+func @main(v0: ptr) {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = global $stack+65528
+  v4 = funcaddr @worker
+  v5 = global $stack+65464
+  store v4, v5 + 48 align 8
+  v6 = global $here+0
+  store v5, v6 + 0 align 8
+  jump b1(v1)
+b1(v7: i64):
+  v8 = call @pick(v7)
+  call @print(v8)
+  v9 = load.ptr v6 + 0 align 8
+  v10 = global $back+0
+  v11 = switchstack v10, v9, v8
+  call @print(v11)
+  v12 = call @many(v7, v1, v2, v2, v1, v1, v2, v11, v8, v7)
+  call @print(v12)
+  v13 = add v7, v2
+  v14 = iconst.i64 8
+  v15 = cmp.ult v13, v14
+  br v15, b1(v13), b2
+b2:
+  v16 = iconst.i64 231
+  v17 = iconst.i64 5
+  v18 = syscall(v16, v17)
+  unreachable
+}
+entry @main
