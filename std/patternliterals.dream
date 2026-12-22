@@ -4,7 +4,7 @@ use std.intrinsics.{
 }
 use std.option.Option
 use std.patternsteps.{utf8_byte, width_of}
-use std.patternsyntax.{Options, Part, PatternError, Tree, parse}
+use std.patternsyntax.{FOREVER, Options, Part, PatternError, Tree, parse}
 use std.rand.{Rand, Random}
 
 const SHARE: [u16; 256] = [
@@ -61,6 +61,9 @@ impl ByteSet {
     }
     fn unite(mut self, other: ByteSet) {
         for i in 0..4usize { self.words[i] |= other.words[i] }
+    }
+    fn meets(self, other: ByteSet) -> bool {
+        (0..4usize).any(|i| self.words[i] & other.words[i] != 0)
     }
     fn is_same(self, other: ByteSet) -> bool { self.words == other.words }
     fn share(self) -> f64 {
@@ -380,6 +383,7 @@ impl Chain {
 
 pub struct Literals {
     exact: bool
+    apart: bool
     prefix: Option<Finder>
     inner: Option<Finder>
 }
@@ -408,7 +412,19 @@ pub fn literals_of(tree: Tree, looks: bool) -> Literals
     let prefix = finder_of(found.prefix, exact)
     let best = found.best()
     let inner = if share_of(best) < share_of(found.prefix) { finder_of(best, false) } else { None }
-    Literals { exact: exact && prefix is Some(_), prefix: move prefix, inner: move inner }
+    let apart = found.exact is Some(all) && none_starts_another(all)
+    Literals { exact: exact && prefix is Some(_), apart, prefix: move prefix, inner: move inner }
+}
+
+fn none_starts_another(all: [Vec<ByteSet>]) -> bool {
+    for short in all {
+        for long in all {
+            if short.len < long.len && (0..short.len).all(|i| short[i].meets(long[i])) {
+                return false
+            }
+        }
+    }
+    true
 }
 
 fn finder_of(all: [Vec<ByteSet>], exact: bool) -> Option<Finder>
@@ -548,6 +564,11 @@ impl Finder {
     pub fn len_of(self, index: usize) -> usize { self.all[index].len }
 
     pub fn count(self) -> usize { self.all.len }
+    pub fn most(self) -> usize {
+        var most = 0usize
+        for s in self.all { most = max(most, s.len) }
+        most
+    }
 
     pub fn next(self, bytes: [u8], from: usize) -> Option<(usize, usize)> {
         if from > bytes.len || bytes.len - from < self.shortest { return None }
@@ -590,6 +611,18 @@ impl Finder {
             }
             i += 32
         }
+        if i <= last && bytes.len >= 32 + reach {
+            let at = bytes.len - 32 - reach
+            if i >= at {
+                var mask = simd_mask(hits(at)) & (u32.MAX <<% (i - at) as u32)
+                while mask != 0 {
+                    let place = at + ctz(mask) as usize
+                    mask &= mask -% 1
+                    if self.fits(bytes, 0, place) { return Some(place) }
+                }
+                return None
+            }
+        }
         while i <= last {
             if bytes[i + pair.first_at] | pair.or_first == pair.first && self.fits(bytes, 0, i) {
                 return Some(i)
@@ -619,11 +652,18 @@ impl Finder {
         }
         var found = [0u8; 32]
         var i = from
-        while i + 32 + window + places - 1 <= bytes.len {
+        let reach = window + places - 1
+        var skipped = 0u32
+        while i <= last && bytes.len >= 32 + reach {
+            if i > bytes.len - 32 - reach {
+                skipped = (i + 32 + reach - bytes.len) as u32
+                if skipped >= 32 { return None }
+                i = bytes.len - 32 - reach
+            }
             var bits = classed(i + window, low_a, high_a)
             if places > 1 { bits = simd_and(bits, classed(i + window + 1, low_b, high_b)) }
             if places > 2 { bits = simd_and(bits, classed(i + window + 2, low_c, high_c)) }
-            var mask = ~simd_mask(simd_eq(bits, zero))
+            var mask = ~simd_mask(simd_eq(bits, zero)) & (u32.MAX << skipped)
             if mask != 0 {
                 bits.store(mut found)
                 while mask != 0 {
@@ -634,6 +674,7 @@ impl Finder {
                     }
                 }
             }
+            if skipped > 0 { return None }
             i += 32
         }
         while i <= last {
@@ -714,6 +755,97 @@ fn wanted(text: str, options: Options = Options {}) -> String
     let first = if l.prefix is Some(f) { "{name} {shown(f.all)}" } else { "" }
     let second = if l.inner is Some(f) { " inner {shown(f.all)}" } else { "" }
     "{first}{second}"
+}
+
+pub struct Stretch {
+    low: [u8; 32]
+    high: [u8; 32]
+    outside: bool
+    members: ByteSet
+    once: bool
+}
+
+pub fn stretch_of(tree: Tree) -> Option<Stretch> {
+    var root = tree.parts[tree.root as usize]
+    while root is Group(inner, _) { root = tree.parts[inner as usize] }
+    var one = root
+    var once = true
+    if root is Repeat { inner, least, most, lazy } {
+        if least != 1 || most != FOREVER || lazy { return None }
+        one = tree.parts[inner as usize]
+        once = false
+    }
+    while one is Group(part, _) { one = tree.parts[part as usize] }
+    var members = ByteSet {}
+    match one {
+        Byte(b) => members.add(b)
+        Bytes(set) => {
+            for (a, b) in tree.sets[set as usize] {
+                for c in a..=min(b, 255) { members.add(c as u8) }
+            }
+        }
+        Char(c) if c < 128 => members.add(c as u8)
+        Chars(set) => {
+            for (a, b) in tree.sets[set as usize] {
+                if b >= 128 { return None }
+                for c in a..=b { members.add(c as u8) }
+            }
+        }
+        _ => return None
+    }
+    let outside = members.words[2] == u64.MAX && members.words[3] == u64.MAX
+    if !outside && (members.words[2] | members.words[3]) != 0 { return None }
+    var s = Stretch { low: [0; 32], high: [0; 32], outside, members, once }
+    for b in 0..128u8 {
+        if members.has(b) == outside { continue }
+        for half in [0usize, 16] {
+            s.low[half + (b & 15) as usize] |= 1u8 << (b >> 4) as u32
+            s.high[half + (b >> 4) as usize] |= 1u8 << (b >> 4) as u32
+        }
+    }
+    Some(s)
+}
+
+impl Stretch {
+    fn next(self, bytes: [u8], from: usize, member: bool) -> usize {
+        let p = slice_ptr(bytes)
+        let nibble: Simd<u8, 32> = simd_splat(15u8)
+        let zero: Simd<u8, 32> = simd_splat(0u8)
+        let low = simd_load<u8, 32>(slice_ptr(self.low))
+        let high = simd_load<u8, 32>(slice_ptr(self.high))
+        let flip = if member == self.outside { 0u32 } else { u32.MAX }
+        var i = from
+        var skipped = 0u32
+        while i < bytes.len && bytes.len >= 32 {
+            if i > bytes.len - 32 {
+                skipped = (i + 32 - bytes.len) as u32
+                i = bytes.len - 32
+            }
+            let v = simd_load<u8, 32>(p.add(i))
+            let above = simd_and(high_halves(v), nibble)
+            let bits = simd_and(
+                simd_shuffle_bytes(low, simd_and(v, nibble)),
+                simd_shuffle_bytes(high, above)
+            )
+            let mask = (simd_mask(simd_eq(bits, zero)) ^ flip) & (u32.MAX << skipped)
+            if mask != 0 { return i + ctz(mask) as usize }
+            if skipped > 0 { return bytes.len }
+            i += 32
+        }
+        while i < bytes.len {
+            if self.members.has(bytes[i]) == member { return i }
+            i += 1
+        }
+        bytes.len
+    }
+    pub fn first(self, bytes: [u8], from: usize) -> Option<usize> {
+        let at = self.next(bytes, from, true)
+        if at == bytes.len { None } else { Some(at) }
+    }
+    pub fn end(self, bytes: [u8], start: usize) -> usize {
+        if self.once { start + 1 } else { self.next(bytes, start + 1, false) }
+    }
+    pub fn grows(self) -> bool { !self.once }
 }
 
 test "literals that a match must contain" {
