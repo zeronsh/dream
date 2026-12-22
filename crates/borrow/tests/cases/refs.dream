@@ -417,7 +417,7 @@ fn e0520_fv_8(c: bool)
     {
         provide Alloc = Arena(4.kib())
         let inner = n(2)
-        let g: fn(Ref<N>) needs Alloc = grows
+        let g = |r: Ref<N>| grows(r)
         g(outer)
     }
 }
@@ -1410,7 +1410,9 @@ fn e0518_thread(a: Ref<N>)
     let s = [1u64, 2].par_map(|x| x + a.v)
 }
 
-fn e0504_atomicworld(a: Ref<N>, b: Ref<N>) -> move fn() needs Alloc { move || { a.next = Some(b) } }
+fn linked_later(a: Ref<N>, b: Ref<N>) -> move fn()
+    needs Alloc
+{ move || { a.next = Some(b) } }
 
 struct Q14 { t: str }
 fn e0505_keptstr(a: Ref<Q14>, t: str) { a.t = t }
@@ -1488,4 +1490,102 @@ struct E0505Linked { x: Ref<N> }
 
 impl Linker for E0505Linked {
     fn link_to(self, x: E0505Linked) { self.x.next = Some(x.x) }
+}
+
+fn e0520_linked_later(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let f = linked_later(outer, inner)
+        f()
+    }
+}
+
+service Spot<T> {
+    fn put(move x: T)
+    fn get() -> T
+    fn with(f: fn(T))
+}
+struct Slot<T> { x: T }
+impl<T: Copy> Spot<T> for Slot<T> {
+    fn put(mut self, move x: T) { self.x = move x }
+    fn get(self) -> T { self.x }
+    fn with(self, f: fn(T)) { f(self.x) }
+}
+service Roots {
+    fn give(move r: Ref<N>)
+    fn last() -> Ref<N>
+}
+struct Root { at: Ref<N> }
+impl Roots for Root {
+    fn give(mut self, move r: Ref<N>) { self.at = r }
+    fn last(self) -> Ref<N> { self.at }
+}
+
+fn e0520_given_to_a_handler()
+    needs Alloc
+{
+    provide Roots = Root { at: n(1) }
+    {
+        provide Alloc = Arena(4.kib())
+        Roots.give(n(2))
+    }
+    let v = Roots.last().v
+}
+
+fn e0520_given_to_a_generic_handler() -> u64
+    needs Alloc
+{
+    provide Spot<Ref<N>> = Slot { x: n(1) }
+    {
+        provide Alloc = Arena(4.kib())
+        Spot.put(n(2))
+    }
+    let got: Ref<N> = Spot.get()
+    got.v
+}
+
+fn e0520_linked_in_what_a_handler_lends()
+    needs Alloc
+{
+    provide Spot<Ref<N>> = Slot { x: n(1) }
+    provide Alloc = Arena(4.kib())
+    let i = n(2)
+    Spot.with(|r: Ref<N>| { r.next = Some(i) })
+}
+
+fn hand_over(r: Ref<N>)
+    needs Roots
+{
+    Roots.give(r)
+}
+
+fn e0520_given_through_a_function()
+    needs Alloc
+{
+    provide Roots = Root { at: n(1) }
+    provide Alloc = Arena(4.kib())
+    hand_over(n(2))
+}
+
+fn e0520_linked_to_what_a_handler_has(a: Ref<N>)
+    needs Roots
+{
+    a.next = Some(Roots.last())
+}
+
+fn handler_of_the_same_region() -> u64
+    needs Alloc
+{
+    provide Alloc = Arena(4.kib())
+    provide Spot<Ref<N>> = Slot { x: n(1) }
+    provide Roots = Root { at: n(1) }
+    Spot.put(n(2))
+    Roots.give(n(3))
+    var sum = 0u64
+    Spot.with(|r: Ref<N>| { sum += r.v })
+    sum + Roots.last().v
 }
