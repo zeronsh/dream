@@ -101,6 +101,38 @@ impl Isel<'_, X64> {
         };
         Some((op[(tb == 2) as usize], wide.iter().map(|v| clamped_again(*v)).collect()))
     }
+    pub fn clamped(&mut self, v: Value, tb: u32) -> Option<(Vop, VReg)> {
+        let (fb, w) = (self.ty(v).scalar_bytes(), self.width(self.ty(v)));
+        if !matches!((fb, tb), (2, 1) | (4, 1 | 2)) {
+            return None;
+        }
+        let limit = |s: &Self, v: Value, op: BinOp, c: i64| match s.def(v) {
+            Some(Inst::Bin(o, x, y)) if o == op && s.lane_const(y) == Some(c) => Some(x),
+            Some(Inst::Bin(o, x, y)) if o == op && s.lane_const(x) == Some(c) => Some(y),
+            _ => None,
+        };
+        let most = (1i64 << (8 * tb)) - 1;
+        let (low, high) = (-(most / 2) - 1, most / 2);
+        let within = |s: &Self, low: i64, high: i64| {
+            let above = limit(s, v, BinOp::SMax, low).and_then(|x| Some((limit(s, x, BinOp::SMin, high)?, None)));
+            above.or_else(|| limit(s, v, BinOp::SMin, high).and_then(|x| Some((limit(s, x, BinOp::SMax, low)?, Some(x)))))
+        };
+        if let Some((x, _)) = within(self, low, high) {
+            return Some(([[vop::VPMOVSWB_ST; 2], [vop::VPMOVSDB_ST, vop::VPMOVSDW_ST]][(fb == 4) as usize][(tb == 2) as usize], self.reg(x)));
+        }
+        let op = [[vop::VPMOVUSWB_ST; 2], [vop::VPMOVUSDB_ST, vop::VPMOVUSDW_ST]][(fb == 4) as usize][(tb == 2) as usize];
+        if let Some(x) = limit(self, v, BinOp::UMin, most) {
+            return Some((op, self.reg(x)));
+        }
+        let (x, positive) = within(self, 0, most)?;
+        if let Some(p) = positive {
+            return Some((op, self.reg(p)));
+        }
+        let x = self.reg(x);
+        let (t, zero) = (self.vec(w), self.constant(Remat::Zero, w));
+        self.v3(if fb == 2 { vop::VPMAXSW } else { vop::VPMAXSD }, w, t, x, zero);
+        Some((op, t))
+    }
     fn lane_const(&self, v: Value) -> Option<i64> {
         let bits = self.ty(v).scalar_bits();
         self.splat_const(v).map(|c| c << (64 - bits) >> (64 - bits))

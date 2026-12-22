@@ -97,8 +97,8 @@ pub fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
         VSHUFI32X4 | VSHUFI64X2 | VPERMQV if !x => (RegVRm, [f, f, f]),
         VPBROADCASTB_GPR | VPBROADCASTW_GPR | VPBROADCASTD_GPR if !mem => (RegRm, [f, 0, -4]),
         VPBROADCASTQ_GPR if !mem => (RegRm, [f, 0, -8]),
-        VPMOVWB_ST | VPMOVDW_ST | VPMOVQD_ST => (RmReg, [f, 0, f / 2]),
-        VPMOVDB_ST | VPMOVQW_ST => (RmReg, [f, 0, f / 4]),
+        VPMOVWB_ST | VPMOVDW_ST | VPMOVQD_ST | VPMOVUSWB_ST | VPMOVUSDW_ST | VPMOVSWB_ST | VPMOVSDW_ST => (RmReg, [f, 0, f / 2]),
+        VPMOVDB_ST | VPMOVQW_ST | VPMOVUSDB_ST | VPMOVSDB_ST => (RmReg, [f, 0, f / 4]),
         VPMOVQB_ST => (RmReg, [f, 0, f / 8]),
         VPCMPB_K | VPCMPW_K | VPCMPD_K | VPCMPQ_K | VPCMPUB_K | VPCMPUW_K | VPCMPUD_K | VPCMPUQ_K | VCMPPS_K | VCMPPD_K | VPTESTMB | VPTESTMW | VPTESTMD | VPTESTMQ | VPTESTNMB | VPTESTNMW
         | VPTESTNMD | VPTESTNMQ => (RegVRm, [K, f, f]),

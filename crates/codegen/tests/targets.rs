@@ -223,6 +223,39 @@ fn halves_of_a_mask_stay_in_mask_registers() {
 }
 
 #[test]
+fn clamping_and_narrowing_is_one_instruction() {
+    let program = |from: &str, to: &str, first: &str, a: i64, second: &str, b: i64| {
+        let one = from.split('x').next().unwrap();
+        format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{from} v0 + 0 align 1\n  v2 = iconst.{one} {a}\n  v3 = splat.{from} v2\n  v4 = iconst.{one} {b}\n  v5 = splat.{from} v4\n  v6 = {first} v1, v3\n  v7 = {second} v6, v5\n  v8 = trunc.{to} v7\n  store v8, v0 + 64 align 1\n  v9 = iconst.i64 0\n  ret v9\n}}\n")
+    };
+    let cases = [
+        ("i16x32", "i8x32", "smin", 255, "smax", 0, "vpmovuswb"),
+        ("i16x32", "i8x32", "smax", 0, "smin", 255, "vpmovuswb"),
+        ("i16x32", "i8x32", "smin", 127, "smax", -128, "vpmovswb"),
+        ("i16x32", "i8x32", "smax", -128, "smin", 127, "vpmovswb"),
+        ("i32x16", "i8x16", "smin", 255, "smax", 0, "vpmovusdb"),
+        ("i32x16", "i8x16", "smin", 127, "smax", -128, "vpmovsdb"),
+        ("i32x16", "i16x16", "smin", 65535, "smax", 0, "vpmovusdw"),
+        ("i32x16", "i16x16", "smax", -32768, "smin", 32767, "vpmovsdw"),
+        ("i16x32", "i8x32", "smin", 254, "smax", 0, "vpmovwb"),
+        ("i16x32", "i8x32", "smin", 255, "smax", -1, "vpmovwb"),
+        ("i32x16", "i8x16", "smin", 127, "smax", -127, "vpmovdb"),
+    ];
+    for (from, to, first, a, second, b, wanted) in cases {
+        let text = program(from, to, first, a, second, b);
+        let Some(code) = listing("clamped", "znver5", &text) else { return };
+        assert!(code.contains(wanted), "{wanted}\n{code}");
+        assert_eq!(code.contains("vpmins"), wanted.len() == 7, "{code}");
+        for seed in 0..8u32 {
+            let bytes = (0..256u32).map(|k| (k.wrapping_mul(k + seed).wrapping_mul(2654435761) >> (9 + seed)) as u8).collect();
+            let m = parse_module(&text).unwrap();
+            let id = m.find("main").unwrap();
+            common::agree(m, id, bytes).unwrap_or_else(|e| panic!("{wanted}: {e}"));
+        }
+    }
+}
+
+#[test]
 fn an_instruction_that_reaches_16_registers_leaves_the_others_to_the_rest() {
     let n = 24;
     let loads: String = (0..n).map(|k| format!("  v{} = load.i32x16 v0 + {} align 4\n", 10 + k, 64 * k)).collect();

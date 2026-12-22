@@ -170,9 +170,9 @@ fn masked_form(i: &MInst, sb: u32) -> Option<Vop> {
         VPTERNLOGD if sb >= 4 => return Some(if sb == 8 { VPTERNLOGQ } else { i.vop }),
         VMOVUPS if i.size >= 16 && i.has(MInst::HAS_MEM) => return Some(lane_op(MOVE, sb)),
         VPADDB | VPSUBB | VPADDSB | VPADDUSB | VPSUBSB | VPSUBUSB | VPMINSB | VPMINUB | VPMAXSB | VPMAXUB | VPABSB | VPSHUFB | VGF2P8AFFINEQB | VPOPCNTB | VPBROADCASTB | VPBROADCASTB_GPR | VPERMB | VPERMT2B | VPUNPCKLBW
-        | VPUNPCKHBW | VPACKSSWB | VPACKUSWB | VPALIGNR | VPMOVWB_ST | VPMOVDB_ST | VPMOVQB_ST => 1,
+        | VPUNPCKHBW | VPACKSSWB | VPACKUSWB | VPALIGNR | VPMOVWB_ST | VPMOVDB_ST | VPMOVQB_ST | VPMOVUSWB_ST | VPMOVUSDB_ST | VPMOVSWB_ST | VPMOVSDB_ST => 1,
         VPADDW | VPSUBW | VPADDSW | VPADDUSW | VPSUBSW | VPSUBUSW | VPMINSW | VPMINUW | VPMAXSW | VPMAXUW | VPABSW | VPMULLW | VPMULHW | VPMULHUW | VPSLLVW | VPSRLVW | VPSRAVW | VPOPCNTW | VPBROADCASTW
-        | VPBROADCASTW_GPR | VPERMW | VPERMT2W | VPUNPCKLWD | VPUNPCKHWD | VPACKSSDW | VPACKUSDW | VPMADDUBSW | VPMOVSXBW | VPMOVZXBW | VPMOVDW_ST | VPMOVQW_ST => 2,
+        | VPBROADCASTW_GPR | VPERMW | VPERMT2W | VPUNPCKLWD | VPUNPCKHWD | VPACKSSDW | VPACKUSDW | VPMADDUBSW | VPMOVSXBW | VPMOVZXBW | VPMOVDW_ST | VPMOVQW_ST | VPMOVUSDW_ST | VPMOVSDW_ST => 2,
         VPADDD | VPSUBD | VPMINSD | VPMINUD | VPMAXSD | VPMAXUD | VPABSD | VPMULLD | VPSLLVD | VPSRLVD | VPSRAVD | VPROLVD | VPRORVD | VPOPCNTD | VPLZCNTD | VPBROADCASTD | VPBROADCASTD_GPR | VBROADCASTSS
         | VPERMD | VPERMT2D | VALIGND | VPSHUFD | VPUNPCKLDQ | VPUNPCKHDQ | VPMADDWD | VPMOVSXBD | VPMOVSXWD | VPMOVZXBD | VPMOVZXWD | VPMOVQD_ST | VADDPS | VSUBPS | VMULPS | VDIVPS | VMINPS | VMAXPS
         | VSQRTPS | VROUNDPS | VANDPS | VANDNPS | VORPS | VXORPS | VSHUFPS | VCVTDQ2PS | VCVTUDQ2PS | VCVTTPS2DQ => 4,
@@ -896,6 +896,10 @@ impl Isel<'_, X64> {
             }
             (CastOp::Trunc, ..) => {
                 let d = self.reg(r);
+                if from.bytes() > 16 && let Some((op, x)) = self.clamped(a, tb) {
+                    self.vstore_reg(op, fw, d, x);
+                    return true;
+                }
                 let x = self.reg(a);
                 if from.bytes() <= 16 {
                     let picks: Vec<Option<(VReg, u8)>> = (0..to.lanes()).flat_map(|l| (0..tb).map(move |b| Some((x, (l * fb + b) as u8)))).collect();
