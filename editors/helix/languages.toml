@@ -1,0 +1,24 @@
+[language-server.dream]
+command = "dream"
+args = ["lsp"]
+
+[[language]]
+name = "dream"
+scope = "source.dream"
+file-types = ["dream"]
+roots = ["main.dream"]
+comment-token = "//"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+auto-format = true
+language-servers = ["dream"]
+
+[language.auto-pairs]
+"(" = ")"
+"{" = "}"
+"[" = "]"
+"\"" = "\""
+
+[[grammar]]
+name = "dream"
+source = { path = "TREE_SITTER_FOLDER" }

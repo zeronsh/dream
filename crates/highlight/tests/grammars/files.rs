@@ -153,6 +153,7 @@ fn the_files_of_the_editors_are_what_the_compiler_says() {
         ("tree-sitter/src/grammar.json", grammar),
         ("tree-sitter/src/grammar.hash", made_from),
         ("tree-sitter/queries/highlights.scm", highlights(Editor::Standard)),
+        ("neovim/queries/dream/highlights.scm", highlights(Editor::Standard)),
         ("zed/languages/dream/highlights.scm", highlights(Editor::Zed)),
         ("zed/languages/dream/semantic_token_rules.json", printed(&token_rules())),
         ("helix/queries/dream/highlights.scm", highlights(Editor::Helix)),
