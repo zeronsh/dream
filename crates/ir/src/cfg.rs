@@ -174,7 +174,10 @@ impl Cfg {
         self.order[b] != u32::MAX
     }
     pub fn has_loops_with_several_entries(&self) -> bool {
-        self.rpo.iter().any(|&b| self.preds[b].iter().any(|&p| self.order[p] >= self.order[b] && !self.dominates(b, p)))
+        self.rpo.iter().any(|&b| self.closes_a_loop_with_several_entries(b))
+    }
+    pub fn closes_a_loop_with_several_entries(&self, b: Block) -> bool {
+        self.preds[b].iter().any(|&p| self.order[p] >= self.order[b] && !self.dominates(b, p))
     }
     #[inline]
     pub fn dominates(&self, a: Block, b: Block) -> bool {

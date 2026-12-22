@@ -65,6 +65,13 @@ impl Nest {
                 s.innermost = false;
             }
         }
+        for &b in cfg.rpo.iter().filter(|b| loops.of[**b].is_some() && cfg.closes_a_loop_with_several_entries(**b)) {
+            let mut l = loops.of[b];
+            while l.is_some() {
+                shape[l] = None;
+                l = loops.loops[l].parent;
+            }
+        }
         let cold = cold_blocks(f, &cfg);
         Nest { cfg, loops, shape, home, facts, valid, cold, trips: RefCell::default(), entry: RefCell::default() }
     }

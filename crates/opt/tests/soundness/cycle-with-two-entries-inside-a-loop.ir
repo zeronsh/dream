@@ -1,0 +1,30 @@
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 40
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i8 127
+  v5 = iconst.i64 31
+  v6 = iconst.i64 3
+  jump b1(v2, v2)
+b1(v7: i64, v8: i64):
+  v9 = and v7, v6
+  v10 = cmp.sgt v7, v5
+  br v10, b3(v9, v4), b2(v9, v4)
+b2(v11: i64, v12: i8):
+  v13 = sub v11, v3
+  v14 = cmp.sgt v13, v2
+  br v14, b3(v13, v12), b4
+b3(v15: i64, v16: i8):
+  jump b2(v15, v16)
+b4:
+  v17 = zext.i64 v12
+  v18 = add v8, v17
+  v19 = add v18, v13
+  v20 = add v7, v3
+  v21 = cmp.ult v20, v1
+  br v21, b1(v20, v19), b5(v12)
+b5(v22: i8):
+  store v22, v0 + 109 align 1
+  ret v19
+}
