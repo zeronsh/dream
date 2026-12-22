@@ -84,6 +84,7 @@ fn run(body: &mut Body) -> Change {
         repl: FxHashMap::default(),
         consts: FxHashMap::default(),
         front: vec![],
+        uses: vec![],
         changed: false,
         cfg_changed: false,
     };
@@ -150,6 +151,7 @@ struct Ranges<'a> {
     repl: FxHashMap<Value, Value>,
     consts: FxHashMap<(Type, u64), Value>,
     front: Vec<InstId>,
+    uses: Vec<u8>,
     changed: bool,
     cfg_changed: bool,
 }
@@ -471,10 +473,36 @@ impl Ranges<'_> {
                 }
                 return;
             }
+            Inst::Cmp(cc @ (Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge), x, c) => match self.before_the_step(x, c) {
+                Some((y, c)) => Inst::Cmp(cc, y, c),
+                None => return,
+            },
             _ => return,
         };
         self.f.insts[i].op = new;
         self.changed = true;
+    }
+
+    fn before_the_step(&mut self, x: Value, c: Value) -> Option<(Value, Value)> {
+        let ty = self.f.ty(x);
+        let Some(Inst::Bin(BinOp::Add, y, k)) = self.f.def_inst(x) else { return None };
+        let (k, c) = (self.f.as_iconst(k)?, self.f.as_iconst(c)? as u64 & fold::mask(ty.scalar_bits()));
+        let most = fold::mask(ty.scalar_bits());
+        let c = if k < 0 {
+            c.checked_add(k.unsigned_abs()).filter(|c| *c <= most && self.fact(y).umin >= k.unsigned_abs())?
+        } else {
+            c.checked_sub(k as u64).filter(|_| self.fact(y).umax.checked_add(k as u64).is_some_and(|m| m <= most))?
+        };
+        if self.uses.is_empty() {
+            self.uses = vec![0; self.f.values.len()];
+            let uses = &mut self.uses;
+            let mut count = |v: Value| uses[v.0 as usize] = uses[v.0 as usize].saturating_add(1);
+            for b in &self.cfg.rpo {
+                self.f.blocks[*b].insts.iter().for_each(|i| self.f.operands(&self.f.insts[*i].op, &mut count));
+                self.f.term_operands(&self.f.blocks[*b].term, &mut count);
+            }
+        }
+        (self.uses.get(x.0 as usize) == Some(&1)).then(|| (y, self.constant(ty, c)))
     }
 
     fn leave(&mut self, b: Block, pass: usize) {

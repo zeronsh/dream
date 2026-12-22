@@ -1,0 +1,46 @@
+func @falls(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 15
+  v2 = iconst.i64 0
+  v3 = iconst.i64 -1
+  v4 = iconst.i64 -2
+  v5 = iconst.i64 1
+  v6 = iconst.i64 2
+  v7 = and v0, v1
+  v8 = cmp.eq v7, v2
+  check.assert v8
+  v20 = cmp.ugt v0, v2
+  br v20, b1, b4(v2)
+b1:
+  v9 = add v0, v3
+  v10 = cmp.ugt v9, v5
+  br v10, b2, b4(v5)
+b2:
+  v11 = add v0, v4
+  v12 = cmp.ugt v11, v6
+  br v12, b3, b4(v6)
+b3:
+  jump b4(v0)
+b4(v13: i64):
+  ret v13
+}
+
+func @rises(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 255
+  v2 = iconst.i64 7
+  v3 = iconst.i64 100
+  v4 = and v0, v1
+  v5 = add v4, v2
+  v6 = cmp.ult v5, v3
+  check.assert v6
+  v7 = add v0, v2
+  v8 = cmp.ult v7, v3
+  v9 = zext.i64 v8
+  v10 = add v4, v3
+  v11 = cmp.ule v10, v3
+  v12 = zext.i64 v11
+  v13 = add v12, v10
+  v14 = add v9, v13
+  ret v14
+}
