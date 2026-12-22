@@ -1,0 +1,26 @@
+fn sum(xs: [i32], f: fn(i32) -> i32) -> i32 {
+    var t = 0
+    for x in xs { t += f(x) }
+    t
+}
+
+fn main()
+    needs Out
+{
+    var t = 0
+    for round in 0..3 {
+        defer {
+            t += sum([1, 2, 3], |x| {
+                if x == 2 { return 100 }
+                x
+            })
+            for k in 0..5 {
+                if k == round { break }
+                t += 1
+            }
+        }
+        if round == 1 { continue }
+        t += 1000
+    }
+    Out.println("{t}")
+}

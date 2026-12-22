@@ -162,7 +162,7 @@ impl<'a> Fcx<'a> {
 
     pub fn propagate(&mut self, call: ExprId, set: Ty, span: Span) -> ExprId {
         let ty = self.body.exprs[call].ty;
-        if self.in_defer {
+        if self.in_defer() {
             self.diags.push(Diag::error("E0302", span, "an error cannot leave a `defer`; handle it with `catch` or `else`"));
         }
         if self.leaves_test() {
@@ -188,7 +188,7 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Propagate { call, map }, ty, span)
     }
     pub fn leaves_test(&self) -> bool {
-        self.cx.p.defs[self.owner].kind == dream_thir::DefKind::Test && self.frames.len() == 1 && !self.in_defer
+        self.cx.p.defs[self.owner].kind == dream_thir::DefKind::Test && self.frames.len() == 1 && !self.in_defer()
     }
     pub fn fail_test(&mut self, ty: Ty, span: Span) -> ExprId {
         let no = self.push(ExprKind::Bool(false), Ty::BOOL, span);
@@ -252,7 +252,7 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn fail(&mut self, e: ast::ExprId, span: Span) -> ExprId {
-        if self.in_defer {
+        if self.in_defer() {
             self.diags.push(Diag::error("E0302", span, "`fail` cannot leave a `defer`"));
         }
         let listed = self.listed_errors();

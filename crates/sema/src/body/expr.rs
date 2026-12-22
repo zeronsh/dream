@@ -221,7 +221,7 @@ impl<'a> Fcx<'a> {
                 let early = self.early.replace(self.body.locals.len());
                 let services = std::mem::take(&mut self.services);
                 let loops = self.loops.len();
-                self.frames.push(Frame { closure: ClosureId::NONE, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: 0, services_given: 0, loops_base: loops });
+                self.frames.push(Frame { closure: ClosureId::NONE, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: 0, services_given: 0, loops_base: loops, defer: None });
                 self.run_early();
                 self.early = Some(self.body.locals.len());
                 let v = self.expr(x, want);
@@ -1323,7 +1323,7 @@ impl<'a> Fcx<'a> {
             let kind = if d == self.cx.lang.option { ExprKind::ElseOption { value: v, block } } else { ExprKind::ElseResult { value: v, block } };
             return self.push(kind, args[0], span);
         }
-        if self.in_defer {
+        if self.in_defer() {
             self.diags.push(Diag::error("E0302", span, "`?` cannot leave a `defer`"));
         }
         if self.is_lang(t, self.cx.lang.option) {

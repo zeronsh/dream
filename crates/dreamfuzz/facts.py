@@ -240,7 +240,7 @@ class Gen:
         if k == 11:
             return self.line(f"mem.swap(mut {at}, mut {r.choice(self.cells)})")
         if k == 12:
-            return self.line("defer ", self.inline(d))
+            return self.line("defer ", self.deferred(d))
         if k == 13:
             return self.line(f"match mut o {{\nSome(mut {q}) => {{ {q} = {self.value()} }}\nNone => {{}}\n}}")
         if k == 14:
@@ -280,6 +280,13 @@ class Gen:
         at = self.r.choice(self.cells)
         return self.r.choice([f"{at} = {self.value()}", f"{at} +%= {self.value()}"]) if self.r.random() < 0.7 else self.block(max(d, 1), "")
 
+    def deferred(self, d):
+        kept = self.loops, self.stays
+        self.loops, self.stays = 0, True
+        made = self.inline(d)
+        self.loops, self.stays = kept
+        return made
+
     def body(self, d):
         kept = list(self.known), list(self.spots)
         n = self.r.choice([1, 2, 2, 3])
@@ -299,7 +306,7 @@ class Gen:
 
     def leave(self):
         r = self.r
-        ways = ["return total"] + ["break", "continue", "break", "continue"] * (self.loops > 0)
+        ways = ["total +%= 1" if self.stays else "return total"] + ["break", "continue", "break", "continue"] * (self.loops > 0)
         return r.choice(ways)
 
     def arithmetic(self, at):
@@ -382,7 +389,7 @@ class Gen:
         inner = r.choice(["", f"for {n}i in 0..3 {{\ndefer {at} = {self.value()}\nif {n}i == k % 4 {{ {r.choice(['break', 'continue', f'break {chr(39)}{n}', f'continue {chr(39)}{n}'])} }}\n}}\n"])
         jump = f"if {self.simple()} {{ {r.choice(['break', 'break', 'continue'])} }}\n"
         after = r.choice(["", f"{at} = {self.value()}\n", f"total +%= {base}[0]\n"])
-        loop = self.line(f"var {n} = 0\n'{n}: while {n} < 4 {{\n{n} += 1\n", head, between, self.line(f"defer {at} = {self.far()}") if r.random() < 0.6 else self.line("defer ", self.inline(d)), inner, jump, after, "}")
+        loop = self.line(f"var {n} = 0\n'{n}: while {n} < 4 {{\n{n} += 1\n", head, between, self.line(f"defer {at} = {self.far()}") if r.random() < 0.6 else self.line("defer ", self.deferred(d)), inner, jump, after, "}")
         return cat(loop, self.line(f"if {self.bound(at, base)} {{ total +%= {self.read(at, base)} }} else {{ total +%= 1 }}"))
 
     def far(self):
@@ -428,6 +435,7 @@ class Gen:
         needs = r.sample(["i < xs.len", "xs.len > 2", "k < 4"], r.randrange(3))
         gives = r.sample(["result < xs.len", "i <= old(i)", "result <= k", "i < 4", "i == old(i)", "i < xs.len", "result < 4"], r.randrange(1, 4))
         self.spots, self.cells, self.bases, self.fixed, self.known, self.loops = ["i", "k", "at"], ["i", "at"], ["xs"], {}, [], 0
+        self.stays = False
         if "i < xs.len" in needs:
             self.known.append(("i", "xs"))
         made = [f"var at = {r.choice(['i', 'k', '0', '1', '9'])}\n"]
@@ -463,7 +471,7 @@ class Gen:
         self.spots = self.cells + ["k", "s.ats[k % 3]", "(o else { 9 })", "(match w { Left { p, .. } => p, Right { p, .. } => p })"]
         self.fixed = {"a": 4, "s.xs": 5}
         self.bases = ["a", "xs", "v", "view", "s.xs", "s.view", "a"]
-        self.known, self.loops = [], 0
+        self.known, self.loops, self.stays = [], 0, False
         head = f"\n@noinline\nfn {name}(k: usize, mut i: usize, xs: [i64], a: [i64; 4]) -> i64\n    needs Alloc\n{{\n"
         head += "var total = 0i64\nvar j = k\nvar o: usize? = Some(i)\nvar w = Way.Left { p: k, q: i }\nvar view = xs\nvar v: Vec<i64> = [1, 2, 3, 4, 5]\n"
         head += "var s = Spot { at: i, two: (k, i), xs: [1, 2, 3, 4, 5], ats: [i, k, 1], view: xs }\n"

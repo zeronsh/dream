@@ -1,0 +1,18 @@
+fn main()
+    needs Out
+{
+    var i = 0
+    'all: while i < 4 {
+        defer {
+            if i >= 2 { break }
+        }
+        defer {
+            for k in 0..3 {
+                if k == 1 { continue }
+                if k == 2 { continue 'all }
+            }
+        }
+        i += 1
+    }
+    Out.println("{i}")
+}

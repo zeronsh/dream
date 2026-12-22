@@ -81,6 +81,7 @@ struct Frame {
     services_base: usize,
     services_given: usize,
     loops_base: usize,
+    defer: Option<usize>,
 }
 struct LoopCx {
     id: LoopId,
@@ -149,7 +150,6 @@ pub struct Fcx<'a> {
     spec: bool,
     spec_code: Vec<pure::SpecCode>,
     hoisted: Vec<order::Hoisted>,
-    in_defer: bool,
     borrows_tuple: bool,
     old_ok: bool,
     alternatives: Vec<(Symbol, LocalId)>,
@@ -217,7 +217,6 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         spec: false,
         spec_code: vec![],
         hoisted: vec![],
-        in_defer: false,
         borrows_tuple: false,
         old_ok: false,
         alternatives: vec![],
@@ -257,7 +256,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
 
 impl<'a> Fcx<'a> {
     fn enter(&mut self, ret: Ty, fails: Tys, item: Ty) {
-        self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, services_given: 0, loops_base: 0 });
+        self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, services_given: 0, loops_base: 0, defer: None });
     }
     fn nothing(self) -> Checked<'a> {
         self.close(vec![], false)

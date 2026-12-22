@@ -139,9 +139,10 @@ impl<'a> Fcx<'a> {
                 k
             }
             S::Defer(e) => {
-                let old = std::mem::replace(&mut self.in_defer, true);
+                let within = Some(self.loops.len());
+                let outer = std::mem::replace(&mut self.frames.last_mut().unwrap().defer, within);
                 let v = self.discard(e);
-                self.in_defer = old;
+                self.frames.last_mut().unwrap().defer = outer;
                 StmtKind::Defer(v)
             }
             S::Assert { cond, by } | S::Step { goal: cond, by } => {
@@ -299,10 +300,17 @@ impl<'a> Fcx<'a> {
         self.loops.push(LoopCx { id, label: label.sym, value, breaks: false, takes_value });
         id
     }
+    pub fn in_defer(&self) -> bool {
+        self.frames.last().is_some_and(|f| f.defer.is_some())
+    }
     pub fn find_loop(&mut self, label: ast::Ident, span: Span, what: &str) -> Option<usize> {
         let base = self.frames.last().map_or(0, |f| f.loops_base);
         let i = self.loops.iter().rposition(|l| label.is_none() || l.label == label.sym);
         match i {
+            Some(i) if self.frames.last().and_then(|f| f.defer).is_some_and(|inside| i >= base && i < inside) => {
+                self.diags.push(Diag::error("E0302", span, format!("`{what}` cannot leave a `defer`")));
+                None
+            }
             Some(i) if i >= base => Some(i),
             Some(_) => {
                 self.diags.push(Diag::error("E0244", span, format!("`{what}` cannot leave a callback")).note("return a value from the callback and act on it after the call"));
@@ -342,7 +350,7 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Break { id, value: v }, Ty::NEVER, span)
     }
     pub fn return_expr(&mut self, x: ast::ExprId, span: Span) -> ExprId {
-        if self.in_defer {
+        if self.in_defer() {
             self.diags.push(Diag::error("E0302", span, "`return` cannot leave a `defer`"));
         }
         let ret = self.frames.last().unwrap().ret;
