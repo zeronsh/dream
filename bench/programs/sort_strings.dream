@@ -1,0 +1,28 @@
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64
+        requires sides > 0
+        ensures result < sides
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % sides
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let count = if args.len > 1 { args[1].to_usize() else { 0 } } else { 300000 }
+    var dice = Dice { state: 9 }
+    var words: Vec<String> = []
+    for _ in 0..count {
+        var w = String.new()
+        for _ in 0..dice.roll(16) + 4 { w.push_byte(b'a' + dice.roll(26) as u8) }
+        words.push(move w)
+    }
+    words.sort()
+    var h = 0u64
+    for w in words { h = h *% 31 +% (w.bytes()[0] as u64 *% 256 +% w.bytes()[3] as u64) +% w.len as u64 }
+    Out.println("{words[0]} {words[count / 2]} {words[count - 1]} {h}")
+}

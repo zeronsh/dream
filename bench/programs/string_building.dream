@@ -1,0 +1,36 @@
+fn page(rows: usize, seed: u64) -> String
+    needs Alloc
+{
+    var state = seed
+    var out = String.new()
+    out.push_str("<table>\n")
+    for i in 0..rows {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        let kind = if state >> 40 & 1 == 0 { "even" } else { "odd" }
+        out.push_str("<tr class=\"{kind}\"><td>{i}</td><td>{state >> 33}</td><td>")
+        for k in 0..4u64 {
+            if k > 0 { out.push(',') }
+            out.push_str("{state >> (k * 8) & 255:02x}")
+        }
+        out.push_str("</td></tr>\n")
+    }
+    out.push_str("</table>\n")
+    out
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let rows = if args.len > 1 { args[1].to_usize() else { 0 } } else { 200000 }
+    var (length, commas, h) = (0usize, 0usize, 0u64)
+    for seed in 1..=10u64 {
+        provide Alloc = Arena(1.mib)
+        let text = page(rows, seed)
+        length += text.len
+        for b in text.bytes() {
+            if b == b',' { commas += 1 }
+            h = h *% 31 +% b as u64
+        }
+    }
+    Out.println("{length} {commas} {h}")
+}

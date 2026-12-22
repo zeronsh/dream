@@ -1,0 +1,46 @@
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64
+        requires sides > 0
+        ensures result < sides
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % sides
+    }
+}
+
+fn write_text(size: usize) -> String
+    needs Alloc
+{
+    var dice = Dice { state: 23 }
+    var text = String.with_capacity(size + 64)
+    while text.len < size {
+        for _ in 0..dice.roll(8) + 1 { text.push_byte(b'a' + dice.roll(26) as u8) }
+        match dice.roll(40) {
+            0 => text.push_str("@example.com ")
+            1 => text.push_str("@example.org ")
+            2 => text.push_str("@nowhere ")
+            3 => text.push_str(".\n")
+            _ => text.push_str(" ")
+        }
+    }
+    text
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let size = if args.len > 1 { args[1].to_usize() else { 0 } } else { 16000000 }
+    let text = write_text(size)
+    let email = regex! { [a-z]+@[a-z]+\.com }
+    var (count, length, h) = (0usize, 0usize, 0u64)
+    for _ in 0..5 {
+        for found in email.find_all(text) {
+            count += 1
+            length += found.len
+            h = h *% 31 +% found[0] as u64
+        }
+    }
+    Out.println("{count} {length} {h}")
+}

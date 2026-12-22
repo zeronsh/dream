@@ -1,0 +1,35 @@
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state >> 20
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let count = if args.len > 1 { args[1].to_usize() else { 0 } } else { 1000000 }
+    var map: Map<u64, u64> = Map.new()
+    var dice = Dice { state: 1 }
+    for i in 0..count { map.insert(dice.next(), i as u64) }
+    var (found, sum) = (0u64, 0u64)
+    for round in 0..4u64 {
+        dice = Dice { state: 1 + round % 2 }
+        for _ in 0..count {
+            if map.get(dice.next()) is Some(v) {
+                found += 1
+                sum += v
+            }
+        }
+    }
+    dice = Dice { state: 1 }
+    for i in 0..count {
+        let key = dice.next()
+        if i % 2 == 0 { map.remove(key) } else { map.update(key, 0) |mut v| { v += 1 } }
+    }
+    var left = 0u64
+    for (k, v) in map.iter() { left +%= k ^ v }
+    Out.println("{found} {sum} {map.len} {left}")
+}

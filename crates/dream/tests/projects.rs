@@ -123,7 +123,7 @@ fn cached_programs_are_byte_identical_to_clean_ones() {
     assert!(programs.len() > 20);
     par_for(programs.len(), 1, |i| {
         let name = programs[i].file_stem().unwrap().to_str().unwrap();
-        let dir = root.join(name);
+        let dir = root.join(format!("{name}-{i}"));
         std::fs::create_dir_all(&dir).unwrap();
         let text = std::fs::read_to_string(&programs[i]).unwrap();
         let build = |cache: &str, output: &str| {

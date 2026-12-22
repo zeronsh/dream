@@ -1,0 +1,80 @@
+const NONE: u32 = 0xffff_ffff
+
+struct Entry { key: u64, value: u64, before: u32, after: u32 }
+
+struct Lru {
+    entries: Vec<Entry>
+    places: Map<u64, u32>
+    capacity: usize
+    newest: u32
+    oldest: u32
+}
+
+impl Lru {
+    fn new(capacity: usize) -> Lru
+        needs Alloc
+    {
+        Lru { entries: Vec.with_capacity(capacity), places: Map.with_capacity(capacity), capacity, newest: NONE, oldest: NONE }
+    }
+    fn unlink(mut self, at: u32) {
+        let Entry { before, after, .. } = self.entries[at as usize]
+        if before == NONE { self.newest = after } else { self.entries[before as usize].after = after }
+        if after == NONE { self.oldest = before } else { self.entries[after as usize].before = before }
+    }
+    fn link_newest(mut self, at: u32) {
+        self.entries[at as usize].before = NONE
+        self.entries[at as usize].after = self.newest
+        if self.newest == NONE { self.oldest = at } else { self.entries[self.newest as usize].before = at }
+        self.newest = at
+    }
+    fn get(mut self, key: u64) -> u64? {
+        let at = self.places.get(key)?
+        if at != self.newest {
+            self.unlink(at)
+            self.link_newest(at)
+        }
+        Some(self.entries[at as usize].value)
+    }
+    fn put(mut self, key: u64, value: u64)
+        needs Alloc
+    {
+        if self.places.get(key) is Some(at) {
+            self.entries[at as usize].value = value
+            self.unlink(at)
+            self.link_newest(at)
+            return
+        }
+        var at = self.entries.len as u32
+        if self.entries.len == self.capacity {
+            at = self.oldest
+            self.unlink(at)
+            self.places.remove(self.entries[at as usize].key)
+            self.entries[at as usize] = Entry { key, value, before: NONE, after: NONE }
+        } else {
+            self.entries.push(Entry { key, value, before: NONE, after: NONE })
+        }
+        self.places.insert(key, at)
+        self.link_newest(at)
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let count = if args.len > 1 { args[1].to_usize() else { 0 } } else { 5000000 }
+    var cache = Lru.new(20000)
+    var state = 3u64
+    var (hits, sum) = (0u64, 0u64)
+    for i in 0..count {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        let wide = (state >> 33) % 100000
+        let key = wide * wide / 100000
+        if cache.get(key) is Some(v) {
+            hits += 1
+            sum +%= v
+        } else {
+            cache.put(key, i as u64)
+        }
+    }
+    Out.println("{hits} {sum}")
+}

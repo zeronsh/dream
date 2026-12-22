@@ -1,0 +1,64 @@
+use std.collections.MinHeap
+
+const FAR: u64 = 0xffff_ffff_ffff_ffff
+
+struct Edge { to: u32, cost: u32 }
+
+struct Graph {
+    first: Vec<u32>
+    edges: Vec<Edge>
+}
+
+impl Graph {
+    fn random(nodes: usize, degree: usize) -> Graph
+        needs Alloc
+    {
+        var state = 17u64
+        var g = Graph { first: Vec.with_capacity(nodes + 1), edges: Vec.with_capacity(nodes * degree) }
+        for node in 0..nodes {
+            g.first.push(g.edges.len as u32)
+            for k in 0..degree {
+                state = state *% 6364136223846793005 +% 1442695040888963407
+                let to = if k == 0 { (node + 1) % nodes } else { (state >> 33) as usize % nodes }
+                g.edges.push(Edge { to: to as u32, cost: (state >> 20) as u32 % 1000 + 1 })
+            }
+        }
+        g.first.push(g.edges.len as u32)
+        g
+    }
+    fn distances(self, start: usize) -> Vec<u64>
+        needs Alloc
+    {
+        var best: Vec<u64> = [FAR; self.first.len - 1]
+        var todo: MinHeap<(u64, u32)> = MinHeap.new()
+        best[start] = 0
+        todo.push((0, start as u32))
+        while todo.pop() is Some((d, node)) {
+            let node = node as usize
+            if d > best[node] { continue }
+            for Edge { to, cost } in self.edges[self.first[node] as usize..self.first[node + 1] as usize] {
+                let through = d + cost as u64
+                if through < best[to as usize] {
+                    best[to as usize] = through
+                    todo.push((through, to))
+                }
+            }
+        }
+        best
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let nodes = if args.len > 1 { args[1].to_usize() else { 0 } } else { 200000 }
+    let g = Graph.random(nodes, 6)
+    var (sum, furthest) = (0u64, 0u64)
+    for start in 0..3usize {
+        for d in g.distances(start) {
+            sum += d
+            furthest = max(furthest, d)
+        }
+    }
+    Out.println("{sum} {furthest}")
+}

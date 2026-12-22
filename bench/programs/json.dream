@@ -1,0 +1,77 @@
+use std.json.parse
+
+@derive(Json)
+struct Account {
+    id: u64
+    name: str
+    email: str
+    active: bool
+    balance: f64
+    tags: Vec<str>
+    home: Address
+}
+
+@derive(Json)
+struct Address {
+    street: str
+    number: u32
+    position: Position
+}
+
+@derive(Json)
+struct Position {
+    x: f64
+    y: f64
+}
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64
+        requires sides > 0
+        ensures result < sides
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % sides
+    }
+}
+
+const NAMES: [str; 8] = ["Ada", "Grace", "Edsger", "Barbara", "Donald", "Tony", "Leslie", "Frances"]
+const TAGS: [str; 6] = ["admin", "staff", "beta", "partner", "trial", "archived \"old\""]
+
+fn accounts(count: usize) -> Vec<Account>
+    needs Alloc
+{
+    var dice = Dice { state: 11 }
+    var list: Vec<Account> = Vec.with_capacity(count)
+    for id in 0..count {
+        let name = NAMES[dice.roll(8) as usize]
+        var tags: Vec<str> = []
+        for _ in 0..dice.roll(4) { tags.push(TAGS[dice.roll(6) as usize]) }
+        let balance = dice.roll(1000000) as f64 / 100.0
+        let number = dice.roll(300) as u32
+        let position = Position { x: dice.roll(36000) as f64 / 100.0 - 180.0, y: dice.roll(18000) as f64 / 100.0 - 90.0 }
+        let home = Address { street: "Main Street", number, position }
+        list.push(Account { id: id as u64, name, email: "{name}{id}@example.com".to_string().leak(), active: dice.roll(2) == 1, balance, tags: move tags, home: move home })
+    }
+    list
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let count = if args.len > 1 { args[1].to_usize() else { 0 } } else { 100000 }
+    let text = accounts(count).to_json()
+    var (total, tags, east) = (0.0, 0usize, 0usize)
+    var length = 0usize
+    for _ in 0..4 {
+        let parsed: Vec<Account> = parse(text) else { return Out.println("broken") }
+        for a in parsed {
+            if a.active { total += a.balance }
+            tags += a.tags.len
+            if a.home.position.x > 0.0 { east += 1 }
+        }
+        length += parsed.to_json().len
+    }
+    Out.println("{length} {total:.2} {tags} {east}")
+}
