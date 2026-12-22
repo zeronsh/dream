@@ -1423,6 +1423,45 @@ b4:
 }
 
 #[test]
+fn low_bits_are_kept_for_every_count() {
+    for int in ["i32", "i64"] {
+        for (less, by) in [("add", -1), ("sub", 1), ("sub", 2)] {
+            for order in ["v7, v2", "v2, v7"] {
+                for keep in ["", "  v12 = add v11, v7\n"] {
+                    let last = if keep.is_empty() { "v11" } else { "v12" };
+                    agrees(&format!(
+                        "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.{int} 0
+  v13 = iconst.{int} 1
+  v14 = iconst.{int} {by}
+  v15 = iconst.{int} 140
+  jump b1(v1, v1)
+b1(v3: {int}, v4: {int}):
+  v2 = load.{int} v0 + 8 align 1
+  v6 = shl v13, v3
+  v7 = {less} v6, v14
+  v8 = and {order}
+  v9 = iconst.{int} 33
+  v10 = mul v4, v9
+  v11 = xor v10, v8
+{keep}  v16 = add v3, v13
+  v17 = cmp.ult v16, v15
+  br v17, b1(v16, {last}), b2
+b2:
+  store {last}, v0 + 16 align 1
+  v20 = load.i64 v0 + 16 align 1
+  ret v20
+}}
+"
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn wide_masks_are_joined_and_counted_only_where_they_are_wanted() {
     for (lanes, int) in [(32u32, "i32"), (64, "i64")] {
         let widened = if lanes == 32 { "  v27 = zext.i64 v28\n  v29 = add v21, v27" } else { "  v29 = add v21, v28" };

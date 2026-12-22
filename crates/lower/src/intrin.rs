@@ -12,6 +12,8 @@ use dream_thir::*;
 
 const ENTRY_STACK_WORD: i32 = 10;
 const CPU_FEATURES_WORD: i32 = 16;
+const CARRYLESS: i64 = 1 << 1;
+const CRC32C: i64 = 1 << 20;
 
 pub fn signed(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(i) if i.signed())
@@ -432,13 +434,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.iconst(Type::B1, is as i64)
             }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
-            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 => self.b.iconst(ty, 0),
+            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 => {
+                let known = if self.cx.opts.target.os == Os::MacOs { CARRYLESS | CRC32C } else { 0 };
+                self.b.iconst(ty, known)
+            }
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, CPU_FEATURES_WORD * 8, Mem::natural(ty).with(Mem::INVARIANT | Mem::DEREF))
             }
             I::CarrylessLow | I::CarrylessHigh | I::Crc32cWord | I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound
-                if self.cx.opts.target.arch == Arch::A64 =>
+                if self.cx.opts.target.arch == Arch::A64
+                    && !(matches!(op, I::CarrylessLow | I::CarrylessHigh | I::Crc32cWord) && self.cx.opts.target.os == Os::MacOs && ty.bytes() <= 16) =>
             {
                 self.b.trap(TrapCode::Unreachable);
                 return self.dead_place(l);

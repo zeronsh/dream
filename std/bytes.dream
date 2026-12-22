@@ -1,4 +1,4 @@
-use std.intrinsics.{simd_load, simd_store, slice_ptr}
+use std.intrinsics.{simd_load, simd_shuffle_bytes, simd_store, slice_ptr}
 
 @inline
 @checked
@@ -16,6 +16,16 @@ pub fn copy_over(from: [u8], at: usize, mut into: [u8], to: usize, len: usize)
     }
 }
 
+comptime fn repeated() -> [[u8; 16]; 16] {
+    var turns = [[0u8; 16]; 16]
+    for distance in 1..16usize {
+        for k in 0..16usize { turns[distance][k] = (k % distance) as u8 }
+    }
+    turns
+}
+
+const REPEATED: [[u8; 16]; 16] = comptime repeated()
+
 @inline
 @checked
 pub fn copy_back(mut out: [u8], to: usize, distance: usize, len: usize)
@@ -29,7 +39,8 @@ pub fn copy_back(mut out: [u8], to: usize, distance: usize, len: usize)
         simd_store<u8, 16>(target, simd_load<u8, 16>(source))
         simd_store<u8, 16>(target.add(16), simd_load<u8, 16>(source.add(16)))
     } else {
-        for k in 0..16usize { target.add(k).store(source.add(k).load()) }
+        let turned: Simd<u8, 16> = Simd.load(REPEATED[distance & 15])
+        simd_store<u8, 16>(target, simd_shuffle_bytes(simd_load<u8, 16>(source), turned))
         if len <= 16 { return }
         source = slice_ptr(out).add(to +% 16 -% distance *% ((15 +% distance) / distance))
         var k = 0usize

@@ -81,7 +81,7 @@ struct Bits {
 impl Bits {
     @inline
     fn refill(mut self, data: [u8]) {
-        if data.len - min(self.at, data.len) >= 8 {
+        if data.len >= 8 && self.at <= data.len - 8 {
             self.held |= data.read<u64>(self.at) << (self.count & 63)
             self.at += ((63 -% self.count) >> 3) as usize
             self.count |= 56

@@ -178,6 +178,7 @@ impl Isel<'_, A64> {
             Shuffle(a, b, m) => self.shuffle(r, a, b, m),
             ShuffleBytes(a, b) => self.shuffle_bytes(r, a, b),
             Reduce(o, a) => self.reduce(r, o, a),
+            Digest(o @ (DigestOp::ClmulLow | DigestOp::ClmulHigh | DigestOp::Crc32c), a, b) => self.digest(r, o, a, b),
             op @ (Digest(..) | ShaRounds(..)) => panic!("{op:?} has no instruction on this processor"),
         }
     }
@@ -874,7 +875,29 @@ impl Isel<'_, A64> {
                 return self.put(kind, code, d, &[p, x]);
             }
         }
+        for (p, q) in [(a, b), (b, a)] {
+            if bits >= 32
+                && let Some(n) = self.low_ones(q)
+            {
+                let (x, n) = (self.reg(p), self.shift_count(n, bits));
+                let (all, above) = (self.int(-1), self.gpr());
+                self.put(Kind::ShiftX, word(|e| e.alu(LSLV, w, O, O, O)), above, &[all, n]);
+                return self.put(Kind::Alu, word(|e| e.alu(BIC, w, O, O, O)), d, &[x, above]);
+            }
+        }
         self.combine(AND, w, d, a, b, false, true);
+    }
+    fn low_ones(&self, v: Value) -> Option<Value> {
+        let (one, by) = match self.takes(v)? {
+            Inst::Bin(BinOp::Add, x, k) if self.iconst(k) == Some(-1) => (x, k),
+            Inst::Bin(BinOp::Sub, x, k) if self.iconst(k) == Some(1) => (x, k),
+            _ => return None,
+        };
+        debug_assert!(self.ty(by).scalar_bits() >= 32);
+        match self.takes(one)? {
+            Inst::Bin(BinOp::Shl, k, n) if self.iconst(k) == Some(1) => Some(n),
+            _ => None,
+        }
     }
     fn possible_bits(&self, v: Value) -> u64 {
         let ty = self.ty(v);

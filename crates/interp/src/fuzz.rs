@@ -35,9 +35,14 @@ pub fn machine_digests() -> bool {
     use std::arch::is_x86_feature_detected as has;
     has!("sha") && has!("aes") && has!("vaes") && has!("pclmulqdq") && has!("vpclmulqdq") && has!("sse4.2")
 }
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(target_arch = "aarch64")]
 pub fn machine_digests() -> bool {
-    false
+    use std::arch::is_aarch64_feature_detected as has;
+    has!("pmull") && has!("crc")
+}
+pub fn machine_knows(op: DigestOp, ty: Type) -> bool {
+    let few = cfg!(target_arch = "aarch64");
+    op.takes(ty) && (!few || ty.bytes() <= 16 && matches!(op, DigestOp::ClmulLow | DigestOp::ClmulHigh | DigestOp::Crc32c))
 }
 impl Default for Config {
     fn default() -> Self {
@@ -597,14 +602,16 @@ impl Gen<'_> {
     }
     fn hardware_digest(&mut self) {
         let words = Type::I32.vec(4);
-        if self.r.chance(15) {
+        if cfg!(target_arch = "x86_64") && self.r.chance(15) {
             let (a, b, c) = (self.val(words), self.val(words), self.val(words));
             self.ins(Inst::ShaRounds(a, b, c));
             return;
         }
-        let op = self.r.pick(DigestOp::ALL);
         let all = [Type::I32, Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32)];
-        let fit: Vec<Type> = all.into_iter().filter(|t| op.takes(*t)).collect();
+        let fits = |op: DigestOp| all.into_iter().filter(move |t| machine_knows(op, *t));
+        let known: Vec<DigestOp> = DigestOp::ALL.iter().copied().filter(|op| fits(*op).next().is_some()).collect();
+        let op = self.r.pick(&known);
+        let fit: Vec<Type> = fits(op).collect();
         let ty = self.r.pick(&fit);
         let (a, b) = (self.val(ty), self.val(ty));
         self.ins(Inst::Digest(op, a, b));

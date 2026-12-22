@@ -186,8 +186,16 @@ impl Vectors for Compiler64<'_> {
         self.a.v3(AND_V, ALL, V31, V31, y);
         self.a.tbl(true, false, d, x, 1, V31);
     }
-    fn digest(&mut self, _: Value, op: DigestOp, _: Value, _: Value) {
-        panic!("{op} has no instruction on this processor")
+    fn digest(&mut self, v: Value, op: DigestOp, a: Value, b: Value) {
+        let x = self.reg(a);
+        let y = self.reg(b);
+        let d = self.replace(v, a, b);
+        match op {
+            DigestOp::Crc32c => self.a.wide3(CRC32CX, d, x, y),
+            DigestOp::ClmulLow => self.a.long3(PMULL, Arr::D1, d, x, y),
+            DigestOp::ClmulHigh => self.a.long3(PMULL, Arr::D2, d, x, y),
+            _ => panic!("{op} has no instruction on this processor"),
+        }
     }
     fn sha_rounds(&mut self, _: Value, _: Value, _: Value, _: Value) {
         panic!("sharounds has no instruction on this processor")

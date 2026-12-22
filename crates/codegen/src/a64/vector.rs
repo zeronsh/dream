@@ -930,6 +930,14 @@ impl Isel<'_, A64> {
         }
         n
     }
+    pub fn digest(&mut self, r: Value, o: DigestOp, a: Value, b: Value) {
+        let (d, x, y) = (self.reg(r), self.reg(a), self.reg(b));
+        if o == DigestOp::Crc32c {
+            return self.put(Kind::Mul, word(|e| e.wide3(CRC32CX, O, O, O)), d, &[x, y]);
+        }
+        let half = if o == DigestOp::ClmulLow { Arr::D1 } else { Arr::D2 };
+        self.put(Kind::VMul16, word(|e| e.long3(PMULL, half, V, V, V)), d, &[x, y]);
+    }
     pub fn joined_masks(&mut self, d: VReg, a: Value, b: Value, bits: u32) -> bool {
         let mut parts = vec![];
         let free = |v: Value| self.takes(v).is_some();
