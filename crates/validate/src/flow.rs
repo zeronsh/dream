@@ -29,8 +29,11 @@ impl Piece {
     }
     fn keeps_flags(&self) -> bool {
         let n = self.insts.len();
-        self.insts[..n - 1].iter().all(|d| matches!(d.op, Op::Mov | Op::MovAbs | Op::Movzx | Op::Movsx | Op::Lea | Op::Xchg | Op::Bswap | Op::Unary(Un1::Not) | Op::Set(_) | Op::Cmov(_) | Op::Push | Op::Pop | Op::Nop | Op::Vzeroupper | Op::Vec(_) | Op::VecShift(_)) && !compares(d))
+        self.insts[..n - 1].iter().all(keeps_flags)
     }
+}
+pub fn keeps_flags(d: &Decoded) -> bool {
+    matches!(d.op, Op::Mov | Op::MovAbs | Op::Movzx | Op::Movsx | Op::Lea | Op::Xchg | Op::Bswap | Op::Unary(Un1::Not) | Op::Set(_) | Op::Cmov(_) | Op::Push | Op::Pop | Op::Nop | Op::Vzeroupper | Op::Vec(_) | Op::VecShift(_)) && !compares(d)
 }
 fn compares(d: &Decoded) -> bool {
     use dream_x64::vop::*;

@@ -33,6 +33,58 @@ fn native(text: &str) -> Native {
 }
 
 #[test]
+fn a_call_that_may_fail_with_moves_before_the_branch() {
+    valid(
+        &module(
+            "sig 0 (i64, i32x4, ptr noalias readonly nonnull ctx deref 16, i64) -> i32
+sig 1 (ptr nonnull unshared, ptr noalias nonnull align 16, ptr noalias readonly nonnull deref 8) -> i64 fails i8, i32x2
+global $fp0 align 8 x0000000000000000 reloc 0 @f0+0
+global $fp1 align 8 x0000000000000000 reloc 0 @f1+0
+
+declare @f0(i64, i32x4, ptr noalias readonly nonnull ctx deref 16, i64) -> i32
+
+declare @f1(ptr, ptr, ptr) -> i64 fails i8, i32x2
+
+declare @f2(i32x2, ptr, i8, i64, ptr, ptr, b1) fails i32x4
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.ptr 0
+  v2 = iconst.ptr 0
+  v3 = iconst.i64 0
+  v4 = iconst.b1 0
+  br v4, b1, b2 unlikely
+b1:
+  v5 = vconst.i32x4 x00000000000000000000000000000000
+  v6 = iconst.i64 1
+  v7 = iconst.ptr 0
+  v8 = iconst.ptr 0
+  v9 = call v8:sig0(v6, v5, v7, v3)
+  v10 = iconst.i64 0
+  ret v10
+b2:
+  v11 = iconst.i64 0
+  v12 = iconst.i64 1
+  v13 = vconst.i32x4 x00000000000000000000000000000000
+  v14 = iconst.i64 1
+  v15 = call @f0(v12, v13, v1, v14)
+  v16 = iconst.ptr 0
+  v17 = iconst.ptr 0
+  invoke v17:sig1(v16, v1, v2) ok b3 err b4
+b3(v18: i64):
+  v19 = iconst.i64 0
+  store v19, v0 + 0 align 8
+  ret v19
+b4(v20: i8, v21: i32x2):
+  ret v11
+}
+",
+        )
+        .0,
+    );
+}
+
+#[test]
 fn arguments_on_the_stack() {
     let ints = 14;
     let floats = 11;
