@@ -1,0 +1,15 @@
+error[E0226]: type alias `Id` names no type
+ --> tests/fail/type_aliases_without_a_type.dream:1:6
+  |
+1 | type Id
+  |      ^^
+  = write `type Id = ..`; a type without one is declared inside a trait
+
+error[E0226]: type alias `Inner` names no type
+ --> tests/fail/type_aliases_without_a_type.dream:8:10
+  |
+8 |     type Inner
+  |          ^^^^^
+  = write `type Inner = ..`; a type without one is declared inside a trait
+
+2 errors; `dream explain E0226` tells more

@@ -206,7 +206,12 @@ impl Cx<'_> {
                 let (s, o) = self.fn_header(d, a, src, it, f, diags);
                 Head::Fn(s, o)
             }
-            ItemKind::TypeAlias { ty, generics, .. } if ty.is_some() && !matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Impl | DefKind::Trait) => {
+            ItemKind::TypeAlias { ty, generics, .. } if !matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Impl | DefKind::Trait) => {
+                if ty.is_none() {
+                    let name = it.name.sym;
+                    diags.push(Diag::error("E0226", it.name.span, format!("type alias `{name}` names no type")).note(format!("write `type {name} = ..`; a type without one is declared inside a trait")));
+                    return Head::None;
+                }
                 let args: Vec<Ty> = a.generic_params[generics.params].iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name.sym)).collect();
                 self.expand_alias(d, &args, it.name.span, diags, 0);
                 Head::None

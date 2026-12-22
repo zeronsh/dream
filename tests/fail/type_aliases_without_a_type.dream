@@ -1,0 +1,12 @@
+type Id
+
+trait Holds {
+    type Item
+}
+
+fn main() {
+    type Inner
+
+    let x: Inner = 1
+    let Id = 1
+}

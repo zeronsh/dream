@@ -79,7 +79,7 @@ pub const TOPICS: &[Topic] = &[
     shown!("E0222", "a number that does not fit", "Every integer type has a smallest and a largest value. Choose a larger type, or a signed one for negative numbers."),
     shown!("E0223", "a trait that the compiler decides itself", "The compiler decides which types are copied: those whose parts are all copied. Copying anything else would leave two owners of the same memory. Implement or derive `Clone` instead. It also decides which types are `Owned`: those that hold no `str`, slice, `view`, callback or iterator, so that a value of them never borrows. There is nothing to write for either."),
     shown!("E0225", "a constant in a trait", "Traits declare functions. A function without parameters does the job of a constant."),
-    shown!("E0226", "an incomplete constant", "A constant is written with its type and its value: `const LIMIT: usize = 10`. For a value inside a function `let` is enough."),
+    shown!("E0226", "an incomplete constant or type alias", "A constant is written with its type and its value: `const LIMIT: usize = 10`. For a value inside a function `let` is enough. A type alias is written with the type it stands for: `type Id = u32`."),
     shown!("E0227", "the type of a constant parameter", "Constant parameters are part of a type, so they must be easy to compare: integers, `bool` and `char`."),
     shown!("E0228", "a type parameter that is not used", "A parameter after `impl` must appear in the type or the trait that is implemented. Otherwise nothing would decide what it is."),
     shown!("E0229", "`self` in the wrong place", "A method takes `self`, `mut self` or `move self` as its first parameter, inside an `impl` or a trait."),
