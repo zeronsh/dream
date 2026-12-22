@@ -1,3 +1,5 @@
+use dream_interp::diff::check_transform;
+use dream_interp::fuzz::Case;
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
 use dream_ir::{FuncId, Function, Module, Type, parse, print, verify};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -328,5 +330,19 @@ fn elements_found_by_a_checked_index_are_loaded_after_the_check() {
         let f = optimized(&m, name);
         let vectors = f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, dream_ir::Inst::Store(v, ..) if f.ty(v).is_vector()));
         assert_eq!(vectors, wanted, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
+fn a_load_that_decides_whether_a_loop_goes_on_is_not_done_ahead() {
+    let module = parse::parse_module(include_str!("loops/decides.ir")).unwrap();
+    for name in ["checked", "left"] {
+        let case = Case { entry: module.find(name).unwrap(), module: module.clone(), mem: vec![0; 64] };
+        check_transform(&case, &|m| _ = dream_opt::optimize(m, &Default::default())).unwrap();
+        check_transform(&case, &|m| {
+            let before = m.clone();
+            m.bodies.iter_mut().flatten().for_each(|f| _ = dream_opt::loops::optimize(f, &before));
+        })
+        .unwrap();
     }
 }

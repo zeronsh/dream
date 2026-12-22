@@ -1,0 +1,42 @@
+global $data align 16 x0000000000000000000000000000000000000000000000000000000000000000
+
+func @checked(v0: ptr) -> i64 export {
+b0:
+  v1 = global $data+0
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 625
+  v5 = iconst.i32 0
+  jump b1(v2)
+b1(v6: i64):
+  v7 = addr v1 + v6 * 4 + 0
+  v8 = load.i32 v7 + 0 align 4
+  v9 = cmp.ne v8, v5
+  check.bounds v9
+  v10 = add v6, v3
+  v11 = cmp.ult v10, v4
+  br v11, b1(v10), b2
+b2:
+  ret v4
+}
+
+func @left(v0: ptr) -> i64 export {
+b0:
+  v1 = global $data+0
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 625
+  v5 = iconst.i32 0
+  jump b1(v2)
+b1(v6: i64):
+  v7 = addr v1 + v6 * 4 + 0
+  v8 = load.i32 v7 + 0 align 4
+  v9 = cmp.ne v8, v5
+  br v9, b2, b3(v6)
+b2:
+  v10 = add v6, v3
+  v11 = cmp.ult v10, v4
+  br v11, b1(v10), b3(v4)
+b3(v12: i64):
+  ret v12
+}

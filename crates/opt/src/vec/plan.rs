@@ -342,7 +342,8 @@ impl<'a> Planner<'a, '_> {
         let carried = edge_args(f, p.shape.latch, p.shape.header).iter().any(|x| after.contains(x));
         let fails = p.flagged.iter().any(|i| f.insts[*i].results().any(|x| after.contains(&x)));
         let left = p.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(v) if after.contains(&v)));
-        if branches || carried || fails || left {
+        let decides = p.bails.iter().any(|b| after.contains(&b.cond));
+        if branches || decides || carried || fails || left {
             no!("load {first} is needed before an early exit is decided");
         }
         p.late = p.stores.iter().copied().filter(|i| after.contains(&p.mem[i].store.unwrap())).collect();
