@@ -24,10 +24,7 @@ impl Snapshot {
         Snapshot::load(OpenOptions::new().read(true).write(true).open(path).ok()?, identity)
     }
     fn load(file: File, identity: Hash128) -> Option<Snapshot> {
-        let len = file.metadata().ok()?.len();
-        let mut header = [0; 192];
-        file.read_exact_at(&mut header, 0).ok()?;
-        let commit = Commit::latest(&header, len, identity)?;
+        let commit = Snapshot::latest_commit(&file, identity)?;
         let data = Mapping::lazy(&file, commit.end as usize).ok()?;
         let mut segments = vec![];
         let mut at = commit.root;
@@ -38,13 +35,20 @@ impl Snapshot {
         }
         Some(Snapshot { file, data, commit, segments })
     }
+    fn latest_commit(file: &File, identity: Hash128) -> Option<Commit> {
+        let mut header = [0; 192];
+        file.read_exact_at(&mut header, 0).ok()?;
+        let len_after_header = file.metadata().ok()?.len();
+        Commit::latest(&header, len_after_header, identity)
+    }
     fn find(&self, key: Hash128) -> Option<u64> {
         self.segments.iter().find_map(|s| s.find(&self.data, key))
     }
-    fn is_at(&self, path: &Path) -> bool {
-        let identity = |m: &std::fs::Metadata| (m.dev(), m.ino());
-        matches!((self.file.metadata(), std::fs::metadata(path)), (Ok(a), Ok(b)) if identity(&a) == identity(&b))
-    }
+}
+
+fn is_at(file: &File, path: &Path) -> bool {
+    let identity = |m: &std::fs::Metadata| (m.dev(), m.ino());
+    matches!((file.metadata(), std::fs::metadata(path)), (Ok(a), Ok(b)) if identity(&a) == identity(&b))
 }
 
 #[derive(Default)]
@@ -111,20 +115,26 @@ impl Store {
         if pending.iter().all(|p| p.entries.is_empty()) {
             return Ok(());
         }
-        let Some(mut current) = snapshot else { return replace(&path, identity, None, &[], &pending, limit) };
-        current.file.lock()?;
-        if !current.is_at(&path) {
+        let file = match &snapshot {
+            Some(s) => s.file.try_clone()?,
+            None => match OpenOptions::new().read(true).write(true).open(&path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == ErrorKind::NotFound => return replace(&path, identity, None, &[], &pending, limit),
+                Err(e) => return Err(e),
+            },
+        };
+        file.lock()?;
+        if !is_at(&file, &path) {
             return Ok(());
         }
-        let seen = current.commit;
-        let mut header = [0; 192];
-        current.file.read_exact_at(&mut header, 0)?;
-        if Commit::latest(&header, current.file.metadata()?.len(), identity) != Some(seen) {
-            match Snapshot::load(current.file.try_clone()?, identity) {
-                Some(newer) => current = newer,
+        let latest = Snapshot::latest_commit(&file, identity);
+        let current = match snapshot.filter(|s| latest == Some(s.commit)) {
+            Some(unchanged) => unchanged,
+            None => match Snapshot::load(file.try_clone()?, identity) {
+                Some(newer) => newer,
                 None => return replace(&path, identity, None, &[], &pending, limit),
-            }
-        }
+            },
+        };
         let added: u64 = pending.iter().map(|p| p.size).sum();
         if current.commit.end + added > limit.max(current.commit.floor * 2) {
             return replace(&path, identity, Some(&current), &used, &pending, limit);
@@ -283,6 +293,20 @@ mod tests {
         });
         let s = dir.open();
         assert!((0..8).all(|t| (0..20).all(|r| s.get(key(t * 100 + r)) == Some(&payload(t * 100 + r)[..]))));
+    }
+
+    #[test]
+    fn a_writer_that_saw_no_file_keeps_what_others_wrote_since() {
+        let dir = Dir::new("late");
+        let late = dir.open();
+        let early = dir.open();
+        early.put(key(1), b"early");
+        early.commit().unwrap();
+        late.put(key(2), b"late");
+        late.commit().unwrap();
+        let s = dir.open();
+        assert_eq!(s.get(key(1)), Some(&b"early"[..]));
+        assert_eq!(s.get(key(2)), Some(&b"late"[..]));
     }
 
     #[test]
