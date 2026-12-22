@@ -753,6 +753,7 @@ impl<'a> Fcx<'a> {
                     }
                     let t = self.find_static(t, name.sym)?;
                     self.cx.note_def(name, t.def);
+                    self.check_visible(t.def, name);
                     (self.cx.p.defs[t.def].kind == DefKind::Fn).then_some(Value::Fn(t.def))
                 }
                 _ => None,

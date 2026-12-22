@@ -408,6 +408,7 @@ impl<'a> Fcx<'a> {
             && self.cx.p.fns.get(&target.def).is_some_and(|f| f.has_self && f.params.len() == 1 && f.params[0].mode == Mode::Read)
         {
             let at = self.ast.exprs[iter].span;
+            self.check_visible(target.def, ast::Ident { sym: Symbol::intern("iter"), span: at });
             v = self.call(target, Some(v), List::EMPTY, List::EMPTY, NO, at, at);
             self.settle();
             t = self.shallow_ty(v);

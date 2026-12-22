@@ -415,6 +415,20 @@ fn rejects_wrong_ranges_and_ambiguous_cases() {
 }
 
 #[test]
+fn rejects_hidden_members_however_they_are_named() {
+    reject(&[
+        ("pub struct Open { x: i64 }\nimpl Open { const SECRET: i64 = 5\n fn hush() -> i64 { 6 }\n fn quiet(self) -> i64 { self.x }\n fn iter(self) -> Iter<i64> { yield self.x } }", &[]),
+        ("use case0.Open\nfn f(o: Open) { for x in o {} }", &[("E0103", 2, "private to module")]),
+        ("use case0.Open\nfn f() -> i64 { Open.SECRET }", &[("E0103", 2, "private to module")]),
+        ("use case0.Open\nfn f() -> i64 { Open.hush }", &[("E0103", 2, "private to module")]),
+        ("use case0.Open\nfn f(o: Open) -> i64 { o.quiet }", &[("E0103", 2, "private to module")]),
+        ("use case0.Open\nfn on(o: Open, g: fn(Open) -> i64) -> i64 { g(o) }\nfn f(o: Open) -> i64 { on(o, Open.quiet) }", &[("E0103", 3, "private to module")]),
+        ("fn f(mut v: Vec<str>) -> usize { v.spare_slice.len }", &[("E0103", 1, "internal to std")]),
+        ("fn on(mut v: Vec<str>, g: fn(mut Vec<str>, usize)) { g(mut v, 3) }\nfn f(mut v: Vec<str>) { on(mut v, Vec.set_len) }", &[("E0103", 2, "internal to std")]),
+    ]);
+}
+
+#[test]
 fn rejects_missing_cases() {
     reject(&[
         ("enum E { A\n B\n C }\nfn f(e: E) -> i32 { match e { A => 1 } }", &[("E0250", 4, "`B`")]),

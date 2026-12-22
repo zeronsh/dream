@@ -424,7 +424,11 @@ impl<'a> Fcx<'a> {
             self.well_formed(t, span);
             return self.push(ExprKind::Adt { variant: v, fields: List::EMPTY, base: ExprId::NONE }, t, span);
         }
-        match self.find_static(t, name.sym) {
+        let found = self.find_static(t, name.sym);
+        if let Some(t) = &found {
+            self.check_visible(t.def, name);
+        }
+        match found {
             Some(Target { def, inst, .. }) if self.cx.p.defs[def].kind == DefKind::Const => {
                 self.cx.note_def(name, def);
                 let ty = self.cx.p.consts[&def].subst(&inst);

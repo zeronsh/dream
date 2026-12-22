@@ -194,6 +194,7 @@ impl<'a> Fcx<'a> {
         }
         if let Some(f) = self.find_method(b, name.sym, name.span) {
             self.cx.note_def(name, f.target.def);
+            self.check_visible(f.target.def, name);
             if let Some(sig) = self.cx.p.fns.get(&f.target.def)
                 && sig.has_self
                 && sig.params.len() == 1
