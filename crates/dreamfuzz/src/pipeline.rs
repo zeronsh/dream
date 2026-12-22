@@ -111,7 +111,7 @@ impl Checked {
         }
         Ok(module)
     }
-    pub fn run_native(&self, module: &Module, engine: Engine, cpu: &'static Cpu, validate: bool) -> Behaviour {
+    pub fn run_native(&self, module: &Module, engine: Engine, cpu: &'static Cpu, validate: bool, processor_time: u64) -> Behaviour {
         let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), None).expect("both backends generate code");
         if validate && instructions(module) < MOST_VALIDATED && let Err(why) = backend::validate(module, engine, cpu, &code) {
             panic!("the translation is wrong: {why}");
@@ -120,7 +120,7 @@ impl Checked {
         let debug_info = engine == Engine::Fast;
         let pieces = Pieces::new(&program, debug_info);
         let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info };
-        execute::run(&dream_link::link_pieces(&program, &pieces, options).expect("the program can be linked"))
+        execute::run(&dream_link::link_pieces(&program, &pieces, options).expect("the program can be linked"), processor_time)
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::execute::{PROCESSOR_TIME, PROCESSOR_TIME_TO_COMPARE};
 use crate::behaviour::{Behaviour, End};
 use crate::isolate::{self, Ending};
 use crate::pipeline::{self, Rejected, Std};
@@ -108,7 +109,7 @@ impl Trial<'_> {
             return Ok(Verdict::Discarded);
         }
         let baseline = dream_obj::Target::host().baseline();
-        let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validate);
+        let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validate, PROCESSOR_TIME);
         if let End::Crash(why) = &debug.end {
             return Ok(Verdict::Failed(failure("debug crash", why.clone())));
         }
@@ -124,7 +125,7 @@ impl Trial<'_> {
         if self.depth == Depth::Debug {
             return Ok(Verdict::Discarded);
         }
-        let unstable = || self.expected.is_none() && (0..3).any(|_| checked.run_native(&plain, Engine::Fast, baseline, false).difference(&debug).is_some());
+        let unstable = || self.expected.is_none() && (0..3).any(|_| checked.run_native(&plain, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE).difference(&debug).is_some());
         let differs = |what: String, detail: String| if unstable() { Verdict::Endless } else { Verdict::Failed(Failure { signature: what, detail }) };
         let fuel = if self.expected.is_some() { FUEL } else { FUEL_OF_DAMAGED };
         let interpreted = pipeline::run_interpreted(&assumed, fuel);
@@ -142,13 +143,13 @@ impl Trial<'_> {
         if debug.end == End::TooLong {
             return Ok(if self.expected.is_some() { Verdict::Failed(failure("debug", "takes too long".into())) } else { Verdict::Endless });
         }
-        let facts = checked.run_native(&tested, Engine::Fast, baseline, false);
+        let facts = checked.run_native(&tested, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE);
         if let Some(d) = debug.difference(&facts) {
             return Ok(differs(format!("facts {}", d.what), d.detail));
         }
         for cpu in &self.processors {
             let module = pipeline::optimized(&assumed, cpu);
-            let optimized = checked.run_native(&module, Engine::Optimizing, cpu, self.validate);
+            let optimized = checked.run_native(&module, Engine::Optimizing, cpu, self.validate, PROCESSOR_TIME_TO_COMPARE);
             if let Some(d) = debug.without_places().difference(&optimized.without_places()) {
                 return Ok(differs(format!("optimized {} {}", cpu.name, d.what), d.detail));
             }

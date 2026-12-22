@@ -7,13 +7,14 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const PROCESSOR_TIME: u64 = 3;
-const WAIT_AT_MOST: Duration = Duration::from_secs(15);
+pub const PROCESSOR_TIME: u64 = 3;
+pub const PROCESSOR_TIME_TO_COMPARE: u64 = 4 * PROCESSOR_TIME;
+const WAIT_AT_MOST: u32 = 5;
 const MOST_OUTPUT: u64 = 8 << 20;
 const SIGXCPU: i32 = 24;
 const SIGKILL: i32 = 9;
 
-pub fn run(image: &[u8]) -> Behaviour {
+pub fn run(image: &[u8], processor_time: u64) -> Behaviour {
     let mut writer = memory_file();
     writer.write_all(image).expect("the program fits into memory");
     let program = File::open(format!("/proc/self/fd/{}", writer.as_raw_fd())).expect("a file in memory can be opened again");
@@ -22,10 +23,10 @@ pub fn run(image: &[u8]) -> Behaviour {
     let share = |f: &File| Stdio::from(f.try_clone().expect("a file can be shared"));
     let mut command = Command::new(format!("/proc/self/fd/{}", program.as_raw_fd()));
     let mut child = command.arg0("program").env_clear().stdin(Stdio::null()).stdout(share(&stdout)).stderr(share(&stderr)).spawn().expect("the program starts");
-    for (what, most) in [(LIMIT_CPU, PROCESSOR_TIME), (LIMIT_FILE, MOST_OUTPUT)] {
+    for (what, most) in [(LIMIT_CPU, processor_time), (LIMIT_FILE, MOST_OUTPUT)] {
         unsafe { prlimit(child.id() as i32, what, &Limit { soft: most, hard: most + 1 }, std::ptr::null_mut()) };
     }
-    let waits = !ends_within(child.id(), WAIT_AT_MOST);
+    let waits = !ends_within(child.id(), WAIT_AT_MOST * Duration::from_secs(processor_time));
     if waits {
         child.kill().expect("the program can be stopped");
     }
