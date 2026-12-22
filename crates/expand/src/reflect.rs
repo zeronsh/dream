@@ -59,6 +59,9 @@ impl Scan<'_> {
     fn kind(&self) -> TokenKind {
         if self.i < self.end { self.toks[self.i].kind } else { TokenKind::Eof }
     }
+    fn close(&self) -> usize {
+        self.toks[self.i].close_index().min(self.end)
+    }
     fn part(&mut self, f: impl FnOnce(&mut Parser) -> bool) -> TokenRange {
         let mut ast = Ast::default();
         let mut p = Parser::new(&mut ast, self.toks, TokenRange { start: self.i as u32, end: self.end as u32 });
@@ -74,8 +77,8 @@ impl Scan<'_> {
             self.i += 2;
             let mut args = TokenRange::default();
             if self.kind() == TokenKind::LParen {
-                let close = self.toks[self.i].close_index().min(self.end - 1);
-                args = TokenRange { start: self.i as u32 + 1, end: close as u32 };
+                let close = self.close().min(self.end - 1);
+                args = TokenRange { start: self.i as u32 + 1, end: close.max(self.i + 1) as u32 };
                 self.i = close + 1;
             }
             out.push((name, args));
@@ -83,7 +86,8 @@ impl Scan<'_> {
         out
     }
     fn fields(&mut self, tuple: bool) -> Vec<FieldSource> {
-        let end = std::mem::replace(&mut self.end, self.toks[self.i].close_index());
+        let close = self.close();
+        let end = std::mem::replace(&mut self.end, close);
         self.i += 1;
         let mut out = vec![];
         while self.i < self.end {
@@ -153,7 +157,7 @@ impl Scan<'_> {
             out.fields = self.fields(self.kind() == TokenKind::LParen);
             return out;
         }
-        self.end = self.toks[self.i].close_index();
+        self.end = self.close();
         self.i += 1;
         while self.i < self.end {
             if matches!(self.kind(), TokenKind::Comma | TokenKind::Semi | TokenKind::GroupOpen | TokenKind::GroupClose) {

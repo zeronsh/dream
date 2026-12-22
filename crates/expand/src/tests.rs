@@ -599,3 +599,26 @@ fn main() { let n = outer! {} }
         &["quote { let kept = 4 P { size: kept + LIMIT }.size }", "let kept = 4 P { size: kept + LIMIT }.size"],
     );
 }
+
+#[test]
+fn damaged_types_are_read_as_far_as_they_go() {
+    let whole = "@derive(Eq, Json(a))\npub struct S<A, const N: usize> { a: [A; N] = [1, 2], @b(1) c: fn(u8) -> (u8, u8) }\n@derive(Eq)\nenum E { A { x: S<u8, 3> }, B(u8, { 1 }), C }\n";
+    let pieces = ["", "(", ")", "{", "}", "{{(\"{}\")", "{{(\"{}\")}", "]", "<", "\n", "@i("];
+    for at in (0..whole.len()).filter(|i| whole.is_char_boundary(*i)) {
+        for (n, piece) in pieces.iter().chain(&pieces).enumerate() {
+            let rest = if n < pieces.len() { "" } else { &whole[(at + n % 3).min(whole.len())..] };
+            let text = format!("{}{piece}{rest}", &whole[..at]);
+            let mut sm = SourceMap::default();
+            let id = sm.add("main.dream", "main", text);
+            let (ast, _) = dream_parse::parse_file(id, sm.file(id));
+            for item in ast.root.iter() {
+                let read = crate::reflect::read_item(&ast, *item);
+                let fields = || read.fields.iter().chain(read.variants.iter().flat_map(|v| &v.fields));
+                let attrs = read.attrs.iter().chain(fields().flat_map(|f| &f.attrs)).chain(read.variants.iter().flat_map(|v| &v.attrs));
+                for range in attrs.map(|a| a.1).chain(fields().flat_map(|f| [f.ty, f.default])) {
+                    assert!(ast.tokens.get(range.range()).is_some(), "{}", sm.file(id).text);
+                }
+            }
+        }
+    }
+}
