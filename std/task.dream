@@ -31,7 +31,7 @@ const REGISTERED: u32 = 4
 const ENDED: u32 = 8
 const NEVER_BLOCKS: u32 = 16
 const EPOLL_END: u32 = 0x2018
-const PATIENCE: u64 = 100_000
+const PATIENCE: u64 = 300_000
 const LONGEST_STREAK: u32 = 32
 const LARGEST_KEPT: usize = 1048576
 const HEADER: usize = 4096
@@ -540,10 +540,25 @@ fn next_ready(l: ptr<Loop>) -> usize {
     })
 }
 
-@noinline
 fn switch_to(next: usize) {
     let me = current()
     if next == me { return }
+    let f = fiber_at(me)
+    let ends = [thread_ptr().add(1).load(), thread_ptr().add(6).load()]
+    let start = f.peek().scratch_start
+    if ends[0] > start[0] || ends[1] > start[1] {
+        switch_with_scratch(me, next)
+        return
+    }
+    addr_of(f.place().scratch_start).store(ends)
+    thread_ptr().add(CURRENT_WORD).store(next)
+    switch_stack(addr_of(f.place().stack_at), fiber_at(next).peek().stack_at, 0)
+    thread_ptr().add(1).store(ends[0])
+    thread_ptr().add(6).store(ends[1])
+}
+
+@noinline
+fn switch_with_scratch(me: usize, next: usize) {
     keep_scratch(me)
     thread_ptr().add(CURRENT_WORD).store(next)
     switch_stack(addr_of(fiber_at(me).place().stack_at), fiber_at(next).peek().stack_at, 0)
@@ -772,7 +787,7 @@ pub fn perform(request: Request) -> isize {
         by_readiness(l, request)
     }
     if l.change(|mut s| s.has_run_for_long()) {
-        push_back(addr_of(l.place().later), current())
+        push_back(addr_of(l.place().ready), current())
         suspend()
     }
     result

@@ -2,9 +2,8 @@
 lacks call
 lacks slot
 lacks load
-== release ir std.task.switch_to
+== release ir std.task.switch_with_scratch
 has switchstack
 == release ir pause.sleeper
-has call @std.task.switch_to
-lacks switchstack
+has switchstack
 lacks switch v
