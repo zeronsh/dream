@@ -10,9 +10,12 @@ pub mod pure;
 pub mod reduce;
 pub mod rng;
 pub mod sem;
+mod tv;
 pub mod val;
+pub mod validate;
 
 pub use fast::Vm;
 pub use machine::{Event, Host, Machine, NoHost};
 pub use memory::HostMem;
+pub use validate::{Report, Verdict, validate};
 pub use val::{Limits, Outcome, Res, Stop, Val};

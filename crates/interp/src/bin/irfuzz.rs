@@ -1,12 +1,13 @@
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, par};
 use dream_interp::{Machine, Outcome, Val, Vm};
 use dream_interp::diff::*;
 use dream_interp::explore::test_refinement;
 use dream_interp::fuzz::{Case, mutate};
 use dream_ir::{parse::parse_module, verify};
+use std::sync::Mutex;
 use std::time::Instant;
 
-const USAGE: &str = "usage: irfuzz gen SEED | run SEED | stats COUNT [FIRST] | self COUNT [FIRST] | fast COUNT [FIRST] | mutants COUNT [FIRST] | bench FILE [N]";
+const USAGE: &str = "usage: irfuzz gen SEED | mutant SEED | run SEED | stats COUNT [FIRST] | self COUNT [FIRST] | fast COUNT [FIRST] | mutants COUNT [FIRST] | explore COUNT [FIRST] | prove COUNT [FIRST] | bench FILE [N]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -16,6 +17,11 @@ fn main() {
     let start = Instant::now();
     match args.first().map(|s| s.as_str()) {
         Some("gen") => print!("{}", campaign.case(count).module),
+        Some("mutant") => {
+            let mut m = campaign.case(count).module;
+            mutate(count, &mut m);
+            print!("{m}");
+        }
         Some("run") => {
             let c = campaign.case(count);
             let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
@@ -25,6 +31,7 @@ fn main() {
         Some("self") => report(&campaign, campaign.run(&|c| well_defined(c).map(|_| ())), start),
         Some("fast") => report(&campaign, campaign.run(&|c| check_native(c, &run_fast)), start),
         Some("explore") => explore(&campaign),
+        Some("prove") => prove(&campaign),
         Some("mutants") => report(&campaign, campaign.run(&mutant), start),
         Some("bench") => bench(args.get(1).unwrap_or_else(|| fail(USAGE)), num(2, 100)),
         _ => fail(USAGE),
@@ -53,6 +60,47 @@ fn explore(c: &Campaign) {
     }
     println!("{functions} functions, {idle} never ran, {:.1} runs each, {:.0}us per run", runs as f64 / functions as f64, start.elapsed().as_micros() as f64 / runs as f64 / 2.0);
     println!("{caught} of {broken} mutants caught");
+}
+
+fn prove(c: &Campaign) {
+    let tally = Mutex::new([0u64; 5]);
+    let reasons: Mutex<FxHashMap<String, (u64, String)>> = Mutex::default();
+    let start = Instant::now();
+    par::par_for(c.count as usize, 4, |i| {
+        let seed = c.first + i as u64;
+        let k = c.case(seed);
+        let mut m = k.module.clone();
+        mutate(seed, &mut m);
+        for (id, f) in k.module.bodies.iter_enumerated() {
+            let (f, g) = (f.as_ref().unwrap(), m.bodies[id].as_ref().unwrap());
+            let mut same = f.clone();
+            same.compact();
+            let r = dream_interp::validate::prove(&k.module, f, &same);
+            let mut n = [1, r.is_ok() as u64, 0, 0, 0];
+            if let Err(e) = r {
+                let kind = failure_kind(&e);
+                reasons.lock().unwrap().entry(kind).or_insert((0, format!("seed {seed} {id}: {e}"))).0 += 1;
+            }
+            if verify::function(&k.module, g).is_ok() && f.insts.iter().zip(g.insts.iter()).any(|(a, b)| a.op != b.op) {
+                n[2] = 1;
+                if dream_interp::validate::prove(&k.module, f, g).is_ok() {
+                    n[3] = 1;
+                    if let Err(e) = test_refinement(&k.module, id, f, g, seed, 60) {
+                        n[4] = 1;
+                        println!("UNSOUND seed {seed} {id}: {e}");
+                    }
+                }
+            }
+            tally.lock().unwrap().iter_mut().zip(n).for_each(|(a, b)| *a += b);
+        }
+    });
+    let [all, proven, mutants, accepted, wrong] = tally.into_inner().unwrap();
+    println!("{proven} of {all} unchanged functions proven, {accepted} of {mutants} mutants proven, {wrong} of them wrongly, {:.1}s", start.elapsed().as_secs_f64());
+    let mut v: Vec<_> = reasons.into_inner().unwrap().into_values().collect();
+    v.sort_by_key(|r| std::cmp::Reverse(r.0));
+    for (n, e) in v.iter().take(12) {
+        println!("{n:>6}  {}", e.chars().take(400).collect::<String>());
+    }
 }
 
 fn mutant(c: &Case) -> Result<(), String> {

@@ -1,0 +1,455 @@
+use dream_interp::diff::Campaign;
+use dream_interp::fuzz::mutate;
+use dream_interp::validate::*;
+use dream_ir::{FuncId, Function, Module, parse::parse_module, verify};
+
+fn module(text: &str) -> Module {
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    verify::module(&m).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    m
+}
+fn both(before: &str, after: &str) -> (Module, Function, Function) {
+    let callees = "declare @g(i64) -> i64 fails i64\ndeclare @h(ptr) -> i64\n";
+    let (a, b) = (module(&format!("{before}\n{callees}")), module(&format!("{after}\n{callees}")));
+    let f = |m: &Module| m.bodies[FuncId(0)].clone().unwrap();
+    let (x, y) = (f(&a), f(&b));
+    (a, x, y)
+}
+fn proven(before: &str, after: &str) {
+    let (m, a, b) = both(before, after);
+    if let Err(e) = prove(&m, &a, &b) {
+        panic!("not proven: {e}\n{before}\n=>\n{after}");
+    }
+}
+fn refuted(before: &str, after: &str) {
+    let (m, a, b) = both(before, after);
+    assert!(prove(&m, &a, &b).is_err(), "a wrong transformation was proven\n{before}\n=>\n{after}");
+}
+
+const SUM: &str = "func @f(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v2)
+b1(v4: i64, v5: i64):
+  v6 = cmp.slt v4, v1
+  br v6, b2, b3
+b2:
+  v7 = addr v0 + v4 * 8 + 0
+  v8 = load.i64 v7 + 0 align 8
+  v9 = add v5, v8
+  v10 = add v4, v3
+  jump b1(v10, v9)
+b3:
+  ret v5
+}";
+
+#[test]
+fn rotated_loops() {
+    let rotated = |start: &str| {
+        format!(
+            "func @f(v0: ptr, v1: i64) -> i64 {{
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v11 = iconst.i64 {start}
+  v6 = cmp.sgt v1, v2
+  br v6, b2(v2, v11), b3(v2)
+b2(v4: i64, v5: i64):
+  v7 = addr v0 + v4 * 8 + 0
+  v8 = load.i64 v7 + 0 align 8
+  v9 = add v8, v5
+  v10 = add v4, v3
+  v12 = cmp.eq v10, v1
+  br v12, b3(v9), b2(v10, v9)
+b3(v13: i64):
+  ret v13
+}}"
+        )
+    };
+    proven(SUM, &rotated("0"));
+    refuted(SUM, &rotated("1"));
+}
+
+#[test]
+fn peeled_loops() {
+    proven(
+        SUM,
+        "func @f(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v6 = cmp.slt v2, v1
+  br v6, b1, b4(v2)
+b1:
+  v7 = load.i64 v0 + 0 align 8
+  jump b2(v3, v7)
+b2(v4: i64, v5: i64):
+  v8 = cmp.slt v4, v1
+  br v8, b3, b4(v5)
+b3:
+  v9 = addr v0 + v4 * 8 + 0
+  v10 = load.i64 v9 + 0 align 8
+  v11 = add v5, v10
+  v12 = add v4, v3
+  jump b2(v12, v11)
+b4(v13: i64):
+  ret v13
+}",
+    );
+}
+
+#[test]
+fn strength_reduced_loops() {
+    let reduced = |step: u32| {
+        format!(
+            "func @f(v0: ptr, v1: i64) -> i64 {{
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v2, v0)
+b1(v4: i64, v5: i64, v7: ptr):
+  v6 = cmp.slt v4, v1
+  br v6, b2, b3
+b2:
+  v8 = load.i64 v7 + 0 align 8
+  v9 = add v5, v8
+  v10 = add v4, v3
+  v11 = addr v7 + {step}
+  jump b1(v10, v9, v11)
+b3:
+  ret v5
+}}"
+        )
+    };
+    proven(SUM, &reduced(8));
+    refuted(SUM, &reduced(4));
+}
+
+#[test]
+fn fully_unrolled_loops() {
+    let before = "func @f(v0: ptr noalias) -> i64 {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 3
+  jump b1(v1, v1)
+b1(v4: i64, v5: i64):
+  v6 = addr v0 + v4 * 8 + 0
+  v7 = load.i64 v6 + 0 align 8
+  v8 = add v5, v7
+  store v8, v6 + 0 align 8
+  v9 = add v4, v2
+  v10 = cmp.ult v9, v3
+  br v10, b1(v9, v8), b2
+b2:
+  ret v8
+}";
+    let after = |last: u32| {
+        format!(
+            "func @f(v0: ptr noalias) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = add v1, v2
+  v4 = load.i64 v0 + 16 align 8
+  v5 = add v4, v3
+  store v5, v0 + {last} align 8
+  store v3, v0 + 8 align 8
+  ret v5
+}}"
+        )
+    };
+    proven(before, &after(16));
+    refuted(before, &after(24));
+}
+
+const COUNTER: &str = "func @f(v0: ptr noalias nonnull deref 8 align 8, v1: ptr, v2: i64) -> i64 {
+  slot s0 8 align 8
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = slotaddr s0+0
+  store v3, v5 + 0 align 8
+  jump b1(v3)
+b1(v6: i64):
+  v7 = cmp.ult v6, v2
+  br v7, b2, b3
+b2:
+  v8 = load.i64 v0 + 0 align 8
+  v9 = load.i64 v5 + 0 align 8
+  v10 = mul v8, v6
+  v11 = add v9, v10
+  store v11, v5 + 0 align 8
+  v12 = addr v1 + v6 * 8 + 0
+  store v11, v12 + 0 align 8
+  v13 = add v6, v4
+  jump b1(v13)
+b3:
+  v14 = load.i64 v5 + 0 align 8
+  ret v14
+}";
+const HOISTED: &str = "func @f(v0: ptr noalias nonnull deref 8 align 8, v1: ptr, v2: i64) -> i64 {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v8 = load.i64 v0 + 0 align 8
+  jump b1(v3, v3)
+b1(v6: i64, v9: i64):
+  v7 = cmp.ult v6, v2
+  br v7, b2, b3
+b2:
+  v10 = mul v6, v8
+  v11 = add v9, v10
+  v12 = addr v1 + v6 * 8 + 0
+  store v11, v12 + 0 align 8
+  v13 = add v6, v4
+  jump b1(v13, v11)
+b3:
+  ret v9
+}";
+
+#[test]
+fn promotion_and_hoisting() {
+    proven(COUNTER, HOISTED);
+    let aliased = |s: &str| s.replace("noalias ", "");
+    refuted(&aliased(COUNTER), &aliased(HOISTED));
+    let unknown = |s: &str| s.replace("nonnull deref 8 align 8", "");
+    refuted(&unknown(COUNTER), &unknown(HOISTED));
+}
+
+#[test]
+fn stores_sunk_out_of_loops() {
+    let before = "func @f(v0: ptr noalias, v1: i64) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = load.i64 v0 + 0 align 8
+  store v4, v0 + 0 align 8
+  jump b1(v2)
+b1(v5: i64):
+  v6 = load.i64 v0 + 0 align 8
+  v7 = add v6, v5
+  store v7, v0 + 0 align 8
+  v8 = add v5, v3
+  v9 = cmp.ult v8, v1
+  br v9, b1(v8), b2
+b2:
+  ret
+}";
+    let after = |stored: &str| {
+        format!(
+            "func @f(v0: ptr noalias, v1: i64) {{
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = load.i64 v0 + 0 align 8
+  jump b1(v2, v4)
+b1(v5: i64, v6: i64):
+  v7 = add v6, v5
+  v8 = add v5, v3
+  v9 = cmp.ult v8, v1
+  br v9, b1(v8, v7), b2
+b2:
+  store {stored}, v0 + 0 align 8
+  ret
+}}"
+        )
+    };
+    proven(before, &after("v7"));
+    refuted(before, &after("v6"));
+}
+
+fn body(text: &str) -> String {
+    format!("func @f(v0: i64, v1: i64, v2: ptr, v3: ptr, v4: i32) -> i64 {{\nb0:\n{text}\n}}")
+}
+fn holds(before: &str, after: &str) {
+    proven(&body(before), &body(after));
+}
+fn fails(before: &str, after: &str) {
+    refuted(&body(before), &body(after));
+}
+
+#[test]
+fn division_by_constants() {
+    let before = "  v5 = iconst.i64 28\n  v6 = udiv v0, v5\n  ret v6";
+    let after = |m: &str| format!("  v5 = iconst.i64 2\n  v6 = lshr v0, v5\n  v7 = iconst.i64 {m}\n  v8 = umulhi v6, v7\n  v9 = iconst.i64 1\n  v10 = lshr v8, v9\n  ret v10");
+    holds(before, &after("5270498306774157605"));
+    fails(before, &after("5270498306774157604"));
+    let before = "  v5 = iconst.i32 -7\n  v6 = srem v4, v5\n  v7 = sext.i64 v6\n  ret v7";
+    let after = |s: u32| {
+        format!(
+            "  v5 = sext.i64 v4\n  v6 = iconst.i64 2454267027\n  v7 = mul v5, v6\n  v8 = iconst.i64 34\n  v9 = ashr v7, v8\n  v10 = iconst.i64 {s}\n  v11 = lshr v5, v10
+  v12 = add v9, v11\n  v13 = trunc.i32 v12\n  v14 = iconst.i32 7\n  v15 = mul v13, v14\n  v16 = sub v4, v15\n  v17 = sext.i64 v16\n  ret v17"
+        )
+    };
+    holds(before, &after(63));
+    fails(before, &after(62));
+}
+
+#[test]
+fn undefined_behaviour_is_not_introduced() {
+    let guarded = "  v5 = iconst.i64 0\n  v6 = cmp.ne v1, v5\n  br v6, b1, b2(v5)\nb1:\n  v7 = udiv v0, v1\n  jump b2(v7)\nb2(v8: i64):\n  ret v8";
+    let hoisted = "  v5 = iconst.i64 0\n  v6 = cmp.ne v1, v5\n  v7 = udiv v0, v1\n  v8 = select v6, v7, v5\n  ret v8";
+    fails(guarded, hoisted);
+    holds(hoisted, guarded);
+    let load = "  v5 = iconst.i64 0\n  v6 = cmp.ne v1, v5\n  br v6, b1, b2(v5)\nb1:\n  v7 = load.i64 v2 + 0 align 8\n  jump b2(v7)\nb2(v8: i64):\n  ret v8";
+    let early = "  v5 = iconst.i64 0\n  v6 = cmp.ne v1, v5\n  v7 = load.i64 v2 + 0 align 8\n  v8 = select v6, v7, v5\n  ret v8";
+    fails(load, early);
+    holds(early, load);
+    fails("  v5 = load.i64 v2 + 0 align 4\n  ret v5", "  v5 = load.i64 v2 + 0 align 8\n  ret v5");
+}
+
+#[test]
+fn traps_and_calls_stay_in_order() {
+    let check = |a: &str, b: &str| format!("  v5 = cmp.ult v0, v1\n{a}\n{b}\n  ret v0");
+    let (trap, call, store) = ("  check.bounds v5", "  v6 = call @h(v2)", "  store v0, v3 + 0 align 8");
+    fails(&check(trap, call), &check(call, trap));
+    fails(&check(call, trap), &check(trap, call));
+    holds(&check(store, trap), &check(trap, store));
+    fails(&check(trap, store), &check(store, trap));
+    fails(&check(call, store), &check(store, call));
+    fails(&check(trap, ""), &check("", ""));
+    fails(&check(trap, ""), &check("  check.assert v5", ""));
+}
+
+#[test]
+fn memory() {
+    let two = |p: &str, q: &str| format!("  store v0, {p} align 8\n  store v1, {q} align 8\n  ret v0");
+    let flipped = |p: &str, q: &str| format!("  store v1, {q} align 8\n  store v0, {p} align 8\n  ret v0");
+    holds(&two("v2 + 0", "v2 + 8"), &flipped("v2 + 0", "v2 + 8"));
+    fails(&two("v2 + 0", "v3 + 0"), &flipped("v2 + 0", "v3 + 0"));
+    fails(&two("v2 + 0", "v2 + 4"), &flipped("v2 + 0", "v2 + 4"));
+    holds(&two("v2 + 0", "v2 + 0"), "  store v1, v2 + 0 align 8\n  ret v0");
+    fails(&two("v2 + 0", "v2 + 0"), "  store v0, v2 + 0 align 8\n  ret v0");
+    holds(
+        "  store v0, v2 + 0 align 8\n  v5 = load.i32 v2 + 4 align 4\n  v6 = zext.i64 v5\n  ret v6",
+        "  store v0, v2 + 0 align 8\n  v5 = iconst.i64 32\n  v6 = lshr v0, v5\n  ret v6",
+    );
+    holds(
+        "  store v0, v2 + 0 align 8\n  store v1, v2 + 8 align 8\n  ret v0",
+        "  v5 = splat.i64x2 v0\n  v6 = insert v5, v1, 1\n  store v6, v2 + 0 align 8\n  ret v0",
+    );
+}
+
+#[test]
+fn volatile_access_to_locals() {
+    let f = |v: i64, how: &str| {
+        format!("func @f(v0: i64) -> i64 {{\n  slot s0 8 align 8\nb0:\n  v1 = slotaddr s0+0\n  v2 = iconst.i64 {v}\n  store v2, v1 + 0 align 8{how}\n  v3 = load.i64 v1 + 0 align 8{how}\n  ret v3\n}}")
+    };
+    for how in ["", " volatile"] {
+        proven(&f(1, how), &f(1, how));
+        refuted(&f(1, how), &f(2, how));
+    }
+}
+
+#[test]
+fn locals_changed_in_loops_and_read_afterwards() {
+    let f = |v: i64, at: &str| {
+        format!(
+            "func @f(v0: i64) -> i64 {{
+  slot s0 64 align 8
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i8 1
+  v3 = iconst.i64 64
+  memset v1, v2, v3 align 8
+  v4 = iconst.i64 0
+  jump b1(v4, v1)
+b1(v5: i64, v6: ptr):
+  v7 = cmp.ult v5, v0
+  br v7, b2, b3
+b2:
+  v8 = iconst.i8 {v}
+  v9 = iconst.i64 7
+  v10 = and v5, v9
+  memset v1, v8, v10 align 1
+  v11 = iconst.i64 1
+  v12 = add v5, v11
+  jump b1(v12, v6)
+b3:
+  v13 = load.i64 {at} align 8
+  ret v13
+}}"
+        )
+    };
+    for at in ["v1 + 0", "v6 + 0"] {
+        proven(&f(1, at), &f(1, at));
+        refuted(&f(1, at), &f(2, at));
+    }
+}
+
+#[test]
+fn proofs_are_not_reused_where_their_facts_do_not_hold() {
+    let f = |v: &str| {
+        format!(
+            "func @f(v0: i64, v1: i16) -> i16 {{
+b0:
+  v2 = iconst.i64 -9223372036854775808
+  v3 = cmp.ule v2, v0
+  br v3, b1, b2
+b1:
+  v4 = blackbox v0
+  v5 = iconst.i64 {v}
+  jump b3(v5)
+b2:
+  jump b3(v0)
+b3(v6: i64):
+  v7, v8 = ovf.smul v6, v0
+  br v8, b4, b5
+b4:
+  v9 = iconst.i16 0
+  ret v9
+b5:
+  ret v1
+}}"
+        )
+    };
+    proven(&f("0"), &f("0"));
+    refuted(&f("0"), &f("9223372036854775807"));
+}
+
+#[test]
+fn enormous_valid_ranges() {
+    fails("  v5 = iconst.i64 8\n  valid v2, v5\n  ret v0", "  v5 = iconst.i64 -1\n  valid v2, v5\n  ret v0");
+    fails("  ret v0", "  v5 = iconst.i64 -1\n  valid v2, v5\n  ret v0");
+}
+
+#[test]
+fn values() {
+    holds("  v5 = cmp.slt v0, v1\n  v6 = select v5, v0, v1\n  ret v6", "  v5 = smin v1, v0\n  ret v5");
+    fails("  v5 = cmp.slt v0, v1\n  v6 = select v5, v0, v1\n  ret v6", "  v5 = umin v1, v0\n  ret v5");
+    holds("  v5 = xor v0, v1\n  v6 = and v0, v1\n  v7 = iconst.i64 1\n  v8 = shl v6, v7\n  v9 = add v5, v8\n  ret v9", "  v5 = add v0, v1\n  ret v5");
+    holds("  v5 = bitcast.f64 v0\n  v6 = bitcast.f64 v1\n  v7 = fadd v5, v6\n  v8 = bitcast.i64 v7\n  ret v8", "  v5 = bitcast.f64 v0\n  v6 = bitcast.f64 v1\n  v7 = fadd v6, v5\n  v8 = bitcast.i64 v7\n  ret v8");
+    fails("  v5 = bitcast.f64 v0\n  v6 = fconst.f64 0x0\n  v7 = fadd v5, v6\n  v8 = bitcast.i64 v7\n  ret v8", "  ret v0");
+}
+
+#[test]
+fn unchanged_functions_are_proven_and_mutants_are_not() {
+    let c = Campaign::new(0, 60);
+    let (mut all, mut fine) = (0, 0);
+    for seed in 0..60 {
+        let k = c.case(seed);
+        let mut m = k.module.clone();
+        mutate(seed, &mut m);
+        for (id, f) in k.module.bodies.iter_enumerated() {
+            let (f, g) = (f.as_ref().unwrap(), m.bodies[id].as_ref().unwrap());
+            all += 1;
+            fine += (validate(&k.module, id, f, f) == Verdict::Proven) as u32;
+            if verify::function(&k.module, g).is_ok() && prove(&k.module, f, g).is_ok() {
+                assert!(!matches!(test(&k.module, id, f, g), Verdict::Failed(_)), "seed {seed} {id}");
+            }
+        }
+    }
+    assert!(fine * 100 >= all * 96, "only {fine} of {all} unchanged functions were proven");
+}
+
+#[test]
+fn verdicts_and_reports() {
+    let (m, a, b) = both(SUM, &SUM.replace("add v5, v8", "sub v5, v8"));
+    let r = Report::default();
+    assert!(r.check(&m, FuncId(0), "good", &a, &a).is_ok());
+    assert!(r.check(&m, FuncId(0), "bad", &a, &b).is_err());
+    let p = r.passes();
+    assert_eq!((p["good"].proven, p["bad"].failed), (1, 1));
+}
