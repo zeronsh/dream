@@ -165,7 +165,54 @@ fn join_by_halves(e: &mut Emit, parts: &[Value]) -> Parts {
     even.into_iter().zip(odd).flat_map(|(x, y)| halves(e, x, y, |side, k| k / 2 + side * lanes / 2 + k % 2 * lanes)).collect()
 }
 
+struct Slots {
+    lanes: u32,
+    each: u32,
+}
+
+impl Slots {
+    fn of(factor: u32, lanes: u32, bytes: u32) -> Option<Slots> {
+        let each = if bytes < 4 { 16 / bytes } else { lanes };
+        (matches!(factor, 3 | 5 | 7) && matches!(lanes * bytes, 16 | 32)).then_some(Slots { lanes, each })
+    }
+    fn mask(&self, f: impl Fn(u32) -> u32) -> Vec<u8> {
+        (0..self.lanes).map(|k| (k / self.each * self.each + f(k % self.each)) as u8).collect()
+    }
+    fn blend(&self, e: &mut Emit, parts: &[Value], from: impl Fn(u32) -> u32) -> Value {
+        (1..parts.len() as u32).fold(parts[0], |acc, r| if (0..self.each).any(|s| from(s) == r) { e.shuffle(acc, parts[r as usize], self.mask(|s| s + if from(s) == r { self.lanes } else { 0 })) } else { acc })
+    }
+    fn halves(&self, e: &mut Emit, parts: &[Value], low: impl Fn(u32) -> u32) -> Parts {
+        let half = |q: u32, k: u32| q % 2 * self.each + k % self.each;
+        (0..parts.len() as u32)
+            .map(|r| {
+                let (x, y) = (low(2 * r), low(2 * r + 1));
+                e.shuffle(parts[x as usize / 2], parts[y as usize / 2], (0..self.lanes).map(|k| if k < self.each { half(x, k) } else { self.lanes + half(y, k) } as u8).collect())
+            })
+            .collect()
+    }
+    fn take_apart(&self, e: &mut Emit, parts: &[Value]) -> Parts {
+        let (factor, n) = (parts.len() as u32, self.each);
+        let rows = if n < self.lanes { self.halves(e, parts, |k| k / 2 + k % 2 * factor) } else { parts.to_vec() };
+        (0..factor)
+            .map(|m| {
+                let own = |s: u32| (0..factor).find(|r| (r * n + s) % factor == m).unwrap();
+                let x = self.blend(e, &rows, own);
+                e.shuffle(x, x, self.mask(|t| (m + t * factor) % n))
+            })
+            .collect()
+    }
+    fn join(&self, e: &mut Emit, parts: &[Value]) -> Parts {
+        let (factor, n) = (parts.len() as u32, self.each);
+        let turned: Parts = parts.iter().zip(0..).map(|(x, m)| e.shuffle(*x, *x, self.mask(|s| (0..n).find(|t| (m + t * factor) % n == s).unwrap()))).collect();
+        let rows: Parts = (0..factor).map(|r| self.blend(e, &turned, |s| (r * n + s) % factor)).collect();
+        if n < self.lanes { self.halves(e, &rows, |q| q % factor * 2 + q / factor) } else { rows }
+    }
+}
+
 pub fn stages(parts: u32, bytes: u32, whole: u32, apart: bool) -> Option<u32> {
+    if let Some(s) = Slots::of(parts, whole / bytes, bytes) {
+        return Some(parts + (s.each < s.lanes) as u32);
+    }
     if whole == 64 {
         return any_lane(parts, whole / bytes, bytes).then(|| parts.trailing_zeros());
     }
@@ -188,6 +235,9 @@ pub fn take_apart(e: &mut Emit, parts: &[Value]) -> Option<Parts> {
     if any_lane(parts.len() as u32, ty.lanes(), ty.scalar_bytes()) {
         return Some(part_by_halves(e, parts));
     }
+    if let Some(s) = Slots::of(parts.len() as u32, ty.lanes(), ty.scalar_bytes()) {
+        return Some(s.take_apart(e, parts));
+    }
     let s = shape(parts.len(), ty.lanes(), ty.scalar_bytes())?;
     weave(e, parts, &apart_bits(&s))
 }
@@ -196,6 +246,9 @@ pub fn join(e: &mut Emit, parts: &[Value]) -> Option<Parts> {
     let ty = e.f.ty(parts[0]);
     if any_lane(parts.len() as u32, ty.lanes(), ty.scalar_bytes()) {
         return Some(join_by_halves(e, parts));
+    }
+    if let Some(s) = Slots::of(parts.len() as u32, ty.lanes(), ty.scalar_bytes()) {
+        return Some(s.join(e, parts));
     }
     let s = shape(parts.len(), ty.lanes(), ty.scalar_bytes())?;
     weave(e, parts, &joined_bits(&s))
@@ -247,6 +300,29 @@ mod tests {
             }
             for (x, y) in parts.iter().zip(&again) {
                 assert_eq!(of(*x), of(*y));
+            }
+        }
+    }
+
+    #[test]
+    fn odd_numbers_of_vectors_are_joined_and_taken_apart() {
+        for whole in [16u32, 32] {
+            for (bytes, count) in [(1u32, 3usize), (1, 5), (1, 7), (2, 3), (2, 5), (4, 3), (4, 7), (8, 3)] {
+                let ty = Type::int_of_bytes(bytes);
+                let lanes = whole / bytes;
+                let mut f = Function::default();
+                let b = f.add_block();
+                let mut e = Emit::new(&mut f, Span::default());
+                let parts: Parts = (0..count as i64).map(|k| e.vconst(ty.vec(lanes), super::super::widen::steps_bytes(ty, lanes, k * lanes as i64, 1))).collect();
+                let apart = take_apart(&mut e, &parts).unwrap();
+                let again = join(&mut e, &apart).unwrap();
+                e.append_to(b);
+                for (m, v) in apart.iter().enumerate() {
+                    assert_eq!(lanes_of(&f, *v, bytes), (0..lanes as usize).map(|k| (m + k * count) as u8).collect::<Vec<u8>>(), "{count} of {bytes} in {whole}");
+                }
+                for (x, y) in parts.iter().zip(&again) {
+                    assert_eq!(lanes_of(&f, *x, bytes), lanes_of(&f, *y, bytes));
+                }
             }
         }
     }

@@ -469,7 +469,7 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
             }
             Shape::Strided { factor, group, .. } => {
                 r.vector(access, n * if m.store.is_some() { 1.0 } else { 0.7 * factor as f64 });
-                let stages = super::weave::stages(factor, m.ty.bytes(), (vf * m.ty.bytes()).min(bytes), m.store.is_none()).filter(|_| m.store.is_some() || p.woven(group, factor));
+                let stages = super::weave::stages(factor, m.ty.bytes(), (vf * m.ty.bytes()).min(bytes), m.store.is_none()).filter(|_| if m.store.is_some() { p.weaves(factor) } else { p.woven(group, factor) });
                 r.shuffle(stages.map_or(1.5 * (factor - 1) as f64, |s| s as f64) * n);
             }
             Shape::Gather => {

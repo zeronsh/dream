@@ -1227,7 +1227,9 @@ impl Gen<'_> {
         let mem = self.mem_flags(&members[0]);
         for j in 0..vals[0].len() {
             let row: Parts = vals.iter().map(|v| v[j]).collect();
-            if let Some(joined) = self.emit(|e| weave::join(e, &row)) {
+            if self.p.weaves(factor)
+                && let Some(joined) = self.emit(|e| weave::join(e, &row))
+            {
                 for (out, x) in joined.into_iter().enumerate() {
                     let from = (j as u32 * factor + out as u32) * lanes;
                     let mask = self.left_mask(Lanes { bytes: size, count: lanes, from, factor, down: false });

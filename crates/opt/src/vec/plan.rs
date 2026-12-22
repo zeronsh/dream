@@ -164,7 +164,10 @@ impl Plan {
             _ => None,
         };
         let used: FxHashSet<u32> = self.mem.values().filter_map(member).collect();
-        group != u32::MAX && used.len() as u32 * 2 > factor
+        group != u32::MAX && self.weaves(factor) && (factor % 2 == 1 || used.len() as u32 * 2 > factor)
+    }
+    pub fn weaves(&self, factor: u32) -> bool {
+        factor % 2 == 0 || !self.in_steps
     }
 }
 
