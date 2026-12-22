@@ -49,7 +49,7 @@ fn head(cx: &Cx, ty: Ty, def: DefId, args: Tys) -> Layout {
     Layout { ssa: false, dead: false, comps: Box::default(), niche: None, ..s }
 }
 pub fn captured(cx: &Cx, def: DefId, args: Tys) -> Vec<Ty> {
-    cx.p.sig(def).params.iter().map(|p| cx.held_type(p.mode, cx.mono(p.ty, args))).collect()
+    cx.p.sig(def).params.iter().map(|p| if cx.keeps_copy(def, p) { cx.mono(p.ty, args) } else { cx.held_type(p.mode, cx.mono(p.ty, args)) }).collect()
 }
 
 pub fn build(cx: &Cx, ty: Ty) -> Machine {
@@ -60,7 +60,8 @@ pub fn build(cx: &Cx, ty: Ty) -> Machine {
     let mut fx = Fx::new(cx, &mut cache, abi);
     let hl: Lay = Box::leak(Box::new(head(cx, ty, def, args)));
     let me = Addr::ptr(fx.b.param(abi.params[0].at as usize));
-    fx.suspends.state = Some(me);
+    let state_at = me.add(hl.fields()[0].off);
+    fx.suspends.state = Some(state_at);
     let ol = abi.ret;
     let ret_at = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
     fx.scopes.push(Scope::Body { join: None, dst: ret_at, lay: ol });
@@ -106,11 +107,11 @@ pub fn build(cx: &Cx, ty: Ty) -> Machine {
     fx.effect(body.value.0);
     fx.b.goto(end, &[]);
     fx.b.seal(end);
-    fx.finish_machine(me);
+    fx.finish_machine(state_at);
     fx.b.cur = entry;
-    let state = fx.b.load(Type::I32, base_value(me), 0, Mem::natural(Type::I32));
+    let state = fx.load(state_at, Type::I32);
     let over = fx.b.fresh_block();
-    fx.finish_machine(me);
+    fx.finish_machine(state_at);
     let to = |block| Target { block, args: List::EMPTY };
     let points = std::mem::take(&mut fx.suspends.points);
     let cases: Vec<(i64, Target)> = std::iter::once(start).chain(points.iter().map(|p| p.1)).enumerate().map(|(i, b)| (i as i64, to(b))).collect();
@@ -127,12 +128,6 @@ pub fn build(cx: &Cx, ty: Ty) -> Machine {
     let me = f.blocks[Function::ENTRY].params[abi.params[0].at as usize];
     let (f, size, align) = split(f, &pairs, &homes, me, hl.size, hl.align);
     Machine { lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone() }, f, sigs }
-}
-fn base_value(a: Addr) -> Value {
-    match a.base {
-        Base::Ptr(v) => v,
-        _ => unreachable!(),
-    }
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -185,7 +180,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let il = self.solid(il);
         let d = self.temp(il).kept();
         let zero = self.b.iconst(Type::I32, 0);
-        self.store(d, zero);
+        self.store(d.add(il.fields()[0].off), zero);
         for (i, (b, mode)) in params.iter().enumerate() {
             let (p, fl) = self.field(Place::Mem(d), il, 1 + i as u32);
             let Place::Mem(at) = p else { unreachable!() };

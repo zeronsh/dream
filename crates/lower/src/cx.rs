@@ -532,6 +532,9 @@ impl<'a> Cx<'a> {
     pub fn handles_service(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, _) if self.shared.handlers.contains(d.0 as usize))
     }
+    pub fn keeps_copy(&self, generator: DefId, p: &Param) -> bool {
+        p.mode == Mode::Read && resolve::is_copy_in(self.p, &self.p.sig(generator).generics.bounds, p.ty)
+    }
     pub fn is_generator(&self, d: DefId) -> bool {
         self.p.fns.get(&d).is_some_and(|s| s.generator.is_some())
     }

@@ -227,6 +227,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             for n in &env {
                 e = self.env_push(e, n.service, n.ty, n.addr);
             }
+            for (o, p) in ops.iter_mut().zip(&sig.params) {
+                if let Place::Mem(a) = o.place
+                    && self.cx.keeps_copy(def, p)
+                {
+                    let t = self.temp(o.lay);
+                    self.copy(t, a, o.lay, false);
+                    o.place = Place::Mem(t);
+                }
+            }
             let params = ops.iter().map(|o| (Bind { place: o.place, lay: o.lay }, o.mode)).collect();
             self.known.push(Known::Iter { def, args, params, env: e });
             return Place::Known(self.known.len() as u32 - 1);

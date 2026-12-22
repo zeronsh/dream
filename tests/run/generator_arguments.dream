@@ -1,0 +1,43 @@
+struct Big { a: i64, b: i64, c: i64, d: i64, e: i64, f: i64 }
+
+fn parts(b: Big) -> Iter<i64> {
+    yield b.a
+    yield b.b
+    yield b.f
+}
+fn each<T: Copy>(x: T, n: u32) -> Iter<T> {
+    for _ in 0..n { yield x }
+}
+fn made_from_local(n: i64) -> Iter<i64> {
+    let b = Big { a: n, b: n + 1, c: 0, d: 0, e: 0, f: n + 5 }
+    parts(b)
+}
+fn overwrite_stack(n: i64) -> i64 {
+    var xs = [n; 64]
+    for i in 0..64usize { xs[i] = xs[i] * 7 + i as i64 }
+    var t = 0
+    for x in xs { t += x }
+    t
+}
+
+fn main()
+    needs Out
+{
+    var it = made_from_local(10)
+    let t = overwrite_stack(3)
+    for x in it { Out.println("{x}") }
+    Out.println("{t}")
+
+    var b = Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }
+    var before = parts(b)
+    b.a = 100
+    b.f = 600
+    for x in before { Out.println("{x}") }
+    for x in parts(b) { Out.println("{x}") }
+
+    var pair = (7, [1, 2, 3])
+    var pairs = each(pair, 2)
+    pair.0 = 8
+    pair.1[1] = 9
+    for (x, xs) in pairs { Out.println("{x} {xs[1]}") }
+}
