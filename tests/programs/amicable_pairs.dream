@@ -1,0 +1,16 @@
+fn main()
+    needs Out, Alloc
+{
+    let limit = 20000usize
+    var sums: Vec<usize> = [1; limit]
+    for d in 2..limit {
+        var multiple = d * 2
+        while multiple < limit {
+            sums[multiple] += d
+            multiple += d
+        }
+    }
+    for (a, b) in sums.iter().enumerate().skip(2) {
+        if a < b && b < limit && sums[b] == a { Out.println("{a} {b}") }
+    }
+}

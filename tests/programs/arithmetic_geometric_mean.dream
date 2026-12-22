@@ -1,0 +1,15 @@
+fn agm(a: f64, g: f64) -> f64 {
+    var (a, g) = (a, g)
+    while (a - g).abs() > a * 1e-15 {
+        (a, g) = ((a + g) / 2.0, (a * g).sqrt())
+    }
+    a
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{agm(1.0, 0.5f64.sqrt()):.12}")
+    Out.println("{agm(24.0, 6.0):.10}")
+    Out.println("pi from the lemniscate: {2.0 * agm(1.0, 2.0f64.sqrt()) * 1.3110287771461:.9}")
+}

@@ -1,0 +1,38 @@
+fn mean(xs: [f64]) -> f64 { xs.iter().sum() / xs.len as f64 }
+
+fn median(xs: [f64]) -> f64
+    needs Alloc
+{
+    var sorted = xs.to_vec()
+    sorted.sort()
+    let half = sorted.len / 2
+    if sorted.len % 2 == 1 { sorted[half] } else { (sorted[half - 1] + sorted[half]) / 2.0 }
+}
+
+fn modes(xs: [i32]) -> Vec<i32>
+    needs Alloc
+{
+    var counts: Map<i32, usize> = Map.new()
+    for x in xs { counts.update(x, 0) |mut n| { n += 1 } }
+    let most = counts.values().max() else { return [] }
+    var found: Vec<i32> = counts.iter().filter(|(_, n)| n == most).map(|(x, _)| x).collect()
+    found.sort()
+    found
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let xs = [4.1, 5.6, 7.2, 1.7, 9.3, 4.4, 3.2]
+    Out.println("mean {mean(xs):.6} median {median(xs)} {median(xs[1..])}")
+    Out.println("modes {modes([1, 3, 6, 6, 6, 6, 7, 7, 12, 12, 17]):?} {modes([1, 1, 2, 4, 4]):?} {modes([]):?}")
+    let positive = (1..=10).map(|n| n as f64).collect()
+    let geometric = positive.iter().product().pow(1.0 / positive.len as f64)
+    let harmonic = positive.len as f64 / positive.iter().map(|x| 1.0 / x).sum()
+    let square = mean(positive.iter().map(|x| x * x).collect()).sqrt()
+    Out.println("{geometric:.6} {harmonic:.6} {square:.6}")
+    let angles = [350.0, 10.0]
+    let y = angles.iter().map(|a: f64| a.to_radians().sin()).sum()
+    let x = angles.iter().map(|a: f64| a.to_radians().cos()).sum()
+    Out.println("{y.atan2(x).to_degrees().abs():.3}")
+}

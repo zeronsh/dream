@@ -1,0 +1,16 @@
+fn ackermann(m: u64, n: u64) -> u64 {
+    match (m, n) {
+        (0, _) => n + 1
+        (_, 0) => ackermann(m - 1, 1)
+        _ => ackermann(m - 1, ackermann(m, n - 1))
+    }
+}
+
+fn main()
+    needs Out
+{
+    for m in 0..4u64 {
+        for n in 0..7u64 { Out.print("{ackermann(m, n):>5}") }
+        Out.println("")
+    }
+}

@@ -1,0 +1,20 @@
+fn signature(word: str) -> String
+    needs Alloc
+{
+    var letters = word.to_lower().chars().filter(|c| c.is_ascii_alpha()).collect()
+    letters.sort()
+    String.from_chars(letters.iter())
+}
+
+fn main()
+    needs In, Out, Alloc
+    fails IoError
+{
+    let text = In.read_all()?
+    var groups: Map<String, Vec<str>> = Map.new()
+    for word in text.words() { groups.update(signature(word), []) |mut group| { group.push(word) } }
+    let largest = groups.values().map(|g| g.len).max().unwrap()
+    var best = groups.values().filter(|g| g.len == largest).map(|g| g.join(" ")).collect()
+    best.sort()
+    for line in best { Out.println(line) }
+}

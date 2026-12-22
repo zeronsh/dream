@@ -1,0 +1,18 @@
+fn main()
+    needs Out
+{
+    var counts = [0u32; 10]
+    var (a, b) = (1.0, 1.0)
+    for _ in 0..1000 {
+        var lead: f64 = a
+        while lead >= 1e16 { lead /= 1e16 }
+        while lead >= 10.0 { lead /= 10.0 }
+        counts[lead as usize] += 1
+        (a, b) = (b, a + b)
+    }
+    Out.println("digit  seen  expected")
+    for d in 1..=9usize {
+        let expected = (1.0 + 1.0 / d as f64).log10() * 100.0
+        Out.println("{d:>5} {counts[d] as f64 / 10.0:>5.1}% {expected:>8.1}%")
+    }
+}

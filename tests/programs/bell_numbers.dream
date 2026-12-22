@@ -1,0 +1,19 @@
+fn bell_triangle(rows: usize) -> Vec<Vec<u64>>
+    needs Alloc
+{
+    var triangle: Vec<Vec<u64>> = [[1]]
+    for r in 1..rows {
+        var row: Vec<u64> = [triangle[r - 1].last().unwrap()]
+        for above in triangle[r - 1] { row.push(row.last().unwrap() + above) }
+        triangle.push(move row)
+    }
+    triangle
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let triangle = bell_triangle(25)
+    for row in triangle[..6] { Out.println(row.iter().join(" ")) }
+    Out.println("{triangle.iter().map(|row| row[0]).collect():?}")
+}

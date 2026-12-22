@@ -1,0 +1,8 @@
+"" is balanced
+"[]" is balanced
+"][" breaks at 0
+"([{}])x" is balanced
+"[(])" breaks at 2
+"a(b[c]d" breaks at 1
+"]" breaks at 0
+"{[()()]}[]" is balanced

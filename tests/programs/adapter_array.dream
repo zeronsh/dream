@@ -1,0 +1,27 @@
+fn arrangements(sorted: [u32]) -> u64
+    needs Alloc
+{
+    var ways: Vec<u64> = [0; sorted.len]
+    ways[0] = 1
+    for i in 1..sorted.len {
+        for j in (0..i).rev() {
+            if sorted[i] - sorted[j] > 3 { break }
+            ways[i] += ways[j]
+        }
+    }
+    ways.last().unwrap()
+}
+
+fn main()
+    needs In, Out, Alloc
+    fails IoError
+{
+    let text = In.read_all()?
+    var joltages: Vec<u32> = text.lines().filter_map(|l| l.to_u32()).collect()
+    joltages.push(0)
+    joltages.sort()
+    joltages.push(joltages.last().unwrap() + 3)
+    let steps = joltages.windows(2).map(|w| w[1] - w[0]).collect()
+    Out.println("{steps.count(1) * steps.count(3)}")
+    Out.println("{arrangements(joltages)}")
+}

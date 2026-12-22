@@ -1,0 +1,59 @@
+@derive(Debug)
+enum Fate {
+    Terminating
+    Perfect
+    Amicable
+    Sociable { length: usize }
+    Aspiring
+    Cyclic
+    Unknown
+}
+
+fn divisor_sum(n: u64) -> u64 {
+    if n < 2 { return 0 }
+    var sum = 1u64
+    var d = 2u64
+    while d * d <= n {
+        if n % d == 0 {
+            sum += d
+            if d * d != n { sum += n / d }
+        }
+        d += 1
+    }
+    sum
+}
+
+fn follow(start: u64) -> (Fate, Vec<u64>)
+    needs Alloc
+{
+    var seen: Vec<u64> = [start]
+    while seen.len < 16 {
+        let next = divisor_sum(seen.last().unwrap())
+        if next == 0 {
+            seen.push(0)
+            return (Terminating, move seen)
+        }
+        if seen.find(next) is Some(at) {
+            let fate = match (at, seen.len) {
+                (0, 1) => Fate.Perfect
+                (0, 2) => Fate.Amicable
+                (0, length) => Fate.Sociable { length }
+                (i, length) if i + 1 == length => Fate.Aspiring
+                _ => Fate.Cyclic
+            }
+            return (fate, move seen)
+        }
+        if next > 1_000_000_000 { break }
+        seen.push(next)
+    }
+    (Unknown, move seen)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for n in [1, 10, 12, 28, 220, 12496, 95, 562, 138, 1184] {
+        let (fate, terms) = follow(n)
+        Out.println("{n}: {fate:?} {terms.iter().map(|t| "{t}").collect().join(" ")}")
+    }
+}

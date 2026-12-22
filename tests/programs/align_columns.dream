@@ -1,0 +1,32 @@
+const TEXT: str = "Given$a$text$file$of$many$lines,
+where$fields$within$a$line$
+are$delineated$by$a$single$'dollar'$character"
+
+enum Side { Left, Right, Center }
+
+fn aligned(rows: [Vec<str>], widths: [usize], side: Side) -> String
+    needs Alloc
+{
+    var text = String.new()
+    for row in rows {
+        for (cell, width) in row.iter().zip(widths.iter()) {
+            let gap = width - cell.len
+            let before = match side { Left => 0, Right => gap, Center => gap / 2 }
+            text.push_str(" ".repeat(before))
+            text.push_str(cell)
+            text.push_str(" ".repeat(gap - before))
+            text.push('|')
+        }
+        text.push('\n')
+    }
+    text
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let rows = TEXT.lines().map(|line| line.trim_matches(|c| c == '$').split('$').collect()).collect()
+    let columns = rows.iter().map(|r| r.len).max().unwrap()
+    let widths = (0..columns).map(|c| rows.iter().filter_map(|r| r.at(c)).map(|w| w.len).max().unwrap()).collect()
+    for side in [Side.Left, Side.Right, Side.Center] { Out.println(aligned(rows, widths, side)) }
+}

@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let root = (1..u64.MAX).find(|n| n * n % 1_000_000 == 269_696).unwrap()
+    Out.println("{root} squared is {root * root}")
+}

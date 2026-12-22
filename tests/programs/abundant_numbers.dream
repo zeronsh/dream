@@ -1,0 +1,36 @@
+enum Kind {
+    Deficient
+    Perfect
+    Abundant
+}
+
+fn divisor_sums(limit: usize) -> Vec<usize>
+    needs Alloc
+{
+    var sums: Vec<usize> = [0; limit + 1]
+    for d in 1..=limit / 2 {
+        for m in (d * 2..limit + 1).step_by(d) { sums[m] += d }
+    }
+    sums
+}
+
+fn classify(n: usize, sum: usize) -> Kind {
+    match sum.cmp(n) {
+        Less => Deficient
+        Equal => Perfect
+        Greater => Abundant
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let sums = divisor_sums(20000)
+    var counts = [0u32; 3]
+    for n in 1..=20000usize {
+        counts[match classify(n, sums[n]) { Deficient => 0, Perfect => 1, Abundant => 2 }] += 1
+    }
+    Out.println("deficient {counts[0]}, perfect {counts[1]}, abundant {counts[2]}")
+    let odd = (1..=20000usize).filter(|n| n % 2 == 1 && sums[n] > n).take(5).collect()
+    Out.println("first odd abundant numbers: {odd:?}")
+}

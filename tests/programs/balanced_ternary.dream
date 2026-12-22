@@ -1,0 +1,63 @@
+struct Trits {
+    digits: Vec<i8>
+}
+
+impl Trits {
+    fn from_int(n: i64) -> Trits
+        needs Alloc
+    {
+        var digits: Vec<i8> = []
+        var left = n
+        while left != 0 {
+            let digit = (left + 1).rem_floor(3) - 1
+            digits.push(digit as i8)
+            left = (left - digit) / 3
+        }
+        Trits { digits: move digits }
+    }
+
+    fn parse(text: str) -> Trits
+        needs Alloc
+    {
+        Trits { digits: text.chars_rev().map(|c| match c { '+' => 1i8, '-' => -1, _ => 0 }).collect() }
+    }
+
+    fn to_int(self) -> i64 { self.digits.rev().fold(0, |sum, d| sum * 3 + d as i64) }
+
+    fn times(self, other: Trits) -> Trits
+        needs Alloc
+    {
+        var sums: Vec<i32> = [0; self.digits.len + other.digits.len + 1]
+        for (i, a) in self.digits.iter().enumerate() {
+            for (j, b) in other.digits.iter().enumerate() { sums[i + j] += a as i32 * b as i32 }
+        }
+        var carry = 0
+        var digits: Vec<i8> = []
+        for s in sums {
+            let total = s + carry
+            let digit = (total + 1).rem_floor(3) - 1
+            carry = (total - digit) / 3
+            digits.push(digit as i8)
+        }
+        while digits.last() == Some(0) { digits.pop() }
+        Trits { digits: move digits }
+    }
+}
+
+impl Display for Trits {
+    fn fmt(self, mut out: Fmt) {
+        if self.digits.is_empty { out.write("0") }
+        for d in self.digits.rev() { out.char(match d { 1 => '+', 0 => '0', _ => '-' }) }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let a = Trits.parse("+-0++0+")
+    let b = Trits.from_int(-436)
+    let c = Trits.parse("+-++-")
+    Out.println("a = {a.to_int()}, b = {b}, c = {c.to_int()}, zero = {Trits.from_int(0)}")
+    let product = a.times(b).times(c)
+    Out.println("a * b * c = {product} = {product.to_int()}")
+}

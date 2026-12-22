@@ -1,0 +1,19 @@
+fn prime_factors(n: u32) -> Iter<u32> {
+    var (left, d) = (n, 2)
+    while d * d <= left {
+        while left % d == 0 {
+            yield d
+            left /= d
+        }
+        d += 1
+    }
+    if left > 1 { yield left }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let attractive = (1..=120).filter(|n| prime_factors(prime_factors(n).count() as u32).count() == 1).collect()
+    for row in attractive.chunks(20) { Out.println(row.iter().map(|n| "{n:3}").collect().join(" ")) }
+    Out.println("360 = {prime_factors(360).join(" x ")}")
+}

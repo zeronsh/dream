@@ -1,0 +1,29 @@
+fn first_error(text: str) -> Option<usize>
+    needs Alloc
+{
+    var open: Vec<(usize, char)> = []
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' => open.push((i, ')'))
+            '[' => open.push((i, ']'))
+            '{' => open.push((i, '}'))
+            ')' | ']' | '}' => {
+                let (_, wanted) = open.pop() else { return Some(i) }
+                if wanted != c { return Some(i) }
+            }
+            _ => {}
+        }
+    }
+    open.pop().map(|(at, _)| at)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for text in ["", "[]", "][", "([\{\}])x", "[(])", "a(b[c]d", "]", "\{[()()]\}[]"] {
+        match first_error(text) {
+            None => Out.println("{text:?} is balanced")
+            Some(at) => Out.println("{text:?} breaks at {at}")
+        }
+    }
+}
