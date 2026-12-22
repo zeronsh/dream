@@ -1,0 +1,12 @@
+fn eat(move v: Vec<usize>) -> i64 {
+    v[0] as i64
+}
+
+fn main()
+    needs Alloc
+{
+    var xs = [0i64; 8]
+    let s: Vec<usize> = [3, 4, 5]
+    xs[s[1]] = eat(move s)
+    assert xs[4] == 3
+}

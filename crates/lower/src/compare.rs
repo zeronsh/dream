@@ -284,7 +284,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn builtin_method(&mut self, method: DefId, targs: Tys, args: &[Arg], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
-        let ops: Vec<Operand> = args.iter().map(|a| self.argument(a.value, a.mode)).collect();
+        let ops = self.arguments(args);
         if self.b.dead() {
             return self.dead_place(l);
         }

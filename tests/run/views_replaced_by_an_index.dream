@@ -1,0 +1,54 @@
+struct Held { rest: [i64] }
+
+@noinline
+fn local(xs: [i64], at: usize) -> i64 {
+    var rest = xs
+    if at < rest.len {
+        rest[{
+            rest = rest[..1]
+            at
+        }] + rest.len as i64
+    } else {
+        -1
+    }
+}
+
+@noinline
+fn field(xs: [i64], at: usize) -> i64 {
+    var held = Held { rest: xs }
+    if at < held.rest.len {
+        held.rest[{
+            held.rest = held.rest[1..]
+            at
+        }] + held.rest.len as i64
+    } else {
+        -1
+    }
+}
+
+@noinline
+fn part(xs: [i64], at: usize) -> usize {
+    var rest = xs
+    let some = rest[at.. {
+        rest = rest[1..]
+        rest.len
+    }]
+    some.len * 10 + rest.len
+}
+
+@noinline
+fn byte(s: str, at: usize) -> u8 {
+    var text = s
+    text[{
+        text = text[1..]
+        at
+    }]
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len - args.len
+    let xs = [10i64, 20, 30, 40]
+    Out.println("{local(xs, n + 3)} {field(xs, n + 3)} {part(xs, n + 1)} {byte("abc", n + 2)}")
+}

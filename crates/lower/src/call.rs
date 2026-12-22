@@ -45,10 +45,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let service = self.mono(service);
                 let targs = self.mono_list(targs);
                 let node = self.env_find(service);
-                let mut ops = vec![];
-                for a in args {
-                    ops.push(self.argument(a.value, a.mode));
-                }
+                let mut ops = self.arguments(args);
                 if let Some((def, args)) = self.unmet(e, method, targs) {
                     self.check_requirements(def, args, &mut ops);
                 }
@@ -57,10 +54,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Callee::Value(v) => {
                 let vl = self.lay_of(v);
                 let p = self.place_or_value(v);
-                let ops: Vec<Operand> = args.iter().map(|a| self.argument(a.value, a.mode)).collect();
+                let ops = self.arguments(args);
                 self.call_value(p, vl, ops, l, dst, on_fail)
             }
         }
+    }
+    pub fn arguments(&mut self, args: &[Arg]) -> Vec<Operand> {
+        let mut ops = Vec::with_capacity(args.len());
+        order::arguments(args, &mut |i, _, x| ops.push(self.argument(x, args[i].mode)));
+        ops
     }
     fn place_or_value(&mut self, v: ExprId) -> Place {
         if self.is_place(v) { self.place(v) } else { self.eval(v, None) }
@@ -161,7 +163,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.append_parts(parts);
             return Self::unit();
         }
-        let mut ops: Vec<Operand> = args.iter().map(|a| self.argument(a.value, a.mode)).collect();
+        let mut ops = self.arguments(args);
         if let Some((def, args)) = unmet {
             self.check_requirements(def, args, &mut ops);
         }

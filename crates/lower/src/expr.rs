@@ -3,6 +3,7 @@ use crate::layout::*;
 use crate::scan;
 use crate::ssa::*;
 use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, TrapCode, Type, UnOp as U, Value};
+use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -141,9 +142,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Unary(op, ov, a) => one(self.unary(e, op, ov, a)),
             ExprKind::Binary(op, ov, a, b) => {
                 let ta = self.type_of(a);
-                let (pa, la) = self.operand(a);
-                let pa = if la.ssa { Place::Val(self.read(pa, la)) } else { pa };
-                let (pb, lb) = self.operand(b);
+                let mut sides = [(Self::unit(), self.lay_of(a)), (Self::unit(), self.lay_of(b))];
+                order::turns(body, e, &mut |k, _, x| {
+                    let (p, l) = self.operand(x);
+                    sides[k] = (if l.ssa { Place::Val(self.read(p, l)) } else { p }, l);
+                });
+                let [(pa, la), (pb, lb)] = sides;
                 if self.b.dead() {
                     return self.dead_place(l);
                 }
@@ -185,25 +189,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             ExprKind::Adt { variant, fields, base } => self.construct(e, l, variant, fields, base, dst),
             ExprKind::Tuple(items) => {
-                let items = &body.expr_lists[items];
                 if l.ssa {
-                    let mut out = Vals::EMPTY;
-                    for i in items {
-                        self.value(*i).iter().for_each(|v| out.push(*v));
-                    }
-                    return Place::Val(out);
+                    let mut parts = vec![Vals::EMPTY; body.expr_lists[items].len()];
+                    order::turns(body, e, &mut |k, _, i| parts[k] = self.value(i));
+                    return Place::Val(parts.iter().flat_map(|v| v.iter().copied()).collect());
                 }
                 let d = dst.unwrap_or_else(|| self.temp(l));
-                for (k, i) in items.iter().enumerate() {
-                    self.eval_into(*i, d.add(l.fields()[k].off));
-                }
+                order::turns(body, e, &mut |k, _, i| self.eval_into(i, d.add(l.fields()[k].off)));
                 Place::Mem(d)
             }
             ExprKind::Array(items) => {
                 let Kind::Array { elem, .. } = l.kind else { panic!("array literal of type {:?}", l.ty) };
                 let items = &body.expr_lists[items];
                 if l.zero() {
-                    items.iter().for_each(|i| self.effect(*i));
+                    order::turns(body, e, &mut |_, _, i| self.effect(i));
                     return Self::unit();
                 }
                 if items.len() >= 4
@@ -212,9 +211,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return Place::Mem(Addr::global(g));
                 }
                 let d = dst.unwrap_or_else(|| self.temp(l));
-                for (k, i) in items.iter().enumerate() {
-                    self.eval_into(*i, d.add(k as u32 * elem.stride()));
-                }
+                order::turns(body, e, &mut |k, _, i| self.eval_into(i, d.add(k as u32 * elem.stride())));
                 Place::Mem(d)
             }
             ExprKind::Repeat(v, _) => {
@@ -230,16 +227,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.fill(p, x, elem, n);
                 Place::Mem(d)
             }
-            ExprKind::VecLit(items) => self.vec_literal(&body.expr_lists[items], l),
-            ExprKind::VecRepeat(v, n) => self.vec_repeat(v, n, l, dst),
-            ExprKind::Range { lo, hi, .. } => {
-                let mut out = Vals::EMPTY;
-                for x in [lo, hi] {
-                    if x.is_some() {
-                        self.value(x).iter().for_each(|v| out.push(*v));
-                    }
-                }
-                Place::Val(out)
+            ExprKind::VecLit(items) => self.vec_literal(e, &body.expr_lists[items], l),
+            ExprKind::VecRepeat(..) => self.vec_repeat(e, l, dst),
+            ExprKind::Range { .. } => {
+                let mut ends = [Vals::EMPTY; 2];
+                order::turns(body, e, &mut |k, _, x| ends[k] = self.value(x));
+                Place::Val(ends.iter().flat_map(|v| v.iter().copied()).collect())
             }
             ExprKind::Call { .. } => {
                 let out = self.frames[self.fr].out;
@@ -420,14 +413,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Place::Known(self.known.len() as u32 - 1)
             }
             ExprKind::Assign { place, value } => {
-                self.assign(place, value);
+                self.assign(e, place, value);
                 Self::unit()
             }
-            ExprKind::AssignOp { op, ov, place, value } => {
+            ExprKind::AssignOp { op, ov, place, .. } => {
                 let ty = self.type_of(place);
                 let pl = self.lay(ty);
-                let p = self.place(place);
-                let y = self.scalar(value);
+                let (mut p, mut y) = (Self::unit(), Value::NONE);
+                order::turns(body, e, &mut |_, turn, x| if turn == Turn::Place { p = self.place(x) } else { y = self.scalar(x) });
                 let x = self.read(p, pl);
                 if !self.b.dead() {
                     let r = self.binary(e, op, ov, ty, x[0], y);
@@ -546,14 +539,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (p, fl) = if l.is_enum() { self.variant_field(p, l, 0, i) } else { self.field(p, l, i) };
                 self.fit(p, fl, want)
             }
-            ExprKind::Index(x, i) => {
-                let (p, l) = self.sequence(x);
-                let ity = self.type_of(i);
-                let i0 = self.scalar(i);
+            ExprKind::Index(..) => {
+                let ((p, l), [i64_, _]) = self.indexed(e);
                 if self.b.dead() {
                     return self.dead_place(want);
                 }
-                let i64_ = self.to_index(i0, ity);
                 let (ptr, n, el) = self.elements(p, l);
                 if let Some(code) = self.guard(e, fact::IN_BOUNDS, TrapCode::Bounds) {
                     let c = self.b.cmp(Cc::Ult, i64_, n);
@@ -562,10 +552,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let a = self.elem_addr(ptr, i64_, el);
                 self.fit(Place::Mem(a), el, want)
             }
-            ExprKind::Slice { base, lo, hi, inclusive } => {
-                let (p, l) = self.sequence(base);
-                let lo_v = if lo.is_some() { Some(self.index_value(lo)) } else { None };
-                let hi_v = if hi.is_some() { Some(self.index_value(hi)) } else { None };
+            ExprKind::Slice { lo, hi, inclusive, .. } => {
+                let ((p, l), [lo_v, hi_v]) = self.indexed(e);
+                let lo_v = lo.is_some().then_some(lo_v);
+                let hi_v = hi.is_some().then_some(hi_v);
                 if self.b.dead() {
                     return self.dead_place(want);
                 }
@@ -639,6 +629,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn to_index(&mut self, v: Value, t: Ty) -> Value {
         let signed = matches!(t.kind(), TyKind::Int(i) if i.signed());
         self.b.resize(v, Type::I64, signed)
+    }
+    fn indexed(&mut self, e: ExprId) -> ((Place, Lay), [Value; 2]) {
+        let mut base = None;
+        let mut at = [Value::NONE; 2];
+        order::turns(self.body(), e, &mut |k, turn, x| {
+            if turn == Turn::Elements {
+                let (p, l) = self.sequence(x);
+                let view = matches!(l.ty.kind(), TyKind::Slice(_) | TyKind::Str);
+                base = Some((if view { Place::Val(self.read(p, l)) } else { p }, l));
+            } else {
+                at[k - 1] = self.index_value(x);
+            }
+        });
+        (base.expect("an index without a sequence"), at)
     }
     pub fn sequence(&mut self, x: ExprId) -> (Place, Lay) {
         let (p, l) = match self.kind(x) {
@@ -1016,26 +1020,34 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => true,
         }
     }
-    fn assign(&mut self, place: ExprId, value: ExprId) {
+    fn assign(&mut self, e: ExprId, place: ExprId, value: ExprId) {
+        let body = self.body();
         let l = self.lay_of(place);
         if l.ssa {
-            let simple = matches!(self.kind(place), ExprKind::Local(_));
-            let early = if simple { Some(self.place(place)) } else { None };
-            let v = self.value(value);
-            let p = match early {
-                Some(p) => p,
-                None => self.place(place),
-            };
-            return self.write(p, l, &v);
+            let mut p = matches!(self.kind(place), ExprKind::Local(_)).then(|| self.place(place));
+            let mut v = Vals::EMPTY;
+            order::turns(body, e, &mut |_, turn, x| match turn {
+                Turn::Place => p = Some(p.unwrap_or_else(|| self.place(x))),
+                _ => v = self.value(x),
+            });
+            return self.write(p.unwrap(), l, &v);
         }
         let root = scan::root_local(self.body(), place);
         let direct = matches!(self.kind(place), ExprKind::Local(_)) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
         if direct && let Place::Mem(a) = self.place(place) {
             return self.eval_into(value, a.kept());
         }
-        let v = self.eval(value, None);
-        let v = self.settle(v, l);
-        if let (Place::Mem(d), Place::Mem(s)) = (self.place(place), v) {
+        let mut both = [Self::unit(); 2];
+        order::turns(body, e, &mut |k, turn, x| {
+            both[k] = match turn {
+                Turn::Place => self.place(x),
+                _ => {
+                    let v = self.eval(x, None);
+                    self.settle(v, l)
+                }
+            }
+        });
+        if let [Place::Mem(d), Place::Mem(s)] = both {
             self.copy(d, s, l, !s.temp);
         }
     }
@@ -1071,18 +1083,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let lay_at = |i: usize| if is_enum { (l.variant(variant).fields[i].lay, l.variant(variant).fields[i].off) } else { (l.fields()[i].lay, l.fields()[i].off) };
         if l.ssa {
             let mut vals: Vec<Option<Vals>> = vec![None; count];
-            for i in inits {
-                vals[i.field as usize] = Some(self.init_value(i, lay_at(i.field as usize).0));
-            }
-            if base.is_some() {
-                let (p, bl) = self.operand(base);
+            order::turns(body, e, &mut |k, _, x| {
+                if let Some(i) = inits.get(k) {
+                    vals[i.field as usize] = Some(self.init_value(i, lay_at(i.field as usize).0));
+                    return;
+                }
+                let (p, bl) = self.operand(x);
                 for k in 0..count {
                     if vals[k].is_none() {
                         let (q, ql) = self.field(p, bl, k as u32);
                         vals[k] = Some(self.read(q, ql));
                     }
                 }
-            }
+            });
             if self.b.dead() {
                 return self.dead_place(l);
             }
@@ -1103,24 +1116,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.put(d, p, bl);
             done.fill(true);
         }
-        for i in inits {
-            let (fl, off) = lay_at(i.field as usize);
-            if i.mode == Mode::Mut {
-                let v = self.init_value(i, fl);
-                self.store_all(d.add(off), fl, &v);
-            } else {
-                self.eval_into(i.value, d.add(off));
+        order::turns(body, e, &mut |k, turn, x| {
+            if let Some(i) = inits.get(k) {
+                let (fl, off) = lay_at(i.field as usize);
+                if turn == Turn::Place {
+                    let v = self.init_value(i, fl);
+                    self.store_all(d.add(off), fl, &v);
+                } else {
+                    self.eval_into(x, d.add(off));
+                }
+                done[i.field as usize] = true;
+            } else if !base_first {
+                let (p, bl) = self.operand(x);
+                for (k, done) in done.iter_mut().enumerate().filter(|(_, done)| !**done) {
+                    let (q, ql) = self.field(p, bl, k as u32);
+                    self.put(d.add(lay_at(k).1), q, ql);
+                    *done = true;
+                }
             }
-            done[i.field as usize] = true;
-        }
-        if base.is_some() && !base_first {
-            let (p, bl) = self.operand(base);
-            for (k, done) in done.iter_mut().enumerate().filter(|(_, done)| !**done) {
-                let (q, ql) = self.field(p, bl, k as u32);
-                self.put(d.add(lay_at(k).1), q, ql);
-                *done = true;
-            }
-        }
+        });
         if let Some(k) = done.iter().position(|x| !x) {
             self.missing_field(e, k);
         }

@@ -1,0 +1,59 @@
+fn main(args: [str])
+    needs Out
+{
+    var i = args.len - args.len
+    match (
+        i,
+        {
+            i = 5
+            i
+        }
+    ) {
+        (0, 5) => Out.println("early")
+        (x, y) => Out.println("late {x} {y}")
+    }
+    let (a, b) = (
+        i,
+        {
+            i = 9
+            i
+        }
+    )
+    Out.println("{a} {b}")
+    if (
+        i,
+        {
+            i = 1
+            i
+        }
+    ) is (9, 1) {
+        Out.println("early")
+    } else {
+        Out.println("late")
+    }
+    let xs = [1i64, 2, 3]
+    var view = xs[..]
+    match (
+        view,
+        {
+            view = xs[1..]
+            view
+        }
+    ) {
+        ([1, ..], [2, ..]) => Out.println("early")
+        _ => Out.println("late")
+    }
+    for x in [
+        i,
+        {
+            i = 3
+            i
+        },
+        i
+    ] { Out.println("{x}") }
+    let c = i < {
+        i = 0
+        4
+    }
+    Out.println("{c}")
+}

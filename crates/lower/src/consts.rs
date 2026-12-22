@@ -385,7 +385,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Some(self.cx.global(g))
     }
 
-    pub fn vec_literal(&mut self, items: &[ExprId], l: Lay) -> Place {
+    pub fn vec_literal(&mut self, e: ExprId, items: &[ExprId], l: Lay) -> Place {
         let TyKind::Adt(_, args) = l.ty.kind() else { panic!("list literal of type {}", self.cx.p.ty_str(l.ty)) };
         let elem = self.cx.layout(args[0]);
         if items.is_empty() {
@@ -405,10 +405,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.emit(Inst::MemCopy(ptr, from, bytes, elem.align.trailing_zeros() as u8));
             return v;
         }
-        for (k, i) in items.iter().enumerate() {
+        order::turns(self.body(), e, &mut |k, _, i| {
             let at = Addr { off: if elem.zero() { 0 } else { (k as u64 * elem.size) as i32 }, ..Addr::ptr(ptr) };
-            self.eval_into(*i, at);
-        }
+            self.eval_into(i, at);
+        });
         v
     }
     fn vec_value(&mut self, l: Lay, ptr: Value, len: Value, cap: Value) -> Vals {
@@ -421,10 +421,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         out
     }
-    pub fn vec_repeat(&mut self, v: ExprId, n: ExprId, l: Lay, dst: Option<Addr>) -> Place {
+    pub fn vec_repeat(&mut self, e: ExprId, l: Lay, dst: Option<Addr>) -> Place {
         let TyKind::Adt(_, args) = l.ty.kind() else { panic!("list of type {}", self.cx.p.ty_str(l.ty)) };
         let (repeat, mode) = if dream_sema::resolve::is_copy(self.cx.p, args[0]) { (self.cx.lang.vec_repeat, Mode::Read) } else { (self.cx.lang.vec_repeat_clones, Mode::Move) };
-        let ops = vec![self.argument(v, mode), self.argument(n, Mode::Read)];
+        let mut ops = vec![];
+        order::turns(self.body(), e, &mut |k, _, x| ops.push(self.argument(x, if k == 0 { mode } else { Mode::Read })));
         let out = self.frames[self.fr].out;
         self.call_def(repeat, args, ops, l, dst, out)
     }

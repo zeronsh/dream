@@ -56,13 +56,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn pieces(&mut self, parts: List<InterpPart>) -> Vec<Piece> {
         let parts = &self.body().interp[parts];
+        let mut ops = vec![];
+        order::parts(parts, &mut |_, _, x| ops.push(self.argument(x, Mode::Read)));
+        let mut ops = ops.into_iter();
         parts
             .iter()
             .map(|p| match *p {
                 InterpPart::Lit(s) => Piece::Text(s),
-                InterpPart::Expr { value, spec, .. } => {
+                InterpPart::Expr { spec, .. } => {
                     let bits = if spec == dream_base::sym::EMPTY { None } else { Some(format_spec(spec.as_str()).unwrap_or(0)) };
-                    Piece::Value { op: self.argument(value, Mode::Read), spec: bits }
+                    Piece::Value { op: ops.next().unwrap(), spec: bits }
                 }
             })
             .collect()

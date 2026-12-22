@@ -7,6 +7,7 @@ use crate::sets::Set;
 use crate::state::{Cell, Delta, Mark, Val};
 use crate::token::{Death, NOWHERE, Token};
 use dream_base::{List, Span};
+use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
 impl<'a> Checker<'a> {
@@ -38,8 +39,8 @@ impl<'a> Checker<'a> {
                 self.look(a);
                 Val::NONE
             }
-            ExprKind::Binary(_, _, a, b) => {
-                self.both(a, b);
+            ExprKind::Binary(..) => {
+                self.both(e);
                 Val::NONE
             }
             ExprKind::Logic(_, a, b) => {
@@ -52,34 +53,35 @@ impl<'a> Checker<'a> {
                 self.scrutinee(a, Mode::Read, |c, pl, owned| c.bind(pat, pl, owned));
                 Val::NONE
             }
-            ExprKind::Range { lo, hi, .. } => {
+            ExprKind::Range { .. } => {
                 let base = self.pending.len();
-                for b in [lo, hi] {
-                    if b.is_some() {
-                        self.operand_value(b);
-                    }
-                }
+                order::turns(self.b, e, &mut |_, _, x| self.operand_value(x));
                 let v = self.collect(base);
                 self.mask(v, x.ty)
             }
             ExprKind::Interp { parts, scratch } => self.interp(e, parts, scratch),
             ExprKind::Adt { fields, base, .. } => self.adt(e, fields, base),
-            ExprKind::Tuple(l) | ExprKind::Array(l) => {
+            ExprKind::Tuple(_) | ExprKind::Array(_) => {
                 let base = self.pending.len();
-                self.b.expr_lists[l].iter().for_each(|x| self.operand_value(*x));
+                order::turns(self.b, e, &mut |_, _, x| self.operand_value(x));
                 self.collect(base)
             }
             ExprKind::Repeat(v, _) => self.expr(v),
             ExprKind::VecLit(l) => {
                 let base = self.pending.len();
-                self.b.expr_lists[l].iter().for_each(|x| self.operand_value(*x));
+                order::turns(self.b, e, &mut |_, _, x| self.operand_value(x));
                 let v = self.collect(base);
                 if l.is_empty() { Val::NONE } else { self.boxed(v, e) }
             }
-            ExprKind::VecRepeat(v, n) => {
+            ExprKind::VecRepeat(..) => {
                 let base = self.pending.len();
-                self.operand_value(v);
-                self.read(n);
+                order::turns(self.b, e, &mut |k, _, x| {
+                    if k == 0 {
+                        self.operand_value(x);
+                    } else {
+                        self.read(x);
+                    }
+                });
                 let v = self.collect(base);
                 self.boxed(v, e)
             }
@@ -178,13 +180,19 @@ impl<'a> Checker<'a> {
                 self.otherwise(value, ok, block)
             }
             ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None, Set::EMPTY), None).0,
-            ExprKind::Assign { place, value } => self.assign(place, value, x.span),
-            ExprKind::AssignOp { place, value, .. } => {
-                let pl = self.place(place);
-                self.hold_place(pl, Mode::Mut, place);
-                self.read(value);
+            ExprKind::Assign { place, value } => self.assign(e, place, value, x.span),
+            ExprKind::AssignOp { place, .. } => {
+                order::turns(self.b, e, &mut |_, turn, x| {
+                    if turn == Turn::Place {
+                        let pl = self.place(x);
+                        self.hold_place(pl, Mode::Mut, x);
+                    } else {
+                        self.read(x);
+                    }
+                });
                 let op = self.pending.pop().unwrap();
                 self.check_operand(&op);
+                let pl = op.place.unwrap();
                 self.require_mutable(&pl, place);
                 self.access(&pl, Access::Read, x.span);
                 self.access(&pl, Access::Write, x.span);
@@ -222,16 +230,15 @@ impl<'a> Checker<'a> {
         self.access(&pl, Access::Read, self.span(e));
         pl
     }
-    fn both(&mut self, a: ExprId, b: ExprId) {
-        let v = self.read(a);
-        if v.is_none() {
-            self.read(b);
-            return;
-        }
-        self.hold(v, a);
-        self.read(b);
-        let op = self.pending.pop().unwrap();
-        self.check_operand(&op);
+    fn both(&mut self, e: ExprId) {
+        let base = self.pending.len();
+        order::turns(self.b, e, &mut |k, _, x| {
+            let v = self.read(x);
+            if k == 0 && !v.is_none() {
+                self.hold(v, x);
+            }
+        });
+        self.collect(base);
     }
 
     pub fn hold(&mut self, val: Val, e: ExprId) {
@@ -295,14 +302,12 @@ impl<'a> Checker<'a> {
 
     fn interp(&mut self, e: ExprId, parts: List<InterpPart>, scratch: bool) -> Val {
         let from = self.pending.len();
-        for part in &self.b.interp[parts] {
-            if let InterpPart::Expr { value, .. } = part {
-                let pl = self.look(*value);
-                if !is_scalar(self.ty(*value)) {
-                    self.hold_place(pl, Mode::Read, *value);
-                }
+        order::parts(&self.b.interp[parts], &mut |_, _, x| {
+            let pl = self.look(x);
+            if !is_scalar(self.ty(x)) {
+                self.hold_place(pl, Mode::Read, x);
             }
-        }
+        });
         self.collect(from);
         if scratch && !self.runs_while_compiling() {
             let root = self.temp_root(e, true);
@@ -315,22 +320,19 @@ impl<'a> Checker<'a> {
 
     fn adt(&mut self, e: ExprId, fields: List<FieldInit>, base: ExprId) -> Val {
         let from = self.pending.len();
-        for f in &self.b.field_inits[fields] {
-            if f.mode == Mode::Mut {
-                let pl = self.element_or_place(f.value);
-                self.require_mutable(&pl, f.value);
-                self.access(&pl, Access::Borrow, self.span(f.value));
-                let v = self.as_view(&pl, content_of(self.ty(f.value)), true);
-                self.hold(v, f.value);
+        order::turns(self.b, e, &mut |_, turn, x| {
+            let v = if turn == Turn::Place {
+                let pl = self.element_or_place(x);
+                self.require_mutable(&pl, x);
+                self.access(&pl, Access::Borrow, self.span(x));
+                self.as_view(&pl, content_of(self.ty(x)), true)
+            } else if x == base {
+                self.rest_of(x, fields)
             } else {
-                let v = self.stored_value(f.value);
-                self.hold(v, f.value);
-            }
-        }
-        if base.is_some() {
-            let v = self.rest_of(base, fields);
-            self.hold(v, base);
-        }
+                self.stored_value(x)
+            };
+            self.hold(v, x);
+        });
         let v = self.collect(from);
         self.mask(v, self.ty(e))
     }
@@ -369,19 +371,20 @@ impl<'a> Checker<'a> {
         if matches!(self.ty(e).kind(), TyKind::Slice(_)) { self.elements(e) } else { self.place_or_temp(e) }
     }
 
-    fn assign(&mut self, place: ExprId, value: ExprId, span: Span) -> Val {
+    fn assign(&mut self, e: ExprId, place: ExprId, value: ExprId, span: Span) -> Val {
         let direct = matches!(self.b.exprs[place].kind, ExprKind::Local(_));
-        let (pl, v) = if direct {
-            let v = self.expr(value);
-            (self.place(place), v)
-        } else {
-            let pl = self.place(place);
-            self.hold_place(pl, Mode::Mut, place);
-            let v = self.expr(value);
-            let op = self.pending.pop().unwrap();
-            self.check_operand(&op);
-            (Place { val: pl.val, ..pl }, v)
-        };
+        let mut target = None;
+        order::turns(self.b, e, &mut |_, turn, x| {
+            if turn == Turn::Place {
+                target = Some(self.place(x));
+            } else {
+                self.operand_value(x);
+            }
+        });
+        let pl = target.unwrap();
+        let op = self.pending.pop().unwrap();
+        self.check_operand(&op);
+        let v = op.val;
         self.require_assignable(&pl, place);
         let t = self.ty(place);
         if self.reach && self.is_linear(t) {
@@ -896,7 +899,7 @@ impl<'a> Checker<'a> {
             && let ExprKind::Tuple(l) = self.b.exprs[e].kind
             && self.b.expr_lists[l].iter().any(|x| self.is_place(*x) && !self.is_copy(self.ty(*x)))
         {
-            let pl = self.borrowed_tuple(e, l);
+            let pl = self.borrowed_tuple(e);
             return f(self, pl, false);
         }
         if mode == Mode::Move || !self.is_place(e) {
@@ -913,17 +916,17 @@ impl<'a> Checker<'a> {
         f(self, pl, false);
     }
 
-    fn borrowed_tuple(&mut self, e: ExprId, l: List<ExprId>) -> Place {
+    fn borrowed_tuple(&mut self, e: ExprId) -> Place {
         let base = self.pending.len();
-        for x in &self.b.expr_lists[l] {
-            if self.is_place(*x) && !self.is_copy(self.ty(*x)) {
-                let pl = self.place(*x);
-                self.access(&pl, Access::Read, self.span(*x));
-                self.hold_place(pl, Mode::Read, *x);
+        order::turns(self.b, e, &mut |_, _, x| {
+            if self.is_place(x) && !self.is_copy(self.ty(x)) {
+                let pl = self.place(x);
+                self.access(&pl, Access::Read, self.span(x));
+                self.hold_place(pl, Mode::Read, x);
             } else {
-                self.operand_value(*x);
+                self.operand_value(x);
             }
-        }
+        });
         let mut lent = Set::EMPTY;
         for i in base..self.pending.len() {
             if let Some(pl) = self.pending[i].place {

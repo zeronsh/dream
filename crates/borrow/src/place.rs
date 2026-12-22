@@ -5,6 +5,7 @@ use crate::path::{Path, Step};
 use crate::sets::Set;
 use crate::state::Val;
 use crate::token::NOWHERE;
+use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
 impl<'a> Checker<'a> {
@@ -50,29 +51,18 @@ impl<'a> Checker<'a> {
                 pl
             }
             ExprKind::Index(b, i) => {
-                let base = self.elements(b);
                 let at = match self.b.exprs[i].kind {
                     ExprKind::Int(n) => u64::try_from(n).ok(),
                     _ => None,
                 };
-                let base = self.while_evaluating(base, |c| {
-                    c.read(i);
-                });
+                let base = self.indexed(e);
                 let mut pl = self.step(&base, Step::Index(at));
                 pl.expr = e;
                 pl.viewed = is_view(self.ty(e)) && !matches!(self.ty(b).kind(), TyKind::Slice(x) | TyKind::Array(x, _) if is_view(x));
                 pl
             }
-            ExprKind::Slice { base, lo, hi, .. } => {
-                let pl = self.elements(base);
-                let mut pl = self.while_evaluating(pl, |c| {
-                    if lo.is_some() {
-                        c.read(lo);
-                    }
-                    if hi.is_some() {
-                        c.read(hi);
-                    }
-                });
+            ExprKind::Slice { .. } => {
+                let mut pl = self.indexed(e);
                 pl.expr = e;
                 pl
             }
@@ -93,12 +83,18 @@ impl<'a> Checker<'a> {
             _ => self.temp(e),
         }
     }
-    fn while_evaluating(&mut self, pl: Place, f: impl FnOnce(&mut Self)) -> Place {
-        self.hold_place(pl, Mode::Read, pl.expr);
-        f(self);
+    fn indexed(&mut self, e: ExprId) -> Place {
+        order::turns(self.b, e, &mut |_, turn, x| {
+            if turn == Turn::Elements {
+                let pl = self.elements(x);
+                self.hold_place(pl, Mode::Read, pl.expr);
+            } else {
+                self.read(x);
+            }
+        });
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
-        pl
+        op.place.unwrap()
     }
     fn is_self_place(&self, pl: &Place) -> bool {
         pl.root != NOWHERE && self.is_body_local(pl.root) && self.is_handler_self(LocalId(pl.root))

@@ -1,0 +1,79 @@
+struct Big { a: [usize; 6], n: usize }
+
+@noinline
+fn tail(k: usize) -> [usize; 6] {
+    var a = [k, 2, 3, 4, 5, 6]
+    defer a[0] = 1000000
+    a
+}
+
+@noinline
+fn early(k: usize) -> Big {
+    var b = Big { a: [k, 2, 3, 4, 5, 6], n: 1 }
+    defer b.n = 1000000
+    if k < 100 { return b }
+    b
+}
+
+@noinline
+fn inner(k: usize, xs: [i64; 4]) -> i64 {
+    var a = [k, 2, 3, 4, 5, 6]
+    let b = {
+        defer a[0] = 1000000
+        a
+    }
+    if k < 4 { xs[b[0]] } else { -1 }
+}
+
+@noinline
+fn looped(k: usize, xs: [i64; 4]) -> i64 {
+    var a = [k, 2, 3, 4, 5, 6]
+    let b = loop {
+        defer a[0] = 1000000
+        break a
+    }
+    if k < 4 { xs[b[0]] } else { -1 }
+}
+
+@noinline
+fn changed(mut a: [usize; 6], k: usize) -> [usize; 6] {
+    defer a[1] = k + 1000000
+    a
+}
+
+@noinline
+fn picked(k: usize, xs: [i64; 4]) -> i64 {
+    var a = [k, 2, 3, 4, 5, 6]
+    var c = [0usize; 6]
+    c = if k < 50 {
+        defer a[0] = 1000000
+        a
+    } else {
+        c
+    }
+    if k < 4 { xs[c[0]] } else { -1 }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len - args.len
+    var a = [1usize, 2, 3, 4, 5, 6]
+    let c = changed(mut a, n)
+    Out.println("{tail(n)[0]} {early(n).n} {inner(n + 1, [1, 2, 3, 4])} {looped(n + 1, [1, 2, 3, 4])} {c[1]} {a[1]} {picked(n + 2, [1, 2, 3, 4])}")
+    let d = (
+        a,
+        {
+            a[2] = 77
+            a
+        }
+    )
+    let e = [
+        a,
+        {
+            a[2] = 78
+            a
+        }
+    ]
+    Out.println("{d.0[2]} {d.1[2]} {e[0][2]} {e[1][2]}")
+}

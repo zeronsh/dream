@@ -6,6 +6,7 @@ use crate::term::{Arena, INF, K, Op, Sort, T};
 use crate::visit::{Change, Changes, distinct, pat_nodes};
 use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
+use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
 pub struct Exit {
@@ -14,6 +15,10 @@ pub struct Exit {
     delta: Vec<(LocalId, T)>,
     value: T,
     plain: bool,
+}
+struct Operand {
+    value: T,
+    place: Option<Place>,
 }
 struct Target {
     id: LoopId,
@@ -392,19 +397,16 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let t = self.fr.ty(a);
                 Some(p.then(self.o.field_proj(t, 0, i)))
             }
-            ExprKind::Index(a, i) => {
-                let p = self.place(a)?;
-                let i = self.ex(i);
-                if self.dead {
-                    return Some(p);
-                }
-                let s = self.o.read(&self.fr, &p);
+            ExprKind::Index(a, _) => {
+                let ops = self.operands(e, true)?;
+                let (s, i) = (ops[0].value, ops[1].value);
                 self.bounds(e, s, self.fr.ty(a), i);
-                Some(p.then(Proj::Index(i)))
+                Some(ops[0].place.clone()?.then(Proj::Index(i)))
             }
             ExprKind::Slice { base, lo, hi, inclusive } => {
-                let p = self.place(base)?;
-                let (_, lo, hi, n) = self.range(e, Some(&p), base, lo, hi, inclusive)?;
+                let ops = self.operands(e, true)?;
+                let (_, lo, hi, n) = self.range(e, &ops, base, lo, hi, inclusive);
+                let p = ops[0].place.clone()?;
                 Some(if self.o.ar.as_int(lo) == Some(0) && hi == n { p } else { p.then(Proj::Sub(lo, hi)) })
             }
             ExprKind::Coerce(Coercion::ArrayToSlice, a) => {
@@ -432,18 +434,11 @@ impl<'a, 'p> Exec<'a, 'p> {
             JUNK
         });
     }
-    #[allow(clippy::too_many_arguments)]
-    fn range(&mut self, e: ExprId, p: Option<&Place>, base: ExprId, lo: ExprId, hi: ExprId, inclusive: bool) -> Option<(T, T, T, T)> {
-        let v = match p {
-            Some(p) => self.o.read(&self.fr, p),
-            None => self.ex(base),
-        };
+    fn range(&mut self, e: ExprId, ops: &[Operand], base: ExprId, lo: ExprId, hi: ExprId, inclusive: bool) -> (T, T, T, T) {
+        let v = ops[0].value;
         self.o.array_len(v, self.fr.ty(base));
-        let l = if lo.is_some() && !self.dead { self.ex(lo) } else { self.o.ar.int(0) };
-        let h = if hi.is_some() && !self.dead { Some(self.ex(hi)) } else { None };
-        if self.dead {
-            return None;
-        }
+        let l = if lo.is_some() { ops[1].value } else { self.o.ar.int(0) };
+        let h = hi.is_some().then(|| ops[2].value);
         let t = self.fr.ty(base);
         let n = self.o.length(v, t, true);
         let h = match h {
@@ -455,7 +450,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             o.range_need(l, h, n);
             JUNK
         });
-        Some((v, l, h, n))
+        (v, l, h, n)
     }
     pub fn ex(&mut self, e: ExprId) -> T {
         let b = self.fr.body;
@@ -483,9 +478,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let traps = op == UnOp::Neg && ov == Overflow::Trap && self.o.bare(ty).is_int();
                 self.check(e, if traps { fact::NO_OVERFLOW } else { 0 }, |o| o.unary(op, ov, v, ty, false))
             }
-            ExprKind::Binary(op, ov, p, q) => {
-                let u = ev!(self, p);
-                let v = ev!(self, q);
+            ExprKind::Binary(op, ov, p, _) => {
+                let Some([u, v]) = self.pair(e) else { return JUNK };
                 let operand = self.fr.ty(p);
                 self.operate(e, op, ov, u, v, operand, ty)
             }
@@ -549,8 +543,14 @@ impl<'a, 'p> Exec<'a, 'p> {
                 r
             }
             ExprKind::Is(a, p) => {
-                let v = ev!(self, a);
                 let place = if matches!(b.pats[p].kind, PatKind::IterSeq { .. }) { self.place(a) } else { None };
+                if self.dead {
+                    return JUNK;
+                }
+                let v = match &place {
+                    Some(p) => self.o.read(&self.fr, p),
+                    None => ev!(self, a),
+                };
                 let c = self.o.pattern(&mut self.fr, p, v, None);
                 if let Some(pl) = place {
                     let n = self.o.fresh(self.fr.ty(a), sym::EMPTY);
@@ -571,37 +571,28 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let v = ev!(self, a);
                 self.o.length(v, self.fr.ty(a), true)
             }
-            ExprKind::Index(a, i) => {
-                let v = ev!(self, a);
-                let i = ev!(self, i);
+            ExprKind::Index(a, _) => {
+                let Some([v, i]) = self.pair(e) else { return JUNK };
                 let t = self.fr.ty(a);
                 self.bounds(e, v, t, i);
                 self.o.element(v, i)
             }
             ExprKind::Slice { base, lo, hi, inclusive } => {
-                let Some((v, l, h, n)) = self.range(e, None, base, lo, hi, inclusive) else { return JUNK };
+                let Some(ops) = self.operands(e, false) else { return JUNK };
+                let (v, l, h, n) = self.range(e, &ops, base, lo, hi, inclusive);
                 self.o.slice(v, l, h, n)
             }
             ExprKind::Adt { variant, fields, base } => {
-                let (mut vals, mut lent) = (vec![], vec![]);
-                for f in &b.field_inits[fields] {
-                    let place = if f.mode == Mode::Mut { self.place(f.value) } else { None };
-                    if self.dead {
-                        return JUNK;
-                    }
-                    let v = match place {
-                        Some(p) => {
-                            lent.push((vals.len(), p, self.fr.ty(f.value)));
-                            JUNK
-                        }
-                        None => ev!(self, f.value),
+                let Some(ops) = self.operands(e, false) else { return JUNK };
+                let base = base.is_some().then(|| ops.last().unwrap().value);
+                let mut vals = vec![];
+                for (f, op) in b.field_inits[fields].iter().zip(ops) {
+                    let Some(p) = op.place else {
+                        vals.push((f.field, op.value));
+                        continue;
                     };
+                    let (v, t) = (self.o.read(&self.fr, &p), self.fr.ty(f.value));
                     vals.push((f.field, v));
-                }
-                let base = if base.is_some() { Some(ev!(self, base)) } else { None };
-                for (i, p, t) in lent {
-                    let v = self.o.read(&self.fr, &p);
-                    vals[i].1 = v;
                     let n = self.changed(v, t, self.lent(t), sym::EMPTY);
                     self.o.write(&mut self.fr, &p, n);
                     self.flush();
@@ -610,11 +601,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.flush();
                 r
             }
-            ExprKind::Tuple(l) | ExprKind::Array(l) | ExprKind::VecLit(l) => {
-                let mut v = vec![];
-                for x in &b.expr_lists[l] {
-                    v.push(ev!(self, *x));
-                }
+            ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::VecLit(_) => {
+                let Some(v) = self.values(e) else { return JUNK };
                 if matches!(x.kind, ExprKind::Tuple(_)) { self.o.ar.mk(0, 1, &v) } else { self.o.sequence(&v, ty) }
             }
             ExprKind::Repeat(a, n) => {
@@ -624,31 +612,25 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.flush();
                 r
             }
-            ExprKind::VecRepeat(a, n) => {
-                let v = ev!(self, a);
-                let n = ev!(self, n);
+            ExprKind::VecRepeat(..) => {
+                let Some([v, n]) = self.pair(e) else { return JUNK };
                 let r = self.o.repeat(v, n, ty);
                 self.flush();
                 r
             }
-            ExprKind::Range { lo, hi, .. } => {
-                let v = [ev!(self, lo), ev!(self, hi)];
+            ExprKind::Range { .. } => {
+                let Some(v) = self.values(e) else { return JUNK };
                 self.o.ar.mk(0, 1, &v)
             }
-            ExprKind::Interp { parts, .. } => {
-                for p in &b.interp[parts] {
-                    if let InterpPart::Expr { value, .. } = p {
-                        ev!(self, *value);
-                    }
+            ExprKind::Interp { .. } => {
+                if self.operands(e, false).is_none() {
+                    return JUNK;
                 }
                 self.o.fresh(ty, sym::EMPTY)
             }
             ExprKind::Call { callee, args, fails } => self.call(e, callee, &b.args[args], fails, ty),
-            ExprKind::Intrinsic { op, targs, args } => {
-                let mut v = vec![];
-                for a in &b.expr_lists[args] {
-                    v.push(ev!(self, *a));
-                }
+            ExprKind::Intrinsic { op, targs, .. } => {
+                let Some(v) = self.values(e) else { return JUNK };
                 self.intrinsic(op, targs, &v, ty)
             }
             ExprKind::Block { stmts, tail } => {
@@ -833,40 +815,68 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.merge(base, exits)
             }
             ExprKind::Closure(c) => self.closure(c),
-            ExprKind::Assign { place, value } => {
-                let v = ev!(self, value);
-                let p = self.place(place);
-                if self.dead {
-                    return JUNK;
-                }
-                if let Some(p) = p {
-                    self.o.write(&mut self.fr, &p, v);
+            ExprKind::Assign { .. } => {
+                let Some(ops) = self.operands(e, false) else { return JUNK };
+                if let Some(p) = &ops[0].place {
+                    self.o.write(&mut self.fr, p, ops[1].value);
                 }
                 self.flush();
                 self.o.unit()
             }
-            ExprKind::AssignOp { op, ov, place, value } => {
+            ExprKind::AssignOp { op, ov, place, .. } => {
                 let t = self.fr.ty(place);
-                let p = self.place(place);
-                if self.dead {
-                    return JUNK;
-                }
-                let by = ev!(self, value);
-                let old = match &p {
+                let Some(ops) = self.operands(e, false) else { return JUNK };
+                let (p, by) = (&ops[0].place, ops[1].value);
+                let old = match p {
                     Some(p) => self.o.read(&self.fr, p),
-                    None => ev!(self, place),
+                    None => ops[0].value,
                 };
                 let v = self.operate(e, op, ov, old, by, t, t);
                 if self.dead {
                     return JUNK;
                 }
-                if let Some(p) = &p {
+                if let Some(p) = p {
                     self.o.write(&mut self.fr, p, v);
                 }
                 self.flush();
                 self.o.unit()
             }
         }
+    }
+    fn operands(&mut self, e: ExprId, lend: bool) -> Option<Vec<Operand>> {
+        let b = self.fr.body;
+        let mut out: Vec<Operand> = vec![];
+        let empty = || Operand { value: JUNK, place: None };
+        order::turns(b, e, &mut |k, turn, x| {
+            if self.dead {
+                return;
+            }
+            let holds_ref = matches!(b.exprs[e].kind, ExprKind::Call { .. }) && self.fr.ty(x).any(&mut |t| matches!(t.kind(), TyKind::MutRef(_)));
+            let place = if turn == Turn::Place || holds_ref || lend && turn == Turn::Elements { self.place(x) } else { None };
+            if self.dead {
+                return;
+            }
+            let value = match &place {
+                Some(p) if turn == Turn::Elements => self.o.read(&self.fr, p),
+                Some(_) => JUNK,
+                None => self.ex(x),
+            };
+            if k == order::CALLEE {
+                return;
+            }
+            if out.len() <= k {
+                out.resize_with(k + 1, empty);
+            }
+            out[k] = Operand { value, place };
+        });
+        (!self.dead).then_some(out)
+    }
+    fn values(&mut self, e: ExprId) -> Option<Vec<T>> {
+        Some(self.operands(e, false)?.into_iter().map(|o| o.value).collect())
+    }
+    fn pair(&mut self, e: ExprId) -> Option<[T; 2]> {
+        let ops = self.operands(e, false)?;
+        Some([ops[0].value, ops[1].value])
     }
     #[allow(clippy::too_many_arguments)]
     fn operate(&mut self, e: ExprId, op: BinOp, ov: Overflow, u: T, v: T, operand: Ty, ty: Ty) -> T {
@@ -1134,28 +1144,17 @@ impl<'a, 'p> Exec<'a, 'p> {
 
     fn call(&mut self, e: ExprId, callee: Callee, args: &[Arg], fails: Ty, ty: Ty) -> T {
         let b = self.fr.body;
-        if let Callee::Value(f) = callee {
-            ev!(self, f);
-        }
+        let Some(ops) = self.operands(e, false) else { return JUNK };
         let mut vals = vec![];
         let mut outs: Vec<(usize, Place, Ty)> = vec![];
-        for (i, a) in args.iter().enumerate() {
-            let t = self.fr.ty(a.value);
-            if a.mode == Mode::Mut || t.any(&mut |x| matches!(x.kind(), TyKind::MutRef(_))) {
-                let p = self.place(a.value);
-                if self.dead {
-                    return JUNK;
-                }
-                if let Some(p) = p {
-                    vals.push(JUNK);
-                    outs.push((i, p, t));
-                    continue;
-                }
+        for (i, op) in ops.into_iter().enumerate() {
+            vals.push(match &op.place {
+                Some(p) => self.o.read(&self.fr, p),
+                None => op.value,
+            });
+            if let Some(p) = op.place {
+                outs.push((i, p, self.fr.ty(args[i].value)));
             }
-            vals.push(ev!(self, a.value));
-        }
-        for (i, p, _) in &outs {
-            vals[*i] = self.o.read(&self.fr, p);
         }
         self.flush();
         let p = self.o.sh.p;

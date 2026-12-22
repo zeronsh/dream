@@ -150,7 +150,8 @@ impl<'a> Checker<'a> {
         if overlap == Callbacks::Parallel {
             self.check_shared_by_threads(targs, self.span(e));
         }
-        for (i, a) in list.iter().enumerate() {
+        order::arguments(list, &mut |i, _, _| {
+            let a = &list[i];
             let wanted = sig.and_then(|s| flow::callback_type(s.params.get(i)?.ty, &s.generics)).map(|ft| ft.kind);
             if self.closure_in(a.value).is_some() {
                 closures = true;
@@ -173,7 +174,7 @@ impl<'a> Checker<'a> {
                 }
                 wanted.into_iter().for_each(|kind| self.check_reuse(a.value, kind));
             }
-        }
+        });
         let mut thrown = Val::NONE;
         if closures {
             for (i, a) in list.iter().enumerate() {
@@ -1065,10 +1066,10 @@ impl<'a> Checker<'a> {
                 let v = self.as_view(&pl, self.ty(list[0]), false);
                 return Val { owned: pl.val.owned, ..v };
             }
-            _ => list.iter().for_each(|a| {
-                if matches!(op, PtrStore) || !self.is_place(*a) { self.operand_value(*a) } else {
-                    let v = self.read(*a);
-                    self.hold(v, *a);
+            _ => order::turns(self.b, e, &mut |_, _, a| {
+                if matches!(op, PtrStore) || !self.is_place(a) { self.operand_value(a) } else {
+                    let v = self.read(a);
+                    self.hold(v, a);
                 }
             }),
         }
