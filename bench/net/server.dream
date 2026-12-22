@@ -1,0 +1,41 @@
+use std.address.Address
+use std.http.{HttpError, Settings, serve}
+use std.net.{Listener, Net, Socket}
+use std.os.IoError
+use std.task.Cancelled
+
+fn arrivals(listener: Listener) -> Iter<Socket>
+    needs Net
+    fails IoError
+{
+    loop { yield Net.accept(listener)? }
+}
+
+fn echo(listener: Listener)
+    needs Net, Io
+    fails IoError, Cancelled
+{
+    Io.each(arrivals(listener)?, 10000, |move socket| {
+        defer Net.close(move socket)
+        var block = [0u8; 16384]
+        loop {
+            let n = Net.read(socket, mut block) else { 0 }
+            if n == 0 { break }
+            if try Net.write_all(socket, block[..n]) is Err(_) { break }
+        }
+    })?
+}
+
+fn main(args: [str])
+    needs Net, Io, Clock, Out, Err, Alloc
+    fails IoError, Cancelled
+{
+    let port = args[1].to_u16() else { 8080 }
+    let echoes = args.len > 2 && args[2] == "echo"
+    let listener = Net.listen(Address.local(port))?
+    defer Net.unlisten(move listener)
+    if echoes { echo(listener)?; return }
+    serve(listener, Settings {}, |request, mut reply| {
+        if request.path == "/plaintext" { reply.text("Hello, World!")? } else { fail HttpError.Refuse(404) }
+    })?
+}
