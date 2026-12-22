@@ -21,10 +21,8 @@ const MOST_WORKERS: usize = 256
 const SPINS: u32 = 2000
 const MOST_PIECES: usize = 256
 
-fn reserve(bytes: usize) -> usize {
-    let at = sys.map_reserved(bytes)
-    if sys.failed(at) { panic("cannot reserve memory for a thread") }
-    at as usize
+fn stack_for(room: usize) -> usize {
+    min(room / 32 & ~65535, STACK_BYTES)
 }
 
 fn enter_thread(arg: usize) -> usize {
@@ -37,7 +35,12 @@ fn enter_thread(arg: usize) -> usize {
 
 @internal
 pub fn start_thread(code: usize, arg: usize) -> bool {
-    prepare_thread(code, arg, STACK_BYTES, SCRATCH_BYTES) != 0
+    let room = sys.most_addresses()
+    let stack = stack_for(room)
+    if stack < HELPER_STACK_BYTES { return false }
+    let share = max(stack, room / 2048 & ~65535)
+    prepare_thread(code, arg, stack, min(share, SCRATCH_BYTES)) != 0 ||
+        share > stack && prepare_thread(code, arg, stack, stack) != 0
 }
 
 @internal
@@ -56,21 +59,30 @@ pub fn end_of_thread(block: usize) {
 
 fn prepare_thread(code: usize, arg: usize, stack_bytes: usize, scratch_bytes: usize) -> usize {
     let guard = sys.guard_bytes()
-    let base = reserve(stack_bytes + SIGNAL_BYTES + 2 * guard)
+    let reserved = sys.map_reserved(stack_bytes + SIGNAL_BYTES + 2 * guard)
+    if sys.failed(reserved) { return 0 }
+    let base = reserved as usize
+    let scratch_reserved = sys.map_reserved(scratch_bytes)
+    if sys.failed(scratch_reserved) {
+        unmap_memory(base, stack_bytes + SIGNAL_BYTES + 2 * guard)
+        return 0
+    }
+    let scratch = scratch_reserved as usize
     sys.forbid(base, guard)
     let block_at = base + stack_bytes + guard - SIGNAL_BYTES
-    let scratch = reserve(scratch_bytes)
+    let middle = scratch + scratch_bytes / 2
     let limit = scratch + scratch_bytes - guard
+    sys.forbid(middle - guard, guard)
     sys.forbid(limit, guard)
     let block = int_to_ptr<usize>(block_at)
     block.store(block_at)
     block.add(1).store(scratch)
     block.add(2).store(limit)
     block.add(5).store(base + guard + 61440)
-    block.add(6).store(scratch + scratch_bytes / 2)
+    block.add(6).store(middle)
     block.add(10).store(thread_ptr().add(10).load())
     block.add(SCRATCH_START_WORD).store(scratch)
-    block.add(12).store(scratch + scratch_bytes / 2)
+    block.add(12).store(middle)
     block.add(13).store(thread_ptr().add(13).load())
     block.add(14).store(thread_ptr().add(POOL_WORD).load())
     block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
@@ -97,7 +109,8 @@ fn pool() -> ptr<Pool> {
     let word = thread_ptr().add(POOL_WORD)
     if word.load() == 0 {
         let p = int_to_ptr<Pool>(map_memory(4096))
-        let wanted = min(cpu_count(), MOST_WORKERS)
+        let room = sys.most_addresses()
+        let wanted = min(min(cpu_count(), MOST_WORKERS), 1 + room / 8 / max(stack_for(room), 1))
         p.store(Pool { workers: 1, round: 0, sleeping: 0, left: 0, code: 0, job: 0 })
         word.store(p.address())
         for i in 1..wanted {

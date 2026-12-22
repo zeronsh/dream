@@ -1,8 +1,9 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
+use dream_base::par::par_for;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 const ADDRESS_SPACE: i32 = 9;
 const ROOM: u64 = 64 << 20;
@@ -11,23 +12,76 @@ unsafe extern "C" {
     fn setrlimit(resource: i32, limits: *const [u64; 2]) -> i32;
 }
 
-#[test]
-fn what_dies_gives_its_memory_back() {
+fn built(name: &str, mode: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("memory");
     std::fs::create_dir_all(&folder).unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/memory.dream");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(format!("{name}.dream"));
+    let program = folder.join(format!("{name}{mode}"));
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    program
+}
+
+fn ran_in(room: u64, program: &Path, args: &[&str]) -> Output {
+    let mut run = Command::new(program);
+    run.args(args);
+    unsafe {
+        run.pre_exec(move || if setrlimit(ADDRESS_SPACE, &[room, room]) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+    }
+    run.output().unwrap()
+}
+
+#[test]
+fn what_dies_gives_its_memory_back() {
     for mode in ["--debug", "--release"] {
-        let program = folder.join(&mode[2..]);
-        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let program = built("memory", mode);
         for case in ["lists", "words", "texts", "viewed", "unnamed", "read_once", "large", "structs", "walked", "grown", "own_arena"].iter().flat_map(|c| if *c == "grown" { vec![vec![*c]] } else { vec![vec![*c], vec![*c, "heap"]] }) {
-            let mut run = Command::new(&program);
-            run.args(&case);
-            unsafe {
-                run.pre_exec(|| if setrlimit(ADDRESS_SPACE, &[ROOM, ROOM]) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
-            }
-            let ran = run.output().unwrap();
+            let ran = ran_in(ROOM, &program, &case);
             assert!(ran.status.success() && ran.stdout != b"0\n", "{mode} {case:?}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
         }
+    }
+}
+
+#[test]
+fn what_runs_in_little_room_runs_in_more() {
+    let rooms = [2, 5, 9, 15, 17, 24, 31, 33, 48, 63, 65, 68, 79, 97, 127, 129, 200, 255, 257, 400, 700, 1025, 3000, 5000, 17_000, 40_000, 65_000, 66_000, 131_073, 1_100_000];
+    let cases = [("text", "20000", 5), ("text", "900000", 65), ("text", "5000000", 400), ("block", "1000000", 15), ("block", "15000000", 48), ("block", "120000000", 200), ("threads", "20000", 48), ("nested", "100000", 65), ("nested", "1000000", 700)];
+    for mode in ["--debug", "--release"] {
+        let program = built("room", mode);
+        par_for(cases.len(), 1, |i| {
+            let (case, size, enough) = cases[i];
+            let mut answer = None;
+            for room in rooms {
+                let ran = ran_in(room << 20, &program, &[case, size]);
+                if ran.status.success() {
+                    let first = answer.get_or_insert(ran.stdout.clone());
+                    assert!(*first == ran.stdout, "{mode} {case} {size} in {room} MB");
+                } else {
+                    let said = String::from_utf8_lossy(&ran.stderr);
+                    assert!(answer.is_none() && room < enough, "{mode} {case} {size} in {room} MB: {} {said}", ran.status);
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn a_text_without_room_ends_the_program_before_it_reaches_another() {
+    for mode in ["--debug", "--release"] {
+        let program = built("room", mode);
+        par_for(24, 1, |i| {
+            let size = (100_000 + i * 97_001).to_string();
+            for case in ["text", "nested"] {
+                let ran = ran_in(ROOM, &program, &[case, &size]);
+                let wanted: &[u8] = if case == "text" { b"1\n" } else { b"0\n" };
+                let says = String::from_utf8_lossy(&ran.stderr);
+                let is_right = if ran.status.success() { ran.stdout == wanted } else { ran.status.code() == Some(101) && says.starts_with("panic: out of memory: ") };
+                assert!(is_right, "{mode} {case} {size}: {} {}{says}", ran.status, String::from_utf8_lossy(&ran.stdout));
+            }
+            if i >= 12 {
+                let ran = ran_in(ROOM, &program, &["nested", &size]);
+                assert!(String::from_utf8_lossy(&ran.stderr).contains("a text is longer than the room for texts"), "{mode} {size}");
+            }
+        });
     }
 }

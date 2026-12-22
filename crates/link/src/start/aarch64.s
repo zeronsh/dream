@@ -103,7 +103,38 @@ Lfeatures_checked:
     add sp, sp, #512
 Lcpu_is_sufficient:
 
+    sub sp, sp, #48
+    mov w0, #3
+    mov x1, sp
+    mov w9, #CALL_GETRLIMIT
+    bl Lsystem
+    ldr x21, [sp]
+    mov x10, #0x40000000
+    cmp x21, x10
+    csel x21, x21, x10, lo
+    sub x9, x19, x21
+    add x9, x9, #16, lsl #12
+    str x9, [x27, #WORD_STACK_LIMIT]
+    mov x10, #0x20000
+    cmp x21, x10
+    csel x21, x21, x10, hs
+    mov x9, #-1
+    str x9, [sp]
+    mov w0, #9
+    mov w9, #5
+    cmp w24, #0
+    csel w0, w9, w0, ne
+    mov x1, sp
+    mov w9, #CALL_GETRLIMIT
+    bl Lsystem
+    ldr x9, [sp]
     ldr x20, [x26, #SCRATCH_SIZE]
+    lsr x10, x9, #62
+    cbnz x10, Lreserve_scratch
+    lsr x21, x9, #4
+    cmp x20, x21
+    csel x20, x20, x21, lo
+    b Lreserve_whole_pages
 Lreserve_scratch:
     mov x0, #0
     mov x1, x20
@@ -118,7 +149,12 @@ Lreserve_scratch:
     bl Lsystem
     cmn x0, #4096
     b.lo Lscratch_reserved
+Lreserve_less:
     lsr x20, x20, #1
+    cmp x20, x21
+    csel x20, x20, x21, lo
+Lreserve_whole_pages:
+    and x20, x20, #0xfffffffffffe0000
     cbnz x20, Lreserve_scratch
     brk #0xd008
 Lscratch_reserved:
@@ -140,19 +176,12 @@ Lscratch_reserved:
     mov w2, #0
     mov w9, #CALL_MPROTECT
     bl Lsystem
-
-    sub sp, sp, #48
-    mov w0, #3
-    mov x1, sp
-    mov w9, #CALL_GETRLIMIT
+    ldr x0, [x27, #WORD_OTHER_SCRATCH_START]
+    sub x0, x0, #4, lsl #12
+    mov x1, #0x4000
+    mov w2, #0
+    mov w9, #CALL_MPROTECT
     bl Lsystem
-    ldr x9, [sp]
-    mov x10, #0x40000000
-    cmp x9, x10
-    csel x9, x9, x10, lo
-    sub x9, x19, x9
-    add x9, x9, #16, lsl #12
-    str x9, [x27, #WORD_STACK_LIMIT]
 
     ldrsw x9, [x26, #SIGNAL_STACK]
     add x9, x25, x9
@@ -375,6 +404,15 @@ Lmemory_fault:
     cmp x9, #512, lsl #12
     b.ls Loverflowed
     cbz x27, Lnot_stack_overflow
+    ldr x9, [x27, #WORD_SCRATCH_LIMIT]
+    sub x9, x20, x9
+    cmp x9, #16, lsl #12
+    b.lo Llong_text
+    ldr x9, [x27, #WORD_OTHER_SCRATCH_START]
+    sub x9, x9, #16, lsl #12
+    sub x9, x20, x9
+    cmp x9, #16, lsl #12
+    b.lo Llong_text
     ldr w9, [x22]
     ldr w10, Lprobe_of_loops
     cmp w9, w10
@@ -385,6 +423,10 @@ Lmemory_fault:
     b.ne Lnot_stack_overflow
 Loverflowed:
     adr x1, Lstack_overflow
+    bl Lput_text
+    b Lpanic_done
+Llong_text:
+    adr x1, Ltext_too_long
     bl Lput_text
     b Lpanic_done
 Lnot_stack_overflow:
@@ -489,6 +531,8 @@ Lat:
     .asciz " at "
 Lstack_overflow:
     .asciz "panic: stack overflow"
+Ltext_too_long:
+    .asciz "panic: out of memory: a text is longer than the room for texts"
 Lfatal:
     .asciz "fatal: signal "
 Lat_pc:

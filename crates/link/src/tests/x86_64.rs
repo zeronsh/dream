@@ -159,9 +159,11 @@ fn thread_block_and_scratch_stack() {
     let below_stack = [0x48, 0x3b, 0x60, 0x28, 0x76, 0x06];
     c.function("main", &[&load_block, &same_pointer, &touch_both_ends, &below_stack, &[0x31, 0xff, 0xeb, 0x02], &[0xb7, 0x01], &EXIT, &UD2]);
     assert_eq!(c.run().0, 0);
-    let mut c = Case::default();
-    c.function("main", &[&load_block, &[0x48, 0x8b, 0x50, 0x10, 0xc6, 0x02, 0x07]]);
-    assert_eq!(c.run().0, 139);
+    for touch_guard in [&[0x48, 0x8b, 0x50, 0x10, 0xc6, 0x02, 0x07][..], &[0x48, 0x8b, 0x50, 0x60, 0xc6, 0x42, 0xff, 0x07]] {
+        let mut c = Case::default();
+        c.function("main", &[&load_block, touch_guard]);
+        assert_eq!(c.run(), (101, "".into(), "panic: out of memory: a text is longer than the room for texts\n".into()));
+    }
 }
 
 #[test]

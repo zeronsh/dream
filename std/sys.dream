@@ -13,6 +13,7 @@ pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 
 pub const HERE: usize = 0xffff_ffff_ffff_ff9c
 const HERE_ON_MACOS: usize = 0xffff_ffff_ffff_fffe
+pub const UNLIMITED: usize = 1 << 62
 const NO_FILE: usize = 0xffff_ffff_ffff_ffff
 const READ_WRITE: usize = 3
 const NOT_PERMITTED: isize = -1
@@ -1020,17 +1021,24 @@ pub fn real_path(path: usize, into: usize, len: usize) -> isize {
     size
 }
 
-pub fn most_open_files() -> usize {
+fn limit_of(kind: usize, otherwise: u64) -> u64 {
     var limits = [0u64; 2]
     let at = slice_ptr(limits).address()
     let result = if on_macos() {
-        short(c_call("getrlimit", 8, at, 0, 0, 0, 0))
+        short(c_call("getrlimit", kind, at, 0, 0, 0, 0))
     } else {
-        linux(302, 0, 7, 0, at, 0, 0)
+        linux(302, 0, kind, 0, at, 0, 0)
     }
-    if result < 0 { return 256 }
-    let soft = int_to_ptr<u64>(slice_ptr(limits).address()).load()
-    min(soft, 1 << 20) as usize
+    if result < 0 { return otherwise }
+    int_to_ptr<u64>(slice_ptr(limits).address()).load()
+}
+
+pub fn most_open_files() -> usize {
+    min(limit_of(if on_macos() { 8 } else { 7 }, 256), 1 << 20) as usize
+}
+
+pub fn most_addresses() -> usize {
+    min(limit_of(if on_macos() { 5 } else { 9 }, UNLIMITED as u64), UNLIMITED as u64) as usize
 }
 
 pub fn make_room_for_files(count: usize) {

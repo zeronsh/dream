@@ -1,0 +1,48 @@
+use std.fmt.{Display, Fmt}
+
+struct Inner { text: str }
+
+fn count(text: str, wanted: u8) -> usize {
+    text.bytes().iter().filter(|b| b == wanted).count()
+}
+
+impl Display for Inner {
+    fn fmt(self, mut out: Fmt) {
+        let t = self.text
+        out.write("[{count("{t}{t}{t}{t}{t}{t}{t}{t}", b'b') / 8}]")
+    }
+}
+
+@noinline
+fn measure(text: str) -> usize { count(text, b'b') }
+
+@noinline
+fn work(xs: [u64]) -> u64
+    needs Alloc
+{
+    xs.par_map(|x| (0..100u64).map(|i| i ^ x).sum()).iter().sum()
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Heap {}
+    let n = (args[2].to_u64() else { 0 }) as usize
+    if args[1] == "text" {
+        let a = "a".repeat(n)
+        Out.println("{measure("{a}b{a}")}")
+    }
+    if args[1] == "nested" {
+        let a = "a".repeat(n)
+        let b = Inner { text: "b".repeat(n) }
+        Out.println("{measure("{a}{b}{a}")}")
+    }
+    if args[1] == "block" {
+        let all: Vec<u8> = [7u8; n]
+        Out.println("{all[n / 2]}")
+    }
+    if args[1] == "threads" {
+        let xs: Vec<u64> = (0..n as u64).collect()
+        Out.println("{work(xs)}")
+    }
+}

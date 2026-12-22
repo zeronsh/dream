@@ -188,7 +188,38 @@ dream_start_slot:
     syscall
 .endif
 
+    push -1
+    push -1
+    mov rsi, rsp
+    mov edi, 3
+    mov eax, 97
+    syscall
+    pop r13
+    push -1
+    mov eax, 0x40000000
+    cmp r13, rax
+    cmova r13, rax
+    mov rcx, rbx
+    sub rcx, r13
+    add rcx, 0x10000
+    mov qword ptr [rbp + 40], rcx
+    mov eax, 0x10000
+    cmp r13, rax
+    cmovb r13, rax
+    mov rsi, rsp
+    mov edi, 9
+    mov eax, 97
+    syscall
+    pop rax
+    pop rcx
     mov r12, qword ptr [rip + .Lscratch_size]
+    cmp rax, -1
+    je .Lreserve_scratch
+    shr rax, 4
+    mov r13, rax
+    cmp r12, rax
+    cmova r12, rax
+    jmp .Lreserve_whole_pages
 .Lreserve_scratch:
     xor edi, edi
     mov rsi, r12
@@ -200,7 +231,12 @@ dream_start_slot:
     syscall
     cmp rax, -4096
     jb .Lscratch_reserved
+.Lreserve_less:
     shr r12, 1
+    cmp r12, r13
+    cmova r12, r13
+.Lreserve_whole_pages:
+    and r12, -0x10000
     jnz .Lreserve_scratch
     ud2
 .Lscratch_reserved:
@@ -214,27 +250,17 @@ dream_start_slot:
     lea rdi, [rip + .Lstart_thread]
     mov qword ptr [rbp + 104], rdi
     mov qword ptr [rbp + 80], rbx
-    lea rdi, [rax + r12 - 4096]
-    mov qword ptr [rbp + 16], rdi
+    mov rdi, qword ptr [rbp + 96]
+    sub rdi, 4096
     mov esi, 4096
     xor edx, edx
     mov eax, 10
     syscall
-
-    push rax
-    push rax
-    mov rsi, rsp
-    mov edi, 3
-    mov eax, 97
+    shr r12, 1
+    add rdi, r12
+    mov qword ptr [rbp + 16], rdi
+    mov eax, 10
     syscall
-    pop rax
-    mov ecx, 0x40000000
-    cmp rax, rcx
-    cmova rax, rcx
-    mov rcx, rbx
-    sub rcx, rax
-    add rcx, 0x10000
-    mov qword ptr [rbp + 40], rcx
 
     push 0x10000
     push 0
@@ -510,6 +536,25 @@ dream_start_last_slot:
 .else
     cmp r12d, 11
     jne .Lnot_stack_overflow
+.if FORM == 1
+    mov rcx, qword ptr fs:[-8]
+.else
+    mov rcx, qword ptr fs:[0]
+.endif
+    test rcx, rcx
+    jz .Lnot_a_long_text
+    mov rdx, qword ptr [rcx + 16]
+    test rdx, rdx
+    jz .Lnot_a_long_text
+    mov rax, r13
+    sub rax, rdx
+    cmp rax, 4096
+    jb .Llong_text
+    mov rax, r13
+    sub rax, qword ptr [rcx + 96]
+    cmp rax, -4096
+    jae .Llong_text
+.Lnot_a_long_text:
     mov rax, qword ptr [r14 + 160]
     sub rax, r13
     add rax, 0x100000
@@ -525,6 +570,10 @@ dream_start_last_slot:
     jne .Lnot_stack_overflow
 .Loverflowed:
     lea rsi, [rip + .Lstack_overflow]
+    call .Lput_text
+    jmp .Lpanic_done
+.Llong_text:
+    lea rsi, [rip + .Ltext_too_long]
     call .Lput_text
     jmp .Lpanic_done
 .Lnot_stack_overflow:
@@ -627,6 +676,10 @@ dream_start_last_slot:
     .asciz "panic: "
 .Lstack_overflow:
     .asciz "panic: stack overflow"
+.if FORM != 2
+.Ltext_too_long:
+    .asciz "panic: out of memory: a text is longer than the room for texts"
+.endif
 .Lold_cpu:
     .asciz "fatal: illegal instruction (this program needs a CPU with AVX2, BMI2 and FMA)"
 .Lfatal:

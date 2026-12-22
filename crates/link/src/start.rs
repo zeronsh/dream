@@ -22,11 +22,11 @@ const YMM_SAVED: u8 = 2;
 const ZMM_SAVED: u8 = 7;
 const END: u8 = 255;
 
-pub const SYSTEM_ON_ARM: u64 = 576;
-pub const LEAVE_ON_ARM: u64 = 1108;
+pub const SYSTEM_ON_ARM: u64 = 688;
+pub const LEAVE_ON_ARM: u64 = 1220;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
-pub const ATTACH_IN_HOSTED: u64 = 0x283;
+pub const ATTACH_IN_HOSTED: u64 = 0x2d9;
 pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x147, 0x1e0, 0x358];
 
 pub fn attach(target: Target) -> u64 {
