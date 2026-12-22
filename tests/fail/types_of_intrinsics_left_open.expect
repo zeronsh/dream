@@ -1,0 +1,8 @@
+error[E0201]: the type of this expression cannot be determined
+ --> tests/fail/types_of_intrinsics_left_open.dream:4:19
+  |
+4 |     Out.println("{size_of<Option<>>()}")
+  |                   ^^^^^^^^^^^^^^^^^^^
+  = add a type annotation or type arguments
+
+1 error; `dream explain E0201` tells more

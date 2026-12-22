@@ -205,7 +205,9 @@ impl<'a> Fcx<'a> {
             _ => (DefId::NONE, &[][..]),
         };
         let params = self.cx.p.fns.get(&d).map_or(&[][..], |s| &s.generics.params);
-        args.iter().zip(params).filter(|(a, p)| a.has(flags::INFER) && p.kind != GenericKind::Errors).map(|(a, _)| *a)
+        let of_intrinsic = if let ExprKind::Intrinsic { targs, .. } = k { targs } else { &[] };
+        let open = of_intrinsic.iter().filter(|a| a.has(flags::INFER)).copied();
+        args.iter().zip(params).filter(|(a, p)| a.has(flags::INFER) && p.kind != GenericKind::Errors).map(|(a, _)| *a).chain(open)
     }
     fn check_given(&mut self) {
         for (v, span) in std::mem::take(&mut self.given) {

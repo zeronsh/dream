@@ -1,0 +1,5 @@
+use std.intrinsics.size_of
+
+fn main() needs Out {
+    Out.println("{size_of<Option<>>()}")
+}
