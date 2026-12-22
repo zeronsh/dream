@@ -1,13 +1,79 @@
-== error E0311 5
-== error E0311 6
-== error E0311 7
-== error E0311 8
-== error E0311 9
-== error E0311 10
-== error E0311 11
-== error E0311 12
-== error E0311 13
-== error E0311 14
-== error E0311 15
-== error E0311 16
-== error E0311 17
+error[E0311]: `<p>` is never closed
+ --> tests/fail/html.dream:5:21
+  |
+5 |     let a = html! { <p>text }
+  |                     ^^
+
+error[E0311]: expected `</b>`, found `</p>`
+ --> tests/fail/html.dream:6:31
+  |
+6 |     let b = html! { <p><b>text</p></b> }
+  |                               ^^^^
+
+error[E0311]: `<br>` has no content, so it is not closed
+ --> tests/fail/html.dream:7:29
+  |
+7 |     let c = html! { <br>text</br> }
+  |                             ^^^^^
+
+error[E0311]: `</p>` closes nothing
+ --> tests/fail/html.dream:8:21
+  |
+8 |     let d = html! { </p> }
+  |                     ^^^^
+
+error[E0311]: `id` is given twice
+ --> tests/fail/html.dream:9:31
+  |
+9 |     let e = html! { <p id="a" id="b"></p> }
+  |                               ^^
+
+error[E0311]: expected a value for `id`
+  --> tests/fail/html.dream:10:27
+   |
+10 |     let f = html! { <p id=></p> }
+   |                           ^
+
+error[E0311]: there is no value between these braces
+  --> tests/fail/html.dream:11:24
+   |
+11 |     let g = html! { <p>{}</p> }
+   |                        ^^
+
+error[E0311]: expected the end of the expression
+  --> tests/fail/html.dream:12:30
+   |
+12 |     let h = html! { <p>{name name}</p> }
+   |                              ^^^^
+
+error[E0311]: tags start with a lowercase letter; insert a function's result with `{card(..)}`
+  --> tests/fail/html.dream:13:22
+   |
+13 |     let i = html! { <Card></Card> }
+   |                      ^^^^
+
+error[E0311]: a tag name follows `<`; write `&lt;` for the character
+  --> tests/fail/html.dream:14:23
+   |
+14 |     let j = html! { 1 < 2 }
+   |                       ^
+
+error[E0311]: the markup of an arm goes between braces: `=> { .. }`
+  --> tests/fail/html.dream:15:41
+   |
+15 |     let k = html! { match name { "x" => <b></b> } }
+   |                                         ^
+
+error[E0311]: `<p` is never finished with `>`
+  --> tests/fail/html.dream:16:21
+   |
+16 |     let l = html! { <p }
+   |                     ^^
+
+error[E0311]: this comment is never closed
+  --> tests/fail/html.dream:17:21
+   |
+17 |     let m = html! { <!-- never closed }
+   |                     ^^^^
+
+13 errors; `dream explain E0311` tells more

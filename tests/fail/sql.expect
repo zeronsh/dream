@@ -1,13 +1,79 @@
-== error E0311 5
-== error E0311 6
-== error E0311 7
-== error E0311 8
-== error E0311 9
-== error E0311 10
-== error E0311 11
-== error E0311 12
-== error E0311 13
-== error E0311 14
-== error E0311 15
-== error E0311 16
-== error E0311 17
+error[E0311]: `SELCT` does not start a statement; did you mean `SELECT`?
+ --> tests/fail/sql.dream:5:20
+  |
+5 |     let a = sql! { SELCT name FROM users }
+  |                    ^^^^^
+
+error[E0311]: a table name cannot be a value
+ --> tests/fail/sql.dream:6:37
+  |
+6 |     let b = sql! { SELECT name FROM {table} }
+  |                                     ^^^^^^^
+
+error[E0311]: expected a column or an expression, found `FROM`
+ --> tests/fail/sql.dream:7:33
+  |
+7 |     let c = sql! { SELECT name, FROM users }
+  |                                 ^^^^
+
+error[E0311]: write values as `{expression}`; the placeholders are made for you
+ --> tests/fail/sql.dream:8:55
+  |
+8 |     let d = sql! { SELECT name FROM users WHERE age > ? }
+  |                                                       ^
+
+error[E0311]: `WHERE` comes too late here; the order is SELECT, FROM, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT
+ --> tests/fail/sql.dream:9:51
+  |
+9 |     let e = sql! { SELECT name FROM users LIMIT 3 WHERE age > 3 }
+  |                                                   ^^^^^
+
+error[E0311]: this row has 1 value for 2 columns
+  --> tests/fail/sql.dream:10:57
+   |
+10 |     let f = sql! { INSERT INTO users (name, age) VALUES ('a') }
+   |                                                         ^^^^^
+
+error[E0311]: this quote is never closed
+  --> tests/fail/sql.dream:11:56
+   |
+11 |     let g = sql! { SELECT name FROM users WHERE name = 'a }
+   |                                                        ^
+
+error[E0311]: expected `FROM`, found `users`
+  --> tests/fail/sql.dream:12:27
+   |
+12 |     let h = sql! { DELETE users }
+   |                           ^^^^^
+
+error[E0311]: this kind of statement takes no values
+  --> tests/fail/sql.dream:13:31
+   |
+13 |     let i = sql! { DROP TABLE {table} }
+   |                               ^^^^^^^
+
+error[E0311]: expected a value, but the statement ends here
+  --> tests/fail/sql.dream:14:48
+   |
+14 |     let j = sql! { SELECT name FROM users WHERE }
+   |                                                ^
+
+error[E0311]: the statement is empty
+  --> tests/fail/sql.dream:15:19
+   |
+15 |     let k = sql! {}
+   |                   ^
+
+error[E0311]: there is no value between these braces
+  --> tests/fail/sql.dream:16:55
+   |
+16 |     let l = sql! { SELECT name FROM users WHERE age > {} }
+   |                                                       ^^
+
+error[E0311]: expected `=`, found `>`
+  --> tests/fail/sql.dream:17:41
+   |
+17 |     let m = sql! { UPDATE users SET age > 3 }
+   |                                         ^
+
+13 errors; `dream explain E0311` tells more
