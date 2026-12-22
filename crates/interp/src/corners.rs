@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 23] = [
+pub const KINDS: [(&str, fn(&mut Text)); 24] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -31,6 +31,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 23] = [
     ("grown", grown),
     ("narrow", narrow),
     ("arms", arms),
+    ("fenced", fenced),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -1485,5 +1486,65 @@ fn arms(t: &mut Text) {
     let far = t.r.pick(&[0, 8, 256]);
     let p = t.v(format_args!("addr v0 + {far}"));
     let r = t.v(format_args!("call @f(v0, {p}, {n})"));
+    t.end(&r);
+}
+
+fn fenced(t: &mut Text) {
+    let ty = t.r.pick(&INTS);
+    let bits = 8 * bytes(ty) as u32;
+    let narrow = |v: i64| v << (64 - bits) >> (64 - bits);
+    let near = t.r.pick(&[0, 10, 10, 100, i64::MIN >> (64 - bits), i64::MAX >> (64 - bits)]);
+    let close = |t: &mut Text| narrow(near.wrapping_add(t.r.range(0, 12) as i64 - 6));
+    let how = t.callee();
+    t.func("f", &[("ptr", String::new()), (ty, String::new()), (ty, String::new())], "i64", how, "");
+    let mut last = "v1".to_string();
+    for _ in 0..t.r.range(2, 7) {
+        let moved = match t.r.below(3) {
+            0 => "v1".to_string(),
+            1 => last.clone(),
+            _ => {
+                let by = t.r.range(0, 9) as i64 - 4;
+                let by = t.int(ty, by);
+                t.v(format_args!("add v1, {by}"))
+            }
+        };
+        let k = close(t);
+        let k = t.int(ty, k);
+        match t.r.below(12) {
+            0..=3 => {
+                let cc = t.r.pick(&["ult", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "eq", "ne"]);
+                let c = if t.r.chance(70) { format!("cmp.{cc} {moved}, {k}") } else { format!("cmp.{cc} {k}, {moved}") };
+                let c = t.v(c);
+                let code = t.r.pick(&["bounds", "assert"]);
+                t.line(format_args!("check.{code} {c}"));
+            }
+            4..=6 => {
+                let op = t.r.pick(&["uadd", "usub", "sadd", "ssub"]);
+                let by = t.r.pick(&[1, 1, 2, 7, -1, -3]);
+                let by = t.int(ty, by);
+                last = t.v(format_args!("ck.{op} {moved}, {by}"));
+            }
+            7 | 8 => {
+                let c = if t.r.chance(70) { format!("cmp.ult {moved}, v2") } else { format!("cmp.ugt v2, {moved}") };
+                let c = t.v(c);
+                t.line(format_args!("check.bounds {c}"));
+            }
+            9 | 10 => {
+                let cc = t.r.pick(&["ule", "ule", "ult"]);
+                let c = t.v(format_args!("cmp.{cc} v2, {k}"));
+                t.line(format_args!("assume {c}"));
+            }
+            _ => t.line(format_args!("store {moved}, v0 + 0 align 8")),
+        }
+    }
+    let all = t.wide(ty, &last);
+    t.end(&all);
+    t.main("");
+    let [x, n] = [0, 1].map(|_| {
+        let c = if t.r.chance(60) { close(t) } else { narrow(t.r.pick(&[0, 1, 50, 1000, -1, i64::MIN, i64::MAX])) };
+        let c = t.int(ty, c);
+        t.hidden(c, 90)
+    });
+    let r = t.v(format_args!("call @f(v0, {x}, {n})"));
     t.end(&r);
 }

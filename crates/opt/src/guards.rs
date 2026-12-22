@@ -179,6 +179,7 @@ impl Join<'_> {
     fn block(&mut self, home: Block) {
         let (mut b, mut at) = (home, 0);
         let mut group: Vec<Guard> = vec![];
+        let mut told_inside: Vec<Inst> = vec![];
         loop {
             let i = self.f.blocks[b].insts.get(at).copied();
             let op = i.map(|i| self.f.insts[i].op);
@@ -190,15 +191,20 @@ impl Join<'_> {
                 (None, _) => false,
             };
             if !goes_on && !group.is_empty() {
-                if let Some((rest, from)) = self.close(home, b, &group) {
+                let joined = self.close(home, b, &group);
+                group.clear();
+                told_inside.drain(..).for_each(|op| note_facts(self.f, op, home, &mut self.known));
+                if let Some((rest, from)) = joined {
                     (b, at) = (rest, from);
-                    group.clear();
                     continue;
                 }
-                group.clear();
             }
             let Some(op) = op else { return };
-            note_facts(self.f, op, home, &mut self.known);
+            if group.is_empty() {
+                note_facts(self.f, op, home, &mut self.known);
+            } else if matches!(op, Inst::Assume(_)) {
+                told_inside.push(op);
+            }
             group.extend(next);
             at += 1;
         }
@@ -227,7 +233,7 @@ impl Join<'_> {
                 }
             }
             if let Some((last, joined)) = best {
-                if let Some(rest) = self.join(b, &group[first..=last], joined, bits) {
+                if let Some(rest) = self.join(b, &group[first..=last], joined) {
                     return Some(rest);
                 }
             }
@@ -258,7 +264,7 @@ impl Join<'_> {
         Some(found)
     }
 
-    fn join(&mut self, b: Block, guards: &[Guard], joined: Joined, bits: u32) -> Option<(Block, usize)> {
+    fn join(&mut self, b: Block, guards: &[Guard], joined: Joined) -> Option<(Block, usize)> {
         let (first, last) = (guards[0].at, guards[guards.len() - 1].at);
         let again = self.needed(b, first..last + 1, guards)?;
         if let Limit::Below(n) = joined.limit {
