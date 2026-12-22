@@ -665,7 +665,7 @@ impl Scanner {
             let hits = (quotes | odd).mask()
             if hits != 0 {
                 let n = hits.trailing_zeros()
-                if quotes.mask() >> n & 1 == 1 {
+                if b[start + n as usize] == b'"' {
                     h.refers = true
                     return (
                         TAG_WINDOW << 48 | (start + h.shift) as u64 << 12 | n as u64,
@@ -839,17 +839,20 @@ impl Scanner {
         fails Miss
     {
         let start = from + 1
-        if start <= b.len && b.len - start >= WIDE {
-            let v: Simd<u8, 32> = Simd.load(b[start..start + WIDE])
+        var at = start
+        while at <= b.len && b.len - at >= WIDE {
+            let v: Simd<u8, 32> = Simd.load(b[at..at + WIDE])
             let quotes = v.lanes_eq(Simd.splat(b'"'))
             let slashes = v.lanes_eq(Simd.splat(b'\\'))
             let control = v.min(Simd.splat(0x1f)).lanes_eq(v)
             let high = v.max(Simd.splat(0x7f)).lanes_eq(v)
             let hits = (quotes | slashes | control | high).mask()
             if hits != 0 {
-                let n = hits.trailing_zeros()
-                if quotes.mask() >> n & 1 == 1 { return start + n as usize + 1 }
+                at += hits.trailing_zeros() as usize
+                if b[at] == b'"' { return at + 1 }
+                break
             }
+            at += WIDE
         }
         self.skip_text_beyond(b, start)?
     }
