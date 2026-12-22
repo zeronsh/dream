@@ -21,7 +21,7 @@ class G:
         for _ in range(s.r.randrange(4)): t,f=s.ad(t,f,d)
         return t,f
     def ad(s,t,f,d):
-        r=s.r;k=r.randrange(21);c=r.randrange(1,5)
+        r=s.r;k=r.randrange(24);c=r.randrange(1,5)
         if k==0: return f'{t}.map(|x| x *% {c} +% k)',lambda e:[w(x*c+e['k']) for x in f(e)]
         if k==1: return f'{t}.filter(|x| x & {c} != 0)',lambda e:[x for x in f(e) if x&c]
         if k==2: return f'{t}.skip({c})',lambda e:f(e)[c:]
@@ -41,6 +41,9 @@ class G:
         if k==14: return f'{t}.filter_map(|x| if x & 1 == 0 {{ Some(x +% {c}) }} else {{ None }})',lambda e:[w(x+c) for x in f(e) if not x&1]
         if k==18: return f'{t}.step_by((k & 7) as usize + {c})',lambda e:f(e)[::(e['k']&7)+c]
         if k==19: return f'{t}.skip((k & 7) as usize + {c})',lambda e:f(e)[(e['k']&7)+c:]
+        if k==21: return f'guarded({t}, open)',f
+        if k==22: return f'between({t}, {c}, open)',lambda e:bt(f(e),c)
+        if k==23: return f'{t}.flat_map(|x| guarded((0..x & {c}).iter(), open))',lambda e:[y for x in f(e) for y in range(x&c)]
         if k==20: return f'picked({t}, {c})',lambda e:pk(f(e),c)
         if k==15: return f'{t}.inspect(|x| {{ seen = seen +% x }})' if False else f'sums({t})',lambda e:sm(f(e))
         return f'bounded({t}, {c*5})',lambda e:bd(f(e),c*5)
@@ -66,6 +69,13 @@ def sc(l):
     return o
 def prs(l): return [w(l[i]*3+l[i+1]) for i in range(0,len(l)-1,2)]
 def pk(l,c): return l[c:c+1]
+def bt(l,c):
+    o=[]
+    for x in l:
+        o.append(x)
+        if x&7==c: break
+        o.append(c)
+    return o
 def sm(l):
     s=0;o=[]
     for x in l: s=w(s+x);o.append(s)
@@ -86,7 +96,9 @@ fn walk(d: i64, k: i64) -> Iter<i64> {
     }
 }
 '''
-PRE='''fn evens(d: i64, xs: [i64]) -> Iter<i64> {
+PRE='''use std.sync.Atomic
+
+fn evens(d: i64, xs: [i64]) -> Iter<i64> {
     for x in xs { if x % d == 0 { yield x } }
     yield xs.len as i64
 }
@@ -122,6 +134,25 @@ fn pairs(move it: Iter<i64>) -> Iter<i64> {
 fn picked(move it: Iter<i64>, n: usize) -> Iter<i64> {
     if it.nth(n) is Some(x) { yield x }
 }
+fn guarded(move it: Iter<i64>, open: Atomic<i64>) -> Iter<i64> {
+    open.add(1)
+    defer open.add(-1)
+    for x in move it {
+        open.add(3)
+        defer open.add(-3)
+        yield x
+    }
+}
+fn between(move it: Iter<i64>, c: i64, open: Atomic<i64>) -> Iter<i64> {
+    var inner = guarded(move it, open)
+    while inner.next() is Some(x) {
+        open.add(5)
+        defer open.add(-5)
+        yield x
+        if x & 7 == c { return }
+        yield c
+    }
+}
 fn sums(move it: Iter<i64>) -> Iter<i64> {
     var s = 0
     var n = 0
@@ -142,6 +173,14 @@ fn bounded(move it: Iter<i64>, c: i64) -> Iter<i64> {
         if x & 1 == 0 { yield x +% c }
     }
 }
+fn left(move it: Iter<i64>, k: i64) -> i64 {
+    var h = 7
+    for (i, x) in it.enumerate() {
+        if i as i64 == k & 7 { break }
+        h = (h ^ x) *% 31
+    }
+    h
+}
 fn held(move it: Iter<i64>) -> i64 {
     var h = 7
     var i = move it
@@ -153,6 +192,12 @@ fn held(move it: Iter<i64>) -> i64 {
 def hsh(l):
     h=7
     for i,x in enumerate(l): h=(h^x) if i==0 else w((h^x)*31)
+    return h
+def lft(l,k):
+    h=7
+    for i,x in enumerate(l):
+        if i==k&7: return h
+        h=w((h^x)*31)
     return h
 def fold(l):
     h=7
@@ -166,15 +211,19 @@ def one(seed):
         while 1:
             t,f=g.chain(2)
             if all(len(f(e))<5000 for e in envs): break
-        body+=f'@noinline\nfn f{i}(xs: [i64], ys: [i64], k: i64) -> i64 {{\n    {t}.fold(7, |a, x| (a ^ x) *% 31)\n}}\n'
-        body+=f'@noinline\nfn g{i}(xs: [i64], ys: [i64], k: i64) -> i64 {{\n    held({t})\n}}\n'
+        body+=f'@noinline\nfn f{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = {t}.fold(7, |a, x| (a ^ x) *% 31)\n    got +% open.load() *% 1000003\n}}\n'
+        body+=f'@noinline\nfn g{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = held({t})\n    got +% open.load() *% 1000003\n}}\n'
+        body+=f'@noinline\nfn e{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = left({t}, k)\n    got +% open.load() *% 1000003\n}}\n'
         for e in envs:
             a=lambda l:('['+', '.join(f'{x}' for x in l)+']') if l else 'none'
             c=f'{a(e["xs"])}, {a(e["ys"])}, {e["k"]}'
-            main+=f'    Out.println("{{f{i}({c})}} {{g{i}({c})}}")\n'; exp.append(f'{fold(f(e))} {hsh(f(e))}')
-    p=f'{W}/{seed}';open(p+'.dream','w').write(body+'fn main()\n    needs Out\n{\n    let none: [i64; 0] = []\n'+main+'}\n')
+            main+=f'    Out.println("{{f{i}({c})}} {{g{i}({c})}} {{e{i}({c})}}")\n'; exp.append(f'{fold(f(e))} {hsh(f(e))} {lft(f(e),e["k"])}')
+    p=f'{W}/{seed}';open(p+'.dream','w').write(body+'fn main()\n    needs Out, Alloc\n{\n    let none: [i64; 0] = []\n'+main+'}\n')
     for m in ('--debug','--release'):
         b=subprocess.run([D,'build',m,'-j','1','--no-cache','-o',p+m,p+'.dream'],capture_output=True,text=True)
+        if b.returncode and 'a `Peekable` that holds one is not part of this compiler yet' in b.stderr:
+            os.remove(p+'.dream')
+            return 'rejected'
         if b.returncode: return seed,m,'BUILD '+(b.stderr[:700])
         try: q=subprocess.run([p+m],capture_output=True,text=True,timeout=20)
         except subprocess.TimeoutExpired: return seed,m,'TIMEOUT'
@@ -187,7 +236,8 @@ def one(seed):
 if len(sys.argv)!=3: sys.exit('usage: iterators.py FIRST_SEED COUNT')
 a,n=int(sys.argv[1]),int(sys.argv[2])
 with ThreadPoolExecutor(8) as ex: res=[x for x in ex.map(one,range(a,a+n)) if x]
-print(len(res),'bad of',n)
+rejected=res.count('rejected');res=[x for x in res if x!='rejected']
+print(len(res),'bad and',rejected,'rejected of',n)
 for x in res[:6]: print(*x)
 if res: print('programs kept in',W)
 sys.exit(bool(res))
