@@ -346,8 +346,13 @@ class Gen:
 
     def index(self, n, d):
         r = self.r
-        i, fi = self.expr(USIZE, d - 1)
-        if r.random() < 0.6:
+        near = [x for x in self.places(USIZE) if (x[1], n) in self.bounded] or self.places(USIZE)
+        if near and r.random() < 0.6:
+            v, i, path = r.choice(near)
+            fi = lambda e: get(e[v.name], path)
+        else:
+            i, fi = self.expr(USIZE, d - 1)
+        if r.random() < (0.2 if (i, n) in self.bounded else 0.8):
             return f"({i} % {n}usize)", lambda e: fi(e) % n
 
         def run(e):
@@ -949,7 +954,15 @@ class Gen:
 
     def leaving(self, d):
         r = self.r
-        c, fc = self.expr(BOOL, d - 1)
+        small = self.places(USIZE)
+        known = None
+        if small and r.random() < 0.4:
+            held, shown, at = r.choice(small)
+            n = r.choice([a[2] for a in self.arrays()] or [4])
+            known = (shown, n)
+            c, fc = f"({shown} >= {n}usize)", lambda e: get(e[held.name], at) >= n
+        else:
+            c, fc = self.expr(BOOL, d - 1)
         choices = (["break", "continue"] if self.loops else []) + ([] if self.inside else ["return"]) + (["fail"] * 2 if self.errs_here and not self.inside else [])
         if not choices:
             return self.stmt(d)
@@ -968,6 +981,8 @@ class Gen:
             if fc(e):
                 raise Leave(kind, go(e))
 
+        if known:
+            self.bounded.add(known)
         return f"if {c} {{ {text} }}", run
 
     def body(self, d):
@@ -1029,7 +1044,7 @@ class Gen:
 
     def function(self, plain):
         r = self.r
-        self.scope, self.loops, self.inside, self.deferred = [], 0, False, False
+        self.scope, self.loops, self.inside, self.deferred, self.bounded = [], 0, False, False, set()
         params = [("mut" if r.random() < 0.4 and not plain else "", self.fresh("a"), self.ty()) for _ in range(r.choice([1, 2, 3, 3, 5, 9]))]
         self.ret_here = self.ty() if r.random() < 0.8 else ("option", self.leaf())
         self.errs_here = () if plain or r.random() < 0.5 else tuple(r.sample(self.errs, r.randrange(1, len(self.errs) + 1)))
@@ -1057,6 +1072,7 @@ class Gen:
         self.fns.append(Fn(name, params, self.ret_here, self.errs_here, text, run))
 
     def constant(self, t):
+        self.bounded = set()
         self.scope, self.deferred, self.errs_here, self.ret_here, self.inside, self.loops = [], True, (), I64, True, 0
         text, run = self.build(t, 0) if t[0] not in ("int", "bool", "float") else self.literal(t)
         return text, run if not callable(run) else run({})
