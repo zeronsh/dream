@@ -1,0 +1,33 @@
+fn evens(limit: i64) -> Iter<i64> {
+    for x in 0..limit { if x % 2 == 0 { yield x } }
+}
+
+fn last_change(xs: [i64], stop: i64) -> (i64, i64) {
+    var seen = 0
+    var before = -1
+    for x in xs {
+        if x == stop { break }
+        before = seen
+        seen = x
+        if x > 100 {
+            seen = x - 100
+            if seen > 50 { break }
+        }
+    }
+    (before, seen)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var it = evens(9)
+    Out.println("{it.next().unwrap()} {it.next().unwrap()}")
+    var total = 0
+    for x in move it { total += x }
+    Out.println("{total}")
+    for (a, b) in evens(7).zip(["x", "y", "z"].iter()) { Out.print("{a}{b} ") }
+    Out.println("{evens(20).max().unwrap()}")
+    for part in "a,b,,c".split(",") { Out.print("[{part}]") }
+    Out.println("")
+    Out.println("{last_change([1, 2, 3, 4], 4):?} {last_change([1, 120, 5], 9):?} {last_change([7, 170, 5], 9):?}")
+}

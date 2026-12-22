@@ -3,7 +3,7 @@ use crate::cx::{Cx, Word};
 use crate::layout::*;
 use crate::scan::Info;
 use crate::ssa::*;
-use dream_base::{FxHashMap, Span};
+use dream_base::FxHashMap;
 use dream_ir::*;
 use dream_thir::{Body, ClosureId, DefId, ExprId, ExprKind, LocalId, LoopId, Mode, PatId, Ty, TyKind, Tys, flags};
 
@@ -801,12 +801,5 @@ where
     pub fn env_push(&mut self, parent: u32, service: Ty, ty: Ty, addr: Option<Addr>) -> u32 {
         self.envs.push(EnvNode { service, ty, addr, parent });
         self.envs.len() as u32 - 1
-    }
-
-    pub fn at<T>(&mut self, span: Span, f: impl FnOnce(&mut Self) -> T) -> T {
-        let old = std::mem::replace(&mut self.b.span, span);
-        let r = f(self);
-        self.b.span = old;
-        r
     }
 }

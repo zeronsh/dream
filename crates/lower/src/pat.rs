@@ -50,7 +50,6 @@ struct Match<'m> {
     guards: &'m [ExprId],
     pats: &'m [PatId],
     root: (Place, Lay),
-    moved: bool,
     leaves: Vec<Leaf>,
     base: BaseMark,
     fail: Option<JoinId>,
@@ -69,7 +68,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let end = self.b.join(Self::merge_args(rl));
         let pats: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
         let guards: Vec<ExprId> = arms.iter().map(|a| a.guard).collect();
-        let leaves = self.decide(p, l, &pats, &guards, moved, None);
+        let leaves = self.decide(p, l, &pats, &guards, None);
         for (i, a) in arms.iter().enumerate() {
             let mine: Vec<&Leaf> = leaves.iter().filter(|x| x.arm == i as u32).collect();
             match mine[..] {
@@ -176,7 +175,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.b.goto(yes, &[]);
         }
         let p = self.settle(p, l);
-        let leaves = self.decide(p, l, &[pat], &[ExprId::NONE], moved, Some(no));
+        let leaves = self.decide(p, l, &[pat], &[ExprId::NONE], Some(no));
         match &leaves[..] {
             [] => {}
             [one] => {
@@ -193,14 +192,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(yes, &[]);
     }
 
-    fn decide(&mut self, p: Place, l: Lay, pats: &[PatId], guards: &[ExprId], moved: bool, fail: Option<JoinId>) -> Vec<Leaf> {
+    fn decide(&mut self, p: Place, l: Lay, pats: &[PatId], guards: &[ExprId], fail: Option<JoinId>) -> Vec<Leaf> {
         let base = self.b.base();
         let mut m = Match {
             paths: Paths { list: vec![Some((p, l))], lays: vec![l], index: FxHashMap::default() },
             guards,
             pats,
             root: (p, l),
-            moved,
             leaves: vec![],
             base,
             fail,

@@ -28,11 +28,11 @@ macro_rules! lang_ids {
     };
 }
 lang_ids! {
-    option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range = "Range", range_inclusive = "RangeInclusive",
-    alloc = "Alloc", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", hasher = "Hasher", iter = "Iter",
+    option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
+    alloc = "Alloc", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter",
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_repeat = "Vec.repeat",
-    fmt_begin = "fmt.begin", fmt_end = "fmt.end", fmt_release = "fmt.release", fmt_to_string = "fmt.to_string", fmt_lit = "fmt.lit",
+    fmt_to_string = "fmt.to_string",
     rt_args = "rt.args", rt_exit = "rt.exit", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed",
 }
@@ -42,6 +42,7 @@ pub enum Part {
     Fn,
     Closure(u32),
     OwnedCode(u32),
+    ItemCode,
     Next,
     Entry,
     TestEntry,
@@ -548,8 +549,8 @@ impl<'a> Cx<'a> {
     }
 
     pub fn name_of(&self, k: &InstKey) -> String {
-        let mut s = self.p.path(k.def);
-        let n = self.generic_count(k.def);
+        let mut s = if k.def.is_some() { self.p.path(k.def) } else { String::new() };
+        let n = if k.def.is_some() { self.generic_count(k.def) } else { 0 };
         if k.args.len() > 0 && n > 0 {
             s += &format!("<{}>", k.args[..n.min(k.args.len())].iter().map(|t| self.p.ty_str(*t)).collect::<Vec<_>>().join(", "));
         }
@@ -557,6 +558,7 @@ impl<'a> Cx<'a> {
             Part::Fn => {}
             Part::Closure(i) => s += &format!(".closure{i}"),
             Part::OwnedCode(i) => s += &format!(".callback{i}"),
+            Part::ItemCode => s += ".callback",
             Part::Next => s += ".next",
             Part::Entry => s = "start".into(),
             Part::TestEntry => s = "start_tests".into(),
@@ -564,15 +566,6 @@ impl<'a> Cx<'a> {
             Part::ConstEval(i) => s += &format!(".const{i}"),
         }
         s.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect()
-    }
-    pub fn key_hash(&self, k: &InstKey) -> Hash128 {
-        let mut h = StableHasher::default();
-        h.hash(self.path_hash(k.def));
-        h.u64(self.p.defs.get(k.def).map_or(0, |d| d.span.lo as u64));
-        for t in k.args {
-            t.stable_hash(&mut h, &|d| if d.is_none() { Hash128::default() } else { self.path_hash(d) });
-        }
-        h.finish()
     }
 }
 

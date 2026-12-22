@@ -56,7 +56,12 @@ struct Edge {
     block: Block,
     succ: u32,
     args: Vals,
-    delta: Vec<(Var, Value)>,
+    delta: Vec<Changed>,
+}
+struct Changed {
+    var: Var,
+    value: Value,
+    level: u32,
 }
 struct Join {
     mark: u32,
@@ -102,7 +107,7 @@ pub struct Ssa {
     epoch: u32,
     consts: [(Type, i64, Block, Value); 16],
     slot_addrs: [(Slot, i32, Block, Value); 8],
-    spare: Vec<Vec<(Var, Value)>>,
+    spare: Vec<Vec<Changed>>,
     spare_edges: Vec<Vec<Edge>>,
 }
 
@@ -226,13 +231,7 @@ impl Ssa {
     }
 
     pub fn join(&mut self, nargs: usize) -> JoinId {
-        self.join_with(nargs, self.state.len() as u32)
-    }
-    pub fn exit_join(&mut self, nargs: usize) -> JoinId {
-        self.join_with(nargs, 0)
-    }
-    fn join_with(&mut self, nargs: usize, vars: u32) -> JoinId {
-        let base = BaseMark { vars, ..self.base() };
+        let base = self.base();
         self.join_at(nargs, &base)
     }
     pub fn base(&self) -> BaseMark {
@@ -263,7 +262,7 @@ impl Ssa {
                 let i = u.var as usize;
                 if u.var < vars && self.stamp[i].0 != e {
                     self.stamp[i].0 = e;
-                    delta.push((u.var, self.state[i]));
+                    delta.push(Changed { var: u.var, value: self.state[i], level: self.level[i] });
                 }
             }
             let n = self.joins[j.0 as usize].edges.len() as u32;
@@ -353,8 +352,8 @@ impl Ssa {
                 self.patch(e.block, e.succ, self.cur, &[]);
                 self.f.blocks[self.cur].cold = cold;
             }
-            for (v, x) in e.delta.drain(..) {
-                self.set(v, x);
+            for c in e.delta.drain(..) {
+                self.set(c.var, c.value);
             }
             self.spare.push(e.delta);
             self.spare_edges.push(edges);
@@ -380,11 +379,11 @@ impl Ssa {
         let ep = self.next_epoch();
         let mut columns: Vec<Var> = vec![];
         for e in &edges {
-            for (v, _) in &e.delta {
-                let s = &mut self.stamp[*v as usize];
+            for c in &e.delta {
+                let s = &mut self.stamp[c.var as usize];
                 if s.0 != ep {
                     *s = (ep, columns.len() as u32);
-                    columns.push(*v);
+                    columns.push(c.var);
                 }
             }
         }
@@ -392,8 +391,8 @@ impl Ssa {
             let n = columns.len();
             let mut grid = vec![Value::NONE; n * edges.len()];
             for (r, e) in edges.iter().enumerate() {
-                for (v, x) in &e.delta {
-                    grid[r * n + self.stamp[*v as usize].1 as usize] = *x;
+                for c in &e.delta {
+                    grid[r * n + self.stamp[c.var as usize].1 as usize] = c.value;
                 }
             }
             for (c, v) in columns.iter().enumerate() {
@@ -531,12 +530,22 @@ impl Ssa {
             let jn = &mut self.joins[j.0 as usize];
             let vars = jn.vars;
             let e = &mut jn.edges[n as usize];
-            for (v, _) in &e.delta {
-                self.stamp[*v as usize].0 = ep;
+            for (i, c) in e.delta.iter().enumerate() {
+                self.stamp[c.var as usize] = (ep, i as u32);
             }
+            let inside = self.loops.len() as u32 + 1;
             for (k, p) in l.phis.iter().enumerate() {
-                if real[k] && p.var < vars && self.stamp[p.var as usize].0 != ep {
-                    e.delta.push((p.var, p.param));
+                if !real[k] || p.var >= vars {
+                    continue;
+                }
+                let now = Changed { var: p.var, value: p.param, level: inside };
+                match self.stamp[p.var as usize] {
+                    (x, i) if x == ep => {
+                        if e.delta[i as usize].level < inside {
+                            e.delta[i as usize] = now;
+                        }
+                    }
+                    _ => e.delta.push(now),
                 }
             }
         }
@@ -813,11 +822,6 @@ impl Ssa {
             None => {
                 self.emit(Inst::Check(c, code));
             }
-        }
-    }
-    pub fn assume(&mut self, c: Value) {
-        if !self.dead() && self.as_const(c).is_none() {
-            self.emit(Inst::Assume(c));
         }
     }
     pub fn checked(&mut self, op: CkOp, a: Value, b: Value) -> Value {

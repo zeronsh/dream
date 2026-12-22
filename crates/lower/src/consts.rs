@@ -285,9 +285,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let args = intern_tys(&f.args[..n]);
         self.global_const((f.def, args, e.0), l)
     }
-    pub fn fn_item(&mut self, d: DefId, _args: Tys, l: Lay) -> Place {
-        self.unsupported(&format!("`{}` as a value", self.cx.p.defs[d].name));
-        self.dead_place(l)
+    pub fn fn_item(&mut self, d: DefId, args: Tys, l: Lay) -> Place {
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        if !self.cx.needs(d, args).is_empty() {
+            self.unsupported(&format!("`{}` as a value: it needs services, so wrap it in a callback; this", self.cx.p.defs[d].name));
+            return self.dead_place(l);
+        }
+        let (f, _) = self.cx.inst(InstKey { def: d, part: Part::ItemCode, args });
+        let code = self.b.ins(Inst::FuncAddr(f));
+        let env = self.b.iconst(Type::PTR, 0);
+        Place::Val(Vals::of(&[code, env]))
     }
 
     fn static_bytes(&mut self, e: ExprId, l: Lay, at: usize, g: &mut Global) -> bool {

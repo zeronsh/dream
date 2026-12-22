@@ -28,6 +28,7 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
         Part::Fn => fx.function(key),
         Part::Closure(id) => fx.closure(key, id, false),
         Part::OwnedCode(id) => fx.closure(key, id, true),
+        Part::ItemCode => fx.item_code(key),
         Part::Entry => fx.program_entry(false),
         Part::TestEntry => fx.program_entry(true),
         Part::TestTable => fx.test_table(),
@@ -105,6 +106,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.closure_params(c, &ops);
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
         let r = self.with_scratch(c.body, |s| s.eval(c.body, dst));
+        self.return_place(r);
+    }
+    fn item_code(&mut self, key: InstKey) {
+        self.bare_frame(key.def);
+        let ops: Vec<Operand> = (1..self.abi.params.len()).map(|i| Operand { place: self.incoming(i, false), lay: self.abi.params[i].lay, mode: self.abi.params[i].mode }).collect();
+        let Scope::Body { dst, lay, .. } = self.scopes[0] else { unreachable!() };
+        let r = self.call_def(key.def, key.args, ops, lay, dst, 0);
         self.return_place(r);
     }
     fn const_eval(&mut self, key: InstKey, k: u32) {

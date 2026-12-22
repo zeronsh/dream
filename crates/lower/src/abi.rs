@@ -206,6 +206,11 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let params: Vec<_> = c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args))).collect();
             owned(cx, &params, cx.mono(c.ret, k.args), &flat_errors(cx, &c.fails, k.args))
         }
+        Part::ItemCode => {
+            let sig = cx.p.sig(k.def);
+            let params: Vec<_> = sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect();
+            owned(cx, &params, cx.mono(sig.ret, k.args), &fn_errors(cx, k.def, k.args))
+        }
         Part::Next => {
             let ty = Ty::new(TyKind::Opaque(k.def, k.args));
             build(cx, Shape { params: &[(Mode::Mut, ty, false)], ret: cx.next_result(k.def, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &[] }, FuncAttrs::default())

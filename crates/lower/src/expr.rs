@@ -496,11 +496,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match self.kind(e) {
             ExprKind::Local(_) => true,
             ExprKind::Field(x, _) => self.is_place(x) || matches!(self.type_of(x).kind(), TyKind::View(_) | TyKind::MutRef(_)),
-            ExprKind::Index(..) => true,
+            ExprKind::Index(..) | ExprKind::Intrinsic { op: Intrinsic::PtrPeek, .. } => true,
             _ => false,
         }
     }
 
+    pub fn viewed(&mut self, l: Lay) -> Lay {
+        if let TyKind::View(t) = l.ty.kind() { self.lay(t) } else { l }
+    }
     pub fn place(&mut self, e: ExprId) -> Place {
         let want = self.lay_of(e);
         if self.b.dead() {
@@ -581,6 +584,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         Place::Val(self.pair(q, len))
                     }
                 }
+            }
+            ExprKind::Intrinsic { op: Intrinsic::PtrPeek, args, .. } => {
+                let at = self.body().expr_lists[args][0];
+                let p = Place::Mem(Addr::ptr(self.scalar(at)));
+                let shown = self.viewed(want);
+                self.fit(p, shown, want)
             }
             _ => self.eval(e, None),
         };

@@ -832,7 +832,7 @@ impl<'a> Checker<'a> {
         let all = self.collect(base);
         let t = self.ty(e);
         let v = match op {
-            PtrLoad | AtomicLoad | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep },
+            PtrLoad | PtrPeek | AtomicLoad | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep },
             SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep },
             _ => all,
         };

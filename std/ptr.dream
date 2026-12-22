@@ -3,7 +3,7 @@ use std.traits.{Copy, Eq}
 
 impl<T> ptr<T> {
     @intrinsic("ptr_load") pub fn load(self) -> T
-    @intrinsic("ptr_load") pub fn peek(self) -> view T
+    @intrinsic("ptr_peek") pub fn peek(self) -> view T
     @intrinsic("ptr_load") pub fn place(self) -> mut T
     @intrinsic("ptr_store") pub fn store(self, move value: T)
     @intrinsic("ptr_add") pub fn add(self, count: usize) -> ptr<T>

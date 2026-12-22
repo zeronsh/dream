@@ -27,6 +27,9 @@ pub const EXIT_INTERNAL: i32 = 70;
 fn main() -> ExitCode {
     memory::grow_heaps_in_large_steps();
     std::panic::set_hook(Box::new(|info| {
+        if dream_base::crash::note(info) {
+            return;
+        }
         eprintln!("internal compiler error: {info}");
         std::process::exit(EXIT_INTERNAL);
     }));

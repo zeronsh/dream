@@ -178,7 +178,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicStore | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | ThreadPtr | SwitchStack | CallAddr | StackNeed | EntryStack | CycleCount | BlackBox | ServiceData | PtrLoad | PtrStore | PtrCopy | PtrMove | PtrSet
+        AtomicLoad | AtomicStore | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | ThreadPtr | SwitchStack | CallAddr | StackNeed | EntryStack | CycleCount | BlackBox | ServiceData | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet
     )
 }
 

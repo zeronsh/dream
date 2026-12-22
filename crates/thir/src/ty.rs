@@ -371,14 +371,8 @@ impl Ty {
             TyKind::Opaque(d, ts) => TyKind::Opaque(d, l(ts, f)),
             TyKind::Service(d, ts) => TyKind::Service(d, l(ts, f)),
             TyKind::ErrorSet(ts) => {
-                let mut out = vec![];
-                for t in ts {
-                    match f(*t).kind() {
-                        TyKind::ErrorSet(inner) => out.extend_from_slice(inner),
-                        _ => out.push(f(*t)),
-                    }
-                }
-                return Ty::error_set(&out);
+                let ts: Vec<Ty> = ts.iter().map(|t| f(*t)).collect();
+                return Ty::error_set(&ts);
             }
             TyKind::Assoc { of, trait_, args, name } => TyKind::Assoc { of: f(of), trait_, args: l(args, f), name },
             TyKind::Fn(ft) => {

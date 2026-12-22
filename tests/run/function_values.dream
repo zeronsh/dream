@@ -1,0 +1,20 @@
+fn double(x: i64) -> i64 { x * 2 }
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) }
+
+struct Tool {
+    name: str
+    run: move fn(i64) -> i64
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{apply(double, 4)}")
+    Out.println("{[1, 2, 3i64].iter().map(double).sum()}")
+    Out.println("{Some(4i64).map(double).unwrap()}")
+    let g = double
+    Out.println("{g(4)} {apply(g, 7)}")
+    let base = 100
+    let tools = [Tool { name: "double", run: move |x| double(x) }, Tool { name: "raise", run: move |x| x + base }]
+    for t in tools { Out.println("{t.name} {(t.run)(5)}") }
+}

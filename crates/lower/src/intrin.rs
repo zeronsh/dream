@@ -40,6 +40,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.copy(d, Addr::ptr(p), l, false);
                 return Place::Mem(d);
             }
+            I::PtrPeek => {
+                let p = self.scalar(args[0]);
+                let shown = self.viewed(l);
+                return match (shown.ssa, shown.ty == l.ty) {
+                    (true, _) => Place::Val(self.load_all(Addr::ptr(p), l)),
+                    (false, true) => Place::Mem(Addr::ptr(p)),
+                    (false, false) => one(p),
+                };
+            }
             I::PtrStore => {
                 let p = self.scalar(args[0]);
                 let vl = self.lay_of(args[1]);
@@ -51,9 +60,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return Self::unit();
             }
             I::AddrOf => {
-                let al = self.lay_of(args[0]);
-                let p = if self.is_place(args[0]) { self.place(args[0]) } else { self.eval(args[0], None) };
-                let (p, al) = self.through(p, al);
+                let (p, al) = self.operand(args[0]);
                 let p = self.settle(p, al);
                 if self.b.dead() {
                     return self.dead_place(l);
@@ -357,7 +364,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::PtrLoad | I::PtrStore | I::AddrOf | I::FnAddr | I::StackNeed => unreachable!(),
+            I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::FnAddr | I::StackNeed => unreachable!(),
         };
         one(r)
     }
@@ -405,20 +412,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn code_address(&mut self, op: Intrinsic, f: ExprId, l: Lay) -> Place {
-        let fl = self.lay_of(f);
-        let p = self.eval(f, None);
-        if self.b.dead() {
+        if let ExprKind::FnItem(def, args) = self.kind(f) {
+            let args = self.mono_list(args);
+            return self.address_of(op, InstKey { def, part: Part::Fn, args });
+        }
+        let ty = self.type_of(f);
+        let TyKind::Closure(def, id, args) = ty.kind() else {
+            self.unsupported("the address of this kind of function");
+            return self.dead_place(l);
+        };
+        let body = self.cx.bodies.body(def).unwrap();
+        if !body.closures[ClosureId(id)].params.is_empty() {
+            self.unsupported("the address of a callback with parameters");
             return self.dead_place(l);
         }
-        let key = match (p, fl.ty.kind()) {
-            (_, TyKind::Closure(def, id, args)) if def.is_some() && fl.zero() => InstKey { def, part: Part::Closure(id), args },
-            _ => {
-                self.unsupported("the address of a function that captures variables");
-                return self.dead_place(l);
-            }
-        };
+        self.address_of(op, InstKey { def, part: Part::OwnedCode(id), args })
+    }
+    fn address_of(&mut self, op: Intrinsic, key: InstKey) -> Place {
+        if self.b.dead() {
+            return Place::Val(Vals::dead(1));
+        }
         let (id, _) = self.cx.inst(key);
-        let r = if op == I::FnAddr {
+        let r = if op == Intrinsic::FnAddr {
             let p = self.b.ins(Inst::FuncAddr(id));
             self.b.cast(CastOp::PtrToInt, Type::I64, p)
         } else {

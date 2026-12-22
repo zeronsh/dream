@@ -88,7 +88,7 @@ pub fn finish(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut 
         }
     }
 
-    skip_empty(&mut f);
+    skip_empty(&mut f, tracked);
 
     let mut reach = vec![false; n];
     let mut order = vec![Function::ENTRY];
@@ -290,12 +290,12 @@ pub fn drop_slots(f: &mut Function) {
     }
 }
 
-fn skip_empty(f: &mut Function) {
+fn skip_empty(f: &mut Function, fixed: &[Block]) {
     let through = |f: &Function, mut t: Target| {
         for _ in 0..8 {
             let b = &f.blocks[t.block];
             match b.term {
-                Term::Jump(n) if b.insts.is_empty() && b.params.is_empty() && n.block != t.block => t = n,
+                Term::Jump(n) if b.insts.is_empty() && b.params.is_empty() && n.block != t.block && !fixed.contains(&t.block) => t = n,
                 _ => break,
             }
         }

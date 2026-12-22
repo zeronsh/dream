@@ -22,7 +22,6 @@ use dream_base::{Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
 use dream_thir::{Bodies, DefId, Program};
 use entry::Compiled;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub fn lower(p: &Program, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
     lower_with(p, p, sources, opts)
@@ -52,11 +51,10 @@ pub(crate) fn run_queue(cx: &Cx, threads: usize) -> Vec<(FuncId, Compiled)> {
         let mut cache = fx::Cache::default();
         cx.queue.run(|id| {
             let key = cx.inst_of(id).key;
-            let r = catch_unwind(AssertUnwindSafe(|| entry::compile(cx, &mut cache, key)));
+            let r = dream_base::crash::catch(|| entry::compile(cx, &mut cache, key));
             match r {
                 Ok(c) => out.push((id, c)),
-                Err(e) => {
-                    let why = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                Err(why) => {
                     let span = cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span);
                     cx.error("E0999", span, format!("internal compiler error while lowering `{}`: {why}", cx.name_of(&key)));
                 }

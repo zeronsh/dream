@@ -1,7 +1,7 @@
 use std.intrinsics.{addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr, fn_addr, int_to_ptr, slice_ptr, syscall, thread_ptr}
 use std.option.Option
 use std.rt.{cpu_count, map_memory, unmap_memory}
-use std.sync.{futex_wait, futex_wait_shared, futex_wake}
+use std.sync.{futex_wait, futex_wake}
 use std.vec.Vec
 
 const SYS_MMAP: usize = 9
@@ -241,7 +241,7 @@ test "a thread runs and ends" {
     var state = [0u32, 1u32]
     let place = addr_of_mut(mut state).cast<u32>()
     start_thread(fn_addr(bump), place.address())
-    while atomic_load(place.add(1)) != 0 { futex_wait_shared(place.add(1), 1) }
+    while atomic_load(place.add(1)) != 0 { futex_wait(place.add(1), 1) }
     expect atomic_load(place) == 42
 }
 
