@@ -826,7 +826,13 @@ impl<'a> Checker<'a> {
             self.bind(arm.pat, pl, owned);
             let mut fell = None;
             if arm.guard.is_some() {
+                let siblings = self.siblings;
+                self.hold_place(pl, Mode::Read, pl.expr);
+                self.siblings = self.pending.len();
                 self.expr(arm.guard);
+                self.siblings = siblings;
+                let matched = self.pending.pop().unwrap();
+                self.check_operand(&matched);
                 fell = self.reach.then(|| self.s.state.capture(m));
             }
             let v = self.expr(arm.body);

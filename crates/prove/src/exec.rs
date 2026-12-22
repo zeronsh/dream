@@ -888,15 +888,30 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn arms(&mut self, base: u32, arms: &[Arm], v: T, place: Option<&Place>, exhaustive: bool, exits: &mut Vec<Exit>) {
         let mut at = base;
+        let mut stale = vec![];
         for (i, a) in arms.iter().enumerate() {
             let last = exhaustive && i + 1 == arms.len() && a.guard.is_none();
             let mark = self.fr.log.len();
             self.at = at;
+            for &(l, c) in &stale {
+                self.havoc(l, c);
+            }
+            let v = match place {
+                Some(p) if !stale.is_empty() => self.o.read(&self.fr, p),
+                _ => v,
+            };
             let c = self.o.pattern(&mut self.fr, a.pat, v, place);
             self.assume(c);
             let mut cond = c;
             let start = self.at;
             if a.guard.is_some() {
+                for (l, c) in Changes::within(self.fr.body, a.guard) {
+                    match self.fr.alias.get(&l) {
+                        Some(p) => stale.push((p.root, Change::Whole)),
+                        None if self.fr.env[l.0 as usize].is_some() => stale.push((l, c)),
+                        None => {}
+                    }
+                }
                 let g = self.ex(a.guard);
                 cond = self.o.ar.and(&[c, g]);
                 self.assume(g);
