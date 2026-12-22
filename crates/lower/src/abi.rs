@@ -49,6 +49,7 @@ pub enum Role {
     Plain,
     Handler,
     Lender,
+    Keeper,
 }
 pub struct Shape<'s> {
     pub params: &'s [(Mode, Ty, Role)],
@@ -92,6 +93,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
         let view = matches!(ty.kind(), TyKind::Slice(_));
         let points = view || ty == Ty::STR;
         let lends = role == Role::Lender;
+        let keeps = role == Role::Keeper && matches!(ty.kind(), TyKind::Adt(d, _) if d == cx.lang.vec || d == cx.lang.string);
         let (g, f) = lay.class_count();
         let pass = if handler {
             if lay.zero() { Pass::Value } else { Pass::Pointer }
@@ -119,6 +121,9 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
                 let mut p = Param::new(c.ty);
                 if points && k == 0 {
                     p.flags = Param::NONNULL | if lends && mode == Mode::Mut { Param::NOALIAS } else { Param::READONLY };
+                }
+                if keeps && k == 0 {
+                    p.flags = Param::NONNULL | if mode == Mode::Read { Param::READONLY } else { Param::NOALIAS };
                 }
                 sig.params.push(p);
             }
@@ -176,8 +181,12 @@ pub fn fn_errors(cx: &Cx, d: DefId, args: Tys) -> Vec<Ty> {
     out
 }
 
-fn role(declared: Ty) -> Role {
-    if matches!(declared.kind(), TyKind::Slice(_)) { Role::Lender } else { Role::Plain }
+fn role(cx: &Cx, d: DefId, declared: Ty, local: Option<&LocalId>) -> Role {
+    match declared.kind() {
+        TyKind::Slice(_) => Role::Lender,
+        _ if local.is_some_and(|l| cx.info(d).steady.contains(l.0 as usize)) => Role::Keeper,
+        _ => Role::Plain,
+    }
 }
 
 pub fn closure_param_type(cx: &Cx, d: DefId, p: &ClosureParam, args: Tys) -> Ty {
@@ -195,7 +204,8 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             }
             let sig = cx.p.sig(k.def);
             let handles = sig.has_self && cx.handles_service(cx.mono(sig.params[0].ty, k.args));
-            let params: Vec<_> = sig.params.iter().enumerate().map(|(i, p)| (p.mode, cx.mono(p.ty, k.args), if i == 0 && handles { Role::Handler } else { role(p.ty) })).collect();
+            let locals = cx.bodies.body(k.def).map_or(&[][..], |b| &b.params);
+            let params: Vec<_> = sig.params.iter().enumerate().map(|(i, p)| (p.mode, cx.mono(p.ty, k.args), if i == 0 && handles { Role::Handler } else { role(cx, k.def, p.ty, locals.get(i)) })).collect();
             let needs: Vec<(Ty, Ty)> = cx.needs(k.def, k.args).into_iter().zip(k.args[n..].iter().copied()).collect();
             let attrs = FuncAttrs {
                 inline: match sig.inline {
@@ -213,7 +223,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let env = Ty::new(TyKind::Closure(k.def, id, k.args));
             let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
             let mut params = vec![(Mode::Read, env, Role::Plain)];
-            params.extend(c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args), role(cx.bodies.body(k.def).unwrap().locals[p.local].ty))));
+            params.extend(c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args), role(cx, k.def, cx.bodies.body(k.def).unwrap().locals[p.local].ty, Some(&p.local)))));
             let attrs = FuncAttrs { inline: Inline::Auto, ..FuncAttrs::default() };
             build(cx, Shape { params: &params, ret: cx.mono(c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
         }

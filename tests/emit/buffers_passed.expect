@@ -1,0 +1,7 @@
+== debug ir buffers_passed.changed
+has ptr noalias nonnull
+has ptr readonly nonnull
+== debug ir buffers_passed.grown
+lacks noalias
+== debug ir buffers_passed.handed
+has ptr noalias nonnull

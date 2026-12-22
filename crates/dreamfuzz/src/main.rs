@@ -17,6 +17,7 @@ mod pipeline;
 mod reduce;
 mod system;
 
+use behaviour::{Behaviour, End};
 use campaign::Plan;
 use cases::{Bench, Kind};
 use dream_base::alloc::ThreadHeap;
@@ -47,14 +48,19 @@ fn show(name: &str, v: &Verdict) -> bool {
     !matches!(v, Verdict::Rejected(_) | Verdict::Failed(_))
 }
 
-fn files(names: &[&str], judged: impl Fn(&Bench, &str) -> Verdict) -> bool {
+fn beside(name: &str) -> Option<Behaviour> {
+    let stdout = std::fs::read(std::path::Path::new(name).with_extension("expect")).ok()?;
+    Some(Behaviour { stdout, stderr: vec![], end: End::Exit(0) })
+}
+
+fn files(names: &[&str], judged: impl Fn(&Bench, &str, Option<Behaviour>) -> Verdict) -> bool {
     isolate::prepare();
     let bench = Bench::new();
     let mut fine = true;
     for name in names {
         let bytes = std::fs::read(name).unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
         let text = String::from_utf8_lossy(&bytes);
-        fine &= show(name, &alone(|| judged(&bench, &text)));
+        fine &= show(name, &alone(|| judged(&bench, &text, beside(name))));
     }
     fine
 }
@@ -70,9 +76,9 @@ fn run() -> ExitCode {
     let kind = words.get(1).and_then(|w| Kind::named(w));
     let processors = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
     let fine = match (words.first(), kind) {
-        (Some(file), _) if file.ends_with(".dream") => files(&words, |bench, text| bench.of_text(text, None, 1, None)),
-        (Some(&"check"), _) => files(&words[1..], |bench, text| bench.of_text(text, None, 1, None)),
-        (Some(&"survive"), _) => files(&words[1..], |bench, text| bench.damaged(text, 1, None)),
+        (Some(file), _) if file.ends_with(".dream") => files(&words, |bench, text, wanted| bench.of_text(text, wanted, 1, None)),
+        (Some(&"check"), _) => files(&words[1..], |bench, text, wanted| bench.of_text(text, wanted, 1, None)),
+        (Some(&"survive"), _) => files(&words[1..], |bench, text, _| bench.damaged(text, 1, None)),
         (Some(&"run"), Some(kind)) => {
             isolate::prepare();
             campaign::run(&Plan { kind, count: number(2, 10_000), from: number(3, 1), jobs: number(4, processors), seconds: number(5, u32::MAX as u64), out: words.get(6).unwrap_or(&"target/dreamfuzz").into(), reducing: number(7, 60) })

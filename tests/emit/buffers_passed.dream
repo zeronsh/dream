@@ -1,0 +1,30 @@
+@noinline
+fn changed(mut xs: Vec<i64>, ys: Vec<i64>) {
+    for i in 0..xs.len {
+        if i < ys.len { xs[i] = xs[i] +% ys[0] }
+    }
+}
+
+@noinline
+fn grown(mut xs: Vec<i64>, ys: [i64])
+    needs Alloc
+{
+    for y in ys { xs.push(y) }
+}
+
+@noinline
+fn handed(move xs: Vec<i64>, ys: [i64]) -> Vec<i64> {
+    var out = move xs
+    for i in 0..min(out.len, ys.len) { out[i] = out[i] +% ys[0] }
+    out
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var xs: Vec<i64> = [1, 2, 3]
+    let ys: Vec<i64> = [5, 6]
+    changed(mut xs, ys)
+    grown(mut xs, ys)
+    Out.println("{handed(move xs, ys):?}")
+}

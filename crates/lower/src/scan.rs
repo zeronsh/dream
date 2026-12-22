@@ -21,6 +21,7 @@ pub struct Info {
     pub replaced: BitSet,
     pub released: BitSet,
     pub loose: BitSet,
+    pub steady: BitSet,
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -159,6 +160,8 @@ struct Scan<'a> {
     owned: Vec<LocalId>,
     looked: BitSet,
     read: BitSet,
+    left: BitSet,
+    handed: Vec<(LocalId, LocalId)>,
     last: ExprId,
     info: Info,
 }
@@ -168,13 +171,20 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
-    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
+    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
+    s.settle(b);
     if b.value.0.is_some() {
         s.expr(b.value.0);
     }
     if s.info.yields > 0 || b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) {
         s.info.released = BitSet::default();
         s.info.loose = BitSet::default();
+        s.info.steady = BitSet::default();
+    }
+    for (from, to) in std::mem::take(&mut s.handed).into_iter().rev() {
+        if !s.info.steady.contains(to.0 as usize) || s.info.released.contains(to.0 as usize) {
+            s.info.steady.remove(from.0 as usize);
+        }
     }
     s.info
 }
@@ -194,6 +204,33 @@ impl Scan<'_> {
     fn replace(&mut self, e: ExprId) {
         if let ExprKind::Local(l) = self.b.exprs[e].kind {
             self.info.replaced.insert(l.0 as usize);
+        }
+    }
+    fn settle(&mut self, b: &Body) {
+        for (k, l) in b.locals.iter_enumerated() {
+            if l.kind == LocalKind::Param(Mode::Read) || self.is_buffer(l.ty) {
+                self.info.steady.insert(k.0 as usize);
+            }
+        }
+        if b.value.0.is_some() {
+            self.leave(b.value.0);
+        }
+        b.closures.iter().for_each(|c| self.leave(c.body));
+    }
+    fn leave(&mut self, e: ExprId) {
+        match self.b.exprs[e].kind {
+            ExprKind::Local(_) => _ = self.left.insert(e.0 as usize),
+            ExprKind::Block { tail, .. } if tail.is_some() => self.leave(tail),
+            ExprKind::If { then, els, .. } if els.is_some() => {
+                self.leave(then);
+                self.leave(els);
+            }
+            _ => {}
+        }
+    }
+    fn stir(&mut self, e: ExprId) {
+        if let ExprKind::Local(l) = self.b.exprs[e].kind {
+            self.info.steady.remove(l.0 as usize);
         }
     }
     fn is_lang(&self, d: DefId, name: &str) -> bool {
@@ -276,7 +313,14 @@ impl Scan<'_> {
     fn look_at_operands(&mut self, e: ExprId) {
         let b = self.b;
         match b.exprs[e].kind {
+            ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } | ExprKind::Match { scrut: x, mode: Mode::Mut, .. } => self.stir(x),
+            ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode == Mode::Mut).for_each(|a| self.stir(a.value)),
+            ExprKind::Return(x) if x.is_some() => self.leave(x),
+            _ => {}
+        }
+        match b.exprs[e].kind {
             ExprKind::Index(x, _) | ExprKind::Len(x) => self.look(x, true),
+            ExprKind::Field(x, _) if self.is_buffer(b.exprs[x].ty) && matches!(b.exprs[e].ty.kind(), TyKind::Int(_)) => self.look(x, true),
             ExprKind::Slice { base: x, .. } | ExprKind::Is(x, _) | ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } => self.look(x, false),
             ExprKind::Match { scrut: x, mode, .. } | ExprKind::For { iter: x, mode, .. } if mode != Mode::Move => self.look(x, false),
             ExprKind::Interp { parts, .. } => {
@@ -297,6 +341,9 @@ impl Scan<'_> {
             ExprKind::Closure(c) => {
                 for x in b.closures[c].captures.iter().filter(|x| x.mode == Mode::Move || b.locals[x.local].ty == Ty::STR) {
                     self.info.released.remove(x.local.0 as usize);
+                }
+                for x in b.closures[c].captures.iter().filter(|x| x.mode == Mode::Move) {
+                    self.info.steady.remove(x.local.0 as usize);
                 }
             }
             _ => {}
@@ -365,6 +412,13 @@ impl Scan<'_> {
         {
             self.info.released.remove(l.0 as usize);
         }
+        if let ExprKind::Local(l) = b.exprs[e].kind
+            && !self.looked.contains(e.0 as usize)
+            && !self.left.contains(e.0 as usize)
+            && b.locals[l].kind != LocalKind::Param(Mode::Read)
+        {
+            self.info.steady.remove(l.0 as usize);
+        }
         match b.exprs[e].kind {
             ExprKind::Block { stmts, tail } => {
                 let (depth, owned, mut dies) = (self.provides.len(), self.owned.len(), e == self.last);
@@ -375,10 +429,21 @@ impl Scan<'_> {
                         self.name_closure(pat, init);
                         self.replace(init);
                     }
+                    if let StmtKind::Let { pat, init, els, mode: Mode::Move } = s.kind
+                        && els.is_none()
+                        && init.is_some()
+                        && let (PatKind::Bind { local, sub: PatId::NONE }, ExprKind::Local(from)) = (b.pats[pat].kind, b.exprs[init].kind)
+                    {
+                        self.left.insert(init.0 as usize);
+                        self.handed.push((from, local));
+                    }
                     if let StmtKind::Let { init, mode, .. } = s.kind
                         && init.is_some()
                         && mode != Mode::Move
                     {
+                        if mode == Mode::Mut {
+                            self.stir(init);
+                        }
                         self.look(init, false);
                     }
                     stmt_children(s, &mut |e| {
