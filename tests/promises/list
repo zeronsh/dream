@@ -152,5 +152,6 @@ sealed std.task.Loop by std/task.dream
 sealed std.task.Task by tests/run/promises/linear_values_come_out_once.dream
 sealed std.task.TaskIo by std/task.dream
 sealed std.task.Tasks by std/task.dream
+sealed std.terminal.OsTerminal by std/terminal.dream
 sealed std.vec.Vec by tests/run/promises/vec_and_iterators_as_proven.dream, tests/run/collection_models.dream
 sealed std.walk.Entry by std/walk.dream

@@ -134,3 +134,12 @@ test "settings without lines and echo" {
         expect w[0] & 2048 != 0 && w[0] >> 32 & 1 == 1
     }
 }
+
+test "a program with or without a terminal" {
+    provide Terminal = OsTerminal {}
+    let room = Terminal.room()
+    expect room.rows > 0 && room.columns > 0
+    var nothing: [u8; 0] = []
+    expect Terminal.read(mut nothing, Duration.ZERO)? == 0
+    Terminal.give_back()
+}
