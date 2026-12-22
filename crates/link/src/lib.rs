@@ -17,7 +17,7 @@ pub use pieces::{Edit, Pieces};
 pub use stack::stack_needs;
 pub use start::{CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SYSTEM_ON_ARM};
 
-use dream_cpu::{Cpu, Features};
+use dream_cpu::{CpuName, Features};
 use dream_base::SourceMap;
 use dream_ir::Module;
 use dream_obj::{Code, Target};
@@ -38,7 +38,7 @@ pub struct Options {
 }
 impl Default for Options {
     fn default() -> Self {
-        Options { symbols: true, debug_info: false, compiled_for: Cpu::baseline().name.as_str(), needs: Cpu::baseline().features }
+        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features() }
     }
 }
 

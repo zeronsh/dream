@@ -1,4 +1,4 @@
-use dream_cpu::{APPLE_M1, ARMV8, Cpu};
+use dream_cpu::{Cpu, CpuName};
 use std::fmt;
 
 pub use dream_cpu::Arch;
@@ -28,12 +28,14 @@ impl Target {
         }
     }
     pub fn baseline(self) -> &'static Cpu {
-        let name = match (self.arch, self.os) {
-            (Arch::X64, _) => return Cpu::baseline(),
-            (Arch::A64, Os::Linux) => ARMV8,
-            (Arch::A64, Os::MacOs) => APPLE_M1,
-        };
-        Cpu::named(name).unwrap()
+        self.baseline_name().get()
+    }
+    pub fn baseline_name(self) -> CpuName {
+        match (self.arch, self.os) {
+            (Arch::X64, _) => CpuName::BASELINE,
+            (Arch::A64, Os::Linux) => CpuName::ARMV8,
+            (Arch::A64, Os::MacOs) => CpuName::APPLE_M1,
+        }
     }
     pub fn name(self) -> &'static str {
         match (self.arch, self.os) {

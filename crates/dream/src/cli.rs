@@ -1,4 +1,4 @@
-use dream_cpu::Cpu;
+use dream_cpu::{Cpu, CpuName};
 use dream_obj::Target;
 use dream_base::Symbol;
 use dream_base::similar::Closest;
@@ -144,7 +144,7 @@ pub struct Options {
     pub limit: usize,
     pub says: Option<String>,
     pub engine: Engine,
-    pub cpu: &'static Cpu,
+    pub cpu: CpuName,
     pub target: Target,
     pub output: Option<PathBuf>,
     pub emit: Vec<Emit>,
@@ -292,7 +292,7 @@ fn help_for(c: Command) -> String {
     format!("usage: dream {} {}\n\n{}\n\n`dream help options` lists the options.\n", c.name(), c.usage(), c.more())
 }
 
-fn cpu_named(name: &str, target: Target) -> Result<&'static Cpu, String> {
+fn cpu_named(name: &str, target: Target) -> Result<CpuName, String> {
     let choice = || format!("choose from native, {}", Cpu::names(target.arch).collect::<Vec<_>>().join(", "));
     let cpu = match name {
         "native" => Cpu::native().map_err(|missing| format!("compiled programs cannot run on this CPU: it does not have {missing:?}"))?,
@@ -301,7 +301,7 @@ fn cpu_named(name: &str, target: Target) -> Result<&'static Cpu, String> {
     if cpu.arch != target.arch {
         return Err(format!("`{}` is no CPU for {target}; {}", cpu.name, choice()));
     }
-    Ok(cpu)
+    Ok(CpuName::of(cpu))
 }
 
 fn target_named(name: &str) -> Result<Target, String> {
@@ -335,7 +335,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         limit: crate::debugger::MOST_LINES,
         says: None,
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
-        cpu: Cpu::baseline(),
+        cpu: CpuName::BASELINE,
         target: Target::host(),
         output: None,
         emit: vec![],
@@ -475,7 +475,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     if o.engine == Engine::Interpreter {
         o.target = Target::X64_LINUX;
     }
-    o.cpu = cpu.map_or(Ok(o.target.baseline()), |name| cpu_named(&name, o.target))?;
+    o.cpu = cpu.map_or(Ok(o.target.baseline_name()), |name| cpu_named(&name, o.target))?;
     if command == Command::Guide {
         return match &o.inputs[..] {
             [] => Ok(Request::Guide(None)),
@@ -518,13 +518,13 @@ mod tests {
 
     #[test]
     fn programs_are_compiled_for_the_cpu_asked_for() {
-        assert_eq!(options("build a.dream").cpu, Target::host().baseline());
-        assert_eq!(options("build --target=x86_64-linux a.dream").cpu.name, "x86-64-v3");
-        assert_eq!(options("build -O --target=aarch64-macos a.dream").cpu.name, "apple-m1");
-        assert_eq!(options("build -O --target=aarch64-linux a.dream").cpu.name, "armv8-a");
-        assert_eq!(options("build -O --cpu=znver4 --target=x86_64-linux a.dream").cpu.name, "znver4");
+        assert_eq!(options("build a.dream").cpu, Target::host().baseline_name());
+        assert_eq!(options("build --target=x86_64-linux a.dream").cpu.as_str(), "x86-64-v3");
+        assert_eq!(options("build -O --target=aarch64-macos a.dream").cpu.as_str(), "apple-m1");
+        assert_eq!(options("build -O --target=aarch64-linux a.dream").cpu.as_str(), "armv8-a");
+        assert_eq!(options("build -O --cpu=znver4 --target=x86_64-linux a.dream").cpu.as_str(), "znver4");
         if let Ok(native) = Cpu::native() {
-            assert_eq!(options("build -O --cpu native a.dream").cpu, native);
+            assert_eq!(options("build -O --cpu native a.dream").cpu.get(), native);
         }
         let error = |line: &str| parse(line.split(' ').map(OsString::from)).unwrap_err();
         let unknown = error("build --cpu=znver9 --target=x86_64-linux a.dream");

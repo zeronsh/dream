@@ -51,7 +51,6 @@ pub struct Shared<'p> {
     before: Option<Before<'p>>,
     pub p: &'p Program,
     pub ids: Ids,
-    std_modules: Vec<bool>,
     infos: Slots<(FnInfo, Reads)>,
     demands: Slots<bool>,
     shared: Mutex<FxHashMap<Ty, bool>>,
@@ -108,20 +107,15 @@ impl<'p> Shared<'p> {
             sorted: id(sym::SORTED),
             permutation: id(sym::PERMUTATION),
         };
-        let mut std_modules = vec![false; p.defs.len()];
-        for (d, def) in p.defs.iter_enumerated() {
-            let i = d.0 as usize;
-            std_modules[i] = if def.parent.is_some() { def.parent < d && std_modules[def.parent.0 as usize] || def.parent > d && climbs_to_std(p, d) } else { def.name == sym::STD };
-        }
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some());
         let any_ghost = p.adts.iter().any(|a| a.1.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ids.ghost && ids.ghost.is_some()))));
-        Shared { p, any_invariant, any_ghost, ids, std_modules, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
+        Shared { p, any_invariant, any_ghost, ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().map(|b| b.settled).filter(|s| s.paths.len() == self.p.defs.len())
     }
     pub fn is_std(&self, d: DefId) -> bool {
-        self.std_modules[d.0 as usize]
+        self.p.is_std(d)
     }
 
     pub fn info(&self, d: DefId) -> FnInfo {
@@ -336,13 +330,6 @@ impl<'p> Shared<'p> {
         }
         false
     }
-}
-
-fn climbs_to_std(p: &Program, mut d: DefId) -> bool {
-    while p.defs[d].parent.is_some() {
-        d = p.defs[d].parent;
-    }
-    p.defs[d].name == sym::STD
 }
 
 fn steady(op: Intrinsic) -> bool {

@@ -139,6 +139,27 @@ pub const ARMV8: &str = "armv8-a";
 pub const APPLE_M1: &str = "apple-m1";
 static PARSED: [OnceLock<Cpu>; TABLES.len()] = [const { OnceLock::new() }; TABLES.len()];
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CpuName(u8);
+impl CpuName {
+    pub const BASELINE: CpuName = CpuName(0);
+    pub const ARMV8: CpuName = CpuName(TABLES.len() as u8 - 2);
+    pub const APPLE_M1: CpuName = CpuName(TABLES.len() as u8 - 1);
+    pub fn of(cpu: &Cpu) -> CpuName {
+        CpuName(TABLES.iter().position(|t| t.0 == cpu.name).unwrap() as u8)
+    }
+    pub fn as_str(self) -> &'static str {
+        TABLES[self.0 as usize].0
+    }
+    pub fn features(self) -> Features {
+        let line = TABLES[self.0 as usize].1.lines().find_map(|l| l.strip_prefix("features "));
+        line.and_then(Features::parse).expect("a table says what the CPU can do")
+    }
+    pub fn get(self) -> &'static Cpu {
+        Cpu::named(self.as_str()).unwrap()
+    }
+}
+
 impl PartialEq for Cpu {
     fn eq(&self, o: &Cpu) -> bool {
         self.name == o.name

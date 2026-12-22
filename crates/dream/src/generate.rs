@@ -4,6 +4,7 @@ use crate::modules::{FileState, Stamp};
 use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
+use dream_cpu::CpuName;
 use dream_ir::Module;
 use dream_obj::{Arch, Target};
 use dream_opt::Kept;
@@ -32,7 +33,7 @@ pub fn instruction_count(m: &Module) -> usize {
 }
 
 pub fn opt_options(o: &Options) -> dream_opt::Opts<'_> {
-    dream_opt::Opts { cpu: o.cpu, check_laws: o.check_facts, ..dream_opt::Opts::from_env() }
+    dream_opt::Opts { cpu: o.cpu.get(), check_laws: o.check_facts, ..dream_opt::Opts::from_env() }
 }
 
 pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: bool) -> Option<Kept> {
@@ -57,7 +58,7 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
     let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, store.filter(|_| !o.validate)))?;
     timings.work(code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
-        let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu, &code))?;
+        let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu.get(), &code))?;
         eprint!("{report}");
     }
     let program = Program { target: o.target, module, code: &code, sources };
@@ -71,8 +72,8 @@ fn has_debug_info(o: &Options) -> bool {
 }
 
 pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
-    let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline() };
-    let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu), symbols: !o.strip, debug_info: has_debug_info(o) };
+    let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline_name() };
+    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o) };
     let image = timings.phase("link", || dream_link::link_pieces(program, pieces, options)).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
     let cannot_write = |e: std::io::Error| format!("cannot write {}: {e}", output.display());

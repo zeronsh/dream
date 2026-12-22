@@ -111,14 +111,14 @@ impl Checked {
         Ok(module)
     }
     pub fn run_native(&self, module: &Module, engine: Engine, cpu: &'static Cpu, validate: bool) -> Behaviour {
-        let code = backend::compile(module, dream_obj::Target::host(), engine, cpu, None).expect("both backends generate code");
+        let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), None).expect("both backends generate code");
         if validate && instructions(module) < MOST_VALIDATED && let Err(why) = backend::validate(module, engine, cpu, &code) {
             panic!("the translation is wrong: {why}");
         }
         let program = Program { target: dream_obj::Target::host(), module, code: &code, sources: &self.loaded.sources };
         let debug_info = engine == Engine::Fast;
         let pieces = Pieces::new(&program, debug_info);
-        let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu), symbols: true, debug_info };
+        let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info };
         execute::run(&dream_link::link_pieces(&program, &pieces, options).expect("the program can be linked"))
     }
 }
@@ -129,7 +129,7 @@ fn instructions(module: &Module) -> usize {
 
 pub fn processors() -> Vec<&'static Cpu> {
     let here = Features::of_this_machine();
-    Cpu::all(dream_obj::Target::host().arch).filter(|c| dream_codegen::features_used(c).minus(here).is_empty()).collect()
+    Cpu::all(dream_obj::Target::host().arch).filter(|c| dream_codegen::features_used(c.arch, c.features).minus(here).is_empty()).collect()
 }
 
 pub fn optimized(module: &Module, cpu: &'static Cpu) -> Module {

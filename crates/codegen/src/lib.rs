@@ -104,12 +104,12 @@ where
     Selected { f, fl, live, pressure }
 }
 
-pub fn features_used(cpu: &Cpu) -> Features {
-    let used = match cpu.arch {
+pub fn features_used(arch: Arch, has: Features) -> Features {
+    let used = match arch {
         Arch::X64 => x64::timing::USED,
         Arch::A64 => a64::timing::USED,
     };
-    cpu.features.minus(cpu.features.minus(used))
+    has.minus(has.minus(used))
 }
 
 pub fn estimate_loops(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate> {

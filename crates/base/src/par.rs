@@ -1,12 +1,13 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
 pub const STACK_SIZE: usize = 128 << 20;
 const WORTH_SHARING: usize = 100_000;
+const WORTH_A_THREAD: usize = 400_000;
 const SHARE: usize = 40_000;
 
 type Run<'a> = dyn Fn(&Team) + Sync + 'a;
@@ -42,6 +43,7 @@ impl Pool {
 static POOL: Mutex<Pool> = Mutex::new(Pool { crews: vec![], founded: 0, idle: 0, spawned: 0 });
 static WAKE: Condvar = Condvar::new();
 static DONE: Condvar = Condvar::new();
+static STAFFED: AtomicBool = AtomicBool::new(false);
 static THREADS: AtomicUsize = AtomicUsize::new(0);
 thread_local!(static IN_POOL: Cell<bool> = const { Cell::new(false) });
 
@@ -90,6 +92,9 @@ fn rouse_one() {
     } else if p.spawned + 1 < threads() {
         p.spawned += 1;
         drop(p);
+        if !STAFFED.swap(true, Ordering::Relaxed) {
+            crate::alloc::one_system_heap();
+        }
         std::thread::Builder::new().stack_size(STACK_SIZE).spawn(help).expect("a worker thread");
     }
 }
@@ -178,7 +183,8 @@ impl Pace {
     fn helpers(&mut self, left: usize) -> usize {
         self.done += 1;
         let ahead = self.start.elapsed().as_nanos() as usize / self.done as usize * left;
-        if ahead < WORTH_SHARING { 0 } else { left.min(ahead / SHARE) }
+        let worth = if STAFFED.load(Ordering::Relaxed) { WORTH_SHARING } else { WORTH_A_THREAD };
+        if ahead < worth { 0 } else { left.min(ahead / SHARE) }
     }
 }
 

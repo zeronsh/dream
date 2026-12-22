@@ -1,7 +1,7 @@
 use crate::cli::Engine;
 use dream_base::{BitSet, StableHasher};
 use dream_base::par::par_map;
-use dream_cpu::Cpu;
+use dream_cpu::{Cpu, CpuName};
 use dream_ir::{FuncId, Function, Module};
 use dream_obj::Target;
 use dream_opt::Kept;
@@ -15,16 +15,19 @@ use std::sync::OnceLock;
 
 const FUNCTIONS_PER_TASK: usize = 8;
 
-pub fn compile(module: &Module, target: Target, engine: Engine, cpu: &Cpu, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
+pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
     match engine {
         Engine::Fast => Ok(par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
             let id = FuncId(i as u32);
             module.bodies[id].as_ref().map(|f| dream_fast::compile_for(target, module, id, f))
         })),
-        Engine::Optimizing => Ok(callees_first(module, |id, f, clobbers| {
-            let cx = dream_codegen::Ctx { clobbers, cpu, target, check: dream_opt::checks_itself(), ..Default::default() };
-            cached(module, f, tuned_for(target, cpu), store, clobbers, || dream_codegen::compile(module, id, f, &cx))
-        })),
+        Engine::Optimizing => {
+            let cpu = cpu.get();
+            Ok(callees_first(module, |id, f, clobbers| {
+                let cx = dream_codegen::Ctx { clobbers, cpu, target, check: dream_opt::checks_itself(), ..Default::default() };
+                cached(module, f, tuned_for(target, cpu), store, clobbers, || dream_codegen::compile(module, id, f, &cx))
+            }))
+        }
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
     }
 }
