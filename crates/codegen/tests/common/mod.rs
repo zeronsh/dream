@@ -4,14 +4,22 @@ use dream_fast::jit::{Exit, Jit};
 use dream_interp::diff::{FUZZ_LIMITS, Native, check_native, run, well_defined};
 use dream_interp::fuzz::Case;
 use dream_ir::{FuncId, Module};
+use dream_opt::ipo::CallGraph;
+use dream_x64::abi::CALLER_SAVED;
 use dream_x64::obj::Code;
 use std::time::Duration;
 
 const LIMIT: Duration = Duration::from_millis(20);
 
 pub fn compile_all(m: &Module) -> Vec<Option<Code>> {
-    let cx = Ctx { check: true, ..Ctx::default() };
-    m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| compile(m, i, b, &cx))).collect()
+    let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
+    let components = CallGraph::build(m).components(m);
+    for &id in (0..components.len()).flat_map(|c| components.members(c)) {
+        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+        let code = compile(m, id, m.bodies[id].as_ref().unwrap(), &Ctx { clobbers: &clobbers, check: true });
+        done[id.0 as usize] = Some(code);
+    }
+    done
 }
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
