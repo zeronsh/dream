@@ -1,70 +1,32 @@
 use std.cpu.has_aes
 use std.intrinsics.{
     aes_last_round, aes_round, aes_undo_last_round, aes_undo_round, bswap, ptr_cast, simd_load,
-    simd_store, slice_ptr
+    simd_shuffle_bytes, slice_ptr
 }
 
 const MOST_ROUNDS: usize = 14
+const TOGETHER: usize = 8
 
-comptime fn doubled(x: u8) -> u8 {
-    if x >= 128 { x << 1 ^ 0x1b } else { x << 1 }
-}
+type Bytes = Simd<u8, 16>
 
-comptime fn times(x: u8, by: u8) -> u8 {
-    var (a, b, sum) = (x, by, 0u8)
-    while b != 0 {
-        if b & 1 == 1 { sum ^= a }
-        a = doubled(a)
-        b >>= 1
-    }
-    sum
-}
-
-comptime fn substitutes() -> [u8; 256] {
-    var table = [0u8; 256]
-    var (p, q) = (1u8, 1u8)
-    for _ in 0..255 {
-        p = p ^ doubled(p)
-        q = q ^ q << 1
-        q = q ^ q << 2
-        q = q ^ q << 4
-        if q >= 128 { q ^= 0x09 }
-        table[p as usize] =
-            q ^ q.rotate_left(1) ^ q.rotate_left(2) ^ q.rotate_left(3) ^ q.rotate_left(4) ^ 0x63
-    }
-    table[0] = 0x63
-    table
-}
-
-comptime fn reversed(table: [u8; 256]) -> [u8; 256] {
-    var back = [0u8; 256]
-    for (i, x) in table.iter().enumerate() { back[x as usize] = i as u8 }
-    back
-}
-
-comptime fn mixed(table: [u8; 256], by: [u8; 4]) -> [u32; 256] {
-    var all = [0u32; 256]
-    for (i, x) in table.iter().enumerate() {
-        for k in 0..4usize { all[i] |= (times(x, by[k]) as u32) << (k * 8) as u32 }
+comptime fn places(turned: usize, down: usize) -> [u8; 16] {
+    var all = [0u8; 16]
+    for i in 0..16usize {
+        let row = (i + down) % 4
+        all[i] = (row + (i / 4 + row * turned) % 4 * 4) as u8
     }
     all
 }
 
-comptime fn unmixed() -> [u32; 256] {
-    var all = [0u32; 256]
-    for i in 0..256usize {
-        for (k, by) in [14u8, 9, 13, 11].iter().enumerate() {
-            all[i] |= (times(i as u8, by) as u32) << (k * 8) as u32
-        }
-    }
-    all
-}
+const TURNED: [u8; 16] = comptime places(1, 0)
+const TURNED_BELOW: [u8; 16] = comptime places(1, 1)
+const TURNED_BACK: [u8; 16] = comptime places(3, 0)
+const UNMOVED: [u8; 16] = comptime places(0, 0)
+const BELOW: [u8; 16] = comptime places(0, 1)
+const TWO_BELOW: [u8; 16] = comptime places(0, 2)
 
-const SUBSTITUTE: [u8; 256] = comptime substitutes()
-const RESTORE: [u8; 256] = comptime reversed(substitutes())
-const FORWARD: [u32; 256] = comptime mixed(substitutes(), [2, 1, 1, 3])
-const BACKWARD: [u32; 256] = comptime mixed(reversed(substitutes()), [14, 9, 13, 11])
-const UNMIX: [u32; 256] = comptime unmixed()
+@inline
+fn placed(x: Bytes, places: [u8; 16]) -> Bytes { simd_shuffle_bytes(x, Simd.load(places)) }
 
 pub struct Aes {
     forward: [u32; 60]
@@ -73,26 +35,224 @@ pub struct Aes {
     invariant rounds <= MOST_ROUNDS
 }
 
-fn substituted(x: u32) -> u32 {
-    let of = |shift: u32| (SUBSTITUTE[(x >> shift & 255) as usize] as u32) << shift
-    of(0) | of(8) | of(16) | of(24)
+@inline
+fn exchange(mut x: [Bytes; 8], a: usize, b: usize, by: u32, mask: u8)
+    requires a < 8 && b < 8 && by < 8
+{
+    let moved = ((x[a].view_as<u64, 2>() >> by).view_as<u8, 16>() ^ x[b]) & Simd.splat(mask)
+    x[b] ^= moved
+    x[a] ^= (moved.view_as<u64, 2>() << by).view_as<u8, 16>()
 }
+
+@inline
+fn transposed(blocks: [Bytes; 8]) -> [Bytes; 8] {
+    var x = blocks
+    for i in 0..4usize { exchange(mut x, i * 2, i * 2 + 1, 1, 0x55) }
+    for i in 0..2usize {
+        exchange(mut x, i * 4, i * 4 + 2, 2, 0x33)
+        exchange(mut x, i * 4 + 1, i * 4 + 3, 2, 0x33)
+    }
+    for i in 0..4usize { exchange(mut x, i, i + 4, 4, 0x0f) }
+    x
+}
+
+@inline
+fn substitute(mut q: [Bytes; 8]) {
+    let (x0, x1, x2, x3, x4, x5, x6, x7) = (q[7], q[6], q[5], q[4], q[3], q[2], q[1], q[0])
+    let y14 = x3 ^ x5
+    let y13 = x0 ^ x6
+    let y9 = x0 ^ x3
+    let y8 = x0 ^ x5
+    let t0 = x1 ^ x2
+    let y1 = t0 ^ x7
+    let y4 = y1 ^ x3
+    let y12 = y13 ^ y14
+    let y2 = y1 ^ x0
+    let y5 = y1 ^ x6
+    let y3 = y5 ^ y8
+    let t1 = x4 ^ y12
+    let y15 = t1 ^ x5
+    let y20 = t1 ^ x1
+    let y6 = y15 ^ x7
+    let y10 = y15 ^ t0
+    let y11 = y20 ^ y9
+    let y7 = x7 ^ y11
+    let y17 = y10 ^ y11
+    let y19 = y10 ^ y8
+    let y16 = t0 ^ y11
+    let y21 = y13 ^ y16
+    let y18 = x0 ^ y16
+    let t2 = y12 & y15
+    let t4 = y3 & y6 ^ t2
+    let t6 = y4 & x7 ^ t2
+    let t7 = y13 & y16
+    let t9 = y5 & y1 ^ t7
+    let t11 = y2 & y7 ^ t7
+    let t12 = y9 & y11
+    let t14 = y14 & y17 ^ t12
+    let t16 = y8 & y10 ^ t12
+    let t21 = t4 ^ t14 ^ y20
+    let t22 = t6 ^ t16 ^ y19
+    let t23 = t9 ^ t14 ^ y21
+    let t24 = t11 ^ t16 ^ y18
+    let t25 = t21 ^ t22
+    let t26 = t21 & t23
+    let t27 = t24 ^ t26
+    let t29 = t25 & t27 ^ t22
+    let t30 = t23 ^ t24
+    let t33 = (t22 ^ t26) & t30 ^ t24
+    let t34 = t23 ^ t33
+    let t36 = t24 & (t27 ^ t33)
+    let t37 = t36 ^ t34
+    let t40 = t25 ^ t29 & (t27 ^ t36)
+    let t41 = t40 ^ t37
+    let t42 = t29 ^ t33
+    let t43 = t29 ^ t40
+    let t44 = t33 ^ t37
+    let t45 = t42 ^ t41
+    let z2 = t33 & x7
+    let z3 = t43 & y16
+    let z4 = t40 & y1
+    let z5 = t29 & y7
+    let z7 = t45 & y17
+    let z10 = t37 & y3
+    let z12 = t43 & y13
+    let z16 = t45 & y14
+    let t46 = t42 & y9 ^ z16
+    let t48 = z5 ^ t40 & y5
+    let t49 = t44 & y12 ^ z10
+    let t53 = t44 & y15 ^ z3
+    let t57 = z2 ^ z12 ^ t53
+    let t58 = z4 ^ t46
+    let t59 = z3 ^ t42 & y11 ^ z7
+    let t60 = t46 ^ t57
+    let t62 = z7 ^ t41 & y10 ^ t58
+    let t63 = t49 ^ t58
+    let t64 = z4 ^ t59
+    let t65 = t29 & y2 ^ t57 ^ t62
+    let t66 = t37 & y6 ^ t63
+    let s3 = t53 ^ t66
+    q[7] = t59 ^ t63
+    q[6] = ~(t64 ^ s3)
+    q[5] = ~(z16 ^ t41 & y8 ^ t64 ^ t65)
+    q[4] = s3
+    q[3] = z2 ^ z5 ^ t66
+    q[2] = z10 ^ t33 & y4 ^ t65
+    q[1] = ~(z12 ^ t48 ^ t62)
+    q[0] = ~(t48 ^ t60)
+}
+
+@inline
+fn undo_affine(mut q: [Bytes; 8]) {
+    let x = q
+    for i in 0..8usize { q[i] = x[(i + 2) % 8] ^ x[(i + 5) % 8] ^ x[(i + 7) % 8] }
+    q[0] = ~q[0]
+    q[2] = ~q[2]
+}
+
+@inline
+fn restore(mut q: [Bytes; 8]) {
+    undo_affine(mut q)
+    substitute(mut q)
+    undo_affine(mut q)
+}
+
+@inline
+fn add_key(mut q: [Bytes; 8], key: Bytes) {
+    for i in 0..8usize {
+        let bit: Bytes = Simd.splat(1 << i as u32)
+        q[i] ^= (key & bit).lanes_eq(bit)
+    }
+}
+
+@inline
+fn mix(mut q: [Bytes; 8], same: [u8; 16], below: [u8; 16]) {
+    var sums = q
+    var others = q
+    for i in 0..8usize {
+        let next = placed(q[i], below)
+        sums[i] = placed(q[i], same) ^ next
+        others[i] = next ^ placed(sums[i], TWO_BELOW)
+    }
+    let over = sums[7]
+    q[0] = others[0] ^ over
+    q[1] = others[1] ^ sums[0] ^ over
+    q[2] = others[2] ^ sums[1]
+    q[3] = others[3] ^ sums[2] ^ over
+    q[4] = others[4] ^ sums[3] ^ over
+    q[5] = others[5] ^ sums[4]
+    q[6] = others[6] ^ sums[5]
+    q[7] = others[7] ^ sums[6]
+}
+
+@inline
+fn undo_mix(mut q: [Bytes; 8]) {
+    var sums = q
+    for i in 0..8usize {
+        q[i] = placed(q[i], TURNED_BACK)
+        sums[i] = q[i] ^ placed(q[i], TWO_BELOW)
+    }
+    let (six, seven) = (sums[6], sums[7])
+    let both = six ^ seven
+    q[0] ^= six
+    q[1] ^= both
+    q[2] ^= sums[0] ^ seven
+    q[3] ^= sums[1] ^ six
+    q[4] ^= sums[2] ^ both
+    q[5] ^= sums[3] ^ seven
+    q[6] ^= sums[4]
+    q[7] ^= sums[5]
+    mix(mut q, UNMOVED, BELOW)
+}
+
+fn encrypt_in_planes(key: Aes, blocks: [Bytes; 8]) -> [Bytes; 8] {
+    var q = transposed(blocks)
+    add_key(mut q, key.first(0))
+    for r in 1..key.rounds {
+        substitute(mut q)
+        mix(mut q, TURNED, TURNED_BELOW)
+        add_key(mut q, key.first(r))
+    }
+    substitute(mut q)
+    for i in 0..8usize { q[i] = placed(q[i], TURNED) }
+    add_key(mut q, key.first(key.rounds))
+    transposed(q)
+}
+
+fn decrypt_in_planes(key: Aes, blocks: [Bytes; 8]) -> [Bytes; 8] {
+    var q = transposed(blocks)
+    add_key(mut q, key.second(0))
+    for r in 1..key.rounds {
+        restore(mut q)
+        undo_mix(mut q)
+        add_key(mut q, key.second(r))
+    }
+    restore(mut q)
+    for i in 0..8usize { q[i] = placed(q[i], TURNED_BACK) }
+    add_key(mut q, key.second(key.rounds))
+    transposed(q)
+}
+
+fn substituted(x: u32) -> u32 {
+    let word: Bytes = Simd<u32, 4>.splat(x).view_as<u8, 16>()
+    if has_aes() { return aes_last_round(word, Simd.splat(0)).view_as<u32, 4>().lane(0) }
+    substituted_in_planes(word)
+}
+
+fn substituted_in_planes(word: Bytes) -> u32 {
+    var blocks: [Bytes; 8] = [Simd.splat(0); 8]
+    blocks[0] = word
+    var q = transposed(blocks)
+    substitute(mut q)
+    transposed(q)[0].view_as<u32, 4>().lane(0)
+}
+
+fn twice(x: u32) -> u32 { (x & 0x7f7f7f7f) << 1 ^ (x >> 7 & 0x01010101) * 0x1b }
 
 fn unmix(x: u32) -> u32 {
-    let of = |shift: u32| UNMIX[(x >> shift & 255) as usize].rotate_left(shift)
-    of(0) ^ of(8) ^ of(16) ^ of(24)
-}
-
-fn words_of(block: [u8; 16]) -> [u32; 4] {
-    let p: ptr<u32> = ptr_cast(slice_ptr(block))
-    [p.load(), p.add(1).load(), p.add(2).load(), p.add(3).load()]
-}
-
-fn bytes_of(words: [u32; 4]) -> [u8; 16] {
-    var out = [0u8; 16]
-    let p: ptr<u32> = ptr_cast(slice_ptr(out))
-    for i in 0..4usize { p.add(i).store(words[i]) }
-    out
+    let y = x ^ twice(twice(x ^ x.rotate_left(16)))
+    let sum = y ^ y.rotate_right(8)
+    twice(sum) ^ y.rotate_right(8) ^ sum.rotate_left(16)
 }
 
 impl Aes {
@@ -123,94 +283,105 @@ impl Aes {
         }
         Aes { forward, backward, rounds }
     }
+    @inline
+    fn first(self, r: usize) -> Bytes
+        requires r <= MOST_ROUNDS
+    {
+        simd_load<u8, 16>(ptr_cast(slice_ptr(self.forward).add(r * 4)))
+    }
+    @inline
+    fn second(self, r: usize) -> Bytes
+        requires r <= MOST_ROUNDS
+    {
+        simd_load<u8, 16>(ptr_cast(slice_ptr(self.backward).add(r * 4)))
+    }
     pub fn encrypt(self, block: [u8; 16]) -> [u8; 16] {
-        if has_aes() {
-            let key = |r: usize| simd_load<u8, 16>(ptr_cast(slice_ptr(self.forward).add(r * 4)))
-            var x = Simd<u8, 16>.load(block) ^ key(0)
-            for r in 1..self.rounds { x = aes_round(x, key(r)) }
-            var out = [0u8; 16]
-            aes_last_round(x, key(self.rounds)).store(mut out)
-            return out
-        }
-        encrypt_by_tables(self, block)
+        var x: Bytes = Simd.load(block)
+        if !has_aes() { return encrypt_in_planes(self, [x; 8])[0].to_array() }
+        x ^= self.first(0)
+        for r in 1..self.rounds { x = aes_round(x, self.first(r)) }
+        aes_last_round(x, self.first(self.rounds)).to_array()
     }
     pub fn decrypt(self, block: [u8; 16]) -> [u8; 16] {
-        if has_aes() {
-            let key = |r: usize| simd_load<u8, 16>(ptr_cast(slice_ptr(self.backward).add(r * 4)))
-            var x = Simd<u8, 16>.load(block) ^ key(0)
-            for r in 1..self.rounds { x = aes_undo_round(x, key(r)) }
-            var out = [0u8; 16]
-            aes_undo_last_round(x, key(self.rounds)).store(mut out)
-            return out
+        var x: Bytes = Simd.load(block)
+        if !has_aes() { return decrypt_in_planes(self, [x; 8])[0].to_array() }
+        x ^= self.second(0)
+        for r in 1..self.rounds { x = aes_undo_round(x, self.second(r)) }
+        aes_undo_last_round(x, self.second(self.rounds)).to_array()
+    }
+    fn encrypt_together(self, blocks: [Bytes; 8]) -> [Bytes; 8] {
+        if !has_aes() { return encrypt_in_planes(self, blocks) }
+        var x = blocks
+        for i in 0..TOGETHER { x[i] ^= self.first(0) }
+        for r in 1..self.rounds {
+            let key = self.first(r)
+            for i in 0..TOGETHER { x[i] = aes_round(x[i], key) }
         }
-        decrypt_by_tables(self, block)
+        for i in 0..TOGETHER { x[i] = aes_last_round(x[i], self.first(self.rounds)) }
+        x
     }
     pub fn apply_counter(self, start: [u8; 16], mut data: [u8]) {
-        var counter = start
-        var at = 0usize
-        while at < data.len {
-            let stream = self.encrypt(counter)
-            let n = min(16, data.len - at)
-            for i in 0..n { data[at + i] ^= stream[i] }
-            at += n
-            var i = 16usize
-            while i > 0 {
-                i -= 1
-                counter[i] +%= 1
-                if counter[i] != 0 { break }
+        let given = Simd<u8, 16>.load(start).view_as<u64, 2>()
+        let (high, low) = (bswap(given.lane(0)), bswap(given.lane(1)))
+        var done = 0usize
+        while data.len - done * 16 >= TOGETHER * 16 {
+            let stream = self.encrypt_together(eight_counters(high, low, done))
+            for i in 0..TOGETHER {
+                let at = (done + i) * 16
+                (Simd.load(data[at..at + 16]) ^ stream[i]).store(mut data[at..at + 16])
             }
+            done += TOGETHER
+        }
+        if done * 16 == data.len { return }
+        let alone = has_aes()
+        var stream = eight_counters(high, low, done)
+        if !alone { stream = encrypt_in_planes(self, stream) }
+        for (i, block) in stream.iter().enumerate() {
+            let at = (done + i) * 16
+            if at >= data.len { return }
+            let bytes = if alone { self.encrypt(block.to_array()) } else { block.to_array() }
+            for k in 0..min(16, data.len - at) { data[at + k] ^= bytes[k] }
         }
     }
 }
 
-fn round(table: [u32; 256], keys: [u32; 60], r: usize, x: [u32; 4], step: usize) -> [u32; 4] {
-    var out = [0u32; 4]
-    for i in 0..4usize {
-        var sum = keys[r * 4 + i]
-        for k in 0..4usize {
-            let from = x[(i + k * step) & 3]
-            sum ^= table[(from >> (k * 8) as u32 & 255) as usize].rotate_left((k * 8) as u32)
-        }
-        out[i] = sum
+@inline
+fn eight_counters(high: u64, low: u64, done: usize) -> [Bytes; 8] {
+    var all: [Bytes; 8] = [Simd.splat(0); 8]
+    for i in 0..TOGETHER {
+        let next = low +% (done + i) as u64
+        let carried = high +% (next < low) as u64
+        all[i] = Simd<u64, 2>.load([bswap(carried), bswap(next)]).view_as<u8, 16>()
     }
-    out
+    all
 }
 
-fn last_round(table: [u8; 256], keys: [u32; 60], r: usize, x: [u32; 4], step: usize) -> [u32; 4] {
-    var out = [0u32; 4]
-    for i in 0..4usize {
-        var sum = keys[r * 4 + i]
-        for k in 0..4usize {
-            let shift = (k * 8) as u32
-            sum ^= (table[(x[(i + k * step) & 3] >> shift & 255) as usize] as u32) << shift
+fn doubled(x: u8) -> u8 {
+    if x >= 128 { x << 1 ^ 0x1b } else { x << 1 }
+}
+
+test "every byte is substituted and restored" {
+    var (p, q) = (1u8, 1u8)
+    for round in 0..256 {
+        if round == 255 {
+            p = 0
+        } else {
+            p = p ^ doubled(p)
+            q = q ^ q << 1
+            q = q ^ q << 2
+            q = q ^ q << 4
+            if q >= 128 { q ^= 0x09 }
         }
-        out[i] = sum
+        let inverse = if p == 0 { 0 } else { q }
+        let turned = inverse ^ inverse.rotate_left(1) ^ inverse.rotate_left(2)
+        let wanted = turned ^ inverse.rotate_left(3) ^ inverse.rotate_left(4) ^ 0x63
+        let word = (p as u32) * 0x01010101
+        expect substituted(word) == (wanted as u32) * 0x01010101
+        expect substituted_in_planes(Simd<u8, 16>.splat(p)) == (wanted as u32) * 0x01010101
+        var planes = transposed([Simd<u8, 16>.splat(wanted); 8])
+        restore(mut planes)
+        for block in transposed(planes) { expect block.lane(5) == p }
     }
-    out
-}
-
-fn by_tables(
-    wide: [u32; 256],
-    narrow: [u8; 256],
-    keys: [u32; 60],
-    rounds: usize,
-    block: [u8; 16],
-    step: usize
-) -> [u8; 16]
-    requires rounds <= MOST_ROUNDS
-{
-    var x = words_of(block)
-    for i in 0..4usize { x[i] ^= keys[i] }
-    for r in 1..rounds { x = round(wide, keys, r, x, step) }
-    bytes_of(last_round(narrow, keys, rounds, x, step))
-}
-
-fn encrypt_by_tables(key: Aes, block: [u8; 16]) -> [u8; 16] {
-    by_tables(FORWARD, SUBSTITUTE, key.forward, key.rounds, block, 1)
-}
-
-fn decrypt_by_tables(key: Aes, block: [u8; 16]) -> [u8; 16] {
-    by_tables(BACKWARD, RESTORE, key.backward, key.rounds, block, 3)
 }
 
 test "published blocks" {
@@ -224,11 +395,50 @@ test "published blocks" {
     ] {
         let aes = Aes.new(key[..bytes])
         let coded = aes.encrypt(block)
-        let words = words_of(coded)
+        let words = Simd<u8, 16>.load(coded).view_as<u32, 4>().to_array()
         for i in 0..4usize { expect bswap(words[i]) == wanted[i] }
-        expect coded == encrypt_by_tables(aes, block)
         expect aes.decrypt(coded) == block
-        expect decrypt_by_tables(aes, coded) == block
+    }
+}
+
+test "eight blocks at once are eight blocks" {
+    var (key, bytes) = ([0u8; 32], [0u8; 128])
+    for i in 0..32usize { key[i] = i as u8 *% 73 +% 5 }
+    for i in 0..128usize { bytes[i] = i as u8 *% 151 +% 29 }
+    var blocks: [Simd<u8, 16>; 8] = [Simd.splat(0); 8]
+    for i in 0..8usize { blocks[i] = Simd.load(bytes[i * 16..i * 16 + 16]) }
+    for size in [16usize, 24, 32] {
+        let aes = Aes.new(key[..size])
+        let coded = encrypt_in_planes(aes, blocks)
+        let together = aes.encrypt_together(blocks)
+        let back = decrypt_in_planes(aes, coded)
+        for i in 0..8usize {
+            expect coded[i].to_array() == aes.encrypt(blocks[i].to_array())
+            expect coded[i].to_array() == together[i].to_array()
+            expect back[i].to_array() == blocks[i].to_array()
+        }
+    }
+}
+
+test "a long counter" {
+    let aes = Aes.new([9u8; 24])
+    var start = [255u8; 16]
+    start[15] = 250
+    start[3] = 7
+    var data = [0u8; 300]
+    aes.apply_counter(start, mut data)
+    var counter = start
+    for k in 0..300usize {
+        let stream = aes.encrypt(counter)
+        expect data[k] == stream[k % 16]
+        if k % 16 == 15 {
+            var i = 16usize
+            while i > 0 {
+                i -= 1
+                counter[i] +%= 1
+                if counter[i] != 0 { break }
+            }
+        }
     }
 }
 
