@@ -10,6 +10,7 @@ use std.intrinsics.{
 use std.macros.{Code, Field, Type}
 use std.memory.Passes
 use std.os.IoError
+use std.rt.cpu_count
 use std.sync.{Atomic, end_turn, take_turn}
 use std.time.millis
 use std.task.{
@@ -514,6 +515,7 @@ test "an answer that is given while the question is sent" {
 }
 
 test "questions between threads" {
+    if cpu_count() == 1 { return }
     provide Alloc = SharedArena.new()
     let box: Mailbox<Errand> = Mailbox.new(8)
     let working = Atomic.new(3u32)

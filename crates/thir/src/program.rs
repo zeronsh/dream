@@ -567,7 +567,7 @@ impl Program {
         self.contract(d)
     }
     pub fn trusts(&self) -> bool {
-        self.defs.iter().any(|d| d.trusted)
+        self.defs.iter_enumerated().any(|(d, def)| def.trusted && !self.is_std(d))
     }
     pub fn states_of_memory(&self, d: DefId) -> bool {
         MEMORY_STATES.contains(&self.defs[d].name.as_str()) && self.lang.items.get(&self.defs[d].name) == Some(&d)

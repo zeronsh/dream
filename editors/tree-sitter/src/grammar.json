@@ -966,6 +966,7 @@
         { "type": "SYMBOL", "name": "parenthesized" },
         { "type": "SYMBOL", "name": "bracketed" },
         { "type": "SYMBOL", "name": "view_type" },
+        { "type": "SYMBOL", "name": "_repeated" },
         {
           "type": "ALIAS",
           "content": { "type": "SYMBOL", "name": "type_parameters" },
@@ -990,6 +991,24 @@
           "named": true,
           "value": "operator"
         }
+      ]
+    },
+    "_repeated": {
+      "type": "SEQ",
+      "members": [
+        { "type": "STRING", "value": "$" },
+        {
+          "type": "CHOICE",
+          "members": [
+            { "type": "STRING", "value": "for" },
+            { "type": "STRING", "value": "if" }
+          ]
+        },
+        {
+          "type": "REPEAT",
+          "content": { "type": "SYMBOL", "name": "_head" }
+        },
+        { "type": "SYMBOL", "name": "block" }
       ]
     },
     "law_declaration": {
