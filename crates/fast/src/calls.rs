@@ -85,7 +85,8 @@ impl<'a> Compiler<'a> {
     pub fn finish_frame(&mut self) -> (usize, u32) {
         let pushes = self.pushes().count() as i32;
         let mut size = (self.frame + 7) & !7;
-        if self.realign == 0 && (self.makes_calls || self.out_area != 0) && (size + pushes * 8) % 16 != 8 {
+        let aligned = self.makes_calls || self.out_area != 0 || self.f.slots.iter().any(|s| s.align_log2 == 4);
+        if self.realign == 0 && aligned && (size + pushes * 8) % 16 != 8 {
             size += 8;
         }
         self.frame_bytes = size;

@@ -21,7 +21,7 @@ impl Am {
         Am { base: Some(v), disp, ..Am::NONE }
     }
     pub fn offset(mut self, by: i32) -> Am {
-        self.disp = self.disp.wrapping_add(by);
+        self.disp += by;
         self
     }
 }
@@ -149,6 +149,9 @@ pub fn parts_of(ty: Type) -> u32 {
 }
 pub fn part_bytes(ty: Type) -> u8 {
     if ty.is_gpr() { 8 } else { ty.bytes().clamp(4, 32) as u8 }
+}
+fn reaches(offset: i32) -> bool {
+    offset.unsigned_abs() < 1 << 30
 }
 pub fn near(offset: i32) -> bool {
     (-(1 << 20)..1 << 24).contains(&offset)
@@ -487,12 +490,15 @@ impl<'a> Isel<'a> {
     }
 
     pub fn amode(&mut self, p: Value, off: i32) -> Am {
+        if !reaches(off) {
+            return self.plain(p, off);
+        }
         let mut am = Am { disp: off, ..Am::NONE };
         let mut v = p;
         loop {
             match self.def(v) {
                 Some(Inst::Addr { base, index, scale, disp }) if self.foldable.contains(v.0 as usize) && !self.needed(v) => {
-                    let Some(d) = am.disp.checked_add(disp) else { break };
+                    let Some(d) = am.disp.checked_add(disp).filter(|d| reaches(*d)) else { break };
                     if index.is_none() {
                         am.disp = d;
                         v = base;
@@ -527,10 +533,19 @@ impl<'a> Isel<'a> {
         am
     }
 
+    fn plain(&mut self, p: Value, off: i32) -> Am {
+        let b = self.reg(p);
+        if reaches(off) {
+            return Am::base(b, off);
+        }
+        let t = self.gpr();
+        self.lea(8, t, Am::base(b, off));
+        Am::base(t, 0)
+    }
     pub fn amode_indexed(&mut self, base: Value, index: Value, scale: u32, disp: i32) -> Am {
         let mut am = self.amode(base, disp);
         if am.index.is_some() {
-            am = Am::base(self.reg(base), disp);
+            am = self.plain(base, disp);
         }
         self.scaled_index(&mut am, index, scale);
         am
@@ -540,7 +555,7 @@ impl<'a> Isel<'a> {
         let symbolic = am.sym != MSym::None;
         let displace = |c: i64, scale: u64, from: i32| {
             let d = c.checked_mul(scale as i64)?.checked_add(from as i64)?;
-            i32::try_from(d).ok().filter(|d| !symbolic || near(*d))
+            i32::try_from(d).ok().filter(|d| if symbolic { near(*d) } else { reaches(*d) })
         };
         loop {
             match self.def(idx) {

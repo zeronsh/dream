@@ -298,7 +298,16 @@ dream_start_begin:
     sub rax, r13
     add rax, 0x100000
     cmp rax, 0x200000
-    ja .Lnot_stack_overflow
+    jbe .Loverflowed
+    cmp r13, rbp
+    je .Lnot_stack_overflow
+    mov eax, dword ptr [rbp]
+    cmp eax, 0x24848948
+    je .Loverflowed
+    and eax, 0x3fff
+    cmp eax, 0x2485
+    jne .Lnot_stack_overflow
+.Loverflowed:
     lea rsi, [rip + .Lstack_overflow]
     call .Lput_text
     jmp .Lpanic_done

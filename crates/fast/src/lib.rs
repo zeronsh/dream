@@ -23,6 +23,9 @@ use std::sync::LazyLock;
 pub(crate) const NONE: u32 = u32::MAX;
 
 pub fn compile(m: &Module, id: FuncId, f: &Function) -> Code {
+    if f.frame_never_fits() {
+        return compile(m, id, &f.overflowing());
+    }
     static EMPTY: LazyLock<(Module, Function)> = LazyLock::new(Default::default);
     thread_local!(static IDLE: Cell<Option<Box<Compiler<'static>>>> = const { Cell::new(None) });
     let idle = IDLE.take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));

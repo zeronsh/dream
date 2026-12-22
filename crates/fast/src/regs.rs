@@ -577,7 +577,7 @@ impl<'a> Compiler<'a> {
             let b = *self.inf(base);
             match b.kind {
                 Kind::SlotAddr => {
-                    if let Some(o) = (b.aux as i32).checked_add(d).and_then(|o| self.slot_at[(b.aux >> 32) as usize].checked_add(o)) {
+                    if let Some(o) = (b.aux as i32).checked_add(d).and_then(|o| self.slot_at[(b.aux >> 32) as usize].checked_add(o)).filter(|o| fits_disp(*o as i64)) {
                         return ix.map_or(Mem::base(Reg::RSP, o), |i| Mem::base_index(Reg::RSP, i, scale as u8, o));
                     }
                 }

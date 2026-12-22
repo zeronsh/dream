@@ -113,3 +113,44 @@ fn frame_sizes_include_the_return_address() {
     let sizes: Vec<u32> = compile_all(&m, Cpu::baseline(), 0).iter().flatten().map(|c| c.frame_size).collect();
     assert_eq!(sizes, [8, 72]);
 }
+
+#[test]
+fn parts_of_wide_vectors_beyond_the_largest_displacement() {
+    let bytes = 64 * 3;
+    let text = format!(
+        "func @f(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i64 {}
+  v2 = blackbox v1
+  v3 = addr v0 + v2 * 1 + 0
+  v4 = load.i64 v0 + 0 align 8
+  v5 = iconst.i64 1
+  v6 = and v4, v5
+  v7 = iconst.i64 268435455
+  v8 = add v6, v7
+  v9 = addr v3 + v8 * 8 + 0
+  v10 = load.i64x8 v9 + 0 align 8
+  v14 = add v6, v7
+  v11 = addr v3 + v14 * 8 + 0
+  v12 = add v10, v10
+  store v12, v11 + 64 align 8
+  v13 = iconst.i64 0
+  ret v13
+}}
+",
+        -268435455i64 * 8
+    );
+    let m = parse_module(&text).unwrap();
+    for odd in [0u64, 1] {
+        let mut words: Vec<u64> = (0..bytes / 8).map(|i| i * 0x0123_4567_89ab).collect();
+        words[0] = odd;
+        let mut expected = words.clone();
+        (0..8).for_each(|k| expected[8 + odd as usize + k] = words[odd as usize + k] * 2);
+        for cpu in runnable() {
+            let mut mem: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let result = execute_on(cpu, &m, FuncId(0), &mut mem);
+            assert!(matches!(result, dream_interp::diff::Native::Returned(0)), "{}: {result:?}", cpu.name);
+            assert_eq!(mem, expected.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>(), "{}", cpu.name);
+        }
+    }
+}

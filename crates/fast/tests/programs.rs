@@ -753,3 +753,108 @@ b5(v24: i64):
 ",
     );
 }
+
+#[test]
+fn pieces_around_the_largest_displacement() {
+    let bodies = [
+        "  memcopy v9, v8, v11",
+        "  memmove v9, v8, v11",
+        "  memset v8, v13, v11",
+        "  v20 = memeq v8, v9, v11\n  store v20, v0 + 128 align 1",
+        "  v20 = load.i64x4 v8 + 0 align 1\n  store v20, v9 + 0 align 1",
+        "  v20 = iconst.i64 1234605616436508552\n  store v20, v8 + 5 align 1",
+    ];
+    for body in bodies {
+        for (far, count) in [(89478485i64, 24), (89478484, 120), (89478480, 64), (-89478485, 100), (44739242, 24), (44739243, 24)] {
+            let back = -(far * 24);
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 3
+  v3 = and v1, v2
+  v4 = iconst.i64 {back}
+  v5 = blackbox v4
+  v6 = addr v0 + v5 * 1 + 0
+  v10 = iconst.i64 {far}
+  v7 = add v3, v10
+  v8 = addr v6 + v7 * 24 + 0
+  v9 = addr v0 + v2 * 1 + 256
+  v11 = iconst.i64 {count}
+  v13 = iconst.i8 7
+{body}
+  v12 = load.i64 v9 + 8 align 1
+  ret v12
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
+fn frames_that_never_fit_trap_where_they_are_entered() {
+    let text = |n: i64| {
+        format!(
+            "func @huge(v0: i64, v1: ptr) -> i64, i64 fails i64 {{
+  slot s0 1200000000 align 8
+  slot s1 1200000000 align 32
+b0:
+  v2 = slotaddr s0+0
+  v3 = addr v2 + v0 * 8 + 0
+  store v0, v3 + 0 align 8
+  v4 = load.i64 v3 + 0 align 8
+  ret v4, v0
+}}
+func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = iconst.i64 {n}
+  v2 = iconst.i64 0
+  v3 = blackbox v1
+  v4 = cmp.eq v3, v2
+  br v4, b1, b2
+b1:
+  ret v3
+b2:
+  invoke @huge(v3, v0) ok b3 err b4
+b3(v5: i64, v6: i64):
+  ret v5
+b4(v7: i64):
+  ret v7
+}}
+"
+        )
+    };
+    assert_eq!(native(&text(0)), Native::Returned(0));
+    assert_eq!(native(&text(5)), Native::Trapped(Some(TrapCode::StackOverflow)));
+}
+
+#[test]
+fn slots_are_aligned_where_nothing_is_called() {
+    for (align, size) in [(8, 8), (16, 16), (16, 24), (16, 40), (32, 8)] {
+        for busy in [0usize, 14] {
+            let loads: String = (0..busy).map(|k| format!("  v{} = load.i64 v0 + {} align 8\n", 20 + k, k * 8)).collect();
+            let sums: String = (0..busy).map(|k| format!("  v{} = add v{}, v{}\n", 50 + k, if k == 0 { 9 } else { 49 + k }, 20 + k)).collect();
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{
+  slot s0 {size} align {align}
+  slot s1 8 align 8
+b0:
+{loads}  v1 = slotaddr s0+0
+  v2 = slotaddr s1+0
+  store v1, v2 + 0 align 8
+  store v2, v1 + 0 align 8
+  v3 = ptrtoint.i64 v1
+  v4 = blackbox v3
+  v5 = iconst.i64 {}
+  v9 = and v4, v5
+{sums}  store v9, v0 + 200 align 8
+  ret v{}
+}}
+",
+                align - 1,
+                if busy == 0 { 9 } else { 49 + busy }
+            ));
+        }
+    }
+}

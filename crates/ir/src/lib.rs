@@ -479,6 +479,21 @@ impl Inst {
 
 impl Function {
     pub const ENTRY: Block = Block(0);
+    pub const LARGEST_FRAME: u64 = (1 << 30) - (1 << 26);
+    pub fn frame_never_fits(&self) -> bool {
+        self.slots.iter().map(|s| s.size as u64 + (1 << s.align_log2)).sum::<u64>() > Self::LARGEST_FRAME
+    }
+    pub fn overflowing(&self) -> Function {
+        let mut f = Function { sig: self.sig.clone(), attrs: self.attrs.clone(), ..Function::default() };
+        let entry = &self.blocks[Self::ENTRY];
+        let b = f.add_block();
+        for &p in &entry.params {
+            f.add_param(b, self.ty(p));
+        }
+        f.blocks[b].term = Term::Trap(TrapCode::StackOverflow);
+        f.blocks[b].term_span = entry.term_span;
+        f
+    }
     #[inline]
     pub fn ty(&self, v: Value) -> Type {
         self.values[v].ty

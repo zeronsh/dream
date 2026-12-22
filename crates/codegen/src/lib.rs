@@ -45,6 +45,9 @@ thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
 const SHRINK_LIMIT: u32 = 6;
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
+    if f.frame_never_fits() {
+        return compile(m, id, &f.overflowing(), cx);
+    }
     let Selected { f: mf, fl, live, pressure } = select(m, f, cx);
     let wanted = spill::callee_saved_wanted(&mf, &pressure);
     let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
