@@ -1,0 +1,7 @@
+18
+no x
+0
+true
+Bin { op: Plus, args: [Var("x"), Num(13)] }
+false 18
+true

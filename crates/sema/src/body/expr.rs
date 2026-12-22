@@ -1189,9 +1189,11 @@ impl<'a> Fcx<'a> {
     }
     pub fn else_on(&mut self, v: ExprId, block: ast::ExprId, want: Ty, span: Span) -> ExprId {
         let mut t = self.shallow_ty(v);
+        let drops = want != NO && self.s.infer.shallow(want) == Ty::UNIT;
         if self.fails_of(v).is_some() {
-            let b = self.expr_to_or_diverge(block, t);
-            return self.push(ExprKind::ElseFail { value: v, block: b }, t, span);
+            let to = if drops { Ty::UNIT } else { t };
+            let b = self.expr_to_or_diverge(block, to);
+            return self.push(ExprKind::ElseFail { value: v, block: b }, to, span);
         }
         if matches!(t.kind(), TyKind::Infer(_)) {
             self.settle();
@@ -1201,12 +1203,16 @@ impl<'a> Fcx<'a> {
         let is_option = self.is_lang(t, l.option);
         if is_option || self.is_lang(t, l.result) {
             let TyKind::Adt(_, args) = t.kind() else { unreachable!() };
-            if want != NO && matches!(self.s.infer.shallow(args[0]).kind(), TyKind::Infer(_)) {
+            if want != NO && !drops && matches!(self.s.infer.shallow(args[0]).kind(), TyKind::Infer(_)) {
                 self.s.infer.unify(args[0], want);
             }
-            let b = self.expr_to_or_diverge(block, args[0]);
+            if drops && args[0].has(flags::INFER) {
+                self.dropped.push(args[0]);
+            }
+            let to = if drops { Ty::UNIT } else { args[0] };
+            let b = self.expr_to_or_diverge(block, to);
             let k = if is_option { ExprKind::ElseOption { value: v, block: b } } else { ExprKind::ElseResult { value: v, block: b } };
-            return self.push(k, args[0], span);
+            return self.push(k, to, span);
         }
         self.expr(block, NO);
         if t != Ty::ERROR {

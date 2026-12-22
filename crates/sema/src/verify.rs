@@ -474,6 +474,9 @@ impl Verifier<'_> {
                 self.expr(value);
                 self.failing(value);
                 let set = if let ExprKind::Call { fails, .. } = self.b.exprs[value].kind { fails } else { return };
+                if t != Ty::UNIT {
+                    self.same(value, t, "a handled call");
+                }
                 self.arms(arms, set, t);
             }
             ExprKind::CatchResult { value, arms } => {
@@ -486,15 +489,16 @@ impl Verifier<'_> {
                 self.failing(value);
                 self.expr(block);
                 if t != Ty::UNIT {
+                    self.same(value, t, "a handled call");
                     self.same(block, t, "an `else` block");
                 }
             }
             ExprKind::ElseOption { value, block } | ExprKind::ElseResult { value, block } => {
                 self.expr(value);
                 self.expr(block);
-                let name = if matches!(x.kind, ExprKind::ElseOption { .. }) { sym::OPTION } else { sym::RESULT_TYPE };
-                self.inside(value, name, 0, t);
                 if t != Ty::UNIT {
+                    let name = if matches!(x.kind, ExprKind::ElseOption { .. }) { sym::OPTION } else { sym::RESULT_TYPE };
+                    self.inside(value, name, 0, t);
                     self.same(block, t, "an `else` block");
                 }
             }

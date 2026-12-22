@@ -1,0 +1,70 @@
+service Log { fn line(text: str)
+    fn level() -> i32 }
+
+struct Console { prefix: str }
+impl Log for Console {
+    fn line(self, text: str)
+        needs Out
+    { Out.println("{self.prefix}{text}") }
+    fn level(self) -> i32 { 1 }
+}
+struct Memory { lines: mut Vec<String>
+    count: i32 = 0 }
+impl Log for Memory {
+    fn line(mut self, text: str)
+        needs Alloc
+    { self.lines.push(text.to_string())
+        self.count += 1 }
+    fn level(self) -> i32 { self.count }
+}
+
+fn work(n: i32)
+    needs Log
+{
+    for i in 0..n { Log.line("step {i}") }
+}
+
+enum Bad { Odd(i32) }
+
+fn check(n: i32) -> i32
+    fails Bad
+{ if n % 2 == 1 { fail Odd(n) }
+    n / 2 }
+
+fn retry<T>(times: i32, f: fn(i32) -> T) -> Vec<T>
+    needs Alloc
+{
+    var out: Vec<T> = []
+    for i in 0..times { out.push(f(i)) }
+    out
+}
+
+fn halves() -> Vec<i32>
+    needs Alloc
+    fails Bad
+{ retry(4, |i| check(i * 2)?)? }
+
+fn odd_one() -> Vec<i32>
+    needs Alloc
+    fails Bad
+{ retry(4, |i| check(i)?)? }
+
+fn main()
+    needs Out, Alloc
+{
+    provide Log = Console { prefix: "> " }
+    work(2)
+    var kept: Vec<String> = []
+    {
+        provide Log = Memory { lines: mut kept }
+        work(3)
+        Log.line("level {Log.level()}")
+    }
+    for k in kept { Log.line(k) }
+    let h = halves() else { [] }
+    Out.println("{h:?}")
+    odd_one() catch { Odd(n) => { Out.println("odd {n}")
+        [] } }
+    let r = try odd_one()
+    Out.println("{r is Err(Odd(1))}")
+}

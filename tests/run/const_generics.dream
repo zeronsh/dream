@@ -1,0 +1,55 @@
+struct Stack<T, const N: usize> { items: [Option<T>; N]
+    len: usize }
+impl<T: Copy, const N: usize> Stack<T, N> {
+    fn new() -> Stack<T, N> { Stack { items: [None; N], len: 0 } }
+    fn push(mut self, x: T) -> bool { if self.len == N { return false }
+        self.items[self.len] = Some(x)
+        self.len += 1
+        true }
+    fn pop(mut self) -> Option<T> { if self.len == 0 { return None }
+        self.len -= 1
+        self.items[self.len] }
+}
+
+enum List<T> { Nil
+    Cons { head: T, tail: Vec<List<T>> } }
+fn length<T>(l: List<T>) -> usize { match l { Nil => 0, Cons { tail, .. } => 1 + length(tail[0]) } }
+
+struct Counter<K> { seen: Vec<(K, u32)> }
+impl<K: Eq + Copy> Counter<K> {
+    fn new() -> Counter<K> { Counter { seen: [] } }
+    fn add(mut self, k: K)
+        needs Alloc
+    {
+        for (key, n) in mut self.seen { if key == k { n += 1
+            return } }
+        self.seen.push((k, 1))
+    }
+    fn count(self, k: K) -> u32 { for (key, n) in self.seen { if key == k { return n } }
+        0 }
+}
+
+fn map2<A, B, C>(a: Option<A>, b: Option<B>, f: fn(A, B) -> C) -> Option<C> { match (a, b) { (Some(x), Some(y)) => Some(f(x, y)), _ => None } }
+fn dot<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 { var s = 0.0
+    for i in 0..N { s += a[i] * b[i] }
+    s }
+
+fn main()
+    needs Out, Alloc
+{
+    var s: Stack<i32, 2> = Stack.new()
+    Out.println("{s.push(1)} {s.push(2)} {s.push(3)} {s.pop():?} {s.pop():?} {s.pop():?}")
+    let l: List<i32> = Cons { head: 1, tail: [Cons { head: 2, tail: [Nil] }] }
+    Out.println("{length(l)}")
+    var c = Counter.new()
+    for w in ["a", "b", "a"] { c.add(w) }
+    Out.println("{c.count("a")} {c.count("b")} {c.count("z")}")
+    Out.println("{map2(Some(2), Some(0.5), |a, b| a as f64 * b):?} {map2(Some(1), None, |a, b: i32| a + b) is None}")
+    Out.println("{dot([1, 2, 3], [4, 5, 6])}")
+    var grid = [[0; 3]; 2]
+    grid[1][2] = 7
+    for mut row in mut grid { row[0] += 1 }
+    Out.println("{grid:?}")
+    let t = ((1, "x"), [true, false])
+    Out.println("{t.0.1} {t.1[0]} {t:?}")
+}

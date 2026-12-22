@@ -1,0 +1,73 @@
+use std.traits.{Add, Mul}
+
+trait Shape {
+    fn area(self) -> f64
+    fn name(self) -> str { "shape" }
+    fn describe(self) -> String
+        needs Alloc
+    { "{self.name()} of {self.area():.1}" }
+}
+
+struct Square { side: f64 }
+struct Disc { r: f64 }
+
+impl Shape for Square {
+    fn area(self) -> f64 { self.side * self.side }
+    fn name(self) -> str { "square" }
+}
+impl Shape for Disc {
+    fn area(self) -> f64 { 3.0 * self.r * self.r }
+}
+
+struct V2 { x: i32
+    y: i32 }
+impl Add<V2> for V2 { fn add(self, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } } }
+impl Mul<i32> for V2 { fn mul(self, k: i32) -> V2 { V2 { x: self.x * k, y: self.y * k } } }
+
+trait Container {
+    type Item
+    fn first(self) -> Option<Self.Item>
+    fn size(self) -> usize
+}
+impl Container for Vec<i32> {
+    type Item = i32
+    fn first(self) -> Option<i32> { if self.len == 0 { None } else { Some(self[0]) } }
+    fn size(self) -> usize { self.len }
+}
+
+fn twice<C: Container>(c: C) -> usize { c.size() * 2 }
+fn head_or<C: Container>(c: C, other: C.Item) -> C.Item where C.Item: Copy { c.first() else { other } }
+
+fn biggest<S: Shape>(xs: [S]) -> f64 {
+    var best = 0.0
+    for x in xs { if x.area() > best { best = x.area() } }
+    best
+}
+
+trait Monoid { fn zero() -> Self
+    fn plus(self, other: Self) -> Self }
+impl Monoid for i32 { fn zero() -> i32 { 0 }
+    fn plus(self, other: i32) -> i32 { self + other } }
+impl Monoid for str { fn zero() -> str { "" }
+    fn plus(self, other: str) -> str { if self.len >= other.len { self } else { other } } }
+impl<A: Monoid, B: Monoid> Monoid for (A, B) {
+    fn zero() -> (A, B) { (A.zero(), B.zero()) }
+    fn plus(self, other: (A, B)) -> (A, B) { (self.0.plus(other.0), self.1.plus(other.1)) }
+}
+fn concat<M: Monoid + Copy>(xs: [M]) -> M { var acc = M.zero()
+    for x in xs { acc = acc.plus(x) }
+    acc }
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println(Square { side: 2 }.describe())
+    Out.println(Disc { r: 2 }.describe())
+    let v = (V2 { x: 1, y: 2 } + V2 { x: 3, y: 4 }) * 2
+    Out.println("{v.x} {v.y}")
+    let xs: Vec<i32> = [5, 6]
+    Out.println("{twice(xs)} {head_or(xs, 9)} {xs.first() is Some(5)}")
+    Out.println("{biggest([Square { side: 1 }, Square { side: 3 }])}")
+    let (n, s) = concat([(1, "a"), (2, "bcd"), (3, "ef")])
+    Out.println("{n} {s}")
+}

@@ -21,7 +21,7 @@ impl<'a> Fcx<'a> {
         self.to_unit(v)
     }
     fn is_statement_like(&self, e: ast::ExprId) -> bool {
-        matches!(self.ast.exprs[e].kind, E::If { .. } | E::Match { .. } | E::Block { .. } | E::Catch { .. } | E::Loop { .. })
+        matches!(self.ast.exprs[e].kind, E::If { .. } | E::Match { .. } | E::Block { .. } | E::Catch { .. } | E::Else { .. } | E::Loop { .. })
     }
 
     pub fn block(&mut self, e: ast::ExprId, stmts: List<ast::Stmt>, tail: ast::ExprId, want: Ty, exact: bool, span: Span) -> ExprId {

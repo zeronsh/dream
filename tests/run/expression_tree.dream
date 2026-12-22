@@ -1,0 +1,79 @@
+@derive(Eq, Debug, Clone)
+enum Expr {
+    Num(i64)
+    Var(str)
+    Bin { op: Op, args: Vec<Expr> }
+}
+
+@derive(Eq, Debug, Clone)
+enum Op { Plus
+    Times }
+
+enum EvalError { Unbound { name: str }
+    Overflow }
+
+fn eval(e: Expr, vars: [(str, i64)]) -> i64
+    fails EvalError
+{
+    match e {
+        Num(n) => n
+        Var(name) => {
+            for (k, v) in vars { if k == name { return v } }
+            fail Unbound { name }
+        }
+        Bin { op, args } => {
+            var acc = match op { Plus => 0, Times => 1 }
+            for a in args {
+                let x = eval(a, vars)?
+                acc = match op {
+                    Plus => acc.checked_add(x) else { fail Overflow }
+                    Times => acc.checked_mul(x) else { fail Overflow }
+                }
+            }
+            acc
+        }
+    }
+}
+
+fn num(n: i64) -> Expr { Num(n) }
+
+fn simplify(move e: Expr) -> Expr
+    needs Alloc
+{
+    match move e {
+        Bin { op, args } => {
+            var out: Vec<Expr> = []
+            var known = if op is Plus { 0 } else { 1 }
+            for a in move args {
+                match simplify(move a) {
+                    Num(n) => { if op is Plus { known += n } else { known *= n } }
+                    other => out.push(move other)
+                }
+            }
+            if out.len == 0 { return num(known) }
+            out.push(num(known))
+            Bin { op: move op, args: move out }
+        }
+        other => other
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let e: Expr = Bin { op: Plus, args: [num(1), Var("x"), Bin { op: Times, args: [num(3), num(4)] }] }
+    Out.println("{eval(e, [("x", 5)]) else { -1 }}")
+    let r = eval(e, []) catch {
+        Unbound { name } => { Out.println("no {name}")
+            0 }
+        Overflow => 1
+    }
+    Out.println("{r}")
+    let c = e.clone()
+    Out.println("{c == e}")
+    let s = simplify(move c)
+    Out.println("{s:?}")
+    Out.println("{s == e} {eval(s, [("x", 5)]) else { -1 }}")
+    let big: Expr = Bin { op: Times, args: [num(9_000_000_000_000), num(9_000_000_000_000)] }
+    Out.println("{try eval(big, []) is Err(Overflow)}")
+}

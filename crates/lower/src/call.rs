@@ -815,9 +815,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let end = self.b.join(Self::merge_args(l));
         let (join, scope) = self.push_catch(value);
         let (sl, sd) = self.caught(scope);
-        let p = self.failing(value, d, scope);
+        let p = self.failing(value, if l.ty == Ty::UNIT { None } else { d }, scope);
         self.scopes.pop();
-        self.deliver(end, p, l, d);
+        self.deliver_success(end, p, l, l, d);
         let v = self.b.seal(join);
         if !self.b.dead() {
             let p = sd.map_or(Place::Val(v), Place::Mem);

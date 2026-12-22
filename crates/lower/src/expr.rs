@@ -69,6 +69,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
+    pub fn deliver_success(&mut self, j: JoinId, p: Place, from: Lay, l: Lay, dst: Option<Addr>) {
+        if l.ty != Ty::UNIT {
+            self.deliver(j, p, from, dst);
+        } else if !self.b.dead() {
+            self.b.goto(j, &[]);
+        }
+    }
     pub fn merge_args(l: Lay) -> usize {
         if l.ssa { l.n() } else { 0 }
     }
@@ -364,7 +371,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.switch_variant(p, vl, &[(0, ok)], Some(err));
                 self.b.seal(ok);
                 let (v, vfl) = self.variant_field(p, vl, 0, 0);
-                self.deliver(end, v, vfl, d);
+                self.deliver_success(end, v, vfl, l, d);
                 self.b.seal(err);
                 let (ep, el) = self.variant_field(p, vl, 1, 0);
                 let r = self.match_arms(ep, el, arms, l, d, true);
@@ -375,9 +382,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let d = self.error_dst(l, dst);
                 let end = self.b.join(Self::merge_args(l));
                 let (join, scope) = self.push_catch(value);
-                let p = self.failing(value, d, scope);
+                let p = self.failing(value, if l.ty == Ty::UNIT { None } else { d }, scope);
                 self.scopes.pop();
-                self.deliver(end, p, l, d);
+                self.deliver_success(end, p, l, l, d);
                 self.b.seal(join);
                 let p = self.eval(block, d);
                 self.deliver(end, p, l, d);
@@ -426,7 +433,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.switch_variant(p, vl, &[(good, ok)], Some(bad));
         self.b.seal(ok);
         let (v, vfl) = self.variant_field(p, vl, good, 0);
-        self.deliver(end, v, vfl, d);
+        self.deliver_success(end, v, vfl, l, d);
         self.b.seal(bad);
         let r = self.eval(block, d);
         self.deliver(end, r, l, d);
