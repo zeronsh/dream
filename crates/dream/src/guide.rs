@@ -170,6 +170,19 @@ Tasks of `Io` run on one thread and switch only where they wait. `Io.both` runs 
 the others, which then fail with `Cancelled` where they wait. `par_map`, `par_each` and `par_change` of lists use all cores; their closures may not change captured variables.", [
         ("Io.within(millis(5))", "None: the time was up"),
     ]),
+    topic!("durable", "files that survive a power failure, journals, tests in a made up world", "\
+A write reaches the disk with `Fs.sync(file)`; a new, renamed or removed name with `Fs.sync_folder(folder)`. `Fs.replace(path, bytes)` changes a small file whole or not at
+all and needs no sync after it; `Fs.write_synced(file, parts)` appends and syncs. Inside of tasks these pause only the task. `Journal` puts the records of all tasks that wait
+into one write and one sync. After a sync that failed nothing written since the last one can be trusted, also if the next sync succeeds: start again from what the disk has.
+A program that was only stopped leaves data that is not synced yet: sync what was read before relying on it.
+`sim.each_seed` runs a test many times; the seed decides which task runs next, time, delays and what the disk keeps. After a power failure each sector of 512 bytes holds any
+version written since the last sync, sizes and names likewise; `Guarantees.{EXT4, XFS, APFS}` keep more, the default is what POSIX promises. `world.net()` loses, repeats and
+delays, `net.cut(a, b)` parts two hosts, `world.machine(net, ip)` is a disk and a host that lose power together. `dream test --seeds 100000 FILE` tries more seeds, `--seed` runs the one that
+failed again. Everything in such a test must come from the world: `world.tasks()`, `world.disk()`, `world.random()`, `world.clock()`.", [
+        ("if line.len < 9", "torn: a sector of the line was not written"),
+        ("Fs.cut(file", "what was not whole goes away before anything is added"),
+        ("journal.append(record(n)", "returns when it is on the disk"),
+    ]),
     Topic {
         name: "debugging",
         title: "panics, traces, tests, undefined behaviour, shrinking a program",

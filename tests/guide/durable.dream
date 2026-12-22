@@ -1,0 +1,91 @@
+use std.checksum.crc32c
+use std.journal.Journal
+use std.os.{IoError, MemFs}
+use std.sim
+use std.task.{Cancelled, TaskIo}
+use std.time.millis
+
+fn record(n: u64) -> String
+    needs Alloc
+{
+    let text: String = "{n}"
+    "{crc32c(text.bytes()):08x} {text}\n"
+}
+
+fn number(line: [u8]) -> Option<u64> {
+    if line.len < 9 || line[..8].to_int<u32>(16)? != crc32c(line[9..]) { return None }
+    line[9..].to_int<u64>(10)
+}
+
+fn load(path: str) -> (Vec<u64>, u64)
+    needs Alloc, Fs
+    fails IoError
+{
+    let file = Fs.open(path, Append)?
+    defer Fs.close(move file)
+    let bytes = Fs.load(path)?
+    var numbers: Vec<u64> = []
+    var good = 0usize
+    while bytes[good..].find(b'\n') is Some(len) && number(bytes[good..good + len]) is Some(n) {
+        numbers.push(n)
+        good += len + 1
+    }
+    Fs.cut(file, good as u64)?
+    Fs.sync(file)?
+    Fs.sync_folder(".")?
+    (move numbers, good as u64)
+}
+
+fn add_forever(journal: Journal, first: u64, mut confirmed: Vec<u64>)
+    needs Alloc, Fs, Io
+    fails IoError
+{
+    for n in first.. {
+        journal.append(record(n).bytes())?
+        confirmed.push(n)
+    }
+}
+
+fn live(first: u64, mut a: Vec<u64>, mut b: Vec<u64>)
+    needs Alloc, Fs, Io
+    fails IoError, Cancelled
+{
+    let (numbers, end) = load("numbers")?
+    for n in a { expect numbers.contains(n) }
+    for n in b { expect numbers.contains(n) }
+    let journal = Journal.over(Fs.open("numbers", ReadWrite)?, end)
+    let ended = try Io.both(
+        || add_forever(journal, first, mut a)?,
+        || add_forever(journal, first + 1000, mut b)?
+    )
+    journal.close()?
+    ended?
+}
+
+test "what was confirmed is there after the power failed" {
+    sim.each_seed(200, |world| {
+        provide Alloc = Arena.new(65536)
+        provide Io = world.tasks()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        var (a, b): (Vec<u64>, Vec<u64>) = ([], [])
+        for life in 0..3u64 {
+            sim.until_power_fails(disk, millis(20), || live(life * 2000, mut a, mut b)?)?
+        }
+    })
+}
+
+fn main()
+    needs Alloc, Out
+    fails IoError
+{
+    provide Fs = MemFs {}
+    provide Io = TaskIo.with_fake_time()
+    Fs.write_text("numbers", "{record(7)}{record(8)}0000")?
+    let (numbers, end) = load("numbers")?
+    Out.println("{numbers:?} {end}")
+    let journal = Journal.over(Fs.open("numbers", ReadWrite)?, end)
+    let added = try journal.append(record(9).bytes())
+    journal.close()?
+    Out.println("{load("numbers")?.0:?} {added?}")
+}
