@@ -1,0 +1,360 @@
+use std.address.{Address, Ip}
+use std.net.{Net, OsNet, Post, Socket}
+use std.os.{Fs, IoError, OsFs, OsProc}
+use std.rand.system_random
+use std.time.{Duration, millis, seconds}
+
+pub const ADDRESS: u16 = 1
+pub const ALIAS: u16 = 5
+pub const ADDRESS_V6: u16 = 28
+const LONGEST_NAME: usize = 253
+const MOST_LINKS: u32 = 64
+const MOST_ALIASES: u32 = 16
+const LARGEST_REPLY: usize = 4096
+
+pub enum Failure {
+    NoSuchName
+    BadName
+    Unanswered
+}
+
+pub enum Reply {
+    Found(Vec<Ip>)
+    Missing
+    Refused
+    Shortened
+    Unrelated
+}
+
+pub fn is_name(name: str) -> bool {
+    let whole = name.strip_suffix('.').or(name)
+    if whole.len == 0 || whole.len > LONGEST_NAME { return false }
+    for label in whole.split('.') {
+        if label.len == 0 || label.len > 63 { return false }
+        for b in label.bytes() {
+            let fits = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'-' || b == b'_'
+            if !fits { return false }
+        }
+    }
+    true
+}
+
+fn push_u16(mut out: Vec<u8>, value: u16)
+    needs Alloc
+{
+    out.push((value >> 8) as u8)
+    out.push(value as u8)
+}
+
+pub fn encode_question(id: u16, name: str, kind: u16) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = Vec.with_capacity(name.len + 18)
+    push_u16(mut out, id)
+    for word in [0x100u16, 1, 0, 0, 0] { push_u16(mut out, word) }
+    for label in name.strip_suffix('.').or(name).split('.') {
+        out.push(label.len as u8)
+        out.extend(label.bytes())
+    }
+    out.push(0)
+    push_u16(mut out, kind)
+    push_u16(mut out, 1)
+    out
+}
+
+fn u16_at(bytes: [u8], at: usize) -> Option<u16> {
+    if at >= bytes.len || bytes.len - at < 2 { return None }
+    Some((bytes[at] as u16) << 8 | bytes[at + 1] as u16)
+}
+
+fn lower(b: u8) -> u8 {
+    if b >= b'A' && b <= b'Z' { b + 32 } else { b }
+}
+
+fn read_name(bytes: [u8], start: usize, mut into: Vec<u8>) -> Option<usize>
+    needs Alloc
+{
+    into.clear()
+    var at = start
+    var after: Option<usize> = None
+    var links = 0u32
+    loop {
+        if at >= bytes.len { return None }
+        let size = bytes[at] as usize
+        if size >= 192 {
+            let target = u16_at(bytes, at)? & 0x3fff
+            if after is None { after = Some(at + 2) }
+            links += 1
+            if links > MOST_LINKS { return None }
+            at = target as usize
+            continue
+        }
+        if size >= 64 { return None }
+        if size == 0 { return Some(after.or(at + 1)) }
+        if bytes.len - at <= size || into.len + size + 1 > LONGEST_NAME + 1 { return None }
+        for b in bytes[at + 1..at + 1 + size] { into.push(lower(b)) }
+        into.push(b'.')
+        at += size + 1
+    }
+}
+
+fn same_name(read: [u8], name: str) -> bool {
+    let whole = name.strip_suffix('.').or(name)
+    if read.len != whole.len + 1 { return false }
+    for i in 0..whole.len {
+        if read[i] != lower(whole.bytes()[i]) { return false }
+    }
+    true
+}
+
+struct Entry {
+    owner: Vec<u8>
+    kind: u16
+    alias: Vec<u8>
+    ip: Option<Ip>
+}
+
+fn read_entries(bytes: [u8], start: usize, count: u16) -> Option<Vec<Entry>>
+    needs Alloc
+{
+    var entries: Vec<Entry> = []
+    var at = start
+    for _ in 0..count {
+        var entry = Entry { owner: [], kind: 0, alias: [], ip: None }
+        at = read_name(bytes, at, mut entry.owner)?
+        entry.kind = u16_at(bytes, at)?
+        let size = u16_at(bytes, at + 8)? as usize
+        let data = at + 10
+        if bytes.len - data < size { return None }
+        if u16_at(bytes, at + 2)? == 1 {
+            if entry.kind == ADDRESS && size == 4 {
+                entry.ip = Some(V4([bytes[data], bytes[data + 1], bytes[data + 2], bytes[data + 3]]))
+            } else if entry.kind == ADDRESS_V6 && size == 16 {
+                var ip = [0u8; 16]
+                ip.copy_from(bytes[data..data + 16])
+                entry.ip = Some(V6(ip))
+            } else if entry.kind == ALIAS {
+                read_name(bytes, data, mut entry.alias)?
+            }
+            entries.push(move entry)
+        }
+        at = data + size
+    }
+    Some(move entries)
+}
+
+fn follow(entries: [Entry], name: str, kind: u16) -> Vec<Ip>
+    needs Alloc
+{
+    var found: Vec<Ip> = []
+    var wanted: Vec<u8> = []
+    for b in name.strip_suffix('.').or(name).bytes() { wanted.push(lower(b)) }
+    wanted.push(b'.')
+    for _ in 0..MOST_ALIASES {
+        for e in entries {
+            if e.kind == kind && e.owner == wanted && e.ip is Some(ip) { found.push(ip) }
+        }
+        if found.len > 0 { break }
+        var next: Option<usize> = None
+        for i in 0..entries.len {
+            if entries[i].kind == ALIAS && entries[i].owner == wanted { next = Some(i) }
+        }
+        let i = next else { break }
+        wanted = entries[i].alias.clone()
+    }
+    found
+}
+
+pub fn read_reply(bytes: [u8], id: u16, name: str, kind: u16) -> Reply
+    needs Alloc
+{
+    if bytes.len < 12 || u16_at(bytes, 0) != Some(id) { return Unrelated }
+    let flags = u16_at(bytes, 2) else { return Unrelated }
+    if flags & 0x8000 == 0 || flags & 0x7800 != 0 || u16_at(bytes, 4) != Some(1) { return Unrelated }
+    var asked: Vec<u8> = []
+    let after = read_name(bytes, 12, mut asked) else { return Unrelated }
+    if !same_name(asked, name) || u16_at(bytes, after) != Some(kind) || u16_at(bytes, after + 2) != Some(1) { return Unrelated }
+    if flags & 0x200 != 0 { return Shortened }
+    match flags & 15 {
+        0 => {}
+        3 => return Missing
+        _ => return Refused
+    }
+    let count = u16_at(bytes, 6) else { return Refused }
+    let entries = read_entries(bytes, after + 4, count) else { return Refused }
+    Found(follow(entries, name, kind))
+}
+
+pub struct Resolver {
+    servers: Vec<Address>
+    hosts: String
+    search: Vec<String>
+    dots: usize = 1
+    attempts: usize = 2
+    wait: Duration = seconds(5)
+}
+
+fn small_file(path: str) -> String
+    needs Alloc
+{
+    provide Fs = OsFs {}
+    Fs.read_text(path) else { String.new() }
+}
+
+fn without_note(line: str) -> str {
+    let end = line.bytes().iter().position(|b| b == b'#' || b == b';') else { line.len }
+    line[..end]
+}
+
+fn host_address(hosts: str, name: str) -> Vec<Ip>
+    needs Alloc
+{
+    var found: Vec<Ip> = []
+    for line in hosts.lines() {
+        var words = without_note(line).words()
+        let ip = Ip.parse(words.next() else { continue }) else { continue }
+        for word in words {
+            if word.eq_ignore_case(name) && !found.contains(ip) { found.push(ip) }
+        }
+    }
+    found
+}
+
+impl Resolver {
+    pub fn read(settings: str, hosts: str, port: u16) -> Resolver
+        needs Alloc
+    {
+        Resolver.parse(small_file(settings), small_file(hosts), port)
+    }
+    pub fn parse(settings: str, hosts: str, port: u16) -> Resolver
+        needs Alloc
+    {
+        var r = Resolver { servers: [], hosts: hosts.to_string(), search: [] }
+        for line in settings.lines() {
+            var words = without_note(line).words()
+            match words.next() {
+                Some("nameserver") => {
+                    if words.next() is Some(word) && Ip.parse(word) is Some(ip) && r.servers.len < 3 { r.servers.push(Address { ip, port }) }
+                }
+                Some("search") | Some("domain") => {
+                    r.search.clear()
+                    for word in words {
+                        if is_name(word) { r.search.push(word.to_string()) }
+                    }
+                }
+                Some("options") => for word in words {
+                    let (key, value) = word.split_once(':') else { continue }
+                    let n = value.to_usize() else { continue }
+                    match key {
+                        "ndots" => r.dots = min(n, 15)
+                        "attempts" => r.attempts = max(min(n, 5), 1)
+                        "timeout" => r.wait = seconds(max(min(n, 30), 1) as i64)
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        if r.servers.len == 0 { r.servers.push(Address { ip: Ip.LOCAL, port }) }
+        r
+    }
+    pub fn lookup(self, name: str) -> Vec<Ip>
+        needs Net, Io, Alloc
+        fails IoError, Failure
+    {
+        if Ip.parse(name) is Some(ip) { return [ip] }
+        if !is_name(name) { fail BadName }
+        let plain = name.strip_suffix('.').or(name)
+        let known = host_address(self.hosts, plain)
+        if known.len > 0 { return known }
+        if plain.eq_ignore_case("localhost") || plain.to_lower().ends_with(".localhost") { return [Ip.LOCAL, Ip.LOCAL_V6] }
+        let is_whole = name.ends_with('.')
+        let looks_whole = is_whole || plain.count('.') >= self.dots
+        if looks_whole && self.answers(plain)? is Some(found) { return found }
+        if !is_whole {
+            for domain in self.search {
+                let longer: String = "{plain}.{domain}"
+                if is_name(longer) && self.answers(longer)? is Some(found) { return found }
+            }
+            if !looks_whole && self.answers(plain)? is Some(found) { return found }
+        }
+        fail NoSuchName
+    }
+    fn answers(self, name: str) -> Option<Vec<Ip>>
+        needs Net, Io, Alloc
+        fails IoError, Failure
+    {
+        let (v4, v6) = Io.both(|| try self.ask(name, ADDRESS), || try self.ask(name, ADDRESS_V6))
+        match (move v4, move v6) {
+            (Err(Cancelled), _) => fail IoError.Cancelled
+            (_, Err(Cancelled)) => fail IoError.Cancelled
+            (Ok(a), Ok(b)) => {
+                var all: Vec<Ip> = Vec.with_capacity(a.len + b.len)
+                all.extend(a)
+                all.extend(b)
+                if all.len > 0 { Some(move all) } else { None }
+            }
+            (Ok(a), Err(e)) => { if a.len > 0 { Some(move a) } else { fail e } }
+            (Err(e), Ok(b)) => { if b.len > 0 { Some(move b) } else { fail e } }
+            (Err(e), Err(_)) => fail e
+        }
+    }
+    fn ask(self, name: str, kind: u16) -> Vec<Ip>
+        needs Net, Io, Alloc
+        fails IoError, Failure
+    {
+        for _ in 0..self.attempts {
+            for server in self.servers {
+                var random = [0u8; 2]
+                system_random(mut random)
+                let id = (random[0] as u16) << 8 | random[1] as u16
+                let question = encode_question(id, name, kind)
+                match try Io.within(self.wait, || ask_server(server, question, id, name, kind)?) {
+                    Ok(Some(Found(ips))) => return ips
+                    Ok(Some(Missing)) => return []
+                    Err(Cancelled.Cancelled) => fail IoError.Cancelled
+                    Err(IoError.Cancelled) => fail IoError.Cancelled
+                    _ => {}
+                }
+            }
+        }
+        fail Unanswered
+    }
+}
+
+fn ask_server(server: Address, question: [u8], id: u16, name: str, kind: u16) -> Reply
+    needs Net, Alloc
+    fails IoError
+{
+    let post = Net.bind(Address { ip: if server.ip is V4(_) { Ip.ANY } else { Ip.ANY_V6 }, port: 0 })?
+    defer Net.unbind(move post)
+    Net.send(post, question, server)?
+    var block = [0u8; 4096]
+    loop {
+        let (n, from) = Net.receive(post, mut block)?
+        if from != server { continue }
+        match read_reply(block[..n], id, name, kind) {
+            Unrelated => {}
+            Shortened => return ask_over_stream(server, question, id, name, kind)?
+            reply => return reply
+        }
+    }
+}
+
+fn ask_over_stream(server: Address, question: [u8], id: u16, name: str, kind: u16) -> Reply
+    needs Net, Alloc
+    fails IoError
+{
+    let socket = Net.connect(server, seconds(5))?
+    defer Net.close(move socket)
+    var framed: Vec<u8> = Vec.with_capacity(question.len + 2)
+    push_u16(mut framed, question.len as u16)
+    framed.extend(question)
+    Net.write_all(socket, framed)?
+    var size = [0u8; 2]
+    Net.read_exact(socket, mut size)?
+    var reply: Vec<u8> = []
+    reply.resize((size[0] as usize) << 8 | size[1] as usize, 0)
+    Net.read_exact(socket, mut reply)?
+    read_reply(reply, id, name, kind)
+}

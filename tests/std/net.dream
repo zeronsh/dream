@@ -1,0 +1,302 @@
+use std.address.{Address, Ip}
+use std.fakenet.{FakeNet, Step, Weather}
+use std.net.{Listener, Net, OsNet, Socket}
+use std.os.{Fs, IoError, OsFs}
+use std.task.{Channel, SendError, TaskIo}
+use std.time.{Duration, millis, seconds}
+
+fn pattern(seed: usize, len: usize) -> Vec<u8>
+    needs Alloc
+{
+    var bytes: Vec<u8> = Vec.with_capacity(len)
+    for i in 0..len { bytes.push((i * 7 + i / 251 + seed) as u8) }
+    bytes
+}
+
+fn echo(move socket: Socket)
+    needs Net
+    fails IoError
+{
+    defer Net.close(move socket)
+    var block = [0u8; 4096]
+    loop {
+        let n = Net.read(socket, mut block)?
+        if n == 0 { break }
+        Net.write_all(socket, block[..n])?
+    }
+    Net.finish(socket)?
+}
+
+fn talk(to: Address, i: usize) -> bool
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let socket = Net.connect(to)?
+    defer Net.close(move socket)
+    let sent = pattern(i, i * i * 97 % 40000 + 1)
+    let (_, back) = Io.both(|| {
+        Net.write_all(socket, sent)?
+        Net.finish(socket)?
+    }, || {
+        var all: Vec<u8> = []
+        Net.read_to_end(socket, mut all, 1000000)?
+        all
+    })?
+    back == sent
+}
+
+fn pair(listener: Listener) -> (Socket, Socket)
+    needs Net
+    fails IoError
+{
+    let near = Net.connect(Net.listens_at(listener)?)?
+    let far = Net.accept(listener) catch { e => { Net.close(move near); fail e } }
+    (move near, move far)
+}
+
+fn exercise_streams(clients: usize)
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| {
+            Io.scope(|mut peers| {
+                for _ in 0..clients {
+                    let socket = Net.accept(listener)?
+                    peers.spawn(move { echo(move socket)? })
+                }
+            })?
+        })
+        let good = Io.map((0..clients).iter().collect(), 40, |i| talk(at, i)?)?
+        expect good.iter().all(|x| x)
+    })?
+}
+
+fn exercise_cancelling()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    expect Io.within(millis(2), || { let s = Net.accept(listener)?; Net.close(move s) })? is None
+    let (near, far) = pair(listener)?
+    defer Net.close(move near)
+    defer Net.close(move far)
+    expect Net.far(near)? == at && Net.near(near)? == Net.far(far)?
+    var block = [7u8; 64]
+    for round in 0..20u8 {
+        expect Io.within(millis(1), || Net.read(near, mut block)?)? is None
+        expect block == [7; 64]
+        Net.write_all(far, [round; 5])?
+        Io.sleep(millis(1))?
+        expect block == [7; 64]
+        var into = [0u8; 64]
+        Net.read_exact(near, mut into[..5])?
+        expect into[..5] == [round; 5]
+    }
+    let big = pattern(3, 30_000_000)
+    let stuck = Io.within(millis(20), || Net.write_all(near, big)?)?
+    expect stuck is None
+    let (_, got) = Io.both(|| Net.finish(near)?, || {
+        var all: Vec<u8> = []
+        Net.read_to_end(far, mut all, 40_000_000)?
+        all
+    })?
+    expect got.len < big.len && got == big[..got.len]
+    let waiting = Io.spawn(|| { var b = [0u8; 8]; Net.read(far, mut b)? })
+    expect Io.wait(move waiting)? == 0
+    let endless = Io.spawn(|| { var b = [0u8; 8]; Net.read(near, mut b)? })
+    Io.yield() else {}
+    Io.cancel(endless)
+    expect try Io.wait(move endless) is Err(IoError.Cancelled)
+}
+
+fn refused(at: Address, limit: Duration = seconds(30)) -> IoError
+    needs Net
+{
+    let socket = Net.connect(at, limit) catch { e => return e }
+    Net.close(move socket)
+    IoError.AlreadyExists
+}
+
+fn exercise_errors()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    let at = Net.listens_at(listener) else { panic("no address") }
+    let second = try Net.listen(at)
+    match move second {
+        Ok(other) => { Net.unlisten(move other); expect false }
+        Err(e) => { expect e is AddressInUse }
+    }
+    let (near, far) = pair(listener) else { panic("no connection") }
+    Net.unlisten(move listener)
+    defer Net.close(move near)
+    expect refused(at) is ConnectionRefused
+    Net.write_all(near, b"unread") else { expect false }
+    Io.sleep(millis(5)) else {}
+    Net.close(move far)
+    Io.sleep(millis(5))?
+    var b = [0u8; 8]
+    expect try Net.read(near, mut b) is Err(ConnectionReset)
+    expect try Net.write_all(near, [1; 100000]) is Err(_)
+}
+
+fn exercise_posts()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let a = Net.bind(Address.local(0))?
+    defer Net.unbind(move a)
+    let b = Net.bind(Address.local(0))?
+    defer Net.unbind(move b)
+    let to = Net.bound_at(b)?
+    var into = [0u8; 100]
+    for i in 0..50 {
+        let text: String = "datagram {i}"
+        let (_, (n, from)) = Io.both(|| Net.send(a, "datagram {i}".bytes(), to)?, || Net.receive(b, mut into)?)?
+        expect into[..n] == text.bytes() && from == Net.bound_at(a)?
+    }
+    Net.send(a, [1; 200], to)?
+    expect try Net.receive(b, mut into) is Err(IoError.Other(90))
+    Net.send(a, [], to)?
+    expect Net.receive(b, mut into)?.0 == 0
+    expect Io.within(millis(1), || Net.receive(b, mut into)?)? is None
+}
+
+fn exercise_formatted_text()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    Io.each((0..20usize).iter(), 20, |i| {
+        let (near, far) = pair(listener)?
+        defer Net.close(move near)
+        defer Net.close(move far)
+        for k in 0..20 {
+            Net.write_all(near, "task {i} says {k} and {i * k}\n".bytes())?
+            Io.yield()?
+        }
+        Net.finish(near)?
+        var all: Vec<u8> = []
+        Net.read_to_end(far, mut all, 100000)?
+        var lines = str.from_utf8(all).unwrap().lines()
+        for k in 0..20 {
+            let line: view String = lines.next().unwrap()
+            let words: Vec<str> = line.split(' ').collect()
+            expect words[3].to_i64() == Some(k)
+        }
+    })?
+}
+
+fn exercise_all()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    exercise_streams(60)?
+    exercise_cancelling()?
+    exercise_errors()?
+    exercise_posts()?
+}
+
+fn open_files() -> usize
+    needs Alloc
+{
+    provide Fs = OsFs {}
+    let names = Fs.entries("/proc/self/fd") else { return 0 }
+    names.len
+}
+
+test "the network of the system over its queue of operations" {
+    let before = open_files()
+    {
+        provide Io = TaskIo.new()
+        provide Net = OsNet {}
+        exercise_all()?
+    }
+    expect open_files() == before
+}
+
+test "the network of the system over epoll" {
+    let before = open_files()
+    {
+        provide Io = TaskIo.on_epoll()
+        provide Net = OsNet {}
+        exercise_all()?
+    }
+    expect open_files() == before
+}
+
+test "text formatted in place survives other tasks" {
+    {
+        provide Io = TaskIo.new()
+        provide Net = OsNet {}
+        exercise_formatted_text()?
+    }
+    provide Io = TaskIo.on_epoll()
+    provide Net = OsNet {}
+    exercise_formatted_text()?
+}
+
+test "schedulers of both kinds share sockets" {
+    provide Io = TaskIo.on_epoll()
+    provide Net = OsNet {}
+    for _ in 0..3 {
+        exercise_errors()?
+        provide Io = TaskIo.new()
+        provide Net = OsNet {}
+        exercise_errors()?
+        exercise_cancelling()?
+    }
+    exercise_streams(10)?
+}
+
+test "a network that is made up" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    exercise_all()?
+    exercise_formatted_text()?
+    expect net.open_sockets() == 0
+}
+
+test "a slow network that cuts everything into pieces" {
+    for seed in 0..10u64 {
+        provide Io = TaskIo.with_fake_time()
+        let net = FakeNet.new(Weather { delay: Duration { nanos: 300_000 }, jitter: Duration { nanos: 300_000 }, random_sizes: true, largest_read: 700, largest_write: 900, room: 3000, seed })
+        provide Net = net.handler()
+        exercise_streams(30)?
+        exercise_errors()?
+        expect net.open_sockets() == 0
+    }
+}
+
+test "failures happen when they are asked for" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new(Weather { delay: seconds(1) })
+    provide Net = net.handler()
+    let start = Io.now()
+    let listener = Net.listen(Address.local(80))?
+    expect refused(Address.local(80), millis(500)) is TimedOut
+    net.fail_at(Step.Connecting, 1, IoError.Unreachable)
+    let (near, far) = pair(listener)?
+    expect Io.now().since(start) == millis(2500)
+    expect refused(Address.local(80)) is Unreachable
+    net.cut_after(10)
+    expect try Net.write_all(near, [1; 100]) is Err(ConnectionReset)
+    var b = [0u8; 4]
+    expect try Net.read(far, mut b) is Err(ConnectionReset)
+    net.add_name("example.org", Ip.V4([10, 0, 0, 1]))
+    expect Net.lookup("Example.org")? == [Ip.V4([10, 0, 0, 1])] && try Net.lookup("example.com") is Err(NotFound)
+    Net.close(move near)
+    Net.close(move far)
+    Net.unlisten(move listener)
+    expect net.open_sockets() == 0
+}

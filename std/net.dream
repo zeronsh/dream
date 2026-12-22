@@ -1,0 +1,367 @@
+use std.address.{Address, Ip}
+use std.dns.{Failure, Resolver}
+use std.intrinsics.{addr_of, addr_of_mut, slice_ptr, syscall}
+use std.os.IoError
+use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
+use std.sync.Confined
+use std.task.{forget_fd, perform}
+use std.time.{Duration, seconds}
+
+const SYS_CLOSE: usize = 3
+const SYS_SOCKET: usize = 41
+const SYS_SHUTDOWN: usize = 48
+const SYS_BIND: usize = 49
+const SYS_LISTEN: usize = 50
+const SYS_GETSOCKNAME: usize = 51
+const SYS_GETPEERNAME: usize = 52
+const SYS_SETSOCKOPT: usize = 54
+
+const STREAM: usize = 0o2000001
+const DATAGRAMS: usize = 0o2000002
+const CLOSE_ON_EXEC: u32 = 0o2000000
+const NO_SIGNAL: u32 = 0x4000
+const LEVEL_SOCKET: usize = 1
+const LEVEL_TCP: usize = 6
+const REUSE_ADDRESS: usize = 2
+const REUSE_PORT: usize = 15
+const NO_DELAY: usize = 1
+const TRUNCATED: u64 = 0x20
+const ABORTED: isize = -103
+
+@sealed
+pub linear struct Socket {
+    fd: i32
+    thread: Confined = Confined {}
+}
+
+@sealed
+pub linear struct Listener {
+    fd: i32
+    thread: Confined = Confined {}
+}
+
+@sealed
+pub linear struct Post {
+    fd: i32
+    thread: Confined = Confined {}
+}
+
+@lang("Net")
+pub service Net {
+    fn listen(at: Address, shared: bool = false) -> Listener
+        fails IoError
+    fn accept(listener: Listener) -> Socket
+        fails IoError
+    fn connect(to: Address, limit: Duration = seconds(30)) -> Socket
+        fails IoError
+    fn read(socket: Socket, mut into: [u8]) -> usize
+        fails IoError
+        ensures result <= into.len
+    fn write(socket: Socket, bytes: [u8]) -> usize
+        fails IoError
+        ensures result <= bytes.len
+    fn finish(socket: Socket)
+        fails IoError
+    fn close(move socket: Socket)
+    fn unlisten(move listener: Listener)
+    fn bind(at: Address) -> Post
+        fails IoError
+    fn send(post: Post, bytes: [u8], to: Address)
+        fails IoError
+    fn receive(post: Post, mut into: [u8]) -> (usize, Address)
+        fails IoError
+        ensures result.0 <= into.len
+    fn unbind(move post: Post)
+    fn listens_at(listener: Listener) -> Address
+        fails IoError
+    fn bound_at(post: Post) -> Address
+        fails IoError
+    fn near(socket: Socket) -> Address
+        fails IoError
+    fn far(socket: Socket) -> Address
+        fails IoError
+    fn lookup(name: str) -> Vec<Ip>
+        needs Alloc
+        fails IoError
+
+    @internal
+    fn only_fills() -> bool { false }
+    fn write_all(socket: Socket, bytes: [u8])
+        fails IoError
+    {
+        var at = 0usize
+        while at < bytes.len {
+            let n = Net.write(socket, bytes[at..])?
+            if n == 0 { fail BrokenPipe }
+            at += n
+        }
+    }
+    fn read_exact(socket: Socket, mut into: [u8])
+        fails IoError
+    {
+        var at = 0usize
+        while at < into.len {
+            let n = Net.read(socket, mut into[at..])?
+            if n == 0 { fail UnexpectedEnd }
+            at += n
+        }
+    }
+    fn read_to_end(socket: Socket, mut into: Vec<u8>, most: usize)
+        needs Alloc
+        fails IoError
+    {
+        let start = into.len
+        loop {
+            if into.capacity() - into.len < 512 { into.reserve(max(into.len, 4096)) }
+            if !Net.only_fills() { into.spare_slice().fill(0) }
+            let n = Net.read(socket, mut into.spare_slice())?
+            if n == 0 { return }
+            into.set_len(into.len + n)
+            if into.len - start > most { fail NoSpace }
+        }
+    }
+    fn dial(host: str, port: u16, limit: Duration = seconds(30)) -> Socket
+        needs Alloc
+        fails IoError
+    {
+        if Ip.parse(host) is Some(ip) { return Net.connect(Address { ip, port }, limit)? }
+        var problem = IoError.NotFound
+        for ip in Net.lookup(host)? {
+            match try Net.connect(Address { ip, port }, limit) {
+                Ok(socket) => return move socket
+                Err(Cancelled) => fail IoError.Cancelled
+                Err(e) => problem = e
+            }
+        }
+        fail problem
+    }
+}
+
+pub struct OsNet {
+    settings: str = "/etc/resolv.conf"
+    hosts: str = "/etc/hosts"
+    name_port: u16 = 53
+}
+
+struct Name {
+    words: [u64; 4]
+    len: usize
+}
+
+fn encode(a: Address) -> Name {
+    let port = (a.port >> 8 | a.port << 8) as u64 << 16
+    match a.ip {
+        V4(b) => Name { words: [2 | port | (word_of(b) as u64) << 32, 0, 0, 0], len: 16 }
+        V6(b) => {
+            let first = (word_of([b[0], b[1], b[2], b[3]]) as u64) | (word_of([b[4], b[5], b[6], b[7]]) as u64) << 32
+            let second = (word_of([b[8], b[9], b[10], b[11]]) as u64) | (word_of([b[12], b[13], b[14], b[15]]) as u64) << 32
+            Name { words: [10 | port, first, second, 0], len: 28 }
+        }
+    }
+}
+
+fn word_of(b: [u8; 4]) -> u32 {
+    b[0] as u32 | (b[1] as u32) << 8 | (b[2] as u32) << 16 | (b[3] as u32) << 24
+}
+
+fn decode(words: [u64; 4]) -> Address {
+    let port = (words[0] >> 16) as u16
+    let port = port >> 8 | port << 8
+    if words[0] as u16 == 2 {
+        let w = words[0] >> 32
+        return Address { ip: V4([w as u8, (w >> 8) as u8, (w >> 16) as u8, (w >> 24) as u8]), port }
+    }
+    var bytes = [0u8; 16]
+    for i in 0..16usize { bytes[i] = (words[1 + i / 8] >> (i % 8 * 8) as u32) as u8 }
+    Address { ip: V6(bytes), port }
+}
+
+fn checked(result: isize) -> usize
+    fails IoError
+{
+    if result < 0 { fail IoError.from_errno(-result as i32) }
+    result as usize
+}
+
+fn family(a: Address) -> usize {
+    if a.ip is V4(_) { 2 } else { 10 }
+}
+
+fn set(fd: usize, level: usize, option: usize) {
+    let on = [1u32]
+    syscall(SYS_SETSOCKOPT, fd, level, option, slice_ptr(on).address(), 4, 0)
+}
+
+fn end(fd: i32) {
+    forget_fd(fd)
+    syscall(SYS_CLOSE, fd as usize, 0, 0, 0, 0, 0)
+}
+
+fn end_on_failure(fd: usize, result: isize)
+    fails IoError
+{
+    if result < 0 {
+        end(fd as i32)
+        fail IoError.from_errno(-result as i32)
+    }
+}
+
+fn name_at(number: usize, fd: i32) -> Address
+    fails IoError
+{
+    var words = [0u64; 4]
+    var len = [32u32]
+    checked(syscall(number, fd as usize, addr_of_mut(mut words).address(), addr_of_mut(mut len).address(), 0, 0, 0))?
+    decode(words)
+}
+
+@root
+impl Net for OsNet {
+    fn only_fills(self) -> bool { true }
+    fn listen(self, at: Address, shared: bool) -> Listener
+        fails IoError
+    {
+        let fd = checked(syscall(SYS_SOCKET, family(at), STREAM, 0, 0, 0, 0))?
+        set(fd, LEVEL_SOCKET, REUSE_ADDRESS)
+        if shared { set(fd, LEVEL_SOCKET, REUSE_PORT) }
+        set(fd, LEVEL_TCP, NO_DELAY)
+        let name = encode(at)
+        end_on_failure(fd, syscall(SYS_BIND, fd, slice_ptr(name.words).address(), name.len, 0, 0, 0))?
+        end_on_failure(fd, syscall(SYS_LISTEN, fd, 4096, 0, 0, 0, 0))?
+        Listener { fd: fd as i32 }
+    }
+    fn accept(self, listener: Listener) -> Socket
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        loop {
+            let result = perform(Request { code: ACCEPT, fd: listener.fd, flags: CLOSE_ON_EXEC })
+            if result != ABORTED { return Socket { fd: checked(result)? as i32 } }
+        }
+    }
+    fn connect(self, to: Address, limit: Duration) -> Socket
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        let fd = checked(syscall(SYS_SOCKET, family(to), STREAM, 0, 0, 0, 0))?
+        set(fd, LEVEL_TCP, NO_DELAY)
+        let name = encode(to)
+        let outcome = try Io.within(limit, || {
+            let result = perform(Request { code: CONNECT, fd: fd as i32, at: slice_ptr(name.words).address(), extra: name.len })
+            if result == -125 { fail Cancelled }
+            result
+        })
+        end_on_failure(fd, match outcome {
+            Ok(Some(result)) => result
+            Ok(None) => -110
+            Err(_) => -125
+        })?
+        Socket { fd: fd as i32 }
+    }
+    @inline
+    fn read(self, socket: Socket, mut into: [u8]) -> usize
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        if into.len == 0 { return 0 }
+        let n = checked(perform(Request { code: RECEIVE, fd: socket.fd, at: slice_ptr(into).address(), len: min(into.len, 0x7fff_f000), hint: 1 }))?
+        assert n <= into.len
+        n
+    }
+    @inline
+    fn write(self, socket: Socket, bytes: [u8]) -> usize
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        if bytes.len == 0 { return 0 }
+        let n = checked(perform(Request { code: SEND, fd: socket.fd, at: slice_ptr(bytes).address(), len: min(bytes.len, 0x7fff_f000), flags: NO_SIGNAL }))?
+        assert n <= bytes.len
+        n
+    }
+    fn finish(self, socket: Socket)
+        fails IoError
+    {
+        checked(syscall(SYS_SHUTDOWN, socket.fd as usize, 1, 0, 0, 0, 0))?
+    }
+    fn close(self, move socket: Socket) {
+        let Socket { fd, .. } = move socket
+        end(fd)
+    }
+    fn unlisten(self, move listener: Listener) {
+        let Listener { fd, .. } = move listener
+        end(fd)
+    }
+    fn bind(self, at: Address) -> Post
+        fails IoError
+    {
+        let fd = checked(syscall(SYS_SOCKET, family(at), DATAGRAMS, 0, 0, 0, 0))?
+        let name = encode(at)
+        end_on_failure(fd, syscall(SYS_BIND, fd, slice_ptr(name.words).address(), name.len, 0, 0, 0))?
+        Post { fd: fd as i32 }
+    }
+    fn send(self, post: Post, bytes: [u8], to: Address)
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        let name = encode(to)
+        let part = [slice_ptr(bytes).address(), bytes.len]
+        let message = [slice_ptr(name.words).address(), name.len, slice_ptr(part).address(), 1, 0, 0, 0]
+        checked(perform(Request { code: SEND_MESSAGE, fd: post.fd, at: slice_ptr(message).address(), len: 1, payload: part[0], flags: NO_SIGNAL }))?
+    }
+    fn receive(self, post: Post, mut into: [u8]) -> (usize, Address)
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        var words = [0u64; 4]
+        let part = [slice_ptr(into).address(), into.len]
+        var message = [addr_of_mut(mut words).address(), 32, slice_ptr(part).address(), 1, 0, 0, 0]
+        let at = addr_of_mut(mut message).cast<u64>()
+        let n = checked(perform(Request { code: RECEIVE_MESSAGE, fd: post.fd, at: at.address(), len: 1 }))?
+        if at.add(6).load() & TRUNCATED != 0 { fail Other(90) }
+        assert n <= into.len
+        (n, decode(addr_of(words).load()))
+    }
+    fn unbind(self, move post: Post) {
+        let Post { fd, .. } = move post
+        end(fd)
+    }
+    fn listens_at(self, listener: Listener) -> Address
+        fails IoError
+    {
+        name_at(SYS_GETSOCKNAME, listener.fd)?
+    }
+    fn bound_at(self, post: Post) -> Address
+        fails IoError
+    {
+        name_at(SYS_GETSOCKNAME, post.fd)?
+    }
+    fn near(self, socket: Socket) -> Address
+        fails IoError
+    {
+        name_at(SYS_GETSOCKNAME, socket.fd)?
+    }
+    fn far(self, socket: Socket) -> Address
+        fails IoError
+    {
+        name_at(SYS_GETPEERNAME, socket.fd)?
+    }
+    fn lookup(self, name: str) -> Vec<Ip>
+        needs Io, Alloc
+        fails IoError
+    {
+        provide Net = OsNet {}
+        let resolver = Resolver.read(self.settings, self.hosts, self.name_port)
+        resolver.lookup(name) catch {
+            Failure.NoSuchName => fail NotFound
+            Failure.BadName => fail NotFound
+            Failure.Unanswered => fail TimedOut
+            e @ IoError => fail e
+        }
+    }
+}

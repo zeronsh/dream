@@ -1,0 +1,220 @@
+use std.intrinsics.{addr_of_mut, atomic_load, atomic_store, int_to_ptr, ptr_set, slice_ptr, syscall}
+use std.rt.unmap_memory
+
+const SYS_CLOSE: usize = 3
+const SYS_MMAP: usize = 9
+const SYS_RING_SETUP: usize = 425
+const SYS_RING_ENTER: usize = 426
+
+const ENTRIES: u32 = 1024
+const COMPLETIONS: u32 = 8192
+const SETUP_FLAGS: u32 = 0x3208
+const SHARED_POPULATED: usize = 0x8001
+const WAITS: usize = 1
+const WAITS_WITH_LIMIT: usize = 9
+const TASKS_PENDING: u32 = 1
+const COMPLETIONS_PENDING: u32 = 2
+const QUIET: u32 = 64
+const NO_FD: i32 = -1
+
+pub const POLL: u32 = 6
+pub const SEND_MESSAGE: u32 = 9
+pub const RECEIVE_MESSAGE: u32 = 10
+pub const ACCEPT: u32 = 13
+pub const CANCEL: u32 = 14
+pub const CONNECT: u32 = 16
+pub const SEND: u32 = 26
+pub const RECEIVE: u32 = 27
+
+pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
+
+pub struct Request {
+    code: u32
+    fd: i32
+    at: usize = 0
+    len: usize = 0
+    extra: usize = 0
+    payload: usize = 0
+    flags: u32 = 0
+    hint: u32 = 0
+}
+
+pub struct Completion {
+    owner: usize
+    result: i32
+}
+
+pub struct Ring {
+    fd: usize = 0
+    queues: usize = 0
+    queues_size: usize = 0
+    entries: usize = 0
+    entries_size: usize = 0
+    completions: usize = 0
+    taken: ptr<u32> = int_to_ptr(0)
+    filled: ptr<u32> = int_to_ptr(0)
+    flags: ptr<u32> = int_to_ptr(0)
+    seen: ptr<u32> = int_to_ptr(0)
+    posted: ptr<u32> = int_to_ptr(0)
+    entry_mask: u32 = 0
+    completion_mask: u32 = 0
+    tail: u32 = 0
+    head: u32 = 0
+}
+
+fn map_queue(fd: usize, size: usize, offset: usize) -> usize {
+    let at = syscall(SYS_MMAP, 0, size, 3, SHARED_POPULATED, fd, offset)
+    if at < 0 && at > -4096 { 0 } else { at as usize }
+}
+
+impl Ring {
+    pub fn open(mut self) -> bool {
+        var parameters = [0u32; 30]
+        parameters[1] = COMPLETIONS
+        parameters[2] = SETUP_FLAGS
+        let fd = syscall(SYS_RING_SETUP, ENTRIES as usize, addr_of_mut(mut parameters).address(), 0, 0, 0, 0)
+        if fd < 0 { return false }
+        let p = parameters
+        self.fd = fd as usize
+        self.queues_size = max(p[16] as usize + p[0] as usize * 4, p[25] as usize + p[1] as usize * 16)
+        self.entries_size = p[0] as usize * 64
+        self.queues = map_queue(self.fd, self.queues_size, 0)
+        self.entries = map_queue(self.fd, self.entries_size, 0x1000_0000)
+        if self.queues == 0 || self.entries == 0 {
+            self.close()
+            return false
+        }
+        let word = |offset| int_to_ptr<u32>(self.queues + p[offset] as usize)
+        let (taken, filled, flags, seen, posted) = (word(10), word(11), word(14), word(20), word(21))
+        let (entry_mask, completion_mask) = (word(12).load(), word(22).load())
+        let slots = word(16)
+        for i in 0..p[0] { slots.add(i as usize).store(i) }
+        self.taken = taken
+        self.filled = filled
+        self.flags = flags
+        self.seen = seen
+        self.posted = posted
+        self.entry_mask = entry_mask
+        self.completion_mask = completion_mask
+        self.completions = self.queues + p[25] as usize
+        true
+    }
+    pub fn close(mut self) {
+        if self.entries != 0 { unmap_memory(self.entries, self.entries_size) }
+        if self.queues != 0 { unmap_memory(self.queues, self.queues_size) }
+        syscall(SYS_CLOSE, self.fd, 0, 0, 0, 0, 0)
+        self.entries = 0
+        self.queues = 0
+    }
+    fn waiting_entries(self) -> u32 {
+        self.tail -% atomic_load(self.taken)
+    }
+    pub fn submit(mut self, request: Request, owner: usize) {
+        while self.waiting_entries() > self.entry_mask { self.enter(0, 0) }
+        let entry = int_to_ptr<u64>(self.entries + (self.tail & self.entry_mask) as usize * 64)
+        ptr_set(entry.cast<u8>(), 0, 64)
+        let quiet = if owner == 0 { QUIET } else { 0 }
+        entry.store(request.code as u64 | (quiet << 8) as u64 | (request.hint << 16) as u64 | (request.fd as u32 as u64) << 32)
+        entry.add(1).store(request.extra as u64)
+        entry.add(2).store(request.at as u64)
+        entry.add(3).store(request.len as u32 as u64 | (request.flags as u64) << 32)
+        entry.add(4).store(owner as u64)
+        self.tail = self.tail +% 1
+        atomic_store(self.filled, self.tail)
+    }
+    pub fn cancel(mut self, owner: usize) {
+        self.submit(Request { code: CANCEL, fd: NO_FD, at: owner }, 0)
+    }
+    @inline
+    pub fn next(mut self) -> Option<Completion> {
+        if self.head == atomic_load(self.posted) { return None }
+        let at = int_to_ptr<u64>(self.completions + (self.head & self.completion_mask) as usize * 16)
+        let found = Completion { owner: at.load() as usize, result: at.add(1).load() as u32 as i32 }
+        self.head = self.head +% 1
+        atomic_store(self.seen, self.head)
+        Some(found)
+    }
+    pub fn exchange(mut self, limit: u64) {
+        let arrived = self.head != atomic_load(self.posted)
+        if limit != 0 && !arrived {
+            self.enter(1, limit)
+        } else if self.waiting_entries() != 0 || atomic_load(self.flags) & (TASKS_PENDING | COMPLETIONS_PENDING) != 0 {
+            self.enter(0, 0)
+        }
+    }
+    fn enter(mut self, wanted: usize, limit: u64) {
+        let timeout = [limit / 1_000_000_000, limit % 1_000_000_000]
+        let bounded = wanted > 0 && limit != FOREVER
+        let argument = [0u64, 0, if bounded { slice_ptr(timeout).address() as u64 } else { 0 }]
+        let result = if bounded {
+            syscall(SYS_RING_ENTER, self.fd, self.waiting_entries() as usize, wanted, WAITS_WITH_LIMIT, slice_ptr(argument).address(), 24)
+        } else {
+            syscall(SYS_RING_ENTER, self.fd, self.waiting_entries() as usize, wanted, WAITS, 0, 8)
+        }
+        let expected = result >= 0 || result == -4 || result == -62 || result == -11 || result == -16
+        if !expected { panic("the system stopped serving its queue of operations (error {-result})") }
+    }
+}
+
+fn numbers_of(request: Request) -> [usize; 7] {
+    let fd = request.fd as usize
+    let flags = request.flags as usize
+    match request.code {
+        RECEIVE => [45, fd, request.at, request.len, flags | 0x40, 0, 0]
+        SEND => [44, fd, request.at, request.len, flags | 0x40, 0, 0]
+        RECEIVE_MESSAGE => [47, fd, request.at, flags | 0x40, 0, 0, 0]
+        SEND_MESSAGE => [46, fd, request.at, flags | 0x40, 0, 0, 0]
+        ACCEPT => [288, fd, request.at, request.extra, flags, 0, 0]
+        CONNECT => [42, fd, request.at, request.extra, 0, 0, 0]
+        _ => panic("an operation without a system call")
+    }
+}
+
+impl Request {
+    pub fn attempt(self) -> isize {
+        let n = numbers_of(self)
+        loop {
+            let result = syscall(n[0], n[1], n[2], n[3], n[4], n[5], n[6])
+            if result != -4 { return result }
+        }
+    }
+    pub fn may_block(self) -> bool {
+        self.code == ACCEPT || self.code == CONNECT
+    }
+    pub fn leaves_nothing(self, count: usize) -> bool {
+        (self.code == RECEIVE || self.code == SEND) && count < self.len
+    }
+    pub fn writes(self) -> bool {
+        self.code == SEND || self.code == SEND_MESSAGE || self.code == CONNECT
+    }
+}
+
+test "operations come back with their owner and their result" {
+    var ring = Ring {}
+    if !ring.open() { return }
+    var ends = [0i32; 2]
+    syscall(53, 1, 1, 0, addr_of_mut(mut ends).address(), 0, 0)
+    var into = [0u8; 8]
+    ring.submit(Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 }, 64)
+    ring.exchange(1_000_000)
+    expect ring.next() is None
+    let text = b"hello"
+    ring.submit(Request { code: SEND, fd: ends[1], at: slice_ptr(text).address(), len: 5 }, 128)
+    var results = [0i32; 2]
+    while results[0] == 0 || results[1] == 0 {
+        ring.exchange(FOREVER)
+        while ring.next() is Some(c) { results[c.owner / 64 - 1] = c.result }
+    }
+    expect results == [5, 5] && into[..5] == text
+    ring.submit(Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 }, 64)
+    ring.exchange(0)
+    ring.cancel(64)
+    var outcome = 0
+    while outcome == 0 {
+        ring.exchange(FOREVER)
+        while ring.next() is Some(c) { outcome = c.result }
+    }
+    expect outcome == -125
+    ring.close()
+    for fd in ends { syscall(SYS_CLOSE, fd as usize, 0, 0, 0, 0, 0) }
+}

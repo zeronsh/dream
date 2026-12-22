@@ -251,7 +251,8 @@ fn tests_pass(path: &Path) -> Verdict {
 fn std_modules() {
     let ledger = repository().join("std/dream.assume");
     let recorded = std::fs::read_to_string(&ledger).unwrap();
-    summarize("modules of std", &cases("std", "dream", false), tests_pass);
+    let modules = [cases("std", "dream", false), cases("tests/std", "dream", false)].concat();
+    summarize("modules of std", &modules, tests_pass);
     assert_eq!(recorded, std::fs::read_to_string(&ledger).unwrap(), "running the tests of std changed its ledger");
 }
 

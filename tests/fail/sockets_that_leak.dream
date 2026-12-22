@@ -1,0 +1,51 @@
+use std.address.Address
+
+fn forgotten()
+    needs Net
+    fails IoError
+{
+    let socket = Net.connect(Address.local(80))?
+    Net.write_all(socket, b"hello")?
+}
+
+fn lost_on_failure()
+    needs Net
+    fails IoError
+{
+    let socket = Net.connect(Address.local(80))?
+    Net.write_all(socket, b"hello")?
+    Net.close(move socket)
+}
+
+fn listening()
+    needs Net
+    fails IoError
+{
+    let listener = Net.listen(Address.local(0))?
+    let peer = Net.accept(listener)?
+    Net.close(move peer)
+}
+
+fn used_after()
+    needs Net
+    fails IoError
+{
+    let socket = Net.connect(Address.local(80))?
+    Net.close(move socket)
+    Net.write_all(socket, b"hello")?
+}
+
+fn given_away()
+    needs Net, Io
+    fails IoError
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    Io.scope(|mut tasks| {
+        let peer = Net.accept(listener)?
+        tasks.spawn(|| Net.write_all(peer, b"hello")?)
+    })?
+}
+
+
+fn main() {}

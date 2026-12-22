@@ -1,0 +1,203 @@
+use std.fmt.{Debug, Display, Fmt}
+
+@derive(Eq, Ord, Hash)
+pub enum Ip {
+    V4([u8; 4])
+    V6([u8; 16])
+}
+
+@derive(Eq, Ord, Hash)
+pub struct Address {
+    ip: Ip
+    port: u16
+}
+
+impl Ip {
+    pub const LOCAL: Ip = Ip.V4([127, 0, 0, 1])
+    pub const ANY: Ip = Ip.V4([0, 0, 0, 0])
+    pub const LOCAL_V6: Ip = Ip.V6([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+    pub const ANY_V6: Ip = Ip.V6([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+
+    pub fn parse(text: str) -> Option<Ip> {
+        if text.contains(':') { Some(V6(parse_v6(text)?)) } else { Some(V4(parse_v4(text)?)) }
+    }
+    pub fn is_loopback(self) -> bool {
+        match self {
+            V4(b) => b[0] == 127
+            V6(b) => b == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        }
+    }
+}
+
+fn parse_v4(text: str) -> Option<[u8; 4]> {
+    var bytes = [0u8; 4]
+    var count = 0usize
+    for part in text.split('.') {
+        let digits = part.bytes()
+        if count == 4 || digits.len == 0 || digits.len > 3 || digits.len > 1 && digits[0] == b'0' { return None }
+        var value = 0u32
+        for d in digits {
+            if d < b'0' || d > b'9' { return None }
+            value = value * 10 + (d - b'0') as u32
+        }
+        if value > 255 { return None }
+        bytes[count] = value as u8
+        count += 1
+    }
+    if count == 4 { Some(bytes) } else { None }
+}
+
+fn hex_group(part: str) -> Option<u16> {
+    if part.len == 0 || part.len > 4 { return None }
+    var value = 0u32
+    for d in part.bytes() {
+        let digit = match d {
+            b'0'..=b'9' => d - b'0'
+            b'a'..=b'f' => d - b'a' + 10
+            b'A'..=b'F' => d - b'A' + 10
+            _ => return None
+        }
+        value = value << 4 | digit as u32
+    }
+    Some(value as u16)
+}
+
+fn read_groups(text: str, mut into: [u16; 8], ends: bool) -> Option<usize> {
+    if text.len == 0 { return Some(0) }
+    var count = 0usize
+    var rest = text
+    loop {
+        let (part, after) = match rest.split_once(':') {
+            Some((a, b)) => (a, Some(b))
+            None => (rest, None)
+        }
+        if part.contains('.') {
+            if after is Some(_) || !ends || count > 6 { return None }
+            let v4 = parse_v4(part)?
+            into[count] = (v4[0] as u16) << 8 | v4[1] as u16
+            into[count + 1] = (v4[2] as u16) << 8 | v4[3] as u16
+            return Some(count + 2)
+        }
+        if count > 7 { return None }
+        into[count] = hex_group(part)?
+        count += 1
+        match after {
+            Some(more) => rest = more
+            None => return Some(count)
+        }
+    }
+}
+
+fn parse_v6(text: str) -> Option<[u8; 16]> {
+    var groups = [0u16; 8]
+    match text.split_once("::") {
+        Some((before, after)) => {
+            if after.contains("::") { return None }
+            var tail = [0u16; 8]
+            let first = read_groups(before, mut groups, false)?
+            let last = read_groups(after, mut tail, true)?
+            if first + last > 7 { return None }
+            for i in 0..last { groups[8 - last + i] = tail[i] }
+        }
+        None => if read_groups(text, mut groups, true)? != 8 { return None }
+    }
+    var bytes = [0u8; 16]
+    for i in 0..8usize {
+        bytes[i * 2] = (groups[i] >> 8) as u8
+        bytes[i * 2 + 1] = groups[i] as u8
+    }
+    Some(bytes)
+}
+
+fn longest_gap(groups: [u16; 8]) -> (usize, usize) {
+    var best = (0usize, 0usize)
+    var start = 0usize
+    for i in 0..8usize {
+        if groups[i] != 0 {
+            start = i + 1
+        } else if i + 1 - start > best.1 {
+            best = (start, i + 1 - start)
+        }
+    }
+    if best.1 > 1 { best } else { (8, 0) }
+}
+
+impl Display for Ip {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            V4(b) => out.write("{b[0]}.{b[1]}.{b[2]}.{b[3]}")
+            V6(b) => {
+                var groups = [0u16; 8]
+                for i in 0..8usize { groups[i] = (b[i * 2] as u16) << 8 | b[i * 2 + 1] as u16 }
+                if groups[..6] == [0, 0, 0, 0, 0, 0xffff] { return out.write("::ffff:{b[12]}.{b[13]}.{b[14]}.{b[15]}") }
+                let (gap, len) = longest_gap(groups)
+                var i = 0usize
+                while i < 8 {
+                    if i == gap {
+                        out.write("::")
+                        i += len
+                        continue
+                    }
+                    if i > 0 && i != gap + len { out.write(":") }
+                    out.write("{groups[i]:x}")
+                    i += 1
+                }
+            }
+        }
+    }
+}
+
+impl Debug for Ip { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+impl Address {
+    pub fn new(ip: Ip, port: u16) -> Address { Address { ip, port } }
+    pub fn local(port: u16) -> Address { Address { ip: Ip.LOCAL, port } }
+    pub fn parse(text: str) -> Option<Address> {
+        let (host, port) = split_port(text)?
+        Some(Address { ip: Ip.parse(host)?, port })
+    }
+}
+
+pub fn split_port(text: str) -> Option<(str, u16)> {
+    let (host, port) = if text.starts_with('[') {
+        text[1..].split_once("]:")?
+    } else {
+        let parts = text.rsplit_once(':')?
+        if parts.0.contains(':') { return None }
+        parts
+    }
+    if port.len == 0 || port.len > 5 || !port.bytes().iter().all(|d| d >= b'0' && d <= b'9') { return None }
+    Some((host, port.to_u16()?))
+}
+
+impl Display for Address {
+    fn fmt(self, mut out: Fmt) {
+        match self.ip {
+            V4(_) => out.write("{self.ip}:{self.port}")
+            V6(_) => out.write("[{self.ip}]:{self.port}")
+        }
+    }
+}
+
+impl Debug for Address { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+test "addresses are read and written" {
+    for text in ["0.0.0.0", "127.0.0.1", "255.255.255.255", "::", "::1", "1::", "2001:db8::1", "2001:db8:0:1:1:1:1:1", "fe80::1:0:0:1", "1:2:3:4:5:6:7:8", "::ffff:10.0.0.1"] {
+        expect Ip.parse(text) is Some(ip) && "{ip}" == text
+    }
+    expect "{Ip.parse("2001:0DB8:0:0:0:0:0:0001").unwrap()}" == "2001:db8::1"
+    expect "{Ip.parse("1:0:0:2:0:0:0:3").unwrap()}" == "1:0:0:2::3"
+    for text in ["", "1.2.3", "1.2.3.4.5", "1.2.3.256", "01.2.3.4", "1..2.3", "a.b.c.d", ":", ":::", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1::2::3", "12345::", "g::", "1:2:3:4:5:6:7::8:9", "::1.2.3.4:5", "1.2.3.4::", " ::1", "1:2:3:4:5:6:7:1.2.3.4"] {
+        expect Ip.parse(text) is None
+    }
+}
+
+test "addresses with ports" {
+    for text in ["127.0.0.1:80", "[::1]:65535", "[2001:db8::1]:0"] {
+        expect Address.parse(text) is Some(a) && "{a}" == text
+    }
+    for text in ["127.0.0.1", "127.0.0.1:", "127.0.0.1:65536", "::1:80", "[::1]", "[::1:80", "1.2.3.4:-1", "1.2.3.4:+1"] {
+        expect Address.parse(text) is None
+    }
+    expect split_port("example.org:443") == Some(("example.org", 443))
+}
