@@ -1,0 +1,333 @@
+use crate::file::{self, Commit, HEADER_SIZE, Segment};
+use dream_base::{FxHashSet, Hash128, Mapping};
+use std::fs::{File, OpenOptions};
+use std::io::{Result, Write};
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const SHARDS: usize = 16;
+const DEFAULT_LIMIT: u64 = 256 << 20;
+const NEW_SEGMENT_SHARE: u64 = 2;
+
+struct Snapshot {
+    file: File,
+    data: Mapping,
+    commit: Commit,
+    segments: Vec<Segment>,
+}
+
+impl Snapshot {
+    fn open(path: &Path, identity: Hash128) -> Option<Snapshot> {
+        Snapshot::load(OpenOptions::new().read(true).write(true).open(path).ok()?, identity)
+    }
+    fn load(file: File, identity: Hash128) -> Option<Snapshot> {
+        let len = file.metadata().ok()?.len();
+        let mut header = [0; 192];
+        file.read_exact_at(&mut header, 0).ok()?;
+        let commit = Commit::latest(&header, len, identity)?;
+        let data = Mapping::lazy(&file, commit.end as usize).ok()?;
+        let mut segments = vec![];
+        let mut at = commit.root;
+        while at != 0 {
+            let segment = Segment::open(&data, at)?;
+            at = segment.previous;
+            segments.push(segment);
+        }
+        Some(Snapshot { file, data, commit, segments })
+    }
+    fn find(&self, key: Hash128) -> Option<u64> {
+        self.segments.iter().find_map(|s| s.find(&self.data, key))
+    }
+    fn is_at(&self, path: &Path) -> bool {
+        let identity = |m: &std::fs::Metadata| (m.dev(), m.ino());
+        matches!((self.file.metadata(), std::fs::metadata(path)), (Ok(a), Ok(b)) if identity(&a) == identity(&b))
+    }
+}
+
+#[derive(Default)]
+struct Pending {
+    records: Vec<u8>,
+    entries: Vec<(Hash128, u64)>,
+    keys: FxHashSet<Hash128>,
+}
+
+pub struct Store {
+    path: PathBuf,
+    identity: Hash128,
+    limit: u64,
+    snapshot: Option<Snapshot>,
+    used: Vec<AtomicU64>,
+    pending: [Mutex<Pending>; SHARDS],
+}
+
+impl Store {
+    pub fn open(path: impl Into<PathBuf>, identity: Hash128) -> Store {
+        Store::with_limit(path, identity, DEFAULT_LIMIT)
+    }
+
+    pub fn with_limit(path: impl Into<PathBuf>, identity: Hash128, limit: u64) -> Store {
+        let path = path.into();
+        let snapshot = Snapshot::open(&path, identity);
+        let tracked = snapshot.as_ref().map_or(0, |s| if s.commit.end > limit / 2 { s.commit.end } else { 0 });
+        let used = (0..tracked.div_ceil(file::ALIGN * 64)).map(|_| AtomicU64::new(0)).collect();
+        Store { path, identity, limit, snapshot, used, pending: Default::default() }
+    }
+
+    pub fn get(&self, key: Hash128) -> Option<&[u8]> {
+        let s = self.snapshot.as_ref()?;
+        let at = s.find(key)?;
+        let unit = at / file::ALIGN;
+        if let Some(word) = self.used.get(unit as usize / 64) {
+            word.fetch_or(1 << (unit % 64), Ordering::Relaxed);
+        }
+        file::record(&s.data, at, key)
+    }
+
+    pub fn put(&self, key: Hash128, payload: &[u8]) {
+        let mut p = self.pending[key.1 as usize % SHARDS].lock().unwrap();
+        if p.keys.insert(key) {
+            let at = p.records.len() as u64;
+            file::append_record(&mut p.records, key, payload);
+            p.entries.push((key, at));
+        }
+    }
+
+    pub fn size(&self) -> u64 {
+        self.snapshot.as_ref().map_or(0, |s| s.commit.end)
+    }
+
+    pub fn commit(self) -> Result<()> {
+        let Store { path, identity, limit, snapshot, used, pending } = self;
+        let pending = pending.map(|p| p.into_inner().unwrap());
+        if pending.iter().all(|p| p.entries.is_empty()) {
+            return Ok(());
+        }
+        let Some(mut current) = snapshot else { return replace(&path, identity, None, &[], &pending, limit) };
+        current.file.lock()?;
+        if !current.is_at(&path) {
+            return Ok(());
+        }
+        let seen = current.commit;
+        let mut header = [0; 192];
+        current.file.read_exact_at(&mut header, 0)?;
+        if Commit::latest(&header, current.file.metadata()?.len(), identity) != Some(seen) {
+            match Snapshot::load(current.file.try_clone()?, identity) {
+                Some(newer) => current = newer,
+                None => return replace(&path, identity, None, &[], &pending, limit),
+            }
+        }
+        let added: u64 = pending.iter().map(|p| p.records.len() as u64).sum();
+        if current.commit.end + added > limit.max(current.commit.floor * 2) {
+            return replace(&path, identity, Some(&current), &used, &pending, limit);
+        }
+        append(&current, &pending)
+    }
+}
+
+fn append(current: &Snapshot, pending: &[Pending]) -> Result<()> {
+    let start = current.commit.end.next_multiple_of(file::ALIGN);
+    let mut out = Vec::with_capacity(pending.iter().map(|p| p.records.len()).sum());
+    let mut entries = vec![];
+    for p in pending {
+        let base = start + out.len() as u64;
+        out.extend(&p.records);
+        entries.extend(p.entries.iter().map(|(k, at)| (k.0, base + at)));
+    }
+    let mut previous = current.commit.root;
+    for s in &current.segments {
+        if s.count > entries.len() as u64 * NEW_SEGMENT_SHARE {
+            break;
+        }
+        entries.extend(s.entries(&current.data));
+        previous = s.previous;
+    }
+    let root = start + out.len() as u64;
+    Segment::append(&mut out, previous, &entries);
+    current.file.write_all_at(&out, start)?;
+    let commit = Commit { sequence: current.commit.sequence + 1, end: start + out.len() as u64, root, floor: current.commit.floor };
+    current.file.write_all_at(&commit.encode(), commit.slot())
+}
+
+fn replace(path: &Path, identity: Hash128, old: Option<&Snapshot>, used: &[AtomicU64], pending: &[Pending], limit: u64) -> Result<()> {
+    let mut out = vec![0; HEADER_SIZE as usize];
+    let mut entries = vec![];
+    let mut fresh = FxHashSet::default();
+    for p in pending {
+        let base = out.len() as u64;
+        out.extend(&p.records);
+        entries.extend(p.entries.iter().map(|(k, at)| (k.0, base + at)));
+        fresh.extend(p.keys.iter().copied());
+    }
+    if let Some(old) = old {
+        let was_used = |at: u64| {
+            let unit = at / file::ALIGN;
+            used.get(unit as usize / 64).is_some_and(|w| w.load(Ordering::Relaxed) >> (unit % 64) & 1 != 0)
+        };
+        let mut offsets: Vec<(bool, u64)> = old.segments.iter().flat_map(|s| s.entries(&old.data)).map(|(_, at)| (was_used(at), at)).collect();
+        offsets.sort_unstable_by(|a, b| b.cmp(a));
+        for (kept_always, at) in offsets {
+            let Some(key) = file::record_key(&old.data, at) else { continue };
+            let Some(payload) = file::record(&old.data, at, key) else { continue };
+            if !kept_always && out.len() as u64 + file::record_size(payload.len()) > limit / 2 {
+                break;
+            }
+            if fresh.insert(key) {
+                entries.push((key.0, out.len() as u64));
+                file::append_record(&mut out, key, payload);
+            }
+        }
+    }
+    let root = out.len() as u64;
+    Segment::append(&mut out, 0, &entries);
+    let end = out.len() as u64;
+    let header = file::new_header(identity, Commit { sequence: 1, end, root, floor: end });
+    out[..header.len()].copy_from_slice(&header);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temporary = path.with_extension(format!("{}.new", std::process::id()));
+    let mut file = File::create(&temporary)?;
+    file.write_all(&out)?;
+    std::fs::rename(&temporary, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dream_base::StableHasher;
+
+    fn key(i: u64) -> Hash128 {
+        let mut h = StableHasher::default();
+        h.u64(i);
+        h.finish()
+    }
+    fn payload(i: u64) -> Vec<u8> {
+        (0..i * 37 % 500).map(|j| (i * 31 + j) as u8).collect()
+    }
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Dir {
+            let dir = std::env::temp_dir().join(format!("dream-store-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Dir(dir)
+        }
+        fn open(&self) -> Store {
+            Store::open(self.0.join("store"), Hash128(1, 2))
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn keeps_records_across_many_commits() {
+        let dir = Dir::new("commits");
+        let mut next = 0;
+        for size in [1, 1000, 1, 1, 2, 300, 5, 1, 1, 1, 4000, 1] {
+            let s = dir.open();
+            assert!((0..next).all(|i| s.get(key(i)) == Some(&payload(i)[..])));
+            assert_eq!(s.get(key(next)), None);
+            (next..next + size).for_each(|i| s.put(key(i), &payload(i)));
+            next += size;
+            s.commit().unwrap();
+        }
+        let s = dir.open();
+        assert!((0..next).all(|i| s.get(key(i)) == Some(&payload(i)[..])));
+        assert!(s.snapshot.as_ref().unwrap().segments.len() < 6);
+    }
+
+    #[test]
+    fn concurrent_writers_lose_nothing_once_the_file_exists() {
+        let dir = Dir::new("concurrent");
+        let s = dir.open();
+        s.put(key(u64::MAX), b"first");
+        s.commit().unwrap();
+        std::thread::scope(|scope| {
+            for t in 0..8 {
+                let dir = &dir;
+                scope.spawn(move || {
+                    for round in 0..20 {
+                        let s = dir.open();
+                        let i = t * 100 + round;
+                        s.put(key(i), &payload(i));
+                        s.commit().unwrap();
+                    }
+                });
+            }
+        });
+        let s = dir.open();
+        assert!((0..8).all(|t| (0..20).all(|r| s.get(key(t * 100 + r)) == Some(&payload(t * 100 + r)[..]))));
+    }
+
+    #[test]
+    fn a_torn_write_falls_back_to_the_previous_commit() {
+        let dir = Dir::new("torn");
+        for i in 0..2 {
+            let s = dir.open();
+            s.put(key(i), &payload(i + 5));
+            s.commit().unwrap();
+        }
+        let path = dir.0.join("store");
+        let intact = std::fs::read(&path).unwrap();
+        for damaged in [vec![0u8; 40], vec![0xff; 40]] {
+            let mut bytes = intact.clone();
+            bytes[64..104].copy_from_slice(&damaged);
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(dir.open().get(key(0)), Some(&payload(5)[..]));
+            assert_eq!(dir.open().get(key(1)), None);
+        }
+        for cut in [0, 10, 4096, intact.len() - 1] {
+            std::fs::write(&path, &intact[..cut]).unwrap();
+            let s = dir.open();
+            assert_eq!(s.get(key(1)), None);
+            s.put(key(9), b"works again");
+            s.commit().unwrap();
+            assert_eq!(dir.open().get(key(9)), Some(&b"works again"[..]));
+        }
+        for at in (4096..intact.len()).step_by(3) {
+            let mut bytes = intact.clone();
+            bytes[at] ^= 0x40;
+            std::fs::write(&path, &bytes).unwrap();
+            let s = dir.open();
+            for i in 0..2 {
+                assert!(s.get(key(i)).is_none_or(|p| p == payload(i + 5)));
+            }
+        }
+    }
+
+    #[test]
+    fn another_compiler_starts_afresh() {
+        let dir = Dir::new("identity");
+        let s = dir.open();
+        s.put(key(1), b"old");
+        s.commit().unwrap();
+        let s = Store::open(dir.0.join("store"), Hash128(1, 3));
+        assert_eq!(s.get(key(1)), None);
+        s.put(key(1), b"new");
+        s.commit().unwrap();
+        assert_eq!(Store::open(dir.0.join("store"), Hash128(1, 3)).get(key(1)), Some(&b"new"[..]));
+    }
+
+    #[test]
+    fn stays_within_its_size_and_keeps_what_is_used() {
+        let dir = Dir::new("collect");
+        let limit = 200_000;
+        for round in 0..200 {
+            let s = Store::with_limit(dir.0.join("store"), Hash128(1, 2), limit);
+            if round > 0 {
+                assert_eq!(s.get(key(7)), Some(&b"always used"[..]), "round {round}");
+            }
+            s.put(key(7), b"always used");
+            s.put(key(1000 + round), &[round as u8; 5000]);
+            s.commit().unwrap();
+            assert!(std::fs::metadata(dir.0.join("store")).unwrap().len() <= limit + 6000);
+        }
+        let s = Store::with_limit(dir.0.join("store"), Hash128(1, 2), limit);
+        assert_eq!(s.get(key(1199)), Some(&[199u8; 5000][..]));
+        assert_eq!(s.get(key(1000)), None);
+    }
+}

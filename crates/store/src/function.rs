@@ -1,0 +1,363 @@
+use crate::{Kind, key};
+use dream_base::{FxHashMap, Hash128, Span, StableHasher};
+use dream_ir::{Callee, FuncId, Function, GlobalId, Inst, Module, SigId, Sym, Term, TrapCode};
+use dream_x64::abi::RegSet;
+use dream_x64::obj::{Code, Reloc, RelocKind, RelocTarget};
+use std::hash::{Hash, Hasher};
+
+struct Words(StableHasher);
+impl Hasher for Words {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.bytes(bytes);
+    }
+    fn write_u8(&mut self, v: u8) {
+        self.0.u64(v as u64);
+    }
+    fn write_u16(&mut self, v: u16) {
+        self.0.u64(v as u64);
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.0.u64(v as u64);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0.u64(v);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.0.u64(v as u64);
+    }
+    fn write_isize(&mut self, v: isize) {
+        self.0.u64(v as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0.finish().0
+    }
+}
+
+struct Numbering<T> {
+    items: Vec<T>,
+    index: FxHashMap<T, u32>,
+    last: Option<(T, u32)>,
+}
+impl<T: Copy + Eq + Hash> Numbering<T> {
+    fn new() -> Self {
+        Numbering { items: vec![], index: FxHashMap::default(), last: None }
+    }
+    fn of(&mut self, item: T) -> (u32, bool) {
+        if let Some((_, n)) = self.last.filter(|l| l.0 == item) {
+            return (n, false);
+        }
+        let next = self.items.len() as u32;
+        let n = *self.index.entry(item).or_insert(next);
+        if n == next {
+            self.items.push(item);
+        }
+        self.last = Some((item, n));
+        (n, n == next)
+    }
+}
+
+pub struct FunctionKey {
+    pub key: Hash128,
+    spans: Numbering<Span>,
+    symbols: Numbering<Sym>,
+}
+
+struct Describe<'a, F> {
+    module: &'a Module,
+    callee_facts: F,
+    out: Words,
+    spans: Numbering<Span>,
+    symbols: Numbering<Sym>,
+}
+
+impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
+    fn span(&mut self, span: Span) {
+        let (n, fresh) = self.spans.of(span);
+        self.out.write_u64((n as u64) << 1 | (fresh && span.is_none()) as u64);
+    }
+    fn symbol(&mut self, sym: Sym) {
+        let (n, fresh) = self.symbols.of(sym);
+        self.out.write_u32(n);
+        if !fresh {
+            return;
+        }
+        match sym {
+            Sym::Func(f) => {
+                let d = &self.module.decls[f];
+                self.out.0.str(&d.name);
+                d.sig.hash(&mut self.out);
+                self.out.write_u64((self.callee_facts)(f));
+            }
+            Sym::Global(g) => {
+                let g = &self.module.globals[g];
+                self.out.0.str(&g.name);
+                self.out.write_u64((g.align_log2 as u64) << 1 | g.writable as u64);
+                self.out.0.u64(g.zeroed).bytes(&g.data);
+            }
+        }
+    }
+    fn callee(&mut self, callee: Callee) {
+        match callee {
+            Callee::Func(f) => self.symbol(Sym::Func(f)),
+            Callee::Indirect(v, s) => {
+                self.out.write_u32(v.0);
+                self.module.sigs[s].hash(&mut self.out);
+            }
+        }
+    }
+    fn inst(&mut self, op: Inst) {
+        const PLACEHOLDER: Callee = Callee::Indirect(dream_ir::Value(0), SigId(0));
+        match op {
+            Inst::GlobalAddr(g, offset) => {
+                Inst::GlobalAddr(GlobalId(0), offset).hash(&mut self.out);
+                self.symbol(Sym::Global(g));
+            }
+            Inst::FuncAddr(f) => {
+                Inst::FuncAddr(FuncId(0)).hash(&mut self.out);
+                self.symbol(Sym::Func(f));
+            }
+            Inst::Call(callee, args) => {
+                Inst::Call(PLACEHOLDER, args).hash(&mut self.out);
+                self.callee(callee);
+            }
+            op => op.hash(&mut self.out),
+        }
+    }
+    fn term(&mut self, term: Term) {
+        match term {
+            Term::Invoke { callee, args, ok, err } => {
+                self.out.write_u32(u32::MAX);
+                (args, ok, err).hash(&mut self.out);
+                self.callee(callee);
+            }
+            Term::TailCall(callee, args) => {
+                self.out.write_u32(u32::MAX - 1);
+                args.hash(&mut self.out);
+                self.callee(callee);
+            }
+            term => term.hash(&mut self.out),
+        }
+    }
+}
+
+impl FunctionKey {
+    pub fn new(module: &Module, f: &Function, configuration: u64, callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
+        let mut d = Describe { module, callee_facts, out: Words(StableHasher::default()), spans: Numbering::new(), symbols: Numbering::new() };
+        d.out.write_u64(configuration);
+        f.sig.hash(&mut d.out);
+        d.out.write_u64((f.attrs.inline as u64) << 8 | (f.attrs.pure_ as u64) | (f.attrs.cold as u64) << 1 | (f.attrs.task_entry as u64) << 2 | (f.attrs.export as u64) << 3);
+        for n in [f.blocks.len(), f.insts.len(), f.values.len(), f.cases.raw.len(), f.consts.len(), f.slots.len()] {
+            d.out.write_usize(n);
+        }
+        for (node, span) in f.insts.iter().zip(f.spans.iter()) {
+            d.inst(node.op);
+            d.out.write_u32(node.first.0);
+            d.span(*span);
+        }
+        for block in f.blocks.iter() {
+            d.out.write_u64((block.params.len() as u64) << 33 | (block.insts.len() as u64) << 1 | block.cold as u64);
+            block.params.iter().for_each(|v| d.out.write_u32(v.0));
+            block.insts.iter().for_each(|i| d.out.write_u32(i.0));
+            d.term(block.term);
+            d.span(block.term_span);
+        }
+        f.values.iter().for_each(|v| d.out.write_u8(v.ty.0));
+        f.vals.raw.iter().for_each(|v| d.out.write_u32(v.0));
+        f.cases.raw.iter().for_each(|c| c.hash(&mut d.out));
+        f.consts.iter().for_each(|c| d.out.write(c));
+        f.slots.iter().for_each(|s| d.out.write_u64((s.size as u64) << 8 | s.align_log2 as u64));
+        f.alias.iter().for_each(|a| d.out.write_u32(*a));
+        FunctionKey { key: key(Kind::Code, d.out.0.finish()), spans: d.spans, symbols: d.symbols }
+    }
+}
+
+fn put(out: &mut Vec<u8>, v: u32) {
+    out.extend(v.to_le_bytes());
+}
+
+fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>) -> Option<()> {
+    put(out, relocs.len() as u32);
+    for r in relocs {
+        let (target, value) = match r.target {
+            RelocTarget::Sym(s) => (0, *symbols.get(&s)?),
+            RelocTarget::Rodata(o) => (1, o),
+            RelocTarget::Code(o) => (2, o),
+        };
+        put(out, r.offset);
+        put(out, (r.kind as u32) << 2 | target);
+        put(out, value);
+        out.extend(r.addend.to_le_bytes());
+    }
+    Some(())
+}
+
+pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
+    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, callees, has_indirect_calls, clobbers } = code;
+    let spans = &key.spans.index;
+    let symbols = &key.symbols.index;
+    let mut out = Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 20 + traps.len() * 12 + lines.len() * 8 + 64);
+    for v in [bytes.len() as u32, rodata.len() as u32, *rodata_align, *align_log2 as u32, *frame_size, *has_indirect_calls as u32, clobbers.0] {
+        put(&mut out, v);
+    }
+    out.extend(bytes);
+    out.extend(rodata);
+    put_relocs(&mut out, relocs, symbols)?;
+    put_relocs(&mut out, rodata_relocs, symbols)?;
+    put(&mut out, traps.len() as u32);
+    for (offset, reason, span) in traps {
+        put(&mut out, *offset);
+        put(&mut out, *reason as u32);
+        put(&mut out, *spans.get(span)?);
+    }
+    put(&mut out, lines.len() as u32);
+    for (offset, span) in lines {
+        put(&mut out, *offset);
+        put(&mut out, *spans.get(span)?);
+    }
+    put(&mut out, callees.len() as u32);
+    for f in callees {
+        put(&mut out, *symbols.get(&Sym::Func(*f))?);
+    }
+    Some(out)
+}
+
+struct Reader<'a>(&'a [u8]);
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (head, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(head)
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    fn list<T>(&mut self, item_size: usize, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        let n = self.u32()? as usize;
+        if n.checked_mul(item_size)? > self.0.len() {
+            return None;
+        }
+        (0..n).map(|_| item(self)).collect()
+    }
+    fn relocs(&mut self, symbols: &[Sym]) -> Option<Vec<Reloc>> {
+        self.list(20, |r| {
+            let offset = r.u32()?;
+            let tag = r.u32()?;
+            let value = r.u32()?;
+            let kind = match tag >> 2 {
+                k if k == RelocKind::Pc32 as u32 => RelocKind::Pc32,
+                k if k == RelocKind::Abs32 as u32 => RelocKind::Abs32,
+                k if k == RelocKind::Abs64 as u32 => RelocKind::Abs64,
+                _ => return None,
+            };
+            let target = match tag & 3 {
+                0 => RelocTarget::Sym(*symbols.get(value as usize)?),
+                1 => RelocTarget::Rodata(value),
+                _ => RelocTarget::Code(value),
+            };
+            Some(Reloc { offset, kind, target, addend: i64::from_le_bytes(r.take(8)?.try_into().ok()?) })
+        })
+    }
+}
+
+pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
+    let (spans, symbols) = (&key.spans.items, &key.symbols.items);
+    let mut r = Reader(data);
+    let sizes = [r.u32()?, r.u32()?].map(|n| n as usize);
+    let (rodata_align, align_log2, frame_size, has_indirect_calls, clobbers) = (r.u32()?, r.u32()? as u8, r.u32()?, r.u32()? != 0, RegSet(r.u32()?));
+    let bytes = r.take(sizes[0])?.to_vec();
+    let rodata = r.take(sizes[1])?.to_vec();
+    let relocs = r.relocs(symbols)?;
+    let rodata_relocs = r.relocs(symbols)?;
+    let traps = r.list(12, |r| Some((r.u32()?, *TrapCode::ALL.get(r.u32()? as usize)?, *spans.get(r.u32()? as usize)?)))?;
+    let lines = r.list(8, |r| Some((r.u32()?, *spans.get(r.u32()? as usize)?)))?;
+    let callees = r.list(4, |r| match symbols.get(r.u32()? as usize)? {
+        Sym::Func(f) => Some(*f),
+        Sym::Global(_) => None,
+    })?;
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, callees, has_indirect_calls, clobbers })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dream_ir::parse::parse_module;
+
+    const SOURCE: &str = "
+global $msg align 1 x6869
+func @callee(v0: i64) -> i64 {
+b0:
+  ret v0
+}
+func @main(v0: i64) -> i64 {
+b0:
+  v1 = global $msg+1
+  v2 = load.i8 v1 + 0 align 1
+  v3 = call @callee(v0)
+  v4 = cmp.eq v3, v0
+  check.bounds v4
+  ret v3
+}
+entry @main
+";
+
+    fn main_key(m: &Module) -> FunctionKey {
+        FunctionKey::new(m, m.bodies[m.find("main").unwrap()].as_ref().unwrap(), 0, |_| 0)
+    }
+
+    #[test]
+    fn keys_ignore_numbering_and_positions_but_not_content() {
+        let mut m = parse_module(SOURCE).unwrap();
+        let same = main_key(&m).key;
+        let shifted = parse_module(&SOURCE.replacen("global", "global $other align 8 x00\nfunc @first() {\nb0:\n ret\n}\nglobal", 1)).unwrap();
+        assert_eq!(main_key(&shifted).key, same);
+        for (from, to) in [("$msg+1", "$msg+0"), ("x6869", "x686a"), ("callee", "kallee"), ("check.bounds", "check.panic"), ("cmp.eq", "cmp.ne"), ("ret v3", "ret v0"), ("func @callee(v0: i64)", "func @callee(v0: i64 ctx)")] {
+            assert_ne!(main_key(&parse_module(&SOURCE.replace(from, to)).unwrap()).key, same, "{from}");
+        }
+        let id = m.find("main").unwrap();
+        let f = m.bodies[id].as_mut().unwrap();
+        f.spans.iter_mut().enumerate().for_each(|(i, s)| *s = Span::new(10 + i as u32, 20 + i as u32));
+        let spread = main_key(&m).key;
+        assert_ne!(spread, same);
+        m.bodies[id].as_mut().unwrap().spans.iter_mut().for_each(|s| *s = Span::new(s.lo + 100, s.hi + 100));
+        assert_eq!(main_key(&m).key, spread);
+        let with_facts = FunctionKey::new(&m, m.bodies[id].as_ref().unwrap(), 0, |_| 1);
+        assert_ne!(with_facts.key, spread);
+    }
+
+    #[test]
+    fn code_moves_to_new_numbers_and_positions() {
+        let build = |prefix: &str, at: u32| {
+            let mut m = parse_module(&format!("{prefix}{SOURCE}")).unwrap();
+            let id = m.find("main").unwrap();
+            m.bodies[id].as_mut().unwrap().spans.iter_mut().enumerate().for_each(|(i, s)| *s = Span::new(at + i as u32, at + 1 + i as u32));
+            m
+        };
+        let code = |m: &Module, at: u32| Code {
+            bytes: vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            rodata: vec![7; 9],
+            rodata_align: 8,
+            rodata_relocs: vec![Reloc { offset: 0, kind: RelocKind::Abs64, target: RelocTarget::Code(3), addend: 0 }],
+            align_log2: 5,
+            relocs: vec![
+                Reloc { offset: 0, kind: RelocKind::Pc32, target: RelocTarget::Sym(Sym::Func(m.find("callee").unwrap())), addend: -4 },
+                Reloc { offset: 4, kind: RelocKind::Abs32, target: RelocTarget::Rodata(8), addend: i64::MIN },
+                Reloc { offset: 8, kind: RelocKind::Abs32, target: RelocTarget::Sym(Sym::Global(GlobalId(m.globals.iter().position(|g| g.name == "msg").unwrap() as u32))), addend: 1 },
+            ],
+            traps: vec![(3, TrapCode::Bounds, Span::new(at + 4, at + 5))],
+            lines: vec![(0, Span::new(at, at + 1)), (2, Span::new(at + 2, at + 3))],
+            frame_size: 24,
+            callees: vec![m.find("callee").unwrap()],
+            has_indirect_calls: true,
+            clobbers: RegSet(0x1234),
+        };
+        let old = build("", 10);
+        let encoded = encode_code(&code(&old, 10), &main_key(&old)).unwrap();
+        let new = build("global $x align 1 x00\nfunc @a() {\nb0:\n ret\n}\n", 500);
+        assert_eq!(main_key(&new).key, main_key(&old).key);
+        let decoded = decode_code(&encoded, &main_key(&new)).unwrap();
+        assert_eq!(format!("{decoded:?}"), format!("{:?}", code(&new, 500)));
+        let mut foreign = code(&old, 10);
+        foreign.traps[0].2 = Span::new(1, 2);
+        assert!(encode_code(&foreign, &main_key(&old)).is_none());
+    }
+}
