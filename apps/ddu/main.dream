@@ -1,0 +1,295 @@
+use std.ignore.Rules
+use std.io.{OsErr, OsOut}
+use std.json.Writer
+use std.os.{File, IoError, OsFs, Standard}
+use std.rt.cpu_count
+use std.walk.Walk
+use ncdu.{export_tree, import_tree}
+use options.{Options, Trouble, read_options}
+use show.put_amount
+use scan.{
+    Known, Tree, Wish, Worker, gather, identities, identity_of, kind_of, know_kernel_folders, note,
+    reason, visit_alone
+}
+
+fn wish_of(o: Options, root: str) -> Wish {
+    let everything = o.tree || o.paths_only || o.export_to is Some(_) || !(o.order is Size)
+    Wish {
+        apparent: o.apparent,
+        count_links: o.count_links,
+        most: if o.as_du || o.only_endings() {
+            0
+        } else {
+            o.most.or(20)
+        },
+        keep_all: everything && !o.as_du,
+        by_ending: o.by_ending,
+        max_depth: o.max_depth,
+        min_bytes: o.min_bytes,
+        skip_caches: o.skip_caches,
+        skip_kernel: o.skip_kernel,
+        follow: o.follow,
+        dead_links: o.paths_only || o.tree || o.export_to is Some(_),
+        first_seen: o.as_du,
+        keep_unwanted: o.export_to is Some(_),
+        imported: o.import_from is Some(_),
+        root
+    }
+}
+
+fn show(tree: Tree, o: Options)
+    needs Alloc, Out
+{
+    if o.json {
+        Out.println(tree.json(o))
+    } else if o.paths_only {
+        tree.put_paths(o)
+    } else if o.as_du {
+        tree.put_as_du(o)
+    } else {
+        tree.put_ranked(o)
+    }
+}
+
+fn without_slashes(path: str) -> str {
+    var left = path
+    while left.len > 1 && left.strip_suffix("/") is Some(shorter) { left = shorter }
+    left
+}
+
+fn open_output(place: str) -> File
+    needs Fs
+    fails IoError
+{
+    if place == "-" { Fs.standard(Output)? } else { Fs.create(place)? }
+}
+
+fn export(tree: Tree, o: Options, place: str)
+    needs Alloc, Fs, Clock
+    fails Trouble
+{
+    let now = Clock.time().seconds
+    let file = open_output(place) catch { e => fail Failure("{place}: {reason(e)}") }
+    let done = try export_tree(tree, file, o.count_links, now)
+    Fs.close(move file)
+    if done is Err(e) { fail Failure("{place}: {reason(e)}") }
+}
+
+fn export_or_say(tree: Tree, o: Options, place: str) -> bool
+    needs Alloc, Fs, Clock, Err
+{
+    export(tree, o, place) catch {
+        Failure(text) => {
+            Err.println("ddu: {text}")
+            return false
+        }
+        _ => return false
+    }
+    true
+}
+
+fn read_input(place: str) -> Vec<u8>
+    needs Alloc, Fs
+    fails IoError
+{
+    if place != "-" { return Fs.load(place)? }
+    let file = Fs.standard(Input)?
+    let bytes = try Fs.read_bytes(file)
+    Fs.close(move file)
+    bytes?
+}
+
+fn show_import(o: Options, place: str) -> bool
+    needs Alloc, Fs, Clock, Out
+    fails Trouble
+{
+    let started = Clock.now().nanos
+    let wish = wish_of(o, "")
+    let text = read_input(place) catch { e => fail Failure("{place}: {reason(e)}") }
+    let worker = import_tree(text, wish) catch {
+        e => fail Failure("{place}: byte {e.at}: expected {e.wanted}")
+    }
+    let workers = [move worker]
+    var tree = gather(workers, "", wish, Known {})
+    tree.name_root()
+    tree.millis = (Clock.now().nanos - started) / 1000000
+    if o.export_to is Some(target) { export(tree, o, target)? } else { show(tree, o) }
+    if o.grand_total && o.as_du {
+        put_amount(o, if o.apparent { tree.apparent } else { tree.disk })
+        Out.println("total")
+    }
+    tree.errors == 0
+}
+
+fn measure_import(o: Options, place: str) -> i32
+    needs Clock
+{
+    provide Alloc = SharedArena.new()
+    provide Fs = OsFs {}
+    provide Err = OsErr {}
+    provide Out = OsOut {}
+    let good = show_import(o, place) catch {
+        Failure(text) => {
+            Err.println("ddu: {text}")
+            return 2
+        }
+        _ => return 2
+    }
+    if good { 0 } else { 1 }
+}
+
+fn measure(o: Options, rules: Rules) -> i32
+    needs Clock
+{
+    provide Alloc = SharedArena.new()
+    provide Fs = OsFs {}
+    provide Err = OsErr {}
+    provide Out = OsOut {}
+    let threads = if o.threads > 0 { o.threads } else { min(cpu_count(), 64) }
+    var known = Known { remembers: o.paths.len > 1 && !o.count_links }
+    if o.skip_kernel { know_kernel_folders(mut known) }
+    if known.remembers {
+        for path in o.paths {
+            if kind_of(path, o.follow).or(Folder) is Folder { continue }
+            known.named.insert(identity_of(path, o.follow), true)
+        }
+    }
+    var (total, good) = (0u64, true)
+    var texts: Vec<String> = []
+    for i in 0..o.paths.len {
+        let started = Clock.now().nanos
+        let given = o.paths[i]
+        let root = without_slashes(given)
+        let wish = wish_of(o, root)
+        if known.remembers && known.has(identity_of(root, wish.follow || given != root)) {
+            continue
+        }
+        var workers: Vec<Worker> = []
+        for _ in 0..threads { workers.push(Worker {}) }
+        known.device = if o.one_device {
+            identity_of(root, wish.follow || given != root).0
+        } else {
+            0
+        }
+        let walk = Walk {
+            roots: [root],
+            hidden: true,
+            dot_ignore: false,
+            git_ignore: false,
+            git_exclude: false,
+            parents: false,
+            chosen: if o.exclude.len > 0 && !wish.keep_unwanted { Some(rules) } else { None },
+            chosen_base: root,
+            follow: o.follow,
+            one_device: o.one_device
+        }
+        let kind = kind_of(given, o.follow).or(Folder)
+        if !(kind is Folder) {
+            visit_alone(mut workers[0], wish, known, rules, root, kind)
+        } else {
+            walk.run(mut workers, |mut w, failure| note(mut w, wish, failure)) |mut w, entry| {
+                w.visit(wish, known, rules, entry)
+            }
+        }
+        for i in 0..workers.len { workers[i].close() }
+        var tree = gather(workers, root, wish, known)
+        let (folders, files) = identities(workers)
+        tree.millis = (Clock.now().nanos - started) / 1000000
+        if o.export_to is Some(place) {
+            if !export_or_say(tree, o, place) { return 2 }
+        } else {
+            if i > 0 && !o.as_du && !o.json && !o.paths_only { Out.print("\n") }
+            if o.json && o.paths.len > 1 { texts.push(tree.json(o)) } else { show(tree, o) }
+        }
+        total += if o.apparent { tree.apparent } else { tree.disk }
+        if tree.errors > 0 { good = false }
+        if known.remembers {
+            for id in folders { known.folders.insert(id, true) }
+            for id in files { known.files.insert(id, true) }
+        }
+    }
+    if o.grand_total && o.as_du {
+        put_amount(o, total)
+        Out.println("total")
+    }
+    if o.json && o.paths.len > 1 {
+        Out.print("\{\"total_bytes\":{total},\"roots\":[")
+        for (i, text) in texts.iter().enumerate() {
+            if i > 0 { Out.print(",") }
+            Out.print(text)
+        }
+        Out.println("]\}")
+    }
+    if good { 0 } else { 1 }
+}
+
+fn work(args: [str]) -> i32
+    needs Alloc, Fs, Err, Clock
+    fails Trouble
+{
+    let o = read_options(args)?
+    if o.import_from is Some(place) { return measure_import(o, place) }
+    if o.export_to is Some(_) && o.paths.len > 1 { fail Failure("--export-json takes one path") }
+    var rules = Rules.new()
+    for text in o.exclude {
+        let line: String = "!{text}"
+        rules.add(line.bytes()) catch { e => fail Failure("{e}") }
+    }
+    for path in o.paths {
+        if kind_of(path, o.follow) is Some(_) { continue }
+        if o.json && o.paths.len == 1 { put_missing(path) }
+        fail Failure("{path}: No such file or directory")
+    }
+    measure(o, rules)
+}
+
+fn put_missing(path: str)
+    needs Alloc
+{
+    var w = Writer.new()
+    w.begin_object()
+    w.field("root", path)
+    w.field("error", "No such file or directory")
+    for name in [
+        "total_bytes", "disk_bytes", "apparent_bytes", "file_count", "symlink_count", "dir_count"
+    ] {
+        w.field(name, 0u64)
+    }
+    w.field("error_count", 1u64)
+    w.field("scan_ms", 0u64)
+    for name in ["top_dirs", "top_files", "entries"] {
+        w.key(name)
+        w.begin_list()
+        w.end_list()
+    }
+    w.field("total_entries", 0u64)
+    w.end_object()
+    provide Out = OsOut {}
+    Out.println(w.finish())
+}
+
+fn say(text: str) {
+    provide Out = OsOut {}
+    Out.print(text)
+}
+
+fn main(args: [str])
+    needs Fs, Err, Proc, Clock
+{
+    provide Alloc = Arena {}
+    let code = work(args[1..]) catch {
+        Usage(text) => {
+            Err.println("error: {text}\n\nUsage: ddu [OPTIONS] [PATHS]...\n\nFor more information, try '--help'.")
+            2
+        }
+        Failure(text) => {
+            Err.println("ddu: {text}")
+            2
+        }
+        Shown(text) => {
+            say(text)
+            0
+        }
+    }
+    if code != 0 { Proc.exit(code) }
+}

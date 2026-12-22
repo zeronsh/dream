@@ -72,6 +72,7 @@ pub struct Failure {
     depth: usize
     action: Action
     code: i32
+    folder: u64 = 0
 }
 
 impl Failure {
@@ -89,6 +90,7 @@ pub struct Entry {
     number: u64
     own: u64
     parent: u64
+    rank: u64
     at: isize
     place: usize
     held: usize
@@ -111,6 +113,7 @@ impl Entry {
             number: 0,
             own: 0,
             parent: 0,
+            rank: 0,
             at: sys.HERE as isize,
             place: slice_ptr(path).address(),
             held: 0,
@@ -140,6 +143,8 @@ impl Entry {
     pub fn id(self) -> u64 { self.own }
     @inline
     pub fn folder(self) -> u64 { self.parent }
+    @inline
+    pub fn order(self) -> u64 { self.rank }
 
     pub fn stat(self) -> Stat
         fails IoError
@@ -280,6 +285,7 @@ struct Node {
     inode: u64
     name_len: u32
     root: u32
+    blocks: u32
     linked: bool
 }
 
@@ -381,6 +387,11 @@ fn kind_of(number: u32) -> Kind {
     }
 }
 
+fn device_number(halves: u64) -> u64 {
+    let (major, minor) = (halves & 0xFFFF_FFFF, halves >> 32)
+    (major >> 12) << 44 | (minor >> 8) << 20 | (major & 0xFFF) << 8 | minor & 0xFF
+}
+
 fn describe(folder: isize, place: usize, follow: bool) -> Stat
     fails i32
 {
@@ -401,7 +412,7 @@ fn describe(folder: isize, place: usize, follow: bool) -> Stat
         owner: (w[2] >> 32) as u32,
         group: w[3] as u32,
         inode: w[4],
-        device: w[17],
+        device: device_number(w[17]),
         accessed: time(8),
         created: time(10),
         changed: time(12),
@@ -830,6 +841,7 @@ impl Worker {
             inode: 0,
             name_len: name.len as u32,
             root: 0,
+            blocks: 0,
             linked: false
         })
         let text = node.add(1).cast<u8>()
@@ -957,7 +969,8 @@ impl Worker {
                     path: self.folder_path(node),
                     depth,
                     action: Opening,
-                    code: -fd as i32
+                    code: -fd as i32,
+                    folder: node.peek().id
                 })
                 self.drop_node(node.address())
                 return
@@ -1003,6 +1016,8 @@ impl Worker {
                 fresh = false
                 self.find_rules(walk, node, fd, filled, ended)
             }
+            let turn = node.peek().blocks
+            node.place().blocks = turn +% 1
             if !ended && kept {
                 handed_on = true
                 atomic_add(addr_of(node.place().users), 1u32)
@@ -1014,10 +1029,11 @@ impl Worker {
                     path: self.folder_path(node),
                     depth,
                     action: Reading,
-                    code: -problem as i32
+                    code: -problem as i32,
+                    folder: node.peek().id
                 })
             }
-            if !self.read_block(walk, node, fd, filled, mut state, failed, visit) { break }
+            if !self.read_block(walk, node, fd, filled, turn, mut state, failed, visit) { break }
             if ended { break }
         }
         if !kept { sys.close(fd as usize) }
@@ -1064,6 +1080,7 @@ impl Worker {
         node: ptr<Node>,
         fd: isize,
         filled: usize,
+        turn: u32,
         mut state: S,
         failed: fn(mut S, Failure),
         visit: fn(mut S, Entry) -> Step
@@ -1131,7 +1148,8 @@ impl Worker {
             }
             let depth = node.peek().depth + 1
             if endless || linked && folder && loops(node, target) {
-                failed(mut state, Failure { path, depth, action: Looping, code: LINK_LOOP })
+                let folder = node.peek().id
+                failed(mut state, Failure { path, depth, action: Looping, code: LINK_LOOP, folder })
                 continue
             }
             if walk.max_size != u64.MAX && kind is File {
@@ -1149,6 +1167,7 @@ impl Worker {
                 number: inode,
                 own: id,
                 parent: node.peek().id,
+                rank: turn as u64 << 32 | (at - self.block) as u64,
                 at: fd,
                 place: name_at.address(),
                 held: 0,
@@ -1213,7 +1232,7 @@ fn describe_open(fd: isize) -> Stat
     let result = sys.describe_fully(fd as usize, slice_ptr(empty).address(), 0x5000, into)
     if result < 0 { fail -result as i32 }
     let w = addr_of_mut(mut words).load()
-    Stat { inode: w[4], device: w[17] }
+    Stat { inode: w[4], device: device_number(w[17]) }
 }
 
 fn loops(from: ptr<Node>, target: Stat) -> bool {
@@ -1499,6 +1518,7 @@ impl Walk {
                 number: stat.inode,
                 own: if stat.kind is Folder { id } else { 0 },
                 parent: 0,
+                rank: i as u64,
                 at: sys.HERE as isize,
                 place,
                 held: 0,
@@ -1561,6 +1581,7 @@ impl Walk {
             })
         }
         var next_id = 1u64
+        var count = 0u64
         while items.pop() is Some(item) {
             let text = str_from_bytes(item.path)
             var place = item.path.clone()
@@ -1584,7 +1605,13 @@ impl Walk {
                     Err(code) => {
                         if depth == 0 || follow && code == LINK_LOOP {
                             let action = if depth == 0 { Describing } else { Looping }
-                            failed(mut state, Failure { path, depth, action, code })
+                            failed(mut state, Failure {
+                                path,
+                                depth,
+                                action,
+                                code,
+                                folder: item.folder
+                            })
                             continue
                         }
                     }
@@ -1623,7 +1650,14 @@ impl Walk {
                     at = trail.above
                 }
                 if again {
-                    failed(mut state, Failure { path, depth, action: Looping, code: LINK_LOOP })
+                    let folder = item.folder
+                    failed(mut state, Failure {
+                        path,
+                        depth,
+                        action: Looping,
+                        code: LINK_LOOP,
+                        folder
+                    })
                     continue
                 }
             }
@@ -1636,6 +1670,7 @@ impl Walk {
             }
             var bytes: Vec<u8> = []
             if !known && self.load_files && kind is File { bytes = Fs.load(text) else { [] } }
+            count += 1
             let id = if folder { next_id } else { 0 }
             if folder { next_id += 1 }
             let step = visit(mut state, Entry {
@@ -1648,6 +1683,7 @@ impl Walk {
                 number: stat.inode,
                 own: id,
                 parent: item.folder,
+                rank: count,
                 at: sys.HERE as isize,
                 place: slice_ptr(place).address(),
                 held: if known { 0 } else { addr_of(stat).address() },
@@ -1665,7 +1701,7 @@ impl Walk {
             let found = Fs.entries(text) catch {
                 e => {
                     let code = code_of(e)
-                    failed(mut state, Failure { path, depth, action: Opening, code })
+                    failed(mut state, Failure { path, depth, action: Opening, code, folder: id })
                     continue
                 }
             }
@@ -1960,6 +1996,32 @@ test "stopping and skipping" {
     }
     expect whole && states.iter().sum() == 5
     expect !Walk { roots: [root] }.run(mut states, |mut n, f| {}, |mut n, entry| Stop)
+}
+
+test "the number of a device is the one other programs show" {
+    expect device_number(253 | 1 << 32) == 64769 && device_number(8 | 17 << 32) == 2065
+    expect device_number(259 | 300 << 32) == 259 << 8 | 44 | 1 << 20
+}
+
+test "the order in which a folder lists its entries" {
+    provide Fs = OsFs {}
+    let root = "/tmp/dream-std-walk-order-{OsProc {}.id()}"
+    shell("mkdir -p {root}/a; cd {root}/a; seq -f name-that-takes-some-room-%g 2000 | xargs touch")?
+    defer shell("rm -rf {root}") else {}
+    provide Alloc = SharedArena.new()
+    var states: Vec<Vec<(u64, String)>> = [[], [], [], []]
+    Walk { roots: [root] }.run(mut states, |mut found, f| {}) |mut found, entry| {
+        if entry.depth == 2 {
+            found.push((entry.order, (str.from_utf8(entry.name) else { "" }).to_string()))
+        }
+        Continue
+    }
+    var all: Vec<(u64, String)> = []
+    for part in states { for (order, name) in part { all.push((order, name.clone())) } }
+    all.sort_by_key(|pair| pair.0)
+    let listed = OsProc {}.run(["ls", "-U", "{root}/a"], "")?.out
+    expect all.len == 2000 &&
+        all.iter().map(|pair| pair.1.as_str()).collect().join("\n") == listed.trim()
 }
 
 test "what is known of an entry" {

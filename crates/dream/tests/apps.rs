@@ -6,11 +6,14 @@ use common::modes;
 use dream_base::par::par_for;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
+
+static SOCKETS: AtomicUsize = AtomicUsize::new(0);
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -66,7 +69,7 @@ fn make_tree(spec: &str, root: &Path) {
             "hard" => std::fs::hard_link(place(parts[2]), &path).unwrap(),
             "pipe" => assert!(Command::new("mkfifo").arg(&path).status().unwrap().success()),
             "socket" => {
-                let near = std::env::temp_dir().join(format!("dream-socket-{}", std::process::id()));
+                let near = std::env::temp_dir().join(format!("dream-socket-{}-{}", std::process::id(), SOCKETS.fetch_add(1, Ordering::Relaxed)));
                 drop(std::os::unix::net::UnixListener::bind(&near).unwrap());
                 std::fs::rename(&near, &path).unwrap_or_else(|_| drop(std::os::unix::net::UnixListener::bind(&path).unwrap()));
             }
@@ -140,6 +143,22 @@ fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     out
 }
 
+fn masked(text: &[u8]) -> Vec<u8> {
+    let digits = ["scan=", "\"scan_ms\":", "\"disk_bytes\":", "\"timestamp\":", "\"dev\":", "\"ino\":"];
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < text.len() {
+        if out.ends_with(b"disk=") {
+            i += text[i..].iter().take_while(|b| **b != b')').count();
+        } else if digits.iter().any(|d| out.ends_with(d.as_bytes())) {
+            i += text[i..].iter().take_while(|b| b.is_ascii_digit()).count();
+        }
+        out.extend(text.get(i));
+        i += 1;
+    }
+    out
+}
+
 fn answers_as_recorded(app: &str) {
     let folder = repository().join("apps").join(app);
     let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-{app}-{}", std::process::id()));
@@ -167,6 +186,7 @@ fn answers_as_recorded(app: &str) {
                 .unwrap();
             let out = replaced(&ran.stdout, tree.to_str().unwrap().as_bytes(), b"<TREE>");
             let out = replaced(&out, format!("file://{}", host.trim()).as_bytes(), b"file://<HOST>");
+            let out = if app == "ddu" { masked(&out) } else { out };
             let same = if case.unordered { pieces(&out) == pieces(&case.out) } else { out == case.out };
             if ran.status.code() != Some(case.code) || !same {
                 wrong.lock().unwrap().push(format!("{app} {:?}\nexit status {:?}, wanted {}\n{}wanted\n{}{}", case.words, ran.status.code(), case.code, String::from_utf8_lossy(&out), String::from_utf8_lossy(&case.out), String::from_utf8_lossy(&ran.stderr)));
@@ -184,6 +204,50 @@ fn answers_as_recorded(app: &str) {
 #[test]
 fn dfd_answers_as_recorded() {
     answers_as_recorded("dfd");
+}
+
+#[test]
+fn ddu_answers_as_recorded() {
+    answers_as_recorded("ddu");
+}
+
+fn blocks_of(folder: &Path, seen: &mut std::collections::HashSet<u64>) -> u64 {
+    let mut sum = std::fs::symlink_metadata(folder).unwrap().blocks();
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let info = entry.path().symlink_metadata().unwrap();
+        if info.is_dir() {
+            sum += blocks_of(&entry.path(), seen);
+        } else if seen.insert(info.ino()) {
+            sum += info.blocks();
+        }
+    }
+    sum
+}
+
+#[test]
+fn ddu_counts_blocks_and_reads_what_it_writes() {
+    let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-ddu-blocks-{}", std::process::id()));
+    let tree = outside.join("t");
+    make_tree(&std::fs::read_to_string(repository().join("apps/ddu/tests/tree")).unwrap(), &tree);
+    std::fs::write(tree.join("hl/full"), vec![7u8; 200_000]).unwrap();
+    std::fs::hard_link(tree.join("hl/full"), tree.join("deep/full")).unwrap();
+    let blocks = blocks_of(&tree, &mut Default::default());
+    let program = scratch().join("ddu-blocks");
+    dream(&["build", "apps/ddu/main.dream", "-o", program.to_str().unwrap()]);
+    let run = |args: &[&str]| {
+        let ran = Command::new(&program).args(args).current_dir(&tree).output().unwrap();
+        assert!(ran.status.success(), "{args:?}: {}", String::from_utf8_lossy(&ran.stderr));
+        ran.stdout
+    };
+    let saved = outside.join("saved");
+    let saved = saved.to_str().unwrap();
+    for threads in ["1", "3", "8"] {
+        assert_eq!(String::from_utf8(run(&["-s", "-k", "-j", threads])).unwrap(), format!("{}\t.\n", blocks.div_ceil(2)));
+        run(&["-o", saved, "-j", threads]);
+        assert_eq!(masked(&run(&["--tree"])), masked(&run(&["--tree", "-f", saved])));
+        assert_eq!(run(&["-o", "-", "-f", saved]).len(), std::fs::metadata(saved).unwrap().len() as usize);
+    }
+    remove(&outside);
 }
 
 #[test]

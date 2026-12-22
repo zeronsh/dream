@@ -1,0 +1,519 @@
+use std.json.Writer
+use std.walk.Kind
+use options.Options
+use scan.{File, Folder, NOWHERE, Sum, Tree, shown}
+
+pub struct Row {
+    folder: usize
+    file: usize
+    name: [u8]
+    size: u64
+    items: u64
+    depth: usize
+}
+
+pub fn human(bytes: u64, decimal: bool) -> String
+    needs Alloc
+{
+    let step = if decimal { 1000.0 } else { 1024.0 }
+    let units = if decimal {
+        ["B", "KB", "MB", "GB", "TB", "PB", "EB"]
+    } else {
+        ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
+    }
+    if (bytes as f64) < step { return "{bytes} B" }
+    var size = bytes as f64
+    var unit = 0usize
+    while size >= step && unit < 6 {
+        size /= step
+        unit += 1
+    }
+    "{((size * 10.0 + 0.5).floor() / 10.0).with_decimals(1)} {units[unit]}"
+}
+
+pub fn short(bytes: u64, decimal: bool) -> String
+    needs Alloc
+{
+    let step: u64 = if decimal { 1000 } else { 1024 }
+    if bytes < step { return "{bytes}" }
+    var unit = 1u64
+    var power = 0usize
+    while power < 6 && bytes / unit >= step {
+        unit *= step
+        power += 1
+    }
+    var whole = bytes / unit
+    let rest = bytes % unit
+    var tenths = 0u64
+    if whole < 10 {
+        tenths = (rest * 10 + unit - 1) / unit
+        if tenths == 10 {
+            whole += 1
+            tenths = 0
+        }
+    } else if rest > 0 {
+        whole += 1
+    }
+    if whole == step && power < 6 {
+        whole = 1
+        power += 1
+    }
+    let name = ["", if decimal { "k" } else { "K" }, "M", "G", "T", "P", "E"][power]
+    if whole < 10 { "{whole}.{tenths}{name}" } else { "{whole}{name}" }
+}
+
+pub fn put_amount(o: Options, size: u64)
+    needs Alloc, Out
+{
+    if o.human {
+        Out.print("{short(size, o.decimal)}\t")
+    } else {
+        let block = max(o.block, 1)
+        Out.print("{size / block + if size % block > 0 { 1 } else { 0 }}\t")
+    }
+}
+
+fn put_right(text: str, width: usize)
+    needs Out
+{
+    for _ in text.len..max(width, text.len) { Out.print(" ") }
+    Out.print(text)
+}
+
+fn put_bar(part: u64, whole: u64)
+    needs Alloc, Out
+{
+    let marks = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
+    let share = if whole == 0 { 0 } else { (part as f64 / whole as f64 * 1000.0) as usize }
+    let eighths = min((share * 96 + 500) / 1000, 96)
+    var cells = 0usize
+    for _ in 0..eighths / 8 {
+        Out.print("█")
+        cells += 1
+    }
+    if eighths % 8 > 0 {
+        Out.print(marks[eighths % 8])
+        cells += 1
+    }
+    for _ in cells..12 { Out.print(" ") }
+}
+
+pub fn percent(part: u64, whole: u64) -> f64 {
+    if whole == 0 { 0.0 } else { part as f64 / whole as f64 * 100.0 }
+}
+
+fn put_name(name: [u8])
+    needs Alloc, Out
+{
+    let text = shown(name)
+    for c in text.chars() {
+        match c {
+            '\n' => Out.print("\\n")
+            '\t' => Out.print("\\t")
+            '\r' => Out.print("\\r")
+            _ => Out.print("{c}")
+        }
+    }
+}
+
+impl Tree {
+    fn size(self, o: Options, disk: u64, apparent: u64) -> u64 {
+        if o.apparent { apparent } else { disk }
+    }
+
+    fn whole(self, o: Options) -> u64 { self.size(o, self.disk, self.apparent) }
+
+    fn row_path(self, row: Row) -> Vec<u8>
+        needs Alloc
+    {
+        if row.folder != NOWHERE {
+            var path: Vec<u8> = []
+            self.path_of(row.folder, mut path)
+            return path
+        }
+        self.path(self.files[row.file])
+    }
+
+    fn folder_row(self, o: Options, i: usize) -> Row {
+        let f = self.folders[i]
+        Row {
+            folder: i,
+            file: 0,
+            name: f.name,
+            size: self.size(o, f.disk, f.apparent),
+            items: f.items,
+            depth: f.depth
+        }
+    }
+
+    fn file_row(self, o: Options, i: usize) -> Row {
+        let f = self.files[i]
+        let size = if f.again { 0 } else { self.size(o, f.disk, f.apparent) }
+        Row { folder: NOWHERE, file: i, name: f.name, size, items: 1, depth: f.depth }
+    }
+
+    fn folder_rows(self, o: Options, all: bool) -> Vec<Row>
+        needs Alloc
+    {
+        var rows: Vec<Row> = []
+        for i in 0..self.folders.len {
+            let f = self.folders[i]
+            if f.depth == 0 || f.gone || f.depth > o.max_depth { continue }
+            if !all && f.only != NOWHERE && o.max_depth == usize.MAX {
+                if self.folder_row(o, f.only).size >= o.min_bytes { continue }
+            }
+            let row = self.folder_row(o, i)
+            if row.size >= o.min_bytes { rows.push(row) }
+        }
+        rows
+    }
+
+    fn file_rows(self, o: Options) -> Vec<Row>
+        needs Alloc
+    {
+        var rows: Vec<Row> = []
+        for i in 0..self.files.len {
+            let f = self.files[i]
+            if f.again || f.depth > o.max_depth { continue }
+            let row = self.file_row(o, i)
+            if row.size >= o.min_bytes { rows.push(row) }
+        }
+        rows
+    }
+
+    fn compare(self, o: Options, a: Row, b: Row) -> Ordering
+        needs Alloc
+    {
+        let first = match o.order {
+            Size => b.size.cmp(a.size)
+            Count => b.items.cmp(a.items)
+            Name => Equal
+        }
+        if o.order is Name { return self.row_path(a).as_slice().cmp(self.row_path(b)) }
+        let next = first.then(a.name.cmp(b.name))
+        if next is Equal { self.row_path(a).as_slice().cmp(self.row_path(b)) } else { next }
+    }
+
+    fn rank(self, o: Options, mut rows: Vec<Row>, most: usize)
+        needs Alloc
+    {
+        rows.sort_unstable_by(|a, b| self.compare(o, a, b))
+        rows.truncate(most)
+    }
+
+    fn put_row(self, o: Options, row: Row)
+        needs Alloc, Out
+    {
+        self.put_measures(o, row.size)
+        put_name(self.row_path(row))
+        if row.folder != NOWHERE { Out.print("/ ({row.items})") }
+        Out.print("\n")
+    }
+
+    fn put_measures(self, o: Options, size: u64)
+        needs Alloc, Out
+    {
+        let whole = self.whole(o)
+        put_right(human(size, o.decimal), 10)
+        Out.print("  ")
+        put_right("{percent(size, whole).with_decimals(1)}%", 6)
+        Out.print("  [")
+        put_bar(size, whole)
+        Out.print("]  ")
+    }
+
+    fn put_head(self, o: Options)
+        needs Alloc, Out
+    {
+        let (disk, apparent) = (human(self.disk, o.decimal), human(self.apparent, o.decimal))
+        Out.print("ddu: {self.root}  ")
+        if o.apparent {
+            Out.print("total={apparent} (apparent; disk={disk})")
+        } else {
+            Out.print("total={disk} (disk; apparent={apparent})")
+        }
+        Out.print("  files={self.file_count}")
+        if self.link_count > 0 { Out.print(" symlinks={self.link_count}") }
+        Out.println(" dirs={self.folder_count} errors={self.errors} scan={self.millis}ms")
+    }
+
+    fn put_section(self, o: Options, title: str, move rows: Vec<Row>)
+        needs Alloc, Out
+    {
+        if rows.len == 0 { return }
+        var rows = move rows
+        self.rank(o, mut rows, o.most.or(20))
+        if rows.len == 0 { return }
+        Out.println("\n{title}:")
+        for row in rows { self.put_row(o, row) }
+    }
+
+    fn ranked_endings(self, o: Options) -> Vec<(str, Sum)>
+        needs Alloc
+    {
+        var all: Vec<(str, Sum)> = []
+        for pair in self.endings {
+            if pair.1.bytes < o.min_bytes { continue }
+            all.push((if pair.0 == "" { "(no ext)" } else { pair.0.as_str() }, pair.1))
+        }
+        all.sort_by(|a, b| b.1.bytes.cmp(a.1.bytes).then(a.0.cmp(b.0)))
+        all.truncate(o.most.or(20))
+        all
+    }
+
+    fn put_endings(self, o: Options)
+        needs Alloc, Out
+    {
+        Out.println("\nBy extension:")
+        for (ending, sum) in self.ranked_endings(o) {
+            put_right(human(sum.bytes, o.decimal), 10)
+            Out.print("  ")
+            put_right("{percent(sum.bytes, self.whole(o)).with_decimals(1)}%", 6)
+            Out.print("  ")
+            put_right("{sum.count}", 7)
+            Out.println("  {ending}")
+        }
+    }
+
+    pub fn put_ranked(self, o: Options)
+        needs Alloc, Out
+    {
+        self.put_head(o)
+        if o.tree {
+            self.put_tree(o)
+        } else if o.flat {
+            var rows = self.folder_rows(o, true)
+            rows.extend(self.file_rows(o))
+            self.put_section(o, "Top entries", move rows)
+        } else if !o.only_endings() {
+            self.put_section(o, "Largest directories", self.folder_rows(o, false))
+            var rows = self.file_rows(o)
+            self.rank(o, mut rows, o.most.or(20))
+            let is_link = |row: Row| self.files[row.file].kind is Link
+            self.put_section(o, "Largest files", rows.iter().filter(|r| !is_link(r)).collect())
+            self.put_section(o, "Largest symlinks", rows.iter().filter(|r| is_link(r)).collect())
+        }
+        if o.by_ending && !o.tree { self.put_endings(o) }
+    }
+
+    pub fn put_paths(self, o: Options)
+        needs Alloc, Out
+    {
+        var rows = self.folder_rows(o, true)
+        rows.extend(self.file_rows(o))
+        self.rank(o, mut rows, o.most.or(usize.MAX))
+        if rows.len == 0 && o.paths.len > 1 {
+            Out.write(self.root.bytes())
+            Out.print(if o.zero { "\0" } else { "\n" })
+        }
+        for row in rows {
+            Out.write(self.row_path(row))
+            Out.print(if o.zero { "\0" } else { "\n" })
+        }
+    }
+
+    pub fn children(self) -> Children
+        needs Alloc
+    {
+        let count = self.folders.len
+        var c = Children { starts: [0; count + 2], folders: [], files: [] }
+        for f in self.folders { if f.parent != NOWHERE && !f.gone { c.starts[f.parent + 2] += 1 } }
+        for i in 2..c.starts.len { c.starts[i] += c.starts[i - 1] }
+        c.folders = [0; count]
+        for i in 0..count {
+            let above = self.folders[i].parent
+            if above == NOWHERE || self.folders[i].gone { continue }
+            c.folders[c.starts[above + 1]] = i
+            c.starts[above + 1] += 1
+        }
+        c
+    }
+
+    fn put_tree(self, o: Options)
+        needs Alloc, Out
+    {
+        Out.print("\n")
+        var inside: Vec<Vec<Row>> = []
+        for _ in 0..self.folders.len { inside.push([]) }
+        var stack: Vec<Row> = []
+        for i in 0..self.folders.len {
+            let f = self.folders[i]
+            if f.name.len == 0 || f.gone { continue }
+            let row = self.folder_row(o, i)
+            if f.parent == NOWHERE { stack.push(row) } else { inside[f.parent].push(row) }
+        }
+        for i in 0..self.files.len {
+            let row = self.file_row(o, i)
+            let above = self.files[i].folder
+            if above == NOWHERE { stack.push(row) } else { inside[above].push(row) }
+        }
+        var left = o.most.or(usize.MAX)
+        while stack.pop() is Some(row) {
+            if left == 0 { break }
+            if row.depth > o.max_depth || row.depth > 0 && row.size < o.min_bytes { continue }
+            left -= 1
+            self.put_measures(o, row.size)
+            for _ in 0..row.depth { Out.print("  ") }
+            put_name(row.name)
+            Out.print(if row.folder != NOWHERE && row.depth > 0 { "/\n" } else { "\n" })
+            if row.folder == NOWHERE { continue }
+            var rows = replace(mut inside[row.folder], [])
+            self.rank(o, mut rows, usize.MAX)
+            while rows.pop() is Some(next) { stack.push(next) }
+        }
+    }
+
+    fn put_blocks(self, o: Options, size: u64, name: [u8])
+        needs Alloc, Out
+    {
+        put_amount(o, size)
+        Out.write(name)
+        Out.print("\n")
+    }
+
+    pub fn put_as_du(self, o: Options)
+        needs Alloc, Out
+    {
+        let deepest = if o.total_only { 0 } else { o.max_depth }
+        let c = self.children()
+        for i in 0..self.folders.len {
+            if self.folders[i].name.len > 0 && self.folders[i].parent == NOWHERE {
+                self.put_folder(o, c, i, deepest)
+            }
+        }
+        for f in self.files {
+            if f.folder == NOWHERE {
+                let size = self.size(o, f.disk, f.apparent)
+                if size >= o.min_bytes { self.put_blocks(o, size, f.name) }
+            }
+        }
+    }
+
+    fn put_folder(self, o: Options, c: Children, root: usize, deepest: usize)
+        needs Alloc, Out
+    {
+        var stack: Vec<(usize, bool)> = [(root, false)]
+        while stack.pop() is Some((i, done)) {
+            let f = self.folders[i]
+            if !done && f.depth < deepest {
+                stack.push((i, true))
+                var below =
+                    c.folders[if i == 0 { 0 } else { c.starts[i] }..c.starts[i + 1]].to_vec()
+                below.sort_unstable_by(|a, b| self.folders[b].order.cmp(self.folders[a].order))
+                for b in below { stack.push((b, false)) }
+                continue
+            }
+            let size = self.size(o, f.disk, f.apparent)
+            if f.depth > deepest || size < o.min_bytes { continue }
+            var path: Vec<u8> = []
+            self.path_of(i, mut path)
+            self.put_blocks(o, size, path)
+        }
+    }
+
+    fn put_json_row(self, o: Options, row: Row, mut w: Writer)
+        needs Alloc
+    {
+        let path = self.row_path(row)
+        let (disk, apparent, kind) = if row.folder != NOWHERE {
+            let f = self.folders[row.folder]
+            (f.disk, f.apparent, "dir")
+        } else {
+            let f = self.files[row.file]
+            let kind = match f.kind {
+                Link => "symlink"
+                File => "file"
+                _ => "other"
+            }
+            (f.disk, f.apparent, kind)
+        }
+        w.item()
+        w.begin_object()
+        w.field("path", shown(path))
+        w.field("name", shown(row.name))
+        w.field("kind", kind)
+        w.field("bytes", row.size)
+        w.field("disk_bytes", disk)
+        w.field("apparent_bytes", apparent)
+        w.key("share_pct")
+        w.raw("{percent(row.size, self.whole(o)).with_decimals(2)}")
+        w.field("items", row.items)
+        w.field("depth", row.depth)
+        w.end_object()
+    }
+
+    fn put_json_rows(self, o: Options, name: str, move rows: Vec<Row>, mut w: Writer)
+        needs Alloc
+    {
+        var rows = move rows
+        self.rank(o, mut rows, o.most.or(20))
+        w.key(name)
+        w.begin_list()
+        for row in rows { self.put_json_row(o, row, mut w) }
+        w.end_list()
+    }
+
+    pub fn json(self, o: Options) -> String
+        needs Alloc
+    {
+        var w = Writer.new()
+        w.begin_object()
+        w.field("root", self.root)
+        w.field("total_bytes", self.whole(o))
+        w.field("disk_bytes", self.disk)
+        w.field("apparent_bytes", self.apparent)
+        w.field("file_count", self.file_count)
+        w.field("symlink_count", self.link_count)
+        w.field("dir_count", self.folder_count)
+        w.field("error_count", self.errors)
+        w.field("scan_ms", self.millis)
+        self.put_json_rows(o, "top_dirs", self.folder_rows(o, true), mut w)
+        self.put_json_rows(o, "top_files", self.file_rows(o), mut w)
+        var all = self.folder_rows(o, true)
+        all.extend(self.file_rows(o))
+        let count = self.folder_rows(o, true).len as u64 + self.fitting
+        self.put_json_rows(o, "entries", move all, mut w)
+        w.field("total_entries", count)
+        if count > o.most.or(20) as u64 { w.field("truncated", true) }
+        if o.by_ending {
+            w.key("by_ext")
+            w.begin_list()
+            for (ending, sum) in self.ranked_endings(o) {
+                w.item()
+                w.begin_object()
+                w.field("ext", ending)
+                w.field("bytes", sum.bytes)
+                w.field("count", sum.count)
+                w.end_object()
+            }
+            w.end_list()
+        }
+        w.end_object()
+        w.finish()
+    }
+}
+
+pub struct Children {
+    starts: Vec<usize>
+    folders: Vec<usize>
+    files: Vec<usize>
+}
+
+test "sizes for people" {
+    expect human(0, false) == "0 B" &&
+        human(1023, false) == "1023 B" &&
+        human(1536, false) == "1.5 KiB" &&
+        human(160000, false) == "156.3 KiB"
+    expect human(217088, true) == "217.1 KB" && human(3565056, false) == "3.4 MiB"
+}
+
+test "sizes as du writes them" {
+    expect short(0, false) == "0" && short(1023, false) == "1023" && short(1024, false) == "1.0K"
+    expect short(217088, false) == "212K" &&
+        short(217088, true) == "218k" &&
+        short(1025, false) == "1.1K"
+    expect short(10239, false) == "10K" &&
+        short(1048575, false) == "1.0M" &&
+        short(9 << 30, false) == "9.0G"
+    expect short(u64.MAX, false) == "16E" && short(999999, true) == "1.0M"
+}

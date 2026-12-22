@@ -1,0 +1,262 @@
+use std.flags.{Flag, Flags}
+
+pub enum Trouble {
+    Usage(String)
+    Failure(String)
+    Shown(String)
+}
+
+@derive(Eq)
+pub enum Order {
+    Size
+    Name
+    Count
+}
+
+pub struct Options {
+    given: Vec<[str]> = []
+    paths: Vec<str> = []
+    most: Option<usize> = None
+    json: bool = false
+    by_ending: bool = false
+    flat: bool = false
+    tree: bool = false
+    max_depth: usize = usize.MAX
+    min_bytes: u64 = 0
+    threshold: u64 = 0
+    apparent: bool = false
+    paths_only: bool = false
+    zero: bool = false
+    threads: usize = 0
+    exclude: Vec<str> = []
+    skip_caches: bool = false
+    skip_kernel: bool = false
+    one_device: bool = false
+    export_to: Option<str> = None
+    import_from: Option<str> = None
+    read_only: bool = false
+    no_screen: bool = false
+    decimal: bool = false
+    total_only: bool = false
+    grand_total: bool = false
+    follow: bool = false
+    count_links: bool = false
+    block: u64 = 1024
+    human: bool = false
+    as_du: bool = false
+    order: Order = Size
+}
+
+impl Options {
+    pub fn only_endings(self) -> bool {
+        let limits = self.most is Some(_) || self.max_depth != usize.MAX || self.min_bytes > 0
+        self.by_ending && !limits && !self.flat && !self.json && !self.tree && !self.paths_only
+    }
+}
+
+const FLAGS: [Flag; 32] = [
+    Flag { long: "top", takes: Value },
+    Flag { long: "json" },
+    Flag { long: "by-ext" },
+    Flag { long: "flat" },
+    Flag { long: "tree" },
+    Flag { long: "max-depth", short: "d", takes: Value },
+    Flag { long: "min-bytes", takes: Value },
+    Flag { long: "apparent apparent-size", short: "a" },
+    Flag { long: "paths-only" },
+    Flag { long: "print0", short: "0" },
+    Flag { long: "threads", short: "j", takes: Value },
+    Flag { long: "exclude", short: "E", takes: Value },
+    Flag { long: "exclude-caches" },
+    Flag { long: "exclude-kernfs" },
+    Flag { long: "one-file-system", short: "x" },
+    Flag { long: "export-json", short: "o", takes: Value },
+    Flag { long: "import-file", short: "f", takes: Value },
+    Flag { long: "read-only", short: "r" },
+    Flag { long: "no-tui" },
+    Flag { long: "si" },
+    Flag { long: "summarize", short: "s" },
+    Flag { long: "total", short: "c" },
+    Flag { long: "dereference", short: "L" },
+    Flag { long: "count-links", short: "l" },
+    Flag { long: "bytes", short: "b" },
+    Flag { long: "", short: "k" },
+    Flag { long: "", short: "m" },
+    Flag { long: "human-readable", short: "h" },
+    Flag { long: "threshold", short: "t", takes: Value },
+    Flag { long: "sort", takes: Value },
+    Flag { long: "help" },
+    Flag { long: "version", short: "V" }
+]
+
+pub fn read_amount(text: str) -> Option<u64> {
+    var digits = 0usize
+    while digits < text.len && (text[digits].is_digit() || text[digits] == b'.') { digits += 1 }
+    let number = text[..digits].to_f64()?
+    let unit = text[digits..].trim()
+    if unit.len == 0 { return Some(number as u64) }
+    let power = match unit[0].to_lower() {
+        b'b' => return if unit.len == 1 { Some(number as u64) } else { None }
+        b'k' => 1u32
+        b'm' => 2
+        b'g' => 3
+        b't' => 4
+        b'p' => 5
+        _ => return None
+    }
+    let tail = unit[1..]
+    if !(tail == "" || tail.eq_ignore_case("b") || tail.eq_ignore_case("ib")) { return None }
+    var size = number
+    for _ in 0..power { size *= 1024.0 }
+    Some(size as u64)
+}
+
+fn amount(value: str) -> u64
+    needs Alloc
+    fails Trouble
+{
+    read_amount(value) else { fail Failure("invalid size '{value}'") }
+}
+
+fn number(value: str, flag: str) -> usize
+    needs Alloc
+    fails Trouble
+{
+    value.to_usize() else { fail Usage("invalid value '{value}' for '{flag}': expected a number") }
+}
+
+pub fn read_options(args: [str]) -> Options
+    needs Alloc
+    fails Trouble
+{
+    var o = Options {}
+    var flags = Flags.new(FLAGS, args)
+    loop {
+        let found = flags.next() catch { e => fail Usage("{e}") }
+        match found {
+            None => break
+            Some(Word(word)) => o.paths.push(word)
+            Some(Command { index, words }) => {}
+            Some(Flag { index, value }) => {
+                let long = FLAGS[index].long.split(' ').first().or("")
+                o = set(move o, if long == "" { FLAGS[index].short } else { long }, value)?
+            }
+        }
+    }
+    o.min_bytes = max(o.min_bytes, o.threshold)
+    if o.total_only || o.grand_total { o.as_du = true }
+    if o.json || o.paths_only { o.as_du = false }
+    if o.paths.len == 0 { o.paths.push(".") }
+    o
+}
+
+fn in_blocks(move options: Options, size: u64) -> Options {
+    var o = move options
+    o.block = size
+    o.human = false
+    o.as_du = true
+    o
+}
+
+fn set(move options: Options, name: str, value: str) -> Options
+    needs Alloc
+    fails Trouble
+{
+    var o = move options
+    match name {
+        "top" => o.most = Some(number(value, "--top <TOP>")?)
+        "json" => o.json = true
+        "by-ext" => o.by_ending = true
+        "flat" => o.flat = true
+        "tree" => o.tree = true
+        "max-depth" => o.max_depth = number(value, "--max-depth <MAX_DEPTH>")?
+        "min-bytes" => o.min_bytes = amount(value)?
+        "threshold" => o.threshold = amount(value)?
+        "apparent" => o.apparent = true
+        "paths-only" => o.paths_only = true
+        "print0" => {
+            o.paths_only = true
+            o.zero = true
+        }
+        "threads" => o.threads = number(value, "--threads <THREADS>")?
+        "exclude" => o.exclude.push(value)
+        "exclude-caches" => o.skip_caches = true
+        "exclude-kernfs" => o.skip_kernel = true
+        "one-file-system" => o.one_device = true
+        "export-json" => o.export_to = Some(value)
+        "import-file" => o.import_from = Some(value)
+        "read-only" => o.read_only = true
+        "no-tui" => o.no_screen = true
+        "si" => {
+            o.decimal = true
+            o.human = true
+        }
+        "summarize" => o.total_only = true
+        "total" => o.grand_total = true
+        "dereference" => o.follow = true
+        "count-links" => o.count_links = true
+        "bytes" => {
+            o = in_blocks(move o, 1)
+            o.apparent = true
+        }
+        "k" => o = in_blocks(move o, 1024)
+        "m" => o = in_blocks(move o, 1048576)
+        "human-readable" => {
+            o.no_screen = true
+            o.human = true
+        }
+        "sort" => {
+            o.order = match value {
+                "size" => Size
+                "name" => Name
+                "count" => Count
+                _ => fail Usage("invalid value '{value}' for '--sort <SORT>'")
+            }
+        }
+        "help" => fail Shown(HELP.to_string())
+        _ => fail Shown("ddu 0.1.0\n")
+    }
+    o
+}
+
+const HELP: str = "ddu: shows what takes the room on a disk
+
+usage: ddu [OPTIONS] [PATH...]
+
+      --top N               the N largest entries (20; no limit for --tree, --paths-only, -0)
+      --flat                one list of folders and files
+      --tree                an indented tree
+      --by-ext              sums by the ending of names
+      --json                one line of JSON for each path
+      --paths-only          paths alone, the largest first
+  -0, --print0              paths alone, each ends with NUL
+  -k, -m, -b                as du: blocks of 1K, of 1M, apparent bytes
+  -s, --summarize           as du: one line for each path
+  -c, --total               as du: a line for all paths together
+  -h, --human-readable      the ranked view with sizes such as 1.5 MiB
+      --si                  KB, MB, GB instead of KiB, MiB, GiB
+  -a, --apparent            sizes of files instead of blocks on the disk
+  -l, --count-links         count a file with several names once for each name
+  -L, --dereference         follow symbolic links
+  -d, --max-depth N         show nothing deeper than N
+      --min-bytes SIZE      show nothing smaller than SIZE, as 10M or 1.5G
+  -t, --threshold SIZE      the same
+      --sort KEY            size, name or count
+  -E, --exclude GLOB        leave out what matches
+      --exclude-caches      leave out folders with a CACHEDIR.TAG
+      --exclude-kernfs      leave out /proc, /sys and /dev
+  -x, --one-file-system     stay on the file system of PATH
+  -o, --export-json FILE    write what ncdu reads, - for the standard output
+  -f, --import-file FILE    show what ncdu or ddu wrote, - for the standard input
+  -j, --threads N
+      --no-tui              the ranked view on a terminal too
+      --help                -V, --version
+"
+
+test "amounts" {
+    expect read_amount("10M") == Some(10485760) && read_amount("1.5k") == Some(1536)
+    expect read_amount("7") == Some(7) &&
+        read_amount("2GiB") == Some(2147483648) &&
+        read_amount("3b") == Some(3)
+    for bad in ["", "x", "1x", "M", "1kk"] { expect read_amount(bad) is None }
+}

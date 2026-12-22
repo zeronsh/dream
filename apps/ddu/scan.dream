@@ -1,0 +1,822 @@
+use std.glob.GlobError
+use std.ignore.Rules
+use std.io.{CollectOut, OsErr}
+use std.map.Map
+use std.os.{OsFs, IoError}
+use std.walk.{Entry, Failure, Kind, Stat, Step, Walk}
+
+pub const NOWHERE: usize = usize.MAX
+
+@derive(Eq)
+pub enum Note {
+    Counted
+    Dead
+    Unwanted
+    OtherDevice
+    KernelFolder
+}
+
+pub struct Wish {
+    apparent: bool = false
+    count_links: bool = false
+    most: usize = 20
+    keep_all: bool = false
+    by_ending: bool = false
+    max_depth: usize = usize.MAX
+    min_bytes: u64 = 0
+    skip_caches: bool = false
+    skip_kernel: bool = false
+    follow: bool = false
+    dead_links: bool = false
+    first_seen: bool = false
+    keep_unwanted: bool = false
+    imported: bool = false
+    root: str = ""
+}
+
+pub struct Folder {
+    parent: usize = NOWHERE
+    order: u64 = 0
+    depth: usize = 0
+    name: [u8] = []
+    disk: u64 = 0
+    apparent: u64 = 0
+    items: u64 = 0
+    device: u64 = 0
+    inode: u64 = 0
+    own: u64 = 0
+    own_apparent: u64 = 0
+    modified: i64 = 0
+    only: usize = NOWHERE
+    gone: bool = false
+    failed: bool = false
+}
+
+pub struct File {
+    folder: usize
+    order: u64
+    depth: usize
+    name: [u8]
+    disk: u64
+    apparent: u64
+    kind: Kind
+    links: u32 = 1
+    device: u64 = 0
+    inode: u64 = 0
+    modified: i64 = 0
+    again: bool = false
+    twin: bool = false
+    note: Note = Counted
+}
+
+pub struct Kept {
+    folder: usize
+    order: u64
+    depth: usize
+    name_at: usize
+    name_len: usize
+    disk: u64
+    apparent: u64
+    kind: Kind
+    links: u32
+    device: u64
+    inode: u64
+    modified: i64
+    note: Note = Counted
+}
+
+pub struct Made {
+    id: usize
+    folder: Folder
+    name_at: usize
+    name_len: usize
+}
+
+pub struct Part {
+    folder: usize
+    disk: u64
+    apparent: u64
+    items: u64
+}
+
+pub struct Sum {
+    bytes: u64 = 0
+    count: u64 = 0
+}
+
+pub struct Worker {
+    names: Vec<u8> = []
+    made: Vec<Made> = []
+    parts: Vec<Part> = []
+    now: Part = Part { folder: NOWHERE, disk: 0, apparent: 0, items: 0 }
+    kept: Vec<Kept> = []
+    kept_names: Vec<u8> = []
+    bar: Option<(u64, usize, usize)> = None
+    shared: Vec<Kept> = []
+    failed: Vec<usize> = []
+    endings: Map<String, Sum> = Map.new()
+    files: u64 = 0
+    links: u64 = 0
+    folders: u64 = 0
+    fitting: u64 = 0
+    errors: u64 = 0
+}
+
+pub fn ending_of(name: [u8]) -> [u8] {
+    var i = name.len
+    while i > 1 {
+        i -= 1
+        if name[i] == b'.' { return if i + 1 == name.len { b"" } else { name[i..] } }
+    }
+    b""
+}
+
+fn size_of_kept(wish: Wish, k: Kept) -> u64 { if wish.apparent { k.apparent } else { k.disk } }
+
+fn add_ending(mut endings: Map<String, Sum>, name: [u8], bytes: u64)
+    needs Alloc
+{
+    let ending = str.from_utf8(ending_of(name)).or("")
+    var lower = [0u8; 64]
+    if ending.len <= lower.len {
+        for i in 0..ending.len { lower[i] = ending[i].to_lower() }
+        let key = str.from_utf8(lower[..ending.len]).or("")
+        if endings.contains(key) {
+            endings.change(key) |mut sum| {
+                sum.bytes += bytes
+                sum.count += 1
+            }
+            return
+        }
+    }
+    let old = endings.get(ending.to_lower()).or(Sum {})
+    endings.insert(ending.to_lower(), Sum { bytes: old.bytes + bytes, count: old.count + 1 })
+}
+
+impl Worker {
+    fn name_of(self, k: Kept) -> [u8] { self.kept_names[k.name_at..k.name_at + k.name_len] }
+
+    fn trim(mut self, wish: Wish)
+        needs Alloc
+    {
+        let names = replace(mut self.kept_names, [])
+        var all = replace(mut self.kept, [])
+        all.sort_unstable_by(|a, b| {
+            size_of_kept(wish, b)
+                .cmp(size_of_kept(wish, a))
+                .then(names[a.name_at..a.name_at + a.name_len].cmp(
+                    names[b.name_at..b.name_at + b.name_len]
+                ))
+        })
+        let last = all[wish.most - 1]
+        let (size, name) = (
+            size_of_kept(wish, last),
+            names[last.name_at..last.name_at + last.name_len]
+        )
+        for k in all {
+            let own = names[k.name_at..k.name_at + k.name_len]
+            if size_of_kept(wish, k) == size && own.cmp(name) is Greater { break }
+            var copy = k
+            copy.name_at = self.kept_names.len
+            self.kept_names.extend(own)
+            self.kept.push(copy)
+        }
+        let at = self.kept[wish.most - 1]
+        self.bar = Some((size, at.name_at, at.name_len))
+    }
+
+    pub fn keep(mut self, wish: Wish, found: Kept, name: [u8])
+        needs Alloc
+    {
+        var k = found
+        self.fitting += 1
+        if !wish.keep_all {
+            if wish.most == 0 { return }
+            if self.bar is Some((size, at, len)) {
+                let own = size_of_kept(wish, k)
+                if own < size { return }
+                if own == size && name.cmp(self.kept_names[at..at + len]) is Greater { return }
+            }
+        }
+        k.name_at = self.kept_names.len
+        self.kept_names.extend(name)
+        self.kept.push(k)
+        if !wish.keep_all && self.kept.len >= wish.most * 2 + 512 { self.trim(wish) }
+    }
+
+    pub fn close(mut self)
+        needs Alloc
+    {
+        if self.now.folder != NOWHERE { self.parts.push(self.now) }
+        self.now = Part { folder: NOWHERE, disk: 0, apparent: 0, items: 0 }
+    }
+
+    fn add_dead_link(mut self, wish: Wish, path: [u8], depth: usize, folder: usize)
+        needs Alloc
+    {
+        self.links += 1
+        if depth == 0 { return }
+        var start = path.len
+        while start > 0 && path[start - 1] != b'/' { start -= 1 }
+        let name = path[start..]
+        self.enter(folder)
+        if !wish.dead_links || depth > wish.max_depth || wish.min_bytes > 0 { return }
+        self.keep(
+            wish,
+            Kept {
+                folder,
+                order: u64.MAX,
+                depth,
+                name_at: 0,
+                name_len: name.len,
+                disk: 0,
+                apparent: 0,
+                kind: Link,
+                links: 1,
+                device: 0,
+                inode: 0,
+                modified: 0,
+                note: Dead
+            },
+            name
+        )
+    }
+
+    fn leave_out(mut self, wish: Wish, entry: Entry, note: Note) -> Step
+        needs Alloc
+    {
+        if wish.keep_unwanted && entry.depth > 0 {
+            let name = entry.name
+            self.keep(
+                wish,
+                Kept {
+                    folder: entry.folder as usize,
+                    order: entry.order,
+                    depth: entry.depth,
+                    name_at: 0,
+                    name_len: name.len,
+                    disk: 0,
+                    apparent: 0,
+                    kind: entry.kind,
+                    links: 1,
+                    device: 0,
+                    inode: 0,
+                    modified: 0,
+                    note
+                },
+                name
+            )
+        }
+        Skip
+    }
+
+    pub fn visit(mut self, wish: Wish, known: Known, rules: Rules, entry: Entry) -> Step
+        needs Alloc, Err, Fs
+    {
+        if wish.keep_unwanted && entry.depth > 0 && !rules.is_empty() {
+            var from = min(wish.root.len, entry.path.len)
+            while from < entry.path.len && entry.path[from] == b'/' { from += 1 }
+            if rules.choose(entry.path[from..], entry.name, entry.is_folder) is Ignored {
+                return self.leave_out(wish, entry, Unwanted)
+            }
+        }
+        let stat = describe(wish, entry) catch {
+            e => {
+                self.errors += 1
+                if wish.follow && entry.kind is Link {
+                    self.add_dead_link(wish, entry.path, entry.depth, entry.folder as usize)
+                }
+                complain(entry.path, e)
+                return Continue
+            }
+        }
+        if known.device != 0 && stat.device != known.device {
+            return self.leave_out(wish, entry, OtherDevice)
+        }
+        let folder = entry.folder as usize
+        var step: Step = Continue
+        if entry.is_folder {
+            if known.folders.len > 0 && known.folders.contains((stat.device, stat.inode)) {
+                return self.leave_out(wish, entry, KernelFolder)
+            }
+            if wish.skip_caches && entry.contains("CACHEDIR.TAG") {
+                if entry.depth > 0 { return self.leave_out(wish, entry, Unwanted) }
+                step = Skip
+            }
+        }
+        let disk = if step is Skip { 0 } else { stat.blocks * 512 }
+        self.enter(folder)
+        if entry.is_folder {
+            let name = if entry.depth == 0 { entry.path } else { entry.name }
+            self.add_folder(
+                entry.id as usize,
+                Folder {
+                    parent: if entry.depth == 0 { NOWHERE } else { folder },
+                    order: entry.order,
+                    depth: entry.depth,
+                    disk,
+                    device: stat.device,
+                    inode: stat.inode,
+                    own: disk,
+                    modified: stat.modified.seconds
+                },
+                name
+            )
+            return step
+        }
+        let apparent = if entry.kind is File || entry.kind is Link { stat.size } else { 0 }
+        match entry.kind {
+            Link => self.links += 1
+            File => self.files += 1
+            _ => {}
+        }
+        let name = if entry.depth == 0 { entry.path } else { entry.name }
+        let k = Kept {
+            folder: if entry.depth == 0 { NOWHERE } else { folder },
+            order: entry.order,
+            depth: entry.depth,
+            name_at: 0,
+            name_len: name.len,
+            disk,
+            apparent,
+            kind: entry.kind,
+            links: stat.links,
+            device: stat.device,
+            inode: stat.inode,
+            modified: stat.modified.seconds
+        }
+        let named = known.named.len > 0 && known.named.contains((stat.device, stat.inode))
+        let share = named || (wish.follow || stat.links > 1) && !wish.count_links
+        self.add_file(wish, k, name, share || entry.depth == 0)
+        Continue
+    }
+
+    pub fn add_file(mut self, wish: Wish, found: Kept, name: [u8], share: bool)
+        needs Alloc
+    {
+        if share {
+            var shared = found
+            shared.name_at = self.names.len
+            self.names.extend(name)
+            self.shared.push(shared)
+            return
+        }
+        self.now.disk += found.disk
+        self.now.apparent += found.apparent
+        let size = if wish.apparent { found.apparent } else { found.disk }
+        if wish.by_ending { add_ending(mut self.endings, name, size) }
+        if found.depth <= wish.max_depth && size >= wish.min_bytes { self.keep(wish, found, name) }
+    }
+
+    pub fn enter(mut self, folder: usize)
+        needs Alloc
+    {
+        if self.now.folder != folder {
+            self.close()
+            self.now.folder = folder
+        }
+        self.now.items += 1
+    }
+
+    pub fn add_folder(mut self, id: usize, folder: Folder, name: [u8])
+        needs Alloc
+    {
+        self.folders += 1
+        self.made.push(Made {
+            id,
+            folder: Folder {
+                parent: folder.parent,
+                order: folder.order,
+                depth: folder.depth,
+                disk: folder.disk,
+                apparent: folder.apparent,
+                device: folder.device,
+                inode: folder.inode,
+                own: folder.own,
+                own_apparent: folder.own_apparent,
+                modified: folder.modified
+            },
+            name_at: self.names.len,
+            name_len: name.len
+        })
+        self.names.extend(name)
+    }
+}
+
+fn describe(wish: Wish, entry: Entry) -> Stat
+    fails IoError
+{
+    if wish.follow { entry.target()? } else { entry.stat()? }
+}
+
+pub fn identity_of(path: str, follow: bool) -> (u64, u64)
+    needs Alloc
+{
+    var place = path.bytes().to_vec()
+    place.push(0)
+    if place.len < 2 || place[place.len - 1] != 0 { return (0, 0) }
+    let stat = describe(Wish { follow }, Entry.known(place, 0, Link)) catch { _ => return (0, 0) }
+    (stat.device, stat.inode)
+}
+
+pub fn kind_of(path: str, follow: bool) -> Option<Kind>
+    needs Alloc
+{
+    var place = path.bytes().to_vec()
+    place.push(0)
+    if place.len < 2 || place[place.len - 1] != 0 { return None }
+    let entry = Entry.known(place, 0, Link)
+    match try describe(Wish { follow }, entry) {
+        Ok(stat) => Some(stat.kind)
+        Err(_) => None
+    }
+}
+
+pub fn visit_alone(mut w: Worker, wish: Wish, known: Known, rules: Rules, path: str, kind: Kind)
+    needs Alloc, Err, Fs
+{
+    var place = path.bytes().to_vec()
+    place.push(0)
+    if place.len < 2 || place[place.len - 1] != 0 { return }
+    w.visit(wish, known, rules, Entry.known(place, 0, kind))
+}
+
+fn leads_somewhere(path: [u8]) -> bool
+    needs Alloc
+{
+    var place = path.to_vec()
+    place.push(0)
+    if place.len < 2 || place[place.len - 1] != 0 { return false }
+    match try Entry.known(place, 0, Link).target() {
+        Ok(_) => true
+        Err(_) => false
+    }
+}
+
+pub fn reason(e: IoError) -> str
+    needs Alloc
+{
+    match e {
+        NotFound => "No such file or directory"
+        PermissionDenied => "Permission denied"
+        NotADirectory => "Not a directory"
+        Other(40) => "Too many levels of symbolic links"
+        _ => "{e}".to_string().leak()
+    }
+}
+
+pub fn shown(path: [u8]) -> String
+    needs Alloc
+{
+    var text = String.new()
+    {
+        provide Out = CollectOut { into: mut text }
+        Out.write(path)
+    }
+    text
+}
+
+fn complain(path: [u8], e: IoError)
+    needs Alloc, Err
+{
+    Err.println("ddu: cannot access '{shown(path)}': {reason(e)}")
+}
+
+pub struct Tree {
+    root: str
+    folders: Vec<Folder> = []
+    files: Vec<File> = []
+    endings: Vec<(String, Sum)> = []
+    disk: u64 = 0
+    apparent: u64 = 0
+    file_count: u64 = 0
+    link_count: u64 = 0
+    folder_count: u64 = 0
+    fitting: u64 = 0
+    errors: u64 = 0
+    millis: u64 = 0
+}
+
+pub struct Known {
+    folders: Map<(u64, u64), bool> = Map.new()
+    files: Map<(u64, u64), bool> = Map.new()
+    named: Map<(u64, u64), bool> = Map.new()
+    remembers: bool = false
+    device: u64 = 0
+}
+
+impl Known {
+    pub fn has(self, id: (u64, u64)) -> bool {
+        self.folders.contains(id) || self.files.contains(id)
+    }
+}
+
+impl Tree {
+    pub fn name_root(mut self)
+        needs Alloc
+    {
+        for f in self.folders {
+            if f.name.len > 0 && f.parent == NOWHERE { self.root = shown(f.name).leak() }
+        }
+        for f in self.files { if f.folder == NOWHERE { self.root = shown(f.name).leak() } }
+    }
+
+    pub fn path_of(self, folder: usize, mut into: Vec<u8>)
+        needs Alloc
+    {
+        var chain = [0usize; 64]
+        var n = 0usize
+        var at = folder
+        while at != NOWHERE && n < chain.len {
+            chain[n] = at
+            n += 1
+            at = self.folders[at].parent
+        }
+        if at != NOWHERE { self.path_of(at, mut into) }
+        while n > 0 {
+            n -= 1
+            let name = self.folders[chain[n]].name
+            if into.len > 0 && into[into.len - 1] != b'/' { into.push(b'/') }
+            into.extend(name)
+        }
+    }
+
+    pub fn path(self, file: File) -> Vec<u8>
+        needs Alloc
+    {
+        var whole: Vec<u8> = []
+        if file.folder != NOWHERE {
+            self.path_of(file.folder, mut whole)
+            if whole[whole.len - 1] != b'/' { whole.push(b'/') }
+        }
+        whole.extend(file.name)
+        whole
+    }
+
+    fn key(self, file: File, by_order: bool) -> Vec<u8>
+        needs Alloc
+    {
+        if !by_order { return self.path(file) }
+        var orders: Vec<u64> = [file.order]
+        var at = file.folder
+        while at != NOWHERE {
+            orders.push(self.folders[at].order)
+            at = self.folders[at].parent
+        }
+        var key: Vec<u8> = []
+        while orders.pop() is Some(order) {
+            for i in 0..8usize { key.push((order >> (56 - i * 8) as u64) as u8) }
+        }
+        key
+    }
+
+    fn add_up(mut self) {
+        for i in 0..self.folders.len {
+            let above = self.folders[i].parent
+            if above != NOWHERE && self.folders[above].items == 1 { self.folders[above].only = i }
+        }
+        var i = self.folders.len
+        while i > 0 {
+            i -= 1
+            let f = self.folders[i]
+            if f.parent == NOWHERE { continue }
+            let above = self.folders[f.parent]
+            self.folders[f.parent].disk = above.disk + f.disk
+            self.folders[f.parent].apparent = above.apparent + f.apparent
+            self.folders[f.parent].items = above.items + f.items
+        }
+    }
+}
+
+fn settle_links(
+    mut tree: Tree,
+    wish: Wish,
+    known: Known,
+    all: [File],
+    mut endings: Map<String, Sum>
+) -> Vec<(usize, bool)>
+    needs Alloc
+{
+    var kept: Vec<(usize, bool)> = []
+    var i = 0usize
+    while i < all.len {
+        var end = i + 1
+        while end < all.len && all[end].inode == all[i].inode && all[end].device == all[i].device {
+            end += 1
+        }
+        var best = i
+        if end - i > 1 {
+            var key = tree.key(all[i], wish.first_seen)
+            for j in i + 1..end {
+                let other = tree.key(all[j], wish.first_seen)
+                if other.as_slice().cmp(key) is Less {
+                    best = j
+                    key = move other
+                }
+            }
+        }
+        let id = (all[i].device, all[i].inode)
+        let old = known.files.contains(id)
+        if old {
+            if all[best].kind is File { tree.file_count -= min(1, tree.file_count) }
+            let above = all[best].folder
+            if above != NOWHERE { tree.folders[above].items -= min(1, tree.folders[above].items) }
+        }
+        for j in i..end {
+            let file = all[j]
+            let again = j != best || old
+            if !again {
+                if file.folder == NOWHERE {
+                    tree.disk += file.disk
+                    tree.apparent += file.apparent
+                } else {
+                    tree.folders[file.folder].disk += file.disk
+                    tree.folders[file.folder].apparent += file.apparent
+                }
+                let size = if wish.apparent { file.apparent } else { file.disk }
+                if wish.by_ending { add_ending(mut endings, file.name, size) }
+                if file.depth <= wish.max_depth && (file.depth == 0 || size >= wish.min_bytes) {
+                    if size >= wish.min_bytes { tree.fitting += 1 }
+                    kept.push((j, false))
+                }
+            } else if wish.keep_all && !(old && j == best) && file.depth <= wish.max_depth {
+                kept.push((j, true))
+            }
+        }
+        i = end
+    }
+    kept
+}
+
+fn count_folders_once(mut tree: Tree)
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for i in 0..tree.folders.len { if tree.folders[i].name.len > 0 { all.push(i) } }
+    all.sort_unstable_by(|a, b| {
+        let (x, y) = (tree.folders[a], tree.folders[b])
+        x.device.cmp(y.device).then(x.inode.cmp(y.inode))
+    })
+    var i = 0usize
+    while i < all.len {
+        let first = tree.folders[all[i]]
+        var best = all[i]
+        var path: Vec<u8> = []
+        i += 1
+        while i < all.len {
+            let next = tree.folders[all[i]]
+            if next.inode != first.inode || next.device != first.device { break }
+            if path.len == 0 { tree.path_of(best, mut path) }
+            var other: Vec<u8> = []
+            tree.path_of(all[i], mut other)
+            if other.as_slice().cmp(path) is Less {
+                tree.folders[best].gone = true
+                best = all[i]
+                path = move other
+            } else {
+                tree.folders[all[i]].gone = true
+            }
+            i += 1
+        }
+    }
+    for i in 0..tree.folders.len {
+        let f = tree.folders[i]
+        if f.name.len == 0 { continue }
+        let above_gone = f.parent != NOWHERE && tree.folders[f.parent].gone
+        if !f.gone && !above_gone { continue }
+        tree.folders[i].gone = true
+        tree.folders[i].disk = 0
+        tree.folders[i].apparent = 0
+        tree.folders[i].items = 0
+        tree.folder_count -= min(1, tree.folder_count)
+        if f.parent != NOWHERE && !above_gone {
+            tree.folders[f.parent].items -= min(1, tree.folders[f.parent].items)
+        }
+    }
+}
+
+fn file_of(k: Kept, names: [u8]) -> File {
+    File {
+        folder: k.folder,
+        order: k.order,
+        depth: k.depth,
+        name: names[k.name_at..k.name_at + k.name_len],
+        disk: k.disk,
+        apparent: k.apparent,
+        kind: k.kind,
+        links: k.links,
+        device: k.device,
+        inode: k.inode,
+        modified: k.modified,
+        note: k.note
+    }
+}
+
+pub fn know_kernel_folders(mut known: Known)
+    needs Alloc
+{
+    for name in ["/proc", "/sys", "/dev"] { known.folders.insert(identity_of(name, true), true) }
+}
+
+pub fn note(mut w: Worker, wish: Wish, failure: Failure)
+    needs Alloc, Err
+{
+    if failure.action is Looping {
+        if leads_somewhere(failure.path) { return }
+        w.add_dead_link(wish, failure.path, failure.depth, failure.folder as usize)
+    }
+    w.errors += 1
+    if !(failure.action is Looping) && failure.folder > 0 { w.failed.push(failure.folder as usize) }
+    complain(failure.path, failure.error)
+}
+
+pub fn identities(workers: [Worker]) -> (Vec<(u64, u64)>, Vec<(u64, u64)>)
+    needs Alloc
+{
+    var folders: Vec<(u64, u64)> = []
+    var files: Vec<(u64, u64)> = []
+    for w in workers {
+        for m in w.made { folders.push((m.folder.device, m.folder.inode)) }
+        for k in w.shared { files.push((k.device, k.inode)) }
+    }
+    (move folders, move files)
+}
+
+fn add_sums(from: Map<String, Sum>, mut into: Map<String, Sum>)
+    needs Alloc
+{
+    for (key, sum) in from {
+        let old = into.get(key).or(Sum {})
+        into.insert(key.clone(), Sum { bytes: old.bytes + sum.bytes, count: old.count + sum.count })
+    }
+}
+
+pub fn gather(workers: [Worker], root: str, wish: Wish, known: Known) -> Tree
+    needs Alloc
+{
+    var tree = Tree { root }
+    var most = 0usize
+    for w in workers { for m in w.made { most = max(most, m.id + 1) } }
+    for _ in 0..most { tree.folders.push(Folder {}) }
+    for w in workers {
+        for m in w.made {
+            var folder = m.folder
+            folder.name = w.names[m.name_at..m.name_at + m.name_len]
+            tree.folders[m.id] = folder
+        }
+        tree.file_count += w.files
+        tree.link_count += w.links
+        tree.folder_count += w.folders
+        tree.fitting += w.fitting
+        tree.errors += w.errors
+        for id in w.failed { if id < tree.folders.len { tree.folders[id].failed = true } }
+    }
+    var shared: Vec<File> = []
+    for w in workers {
+        for p in w.parts {
+            if p.folder < tree.folders.len {
+                tree.folders[p.folder].disk += p.disk
+                tree.folders[p.folder].apparent += p.apparent
+                tree.folders[p.folder].items += p.items
+            }
+            if p.folder == 0 {
+                tree.disk += p.disk
+                tree.apparent += p.apparent
+            }
+        }
+        for k in w.kept { tree.files.push(file_of(k, w.kept_names)) }
+    }
+    if wish.follow && !wish.count_links { count_folders_once(mut tree) }
+    for w in workers {
+        for k in w.shared {
+            if k.folder != NOWHERE && tree.folders[k.folder].gone {
+                if k.kind is File { tree.file_count -= min(1, tree.file_count) }
+                continue
+            }
+            shared.push(file_of(k, w.names))
+        }
+    }
+    var late: Map<String, Sum> = Map.new()
+    shared.sort_unstable_by(|a, b| a.device.cmp(b.device).then(a.inode.cmp(b.inode)))
+    let settled = settle_links(mut tree, wish, known, shared, mut late)
+    for (i, again) in settled {
+        var file = shared[i]
+        file.again = again
+        file.twin = (wish.follow || wish.imported) && !wish.count_links
+        tree.files.push(file)
+    }
+    tree.add_up()
+    for f in tree.folders {
+        if f.parent == NOWHERE {
+            tree.disk += f.disk
+            tree.apparent += f.apparent
+        }
+    }
+    if wish.by_ending {
+        var sums: Map<String, Sum> = Map.new()
+        for w in workers { add_sums(w.endings, mut sums) }
+        add_sums(late, mut sums)
+        for (key, sum) in sums { tree.endings.push((key.clone(), sum)) }
+    }
+    tree
+}

@@ -1,0 +1,586 @@
+use std.os.{File, IoError, Standard}
+use std.walk.Kind
+use scan.{File as Leaf, Folder, Kept, NOWHERE, Note, Tree, Wish, Worker}
+use show
+
+const FULL: usize = 1 << 16
+
+struct Sink {
+    bytes: Vec<u8> = []
+}
+
+impl Sink {
+    fn put(mut self, text: str)
+        needs Alloc
+    {
+        self.bytes.extend(text.bytes())
+    }
+
+    fn put_name(mut self, name: [u8])
+        needs Alloc
+    {
+        for b in name {
+            match b {
+                b'"' => self.put("\\\"")
+                b'\\' => self.put("\\\\")
+                b'\n' => self.put("\\n")
+                b'\t' => self.put("\\t")
+                b'\r' => self.put("\\r")
+                _ => {
+                    if b < 32 || b == 127 { self.put("\\u{b:04x}") } else { self.bytes.push(b) }
+                }
+            }
+        }
+    }
+
+    fn start(mut self, name: [u8])
+        needs Alloc
+    {
+        self.put("\{\"name\":\"")
+        self.put_name(name)
+        self.put("\"")
+    }
+
+    fn put_size(mut self, name: str, size: u64)
+        needs Alloc
+    {
+        if size > 0 { self.put(",\"{name}\":{size}") }
+    }
+
+    fn send(mut self, file: File, most: usize)
+        needs Fs
+        fails IoError
+    {
+        if self.bytes.len <= most { return }
+        Fs.write_all(file, self.bytes)?
+        self.bytes.clear()
+    }
+}
+
+struct Item {
+    folder: usize
+    order: u64
+    index: usize
+    is_folder: bool
+}
+
+fn put_leaf(mut sink: Sink, f: Leaf, count_links: bool)
+    needs Alloc
+{
+    sink.start(f.name)
+    match f.note {
+        Counted => {}
+        Dead => {
+            sink.put(",\"notreg\":true,\"symlink\":true,\"read_error\":true\}")
+            return
+        }
+        other => {
+            let why = match other {
+                OtherDevice => "otherfs"
+                KernelFolder => "kernfs"
+                _ => "pattern"
+            }
+            sink.put(",\"excluded\":\"{why}\"\}")
+            return
+        }
+    }
+    sink.put_size("asize", f.apparent)
+    sink.put_size("dsize", f.disk)
+    if f.inode != 0 && (f.links > 1 && !count_links || f.twin) {
+        sink.put(",\"ino\":{f.inode},\"hlnkc\":true")
+        if f.links > 1 { sink.put(",\"nlink\":{f.links}") }
+    } else if f.modified != 0 {
+        sink.put(",\"mtime\":{f.modified}")
+    }
+    if !(f.kind is File) { sink.put(",\"notreg\":true") }
+    if f.kind is Link { sink.put(",\"symlink\":true") }
+    sink.put("\}")
+}
+
+fn put_folder(mut sink: Sink, f: Folder)
+    needs Alloc
+{
+    sink.start(f.name)
+    sink.put_size("asize", f.own_apparent)
+    sink.put_size("dsize", f.own)
+    if f.modified != 0 { sink.put(",\"mtime\":{f.modified}") }
+    if f.device != 0 { sink.put(",\"dev\":{f.device}") }
+    if f.failed { sink.put(",\"read_error\":true") }
+    sink.put("\}")
+}
+
+pub fn export_tree(tree: Tree, file: File, count_links: bool, now: i64)
+    needs Alloc, Fs
+    fails IoError
+{
+    var sink = Sink {}
+    sink.put("[1,0,\{\"progname\":\"ddu\",\"progver\":\"0.1.0\",\"timestamp\":{now}\}")
+    var items: Vec<Item> = []
+    var root = NOWHERE
+    for i in 0..tree.folders.len {
+        let f = tree.folders[i]
+        if f.name.len == 0 || f.gone { continue }
+        if f.parent == NOWHERE {
+            root = i
+        } else {
+            items.push(Item { folder: f.parent, order: f.order, index: i, is_folder: true })
+        }
+    }
+    for i in 0..tree.files.len {
+        let f = tree.files[i]
+        if f.folder == NOWHERE {
+            sink.put(",[\{\"name\":\".\"\},")
+            put_leaf(mut sink, f, count_links)
+            sink.put("]]\n")
+            return sink.send(file, 0)?
+        }
+        items.push(Item { folder: f.folder, order: f.order, index: i, is_folder: false })
+    }
+    if root == NOWHERE { return sink.send(file, 0)? }
+    items.sort_unstable_by(|a, b| a.folder.cmp(b.folder).then(a.order.cmp(b.order)))
+    var starts: Vec<usize> = [0; tree.folders.len + 1]
+    for item in items { starts[item.folder + 1] += 1 }
+    for i in 1..starts.len { starts[i] += starts[i - 1] }
+    sink.put(",[")
+    put_folder(mut sink, tree.folders[root])
+    var open: Vec<(usize, usize)> = [(starts[root], starts[root + 1])]
+    while open.pop() is Some((at, end)) {
+        if at == end {
+            sink.put("]")
+            continue
+        }
+        open.push((at + 1, end))
+        let item = items[at]
+        if item.is_folder {
+            sink.put(",\n[")
+            put_folder(mut sink, tree.folders[item.index])
+            open.push((starts[item.index], starts[item.index + 1]))
+        } else {
+            sink.put(",\n")
+            put_leaf(mut sink, tree.files[item.index], count_links)
+        }
+        sink.send(file, FULL)?
+    }
+    sink.put("]\n")
+    sink.send(file, 0)?
+}
+
+pub struct Broken {
+    at: usize
+    wanted: String
+}
+
+struct Info {
+    name: Vec<u8> = []
+    asize: u64 = 0
+    dsize: u64 = 0
+    device: Option<u64> = None
+    inode: u64 = 0
+    links: u32 = 1
+    shared: bool = false
+    other: bool = false
+    link: bool = false
+    failed: bool = false
+    note: Note = Counted
+    modified: i64 = 0
+}
+
+struct Source {
+    text: [u8]
+    at: usize = 0
+}
+
+fn digit_of(b: u8) -> Option<u32> {
+    match b {
+        b'0'..=b'9' => Some((b - b'0') as u32)
+        b'a'..=b'f' => Some((b - b'a') as u32 + 10)
+        b'A'..=b'F' => Some((b - b'A') as u32 + 10)
+        _ => None
+    }
+}
+
+impl Source {
+    fn wrong(self, wanted: str) -> Broken
+        needs Alloc
+    {
+        Broken { at: self.at, wanted: wanted.to_string() }
+    }
+
+    fn next(mut self) -> u8 {
+        while self.at < self.text.len {
+            let b = self.text[self.at]
+            if !(b == b' ' || b == b'\n' || b == b'\t' || b == b'\r') { return b }
+            self.at += 1
+        }
+        0
+    }
+
+    fn take(mut self, b: u8, wanted: str)
+        needs Alloc
+        fails Broken
+    {
+        if self.next() != b { fail self.wrong(wanted) }
+        self.at += 1
+    }
+
+    fn takes(mut self, b: u8) -> bool {
+        if self.next() != b { return false }
+        self.at += 1
+        true
+    }
+
+    fn number(mut self) -> u64
+        needs Alloc
+        fails Broken
+    {
+        self.next()
+        let start = self.at
+        var value = 0u64
+        while self.at < self.text.len && self.text[self.at].is_digit() {
+            let digit = (self.text[self.at] - b'0') as u64
+            if value > (u64.MAX - digit) / 10 { fail self.wrong("a smaller number") }
+            value = value * 10 + digit
+            self.at += 1
+        }
+        if self.at == start { fail self.wrong("a whole number") }
+        if self.at < self.text.len &&
+            (self.text[self.at] == b'.' || self.text[self.at].to_lower() == b'e')
+        {
+            fail self.wrong("a whole number")
+        }
+        value
+    }
+
+    fn moment(mut self) -> i64
+        needs Alloc
+        fails Broken
+    {
+        let below = self.takes(b'-')
+        self.next()
+        let start = self.at
+        var value = 0i64
+        while self.at < self.text.len && self.text[self.at].is_digit() {
+            if value < i64.MAX / 16 { value = value * 10 + (self.text[self.at] - b'0') as i64 }
+            self.at += 1
+        }
+        if self.at == start { fail self.wrong("a number") }
+        while self.at < self.text.len {
+            let b = self.text[self.at]
+            if !(b.is_digit() || b == b'.' || b == b'e' || b == b'E' || b == b'+' || b == b'-') {
+                break
+            }
+            self.at += 1
+        }
+        if below { 0 - value } else { value }
+    }
+
+    fn truth(mut self) -> bool
+        needs Alloc
+        fails Broken
+    {
+        self.next()
+        let rest = self.text[min(self.at, self.text.len)..]
+        if rest.starts_with(b"true") {
+            self.at += 4
+            return true
+        }
+        if rest.starts_with(b"false") {
+            self.at += 5
+            return false
+        }
+        fail self.wrong("true or false")
+    }
+
+    fn four(mut self) -> u32
+        needs Alloc
+        fails Broken
+    {
+        var code = 0u32
+        for _ in 0..4 {
+            if self.at >= self.text.len { fail self.wrong("four digits") }
+            let digit = digit_of(self.text[self.at]) else { fail self.wrong("four digits") }
+            code = code * 16 + digit
+            self.at += 1
+        }
+        code
+    }
+
+    fn escaped(mut self, mut into: Vec<u8>)
+        needs Alloc
+        fails Broken
+    {
+        if self.at >= self.text.len { fail self.wrong("the end of a text") }
+        let b = self.text[self.at]
+        self.at += 1
+        match b {
+            b'n' => into.push(b'\n')
+            b't' => into.push(b'\t')
+            b'r' => into.push(b'\r')
+            b'b' => into.push(8)
+            b'f' => into.push(12)
+            b'"' | b'\\' | b'/' => into.push(b)
+            b'u' => {
+                var code = self.four()?
+                if code >= 0xD800 && code < 0xDC00 {
+                    if self.at + 1 < self.text.len &&
+                        self.text[self.at] == b'\\' &&
+                        self.text[self.at + 1] == b'u'
+                    {
+                        self.at += 2
+                        let low = self.four()?
+                        if low < 0xDC00 || low > 0xDFFF {
+                            fail self.wrong("the second half of a character")
+                        }
+                        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                    }
+                }
+                let c = char.from_u32(code).or('\u{FFFD}')
+                into.extend("{c}".bytes())
+            }
+            _ => fail self.wrong("a known escape")
+        }
+    }
+
+    fn text(mut self, mut into: Vec<u8>)
+        needs Alloc
+        fails Broken
+    {
+        self.take(b'"', "a text")?
+        loop {
+            let start = self.at
+            while self.at < self.text.len &&
+                self.text[self.at] != b'"' &&
+                self.text[self.at] != b'\\'
+            {
+                self.at += 1
+            }
+            into.extend(self.text[start..self.at])
+            if self.at >= self.text.len { fail self.wrong("the end of a text") }
+            let b = self.text[self.at]
+            self.at += 1
+            if b == b'"' { return }
+            self.escaped(mut into)?
+        }
+    }
+
+    fn skip(mut self)
+        needs Alloc
+        fails Broken
+    {
+        var closing: Vec<u8> = []
+        var ignored: Vec<u8> = []
+        loop {
+            let b = self.next()
+            match b {
+                b'\{' | b'[' => {
+                    self.at += 1
+                    closing.push(if b == b'[' { b']' } else { b'\}' })
+                }
+                b'"' => {
+                    ignored.clear()
+                    self.text(mut ignored)?
+                }
+                b']' | b'\}' => {
+                    if closing.pop() != Some(b) { fail self.wrong("a value") }
+                    self.at += 1
+                }
+                0 => fail self.wrong("a value")
+                b',' | b':' => {
+                    if closing.len == 0 { fail self.wrong("a value") }
+                    self.at += 1
+                    continue
+                }
+                _ => {
+                    let start = self.at
+                    while self.at < self.text.len {
+                        let c = self.text[self.at]
+                        if !((c.to_lower() >= b'a' && c.to_lower() <= b'z') ||
+                            c.is_digit() ||
+                            c == b'-' ||
+                            c == b'+' ||
+                            c == b'.')
+                        {
+                            break
+                        }
+                        self.at += 1
+                    }
+                    if self.at == start { fail self.wrong("a value") }
+                }
+            }
+            if closing.len == 0 { return }
+        }
+    }
+
+    fn info(mut self) -> Info
+        needs Alloc
+        fails Broken
+    {
+        var info = Info {}
+        var key: Vec<u8> = []
+        let start = self.at
+        self.take(b'\{', "an entry")?
+        if !self.takes(b'\}') {
+            loop {
+                key.clear()
+                self.text(mut key)?
+                self.take(b':', "a colon")?
+                let name = str.from_utf8(key).or("")
+                match name {
+                    "name" => {
+                        info.name.clear()
+                        self.text(mut info.name)?
+                    }
+                    "asize" => info.asize = self.number()?
+                    "dsize" => info.dsize = self.number()?
+                    "dev" => info.device = Some(self.number()?)
+                    "ino" => info.inode = self.number()?
+                    "nlink" => info.links = min(self.number()?, 0xFFFF_FFFF) as u32
+                    "hlnkc" => info.shared = self.truth()?
+                    "notreg" => info.other = self.truth()?
+                    "symlink" => info.link = self.truth()?
+                    "mode" => if self.number()? >> 12 == 10 { info.link = true }
+                    "read_error" => info.failed = self.truth()?
+                    "mtime" => info.modified = self.moment()?
+                    "excluded" => {
+                        key.clear()
+                        self.text(mut key)?
+                        info.note = match str.from_utf8(key).or("") {
+                            "otherfs" | "othfs" => OtherDevice
+                            "kernfs" => KernelFolder
+                            _ => Unwanted
+                        }
+                    }
+                    _ => self.skip()?
+                }
+                if self.takes(b'\}') { break }
+                self.take(b',', "a comma or the end of an entry")?
+            }
+        }
+        if info.name.len == 0 {
+            fail Broken { at: start, wanted: "an entry with a name".to_string() }
+        }
+        info
+    }
+}
+
+pub fn import_tree(text: [u8], wish: Wish) -> Worker
+    needs Alloc
+    fails Broken
+{
+    var from = Source { text }
+    var w = Worker {}
+    from.take(b'[', "an export of ncdu that begins with [")?
+    if from.number()? != 1 { fail from.wrong("major version 1") }
+    from.take(b',', "a comma")?
+    from.number()?
+    from.take(b',', "a comma")?
+    from.skip()?
+    from.take(b',', "a comma")?
+    var open: Vec<(usize, u64)> = []
+    var (next, count) = (1usize, 0u64)
+    loop {
+        let is_folder = from.takes(b'[')
+        let info = from.info()?
+        count += 1
+        let (folder, above_device) = open.last().or((0, 0))
+        let depth = open.len
+        let device = info.device.or(above_device)
+        if info.failed { w.errors += 1 }
+        let counted = info.note is Counted
+        if is_folder && counted {
+            w.enter(folder)
+            w.add_folder(
+                next,
+                Folder {
+                    parent: if depth == 0 { NOWHERE } else { folder },
+                    order: count,
+                    depth,
+                    disk: info.dsize,
+                    apparent: info.asize,
+                    device,
+                    inode: info.inode,
+                    own: info.dsize,
+                    own_apparent: info.asize,
+                    modified: info.modified
+                },
+                info.name
+            )
+            if info.failed { w.failed.push(next) }
+        } else {
+            let kind: Kind = if is_folder {
+                Folder
+            } else if info.link {
+                Link
+            } else if info.other {
+                Unknown
+            } else {
+                File
+            }
+            let share = info.inode != 0 && (info.shared || info.links > 1)
+            let k = Kept {
+                folder: if depth == 0 { NOWHERE } else { folder },
+                order: count,
+                depth,
+                name_at: 0,
+                name_len: info.name.len,
+                disk: if counted { info.dsize } else { 0 },
+                apparent: if counted { info.asize } else { 0 },
+                kind,
+                links: info.links,
+                device,
+                inode: info.inode,
+                modified: info.modified,
+                note: if info.failed && counted { Dead } else { info.note }
+            }
+            if counted {
+                w.enter(folder)
+                match kind {
+                    Link => w.links += 1
+                    File => w.files += 1
+                    _ => {}
+                }
+                w.add_file(wish, k, info.name, share && !wish.count_links || depth == 0)
+            } else if wish.keep_unwanted && depth > 0 {
+                w.keep(wish, k, info.name)
+            }
+        }
+        if is_folder {
+            open.push((next, device))
+            next += 1
+        }
+        while open.len > 0 && from.takes(b']') { open.pop() }
+        if open.len == 0 { break }
+        from.take(b',', "a comma or the end of a folder")?
+    }
+    from.take(b']', "the end of the export")?
+    if from.next() != 0 || from.at < text.len { fail from.wrong("nothing more") }
+    w.close()
+    w
+}
+
+fn reads(text: str) -> bool
+    needs Alloc
+{
+    match try import_tree(text.bytes(), Wish {}) {
+        Ok(_) => true
+        Err(_) => false
+    }
+}
+
+test "what is not an export of ncdu" {
+    provide Alloc = Arena {}
+    expect reads("[1,2,\{\},[\{\"name\":\"r\"\},\{\"name\":\"a\",\"x\":[1,\{\"y\":null\}]\},[\{\"name\":\"d\"\}]]]")
+    for text in [
+        "",
+        "[",
+        "[1",
+        "[2,0,\{\},[\{\"name\":\"r\"\}]]",
+        "[1,0,\{\},[\{\"name\":\"r\"\}]",
+        "[1,0,\{\},[]]",
+        "[1,0,\{\},[\{\"name\":\"\"\}]]",
+        "[1,0,\{\},[\{\"name\":\"r\",\"dsize\":1.5\}]]",
+        "[1,0,\{\},[\{\"name\":\"r\"\}]]]",
+        "[1,0,\{]\},[\{\"name\":\"r\"\}]]",
+        "[1,0,\{\},[\{\"name\":\"r"
+    ] { expect !reads(text) }
+}
