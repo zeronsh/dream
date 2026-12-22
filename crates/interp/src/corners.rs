@@ -1591,6 +1591,24 @@ fn fenced(t: &mut Text) {
             _ => t.line(format_args!("store {moved}, v0 + 0 align 8")),
         }
     }
+    if t.r.chance(30) {
+        let one = t.int(ty, 1);
+        let less = t.v(format_args!("ck.usub v1, {one}"));
+        let c = t.v(format_args!("cmp.ult {less}, v2"));
+        t.line(format_args!("check.bounds {c}"));
+        let k = close(t);
+        let k = t.int(ty, k);
+        let cc = t.r.pick(&["sle", "ule", "sge", "ugt"]);
+        let c = t.v(format_args!("cmp.{cc} v1, {k}"));
+        t.line(format_args!("check.bounds {c}"));
+        let c = t.v("cmp.ult v1, v2");
+        t.line(format_args!("check.bounds {c}"));
+        let by = t.r.pick(&[0, 0, 1, -1]);
+        let by = t.int(ty, by);
+        let most = t.add(&k, &by);
+        let c = t.v(format_args!("cmp.ule v2, {most}"));
+        t.line(format_args!("assume {c}"));
+    }
     let all = t.wide(ty, &last);
     t.end(&all);
     t.main("");
