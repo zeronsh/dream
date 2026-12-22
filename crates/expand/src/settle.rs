@@ -133,6 +133,12 @@ impl Settler<'_, '_> {
             self.settle_quotes(ast, from);
         }
 
+        let mut members: FxHashSet<ItemId> = Default::default();
+        for it in &ast.items.raw[from.items..] {
+            if let ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } = it.kind {
+                members.extend(&ast.item_lists[items]);
+            }
+        }
         let marks = self.marks;
         let bound = &self.names.bound;
         let bare = |n: &mut Ident| {
@@ -145,8 +151,8 @@ impl Settler<'_, '_> {
                 bare(n);
             }
         };
-        ast.items.raw[from.items..].iter_mut().for_each(|x| {
-            kept(&mut x.name);
+        ast.items.raw.iter_mut().enumerate().skip(from.items).for_each(|(i, x)| {
+            if members.contains(&ItemId(i as u32)) { bare(&mut x.name) } else { kept(&mut x.name) }
             if let ItemKind::Use(u) = &mut x.kind {
                 bare(&mut u.alias);
             }

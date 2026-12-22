@@ -1,0 +1,29 @@
+use std.macros.{Code, MacroError, Tokens}
+
+macro counter(input: Tokens) -> Code {
+    let name = input.code()
+    quote {
+        trait Named { fn label(self) -> str }
+        struct $name { total: i64 }
+        impl $name {
+            fn new(start: i64) -> $name { $name { total: start } }
+            fn total(self) -> i64 { self.total }
+            fn add(mut self, start: i64) -> i64 {
+                let total = $name.total(self) + start
+                self.total = total
+                let label = self.label()
+                total + label.len as i64
+            }
+        }
+        impl Named for $name { fn label(self) -> str { "abc" } }
+    }
+}
+
+counter! { Counter }
+
+fn main()
+    needs Out
+{
+    var c = Counter.new(4)
+    Out.println("{c.add(3)} {c.total()} {c.label()}")
+}

@@ -15,7 +15,8 @@ fn written(name: &str, source: &str) -> PathBuf {
 }
 
 fn compiler(args: &[&str], file: &Path) -> (bool, String) {
-    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(file).output().unwrap();
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("flexbox/proofs");
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).env("DREAM_CACHE", cache).args(args).arg(file).output().unwrap();
     (ran.status.success(), String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr))
 }
 
@@ -38,10 +39,12 @@ const BROKEN: &[(&str, &str, &str)] = &[
 #[test]
 fn a_broken_engine_is_not_proven() {
     let source = example();
+    let (passed, told) = compiler(&["check"], &written("whole", &source));
+    assert!(passed, "{told}");
     let wrong = par_map(BROKEN.len(), 4, |i| {
         let (from, to, missing) = BROKEN[i];
         assert!(source.contains(from), "the example has changed: {from}");
-        let (passed, told) = compiler(&["check", "--no-cache"], &written(&format!("broken{i}"), &source.replacen(from, to, 1)));
+        let (passed, told) = compiler(&["check"], &written(&format!("broken{i}"), &source.replacen(from, to, 1)));
         let named = told.lines().any(|l| l.trim_start().starts_with("missing: ") && l.contains(missing));
         (passed || !named).then(|| format!("{from}\n->\n{to}\n{told}"))
     });
