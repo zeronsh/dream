@@ -117,6 +117,10 @@ impl<'a> Compiler<'a> {
                     }
                     None => {
                         self.slot_of(p);
+                        if let Some(l) = &head {
+                            let i = self.inf_mut(p);
+                            i.last = i.last.max(l.end * 2 + 1);
+                        }
                     }
                 }
             }
@@ -266,7 +270,7 @@ impl<'a> Compiler<'a> {
         moves.clear();
         self.moves = moves;
     }
-    fn shuffle_regs(&mut self, mut pending: u32, mut src: [u8; 32], mut readers: [u8; 32], wide: u32) {
+    fn shuffle_regs(&mut self, mut pending: u32, src: [u8; 32], mut readers: [u8; 32], wide: u32) {
         let mut scan = pending;
         while scan != 0 {
             let mut d = scan.trailing_zeros() as usize;
@@ -307,7 +311,6 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
-        src.fill(0);
     }
     #[inline]
     fn move_reg(&mut self, d: usize, s: usize, wide: u32) {

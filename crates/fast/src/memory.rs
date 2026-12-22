@@ -147,7 +147,7 @@ impl<'a> Compiler<'a> {
     }
     fn chunks(n: i64) -> impl Iterator<Item = (i64, i64)> {
         let size = Self::chunk(n);
-        (0..n.div_ceil(size)).map(move |k| ((k * size).min(n - size), size))
+        (0..(n + size - 1) / size).map(move |k| ((k * size).min(n - size), size))
     }
     fn helper(&mut self, k: usize) {
         let l = match self.helpers[k] {

@@ -340,7 +340,7 @@ impl Scan<'_> {
             let (mut kind, mut aux) = (Kind::Normal, self.calls as i64);
             match n.op {
                 Nop | Fence(_) | CycleCount | ThreadPtr => {}
-                Assume(_) => continue,
+                Assume(_) | Valid(..) => continue,
                 Iconst(_, c) => (kind, aux) = (Kind::Iconst, c),
                 Fconst(_, c) => (kind, aux) = (Kind::Fconst, c as i64),
                 Vconst(_, c) => (kind, aux) = (Kind::Vconst, c.0 as i64),

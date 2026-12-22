@@ -18,15 +18,17 @@ use dream_x64::*;
 use edges::{Cnd, Move};
 use regs::*;
 use std::cell::Cell;
+use std::sync::LazyLock;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
 pub fn compile(m: &Module, id: FuncId, f: &Function) -> Code {
+    static EMPTY: LazyLock<(Module, Function)> = LazyLock::new(Default::default);
     thread_local!(static IDLE: Cell<Option<Box<Compiler<'static>>>> = const { Cell::new(None) });
-    let idle = IDLE.take().unwrap_or_else(|| Box::new(Compiler::new(Box::leak(Box::default()), FuncId(0), Box::leak(Box::default()))));
+    let idle = IDLE.take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
     let mut c = Compiler::rebind(idle, m, id, f);
     let code = c.run();
-    IDLE.set(Some(Compiler::rebind(c, Box::leak(Box::default()), FuncId(0), Box::leak(Box::default()))));
+    IDLE.set(Some(Compiler::rebind(c, &EMPTY.0, FuncId(0), &EMPTY.1)));
     code
 }
 
@@ -48,6 +50,7 @@ pub(crate) struct Compiler<'a> {
     moves: Vec<Move>,
     slot_at: Vec<i32>,
     free_slots: [Vec<i32>; 3],
+    limbo: Vec<(usize, i32)>,
     traps: Vec<(Label, TrapCode, Span)>,
     stubs: Vec<float::Stub>,
     incoming: Vec<u32>,
@@ -103,6 +106,7 @@ impl<'a> Compiler<'a> {
             moves: vec![],
             slot_at: vec![],
             free_slots: [vec![], vec![], vec![]],
+            limbo: vec![],
             traps: vec![],
             stubs: vec![],
             incoming: vec![],
@@ -145,6 +149,7 @@ impl<'a> Compiler<'a> {
     fn reset(&mut self) {
         self.a.clear();
         self.free_slots.iter_mut().for_each(|s| s.clear());
+        self.limbo.clear();
         self.traps.clear();
         self.stubs.clear();
         self.incoming.clear();
@@ -239,13 +244,22 @@ impl<'a> Compiler<'a> {
             }
             self.span = span;
             self.locked = 0;
+            self.reuse_slots();
             self.inst(n, id, bd, k);
         }
         if bd.term_span != Span::NONE {
             self.a.line(bd.term_span);
         }
         self.span = bd.term_span;
+        self.reuse_slots();
         self.terminator(b);
+    }
+
+    #[inline]
+    fn reuse_slots(&mut self) {
+        while let Some((class, slot)) = self.limbo.pop() {
+            self.free_slots[class].push(slot);
+        }
     }
 
     #[inline]
@@ -253,7 +267,7 @@ impl<'a> Compiler<'a> {
         use Inst::*;
         let v = n.first;
         match n.op {
-            Nop | Assume(_) | Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) => {}
+            Nop | Assume(_) | Valid(..) | Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) => {}
             ThreadPtr => {
                 let r = self.result(v);
                 self.a.mov_fs(r, 0);
@@ -399,7 +413,7 @@ impl<'a> Compiler<'a> {
         match node.op {
             Inst::Bin(op, a, b) => {
                 use BinOp::*;
-                let placed = if b == v { a != v } else { op.commutative() && !constant(b) };
+                let placed = if b == v { a != v } else { a == v && op.commutative() && !constant(b) };
                 placed && self.inf(node.first).uses != 0 && match ty {
                     Type::I32 | Type::I64 => matches!(op, Add | Sub | And | Or | Xor | Mul),
                     Type::F32 | Type::F64 => matches!(op, FAdd | FSub | FMul | FDiv),
@@ -407,14 +421,14 @@ impl<'a> Compiler<'a> {
                 }
             }
             Inst::Cmp(_, a, b) => {
-                if !ty.is_gpr() || ty == Type::B1 || a == b {
+                if !ty.is_gpr() || ty == Type::B1 || (a == v) == (b == v) {
                     return false;
                 }
                 let c = node.first;
                 let i = self.inf(c);
                 i.uses != 0 && (!self.defers_condition(c) || self.consumed_next(c, bd, k + 1))
             }
-            Inst::Cast(CastOp::Zext | CastOp::Sext, ..) => ty.is_gpr() && ty != Type::B1 && self.inf(node.first).uses != 0,
+            Inst::Cast(CastOp::Zext | CastOp::Sext, _, a) => a == v && ty.is_gpr() && ty != Type::B1 && self.inf(node.first).uses != 0,
             _ => false,
         }
     }

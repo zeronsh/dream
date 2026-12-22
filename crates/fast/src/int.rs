@@ -593,11 +593,14 @@ impl<'a> Compiler<'a> {
         }
         let i = *self.inf(c);
         let k = match i.kind {
-            Kind::Cmp => match self.f.insts[InstId(i.aux as u32)].op {
-                Inst::Cmp(cc, a, b) => self.compare(cc, a, b),
-                Inst::Fcmp(cc, a, b) => self.fcompare(cc, a, b),
-                _ => unreachable!(),
-            },
+            Kind::Cmp => {
+                self.inf_mut(c).kind = Kind::Normal;
+                match self.f.insts[InstId(i.aux as u32)].op {
+                    Inst::Cmp(cc, a, b) => self.compare(cc, a, b),
+                    Inst::Fcmp(cc, a, b) => self.fcompare(cc, a, b),
+                    _ => unreachable!(),
+                }
+            }
             Kind::Iconst => Cnd::Const(i.aux & 1 != 0),
             _ => {
                 match self.opnd(c) {

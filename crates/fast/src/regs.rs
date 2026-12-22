@@ -385,11 +385,10 @@ impl<'a> Compiler<'a> {
     pub fn dead(&mut self, v: Value) {
         let i = self.info[v.0 as usize];
         match i.kind {
-            Kind::Addr | Kind::Load => {
+            Kind::Addr | Kind::Load | Kind::Cmp => {
                 let f = self.f;
                 f.operands(&f.insts[InstId(i.aux as u32)].op, |o| self.release(o));
             }
-            Kind::Cmp => {}
             _ if i.last > self.cur * 2 => {
                 let e = &mut self.blocks[(i.last >> 1) as usize].expire;
                 self.info[v.0 as usize].next = *e;
@@ -405,7 +404,7 @@ impl<'a> Compiler<'a> {
             self.r.occ &= !(1 << i.reg);
         }
         if i.slot >= 0 {
-            self.free_slots[slot_class(i.ty)].push(i.slot);
+            self.limbo.push((slot_class(i.ty), i.slot));
             self.info[v.0 as usize].slot = -1;
         }
     }

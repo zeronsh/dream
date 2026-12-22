@@ -67,6 +67,7 @@ name = "dream-fast"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+ "dream-interp",
  "dream-ir",
  "dream-x64",
 ]
