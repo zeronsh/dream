@@ -36,8 +36,8 @@ const LAWS: &[Law] = &[
         body: "v4 = mul v0, v2\n v5 = mul v1, v2\n v6 = add v5, v3\n ret v4, v6",
     },
     Law { name: "short_affine", ty: "i16", parts: 2, laws: "law associative", unit: "law left_identity law identity 1 0", body: "v4 = mul v0, v2\n v5 = mul v1, v2\n v6 = add v5, v3\n ret v4, v6" },
-    Law { name: "first", ty: "i32", parts: 1, laws: "law associative law idempotent", unit: "", body: "ret v0" },
-    Law { name: "last", ty: "i32", parts: 2, laws: "law associative law idempotent", unit: "", body: "ret v2, v3" },
+    Law { name: "first", ty: "i32", parts: 1, laws: "law associative law idempotent", unit: "law right_identity law identity 3", body: "ret v0" },
+    Law { name: "last", ty: "i32", parts: 2, laws: "law associative law idempotent", unit: "law left_identity law identity 5 9", body: "ret v2, v3" },
     Law {
         name: "extent",
         ty: "i32",
@@ -78,6 +78,8 @@ const LAWS: &[Law] = &[
         unit: "",
         body: "v2 = zext.i64 v0\n v3 = zext.i64 v1\n v4 = mul v2, v3\n v5 = iconst.i64 251\n v6 = urem v4, v5\n v7 = iconst.i64 0\n v8 = cmp.ne v6, v7\n check.bounds v8\n v9 = trunc.i32 v6\n ret v9",
     },
+    Law { name: "newest", ty: "i32", parts: 2, laws: "law associative", unit: "law left_identity law identity 7 1", body: "v4 = mul v1, v3\n ret v2, v4" },
+    Law { name: "oldest", ty: "i32", parts: 2, laws: "law associative", unit: "law right_identity law identity 7 1", body: "v4 = mul v1, v3\n ret v0, v4" },
     Law { name: "bits", ty: "i64", parts: 2, laws: "law associative law commutative", unit: "law left_identity law identity 0 -1", body: "v4 = xor v0, v2\n v5 = and v1, v3\n ret v4, v5" },
 ];
 
@@ -161,8 +163,11 @@ pub fn generate(seed: u64) -> Case {
             })
             .collect()
     };
-    let first = r.below(LAWS.len());
-    let second = r.chance(25).then(|| r.below(LAWS.len())).filter(|s| *s != first);
+    let can_fail = |k: &usize| LAWS[*k].body.contains("check") || LAWS[*k].body.contains("ck.");
+    let failing: Vec<usize> = (0..LAWS.len()).filter(can_fail).collect();
+    let failing = if r.chance(25) { failing } else { (0..LAWS.len()).collect() };
+    let first = r.pick(&failing);
+    let second = r.chance(25).then(|| r.pick(&failing)).filter(|s| *s != first);
     let used: Vec<&Law> = [Some(first), second].into_iter().flatten().map(|k| &LAWS[k]).collect();
     let mut t = Text { r, s: String::new(), next: 0, block: 0 };
     for l in &used {
@@ -172,8 +177,8 @@ pub fn generate(seed: u64) -> Case {
         _ = writeln!(t.s, "func @{}({}) -> {rets} {} {unit} law name {} {{\nb0:\n {}\n}}\n", l.name, params.join(", "), l.laws, 100 + l.parts, l.body);
     }
     let count = t.r.pick(&[1i64, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65, 66, 97, 129, 130, 160]);
-    let fails = used.iter().any(|l| l.body.contains("check") || l.body.contains("ck."));
-    let count = if fails && t.r.chance(25) { t.r.pick(&[3000, 20000]) } else { count };
+    let fails = [Some(first), second].iter().flatten().any(can_fail);
+    let count = if fails && t.r.chance(40) { t.r.pick(&[3000, 20000]) } else { count };
     let nested = t.r.chance(20);
     let rets: Vec<String> = used.iter().flat_map(|l| vec![l.ty.to_string(); l.parts]).chain(["i64".to_string()]).collect();
     let (ptrs, results) = (t.r.pick(&["ptr nonnull", "ptr readonly nonnull", "ptr noalias nonnull"]), rets.join(", "));
@@ -231,12 +236,21 @@ pub fn generate(seed: u64) -> Case {
         at += l.parts;
         if t.r.chance(25) {
             let (yes, join) = (t.label(), t.label());
-            let bit = t.r.pick(&[1, 2, 3, 8]);
-            let mask = t.def(&format!("iconst.i64 {bit}"));
-            let x = t.def(&format!("and {i}, {mask}"));
-            let c = t.def(&format!("cmp.ne {x}, {zero}"));
+            let c = if t.r.chance(40) {
+                let edge = t.r.pick(&[1, 3, 8, 20, 40]);
+                let edge = t.def(&format!("iconst.i64 {edge}"));
+                let cc = t.r.pick(&["ult", "ult", "ugt"]);
+                t.def(&format!("cmp.{cc} {i}, {edge}"))
+            } else {
+                let bit = t.r.pick(&[1, 2, 3, 8]);
+                let mask = t.def(&format!("iconst.i64 {bit}"));
+                let x = t.def(&format!("and {i}, {mask}"));
+                t.def(&format!("cmp.ne {x}, {zero}"))
+            };
+            let forgets = t.r.chance(20);
+            let early = if forgets { t.updates(l, acc.clone(), &i, constants, only_constants) } else { acc.clone() };
             _ = writeln!(t.s, "  br {c}, b{yes}, b{join}({})\nb{yes}:", acc.join(", "));
-            let made = t.updates(l, acc, &i, constants, only_constants);
+            let made = if forgets { early } else { t.updates(l, early, &i, constants, only_constants) };
             _ = writeln!(t.s, "  jump b{join}({})", made.join(", "));
             let out: Vec<String> = made.iter().map(|_| t.fresh()).collect();
             let text: Vec<String> = out.iter().map(|n| format!("{n}: {}", l.ty)).collect();
@@ -250,8 +264,9 @@ pub fn generate(seed: u64) -> Case {
         let p = t.def(&format!("addr v0 + {i} * 8 + {OUT}"));
         _ = writeln!(t.s, "  store {i}, {p} + 0 align 8");
     }
-    let more = t.def(&format!("add {sum}, {i}"));
     let step = t.def("iconst.i64 1");
+    let by = if t.r.chance(30) { i.clone() } else { step.clone() };
+    let more = t.def(&format!("add {sum}, {by}"));
     let (up, stay) = if down {
         let up = t.def(&format!("sub {i}, {step}"));
         let stay = t.def(&format!("cmp.sge {up}, {zero}"));
