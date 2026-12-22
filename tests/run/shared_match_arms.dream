@@ -1,0 +1,44 @@
+enum Token {
+    Word(i64)
+    Pair(i64, i64)
+    Real(f64)
+    Plus
+    Minus
+}
+
+fn step(t: Token, next: Token, start: i64) -> i64 {
+    var total = start
+    var seen = 0
+    match (t, next) {
+        (Plus, Plus) => {
+            total += 7
+            seen += 1
+            total *= 2
+        }
+        (Word(n), Plus) | (Plus, Word(n)) | (Pair(_, n), _) => {
+            total += n
+            seen += 2
+        }
+        (Word(a), Word(b)) => {
+            total = a * b
+            seen = 3
+        }
+        (Real(x), _) | (_, Real(x)) => {
+            total -= x as i64
+            seen = 4
+        }
+        (Minus, Word(n) | Pair(n, _)) | (Word(n), Minus) => total = -n
+        _ => seen = 9
+    }
+    total * 10 + seen
+}
+
+fn main()
+    needs Out
+{
+    let tokens = [Word(5), Pair(20, 30), Real(2.5), Plus, Minus]
+    for a in tokens {
+        for b in tokens { Out.print("{step(a, b, 100)} ") }
+        Out.println("")
+    }
+}
