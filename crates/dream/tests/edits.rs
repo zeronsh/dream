@@ -1329,6 +1329,54 @@ ghost fn leapfrog(a: i64, b: i64)
 ",
 )];
 
+fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {
+    let o = command(&COMPILER, dir, &["fix", "main.dream", cache]).env("DREAM_SHOW_EVERY_CRASH", "1").output().unwrap();
+    let texts = sources.iter().map(|(name, _)| (name.clone(), std::fs::read_to_string(dir.join(name)).unwrap())).collect();
+    (Built { quick: false, code: o.status.code(), diagnostics: String::from_utf8(o.stderr).unwrap(), program: Some(o.stdout) }, texts)
+}
+
+#[test]
+fn what_is_fixed_does_not_depend_on_the_last_state() {
+    const SLIPS: [(&str, &str); 7] = [(" = ", " == "), ("let ", "let mut "), ("use std", "// use std"), ("var ", "let "), (") {", ") -> i64 {"), (".len", ".len()"), ("needs Out", "")];
+    let number = |name: &str, d: usize| std::env::var(name).ok().map_or(d, |s| s.parse().unwrap());
+    let (first, cases) = (number("DREAM_FUZZ_FROM", 0), number("DREAM_FUZZ", 40));
+    let root = fresh(&format!("edits-fix-{first}"));
+    let corpus = corpus_files();
+    let changed = AtomicUsize::new(0);
+    par_for(cases, 1, |case| {
+        let seed = first + case;
+        let mut r = Rng::new(seed as u64);
+        let (kept, clean) = (root.join(format!("{seed}/kept")), root.join(format!("{seed}/clean")));
+        let start = if seed % 3 == 0 { several_modules() } else { by_name(&corpus, seed) };
+        for dir in [&kept, &clean] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        save(&kept, &start);
+        build(&kept, MODES[2], "--cache=store", "program");
+        for step in 0..6 {
+            let mut sources = start.clone();
+            for _ in 0..r.range(1, 2) {
+                let file = r.below(sources.len());
+                let (from, to) = SLIPS[r.below(SLIPS.len())];
+                let places: Vec<usize> = sources[file].1.match_indices(from).map(|m| m.0).collect();
+                if !places.is_empty() {
+                    let at = places[r.below(places.len())];
+                    sources[file].1.replace_range(at..at + from.len(), to);
+                }
+            }
+            save(&kept, &sources);
+            save(&clean, &sources);
+            let (reused, whole) = (fixed(&kept, &sources, "--cache=store"), fixed(&clean, &sources, "--no-cache"));
+            assert!(reused.0 == whole.0 && reused.1 == whole.1, "case {seed}, step {step}\nincremental: {}\nclean: {}", reused.0.describe(), whole.0.describe());
+            changed.fetch_add((whole.1 != sources) as usize, Ordering::Relaxed);
+        }
+        remove(&root.join(seed.to_string()));
+    });
+    let changed = changed.into_inner();
+    assert!(changed * 12 > cases, "{changed} of {} were fixed", cases * 6);
+    remove(&root);
+}
+
 #[test]
 fn edits_that_once_differed_equal_clean_builds() {
     let root = fresh("edits-found");

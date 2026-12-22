@@ -244,6 +244,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_file_that_was_just_written_may_still_change_without_a_trace() {
+        let path = std::env::temp_dir().join(format!("dream-just-written-{}", std::process::id()));
+        std::fs::write(&path, "a").unwrap();
+        let Some(state @ FileState::File { modified, changed, size, inode }) = FileState::of(&path) else { panic!() };
+        let at = |t: (i64, i64)| Duration::new(t.0 as u64, t.1 as u32);
+        let written = at(modified.max(changed));
+        assert!(!state.is_settled(written) && !state.is_settled(written + FINE_GRANULARITY));
+        assert!(state.is_settled(written + COARSE_GRANULARITY + Duration::from_nanos(1)));
+        let coarse = FileState::File { modified: (modified.0, 0), changed: (modified.0, 0), size, inode };
+        assert!(!coarse.is_settled(at((modified.0 + 1, 0))) && coarse.is_settled(at((modified.0 + 2, 1))));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn only_what_lies_in_the_package_can_be_read() {
         let dir = std::env::temp_dir().join(format!("dream-package-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
