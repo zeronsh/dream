@@ -198,7 +198,7 @@ impl<'a> Layout<'a> {
         let joined = match g.kind {
             Kind::List if g.last == NEVER => !self.commented(s, e),
             Kind::List if g.moves && !self.broken_between(last, e - 1) && fits((self.indent + 1) * INDENT + self.across(last, e - 1)) => false,
-            Kind::List => g.hugs && self.hard[2 * last + 1] == self.hard[2 * s + 1] && self.hard[2 * e - 1] == self.hard[2 * e - 2] && reaches(last),
+            Kind::List => g.hugs && self.hard[2 * last + 1] == self.hard[2 * s + 1] && self.hard[2 * e - 1] == self.hard[2 * e - 2] && self.next_break(last + 1) < e - 1 && reaches(last),
             Kind::Binary | Kind::Chain => {
                 if self.hard[2 * g.first as usize] != self.hard[2 * s + 1] || !fits(column + self.across(s, g.first as usize)) {
                     return (Mode::Postponed, false);

@@ -231,6 +231,7 @@ impl Layout {
             Items => g.hugs &&
                 self.hard[2 * g.last + 1] == self.hard[2 * s + 1] &&
                 self.hard[2 * e - 1] == self.hard[2 * e - 2] &&
+                self.next_break(g.last + 1) < e - 1 &&
                 self.reaches(column, s, g.last, e)
             Operators | Chain => {
                 if self.hard[2 * g.first] != self.hard[2 * s + 1] ||

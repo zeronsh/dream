@@ -1,0 +1,15 @@
+fn main() {
+    let a = g(b, if true { cccccc } else { dddddd[e] }, ('f',)) catch h { i }
+    let a = g(b, if true { cccccc } else { dddddd[e] }, [1, 2, 3, 4, 5]) catch h { i }
+}
+----
+fn main() {
+    let a = g(
+        b,
+        if true { cccccc } else { dddddd[e] },
+        ('f',)
+    ) catch h { i }
+    let a = g(b, if true { cccccc } else { dddddd[e] }, [
+        1, 2, 3, 4, 5
+    ]) catch h { i }
+}
