@@ -1193,7 +1193,15 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 4] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 6] = [(
+    "a second global variable is written before the first one",
+    "fn a() {}\n\nlet y = 1\n\nfn main() {}\n",
+    "let x = 1\n\nfn a() {}\n\nlet y = 1\n\nfn main() {}\n",
+), (
+    "statements outside of a function are gone, others stay",
+    "return 1\n\nfn a() {}\n\nenum E { A = 1 }\n\nenum F { B = 1 }\n\nreturn 2\n\nfn main() {}\n",
+    "fn a() {}\n\nenum F { B = 1 }\n\nreturn 2\n\nfn main() {}\n",
+), (
     "what cannot be proven of an iterator is not shown beside a syntax error",
     "fn odd(xs: [i64]) -> Iter<i64>\n    ensures result == result\n{ for x in xs { yield x } }\nfn main() {}\n",
     "fn ends() -> Iter<i64<= { yield 1 }\nfn odd(xs: [i64]) -> Iter<i64>\n    ensures result == result\n{ for x in xs { yield x } }\nfn main() {}\n",

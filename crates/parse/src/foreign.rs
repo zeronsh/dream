@@ -437,8 +437,7 @@ impl Parser<'_> {
             && !next.nl
             && !matches!(next.kind, Dot | Eq | LParen)
         {
-            let skip = matches!(f.after, After::Skip);
-            self.mention_once(if skip { usize::MAX } else { self.i }, change(Diag::error(WORD, t.span(), f.message), t.span(), next, &f.change));
+            self.mention_once(self.i, change(Diag::error(WORD, t.span(), f.message), t.span(), next, &f.change));
             self.bump();
             return match f.after {
                 After::Skip => Err(()),
@@ -450,7 +449,7 @@ impl Parser<'_> {
             };
         }
         if matches!(t.kind, KwIf | KwFor | KwWhile | KwLoop | KwMatch | KwReturn | KwDefer | KwProvide | KwAssert) || t.kind == Ident && matches!(next.kind, Dot | LParen | Eq | PlusEq | Bang) {
-            self.mention_once(usize::MAX, Diag::error("E0010", t.span(), "statements belong inside a function; a program starts in `fn main() { .. }`"));
+            self.mention_once(self.i, Diag::error("E0010", t.span(), "statements belong inside a function; a program starts in `fn main() { .. }`"));
             return Err(());
         }
         self.unexpected("a declaration such as `fn`, `struct`, `enum` or `use`")
@@ -681,7 +680,7 @@ impl Parser<'_> {
         let s = self.bump().span();
         let value = self.expr()?;
         let span = s.to(self.ast.exprs[value].span);
-        self.mention_once(usize::MAX, Diag::error(WORD, span, "a variant has no number of its own").note("write a function that maps each variant to its number"));
+        self.mention_once(self.item_start, Diag::error(WORD, span, "a variant has no number of its own").note("write a function that maps each variant to its number"));
         Ok(())
     }
     #[cold]
