@@ -1,0 +1,209 @@
+use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
+use crate::machine::{Event, Machine, NoHost};
+use crate::reduce::reduce;
+use crate::val::*;
+use dream_base::par;
+use dream_ir::{FuncId, Module, TrapCode, Type, verify};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub const FUZZ_LIMITS: Limits = Limits { fuel: 2_000_000, memory: 64 << 20, depth: 200 };
+
+#[derive(Clone, Debug)]
+pub struct Run {
+    pub outcome: Outcome,
+    pub mem: Vec<u8>,
+    pub undef: Vec<u8>,
+    pub trace: Vec<Event>,
+    pub at: String,
+    pub steps: u64,
+}
+
+pub fn run(m: &Module, f: FuncId, mem: &[u8], limits: Limits) -> Run {
+    let mut k = match Machine::with(m, limits, Box::new(NoHost)) {
+        Ok(k) => k,
+        Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0 },
+    };
+    let p = k.buffer(mem, MEM_ALIGN).unwrap();
+    let (outcome, at) = k.call_located(f, &[p]);
+    let (mem, undef) = k.read(p, mem.len() as u64).unwrap();
+    Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel }
+}
+
+pub fn val_refines(b: &Val, a: &Val) -> bool {
+    b.ty == a.ty
+        && (0..b.ty.lanes()).all(|i| {
+            let keep = !b.lane_undef(i);
+            a.lane_undef(i) & keep & crate::sem::mask(b.ty.scalar_bytes() * 8) == 0 && (a.lane(i) ^ b.lane(i)) & keep == 0
+                || b.ty.is_float() && crate::sem::is_nan(b.ty, b.lane(i)) && crate::sem::is_nan(a.ty, a.lane(i)) && a.lane_undef(i) == 0
+        })
+}
+
+fn bytes_refine(b: &Run, a: &Run) -> Option<usize> {
+    let same = |i: usize| a.undef[i] & !b.undef[i] == 0 && (a.mem[i] ^ b.mem[i]) & !b.undef[i] == 0;
+    let nan = |i: usize, ty: Type| {
+        let n = ty.bytes() as usize;
+        let s = i / n * n;
+        s + n <= b.mem.len()
+            && [b, a].iter().all(|r| r.undef[s..s + n].iter().all(|u| *u == 0) && crate::sem::is_nan(ty, Val::from_bytes(ty, &r.mem[s..s + n]).w[0]))
+    };
+    (0..b.mem.len()).find(|&i| !same(i) && !nan(i, Type::F64) && !nan(i, Type::F32))
+}
+
+pub fn refines(before: &Run, after: &Run) -> Result<(), String> {
+    use Outcome::*;
+    if before.outcome.is_ub() || before.outcome.is_inconclusive() || after.outcome == OutOfFuel && before.steps * 8 > FUZZ_LIMITS.fuel {
+        return Ok(());
+    }
+    let vals = |b: &[Val], a: &[Val]| b.len() == a.len() && b.iter().zip(a).all(|(b, a)| val_refines(b, a));
+    let same = match (&before.outcome, &after.outcome) {
+        (Returned(b), Returned(a)) | (Failed(b), Failed(a)) => vals(b, a),
+        (Trapped(b, _), Trapped(a, _)) => b == a,
+        _ => false,
+    };
+    if !same {
+        return Err(format!("outcome changed\n  before: {:?} {}\n  after:  {:?} {}", before.outcome, before.at, after.outcome, after.at));
+    }
+    if before.trace != after.trace {
+        return Err(format!("observable events changed\n  before: {:?}\n  after:  {:?}", before.trace, after.trace));
+    }
+    if matches!(before.outcome, Trapped(..)) {
+        return Ok(());
+    }
+    match bytes_refine(before, after) {
+        Some(i) => {
+            let s = i / 8 * 8;
+            let e = (s + 8).min(before.mem.len());
+            Err(format!("memory differs at byte {i}\n  before: {:02x?} (undefined bits {:02x?})\n  after:  {:02x?} (undefined bits {:02x?})", &before.mem[s..e], &before.undef[s..e], &after.mem[s..e], &after.undef[s..e]))
+        }
+        None => Ok(()),
+    }
+}
+
+pub fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(f)).map_err(|e| {
+        let s = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+        format!("{what} panicked: {s}")
+    })
+}
+
+pub fn well_defined(c: &Case) -> Result<Run, String> {
+    verify::module(&c.module)?;
+    let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
+    match &r.outcome {
+        Outcome::UndefinedBehaviour(s) => Err(format!("undefined behaviour: {s} {}", r.at)),
+        o if o.is_inconclusive() => Err(format!("{o:?}")),
+        _ => Ok(r),
+    }
+}
+
+pub fn check_transform(c: &Case, f: &dyn Fn(&mut Module)) -> Result<(), String> {
+    let Ok(before) = well_defined(c) else { return Ok(()) };
+    let m = guarded("the transformation", || {
+        let mut m = c.module.clone();
+        f(&mut m);
+        m
+    })?;
+    verify::module(&m).map_err(|e| format!("the transformed module is malformed: {e}"))?;
+    let after = run(&m, c.entry, &c.mem, FUZZ_LIMITS);
+    refines(&before, &after)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Native {
+    Returned(i64),
+    Trapped(Option<TrapCode>),
+    Crashed(String),
+}
+
+pub fn check_native(c: &Case, exec: &dyn Fn(&Module, FuncId, &mut [u8]) -> Native) -> Result<(), String> {
+    let Ok(want) = well_defined(c) else { return Ok(()) };
+    let mut buf = vec![0u8; c.mem.len() + MEM_ALIGN as usize];
+    let skip = buf.as_ptr().align_offset(MEM_ALIGN as usize);
+    let mem = &mut buf[skip..skip + c.mem.len()];
+    mem.copy_from_slice(&c.mem);
+    let got = guarded("the backend", || exec(&c.module, c.entry, mem))?;
+    let ok = match (&want.outcome, &got) {
+        (Outcome::Returned(v), Native::Returned(x)) => val_refines(&v[0], &Val::i64(*x)),
+        (Outcome::Trapped(c, _), Native::Trapped(g)) => g.is_none_or(|g| g == *c),
+        _ => false,
+    };
+    if !ok {
+        return Err(format!("outcome differs\n  interpreter: {:?} {}\n  native:      {got:?}", want.outcome, want.at));
+    }
+    if matches!(got, Native::Trapped(_)) {
+        return Ok(());
+    }
+    let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0 };
+    match bytes_refine(&want, &after) {
+        Some(i) => Err(format!("memory differs at byte {i}: interpreter {:02x?}, native {:02x?}", &want.mem[i / 8 * 8..i / 8 * 8 + 8], &after.mem[i / 8 * 8..i / 8 * 8 + 8])),
+        None => Ok(()),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Failure {
+    pub seed: u64,
+    pub message: String,
+    pub reduced: Case,
+    pub reduced_message: String,
+}
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "seed {}: {}\nreduced to:\n{}\nwhich fails with: {}", self.seed, self.message, self.reduced.module, self.reduced_message)
+    }
+}
+
+pub fn failure_kind(message: &str) -> String {
+    let end = message.find(|c: char| c.is_ascii_digit() || c == '\n').unwrap_or(message.len());
+    message[..end].chars().take(60).collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct Campaign {
+    pub first: u64,
+    pub count: u64,
+    pub max_failures: usize,
+    pub reduce: bool,
+    pub config: Option<Config>,
+}
+impl Campaign {
+    pub fn new(first: u64, count: u64) -> Campaign {
+        Campaign { first, count, max_failures: 5, reduce: true, config: None }
+    }
+    pub fn case(&self, seed: u64) -> Case {
+        generate(seed, &self.config.clone().unwrap_or_else(|| Config::varied(seed)))
+    }
+    pub fn run(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) -> Vec<Failure> {
+        let found = Mutex::new(vec![]);
+        let count = AtomicU64::new(0);
+        par::par_for(self.count as usize, 16, |i| {
+            if count.load(Ordering::Relaxed) >= self.max_failures as u64 {
+                return;
+            }
+            let seed = self.first + i as u64;
+            let c = self.case(seed);
+            let r = guarded("the test", || test(&c)).and_then(|r| r);
+            if let Err(message) = r {
+                if count.fetch_add(1, Ordering::Relaxed) >= self.max_failures as u64 {
+                    return;
+                }
+                let fails = |c: &Case| guarded("the test", || test(c)).and_then(|r| r).err();
+                let kind = failure_kind(&message);
+                let reduced = if self.reduce { reduce(&c, &|c| fails(c).is_some_and(|m| failure_kind(&m) == kind)) } else { c };
+                let reduced_message = fails(&reduced).unwrap_or_default();
+                found.lock().unwrap().push(Failure { seed, message, reduced, reduced_message });
+            }
+        });
+        let mut v = found.into_inner().unwrap();
+        v.sort_by_key(|f| f.seed);
+        v
+    }
+    pub fn expect_clean(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) {
+        let f = self.run(test);
+        if !f.is_empty() {
+            panic!("{} failing programs\n\n{}", f.len(), f.iter().map(|f| f.to_string()).collect::<Vec<_>>().join("\n\n"));
+        }
+    }
+}

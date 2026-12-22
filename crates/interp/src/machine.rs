@@ -125,24 +125,35 @@ impl<'m> Machine<'m> {
     }
 
     pub fn call(&mut self, f: FuncId, args: &[Val]) -> Outcome {
+        self.call_located(f, args).0
+    }
+    pub fn call_located(&mut self, f: FuncId, args: &[Val]) -> (Outcome, String) {
         let r = self.run(f, args.to_vec());
+        let at = if r.is_ok() { String::new() } else { self.position() };
         let span = self.current_span();
         self.frames.clear();
         self.regs.clear();
         self.fibers = vec![Fiber::Running];
         self.fiber = 0;
         self.mem.pure_since = u64::MAX;
-        match r {
+        let o = match r {
             Ok(o) => o,
             Err(Stop::Trap(c)) => Outcome::Trapped(c, span),
             Err(Stop::Ub(s)) => Outcome::UndefinedBehaviour(s),
             Err(Stop::Fuel) => Outcome::OutOfFuel,
             Err(Stop::Memory) => Outcome::OutOfMemory,
             Err(Stop::Unsupported(s)) => Outcome::Unsupported(s),
-        }
+        };
+        (o, at)
     }
-    pub fn location(&self) -> Option<(FuncId, Block, usize)> {
-        self.frames.last().map(|f| (f.func, f.block, f.ip))
+    fn position(&self) -> String {
+        let Some(fr) = self.frames.last() else { return String::new() };
+        let bd = &self.body(fr.func).blocks[fr.block];
+        let what = match bd.insts.get(fr.ip) {
+            Some(i) => format!("{:?}", self.body(fr.func).insts[*i].op),
+            None => format!("{:?}", bd.term),
+        };
+        format!("at @{} {} #{}: {what}", self.m.decls[fr.func].name, fr.block, fr.ip)
     }
     fn current_span(&self) -> Span {
         let Some(fr) = self.frames.last() else { return Span::NONE };
