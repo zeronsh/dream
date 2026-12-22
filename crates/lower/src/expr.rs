@@ -981,14 +981,40 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    fn mentions(&self, e: ExprId, l: LocalId, budget: &mut u32) -> bool {
-        if *budget == 0 || matches!(self.kind(e), ExprKind::Local(x) if x == l) {
+    fn may_read(&mut self, e: ExprId, l: LocalId) -> bool {
+        if self.frames[self.fr].info.pinned.contains(l.0 as usize) {
             return true;
         }
+        let mut named = vec![];
+        if !self.locals_in(e, &mut named, &mut 64) {
+            return true;
+        }
+        named.into_iter().any(|x| x == l || self.may_look_into(x))
+    }
+    fn locals_in(&self, e: ExprId, out: &mut Vec<LocalId>, budget: &mut u32) -> bool {
+        if *budget == 0 {
+            return false;
+        }
         *budget -= 1;
-        let mut found = false;
-        scan::children(self.body(), e, &mut |c| found = found || self.mentions(c, l, budget));
-        found
+        if let ExprKind::Local(x) = self.kind(e)
+            && !out.contains(&x)
+        {
+            out.push(x);
+        }
+        let mut all = true;
+        scan::children(self.body(), e, &mut |c| all = all && self.locals_in(c, out, budget));
+        all
+    }
+    fn may_look_into(&mut self, l: LocalId) -> bool {
+        let local = &self.body().locals[l];
+        match local.kind {
+            LocalKind::Param(Mode::Read) if self.body().params.contains(&l) => false,
+            LocalKind::Param(_) | LocalKind::Var => {
+                let ty = self.mono(local.ty);
+                self.cx.holds_views(ty)
+            }
+            _ => true,
+        }
     }
     fn assign(&mut self, place: ExprId, value: ExprId) {
         let l = self.lay_of(place);
@@ -1003,7 +1029,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.write(p, l, &v);
         }
         let root = scan::root_local(self.body(), place);
-        let direct = matches!(self.kind(place), ExprKind::Local(_)) && root.is_some_and(|r| !self.mentions(value, r, &mut 64)) && !self.has_calls(value, &mut 64);
+        let direct = matches!(self.kind(place), ExprKind::Local(_)) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
         if direct && let Place::Mem(a) = self.place(place) {
             return self.eval_into(value, a.kept());
         }

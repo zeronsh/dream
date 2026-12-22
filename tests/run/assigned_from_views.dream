@@ -1,0 +1,52 @@
+@derive(Debug, Clone)
+enum T {
+    A { f0: [u64; 4], f1: u64 }
+    B { f0: u64, f1: [u64; 4] }
+}
+
+@noinline
+fn flip(t: T) -> T {
+    match t {
+        A { f0, f1 } => T.B { f0: f1, f1: [f0[3], f0[2], f0[1], f0[0]] }
+        B { f0, f1 } => T.A { f0: f1, f1: f0 }
+    }
+}
+
+@noinline
+fn turned(s: [u64]) -> [u64; 4] {
+    [s[3], s[2], s[1], s[0]]
+}
+
+service S { fn get() -> [u64; 4] }
+struct H { at: mut [u64; 4] }
+
+impl S for H {
+    fn get(self) -> [u64; 4] { [self.at[3], self.at[2], self.at[1], self.at[0]] }
+}
+
+fn main()
+    needs Out
+{
+    var v = T.A { f0: [1, 2, 3, 4], f1: 5 }
+    if v is w { v = flip(w) }
+    Out.println("{v:?}")
+    if v is w {
+        v = match w {
+            A { f0, f1 } => T.B { f0: f1, f1: f0 },
+            B { f0, f1 } => T.A { f0: [f1[3], f1[2], f1[1], f1[0]], f1: f0 }
+        }
+    }
+    Out.println("{v:?}")
+    var a = [1u64, 2, 3, 4]
+    let s = a[..]
+    a = turned(s)
+    Out.println("{a:?}")
+    let t = a[..]
+    a = [t[3], t[2], t[1], t[0]]
+    Out.println("{a:?}")
+    {
+        provide S = H { at: mut a }
+        a = S.get()
+    }
+    Out.println("{a:?}")
+}

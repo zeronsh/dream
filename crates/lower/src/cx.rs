@@ -519,6 +519,27 @@ impl<'a> Cx<'a> {
             _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
     }
+    pub fn holds_views(&self, t: Ty) -> bool {
+        self.finds_views(t, &mut vec![])
+    }
+    fn finds_views(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
+        match t.kind() {
+            TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) => false,
+            TyKind::Ptr(x) | TyKind::Array(x, _) => self.finds_views(x, open),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|x| self.finds_views(*x, open)),
+            TyKind::Adt(d, args) => {
+                if open.contains(&t) {
+                    return false;
+                }
+                if open.len() > 40 {
+                    return true;
+                }
+                open.push(t);
+                self.p.adts[&d].variants.iter().flat_map(|v| &v.fields).any(|f| self.finds_views(self.mono(f.ty, args), open))
+            }
+            _ => true,
+        }
+    }
     pub fn mono_list(&self, ts: Tys, args: Tys) -> Tys {
         self.mono_list_with(ts, args, &|_, _| None)
     }
