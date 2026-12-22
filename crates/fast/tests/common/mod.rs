@@ -3,10 +3,17 @@ use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
 use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{FuncId, Module};
+use dream_validate::{Machine, Report};
 use std::time::Duration;
 
+pub const BACKEND: &str = "fast";
 const LIMIT: Duration = Duration::from_millis(20);
 pub const BACKENDS: &[Execute<'static>] = &[&execute];
+
+pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
+    let code: Vec<_> = m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect();
+    Machine { m, code: &code, helpers: &dream_fast::helpers(), expand: None }.check_all(report, BACKEND)
+}
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     let size: usize = m.bodies.iter().flatten().map(|b| b.insts.len()).sum();
@@ -34,4 +41,10 @@ pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> 
         panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
     }
     well_defined(&c).map(|_| ())
+}
+
+pub fn valid(m: &Module) {
+    if let Err(e) = validate(m, &Report::default()) {
+        panic!("{m}\n{e}");
+    }
 }

@@ -8,9 +8,11 @@ use dream_ir::{FuncId, Module};
 use dream_opt::ipo::CallGraph;
 use dream_x64::abi::CALLER_SAVED;
 use dream_x64::obj::Code;
+use dream_validate::{Machine, Report};
 use std::sync::LazyLock;
 use std::time::Duration;
 
+pub const BACKEND: &str = "optimizing";
 const LIMIT: Duration = Duration::from_millis(20);
 pub const BACKENDS: &[Execute<'static>] = &[&execute, &execute_mixed];
 
@@ -45,6 +47,15 @@ fn varied_cpu(m: &Module, turn: usize) -> &'static Cpu {
     let cpus = runnable();
     cpus[(size(m) as usize / 7 + turn) % cpus.len()]
 }
+fn withheld(m: &Module) -> u32 {
+    let size = size(m);
+    if size % 3 == 0 { size / 3 % 7 } else { 0 }
+}
+pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
+    let cpu = varied_cpu(m, 0);
+    let code = compile_all(m, cpu, withheld(m));
+    Machine { m, code: &code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, cpu)) }.check_all(report, BACKEND)
+}
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     execute_on(varied_cpu(m, 0), m, f, mem)
@@ -65,9 +76,8 @@ pub fn execute_at(m: &Module, f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
 
 fn run_mixed(cpu: &Cpu, m: &Module, f: FuncId, mem: &mut [u8], debug: &dyn Fn(FuncId) -> bool) -> Native {
     let size = size(m);
-    let withheld_registers = if size % 3 == 0 { size / 3 % 7 } else { 0 };
     let edge = if size % 4 == 0 || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End };
-    run_code(m, &compile_mixed(m, cpu, withheld_registers, debug), f, mem, edge)
+    run_code(m, &compile_mixed(m, cpu, withheld(m), debug), f, mem, edge)
 }
 fn run_code(m: &Module, code: &[Option<Code>], f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
     let jit = Jit::link(m, code);
@@ -89,4 +99,10 @@ pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> 
         panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
     }
     well_defined(&c).map(|_| ())
+}
+
+pub fn valid(m: &Module) {
+    if let Err(e) = validate(m, &Report::default()) {
+        panic!("{m}\n{e}");
+    }
 }

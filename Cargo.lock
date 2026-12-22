@@ -24,6 +24,7 @@ dependencies = [
  "dream-sema",
  "dream-store",
  "dream-thir",
+ "dream-validate",
  "dream-x64",
 ]
 
@@ -64,6 +65,7 @@ dependencies = [
  "dream-interp",
  "dream-ir",
  "dream-opt",
+ "dream-validate",
  "dream-x64",
 ]
 
@@ -88,6 +90,7 @@ dependencies = [
  "dream-interp",
  "dream-ir",
  "dream-opt",
+ "dream-validate",
  "dream-x64",
 ]
 
@@ -192,6 +195,19 @@ name = "dream-thir"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+]
+
+[[package]]
+name = "dream-validate"
+version = "0.1.0"
+dependencies = [
+ "dream-base",
+ "dream-codegen",
+ "dream-fast",
+ "dream-interp",
+ "dream-ir",
+ "dream-opt",
+ "dream-x64",
 ]
 
 [[package]]

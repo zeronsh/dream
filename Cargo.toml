@@ -28,6 +28,7 @@ dream-fast = { path = "crates/fast" }
 dream-codegen = { path = "crates/codegen" }
 dream-link = { path = "crates/link" }
 dream-store = { path = "crates/store" }
+dream-validate = { path = "crates/validate" }
 
 [workspace.lints.rust]
 unused_must_use = "deny"

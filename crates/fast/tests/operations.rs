@@ -1,5 +1,5 @@
 mod common;
-use common::agree;
+use common::{agree, valid};
 use dream_interp::rng::Rng;
 use dream_ir::verify;
 use dream_ir::*;
@@ -47,7 +47,7 @@ struct Probe<'t> {
     make: &'t dyn Fn(&mut Function, &[Value]) -> Option<Inst>,
 }
 
-fn probe(r: &mut Rng, p: &Probe) -> Option<bool> {
+fn probe(r: &mut Rng, p: &Probe, prove: bool) -> Option<bool> {
     let mut m = Module::default();
     let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None };
     let main = m.declare("main", sig.clone(), FuncAttrs::default());
@@ -85,6 +85,9 @@ fn probe(r: &mut Rng, p: &Probe) -> Option<bool> {
     if verify::module(&m).is_err() {
         return None;
     }
+    if prove {
+        valid(&m);
+    }
     Some(agree(m, main, data).is_ok())
 }
 fn constant(b: &mut Builder, ty: Type, v: &[u8]) -> Value {
@@ -100,9 +103,9 @@ fn check(name: &str, at_least: usize, probes: impl Fn(&mut dyn FnMut(&Probe))) {
     let mut accepted = 0;
     let mut r = Rng::new(name.len() as u64 * 77 + at_least as u64);
     probes(&mut |p| {
-        if probe(&mut r, p).is_some() {
+        if probe(&mut r, p, true).is_some() {
             accepted += 1;
-            let defined = (0..24).filter(|_| probe(&mut r, p) == Some(true)).count();
+            let defined = (0..24).filter(|_| probe(&mut r, p, false) == Some(true)).count();
             assert!(defined >= 8, "{name}: form {accepted} is mostly undefined");
         }
     });
@@ -286,6 +289,9 @@ fn memory_blocks() {
             for dynamic in [false, true] {
                 for near in if op == 1 { [-33, -8, 1, 16, 40].as_slice() } else { &[0] } {
                     let (m, main) = memory_program(op, size, dynamic, *near);
+                    if size % 7 == 0 && size < 100 {
+                        valid(&m);
+                    }
                     for differ in 0..4 {
                         let mut data: Vec<u8> = (0..1024).map(|_| r.next() as u8).collect();
                         if op >= 5 {

@@ -1,5 +1,5 @@
 mod common;
-use common::{agree, compile_all};
+use common::{agree, compile_all, valid};
 use dream_cpu::Cpu;
 use dream_ir::*;
 use dream_ir::parse::parse_module;
@@ -203,6 +203,31 @@ b2:
     let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     verify::module(&m).unwrap_or_else(|e| panic!("{e}\n{text}"));
     m
+}
+
+#[test]
+fn frame_sizes_cover_the_return_address_and_what_is_pushed() {
+    for (name, body) in SHAPES {
+        let m = module(name, body);
+        let code = compile_all(&m, Cpu::baseline(), 0);
+        let frame = |f: &str| code[m.find(f).unwrap().0 as usize].as_ref().unwrap().frame_size;
+        assert_eq!(frame("leaf"), 8, "{name}");
+        assert_eq!(frame(name) % 16, 0, "{name}");
+        valid(&m);
+    }
+}
+
+#[test]
+fn expanded_memory_operations_are_valid_and_equivalent() {
+    for op in ["memcopy v0, v1, v2 align 1", "memmove v0, v1, v2 align 1", "memset v0, v3, v2 align 1", "v9 = memeq v0, v1, v2", "v9 = memcmp v0, v1, v2"] {
+        let m = parse_module(&format!("func @main(v0: ptr, v1: ptr, v2: i64, v3: i8) {{\nb0:\n  {op}\n  ret\n}}\n")).unwrap();
+        let expanded = dream_codegen::expand(m.bodies[m.find("main").unwrap()].as_ref().unwrap(), Cpu::baseline());
+        if let Some(f) = expanded {
+            verify::function(&m, &f).unwrap_or_else(|e| panic!("{op}: {e}\n{m}"));
+        } else {
+            assert!(op.starts_with("memset") || op.starts_with("memmove"), "{op} is expected to be expanded");
+        }
+    }
 }
 
 #[test]

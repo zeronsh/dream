@@ -1,0 +1,421 @@
+mod flow;
+mod int;
+mod lift;
+mod state;
+mod vector;
+
+use dream_interp::validate as passes;
+use dream_ir::{Callee, CastOp, FuncId, Function, Inst, Mem, Module, Order, RmwOp, SigId, Term, Type};
+use dream_x64::abi::CALLER_SAVED;
+use dream_x64::{Cond, RegSet};
+use dream_x64::decode::{Arg, Decoded, Op};
+use dream_x64::obj::{Code, RelocTarget};
+use lift::{Access, Lifted, Mark, Marks, Sites};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+pub enum Stop {
+    Bad(String),
+    Unsupported(String),
+}
+
+pub struct Target<'a> {
+    pub m: &'a Module,
+    pub id: FuncId,
+    pub f: &'a Function,
+    pub code: &'a Code,
+    pub clobbers: &'a dyn Fn(FuncId) -> RegSet,
+    pub helpers: &'a [Vec<u8>],
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    Proven,
+    Tested(u32, String),
+    Inconclusive(String),
+    Failed(String),
+}
+
+fn numbered(f: &mut Function) {
+    for b in f.blocks.ids() {
+        let mut out = vec![];
+        for i in std::mem::take(&mut f.blocks[b].insts) {
+            if let Inst::Syscall(l) = f.insts[i].op {
+                let mut args = f.vals[l].to_vec();
+                for v in &mut args {
+                    if !f.ty(*v).is_ptr() {
+                        continue;
+                    }
+                    let c = f.make_inst(Inst::Cast(CastOp::PtrToInt, Type::I64, *v), &[Type::I64], dream_base::Span::NONE);
+                    *v = f.insts[c].first;
+                    out.push(c);
+                }
+                let l = f.vals.extend(args);
+                f.insts[i].op = Inst::Syscall(l);
+            }
+            out.push(i);
+        }
+        f.blocks[b].insts = out;
+    }
+}
+
+fn normal(f: &Function) -> Function {
+    let mut f = f.clone();
+    numbered(&mut f);
+    for i in 0..f.insts.len() {
+        let i = dream_ir::InstId(i as u32);
+        if let Inst::AtomicStore(v, p, Order::SeqCst) = f.insts[i].op {
+            if f.ty(v).is_gpr() && f.ty(v) != Type::B1 {
+                let ty = f.ty(v);
+                let old = f.make_inst(Inst::AtomicRmw(RmwOp::Xchg, p, v, Order::SeqCst), &[ty], dream_base::Span::NONE);
+                f.insts.raw.swap(i.0 as usize, old.0 as usize);
+                let first = f.insts[i].first;
+                f.values[first].def = dream_ir::Def::Inst(i, 0);
+            }
+        }
+        match &mut f.insts[i].op {
+            Inst::AtomicRmw(.., o) | Inst::CmpXchg(.., o) => *o = Order::SeqCst,
+            Inst::Fence(o) if *o != Order::SeqCst => f.insts[i].op = Inst::Nop,
+            _ => {}
+        }
+    }
+    let shown: Vec<(dream_ir::Value, dream_ir::Value)> = f.insts.iter().filter_map(|n| if let Inst::BlackBox(v) = n.op { Some((n.first, v)) } else { None }).collect();
+    if shown.is_empty() {
+        return f;
+    }
+    let find = |mut v: dream_ir::Value| {
+        while let Some((_, w)) = shown.iter().find(|s| s.0 == v) {
+            v = *w;
+        }
+        v
+    };
+    for i in 0..f.insts.len() {
+        f.map_operands(dream_ir::InstId(i as u32), find);
+    }
+    for b in 0..f.blocks.len() {
+        f.map_term_operands(dream_ir::Block(b as u32), find);
+    }
+    let Function { blocks, insts, .. } = &mut f;
+    blocks.iter_mut().for_each(|b| b.insts.retain(|i| !matches!(insts[*i].op, Inst::BlackBox(_))));
+    f
+}
+
+fn sites(f: &Function, code: &Code) -> Vec<Sites> {
+    let sweep = flow::reachable(code);
+    let known: Vec<u32> = code.relocs.iter().map(|r| r.offset).collect();
+    let (mut calls, mut syscalls) = (vec![], vec![]);
+    for (k, d) in sweep.iter().enumerate() {
+        let direct = matches!(d.args().first(), Some((Arg::Code(_), _)));
+        let table = d.address().is_some_and(|(m, _)| m.index.is_some() && known.contains(&m.at));
+        let branches = matches!(sweep.get(k + 1).map(|d| d.op), Some(Op::Jcc(Cond::B | Cond::Ae)));
+        match d.op {
+            Op::Call if !direct => calls.push((branches as u8, d.at)),
+            Op::Jmp if !direct && !table => calls.push((2, d.at)),
+            Op::Syscall => syscalls.push(d.at),
+            _ => {}
+        }
+    }
+    let rpo = dream_ir::cfg::reverse_postorder(f);
+    let mut late = rpo.clone();
+    late.sort_by_key(|b| f.blocks[*b].cold);
+    let mut placed = rpo.clone();
+    placed.sort();
+    let mut out: Vec<Sites> = vec![];
+    for order in [rpo, late, placed] {
+        let (mut all, mut unknown, mut lens) = (vec![], vec![], vec![]);
+        let mut callee = |shape: u8, c: &Callee| {
+            if let Callee::Indirect(v, k) = c {
+                all.push((shape, *k));
+                if !matches!(f.def_inst(*v), Some(Inst::FuncAddr(_))) {
+                    unknown.push((shape, *k));
+                }
+            }
+        };
+        for b in order {
+            for i in &f.blocks[b].insts {
+                match f.insts[*i].op {
+                    Inst::Call(c, _) => callee(0, &c),
+                    Inst::Syscall(l) => lens.push(f.vals[l].len()),
+                    _ => {}
+                }
+            }
+            match f.blocks[b].term {
+                Term::Invoke { callee: c, .. } => callee(1, &c),
+                Term::TailCall(c, _) => callee(2, &c),
+                _ => {}
+            }
+        }
+        let mut signatures = if unknown.len() == calls.len() { unknown } else { all };
+        let mut places = calls.clone();
+        signatures.sort_by_key(|s| s.0);
+        places.sort_by_key(|s| s.0);
+        let (indirect, indirect_at) = (signatures.iter().map(|s| s.1).collect(), places.iter().map(|s| s.1).collect());
+        let s = Sites { indirect, indirect_at, syscalls: lens, syscalls_at: syscalls.clone() };
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+fn special(f: &Function) -> Vec<(bool, u32, Option<Mark>)> {
+    let mut out = vec![];
+    for b in dream_ir::cfg::reverse_postorder(f) {
+        for i in &f.blocks[b].insts {
+            let volatile = |m: Mem, ty: Type| m.has(Mem::VOLATILE).then_some(Mark { ty, order: None });
+            match f.insts[*i].op {
+                Inst::Load(ty, _, _, m) => out.push((false, ty.bytes(), volatile(m, ty))),
+                Inst::Store(v, _, _, m) => out.push((true, f.ty(v).bytes(), volatile(m, f.ty(v)))),
+                Inst::AtomicLoad(ty, _, o) => out.push((false, ty.bytes(), Some(Mark { ty, order: Some(o) }))),
+                Inst::AtomicStore(v, _, o) => out.push((true, f.ty(v).bytes(), Some(Mark { ty: f.ty(v), order: Some(o) }))),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+fn matched(ours: &[(bool, u32, Option<Mark>)], found: &[(Access, u32)]) -> Option<Marks> {
+    let mut marks = Marks::default();
+    let mut kinds: Vec<(bool, u32)> = ours.iter().filter(|o| o.2.is_some()).map(|o| (o.0, o.1)).collect();
+    kinds.sort();
+    kinds.dedup();
+    for (write, bytes) in kinds {
+        let mut list: Vec<Option<Mark>> = ours.iter().filter(|o| (o.0, o.1) == (write, bytes)).map(|o| o.2).collect();
+        let mut places: Vec<Access> = vec![];
+        for (a, n) in found {
+            if (a.write, *n) == (write, bytes) && !places.contains(a) {
+                places.push(*a);
+            }
+        }
+        if list.len() != places.len() {
+            list.retain(|m| m.is_some());
+        }
+        if list.len() != places.len() || list.iter().flatten().any(|m| write && m.order == Some(Order::SeqCst)) {
+            return None;
+        }
+        marks.extend(places.into_iter().zip(list).filter_map(|(a, m)| Some((a, m?))));
+    }
+    Some(marks)
+}
+
+fn unmarked(f: &Function) -> Function {
+    let mut f = f.clone();
+    for n in f.insts.raw.iter_mut() {
+        n.op = match n.op {
+            Inst::Load(ty, p, o, m) => Inst::Load(ty, p, o, Mem { flags: m.flags & !Mem::VOLATILE, ..m }),
+            Inst::Store(v, p, o, m) => Inst::Store(v, p, o, Mem { flags: m.flags & !Mem::VOLATILE, ..m }),
+            op => op,
+        };
+    }
+    f
+}
+
+pub fn lifted(t: &Target) -> Result<Function, Stop> {
+    let mut last = Err(Stop::Unsupported("no way to match the calls".into()));
+    for s in sites(t.f, t.code) {
+        last = lift_with(t, &s, &Marks::default()).map(|l| l.f);
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
+fn lift_with(t: &Target, sites: &Sites, marks: &Marks) -> Result<Lifted, Stop> {
+    let relocs = flow::relocs(t.code);
+    let fallible = |d: &Decoded| match d.arg(0) {
+        Arg::Code(_) => match relocs.get(&d.imm_at).map(|r| r.target) {
+            Some(RelocTarget::Sym(dream_ir::Sym::Func(f))) => t.m.decls.get(f).is_some_and(|d| d.sig.errs.is_some()),
+            _ => false,
+        },
+        _ => sites.signature(d.at).is_some_and(|s: SigId| t.m.sigs[s].errs.is_some()),
+    };
+    let flow = flow::build(t.code, &fallible)?;
+    let l = lift::lift(t, &flow, sites, marks)?;
+    match dream_ir::verify::function(t.m, &l.f) {
+        Ok(()) => Ok(l),
+        Err(e) => Err(Stop::Unsupported(format!("the lifted function is not valid: {e}"))),
+    }
+}
+
+pub fn check(t: &Target) -> Verdict {
+    let mut worst = None;
+    for s in sites(t.f, t.code) {
+        let v = check_with(t, &s);
+        worst = match (worst, v) {
+            (_, Verdict::Proven) => return Verdict::Proven,
+            (None, v) => Some(v),
+            (Some(Verdict::Failed(_)), v) => Some(v),
+            (Some(w), _) => Some(w),
+        };
+    }
+    match worst.unwrap() {
+        Verdict::Failed(_) if sites(t.f, t.code).iter().any(|s| s.guesses()) => Verdict::Inconclusive("indirect calls whose signatures had to be guessed".into()),
+        v => v,
+    }
+}
+
+fn too_wide(f: &Function) -> bool {
+    f.values.raw.iter().any(|v| v.ty.bytes() > 32)
+}
+
+pub fn source<'a>(f: &'a Function, expanded: Option<&'a Function>) -> &'a Function {
+    expanded.filter(|e| !too_wide(e)).unwrap_or(f)
+}
+
+fn check_with(t: &Target, sites: &Sites) -> Verdict {
+    if too_wide(t.f) {
+        return Verdict::Inconclusive("vectors wider than the machine's".into());
+    }
+    if let Err(e) = dream_ir::verify::function(t.m, t.f) {
+        return Verdict::Failed(format!("the input is not valid: {e}"));
+    }
+    let before = normal(t.f);
+    let ours = special(&before);
+    let marked = ours.iter().any(|o| o.2.is_some());
+    let mut fits = true;
+    let result = lift_with(t, sites, &Marks::default()).and_then(|l| {
+        if !marked {
+            return Ok(l);
+        }
+        let marks = matched(&ours, &l.accesses);
+        fits = marks.is_some();
+        marks.map_or(Ok(l), |m| lift_with(t, sites, &m))
+    });
+    let Lifted { f: after, guessed, .. } = match result {
+        Ok(l) => l,
+        Err(Stop::Bad(why)) => return Verdict::Failed(why),
+        Err(Stop::Unsupported(why)) => return Verdict::Inconclusive(why),
+    };
+    if marked {
+        if fits && passes::prove_same_slots(t.m, &before, &after).is_ok() {
+            return Verdict::Proven;
+        }
+        return match passes::test(t.m, t.id, &unmarked(&before), &unmarked(&after)) {
+            passes::Verdict::Failed(e) if !guessed => Verdict::Failed(e),
+            _ => Verdict::Inconclusive("volatile or atomic accesses".into()),
+        };
+    }
+    let why = match passes::prove_same_slots(t.m, &before, &after) {
+        Ok(()) => return Verdict::Proven,
+        Err(why) => why,
+    };
+    match passes::test(t.m, t.id, &before, &after) {
+        passes::Verdict::Tested(n) => Verdict::Tested(n, why),
+        passes::Verdict::Failed(e) if !guessed => Verdict::Failed(e),
+        passes::Verdict::Failed(_) => Verdict::Inconclusive("an indexed access whose slot had to be guessed".into()),
+        passes::Verdict::Proven => Verdict::Proven,
+    }
+}
+
+pub type Expand<'a> = &'a (dyn Fn(&Function) -> Option<Function> + Sync);
+
+pub struct Machine<'a> {
+    pub m: &'a Module,
+    pub code: &'a [Option<Code>],
+    pub helpers: &'a [Vec<u8>],
+    pub expand: Option<Expand<'a>>,
+}
+impl Machine<'_> {
+    pub fn check(&self, report: &Report, backend: &str, id: FuncId) -> Result<Verdict, String> {
+        let (Some(f), Some(code)) = (&self.m.bodies[id], &self.code[id.0 as usize]) else { return Ok(Verdict::Proven) };
+        let failed = |why: String| Err(format!("@{}: {why}", self.m.decls[id].name));
+        let expanded = self.expand.and_then(|e| e(f));
+        if let Some(e) = &expanded {
+            if let Verdict::Failed(why) = report.check_expansion(self.m, id, f, e) {
+                return failed(why);
+            }
+        }
+        let clobbers = |f: FuncId| self.code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+        let t = Target { m: self.m, id, f: source(f, expanded.as_ref()), code, clobbers: &clobbers, helpers: self.helpers };
+        match report.check(backend, &t) {
+            Verdict::Failed(why) => failed(why),
+            v => Ok(v),
+        }
+    }
+    pub fn check_all(&self, report: &Report, backend: &str) -> Result<(), String> {
+        self.m.bodies.ids().try_for_each(|id| self.check(report, backend, id).map(|_| ()))
+    }
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Counts {
+    pub proven: u64,
+    pub tested: u64,
+    pub inconclusive: u64,
+    pub failed: u64,
+}
+
+#[derive(Default)]
+pub struct Report {
+    backends: Mutex<BTreeMap<String, Counts>>,
+    reasons: Mutex<BTreeMap<String, u64>>,
+}
+
+impl Report {
+    pub fn check(&self, backend: &str, t: &Target) -> Verdict {
+        self.count(backend, check(t))
+    }
+    pub fn check_expansion(&self, m: &Module, id: FuncId, before: &Function, after: &Function) -> Verdict {
+        if too_wide(after) {
+            return self.count("expansion", Verdict::Inconclusive("vectors wider than the machine's".into()));
+        }
+        if let Err(e) = dream_ir::verify::function(m, after) {
+            return self.count("expansion", Verdict::Failed(format!("the expansion is not valid: {e}")));
+        }
+        let v = match passes::prove(m, before, after) {
+            Ok(()) => Verdict::Proven,
+            Err(why) => match passes::test(m, id, before, after) {
+                passes::Verdict::Failed(e) => Verdict::Failed(e),
+                passes::Verdict::Tested(n) => Verdict::Tested(n, why),
+                passes::Verdict::Proven => Verdict::Proven,
+            },
+        };
+        self.count("expansion", v)
+    }
+    fn count(&self, backend: &str, v: Verdict) -> Verdict {
+        let mut all = self.backends.lock().unwrap();
+        let c = all.entry(backend.to_string()).or_default();
+        let why = match &v {
+            Verdict::Proven => {
+                c.proven += 1;
+                return v;
+            }
+            Verdict::Tested(0, why) | Verdict::Inconclusive(why) => {
+                c.inconclusive += 1;
+                why
+            }
+            Verdict::Tested(_, why) => {
+                c.tested += 1;
+                why
+            }
+            Verdict::Failed(why) => {
+                c.failed += 1;
+                why
+            }
+        };
+        let kind = why.split(" at 0x").next().unwrap_or(why);
+        *self.reasons.lock().unwrap().entry(kind.to_string()).or_default() += 1;
+        v
+    }
+    pub fn counts(&self, backend: &str) -> Counts {
+        self.backends.lock().unwrap().get(backend).cloned().unwrap_or_default()
+    }
+    pub fn reasons(&self) -> Vec<(String, u64)> {
+        let mut all: Vec<(String, u64)> = self.reasons.lock().unwrap().iter().map(|(k, n)| (k.clone(), *n)).collect();
+        all.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        all
+    }
+}
+
+impl std::fmt::Display for Report {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "{:<16} {:>9} {:>9} {:>12} {:>9} {:>8}", "machine code", "proven", "tested", "inconclusive", "failed", "proven%")?;
+        for (n, c) in self.backends.lock().unwrap().iter() {
+            let all = c.proven + c.tested + c.inconclusive + c.failed;
+            writeln!(f, "{n:<16} {:>9} {:>9} {:>12} {:>9} {:>8.1}", c.proven, c.tested, c.inconclusive, c.failed, c.proven as f64 * 100.0 / all.max(1) as f64)?;
+        }
+        Ok(())
+    }
+}

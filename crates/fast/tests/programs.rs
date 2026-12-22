@@ -1,5 +1,5 @@
 mod common;
-use common::{agree, execute, execute_at};
+use common::{agree, execute, execute_at, valid};
 use dream_fast::jit::Edge;
 use dream_base::Span;
 use dream_interp::diff::Native;
@@ -17,6 +17,7 @@ fn memory(seed: u64) -> Vec<u8> {
 }
 fn agrees(text: &str) {
     let (m, main) = module(text);
+    valid(&m);
     for seed in 0..8 {
         agree(m.clone(), main, memory(seed)).unwrap();
     }
@@ -570,6 +571,30 @@ b0:
 }
 ";
     std::thread::Builder::new().stack_size(16 << 20).spawn(|| agrees(program)).unwrap().join().unwrap();
+}
+
+#[test]
+fn aligned_slots_without_calls() {
+    for others in 0..3 {
+        let more: String = (0..others).map(|k| format!("  slot s{} 8 align 8\n", k + 1)).collect();
+        let uses: String = (0..others).map(|k| format!("  v{} = slotaddr s{}+0\n  store v0, v{} + 0 align 8\n", 20 + k, k + 1, 20 + k)).collect();
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 {{
+  slot s0 16 align 16
+{more}b0:
+{uses}  v1 = slotaddr s0+0
+  v2 = load.i8x16 v0 + 0 align 1
+  store v2, v1 + 0 align 16
+  v3 = ptrtoint.i64 v1
+  v4 = iconst.i64 15
+  v5 = and v3, v4
+  store v5, v0 + 256 align 8
+  v6 = load.i64 v1 + 8 align 8
+  ret v6
+}}
+"
+        ));
+    }
 }
 
 #[test]

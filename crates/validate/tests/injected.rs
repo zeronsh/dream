@@ -1,0 +1,372 @@
+use dream_fast::jit::{Exit, Jit};
+use dream_interp::diff::{Campaign, Native, Source, check_native};
+use dream_interp::fuzz::Case;
+use dream_interp::rng::Rng;
+use dream_ir::parse::parse_module;
+use dream_ir::{FuncId, Module, Sym, TrapCode};
+use dream_opt::ipo::CallGraph;
+use dream_validate::{Report, Target, Verdict, check, source};
+use dream_x64::abi::{CALLER_SAVED, Reg};
+use dream_x64::asm::Alu;
+use dream_x64::decode::{Arg, Decoded, Op, decode, disassemble};
+use dream_x64::obj::{Code, RelocTarget};
+use std::time::Duration;
+
+const PER_FUNCTION: usize = 14;
+const TRIES: usize = 60;
+const LIMIT: Duration = Duration::from_millis(20);
+const ALWAYS_WRONG: [&str; 4] = ["frame size", "stack alignment", "hidden clobber", "hidden callee"];
+
+struct Mutant {
+    kind: &'static str,
+    code: Code,
+}
+
+fn compile(m: &Module, optimizing: bool) -> Vec<Option<Code>> {
+    if !optimizing {
+        return m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect();
+    }
+    let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
+    let components = CallGraph::build(m).components(m);
+    for &id in (0..components.len()).flat_map(|c| components.members(c)) {
+        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+        let code = dream_codegen::compile(m, id, m.bodies[id].as_ref().unwrap(), &dream_codegen::Ctx { clobbers: &clobbers, ..Default::default() });
+        done[id.0 as usize] = Some(code);
+    }
+    done
+}
+
+fn on_the_stack(a: Arg) -> bool {
+    matches!(a, Arg::M(m) if m.base == Some(Reg::RSP))
+}
+
+fn difference(d: &Decoded, e: &Decoded) -> &'static str {
+    match (d.op, e.op) {
+        (Op::Jcc(_), Op::Jcc(_)) | (Op::Set(_), Op::Set(_)) | (Op::Cmov(_), Op::Cmov(_)) if d.op != e.op => return "condition",
+        (a, b) if a != b || d.args().len() != e.args().len() => return "operation",
+        _ if d.sz != e.sz || d.l != e.l => return "width",
+        _ => {}
+    }
+    for (a, b) in d.args().iter().zip(e.args()) {
+        match (a.0, b.0) {
+            (x, y) if x == y => {}
+            (Arg::R(_), Arg::R(_)) => return "register",
+            (Arg::I(_), Arg::I(_)) => return "constant",
+            (Arg::Code(_), Arg::Code(_)) => return "branch target",
+            (Arg::M(x), Arg::M(y)) if x.disp != y.disp => return "displacement",
+            (Arg::M(x), Arg::M(y)) if x.base != y.base || x.index.map(|i| i.0) != y.index.map(|i| i.0) => return "address register",
+            (Arg::M(_), Arg::M(_)) => return "scale",
+            _ => return "operand",
+        }
+    }
+    "encoding"
+}
+
+fn touched(c: &Code, d: &Decoded) -> bool {
+    c.relocs.iter().any(|r| r.offset + 4 > d.at && r.offset < d.end())
+}
+
+fn flipped(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
+    let d = &all[r.below(all.len())];
+    let at = d.at as usize + r.below(d.len as usize);
+    if c.relocs.iter().any(|x| (x.offset as usize..x.offset as usize + 8).contains(&at)) {
+        return None;
+    }
+    let mut code = c.clone();
+    code.bytes[at] ^= 1 << r.below(8);
+    let e = decode(&code.bytes, d.at).ok()?;
+    let kind = difference(d, &e);
+    (e.len == d.len && kind != "encoding").then_some(Mutant { kind, code })
+}
+
+fn opposite(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
+    let tests: Vec<&Decoded> = all.iter().filter(|d| matches!(d.op, Op::Jcc(_) | Op::Set(_) | Op::Cmov(_))).collect();
+    let d = tests.get(r.below(tests.len().max(1)))?;
+    (0..32).find_map(|_| {
+        let mut code = c.clone();
+        code.bytes[d.at as usize + r.below(d.len as usize)] ^= 1 << r.below(4);
+        let e = decode(&code.bytes, d.at).ok()?;
+        (e.len == d.len && difference(d, &e) == "condition").then_some(Mutant { kind: "condition", code })
+    })
+}
+
+fn dropped(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
+    let d = &all[r.below(all.len())];
+    let compares = matches!(d.op, Op::Alu(Alu::Cmp) | Op::Test);
+    let first = d.args().first().map(|a| a.0);
+    let kind = match d.op {
+        Op::Nop | Op::Ud2 => return None,
+        Op::Stc | Op::Clc | Op::Cmc => "dropped error flag",
+        Op::Movzx | Op::Movsx => "dropped extension",
+        Op::Pop => "dropped restore",
+        Op::Push => "dropped save",
+        Op::Call => "dropped call",
+        Op::Jcc(_) | Op::Jmp | Op::Ret => "dropped jump",
+        _ if compares => "dropped compare",
+        _ if first.is_some_and(on_the_stack) => "dropped spill",
+        _ if matches!(first, Some(Arg::M(_))) => "dropped store",
+        _ if d.args().iter().any(|a| on_the_stack(a.0)) => "dropped reload",
+        _ => "dropped instruction",
+    };
+    let mut code = c.clone();
+    code.bytes[d.at as usize..d.end() as usize].fill(0x90);
+    code.relocs.retain(|x| !(d.at..d.end()).contains(&x.offset));
+    Some(Mutant { kind, code })
+}
+
+fn swapped(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
+    let k = r.below(all.len().checked_sub(1)?);
+    let (a, b) = (&all[k], &all[k + 1]);
+    let jumps = |d: &Decoded| matches!(d.op, Op::Jcc(_) | Op::Jmp | Op::Ret | Op::Call | Op::Ud2);
+    if jumps(a) || jumps(b) || touched(c, a) || touched(c, b) || a.end() != b.at {
+        return None;
+    }
+    let mut code = c.clone();
+    code.bytes[a.at as usize..b.end() as usize].rotate_left(a.len as usize);
+    Some(Mutant { kind: "swapped instructions", code })
+}
+
+fn realigned(all: &[Decoded]) -> bool {
+    all.iter().any(|d| d.op == Op::Alu(Alu::And) && d.arg(0) == Arg::R(Reg::RSP))
+}
+
+fn misaligned(c: &Code, all: &[Decoded]) -> Option<Mutant> {
+    if !all.iter().any(|d| d.op == Op::Call) || realigned(all) {
+        return None;
+    }
+    let mut code = c.clone();
+    let mut any = false;
+    for d in all {
+        if d.args().first().is_none_or(|a| a.0 != Arg::R(Reg::RSP)) {
+            continue;
+        }
+        if d.op == Op::Lea {
+            return None;
+        }
+        if let (Op::Alu(Alu::Sub | Alu::Add), Arg::I(n)) = (d.op, d.args().last().unwrap().0) {
+            if n > 100 && d.end() - d.imm_at == 1 {
+                return None;
+            }
+            code.bytes[d.imm_at as usize] = code.bytes[d.imm_at as usize].checked_add(8)?;
+            any = true;
+        }
+    }
+    code.frame_size += 8;
+    any.then_some(Mutant { kind: "stack alignment", code })
+}
+
+fn first_stretch(all: &[Decoded]) -> &[Decoded] {
+    &all[..all.iter().position(|d| matches!(d.op, Op::Jcc(_) | Op::Jmp | Op::Ret | Op::Ud2)).unwrap_or(all.len())]
+}
+
+fn described(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
+    let mut code = c.clone();
+    let kind = match r.below(9) {
+        0 => {
+            let k = r.below(code.traps.len().max(1));
+            let t = code.traps.get_mut(k)?;
+            t.1 = if t.1 == TrapCode::Bounds { TrapCode::Overflow } else { TrapCode::Bounds };
+            "trap code"
+        }
+        1 => {
+            let k = r.below(code.traps.len().max(1));
+            let at = code.traps.get(k)?.0;
+            all.iter().find(|d| d.at == at && d.op == Op::Ud2)?;
+            code.traps.retain(|t| t.0 != at);
+            "missing trap"
+        }
+        2 => {
+            code.frame_size = code.frame_size.checked_sub(if realigned(all) { 40 } else { 8 })?;
+            "frame size"
+        }
+        3 => {
+            let written = |d: &Decoded| matches!(d.op, Op::Mov | Op::Alu(Alu::Add | Alu::Sub | Alu::Xor)).then(|| d.arg(0));
+            let some = first_stretch(all);
+            let Some(Arg::R(reg)) = written(some.get(r.below(some.len().max(1)))?) else { return None };
+            if !code.clobbers.has(reg) {
+                return None;
+            }
+            code.clobbers.0 &= !(1 << reg.0);
+            "hidden clobber"
+        }
+        4 => {
+            let k = r.below(code.callees.len().max(1));
+            let gone = *code.callees.get(k)?;
+            first_stretch(all).iter().find(|d| d.op == Op::Call && c.relocs.iter().any(|x| (d.at..d.end()).contains(&x.offset) && x.target == RelocTarget::Sym(Sym::Func(gone))))?;
+            code.callees.remove(k);
+            "hidden callee"
+        }
+        5 => {
+            let k = r.below(code.relocs.len().max(1));
+            let x = code.relocs.get_mut(k)?;
+            x.addend += if r.chance(50) { 8 } else { -8 };
+            "relocation offset"
+        }
+        6 => {
+            let targets: Vec<RelocTarget> = code.relocs.iter().map(|x| x.target).filter(|t| matches!(t, RelocTarget::Sym(_))).collect();
+            let k = r.below(code.relocs.len().max(1));
+            let x = code.relocs.get_mut(k)?;
+            let to = *targets.iter().find(|t| **t != x.target && matches!(x.target, RelocTarget::Sym(_)))?;
+            x.target = to;
+            "relocation target"
+        }
+        7 => {
+            let k = r.below(code.rodata.len().max(1));
+            *code.rodata.get_mut(k)? ^= 1 << r.below(8);
+            "constant data"
+        }
+        _ => {
+            let k = r.below(code.rodata_relocs.len().max(1));
+            let other = code.rodata_relocs.get(r.below(code.rodata_relocs.len().max(1)))?.target;
+            let x = &mut code.rodata_relocs[k];
+            if x.target == other {
+                return None;
+            }
+            x.target = other;
+            "jump table"
+        }
+    };
+    Some(Mutant { kind, code })
+}
+
+fn mutant(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
+    (0..TRIES).find_map(|_| match r.below(11) {
+        0..=2 => flipped(c, all, r),
+        3..=5 => dropped(c, all, r),
+        6 => swapped(c, all, r),
+        7 => misaligned(c, all),
+        8 => opposite(c, all, r),
+        _ => described(c, all, r),
+    })
+}
+
+fn same_when_run(c: &Case, code: &[Option<Code>]) -> Result<(), String> {
+    check_native(c, &|m, f, mem| {
+        let jit = Jit::link(m, code);
+        match unsafe { jit.call(m, f, &[[mem.as_mut_ptr() as u64, 0, 0, 0]], Some(LIMIT)) } {
+            Exit::Returned(v) => Native::Returned(v.first().map_or(0, |w| w[0] as i64)),
+            Exit::Failed(_) => Native::Crashed("the entry point failed".into()),
+            Exit::Trapped(c) => Native::Trapped(Some(c)),
+            Exit::TimedOut => Native::Crashed("the program did not finish".into()),
+            Exit::Crashed(s) => Native::Crashed(s),
+            Exit::Left(_) => Native::Crashed("the entry point left its stack".into()),
+        }
+    })
+}
+
+fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
+    let m = &c.module;
+    let code = compile(m, optimizing);
+    let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
+    let clobbers = |f: FuncId| code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+    let mut r = Rng::new(c.mem.iter().fold(m.bodies.len() as u64, |h, b| h.wrapping_mul(0x100_0000_01b3) ^ *b as u64));
+    for (id, body) in m.bodies.iter_enumerated() {
+        let (Some(body), Some(right)) = (body, &code[id.0 as usize]) else { continue };
+        let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { None };
+        let f = source(body, expanded.as_ref());
+        let judged = |code: &Code, seen: &dyn Fn(&Target) -> Verdict| seen(&Target { m, id, f, code, clobbers: &clobbers, helpers: &helpers });
+        let Ok(all) = disassemble(&right.bytes) else { continue };
+        if judged(right, &check) != Verdict::Proven {
+            continue;
+        }
+        for _ in 0..PER_FUNCTION {
+            let Some(wrong) = mutant(right, &all, &mut r) else { continue };
+            if judged(&wrong.code, &|t| report.check(wrong.kind, t)) != Verdict::Proven {
+                continue;
+            }
+            let shown = |why: &str| {
+                let text = |c: &Code| disassemble(&c.bytes).map_or_else(|e| e, |l| l.iter().map(|d| format!("  {:4x}  {d}\n", d.at)).collect());
+                format!("a wrong @{} is proven ({}): {why}\n{}changed to\n{}", m.decls[id].name, wrong.kind, text(right), text(&wrong.code))
+            };
+            if ALWAYS_WRONG.contains(&wrong.kind) {
+                return Err(shown("this change is never right"));
+            }
+            let mut changed = code.clone();
+            changed[id.0 as usize] = Some(wrong.code.clone());
+            same_when_run(c, &changed).map_err(|e| shown(&e))?;
+        }
+    }
+    Ok(())
+}
+
+const BY_HAND: &str = "global $low align 8 x01020304050607080910111213141516
+global $high align 8 x21222324252627282930313233343536
+sig 0 (i64, ptr ctx) -> i64 fails i64
+func @half(v0: i64, v1: ptr ctx) -> i64 fails i64 {
+b0:
+  v2 = iconst.i64 1
+  v3 = and v0, v2
+  v4 = trunc.b1 v3
+  br v4, b1, b2
+b1:
+  fail v0
+b2:
+  v5 = ashr v0, v2
+  ret v5
+}
+func @main(v0: ptr) -> i64 {
+  slot s0 24 align 8
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = slotaddr s0+0
+  v10 = global $low+0
+  v11 = global $high+0
+  v12 = iconst.i64 1
+  v13 = and v2, v12
+  v14 = addr v10 + v13 * 8 + 0
+  v15 = addr v11 + v13 * 8 + 0
+  v16 = load.i64 v14 + 0 align 8
+  v17 = load.i64 v15 + 0 align 8
+  v18 = sub v16, v17
+  store v18, v0 + 256 align 8
+  v19 = iconst.i64 1000
+  v20 = cmp.slt v1, v19
+  check.bounds v20
+  invoke @half(v1, v3) ok b1 err b2
+b1(v4: i64):
+  v5 = add v4, v2
+  ret v5
+b2(v6: i64):
+  v7 = xor v6, v2
+  ret v7
+}
+";
+
+fn by_hand() -> Module {
+    parse_module(BY_HAND).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn setting(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+fn injected(optimizing: bool) {
+    let report = Report::default();
+    let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", 40));
+    for source in [Source::Programs, Source::Kernels, Source::Edges] {
+        Campaign { source, reduce: false, ..Campaign::new(first, count) }.expect_clean(&|c| inject(c, optimizing, &report));
+    }
+    let m = by_hand();
+    for seed in 0..count {
+        let mem = (0..1024u64).map(|i| (i.wrapping_mul(seed * 2 + 77) + seed >> 2) as u8).collect();
+        inject(&Case { entry: m.find("main").unwrap(), module: m.clone(), mem }, optimizing, &report).unwrap();
+    }
+    println!("{report}");
+    let kinds = [
+        "condition", "operation", "width", "register", "constant", "branch target", "displacement", "address register", "dropped error flag", "dropped extension", "dropped restore",
+        "dropped save", "dropped call", "dropped jump", "dropped compare", "dropped spill", "dropped store", "dropped reload", "dropped instruction", "swapped instructions", "trap code",
+        "missing trap", "frame size", "stack alignment", "hidden clobber", "hidden callee", "relocation offset", "relocation target", "constant data",
+    ];
+    let silent: Vec<&str> = kinds.into_iter().filter(|k| report.counts(k).failed == 0).collect();
+    assert!(silent.is_empty() || first > 0, "no mistake of these kinds was found: {silent:?}");
+}
+
+#[test]
+fn mistakes_in_debug_code_are_never_proven() {
+    injected(false);
+}
+#[test]
+fn mistakes_in_optimized_code_are_never_proven() {
+    injected(true);
+}
