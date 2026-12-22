@@ -220,9 +220,9 @@ impl Parser {
             }
             if depth <= 0 {
                 let next = self.token_at(i + 1)
+                let same_line = !(next.first_on_line && self.cx.newlines)
                 return depth == 0 &&
-                    !(next.first_on_line && self.cx.newlines) &&
-                    (next.kind == LParen || next.kind == Dot || next.kind == LBrace)
+                    (next.kind == Dot || same_line && (next.kind == LParen || next.kind == LBrace))
             }
             i += 1
         }

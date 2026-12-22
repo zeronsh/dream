@@ -80,7 +80,7 @@ fn formatted(id: FileId, sources: &SourceMap) -> Option<String> {
 }
 
 fn formatted_within(id: FileId, sources: &SourceMap, limit: usize) -> Option<String> {
-    is_accepted(id, sources).then(|| dream_fmt::format_within(id, sources.file(id), limit).ok().unwrap().text)
+    is_accepted(id, sources).then(|| dream_fmt::format_within(id, sources.file(id), limit).unwrap_or_else(|_| panic!("{} is refused within {limit} columns", sources.file(id).path.display())).text)
 }
 
 #[test]

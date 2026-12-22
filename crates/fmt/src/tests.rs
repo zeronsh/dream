@@ -275,6 +275,13 @@ fn braces_of_a_pattern_in_a_contract_are_no_body() {
 }
 
 #[test]
+fn a_chain_may_break_behind_the_arguments_of_a_type() {
+    let broken = "fn f(x: u32) {\n    let w = Simd<u32, 4>\n        .splat(x)\n        .view_as<u8, 16>()\n}\n";
+    assert_eq!(within("fn f(x: u32) {\n    let w = Simd<u32, 4>.splat(x).view_as<u8, 16>()\n}\n", 45).text, broken);
+    assert_eq!(within(broken, 45).text, broken);
+}
+
+#[test]
 fn angles_that_are_apart_stay_two() {
     becomes("fn f(c: Vec<Vec<f64>\n>) {}\n", "fn f(c: Vec<Vec<f64> >) {}\n");
 }
