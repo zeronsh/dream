@@ -232,6 +232,11 @@ fn whitespace_does_not_change_the_result() {
 }
 
 #[test]
+fn a_range_without_an_end_stays_one_when_lines_are_joined() {
+    becomes("fn f(xs: [u32]) {\n    assert forall i in 0..\n: xs[i] < 3\n}\n", "fn f(xs: [u32]) {\n    assert forall i in 0..: xs[i] < 3\n}\n");
+}
+
+#[test]
 fn damaged_files_are_formatted_or_left_alone() {
     const PIECES: [&str; 20] = ["(", ")", "[", "]", "{", "}", ",", ";", ":", ".", "=>", "|", "<", "=", "if", "fn", "\"", "\n", "/*", "'"];
     check_files(|i, text| {

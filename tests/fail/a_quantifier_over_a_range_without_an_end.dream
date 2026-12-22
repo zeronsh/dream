@@ -1,0 +1,9 @@
+fn all_small(xs: [u32]) -> bool
+    ensures result implies forall i in 0..: xs[i] < 3
+{
+    false
+}
+
+fn main() {
+    all_small([1])
+}

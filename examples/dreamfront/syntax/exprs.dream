@@ -232,7 +232,7 @@ impl Parser {
     {
         let open = self.line_break() || match self.cur.kind {
             LBrace => self.cx.head
-            RBracket | RParen | RBrace | Comma | Semi | Eof | FatArrow => true
+            RBracket | RParen | RBrace | Comma | Colon | Semi | Eof | FatArrow => true
             _ => false
         }
         if !open { return self.binary(RANGE + 1)? }

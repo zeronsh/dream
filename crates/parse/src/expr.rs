@@ -218,7 +218,7 @@ impl Parser<'_> {
     }
     fn range_end(&mut self, inclusive: bool) -> R<ExprId> {
         let t = self.tok();
-        let open = self.line_break() || self.cx.head && t.kind == LBrace || matches!(t.kind, RBracket | RParen | RBrace | Comma | Semi | Eof | FatArrow | GroupClose);
+        let open = self.line_break() || self.cx.head && t.kind == LBrace || matches!(t.kind, RBracket | RParen | RBrace | Comma | Colon | Semi | Eof | FatArrow | GroupClose);
         if !open {
             return self.prec(PREC_RANGE + 1);
         }
