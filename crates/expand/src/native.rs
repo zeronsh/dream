@@ -972,6 +972,15 @@ impl Evaluator<'_> {
     }
 
     pub fn native_mut(&mut self, n: Nat, v: &mut Value, a: &mut Vec<Value>) -> R<Option<Value>> {
+        let (place, len) = v.store();
+        let r = self.change(n, v, a)?;
+        if v.store().0 != place {
+            self.burn(len)?;
+        }
+        Ok(r)
+    }
+
+    fn change(&mut self, n: Nat, v: &mut Value, a: &mut Vec<Value>) -> R<Option<Value>> {
         let done = Ok(Some(Value::Unit));
         match v {
             Value::List(l) => {

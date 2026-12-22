@@ -558,6 +558,7 @@ impl<'w> Evaluator<'w> {
         for s in &p.path {
             let v = unsafe { &mut *cur };
             let what = v.describe();
+            self.burn(v.copied())?;
             let next = match (v, s) {
                 (Value::Struct(r), Step::Field(n, _)) => match world.adt(r.adt).field_index(*n) {
                     Some(i) => Some(&mut Rc::make_mut(r).fields[i]),
@@ -982,7 +983,15 @@ impl<'w> Evaluator<'w> {
                 self.coerce(v, t)
             }
             Node::Assign(op, p, v) => {
-                let v = self.eval(f, *v)?;
+                let v = match (&f.nodes[*p as usize], &f.nodes[*v as usize]) {
+                    (Node::Local(s), Node::Binary(BinOp::Add, a, b)) if op.is_none() && matches!(f.nodes[*a as usize], Node::Local(x) if x == *s) => {
+                        let x = self.eval(f, *a)?;
+                        let y = self.eval(f, *b)?;
+                        self.where_ = f.spans[*v as usize];
+                        self.extended(*s, x, y)?
+                    }
+                    _ => self.eval(f, *v)?,
+                };
                 self.where_ = f.spans[n as usize];
                 self.assign(f, *op, *p, v)?;
                 Ok(Value::Unit)
@@ -1367,6 +1376,15 @@ impl<'w> Evaluator<'w> {
             }
         };
         self.put(&place, new)
+    }
+    fn extended(&mut self, slot: u32, x: Value, y: Value) -> R<Value> {
+        let at = self.base() + slot as usize;
+        if let (Value::Code(x), Value::Code(kept)) = (&x, &mut self.stack[at])
+            && Rc::ptr_eq(&x.rc, &kept.rc)
+        {
+            *kept = Code::default();
+        }
+        self.binary(BinOp::Add, x, y)
     }
     fn retype(&mut self, at: usize, v: Value) -> R<Value> {
         match (&self.stack[at], &v) {

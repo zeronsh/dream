@@ -492,6 +492,23 @@ pub enum Value {
 }
 
 impl Value {
+    pub fn store(&self) -> (usize, usize) {
+        match self {
+            Value::Str(s) => (Rc::as_ptr(&s.rc) as usize, s.len() / 16),
+            Value::List(l) => (Rc::as_ptr(&l.rc) as usize, l.len()),
+            Value::Map(m) | Value::Set(m) => (Rc::as_ptr(m) as usize, m.index.len()),
+            _ => (0, 0),
+        }
+    }
+    pub fn copied(&self) -> usize {
+        match self {
+            Value::List(l) if Rc::strong_count(&l.rc) > 1 || l.len() != l.rc.len() => l.len(),
+            Value::Map(m) if Rc::strong_count(m) > 1 => m.index.len(),
+            Value::Tuple(t) if Rc::strong_count(t) > 1 => t.len(),
+            Value::Struct(r) if Rc::strong_count(r) > 1 => r.fields.len(),
+            _ => 0,
+        }
+    }
     pub fn int(v: i64) -> Value {
         Value::Int(Int { bits: v, ty: IntTy::Lit })
     }
