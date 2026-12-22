@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 fn dream(directory: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_dream")).current_dir(directory).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_dream")).env("DREAM_DIAGNOSTICS", "text").current_dir(directory).args(args).output().unwrap()
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn fmt_rewrites_only_what_is_not_formatted() {
 }
 
 fn piped(args: &[&str], text: &str) -> (bool, String, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).arg("fmt").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).env("DREAM_DIAGNOSTICS", "text").arg("fmt").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
     let o = child.wait_with_output().unwrap();
     (o.status.success(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())

@@ -479,6 +479,11 @@ impl Planner<'_> {
         }
     }
 
+    fn start_of_field(&mut self, f: &FieldInit) -> usize {
+        let name = self.at(f.name.span.lo);
+        if self.kind(name - 1) == KwMove { name - 1 } else { name }
+    }
+
     fn expr(&mut self, i: usize) {
         let ast = self.ast;
         let e = ast.exprs.raw[i];
@@ -495,13 +500,13 @@ impl Planner<'_> {
             }
             ExprKind::Struct { fields, base, .. } => {
                 let at = match ast.field_inits[fields].first() {
-                    Some(f) => self.at(f.name.span.lo),
+                    Some(f) => self.start_of_field(f),
                     None if base.is_some() => self.first_of(base) - 1,
                     None => return,
                 };
                 let group = self.braces(at - 1);
                 for f in &ast.field_inits[fields] {
-                    let at = self.at(f.name.span.lo);
+                    let at = self.start_of_field(f);
                     self.own(at, group);
                 }
                 if base.is_some() {

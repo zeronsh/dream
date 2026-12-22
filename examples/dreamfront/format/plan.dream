@@ -2,7 +2,7 @@ use arena.{Id, List}
 use format.comments.comments
 use format.roles.{Role, roles_of, spaced, token_at}
 use source.{Source, Span}
-use syntax.ast.{Arg, Arm, Ast, Attribute, ExprId, Field, Item, Pattern, Statement, UseTree}
+use syntax.ast.{Arg, Arm, Ast, Attribute, ExprId, Field, FieldValue, Item, Pattern, Statement, UseTree}
 use syntax.exprs.binding_strength
 use syntax.token.{Kind, Token}
 
@@ -410,6 +410,10 @@ impl Planner {
             _ => false
         }
     }
+    fn start_of_field(mut self, f: FieldValue) -> usize {
+        let name = self.at(f.name.span.lo)
+        if self.kind(name - 1) == KwMove { name - 1 } else { name }
+    }
     fn spans_lines(self, span: Span) -> bool {
         var i = self.at(span.lo)
         while self.kind(i) != Eof && self.tokens[i].lo < span.hi {
@@ -457,11 +461,11 @@ impl Planner {
                 let values = ast.field_values.of(fields)
                 if values.is_empty() && base.is_none() { return }
                 let at = match values.first() {
-                    Some(f) => self.at(f.name.span.lo)
+                    Some(f) => self.start_of_field(f)
                     None => self.first_of(base) - 1
                 }
                 let group = self.braces(at - 1)
-                for f in values { self.own(self.at(f.name.span.lo), group) }
+                for f in values { self.own(self.start_of_field(f), group) }
                 if base.is_some() { self.own(self.first_of(base) - 1, group) }
             }
             Array(list) => self.array(list, e.span.lo)
