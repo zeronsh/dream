@@ -1,0 +1,171 @@
+service Names {
+    fn add(move name: str)
+    fn first() -> str
+    fn count() -> usize
+}
+struct Kept { all: Vec<str> }
+impl Names for Kept {
+    fn add(mut self, move name: str)
+        needs Alloc
+    {
+        self.all.push(name)
+    }
+    fn first(self) -> str { self.all[0] }
+    fn count(self) -> usize { self.all.len }
+}
+
+service Cell<T> {
+    fn put(move x: T)
+    fn get() -> T
+    fn with(f: fn(T))
+}
+struct Slot<T> { x: T }
+impl<T: Copy> Cell<T> for Slot<T> {
+    fn put(mut self, move x: T) { self.x = move x }
+    fn get(self) -> T { self.x }
+    fn with(self, f: fn(T)) { f(self.x) }
+}
+
+service Texts {
+    fn give(move s: String)
+    fn grow()
+    fn take() -> String?
+}
+struct Pile { all: Vec<String> }
+impl Texts for Pile {
+    fn give(mut self, move s: String)
+        needs Alloc
+    {
+        self.all.push(move s)
+    }
+    fn grow(mut self)
+        needs Alloc
+    {
+        for s in mut self.all { s.push('.') }
+    }
+    fn take(mut self) -> String? { self.all.pop() }
+}
+
+service Tasks {
+    fn later(move f: move fn() -> usize)
+    fn run() -> usize
+}
+struct Queue { all: Vec<move fn() -> usize> }
+impl Tasks for Queue {
+    fn later(mut self, move f: move fn() -> usize)
+        needs Alloc
+    {
+        self.all.push(move f)
+    }
+    fn run(self) -> usize {
+        var sum = 0
+        for f in self.all { sum += f() }
+        sum
+    }
+}
+
+service Log { fn write(move line: String) }
+struct Into { lines: mut Vec<String> }
+impl Log for Into { fn write(mut self, move line: String) { self.lines[0] = move line } }
+
+service Cache<K, V> {
+    fn put(move k: K, move v: V)
+        needs Alloc
+    fn count() -> usize
+}
+struct Table<K, V> { keys: Vec<K>, values: Vec<V> }
+impl<K, V> Cache<K, V> for Table<K, V> {
+    fn put(mut self, move k: K, move v: V)
+        needs Alloc
+    {
+        self.keys.push(move k)
+        self.values.push(move v)
+    }
+    fn count(self) -> usize { self.keys.len }
+}
+fn fill(n: i64)
+    needs Cache<String, i64>, Alloc
+{
+    for i in 0..n { Cache<String, i64>.put("k{i}", i) }
+}
+
+fn note(s: str)
+    needs Names
+{
+    Names.add(s)
+}
+fn swap<T: Copy>(x: T) -> T
+    needs Cell<T>
+{
+    let old = Cell<T>.get()
+    Cell<T>.put(x)
+    old
+}
+fn copies<T: Copy>(n: i64) -> Iter<T>
+    needs Cell<T>
+{
+    for _ in 0..n { yield Cell<T>.get() }
+}
+fn twice(f: fn(i64))
+    needs Texts, Alloc
+{
+    f(1)
+    Texts.give("twice")
+    f(2)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let text: String = "some words here"
+    {
+        provide Names = Kept { all: [] }
+        for w in text.split(' ') { Names.add(w) }
+        note(text)
+        note("static")
+        Out.println("{Names.count()} {Names.first()}")
+    }
+    {
+        provide Cell<str> = Slot { x: "first" }
+        let a = swap(text[0..4])
+        let b = swap(text[5..10])
+        var seen = ""
+        Cell<str>.with(|x| seen = x)
+        Out.println("{a} {b} {seen}")
+        for x in copies<str>(2) { Out.print("{x} ") }
+        Out.println("")
+    }
+    {
+        provide Texts = Pile { all: [] }
+        let s: String = "abc"
+        Texts.give(move s)
+        for i in 0..3 { Texts.give("n{i}") }
+        Texts.grow()
+        var n = 0
+        twice(|x| n += x)
+        Out.println("{Texts.take():?} {Texts.take():?} {n}")
+    }
+    {
+        provide Tasks = Queue { all: [] }
+        let k = text.len
+        let first = text[0..4]
+        Tasks.later(move || k)
+        Tasks.later(move || first.len)
+        Out.println("{Tasks.run()}")
+    }
+    {
+        var lines: Vec<String> = ["old"]
+        {
+            provide Log = Into { lines: mut lines }
+            Log.write("new")
+        }
+        Out.println("{lines:?}")
+    }
+    {
+        provide Cache<String, i64> = Table { keys: [], values: [] }
+        let k: String = "a"
+        Cache<String, i64>.put(move k, 1)
+        fill(3)
+        Out.println("{Cache<String, i64>.count()}")
+    }
+}

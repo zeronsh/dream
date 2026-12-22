@@ -135,6 +135,7 @@ struct Signature<'a> {
     handler: Option<Sources>,
     allocates: bool,
     keeps: bool,
+    services: &'a [Ty],
 }
 
 pub struct Builder<'a> {
@@ -245,6 +246,18 @@ impl Builder<'_> {
     fn has_types(&self, t: DefId, depth: u32) -> bool {
         self.p.traits.get(&t).is_some_and(|t| !t.assoc.is_empty() || depth < 8 && t.supers.iter().any(|s| self.has_types(s.def, depth + 1)))
     }
+    fn producers_of_service(&mut self, cx: &mut Context, service: Ty) {
+        let TyKind::Service(d, args) = service.kind() else { return };
+        let Some(sv) = self.p.services.get(&d).filter(|_| !args.is_empty()) else { return };
+        let mut makes = 0;
+        for sig in sv.methods.iter().filter_map(|(_, m)| self.p.fns.get(m)) {
+            let handed = sig.params.iter().filter(|q| q.mode == Mode::Mut || callback_type(q.ty, &sig.generics).is_some()).map(|q| q.ty);
+            for t in handed.chain([sig.ret]).chain(sig.fails.iter().copied()) {
+                makes |= self.shape(cx, t.subst(args)).generics();
+            }
+        }
+        cx.producers.push(Producer { makes, from: Need { ambient: true, ..Need::default() } });
+    }
     fn producers_of_bound(&mut self, cx: &mut Context, b: &Bound, depth: u32) {
         let Some(t) = self.p.traits.get(&b.trait_.def) else { return };
         let mut args = vec![b.ty];
@@ -343,10 +356,10 @@ impl Builder<'_> {
             kept = Some(self.ambient(&h.needs, true) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
-        Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps }, &sig.generics) }
+        Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs }, &sig.generics) }
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
-        self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false, keeps: false }, generics)
+        self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false, keeps: false, services: &[] }, generics)
     }
 
     fn unable(&self, sig: &Signature, generics: &Generics, out: Ty) -> [Sources; 3] {
@@ -402,6 +415,10 @@ impl Builder<'_> {
                 makes |= if *m == Mode::Mut { s.generics() } else { 0 };
             }
             cx.producers.push(Producer { makes, from });
+        }
+
+        for s in sig.services {
+            self.producers_of_service(&mut cx, *s);
         }
 
         let mut all = sig.ambient;
@@ -498,6 +515,8 @@ impl Builder<'_> {
             });
         }
         if let Some(kept) = sig.handler {
+            let given = (1..n).filter(|i| sig.params[*i].0 == Mode::Move && self.props.of(self.p, sig.params[*i].1) & props::SLOTS != 0).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
+            let kept = kept | given | if given != 0 { sig.ambient & ALLOC } else { 0 };
             params[0] = [kept | source(0, OWNED), kept | source(0, TOP) | source(0, DEEP), kept | source(0, TOP) | source(0, DEEP)];
         }
         if sig.keeps && sig.params.first().is_some_and(|q| q.0 == Mode::Mut) {
@@ -509,6 +528,11 @@ impl Builder<'_> {
             _ => sig.item,
         };
         let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret) } else { [0; 3] }, result_shares);
+        if sig.handler.is_some() && ret.generics() != 0 {
+            let held = source(0, TOP) | source(0, DEEP);
+            let owned = if sig.ambient & ALLOC == 0 { source(0, OWNED) | held } else { 0 };
+            result = [result[OWNED] | owned, result[TOP] | held, result[DEEP] | held];
+        }
         let mut item = [0; 3];
         if let Some(t) = item_ty {
             let each = self.shape(&cx, t);
@@ -519,7 +543,14 @@ impl Builder<'_> {
         for ft in &fn_types {
             callbacks.push(ft.map(|ft| {
                 let params = ft.params.iter().map(|q| self.shape(&cx, q.1));
-                let params = params.map(|s| Argument { explicit: s.explicit, from: sink(&Shape { explicit: 0, ..s }, None, [0; 3], true) }).collect();
+                let params = params.map(|s| {
+                    let mut from = sink(&Shape { explicit: 0, ..s }, None, [0; 3], true);
+                    if sig.handler.is_some() && s.generics() != 0 {
+                        let held = source(0, TOP) | source(0, DEEP);
+                        from = [from[OWNED] | held | source(0, OWNED), from[TOP] | held, from[DEEP] | held];
+                    }
+                    Argument { explicit: s.explicit, from }
+                }).collect();
                 Callback { params, body: Box::new(self.of_callback(ft, generics)) }
             }));
         }

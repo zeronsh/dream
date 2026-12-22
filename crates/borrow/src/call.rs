@@ -180,11 +180,14 @@ impl<'a> Checker<'a> {
         });
         let mut thrown = Val::NONE;
         if closures {
+            let needs: &[Ty] = sig.map_or(&[], |s| &s.needs);
+            let site = self.site(callee, &contract, needs, targs, first, false, true);
+            let services = self.union(site.services, site.ties);
             for (i, a) in list.iter().enumerate() {
                 if let Some((c, owned)) = self.closure_in(a.value) {
                     let homes = self.homes_given(callee, &contract, sig, targs, list, first);
                     let cb = contract.callbacks.get(i).and_then(|c| c.as_ref()).cloned();
-                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)), (overlap, entered, homes), Some((callee, i)));
+                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first, services)), (overlap, entered, homes), Some((callee, i)));
                     if owned && !(v.is_none() && self.b.closures[c].captures.is_empty()) {
                         let region = self.allocate(self.span(a.value));
                         v.owned = self.union(v.owned, region);
@@ -218,6 +221,7 @@ impl<'a> Checker<'a> {
         let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, homes);
         if self.diags.len() == known {
             self.check_homes(callee, sig, list, first);
+            self.give_to_services(callee, sig, targs, first, self.span(e));
         }
         self.callee = DefId::NONE;
         self.pending.truncate(base);
@@ -462,6 +466,9 @@ impl<'a> Checker<'a> {
         }
     }
 
+    pub fn slot_of(&mut self, op: &Operand, slot: usize) -> Set {
+        self.slot(op, slot, true, false)
+    }
     fn slot(&mut self, op: &Operand, slot: usize, wraps: bool, exclusive: bool) -> Set {
         let views = |c: &mut Self, v: Val| v.views(&mut c.s.sets);
         let exclusive = exclusive && op.mode == Mode::Mut;
@@ -544,7 +551,7 @@ impl<'a> Checker<'a> {
         Val { owned: self.regions(v.owned), ..v }
     }
 
-    fn regions(&mut self, s: Set) -> Set {
+    pub fn regions(&mut self, s: Set) -> Set {
         let tokens = &self.s.tokens;
         self.s.sets.filter(s, |t| match tokens.all[t as usize] {
             Token::Loan { .. } => false,
@@ -747,7 +754,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, (overlap, entered, homes): (Callbacks, Option<Entered>, Set), passed: Option<(Callee, usize)>) -> (Val, Val) {
+    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize, Set)>, (overlap, entered, homes): (Callbacks, Option<Entered>, Set), passed: Option<(Callee, usize)>) -> (Val, Val) {
         let closure = &self.b.closures[c];
         let owned = closure.moves;
         let mut captured = Val::NONE;
@@ -770,7 +777,7 @@ impl<'a> Checker<'a> {
             }
         }
         let body = match &given {
-            Some((cb, _)) => (*cb.body).clone(),
+            Some((cb, ..)) => (*cb.body).clone(),
             None => self.closure_contract(c),
         };
         let kept: Vec<LocalId> = if owned { closure.captures.iter().map(|q| q.local).filter(|l| self.is_linear(self.b.locals[*l].ty)).collect() } else { vec![] };
@@ -813,16 +820,20 @@ impl<'a> Checker<'a> {
             self.linears.extend(kept.iter().copied());
             for (j, q) in closure.params.iter().enumerate() {
                 let mut cell = self.param_cell(q.local, q.mode);
-                if let Some((cb, first)) = &given
+                if let Some((cb, first, services)) = &given
                     && let Some(a) = cb.params.get(j)
                 {
-                    let site = Site { first: *first, has_callee: false, wraps: 0, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, exclusive: false };
+                    let site = Site { first: *first, has_callee: false, wraps: 0, alloc: Set::EMPTY, services: *services, ties: Set::EMPTY, exclusive: false };
                     let t = self.b.locals[q.local].ty;
                     let alloc = self.alloc_region();
                     let from = self.gather_all(&a.from, t, &Site { alloc, ..site }, false);
                     let keep = |s: Set, slot: usize| if a.explicit >> slot & 1 != 0 { s } else { Set::EMPTY };
                     cell.val = Val { owned: keep(cell.val.owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP), ..cell.val };
                     cell.val = self.join(cell.val, from);
+                    if matches!(passed, Some((Callee::Service { .. }, _))) {
+                        let v = self.mask(Val { owned: *services, top: *services, deep: *services, home: Set::EMPTY }, t);
+                        cell.val = self.join(cell.val, v);
+                    }
                     if self.props(t) & props::GROWS != 0 {
                         cell.val.home = self.union(cell.val.home, homes);
                     }

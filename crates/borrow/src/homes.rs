@@ -56,10 +56,16 @@ impl<'a> Checker<'a> {
         let (contract, is_handler) = Flows::contract(self.p, self.def);
         let declared = self.needs_alloc(self.p.fns.get(&contract));
         let in_current = match is_handler {
+            true if self.takes_over() => declared || self.needs_alloc(self.sig),
             true => declared != self.is_handler_self(l),
             false => declared || is_callback,
         };
         self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
+    }
+
+    fn takes_over(&mut self) -> bool {
+        let contract = Flows::contract(self.p, self.def).0;
+        self.p.fns.get(&contract).is_some_and(|s| crate::given::gives(self.p, &mut self.s.props, self.p.defs[contract].parent, s))
     }
 
     fn callback_reaches(&mut self, t: Ty) -> bool {
@@ -241,6 +247,9 @@ impl<'a> Checker<'a> {
         if !self.captured_services(service, self.ty(value)).iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) {
             return;
         }
+        self.check_home_of_handler(service, value, home);
+    }
+    pub fn check_home_of_handler(&mut self, service: Ty, value: ExprId, home: Set) {
         let here = self.alloc_region();
         if let Some(foreign) = self.outside(home, here) {
             self.report_foreign_handler(service, value, foreign);

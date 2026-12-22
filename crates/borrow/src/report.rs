@@ -159,15 +159,20 @@ impl<'a> Checker<'a> {
     }
     pub fn report_poisoned(&mut self, l: LocalId, poison: u32, span: Span) {
         let ev = self.events[poison as usize];
-        let name = self.name(l).unwrap_or_else(|| "this value".into());
+        let service = self.provides.iter().find(|x| x.1 == l).map(|x| x.0);
+        let name = match (self.name(l), service) {
+            (Some(n), _) => format!("`{n}`"),
+            (None, Some(s)) => format!("the handler of `{}`", self.p.ty_str(s)),
+            (None, None) => "this value".into(),
+        };
         let span = if span.is_none() { ev.span } else { span };
         let msg = match ev.death {
-            Death::ScopeEnd | Death::StatementEnd => format!("`{name}` points into memory that no longer exists"),
-            Death::Moved => format!("`{name}` points into a value that has moved"),
-            Death::Read => format!("`{name}` is no longer the only access to what it borrows"),
-            _ => format!("`{name}` points into something that has changed"),
+            Death::ScopeEnd | Death::StatementEnd => format!("{name} points into memory that no longer exists"),
+            Death::Moved => format!("{name} points into a value that has moved"),
+            Death::Read => format!("{name} is no longer the only access to what it borrows"),
+            _ => format!("{name} points into something that has changed"),
         };
-        let d = self.describe(Diag::error("E0502", span, msg), ev, &format!("`{name}`"));
+        let d = self.describe(Diag::error("E0502", span, msg), ev, &name);
         let d = self.remedy(ev, d);
         self.report(d);
     }
@@ -457,6 +462,35 @@ impl<'a> Checker<'a> {
     pub fn report_moved_by_guard(&mut self, l: LocalId, g: Gone) {
         let name = self.root_text(l.0);
         self.report(Diag::error("E0500", g.span, format!("`{name}` is moved by a guard, but the next arms still need it when the guard is false")).label(self.b.locals[l].span, "bound by the pattern here").note(format!("only look at `{name}` in the guard, and move it in the body of the arm")));
+    }
+    pub fn report_given(&mut self, t: u32, service: Ty, span: Span) {
+        let what = match self.s.tokens.all[t as usize] {
+            Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
+            Token::Param { local, .. } => format!("what belongs to `{}`", self.root_text(local.0)),
+            Token::Region { .. } => "memory of this `provide` block".into(),
+            Token::Caller { .. } => "memory of a service".into(),
+        };
+        let name = self.p.ty_str(service);
+        let mut d = Diag::error("E0520", span, format!("the handler of `{name}` may keep {what}, which it could outlive"));
+        if let Token::Region { handler } = self.s.tokens.all[t as usize] {
+            d = d.label(self.b.locals[handler].span, "freed when this block ends");
+        }
+        if let Some(h) = self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) {
+            d = d.label(self.b.locals[h].span, "the handler lives as long as this block");
+        }
+        self.report(d.note(format!("what is moved into a method of `{name}` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it")));
+    }
+    pub fn report_given_elsewhere(&mut self, service: Ty, span: Span) {
+        let here = self.alloc_region();
+        let name = self.p.ty_str(service);
+        let mut d = Diag::error("E0519", span, format!("the handler of `{name}` may keep memory from here, but it was provided under another `Alloc`"));
+        if let Some(Token::Region { handler }) = self.s.sets.get(here).first().map(|t| self.s.tokens.all[*t as usize]) {
+            d = d.label(self.b.locals[handler].span, "the current `Alloc`");
+        }
+        if let Some(h) = self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) {
+            d = d.label(self.b.locals[h].span, "the handler is provided here");
+        }
+        self.report(d.note(format!("what is moved into a method of `{name}` belongs to its handler, which grows and frees it with its own `Alloc`: call this under that one, or go on with a copy")));
     }
     pub fn report_dropped(&mut self, e: ExprId) {
         self.report_lost(e, self.ty(e));

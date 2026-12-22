@@ -1,0 +1,224 @@
+service Names {
+    fn add(move name: str)
+    fn first() -> str
+    fn count() -> usize
+}
+struct Kept { all: Vec<str> }
+impl Names for Kept {
+    fn add(mut self, move name: str)
+        needs Alloc
+    {
+        self.all.push(name)
+    }
+    fn first(self) -> str { self.all[0] }
+    fn count(self) -> usize { self.all.len }
+}
+
+service Cell<T> {
+    fn put(move x: T)
+    fn get() -> T
+    fn with(f: fn(T))
+}
+struct Slot<T> { x: T }
+impl<T: Copy> Cell<T> for Slot<T> {
+    fn put(mut self, move x: T) { self.x = move x }
+    fn get(self) -> T { self.x }
+    fn with(self, f: fn(T)) { f(self.x) }
+}
+
+service Texts {
+    fn give(move s: String)
+    fn grow()
+    fn take() -> String?
+}
+struct Pile { all: Vec<String> }
+impl Texts for Pile {
+    fn give(mut self, move s: String)
+        needs Alloc
+    {
+        self.all.push(move s)
+    }
+    fn grow(mut self)
+        needs Alloc
+    {
+        for s in mut self.all { s.push('.') }
+    }
+    fn take(mut self) -> String? { self.all.pop() }
+}
+
+service Tasks {
+    fn later(move f: move fn() -> usize)
+    fn run() -> usize
+}
+struct Queue { all: Vec<move fn() -> usize> }
+impl Tasks for Queue {
+    fn later(mut self, move f: move fn() -> usize)
+        needs Alloc
+    {
+        self.all.push(move f)
+    }
+    fn run(self) -> usize {
+        var sum = 0
+        for f in self.all { sum += f() }
+        sum
+    }
+}
+
+service Log { fn write(move line: String) }
+struct Into { lines: mut Vec<String> }
+impl Log for Into { fn write(mut self, move line: String) { self.lines[0] = move line } }
+
+fn changed()
+    needs Out, Alloc
+{
+    var t: String = "abc"
+    provide Names = Kept { all: [] }
+    Names.add(t[0..2])
+    t.push('x')
+    Out.println(Names.first())
+}
+fn changed_in_a_loop()
+    needs Alloc
+{
+    var t: String = "abc"
+    provide Names = Kept { all: [] }
+    for _ in 0..3 {
+        Names.add(t[0..2])
+        t.push('x')
+    }
+}
+fn note(s: str)
+    needs Names
+{
+    Names.add(s)
+}
+fn changed_after_a_function()
+    needs Out, Alloc
+{
+    var t: String = "abc"
+    provide Names = Kept { all: [] }
+    note(t)
+    t.push('x')
+    Out.println("{Names.count()}")
+}
+fn read<T: Copy>() -> T
+    needs Cell<T>
+{
+    Cell<T>.get()
+}
+fn load<T: Copy>(mut v: Vec<T>)
+    needs Cell<T>, Alloc
+{
+    v.push(Cell<T>.get())
+}
+fn with<T: Copy>(f: fn(T))
+    needs Cell<T>
+{
+    f(Cell<T>.get())
+}
+fn copies<T: Copy>(n: i64) -> Iter<T>
+    needs Cell<T>
+{
+    for _ in 0..n { yield Cell<T>.get() }
+}
+fn read_through_a_generic_function()
+    needs Out, Alloc
+{
+    var t: String = "abc"
+    provide Cell<str> = Slot { x: "a" }
+    Cell<str>.put(t[0..2])
+    let x = read<str>()
+    t.push('x')
+    Out.println(x)
+}
+fn stored_by_a_generic_function()
+    needs Out, Alloc
+{
+    var t: String = "abc"
+    var all: Vec<str> = []
+    provide Cell<str> = Slot { x: "a" }
+    Cell<str>.put(t[0..2])
+    load(mut all)
+    t.push('x')
+    Out.println("{all:?}")
+}
+fn given_to_a_callback()
+    needs Out, Alloc
+{
+    var t: String = "abc"
+    var last = ""
+    provide Cell<str> = Slot { x: "a" }
+    Cell<str>.put(t[0..2])
+    with<str>(|x| last = x)
+    t.push('x')
+    Out.println(last)
+}
+fn given_to_a_callback_of_the_handler()
+    needs Out, Alloc
+{
+    var t: String = "abc"
+    var last = ""
+    provide Cell<str> = Slot { x: "a" }
+    Cell<str>.put(t[0..2])
+    Cell<str>.with(|x| last = x)
+    t.push('x')
+    Out.println(last)
+}
+fn yielded()
+    needs Out, Alloc
+{
+    var t: String = "abc"
+    var last = ""
+    provide Cell<str> = Slot { x: "a" }
+    Cell<str>.put(t[0..2])
+    for x in copies<str>(2) { last = x }
+    t.push('x')
+    Out.println(last)
+}
+fn stored_outside()
+    needs Out, Alloc
+{
+    var lines: Vec<String> = ["old"]
+    {
+        provide Alloc = Arena(1.kib)
+        provide Log = Into { lines: mut lines }
+        Log.write("new")
+    }
+    Out.println("{lines:?}")
+}
+fn grown_elsewhere()
+    needs Alloc
+{
+    provide Texts = Pile { all: [] }
+    Texts.give("abc")
+    provide Alloc = Arena(1.kib)
+    if Texts.take() is Some(move s) {
+        var s = move s
+        s.push('x')
+    }
+}
+fn read_when_released()
+    needs Out, Alloc
+{
+    var t: String = "abc"
+    provide Names = Loud { all: [] }
+    Names.add(t[0..2])
+    t.push('x')
+}
+struct Loud { all: Vec<str> }
+impl Names for Loud {
+    fn add(mut self, move name: str)
+        needs Alloc
+    {
+        self.all.push(name)
+    }
+    fn first(self) -> str { self.all[0] }
+    fn count(self) -> usize { self.all.len }
+}
+impl Release for Loud {
+    fn release(mut self)
+        needs Out
+    {
+        Out.println(self.all[0])
+    }
+}

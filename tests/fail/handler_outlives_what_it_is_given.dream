@@ -1,0 +1,129 @@
+service Names {
+    fn add(move name: str)
+    fn first() -> str
+    fn count() -> usize
+}
+struct Kept { all: Vec<str> }
+impl Names for Kept {
+    fn add(mut self, move name: str)
+        needs Alloc
+    {
+        self.all.push(name)
+    }
+    fn first(self) -> str { self.all[0] }
+    fn count(self) -> usize { self.all.len }
+}
+
+service Cell<T> {
+    fn put(move x: T)
+    fn get() -> T
+    fn with(f: fn(T))
+}
+struct Slot<T> { x: T }
+impl<T: Copy> Cell<T> for Slot<T> {
+    fn put(mut self, move x: T) { self.x = move x }
+    fn get(self) -> T { self.x }
+    fn with(self, f: fn(T)) { f(self.x) }
+}
+
+service Texts {
+    fn give(move s: String)
+    fn grow()
+    fn take() -> String?
+}
+struct Pile { all: Vec<String> }
+impl Texts for Pile {
+    fn give(mut self, move s: String)
+        needs Alloc
+    {
+        self.all.push(move s)
+    }
+    fn grow(mut self)
+        needs Alloc
+    {
+        for s in mut self.all { s.push('.') }
+    }
+    fn take(mut self) -> String? { self.all.pop() }
+}
+
+service Tasks {
+    fn later(move f: move fn() -> usize)
+    fn run() -> usize
+}
+struct Queue { all: Vec<move fn() -> usize> }
+impl Tasks for Queue {
+    fn later(mut self, move f: move fn() -> usize)
+        needs Alloc
+    {
+        self.all.push(move f)
+    }
+    fn run(self) -> usize {
+        var sum = 0
+        for f in self.all { sum += f() }
+        sum
+    }
+}
+
+service Log { fn write(move line: String) }
+struct Into { lines: mut Vec<String> }
+impl Log for Into { fn write(mut self, move line: String) { self.lines[0] = move line } }
+
+fn view_of_an_inner_text()
+    needs Names, Alloc
+{
+    let t: String = "abc"
+    Names.add(t[0..2])
+}
+fn view_of_a_later_text()
+    needs Alloc
+{
+    provide Names = Kept { all: [] }
+    let t: String = "abc"
+    Names.add(t[0..2])
+}
+fn deferred_view()
+    needs Names, Alloc
+{
+    let t: String = "abc"
+    defer Names.add(t[0..2])
+}
+fn memory_of_an_inner_arena()
+    needs Texts
+{
+    provide Alloc = Arena(1.kib)
+    Texts.give("abc")
+}
+fn closure_that_owns_inner_memory(n: usize)
+    needs Tasks
+{
+    provide Alloc = Arena(1.kib)
+    let s: Vec<usize> = [n]
+    Tasks.later(move || s[0])
+}
+fn grown_by_another(move s: String)
+    needs Out
+{
+    provide Alloc = Arena(1.kib)
+    provide Texts = Pile { all: [] }
+    Texts.give(move s)
+    Texts.grow()
+}
+fn each(words: Vec<String>, f: fn(str)) { for w in words { f(w) } }
+fn argument_of_a_callback(words: Vec<String>)
+    needs Names
+{
+    each(words, |s| Names.add(s))
+}
+fn asks(t: str) -> Iter<i64>
+    needs Names
+{
+    yield 1
+    Names.add(t)
+}
+fn through_a_generator()
+    needs Alloc
+{
+    provide Names = Kept { all: [] }
+    let t: String = "abc"
+    for _ in asks(t[0..2]) {}
+}

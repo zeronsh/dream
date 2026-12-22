@@ -486,6 +486,7 @@ impl<'a> Checker<'a> {
                 self.check_provided_sharing(service, value, val);
                 if self.diags.len() == known {
                     self.check_provided_memory(service, value, val.home);
+                    self.check_provided_storage(service, value, val.home);
                 }
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provides.push((service, handler));
@@ -654,8 +655,9 @@ impl<'a> Checker<'a> {
     }
     fn end_provides(&mut self, down_to: u32, results: bool, span: Span) {
         while self.provides.len() > down_to as usize {
-            let (_, h) = self.provides.pop().unwrap();
+            let h = self.provides.last().unwrap().1;
             self.release_handler(h, span);
+            self.provides.pop();
             if self.s.tokens.is_lent(h.0) {
                 self.end_local(h.0, results, span);
             }
@@ -1174,7 +1176,7 @@ impl<'a> Checker<'a> {
     }
     fn release_handler(&mut self, h: LocalId, span: Span) {
         let c = self.s.state.cells[h.0 as usize];
-        if c.poison != 0 && self.props(self.b.locals[h].ty) & props::EXCLUSIVE != 0 && self.releases(self.b.locals[h].ty) {
+        if c.poison != 0 && self.releases(self.b.locals[h].ty) {
             self.report_poisoned(h, c.poison, span);
         }
     }

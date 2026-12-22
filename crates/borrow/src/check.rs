@@ -509,7 +509,7 @@ impl<'a> Checker<'a> {
         let deep = if self.props(holder) & props::O == 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) };
         Val { top: Set::EMPTY, deep, ..v }
     }
-    fn store_through(&mut self, lent: Set, v: Val, span: Span, depth: u32) {
+    pub fn store_through(&mut self, lent: Set, v: Val, span: Span, depth: u32) {
         let targets: Vec<u32> = self
             .s
             .sets
