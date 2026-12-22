@@ -1,0 +1,26 @@
+warning[W0250]: this arm can never match: the arms before it handle every such value
+ --> tests/fail/byte_strings_in_patterns.dream:4:9
+  |
+4 |         [b'a', b'b'] => 2
+  |         ^^^^^^^^^^^^
+
+error[E0250]: not every case is handled: `[]` is missing
+  --> tests/fail/byte_strings_in_patterns.dream:10:11
+   |
+10 |     match x {
+   |           ^
+   = add an arm for it, or `_ => ..` for everything else
+
+error[E0200]: this pattern has 3 elements, but the array has 2
+  --> tests/fail/byte_strings_in_patterns.dream:18:9
+   |
+18 |         b"abc" => 1
+   |         ^^^^^^
+
+warning[W0250]: this arm can never match: the arms before it handle every such value
+  --> tests/fail/byte_strings_in_patterns.dream:18:9
+   |
+18 |         b"abc" => 1
+   |         ^^^^^^
+
+2 errors, 2 warnings; `dream explain E0250` tells more

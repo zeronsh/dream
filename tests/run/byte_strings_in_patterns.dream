@@ -1,0 +1,81 @@
+fn kind(x: [u8]) -> i32 {
+    match x {
+        b"get" => 1
+        b"put" | b"post" => 2
+        _ => 3
+    }
+}
+
+fn many(x: [u8]) -> i32 {
+    match x {
+        b"BEGIN" => 1
+        b"END" => 2
+        b"if" => 3
+        b"else" => 4
+        b"while" => 5
+        b"\xff\xfe" => 6
+        b"" => 7
+        b"\xff\xfd" => 8
+        _ => 9
+    }
+}
+
+fn mixed(x: [u8]) -> i32 {
+    match x {
+        b"abc" => 1
+        [b'a', ..] => 2
+        b"xyz" => 3
+        [a, b, c] if a == c => 4
+        [_, _, _] => 5
+        b"qq" => 6
+        [.., b'q'] => 7
+        [] => 8
+        _ => 9
+    }
+}
+
+fn text(x: str, y: Vec<u8>, z: [u8; 3], o: Option<[u8]>) -> i32 {
+    let a = if y is b"why" { 1 } else { 0 }
+    let b = match z {
+        b"abc" => 10
+        b"xyz" => 20
+        _ => 30
+    }
+    let c = match o {
+        Some(b"one") => 100
+        Some(b"two") => 200
+        Some([]) => 300
+        None => 400
+        Some(_) => 500
+    }
+    let d = match (x.bytes(), a) {
+        (b"k", 1) => 1000
+        (b"k", _) => 2000
+        _ => 3000
+    }
+    a + b + c + d
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{kind(b"get")} {kind(b"post")} {kind(b"x")}")
+    for w in [
+        b"BEGIN",
+        b"END",
+        b"if",
+        b"else",
+        b"while",
+        b"\xff\xfe",
+        b"",
+        b"\xff\xfd",
+        b"BEGIM",
+        b"\xc3\xbf"
+    ] { Out.print("{many(w)} ") }
+    for w in [b"abc", b"abd", b"xyz", b"xyx", b"xyy", b"qq", b"aq", b"bbbq", b"", b"zz", b"a"] {
+        Out.print("{mixed(w)} ")
+    }
+    Out.println("")
+    let v: Vec<u8> = b"why".to_vec()
+    Out.println("{text("k", v, [b'x', b'y', b'z'], Some(b"two"))} {text("j", b"wh".to_vec(), [b'x', b'y', b'c'], Some(b""))}")
+}

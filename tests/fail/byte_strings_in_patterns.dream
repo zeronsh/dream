@@ -1,0 +1,23 @@
+fn f(x: [u8]) -> i32 {
+    match x {
+        b"ab" => 1
+        [b'a', b'b'] => 2
+        _ => 0
+    }
+}
+
+fn g(x: [u8]) -> i32 {
+    match x {
+        b"ab" => 1
+        [_, _] => 2
+    }
+}
+
+fn h(x: [u8; 2]) -> i32 {
+    match x {
+        b"abc" => 1
+        _ => 2
+    }
+}
+
+fn main() {}

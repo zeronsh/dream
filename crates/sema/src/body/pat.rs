@@ -229,7 +229,18 @@ impl<'a> Fcx<'a> {
         (local, self.mkp(PatKind::Bind { local, sub: PatId::NONE }, t, span))
     }
     fn literal(&mut self, e: ast::ExprId, t: Ty) -> ExprId {
-        let want = if self.is_lang(t, self.cx.lang.string) { Ty::STR } else { t };
+        let want = match t.kind() {
+            _ if self.is_lang(t, self.cx.lang.string) => Ty::STR,
+            TyKind::Array(x, n) if let ast::Expr { kind: ast::ExprKind::ByteStr(s), span } = self.ast.exprs[e] => {
+                let given = s.as_str().chars().count() as i128;
+                if let Some(n) = n.as_const().filter(|n| *n != given) {
+                    self.diags.push(Diag::error("E0200", span, format!("this pattern has {given} elements, but the array has {n}")));
+                }
+                Ty::slice(x)
+            }
+            TyKind::Adt(d, args) if d == self.cx.lang.vec && matches!(self.ast.exprs[e].kind, ast::ExprKind::ByteStr(_)) => Ty::slice(args[0]),
+            _ => t,
+        };
         self.expr_to(e, want)
     }
 

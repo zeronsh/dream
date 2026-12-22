@@ -1,3 +1,4 @@
+use crate::expr::latin;
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
@@ -5,6 +6,7 @@ use dream_base::{FxHashMap, Symbol};
 use dream_ir::{BinOp as B, Cc, Hint, Inst, Mem, TrapCode, Type, Value};
 use dream_thir::*;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 const FEW_TEXTS: usize = 3;
 const MANY_RANGES: usize = 8;
@@ -27,6 +29,7 @@ enum Test {
     Float(u64),
     FloatRange(u64, u64, bool),
     Str(Symbol),
+    Bytes(Symbol),
     Len { min: u32, exact: bool },
 }
 
@@ -454,6 +457,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 match b.exprs[e].kind {
                     ExprKind::Str(s) => Test::Str(s),
+                    ExprKind::Bytes(s) => Test::Bytes(s),
                     _ => match self.const_float(e) {
                         Some(f) => Test::Float(f.to_bits()),
                         None => {
@@ -616,21 +620,32 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return None;
         }
         match test {
-            Test::Str(_) => {
+            Test::Str(_) | Test::Bytes(_) => {
                 let mut groups = Groups::default();
                 for (i, r) in rows.iter().enumerate() {
                     match self.test_at(r, path, l) {
-                        Some(Test::Str(s)) => groups.add(s, i),
+                        Some(Test::Str(s) | Test::Bytes(s)) => groups.add(s, i),
                         _ => groups.open.push(i),
                     }
                 }
                 let joins: Vec<(Symbol, JoinId)> = groups.values.iter().map(|s| (*s, self.b.join(0))).collect();
                 let other = self.b.join(0);
-                let v = if l.n() == 2 { self.read(p, l) } else { let (a, n, _) = self.string_parts(p, l); Vals::of(&[a, n]) };
-                self.branch_on_text((v[0], v[1]), &joins, other);
+                let is_text = matches!(test, Test::Str(_));
+                let v = match l.ty.kind() {
+                    TyKind::Str => {
+                        let v = self.read(p, l);
+                        (v[0], v[1])
+                    }
+                    _ => {
+                        let (a, n, _) = if is_text { self.string_parts(p, l) } else { self.elements(p, l) };
+                        (a, n)
+                    }
+                };
+                let texts: Vec<Text> = joins.iter().map(|(s, j)| (if is_text { s.as_str().as_bytes().into() } else { latin(s.as_str()).into() }, *j)).collect();
+                self.branch_on_text(v, &texts, other);
                 for (k, (s, j)) in joins.iter().enumerate() {
                     self.b.seal(*j);
-                    let (yes, _) = self.specialize(m, groups.rows(k).map(|i| &rows[i]), path, Test::Str(*s));
+                    let (yes, _) = self.specialize(m, groups.rows(k).map(|i| &rows[i]), path, if is_text { Test::Str(*s) } else { Test::Bytes(*s) });
                     self.tree(m, yes);
                 }
                 self.b.seal(other);
@@ -705,34 +720,34 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn tests_at(&self, rows: &VecDeque<Row>, path: u32) -> usize {
         rows.iter().filter(|r| r.tests.iter().any(|t| t.0 == path)).count()
     }
-    fn branch_on_text(&mut self, v: (Value, Value), texts: &[(Symbol, JoinId)], other: JoinId) {
+    fn branch_on_text(&mut self, v: (Value, Value), texts: &[Text], other: JoinId) {
         if texts.len() <= FEW_TEXTS {
             for (s, yes) in texts {
                 let no = self.b.join(0);
-                let k = self.str_value(s.as_str());
+                let k = self.bytes_value(s);
                 self.branch_bytes_equal(v, (k[0], k[1]), 1, *yes, no);
                 self.b.seal(no);
             }
             return self.b.goto(other, &[]);
         }
         let mut lengths = Groups::default();
-        texts.iter().enumerate().for_each(|(i, t)| lengths.add(t.0.as_str().len(), i));
+        texts.iter().enumerate().for_each(|(i, t)| lengths.add(t.0.len(), i));
         let joins: Vec<(i64, JoinId)> = lengths.values.iter().map(|n| (*n as i64, self.b.join(0))).collect();
         self.b.switch(v.1, &joins, Some(other));
         for ((n, j), members) in joins.iter().zip(&lengths.members) {
             self.b.seal(*j);
-            let same: Vec<(Symbol, JoinId)> = members.iter().map(|i| texts[*i]).collect();
+            let same: Vec<Text> = members.iter().map(|i| texts[*i].clone()).collect();
             self.branch_on_bytes(v.0, *n as usize, &same, other);
         }
     }
-    fn branch_on_bytes(&mut self, ptr: Value, length: usize, texts: &[(Symbol, JoinId)], other: JoinId) {
+    fn branch_on_bytes(&mut self, ptr: Value, length: usize, texts: &[Text], other: JoinId) {
         if texts.len() <= FEW_TEXTS || length == 0 {
             for (s, yes) in texts {
                 if length == 0 {
                     return self.b.goto(*yes, &[]);
                 }
                 let no = self.b.join(0);
-                let k = self.str_value(s.as_str());
+                let k = self.bytes_value(s);
                 let n = self.b.i64(length as i64);
                 let same = self.b.ins(Inst::MemEq(ptr, k[0], n));
                 self.b.branch(same, *yes, no, Hint::None);
@@ -742,18 +757,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let kinds = |at: usize| {
             let mut seen = [0u64; 4];
-            texts.iter().for_each(|t| seen[t.0.as_str().as_bytes()[at] as usize / 64] |= 1 << (t.0.as_str().as_bytes()[at] % 64));
+            texts.iter().for_each(|t| seen[t.0[at] as usize / 64] |= 1 << (t.0[at] % 64));
             seen.iter().map(|w| w.count_ones()).sum::<u32>()
         };
         let at = (0..length).max_by_key(|at| (kinds(*at), std::cmp::Reverse(*at))).unwrap();
         let mut bytes = Groups::default();
-        texts.iter().enumerate().for_each(|(i, t)| bytes.add(t.0.as_str().as_bytes()[at], i));
+        texts.iter().enumerate().for_each(|(i, t)| bytes.add(t.0[at], i));
         let joins: Vec<(i64, JoinId)> = bytes.values.iter().map(|b| (narrow(*b as i128, Type::I8), self.b.join(0))).collect();
         let byte = self.b.load(Type::I8, ptr, at as i32, Mem::align(1));
         self.b.switch(byte, &joins, Some(other));
         for ((_, j), members) in joins.iter().zip(&bytes.members) {
             self.b.seal(*j);
-            let same: Vec<(Symbol, JoinId)> = members.iter().map(|i| texts[*i]).collect();
+            let same: Vec<Text> = members.iter().map(|i| texts[*i].clone()).collect();
             self.branch_on_bytes(ptr, length, &same, other);
         }
     }
@@ -910,7 +925,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let c = self.b.cmp(if exact { Cc::Eq } else { Cc::Uge }, n, k);
                 self.b.branch(c, yes, no, Hint::None);
             }
-            Test::Variant(_) | Test::Int(_) | Test::Str(_) => unreachable!(),
+            Test::Variant(_) | Test::Int(_) | Test::Str(_) | Test::Bytes(_) => unreachable!(),
         }
     }
     fn string_parts(&mut self, p: Place, l: Lay) -> (Value, Value, Lay) {
@@ -1111,12 +1126,18 @@ enum Relation {
     Disjoint,
     Unknown,
 }
+type Text = (Rc<[u8]>, JoinId);
+fn fits(s: Symbol, min: u32, exact: bool) -> bool {
+    let n = s.as_str().chars().count() as u32;
+    n == min || n > min && !exact
+}
 fn relate(chosen: Test, t: Test) -> Relation {
     if chosen == t {
         return Relation::Same;
     }
     match (chosen, t) {
-        (Test::Variant(_), Test::Variant(_)) | (Test::Int(_), Test::Int(_)) | (Test::Str(_), Test::Str(_)) => Relation::Disjoint,
+        (Test::Variant(_), Test::Variant(_)) | (Test::Int(_), Test::Int(_)) | (Test::Str(_), Test::Str(_)) | (Test::Bytes(_), Test::Bytes(_)) => Relation::Disjoint,
+        (Test::Bytes(s), Test::Len { min, exact }) | (Test::Len { min, exact }, Test::Bytes(s)) if !fits(s, min, exact) => Relation::Disjoint,
         (Test::Int(v), Test::Range(lo, hi)) => {
             if lo <= v && v <= hi { Relation::Implied } else { Relation::Disjoint }
         }
