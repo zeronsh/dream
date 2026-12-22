@@ -110,6 +110,16 @@ impl Seq {
     pub fn then(&self, o: &Seq) -> Seq {
         Seq::of(self.0.iter().chain(o.0.iter()).cloned())
     }
+    pub fn blank(&self) -> Seq {
+        Seq::of(self.0.iter().map(|(v, n)| {
+            let v = match v {
+                V::Int(_) => V::Int(0),
+                V::Seq(s) => V::Seq(s.blank()),
+                v => v.clone(),
+            };
+            (v, *n)
+        }))
+    }
     pub fn with(&self, i: i128, v: V) -> Seq {
         self.part(0, i).then(&Seq::of([(v, 1)])).then(&self.part(i + 1, self.len()))
     }

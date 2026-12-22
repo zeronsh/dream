@@ -311,7 +311,10 @@ impl<'a> Model<'a> {
                 (V::Seq(s), i) => match s.at(i) {
                     Some(v) => v.clone(),
                     None if self.ar.kind(k).sort == Sort::Int => V::Int(0),
-                    None => return self.anything(k, i),
+                    None => match self.anything(k, i)? {
+                        V::Seq(s) => V::Seq(s.blank()),
+                        v => v,
+                    },
                 },
                 (x, i) => return self.anything(k, (x, i)),
             },
