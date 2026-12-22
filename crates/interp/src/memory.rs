@@ -1,0 +1,449 @@
+use crate::val::*;
+use dream_base::FxHashMap;
+use dream_ir::{FuncId, GlobalId, Type};
+use std::collections::BTreeMap;
+
+pub const FUNC_BASE: u32 = 0x8000_0000;
+pub const CONT_BASE: u32 = 0xc000_0000;
+
+pub fn func_addr(f: FuncId) -> u64 {
+    ((FUNC_BASE | f.0) as u64) << 32
+}
+pub fn addr_func(a: u64) -> Option<FuncId> {
+    let hi = (a >> 32) as u32;
+    (a as u32 == 0 && (FUNC_BASE..CONT_BASE).contains(&hi)).then_some(FuncId(hi & !FUNC_BASE))
+}
+pub fn cont_addr(n: u32) -> u64 {
+    ((CONT_BASE | n) as u64) << 32
+}
+pub fn addr_cont(a: u64) -> Option<u32> {
+    let hi = (a >> 32) as u32;
+    (a as u32 == 0 && hi >= CONT_BASE).then_some(hi & !CONT_BASE)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Global(GlobalId),
+    Slot,
+    Host,
+    Heap,
+    Thread,
+}
+
+pub trait HostMem {
+    fn alloc(&mut self, size: u64, align: u64) -> Res<u64>;
+    fn free(&mut self, addr: u64) -> Res<()>;
+    fn read(&mut self, addr: u64, len: u64) -> Res<Vec<u8>>;
+    fn write(&mut self, addr: u64, bytes: &[u8]) -> Res<()>;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GuardKind {
+    NoAlias,
+    ReadOnly,
+    Invariant,
+}
+struct Guard {
+    frame: u64,
+    tag: u32,
+    kind: GuardKind,
+    base: usize,
+    state: Vec<u8>,
+}
+const CHILD_READ: u8 = 1;
+const CHILD_WRITE: u8 = 2;
+const FOREIGN_READ: u8 = 4;
+const FOREIGN_WRITE: u8 = 8;
+
+impl Guard {
+    fn window(&mut self, at: usize, len: usize) -> &mut [u8] {
+        if self.state.is_empty() {
+            self.base = at;
+        }
+        if at < self.base {
+            self.state.splice(0..0, std::iter::repeat_n(0, self.base - at));
+            self.base = at;
+        }
+        let from = at - self.base;
+        if self.state.len() < from + len {
+            self.state.resize(from + len, 0);
+        }
+        &mut self.state[from..from + len]
+    }
+}
+
+struct Alloc {
+    kind: Kind,
+    align_log2: u8,
+    writable: bool,
+    birth: u64,
+    tag: u32,
+    data: Vec<u8>,
+    undef: Vec<u8>,
+    provs: BTreeMap<u32, u32>,
+    stamps: Vec<u64>,
+    guards: Vec<Guard>,
+}
+impl Alloc {
+    fn base(&self) -> u64 {
+        1 << self.align_log2
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Tag {
+    alloc: u32,
+    parent: u32,
+}
+
+pub struct Memory {
+    allocs: FxHashMap<u32, Alloc>,
+    next: u32,
+    tags: Vec<Tag>,
+    used: u64,
+    limit: u64,
+    pub track_stamps: bool,
+    pub now: u64,
+    pub pure_since: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+}
+
+impl Memory {
+    pub fn new(limit: u64) -> Memory {
+        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, pure_since: u64::MAX }
+    }
+    pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
+        let cost = size + 64;
+        if size >= 1 << 31 || self.used + cost > self.limit || self.next >= FUNC_BASE {
+            return Err(Stop::Memory);
+        }
+        self.used += cost;
+        let id = self.next;
+        self.next += 1;
+        let tag = self.tags.len() as u32;
+        self.tags.push(Tag { alloc: id, parent: 0 });
+        let undef = if kind == Kind::Slot { 0xff } else { 0 };
+        let a = Alloc {
+            kind,
+            align_log2,
+            writable,
+            birth: self.now,
+            tag,
+            data: vec![0; size as usize],
+            undef: vec![undef; size as usize],
+            provs: BTreeMap::new(),
+            stamps: vec![],
+            guards: vec![],
+        };
+        let mut p = Val::ptr((id as u64) << 32 | a.base());
+        p.prov = tag;
+        self.allocs.insert(id, a);
+        Ok(p)
+    }
+    pub fn release(&mut self, addr: u64) -> Res<()> {
+        let id = (addr >> 32) as u32;
+        let Some(a) = self.allocs.get(&id) else { return ub("freeing memory that is not live") };
+        if a.base() != addr & 0xffff_ffff {
+            return ub("freeing a pointer that is not the start of its allocation");
+        }
+        if !a.guards.is_empty() {
+            return ub("freeing memory that a live call's parameter protects");
+        }
+        self.used -= a.data.len() as u64 + 64;
+        self.allocs.remove(&id);
+        Ok(())
+    }
+    pub fn base_pointer(&self, addr: u64) -> Option<(Kind, u64)> {
+        let a = self.allocs.get(&((addr >> 32) as u32))?;
+        Some((a.kind, (addr & 0xffff_ffff).wrapping_sub(a.base())))
+    }
+
+    fn descends(tags: &[Tag], mut t: u32, from: u32) -> bool {
+        while t > from {
+            t = tags[t as usize].parent;
+        }
+        t == from
+    }
+
+    fn locate(&self, p: &Val, off: i64, len: u64, align_log2: u8) -> Res<(u32, usize)> {
+        if p.undef[0] != 0 {
+            return ub("memory access through an uninitialized address");
+        }
+        let addr = p.w[0].wrapping_add(off as u64);
+        let id = (addr >> 32) as u32;
+        if p.prov != 0 && self.tags[p.prov as usize].alloc != id {
+            return ub(format!("access of {len} bytes at {addr:#x} outside the allocation the pointer was derived from"));
+        }
+        let Some(a) = self.allocs.get(&id) else {
+            return ub(if addr < 1 << 32 {
+                format!("access through null or a non-pointer ({addr:#x})")
+            } else if id >= FUNC_BASE {
+                "data access through a code pointer".into()
+            } else {
+                format!("access at {addr:#x} to memory that is no longer live")
+            });
+        };
+        let at = (addr & 0xffff_ffff).wrapping_sub(a.base());
+        if at.checked_add(len).is_none_or(|e| e > a.data.len() as u64) {
+            return ub(format!("out-of-bounds access: {len} bytes at offset {} of a {}-byte allocation ({:?})", at as i64, a.data.len(), a.kind));
+        }
+        if addr & ((1u64 << align_log2) - 1) != 0 {
+            return ub(format!("misaligned access: offset {at} of a {}-aligned allocation is not {}-aligned", 1u32 << a.align_log2, 1u32 << align_log2));
+        }
+        Ok((id, at as usize))
+    }
+
+    fn touch(&mut self, id: u32, at: usize, len: usize, tag: u32, mode: Access) -> Res<()> {
+        let Memory { allocs, tags, now, track_stamps, pure_since, .. } = self;
+        let a = allocs.get_mut(&id).unwrap();
+        let write = mode == Access::Write;
+        if write {
+            if !a.writable {
+                return ub("write to read-only memory");
+            }
+            if a.birth < *pure_since && *pure_since != u64::MAX {
+                return ub("a function marked pure writes memory");
+            }
+            if *track_stamps {
+                if a.stamps.is_empty() {
+                    a.stamps = vec![0; a.data.len()];
+                }
+                a.stamps[at..at + len].fill(*now);
+            }
+        }
+        for g in &mut a.guards {
+            let child = tag != 0 && Self::descends(tags, tag, g.tag);
+            match g.kind {
+                GuardKind::NoAlias if tag != 0 => {
+                    let bit = match (child, write) {
+                        (true, false) => CHILD_READ,
+                        (true, true) => CHILD_WRITE,
+                        (false, false) => FOREIGN_READ,
+                        (false, true) => FOREIGN_WRITE,
+                    };
+                    for s in g.window(at, len) {
+                        *s |= bit;
+                        if *s & (CHILD_READ | CHILD_WRITE) != 0 && *s & (FOREIGN_READ | FOREIGN_WRITE) != 0 && *s & (CHILD_WRITE | FOREIGN_WRITE) != 0 {
+                            return ub("noalias violated: memory of a noalias parameter is accessed through another pointer during the call");
+                        }
+                    }
+                }
+                GuardKind::ReadOnly if write => {
+                    if child {
+                        return ub("write through a readonly parameter");
+                    }
+                    for s in g.window(at, len) {
+                        *s |= FOREIGN_WRITE;
+                        if *s & CHILD_READ != 0 {
+                            return ub("readonly violated: the pointee of a readonly parameter is written during the call");
+                        }
+                    }
+                }
+                GuardKind::ReadOnly if child => {
+                    for s in g.window(at, len) {
+                        *s |= CHILD_READ;
+                        if *s & FOREIGN_WRITE != 0 {
+                            return ub("readonly violated: the pointee of a readonly parameter is written during the call");
+                        }
+                    }
+                }
+                GuardKind::Invariant if write => {
+                    if g.window(at, len).iter().any(|s| *s != 0) {
+                        return ub("invariant violated: an invariant location is written while the function runs");
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub fn protect(&mut self, frame: u64, p: &mut Val, noalias: bool, readonly: bool, deref: u32) -> Option<u32> {
+        let id = (p.w[0] >> 32) as u32;
+        let a = self.allocs.get_mut(&id)?;
+        let parent = if p.prov == 0 { a.tag } else { p.prov };
+        let tag = self.tags.len() as u32;
+        self.tags.push(Tag { alloc: id, parent });
+        p.prov = tag;
+        let at = (p.w[0] & 0xffff_ffff).wrapping_sub(1 << a.align_log2) as usize;
+        for (on, kind) in [(noalias, GuardKind::NoAlias), (readonly, GuardKind::ReadOnly)] {
+            if on {
+                let state = vec![CHILD_READ; deref as usize];
+                a.guards.push(Guard { frame, tag, kind, base: at, state });
+            }
+        }
+        Some(id)
+    }
+    pub fn unprotect(&mut self, frame: u64, id: u32) {
+        if let Some(a) = self.allocs.get_mut(&id) {
+            a.guards.retain(|g| g.frame != frame);
+        }
+    }
+    pub fn mark_invariant(&mut self, frame: u64, p: &Val, off: i64, len: u64) -> Res<u32> {
+        let (id, at) = self.locate(p, off, len, 0)?;
+        let a = self.allocs.get_mut(&id).unwrap();
+        if !a.stamps.is_empty() && a.stamps[at..at + len as usize].iter().any(|s| *s >= frame) {
+            return ub("invariant violated: an invariant location was written earlier in the same call");
+        }
+        let k = match a.guards.iter().position(|g| g.frame == frame && g.kind == GuardKind::Invariant) {
+            Some(k) => k,
+            None => {
+                a.guards.push(Guard { frame, tag: 0, kind: GuardKind::Invariant, base: at, state: vec![] });
+                a.guards.len() - 1
+            }
+        };
+        a.guards[k].window(at, len as usize).fill(CHILD_READ);
+        Ok(id)
+    }
+    pub fn check_deref(&self, p: &Val, len: u64, align_log2: u8) -> Res<()> {
+        self.locate(p, 0, len, align_log2).map(|_| ())
+    }
+
+    pub fn load(&mut self, ty: Type, p: &Val, off: i64, align_log2: u8) -> Res<Val> {
+        let n = ty.bytes() as usize;
+        let (id, at) = self.locate(p, off, n as u64, align_log2)?;
+        self.touch(id, at, n, p.prov, Access::Read)?;
+        let a = &self.allocs[&id];
+        let mut v = Val::from_bytes(ty, &a.data[at..at + n]);
+        if a.undef[at..at + n].iter().any(|u| *u != 0) {
+            v.undef = Val::from_bytes(ty, &a.undef[at..at + n]).w;
+        }
+        if ty.scalar() == Type::B1 {
+            for i in 0..ty.lanes() {
+                if v.lane_undef(i) != 0 {
+                    v.set_lane(i, 0);
+                    v.set_lane_undef(i, 1);
+                } else if v.lane(i) > 1 {
+                    return ub("b1 loaded from a byte that is neither 0 nor 1");
+                }
+            }
+        }
+        if ty.is_ptr() && !a.provs.is_empty() {
+            v.prov = a.provs.get(&(at as u32)).copied().unwrap_or(0);
+        }
+        Ok(v)
+    }
+    pub fn store(&mut self, v: &Val, p: &Val, off: i64, align_log2: u8) -> Res<()> {
+        let n = v.ty.bytes() as usize;
+        let (id, at) = self.locate(p, off, n as u64, align_log2)?;
+        self.touch(id, at, n, p.prov, Access::Write)?;
+        let a = self.allocs.get_mut(&id).unwrap();
+        a.data[at..at + n].copy_from_slice(&v.to_bytes()[..n]);
+        a.undef[at..at + n].copy_from_slice(&v.undef_bytes()[..n]);
+        forget_provs(a, at, n);
+        if v.ty.is_ptr() && v.prov != 0 {
+            a.provs.insert(at as u32, v.prov);
+        }
+        Ok(())
+    }
+    pub fn copy(&mut self, dst: &Val, src: &Val, len: u64, align_log2: u8, overlap_ok: bool) -> Res<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        let (sid, s) = self.locate(src, 0, len, align_log2)?;
+        let (did, d) = self.locate(dst, 0, len, align_log2)?;
+        let n = len as usize;
+        if !overlap_ok && sid == did && s < d + n && d < s + n {
+            return ub("memcopy of overlapping regions");
+        }
+        self.touch(sid, s, n, src.prov, Access::Read)?;
+        self.touch(did, d, n, dst.prov, Access::Write)?;
+        let a = &self.allocs[&sid];
+        let (data, undef) = (a.data[s..s + n].to_vec(), a.undef[s..s + n].to_vec());
+        let provs: Vec<(u32, u32)> = a.provs.range(s as u32..(s + n) as u32).filter(|(o, _)| **o as usize + 8 <= s + n).map(|(o, t)| (*o, *t)).collect();
+        let a = self.allocs.get_mut(&did).unwrap();
+        a.data[d..d + n].copy_from_slice(&data);
+        a.undef[d..d + n].copy_from_slice(&undef);
+        forget_provs(a, d, n);
+        a.provs.extend(provs.iter().map(|(o, t)| (o - s as u32 + d as u32, *t)));
+        Ok(())
+    }
+    pub fn fill(&mut self, dst: &Val, byte: &Val, len: u64, align_log2: u8) -> Res<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        let (id, d) = self.locate(dst, 0, len, align_log2)?;
+        let n = len as usize;
+        self.touch(id, d, n, dst.prov, Access::Write)?;
+        let a = self.allocs.get_mut(&id).unwrap();
+        a.data[d..d + n].fill(byte.w[0] as u8);
+        a.undef[d..d + n].fill(byte.undef[0] as u8);
+        forget_provs(a, d, n);
+        Ok(())
+    }
+    pub fn compare(&mut self, x: &Val, y: &Val, len: u64) -> Res<Option<std::cmp::Ordering>> {
+        if len == 0 {
+            return Ok(Some(std::cmp::Ordering::Equal));
+        }
+        let n = len as usize;
+        let (xi, xa) = self.locate(x, 0, len, 0)?;
+        let (yi, ya) = self.locate(y, 0, len, 0)?;
+        self.touch(xi, xa, n, x.prov, Access::Read)?;
+        self.touch(yi, ya, n, y.prov, Access::Read)?;
+        let (p, q) = (&self.allocs[&xi], &self.allocs[&yi]);
+        if p.undef[xa..xa + n].iter().chain(&q.undef[ya..ya + n]).any(|u| *u != 0) {
+            return Ok(None);
+        }
+        Ok(Some(p.data[xa..xa + n].cmp(&q.data[ya..ya + n])))
+    }
+    pub fn peek(&self, p: u64, len: u64) -> Res<(Vec<u8>, Vec<u8>)> {
+        let (id, at) = self.locate(&Val::ptr(p), 0, len, 0)?;
+        let a = &self.allocs[&id];
+        Ok((a.data[at..at + len as usize].to_vec(), a.undef[at..at + len as usize].to_vec()))
+    }
+    pub fn poke(&mut self, p: u64, bytes: &[u8]) -> Res<()> {
+        let (id, at) = self.locate(&Val::ptr(p), 0, bytes.len() as u64, 0)?;
+        let a = self.allocs.get_mut(&id).unwrap();
+        a.data[at..at + bytes.len()].copy_from_slice(bytes);
+        a.undef[at..at + bytes.len()].fill(0);
+        forget_provs(a, at, bytes.len());
+        Ok(())
+    }
+    pub fn poke_ptr(&mut self, p: u64, v: &Val) -> Res<()> {
+        self.poke(p, &v.w[0].to_le_bytes())?;
+        let (id, at) = self.locate(&Val::ptr(p), 0, 8, 0)?;
+        self.allocs.get_mut(&id).unwrap().provs.insert(at as u32, v.prov);
+        Ok(())
+    }
+    pub fn absolute(&self, p: &Val, off: i64) -> u64 {
+        p.w[0].wrapping_add(off as u64)
+    }
+}
+
+fn forget_provs(a: &mut Alloc, at: usize, n: usize) {
+    if a.provs.is_empty() {
+        return;
+    }
+    let from = (at as u32).saturating_sub(7);
+    let dead: Vec<u32> = a.provs.range(from..(at + n) as u32).map(|(o, _)| *o).collect();
+    for o in dead {
+        a.provs.remove(&o);
+    }
+}
+
+impl HostMem for Memory {
+    fn alloc(&mut self, size: u64, align: u64) -> Res<u64> {
+        Ok(self.allocate(Kind::Heap, size, align.trailing_zeros() as u8, true)?.w[0])
+    }
+    fn free(&mut self, addr: u64) -> Res<()> {
+        self.release(addr)
+    }
+    fn read(&mut self, addr: u64, len: u64) -> Res<Vec<u8>> {
+        if len == 0 {
+            return Ok(vec![]);
+        }
+        let (data, undef) = self.peek(addr, len)?;
+        if undef.iter().any(|u| *u != 0) {
+            return ub("uninitialized memory passed to the host");
+        }
+        Ok(data)
+    }
+    fn write(&mut self, addr: u64, bytes: &[u8]) -> Res<()> {
+        if bytes.is_empty() { Ok(()) } else { self.poke(addr, bytes) }
+    }
+}

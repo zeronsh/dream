@@ -1,0 +1,217 @@
+use dream_interp::*;
+use dream_ir::{TrapCode, Type, parse::parse_module, verify};
+
+fn run(src: &str, args: &[Val]) -> Outcome {
+    let m = parse_module(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    verify::module(&m).unwrap();
+    let f = m.find("f").unwrap();
+    Machine::new(&m).call(f, args)
+}
+fn expr(params: &str, ret: &str, body: &str, args: &[Val]) -> Vec<Val> {
+    let last = body.trim().rsplit(';').next().unwrap().trim();
+    let res = last.split('=').next().unwrap().trim();
+    let src = format!("func @f({params}) -> {ret} {{\nb0:\n{}\n ret {res}\n}}", body.replace(';', "\n"));
+    match run(&src, args) {
+        Outcome::Returned(v) => v,
+        o => panic!("{o:?}\n{src}"),
+    }
+}
+fn is_ub(o: Outcome, why: &str) {
+    match o {
+        Outcome::UndefinedBehaviour(s) => assert!(s.contains(why), "{s}"),
+        o => panic!("expected UB ({why}), got {o:?}"),
+    }
+}
+fn trapped(o: Outcome, c: TrapCode) {
+    assert!(matches!(o, Outcome::Trapped(k, _) if k == c), "{o:?}");
+}
+
+#[test]
+fn integer_ops() {
+    let two = |op: &str, a: Val, b: Val| expr(&format!("v0: {0:?}, v1: {0:?}", a.ty), &format!("{:?}", a.ty), &format!("v2 = {op} v0, v1"), &[a, b])[0];
+    assert_eq!(two("add", Val::i8(127), Val::i8(1)), Val::i8(-128));
+    assert_eq!(two("sdiv", Val::i32(-7), Val::i32(2)), Val::i32(-3));
+    assert_eq!(two("srem", Val::i32(-7), Val::i32(2)), Val::i32(-1));
+    assert_eq!(two("udiv", Val::i8(-1), Val::i8(2)), Val::i8(127));
+    assert_eq!(two("shl", Val::i16(1), Val::i16(17)), Val::i16(2));
+    assert_eq!(two("ashr", Val::i8(-128), Val::i8(3)), Val::i8(-16));
+    assert_eq!(two("lshr", Val::i8(-128), Val::i8(3)), Val::i8(16));
+    assert_eq!(two("rotl", Val::i8(-127), Val::i8(1)), Val::i8(3));
+    assert_eq!(two("rotr", Val::i8(-127), Val::i8(1)), Val::i8(-64));
+    assert_eq!(two("saddsat", Val::i8(100), Val::i8(100)), Val::i8(127));
+    assert_eq!(two("ssubsat", Val::i8(-100), Val::i8(100)), Val::i8(-128));
+    assert_eq!(two("uaddsat", Val::i8(-1), Val::i8(1)), Val::i8(-1));
+    assert_eq!(two("usubsat", Val::i64(1), Val::i64(2)), Val::i64(0));
+    assert_eq!(two("smulhi", Val::i64(-1), Val::i64(1)), Val::i64(-1));
+    assert_eq!(two("umulhi", Val::i64(-1), Val::i64(-1)), Val::i64(-2));
+    assert_eq!(two("andnot", Val::i32(7), Val::i32(2)), Val::i32(5));
+    assert_eq!(two("umin", Val::i8(-1), Val::i8(1)), Val::i8(1));
+}
+
+#[test]
+fn unary_and_casts() {
+    let one = |op: &str, ret: &str, a: Val| expr(&format!("v0: {:?}", a.ty), ret, &format!("v1 = {op} v0"), &[a])[0];
+    assert_eq!(one("clz", "i16", Val::i16(1)), Val::i16(15));
+    assert_eq!(one("ctz", "i32", Val::i32(0)), Val::i32(32));
+    assert_eq!(one("popcnt", "i8", Val::i8(-1)), Val::i8(8));
+    assert_eq!(one("bswap", "i16", Val::i16(0x1234)), Val::i16(0x3412));
+    assert_eq!(one("bitrev", "i8", Val::i8(1)), Val::i8(-128));
+    assert_eq!(one("abs", "i8", Val::i8(-128)), Val::i8(-128));
+    assert_eq!(one("not", "b1", Val::b1(true)), Val::b1(false));
+    assert_eq!(one("sext.i64", "i64", Val::i8(-3)), Val::i64(-3));
+    assert_eq!(one("sext.i8", "i8", Val::b1(true)), Val::i8(-1));
+    assert_eq!(one("zext.i64", "i64", Val::i8(-3)), Val::i64(253));
+    assert_eq!(one("trunc.b1", "b1", Val::i64(2)), Val::b1(false));
+    assert_eq!(one("fptosi.i8", "i8", Val::f64(1e9)), Val::i8(127));
+    assert_eq!(one("fptoui.i32", "i32", Val::f64(-5.0)), Val::i32(0));
+    assert_eq!(one("fptosi.i64", "i64", Val::f64(f64::NAN)), Val::i64(0));
+    assert_eq!(one("uitofp.f32", "f32", Val::i64(-1)), Val::f32(18446744073709551615.0));
+    assert_eq!(one("fround", "f64", Val::f64(2.5)), Val::f64(2.0));
+    assert_eq!(one("fneg", "f32", Val::f32(0.0)), Val::f32(-0.0));
+}
+
+#[test]
+fn float_ops() {
+    let two = |op: &str, a: f64, b: f64| expr("v0: f64, v1: f64", "f64", &format!("v2 = {op} v0, v1"), &[Val::f64(a), Val::f64(b)])[0].as_f64();
+    assert!(two("fmin", 1.0, f64::NAN).is_nan());
+    assert_eq!(two("fmin", f64::NAN, 1.0), 1.0);
+    assert!(two("fmax", 0.0, -0.0).is_sign_negative());
+    assert_eq!(two("fcopysign", 3.0, -0.0), -3.0);
+    let r = expr("v0: f64", "b1", "v1 = fcmp.une v0, v0", &[Val::f64(f64::NAN)]);
+    assert_eq!(r[0], Val::b1(true));
+}
+
+#[test]
+fn vectors() {
+    let v = Val::from_bytes(Type::I32.vec(4), &[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 255, 255, 255, 255]);
+    let r = expr("v0: i32x4", "i32", "v1 = reduce.add v0", &[v]);
+    assert_eq!(r[0], Val::i32(5));
+    let r = expr("v0: i32x4", "i32", "v1 = iconst.i32 0; v2 = splat.i32x4 v1; v3 = cmp.slt v0, v2; v4 = movemask v3", &[v]);
+    assert_eq!(r[0], Val::i32(8));
+    let r = expr("v0: i32x4", "i32x4", "v1 = shuffle v0, v0, x03020100", &[v]);
+    assert_eq!((0..4).map(|i| r[0].lane(i)).collect::<Vec<_>>(), [0xffffffff, 3, 2, 1]);
+    let r = expr("v0: i32x4", "i32", "v1 = shuffle v0, v0, x0307; v2 = extract v1, 1", &[v]);
+    assert_eq!(r[0], Val::i32(-1));
+    let r = expr("v0: i32x4", "i64x2", "v1 = bitcast.i64x2 v0", &[v]);
+    assert_eq!(r[0].lane(0), 0x2_0000_0001);
+}
+
+#[test]
+fn traps_and_division() {
+    let src = "func @f(v0: i64, v1: i64) -> i64 {\nb0:\n v2 = ck.smul v0, v1\n v3 = sdiv v0, v1\n ret v3\n}";
+    trapped(run(src, &[Val::i64(i64::MAX), Val::i64(2)]), TrapCode::Overflow);
+    is_ub(run(src, &[Val::i64(3), Val::i64(0)]), "division");
+    assert_eq!(run(src, &[Val::i64(7), Val::i64(2)]), Outcome::Returned(vec![Val::i64(3)]));
+    let src = "func @f(v0: i64) {\nb0:\n v1 = iconst.i64 5\n v2 = cmp.ult v0, v1\n check.bounds v2\n v3 = iconst.i64 3\n v4 = cmp.ult v0, v3\n assume v4\n ret\n}";
+    trapped(run(src, &[Val::i64(9)]), TrapCode::Bounds);
+    is_ub(run(src, &[Val::i64(4)]), "assumption");
+    assert_eq!(run(src, &[Val::i64(1)]), Outcome::Returned(vec![]));
+}
+
+#[test]
+fn memory_rules() {
+    let slot = |body: &str| run(&format!("func @f(v0: i64) -> i64 {{\n slot s0 16 align 8\nb0:\n v1 = slotaddr s0+0\n{body}\n}}"), &[Val::i64(5)]);
+    assert_eq!(slot(" store v0, v1 + 8 align 8\n v2 = load.i64 v1 + 8 align 8\n ret v2"), Outcome::Returned(vec![Val::i64(5)]));
+    is_ub(slot(" store v0, v1 + 16 align 8\n ret v0"), "out-of-bounds");
+    is_ub(slot(" store v0, v1 + -8 align 8\n ret v0"), "out-of-bounds");
+    is_ub(slot(" store v0, v1 + 4 align 8\n ret v0"), "misaligned");
+    assert_eq!(slot(" store v0, v1 + 4 align 4\n ret v0"), Outcome::Returned(vec![Val::i64(5)]));
+    is_ub(slot(" v2 = load.i64 v1 + 0 align 8\n v3 = cmp.eq v2, v0\n br v3, b1, b1\nb1:\n ret v0"), "uninitialized");
+    is_ub(slot(" v2 = load.ptr v1 + 0 align 8\n v3 = load.i64 v2 + 0 align 8\n ret v0"), "uninitialized");
+    is_ub(slot(" v2 = iconst.i64 12\n v3 = addr v1 + 4\n memcopy v3, v1, v2 align 1\n ret v0"), "overlapping");
+    let r = slot(" v2 = iconst.i8 7\n store v2, v1 + 0 align 1\n v3 = load.i64 v1 + 0 align 8\n v4 = iconst.i64 255\n v5 = and v3, v4\n ret v5");
+    assert_eq!(r, Outcome::Returned(vec![Val::i64(7)]));
+}
+
+#[test]
+fn dangling_slot() {
+    let src = "func @g() -> ptr {\n slot s0 8 align 8\nb0:\n v0 = slotaddr s0+0\n ret v0\n}\nfunc @f() -> i64 {\nb0:\n v0 = call @g()\n v1 = load.i64 v0 + 0 align 8\n ret v1\n}";
+    is_ub(run(src, &[]), "no longer live");
+}
+
+const ALIASED: &str = "func @g(v0: ptr noalias, v1: ptr) -> i64 {\nb0:\n v2 = iconst.i64 1\n store v2, v0 + 0 align 8\n v3 = load.i64 v1 + 0 align 8\n ret v3\n}\n";
+
+#[test]
+fn noalias() {
+    let main = |second: &str| format!("{ALIASED}func @f() -> i64 {{\n slot s0 16 align 8\nb0:\n v0 = slotaddr s0+0\n v1 = slotaddr s0+8\n v2 = iconst.i64 3\n store v2, v0 + 0 align 8\n store v2, v1 + 0 align 8\n v3 = call @g(v0, {second})\n v4 = load.i64 v0 + 0 align 8\n ret v4\n}}");
+    is_ub(run(&main("v0"), &[]), "noalias");
+    assert_eq!(run(&main("v1"), &[]), Outcome::Returned(vec![Val::i64(1)]));
+}
+
+#[test]
+fn readonly_and_invariant() {
+    let src = "func @g(v0: ptr readonly deref 8, v1: ptr) {\nb0:\n v2 = iconst.i64 1\n store v2, v1 + 0 align 8\n ret\n}\nfunc @f() -> i64 {\n slot s0 8 align 8\nb0:\n v0 = slotaddr s0+0\n v2 = iconst.i64 3\n store v2, v0 + 0 align 8\n call @g(v0, v0)\n ret v2\n}";
+    is_ub(run(src, &[]), "readonly");
+    let src = "func @f(v0: i64) -> i64 {\n slot s0 8 align 8\nb0:\n v1 = slotaddr s0+0\n store v0, v1 + 0 align 8\n v2 = load.i64 v1 + 0 align 8 invariant\n ret v2\n}";
+    is_ub(run(src, &[Val::i64(1)]), "invariant");
+}
+
+#[test]
+fn alias_classes() {
+    let src = |o: i32| format!("func @f(v0: i64) -> i64 {{\n slot s0 16 align 8\n alias a0 domain 1\n alias a1 domain 1\nb0:\n v1 = slotaddr s0+0\n store v0, v1 + 0 align 8 alias a0\n store v0, v1 + {o} align 8 alias a1\n ret v0\n}}");
+    is_ub(run(&src(0), &[Val::i64(1)]), "alias");
+    assert_eq!(run(&src(8), &[Val::i64(1)]), Outcome::Returned(vec![Val::i64(1)]));
+}
+
+#[test]
+fn pure_attribute() {
+    let src = "func @g(v0: ptr) pure {\n slot s0 8 align 8\nb0:\n v1 = slotaddr s0+0\n v2 = iconst.i64 1\n store v2, v1 + 0 align 8\n store v2, v0 + 0 align 8\n ret\n}\nfunc @f() {\n slot s0 8 align 8\nb0:\n v0 = slotaddr s0+0\n call @g(v0)\n ret\n}";
+    is_ub(run(src, &[]), "pure");
+}
+
+#[test]
+fn invoke_and_tailcall() {
+    let src = "func @g(v0: i64) -> i64 fails i32 {\nb0:\n v1 = iconst.i64 10\n v2 = cmp.ult v0, v1\n br v2, b1, b2\nb1:\n ret v0\nb2:\n v3 = iconst.i32 9\n fail v3\n}\nfunc @h(v0: i64) -> i64 fails i32 {\nb0:\n tailcall @g(v0)\n}\nfunc @f(v0: i64) -> i64 {\nb0:\n invoke @h(v0) ok b1(v0) err b2(v0)\nb1(v1: i64, v2: i64):\n v3 = add v1, v2\n ret v3\nb2(v4: i32, v5: i64):\n v6 = zext.i64 v4\n ret v6\n}";
+    assert_eq!(run(src, &[Val::i64(4)]), Outcome::Returned(vec![Val::i64(8)]));
+    assert_eq!(run(src, &[Val::i64(40)]), Outcome::Returned(vec![Val::i64(9)]));
+}
+
+#[test]
+fn fuel_and_depth() {
+    let m = parse_module("func @f() {\nb0:\n jump b1\nb1:\n jump b1\n}").unwrap();
+    let mut k = Machine::with(&m, Limits { fuel: 1000, ..Limits::default() }, Box::new(NoHost)).ok().unwrap();
+    assert_eq!(k.call(m.find("f").unwrap(), &[]), Outcome::OutOfFuel);
+    trapped(run("func @f() {\nb0:\n call @f()\n ret\n}", &[]), TrapCode::StackOverflow);
+}
+
+pub const FIBERS: &str = "
+func @task(v0: i64) {
+b0:
+  v1 = threadptr
+  jump b1(v0)
+b1(v2: i64):
+  v3 = load.ptr v1 + 32 align 8
+  v4 = iconst.i64 100
+  v5 = add v2, v4
+  v6 = addr v1 + 24
+  v7 = switchstack v6, v3, v5
+  jump b1(v7)
+}
+func @f(v0: i64) -> i64 {
+  slot s0 256 align 16
+b0:
+  v1 = slotaddr s0+128
+  v2 = iconst.i64 48
+  v3 = iconst.i8 0
+  memset v1, v3, v2 align 8
+  v4 = funcaddr @task
+  store v4, v1 + 48 align 8
+  v5 = threadptr
+  v6 = addr v5 + 32
+  v7 = switchstack v6, v1, v0
+  v8 = load.ptr v5 + 24 align 8
+  v9 = switchstack v6, v8, v7
+  ret v9
+}";
+
+#[test]
+fn switch_stack() {
+    assert_eq!(run(FIBERS, &[Val::i64(1)]), Outcome::Returned(vec![Val::i64(201)]));
+}
+
+#[test]
+fn globals_and_indirect_calls() {
+    let src = "sig 0 (i64) -> i64\nglobal $t align 8 x0000000000000000 zero 8 reloc 0 @g+0 reloc 8 $n+4\nglobal $n align 4 x0100000002000000\nfunc @g(v0: i64) -> i64 {\nb0:\n v1 = add v0, v0\n ret v1\n}\nfunc @f(v0: i64) -> i64 {\nb0:\n v1 = global $t+0\n v2 = load.ptr v1 + 0 align 8\n v3 = call v2:sig0(v0)\n v4 = load.ptr v1 + 8 align 8\n v5 = load.i32 v4 + 0 align 4\n v6 = zext.i64 v5\n v7 = add v3, v6\n ret v7\n}";
+    assert_eq!(run(src, &[Val::i64(20)]), Outcome::Returned(vec![Val::i64(42)]));
+    is_ub(run("global $n align 4 x01000000\nfunc @f() {\nb0:\n v0 = global $n+0\n v1 = iconst.i32 1\n store v1, v0 + 0 align 4\n ret\n}", &[]), "read-only");
+}
