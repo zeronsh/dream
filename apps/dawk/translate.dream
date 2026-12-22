@@ -1,0 +1,377 @@
+use fields.char_len
+
+pub enum Refused {
+    OpenBracket
+    OpenGroup
+    BackwardRange
+    LoneBackslash
+    LongRepeat
+    Other(String)
+}
+
+impl Display for Refused {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            OpenBracket => out.write("`[` is never closed")
+            OpenGroup => out.write("`(` is never closed")
+            BackwardRange => out.write("a range ends before it starts")
+            LoneBackslash => out.write("a backslash ends the expression")
+            LongRepeat => out.write("a repeat count is too large")
+            Other(text) => out.write(text.as_str())
+        }
+    }
+}
+
+const MOST_REPEATS: u32 = 32767
+
+struct Translation {
+    source: [u8]
+    utf8: bool
+    at: usize = 0
+    out: String
+}
+
+struct Repeat {
+    least: u32
+    most: Option<u32>
+    to: usize
+}
+
+fn number(source: [u8], from: usize) -> (Option<u32>, usize) {
+    var i = from
+    var n = 0u32
+    while i < source.len && source[i].is_digit() {
+        n = min(n * 10 + (source[i] - b'0') as u32, 100000)
+        i += 1
+    }
+    (if i == from { None } else { Some(n) }, i)
+}
+
+fn repeat_at(source: [u8], from: usize) -> Option<Repeat> {
+    let (least, i) = number(source, from + 1)
+    if i >= source.len { return None }
+    if source[i] == b'}' {
+        let n = least else { return None }
+        return Some(Repeat { least: n, most: Some(n), to: i + 1 })
+    }
+    if source[i] != b',' { return None }
+    let (most, end) = number(source, i + 1)
+    if end >= source.len || source[end] != b'}' || least is None && most is None { return None }
+    Some(Repeat { least: least.or(0), most, to: end + 1 })
+}
+
+fn digit_of(b: u8) -> Option<u32> {
+    match b {
+        b'0'..=b'9' => Some((b - b'0') as u32)
+        b'a'..=b'f' => Some((b - b'a') as u32 + 10)
+        b'A'..=b'F' => Some((b - b'A') as u32 + 10)
+        _ => None
+    }
+}
+
+impl Translation {
+    fn peek(self) -> u8 { if self.at < self.source.len { self.source[self.at] } else { 0 } }
+    fn literal(mut self, code: u32)
+        needs Alloc
+    {
+        if code >= 128 {
+            if self.utf8 { self.out.push_str("\\x\{{code:x}\}") } else { self.out.push_str("\\x{code:02x}") }
+            return
+        }
+        let b = code as u8
+        if b.is_alnum() || b == b'_' || b == b' ' || b == b'<' || b == b'>' {
+            self.out.push(b as char)
+        } else if b < 32 || b == 127 {
+            self.out.push_str("\\x{b:02x}")
+        } else if [b'"', b'\'', b'/', b',', b':', b';', b'=', b'@', b'%', b'!', b'`'].contains(b) {
+            self.out.push(b as char)
+        } else {
+            self.out.push('\\')
+            self.out.push(b as char)
+        }
+    }
+    fn plain(mut self) -> u32 {
+        let size = if self.utf8 { char_len(self.source, self.at) } else { 1 }
+        let first = self.source[self.at] as u32
+        let start = self.at
+        self.at += size
+        if size == 1 { return first }
+        var code = first & (0x7f >> size as u32)
+        for i in start + 1..self.at { code = code << 6 | (self.source[i] & 0x3f) as u32 }
+        code
+    }
+    fn escaped(mut self) -> u32 {
+        let b = self.source[self.at]
+        self.at += 1
+        match b {
+            b'n' => 10
+            b't' => 9
+            b'r' => 13
+            b'f' => 12
+            b'v' => 11
+            b'a' => 7
+            b'b' => 8
+            b'0'..=b'7' => {
+                var code = (b - b'0') as u32
+                var left = 2
+                while left > 0 && self.peek() >= b'0' && self.peek() < b'8' {
+                    code = code * 8 + (self.peek() - b'0') as u32
+                    self.at += 1
+                    left -= 1
+                }
+                code & 0xff
+            }
+            b'x' => {
+                var code = 0u32
+                var count = 0
+                while count < 2 && digit_of(self.peek()) is Some(d) {
+                    code = code * 16 + d
+                    self.at += 1
+                    count += 1
+                }
+                if count == 0 { b'x' as u32 } else { code }
+            }
+            _ => {
+                self.at -= 1
+                self.plain()
+            }
+        }
+    }
+    fn invalid(self, code: u32, from: usize) -> bool {
+        self.utf8 && code >= 128 && self.at - from == 1
+    }
+    fn raw(mut self, code: u32)
+        needs Alloc
+    {
+        self.out.push_str("(?-u:\\x{code:02x})")
+    }
+    fn alternatives(mut self, depth: u32)
+        needs Alloc
+        fails Refused
+    {
+        var start = self.out.len
+        var ready = false
+        while self.at < self.source.len {
+            let b = self.source[self.at]
+            if b == b'|' {
+                self.out.push('|')
+                self.at += 1
+                start = self.out.len
+                ready = false
+                continue
+            }
+            if b == b')' && depth > 0 { return }
+            if ready && self.repeat(start)? { continue }
+            start = self.out.len
+            ready = self.atom(depth)?
+        }
+        if depth > 0 { fail OpenGroup }
+    }
+    fn repeat(mut self, start: usize) -> bool
+        needs Alloc
+        fails Refused
+    {
+        let b = self.source[self.at]
+        var how = ""
+        match b {
+            b'*' => how = "*"
+            b'+' => how = "+"
+            b'?' => how = "?"
+            b'{' => {
+                let r = repeat_at(self.source, self.at) else { return false }
+                if r.least > MOST_REPEATS || r.most.or(0) > MOST_REPEATS { fail LongRepeat }
+                self.at = r.to
+                match r.most {
+                    Some(most) => {
+                        if most < r.least { fail BackwardRange }
+                        self.wrap(start, "\{{r.least},{most}\}")
+                    }
+                    None => self.wrap(start, "\{{r.least},\}")
+                }
+                return true
+            }
+            _ => return false
+        }
+        self.at += 1
+        self.wrap(start, how)
+        true
+    }
+    fn wrap(mut self, start: usize, how: str)
+        needs Alloc
+    {
+        let inner = self.out[start..].to_string()
+        self.out.truncate(start)
+        self.out.push_str("(?:{inner}){how}")
+    }
+    fn atom(mut self, depth: u32) -> bool
+        needs Alloc
+        fails Refused
+    {
+        let b = self.source[self.at]
+        let from = self.at
+        match b {
+            b'^' => {
+                self.at += 1
+                self.out.push_str("^")
+                return false
+            }
+            b'$' => {
+                self.at += 1
+                self.out.push_str("$")
+            }
+            b'.' => {
+                self.at += 1
+                self.out.push('.')
+            }
+            b'(' => {
+                self.at += 1
+                self.out.push('(')
+                self.alternatives(depth + 1)?
+                self.at += 1
+                self.out.push(')')
+            }
+            b'[' => self.bracket()?
+            b'\\' => {
+                self.at += 1
+                if self.at == self.source.len { fail LoneBackslash }
+                let kind = self.source[self.at]
+                let form = match kind {
+                    b'y' => r"\b"
+                    b'B' => r"\B"
+                    b'<' => r"\b{start}"
+                    b'>' => r"\b{end}"
+                    b'w' => r"\w"
+                    b'W' => r"\W"
+                    b's' => r"\s"
+                    b'S' => r"\S"
+                    b'`' => r"\A"
+                    b'\'' => r"\z"
+                    _ => ""
+                }
+                if form != "" {
+                    self.at += 1
+                    self.out.push_str(form)
+                    return true
+                }
+                let code = self.escaped()
+                if self.invalid(code, from + 1) { self.raw(code) } else { self.literal(code) }
+            }
+            _ => {
+                let code = self.plain()
+                if self.invalid(code, from) { self.raw(code) } else { self.literal(code) }
+            }
+        }
+        true
+    }
+    fn named(mut self) -> bool
+        needs Alloc
+    {
+        let rest = self.source[self.at..]
+        for name in ["alpha", "digit", "alnum", "upper", "lower", "space", "blank", "punct", "print", "graph", "cntrl", "xdigit"] {
+            if rest.len < name.len + 4 || rest[2..2 + name.len] != name.bytes() { continue }
+            if rest[2 + name.len] != b':' || rest[3 + name.len] != b']' { continue }
+            let wide = if !self.utf8 { "" } else {
+                match name {
+                    "alpha" => r"\p{Alphabetic}"
+                    "alnum" => r"\p{Alphabetic}\p{Nd}"
+                    "upper" => r"\p{Uppercase}"
+                    "lower" => r"\p{Lowercase}"
+                    "space" => r"\s"
+                    _ => ""
+                }
+            }
+            if wide == "" { self.out.push_str("[:{name}:]") } else { self.out.push_str(wide) }
+            self.at += name.len + 4
+            return true
+        }
+        false
+    }
+    fn member(mut self) -> u32
+        fails Refused
+    {
+        let b = self.source[self.at]
+        if b == b'\\' {
+            self.at += 1
+            if self.at == self.source.len { fail OpenBracket }
+            return self.escaped()
+        }
+        if b == b'[' && self.at + 4 < self.source.len {
+            let kind = self.source[self.at + 1]
+            if (kind == b'.' || kind == b'=') && self.source[self.at + 3] == kind && self.source[self.at + 4] == b']' {
+                let code = self.source[self.at + 2] as u32
+                self.at += 5
+                return code
+            }
+        }
+        self.plain()
+    }
+    fn bracket(mut self)
+        needs Alloc
+        fails Refused
+    {
+        self.at += 1
+        self.out.push('[')
+        if self.peek() == b'^' {
+            self.at += 1
+            self.out.push('^')
+        }
+        var first = true
+        loop {
+            if self.at >= self.source.len { fail OpenBracket }
+            let b = self.source[self.at]
+            if b == b']' && !first {
+                self.at += 1
+                self.out.push(']')
+                return
+            }
+            first = false
+            if b == b'[' && self.at + 1 < self.source.len && self.source[self.at + 1] == b':' && self.named() { continue }
+            let low = self.member()?
+            if self.peek() == b'-' && self.at + 1 < self.source.len && self.source[self.at + 1] != b']' {
+                self.at += 1
+                let high = self.member()?
+                if high < low { fail BackwardRange }
+                self.literal(low)
+                self.out.push('-')
+                self.literal(high)
+            } else {
+                self.literal(low)
+            }
+        }
+    }
+}
+
+pub fn translate(source: [u8], utf8: bool) -> String
+    needs Alloc
+    fails Refused
+{
+    var t = Translation { source, utf8, out: "" }
+    t.alternatives(0)?
+    t.out
+}
+
+fn shown(source: str) -> String
+    needs Alloc
+{
+    translate(source.bytes(), true) catch { e => "{e}" }
+}
+
+test "expressions of awk are written for std.pattern" {
+    expect shown("a*b") == "(?:a)*b"
+    expect shown("*b|+") == r"\*b|\+"
+    expect shown("(*a)^*") == r"(\*a)^\*"
+    expect shown("a+?") == "(?:(?:a)+)?"
+    expect shown(r"a{2}{,3}") == r"(?:(?:a){2,2}){0,3}"
+    expect shown(r"a{b{1") == r"a\{b\{1"
+    expect shown("[]a]") == r"[\]a]"
+    expect shown("[^]a-]") == r"[^\]a\-]"
+    expect shown("[[:digit:]a-z&&]") == r"[[:digit:]a-z\&\&]"
+    expect shown(r"[\/\]]\/\.") == r"[/\]]/\."
+    expect shown("a)") == r"a\)"
+    expect shown(r"\<é\>") == r"\b{start}\x{e9}\b{end}"
+    expect shown(r"\101\x41\t") == r"AA\x09"
+    expect shown("(a") == "`(` is never closed"
+    expect shown("[a") == "`[` is never closed"
+    expect shown("[b-a]") == "a range ends before it starts"
+    expect shown(r"a\") == "a backslash ends the expression"
+}

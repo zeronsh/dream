@@ -1,0 +1,147 @@
+const WORD: usize = 64
+
+pub struct Marks {
+    words: Vec<u64> = []
+    done: usize = 0
+}
+
+@inline
+fn mask_of(bytes: [u8], at: usize, test: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> u64
+    requires at + 64 <= bytes.len
+{
+    let low = test(Simd.load(bytes[at..at + 32])).mask() as u64
+    let high = test(Simd.load(bytes[at + 32..at + 64])).mask() as u64
+    high << 32 | low
+}
+
+@inline
+pub fn from_here(at: usize) -> u64 { u64.MAX <<% (at as u32 & 63) }
+
+@inline
+pub fn before(at: usize) -> u64 { ~(u64.MAX <<% (at as u32 & 63)) }
+
+impl Marks {
+    pub fn reset(mut self) { self.done = 0 }
+    @inline
+    fn update(mut self, bytes: [u8], filled: usize, test: fn(Simd<u8, 32>) -> Simd<u8, 32>)
+        needs Alloc
+    {
+        let blocks = bytes.len / WORD
+        self.words.resize(blocks + 1, 0)
+        var i = self.done / WORD
+        let last = min(filled.div_ceil(WORD), blocks)
+        while i < last {
+            self.words[i] = mask_of(bytes, i * WORD, test)
+            i += 1
+        }
+        self.done = filled
+    }
+    @noinline
+    pub fn find_byte(mut self, bytes: [u8], filled: usize, by: u8)
+        needs Alloc
+    {
+        let wanted: Simd<u8, 32> = Simd.splat(by)
+        self.update(bytes, filled, |v| v.lanes_eq(wanted))
+    }
+    @noinline
+    pub fn find_edges(mut self, bytes: [u8], filled: usize)
+        needs Alloc
+    {
+        let (space, tab, line): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b' '), Simd.splat(b'\t'), Simd.splat(b'\n'))
+        let from = self.done / WORD
+        self.update(bytes, filled, |v| v.lanes_eq(space) | v.lanes_eq(tab) | v.lanes_eq(line))
+        var before = if from == 0 { 1u64 } else {
+            let b = bytes[from * WORD - 1]
+            (b == b' ' || b == b'\t' || b == b'\n') as u64
+        }
+        for i in from..min(filled.div_ceil(WORD), bytes.len / WORD) {
+            let blanks = self.words[i]
+            self.words[i] = blanks ^ (blanks << 1 | before)
+            before = blanks >> 63
+        }
+    }
+    @inline
+    pub fn next(self, from: usize, end: usize) -> usize {
+        var i = from / WORD
+        if i >= self.words.len { return end }
+        var bits = self.words[i] & from_here(from)
+        while bits == 0 {
+            i += 1
+            if i * WORD >= end || i >= self.words.len { return end }
+            bits = self.words[i]
+        }
+        min(i * WORD + bits.trailing_zeros() as usize, end)
+    }
+    pub fn last(self, from: usize, end: usize) -> Option<usize> {
+        if end <= from { return None }
+        var i = end / WORD
+        if i >= self.words.len { return None }
+        var bits = self.words[i] & before(end)
+        while bits == 0 {
+            if i * WORD <= from { return None }
+            i -= 1
+            bits = self.words[i]
+        }
+        let at = i * WORD + 63 - bits.leading_zeros() as usize
+        if at < from { None } else { Some(at) }
+    }
+    pub fn count(self, from: usize, end: usize) -> usize {
+        if end <= from { return 0 }
+        var i = from / WORD
+        let last = (end - 1) / WORD
+        if last >= self.words.len { return 0 }
+        var bits = self.words[i] & from_here(from)
+        var n = 0usize
+        while i < last {
+            n += bits.count_ones() as usize
+            i += 1
+            bits = self.words[i]
+        }
+        n + (bits & (u64.MAX >> (63 - ((end - 1) as u32 & 63)))).count_ones() as usize
+    }
+    pub fn skip(self, from: usize, end: usize, count: usize) -> Option<usize> {
+        var i = from / WORD
+        if from >= end || i >= self.words.len { return None }
+        var left = count
+        var bits = self.words[i] & from_here(from)
+        loop {
+            let here = bits.count_ones() as usize
+            if here > left { break }
+            left -= here
+            i += 1
+            if i * WORD >= end || i >= self.words.len { return None }
+            bits = self.words[i]
+        }
+        while left > 0 {
+            bits &= bits -% 1
+            left -= 1
+        }
+        let at = i * WORD + bits.trailing_zeros() as usize
+        if at < end { Some(at) } else { None }
+    }
+}
+
+test "marks find what a loop over the bytes finds" {
+    var bytes: Vec<u8> = []
+    var seed = 7u32
+    for _ in 0..640 {
+        seed = seed *% 1103515245 +% 12345
+        bytes.push([b' ', b'a', b'a', b'\n', b'a', b'a', b'a', b'\t'][(seed >> 16) as usize % 8])
+    }
+    var commas = Marks {}
+    commas.find_byte(bytes, 100, b'\n')
+    commas.find_byte(bytes, 640, b'\n')
+    var edges = Marks {}
+    edges.find_edges(bytes, 150)
+    edges.find_edges(bytes, 640)
+    for from in 0..640 {
+        let end = min(from + (from * 7) % 200, 640)
+        let places = (from..end).filter(|i| bytes[i] == b'\n').collect()
+        expect commas.next(from, end) == places.first().or(end)
+        expect commas.last(from, end) == places.last()
+        expect commas.count(from, end) == places.len
+        for n in 0..places.len + 2 { expect commas.skip(from, end, n) == places.at(n) }
+        let blank = |i: usize| i == 0 || bytes[i - 1] != b'a'
+        expect edges.count(from, end) == (from..end).filter(|i| blank(i + 1) != blank(i)).collect().len
+    }
+}

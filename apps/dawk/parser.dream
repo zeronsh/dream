@@ -56,6 +56,9 @@ pub fn parse(source: [u8], strict: bool) -> Tree
     for f in p.tree.functions {
         if !f.defined { fail SyntaxError { line: f.line, problem: NotAFunction, from: 0, to: 0 } }
     }
+    p.tree.global("ARGC")
+    let id = p.tree.global("ARGV")
+    p.tree.tables.push((u32.MAX, Name { id, local: false }))
     move p.tree
 }
 
