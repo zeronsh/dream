@@ -276,7 +276,11 @@ impl Cx<'_> {
             {
                 let env = TyEnv { self_ty: Some(self_ty), assoc: &assoc, ..env };
                 let t = self.lower_ty(a, env, ty, &mut Sink { diags, infer: None });
-                assoc.push((a.items[*i].name.sym, t));
+                let name = a.items[*i].name;
+                if assoc.iter().any(|x| x.0 == name.sym) {
+                    diags.push(Diag::error("E0100", name.span, format!("`{}` is defined twice in this impl", name.sym)));
+                }
+                assoc.push((name.sym, t));
             }
         }
         let env = TyEnv { self_ty: Some(self_ty), assoc: &assoc, ..env };
@@ -852,6 +856,12 @@ impl Cx<'_> {
             return fail(diags, format!("`{name}` takes {} parameters, its declaration has {}", hp.len(), w.params.len()));
         }
         for (x, y) in hp.iter().zip(&w.params) {
+            if x.name != y.name && w.params.iter().any(|p| p.name == x.name && p.name != sym::UNDERSCORE) {
+                return fail(diags, format!("`{}` is the name of another parameter in the declaration of `{name}`: arguments given by name would mean different parameters", x.name));
+            }
+            if x.default.is_some() {
+                return fail(diags, format!("the default of `{}` belongs to the declaration of `{name}`", x.name));
+            }
             if x.ty.has(flags::ERROR) || y.ty.has(flags::ERROR) {
                 continue;
             }
