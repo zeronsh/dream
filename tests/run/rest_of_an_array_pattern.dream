@@ -1,0 +1,25 @@
+fn second(text: str) -> str {
+    let [_, ..rest] = [text, "b", "c"]
+    rest[0]
+}
+
+fn last<T: Copy>(x: T, y: T) -> T {
+    if [x, y, y] is [_, ..rest] { return rest[1] }
+    x
+}
+
+fn main()
+    needs Out
+{
+    var numbers = [1, 2, 3]
+    let [_, ..kept] = numbers
+    numbers[1] = 7
+    Out.println("{kept:?} {numbers:?}")
+    match numbers {
+        [_, ..kept] => {
+            numbers[2] = 9
+            Out.println("{kept:?} {numbers:?}")
+        }
+    }
+    Out.println("{second("a")} {last(1, 2)} {last("x", "y")}")
+}

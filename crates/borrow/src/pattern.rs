@@ -53,7 +53,14 @@ impl<'a> Checker<'a> {
                     let part = self.step(&base, Step::Index(None));
                     self.bind(*x, part, by_value);
                 }
-                if rest.is_some() {
+                if rest.is_some()
+                    && let Pat { kind: PatKind::Bind { local, .. }, ty, .. } = self.b.pats[rest]
+                    && matches!(ty.kind(), TyKind::Array(..))
+                    && self.b.locals[local].kind != LocalKind::MutBorrow
+                {
+                    let part = self.step(&base, Step::Index(None));
+                    self.bind(rest, part, by_value);
+                } else if rest.is_some() {
                     self.bind_rest(rest, &base);
                 }
             }
