@@ -295,10 +295,13 @@ fn write_pending(machine: &Machine, base: u64) -> Option<()> {
     Some(())
 }
 
+fn is_of_program(sources: &SourceMap, at: Span) -> bool {
+    !at.is_none() && sources.file_of(at.lo).is_some_and(|f| !sources.file(f).module.starts_with("std."))
+}
+
 fn calls(machine: &Machine, module: &Module, sources: &SourceMap, name: &dyn Fn(Span) -> Option<String>) -> String {
     let mut out = String::new();
-    let is_shown = |at: Span| !at.is_none() && sources.file_of(at.lo).is_some_and(|f| !sources.file(f).module.starts_with("std."));
-    let mut all: Vec<_> = machine.stack().iter().filter(|s| is_shown(s.1) && Some(s.0) != module.entry).collect();
+    let mut all: Vec<_> = machine.stack().iter().filter(|s| is_of_program(sources, s.1) && Some(s.0) != module.entry).collect();
     all.dedup_by_key(|s| s.1);
     for (f, at) in all.into_iter().take(MOST_CALLS) {
         let Some(l) = sources.loc(at.lo) else { continue };
@@ -351,6 +354,7 @@ fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc
     }
     let stopped = match outcome {
         Outcome::Trapped(code, at) => {
+            let at = [at].into_iter().chain(machine.stack().iter().map(|s| s.1)).find(|at| is_of_program(sources, *at)).unwrap_or(at);
             let place = sources.loc(at.lo).map_or(String::new(), |l| format!(" at {}:{}:{}", l.file.path.display(), l.line, l.col));
             let said = if open_line.get() { String::new() } else { format!("panic: {}", reason(code)) };
             eprint!("{said}{place}\n{where_from}");

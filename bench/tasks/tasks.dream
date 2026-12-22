@@ -1,0 +1,160 @@
+use std.mail.{Answer, Letter, Mailbox, Unanswered, ask}
+use std.sync.Atomic
+use std.time.Instant
+use std.task.{Cancelled, Channel, SendError, TaskIo}
+
+const ROUNDS: usize = 2_000_000
+
+@derive(Letter)
+struct Question { number: u64, answer: Answer<u64> }
+
+struct Numbered { desk: usize, number: u64 }
+
+fn report(name: str, count: usize, start: Instant)
+    needs Out, Clock
+{
+    let nanos = Clock.now().since(start).nanos as f64
+    Out.println("{name:<28}{nanos / count as f64:>8.1} ns")
+}
+
+fn turns()
+    needs Io
+    fails Cancelled
+{
+    for _ in 0..ROUNDS { Io.yield()? }
+}
+
+fn switching()
+    needs Out, Clock, Io
+    fails Cancelled
+{
+    let start = Clock.now()
+    Io.both(|| turns()?, || turns()?)?
+    report("switch", 2 * ROUNDS, start)
+}
+
+fn spawning()
+    needs Out, Clock, Io
+    fails Cancelled
+{
+    var sum = 0usize
+    let start = Clock.now()
+    for i in 0..ROUNDS { sum += Io.wait(Io.spawn(|| i)) }
+    report("spawn and wait", ROUNDS, start)
+    assert(sum == ROUNDS * (ROUNDS - 1) / 2)
+}
+
+fn crowd()
+    needs Out, Clock, Io, Alloc
+    fails Cancelled
+{
+    let start = Clock.now()
+    for _ in 0..200 { Io.scope(|mut tasks| { for _ in 0..1000 { tasks.spawn(|| Io.yield()?) } })? }
+    report("1000 tasks at once, each", 200_000, start)
+}
+
+fn through_a_channel(name: str, capacity: usize)
+    needs Out, Clock, Io, Alloc
+    fails Cancelled, SendError
+    requires capacity > 0
+{
+    let pipe: Channel<u64> = Channel.new(capacity)
+    var sum = 0u64
+    let start = Clock.now()
+    Io.both(|| {
+        for i in 0..ROUNDS { pipe.send(i as u64)? }
+        pipe.close()
+    }, || { while pipe.receive()? is Some(x) { sum += x } })?
+    report(name, ROUNDS, start)
+    assert(sum == (ROUNDS * (ROUNDS - 1) / 2) as u64)
+}
+
+fn answering()
+    needs Out, Clock, Io, Alloc
+    fails Cancelled, SendError, Unanswered
+{
+    let box: Mailbox<Question> = Mailbox.new(8)
+    var sum = 0u64
+    let start = Clock.now()
+    Io.both(|| box.serve(|q| {
+        let Question { number, answer } = move q
+        answer.give(number + 1)
+    })?, || {
+        for i in 0..ROUNDS { sum += ask(|answer| box.send(Question { number: i as u64, move answer })?)? }
+        box.close()
+    })?
+    report("question and answer", ROUNDS, start)
+    assert(sum == (ROUNDS * (ROUNDS + 1) / 2) as u64)
+}
+
+fn numbered()
+    needs Out, Clock, Io, Alloc
+    fails Cancelled, SendError
+{
+    let box: Channel<Numbered> = Channel.new(8)
+    let desks: [Channel<u64>; 1] = [Channel.new(1)]
+    var sum = 0u64
+    let start = Clock.now()
+    Io.both(|| {
+        while box.receive()? is Some(q) { desks[q.desk].send(q.number + 1)? }
+    }, || {
+        for i in 0..ROUNDS {
+            box.send(Numbered { desk: 0, number: i as u64 })?
+            sum += desks[0].receive()? else { 0 }
+        }
+        box.close()
+    })?
+    report("the same with a reply channel", ROUNDS, start)
+    assert(sum == (ROUNDS * (ROUNDS + 1) / 2) as u64)
+}
+
+fn between_threads(name: str, askers: usize)
+    needs Out, Clock, Alloc
+{
+    let box: Mailbox<Question> = Mailbox.new(64)
+    let start = Clock.now()
+    let count = 200_000
+    [0usize, 1].par_map(|who| {
+        provide Io = TaskIo.new()
+        if who == 0 {
+            box.serve(|q| {
+                let Question { number, answer } = move q
+                answer.give(number + 1)
+            }) catch { _ => {} }
+        } else {
+            Io.scope(|mut tasks| {
+                for _ in 0..askers {
+                    tasks.spawn(|| {
+                        for i in 0..count / askers {
+                            ask(|answer| box.send(Question { number: i as u64, move answer })?) catch { _ => panic("no answer") }
+                        }
+                    })
+                }
+            })
+            box.close()
+        }
+    })
+    report(name, count, start)
+}
+
+fn all()
+    needs Out, Clock, Alloc
+    fails Cancelled, SendError, Unanswered
+{
+    provide Io = TaskIo.new()
+    switching()?
+    spawning()?
+    crowd()?
+    through_a_channel("channel, 1 place", 1)?
+    through_a_channel("channel, 64 places", 64)?
+    answering()?
+    numbered()?
+}
+
+fn main()
+    needs Out, Clock, Alloc
+{
+    all() catch { _ => Out.println("cancelled") }
+    between_threads("answer, other thread, 1", 1)
+    between_threads("answer, other thread, 64", 64)
+}

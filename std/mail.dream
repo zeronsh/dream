@@ -1,5 +1,6 @@
 @trusted
 
+use std.cells.{Cell, block_of, cell_at, give_up, put_back, take_cell}
 use std.crew.{Slip, drop_in}
 use std.derive.{variant_ignored, variant_pattern}
 use std.intrinsics.{
@@ -9,129 +10,18 @@ use std.intrinsics.{
 use std.macros.{Code, Field, Type}
 use std.memory.Passes
 use std.os.IoError
-use std.rt.{map_memory, unmap_memory}
 use std.sync.{Atomic, end_turn, take_turn}
 use std.time.millis
 use std.task.{
     Cancelled, SendError, TaskIo, call_back, cells_of_loop, inbox_of_loop, is_cancelled, loop_here,
-    rest, task_here
+    rest, runs_beside_others, task_here
 }
-
-const BLOCK_BYTES: usize = 4096
-const CELL_BYTES: usize = 64
-const ALIVE: isize = 0x4000_0000_0000_0000
 
 const OPEN: u32 = 0
 const FILLING: u32 = 1
 const SETTLED: u32 = 2
 const ON_ITS_WAY: u32 = 3
 const LEFT: u32 = 4
-
-struct Block {
-    next: usize
-    returned: usize
-    debt: isize
-    left: isize
-    home: usize
-    inbox: usize
-    free: usize
-}
-
-struct Cell {
-    state: u32
-    asker: usize
-    place: usize
-    next: usize
-    slip: Slip
-}
-
-fn block_at(at: usize) -> ptr<Block> { int_to_ptr<Block>(at) }
-
-fn cell_at(at: usize) -> ptr<Cell> { int_to_ptr<Cell>(at) }
-
-fn block_of(cell: usize) -> ptr<Block> { block_at(cell & ~(BLOCK_BYTES - 1)) }
-
-fn new_block(next: usize) -> usize {
-    let at = map_memory(BLOCK_BYTES)
-    var free = 0usize
-    var cell = at + BLOCK_BYTES - CELL_BYTES
-    while cell > at {
-        addr_of(cell_at(cell).place().next).store(free)
-        free = cell
-        cell -= CELL_BYTES
-    }
-    block_at(at).store(Block {
-        next,
-        returned: 0,
-        debt: ALIVE,
-        left: 0,
-        home: loop_here(),
-        inbox: inbox_of_loop(),
-        free
-    })
-    at
-}
-
-fn reclaim(block: ptr<Block>) {
-    if atomic_peek(addr_of(block.place().returned)) == 0 { return }
-    var at = atomic_xchg(addr_of(block.place().returned), 0usize)
-    while at != 0 {
-        let next = cell_at(at).peek().next
-        put_back(at)
-        addr_of(block.place().left).store(block.peek().left - 1)
-        atomic_add(addr_of(block.place().debt), 1isize)
-        at = next
-    }
-}
-
-fn put_back(cell: usize) {
-    let block = block_of(cell)
-    addr_of(cell_at(cell).place().next).store(block.peek().free)
-    addr_of(block.place().free).store(cell)
-}
-
-fn take_cell() -> usize {
-    let first = cells_of_loop()
-    var at = first.load()
-    while at != 0 {
-        let block = block_at(at)
-        if block.peek().free == 0 { reclaim(block) }
-        if block.peek().free != 0 { break }
-        at = block.peek().next
-    }
-    if at == 0 {
-        at = new_block(first.load())
-        first.store(at)
-    }
-    let cell = block_at(at).peek().free
-    addr_of(block_at(at).place().free).store(cell_at(cell).peek().next)
-    cell
-}
-
-@internal
-pub fn close_cells(first: usize) {
-    var at = first
-    while at != 0 {
-        let block = block_at(at)
-        let next = block.peek().next
-        let rest = block.peek().left - ALIVE
-        if atomic_add(addr_of(block.place().debt), rest) + rest == 0 { unmap_memory(at, BLOCK_BYTES) }
-        at = next
-    }
-}
-
-fn give_up(cell: usize) {
-    let block = block_of(cell)
-    let returned = addr_of(block.place().returned)
-    loop {
-        let before = atomic_load(returned)
-        addr_of(cell_at(cell).place().next).store(before)
-        if atomic_cas(returned, before, cell).1 { break }
-    }
-    if atomic_add(addr_of(block.place().debt), -1isize) == 1 {
-        unmap_memory(block.address(), BLOCK_BYTES)
-    }
-}
 
 pub enum Unanswered {
     Declined
@@ -215,7 +105,7 @@ pub fn ask<T: Owned, E>(send: once fn(move Answer<T>) fails E) -> T
     Io.start()
     var value: Option<T> = None
     let place = addr_of_mut(mut value)
-    let cell = take_cell()
+    let cell = take_cell(cells_of_loop(), loop_here(), inbox_of_loop())
     let c = cell_at(cell)
     let asker = task_here()
     c.store(Cell {
@@ -402,9 +292,9 @@ impl<M: Letter> Mailbox<M> {
         Mailbox { office }
     }
     @inline
-    fn enter(self) { take_turn(addr_of(self.office.place().turn)) }
+    fn enter(self) { if runs_beside_others() { take_turn(addr_of(self.office.place().turn)) } }
     @inline
-    fn leave(self) { end_turn(addr_of(self.office.place().turn)) }
+    fn leave(self) { if runs_beside_others() { end_turn(addr_of(self.office.place().turn)) } }
     pub fn len(self) -> usize {
         self.enter()
         let len = self.office.peek().len

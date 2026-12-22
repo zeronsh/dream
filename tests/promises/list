@@ -136,6 +136,8 @@ sealed std.alloc.Arena by std/alloc.dream
 sealed std.alloc.Heap by std/alloc.dream
 sealed std.alloc.SharedArena by std/alloc.dream
 sealed std.btree.BTree by std/btree.dream, tests/run/collection_models.dream
+sealed std.cells.Block by std/cells.dream
+sealed std.cells.Cell by std/cells.dream
 sealed std.collections.Deque by tests/run/collection_models.dream
 sealed std.crew.Errand by std/crew.dream
 sealed std.crew.Inbox by std/crew.dream

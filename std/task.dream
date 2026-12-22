@@ -2,7 +2,7 @@ use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, cycle_count, fn_addr, int_to_ptr, publish, size_of, slice_ptr,
     on_arm, on_macos, stack_need, switch_stack, thread_ptr
 }
-use std.mail.close_cells
+use std.cells.close_cells
 use std.os.IoError
 use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, close_inbox, errand_at, falls_asleep, has_bell, nap,
@@ -602,7 +602,10 @@ fn restore_scratch(at: usize) {
         if size > 0 {
             int_to_ptr<u8>(f.peek().scratch_start[i])
                 .copy_from(int_to_ptr<u8>(f.peek().kept[i]), size)
-            if size > LARGEST_KEPT { unmap_memory(f.peek().kept[i], size) }
+            if size > LARGEST_KEPT {
+                unmap_memory(f.peek().kept[i], size)
+                addr_of(f.place().kept_size).cast<usize>().add(i).store(0)
+            }
         }
     }
 }
@@ -654,12 +657,12 @@ pub fn works_alone() -> bool {
     let at = thread_ptr().add(LOOP_WORD).load()
     if at == 0 { return true }
     let l = int_to_ptr<Loop>(at)
-    l.peek().others == 0 && l.peek().timers == 0 && !is_cancelled() ||
-        runs_beside_others()
+    l.peek().others == 0 && l.peek().timers == 0 && !is_cancelled() || runs_beside_others()
 }
 
+@internal
 @inline
-fn runs_beside_others() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
+pub fn runs_beside_others() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
 
 @internal
 @noinline
@@ -992,7 +995,20 @@ fn hand_over(outcome: usize) {
     addr_of(f.place().outcome).store(outcome)
     addr_of(f.place().finished).store(1)
     if f.peek().waiter != 0 { active_loop().change(|mut s| s.wake(f.peek().waiter)) }
-    while f.peek().finished == 1 { suspend() }
+    loop { suspend() }
+}
+
+fn retire(at: usize) {
+    let f = fiber_at(at)
+    let l = int_to_ptr<Loop>(f.peek().home)
+    unlink(at)
+    addr_of(l.place().others).store(l.peek().others - 1)
+    for i in 0..2usize {
+        drop_kept(f, i)
+        let size = f.peek().kept_size[i]
+        if size > LARGEST_KEPT { unmap_memory(f.peek().kept[i], size) }
+    }
+    l.change(|mut s| s.free_stack(f.peek().memory, f.peek().class))
 }
 
 fn stop_if_cancelled()
@@ -1384,8 +1400,7 @@ pub service Io {
             suspend()
         }
         let outcome = int_to_ptr<Result<T, E>>(f.peek().outcome).load()
-        addr_of(f.place().finished).store(2)
-        active_loop().change(|mut s| s.wake(at))
+        retire(at)
         match move outcome {
             Ok(x) => move x
             Err(e) => fail e
@@ -1878,6 +1893,18 @@ test "a spawned task runs beside its parent and hands over its result" {
     expect name == "dream"
     let text = Io.wait(move task)?
     expect text == "dream 3" && count == 3
+}
+
+test "a task that ended before it is waited for leaves its memory to the next" {
+    provide Io = TaskIo.new()
+    var sum = 0usize
+    let first = Io.wait(Io.spawn(|| current()))
+    for i in 0..10_000usize {
+        let task = Io.spawn(|| current())
+        if i % 3 == 0 { Io.yield()? }
+        if Io.wait(move task) == first { sum += 1 }
+    }
+    expect sum == 10_000
 }
 
 test "tasks can be waited for in any order, finished or not" {
