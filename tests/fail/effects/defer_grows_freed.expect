@@ -9,7 +9,7 @@ error[E0502]: `w` points into memory that no longer exists
   |     --------- `the block's memory` ends with this block
   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
 
-error[E0519]: `push` may grow or free the memory of `w`, but it belongs to a service
+error[E0519]: `push` may grow or free the memory of `w`, but it is from another `Alloc`
  --> tests/fail/effects/defer_grows_freed.dream:5:11
   |
 5 |     defer w.push(3)

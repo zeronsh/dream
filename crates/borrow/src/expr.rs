@@ -489,6 +489,9 @@ impl<'a> Checker<'a> {
                     self.check_provided_storage(service, value, val.home);
                 }
                 self.declare(handler, Cell { val, ..Cell::default() });
+                if matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&dream_base::sym::ALLOC) == Some(&d)) && !self.alloc_handlers.contains(&handler) {
+                    self.alloc_handlers.push(handler);
+                }
                 self.provides.push((service, handler));
             }
             StmtKind::Defer(e) => self.defers.push(Deferred { what: Late::Run(e), provided: self.provides.len() as u32 }),

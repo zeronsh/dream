@@ -295,6 +295,10 @@ impl Builder<'_> {
                 })
             })
     }
+    pub fn calls_handlers(&mut self, ret: Ty, needs: &[Ty]) -> bool {
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        needs.iter().any(|s| !matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) && self.props.of(self.p, ret) & props::ITERATOR != 0
+    }
     pub fn hands_out(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
         let Some(sv) = self.p.services.get(&d) else { return true };
@@ -553,6 +557,9 @@ impl Builder<'_> {
             let each = self.shape(&cx, t);
             item = sink(&each, None, if each.explicit & VIEWS != 0 { self.unable(sig, generics, t) } else { [0; 3] }, true);
             result = [all & REGIONS, all, item[0] | item[1] | item[2]];
+        }
+        if self.calls_handlers(sig.ret, sig.services) {
+            result = result.map(|s| s | SERVICES);
         }
         let mut callbacks = Vec::with_capacity(n);
         for ft in &fn_types {

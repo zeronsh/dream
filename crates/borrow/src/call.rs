@@ -673,6 +673,13 @@ impl<'a> Checker<'a> {
             ok = self.mask(items, t);
         }
         ok = self.only_what_fits(ok, t);
+        if (Builder { p: self.p, props: &mut self.s.props }).calls_handlers(t, needs) {
+            let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+            for s in needs.iter().filter(|s| !matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) {
+                let views = self.service_views(s.subst(targs));
+                ok.top = self.union(ok.top, views);
+            }
+        }
         let mut err = thrown;
         if fails_with_views {
             let mut v = self.gather_all(&contract.error, fails, &site, contract.places_as_views);

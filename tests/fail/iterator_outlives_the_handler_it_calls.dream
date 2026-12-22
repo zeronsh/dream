@@ -1,0 +1,90 @@
+service Tell { fn tell(n: i64) }
+struct Kept { log: Vec<i64>, name: i64 }
+
+impl Tell for Kept {
+    fn tell(mut self, n: i64) { self.log[0] += n * self.name }
+}
+
+fn told(n: i64) -> Iter<i64>
+    needs Tell
+{
+    for x in 0..n { Tell.tell(x); yield x }
+}
+
+fn one(n: i64) -> Iter<i64>
+    needs Tell
+{
+    (0..n).iter().flat_map(|a| told(a))
+}
+
+fn open(n: i64) -> Iter<i64>
+    needs Tell
+{
+    defer Tell.tell(1000)
+    for x in 0..n { yield x }
+}
+
+fn asked_later() -> i64
+    needs Alloc, Tell
+{
+    var a = told(3)
+    {
+        provide Tell = Kept { log: [1, 1, 2], name: 7 }
+        a = told(5)
+        _ = a.next()
+    }
+    a.next() else { 0 }
+}
+
+fn inside_adapters() -> i64
+    needs Alloc, Tell
+{
+    var a = told(3).map(|x| x + 1)
+    var b = one(3)
+    {
+        provide Tell = Kept { log: [1, 1, 2], name: 7 }
+        a = told(5).map(|x| x + 1)
+        b = one(5)
+    }
+    let x = a.next() else { 0 }
+    x + (b.next() else { 0 })
+}
+
+fn left_open() -> i64
+    needs Alloc, Tell
+{
+    var a = open(3)
+    var r = 0
+    for k in 0..3i64 {
+        provide Tell = Kept { log: [k, 1, 2], name: 7 }
+        a = open(5)
+        r += a.next() else { 0 }
+    }
+    r
+}
+
+fn returned() -> Iter<i64>
+    needs Alloc
+{
+    provide Tell = Kept { log: [1, 1, 2], name: 7 }
+    told(5)
+}
+
+struct Lent { log: mut Vec<i64> }
+
+impl Tell for Lent {
+    fn tell(mut self, n: i64) { self.log[0] += n }
+}
+
+fn what_the_handler_borrows() -> i64
+    needs Alloc
+{
+    var v: Vec<i64> = [1, 2]
+    provide Tell = Lent { log: mut v }
+    var b = told(3)
+    _ = b.next()
+    v.push(3)
+    b.next() else { 0 }
+}
+
+fn main() {}

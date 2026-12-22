@@ -128,8 +128,13 @@ impl<'a> Checker<'a> {
             }
             Some(Token::Region { handler }) => {
                 let l = &self.b.locals[*handler];
-                d = d.label(l.span, "the memory belongs to this `provide` block");
-                "the block's memory".to_string()
+                if self.is_alloc_handler(*handler) {
+                    d = d.label(l.span, "the memory belongs to this `provide` block");
+                    "the block's memory".to_string()
+                } else {
+                    d = d.label(l.span, "this handler serves only its `provide` block");
+                    "the handler".to_string()
+                }
             }
             Some(Token::Param { local, .. }) => self.root_text(local.0),
             Some(Token::Caller { .. }) => "it".to_string(),
@@ -150,6 +155,7 @@ impl<'a> Checker<'a> {
     }
     fn remedy(&self, ev: Event, d: Diag) -> Diag {
         match (ev.death, self.s.tokens.all.get(ev.token as usize)) {
+            (Death::ScopeEnd, Some(Token::Region { handler })) if !self.is_alloc_handler(*handler) => d.note("what needs the handler, or holds memory of it, has to end inside the block"),
             (Death::ScopeEnd, Some(Token::Region { .. })) => d.note("allocate it outside the block, or copy it with an outer `Alloc` before the block ends"),
             (Death::ScopeEnd, _) => d.note("declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)"),
             (Death::StatementEnd, _) => d.note("bind the text with `let` first, or store it with `.to_string()`"),
@@ -247,6 +253,9 @@ impl<'a> Checker<'a> {
                     d = d.label(site, "borrowed here");
                 }
                 d.note("hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)")
+            }
+            Token::Region { handler } if !self.is_alloc_handler(handler) => {
+                Diag::error("E0504", span, format!("{what} needs a handler that ends with this `provide` block")).label(self.b.locals[handler].span, "the handler comes from here").note("let the caller provide the service (add it to `needs`), or collect the result inside the block")
             }
             Token::Region { handler } => {
                 Diag::error("E0504", span, format!("{what} uses memory that is freed when this `provide` block ends")).label(self.b.locals[handler].span, "the block's memory comes from here").note("let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory")
@@ -440,8 +449,7 @@ impl<'a> Checker<'a> {
         }
     }
     fn is_alloc_handler(&self, h: LocalId) -> bool {
-        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
-        self.provides.iter().any(|(s, l)| *l == h && matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc))
+        self.alloc_handlers.contains(&h)
     }
     fn label_regions(&mut self, mut d: Diag, foreign: u32) -> Diag {
         let here = self.alloc_region();

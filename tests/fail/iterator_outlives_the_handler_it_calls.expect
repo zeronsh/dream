@@ -1,0 +1,74 @@
+error[E0502]: `a` points into memory that no longer exists
+  --> tests/fail/iterator_outlives_the_handler_it_calls.dream:36:5
+   |
+32 |         provide Tell = Kept { log: [1, 1, 2], name: 7 }
+   |                        -------------------------------- this handler serves only its `provide` block
+33 |         a = told(5)
+34 |         _ = a.next()
+   |             -------- `the handler` ends with this block
+35 |     }
+36 |     a.next() else { 0 }
+   |     ^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: `a` points into memory that no longer exists
+  --> tests/fail/iterator_outlives_the_handler_it_calls.dream:49:13
+   |
+45 |         provide Tell = Kept { log: [1, 1, 2], name: 7 }
+   |                        -------------------------------- this handler serves only its `provide` block
+46 |         a = told(5).map(|x| x + 1)
+47 |         b = one(5)
+   |         ---------- `the handler` ends with this block
+48 |     }
+49 |     let x = a.next() else { 0 }
+   |             ^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: `b` points into memory that no longer exists
+  --> tests/fail/iterator_outlives_the_handler_it_calls.dream:50:10
+   |
+45 |         provide Tell = Kept { log: [1, 1, 2], name: 7 }
+   |                        -------------------------------- this handler serves only its `provide` block
+46 |         a = told(5).map(|x| x + 1)
+47 |         b = one(5)
+   |         ---------- `the handler` ends with this block
+...
+50 |     x + (b.next() else { 0 })
+   |          ^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: what this iterator borrows ends before the iterator does
+  --> tests/fail/iterator_outlives_the_handler_it_calls.dream:61:9
+   |
+56 |     var a = open(3)
+   |         - a `defer` in it runs when it is left, and reads what it borrows
+...
+59 |         provide Tell = Kept { log: [k, 1, 2], name: 7 }
+   |                        -------------------------------- this handler serves only its `provide` block
+60 |         a = open(5)
+61 |         r += a.next() else { 0 }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^ `the handler` ends with this block
+   = change it after the loop, or run the iterator to its end first
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/iterator_outlives_the_handler_it_calls.dream:70:5
+   |
+69 |     provide Tell = Kept { log: [1, 1, 2], name: 7 }
+   |                    -------------------------------- the handler comes from here
+70 |     told(5)
+   |     ^^^^^^^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+error[E0502]: `b` points into something that has changed
+  --> tests/fail/iterator_outlives_the_handler_it_calls.dream:87:5
+   |
+83 |     provide Tell = Lent { log: mut v }
+   |                                    - `b` borrows `v` exclusively here
+...
+86 |     v.push(3)
+   |     - `push` may change `v` here
+87 |     b.next() else { 0 }
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+6 errors; `dream explain E0502` tells more
