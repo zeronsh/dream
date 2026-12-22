@@ -314,7 +314,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return self.two(l, a, b);
             }
             I::Publish => {
-                self.b.emit(Inst::Fence(Order::Release));
+                self.b.emit(Inst::Fence(Order::Relaxed));
                 return Self::unit();
             }
             I::Fence => {

@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr,
-    fn_addr, int_to_ptr, publish, slice_ptr, thread_ptr
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
+    call_addr, fn_addr, int_to_ptr, publish, slice_ptr, thread_ptr
 }
 use std.option.Option
 use std.rt.{cpu_count, map_memory, unmap_memory}
@@ -297,4 +297,80 @@ test "a loop inside a loop waits for its own pieces only" {
         })
         for x in 0..64usize { expect sums[x] == (x + round) * (x + round + 1) / 2 }
     }
+}
+
+fn wait_a_while(turns: usize) {
+    var x = turns
+    for _ in 0..turns { x = black_box(x) }
+}
+
+fn exercise_pool(rounds: usize, seed: usize) {
+    var state = seed
+    for round in 0..rounds {
+        provide Alloc = SharedArena.new()
+        state = state *% 0x5851_f42d_4c95_7f2d +% 0x1405_7b7e_f767_814f
+        let count = (state >> 40) % 300 + 1
+        let numbers = (0..count).map(|i| i +% round).collect()
+        let doubled = numbers.par_map(|x| {
+            let text = "{x}"
+            (x * 2, text.len)
+        })
+        for i in 0..count {
+            let x = i + round
+            expect doubled[i].0 == x * 2 && doubled[i].1 == "{x}".len
+        }
+        wait_a_while((state >> 50) % 9000)
+    }
+}
+
+test "a pool that is used again and again loses no piece and no wake-up" { exercise_pool(400, 1) }
+
+struct Mailbox {
+    turn: u32
+    ended: u32
+    letters: [u64; 14]
+    rounds: usize
+}
+
+fn answer(at: usize) -> usize {
+    let box = int_to_ptr<Mailbox>(at)
+    let turn = addr_of(box.place().turn)
+    let letters = addr_of(box.place().letters).cast<u64>()
+    for round in 0..box.peek().rounds {
+        let mine = 2 * round as u32 + 1
+        while atomic_load(turn) != mine { futex_wait(turn, mine -% 1) }
+        for i in 0..14usize { letters.add(i).store(letters.add(i).load() +% i as u64 +% 1) }
+        atomic_store(turn, mine +% 1)
+        futex_wake(turn, 1)
+    }
+    let ended = addr_of(box.place().ended)
+    atomic_store(ended, 1u32)
+    futex_wake(ended, 1)
+    0
+}
+
+fn exercise_mailbox(rounds: usize) {
+    var memory = Mailbox { turn: 0, ended: 0, letters: [0; 14], rounds }
+    let box = addr_of_mut(mut memory)
+    let turn = addr_of(box.place().turn)
+    let letters = addr_of(box.place().letters).cast<u64>()
+    expect start_thread(fn_addr(answer), box.address())
+    var wrong = 0
+    for round in 0..rounds {
+        for i in 0..14usize { letters.add(i).store((round * 31 + i) as u64) }
+        let theirs = 2 * round as u32 + 1
+        atomic_store(turn, theirs)
+        futex_wake(turn, 1)
+        while atomic_load(turn) == theirs { futex_wait(turn, theirs) }
+        for i in 0..14usize {
+            if letters.add(i).load() != (round * 31 + 2 * i + 1) as u64 { wrong += 1 }
+        }
+    }
+    expect wrong == 0
+    let ended = addr_of(box.place().ended)
+    while atomic_load(ended) == 0 { futex_wait(ended, 0) }
+}
+
+test "what one thread writes before it hands over is what the other one reads" {
+    exercise_mailbox(3000)
 }
