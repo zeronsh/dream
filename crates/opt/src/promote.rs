@@ -162,6 +162,10 @@ impl Promoter<'_> {
                         self.range(x, 0, u32::MAX, true);
                         self.range(y, 0, u32::MAX, true);
                     }
+                    Inst::Valid(p, _) if self.at(p) != Origin::Other => {
+                        let i = self.f.blocks[b].insts[k];
+                        self.f.insts[i].op = Inst::Nop;
+                    }
                     op => {
                         let mut used = [Value::NONE; 8];
                         let mut n = 0;
