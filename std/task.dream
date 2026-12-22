@@ -170,6 +170,20 @@ fn push_front(q: ptr<Queue>, at: usize) {
     addr_of(q.place().first).store(at)
 }
 
+fn take_first(q: ptr<Queue>) -> usize {
+    let at = q.peek().first
+    let f = fiber_at(at)
+    let next = f.peek().next
+    addr_of(f.place().queue).store(0)
+    addr_of(q.place().first).store(next)
+    if next == 0 {
+        addr_of(q.place().last).store(0)
+    } else {
+        addr_of(fiber_at(next).place().previous).store(0)
+    }
+    at
+}
+
 fn unlink(at: usize) {
     let f = fiber_at(at)
     let queue = f.peek().queue
@@ -299,6 +313,13 @@ impl Loop {
             self.drop_timer(self.timers)
             if depth != NOT_CUT { self.cut(fiber, depth) }
             if self.is_waiting(fiber) { self.wake(fiber) }
+        }
+    }
+    @noinline
+    fn wait_for_work(mut self) {
+        while self.ready.first == 0 && self.later.first == 0 {
+            self.poll()
+            self.looked_at = cycle_count()
         }
     }
     fn poll(mut self) {
@@ -640,16 +661,15 @@ fn next_ready(l: ptr<Loop>) -> usize {
         } else if me.inbox != 0 {
             me.collect()
         }
-        while me.ready.first == 0 && me.later.first == 0 {
-            me.poll()
-            me.looked_at = cycle_count()
-        }
+        if me.ready.first == 0 && me.later.first == 0 { me.wait_for_work() }
         if me.dice != 0 { return me.pick() }
-        let urgent = me.ready.first != 0 && (me.later.first == 0 || me.streak < LONGEST_STREAK)
-        me.streak = if urgent { me.streak + 1 } else { 0 }
-        let next = if urgent { me.ready.first } else { me.later.first }
-        unlink(next)
-        next
+        if me.later.first == 0 { return take_first(addr_of_mut(mut me.ready)) }
+        if me.ready.first != 0 && me.streak < LONGEST_STREAK {
+            me.streak += 1
+            return take_first(addr_of_mut(mut me.ready))
+        }
+        me.streak = 0
+        take_first(addr_of_mut(mut me.later))
     })
 }
 
@@ -2087,4 +2107,13 @@ test "operations that never wait take one turn for each of a task that gives way
     )?
     expect operations >= 19
     expect operations <= 21
+}
+
+test "the turns of a task that nobody interrupts are not counted" {
+    provide Io = TaskIo.with_fake_time()
+    Io.start()
+    active_loop().change(|mut s| s.streak = u32.MAX)
+    let one = Channel<bool>.new(1)
+    Io.both(|| for _ in 0..100 { one.send(true)? }, || for _ in 0..100 { one.receive()? })?
+    Io.both(|| Io.yield()?, || for _ in 0..100 { Io.yield()? })?
 }
