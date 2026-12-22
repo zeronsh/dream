@@ -707,6 +707,13 @@ impl Isel<'_, X64> {
         let (w, sb) = (self.width(ty), ty.scalar_bytes());
         let constant = |s: &Self, v: Value| constant_mask(s.f, v).is_some();
         let (a, b) = if o.commutative() && self.is_mask(a) && !self.is_mask(b) { (b, a) } else { (a, b) };
+        if o == BinOp::Sub && self.is_zero(a) && self.is_mask(b) && !constant(self, b) {
+            let d = self.reg(r);
+            let k = self.mask(b);
+            let one = self.splat_bytes(&1u64.to_le_bytes()[..sb as usize], w);
+            self.blend_by(sb, w, d, k, None, Src::R(one));
+            return true;
+        }
         if self.is_mask(a) || !self.is_mask(b) || constant(self, b) {
             return false;
         }

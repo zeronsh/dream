@@ -214,7 +214,7 @@ where
                     }
                 });
                 match *op {
-                    Inst::Load(_, p, ..) | Inst::Store(_, p, ..) | Inst::AtomicLoad(_, p, _) | Inst::AtomicStore(_, p, _) | Inst::AtomicRmw(_, p, ..) | Inst::Prefetch(p) => addr_uses[p.0 as usize] += 1,
+                    Inst::Load(_, p, ..) | Inst::Store(_, p, ..) | Inst::MaskLoad(_, _, p, ..) | Inst::MaskStore(_, _, p, ..) | Inst::AtomicLoad(_, p, _) | Inst::AtomicStore(_, p, _) | Inst::AtomicRmw(_, p, ..) | Inst::Prefetch(p) => addr_uses[p.0 as usize] += 1,
                     Inst::Addr { .. } => addrs.push(i),
                     _ => {}
                 }
