@@ -236,7 +236,7 @@ impl Machine for X64 {
         use Op::*;
         match i.op {
             Alu | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
-            Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack => true,
+            Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence => true,
             Bmi3 => i.vop == vop::ANDN,
             BmiShift => matches!(i.vop, vop::BZHI | vop::BEXTR),
             _ => false,
