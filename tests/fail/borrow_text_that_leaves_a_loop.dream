@@ -1,0 +1,40 @@
+fn both(a: str, b: str) -> usize { a.len + b.len }
+
+fn same(a: str) -> str { a }
+
+fn kept(n: usize) -> usize {
+    var last = ""
+    var i = 0usize
+    loop {
+        i += 1
+        let v = both("{i}", {
+            if i > n { break }
+            last = same("{i}!")
+            last
+        })
+        if v > 9 { break }
+    }
+    last.len
+}
+
+fn handed(n: usize) -> usize {
+    let text = loop {
+        let v = both("{n}", if n > 3 { break same("{n}?") } else { "a" })
+        if v > 9 { break "b" }
+    }
+    text.len
+}
+
+fn returned(n: usize) -> usize {
+    let f = || both("{n}", if n > 3 { return same("{n}?").len } else { "a" })
+    let g = || {
+        let v = both("{n}", if n > 3 { return same("{n}?") } else { "a" })
+        if v > 9 { "c" } else { "b" }
+    }
+    f() + g().len
+}
+
+fn main() {
+    let a = kept(2) + handed(4) + returned(4)
+    assert a > 0
+}

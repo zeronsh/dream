@@ -1,0 +1,44 @@
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/borrow_text_that_leaves_a_loop.dream:13:13
+   |
+12 |             last = same("{i}!")
+   |             -------------------
+   |             |           |
+   |             |           `last` points into `this temporary value` since here
+   |             the interpolated text is freed at the end of this statement
+13 |             last
+   |             ^^^^
+   = bind the text with `let` first, or store it with `.to_string()`
+
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/borrow_text_that_leaves_a_loop.dream:17:5
+   |
+12 |             last = same("{i}!")
+   |             -------------------
+   |             |           |
+   |             |           `last` points into `this temporary value` since here
+   |             the interpolated text is freed at the end of this statement
+...
+17 |     last.len
+   |     ^^^^
+   = bind the text with `let` first, or store it with `.to_string()`
+
+error[E0504]: the loop would point into `this temporary value`, which ends here
+  --> tests/fail/borrow_text_that_leaves_a_loop.dream:22:40
+   |
+22 |         let v = both("{n}", if n > 3 { break same("{n}?") } else { "a" })
+   |                                        ^^^^^^^^^^^^^^^^^^
+   |                                                   |
+   |                                                   borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the closure's result would point into `this temporary value`, which ends here
+  --> tests/fail/borrow_text_that_leaves_a_loop.dream:31:47
+   |
+31 |         let v = both("{n}", if n > 3 { return same("{n}?") } else { "a" })
+   |                                               ^^^^^^^^^^^^
+   |                                                    |
+   |                                                    borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+4 errors; `dream explain E0502` tells more

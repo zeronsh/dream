@@ -1,0 +1,54 @@
+use std.io.Out
+
+fn both(a: str, b: usize) -> usize { a.len + b }
+
+fn odd(n: usize) -> usize
+    fails Odd
+{
+    if n % 2 == 1 { fail Odd(n) }
+    n
+}
+
+struct Odd(usize)
+
+fn counted() -> usize
+    needs Out
+{
+    var n = 0usize
+    loop {
+        n += 1
+        let v = both("{n}!", {
+            if n == 2 { continue }
+            if n > 4 { break }
+            n
+        })
+        Out.println("{v}")
+    }
+    n
+}
+
+fn tried(xs: [usize]) -> usize
+    needs Out
+{
+    var sum = 0usize
+    for x in xs {
+        let f = || both("{x}{x}", odd(x)?)
+        let g = || both("{x}", if x > 7 { return 1 } else { x })
+        sum += (f() else { 100 }) + g()
+    }
+    sum
+}
+
+fn found(xs: [usize], text: str) -> usize {
+    both("{text}{xs.len}", loop {
+        break both("{text}?", if xs.len > 2 { break 7 } else { xs.len })
+    })
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{counted()}")
+    Out.println("{tried([2, 3, 8])}")
+    Out.println("{found([1], "ab")} {found([1, 2, 3], "ab")}")
+}

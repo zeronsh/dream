@@ -731,6 +731,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn free_text_left(&mut self, from: usize, span: Span) {
+        let floor = std::mem::replace(&mut self.floor, self.pending.len());
+        self.free_text(from, span);
+        self.floor = floor;
+    }
+
     pub fn leave_branch(&mut self, m: Mark, before: bool) -> Option<Delta> {
         let d = self.reach.then(|| self.s.state.capture(m));
         self.s.state.undo(m);
@@ -807,7 +813,7 @@ impl<'a> Checker<'a> {
         if let Some(v) = value {
             self.check_break_value(v, scope, self.loops[i].scratch as usize, span);
         }
-        self.free_text(self.loops[i].scratch as usize, span);
+        self.free_text_left(self.loops[i].scratch as usize, span);
         let d = self.s.state.capture(mark);
         let l = &mut self.loops[i];
         match value {
@@ -1155,7 +1161,7 @@ impl<'a> Checker<'a> {
                 let v = self.without_copied_numbers(v, e);
                 self.check_closure_exit(v, e, failing);
                 self.leave_scopes(scope, pending, (v, e), true, span);
-                self.free_text(text, span);
+                self.free_text_left(text, span);
                 self.check_filled_params(span);
                 self.note_filled_params();
                 let d = self.s.state.capture(mark);
