@@ -3,6 +3,7 @@ use modules.{Loader, reason}
 use paths.wrong
 use print.{COMPACT, Format, write}
 use resolve.Special
+use marks.Depth
 use scan.{FULL, NOTHING, OMIT, Scanner}
 use std.mem.take
 use std.os.File
@@ -53,6 +54,8 @@ pub struct Host {
     loose: usize = 0
     step: usize = 65536
     lines: usize = 0
+    told_at: usize = usize.MAX
+    told_lines: usize = 0
     starts_line: bool = true
     is_slurped: bool = false
     slurped: u64 = ABSENT
@@ -140,6 +143,7 @@ impl Host {
                     Err(Short) => {
                         if !self.at_end {
                             self.more(mut h, is_inside)
+                            if h.window.len - self.parser.at > CHUNK { self.whole(mut h, is_inside) }
                             continue
                         }
                     }
@@ -220,6 +224,15 @@ impl Host {
         if !self.fill(mut h) { self.at_end = true }
     }
 
+    fn whole(mut self, mut h: Heap, is_inside: bool)
+        needs Alloc, Fs, In, Err
+    {
+        let first = h.window[self.parser.at..].iter().find(|b| b > 32) else { return }
+        if first != b'\{' && first != b'[' { return }
+        var depth = Depth {}
+        while !self.at_end && !depth.is_whole(h.window[self.parser.at..]) { self.more(mut h, is_inside) }
+    }
+
     fn find_place(mut self, h: Heap) {
         let at = self.parser.at
         self.parser.line = self.lines + 1 - h.window[at..].count(b'\n')
@@ -248,7 +261,9 @@ impl Host {
             h.window.truncate(used + n)
             if n > 0 {
                 self.step = if n >= self.step / 2 { CHUNK } else { max(n * 2, 4096) }
-                self.lines += h.window[used..].count(b'\n')
+                let more = h.window[used..].count(b'\n')
+                self.lines += more
+                self.told_lines += more
                 return true
             }
             if !self.open() { return false }
@@ -293,6 +308,7 @@ impl Host {
         self.column = if h.window[..at].rfind(b'\n') is Some(n) { at - n - 1 } else { self.column + at }
         h.window.drain_front(at)
         h.shift += at
+        self.told_at = if self.told_at >= at && self.told_at != usize.MAX { self.told_at - at } else { usize.MAX }
         self.parser.at -= at
     }
 
@@ -416,16 +432,22 @@ impl Host {
         if self.files.is_empty || self.next_file == 0 { "<stdin>" } else { self.files[self.next_file - 1] }
     }
 
+    fn lines_after(mut self, h: Heap, at: usize) -> usize {
+        self.told_lines = if self.told_at <= at { self.told_lines - h.window[self.told_at..at].count(b'\n') } else { h.window[at..].count(b'\n') }
+        self.told_at = at
+        self.told_lines
+    }
+
     pub fn lines_read(mut self, mut h: Heap) -> usize
         needs Alloc, Fs, In, Err
     {
         if self.lines == 0 && h.window.is_empty { return 0 }
         let at = min(self.parser.at, h.window.len)
-        if at > 0 && h.window[at - 1] == b'\n' || at == 0 && self.starts_line { return self.lines - h.window[at..].count(b'\n') }
+        if at > 0 && h.window[at - 1] == b'\n' || at == 0 && self.starts_line { return self.lines - self.lines_after(h, at) }
         while !h.window[at..].contains(b'\n') && h.window.len < at + 65536 && !self.at_end {
             if !self.fill(mut h) { self.at_end = true }
         }
-        let rest = h.window[at..].count(b'\n')
+        let rest = self.lines_after(h, at)
         self.lines - rest + (rest > 0) as usize
     }
 

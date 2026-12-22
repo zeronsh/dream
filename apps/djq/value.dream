@@ -146,7 +146,7 @@ pub struct Heap {
     window: Vec<u8> = []
     shift: usize = 0
     fixed: Mark = Mark { words: 0, text: 0 }
-    limit: usize = 1 << 18
+    limit: usize = 1 << 19
     text_limit: usize = 1 << 22
     refers: bool = false
     wants_room: bool = false

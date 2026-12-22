@@ -210,7 +210,7 @@ impl Collector {
     {
         let Collector { words, .. } = move self
         h.words = move words
-        h.limit = (1 << 18) + h.words.len * 4
+        h.limit = (1 << 19) + h.words.len * 4
         h.text_limit = (1 << 22) + h.text.len * 2
         h.refers = false
         h.shift = 0

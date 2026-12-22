@@ -1,5 +1,6 @@
 use std.simd.scan
 use std.str.decode_char
+use marks.{WIDE, Walk}
 use number.write_f64
 use value.{tag, TAG_RAW, CANONICAL_NAN, FALSE, Heap, NULL, TRUE, is_array, is_plain, is_text, is_number}
 
@@ -148,8 +149,6 @@ pub fn write_number(mut out: Vec<u8>, h: Heap, v: u64)
     if is_plain(v) { write_f64(mut out, f64.from_bits(v)) } else { out.extend(h.bytes(h.literal_text(v))) }
 }
 
-const WIDE: usize = 32
-
 @inline
 fn copied(mut out: [u8], to: usize, t: [u8], from: usize, n: usize) {
     if n <= WIDE && t.len >= WIDE && from <= t.len - WIDE && out.len >= WIDE && to <= out.len - WIDE {
@@ -161,54 +160,53 @@ fn copied(mut out: [u8], to: usize, t: [u8], from: usize, n: usize) {
 }
 
 @inline
-fn end_of_text(t: [u8], from: usize) -> usize {
-    var at = from + 1
-    loop {
-        at = scan(t, min(at, t.len), |v| v.lanes_eq(Simd.splat(b'"')) | v.lanes_eq(Simd.splat(b'\\')), |x| x == b'"' || x == b'\\')
-        if at >= t.len { return t.len }
-        if t[at] == b'"' { return at + 1 }
-        at += 2
-    }
+fn blanks(v: Simd<u8, 32>) -> Simd<u8, 32> { v.min(Simd.splat(32)).lanes_eq(v) }
+
+@inline
+fn joints(v: Simd<u8, 32>) -> Simd<u8, 32> {
+    let folded = v | Simd.splat(0x20)
+    blanks(v) | v.lanes_eq(Simd.splat(b',')) | v.lanes_eq(Simd.splat(b':')) | folded.lanes_eq(Simd.splat(b'\{')) | folded.lanes_eq(Simd.splat(b'\}'))
 }
 
 @inline
-fn end_of_token(t: [u8], from: usize) -> usize {
-    var at = from
-    while at < t.len && t[at] > 32 && t[at] != b',' && t[at] != b']' && t[at] != b'\}' { at += 1 }
-    at
-}
+fn is_mark(b: u8) -> bool { b == b',' || b == b':' || b == b'\{' || b == b'\}' || b == b'[' || b == b']' }
 
 fn write_squeezed(mut out: Vec<u8>, t: [u8])
     needs Alloc
 {
     var to = out.len
-    out.resize(to + t.len, 0)
-    var at = 0usize
-    while at < t.len {
-        let end = scan(t, at, |v| v.lanes_eq(Simd.splat(b'"')) | v.min(Simd.splat(32)).lanes_eq(v), |x| x == b'"' || x <= 32)
-        copied(mut out, to, t, at, end - at)
-        to += end - at
-        at = end
-        if at == t.len { break }
-        if t[at] == b'"' {
-            let end = end_of_text(t, at)
-            copied(mut out, to, t, at, end - at)
-            to += end - at
-            at = end
-        } else {
-            at += 1
-            while at < t.len && t[at] <= 32 { at += 1 }
+    out.resize(to + t.len + WIDE, 0)
+    var w = Walk {}
+    while w.at < t.len {
+        var marks = w.next(t, |v| blanks(v), |b| b <= 32)
+        let end = min(w.at + WIDE, t.len)
+        var from = w.at
+        while marks != 0 {
+            let at = w.at + marks.trailing_zeros() as usize
+            marks &= marks - 1
+            copied(mut out, to, t, from, at - from)
+            to += at - from
+            from = at + 1
         }
+        copied(mut out, to, t, from, end - from)
+        to += end - from
+        w.at = end
     }
     out.truncate(to)
 }
 
 @inline
-fn lined(mut out: [u8], to: usize, f: Format, depth: u32) -> usize {
-    let n = (if f.tabs { depth } else { depth * f.indent }) as usize
+fn lined(mut out: [u8], to: usize, unit: usize, filler: u8, depth: u32) -> usize {
+    let n = depth as usize * unit
     out[to] = b'\n'
-    out[to + 1..to + 1 + n].fill(if f.tabs { b'\t' } else { b' ' })
-    to + 1 + n
+    let from = to + 1
+    if n <= WIDE && out.len >= WIDE && from <= out.len - WIDE {
+        let v: Simd<u8, 32> = Simd.splat(filler)
+        v.store(mut out[from..from + WIDE])
+    } else {
+        out[from..from + n].fill(filler)
+    }
+    from + n
 }
 
 fn write_raw(mut out: Vec<u8>, t: [u8], f: Format, depth: u32, is_spaced: bool)
@@ -217,59 +215,59 @@ fn write_raw(mut out: Vec<u8>, t: [u8], f: Format, depth: u32, is_spaced: bool)
     if !f.pretty && !is_spaced || t[0] == b'"' { return out.extend(t) }
     if !f.pretty { return write_squeezed(mut out, t) }
     var deep = depth
-    var at = 0usize
     var to = out.len
     let unit = if f.tabs { 1 } else { f.indent as usize }
-    out.resize(to + t.len + t.len / 2 + 64, 0)
-    while at < t.len {
-        let b = t[at]
-        if out.len - to < (deep as usize + 1) * unit + 4 { out.resize(out.len + max(t.len, (deep as usize + 1) * unit + 64), 0) }
-        match b {
-            b'\{' | b'[' => {
-                out[to] = b
-                to += 1
-                at += 1
-                while at < t.len && t[at] <= 32 { at += 1 }
-                if at < t.len && (t[at] == b'\}' || t[at] == b']') {
-                    out[to] = t[at]
-                    to += 1
-                    at += 1
-                } else {
-                    deep += 1
-                    to = lined(mut out, to, f, deep)
-                }
-            }
-            b'\}' | b']' => {
-                deep -= 1
-                to = lined(mut out, to, f, deep)
-                out[to] = b
-                to += 1
-                at += 1
-            }
-            b',' => {
-                out[to] = b
-                to = lined(mut out, to + 1, f, deep)
-                at += 1
-            }
-            b':' => {
+    let filler = if f.tabs { b'\t' } else { b' ' }
+    out.resize(to + t.len + t.len / 2 + 128, 0)
+    var w = Walk {}
+    var from = 0usize
+    while w.at < t.len {
+        var marks = w.next(t, |v| joints(v), |b| b <= 32 || is_mark(b))
+        let end = min(w.at + WIDE, t.len)
+        while marks != 0 {
+            let at = w.at + marks.trailing_zeros() as usize
+            marks &= marks - 1
+            if at < from { continue }
+            let room = (deep as usize + 1) * unit + 2 * WIDE
+            if out.len - to < room { out.resize(out.len + t.len + room, 0) }
+            copied(mut out, to, t, from, at - from)
+            to += at - from
+            from = at + 1
+            let b = t[at]
+            if b <= 32 { continue }
+            if b == b':' {
                 out[to] = b
                 out[to + 1] = b' '
                 to += 2
-                at += 1
-            }
-            _ => {
-                if b <= 32 {
-                    at += 1
-                    continue
+            } else if b == b',' {
+                out[to] = b
+                to = lined(mut out, to + 1, unit, filler, deep)
+            } else if b == b'\}' || b == b']' {
+                deep -= 1
+                to = lined(mut out, to, unit, filler, deep)
+                out[to] = b
+                to += 1
+            } else {
+                out[to] = b
+                to += 1
+                while from < t.len && t[from] <= 32 { from += 1 }
+                if from < t.len && (t[from] == b'\}' || t[from] == b']') {
+                    out[to] = t[from]
+                    to += 1
+                    from += 1
+                } else {
+                    deep += 1
+                    to = lined(mut out, to, unit, filler, deep)
                 }
-                let end = if b == b'"' { end_of_text(t, at) } else { end_of_token(t, at) }
-                let n = end - at
-                if out.len - to < n { out.resize(out.len + n + t.len, 0) }
-                copied(mut out, to, t, at, n)
-                to += n
-                at = end
             }
         }
+        if from < end {
+            if out.len - to < 2 * WIDE { out.resize(out.len + t.len + 2 * WIDE, 0) }
+            copied(mut out, to, t, from, end - from)
+            to += end - from
+            from = end
+        }
+        w.at = end
     }
     out.truncate(to)
 }

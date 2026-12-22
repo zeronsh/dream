@@ -1,0 +1,116 @@
+pub const WIDE: usize = 32
+
+pub struct Walk {
+    at: usize = 0
+    inside: bool = false
+    is_escaped: bool = false
+}
+
+@inline
+fn filled(quotes: u32) -> u32 {
+    var x = quotes
+    x ^= x << 1
+    x ^= x << 2
+    x ^= x << 4
+    x ^= x << 8
+    x ^ x << 16
+}
+
+impl Walk {
+    @inline
+    pub fn next(mut self, t: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>, single: fn(u8) -> bool) -> u32 {
+        if t.len >= WIDE && self.at <= t.len - WIDE { return self.marks(Simd.load(t[self.at..self.at + WIDE]), t, wide, single) }
+        let left = t.len - self.at
+        var last = [b'0'; WIDE]
+        last[..left].copy_from(t[self.at..])
+        self.marks(Simd.load(last[..]), t, wide, single)
+    }
+
+    @inline
+    fn marks(mut self, v: Simd<u8, 32>, t: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>, single: fn(u8) -> bool) -> u32 {
+        let quotes = v.lanes_eq(Simd.splat(b'"')).mask()
+        let slashes = v.lanes_eq(Simd.splat(b'\\')).mask()
+        if slashes != 0 || self.is_escaped { return self.careful(t, single) }
+        let inside = filled(quotes) ^ 0 -% self.inside as u32
+        self.inside = inside >> 31 == 1
+        wide(v).mask() & ~inside
+    }
+
+    fn careful(mut self, t: [u8], single: fn(u8) -> bool) -> u32 {
+        var found = 0u32
+        for i in 0..min(WIDE, t.len - self.at) {
+            let b = t[self.at + i]
+            if self.inside {
+                if self.is_escaped {
+                    self.is_escaped = false
+                } else if b == b'\\' {
+                    self.is_escaped = true
+                } else if b == b'"' {
+                    self.inside = false
+                }
+            } else if b == b'"' {
+                self.inside = true
+            } else if single(b) {
+                found |= 1 << i as u32
+            }
+        }
+        found
+    }
+}
+
+pub struct Depth {
+    walk: Walk = Walk {}
+    depth: u32 = 0
+}
+
+impl Depth {
+    pub fn is_whole(mut self, t: [u8]) -> bool {
+        while self.walk.at < t.len {
+            let before = self
+            let from = self.walk.at
+            let marks = self.walk.next(t, |v| {
+                let folded = v | Simd.splat(0x20)
+                folded.lanes_eq(Simd.splat(b'\{')) | folded.lanes_eq(Simd.splat(b'\}'))
+            }, |b| b | 0x20 == b'\{' || b | 0x20 == b'\}')
+            self.walk.at = min(from + WIDE, t.len)
+            if self.turned(t, from, marks) { return true }
+            if from + WIDE > t.len {
+                self = before
+                return false
+            }
+        }
+        false
+    }
+
+    @inline
+    fn turned(mut self, t: [u8], from: usize, marks: u32) -> bool {
+        if from + WIDE <= t.len {
+            let v: Simd<u8, 32> = Simd.load(t[from..from + WIDE])
+            let opened = (v | Simd.splat(0x20)).lanes_eq(Simd.splat(b'\{')).mask() & marks
+            let closed = (marks & ~opened).count_ones()
+            if self.depth > closed {
+                self.depth = self.depth + opened.count_ones() - closed
+                return false
+            }
+        }
+        var left = marks
+        while left != 0 {
+            let at = from + left.trailing_zeros() as usize
+            left &= left - 1
+            if t[at] | 0x20 == b'\{' { self.depth += 1 } else { self.depth -= min(self.depth, 1) }
+            if self.depth == 0 { return true }
+        }
+        false
+    }
+}
+
+test "a document is whole when its last bracket is there" {
+    var d = Depth {}
+    var text: Vec<u8> = []
+    text.extend(b"[")
+    for _ in 0..20 { text.extend(b"\{\"a\\\"]\":[1,\"[[\"]\},") }
+    expect !d.is_whole(text)
+    expect !d.is_whole(text)
+    text.extend(b"1]")
+    expect d.is_whole(text)
+}
