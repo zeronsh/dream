@@ -414,7 +414,17 @@ impl P {
                     return self.err("expected `domain`");
                 }
                 let d = self.int()? as u32;
-                f.alias.push(d);
+                let a = f.add_alias(d);
+                if self.eat_id("class") {
+                    f.alias[a].class = self.int()? as u32;
+                }
+                if self.eat_id("depth") {
+                    f.alias[a].depth = self.int()? as u32;
+                }
+                if self.eat_id("in") {
+                    let p = self.id()?;
+                    f.alias[a].parent = p.strip_prefix('a').and_then(|n| n.parse().ok()).map_or_else(|| self.err("expected aN"), |n| Ok(AliasId(n)))?;
+                }
             } else {
                 break;
             }

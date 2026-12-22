@@ -411,19 +411,20 @@ impl<'m> Machine<'m> {
         if mem.alias.is_none() {
             return Ok(());
         }
-        let domain = f.alias[mem.alias];
         let at = self.mem.absolute(p, off);
         let log = &mut self.frames.last_mut().unwrap().alias_log;
-        let entry = mem.alias.0 << 1 | write as u32;
-        for a in at..at + len {
-            let e = log.entry((domain, a)).or_insert(entry);
-            let same = *e != MANY_READERS && *e >> 1 == mem.alias.0;
-            if same {
-                *e |= write as u32;
-            } else if write || (*e != MANY_READERS && *e & 1 != 0) {
-                return ub("alias classes violated: disjoint classes of one domain access the same memory");
-            } else {
-                *e = MANY_READERS;
+        for class in f.alias_chain(mem.alias).filter(|c| c.depth == 0) {
+            let entry = class.class << 1 | write as u32;
+            for a in at..at + len {
+                let e = log.entry((class.domain, a)).or_insert(entry);
+                let same = *e != MANY_READERS && *e >> 1 == class.class;
+                if same {
+                    *e |= write as u32;
+                } else if write || (*e != MANY_READERS && *e & 1 != 0) {
+                    return ub("alias classes violated: disjoint classes of one domain access the same memory");
+                } else {
+                    *e = MANY_READERS;
+                }
             }
         }
         Ok(())

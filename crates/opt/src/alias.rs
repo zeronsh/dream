@@ -161,7 +161,7 @@ impl<'a> Pointers<'a> {
     }
 
     pub fn may_overlap(&self, f: &Function, a: &Place, b: &Place) -> bool {
-        if a.alias != b.alias && a.alias.is_some() && b.alias.is_some() && f.alias[a.alias] == f.alias[b.alias] {
+        if f.alias_disjoint(a.alias, b.alias, 0) {
             return false;
         }
         let apart = |ao: i64, bo: i64| ao as i128 + a.size as i128 <= bo as i128 || bo as i128 + b.size as i128 <= ao as i128;

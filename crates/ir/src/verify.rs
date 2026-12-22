@@ -25,6 +25,9 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
     if f.sig.params.iter().filter(|p| p.has(Param::CTX)).count() > 1 {
         return Err("more than one ctx parameter".into());
     }
+    if f.alias.iter_enumerated().any(|(a, c)| c.parent.is_some() && c.parent >= a) {
+        return Err("an alias class must come after its parent".into());
+    }
     let cfg = Cfg::compute(f);
     if !cfg.preds[Function::ENTRY].is_empty() {
         return Err("entry block has predecessors".into());

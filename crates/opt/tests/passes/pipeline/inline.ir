@@ -1,0 +1,96 @@
+sig 0 (i64) -> i64
+
+func @twice(v0: i64) -> i64 {
+b0:
+  v1 = iconst.i64 2
+  v2 = mul v0, v1
+  ret v2
+}
+
+func @apply(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = call v0:sig0(v1)
+  v3 = call v0:sig0(v2)
+  ret v3
+}
+
+func @through_a_pointer(v0: i64) -> i64 export {
+b0:
+  v1 = funcaddr @twice
+  v2 = call @apply(v1, v0)
+  ret v2
+}
+
+func @next(v0: ptr noalias nonnull deref 16 align 8) -> i8, i64 {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  v4 = iconst.i64 1
+  v5 = add v1, v4
+  store v5, v0 + 0 align 8
+  v6 = iconst.i8 1
+  ret v6, v1
+b2:
+  v7 = iconst.i8 0
+  v8 = iconst.i64 0
+  ret v7, v8
+}
+
+func @sum_of_a_range(v0: i64, v1: i64) -> i64 export {
+  slot s0 16 align 8
+b0:
+  v2 = slotaddr s0+0
+  store v0, v2 + 0 align 8
+  store v1, v2 + 8 align 8
+  v3 = iconst.i64 0
+  jump b1(v3)
+b1(v4: i64):
+  v5, v6 = call @next(v2)
+  v7 = iconst.i8 1
+  v8 = cmp.eq v5, v7
+  br v8, b2, b3
+b2:
+  v9 = add v4, v6
+  jump b1(v9)
+b3:
+  ret v4
+}
+
+func @parse(v0: i64) -> i64 fails i32 {
+b0:
+  v1 = iconst.i64 100
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v0
+b2:
+  v3 = iconst.i32 7
+  fail v3
+}
+
+func @fallible(v0: i64) -> i64 export {
+b0:
+  invoke @parse(v0) ok b1 err b2
+b1(v1: i64):
+  ret v1
+b2(v2: i32):
+  v3 = sext.i64 v2
+  ret v3
+}
+
+func @countdown(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = cmp.eq v0, v1
+  br v2, b1, b2
+b1:
+  ret v1
+b2:
+  v3 = iconst.i64 1
+  v4 = sub v0, v3
+  v5 = call @countdown(v4)
+  ret v5
+}

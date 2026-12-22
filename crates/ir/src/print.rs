@@ -196,7 +196,17 @@ pub fn function(m: Option<&Module>, fname: &str, f: &Function) -> String {
         let _ = writeln!(o, "  slot {s} {} align {}", d.size, 1u32 << d.align_log2);
     }
     for (a, d) in f.alias.iter_enumerated() {
-        let _ = writeln!(o, "  alias {a} domain {d}");
+        let _ = write!(o, "  alias {a} domain {}", d.domain);
+        if d.class != a.0 {
+            let _ = write!(o, " class {}", d.class);
+        }
+        if d.depth != 0 {
+            let _ = write!(o, " depth {}", d.depth);
+        }
+        if d.parent.is_some() {
+            let _ = write!(o, " in {}", d.parent);
+        }
+        o.push('\n');
     }
     for (b, d) in f.blocks.iter_enumerated() {
         let cold = if d.cold { " cold" } else { "" };

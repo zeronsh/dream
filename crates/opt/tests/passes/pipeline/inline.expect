@@ -1,0 +1,58 @@
+sig 0 (i64) -> i64
+
+declare @twice(i64) -> i64
+
+declare @apply(ptr, i64) -> i64
+
+func @through_a_pointer(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 2
+  v2 = shl v0, v1
+  ret v2
+}
+
+declare @next(ptr noalias nonnull deref 16 align 8) -> i8, i64
+
+func @sum_of_a_range(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v0)
+b1(v4: i64, v5: i64):
+  v6 = cmp.slt v5, v1
+  br v6, b2, b3
+b2:
+  v7 = add v5, v3
+  v8 = add v4, v5
+  jump b1(v8, v7)
+b3:
+  ret v4
+}
+
+declare @parse(i64) -> i64 fails i32
+
+func @fallible(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 100
+  v2 = iconst.i64 7
+  v3 = cmp.ult v0, v1
+  br v3, b1, b2 likely
+b1:
+  ret v0
+b2:
+  ret v2
+}
+
+func @countdown(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 -1
+  v3 = cmp.eq v0, v1
+  br v3, b1, b2
+b1:
+  ret v1
+b2:
+  v4 = add v0, v2
+  v5 = call @countdown(v4)
+  ret v5
+}

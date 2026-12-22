@@ -1,0 +1,143 @@
+use crate::ipo::graph::CallGraph;
+use crate::ipo::{inline, schedule, summarize};
+use crate::pm::{Body, ModCx, Pass, Shared, Timing};
+use crate::summary::Summaries;
+use crate::{Opts, control, dce, loops, memory, promote, simplify};
+use dream_base::{BitSet, IndexVec, par};
+use dream_ir::*;
+use std::sync::{Mutex, OnceLock};
+
+pub const ALL: &[Pass] = &[
+    control::CLEAN_CFG,
+    control::THREAD,
+    control::IF_CONVERT,
+    control::FORM_SWITCHES,
+    control::MERGE_TAILS,
+    simplify::SIMPLIFY,
+    simplify::SIMPLIFY_LATE,
+    promote::PROMOTE,
+    memory::MEMORY,
+    dce::DCE,
+    inline::INLINE,
+    loops::CANON,
+    loops::LICM,
+];
+
+const EARLY: &[Pass] = &[control::CLEAN_CFG, simplify::SIMPLIFY, promote::PROMOTE, simplify::SIMPLIFY, control::CLEAN_CFG];
+
+const SCALAR: &[Pass] = &[
+    promote::PROMOTE,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+    control::THREAD,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+    memory::MEMORY,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+    control::THREAD,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+];
+
+const LATE: &[Pass] = &[
+    control::IF_CONVERT,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+    control::FORM_SWITCHES,
+    simplify::SIMPLIFY_LATE,
+    control::MERGE_TAILS,
+    control::CLEAN_CFG,
+];
+
+const INLINE_ROUNDS: usize = 4;
+
+pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing) {
+    let reference = opts.validate.map(|_| m.clone());
+    let graph = CallGraph::build(m);
+    let comps = graph.components(m);
+    let n = m.bodies.len();
+    let bodies = std::mem::replace(&mut m.bodies, IndexVec::from_raw((0..n).map(|_| None).collect()));
+    let bodies: Vec<Mutex<Option<Function>>> = bodies.raw.into_iter().map(Mutex::new).collect();
+    let shared = Shared { graph, bodies: (0..n).map(|_| OnceLock::new()).collect(), costs: (0..n).map(|_| OnceLock::new()).collect() };
+    let mut cx = ModCx { m, opts, reference: reference.as_ref(), timing: Mutex::new(std::mem::take(timing)), summaries: Summaries::unknown(n), shared: Some(shared) };
+    schedule::bottom_up(&comps, |c| {
+        for &id in comps.members(c) {
+            let f = bodies[id.0 as usize].lock().unwrap().take().unwrap();
+            let f = middle(&cx, id, f);
+            let _ = cx.shared.as_ref().unwrap().bodies[id.0 as usize].set(f);
+        }
+    });
+    let shared = cx.shared.take().unwrap();
+    let bodies: Vec<Option<Function>> = shared.bodies.into_iter().map(OnceLock::into_inner).collect();
+    let live = reachable(cx.m, &bodies);
+    let bodies: Vec<Mutex<Option<Function>>> = bodies.into_iter().enumerate().map(|(i, f)| Mutex::new(f.filter(|_| live.contains(i)))).collect();
+    par::par_for(n, 4, |i| {
+        let mut slot = bodies[i].lock().unwrap();
+        if let Some(f) = slot.take() {
+            let mut b = Body::new(&cx, FuncId(i as u32), f);
+            b.run_all(LATE);
+            b.f.compact();
+            *slot = Some(b.finish());
+        }
+    });
+    *timing = cx.timing.into_inner().unwrap();
+    m.bodies.raw = bodies.into_iter().map(|b| b.into_inner().unwrap()).collect();
+}
+
+fn middle(cx: &ModCx, id: FuncId, f: Function) -> Function {
+    let mut b = Body::new(cx, id, f);
+    b.run_all(EARLY);
+    for _ in 0..INLINE_ROUNDS {
+        if !b.run(inline::INLINE) {
+            break;
+        }
+        b.run_all(EARLY);
+    }
+    b.run_all(SCALAR);
+    let (summary, cost) = summarize::finish(&mut b);
+    cx.summaries.set(id, summary);
+    let _ = cx.shared.as_ref().unwrap().costs[id.0 as usize].set(cost);
+    b.finish()
+}
+
+fn reachable(m: &Module, bodies: &[Option<Function>]) -> BitSet {
+    let nf = bodies.len();
+    let mut seen = BitSet::new(nf + m.globals.len());
+    let mut work: Vec<usize> = (0..nf).filter(|i| m.decls.raw[*i].attrs.export || m.entry == Some(FuncId(*i as u32))).collect();
+    if work.is_empty() {
+        work = (0..nf).collect();
+    }
+    work.iter().for_each(|i| {
+        seen.insert(*i);
+    });
+    while let Some(i) = work.pop() {
+        let mut visit = |s: Sym| {
+            let k = match s {
+                Sym::Func(f) => f.0 as usize,
+                Sym::Global(g) => nf + g.0 as usize,
+            };
+            if seen.insert(k) {
+                work.push(k);
+            }
+        };
+        if i >= nf {
+            m.globals.raw[i - nf].relocs.iter().for_each(|r| visit(r.1));
+            continue;
+        }
+        let Some(f) = &bodies[i] else { continue };
+        for b in f.blocks.iter() {
+            for i in &b.insts {
+                match f.insts[*i].op {
+                    Inst::Call(Callee::Func(g), _) | Inst::FuncAddr(g) => visit(Sym::Func(g)),
+                    Inst::GlobalAddr(g, _) => visit(Sym::Global(g)),
+                    _ => {}
+                }
+            }
+            if let Term::Invoke { callee: Callee::Func(g), .. } | Term::TailCall(Callee::Func(g), _) = b.term {
+                visit(Sym::Func(g));
+            }
+        }
+    }
+    seen
+}

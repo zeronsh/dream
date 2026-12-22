@@ -1,18 +1,20 @@
 pub mod alias;
 pub mod clone;
 pub mod control;
-pub mod loops;
-pub mod vec;
 pub mod dce;
 pub mod edit;
 pub mod facts;
 pub mod fold;
+pub mod ipo;
+pub mod loops;
 pub mod memory;
+pub mod pipeline;
 pub mod pm;
 pub mod promote;
 pub mod simplify;
 pub mod ssa;
 pub mod summary;
+pub mod vec;
 
 pub use pm::{Body, Change, ModCx, Pass, Timing};
 
@@ -52,30 +54,8 @@ pub struct Stats {
     pub timing: Timing,
 }
 
-const SCALAR: &[Pass] = &[
-    control::CLEAN_CFG,
-    simplify::SIMPLIFY,
-    promote::PROMOTE,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
-    control::THREAD,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
-    memory::MEMORY,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
-    control::THREAD,
-    control::IF_CONVERT,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
-    control::FORM_SWITCHES,
-    simplify::SIMPLIFY_LATE,
-    control::MERGE_TAILS,
-    control::CLEAN_CFG,
-];
-
 pub fn pass_named(name: &str) -> Option<Pass> {
-    [&[loops::CANON, loops::LICM, dce::DCE], SCALAR].concat().into_iter().find(|p| p.name == name)
+    pipeline::ALL.iter().copied().find(|p| p.name == name)
 }
 
 pub fn optimize_with(m: &mut Module, opts: &Opts, passes: &[Pass]) -> Stats {
@@ -85,8 +65,9 @@ pub fn optimize_with(m: &mut Module, opts: &Opts, passes: &[Pass]) -> Stats {
 }
 
 pub fn optimize(m: &mut Module, opts: &Opts) -> Stats {
-    if opts.level == 0 {
-        return Stats::default();
+    let mut stats = Stats::default();
+    if opts.level > 0 {
+        pipeline::run(m, opts, &mut stats.timing);
     }
-    optimize_with(m, opts, SCALAR)
+    stats
 }

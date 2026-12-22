@@ -33,7 +33,8 @@ impl Function {
         let mut vmap: IndexVec<Value, Value> = IndexVec::from_elem(Value::NONE, old.values.len());
         let mut smap: IndexVec<Slot, Slot> = IndexVec::from_elem(Slot::NONE, old.slots.len());
         let live: usize = rpo.iter().map(|b| old.blocks[*b].insts.len()).sum();
-        let mut new = Function { sig: old.sig, attrs: old.attrs, alias: old.alias, ..Function::default() };
+        let mut amap: IndexVec<AliasId, AliasId> = IndexVec::from_elem(AliasId::NONE, old.alias.len());
+        let mut new = Function { sig: old.sig, attrs: old.attrs, ..Function::default() };
         new.blocks = IndexVec::with_capacity(rpo.len());
         new.insts = IndexVec::with_capacity(live);
         new.spans = IndexVec::with_capacity(live);
@@ -69,6 +70,23 @@ impl Function {
             debug_assert!(vmap[v].is_some(), "{v} is used but not defined in a reachable block");
             vmap[v]
         };
+        if !old.alias.is_empty() {
+            for &b in &rpo {
+                for &i in &old.blocks[b].insts {
+                    if let Inst::Load(.., m) | Inst::Store(.., m) = old.insts[i].op {
+                        let mut a = m.alias;
+                        while a.is_some() && amap[a].is_none() {
+                            amap[a] = a;
+                            a = old.alias[a].parent;
+                        }
+                    }
+                }
+            }
+            for a in old.alias.ids().filter(|a| amap[*a].is_some()).collect::<Vec<_>>() {
+                let c = old.alias[a];
+                amap[a] = new.alias.push(AliasClass { parent: if c.parent.is_some() { amap[c.parent] } else { c.parent }, ..c });
+            }
+        }
         let Function { insts, vals, cases, blocks, consts, slots, .. } = &mut new;
         let copy = |l: List<Value>, vals: &mut Pool<Value>| vals.extend(old.vals[l].iter().map(|v| val(*v)));
         for node in insts.iter_mut() {
@@ -76,6 +94,7 @@ impl Function {
             match &mut node.op {
                 Inst::Call(_, l) | Inst::Syscall(l) => *l = copy(list.unwrap(), vals),
                 Inst::Vconst(_, c) | Inst::Shuffle(_, _, c) => *c = consts.push(old.consts[*c].clone()),
+                Inst::Load(.., m) | Inst::Store(.., m) if m.alias.is_some() => m.alias = amap[m.alias],
                 Inst::SlotAddr(s, _) => {
                     if smap[*s].is_none() {
                         smap[*s] = slots.push(old.slots[*s]);

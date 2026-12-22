@@ -196,7 +196,7 @@ impl<'a> Alias<'a> {
         false
     }
     pub fn classes_disjoint(&self, f: &Function, a: AliasId, b: AliasId) -> bool {
-        a.is_some() && b.is_some() && a != b && f.alias[a] == f.alias[b]
+        f.alias_disjoint(a, b, 0)
     }
     pub fn never_overlap(&self, f: &Function, a: &Loc, b: &Loc) -> bool {
         self.classes_disjoint(f, a.alias, b.alias) || self.roots_disjoint(f, a.root, b.root)

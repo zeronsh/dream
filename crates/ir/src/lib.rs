@@ -351,6 +351,14 @@ pub struct SlotData {
     pub align_log2: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AliasClass {
+    pub domain: u32,
+    pub class: u32,
+    pub depth: u32,
+    pub parent: AliasId,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FuncAttrs {
     pub inline: Inline,
@@ -379,7 +387,7 @@ pub struct Function {
     pub cases: Pool<(i64, Target)>,
     pub consts: IndexVec<ConstId, Box<[u8]>>,
     pub slots: IndexVec<Slot, SlotData>,
-    pub alias: IndexVec<AliasId, u32>,
+    pub alias: IndexVec<AliasId, AliasClass>,
 }
 
 #[derive(Clone, Debug)]
@@ -485,6 +493,17 @@ impl Function {
             Some(Inst::Iconst(_, c)) => Some(c),
             _ => None,
         }
+    }
+    pub fn add_alias(&mut self, domain: u32) -> AliasId {
+        let class = self.alias.len() as u32;
+        self.alias.push(AliasClass { domain, class, depth: 0, parent: AliasId::NONE })
+    }
+    pub fn alias_chain(&self, a: AliasId) -> impl Iterator<Item = AliasClass> + '_ {
+        std::iter::successors(self.alias.get(a).copied(), |c| self.alias.get(c.parent).copied())
+    }
+    pub fn alias_disjoint(&self, a: AliasId, b: AliasId, loop_depth: u32) -> bool {
+        let usable = |c: &AliasClass| c.depth < loop_depth.max(1);
+        a != b && self.alias_chain(a).filter(usable).any(|x| self.alias_chain(b).any(|y| x.domain == y.domain && x.class != y.class))
     }
     pub fn add_block(&mut self) -> Block {
         self.blocks.push(BlockData::default())

@@ -1,11 +1,13 @@
 
 use crate::Opts;
+use crate::ipo::graph::CallGraph;
+use crate::ipo::summarize::Cost;
 use crate::summary::{Summaries, Summary};
 use dream_base::{FxHashMap, par};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{FuncId, Function, Module, print, verify};
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -35,6 +37,13 @@ pub struct ModCx<'a> {
     pub reference: Option<&'a Module>,
     pub timing: Mutex<Timing>,
     pub summaries: Summaries,
+    pub shared: Option<Shared>,
+}
+
+pub struct Shared {
+    pub graph: CallGraph,
+    pub bodies: Vec<OnceLock<Function>>,
+    pub costs: Vec<OnceLock<Cost>>,
 }
 impl ModCx<'_> {
     pub fn summary(&self, g: FuncId) -> &Summary {
@@ -87,13 +96,15 @@ impl<'a> Body<'a> {
     }
 
     pub fn run_all(&mut self, passes: &[Pass]) {
-        passes.iter().for_each(|p| self.run(*p));
+        for p in passes {
+            self.run(*p);
+        }
     }
 
-    pub fn run(&mut self, p: Pass) {
+    pub fn run(&mut self, p: Pass) -> bool {
         let opts = self.cx.opts;
         if self.ran.iter().any(|r| *r == (p.name, self.epoch)) || opts.skip.iter().any(|s| s == p.name) {
-            return;
+            return false;
         }
         let before = opts.validate.map(|_| self.f.clone());
         let start = opts.time.then(|| (Instant::now(), self.f.live_insts()));
@@ -109,6 +120,7 @@ impl<'a> Body<'a> {
         if ch != Change::None {
             self.after(p.name, before);
         }
+        ch != Change::None
     }
 
     fn after(&mut self, pass: &str, before: Option<Function>) {
@@ -145,7 +157,7 @@ pub fn run_functions(m: &mut Module, opts: &Opts, timing: &mut Timing, pipelines
     let n = m.bodies.len();
     let bodies = std::mem::replace(&mut m.bodies, dream_base::IndexVec::from_raw((0..n).map(|_| None).collect()));
     let bodies: Vec<Mutex<Option<Function>>> = bodies.raw.into_iter().map(Mutex::new).collect();
-    let cx = ModCx { m, opts, reference: reference.as_ref(), timing: Mutex::new(std::mem::take(timing)), summaries: Summaries::unknown(n) };
+    let cx = ModCx { m, opts, reference: reference.as_ref(), timing: Mutex::new(std::mem::take(timing)), summaries: Summaries::unknown(n), shared: None };
     par::par_for(n, 4, |i| {
         let mut slot = bodies[i].lock().unwrap();
         if let Some(f) = slot.take() {

@@ -1,0 +1,271 @@
+use crate::alias::{Pointers, Root};
+use crate::pm::Body;
+use crate::summary::{Summary, Touch};
+use dream_ir::cfg::Cfg;
+use dream_ir::*;
+
+pub const MAX_INLINE_SIZE: u32 = 500;
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Gain {
+    pub constant: u32,
+    pub slot: u32,
+    pub func: u32,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Cost {
+    pub size: u32,
+    pub gains: Vec<Gain>,
+    pub slot_bytes: u64,
+}
+
+pub fn finish(body: &mut Body) -> (Summary, Cost) {
+    body.f.compact();
+    body.invalidate(crate::pm::Change::Cfg);
+    let cfg = body.cfg();
+    let loops = body.loops();
+    let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
+    let summary = summarize(body, &cfg, &ptrs, !loops.loops.is_empty());
+    let cost = measure(&body.f);
+    if cost.size <= MAX_INLINE_SIZE {
+        classify(&mut body.f, &cfg, &ptrs);
+    }
+    (summary, cost)
+}
+
+fn touch(ptrs: &Pointers, v: Value, write: bool) -> Touch {
+    match ptrs.root(v) {
+        Root::Slot(_) => Touch::Nothing,
+        Root::Param(k) if k < 64 => Touch::Params(1 << k),
+        Root::Global(g) if !write && !ptrs.cx.m.globals[g].writable => Touch::Nothing,
+        _ => Touch::Anything,
+    }
+}
+
+fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, has_loops: bool) -> Summary {
+    let (f, cx) = (&body.f, body.cx);
+    let captures = (0..f.sig.params.len() as u32).fold(0u64, |m, k| if ptrs.is_captured(Root::Param(k)) { m | 1u64.checked_shl(k).unwrap_or(0) } else { m });
+    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, traps: false, diverges: has_loops, returns: false, removable: false };
+    let call = |s: &mut Summary, c: Callee, args: dream_base::List<Value>| {
+        let Callee::Func(g) = c else {
+            let returns = s.returns;
+            *s = Summary { captures: s.captures, returns, ..Summary::UNKNOWN };
+            return;
+        };
+        let t = cx.summary(g);
+        let through = |mask: Touch, write: bool| match mask {
+            Touch::Params(m) => {
+                let passed = f.vals[args].iter().enumerate().filter(|(k, v)| (*k >= 64 || m >> k & 1 != 0) && f.ty(**v).is_ptr());
+                passed.fold(Touch::Nothing, |t, (_, v)| t.union(touch(ptrs, *v, write)))
+            }
+            t => t,
+        };
+        s.reads = s.reads.union(through(t.reads, false));
+        s.writes = s.writes.union(if cx.m.decls[g].attrs.pure_ { Touch::Nothing } else { through(t.writes, true) });
+        s.io |= t.io;
+        s.traps |= t.traps;
+        s.diverges |= t.diverges;
+    };
+    for &b in &cfg.rpo {
+        for &i in &f.blocks[b].insts {
+            let op = f.insts[i].op;
+            match op {
+                Inst::Load(_, p, _, m) if !m.has(Mem::VOLATILE) => s.reads = s.reads.union(touch(ptrs, p, false)),
+                Inst::Store(_, p, _, m) if !m.has(Mem::VOLATILE) => s.writes = s.writes.union(touch(ptrs, p, true)),
+                Inst::MemSet(p, ..) => s.writes = s.writes.union(touch(ptrs, p, true)),
+                Inst::MemCopy(d, p, ..) | Inst::MemMove(d, p, ..) => {
+                    s.reads = s.reads.union(touch(ptrs, p, false));
+                    s.writes = s.writes.union(touch(ptrs, d, true));
+                }
+                Inst::MemEq(p, q, _) | Inst::MemCmp(p, q, _) => s.reads = s.reads.union(touch(ptrs, p, false)).union(touch(ptrs, q, false)),
+                Inst::Call(c, l) => call(&mut s, c, l),
+                Inst::Check(..) | Inst::Ck(..) => s.traps = true,
+                Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => {}
+                Inst::ThreadPtr => s.reads = Touch::Anything,
+                _ if op.has_effect() => {
+                    s.io = true;
+                    s.reads = Touch::Anything;
+                    s.writes = Touch::Anything;
+                }
+                _ => {}
+            }
+        }
+        match f.blocks[b].term {
+            Term::Ret(_) | Term::Fail(_) => s.returns = true,
+            Term::Invoke { callee, args, .. } => call(&mut s, callee, args),
+            Term::TailCall(callee, args) => {
+                call(&mut s, callee, args);
+                s.returns = true;
+            }
+            Term::Trap(_) => s.traps = true,
+            _ => {}
+        }
+    }
+    s.removable = !s.io && !s.traps && !s.diverges && s.returns && s.writes == Touch::Nothing;
+    s
+}
+
+pub fn weight(op: &Inst) -> u32 {
+    use Inst::*;
+    match op {
+        Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | Nop | Assume(_) | Valid(..) => 0,
+        Cast(CastOp::Trunc | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
+        Call(_, l) => 4 + l.len,
+        Syscall(_) | SwitchStack { .. } => 12,
+        MemCopy(..) | MemMove(..) | MemSet(..) | MemEq(..) | MemCmp(..) => 4,
+        Bin(o, ..) if o.is_div() => 4,
+        Check(..) | Ck(..) => 2,
+        _ => 1,
+    }
+}
+
+pub fn term_weight(t: &Term) -> u32 {
+    match t {
+        Term::Br { .. } => 2,
+        Term::Switch { cases, .. } => 3 + cases.len,
+        Term::Invoke { args, .. } => 6 + args.len,
+        Term::TailCall(_, l) => 3 + l.len,
+        _ => 0,
+    }
+}
+
+fn measure(f: &Function) -> Cost {
+    let entry = &f.blocks[Function::ENTRY].params;
+    let mut c = Cost { size: 0, gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum() };
+    let mut from: Vec<u32> = vec![u32::MAX; f.values.len()];
+    entry.iter().enumerate().for_each(|(k, v)| from[v.0 as usize] = k as u32);
+    let mut escaped = vec![false; entry.len()];
+    for bd in f.blocks.iter() {
+        let mut size = 0;
+        for &i in &bd.insts {
+            let node = &f.insts[i];
+            size += weight(&node.op);
+            let mut gain = |v: Value, g: Gain| {
+                if let Some(t) = c.gains.get_mut(from[v.0 as usize] as usize) {
+                    t.constant += g.constant;
+                    t.slot += g.slot;
+                    t.func += g.func;
+                }
+            };
+            match node.op {
+                Inst::Cmp(_, a, b) => {
+                    gain(a, Gain { constant: 3, slot: 1, func: 3 });
+                    gain(b, Gain { constant: 3, slot: 1, func: 3 });
+                }
+                Inst::Load(_, p, ..) => gain(p, Gain { slot: 2, ..Gain::default() }),
+                Inst::Store(v, p, ..) => {
+                    gain(p, Gain { slot: 2, ..Gain::default() });
+                    if let Some(e) = escaped.get_mut(from[v.0 as usize] as usize) {
+                        *e = true;
+                    }
+                }
+                Inst::Addr { base, index, .. } => {
+                    gain(base, Gain { slot: 1, ..Gain::default() });
+                    if index.is_none() {
+                        from[node.first.0 as usize] = from[base.0 as usize];
+                    }
+                }
+                Inst::Call(callee, l) => {
+                    if let Callee::Indirect(p, _) = callee {
+                        gain(p, Gain { func: 25, ..Gain::default() });
+                    }
+                    for v in &f.vals[l] {
+                        if let Some(e) = escaped.get_mut(from[v.0 as usize] as usize) {
+                            *e = true;
+                        }
+                    }
+                }
+                op if op.is_pure() => f.operands(&op, |v| gain(v, Gain { constant: 1, ..Gain::default() })),
+                _ => {}
+            }
+        }
+        size += term_weight(&bd.term);
+        let direct = match bd.term {
+            Term::Br { cond, .. } => Some((cond, Gain { constant: 6, slot: 0, func: 0 })),
+            Term::Switch { val, .. } => Some((val, Gain { constant: 10, slot: 0, func: 0 })),
+            Term::Invoke { callee: Callee::Indirect(p, _), .. } | Term::TailCall(Callee::Indirect(p, _), _) => Some((p, Gain { constant: 0, slot: 0, func: 25 })),
+            _ => None,
+        };
+        if let Some((v, g)) = direct {
+            if let Some(t) = c.gains.get_mut(from[v.0 as usize] as usize) {
+                t.constant += g.constant;
+                t.func += g.func;
+            }
+        }
+        c.size += if bd.cold { size.div_ceil(3) } else { size };
+    }
+    for (g, e) in c.gains.iter_mut().zip(escaped) {
+        if e {
+            g.slot = 0;
+        }
+    }
+    c
+}
+
+fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
+    let noalias: Vec<u32> = (0..f.sig.params.len() as u32).filter(|k| f.sig.params[*k as usize].has(Param::NOALIAS)).collect();
+    let settled = noalias.iter().all(|k| !ptrs.is_captured(Root::Param(*k)));
+    let (mut stores, mut frozen, mut accesses) = (false, false, 0);
+    let is_frozen = |f: &Function, p: Value, m: Mem| m.has(Mem::INVARIANT) || matches!(ptrs.root(p), Root::Param(k) if f.sig.params[k as usize].has(Param::READONLY));
+    for &b in &cfg.rpo {
+        for &i in &f.blocks[b].insts {
+            match f.insts[i].op {
+                Inst::Load(_, p, _, m) => {
+                    accesses += 1;
+                    frozen |= is_frozen(f, p, m);
+                }
+                Inst::Store(..) => {
+                    accesses += 1;
+                    stores = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    if !stores || accesses < 2 || noalias.is_empty() && !frozen {
+        return;
+    }
+    let fresh = f.alias.iter().map(|a| a.domain + 1).max().unwrap_or(0);
+    let mut made: Vec<((AliasId, u32, u32), AliasId)> = vec![];
+    for &b in &cfg.rpo {
+        for k in 0..f.blocks[b].insts.len() {
+            let i = f.blocks[b].insts[k];
+            let (p, m, write) = match f.insts[i].op {
+                Inst::Load(_, p, _, m) => (p, m, false),
+                Inst::Store(_, p, _, m) => (p, m, true),
+                _ => continue,
+            };
+            const NONE: u32 = u32::MAX;
+            let owner = match ptrs.root(p) {
+                _ if noalias.is_empty() => NONE,
+                Root::Param(k) if noalias.contains(&k) => k,
+                Root::Unknown if !settled => NONE,
+                _ => f.sig.params.len() as u32,
+            };
+            let access = match (write, is_frozen(f, p, m)) {
+                _ if !frozen => NONE,
+                (true, _) => 1,
+                (false, true) => 0,
+                (false, false) => NONE,
+            };
+            let key = (m.alias, owner, access);
+            let id = match made.iter().find(|e| e.0 == key) {
+                Some(e) => e.1,
+                None => {
+                    let mut id = m.alias;
+                    for (domain, class) in [(fresh, owner), (fresh + 1, access)] {
+                        if class != NONE {
+                            id = f.alias.push(AliasClass { domain, class, depth: 0, parent: id });
+                        }
+                    }
+                    made.push((key, id));
+                    id
+                }
+            };
+            if let Inst::Load(.., m) | Inst::Store(.., m) = &mut f.insts[i].op {
+                m.alias = id;
+            }
+        }
+    }
+}

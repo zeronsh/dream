@@ -214,8 +214,8 @@ fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
             all &= f.blocks[t.block].cold;
         });
         let calls = bd.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(c, _) if cold_call(c)));
-        let ends = matches!(bd.term, Term::Trap(_) | Term::Unreachable) || matches!(bd.term, Term::Invoke { callee: c, .. } | Term::TailCall(c, _) if cold_call(c));
-        if calls || ends || n > 0 && all {
+        let ends = b != Function::ENTRY && matches!(bd.term, Term::Trap(_) | Term::Unreachable | Term::Fail(_)) || matches!(bd.term, Term::Invoke { callee: c, .. } | Term::TailCall(c, _) if cold_call(c));
+        if b != Function::ENTRY && (calls || n > 0 && all) || ends {
             f.blocks[b].cold = true;
             changed = true;
         }

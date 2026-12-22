@@ -1407,7 +1407,7 @@ impl Gen<'_> {
             groups.dedup();
             for g in groups {
                 if self.r.chance(80) {
-                    let a = self.f.alias.push(7);
+                    let a = self.f.add_alias(7);
                     self.classes.insert(g, a);
                 }
             }

@@ -166,7 +166,7 @@ impl FunctionKey {
         f.cases.raw.iter().for_each(|c| c.hash(&mut d.out));
         f.consts.iter().for_each(|c| d.out.write(c));
         f.slots.iter().for_each(|s| d.out.write_u64((s.size as u64) << 8 | s.align_log2 as u64));
-        f.alias.iter().for_each(|a| d.out.write_u32(*a));
+        f.alias.iter().for_each(|a| a.hash(&mut d.out));
         FunctionKey { key: key(Kind::Code, d.out.0.finish()), spans: d.spans, symbols: d.symbols }
     }
 }

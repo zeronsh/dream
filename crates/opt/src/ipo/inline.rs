@@ -1,0 +1,231 @@
+use super::summarize::Cost;
+use crate::pm::{Body, Change, Pass};
+use dream_ir::*;
+
+pub const INLINE: Pass = Pass { name: "inline", run };
+
+const SMALL: i64 = 45;
+const IN_LOOP: i64 = 90;
+const ONLY_SITE: i64 = 400;
+const MAX_SLOT_BYTES: u64 = 4096;
+const MAX_GROWTH: usize = 6000;
+
+struct Site {
+    block: Block,
+    at: usize,
+    callee: FuncId,
+    depth: u32,
+}
+
+fn run(body: &mut Body) -> Change {
+    let cx = body.cx;
+    let Some(shared) = &cx.shared else { return Change::None };
+    let mut calls = false;
+    for b in body.f.blocks.iter() {
+        calls |= matches!(b.term, Term::Invoke { .. } | Term::TailCall(..)) || b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(..)));
+    }
+    if !calls {
+        return Change::None;
+    }
+    let cfg = body.cfg();
+    let loops = body.loops();
+    let mut sites = vec![];
+    let mut size = body.f.live_insts();
+    let limit = (size * 4).max(MAX_GROWTH);
+    for &b in &cfg.rpo {
+        let bd = &body.f.blocks[b];
+        let depth = loops.depth(b);
+        let direct = |c: Callee| if let Callee::Func(g) = c { Some(g) } else { None };
+        let mut consider = |at: usize, g: FuncId, args: dream_base::List<Value>| {
+            let (Some(callee), Some(cost)) = (shared.bodies[g.0 as usize].get(), shared.costs[g.0 as usize].get()) else { return };
+            let n = callee.live_insts();
+            if worthwhile(&body.f, cx, g, cost, args, bd.cold, depth, size + n > limit) {
+                size += n;
+                sites.push(Site { block: b, at, callee: g, depth });
+            }
+        };
+        for (at, i) in bd.insts.iter().enumerate() {
+            if let Inst::Call(c, args) = body.f.insts[*i].op {
+                if let Some(g) = direct(c) {
+                    consider(at, g, args);
+                }
+            }
+        }
+        if let Term::Invoke { callee, args, .. } | Term::TailCall(callee, args) = bd.term {
+            if let Some(g) = direct(callee) {
+                consider(bd.insts.len(), g, args);
+            }
+        }
+    }
+    if sites.is_empty() {
+        return Change::None;
+    }
+    for s in sites.iter().rev() {
+        splice(&mut body.f, shared.bodies[s.callee.0 as usize].get().unwrap(), s);
+    }
+    Change::Cfg
+}
+
+#[allow(clippy::too_many_arguments)]
+fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, cold: bool, depth: u32, full: bool) -> bool {
+    let attrs = &cx.m.decls[g].attrs;
+    match attrs.inline {
+        Inline::Never => return false,
+        Inline::Always => return true,
+        Inline::Auto => {}
+    }
+    let sig = &cx.m.decls[g].sig;
+    let mut size = cost.size as i64 - 3 - sig.params.len() as i64 - sig.rets.len() as i64;
+    for (v, g) in f.vals[args].iter().zip(&cost.gains) {
+        size -= match f.def_inst(*v) {
+            Some(Inst::Iconst(..) | Inst::Fconst(..)) => g.constant,
+            Some(Inst::GlobalAddr(..)) => g.constant,
+            Some(Inst::FuncAddr(_)) => g.func + g.constant,
+            Some(Inst::SlotAddr(..)) => g.slot,
+            Some(Inst::Addr { base, index, .. }) if index.is_none() && matches!(f.def_inst(base), Some(Inst::SlotAddr(..))) => g.slot,
+            _ => 0,
+        } as i64;
+    }
+    if size <= 0 {
+        return true;
+    }
+    if cold || attrs.cold || full || cost.slot_bytes > MAX_SLOT_BYTES {
+        return false;
+    }
+    let shared = cx.shared.as_ref().unwrap();
+    let only = shared.graph.sites[g.0 as usize] == 1 && !shared.graph.addressed[g.0 as usize] && !attrs.export && cx.m.entry != Some(g);
+    size <= if only {
+        ONLY_SITE
+    } else if depth > 0 {
+        IN_LOOP
+    } else {
+        SMALL
+    }
+}
+
+fn splice(f: &mut Function, g: &Function, s: &Site) {
+    let np = g.blocks[Function::ENTRY].params.len() as u32;
+    let bd = &mut f.blocks[s.block];
+    let (term, term_span, cold) = (bd.term, bd.term_span, bd.cold);
+    let mut tail = bd.insts.split_off(s.at);
+    enum After {
+        Call(Block),
+        Invoke(Target, Target),
+        Tail,
+    }
+    let (args, after) = if tail.is_empty() {
+        match term {
+            Term::Invoke { args, ok, err, .. } => (args, After::Invoke(ok, err)),
+            Term::TailCall(_, args) => (args, After::Tail),
+            _ => unreachable!(),
+        }
+    } else {
+        let call = tail.remove(0);
+        let node = f.insts[call];
+        let Inst::Call(_, args) = node.op else { unreachable!() };
+        let cont = f.add_block();
+        let params: Vec<Value> = node.results().collect();
+        for (k, r) in params.iter().enumerate() {
+            f.values[*r].def = Def::Param(cont, k as u32);
+        }
+        f.insts[call] = InstNode { op: Inst::Nop, first: Value::NONE, count: 0 };
+        f.blocks[cont] = BlockData { params, insts: tail, term, term_span, cold };
+        (args, After::Call(cont))
+    };
+    let args = f.vals[args].to_vec();
+    let (vbase, ibase, bbase) = (f.values.len() as u32, f.insts.len() as u32, f.blocks.len() as u32);
+    let (lbase, cbase, kbase, sbase, abase) = (f.vals.raw.len() as u32, f.cases.raw.len() as u32, f.consts.len() as u32, f.slots.len() as u32, f.alias.len() as u32);
+    let val = |v: Value| if v.0 < np { args[v.0 as usize] } else { Value(v.0 - np + vbase) };
+    let block = |b: Block| if b == Function::ENTRY { s.block } else { Block(b.0 - 1 + bbase) };
+    let list = |l: dream_base::List<Value>| dream_base::List::new(l.start + lbase, l.len);
+    let target = |t: Target| Target { block: block(t.block), args: list(t.args) };
+    f.vals.raw.extend(g.vals.raw.iter().map(|v| val(*v)));
+    f.cases.raw.extend(g.cases.raw.iter().map(|(k, t)| (*k, target(*t))));
+    f.consts.raw.extend(g.consts.iter().cloned());
+    f.slots.raw.extend(g.slots.iter().copied());
+    if !g.alias.is_empty() {
+        let domains = f.alias.iter().map(|a| a.domain + 1).max().unwrap_or(0);
+        f.alias.raw.extend(g.alias.iter().map(|a| AliasClass {
+            domain: a.domain + domains,
+            class: a.class,
+            depth: a.depth + s.depth,
+            parent: if a.parent.is_some() { AliasId(a.parent.0 + abase) } else { a.parent },
+        }));
+    }
+    f.values.raw.extend(g.values.raw[np as usize..].iter().map(|d| ValueData {
+        ty: d.ty,
+        def: match d.def {
+            Def::Inst(i, k) => Def::Inst(InstId(i.0 + ibase), k),
+            Def::Param(b, k) => Def::Param(block(b), k),
+        },
+    }));
+    f.insts.raw.extend(g.insts.raw.iter().map(|node| {
+        let mut op = node.op;
+        visit_direct(&mut op, |v| *v = val(*v));
+        match &mut op {
+            Inst::Call(_, l) | Inst::Syscall(l) => *l = list(*l),
+            Inst::Vconst(_, c) | Inst::Shuffle(_, _, c) => c.0 += kbase,
+            Inst::SlotAddr(slot, _) => slot.0 += sbase,
+            Inst::Load(.., m) | Inst::Store(.., m) => {
+                m.flags &= !(Mem::INVARIANT | Mem::DEREF);
+                if m.alias.is_some() {
+                    m.alias.0 += abase;
+                }
+            }
+            _ => {}
+        }
+        InstNode { op, first: if node.count == 0 { Value::NONE } else { val(node.first) }, count: node.count }
+    }));
+    f.spans.raw.extend_from_slice(&g.spans.raw);
+    let callee = |c: Callee| match c {
+        Callee::Indirect(v, s) => Callee::Indirect(val(v), s),
+        c => c,
+    };
+    let leave = |f: &mut Function, l: dream_base::List<Value>, failed: bool| match after {
+        After::Tail => if failed { Term::Fail(l) } else { Term::Ret(l) },
+        After::Call(block) => Term::Jump(Target { block, args: l }),
+        After::Invoke(ok, err) => {
+            let t = if failed { err } else { ok };
+            let all: Vec<Value> = f.vals[l].iter().chain(&f.vals[t.args]).copied().collect();
+            Term::Jump(Target { block: t.block, args: f.vals.extend(all) })
+        }
+    };
+    let mut made: Vec<BlockData> = Vec::with_capacity(g.blocks.len());
+    for bd in g.blocks.iter() {
+        let term = match bd.term {
+            Term::Jump(t) => Term::Jump(target(t)),
+            Term::Br { cond, then, els, hint } => Term::Br { cond: val(cond), then: target(then), els: target(els), hint },
+            Term::Switch { val: v, cases, default } => Term::Switch { val: val(v), cases: dream_base::List::new(cases.start + cbase, cases.len), default: target(default) },
+            Term::Ret(l) => leave(f, list(l), false),
+            Term::Fail(l) => leave(f, list(l), true),
+            Term::Invoke { callee: c, args, ok, err } => Term::Invoke { callee: callee(c), args: list(args), ok: target(ok), err: target(err) },
+            Term::TailCall(c, l) => match after {
+                After::Tail => Term::TailCall(callee(c), list(l)),
+                After::Invoke(ok, err) => Term::Invoke { callee: callee(c), args: list(l), ok, err },
+                After::Call(block) => {
+                    let types: Vec<Type> = f.blocks[block].params.iter().map(|v| f.ty(*v)).collect();
+                    let i = f.make_inst(Inst::Call(callee(c), list(l)), &types, bd.term_span);
+                    let results: Vec<Value> = f.insts[i].results().collect();
+                    let results = f.vals.extend(results);
+                    made.push(BlockData { params: bd.params.iter().map(|v| val(*v)).collect(), insts: bd.insts.iter().map(|i| InstId(i.0 + ibase)).chain([i]).collect(), term: Term::Jump(Target { block, args: results }), term_span: bd.term_span, cold: bd.cold || cold });
+                    continue;
+                }
+            },
+            t => t,
+        };
+        made.push(BlockData {
+            params: bd.params.iter().map(|v| val(*v)).collect(),
+            insts: bd.insts.iter().map(|i| InstId(i.0 + ibase)).collect(),
+            term,
+            term_span: bd.term_span,
+            cold: bd.cold || cold,
+        });
+    }
+    let mut made = made.into_iter();
+    let entry = made.next().unwrap();
+    let bd = &mut f.blocks[s.block];
+    bd.insts.extend(entry.insts);
+    bd.term = entry.term;
+    bd.term_span = entry.term_span;
+    f.blocks.raw.extend(made);
+}
