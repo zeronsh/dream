@@ -1,0 +1,33 @@
+use std.task.Channel
+
+fn keep<T: Owned>(move t: T) {}
+struct Shelf<T: Owned> { items: Vec<T> }
+enum Text { Literal(str), Number(i64) }
+struct Inner { text: Text, n: i64 }
+struct Outer { inner: Inner }
+trait Message: Owned {}
+impl Message for Outer {}
+trait Actor { type Event: Owned }
+struct A {}
+impl Actor for A { type Event = Vec<Outer> }
+fn shelf(s: Shelf<Outer>) {}
+fn any<T>(move t: T) { keep(move t) }
+fn seen<M: Message>(m: view M) { keep(m) }
+fn once(move f: move fn() -> i64) { keep(move f) }
+
+fn main()
+    needs Alloc
+{
+    keep("text")
+    keep(Some([1, 2]))
+    let part: [i64] = [1, 2][..1]
+    keep(part)
+    let words: Vec<str> = ["a"]
+    keep(words)
+    let channel: Channel<str> = Channel.new(1)
+    keep(channel)
+    let n = 3
+    keep(|x: i64| x + n)
+    keep([1, 2].iter().map(|x| x + n))
+    keep((1, Some("x")))
+}

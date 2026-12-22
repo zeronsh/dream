@@ -1,0 +1,135 @@
+use std.task.{Channel, SendError}
+
+trait Parse {
+    fn parse(text: str) -> Self
+        needs Alloc
+}
+
+trait Named { fn name(self) -> str }
+trait Shaped { fn shape(self) -> usize }
+struct Shelf<T: Owned> { items: Vec<T> }
+struct Plain<T> { items: Vec<T> }
+trait Keeper: Owned {}
+impl<T: Owned> Shaped for Vec<T> { fn shape(self) -> usize { self.len } }
+
+fn keep<T: Owned + Parse>(mut all: Vec<T>)
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    all.push(T.parse(text))
+}
+
+fn w0522_only_reads<T: Owned>(xs: Vec<T>) -> usize { xs.len }
+fn w0522_hands_through<T: Owned>(move t: T) -> T { move t }
+
+fn w0522_keeps_an_argument<T: Owned>(mut all: Vec<T>, move t: T)
+    needs Alloc
+{
+    all.push(move t)
+}
+
+fn w0522_shows<T: Owned + Named>(t: T) -> str { t.name() }
+
+fn w0522_makes_with_a_callback<T: Owned>(make: fn(str) -> T) -> T
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    make(text)
+}
+
+fn w0522_calls_itself<T: Owned>(xs: Vec<T>, n: usize) -> usize {
+    if n == 0 { 0 } else { w0522_calls_itself(xs, n - 1) }
+}
+
+fn w0522_in_a_where_clause<T>(t: T) -> str
+    where T: Owned + Named
+{
+    t.name()
+}
+
+fn w0522_one_of_two<T: Owned + Parse, U: Owned>(u: U) -> T
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    T.parse(text)
+}
+
+fn w0522_plain_struct<T: Owned>(p: Plain<T>) -> usize { p.items.len }
+fn w0522_implied_by_another<K: Owned + Keeper>(s: Shelf<K>) -> usize { s.items.len }
+
+fn w0522_parses_from_an_argument<T: Parse + Owned>(text: str) -> T
+    needs Alloc
+{
+    T.parse(text)
+}
+
+fn makes<T: Owned + Parse>() -> T
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    T.parse(text)
+}
+
+fn calls_one_that_needs_it<T: Owned + Parse>(mut all: Vec<T>)
+    needs Alloc
+{
+    keep(mut all)
+}
+
+fn names_a_type_that_needs_it<T: Owned>(s: Shelf<T>) -> usize { s.items.len }
+fn builds_a_type_that_needs_it<T: Owned>() -> usize { Shelf<T> { items: [] }.items.len }
+
+fn w0522_counts<T: Owned + Parse>() -> usize
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    let all: Vec<T> = [T.parse(text)]
+    let kept = move all
+    text.len + kept.len
+}
+
+fn run(f: fn() -> usize) -> usize { f() }
+
+fn calls_it_in_a_closure<T: Owned + Parse>() -> usize
+    needs Alloc
+{
+    run(|| calls_one<T>())
+}
+
+fn calls_one<T: Owned + Parse>() -> usize
+    needs Alloc
+{
+    let one = makes<T>()
+    1
+}
+
+fn uses_an_impl_that_needs_it<T: Owned>(xs: Vec<T>) -> usize { xs.shape() }
+
+fn part<S: Splits>(s: S) -> S.Part
+    needs Alloc
+    where S.Part: Owned
+{
+    let text = "a{1}".to_string()
+    s.part(text)
+}
+
+trait Splits {
+    type Part
+    fn part(self, of: str) -> Self.Part
+}
+
+trait Reads { fn read<T: Owned>(self, xs: Vec<T>) -> usize }
+impl Reads for i64 { fn read<T: Owned>(self, xs: Vec<T>) -> usize { xs.len } }
+service Store { fn count<T: Owned>(xs: Vec<T>) -> usize }
+struct Disk {}
+impl Store for Disk { fn count<T: Owned>(self, xs: Vec<T>) -> usize { xs.len } }
+
+impl<T> Plain<T> {
+    fn w0522_method<U: Owned>(self, u: U) -> usize { self.items.len }
+    fn made<U: Owned + Parse>(self) -> U
+        needs Alloc
+    {
+        let text = "a{1}".to_string()
+        U.parse(text)
+    }
+}

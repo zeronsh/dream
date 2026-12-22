@@ -1,0 +1,5 @@
+fn longest<T: Owned>(xs: Vec<T>) -> usize {
+    xs.len
+}
+
+fn main() {}

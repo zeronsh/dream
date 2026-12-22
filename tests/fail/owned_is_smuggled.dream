@@ -1,0 +1,89 @@
+use std.task.Channel
+
+fn keep<T: Owned>(move t: T) {}
+struct Shelf<T: Owned> { items: Vec<T> }
+trait Message: Owned { fn len(self) -> usize }
+trait Deeper: Message {}
+impl<T> Message for T { fn len(self) -> usize { 1 } }
+
+trait Kept: Owned {}
+impl<T: Clone> Kept for Vec<T> {}
+impl<T: Owned> Kept for Option<T> {}
+impl Kept for i64 {}
+impl Kept for [str; 2] {}
+
+trait Loads {
+    fn load<T: Clone>(self, t: T) -> T
+        needs Alloc
+}
+
+struct Strict {}
+
+impl Loads for Strict {
+    fn load<T: Clone + Owned>(self, t: T) -> T
+        needs Alloc
+    {
+        t.clone()
+    }
+}
+
+service Store {
+    fn load<T: Clone>(t: T) -> T
+        needs Alloc
+}
+
+struct Disk {}
+
+impl Store for Disk {
+    fn load<T: Clone + Owned>(self, t: T) -> T
+        needs Alloc
+    {
+        t.clone()
+    }
+}
+
+trait Holds<T: Owned> { fn get(self) -> T }
+struct One { text: str }
+impl Holds<str> for One { fn get(self) -> str { self.text } }
+
+trait Source { type Item }
+struct Lines { text: str }
+impl Source for Lines { type Item = str }
+
+fn of_a_source<S: Source>(s: S)
+    where S.Item: Owned
+{}
+
+fn only_the_source<S: Source + Owned>(move item: S.Item) { keep(move item) }
+
+struct Deep<T> { t: T, below: Vec<Deep<T>> }
+enum List<T> { End, More(T, Vec<List<T>>) }
+struct Left { right: Vec<Right> }
+struct Right { left: Vec<Left>, name: str }
+
+fn pass<T>(f: fn(move T), move t: T) { f(move t) }
+fn named<K: Kept>(k: view K) { keep(k) }
+fn failing<E: Owned>(f: once fn() fails E) {}
+struct Bad { at: str }
+
+fn breaks()
+    fails Bad
+{
+    fail Bad { at: "x" }
+}
+
+fn main()
+    needs Alloc
+{
+    let words: Vec<str> = ["a"]
+    keep(Deep { t: "a", below: [] })
+    keep(List.More("a", []))
+    keep(Left { right: [] })
+    pass(keep, "a")
+    let f: fn(move str) = keep
+    of_a_source(Lines { text: "a" })
+    failing(breaks)
+    let shelf = Shelf { items: move words }
+    let empty: Shelf<view String> = Shelf { items: [] }
+    let nested: Vec<Option<Shelf<str>>> = []
+}

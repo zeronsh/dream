@@ -95,8 +95,11 @@ impl<'a> Infer<'a> {
         self.known.is_some_and(|(p, env)| crate::resolve::is_copy_in(p, env, t))
     }
     pub fn settles_copy(&self, t: Ty) -> Option<bool> {
+        self.settles(t, crate::resolve::is_copy_in)
+    }
+    pub fn settles(&self, t: Ty, holds: impl Fn(&Program, &[Bound], Ty) -> bool) -> Option<bool> {
         let t = self.with_defaults(t);
-        let holds = |t: Ty| self.known.is_some_and(|(p, env)| crate::resolve::is_copy_in(p, env, t));
+        let holds = |t: Ty| self.known.is_some_and(|(p, env)| holds(p, env, t));
         if holds(t) {
             return Some(true);
         }

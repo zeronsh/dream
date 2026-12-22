@@ -1,0 +1,107 @@
+trait Parse {
+    fn parse(text: str) -> Self
+        needs Alloc
+}
+
+trait Actor {
+    type Event: Parse
+    type Note
+    fn note(self, e: view Self.Event) -> Self.Note
+}
+
+trait Named {
+    fn name(self) -> str
+    fn renamed(self) -> Self
+        needs Alloc
+    {
+        let text = "a{1}".to_string()
+        self.named(text)
+    }
+    fn named(self, name: str) -> Self
+}
+
+trait Loads {
+    fn load<T: Parse>(self) -> T
+        needs Alloc
+}
+
+fn parsed<T: Parse>(text: str) -> T
+    needs Alloc
+{
+    T.parse(text)
+}
+
+fn last<A: Actor>(a: A) -> A.Event
+    needs Alloc
+{
+    let line = "a{1}".to_string()
+    parsed<A.Event>(line)
+}
+
+fn both<T: Parse, U: Parse>(mut all: Vec<T>) -> U
+    needs Alloc
+{
+    let line = "a{1}".to_string()
+    all.push(T.parse(line))
+    U.parse(line)
+}
+
+fn plain<T>(make: fn(str) -> T, parse: move fn(str) -> T) -> T
+    needs Alloc
+{
+    let line = "a{1}".to_string()
+    parse(line)
+}
+
+fn note<A: Actor>(a: A) -> A.Note
+    needs Alloc
+{
+    let e = last_owned<A>()
+    a.note(e)
+}
+
+fn last_owned<A: Actor>() -> A.Event
+    needs Alloc
+{
+    parsed<A.Event>("a")
+}
+
+struct Disk {}
+
+impl Loads for Disk {
+    fn load<T: Parse>(self) -> T
+        needs Alloc
+    {
+        let line = "a{1}".to_string()
+        T.parse(line)
+    }
+}
+
+struct Shelf<T> { items: Vec<T> }
+
+impl<T: Parse> Shelf<T> {
+    fn fill(mut self)
+        needs Alloc
+    {
+        var line = "a{1}".to_string()
+        let t = T.parse(line)
+        line.push_str("b")
+        self.items.push(move t)
+    }
+}
+
+fn no_help<T: Parse>() -> view T
+    needs Alloc
+{
+    let t = T.parse("a")
+    t
+}
+
+fn first(all: Vec<String>) -> str
+    needs Alloc
+{
+    let line = "a{1}".to_string()
+    line
+}
+
+fn main() {}

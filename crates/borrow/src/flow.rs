@@ -746,11 +746,16 @@ pub struct Flows<'p> {
     skipped: Slots<(u64, Reads)>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (bool, Arc<Reads>)>>,
+    ask_owned: Vec<DefId>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
+        let ask_owned = p.traits.keys().copied().filter(|t| dream_sema::owned::asks(p, *t)).collect();
+        Flows { ask_owned, bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
+    }
+    pub fn owning(&self, bounds: &[Bound]) -> bool {
+        bounds.iter().any(|b| self.ask_owned.contains(&b.trait_.def))
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
         self.handlers.get_or_init(|| Handlers::new(p))

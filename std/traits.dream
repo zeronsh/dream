@@ -1,6 +1,9 @@
 @lang("Copy")
 pub trait Copy {}
 
+@lang("Owned")
+pub trait Owned {}
+
 @lang("Ordering")
 pub enum Ordering {
     Less

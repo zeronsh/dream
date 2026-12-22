@@ -134,7 +134,7 @@ impl Cx<'_> {
             }
             ItemKind::Trait { generics, supers, items } => {
                 let me = Ty::param(0, sym::SELF_TYPE);
-                let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type }], parent_count: 0, bounds: vec![] };
+                let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: written(a, it.name.span, supers) }], parent_count: 0, bounds: vec![] };
                 let mut g = self.generics(a, src.scope, Some(&base), generics, (Some(me), &[]), &[], diags);
                 g.parent_count = 0;
                 let own: Vec<Ty> = g.params.iter().enumerate().skip(1).map(|(i, p)| Ty::param(i as u32, p.name)).collect();
@@ -142,13 +142,14 @@ impl Cx<'_> {
                 let mut bounds = vec![];
                 let env = TyEnv { scope: src.scope, generics: &g, self_ty: Some(me), assoc: &[] };
                 self.lower_bounds(a, env, me, supers, &mut Sink { diags, infer: None }, &mut bounds);
-                let (mut methods, mut assoc, mut promises) = (vec![], vec![], vec![]);
+                let (mut methods, mut assoc, mut assoc_at, mut promises) = (vec![], vec![], vec![], vec![]);
                 for i in &a.item_lists[items] {
                     let m = &a.items[*i];
                     match m.kind {
                         ItemKind::Fn(_) => methods.push((m.name.sym, self.item_defs[src.ast as usize][i])),
                         ItemKind::TypeAlias { bounds: of, .. } => {
                             assoc.push(m.name.sym);
+                            assoc_at.push(written(a, m.name.span, of).0);
                             let t = Ty::new(TyKind::Assoc { of: me, trait_: d, args: intern_tys(&own), name: m.name.sym });
                             let mut out = vec![];
                             self.lower_bounds(a, env, t, of, &mut Sink { diags, infer: None }, &mut out);
@@ -162,7 +163,7 @@ impl Cx<'_> {
                         _ => diags.push(Diag::error("E0225", m.span, "only functions and associated types can appear in a trait")),
                     }
                 }
-                Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, assoc, promises })
+                Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, assoc, assoc_at, promises })
             }
             ItemKind::Service { generics, items } => {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
@@ -273,7 +274,7 @@ impl Cx<'_> {
             } else {
                 GenericKind::Type
             };
-            out.params.push(GenericParam { name: p.name.sym, kind });
+            out.params.push(GenericParam { name: p.name.sym, kind, at: written(a, p.name.span, p.bounds) });
         }
         for (i, p) in own.iter().enumerate() {
             let me = Ty::param(out.parent_count + i as u32, p.name.sym);
@@ -365,6 +366,8 @@ impl Cx<'_> {
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
                             if Some(&t.def) == self.p.lang.items.get(&sym::COPY) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
+                            } else if t.def == self.lang.owned && self.lang.owned.is_some() {
+                                diags.push(Diag::error("E0223", a.tys[of].span, "`Owned` cannot be implemented by hand").note(crate::owned::RULE).note("remove this `impl`: where the type borrows nothing, the bound holds already"));
                             } else if Some(&t.def) == self.p.lang.items.get(&sym::PLAIN) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Plain` cannot be implemented by hand").note(crate::resolve::PLAIN_RULE));
                             } else if self.p.defs[t.def].sealed && !self.in_std(d) {
@@ -474,12 +477,12 @@ impl Cx<'_> {
                     diags.push(Diag::error("E0211", a.tys[p.ty].span, "an owned callback cannot return an `Iter`").note("return a `Vec` instead"));
                 }
                 let at = (g.params.len() + implicit.len()) as u32;
-                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ft.ret) });
+                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ft.ret), at: Written(p.name.span) });
                 ty = Ty::func(ft.kind, ft.params, Ty::param(at, p.name.sym), ft.needs, ft.fails);
             }
             if by_bound {
                 let at = (g.params.len() + implicit.len()) as u32;
-                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ty) });
+                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ty), at: Written(p.name.span) });
                 ty = Ty::param(at, p.name.sym);
             }
             params.push(Param { name: p.name.sym, mode: mode(p.mode), ty, default: self.thunks.get(&(src.ast, p.default)).copied() });
@@ -936,7 +939,11 @@ impl Cx<'_> {
                     let stopped = crate::resolve::why_stopped(&self.p, env, ty, want);
                     diags.push(if let Some(why) = stopped {
                         d.note(why)
-                    } else if let TyKind::Param(_, n) = ty.kind() { d.note(format!("add the bound `{n}: {}`", self.name(want.def))) } else { d });
+                    } else if let TyKind::Param(_, n) = ty.kind() {
+                        d.note(format!("add the bound `{n}: {}`", self.name(want.def)))
+                    } else {
+                        crate::owned::explain(&self.p, env, ty, want.def, d)
+                    });
                 }
             }
             false
@@ -961,7 +968,8 @@ impl Cx<'_> {
                 full.extend_from_slice(args);
                 let s = TraitRef { def: s.def, args: subst_tys(s.args, &full) };
                 if !crate::resolve::holds(&self.p, &i.generics.bounds, i.ty, s) {
-                    diags.push(Diag::error("E0235", self.impl_span(d), format!("`{what}` requires `{}`, which `{}` does not implement", self.name(s.def), self.show(i.ty))));
+                    let d = Diag::error("E0235", self.impl_span(d), format!("`{what}` requires `{}`, which `{}` does not implement", self.name(s.def), self.show(i.ty)));
+                    diags.push(crate::owned::explain(&self.p, &i.generics.bounds, i.ty, s.def, d));
                 }
             }
         }
@@ -976,7 +984,8 @@ impl Cx<'_> {
                 if !crate::resolve::holds(&self.p, env, given, b) {
                     let shown = crate::print::trait_ref(&self.p, b);
                     let d = Diag::error("E0235", self.assoc_span(d, *name), format!("`{what}` asks `type {name}: {shown}`, which `{}` does not implement", self.show(given)));
-                    diags.push(d.label(def_span(self, target), "declared here"));
+                    let d = d.label(def_span(self, target), "declared here");
+                    diags.push(crate::owned::explain(&self.p, env, given, b.def, d));
                 }
             }
         }
@@ -1135,6 +1144,9 @@ fn erase_names(t: Ty) -> Ty {
         TyKind::Param(i, _) => Ty::param(i, sym::EMPTY),
         _ => t.map(&mut erase_names),
     }
+}
+fn written(a: &Ast, name: Span, bounds: List<ast::TyId>) -> Written {
+    Written(a.ty_lists[bounds].last().map_or(name, |b| name.to(a.tys[*b].span)))
 }
 pub fn mode_words(m: Mode) -> &'static str {
     match m {

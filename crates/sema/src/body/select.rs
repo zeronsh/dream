@@ -93,6 +93,8 @@ impl<'a> Fcx<'a> {
                 Sel::Builtin
             } else if resolve::only_reads(&self.cx.p, t.def) {
                 self.select(x, t)
+            } else if x.has(flags::INFER) && crate::owned::asks(&self.cx.p, t.def) {
+                Sel::Unknown
             } else {
                 Sel::None
             };
@@ -117,8 +119,9 @@ impl<'a> Fcx<'a> {
             Some(false) => return Sel::Unknown,
             None => {}
         }
-        if t.def == self.cx.lang.copy {
-            return match self.s.infer.settles_copy(ty) {
+        if t.def == self.cx.lang.copy || t.def == self.cx.lang.owned {
+            let holds = if t.def == self.cx.lang.copy { resolve::is_copy_in } else { crate::owned::is_owned_in };
+            return match self.s.infer.settles(ty, holds) {
                 Some(true) => Sel::Builtin,
                 Some(false) => Sel::None,
                 None => Sel::Unknown,
@@ -259,6 +262,7 @@ impl<'a> Fcx<'a> {
         let d = match ty.kind() {
             _ if let Some(why) = stopped => d.note(why),
             TyKind::Param(_, n) => d.note(format!("add the bound `{n}: {shown}`")),
+            _ if crate::owned::asks(&self.cx.p, t.def) && !resolve::builtin(&self.cx.p, &self.generics.bounds, ty, TraitRef { def: self.cx.lang.owned, args: &[] }) => crate::owned::explain(&self.cx.p, &self.generics.bounds, ty, self.cx.lang.owned, d),
             _ if t.args.is_empty() && matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default" | "Sample") => self.suggest_derive(d, ty, t.def),
             TyKind::Adt(a, _) if t.def == self.cx.lang.copy && self.cx.p.own_clone.contains(&a) => d.note(format!("`{}` has a `Clone` of its own, so it is copied by `.clone()` and not on its own", self.cx.name(a))),
             TyKind::Adt(a, args) if t.def == self.cx.lang.copy && self.owns_something(a, args) => {

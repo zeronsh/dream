@@ -1,0 +1,31 @@
+error[E0223]: `Owned` cannot be implemented by hand
+ --> tests/fail/owned_is_not_written.dream:2:6
+  |
+2 | impl Owned for Name {}
+  |      ^^^^^
+  = the compiler decides it from what the type holds: a type is `Owned` if no value of it can contain a view
+  = remove this `impl`: where the type borrows nothing, the bound holds already
+
+error[E0223]: `Owned` cannot be implemented by hand
+ --> tests/fail/owned_is_not_written.dream:4:6
+  |
+4 | impl Owned for Label {}
+  |      ^^^^^
+  = the compiler decides it from what the type holds: a type is `Owned` if no value of it can contain a view
+  = remove this `impl`: where the type borrows nothing, the bound holds already
+
+error[E0314]: `Owned` cannot be derived: the compiler knows which types borrow nothing
+ --> tests/fail/owned_is_not_written.dream:6:9
+  |
+6 | @derive(Owned)
+  |         ^^^^^
+
+warning[W0522]: `keep` does not need `T: Owned`
+ --> tests/fail/owned_is_not_written.dream:9:12
+  |
+9 | fn keep<T: Owned>(move t: T) {}
+  |            ^^^^^
+  = without it `T` may also be a type that borrows, and callers need not copy
+  = try: fn keep<T>(move t: T) {}
+
+3 errors, 1 warning; `dream explain E0223` tells more

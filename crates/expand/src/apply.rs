@@ -801,6 +801,7 @@ impl Builder<'_, '_> {
 fn foreign_derive(ast: &Ast, at: Span, name: &str) -> Option<Diag> {
     let (instead, why) = match name {
         "Copy" => ("", "a value is copied by itself when all its fields can be copied"),
+        "Owned" => ("", "the compiler knows which types borrow nothing"),
         "PartialEq" => ("Eq", "`==` comes with `Eq`"),
         "PartialOrd" => ("Ord", "`<` comes with `Ord`"),
         "Serialize" | "Deserialize" | "Codable" => ("Json", "`Json` writes and reads JSON"),

@@ -1,0 +1,128 @@
+warning[W0522]: `keep` does not need `T: Owned`
+ --> tests/fail/owned_is_unmet.dream:3:12
+  |
+3 | fn keep<T: Owned>(move t: T) {}
+  |            ^^^^^
+  = without it `T` may also be a type that borrows, and callers need not copy
+  = try: fn keep<T>(move t: T) {}
+
+error[E0235]: `Message` requires `Owned`, which `Outer` does not implement
+ --> tests/fail/owned_is_unmet.dream:9:6
+  |
+5 | enum Text { Literal(str), Number(i64) }
+  |                     --- value 1 of `Text.Literal` borrows
+...
+9 | impl Message for Outer {}
+  |      ^^^^^^^^^^^^^^^^^
+  = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text
+
+error[E0235]: `Actor` asks `type Event: Owned`, which `Vec<Outer>` does not implement
+  --> tests/fail/owned_is_unmet.dream:12:33
+   |
+ 5 | enum Text { Literal(str), Number(i64) }
+   |                     --- value 1 of `Text.Literal` borrows
+...
+10 | trait Actor { type Event: Owned }
+   |       ----- declared here
+11 | struct A {}
+12 | impl Actor for A { type Event = Vec<Outer> }
+   |                                 ^^^^^^^^^^
+   = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text
+
+error[E0240]: `Shelf<Outer>` needs `Outer: Owned`
+  --> tests/fail/owned_is_unmet.dream:13:4
+   |
+ 5 | enum Text { Literal(str), Number(i64) }
+   |                     --- value 1 of `Text.Literal` borrows
+...
+13 | fn shelf(s: Shelf<Outer>) {}
+   |    ^^^^^
+   = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text
+
+error[E0240]: `T` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:14:24
+   |
+14 | fn any<T>(move t: T) { keep(move t) }
+   |                        ^^^^
+   = add the bound `T: Owned`
+
+error[E0240]: `view M` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:15:34
+   |
+15 | fn seen<M: Message>(m: view M) { keep(m) }
+   |                                  ^^^^
+   = `view M` is a view; `.clone()` makes a value that owns itself
+
+error[E0240]: `move fn() -> i64` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:16:37
+   |
+16 | fn once(move f: move fn() -> i64) { keep(move f) }
+   |                                     ^^^^
+   = `move fn() -> i64` is a callback, whose type does not say what it captured
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:21:5
+   |
+21 |     keep("text")
+   |     ^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0240]: `[i64]` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:24:5
+   |
+24 |     keep(part)
+   |     ^^^^
+   = `[i64]` is a view; a `Vec` owns its elements
+
+error[E0240]: `Vec<str>` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:26:5
+   |
+26 |     keep(words)
+   |     ^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0205]: `Vec<str>` is not copyable: write `move words` to hand it over
+  --> tests/fail/owned_is_unmet.dream:26:10
+   |
+26 |     keep(words)
+   |          ^^^^^
+   = or `words.clone()` to keep the original
+   = try: keep(move words)
+
+error[E0240]: `Channel<str>` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:28:5
+   |
+28 |     keep(channel)
+   |     ^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0205]: `Channel<str>` is not copyable: write `move channel` to hand it over
+  --> tests/fail/owned_is_unmet.dream:28:10
+   |
+28 |     keep(channel)
+   |          ^^^^^^^
+   = or `channel.clone()` to keep the original
+   = try: keep(move channel)
+
+error[E0240]: `closure in main` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:30:5
+   |
+30 |     keep(|x: i64| x + n)
+   |     ^^^^
+   = `closure in main` is a callback, whose type does not say what it captured
+
+error[E0240]: `Iter from map<Iter from iter<i64>, i64, i64, closure in main>` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:31:5
+   |
+31 |     keep([1, 2].iter().map(|x| x + n))
+   |     ^^^^
+   = `Iter from map<Iter from iter<i64>, i64, i64, closure in main>` is an iterator, whose type does not say what it reads
+
+error[E0240]: `({integer}, Option<str>)` does not implement `Owned`
+  --> tests/fail/owned_is_unmet.dream:32:5
+   |
+32 |     keep((1, Some("x")))
+   |     ^^^^
+   = `str` is a view; `String` owns its text
+
+15 errors, 1 warning; `dream explain E0235` tells more

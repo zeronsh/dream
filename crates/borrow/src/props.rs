@@ -37,6 +37,7 @@ pub struct Props {
     round: u32,
     guessed: bool,
     pub linear_param: Option<u32>,
+    bounds: Vec<Bound>,
 }
 
 fn behind_view(content: u32) -> u32 {
@@ -51,6 +52,9 @@ fn behind_ptr(content: u32) -> u32 {
 }
 
 impl Props {
+    pub fn within(&self, bounds: Vec<Bound>) -> Props {
+        Props { linear_param: self.linear_param, bounds, ..Props::default() }
+    }
     #[inline]
     pub fn of(&mut self, p: &Program, t: Ty) -> u32 {
         match self.known.get(t.0 as usize) {
@@ -133,9 +137,11 @@ impl Props {
                 let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & (O | VIEWS_OWNED) == 0 { VIEWS_OWNED } else { 0 };
                 (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS)
             }
+            TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),
             TyKind::Param(..) | TyKind::Assoc { .. } => {
+                let views = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED } else { 0 };
                 let linear = self.linear_param.is_some_and(|i| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i)));
-                UNKNOWN_CONTENT | GENERIC | if linear { LINEAR } else { 0 }
+                UNKNOWN_CONTENT & !views | GENERIC | if linear { LINEAR } else { 0 }
             }
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }

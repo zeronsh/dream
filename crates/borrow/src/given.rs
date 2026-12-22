@@ -25,7 +25,7 @@ impl<'a> Checker<'a> {
         let p = self.p;
         let methods = p.services.get(&d).filter(|_| !p.defs[d].sealed).map_or(&[][..], |s| &s.methods);
         let moved = methods.iter().filter_map(|(_, m)| p.fns.get(m)).flat_map(|s| &s.params).filter(|q| q.mode == Mode::Move);
-        moved.fold(0, |bits, q| bits | self.props(q.ty.subst(args)) & (props::SLOTS | props::GROWS))
+        moved.fold(0, |bits, q| bits | self.s.props.of(p, q.ty.subst(args)) & (props::SLOTS | props::GROWS))
     }
 
     fn holder_of(&self, service: Ty) -> Holder {

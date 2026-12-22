@@ -71,7 +71,7 @@ macro_rules! lang_items {
 lang_items! {
     option = "Option", result = "Result", vec = "Vec", string = "String", map = "Map", iter = "Iter", release = "Release",
     range = "Range", range_inclusive = "RangeInclusive", range_from = "RangeFrom", range_to = "RangeTo",
-    eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", clone = "Clone", from = "From", index = "Index", int = "Int",
+    eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", owned = "Owned", clone = "Clone", from = "From", index = "Index", int = "Int",
     add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg", not = "Not",
     bit_and = "BitAnd", bit_or = "BitOr", bit_xor = "BitXor", shl = "Shl", shr = "Shr",
     code = "Code", item = "Item", alloc = "Alloc", reference = "Ref", ghost = "Ghost",
@@ -280,6 +280,14 @@ impl<'a> Cx<'a> {
         let at = self.sm.unsettled(file.base + (file.text.len() - rest.len()) as u32);
         let is_use = rest.starts_with("use ") || rest.starts_with("pub use ");
         d.insert_before(Span::new(at, at + 1), format!("use {path}\n{}", if is_use { "" } else { "\n" }))
+    }
+    pub fn with_word_before(&self, s: Span, word: &str) -> Span {
+        let Some(file) = self.sm.file_of(s.lo).filter(|_| !s.is_made()).map(|f| self.sm.file(f)) else { return s };
+        let before = file.text[..(self.sm.settled(s.lo) - file.base) as usize].trim_end();
+        match before.strip_suffix(word) {
+            Some(rest) => Span::new(self.sm.unsettled(file.base + rest.trim_end().len() as u32), s.hi),
+            None => s,
+        }
     }
     pub fn unread_module_with(&self, ty: DefId, name: Symbol) -> Option<String> {
         let home = self.sm.file(self.sm.file_of(self.p.defs[ty].span.lo)?);

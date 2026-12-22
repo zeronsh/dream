@@ -1,5 +1,5 @@
 use crate::intrinsic::Intrinsic;
-use crate::program::{Capture, DefId};
+use crate::program::{Bound, Capture, DefId};
 use crate::ty::{FnKind, Mode, Ty, Tys};
 use dream_base::{IndexVec, List, Pool, Span, Symbol, newtype_index};
 
@@ -31,6 +31,13 @@ pub struct Body {
     pub result_local: LocalIdOpt,
     pub value: ExprIdOpt,
     pub facts: Vec<u8>,
+    pub asks: Vec<Ask>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Ask {
+    pub bound: Bound,
+    pub at: Span,
+    pub cut: Span,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExprIdOpt(pub ExprId);

@@ -63,6 +63,7 @@ fn exact_body(w: &mut Body) -> Box<Body> {
     out.ensures = std::mem::take(&mut w.ensures);
     out.raw_requires = std::mem::take(&mut w.raw_requires);
     out.raw_ensures = std::mem::take(&mut w.raw_ensures);
+    out.asks = std::mem::take(&mut w.asks);
     out
 }
 
@@ -345,6 +346,7 @@ impl<'a> Fcx<'a> {
             let refs = self.references();
             return self.close(refs, true);
         }
+        self.body.asks = crate::owned::asked(self.cx, self.owner, sig, d.generics);
         let v = if sig.flavor == FnFlavor::Ghost { self.in_spec(true, |f| f.function_body(d.body, ret)) } else { self.function_body(d.body, ret) };
         self.done(v)
     }

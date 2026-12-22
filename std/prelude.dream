@@ -10,8 +10,8 @@ pub use std.io.{Err, Out}
 pub use std.json.derive_json
 pub use std.iter.Iter
 pub use std.macros.{
-    Attr, Code, Field, Item, ItemKind, MacroError, Module, Param, Parser, Passing, Span, Token, TokenKind, Tokens,
-    Type, TypeKind, Variant
+    Attr, Code, Field, Item, ItemKind, MacroError, Module, Param, Parser, Passing, Span, Token,
+    TokenKind, Tokens, Type, TypeKind, Variant
 }
 pub use std.map.{Map, Set}
 pub use std.math
@@ -43,7 +43,7 @@ pub use std.task.{Cancelled, Channel, Io}
 pub use std.thread
 pub use std.traits.{
     Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, From, Mul, Neg, Not, Ord, Ordering,
-    Release, Rem, Shl, Shr, Sub, max, min
+    Owned, Release, Rem, Shl, Shr, Sub, max, min
 }
 pub use std.traits.Ordering.{Equal, Greater, Less}
 pub use std.vec.Vec

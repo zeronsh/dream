@@ -1,0 +1,175 @@
+use std.task
+use std.task.Channel
+
+fn keep<T: Owned>(mut kept: Vec<T>, make: fn(view str) -> T)
+    needs Alloc
+{
+    let line = "line {kept.len}".to_string()
+    kept.push(make(line))
+}
+
+fn first<T>(xs: view Vec<T>) -> T
+    needs Alloc
+    where T: Owned + Clone
+{
+    let copy = xs.clone()
+    copy[0].clone()
+}
+
+struct Shelf<T: Owned> { items: Vec<T> }
+
+impl<T: Owned> Shelf<T> {
+    fn put(mut self, make: fn(view str) -> T)
+        needs Alloc
+    {
+        let line = "item {self.items.len}".to_string()
+        self.items.push(make(line))
+    }
+}
+
+enum Slot<T: Owned> { Free, Full(T) }
+
+impl<T: Owned> Slot<T> {
+    fn fill(mut self, make: fn(view str) -> T)
+        needs Alloc
+    {
+        let line = "slot".to_string()
+        self = Slot.Full(make(line))
+    }
+}
+
+trait Read {
+    fn read(text: str) -> Self
+        needs Alloc
+}
+
+impl Read for i64 {
+    fn read(text: str) -> i64
+        needs Alloc
+    {
+        text.len as i64
+    }
+}
+
+impl Read for String {
+    fn read(text: str) -> String
+        needs Alloc
+    {
+        text.to_string()
+    }
+}
+
+fn read<T: Read>(text: str) -> T
+    needs Alloc
+{
+    T.read(text)
+}
+
+trait Message: Read + Owned {}
+impl Message for String {}
+
+fn message<M: Message>() -> M
+    needs Alloc
+{
+    let line = "from a message".to_string()
+    M.read(line)
+}
+
+trait Actor {
+    type Event: Read + Owned
+    fn apply(mut self, event: Self.Event)
+}
+
+struct Total { n: i64 }
+
+impl Actor for Total {
+    type Event = i64
+    fn apply(mut self, event: i64) { self.n += event }
+}
+
+fn replay<A: Actor>(mut actor: A, lines: [str]) -> Vec<A.Event>
+    needs Alloc
+{
+    var kept: Vec<A.Event> = Vec.new()
+    for l in lines {
+        let own = l.to_string()
+        let event = read<A.Event>(own)
+        actor.apply(event)
+        kept.push(move event)
+    }
+    kept
+}
+
+trait Source { type Item }
+struct Words {}
+impl Source for Words { type Item = String }
+
+fn read_item<S: Source>(s: S) -> S.Item
+    needs Alloc
+    where S.Item: Read + Owned
+{
+    let line = "item of a source".to_string()
+    read<S.Item>(line)
+}
+
+service Store {
+    fn load<T: Read + Owned>(name: str) -> T
+        needs Alloc
+}
+
+struct Fixed { n: i64 }
+
+impl Store for Fixed {
+    fn load<T: Read + Owned>(self, name: str) -> T
+        needs Alloc
+    {
+        let text = "{name}{self.n}".to_string()
+        T.read(text)
+    }
+}
+
+fn loads() -> String
+    needs Store, Alloc
+{
+    let name = "stored".to_string()
+    Store.load<String>(name)
+}
+
+struct Node { name: String, next: Vec<Node> }
+
+fn sent<T: Owned>(move t: T) -> T
+    needs Io, Alloc
+{
+    let c: Channel<T> = Channel.new(1)
+    c.send(move t) catch { _ => {} }
+    c.close()
+    let got = c.receive() catch { _ => None }
+    let Some(x) = move got else { panic("nothing") }
+    x
+}
+
+fn main()
+    needs Out, Io, Alloc
+{
+    var kept: Vec<String> = Vec.new()
+    keep(mut kept, |s| s.to_string())
+    keep(mut kept, |s| s.to_string())
+    Out.println("{kept[0]}, {kept[1]}, {first(kept)}")
+    var shelf: Shelf<(String, i64)> = Shelf { items: [] }
+    shelf.put(|s| (s.to_string(), 7))
+    Out.println("{shelf.items[0].0} {shelf.items[0].1}")
+    var slot: Slot<String> = Slot.Free
+    slot.fill(|s| s.to_string())
+    if slot is Slot.Full(s) { Out.println(s) }
+    Out.println(message<String>())
+    var total = Total { n: 0 }
+    let events = replay(mut total, ["one", "three", "seven"])
+    Out.println("{total.n} {events.len} {events[1]}")
+    Out.println(read_item(Words {}))
+    {
+        provide Store = Fixed { n: 3 }
+        Out.println(loads())
+    }
+    let n = sent(Node { name: "a".to_string(), next: [Node { name: "b".to_string(), next: [] }] })
+    Out.println(n.name)
+}

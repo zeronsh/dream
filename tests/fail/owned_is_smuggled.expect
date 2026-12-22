@@ -1,0 +1,167 @@
+warning[W0522]: `keep` does not need `T: Owned`
+ --> tests/fail/owned_is_smuggled.dream:3:12
+  |
+3 | fn keep<T: Owned>(move t: T) {}
+  |            ^^^^^
+  = without it `T` may also be a type that borrows, and callers need not copy
+  = try: fn keep<T>(move t: T) {}
+
+error[E0235]: `Message` requires `Owned`, which `T` does not implement
+ --> tests/fail/owned_is_smuggled.dream:7:9
+  |
+7 | impl<T> Message for T { fn len(self) -> usize { 1 } }
+  |         ^^^^^^^^^^^^^
+  = `T` could be a type that borrows; ask for `T: Owned`
+
+error[E0235]: `Kept` requires `Owned`, which `Vec<T>` does not implement
+  --> tests/fail/owned_is_smuggled.dream:10:16
+   |
+10 | impl<T: Clone> Kept for Vec<T> {}
+   |                ^^^^^^^^^^^^^^^
+   = `T` could be a type that borrows; ask for `T: Owned`
+
+error[E0235]: `Kept` requires `Owned`, which `[str; 2]` does not implement
+  --> tests/fail/owned_is_smuggled.dream:13:6
+   |
+13 | impl Kept for [str; 2] {}
+   |      ^^^^^^^^^^^^^^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0238]: `load` requires `T: Owned`, which its declaration does not
+  --> tests/fail/owned_is_smuggled.dream:23:8
+   |
+16 |     fn load<T: Clone>(self, t: T) -> T
+   |        ---- declared here
+...
+23 |     fn load<T: Clone + Owned>(self, t: T) -> T
+   |        ^^^^
+
+error[E0238]: `load` requires `T: Owned`, which its declaration does not
+  --> tests/fail/owned_is_smuggled.dream:38:8
+   |
+31 |     fn load<T: Clone>(t: T) -> T
+   |        ---- declared here
+...
+38 |     fn load<T: Clone + Owned>(self, t: T) -> T
+   |        ^^^^
+
+warning[W0522]: `of_a_source` does not need `S.Item: Owned`
+  --> tests/fail/owned_is_smuggled.dream:54:19
+   |
+54 |     where S.Item: Owned
+   |                   ^^^^^
+   = without it `S.Item` may also be a type that borrows, and callers need not copy
+   = try: fn of_a_source<S: Source>(s: S)
+
+error[E0240]: `S.Item` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:57:60
+   |
+57 | fn only_the_source<S: Source + Owned>(move item: S.Item) { keep(move item) }
+   |                                                            ^^^^
+   = `S.Item` could be a type that borrows; ask for `S.Item: Owned`
+
+error[E0240]: `view K` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:65:32
+   |
+65 | fn named<K: Kept>(k: view K) { keep(k) }
+   |                                ^^^^
+   = `view K` is a view; `.clone()` makes a value that owns itself
+
+warning[W0522]: `failing` does not need `E: Owned`
+  --> tests/fail/owned_is_smuggled.dream:66:15
+   |
+66 | fn failing<E: Owned>(f: once fn() fails E) {}
+   |               ^^^^^
+   = without it `E` may also be a type that borrows, and callers need not copy
+   = try: fn failing<E>(f: once fn() fails E) {}
+
+error[E0240]: `Deep<str>` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:79:5
+   |
+59 | struct Deep<T> { t: T, below: Vec<Deep<T>> }
+   |                  - field `t` of `Deep` borrows
+...
+79 |     keep(Deep { t: "a", below: [] })
+   |     ^^^^
+   = `str` is a view, held by field `t` of `Deep`; `String` owns its text
+
+error[E0240]: `List<str>` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:80:5
+   |
+60 | enum List<T> { End, More(T, Vec<List<T>>) }
+   |                          - value 1 of `List.More` borrows
+...
+80 |     keep(List.More("a", []))
+   |     ^^^^
+   = `str` is a view, held by value 1 of `List.More`; `String` owns its text
+
+error[E0240]: `Left` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:81:5
+   |
+62 | struct Right { left: Vec<Left>, name: str }
+   |                                 ---- field `name` of `Right` borrows
+...
+81 |     keep(Left { right: [] })
+   |     ^^^^
+   = `str` is a view, held by field `right` of `Left`, in field `name` of `Right`; `String` owns its text
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:82:10
+   |
+82 |     pass(keep, "a")
+   |          ^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:83:27
+   |
+83 |     let f: fn(move str) = keep
+   |                           ^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:84:5
+   |
+84 |     of_a_source(Lines { text: "a" })
+   |     ^^^^^^^^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0240]: `Bad` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:85:5
+   |
+67 | struct Bad { at: str }
+   |              -- field `at` of `Bad` borrows
+...
+85 |     failing(breaks)
+   |     ^^^^^^^
+   = `str` is a view, held by field `at` of `Bad`; `String` owns its text
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:86:17
+   |
+86 |     let shelf = Shelf { items: move words }
+   |                 ^^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0240]: `view String` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:87:16
+   |
+87 |     let empty: Shelf<view String> = Shelf { items: [] }
+   |                ^^^^^^^^^^^^^^^^^^
+   = `view String` is a view; `.clone()` makes a value that owns itself
+
+error[E0240]: `view String` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:87:37
+   |
+87 |     let empty: Shelf<view String> = Shelf { items: [] }
+   |                                     ^^^^^
+   = `view String` is a view; `.clone()` makes a value that owns itself
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/owned_is_smuggled.dream:88:17
+   |
+88 |     let nested: Vec<Option<Shelf<str>>> = []
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^
+   = `str` is a view; `String` owns its text
+
+18 errors, 3 warnings; `dream explain E0235` tells more

@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 pub const DEPTH: u32 = 32;
 const NESTED: u32 = 1000;
-const LARGEST: u32 = 10000;
+pub const LARGEST: u32 = 10000;
 
 thread_local! {
     static CUT: Cell<bool> = const { Cell::new(false) };
@@ -139,7 +139,7 @@ pub fn only_reads(p: &Program, trait_: DefId) -> bool {
     let makes_self = |s: &FnSig| !s.has_body && s.ret.any(&mut |t| matches!(t.kind(), TyKind::Param(0, _)));
     let reads = |m: &(Symbol, DefId)| p.fns.get(&m.1).is_none_or(|s| (!s.has_self || s.params[0].mode == Mode::Read) && !makes_self(s));
     match (p.traits.get(&trait_), p.services.get(&trait_)) {
-        (Some(t), _) => t.methods.iter().all(reads),
+        (Some(t), _) => t.methods.iter().all(reads) && !crate::owned::asks(p, trait_),
         (_, Some(_)) => false,
         _ => true,
     }
@@ -173,6 +173,9 @@ pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
     let lang = |s: Symbol| p.lang.items.get(&s) == Some(&t.def);
     if lang(sym::COPY) {
         return is_copy_in(p, env, ty);
+    }
+    if lang(sym::OWNED) {
+        return crate::owned::is_owned_in(p, env, ty);
     }
     if lang(sym::PLAIN) {
         return plain(p, env, ty, 0).is_some();

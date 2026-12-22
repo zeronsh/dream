@@ -1,0 +1,10 @@
+struct Name { text: String }
+impl Owned for Name {}
+struct Label { text: str }
+impl Owned for Label {}
+
+@derive(Owned)
+struct Tag { text: str }
+
+fn keep<T: Owned>(move t: T) {}
+fn main() {}

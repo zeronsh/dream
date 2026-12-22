@@ -129,6 +129,7 @@ type ImplAnswer = Option<(DefId, Tys)>;
 pub struct ImplCache {
     shards: [Mutex<FxHashMap<ImplKey, ImplAnswer>>; 16],
     copyable: [Mutex<FxHashMap<Ty, bool>>; 16],
+    owned: [Mutex<FxHashMap<Ty, bool>>; 16],
 }
 impl ImplCache {
     fn shard(&self, k: &ImplKey) -> &Mutex<FxHashMap<ImplKey, ImplAnswer>> {
@@ -145,10 +146,16 @@ impl ImplCache {
     }
     pub fn forget_failures(&mut self) {
         self.shards.iter_mut().for_each(|s| s.get_mut().unwrap().retain(|_, answer| answer.is_some()));
-        self.copyable.iter_mut().for_each(|s| s.get_mut().unwrap().retain(|_, copyable| *copyable));
+        self.copyable.iter_mut().chain(&mut self.owned).for_each(|s| s.get_mut().unwrap().retain(|_, holds| *holds));
     }
     pub fn forget_copyable(&mut self) {
         self.copyable.iter_mut().for_each(|s| s.get_mut().unwrap().clear());
+    }
+    pub fn owned(&self, t: Ty) -> Option<bool> {
+        self.owned[t.0 as usize % 16].lock().unwrap().get(&t).copied()
+    }
+    pub fn set_owned(&self, t: Ty, v: bool) {
+        self.owned[t.0 as usize % 16].lock().unwrap().insert(t, v);
     }
     pub fn set_copyable(&self, t: Ty, v: bool) {
         self.copyable[t.0 as usize % 16].lock().unwrap().insert(t, v);
@@ -165,7 +172,16 @@ pub struct Generics {
 pub struct GenericParam {
     pub name: Symbol,
     pub kind: GenericKind,
+    pub at: Written,
 }
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Written(pub Span);
+impl PartialEq for Written {
+    fn eq(&self, _: &Written) -> bool {
+        true
+    }
+}
+impl Eq for Written {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenericKind {
     Type,
@@ -271,6 +287,7 @@ pub struct Trait {
     pub supers: Vec<TraitRef>,
     pub methods: Vec<(Symbol, DefId)>,
     pub assoc: Vec<Symbol>,
+    pub assoc_at: Vec<Span>,
     pub promises: Vec<(Symbol, TraitRef)>,
 }
 #[derive(Clone, Debug, Default)]

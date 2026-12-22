@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod agree;
 mod apart;
 mod call;
 mod check;
@@ -6,6 +8,7 @@ mod flow;
 mod given;
 mod handlers;
 mod homes;
+mod kept;
 mod linear;
 mod path;
 mod pattern;
@@ -63,7 +66,13 @@ impl<'p> Borrow<'p> {
                 *shared = Shared::default();
             }
             shared.callbacks.clear();
-            let Outcome { diags, moves, .. } = check_body(self.program, &self.flows, shared, def, body);
+            let Outcome { mut diags, moves, .. } = check_body(self.program, &self.flows, shared, def, body);
+            if !body.asks.is_empty() && !diags.iter().any(Diag::is_error) {
+                self.warn_unneeded(shared, def, body, &mut diags);
+            }
+            if diags.iter().any(kept::is_about_a_view) {
+                self.advise_owned(shared, def, body, &mut diags);
+            }
             Checked { diags, moves }
         })
     }

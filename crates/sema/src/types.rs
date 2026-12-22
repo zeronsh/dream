@@ -341,7 +341,7 @@ impl Cx<'_> {
         };
         let me = Ty::param(0, sym::SELF_TYPE);
         let mut generics = self.plain_generics(trait_);
-        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type });
+        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: dream_thir::Written::default() });
         let own: Vec<Ty> = generics.params.iter().enumerate().skip(1).map(|(i, p)| Ty::param(i as u32, p.name)).collect();
         generics.bounds.push(Bound { ty: me, trait_: TraitRef { def: trait_, args: intern_tys(&own) } });
         let env = TyEnv { scope: self.src[trait_].scope, generics: &generics, self_ty: Some(me), assoc: &[] };
@@ -365,7 +365,7 @@ impl Cx<'_> {
         path.push(t.def);
         let me = Ty::param(0, sym::SELF_TYPE);
         let mut generics = self.plain_generics(t.def);
-        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type });
+        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: dream_thir::Written::default() });
         let env = TyEnv { scope: self.src[t.def].scope, generics: &generics, self_ty: Some(me), assoc: &[] };
         let args: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
         for s in &a.ty_lists[supers] {
@@ -509,7 +509,7 @@ impl Cx<'_> {
         let params = self
             .declared_generics(d)
             .iter()
-            .map(|p| dream_thir::GenericParam { name: p.name.sym, kind: if p.const_ty.is_some() { GenericKind::Const(Ty::USIZE) } else { GenericKind::Type } })
+            .map(|p| dream_thir::GenericParam { name: p.name.sym, kind: if p.const_ty.is_some() { GenericKind::Const(Ty::USIZE) } else { GenericKind::Type }, at: dream_thir::Written(p.name.span) })
             .collect();
         Generics { params, parent_count: 0, bounds: vec![] }
     }

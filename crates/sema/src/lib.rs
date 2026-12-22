@@ -4,6 +4,7 @@ mod cx;
 mod headers;
 mod infer;
 mod mentions;
+pub mod owned;
 mod reshape;
 mod recursion;
 pub mod print;

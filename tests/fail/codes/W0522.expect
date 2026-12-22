@@ -1,0 +1,9 @@
+warning[W0522]: `longest` does not need `T: Owned`
+ --> tests/fail/codes/W0522.dream:1:15
+  |
+1 | fn longest<T: Owned>(xs: Vec<T>) -> usize {
+  |               ^^^^^
+  = without it `T` may also be a type that borrows, and callers need not copy
+  = try: fn longest<T>(xs: Vec<T>) -> usize {
+
+1 warning

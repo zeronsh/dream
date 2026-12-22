@@ -1,0 +1,577 @@
+use std.alloc.{Arena, Heap}
+use std.mem.replace
+use std.task.{Channel, SendError, Task}
+
+trait Parse {
+    fn parse(text: str) -> Self
+        needs Alloc
+}
+
+trait Named { fn name(self) -> str }
+
+trait Splits {
+    type Part
+    fn part(self, of: str) -> Self.Part
+}
+
+trait Machine {
+    type Event: Owned + Parse
+    type Note: Parse
+    fn apply(mut self, e: Self.Event)
+    fn note(self, e: view Self.Event) -> Self.Note
+}
+
+trait Sealed: Owned {
+    fn build(text: str) -> Self
+        needs Alloc
+}
+
+trait Deeper: Sealed + Named {}
+
+fn look<T>(t: view T) {}
+
+struct Wrap<T> { inner: T, seen: usize }
+struct Both<T, U> { kept: T, shown: U }
+enum Tree<T> { Leaf(T), Fork(Vec<Tree<T>>) }
+
+fn parsed<T: Parse>(text: str) -> T
+    needs Alloc
+{
+    T.parse(text)
+}
+
+fn keeps_what_a_local_said<T: Parse + Owned>() -> T
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    parsed<T>(text)
+}
+
+fn e0504_without_the_bound<T: Parse>() -> T
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    parsed<T>(text)
+}
+
+fn keeps_in_a_list<T: Parse + Owned>(mut all: Vec<T>, n: i64)
+    needs Alloc
+{
+    for i in 0..n {
+        let text = "a{i}".to_string()
+        all.push(parsed<T>(text))
+    }
+}
+
+fn e0505_list_without_the_bound<T: Parse>(mut all: Vec<T>, n: i64)
+    needs Alloc
+{
+    let text = "a{n}".to_string()
+    all.push(parsed<T>(text))
+}
+
+fn reads_after_a_change<T: Parse + Owned>() -> T
+    needs Alloc
+{
+    var text = "a{1}".to_string()
+    let t = parsed<T>(text)
+    text.push_str("b")
+    t
+}
+
+fn e0502_change_without_the_bound<T: Parse>(mut sum: Vec<T>)
+    needs Alloc
+{
+    var text = "a{1}".to_string()
+    let t = parsed<T>(text)
+    text.push_str("b")
+    let u = move t
+}
+
+fn event_of_a_machine<M: Machine>(mut m: M) -> M.Event
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    let e = parsed<M.Event>(text)
+    m.apply(e)
+    move e
+}
+
+fn e0504_note_of_a_machine<M: Machine>(m: M) -> M.Note
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    parsed<M.Note>(text)
+}
+
+fn e0504_note_about_a_local_event<M: Machine>(m: M) -> M.Note
+    needs Alloc
+{
+    let e = parsed<M.Event>("a")
+    m.note(e)
+}
+
+fn through_a_supertrait<S: Sealed>() -> S
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    S.build(text)
+}
+
+fn through_two_supertraits<D: Deeper>() -> D
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    D.build(text)
+}
+
+fn e0504_view_of_a_local<T: Parse + Owned>() -> view T
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    t
+}
+
+fn e0504_view_in_an_option<T: Parse + Owned>() -> Option<view T>
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    Some(t)
+}
+
+fn e0504_view_in_a_tuple<T: Parse + Owned + Clone>() -> (T, view T)
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    (t.clone(), t)
+}
+
+fn e0504_name_of_a_local<T: Parse + Owned + Named>() -> str
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    t.name()
+}
+
+fn w0522_name_of_an_argument<T: Owned + Named>(t: view T) -> str { t.name() }
+
+fn e0504_name_of_a_local_through_supertraits<D: Deeper>() -> str
+    needs Alloc
+{
+    let d = D.build("a")
+    d.name()
+}
+
+fn e0502_name_outlives_a_replacement<T: Parse + Owned + Named>() -> usize
+    needs Alloc
+{
+    var t = parsed<T>("a")
+    let name = t.name()
+    t = parsed<T>("b")
+    name.len
+}
+
+fn e0502_name_outlives_a_move<T: Parse + Owned + Named>(mut all: Vec<T>) -> usize
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    let name = t.name()
+    all.push(move t)
+    name.len
+}
+
+fn e0502_element_outlives_a_push<T: Owned + Named>(mut all: Vec<T>, move t: T) -> usize
+    needs Alloc
+{
+    let name = all[0].name()
+    all.push(move t)
+    name.len
+}
+
+fn e0502_element_outlives_a_swap<T: Parse + Owned>(mut all: Vec<T>)
+    needs Alloc
+{
+    let first: view T = all[0]
+    let old = replace(mut all[0], parsed<T>("a"))
+    look(first)
+}
+
+fn e0504_part_of_an_owned_type<T: Owned + Splits>(t: T) -> T.Part
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    t.part(text)
+}
+
+fn part_that_is_owned<T: Splits>(t: T) -> T.Part
+    needs Alloc
+    where T.Part: Owned
+{
+    let text = "a{1}".to_string()
+    t.part(text)
+}
+
+fn e0504_other_parameter<T: Parse + Owned, U: Parse>() -> Both<T, U>
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    Both { kept: parsed<T>(text), shown: parsed<U>(text) }
+}
+
+fn both_parameters<T: Parse + Owned, U: Parse + Owned>() -> Both<T, U>
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    Both { kept: parsed<T>(text), shown: parsed<U>(text) }
+}
+
+fn e0504_field_beside_it<T: Parse + Owned>() -> Both<T, str>
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    Both { kept: parsed<T>(text), shown: text }
+}
+
+fn tree<T: Parse + Owned>(depth: i64) -> Tree<T>
+    needs Alloc
+{
+    let text = "a{depth}".to_string()
+    if depth == 0 { return Tree.Leaf(parsed<T>(text)) }
+    Tree.Fork([tree<T>(depth - 1), Tree.Leaf(parsed<T>(text))])
+}
+
+fn e0504_tree_of_views<T: Parse + Owned>() -> Tree<view T>
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    let v: view T = t
+    Tree.Fork([Tree.Leaf(v)])
+}
+
+fn w0522_callback_shows_a_local<T: Parse + Owned, U>(show: fn(view T) -> U) -> U
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    show(t)
+}
+
+fn w0522_callback_makes_it<T: Owned>(make: fn(str) -> T) -> T
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    make(text)
+}
+
+fn callback_fed_by_its_result<U>(step: fn(U, str) -> U, move start: U) -> U
+    needs Alloc
+{
+    var u = move start
+    for i in 0..3 {
+        let text = "a{i}".to_string()
+        u = step(u, text)
+    }
+    u
+}
+
+fn w0522_callback_fed_by_its_owned_result<U: Owned>(step: fn(move U, str) -> U, move start: U) -> U
+    needs Alloc
+{
+    var u = move start
+    for i in 0..3 {
+        let text = "a{i}".to_string()
+        u = step(move u, text)
+    }
+    u
+}
+
+fn w0522_two_callbacks<T: Owned, U>(make: fn(str) -> T, show: fn(view T) -> U) -> U
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    let t = make(text)
+    show(t)
+}
+
+fn each<T>(all: view Vec<T>) -> Iter<view T> { for t in all { yield t } }
+
+fn e0504_first_of_a_local_list<T: Parse + Owned>() -> Option<view T>
+    needs Alloc
+{
+    let all: Vec<T> = [parsed<T>("a")]
+    for t in each(all) { return Some(t) }
+    None
+}
+
+fn made<T: Parse + Owned>(n: i64) -> Iter<T>
+    needs Alloc
+{
+    for i in 0..n {
+        let text = "a{i}".to_string()
+        yield parsed<T>(text)
+    }
+}
+
+fn first_of_an_iterator<T: Parse + Owned>() -> Option<T>
+    needs Alloc
+{
+    let n = 3
+    for t in made<T>(n) { return Some(move t) }
+    None
+}
+
+fn read_from<T: Parse>(text: str) -> Iter<T>
+    needs Alloc
+{
+    for w in text.split(" ") { yield parsed<T>(w) }
+}
+
+fn e0504_iterator_reads_a_local<T: Parse + Owned>() -> Iter<T>
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    read_from<T>(text)
+}
+
+fn item_of_an_iterator_over_a_local<T: Parse + Owned>() -> Option<T>
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    for t in read_from<T>(text) { return Some(move t) }
+    None
+}
+
+fn e0504_closure_holds_a_name<T: Parse + Owned + Named>() -> move fn() -> usize
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    let v = t.name()
+    move || v.len
+}
+
+fn e0504_wrapped_view_of_a_name<T: Parse + Owned + Named>() -> Wrap<str>
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    Wrap { inner: t.name(), seen: 1 }
+}
+
+struct Failed<T> { value: T }
+
+fn e0504_error_with_a_view<T: Parse + Owned>() -> i64
+    needs Alloc
+    fails Failed<view T>
+{
+    let t = parsed<T>("a")
+    let v: view T = t
+    fail Failed { value: v }
+}
+
+fn error_that_owns<T: Parse + Owned>() -> i64
+    needs Alloc
+    fails Failed<T>
+{
+    let text = "a{1}".to_string()
+    fail Failed { value: parsed<T>(text) }
+}
+
+fn attempt<R, E>(f: once fn(str) -> R fails E) -> R
+    needs Alloc
+    fails E
+{
+    let text = "a{1}".to_string()
+    f(text)?
+}
+
+fn send_it<T: Parse + Owned>(c: Channel<T>)
+    needs Io, Alloc
+    fails SendError
+{
+    let text = "a{1}".to_string()
+    c.send(parsed<T>(text))?
+}
+
+fn e0505_send_without_the_bound<T: Parse>(c: Channel<T>)
+    needs Io, Alloc
+    fails SendError
+{
+    let text = "a{1}".to_string()
+    c.send(parsed<T>(text))?
+}
+
+fn e0505_send_a_view_of_it<T: Parse + Owned>(c: Channel<view T>)
+    needs Io, Alloc
+    fails SendError
+{
+    let t = parsed<T>("a")
+    let v: view T = t
+    c.send(v)?
+}
+
+fn e0505_name_into_a_list<T: Parse + Owned + Named>(mut names: Vec<str>)
+    needs Alloc
+{
+    let t = parsed<T>("a")
+    names.push(t.name())
+}
+
+fn e0504_grown_in_an_arena<T: Parse + Owned>() -> T
+    needs Alloc
+{
+    provide Alloc = Arena(1.kib)
+    parsed<T>("a")
+}
+
+fn e0504_cloned_in_an_arena<T: Clone + Owned>(t: T) -> T {
+    provide Alloc = Arena(1.kib)
+    t.clone()
+}
+
+fn e0504_event_from_an_arena<M: Machine>(m: M) -> M.Event {
+    provide Alloc = Arena(1.kib)
+    parsed<M.Event>("a")
+}
+
+fn e0505_kept_from_an_arena<T: Parse + Owned>(mut all: Vec<T>)
+    needs Alloc
+{
+    all.reserve(1)
+    provide Alloc = Arena(1.kib)
+    let t = parsed<T>("a")
+    all[0] = move t
+}
+
+fn e0505_pushed_in_another_region<T: Parse + Owned>(mut all: Vec<T>) {
+    provide Alloc = Heap {}
+    all.push(parsed<T>("a"))
+}
+
+fn e0519_local_pushed_in_another_region<T: Parse + Owned>()
+    needs Alloc
+{
+    var all: Vec<T> = [parsed<T>("a")]
+    provide Alloc = Heap {}
+    all.push(parsed<T>("b"))
+}
+
+fn e0502_element_from_another_region<T: Parse + Owned>() -> usize
+    needs Alloc
+{
+    var all: Vec<T> = [parsed<T>("a")]
+    {
+        provide Alloc = Heap {}
+        all[0] = parsed<T>("b")
+    }
+    all.len
+}
+
+struct Shelf<T: Owned> { items: Vec<T>, last: Option<T> }
+
+impl<T: Owned + Parse + Named> Shelf<T> {
+    fn put(mut self, text: str)
+        needs Alloc
+    {
+        let own = text.to_string()
+        self.items.push(parsed<T>(own))
+    }
+    fn e0504_name_of_a_new_one(self) -> str
+        needs Alloc
+    {
+        let own = "a{1}".to_string()
+        let t = parsed<T>(own)
+        t.name()
+    }
+    fn name_of_the_first(self) -> str { self.items[0].name() }
+    fn e0502_name_outlives_a_put(mut self) -> usize
+        needs Alloc
+    {
+        let name = self.name_of_the_first()
+        self.put("b")
+        name.len
+    }
+    fn e0505_from_an_arena(mut self) {
+        provide Alloc = Arena(1.kib)
+        self.last = Some(parsed<T>("a"))
+    }
+}
+
+service Loader {
+    fn load<T: Parse + Owned>(name: str) -> T
+        needs Alloc
+    fn show<T: Parse>(name: str) -> T
+        needs Alloc
+}
+
+fn loads<T: Parse + Owned>() -> T
+    needs Loader, Alloc
+{
+    let name = "a{1}".to_string()
+    Loader.load<T>(name)
+}
+
+fn shows<T: Parse + Owned>() -> T
+    needs Loader, Alloc
+{
+    let name = "a{1}".to_string()
+    Loader.show<T>(name)
+}
+
+fn e0504_shows_another<T: Parse + Owned, U: Parse>(t: T) -> U
+    needs Loader, Alloc
+{
+    let name = "a{1}".to_string()
+    Loader.show<U>(name)
+}
+
+fn pick<T>(a: T, b: T) -> T { a }
+
+fn e0504_same_name_means_another_type<T: Parse + Owned>(t: T) -> str
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    pick<str>(text, "b")
+}
+
+fn swapped<U, T: Parse>(u: U, text: str) -> T
+    needs Alloc
+{
+    T.parse(text)
+}
+
+fn e0504_same_place_means_another_type<T: Parse + Owned, U: Parse>(t: T) -> U
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    swapped<i64, U>(1, text)
+}
+
+fn runs_a_task<T: Parse + Owned>() -> T
+    needs Io, Alloc
+{
+    let text = "a{1}".to_string()
+    let t = Io.spawn(|| parsed<T>(text))
+    Io.wait(move t)
+}
+
+fn e0504_task_leaves<T: Parse + Owned>() -> Task<T, never>
+    needs Io, Alloc
+{
+    let text = "a{1}".to_string()
+    Io.spawn(|| parsed<T>(text))
+}
+
+fn e0502_changed_beside_a_task<T: Parse + Owned>() -> T
+    needs Io, Alloc
+{
+    var text = "a{1}".to_string()
+    let t = Io.spawn(|| parsed<T>(text))
+    text.push_str("b")
+    Io.wait(move t)
+}
+
+fn e0504_view_from_a_task<T: Parse + Owned + Named>() -> str
+    needs Io, Alloc
+{
+    let own = parsed<T>("a")
+    let t = Io.spawn(|| own.name())
+    Io.wait(move t)
+}

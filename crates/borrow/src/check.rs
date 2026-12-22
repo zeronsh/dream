@@ -116,6 +116,7 @@ pub struct Shared {
     pub sets: Sets,
     pub tokens: Tokens,
     pub callbacks: FxHashMap<Ty, std::sync::Arc<Flow>>,
+    pub without: Option<Vec<Bound>>,
     pub with_copies: FxHashMap<(DefId, u64), std::sync::Arc<Flow>>,
 }
 
@@ -129,6 +130,7 @@ pub struct Checker<'a> {
     pub flow: Option<&'a Flow>,
     pub checks_contract: bool,
     pub s: &'a mut Shared,
+    pub known_owned: Option<Box<Props>>,
     pub reach: bool,
     pub ran_now: Vec<u32>,
     pub quits_test: bool,
@@ -196,9 +198,12 @@ impl<'a> Checker<'a> {
         let sig = p.fns.get(&def);
         let flow = sig.map(|_| flows.of(p, &mut s.props, def));
         let copied = sig.map_or(vec![], |s| numbers_for_copied(p, &s.generics));
+        let bounds = s.without.as_deref().unwrap_or(sig.map_or(&[][..], |s| &s.generics.bounds));
+        let known_owned = flows.owning(bounds).then(|| Box::new(s.props.within(bounds.to_vec())));
         Checker {
             p,
             flows,
+            known_owned,
             b,
             def,
             sig,
@@ -260,7 +265,10 @@ impl<'a> Checker<'a> {
     }
     #[inline]
     pub fn props(&mut self, t: Ty) -> u32 {
-        self.s.props.of(self.p, t)
+        match &mut self.known_owned {
+            Some(props) if t.has(flags::PARAM) => props.of(self.p, t),
+            _ => self.s.props.of(self.p, t),
+        }
     }
     pub fn is_linear(&mut self, t: Ty) -> bool {
         self.props(t) & props::LINEAR != 0
