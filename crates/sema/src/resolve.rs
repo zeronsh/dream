@@ -49,7 +49,7 @@ pub fn find_impl(p: &Program, trait_: DefId, self_ty: Ty, args: Tys) -> Option<(
 
 pub fn find_impl_in(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args: Tys, depth: u32) -> Option<(DefId, Tys)> {
     const OPEN: u8 = flags::PARAM | flags::INFER;
-    let cacheable = !self_ty.has(OPEN) && args.iter().all(|a| !a.has(OPEN));
+    let cacheable = !self_ty.has(OPEN) && args.iter().all(|a| !a.has(OPEN)) && env.iter().all(|b| b.ty.has(OPEN));
     let key = (trait_, self_ty, args);
     if cacheable && let Some(hit) = p.impl_cache.get(&key) {
         return hit;
