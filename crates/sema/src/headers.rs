@@ -6,6 +6,8 @@ use dream_ast::{Ast, ExprKind, ItemKind, TyKind as A, token::TokenKind};
 use dream_base::{Diag, FxHashMap, FxHashSet, List, Span, Symbol, sym};
 use dream_thir::*;
 
+const MOST_ALIGN: u64 = 4096;
+
 pub enum Head {
     None,
     Adt(Adt),
@@ -79,7 +81,15 @@ impl Cx<'_> {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let v = Variant { name: it.name.sym, fields: self.fields(a, src, &g, fields, diags), tuple };
                 let invariant = a.expr_lists[invariants].first().and_then(|e| self.thunks.get(&(src.ast, *e)).copied());
-                Head::Adt(Adt { generics: g, linear, is_enum: false, variants: vec![v], invariant })
+                let has = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.name.sym == s);
+                let mut align = 1;
+                for at in a.attrs[it.attrs].iter().filter(|x| x.name.sym == sym::ALIGN) {
+                    match a.expr_lists[at.args] {
+                        [e] if let ExprKind::Int { value: n, .. } = a.exprs[e].kind && n.is_power_of_two() && n <= MOST_ALIGN => align = n as u32,
+                        _ => diags.push(Diag::error("E0104", at.span, format!("`@align` takes one power of two up to {MOST_ALIGN}, as in `@align(64)`"))),
+                    }
+                }
+                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED), align, variants: vec![v], invariant })
             }
             ItemKind::Enum { generics, variants } => {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
@@ -93,7 +103,7 @@ impl Cx<'_> {
                         Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
                     })
                     .collect();
-                Head::Adt(Adt { generics: g, linear: false, is_enum: true, variants: vs, invariant: None })
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, align: 1, variants: vs, invariant: None })
             }
             ItemKind::Trait { generics, supers, items } => {
                 let me = Ty::param(0, sym::SELF_TYPE);
@@ -322,6 +332,8 @@ impl Cx<'_> {
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
                             if Some(&t.def) == self.p.lang.items.get(&sym::COPY) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
+                            } else if Some(&t.def) == self.p.lang.items.get(&sym::PLAIN) {
+                                diags.push(Diag::error("E0223", a.tys[of].span, "`Plain` cannot be implemented by hand").note(crate::resolve::PLAIN_RULE));
                             } else if self.p.defs[t.def].sealed && !self.in_std(d) {
                                 diags.push(Diag::error("E0103", a.tys[of].span, format!("only std can implement `{}`", self.p.defs[t.def].name)).note("its methods and the types built on it work on the numbers of the machine; implement `Num` instead"));
                             }

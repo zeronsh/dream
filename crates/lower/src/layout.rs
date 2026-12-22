@@ -238,7 +238,26 @@ fn lead(fields: &[Lay]) -> Lead {
 }
 
 pub fn structure(ty: Ty, fields: &[Lay]) -> Layout {
-    let p = place(fields, 0, false, lead(fields));
+    placed(ty, fields, place(fields, 0, false, lead(fields)))
+}
+pub fn arranged(ty: Ty, fields: &[Lay], ordered: bool, align: u32) -> Layout {
+    let mut p = if ordered { place_in_order(fields) } else { place(fields, 0, false, lead(fields)) };
+    p.align = p.align.max(align);
+    placed(ty, fields, p)
+}
+pub fn opaque_bytes(ty: Ty, size: u64) -> Layout {
+    Layout { size, ssa: size == 0, kind: Kind::Struct(Box::default()), ..empty(ty, false) }
+}
+fn place_in_order(fields: &[Lay]) -> Placed {
+    let mut p = Placed { offs: vec![], size: 0, align: 1 };
+    for l in fields {
+        let at = round_up(p.size, l.align);
+        p.offs.push(at as u32);
+        p = Placed { size: at + l.size, align: p.align.max(l.align), ..p };
+    }
+    p
+}
+fn placed(ty: Ty, fields: &[Lay], p: Placed) -> Layout {
     let ssa = fields.iter().all(|f| f.ssa) && fields.iter().map(|f| f.n()).sum::<usize>() <= MAX_COMPS;
     let mut comps = vec![];
     let mut out = vec![];

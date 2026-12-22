@@ -1,6 +1,6 @@
 use dream_base::{Symbol, sym};
 
-pub const FOR_ALL: [Symbol; 8] = [sym::SAMPLED, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
+pub const FOR_ALL: [Symbol; 10] = [sym::ORDERED, sym::ALIGN, sym::SAMPLED, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
 pub const FOR_STD: [Symbol; 8] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES];
 
 pub fn is_of_the_language(name: Symbol) -> bool {

@@ -462,13 +462,17 @@ where
         }
     }
     pub fn copy(&mut self, dst: Addr, src: Addr, l: Lay, may_overlap: bool) {
+        let align = self.solid(l).align;
+        self.copy_as(dst, src, l, align, may_overlap);
+    }
+    pub fn copy_as(&mut self, dst: Addr, src: Addr, l: Lay, align: u32, may_overlap: bool) {
         let l = self.solid(l);
         if l.zero() || self.b.dead() || (dst.base, dst.off) == (src.base, src.off) {
             return;
         }
         let (d, s) = (self.pointer(dst), self.pointer(src));
         let n = self.b.i64(l.size as i64);
-        let a = l.align.trailing_zeros() as u8;
+        let a = align.trailing_zeros() as u8;
         self.b.emit(if may_overlap { Inst::MemMove(d, s, n, a) } else { Inst::MemCopy(d, s, n, a) });
     }
 

@@ -1,9 +1,11 @@
 use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
-    addr_of, addr_of_mut, int_to_ptr, is_copy, mut_slice_from_raw, ptr_cmp_bytes, ptr_eq_bytes,
-    prefetch, ptr_to_int, size_of, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, align_of, int_to_ptr, is_copy, loose_cast, mut_slice_from_raw,
+    ptr_cmp_bytes, ptr_eq_bytes, prefetch, ptr_cast, ptr_to_int, size_of, slice_from_raw, slice_ptr
 }
+use std.mem.Plain
+use std.num.Int
 use std.option.Option
 use std.traits.{Clone, Copy, Eq, Ord, Ordering, min}
 use std.vec.{Vec, vec_with_len}
@@ -229,6 +231,70 @@ impl<T> [T] {
         self[count..].reverse()
         self.reverse()
     }
+}
+
+impl<T: Plain> [T] {
+    @inline
+    pub fn as_bytes(self) -> [u8]
+        ensures result.len == self.len * size_of<T>()
+    {
+        let count = self.len *% size_of<T>()
+        assume count == self.len * size_of<T>()
+        slice_from_raw<u8>(ptr_cast<T, u8>(slice_ptr(self)), count)
+    }
+    @inline
+    pub fn change_bytes<R>(mut self, f: once fn(mut [u8]) -> R) -> R {
+        f(mut mut_slice_from_raw<u8>(ptr_cast<T, u8>(slice_ptr(self)), self.len *% size_of<T>()))
+    }
+}
+
+impl [u8] {
+    @inline
+    pub fn as_items<T: Plain>(self) -> Option<[T]> {
+        let (p, size) = (slice_ptr(self), size_of<T>())
+        if size == 0 || self.len % size != 0 || p.address() % align_of<T>() != 0 { return None }
+        Some(slice_from_raw<T>(ptr_cast<u8, T>(p), self.len / size))
+    }
+    @inline
+    @checked
+    pub fn read<T: Plain>(self, at: usize) -> T
+        requires size_of<T>() <= self.len && at <= self.len - size_of<T>()
+    {
+        loose_cast<u8, T>(slice_ptr(self).add(at)).load()
+    }
+    @inline
+    @checked
+    pub fn write<T: Plain>(mut self, at: usize, value: T)
+        requires size_of<T>() <= self.len && at <= self.len - size_of<T>()
+    {
+        loose_cast<u8, T>(slice_ptr(self).add(at)).store(value)
+    }
+    @inline
+    @checked
+    pub fn read_be<T: Int + Plain>(self, at: usize) -> T
+        requires size_of<T>() <= self.len && at <= self.len - size_of<T>()
+    {
+        self.read<T>(at).swap_bytes()
+    }
+    @inline
+    @checked
+    pub fn write_be<T: Int + Plain>(mut self, at: usize, value: T)
+        requires size_of<T>() <= self.len && at <= self.len - size_of<T>()
+    {
+        self.write(at, value.swap_bytes())
+    }
+    @inline
+    pub fn read_padded(self, at: usize) -> u64 {
+        if self.len >= 8 && at <= self.len - 8 { self.read<u64>(at) } else { last_bytes(self, at) }
+    }
+}
+
+@cold
+fn last_bytes(bytes: [u8], at: usize) -> u64 {
+    if at >= bytes.len { return 0 }
+    var word = 0u64
+    for i in at..bytes.len { word = word | (bytes[i] as u64) <<% ((i - at) * 8) as u32 }
+    word
 }
 
 impl<T> Clone for [T] {

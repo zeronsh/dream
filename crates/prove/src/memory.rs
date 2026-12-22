@@ -773,7 +773,7 @@ impl<'p> Ops<'p> {
                 let p = self.field_proj(t, 0, i);
                 Some(self.get(v, p))
             }
-            ExprKind::Intrinsic { op: Intrinsic::PtrCast, targs: of, args: given } => {
+            ExprKind::Intrinsic { op: Intrinsic::PtrCast | Intrinsic::LooseCast, targs: of, args: given } => {
                 let v = inner(self, b.expr_lists[given][0])?;
                 let [from, to] = [of[0], of[1]].map(|t| t.subst(targs));
                 Some(self.recast(v, from, to))
@@ -995,7 +995,7 @@ impl<'p> Exec<'_, 'p> {
         let lanes = |s: &mut Self| s.o.const_ty(targs[1]);
         Some(match op {
             PtrAdd => self.o.moved_by(v[0], v[1]),
-            PtrCast => {
+            PtrCast | LooseCast => {
                 let to = self.fr.subst(targs[1]);
                 self.o.recast(v[0], of, to)
             }

@@ -66,6 +66,10 @@ checked std.slice.[T].rotate_right by tests/promises/broken_requirements.dream
 checked std.slice.[T].split_at by tests/promises/broken_requirements.dream
 checked std.slice.[T].swap by tests/promises/broken_requirements.dream
 checked std.slice.[T].windows by tests/promises/broken_requirements.dream
+checked std.slice.[u8].read by tests/promises/broken_requirements.dream
+checked std.slice.[u8].read_be by tests/promises/broken_requirements.dream
+checked std.slice.[u8].write by tests/promises/broken_requirements.dream
+checked std.slice.[u8].write_be by tests/promises/broken_requirements.dream
 checked std.sort.[T].select by tests/promises/broken_requirements.dream
 checked std.string.String.insert by tests/promises/broken_requirements.dream
 checked std.string.String.insert_str by tests/promises/broken_requirements.dream
@@ -119,6 +123,7 @@ sealed std.http.Connection by tests/std/http.dream
 sealed std.http.Reply by tests/std/http.dream
 sealed std.io.OsOut by tests/run/output_handlers_inside_each_other.dream
 sealed std.map.Map by std/map.dream
+sealed std.mem.Loose by tests/run/plain_bytes.dream
 sealed std.net.Listener by tests/std/net.dream
 sealed std.net.Post by tests/std/dns.dream
 sealed std.net.Socket by tests/std/net.dream

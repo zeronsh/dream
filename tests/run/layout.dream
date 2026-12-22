@@ -1,0 +1,28 @@
+use std.intrinsics.{align_of, size_of}
+use std.mem.{Apart, Loose}
+
+@align(64)
+struct Line { a: u32, b: u8 }
+
+@ordered
+struct Head { tag: u8, size: Loose<u32>, more: Loose<u64>, end: u16 }
+
+@align(4096)
+struct Page { data: [u8; 4096] }
+
+@inline(never)
+fn mix(i: u32) -> u32 {
+    var l = [Line { a: i, b: 1 }, Line { a: i + 1, b: 2 }]
+    l[(i & 1) as usize].a += 3
+    l[0].a * 10 + l[1].a
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{size_of<Line>()} {align_of<Line>()} {size_of<Head>()} {align_of<Head>()} {size_of<Page>()} {align_of<Page>()} {size_of<Apart<u8>>()}")
+    Out.println("{mix(4)} {mix(5)}")
+    var v: Vec<Line> = []
+    for i in 0..100u32 { v.push(Line { a: i, b: 2 }) }
+    Out.println("{v[99].a}")
+}

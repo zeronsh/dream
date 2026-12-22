@@ -128,10 +128,70 @@ pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
     if lang(sym::COPY) {
         return is_copy_in(p, env, ty);
     }
+    if lang(sym::PLAIN) {
+        return plain(p, env, ty, 0).is_some();
+    }
     if lang(sym::ITER) {
         return iter_item(p, env, ty).is_some_and(|i| t.args.first() == Some(&i));
     }
     false
+}
+
+pub const PLAIN_RULE: &str = "numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment";
+
+pub fn is_plain(p: &Program, t: Ty) -> bool {
+    plain(p, &[], t, 0).is_some()
+}
+
+#[derive(Clone, Copy)]
+struct Extent {
+    size: u64,
+    align: u64,
+    known: bool,
+}
+
+fn plain(p: &Program, env: &[Bound], t: Ty, depth: u32) -> Option<Extent> {
+    let exact = |size: u64| Some(Extent { size, align: size, known: true });
+    match t.kind() {
+        TyKind::Int(i) => exact(i.bits() as u64 / 8),
+        TyKind::Float(f) => exact(if f == FloatTy::F32 { 4 } else { 8 }),
+        TyKind::Simd(x, _) => plain(p, env, x, depth).map(|_| Extent { size: 0, align: 1, known: false }),
+        TyKind::Array(x, n) => {
+            let x = plain(p, env, x, depth)?;
+            Some(match n.kind() {
+                TyKind::ConstInt(n) => Extent { size: x.size * n as u64, ..x },
+                _ => Extent { known: false, ..x },
+            })
+        }
+        TyKind::Adt(d, args) if depth < DEPTH => {
+            let a = p.adts.get(&d)?;
+            let fields = &a.variants.first()?.fields;
+            if p.lang.items.get(&sym::LOOSE) == Some(&d) {
+                return plain(p, env, args[0], depth + 1).map(|x| Extent { align: 1, ..x });
+            }
+            if a.linear || a.is_enum || p.defs[d].sealed || !a.ordered && fields.len() > 1 {
+                return None;
+            }
+            let all = joined(fields.iter().map(|f| plain(p, env, f.ty.subst(args), depth + 1)))?;
+            let align = all.align.max(a.align as u64);
+            (a.align == 1 || all.known && all.size.is_multiple_of(align)).then_some(Extent { align, ..all })
+        }
+        TyKind::Param(..) | TyKind::Assoc { .. } => {
+            let of = *p.lang.items.get(&sym::PLAIN)?;
+            in_env(p, env, t, TraitRef { def: of, args: &[] }).then_some(Extent { size: 0, align: 1, known: false })
+        }
+        _ => None,
+    }
+}
+fn joined(parts: impl Iterator<Item = Option<Extent>>) -> Option<Extent> {
+    let (mut all, mut count, mut gaps) = (Extent { size: 0, align: 1, known: true }, 0, false);
+    for x in parts {
+        let x = x?;
+        gaps |= x.known && !all.size.is_multiple_of(x.align);
+        all = Extent { size: all.size + x.size, align: all.align.max(x.align), known: all.known && x.known };
+        count += 1;
+    }
+    (count == 1 || all.known && !gaps && all.size.is_multiple_of(all.align)).then_some(all)
 }
 
 pub fn iter_item(p: &Program, env: &[Bound], ty: Ty) -> Option<Ty> {
@@ -217,7 +277,7 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
                 return c;
             }
             let Some(a) = p.adts.get(&d) else { return false };
-            if a.linear || depth > DEPTH || p.defs[d].sealed || p.own_clone.contains(&d) {
+            if a.linear || depth > DEPTH || p.defs[d].sealed && p.lang.items.get(&sym::LOOSE) != Some(&d) || p.own_clone.contains(&d) {
                 return false;
             }
             let declared = copy.is_some_and(|c| p.impl_index.contains_key(&(c, head_key(t).unwrap())));

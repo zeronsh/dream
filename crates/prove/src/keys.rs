@@ -98,7 +98,7 @@ impl<'a, 'p> Keys<'a, 'p> {
         }
         if let Some(a) = p.adts.get(&def) {
             d.generics(&a.generics);
-            d.n(a.linear as u32 | (a.is_enum as u32) << 1);
+            d.n(a.linear as u32 | (a.is_enum as u32) << 1 | (a.ordered as u32) << 2 | a.align << 3);
             d.n(a.variants.len() as u32);
             d.n(a.invariant.is_some() as u32);
             a.invariant.iter().for_each(|i| d.def(*i));

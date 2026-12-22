@@ -1,0 +1,87 @@
+use std.mem.Plain
+
+fn gone() -> [u8] {
+    let xs = [1u64, 2]
+    xs.as_bytes()
+}
+
+fn changed() -> u8 {
+    var xs = [1u64, 2]
+    let b = xs.as_bytes()
+    xs[0] = 5
+    b[0]
+}
+
+fn numbers() -> u16 {
+    var b = [0u8; 8]
+    let w: [u16]? = b.as_items()
+    b[0] = 1
+    if w is Some(w) { w[0] } else { 0 }
+}
+
+fn freed() -> u8
+    needs Alloc
+{
+    let b = {
+        provide Alloc = Arena(4.kib())
+        let xs = [1u32, 2].to_vec()
+        xs.as_bytes()
+    }
+    b[0]
+}
+
+fn passed(xs: [u64]) -> [u8] { xs.as_bytes() }
+
+fn kept(mut into: [u8], mut xs: [u32]) {
+    var out: [u8] = []
+    xs.change_bytes |mut b| { out = b }
+    into[0] = out[0]
+}
+
+fn through(xs: [u64]) -> u8 {
+    var own = [xs[0], 2]
+    let b = passed(own)
+    own[1] = 3
+    b[8]
+}
+
+trait Raw {
+    fn raw(self) -> [u8]
+}
+
+impl<T: Plain> Raw for [T] {
+    fn raw(self) -> [u8] { self.as_bytes() }
+}
+
+fn raw_of<R: Raw>(r: R) -> [u8] { r.raw() }
+
+fn by_trait() -> u8 {
+    var xs = [1u32, 2]
+    let b = raw_of(xs[..])
+    xs[0] = 7
+    b[0]
+}
+
+fn mapped() -> usize
+    needs Alloc
+{
+    var rows = [[1u16, 2], [3, 4]]
+    let bytes = rows.iter().map |r| { r.as_bytes() }.collect()
+    rows[1][0] = 9
+    bytes[1].len
+}
+
+struct Both { data: [u64], bytes: [u8] }
+fn split(mut b: Both) { b.bytes = b.data.as_bytes() }
+fn same<T>(x: T) -> T { x }
+
+fn in_a_field() -> u8 {
+    var xs = [1u64, 2]
+    var b = Both { data: xs, bytes: "".bytes }
+    split(mut b)
+    let c = same(b.bytes)
+    xs[0] = 7
+    c[0]
+}
+
+fn main() {}

@@ -2,7 +2,7 @@ use crate::abi::{self, FnAbi};
 use crate::layout::*;
 use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
-use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol};
+use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
 use dream_obj::{EXTERN_PREFIX, Target};
 use dream_sema::resolve;
@@ -405,6 +405,8 @@ impl<'a> Cx<'a> {
                 match a.is_enum {
                     true => enumeration(ty, &vs, Tagging::Any),
                     false if d == self.lang.vec => holding(Holds::Header, structure(ty, &vs[0])),
+                    false if a.ordered || a.align > 1 => arranged(ty, &vs[0], a.ordered, a.align),
+                    false if self.p.lang.items.get(&sym::LOOSE) == Some(&d) => opaque_bytes(ty, vs[0][0].size),
                     false => structure(ty, &vs[0]),
                 }
             }

@@ -1,0 +1,44 @@
+use std.mem.{Loose, Plain}
+
+struct Loosely {
+    a: u32
+    b: u32
+}
+
+@ordered
+struct Gap {
+    a: u8
+    b: u32
+}
+
+@ordered
+struct Flag { on: bool }
+
+@ordered
+struct Text { t: str }
+
+@align(3)
+struct Odd { x: u8 }
+
+@align
+struct Bare { x: u8 }
+
+@ordered
+fn f() {}
+
+@align(8)
+enum E { A }
+
+impl Plain for Loosely {}
+
+fn show(xs: [Loosely], ys: [Gap], fs: [Flag], ts: [Text]) -> usize {
+    xs.as_bytes().len + ys.as_bytes().len + fs.as_bytes().len + ts.as_bytes().len
+}
+
+fn read(b: [u8]) -> bool { b.read(3) }
+
+fn any<T>(b: [u8]) -> T { b.read(0) }
+
+fn keep(x: bool) -> Loose<bool> { Loose.of(x) }
+
+fn forged() -> Loose<u32> { Loose { held: 3 } }

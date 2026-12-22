@@ -188,6 +188,9 @@ impl<'a> Collector<'a> {
             if name == sym::SAMPLED && !matches!(it.kind, ItemKind::Law { .. }) {
                 self.diags.push(Diag::error("E0104", at.name.span, "only a `law` can be `@sampled`"));
             }
+            if [sym::ORDERED, sym::ALIGN].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) {
+                self.diags.push(Diag::error("E0104", at.name.span, format!("only a `struct` can be `@{name}`")));
+            }
             if at.name.sym == sym::LANG
                 && let [arg] = a.expr_lists[at.args]
                 && let ExprKind::Str(s) = a.exprs[arg].kind

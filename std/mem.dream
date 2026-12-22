@@ -1,5 +1,9 @@
-use std.intrinsics.{addr_of_mut, align_of, int_to_ptr}
-use std.traits.Default
+use std.fmt.{Debug, Fmt}
+use std.intrinsics.{addr_of, addr_of_mut, align_of, int_to_ptr, loose_cast, size_of, slice_ptr}
+use std.traits.{Copy, Default, Eq, Ord, Ordering}
+
+@lang("Plain")
+pub trait Plain: Copy {}
 
 @lang("Ghost")
 struct Ghost<T> {}
@@ -32,6 +36,51 @@ pub fn take<T: Default>(mut place: T) -> T {
     replace(mut place, T.default())
 }
 
+@lang("Loose")
+@sealed
+pub struct Loose<T> {
+    held: T
+}
+
+impl<T: Plain> Loose<T> {
+    @inline
+    pub fn of(value: T) -> Loose<T> {
+        loose_cast<T, Loose<T>>(addr_of(value)).load()
+    }
+    @inline
+    pub fn get(self) -> T {
+        loose_cast<Loose<T>, T>(addr_of(self)).load()
+    }
+    @inline
+    pub fn set(mut self, value: T) {
+        loose_cast<Loose<T>, T>(addr_of_mut(mut self)).store(value)
+    }
+}
+
+impl<T: Plain + Debug> Debug for Loose<T> {
+    fn debug(self, mut out: Fmt) { self.get().debug(mut out) }
+}
+
+impl<T: Plain + Eq> Eq for Loose<T> {
+    @inline
+    fn eq(self, other: Loose<T>) -> bool { self.get() == other.get() }
+}
+
+impl<T: Plain + Ord> Ord for Loose<T> {
+    @inline
+    fn cmp(self, other: Loose<T>) -> Ordering { self.get().cmp(other.get()) }
+}
+
+impl<T: Plain + Default> Default for Loose<T> {
+    @inline
+    fn default() -> Loose<T> { Loose.of(T.default()) }
+}
+
+@align(128)
+pub struct Apart<T> {
+    pub value: T
+}
+
 test "swapping and taking" {
     var a = [1, 2, 3].to_vec()
     var b = [9].to_vec()
@@ -41,4 +90,19 @@ test "swapping and taking" {
         take(mut b) == [1, 2, 3] &&
         a == [5, 5] &&
         b.is_empty
+}
+
+test "values stand apart" {
+    var xs = [Apart { value: 1u8 }, Apart { value: 2 }]
+    xs[1].value += 1
+    let many = xs.to_vec()
+    expect slice_ptr(xs[..]).address() % 128 == 0 && slice_ptr(many[..]).address() % 128 == 0
+    expect size_of<Apart<u8>>() == 128 && many[1].value == 3
+}
+
+test "numbers without alignment" {
+    var x = Loose.of(0x0102_0304u32)
+    x.set(x.get() + 1)
+    expect x.get() == 0x0102_0305 && align_of<Loose<u64>>() == 1 && size_of<Loose<u64>>() == 8
+    expect x > Loose.of(3) && x == Loose.of(0x0102_0305) && "{x:?}" == "16909061"
 }

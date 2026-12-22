@@ -40,7 +40,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return Place::Val(l.comps.iter().map(|c| self.b.load(c.ty, p, c.off as i32, Mem::align(1).with(self.apart))).collect());
                 }
                 let d = dst.unwrap_or_else(|| self.temp(l));
-                self.copy(d, Addr::ptr(p), l, false);
+                self.copy_as(d, Addr::ptr(p), l, 1, false);
                 return Place::Mem(d);
             }
             I::PtrPeek => {
@@ -73,6 +73,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         let plain = if typed && c.holds == Holds::Plain { Mem::PLAIN } else { 0 };
                         self.b.store(*v, p, c.off as i32, Mem::align(1).with(self.apart | plain));
                     }
+                } else if let Place::Mem(from) = v {
+                    self.copy_as(Addr::ptr(p), from, vl, 1, false);
                 } else {
                     self.put(Addr::ptr(p), v, vl);
                 }
@@ -160,7 +162,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let el = self.solid_lay(t0);
                 if el.zero() { v[0] } else { self.b.addr(v[0], v[1], el.stride(), 0) }
             }
-            I::PtrCast => v[0],
+            I::PtrCast | I::LooseCast => v[0],
             I::PtrToInt => self.b.cast(CastOp::PtrToInt, Type::I64, v[0]),
             I::IntToPtr => self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]),
             I::PtrCopy | I::PtrMove => {

@@ -28,6 +28,9 @@ pub fn ptr_add<T>(p: ptr<T>, count: usize) -> ptr<T>
 pub fn ptr_cast<T, U>(p: ptr<T>) -> ptr<U>
     requires aligned<U>(ptr_to_int(p))
 
+@intrinsic("loose_cast")
+pub fn loose_cast<T, U>(p: ptr<T>) -> ptr<U>
+
 @intrinsic("ptr_to_int")
 pub fn ptr_to_int<T>(p: ptr<T>) -> usize
 

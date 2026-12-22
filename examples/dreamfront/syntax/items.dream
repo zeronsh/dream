@@ -13,8 +13,8 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 8] = [
-    "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves"
+pub const ATTRIBUTES: [str; 10] = [
+    "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves", "ordered", "align"
 ]
 
 pub const STD_ATTRIBUTES: [str; 8] = [

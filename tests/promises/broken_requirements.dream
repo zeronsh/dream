@@ -6,6 +6,7 @@ fn broken(which: usize, one: usize)
     let (big, huge) = (one + 3, 0usize -% one)
     var v = [1, 2, 3].to_vec()
     var s: String = "abc".to_string()
+    var b = [1u8; 4]
     match which {
         0 => { let _ = v.iter().step_by(one - 1).count() }
         1 => { let _ = v.iter().chunks(one - 1).count() }
@@ -38,6 +39,10 @@ fn broken(which: usize, one: usize)
         28 => { let _ = v.drain(0, big) }
         29 => v.insert_all(huge, [7, 8])
         30 => v.drain_front(big)
+        31 => { let _ = b.read<u32>(one) }
+        32 => { let _ = b.read_be<u32>(huge) }
+        33 => b.write(huge, 7u16)
+        34 => b.write_be(one + 2, 7u16)
         _ => { Out.println("none left"); return }
     }
     Out.println("it went on")

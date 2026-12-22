@@ -252,6 +252,7 @@ impl<'a> Fcx<'a> {
             _ if t.args.is_empty() && matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default" | "Sample") => self.suggest_derive(d, ty, t.def),
             TyKind::Adt(a, _) if t.def == self.cx.lang.copy && self.cx.p.own_clone.contains(&a) => d.note(format!("`{}` has a `Clone` of its own, so it is copied by `.clone()` and not on its own", self.cx.name(a))),
             TyKind::Adt(..) if t.def == self.cx.lang.copy => d.note("a type is copyable when all its parts are"),
+            _ if self.cx.p.lang.items.get(&sym::PLAIN) == Some(&t.def) => d.note(resolve::PLAIN_RULE),
             TyKind::Adt(a, _) => d.note(format!("write `impl {shown} for {}`", self.cx.name(a))),
             _ => d,
         };

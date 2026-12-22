@@ -1,0 +1,100 @@
+error[E0504]: the result would point into `xs`, which ends here
+ --> tests/fail/plain_views.dream:5:5
+  |
+4 |     let xs = [1u64, 2]
+  |         -- local variable
+5 |     xs.as_bytes()
+  |     ^^^^^^^^^^^^^
+  |     |
+  |     borrowed here
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `b` points into something that has changed
+  --> tests/fail/plain_views.dream:12:5
+   |
+10 |     let b = xs.as_bytes()
+   |             -- `b` points into `xs` since here
+11 |     xs[0] = 5
+   |     --------- `xs` is overwritten here
+12 |     b[0]
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `w` points into something that has changed
+  --> tests/fail/plain_views.dream:19:8
+   |
+17 |     let w: [u16]? = b.as_items()
+   |                     - `w` points into `b` since here
+18 |     b[0] = 1
+   |     -------- `b` is overwritten here
+19 |     if w is Some(w) { w[0] } else { 0 }
+   |        ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/plain_views.dream:28:9
+   |
+26 |         provide Alloc = Arena(4.kib())
+   |                         -------------- the memory belongs to this `provide` block
+27 |         let xs = [1u32, 2].to_vec()
+28 |         xs.as_bytes()
+   |         ^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/plain_views.dream:38:15
+   |
+37 |     xs.change_bytes |mut b| { out = b }
+   |                             -----------
+   |                             |       |
+   |                             |       `out` points into `b` since here
+   |                             `b` ends with this block
+38 |     into[0] = out[0]
+   |               ^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `b` points into something that has changed
+  --> tests/fail/plain_views.dream:45:5
+   |
+43 |     let b = passed(own)
+   |                    --- `b` points into `own` since here
+44 |     own[1] = 3
+   |     ---------- `own` is overwritten here
+45 |     b[8]
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `b` points into something that has changed
+  --> tests/fail/plain_views.dream:62:5
+   |
+60 |     let b = raw_of(xs[..])
+   |                    ------ `b` points into `xs` since here
+61 |     xs[0] = 7
+   |     --------- `xs` is overwritten here
+62 |     b[0]
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would point into `r`, which ends here
+  --> tests/fail/plain_views.dream:69:39
+   |
+69 |     let bytes = rows.iter().map |r| { r.as_bytes() }.collect()
+   |                                  -    ^^^^^^^^^^^^
+   |                                  |    |
+   |                                  |    borrowed here
+   |                                  owned by this function
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `c` points into something that has changed
+  --> tests/fail/plain_views.dream:84:5
+   |
+80 |     var b = Both { data: xs, bytes: "".bytes }
+   |                          -- `c` points into `xs` since here
+...
+83 |     xs[0] = 7
+   |     --------- `xs` is overwritten here
+84 |     c[0]
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+9 errors; `dream explain E0504` tells more

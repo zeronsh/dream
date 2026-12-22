@@ -1,0 +1,105 @@
+use std.mem.{Apart, Loose, Plain}
+use std.intrinsics.{align_of, size_of}
+
+@ordered
+struct Header {
+    kind: u16
+    flags: u16
+    size: u32
+    at: u64
+}
+
+@ordered
+struct Packed {
+    kind: u8
+    size: Loose<u32>
+    at: Loose<u64>
+}
+
+@align(64)
+struct Line { x: u8 }
+
+fn main()
+    needs Out, Alloc
+{
+    let hs = [
+        Header { kind: 1, flags: 2, size: 3, at: 4 },
+        Header { kind: 5, flags: 6, size: 7, at: 0x0102 }
+    ]
+    let b = hs.as_bytes()
+    Out.println("{b.len} {b:?}")
+    let back: [Header]? = b.as_items()
+    if back is Some(h) { Out.println("{h[1].at} {h[1].kind}") }
+    let ps = [Packed { kind: 9, size: Loose.of(0x01020304), at: Loose.of(77) }; 2]
+    Out.println("{ps.as_bytes():?} {ps[1].size.get()} {ps[1].at:?}")
+    let whole: Packed = ps.as_bytes().read(13)
+    Out.println("{whole.size.get()} {whole.at.get()}")
+    let h: Header = b.read(16)
+    Out.println("{h.size}")
+    var bytes = [0u8; 16]
+    bytes.write(3, 0x11223344u32)
+    bytes.write_be(8, 0x11223344u32)
+    let r: u32 = bytes.read_be(3)
+    Out.println("{bytes:?} {r:x} {bytes.read_padded(9):x} {bytes.read_padded(8):x} {bytes.read_padded(99)}")
+    var ws = [1u32, 2, 3]
+    ws.change_bytes |mut b| { b[4] = 9 }
+    Out.println("{ws:?}")
+    let l = [Line { x: 1 }, Line { x: 2 }].to_vec()
+    Out.println("{size_of<Line>()} {size_of<Apart<u8>>()} {align_of<Packed>()} {l[1].x}")
+}
+
+struct Point {
+    x: f64
+    y: f64
+    near: bool
+}
+
+fn checksum(b: [u8]) -> u64 {
+    var (sum, at) = (0u64, 0usize)
+    while at < b.len {
+        sum = sum.rotate_left(5) ^ b.read_padded(at)
+        at += 8
+    }
+    sum
+}
+
+test "views of plain data" {
+    let xs = [1u64, 2, 3]
+    let b = xs.as_bytes()
+    expect b.len == 24 && b[8] == 2 && checksum(b) == ((1 << 5 ^ 2) << 5 ^ 3)
+    let words: [u16]? = b.as_items()
+    expect words is Some(w) && w.len == 12 && w[4] == 2
+    let shifted: [u16]? = b[1..].as_items()
+    expect shifted is None
+    let uneven: [u64]? = b[..20].as_items()
+    expect uneven is None
+    let fs = [1.5f32, -2.0]
+    let bits: u32 = fs.as_bytes().read(4)
+    expect bits == 0xc000_0000
+    let p = Point { x: 1.0, y: 2.0, near: true }
+    expect [p.x, p.y].as_bytes().len == 16
+}
+
+test "numbers at any place" {
+    var b = [0u8; 32]
+    for at in 0..24usize {
+        let x = 0x0102_0304_0506_0708u64 *% (at as u64 + 1)
+        b.write(at, x)
+        let back: u64 = b.read(at)
+        let turned: u64 = b.read_be(at)
+        expect back == x && turned == x.swap_bytes()
+        b.write_be(at, x as u16)
+        expect b[at] as u64 == x >> 8 & 255 && b[at + 1] as u64 == x & 255
+        let big: [u32; 2] = b.read(at)
+        expect big[1] as u64 == x >> 32
+    }
+}
+
+test "loose numbers" {
+    var l: Loose<u64> = Loose.default()
+    l.set(5)
+    let m = l
+    l.set(6)
+    expect l > m && m.get() == 5 && l != m
+    expect [l; 3].as_bytes().len == 24 && align_of<Loose<u64>>() == 1
+}

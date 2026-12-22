@@ -1,6 +1,7 @@
 use crate::handlers::Handlers;
 use crate::props::{self, LENDS, Props, is_scalar};
 use dream_base::{FxHashMap, Slots, Symbol, sym};
+use dream_sema::resolve::is_plain;
 use dream_thir::reads::{Reads, replay};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -354,7 +355,7 @@ impl Builder<'_> {
         for (i, q) in sig.params.iter().enumerate() {
             let offered = Viewed::of(self.p, q.1);
             for (slot, wanted) in [(TOP, &wanted.top), (DEEP, &wanted.deep)] {
-                let supplied = |m: Ty| wanted.iter().any(|w| contains(self.p, m, *w));
+                let supplied = |m: Ty| wanted.iter().any(|w| contains(self.p, m, *w, *w != Ty::STR));
                 if callback_type(q.1, generics).is_some() && !wanted.contains(&Ty::ERROR) {
                     r[slot] |= source(i, PLACE) | source(i, TOP);
                     continue;
@@ -710,8 +711,7 @@ impl Viewed {
             self.open = [vec![Ty::ERROR], vec![Ty::ERROR]];
         }
         let content = match t.kind() {
-            TyKind::Str => Ty::slice(Ty::U8),
-            TyKind::Slice(_) => t,
+            TyKind::Str | TyKind::Slice(_) => t,
             TyKind::View(x) | TyKind::MutRef(x) => x,
             TyKind::Ptr(x) if inside => return self.walk(p, x, true, true),
             _ if is_open(t) || self.seen.len() > MOST_TYPES => Ty::ERROR,
@@ -737,21 +737,33 @@ fn sequence_of(p: &Program, owner: Ty) -> Option<Ty> {
     (p.lang.items.get(&sym::STRING) == Some(&d)).then(|| Ty::slice(Ty::U8))
 }
 fn element(memory: Ty) -> Ty {
-    if let TyKind::Slice(x) = memory.kind() { x } else { memory }
+    match memory.kind() {
+        TyKind::Slice(x) => x,
+        TyKind::Str => Ty::U8,
+        _ => memory,
+    }
 }
-pub fn contains(p: &Program, memory: Ty, wanted: Ty) -> bool {
+pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
+    let bytes = |t: Ty| if t == Ty::STR { Ty::slice(Ty::U8) } else { t };
+    let (memory, wanted) = (bytes(memory), bytes(wanted));
     let several = matches!(wanted.kind(), TyKind::Slice(_));
     let (start, item) = (element(memory), element(wanted));
     if is_open(item) || several && memory == wanted {
         return true;
     }
+    let any_plain = recasts && is_plain(p, item);
     let mut work = vec![start];
     let mut next = 0;
     while next < work.len() {
         let t = work[next];
         let inner = matches!(t.kind(), TyKind::Ptr(_)) && next > 0;
         let found = if several { matches!(t.kind(), TyKind::Array(x, _) | TyKind::Ptr(x) | TyKind::Simd(x, _) if x == item) } else { t == item };
-        if found || !inner && is_open(t) || work.len() > MOST_TYPES {
+        let recast = |x: Ty| any_plain && is_plain(p, x);
+        let recast = match t.kind() {
+            TyKind::Array(x, _) | TyKind::Ptr(x) | TyKind::Simd(x, _) => recast(x),
+            _ => next == 0 && matches!(memory.kind(), TyKind::Slice(_)) && recast(t),
+        };
+        if found || recast || !inner && is_open(t) || work.len() > MOST_TYPES {
             return true;
         }
         let mut add = |x: Ty| {

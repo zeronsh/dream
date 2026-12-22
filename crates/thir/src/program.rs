@@ -188,6 +188,8 @@ pub struct Adt {
     pub generics: Generics,
     pub linear: bool,
     pub is_enum: bool,
+    pub ordered: bool,
+    pub align: u32,
     pub variants: Vec<Variant>,
     pub invariant: Option<DefId>,
 }
