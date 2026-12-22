@@ -754,7 +754,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn gives_no_names(&self, e: ExprId) -> bool {
         match self.kind(e) {
             ExprKind::Is(_, pat) => self.names_nothing(pat),
-            ExprKind::Logic(_, a, b) => self.gives_no_names(a) && self.gives_no_names(b),
+            ExprKind::Logic(_, a, b) => {
+                let known = &self.frames[self.fr].nameless;
+                if let Some(answer) = known.borrow().get(&e) {
+                    return *answer;
+                }
+                let answer = self.gives_no_names(a) && self.gives_no_names(b);
+                known.borrow_mut().insert(e, answer);
+                answer
+            }
             ExprKind::Unary(UnOp::Not, _, a) => self.gives_no_names(a),
             _ => true,
         }

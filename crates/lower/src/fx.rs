@@ -116,6 +116,7 @@ pub struct Frame<'a> {
     pub binds: Binds,
     pub mono: FxHashMap<Ty, Ty>,
     pub held: RefCell<FxHashMap<(DefId, Tys), Tys>>,
+    pub nameless: RefCell<FxHashMap<ExprId, bool>>,
     pub env: u32,
     pub ret: usize,
     pub fail: usize,
