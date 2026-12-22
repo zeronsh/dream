@@ -514,17 +514,16 @@ impl Cx<'_> {
             ExprKind::Cast(a) => fits(self.fold(b, a, args, depth + 1)?),
             ExprKind::Binary(op, Overflow::Trap, x, y) => {
                 let (x, y) = (self.fold(b, x, args, depth + 1)?, self.fold(b, y, args, depth + 1)?);
-                if t == Ty::BOOL {
-                    return None;
-                }
+                let TyKind::Int(int) = t.kind() else { return None };
+                let shifts = 0..int.bits() as i128;
                 fits(match op {
                     BinOp::Add => x + y,
                     BinOp::Sub => x - y,
                     BinOp::Mul => x.checked_mul(y)?,
                     BinOp::Div if y != 0 => x / y,
-                    BinOp::Rem if y != 0 => x % y,
-                    BinOp::Shl if (0..64).contains(&y) && x >= 0 => x << y,
-                    BinOp::Shr if (0..64).contains(&y) && x >= 0 => x >> y,
+                    BinOp::Rem if y != 0 && fits(x / y).is_some() => x % y,
+                    BinOp::Shl if shifts.contains(&y) && x >= 0 => x << y,
+                    BinOp::Shr if shifts.contains(&y) && x >= 0 => x >> y,
                     BinOp::And if x >= 0 && y >= 0 => x & y,
                     BinOp::Or if x >= 0 && y >= 0 => x | y,
                     BinOp::Xor if x >= 0 && y >= 0 => x ^ y,

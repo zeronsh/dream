@@ -49,6 +49,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         match dst {
+            None if l.ssa && matches!(r, Place::Mem(_)) => Place::Val(self.read(r, l)),
             None => r,
             Some(d) => {
                 let r = self.settle(r, l);
@@ -141,6 +142,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Binary(op, ov, a, b) => {
                 let ta = self.type_of(a);
                 let (pa, la) = self.operand(a);
+                let pa = if la.ssa { Place::Val(self.read(pa, la)) } else { pa };
                 let (pb, lb) = self.operand(b);
                 if self.b.dead() {
                     return self.dead_place(l);
@@ -643,6 +645,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         (self.settle(p, l), l)
     }
+    pub fn changeable_sequence(&mut self, x: ExprId) -> (Place, Lay) {
+        let (p, l) = self.sequence(x);
+        (self.own(p, l), l)
+    }
     pub fn elements(&mut self, p: Place, l: Lay) -> (Value, Value, Lay) {
         match (&l.kind, l.ty.kind()) {
             (Kind::Array { elem, count }, _) => {
@@ -694,6 +700,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if let Some(c) = self.b.as_const(i)
             && let Ok(off) = i32::try_from(c as i128 * el.size as i128)
+            && off <= i32::MAX - el.size as i32
         {
             return Addr { off, ..Addr::ptr(ptr) };
         }
@@ -1064,7 +1071,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => self.temp(l),
         };
         let mut done = vec![false; count];
-        if base.is_some() {
+        let base_first = base.is_some() && self.is_plain_place(base) && inits.iter().all(|i| self.changes_nothing(i.value));
+        if base_first {
             let (p, bl) = self.operand(base);
             self.put(d, p, bl);
             done.fill(true);
@@ -1079,6 +1087,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             done[i.field as usize] = true;
         }
+        if base.is_some() && !base_first {
+            let (p, bl) = self.operand(base);
+            for (k, done) in done.iter_mut().enumerate().filter(|(_, done)| !**done) {
+                let (q, ql) = self.field(p, bl, k as u32);
+                self.put(d.add(lay_at(k).1), q, ql);
+                *done = true;
+            }
+        }
         if let Some(k) = done.iter().position(|x| !x) {
             self.missing_field(e, k);
         }
@@ -1086,6 +1102,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.set_tag(d, l, variant);
         }
         Place::Mem(d)
+    }
+    fn is_plain_place(&self, e: ExprId) -> bool {
+        match self.kind(e) {
+            ExprKind::Local(_) => true,
+            ExprKind::Field(x, _) => self.is_plain_place(x),
+            _ => false,
+        }
+    }
+    fn changes_nothing(&self, e: ExprId) -> bool {
+        use ExprKind::*;
+        let mut quiet = matches!(
+            self.kind(e),
+            Int(_) | Float(_) | Bool(_) | Char(_) | Str(_) | Bytes(_) | Local(_) | Const(..) | ConstParam(_) | FnItem(..) | Unary(..) | Binary(..) | Logic(..) | Cast(_) | Coerce(..) | Field(..) | Index(..) | Len(_) | Tuple(_) | Array(_) | Repeat(..)
+        );
+        scan::children(self.body(), e, &mut |c| quiet = quiet && self.changes_nothing(c));
+        quiet
     }
     fn missing_field(&mut self, e: ExprId, k: usize) -> Vals {
         panic!("field {k} of {} has no initializer", self.cx.p.ty_str(self.body().exprs[e].ty))

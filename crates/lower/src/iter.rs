@@ -24,7 +24,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
                 let adopts = self.adopts(iter, mode);
-                self.for_elements(c, iter, adopts)
+                let (p, l) = match mode {
+                    Mode::Mut => self.changeable_sequence(iter),
+                    _ => self.sequence(iter),
+                };
+                self.for_elements(c, p, l, adopts)
             }
             IterSource::Generator | IterSource::Next { .. } => {
                 let l = self.lay_of(iter);
@@ -131,8 +135,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(brk);
     }
 
-    fn for_elements(&mut self, c: Consumer, iter: ExprId, moved: bool) {
-        let (p, l) = self.sequence(iter);
+    fn for_elements(&mut self, c: Consumer, p: Place, l: Lay, moved: bool) {
         if self.b.dead() {
             return;
         }

@@ -1,0 +1,19 @@
+fn order(mut xs: [i64]) -> i64 {
+    xs.sort()
+    xs[0]
+}
+fn whole(mut xs: [i64; 4]) -> i64 {
+    xs[0] += 1
+    xs[0]
+}
+fn main(args: [str])
+    needs Out
+{
+    Out.println("{order(mut [4, 3, 2, 1])} {order(mut { [4, 3, 2, 1] })} {whole(mut [4, 3, 2, 1])}")
+    var t = 0
+    for mut x in mut [4, 3, 2, 1] {
+        x += 1
+        t += x
+    }
+    Out.println("{t}")
+}

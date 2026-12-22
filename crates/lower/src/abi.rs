@@ -90,7 +90,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
             Pass::Pointer
         } else if mode != Mode::Mut || lay.zero() || view {
             Pass::Value
-        } else if lay.n() <= MAX_IN_OUT && used.0 + g <= MAX_REGS && used.1 + f <= MAX_REGS {
+        } else if lay.n() <= MAX_IN_OUT && used.0 + g + used.1 + f <= MAX_REGS {
             used = (used.0 + g, used.1 + f);
             outs.extend(lay.comps.iter().map(|c| c.ty));
             Pass::InOut

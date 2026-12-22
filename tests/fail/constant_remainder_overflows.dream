@@ -1,0 +1,7 @@
+const LEAST: i32 = -2147483648
+const REST: i32 = LEAST % -1
+fn main()
+    needs Out
+{
+    Out.println("{REST}")
+}

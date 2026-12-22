@@ -3,6 +3,7 @@ use dream_thir::Ty;
 
 pub const MAX_COMPS: usize = 6;
 pub const WIDEST_VECTOR: u64 = 32;
+pub const TOO_LARGE: u64 = 1 << 31;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Comp {
@@ -234,7 +235,7 @@ pub fn structure(ty: Ty, fields: &[Lay]) -> Layout {
 }
 
 pub fn array(ty: Ty, elem: Lay, count: u64) -> Layout {
-    let size = elem.size * count;
+    let size = elem.size.saturating_mul(count).min(TOO_LARGE);
     let mut l = empty(ty, elem.dead && count > 0);
     l.size = size;
     l.align = elem.align;

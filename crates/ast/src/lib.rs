@@ -260,7 +260,7 @@ pub struct Expr {
 pub enum ExprKind {
     Error,
     Int { value: u64, suffix: Symbol },
-    Float { bits: u64, suffix: Symbol },
+    Float { bits: u64, single: u32, suffix: Symbol },
     Bool(bool),
     Char(u32),
     Byte(u8),

@@ -840,7 +840,7 @@ impl Ssa {
             let r = match op.wrapping() {
                 BinOp::Add => w(x) + w(y),
                 BinOp::Sub => w(x) - w(y),
-                _ => w(x) * w(y),
+                _ => w(x).saturating_mul(w(y)),
             };
             let fits = if signed { r >= -(1 << (n - 1)) && r < 1 << (n - 1) } else { r >= 0 && r < 1 << n };
             if fits {

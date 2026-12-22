@@ -88,7 +88,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Operand { place: p, lay: l, mode }
             }
             Mode::Mut => {
-                let p = if self.is_place(e) { self.place(e) } else { self.eval(e, None) };
+                let p = if self.is_place(e) { self.place(e) } else { self.changeable(e) };
                 let (p, l) = match l.ty.kind() {
                     TyKind::MutRef(_) => self.through(p, l),
                     _ => (p, l),
@@ -112,6 +112,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     _ => p,
                 };
                 Operand { place: p, lay: l, mode }
+            }
+        }
+    }
+
+    pub fn changeable(&mut self, e: ExprId) -> Place {
+        let l = self.lay_of(e);
+        match self.kind(e) {
+            ExprKind::Coerce(Coercion::ArrayToSlice, a) if !self.is_place(a) => {
+                let p = self.changeable(a);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let al = self.lay_of(a);
+                let (ptr, n, _) = self.elements(p, al);
+                Place::Val(self.pair(ptr, n))
+            }
+            _ => {
+                let p = self.eval(e, None);
+                self.own(p, l)
             }
         }
     }

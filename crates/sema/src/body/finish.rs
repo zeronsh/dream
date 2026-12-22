@@ -290,6 +290,10 @@ impl<'a> Fcx<'a> {
                     }
                     _ => x.kind,
                 },
+                ExprKind::Float(bits) if ty == Ty::F32 => match self.singles.get(&id) {
+                    Some(&v) => ExprKind::Float((f32::from_bits(v) as f64).copysign(f64::from_bits(bits)).to_bits()),
+                    None => x.kind,
+                },
                 ExprKind::Call { callee, args, fails } => ExprKind::Call { callee: self.final_callee(callee), args, fails: self.final_ty(fails) },
                 ExprKind::Intrinsic { op, targs, args } => ExprKind::Intrinsic { op, targs: self.final_tys(targs), args },
                 ExprKind::Const(d, args) => ExprKind::Const(d, self.final_tys(args)),

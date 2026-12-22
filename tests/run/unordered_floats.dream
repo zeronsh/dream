@@ -1,0 +1,9 @@
+fn main(args: [str])
+    needs Out
+{
+    let zero = args.len as f64 - args.len as f64
+    let nan = zero / zero
+    let a = [nan, 1.0]
+    let b = [1.0, 1.0]
+    Out.println("{nan > 1.0} {a[..] > b[..]} {a[..] < b[..]} {a[..] >= b[..]} {a[..] <= b[..]} {a == b} {a != b}")
+}

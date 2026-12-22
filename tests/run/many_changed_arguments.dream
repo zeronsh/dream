@@ -1,0 +1,29 @@
+struct Quad {
+    a: f64
+    b: f64
+    c: f64
+    d: f64
+}
+struct Ints {
+    a: i64
+    b: i64
+    c: i64
+    d: i64
+}
+
+@noinline
+fn turn(mut p: Quad, mut q: Quad, n: i64) -> Ints {
+    p.a += 1.0
+    q.d += p.a
+    Ints { a: n, b: n + 1, c: n + 2, d: n + 3 }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as i64
+    var p = Quad { a: n as f64, b: 2.0, c: 3.0, d: 4.0 }
+    var q = Quad { a: 5.0, b: 6.0, c: 7.0, d: 8.0 }
+    let r = turn(mut p, mut q, 10)
+    Out.println("{r.a + r.b + r.c + r.d} {p.a - n as f64} {q.d - n as f64}")
+}

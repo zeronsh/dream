@@ -121,11 +121,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ty = l.comps.first().map_or(Type::I64, |c| c.ty);
         let r = match op {
             I::SizeOf => {
-                let x = self.cx.layout(t0).size;
+                let x = self.solid_lay(t0).size;
                 self.b.i64(x as i64)
             }
             I::AlignOf => {
-                let x = self.cx.layout(t0).align;
+                let x = self.solid_lay(t0).align;
                 self.b.i64(x as i64)
             }
             I::IsCopy => {
@@ -134,14 +134,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::TypeName => return Place::Val(self.str_value(&self.cx.p.ty_str(t0))),
             I::PtrAdd => {
-                let el = self.cx.layout(t0);
+                let el = self.solid_lay(t0);
                 if el.zero() { v[0] } else { self.b.addr(v[0], v[1], el.stride(), 0) }
             }
             I::PtrCast => v[0],
             I::PtrToInt => self.b.cast(CastOp::PtrToInt, Type::I64, v[0]),
             I::IntToPtr => self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]),
             I::PtrCopy | I::PtrMove => {
-                let el = self.cx.layout(t0);
+                let el = self.solid_lay(t0);
                 if !el.zero() {
                     let size = self.b.i64(el.size as i64);
                     let n = self.b.bin(B::Mul, v[2], size);

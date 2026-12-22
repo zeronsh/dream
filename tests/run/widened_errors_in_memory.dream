@@ -1,0 +1,43 @@
+struct SixBytes {
+    a: u8
+    b: u8
+    c: u8
+    d: u8
+    e: u8
+    f: u8
+}
+struct Word {
+    w: u64
+}
+struct Nothing {}
+
+@noinline
+fn low(n: usize) -> usize
+    fails SixBytes, Nothing
+{
+    if n == 1 { fail SixBytes { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 } }
+    if n == 2 { fail Nothing {} }
+    n
+}
+
+@noinline
+fn high(n: usize) -> usize
+    fails SixBytes, Nothing, Word
+{
+    if n == 3 { fail Word { w: 0x1122334455667788 } }
+    low(n)? + 1
+}
+
+fn main(args: [str])
+    needs Out
+{
+    for i in 0..5usize {
+        let n = i + args.len - args.len
+        let r = high(n) catch {
+            SixBytes { a, b, c, d, e, f } => { Out.println("six {a} {b} {c} {d} {e} {f}"); continue }
+            Nothing {} => { Out.println("nothing"); continue }
+            Word { w } => { Out.println("word {w:x}"); continue }
+        }
+        Out.println("{r}")
+    }
+}

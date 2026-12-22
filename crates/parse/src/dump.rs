@@ -410,7 +410,7 @@ impl Dump<'_> {
         let word = match e.kind {
             ExprKind::Error => "error".into(),
             ExprKind::Int { value, suffix } => format!("int {value}{suffix}"),
-            ExprKind::Float { bits, suffix } => format!("float {bits:016x}{suffix}"),
+            ExprKind::Float { bits, suffix, .. } => format!("float {bits:016x}{suffix}"),
             ExprKind::Bool(b) => format!("bool {b}"),
             ExprKind::Char(c) => format!("char {c}"),
             ExprKind::Byte(c) => format!("byte {c}"),

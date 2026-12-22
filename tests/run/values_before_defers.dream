@@ -1,0 +1,43 @@
+struct Six {
+    a: i64
+    b: i64
+    c: i64
+    d: i64
+    e: i64
+    f: i64
+}
+struct Holder {
+    x: Option<Six>
+    n: i64
+}
+
+fn clear(mut h: Holder) {
+    h.x = Some(Six { a: 100, b: 100, c: 100, d: 100, e: 100, f: 100 })
+}
+
+fn take(mut h: Holder) -> Option<i64> {
+    let s = {
+        defer clear(mut h)
+        h.x?
+    }
+    Some(s.a + s.f)
+}
+fn sum(s: Six, n: i64) -> i64 { s.a * 1000 + s.f + n }
+fn wipe(mut h: Holder) -> i64 {
+    clear(mut h)
+    7
+}
+fn both(mut h: Holder) -> Option<i64> {
+    let t = (h.x?, wipe(mut h))
+    Some(t.0.a + t.0.f + t.1)
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let base = args.len as i64
+    var h = Holder { x: Some(Six { a: base, b: 2, c: 3, d: 4, e: 5, f: 6 }), n: 1 }
+    Out.println("{(take(mut h) else { 0 }) - base}")
+    h = Holder { x: Some(Six { a: base, b: 2, c: 3, d: 4, e: 5, f: 6 }), n: 1 }
+    Out.println("{(both(mut h) else { 0 }) - base}")
+}

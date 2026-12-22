@@ -199,6 +199,10 @@ where
         self.b.trap(TrapCode::Unreachable);
     }
 
+    fn too_large(&mut self, l: Lay) {
+        let t = self.cx.p.ty_str(l.ty);
+        self.unsupported(&format!("`{t}`, a type of 2 GiB or more,"));
+    }
     pub fn unsupported_vector(&mut self, l: Lay) {
         let span = self.b.span;
         self.errors += 1;
@@ -264,6 +268,9 @@ where
             self.cache.lays.resize(i + 1, None);
         }
         self.cache.lays[i] = Some(l);
+        if l.size == TOO_LARGE {
+            self.too_large(l);
+        }
         l
     }
     pub fn type_of(&mut self, e: ExprId) -> Ty {
@@ -275,13 +282,23 @@ where
         self.lay(t)
     }
 
-    pub fn solid(&self, l: Lay) -> Lay {
-        if l.lazy() { self.cx.layout(l.ty) } else { l }
+    pub fn solid(&mut self, l: Lay) -> Lay {
+        if !l.lazy() {
+            return l;
+        }
+        let l = self.cx.layout(l.ty);
+        if l.size == TOO_LARGE {
+            self.too_large(l);
+        }
+        l
+    }
+    pub fn solid_lay(&mut self, t: Ty) -> Lay {
+        let l = self.lay(t);
+        self.solid(l)
     }
     pub fn temp(&mut self, l: Lay) -> Addr {
         let l = self.solid(l);
-        if l.size >= 1 << 31 {
-            self.unsupported("a local of more than 2 GiB");
+        if l.size == TOO_LARGE {
             return Addr::ptr(Value::NONE);
         }
         Addr::slot(self.b.slot(l.size, l.align))
@@ -344,6 +361,16 @@ where
     pub fn store_all(&mut self, a: Addr, l: Lay, v: &[Value]) {
         for (c, v) in l.comps.iter().zip(v) {
             self.store(a.add(c.off), *v);
+        }
+    }
+    pub fn own(&mut self, p: Place, l: Lay) -> Place {
+        match p {
+            Place::Mem(a) if matches!(a.base, Base::Global(_)) => {
+                let t = self.temp(l);
+                self.copy(t, a, l, false);
+                Place::Mem(t)
+            }
+            _ => p,
         }
     }
     pub fn copy(&mut self, dst: Addr, src: Addr, l: Lay, may_overlap: bool) {
@@ -663,6 +690,10 @@ where
             self.put(d.add(off), inner, il);
             self.set_tag(d, to, k);
             return Place::Mem(d);
+        }
+        if to.ssa && !from.ssa {
+            let Place::Mem(a) = p else { panic!("{:?} lives in memory", from.ty) };
+            return Place::Val(self.load_all(a, to));
         }
         if to.ssa {
             let v = self.read(p, from);

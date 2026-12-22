@@ -9,6 +9,13 @@ use dream_thir::*;
 const LESS: i64 = 0;
 const EQUAL: i64 = 1;
 const GREATER: i64 = 2;
+const UNORDERED: i64 = 3;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Floats {
+    Partial,
+    Total,
+}
 
 fn is_signed(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(i) if i.signed())
@@ -43,15 +50,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             return self.b.seal(end)[0];
         }
-        let c = self.order(a, b);
+        let c = self.order(a, b, Floats::Partial);
         if self.b.dead() {
             return Value::NONE;
         }
         let (cc, k) = match op {
             BinOp::Lt => (Cc::Eq, LESS),
-            BinOp::Le => (Cc::Ne, GREATER),
+            BinOp::Le => (Cc::Ule, EQUAL),
             BinOp::Gt => (Cc::Eq, GREATER),
-            _ => (Cc::Ne, LESS),
+            _ => {
+                let one = self.b.iconst(Type::I8, EQUAL);
+                let from_equal = self.b.bin(B::Sub, c, one);
+                return self.b.cmp(Cc::Ule, from_equal, one);
+            }
         };
         let k = self.b.iconst(Type::I8, k);
         self.b.cmp(cc, c, k)
@@ -164,12 +175,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(done);
     }
 
-    fn order(&mut self, a: Side, b: Side) -> Value {
+    fn order(&mut self, a: Side, b: Side, floats: Floats) -> Value {
         let end = self.b.join(1);
-        self.order_into(a, b, end);
+        self.order_into(a, b, end, floats);
         self.b.seal(end)[0]
     }
-    fn order_into(&mut self, a: Side, b: Side, end: JoinId) {
+    fn order_into(&mut self, a: Side, b: Side, end: JoinId, floats: Floats) {
         let (a, b) = (self.through(a.0, a.1), self.through(b.0, b.1));
         let (a, b) = ((self.settle(a.0, a.1), a.1), (self.settle(b.0, b.1), b.1));
         if self.b.dead() {
@@ -179,7 +190,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             TyKind::Tuple(ts) => {
                 for i in 0..ts.len() as u32 {
                     let (x, y) = (self.field(a.0, a.1, i), self.field(b.0, b.1, i));
-                    let c = self.order(x, y);
+                    let c = self.order(x, y, floats);
                     self.stop_unless_equal(c, end);
                 }
                 let c = self.b.iconst(Type::I8, EQUAL);
@@ -192,21 +203,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if el.ty == Ty::U8 {
                     let c = self.b.ins(Inst::MemCmp(pa, pb, shorter));
                     let zero = self.b.iconst(Type::I32, 0);
-                    let c = self.three_way(Ty::I32, c, zero);
+                    let c = self.three_way(Ty::I32, c, zero, floats);
                     self.stop_unless_equal(c, end);
                 } else {
                     self.each_pair(pa, pb, shorter, el, |s, x, y, next| {
-                        let c = s.order(x, y);
+                        let c = s.order(x, y, floats);
                         s.stop_unless_equal(c, end);
                         s.b.goto(next, &[]);
                     });
                 }
-                let c = self.three_way(Ty::U64, na, nb);
+                let c = self.three_way(Ty::U64, na, nb, floats);
                 self.b.goto(end, &[c]);
             }
             _ if matches!(a.1.kind, Kind::Scalar) && a.1.n() == 1 => {
                 let (x, y) = (self.read(a.0, a.1)[0], self.read(b.0, b.1)[0]);
-                let c = self.three_way(a.1.ty, x, y);
+                let c = self.three_way(a.1.ty, x, y, floats);
                 self.b.goto(end, &[c]);
             }
             _ => {
@@ -227,15 +238,38 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.branch_with(same, next, &[], end, &[c], Hint::None);
         self.b.seal(next);
     }
-    fn three_way(&mut self, t: Ty, x: Value, y: Value) -> Value {
+    fn three_way(&mut self, t: Ty, x: Value, y: Value, floats: Floats) -> Value {
         if self.b.dead() {
             return Value::NONE;
+        }
+        if self.b.ty(x).is_float() {
+            return self.three_way_floats(t, x, y, floats);
         }
         let less = self.compare_scalars(BinOp::Lt, t, x, y);
         let equal = self.compare_scalars(BinOp::Eq, t, x, y);
         let [l, e, g] = [LESS, EQUAL, GREATER].map(|k| self.b.iconst(Type::I8, k));
         let rest = self.b.select(equal, e, g);
         self.b.select(less, l, rest)
+    }
+
+    fn three_way_floats(&mut self, t: Ty, x: Value, y: Value, floats: Floats) -> Value {
+        let below = self.compare_scalars(BinOp::Lt, t, x, y);
+        let above = self.compare_scalars(BinOp::Gt, t, x, y);
+        let [less, equal, greater, unordered] = [LESS, EQUAL, GREATER, UNORDERED].map(|k| self.b.iconst(Type::I8, k));
+        let (left, right) = (self.compare_scalars(BinOp::Eq, t, x, x), self.compare_scalars(BinOp::Eq, t, y, y));
+        let rest = match floats {
+            Floats::Partial => {
+                let both = self.b.bin(B::And, left, right);
+                self.b.select(both, equal, unordered)
+            }
+            Floats::Total => {
+                let same = self.b.cmp(Cc::Eq, left, right);
+                let apart = self.b.select(left, less, greater);
+                self.b.select(same, equal, apart)
+            }
+        };
+        let rest = self.b.select(above, greater, rest);
+        self.b.select(below, less, rest)
     }
 
     fn call_method(&mut self, trait_: DefId, name: &str, this: Side, args: Vec<(Side, Mode)>, l: Lay) -> Place {
@@ -262,7 +296,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return Place::Val(Vals::of(&[v]));
         }
         if trait_ == self.cx.lang.ord {
-            let v = self.order(side(&ops[0]), side(&ops[1]));
+            let v = self.order(side(&ops[0]), side(&ops[1]), Floats::Total);
             return Place::Val(Vals::of(&[v]));
         }
         if trait_ == self.cx.lang.hash {

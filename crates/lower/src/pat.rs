@@ -648,6 +648,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let ty = l.comps[0].ty;
                 let signed = matches!(l.ty.kind(), TyKind::Int(i) if i.signed());
+                let least = if signed { -(1i128 << (ty.scalar_bits() - 1)) } else { 0 };
                 let c = if lo != i128::MIN && hi != i128::MAX && hi >= lo {
                     let a = self.b.iconst(ty, narrow(lo, ty));
                     let n = self.b.iconst(ty, narrow(hi - lo, ty));
@@ -655,7 +656,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.b.cmp(Cc::Ule, d, n)
                 } else if hi != i128::MAX && lo == i128::MIN {
                     let n = self.b.iconst(ty, narrow(hi, ty));
-                    if hi < 0 && !signed { self.b.iconst(Type::B1, 0) } else { self.b.cmp(if signed { Cc::Sle } else { Cc::Ule }, v, n) }
+                    if hi < least { self.b.iconst(Type::B1, 0) } else { self.b.cmp(if signed { Cc::Sle } else { Cc::Ule }, v, n) }
                 } else if hi == i128::MAX {
                     let n = self.b.iconst(ty, narrow(lo, ty));
                     self.b.cmp(if signed { Cc::Sge } else { Cc::Uge }, v, n)

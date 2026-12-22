@@ -63,14 +63,20 @@ impl<'a> Fcx<'a> {
         match kind {
             E::Error => self.error(span),
             E::Int { value, suffix } => self.int(value as i128, suffix, want, span),
-            E::Float { bits, suffix } => {
+            E::Float { bits, single, suffix } => {
                 let ty = match suffix {
                     sym::F32 => Ty::F32,
                     sym::F64 => Ty::F64,
                     _ if want.0 == Ty::F64.0 || want.0 == Ty::F32.0 => want,
                     _ => self.s.infer.fresh(Kind::Float, span),
                 };
-                self.push(ExprKind::Float(bits), ty, span)
+                let x = self.push(ExprKind::Float(bits), ty, span);
+                if (f64::from_bits(bits) as f32).to_bits() == single {
+                    self.singles.remove(&x);
+                } else {
+                    self.singles.insert(x, single);
+                }
+                x
             }
             E::Bool(b) => self.push(ExprKind::Bool(b), Ty::BOOL, span),
             E::Char(c) => self.push(ExprKind::Char(c), Ty::CHAR, span),

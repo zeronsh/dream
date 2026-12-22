@@ -260,7 +260,9 @@ impl<'a> Cx<'a> {
         if let Some(l) = shard.lock().unwrap().get(&ty) {
             return l;
         }
-        let l: Lay = Box::leak(Box::new(self.compute_layout(ty)));
+        let mut l = self.compute_layout(ty);
+        l.size = l.size.min(TOO_LARGE);
+        let l: Lay = Box::leak(Box::new(l));
         shard.lock().unwrap().entry(ty).or_insert(l)
     }
 
