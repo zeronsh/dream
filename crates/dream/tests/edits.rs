@@ -402,3 +402,25 @@ fn only_what_an_edit_touches_is_proven_again() {
     assert!(checks(&|i| if i == 70 { format!("fn new() {{}}\n{}", unit(i, "")) } else { unit(i, "") }) < 10);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn warnings_are_repeated_and_a_failed_build_keeps_the_proofs_that_held() {
+    let dir = fresh("edits-kept");
+    let source = |last: &str| (0..20).map(|i| format!("fn held_{i}(n: u32) -> u32\n    requires n < 9\n    ensures result == n + {i}\n{{\n    n + {i}\n}}\n")).collect::<String>() + last + "fn main() {\n    var unused = 1\n}\n";
+    let run = |last: &str| {
+        save(&dir, &vec![("main.dream".into(), source(last))]);
+        std::thread::sleep(Duration::from_millis(40));
+        let run = command(Path::new(COMPILER), &dir, &["build", "main.dream", "--cache=store", "--time", "-o", "program"]).output().unwrap();
+        let text = String::from_utf8(run.stderr).unwrap();
+        let line = text.lines().find(|l| l.starts_with("prove")).map(str::to_owned);
+        let checks = line.map(|l| l.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap());
+        (run.status.success(), checks, text.contains("1 warning") && text.contains("unused"), text)
+    };
+    let (built, checks, warned, text) = run("fn wrong() -> u32\n    ensures result == 2\n{\n    1\n}\n");
+    assert!(!built && checks.unwrap() >= 20 && !warned, "{text}");
+    let (built, checks, warned, text) = run("");
+    assert!(built && checks.unwrap() < 5 && warned, "{text}");
+    let (built, checks, warned, text) = run("");
+    assert!(built && checks.is_none() && warned, "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
