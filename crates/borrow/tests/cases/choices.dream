@@ -61,7 +61,7 @@ needs Alloc
 fn beside_another(mut two: Two, other: Name, c: bool) {
     both(if c { two.a } else { other }, mut two.b)
 }
-fn e0502_local_of_an_arm(two: Two, c: bool) -> usize
+fn e0503_local_of_an_arm(two: Two, c: bool) -> usize
 needs Alloc
 {
     let v: view Name = if c {
