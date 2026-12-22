@@ -293,6 +293,19 @@ fn write_raw(mut out: Vec<u8>, t: [u8], f: Format, depth: u32, is_spaced: bool)
 pub fn write(mut out: Vec<u8>, h: Heap, v: u64, f: Format, depth: u32)
     needs Alloc
 {
+    write_through(mut out, h, v, f, depth, |mut _| {})
+}
+
+pub fn write_through(
+    mut out: Vec<u8>,
+    h: Heap,
+    v: u64,
+    f: Format,
+    depth: u32,
+    pass: fn(mut Vec<u8>)
+)
+    needs Alloc
+{
     if is_text(v) {
         start(mut out, f, 4)
         write_text(mut out, h.bytes(v), f.ascii)
@@ -318,7 +331,8 @@ pub fn write(mut out: Vec<u8>, h: Heap, v: u64, f: Format, depth: u32)
         for i in 0..n {
             if i > 0 { piece(mut out, f, 5, b",") }
             new_line(mut out, f, depth + 1)
-            write(mut out, h, h.items(v)[i], f, depth + 1)
+            write_through(mut out, h, h.items(v)[i], f, depth + 1, pass)
+            pass(mut out)
         }
         new_line(mut out, f, depth)
         piece(mut out, f, 5, b"]")
@@ -329,16 +343,25 @@ pub fn write(mut out: Vec<u8>, h: Heap, v: u64, f: Format, depth: u32)
     if f.sorted {
         let order = h.order_of_keys(v)
         defer order.free()
-        for i in 0..n { write_field(mut out, h, v, order[i] as usize, i, f, depth) }
+        for i in 0..n { write_field(mut out, h, v, order[i] as usize, i, f, depth, pass) }
     } else {
-        for i in 0..n { write_field(mut out, h, v, i, i, f, depth) }
+        for i in 0..n { write_field(mut out, h, v, i, i, f, depth, pass) }
     }
     new_line(mut out, f, depth)
     piece(mut out, f, 6, b"\}")
 }
 
 @inline
-fn write_field(mut out: Vec<u8>, h: Heap, v: u64, i: usize, turn: usize, f: Format, depth: u32)
+fn write_field(
+    mut out: Vec<u8>,
+    h: Heap,
+    v: u64,
+    i: usize,
+    turn: usize,
+    f: Format,
+    depth: u32,
+    pass: fn(mut Vec<u8>)
+)
     needs Alloc
 {
     if turn > 0 { piece(mut out, f, 6, b",") }
@@ -348,5 +371,6 @@ fn write_field(mut out: Vec<u8>, h: Heap, v: u64, i: usize, turn: usize, f: Form
     stop(mut out, f)
     piece(mut out, f, 6, b":")
     if f.pretty { out.push(b' ') }
-    write(mut out, h, h.peek_value(v, i), f, depth + 1)
+    write_through(mut out, h, h.peek_value(v, i), f, depth + 1, pass)
+    pass(mut out)
 }

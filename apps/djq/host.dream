@@ -1,7 +1,7 @@
 use collect.Collector
 use modules.{Loader, reason}
 use paths.wrong
-use print.{COMPACT, Format, write}
+use print.{COMPACT, Format, write, write_through}
 use resolve.Special
 use marks.Depth
 use scan.{FULL, NOTHING, OMIT, Scanner}
@@ -402,7 +402,12 @@ impl Host {
                 self.out.extend(h.bytes(v))
             }
         } else {
-            write(mut self.out, h, v, self.settings.format, 0)
+            write_through(mut self.out, h, v, self.settings.format, 0, |mut out| {
+                if out.len >= OUT_CHUNK {
+                    Out.write(out)
+                    out.clear()
+                }
+            })
         }
         if self.settings.zero {
             self.out.push(0)

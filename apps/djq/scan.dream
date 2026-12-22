@@ -70,6 +70,7 @@ pub struct Scanner {
     depth: u32 = 0
     key: u64 = 0
     want: u32 = 0
+    zero: u64 = 0
     names_from: usize = 0
     names_used: usize = 0
     named: Vec<Named> = []
@@ -113,6 +114,8 @@ impl Scanner {
                 each: self.demands.len as u32
             })
         }
+        let zero = h.new_text(b"0")
+        self.zero = h.literal(0.0, zero)
         self.names_from = h.text.len
         h.text.resize(h.text.len + NAMES, 0)
         self.members.push(Member { mask: 0, len: 0, key: 0, want: self.root })
@@ -730,6 +733,7 @@ impl Scanner {
             if is_same && (b[start] != b'0' || !b[start..at].starts_with(b"0.0000")) {
                 return (x.to_bits(), at)
             }
+            if digits == 0 && at == from + 1 { return (self.zero, at) }
             if b[start] != b'0' || !is_plain_zero(b[from..at]) {
                 h.refers = true
                 let digits = h.span(TAG_WINDOW, from + h.shift, at - from)
