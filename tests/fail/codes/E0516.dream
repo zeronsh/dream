@@ -1,0 +1,27 @@
+use std.task.TaskIo
+
+service Log {
+    fn note(line: str)
+}
+
+struct Journal {
+    path: String
+    lines: Vec<String>
+}
+
+impl Log for Journal {
+    fn note(mut self, line: str)
+        needs Fs, Alloc
+    {
+        for old in self.lines { Fs.append_text(self.path, old) else {} }
+        self.lines.push(line.to_string())
+    }
+}
+
+fn main()
+    needs Fs, Alloc
+{
+    provide Io = TaskIo.new()
+    provide Log = Journal { path: "notes".to_string(), lines: [] }
+    Io.both(|| Log.note("one"), || Log.note("two"))
+}

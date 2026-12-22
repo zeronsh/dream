@@ -1,0 +1,15 @@
+error[E0516]: `Store` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_between_results.dream:27:18
+   |
+27 |         for n in Store.all() {
+   |                  ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Store = ..` inside the closure, or use `Store` outside of it
+
+error[E0516]: `Store` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_between_results.dream:31:11
+   |
+31 |     }, || Store.put("other text is here, and longer"))
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Store = ..` inside the closure, or use `Store` outside of it
+
+2 errors; `dream explain E0516` tells more

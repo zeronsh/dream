@@ -1,0 +1,41 @@
+use std.task.TaskIo
+
+service Store {
+    fn put(line: str)
+    fn count() -> usize
+}
+service Log {
+    fn note(line: str)
+}
+
+struct Kept { lines: Vec<String> }
+struct Through {}
+
+impl Store for Kept {
+    fn put(mut self, line: str)
+        needs Io, Alloc, Out
+    {
+        for l in self.lines {
+            Io.yield() catch { _ => {} }
+            Out.println("{l} {line}")
+        }
+        self.lines.push(line.to_string())
+    }
+    fn count(self) -> usize { self.lines.len }
+}
+
+impl Log for Through {
+    fn note(self, line: str)
+        needs Store
+    { Store.put(line) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = TaskIo.new()
+    provide Store = Kept { lines: ["a".to_string()] }
+    provide Log = Through {}
+    Io.both(|| Log.note("b"), || Log.note("c"))
+    Out.println("{Store.count()}")
+}

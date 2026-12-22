@@ -1,5 +1,6 @@
 use crate::call::Entered;
 use crate::check::{Checker, Run};
+use crate::flow;
 use crate::props;
 use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
@@ -9,7 +10,13 @@ use dream_thir::*;
 struct Facts {
     reaches: Vec<DefId>,
     changes: bool,
+    changing: Vec<Changing>,
     entered: Vec<Symbol>,
+}
+
+struct Changing {
+    needed: Vec<DefId>,
+    left_open: bool,
 }
 
 #[derive(Default)]
@@ -21,15 +28,29 @@ fn service_of(t: Ty) -> Option<DefId> {
     if let TyKind::Service(d, _) = t.kind() { Some(d) } else { None }
 }
 
+fn changes_self(sig: &FnSig) -> bool {
+    sig.has_self && sig.params[0].mode == Mode::Mut
+}
+
+fn is_left_open(sig: &FnSig) -> bool {
+    let lazy = |t: Ty| matches!(t.kind(), TyKind::Opaque(..));
+    sig.has_self && (sig.generator.is_some() || sig.ret.any(&mut |t| lazy(t)) || sig.params.iter().any(|q| flow::callback_type(q.ty, &sig.generics).is_some()))
+}
+
 impl Handlers {
     pub fn new(p: &Program) -> Handlers {
         let mut h = Handlers::default();
         for (_, i) in p.impls.iter() {
             let ImplOf::Service(s, _) = i.of else { continue };
             let facts = h.of.entry(s).or_default();
+            let mut changes = false;
+            let mut needed = vec![];
+            let mut left_open = false;
             for (name, m) in &i.methods {
                 let Some(sig) = p.fns.get(m) else { continue };
-                facts.changes |= sig.has_self && sig.params[0].mode == Mode::Mut;
+                changes |= changes_self(sig);
+                left_open |= is_left_open(sig);
+                needed.extend(sig.needs.iter().filter_map(|n| service_of(*n)));
                 if sig.has_self {
                     facts.entered.push(*name);
                 }
@@ -39,27 +60,34 @@ impl Handlers {
                     }
                 }
             }
+            facts.changes |= changes;
+            if changes {
+                facts.changing.push(Changing { needed, left_open });
+            }
         }
         h
     }
-    fn reaches(&self, from: DefId, to: DefId) -> bool {
+    fn behind(&self, from: DefId) -> Vec<DefId> {
         let mut work = vec![from];
         let mut next = 0;
         while next < work.len() {
             for d in self.of.get(&work[next]).map_or(&[][..], |f| &f.reaches) {
-                if *d == to {
-                    return true;
-                }
                 if !work.contains(d) {
                     work.push(*d);
                 }
             }
             next += 1;
         }
-        false
+        work
     }
-    fn changes(&self, s: DefId) -> bool {
-        self.of.get(&s).is_some_and(|f| f.changes)
+    fn reaches(&self, from: DefId, to: DefId) -> bool {
+        from != to && self.behind(from).contains(&to)
+    }
+    fn may_pause(&self, p: &Program, used: DefId) -> bool {
+        self.behind(used).into_iter().any(|d| p.is_std(d) && matches!(p.defs[d].name, sym::IO | sym::FS))
+    }
+    fn may_pause_midway(&self, p: &Program, used: DefId) -> bool {
+        self.behind(used).into_iter().filter_map(|d| self.of.get(&d)).flat_map(|f| &f.changing).any(|c| c.left_open || c.needed.iter().any(|n| self.may_pause(p, *n)))
     }
 }
 
@@ -102,7 +130,7 @@ impl Checker<'_> {
             if !self.serves_threads(service, at as usize) {
                 self.report_shared_service(service, span);
             }
-        } else if callbacks == Callbacks::Overlapping && self.pauses_midway(service) {
+        } else if callbacks == Callbacks::Overlapping && self.pauses_midway(service, at as usize) {
             self.report_paused_service(service, span);
         }
     }
@@ -137,11 +165,24 @@ impl Checker<'_> {
         }
         true
     }
-    fn pauses_midway(&self, service: Ty) -> bool {
-        let h = self.flows.handlers(self.p);
-        let io = self.p.defs.iter_enumerated().find(|(_, d)| d.kind == DefKind::Service && d.name == sym::IO).map(|x| x.0);
-        let (Some(s), Some(io)) = (service_of(service), io) else { return false };
-        s != io && h.changes(s) && h.reaches(s, io)
+    fn pauses_midway(&self, service: Ty, provided: usize) -> bool {
+        let p = self.p;
+        let h = self.flows.handlers(p);
+        let Some(s) = service_of(service) else { return false };
+        let known = provided.checked_sub(1).and_then(|i| {
+            let (im, _) = resolve::find_handler(p, service, self.b.locals[self.provides[i].1].ty)?;
+            Some((i, im))
+        });
+        let Some((place, handler)) = known else { return h.may_pause_midway(p, s) };
+        let sigs = || p.impls[&handler].methods.iter().filter_map(|(name, m)| Some((name, p.fns.get(m)?)));
+        let changes = sigs().any(|(_, sig)| changes_self(sig));
+        changes && sigs().any(|(_, sig)| is_left_open(sig)) || sigs().any(|(name, sig)| {
+            let declared = p.services[&s].methods.iter().find(|x| x.0 == *name).map_or(&[][..], |x| &p.fns[&x.1].needs);
+            sig.needs.iter().any(|n| {
+                let captured = || self.provides[..place].iter().rposition(|x| x.0 == *n).map_or(0, |i| i + 1);
+                changes && service_of(*n).is_some_and(|d| h.may_pause(p, d)) || !declared.contains(n) && self.pauses_midway(*n, captured())
+            })
+        })
     }
     pub fn check_declared_needs(&mut self, callee: Callee, sig: &FnSig, targs: Tys, span: Span) {
         let Some(running) = self.entered_by(callee) else { return };

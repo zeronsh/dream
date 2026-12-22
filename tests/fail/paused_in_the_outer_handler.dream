@@ -1,0 +1,33 @@
+use std.task.TaskIo
+
+service Log {
+    fn note(line: str)
+}
+struct Kept { lines: Vec<String> }
+struct Through {}
+
+impl Log for Kept {
+    fn note(mut self, line: str)
+        needs Log, Alloc
+    {
+        for l in self.lines { Log.note(l) }
+        self.lines.push(line.to_string())
+    }
+}
+impl Log for Through {
+    fn note(self, line: str)
+        needs Io, Out
+    {
+        Io.yield() catch { _ => {} }
+        Out.println(line)
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = TaskIo.new()
+    provide Log = Through {}
+    provide Log = Kept { lines: ["a".to_string()] }
+    Io.both(|| Log.note("b"), || Log.note("c"))
+}

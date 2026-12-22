@@ -1,0 +1,15 @@
+error[E0516]: `Log` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/codes/E0516.dream:26:16
+   |
+26 |     Io.both(|| Log.note("one"), || Log.note("two"))
+   |                ^^^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Log = ..` inside the closure, or use `Log` outside of it
+
+error[E0516]: `Log` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/codes/E0516.dream:26:36
+   |
+26 |     Io.both(|| Log.note("one"), || Log.note("two"))
+   |                                    ^^^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Log = ..` inside the closure, or use `Log` outside of it
+
+2 errors; `dream explain E0516` tells more

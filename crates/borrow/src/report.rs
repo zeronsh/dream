@@ -452,7 +452,7 @@ impl<'a> Checker<'a> {
     }
     pub fn report_paused_service(&mut self, service: Ty, span: Span) {
         let name = self.p.ty_str(service);
-        self.report(Diag::error("E0516", span, format!("`{name}` cannot be shared by overlapping runs: its handler may pause in the middle of a method")).note(format!("another run could then change the handler: write `provide {name} = ..` inside the closure, or use `{name}` outside of it")));
+        self.report(Diag::error("E0516", span, format!("`{name}` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted")).note(format!("another run could then change the handler: write `provide {name} = ..` inside the closure, or use `{name}` outside of it")));
     }
     pub fn report_confined(&mut self, t: Ty, holder: LocalId, certain: bool, span: Span) {
         let ty = self.p.ty_str(t);

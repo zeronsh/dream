@@ -1,0 +1,30 @@
+use std.task.TaskIo
+
+service Store {
+    fn put(line: str)
+    fn visit(f: fn(str))
+}
+struct Kept { lines: Vec<String> }
+
+impl Store for Kept {
+    fn put(mut self, line: str)
+        needs Alloc
+    {
+        self.lines.clear()
+        self.lines.push(line.to_string())
+    }
+    fn visit(self, f: fn(str)) {
+        for l in self.lines { f(l) }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = TaskIo.new()
+    provide Store = Kept { lines: ["a long line of text".to_string()] }
+    Io.both(|| Store.visit(|l| {
+        Io.yield() catch { _ => {} }
+        Out.println(l)
+    }), || Store.put("other text is here, and longer"))
+}
