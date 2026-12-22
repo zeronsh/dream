@@ -86,6 +86,116 @@ fn merge_halves<T>(from: ptr<T>, middle: usize, n: usize, to: ptr<T>, less: fn(T
     if left != left_end || right != right_end { to.copy_from(from, n) }
 }
 
+@inline
+fn order_two<T>(p: ptr<T>, a: usize, b: usize, less: fn(T, T) -> bool) {
+    let (x, y) = (p.add(a), p.add(b))
+    let swap = less(y.peek(), x.peek())
+    let (first, second) = (x.load(), y.load())
+    let (later, sooner) = (x.load(), y.load())
+    x.store(if swap { sooner } else { first })
+    y.store(if swap { later } else { second })
+}
+
+fn sort_nine<T>(p: ptr<T>, less: fn(T, T) -> bool) {
+    order_two(p, 0, 3, less)
+    order_two(p, 1, 7, less)
+    order_two(p, 2, 5, less)
+    order_two(p, 4, 8, less)
+    order_two(p, 0, 7, less)
+    order_two(p, 2, 4, less)
+    order_two(p, 3, 8, less)
+    order_two(p, 5, 6, less)
+    order_two(p, 0, 2, less)
+    order_two(p, 1, 3, less)
+    order_two(p, 4, 5, less)
+    order_two(p, 7, 8, less)
+    order_two(p, 1, 4, less)
+    order_two(p, 3, 6, less)
+    order_two(p, 5, 7, less)
+    order_two(p, 0, 1, less)
+    order_two(p, 2, 4, less)
+    order_two(p, 3, 5, less)
+    order_two(p, 6, 8, less)
+    order_two(p, 2, 3, less)
+    order_two(p, 4, 5, less)
+    order_two(p, 6, 7, less)
+    order_two(p, 1, 2, less)
+    order_two(p, 3, 4, less)
+    order_two(p, 5, 6, less)
+}
+
+fn sort_thirteen<T>(p: ptr<T>, less: fn(T, T) -> bool) {
+    order_two(p, 0, 12, less)
+    order_two(p, 1, 10, less)
+    order_two(p, 2, 9, less)
+    order_two(p, 3, 7, less)
+    order_two(p, 5, 11, less)
+    order_two(p, 6, 8, less)
+    order_two(p, 1, 6, less)
+    order_two(p, 2, 3, less)
+    order_two(p, 4, 11, less)
+    order_two(p, 7, 9, less)
+    order_two(p, 8, 10, less)
+    order_two(p, 0, 4, less)
+    order_two(p, 1, 2, less)
+    order_two(p, 3, 6, less)
+    order_two(p, 7, 8, less)
+    order_two(p, 9, 10, less)
+    order_two(p, 11, 12, less)
+    order_two(p, 4, 6, less)
+    order_two(p, 5, 9, less)
+    order_two(p, 8, 11, less)
+    order_two(p, 10, 12, less)
+    order_two(p, 0, 5, less)
+    order_two(p, 3, 8, less)
+    order_two(p, 4, 7, less)
+    order_two(p, 6, 11, less)
+    order_two(p, 9, 10, less)
+    order_two(p, 0, 1, less)
+    order_two(p, 2, 5, less)
+    order_two(p, 6, 9, less)
+    order_two(p, 7, 8, less)
+    order_two(p, 10, 11, less)
+    order_two(p, 1, 3, less)
+    order_two(p, 2, 4, less)
+    order_two(p, 5, 6, less)
+    order_two(p, 9, 10, less)
+    order_two(p, 1, 2, less)
+    order_two(p, 3, 4, less)
+    order_two(p, 5, 7, less)
+    order_two(p, 6, 8, less)
+    order_two(p, 2, 3, less)
+    order_two(p, 4, 5, less)
+    order_two(p, 6, 7, less)
+    order_two(p, 8, 9, less)
+    order_two(p, 3, 4, less)
+    order_two(p, 5, 6, less)
+}
+
+fn sort_part<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) {
+    var done = 1usize
+    if n >= 13 {
+        sort_thirteen(p, less)
+        done = 13
+    } else if n >= 9 {
+        sort_nine(p, less)
+        done = 9
+    }
+    insert_tail(p, done, n, less)
+}
+
+fn sort_few_copied<T>(p: ptr<T>, n: usize, space: ptr<T>, less: fn(T, T) -> bool) {
+    if n < 18 {
+        sort_part(p, n, less)
+        return
+    }
+    let middle = n / 2
+    sort_part(p, middle, less)
+    sort_part(p.add(middle), n -% middle, less)
+    merge_halves(p, middle, n, space, less)
+    p.copy_from(space, n)
+}
+
 fn sort_few<T>(p: ptr<T>, n: usize, space: ptr<T>, less: fn(T, T) -> bool) {
     if n < 8 || size_of<T>() > 32 {
         insert_tail(p, 1, n, less)
@@ -322,7 +432,36 @@ fn radix_sort<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) -> bool {
     true
 }
 
+@inline
+fn pass_one<T>(p: ptr<T>, i: usize, left: usize, goes_left: fn(T) -> bool) -> usize {
+    let one = p.add(i).load()
+    let to_left = goes_left(one)
+    let l = p.add(left)
+    p.add(i -% 1).move_from(l, 1)
+    l.store(move one)
+    left +% to_left as usize
+}
+
+fn partition_copied<T>(p: ptr<T>, n: usize, goes_left: fn(T) -> bool) -> usize {
+    let held = p.load()
+    var left = 0usize
+    var i = 1usize
+    let last = n -% 1
+    while i < last {
+        left = pass_one(p, i, left, goes_left)
+        left = pass_one(p, i +% 1, left, goes_left)
+        i +%= 2
+    }
+    if i < n { left = pass_one(p, i, left, goes_left) }
+    let to_left = goes_left(held)
+    let l = p.add(left)
+    p.add(last).move_from(l, 1)
+    l.store(move held)
+    left +% to_left as usize
+}
+
 fn unstable_partition<T>(p: ptr<T>, n: usize, goes_left: fn(T) -> bool) -> usize {
+    if is_copy<T>() && size_of<T>() <= 16 { return partition_copied(p, n, goes_left) }
     let held = p.load()
     var gap = p
     var left = 0usize
@@ -401,7 +540,11 @@ fn unstable_quicksort<T>(
             n = smaller
         }
     }
-    sort_few(p, n, space, less)
+    if is_copy<T>() && size_of<T>() <= 8 {
+        sort_few_copied(p, n, space, less)
+    } else {
+        sort_few(p, n, space, less)
+    }
 }
 
 fn select_with<T>(
