@@ -253,3 +253,86 @@ fn e0508_other_side_lost(move e: Either) {
     let Left(h) = move e else { return }
     close(move h)
 }
+fn dropped<T>(move x: T) {}
+fn dropped_later<T>(move x: T) { dropped(move x) }
+fn handed_back<T>(move x: T) -> T { x }
+fn paired<T, U>(move x: T, move y: U) -> (T, U) { (move x, move y) }
+fn applied<T, U>(move x: T, f: once fn(move T) -> U) -> U { f(move x) }
+fn first_of<T, U>(move x: T, move y: U) -> T { x }
+trait Eats { fn eat(move self) }
+impl<T> Eats for Option<T> { fn eat(move self) {} }
+
+fn e0521_generic_drops_it() { dropped(open(1)) }
+fn e0521_generic_drops_it_deeper() { dropped_later(open(1)) }
+fn e0521_only_one_is_returned() { close(first_of(open(1), open(2))) }
+fn the_other_one_is_returned() { close(first_of(open(1), 2)) }
+fn e0521_blanket_method() { Some(open(1)).eat() }
+fn e0521_or() {
+    close(Some(open(1)).or(open(2)))
+}
+fn e0521_iterator(n: u32) {
+    for h in std_once(open(n)) { close(move h) }
+}
+fn std_once<T>(move x: T) -> Iter<T> { yield x }
+fn passed_through() { close(handed_back(open(1))) }
+fn both_come_back() {
+    let (a, b) = paired(open(1), open(2))
+    close(move a)
+    close(move b)
+}
+fn closed_by_the_callback() { applied(open(1), |move h| close(move h)) }
+fn unwrapped() { close(Some(open(1)).unwrap()) }
+fn ignored(f: once fn()) {}
+fn maybe(f: once fn(), c: bool) { if c { f() } }
+fn e0508_captured_and_never_called()
+    needs Alloc
+{
+    let h = open(1)
+    let f = move { close(move h) }
+}
+fn e0508_captured_by_an_ignored_callback() {
+    let h = open(1)
+    ignored(move { close(move h) })
+}
+fn e0508_captured_by_a_callback_that_may_run() {
+    let h = open(1)
+    maybe(|| close(move h), false)
+}
+fn captured_by_a_block_that_runs() {
+    let h = open(1)
+    applied(3, move |n| close(move h))
+}
+fn e0508_captured_and_only_looked_at() {
+    let h = open(1)
+    applied(3, move |n| peek(h))
+}
+fn captured_by_a_task()
+    needs Io
+{
+    let h = open(1)
+    let task = Io.spawn(move { close(move h) })
+    Io.wait(move task)
+}
+fn e0508_captured_by_a_task_that_keeps_it()
+    needs Io
+{
+    let h = open(1)
+    let task = Io.spawn(move { peek(h) })
+    Io.wait(move task)
+}
+fn made_one_by_one(ids: [u32]) {
+    for h in ids.iter().map(|id| open(id)) { close(move h) }
+}
+fn e0521_filtered(ids: [u32]) {
+    for h in ids.iter().map(|id| open(id)).filter(|h| h.id > 1) { close(move h) }
+}
+fn held_back<T>(ids: [u32], make: fn(u32) -> T) -> Iter<T> {
+    for id in ids {
+        let first = make(id)
+        yield make(id + 1)
+        yield first
+    }
+}
+fn e0521_held_while_paused(ids: [u32]) {
+    for h in held_back(ids, |id| open(id)) { close(move h) }
+}

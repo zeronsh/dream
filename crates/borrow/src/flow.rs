@@ -1,8 +1,8 @@
 use crate::handlers::Handlers;
 use crate::props::{self, LENDS, Props, is_scalar};
-use dream_base::{Symbol, sym};
+use dream_base::{FxHashMap, Symbol, sym};
 use dream_thir::*;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 pub type Sources = u128;
 pub type Sink = [Sources; 3];
@@ -588,13 +588,14 @@ pub struct Flows<'p> {
     pinned: Vec<OnceLock<bool>>,
     skipped: Vec<OnceLock<u64>>,
     handlers: OnceLock<Handlers>,
+    pub loses: Mutex<FxHashMap<(DefId, u32), bool>>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         fn slots<T>(p: &Program) -> Vec<OnceLock<T>> {
             (0..p.defs.len()).map(|_| OnceLock::new()).collect()
         }
-        Flows { bodies, of_def: slots(p), pinned: slots(p), skipped: slots(p), handlers: OnceLock::new() }
+        Flows { bodies, of_def: slots(p), pinned: slots(p), skipped: slots(p), handlers: OnceLock::new(), loses: Mutex::default() }
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
         self.handlers.get_or_init(|| Handlers::new(p))

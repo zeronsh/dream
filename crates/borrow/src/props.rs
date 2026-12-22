@@ -24,6 +24,7 @@ pub struct Props {
     known: Vec<u16>,
     open: FxHashMap<Ty, u16>,
     touched_open: bool,
+    pub linear_param: Option<u32>,
 }
 
 fn behind_view(content: u16) -> u16 {
@@ -111,7 +112,10 @@ impl Props {
                 let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & (O | VIEWS_OWNED) == 0 { VIEWS_OWNED } else { 0 };
                 (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS)
             }
-            TyKind::Param(..) | TyKind::Assoc { .. } => UNKNOWN_CONTENT | GENERIC,
+            TyKind::Param(..) | TyKind::Assoc { .. } => {
+                let linear = self.linear_param.is_some_and(|i| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i)));
+                UNKNOWN_CONTENT | GENERIC | if linear { LINEAR } else { 0 }
+            }
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }
     }

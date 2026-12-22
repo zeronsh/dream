@@ -146,6 +146,7 @@ impl<'a> Checker<'a> {
         if !self.runs.is_empty() {
             self.services_used(callee, sig, targs, self.span(e));
         }
+        self.check_linear_arguments(callee, self.span(e));
         if overlap == Callbacks::Parallel {
             self.check_shared_by_threads(targs, self.span(e));
         }
@@ -756,6 +757,13 @@ impl<'a> Checker<'a> {
             Some((cb, _)) => (*cb.body).clone(),
             None => self.closure_contract(c),
         };
+        let kept: Vec<LocalId> = if owned { closure.captures.iter().map(|q| q.local).filter(|l| self.is_linear(self.b.locals[*l].ty)).collect() } else { vec![] };
+        if let Some(l) = kept.first()
+            && self.reach
+            && !passed.is_some_and(|(callee, i)| self.always_runs(callee, i) || self.starts_task(callee))
+        {
+            self.report_lost_capture(*l, self.span(e));
+        }
         let mut log = vec![];
         let mut value = Val::NONE;
         let mut error = Val::NONE;
@@ -780,6 +788,7 @@ impl<'a> Checker<'a> {
                 body: body.clone(),
             });
             self.open();
+            self.linears.extend(kept.iter().copied());
             for (j, q) in closure.params.iter().enumerate() {
                 let mut cell = self.param_cell(q.local, q.mode);
                 if let Some((cb, first)) = &given

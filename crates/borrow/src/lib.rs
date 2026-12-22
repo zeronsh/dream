@@ -4,6 +4,7 @@ mod expr;
 mod flow;
 mod handlers;
 mod homes;
+mod linear;
 mod path;
 mod pattern;
 mod pin;

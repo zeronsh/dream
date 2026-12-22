@@ -1,0 +1,19 @@
+use std.os.{File, IoError}
+
+fn either<T>(move first: T, move second: T, wanted: bool) -> T {
+    if wanted { first } else { second }
+}
+
+fn main()
+    needs Fs
+    fails IoError
+{
+    let a = Fs.open("a.txt")?
+    let b = Fs.open("b.txt") catch {
+        _ => {
+            Fs.close(move a)
+            return
+        }
+    }
+    Fs.close(either(move a, move b, true))
+}

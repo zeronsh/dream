@@ -1,0 +1,8 @@
+error[E0521]: `either` may lose the `File` it is given, which must be finished
+  --> tests/fail/codes/E0521.dream:18:14
+   |
+18 |     Fs.close(either(move a, move b, true))
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+1 error; `dream explain E0521` tells more
