@@ -34,7 +34,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return Place::Val(Vals::of(&[p]));
                 }
                 if l.ssa {
-                    return Place::Val(l.comps.iter().map(|c| self.b.load(c.ty, p, c.off as i32, Mem::align(1))).collect());
+                    return Place::Val(l.comps.iter().map(|c| self.b.load(c.ty, p, c.off as i32, Mem::align(1).with(self.apart))).collect());
                 }
                 let d = dst.unwrap_or_else(|| self.temp(l));
                 self.copy(d, Addr::ptr(p), l, false);
@@ -60,7 +60,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if vl.ssa {
                     let parts = self.read(v, vl);
                     for (c, v) in vl.comps.iter().zip(parts.iter()) {
-                        self.b.store(*v, p, c.off as i32, Mem::align(1));
+                        self.b.store(*v, p, c.off as i32, Mem::align(1).with(self.apart));
                     }
                 } else {
                     self.put(Addr::ptr(p), v, vl);

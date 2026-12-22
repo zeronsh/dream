@@ -1,0 +1,8 @@
+error[E0253]: a borrow can only be stored in a handler, for as long as its `provide` lasts
+ --> tests/fail/codes/E0253.dream:6:32
+  |
+6 |     let h = Holder { into: mut v }
+  |                                ^
+  = write `provide .. = Holder { .. }`, or pass the value down as a `mut` argument
+
+1 error; `dream explain E0253` tells more

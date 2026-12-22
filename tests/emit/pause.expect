@@ -1,0 +1,7 @@
+== release ir pause.plain
+lacks call
+lacks slot
+lacks load
+== release ir pause.sleeper
+has switchstack
+lacks switch v

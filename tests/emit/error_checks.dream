@@ -1,0 +1,23 @@
+struct Bad { code: i32 }
+
+@noinline
+fn half(x: i32) -> i32
+    fails Bad
+{
+    if x < 0 { fail Bad { code: x } }
+    x / 2
+}
+
+@noinline
+fn twice(x: i32) -> i32
+    fails Bad
+{
+    half(x)? +% half(x +% 1)?
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as i32
+    Out.println("{twice(n) else { -1 }} {twice(n - 7) else { -1 }}")
+}

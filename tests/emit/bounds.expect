@@ -1,0 +1,18 @@
+== release ir bounds.total
+lacks check
+lacks trap
+lacks call
+== release ir bounds.guarded
+lacks check
+lacks trap
+== release ir bounds.asserted
+lacks check
+lacks trap
+lacks br
+== release ir bounds.unproven
+count 1 check.bounds
+== debug ir bounds.unproven
+count 1 check.bounds
+== release ir bounds.search<i64>
+lacks check
+lacks trap

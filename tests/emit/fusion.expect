@@ -1,0 +1,14 @@
+== release ir fusion.chained
+lacks call
+lacks slot
+lacks switch
+== release ir fusion.generated
+lacks call
+lacks slot
+lacks switch
+lacks load
+== debug ir fusion.generated
+lacks call
+lacks switch
+== release ir fusion.kept
+lacks call

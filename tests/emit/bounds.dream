@@ -1,0 +1,58 @@
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+    xs[i]
+}
+
+@noinline
+fn total(xs: [i64]) -> i64 {
+    var total = 0
+    for i in 0..xs.len { total +%= get(xs, i) }
+    total
+}
+
+@noinline
+fn guarded(xs: [i64], k: usize) -> i64 {
+    if k < xs.len { get(xs, k) } else { 0 }
+}
+
+@noinline
+fn asserted(xs: [i64], k: usize) -> i64
+    requires k < xs.len
+{
+    assert k < xs.len
+    xs[k] +% xs[k]
+}
+
+@noinline
+fn unproven(xs: [i64], k: usize) -> i64 { xs[k] }
+
+@noinline
+fn search<T: Ord>(xs: [T], key: T) -> Option<usize>
+    requires sorted(xs)
+    ensures result is Some(i) implies xs[i] == key
+{
+    var lo = 0
+    var hi = xs.len
+    while lo < hi
+        invariant hi <= xs.len
+    {
+        let mid = lo + (hi - lo) / 2
+        match xs[mid].cmp(key) {
+            Less => lo = mid + 1
+            Greater => hi = mid
+            Equal => return Some(mid)
+        }
+    }
+    None
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let xs = [1, 2, 3, 4, 5]
+    let n = args.len
+    let k = n % 5
+    Out.println("{total(xs)} {total(xs[..k])} {guarded(xs, n)} {guarded(xs, n + 1)} {asserted(xs, k)} {asserted(xs, 1)}")
+    Out.println("{unproven(xs, n)} {unproven(xs, k)} {search(xs, n as i64):?} {search(xs, k as i64 * 3):?}")
+}

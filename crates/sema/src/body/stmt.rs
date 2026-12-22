@@ -140,7 +140,9 @@ impl<'a> Fcx<'a> {
                 StmtKind::Defer(v)
             }
             S::Assert { cond, by } | S::Step { goal: cond, by } => {
+                self.asserting = !self.spec;
                 let c = self.claim(cond);
+                self.asserting = false;
                 let by = if by.is_some() { self.lemma(by) } else { ExprId::NONE };
                 StmtKind::Assert { cond: c, by }
             }

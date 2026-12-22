@@ -1,0 +1,4 @@
+== debug ir contracts.with
+same contracts.without
+== release ir contracts.with
+lacks check

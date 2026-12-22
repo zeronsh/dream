@@ -419,9 +419,6 @@ impl Cx<'_> {
         let sink = &mut Sink { diags, infer: None };
         let mut ret = if f.ret.is_some() { self.lower_top_ty(a, env, f.ret, sink) } else { Ty::UNIT };
         let mut needs = self.lower_needs(a, env, f.needs, sink);
-        if f.flavor == ast::FnFlavor::Macro && !needs.is_empty() {
-            sink.diags.push(Diag::error("E0305", a.tys[a.ty_lists[f.needs][0]].span, format!("a macro is pure, so `{}` cannot need a service", it.name.sym)).note("the same input must always give the same code; allocation is always available at compile time"));
-        }
         let alloc = Ty::new(TyKind::Service(self.lang.alloc, &[]));
         if f.flavor == ast::FnFlavor::Comptime && self.lang.alloc.is_some() && !needs.contains(&alloc) {
             needs.push(alloc);

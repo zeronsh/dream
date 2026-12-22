@@ -1,0 +1,37 @@
+service Counter { fn next() -> u64 }
+
+struct Up { at: u64 }
+
+impl Counter for Up {
+    fn next(mut self) -> u64 {
+        self.at +%= 1
+        self.at
+    }
+}
+
+@noinline
+fn draw(n: u64) -> u64 {
+    provide Counter = Up { at: n }
+    sum()
+}
+
+fn sum() -> u64
+    needs Counter
+{
+    Counter.next() +% Counter.next() +% Counter.next()
+}
+
+@noinline
+fn step() -> u64
+    needs Counter
+{
+    Counter.next()
+}
+
+fn main(args: [str])
+    needs Out
+{
+    Out.println("{draw(args.len as u64)} {draw(7)}")
+    provide Counter = Up { at: args.len as u64 }
+    Out.println("{step()} {step()}")
+}

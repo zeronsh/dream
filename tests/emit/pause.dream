@@ -1,0 +1,18 @@
+@noinline
+fn plain(n: u64) -> u64 { n ^ 5 }
+
+@noinline
+fn sleeper(n: u64) -> u64
+    needs Io
+{
+    let before = plain(n)
+    Io.yield() else {}
+    before ^ n
+}
+
+fn main(args: [str])
+    needs Out, Io
+{
+    let n = args.len as u64
+    Out.println("{sleeper(n)} {sleeper(9)} {plain(n)} {plain(3)}")
+}

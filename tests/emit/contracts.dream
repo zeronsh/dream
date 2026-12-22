@@ -1,0 +1,43 @@
+ghost fn small(xs: [u32]) -> bool { forall i in 0..xs.len: xs[i] < 1000 }
+
+@noinline
+fn with(xs: [u32], i: usize) -> u32
+    requires i < xs.len
+    requires small(xs)
+    ensures result < 1000
+{
+    var k = i
+    var sum = 0u32
+    while k > 0
+        invariant k <= i
+        decreases k
+    {
+        k -%= 1
+        sum ^= xs[k]
+    }
+    assert k == 0
+    sum & 511
+}
+
+@noinline
+fn without(xs: [u32], i: usize) -> u32
+    requires i < xs.len
+{
+    var k = i
+    var sum = 0u32
+    while k > 0
+        invariant k <= i
+    {
+        k -%= 1
+        sum ^= xs[k]
+    }
+    sum & 511
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let xs = [1, 2, 3u32]
+    let k = args.len % 3
+    Out.println("{with(xs, k)} {with(xs, 2)} {without(xs, k)} {without(xs, 1)}")
+}

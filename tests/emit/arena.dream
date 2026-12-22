@@ -1,0 +1,17 @@
+@noinline
+fn build(n: u64) -> Vec<Vec<u64>>
+    needs Alloc
+{
+    var all: Vec<Vec<u64>> = Vec.with_capacity(16)
+    for i in 0..n { all.push([i, i +% 1]) }
+    all
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let all = build(args.len as u64)
+    let more = build(1000)
+    Out.println("{all.len} {more[7]:?}")
+}

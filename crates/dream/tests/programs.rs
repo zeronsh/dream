@@ -275,3 +275,114 @@ fn expansions() {
         compare(relative, &compiler(&["expand", relative]), &e).map_or_else(Verdict::Failed, |()| Verdict::Passed)
     });
 }
+
+fn function_of<'t>(listing: &'t str, kind: &str, name: &str) -> Option<&'t str> {
+    let (starts, end) = match kind {
+        "ir" => (vec![format!("\nfunc @{name}("), format!("\nfunc @\"{name}\"(")], "\n}"),
+        _ => (vec![format!("<{name}>:\n")], "\n\n"),
+    };
+    let from = starts.iter().find_map(|s| listing.find(s.as_str()).map(|at| at + s.len()))?;
+    let rest = &listing[from..];
+    Some(&rest[..rest.find(end).unwrap_or(rest.len())])
+}
+
+fn warm_loops(ir: &str) -> String {
+    let blocks: Vec<&str> = ir.split("\nb").skip(1).collect();
+    let number = |t: &str| t.split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse::<usize>().ok());
+    let mut inside = vec![false; blocks.len()];
+    for (at, block) in blocks.iter().enumerate() {
+        let last = block.trim_end().lines().last().unwrap();
+        for target in last.split(" b").skip(1).filter_map(number).filter(|t| *t <= at) {
+            inside[target..=at].fill(true);
+        }
+    }
+    let warm = |b: &str| !b.lines().next().unwrap().ends_with("cold:");
+    blocks.iter().zip(inside).filter(|(b, inside)| *inside && warm(b)).map(|(b, _)| *b).collect()
+}
+
+fn section_names(program: &[u8]) -> String {
+    let word = |at: usize, n: usize| program[at..at + n].iter().rev().fold(0usize, |v, b| v << 8 | *b as usize);
+    let (table, size, count, names) = (word(40, 8), word(58, 2), word(60, 2), word(62, 2));
+    let names = word(table + names * size + 24, 8);
+    let name = |k: usize| {
+        let from = names + word(table + k * size, 4);
+        String::from_utf8_lossy(program[from..].split(|b| *b == 0).next().unwrap()).into_owned()
+    };
+    (0..count).map(|k| name(k) + "\n").collect()
+}
+
+fn emits(path: &Path) -> Verdict {
+    let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap();
+    let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+    let mut wrong = vec![];
+    let mut built: Option<(&str, String, String)> = None;
+    for section in expected.strip_prefix("== ").expect("a header").split("\n== ") {
+        let (head, body) = section.split_once('\n').unwrap_or((section, ""));
+        let mut words = head.split(' ');
+        let (mode, kind, name) = (words.next().unwrap(), words.next().unwrap(), words.next().unwrap_or(""));
+        if built.as_ref().is_none_or(|b| b.0 != mode) {
+            let output = scratch().join(format!("{}-{mode}", relative.replace('/', "-")));
+            let ran = compiler(&["build", relative, &format!("--{mode}"), "--no-cache", "--emit=ir,asm", "-o", output.to_str().unwrap()]);
+            if ran.exit != 0 {
+                return Verdict::Failed(format!("{relative} {mode}: does not compile\n{}", ran.stderr));
+            }
+            let sections = section_names(&std::fs::read(&output).unwrap());
+            std::fs::remove_file(&output).unwrap();
+            built = Some((mode, ran.stdout, sections));
+        }
+        let (_, listing, sections) = built.as_ref().unwrap();
+        let warm;
+        let text = match kind {
+            "sections" => sections.as_str(),
+            "loops" => {
+                warm = warm_loops(function_of(listing, "ir", name).unwrap_or(""));
+                warm.as_str()
+            }
+            _ => function_of(listing, kind, name).unwrap_or(""),
+        };
+        if text.is_empty() {
+            wrong.push(format!("{head}: nothing found"));
+        }
+        for line in body.lines() {
+            let (verb, what) = line.split_once(' ').expect("a verb and its text");
+            let holds = match verb {
+                "has" => text.contains(what),
+                "lacks" => !text.contains(what),
+                "same" => function_of(listing, kind, what) == Some(text),
+                "count" => {
+                    let (n, what) = what.split_once(' ').expect("a number and its text");
+                    text.matches(what).count() == n.parse::<usize>().unwrap()
+                }
+                _ => panic!("unknown check `{verb}`"),
+            };
+            if !holds {
+                wrong.push(format!("{head}: `{line}` does not hold\n{text}"));
+            }
+        }
+    }
+    if wrong.is_empty() { Verdict::Passed } else { Verdict::Failed(format!("{relative}\n{}", wrong.join("\n"))) }
+}
+
+#[test]
+fn emitted_code() {
+    summarize("checks of emitted code", &cases("tests/emit", "dream", true), emits);
+}
+
+#[test]
+fn expansions_of_one_line() {
+    let all = [cases("tests/expand", "dream", true), cases("tests/run/design", "dream", true)].concat();
+    let expands = |l: &str| l.starts_with("@derive(") || !l.starts_with("macro ") && l.contains("! {");
+    let using: Vec<PathBuf> = all.into_iter().filter(|p| std::fs::read_to_string(p).unwrap().lines().any(expands)).collect();
+    assert!(using.len() >= 4);
+    summarize("expansions of one line", &using, |path| {
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        let whole = compiler(&["expand", relative]);
+        for (at, _) in std::fs::read_to_string(path).unwrap().lines().enumerate().filter(|(_, l)| expands(l)) {
+            let one = compiler(&["expand", &format!("{relative}:{}", at + 1)]);
+            if one.exit != 0 || one.stdout.is_empty() || !whole.stdout.contains(&one.stdout) {
+                return Verdict::Failed(format!("{relative}:{}: not a part of the whole expansion\n{}{}", at + 1, one.stdout, one.stderr));
+            }
+        }
+        Verdict::Passed
+    });
+}

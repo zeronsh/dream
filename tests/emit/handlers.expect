@@ -1,0 +1,9 @@
+== release ir handlers.draw
+lacks load
+lacks store
+lacks call
+lacks slot
+== release ir handlers.step
+lacks call
+count 1 load
+count 1 store

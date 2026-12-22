@@ -1,0 +1,14 @@
+== release sections
+has .text
+lacks .eh_frame
+lacks .gcc_except_table
+== debug sections
+lacks .eh_frame
+lacks .gcc_except_table
+== release asm error_checks.half
+count 1 stc
+count 1 clc
+lacks call
+== release asm error_checks.twice
+count 2 call
+count 2 jb

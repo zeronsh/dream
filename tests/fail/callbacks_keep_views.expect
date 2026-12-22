@@ -51,15 +51,14 @@ error[E0505]: this stores a view into `made` in `v`, which the caller keeps
    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
 
 error[E0504]: the result would point into `copy`, which ends here
-  --> tests/fail/callbacks_keep_views.dream:38:1
+  --> tests/fail/callbacks_keep_views.dream:42:5
    |
-38 | {
-   | ^
-39 |     var groups: Map<usize, Vec<str>> = Map.new()
 40 |     let copy = text.clone()
    |         ---- local variable
 41 |     for word in copy.words() { groups.update(word.len, []) |mut group| { group.push(word) } }
    |                 ---- borrowed here
+42 |     groups
+   |     ^^^^^^
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
 
 6 errors; `dream explain E0505` tells more

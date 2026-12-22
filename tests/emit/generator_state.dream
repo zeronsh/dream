@@ -1,0 +1,22 @@
+fn count_to(n: u32) -> Iter<u32> {
+    var i = 0u32
+    while i < n {
+        yield i
+        i += 1
+    }
+}
+
+@noinline
+fn total(mut it: Iter<u32>) -> u32 {
+    var sum = 0u32
+    while it.next() is Some(x) { sum += x }
+    sum
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var it = count_to(args.len as u32 + 3)
+    let first = it.next()
+    Out.println("{first:?} {total(mut it)}")
+}

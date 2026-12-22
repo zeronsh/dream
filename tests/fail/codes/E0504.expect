@@ -1,12 +1,10 @@
 error[E0504]: the result would point into `xs`, which ends here
- --> tests/fail/codes/E0504.dream:1:21
+ --> tests/fail/codes/E0504.dream:3:5
   |
-1 | fn evens() -> [u32] {
-  |                     ^
 2 |     let xs = [2u32, 4, 6]
   |         -- local variable
 3 |     xs[..]
-  |     ------ borrowed here
+  |     ^^^^^^
   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
 
 1 error; `dream explain E0504` tells more

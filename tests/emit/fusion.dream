@@ -1,0 +1,31 @@
+@noinline
+fn chained(xs: [i64]) -> i64 {
+    xs.iter().map(|x| x *% 3).filter(|x| x & 1 == 0).fold(0, |a, x| a +% x)
+}
+
+fn squares(n: u64) -> Iter<u64> {
+    for i in 0..n { yield i ^ 5 }
+}
+
+@noinline
+fn generated(n: u64) -> u64 {
+    var total = 0u64
+    for s in squares(n) { total = total *% 31 +% s }
+    total
+}
+
+@noinline
+fn kept(n: u64) -> u64 {
+    var it = squares(n)
+    let a = it.next() else { return 0 }
+    let b = it.next() else { return a }
+    a +% b *% 10
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let xs = [1, 2, 3, 4]
+    let n = args.len
+    Out.println("{chained(xs)} {chained(xs[..n % 4])} {generated(n as u64)} {generated(9)} {kept(n as u64)} {kept(5)}")
+}

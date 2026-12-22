@@ -1,0 +1,6 @@
+== debug ir generator_state.total<Iter_from_count_to>
+lacks align 8
+== debug ir generator_state.count_to.next
+lacks align 8
+== debug ir generator_state.main
+has slot s0 12 align 4

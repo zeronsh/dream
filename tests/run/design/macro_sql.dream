@@ -1,0 +1,34 @@
+struct User { name: str, age: u32 }
+
+macro sql(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    p.expect("SELECT")?
+    let column = p.ident()?
+    p.expect("FROM")?
+    let table = p.ident()?
+    p.expect("WHERE")?
+    let tested = p.ident()?
+    p.expect(">")?
+    var inside = Parser.new(p.group()?)
+    let bound = inside.expr()?
+    quote {
+        {
+            let bound = $bound
+            var found: Vec<str> = []
+            for row in $table { if row.$tested > bound { found.push(row.$column) } }
+            found
+        }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let users = [User { name: "ada", age: 36 }, User { name: "tim", age: 9 }, User { name: "bob", age: 41 }]
+    let min_age = 18u32
+    let bound = "outside"
+    let rows = sql! { SELECT name FROM users WHERE age > {min_age} }
+    Out.println("{rows:?} {bound}")
+}
