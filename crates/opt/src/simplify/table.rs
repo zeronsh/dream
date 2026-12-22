@@ -16,7 +16,7 @@ pub struct Table {
 
 const FREE: Entry = Entry { hash: 0, inst: InstId::NONE, block: Block::NONE };
 
-fn hash(op: &Inst) -> u32 {
+pub fn hash(op: &Inst) -> u32 {
     let mut h = FxHasher::default();
     op.hash(&mut h);
     (h.finish() >> 16) as u32
@@ -37,11 +37,11 @@ impl Table {
             k = (k + 1) & m;
         }
     }
-    pub fn get(&self, op: &Inst, insts: &IndexVec<InstId, InstNode>) -> Option<(InstId, Block)> {
-        let e = self.slots[self.probe(hash(op), op, insts)];
+    pub fn get(&self, h: u32, op: &Inst, insts: &IndexVec<InstId, InstNode>) -> Option<(InstId, Block)> {
+        let e = self.slots[self.probe(h, op, insts)];
         e.inst.is_some().then_some((e.inst, e.block))
     }
-    pub fn insert(&mut self, op: &Inst, inst: InstId, block: Block, insts: &IndexVec<InstId, InstNode>) {
+    pub fn insert(&mut self, h: u32, op: &Inst, inst: InstId, block: Block, insts: &IndexVec<InstId, InstNode>) {
         if self.len * 4 > self.slots.len() * 3 {
             let old = std::mem::take(&mut self.slots);
             self.slots = vec![FREE; old.len() * 2];
@@ -54,7 +54,6 @@ impl Table {
                 self.slots[k] = e;
             }
         }
-        let h = hash(op);
         let k = self.probe(h, op, insts);
         self.len += self.slots[k].inst.is_none() as usize;
         self.slots[k] = Entry { hash: h, inst, block };

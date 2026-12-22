@@ -9,6 +9,8 @@ pub const MEMORY: Pass = Pass { name: "memory", run };
 
 const MAX_PLACES: usize = 512;
 const MAX_TABLE: usize = 1 << 20;
+const MAX_CLIMB: usize = 8;
+const MAX_REGION: usize = 16;
 
 #[derive(Clone, Copy)]
 struct Loc {
@@ -456,13 +458,14 @@ impl Memory<'_> {
     fn partially_redundant(&mut self, exposed: &[(Block, u32, InstId, bool)], inserted: &mut FxHashMap<Block, Vec<(InstId, u32)>>) -> bool {
         let cfg = self.cfg;
         let mut any = false;
-        for &(b, l, i, early) in exposed {
-            let preds = &cfg.preds[b];
-            if preds.len() < 2 || has(&self.avail_in[b.0 as usize * self.words..], l) {
+        for &(user, l, i, early) in exposed {
+            if has(&self.avail_in[user.0 as usize * self.words..], l) {
                 continue;
             }
+            let Some(b) = self.merge_above(user, l) else { continue };
+            let preds = &cfg.preds[b];
             let Inst::Load(ty, ptr, off, mem) = self.f.insts[i].op else { unreachable!() };
-            if !early && (ty.scalar() == Type::B1 || !mem.has(Mem::DEREF) && !self.ptrs.dereferenceable(self.f, ptr, off as i64, ty.bytes() as u64)) {
+            if !(early && b == user) && (ty.scalar() == Type::B1 || !mem.has(Mem::DEREF) && !self.ptrs.dereferenceable(self.f, ptr, off as i64, ty.bytes() as u64)) {
                 continue;
             }
             let lacking: Vec<Block> = preds.iter().copied().filter(|p| !self.available_out(*p, l)).collect();
@@ -484,6 +487,36 @@ impl Memory<'_> {
             any = true;
         }
         any
+    }
+    fn merge_above(&self, user: Block, l: u32) -> Option<Block> {
+        let cfg = self.cfg;
+        let passes = |b: Block| !has(&self.killed[b.0 as usize * self.words..], l) && !has(&self.made[b.0 as usize * self.words..], l);
+        let mut b = user;
+        for _ in 0..MAX_CLIMB {
+            let preds = &cfg.preds[b];
+            if preds.len() > 1 && preds.iter().any(|p| self.available_out(*p, l)) {
+                let hotter = self.f.blocks[user].cold && !self.f.blocks[b].cold;
+                return (!hotter).then_some(b);
+            }
+            let top = cfg.idom[b];
+            let mut between = preds.to_vec();
+            let mut next = 0;
+            while next < between.len() {
+                let x = between[next];
+                next += 1;
+                if !passes(x) || next > MAX_REGION {
+                    return None;
+                }
+                if x != top {
+                    between.extend(cfg.preds[x].iter().filter(|p| !between.contains(p)).copied().collect::<Vec<_>>());
+                }
+            }
+            if top == b || b == Function::ENTRY {
+                return None;
+            }
+            b = top;
+        }
+        None
     }
     fn incoming(&mut self, b: Block, l: u32, params: &mut FxHashMap<(Block, u32), Value>, order: &mut Vec<(Block, u32)>) -> Source {
         let cfg = self.cfg;
@@ -660,6 +693,7 @@ impl Memory<'_> {
             out(self.f, b, &dead_in, &mut state);
             self.backward(b, &mut state, |i| gone.push(i));
         }
+        let sunk = self.sink(&frame, &dead_in, &mut gone);
         if gone.is_empty() {
             return false;
         }
@@ -670,7 +704,77 @@ impl Memory<'_> {
         for &b in &cfg.rpo {
             self.f.blocks[b].insts.retain(|i| !dead.contains(i.0 as usize));
         }
+        for (b, i) in sunk {
+            self.f.blocks[b].insts.insert(0, i);
+        }
         true
+    }
+
+    fn sink(&mut self, frame: &[u64], dead_in: &[u64], gone: &mut Vec<InstId>) -> Vec<(Block, InstId)> {
+        let mut sunk = vec![];
+        let mut touched = vec![0u64; self.words];
+        for &b in &self.cfg.rpo {
+            touched.fill(0);
+            let (s, e) = self.ranges[b.0 as usize];
+            for k in (s..e).rev() {
+                let ev = self.events[k as usize];
+                if let Event::Store(l, i) = ev {
+                    if has(frame, l) && !has(&touched, l) && !gone.contains(&i) {
+                        if let Some(users) = self.sole_users(b, l, dead_in) {
+                            gone.push(i);
+                            for u in users {
+                                let copy = self.f.make_inst(self.f.insts[i].op, &[], self.f.spans[i]);
+                                sunk.push((u, copy));
+                            }
+                        }
+                    }
+                }
+                self.touch(ev, &mut touched);
+            }
+        }
+        sunk
+    }
+    fn touch(&self, ev: Event, touched: &mut [u64]) {
+        let rows = match ev {
+            Event::Load(l, _) | Event::Store(l, _) => [self.overlap[l as usize]; 2],
+            Event::Fill(w, ..) => [w; 2],
+            Event::Copy(r, w, ..) | Event::Effect(r, w) => [r, w],
+            Event::Barrier => return,
+        };
+        for row in rows {
+            touched.iter_mut().zip(self.bits(row)).for_each(|(t, o)| *t |= o);
+        }
+    }
+    fn sole_users(&self, from: Block, l: u32, dead_in: &[u64]) -> Option<Vec<Block>> {
+        let cfg = self.cfg;
+        let mut passed = vec![from];
+        let mut users = vec![];
+        let mut skipped = false;
+        let mut next = 0;
+        while next < passed.len() {
+            let x = passed[next];
+            next += 1;
+            let mut succ = vec![];
+            self.f.successors(x, |t| succ.push(t.block));
+            for s in succ {
+                if has(&dead_in[s.0 as usize * self.words..], l) {
+                    skipped = true;
+                    continue;
+                }
+                if s == from || passed.len() > MAX_REGION {
+                    return None;
+                }
+                if passed.contains(&s) || users.contains(&s) {
+                    continue;
+                }
+                let (a, z) = self.ranges[s.0 as usize];
+                let mut touched = vec![0u64; self.words];
+                self.events[a as usize..z as usize].iter().for_each(|ev| self.touch(*ev, &mut touched));
+                if has(&touched, l) { users.push(s) } else { passed.push(s) }
+            }
+        }
+        let entered = |b: &Block| cfg.preds[*b].iter().all(|p| passed.contains(p));
+        (skipped && users.len() <= 2 && users.iter().all(entered) && passed[1..].iter().all(entered)).then_some(users)
     }
 
     fn backward(&self, b: Block, dead: &mut [u64], mut kill: impl FnMut(InstId)) {

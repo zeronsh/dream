@@ -73,8 +73,8 @@ pub fn stays_exact(s: &mut Scev, l: LoopId, a: Value, b: Value, op: CkOp, trip: 
     let start_ok = r.0 + c >= all.0 && r.1 + c <= all.1;
     if let (Some(t), Some(k)) = (trip.and_then(|t| t.known), a0.as_const()) {
         let k = if signed { k as i128 } else { k as u64 as i128 };
-        let (first, last) = (k + c, k + c + d as i128 * (t as i128 - 1));
-        if first.min(last) >= all.0 && first.max(last) <= all.1 {
+        let end = k + d as i128 * (t as i128 - 1);
+        if k.min(end) + c.min(0) >= all.0 && k.max(end) + c.max(0) <= all.1 {
             return Safe::Always;
         }
     }

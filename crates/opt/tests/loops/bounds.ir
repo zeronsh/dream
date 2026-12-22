@@ -184,3 +184,23 @@ b2:
 b3:
   ret v6
 }
+
+func @falls_past_zero(v0: i64) -> i64 {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 3
+  v4 = iconst.i64 5
+  jump b1(v1, v1)
+b1(v5: i64, v6: i64):
+  v7 = cmp.slt v5, v3
+  br v7, b2, b3
+b2:
+  v8 = neg v5
+  v9 = ck.uadd v8, v4
+  v10 = add v6, v9
+  v11 = add v5, v2
+  jump b1(v11, v10)
+b3:
+  ret v6
+}

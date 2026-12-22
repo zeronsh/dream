@@ -1,0 +1,14 @@
+func @bounded(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = cmp.ult v0, v1
+  assume v2
+  v3 = add v0, v1
+  ret v3
+}
+
+func @still_used(v0: i64, v1: i64) -> b1 export {
+b0:
+  v2 = cmp.ult v0, v1
+  assume v2
+  ret v2
+}

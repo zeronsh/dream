@@ -701,7 +701,10 @@ impl<'a> Simplifier<'a> {
     }
 
     fn lookup(&mut self, op: &Inst) -> Option<Value> {
-        let (i, b) = self.table.get(op, &self.f.insts)?;
+        self.available(table::hash(op), op)
+    }
+    fn available(&self, hash: u32, op: &Inst) -> Option<Value> {
+        let (i, b) = self.table.get(hash, op, &self.f.insts)?;
         self.cfg.dominates(b, self.cur).then(|| self.f.insts[i].first)
     }
     fn track_new(&mut self, i: InstId) {
@@ -713,17 +716,17 @@ impl<'a> Simplifier<'a> {
         f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
         self.changed |= !is_leaf(&self.f.insts[i].op);
     }
-    fn enter_table(&mut self, i: InstId, op: Inst) {
+    fn enter_table(&mut self, hash: u32, i: InstId, op: Inst) {
         let leaf = is_leaf(&op);
         if leaf {
             self.leaves.push(i);
         } else {
             self.out.push(i);
         }
-        self.table.insert(&op, i, if leaf { Function::ENTRY } else { self.cur }, &self.f.insts);
+        self.table.insert(hash, &op, i, if leaf { Function::ENTRY } else { self.cur }, &self.f.insts);
     }
     fn place(&mut self, i: InstId, op: Inst) {
-        self.enter_table(i, op);
+        self.enter_table(table::hash(&op), i, op);
         for r in self.f.insts[i].results() {
             let ty = self.f.ty(r);
             if Fact::tracks(ty) {
@@ -743,7 +746,8 @@ impl<'a> Simplifier<'a> {
             }
         }
         self.depth -= 1;
-        if let Some(v) = self.lookup(&op) {
+        let hash = table::hash(&op);
+        if let Some(v) = self.available(hash, &op) {
             return v;
         }
         let mut fact = Fact::top(ty);
@@ -765,7 +769,7 @@ impl<'a> Simplifier<'a> {
                 i
             }
         };
-        self.enter_table(i, op);
+        self.enter_table(hash, i, op);
         let first = self.f.insts[i].first;
         self.facts[first.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
         first

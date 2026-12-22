@@ -1,0 +1,30 @@
+
+declare @sink(i64)
+
+func @first(v0: i64) {
+b0:
+  v1 = iconst.i64 3
+  v2 = mul v0, v1
+  call @sink(v2)
+  call @sink(v0)
+  call @sink(v2)
+  call @sink(v0)
+  call @sink(v2)
+  call @sink(v0)
+  call @sink(v2)
+  call @sink(v0)
+  call @sink(v2)
+  call @sink(v0)
+  call @sink(v2)
+  tailcall @sink(v0)
+}
+
+declare @second(i64)
+
+func @use(v0: i64, v1: i64) export {
+b0:
+  call @first(v0)
+  call @first(v1)
+  call @first(v1)
+  tailcall @first(v0)
+}

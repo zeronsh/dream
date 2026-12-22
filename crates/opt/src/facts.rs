@@ -321,6 +321,9 @@ impl Fact {
     fn arith(op: BinOp, ty: Type, a: &Fact, b: &Fact) -> Fact {
         let w = ty.scalar_bits();
         let t = Fact::top(ty);
+        if if op == BinOp::Mul { *a == t && *b == t } else { *a == t || *b == t } {
+            return t;
+        }
         let mut r = t;
         let (lo, hi) = Fact::exact_signed(op, a, b);
         if lo >= t.smin as i128 && hi <= t.smax as i128 {
