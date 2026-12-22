@@ -588,6 +588,19 @@ impl Function {
             _ => None,
         }
     }
+    pub fn holds_whole_lanes(&self, v: Value, most: u32) -> bool {
+        let ty = self.ty(v);
+        most > 0
+            && ty.scalar() != Type::B1
+            && match self.def_inst(v) {
+                Some(Inst::Cmp(..) | Inst::Fcmp(..)) => true,
+                Some(Inst::Vconst(_, c)) => self.consts[c].chunks(ty.scalar_bytes() as usize).all(|lane| lane.iter().all(|b| *b == 0) || lane.iter().all(|b| *b == 255)),
+                Some(Inst::Bin(BinOp::And | BinOp::Or | BinOp::Xor | BinOp::AndNot, x, y)) => self.holds_whole_lanes(x, most - 1) && self.holds_whole_lanes(y, most - 1),
+                Some(Inst::Un(UnOp::Not, x) | Inst::Cast(CastOp::Sext | CastOp::Trunc, _, x)) => self.holds_whole_lanes(x, most - 1),
+                Some(Inst::Cast(CastOp::Bitcast, _, x)) => self.ty(x).lanes() == ty.lanes() && self.holds_whole_lanes(x, most - 1),
+                _ => false,
+            }
+    }
     pub fn as_iconst(&self, v: Value) -> Option<i64> {
         match self.def_inst(v) {
             Some(Inst::Iconst(_, c)) => Some(c),

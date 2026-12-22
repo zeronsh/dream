@@ -43,20 +43,6 @@ pub fn spread(f: &Function) -> Option<Function> {
     Some(f)
 }
 
-pub fn is_mask(f: &Function, v: Value, left: u32) -> bool {
-    left > 0
-        && f.ty(v).scalar() != Type::B1
-        && match f.def_inst(v) {
-            Some(Inst::Cmp(..) | Inst::Fcmp(..)) => true,
-            Some(Inst::Bin(BinOp::And | BinOp::Or | BinOp::Xor, x, y)) => {
-                is_mask(f, x, left - 1) && is_mask(f, y, left - 1)
-            }
-            Some(Inst::Un(UnOp::Not, x) | Inst::Cast(CastOp::Sext | CastOp::Trunc, _, x)) => {
-                is_mask(f, x, left - 1)
-            }
-            _ => false,
-        }
-}
 fn every_lane(lanes: u32) -> i64 {
     (u64::MAX >> (64 - lanes)) as i64
 }
@@ -447,7 +433,7 @@ impl Lower for Builder<'_> {
         let lanes = ty.lanes();
         let truth = if ty.scalar() == Type::B1 {
             self.cast(CastOp::Sext, lane((8 / lanes).max(1)).vec(lanes), a)
-        } else if is_mask(self.f, a, 4) {
+        } else if self.f.holds_whole_lanes(a, 4) {
             a
         } else {
             let x = if ty.is_float() {

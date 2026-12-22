@@ -1375,6 +1375,9 @@ impl Simplifier<'_> {
             return Some(self.konst(ty, if r { mask(64) } else { 0 }));
         }
         if t.is_vector() {
+            if cc == Cc::Slt && t == ty && self.f.holds_whole_lanes(a, 6) && self.vector_constant(b).is_some_and(|(_, c)| self.f.consts[c].iter().all(|x| *x == 0)) {
+                return Some(a);
+            }
             let ((_, x), (_, y)) = (self.vector_constant(a)?, self.vector_constant(b)?);
             let (x, y) = (fold::lanes(t, &self.f.consts[x]), fold::lanes(t, &self.f.consts[y]));
             let r: Vec<u64> = x.iter().zip(&y).map(|(x, y)| if fold::cmp(cc, t, *x, *y) { mask(ty.scalar_bits()) } else { 0 }).collect();

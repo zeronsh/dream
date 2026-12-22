@@ -331,6 +331,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::SimdSelect => {
                 let m = self.b.ty(v[0]);
                 let mask = if m.is_float() { self.b.cast(CastOp::Bitcast, Type::int_of_bytes(m.scalar_bytes()).vec(m.lanes()), v[0]) } else { v[0] };
+                let mask = if self.b.f.holds_whole_lanes(mask, 6) {
+                    mask
+                } else {
+                    let m = self.b.ty(mask);
+                    let zero = self.b.iconst(m.scalar(), 0);
+                    let zeros = self.b.ins(Inst::Splat(m, zero));
+                    self.b.cmp(Cc::Slt, mask, zeros)
+                };
                 self.b.ins(Inst::Select(mask, v[1], v[2]))
             }
             I::SimdMask => self.b.ins(Inst::Un(U::MoveMask, v[0])),

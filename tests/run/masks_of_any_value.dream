@@ -1,0 +1,32 @@
+@noinline
+fn picked<T: Copy, const N: usize>(mask: Simd<T, N>, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N> {
+    mask.select(a, b)
+}
+
+@noinline
+fn stored(v: Simd<f32, 8>, kept: Simd<f32, 8>, mut xs: [f32])
+    requires xs.len >= 8
+{
+    v.store_where(kept, mut xs)
+}
+
+@noinline
+fn lower(a: Simd<i32, 8>, b: Simd<i32, 8>) -> Simd<i32, 8> { a.lanes_lt(b).select(a, b) }
+
+fn main()
+    needs Alloc, Out
+{
+    let a: Simd<i32, 8> = Simd.load([1, -1, 0x7fffffff, 0x40000000, -0x80000000, 0, 128, -5])
+    let one: Simd<i32, 8> = Simd.splat(1)
+    let two: Simd<i32, 8> = Simd.splat(2)
+    Out.println("{picked(a, one, two):?} {a.mask()} {lower(a, one):?}")
+    let b: Simd<u8, 16> = Simd.steps
+    let c: Simd<u8, 16> = b * Simd.splat(17)
+    Out.println("{picked(c, b, c):?} {c.mask()}")
+    let f: Simd<f64, 4> = Simd.load([-0.0, 1.5, -2.0, 0.0])
+    Out.println("{picked(f, f, f + f):?} {picked(f, f + f, f):?}")
+    var fs = [9.0f32; 8]
+    let g: Simd<f32, 8> = Simd.load([1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, 8.0])
+    stored(g, g, mut fs)
+    Out.println("{fs:?}")
+}

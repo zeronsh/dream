@@ -935,7 +935,7 @@ impl Isel<'_, A64> {
         let size = ty.scalar_bytes() as usize;
         let d = self.reg(r);
         let x = self.reg(a);
-        let known = super::masks::is_mask(self.f, a, 4);
+        let known = self.f.holds_whole_lanes(a, 4);
         let (m, w) = (if known { x } else { self.vec(16) }, self.vec(16));
         if known {
         } else if ty.scalar() == Type::B1 { self.v2(Kind::VAdd, NEG, form, m, x) } else { self.put(Kind::VShiftImm, word(|e| e.v_shr(SSHR, form, V, V, size as u32 * 8)), m, &[x]) }
