@@ -94,12 +94,12 @@ def split($re; $flags): . as $s | [foreach (match($re; $flags + "g"), null) as $
 def splits($re; $flags): split($re; $flags)[];
 def splits($re): splits($re; null);
 def sub($re; new; $flags): . as $s | [match($re; $flags)]
-    | reduce .[] as $m ({at: 0, all: [""]};
-        ($m | _named) as $names
-        | $s[.at:$m.offset] as $before
-        | .all = [.all[] as $a | ($names | new) as $n | $a + $before + $n]
+    | reduce .[] as $m ({at: 0, all: []};
+        $s[.at:$m.offset] as $gap
+        | [$m | _named | new] as $new
+        | reduce range($new | length) as $i (.; .all[$i] += $gap + $new[$i])
         | .at = $m.offset + $m.length)
-    | .at as $at | .all[] + $s[$at:];
+    | if .all == [] then $s else .at as $at | .all[] + $s[$at:] end;
 def sub($re; new): sub($re; new; "");
 def gsub($re; new; $flags): sub($re; new; $flags + "g");
 def gsub($re; new): sub($re; new; "g");

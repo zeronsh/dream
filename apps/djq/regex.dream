@@ -1,0 +1,1729 @@
+use std.str.find_bytes
+use unicode.{Folds, Range, inverted, property, read_folds, tidy}
+
+const UNBOUNDED: u32 = 0xffff_ffff
+const NONE: u32 = 0xffff_ffff
+const MOST: u32 = 100000
+
+pub struct Flags {
+    fold: bool = false
+    spaced: bool = false
+    dot_all: bool = false
+    lines: bool = false
+    not_empty: bool = false
+    longest: bool = false
+}
+
+pub struct Wrong {
+    message: String
+}
+
+enum Anchor {
+    Begin
+    End
+    EndLine
+    LineBegin
+    LineEnd
+    Word
+    NotWord
+    Start
+    Cluster
+    NotCluster
+}
+
+enum Mode {
+    Greedy
+    Lazy
+    Possessive
+}
+
+enum Re {
+    Empty
+    Char { code: u32, fold: bool }
+    Set(u32)
+    Seq { first: u32, count: u32 }
+    Alt { first: u32, count: u32 }
+    Group { n: u32, inner: u32 }
+    Repeat { inner: u32, low: u32, high: u32, mode: Mode }
+    Look { inner: u32, behind: bool, negative: bool }
+    Atomic(u32)
+    At(Anchor)
+    Back { first: u32, count: u32, fold: bool }
+    Named { name: u32, fold: bool }
+    Call(u32)
+    CallNamed(u32)
+    If { group: u32, yes: u32, no: u32 }
+    Keep
+    Break
+    Grapheme
+    Absent(u32)
+    Fail
+}
+
+struct Set {
+    low: [u64; 2]
+    high: Vec<Range>
+}
+
+enum Step {
+    Match
+    Done
+    Lit { from: u32, count: u32 }
+    Fold { from: u32, count: u32 }
+    One(u32)
+    Split { a: u32, b: u32 }
+    Jump(u32)
+    Save(u32)
+    At(Anchor)
+    Back { first: u32, count: u32, fold: bool }
+    Call(u32)
+    Return
+    If { group: u32, no: u32 }
+    Look { behind: bool, negative: bool, end: u32 }
+    Atomic(u32)
+    Keep
+    Break
+    Grapheme
+    Absent(u32)
+    Run { set: u32, low: u32, high: u32, mode: Mode }
+    Zero(u32)
+    Again { reg: u32, low: u32, high: u32, lazy: bool, body: u32 }
+    Here(u32)
+    Moved { reg: u32, exit: u32 }
+    Fail
+}
+
+enum Undo {
+    Alt { pc: u32, at: usize, calls: u32 }
+    Reg { reg: u32, old: usize }
+    Calls(u32)
+    Run { pc: u32, low: usize, at: usize, calls: u32 }
+    More { pc: u32, at: usize, set: u32, left: u32, calls: u32 }
+}
+
+struct Frame {
+    back: u32
+    prev: u32
+    first: usize
+}
+
+pub struct Regex {
+    steps: Vec<Step> = []
+    sets: Vec<Set> = []
+    lits: Vec<u8> = []
+    codes: Vec<u32> = []
+    groups: u32 = 0
+    regs: u32 = 0
+    names: Vec<(String, u32)> = []
+    backs: Vec<u32> = []
+    folds: Folds? = None
+    flags: Flags
+    literal: Vec<u8> = []
+    firsts: Vec<bool> = []
+    is_anchored: bool = false
+}
+
+struct Parser {
+    text: Vec<u32>
+    at: usize = 0
+    flags: Flags
+    nodes: Vec<Re> = []
+    kids: Vec<u32> = []
+    sets: Vec<Set> = []
+    names: Vec<(String, u32)> = []
+    words: Vec<String> = []
+    groups: u32 = 0
+    group_nodes: Vec<u32> = []
+    folds: Folds? = None
+    any: u32 = 0xffff_ffff
+    any_all: u32 = 0xffff_ffff
+}
+
+pub fn compile_regex(pattern: str, flags: Flags) -> Regex
+    needs Alloc
+    fails Wrong
+{
+    var p = Parser { text: pattern.chars().map(|c| c as u32).collect(), flags }
+    p.group_nodes.push(NONE)
+    let root = p.alternatives(0)?
+    if p.at < p.text.len { fail Wrong { message: "unmatched close parenthesis".to_string() } }
+    p.check(root)?
+    if p.folds is None && p.nodes.iter().any(|n| n is Char { fold: true, .. } | Back { fold: true, .. } | Named { fold: true, .. }) {
+        p.folds = Some(read_folds())
+    }
+    var r = Regex { flags }
+    r.groups = p.groups
+    r.regs = 2 * p.groups + 2
+    var starts: Vec<u32> = [NONE; p.groups as usize + 1]
+    r.emit(p, root, mut starts)
+    r.steps.push(Match)
+    r.finish_calls(p, starts)
+    r.firsts = [false; 256]
+    let can_be_empty = r.first_bytes(p, root)
+    if can_be_empty { r.firsts.clear() }
+    r.is_anchored = is_anchored(p, root)
+    r.leading(p, root)
+    r.sets = move p.sets
+    r.names = move p.names
+    r.folds = move p.folds
+    move r
+}
+
+fn wrong(message: str) -> Wrong
+    needs Alloc
+{
+    Wrong { message: message.to_string() }
+}
+
+fn is_word_char(c: u32) -> bool { c == '_' as u32 || c < 128 && (c as u8).is_alnum() }
+
+impl Parser {
+    fn add(mut self, node: Re) -> u32
+        needs Alloc
+    {
+        self.nodes.push(node)
+        self.nodes.len as u32 - 1
+    }
+    fn is(self, c: char) -> bool { self.at < self.text.len && self.text[self.at] == c as u32 }
+    fn take(mut self, c: char) -> bool {
+        if self.is(c) {
+            self.at += 1
+            return true
+        }
+        false
+    }
+    fn starts(self, s: str) -> bool {
+        var i = self.at
+        for c in s.chars() {
+            if i >= self.text.len || self.text[i] != c as u32 { return false }
+            i += 1
+        }
+        true
+    }
+
+    fn alternatives(mut self, depth: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        if depth > 250 { fail wrong("too deep nest level") }
+        let outer = self.flags
+        var parts: Vec<u32> = [self.sequence(depth)?]
+        while self.take('|') { parts.push(self.sequence(depth)?) }
+        self.flags = outer
+        if parts.len == 1 { return parts[0] }
+        let first = self.kids.len as u32
+        self.kids.extend(parts)
+        self.add(Alt { first, count: parts.len as u32 })
+    }
+
+    fn sequence(mut self, depth: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        var parts: Vec<u32> = []
+        while self.at < self.text.len && !self.is('|') && !self.is(')') {
+            if self.flags.spaced {
+                let c = self.text[self.at]
+                if c == ' ' as u32 || c >= 9 && c <= 13 {
+                    self.at += 1
+                    continue
+                }
+                if c == '#' as u32 {
+                    while self.at < self.text.len && self.text[self.at] != 10 { self.at += 1 }
+                    continue
+                }
+            }
+            if self.starts("\\Q") {
+                self.at += 2
+                while self.at < self.text.len && !self.starts("\\E") {
+                    parts.push(self.add(Char { code: self.text[self.at], fold: self.flags.fold }))
+                    self.at += 1
+                }
+                self.at = min(self.at + 2, self.text.len)
+                continue
+            }
+            let atom = self.atom(depth)?
+            parts.push(self.repeated(atom)?)
+        }
+        if parts.len == 1 { return parts[0] }
+        if parts.is_empty { return self.add(Empty) }
+        let first = self.kids.len as u32
+        self.kids.extend(parts)
+        self.add(Seq { first, count: parts.len as u32 })
+    }
+
+    fn number(mut self) -> u32?
+        fails Wrong
+        needs Alloc
+    {
+        let start = self.at
+        var x = 0u32
+        while self.at < self.text.len && self.text[self.at] >= '0' as u32 && self.text[self.at] <= '9' as u32 {
+            x = x * 10 + self.text[self.at] - '0' as u32
+            if x > MOST { fail wrong("too big number for repeat range") }
+            self.at += 1
+        }
+        if self.at == start { None } else { Some(x) }
+    }
+
+    fn interval(mut self) -> (u32, u32)?
+        needs Alloc
+        fails Wrong
+    {
+        let start = self.at
+        self.at += 1
+        let low = self.number()? else {
+            self.at = start
+            return None
+        }
+        var high = low
+        if self.take(',') { high = self.number()? else { UNBOUNDED } }
+        if !self.take('\}') {
+            self.at = start
+            return None
+        }
+        if high < low { fail wrong("upper is smaller than lower in repeat range") }
+        Some((low, high))
+    }
+
+    fn repeated(mut self, atom: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        var node = atom
+        loop {
+            var bounds = (0u32, UNBOUNDED)
+            var is_interval = false
+            if self.take('*') {
+            } else if self.take('+') {
+                bounds = (1, UNBOUNDED)
+            } else if self.take('?') {
+                bounds = (0, 1)
+            } else if self.is('\{') {
+                bounds = self.interval()? else { return node }
+                is_interval = true
+            } else {
+                return node
+            }
+            match self.nodes[node as usize] {
+                At(_) => fail wrong("target of repeat operator is invalid")
+                Look { .. } => fail wrong("target of repeat operator is invalid")
+                _ => {}
+            }
+            let mode: Mode = if self.take('?') { Lazy } else if self.take('+') { Possessive } else { Greedy }
+            if is_interval && mode is Lazy && bounds.0 == bounds.1 {
+                node = self.add(Repeat { inner: node, low: bounds.0, high: bounds.1, mode: Greedy })
+            } else {
+                node = self.add(Repeat { inner: node, low: bounds.0, high: bounds.1, mode })
+            }
+        }
+        node
+    }
+
+    fn dot(mut self) -> u32
+        needs Alloc
+    {
+        if self.flags.dot_all { return self.any_char() }
+        if self.any == NONE {
+            self.sets.push(set_of([Range { from: 0, to: 9 }, Range { from: 11, to: 0x10ffff }]))
+            self.any = self.sets.len as u32 - 1
+        }
+        self.add(Set(self.any))
+    }
+    fn any_char(mut self) -> u32
+        needs Alloc
+    {
+        if self.any_all == NONE {
+            self.sets.push(set_of([Range { from: 0, to: 0x10ffff }]))
+            self.any_all = self.sets.len as u32 - 1
+        }
+        self.add(Set(self.any_all))
+    }
+    fn set(mut self, move ranges: Vec<Range>, negative: bool) -> u32
+        needs Alloc
+    {
+        var all = tidy(move ranges)
+        if self.flags.fold { all = self.widened(all) }
+        if negative { all = inverted(all) }
+        self.sets.push(set_of(all))
+        self.add(Set(self.sets.len as u32 - 1))
+    }
+
+    fn widened(mut self, ranges: [Range]) -> Vec<Range>
+        needs Alloc
+    {
+        if self.folds is None { self.folds = Some(read_folds()) }
+        var out: Vec<Range> = ranges.to_vec()
+        if self.folds is Some(folds) { widen(ranges, folds, mut out) }
+        tidy(move out)
+    }
+
+    fn atom(mut self, depth: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        let c = self.text[self.at]
+        self.at += 1
+        if c == '(' as u32 { return self.group(depth)? }
+        if c == '[' as u32 { return self.class()? }
+        if c == '.' as u32 { return self.dot() }
+        if c == '^' as u32 { return self.add(At(if self.flags.lines { LineBegin } else { Begin })) }
+        if c == '$' as u32 { return self.add(At(if self.flags.lines { LineEnd } else { EndLine })) }
+        if c == '*' as u32 || c == '+' as u32 || c == '?' as u32 { fail wrong("target of repeat operator is not specified") }
+        if c == '\\' as u32 { return self.escape()? }
+        self.add(Char { code: c, fold: self.flags.fold })
+    }
+
+    fn name(mut self, close: char) -> String
+        needs Alloc
+        fails Wrong
+    {
+        var name: String = ""
+        while self.at < self.text.len && self.text[self.at] != close as u32 && self.text[self.at] != ')' as u32 {
+            name.push(char.from_u32(self.text[self.at]) else { '?' })
+            self.at += 1
+        }
+        if name.is_empty { fail wrong("group name is empty") }
+        let is_closed = self.take(close)
+        let is_number = name.bytes()[0].is_digit() || name.bytes()[0] == b'-'
+        if !is_closed || !is_number && !is_word_char(name.chars().first().or('?') as u32) && name.bytes()[0] < 128 { fail Wrong { message: "invalid group name <{name}>" } }
+        move name
+    }
+
+    fn word(mut self, move name: String) -> u32
+        needs Alloc
+    {
+        self.words.push(move name)
+        self.words.len as u32 - 1
+    }
+
+    fn close(mut self)
+        needs Alloc
+        fails Wrong
+    {
+        if !self.take(')') { fail wrong("end pattern with unmatched parenthesis") }
+    }
+
+    fn group(mut self, depth: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        if self.starts("*FAIL)") {
+            self.at += 6
+            return self.add(Fail)
+        }
+        if !self.take('?') { return self.capture(depth)? }
+        if self.at >= self.text.len { fail wrong("end pattern in group") }
+        let c = char.from_u32(self.text[self.at]) else { '?' }
+        self.at += 1
+        match c {
+            '#' => {
+                while self.at < self.text.len && !self.is(')') { self.at += 1 }
+                self.close()?
+                self.add(Empty)
+            }
+            ':' => {
+                let inner = self.alternatives(depth + 1)?
+                self.close()?
+                self.wrapped(inner)
+            }
+            '=' | '!' => {
+                let inner = self.alternatives(depth + 1)?
+                self.close()?
+                self.add(Look { inner, behind: false, negative: c == '!' })
+            }
+            '>' => {
+                let inner = self.alternatives(depth + 1)?
+                self.close()?
+                self.add(Atomic(inner))
+            }
+            '~' => {
+                let inner = self.alternatives(depth + 1)?
+                self.close()?
+                self.add(Absent(inner))
+            }
+            '\'' => self.named(depth, '\'')?
+            '<' => {
+                if self.is('=') || self.is('!') {
+                    let negative = self.is('!')
+                    self.at += 1
+                    let inner = self.alternatives(depth + 1)?
+                    self.close()?
+                    return self.add(Look { inner, behind: true, negative })
+                }
+                self.named(depth, '>')?
+            }
+            '(' => self.conditional(depth)?
+            '\{' => {
+                while self.at < self.text.len && !self.is(')') { self.at += 1 }
+                self.close()?
+                self.add(Empty)
+            }
+            _ => {
+                self.at -= 1
+                self.options(depth)?
+            }
+        }
+    }
+
+    fn wrapped(mut self, inner: u32) -> u32
+        needs Alloc
+    {
+        let first = self.kids.len as u32
+        self.kids.push(inner)
+        self.add(Seq { first, count: 1 })
+    }
+
+    fn capture(mut self, depth: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        self.groups += 1
+        let n = self.groups
+        self.group_nodes.push(NONE)
+        let inner = self.alternatives(depth + 1)?
+        self.close()?
+        let node = self.add(Group { n, inner })
+        self.group_nodes[n as usize] = node
+        node
+    }
+
+    fn named(mut self, depth: u32, end: char) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        let name = self.name(end)?
+        if name.bytes()[0].is_digit() || name.bytes()[0] == b'-' { fail Wrong { message: "invalid group name <{name}>" } }
+        self.names.push((move name, self.groups + 1))
+        self.capture(depth)?
+    }
+
+    fn conditional(mut self, depth: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        let bracket = self.is('<')
+        if bracket { self.at += 1 }
+        let name = self.name(if bracket { '>' } else { ')' })?
+        if bracket { self.close()? }
+        let group = name.to_u32() else {
+            var found = 0u32
+            for (n, i) in self.names {
+                if n == name { found = i }
+            }
+            found
+        }
+        if group == 0 || group > self.groups { fail wrong("invalid backref number/name") }
+        let yes = self.sequence(depth + 1)?
+        let no = if self.take('|') { self.sequence(depth + 1)? } else { self.add(Empty) }
+        self.close()?
+        self.add(If { group, yes, no })
+    }
+
+    fn options(mut self, depth: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        var on = true
+        var flags = self.flags
+        loop {
+            if self.at >= self.text.len { fail wrong("end pattern in group") }
+            let c = char.from_u32(self.text[self.at]) else { '?' }
+            self.at += 1
+            match c {
+                '-' => on = false
+                'i' => flags.fold = on
+                'x' => flags.spaced = on
+                's' => flags.dot_all = on
+                'm' => flags.lines = on
+                ')' => {
+                    self.flags = flags
+                    if self.is('*') || self.is('+') || self.is('?') { fail wrong("target of repeat operator is not specified") }
+                    return self.add(Empty)
+                }
+                ':' => {
+                    let outer = self.flags
+                    self.flags = flags
+                    let inner = self.alternatives(depth + 1)?
+                    self.flags = outer
+                    self.close()?
+                    return self.wrapped(inner)
+                }
+                _ => fail wrong("undefined group option")
+            }
+        }
+    }
+
+    fn hex(mut self, most: usize) -> u32 {
+        var x = 0u32
+        var n = 0usize
+        while n < most && self.at < self.text.len {
+            let c = char.from_u32(self.text[self.at]) else { break }
+            let d = c.digit(16) else { break }
+            x = x << 4 | d
+            n += 1
+            self.at += 1
+        }
+        x
+    }
+
+    fn code_escape(mut self, c: char, in_class: bool) -> u32?
+        needs Alloc
+        fails Wrong
+    {
+        Some(match c {
+            't' => 9
+            'n' => 10
+            'r' => 13
+            'f' => 12
+            'a' => 7
+            'e' => 27
+            'x' => {
+                if self.is('\{') {
+                    let start = self.at
+                    self.at += 1
+                    let x = self.hex(8)
+                    if self.take('\}') { return Some(x) }
+                    self.at = start
+                    return Some('x' as u32)
+                }
+                self.hex(2)
+            }
+            'o' => {
+                if !self.is('\{') { return Some('o' as u32) }
+                self.at += 1
+                var x = 0u32
+                while self.at < self.text.len && self.text[self.at] >= '0' as u32 && self.text[self.at] <= '7' as u32 {
+                    x = x << 3 | self.text[self.at] - '0' as u32
+                    self.at += 1
+                }
+                if !self.take('\}') { fail wrong("invalid code point value") }
+                x
+            }
+            'c' => {
+                if self.at >= self.text.len { fail wrong("end pattern at control") }
+                self.at += 1
+                self.text[self.at - 1] & 0x1f
+            }
+            '0'..='7' => {
+                if c != '0' && !in_class { return None }
+                var x = c as u32 - '0' as u32
+                var n = 0
+                while n < 2 && self.at < self.text.len && self.text[self.at] >= '0' as u32 && self.text[self.at] <= '7' as u32 {
+                    x = x << 3 | self.text[self.at] - '0' as u32
+                    self.at += 1
+                    n += 1
+                }
+                x
+            }
+            _ => return None
+        })
+    }
+
+    fn kind(mut self, c: char) -> (Vec<Range>, bool)?
+        needs Alloc
+        fails Wrong
+    {
+        let name = match c {
+            'w' | 'W' => "word"
+            'd' | 'D' => "nd"
+            's' | 'S' => "space"
+            'p' | 'P' => {
+                if !self.is('\{') { return None }
+                self.at += 1
+                var name: String = ""
+                var negative = self.take('^')
+                while self.at < self.text.len && !self.is('\}') {
+                    name.push(char.from_u32(self.text[self.at]) else { '?' })
+                    self.at += 1
+                }
+                if !self.take('\}') { fail wrong("end pattern with unmatched parenthesis") }
+                if c == 'P' { negative = !negative }
+                let ranges = property(name) else { fail Wrong { message: "invalid character property name \{{name}\}" } }
+                return Some((move ranges, negative))
+            }
+            _ => return None
+        }
+        let ranges = property(name) else { return None }
+        Some((move ranges, c == 'W' || c == 'D' || c == 'S'))
+    }
+
+    fn escape(mut self) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        if self.at >= self.text.len { fail wrong("end pattern at escape") }
+        let raw = self.text[self.at]
+        self.at += 1
+        let c = char.from_u32(raw) else { '?' }
+        if self.kind(c)? is Some((ranges, negative)) { return self.set(ranges.to_vec(), negative) }
+        if self.code_escape(c, false)? is Some(code) { return self.add(Char { code, fold: self.flags.fold }) }
+        match c {
+            'b' => self.add(At(Word))
+            'B' => self.add(At(NotWord))
+            'A' => self.add(At(Begin))
+            'z' => self.add(At(End))
+            'Z' => self.add(At(EndLine))
+            'G' => self.add(At(Start))
+            'y' => self.add(At(Cluster))
+            'Y' => self.add(At(NotCluster))
+            'K' => self.add(Keep)
+            'R' => self.add(Break)
+            'X' => self.add(Grapheme)
+            'O' => self.any_char()
+            'N' => {
+                let outer = self.flags.dot_all
+                self.flags.dot_all = false
+                let node = self.dot()
+                self.flags.dot_all = outer
+                node
+            }
+            '1'..='9' => {
+                let start = self.at
+                self.at -= 1
+                let n = self.number()? else { 0 }
+                if n < 10 || n <= self.groups { return self.back(n) }
+                self.at = start
+                if c > '7' { return self.add(Char { code: raw, fold: false }) }
+                let code = self.code_escape(c, true)? else { 0 }
+                self.add(Char { code, fold: self.flags.fold })
+            }
+            'k' | 'g' => {
+                if !self.is('<') && !self.is('\'') { return self.add(Char { code: raw, fold: self.flags.fold }) }
+                let end = if self.is('<') { '>' } else { '\'' }
+                self.at += 1
+                let name = self.name(end)?
+                if name.to_i64() is Some(n) {
+                    let group = if n < 0 { self.groups as i64 + 1 + n } else { n }
+                    if group < 0 { fail wrong("invalid backref number/name") }
+                    return if c == 'k' { self.back(group as u32) } else { self.add(Call(group as u32)) }
+                }
+                let word = self.word(move name)
+                self.add(if c == 'k' { Named { name: word, fold: self.flags.fold } } else { CallNamed(word) })
+            }
+            _ => self.add(Char { code: raw, fold: self.flags.fold })
+        }
+    }
+
+    fn back(mut self, n: u32) -> u32
+        needs Alloc
+    {
+        let first = self.kids.len as u32
+        self.kids.push(n)
+        self.add(Back { first, count: 1, fold: self.flags.fold })
+    }
+
+    fn class(mut self) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        let negative = self.take('^')
+        var ranges: Vec<Range> = []
+        var is_first = true
+        if self.is(']') {
+            var has_other = false
+            for c in self.text[self.at + 1..] { has_other = has_other || c == ']' as u32 }
+            if !has_other { fail wrong("empty char-class") }
+        }
+        loop {
+            if self.at >= self.text.len { fail wrong("premature end of char-class") }
+            if self.is(']') && !is_first {
+                self.at += 1
+                break
+            }
+            is_first = false
+            if self.starts("[:") && self.posix(mut ranges)? { continue }
+            let from = self.class_code(mut ranges)? else {
+                continue
+            }
+            if !self.is('-') || self.at + 1 < self.text.len && self.text[self.at + 1] == ']' as u32 {
+                ranges.push(Range { from, to: from })
+                continue
+            }
+            self.at += 1
+            if self.at >= self.text.len { fail wrong("premature end of char-class") }
+            let to = self.class_code(mut ranges)? else { fail wrong("char-class value at end of range") }
+            if to < from { fail wrong("empty range in char class") }
+            ranges.push(Range { from, to })
+        }
+        self.set(move ranges, negative)
+    }
+
+    fn class_code(mut self, mut ranges: Vec<Range>) -> u32?
+        needs Alloc
+        fails Wrong
+    {
+        let raw = self.text[self.at]
+        self.at += 1
+        if raw != '\\' as u32 { return Some(raw) }
+        if self.at >= self.text.len { fail wrong("end pattern at escape") }
+        let next = self.text[self.at]
+        self.at += 1
+        let c = char.from_u32(next) else { '?' }
+        if self.kind(c)? is Some((found, negative)) {
+            if negative { ranges.extend(inverted(found)) } else { ranges.extend(found) }
+            return None
+        }
+        if c == 'b' { return Some(8) }
+        if self.code_escape(c, true)? is Some(code) { return Some(code) }
+        Some(next)
+    }
+
+    fn posix(mut self, mut ranges: Vec<Range>) -> bool
+        needs Alloc
+        fails Wrong
+    {
+        var i = self.at + 2
+        let negative = i < self.text.len && self.text[i] == '^' as u32
+        if negative { i += 1 }
+        var name: String = ""
+        while i < self.text.len && self.text[i] < 128 && (self.text[i] as u8).is_alpha() {
+            name.push(self.text[i] as u8 as char)
+            i += 1
+        }
+        if i + 1 >= self.text.len || self.text[i] != ':' as u32 || self.text[i + 1] != ']' as u32 { return false }
+        let known = ["alpha", "alnum", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit", "word"]
+        var found: Vec<Range> = []
+        if name == "ascii" {
+            found.push(Range { from: 0, to: 127 })
+        } else if known.contains(name) {
+            let table = property(name) else { [] }
+            found.extend(table)
+        } else {
+            fail wrong("invalid POSIX bracket type")
+        }
+        self.at = i + 2
+        if negative { ranges.extend(inverted(found)) } else { ranges.extend(found) }
+        true
+    }
+
+    fn check(self, root: u32)
+        needs Alloc
+        fails Wrong
+    {
+        for node in self.nodes {
+            match node {
+                Back { first, .. } => {
+                    if self.kids[first as usize] > self.groups || self.kids[first as usize] == 0 { fail wrong("invalid backref number/name") }
+                }
+                Named { name, .. } => self.known(name)?
+                CallNamed(name) => self.known(name)?
+                Call(n) => {
+                    if n > self.groups { fail wrong("undefined group <{n}> reference") }
+                }
+                Look { inner, behind, negative } => {
+                    if behind { self.check_behind(inner, negative, true)? }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn known(self, name: u32)
+        needs Alloc
+        fails Wrong
+    {
+        let word = self.words[name as usize]
+        if !self.names.iter().any(|n| n.0 == word) { fail Wrong { message: "undefined name <{word}> reference" } }
+    }
+
+    fn check_behind(self, node: u32, negative: bool, is_top: bool)
+        needs Alloc
+        fails Wrong
+    {
+        match self.nodes[node as usize] {
+            Look { behind, .. } => {
+                if !behind { fail wrong("invalid pattern in look-behind") }
+            }
+            Atomic(_) | Absent(_) => fail wrong("invalid pattern in look-behind")
+            Group { inner, .. } => {
+                if negative { fail wrong("invalid pattern in look-behind") }
+                self.check_behind(inner, negative, false)?
+            }
+            Repeat { inner, .. } => self.check_behind(inner, negative, false)?
+            Seq { first, count } => {
+                for i in first..first + count { self.check_behind(self.kids[i as usize], negative, false)? }
+            }
+            Alt { first, count } => {
+                let wide = self.width(self.kids[first as usize])
+                for i in first..first + count {
+                    self.check_behind(self.kids[i as usize], negative, false)?
+                    if self.width(self.kids[i as usize]) != wide { fail wrong("invalid pattern in look-behind") }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn width(self, node: u32) -> u32 {
+        match self.nodes[node as usize] {
+            Char { .. } | Set(_) => 1
+            Seq { first, count } => {
+                var n = 0u32
+                for i in first..first + count { n += self.width(self.kids[i as usize]) }
+                n
+            }
+            Group { inner, .. } | Atomic(inner) => self.width(inner)
+            Repeat { inner, low, high, .. } => if low == high { low * self.width(inner) } else { 1_000_000 }
+            Alt { first, .. } => self.width(self.kids[first as usize])
+            _ => 0
+        }
+    }
+}
+
+fn widen(ranges: [Range], folds: Folds, mut out: Vec<Range>)
+    needs Alloc
+{
+    var seen: Vec<u32> = []
+    for e in folds.entries {
+        if e.count != 1 { continue }
+        let to = folds.codes[e.first as usize]
+        if has(ranges, e.code) || has(ranges, to) { seen.push(to) }
+    }
+    for e in folds.entries {
+        if e.count != 1 { continue }
+        let to = folds.codes[e.first as usize]
+        if seen.contains(to) {
+            out.push(Range { from: e.code, to: e.code })
+            out.push(Range { from: to, to })
+        }
+    }
+}
+
+fn is_anchored(p: Parser, node: u32) -> bool {
+    match p.nodes[node as usize] {
+        At(Begin) => true
+        Seq { first, count } => count > 0 && is_anchored(p, p.kids[first as usize])
+        Group { inner, .. } | Atomic(inner) => is_anchored(p, inner)
+        Alt { first, count } => {
+            for i in first..first + count {
+                if !is_anchored(p, p.kids[i as usize]) { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+fn has(ranges: [Range], c: u32) -> bool {
+    var (low, high) = (0usize, ranges.len)
+    while low < high {
+        let middle = (low + high) / 2
+        if c < ranges[middle].from { high = middle } else if c > ranges[middle].to { low = middle + 1 } else { return true }
+    }
+    false
+}
+
+fn set_of(ranges: [Range]) -> Set
+    needs Alloc
+{
+    var low = [0u64; 2]
+    var high: Vec<Range> = []
+    for r in ranges {
+        if r.from < 128 {
+            for c in r.from..min(r.to, 127) + 1 { low[(c >> 6) as usize] |= 1u64 << (c & 63) }
+        }
+        if r.to >= 128 { high.push(Range { from: max(r.from, 128), to: r.to }) }
+    }
+    Set { low, high: move high }
+}
+
+pub fn push_utf8(mut out: Vec<u8>, code: u32)
+    needs Alloc
+{
+    if code < 0x80 {
+        out.push(code as u8)
+    } else if code < 0x800 {
+        out.extend([(0xc0 | code >> 6) as u8, (0x80 | code & 63) as u8])
+    } else if code < 0x10000 {
+        out.extend([(0xe0 | code >> 12) as u8, (0x80 | code >> 6 & 63) as u8, (0x80 | code & 63) as u8])
+    } else {
+        out.extend([(0xf0 | code >> 18 & 7) as u8, (0x80 | code >> 12 & 63) as u8, (0x80 | code >> 6 & 63) as u8, (0x80 | code & 63) as u8])
+    }
+}
+
+impl Regex {
+    fn step(mut self, s: Step) -> usize
+        needs Alloc
+    {
+        self.steps.push(s)
+        self.steps.len - 1
+    }
+
+    fn emit(mut self, p: Parser, node: u32, mut starts: Vec<u32>)
+        needs Alloc
+    {
+        match p.nodes[node as usize] {
+            Empty => {}
+            Char { code, fold } => self.char(p, code, fold)
+            Set(i) => self.steps.push(One(i))
+            Seq { first, count } => {
+                for i in first..first + count { self.emit(p, p.kids[i as usize], mut starts) }
+            }
+            Alt { first, count } => {
+                var ends: Vec<usize> = []
+                for i in 0..count {
+                    let split = self.steps.len
+                    if i + 1 < count { self.steps.push(Fail) }
+                    self.emit(p, p.kids[(first + i) as usize], mut starts)
+                    if i + 1 < count {
+                        ends.push(self.step(Fail))
+                        self.steps[split] = Split { a: split as u32 + 1, b: self.steps.len as u32 }
+                    }
+                }
+                for e in ends { self.steps[e] = Jump(self.steps.len as u32) }
+            }
+            Group { n, inner } => {
+                starts[n as usize] = self.steps.len as u32
+                self.steps.push(Save(2 * n))
+                self.emit(p, inner, mut starts)
+                self.steps.push(Save(2 * n + 1))
+                self.steps.push(Return)
+            }
+            Repeat { inner, low, high, mode } => self.repeat(p, inner, low, high, mode, mut starts)
+            Look { inner, behind, negative } => {
+                let at = self.step(Fail)
+                self.emit(p, inner, mut starts)
+                self.steps.push(Done)
+                self.steps[at] = Look { behind, negative, end: self.steps.len as u32 }
+            }
+            Atomic(inner) => {
+                let at = self.step(Fail)
+                self.emit(p, inner, mut starts)
+                self.steps.push(Done)
+                self.steps[at] = Atomic(self.steps.len as u32)
+            }
+            Absent(inner) => {
+                let at = self.step(Fail)
+                self.emit(p, inner, mut starts)
+                self.steps.push(Done)
+                self.steps[at] = Absent(self.steps.len as u32)
+            }
+            At(a) => self.steps.push(At(a))
+            Back { first, count, fold } => {
+                let from = self.backs.len as u32
+                for i in first..first + count { self.backs.push(p.kids[i as usize]) }
+                self.steps.push(Back { first: from, count, fold })
+            }
+            Named { name, fold } => {
+                let from = self.backs.len as u32
+                for i in 0..p.names.len {
+                    if p.names[p.names.len - 1 - i].0 == p.words[name as usize] { self.backs.push(p.names[p.names.len - 1 - i].1) }
+                }
+                self.steps.push(Back { first: from, count: self.backs.len as u32 - from, fold })
+            }
+            Call(n) => self.steps.push(Call(n))
+            CallNamed(name) => {
+                for (word, n) in p.names {
+                    if word == p.words[name as usize] {
+                        self.steps.push(Call(n))
+                        return
+                    }
+                }
+            }
+            If { group, yes, no } => {
+                let at = self.step(Fail)
+                self.emit(p, yes, mut starts)
+                let end = self.step(Fail)
+                self.steps[at] = If { group, no: self.steps.len as u32 }
+                self.emit(p, no, mut starts)
+                self.steps[end] = Jump(self.steps.len as u32)
+            }
+            Keep => self.steps.push(Keep)
+            Break => self.steps.push(Break)
+            Grapheme => self.steps.push(Grapheme)
+            Fail => self.steps.push(Fail)
+        }
+    }
+
+    fn char(mut self, p: Parser, code: u32, fold: bool)
+        needs Alloc
+    {
+        if fold {
+            var f: Vec<u32> = [code]
+            if p.folds is Some(folds) && folds.of(code) is Some(e) { f = folds.codes[e.first as usize..(e.first + e.count) as usize].to_vec() }
+            if self.steps.last() is Some(Fold { from, count }) && (from + count) as usize == self.codes.len && !self.is_target(self.steps.len) {
+                self.codes.extend(f)
+                let n = self.steps.len
+                self.steps[n - 1] = Fold { from, count: count + f.len as u32 }
+                return
+            }
+            self.steps.push(Fold { from: self.codes.len as u32, count: f.len as u32 })
+            self.codes.extend(f)
+            return
+        }
+        let start = self.lits.len as u32
+        push_utf8(mut self.lits, code)
+        if self.steps.last() is Some(Lit { from, count }) && from + count == start && !self.is_target(self.steps.len) {
+            let n = self.steps.len
+            self.steps[n - 1] = Lit { from, count: self.lits.len as u32 - from }
+            return
+        }
+        self.steps.push(Lit { from: start, count: self.lits.len as u32 - start })
+    }
+
+    fn is_target(self, pc: usize) -> bool {
+        for s in self.steps {
+            let is_here = match s {
+                Jump(to) => to as usize == pc
+                Split { a, b } => a as usize == pc || b as usize == pc
+                Look { end, .. } | Atomic(end) | Absent(end) => end as usize == pc
+                Moved { exit, .. } => exit as usize == pc
+                _ => false
+            }
+            if is_here { return true }
+        }
+        false
+    }
+
+    fn register(mut self) -> u32 {
+        self.regs += 1
+        self.regs - 1
+    }
+
+    fn repeat(mut self, p: Parser, inner: u32, low: u32, high: u32, mode: Mode, mut starts: Vec<u32>)
+        needs Alloc
+    {
+        if high == 0 { return }
+        if self.single(p, inner) is Some(set) {
+            self.steps.push(Run { set, low, high, mode })
+            return
+        }
+        if mode is Possessive {
+            let at = self.step(Fail)
+            self.repeat(p, inner, low, high, Greedy, mut starts)
+            self.steps.push(Done)
+            self.steps[at] = Atomic(self.steps.len as u32)
+            return
+        }
+        let lazy = mode is Lazy
+        if high == 1 && low == 0 {
+            let at = self.step(Fail)
+            self.emit(p, inner, mut starts)
+            let end = self.steps.len as u32
+            self.steps[at] = if lazy { Split { a: end, b: at as u32 + 1 } } else { Split { a: at as u32 + 1, b: end } }
+            return
+        }
+        if low == 1 && high == 1 {
+            self.emit(p, inner, mut starts)
+            return
+        }
+        let here = self.register()
+        if low <= 1 && high == UNBOUNDED {
+            var skip = 0usize
+            if low == 0 { skip = self.step(Fail) }
+            let body = self.steps.len as u32
+            self.steps.push(Here(here))
+            self.emit(p, inner, mut starts)
+            let moved = self.step(Fail)
+            let end = self.steps.len as u32 + 1
+            self.steps.push(if lazy { Split { a: end, b: body } } else { Split { a: body, b: end } })
+            self.steps[moved] = Moved { reg: here, exit: end }
+            if low == 0 { self.steps[skip] = if lazy { Split { a: end, b: body } } else { Split { a: body, b: end } } }
+            return
+        }
+        let count = self.register()
+        self.steps.push(Zero(count))
+        var skip = 0usize
+        if low == 0 { skip = self.step(Fail) }
+        let body = self.steps.len as u32
+        self.steps.push(Here(here))
+        self.emit(p, inner, mut starts)
+        self.steps.push(Again { reg: count, low, high, lazy, body })
+        let end = self.steps.len as u32
+        if low == 0 { self.steps[skip] = if lazy { Split { a: end, b: body } } else { Split { a: body, b: end } } }
+    }
+
+    fn single(self, p: Parser, node: u32) -> u32? {
+        match p.nodes[node as usize] {
+            Set(i) => Some(i)
+            Seq { first, count } => if count == 1 { self.single(p, p.kids[first as usize]) } else { None }
+            _ => None
+        }
+    }
+
+    fn finish_calls(mut self, p: Parser, starts: [u32])
+        needs Alloc
+    {
+        for i in 0..self.steps.len {
+            if self.steps[i] is Call(n) { self.steps[i] = Call(if n == 0 { 0 } else { starts[n as usize] }) }
+        }
+    }
+
+    fn first_bytes(mut self, p: Parser, node: u32) -> bool
+        needs Alloc
+    {
+        match p.nodes[node as usize] {
+            Char { code, fold } => {
+                if fold {
+                    self.firsts.fill(true)
+                } else {
+                    var bytes: Vec<u8> = []
+                    push_utf8(mut bytes, code)
+                    self.firsts[bytes[0] as usize] = true
+                }
+                false
+            }
+            Set(i) => {
+                for c in 0..128usize {
+                    if p.sets[i as usize].low[c >> 6] >> (c & 63) as u32 & 1 != 0 { self.firsts[c] = true }
+                }
+                if !p.sets[i as usize].high.is_empty { self.firsts[128..].fill(true) }
+                false
+            }
+            Seq { first, count } => {
+                for i in first..first + count {
+                    if !self.first_bytes(p, p.kids[i as usize]) { return false }
+                }
+                true
+            }
+            Alt { first, count } => {
+                var empty = false
+                for i in first..first + count {
+                    if self.first_bytes(p, p.kids[i as usize]) { empty = true }
+                }
+                empty
+            }
+            Group { inner, .. } | Atomic(inner) => self.first_bytes(p, inner)
+            Repeat { inner, low, .. } => {
+                let empty = self.first_bytes(p, inner)
+                empty || low == 0
+            }
+            Look { .. } | At(_) => true
+            _ => {
+                self.firsts.fill(true)
+                true
+            }
+        }
+    }
+
+    fn leading(mut self, p: Parser, root: u32)
+        needs Alloc
+    {
+        match p.nodes[root as usize] {
+            Char { code, fold } => {
+                if !fold { push_utf8(mut self.literal, code) }
+            }
+            Seq { first, count } => {
+                for i in first..first + count {
+                    let node = p.nodes[p.kids[i as usize] as usize]
+                    if node is Char { code, fold: false } { push_utf8(mut self.literal, code) } else { break }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub struct Matcher {
+    trail: Vec<Undo> = []
+    regs: Vec<usize> = []
+    frames: Vec<Frame> = []
+    saved: Vec<usize> = []
+    calls: u32 = 0xffff_ffff
+    start: usize = 0
+    end: usize = 0
+}
+
+const UNSET: usize = usize.MAX
+
+struct Read {
+    code: u32
+    size: usize
+}
+
+fn read(t: [u8], at: usize) -> Read {
+    let b = t[at]
+    if b < 0x80 { return Read { code: b as u32, size: 1 } }
+    let size = if b < 0xc0 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 }
+    if size == 1 || at + size > t.len { return Read { code: 0x110000 + b as u32, size: 1 } }
+    var code = b as u32 & 0x7fu32 >> size as u32
+    for k in 1..size { code = code << 6 | (t[at + k] & 0x3f) as u32 }
+    Read { code, size }
+}
+
+fn before(t: [u8], at: usize) -> usize {
+    var i = at - 1
+    while i > 0 && t[i] & 0xc0 == 0x80 { i -= 1 }
+    i
+}
+
+impl Set {
+    @inline
+    fn has(self, c: u32) -> bool {
+        if c < 128 { self.low[(c >> 6) as usize] >> (c & 63) & 1 != 0 } else { has(self.high, c) }
+    }
+}
+
+fn is_word(r: Regex, c: u32) -> bool
+    needs Alloc
+{
+    if c < 128 { return is_word_char(c) }
+    let word = property("word") else { return false }
+    has(word, c)
+}
+
+impl Matcher {
+    pub fn find(mut self, r: Regex, t: [u8], from: usize) -> bool
+        needs Alloc
+    {
+        self.regs.resize(r.regs as usize, UNSET)
+        var at = from
+        while at <= t.len {
+            if !r.literal.is_empty {
+                let found = find_bytes(t[at..], r.literal) else { return false }
+                at += found
+            } else if !r.firsts.is_empty {
+                while at < t.len && !r.firsts[t[at] as usize] { at += 1 }
+                if at == t.len { return false }
+            }
+            if self.match_at(r, t, at, from) { return true }
+            if r.is_anchored { return false }
+            if at == t.len { return false }
+            at += read(t, at).size
+        }
+        false
+    }
+
+    fn match_at(mut self, r: Regex, t: [u8], at: usize, from: usize) -> bool
+        needs Alloc
+    {
+        self.regs.fill(UNSET)
+        self.trail.clear()
+        self.frames.clear()
+        self.saved.clear()
+        self.calls = NONE
+        self.start = from
+        self.regs[0] = at
+        if !r.flags.longest {
+            if !self.exec(r, t, 0, at, at) { return false }
+            self.regs[1] = self.end
+            return true
+        }
+        var best: Vec<usize> = []
+        var is_good = self.exec(r, t, 0, at, at)
+        while is_good {
+            if best.is_empty || self.end > best[1] {
+                best = self.regs.clone()
+                best[1] = self.end
+            }
+            is_good = self.resume(r, t, 0, at)
+        }
+        if best.is_empty { return false }
+        self.regs = move best
+        true
+    }
+
+    fn put(mut self, reg: u32, x: usize)
+        needs Alloc
+    {
+        self.trail.push(Reg { reg, old: self.regs[reg as usize] })
+        self.regs[reg as usize] = x
+    }
+
+    fn resume(mut self, r: Regex, t: [u8], base: usize, first: usize) -> bool
+        needs Alloc
+    {
+        let (pc, at) = self.undo(r, t, base) else { return false }
+        self.exec(r, t, pc, at, first)
+    }
+
+    fn undo(mut self, r: Regex, t: [u8], base: usize) -> (usize, usize)?
+        needs Alloc
+    {
+        while self.trail.len > base {
+            let n = self.trail.len
+            match self.trail[n - 1] {
+                Alt { pc, at, calls } => {
+                    self.trail.pop()
+                    self.calls = calls
+                    return Some((pc as usize, at))
+                }
+                Reg { reg, old } => {
+                    self.trail.pop()
+                    self.regs[reg as usize] = old
+                }
+                Calls(calls) => {
+                    self.trail.pop()
+                    self.calls = calls
+                }
+                Run { pc, low, at, calls } => {
+                    self.calls = calls
+                    let back = before(t, at)
+                    if back <= low { self.trail.pop() } else { self.trail[n - 1] = Run { pc, low, at: back, calls } }
+                    return Some((pc as usize, back))
+                }
+                More { pc, at, set, left, calls } => {
+                    self.calls = calls
+                    self.trail.pop()
+                    if at >= t.len { continue }
+                    let c = read(t, at)
+                    if !r.sets[set as usize].has(c.code) { continue }
+                    if left > 1 { self.trail.push(More { pc, at: at + c.size, set, left: if left == UNBOUNDED { left } else { left - 1 }, calls }) }
+                    return Some((pc as usize, at + c.size))
+                }
+            }
+        }
+        None
+    }
+
+    fn exec(mut self, r: Regex, t: [u8], pc0: usize, at0: usize, first: usize) -> bool
+        needs Alloc
+    {
+        let base = self.trail.len
+        var pc = pc0
+        var at = at0
+        loop {
+            var is_good = true
+            match r.steps[pc] {
+                Match => {
+                    if !(r.flags.not_empty && at == self.regs[0]) {
+                        self.end = at
+                        return true
+                    }
+                    is_good = false
+                }
+                Done => {
+                    self.end = at
+                    return true
+                }
+                Lit { from, count } => {
+                    let n = count as usize
+                    if at + n <= t.len && t[at..at + n] == r.lits[from as usize..from as usize + n] { at += n } else { is_good = false }
+                }
+                Fold { from, count } => {
+                    if self.folded(r, t, at, r.codes[from as usize..(from + count) as usize]) is Some(end) { at = end } else { is_good = false }
+                }
+                One(set) => {
+                    if at < t.len {
+                        let c = read(t, at)
+                        if r.sets[set as usize].has(c.code) { at += c.size } else { is_good = false }
+                    } else {
+                        is_good = false
+                    }
+                }
+                Split { a, b } => {
+                    self.trail.push(Alt { pc: b, at, calls: self.calls })
+                    pc = a as usize
+                    continue
+                }
+                Jump(to) => {
+                    pc = to as usize
+                    continue
+                }
+                Save(reg) => self.put(reg, at)
+                At(a) => is_good = self.anchored(r, t, a, at)
+                Back { first, count, fold } => {
+                    is_good = false
+                    for i in first..first + count {
+                        let g = r.backs[i as usize] as usize
+                        let (x, y) = (self.regs[2 * g], self.regs[2 * g + 1])
+                        if x == UNSET || y == UNSET { continue }
+                        if fold {
+                            var codes: Vec<u32> = []
+                            var k = x
+                            while k < y {
+                                let c = read(t, k)
+                                fold_into(r, c.code, mut codes)
+                                k += c.size
+                            }
+                            if self.folded(r, t, at, codes) is Some(end) {
+                                at = end
+                                is_good = true
+                                break
+                            }
+                        } else if at + y - x <= t.len && t[at..at + y - x] == t[x..y] {
+                            at += y - x
+                            is_good = true
+                            break
+                        }
+                    }
+                }
+                Call(to) => {
+                    if self.frames.len > 20000 {
+                        is_good = false
+                    } else {
+                        self.trail.push(Calls(self.calls))
+                        self.frames.push(Frame { back: pc as u32 + 1, prev: self.calls, first: self.saved.len })
+                        for i in 2 * r.groups as usize + 2..self.regs.len { self.saved.push(self.regs[i]) }
+                        self.calls = self.frames.len as u32 - 1
+                        pc = to as usize
+                        continue
+                    }
+                }
+                Return => {
+                    if self.calls != NONE {
+                        let f = self.frames[self.calls as usize]
+                        self.trail.push(Calls(self.calls))
+                        for (k, i) in (2 * r.groups as usize + 2..self.regs.len).enumerate() { self.put(i as u32, self.saved[f.first + k]) }
+                        self.calls = f.prev
+                        pc = f.back as usize
+                        continue
+                    }
+                }
+                If { group, no } => {
+                    if self.regs[2 * group as usize + 1] == UNSET {
+                        pc = no as usize
+                        continue
+                    }
+                }
+                Look { behind, negative, end } => {
+                    let mark = self.trail.len
+                    var is_found = false
+                    if !behind {
+                        is_found = self.exec(r, t, pc + 1, at, first)
+                    } else {
+                        var from = at
+                        loop {
+                            is_found = self.exec(r, t, pc + 1, from, first)
+                            while is_found && self.end != at { is_found = self.resume(r, t, mark, first) }
+                            if is_found || from == 0 { break }
+                            from = before(t, from)
+                        }
+                    }
+                    if is_found { self.settle(mark, negative) }
+                    if is_found != negative {
+                        pc = end as usize
+                        continue
+                    }
+                    is_good = false
+                }
+                Atomic(end) => {
+                    let mark = self.trail.len
+                    is_good = self.exec(r, t, pc + 1, at, first)
+                    if is_good {
+                        self.settle(mark, false)
+                        at = self.end
+                        pc = end as usize
+                        continue
+                    }
+                }
+                Absent(end) => {
+                    var stop = t.len
+                    var from = at
+                    while from <= stop {
+                        let mark = self.trail.len
+                        var is_found = self.exec(r, t, pc + 1, from, first)
+                        while is_found {
+                            { stop = min(stop, if self.end > at { before(t, self.end) } else { at }) }
+                            is_found = self.resume(r, t, mark, first)
+                        }
+                        self.trail.truncate(mark)
+                        if from >= t.len { break }
+                        from += read(t, from).size
+                    }
+                    if stop > at { self.trail.push(Run { pc: end, low: at, at: stop, calls: self.calls }) }
+                    at = stop
+                    pc = end as usize
+                    continue
+                }
+                Keep => self.put(0, at)
+                Break => {
+                    if at >= t.len {
+                        is_good = false
+                    } else {
+                        let c = read(t, at)
+                        if c.code == 13 && at + 1 < t.len && t[at + 1] == 10 {
+                            at += 2
+                        } else if c.code >= 10 && c.code <= 13 || c.code == 0x85 || c.code == 0x2028 || c.code == 0x2029 {
+                            at += c.size
+                        } else {
+                            is_good = false
+                        }
+                    }
+                }
+                Grapheme => {
+                    if at >= t.len {
+                        is_good = false
+                    } else {
+                        at += read(t, at).size
+                        while at < t.len && !boundary(t, at) { at += read(t, at).size }
+                    }
+                }
+                Run { set, low, high, mode } => {
+                    let s = r.sets[set as usize]
+                    var n = 0u32
+                    var least = at
+                    while n < low && at < t.len {
+                        let c = read(t, at)
+                        if !s.has(c.code) { break }
+                        at += c.size
+                        n += 1
+                    }
+                    if n < low {
+                        is_good = false
+                    } else if mode is Lazy {
+                        if high > low { self.trail.push(More { pc: pc as u32 + 1, at, set, left: if high == UNBOUNDED { UNBOUNDED } else { high - low }, calls: self.calls }) }
+                    } else {
+                        least = at
+                        while n < high && at < t.len {
+                            let c = read(t, at)
+                            if !s.has(c.code) { break }
+                            at += c.size
+                            n += 1
+                        }
+                        if at > least && mode is Greedy { self.trail.push(Run { pc: pc as u32 + 1, low: least, at, calls: self.calls }) }
+                    }
+                }
+                Zero(reg) => self.put(reg, 0)
+                Again { reg, low, high, lazy, body } => {
+                    let n = self.regs[reg as usize] + 1
+                    self.put(reg, n)
+                    if n < low as usize {
+                        pc = body as usize
+                        continue
+                    }
+                    if (high == UNBOUNDED || n < high as usize) && self.regs[reg as usize - 1] != at {
+                        let next = pc as u32 + 1
+                        self.trail.push(Alt { pc: if lazy { body } else { next }, at, calls: self.calls })
+                        pc = if lazy { next as usize } else { body as usize }
+                        continue
+                    }
+                }
+                Here(reg) => self.put(reg, at)
+                Moved { reg, exit } => {
+                    if self.regs[reg as usize] == at {
+                        pc = exit as usize
+                        continue
+                    }
+                }
+                Fail => is_good = false
+            }
+            if is_good {
+                pc += 1
+                continue
+            }
+            let (to, back) = self.undo(r, t, base) else { return false }
+            pc = to
+            at = back
+        }
+    }
+
+    fn settle(mut self, mark: usize, forget: bool) {
+        if forget {
+            while self.trail.len > mark {
+                if self.trail.pop() is Some(Reg { reg, old }) { self.regs[reg as usize] = old }
+            }
+            return
+        }
+        var to = mark
+        for i in mark..self.trail.len {
+            let u = self.trail[i]
+            if u is Reg { .. } | Calls(_) {
+                self.trail[to] = u
+                to += 1
+            }
+        }
+        self.trail.truncate(to)
+    }
+
+    fn folded(self, r: Regex, t: [u8], from: usize, wanted: [u32]) -> usize?
+        needs Alloc
+    {
+        var at = from
+        var i = 0usize
+        while i < wanted.len {
+            if at >= t.len { return None }
+            let b = t[at]
+            if b < 0x80 {
+                if b.to_lower() as u32 != wanted[i] { return None }
+                i += 1
+                at += 1
+                continue
+            }
+            let c = read(t, at)
+            var codes: Vec<u32> = []
+            fold_into(r, c.code, mut codes)
+            for x in codes {
+                if i >= wanted.len || wanted[i] != x { return None }
+                i += 1
+            }
+            at += c.size
+        }
+        Some(at)
+    }
+
+    fn anchored(self, r: Regex, t: [u8], a: Anchor, at: usize) -> bool
+        needs Alloc
+    {
+        match a {
+            Begin => at == 0
+            End => at == t.len
+            EndLine => at == t.len || at + 1 == t.len && t[at] == 10
+            LineBegin => at == 0 || t[at - 1] == 10 && at < t.len
+            LineEnd => at == t.len || t[at] == 10
+            Word | NotWord => {
+                let left = at > 0 && is_word(r, read(t, before(t, at)).code)
+                let right = at < t.len && is_word(r, read(t, at).code)
+                (left != right) == (a is Word)
+            }
+            Start => at == self.start
+            Cluster => at == 0 || at == t.len || boundary(t, at)
+            NotCluster => !(at == 0 || at == t.len || boundary(t, at))
+        }
+    }
+}
+
+fn fold_into(r: Regex, code: u32, mut out: Vec<u32>)
+    needs Alloc
+{
+    if r.folds is Some(folds) && folds.of(code) is Some(e) {
+        out.extend(folds.codes[e.first as usize..(e.first + e.count) as usize])
+    } else {
+        out.push(code)
+    }
+}
+
+fn boundary(t: [u8], at: usize) -> bool
+    needs Alloc
+{
+    let (a, b) = (read(t, before(t, at)).code, read(t, at).code)
+    if a == 13 && b == 10 { return false }
+    if a < 32 || b < 32 { return true }
+    if a < 128 && b < 128 { return true }
+    if b == 0x200d { return false }
+    let marks = property("m") else { return true }
+    if has(marks, b) { return false }
+    let modifiers = property("emojimodifier") else { return true }
+    if has(modifiers, b) { return false }
+    if a == 0x200d {
+        let pictures = property("extendedpictographic") else { return true }
+        return !has(pictures, b)
+    }
+    if a >= 0x1f1e6 && a <= 0x1f1ff && b >= 0x1f1e6 && b <= 0x1f1ff {
+        var n = 0usize
+        var i = at
+        while i > 0 {
+            i = before(t, i)
+            let c = read(t, i).code
+            if c < 0x1f1e6 || c > 0x1f1ff { break }
+            n += 1
+        }
+        return n % 2 == 0
+    }
+    if a >= 0x1100 && a < 0x1160 && (b >= 0x1100 && b < 0x11a8 || b >= 0xac00 && b < 0xd7a4) { return false }
+    let is_lv = a >= 0xac00 && a < 0xd7a4 && (a - 0xac00) % 28 == 0
+    if (is_lv || a >= 0x1160 && a < 0x11a8) && b >= 0x1160 && b < 0x1200 { return false }
+    if (a >= 0xac00 && a < 0xd7a4 || a >= 0x11a8 && a < 0x1200) && b >= 0x11a8 && b < 0x1200 { return false }
+    true
+}
+
+test "matching" {
+    fn first(pattern: str, text: str) -> (usize, usize)?
+        needs Alloc
+    {
+        let r = compile_regex(pattern, Flags {}) catch { _ => return None }
+        var m = Matcher {}
+        if m.find(r, text.bytes(), 0) { Some((m.regs[0], m.regs[1])) } else { None }
+    }
+    expect first("b+", "abbc") == Some((1, 3))
+    expect first("(a|ab)(c|bcd)(d*)", "abcd") == Some((0, 4))
+    expect first("(?<=a)b", "bab") == Some((2, 3))
+    expect first("(a*)*b", "aab") == Some((0, 3))
+    expect first("^x|y$", "axy") == Some((2, 3))
+    expect first("(?i)STRASSE", "die Straße") == Some((4, 11))
+    expect first("a++a", "aaa") == None
+    expect first(r"(?<p>\((?:[^()]|\g<p>)*\))", "x((a)b)") == Some((1, 7))
+    expect first(r"\bfoo\b", "a foo b") == Some((2, 5))
+    expect first("(?:ab)\{2,3\}", "abababab") == Some((0, 6))
+}

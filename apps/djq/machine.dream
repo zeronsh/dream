@@ -6,6 +6,7 @@ use natives.{difference, iterate, native1, native2, native3, native4, part, prod
 use number.negate
 use paths.{delete_paths, get_path, index, put, set_path, shown, slice, slice_key, take_key, take_path, wrong}
 use resolve.Special
+use search.Searcher
 use syntax.{NONE, Op, shortened}
 use value.{
     ABSENT, Heap, NULL, Raised, boolean, count, is_array, is_container, is_identical, is_number, is_object, is_plain, is_text, number, shared, truthy
@@ -50,6 +51,7 @@ pub struct Machine {
     error: u64 = 0
     labels: u64 = 0
     scratch: Vec<u8> = []
+    searcher: Searcher = Searcher {}
 }
 
 impl Machine {
@@ -501,7 +503,11 @@ impl Machine {
                     let y = self.give(self.code.operands[i + 1])
                     let z = self.give(self.code.operands[i + 2])
                     let w = self.give(self.code.operands[i + 3])
-                    self.set(to, native4(mut h, f, x, y, z, w)?)
+                    if f is Match {
+                        self.set(to, self.searcher.search(mut h, x, y, z, truthy(w))?)
+                    } else {
+                        self.set(to, native4(mut h, f, x, y, z, w)?)
+                    }
                 }
                 Host { to, f, a, b } => {
                     let v = self.give(a)

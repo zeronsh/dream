@@ -1,0 +1,199 @@
+const TABLES: [u8] = file_bytes! { "unicode.bin" }
+
+struct Reader {
+    at: usize = 0
+}
+
+impl Reader {
+    fn number(mut self) -> u32 {
+        var x = 0u32
+        var shift = 0u32
+        loop {
+            let b = TABLES[self.at]
+            self.at += 1
+            x |= (b & 127) as u32 << shift
+            if b < 128 { return x }
+            shift += 7
+        }
+    }
+    fn signed(mut self) -> i64 {
+        let x = self.number() as i64
+        if x & 1 == 0 { x >> 1 } else { 0 - (x >> 1) - 1 }
+    }
+    fn count(mut self) -> usize { self.number() as usize }
+}
+
+pub struct Range {
+    from: u32
+    to: u32
+}
+
+const UNIONS: [(str, str)] = [
+    ("l", "lu ll lt lm lo"), ("letter", "lu ll lt lm lo"), ("m", "mn mc me"), ("mark", "mn mc me"), ("combiningmark", "mn mc me"),
+    ("n", "nd nl no"), ("number", "nd nl no"), ("p", "pc pd ps pe pi pf po"), ("punctuation", "pc pd ps pe pi pf po"), ("s", "sm sc sk so"),
+    ("symbol", "sm sc sk so"), ("z", "zs zl zp"), ("separator", "zs zl zp"), ("lc", "lu ll lt"), ("casedletter", "lu ll lt"), ("cs", "cs"),
+    ("surrogate", "cs"), ("ascii", "ascii"), ("any", "any")
+]
+
+const ASSIGNED: str = "lu ll lt lm lo mn mc me nd nl no pc pd ps pe pi pf po sm sc sk so zs zl zp cc cf co cs"
+
+fn add_all(names: str, mut out: Vec<Range>)
+    needs Alloc
+{
+    for name in names.split(' ') {
+        match name {
+            "cs" => out.push(Range { from: 0xd800, to: 0xdfff })
+            "ascii" => out.push(Range { from: 0, to: 127 })
+            "any" => out.push(Range { from: 0, to: 0x10ffff })
+            _ => add_table(name, mut out)
+        }
+    }
+}
+
+fn add_table(name: str, mut out: Vec<Range>) -> bool
+    needs Alloc
+{
+    var r = Reader {}
+    let n = r.count()
+    for _ in 0..n {
+        let size = TABLES[r.at] as usize
+        let names = str.from_utf8(TABLES[r.at + 1..r.at + 1 + size]) else { "" }
+        r.at += 1 + size
+        let length = r.count()
+        if !names.split(',').any(|w| w == name) {
+            r.at += length
+            continue
+        }
+        let end = r.at + length
+        var at = 0u32
+        while r.at < end {
+            let from = at + r.number()
+            at = from + r.number()
+            out.push(Range { from, to: at - 1 })
+        }
+        return true
+    }
+    false
+}
+
+pub fn property(name: str) -> Vec<Range>?
+    needs Alloc
+{
+    var plain = ""
+    var spelled: String = ""
+    for c in name.chars() {
+        if c != ' ' && c != '_' && c != '-' { spelled.push(c.to_ascii_lower()) }
+    }
+    var out: Vec<Range> = []
+    for u in UNIONS {
+        if u.0 == spelled {
+            add_all(u.1, mut out)
+            return Some(tidy(move out))
+        }
+    }
+    match spelled.as_str() {
+        "assigned" => plain = ASSIGNED
+        "cn" | "unassigned" | "c" | "other" => plain = ASSIGNED
+        _ => {}
+    }
+    if !plain.is_empty {
+        add_all(plain, mut out)
+        let assigned = tidy(move out)
+        if spelled == "assigned" { return Some(move assigned) }
+        var rest = inverted(assigned)
+        if spelled == "c" || spelled == "other" { add_all("cc cf co cs", mut rest) }
+        return Some(tidy(move rest))
+    }
+    if add_table(spelled, mut out) { Some(tidy(move out)) } else { None }
+}
+
+pub fn tidy(move ranges: Vec<Range>) -> Vec<Range>
+    needs Alloc
+{
+    var all = move ranges
+    all.sort_by(|a, b| a.from.cmp(b.from))
+    var out: Vec<Range> = []
+    for r in all {
+        if out.last() is Some(last) && r.from <= last.to + 1 {
+            let n = out.len
+            out[n - 1].to = max(last.to, r.to)
+        } else {
+            out.push(r)
+        }
+    }
+    move out
+}
+
+pub fn inverted(all: [Range]) -> Vec<Range>
+    needs Alloc
+{
+    var out: Vec<Range> = []
+    var at = 0u32
+    for r in all {
+        if r.from > at { out.push(Range { from: at, to: r.from - 1 }) }
+        at = r.to + 1
+    }
+    if at <= 0x10ffff { out.push(Range { from: at, to: 0x10ffff }) }
+    move out
+}
+
+pub struct Folded {
+    code: u32
+    first: u32
+    count: u32
+}
+
+pub struct Folds {
+    entries: Vec<Folded>
+    codes: Vec<u32>
+}
+
+pub fn read_folds() -> Folds
+    needs Alloc
+{
+    var r = Reader {}
+    let n = r.count()
+    for _ in 0..n {
+        r.at += 1 + TABLES[r.at] as usize
+        let length = r.count()
+        r.at += length
+    }
+    let count = r.count()
+    var out = Folds { entries: Vec.with_capacity(count), codes: Vec.with_capacity(count + 200) }
+    var code = 0u32
+    for _ in 0..count {
+        code += r.number()
+        let size = TABLES[r.at] as u32
+        r.at += 1
+        out.entries.push(Folded { code, first: out.codes.len as u32, count: size })
+        for _ in 0..size { out.codes.push((code as i64 + r.signed()) as u32) }
+    }
+    move out
+}
+
+impl Folds {
+    pub fn of(self, code: u32) -> Folded? {
+        if code < 128 {
+            if code < 'A' as u32 || code > 'Z' as u32 { return None }
+        }
+        var (low, high) = (0usize, self.entries.len)
+        while low < high {
+            let middle = (low + high) / 2
+            let e = self.entries[middle]
+            if e.code == code { return Some(e) }
+            if e.code < code { low = middle + 1 } else { high = middle }
+        }
+        None
+    }
+}
+
+test "properties and folds" {
+    let greek = property("Greek") else { panic("no table") }
+    expect greek.iter().any(|r| r.from <= 0x3b1 && 0x3b1 <= r.to)
+    expect property("L") is Some(_)
+    expect property("nothing like it") is None
+    let folds = read_folds()
+    let e = folds.of(0xdf) else { panic("no fold") }
+    expect e.count == 2
+    expect folds.codes[e.first as usize] == 's' as u32
+}

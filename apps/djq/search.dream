@@ -1,0 +1,135 @@
+use paths.{shown, wrong}
+use regex.{Flags, Matcher, Regex, Wrong, compile_regex}
+use value.{Heap, NULL, Raised, boolean, count, is_text}
+
+const UNSET: usize = usize.MAX
+
+struct Known {
+    pattern: Vec<u8>
+    flags: Vec<u8>
+    regex: Regex
+    is_global: bool
+}
+
+pub struct Searcher {
+    known: Vec<Known> = []
+    last: usize = 0
+    matcher: Matcher = Matcher {}
+    texts: Vec<u64> = []
+}
+
+struct Place {
+    byte: usize = 0
+    chars: usize = 0
+}
+
+impl Place {
+    fn move_to(mut self, t: [u8], byte: usize) -> usize {
+        if byte < self.byte { self = Place {} }
+        for i in self.byte..byte { self.chars += (t[i] & 0xc0 != 0x80) as usize }
+        self.byte = byte
+        self.chars
+    }
+}
+
+fn not_text(mut h: Heap, v: u64, message: str) -> Raised
+    needs Alloc
+{
+    let text: String = "{shown(h, v)} {message}"
+    wrong(mut h, text)
+}
+
+impl Searcher {
+    fn lookup(mut self, mut h: Heap, re: u64, flags: u64) -> usize
+        needs Alloc
+        fails Raised
+    {
+        let given: [u8] = if flags == NULL { b"" } else { h.bytes(flags) }
+        if self.last < self.known.len && self.known[self.last].pattern == h.bytes(re) && self.known[self.last].flags == given { return self.last }
+        for i in 0..self.known.len {
+            if self.known[i].pattern == h.bytes(re) && self.known[i].flags == given { return i }
+        }
+        var f = Flags {}
+        var is_global = false
+        var is_good = true
+        for b in given {
+            match b {
+                b'g' => is_global = true
+                b'i' => f.fold = true
+                b'x' => f.spaced = true
+                b's' => {}
+                b'n' => f.not_empty = true
+                b'p' => f.dot_all = true
+                b'l' => f.longest = true
+                _ => is_good = false
+            }
+        }
+        if !is_good {
+            let message: String = "{str.from_utf8(given) else { "" }} is not a valid modifier string"
+            fail wrong(mut h, message)
+        }
+        let pattern = h.bytes(re).to_vec()
+        let kept = given.to_vec()
+        let regex = compile_regex(str.from_utf8(pattern) else { "" }, f) catch {
+            Wrong { message } => {
+                let text: String = "Regex failure: {message}"
+                fail wrong(mut h, text)
+            }
+        }
+        if self.known.len == 64 { self.known.clear() }
+        self.known.push(Known { pattern: move pattern, flags: move kept, regex: move regex, is_global })
+        self.known.len - 1
+    }
+
+    pub fn search(mut self, mut h: Heap, v: u64, re: u64, flags: u64, test: bool) -> u64
+        needs Alloc
+        fails Raised
+    {
+        if !is_text(v) { fail not_text(mut h, v, "cannot be matched, as it is not a string") }
+        if !is_text(re) { fail not_text(mut h, re, "is not a string") }
+        if flags != NULL && !is_text(flags) { fail not_text(mut h, flags, "is not a string") }
+        self.last = self.lookup(mut h, re, flags)?
+        let k = self.known[self.last]
+        if test { return boolean(self.matcher.find(k.regex, h.bytes(v), 0)) }
+        if self.texts.is_empty {
+            for t in ["offset", "length", "string", "captures", "name"] { self.texts.push(h.new_text(t.bytes())) }
+        }
+        let (offset, length, string, captures, name) = (self.texts[0], self.texts[1], self.texts[2], self.texts[3], self.texts[4])
+        var all = h.new_array(1)
+        var from = 0usize
+        var place = Place {}
+        let end = h.bytes(v).len
+        while from <= end {
+            if !self.matcher.find(k.regex, h.bytes(v), from) { break }
+            let (a, b) = (self.matcher.regs[0], self.matcher.regs[1])
+            let start = place.move_to(h.bytes(v), a)
+            let size = Place { byte: a }.move_to(h.bytes(v), b)
+            var list = h.new_array(k.regex.groups as usize)
+            for g in 1..k.regex.groups as usize + 1 {
+                let (from, to) = (self.matcher.regs[2 * g], self.matcher.regs[2 * g + 1])
+                var label = NULL
+                for (n, at) in k.regex.names {
+                    if at as usize == g { label = h.new_text(n.bytes()) }
+                }
+                let is_set = from != UNSET && to != UNSET
+                let one = if is_set && to > from {
+                    let at = Place { ..place }.move_to(h.bytes(v), from)
+                    let n = Place { byte: from }.move_to(h.bytes(v), to)
+                    let part = h.part_of(v, from, to)
+                    h.object_of([offset, count(at), length, count(n), string, part, name, label])
+                } else {
+                    let at = if is_set { count(Place { ..place }.move_to(h.bytes(v), from)) } else { (-1.0f64).to_bits() }
+                    let part = if is_set { h.new_text(b"") } else { NULL }
+                    h.object_of([offset, at, string, part, length, count(0), name, label])
+                }
+                list = h.push(list, one)
+            }
+            let whole = h.part_of(v, a, b)
+            let one = h.object_of([offset, count(start), length, count(size), string, whole, captures, list])
+            all = h.push(all, one)
+            if !k.is_global { break }
+            from = if b == a { b + 1 } else { b }
+        }
+        all
+    }
+}
