@@ -10,10 +10,9 @@ thread_local! {
 }
 
 fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32) -> bool {
-    let Some(sig) = p.fns.get(&f) else { return false };
     let Some(body) = flows.bodies.body(f) else { return false };
     if body.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) {
-        return false;
+        return p.sig(f).never_loses >> param.min(63) & 1 == 0;
     }
     let key = (f, param);
     if let Some(known) = flows.loses.lock().unwrap().get(&key) {
@@ -25,9 +24,8 @@ fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32) -> bool {
     OPEN.with_borrow_mut(|o| o.push(key));
     let mut shared = Shared::default();
     shared.props.linear_param = Some(param);
-    let abandoned = sig.generator.is_some() && sig.params.iter().any(|q| q.mode == Mode::Move && shared.props.of(p, q.ty) & props::LINEAR != 0);
     let found = crate::check_body(p, flows, &mut shared, f, body).diags;
-    let loses = abandoned || found.iter().any(|d| matches!(&*d.code, "E0508" | "E0509" | "E0511" | "E0521"));
+    let loses = found.iter().any(|d| matches!(&*d.code, "E0508" | "E0509" | "E0511" | "E0521"));
     let outermost = OPEN.with_borrow_mut(|o| {
         o.pop();
         o.is_empty()

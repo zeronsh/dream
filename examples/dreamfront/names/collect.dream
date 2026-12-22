@@ -6,7 +6,7 @@ use symbol.{DERIVE, Names, Symbol}
 use syntax.ast.{Ast, Attribute, ExprId, Item, ItemId, Name, UseTree}
 
 const ATTRIBUTES: [str; 8] = ["inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves"]
-const STD_ATTRIBUTES: [str; 6] = ["intrinsic", "lang", "root", "native", "internal", "sealed"]
+const STD_ATTRIBUTES: [str; 8] = ["intrinsic", "lang", "root", "native", "internal", "sealed", "moves", "never_loses"]
 const DERIVES: [str; 8] = ["Clone", "Debug", "Default", "Display", "Eq", "Hash", "Ord", "Json"]
 
 struct Block {

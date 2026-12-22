@@ -105,6 +105,7 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
         let cell: Cell = c.param_cell(*l, mode);
         c.declare(*l, cell);
     }
+    c.check_generator_params();
     let value = b.value.0;
     if value.is_some() {
         let v = c.expr(value);

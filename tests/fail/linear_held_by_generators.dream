@@ -1,0 +1,71 @@
+linear struct Ticket {
+    number: u32
+}
+
+fn finish(move ticket: Ticket) -> u32 {
+    let Ticket { number } = move ticket
+    number
+}
+
+fn sum(ticket: Ticket, more: u32) -> u32 {
+    ticket.number + more
+}
+
+fn both(move ticket: Ticket, more: u32) -> u32 {
+    finish(move ticket) + more
+}
+
+fn first_bytes(path: str) -> Iter<u8>
+    needs Fs
+{
+    let file = Fs.open(path) else { return }
+    defer Fs.close(move file)
+    var byte = [0u8]
+    while (Fs.read(file, mut byte) else { 0 }) > 0 { yield byte[0] }
+}
+
+fn taken_over(move ticket: Ticket) -> Iter<u32> {
+    yield 1
+    yield finish(move ticket)
+}
+
+fn between_operands() -> Iter<u32> {
+    yield both(Ticket { number: 1 }, { yield 2; 3 })
+}
+
+fn while_a_task_runs(limit: u32) -> Iter<u32>
+    needs Io
+{
+    let task = Io.spawn(|| limit + 1)
+    yield limit
+    yield Io.wait(move task)
+}
+
+fn lent(ticket: Ticket, n: u32) -> Iter<u32> {
+    for i in 0..n { yield sum(ticket, i) }
+}
+
+fn finished_before(n: u32) -> Iter<u32> {
+    for i in 0..n {
+        let ticket = Ticket { number: i }
+        yield finish(move ticket)
+    }
+}
+
+fn handed_out(n: u32) -> Iter<Ticket> {
+    for i in 0..n { yield Ticket { number: i } }
+}
+
+fn main()
+    needs Io, Fs, Out
+{
+    for b in first_bytes("/etc/passwd") { Out.println("{b}"); break }
+    for n in taken_over(Ticket { number: 7 }) { Out.println("{n}"); break }
+    for n in between_operands() { Out.println("{n}"); break }
+    for n in while_a_task_runs(3) { Out.println("{n}"); break }
+    let ticket = Ticket { number: 7 }
+    for n in lent(ticket, 5) { Out.println("{n}"); break }
+    finish(move ticket)
+    for n in finished_before(5) { Out.println("{n}"); break }
+    for t in handed_out(5) { Out.println("{finish(move t)}"); break }
+}

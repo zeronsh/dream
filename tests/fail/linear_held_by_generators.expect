@@ -1,0 +1,36 @@
+error[E0508]: `file` is linear, and is lost when nobody asks for the item after a `yield`
+  --> tests/fail/linear_held_by_generators.dream:21:9
+   |
+21 |     let file = Fs.open(path) else { return }
+   |         ^^^^
+...
+24 |     while (Fs.read(file, mut byte) else { 0 }) > 0 { yield byte[0] }
+   |                                                            ------- a loop that stops here never comes back, and no `defer` runs
+   = let the caller own `file`: take it as a plain or `mut` parameter, and consume it after the loop
+
+error[E0508]: a generator cannot take over `ticket`, which is linear
+  --> tests/fail/linear_held_by_generators.dream:27:20
+   |
+27 | fn taken_over(move ticket: Ticket) -> Iter<u32> {
+   |                    ^^^^^^
+   = an iterator that is never started, or not run to its end, would lose it: take `ticket` as a plain or `mut` parameter, and consume it after the loop
+
+error[E0508]: leaving here loses a linear `Ticket`
+  --> tests/fail/linear_held_by_generators.dream:33:46
+   |
+33 |     yield both(Ticket { number: 1 }, { yield 2; 3 })
+   |                --------------------          ^
+   |                |
+   |                already evaluated for the call around it
+   = evaluate the part that can leave first, with its own `let`
+
+error[E0508]: `task` is linear, and is lost when nobody asks for the item after a `yield`
+  --> tests/fail/linear_held_by_generators.dream:39:9
+   |
+39 |     let task = Io.spawn(|| limit + 1)
+   |         ^^^^
+40 |     yield limit
+   |           ----- a loop that stops here never comes back, and no `defer` runs
+   = let the caller own `task`: take it as a plain or `mut` parameter, and consume it after the loop
+
+4 errors; `dream explain E0508` tells more

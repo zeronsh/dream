@@ -479,6 +479,15 @@ impl Cx<'_> {
                 sym::OVERLAPPING => sig.callbacks = Callbacks::Overlapping,
                 sym::PARALLEL => sig.callbacks = Callbacks::Parallel,
                 sym::KEEPS => sig.keeps = true,
+                sym::NEVER_LOSES => {
+                    for e in &a.expr_lists[at.args] {
+                        let named = |p: &GenericParam| matches!(a.exprs[*e].kind, ExprKind::Str(s) if s == p.name);
+                        match sig.generics.params.iter().take(64).position(named) {
+                            Some(i) => sig.never_loses |= 1 << i,
+                            None => diags.push(Diag::error("E0230", at.span, "`@never_loses` names type parameters of the function")),
+                        }
+                    }
+                }
                 sym::NATIVE => {
                     native = true;
                     sig.flavor = FnFlavor::Comptime;
@@ -921,6 +930,7 @@ pub fn plain_sig() -> FnSig {
         cold: false,
         callbacks: Callbacks::InTurn,
         keeps: false,
+        never_loses: 0,
         intrinsic: None,
         has_body: true,
         has_contracts: false,

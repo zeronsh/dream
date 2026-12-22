@@ -7,6 +7,7 @@ pub fn dangling<T>() -> ptr<T> {
 }
 
 @inline
+@never_loses("T")
 pub fn swap<T>(mut a: T, mut b: T) {
     let (p, q) = (addr_of_mut(mut a), addr_of_mut(mut b))
     let held = p.load()
@@ -15,6 +16,7 @@ pub fn swap<T>(mut a: T, mut b: T) {
 }
 
 @inline
+@never_loses("T")
 pub fn replace<T>(mut place: T, move value: T) -> T {
     let p = addr_of_mut(mut place)
     let old = p.load()

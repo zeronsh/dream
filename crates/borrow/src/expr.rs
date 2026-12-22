@@ -1003,11 +1003,7 @@ impl<'a> Checker<'a> {
         }
         if self.reach {
             self.note_suspension();
-            if self.s.props.linear_param.is_some() {
-                for l in self.linears.clone() {
-                    self.check_consumed(l, self.span(v));
-                }
-            }
+            self.check_held_across_yield(self.span(v));
         }
         Val::NONE
     }

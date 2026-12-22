@@ -489,6 +489,37 @@ impl<'a> Checker<'a> {
         }
         self.report(d.note(format!("consume `{name}` on this path too, or right after creating it write `defer` with the call that consumes it")));
     }
+    pub fn check_held_across_yield(&mut self, span: Span) {
+        for l in self.linears.clone() {
+            let done = self.s.state.cells[l.0 as usize].done;
+            let local = &self.b.locals[l];
+            if self.consumed(local.ty, Path::ROOT, done) {
+                continue;
+            }
+            let name = self.root_text(l.0);
+            let d = Diag::error("E0508", local.span, format!("`{name}` is linear, and is lost when nobody asks for the item after a `yield`"));
+            self.report(d.label(span, "a loop that stops here never comes back, and no `defer` runs").note(format!("let the caller own `{name}`: take it as a plain or `mut` parameter, and consume it after the loop")));
+        }
+        for k in 0..self.pending.len() {
+            let op = self.pending[k];
+            if op.linear {
+                self.report_lost_operand(&op, span);
+            }
+        }
+    }
+    pub fn check_generator_params(&mut self) {
+        if self.sig.is_none_or(|s| s.generator.is_none()) {
+            return;
+        }
+        for l in &self.b.params {
+            let local = &self.b.locals[*l];
+            if local.kind == LocalKind::Param(Mode::Move) && self.is_linear(local.ty) {
+                let name = self.root_text(l.0);
+                let d = Diag::error("E0508", local.span, format!("a generator cannot take over `{name}`, which is linear"));
+                self.report(d.note(format!("an iterator that is never started, or not run to its end, would lose it: take `{name}` as a plain or `mut` parameter, and consume it after the loop")));
+            }
+        }
+    }
     pub fn check_overwritten(&mut self, pl: &Place, e: ExprId, span: Span) {
         if pl.root == NOWHERE || !self.is_body_local(pl.root) {
             return;

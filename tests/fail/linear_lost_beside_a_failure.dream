@@ -1,0 +1,13 @@
+fn main()
+    needs Io, Fs, Out
+    fails IoError, Cancelled
+{
+    let (a, b) = Io.both(|| Fs.open("/etc/passwd")?, || Fs.open("/nonexistent")?)?
+    Fs.close(move a)
+    Fs.close(move b)
+    let c = Io.scope(|mut tasks| {
+        tasks.spawn(|| { Io.yield()?; Fs.create_dir("/nonexistent/folder")? })
+        Fs.open("/etc/passwd")?
+    })?
+    Fs.close(move c)
+}

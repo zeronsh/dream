@@ -628,6 +628,7 @@ pub service Io {
     }
     @overlapping
     @keeps
+    @never_loses("T", "E")
     fn spawn<T, E>(body: once fn() -> T fails E) -> Task<T, E> {
         Io.start()
         let given = addr_of(body)
@@ -643,6 +644,7 @@ pub service Io {
     fn cancel<T, E>(task: Task<T, E>) {
         active_loop().change(|mut s| s.cancel(task.fiber, 0))
     }
+    @never_loses("T", "E")
     fn wait<T, E>(move task: Task<T, E>) -> T
         fails E
     {
@@ -687,6 +689,7 @@ pub service Io {
             Err(f) => fail f
         }
     }
+    @never_loses("T")
     fn within<T, E>(limit: Duration, body: once fn() -> T fails E) -> Option<T>
         fails E, Cancelled
     {
@@ -710,13 +713,17 @@ pub service Io {
             if late { cancel_group(g) }
             finish_group(g)
         }
-        stop_if_cancelled()?
         match slot.load().unwrap() {
             Ok(x) => Some(move x)
-            Err(e) => { if late { None } else { fail e } }
+            Err(e) => {
+                if !late { fail e }
+                stop_if_cancelled()?
+                None
+            }
         }
     }
     @overlapping
+    @never_loses("T")
     fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
         requires limit > 0
         fails E, Cancelled

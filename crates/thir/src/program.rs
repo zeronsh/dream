@@ -235,6 +235,7 @@ pub struct FnSig {
     pub cold: bool,
     pub callbacks: Callbacks,
     pub keeps: bool,
+    pub never_loses: u64,
     pub intrinsic: Option<Intrinsic>,
     pub has_body: bool,
     pub has_contracts: bool,

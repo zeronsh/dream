@@ -1,0 +1,45 @@
+use std.task.TaskIo
+use std.time.seconds
+
+linear struct Ticket {
+    number: u32
+}
+
+fn finish(move ticket: Ticket) -> u32 {
+    let Ticket { number } = move ticket
+    number
+}
+
+fn tickets(n: u32) -> Iter<Ticket> {
+    for i in 0..n { yield Ticket { number: i } }
+}
+
+fn hurried() -> u32
+    needs Io
+    fails Cancelled
+{
+    match Io.within(seconds(1), || { Io.sleep(seconds(60)) else {}; Ticket { number: 4 } })? {
+        Some(t) => finish(move t)
+        None => 0
+    }
+}
+
+fn main()
+    needs Io, Out, Alloc
+    fails Cancelled
+{
+    provide Io = TaskIo.with_fake_time()
+    Out.println("{hurried()?}")
+    let late = Io.spawn(|| hurried()?)
+    Io.cancel(late)
+    Out.println("{Io.wait(move late) else { 100 }}")
+    let task = Io.spawn(|| { Io.yield() else {}; Ticket { number: 5 } })
+    Out.println("{finish(Io.wait(move task))}")
+    let done = Channel<u32>.new(8)
+    Io.each(tickets(4), 2, |move t| { Io.yield() else {}; done.send(finish(move t)) else {} })?
+    while done.len() > 0 { Out.println("{done.receive()?:?}") }
+    var (a, b) = (Ticket { number: 1 }, Ticket { number: 2 })
+    swap(mut a, mut b)
+    let old = replace(mut a, Ticket { number: 9 })
+    Out.println("{finish(move a)} {finish(move b)} {finish(move old)}")
+}

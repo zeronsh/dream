@@ -1,0 +1,15 @@
+error[E0521]: `both` may lose the `File` it is given, which must be finished
+ --> tests/fail/linear_lost_beside_a_failure.dream:5:18
+  |
+5 |     let (a, b) = Io.both(|| Fs.open("/etc/passwd")?, || Fs.open("/nonexistent")?)?
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `scope` may lose the `File` it is given, which must be finished
+ --> tests/fail/linear_lost_beside_a_failure.dream:8:13
+  |
+8 |     let c = Io.scope(|mut tasks| {
+  |             ^^^^^^^^^^^^^^^^^^^^^^
+  = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+2 errors; `dream explain E0521` tells more
