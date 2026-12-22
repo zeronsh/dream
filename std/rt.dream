@@ -1,23 +1,10 @@
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
     addr_of, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes,
-    slice_ptr, syscall, thread_ptr, trap
+    on_macos, slice_ptr, thread_ptr, trap
 }
+use std.sys
 
-const SYS_WRITE: usize = 1
-const SYS_MMAP: usize = 9
-const SYS_MUNMAP: usize = 11
-const SYS_MREMAP: usize = 25
-const SYS_MADVISE: usize = 28
-const SYS_FORK: usize = 57
-const SYS_WAIT4: usize = 61
-const SYS_AFFINITY: usize = 204
-const SYS_EXIT_GROUP: usize = 231
-
-const PROT_READ_WRITE: usize = 3
-const MAP_PRIVATE_ANONYMOUS: usize = 0x22
-const MAP_SHARED_ANONYMOUS: usize = 0x21
-const MADV_HUGEPAGE: usize = 14
 const HUGE_THRESHOLD: usize = 4194304
 const PENDING_WORD: usize = 7
 const TEST_WORD: usize = 9
@@ -26,7 +13,7 @@ const SCRATCH_START_WORD: usize = 11
 
 @lang("rt.exit")
 pub fn exit(code: i32) -> never {
-    loop { syscall(SYS_EXIT_GROUP, code as u32 as usize, 0, 0, 0, 0, 0) }
+    loop { sys.end_process(code as u32 as usize) }
 }
 
 @internal
@@ -35,7 +22,7 @@ pub fn write_all(fd: i32, text: str) -> bool {
     var at = slice_ptr(bytes).address()
     var left = bytes.len
     while left > 0 {
-        let n = syscall(SYS_WRITE, fd as usize, at, left, 0, 0, 0)
+        let n = sys.write(fd as usize, at, left)
         if n == -4 { continue }
         if n <= 0 { return false }
         at +%= n as usize
@@ -95,30 +82,22 @@ pub fn out_of_memory(size: usize) -> never {
 
 @internal
 pub fn map_memory(bytes: usize) -> usize {
-    let at = syscall(
-        SYS_MMAP,
-        0,
-        bytes,
-        PROT_READ_WRITE,
-        MAP_PRIVATE_ANONYMOUS,
-        0xffff_ffff_ffff_ffff,
-        0
-    )
-    if at < 0 && at > -4096 { out_of_memory(bytes) }
-    if bytes >= HUGE_THRESHOLD { syscall(SYS_MADVISE, at as usize, bytes, MADV_HUGEPAGE, 0, 0, 0) }
+    let at = sys.map_private(bytes)
+    if sys.failed(at) { out_of_memory(bytes) }
+    if bytes >= HUGE_THRESHOLD { sys.prefer_huge_pages(at as usize, bytes) }
     at as usize
 }
 
 @internal
 pub fn unmap_memory(at: usize, bytes: usize) {
-    syscall(SYS_MUNMAP, at, bytes, 0, 0, 0, 0)
+    sys.unmap(at, bytes)
 }
 
 @internal
 pub fn remap_memory(at: usize, old: usize, new: usize) -> usize {
-    let moved = syscall(SYS_MREMAP, at, old, new, 1, 0, 0)
-    if moved < 0 && moved > -4096 { out_of_memory(new) }
-    if new >= HUGE_THRESHOLD { syscall(SYS_MADVISE, moved as usize, new, MADV_HUGEPAGE, 0, 0, 0) }
+    let moved = sys.move_mapping(at, old, new)
+    if sys.failed(moved) { out_of_memory(new) }
+    if new >= HUGE_THRESHOLD { sys.prefer_huge_pages(moved as usize, new) }
     moved as usize
 }
 
@@ -167,13 +146,25 @@ pub fn fail_name(name: str) {
     write_err("error: {name}\n")
 }
 
+fn wanted_processors() -> usize {
+    let block = env_block()
+    var i = 0usize
+    while block.add(i).load() != 0 {
+        if c_str(block.add(i).load()).strip_prefix("DREAM_CPUS=") is Some(count) {
+            return count.to_u32().or(0) as usize
+        }
+        i += 1
+    }
+    0
+}
+
 pub fn cpu_count() -> usize {
-    var mask = [0u64; 128]
-    let n = syscall(SYS_AFFINITY, 0, 1024, slice_ptr(mask).address(), 0, 0, 0)
-    if n <= 0 { return 1 }
-    var count = 0usize
-    for word in mask { count += word.count_ones() as usize }
-    if count == 0 { 1 } else { count }
+    if on_macos() {
+        let wanted = wanted_processors()
+        if wanted > 0 { wanted } else { sys.processors() }
+    } else {
+        sys.processors()
+    }
 }
 
 const TEST_WAITING: u8 = 0
@@ -195,31 +186,23 @@ fn test_worker(names: [str], run: fn(usize), next: ptr<usize>, status: ptr<u8>) 
 @lang("rt.run_tests")
 @internal
 pub fn run_tests(names: [str], run: fn(usize)) -> never {
-    let shared = syscall(
-        SYS_MMAP,
-        0,
-        4096 + names.len,
-        PROT_READ_WRITE,
-        MAP_SHARED_ANONYMOUS,
-        0xffff_ffff_ffff_ffff,
-        0
-    ) as usize
+    let shared = sys.map_shared(4096 + names.len) as usize
     let next = int_to_ptr<usize>(shared)
     let status = int_to_ptr<u8>(shared + 64)
     var workers = min(min(cpu_count(), names.len), 64)
     while workers > 0 {
-        let child = syscall(SYS_FORK, 0, 0, 0, 0, 0, 0)
+        let child = sys.fork()
         if child == 0 { test_worker(names, run, next, status) }
         workers -= 1
         if child < 0 { break }
     }
     loop {
         var code = 0i32
-        let child = syscall(SYS_WAIT4, 0xffff_ffff_ffff_ffff, addr_of(code).address(), 0, 0, 0, 0)
+        let child = sys.wait_for_child(0xffff_ffff_ffff_ffff, addr_of(code).address())
         if child == -4 { continue }
         if child < 0 { break }
         if code != 0 && atomic_load(next) < names.len {
-            if syscall(SYS_FORK, 0, 0, 0, 0, 0, 0) == 0 { test_worker(names, run, next, status) }
+            if sys.fork() == 0 { test_worker(names, run, next, status) }
         }
     }
     var failed = 0usize

@@ -42,7 +42,6 @@ impl Default for Options {
 }
 
 pub const STACK_NEED_PREFIX: &str = "stack_need.";
-pub const EXTERN_PREFIX: &str = "extern.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkError {

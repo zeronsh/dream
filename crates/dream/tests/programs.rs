@@ -328,7 +328,7 @@ fn emits(path: &Path) -> Verdict {
         let (mode, kind, name) = (words.next().unwrap(), words.next().unwrap(), words.next().unwrap_or(""));
         if built.as_ref().is_none_or(|b| b.0 != mode) {
             let output = scratch().join(format!("{}-{mode}", relative.replace('/', "-")));
-            let ran = compiler(&["build", relative, &format!("--{mode}"), "--no-cache", "--emit=ir,asm", "-o", output.to_str().unwrap()]);
+            let ran = compiler(&["build", relative, &format!("--{mode}"), "--target=x86_64-linux", "--no-cache", "--emit=ir,asm", "-o", output.to_str().unwrap()]);
             if ran.exit != 0 {
                 return Verdict::Failed(format!("{relative} {mode}: does not compile\n{}", ran.stderr));
             }

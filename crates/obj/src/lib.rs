@@ -4,6 +4,8 @@ use dream_base::Span;
 use dream_ir::{FuncId, Sym, TrapCode};
 pub use target::{Arch, Os, Target};
 
+pub const EXTERN_PREFIX: &str = "extern.";
+
 #[derive(Clone, Debug, Default)]
 pub struct Code {
     pub bytes: Vec<u8>,

@@ -1,7 +1,6 @@
-use std.intrinsics.{mul_wide, slice_ptr, syscall}
+use std.intrinsics.{mul_wide, slice_ptr}
 use std.option.Option
-
-const SYS_GETRANDOM: usize = 318
+use std.sys
 
 @lang("Rand")
 pub service Rand {
@@ -94,7 +93,7 @@ pub fn system_random(mut bytes: [u8]) {
     var at = slice_ptr(bytes).address()
     var left = bytes.len
     while left > 0 {
-        let n = syscall(SYS_GETRANDOM, at, left, 0, 0, 0, 0)
+        let n = sys.random(at, left)
         if n == -4 { continue }
         if n <= 0 { panic("the system has no random numbers") }
         at += n as usize

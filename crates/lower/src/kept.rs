@@ -137,6 +137,9 @@ impl Kept {
 
     fn of(&self, f: FuncId) -> &[Sym] {
         let i = f.0 as usize;
+        if i + 1 >= self.starts.len() {
+            return &[];
+        }
         &self.uses[self.starts[i] as usize..self.starts[i + 1] as usize]
     }
 

@@ -45,7 +45,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::TestEntry => fx.program_entry(true),
         Part::TestTable => fx.test_table(),
         Part::ConstEval(k) => fx.const_eval(key, k),
-        Part::Next => unreachable!(),
+        Part::Next | Part::Extern(..) => unreachable!(),
     }
     if fx.starts_over {
         return None;

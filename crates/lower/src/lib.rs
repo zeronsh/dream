@@ -25,6 +25,7 @@ pub use kept::Kept;
 use kept::Numbering;
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
+use dream_obj::Target;
 use dream_thir::{Bodies, DefId, ExprKind, FnFlavor, FnSig, Program};
 use entry::Compiled;
 
@@ -61,8 +62,8 @@ fn found(cx: &Cx) -> Vec<Diag> {
     diags
 }
 
-pub fn check(p: &Program, sources: &SourceMap) -> Vec<Diag> {
-    let cx = Cx::new(p, p, sources, Opts::default());
+pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
+    let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
     check_constants(&cx, p, sources);
     check_instances(&cx, p, sources);
     found(&cx)

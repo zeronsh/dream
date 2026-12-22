@@ -1,8 +1,9 @@
-use std.intrinsics.{addr_of_mut, atomic_load, atomic_store, int_to_ptr, ptr_set, slice_ptr, syscall}
+use std.intrinsics.{
+    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_macos, ptr_set, slice_ptr, syscall
+}
 use std.rt.unmap_memory
+use std.sys
 
-const SYS_CLOSE: usize = 3
-const SYS_MMAP: usize = 9
 const SYS_RING_SETUP: usize = 425
 const SYS_RING_ENTER: usize = 426
 
@@ -63,7 +64,7 @@ pub struct Ring {
 }
 
 fn map_queue(fd: usize, size: usize, offset: usize) -> usize {
-    let at = syscall(SYS_MMAP, 0, size, 3, SHARED_POPULATED, fd, offset)
+    let at = sys.linux(9, 0, size, 3, SHARED_POPULATED, fd, offset)
     if at < 0 && at > -4096 { 0 } else { at as usize }
 }
 
@@ -117,7 +118,7 @@ impl Ring {
     pub fn close(mut self) {
         if self.entries != 0 { unmap_memory(self.entries, self.entries_size) }
         if self.queues != 0 { unmap_memory(self.queues, self.queues_size) }
-        syscall(SYS_CLOSE, self.fd, 0, 0, 0, 0, 0)
+        sys.close(self.fd)
         self.entries = 0
         self.queues = 0
     }
@@ -190,26 +191,21 @@ impl Ring {
     }
 }
 
-fn numbers_of(request: Request) -> [usize; 7] {
-    let fd = request.fd as usize
-    let flags = request.flags as usize
-    match request.code {
-        RECEIVE => [45, fd, request.at, request.len, flags | 0x40, 0, 0]
-        SEND => [44, fd, request.at, request.len, flags | 0x40, 0, 0]
-        RECEIVE_MESSAGE => [47, fd, request.at, flags | 0x40, 0, 0, 0]
-        SEND_MESSAGE => [46, fd, request.at, flags | 0x40, 0, 0, 0]
-        ACCEPT => [288, fd, request.at, request.extra, flags, 0, 0]
-        CONNECT => [42, fd, request.at, request.extra, 0, 0, 0]
-        _ => panic("an operation without a system call")
-    }
-}
-
 impl Request {
     pub fn attempt(self) -> isize {
-        let n = numbers_of(self)
+        let fd = self.fd as usize
+        let flags = self.flags as usize
         loop {
-            let result = syscall(n[0], n[1], n[2], n[3], n[4], n[5], n[6])
-            if result != -4 { return result }
+            let result = match self.code {
+                RECEIVE => sys.receive_at_once(fd, self.at, self.len)
+                SEND => sys.send_at_once(fd, self.at, self.len, flags)
+                RECEIVE_MESSAGE => sys.receive_message_at_once(fd, self.at)
+                SEND_MESSAGE => sys.send_message_at_once(fd, self.at, flags)
+                ACCEPT => sys.accept_at_once(fd, self.at, self.extra, flags)
+                CONNECT => sys.connect_at_once(fd, self.at, self.extra)
+                _ => panic("an operation without a system call")
+            }
+            if result != sys.INTERRUPTED { return result }
         }
     }
     pub fn may_block(self) -> bool {
@@ -225,9 +221,9 @@ impl Request {
 
 test "operations come back with their owner and their result" {
     var ring = Ring {}
-    if !ring.open() { return }
+    if on_macos() || !ring.open() { return }
     var ends = [0i32; 2]
-    syscall(53, 1, 1, 0, addr_of_mut(mut ends).address(), 0, 0)
+    sys.socket_pair(addr_of_mut(mut ends).address())
     var into = [0u8; 8]
     ring.submit(
         Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 },
@@ -256,5 +252,5 @@ test "operations come back with their owner and their result" {
     }
     expect outcome == -125
     ring.close()
-    for fd in ends { syscall(SYS_CLOSE, fd as usize, 0, 0, 0, 0, 0) }
+    for fd in ends { sys.close(fd as usize) }
 }

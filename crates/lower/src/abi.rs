@@ -236,6 +236,10 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs)
         }
         Part::TestTable => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
+        Part::Extern(_, params) => {
+            let params: Vec<_> = (0..params).map(|_| (Mode::Read, Ty::USIZE, Role::Plain)).collect();
+            build(cx, Shape { params: &params, ret: Ty::ISIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() })
+        }
         Part::ConstEval(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),
     }
 }

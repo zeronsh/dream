@@ -3,6 +3,7 @@ use crate::layout::*;
 use crate::scan;
 use crate::ssa::*;
 use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, TrapCode, Type, UnOp as U, Value};
+use dream_obj::{Arch, Os};
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
@@ -244,6 +245,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.intrinsic(op, targs, &args, l, dst)
             }
             ExprKind::Block { stmts, tail } => self.block(stmts, tail, l, dst),
+            ExprKind::If { cond, then, els } if self.known(cond).is_some() => match self.known(cond) {
+                Some(true) => self.eval(then, dst),
+                _ if els.is_some() => self.eval(els, dst),
+                _ => Self::unit(),
+            },
             ExprKind::If { cond, then, els } => {
                 let d = self.error_dst(l, dst);
                 let end = self.b.join(Self::merge_args(l));
@@ -758,6 +764,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.goto(end, &[c]);
         }
         Place::Val(self.b.seal(end))
+    }
+    fn known(&self, e: ExprId) -> Option<bool> {
+        let op = match self.kind(e) {
+            ExprKind::Intrinsic { op, .. } => op,
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.cx.p.fns.get(&def)?.intrinsic?,
+            ExprKind::Unary(UnOp::Not, _, a) => return Some(!self.known(a)?),
+            _ => return None,
+        };
+        match op {
+            Intrinsic::OnMacos => Some(self.cx.opts.target.os == Os::MacOs),
+            Intrinsic::OnArm => Some(self.cx.opts.target.arch == Arch::A64),
+            _ => None,
+        }
     }
     pub fn cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
         if self.b.dead() {

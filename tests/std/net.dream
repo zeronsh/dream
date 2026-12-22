@@ -167,7 +167,7 @@ fn exercise_posts()
         expect into[..n] == text.bytes() && from == Net.bound_at(a)?
     }
     Net.send(a, [1; 200], to)?
-    expect try Net.receive(b, mut into) is Err(IoError.Other(90))
+    expect try Net.receive(b, mut into) is Err(MessageTooLong)
     Net.send(a, [], to)?
     expect Net.receive(b, mut into)?.0 == 0
     expect Io.within(millis(1), || Net.receive(b, mut into)?)? is None
@@ -214,8 +214,10 @@ fn open_files() -> usize
     needs Alloc
 {
     provide Fs = OsFs {}
-    let names = Fs.entries("/proc/self/fd") else { return 0 }
-    names.len
+    for folder in ["/proc/self/fd", "/dev/fd"] {
+        if try Fs.entries(folder) is Ok(names) { return names.len }
+    }
+    panic("no list of open files")
 }
 
 test "the network of the system over its queue of operations" {

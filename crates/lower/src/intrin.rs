@@ -3,6 +3,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
+use dream_obj::{Arch, Os};
 use dream_sema::resolve;
 use dream_thir::Intrinsic as I;
 use dream_thir::*;
@@ -88,6 +89,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 };
             }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
+            I::CCall => return self.call_c(args, l),
             I::BlackBox if !l.ssa || l.n() != 1 => {
                 let p = self.eval(args[0], dst);
                 let p = self.settle(p, l);
@@ -324,6 +326,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let list = self.b.f.vals.extend(v.iter().copied());
                 self.b.ins(Inst::Syscall(list))
             }
+            I::OnMacos | I::OnArm => {
+                let target = self.cx.opts.target;
+                let is = if op == I::OnMacos { target.os == Os::MacOs } else { target.arch == Arch::A64 };
+                self.b.iconst(Type::B1, is as i64)
+            }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::EntryStack => {
                 let t = self.b.ins(Inst::ThreadPtr);
@@ -375,7 +382,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::FnAddr | I::StackNeed => unreachable!(),
+            I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
         };
         one(r)
     }
@@ -457,6 +464,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         r
     }
 
+    fn call_c(&mut self, args: &[ExprId], l: Lay) -> Place {
+        const IN_REGISTERS: usize = 8;
+        const VARIADIC: [(&str, usize); 4] = [("open", 2), ("openat", 3), ("fcntl", 2), ("ioctl", 2)];
+        let ExprKind::Str(name) = self.kind(args[0]) else {
+            self.unsupported("a C function whose name is not written out");
+            return self.dead_place(l);
+        };
+        let mut given: Vec<Value> = args[1..].iter().map(|a| self.value(*a)[0]).collect();
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        if let Some((_, fixed)) = VARIADIC.iter().find(|v| v.0 == name.as_str()) {
+            let none = self.b.i64(0);
+            given.splice(*fixed..*fixed, std::iter::repeat_n(none, IN_REGISTERS - fixed));
+        }
+        let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Extern(name, given.len() as u8), args: &[] });
+        Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), &given, &[Type::I64])))
+    }
     fn code_address(&mut self, op: Intrinsic, f: ExprId, l: Lay) -> Place {
         if let ExprKind::FnItem(def, args) = self.kind(f) {
             let args = self.mono_list(args);

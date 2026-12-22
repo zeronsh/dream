@@ -1,0 +1,940 @@
+use std.intrinsics.{
+    addr_of_mut, c_call, call_addr, int_to_ptr, on_arm, on_macos, ptr_set, slice_ptr, syscall,
+    thread_ptr
+}
+
+pub const INTERRUPTED: isize = -4
+pub const BROKEN_PIPE: isize = -32
+pub const READABLE: u32 = 1
+pub const WRITABLE: u32 = 2
+pub const FINISHED: u32 = 8
+pub const EVENTS_BYTES: usize = 3072
+pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
+
+const HERE: usize = 0xffff_ffff_ffff_ff9c
+const HERE_ON_MACOS: usize = 0xffff_ffff_ffff_fffe
+const NO_FILE: usize = 0xffff_ffff_ffff_ffff
+const READ_WRITE: usize = 3
+const NOT_PERMITTED: isize = -1
+const IS_A_FOLDER: isize = -21
+
+fn number_on_arm(number: usize) -> usize {
+    match number {
+        0 => 63
+        1 => 64
+        3 => 57
+        5 => 80
+        8 => 62
+        9 => 222
+        10 => 226
+        11 => 215
+        14 => 135
+        25 => 216
+        28 => 233
+        35 => 101
+        39 => 172
+        41 => 198
+        42 => 203
+        44 => 206
+        45 => 207
+        46 => 211
+        47 => 212
+        48 => 210
+        49 => 200
+        50 => 201
+        51 => 204
+        52 => 205
+        53 => 199
+        54 => 208
+        55 => 209
+        59 => 221
+        60 => 93
+        61 => 260
+        72 => 25
+        74 => 82
+        79 => 17
+        80 => 49
+        128 => 137
+        131 => 132
+        202 => 98
+        204 => 123
+        217 => 61
+        228 => 113
+        231 => 94
+        233 => 21
+        257 => 56
+        262 => 79
+        288 => 242
+        291 => 20
+        293 => 59
+        318 => 278
+        _ => number
+    }
+}
+
+@inline
+pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize {
+    if on_arm() {
+        syscall(number_on_arm(number), a, b, c, d, e, f)
+    } else {
+        syscall(number, a, b, c, d, e, f)
+    }
+}
+
+fn last_error() -> isize {
+    int_to_ptr<i32>(c_call("__error", 0, 0, 0, 0, 0, 0) as usize).load() as isize
+}
+
+fn long(result: isize) -> isize {
+    if result == -1 { -last_error() } else { result }
+}
+
+fn short(result: isize) -> isize {
+    let small = result as i32
+    if small == -1 { -last_error() } else { small as isize }
+}
+
+fn plain(error: isize) -> isize {
+    -(error as i32 as isize)
+}
+
+@inline
+pub fn again() -> isize {
+    if on_macos() { -35 } else { -11 }
+}
+
+@inline
+pub fn in_progress() -> isize {
+    if on_macos() { -36 } else { -115 }
+}
+
+@inline
+pub fn cancelled() -> isize {
+    if on_macos() { -89 } else { -125 }
+}
+
+@inline
+pub fn timed_out() -> isize {
+    if on_macos() { -60 } else { -110 }
+}
+
+@inline
+pub fn aborted() -> isize {
+    if on_macos() { -53 } else { -103 }
+}
+
+@inline
+pub fn guard_bytes() -> usize {
+    if on_arm() { 65536 } else { 4096 }
+}
+
+@inline
+pub fn patience() -> u64 {
+    if on_arm() { 2400 } else { 300_000 }
+}
+
+@inline
+pub fn end_process(code: usize) -> isize {
+    if on_macos() {
+        c_call("_exit", code, 0, 0, 0, 0, 0)
+    } else {
+        linux(231, code, 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn read(fd: usize, at: usize, len: usize) -> isize {
+    if on_macos() {
+        long(c_call("read", fd, at, len, 0, 0, 0))
+    } else {
+        linux(0, fd, at, len, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn write(fd: usize, at: usize, len: usize) -> isize {
+    if on_macos() {
+        long(c_call("write", fd, at, len, 0, 0, 0))
+    } else {
+        linux(1, fd, at, len, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn close(fd: usize) -> isize {
+    if on_macos() {
+        short(c_call("close", fd, 0, 0, 0, 0, 0))
+    } else {
+        linux(3, fd, 0, 0, 0, 0, 0)
+    }
+}
+
+fn map(bytes: usize, protection: usize, here: usize, there: usize, fd: usize) -> isize {
+    if on_macos() {
+        long(c_call("mmap", 0, bytes, protection, there, fd, 0))
+    } else {
+        linux(9, 0, bytes, protection, here, fd, 0)
+    }
+}
+
+@inline
+pub fn failed(address: isize) -> bool {
+    address < 0 && address > -4096
+}
+
+@inline
+pub fn map_private(bytes: usize) -> isize {
+    map(bytes, READ_WRITE, 0x22, 0x1002, NO_FILE)
+}
+
+@inline
+pub fn map_shared(bytes: usize) -> isize {
+    map(bytes, READ_WRITE, 0x21, 0x1001, NO_FILE)
+}
+
+@inline
+pub fn map_reserved(bytes: usize) -> isize {
+    map(bytes, READ_WRITE, 0x4022, 0x1042, NO_FILE)
+}
+
+@inline
+pub fn map_file(fd: usize, len: usize) -> isize {
+    map(len, 1, 2, 2, fd)
+}
+
+@inline
+pub fn unmap(at: usize, bytes: usize) -> isize {
+    if on_macos() {
+        short(c_call("munmap", at, bytes, 0, 0, 0, 0))
+    } else {
+        linux(11, at, bytes, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn forbid(at: usize, bytes: usize) -> isize {
+    if on_macos() {
+        short(c_call("mprotect", at, bytes, 0, 0, 0, 0))
+    } else {
+        linux(10, at, bytes, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn prefer_huge_pages(at: usize, bytes: usize) {
+    if !on_macos() { linux(28, at, bytes, 14, 0, 0, 0) }
+}
+
+@inline
+pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
+    if on_macos() { move_by_copying(at, old, new) } else { linux(25, at, old, new, 1, 0, 0) }
+}
+
+fn move_by_copying(at: usize, old: usize, new: usize) -> isize {
+    let page = 16384usize
+    let (old_end, new_end) = ((old + page - 1) & ~(page - 1), (new + page - 1) & ~(page - 1))
+    if new_end <= old_end {
+        if new_end < old_end { unmap(at + new_end, old_end - new_end) }
+        return at as isize
+    }
+    let more = new_end - old_end
+    let behind = long(c_call("mmap", at + old_end, more, READ_WRITE, 0x1002, NO_FILE, 0))
+    if behind == (at + old_end) as isize { return at as isize }
+    if !failed(behind) { unmap(behind as usize, more) }
+    let fresh = map_private(new)
+    if failed(fresh) { return fresh }
+    int_to_ptr<u8>(fresh as usize).copy_from(int_to_ptr<u8>(at), old)
+    unmap(at, old)
+    fresh
+}
+
+@inline
+pub fn fork() -> isize {
+    if on_macos() {
+        short(c_call("fork", 0, 0, 0, 0, 0, 0))
+    } else if on_arm() {
+        syscall(220, 17, 0, 0, 0, 0, 0)
+    } else {
+        syscall(57, 0, 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn wait_for_child(child: usize, status: usize) -> isize {
+    if on_macos() {
+        short(c_call("wait4", child, status, 0, 0, 0, 0))
+    } else {
+        linux(61, child, status, 0, 0, 0, 0)
+    }
+}
+
+pub fn processors() -> usize {
+    if on_macos() { return max(short(c_call("sysconf", 58, 0, 0, 0, 0, 0)), 1) as usize }
+    var mask = [0u64; 128]
+    let n = linux(204, 0, 1024, slice_ptr(mask).address(), 0, 0, 0)
+    if n <= 0 { return 1 }
+    var count = 0usize
+    for word in mask { count += word.count_ones() as usize }
+    if count == 0 { 1 } else { count }
+}
+
+pub fn wait_on(at: usize, expected: u32) {
+    if on_macos() {
+        c_call("os_sync_wait_on_address", at, expected as usize, 4, 0, 0, 0)
+    } else {
+        linux(202, at, 128, expected as usize, 0, 0, 0)
+    }
+}
+
+pub fn wake(at: usize, count: usize) {
+    if on_macos() {
+        if count == 1 {
+            c_call("os_sync_wake_by_address_any", at, 4, 0, 0, 0, 0)
+        } else {
+            c_call("os_sync_wake_by_address_all", at, 4, 0, 0, 0, 0)
+        }
+    } else {
+        linux(202, at, 129, count, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn random(at: usize, len: usize) -> isize {
+    if on_macos() {
+        let n = min(len, 256)
+        let result = short(c_call("getentropy", at, n, 0, 0, 0, 0))
+        if result < 0 { result } else { n as isize }
+    } else {
+        linux(318, at, len, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn clock(steady: bool) -> [i64; 2] {
+    var parts = [0i64; 2]
+    if on_macos() {
+        let nanos = c_call("clock_gettime_nsec_np", if steady { 8 } else { 0 }, 0, 0, 0, 0, 0)
+        parts = [(nanos / 1_000_000_000) as i64, (nanos % 1_000_000_000) as i64]
+    } else {
+        linux(228, if steady { 1 } else { 0 }, addr_of_mut(mut parts).address(), 0, 0, 0, 0)
+    }
+    parts
+}
+
+@inline
+pub fn sleep(wait: usize, left: usize) -> isize {
+    if on_macos() {
+        short(c_call("nanosleep", wait, left, 0, 0, 0, 0))
+    } else {
+        linux(35, wait, left, 0, 0, 0, 0)
+    }
+}
+
+pub fn set_signal_stack(at: usize, bytes: usize) {
+    if on_macos() {
+        let given = [at, bytes, 0]
+        c_call("sigaltstack", slice_ptr(given).address(), 0, 0, 0, 0, 0)
+    } else {
+        let given = [at, 0, bytes]
+        linux(131, slice_ptr(given).address(), 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn end_thread() -> usize {
+    if on_macos() { 0 } else { linux(60, 0, 0, 0, 0, 0, 0) as usize }
+}
+
+pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool {
+    let starter = thread_ptr().add(13).load()
+    let words = int_to_ptr<usize>(block)
+    if on_macos() {
+        let request = words.add(18)
+        request.store(block)
+        request.add(1).store(code)
+        request.add(2).store(arg)
+        var attributes = [0usize; 8]
+        let about = addr_of_mut(mut attributes).address()
+        var id = [0usize]
+        c_call("pthread_attr_init", about, 0, 0, 0, 0, 0)
+        c_call("pthread_attr_setstack", about, stack, block - stack, 0, 0, 0)
+        c_call("pthread_attr_setdetachstate", about, 2, 0, 0, 0, 0)
+        let result = c_call(
+            "pthread_create",
+            addr_of_mut(mut id).address(),
+            about,
+            starter,
+            request.address(),
+            0,
+            0
+        )
+        c_call("pthread_attr_destroy", about, 0, 0, 0, 0, 0)
+        result as i32 == 0
+    } else {
+        let top = int_to_ptr<usize>(block - 64)
+        top.store(code)
+        top.add(1).store(arg)
+        words.add(17).store(1)
+        let request = [top.address(), block, words.add(17).address()]
+        call_addr(starter, slice_ptr(request).address()) as isize > 0
+    }
+}
+
+@inline
+pub fn open(path: usize, x64: usize, arm: usize, macos: usize, permissions: usize) -> isize {
+    if on_macos() {
+        short(c_call("openat", HERE_ON_MACOS, path, macos, permissions, 0, 0))
+    } else {
+        linux(257, HERE, path, if on_arm() { arm } else { x64 }, permissions, 0, 0)
+    }
+}
+
+@inline
+pub fn seek(fd: usize, position: usize) -> isize {
+    if on_macos() {
+        long(c_call("lseek", fd, position, 0, 0, 0, 0))
+    } else {
+        linux(8, fd, position, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn sync(fd: usize) -> isize {
+    if on_macos() {
+        if c_call("fcntl", fd, 51, 0, 0, 0, 0) as i32 != -1 { return 0 }
+        short(c_call("fsync", fd, 0, 0, 0, 0, 0))
+    } else {
+        linux(74, fd, 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn describe_file(fd: usize, into: usize) -> isize {
+    if on_macos() {
+        short(c_call("fstat", fd, into, 0, 0, 0, 0))
+    } else {
+        linux(5, fd, into, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn describe_path(path: usize, into: usize) -> isize {
+    if on_macos() {
+        short(c_call("stat", path, into, 0, 0, 0, 0))
+    } else {
+        linux(262, HERE, path, into, 0, 0, 0)
+    }
+}
+
+fn is_folder(path: usize) -> bool {
+    var stat = [0u64; 18]
+    let into = addr_of_mut(mut stat)
+    describe_entry(HERE_ON_MACOS, path, into.address()) == 0 && mode_of(into.load()) >> 12 == 4
+}
+
+@inline
+pub fn describe_entry(folder: usize, name: usize, into: usize) -> isize {
+    if on_macos() {
+        short(c_call("fstatat", folder, name, into, 0x20, 0, 0))
+    } else {
+        linux(262, folder, name, into, 0x100, 0, 0)
+    }
+}
+
+@inline
+pub fn mode_of(stat: [u64; 18]) -> u32 {
+    if on_macos() {
+        (stat[0] >> 32) as u32 & 0xffff
+    } else if on_arm() {
+        stat[2] as u32
+    } else {
+        stat[3] as u32
+    }
+}
+
+@inline
+pub fn size_of_file(stat: [u64; 18]) -> u64 {
+    if on_macos() { stat[12] } else { stat[6] }
+}
+
+@inline
+pub fn modified_at(stat: [u64; 18]) -> (i64, u32) {
+    if on_macos() {
+        (stat[6] as i64, stat[7] as u32)
+    } else {
+        (stat[11] as i64, stat[12] as u32)
+    }
+}
+
+@inline
+pub fn remove(path: usize) -> isize {
+    if on_macos() {
+        let result = short(c_call("unlink", path, 0, 0, 0, 0, 0))
+        if result == NOT_PERMITTED && is_folder(path) { IS_A_FOLDER } else { result }
+    } else if on_arm() {
+        syscall(35, HERE, path, 0, 0, 0, 0)
+    } else {
+        syscall(87, path, 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn rename(from: usize, to: usize) -> isize {
+    if on_macos() {
+        short(c_call("rename", from, to, 0, 0, 0, 0))
+    } else if on_arm() {
+        syscall(38, HERE, from, HERE, to, 0, 0)
+    } else {
+        syscall(82, from, to, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn create_folder(path: usize) -> isize {
+    if on_macos() {
+        short(c_call("mkdir", path, 0o777, 0, 0, 0, 0))
+    } else if on_arm() {
+        syscall(34, HERE, path, 0o777, 0, 0, 0)
+    } else {
+        syscall(83, path, 0o777, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn remove_folder(path: usize) -> isize {
+    if on_macos() {
+        short(c_call("rmdir", path, 0, 0, 0, 0, 0))
+    } else if on_arm() {
+        syscall(35, HERE, path, 0x200, 0, 0, 0)
+    } else {
+        syscall(84, path, 0, 0, 0, 0, 0)
+    }
+}
+
+pub fn open_listing(fd: usize) -> isize {
+    let listing = c_call("fdopendir", fd, 0, 0, 0, 0, 0)
+    if listing == 0 { -last_error() } else { listing }
+}
+
+pub fn next_in_listing(listing: usize) -> isize {
+    let error = int_to_ptr<i32>(c_call("__error", 0, 0, 0, 0, 0, 0) as usize)
+    error.store(0)
+    let entry = c_call("readdir", listing, 0, 0, 0, 0, 0)
+    if entry == 0 { -(error.load() as isize) } else { entry }
+}
+
+pub fn close_listing(listing: usize) {
+    c_call("closedir", listing, 0, 0, 0, 0, 0)
+}
+
+@inline
+pub fn process_id() -> u32 {
+    if on_macos() {
+        c_call("getpid", 0, 0, 0, 0, 0, 0) as u32
+    } else {
+        linux(39, 0, 0, 0, 0, 0, 0) as u32
+    }
+}
+
+@inline
+pub fn current_folder(into: usize, len: usize) -> isize {
+    if on_macos() {
+        if c_call("getcwd", into, len, 0, 0, 0, 0) == 0 { return -last_error() }
+        c_call("strlen", into, 0, 0, 0, 0, 0) + 1
+    } else {
+        linux(79, into, len, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn enter_folder(path: usize) -> isize {
+    if on_macos() {
+        short(c_call("chdir", path, 0, 0, 0, 0, 0))
+    } else {
+        linux(80, path, 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn open_pipe(ends: ptr<i32>) -> isize {
+    if on_macos() {
+        let result = short(c_call("pipe", ends.address(), 0, 0, 0, 0, 0))
+        if result < 0 { return result }
+        for i in 0..2usize { close_on_exec(ends.add(i).load() as usize) }
+        c_call("fcntl", ends.add(1).load() as usize, 73, 1, 0, 0, 0)
+        0
+    } else {
+        linux(293, ends.address(), 0o2000000, 0, 0, 0, 0)
+    }
+}
+
+fn close_on_exec(fd: usize) {
+    c_call("fcntl", fd, 2, 1, 0, 0, 0)
+}
+
+@inline
+pub fn never_block(fd: usize, others: usize) -> isize {
+    if on_macos() {
+        short(c_call("fcntl", fd, 4, 4, 0, 0, 0))
+    } else {
+        linux(72, fd, 4, 0o4000 | others, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn wait_for_files(watched: usize, count: usize) -> isize {
+    if on_macos() {
+        short(c_call("poll", watched, count, 0xffff_ffff_ffff_ffff, 0, 0, 0))
+    } else if on_arm() {
+        syscall(73, watched, count, 0, 0, 0, 0)
+    } else {
+        syscall(7, watched, count, 0xffff_ffff_ffff_ffff, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn duplicate(from: usize, to: usize) -> isize {
+    if on_arm() { syscall(24, from, to, 0, 0, 0, 0) } else { syscall(33, from, to, 0, 0, 0, 0) }
+}
+
+@inline
+pub fn execute(program: usize, words: usize, environment: usize) -> isize {
+    linux(59, program, words, environment, 0, 0, 0)
+}
+
+@inline
+pub fn end_child() -> isize {
+    linux(60, 127, 0, 0, 0, 0, 0)
+}
+
+pub struct Spawning {
+    actions: [usize; 1]
+    attributes: [usize; 1]
+}
+
+impl Spawning {
+    pub fn new(input: usize, out: usize, err: usize) -> Spawning {
+        const ONLY_GIVEN_FILES: usize = 0x4000
+        var s = Spawning { actions: [0], attributes: [0] }
+        let (actions, attributes) = (
+            addr_of_mut(mut s.actions).address(),
+            addr_of_mut(mut s.attributes).address()
+        )
+        c_call("posix_spawn_file_actions_init", actions, 0, 0, 0, 0, 0)
+        c_call("posix_spawn_file_actions_adddup2", actions, input, 0, 0, 0, 0)
+        c_call("posix_spawn_file_actions_adddup2", actions, out, 1, 0, 0, 0)
+        c_call("posix_spawn_file_actions_adddup2", actions, err, 2, 0, 0, 0)
+        c_call("posix_spawnattr_init", attributes, 0, 0, 0, 0, 0)
+        c_call("posix_spawnattr_setflags", attributes, ONLY_GIVEN_FILES, 0, 0, 0, 0)
+        s
+    }
+    pub fn start(self, program: usize, words: usize, environment: usize) -> isize {
+        var child = [0i32; 2]
+        let error = c_call(
+            "posix_spawn",
+            addr_of_mut(mut child).address(),
+            program,
+            slice_ptr(self.actions).address(),
+            slice_ptr(self.attributes).address(),
+            words,
+            environment
+        )
+        if error as i32 == 0 { child[0] as isize } else { plain(error) }
+    }
+    pub fn end(mut self) {
+        c_call(
+            "posix_spawn_file_actions_destroy",
+            addr_of_mut(mut self.actions).address(),
+            0,
+            0,
+            0,
+            0,
+            0
+        )
+        c_call("posix_spawnattr_destroy", addr_of_mut(mut self.attributes).address(), 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn create_events() -> isize {
+    if on_macos() {
+        let fd = short(c_call("kqueue", 0, 0, 0, 0, 0, 0))
+        if fd >= 0 { close_on_exec(fd as usize) }
+        fd
+    } else {
+        linux(291, 0o2000000, 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn watch_file(events: usize, fd: usize) -> isize {
+    if on_macos() {
+        const ADDED_ONCE_PER_CHANGE: usize = 0x21
+        let changes = [
+            fd,
+            0xffff | ADDED_ONCE_PER_CHANGE << 16,
+            0,
+            0,
+            fd,
+            0xfffe | ADDED_ONCE_PER_CHANGE << 16,
+            0,
+            0
+        ]
+        short(c_call("kevent", events, slice_ptr(changes).address(), 2, 0, 0, 0))
+    } else if on_arm() {
+        let event = [0x8000_2005u64, fd as u32 as u64]
+        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
+    } else {
+        let event = [(fd as u32 as u64) << 32 | 0x8000_2005, 0]
+        syscall(233, events, 1, fd, slice_ptr(event).address(), 0, 0)
+    }
+}
+
+@inline
+pub fn wait_for_events(events: usize, into: usize, limit: u64) -> isize {
+    let longest = if on_macos() { 86400u64 } else { FOREVER }
+    let timeout = [min(limit / 1_000_000_000, longest), limit % 1_000_000_000]
+    let bound = if limit == FOREVER { 0 } else { slice_ptr(timeout).address() }
+    if on_macos() {
+        short(c_call("kevent", events, 0, 0, into, EVENTS_BYTES / 32, bound))
+    } else {
+        syscall(
+            441,
+            events,
+            into,
+            if on_arm() { EVENTS_BYTES / 16 } else { EVENTS_BYTES / 12 },
+            bound,
+            0,
+            0
+        )
+    }
+}
+
+@inline
+pub fn event_at(base: usize, i: usize) -> (usize, u32) {
+    if on_macos() {
+        let at = base + i * 32
+        let filter = int_to_ptr<u32>(at + 8).load()
+        let ended = if filter >> 31 != 0 { FINISHED } else { 0 }
+        (int_to_ptr<usize>(at).load(), if filter & 1 != 0 { READABLE | ended } else { WRITABLE })
+    } else {
+        let (stride, number) = if on_arm() { (16usize, 8usize) } else { (12, 4) }
+        let kinds = int_to_ptr<u32>(base + i * stride).load()
+        let ended = if kinds & 0x2018 != 0 { FINISHED } else { 0 }
+        let reads = if kinds & 0x2019 != 0 { READABLE | ended } else { 0 }
+        let writes = if kinds & 0x1c != 0 { WRITABLE } else { 0 }
+        (int_to_ptr<u32>(base + i * stride + number).load() as usize, reads | writes)
+    }
+}
+
+@inline
+pub fn is_ipv4(first: u64) -> bool {
+    if on_macos() { (first >> 8) as u8 == 2 } else { first as u16 == 2 }
+}
+
+@inline
+pub fn name_start(v4: bool) -> u64 {
+    if on_macos() {
+        if v4 { 0x0210 } else { 0x1e1c }
+    } else {
+        if v4 { 2 } else { 10 }
+    }
+}
+
+@inline
+pub fn create_socket(v4: bool, kind: usize) -> isize {
+    if on_macos() {
+        let fd = short(c_call("socket", if v4 { 2 } else { 30 }, kind, 0, 0, 0, 0))
+        if fd >= 0 { prepare_socket(fd as usize) }
+        fd
+    } else {
+        linux(41, if v4 { 2 } else { 10 }, 0o2000000 | kind, 0, 0, 0, 0)
+    }
+}
+
+fn prepare_socket(fd: usize) {
+    close_on_exec(fd)
+    let on = [1u32]
+    c_call("setsockopt", fd, 0xffff, 0x1022, slice_ptr(on).address(), 4, 0)
+}
+
+pub enum Choice {
+    ReuseAddress
+    ReusePort
+    NoDelay
+}
+
+@inline
+pub fn choose(fd: usize, choice: Choice) {
+    let on = [1u32]
+    let at = slice_ptr(on).address()
+    if on_macos() {
+        let (level, option) = match choice {
+            ReuseAddress => (0xffffusize, 4usize)
+            ReusePort => (0xffff, 0x200)
+            NoDelay => (6, 1)
+        }
+        c_call("setsockopt", fd, level, option, at, 4, 0)
+    } else {
+        let (level, option) = match choice {
+            ReuseAddress => (1usize, 2usize)
+            ReusePort => (1, 15)
+            NoDelay => (6, 1)
+        }
+        linux(54, fd, level, option, at, 4, 0)
+    }
+}
+
+@inline
+pub fn problem_of_socket(fd: usize, at: usize) -> isize {
+    if on_macos() {
+        short(c_call("getsockopt", fd, 0xffff, 0x1007, at, at + 4, 0))
+    } else {
+        linux(55, fd, 1, 4, at, at + 4, 0)
+    }
+}
+
+@inline
+pub fn bind(fd: usize, name: usize, len: usize) -> isize {
+    if on_macos() {
+        short(c_call("bind", fd, name, len, 0, 0, 0))
+    } else {
+        linux(49, fd, name, len, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn listen(fd: usize) -> isize {
+    if on_macos() {
+        short(c_call("listen", fd, 4096, 0, 0, 0, 0))
+    } else {
+        linux(50, fd, 4096, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn finish_sending(fd: usize) -> isize {
+    if on_macos() {
+        short(c_call("shutdown", fd, 1, 0, 0, 0, 0))
+    } else {
+        linux(48, fd, 1, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn name_of_socket(fd: usize, far: bool, into: usize, len: usize) -> isize {
+    if on_macos() {
+        if far {
+            short(c_call("getpeername", fd, into, len, 0, 0, 0))
+        } else {
+            short(c_call("getsockname", fd, into, len, 0, 0, 0))
+        }
+    } else {
+        linux(if far { 52 } else { 51 }, fd, into, len, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn socket_pair(ends: usize) -> isize {
+    if on_macos() {
+        short(c_call("socketpair", 1, 1, 0, ends, 0, 0))
+    } else {
+        linux(53, 1, 1, 0, ends, 0, 0)
+    }
+}
+
+@inline
+pub fn receive_at_once(fd: usize, at: usize, len: usize) -> isize {
+    if on_macos() {
+        long(c_call("recv", fd, at, len, 0x80, 0, 0))
+    } else {
+        linux(45, fd, at, len, 0x40, 0, 0)
+    }
+}
+
+@inline
+pub fn send_at_once(fd: usize, at: usize, len: usize, flags: usize) -> isize {
+    if on_macos() {
+        long(c_call("send", fd, at, len, 0x80, 0, 0))
+    } else {
+        linux(44, fd, at, len, flags | 0x40, 0, 0)
+    }
+}
+
+@inline
+pub fn receive_message_at_once(fd: usize, message: usize) -> isize {
+    if on_macos() {
+        long(c_call("recvmsg", fd, message, 0x80, 0, 0, 0))
+    } else {
+        linux(47, fd, message, 0x40, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn send_message_at_once(fd: usize, message: usize, flags: usize) -> isize {
+    if on_macos() {
+        long(c_call("sendmsg", fd, message, 0x80, 0, 0, 0))
+    } else {
+        linux(46, fd, message, flags | 0x40, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn was_cut_off(message: ptr<u64>) -> bool {
+    if on_macos() {
+        message.add(5).load() >> 32 & 0x10 != 0
+    } else {
+        message.add(6).load() & 0x20 != 0
+    }
+}
+
+@inline
+pub fn accept_at_once(fd: usize, name: usize, len: usize, flags: usize) -> isize {
+    if on_macos() {
+        let accepted = short(c_call("accept", fd, name, len, 0, 0, 0))
+        if accepted >= 0 { prepare_socket(accepted as usize) }
+        accepted
+    } else {
+        linux(288, fd, name, len, flags, 0, 0)
+    }
+}
+
+@inline
+pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
+    if on_macos() {
+        short(c_call("connect", fd, name, len, 0, 0, 0))
+    } else {
+        linux(42, fd, name, len, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn prepare_stack(top: usize, code: usize) -> usize {
+    if on_arm() {
+        let image = int_to_ptr<usize>(top - 160)
+        ptr_set(image.cast<u8>(), 0, 160)
+        image.add(1).store(code)
+        image.address()
+    } else {
+        let image = int_to_ptr<usize>(top - 64)
+        for i in 0..6usize { image.add(i).store(0) }
+        image.add(6).store(code)
+        image.address()
+    }
+}
+
+test "events are waited for with any limit" {
+    var ends = [0u64]
+    let at = addr_of_mut(mut ends).address()
+    expect socket_pair(at) == 0
+    let (near, far) = (ends[0] as u32 as usize, (ends[0] >> 32) as usize)
+    let events = create_events()
+    expect events >= 0 && watch_file(events as usize, near) == 0
+    var found = [0u64; 384]
+    let into = addr_of_mut(mut found).address()
+    for limit in [0u64, 1, 86_400_000_000_001, FOREVER - 1, FOREVER] {
+        expect write(far, at, 8) == 8
+        expect wait_for_events(events as usize, into, limit) > 0 && event_at(into, 0).0 == near
+    }
+    for fd in [near, far, events as usize] { expect close(fd) == 0 }
+}

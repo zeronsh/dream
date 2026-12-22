@@ -1,45 +1,25 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, cycle_count, fn_addr, int_to_ptr, publish, size_of, slice_ptr,
-    stack_need, switch_stack, syscall, thread_ptr
+    on_arm, on_macos, stack_need, switch_stack, thread_ptr
 }
 use std.os.IoError
 use std.ring.{FOREVER, POLL, Request, Ring, SEND}
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
 use std.sync.Confined
+use std.sys
 use std.time.{Duration, Instant, seconds}
-
-const SYS_CLOSE: usize = 3
-const SYS_MMAP: usize = 9
-const SYS_MPROTECT: usize = 10
-const SYS_POLL: usize = 7
-const SYS_GETSOCKOPT: usize = 55
-const SYS_FCNTL: usize = 72
-const SYS_CLOCK_GETTIME: usize = 228
-const SYS_EPOLL_CTL: usize = 233
-const SYS_EPOLL_CREATE: usize = 291
-const SYS_EPOLL_PWAIT2: usize = 441
 
 const CURRENT_WORD: usize = 3
 const LOOP_WORD: usize = 4
-const NO_RESERVE: usize = 0x4022
 const UNKNOWN_STACK: usize = 1048576
 const HIGHEST_FD: usize = 1048576
-const EVENTS: usize = 256
-const READ_READY: u32 = 1
-const WRITE_READY: u32 = 2
+const READ_READY: u32 = sys.READABLE
+const WRITE_READY: u32 = sys.WRITABLE
 const REGISTERED: u32 = 4
-const ENDED: u32 = 8
+const ENDED: u32 = sys.FINISHED
 const NEVER_BLOCKS: u32 = 16
-const EPOLL_END: u32 = 0x2018
-const PATIENCE: u64 = 300_000
 const LONGEST_STREAK: u32 = 32
 const LARGEST_KEPT: usize = 1048576
-const HEADER: usize = 4096
-const AGAIN: isize = -11
-const IN_PROGRESS: isize = -115
-const CANCELLED: isize = -125
-const EPOLL_READ: u32 = 0x2019
-const EPOLL_WRITE: u32 = 0x1c
 
 pub enum Cancelled {
     Cancelled
@@ -121,7 +101,7 @@ pub struct Loop {
     timers: usize = 0
     watches: usize = 0
     watching: usize = 0
-    epoll: usize = 0
+    events: usize = 0
     driver: Driver = Undecided
     prefers_epoll: bool = false
     ring: Ring = Ring {}
@@ -220,14 +200,13 @@ fn meld(a: usize, b: usize) -> usize {
 }
 
 fn now_nanos() -> u64 {
-    var parts = [0u64; 2]
-    syscall(SYS_CLOCK_GETTIME, 1, addr_of_mut(mut parts).address(), 0, 0, 0, 0)
-    parts[0] * 1_000_000_000 + parts[1]
+    let parts = sys.clock(true)
+    parts[0] as u64 * 1_000_000_000 + parts[1] as u64
 }
 
 fn reserve(bytes: usize) -> usize {
-    let at = syscall(SYS_MMAP, 0, bytes, 3, NO_RESERVE, 0xffff_ffff_ffff_ffff, 0)
-    if at < 0 && at > -4096 { panic("cannot reserve memory for a task") }
+    let at = sys.map_reserved(bytes)
+    if sys.failed(at) { panic("cannot reserve memory for a task") }
     at as usize
 }
 
@@ -238,7 +217,7 @@ impl Loop {
     fn soon(mut self) -> u64 {
         if self.is_virtual { return self.virtual_nanos }
         let cycles = cycle_count()
-        if cycles -% self.clock_cycles > PATIENCE {
+        if cycles -% self.clock_cycles > sys.patience() {
             self.clock = now_nanos()
             self.clock_cycles = cycles
         }
@@ -319,7 +298,7 @@ impl Loop {
     }
     fn glance(mut self) {
         let cycles = cycle_count()
-        if cycles -% self.looked_at <= PATIENCE { return }
+        if cycles -% self.looked_at <= sys.patience() { return }
         self.looked_at = cycles
         if self.watching > 0 { self.look(0) }
         self.expire()
@@ -327,7 +306,7 @@ impl Loop {
     @inline
     fn has_run_for_long(mut self) -> bool {
         let cycles = cycle_count()
-        let long = self.is_virtual || cycles -% self.looked_at > PATIENCE
+        let long = self.is_virtual || cycles -% self.looked_at > sys.patience()
         if long && self.watching == 0 && self.timers == 0 { self.looked_at = cycles }
         long
     }
@@ -354,33 +333,18 @@ impl Loop {
         any
     }
     fn take_events(mut self, limit: u64) -> bool {
-        var events = [0u8; 3072]
-        let timeout = [limit / 1_000_000_000, limit % 1_000_000_000]
+        var events = [0u8; sys.EVENTS_BYTES]
         let base = addr_of_mut(mut events).address()
-        let n = syscall(
-            SYS_EPOLL_PWAIT2,
-            self.epoll - 1,
-            base,
-            EVENTS,
-            if limit == FOREVER { 0 } else { slice_ptr(timeout).address() },
-            0,
-            0
-        )
-        if n < 0 && n != -4 {
+        let n = sys.wait_for_events(self.events - 1, base, limit)
+        if n < 0 && n != sys.INTERRUPTED {
             panic("this system cannot wait for events (Linux 5.11 or newer is needed)")
         }
         for i in 0..max(n, 0) as usize {
-            let kinds = int_to_ptr<u32>(base + i * 12).load()
-            let watch = self.watch_of(int_to_ptr<u32>(base + i * 12 + 4).load() as usize)
-            let ended = if kinds & EPOLL_END != 0 { ENDED } else { 0 }
-            if kinds & EPOLL_READ != 0 {
-                addr_of(watch.place().state).store(watch.peek().state | READ_READY | ended)
-                self.release_waiters(addr_of(watch.place().readers))
-            }
-            if kinds & EPOLL_WRITE != 0 {
-                addr_of(watch.place().state).store(watch.peek().state | WRITE_READY)
-                self.release_waiters(addr_of(watch.place().writers))
-            }
+            let (fd, marks) = sys.event_at(base, i)
+            let watch = self.watch_of(fd)
+            addr_of(watch.place().state).store(watch.peek().state | marks)
+            if marks & READ_READY != 0 { self.release_waiters(addr_of(watch.place().readers)) }
+            if marks & WRITE_READY != 0 { self.release_waiters(addr_of(watch.place().writers)) }
         }
         n > 0
     }
@@ -398,13 +362,15 @@ impl Loop {
     }
     @noinline
     fn choose_driver(mut self) {
-        if !self.prefers_epoll && !epoll_is_wanted() && self.ring.open() {
-            self.driver = Completion
-            return
+        if !on_macos() {
+            if !self.prefers_epoll && !epoll_is_wanted() && self.ring.open() {
+                self.driver = Completion
+                return
+            }
         }
-        let fd = syscall(SYS_EPOLL_CREATE, 0o2000000, 0, 0, 0, 0, 0)
-        if fd < 0 { panic("cannot create an epoll instance") }
-        self.epoll = fd as usize + 1
+        let fd = sys.create_events()
+        if fd < 0 { panic("the system has no more queues of events") }
+        self.events = fd as usize + 1
         self.watches = reserve(HIGHEST_FD * 64)
         self.driver = Readiness
     }
@@ -415,10 +381,10 @@ impl Loop {
         int_to_ptr<Watch>(self.watches + fd * 64)
     }
     fn release(mut self) {
-        if self.epoll != 0 {
-            syscall(SYS_CLOSE, self.epoll - 1, 0, 0, 0, 0, 0)
+        if self.events != 0 {
+            sys.close(self.events - 1)
             unmap_memory(self.watches, HIGHEST_FD * 64)
-            self.epoll = 0
+            self.events = 0
             self.watches = 0
         }
         if self.driver is Completion { self.ring.close() }
@@ -433,7 +399,7 @@ impl Loop {
     }
     fn stack_for(mut self, need: usize) -> (usize, u32) {
         let known = need > 0
-        let wanted = if known { need + 512 } else { UNKNOWN_STACK }
+        let wanted = if known { need + if on_arm() { 1024 } else { 512 } } else { UNKNOWN_STACK }
         let class = max(64 - (wanted - 1).leading_zeros(), 12)
         let slot = (class - 12 + if known { 0 } else { 16 }) as usize
         let size = 1usize << class
@@ -443,14 +409,15 @@ impl Loop {
             return (memory, class | if known { 0 } else { 64 })
         }
         let count = if known { 32usize } else { 1 }
-        let guard = if known { 0usize } else { 4096 }
-        let bytes = HEADER + (size + guard) * count
+        let page = sys.guard_bytes()
+        let guard = if known { 0usize } else { page }
+        let bytes = page + (size + guard) * count
         let start = reserve(bytes)
         int_to_ptr<usize>(start).store(self.blocks)
         int_to_ptr<usize>(start).add(1).store(bytes)
         self.blocks = start
-        let block = start + HEADER + guard
-        if guard > 0 { syscall(SYS_MPROTECT, block - guard, guard, 0, 0, 0, 0) }
+        let block = start + page + guard
+        if guard > 0 { sys.forbid(block - guard, guard) }
         for i in 1..count {
             let memory = block + i * size
             int_to_ptr<usize>(memory + size - 8).store(self.free_stacks[slot])
@@ -590,13 +557,14 @@ fn begin_with(
     let at = memory + (1usize << (class & 63)) - 256
     let info_at = at - 32 - room
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
+    let first = sys.prepare_stack(info_at, fn_addr(enter_task))
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
     let lent = fiber_at(current()).peek().scratch_start
     let head = if group.address() == 0 { 0 } else { group.peek().first }
     f.store(Fiber {
         home: l.address()
-        stack_at: info_at - 64
+        stack_at: first
         next: 0
         previous: 0
         queue: 0
@@ -627,14 +595,11 @@ fn begin_with(
     info.add(1).store(env)
     info.add(2).store(group.address())
     info.add(3).store(extra)
-    let frame = int_to_ptr<usize>(info_at - 64)
-    for i in 0..6usize { frame.add(i).store(0) }
-    frame.add(6).store(fn_addr(enter_task))
     let me = current()
     push_front(addr_of(l.place().ready), me)
     keep_scratch(me)
     thread_ptr().add(CURRENT_WORD).store(at)
-    switch_stack(addr_of(fiber_at(me).place().stack_at), info_at - 64, at)
+    switch_stack(addr_of(fiber_at(me).place().stack_at), first, at)
     restore_scratch(me)
     at
 }
@@ -757,9 +722,7 @@ pub fn wait_ready(fd: i32, writing: bool)
     let l = active_loop()
     if l.address() == 0 {
         let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
-        while syscall(SYS_POLL, slice_ptr(watched).address(), 1, 0xffff_ffff_ffff_ffff, 0, 0, 0) ==
-            -4
-        {}
+        while sys.wait_for_files(slice_ptr(watched).address(), 1) == sys.INTERRUPTED {}
         return
     }
     stop_if_cancelled()?
@@ -778,7 +741,7 @@ pub fn wait_ready(fd: i32, writing: bool)
 
 @internal
 pub fn perform(request: Request) -> isize {
-    if is_cancelled() { return CANCELLED }
+    if is_cancelled() { return sys.cancelled() }
     let l = active_loop()
     l.change(|mut s| s.start_driver())
     let result = if l.peek().driver is Completion {
@@ -803,7 +766,7 @@ fn on_ring(l: ptr<Loop>, request: Request) -> isize {
     let moves_away = is_scratch(request.at) || is_scratch(request.payload)
     loop {
         let result = if moves_away { request.attempt() } else { complete(l, request) }
-        if result != AGAIN { return result }
+        if result != sys.again() { return result }
         let waited = wait_on_ring(l, request.fd, request.writes())
         if waited < 0 { return waited }
     }
@@ -832,8 +795,8 @@ fn complete(l: ptr<Loop>, request: Request) -> isize {
         }
         addr_of(f.place().phase).store(0)
         let result = f.peek().result as isize
-        let ended_by_another = result == CANCELLED && !is_cancelled()
-        if result != -4 && !ended_by_another { return result }
+        let ended_by_another = result == sys.cancelled() && !is_cancelled()
+        if result != sys.INTERRUPTED && !ended_by_another { return result }
     }
 }
 
@@ -841,15 +804,15 @@ fn by_readiness(l: ptr<Loop>, request: Request) -> isize {
     let watch = l.peek().watch_of(request.fd as usize)
     let state = addr_of(watch.place().state)
     if request.may_block() && state.load() & NEVER_BLOCKS == 0 {
-        syscall(SYS_FCNTL, request.fd as usize, 4, 0o4002, 0, 0, 0)
+        sys.never_block(request.fd as usize, 2)
         state.store(state.load() | NEVER_BLOCKS)
     }
     let marks = ready_marks(request.writes())
     loop {
         if state.load() & REGISTERED == 0 || state.load() & marks != 0 {
             let result = request.attempt()
-            if result == IN_PROGRESS { return finish_connecting(l, request.fd) }
-            if result != AGAIN {
+            if result == sys.in_progress() { return finish_connecting(l, request.fd) }
+            if result != sys.again() {
                 if result > 0 && request.leaves_nothing(result as usize) {
                     state.store(state.load() & ~(marks & ~ENDED))
                 }
@@ -872,7 +835,7 @@ fn finish_connecting(l: ptr<Loop>, fd: i32) -> isize {
     var problem = [0u32; 2]
     problem[1] = 4
     let at = addr_of_mut(mut problem).address()
-    let result = syscall(SYS_GETSOCKOPT, fd as usize, 1, 4, at, at + 4, 0)
+    let result = sys.problem_of_socket(fd as usize, at)
     if result < 0 { result } else { -(problem[0] as isize) }
 }
 
@@ -880,21 +843,12 @@ fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize {
     let watch = l.peek().watch_of(fd as usize)
     let state = addr_of(watch.place().state)
     if state.load() & REGISTERED == 0 {
-        let event = [(fd as u32 as u64) << 32 | 0x8000_2005, 0]
-        let result = syscall(
-            SYS_EPOLL_CTL,
-            l.peek().epoll - 1,
-            1,
-            fd as usize,
-            slice_ptr(event).address(),
-            0,
-            0
-        )
+        let result = sys.watch_file(l.peek().events - 1, fd as usize)
         if result < 0 { return result }
         state.store(state.load() | REGISTERED)
     }
     while state.load() & ready_marks(writing) == 0 {
-        if is_cancelled() { return CANCELLED }
+        if is_cancelled() { return sys.cancelled() }
         if writing {
             push_back(addr_of(watch.place().writers), current())
         } else {
@@ -1634,13 +1588,14 @@ test "operations that never wait take one turn for each of a task that gives way
     let l = active_loop()
     l.change(|mut s| s.prefers_epoll = true)
     l.change(|mut s| s.start_driver())
-    let no_socket = l.peek().epoll as i32 - 1
+    let no_socket = l.peek().events as i32 - 1
+    let refused = if on_macos() { -38 } else { -88 }
     let ended = Channel<bool>.new(1)
     let (operations, _) = Io.both(
         || {
             var n = 0
             while ended.len() == 0 {
-                expect perform(Request { code: SEND, fd: no_socket }) == -88
+                expect perform(Request { code: SEND, fd: no_socket }) == refused
                 n += 1
             }
             n

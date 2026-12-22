@@ -1,46 +1,15 @@
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, slice_from_raw, slice_ptr, syscall}
+use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, slice_from_raw, slice_ptr}
 use std.map.Map
 use std.option.Option
 use std.path.parent
 use std.rt.{c_str, env_block, exit, map_memory, unmap_memory, write_and_exit}
 use std.str.is_utf8
 use std.string.String
+use std.sys
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
-const SYS_READ: usize = 0
-const SYS_WRITE: usize = 1
-const SYS_CLOSE: usize = 3
-const SYS_FSTAT: usize = 5
-const SYS_LSEEK: usize = 8
-const SYS_MMAP: usize = 9
-const SYS_IOCTL: usize = 16
-const SYS_PREAD: usize = 17
-const SYS_PWRITE: usize = 18
-const SYS_PIPE2: usize = 293
-const SYS_DUP2: usize = 33
-const SYS_NANOSLEEP: usize = 35
-const SYS_GETPID: usize = 39
-const SYS_VFORK: usize = 58
-const SYS_EXECVE: usize = 59
-const SYS_EXIT: usize = 60
-const SYS_WAIT4: usize = 61
-const SYS_KILL: usize = 62
-const SYS_FSYNC: usize = 74
-const SYS_FTRUNCATE: usize = 77
-const SYS_GETCWD: usize = 79
-const SYS_CHDIR: usize = 80
-const SYS_RENAME: usize = 82
-const SYS_MKDIR: usize = 83
-const SYS_RMDIR: usize = 84
-const SYS_UNLINK: usize = 87
-const SYS_GETDENTS: usize = 217
-const SYS_CLOCK_GETTIME: usize = 228
-const SYS_OPENAT: usize = 257
-const SYS_NEWFSTATAT: usize = 262
-const AT_CWD: usize = 0xffff_ffff_ffff_ff9c
-const NO_FOLLOW: usize = 0x100
 const LONGEST_PATH: usize = 4096
 
 pub enum IoError {
@@ -60,6 +29,7 @@ pub enum IoError {
     AddressInUse
     AddressNotAvailable
     Unreachable
+    MessageTooLong
     TimedOut
     Cancelled
     UnexpectedEnd
@@ -68,26 +38,55 @@ pub enum IoError {
 
 impl IoError {
     pub fn from_errno(code: i32) -> IoError {
-        match code {
-            2 => NotFound
-            1 | 13 | 30 => PermissionDenied
-            17 => AlreadyExists
-            20 => NotADirectory
-            21 => IsADirectory
-            39 => NotEmpty
-            28 | 122 => NoSpace
-            23 | 24 => TooManyOpen
-            36 => BadPath
-            32 => BrokenPipe
-            111 => ConnectionRefused
-            103 | 104 => ConnectionReset
-            98 => AddressInUse
-            99 => AddressNotAvailable
-            101 | 113 => Unreachable
-            110 => TimedOut
-            125 => Cancelled
-            _ => Other(code)
-        }
+        if on_macos() { from_macos(code) } else { from_linux(code) }
+    }
+}
+
+fn from_linux(code: i32) -> IoError {
+    match code {
+        2 => NotFound
+        1 | 13 | 30 => PermissionDenied
+        17 => AlreadyExists
+        20 => NotADirectory
+        21 => IsADirectory
+        39 => NotEmpty
+        28 | 122 => NoSpace
+        23 | 24 => TooManyOpen
+        36 => BadPath
+        32 => BrokenPipe
+        111 => ConnectionRefused
+        103 | 104 => ConnectionReset
+        98 => AddressInUse
+        99 => AddressNotAvailable
+        101 | 113 => Unreachable
+        90 => MessageTooLong
+        110 => TimedOut
+        125 => Cancelled
+        _ => Other(code)
+    }
+}
+
+fn from_macos(code: i32) -> IoError {
+    match code {
+        2 => NotFound
+        1 | 13 | 30 => PermissionDenied
+        17 => AlreadyExists
+        20 => NotADirectory
+        21 => IsADirectory
+        66 => NotEmpty
+        28 | 69 => NoSpace
+        23 | 24 => TooManyOpen
+        63 => BadPath
+        32 => BrokenPipe
+        61 => ConnectionRefused
+        53 | 54 => ConnectionReset
+        48 => AddressInUse
+        49 => AddressNotAvailable
+        50 | 51 | 65 => Unreachable
+        40 => MessageTooLong
+        60 => TimedOut
+        89 => Cancelled
+        _ => Other(code)
     }
 }
 
@@ -110,6 +109,7 @@ impl Display for IoError {
             AddressInUse => out.write("address in use")
             AddressNotAvailable => out.write("address not available")
             Unreachable => out.write("network unreachable")
+            MessageTooLong => out.write("message too long")
             TimedOut => out.write("timed out")
             Cancelled => out.write("cancelled")
             UnexpectedEnd => out.write("unexpected end of data")
@@ -127,12 +127,13 @@ pub fn check(result: isize) -> usize
     result as usize
 }
 
-fn retrying(number: usize, a: usize, b: usize, c: usize, d: usize) -> usize
+@inline
+fn retrying(attempt: fn() -> isize) -> usize
     fails IoError
 {
     loop {
-        let n = syscall(number, a, b, c, d, 0, 0)
-        if n != -4 { return check(n)? }
+        let n = attempt()
+        if n != sys.INTERRUPTED { return check(n)? }
     }
 }
 
@@ -152,13 +153,6 @@ impl PathBuffer {
     fn address(self) -> usize {
         slice_ptr(self.bytes).address()
     }
-}
-
-fn on_path(number: usize, path: str, extra: usize) -> usize
-    fails IoError
-{
-    let buffer = PathBuffer.of(path)?
-    retrying(number, buffer.address(), extra, 0, 0)?
 }
 
 @sealed
@@ -518,19 +512,14 @@ fn kind_of_entry(number: u8) -> Option<FileKind> {
 
 fn kind_at(folder: usize, name: usize) -> FileKind {
     var stat = [0u64; 18]
-    if syscall(SYS_NEWFSTATAT, folder, name, addr_of_mut(mut stat).address(), NO_FOLLOW, 0, 0) < 0 {
-        return Special
-    }
+    if sys.describe_entry(folder, name, addr_of_mut(mut stat).address()) < 0 { return Special }
     parse_info(stat).kind
 }
 
 fn parse_info(stat: [u64; 18]) -> Info {
-    let kind = kind_of_entry((stat[3] as u32 >> 12 & 15) as u8) else { Special }
-    Info {
-        size: stat[6],
-        kind,
-        modified: Time { seconds: stat[11] as i64, nanos: stat[12] as u32 }
-    }
+    let kind = kind_of_entry((sys.mode_of(stat) >> 12 & 15) as u8) else { Special }
+    let (seconds, nanos) = sys.modified_at(stat)
+    Info { size: sys.size_of_file(stat), kind, modified: Time { seconds, nanos } }
 }
 
 @root
@@ -539,107 +528,147 @@ impl Fs for OsFs {
     fn open(self, path: str, mode: Mode) -> File
         fails IoError
     {
-        let flags = match mode {
-            Read => 0usize
-            Write => 0o1101
-            Append => 0o2101
-            ReadWrite => 0o102
-            CreateNew => 0o302
+        let (linux, macos) = match mode {
+            Read => (0usize, 0usize)
+            Write => (0o1101, 0x601)
+            Append => (0o2101, 0x209)
+            ReadWrite => (0o102, 0x202)
+            CreateNew => (0o302, 0xa02)
         }
         let buffer = PathBuffer.of(path)?
+        let flags = linux | 0o2000000
         File {
-            fd: retrying(SYS_OPENAT, AT_CWD, buffer.address(), flags | 0o2000000, 0o666)? as i32
+            fd: retrying(
+                || sys.open(buffer.address(), flags, flags, macos | 0x100_0000, 0o666)
+            )? as i32
         }
     }
     fn close(self, move file: File) {
         let File { fd } = move file
-        syscall(SYS_CLOSE, fd as usize, 0, 0, 0, 0, 0)
+        sys.close(fd as usize)
     }
     fn read(self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
-        let n = retrying(SYS_READ, file.fd as usize, slice_ptr(into).address(), into.len, 0)?
+        let (at, len) = (slice_ptr(into).address(), into.len)
+        let n = retrying(|| sys.read(file.fd as usize, at, len))?
         assert n <= into.len
         n
     }
     fn write(self, file: File, bytes: [u8]) -> usize
         fails IoError
     {
-        retrying(SYS_WRITE, file.fd as usize, slice_ptr(bytes).address(), bytes.len, 0)?
+        retrying(|| sys.write(file.fd as usize, slice_ptr(bytes).address(), bytes.len))?
     }
     fn seek(self, file: File, position: u64)
         fails IoError
     {
-        retrying(SYS_LSEEK, file.fd as usize, position as usize, 0, 0)?
+        retrying(|| sys.seek(file.fd as usize, position as usize))?
     }
     fn info(self, path: str) -> Info
         fails IoError
     {
         let buffer = PathBuffer.of(path)?
         var stat = [0u64; 18]
-        retrying(SYS_NEWFSTATAT, AT_CWD, buffer.address(), addr_of_mut(mut stat).address(), 0)?
-        parse_info(stat)
+        let into = addr_of_mut(mut stat)
+        retrying(|| sys.describe_path(buffer.address(), into.address()))?
+        parse_info(into.load())
     }
     fn size(self, file: File) -> u64
         fails IoError
     {
         var stat = [0u64; 18]
-        retrying(SYS_FSTAT, file.fd as usize, addr_of_mut(mut stat).address(), 0, 0)?
-        stat[6]
+        let into = addr_of_mut(mut stat)
+        retrying(|| sys.describe_file(file.fd as usize, into.address()))?
+        sys.size_of_file(into.load())
     }
     fn sync(self, file: File)
         fails IoError
     {
-        retrying(SYS_FSYNC, file.fd as usize, 0, 0, 0)?
+        retrying(|| sys.sync(file.fd as usize))?
     }
     fn remove(self, path: str)
         fails IoError
     {
-        on_path(SYS_UNLINK, path, 0)?
+        let buffer = PathBuffer.of(path)?
+        retrying(|| sys.remove(buffer.address()))?
     }
     fn rename(self, from: str, to: str)
         fails IoError
     {
         let (a, b) = (PathBuffer.of(from)?, PathBuffer.of(to)?)
-        retrying(SYS_RENAME, a.address(), b.address(), 0, 0)?
+        retrying(|| sys.rename(a.address(), b.address()))?
     }
     fn create_dir(self, path: str)
         fails IoError
     {
-        on_path(SYS_MKDIR, path, 0o777)?
+        let buffer = PathBuffer.of(path)?
+        retrying(|| sys.create_folder(buffer.address()))?
     }
     fn remove_dir(self, path: str)
         fails IoError
     {
-        on_path(SYS_RMDIR, path, 0)?
+        let buffer = PathBuffer.of(path)?
+        retrying(|| sys.remove_folder(buffer.address()))?
     }
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
         fails IoError
     {
         let buffer = PathBuffer.of(path)?
-        let fd = retrying(SYS_OPENAT, AT_CWD, buffer.address(), 0o2200000, 0)?
-        defer syscall(SYS_CLOSE, fd, 0, 0, 0, 0, 0)
+        let fd = retrying(|| sys.open(buffer.address(), 0o2200000, 0o2040000, 0x110_0000, 0))?
         var found: Vec<DirEntry> = []
-        var block = [0u64; 4096]
-        let base = addr_of_mut(mut block).address()
-        loop {
-            let n = retrying(SYS_GETDENTS, fd, base, 32768, 0)?
-            if n == 0 { break }
-            var at = 0usize
-            while at < n {
-                let name = c_str(base + at + 19)
-                if name != "." && name != ".." {
-                    let kind = kind_of_entry(int_to_ptr<u8>(base + at + 18).load()) else {
-                        kind_at(fd, base + at + 19)
-                    }
-                    found.push(DirEntry { name: name.to_string(), kind })
-                }
-                at += int_to_ptr<u16>(base + at + 16).load() as usize
-            }
+        if on_macos() {
+            read_listing(fd, mut found)?
+        } else {
+            defer sys.close(fd)
+            read_entries(fd, mut found)?
         }
         found.sort_by(|a, b| a.name.cmp(b.name))
         found
+    }
+}
+
+fn add_entry(folder: usize, name_at: usize, number: u8, mut found: Vec<DirEntry>)
+    needs Alloc
+{
+    let name = c_str(name_at)
+    if name == "." || name == ".." { return }
+    let kind = kind_of_entry(number) else { kind_at(folder, name_at) }
+    found.push(DirEntry { name: name.to_string(), kind })
+}
+
+fn read_entries(fd: usize, mut found: Vec<DirEntry>)
+    needs Alloc
+    fails IoError
+{
+    var block = [0u64; 4096]
+    let base = addr_of_mut(mut block).address()
+    loop {
+        let n = retrying(|| sys.linux(217, fd, base, 32768, 0, 0, 0))?
+        if n == 0 { return }
+        var at = 0usize
+        while at < n {
+            add_entry(fd, base + at + 19, int_to_ptr<u8>(base + at + 18).load(), mut found)
+            at += int_to_ptr<u16>(base + at + 16).load() as usize
+        }
+    }
+}
+
+fn read_listing(fd: usize, mut found: Vec<DirEntry>)
+    needs Alloc
+    fails IoError
+{
+    let listing = sys.open_listing(fd)
+    if listing < 0 && listing > -4096 {
+        sys.close(fd)
+        fail IoError.from_errno(-listing as i32)
+    }
+    defer sys.close_listing(listing as usize)
+    loop {
+        let entry = check(sys.next_in_listing(listing as usize))?
+        if entry == 0 { return }
+        add_entry(fd, entry + 21, int_to_ptr<u8>(entry + 20).load(), mut found)
     }
 }
 
@@ -657,7 +686,7 @@ impl Mapped {
         let len = Fs.size(file)? as usize
         if len == 0 { return Mapped {} }
         Mapped {
-            at: int_to_ptr<u8>(check(syscall(SYS_MMAP, 0, len, 1, 2, file.fd as usize, 0))?),
+            at: int_to_ptr<u8>(check(sys.map_file(file.fd as usize, len))?),
             len
         }
     }
@@ -733,7 +762,7 @@ impl OsIn {
         if self.buffer == 0 { self.buffer = map_memory(IN_BUFFER) }
         self.at = 0
         self.end = 0
-        self.end = retrying(SYS_READ, 0, self.buffer, IN_BUFFER, 0)?
+        self.end = retrying(|| sys.read(0, self.buffer, IN_BUFFER))?
         self.end > 0
     }
     fn held(self) -> [u8] {
@@ -764,7 +793,8 @@ impl In for OsIn {
     {
         if self.at == self.end {
             if into.len >= IN_BUFFER {
-                let n = retrying(SYS_READ, 0, slice_ptr(into).address(), into.len, 0)?
+                let (at, len) = (slice_ptr(into).address(), into.len)
+                let n = retrying(|| sys.read(0, at, len))?
                 assert n <= into.len
                 return n
             }
@@ -871,27 +901,21 @@ pub service Clock {
 
 pub struct OsClock {}
 
-fn read_clock(id: usize) -> [i64; 2] {
-    var parts = [0i64; 2]
-    syscall(SYS_CLOCK_GETTIME, id, addr_of_mut(mut parts).address(), 0, 0, 0, 0)
-    parts
-}
-
 @root
 impl Clock for OsClock {
     fn now(self) -> Instant {
-        let t = read_clock(1)
+        let t = sys.clock(true)
         Instant { nanos: t[0] as u64 * 1_000_000_000 + t[1] as u64 }
     }
     fn time(self) -> Time {
-        let t = read_clock(0)
+        let t = sys.clock(false)
         Time { seconds: t[0], nanos: t[1] as u32 }
     }
     fn pause(self, wait: Duration) {
         if wait.nanos <= 0 { return }
         let left = [wait.nanos / 1_000_000_000, wait.nanos % 1_000_000_000]
         let at = slice_ptr(left).address()
-        while syscall(SYS_NANOSLEEP, at, at, 0, 0, 0, 0) == -4 {}
+        while sys.sleep(at, at) == sys.INTERRUPTED {}
     }
 }
 
@@ -943,83 +967,99 @@ fn open_pipe() -> Pipe
     fails IoError
 {
     var ends = [0i32; 2]
-    retrying(SYS_PIPE2, addr_of_mut(mut ends).address(), 0o2000000, 0, 0)?
-    Pipe { from: ends[0] as usize, to: ends[1] as usize }
+    let at = addr_of_mut(mut ends).cast<i32>()
+    retrying(|| sys.open_pipe(at))?
+    Pipe { from: at.load() as usize, to: at.add(1).load() as usize }
 }
 
-fn close_fd(fd: usize) {
-    syscall(SYS_CLOSE, fd, 0, 0, 0, 0, 0)
-}
-
-const SYS_FORK: usize = 57
-const SYS_POLL: usize = 7
-const SYS_FCNTL: usize = 72
-const SYS_SIGPROCMASK: usize = 14
-const SYS_SIGTIMEDWAIT: usize = 128
 const SIGPIPE_BIT: u64 = 1 << 12
-const BROKEN_PIPE: isize = -32
+
+fn list_of(command: [str], mut words: [usize; 1024]) -> bool
+    needs Alloc
+{
+    if command.len > 1023 { return false }
+    for i in 0..command.len {
+        let word: String = "{command[i]}\0"
+        words[i] = slice_ptr(word.bytes).address()
+        word.leak()
+    }
+    true
+}
+
+fn try_programs(command: [str], search: str, words: [usize; 1024], start: fn(usize) -> bool)
+    needs Alloc
+{
+    if command[0].contains('/') {
+        start(words[0])
+        return
+    }
+    for folder in search.split(':') {
+        let path: String = "{folder}/{command[0]}\0"
+        if start(slice_ptr(path.bytes).address()) { return }
+    }
+}
 
 fn run_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> never
     needs Alloc
 {
-    syscall(SYS_DUP2, input.from, 0, 0, 0, 0, 0)
-    syscall(SYS_DUP2, out.to, 1, 0, 0, 0, 0)
-    syscall(SYS_DUP2, err.to, 2, 0, 0, 0, 0)
+    sys.duplicate(input.from, 0)
+    sys.duplicate(out.to, 1)
+    sys.duplicate(err.to, 2)
     var words = [0usize; 1024]
-    let list = addr_of_mut(mut words).cast<usize>()
-    if command.len > 1023 { exit(127) }
-    for i in 0..command.len {
-        let word: String = "{command[i]}\0"
-        list.add(i).store(slice_ptr(word.bytes).address())
-        word.leak()
+    if list_of(command, mut words) {
+        let environment = env_block().address()
+        try_programs(command, search, words, |program| {
+            sys.execute(program, slice_ptr(words).address(), environment)
+            false
+        })
     }
-    let environment = env_block().address()
-    if command[0].contains('/') {
-        syscall(SYS_EXECVE, words[0], list.address(), environment, 0, 0, 0)
-    } else {
-        for folder in search.split(':') {
-            let path: String = "{folder}/{command[0]}\0"
-            syscall(
-                SYS_EXECVE,
-                slice_ptr(path.bytes).address(),
-                list.address(),
-                environment,
-                0,
-                0,
-                0
-            )
-        }
-    }
-    syscall(SYS_EXIT, 127, 0, 0, 0, 0, 0)
+    sys.end_child()
     exit(127)
 }
 
+fn start_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> isize
+    needs Alloc
+{
+    if on_macos() {
+        var words = [0usize; 1024]
+        var child = 0isize
+        if !list_of(command, mut words) { return NEVER_STARTED }
+        let environment = env_block().address()
+        var how = sys.Spawning.new(input.from, out.to, err.to)
+        let result = addr_of_mut(mut child)
+        try_programs(command, search, words, |program| {
+            result.store(how.start(program, slice_ptr(words).address(), environment))
+            result.load() > 0
+        })
+        how.end()
+        if result.load() == TOO_MANY_PROCESSES {
+            TOO_MANY_PROCESSES
+        } else {
+            max(result.load(), NEVER_STARTED)
+        }
+    } else {
+        let child = sys.fork()
+        if child == 0 { run_child(command, search, input, out, err) }
+        child
+    }
+}
+
+const NEVER_STARTED: isize = 0
+const TOO_MANY_PROCESSES: isize = -35
+
 fn write_to_child(fd: usize, bytes: [u8]) -> isize {
+    let at = slice_ptr(bytes).address()
+    if on_macos() { return sys.write(fd, at, bytes.len) }
     let pipe_signal = [SIGPIPE_BIT]
     var before = [0u64]
-    syscall(
-        SYS_SIGPROCMASK,
-        0,
-        slice_ptr(pipe_signal).address(),
-        addr_of_mut(mut before).address(),
-        8,
-        0,
-        0
-    )
-    let n = syscall(SYS_WRITE, fd, slice_ptr(bytes).address(), bytes.len, 0, 0, 0)
-    if n == BROKEN_PIPE && before[0] & SIGPIPE_BIT == 0 {
+    let mask = slice_ptr(pipe_signal).address()
+    sys.linux(14, 0, mask, addr_of_mut(mut before).address(), 8, 0, 0)
+    let n = sys.write(fd, at, bytes.len)
+    if n == sys.BROKEN_PIPE && before[0] & SIGPIPE_BIT == 0 {
         let at_once = [0u64; 2]
-        syscall(
-            SYS_SIGTIMEDWAIT,
-            slice_ptr(pipe_signal).address(),
-            0,
-            slice_ptr(at_once).address(),
-            8,
-            0,
-            0
-        )
+        sys.linux(128, mask, 0, slice_ptr(at_once).address(), 8, 0, 0)
     }
-    syscall(SYS_SIGPROCMASK, 2, slice_ptr(before).address(), 0, 8, 0, 0)
+    sys.linux(14, 2, slice_ptr(before).address(), 0, 8, 0, 0)
     n
 }
 
@@ -1027,18 +1067,18 @@ fn drain(fd: usize, mut into: Vec<u8>) -> bool
     needs Alloc
 {
     into.reserve(4096)
-    let n = syscall(SYS_READ, fd, into.spare().address(), into.capacity() - into.len, 0, 0, 0)
+    let n = sys.read(fd, into.spare().address(), into.capacity() - into.len)
     if n > 0 {
         assert n as usize <= into.capacity() - into.len
         into.set_len(into.len + n as usize)
     }
-    n > 0 || n == -4 || n == -11
+    n > 0 || n == sys.INTERRUPTED || n == sys.again()
 }
 
 @root
 impl Proc for OsProc {
     fn id(self) -> u32 {
-        syscall(SYS_GETPID, 0, 0, 0, 0, 0, 0) as u32
+        sys.process_id()
     }
     fn exit(self, code: i32) -> never {
         write_and_exit(code)
@@ -1048,13 +1088,15 @@ impl Proc for OsProc {
         fails IoError
     {
         var buffer = [0u8; 4096]
-        let n = retrying(SYS_GETCWD, addr_of_mut(mut buffer).address(), LONGEST_PATH, 0, 0)?
-        String.from_utf8(buffer[..n - 1].to_vec()) else { fail NotText }
+        let at = addr_of_mut(mut buffer)
+        let n = retrying(|| sys.current_folder(at.address(), LONGEST_PATH))?
+        String.from_utf8(at.place()[..n - 1].to_vec()) else { fail NotText }
     }
     fn enter(self, path: str)
         fails IoError
     {
-        on_path(SYS_CHDIR, path, 0)?
+        let buffer = PathBuffer.of(path)?
+        retrying(|| sys.enter_folder(buffer.address()))?
     }
     fn run(self, command: [str], input: str) -> Finished
         needs Alloc
@@ -1063,26 +1105,25 @@ impl Proc for OsProc {
         if command.len == 0 { fail NotFound }
         let search = OsEnv {}.get("PATH").or("/usr/local/bin:/usr/bin:/bin")
         let (stdin, stdout, stderr) = (open_pipe()?, open_pipe()?, open_pipe()?)
-        let child = syscall(SYS_FORK, 0, 0, 0, 0, 0, 0)
-        if child == 0 { run_child(command, search, stdin, stdout, stderr) }
-        close_fd(stdin.from)
-        close_fd(stdout.to)
-        close_fd(stderr.to)
-        defer close_fd(stdout.from)
-        defer close_fd(stderr.from)
+        let child = start_child(command, search, stdin, stdout, stderr)
+        sys.close(stdin.from)
+        sys.close(stdout.to)
+        sys.close(stderr.to)
+        defer sys.close(stdout.from)
+        defer sys.close(stderr.from)
         if child < 0 {
-            close_fd(stdin.to)
+            sys.close(stdin.to)
             fail IoError.from_errno(-child as i32)
         }
         var out: Vec<u8> = []
         var err: Vec<u8> = []
-        syscall(SYS_FCNTL, stdin.to, 4, 0o4000, 0, 0, 0)
+        sys.never_block(stdin.to, 0)
         var written = 0usize
         var writing = true
         var open = [true, true]
         while writing || open[0] || open[1] {
             if writing && written == input.len {
-                close_fd(stdin.to)
+                sys.close(stdin.to)
                 writing = false
             }
             let none = 0xffff_ffffu64
@@ -1092,25 +1133,22 @@ impl Proc for OsProc {
                 if writing { stdin.to as u64 | 4 << 32 } else { none }
             ]
             if !writing && !open[0] && !open[1] { break }
-            if syscall(SYS_POLL, slice_ptr(watched).address(), 3, 0xffff_ffff_ffff_ffff, 0, 0, 0) <
-                0
-            {
-                continue
-            }
+            if sys.wait_for_files(slice_ptr(watched).address(), 3) < 0 { continue }
             if watched[0] >> 48 != 0 { open[0] = drain(stdout.from, mut out) }
             if watched[1] >> 48 != 0 { open[1] = drain(stderr.from, mut err) }
             if watched[2] >> 48 != 0 {
                 let n = write_to_child(stdin.to, input.bytes()[written..])
                 if n > 0 {
                     written += n as usize
-                } else if n != -4 && n != -11 {
+                } else if n != sys.INTERRUPTED && n != sys.again() {
                     written = input.len
                 }
             }
         }
-        var status = [0i32; 1]
-        while syscall(SYS_WAIT4, child as usize, addr_of_mut(mut status).address(), 0, 0, 0, 0) ==
-            -4
+        var status = [if child == NEVER_STARTED { 127i32 << 8 } else { 0 }]
+        while child > 0 &&
+            sys.wait_for_child(child as usize, addr_of_mut(mut status).address()) ==
+                sys.INTERRUPTED
         {}
         let code = if status[0] & 127 == 0 { status[0] >> 8 & 255 } else { 128 + (status[0] & 127) }
         Finished {
@@ -1469,6 +1507,34 @@ fn exercise_buffers(path: str)
         count += 1
     }
     expect count == 20001 && !from.read_line(mut line)?
+}
+
+test "failures have the same names on every system" {
+    provide Fs = OsFs {}
+    let root = "/tmp/dream-std-names-{OsProc {}.id()}"
+    Fs.create_dir(root)?
+    let (file, folder, inner) = ("{root}/file", "{root}/folder", "{root}/folder/inner")
+    Fs.write_text(file, "text")?
+    Fs.create_dir(folder)?
+    Fs.create_dir(inner)?
+    expect try Fs.remove(folder) is Err(IsADirectory) && Fs.is_dir(folder)
+    expect try Fs.open(folder, Write) is Err(IsADirectory)
+    expect try Fs.read_text(folder) is Err(IsADirectory)
+    expect try Fs.remove_dir(folder) is Err(NotEmpty)
+    expect try Fs.remove_dir(file) is Err(NotADirectory)
+    expect try Fs.create_dir(file) is Err(AlreadyExists)
+    expect try Fs.open("{file}/below") is Err(NotADirectory)
+    expect try Fs.entries(file) is Err(NotADirectory)
+    expect try Fs.entries("{root}/none") is Err(NotFound)
+    expect try Fs.rename(file, folder) is Err(IsADirectory)
+    expect try Fs.rename(inner, file) is Err(NotADirectory)
+    expect try Fs.rename("{root}/none", file) is Err(NotFound)
+    expect try Fs.open("") is Err(NotFound)
+    var name = String.new()
+    for _ in 0..300 { name.push('n') }
+    expect try Fs.open("{root}/{name}") is Err(BadPath)
+    Fs.remove_all(root)?
+    expect !Fs.exists(root)
 }
 
 test "folders in memory" {

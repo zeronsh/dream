@@ -1,66 +1,59 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr,
-    fn_addr, int_to_ptr, publish, slice_ptr, syscall, thread_ptr
+    fn_addr, int_to_ptr, publish, slice_ptr, thread_ptr
 }
 use std.option.Option
 use std.rt.{cpu_count, map_memory, unmap_memory}
 use std.sync.{futex_wait, futex_wake}
+use std.sys
 use std.vec.Vec
 
-const SYS_MMAP: usize = 9
-const SYS_MPROTECT: usize = 10
-const SYS_EXIT: usize = 60
-const SYS_SIGALTSTACK: usize = 131
 const STACK_BYTES: usize = 8388608
 const SIGNAL_BYTES: usize = 65536
 const SCRATCH_BYTES: usize = 17179869184
-const NO_RESERVE: usize = 0x4022
 const POOL_WORD: usize = 14
 const PIECE_WORD: usize = 15
 const MOST_WORKERS: usize = 256
 const SPINS: u32 = 2000
 
 fn reserve(bytes: usize) -> usize {
-    let at = syscall(SYS_MMAP, 0, bytes, 3, NO_RESERVE, 0xffff_ffff_ffff_ffff, 0)
-    if at < 0 && at > -4096 { panic("cannot reserve memory for a thread") }
+    let at = sys.map_reserved(bytes)
+    if sys.failed(at) { panic("cannot reserve memory for a thread") }
     at as usize
 }
 
 fn enter_thread(arg: usize) -> usize {
     let block = thread_ptr()
-    let signal = [block.address() + 4096, 0, SIGNAL_BYTES]
-    syscall(SYS_SIGALTSTACK, slice_ptr(signal).address(), 0, 0, 0, 0, 0)
+    sys.set_signal_stack(block.address() + 4096, SIGNAL_BYTES)
     let start = int_to_ptr<usize>(arg)
     call_addr(start.load(), start.add(1).load())
-    syscall(SYS_EXIT, 0, 0, 0, 0, 0, 0) as usize
+    sys.end_thread()
 }
 
 @internal
 pub fn start_thread(code: usize, arg: usize) -> bool {
-    let base = reserve(STACK_BYTES + SIGNAL_BYTES + 8192)
-    syscall(SYS_MPROTECT, base, 4096, 0, 0, 0, 0)
-    let block_at = base + STACK_BYTES + 4096 - SIGNAL_BYTES
+    let guard = sys.guard_bytes()
+    let base = reserve(STACK_BYTES + SIGNAL_BYTES + 2 * guard)
+    sys.forbid(base, guard)
+    let block_at = base + STACK_BYTES + guard - SIGNAL_BYTES
     let scratch = reserve(SCRATCH_BYTES)
-    syscall(SYS_MPROTECT, scratch + SCRATCH_BYTES - 4096, 4096, 0, 0, 0, 0)
+    let limit = scratch + SCRATCH_BYTES - guard
+    sys.forbid(limit, guard)
     let block = int_to_ptr<usize>(block_at)
     block.store(block_at)
     block.add(1).store(scratch)
-    block.add(2).store(scratch + SCRATCH_BYTES - 4096)
-    block.add(5).store(base + 65536)
+    block.add(2).store(limit)
+    block.add(5).store(base + guard + 61440)
     block.add(6).store(scratch + SCRATCH_BYTES / 2)
     block.add(10).store(thread_ptr().add(10).load())
     block.add(11).store(scratch)
     block.add(12).store(scratch + SCRATCH_BYTES / 2)
     block.add(13).store(thread_ptr().add(13).load())
     block.add(14).store(thread_ptr().add(POOL_WORD).load())
-    let top = int_to_ptr<usize>(block_at - 64)
-    top.store(fn_addr(enter_thread))
-    top.add(1).store(top.add(2).address())
-    top.add(2).store(code)
-    top.add(3).store(arg)
-    block.add(17).store(1)
-    let request = [top.address(), block_at, block.add(17).address()]
-    call_addr(block.add(13).load(), slice_ptr(request).address()) as isize > 0
+    let given = block.add(24)
+    given.store(code)
+    given.add(1).store(arg)
+    sys.start_thread(base + guard, block_at, fn_addr(enter_thread), given.address())
 }
 
 struct Pool {

@@ -4,6 +4,7 @@ use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
 use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
+use dream_obj::{EXTERN_PREFIX, Target};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
+    pub target: Target,
     pub tests: bool,
     pub inline: bool,
     pub check_facts: bool,
@@ -19,7 +21,7 @@ pub struct Opts {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { tests: false, inline: true, check_facts: false, laws: false, contracts: false }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false }
     }
 }
 
@@ -53,6 +55,7 @@ pub enum Part {
     TestEntry,
     TestTable,
     ConstEval(u32),
+    Extern(Symbol, u8),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -162,7 +165,8 @@ impl<'a> Cx<'a> {
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared), Tables::default())
     }
     pub fn child(cx: &Cx<'a>) -> Cx<'a> {
-        Cx::with(cx.p, cx.bodies, cx.sources, cx.opts, cx.lang, cx.shared.clone(), Tables::default())
+        let opts = Opts { target: Opts::default().target, ..cx.opts };
+        Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default())
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
         Cx {
@@ -273,7 +277,9 @@ impl<'a> Cx<'a> {
             self.queue.stop();
             return (id, abi);
         }
-        self.queue.push(id);
+        if !matches!(key.part, Part::Extern(..)) {
+            self.queue.push(id);
+        }
         (id, abi)
     }
     pub fn inst_of(&self, id: FuncId) -> &'static Inst {
@@ -672,6 +678,7 @@ impl<'a> Cx<'a> {
             Part::TestEntry => s = "start_tests".into(),
             Part::TestTable => s = "run_test".into(),
             Part::ConstEval(i) => s += &format!(".const{i}"),
+            Part::Extern(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
         }
         s.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect()
     }

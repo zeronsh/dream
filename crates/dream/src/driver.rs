@@ -7,6 +7,7 @@ use crate::state::{Found, Loading, State};
 use crate::{EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, lsp, process, query, rebuild, state};
 use dream_base::image::{self, Zone};
 use dream_base::{Diag, Hash128, SourceMap};
+use dream_obj::Target;
 use dream_prove::ledger::Ledger;
 use dream_store::{Kind, Store};
 use dream_thir::DefId;
@@ -308,7 +309,8 @@ struct Results {
 }
 
 pub fn lower_options(o: &Options) -> dream_lower::Opts {
-    dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, ..Default::default() }
+    let target = if o.engine == Engine::Interpreter { Target::X64_LINUX } else { o.target };
+    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, ..Default::default() }
 }
 
 fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema::Known, loaded: &Loaded, main: usize, store: Option<&Store>, output: &Path, timings: &mut Timings, mut found: Found, mut damage: Damage, keep: bool, results: &mut Option<Results>) -> Result<Built, String> {
@@ -363,7 +365,7 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
         print!("{}", checks::unproven(program, sources, o.check_all));
     }
     if matches!(o.command, Command::Check | Command::Fix) {
-        let diags = timings.phase("lower", || dream_lower::check(program, sources));
+        let diags = timings.phase("lower", || dream_lower::check(program, sources, o.target));
         return Ok(if diagnostics::hold(diags, sources) { Built::Nothing } else { Built::Printed });
     }
     let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &*program, sources, lower_options(o)));

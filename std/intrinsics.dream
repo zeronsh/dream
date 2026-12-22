@@ -244,6 +244,15 @@ pub fn publish()
 @intrinsic("syscall")
 pub fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
 
+@intrinsic("c_call")
+pub fn c_call(name: str, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
+
+@intrinsic("on_macos")
+pub fn on_macos() -> bool
+
+@intrinsic("on_arm")
+pub fn on_arm() -> bool
+
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
 

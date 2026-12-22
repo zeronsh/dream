@@ -1,10 +1,10 @@
 use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, plan, text_alignment};
 use crate::pieces::Pieces;
 use crate::unwind::Ranges;
-use crate::{EXTERN_PREFIX, LinkError, Options, Program, signature, start};
+use crate::{LinkError, Options, Program, signature, start};
 use dream_base::FxHashMap;
 use dream_ir::Sym;
-use dream_obj::RelocKind;
+use dream_obj::{EXTERN_PREFIX, RelocKind};
 
 const BASE_ADDRESS: u64 = 1 << 32;
 const PAGE: u64 = 16 << 10;
@@ -43,7 +43,7 @@ const INSTRUCTIONS: u32 = 0x8000_0400;
 const DEBUG: u32 = 0x0200_0000;
 
 const PLATFORM_MACOS: u32 = 1;
-const OLDEST_SYSTEM: u32 = 11 << 16;
+const OLDEST_SYSTEM: u32 = 14 << 16 | 4 << 8;
 const BUILT_FOR: u32 = 14 << 16;
 const ANY_VERSION: u32 = 1 << 16;
 const SYSTEM_LIBRARY: &str = "/usr/lib/libSystem.B.dylib";

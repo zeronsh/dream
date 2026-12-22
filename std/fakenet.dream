@@ -567,7 +567,7 @@ impl Net for FakeNetHandler {
             let from = b.peek().held[b.peek().taken].from
             if n <= into.len { into[..n].copy_from(b.peek().held[b.peek().taken].bytes) }
             b.change(|mut b| b.taken += 1)
-            if n > into.len { fail Other(90) }
+            if n > into.len { fail MessageTooLong }
             return (n, from)
         }
     }

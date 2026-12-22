@@ -1,10 +1,10 @@
 use crate::pieces::{Pieces, code_of};
 use crate::start::{self, SIGNAL_STACK_SIZE, THREAD_BLOCK_SIZE};
-use crate::{EXTERN_PREFIX, LinkError, Options, Program, STACK_NEED_PREFIX, debug, elf, macho, stack_needs};
+use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, debug, elf, macho, stack_needs};
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
-use dream_obj::{Os, Reloc, RelocTarget};
+use dream_obj::{EXTERN_PREFIX, Os, Reloc, RelocTarget};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 

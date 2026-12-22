@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 const MOST_FOUND: usize = 25;
-const WITHIN_THE_COMPILER: &[&str] = &["std.intrinsics", "std.rt", "std.prim", "std.ptr", "std.prelude", "std.pow10", "std.lib"];
+const WITHIN_THE_COMPILER: &[&str] = &["std.intrinsics", "std.rt", "std.sys", "std.prim", "std.ptr", "std.prelude", "std.pow10", "std.lib"];
 const PRIMITIVES: &[&str] = &["str", "char", "[T]", "u8", "u32", "u64", "usize", "i32", "i64", "f32", "f64", "bool"];
 const LENDERS: &[(&str, &str)] = &[("Vec", "[T]"), ("String", "str")];
 const ALIASES: &[(&str, &str)] = &[("slice", "[T]"), ("[]", "[T]"), ("List", "Vec"), ("HashMap", "Map"), ("BTreeMap", "Map"), ("Dict", "Map"), ("dict", "Map"), ("HashSet", "Set"), ("string", "String"), ("int", "i64"), ("float", "f64"), ("Iterator", "Iter"), ("list", "Vec")];

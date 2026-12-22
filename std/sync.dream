@@ -1,21 +1,14 @@
 use std.intrinsics.{
-    atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, size_of, syscall
+    atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, size_of
 }
-
-const SYS_FUTEX: usize = 202
-const WAIT_PRIVATE: usize = 128
-const WAKE_PRIVATE: usize = 129
+use std.sys
 
 pub fn futex_wait(at: ptr<u32>, expected: u32) {
-    syscall(SYS_FUTEX, at.address(), WAIT_PRIVATE, expected as usize, 0, 0, 0)
-}
-
-pub fn futex_wait_shared(at: ptr<u32>, expected: u32) {
-    syscall(SYS_FUTEX, at.address(), 0, expected as usize, 0, 0, 0)
+    sys.wait_on(at.address(), expected)
 }
 
 pub fn futex_wake(at: ptr<u32>, count: usize) {
-    syscall(SYS_FUTEX, at.address(), WAKE_PRIVATE, count, 0, 0, 0)
+    sys.wake(at.address(), count)
 }
 
 @lang("Confined")

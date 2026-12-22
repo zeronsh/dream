@@ -171,6 +171,7 @@ dependencies = [
  "dream-base",
  "dream-interp",
  "dream-ir",
+ "dream-obj",
  "dream-parse",
  "dream-sema",
  "dream-thir",

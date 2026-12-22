@@ -1,4 +1,5 @@
-use crate::{EXTERN_PREFIX, Program};
+use crate::Program;
+use dream_obj::EXTERN_PREFIX;
 
 const UNVISITED: u32 = u32::MAX;
 const NEED_OF_C_FUNCTIONS: u32 = 16 << 10;

@@ -140,7 +140,7 @@ impl Analysis {
         self.diags.extend(found);
         if proven && self.damage.is_empty() {
             self.diags.extend(unrecorded(&self.ledger, self.checked.program(), &assumptions));
-            self.diags.extend(dream_lower::check(self.checked.program(), &self.loaded.sources));
+            self.diags.extend(dream_lower::check(self.checked.program(), &self.loaded.sources, dream_obj::Target::host()));
         }
     }
 
