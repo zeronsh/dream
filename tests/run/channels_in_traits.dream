@@ -27,7 +27,7 @@ impl Post for Bus {
 }
 
 trait Sender {
-    type Message: Owned
+    type Message
     fn post(self, move m: Self.Message)
         needs Io, Alloc
         fails SendError
@@ -35,7 +35,7 @@ trait Sender {
 
 struct Outbox<T> { queue: Channel<T> }
 
-impl<T: Owned> Sender for Outbox<T> {
+impl<T> Sender for Outbox<T> {
     type Message = T
     fn post(self, move m: T)
         needs Io, Alloc

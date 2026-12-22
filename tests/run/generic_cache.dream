@@ -3,14 +3,14 @@ use std.json.{Json, JsonError}
 
 struct Entry<K, V> { key: K, value: V, used: u64 }
 
-struct Cache<K: Eq + Owned, V: Owned> {
+struct Cache<K: Eq, V> {
     entries: Vec<Entry<K, V>>
     room: usize
     clock: u64 = 0
     misses: usize = 0
 }
 
-impl<K: Eq + Owned, V: Owned> Cache<K, V> {
+impl<K: Eq, V> Cache<K, V> {
     fn new(room: usize) -> Cache<K, V> { Cache { entries: [], room } }
     fn at(self, key: view K) -> usize? {
         for (i, e) in self.entries.iter().enumerate() {
