@@ -1433,7 +1433,7 @@ impl Simplifier<'_> {
                 Fcc::Eq | Fcc::Le => return Some(self.fcmp(Fcc::Ord, a, a)),
                 Fcc::Ne => return Some(self.fcmp(Fcc::Uno, a, a)),
                 Fcc::Lt => return Some(self.konst(ty, 0)),
-                _ => return None,
+                _ => {}
             }
         }
         if t.is_vector() {
