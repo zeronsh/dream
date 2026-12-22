@@ -81,7 +81,7 @@ pub struct FileState {
     pub unknown: Vec<(Site, Option<Diag>)>,
     steps: FxHashMap<ItemId, Vec<Step>>,
     marks: MarkMap,
-    names: Names,
+    pub names: Names,
     mark: u32,
     imported: FxHashSet<Symbol>,
 }
@@ -189,6 +189,7 @@ pub struct Outcome {
     pub made: Vec<Fragment>,
     pub made_macros: bool,
     pub lost_items: bool,
+    pub is_special: bool,
     pub state: FileState,
     pub diags: Vec<Diag>,
     pub expansions: Vec<Expansion>,
@@ -203,6 +204,25 @@ fn snake(s: &str) -> String {
         }
         lower = !c.is_ascii_uppercase();
         out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+pub fn called(ast: &Ast) -> Vec<Symbol> {
+    let mut out = vec![];
+    for s in &ast.sites {
+        let at = *s as usize;
+        if ast.tokens[at].kind != TokenKind::At {
+            out.extend(at.checked_sub(1).map(|i| &ast.tokens[i]).filter(|t| t.kind == TokenKind::Ident).map(|t| t.sym()));
+            continue;
+        }
+        let args = &ast.tokens[(at + 2).min(ast.tokens.len())..];
+        let path = ast.tokens[at + 1..].iter().take_while(|t| matches!(t.kind, TokenKind::Ident | TokenKind::Dot)).filter(|t| t.kind == TokenKind::Ident);
+        out.extend(path.map(|t| t.sym()).filter(|n| !is_of_the_language(*n)));
+        if ast.tokens.get(at + 1).is_some_and(|t| t.kind == TokenKind::Ident && t.sym() == sym::DERIVE) {
+            let names = args.iter().take_while(|t| t.kind != TokenKind::RParen).filter(|t| t.kind == TokenKind::Ident);
+            out.extend(names.flat_map(|t| [t.sym(), Symbol::intern(&format!("derive_{}", snake(t.sym().as_str())))]));
+        }
     }
     out
 }
@@ -454,10 +474,13 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                     unknown.push((site, Some(d)));
                     continue;
                 };
-                let t = ev.type_value(ItemRef { file: state.file, item });
+                let of = ItemRef { file: state.file, item };
+                let t = ev.type_value(of);
+                ev.subject = Some(of);
                 (Symbol::intern(&format!("@derive({shown})")), format!("deriving `{shown}`"), ev.run_macro(r, t))
             }
         };
+        ev.subject = None;
         match run {
             Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, tokens: ev.flatten(&code) }, marks: std::mem::take(&mut ev.marks) }),
             Err(Ctl::Later) => waiting.push(site),
@@ -493,6 +516,7 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
     state.mark += state.sites.len() as u32;
     state.sites = vec![];
 
+    let replaces = made.iter().any(|m| m.replaces.is_some());
     let mut ast = old.clone();
     let from = Sizes::of(&ast);
     for (item, steps) in std::mem::take(&mut state.steps) {
@@ -529,7 +553,7 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
     let made: Vec<Fragment> = made.into_iter().map(|m| m.piece).filter(|p| !p.tokens.is_empty()).collect();
     let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: old.file.0, site: p.site, depth, tokens: p.tokens.clone() }).collect() } else { vec![] };
     let made_macros = ast.items.raw[from.items..].iter().any(|i| matches!(i.kind, ItemKind::Fn(f) if matches!(f.flavor, FnFlavor::Macro | FnFlavor::Comptime)));
-    Outcome { ast, made, made_macros, lost_items, state, diags, expansions }
+    Outcome { ast, made, made_macros, lost_items, is_special: made_macros || replaces, state, diags, expansions }
 }
 
 fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Option<ItemRef> {

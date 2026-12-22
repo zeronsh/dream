@@ -7,24 +7,33 @@ use dream_base::{Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
 use std::collections::VecDeque;
 
+pub type Owned = (DefId, Diag);
+
 pub struct Collector<'a> {
     pub cx: Cx<'a>,
-    pub diags: Vec<Diag>,
-    uses: Vec<Use>,
-    unknown_attributes: Vec<(ScopeId, ast::Ident)>,
+    pub diags: Vec<Owned>,
+    pub(crate) uses: Vec<Use>,
+    pub(crate) unknown_attributes: Vec<(DefId, ScopeId, ast::Ident)>,
 }
-struct Use {
-    ast: u32,
-    tree: ast::UseTree,
-    prefix: Vec<ast::Ident>,
-    scope: ScopeId,
-    exported: bool,
-    done: bool,
+pub(crate) struct Use {
+    pub ast: u32,
+    pub tree: ast::UseTree,
+    pub prefix: Vec<ast::Ident>,
+    pub scope: ScopeId,
+    pub exported: bool,
+    pub done: bool,
 }
 
 pub const PROOF_FILE: &str = ".proof.dream";
 pub const PROOF: &str = "#proof";
 const HARMLESS_INTRINSICS: [&str; 7] = ["size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
+
+pub fn blocks_with_items(a: &Ast) -> impl Iterator<Item = (Span, ast::ExprId, dream_base::List<ast::Stmt>)> {
+    a.exprs.iter_enumerated().filter_map(|(e, x)| match x.kind {
+        ExprKind::Block { stmts, .. } if a.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Item(_))) => Some((x.span, e, stmts)),
+        _ => None,
+    })
+}
 
 impl<'a> Collector<'a> {
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
@@ -34,16 +43,9 @@ impl<'a> Collector<'a> {
         Collector { cx: Cx { asts, sm, uses, numbers: crate::cx::Numbers::new(true), known }, diags: vec![], uses: vec![], unknown_attributes: vec![] }
     }
 
-    pub fn run(mut self) -> (Cx<'a>, Vec<Diag>) {
+    pub fn run(mut self) -> (Cx<'a>, Vec<Owned>) {
         let old = self.cx.old;
-        let modules: Vec<(DefId, bool)> = self.cx.asts[old.asts..]
-            .iter()
-            .map(|a| {
-                let name = self.module_name(a);
-                let shown = name.strip_suffix(PROOF);
-                (self.module(shown.unwrap_or(&name)), shown.is_some())
-            })
-            .collect();
+        let modules: Vec<(DefId, bool)> = self.cx.asts[old.asts..].iter().map(|a| self.home(a)).collect();
         self.cx.prelude = self.cx.modules.get(&Symbol::intern("std.prelude")).map_or(ScopeId::NONE, |m| self.cx.module_scope[m]);
         let prelude = self.cx.prelude;
         for (_, s) in self.cx.scopes.raw.iter_mut().enumerate().skip(old.scopes).filter(|(i, _)| *i as u32 != prelude.0) {
@@ -51,10 +53,9 @@ impl<'a> Collector<'a> {
         }
         for (i, (m, proof)) in (old.asts..).zip(modules) {
             let ast = &self.cx.asts[i];
-            let mut scope = self.cx.module_scope[&m];
+            let scope = self.scope_of(m, proof);
             if proof {
-                self.only_proofs(ast);
-                scope = self.cx.scopes.push(Scope { parent: scope, module: m, names: FxHashMap::default() });
+                self.only_proofs(ast, &ast.root);
             }
             self.cx.known.scopes[scope].names.reserve(ast.root.len());
             self.cx.known.item_defs[i].reserve(ast.items.len());
@@ -67,16 +68,17 @@ impl<'a> Collector<'a> {
                 self.share_proofs(scope, self.cx.module_scope[&m]);
             }
             if ast.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Item(_))) {
-                self.local_items(i as u32, m, scope);
+                self.local_items(i as u32, m, scope, |_| true);
             }
         }
+        self.cx.p.rank_types(DefId(old.defs as u32));
         self.cx.lang = LangIds::load(&self.cx.p);
         self.resolve_uses();
         self.report_unknown_attributes();
         (self.cx, self.diags)
     }
-    fn report_unknown_attributes(&mut self) {
-        for (scope, name) in std::mem::take(&mut self.unknown_attributes) {
+    pub(crate) fn report_unknown_attributes(&mut self) {
+        for (owner, scope, name) in std::mem::take(&mut self.unknown_attributes) {
             let mut closest = Closest::new(name.sym.as_str());
             ast::attribute::FOR_ALL.iter().for_each(|a| closest.offer(*a));
             let mut s = scope;
@@ -94,7 +96,7 @@ impl<'a> Collector<'a> {
             } else if let [path, ..] = &self.macros_elsewhere(name.sym)[..] {
                 d = d.note(format!("`use {path}` brings one into scope"));
             }
-            self.diags.push(d);
+            self.complain(owner, d);
         }
     }
     fn is_attribute_macro(&self, d: DefId) -> bool {
@@ -109,7 +111,7 @@ impl<'a> Collector<'a> {
         out
     }
 
-    fn share_proofs(&mut self, from: ScopeId, to: ScopeId) {
+    pub(crate) fn share_proofs(&mut self, from: ScopeId, to: ScopeId) {
         let names = std::mem::take(&mut self.cx.known.scopes[from].names);
         let mut found: Vec<(Symbol, DefId, u8, bool)> = names.into_iter().flat_map(|(sym, n)| [(sym, n.val, VAL, n.exported & VAL != 0), (sym, n.ty, TY, n.exported & TY != 0)]).filter(|x| x.1.is_some()).collect();
         found.sort_by_key(|x| x.1);
@@ -118,8 +120,8 @@ impl<'a> Collector<'a> {
             self.bind(to, ast::Ident { sym, span }, d, ns, exported);
         }
     }
-    fn only_proofs(&mut self, ast: &Ast) {
-        for it in ast.root.iter().map(|i| &ast.items[*i]) {
+    pub(crate) fn only_proofs(&mut self, ast: &Ast, items: &[ItemId]) {
+        for it in items.iter().map(|i| &ast.items[*i]) {
             let what = match it.kind {
                 ItemKind::Law { .. } | ItemKind::Use(_) | ItemKind::Error => continue,
                 ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Ghost => continue,
@@ -128,14 +130,31 @@ impl<'a> Collector<'a> {
                 _ => "this",
             };
             let d = Diag::error("E0711", if it.name.span.is_none() { it.span } else { it.name.span }, format!("{what} cannot stand in a proof file"));
-            self.diags.push(d.note("a proof file holds the laws and the `ghost fn`s of the module next to it; nothing else of the program depends on it"));
+            self.complain(DefId::NONE, d.note("a proof file holds the laws and the `ghost fn`s of the module next to it; nothing else of the program depends on it"));
         }
     }
 
-    fn module_name(&self, a: &Ast) -> String {
+    pub(crate) fn home(&mut self, a: &Ast) -> (DefId, bool) {
+        let name = self.module_name(a);
+        let shown = name.strip_suffix(PROOF);
+        (self.module(shown.unwrap_or(&name)), shown.is_some())
+    }
+    pub(crate) fn scope_of(&mut self, module: DefId, proof: bool) -> ScopeId {
+        let scope = self.cx.module_scope[&module];
+        if !proof {
+            return scope;
+        }
+        let State { proof_scopes, scopes, .. } = &mut self.cx.known;
+        *proof_scopes.entry(module).or_insert_with(|| scopes.push(Scope { parent: scope, module, names: FxHashMap::default() }))
+    }
+    fn complain(&mut self, owner: DefId, d: Diag) {
+        self.diags.push((owner, d));
+    }
+
+    pub(crate) fn module_name(&self, a: &Ast) -> String {
         if a.file.0.is_none() { "main".into() } else { self.cx.sm.file(a.file.0).module.clone() }
     }
-    fn module(&mut self, path: &str) -> DefId {
+    pub(crate) fn module(&mut self, path: &str) -> DefId {
         let key = Symbol::intern(path);
         if let Some(m) = self.cx.modules.get(&key) {
             return *m;
@@ -164,12 +183,12 @@ impl<'a> Collector<'a> {
         self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: false, sealed: false, hash: Hash128::default() })
     }
 
-    fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
+    pub(crate) fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
         let n = self.cx.known.scopes[scope].names.entry(name.sym).or_insert(Names::NONE);
         let slot = if ns == TY { &mut n.ty } else { &mut n.val };
         if slot.is_some() {
             let old = self.cx.known.p.defs[*slot].span;
-            self.diags.push(Diag::error("E0100", name.span, format!("`{}` is defined twice in this module", name.sym)).label(old, "first defined here"));
+            self.complain(DefId::NONE, Diag::error("E0100", name.span, format!("`{}` is defined twice in this module", name.sym)).label(old, "first defined here"));
             return;
         }
         *slot = d;
@@ -178,7 +197,7 @@ impl<'a> Collector<'a> {
         }
     }
 
-    fn item(&mut self, ai: u32, id: ItemId, parent: DefId, scope: ScopeId) -> DefId {
+    pub(crate) fn item(&mut self, ai: u32, id: ItemId, parent: DefId, scope: ScopeId) -> DefId {
         let a = &self.cx.asts[ai as usize];
         let it = a.items[id];
         let src = Src { ast: ai, item: id, scope, thunk: ast::ExprId::NONE, thunk_ty: ast::TyId::NONE };
@@ -199,7 +218,7 @@ impl<'a> Collector<'a> {
                 return DefId::NONE;
             }
             ItemKind::MacroCall { path, .. } => {
-                self.diags.push(Diag::error("E0102", path.span, format!("there is no macro `{}` in scope", a.path_string(path))));
+                self.complain(DefId::NONE, Diag::error("E0102", path.span, format!("there is no macro `{}` in scope", a.path_string(path))));
                 return DefId::NONE;
             }
         };
@@ -216,24 +235,24 @@ impl<'a> Collector<'a> {
             let name = at.name.sym;
             if ast::attribute::FOR_STD.contains(&name) {
                 if !in_std {
-                    self.diags.push(Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
+                    self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
                     continue;
                 }
                 self.cx.p.defs[d].internal |= name == sym::INTERNAL || name == sym::INTRINSIC && !HARMLESS_INTRINSICS.contains(&it.name.sym.as_str());
                 self.cx.p.defs[d].sealed |= name == sym::SEALED;
             } else if !derives && !at.applied && !ast::attribute::FOR_ALL.contains(&name) {
-                self.unknown_attributes.push((scope, at.name));
+                self.unknown_attributes.push((d, scope, at.name));
             }
             if ast::attribute::WITHOUT_ARGUMENTS.contains(&name) && !at.args.is_empty() {
                 let never = name == sym::INLINE && a.expr_lists[at.args].iter().any(|e| matches!(a.exprs[*e].kind, ExprKind::Path(p) if a.single_ident(p).is_some_and(|n| n.sym.as_str() == "never")));
                 let right = if never { sym::NOINLINE } else { name };
-                self.diags.push(Diag::error("E0104", at.span, format!("`@{name}` takes no arguments")).note(format!("write `@{right}`")).replace(at.span, format!("@{right}")));
+                self.complain(d, Diag::error("E0104", at.span, format!("`@{name}` takes no arguments")).note(format!("write `@{right}`")).replace(at.span, format!("@{right}")));
             }
             if name == sym::SAMPLED && !matches!(it.kind, ItemKind::Law { .. }) {
-                self.diags.push(Diag::error("E0104", at.name.span, "only a `law` can be `@sampled`"));
+                self.complain(d, Diag::error("E0104", at.name.span, "only a `law` can be `@sampled`"));
             }
             if [sym::ORDERED, sym::ALIGN].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) {
-                self.diags.push(Diag::error("E0104", at.name.span, format!("only a `struct` can be `@{name}`")));
+                self.complain(d, Diag::error("E0104", at.name.span, format!("only a `struct` can be `@{name}`")));
             }
             if at.name.sym == sym::LANG
                 && let [arg] = a.expr_lists[at.args]
@@ -260,14 +279,23 @@ impl<'a> Collector<'a> {
                 }
             }
             ItemKind::Enum { variants, .. } => {
-                for (i, v) in a.variants[variants].iter().enumerate() {
-                    self.cx.own_variants.entry((parent, v.name.sym)).and_modify(|o| o.0 = DefId::NONE).or_insert((d, i as u32));
-                    self.field_thunks(src, d, v.fields);
-                }
+                self.own_variants(parent, d, &a.variants[variants]);
+                a.variants[variants].iter().for_each(|v| self.field_thunks(src, d, v.fields));
             }
             ItemKind::Test { .. } => self.cx.p.tests.push(d),
             _ => {}
         }
+        d
+    }
+    pub(crate) fn own_variants(&mut self, module: DefId, d: DefId, variants: &[ast::VariantDecl]) {
+        for (i, v) in variants.iter().enumerate() {
+            self.cx.own_variants.entry((module, v.name.sym)).and_modify(|o| o.0 = DefId::NONE).or_insert((d, i as u32));
+        }
+    }
+    pub(crate) fn empty_group(&mut self, ai: u32, id: ItemId, parent: DefId, scope: ScopeId) -> DefId {
+        let it = self.cx.asts[ai as usize].items[id];
+        let d = self.def(DefKind::Impl, it.name.sym, parent, if it.name.span.is_none() { it.span } else { it.name.span }, it.is_pub, Src { ast: ai, item: id, scope, thunk: ast::ExprId::NONE, thunk_ty: ast::TyId::NONE });
+        self.cx.item_defs[ai as usize].insert(id, d);
         d
     }
     fn field_thunks(&mut self, src: Src, d: DefId, fields: dream_base::List<ast::FieldDecl>) {
@@ -283,16 +311,9 @@ impl<'a> Collector<'a> {
         }
     }
 
-    fn local_items(&mut self, ai: u32, module: DefId, module_scope: ScopeId) {
+    pub(crate) fn local_items(&mut self, ai: u32, module: DefId, module_scope: ScopeId, wanted: impl Fn(Span) -> bool) {
         let a = &self.cx.asts[ai as usize];
-        let mut blocks: Vec<(Span, ast::ExprId, dream_base::List<ast::Stmt>)> = vec![];
-        for (e, x) in a.exprs.iter_enumerated() {
-            if let ExprKind::Block { stmts, .. } = x.kind
-                && a.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Item(_)))
-            {
-                blocks.push((self.cx.sm.called(x.span), e, stmts));
-            }
-        }
+        let mut blocks: Vec<(Span, ast::ExprId, dream_base::List<ast::Stmt>)> = blocks_with_items(a).filter(|b| wanted(b.0)).map(|(span, e, stmts)| (self.cx.sm.called(span), e, stmts)).collect();
         blocks.sort_by_key(|b| (b.0.lo, std::cmp::Reverse(b.0.hi), a.exprs[b.1].span.lo, std::cmp::Reverse(a.exprs[b.1].span.hi)));
         let mut open: Vec<(Span, ScopeId)> = vec![];
         for (span, e, stmts) in blocks {
@@ -311,7 +332,7 @@ impl<'a> Collector<'a> {
         }
     }
 
-    fn resolve_uses(&mut self) {
+    pub(crate) fn resolve_uses(&mut self) {
         let mut flat = vec![];
         let mut work = std::mem::take(&mut self.uses);
         work.reverse();
@@ -348,7 +369,7 @@ impl<'a> Collector<'a> {
         for u in &flat {
             match self.find_use(u, None) {
                 Ok(n) if u.done => self.import(u, n),
-                Err(Some(d)) if !u.done => self.diags.push(d),
+                Err(Some(d)) if !u.done => self.diags.push((DefId::NONE, d)),
                 _ => {}
             }
         }
@@ -379,8 +400,8 @@ impl<'a> Collector<'a> {
         if clash.is_some() {
             let old = self.cx.p.defs[clash].span;
             let d = Diag::error("E0100", u.tree.alias.span, format!("`{}` is already defined in this module", u.tree.alias.sym)).label(old, "defined here").note("import it under another name with `as`");
-            if !self.diags.iter().any(|x| x.span == d.span && x.code == d.code) {
-                self.diags.push(d);
+            if !self.diags.iter().any(|x| x.1.span == d.span && x.1.code == d.code) {
+                self.complain(DefId::NONE, d);
             }
         }
     }
@@ -473,7 +494,7 @@ impl<'a> Collector<'a> {
         if cx.lookup(cx.prelude, name.sym, TY | VAL).has(TY | VAL) {
             let d = d.note(format!("`{}` is always in scope: remove this line", name.sym));
             let line = Span::new(whole.lo.saturating_sub(4), whole.hi + 1);
-            let alone = simple && cx.sm.settled_span(line) == line && cx.sm.text(line).starts_with("use ") && cx.sm.text(line).ends_with('\n');
+            let alone = simple && cx.sm.text(line).len() as u32 == line.hi - line.lo && cx.sm.text(line).starts_with("use ") && cx.sm.text(line).ends_with('\n');
             return Ok(if alone { d.replace(line, "") } else { d });
         }
         let paths = cx.elsewhere(u.scope, name.sym, TY | VAL);

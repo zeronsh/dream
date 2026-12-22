@@ -348,6 +348,12 @@ impl Evaluator<'_> {
         Some(match v {
             Value::Type(t) => {
                 let (is_struct, is_enum, is_tuple, linear) = self.item_kind(t);
+                if self.subject != t.item && !matches!(n, "name" | "args" | "span" | "text") {
+                    match t.item {
+                        Some(r) => self.world.look_into(r),
+                        None => self.world.miss(),
+                    }
+                }
                 match n {
                     "name" => Value::str(t.name.as_str()),
                     "kind" => unit(AdtId::TYPE_KIND, if is_struct { "Struct" } else if is_enum { "Enum" } else { "Other" }),

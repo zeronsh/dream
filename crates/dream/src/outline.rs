@@ -1,8 +1,8 @@
 use dream_ast::attribute::is_of_the_language;
-use dream_ast::token::TokenKind;
-use dream_ast::{Ast, FnFlavor, ItemId, ItemKind, TokenRange};
-use dream_base::{sym, FileId, FxHashSet, Move, SourceFile};
+use dream_ast::{Ast, FnFlavor, ItemId, ItemKind, TokenKind, TokenRange};
+use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, Span, sym};
 use dream_link::Edit;
+use dream_sema::{Unit, Was};
 use dream_thir::DefId;
 use std::sync::Arc;
 
@@ -10,6 +10,9 @@ use std::sync::Arc;
 pub struct Outline {
     root: Vec<Slot>,
     members: Vec<Slot>,
+    damaged: Span,
+    makes_items: bool,
+    imports: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -17,6 +20,9 @@ struct Slot {
     lo: u32,
     hi: u32,
     inside: u32,
+    item: ItemId,
+    made: (u32, u32),
+    is_closed: bool,
     what: What,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,19 +57,31 @@ fn has_plain_body(ast: &Ast, item: ItemId) -> bool {
     plain && !has_macros(ast, ast.items[item].tokens)
 }
 
+fn is_closed(ast: &Ast, item: ItemId) -> bool {
+    let ends = |kind| ast.tokens[ast.items[item].tokens.range()].last().is_some_and(|t| t.kind == kind);
+    let braced = match ast.items[item].kind {
+        ItemKind::Fn(f) => f.body.is_some(),
+        ItemKind::Struct { tuple, .. } => !tuple,
+        ItemKind::Test { .. } | ItemKind::Law { .. } | ItemKind::Impl { .. } | ItemKind::Trait { .. } | ItemKind::Service { .. } | ItemKind::Enum { .. } => true,
+        _ => false,
+    };
+    braced && ends(TokenKind::RBrace)
+}
+
 impl Outline {
-    pub fn new(ast: &Ast, written_tokens: usize, looked_into: &FxHashSet<ItemId>, def_of: impl Fn(ItemId) -> Option<DefId>) -> Outline {
+    pub fn new(ast: &Ast, looked_into: &FxHashSet<ItemId>, def_of: impl Fn(ItemId) -> Option<DefId>) -> Outline {
         let mut items: Vec<(u32, u32, ItemId)> = vec![];
         for (i, item) in ast.items.iter_enumerated() {
-            if !item.tokens.is_empty() && item.tokens.end as usize <= written_tokens {
+            if !item.tokens.is_empty() && item.tokens.end as usize <= ast.written {
                 let tokens = &ast.tokens[item.tokens.range()];
                 items.push((tokens[0].lo, tokens[tokens.len() - 1].hi, i));
             }
         }
         items.sort_by_key(|i| (i.0, std::cmp::Reverse(i.1)));
-        let mut out = Outline::default();
+        let mut out = Outline { damaged: ast.damaged, ..Outline::default() };
         for (lo, hi, i) in items {
-            let mut slot = Slot { lo, hi, inside: lo, what: What::Fixed };
+            let mut slot = Slot { lo, hi, inside: lo, item: i, made: (0, 0), is_closed: is_closed(ast, i), what: What::Fixed };
+            out.makes_items |= matches!(ast.items[i].kind, ItemKind::MacroCall { .. });
             if let Some(open) = braces(ast, i) {
                 slot.inside = ast.tokens[open].lo;
                 match def_of(i) {
@@ -93,7 +111,26 @@ impl Outline {
                 what => *what = What::Fixed,
             }
         }
+        out.find_made_items(ast);
         out
+    }
+
+    fn find_made_items(&mut self, ast: &Ast) {
+        let mut next = 0;
+        for slot in &mut self.root {
+            let from = next;
+            if ast.root.get(from) != Some(&slot.item) {
+                self.makes_items = true;
+                return;
+            }
+            next += 1;
+            while next < ast.root.len() && !ast.items[ast.root[next]].tokens.is_empty() && ast.items[ast.root[next]].tokens.start as usize >= ast.written {
+                next += 1;
+            }
+            slot.made = (from as u32, next as u32);
+        }
+        self.imports = next as u32;
+        self.makes_items |= ast.root[next..].iter().any(|i| !ast.items[*i].tokens.is_empty());
     }
 }
 
@@ -101,6 +138,9 @@ pub struct Change {
     pub ast: Ast,
     pub bodies: Vec<Written>,
     pub edit: Option<Edit>,
+    pub diags: Vec<Diag>,
+    pub region: Span,
+    pub units: Option<Vec<Unit>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,6 +154,10 @@ pub struct Edited<'a> {
     pub id: FileId,
     pub outline: &'a Outline,
     pub old: &'a SourceFile,
+    pub old_ast: &'a Ast,
+    pub old_index: usize,
+    pub new_index: usize,
+    pub diags: &'a [Diag],
     pub new: Arc<str>,
     pub new_base: u32,
 }
@@ -129,8 +173,33 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
     blocks + a[..a.len() - blocks].iter().rev().zip(b[..b.len() - blocks].iter().rev()).take_while(|(x, y)| x == y).count()
 }
 
+const LONGEST_REACH: usize = 3;
+const NEVER_CLOSED: &str = "E0003";
+
+struct Region {
+    slots: std::ops::Range<usize>,
+    left: u32,
+    right: u32,
+    start: usize,
+    end: usize,
+    is_open: bool,
+}
+
+struct Parsed {
+    ast: Ast,
+    diags: Vec<Diag>,
+    own: usize,
+}
+
 impl Edited<'_> {
-    pub fn change(&self, from: u32, moves: &mut Vec<Move>, later: &mut Vec<Move>) -> Option<(Change, u32)> {
+    fn same(&self, old: ItemId, new: Option<ItemId>) -> Unit {
+        Unit { ast: if new.is_some() { self.new_index } else { self.old_index }, item: new.unwrap_or(old), was: Was::Same(self.old_index, old), members: vec![] }
+    }
+    fn old_text(&self, lo: u32, hi: u32) -> &str {
+        &self.old.text[(lo - self.old.base) as usize..(hi - self.old.base) as usize]
+    }
+
+    pub fn change(&self, from: u32, moves: &mut Vec<Move>, by_units: bool) -> Option<(Change, u32)> {
         let (old, new) = (self.old.text.as_bytes(), self.new.as_bytes());
         let base = self.old.base;
         let same = common_prefix(old, new);
@@ -138,7 +207,7 @@ impl Edited<'_> {
         let (lo, hi) = (base + same as u32, base + (old.len() - rest) as u32);
         moves.push(Move { from: base, to: self.new_base });
         if lo == hi && old.len() == new.len() {
-            return Some((Change { ast: Ast::default(), bodies: vec![], edit: None }, from));
+            return Some((Change { ast: Ast::default(), bodies: vec![], edit: None, diags: vec![], region: Span::NONE, units: None }, from));
         }
         let newlines = |text: &[u8]| text.iter().filter(|b| **b == b'\n').count() as i32;
         let edit = Edit {
@@ -147,42 +216,161 @@ impl Edited<'_> {
             end_of_file: base + old.len() as u32,
             lines: newlines(&new[same..new.len() - rest]) - newlines(&old[same..old.len() - rest]),
         };
+        let root = &self.outline.root[..];
         let touched = |slots: &[Slot]| slots.partition_point(|s| s.hi < lo)..slots.partition_point(|s| s.lo <= hi);
-        let mut slots = &self.outline.root[..];
-        let mut bounds = (base, base + old.len() as u32);
-        let mut range = touched(slots);
-        if range.len() == 1
-            && let Slot { inside, hi: end, what: What::Group { first, end: last }, .. } = slots[range.start]
+        let outer = touched(root);
+        if !by_units
+            && outer.len() == 1
+            && let Slot { inside, hi: end, what: What::Group { first, end: last }, .. } = root[outer.start]
             && lo > inside
             && hi < end
+            && !self.damage_meets(inside, end)
         {
-            slots = &self.outline.members[first as usize..last as usize];
-            bounds = (inside + 1, end - 1);
-            range = touched(slots);
+            let slots = &self.outline.members[first as usize..last as usize];
+            let first_token = braces(self.old_ast, root[outer.start].item)? + 1;
+            let region = self.region(slots, touched(slots), (inside + 1, end - 1), first_token)?;
+            let mut inner = moves.clone();
+            if let Some(found) = self.pieces(&region, slots, from, &mut inner, edit, false) {
+                *moves = inner;
+                return Some(found);
+            }
         }
-        while range.start > 0 && old[(slots[range.start - 1].hi - base) as usize - 1] != b'}' {
+        let mut range = outer;
+        let damaged = self.damaged();
+        if !damaged.is_none() {
+            let near = root.partition_point(|s| s.hi <= damaged.lo)..root.partition_point(|s| s.lo < damaged.hi);
+            let left = near.start.checked_sub(1).map_or(base, |i| root[i].hi);
+            let right = root.get(near.end).map_or(u32::MAX, |s| s.lo);
+            if hi >= left && lo <= right {
+                range = range.start.min(near.start)..range.end.max(near.end);
+            }
+        }
+        let before = moves.len();
+        let rest = root.len() - range.end;
+        for more in (0..=LONGEST_REACH.min(rest)).chain(Some(rest).filter(|r| *r > LONGEST_REACH)) {
+            let region = self.region(root, range.start..range.end + more, (base, base + old.len() as u32), 0)?;
+            if let Some(found) = self.pieces(&region, root, from, moves, edit, by_units) {
+                return Some(found);
+            }
+            moves.truncate(before);
+        }
+        None
+    }
+
+    fn damaged(&self) -> Span {
+        let own = self.old.base..self.old.base + self.old.text.len() as u32 + 1;
+        let open = self.diags.iter().filter(|d| d.code == NEVER_CLOSED && own.contains(&d.span.lo)).map(|d| d.span.lo).min();
+        match (open, self.outline.damaged) {
+            (None, d) => d,
+            (Some(at), d) => Span::new(if d.is_none() { at } else { at.min(d.lo) }, u32::MAX),
+        }
+    }
+
+    fn damage_meets(&self, lo: u32, hi: u32) -> bool {
+        let d = self.damaged();
+        !d.is_none() && d.lo < hi && lo < d.hi
+    }
+
+    fn region(&self, slots: &[Slot], mut range: std::ops::Range<usize>, bounds: (u32, u32), first_token: usize) -> Option<Region> {
+        while range.start > 0 && (!slots[range.start - 1].is_closed || self.brackets_cross(first_token, slots[range.start - 1].hi)) {
             range.start -= 1;
         }
         let left = if range.start > 0 { slots[range.start - 1].hi } else { bounds.0 };
         let right = slots.get(range.end).map_or(bounds.1, |s| s.lo);
-        let start = (left - base) as usize;
-        let end = (right - base) as usize + new.len() - old.len();
-        let text = self.new.get(start..end)?;
+        let start = (left - self.old.base) as usize;
+        let end = (right - self.old.base) as usize + self.new.len() - self.old.text.len();
+        let is_whole = range.end == slots.len() && std::ptr::eq(slots, &self.outline.root[..]);
+        let is_open = !is_whole && self.brackets_cross(first_token, right);
+        Some(Region { slots: range, left, right, start, end, is_open })
+    }
+
+    fn brackets_cross(&self, first_token: usize, at: u32) -> bool {
+        if self.diags.is_empty() {
+            return false;
+        }
+        let tokens = &self.old_ast.tokens;
+        let mut i = first_token;
+        while i < tokens.len() && tokens[i].kind != TokenKind::Eof && tokens[i].lo < at {
+            let end = if tokens[i].kind.is_open() { tokens[i].close_index().max(i) } else { i };
+            if end > i && tokens.get(end).is_some_and(|t| t.lo >= at) {
+                return true;
+            }
+            i = end + 1;
+        }
+        false
+    }
+
+    fn parse(&self, region: &Region, slots: &[Slot], from: u32) -> Option<Parsed> {
+        if region.is_open {
+            return None;
+        }
+        let is_root = std::ptr::eq(slots, &self.outline.root[..]);
+        let text = self.new.get(region.start..region.end)?;
         let ends = text.trim_end_matches([' ', '\t']);
-        if !ends.is_empty() && !ends.ends_with('\n') && end != new.len() {
+        let is_apart = ends.is_empty() || ends.ends_with('\n') || region.end == self.new.len();
+        let part = |text: &str| dream_parse::parse_file(self.id, &SourceFile { path: Default::default(), module: String::new(), text: text.into(), base: from });
+        let next = slots.get(region.slots.end);
+        let is_blamed_there = next.is_some() && self.diags.iter().any(|d| d.span.lo == region.right);
+        if is_apart && !is_blamed_there {
+            let (ast, diags) = part(text);
+            if diags.is_empty() || is_root && next.is_none() {
+                let own = ast.root.len();
+                return self.stands_alone(&ast, region, None).then_some(Parsed { ast, diags, own });
+            }
+        }
+        let next = next.filter(|_| is_root)?;
+        let (ast, diags) = part(self.new.get(region.start..region.end + (next.hi - next.lo) as usize)?);
+        let at = from + (region.end - region.start) as u32;
+        let last = &ast.items[*ast.root.last()?];
+        let tokens = &ast.tokens[last.tokens.range()];
+        let follows = tokens.first()?.lo == at && tokens.last()?.hi == at + (next.hi - next.lo);
+        let seen = |d: &Diag, from: u32| (d.span.lo.wrapping_sub(from), d.code, d.msg.clone());
+        let before: Vec<_> = self.diags.iter().filter(|d| next.lo <= d.span.lo && d.span.lo <= next.hi).map(|d| seen(d, next.lo)).collect();
+        let now: Vec<_> = diags.iter().filter(|d| d.span.lo >= at).map(|d| seen(d, at)).collect();
+        if !follows || before != now || diags.iter().any(|d| d.code == NEVER_CLOSED) || !self.stands_alone(&ast, region, Some(at)) {
             return None;
         }
-        let file = SourceFile { path: Default::default(), module: String::new(), text: text.into(), base: from };
-        let (ast, diags) = dream_parse::parse_file(self.id, &file);
-        if !diags.is_empty() {
-            return None;
+        let own = ast.root.len() - 1;
+        let diags = diags.into_iter().filter(|d| d.span.lo < at).collect();
+        Some(Parsed { ast, diags, own })
+    }
+
+    fn stands_alone(&self, ast: &Ast, region: &Region, next: Option<u32>) -> bool {
+        let damaged = ast.damaged;
+        if damaged.is_none() {
+            return true;
         }
-        let mut pairs = Pairs { of: self, ast: &ast, at: start as u32, from, moves, bodies: vec![] };
-        pairs.pair(&slots[range], &ast.root)?;
+        let is_macro = |s: &u32| ast.tokens[*s as usize].kind != TokenKind::At;
+        let base = self.damaged();
+        let elsewhere = !base.is_none() && (base.lo < region.left || base.lo >= region.right);
+        !elsewhere && !ast.sites.iter().any(is_macro) && next.is_none_or(|at| damaged.hi <= at)
+    }
+
+    fn pieces(&self, region: &Region, slots: &[Slot], from: u32, moves: &mut Vec<Move>, edit: Edit, by_units: bool) -> Option<(Change, u32)> {
+        let is_root = std::ptr::eq(slots, &self.outline.root[..]);
+        let Parsed { ast, diags, own } = self.parse(region, slots, from)?;
+        let before = moves.len();
+        let mut pairs = Pairs { of: self, ast: &ast, at: region.start as u32, from, moves, bodies: vec![], blocks: dream_sema::blocks_with_items(&ast).map(|b| b.0).collect() };
+        let old = &slots[region.slots.clone()];
+        let mut units = None;
+        if pairs.pair(old, &ast.root[..own]).is_none() || by_units && !pairs.bodies.is_empty() {
+            if !is_root || self.outline.makes_items {
+                return None;
+            }
+            pairs.moves.truncate(before);
+            pairs.bodies.clear();
+            let found = pairs.arrange(old, &ast.root[..own], false);
+            let same = |s: &Slot| self.old_ast.root[s.made.0 as usize..s.made.1 as usize].iter().map(|i| self.same(*i, None));
+            let imports = self.old_ast.root[self.outline.imports as usize..].iter().map(|i| self.same(*i, None));
+            units = Some(slots[..region.slots.start].iter().flat_map(same).chain(found).chain(slots[region.slots.end..].iter().flat_map(same)).chain(imports).collect());
+        }
         let bodies = pairs.bodies;
-        moves.push(Move { from: right, to: self.new_base + end as u32 });
-        later.push(Move { from, to: self.new_base + start as u32 });
-        Some((Change { ast, bodies, edit: Some(edit) }, from + text.len() as u32 + 1))
+        let end = from + (region.end - region.start) as u32;
+        moves.push(Move { from: region.right, to: self.new_base + region.end as u32 });
+        moves.push(Move { from, to: self.new_base + region.start as u32 });
+        let long = ast.tokens.last().map_or(end, |t| t.hi.max(end));
+        let edit = if units.is_some() { Edit { start: edit.start.min(region.left), end: edit.end.max(region.right), ..edit } } else { edit };
+        Some((Change { ast, bodies, edit: Some(edit), diags, region: Span::new(region.left, region.right), units }, long + 1))
     }
 }
 
@@ -193,10 +381,18 @@ struct Pairs<'e> {
     from: u32,
     moves: &'e mut Vec<Move>,
     bodies: Vec<Written>,
+    blocks: Vec<Span>,
 }
 impl Pairs<'_> {
     fn offset(&self, pos: u32) -> u32 {
         pos - self.from + self.at
+    }
+    fn extent(&self, item: ItemId) -> Option<(u32, u32)> {
+        let tokens = &self.ast.tokens[self.ast.items[item].tokens.range()];
+        Some((self.offset(tokens.first()?.lo), self.offset(tokens.last()?.hi)))
+    }
+    fn text(&self, (lo, hi): (u32, u32)) -> &str {
+        &self.of.new[lo as usize..hi as usize]
     }
     fn keeps_its_name(&self, item: ItemId, old: &[u8], new: &[u8]) -> bool {
         let item = &self.ast.items[item];
@@ -205,30 +401,39 @@ impl Pairs<'_> {
         let ends = |text: &[u8]| text.get(end).is_some_and(|b| !b.is_ascii_alphanumeric() && *b != b'_' && b.is_ascii());
         matches!(item.kind, ItemKind::Fn(_)) && !item.name.span.is_none() && old.get(..end) == new.get(..end) && ends(old) && ends(new)
     }
+    fn keeps_its_shape(&self, item: ItemId, before: bool) -> bool {
+        let tokens = self.ast.items[item].tokens;
+        let within = |x: &dream_ast::Item| x.tokens.start >= tokens.start && x.tokens.end <= tokens.end;
+        let span = self.ast.items[item].span;
+        let is_inside = |b: &Span| span.lo <= b.lo && b.hi <= span.hi;
+        !self.blocks.iter().any(is_inside) && has_plain_body(self.ast, item) && yields(self.ast, tokens) == before && self.ast.items.iter().filter(|x| within(x)).count() == 1
+    }
+    fn head(&self, slot: &Slot, item: ItemId) -> Option<bool> {
+        let (lo, _) = self.extent(item)?;
+        let inside = self.offset(self.ast.tokens[braces(self.ast, item)?].lo);
+        Some(self.of.old_text(slot.lo, slot.inside) == self.text((lo, inside)))
+    }
+
     fn pair(&mut self, slots: &[Slot], items: &[ItemId]) -> Option<()> {
         if slots.len() != items.len() {
             return None;
         }
         for (s, i) in slots.iter().zip(items) {
             let item = &self.ast.items[*i];
-            let tokens = &self.ast.tokens[item.tokens.range()];
-            let (lo, hi) = (self.offset(tokens.first()?.lo), self.offset(tokens.last()?.hi));
+            let (lo, hi) = self.extent(*i)?;
             self.moves.push(Move { from: s.lo, to: self.of.new_base + lo });
-            let old = &self.of.old.text.as_bytes()[(s.lo - self.of.old.base) as usize..(s.hi - self.of.old.base) as usize];
-            let new = &self.of.new.as_bytes()[lo as usize..hi as usize];
+            let old = self.of.old_text(s.lo, s.hi);
+            let new = self.text((lo, hi));
             if old == new {
                 continue;
             }
-            let inside = self.offset(self.ast.tokens[braces(self.ast, *i)?].lo);
-            let head = (s.inside - s.lo) as usize;
-            let header = (inside - lo) as usize != head || old[..head] != new[..head];
-            if s.what == What::Fixed || header && !self.keeps_its_name(*i, old, new) {
+            let header = !self.head(s, *i)?;
+            if s.what == What::Fixed || header && !self.keeps_its_name(*i, old.as_bytes(), new.as_bytes()) {
                 return None;
             }
             match (s.what, item.kind) {
                 (What::Body { def, yields: before }, _) => {
-                    let within = |x: &dream_ast::Item| x.tokens.start >= item.tokens.start && x.tokens.end <= item.tokens.end;
-                    if !has_plain_body(self.ast, *i) || yields(self.ast, item.tokens) != before || self.ast.items.iter().filter(|x| within(x)).count() != 1 {
+                    if !self.keeps_its_shape(*i, before) {
                         return None;
                     }
                     self.bodies.push(Written { def, item: *i, header });
@@ -243,6 +448,65 @@ impl Pairs<'_> {
         }
         Some(())
     }
+
+    fn arrange(&mut self, slots: &[Slot], items: &[ItemId], members: bool) -> Vec<Unit> {
+        let mut by_text: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for (i, s) in slots.iter().enumerate().rev() {
+            by_text.entry(self.of.old_text(s.lo, s.hi)).or_default().push(i);
+        }
+        let mut taken = vec![false; slots.len()];
+        let mut whole: Vec<Option<usize>> = vec![];
+        for i in items {
+            let found = self.extent(*i).and_then(|at| by_text.get_mut(self.text(at))?.pop());
+            found.iter().for_each(|s| taken[*s] = true);
+            whole.push(found);
+        }
+        let mut by_head: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for (i, s) in slots.iter().enumerate().rev().filter(|(i, s)| !taken[*i] && s.what != What::Fixed) {
+            by_head.entry(self.of.old_text(s.lo, s.inside)).or_default().push(i);
+        }
+        let mut out = vec![];
+        for (i, found) in items.iter().zip(whole) {
+            let unit = |was, members| Unit { ast: self.of.new_index, item: *i, was, members };
+            let Some((lo, hi)) = self.extent(*i) else {
+                out.push(unit(Was::New, vec![]));
+                continue;
+            };
+            if let Some(s) = found {
+                let s = &slots[s];
+                self.moves.push(Move { from: s.lo, to: self.of.new_base + lo });
+                self.moves.push(Move { from: s.hi - 1, to: self.of.new_base + hi - 1 });
+                if members {
+                    out.push(self.of.same(s.item, Some(*i)));
+                } else {
+                    out.extend(self.of.old_ast.root[s.made.0 as usize..s.made.1 as usize].iter().map(|i| self.of.same(*i, None)));
+                }
+                continue;
+            }
+            let old = braces(self.ast, *i).and_then(|open| {
+                let head = self.text((lo, self.offset(self.ast.tokens[open].lo)));
+                by_head.get_mut(head)?.pop()
+            });
+            let (was, members) = old.and_then(|s| self.rewritten(&slots[s], *i, (lo, hi))).unwrap_or((Was::New, vec![]));
+            out.push(unit(was, members));
+        }
+        out
+    }
+
+    fn rewritten(&mut self, s: &Slot, item: ItemId, (lo, hi): (u32, u32)) -> Option<(Was, Vec<Unit>)> {
+        let was = match (s.what, self.ast.items[item].kind) {
+            (What::Body { def, yields: before }, _) if self.keeps_its_shape(item, before) => (Was::Rewritten(def), vec![]),
+            (What::Group { first, end }, ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. }) => {
+                let members = &self.of.outline.members[first as usize..end as usize];
+                let items: Vec<ItemId> = self.ast.item_lists[items].to_vec();
+                (Was::Extended(self.of.old_index, s.item), self.arrange(members, &items, true))
+            }
+            _ => return None,
+        };
+        self.moves.push(Move { from: s.lo, to: self.of.new_base + lo });
+        self.moves.push(Move { from: s.hi - 1, to: self.of.new_base + hi - 1 });
+        Some(was)
+    }
 }
 
 #[cfg(test)]
@@ -250,45 +514,70 @@ mod tests {
     use super::*;
     use dream_base::SourceMap;
 
-    fn edited(old: &str, new: &str) -> Option<(Vec<u32>, Vec<String>)> {
+    struct Seen {
+        bodies: Vec<String>,
+        units: Option<Vec<String>>,
+        broken: usize,
+    }
+
+    fn edited(old: &str, new: &str, by_units: bool) -> Option<Seen> {
         let mut sources = SourceMap::default();
         let id = sources.add("a.dream", "a", old);
         let (ast, diags) = dream_parse::parse_file(id, sources.file(id));
-        assert!(diags.is_empty(), "{diags:?}");
-        let outline = Outline::new(&ast, ast.tokens.len(), &Default::default(), |i| Some(DefId(i.0)));
-        let (mut moves, mut later) = (vec![], vec![]);
-        let e = Edited { id, outline: &outline, old: sources.file(id), new: new.into(), new_base: 1 };
-        let (change, _) = e.change(1000, &mut moves, &mut later)?;
-        moves.extend(later);
-        assert!(moves.is_sorted_by_key(|m| m.from), "{moves:?}");
+        let outline = Outline::new(&ast, &Default::default(), |i| Some(DefId(i.0)));
+        let mut moves = vec![];
+        let e = Edited { id, outline: &outline, old: sources.file(id), old_ast: &ast, old_index: 0, new_index: 1, diags: &diags, new: new.into(), new_base: 1 };
+        let (change, _) = e.change(1000, &mut moves, by_units)?;
+        moves.sort_by_key(|m| m.from);
         let after = SourceMap { files: vec![SourceFile { text: new.into(), ..sources.file(id).clone() }], moves, ..SourceMap::default() };
+        let whole = |a: &Ast, i: ItemId| {
+            let tokens = &a.tokens[a.items[i].tokens.range()];
+            Span::new(tokens[0].lo, tokens[tokens.len() - 1].hi)
+        };
         let changed: Vec<DefId> = change.bodies.iter().map(|b| b.def).collect();
-        for (i, item) in ast.items.iter_enumerated() {
-            if item.name.span.is_none() {
-                continue;
+        let mut stays: Vec<ItemId> = ast.root.iter().copied().filter(|_| change.units.is_none()).collect();
+        let shown = |u: &Unit| {
+            let text = after.text(whole(if u.ast == 0 { &ast } else { &change.ast }, u.item)).to_owned();
+            match u.was {
+                Was::Same(0, _) => format!("same {text}"),
+                Was::New => format!("new {text}"),
+                Was::Rewritten(_) => format!("rewritten {text}"),
+                was => format!("{was:?} {text}"),
             }
-            assert_eq!(after.text(item.name.span), sources.text(item.name.span));
-            if !changed.contains(&DefId(i.0)) && matches!(item.kind, ItemKind::Fn(_)) {
-                assert_eq!(after.text(item.span), sources.text(item.span));
+        };
+        let mut units = None;
+        for u in change.units.iter().flatten() {
+            stays.extend(if let Was::Same(0, old) = u.was { Some(old) } else { None });
+            let list = units.get_or_insert_with(Vec::new);
+            match u.was {
+                Was::Extended(0, _) => list.extend(u.members.iter().map(|m| format!("in a group: {}", shown(m)))),
+                _ => list.push(shown(u)),
             }
         }
-        let texts = change.bodies.iter().map(|b| after.text(change.ast.items[b.item].span).to_owned()).collect();
-        Some((changed.iter().map(|d| d.0).collect(), texts))
+        for i in stays {
+            let name = ast.items[i].name.span;
+            assert_eq!(after.text(name), sources.text(name));
+            if !changed.contains(&DefId(i.0)) && matches!(ast.items[i].kind, ItemKind::Fn(_)) {
+                assert_eq!(after.text(whole(&ast, i)), sources.text(whole(&ast, i)));
+            }
+        }
+        let bodies = change.bodies.iter().map(|b| after.text(change.ast.items[b.item].span).to_owned()).collect();
+        Some(Seen { bodies, units, broken: change.diags.len() })
     }
 
     const BEFORE: &str = "use a.b\nconst N: u32 = 3\nfn one() -> u32 { 1 }\n\n@inline\npub fn two(n: u32) -> u32\n    requires n > 0\n{\n    n\n}\nstruct S { a: u32 }\nimpl S {\n    fn get(self) -> u32 { self.a }\n\n    fn set(mut self) { self.a = 1 }\n}\nimpl T for S { fn f() {} }\ntest \"a\" { one() }\n";
 
-    fn after(change: &[(&str, &str)]) -> Option<(Vec<u32>, Vec<String>)> {
+    fn after(change: &[(&str, &str)]) -> Option<Seen> {
         let new = change.iter().fold(BEFORE.to_owned(), |text, (from, to)| {
             assert_eq!(text.matches(from).count(), 1);
             text.replace(from, to)
         });
-        edited(BEFORE, &new)
+        edited(BEFORE, &new, false)
     }
 
     #[test]
     fn changed_bodies_are_found_and_everything_else_only_moves() {
-        let bodies = |change| after(change).map(|c| c.1);
+        let bodies = |change: &[(&str, &str)]| after(change).filter(|c| c.units.is_none() && c.broken == 0).map(|c| c.bodies);
         assert_eq!(bodies(&[("{ 1 }", "{ 1 + 2 }")]).unwrap(), ["fn one() -> u32 { 1 + 2 }"]);
         assert_eq!(bodies(&[("{ 1 }", "{\n  1\n}")]).unwrap().len(), 1);
         assert_eq!(bodies(&[("{ self.a }", "{ self.a + 1 }")]).unwrap(), ["fn get(self) -> u32 { self.a + 1 }"]);
@@ -303,30 +592,51 @@ mod tests {
     }
 
     #[test]
-    fn other_edits_are_left_to_a_whole_build() {
-        let changes = [
-            ("fn one()", "fn uno()"),
-            ("fn one()", "pub fn one()"),
-            ("fn one()", "fn one2()"),
-            ("@inline", "@noinline"),
-            ("= 3", "= 4"),
-            ("= 3", "= 3 + 1"),
-            ("{ a: u32 }", "{ a: u64 }"),
-            ("use a.b", "use a.c"),
-            ("impl T for S {", "impl U for S {"),
-            ("fn f() {}", "fn f() {} fn g() {}"),
-            ("test \"a\"", "test \"b\""),
-            ("{ 1 }", "{ m!(1) }"),
-            ("{ 1 }", "{ fn inner() {}\n 1 }"),
-            ("{ 1 }", "{ yield 1 }"),
-            ("{ 1 }", "{ 1 "),
-            ("{ 1 }\n", "{ 1 } fn new() {}\n"),
-            ("struct S", "// struct S"),
-            ("\n\n@inline", "\n/* @inline"),
-            ("\n\n@inline", "\n\n@cold @inline"),
-        ];
-        for change in changes {
-            assert!(after(&[change]).is_none(), "{change:?}");
+    fn items_that_are_not_what_they_were_are_listed_among_those_that_are() {
+        let units = |change: &[(&str, &str)]| -> Vec<String> {
+            let units = after(change).unwrap_or_else(|| panic!("nothing: {change:?}")).units.unwrap_or_else(|| panic!("{change:?}"));
+            let is_whole = units.len() + 3 > dream_parse_count(BEFORE);
+            assert!(is_whole, "{units:?}");
+            units.into_iter().filter(|u| !u.starts_with("same ")).collect()
+        };
+        assert_eq!(units(&[("fn one()", "fn uno()")]), ["new fn uno() -> u32 { 1 }"]);
+        assert_eq!(units(&[("fn one()", "pub fn one()")]), ["new pub fn one() -> u32 { 1 }"]);
+        assert_eq!(units(&[("= 3", "= 4")]), ["new const N: u32 = 4"]);
+        assert_eq!(units(&[("{ a: u32 }", "{ a: u64 }")]), ["new struct S { a: u64 }"]);
+        assert_eq!(units(&[("use a.b", "use a.c")]), ["new use a.c"]);
+        assert_eq!(units(&[("impl T for S {", "impl U for S {")]), ["new impl U for S { fn f() {} }"]);
+        assert_eq!(units(&[("fn f() {}", "fn f() {} fn g() {}")]), ["in a group: same fn f() {}", "in a group: new fn g() {}"]);
+        assert_eq!(units(&[("fn f() {}", "")]), [""; 0]);
+        assert_eq!(units(&[("test \"a\"", "test \"b\"")]), ["new test \"b\" { one() }"]);
+        assert_eq!(units(&[("{ 1 }", "{ m!{1} }")]), ["new fn one() -> u32 { m!{1} }"]);
+        assert_eq!(units(&[("{ 1 }", "{ fn inner() {}\n 1 }")]), ["new fn one() -> u32 { fn inner() {}\n 1 }"]);
+        assert_eq!(units(&[("{ 1 }", "{ yield 1 }")]), ["new fn one() -> u32 { yield 1 }"]);
+        assert_eq!(units(&[("{ 1 }\n", "{ 1 } fn new() {}\n")]), ["new fn new() {}"]);
+        assert_eq!(units(&[("{ 1 }\n", "{ 2 } fn new() {}\n")]), ["rewritten fn one() -> u32 { 2 }", "new fn new() {}"]);
+        assert_eq!(units(&[("fn one() -> u32 { 1 }\n", ""), ("struct S", "fn one() -> u32 { 1 }\nstruct S")]), [""; 0]);
+        assert_eq!(units(&[("struct S {", "// struct S {")]), [""; 0]);
+        assert_eq!(units(&[("\n\n@inline", "\n\n@cold @inline")]).len(), 1);
+    }
+
+    fn dream_parse_count(text: &str) -> usize {
+        dream_parse::parse_file(FileId(0), &SourceFile { path: Default::default(), module: String::new(), text: text.into(), base: 1 }).0.root.len()
+    }
+
+    #[test]
+    fn an_error_is_kept_apart_from_the_items_around_it_or_left_to_a_whole_build() {
+        let broken = |from: &str, to: &str| after(&[(from, to)]).map(|c| c.broken);
+        assert_eq!(broken("{ 1 }", "{ 1 + }"), Some(1));
+        assert_eq!(broken("{ a: u32 }", "{ a u32 }"), Some(1));
+        assert_eq!(broken("\n\n@inline", "\n/* @inline"), Some(1));
+        for (from, to) in [("{ 1 }", "{ 1 + }"), ("{ a: u32 }", "{ a u32 }"), ("= 3", "= ")] {
+            let wrong = BEFORE.replace(from, to);
+            let repaired = edited(&wrong, BEFORE, false).unwrap();
+            assert_eq!(repaired.broken, 0);
+            let elsewhere = wrong.replace("one() }", "two() }");
+            assert_eq!(edited(&wrong, &elsewhere, true).unwrap().broken, 0);
         }
+        let stray = BEFORE.replace("test \"a\"", "}\ntest \"a\"");
+        let paired = stray.replace("N: u32", "N{ u32");
+        assert_eq!(edited(&paired, &stray, true).unwrap().broken, 1);
     }
 }

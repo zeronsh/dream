@@ -46,6 +46,7 @@ pub struct Names {
     pub bound: FxHashSet<Symbol>,
     pub imports: FxHashMap<Symbol, Vec<Symbol>>,
     settled: FxHashMap<(Symbol, ModId), Symbol>,
+    pub looked_up: FxHashSet<Symbol>,
 }
 
 pub struct Settler<'s, 'w> {
@@ -223,7 +224,12 @@ impl Settler<'_, '_> {
             return base;
         }
         let lower = text.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
-        let Some(def) = self.world.lookup(home, base) else {
+        let found = self.world.lookup(home, base);
+        let stays = if lower { !self.world.is_new(home) } else { home == self.call && !found.is_some_and(|d| self.is_guarded(d)) };
+        if !stays {
+            self.names.looked_up.insert(base);
+        }
+        let Some(def) = found else {
             if lower {
                 let d = Diag::error("E0312", name.span, format!("`{text}` is not known where the macro is defined"));
                 self.diags.push(d.note(format!("code in `quote` cannot see names at the call; splice them with `$` instead of writing `{text}`")));

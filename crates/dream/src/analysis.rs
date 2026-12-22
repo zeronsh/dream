@@ -1,6 +1,6 @@
-use crate::damage::Damage;
+use crate::damage::{Damage, Stage};
 use crate::diagnostics;
-use crate::driver::{Project, without_owners};
+use crate::driver::Project;
 use crate::library::Library;
 use crate::modules::{Loaded, Loader};
 use dream_base::{Diag, FileId, FxHashMap, SourceMap, Span};
@@ -88,17 +88,17 @@ impl Analysis {
         let mut loaded = ManuallyDrop::new(loader.loaded);
         let mut damage = Damage::default();
         let mut diags = vec![];
-        let mut judge = |news: Vec<Diag>, all: &[Diag], loaded: &Loaded, damage: &mut Damage| {
+        let mut judge = |stage: Stage, news: Vec<Diag>, all: &[Diag], loaded: &Loaded, damage: &mut Damage| {
             if news.iter().any(Diag::is_error) {
-                damage.add(all, &loaded.asts[main..], &loaded.sources);
+                damage.add(all, stage, &loaded.asts[main..], &loaded.sources);
             }
             diags.extend(news.into_iter().map(|d| d.explained(&loaded.sources)));
         };
         let parsed = std::mem::take(&mut loaded.diags);
-        judge(parsed.clone(), &parsed, &loaded, &mut damage);
+        judge(Stage::Parsed, parsed.clone(), &parsed, &loaded, &mut damage);
         let Loaded { asts, sources, .. } = &mut *loaded;
         let expanded = dream_expand::expand_with(asts, sources, &names, Default::default()).diags;
-        judge(expanded.iter().filter(|d| !damage.caused(d)).cloned().collect(), &expanded, &loaded, &mut damage);
+        judge(Stage::Expanded, expanded.iter().filter(|d| !damage.caused(d, &loaded.sources)).cloned().collect(), &expanded, &loaded, &mut damage);
 
         let uses = match look {
             Look::Choices(path, at) => {
@@ -111,19 +111,19 @@ impl Analysis {
         let options = dream_sema::Options { tested_files: loaded.asts.len() - main, check_all: in_std, ..Default::default() };
         let (checked, found) = dream_sema::check_noting(library.checked, &loaded.asts, &loaded.sources, options, Some(&uses));
         let mut checked = ManuallyDrop::new(checked);
-        let found = without_owners(&found);
-        let news = found.iter().filter(|d| !damage.caused(d)).cloned().collect();
-        judge(dream_sema::arrange(news, &loaded.sources), &found, &loaded, &mut damage);
+        let found: Vec<Diag> = found.all().cloned().collect();
+        let news = found.iter().filter(|d| !damage.caused(d, &loaded.sources)).cloned().collect();
+        judge(Stage::Expanded, dream_sema::arrange(news, &loaded.sources), &found, &loaded, &mut damage);
 
         let program = checked.program_mut();
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
         if !damage.is_empty() {
-            damage.leave_out(program, users.iter().copied());
+            damage.leave_out(program, first, None, &loaded.sources);
         }
         let mut moves = vec![];
         if let Look::Everything = look {
             let found = dream_borrow::check_places(program, &users);
-            judge(found.diags.clone(), &found.diags, &loaded, &mut damage);
+            judge(Stage::Expanded, found.diags.clone(), &found.diags, &loaded, &mut damage);
             moves = found.moves;
         }
         let declared = |d: &DefId| (program.defs[*d].span.lo, Meaning::Def(*d));
@@ -137,8 +137,7 @@ impl Analysis {
     pub fn prove(&mut self) {
         let program = self.checked.program_mut();
         if !self.damage.is_empty() {
-            let users = (self.first.0..program.defs.len() as u32).map(DefId);
-            self.damage.leave_out(program, users);
+            self.damage.leave_out(program, self.first.0 as usize, None, &self.loaded.sources);
         }
         let options = dream_prove::Options { first: self.first.0 as usize, ..Default::default() };
         let (found, assumptions, _) = dream_prove::prove_all(program, options, None);

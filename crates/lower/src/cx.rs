@@ -172,19 +172,37 @@ pub enum Word {
     Symbol(Sym, i64),
 }
 
+fn handlers(p: &Program) -> BitSet {
+    let mut handlers = BitSet::default();
+    for i in p.impls.values() {
+        if let (ImplOf::Service(..), TyKind::Adt(d, _)) = (i.of, i.ty.kind()) {
+            handlers.insert(d.0 as usize);
+        }
+    }
+    handlers
+}
+
+impl Shared {
+    pub(crate) fn take_in(&mut self, p: &Program, sources: &SourceMap, opts: Opts) -> Vec<DefId> {
+        self.handlers = handlers(p);
+        self.infos.grow(p.defs.len());
+        if !opts.laws {
+            return vec![];
+        }
+        let laws = crate::laws::Known::new(p, sources);
+        let other = self.laws.differences(&laws);
+        self.laws = laws;
+        other
+    }
+}
+
 impl<'a> Cx<'a> {
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Cx<'a> {
-        let mut handlers = BitSet::default();
-        for i in p.impls.values() {
-            if let (ImplOf::Service(..), TyKind::Adt(d, _)) = (i.of, i.ty.kind()) {
-                handlers.insert(d.0 as usize);
-            }
-        }
         let shared = Shared {
             layouts: Default::default(),
             lazy: Default::default(),
-            handlers,
-            laws: if opts.laws { crate::laws::Known::new(p) } else { Default::default() },
+            handlers: handlers(p),
+            laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
             images: Mutex::default(),
         };
@@ -352,6 +370,7 @@ impl<'a> Cx<'a> {
         self.known_machine(ty).unwrap_or_else(|| self.keep_machine(ty, crate::machine::alone(ty, || crate::machine::build(self, ty))))
     }
     pub fn tests(&self) -> Vec<DefId> {
+        note(Read::tests());
         self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some()).collect()
     }
     pub fn placed(&self, span: Span) -> Span {

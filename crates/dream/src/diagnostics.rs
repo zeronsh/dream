@@ -23,7 +23,7 @@ struct State {
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Shown {
-    pub warnings: usize,
+    pub failed: bool,
     pub text: String,
 }
 
@@ -151,14 +151,17 @@ pub fn style() -> u64 {
     s.style as u64 | (s.color as u64) << 2
 }
 
-pub fn shown() -> Shown {
+pub fn is_holding() -> bool {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+pub fn shown(failed: bool) -> Shown {
     let s = state();
-    Shown { warnings: s.warnings, text: s.shown.clone() }
+    Shown { failed, text: format!("{}{}", s.shown, summary(&s)) }
 }
 
 pub fn show_again(shown: &Shown) {
     write(&shown.text);
-    state().warnings += shown.warnings;
 }
 
 fn count(n: usize, what: &str) -> String {
@@ -166,10 +169,14 @@ fn count(n: usize, what: &str) -> String {
 }
 
 pub fn summarize() {
-    let s = state();
+    let text = summary(&state());
+    write(&text);
+}
+
+fn summary(s: &State) -> String {
     let total = s.errors + s.warnings;
     if s.style == Style::Json || total == 0 {
-        return;
+        return String::new();
     }
     let hidden = match s.hidden {
         0 => String::new(),
@@ -183,7 +190,7 @@ pub fn summarize() {
     };
     let fixes = if s.fixable == 0 || s.style == Style::Text { String::new() } else { format!("; `dream fix` repairs {}", s.fixable) };
     let more = s.first_error.map_or(String::new(), |code| format!("; `dream explain {code}` tells more"));
-    write(&format!("{hidden}{counts}{fixes}{more}\n"));
+    format!("{hidden}{counts}{fixes}{more}\n")
 }
 
 pub fn found_internal_error() -> bool {

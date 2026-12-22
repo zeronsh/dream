@@ -307,7 +307,7 @@ pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, readonly_home: impl Fn(&Glo
     let text = place_functions(p, pieces, &live.functions);
     let sizes = *text.sizes.last().expect("sizes start at nothing");
     let mut used_files = BitSet::default();
-    text.functions.iter().flat_map(|f| pieces.files(f.function)).for_each(|f| _ = used_files.insert(*f as usize));
+    text.functions.iter().flat_map(|f| pieces.files(f.function)).for_each(|f| _ = used_files.insert(f as usize));
     let file_names = file_names(p.sources, &used_files);
     let globals = place_globals(p, &live.globals, text.rodata_size, readonly_home)?;
     let traps_in_readonly = globals.size(Home::Readonly);

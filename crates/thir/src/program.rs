@@ -75,6 +75,15 @@ impl<T> DefMap<T> {
         self.entries.push((d, v));
         None
     }
+    pub fn remove_all(&mut self, gone: &[DefId]) {
+        let Some(first) = gone.iter().filter_map(|d| self.slot(*d)).min() else { return };
+        gone.iter().for_each(|d| self.slots.get_mut(d.0 as usize).into_iter().for_each(|s| *s = u32::MAX));
+        let slots = &self.slots;
+        self.entries.retain(|(d, _)| slots[d.0 as usize] != u32::MAX);
+        for (i, (d, _)) in self.entries.iter().enumerate().skip(first) {
+            self.slots[d.0 as usize] = i as u32;
+        }
+    }
     pub fn or_default(&mut self, d: DefId) -> &mut T
     where
         T: Default,
@@ -452,6 +461,25 @@ impl Program {
             at = self.defs[at].parent;
         }
         self.defs[at].name == dream_base::sym::STD
+    }
+    pub fn rank_types(&self, first: DefId) {
+        let rank = |(d, def): (DefId, &Def)| {
+            if !matches!(def.kind, DefKind::Struct | DefKind::Enum) {
+                return 0;
+            }
+            let (mut h, mut at, mut root) = (dream_base::StableHasher::default(), d, d);
+            while at.is_some() {
+                h.u64(self.defs[at].name.stable_hash());
+                (root, at) = (at, self.defs[at].parent);
+            }
+            if self.defs[root].name == dream_base::sym::STD {
+                return 0;
+            }
+            let mut start = [0; 8];
+            start.iter_mut().zip(def.name.as_str().bytes()).for_each(|(to, b)| *to = b);
+            (u64::from_be_bytes(start) as u128) << 64 | h.finish().0 as u128
+        };
+        crate::ty::rank_from(first, self.defs.iter_enumerated().skip(first.0 as usize).map(rank).collect());
     }
     pub fn is_lawful(&self, t: Ty) -> bool {
         !t.any(&mut |t| match t.kind() {

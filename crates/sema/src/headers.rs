@@ -1,10 +1,12 @@
+use crate::collect::Owned;
 use crate::cx::*;
 use crate::infer::{Infer, Kind};
 use crate::types::*;
 use dream_ast as ast;
-use dream_ast::{Ast, ExprKind, ItemKind, TyKind as A, token::TokenKind};
-use dream_base::{Diag, FxHashMap, FxHashSet, List, Span, Symbol, sym};
+use dream_ast::{Ast, ExprKind, ItemId, ItemKind, TokenKind, TyKind as A};
+use dream_base::{Diag, FxHashMap, FxHashSet, List, SourceMap, Span, Symbol, sym};
 use dream_thir::*;
+use std::cell::RefCell;
 
 const MOST_ALIGN: u64 = 4096;
 
@@ -19,18 +21,42 @@ pub enum Head {
     Fn(FnSig, Option<OpaqueIter>),
 }
 
+#[derive(Default)]
+struct Starts(RefCell<FxHashMap<u32, Vec<u32>>>);
+impl Starts {
+    fn of(&self, ast: u32, a: &Ast, item: ItemId, sm: &SourceMap) -> u32 {
+        let tokens = a.items[item].tokens;
+        let first = a.tokens.get(tokens.start as usize).map_or(Span::NONE, |t| t.span());
+        if tokens.end as usize <= a.written {
+            return first.lo;
+        }
+        let at = a.extents(tokens).last().map_or(first, |s| sm.called(s)).lo;
+        let mut starts = self.0.borrow_mut();
+        let starts = starts.entry(ast).or_insert_with(|| {
+            let written = a.items.iter().filter(|i| !i.tokens.is_empty() && i.tokens.end as usize <= a.written);
+            let mut starts: Vec<u32> = written.map(|i| a.tokens[i.tokens.start as usize].lo).collect();
+            starts.sort_unstable();
+            starts
+        });
+        starts[..starts.partition_point(|s| *s <= at)].last().copied().unwrap_or(at)
+    }
+}
+
 impl Cx<'_> {
-    pub fn build_headers(&mut self, diags: &mut Vec<Diag>) {
-        self.pass(diags, |k| matches!(k, DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::Service | DefKind::Impl), false);
-        self.index_impls(diags);
-        self.pass(diags, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
-        self.pass(diags, |k| k == DefKind::Fn, true);
-        self.index_members(diags);
+    pub fn build_headers(&mut self, found: &mut Vec<Owned>, again: bool) {
+        self.pass(found, |k| matches!(k, DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::Service | DefKind::Impl), false);
+        self.index_impls(found);
+        self.pass(found, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
+        self.pass(found, |k| k == DefKind::Fn, true);
+        self.index_members(found);
+        if again {
+            self.put_in_order();
+        }
         self.settle_views();
-        self.validate(diags);
+        self.validate(found, again);
     }
 
-    fn pass(&mut self, diags: &mut Vec<Diag>, want: impl Fn(DefKind) -> bool, thunks: bool) {
+    fn pass(&mut self, found: &mut Vec<Owned>, want: impl Fn(DefKind) -> bool, thunks: bool) {
         let ids: Vec<DefId> = self.new_defs().filter(|d| want(self.p.defs[*d].kind) && self.src[*d].thunk.is_some() == thunks).collect();
         let this = &*self;
         let out = dream_base::par::par_map(ids.len(), 64, |i| {
@@ -40,7 +66,7 @@ impl Cx<'_> {
         self.p.fns.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Fn(..))).count());
         self.p.adts.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Adt(_))).count());
         for (d, (h, ds)) in ids.into_iter().zip(out) {
-            diags.extend(ds);
+            found.extend(ds.into_iter().map(|x| (d, x)));
             match h {
                 Head::None => {}
                 Head::Adt(a) => drop(self.p.adts.insert(d, a)),
@@ -646,7 +672,7 @@ impl Cx<'_> {
             self.p.impl_cache.forget_copyable();
         }
     }
-    fn index_impls(&mut self, diags: &mut Vec<Diag>) {
+    fn index_impls(&mut self, diags: &mut Vec<Owned>) {
         let State { p, old, .. } = &mut self.known;
         let mut touched = vec![];
         for (d, i) in p.impls.iter_from(old.impls) {
@@ -668,25 +694,26 @@ impl Cx<'_> {
             let impls = self.p.impls_of_trait.get(&target).or_else(|| self.p.impls_of_service.get(&target)).unwrap();
             self.check_overlap(impls, &mut found);
         }
-        found.sort_by_key(|d| d.span);
+        found.sort_by_key(|d| d.1.span);
         diags.extend(found);
     }
-    fn check_overlap(&self, impls: &[DefId], diags: &mut Vec<Diag>) {
+    fn check_overlap(&self, impls: &[DefId], diags: &mut Vec<Owned>) {
         let mut groups: FxHashMap<u64, Vec<DefId>> = FxHashMap::default();
         for d in impls {
             groups.entry(head_key(self.p.impls[d].ty).unwrap_or(0)).or_default().push(*d);
         }
         let blanket = groups.remove(&0).unwrap_or_default();
+        let starts = Starts::default();
         let mut report = |x: DefId, y: DefId| {
             if !(self.is_old(x) && self.is_old(y)) && self.overlaps(x, y) {
-                let (first, second) = (x.min(y), x.max(y));
+                let (first, second) = if self.place_of(x, &starts) < self.place_of(y, &starts) { (x, y) } else { (y, x) };
                 let what = match self.p.impls[&first].of {
                     ImplOf::Trait(t) => self.name(t.def),
                     ImplOf::Service(s, _) => self.name(s),
                     ImplOf::Inherent => sym::EMPTY,
                 };
                 let d = Diag::error("E0232", self.impl_span(second), format!("`{what}` is implemented twice for `{}`", self.show(self.p.impls[&second].ty)));
-                diags.push(d.label(self.impl_span(first), "first implemented here"));
+                diags.push((second, d.label(self.impl_span(first), "first implemented here")));
             }
         };
         for g in groups.values().chain([&blanket]) {
@@ -746,7 +773,7 @@ impl Cx<'_> {
         }
     }
 
-    fn index_members(&mut self, diags: &mut Vec<Diag>) {
+    fn index_members(&mut self, diags: &mut Vec<Owned>) {
         let mut inherent = std::mem::take(&mut self.inherent);
         let mut told_apart: FxHashMap<(u64, Symbol, Option<u64>), Vec<(DefId, DefId)>> = FxHashMap::default();
         for (d, i) in self.p.impls.iter_from(self.old.impls) {
@@ -754,7 +781,7 @@ impl Cx<'_> {
                 continue;
             }
             let Some(head) = head_key(i.ty) else {
-                diags.push(Diag::error("E0233", self.impl_span(*d), "methods cannot be added to every type; implement a trait instead"));
+                diags.push((*d, Diag::error("E0233", self.impl_span(*d), "methods cannot be added to every type; implement a trait instead")));
                 continue;
             };
             let mut ms: Vec<(Symbol, DefId)> = i.methods.iter().map(|(s, m)| (*s, *m)).collect();
@@ -770,7 +797,7 @@ impl Cx<'_> {
                     None => list.iter().find(|o| self.overlaps(o.0, *d)),
                 };
                 if let Some(old) = known {
-                    diags.push(Diag::error("E0100", def_span(self, m), format!("`{s}` is already defined for `{}`", self.show(i.ty))).label(def_span(self, old.1), "first defined here"));
+                    diags.push((*d, Diag::error("E0100", def_span(self, m), format!("`{s}` is already defined for `{}`", self.show(i.ty))).label(def_span(self, old.1), "first defined here")));
                     continue;
                 }
                 told_apart.entry((head, s, inner)).or_default().push((*d, m));
@@ -808,6 +835,27 @@ impl Cx<'_> {
         }
     }
 
+    fn place_of(&self, d: DefId, starts: &Starts) -> (u32, bool, u32, DefId) {
+        let src = &self.src[d];
+        let Some(m) = self.scopes.get(src.scope).map(|s| s.module).filter(|_| !self.p.changeable.first.is_none() && d >= self.p.changeable.first) else { return (0, false, 0, d) };
+        let a = &self.asts[src.ast as usize];
+        (a.file.0.0 + 1, self.module_scope.get(&m) != Some(&src.scope) && self.proof_scopes.get(&m) != Some(&src.scope), self.sm.settled(starts.of(src.ast, a, src.item, self.sm)), d)
+    }
+    fn put_in_order(&mut self) {
+        let starts = Starts::default();
+        let first = self.p.changeable.first;
+        let (mut inherent, mut handlers, mut crowded, mut of_traits) = (std::mem::take(&mut self.inherent), std::mem::take(&mut self.handler_methods), std::mem::take(&mut self.crowded), std::mem::take(&mut self.trait_methods));
+        let lists = inherent.values_mut().chain(handlers.values_mut()).chain(crowded.iter_mut().flat_map(|c| c.values_mut())).chain(of_traits.values_mut());
+        lists.filter(|l| l.len() > 1 && l.iter().any(|x| x.0 >= first)).for_each(|l| l.sort_by_cached_key(|x| self.place_of(x.0, &starts)));
+        (self.inherent, self.handler_methods, self.crowded, self.trait_methods) = (inherent, handlers, crowded, of_traits);
+        let p = &mut self.known.p;
+        let (mut traits, mut services, mut index) = (std::mem::take(&mut p.impls_of_trait), std::mem::take(&mut p.impls_of_service), std::mem::take(&mut p.impl_index));
+        let lists = traits.values_mut().chain(services.values_mut()).chain(index.values_mut());
+        lists.filter(|l| l.len() > 1 && l.iter().any(|x| *x >= first)).for_each(|l| l.sort_by_cached_key(|x| self.place_of(*x, &starts)));
+        let p = &mut self.known.p;
+        (p.impls_of_trait, p.impls_of_service, p.impl_index) = (traits, services, index);
+    }
+
     fn settle_views(&mut self) {
         let settle = |p: &Program, env: &[Bound], t: Ty| crate::resolve::normalize_in(p, env, t);
         let viewed: Vec<DefId> = self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW))).map(|(d, _)| *d).collect();
@@ -828,36 +876,45 @@ impl Cx<'_> {
         }
     }
 
-    fn validate(&mut self, diags: &mut Vec<Diag>) {
+    fn validate(&mut self, found: &mut Vec<Owned>, again: bool) {
+        let mut diags = vec![];
+        let mut of = |d: DefId, diags: &mut Vec<Diag>| found.extend(diags.drain(..).map(|x| (d, x)));
         for (d, i) in self.p.impls.iter_from(self.old.impls) {
             match i.of {
-                ImplOf::Trait(t) => self.check_conformance(*d, i, t.def, t.args, &self.p.traits[&t.def].methods, diags),
-                ImplOf::Service(s, args) => self.check_conformance(*d, i, s, args, &self.p.services[&s].methods, diags),
+                ImplOf::Trait(t) => self.check_conformance(*d, i, t.def, t.args, &self.p.traits[&t.def].methods, &mut diags),
+                ImplOf::Service(s, args) => self.check_conformance(*d, i, s, args, &self.p.services[&s].methods, &mut diags),
                 ImplOf::Inherent => {}
             }
+            of(*d, &mut diags);
         }
-        self.check_super_cycles(diags);
-        self.check_recursion(diags);
-        self.check_bounds(diags);
+        self.check_super_cycles(&mut diags, again);
+        self.check_recursion(&mut diags, again);
+        of(DefId::NONE, &mut diags);
+        self.check_bounds(&mut of);
     }
 
-    fn check_bounds(&self, diags: &mut Vec<Diag>) {
+    fn check_bounds(&self, found: &mut impl FnMut(DefId, &mut Vec<Diag>)) {
         if self.p.adts.iter().all(|(_, a)| a.generics.bounds.is_empty()) {
             return;
         }
-        for (_, x) in self.p.adts.iter_from(self.old.adts) {
+        let diags = &mut vec![];
+        for (d, x) in self.p.adts.iter_from(self.old.adts) {
             for f in x.variants.iter().flat_map(|v| &v.fields) {
                 self.bounds_hold(f.ty, &x.generics.bounds, f.span, diags);
             }
+            found(*d, diags);
         }
         for (d, i) in self.p.impls.iter_from(self.old.impls) {
             self.bounds_hold(i.ty, &i.generics.bounds, self.impl_span(*d), diags);
+            found(*d, diags);
         }
         for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(d, _)| self.src[**d].thunk.is_none()) {
             self.check_signature_bounds(*d, s, diags);
+            found(*d, diags);
         }
         for (d, t) in self.p.consts.iter().filter(|(d, _)| !self.is_old(**d)) {
             self.bounds_hold(*t, self.container(*d).0.map_or(&[], |g| &g.bounds), def_span(self, *d), diags);
+            found(*d, diags);
         }
     }
     pub fn check_signature_bounds(&self, d: DefId, s: &FnSig, diags: &mut Vec<Diag>) {

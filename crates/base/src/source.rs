@@ -142,6 +142,10 @@ impl SourceMap {
             i => self.moves[i - 1].to + (pos - self.moves[i - 1].from),
         }
     }
+    pub fn unsettled(&self, pos: u32) -> u32 {
+        let mut places = self.moves.iter().filter(|m| m.to <= pos).map(|m| m.from + (pos - m.to));
+        places.find(|p| self.moved(*p) == pos).unwrap_or(pos)
+    }
     pub fn settled_span(&self, s: Span) -> Span {
         let s = self.called(s);
         if s.is_none() {
@@ -164,10 +168,9 @@ impl SourceMap {
         (i > 0).then(|| FileId(i as u32 - 1))
     }
     pub fn text(&self, s: Span) -> &str {
-        if s.is_made() {
-            return "";
-        }
-        let s = self.settled_span(s);
+        if s.is_made() { "" } else { self.text_at(self.settled_span(s)) }
+    }
+    pub fn text_at(&self, s: Span) -> &str {
         match self.file_at(s.lo) {
             Some(f) if !s.is_none() => {
                 let f = self.file(f);

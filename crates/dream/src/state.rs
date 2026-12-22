@@ -1,10 +1,11 @@
-use crate::modules::{FileState, Loaded, Stamp};
+use crate::modules::{Loaded, Stamp};
 use crate::outline::Outline;
-use dream_base::{Diag, Hash128};
+use dream_base::{Diag, FxHashSet, Hash128, Symbol};
 use dream_base::image::{self, Belongs, Zone};
 use dream_ir::Module;
 use dream_link::Pieces;
-use dream_ast::ItemId;
+use dream_ast::token::TokenKind;
+use dream_ast::{Ast, ItemId, ItemKind};
 use dream_thir::{Assumption, DefId};
 use dream_x64::obj::Code;
 use std::fs::File;
@@ -17,58 +18,103 @@ use std::time::Duration;
 pub struct Found {
     pub parsed: Vec<Diag>,
     pub expanded: Vec<Diag>,
+    pub headers: Vec<(DefId, Diag)>,
     pub checked: Vec<(DefId, Diag)>,
     pub borrowed: Vec<(DefId, Diag)>,
     pub proven: Vec<(DefId, Diag)>,
     pub assumptions: Vec<Assumption>,
 }
 
-pub struct State {
-    pub loaded: ManuallyDrop<Loaded>,
-    pub checked: ManuallyDrop<dream_sema::Known>,
+pub struct Generated {
     pub module: Module,
     pub code: Vec<Option<Code>>,
     pub pieces: Pieces,
-    pub first_file: usize,
-    pub written_tokens: Vec<usize>,
-    pub looked_into: Vec<(u32, ItemId)>,
-    pub outlines: Vec<Outline>,
-    pub found: Found,
-    pub borrows: dream_borrow::Kept,
-    pub proofs: dream_prove::Kept,
     pub lowered: dream_lower::Kept,
     pub optimized: Option<dream_opt::Kept>,
+}
+
+pub enum Lowered {
+    Nothing,
+    Checked(dream_lower::Checked),
+    Program(Box<Generated>),
+}
+
+pub struct State {
+    pub loaded: ManuallyDrop<Loaded>,
+    pub checked: ManuallyDrop<dream_sema::Known>,
+    pub first_file: usize,
+    pub names: ManuallyDrop<dream_expand::Known>,
+    pub macros: Macros,
+    pub outlines: Vec<Outline>,
+    pub found: Found,
+    pub left_out: Vec<DefId>,
+    pub borrows: dream_borrow::Kept,
+    pub proofs: dream_prove::Kept,
+    pub lowered: Lowered,
     pub began: Duration,
 }
 
-impl State {
+#[derive(Default)]
+pub struct Macros {
+    pub looked_into: Vec<(u32, ItemId)>,
+    pub missed: bool,
+    pub called: FxHashSet<Symbol>,
+    pub read: FxHashSet<Symbol>,
+}
+
+impl Macros {
+    fn settle(&mut self, asts: &[Ast], first_file: usize) {
+        self.looked_into.retain(|l| l.0 as usize >= first_file);
+        self.called = asts[first_file..].iter().flat_map(dream_expand::called).collect();
+        for (file, item) in &self.looked_into {
+            let a = &asts[*file as usize];
+            self.missed |= !matches!(a.items[*item].kind, ItemKind::Fn(_) | ItemKind::Const { .. });
+            self.read.extend(a.tokens[a.items[*item].tokens.range()].iter().filter(|t| t.kind == TokenKind::Ident).map(|t| t.sym()));
+        }
+    }
+}
+
+impl Generated {
     fn settle(&mut self) {
-        dream_base::alloc::start_afresh();
-        let State { loaded, checked, module, .. } = self;
-        self.outlines = self.written_tokens.iter().enumerate().map(|(i, written)| {
-            let file = self.first_file + i;
-            let looked_into = self.looked_into.iter().filter(|l| l.0 as usize == file).map(|l| l.1).collect();
-            Outline::new(&loaded.asts[file], *written, &looked_into, |item| checked.def_of(file, item))
-        }).collect();
-        checked.index_mentions(&loaded.asts, self.first_file);
-        self.borrows.settle();
-        self.proofs.settle(checked.program());
-        if let Some(optimized) = &mut self.optimized {
+        let Generated { module, code, pieces, lowered, optimized } = self;
+        if let Some(optimized) = optimized {
             optimized.settle(module);
         }
-        self.lowered.settle(module);
+        lowered.settle(module);
         std::mem::forget(std::mem::take(&mut module.bodies));
         dream_base::alloc::start_afresh();
-        self.lowered.gather();
-        let State { module, code, pieces, .. } = self;
+        lowered.gather();
         gather(&mut module.decls);
         gather(&mut module.globals);
         gather(code);
         gather(pieces);
     }
+}
+
+impl State {
+    fn settle(&mut self) {
+        dream_base::alloc::start_afresh();
+        let State { loaded, checked, macros, .. } = self;
+        macros.settle(&loaded.asts, self.first_file);
+        self.outlines = (self.first_file..loaded.asts.len()).map(|file| {
+            let looked_into = self.macros.looked_into.iter().filter(|l| l.0 as usize == file).map(|l| l.1).collect();
+            Outline::new(&loaded.asts[file], &looked_into, |item| checked.def_of(file, item))
+        }).collect();
+        checked.index_mentions(&loaded.asts, self.first_file);
+        self.borrows.settle();
+        self.proofs.settle(checked.program());
+        match &mut self.lowered {
+            Lowered::Nothing => {}
+            Lowered::Checked(kept) => {
+                kept.settle();
+                dream_base::alloc::start_afresh();
+                kept.gather();
+            }
+            Lowered::Program(generated) => generated.settle(),
+        }
+    }
     pub fn may_have_changed(&self, s: &Stamp) -> bool {
-        const TIMESTAMP_GRANULARITY: Duration = Duration::from_millis(20);
-        !s.is_current() || s.state.and_then(FileState::modified).is_some_and(|m| Duration::new(m.0.max(0) as u64, m.1 as u32) + TIMESTAMP_GRANULARITY >= self.began)
+        !s.is_current() || s.state.is_some_and(|f| !f.is_settled(self.began))
     }
 }
 

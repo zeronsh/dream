@@ -2,6 +2,7 @@ use crate::value::AdtId;
 use dream_ast::*;
 use dream_base::{FxHashMap, List, SourceMap, Symbol, sym};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct ItemRef {
@@ -49,7 +50,7 @@ impl Adt {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Module {
     pub name: String,
     pub path: Vec<Symbol>,
@@ -86,6 +87,7 @@ pub struct World<'a> {
     looked_into: Mutex<Vec<ItemRef>>,
     pub is_settled: bool,
     noted_from: usize,
+    pub missed: AtomicBool,
 }
 
 const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 9] = [
@@ -126,7 +128,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: AtomicBool::new(false), is_settled: false, noted_from: old.files() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -135,6 +137,24 @@ impl<'a> World<'a> {
         w.new.prelude = w.module_named("std.prelude");
         w.new.heads = if files.start == 0 { Heads::new(&w) } else { old.heads };
         files.for_each(|f| w.add_impls(f));
+        w
+    }
+    pub fn of_pieces(asts: &'a [Ast], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: AtomicBool::new(false), is_settled: false, noted_from: old.files() };
+        let first = old.files() as u32;
+        let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
+        for (i, root) in roots.iter().enumerate() {
+            w.add_module_of(first + i as u32, &refs(root));
+        }
+        for of in pieces {
+            let same = w.new.modules[*of].clone();
+            w.new.modules.push(same);
+        }
+        w.new.prelude = w.module_named("std.prelude");
+        w.new.heads = old.heads;
+        for root in roots {
+            w.add_impls_of(&refs(root));
+        }
         w
     }
     pub fn into_layer(self) -> Layer {
@@ -150,6 +170,9 @@ impl<'a> World<'a> {
     }
     pub fn noted(&self) -> Vec<(u32, ItemId)> {
         self.looked_into.lock().unwrap().iter().map(|r| (r.file, r.item)).collect()
+    }
+    pub fn miss(&self) {
+        self.missed.store(true, Ordering::Relaxed);
     }
     pub fn looked_into(self) -> Vec<ItemRef> {
         self.looked_into.into_inner().unwrap()
@@ -178,6 +201,9 @@ impl<'a> World<'a> {
     pub fn module_of(&self, r: ItemRef) -> &Module {
         self.module(ModId(r.file))
     }
+    pub fn is_new(&self, m: ModId) -> bool {
+        m.0 as usize >= self.old.files()
+    }
     pub fn module_named(&self, name: &str) -> Option<ModId> {
         self.old.by_name.get(name).or_else(|| self.new.by_name.get(name)).copied()
     }
@@ -202,6 +228,10 @@ impl<'a> World<'a> {
     }
 
     fn add_module(&mut self, file: u32) {
+        let root: Vec<ItemRef> = self.asts[file as usize].root.iter().map(|i| ItemRef { file, item: *i }).collect();
+        self.add_module_of(file, &root);
+    }
+    fn add_module_of(&mut self, file: u32, root: &[ItemRef]) {
         let ast = &self.asts[file as usize];
         let id = ModId(file);
         let name = match ast.file.0 {
@@ -210,9 +240,9 @@ impl<'a> World<'a> {
         };
         let path = name.split('.').map(Symbol::intern).collect();
         let mut m = Module { path, name: name.clone(), ..Default::default() };
-        for &i in &ast.root {
-            let it = &ast.items[i];
-            let r = ItemRef { file, item: i };
+        for &r in root {
+            let ast = &self.asts[r.file as usize];
+            let it = &ast.items[r.item];
             match it.kind {
                 ItemKind::Fn(f) if f.flavor == FnFlavor::Macro => {
                     m.macros.entry(it.name.sym).or_insert(r);
@@ -262,11 +292,13 @@ impl<'a> World<'a> {
     }
 
     fn add_impls(&mut self, file: u32) {
-        let ast = &self.asts[file as usize];
-        let m = ModId(file);
-        for &i in &ast.root {
-            let r = ItemRef { file, item: i };
-            let ItemKind::Impl { generics, ty, items, .. } = ast.items[i].kind else { continue };
+        let root: Vec<ItemRef> = self.asts[file as usize].root.iter().map(|i| ItemRef { file, item: *i }).collect();
+        self.add_impls_of(&root);
+    }
+    fn add_impls_of(&mut self, root: &[ItemRef]) {
+        for &r in root {
+            let (ast, m, file) = (&self.asts[r.file as usize], ModId(r.file), r.file);
+            let ItemKind::Impl { generics, ty, items, .. } = ast.items[r.item].kind else { continue };
             let Some(head) = self.head(ast, m, &generics, ty) else { continue };
             let old = self.old;
             self.new.impls.entry(head).or_insert_with(|| old.impls.get(&head).cloned().unwrap_or_default()).push(r);

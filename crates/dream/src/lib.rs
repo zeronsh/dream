@@ -12,6 +12,7 @@ pub mod explain;
 mod fingerprint;
 mod fix;
 mod format;
+mod front;
 mod frontend;
 mod generate;
 pub mod guide;

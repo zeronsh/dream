@@ -1,56 +1,9 @@
 use crate::cx::Cx;
 use crate::headers::Head;
 use crate::{Known, Rewritten};
-use dream_ast::token::TokenKind;
 use dream_ast::{Ast, ItemKind};
-use dream_base::{SourceMap, Symbol};
+use dream_base::SourceMap;
 use dream_thir::*;
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Mention {
-    name: Symbol,
-    by: DefId,
-}
-
-impl Known {
-    pub fn index_mentions(&mut self, asts: &[Ast], first: usize) {
-        let s = &mut self.0;
-        let mut all = vec![];
-        for (a, defs) in asts.iter().zip(&s.item_defs).skip(first) {
-            let mut by: Vec<Option<DefId>> = vec![None; a.tokens.len()];
-            let mut items: Vec<_> = a.items.iter_enumerated().filter(|(_, i)| !i.tokens.is_empty()).collect();
-            items.sort_by_key(|(_, i)| (i.tokens.start, std::cmp::Reverse(i.tokens.end)));
-            for (id, item) in items {
-                let tokens = item.tokens.range();
-                let has = |range: std::ops::Range<usize>, wanted: &[TokenKind]| a.tokens[range].iter().any(|t| wanted.contains(&t.kind));
-                let checked = defs.get(&id).copied();
-                let owner = match (item.kind, checked) {
-                    (ItemKind::Use(_), _) => None,
-                    (ItemKind::Fn(f), Some(d)) => {
-                        let head = tokens.start..if f.body_tokens.is_empty() { tokens.end } else { f.body_tokens.start as usize };
-                        Some(if has(head, &[TokenKind::Eq, TokenKind::Semi]) { DefId::NONE } else { d })
-                    }
-                    (ItemKind::Test { .. } | ItemKind::Law { .. }, Some(d)) => Some(d),
-                    (ItemKind::Struct { .. } | ItemKind::Enum { .. }, _) if !has(tokens.clone(), &[TokenKind::Eq, TokenKind::Semi]) => None,
-                    _ => Some(DefId::NONE),
-                };
-                by[tokens].fill(owner);
-            }
-            all.extend(a.tokens.iter().zip(by).filter(|(t, _)| t.kind == TokenKind::Ident).filter_map(|(t, by)| Some(Mention { name: t.sym(), by: by? })));
-        }
-        all.sort_unstable();
-        all.dedup();
-        s.mentions = all;
-    }
-
-    pub(crate) fn users(&self, d: DefId) -> Option<impl Iterator<Item = DefId> + '_> {
-        let s = &self.0;
-        let name = s.p.defs[d].name;
-        let first = s.mentions.partition_point(|m| m.name < name);
-        let users = &s.mentions[first..][..s.mentions[first..].partition_point(|m| m.name == name)];
-        users.iter().all(|m| m.by.is_some()).then(|| users.iter().map(|m| m.by))
-    }
-}
 
 pub(crate) fn may_change(p: &Program, d: DefId) -> bool {
     let def = &p.defs[d];
@@ -77,25 +30,29 @@ pub(crate) fn renewed(cx: &Cx, r: &Rewritten) -> Option<FnSig> {
     (diags.is_empty() && same && is_plain(old) && is_plain(&new)).then_some(new)
 }
 
-pub(crate) fn with_users(known: &Known, bodies: &[Rewritten]) -> Option<Vec<Rewritten>> {
+pub(crate) fn with_users(known: &Known, bodies: &[Rewritten], left_out: &[DefId]) -> Option<Vec<Rewritten>> {
     let mut all = bodies.to_vec();
+    let as_it_was = |d: DefId| Rewritten { def: d, ast: known.0.src[d].ast as usize, item: known.0.src[d].item, header: false };
     for r in bodies.iter().filter(|r| r.header) {
         if !may_change(&known.0.p, r.def) {
             return None;
         }
         for user in known.users(r.def)? {
-            let src = &known.0.src[user];
-            all.push(Rewritten { def: user, ast: src.ast as usize, item: src.item, header: false });
+            all.push(as_it_was(user));
         }
+    }
+    for d in left_out {
+        all.push(as_it_was(*d));
+        all.extend(known.users(*d)?.into_iter().map(as_it_was));
     }
     let mut seen = dream_base::FxHashSet::default();
     all.retain(|r| seen.insert(r.def));
     Some(all)
 }
 
-pub(crate) fn renew(known: &mut Known, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten]) -> Option<()> {
+pub(crate) fn renew(known: &mut Known, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten]) -> Option<Vec<(DefId, FnSig)>> {
     if !bodies.iter().any(|r| r.header) {
-        return Some(());
+        return Some(vec![]);
     }
     let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(&mut known.0) };
     let new: Option<Vec<(DefId, FnSig)>> = bodies.iter().filter(|r| r.header).map(|r| Some((r.def, renewed(&cx, r)?))).collect();
@@ -104,8 +61,5 @@ pub(crate) fn renew(known: &mut Known, asts: &[Ast], sm: &SourceMap, bodies: &[R
     if refused {
         return None;
     }
-    for (d, sig) in new? {
-        known.0.p.fns.insert(d, sig);
-    }
-    Some(())
+    Some(new?.into_iter().filter_map(|(d, sig)| known.0.p.fns.insert(d, sig).map(|old| (d, old))).collect())
 }

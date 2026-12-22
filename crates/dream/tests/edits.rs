@@ -2,7 +2,7 @@ use dream_base::par::par_for;
 use dream_interp::rng::Rng;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::Once;
+use std::sync::{LazyLock, Once};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -16,9 +16,9 @@ fn fresh(name: &str) -> PathBuf {
     static LIBRARY_IS_KEPT: Once = Once::new();
     LIBRARY_IS_KEPT.call_once(|| {
         let program = repository().join("bench/programs/nqueens.dream");
-        assert!(command(Path::new(COMPILER), &repository(), &["check", program.to_str().unwrap()]).output().unwrap().status.success());
+        assert!(command(&COMPILER, &repository(), &["check", program.to_str().unwrap()]).output().unwrap().status.success());
     });
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let dir = std::env::var_os("DREAM_FUZZ_ROOT").map_or(env!("CARGO_TARGET_TMPDIR").into(), PathBuf::from).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -36,13 +36,25 @@ fn several_modules() -> Sources {
 }
 
 fn corpus() -> Vec<Sources> {
-    let single = ["tests/prove", "tests/run", "examples"].into_iter().flat_map(files_in);
+    let single = ["tests/prove", "tests/run", "examples", "tests/run/macros", "tests/run/attributes"].into_iter().flat_map(files_in);
     single.map(|p| vec![("main.dream".to_owned(), std::fs::read_to_string(p).unwrap())]).collect()
 }
 
+fn remove_others(dir: &Path, kept: &[PathBuf]) {
+    for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if path.is_dir() && path.file_name().is_some_and(|n| n != "store") {
+            remove_others(&path, kept);
+        } else if path.extension().is_some_and(|e| e == "dream") && !kept.contains(&path) {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+}
+
 fn save(dir: &Path, sources: &Sources) {
+    remove_others(dir, &sources.iter().map(|s| dir.join(&s.0)).collect::<Vec<_>>());
     for (name, text) in sources {
         let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         if std::fs::read_to_string(&path).ok().as_ref() != Some(text) {
             std::fs::write(path, text).unwrap();
         }
@@ -187,6 +199,224 @@ fn edit_body(r: &mut Rng, text: &str) -> String {
     [&lines[..i], &[&line], &lines[i + 1..]].concat().join("\n")
 }
 
+const NEW_ITEMS: [&str; 32] = [
+    "fn new_#(a: u32) -> u32 { a +% # }",
+    "pub fn new_#<T: Eq>(a: T, b: T) -> bool { a == b }",
+    "struct New# { a: u32, b: New0 }",
+    "@derive(Eq, Clone, Debug)\nstruct New# { a: u32 }",
+    "@derive(Ord, Eq)\nenum New# { Left, Right(u32) }",
+    "const NEW_#: u32 = #",
+    "type New# = Vec<u32>",
+    "trait New# {\n    fn new_#(self) -> u32\n}\nimpl New# for u32 {\n    fn new_#(self) -> u32 { self }\n}",
+    "impl New# {\n    pub fn new_#(self) -> u32 { self.a }\n}",
+    "impl Eq for New# {\n    fn eq(self, o: New#) -> bool { self.a == o.a }\n}",
+    "test \"new #\" { assert # < 7 }",
+    "law new_# {\n    any n: u32\n    n < #\n}",
+    "use std.math",
+    "fn new_#() -> u32 {\n    struct Inner { a: u32 }\n    fn inner(i: Inner) -> u32 { i.a }\n    inner(Inner { a: # })\n}",
+    "ghost fn new_#(n: u32) -> bool { n > # }",
+    "fn new_#() -> impl Iter<Item = u32> { (0u32..#).iter() }",
+    "impl Release for New# {\n    fn release(mut self) { self.a = # }\n}",
+    "impl Clone for New# {\n    fn clone(self) -> New# { New# { a: self.a +% 1 } }\n}",
+    "service Asks# {\n    fn ask(n: u32) -> u32\n}\nstruct Answers# {}\nimpl Asks# for Answers# {\n    fn ask(self, n: u32) -> u32 { n +% # }\n}\nfn new_#() -> u32 {\n    provide Asks# = Answers# {}\n    Asks#.ask(1)\n}",
+    "trait New# {\n    fn new_#(self) -> u32 { # }\n}\nimpl<T: Clone> New# for Vec<T> {}\nfn makes_#(xs: Vec<u8>) -> u32 { xs.new_#() }",
+    "comptime fn derive_new#(t: Type) -> Code { quote { impl $t { fn derived_#(self) -> u32 { # } } } }",
+    "@derive(New#)\nstruct Derives# { a: u32 }",
+    "macro made_#(input: Tokens) -> Code { quote { ($input) + # } }",
+    "fn uses_#(n: u32) -> u32 { made_#! { n } }",
+    "macro makes_#(input: Tokens) -> Code {\n    quote {\n        macro made_#(input: Tokens) -> Code { quote { ($$input) * # } }\n        fn beside_#() -> u32 { missing_# }\n    }\n}",
+    "makes_#! {}",
+    "macro noted_#(args: Tokens, item: Item) -> Code {\n    let shown = item.name.to_string()\n    quote { const NOTED_#: str = $shown }\n}",
+    "@noted_#\nfn new_#() -> u32 { # }",
+    "fn size_#() -> usize { # + 1 }",
+    "struct Room# { a: [u8; size_#() * 2] }",
+    "fn room_#() -> u8 {\n    let all = [7u8; size_#() + 1]\n    all[0]\n}",
+    "@derive(Debug, Eq)\nstruct Holds# { a: New#, b: Vec<u32> }",
+];
+
+fn declared_names(text: &str) -> Vec<&str> {
+    let words: Vec<&str> = words(text).into_iter().map(|(lo, hi)| &text[lo..hi]).collect();
+    let introduces = |w: &str| ["fn", "struct", "enum", "trait", "const", "type", "service", "law"].contains(&w);
+    words.windows(3).filter(|w| introduces(w[0]) && w[1] == " ").map(|w| w[2]).filter(|w| !["main", "self"].contains(w)).collect()
+}
+
+fn with_word(text: &str, from: &str, to: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (lo, hi) in words(text) {
+        out.push_str(&text[at..lo]);
+        out.push_str(if text[lo..hi] == *from { to } else { &text[lo..hi] });
+        at = hi;
+    }
+    out
+}
+
+fn edit_items(r: &mut Rng, sources: &mut Sources) {
+    let file = r.below(sources.len());
+    let text = sources[file].1.clone();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let starts = item_starts(&lines);
+    let names = declared_names(&text);
+    if starts.len() < 2 {
+        sources[file].1 = edit(r, &text);
+        return;
+    }
+    let extent = |i: usize| starts[i]..starts.get(i + 1).copied().unwrap_or(lines.len());
+    let without = |i: usize| [&lines[..extent(i).start], &lines[extent(i).end..]].concat().join("\n");
+    let picked = r.below(starts.len());
+    let item = lines[extent(picked)].join("\n");
+    let insert = |r: &mut Rng, text: &str, item: &str| {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let starts = item_starts(&lines);
+        let at = if starts.is_empty() || r.chance(20) { lines.len() } else { starts[r.below(starts.len())] };
+        [&lines[..at], &[item, ""], &lines[at..]].concat().join("\n")
+    };
+    match r.below(16) {
+        0 | 1 => {
+            let item = NEW_ITEMS[r.below(NEW_ITEMS.len())].replace('#', &r.below(4).to_string());
+            sources[file].1 = insert(r, &text, &item);
+        }
+        2 => sources[file].1 = without(picked),
+        3 => sources[file].1 = insert(r, &without(picked), item.trim_end()),
+        4 => {
+            let other = r.below(sources.len());
+            sources[file].1 = without(picked);
+            sources[other].1 = insert(r, &sources[other].1.clone(), item.trim_end());
+        }
+        5 => sources[file].1 = insert(r, &text, item.trim_end()),
+        6 if !names.is_empty() => {
+            let name = names[r.below(names.len())];
+            let new = format!("{name}_{}", r.below(3));
+            sources.iter_mut().for_each(|s| s.1 = with_word(&s.1, name, &new));
+        }
+        7 if !names.is_empty() => {
+            let name = names[r.below(names.len())];
+            let new = if r.chance(50) { names[r.below(names.len())].to_owned() } else { format!("{name}_{}", r.below(3)) };
+            sources[file].1 = with_word(&text, name, &new);
+        }
+        8 | 9 if !names.is_empty() => {
+            let name = names[r.below(names.len())];
+            let new = if r.chance(30) { names[r.below(names.len())].to_owned() } else { format!("{name}_{}", r.below(3)) };
+            let places: Vec<_> = words(&text).into_iter().filter(|(lo, hi)| text[*lo..*hi] == *name).collect();
+            let (lo, hi) = places[r.below(places.len())];
+            sources[file].1 = format!("{}{new}{}", &text[..lo], &text[hi..]);
+        }
+        10 => {
+            let all = words(&text);
+            let marks: Vec<_> = all.into_iter().filter(|(lo, hi)| ["{", "}", "(", ")", ",", ":", "="].contains(&&text[*lo..*hi])).collect();
+            if marks.is_empty() {
+                return;
+            }
+            let (lo, hi) = marks[r.below(marks.len())];
+            let new = ["", "", "{", "}", "(", ")"][r.below(6)];
+            sources[file].1 = format!("{}{new}{}", &text[..lo], &text[hi..]);
+        }
+        11 => {
+            let inside: Vec<usize> = (0..lines.len()).filter(|i| lines[*i].starts_with("    ")).collect();
+            let i = if inside.is_empty() { 0 } else { inside[r.below(inside.len())] };
+            let new = ["    c: u32,", "    fn more(self) -> u32 { 1 }", "    Extra,", "    }", "    fn inner() -> u32 { 2 }", "    \"", "    /*"][r.below(7)];
+            sources[file].1 = [&lines[..i], &[new], &lines[i..]].concat().join("\n");
+        }
+        12 => {
+            let uses: Vec<usize> = (0..lines.len()).filter(|i| lines[*i].trim_start_matches("pub ").starts_with("use ")).collect();
+            if uses.is_empty() {
+                sources[file].1 = format!("use std.math\n{text}");
+                return;
+            }
+            let i = uses[r.below(uses.len())];
+            let changed = if r.chance(50) { String::new() } else { format!("{} as other", lines[i]) };
+            sources[file].1 = [&lines[..i], &[&changed], &lines[i + 1..]].concat().join("\n");
+        }
+        13 => {
+            let i = extent(picked).start;
+            let new = if let Some(rest) = lines[i].strip_prefix("pub ") { rest.to_owned() } else { format!("pub {}", lines[i]) };
+            sources[file].1 = [&lines[..i], &[&new], &lines[i + 1..]].concat().join("\n");
+        }
+        14 => {
+            let bodies: Vec<usize> = extent(picked).filter(|i| lines[*i].starts_with("    ")).collect();
+            if bodies.len() < 2 {
+                sources[file].1 = without(picked);
+                return;
+            }
+            let i = bodies[r.below(bodies.len())];
+            sources[file].1 = [&lines[..i], &lines[i + 1..]].concat().join("\n");
+        }
+        _ => sources[file].1 = edit(r, &text),
+    }
+}
+
+fn module_of(file: &str) -> String {
+    file.trim_end_matches(".dream").replace('/', ".")
+}
+
+fn edit_files(r: &mut Rng, sources: &mut Sources) {
+    const NAMES: [&str; 6] = ["part_a.dream", "part_b.dream", "deep/part_a.dream", "deep/part_b.dream", "deep.dream", "zeta.dream"];
+    let name = NAMES[r.below(NAMES.len())].to_owned();
+    let is_taken = sources.iter().any(|s| s.0 == name);
+    let others: Vec<usize> = (0..sources.len()).filter(|i| sources[*i].0 != "main.dream").collect();
+    let picked = if others.is_empty() { None } else { Some(others[r.below(others.len())]) };
+    let renamed = |text: &str, from: &str, to: &str| text.replace(&format!("use {from}."), &format!("use {to}."));
+    const PROOFS: [&str; 5] = ["law proven_# {\n    any n: u32\n    n *% 0 == 0\n}", "ghost fn new_#(n: u32) -> bool { n > # }", "use std.math", "law rests_# {\n    any n: u32\n    new_#(n) implies n > 0\n}", "fn new_#() {}"];
+    match (r.below(9), picked) {
+        (8, _) => {
+            let owner = if r.chance(70) { "main.dream".to_owned() } else { sources[r.below(sources.len())].0.clone() };
+            let Some(owner) = owner.strip_suffix(".dream").filter(|o| !o.ends_with(".proof")).map(|o| format!("{o}.proof.dream")) else { return };
+            let choice = if r.chance(80) { PROOFS.len() - 1 } else { PROOFS.len() };
+            let more = PROOFS[r.below(choice)].replace('#', &r.below(3).to_string());
+            match sources.iter_mut().find(|s| s.0 == owner) {
+                Some(s) => s.1 = format!("{}\n{more}\n", s.1),
+                None => sources.push((owner, format!("{more}\n"))),
+            }
+        }
+        (0..3, _) if !is_taken => {
+            let file = r.below(sources.len());
+            let text = sources[file].1.clone();
+            let lines: Vec<&str> = text.split('\n').collect();
+            let starts = item_starts(&lines);
+            if starts.is_empty() {
+                return;
+            }
+            let i = r.below(starts.len());
+            let (start, end) = (starts[i], starts.get(i + 1).copied().unwrap_or(lines.len()));
+            let item = lines[start..end].join("\n");
+            let kept = [&lines[..start], &lines[end..]].concat().join("\n");
+            let names: Vec<String> = declared_names(&item).into_iter().map(str::to_owned).collect();
+            let uses = names.first().filter(|_| r.chance(90)).map_or(String::new(), |n| format!("use {}.{n}\n", module_of(&name)));
+            let imports: String = lines.iter().filter(|l| l.starts_with("use ") && r.chance(80)).map(|l| format!("{l}\n")).collect();
+            sources[file].1 = format!("{uses}{kept}");
+            let item = if item.starts_with(['@', 'p']) { item } else { format!("pub {item}") };
+            sources.push((name, format!("{imports}\n{item}\n")));
+        }
+        (3, Some(i)) => _ = sources.remove(i),
+        (4, Some(i)) if !is_taken => {
+            let (from, to) = (module_of(&sources[i].0), module_of(&name));
+            sources[i].0 = name;
+            if r.chance(80) {
+                sources.iter_mut().for_each(|s| s.1 = renamed(&s.1, &from, &to));
+            }
+        }
+        (5, Some(i)) if !is_taken => {
+            let text = sources[i].1.clone();
+            let (from, to) = (module_of(&sources[i].0), module_of(&name));
+            sources.push((name, text));
+            let user = r.below(sources.len());
+            sources[user].1 = renamed(&sources[user].1, &from, &to);
+        }
+        (6, Some(i)) => {
+            let (module, text) = (module_of(&sources[i].0), sources.remove(i).1);
+            let file = r.below(sources.len());
+            let uses = format!("use {module}.");
+            let into: Vec<&str> = sources[file].1.lines().filter(|l| !l.starts_with(&uses)).collect();
+            sources[file].1 = format!("{}\n\n{text}", into.join("\n"));
+        }
+        (7, _) => {
+            let file = r.below(sources.len());
+            sources[file].1 = format!("use {}\n{}", module_of(&name), sources[file].1);
+        }
+        _ => edit_items(r, sources),
+    }
+}
+
 struct Built {
     quick: bool,
     code: Option<i32>,
@@ -205,7 +435,7 @@ impl Built {
     }
 }
 
-const COMPILER: &str = env!("CARGO_BIN_EXE_dream");
+static COMPILER: LazyLock<PathBuf> = LazyLock::new(|| std::env::var_os("DREAM_FUZZ_COMPILER").unwrap_or_else(|| env!("CARGO_BIN_EXE_dream").into()).into());
 
 fn command(compiler: &Path, dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(compiler);
@@ -214,18 +444,18 @@ fn command(compiler: &Path, dir: &Path, args: &[&str]) -> Command {
 }
 
 fn build(dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
-    build_with(Path::new(COMPILER), dir, how, cache, output)
+    build_with(&COMPILER, dir, how, cache, output)
 }
 
 fn build_with(compiler: &Path, dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
     let path = dir.join(output);
     let mut args = how.to_vec();
     args.extend(["main.dream", cache, "--time"]);
-    if how[0] == "build" {
+    if how[0] != "check" {
         args.extend(["-o", output]);
     }
     let Output { status, stderr, .. } = command(compiler, dir, &args).output().unwrap();
-    let program = (how[0] == "build" && status.success()).then(|| std::fs::read(&path).unwrap_or_else(|e| panic!("{e}: {} after {args:?} succeeded\n{}", path.display(), String::from_utf8_lossy(&stderr))));
+    let program = (how[0] != "check" && status.success()).then(|| std::fs::read(&path).unwrap_or_else(|e| panic!("{e}: {} after {args:?} succeeded\n{}", path.display(), String::from_utf8_lossy(&stderr))));
     let text = String::from_utf8(stderr).unwrap();
     let (table, rest) = text.find("phase  ").map_or(("", ""), |at| text[at..].split_at(text[at..].find("\ntotal").and_then(|t| Some(t + 1 + text[at + t + 1..].find('\n')? + 1)).unwrap()));
     let diagnostics = format!("{}{rest}", &text[..text.len() - table.len() - rest.len()]);
@@ -234,27 +464,38 @@ fn build_with(compiler: &Path, dir: &Path, how: &[&str], cache: &str, output: &s
 
 const MODES: [&[&str]; 3] = [&["build", "--debug"], &["build", "--release", "--target=x86_64-linux"], &["check"]];
 
-fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: impl Fn(&mut Rng, &str) -> String + Sync, start: impl Fn(usize) -> Sources + Sync) -> f64 {
+const ITEM_MODES: [&[&str]; 4] = [MODES[0], MODES[1], MODES[2], &["test", "--no-run", "--debug"]];
+
+const FAILURES: usize = 8;
+
+fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: impl Fn(&mut Rng, &mut Sources) + Sync, start: impl Fn(usize) -> Sources + Sync) -> f64 {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
     let (first, cases) = (number("DREAM_FUZZ_FROM").unwrap_or(0), number("DREAM_FUZZ").unwrap_or(cases));
-    let root = fresh(name);
+    let root = fresh(&format!("{name}-{first}"));
     let (accepted, rejected, quick) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
-    par_for(cases, 1, |case| {
+    let failed = std::sync::Mutex::new(vec![]);
+    let run = |case: usize| {
         let seed = first + case;
         let dir = root.join(seed.to_string());
         std::fs::create_dir_all(&dir).unwrap();
         let mut r = Rng::new(seed as u64);
         let mut good = start(seed);
+        let mut last = good.clone();
         for step in 0..steps {
-            let mut now = good.clone();
+            let mut now = if r.chance(40) { last } else { good.clone() };
             if step > 0 {
                 for _ in 0..r.range(1, 2) {
-                    let file = r.below(now.len());
-                    now[file].1 = edit(&mut r, &now[file].1);
+                    edit(&mut r, &mut now);
                 }
             }
             save(&dir, &now);
             let how = r.pick(modes);
+            if let Some(steps) = std::env::var_os("DREAM_FUZZ_STEPS") {
+                let copy = Path::new(&steps).join(step.to_string());
+                std::fs::create_dir_all(&copy).unwrap();
+                save(&copy, &now);
+                std::fs::write(copy.join("how"), how.join(" ")).unwrap();
+            }
             let incremental = || build(&dir, how, "--cache=store", "program");
             let (clean, first) = std::thread::scope(|s| {
                 let first = s.spawn(incremental);
@@ -269,14 +510,31 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             let valid = clean.code == Some(0);
             if valid { &accepted } else { &rejected }.fetch_add(1, Ordering::Relaxed);
             if valid || clean.diagnostics.contains("E07") && r.chance(50) {
-                good = now;
+                good = now.clone();
             }
+            last = now;
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    };
+    par_for(cases, 1, |case| {
+        if failed.lock().unwrap().len() < FAILURES && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(case))).is_err() {
+            failed.lock().unwrap().push(first + case);
+        }
     });
+    let failed = failed.into_inner().unwrap();
+    assert!(failed.is_empty(), "{name}: cases {failed:?} failed");
     let (accepted, rejected) = (accepted.into_inner(), rejected.into_inner());
-    assert!(accepted * 5 > rejected && rejected > 0, "{name}: {accepted} accepted, {rejected} rejected");
-    quick.into_inner() as f64 / (accepted + rejected) as f64
+    assert!(accepted * 8 > rejected && rejected > 0, "{name}: {accepted} accepted, {rejected} rejected");
+    let quick = quick.into_inner() as f64 / (accepted + rejected) as f64;
+    println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.2} took over the last state");
+    quick
+}
+
+fn in_a_file(edit: impl Fn(&mut Rng, &str) -> String + Sync) -> impl Fn(&mut Rng, &mut Sources) + Sync {
+    move |r, sources| {
+        let file = r.below(sources.len());
+        sources[file].1 = edit(r, &sources[file].1);
+    }
 }
 
 struct Change {
@@ -328,27 +586,48 @@ fn a_proof_is_only_reused_while_everything_it_rests_on_is_the_same() {
 
 #[test]
 fn builds_after_edits_of_several_modules_equal_clean_builds() {
-    campaign("edits-modules", 32, 16, &MODES, edit, |_| several_modules());
+    campaign("edits-modules", 32, 16, &MODES, in_a_file(edit), |_| several_modules());
 }
 
 #[test]
 fn builds_after_edits_of_the_corpus_equal_clean_builds() {
     let corpus = corpus();
-    campaign("edits-corpus", corpus.len(), 8, &MODES, edit, |i| corpus[i % corpus.len()].clone());
+    campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| corpus[i % corpus.len()].clone());
 }
 
 #[test]
 fn debug_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds() {
     let corpus = corpus();
-    let quick = campaign("edits-debug", 60, 20, &MODES[..1], edit_body, |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
-    assert!(quick > 0.3, "{quick}");
+    let quick = campaign("edits-debug", 60, 20, &MODES[..1], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    assert!(quick > 0.8, "{quick}");
+}
+
+#[test]
+fn checks_after_edits_mostly_look_at_what_changed_and_equal_clean_checks() {
+    let corpus = corpus();
+    let quick = campaign("edits-check", 60, 20, &MODES[2..], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    assert!(quick > 0.8, "{quick}");
 }
 
 #[test]
 fn optimized_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds() {
     let corpus = corpus();
-    let quick = campaign("edits-optimized", 60, 12, &MODES[1..2], edit_body, |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
-    assert!(quick > 0.3, "{quick}");
+    let quick = campaign("edits-optimized", 60, 12, &MODES[1..2], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    assert!(quick > 0.75, "{quick}");
+}
+
+#[test]
+fn builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_builds() {
+    let corpus = corpus();
+    let quick = campaign("edits-files", 60, 20, &ITEM_MODES, edit_files, |i| if i % 3 != 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    assert!(quick > 0.4, "{quick}");
+}
+
+#[test]
+fn builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_builds() {
+    let corpus = corpus();
+    let quick = campaign("edits-items", 80, 20, &ITEM_MODES, edit_items, |i| if i % 3 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    assert!(quick > 0.55, "{quick}");
 }
 
 #[test]
@@ -416,7 +695,7 @@ fn builds_that_share_a_store_and_builds_that_are_killed_disturb_no_other() {
             let output = shared_output.to_str().unwrap();
             let mut args = how.to_vec();
             args.extend(["main.dream", &cache, "-o", output]);
-            let mut killed = command(Path::new(COMPILER), &dir, &args).stderr(Stdio::null()).spawn().unwrap();
+            let mut killed = command(&COMPILER, &dir, &args).stderr(Stdio::null()).spawn().unwrap();
             std::thread::sleep(Duration::from_micros(r.below(60_000) as u64));
             let _ = killed.kill();
             killed.wait().unwrap();
@@ -441,7 +720,7 @@ fn builds_that_write_the_same_program_leave_the_whole_result_of_one_of_them() {
                 s.spawn(move || {
                     let mut args = MODES[i % 2].to_vec();
                     args.extend(["main.dream", "--cache=store", "-o", "program"]);
-                    let run = command(Path::new(COMPILER), dir, &args).output().unwrap();
+                    let run = command(&COMPILER, dir, &args).output().unwrap();
                     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
                 });
             }
@@ -500,14 +779,14 @@ fn another_compiler_takes_nothing_from_the_store() {
     let dir = fresh("edits-upgrade");
     save(&dir, &several_modules());
     let newer = dir.join("dream");
-    assert!(Command::new("cp").arg(COMPILER).arg(&newer).status().unwrap().success());
+    assert!(Command::new("cp").arg(&*COMPILER).arg(&newer).status().unwrap().success());
     let checks = |compiler: &Path| {
         let run = command(compiler, &dir, &["check", "main.dream", "--cache=store", "--time"]).output().unwrap();
         let text = String::from_utf8(run.stderr).unwrap();
-        let line = text.lines().find(|l| l.starts_with("prove")).unwrap_or_else(|| panic!("{text}")).to_owned();
-        line.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap()
+        assert!(run.status.success(), "{text}");
+        text.lines().find(|l| l.starts_with("prove")).map_or(0, |line| line.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap())
     };
-    let old = Path::new(COMPILER);
+    let old = &COMPILER;
     let all = checks(old);
     assert!(all > 20 && checks(old) == 0);
     assert_eq!(checks(&newer), all);
@@ -525,10 +804,10 @@ fn only_what_an_edit_touches_is_proven_again() {
     let checks = |edit: &dyn Fn(usize) -> String| {
         let text: String = (0..200).map(edit).collect();
         save(&dir, &vec![("main.dream".into(), text + "fn main() {}\n")]);
-        let run = command(Path::new(COMPILER), &dir, &["check", "main.dream", "--cache=store", "--time"]).output().unwrap();
+        let run = command(&COMPILER, &dir, &["check", "main.dream", "--cache=store", "--time"]).output().unwrap();
         let text = String::from_utf8(run.stderr).unwrap();
         assert!(run.status.success(), "{text}");
-        text.lines().find(|l| l.starts_with("prove")).unwrap().split_whitespace().nth(3).unwrap().parse::<usize>().unwrap()
+        text.lines().find(|l| l.starts_with("prove")).map_or(0, |line| line.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap())
     };
     let all = checks(&|i| unit(i, ""));
     assert!(all > 500, "{all}");
@@ -547,7 +826,7 @@ fn warnings_are_repeated_and_a_failed_build_keeps_the_proofs_that_held() {
     let run = |last: &str| {
         save(&dir, &vec![("main.dream".into(), source(last))]);
         std::thread::sleep(Duration::from_millis(40));
-        let run = command(Path::new(COMPILER), &dir, &["build", "main.dream", "--cache=store", "--time", "-o", "program"]).output().unwrap();
+        let run = command(&COMPILER, &dir, &["build", "main.dream", "--cache=store", "--time", "-o", "program"]).output().unwrap();
         let text = String::from_utf8(run.stderr).unwrap();
         let line = text.lines().find(|l| l.starts_with("prove")).map(str::to_owned);
         let checks = line.map(|l| l.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap());
@@ -624,6 +903,11 @@ fn small_edits_take_over_the_last_build_and_equal_clean_builds() {
 }
 
 #[test]
+fn small_edits_take_over_the_last_check_and_equal_clean_checks() {
+    small_edits("edits-small-check", MODES[2]);
+}
+
+#[test]
 fn small_edits_take_over_the_last_optimized_build_and_equal_clean_builds() {
     small_edits("edits-small-optimized", MODES[1]);
 }
@@ -653,6 +937,111 @@ fn small_edits(name: &str, how: &[&str]) {
             assert!(reused == clean, "{what}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
             assert!(reused.quick || what == "a name to be imported at the top of the file", "{what}, step {step}: everything was compiled again");
             assert_eq!(clean.code == Some(0), step == 1 || step == 3 || !failing.contains(&what), "{what}, step {step}: {}", clean.describe());
+        }
+    });
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+const ITEM_EDITS: [(&str, bool, &str, &str, &str); 15] = [
+    ("a new function", true, "fn main()", "", "fn added(n: u32) -> u32 { n + 1 }\n\n"),
+    ("a new type with derived code", true, "struct Pair", "", "@derive(Eq, Display)\nstruct Added { a: u8 }\n\n"),
+    ("a new constant that hides nothing", true, "fn main()", "", "const ADDED: u32 = 7\n\n"),
+    ("a new import", true, "enum Fault", "", "use std.math\n"),
+    ("an implementation", true, "impl More for Pair {\n    fn more(self) -> i64 { self.a *% 2 }\n}\n", "", "@"),
+    ("a method", true, "    fn sum(self) -> i64 { self.a +% self.b }\n", "", "@"),
+    ("a function that is used", true, "fn scale(x: i64) -> i64 {\n    x *% 3\n}\n", "", "@"),
+    ("the end of a function with a promise", true, "    n + 1\n}\n\nfn caller", "    n + (1\n}\n\nfn caller", "@"),
+    ("a brace that is never closed", false, "    bounded(7)", "    { bounded(7)", "@"),
+    ("an import that a macro shares with the file", false, "use std.html.Html\n", "", "@"),
+    ("a type whose derived code is used by another", true, "@derive(Display)\nstruct Metres { value: f64 }\n\n", "", "@"),
+    ("a test", true, "test \"first\" { assert scale(1) == 3 }\n", "", "@"),
+    ("the name of a test", true, "\"first\"", "\"second\"", "@"),
+    ("the name of a type", true, "struct Metres", "struct Yards", "@"),
+    ("a trait of a type of std, whose user names only the method", true, "impl Twice for Vec<u8> {}\n", "", "@"),
+];
+
+const ITEMS: &str = "use std.html.Html
+enum Fault { None, Far(Place), Bad(Metres) }
+
+@derive(Display)
+struct Metres { value: f64 }
+
+@derive(Display)
+@display(\"at {line + 1}: {column}\")
+struct Place { line: u32, column: u32 }
+
+struct Pair { a: i64, b: i64 }
+
+trait More { fn more(self) -> i64 }
+
+impl Pair {
+    fn sum(self) -> i64 { self.a +% self.b }
+}
+
+impl More for Pair {
+    fn more(self) -> i64 { self.a *% 2 }
+}
+
+trait Twice { fn twice(self) -> u32 { 2 } }
+impl Twice for Vec<u8> {}
+fn doubled(xs: Vec<u8>) -> u32 { xs.twice() }
+
+fn scale(x: i64) -> i64 {
+    x *% 3
+}
+
+test \"first\" { assert scale(1) == 3 }
+
+fn bounded(n: u32) -> u32
+    requires n < 100
+    ensures result == n + 1
+{
+    n + 1
+}
+
+fn caller() -> u32
+    ensures result == 8
+{
+    bounded(7)
+}
+
+fn page(name: str) -> Html
+    needs Alloc
+{
+    html! { <b>{name}</b> }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Pair { a: scale(4), b: 5 }
+    let name = \"x\"
+    Out.println(\"{p.sum()} {p.more()} {caller()} {Place { line: 1, column: 2 }}\")
+    Out.println(\"{Metres { value: 2.5 }} {page(name)}\")
+}
+";
+
+#[test]
+fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
+    let root = fresh("edits-items-small");
+    save(&root, &vec![("main.dream".into(), "fn main() {}\n".into())]);
+    build(&root, MODES[1], "--no-cache", "none");
+    par_for(ITEM_EDITS.len() * ITEM_MODES.len(), 1, |i| {
+        let ((what, is_quick, before, after, add), how) = (ITEM_EDITS[i / ITEM_MODES.len()], ITEM_MODES[i % ITEM_MODES.len()]);
+        let dir = root.join(i.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(ITEMS.contains(before), "{what}");
+        let edited = if add == "@" { ITEMS.replacen(before, after, 1) } else { ITEMS.replacen(before, &format!("{add}{before}"), 1) };
+        for (order, texts) in [[ITEMS, &edited, ITEMS], [&edited, ITEMS, &edited]].into_iter().enumerate() {
+            for (step, text) in texts.into_iter().enumerate() {
+                save(&dir, &vec![("main.dream".into(), text.to_owned())]);
+                let clean = build(&dir, how, "--no-cache", "clean");
+                assert!(text != ITEMS || clean.code == Some(0), "{what}: {}", clean.describe());
+                let reused = build(&dir, how, "--cache=store", "program");
+                assert!(reused == clean, "{what}, {how:?}, step {step} of {order}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+                assert!(reused.quick || step == 0 || !is_quick, "{what}, {how:?}, step {step} of {order}: everything was compiled again");
+            }
+            std::fs::remove_dir_all(dir.join("store")).unwrap();
         }
     });
     std::fs::remove_dir_all(&root).unwrap();

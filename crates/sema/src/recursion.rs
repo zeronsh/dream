@@ -5,8 +5,8 @@ use dream_thir::*;
 type Node = (DefId, u32);
 
 impl Cx<'_> {
-    pub fn check_recursion(&self, diags: &mut Vec<Diag>) {
-        if self.p.adts.len() == self.old.adts {
+    pub fn check_recursion(&self, diags: &mut Vec<Diag>, again: bool) {
+        if !again && self.p.adts.len() == self.old.adts {
             return;
         }
         let held = self.held_params();
@@ -25,8 +25,8 @@ impl Cx<'_> {
         }
         self.check_growth(diags);
     }
-    pub fn check_super_cycles(&self, diags: &mut Vec<Diag>) {
-        if self.p.traits.len() == self.old.traits {
+    pub fn check_super_cycles(&self, diags: &mut Vec<Diag>, again: bool) {
+        if !again && self.p.traits.len() == self.old.traits {
             return;
         }
         let above: FxHashMap<DefId, Vec<DefId>> = self.p.traits.iter().map(|(d, t)| (*d, t.supers.iter().map(|s| s.def).collect())).collect();
@@ -92,6 +92,26 @@ impl Cx<'_> {
             }
         }
     }
+}
+
+pub fn iterators_in_circles(p: &Program) -> Vec<(DefId, DefId)> {
+    let mut inside: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for (d, o) in p.opaque.iter() {
+        if let Some(h) = o.hidden.filter(|h| h.has(flags::OPAQUE)) {
+            let mut out = vec![];
+            h.any(&mut |x| {
+                if let TyKind::Opaque(f, _) = x.kind() {
+                    out.push(f);
+                }
+                false
+            });
+            inside.insert(*d, out);
+        }
+    }
+    let round = in_circles(&inside);
+    let mut found: Vec<(DefId, DefId)> = inside.keys().filter(|d| round.contains(d)).filter_map(|d| Some((*d, way_back(*d, &inside)?))).collect();
+    found.sort_unstable();
+    found
 }
 
 fn holds_param(t: Ty, i: u32, held: &FxHashMap<DefId, Vec<bool>>) -> bool {

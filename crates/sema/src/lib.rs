@@ -3,6 +3,8 @@ mod collect;
 mod cx;
 mod headers;
 mod infer;
+mod mentions;
+mod reshape;
 mod recursion;
 pub mod print;
 pub mod resolve;
@@ -18,7 +20,9 @@ mod verify;
 pub mod vocabulary;
 
 use cx::{Cx, State};
-pub use collect::{PROOF, PROOF_FILE};
+pub use collect::{PROOF, PROOF_FILE, blocks_with_items};
+pub use mentions::aliases;
+pub use reshape::{Reshaped, Shape, Unit, Was};
 pub use session::Session;
 pub use types::PRIMITIVES;
 use dream_ast::Ast;
@@ -49,8 +53,8 @@ impl Known {
     pub fn files(&self) -> usize {
         self.0.item_defs.len()
     }
-    pub fn looked_into(&self) -> &[(u32, dream_ast::ItemId)] {
-        &self.0.looked_into
+    pub fn looked_into(&self) -> (&[(u32, dream_ast::ItemId)], bool) {
+        (&self.0.looked_into.0, self.0.looked_into.1)
     }
     pub fn prepare_for_more(&mut self) {
         let s = &mut self.0;
@@ -73,25 +77,36 @@ impl Known {
 }
 
 pub fn check_after(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Vec<Diag>) {
-    let (known, found) = check_by_owner(known, asts, sm, opts);
-    (known, arrange(found.into_iter().map(|f| f.1).collect(), sm))
+    let (known, noted) = check_by_owner(known, asts, sm, opts);
+    (known, arrange(noted.all().cloned().collect(), sm))
 }
 
-pub fn check_by_owner(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Vec<(DefId, Diag)>) {
+#[derive(Default)]
+pub struct Noted {
+    pub headers: Vec<(DefId, Diag)>,
+    pub bodies: Vec<(DefId, Diag)>,
+}
+impl Noted {
+    pub fn all(&self) -> impl Iterator<Item = &Diag> {
+        self.headers.iter().chain(&self.bodies).map(|d| &d.1)
+    }
+}
+
+pub fn check_by_owner(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Noted) {
     check_noting(known, asts, sm, opts, None)
 }
 
-pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, uses: Option<&uses::Uses>) -> (Known, Vec<(DefId, Diag)>) {
-    let (mut cx, diags) = headers(asts, sm, uses, known.0);
-    let mut found = diags.into_iter().map(|d| (DefId::NONE, d)).collect();
-    check_bodies(&mut cx, asts, opts, &mut found);
-    check_numbers(&mut cx, &mut found);
+pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, uses: Option<&uses::Uses>) -> (Known, Noted) {
+    let (mut cx, headers) = headers(asts, sm, uses, known.0);
+    let mut bodies = vec![];
+    check_bodies(&mut cx, asts, opts, &mut bodies);
+    check_numbers(&mut cx, &mut bodies);
     if opts.hashes {
         hash_defs(&mut cx);
     }
     let Cx { numbers, mut known, .. } = cx;
     known.looked_into = numbers.values.looked_into();
-    (Known(known), found)
+    (Known(known), Noted { headers, bodies })
 }
 
 pub fn arrange(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
@@ -112,22 +127,57 @@ impl Known {
     pub fn def_of(&self, ast: usize, item: dream_ast::ItemId) -> Option<DefId> {
         self.0.item_defs.get(ast)?.get(&item).copied()
     }
+    pub fn written_as(&self, d: DefId) -> Option<(usize, dream_ast::ItemId)> {
+        let src = self.0.src[d];
+        src.item.is_some().then_some((src.ast as usize, src.item))
+    }
     pub fn scoped_blocks(&self, ast: usize) -> impl Iterator<Item = dream_ast::ExprId> {
         self.0.block_scopes[ast].keys().copied()
     }
 
-    pub fn recheck(&mut self, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten]) -> Option<(Vec<DefId>, Vec<(DefId, Diag)>)> {
-        let bodies = &signatures::with_users(self, bodies)?;
+    fn has_length(&self, mut among: impl Iterator<Item = DefId>) -> bool {
+        !self.0.p.lengths.is_empty() && among.any(|d| self.0.p.lengths.iter().any(|l| l.0 == d))
+    }
+    fn lengths_in<'k, I: Iterator<Item = dream_ast::ItemId>>(&'k self, asts: &'k [Ast], sm: &'k SourceMap, items: impl Fn(u32) -> I + 'k) -> impl Iterator<Item = DefId> + 'k {
+        self.0.p.lengths.iter().map(|l| l.0).filter(move |d| {
+            let src = self.0.src[*d];
+            let a = &asts[src.ast as usize];
+            let at = a.exprs[src.thunk].span.lo;
+            *d >= self.0.p.changeable.first && items(src.ast).any(|i| sm.holds(a.items[i].span, at))
+        })
+    }
+
+    pub fn recheck(&mut self, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten], left_out: &[DefId]) -> Option<(Vec<DefId>, Vec<(DefId, Diag)>)> {
+        if !recursion::iterators_in_circles(&self.0.p).is_empty() {
+            return None;
+        }
+        if self.has_length(left_out.iter().copied()) {
+            return None;
+        }
+        let bodies = &signatures::with_users(self, bodies, left_out)?;
+        if self.lengths_in(asts, sm, |ast| bodies.iter().map(|r| self.0.src[r.def]).filter(move |s| s.ast == ast).map(|s| s.item)).next().is_some() {
+            return None;
+        }
         let s = &mut self.0;
         s.item_defs.resize_with(asts.len(), Default::default);
         s.block_scopes.resize_with(asts.len(), Default::default);
+        let before: Vec<_> = bodies.iter().map(|r| (r.def, s.src[r.def], s.p.defs[r.def].span)).collect();
         for r in bodies {
             let item = &asts[r.ast].items[r.item];
             s.src[r.def].ast = r.ast as u32;
             s.src[r.def].item = r.item;
             s.p.defs[r.def].span = if item.name.span.is_none() { item.span } else { item.name.span };
         }
-        signatures::renew(self, asts, sm, bodies)?;
+        let again = |s: &mut State| {
+            for (d, src, span) in &before {
+                s.src[*d] = *src;
+                s.p.defs[*d].span = *span;
+            }
+        };
+        let Some(signatures) = signatures::renew(self, asts, sm, bodies) else {
+            again(&mut self.0);
+            return None;
+        };
         let s = &mut self.0;
         let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(s) };
         let checked = dream_base::par::par_map(bodies.len(), 1, |i| {
@@ -136,17 +186,16 @@ impl Known {
         });
         let refused = cx.numbers.values.refused();
         *s = cx.known;
-        if refused {
+        let differs = |s: &State, d: DefId, hidden: Option<Ty>, needs: &Vec<Ty>| hidden != s.p.opaque.get(&d).and_then(|o| o.hidden) || s.p.defs[d].kind == DefKind::Test && *needs != s.p.fns[&d].needs;
+        if refused || bodies.iter().zip(&checked).any(|(r, c)| differs(s, r.def, c.2, &c.3)) {
+            signatures.into_iter().for_each(|(d, sig)| _ = s.p.fns.insert(d, sig));
+            again(s);
             return None;
         }
         let mut found = vec![];
-        for (r, (body, diags, hidden, needs)) in bodies.iter().zip(checked) {
-            let d = r.def;
-            if hidden != s.p.opaque.get(&d).and_then(|o| o.hidden) || s.p.defs[d].kind == DefKind::Test && needs != s.p.fns[&d].needs {
-                return None;
-            }
-            found.extend(diags.into_iter().map(|x| (d, x)));
-            s.p.bodies[d] = body;
+        for (r, (body, diags, ..)) in bodies.iter().zip(checked) {
+            found.extend(diags.into_iter().map(|x| (r.def, x)));
+            s.p.bodies[r.def] = body;
         }
         let mut changed: Vec<DefId> = bodies.iter().map(|r| r.def).collect();
         changed.sort_unstable();
@@ -154,9 +203,9 @@ impl Known {
     }
 }
 
-fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a uses::Uses>, known: State) -> (Cx<'a>, Vec<Diag>) {
+fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a uses::Uses>, known: State) -> (Cx<'a>, Vec<collect::Owned>) {
     let (mut cx, mut diags) = collect::Collector::new(asts, sm, uses, known).run();
-    cx.build_headers(&mut diags);
+    cx.build_headers(&mut diags, false);
     find_main(&mut cx, asts, &mut diags);
     (cx, diags)
 }
@@ -183,7 +232,7 @@ fn once_per_file(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
     out
 }
 
-fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
+fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<collect::Owned>) {
     let module = |a: &Ast| if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() };
     let user = asts[cx.old.asts..].iter().position(|a| {
         let m = module(a);
@@ -192,6 +241,23 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
     let Some(user) = user.map(|i| cx.old.asts + i) else { return };
     let found = asts[user].root.iter().find(|i| matches!(asts[user].items[**i].kind, dream_ast::ItemKind::Fn(_)) && asts[user].items[**i].name.sym == sym::MAIN);
     let Some(d) = found.and_then(|i| cx.item_defs[user].get(i)).copied() else { return };
+    judge_main(cx, d, diags);
+}
+
+fn find_main_again(cx: &mut Cx, asts: &[Ast], first_file: usize, before: Option<DefId>, diags: &mut Vec<collect::Owned>) {
+    let Some(a) = asts.get(first_file) else { return };
+    let module = cx.modules[&dream_base::Symbol::intern(&if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() })];
+    let named = cx.scopes[cx.module_scope[&module]].names.get(&sym::MAIN).map(|n| n.val).filter(|d| d.is_some());
+    let Some(d) = named.filter(|d| cx.p.defs[*d].kind == DefKind::Fn && cx.p.defs[*d].parent == module) else { return };
+    cx.p.main = Some(d);
+    if before != Some(d) {
+        judge_main(cx, d, diags);
+    }
+}
+
+fn judge_main(cx: &mut Cx, main: DefId, owned: &mut Vec<collect::Owned>) {
+    let d = main;
+    let diags = &mut vec![];
     let sig = &cx.p.fns[&d];
     let span = cx.p.defs[d].span;
     let strs = |t: Ty| t == Ty::slice(Ty::STR);
@@ -205,13 +271,14 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
     }
     if !sig.generics.params.is_empty() || sig.params.len() > 1 || sig.params.iter().any(|p| !strs(p.ty) || p.mode != Mode::Read) {
         let d = Diag::error("E0260", span, "`main` takes no parameters, or one `args: [str]`");
-        let item = &asts[user].items[*found.unwrap()];
+        let a = cx.ast(main);
+        let item = cx.item(main);
         let written = match item.kind {
-            dream_ast::ItemKind::Fn(f) if f.generics.params.is_empty() => &asts[user].params[f.params],
+            dream_ast::ItemKind::Fn(f) if f.generics.params.is_empty() => &a.params[f.params],
             _ => &[],
         };
         diags.push(match written {
-            [one] if one.ty.is_some() => d.replace(one.name.span.to(asts[user].tys[one.ty].span), "args: [str]"),
+            [one] if one.ty.is_some() => d.replace(one.name.span.to(a.tys[one.ty].span), "args: [str]"),
             _ => d,
         });
     } else if sig.ret != Ty::UNIT && sig.ret != Ty::NEVER && sig.ret != Ty::ERROR {
@@ -224,7 +291,8 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
             diags.push(Diag::error("E0261", span, format!("`main` cannot need `{}`: the system does not provide it", cx.p.ty_str(*n))).note("`provide` a handler for it inside `main`"));
         }
     }
-    cx.p.main = Some(d);
+    cx.p.main = Some(main);
+    owned.extend(diags.drain(..).map(|d| (main, d)));
 }
 
 fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Vec<DefId>) {
@@ -376,6 +444,10 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         }
     }
     cx.p.bodies = bodies;
+    for (d, through) in recursion::iterators_in_circles(&cx.p) {
+        let through = if through == d { String::new() } else { format!(" through `{}`", cx.name(through)) };
+        diags.push((d, Diag::error("E0901", cx.p.defs[d].span, format!("the iterator of `{}` would contain itself{through}", cx.name(d))).note("`yield` the values in a loop, or collect those of the inner call into a `Vec`")));
+    }
 }
 
 fn hash_defs(cx: &mut Cx) {

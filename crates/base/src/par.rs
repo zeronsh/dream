@@ -19,6 +19,7 @@ unsafe impl Send for Posted {}
 struct Crew {
     id: usize,
     run: Posted,
+    inherited: usize,
     invited: usize,
     joined: usize,
     active: usize,
@@ -46,6 +47,14 @@ static DONE: Condvar = Condvar::new();
 static STAFFED: AtomicBool = AtomicBool::new(false);
 static THREADS: AtomicUsize = AtomicUsize::new(0);
 thread_local!(static IN_POOL: Cell<bool> = const { Cell::new(false) });
+thread_local!(static INHERITED: Cell<usize> = const { Cell::new(0) });
+
+pub fn inherited() -> usize {
+    INHERITED.get()
+}
+pub fn set_inherited(v: usize) {
+    INHERITED.set(v);
+}
 
 pub fn set_threads(n: usize) {
     THREADS.store(n.max(1), Ordering::Relaxed);
@@ -75,6 +84,11 @@ pub fn fork() -> i32 {
 }
 
 pub fn on_large_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    let inherited = inherited();
+    let run = move || {
+        set_inherited(inherited);
+        run()
+    };
     std::thread::scope(|s| {
         let work = std::thread::Builder::new().name("main".into()).stack_size(STACK_SIZE).spawn_scoped(s, run).expect("a thread for the work");
         work.join().unwrap_or_else(|panic| resume_unwind(panic))
@@ -112,6 +126,7 @@ fn help() {
         crew.joined += 1;
         crew.active += 1;
         let (id, posted) = (crew.id, crew.run);
+        set_inherited(crew.inherited);
         drop(p);
         crate::alloc::follow();
         rouse_one();
@@ -153,7 +168,7 @@ pub fn team(run: impl Fn(&Team) + Sync) {
         let mut p = POOL.lock().unwrap();
         p.founded += 1;
         let id = p.founded;
-        p.crews.push(Crew { id, run: posted, invited: 0, joined: 0, active: 0, failure: None });
+        p.crews.push(Crew { id, run: posted, inherited: inherited(), invited: 0, joined: 0, active: 0, failure: None });
         id
     };
     IN_POOL.set(true);

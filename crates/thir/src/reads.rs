@@ -23,6 +23,9 @@ impl Read {
         debug_assert!(d.0 < SUMMARY);
         Read(SUMMARY | d.0)
     }
+    pub fn tests() -> Read {
+        Read(SUMMARY | (SUMMARY - 1))
+    }
     pub fn line(at: u32) -> Read {
         debug_assert!(at < PLACE);
         Read(PLACE | at)

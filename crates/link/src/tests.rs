@@ -139,7 +139,7 @@ fn pieces_after_an_edit_link_like_new_ones() {
         for target in Target::ALL {
             let program = after.program(target);
             let mut pieces = Pieces::new(&first.program(target), true);
-            pieces.update(&program, &[FuncId(0)], &[edit], false);
+            pieces.update(&program, &[FuncId(0)], &[edit], false, None);
             assert!(link_pieces(&program, &pieces, options).unwrap() == link(&program, options).unwrap(), "{new:?} for {target}");
         }
     }

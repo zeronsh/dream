@@ -709,6 +709,7 @@ impl Evaluator<'_> {
         if !self.world.is_settled {
             return Err(Ctl::Later);
         }
+        self.world.miss();
         let ast = &self.world.asts[m.0 as usize];
         let mut out = vec![];
         for &item in &ast.root {
@@ -740,6 +741,7 @@ impl Evaluator<'_> {
     }
     pub fn module_value(&mut self, name: Option<&str>) -> Option<Value> {
         let Some(name) = name else { return Some(Value::Module(self.here)) };
+        self.world.miss();
         let path: Vec<Symbol> = name.split('.').map(Symbol::intern).collect();
         match self.world.resolve_path(self.here, &path).filter(|d| matches!(d, Def::Module(_))).or_else(|| self.world.absolute(&path, 0)) {
             Some(Def::Module(m)) => Some(Value::Module(m)),

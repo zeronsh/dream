@@ -14,11 +14,12 @@ mod tests;
 mod value;
 mod world;
 
+pub use apply::called;
 use apply::{Batch, FileState, Outcome};
 use dream_ast::{Ast, ItemId, Token};
 use dream_base::generated::QUOTED;
 use dream_base::par::par_map_large;
-use dream_base::{Diag, FileId, SourceMap, Span, Symbol};
+use dream_base::{Diag, FileId, FxHashSet, SourceMap, Span, Symbol};
 use eval::Evaluator;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -60,6 +61,8 @@ pub struct Expanded {
     pub expansions: Vec<Expansion>,
     pub count: usize,
     pub looked_into: Vec<(u32, ItemId)>,
+    pub missed: bool,
+    pub looked_up: FxHashSet<Symbol>,
 }
 
 pub fn expand(asts: &mut [Ast], sm: &mut SourceMap) -> Vec<Diag> {
@@ -108,6 +111,7 @@ pub fn expand_with(asts: &mut [Ast], sm: &mut SourceMap, known: &Known, o: Optio
             work.iter_mut().for_each(|s| s.prepare(&world));
             asleep.extend(work.extract_if(.., |s| s.sites.is_empty()));
             let results = on_workers(&world, work, depth, &o);
+            out.missed |= world.missed.load(Ordering::Relaxed);
             out.looked_into.extend(world.looked_into().into_iter().map(|r| (r.file, r.item)));
             results
         };
@@ -117,9 +121,11 @@ pub fn expand_with(asts: &mut [Ast], sm: &mut SourceMap, known: &Known, o: Optio
             break;
         };
         let mut made_macros = false;
-        for Outcome { ast, made, made_macros: more, lost_items, state, diags, expansions } in results {
+        for Outcome { ast, made, made_macros: more, lost_items, is_special, state, diags, expansions } in results {
             asts[state.file as usize] = ast;
+            out.looked_up.extend(&state.names.looked_up);
             made_macros |= more;
+            out.missed |= is_special;
             may_be_made |= lost_items;
             if !made.is_empty() {
                 Arc::make_mut(&mut sm.made).extend(made);
@@ -161,6 +167,34 @@ fn wake(asleep: &mut Vec<FileState>, work: &mut Vec<FileState>, sites: impl Fn(&
         if s.sites.is_empty() { &mut *asleep } else { &mut *work }.push(s);
     }
     work.sort_by_key(|s| s.file);
+}
+
+pub fn expand_pieces(asts: &mut [Ast], sm: &mut SourceMap, known: &Known, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> Option<Expanded> {
+    let first = known.0.files() + roots.len();
+    let mut work: Vec<FileState> = (first..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
+    let mut out = Expanded { count: work.iter().map(|w| w.sites.len()).sum(), ..Expanded::default() };
+    if work.is_empty() {
+        return Some(out);
+    }
+    let results = {
+        let world = World::of_pieces(asts, sm, &known.0, roots, pieces);
+        work.iter_mut().for_each(|s| s.prepare(&world));
+        work.retain(|s| !s.sites.is_empty());
+        on_workers(&world, work, 1, &Options::default())?
+    };
+    for Outcome { ast, made, state, diags, is_special, .. } in results {
+        let from = &asts[state.file as usize];
+        let is_open = !state.sites.is_empty() || !state.waiting.is_empty() || state.unknown.iter().any(|u| u.1.is_some());
+        if is_special || is_open || ast.items.raw[from.items.len()..].iter().any(|i| i.name.sym.as_str().contains('#')) {
+            return None;
+        }
+        asts[state.file as usize] = ast;
+        if !made.is_empty() {
+            Arc::make_mut(&mut sm.made).extend(made);
+        }
+        out.diags.extend(diags);
+    }
+    Some(out)
 }
 
 const BATCH: usize = 32;

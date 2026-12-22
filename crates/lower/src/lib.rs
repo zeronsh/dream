@@ -28,7 +28,7 @@ mod text;
 pub use cx::Opts;
 use cx::{Cx, InstKey, Part, StackNeeds};
 pub use homes::{Home, Inside, Mark, Record, scopes};
-pub use kept::Kept;
+pub use kept::{Checked, Kept};
 pub use show::{Memory, Recorded};
 use kept::Numbering;
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
@@ -84,26 +84,32 @@ fn found(cx: &Cx) -> Vec<Diag> {
 }
 
 pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
-    let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
-    check_constants(&cx, p, sources);
-    check_lengths(&cx, p, sources);
-    check_instances(&cx, p, sources);
-    found(&cx)
+    check_and_keep(p, sources, target).0
 }
 
-fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap) {
+pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target) -> (Vec<Diag>, Option<Checked>) {
+    let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
+    check_constants(&cx, p, sources, p.defs.ids(), &[]);
+    check_lengths(&cx, p, sources);
+    check_instances(&cx, p, sources, p.fns.keys().copied());
+    let units = run_queue(&cx).into_iter().map(|(f, c)| (f, c.reads)).collect();
+    let diags = found(&cx);
+    let kept = diags.is_empty().then(|| Checked::new(cx, units));
+    (diags, kept)
+}
+
+pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>) {
     if let Some(main) = p.main {
         cx.inst(InstKey { def: main, part: Part::Entry, args: &[] });
     } else {
-        let alone = |d: &DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, *d) && is_users(p, sources, *d) && !p.services.contains_key(&p.defs[*d].parent);
-        for (d, _) in p.fns.iter().filter(|(d, s)| p.body(**d).is_some() && alone(d, s)) {
-            cx.inst(InstKey { def: *d, part: Part::Fn, args: &[] });
+        let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
+        for d in of.filter(|d| p.body(*d).is_some() && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
+            cx.inst(InstKey { def: d, part: Part::Fn, args: &[] });
         }
     }
     if !cx.tests().is_empty() {
         cx.inst(InstKey { def: DefId::NONE, part: Part::TestEntry, args: &[] });
     }
-    run_queue(cx);
 }
 
 fn is_generic(p: &Program, d: DefId) -> bool {
@@ -125,21 +131,22 @@ fn check_lengths(cx: &Cx, p: &Program, sources: &SourceMap) {
     }
 }
 
-fn check_constants(cx: &Cx, p: &Program, sources: &SourceMap) {
+pub(crate) fn check_constants(cx: &Cx, p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>, again: &[cx::ConstKey]) {
     let mut keys = vec![];
-    for d in p.defs.ids() {
+    let whole = |d: DefId| Some((d, consts::WHOLE, *p.consts.get(&d)?, p.body(d).map(|b| b.exprs[b.value.0].span)?));
+    for d in of {
         let Some(body) = p.body(d) else { continue };
         if is_generic(p, d) || !is_users(p, sources, d) {
             continue;
         }
-        if let Some(t) = p.consts.get(&d) {
-            keys.push((d, consts::WHOLE, *t, body.exprs[body.value.0].span));
-        }
+        keys.extend(whole(d));
         keys.extend(body.exprs.iter().filter_map(|x| match x.kind {
             ExprKind::Comptime(v) => Some((d, v.0, x.ty, x.span)),
             _ => None,
         }));
     }
+    let comptime = |d: DefId, part: u32| p.body(d)?.exprs.iter().find_map(|x| matches!(x.kind, ExprKind::Comptime(v) if v.0 == part).then_some((d, part, x.ty, x.span)));
+    keys.extend(again.iter().filter_map(|(d, _, part)| if *part == consts::WHOLE { whole(*d) } else { comptime(*d, *part) }));
     for (d, part, ty, span) in keys {
         if let Err(why) = dream_base::crash::catch(|| consts::global_of(cx, (d, &[], part), ty, span)) {
             cx.error("E0999", span, format!("internal compiler error while evaluating this constant: {why}"));

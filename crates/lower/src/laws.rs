@@ -1,7 +1,7 @@
 use crate::consts;
 use crate::cx::*;
 use crate::layout::*;
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, SourceMap};
 use dream_ir::{Laws, Type};
 use dream_thir::*;
 
@@ -12,7 +12,7 @@ pub struct Known {
 }
 
 impl Known {
-    pub fn new(p: &Program) -> Known {
+    pub fn new(p: &Program, sources: &SourceMap) -> Known {
         let mut k = Known::default();
         for (law, l) in p.laws.iter().filter(|(_, l)| l.proven) {
             for s in &l.shapes {
@@ -22,7 +22,15 @@ impl Known {
                 }
             }
         }
+        for laws in k.of.values_mut().filter(|l| l.len() > 1) {
+            laws.sort_by_key(|(law, _)| sources.settled(p.defs[*law].span.lo));
+        }
         k
+    }
+    pub fn differences(&self, new: &Known) -> Vec<DefId> {
+        let both = self.of.keys().chain(new.of.keys()).filter(|d| self.of.get(d) != new.of.get(d));
+        let undone = self.undone.iter().filter(|d| !new.undone.contains(d)).chain(new.undone.iter().filter(|d| !self.undone.contains(d)));
+        both.chain(undone).copied().collect()
     }
     pub fn lawful(&self, d: DefId) -> bool {
         !self.of.is_empty() && (self.of.contains_key(&d) || self.undone.contains(&d))
@@ -108,6 +116,7 @@ pub fn associative(cx: &Cx, callback: Ty) -> bool {
         ExprKind::Call { callee: Callee::Fn { def, args: &[] }, args, .. } => {
             let [x, y] = body.args[args] else { return false };
             let holds = |k: &(DefId, LawShape)| k.1.kind == LawKind::Associative && k.1.defined_alike;
+            cx.p.changeable.note_summary(def);
             both(x.value, y.value) && cx.shared.laws.of.get(&def).is_some_and(|all| all.iter().any(holds))
         }
         ExprKind::Binary(op, overflow, x, y) => {

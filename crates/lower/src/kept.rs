@@ -1,6 +1,7 @@
 use crate::cx::{ConstKey, Cx, Globals, LangIds, Shared, StackNeeds, Tables};
 use crate::entry::{self, Compiled};
 use crate::{Opts, run_queue};
+use dream_obj::Target;
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
@@ -42,6 +43,120 @@ pub(crate) struct Numbering {
     pub uses: Vec<Sym>,
     pub starts: Vec<u32>,
     pub written: FxHashMap<FuncId, usize>,
+}
+
+fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Read], Dependent)) {
+    for shard in &shared.layouts {
+        shard.lock().unwrap().iter().for_each(|(ty, l)| add(&l.reads, Dependent::Layout(*ty)));
+    }
+    t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
+    shared.images.lock().unwrap().iter().for_each(|(k, i)| add(&i.1, Dependent::Constant(*k)));
+    t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
+}
+
+fn with_summaries(shared: &mut Arc<Shared>, p: &Program, changed: &[Read]) -> Option<Vec<Read>> {
+    let mut all = changed.to_vec();
+    let summaries = &mut Arc::get_mut(shared)?.infos;
+    for r in changed {
+        if let What::Body(d) = r.what()
+            && let Some(old) = summaries.get(d.0 as usize)
+        {
+            let new = crate::scan::scan(p, p, d);
+            if *old != new {
+                summaries.replace(d.0 as usize, new);
+                all.push(Read::summary(d));
+            }
+        }
+    }
+    Some(all)
+}
+
+fn on<'k>(dependents: &'k [(Read, Dependent)], changed: &'k [Read]) -> impl Iterator<Item = Dependent> + 'k {
+    changed.iter().flat_map(|r| {
+        let first = dependents.partition_point(|d| d.0 < *r);
+        dependents[first..].iter().take_while(move |d| d.0 == *r).map(|d| d.1)
+    })
+}
+
+fn forget(cx: &Cx, d: Dependent) {
+    match d {
+        Dependent::Unit(_) | Dependent::Interface(_) => {}
+        Dependent::Layout(ty) => _ = cx.shared.layout_shard(ty).lock().unwrap().remove(&ty),
+        Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(&ty),
+        Dependent::Constant(k) => {
+            cx.shared.images.lock().unwrap().remove(&k);
+            cx.t.consts.lock().unwrap().remove(&k);
+        }
+    }
+}
+
+fn gather<T: Clone>(x: &mut T) {
+    let copy = x.clone();
+    std::mem::forget(std::mem::replace(x, copy));
+}
+
+pub struct Checked {
+    shared: Arc<Shared>,
+    t: Tables,
+    reads: Vec<(FuncId, Reads)>,
+    dependents: Vec<(Read, Dependent)>,
+}
+
+impl Checked {
+    pub(crate) fn new(cx: Cx, units: Vec<(FuncId, Reads)>) -> Checked {
+        let Cx { shared, t, .. } = cx;
+        Checked { shared, t, reads: units, dependents: vec![] }
+    }
+
+    pub fn settle(&mut self) {
+        let mut all = vec![];
+        let mut add = |reads: &[Read], d: Dependent| all.extend(reads.iter().map(|r| (*r, d)));
+        std::mem::take(&mut self.reads).iter().for_each(|(f, reads)| add(reads, Dependent::Unit(*f)));
+        for (i, inst) in self.t.table.get_mut().unwrap().iter().enumerate() {
+            add(&inst.reads, Dependent::Interface(FuncId(i as u32)));
+        }
+        shared_dependents(&self.shared, &mut self.t, &mut add);
+        all.sort_by_key(|(r, _)| *r);
+        self.dependents = all;
+    }
+
+    pub fn gather(&mut self) {
+        gather(&mut self.dependents);
+    }
+
+    pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read]) -> Option<()> {
+        Arc::get_mut(&mut self.shared)?.take_in(p, sources, Opts::default());
+        let changed = with_summaries(&mut self.shared, p, reads)?;
+        let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, LangIds::load(p), self.shared, self.t);
+        let old = cx.inst_count();
+        let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
+        if !headers.is_empty() {
+            (0..old).filter(|i| headers.contains(&cx.inst_of(FuncId(*i as u32)).key.def)).for_each(|i| _ = gone.insert(i));
+        }
+        let mut constants = vec![];
+        for d in on(&self.dependents, &changed) {
+            match d {
+                Dependent::Unit(f) => _ = again.insert(f.0 as usize),
+                Dependent::Interface(f) => _ = gone.insert(f.0 as usize),
+                d => forget(&cx, d),
+            }
+            if let Dependent::Constant(k) = d {
+                constants.push(k);
+            }
+        }
+        for i in gone.iter() {
+            let key = cx.inst_of(FuncId(i as u32)).key;
+            cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
+        }
+        constants.retain(|k| k.1.is_empty());
+        crate::check_constants(&cx, p, sources, bodies.iter().copied(), &constants);
+        crate::check_instances(&cx, p, sources, bodies.iter().copied());
+        again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
+        run_queue(&cx);
+        let is_clean = cx.diags.lock().unwrap().is_empty();
+        std::mem::forget(cx);
+        is_clean.then_some(())
+    }
 }
 
 impl Kept {
@@ -101,10 +216,6 @@ impl Kept {
     }
 
     pub fn gather(&mut self) {
-        fn gather<T: Clone>(x: &mut T) {
-            let copy = x.clone();
-            std::mem::forget(std::mem::replace(x, copy));
-        }
         gather(&mut self.dependents);
         gather(&mut self.uses);
         gather(&mut self.starts);
@@ -120,12 +231,7 @@ impl Kept {
         for (i, inst) in self.t.table.get_mut().unwrap().iter().enumerate() {
             add(&inst.reads, Dependent::Interface(FuncId(i as u32)));
         }
-        for shard in &self.shared.layouts {
-            shard.lock().unwrap().iter().for_each(|(ty, l)| add(&l.reads, Dependent::Layout(*ty)));
-        }
-        self.t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
-        self.shared.images.lock().unwrap().iter().for_each(|(k, i)| add(&i.1, Dependent::Constant(*k)));
-        self.t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
+        shared_dependents(&self.shared, &mut self.t, &mut add);
         all.sort_by_key(|(r, _)| *r);
         self.dependents = all;
     }
@@ -146,19 +252,10 @@ impl Kept {
     }
 
     pub fn redo(&mut self, p: &Program, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], with_order: bool) -> Option<Again> {
-        let mut changed = changed.to_vec();
-        let summaries = &mut Arc::get_mut(&mut self.shared)?.infos;
-        for r in changed.clone() {
-            if let What::Body(d) = r.what()
-                && let Some(old) = summaries.get(d.0 as usize)
-            {
-                let new = crate::scan::scan(p, p, d);
-                if *old != new {
-                    summaries.replace(d.0 as usize, new);
-                    changed.push(Read::summary(d));
-                }
-            }
-        }
+        let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
+        let headers = &[headers, &lawful].concat();
+        let mut changed = with_summaries(&mut self.shared, p, changed)?;
+        changed.extend(lawful.iter().map(|d| Read::summary(*d)));
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
@@ -180,19 +277,11 @@ impl Kept {
                 }
             }
         }
-        for r in changed {
-            let first = self.dependents.partition_point(|d| d.0 < r);
-            for (_, d) in self.dependents[first..].iter().take_while(|d| d.0 == r) {
-                match d {
-                    Dependent::Unit(f) => _ = stale.insert(f.0 as usize),
-                    Dependent::Interface(f) => drop_inst(&cx, *f, &mut stale),
-                    Dependent::Layout(ty) => _ = self.shared.layout_shard(*ty).lock().unwrap().remove(ty),
-                    Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(ty),
-                    Dependent::Constant(k) => {
-                        self.shared.images.lock().unwrap().remove(k);
-                        cx.t.consts.lock().unwrap().remove(k);
-                    }
-                }
+        for d in on(&self.dependents, &changed) {
+            match d {
+                Dependent::Unit(f) => _ = stale.insert(f.0 as usize),
+                Dependent::Interface(f) => drop_inst(&cx, f, &mut stale),
+                d => forget(&cx, d),
             }
         }
         let root = module.entry?;

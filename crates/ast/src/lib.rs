@@ -29,6 +29,7 @@ impl std::fmt::Debug for Ident {
 #[derive(Clone, Debug, Default)]
 pub struct Ast {
     pub file: FileIdOpt,
+    pub damaged: Span,
     pub tokens: Vec<Token>,
     pub written: usize,
     pub sites: Vec<u32>,

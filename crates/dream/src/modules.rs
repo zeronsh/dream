@@ -1,4 +1,4 @@
-use dream_ast::{Ast, ItemKind, UseTree};
+use dream_ast::{Ast, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
 use dream_base::source::MADE;
@@ -60,9 +60,9 @@ pub struct Loader {
     texts: Texts,
 }
 
-struct Found {
-    path: PathBuf,
-    text: Arc<str>,
+pub struct Found {
+    pub path: PathBuf,
+    pub text: Arc<str>,
 }
 
 enum Lookup {
@@ -230,28 +230,48 @@ impl Loader {
         let parsed = par_map_large(sources.files.len() - first, |i| {
             let id = FileId((first + i) as u32);
             let (ast, diags) = dream_parse::parse_file(id, sources.file(id));
-            let mut paths = vec![];
-            for item in &ast.root {
-                if let ItemKind::Use(tree) = &ast.items[*item].kind {
-                    use_path(&ast, tree, &mut vec![], &mut paths);
-                }
-            }
+            let paths = imports(&ast, &ast.root);
             (ast, diags, paths)
         });
-        let mut wanted = vec![];
-        let mut seen = FxHashSet::default();
+        let mut all = vec![];
         for (ast, diags, paths) in parsed {
             self.loaded.asts.push(ast);
             self.loaded.diags.extend(diags);
-            for path in paths {
-                let path: Vec<String> = path.into_iter().map(str::to_owned).collect();
-                if seen.insert(path.clone()) && !self.requested.contains(&path.join(".")) {
-                    wanted.push(path);
-                }
-            }
+            all.extend(paths);
         }
-        wanted
+        self.missing(all)
     }
+
+    fn missing(&self, paths: Vec<Vec<&'static str>>) -> Vec<Vec<String>> {
+        let mut seen = FxHashSet::default();
+        let all = paths.into_iter().map(|path| path.into_iter().map(str::to_owned).collect::<Vec<String>>());
+        all.filter(|path| seen.insert(path.clone()) && !self.requested.contains(&path.join("."))).collect()
+    }
+
+    pub fn follow_again(&mut self, files: Vec<(String, Found)>, mut imports_of: impl FnMut(&str, &Found) -> Option<Vec<Vec<&'static str>>>) -> Option<Vec<(String, Found)>> {
+        self.prebuilt = true;
+        self.requested.extend(files.iter().map(|f| f.0.clone()));
+        let (mut found, mut all) = (files, vec![]);
+        self.add_proofs(&mut found).ok()?;
+        while !found.is_empty() {
+            let paths: Option<Vec<_>> = found.iter().map(|(module, f)| imports_of(module, f)).collect();
+            all.append(&mut found);
+            let wanted = self.missing(paths?.concat());
+            found = self.find(&wanted).ok()?;
+            self.add_proofs(&mut found).ok()?;
+        }
+        Some(all)
+    }
+}
+
+pub fn imports(ast: &Ast, items: &[ItemId]) -> Vec<Vec<&'static str>> {
+    let mut paths = vec![];
+    for item in items {
+        if let ItemKind::Use(tree) = &ast.items[*item].kind {
+            use_path(ast, tree, &mut vec![], &mut paths);
+        }
+    }
+    paths
 }
 
 pub fn all_of_std() -> Vec<String> {

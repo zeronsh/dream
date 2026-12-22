@@ -4,9 +4,13 @@ use std::fs::Metadata;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub const LARGEST_FILE: u64 = 1 << 26;
 const NO_FOLLOW_NO_WAIT: i32 = if cfg!(target_arch = "aarch64") { 0o104000 } else { 0o404000 };
+
+const FINE_GRANULARITY: Duration = Duration::from_millis(20);
+const COARSE_GRANULARITY: Duration = Duration::from_secs(2);
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Stamp {
@@ -15,7 +19,7 @@ pub struct Stamp {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileState {
-    File { modified: (i64, i64), size: u64, inode: u64 },
+    File { modified: (i64, i64), changed: (i64, i64), size: u64, inode: u64 },
     Folder(Hash128),
     Unreadable,
 }
@@ -37,7 +41,7 @@ impl FileState {
         if m.is_dir() { Some(listed(path).map_or(FileState::Unreadable, |names| FileState::of_names(&names))) } else { FileState::from(&m) }
     }
     pub fn from(m: &Metadata) -> Option<FileState> {
-        m.is_file().then(|| FileState::File { modified: (m.mtime(), m.mtime_nsec()), size: m.size(), inode: m.ino() })
+        m.is_file().then(|| FileState::File { modified: (m.mtime(), m.mtime_nsec()), changed: (m.ctime(), m.ctime_nsec()), size: m.size(), inode: m.ino() })
     }
     fn of_names(names: &[String]) -> FileState {
         let mut h = StableHasher::default();
@@ -45,10 +49,11 @@ impl FileState {
         names.iter().for_each(|n| _ = h.str(n));
         FileState::Folder(h.finish())
     }
-    pub fn modified(self) -> Option<(i64, i64)> {
+    pub fn is_settled(self, began: Duration) -> bool {
+        let long_before = |t: (i64, i64)| Duration::new(t.0.max(0) as u64, t.1 as u32) + if t.1 == 0 { COARSE_GRANULARITY } else { FINE_GRANULARITY } < began;
         match self {
-            FileState::File { modified, .. } => Some(modified),
-            _ => None,
+            FileState::File { modified, changed, .. } => long_before(modified) && long_before(changed),
+            _ => true,
         }
     }
 }

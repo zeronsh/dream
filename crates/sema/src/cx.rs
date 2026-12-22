@@ -138,8 +138,9 @@ pub struct State {
     pub trait_methods: FxHashMap<Symbol, Vec<(DefId, DefId)>>,
     pub lang: LangIds,
     pub old: Extent,
-    pub mentions: Vec<crate::signatures::Mention>,
-    pub looked_into: Vec<(u32, ItemId)>,
+    pub mentions: crate::mentions::Mentions,
+    pub looked_into: (Vec<(u32, ItemId)>, bool),
+    pub proof_scopes: FxHashMap<DefId, ScopeId>,
 }
 impl Default for State {
     fn default() -> State {
@@ -160,8 +161,9 @@ impl Default for State {
             trait_methods: FxHashMap::default(),
             lang: LangIds::NONE,
             old: Extent::default(),
-            mentions: vec![],
-            looked_into: vec![],
+            mentions: Default::default(),
+            looked_into: Default::default(),
+            proof_scopes: Default::default(),
         }
     }
 }
@@ -275,7 +277,7 @@ impl<'a> Cx<'a> {
         while let Some(comment) = rest.strip_prefix("//") {
             rest = comment.split_once('\n').map_or("", |c| c.1).trim_start();
         }
-        let at = file.base + (file.text.len() - rest.len()) as u32;
+        let at = self.sm.unsettled(file.base + (file.text.len() - rest.len()) as u32);
         let is_use = rest.starts_with("use ") || rest.starts_with("pub use ");
         d.insert_before(Span::new(at, at + 1), format!("use {path}\n{}", if is_use { "" } else { "\n" }))
     }

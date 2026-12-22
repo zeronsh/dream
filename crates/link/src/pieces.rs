@@ -36,10 +36,17 @@ pub(crate) struct Shape {
 pub struct Pieces {
     of: Vec<Option<Piece>>,
     shapes: Vec<Shape>,
-    lines_moved: Vec<i32>,
+    moved: Vec<Moved>,
     stores: Vec<Store>,
     with_debug_info: bool,
+    numbers: Option<Numbers>,
     pub(crate) live: Result<Reachable, LinkError>,
+}
+
+#[derive(Clone)]
+struct Numbers {
+    of_file: Vec<u32>,
+    stores: u32,
 }
 
 #[derive(Clone, Default)]
@@ -208,8 +215,8 @@ impl Store {
             code: size(code.bytes.len()),
             rodata: size(code.rodata.len()),
             rodata_align: code.rodata_align.max(1),
-            traps: piece.traps_size(0),
-            lines: piece.lines_size(0),
+            traps: piece.traps_size(Moved::default()),
+            lines: piece.lines_size(Moved::default()),
             frame: piece.frame.len,
             name: size(decl.name.len()),
             unwind: code.unwind,
@@ -231,52 +238,60 @@ fn targets_of(code: &Code) -> impl Iterator<Item = Sym> {
 fn size(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
-fn moved(first: Option<First>, lines: i32) -> Option<First> {
-    first.map(|x| First { at: Position { line: (x.at.line as i32 + lines) as u32, ..x.at }, ..x })
+fn moved(first: Option<First>, by: Moved) -> Option<First> {
+    first.map(|x| First { at: Position { line: (x.at.line as i32 + by.lines) as u32, file: by.file.unwrap_or(x.at.file), ..x.at }, ..x })
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Moved {
+    lines: i32,
+    file: Option<u32>,
 }
 
 impl Piece {
-    fn put_traps(&self, offset: u32, lines: i32, out: &mut Vec<u8>) {
+    fn put_traps(&self, offset: u32, by: Moved, out: &mut Vec<u8>) {
         out.clear();
         if self.traps.len == 0 {
             return;
         }
         out.extend(offset.to_le_bytes());
-        if let Some(first) = moved(self.first_trap, lines) {
+        if let Some(first) = moved(self.first_trap, by) {
             put_trap(out, &first, &mut 0, 0);
         }
     }
-    fn put_lines(&self, address: u64, lines: i32, out: &mut Vec<u8>) {
+    fn put_lines(&self, address: u64, by: Moved, out: &mut Vec<u8>) {
         out.clear();
         if self.lines.len == 0 {
             return;
         }
         debug::put_address(out, address);
-        if let Some(first) = moved(self.first_line, lines) {
+        if let Some(first) = moved(self.first_line, by) {
             debug::LineProgram::default().put(out, first.offset, first.at);
         }
     }
-    fn traps_size(&self, lines: i32) -> u32 {
+    fn traps_size(&self, by: Moved) -> u32 {
         let mut start = Vec::with_capacity(32);
-        self.put_traps(0, lines, &mut start);
+        self.put_traps(0, by, &mut start);
         self.traps.len + start.len() as u32
     }
-    fn lines_size(&self, lines: i32) -> u32 {
+    fn lines_size(&self, by: Moved) -> u32 {
         let mut start = Vec::with_capacity(48);
-        self.put_lines(0, lines, &mut start);
+        self.put_lines(0, by, &mut start);
         self.lines.len + start.len() as u32
     }
-    fn lines_moved(&self, areas: &[Area], edits: &[Edit]) -> Option<i32> {
+    fn moved(&self, areas: &[Area], edits: &[Edit], numbers: &[u32]) -> Option<Moved> {
         let moved = |a: &Area| match edits[..edits.partition_point(|e| e.start < a.end)].last() {
             Some(e) if a.start < e.end => None,
             Some(e) if a.start <= e.end_of_file => Some(e.lines),
             _ => Some(0),
         };
+        let file = |a: &Area| numbers.get(a.file as usize).copied().filter(|n| *n != a.file);
         let areas = self.areas.of(areas);
-        let Some(first) = areas.first() else { return Some(0) };
-        let lines = moved(first)?;
+        let Some(first) = areas.first() else { return Some(Moved::default()) };
+        let by = Moved { lines: moved(first)?, file: file(first) };
         let (only, headless) = (areas.len() == 1, self.traps.len > 0 && self.first_trap.is_none());
-        (lines == 0 && areas[1..].iter().all(|a| moved(a) == Some(0)) || only && !headless).then_some(lines)
+        let stays = |a: &Area| moved(a) == Some(0) && file(a).is_none();
+        (by == Moved::default() && areas[1..].iter().all(stays) || only && !headless).then_some(by)
     }
 }
 
@@ -300,12 +315,12 @@ impl Pieces {
             }
             stores.push(store);
         }
-        let mut pieces = Pieces { of, shapes, lines_moved: vec![], stores, with_debug_info, live: Err(LinkError::NoEntry) };
+        let mut pieces = Pieces { of, shapes, moved: vec![], stores, with_debug_info, numbers: None, live: Err(LinkError::NoEntry) };
         pieces.live = reachable(p, &pieces);
         pieces
     }
 
-    pub fn update(&mut self, p: &Program<'_>, again: &[FuncId], edits: &[Edit], renamed: bool) {
+    pub fn update(&mut self, p: &Program<'_>, again: &[FuncId], edits: &[Edit], renamed: bool, numbers: Option<Vec<u32>>) {
         let same_uses = self.of.len() == p.code.len() && again.iter().all(|f| self.targets(*f).iter().copied().eq(targets_of(code_of(p, *f))));
         let before = self.of.len();
         self.of.resize(p.code.len(), None);
@@ -315,17 +330,18 @@ impl Pieces {
         for (shape, decl) in self.shapes.iter_mut().zip(&p.module.decls.raw).skip(named) {
             shape.name = size(decl.name.len());
         }
-        self.lines_moved = vec![0; if edits.is_empty() { 0 } else { p.code.len() }];
+        let is_moved = !edits.is_empty() || numbers.is_some();
+        self.moved = vec![Moved::default(); if is_moved { p.code.len() } else { 0 }];
         let mut redo = again.to_vec();
-        if !edits.is_empty() {
+        if is_moved {
             for (f, piece) in self.of.iter().enumerate() {
                 let Some(piece) = piece else { continue };
-                match piece.lines_moved(&self.stores[piece.store as usize].areas, edits) {
-                    Some(0) => {}
-                    Some(lines) => {
-                        self.lines_moved[f] = lines;
-                        self.shapes[f].traps = piece.traps_size(lines);
-                        self.shapes[f].lines = piece.lines_size(lines);
+                match piece.moved(&self.stores[piece.store as usize].areas, edits, numbers.as_deref().unwrap_or(&[])) {
+                    Some(by) if by == Moved::default() => {}
+                    Some(by) => {
+                        self.moved[f] = by;
+                        self.shapes[f].traps = piece.traps_size(by);
+                        self.shapes[f].lines = piece.lines_size(by);
                     }
                     None => redo.push(FuncId(f as u32)),
                 }
@@ -333,17 +349,27 @@ impl Pieces {
             redo.sort_unstable();
             redo.dedup();
         }
-        let index = LineIndex::new(p.sources);
-        let mut cursor = index.cursor();
-        let mut store = Store::default();
-        for f in redo {
-            let i = f.0 as usize;
-            (self.of[i], self.shapes[i]) = store.add(p.target.arch, self.stores.len(), &p.module.decls[f], code_of(p, f), &mut cursor, self.with_debug_info);
-            if let Some(lines) = self.lines_moved.get_mut(i) {
-                *lines = 0;
+        let first = self.stores.len();
+        self.numbers = numbers.map(|of_file| Numbers { of_file, stores: first as u32 });
+        let (index, redo) = (LineIndex::new(p.sources), &redo);
+        let parts = par_map(redo.len().div_ceil(PER_STORE), 1, |i| {
+            let mut store = Store::default();
+            let mut cursor = index.cursor();
+            let these = &redo[i * PER_STORE..redo.len().min((i + 1) * PER_STORE)];
+            let of: Vec<(Option<Piece>, Shape)> = these.iter().map(|f| store.add(p.target.arch, first + i, &p.module.decls[*f], code_of(p, *f), &mut cursor, self.with_debug_info)).collect();
+            (of, store)
+        });
+        let mut redone = redo.iter();
+        for (pieces, store) in parts {
+            for ((piece, shape), f) in pieces.into_iter().zip(&mut redone) {
+                let i = f.0 as usize;
+                (self.of[i], self.shapes[i]) = (piece, shape);
+                if let Some(by) = self.moved.get_mut(i) {
+                    *by = Moved::default();
+                }
             }
+            self.stores.push(store);
         }
-        self.stores.push(store);
         if !same_uses {
             self.live = reachable(p, self);
         }
@@ -355,15 +381,18 @@ impl Pieces {
     pub(crate) fn targets(&self, f: FuncId) -> &[Sym] {
         self.piece(f).map_or(&[], |(p, s)| p.targets.of(&s.targets))
     }
-    pub(crate) fn files(&self, f: FuncId) -> &[u32] {
-        self.piece(f).map_or(&[], |(p, s)| p.files.of(&s.files))
+    pub(crate) fn files(&self, f: FuncId) -> impl Iterator<Item = u32> {
+        let piece = self.piece(f);
+        let numbers = self.numbers.as_ref().filter(|n| piece.is_some_and(|(p, _)| p.store < n.stores));
+        let files = piece.map_or(&[][..], |(p, s)| p.files.of(&s.files));
+        files.iter().map(move |f| numbers.and_then(|n| n.of_file.get(*f as usize)).copied().unwrap_or(*f))
     }
     fn piece(&self, f: FuncId) -> Option<(&Piece, &Store)> {
         let piece = self.of.get(f.0 as usize)?.as_ref()?;
         Some((piece, &self.stores[piece.store as usize]))
     }
-    fn lines_moved(&self, f: FuncId) -> i32 {
-        self.lines_moved.get(f.0 as usize).copied().unwrap_or(0)
+    fn moved(&self, f: FuncId) -> Moved {
+        self.moved.get(f.0 as usize).copied().unwrap_or_default()
     }
     pub(crate) fn shape(&self, f: FuncId) -> Shape {
         self.shapes[f.0 as usize]
@@ -377,12 +406,12 @@ impl Pieces {
     }
     pub(crate) fn traps(&self, f: FuncId, offset: u32, start: &mut Vec<u8>) -> &[u8] {
         let (piece, store) = self.piece(f).expect("what is linked has a piece");
-        piece.put_traps(offset, self.lines_moved(f), start);
+        piece.put_traps(offset, self.moved(f), start);
         piece.traps.of(&store.bytes)
     }
     pub(crate) fn lines(&self, f: FuncId, address: u64, start: &mut Vec<u8>) -> &[u8] {
         let (piece, store) = self.piece(f).expect("what is linked has a piece");
-        piece.put_lines(address, self.lines_moved(f), start);
+        piece.put_lines(address, self.moved(f), start);
         piece.lines.of(&store.bytes)
     }
     pub(crate) fn frame(&self, f: FuncId, address: u64, start: &mut Vec<u8>) -> &[u8] {

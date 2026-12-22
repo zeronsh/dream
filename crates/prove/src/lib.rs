@@ -388,6 +388,21 @@ pub struct Kept {
     summaries: Vec<(DefId, FnInfo, Reads)>,
     dependents: Vec<(Read, Dependent)>,
     settled: keys::Settled,
+    defs: usize,
+}
+
+fn orders<'s>(sh: &'s Shared, options: Options) -> impl Iterator<Item = DefId> + 's {
+    let of_order = |i: &ImplOf| matches!(i, ImplOf::Trait(t) if [sh.ids.ord, sh.ids.eq].contains(&t.def));
+    sh.p.impls.iter().filter(move |(d, i)| d.0 as usize >= options.first && !sh.is_std(**d) && of_order(&i.of)).map(|(d, _)| *d)
+}
+
+fn note_types(t: Ty, all: &mut FxHashSet<DefId>) {
+    t.any(&mut |t| {
+        if let TyKind::Adt(d, _) = t.kind() {
+            all.insert(d);
+        }
+        false
+    });
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Dependent {
@@ -399,10 +414,12 @@ enum Dependent {
 pub struct Redone {
     pub proofs: Vec<(DefId, Proof)>,
     pub stats: Stats,
+    pub unlawful: Option<FxHashSet<DefId>>,
 }
 
 impl Kept {
     pub fn settle(&mut self, p: &Program) {
+        self.defs = p.defs.len();
         self.settled = keys::Settled::new(p, std::mem::take(&mut self.closures));
         self.known.sort_unstable();
         let mut all: Vec<(Read, Dependent)> = vec![];
@@ -418,10 +435,10 @@ impl Kept {
         self.dependents[first..].iter().take_while(move |d| d.0 == r).map(|d| d.1)
     }
 
-    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], options: Options, cache: Option<&dyn ProofCache>) -> Option<Redone> {
+    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], is_reshaped: bool, options: Options, cache: Option<&dyn ProofCache>) -> Option<Redone> {
         let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).collect();
         let summaries: FxHashSet<u32> = reads.iter().flat_map(|r| self.on(*r)).filter_map(|d| if let Dependent::Summary(i) = d { Some(i) } else { None }).collect();
-        let sh = Shared::after(p, shared::Before { summaries: &self.summaries, touched: summaries.clone(), settled: &self.settled });
+        let sh = Shared::after(p, shared::Before { summaries: &self.summaries, touched: summaries.clone(), settled: (!is_reshaped).then_some(&self.settled) });
         for i in summaries {
             let (d, old, _) = self.summaries[i as usize];
             if sh.info(d) != old {
@@ -441,15 +458,30 @@ impl Kept {
             let first = self.known.partition_point(|k| k.0 < n);
             again.extend(self.known[first..].iter().take_while(|k| k.0 == n).map(|k| k.1));
         }
+        again.retain(|d| p.body(*d).is_some());
         again.sort_unstable();
         again.dedup();
-        if orders.iter().any(|i| law::lawful(&sh, self.orders[*i as usize].0) != self.orders[*i as usize].1) {
+        if orders.iter().map(|i| &self.orders[*i as usize]).any(|o| p.impls.contains_key(&o.0) && law::lawful(&sh, o.0) != o.1) {
             return None;
         }
+        let unlawful = if is_reshaped { Some(self.unlawful_now(&sh, options)?) } else { None };
         let proofs: Vec<(DefId, Proof)> = prove_each(&sh, &again, options, cache).0.into_iter().map(|(d, proof, _)| (d, proof)).collect();
         let mut stats = Stats::default();
         proofs.iter().for_each(|(_, proof)| stats.add(&proof.stats));
-        Some(Redone { proofs, stats })
+        Some(Redone { proofs, stats, unlawful })
+    }
+
+    fn unlawful_now(&self, sh: &Shared, options: Options) -> Option<FxHashSet<DefId>> {
+        let known: FxHashMap<DefId, bool> = self.orders.iter().map(|o| (o.0, o.1)).collect();
+        let mut unlawful = FxHashSet::default();
+        for d in orders(sh, options) {
+            if !known.get(&d).copied().unwrap_or_else(|| law::lawful(sh, d)) {
+                note_types(sh.p.impls[&d].ty, &mut unlawful);
+            }
+        }
+        let stays = |d: &&DefId| (d.0 as usize) < self.defs && sh.p.adts.contains_key(*d);
+        let same = sh.p.unlawful.symmetric_difference(&unlawful).find(stays).is_none();
+        same.then_some(unlawful)
     }
 }
 
@@ -470,22 +502,15 @@ pub fn prove_and_keep(p: &mut Program, options: Options, cache: Option<&dyn Proo
     let sh = Shared::new(p);
     let (results, closures) = prove_each(&sh, &work, options, cache);
     let mut unlawful = FxHashSet::default();
-    let mut orders = vec![];
-    for (d, i) in p.impls.iter() {
-        if d.0 as usize >= options.first && !sh.is_std(*d) && matches!(i.of, ImplOf::Trait(t) if [sh.ids.ord, sh.ids.eq].contains(&t.def)) {
-            let (lawful, reads) = separately(|| law::lawful(&sh, *d));
-            orders.push((*d, lawful, reads));
-            if !lawful {
-                i.ty.any(&mut |t| {
-                    if let TyKind::Adt(d, _) = t.kind() {
-                        unlawful.insert(d);
-                    }
-                    false
-                });
-            }
+    let mut found = vec![];
+    for d in orders(&sh, options) {
+        let (lawful, reads) = separately(|| law::lawful(&sh, d));
+        found.push((d, lawful, reads));
+        if !lawful {
+            note_types(p.impls[&d].ty, &mut unlawful);
         }
     }
-    let mut kept = Kept { orders, summaries: sh.summaries(), closures, ..Kept::default() };
+    let mut kept = Kept { orders: found, summaries: sh.summaries(), closures, ..Kept::default() };
     p.unlawful = unlawful;
     let (mut diags, mut assumptions, mut stats) = (vec![], vec![], Stats::default());
     for (d, r, evidence) in results {

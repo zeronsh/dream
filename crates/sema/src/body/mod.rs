@@ -21,7 +21,7 @@ use crate::infer::{Infer, Kind};
 use crate::types::{Sink, TyEnv};
 use dream_ast as ast;
 use dream_ast::{Ast, ItemKind};
-use dream_base::{Diag, Span, Symbol, sym};
+use dream_base::{Diag, Severity, Span, Symbol, sym};
 use dream_thir::*;
 
 pub const NO: Ty = Ty(u32::MAX);
@@ -382,7 +382,12 @@ impl<'a> Fcx<'a> {
 
     fn iterator_body(&mut self, e: ast::ExprId) -> ExprId {
         let v = self.expr(e, NO);
-        self.reveal(v)
+        let v = self.reveal(v);
+        if self.hidden.is_none() && self.diags.iter().all(|d| d.severity != Severity::Error) {
+            let span = item_span(self.cx, self.owner);
+            self.diags.push(Diag::error("E0239", span, "this function neither returns an iterator nor yields a value, so it is not known which kind of iterator it gives").note("`yield` the values in a loop, or return the iterator of something else"));
+        }
+        v
     }
     fn reveal(&mut self, v: ExprId) -> ExprId {
         let t = self.shallow_ty(v);

@@ -34,8 +34,9 @@ impl Choices<'_> {
             return true;
         }
         let Some(file) = self.sources.file_at(lo).map(|f| self.sources.file(f)) else { return false };
+        let is_one_function = |text: &[u8]| text.split(|c| !c.is_ascii_alphanumeric() && *c != b'_').all(|word| word != b"fn");
         let part = || file.text.as_bytes().get((lo - file.base) as usize..(hi - file.base) as usize);
-        file.module.starts_with("std.") || hi - lo <= LONGEST && part().is_some_and(|t| !t.contains(&b'\n'))
+        file.module.starts_with("std.") || hi - lo <= LONGEST && part().is_some_and(|t| !t.contains(&b'\n') && is_one_function(t))
     }
 
     pub fn make(&self, room: &mut Room, f: &mut Function) -> bool {

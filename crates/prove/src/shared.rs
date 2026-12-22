@@ -79,7 +79,7 @@ const HEAVY: usize = 40;
 pub struct Before<'p> {
     pub summaries: &'p [(DefId, FnInfo, Reads)],
     pub touched: FxHashSet<u32>,
-    pub settled: &'p Settled,
+    pub settled: Option<&'p Settled>,
 }
 impl Before<'_> {
     fn info(&self, d: DefId) -> Option<FnInfo> {
@@ -121,7 +121,7 @@ impl<'p> Shared<'p> {
         *self.any_ghost.get_or_init(|| self.p.adts.iter().any(|a| a.1.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ghost && ghost.is_some())))))
     }
     pub fn settled(&self) -> Option<&'p Settled> {
-        self.before.as_ref().map(|b| b.settled).filter(|s| s.paths.len() == self.p.defs.len())
+        self.before.as_ref().and_then(|b| b.settled)
     }
     pub fn is_std(&self, d: DefId) -> bool {
         self.p.is_std(d)

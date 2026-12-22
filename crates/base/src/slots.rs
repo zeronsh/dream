@@ -11,6 +11,11 @@ impl<T> Slots<T> {
     pub fn new(len: usize) -> Slots<T> {
         Slots { chunks: (0..len.div_ceil(CHUNK)).map(|_| OnceLock::new()).collect() }
     }
+    pub fn grow(&mut self, len: usize) {
+        if len.div_ceil(CHUNK) > self.chunks.len() {
+            self.chunks.resize_with(len.div_ceil(CHUNK), OnceLock::new);
+        }
+    }
     #[inline]
     fn slot(&self, i: usize) -> &OnceLock<T> {
         &self.chunks[i / CHUNK].get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect())[i % CHUNK]
@@ -50,6 +55,9 @@ mod tests {
         assert_eq!((*s.get_or_init(middle, || 9), *s.get_or_init(last, || 10)), (7, 10));
         s.replace(3, 1);
         s.replace(middle, 2);
+        s.grow(1);
         assert_eq!(s.iter().map(|(i, v)| (i, *v)).collect::<Vec<_>>(), [(3, 1), (middle, 2), (last, 10)]);
+        s.grow(9 * CHUNK);
+        assert!(s.get(last) == Some(&10) && s.set(9 * CHUNK - 1, 4) && s.iter().count() == 4);
     }
 }

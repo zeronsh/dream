@@ -109,6 +109,8 @@ impl SourceMap {
             at = f.site.lo;
             path.push(at);
         }
+        let outermost = path.len() - 1;
+        path[outermost] = self.settled(at);
         path.reverse();
         path
     }
@@ -117,6 +119,8 @@ impl SourceMap {
             return false;
         }
         if !outer.is_made() && !is_made(at) {
+            let outer = self.settled_span(outer);
+            let at = self.settled(at);
             return outer.lo <= at && at < outer.hi;
         }
         let spliced = |bound: u32| {

@@ -449,11 +449,27 @@ fn error_list(ts: &[Ty]) -> Tys {
     v.dedup();
     intern_tys(&v)
 }
-fn stable_key(t: Ty) -> u64 {
+struct Ranks {
+    first: u32,
+    ranks: Vec<u128>,
+}
+
+pub fn rank_from(first: DefId, ranks: Vec<u128>) {
+    let ranks: &Ranks = Box::leak(Box::new(Ranks { first: first.0, ranks }));
+    dream_base::par::set_inherited(std::ptr::from_ref(ranks) as usize);
+}
+fn rank_of(d: DefId) -> u128 {
+    let known = unsafe { (dream_base::par::inherited() as *const Ranks).as_ref() };
+    known.and_then(|r| r.ranks.get(d.0.checked_sub(r.first)? as usize)).filter(|r| **r != 0).copied().unwrap_or((d.0 as u128) << 20)
+}
+fn stable_key(t: Ty) -> u128 {
     match t.kind() {
-        TyKind::Adt(d, args) => args.iter().fold((d.0 as u64) << 20, |h, a| h.wrapping_mul(31).wrapping_add(stable_key(*a))),
-        TyKind::Param(i, _) => 1 << 52 | i as u64,
-        TyKind::Int(i) => i as u64,
+        TyKind::Adt(d, args) => args.iter().fold(rank_of(d), |h, a| {
+            let key = stable_key(*a);
+            h >> 64 << 64 | (h as u64).wrapping_mul(31).wrapping_add((key >> 64) as u64 ^ key as u64) as u128
+        }),
+        TyKind::Param(i, _) => 1 << 52 | i as u128,
+        TyKind::Int(i) => i as u128,
         _ => 1 << 53,
     }
 }

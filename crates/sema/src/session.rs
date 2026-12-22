@@ -22,7 +22,7 @@ impl<'a> Session<'a> {
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> (Session<'a>, Vec<Diag>) {
         let (cx, diags) = headers(asts, sm, None, Default::default());
         let checked = (0..cx.p.defs.len()).map(|_| OnceLock::new()).collect();
-        let diags = once_per_file(diags, sm);
+        let diags = once_per_file(diags.into_iter().map(|d| d.1).collect(), sm);
         (Session { cx, checked }, diags)
     }
     pub fn program(&self) -> &Program {

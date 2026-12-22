@@ -37,11 +37,25 @@ impl Parser<'_> {
                 }
                 _ => {}
             }
-            let at = self.i;
+            let (at, stmts, items) = (self.i, self.ast.stmts.raw.len(), self.ast.items.len());
             match self.item() {
                 Ok(i) => out.push(i),
-                Err(()) => self.recover_item(at),
+                Err(()) => {
+                    self.drop_items(stmts, items);
+                    self.recover_item(at)
+                }
             }
+        }
+    }
+    #[cold]
+    fn drop_items(&mut self, stmts: usize, items: usize) {
+        for s in &mut self.ast.stmts.raw[stmts..] {
+            if let StmtKind::Item(_) = s.kind {
+                s.kind = StmtKind::Expr(ExprId::NONE);
+            }
+        }
+        for i in &mut self.ast.items.raw[items..] {
+            (i.kind, i.tokens, i.attrs) = (ItemKind::Error, TokenRange::default(), List::EMPTY);
         }
     }
     #[cold]
