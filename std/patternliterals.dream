@@ -710,6 +710,13 @@ impl Finder {
         if best == usize.MAX { None } else { Some(best) }
     }
 
+    pub fn at(self, bytes: [u8], at: usize) -> Option<usize> {
+        for i in 0..self.all.len {
+            if self.fits(bytes, i, at) { return Some(i) }
+        }
+        None
+    }
+
     pub fn len_of(self, index: usize) -> usize { self.all[index].len }
 
     pub fn count(self) -> usize { self.all.len }

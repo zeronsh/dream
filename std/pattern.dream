@@ -22,9 +22,8 @@ const PLACE: u32 = 0x07ff_ffff
 const SPECIAL: u32 = RESTING
 const BETWEEN: u32 = u32.MAX
 const MOST_STATES: usize = 16384
-const STEP_ROOM: usize = 4096
-const LEAST_ROOM: usize = 524288
-const INDEX: usize = 32768
+const STEP_ROOM: usize = 512
+const LEAST_ROOM: usize = 131072
 const NO_CLASS: u16 = u16.MAX
 
 @sealed
@@ -269,11 +268,16 @@ impl Matcher {
     pub fn cache(self) -> Cache
         needs Alloc
     {
+        if self.is_plain() { return Cache.none() }
         let room = clamp(self.forward.steps.len * STEP_ROOM, LEAST_ROOM, self.memory)
         Cache {
             classes: self.classes.clone()
             forward: Automaton.new(self.forward, self.samples.len + 1, room)
-            backward: Automaton.new(self.backward, self.samples.len + 1, room)
+            backward: if self.width is Some(_) {
+                Automaton.none()
+            } else {
+                Automaton.new(self.backward, self.samples.len + 1, room)
+            }
             walkers: match self.groups {
                 Some(program) => [Walker.new(program)]
                 None => []
@@ -285,6 +289,10 @@ impl Matcher {
             found: [usize.MAX; self.names.len * 2]
             reached_end: false
         }
+    }
+
+    fn is_plain(self) -> bool {
+        self.settled && self.prefix is Some(_) && self.perl is None && self.groups is None
     }
 
     pub fn ignores_case(self) -> bool { self.folds }
@@ -322,6 +330,12 @@ impl Matcher {
         if name.is_empty() { return None }
         self.names.iter().position(|n| n == name)
     }
+}
+
+fn slots_for(states: usize) -> usize {
+    var slots = 128usize
+    while slots < states * 2 { slots *= 2 }
+    slots
 }
 
 fn clamp(x: usize, low: usize, high: usize) -> usize { max(low, min(x, high)) }
@@ -400,7 +414,7 @@ impl Automaton {
             table: Vec.with_capacity(states << shift)
             states: Vec.with_capacity(states)
             lists: Vec.with_capacity(items)
-            index: [0; INDEX]
+            index: [0; slots_for(states)]
             starts: [UNKNOWN; 16]
             shift
             most_entries: states << shift
@@ -497,7 +511,7 @@ impl Automaton {
         var h = Hasher {}
         h.word((kind as u64) << 2 | (searching as u64) << 1 | matched as u64)
         for item in self.next[..count] { h.word(item as u64) }
-        var slot = h.finish() as usize & (INDEX - 1)
+        var slot = h.finish() as usize & (self.index.len - 1)
         while self.index[slot] != 0 {
             let known = self.index[slot] as usize - 1
             let s = self.states[known]
@@ -509,7 +523,7 @@ impl Automaton {
             {
                 return self.entry(known)
             }
-            slot = (slot + 1) & (INDEX - 1)
+            slot = (slot + 1) & (self.index.len - 1)
         }
         let row = 1usize << self.shift
         if self.states.len >= self.states.capacity() ||
@@ -874,6 +888,11 @@ impl Matcher {
                 return None
             }
             return Some(cache.found[1])
+        }
+        if self.is_plain() && self.prefix is Some(f) {
+            cache.reached_end = f.most() > bytes.len - from
+            let which = f.at(bytes, from)?
+            return Some(from + f.len_of(which))
         }
         self.run_forward(mut cache, bytes, from, Run {
             searching: false,
@@ -1335,6 +1354,10 @@ test "words are found as if each was tried in its turn" {
             let found = all_found(matcher, mut cache, input.bytes())
             let wanted = all_found(slow, mut slow_cache, input.bytes())
             if found != wanted { panic("{text} in {input}: {found:?} instead of {wanted:?}") }
+            for at in 0..=input.len() {
+                expect matcher.match_at(mut cache, input.bytes(), at) ==
+                    slow.match_at(mut slow_cache, input.bytes(), at)
+            }
         }
     }
 }
