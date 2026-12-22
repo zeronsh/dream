@@ -1,0 +1,283 @@
+use numbers.{put_general, put_number, put_scientific, put_special, put_whole}
+
+pub enum Piece {
+    Literal { from: u32, to: u32 }
+    Shown(Spec)
+}
+
+pub struct Spec {
+    minus: bool = false
+    plus: bool = false
+    space: bool = false
+    full: bool = false
+    zero: bool = false
+    width: i32 = -1
+    precision: i32 = -1
+    kind: u8 = 0
+}
+
+pub const GIVEN: i32 = -2
+
+pub struct Format {
+    text: Vec<u8>
+    pieces: Vec<Piece>
+}
+
+fn read_count(text: [u8], from: usize) -> (i32, usize) {
+    if from < text.len && text[from] == b'*' { return (GIVEN, from + 1) }
+    var i = from
+    var x = 0i32
+    while i < text.len && text[i].is_digit() {
+        x = min(x * 10 + (text[i] - b'0') as i32, 100000000)
+        i += 1
+    }
+    (if i == from { -1 } else { x }, i)
+}
+
+pub fn parse_format(text: [u8]) -> Format
+    needs Alloc
+{
+    var pieces: Vec<Piece> = []
+    var start = 0usize
+    var i = 0usize
+    while i < text.len {
+        if text[i] != b'%' {
+            i += 1
+            continue
+        }
+        if i > start { pieces.push(Literal { from: start as u32, to: i as u32 }) }
+        start = i
+        var spec = Spec {}
+        var j = i + 1
+        while j < text.len {
+            match text[j] {
+                b'-' => spec.minus = true
+                b'+' => spec.plus = true
+                b' ' => spec.space = true
+                b'#' => spec.full = true
+                b'0' => spec.zero = true
+                b'\'' => {}
+                _ => break
+            }
+            j += 1
+        }
+        let (width, after) = read_count(text, j)
+        spec.width = width
+        j = after
+        if j < text.len && text[j] == b'.' {
+            let (precision, after) = read_count(text, j + 1)
+            spec.precision = if precision == -1 { 0 } else { precision }
+            j = after
+        }
+        while j < text.len && (text[j] == b'l' || text[j] == b'h' || text[j] == b'L' || text[j] == b'q') { j += 1 }
+        i = min(j + 1, text.len)
+        if j < text.len {
+            spec.kind = text[j]
+            match text[j] {
+                b'd' | b'i' | b'o' | b'x' | b'X' | b'u' | b'c' | b's' | b'e' | b'E' | b'f' | b'F' | b'g' | b'G' | b'%' => {
+                    pieces.push(Shown(spec))
+                    start = i
+                }
+                _ => {}
+            }
+        }
+    }
+    if text.len > start { pieces.push(Literal { from: start as u32, to: text.len as u32 }) }
+    Format { text: text.to_vec(), pieces: move pieces }
+}
+
+fn pad(mut out: Vec<u8>, b: u8, count: usize)
+    needs Alloc
+{
+    if count > 0 { out.resize(out.len + count, b) }
+}
+
+pub fn put_padded(mut out: Vec<u8>, body: [u8], chars: usize, width: i32, minus: bool)
+    needs Alloc
+{
+    let missing = max(width as i64, 0) as usize -| chars
+    if !minus { pad(mut out, b' ', missing) }
+    out.extend(body)
+    if minus { pad(mut out, b' ', missing) }
+}
+
+fn put_signed(mut out: Vec<u8>, negative: bool, prefix: str, digits: [u8], spec: Spec, zeros: bool)
+    needs Alloc
+{
+    let sign = if negative { "-" } else if spec.plus { "+" } else if spec.space { " " } else { "" }
+    let len = sign.len + prefix.len + digits.len
+    let missing = max(spec.width as i64, 0) as usize -| len
+    if !spec.minus && !zeros { pad(mut out, b' ', missing) }
+    out.extend(sign.bytes())
+    out.extend(prefix.bytes())
+    if !spec.minus && zeros { pad(mut out, b'0', missing) }
+    out.extend(digits)
+    if spec.minus { pad(mut out, b' ', missing) }
+}
+
+fn put_infinite(mut out: Vec<u8>, x: f64, spec: Spec)
+    needs Alloc
+{
+    var body: Vec<u8> = []
+    put_special(mut body, x)
+    put_padded(mut out, body, body.len, spec.width, spec.minus)
+}
+
+fn put_integer(mut out: Vec<u8>, value: f64, spec: Spec)
+    needs Alloc
+{
+    if !value.is_finite() {
+        put_infinite(mut out, value, spec)
+        return
+    }
+    let x = value.trunc()
+    let kind = spec.kind
+    var digits: Vec<u8> = []
+    var prefix = ""
+    var negative = x < 0.0
+    let decimal = kind == b'd' || kind == b'i'
+    if decimal {
+        let size = x.abs()
+        if size < 1e18 { digits.extend("{size as u64}".bytes()) } else { digits.extend("{size.with_decimals(0)}".bytes()) }
+    } else {
+        if x >= 18446744073709551616.0 || x < -9223372036854775808.0 {
+            var body: Vec<u8> = []
+            put_general(mut body, value, if spec.precision >= 0 { spec.precision as usize } else { 6 }, false, spec.full)
+            put_padded(mut out, body, body.len, spec.width, spec.minus)
+            return
+        }
+        let bits = if negative { x as i64 as u64 } else { x as u64 }
+        negative = false
+        match kind {
+            b'x' => digits.extend("{bits:x}".bytes())
+            b'X' => digits.extend("{bits:X}".bytes())
+            b'o' => put_octal(mut digits, bits)
+            _ => digits.extend("{bits}".bytes())
+        }
+        if spec.full && bits != 0 {
+            if kind == b'x' { prefix = "0x" }
+            if kind == b'X' { prefix = "0X" }
+            if kind == b'o' && digits[0] != b'0' { digits.insert(0, b'0') }
+        }
+    }
+    if spec.precision == 0 && digits.len == 1 && digits[0] == b'0' { digits.clear() }
+    if spec.precision > digits.len as i32 {
+        let missing = spec.precision as usize - digits.len
+        var longer: Vec<u8> = [b'0'; missing]
+        longer.extend(digits)
+        digits = move longer
+    }
+    let plain = Spec { plus: spec.plus && decimal, space: spec.space && decimal, ..spec }
+    put_signed(mut out, negative, prefix, digits, plain, spec.zero && spec.precision < 0)
+}
+
+fn put_octal(mut out: Vec<u8>, bits: u64)
+    needs Alloc
+{
+    var shift = 63u32
+    var any = false
+    loop {
+        let digit = (bits >> shift & 7) as u8
+        any = any || digit != 0 || shift == 0
+        if any { out.push(b'0' + digit) }
+        if shift == 0 { return }
+        shift -= 3
+    }
+}
+
+fn put_float(mut out: Vec<u8>, x: f64, spec: Spec)
+    needs Alloc
+{
+    if !x.is_finite() {
+        put_infinite(mut out, x, spec)
+        return
+    }
+    let count = if spec.precision < 0 { 6 } else { spec.precision as usize }
+    let size = x.abs()
+    var body: Vec<u8> = []
+    match spec.kind {
+        b'f' | b'F' => {
+            body.extend("{size.with_decimals(min(count, 1100))}".bytes())
+            if count > 1100 { pad(mut body, b'0', count - 1100) }
+            if count == 0 && spec.full { body.push(b'.') }
+        }
+        b'e' | b'E' => put_scientific(mut body, size, min(count, 1100), spec.kind == b'E', spec.full)
+        _ => put_general(mut body, size, count, spec.kind == b'G', spec.full)
+    }
+    put_signed(mut out, x.to_bits() >> 63 == 1, "", body, spec, spec.zero)
+}
+
+pub fn put_spec(mut out: Vec<u8>, x: f64, spec: Spec)
+    needs Alloc
+{
+    match spec.kind {
+        b'd' | b'i' if spec.width < 0 && spec.precision < 0 && !spec.plus && !spec.space && x.abs() < 1e18 =>
+            put_whole(mut out, x as i64)
+        b'd' | b'i' | b'o' | b'x' | b'X' | b'u' => put_integer(mut out, x, spec)
+        b'f' if spec.width < 0 && spec.precision >= 0 && spec.precision < 20 && !spec.plus && !spec.space && !spec.full && x.is_finite() =>
+            out.extend("{x.with_decimals(spec.precision as usize)}".bytes())
+        _ => put_float(mut out, x, spec)
+    }
+}
+
+pub struct Style {
+    digits: usize = 6
+    format: Format
+}
+
+impl Style {
+    pub fn of(text: [u8]) -> Style
+        needs Alloc
+    {
+        let format = parse_format(text)
+        var digits = usize.MAX
+        if format.pieces.len == 1 && format.pieces[0] is Shown(spec) && spec.kind == b'g' && spec.width < 0 {
+            if !(spec.plus || spec.space || spec.full || spec.zero || spec.minus) && spec.precision != GIVEN {
+                digits = if spec.precision < 0 { 6 } else { spec.precision as usize }
+            }
+        }
+        Style { digits, format: move format }
+    }
+    @inline
+    pub fn put(self, mut out: Vec<u8>, x: f64)
+        needs Alloc
+    {
+        if self.digits != usize.MAX || x.trunc() == x || !x.is_finite() {
+            put_number(mut out, x, self.digits)
+            return
+        }
+        for p in self.format.pieces {
+            match p {
+                Literal { from, to } => out.extend(self.format.text[from as usize..to as usize])
+                Shown(spec) => if spec.kind == b'%' { out.push(b'%') } else { put_spec(mut out, x, spec) }
+            }
+        }
+    }
+}
+
+fn formatted(text: str, x: f64) -> String
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    let f = parse_format(text.bytes())
+    for p in f.pieces {
+        match p {
+            Literal { from, to } => out.extend(f.text[from as usize..to as usize])
+            Shown(spec) => put_spec(mut out, x, spec)
+        }
+    }
+    String.from_utf8(move out) else { "" }
+}
+
+test "formats" {
+    expect formatted("[%5d|%-5d|%05d]", 42.0) == "[   42|42   |00042]"
+    expect formatted("%x %X %o %#x %#o", 255.0) == "ff FF 377 0xff 0377"
+    expect formatted("%.2f %.0f %8.3f %e %G", 3.14159) == "3.14 3    3.142 3.141590e+00 3.14159"
+    expect formatted("%+d % d %.5d %d", 7.9) == "+7  7 00007 7"
+    expect formatted("%#.3g %g %g", 1.0) == "1.00 1 1" && formatted("%z", 1.0) == "%z"
+    expect formatted("%u", -1.0) == "18446744073709551615" && formatted("%d", 1e20) == "100000000000000000000"
+    let s = Style.of(b"%.3g")
+    var out: Vec<u8> = []
+    s.put(mut out, 3.14159)
+    expect out == b"3.14".to_vec()
+}

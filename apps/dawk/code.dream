@@ -1,0 +1,120 @@
+use tree.{Builtin, Direction, Special}
+
+pub const LOCAL: u16 = 0x8000
+pub const NONE: u16 = 0xffff
+
+pub enum Op {
+    Set { to: u16, from: u16 }
+    Clear { to: u16 }
+    Field { to: u16, index: u16 }
+    FieldAt { to: u16, a: u16 }
+    Whole { to: u16 }
+    FieldCount { to: u16 }
+    Records { to: u16, of_file: bool }
+    Add { to: u16, a: u16, b: u16 }
+    Sub { to: u16, a: u16, b: u16 }
+    Mul { to: u16, a: u16, b: u16 }
+    Div { to: u16, a: u16, b: u16 }
+    Rem { to: u16, a: u16, b: u16 }
+    Pow { to: u16, a: u16, b: u16 }
+    Negate { to: u16, a: u16 }
+    Plain { to: u16, a: u16 }
+    Not { to: u16, a: u16 }
+    IsLess { to: u16, a: u16, b: u16 }
+    IsAtMost { to: u16, a: u16, b: u16 }
+    IsSame { to: u16, a: u16, b: u16 }
+    IsDifferent { to: u16, a: u16, b: u16 }
+    Jump { to: u32 }
+    JumpIf { a: u16, to: u32 }
+    JumpUnless { a: u16, to: u32 }
+    UnlessLess { a: u16, b: u16, by: i16 }
+    UnlessAtMost { a: u16, b: u16, by: i16 }
+    UnlessSame { a: u16, b: u16, by: i16 }
+    UnlessDifferent { a: u16, b: u16, by: i16 }
+    UnlessMatch { a: u16, b: u16, by: i16 }
+    Matches { to: u16, a: u16, b: u16 }
+    Concat { to: u16, count: u16 }
+    AppendTo { to: u16, count: u16 }
+    Key { to: u16, count: u16 }
+    More { a: u16, b: u16, c: u16 }
+    Element { to: u16, table: u16, key: u16 }
+    Store { table: u16, key: u16, value: u16 }
+    AddTo { table: u16, key: u16, value: u16 }
+    Contains { to: u16, table: u16, key: u16 }
+    Delete { table: u16, key: u16 }
+    DeleteAll { table: u16 }
+    NeedTable { a: u16 }
+    Walk { table: u16 }
+    Step { to: u16, end: u32 }
+    EndWalk
+    SetField { index: u16, value: u16 }
+    SetSpecial { which: Special, to: u16, value: u16 }
+    Call { function: u16, first: u16, to: u16 }
+    Return { a: u16 }
+    Length { to: u16, a: u16 }
+    Substr { to: u16, a: u16, b: u16 }
+    SubstrFor { to: u16, a: u16, b: u16 }
+    Index { to: u16, a: u16, b: u16 }
+    Split { to: u16, a: u16, table: u16 }
+    Lower { to: u16, a: u16 }
+    Upper { to: u16, a: u16 }
+    Int { to: u16, a: u16 }
+    Replace { to: u16, a: u16, with: u16 }
+    ReplaceAll { to: u16, a: u16, with: u16 }
+    Find { to: u16, a: u16, b: u16 }
+    Sprintf { to: u16, count: u16 }
+    Printf { count: u16, to: u16, direction: Direction }
+    Print { count: u16, to: u16, direction: Direction }
+    GetMain { to: u16, into: u16 }
+    ReadFile { to: u16, a: u16, into: u16 }
+    ReadCommand { to: u16, a: u16, into: u16 }
+    Rare { to: u16, count: u16, which: Builtin }
+    NextRecord { end: u32 }
+    Next
+    NextFile
+    Exit { a: u16 }
+    Finish
+}
+
+pub enum Constant {
+    Nothing
+    Number(f64)
+    Text(u32)
+    Pattern(u32)
+}
+
+pub struct Frame {
+    name: String
+    entry: u32
+    parameters: u16
+    size: u16
+}
+
+pub struct Program {
+    code: Vec<Op>
+    lines: Vec<u32>
+    globals: Vec<String>
+    is_table: Vec<bool>
+    constants: Vec<Constant>
+    texts: Vec<Vec<u8>>
+    functions: Vec<Frame>
+    main_size: u16
+    main: u32
+    end: u32
+}
+
+pub fn special_name(name: str) -> Special {
+    match name {
+        "NF" => FieldCount
+        "NR" => Records
+        "FNR" => FileRecords
+        "FS" => FieldSeparator
+        "RS" => RecordSeparator
+        "OFS" => OutputField
+        "ORS" => OutputRecord
+        "SUBSEP" => Subscript
+        "CONVFMT" => NumberFormat
+        "OFMT" => OutputFormat
+        _ => Plain
+    }
+}

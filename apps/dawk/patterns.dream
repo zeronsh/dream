@@ -1,0 +1,38 @@
+pub struct Patterns {
+    texts: Vec<Vec<u8>> = []
+}
+
+pub struct PatternProblem {
+    text: String
+}
+
+impl Patterns {
+    pub fn add(mut self, text: [u8]) -> u32
+        needs Alloc
+        fails PatternProblem
+    {
+        for i in 0..self.texts.len {
+            if self.texts[i] == text.to_vec() { return i as u32 }
+        }
+        self.texts.push(text.to_vec())
+        self.texts.len as u32 - 1
+    }
+    pub fn source(self, which: u32) -> [u8] { self.texts[which as usize] }
+    pub fn groups(mut self, which: u32, text: [u8], from: usize, to: usize) -> Vec<Option<(usize, usize)>>
+        needs Alloc
+    {
+        [Some((from, to))]
+    }
+    pub fn test(mut self, which: u32, text: [u8]) -> bool {
+        self.find(which, text, 0).is_some()
+    }
+    pub fn find(mut self, which: u32, text: [u8], from: usize) -> Option<(usize, usize)> {
+        let wanted = self.texts[which as usize].as_slice()
+        var i = from
+        while i + wanted.len <= text.len {
+            if text[i..].starts_with(wanted) { return Some((i, i + wanted.len)) }
+            i += 1
+        }
+        None
+    }
+}

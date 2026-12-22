@@ -1,0 +1,207 @@
+const UNIT: usize = 16
+const HEADER: usize = 8
+const STEP: usize = 1048576
+const STICKY: u32 = 0xff_ffff
+const LONGEST: usize = 0xffff_fff0
+
+pub const EMPTY: u32 = 0
+
+pub enum Cell {
+    Empty
+    Absent
+    Number(f64)
+    Digits(f64)
+    Text(u32)
+    Input(u32)
+    Looks { text: u32, number: f64 }
+    Part { from: u32, to: u32 }
+    Piece { from: u32, to: u32 }
+    Table(u32)
+    OwnTable(u32)
+    Pattern(u32)
+}
+
+pub struct Texts {
+    bytes: Vec<u8>
+    top: usize
+    free: [u32; 160]
+}
+
+@inline
+fn class_of(size: usize) -> usize {
+    if size <= 128 { return (size + 15) / 16 }
+    let top = 63 - (size - 1).leading_zeros() as usize
+    9 + (top - 7) * 4 + (((size - 1) >> (top - 2)) & 3)
+}
+
+@inline
+fn size_of_class(class: usize) -> usize {
+    if class <= 8 { return class * 16 }
+    let step = (class - 9) / 4
+    let quarter = (class - 9) % 4
+    (128 << step) + (quarter + 1) * (32 << step)
+}
+
+@inline
+fn read(bytes: [u8], at: usize) -> u32 {
+    let b = bytes[at..at + 4]
+    b[0] as u32 | (b[1] as u32) << 8 | (b[2] as u32) << 16 | (b[3] as u32) << 24
+}
+
+@inline
+fn write(mut bytes: [u8], at: usize, x: u32) {
+    bytes[at] = x as u8
+    bytes[at + 1] = (x >> 8) as u8
+    bytes[at + 2] = (x >> 16) as u8
+    bytes[at + 3] = (x >> 24) as u8
+}
+
+impl Texts {
+    pub fn new() -> Texts
+        needs Alloc
+    {
+        var bytes: Vec<u8> = []
+        bytes.resize(65536, 0)
+        write(mut bytes, 0, STICKY | 1 << 24)
+        Texts { bytes: move bytes, top: UNIT, free: [0; 160] }
+    }
+    @inline
+    pub fn get(self, text: u32) -> [u8] {
+        let at = text as usize * UNIT
+        let len = read(self.bytes, at + 4) as usize
+        self.bytes[at + HEADER..at + HEADER + len]
+    }
+    @inline
+    pub fn len_of(self, text: u32) -> usize { read(self.bytes, text as usize * UNIT + 4) as usize }
+    @noinline
+    fn more(mut self, needed: usize)
+        needs Alloc
+    {
+        let len = self.bytes.len
+        self.bytes.resize(max(self.top + needed, len + max(len, 65536).min(STEP * 16)), 0)
+    }
+    @inline
+    fn room(mut self, len: usize) -> u32
+        needs Alloc
+    {
+        if len > LONGEST { panic("a string is longer than 4 GiB") }
+        let class = class_of(len + HEADER)
+        let head = self.free[class]
+        if head != 0 {
+            let at = head as usize * UNIT
+            self.free[class] = read(self.bytes, at + 4)
+            write(mut self.bytes, at, 1 | (class as u32) << 24)
+            return head
+        }
+        let size = size_of_class(class)
+        if size > self.bytes.len - self.top { self.more(size) }
+        let at = self.top
+        self.top += size
+        write(mut self.bytes, at, 1 | (class as u32) << 24)
+        (at / UNIT) as u32
+    }
+    @inline
+    pub fn make(mut self, text: [u8]) -> u32
+        needs Alloc
+    {
+        if text.len == 0 { return EMPTY }
+        let made = self.room(text.len)
+        self.fill(made, text)
+        made
+    }
+    @inline
+    fn fill(mut self, text: u32, from: [u8]) {
+        let at = text as usize * UNIT
+        write(mut self.bytes, at + 4, from.len as u32)
+        self.bytes[at + HEADER..at + HEADER + from.len].copy_from(from)
+    }
+    @inline
+    pub fn keep(mut self, text: u32) {
+        let at = text as usize * UNIT
+        let head = read(self.bytes, at)
+        if head & STICKY != STICKY { write(mut self.bytes, at, head + 1) }
+    }
+    @inline
+    pub fn drop(mut self, text: u32) {
+        let at = text as usize * UNIT
+        let head = read(self.bytes, at)
+        let count = head & STICKY
+        if count == STICKY { return }
+        if count > 1 {
+            write(mut self.bytes, at, head - 1)
+            return
+        }
+        let class = (head >> 24) as usize
+        write(mut self.bytes, at, head & ~STICKY)
+        write(mut self.bytes, at + 4, self.free[class])
+        self.free[class] = text
+    }
+    @inline
+    fn capacity(self, text: u32) -> usize {
+        size_of_class((read(self.bytes, text as usize * UNIT) >> 24) as usize) - HEADER
+    }
+    @inline
+    fn is_alone(self, text: u32) -> bool { read(self.bytes, text as usize * UNIT) & STICKY == 1 }
+    @inline
+    pub fn replace(mut self, text: u32, from: [u8]) -> u32
+        needs Alloc
+    {
+        if self.is_alone(text) && from.len > 0 && from.len <= self.capacity(text) {
+            self.fill(text, from)
+            return text
+        }
+        self.drop(text)
+        self.make(from)
+    }
+    pub fn append(mut self, text: u32, from: [u8]) -> u32
+        needs Alloc
+    {
+        if from.len == 0 { return text }
+        let len = self.len_of(text)
+        if len + from.len > LONGEST { panic("a string is longer than 4 GiB") }
+        let at = text as usize * UNIT
+        if self.is_alone(text) && len + from.len <= self.capacity(text) {
+            self.bytes[at + HEADER + len..at + HEADER + len + from.len].copy_from(from)
+            write(mut self.bytes, at + 4, (len + from.len) as u32)
+            return text
+        }
+        let wanted = len + from.len
+        let grown = self.room(if len > 64 { wanted + wanted / 2 } else { wanted })
+        let to = grown as usize * UNIT
+        self.bytes.copy_within(at + HEADER, len, to + HEADER)
+        self.bytes[to + HEADER + len..to + HEADER + wanted].copy_from(from)
+        write(mut self.bytes, to + 4, wanted as u32)
+        self.drop(text)
+        grown
+    }
+    @inline
+    pub fn keep_cell(mut self, c: Cell) {
+        match c {
+            Text(t) | Input(t) | Looks { text: t, .. } => self.keep(t)
+            _ => {}
+        }
+    }
+    @inline
+    pub fn drop_cell(mut self, c: Cell) {
+        match c {
+            Text(t) | Input(t) | Looks { text: t, .. } => self.drop(t)
+            _ => {}
+        }
+    }
+}
+
+test "texts are shared, changed in place and used again" {
+    var t = Texts.new()
+    let a = t.make(b"hello")
+    t.keep(a)
+    let b = t.append(a, b" world")
+    expect t.get(a) == b"hello" && t.get(b) == b"hello world" && a != b
+    let c = t.replace(a, b"other")
+    expect c == a && t.get(c) == b"other"
+    t.drop(c)
+    expect t.make(b"again") == a
+    expect t.get(EMPTY).len == 0 && t.make([]) == EMPTY
+    var s = t.make(b"x")
+    for i in 0..5000 { s = t.append(s, [(i % 251) as u8]) }
+    expect t.len_of(s) == 5001 && t.get(s)[4001] == (4000 % 251) as u8
+}

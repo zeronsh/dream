@@ -1,0 +1,459 @@
+use std.float.parse_f64_prefix
+use tree.Builtin
+
+@derive(Eq, Debug)
+pub enum Token {
+    Finish
+    Newline
+    Semicolon
+    Open
+    Close
+    OpenBrace
+    CloseBrace
+    OpenBracket
+    CloseBracket
+    Comma
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    Power
+    Set
+    PlusSet
+    MinusSet
+    StarSet
+    SlashSet
+    PercentSet
+    PowerSet
+    Equal
+    NotEqual
+    Less
+    AtMost
+    Greater
+    AtLeast
+    Append
+    Pipe
+    Both
+    Either
+    Not
+    Tilde
+    NotTilde
+    Question
+    Colon
+    Dollar
+    Up
+    Down
+    Number(f64)
+    Text { from: u32, to: u32 }
+    Name { from: u32, to: u32 }
+    Called { from: u32, to: u32 }
+    Own(Builtin)
+    Begin
+    End
+    Function
+    If
+    Else
+    While
+    For
+    Do
+    Break
+    Continue
+    Next
+    NextFile
+    Exit
+    Return
+    Delete
+    In
+    Getline
+    Print
+    Printf
+}
+
+@derive(Debug)
+pub struct SyntaxError {
+    line: u32
+    problem: Problem
+    from: u32
+    to: u32
+}
+
+@derive(Debug)
+pub enum Problem {
+    Unexpected
+    OpenText
+    OpenPattern
+    NotATarget
+    NotAFunction
+    TwiceAFunction
+    TooManyArguments
+    WrongCount
+    TableAsScalar
+    ScalarAsTable
+    FunctionAsVariable
+    OutsideFunction
+    OutsideLoop
+    NotInBegin
+    TooLarge
+    Coprocess
+}
+
+impl Display for Problem {
+    fn fmt(self, mut out: Fmt) {
+        out.write(match self {
+            Unexpected => "syntax error"
+            OpenText => "unterminated string"
+            OpenPattern => "unterminated regular expression"
+            NotATarget => "cannot be assigned to"
+            NotAFunction => "function is not defined"
+            TwiceAFunction => "function is defined twice"
+            TooManyArguments => "too many arguments for this function"
+            WrongCount => "wrong number of arguments"
+            TableAsScalar => "an array is used as a value"
+            ScalarAsTable => "a value is used as an array"
+            FunctionAsVariable => "a function name is used as a variable"
+            OutsideFunction => "`return` outside of a function"
+            OutsideLoop => "`break` or `continue` outside of a loop"
+            NotInBegin => "`next` is used in BEGIN or END"
+            TooLarge => "the program is too large"
+            Coprocess => "coprocesses (`|&`) are not supported"
+        })
+    }
+}
+
+const WORDS: [(str, Token); 22] = [
+    ("BEGIN", Begin),
+    ("END", End),
+    ("function", Function),
+    ("func", Function),
+    ("if", If),
+    ("else", Else),
+    ("while", While),
+    ("for", For),
+    ("do", Do),
+    ("break", Break),
+    ("continue", Continue),
+    ("next", Next),
+    ("nextfile", NextFile),
+    ("exit", Exit),
+    ("return", Return),
+    ("delete", Delete),
+    ("in", In),
+    ("getline", Getline),
+    ("print", Print),
+    ("printf", Printf),
+    ("length", Own(Length)),
+    ("substr", Own(Substr))
+]
+
+const OWN: [(str, Builtin); 20] = [
+    ("index", Index),
+    ("split", Split),
+    ("sub", Sub),
+    ("gsub", Gsub),
+    ("match", Match),
+    ("sprintf", Sprintf),
+    ("sin", Sin),
+    ("cos", Cos),
+    ("atan2", Atan2),
+    ("exp", Exp),
+    ("log", Log),
+    ("sqrt", Sqrt),
+    ("int", Int),
+    ("rand", Rand),
+    ("srand", Srand),
+    ("tolower", Tolower),
+    ("toupper", Toupper),
+    ("system", System),
+    ("close", Close),
+    ("fflush", Fflush)
+]
+
+const EXTRA: [(str, Builtin); 13] = [
+    ("gensub", Gensub),
+    ("asort", Asort),
+    ("asorti", Asorti),
+    ("strftime", Strftime),
+    ("systime", Systime),
+    ("mktime", Mktime),
+    ("strtonum", Strtonum),
+    ("and", BitAnd),
+    ("or", BitOr),
+    ("xor", BitXor),
+    ("lshift", Lshift),
+    ("rshift", Rshift),
+    ("compl", Compl)
+]
+
+pub struct Lexer {
+    source: [u8]
+    at: usize = 0
+    start: usize = 0
+    line: u32 = 1
+    extra: bool = true
+}
+
+fn is_word(b: u8) -> bool { b.is_alnum() || b == b'_' }
+
+impl Lexer {
+    fn follows(mut self, b: u8) -> bool {
+        if self.at < self.source.len && self.source[self.at] == b {
+            self.at += 1
+            return true
+        }
+        false
+    }
+    fn wrong(self, problem: Problem) -> SyntaxError {
+        SyntaxError { line: self.line, problem, from: self.start as u32, to: self.at as u32 }
+    }
+    fn skip_blanks(mut self) {
+        while self.at < self.source.len {
+            match self.source[self.at] {
+                b' ' | b'\t' | b'\r' => self.at += 1
+                b'\\' => {
+                    var next = self.at + 1
+                    if next < self.source.len && self.source[next] == b'\r' { next += 1 }
+                    if next >= self.source.len || self.source[next] != b'\n' { return }
+                    self.at = next + 1
+                    self.line += 1
+                }
+                b'#' => while self.at < self.source.len && self.source[self.at] != b'\n' { self.at += 1 }
+                _ => return
+            }
+        }
+    }
+    pub fn next(mut self) -> Token
+        fails SyntaxError
+    {
+        self.skip_blanks()
+        self.start = self.at
+        if self.at >= self.source.len { return Finish }
+        let b = self.source[self.at]
+        if b.is_alpha() || b == b'_' { return self.word() }
+        if b.is_digit() || b == b'.' && self.at + 1 < self.source.len && self.source[self.at + 1].is_digit() {
+            return self.number()
+        }
+        self.at += 1
+        match b {
+            b'\n' => {
+                self.line += 1
+                Newline
+            }
+            b';' => Semicolon
+            b'(' => Open
+            b')' => Close
+            b'{' => OpenBrace
+            b'}' => CloseBrace
+            b'[' => OpenBracket
+            b']' => CloseBracket
+            b',' => Comma
+            b'+' => if self.follows(b'+') { Up } else if self.follows(b'=') { PlusSet } else { Plus }
+            b'-' => if self.follows(b'-') { Down } else if self.follows(b'=') { MinusSet } else { Minus }
+            b'*' => {
+                if self.follows(b'*') { return if self.follows(b'=') { PowerSet } else { Power } }
+                if self.follows(b'=') { StarSet } else { Star }
+            }
+            b'/' => if self.follows(b'=') { SlashSet } else { Slash }
+            b'%' => if self.follows(b'=') { PercentSet } else { Percent }
+            b'^' => if self.follows(b'=') { PowerSet } else { Power }
+            b'=' => if self.follows(b'=') { Equal } else { Set }
+            b'!' => if self.follows(b'=') { NotEqual } else if self.follows(b'~') { NotTilde } else { Not }
+            b'<' => if self.follows(b'=') { AtMost } else { Less }
+            b'>' => if self.follows(b'=') { AtLeast } else if self.follows(b'>') { Append } else { Greater }
+            b'|' => {
+                if self.follows(b'|') { return Either }
+                if self.follows(b'&') { fail self.wrong(Coprocess) }
+                Pipe
+            }
+            b'&' => if self.follows(b'&') { Both } else { fail self.wrong(Unexpected) }
+            b'~' => Tilde
+            b'?' => Question
+            b':' => Colon
+            b'$' => Dollar
+            b'"' => self.text()?
+            _ => fail self.wrong(Unexpected)
+        }
+    }
+    fn number(mut self) -> Token {
+        let rest = self.source[self.at..]
+        if rest.len > 2 && rest[0] == b'0' && rest[1] | 32 == b'x' && is_hex(rest[2]) {
+            var value = 0.0
+            var i = 2usize
+            while i < rest.len && is_hex(rest[i]) {
+                value = value * 16.0 + hex_value(rest[i]) as f64
+                i += 1
+            }
+            self.at += i
+            return Number(value)
+        }
+        let (value, used) = parse_f64_prefix(rest, 0) else { (0.0, 1usize) }
+        self.at += used
+        Number(value)
+    }
+    fn text(mut self) -> Token
+        fails SyntaxError
+    {
+        let from = self.at as u32
+        while self.at < self.source.len {
+            match self.source[self.at] {
+                b'"' => {
+                    self.at += 1
+                    return Text { from, to: self.at as u32 - 1 }
+                }
+                b'\n' => fail self.wrong(OpenText)
+                b'\\' if self.at + 1 < self.source.len => {
+                    if self.source[self.at + 1] == b'\n' { self.line += 1 }
+                    self.at += 2
+                }
+                _ => self.at += 1
+            }
+        }
+        fail self.wrong(OpenText)
+    }
+    pub fn pattern(mut self) -> (u32, u32)
+        fails SyntaxError
+    {
+        self.at = self.start + 1
+        let from = self.at
+        var inside = false
+        var first = false
+        while self.at < self.source.len {
+            let b = self.source[self.at]
+            match b {
+                b'\n' => fail self.wrong(OpenPattern)
+                b'\\' if self.at + 1 < self.source.len && self.source[self.at + 1] != b'\n' => {
+                    self.at += 2
+                    first = false
+                    continue
+                }
+                b'[' => if inside {
+                    if self.at + 1 < self.source.len && self.source[self.at + 1] == b':' {
+                        var end = self.at + 2
+                        while end < self.source.len && self.source[end].is_alpha() { end += 1 }
+                        if end + 1 < self.source.len && self.source[end] == b':' && self.source[end + 1] == b']' {
+                            self.at = end + 2
+                            first = false
+                            continue
+                        }
+                    }
+                } else {
+                    inside = true
+                    self.at += 1
+                    if self.at < self.source.len && self.source[self.at] == b'^' { self.at += 1 }
+                    first = true
+                    continue
+                }
+                b']' => if inside && !first { inside = false }
+                b'/' => if !inside {
+                    self.at += 1
+                    return (from as u32, self.at as u32 - 1)
+                }
+                _ => {}
+            }
+            first = false
+            self.at += 1
+        }
+        fail self.wrong(OpenPattern)
+    }
+    fn word(mut self) -> Token {
+        while self.at < self.source.len && is_word(self.source[self.at]) { self.at += 1 }
+        let word = self.source[self.start..self.at]
+        for (name, token) in WORDS {
+            if name.bytes() == word { return token }
+        }
+        for (name, which) in OWN {
+            if name.bytes() == word { return Own(which) }
+        }
+        let (from, to) = (self.start as u32, self.at as u32)
+        if self.extra {
+            for (name, which) in EXTRA {
+                if name.bytes() == word && !defines(self.source, word) && self.opens() { return Own(which) }
+            }
+        }
+        if self.at < self.source.len && self.source[self.at] == b'(' { Called { from, to } } else { Name { from, to } }
+    }
+    fn opens(self) -> bool {
+        var i = self.at
+        while i < self.source.len && (self.source[i] == b' ' || self.source[i] == b'\t') { i += 1 }
+        i < self.source.len && self.source[i] == b'('
+    }
+}
+
+fn defines(source: [u8], word: [u8]) -> bool {
+    var i = 0usize
+    while i + word.len < source.len {
+        if source[i..].starts_with(b"func") {
+            i += 4
+            if source[i..].starts_with(b"tion") { i += 4 }
+            let start = i
+            while i < source.len && (source[i] == b' ' || source[i] == b'\t') { i += 1 }
+            if i > start && source[i..].starts_with(word) && (i + word.len == source.len || !is_word(source[i + word.len])) {
+                return true
+            }
+        } else {
+            i += 1
+        }
+    }
+    false
+}
+
+pub fn is_hex(b: u8) -> bool { b.is_digit() || b | 32 >= b'a' && b | 32 <= b'f' }
+
+pub fn hex_value(b: u8) -> u32 {
+    if b.is_digit() { (b - b'0') as u32 } else { (b | 32) as u32 - 87 }
+}
+
+pub fn unescape(raw: [u8], in_pattern: bool) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = Vec.with_capacity(raw.len)
+    var i = 0usize
+    while i < raw.len {
+        let b = raw[i]
+        i += 1
+        if b != b'\\' || i == raw.len {
+            out.push(b)
+            continue
+        }
+        let next = raw[i]
+        i += 1
+        match next {
+            b'n' => out.push(b'\n')
+            b't' => out.push(b'\t')
+            b'r' => out.push(b'\r')
+            b'a' => out.push(7)
+            b'b' => out.push(8)
+            b'v' => out.push(11)
+            b'f' => out.push(12)
+            b'\\' => out.push(b'\\')
+            b'"' => out.push(b'"')
+            b'/' => out.push(b'/')
+            b'\n' => {}
+            b'0'..=b'7' => {
+                var value = (next - b'0') as u32
+                var count = 1
+                while count < 3 && i < raw.len && raw[i] >= b'0' && raw[i] <= b'7' {
+                    value = value * 8 + (raw[i] - b'0') as u32
+                    i += 1
+                    count += 1
+                }
+                out.push(value as u8)
+            }
+            b'x' if i < raw.len && is_hex(raw[i]) => {
+                var value = 0u32
+                var count = 0
+                while count < 2 && i < raw.len && is_hex(raw[i]) {
+                    value = value * 16 + hex_value(raw[i])
+                    i += 1
+                    count += 1
+                }
+                out.push(value as u8)
+            }
+            _ => {
+                if in_pattern { out.push(b'\\') }
+                out.push(next)
+            }
+        }
+    }
+    out
+}

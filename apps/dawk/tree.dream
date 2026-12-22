@@ -1,0 +1,227 @@
+pub struct List {
+    from: u32 = 0
+    count: u32 = 0
+}
+
+@derive(Eq)
+pub struct Name {
+    id: u32
+    local: bool
+}
+
+@derive(Eq)
+pub enum Arith {
+    Add
+    Sub
+    Mul
+    Div
+    Rem
+    Pow
+}
+
+@derive(Eq)
+pub enum Relation {
+    Less
+    AtMost
+    More
+    AtLeast
+    Same
+    Differs
+}
+
+@derive(Eq, Debug)
+pub enum Builtin {
+    Length
+    Substr
+    Index
+    Split
+    Sub
+    Gsub
+    Match
+    Sprintf
+    Sin
+    Cos
+    Atan2
+    Exp
+    Log
+    Sqrt
+    Int
+    Rand
+    Srand
+    Tolower
+    Toupper
+    System
+    Close
+    Fflush
+    Gensub
+    Asort
+    Asorti
+    Strftime
+    Systime
+    Mktime
+    Strtonum
+    BitAnd
+    BitOr
+    BitXor
+    Lshift
+    Rshift
+    Compl
+}
+
+@derive(Eq)
+pub enum Special {
+    Plain
+    FieldCount
+    Records
+    FileRecords
+    FieldSeparator
+    RecordSeparator
+    OutputField
+    OutputRecord
+    Subscript
+    NumberFormat
+    OutputFormat
+    FoldCase
+}
+
+pub enum Source {
+    Main
+    File(u32)
+    Command(u32)
+}
+
+pub enum Expr {
+    Number(f64)
+    Text(u32)
+    Pattern(u32)
+    Variable(Name)
+    Field(u32)
+    Element { table: Name, keys: List }
+    Assign { target: u32, value: u32 }
+    Change { target: u32, value: u32, how: Arith }
+    Step { target: u32, up: bool, after: bool }
+    Binary { a: u32, b: u32, how: Arith }
+    Compare { a: u32, b: u32, how: Relation }
+    Matches { a: u32, b: u32, negated: bool }
+    Both { a: u32, b: u32 }
+    Either { a: u32, b: u32 }
+    Not(u32)
+    Minus(u32)
+    Plus(u32)
+    Choose { test: u32, yes: u32, no: u32 }
+    Contains { table: Name, keys: List }
+    Join { a: u32, b: u32 }
+    Call { function: u32, given: List }
+    Own { which: Builtin, given: List }
+    Getline { source: Source, target: Option<u32> }
+    Group(u32)
+    Many(List)
+}
+
+@derive(Eq)
+pub enum Direction {
+    Standard
+    Write
+    Append
+    Pipe
+}
+
+pub enum Statement {
+    Nothing
+    Block(List)
+    Evaluate(u32)
+    Print { given: List, direction: Direction, to: u32 }
+    Printf { given: List, direction: Direction, to: u32 }
+    If { test: u32, yes: u32, no: Option<u32> }
+    While { test: u32, body: u32 }
+    Until { body: u32, test: u32 }
+    For { start: u32, test: Option<u32>, step: u32, body: u32 }
+    Each { target: u32, table: Name, body: u32 }
+    Next
+    NextFile
+    Exit(Option<u32>)
+    Return(Option<u32>)
+    Break
+    Continue
+    Delete { table: Name, keys: List }
+    DeleteAll(Name)
+}
+
+pub enum When {
+    Always
+    First(u32)
+    Between { first: u32, last: u32 }
+}
+
+@derive(Clone)
+pub struct Rule {
+    when: When
+    body: Option<u32>
+}
+
+@derive(Clone)
+pub struct Function {
+    name: String
+    parameters: Vec<String>
+    body: u32
+    line: u32
+    defined: bool
+}
+
+@derive(Clone)
+pub struct Tree {
+    exprs: Vec<Expr> = []
+    expr_lines: Vec<u32> = []
+    owners: Vec<u32> = []
+    owner: u32 = 0xffff_ffff
+    tables: Vec<(u32, Name)> = []
+    statements: Vec<Statement> = []
+    lists: Vec<u32> = []
+    texts: Vec<Vec<u8>> = []
+    globals: Vec<String> = []
+    functions: Vec<Function> = []
+    begin: Vec<u32> = []
+    rules: Vec<Rule> = []
+    end: Vec<u32> = []
+    has_end: bool = false
+}
+
+impl Tree {
+    pub fn items(self, list: List) -> [u32] {
+        self.lists[list.from as usize..(list.from + list.count) as usize]
+    }
+    pub fn list_of(mut self, items: [u32]) -> List
+        needs Alloc
+    {
+        let from = self.lists.len as u32
+        self.lists.extend(items)
+        List { from, count: items.len as u32 }
+    }
+    pub fn expr(mut self, e: Expr, line: u32) -> u32
+        needs Alloc
+    {
+        self.exprs.push(e)
+        self.expr_lines.push(line)
+        self.owners.push(self.owner)
+        self.exprs.len as u32 - 1
+    }
+    pub fn statement(mut self, s: Statement) -> u32
+        needs Alloc
+    {
+        self.statements.push(s)
+        self.statements.len as u32 - 1
+    }
+    pub fn global(mut self, name: str) -> u32
+        needs Alloc
+    {
+        if self.find_global(name) is Some(id) { return id }
+        self.globals.push(name.to_string())
+        self.globals.len as u32 - 1
+    }
+    pub fn find_global(self, name: str) -> Option<u32> {
+        for i in 0..self.globals.len {
+            if self.globals[i] == name { return Some(i as u32) }
+        }
+        None
+    }
+}

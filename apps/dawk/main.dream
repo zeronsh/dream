@@ -1,0 +1,220 @@
+use compile.compile
+use lexer.{SyntaxError, unescape}
+use machine.{Machine, Trouble}
+use parser.parse
+use std.alloc.Heap
+use std.os.{File, IoError}
+use streams.Streams
+use tree.Tree
+
+const HELP: str = "usage: dawk [-F fs] [-v var=value] [--csv] [--posix] 'program' [file ...]
+       dawk [-F fs] [-v var=value] [--csv] [--posix] -f file [-f file ...] [--] [file ...]
+"
+
+struct Wanted {
+    separator: Option<str> = None
+    presets: Vec<(str, str)> = []
+    files: Vec<str> = []
+    rest: Vec<str> = []
+    csv: bool = false
+    strict: bool = false
+    help: bool = false
+    version: bool = false
+}
+
+enum Misuse {
+    Unknown(str)
+    Missing(str)
+    NotAnAssignment(str)
+}
+
+impl Display for Misuse {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unknown(flag) => out.write("unknown option `{flag}`")
+            Missing(flag) => out.write("option `{flag}` needs a value")
+            NotAnAssignment(text) => out.write("`{text}` is not of the form var=value")
+        }
+    }
+}
+
+fn is_name(text: str) -> bool {
+    let b = text.bytes()
+    if b.len == 0 || b[0].is_digit() { return false }
+    for c in b {
+        if !(c.is_alnum() || c == b'_') { return false }
+    }
+    true
+}
+
+fn read_arguments(args: [str]) -> Wanted
+    needs Alloc
+    fails Misuse
+{
+    var w = Wanted {}
+    var i = 1usize
+    while i < args.len {
+        let a = args[i]
+        if a == "--" {
+            i += 1
+            break
+        }
+        if a == "-" || !a.starts_with("-") { break }
+        i += 1
+        if a.starts_with("--") {
+            match a {
+                "--csv" => w.csv = true
+                "--posix" | "--traditional" => w.strict = true
+                "--help" => w.help = true
+                "--version" => w.version = true
+                _ => fail Unknown(a)
+            }
+            continue
+        }
+        var at = 1usize
+        while at < a.len {
+            let kind = a.bytes()[at]
+            at += 1
+            match kind {
+                b'k' => w.csv = true
+                b'P' | b'c' => w.strict = true
+                b'h' => w.help = true
+                b'V' => w.version = true
+                b'F' | b'v' | b'f' => {
+                    var value = a[at..]
+                    if at == a.len {
+                        if i == args.len { fail Missing(a) }
+                        value = args[i]
+                        i += 1
+                    }
+                    at = a.len
+                    match kind {
+                        b'F' => w.separator = Some(value)
+                        b'f' => w.files.push(value)
+                        _ => {
+                            let (name, text) = value.split_once("=") else { fail NotAnAssignment(value) }
+                            if !is_name(name) { fail NotAnAssignment(value) }
+                            w.presets.push((name, text))
+                        }
+                    }
+                }
+                _ => fail Unknown(a)
+            }
+        }
+    }
+    w.rest = args[i..].to_vec()
+    w
+}
+
+fn open_program(path: str) -> File
+    needs Alloc, Fs
+    fails IoError
+{
+    if path == "-" || path == "/dev/stdin" { Fs.standard(Input)? } else { Fs.open(path)? }
+}
+
+fn read_program(files: [str]) -> Vec<u8>
+    needs Alloc, Fs
+    fails String
+{
+    var source: Vec<u8> = []
+    for path in files {
+        let file = open_program(path) catch {
+            e => fail "cannot open `{path}`: {e}"
+        }
+        defer Fs.close(move file)
+        loop {
+            let start = source.len
+            source.resize(start + 65536, 0)
+            let n = Fs.read(file, mut source[start..]) catch { e => fail "cannot read `{path}`: {e}" }
+            source.truncate(start + n)
+            if n == 0 { break }
+        }
+        source.push(b'\n')
+    }
+    source
+}
+
+fn speaks_utf8() -> bool
+    needs Env
+{
+    for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        if Env.get(name) is Some(value) && value.len > 0 {
+            for form in ["UTF-8", "utf-8", "UTF8", "utf8"] {
+                if value.contains(form) { return true }
+            }
+            return false
+        }
+    }
+    false
+}
+
+fn describe(e: SyntaxError, source: [u8]) -> String
+    needs Alloc
+{
+    let near = str.from_utf8(source[e.from as usize..e.to as usize]) else { "" }
+    if near.trim().len == 0 { "line {e.line}: {e.problem}" } else { "line {e.line}: {e.problem} near `{near}`" }
+}
+
+fn work(args: [str], wanted: Wanted) -> i32
+    needs Alloc, Fs, Proc, Env, Err, Clock
+    fails String
+{
+    var source: Vec<u8> = []
+    var rest = wanted.rest.as_slice()
+    if wanted.files.len > 0 {
+        source = read_program(wanted.files)?
+    } else {
+        if rest.len == 0 { fail "no program was given\n{HELP}" }
+        source.extend(rest[0].bytes())
+        rest = rest[1..]
+    }
+    let tree = parse(source, wanted.strict) catch { e => fail describe(e, source) }
+    let program = compile(tree) catch { e => fail describe(e, source) }
+    var machine = Machine.new(program, speaks_utf8()) catch { e => fail "{e}" }
+    var given: Vec<str> = ["awk"]
+    given.extend(rest)
+    machine.set_arguments(given)
+    var entries: Vec<(String, String)> = []
+    for (name, value) in Env.all() { entries.push((name.to_string(), value.to_string())) }
+    machine.fill_table("ENVIRON", entries)
+    if wanted.separator is Some(text) { machine.preset("FS", if text == "t" { "\t" } else { text }) catch { e => fail "{e}" } }
+    if wanted.csv { machine.read_csv() }
+    for (name, value) in wanted.presets { machine.preset(name, value) catch { e => fail "{e}" } }
+    var streams = Streams.new() catch { e => fail "{e}" }
+    var status = machine.run(program, mut streams) catch {
+        e => {
+            streams.flush_all()
+            Err.println("dawk: {e}")
+            2
+        }
+    }
+    if !streams.end() {
+        Err.println("dawk: cannot write to the standard output")
+        status = 2
+    }
+    status
+}
+
+fn main(args: [str])
+    needs Fs, Proc, Env, Out, Err, Clock
+{
+    provide Alloc = Heap {}
+    let wanted = read_arguments(args) catch {
+        e => {
+            Err.print("dawk: {e}\n{HELP}")
+            Proc.exit(2)
+        }
+    }
+    if wanted.help || wanted.version {
+        Out.print(if wanted.help { HELP } else { "dawk 0.1.0\n" })
+        return
+    }
+    let status = work(args, wanted) catch {
+        e => {
+            Err.println("dawk: {e}")
+            2
+        }
+    }
+    Proc.exit(status)
+}

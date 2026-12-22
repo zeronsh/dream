@@ -1,0 +1,246 @@
+use std.float.parse_f64_prefix
+use lexer.{hex_value, is_hex}
+
+@inline
+pub fn is_blank(b: u8) -> bool { b == b' ' || b == b'\t' || b == b'\n' }
+
+@inline
+fn is_space(b: u8) -> bool { b == b' ' || b -% 9 < 5 }
+
+@inline
+fn short_whole(text: [u8]) -> Option<f64> {
+    if text.len == 0 || text.len > 15 { return None }
+    var x = 0u64
+    for b in text {
+        let d = b -% b'0'
+        if d > 9 { return None }
+        x = x *% 10 +% d as u64
+    }
+    Some(x as f64)
+}
+
+fn special(text: [u8]) -> Option<f64> {
+    if text.len < 4 || text[0] != b'+' && text[0] != b'-' { return None }
+    if text.len > 4 && text[4].is_alnum() { return None }
+    let word = [text[1] | 32, text[2] | 32, text[3] | 32]
+    let x = if word == [b'i', b'n', b'f'] {
+        f64.INFINITY
+    } else if word == [b'n', b'a', b'n'] {
+        f64.NAN
+    } else {
+        return None
+    }
+    Some(x.copysign(if text[0] == b'-' { -1.0 } else { 1.0 }))
+}
+
+@inline
+pub fn to_number(text: [u8]) -> f64 {
+    if short_whole(text) is Some(x) { return x }
+    to_number_slowly(text)
+}
+
+@noinline
+fn to_number_slowly(text: [u8]) -> f64 {
+    var from = 0usize
+    while from < text.len && is_space(text[from])
+        invariant from <= text.len
+    {
+        from += 1
+    }
+    if parse_f64_prefix(text, from) is Some((x, _)) { return x }
+    special(text[from..]) else { 0.0 }
+}
+
+@inline
+pub fn looks_numeric(text: [u8]) -> Option<f64> {
+    if short_whole(text) is Some(x) { return Some(x) }
+    looks_numeric_slowly(text)
+}
+
+@noinline
+fn looks_numeric_slowly(text: [u8]) -> Option<f64> {
+    var from = 0usize
+    while from < text.len && is_space(text[from])
+        invariant from <= text.len
+    {
+        from += 1
+    }
+    if from == text.len { return None }
+    let first = text[from]
+    if first > b'9' { return None }
+    let (x, end) = if parse_f64_prefix(text, from) is Some(found) {
+        found
+    } else {
+        (special(text[from..])?, from + 4)
+    }
+    for b in text[end..] {
+        if !is_space(b) { return None }
+    }
+    Some(x)
+}
+
+pub fn strtonum(text: [u8]) -> f64 {
+    var i = 0usize
+    while i < text.len && is_space(text[i]) { i += 1 }
+    let negative = i < text.len && text[i] == b'-'
+    if i < text.len && (negative || text[i] == b'+') { i += 1 }
+    let rest = text[i..]
+    if rest.len < 2 || rest[0] != b'0' { return to_number(text) }
+    var x = 0.0
+    if rest[1] | 32 == b'x' {
+        for b in rest[2..] {
+            if !is_hex(b) { break }
+            x = x * 16.0 + hex_value(b) as f64
+        }
+    } else {
+        for b in rest {
+            if b == b'8' || b == b'9' || b == b'.' || b | 32 == b'e' { return to_number(text) }
+            if !b.is_digit() { break }
+            x = x * 8.0 + (b - b'0') as f64
+        }
+    }
+    if negative { -x } else { x }
+}
+
+@inline
+pub fn put_whole(mut out: Vec<u8>, x: i64)
+    needs Alloc
+{
+    if x >= 0 && x < 10 {
+        out.push(b'0' + x as u8)
+        return
+    }
+    out.extend("{x}".bytes())
+}
+
+pub fn put_number(mut out: Vec<u8>, x: f64, digits: usize)
+    needs Alloc
+{
+    let whole = x as i64
+    if whole as f64 == x && whole != i64.MAX && whole != i64.MIN {
+        put_whole(mut out, whole)
+        return
+    }
+    if !x.is_finite() {
+        put_special(mut out, x)
+        return
+    }
+    if x.trunc() == x {
+        out.extend("{x.with_decimals(0)}".bytes())
+        return
+    }
+    put_general(mut out, x, digits, false, false)
+}
+
+pub fn put_special(mut out: Vec<u8>, x: f64)
+    needs Alloc
+{
+    out.push(if x.to_bits() >> 63 == 1 { b'-' } else { b'+' })
+    out.extend(if x.is_nan() { b"nan" } else { b"inf" })
+}
+
+fn split_scientific(text: str) -> (str, i64) {
+    let (digits, ten) = text.split_once('e') else { (text, "0") }
+    (digits, ten.to_i64() else { 0 })
+}
+
+fn put_exponent(mut out: Vec<u8>, ten: i64, upper: bool)
+    needs Alloc
+{
+    out.push(if upper { b'E' } else { b'e' })
+    out.push(if ten < 0 { b'-' } else { b'+' })
+    let size = ten.abs()
+    if size < 10 { out.push(b'0') }
+    put_whole(mut out, size)
+}
+
+pub fn put_scientific(mut out: Vec<u8>, x: f64, count: usize, upper: bool, point: bool)
+    needs Alloc
+{
+    let text: String = "{x.scientific(count)}"
+    let (digits, ten) = split_scientific(text)
+    out.extend(digits.bytes())
+    if point && count == 0 { out.push(b'.') }
+    put_exponent(mut out, ten, upper)
+}
+
+fn put_general_text(mut out: Vec<u8>, text: str, count: usize, upper: bool, full: bool)
+    needs Alloc
+{
+    let (written, ten) = split_scientific(text)
+    var digits = [0u8; 1120]
+    var n = 0usize
+    for b in written.bytes() {
+        if b.is_digit() && n < 1120 {
+            digits[n] = b
+            n += 1
+        } else if b == b'-' {
+            out.push(b'-')
+        }
+    }
+    if !full {
+        while n > 1 && digits[n - 1] == b'0' { n -= 1 }
+    }
+    if ten < -4 || ten >= count as i64 {
+        out.push(digits[0])
+        if n > 1 || full { out.push(b'.') }
+        out.extend(digits[1..max(n, 1)])
+        put_exponent(mut out, ten, upper)
+        return
+    }
+    if ten < 0 {
+        out.extend(b"0.")
+        for _ in 0..-ten - 1 { out.push(b'0') }
+        out.extend(digits[..n])
+        return
+    }
+    let whole = ten as usize + 1
+    if n <= whole {
+        out.extend(digits[..n])
+        for _ in n..whole { out.push(b'0') }
+        if full { out.push(b'.') }
+        return
+    }
+    out.extend(digits[..whole])
+    out.push(b'.')
+    out.extend(digits[whole..n])
+}
+
+pub fn put_general(mut out: Vec<u8>, x: f64, digits: usize, upper: bool, full: bool)
+    needs Alloc
+{
+    let count = min(max(digits, 1), 1100)
+    if x == 0.0 {
+        if x.to_bits() >> 63 == 1 { out.push(b'-') }
+        out.push(b'0')
+        if full {
+            out.push(b'.')
+            for _ in 1..count { out.push(b'0') }
+        }
+        return
+    }
+    put_general_text(mut out, "{x.scientific(count - 1)}", count, upper, full)
+}
+
+test "numbers in text" {
+    expect to_number(b"12") == 12.0 && to_number(b" -3.5abc") == -3.5 && to_number(b"0x10") == 0.0
+    expect to_number(b"") == 0.0 && to_number(b"abc") == 0.0 && to_number(b"1e3x") == 1000.0 && to_number(b"-inf") == -f64.INFINITY
+    expect looks_numeric(b" 10 ") == Some(10.0) && looks_numeric(b"1e1x").is_none && looks_numeric(b"  ").is_none
+    expect looks_numeric(b"+5") == Some(5.0) && looks_numeric(b".").is_none && looks_numeric(b"inf").is_none
+    expect strtonum(b"0x1F") == 31.0 && strtonum(b"017") == 15.0 && strtonum(b"-0x10") == -16.0 && strtonum(b"1.5") == 1.5
+}
+
+fn shown(x: f64) -> String
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    put_number(mut out, x, 6)
+    String.from_utf8(move out) else { "" }
+}
+
+test "numbers as text" {
+    expect shown(0.1 * 3.0) == "0.3" && shown(1234567.5) == "1.23457e+06" && shown(0.00001) == "1e-05"
+    expect shown(100000.5) == "100000" || shown(100000.5) == "100001"
+    expect shown(1e18) == "1000000000000000000" && shown(-17.0) == "-17" && shown(1.0 / 3.0) == "0.333333"
+    expect shown(1e20) == "100000000000000000000" && shown(-f64.INFINITY) == "-inf" && shown(0.0001234) == "0.0001234"
+}

@@ -1,0 +1,1219 @@
+use code.{Constant, Frame, LOCAL, NONE, Op, Program, special_name}
+use lexer.{Problem, SyntaxError}
+use std.mem.take
+use tree.{Arith, Builtin, Direction, Expr, List, Name, Relation, Source, Special, Statement, Tree}
+
+const MAIN: u32 = 0xffff_ffff
+const TOO_FAR: u32 = 0xffff_ffff
+
+struct Link {
+    owner: u32
+    name: Name
+    function: u32
+    parameter: u32
+}
+
+struct Loop {
+    walks: u32
+    breaks: Vec<usize>
+    continues: Vec<usize>
+}
+
+struct Compiler {
+    tree: Tree
+    code: Vec<Op>
+    lines: Vec<u32>
+    constants: Vec<Constant>
+    numbers: Map<u64, u16>
+    global_tables: Vec<bool>
+    local_tables: Vec<Vec<bool>>
+    owner: u32
+    line: u32
+    next: u16
+    most: u16
+    loops: Vec<Loop>
+    walks: u32
+    fused: bool
+}
+
+enum Place {
+    Variable(u16)
+    Special { which: Special, at: u16 }
+    Field(u16)
+    Element { table: u16, key: u16 }
+}
+
+pub fn compile(tree: Tree) -> Program
+    needs Alloc
+    fails SyntaxError
+{
+    compile_with(tree, true) catch {
+        e => {
+            if e.from != TOO_FAR { fail e }
+            compile_with(tree, false)?
+        }
+    }
+}
+
+fn compile_with(tree: Tree, fused: bool) -> Program
+    needs Alloc
+    fails SyntaxError
+{
+    var c = Compiler {
+        tree: tree.clone()
+        code: []
+        lines: []
+        constants: []
+        numbers: Map.new()
+        global_tables: [false; tree.globals.len]
+        local_tables: []
+        owner: MAIN
+        line: 0
+        next: 0
+        most: 0
+        loops: []
+        walks: 0
+        fused
+    }
+    for f in tree.functions { c.local_tables.push([false; f.parameters.len]) }
+    c.infer()?
+    c.program()?
+}
+
+impl Compiler {
+    fn wrong(self, problem: Problem) -> SyntaxError { SyntaxError { line: self.line, problem, from: 0, to: 0 } }
+
+    fn is_table(self, owner: u32, name: Name) -> bool {
+        if name.local { self.local_tables[owner as usize][name.id as usize] } else { self.global_tables[name.id as usize] }
+    }
+    fn mark_table(mut self, owner: u32, name: Name) -> bool {
+        if self.is_table(owner, name) { return false }
+        if name.local {
+            self.local_tables[owner as usize][name.id as usize] = true
+        } else {
+            self.global_tables[name.id as usize] = true
+        }
+        true
+    }
+    fn infer(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        var links: Vec<Link> = []
+        for i in 0..self.tree.exprs.len {
+            let owner = self.tree.owners[i]
+            self.line = self.tree.expr_lines[i]
+            match self.tree.exprs[i] {
+                Element { table, .. } | Contains { table, .. } => { self.mark_table(owner, table) }
+                Own { which, given } => {
+                    let tables = match which {
+                        Split => 1..2usize
+                        Asort | Asorti => 0..2
+                        _ => 0..0
+                    }
+                    for at in tables {
+                        if at >= given.count as usize { break }
+                        match self.tree.exprs[self.tree.items(given)[at] as usize] {
+                            Variable(name) => { self.mark_table(owner, name) }
+                            _ => fail self.wrong(ScalarAsTable)
+                        }
+                    }
+                }
+                Call { function, given } => {
+                    let parameters = self.tree.functions[function as usize].parameters.len
+                    if given.count as usize > parameters { fail self.wrong(TooManyArguments) }
+                    for at in 0..given.count {
+                        if self.tree.exprs[self.tree.items(given)[at as usize] as usize] is Variable(name) {
+                            links.push(Link { owner, name, function, parameter: at })
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (owner, name) in self.tree.tables.clone() { self.mark_table(owner, name) }
+        var changed = true
+        while changed {
+            changed = false
+            for l in links {
+                let inside = Name { id: l.parameter, local: true }
+                if self.is_table(l.function, inside) {
+                    changed = self.mark_table(l.owner, l.name) || changed
+                } else if self.is_table(l.owner, l.name) {
+                    changed = self.mark_table(l.function, inside) || changed
+                }
+            }
+        }
+    }
+
+    fn emit(mut self, op: Op) -> usize
+        needs Alloc
+    {
+        self.code.push(op)
+        self.lines.push(self.line)
+        self.code.len - 1
+    }
+    fn here(self) -> usize { self.code.len }
+    fn temp(mut self) -> u16
+        fails SyntaxError
+    {
+        if self.next >= LOCAL - 2 { fail self.wrong(TooLarge) }
+        self.next += 1
+        self.most = max(self.most, self.next)
+        self.next - 1 | LOCAL
+    }
+    fn target(mut self, into: Option<u16>) -> u16
+        fails SyntaxError
+    {
+        match into { Some(to) => to, None => self.temp()? }
+    }
+    fn constant(mut self, c: Constant) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.tree.globals.len + self.constants.len
+        if at >= LOCAL as usize { fail self.wrong(TooLarge) }
+        self.constants.push(c)
+        at as u16
+    }
+    fn number(mut self, x: f64) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        if self.numbers.get(x.to_bits()) is Some(at) { return at }
+        let at = self.constant(Constant.Number(x))?
+        self.numbers.insert(x.to_bits(), at)
+        at
+    }
+    fn is_temp(self, a: u16) -> bool {
+        if a & LOCAL == 0 { return false }
+        let own = if self.owner == MAIN { 0 } else { self.tree.functions[self.owner as usize].parameters.len }
+        (a & ~LOCAL) as usize >= own
+    }
+    fn is_constant(self, a: u16) -> bool { a & LOCAL == 0 && a as usize >= self.tree.globals.len }
+    fn address(self, name: Name) -> u16 { if name.local { name.id as u16 | LOCAL } else { name.id as u16 } }
+    fn special_of(self, name: Name) -> Special {
+        if name.local { Plain } else { special_name(self.tree.globals[name.id as usize]) }
+    }
+    fn table(self, name: Name) -> u16
+        fails SyntaxError
+    {
+        if !self.is_table(self.owner, name) { fail self.wrong(ScalarAsTable) }
+        self.address(name)
+    }
+
+    fn land(mut self, jumps: [usize])
+        fails SyntaxError
+    {
+        let here = self.here()
+        for at in jumps { self.land_at(at, here)? }
+    }
+    fn land_at(mut self, at: usize, here: usize)
+        fails SyntaxError
+    {
+        let to = here as u32
+        let distance = here as i64 - at as i64 - 1
+        let by = distance as i16
+        let near = by as i64 == distance
+        self.code[at] = match self.code[at] {
+            Jump { .. } => Jump { to }
+            JumpIf { a, .. } => JumpIf { a, to }
+            JumpUnless { a, .. } => JumpUnless { a, to }
+            Step { to: into, .. } => Step { to: into, end: to }
+            NextRecord { .. } => NextRecord { end: to }
+            UnlessLess { a, b, .. } if near => UnlessLess { a, b, by }
+            UnlessAtMost { a, b, .. } if near => UnlessAtMost { a, b, by }
+            UnlessSame { a, b, .. } if near => UnlessSame { a, b, by }
+            UnlessDifferent { a, b, .. } if near => UnlessDifferent { a, b, by }
+            UnlessMatch { a, b, .. } if near => UnlessMatch { a, b, by }
+            _ => fail SyntaxError { line: self.line, problem: TooLarge, from: TOO_FAR, to: 0 }
+        }
+    }
+
+    fn touches(self, e: u32) -> bool {
+        match self.tree.exprs[e as usize] {
+            Number(_) | Text(_) | Pattern(_) | Variable(_) => false
+            Assign { .. } | Change { .. } | Step { .. } | Call { .. } | Getline { .. } => true
+            Field(a) | Not(a) | Minus(a) | Plus(a) | Group(a) => self.touches(a)
+            Binary { a, b, .. } | Compare { a, b, .. } | Matches { a, b, .. } | Both { a, b } | Either { a, b } | Join { a, b } =>
+                self.touches(a) || self.touches(b)
+            Choose { test, yes, no } => self.touches(test) || self.touches(yes) || self.touches(no)
+            Element { keys, .. } | Contains { keys, .. } => self.any_touches(self.tree.items(keys))
+            Many(list) => self.any_touches(self.tree.items(list))
+            Own { which, given } => match which {
+                Sub | Gsub => true
+                _ => self.any_touches(self.tree.items(given))
+            }
+        }
+    }
+    fn any_touches(self, items: [u32]) -> bool { items.iter().any(|e| self.touches(e)) }
+
+    fn guard(mut self, a: u16, later: bool) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        if !later || self.is_constant(a) { return a }
+        if self.is_temp(a) {
+            self.emit(Set { to: a, from: a })
+            return a
+        }
+        let to = self.temp()?
+        self.emit(Set { to, from: a })
+        to
+    }
+    fn pair(mut self, a: u32, b: u32) -> (u16, u16)
+        needs Alloc
+        fails SyntaxError
+    {
+        let x = self.value(a)?
+        let x = self.guard(x, self.touches(b))?
+        (x, self.value(b)?)
+    }
+    fn many(mut self, items: [u32]) -> Vec<u16>
+        needs Alloc
+        fails SyntaxError
+    {
+        var found: Vec<u16> = []
+        for i in 0..items.len {
+            let a = self.value(items[i])?
+            found.push(self.guard(a, self.any_touches(items[i + 1..]))?)
+        }
+        found
+    }
+    fn operands(mut self, items: [u16])
+        needs Alloc
+    {
+        for part in items.chunks(3) {
+            self.emit(More {
+                a: part[0],
+                b: if part.len > 1 { part[1] } else { NONE },
+                c: if part.len > 2 { part[2] } else { NONE }
+            })
+        }
+    }
+
+    fn strip(self, e: u32) -> u32 {
+        var at = e
+        while self.tree.exprs[at as usize] is Group(inner) { at = inner }
+        at
+    }
+    fn is_plain(self, e: u32) -> Option<u16> {
+        if self.tree.exprs[e as usize] is Variable(name) && self.special_of(name) == Plain {
+            return Some(self.address(name))
+        }
+        None
+    }
+
+    fn value(mut self, e: u32) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        self.compute(e, None)?
+    }
+    fn value_into(mut self, e: u32, to: u16)
+        needs Alloc
+        fails SyntaxError
+    {
+        if self.is_clean(e) {
+            self.compute(e, Some(to))?
+            return
+        }
+        let from = self.value(e)?
+        if from != to || self.is_temp(to) { self.emit(Set { to, from }) }
+    }
+    fn is_clean(self, e: u32) -> bool {
+        match self.tree.exprs[e as usize] {
+            Binary { .. } | Join { .. } | Compare { .. } | Matches { .. } | Minus(_) | Plus(_) | Not(_) | Contains { .. } => true
+            Group(a) => self.is_clean(a)
+            Own { which, .. } => match which {
+                Substr | Sub | Gsub => false
+                _ => true
+            }
+            _ => false
+        }
+    }
+    fn arithmetic(mut self, how: Arith, to: u16, a: u16, b: u16)
+        needs Alloc
+    {
+        self.emit(match how {
+            Add => Op.Add { to, a, b }
+            Sub => Op.Sub { to, a, b }
+            Mul => Op.Mul { to, a, b }
+            Div => Op.Div { to, a, b }
+            Rem => Op.Rem { to, a, b }
+            Pow => Op.Pow { to, a, b }
+        })
+    }
+    fn whole(mut self) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        let to = self.temp()?
+        self.emit(Whole { to })
+        to
+    }
+    fn pattern(mut self, e: u32) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        let inner = self.strip(e)
+        if self.tree.exprs[inner as usize] is Pattern(text) { return self.constant(Constant.Pattern(text))? }
+        self.value(e)?
+    }
+    fn key(mut self, keys: List) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        let items = self.tree.items(keys).to_vec()
+        if items.len == 1 { return self.value(items[0])? }
+        let parts = self.many(items)?
+        let to = self.temp()?
+        self.emit(Key { to, count: parts.len as u16 })
+        self.operands(parts)
+        to
+    }
+
+    fn place(mut self, e: u32, hold: bool = false) -> Place
+        needs Alloc
+        fails SyntaxError
+    {
+        match self.tree.exprs[e as usize] {
+            Variable(name) => {
+                if self.is_table(self.owner, name) { fail self.wrong(TableAsScalar) }
+                let at = self.address(name)
+                match self.special_of(name) {
+                    Plain => Place.Variable(at)
+                    which => Place.Special { which, at }
+                }
+            }
+            Field(index) => {
+                let at = self.value(index)?
+                Place.Field(self.guard(at, hold)?)
+            }
+            Element { table, keys } => {
+                let table = self.table(table)?
+                let key = self.key(keys)?
+                Place.Element { table, key: self.guard(key, hold)? }
+            }
+            Group(a) => self.place(a, hold)?
+            _ => fail self.wrong(NotATarget)
+        }
+    }
+    fn load(mut self, p: Place) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        match p {
+            Variable(at) => at
+            Special { which, at } => match which {
+                FieldCount => {
+                    let to = self.temp()?
+                    self.emit(Op.FieldCount { to })
+                    to
+                }
+                Records | FileRecords => {
+                    let to = self.temp()?
+                    self.emit(Op.Records { to, of_file: which == FileRecords })
+                    to
+                }
+                _ => at
+            }
+            Field(a) => {
+                let to = self.temp()?
+                self.emit(FieldAt { to, a })
+                to
+            }
+            Element { table, key } => {
+                let to = self.temp()?
+                self.emit(Op.Element { to, table, key })
+                to
+            }
+        }
+    }
+    fn save(mut self, p: Place, value: u16)
+        needs Alloc
+    {
+        match p {
+            Variable(to) => if to != value { self.emit(Set { to, from: value }) }
+            Special { which, at } => { self.emit(SetSpecial { which, to: at, value }) }
+            Field(index) => { self.emit(SetField { index, value }) }
+            Element { table, key } => { self.emit(Store { table, key, value }) }
+        }
+    }
+
+    fn compute(mut self, e: u32, into: Option<u16>) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        self.line = self.tree.expr_lines[e as usize]
+        match self.tree.exprs[e as usize] {
+            Number(x) => self.number(x)?
+            Text(text) => self.constant(Constant.Text(text))?
+            Pattern(_) => {
+                let b = self.pattern(e)?
+                let a = self.whole()?
+                let to = self.target(into)?
+                self.emit(Op.Matches { to, a, b })
+                to
+            }
+            Variable(name) => {
+                if self.is_table(self.owner, name) { fail self.wrong(TableAsScalar) }
+                let place = self.place(e)?
+                self.load(place)?
+            }
+            Field(index) => {
+                if self.tree.exprs[index as usize] is Number(x) && x >= 0.0 && x < 60000.0 {
+                    if x < 1.0 { return self.whole()? }
+                    let to = self.temp()?
+                    self.emit(Op.Field { to, index: x as u16 })
+                    return to
+                }
+                let a = self.value(index)?
+                let to = self.temp()?
+                self.emit(FieldAt { to, a })
+                to
+            }
+            Element { table, keys } => {
+                let table = self.table(table)?
+                let key = self.key(keys)?
+                let to = self.temp()?
+                self.emit(Op.Element { to, table, key })
+                to
+            }
+            Assign { target, value } => self.assign(target, value)?
+            Change { target, value, how } => {
+                let b = self.value(value)?
+                let b = self.guard(b, self.touches(target))?
+                let place = self.place(target)?
+                let a = self.load(place)?
+                if place is Place.Variable(at) {
+                    self.arithmetic(how, at, a, b)
+                    return at
+                }
+                let to = self.temp()?
+                self.arithmetic(how, to, a, b)
+                self.save(place, to)
+                to
+            }
+            Step { target, up, after } => {
+                let place = self.place(target)?
+                let a = self.load(place)?
+                let one = self.number(1.0)?
+                let how = if up { Arith.Add } else { Arith.Sub }
+                if after {
+                    let old = self.temp()?
+                    self.emit(Plain { to: old, a })
+                    if place is Place.Variable(at) {
+                        self.arithmetic(how, at, old, one)
+                        return old
+                    }
+                    let to = self.temp()?
+                    self.arithmetic(how, to, old, one)
+                    self.save(place, to)
+                    return old
+                }
+                if place is Place.Variable(at) {
+                    self.arithmetic(how, at, a, one)
+                    return at
+                }
+                let to = self.temp()?
+                self.arithmetic(how, to, a, one)
+                self.save(place, to)
+                to
+            }
+            Binary { a, b, how } => {
+                let (x, y) = self.pair(a, b)?
+                let to = self.target(into)?
+                self.arithmetic(how, to, x, y)
+                to
+            }
+            Compare { a, b, how } => {
+                let (x, y) = self.pair(a, b)?
+                let to = self.target(into)?
+                self.emit(match how {
+                    Less => IsLess { to, a: x, b: y }
+                    AtMost => IsAtMost { to, a: x, b: y }
+                    More => IsLess { to, a: y, b: x }
+                    AtLeast => IsAtMost { to, a: y, b: x }
+                    Same => IsSame { to, a: x, b: y }
+                    Differs => IsDifferent { to, a: x, b: y }
+                })
+                to
+            }
+            Matches { a, b, negated } => {
+                let x = self.value(a)?
+                let x = self.guard(x, self.touches(b))?
+                let y = self.pattern(b)?
+                let to = self.target(into)?
+                self.emit(Op.Matches { to, a: x, b: y })
+                if negated { self.emit(Op.Not { to, a: to }) }
+                to
+            }
+            Both { .. } | Either { .. } => {
+                let to = self.temp()?
+                let mark = self.next
+                let no = self.branch(e, false)?
+                self.next = mark
+                self.emit(Set { to, from: self.number(1.0)? })
+                let over = self.emit(Jump { to: 0 })
+                self.land(no)?
+                self.emit(Set { to, from: self.number(0.0)? })
+                self.land([over])?
+                to
+            }
+            Not(a) => {
+                let x = self.value(a)?
+                let to = self.target(into)?
+                self.emit(Op.Not { to, a: x })
+                to
+            }
+            Minus(a) => {
+                if self.tree.exprs[a as usize] is Number(x) { return self.number(-x)? }
+                let x = self.value(a)?
+                let to = self.target(into)?
+                self.emit(Negate { to, a: x })
+                to
+            }
+            Plus(a) => {
+                let x = self.value(a)?
+                let to = self.target(into)?
+                self.emit(Plain { to, a: x })
+                to
+            }
+            Choose { test, yes, no } => {
+                let to = self.temp()?
+                let mark = self.next
+                let otherwise = self.branch(test, false)?
+                self.value_into(yes, to)?
+                let over = self.emit(Jump { to: 0 })
+                self.land(otherwise)?
+                self.next = mark
+                self.value_into(no, to)?
+                self.land([over])?
+                self.next = mark
+                to
+            }
+            Contains { table, keys } => {
+                let table = self.table(table)?
+                let key = self.key(keys)?
+                let to = self.target(into)?
+                self.emit(Op.Contains { to, table, key })
+                to
+            }
+            Join { .. } => {
+                var leaves: Vec<u32> = []
+                self.leaves(e, mut leaves)
+                let parts = self.many(leaves)?
+                let to = self.target(into)?
+                self.emit(Concat { to, count: parts.len as u16 })
+                self.operands(parts)
+                to
+            }
+            Call { function, given } => self.call(function, given)?
+            Own { which, given } => self.own(which, given, into)?
+            Getline { source, target } => self.getline(source, target)?
+            Group(a) => self.compute(a, into)?
+            Many(_) => fail self.wrong(Unexpected)
+        }
+    }
+    fn leaves(self, e: u32, mut into: Vec<u32>)
+        needs Alloc
+    {
+        if self.tree.exprs[e as usize] is Join { a, b } {
+            self.leaves(a, mut into)
+            self.leaves(b, mut into)
+        } else {
+            into.push(e)
+        }
+    }
+    fn assign(mut self, target: u32, value: u32) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        if self.is_plain(target) is Some(at) {
+            self.place(target)?
+            if self.tree.exprs[value as usize] is Join { .. } {
+                var leaves: Vec<u32> = []
+                self.leaves(value, mut leaves)
+                if self.is_plain(leaves[0]) == Some(at) && !self.any_touches(leaves[1..]) {
+                    let parts = self.many(leaves[1..])?
+                    self.emit(AppendTo { to: at, count: parts.len as u16 })
+                    self.operands(parts)
+                    return at
+                }
+            }
+            self.value_into(value, at)?
+            return at
+        }
+        let from = self.value(value)?
+        let from = self.guard(from, self.touches(target) || self.tree.exprs[target as usize] is Field(_))?
+        let place = self.place(target)?
+        self.save(place, from)
+        from
+    }
+    fn call(mut self, function: u32, given: List) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        let to = self.temp()?
+        let mark = self.next
+        let items = self.tree.items(given).to_vec()
+        var direct = true
+        for e in items { direct = direct && !self.touches(e) }
+        var ready: Vec<u16> = []
+        if !direct {
+            for i in 0..items.len {
+                if self.table_argument(items[i]) is Some(at) {
+                    ready.push(at)
+                    continue
+                }
+                let a = self.value(items[i])?
+                ready.push(self.guard(a, self.any_touches(items[i + 1..]))?)
+            }
+        }
+        let first = self.next
+        for _ in items { self.temp()? }
+        for i in 0..items.len {
+            let slot = first + i as u16 | LOCAL
+            if !direct {
+                self.emit(Set { to: slot, from: ready[i] })
+            } else if self.table_argument(items[i]) is Some(from) {
+                self.emit(Set { to: slot, from })
+            } else {
+                let before = self.next
+                self.value_into(items[i], slot)?
+                self.next = before
+            }
+        }
+        for i in items.len..self.tree.functions[function as usize].parameters.len {
+            let slot = first + i as u16 | LOCAL
+            self.emit(Clear { to: slot })
+            self.most = max(self.most, first + i as u16 + 1)
+        }
+        self.emit(Op.Call { function: function as u16, first, to })
+        self.next = mark
+        to
+    }
+    fn table_argument(self, e: u32) -> Option<u16> {
+        if self.tree.exprs[e as usize] is Variable(name) && self.is_table(self.owner, name) {
+            return Some(self.address(name))
+        }
+        None
+    }
+    fn getline(mut self, source: Source, target: Option<u32>) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        let from = match source {
+            Main => NONE
+            File(a) | Command(a) => self.value(a)?
+        }
+        let to = self.temp()?
+        var into = NONE
+        var place: Option<Place> = None
+        if target is Some(t) {
+            let from_kept = self.touches(t)
+            if from_kept && from != NONE { self.guard(from, true)? }
+            let p = self.place(t, true)?
+            if p is Place.Variable(at) {
+                into = at
+            } else {
+                into = self.temp()?
+                place = Some(p)
+            }
+        }
+        self.emit(match source {
+            Main => GetMain { to, into }
+            File(_) => ReadFile { to, a: from, into }
+            Command(_) => ReadCommand { to, a: from, into }
+        })
+        if place is Some(p) {
+            let good = self.temp()?
+            self.emit(IsLess { to: good, a: self.number(0.0)?, b: to })
+            let over = self.emit(JumpUnless { a: good, to: 0 })
+            self.save(p, into)
+            self.land([over])?
+        }
+        to
+    }
+
+    fn own(mut self, which: Builtin, given: List, into: Option<u16>) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        let items = self.tree.items(given).to_vec()
+        let n = items.len
+        let (least, most) = match which {
+            Length => (0usize, 1usize)
+            Substr => (2, 3)
+            Index | Atan2 | Lshift | Rshift => (2, 2)
+            Split => (2, 4)
+            Sub | Gsub => (2, 3)
+            Match => (2, 3)
+            Sprintf => (1, 65535)
+            Rand | Systime => (0, 0)
+            Srand | Fflush => (0, 1)
+            Gensub => (3, 4)
+            Asort | Asorti => (1, 3)
+            Strftime => (0, 3)
+            Mktime => (1, 2)
+            BitAnd | BitOr | BitXor => (2, 65535)
+            Close => (1, 2)
+            _ => (1, 1)
+        }
+        if n < least || n > most { fail self.wrong(WrongCount) }
+        match which {
+            Length => {
+                if n == 0 {
+                    let a = self.whole()?
+                    let to = self.target(into)?
+                    self.emit(Op.Length { to, a })
+                    return to
+                }
+                let a = if self.table_argument(items[0]) is Some(at) { at } else { self.value(items[0])? }
+                let to = self.target(into)?
+                self.emit(Op.Length { to, a })
+                to
+            }
+            Substr => {
+                let parts = self.many(items)?
+                let to = self.temp()?
+                if n == 2 {
+                    self.emit(Op.Substr { to, a: parts[0], b: parts[1] })
+                } else {
+                    self.emit(SubstrFor { to, a: parts[0], b: parts[1] })
+                    self.operands(parts[2..])
+                }
+                to
+            }
+            Index => {
+                let parts = self.many(items)?
+                let to = self.target(into)?
+                self.emit(Op.Index { to, a: parts[0], b: parts[1] })
+                to
+            }
+            Match => {
+                if n == 3 { fail self.wrong(WrongCount) }
+                let a = self.value(items[0])?
+                let a = self.guard(a, self.touches(items[1]))?
+                let b = self.pattern(items[1])?
+                let to = self.target(into)?
+                self.emit(Find { to, a, b })
+                to
+            }
+            Split => {
+                if n == 4 { fail self.wrong(WrongCount) }
+                let a = self.value(items[0])?
+                let a = self.guard(a, n == 3 && self.touches(items[2]))?
+                let table = self.table_argument(items[1]) else { fail self.wrong(ScalarAsTable) }
+                let by = if n == 3 { self.pattern(items[2])? } else { NONE }
+                let to = self.target(into)?
+                self.emit(Op.Split { to, a, table })
+                self.operands([by])
+                to
+            }
+            Sub | Gsub => {
+                let by = self.pattern(items[0])?
+                let by = self.guard(by, self.any_touches(items[1..]))?
+                let with = self.value(items[1])?
+                var place: Option<Place> = None
+                let with = self.guard(with, n == 3 && self.touches(items[2]))?
+                let a = if n == 3 {
+                    let kept = self.strip(items[2])
+                    match self.tree.exprs[kept as usize] {
+                        Variable(_) | Field(_) | Element { .. } => {
+                            let p = self.place(kept)?
+                            place = Some(p)
+                            self.load(p)?
+                        }
+                        _ => self.value(items[2])?
+                    }
+                } else {
+                    place = Some(Place.Field(self.number(0.0)?))
+                    self.whole()?
+                }
+                let to = self.temp()?
+                let plain = place is Some(Place.Variable(_))
+                let result = if plain { a } else { self.temp()? }
+                self.emit(if which == Sub { Replace { to, a, with } } else { ReplaceAll { to, a, with } })
+                self.operands([by, result])
+                if place is Some(p) && !plain {
+                    let over = self.emit(JumpUnless { a: to, to: 0 })
+                    self.save(p, result)
+                    self.land([over])?
+                }
+                to
+            }
+            Sprintf => {
+                let parts = self.many(items)?
+                let to = self.target(into)?
+                self.emit(Op.Sprintf { to, count: parts.len as u16 })
+                self.operands(parts)
+                to
+            }
+            Int => {
+                let a = self.value(items[0])?
+                let to = self.target(into)?
+                self.emit(Op.Int { to, a })
+                to
+            }
+            Tolower | Toupper => {
+                let a = self.value(items[0])?
+                let to = self.target(into)?
+                self.emit(if which == Tolower { Lower { to, a } } else { Upper { to, a } })
+                to
+            }
+            Asort | Asorti => {
+                if n == 3 { fail self.wrong(WrongCount) }
+                var tables: Vec<u16> = []
+                for e in items { tables.push(self.table_argument(e) else { fail self.wrong(ScalarAsTable) }) }
+                let to = self.target(into)?
+                self.emit(Rare { to, count: n as u16, which })
+                self.operands(tables)
+                to
+            }
+            Gensub => {
+                let by = self.pattern(items[0])?
+                var parts: Vec<u16> = [self.guard(by, self.any_touches(items[1..]))?]
+                for a in self.many(items[1..])? { parts.push(a) }
+                if n == 3 { parts.push(self.whole()?) }
+                let to = self.target(into)?
+                self.emit(Rare { to, count: 4, which })
+                self.operands(parts)
+                to
+            }
+            _ => {
+                let parts = self.many(items)?
+                let to = self.target(into)?
+                self.emit(Rare { to, count: n as u16, which })
+                self.operands(parts)
+                to
+            }
+        }
+    }
+
+    fn branch(mut self, e: u32, when: bool) -> Vec<usize>
+        needs Alloc
+        fails SyntaxError
+    {
+        var jumps: Vec<usize> = []
+        self.branch_to(e, when, mut jumps)?
+        jumps
+    }
+    fn branch_to(mut self, e: u32, when: bool, mut jumps: Vec<usize>)
+        needs Alloc
+        fails SyntaxError
+    {
+        let mark = self.next
+        self.line = self.tree.expr_lines[e as usize]
+        match self.tree.exprs[e as usize] {
+            Group(a) => {
+                self.branch_to(a, when, mut jumps)?
+                return
+            }
+            Not(a) if !(self.tree.exprs[self.strip(a) as usize] is Many(_)) => {
+                self.branch_to(a, !when, mut jumps)?
+                return
+            }
+            Both { a, b } | Either { a, b } => {
+                let stops = self.tree.exprs[e as usize] is Either { .. }
+                if when == stops {
+                    self.branch_to(a, when, mut jumps)?
+                    self.next = mark
+                    self.branch_to(b, when, mut jumps)?
+                } else {
+                    let over = self.branch(a, !when)?
+                    self.next = mark
+                    self.branch_to(b, when, mut jumps)?
+                    self.land(over)?
+                }
+                self.next = mark
+                return
+            }
+            Compare { a, b, how } if self.fused && (!when || how == Same || how == Differs) => {
+                let (x, y) = self.pair(a, b)?
+                let by = 0i16
+                jumps.push(self.emit(match how {
+                    Less => UnlessLess { a: x, b: y, by }
+                    AtMost => UnlessAtMost { a: x, b: y, by }
+                    More => UnlessLess { a: y, b: x, by }
+                    AtLeast => UnlessAtMost { a: y, b: x, by }
+                    Same => if when { UnlessDifferent { a: x, b: y, by } } else { UnlessSame { a: x, b: y, by } }
+                    Differs => if when { UnlessSame { a: x, b: y, by } } else { UnlessDifferent { a: x, b: y, by } }
+                }))
+                self.next = mark
+                return
+            }
+            Matches { a, b, negated } if self.fused && negated == when => {
+                let x = self.value(a)?
+                let x = self.guard(x, self.touches(b))?
+                let y = self.pattern(b)?
+                jumps.push(self.emit(UnlessMatch { a: x, b: y, by: 0 }))
+                self.next = mark
+                return
+            }
+            Pattern(_) if self.fused && !when => {
+                let b = self.pattern(e)?
+                let a = self.whole()?
+                jumps.push(self.emit(UnlessMatch { a, b, by: 0 }))
+                self.next = mark
+                return
+            }
+            _ => {}
+        }
+        let a = self.value(e)?
+        jumps.push(self.emit(if when { JumpIf { a, to: 0 } } else { JumpUnless { a, to: 0 } }))
+        self.next = mark
+    }
+
+    fn evaluate(mut self, e: u32)
+        needs Alloc
+        fails SyntaxError
+    {
+        self.line = self.tree.expr_lines[e as usize]
+        let one = self.number(1.0)?
+        match self.tree.exprs[e as usize] {
+            Group(a) => self.evaluate(a)?
+            Step { target, up, .. } => {
+                let place = self.place(target)?
+                if place is Place.Element { table, key } {
+                    let value = if up { one } else { self.number(-1.0)? }
+                    self.emit(AddTo { table, key, value })
+                    return
+                }
+                self.compute(self.step_before(e), None)?
+            }
+            Change { target, value, how } if how == Arith.Add && self.tree.exprs[target as usize] is Element { .. } => {
+                let b = self.value(value)?
+                let b = self.guard(b, self.touches(target))?
+                if self.place(target)? is Place.Element { table, key } { self.emit(AddTo { table, key, value: b }) }
+            }
+            _ => { self.value(e)? }
+        }
+    }
+    fn step_before(mut self, e: u32) -> u32 {
+        if self.tree.exprs[e as usize] is Step { target, up, .. } {
+            self.tree.exprs[e as usize] = Expr.Step { target, up, after: false }
+        }
+        e
+    }
+    fn output(mut self, given: List, direction: Direction, to: u32) -> (Vec<u16>, u16)
+        needs Alloc
+        fails SyntaxError
+    {
+        let items = self.tree.items(given).to_vec()
+        let parts = self.many(items)?
+        if direction == Direction.Standard { return (move parts, NONE) }
+        if self.touches(to) {
+            var kept: Vec<u16> = []
+            for a in parts { kept.push(self.guard(a, true)?) }
+            return (move kept, self.value(to)?)
+        }
+        (move parts, self.value(to)?)
+    }
+    fn end_walks(mut self, down_to: u32)
+        needs Alloc
+    {
+        for _ in down_to..self.walks { self.emit(EndWalk) }
+    }
+    fn repeat(mut self, body: u32) -> Loop
+        needs Alloc
+        fails SyntaxError
+    {
+        self.loops.push(Loop { walks: self.walks, breaks: [], continues: [] })
+        self.statement(body)?
+        self.loops.pop() else { fail self.wrong(OutsideLoop) }
+    }
+    fn statement(mut self, s: u32)
+        needs Alloc
+        fails SyntaxError
+    {
+        let mark = self.next
+        match self.tree.statements[s as usize] {
+            Nothing => {}
+            Block(list) => for inner in self.tree.items(list).to_vec() { self.statement(inner)? }
+            Evaluate(e) => self.evaluate(e)?
+            Print { given, direction, to } => {
+                let (parts, to) = self.output(given, direction, to)?
+                self.emit(Op.Print { count: parts.len as u16, to, direction })
+                self.operands(parts)
+            }
+            Printf { given, direction, to } => {
+                let (parts, to) = self.output(given, direction, to)?
+                self.emit(Op.Printf { count: parts.len as u16, to, direction })
+                self.operands(parts)
+            }
+            If { test, yes, no } => {
+                let otherwise = self.branch(test, false)?
+                self.statement(yes)?
+                if no is Some(no) {
+                    let over = self.emit(Jump { to: 0 })
+                    self.land(otherwise)?
+                    self.statement(no)?
+                    self.land([over])?
+                } else {
+                    self.land(otherwise)?
+                }
+            }
+            While { test, body } => {
+                let first = self.branch(test, false)?
+                let top = self.here()
+                let inner = self.repeat(body)?
+                self.land(inner.continues)?
+                let again = self.branch(test, true)?
+                for at in again { self.land_at(at, top)? }
+                self.land(first)?
+                self.land(inner.breaks)?
+            }
+            Until { body, test } => {
+                let top = self.here()
+                let inner = self.repeat(body)?
+                self.land(inner.continues)?
+                let again = self.branch(test, true)?
+                for at in again { self.land_at(at, top)? }
+                self.land(inner.breaks)?
+            }
+            For { start, test, step, body } => {
+                self.statement(start)?
+                var first: Vec<usize> = []
+                if test is Some(t) { first = self.branch(t, false)? }
+                let top = self.here()
+                let inner = self.repeat(body)?
+                self.land(inner.continues)?
+                self.statement(step)?
+                if test is Some(t) {
+                    let again = self.branch(t, true)?
+                    for at in again { self.land_at(at, top)? }
+                } else {
+                    self.emit(Jump { to: top as u32 })
+                }
+                self.land(first)?
+                self.land(inner.breaks)?
+            }
+            Each { target, table, body } => {
+                let place = self.place(target, true)?
+                let table = self.table(table)?
+                self.emit(Walk { table })
+                self.walks += 1
+                let top = self.here()
+                let to = if place is Place.Variable(at) { at } else { self.temp()? }
+                let leave = self.emit(Op.Step { to, end: 0 })
+                self.save(place, to)
+                let inner = self.repeat(body)?
+                self.land(inner.continues)?
+                self.emit(Jump { to: top as u32 })
+                self.land([leave])?
+                self.land(inner.breaks)?
+                self.emit(EndWalk)
+                self.walks -= 1
+            }
+            Next => {
+                self.emit(Op.Next)
+            }
+            NextFile => {
+                self.emit(Op.NextFile)
+            }
+            Exit(code) => {
+                let a = match code { Some(e) => self.value(e)?, None => NONE }
+                self.emit(Op.Exit { a })
+            }
+            Return(e) => {
+                let a = match e { Some(e) => self.value(e)?, None => NONE }
+                self.end_walks(0)
+                self.emit(Op.Return { a })
+            }
+            Break => {
+                let at = self.emit(Jump { to: 0 })
+                let inner = self.loops.len - 1
+                self.loops[inner].breaks.push(at)
+            }
+            Continue => {
+                let at = self.emit(Jump { to: 0 })
+                let inner = self.loops.len - 1
+                self.loops[inner].continues.push(at)
+            }
+            Delete { table, keys } => {
+                let table = self.table(table)?
+                let key = self.key(keys)?
+                self.emit(Op.Delete { table, key })
+            }
+            DeleteAll(table) => {
+                let table = self.table(table)?
+                self.emit(Op.DeleteAll { table })
+            }
+        }
+        self.next = mark
+    }
+
+    fn program(mut self) -> Program
+        needs Alloc
+        fails SyntaxError
+    {
+        for body in self.tree.begin.clone() { self.statement(body)? }
+        var end = self.here()
+        let main = self.here()
+        if self.tree.rules.len > 0 || self.tree.has_end {
+            let read = self.emit(NextRecord { end: 0 })
+            for i in 0..self.tree.rules.len {
+                let mark = self.next
+                let rule = self.tree.rules[i]
+                var skips: Vec<usize> = []
+                match rule.when {
+                    Always => {}
+                    First(e) => skips = self.branch(e, false)?
+                    Between { first, last } => {
+                        let state = self.constant(Constant.Nothing)?
+                        let inside = self.emit(JumpIf { a: state, to: 0 })
+                        skips = self.branch(first, false)?
+                        self.emit(Set { to: state, from: self.number(1.0)? })
+                        self.land([inside])?
+                        let more = self.branch(last, false)?
+                        self.emit(Clear { to: state })
+                        self.land(more)?
+                    }
+                }
+                match rule.body {
+                    Some(body) => self.statement(body)?
+                    None => { self.emit(Op.Print { count: 0, to: NONE, direction: Direction.Standard }) }
+                }
+                self.land(skips)?
+                self.next = mark
+            }
+            self.emit(Jump { to: main as u32 })
+            self.land([read])?
+            end = self.here()
+            for body in self.tree.end.clone() { self.statement(body)? }
+        } else {
+            end = self.here()
+        }
+        self.emit(Finish)
+        let main_size = self.most
+        var frames: Vec<Frame> = []
+        for i in 0..self.tree.functions.len {
+            let count = self.tree.functions[i].parameters.len as u16
+            let entry = self.here() as u32
+            self.owner = i as u32
+            self.next = count
+            self.most = count
+            self.walks = 0
+            for p in 0..count {
+                if self.local_tables[i][p as usize] { self.emit(NeedTable { a: p | LOCAL }) }
+            }
+            self.statement(self.tree.functions[i].body)?
+            self.emit(Op.Return { a: NONE })
+            frames.push(Frame { name: self.tree.functions[i].name.clone(), entry, parameters: count, size: self.most })
+        }
+        Program {
+            code: take(mut self.code)
+            lines: take(mut self.lines)
+            globals: take(mut self.tree.globals)
+            is_table: take(mut self.global_tables)
+            constants: take(mut self.constants)
+            texts: take(mut self.tree.texts)
+            functions: move frames
+            main_size
+            main: main as u32
+            end: end as u32
+        }
+    }
+}

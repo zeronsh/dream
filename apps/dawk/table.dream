@@ -1,0 +1,308 @@
+use std.hash.Hasher
+use texts.{Cell, Texts}
+
+pub enum Key {
+    Whole(i64)
+    Word(u32)
+}
+
+struct Entry {
+    value: Cell
+    key: i64
+    hash: u32
+    state: State
+}
+
+@derive(Eq)
+enum State {
+    Gone
+    Whole
+    Word
+}
+
+pub struct Table {
+    dense: Vec<Cell> = []
+    slots: Vec<u64> = []
+    entries: Vec<Entry> = []
+    live: usize = 0
+    gone: usize = 0
+}
+
+const NO_ENTRY: u64 = 0
+const REMOVED: u64 = 1
+
+@inline
+pub fn whole_key(text: [u8]) -> Option<i64> {
+    if text.len == 0 || text.len > 16 { return None }
+    let first = text[0]
+    let negative = first == b'-'
+    if negative && text.len == 1 { return None }
+    let start = negative as usize
+    if text[start] == b'0' { return if text.len == 1 { Some(0) } else { None } }
+    var x = 0i64
+    for i in start..text.len {
+        let d = text[i] -% b'0'
+        if d > 9 { return None }
+        x = x *% 10 +% d as i64
+    }
+    Some(if negative { -x } else { x })
+}
+
+@inline
+fn hash_whole(k: i64) -> u32 {
+    var h = Hasher {}
+    h.word(k as u64)
+    h.finish() as u32
+}
+
+@inline
+fn hash_word(text: [u8]) -> u32 {
+    var h = Hasher {}
+    h.bytes(text)
+    h.finish() as u32
+}
+
+impl Table {
+    fn find_slot(self, hash: u32, matches: fn(Entry) -> bool) -> Option<usize> {
+        if self.slots.len == 0 { return None }
+        let mask = self.slots.len - 1
+        var i = hash as usize & mask
+        loop {
+            let slot = self.slots[i]
+            if slot == NO_ENTRY { return None }
+            if (slot >> 32) as u32 == hash && slot as u32 > 1 && matches(self.entries[slot as u32 as usize - 2]) {
+                return Some(i)
+            }
+            i = (i + 1) & mask
+        }
+    }
+    @inline
+    fn find_whole(self, k: i64) -> Option<usize> {
+        self.find_slot(hash_whole(k), |e| e.key == k && e.state == Whole)
+    }
+    @inline
+    fn find_word(self, texts: Texts, word: [u8]) -> Option<usize> {
+        self.find_slot(hash_word(word), |e| e.state == Word && texts.get(e.key as u32) == word)
+    }
+    @inline
+    fn entry_at(self, slot: usize) -> usize { self.slots[slot] as u32 as usize - 2 }
+    pub fn len(self) -> usize { self.live }
+
+    @inline
+    pub fn get_whole(self, k: i64) -> Cell {
+        let i = (k -% 1) as usize
+        if i < self.dense.len { return self.dense[i] }
+        if self.entries.len == 0 { return Absent }
+        match self.find_whole(k) {
+            Some(slot) => self.entries[self.entry_at(slot)].value
+            None => Absent
+        }
+    }
+    @inline
+    pub fn get_word(self, texts: Texts, word: [u8]) -> Cell {
+        match self.find_word(texts, word) {
+            Some(slot) => self.entries[self.entry_at(slot)].value
+            None => Absent
+        }
+    }
+    @inline
+    pub fn place_whole(mut self, k: i64) -> usize
+        needs Alloc
+    {
+        let i = (k -% 1) as usize
+        if i < self.dense.len {
+            if self.dense[i] is Absent {
+                self.dense[i] = Empty
+                self.live += 1
+            }
+            return i
+        }
+        self.place_far(k)
+    }
+    @noinline
+    fn place_far(mut self, k: i64) -> usize
+        needs Alloc
+    {
+        if self.entries.len > 0 && self.find_whole(k) is Some(slot) {
+            return self.entry_at(slot) | FAR
+        }
+        self.live += 1
+        if k > 0 && k as usize == self.dense.len + 1 {
+            self.dense.push(Empty)
+            if self.entries.len > 0 { self.gather() }
+            return k as usize - 1
+        }
+        self.add(Entry { value: Empty, key: k, hash: hash_whole(k), state: Whole }) | FAR
+    }
+    fn gather(mut self)
+        needs Alloc
+    {
+        loop {
+            let next = self.dense.len as i64 + 1
+            let slot = self.find_whole(next) else { return }
+            let at = self.entry_at(slot)
+            self.dense.push(self.entries[at].value)
+            self.unlink(slot)
+        }
+    }
+    fn unlink(mut self, slot: usize) {
+        let at = self.entry_at(slot)
+        self.slots[slot] = REMOVED
+        self.entries[at].state = Gone
+        self.gone += 1
+    }
+    @inline
+    pub fn find_place(self, texts: Texts, word: [u8]) -> Option<usize> {
+        let slot = self.find_word(texts, word) else { return None }
+        Some(self.entry_at(slot) | FAR)
+    }
+    @inline
+    pub fn place_word(mut self, mut texts: Texts, word: [u8]) -> usize
+        needs Alloc
+    {
+        if self.find_word(texts, word) is Some(slot) { return self.entry_at(slot) | FAR }
+        self.live += 1
+        let key = texts.make(word)
+        self.add(Entry { value: Empty, key: key as i64, hash: hash_word(word), state: Word }) | FAR
+    }
+    @noinline
+    fn add(mut self, e: Entry) -> usize
+        needs Alloc
+    {
+        if (self.entries.len + 1) * 4 > self.slots.len * 3 { self.rehash() }
+        let mask = self.slots.len - 1
+        var i = e.hash as usize & mask
+        while self.slots[i] > REMOVED { i = (i + 1) & mask }
+        self.slots[i] = (e.hash as u64) << 32 | (self.entries.len + 2) as u64
+        self.entries.push(e)
+        self.entries.len - 1
+    }
+    fn rehash(mut self)
+        needs Alloc
+    {
+        if self.gone > 0 {
+            self.entries.retain(|e| e.state != Gone)
+            self.gone = 0
+        }
+        var size = max(self.slots.len, 8)
+        while (self.entries.len + 1) * 2 > size { size *= 2 }
+        self.slots.clear()
+        self.slots.resize(size, NO_ENTRY)
+        let mask = size - 1
+        for at in 0..self.entries.len {
+            let hash = self.entries[at].hash
+            var i = hash as usize & mask
+            while self.slots[i] != NO_ENTRY { i = (i + 1) & mask }
+            self.slots[i] = (hash as u64) << 32 | (at + 2) as u64
+        }
+    }
+    @inline
+    pub fn at(self, place: usize) -> Cell {
+        if place & FAR == 0 { self.dense[place] } else { self.entries[place & ~FAR].value }
+    }
+    @inline
+    pub fn put(mut self, place: usize, value: Cell) {
+        if place & FAR == 0 { self.dense[place] = value } else { self.entries[place & ~FAR].value = value }
+    }
+    pub fn remove_whole(mut self, mut texts: Texts, k: i64) {
+        let i = (k -% 1) as usize
+        if i < self.dense.len {
+            if self.dense[i] is Absent { return }
+            texts.drop_cell(self.dense[i])
+            self.dense[i] = Absent
+            self.live -= 1
+            while self.dense.last() is Some(Absent) { self.dense.pop() }
+            return
+        }
+        let slot = self.find_whole(k) else { return }
+        self.forget(mut texts, slot)
+    }
+    pub fn remove_word(mut self, mut texts: Texts, word: [u8]) {
+        let slot = self.find_word(texts, word) else { return }
+        self.forget(mut texts, slot)
+    }
+    fn forget(mut self, mut texts: Texts, slot: usize) {
+        let e = self.entries[self.entry_at(slot)]
+        texts.drop_cell(e.value)
+        if e.state == Word { texts.drop(e.key as u32) }
+        self.unlink(slot)
+        self.live -= 1
+        if self.live == 0 {
+            self.slots.fill(NO_ENTRY)
+            self.entries.clear()
+            self.dense.clear()
+            self.gone = 0
+        }
+    }
+    pub fn clear(mut self, mut texts: Texts) {
+        for c in self.dense { texts.drop_cell(c) }
+        for e in self.entries {
+            if e.state != Gone { texts.drop_cell(e.value) }
+            if e.state == Word { texts.drop(e.key as u32) }
+        }
+        self.dense.clear()
+        self.entries.clear()
+        self.slots.fill(NO_ENTRY)
+        self.live = 0
+        self.gone = 0
+    }
+    pub fn keys(self, mut into: Vec<Cell>, mut texts: Texts)
+        needs Alloc
+    {
+        into.reserve(self.live)
+        for i in 0..self.dense.len {
+            if !(self.dense[i] is Absent) { into.push(Digits((i + 1) as f64)) }
+        }
+        for e in self.entries {
+            match e.state {
+                Gone => {}
+                Whole => into.push(Digits(e.key as f64))
+                Word => {
+                    texts.keep(e.key as u32)
+                    into.push(Text(e.key as u32))
+                }
+            }
+        }
+    }
+    pub fn values(self, mut into: Vec<Cell>)
+        needs Alloc
+    {
+        for c in self.dense {
+            if !(c is Absent) { into.push(c) }
+        }
+        for e in self.entries {
+            if e.state != Gone { into.push(e.value) }
+        }
+    }
+}
+
+const FAR: usize = 1 << 62
+
+test "whole and written keys" {
+    expect whole_key(b"12") == Some(12) && whole_key(b"-7") == Some(-7) && whole_key(b"0") == Some(0)
+    expect whole_key(b"01").is_none && whole_key(b"-0").is_none && whole_key(b"-").is_none && whole_key(b"1a").is_none
+    var texts = Texts.new()
+    var t = Table {}
+    for k in [3, 1, 2, 100, -5] {
+        let at = t.place_whole(k)
+        t.put(at, Number(k as f64))
+    }
+    let at = t.place_word(mut texts, b"abc")
+    t.put(at, Number(7.0))
+    expect t.live == 6 && t.dense.len == 3
+    for k in [3, 1, 2, 100, -5] { expect t.get_whole(k) is Number(x) && x == k as f64 }
+    expect t.get_word(texts, b"abc") is Number(7.0) && t.get_word(texts, b"abd") is Absent
+    t.remove_whole(mut texts, 2)
+    t.remove_word(mut texts, b"abc")
+    expect t.live == 4 && t.get_whole(2) is Absent && t.get_word(texts, b"abc") is Absent
+    var keys: Vec<Cell> = []
+    t.keys(mut keys, mut texts)
+    expect keys.len == 4
+    for i in 0..5000 {
+        let at = t.place_word(mut texts, "k{i}".bytes())
+        t.put(at, Number(i as f64))
+    }
+    for i in 0..5000 { expect t.get_word(texts, "k{i}".bytes()) is Number(x) && x == i as f64 }
+    for i in 0..5000 { t.remove_word(mut texts, "k{i}".bytes()) }
+    expect t.live == 4
+}

@@ -1,0 +1,894 @@
+use tree.Relation
+use std.os.Standard
+use tree.Direction
+use tree.Statement
+use tree.Rule
+use tree.When
+use tree.Function
+use tree.Name
+use tree.Expr
+use tree.Arith
+use tree.Tree
+use lexer.{Lexer, Problem, SyntaxError, Token, unescape}
+use tree.{Arith, Builtin, Direction, Expr, Function, List, Name, Relation, Rule, Source, Statement, Tree, When}
+
+struct Parser {
+    lexer: Lexer
+    token: Token
+    line: u32
+    tree: Tree
+    locals: Vec<String>
+    in_function: bool
+    in_action: bool
+    loops: u32
+    no_greater: bool
+    no_in: bool
+    closed: bool
+}
+
+struct Mark {
+    at: usize
+    start: usize
+    line: u32
+    token: Token
+    token_line: u32
+}
+
+pub fn parse(source: [u8], strict: bool) -> Tree
+    needs Alloc
+    fails SyntaxError
+{
+    var p = Parser {
+        lexer: Lexer { source, extra: !strict }
+        token: Newline
+        line: 1
+        tree: Tree {}
+        locals: []
+        in_function: false
+        in_action: false
+        loops: 0
+        no_greater: false
+        no_in: false
+        closed: true
+    }
+    p.advance()?
+    p.program()?
+    for f in p.tree.functions {
+        if !f.defined { fail SyntaxError { line: f.line, problem: NotAFunction, from: 0, to: 0 } }
+    }
+    move p.tree
+}
+
+fn assigns(token: Token) -> Option<Option<Arith>> {
+    match token {
+        Set => Some(None)
+        PlusSet => Some(Some(Arith.Add))
+        MinusSet => Some(Some(Arith.Sub))
+        StarSet => Some(Some(Arith.Mul))
+        SlashSet => Some(Some(Arith.Div))
+        PercentSet => Some(Some(Arith.Rem))
+        PowerSet => Some(Some(Arith.Pow))
+        _ => None
+    }
+}
+
+impl Parser {
+    fn advance(mut self)
+        fails SyntaxError
+    {
+        self.token = self.lexer.next()?
+        self.line = self.lexer.line - if self.token is Newline { 1 } else { 0 }
+    }
+    fn mark(self) -> Mark {
+        Mark {
+            at: self.lexer.at,
+            start: self.lexer.start,
+            line: self.lexer.line,
+            token: self.token,
+            token_line: self.line
+        }
+    }
+    fn back_to(mut self, m: Mark) {
+        self.lexer.at = m.at
+        self.lexer.start = m.start
+        self.lexer.line = m.line
+        self.token = m.token
+        self.line = m.token_line
+    }
+    fn wrong(self, problem: Problem) -> SyntaxError {
+        SyntaxError {
+            line: self.line,
+            problem,
+            from: self.lexer.start as u32,
+            to: self.lexer.at as u32
+        }
+    }
+    fn eat(mut self, token: Token) -> bool
+        fails SyntaxError
+    {
+        if self.token != token { return false }
+        self.advance()?
+        true
+    }
+    fn need(mut self, token: Token)
+        fails SyntaxError
+    {
+        if self.token != token { fail self.wrong(Unexpected) }
+        self.advance()?
+    }
+    fn lines(mut self)
+        fails SyntaxError
+    {
+        while self.token is Newline { self.advance()? }
+    }
+    fn separators(mut self)
+        fails SyntaxError
+    {
+        while self.token is Newline || self.token is Semicolon { self.advance()? }
+    }
+    fn expr(mut self, e: Expr) -> u32
+        needs Alloc
+    {
+        let line = self.line
+        self.tree.expr(e, line)
+    }
+    fn word(self, from: u32, to: u32) -> str {
+        str.from_utf8(self.lexer.source[from as usize..to as usize]) else { "" }
+    }
+    fn text(mut self, from: u32, to: u32, in_pattern: bool) -> u32
+        needs Alloc
+    {
+        let raw = self.lexer.source[from as usize..to as usize]
+        let bytes = if in_pattern { raw.to_vec() } else { unescape(raw, false) }
+        self.tree.texts.push(move bytes)
+        self.tree.texts.len as u32 - 1
+    }
+    fn name(mut self, from: u32, to: u32) -> Name
+        needs Alloc
+    {
+        let word = self.word(from, to)
+        for i in 0..self.locals.len {
+            if self.locals[i] == word { return Name { id: i as u32, local: true } }
+        }
+        let name = word.to_string()
+        Name { id: self.tree.global(name), local: false }
+    }
+    fn function_named(mut self, from: u32, to: u32) -> u32
+        needs Alloc
+    {
+        let word = self.word(from, to)
+        let known = self.tree.functions.iter().position(|f| f.name == word)
+        if known is Some(id) { return id as u32 }
+        let line = self.line
+        self.tree.functions.push(Function {
+            name: word.to_string(),
+            parameters: [],
+            body: 0,
+            line,
+            defined: false
+        })
+        self.tree.functions.len as u32 - 1
+    }
+
+    fn program(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        loop {
+            self.separators()?
+            self.closed = true
+            match self.token {
+                Finish => return
+                Begin => {
+                    self.advance()?
+                    self.in_action = false
+                    let body = self.block()?
+                    self.tree.begin.push(body)
+                }
+                End => {
+                    self.advance()?
+                    self.in_action = false
+                    let body = self.block()?
+                    self.tree.end.push(body)
+                    self.tree.has_end = true
+                }
+                Function => self.function()?
+                _ => {
+                    self.in_action = true
+                    self.rule()?
+                }
+            }
+            let separated = self.token is Newline || self.token is Semicolon || self.token is Finish
+            if !separated && !self.closed { fail self.wrong(Unexpected) }
+        }
+    }
+    fn rule(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        var when: When = Always
+        if !(self.token is OpenBrace) {
+            let first = self.expression()?
+            when = First(first)
+            if self.eat(Comma)? {
+                self.lines()?
+                when = Between { first, last: self.expression()? }
+            }
+        }
+        let body = if self.token is OpenBrace { Some(self.block()?) } else { None }
+        self.closed = body.is_some()
+        self.tree.rules.push(Rule { when, body })
+    }
+    fn function(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        self.advance()?
+        let (from, to) = match self.token {
+            Name { from, to } | Called { from, to } => (from, to)
+            _ => fail self.wrong(Unexpected)
+        }
+        let id = self.function_named(from, to) as usize
+        if self.tree.functions[id].defined { fail self.wrong(TwiceAFunction) }
+        self.advance()?
+        self.need(Open)?
+        var parameters: Vec<String> = []
+        self.lines()?
+        while !(self.token is Close) {
+            match self.token {
+                Name { from, to } => parameters.push(self.word(from, to).to_string())
+                _ => fail self.wrong(Unexpected)
+            }
+            self.advance()?
+            self.lines()?
+            if !self.eat(Comma)? { break }
+            self.lines()?
+        }
+        self.need(Close)?
+        self.lines()?
+        self.tree.functions[id].parameters = parameters.clone()
+        self.tree.functions[id].defined = true
+        self.locals = move parameters
+        self.in_function = true
+        self.in_action = true
+        self.tree.owner = id as u32
+        let body = self.block()?
+        self.tree.owner = 0xffff_ffff
+        self.in_function = false
+        self.locals = []
+        self.tree.functions[id].body = body
+    }
+
+    fn block(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.need(OpenBrace)?
+        var items: Vec<u32> = []
+        self.separators()?
+        while !(self.token is CloseBrace) {
+            items.push(self.statement()?)
+            self.separators()?
+        }
+        self.advance()?
+        let list = self.tree.list_of(items)
+        self.tree.statement(Block(list))
+    }
+    fn ends(self) -> bool {
+        match self.token {
+            Newline | Semicolon | CloseBrace | Finish => true
+            _ => false
+        }
+    }
+    fn finish_simple(mut self)
+        fails SyntaxError
+    {
+        if !self.ends() { fail self.wrong(Unexpected) }
+        if self.token is Semicolon || self.token is Newline { self.advance()? }
+    }
+    fn body(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.lines()?
+        if self.eat(Semicolon)? { return self.tree.statement(Nothing) }
+        self.statement()?
+    }
+    fn loop_body(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.loops += 1
+        let body = self.body()?
+        self.loops -= 1
+        body
+    }
+    fn statement(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        match self.token {
+            OpenBrace => return self.block()?
+            If => {
+                self.advance()?
+                self.need(Open)?
+                let test = self.expression()?
+                self.need(Close)?
+                let yes = self.body()?
+                let before = self.mark()
+                self.separators()?
+                var no: Option<u32> = None
+                if self.eat(Else)? { no = Some(self.body()?) } else { self.back_to(before) }
+                return self.tree.statement(If { test, yes, no })
+            }
+            While => {
+                self.advance()?
+                self.need(Open)?
+                let test = self.expression()?
+                self.need(Close)?
+                if self.eat(Semicolon)? {
+                    let body = self.tree.statement(Nothing)
+                    return self.tree.statement(While { test, body })
+                }
+                let body = self.loop_body()?
+                return self.tree.statement(While { test, body })
+            }
+            Do => {
+                self.advance()?
+                let body = self.loop_body()?
+                self.separators()?
+                self.need(While)?
+                self.need(Open)?
+                let test = self.expression()?
+                self.need(Close)?
+                self.finish_simple()?
+                return self.tree.statement(Until { body, test })
+            }
+            For => return self.for_loop()?
+            Semicolon => {
+                self.advance()?
+                return self.tree.statement(Nothing)
+            }
+            _ => {}
+        }
+        let s = self.simple()?
+        self.finish_simple()?
+        self.tree.statement(s)
+    }
+    fn for_loop(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.advance()?
+        self.need(Open)?
+        let before = self.mark()
+        if self.token is Name { from, to } {
+            self.advance()?
+            if self.eat(In)? && self.token is Name { from: table_from, to: table_to } {
+                self.advance()?
+                if self.eat(Close)? {
+                    let name = self.name(from, to)
+                    let target = self.expr(Variable(name))
+                    let table = self.name(table_from, table_to)
+                    self.tree.tables.push((self.tree.owner, table))
+                    let body = self.loop_body()?
+                    return self.tree.statement(Each { target, table, body })
+                }
+            }
+            self.back_to(before)
+        }
+        let start = if self.token is Semicolon { Statement.Nothing } else { self.simple()? }
+        let start = self.tree.statement(start)
+        self.need(Semicolon)?
+        self.lines()?
+        let test = if self.token is Semicolon { None } else { Some(self.expression()?) }
+        self.need(Semicolon)?
+        self.lines()?
+        let step = if self.token is Close { Statement.Nothing } else { self.simple()? }
+        let step = self.tree.statement(step)
+        self.need(Close)?
+        if self.eat(Semicolon)? {
+            let body = self.tree.statement(Nothing)
+            return self.tree.statement(For { start, test, step, body })
+        }
+        let body = self.loop_body()?
+        self.tree.statement(For { start, test, step, body })
+    }
+    fn optional(mut self) -> Option<u32>
+        needs Alloc
+        fails SyntaxError
+    {
+        if self.ends() { return None }
+        Some(self.expression()?)
+    }
+    fn simple(mut self) -> Statement
+        needs Alloc
+        fails SyntaxError
+    {
+        match self.token {
+            Print | Printf => {
+                let formatted = self.token is Printf
+                self.advance()?
+                let (given, direction, to) = self.printed()?
+                if formatted && given.count == 0 { fail self.wrong(Unexpected) }
+                if formatted { Printf { given, direction, to } } else { Print { given, direction, to } }
+            }
+            Next | NextFile => {
+                if !self.in_action { fail self.wrong(NotInBegin) }
+                let whole = self.token is NextFile
+                self.advance()?
+                if whole { NextFile } else { Next }
+            }
+            Exit => {
+                self.advance()?
+                Exit(self.optional()?)
+            }
+            Return => {
+                if !self.in_function { fail self.wrong(OutsideFunction) }
+                self.advance()?
+                Return(self.optional()?)
+            }
+            Break | Continue => {
+                if self.loops == 0 { fail self.wrong(OutsideLoop) }
+                let ends = self.token is Break
+                self.advance()?
+                if ends { Break } else { Continue }
+            }
+            Delete => {
+                self.advance()?
+                let grouped = self.eat(Open)?
+                let Name { from, to } = self.token else { fail self.wrong(Unexpected) }
+                let table = self.name(from, to)
+                self.tree.tables.push((self.tree.owner, table))
+                self.advance()?
+                let deleted = if self.eat(OpenBracket)? {
+                    Statement.Delete { table, keys: self.keys()? }
+                } else {
+                    DeleteAll(table)
+                }
+                if grouped { self.need(Close)? }
+                deleted
+            }
+            _ => Evaluate(self.expression()?)
+        }
+    }
+    fn printed(mut self) -> (List, Direction, u32)
+        needs Alloc
+        fails SyntaxError
+    {
+        var given = List {}
+        let outer = self.no_greater
+        self.no_greater = true
+        if !(self.ends() || self.token is Greater || self.token is Append || self.token is Pipe) {
+            var items: Vec<u32> = [self.expression_or_list()?]
+            while self.eat(Comma)? {
+                self.lines()?
+                items.push(self.expression()?)
+            }
+            given = if items.len == 1 && self.tree.exprs[items[0] as usize] is Many(list) {
+                list
+            } else {
+                self.tree.list_of(items)
+            }
+        }
+        let direction = match self.token {
+            Greater => Direction.Write
+            Append => Direction.Append
+            Pipe => Direction.Pipe
+            _ => Direction.Standard
+        }
+        var to = 0u32
+        if direction != Direction.Standard {
+            self.advance()?
+            to = self.joined()?
+        }
+        self.no_greater = outer
+        (given, direction, to)
+    }
+    fn keys(mut self) -> List
+        needs Alloc
+        fails SyntaxError
+    {
+        let greater = self.no_greater
+        let without_in = self.no_in
+        self.no_greater = false
+        self.no_in = false
+        var items: Vec<u32> = [self.expression()?]
+        while self.eat(Comma)? {
+            self.lines()?
+            items.push(self.expression()?)
+        }
+        self.no_greater = greater
+        self.no_in = without_in
+        self.need(CloseBracket)?
+        self.tree.list_of(items)
+    }
+
+    fn expression_or_list(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.choice(true)?
+    }
+    fn expression(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.choice(false)?
+    }
+    fn choice(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let test = self.either(list)?
+        if !self.eat(Question)? { return test }
+        self.lines()?
+        let yes = self.choice(false)?
+        self.lines()?
+        self.need(Colon)?
+        self.lines()?
+        let no = self.choice(false)?
+        self.expr(Choose { test, yes, no })
+    }
+    fn either(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var a = self.both(list)?
+        while self.eat(Either)? {
+            self.lines()?
+            let b = self.both(false)?
+            a = self.expr(Expr.Either { a, b })
+        }
+        a
+    }
+    fn both(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var a = self.contained(list)?
+        while self.eat(Both)? {
+            self.lines()?
+            let b = self.contained(false)?
+            a = self.expr(Expr.Both { a, b })
+        }
+        a
+    }
+    fn contained(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var a = self.matched(list)?
+        while self.token is In && !self.no_in {
+            self.advance()?
+            let Name { from, to } = self.token else { fail self.wrong(Unexpected) }
+            let table = self.name(from, to)
+            self.advance()?
+            let keys = match self.tree.exprs[a as usize] {
+                Many(keys) => keys
+                _ => self.tree.list_of([a])
+            }
+            a = self.expr(Contains { table, keys })
+        }
+        a
+    }
+    fn matched(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var a = self.compared(list)?
+        while self.token is Tilde || self.token is NotTilde {
+            let negated = self.token is NotTilde
+            self.advance()?
+            let b = self.compared(false)?
+            a = self.expr(Matches { a, b, negated })
+        }
+        a
+    }
+    fn compared(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let a = self.joined_or_list(list)?
+        let how = match self.token {
+            Less => Relation.Less
+            AtMost => Relation.AtMost
+            Equal => Same
+            NotEqual => Differs
+            Greater if !self.no_greater => More
+            AtLeast => Relation.AtLeast
+            _ => return a
+        }
+        self.advance()?
+        let b = self.joined()?
+        self.expr(Compare { a, b, how })
+    }
+    fn starts_operand(self) -> bool {
+        match self.token {
+            Number(_) | Text { .. } | Name { .. } | Called { .. } | Own(_) => true
+            Dollar | Not | Open | Minus | Plus | Up | Down => true
+            _ => false
+        }
+    }
+    fn joined(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.joined_or_list(false)?
+    }
+    fn joined_or_list(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var a = self.sum(list)?
+        loop {
+            if self.token is Pipe {
+                let before = self.mark()
+                self.advance()?
+                if !self.eat(Getline)? {
+                    self.back_to(before)
+                    return a
+                }
+                let target = self.optional_target()?
+                a = self.expr(Expr.Getline { source: Command(a), target })
+                continue
+            }
+            if !self.starts_operand() { return a }
+            if self.tree.exprs[a as usize] is Many(_) { return a }
+            let b = self.sum(false)?
+            a = self.expr(Join { a, b })
+        }
+    }
+    fn sum(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var a = self.product(list)?
+        loop {
+            let how = match self.token {
+                Plus => Arith.Add
+                Minus => Arith.Sub
+                _ => return a
+            }
+            self.advance()?
+            let b = self.product(false)?
+            a = self.expr(Binary { a, b, how })
+        }
+    }
+    fn product(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var a = self.unary(list)?
+        loop {
+            let how = match self.token {
+                Star => Arith.Mul
+                Slash => Arith.Div
+                Percent => Arith.Rem
+                _ => return a
+            }
+            self.advance()?
+            let b = self.unary(false)?
+            a = self.expr(Binary { a, b, how })
+        }
+    }
+    fn unary(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        match self.token {
+            Not => {
+                self.advance()?
+                let a = self.unary(false)?
+                self.expr(Expr.Not(a))
+            }
+            Minus => {
+                self.advance()?
+                let a = self.unary(false)?
+                self.expr(Expr.Minus(a))
+            }
+            Plus => {
+                self.advance()?
+                let a = self.unary(false)?
+                self.expr(Expr.Plus(a))
+            }
+            _ => self.power(list)?
+        }
+    }
+    fn power(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let a = self.operand(list)?
+        if !(self.token is Power) { return a }
+        self.advance()?
+        let b = match self.token {
+            Minus | Plus | Not => self.unary(false)?
+            _ => self.power(false)?
+        }
+        self.expr(Binary { a, b, how: Arith.Pow })
+    }
+    fn is_target(self, e: u32) -> bool {
+        match self.tree.exprs[e as usize] {
+            Variable(_) | Field(_) | Element { .. } => true
+            _ => false
+        }
+    }
+    fn operand(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let a = self.primary(list)?
+        if !self.is_target(a) { return a }
+        if self.token is Up || self.token is Down {
+            let up = self.token is Up
+            self.advance()?
+            return self.expr(Step { target: a, up, after: true })
+        }
+        let Some(how) = assigns(self.token) else { return a }
+        self.advance()?
+        self.lines()?
+        let value = self.choice(false)?
+        match how {
+            None => self.expr(Assign { target: a, value })
+            Some(how) => self.expr(Change { target: a, value, how })
+        }
+    }
+    fn optional_target(mut self) -> Option<u32>
+        needs Alloc
+        fails SyntaxError
+    {
+        match self.token {
+            Name { .. } | Dollar => Some(self.primary(false)?)
+            _ => None
+        }
+    }
+    fn given(mut self) -> List
+        needs Alloc
+        fails SyntaxError
+    {
+        let greater = self.no_greater
+        let without_in = self.no_in
+        self.no_greater = false
+        self.no_in = false
+        self.need(Open)?
+        self.lines()?
+        var items: Vec<u32> = []
+        while !(self.token is Close) {
+            items.push(self.expression()?)
+            self.lines()?
+            if !self.eat(Comma)? { break }
+            self.lines()?
+        }
+        self.no_greater = greater
+        self.no_in = without_in
+        self.need(Close)?
+        self.tree.list_of(items)
+    }
+    fn group(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let greater = self.no_greater
+        let without_in = self.no_in
+        self.no_greater = false
+        self.no_in = false
+        self.advance()?
+        self.lines()?
+        let first = self.expression()?
+        self.lines()?
+        if !(self.token is Comma) {
+            self.no_greater = greater
+            self.no_in = without_in
+            self.need(Close)?
+            return self.expr(Group(first))
+        }
+        var items: Vec<u32> = [first]
+        while self.eat(Comma)? {
+            self.lines()?
+            items.push(self.expression()?)
+            self.lines()?
+        }
+        self.no_greater = greater
+        self.no_in = without_in
+        self.need(Close)?
+        if !(self.token is In) && !list { fail self.wrong(Unexpected) }
+        let list = self.tree.list_of(items)
+        self.expr(Many(list))
+    }
+    fn primary(mut self, list: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        match self.token {
+            Number(x) => {
+                self.advance()?
+                self.expr(Expr.Number(x))
+            }
+            Text { from, to } => {
+                let text = self.text(from, to, false)
+                self.advance()?
+                self.expr(Expr.Text(text))
+            }
+            Slash | SlashSet => {
+                let (from, to) = self.lexer.pattern()?
+                let text = self.text(from, to, true)
+                self.advance()?
+                self.expr(Pattern(text))
+            }
+            Open => self.group(list)?
+            Dollar => {
+                self.advance()?
+                let index = match self.token {
+                    Up | Down => {
+                        let up = self.token is Up
+                        self.advance()?
+                        let target = self.primary(false)?
+                        if !self.is_target(target) { fail self.wrong(NotATarget) }
+                        self.expr(Step { target, up, after: false })
+                    }
+                    Minus => {
+                        self.advance()?
+                        let a = self.primary(false)?
+                        self.expr(Expr.Minus(a))
+                    }
+                    Plus => {
+                        self.advance()?
+                        let a = self.primary(false)?
+                        self.expr(Expr.Plus(a))
+                    }
+                    Not => {
+                        self.advance()?
+                        let a = self.primary(false)?
+                        self.expr(Expr.Not(a))
+                    }
+                    _ => self.primary(false)?
+                }
+                self.expr(Field(index))
+            }
+            Up | Down => {
+                let up = self.token is Up
+                self.advance()?
+                let target = self.primary(false)?
+                if !self.is_target(target) { fail self.wrong(NotATarget) }
+                self.expr(Step { target, up, after: false })
+            }
+            Name { from, to } => {
+                let name = self.name(from, to)
+                self.advance()?
+                if self.eat(OpenBracket)? {
+                    let keys = self.keys()?
+                    return self.expr(Element { table: name, keys })
+                }
+                self.expr(Variable(name))
+            }
+            Called { from, to } => {
+                let function = self.function_named(from, to)
+                self.advance()?
+                let given = self.given()?
+                self.expr(Call { function, given })
+            }
+            Own(which) => {
+                self.advance()?
+                if which == Length && !(self.token is Open) {
+                    let given = List {}
+                    return self.expr(Expr.Own { which, given })
+                }
+                let given = self.given()?
+                self.expr(Expr.Own { which, given })
+            }
+            Getline => {
+                self.advance()?
+                let target = self.optional_target()?
+                if self.token is Less {
+                    self.advance()?
+                    let from = self.primary(false)?
+                    return self.expr(Expr.Getline { source: File(from), target })
+                }
+                self.expr(Expr.Getline { source: Main, target })
+            }
+            Minus | Plus | Not => self.unary(false)?
+            _ => fail self.wrong(Unexpected)
+        }
+    }
+}

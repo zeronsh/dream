@@ -1,0 +1,391 @@
+use patterns.Patterns
+use std.os.{Child, ChildId, Ending, File, Files, IoError, Mode}
+use tree.Direction
+
+const BLOCK: usize = 65536
+const STDERR: usize = 1
+pub const STDOUT: usize = 0xffff_ffff
+const LARGEST: usize = 0xffff_0000
+
+pub enum Records {
+    Lines
+    Byte(u8)
+    Paragraphs
+    Pattern(u32)
+}
+
+pub struct Input {
+    name: Vec<u8>
+    command: bool
+    place: usize
+    child: Option<ChildId>
+    buffer: Vec<u8>
+    at: usize
+    filled: usize
+    done: bool
+    from: usize
+    to: usize
+    ended: usize
+}
+
+pub struct Output {
+    name: Vec<u8>
+    direction: Direction
+    place: usize
+    child: Option<ChildId>
+    buffer: Vec<u8>
+    failed: bool
+}
+
+pub linear struct Streams {
+    files: Files
+    inputs: Vec<Input>
+    outputs: Vec<Output>
+    out: Vec<u8>
+    out_failed: bool
+}
+
+pub fn new_input(name: [u8], command: bool, place: usize, move child: Option<ChildId>) -> Input
+    needs Alloc
+{
+    Input {
+        name: name.to_vec(), command, place, child: move child, buffer: [], at: 0, filled: 0, done: place == usize.MAX,
+        from: 0, to: 0, ended: 0
+    }
+}
+
+fn path_of(name: [u8]) -> str
+    fails IoError
+{
+    str.from_utf8(name) else { fail BadPath }
+}
+
+pub fn finish_file(move file: Option<File>)
+    needs Fs
+{
+    match move file {
+        Some(file) => Fs.close(move file)
+        None => {}
+    }
+}
+
+pub fn status_of(ending: Ending) -> f64 {
+    match ending {
+        Code(code) => code as f64
+        Signal(number) => (256 + number) as f64
+    }
+}
+
+fn ended(id: ChildId) -> f64
+    needs Proc
+{
+    match try Proc.wait(id) {
+        Ok(ending) => status_of(ending)
+        Err(_) => -1.0
+    }
+}
+
+impl Input {
+    fn fill(mut self, files: Files) -> bool
+        needs Alloc, Fs
+        fails IoError
+    {
+        if self.done { return false }
+        if self.at > 0 {
+            self.buffer.copy_within(self.at, self.filled - self.at, 0)
+            self.filled -= self.at
+            self.at = 0
+        }
+        if self.buffer.len - self.filled < BLOCK {
+            if self.buffer.len > LARGEST / 2 { fail NoSpace }
+            self.buffer.resize(max(self.buffer.len * 2, BLOCK * 2), 0)
+        }
+        let n = Fs.read(files.at(self.place), mut self.buffer[self.filled..])?
+        self.filled += n
+        if n == 0 { self.done = true }
+        n > 0
+    }
+    @inline
+    pub fn next(mut self, files: Files, how: Records, mut patterns: Patterns) -> bool
+        needs Alloc, Fs
+        fails IoError
+    {
+        match how {
+            Lines => self.next_until(files, b'\n')?
+            Byte(b) => self.next_until(files, b)?
+            Paragraphs => self.next_paragraph(files)?
+            Pattern(which) => self.next_match(files, which, mut patterns)?
+        }
+    }
+    @inline
+    fn next_until(mut self, files: Files, by: u8) -> bool
+        needs Alloc, Fs
+        fails IoError
+    {
+        if self.buffer[self.at..self.filled].find(by) is Some(n) {
+            self.from = self.at
+            self.to = self.at + n
+            self.ended = self.to + 1
+            self.at = self.ended
+            return true
+        }
+        self.next_far(files, by)?
+    }
+    @noinline
+    fn next_far(mut self, files: Files, by: u8) -> bool
+        needs Alloc, Fs
+        fails IoError
+    {
+        loop {
+            let seen = self.filled - self.at
+            if !self.fill(files)? {
+                if self.filled == self.at { return false }
+                self.from = self.at
+                self.to = self.filled
+                self.ended = self.filled
+                self.at = self.filled
+                return true
+            }
+            if self.buffer[seen..self.filled].find(by) is Some(n) {
+                self.from = 0
+                self.to = seen + n
+                self.ended = self.to + 1
+                self.at = self.ended
+                return true
+            }
+        }
+    }
+    fn next_paragraph(mut self, files: Files) -> bool
+        needs Alloc, Fs
+        fails IoError
+    {
+        loop {
+            while self.at < self.filled && self.buffer[self.at] == b'\n' { self.at += 1 }
+            if self.at < self.filled { break }
+            if !self.fill(files)? { return false }
+        }
+        var i = 0usize
+        loop {
+            let held = self.buffer[self.at..self.filled]
+            while i < held.len {
+                let n = held[i..].find(b'\n') else {
+                    i = held.len
+                    break
+                }
+                i += n
+                if i + 1 >= held.len { break }
+                if held[i + 1] == b'\n' {
+                    var end = i + 2
+                    while end < held.len && held[end] == b'\n' { end += 1 }
+                    if end == held.len && !self.done { break }
+                    self.from = self.at
+                    self.to = self.at + i
+                    self.ended = self.at + end
+                    self.at = self.ended
+                    return true
+                }
+                i += 1
+            }
+            if !self.fill(files)? {
+                self.from = self.at
+                self.ended = self.filled
+                self.to = self.filled
+                while self.to > self.from && self.buffer[self.to - 1] == b'\n' { self.to -= 1 }
+                self.at = self.filled
+                return true
+            }
+        }
+    }
+    fn next_match(mut self, files: Files, which: u32, mut patterns: Patterns) -> bool
+        needs Alloc, Fs
+        fails IoError
+    {
+        if self.at == self.filled && !self.fill(files)? { return false }
+        loop {
+            let held = self.buffer[self.at..self.filled]
+            var search = 0usize
+            var found = patterns.find(which, held, 0)
+            while found is Some((a, b)) && a == b && b < held.len {
+                search = b + 1
+                found = patterns.find(which, held, search)
+            }
+            if found is Some((a, b)) && a < b && (b < held.len || self.done) {
+                self.from = self.at
+                self.to = self.at + a
+                self.ended = self.at + b
+                self.at = self.ended
+                return true
+            }
+            if !self.fill(files)? {
+                if found is Some((a, b)) && a < b { continue }
+                self.from = self.at
+                self.to = self.filled
+                self.ended = self.filled
+                if self.to > self.from && self.buffer[self.to - 1] == b'\n' { self.to -= 1 }
+                self.at = self.filled
+                return true
+            }
+        }
+    }
+}
+
+impl Streams {
+    pub fn new() -> Streams
+        needs Alloc, Fs
+        fails IoError
+    {
+        var streams = Streams { files: Files {}, inputs: [], outputs: [], out: Vec.with_capacity(BLOCK * 2), out_failed: false }
+        streams.start() catch {
+            e => {
+                let Streams { files, .. } = move streams
+                files.close()
+                fail e
+            }
+        }
+        streams
+    }
+    fn start(mut self)
+        needs Alloc, Fs
+        fails IoError
+    {
+        self.files.keep(Fs.standard(Output)?)
+        self.files.keep(Fs.standard(Errors)?)
+    }
+    @noinline
+    pub fn flush_out(mut self)
+        needs Fs
+    {
+        if self.out.len > 0 && !self.out_failed {
+            Fs.write_all(self.files.at(0), self.out) else { self.out_failed = true }
+        }
+        self.out.clear()
+    }
+    @inline
+    pub fn settle(mut self)
+        needs Fs
+    {
+        if self.out.len >= BLOCK { self.flush_out() }
+    }
+    pub fn flush_output(mut self, i: usize)
+        needs Fs
+    {
+        if self.outputs[i].buffer.len > 0 && !self.outputs[i].failed {
+            Fs.write_all(self.files.at(self.outputs[i].place), self.outputs[i].buffer) else { self.outputs[i].failed = true }
+        }
+        self.outputs[i].buffer.clear()
+    }
+    pub fn flush_all(mut self)
+        needs Fs
+    {
+        self.flush_out()
+        for i in 0..self.outputs.len { self.flush_output(i) }
+    }
+    pub fn output(mut self, name: [u8], direction: Direction) -> usize
+        needs Alloc, Fs, Proc
+        fails IoError
+    {
+        let piped = direction == Direction.Pipe
+        if !piped && name == b"/dev/stdout" { return STDOUT }
+        for i in 0..self.outputs.len {
+            if (self.outputs[i].direction == Direction.Pipe) == piped && self.outputs[i].name.as_slice() == name { return i }
+        }
+        var child: Option<ChildId> = None
+        let place = if piped {
+            self.flush_all()
+            let Child { id, input, out } = Proc.start(["/bin/sh", "-c", path_of(name)?], Piped, Shared)?
+            finish_file(move out)
+            child = Some(move id)
+            match move input {
+                Some(file) => self.files.keep(move file)
+                None => fail NotFound
+            }
+        } else {
+            let mode = if direction == Direction.Append { Mode.Append } else { Mode.Write }
+            if name == b"/dev/stderr" { STDERR } else { self.files.keep(Fs.open(path_of(name)?, mode)?) }
+        }
+        self.outputs.push(Output { name: name.to_vec(), direction, place, child: move child, buffer: [], failed: false })
+        self.outputs.len - 1
+    }
+    pub fn open_input(mut self, name: [u8]) -> usize
+        needs Alloc, Fs
+        fails IoError
+    {
+        let file = if name == b"-" || name == b"/dev/stdin" { Fs.standard(Input)? } else { Fs.open(path_of(name)?)? }
+        self.files.keep(move file)
+    }
+    pub fn input(mut self, name: [u8], command: bool) -> usize
+        needs Alloc, Fs, Proc
+        fails IoError
+    {
+        for i in 0..self.inputs.len {
+            if self.inputs[i].command == command && self.inputs[i].name.as_slice() == name { return i }
+        }
+        var child: Option<ChildId> = None
+        let place = if command {
+            self.flush_all()
+            let Child { id, input, out } = Proc.start(["/bin/sh", "-c", path_of(name)?], Shared, Piped)?
+            finish_file(move input)
+            child = Some(move id)
+            match move out {
+                Some(file) => self.files.keep(move file)
+                None => fail NotFound
+            }
+        } else {
+            self.open_input(name)?
+        }
+        self.inputs.push(new_input(name, command, place, move child))
+        self.inputs.len - 1
+    }
+    pub fn release(mut self, place: usize)
+        needs Fs
+    {
+        if place != usize.MAX { finish_file(self.files.take(place)) }
+    }
+    fn end_output(mut self, i: usize) -> f64
+        needs Fs, Proc
+    {
+        self.flush_output(i)
+        let o = self.outputs.remove(i)
+        if o.place != STDERR { self.release(o.place) }
+        if o.child is Some(id) {
+            self.flush_out()
+            return ended(id)
+        }
+        if o.failed { -1.0 } else { 0.0 }
+    }
+    pub fn close(mut self, name: [u8]) -> f64
+        needs Fs, Proc
+    {
+        var status = -1.0
+        var i = 0usize
+        while i < self.outputs.len {
+            if self.outputs[i].name.as_slice() == name { status = self.end_output(i) } else { i += 1 }
+        }
+        i = 0
+        while i < self.inputs.len {
+            if self.inputs[i].name.as_slice() != name {
+                i += 1
+                continue
+            }
+            let input = self.inputs.remove(i)
+            self.release(input.place)
+            status = if input.child is Some(id) { ended(id) } else { 0.0 }
+        }
+        status
+    }
+    pub fn end(move self) -> bool
+        needs Fs, Proc
+    {
+        var s = move self
+        s.flush_out()
+        while s.outputs.len > 0 { s.end_output(0) }
+        while s.inputs.len > 0 {
+            let input = s.inputs.remove(0)
+            s.release(input.place)
+            if input.child is Some(id) { ended(id) }
+        }
+        let Streams { files, out_failed, .. } = move s
+        files.close()
+        !out_failed
+    }
+}
