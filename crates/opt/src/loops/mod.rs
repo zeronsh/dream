@@ -1,5 +1,6 @@
 pub mod alias;
 pub mod canon;
+pub mod checks;
 pub mod edit;
 pub mod licm;
 pub mod poly;

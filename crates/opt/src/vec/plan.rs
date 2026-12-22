@@ -1,0 +1,1018 @@
+use super::cost;
+use crate::loops::alias::*;
+use crate::loops::checks::*;
+use crate::loops::poly::*;
+use crate::loops::scev::*;
+use dream_base::{FxHashMap, FxHashSet};
+use dream_ir::cfg::LoopId;
+use dream_ir::*;
+
+pub const VBYTES: u32 = 32;
+pub const TRIP_CLAMP: u64 = 1 << 31;
+pub const WIDE_BITS: u32 = 36;
+pub const WIDE_TRIP: u64 = 1 << 26;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CountSrc {
+    Cond(Value, bool),
+    Edge(Block, u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Overflow {
+    Impossible,
+    Bounded,
+    Magnitude,
+    AbsSum,
+}
+
+#[derive(Clone, Debug)]
+pub struct Red {
+    pub param: Value,
+    pub index: usize,
+    pub next: Value,
+    pub start: Value,
+    pub op: RedOp,
+    pub signed: bool,
+    pub count: Option<CountSrc>,
+    pub overflow: Overflow,
+    pub chain: Vec<Value>,
+    pub terms: Vec<(Value, bool)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Header {
+    Iv(Poly),
+    Red(usize),
+    Rec(Value),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Uniform,
+    Consecutive,
+    Reverse,
+    Strided { factor: u32, member: u32, group: u32 },
+    Gather,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MemOp {
+    pub inst: InstId,
+    pub block: Block,
+    pub ptr: Value,
+    pub off: i32,
+    pub mem: Mem,
+    pub ty: Type,
+    pub store: Option<Value>,
+    pub shape: Shape,
+    pub base: Poly,
+    pub stride: i64,
+    pub loc: Loc,
+    pub order: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Span32 {
+    pub base: Poly,
+    pub lo: i64,
+    pub hi: i64,
+    pub stride: i64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Bail {
+    pub block: Block,
+    pub cond: Value,
+    pub when: bool,
+}
+
+pub struct Plan {
+    pub l: LoopId,
+    pub shape: LoopShape,
+    pub blocks: Vec<Block>,
+    pub trip: Trip,
+    pub latch_exit: Option<Block>,
+    pub vf: u32,
+    pub headers: Vec<Header>,
+    pub reds: Vec<Red>,
+    pub mem: FxHashMap<InstId, MemOp>,
+    pub stores: Vec<InstId>,
+    pub limits: Vec<Trip>,
+    pub clamp: Option<u64>,
+    pub start_checks: Vec<(Value, bool)>,
+    pub conflicts: Vec<(Span32, Span32)>,
+    pub bails: Vec<Bail>,
+    pub flagged: Vec<InstId>,
+    pub deferred: bool,
+    pub leave_one: bool,
+    pub minmax: FxHashMap<Value, (BinOp, Value, Value)>,
+    pub cond_of: FxHashMap<(Block, Block), ()>,
+    pub need: FxHashSet<Value>,
+    pub polys: FxHashMap<Value, (Poly, Poly)>,
+    pub live_out: Vec<(usize, LiveOut)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum LiveOut {
+    Invariant(Value),
+    Reduced(usize),
+    Affine(Poly, i64),
+    Last(Value),
+}
+
+pub struct Planner<'a, 'b> {
+    pub s: &'b mut Scev<'a>,
+    pub alias: &'b Alias<'a>,
+    pub l: LoopId,
+    pub users: FxHashMap<Value, Vec<User>>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum User {
+    Inst(InstId),
+    Cond(Block),
+    Arg(Block, Block, u32),
+}
+
+macro_rules! no {
+    ($($t:tt)*) => {{
+        if std::env::var_os("DREAM_VEC_DEBUG").is_some() { eprintln!("not vectorized: {}", format!($($t)*)); }
+        return None;
+    }};
+}
+
+impl<'a> Planner<'a, '_> {
+    fn f(&self) -> &'a Function {
+        self.s.f
+    }
+    fn inside(&self, v: Value) -> bool {
+        self.s.n.defined_in(self.l, v)
+    }
+    fn collect_users(&mut self, blocks: &[Block]) {
+        let f = self.f();
+        for &b in blocks {
+            for &i in &f.blocks[b].insts {
+                f.operands(&f.insts[i].op, |v| {
+                    if self.s.n.defined_in(self.l, v) {
+                        let u = self.users.entry(v).or_default();
+                        if u.last() != Some(&User::Inst(i)) {
+                            u.push(User::Inst(i));
+                        }
+                    }
+                });
+            }
+            if let Term::Br { cond, .. } = f.blocks[b].term {
+                self.users.entry(cond).or_default().push(User::Cond(b));
+            }
+            f.successors(b, |t| {
+                for (k, v) in f.vals[t.args].iter().enumerate() {
+                    if self.s.n.defined_in(self.l, *v) {
+                        self.users.entry(*v).or_default().push(User::Arg(b, t.block, k as u32));
+                    }
+                }
+            });
+        }
+    }
+
+    pub fn plan(&mut self) -> Option<Plan> {
+        let f = self.f();
+        let shape = self.s.n.shape[self.l].clone()?;
+        let blocks = self.s.n.loops.loops[self.l].blocks.clone();
+        if !shape.innermost || blocks.len() > 32 {
+            return None;
+        }
+        let total: usize = blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
+        if total > 400 {
+            no!("too large");
+        }
+        for &b in &blocks {
+            if !matches!(f.blocks[b].term, Term::Jump(_) | Term::Br { .. }) {
+                no!("control flow in {b}");
+            }
+        }
+        self.collect_users(&blocks);
+        let mut counted: Option<(Block, Trip)> = None;
+        for &(b, _) in &shape.exits {
+            if let Some(t) = self.s.exit_trip(self.l, b)
+                && counted.as_ref().is_none_or(|c| c.0 != shape.latch)
+            {
+                counted = Some((b, t));
+            }
+        }
+        let Some((counted, trip)) = counted else { no!("uncountable loop at {}", shape.header) };
+        if trip.known.is_some_and(|k| k < 4) {
+            no!("trip count {:?}", trip.known);
+        }
+        let latch_exit = (counted == shape.latch).then(|| shape.exits.iter().find(|x| x.0 == counted).unwrap().1);
+        let mut p = Plan {
+            l: self.l,
+            shape: shape.clone(),
+            blocks: blocks.clone(),
+            trip,
+            latch_exit,
+            vf: 0,
+            headers: vec![],
+            reds: vec![],
+            mem: FxHashMap::default(),
+            stores: vec![],
+            limits: vec![],
+            clamp: None,
+            start_checks: vec![],
+            conflicts: vec![],
+            bails: vec![],
+            flagged: vec![],
+            deferred: false,
+            leave_one: latch_exit.is_none(),
+            minmax: FxHashMap::default(),
+            cond_of: FxHashMap::default(),
+            need: FxHashSet::default(),
+            polys: FxHashMap::default(),
+            live_out: vec![],
+        };
+        for &(b, e) in &shape.exits {
+            if b == counted {
+                continue;
+            }
+            let Term::Br { cond, then, els, .. } = f.blocks[b].term else { no!("exit without a branch") };
+            if then.block == els.block {
+                no!("degenerate branch");
+            }
+            p.bails.push(Bail { block: b, cond, when: then.block == e });
+        }
+        self.find_minmax(&mut p);
+        self.headers(&mut p)?;
+        self.memory(&mut p)?;
+        self.traps(&mut p)?;
+        self.live_outs(&mut p);
+        self.demand(&mut p)?;
+        self.recurrences(&p)?;
+        let max_vf = self.dependences(&mut p)?;
+        let speculative = p.bails.len() + if p.deferred { 0 } else { p.flagged.len() };
+        if speculative > 0 {
+            let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none() && m.shape != Shape::Uniform).copied().collect();
+            for m in loads {
+                if !self.speculable(&p, &m) {
+                    no!("load {} may not be speculated past an early exit", f.insts[m.inst].first);
+                }
+            }
+        }
+        p.vf = cost::choose(self, &p, max_vf)?;
+        Some(p)
+    }
+
+    fn find_minmax(&mut self, p: &mut Plan) {
+        let f = self.f();
+        for &b in &p.blocks {
+            for &i in &f.blocks[b].insts {
+                if let Inst::Select(c, x, y) = f.insts[i].op
+                    && let Some(op) = minmax_of(f, c, x, y)
+                {
+                    p.minmax.insert(f.insts[i].first, (op, x, y));
+                }
+            }
+            let preds = &self.s.n.cfg.preds[b];
+            if b == p.shape.header || preds.len() != 2 || preds[0] == preds[1] {
+                continue;
+            }
+            let d = self.s.n.cfg.idom[b];
+            let Term::Br { cond, then, els, .. } = f.blocks[d].term else { continue };
+            let side = |q: Block| if q == d { if then.block == b { Some(true) } else { Some(false) } } else if self.s.n.cfg.preds[q] == [d] { Some(then.block == q) } else { None };
+            let (Some(s0), Some(s1)) = (side(preds[0]), side(preds[1])) else { continue };
+            if s0 == s1 || then.block == els.block {
+                continue;
+            }
+            for k in 0..f.blocks[b].params.len() {
+                let (a0, a1) = (edge_args(f, preds[0], b)[k], edge_args(f, preds[1], b)[k]);
+                let (x, y) = if s0 { (a0, a1) } else { (a1, a0) };
+                if let Some(op) = minmax_of(f, cond, x, y) {
+                    p.minmax.insert(f.blocks[b].params[k], (op, x, y));
+                }
+            }
+        }
+    }
+
+    fn headers(&mut self, p: &mut Plan) -> Option<()> {
+        let f = self.f();
+        let h = p.shape.header;
+        for k in 0..f.blocks[h].params.len() {
+            let v = f.blocks[h].params[k];
+            let start = edge_args(f, p.shape.pre, h)[k];
+            let next = edge_args(f, p.shape.latch, h)[k];
+            let ty = f.ty(v);
+            if ty.is_vector() || ty == Type::B1 {
+                no!("header parameter {v} of type {ty}");
+            }
+            let poly = self.s.poly(v);
+            if !ty.is_float()
+                && let Some((rest, step)) = poly.split_iter(self.l)
+                && self.s.n.invariant(self.l, &rest)
+                && poly != Poly::atom(FacKind::Val(v))
+            {
+                p.headers.push(Header::Iv(step));
+                continue;
+            }
+            if let Some(r) = self.reduction(p, v, next, start, k) {
+                p.headers.push(Header::Red(p.reds.len()));
+                p.reds.push(r);
+                continue;
+            }
+            if !self.inside(next) || next == v {
+                no!("header parameter {v}");
+            }
+            p.headers.push(Header::Rec(next));
+        }
+        Some(())
+    }
+
+    fn reduction(&mut self, p: &mut Plan, v: Value, next: Value, start: Value, index: usize) -> Option<Red> {
+        let f = self.f();
+        let ty = f.ty(v);
+        if !ty.is_int() || next == v {
+            return None;
+        }
+        let mut set: FxHashSet<Value> = FxHashSet::default();
+        set.insert(v);
+        let mut chain = vec![v];
+        let mut terms: Vec<(Value, bool)> = vec![];
+        let mut kind: Option<RedOp> = None;
+        let mut ck: Option<CkOp> = None;
+        let agree = |k: RedOp, kind: &mut Option<RedOp>| {
+            if kind.is_none() {
+                *kind = Some(k);
+            }
+            *kind == Some(k)
+        };
+        for &b in &p.blocks {
+            if b != p.shape.header {
+                for (k, &q) in f.blocks[b].params.iter().enumerate() {
+                    let args: Vec<Value> = self.s.n.cfg.preds[b].iter().map(|x| edge_args(f, *x, b)[k]).collect();
+                    let hits = args.iter().filter(|a| set.contains(a)).count();
+                    if hits == 0 {
+                        continue;
+                    }
+                    if hits != args.len() {
+                        let &(op, x, y) = p.minmax.get(&q)?;
+                        if set.contains(&x) && set.contains(&y) || !agree(red_of(op)?, &mut kind) {
+                            return None;
+                        }
+                        terms.push((if set.contains(&x) { y } else { x }, false));
+                    }
+                    set.insert(q);
+                    chain.push(q);
+                }
+            }
+            for &i in &f.blocks[b].insts {
+                let op = f.insts[i].op;
+                let r = f.insts[i].first;
+                let mut hit = 0;
+                f.operands(&op, |x| hit += set.contains(&x) as u32);
+                if hit == 0 {
+                    continue;
+                }
+                match op {
+                    Inst::Bin(BinOp::Sub, a, x) if set.contains(&a) && !set.contains(&x) => {
+                        if !agree(RedOp::Add, &mut kind) || ck.is_some() {
+                            return None;
+                        }
+                        terms.push((x, true));
+                    }
+                    Inst::Bin(o, a, x) if hit == 1 => {
+                        if !agree(red_of(o)?, &mut kind) || ck.is_some() {
+                            return None;
+                        }
+                        terms.push((if set.contains(&a) { x } else { a }, false));
+                    }
+                    Inst::Ck(o, a, x) if hit == 1 && (o.wrapping() == BinOp::Add || o.wrapping() == BinOp::Sub && set.contains(&a)) => {
+                        if !agree(RedOp::Add, &mut kind) || ck.is_some_and(|c| signed_ck(c) != signed_ck(o)) || ck.is_none() && !terms.is_empty() {
+                            return None;
+                        }
+                        ck = Some(o);
+                        terms.push((if set.contains(&a) { x } else { a }, o.wrapping() == BinOp::Sub));
+                    }
+                    Inst::Select(c, x, y) if !set.contains(&c) => {
+                        if hit == 1 {
+                            let &(o, x, _) = p.minmax.get(&r)?;
+                            if !agree(red_of(o)?, &mut kind) {
+                                return None;
+                            }
+                            terms.push((if set.contains(&x) { y } else { x }, false));
+                        }
+                    }
+                    Inst::Cmp(..) => {
+                        let ok = self.users.get(&r).is_some_and(|us| {
+                            us.iter().all(|u| match u {
+                                User::Inst(j) => p.minmax.contains_key(&f.insts[*j].first),
+                                User::Cond(d) => {
+                                    let mut fine = true;
+                                    f.successors(*d, |t| {
+                                        let m = if self.s.n.cfg.preds[t.block].len() == 2 { Some(t.block) } else if let Term::Jump(j) = f.blocks[t.block].term { Some(j.block) } else { None };
+                                        fine &= m.is_some_and(|m| m != p.shape.header && self.s.n.cfg.idom[m] == *d && f.blocks[m].params.iter().all(|q| p.minmax.contains_key(q)));
+                                        fine &= t.block == m.unwrap_or(t.block) || f.blocks[t.block].insts.is_empty();
+                                    });
+                                    fine
+                                }
+                                _ => false,
+                            })
+                        });
+                        if !ok {
+                            return None;
+                        }
+                        continue;
+                    }
+                    _ => return None,
+                }
+                set.insert(r);
+                chain.push(r);
+            }
+        }
+        if !set.contains(&next) {
+            return None;
+        }
+        for x in &chain {
+            for u in self.users.get(x).into_iter().flatten() {
+                if let User::Arg(b, t, k) = u {
+                    let to_header = *t == p.shape.header && (*b, *k as usize) != (p.shape.latch, index);
+                    if to_header {
+                        return None;
+                    }
+                    if !self.s.n.loops.contains(self.l, *t) && *b != p.shape.latch {
+                        p.leave_one |= false;
+                    }
+                }
+            }
+        }
+        let op = kind?;
+        let count = self.count_source(p, v, next, &chain);
+        let mut r = Red { param: v, index, next, start, op, signed: ck.is_some_and(signed_ck), count, overflow: Overflow::Impossible, chain, terms };
+        if let Some(c) = ck {
+            r.overflow = self.reduction_overflow(p, &r, c)?;
+        }
+        if r.count.is_some() {
+            p.clamp = Some(p.clamp.unwrap_or(TRIP_CLAMP).min(TRIP_CLAMP));
+            if ty.scalar_bits() < 32 {
+                r.count = None;
+            }
+        }
+        Some(r)
+    }
+
+    fn reduction_overflow(&mut self, p: &mut Plan, r: &Red, c: CkOp) -> Option<Overflow> {
+        let f = self.f();
+        let ty = f.ty(r.param);
+        let signed = signed_ck(c);
+        let bits = ty.scalar_bits() - signed as u32;
+        let mut most = 0i128;
+        if r.count.is_some() {
+            most = 1;
+        } else {
+            for &(t, neg) in &r.terms {
+                let x = self.s.range(t, signed);
+                if neg && !signed {
+                    return None;
+                }
+                most += x.0.abs().max(x.1.abs());
+            }
+        }
+        let known = self.s.range(r.start, signed);
+        let quarter = 1i128 << (bits - 1);
+        let small_start = known.0 >= -quarter && known.1 <= quarter;
+        if most << 20 <= quarter {
+            let cap = (quarter / most.max(1)).min(TRIP_CLAMP as i128) as u64;
+            p.clamp = Some(p.clamp.unwrap_or(u64::MAX).min(cap));
+            if !small_start {
+                p.start_checks.push((r.start, signed));
+            }
+            return Some(Overflow::Bounded);
+        }
+        if r.terms.len() > 4 {
+            return None;
+        }
+        if ty == Type::I64 {
+            p.clamp = Some(p.clamp.unwrap_or(u64::MAX).min(WIDE_TRIP / 4));
+            if !small_start {
+                p.start_checks.push((r.start, signed));
+            }
+            return Some(Overflow::Magnitude);
+        }
+        if ty == Type::I32 {
+            p.clamp = Some(p.clamp.unwrap_or(u64::MAX).min(1 << 28));
+            return Some(Overflow::AbsSum);
+        }
+        None
+    }
+
+    fn count_source(&self, p: &Plan, v: Value, next: Value, chain: &[Value]) -> Option<CountSrc> {
+        let f = self.f();
+        let one = |x: Value| match f.def_inst(x) {
+            Some(Inst::Bin(BinOp::Add, a, b) | Inst::Ck(CkOp::UAdd | CkOp::SAdd, a, b)) => a == v && f.as_iconst(b) == Some(1) || b == v && f.as_iconst(a) == Some(1),
+            _ => false,
+        };
+        let flag = |x: Value| match f.def_inst(x) {
+            Some(Inst::Cast(CastOp::Zext, _, c)) if f.ty(c) == Type::B1 && self.inside(c) => Some(c),
+            _ => None,
+        };
+        match f.values[next].def {
+            Def::Inst(i, _) => match f.insts[i].op {
+                Inst::Bin(BinOp::Add, a, b) | Inst::Ck(CkOp::UAdd | CkOp::SAdd, a, b) if chain.len() == 2 => {
+                    let x = if a == v { b } else { a };
+                    flag(x).map(|c| CountSrc::Cond(c, true))
+                }
+                Inst::Select(c, a, b) if chain.len() == 3 && self.inside(c) => {
+                    if one(a) && b == v {
+                        Some(CountSrc::Cond(c, true))
+                    } else if one(b) && a == v {
+                        Some(CountSrc::Cond(c, false))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            },
+            Def::Param(b, k) if chain.len() == 3 && b != p.shape.header => {
+                let args: Vec<Value> = self.s.n.cfg.preds[b].iter().map(|x| edge_args(f, *x, b)[k as usize]).collect();
+                args.iter().all(|a| *a == v || one(*a)).then_some(CountSrc::Edge(b, k))
+            }
+            _ => None,
+        }
+    }
+
+    fn memory(&mut self, p: &mut Plan) -> Option<()> {
+        let f = self.f();
+        let mut order = 0;
+        for &b in &p.blocks {
+            for &i in &f.blocks[b].insts {
+                order += 1;
+                let op = f.insts[i].op;
+                let (ty, ptr, off, mem, store) = match op {
+                    Inst::Load(ty, ptr, off, mem) => (ty, ptr, off, mem, None),
+                    Inst::Store(v, ptr, off, mem) => (f.ty(v), ptr, off, mem, Some(v)),
+                    Inst::Assume(_) | Inst::Nop => continue,
+                    _ => match effect_of(f, &op) {
+                        Effect::None if !op.has_effect() || op.may_trap() => continue,
+                        _ => no!("{op:?}"),
+                    },
+                };
+                if mem.has(Mem::VOLATILE | Mem::NONTEMPORAL) || ty.is_vector() {
+                    no!("access {i}");
+                }
+                let a = Access { ptr, off, size: Some(ty.bytes() as u64), alias: mem.alias, invariant: mem.has(Mem::INVARIANT), write: store.is_some() };
+                let loc = self.alias.loc(self.s, &a);
+                let size = ty.bytes() as i64;
+                let affine = loc.addr.split_iter(self.l).filter(|(r, _)| self.s.n.invariant(self.l, r)).and_then(|(r, s)| Some((r, s.as_const()?)));
+                let (shape, base, stride) = match affine {
+                    Some((r, 0)) => (Shape::Uniform, r, 0),
+                    Some((r, s)) if s == size => (Shape::Consecutive, r, s),
+                    Some((r, s)) if s == -size => (Shape::Reverse, r, s),
+                    Some((r, s)) if s > 0 && s % size == 0 && s / size <= 4 => (Shape::Strided { factor: (s / size) as u32, member: 0, group: u32::MAX }, r, s),
+                    Some((r, s)) => (Shape::Gather, r, s),
+                    None => (Shape::Gather, loc.addr, 0),
+                };
+                if store.is_some() {
+                    if matches!(shape, Shape::Uniform | Shape::Gather) {
+                        no!("store with irregular address {:?}", loc.addr);
+                    }
+                    p.stores.push(i);
+                }
+                p.mem.insert(i, MemOp { inst: i, block: b, ptr, off, mem, ty, store, shape, base, stride, loc, order });
+            }
+        }
+        self.group_strided(p)
+    }
+
+    fn group_strided(&mut self, p: &mut Plan) -> Option<()> {
+        let mut ids: Vec<InstId> = p.mem.values().filter(|m| matches!(m.shape, Shape::Strided { .. })).map(|m| m.inst).collect();
+        ids.sort_by_key(|i| p.mem[i].order);
+        let mut groups: Vec<(InstId, Vec<(i64, InstId)>)> = vec![];
+        for i in ids {
+            let m = p.mem[&i];
+            let hit = groups.iter_mut().find(|(g, list)| {
+                let o = &p.mem[g];
+                let same = o.stride == m.stride && o.ty.bytes() == m.ty.bytes() && o.store.is_some() == m.store.is_some() && o.block == m.block;
+                same && m.base.sub(&o.base).and_then(|d| d.as_const()).is_some_and(|d| {
+                    let lo = list.iter().map(|x| x.0).min().unwrap().min(d);
+                    let hi = list.iter().map(|x| x.0).max().unwrap().max(d);
+                    d % m.ty.bytes() as i64 == 0 && hi - lo < m.stride && (m.store.is_none() || !list.iter().any(|x| x.0 == d))
+                })
+            });
+            match hit {
+                Some((g, list)) => {
+                    let d = m.base.sub(&p.mem[g].base).unwrap().as_const().unwrap();
+                    list.push((d, i));
+                }
+                None => groups.push((i, vec![(0, i)])),
+            }
+        }
+        for (g, (_, list)) in groups.iter().enumerate() {
+            let lo = list.iter().map(|x| x.0).min().unwrap();
+            let hi = list.iter().map(|x| x.0).max().unwrap();
+            let m = p.mem[&list[0].1];
+            let size = m.ty.bytes() as i64;
+            let factor = (m.stride / size) as u32;
+            if m.store.is_some() && list.len() as u32 != factor {
+                no!("incomplete interleaved store");
+            }
+            if m.store.is_none() && hi - lo + size < m.stride {
+                p.leave_one = true;
+            }
+            for &(d, i) in list {
+                p.mem.get_mut(&i).unwrap().shape = Shape::Strided { factor, member: ((d - lo) / size) as u32, group: g as u32 };
+            }
+        }
+        Some(())
+    }
+
+    fn traps(&mut self, p: &mut Plan) -> Option<()> {
+        let f = self.f();
+        let trip = p.trip;
+        for &b in &p.blocks {
+            for &i in &f.blocks[b].insts {
+                match f.insts[i].op {
+                    Inst::Check(c, _) => match check_holds(self.s, self.l, c, true, Some(&trip)) {
+                        Safe::Always => {}
+                        Safe::First(t) => p.limits.push(t),
+                        Safe::Unknown => p.bails.push(Bail { block: b, cond: c, when: false }),
+                    },
+                    Inst::Ck(op, x, y) => {
+                        let r = f.insts[i].first;
+                        if p.reds.iter().any(|k| k.chain.contains(&r)) {
+                            continue;
+                        }
+                        match stays_exact(self.s, self.l, x, y, op, Some(&trip)) {
+                            Safe::Always => {}
+                            Safe::First(t) => p.limits.push(t),
+                            Safe::Unknown => {
+                                if op.wrapping() == BinOp::Mul {
+                                    no!("checked multiplication {r}");
+                                }
+                                p.flagged.push(i);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if p.limits.len() > 6 {
+            no!("too many bounds");
+        }
+        p.deferred = p.stores.is_empty() && p.bails.is_empty();
+        if !p.deferred && p.reds.iter().any(|r| matches!(r.overflow, Overflow::Magnitude | Overflow::AbsSum)) {
+            no!("checked reduction next to stores or early exits");
+        }
+        Some(())
+    }
+
+    fn live_outs(&mut self, p: &mut Plan) {
+        let f = self.f();
+        let Some(e) = p.latch_exit else { return };
+        let args = edge_args(f, p.shape.latch, e).to_vec();
+        for (k, v) in args.into_iter().enumerate() {
+            if !self.inside(v) {
+                p.live_out.push((k, LiveOut::Invariant(v)));
+                continue;
+            }
+            if let Some(r) = p.reds.iter().position(|r| r.next == v) {
+                p.live_out.push((k, LiveOut::Reduced(r)));
+                continue;
+            }
+            let poly = self.s.poly(v);
+            if let Some((rest, step)) = poly.split_iter(self.l)
+                && self.s.n.invariant(self.l, &rest)
+                && let Some(d) = step.as_const()
+                && f.ty(v).scalar_bits() == 64
+            {
+                p.live_out.push((k, LiveOut::Affine(rest, d)));
+                continue;
+            }
+            if p.reds.iter().any(|r| r.chain.contains(&v)) || f.ty(v) == Type::B1 || matches!(f.values[v].def, Def::Param(b, _) if b == p.shape.header) {
+                p.leave_one = true;
+                p.live_out.clear();
+                return;
+            }
+            p.live_out.push((k, LiveOut::Last(v)));
+        }
+    }
+
+    fn demand(&mut self, p: &mut Plan) -> Option<()> {
+        let f = self.f();
+        let mut work: Vec<Value> = vec![];
+        for &i in &p.stores {
+            work.push(p.mem[&i].store.unwrap());
+        }
+        for b in &p.bails {
+            work.push(b.cond);
+        }
+        for &i in &p.flagged {
+            work.push(f.insts[i].first);
+        }
+        for r in &p.reds {
+            match r.count {
+                Some(CountSrc::Cond(c, _)) => work.push(c),
+                Some(CountSrc::Edge(..)) => {}
+                None => {
+                    work.push(r.next);
+                    work.extend(r.terms.iter().map(|t| t.0));
+                }
+            }
+        }
+        for h in &p.headers {
+            if let Header::Rec(n) = h {
+                work.push(*n);
+            }
+        }
+        if !p.leave_one {
+            for (_, o) in &p.live_out {
+                if let LiveOut::Last(v) = o {
+                    work.push(*v);
+                }
+            }
+        }
+        let early: FxHashSet<Block> = p.bails.iter().map(|b| b.block).collect();
+        for &b in &p.blocks {
+            if let Term::Br { cond, then, els, .. } = f.blocks[b].term
+                && !early.contains(&b)
+                && b != p.shape.latch
+                && self.s.n.loops.contains(self.l, then.block)
+                && self.s.n.loops.contains(self.l, els.block)
+            {
+                let masked = !p.stores.is_empty() || p.blocks.iter().any(|x| *x != p.shape.header && !f.blocks[*x].params.is_empty()) || p.reds.iter().any(|r| matches!(r.count, Some(CountSrc::Edge(..))));
+                if masked {
+                    work.push(cond);
+                }
+            }
+        }
+        while let Some(v) = work.pop() {
+            if !self.inside(v) || !p.need.insert(v) {
+                continue;
+            }
+            let ty = f.ty(v);
+            if ty.is_vector() {
+                no!("already a vector: {v}");
+            }
+            if ty.is_ptr() {
+                no!("pointer {v} used as data");
+            }
+            if let Some(&(_, x, y)) = p.minmax.get(&v) {
+                work.push(x);
+                work.push(y);
+                continue;
+            }
+            if ty.is_int() && ty != Type::B1 {
+                let poly = self.s.poly(v);
+                if let Some((rest, step)) = poly.split_iter(self.l)
+                    && self.s.n.invariant(self.l, &rest)
+                    && step.as_const().is_some()
+                {
+                    if matches!(f.values[v].def, Def::Param(..)) {
+                        p.polys.insert(v, (rest, step));
+                        continue;
+                    }
+                }
+            }
+            match f.values[v].def {
+                Def::Param(b, k) => {
+                    if b == p.shape.header {
+                        if let Header::Iv(step) = p.headers[k as usize]
+                            && step.as_const().is_none()
+                        {
+                            no!("induction variable {v} with a symbolic step used as data");
+                        }
+                        continue;
+                    }
+                    for x in &self.s.n.cfg.preds[b] {
+                        work.push(edge_args(f, *x, b)[k as usize]);
+                    }
+                }
+                Def::Inst(i, 0) => {
+                    let op = f.insts[i].op;
+                    if let Inst::Load(..) = op {
+                        let m = p.mem[&i];
+                        if m.shape == Shape::Gather {
+                            self.gather_operands(m.ptr, &mut work)?;
+                        }
+                        continue;
+                    }
+                    if !cost::supported(f, &op) {
+                        no!("{op:?} has no vector form");
+                    }
+                    f.operands(&op, |x| work.push(x));
+                }
+                _ => no!("{v}"),
+            }
+        }
+        Some(())
+    }
+    fn gather_operands(&mut self, ptr: Value, work: &mut Vec<Value>) -> Option<()> {
+        let f = self.f();
+        if !self.inside(ptr) {
+            return Some(());
+        }
+        match f.def_inst(ptr) {
+            Some(Inst::Addr { base, index, .. }) => {
+                self.gather_operands(base, work)?;
+                if index.is_some() && self.s.poly(index).split_iter(self.l).is_none_or(|(r, d)| !self.s.n.invariant(self.l, &r) || d.as_const().is_none()) {
+                    work.push(index);
+                }
+                Some(())
+            }
+            _ => no!("irregular pointer {ptr}"),
+        }
+    }
+
+    fn recurrences(&mut self, p: &Plan) -> Option<()> {
+        let f = self.f();
+        for (k, h) in p.headers.iter().enumerate() {
+            let Header::Rec(next) = h else { continue };
+            let v = f.blocks[p.shape.header].params[k];
+            let mut seen: FxHashSet<Value> = FxHashSet::default();
+            let mut work = vec![*next];
+            while let Some(x) = work.pop() {
+                if x == v {
+                    no!("recurrence through {v}");
+                }
+                if !self.inside(x) || !seen.insert(x) {
+                    continue;
+                }
+                match f.values[x].def {
+                    Def::Param(b, k) if b == p.shape.header => {
+                        if let Header::Rec(n) = p.headers[k as usize] {
+                            work.push(n);
+                        }
+                    }
+                    Def::Param(b, k) => {
+                        for q in &self.s.n.cfg.preds[b] {
+                            work.push(edge_args(f, *q, b)[k as usize]);
+                        }
+                        for q in &p.blocks {
+                            if let Term::Br { cond, .. } = f.blocks[*q].term {
+                                work.push(cond);
+                            }
+                        }
+                    }
+                    Def::Inst(i, _) => f.operands(&f.insts[i].op, |o| work.push(o)),
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn dependences(&mut self, p: &mut Plan) -> Option<u32> {
+        let f = self.f();
+        let mut max = 128u32;
+        let mut ops: Vec<MemOp> = p.mem.values().copied().collect();
+        ops.sort_by_key(|m| m.order);
+        let mut spans: Vec<Span32> = vec![];
+        let mut pairs: Vec<(usize, usize)> = vec![];
+        let span = |m: &MemOp, spans: &mut Vec<Span32>| -> usize {
+            let size = m.ty.bytes() as i64;
+            for (k, s) in spans.iter_mut().enumerate() {
+                if s.stride == m.stride
+                    && let Some(d) = m.base.sub(&s.base).and_then(|d| d.as_const())
+                    && d.abs() < 1 << 20
+                {
+                    s.lo = s.lo.min(d);
+                    s.hi = s.hi.max(d + size);
+                    return k;
+                }
+            }
+            spans.push(Span32 { base: m.base, lo: 0, hi: size, stride: m.stride });
+            spans.len() - 1
+        };
+        for (x, a) in ops.iter().enumerate() {
+            for b in &ops[x + 1..] {
+                if a.store.is_none() && b.store.is_none() || self.alias.never_overlap(f, &a.loc, &b.loc) || a.loc.frozen || b.loc.frozen {
+                    continue;
+                }
+                let grouped = |m: &MemOp| matches!(m.shape, Shape::Strided { .. });
+                if let (Shape::Strided { group: g, .. }, Shape::Strided { group: h, .. }) = (a.shape, b.shape)
+                    && g == h
+                {
+                    continue;
+                }
+                let regular = |m: &MemOp| m.shape != Shape::Gather || m.stride != 0;
+                if !regular(a) || !regular(b) {
+                    no!("irregular access may overlap a store");
+                }
+                let d = a.base.sub(&b.base).and_then(|d| d.as_const());
+                if let (Some(d), true) = (d, a.stride == b.stride) {
+                    let (sa, sb) = (a.ty.bytes() as i64, b.ty.bytes() as i64);
+                    if a.stride == 0 {
+                        if d < sb && -d < sa {
+                            no!("overlapping accesses to one location");
+                        }
+                        continue;
+                    }
+                    let hits = |delta: i64| {
+                        let x = d.wrapping_add(a.stride.wrapping_mul(delta));
+                        x > -sa && x < sb
+                    };
+                    let (load_first, both) = (a.store.is_none(), a.store.is_some() && b.store.is_some());
+                    if (load_first || both) && !(grouped(a) || grouped(b)) {
+                        let first = (1..128).find(|k| hits(*k));
+                        if let Some(k) = first {
+                            max = max.min(k as u32);
+                        }
+                        if both && (-127..=0).any(hits) {}
+                    } else if a.store.is_some() && !both {
+                        let first = (0..128).find(|k| hits(-*k));
+                        if let Some(k) = first {
+                            max = max.min(k as u32);
+                        }
+                    } else if (-127..128).any(hits) {
+                        let near = (0..128).find(|k| hits(*k) || hits(-*k)).unwrap();
+                        max = max.min(near as u32);
+                    }
+                    continue;
+                }
+                let (i, j) = (span(a, &mut spans), span(b, &mut spans));
+                if i == j {
+                    no!("inseparable accesses");
+                }
+                if !pairs.contains(&(i, j)) && !pairs.contains(&(j, i)) {
+                    pairs.push((i, j));
+                }
+            }
+        }
+        if max < 2 {
+            no!("dependence distance {max}");
+        }
+        if pairs.len() > 8 {
+            no!("too many alias checks");
+        }
+        p.conflicts = pairs.into_iter().map(|(i, j)| (spans[i], spans[j])).collect();
+        Some(if max.is_power_of_two() { max } else { max.next_power_of_two() / 2 })
+    }
+
+    fn speculable(&mut self, p: &Plan, m: &MemOp) -> bool {
+        if m.mem.has(Mem::DEREF) {
+            return true;
+        }
+        let Some(k) = p.trip.known else { return false };
+        let mut ends = [m.loc, m.loc];
+        ends[0].addr = m.base;
+        ends[1].addr = m.base.plus(m.stride.wrapping_mul(k as i64 - 1));
+        m.shape != Shape::Gather && ends.iter().all(|e| self.alias.dereferenceable(self.f(), e))
+    }
+    pub fn unconditional(&self, p: &Plan, b: Block) -> bool {
+        self.s.n.cfg.dominates(b, p.shape.latch)
+    }
+    pub fn function(&self) -> &'a Function {
+        self.s.f
+    }
+}
+
+pub fn signed_ck(c: CkOp) -> bool {
+    matches!(c, CkOp::SAdd | CkOp::SSub | CkOp::SMul)
+}
+
+fn minmax_of(f: &Function, c: Value, x: Value, y: Value) -> Option<BinOp> {
+    let Some(Inst::Cmp(cc, a, b)) = f.def_inst(c) else { return None };
+    if !f.ty(x).is_int() || f.ty(x).is_vector() || f.ty(x) == Type::B1 {
+        return None;
+    }
+    let cc = if (a, b) == (x, y) {
+        cc
+    } else if (a, b) == (y, x) {
+        cc.swap()
+    } else {
+        return None;
+    };
+    Some(match cc {
+        Cc::Slt | Cc::Sle => BinOp::SMin,
+        Cc::Sgt | Cc::Sge => BinOp::SMax,
+        Cc::Ult | Cc::Ule => BinOp::UMin,
+        Cc::Ugt | Cc::Uge => BinOp::UMax,
+        _ => return None,
+    })
+}
+
+pub fn red_of(op: BinOp) -> Option<RedOp> {
+    Some(match op {
+        BinOp::Add => RedOp::Add,
+        BinOp::Mul => RedOp::Mul,
+        BinOp::And => RedOp::And,
+        BinOp::Or => RedOp::Or,
+        BinOp::Xor => RedOp::Xor,
+        BinOp::SMin => RedOp::SMin,
+        BinOp::SMax => RedOp::SMax,
+        BinOp::UMin => RedOp::UMin,
+        BinOp::UMax => RedOp::UMax,
+        _ => return None,
+    })
+}
+pub fn bin_of(op: RedOp) -> BinOp {
+    match op {
+        RedOp::Add => BinOp::Add,
+        RedOp::Mul => BinOp::Mul,
+        RedOp::And => BinOp::And,
+        RedOp::Or => BinOp::Or,
+        RedOp::Xor => BinOp::Xor,
+        RedOp::SMin => BinOp::SMin,
+        RedOp::SMax => BinOp::SMax,
+        RedOp::UMin => BinOp::UMin,
+        RedOp::UMax => BinOp::UMax,
+        RedOp::FAdd => BinOp::FAdd,
+        RedOp::FMin => BinOp::FMin,
+        RedOp::FMax => BinOp::FMax,
+    }
+}
