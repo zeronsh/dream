@@ -1,0 +1,36 @@
+fn down(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    if n > 0 { yield n; for x in down(n - 1) { yield x } }
+}
+
+fn keep() -> Iter<i64>
+    needs Alloc
+{
+    provide Alloc = Arena(1.mib)
+    down(4)
+}
+
+fn started(move it: Iter<i64>) -> i64 { for x in move it { return x }; 0 }
+
+fn moved() -> i64
+    needs Alloc
+{
+    var it = down(3)
+    _ = it.next()
+    started(move it)
+}
+
+fn later() -> i64
+    needs Alloc
+{
+    var it = down(3)
+    {
+        provide Alloc = Arena(1.mib)
+        it = down(4)
+        _ = it.next()
+    }
+    it.next() else { 0 }
+}
+
+fn main() {}

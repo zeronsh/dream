@@ -1,0 +1,43 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/generator_that_runs_itself.dream:11:5
+   |
+10 |     provide Alloc = Arena(1.mib)
+   |                     ------------ the block's memory comes from here
+11 |     down(4)
+   |     ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/generator_that_runs_itself.dream:21:18
+   |
+21 |     started(move it)
+   |                  ^^
+   = loop over it here, or collect the remaining items
+
+error[E0502]: what this iterator borrows ends before the iterator does
+  --> tests/fail/generator_that_runs_itself.dream:31:13
+   |
+27 |     var it = down(3)
+   |         -- a `defer` in it runs when it is left, and reads what it borrows
+28 |     {
+29 |         provide Alloc = Arena(1.mib)
+   |                         ------------ the memory belongs to this `provide` block
+30 |         it = down(4)
+31 |         _ = it.next()
+   |             ^^^^^^^^^ `the block's memory` ends with this block
+   = change it after the loop, or run the iterator to its end first
+
+error[E0502]: `it` points into memory that no longer exists
+  --> tests/fail/generator_that_runs_itself.dream:33:5
+   |
+29 |         provide Alloc = Arena(1.mib)
+   |                         ------------ the memory belongs to this `provide` block
+30 |         it = down(4)
+31 |         _ = it.next()
+   |             --------- `the block's memory` ends with this block
+32 |     }
+33 |     it.next() else { 0 }
+   |     ^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+4 errors; `dream explain E0504` tells more
