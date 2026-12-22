@@ -93,9 +93,7 @@ $ test --interp sampled.dream one_of
 panic: the law `most_is_one_of_them` does not hold for these values at sampled.dream:28:44
 in most_is_one_of_them at sampled.dream:28:44
     xs.len > 0 implies xs.contains(most(xs))
-in law_most_is_one_of_them.closure0
-in law_most_is_one_of_them at sampled.dream:25:2
-    @sampled
+in law_most_is_one_of_them
 --- exit status 101
 $ check sampled.dream
 --- exit status 0

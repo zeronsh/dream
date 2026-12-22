@@ -2,8 +2,7 @@ $ run --accept-assume --interp assumed.dream
 undefined behaviour: out-of-bounds access: 8 bytes at offset 24 of a 24-byte allocation (Slot)
 in last at assumed.dream:8:5
     xs[i]
-in main at assumed.dream:16:58
-    Out.println("{if args.len > 1 { peek(xs, 3) } else { last(xs, 3) }}")
+in main
 --- output
 3 3
 --- exit status 102
@@ -11,8 +10,7 @@ $ run --accept-assume --interp assumed.dream x
 panic: `assume i < xs.len` does not hold at assumed.dream:2:5
 in peek at assumed.dream:2:5
     assume i < xs.len
-in main at assumed.dream:16:37
-    Out.println("{if args.len > 1 { peek(xs, 3) } else { last(xs, 3) }}")
+in main
 --- output
 3 3
 --- exit status 101

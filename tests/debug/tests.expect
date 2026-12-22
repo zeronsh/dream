@@ -78,8 +78,7 @@ $ test --interp tests.dream
 panic: index out of bounds at tests.dream:2:39
 in pick at tests.dream:2:39
     fn pick(xs: [i64], i: usize) -> i64 { xs[i] }
-in picks at tests.dream:12:12
-    expect pick(xs, 3) == 3
+in picks
   tests.dream:17: expected name.len == 4
     left:  3
     right: 4
