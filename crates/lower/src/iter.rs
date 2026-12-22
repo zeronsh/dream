@@ -137,6 +137,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let (ptr, n, el) = self.elements(p, l);
+        self.assume_mapped(ptr, n, el);
         let zero = self.b.i64(0);
         let brk = self.b.join(0);
         let iv = self.b.new_var(dream_ir::Type::I64, zero);

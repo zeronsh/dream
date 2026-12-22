@@ -45,7 +45,7 @@ fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
         let own = s.n.loops.of[b];
         if own != l && !inner.contains(&own) {
             inner.push(own);
-            v.barrier |= !finite(s, own);
+            v.barrier |= !finite(&mut Scev::new(f, s.n), own);
         }
         let must = own == l && s.n.cfg.dominates(b, shape.latch);
         for &i in &f.blocks[b].insts {
@@ -94,7 +94,7 @@ pub fn hoist(f: &mut Function) -> bool {
             changed = true;
         }
         let open: Vec<&Item> = v.items.iter().filter(|x| !matches!(x.safe, Safe::Always)).collect();
-        let liftable = |x: &Item| x.must && matches!(x.safe, Safe::Iff(..) | Safe::First(_));
+        let liftable = |x: &Item| x.must && matches!(x.safe, Safe::Iff(..) | Safe::Both(..) | Safe::First(_));
         let (Some((counted, trip)), Some(first)) = (&v.trip, open.first()) else { continue };
         let single = v.shape.exits.len() == 1 && *counted == v.shape.latch;
         if v.barrier || !single || open.iter().any(|x| x.code != first.code) || !open.iter().any(|x| liftable(x)) {
@@ -130,6 +130,7 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span
     let mut out = vec![];
     match safe {
         Safe::Iff(cc, a, b, _) => list.push((*cc, *a, *b)),
+        Safe::Both(c, _) => list.extend(c),
         Safe::First(t) if trip.den == 1 && t.den == 1 && trip.clamp.is_none() => {
             let room = match t.clamp {
                 Some(c) => {

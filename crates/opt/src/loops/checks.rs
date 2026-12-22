@@ -7,6 +7,7 @@ use dream_ir::*;
 pub enum Safe {
     Always,
     Iff(Cc, Poly, Poly, Option<Trip>),
+    Both([(Cc, Poly, Poly); 2], Option<Trip>),
     First(Trip),
     AtLeast(Trip),
     Unknown,
@@ -14,7 +15,7 @@ pub enum Safe {
 impl Safe {
     pub fn limit(&self) -> Option<Trip> {
         match self {
-            Safe::Iff(_, _, _, t) => *t,
+            Safe::Iff(_, _, _, t) | Safe::Both(_, t) => *t,
             Safe::First(t) | Safe::AtLeast(t) => Some(*t),
             _ => None,
         }
@@ -157,7 +158,7 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
     }
     let (px, py) = (s.ext(x, signed), s.ext(y, signed));
     if s.n.invariant(l, &px) && s.n.invariant(l, &py) {
-        return if s.prove(l, cc, &px, &py) { Safe::Always } else { Safe::Unknown };
+        return if s.prove(l, cc, &px, &py) { Safe::Always } else { Safe::Iff(cc, px, py, None) };
     }
     let t = s.cond_trip(l, cond, truth);
     let otherwise = t.map_or(Safe::Unknown, Safe::First);
@@ -172,22 +173,61 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
             return otherwise;
         }
         let (cc, v, n) = if inv { (cc.swap(), py, px) } else { (cc, px, py) };
-        match v.split_iter(l).filter(|(a, _)| s.n.invariant(l, a)).and_then(|(a, d)| d.as_const().map(|d| (a, d))) {
-            Some((a, d)) => (cc, a, d, n),
+        let Some((a, d)) = v.split_iter(l).filter(|(a, _)| s.n.invariant(l, a)) else { return otherwise };
+        if let Some(r) = trip.and_then(|x| ascending(s, l, cc, &a, &d, &n, x, t)) {
+            return r;
+        }
+        match d.as_const() {
+            Some(d) => (cc, a, d, n),
             None => return otherwise,
         }
     };
     if let Some(trip) = trip
         && let Some(last) = last_value(&t0, d, trip)
-        && d.unsigned_abs() == 1
         && !matches!(cc, Cc::Eq | Cc::Ne)
     {
         let upper = matches!(cc, Cc::Ult | Cc::Ule | Cc::Slt | Cc::Sle);
         let (lo, hi) = if d > 0 { (t0, last) } else { (last, t0) };
         let extreme = if upper { hi } else { lo };
-        if s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &lo, &hi) {
+        let whole = trip.known.filter(|k| *k > 0).is_some_and(|k| {
+            let (r, all) = (s.poly_range(&t0, signed), full(Type::I64, signed));
+            let reach = d as i128 * (k as i128 - 1);
+            r.0 + reach >= all.0 && r.1 + reach <= all.1
+        });
+        if whole || d.unsigned_abs() == 1 && s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &lo, &hi) {
             return if s.prove(l, cc, &extreme, &n) { Safe::Always } else { Safe::Iff(cc, extreme, n, t) };
         }
     }
     otherwise
+}
+
+const ROOM: i128 = 1 << 62;
+
+#[allow(clippy::too_many_arguments)]
+fn ascending(s: &mut Scev, l: LoopId, cc: Cc, a: &Poly, d: &Poly, n: &Poly, trip: &Trip, limit: Option<Trip>) -> Option<Safe> {
+    if matches!(cc, Cc::Eq | Cc::Ne) {
+        return None;
+    }
+    let steps = match trip.known {
+        Some(0) => return None,
+        Some(k) => Poly::konst(k as i64 - 1),
+        None if trip.den == 1 && trip.clamp.is_none() => trip.num.plus(-1),
+        None => return None,
+    };
+    let last = a.add(&d.mul(&steps)?)?;
+    let (start, step, count, bound) = (s.poly_range(a, true), s.poly_range(d, true), s.poly_range(&steps, true), s.poly_range(n, true));
+    let far = start.1 + step.1.checked_mul(count.1.max(0))?;
+    let runs = count.0 >= -1 || (steps.c as i128).abs() <= ROOM && s.prove(l, Cc::Sle, &Poly::konst(steps.c.wrapping_neg()), &steps.plus(steps.c.wrapping_neg()));
+    if !runs || step.0 < 0 || start.0 < -ROOM || start.1 > ROOM || far > ROOM {
+        return None;
+    }
+    let lower = matches!(cc, Cc::Ugt | Cc::Uge | Cc::Sgt | Cc::Sge);
+    let extreme = if lower { *a } else { last };
+    if s.prove(l, cc, &extreme, n) && start.0 >= 0 {
+        return Some(Safe::Always);
+    }
+    if matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge) || start.0 >= 0 {
+        return Some(Safe::Iff(cc, extreme, *n, limit));
+    }
+    (bound.0 >= 0 && !lower).then(|| Safe::Both([(Cc::Sge, *a, Poly::konst(0)), (cc, last, *n)], limit))
 }

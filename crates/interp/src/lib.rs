@@ -5,6 +5,7 @@ pub mod explore;
 pub mod fast;
 pub mod fuzz;
 pub mod kernels;
+pub mod nests;
 pub mod machine;
 pub mod memory;
 pub mod pure;

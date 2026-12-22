@@ -110,7 +110,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                         Inst::Load(ty, _, _, mem) if !mem.has(Mem::VOLATILE) => {
                             let Effect::Access([Some(a), _]) = effect_of(f, &op) else { unreachable!() };
                             let loc = alias.loc(&mut s, &a);
-                            (must && ub_ok || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc))) && (loc.frozen || {
+                            (must && ub_ok || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc) || s.mapped(l, &loc.addr, &loc.addr.plus(ty.bytes() as i64)))) && (loc.frozen || {
                                 let w = writes.get_or_insert_with(|| collect_writes(&mut s, alias, l));
                                 w.as_ref().is_some_and(|w| unwritten(f, n, l, alias, w, &loc))
                             })
@@ -224,7 +224,8 @@ fn promote(f: &mut Function, n: &mut Nest, alias: &mut Alias, l: LoopId) -> bool
     let mut repl = Subst::default();
     for mut c in cells {
         c.events.sort_by_key(|e| (n.cfg.order[e.0], e.1));
-        let Some(flow) = Flow::solve(f, n, alias, l, &shape, &c) else { continue };
+        let reach = !n.valid.is_empty() && Scev::new(f, n).mapped(l, &c.addr, &c.addr.plus(c.ty.bytes() as i64));
+        let Some(flow) = Flow::solve(f, n, alias, l, &shape, &c, reach) else { continue };
         changed = true;
         apply(f, n, alias, l, &shape, &blocks, &c, &flow, &mut removed, &mut inserts, &mut repl);
     }
@@ -359,7 +360,7 @@ struct Flow {
 }
 
 impl Flow {
-    fn solve(f: &Function, n: &Nest, alias: &Alias, l: LoopId, shape: &LoopShape, c: &Cell) -> Option<Flow> {
+    fn solve(f: &Function, n: &Nest, alias: &Alias, l: LoopId, shape: &LoopShape, c: &Cell, mapped: bool) -> Option<Flow> {
         let blocks = &n.loops.loops[l].blocks;
         let base_depth = n.loops.loops[l].depth;
         let weight = |b: Block| {
@@ -393,7 +394,7 @@ impl Flow {
             }
             poisoned |= matches!(f.blocks[b].term, Term::Invoke { .. }) || n.loops.of[b] != l;
         }
-        if !guaranteed && (narrow || !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF)) {
+        if !guaranteed && (narrow || !mapped && !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF)) {
             return None;
         }
         for &(b, k, e) in &c.events {

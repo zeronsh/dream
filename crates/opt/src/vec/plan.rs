@@ -1112,30 +1112,7 @@ impl<'a> Planner<'a, '_> {
         }
         let Some(last) = last_value(&m.base, m.stride, &p.trip) else { return false };
         let (lo, hi) = if m.stride >= 0 { (m.base, last.plus(size)) } else { (last, m.base.plus(size)) };
-        let facts = self.s.n.valid.clone();
-        facts.iter().any(|&(b, ptr, len)| {
-            if !self.s.n.cfg.dominates(b, p.shape.pre) {
-                return false;
-            }
-            let (start, len) = (self.s.poly(ptr), self.s.poly(len));
-            let (Some(before), Some(after)) = (lo.sub(&start), start.add(&len).and_then(|e| e.sub(&hi))) else { return false };
-            let small = |s: &mut Scev, q: &Poly| {
-                if let Some(c) = q.as_const() {
-                    return c >= 0;
-                }
-                let r = s.poly_range(q, true);
-                if r.0 >= 0 {
-                    return true;
-                }
-                let k = q.terms().iter().map(|t| t.k.unsigned_abs()).fold(0, gcd) as i64;
-                k > 0 && q.c % k == 0 && {
-                    let unit = divide(q, k);
-                    let (neg, pos) = signs(&unit);
-                    s.prove(self.l, Cc::Ule, &neg, &pos)
-                }
-            };
-            small(self.s, &before) && small(self.s, &after)
-        })
+        self.s.mapped(self.l, &lo, &hi)
     }
     pub fn unconditional(&self, p: &Plan, b: Block) -> bool {
         self.s.n.cfg.dominates(b, p.shape.latch)
@@ -1143,18 +1120,6 @@ impl<'a> Planner<'a, '_> {
     pub fn function(&self) -> &'a Function {
         self.s.f
     }
-}
-
-fn gcd(a: u64, b: u64) -> u64 {
-    if a == 0 { b } else { gcd(b % a, a) }
-}
-fn divide(q: &Poly, k: i64) -> Poly {
-    q.map_coefficients(|c| c / k)
-}
-fn signs(q: &Poly) -> (Poly, Poly) {
-    let pos = q.map_coefficients(|c| c.max(0));
-    let neg = q.map_coefficients(|c| (-c).max(0));
-    (neg, pos)
 }
 
 pub fn signed_ck(c: CkOp) -> bool {

@@ -7,6 +7,7 @@ pub mod forms;
 pub mod licm;
 pub mod poly;
 pub mod scev;
+pub mod small;
 pub mod unroll;
 pub mod unswitch;
 
@@ -29,6 +30,7 @@ pub fn early(f: &mut Function, m: &Module) -> bool {
 
 pub fn main(f: &mut Function, m: &Module) -> bool {
     let mut c = canon::run(f);
+    c |= small::run(f);
     c |= bounds::hoist(f);
     c |= forms::run(f, m);
     c |= unswitch::run(f);

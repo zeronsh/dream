@@ -81,6 +81,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let pinned = self.frames[self.fr].info.pinned.contains(l.0 as usize);
             let place = self.incoming(i, pinned);
             let p = self.abi.params[i];
+            if self.frames[self.fr].info.loops > 0 && matches!(p.pass, Pass::Value) && matches!(p.lay.ty.kind(), TyKind::Slice(_) | TyKind::Str) {
+                let (ptr, n, el) = self.elements(place.clone(), p.lay);
+                self.assume_mapped(ptr, n, el);
+            }
             self.declare(*l, place, p.lay, p.mode == Mode::Move);
         }
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };

@@ -1,0 +1,147 @@
+use super::checks::{Safe, stays_exact};
+use super::edit::*;
+use super::scev::*;
+use crate::clone::Cloner;
+use dream_ir::cfg::LoopId;
+use dream_ir::*;
+
+const MAX_SIZE: usize = 200;
+const MAX_BLOCKS: usize = 32;
+const MAX_SYMBOLS: usize = 4;
+const LIMIT: i128 = 1 << 31;
+const FLOAT_LIMIT: i128 = 1 << 25;
+const LENGTH_BITS: u32 = 62;
+
+struct World {
+    l: LoopId,
+    small: Vec<Value>,
+    lengths: Vec<Value>,
+    limit: i128,
+}
+
+pub fn run(f: &mut Function) -> bool {
+    let n = Nest::compute(f);
+    let mut worlds = vec![];
+    for l in n.loops.loops.ids() {
+        let top = n.loops.loops[l].parent.is_none();
+        if top && let Some(w) = world(f, &n, l) {
+            worlds.push(w);
+        }
+    }
+    for w in &worlds {
+        enter(f, &n, w);
+    }
+    if worlds.is_empty() {
+        return false;
+    }
+    super::canon::run(f);
+    true
+}
+
+fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
+    let shape = n.shape[top].as_ref()?;
+    let blocks = &n.loops.loops[top].blocks;
+    let size: usize = blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
+    if size > MAX_SIZE || blocks.len() > MAX_BLOCKS || n.cold.contains(shape.header.0 as usize) {
+        return None;
+    }
+    let mut checked: Vec<(LoopId, InstId)> = vec![];
+    let mut lengths: Vec<Value> = vec![];
+    let mut limit = LIMIT;
+    for &b in blocks {
+        let l = n.loops.of[b];
+        n.shape[l].as_ref()?;
+        if matches!(f.blocks[b].term, Term::Invoke { .. }) {
+            return None;
+        }
+        for &i in &f.blocks[b].insts {
+            match f.insts[i].op {
+                Inst::Ck(_, a, _) if f.ty(a) == Type::I64 => checked.push((l, i)),
+                Inst::Check(c, _) => {
+                    if let Some(Inst::Cmp(Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge, a, b)) = f.def_inst(c) {
+                        lengths.extend([a, b].iter().filter(|v| f.ty(**v) == Type::I64 && f.as_iconst(**v).is_none() && !n.defined_in(top, **v)));
+                    }
+                }
+                Inst::Cast(CastOp::UiToFp | CastOp::SiToFp, _, a) if f.ty(a) == Type::I64 => limit = FLOAT_LIMIT,
+                Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. } => return None,
+                _ => {}
+            }
+        }
+    }
+    if checked.is_empty() {
+        return None;
+    }
+    let survey = |small: Option<Small>| {
+        let mut s = Scev::new(f, n);
+        s.small = small;
+        let mut last = LoopId::NONE;
+        let mut trip = None;
+        let safe: Vec<Safe> = checked
+            .iter()
+            .map(|&(l, i)| {
+                if l != last {
+                    s.focus(l);
+                    let latch = n.shape[l].as_ref().unwrap().latch;
+                    trip = s.exit_trip(l, latch);
+                    last = l;
+                }
+                let Inst::Ck(op, a, b) = f.insts[i].op else { unreachable!() };
+                stays_exact(&mut s, l, a, b, op, trip.as_ref())
+            })
+            .collect();
+        (safe, s.small.map_or(vec![], |x| x.used))
+    };
+    let (plain, _) = survey(None);
+    let nested = blocks.iter().any(|b| n.loops.of[*b] != top);
+    let open = |x: &Safe| matches!(x, Safe::Unknown) || nested && !matches!(x, Safe::Always);
+    if !plain.iter().any(open) {
+        return None;
+    }
+    let (within, small) = survey(Some(Small { outside: top, limit, used: vec![] }));
+    let settled = !within.iter().any(open);
+    if !settled || small.is_empty() || small.len() > MAX_SYMBOLS {
+        return None;
+    }
+    lengths.sort();
+    lengths.dedup();
+    lengths.retain(|v| !small.contains(v));
+    Some(World { l: top, small, lengths, limit })
+}
+
+fn enter(f: &mut Function, n: &Nest, w: &World) {
+    let shape = n.shape[w.l].clone().unwrap();
+    let span = f.blocks[shape.latch].term_span;
+    let entry = edge_args(f, shape.pre, shape.header).to_vec();
+    let mut e = Emit::new(f, span);
+    let mut fits = None;
+    for (v, top) in w.small.iter().map(|v| (*v, w.limit as i64)).chain(w.lengths.iter().map(|v| (*v, 1i64 << LENGTH_BITS))) {
+        let top = e.iconst(Type::I64, top);
+        let c = e.cmp(Cc::Ult, v, top);
+        fits = Some(fits.map_or(c, |x| e.and(x, c)));
+    }
+    e.append_to(shape.pre);
+    let mut twin = Cloner::default();
+    twin.region(f, &n.loops.loops[w.l].blocks);
+    let slow = f.add_block();
+    let fast = f.add_block();
+    let mut e = Emit::new(f, span);
+    let mut known = Subst::default();
+    for (v, mask) in w.small.iter().map(|v| (*v, w.limit as i64 - 1)).chain(w.lengths.iter().map(|v| (*v, (1i64 << LENGTH_BITS) - 1))) {
+        let masked = e.bini(BinOp::And, v, mask);
+        let same = e.cmp(Cc::Eq, masked, v);
+        e.ins(Inst::Assume(same));
+        known.insert(v, masked);
+    }
+    e.append_to(fast);
+    let args = f.vals.extend(entry.iter().copied());
+    f.blocks[slow].term = Term::Jump(Target { block: twin.block(shape.header), args });
+    f.blocks[slow].cold = true;
+    let args = f.vals.extend(entry.iter().map(|v| get(&known, *v)));
+    f.blocks[fast].term = Term::Jump(Target { block: shape.header, args });
+    for b in [slow, fast] {
+        f.blocks[b].term_span = span;
+    }
+    let to = |block| Target { block, args: dream_base::List::EMPTY };
+    f.blocks[shape.pre].term = Term::Br { cond: fits.unwrap(), then: to(fast), els: to(slow), hint: Hint::Likely };
+    replace_uses(f, n.loops.loops[w.l].blocks.clone(), &known);
+}

@@ -1,0 +1,116 @@
+@noinline
+fn matmul(mut c: [f32], a: [f32], b: [f32], n: usize) {
+    for i in 0..n {
+        for j in 0..n {
+            var t = 0.0f32
+            for k in 0..n { t += a[i * n + k] * b[k * n + j] }
+            c[i * n + j] = t
+        }
+    }
+}
+@noinline
+fn matmul_ikj(mut c: [f32], a: [f32], b: [f32], n: usize) {
+    for i in 0..n {
+        for k in 0..n {
+            let t = a[i * n + k]
+            for j in 0..n { c[i * n + j] += t * b[k * n + j] }
+        }
+    }
+}
+fn entry(i: usize, j: usize) -> f64 {
+    1.0 / ((i + j) * (i + j + 1) / 2 + i + 1) as f64
+}
+@noinline
+fn times(x: [f64], mut out: [f64]) {
+    for i in 0..out.len {
+        var sum = 0.0
+        for j in 0..x.len { sum += entry(i, j) * x[j] }
+        out[i] = sum
+    }
+}
+@noinline
+fn times_transposed(x: [f64], mut out: [f64]) {
+    for i in 0..out.len {
+        var sum = 0.0
+        for j in 0..x.len { sum += entry(j, i) * x[j] }
+        out[i] = sum
+    }
+}
+@noinline
+fn blur(mut out: [f32], xs: [f32], w: usize, h: usize) {
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            out[y * w + x] = (xs[(y - 1) * w + x] + xs[y * w + x - 1] + xs[y * w + x] + xs[y * w + x + 1] + xs[(y + 1) * w + x]) * 0.2f32
+        }
+    }
+}
+@noinline
+fn transpose(mut out: [f32], xs: [f32], n: usize) {
+    for i in 0..n { for j in 0..n { out[j * n + i] = xs[i * n + j] } }
+}
+@noinline
+fn matvec(mut out: [f64], a: [f64], x: [f64], n: usize) {
+    for i in 0..n {
+        var t = 0.0
+        for j in 0..n { t += a[i * n + j] * x[j] }
+        out[i] = t
+    }
+}
+
+@noinline
+fn find(xs: [u8], k: u8) -> usize {
+    for i in 0..xs.len { if xs[i] == k { return i } }
+    xs.len
+}
+@noinline
+fn is_ascii(xs: [u8]) -> bool {
+    for x in xs { if x >= 128 { return false } }
+    true
+}
+
+fn total(xs: [f32]) -> f64 {
+    var t = 0.0
+    for x in xs { t += x as f64 }
+    t
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for n in [0usize, 1, 2, 3, 7, 8, 17, 33, 40] {
+        var f = Vec<f32>.new()
+        var g = Vec<f32>.new()
+        var h = Vec<f32>.new()
+        var m = Vec<f64>.new()
+        var p = Vec<f64>.new()
+        var q = Vec<f64>.new()
+        var u = Vec<u8>.new()
+        for i in 0..n * n {
+            f.push((i % 17) as f32)
+            g.push((i % 19) as f32)
+            h.push(0.0f32)
+            m.push((i % 23) as f64)
+            u.push((i % 97) as u8)
+        }
+        for i in 0..n {
+            p.push((i % 7) as f64)
+            q.push(0.0)
+        }
+        matmul(mut h, f, g, n)
+        let a = total(h)
+        matmul_ikj(mut h, f, g, n)
+        let b = total(h)
+        transpose(mut h, f, n)
+        let c = if n > 1 { h[1] } else { 0.0f32 }
+        if n > 1 { blur(mut h, g, n, n) }
+        matvec(mut q, m, p, n)
+        var d = 0.0
+        for x in q { d += x }
+        times(p, mut q)
+        times_transposed(q, mut p)
+        let e = if n > 1 { p[1] } else { 0.0 }
+        let clean = is_ascii(u)
+        if n > 2 { u[n * n - 2] = 200u8 }
+        Out.println("{n}: {a:.0} {b:.0} {c:.0} {total(h):.1} {d:.0} {e:.6} {find(u, 200u8)} {find(u, 5u8)} {clean} {is_ascii(u)}")
+    }
+}

@@ -656,6 +656,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => panic!("{} is not a sequence", self.cx.p.ty_str(l.ty)),
         }
     }
+    pub fn assume_mapped(&mut self, ptr: Value, n: Value, el: Lay) {
+        if el.zero() || self.b.dead() || self.b.as_const(n).is_some() {
+            return;
+        }
+        let size = self.b.i64(el.size as i64);
+        let bytes = self.b.bin(B::Mul, n, size);
+        self.b.emit(dream_ir::Inst::Valid(ptr, bytes));
+    }
     fn vec_parts(&mut self, p: Place, l: Lay) -> (Value, Value) {
         let (a, al) = self.field(p, l, 0);
         let (b, bl) = self.field(p, l, 1);

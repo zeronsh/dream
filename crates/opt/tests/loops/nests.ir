@@ -1,0 +1,102 @@
+func @matrix_product_checked(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: ptr readonly nonnull, v3: i64, v4: i64) {
+b0:
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 2
+  v8 = fconst.f32 0x0
+  v9 = iconst.i64 370
+  v10 = add v4, v9
+  v11 = shl v10, v7
+  valid v0, v11
+  valid v1, v11
+  valid v2, v11
+  jump b1(v5)
+b1(v12: i64):
+  v13 = cmp.ult v12, v3
+  br v13, b2(v5), b7
+b2(v14: i64):
+  v15 = cmp.ult v14, v3
+  br v15, b3(v5, v8), b6
+b3(v16: i64, v17: f32):
+  v18 = cmp.ult v16, v3
+  br v18, b4, b5
+b4:
+  v19 = ck.umul v12, v3
+  v20 = ck.uadd v19, v16
+  v21 = cmp.ult v20, v10
+  check.bounds v21
+  v22 = addr v1 + v20 * 4 + 0
+  v23 = load.f32 v22 + 0 align 4
+  v24 = ck.umul v16, v3
+  v25 = ck.uadd v24, v14
+  v26 = cmp.ult v25, v10
+  check.bounds v26
+  v27 = addr v2 + v25 * 4 + 0
+  v28 = load.f32 v27 + 0 align 4
+  v29 = fmul v23, v28
+  v30 = fadd v17, v29
+  v31 = add v16, v6
+  jump b3(v31, v30)
+b5:
+  v32 = ck.umul v12, v3
+  v33 = ck.uadd v32, v14
+  v34 = cmp.ult v33, v10
+  check.bounds v34
+  v35 = addr v0 + v33 * 4 + 0
+  store v17, v35 + 0 align 4
+  v36 = add v14, v6
+  jump b2(v36)
+b6:
+  v37 = add v12, v6
+  jump b1(v37)
+b7:
+  ret
+}
+
+func @row_updates_checked(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 2
+  v6 = iconst.i64 16
+  v7 = iconst.i64 370
+  v8 = add v2, v7
+  v9 = shl v8, v5
+  valid v0, v9
+  valid v1, v9
+  jump b1(v3)
+b1(v10: i64):
+  v11 = cmp.ult v10, v6
+  br v11, b2(v3), b6
+b2(v12: i64):
+  v13 = cmp.ult v12, v6
+  br v13, b3(v3), b5
+b3(v14: i64):
+  v15 = cmp.ult v14, v6
+  br v15, b4, b7
+b4:
+  v16 = ck.umul v10, v6
+  v17 = ck.uadd v16, v14
+  v18 = cmp.ult v17, v8
+  check.bounds v18
+  v19 = addr v0 + v17 * 4 + 0
+  v20 = load.i32 v19 + 0 align 4
+  v21 = ck.umul v12, v6
+  v22 = ck.uadd v21, v14
+  v23 = cmp.ult v22, v8
+  check.bounds v23
+  v24 = addr v1 + v22 * 4 + 0
+  v25 = load.i32 v24 + 0 align 4
+  v26 = add v20, v25
+  store v26, v19 + 0 align 4
+  v27 = add v14, v4
+  jump b3(v27)
+b7:
+  v28 = add v12, v4
+  jump b2(v28)
+b5:
+  v29 = add v10, v4
+  jump b1(v29)
+b6:
+  ret
+}
