@@ -247,8 +247,8 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
 }
 
 @inline
-pub fn prefer_huge_pages(at: usize, bytes: usize) {
-    if !on_macos() { linux(28, at, bytes, 14, 0, 0, 0) }
+pub fn choose_pages(at: usize, bytes: usize, large: bool) {
+    if !on_macos() { linux(28, at, bytes, if large { 14 } else { 15 }, 0, 0, 0) }
 }
 
 @inline

@@ -6,7 +6,7 @@ use std.intrinsics.{
 use std.sys
 use std.watch.forget
 
-const HUGE_THRESHOLD: usize = 2097152
+const LARGE_PAGE: usize = 2097152
 const PENDING_WORD: usize = 7
 const TEST_WORD: usize = 9
 const ENTRY_STACK_WORD: usize = 10
@@ -82,11 +82,15 @@ pub fn out_of_memory(size: usize) -> never {
     panic("out of memory: cannot allocate {size} bytes")
 }
 
+fn advise(at: usize, bytes: usize) {
+    if bytes >= LARGE_PAGE { sys.choose_pages(at, bytes, bytes % LARGE_PAGE == 0) }
+}
+
 @internal
 pub fn map_memory(bytes: usize) -> usize {
     let at = sys.map_private(bytes)
     if sys.failed(at) { out_of_memory(bytes) }
-    if bytes >= HUGE_THRESHOLD { sys.prefer_huge_pages(at as usize, bytes) }
+    advise(at as usize, bytes)
     at as usize
 }
 
@@ -100,7 +104,7 @@ pub fn unmap_memory(at: usize, bytes: usize) {
 pub fn remap_memory(at: usize, old: usize, new: usize) -> usize {
     let moved = sys.move_mapping(at, old, new)
     if sys.failed(moved) { out_of_memory(new) }
-    if new >= HUGE_THRESHOLD { sys.prefer_huge_pages(moved as usize, new) }
+    advise(moved as usize, new)
     moved as usize
 }
 

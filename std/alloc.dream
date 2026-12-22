@@ -3,6 +3,7 @@ use std.intrinsics.{
     watch_table
 }
 use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
+use std.os.{Fs, OsFs}
 use std.memory.{carried, inside, owned}
 use std.rt.panic
 use std.traits.{Release, max, min}
@@ -30,6 +31,7 @@ const LARGEST_STEP: usize = 67108864
 const DEDICATED: usize = 1048576
 const LARGEST_KEPT: usize = 4194304
 const LARGE_PAGE: usize = 2097152
+const SMALL_PAGE: usize = 16384
 const SMALLEST_HOLE: usize = 16
 const MOST_PASSED: usize = 4
 const CACHED_CLASSES: usize = 11
@@ -39,8 +41,8 @@ const LONG: usize = 1024
 const SPARE: usize = 2
 const LARGEST_SPARE: usize = 67108864
 
-fn add_dedicated(first: ptr<usize>, needed: usize, align: usize) -> ptr<u8> {
-    let bytes = dedicated_size_for(needed)
+fn add_dedicated(first: ptr<usize>, needed: usize, align: usize, sparse: bool = false) -> ptr<u8> {
+    let bytes = dedicated_size_for(needed, sparse)
     let chunk = take_chunk(bytes)
     let header = int_to_ptr<usize>(chunk)
     header.store(first.load())
@@ -66,11 +68,11 @@ fn before_dedicated(first: usize, p: ptr<u8>) -> Option<ptr<usize>> {
     None
 }
 
-fn grow_dedicated(previous: ptr<usize>, new: usize) -> ptr<u8> {
+fn grow_dedicated(previous: ptr<usize>, new: usize, sparse: bool = false) -> ptr<u8> {
     let chunk = previous.load()
     let had = int_to_ptr<usize>(chunk).add(1).load()
     if new <= had - CHUNK_HEADER { return int_to_ptr<u8>(chunk + CHUNK_HEADER) }
-    let bytes = dedicated_size_for(new + CHUNK_HEADER)
+    let bytes = dedicated_size_for(new + CHUNK_HEADER, sparse)
     let moved = remap_memory(chunk, had, bytes)
     int_to_ptr<usize>(moved).add(1).store(bytes)
     previous.store(moved)
@@ -131,6 +133,10 @@ impl Arena {
     pub fn new(size: usize) -> Arena {
         Arena { step: chunk_size_for(size) }
     }
+    pub fn sparse(size: usize = FIRST_CHUNK) -> Arena {
+        Arena { step: chunk_size_for(size) | 1 }
+    }
+    fn is_sparse(self) -> bool { self.step & 1 == 1 }
     @cold
     @noinline
     fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
@@ -145,9 +151,11 @@ impl Arena {
         }
         let needed = size + align + CHUNK_HEADER
         if needed >= DEDICATED && self.chunk != 0 {
-            return add_dedicated(int_to_ptr<usize>(self.chunk), needed, align)
+            return add_dedicated(int_to_ptr<usize>(self.chunk), needed, align, self.is_sparse())
         }
-        let bytes = chunk_size_for(if needed > self.step { needed } else { self.step })
+        let step = self.step & ~1
+        var bytes = chunk_size_for(if needed > step { needed } else { step })
+        if self.is_sparse() && bytes >= LARGE_PAGE { bytes += SMALL_PAGE }
         let chunk = take_chunk(bytes)
         let header = int_to_ptr<usize>(chunk)
         header.store(self.chunk)
@@ -156,7 +164,7 @@ impl Arena {
         self.chunk = chunk
         self.end = chunk + bytes
         self.hole = Hole { from: 0, to: 0 }
-        if self.step < LARGEST_STEP { self.step = self.step * 2 }
+        if step < LARGEST_STEP { self.step += step }
         let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
         self.pos = p + size
         int_to_ptr<u8>(p)
@@ -167,10 +175,10 @@ impl Arena {
     @cold
     fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         if old >= DEDICATED && align <= CHUNK_HEADER && self.before_dedicated(p) is Some(previous) {
-            let bytes = dedicated_size_for(new + CHUNK_HEADER)
+            let bytes = dedicated_size_for(new + CHUNK_HEADER, self.is_sparse())
             let had = int_to_ptr<usize>(previous.load()).add(1).load()
             if bytes <= had || bytes > LARGEST_KEPT || !has_chunk(bytes) {
-                return grow_dedicated(previous, new)
+                return grow_dedicated(previous, new, self.is_sparse())
             }
         }
         let q = self.alloc(new, align)
@@ -292,7 +300,11 @@ fn chunk_size_for(size: usize) -> usize {
     if size <= FIRST_CHUNK { FIRST_CHUNK } else { size.next_power_of_two() }
 }
 
-fn dedicated_size_for(size: usize) -> usize {
+fn dedicated_size_for(size: usize, sparse: bool = false) -> usize {
+    if sparse && size > DEDICATED {
+        let pages = (size + SMALL_PAGE - 1) & ~(SMALL_PAGE - 1)
+        return if pages % LARGE_PAGE == 0 { pages + SMALL_PAGE } else { pages }
+    }
     if size <= LARGEST_KEPT {
         size.next_power_of_two()
     } else {
@@ -1004,3 +1016,30 @@ test "a long block of a shared arena grows where it is and is given back" {
 }
 
 fn fail_here(at: usize) { panic("wrong at {at}") }
+
+test "blocks of a sparse arena never overlap" {
+    provide Alloc = Arena.sparse()
+    exercise_blocks(3000, 64, 50, 100000, 1)
+    exercise_blocks(2000, 24, 5, 3000000, 1021)
+}
+
+test "a sparse arena takes only the pages that are touched" {
+    provide Fs = OsFs {}
+    provide Alloc = Arena.sparse()
+    fn resident() -> Option<usize>
+        needs Alloc, Fs
+    {
+        let text = Fs.read_text("/proc/self/statm") else { return None }
+        text.split(" ").nth(1)?.to_int<usize>(10)
+    }
+    let before = resident() else { return }
+    var tables: Vec<Vec<u64>> = []
+    for i in 0..20u64 {
+        var table: Vec<u64> = Vec.with_capacity(500000)
+        table.push(i)
+        tables.push(move table)
+    }
+    let after = resident() else { return }
+    expect after < before + 2000
+    for i in 0..20 { expect tables[i][0] == i as u64 }
+}
