@@ -516,6 +516,7 @@ pub fn black_box<T>(x: T) -> T
 
 @intrinsic("blank")
 pub fn blank<T>() -> T
+
 @intrinsic("zeroed")
 pub fn zeroed<T>() -> T
 

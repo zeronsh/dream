@@ -1235,6 +1235,10 @@ pub fn resume_cancelling(cut: u32) {
 pub fn perform(request: Request) -> isize {
     if is_cancelled() { return sys.cancelled() }
     let l = active_loop()
+    if l.peek().others == 0 && l.peek().timers == 0 {
+        let result = request.at_length()
+        if result != sys.again() && result != sys.in_progress() { return result }
+    }
     l.change(|mut s| s.start_driver())
     let result = if l.peek().driver is Completion {
         on_ring(l, request)

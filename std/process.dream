@@ -2,11 +2,13 @@ use std.intrinsics.{addr_of, addr_of_mut, on_macos, slice_ptr}
 use std.option.Option
 use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, blame, on_path, retrying}
 use std.rt.{c_str, env_block, write_and_exit, write_pending_output}
-use std.space.{LONGEST_PATH, Space, SystemPath}
+use std.room.Space
+use std.space.{LONGEST_PATH, SystemPath}
 use std.string.String
 use std.sys
 use std.task.{
-    TaskIo, close_file, has_tasks, hold_cancelling, resume_cancelling, wait_for_any, wait_ready_within
+    TaskIo, close_file, has_tasks, hold_cancelling, resume_cancelling, wait_for_any,
+    wait_ready_within
 }
 use std.time.{Duration, seconds}
 use std.vec.Vec
@@ -666,8 +668,11 @@ impl Proc for OsProc {
                 fail e
             }
         }
-        plan.streams =
-            [first.theirs, second.theirs, if err is WithOut { second.theirs } else { third.theirs }]
+        plan.streams = [
+            first.theirs,
+            second.theirs,
+            if err is WithOut { second.theirs } else { third.theirs }
+        ]
         let at = addr_of_mut(mut plan)
         let number = sys.launch(at)
         for ends in [first, second, third] {
@@ -846,7 +851,10 @@ test "a child sees the environment it was given" {
     provide Proc = OsProc {}
     let only = Proc.run(["/usr/bin/env"], environment: Only([("ONE", "1"), ("TWO", "a=b c")]))?
     expect only.out == "ONE=1\nTWO=a=b c\n"
-    let more = Proc.run(["sh", "-c", "echo $HOME$DREAM_X"], environment: With([("HOME", "h"), ("DREAM_X", "x")]))?
+    let more = Proc.run(
+        ["sh", "-c", "echo $HOME$DREAM_X"],
+        environment: With([("HOME", "h"), ("DREAM_X", "x")])
+    )?
     expect more.out == "hx\n"
     expect try Proc.run(["env"], environment: With([("PATH", "/no/such")])) is Err(NotFound)
     expect try Proc.run(["env"], environment: With([("A=B", "")])) is Err(BadPath)
@@ -918,7 +926,10 @@ test "several children are waited for at once" {
     }
     let first = Proc.wait_for_any(mut all) else { None }
     let none = Proc.wait_for_any(mut all, Duration { nanos: 1000 }) else { None }
-    let ended = match move all.take(1) { Some(child) => try Proc.wait(move child), None => Ok(Code(1)) }
+    let ended = match move all.take(1) {
+        Some(child) => try Proc.wait(move child),
+        None => Ok(Code(1))
+    }
     let later = Proc.wait_for_any(mut all, Duration { nanos: 20_000_000 }) else { None }
     let left = all.len()
     all.stop()

@@ -1,19 +1,21 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of_mut, int_to_ptr, mut_slice_from_raw, on_macos, ptr_set, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, fn_addr, int_to_ptr, mut_slice_from_raw, on_macos, ptr_set,
+    slice_from_raw, slice_ptr
 }
 use std.map.Map
 use std.option.Option
 use std.path.parent
 use std.ring.{
-    ALLOCATE, AT_ITS_PLACE, A_FOLDER, CREATE_FOLDER, CUT, DESCRIBE, DESCRIBE_LINK, HERE,
+    ALLOCATE, AT_ITS_PLACE, A_FOLDER, COPY, CREATE_FOLDER, CUT, DESCRIBE, DESCRIBE_LINK, HERE,
     HERE_AS_LENGTH, LIST, LONGEST, MAKE_LINK, MAKE_NAME, ONLY_DATA, OPEN, READ, REAL_PATH, REMOVE,
     RENAME, Request, SET_MODE, SET_TIMES, SYNC, TARGET_OF_LINK, WRITE, WRITE_PARTS
 }
 use std.process.OsProc
 use std.rt.{c_str, env_block, keep_blame, map_memory, unmap_memory}
 use std.str.is_utf8
-use std.space.{LONGEST_PATH, Space, SystemPath}
+use std.space.{LONGEST_PATH, SystemPath}
+use std.room.Space
 use std.string.String
 use std.sys
 use std.task.{forget_fd, wait_for, works_alone}
@@ -21,6 +23,7 @@ use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
 const PAGE: usize = 4096
+const COPIED_AT_ONCE: usize = 1 << 26
 
 pub enum IoError {
     NotFound
@@ -525,7 +528,10 @@ pub service Fs {
         var bytes: Vec<u8> = []
         let expected = Fs.size(file) else { 0 }
         bytes.reserve(max(expected as usize + 1, 512))
-        while Fs.read_more(file, mut bytes, 1)? > 0 {}
+        loop {
+            let n = Fs.read_more(file, mut bytes, 1)?
+            if n == 0 || bytes.len as u64 == expected { break }
+        }
         bytes
     }
     fn read_all(file: File) -> String
@@ -957,6 +963,36 @@ impl Fs for OsFs {
         fails IoError
     {
         open_file(path.bytes(), mode, true)?
+    }
+    fn copy(self, from: str, to: str)
+        fails IoError
+    {
+        let source = self.open(from, Read)?
+        defer self.close(move source)
+        let target = self.open(to, Write)?
+        defer self.close(move target)
+        var copied = false
+        loop {
+            let request = Request {
+                code: COPY,
+                fd: source.fd,
+                at: target.fd as usize,
+                len: COPIED_AT_ONCE
+            }
+            let n = run(request) else { break }
+            if n == 0 && copied { return }
+            if n == 0 { break }
+            copied = true
+        }
+        var block: Space<u8, 65536> = Space.new()
+        loop {
+            let n = self.read(source, mut block.spare())?
+            if n == 0 { break }
+            var written = 0usize
+            while written < n {
+                written += self.write(target, block.filled(n)[written..])?
+            }
+        }
     }
     fn standard(self, which: Standard) -> File
         fails IoError

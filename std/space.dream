@@ -1,29 +1,9 @@
-use std.intrinsics.{addr_of, addr_of_mut, blank, loose_cast, slice_from_raw, slice_ptr}
+use std.intrinsics.{addr_of, slice_ptr}
 use std.os.IoError
 use std.rt.c_str
-use std.room.Blank
+use std.room.Space
 
 pub const LONGEST_PATH: usize = 4096
-
-@internal
-@sealed
-pub struct Space<T, const N: usize> {
-    held: Blank<T, N>
-}
-
-impl<T, const N: usize> Space<T, N> {
-    @internal
-    @inline
-    pub fn new() -> Space<T, N> { Space { held: blank<Blank<T, N>>() } }
-    @internal
-    @inline
-    pub fn start(mut self) -> ptr<T> { loose_cast<Blank<T, N>, T>(addr_of_mut(mut self.held)) }
-    @internal
-    @inline
-    pub fn filled(self, count: usize) -> [T] {
-        slice_from_raw(loose_cast<Blank<T, N>, T>(addr_of(self.held)), min(count, N))
-    }
-}
 
 @internal
 @sealed
@@ -83,12 +63,4 @@ test "a path has to leave room for its end" {
     expect try SystemPath.inside(long[1..], b"b") is Err(BadPath)
     long.push(b'a')
     expect try SystemPath.of(long) is Err(BadPath)
-}
-
-test "of memory that was filled only so much is seen" {
-    var some: Space<u8, 4> = Space.new()
-    let at = some.start()
-    for i in 0..4usize { at.add(i).store(i as u8) }
-    expect some.filled(2) == [0, 1]
-    expect some.filled(9).len == 4
 }

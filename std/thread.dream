@@ -286,7 +286,9 @@ fn run_post(at: usize) -> usize {
 
 @internal
 pub fn most_workers() -> usize {
-    if thread_ptr().add(POOL_WORD).load() == 1 { 1 } else { min(cpu_count(), MOST_WORKERS) }
+    let word = thread_ptr().add(POOL_WORD).load()
+    if word == 0 { return min(cpu_count(), MOST_WORKERS) }
+    if word == 1 { 1 } else { int_to_ptr<Pool>(word).peek().workers }
 }
 
 @internal

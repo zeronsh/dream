@@ -4,6 +4,7 @@ use std.intrinsics.{
     addr_of_mut, int_to_ptr, publish, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
 }
 use std.rt.{exit, map_memory, unmap_memory, write_all}
+use std.room.Space
 use std.str.broken_part
 use std.string.String
 use std.sync.{end_turn, take_turn}
@@ -129,11 +130,27 @@ impl Out for SharedOut {
         end_turn(self.lock)
         if !done { exit(1) }
     }
+    fn println(self, text: str) {
+        take_turn(self.lock)
+        let done = write_line(1, text)
+        end_turn(self.lock)
+        if !done { exit(1) }
+    }
     fn write(self, bytes: [u8]) { self.print(str_from_bytes(bytes)) }
 }
 
 impl Release for SharedOut {
     fn release(mut self) { unmap_memory(self.lock.address(), 4096) }
+}
+
+const LINE_AT_ONCE: usize = 1024
+
+fn write_line(fd: i32, text: str) -> bool {
+    if text.len >= LINE_AT_ONCE { return write_all(fd, text) && write_all(fd, "\n") }
+    var line: Space<u8, LINE_AT_ONCE> = Space.new()
+    line.start().copy_from(slice_ptr(text.bytes()), text.len)
+    line.start().add(text.len).store(b'\n')
+    write_all(fd, str_from_bytes(line.filled(text.len + 1)))
 }
 
 pub struct OsErr {}
@@ -143,6 +160,7 @@ impl Err for OsErr {
     fn print(self, text: str) {
         write_all(2, text)
     }
+    fn println(self, text: str) { write_line(2, text) }
     fn write(self, bytes: [u8]) { self.print(str_from_bytes(bytes)) }
 }
 

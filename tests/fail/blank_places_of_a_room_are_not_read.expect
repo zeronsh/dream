@@ -1,0 +1,7 @@
+error[E0103]: the fields of `Blank` are private to its package
+ --> tests/fail/blank_places_of_a_room_are_not_read.dream:3:46
+  |
+3 | fn beyond(r: Room<u32, 8>) -> u32 { r.places.held[7] }
+  |                                              ^^^^
+
+1 error; `dream explain E0103` tells more

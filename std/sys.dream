@@ -2,6 +2,7 @@ use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_libc, on_macos,
     ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
+use std.room.Space
 use std.vdso.read_clock
 
 pub const INTERRUPTED: isize = -4
@@ -263,6 +264,11 @@ pub fn write_quietly(fd: usize, at: usize, len: usize) -> isize {
     }
     linux(14, 2, slice_ptr(before).address(), 0, 8, 0, 0)
     n
+}
+
+@inline
+pub fn copy_range(from: usize, to: usize, len: usize) -> isize {
+    if on_macos() { NOT_SUPPORTED } else { linux(326, from, 0, to, 0, len, 0) }
 }
 
 @inline
@@ -1331,7 +1337,7 @@ pub struct Launch {
 }
 
 const NO_CLOSING: usize = 4
-const LAUNCH_STACK: usize = 65536
+const LAUNCH_WORDS: usize = 2048
 
 fn set_up_streams(streams: [usize; 3]) -> isize {
     var from = streams
@@ -1417,16 +1423,15 @@ fn part(launch: ptr<Launch>, stack: usize) -> isize {
 }
 
 fn launch_on_linux(launch: ptr<Launch>) -> isize {
-    let room = map_private(LAUNCH_STACK)
-    if failed(room) { return room }
-    let stack = prepare_stack(room as usize + LAUNCH_STACK - 256, fn_addr(be_child))
+    var room: Space<usize, LAUNCH_WORDS> = Space.new()
+    let top = room.start().address() + LAUNCH_WORDS * 8 - 256
+    let stack = prepare_stack(top & ~15, fn_addr(be_child))
     let all = [0xffff_ffff_ffff_ffffu64]
     var before = [0u64]
     let kept = addr_of_mut(mut before).address()
     linux(14, 2, slice_ptr(all).address(), kept, 8, 0, 0)
     let child = part(launch, stack)
     linux(14, 2, kept, 0, 8, 0, 0)
-    unmap(room as usize, LAUNCH_STACK)
     if child < 0 { return child }
     let error = launch.peek().error
     if error == 0 { return child }
@@ -1797,6 +1802,45 @@ pub fn send_at_once(fd: usize, at: usize, len: usize, flags: usize) -> isize {
         linux(44, fd, at, len, flags | 0x40, 0, 0)
     }
 }
+
+@inline
+pub fn receive(fd: usize, at: usize, len: usize) -> isize {
+    if on_macos() {
+        long(c_call("recv", fd, at, len, 0, 0, 0))
+    } else {
+        linux(45, fd, at, len, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn send(fd: usize, at: usize, len: usize, flags: usize) -> isize {
+    if on_macos() {
+        long(c_call("send", fd, at, len, 0, 0, 0))
+    } else {
+        linux(44, fd, at, len, flags, 0, 0)
+    }
+}
+
+pub fn receive_message(fd: usize, message: usize) -> isize {
+    if on_macos() { return long(c_call("recvmsg", fd, message, 0, 0, 0, 0)) }
+    let words = int_to_ptr<usize>(message)
+    let part = int_to_ptr<usize>(words.add(2).load())
+    let room = part.add(1).load()
+    let n = linux(45, fd, part.load(), room, WHOLE_LENGTH, words.load(), words.add(1).address())
+    if n <= room as isize { return n }
+    words.add(6).store(WHOLE_LENGTH)
+    room as isize
+}
+
+pub fn send_message(fd: usize, message: usize, flags: usize) -> isize {
+    if on_macos() { return long(c_call("sendmsg", fd, message, 0, 0, 0, 0)) }
+    let words = int_to_ptr<usize>(message)
+    let part = int_to_ptr<usize>(words.add(2).load())
+    let (at, len) = (part.load(), part.add(1).load())
+    linux(44, fd, at, len, flags, words.load(), words.add(1).load())
+}
+
+const WHOLE_LENGTH: usize = 0x20
 
 @inline
 pub fn receive_message_at_once(fd: usize, message: usize) -> isize {

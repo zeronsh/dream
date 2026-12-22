@@ -186,6 +186,7 @@ sealed std.ring.Request by std/ring.dream
 sealed std.ring.Ring by std/ring.dream
 sealed std.room.Blank by tests/fail/room_made_by_hand.dream
 sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
+sealed std.room.Space by std/room.dream
 sealed std.sim.World by tests/std/sim.dream
 sealed std.space.Space by std/space.dream
 sealed std.space.SystemPath by std/space.dream

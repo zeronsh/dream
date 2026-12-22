@@ -1,4 +1,5 @@
 use std.address.Address
+use std.net.Listener
 use std.os.{File, Mapped, Reader, Writer}
 use std.rand.system_random
 
@@ -32,17 +33,8 @@ fn whole(path: str) -> Mapped
     Mapped.open(file)?
 }
 
-fn done(move file: File?)
-    needs Fs
-{
-    match move file {
-        Some(it) => Fs.close(move it)
-        None => {}
-    }
-}
-
 fn files(what: str, reps: usize, folder: str) -> u64
-    needs Fs, Alloc
+    needs Fs, Out, Alloc
     fails IoError
 {
     let (small, large, made) = (
@@ -76,6 +68,11 @@ fn files(what: str, reps: usize, folder: str) -> u64
         "load_small" => for _ in 0..reps {
             provide Alloc = Arena.new(4096)
             sum += Fs.load(small)?.len as u64
+        }
+        "cat" => for _ in 0..reps {
+            provide Alloc = Arena.new(4096)
+            Out.print(Fs.read_text(small)?)
+            Out.flush()
         }
         "load_large" => for _ in 0..reps {
             provide Alloc = Arena.new(4096)
@@ -150,6 +147,33 @@ fn files(what: str, reps: usize, folder: str) -> u64
     sum
 }
 
+fn answer(listener: Listener, reps: usize)
+    needs Net, Io
+    fails IoError
+{
+    let far = Net.accept(listener)?
+    defer Net.close(move far)
+    var bytes = [0u8; 64]
+    for _ in 0..reps {
+        Net.read_exact(far, mut bytes)?
+        Net.write_all(far, bytes)?
+    }
+}
+
+fn ask(at: Address, reps: usize) -> u64
+    needs Net, Io
+    fails IoError
+{
+    let near = Net.connect(at)?
+    defer Net.close(move near)
+    var bytes = [7u8; 64]
+    for _ in 0..reps {
+        Net.write_all(near, bytes)?
+        Net.read_exact(near, mut bytes)?
+    }
+    bytes[0] as u64
+}
+
 fn network(what: str, reps: usize) -> u64
     needs Net, Io, Alloc
     fails IoError, Cancelled
@@ -192,6 +216,12 @@ fn network(what: str, reps: usize) -> u64
                     sum += bytes[0] as u64
                 }
             }
+        }
+        "request" => {
+            let listener = Net.listen(Address.local(0))?
+            defer Net.unlisten(move listener)
+            let at = Net.listens_at(listener)?
+            sum = Io.both(|| answer(listener, reps)?, || ask(at, reps)?)?.1
         }
         "udp_echo" => {
             let near = Net.bind(Address.local(0))?
@@ -236,10 +266,7 @@ fn main(args: [str])
         "error_lines" => for _ in 0..reps { Err.println("a line of text of forty bytes, no more.") }
         "run_true" => for _ in 0..reps { sum += Proc.run(["/bin/true"])?.code as u64 }
         "start_true" => for _ in 0..reps {
-            let Child { id, input, out } = Proc.start(["/bin/true"])?
-            done(move input)
-            done(move out)
-            if Proc.wait(id)? is Code(0) { sum += 1 }
+            if Proc.wait(Proc.start(["/bin/true"])?)? is Code(0) { sum += 1 }
         }
         "capture_echo" => for _ in 0..reps {
             sum += Proc.run(["/bin/echo", "hello"])?.out.len as u64
@@ -263,7 +290,8 @@ fn main(args: [str])
             bytes.resize(1 << 26, i as u8)
             sum +%= bytes[bytes.len / 2] as u64
         }
-        "tcp_accept" | "tcp_echo" | "tcp_bulk" | "udp_echo" => sum = network(what, reps)?
+        "tcp_accept" | "tcp_echo" | "tcp_bulk" | "request" | "udp_echo" =>
+            sum = network(what, reps)?
         _ => sum = files(what, reps, folder)?
     }
     if sum == 1 { Err.println("one") }

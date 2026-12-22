@@ -49,6 +49,7 @@ const UTIMENSAT: i64 = 280;
 const FALLOCATE: i64 = 285;
 const PWRITEV: i64 = 296;
 const LIMITS: i64 = 302;
+const COPY_FILE_RANGE: i64 = 326;
 const GETRANDOM: i64 = 318;
 const MEMFD_CREATE: i64 = 319;
 const RING_SETUP: i64 = 425;
@@ -260,7 +261,7 @@ impl Host for Terminal {
             LIMITS => NOT_OFFERED,
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
-            FORK | MEMFD_CREATE | RING_SETUP => NOT_OFFERED,
+            FORK | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE => NOT_OFFERED,
             EXIT | EXIT_GROUP => {
                 self.exit.set(Some(a as u8));
                 return Err(Stop::Unsupported("exit".into()));
