@@ -4,11 +4,117 @@ use super::timing::feature;
 use super::vector::b1_op;
 use super::wide::has_masks;
 use crate::expand::{expand_ops, splat_bits};
+use dream_base::FxHashSet;
 use dream_cpu::{Cpu, Feature};
+use dream_ir::build::Builder;
 use dream_ir::*;
 use dream_x64::asm::vop;
 
 pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+    let each = expand_each(f, cpu);
+    let together = check_conversions_together(each.as_ref().unwrap_or(f), cpu);
+    together.or(each)
+}
+
+const MOST_TOGETHER: u32 = 8;
+
+fn converts(f: &Function, i: InstId) -> bool {
+    matches!(f.insts[i].op, Inst::Cast(CastOp::FpToSi, to, _) if to.is_vector() && to.scalar() == Type::I32)
+}
+
+fn check_conversions_together(f: &Function, cpu: &Cpu) -> Option<Function> {
+    let wide = has_masks(cpu) && f.has_wide_or_masked();
+    let registers = |f: &Function, i: InstId| f.ty(f.insts[i].first).bytes().div_ceil(if wide { 64 } else { 32 });
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| !d.cold && d.insts.iter().filter(|i| converts(f, **i)).map(|i| registers(f, *i)).sum::<u32>() > 1).map(|b| b.0).collect();
+    let mut new: Option<Function> = None;
+    for b in work {
+        let f = new.get_or_insert_with(|| f.clone());
+        let mut rest = std::mem::take(&mut f.blocks[b].insts);
+        let (term, span) = (std::mem::replace(&mut f.blocks[b].term, Term::None), f.blocks[b].term_span);
+        let mut cur = b;
+        loop {
+            let (mut now, mut later, mut open) = (vec![], vec![], vec![]);
+            let mut waiting: FxHashSet<Value> = FxHashSet::default();
+            let (mut count, mut held) = (0, false);
+            for &i in &rest {
+                let op = &f.insts[i].op;
+                let mut waits = held && !op.is_pure();
+                f.operands(op, |v| waits |= waiting.contains(&v));
+                let member = converts(f, i) && open.first().is_none_or(|o: &InstId| f.ty(f.insts[*o].first) == f.ty(f.insts[i].first));
+                if waits || member && count >= MOST_TOGETHER {
+                    held |= !op.is_pure();
+                    later.push(i);
+                    waiting.extend(f.insts[i].results());
+                    continue;
+                }
+                now.push(i);
+                if member {
+                    count += registers(f, i);
+                    open.push(i);
+                    waiting.extend(f.insts[i].results());
+                }
+            }
+            if count < 2 {
+                f.blocks[cur].insts.extend(rest);
+                break;
+            }
+            f.blocks[cur].insts.extend(now);
+            cur = check(f, cur, open);
+            rest = later;
+        }
+        f.blocks[cur].term = term;
+        f.blocks[cur].term_span = span;
+    }
+    new
+}
+
+fn check(f: &mut Function, b: Block, same: Vec<InstId>) -> Block {
+    let to = f.ty(f.insts[same[0]].first);
+    let (repair, join) = (f.blocks.push(BlockData::default()), f.blocks.push(BlockData::default()));
+    f.blocks[repair].cold = true;
+    let old: Vec<(Inst, Value)> = same.iter().map(|i| (f.insts[*i].op, f.insts[*i].first)).collect();
+    let mut x = Builder::at(f, b);
+    let all = std::mem::take(&mut x.f.blocks[b].insts);
+    let Inst::Cast(_, _, first) = old[0].0 else { unreachable!() };
+    let from = x.f.ty(first);
+    let double = from.scalar() == Type::F64;
+    let each = |bytes: &[u8]| bytes.iter().copied().cycle().take(to.lanes() as usize * bytes.len()).collect::<Vec<u8>>();
+    let limit = x.vconst(from, &if double { each(&2147483648f64.to_le_bytes()) } else { each(&2147483648f32.to_le_bytes()) });
+    let worst = x.vconst(to, &each(&i32::MIN.to_le_bytes()));
+    let mut raw: Vec<Value> = vec![];
+    for i in all {
+        let Some(Inst::Cast(o, _, v)) = same.contains(&i).then(|| x.f.insts[i].op) else {
+            x.f.blocks[b].insts.push(i);
+            continue;
+        };
+        let fits = x.ins(Inst::Fcmp(Fcc::Lt, v, limit));
+        let fits = if double { x.cast(CastOp::Trunc, to, fits) } else { fits };
+        let whole = x.cast(o, to, v);
+        raw.push(x.ins(Inst::Select(fits, whole, worst)));
+    }
+    let mut least = raw.clone();
+    while least.len() > 1 {
+        least = least.chunks(2).map(|c| if c.len() == 2 { x.bin(BinOp::SMin, c[0], c[1]) } else { c[0] }).collect();
+    }
+    let hit = x.cmp(Cc::Eq, least[0], worst);
+    let bits = x.un(UnOp::MoveMask, hit);
+    let none = x.iconst(x.f.ty(bits), 0);
+    let hit = x.cmp(Cc::Ne, bits, none);
+    x.br(hit, repair, &[], join, &raw);
+    if let Term::Br { hint, .. } = &mut x.f.blocks[b].term {
+        *hint = Hint::Unlikely;
+    }
+    x.switch_to(repair);
+    let right: Vec<Value> = old.iter().map(|o| x.ins(o.0)).collect();
+    x.jump(join, &right);
+    for (_, v) in old {
+        x.f.values[v].def = Def::Param(join, x.f.blocks[join].params.len() as u32);
+        x.f.blocks[join].params.push(v);
+    }
+    join
+}
+
+fn expand_each(f: &Function, cpu: &Cpu) -> Option<Function> {
     if !f.has_wide_or_masked() {
         return expand_ops::<X64>(f, cpu, false);
     }

@@ -736,6 +736,11 @@ impl Isel<'_, X64> {
                 last.nuses += 1;
                 self.out.ops.push(Opnd::reg(k));
             }
+            Inst::Select(k, a, b) if let Some(x) = self.converted_or_least(k, a, b) => {
+                let (w, double) = (self.width(self.ty(x)), self.ty(x).scalar_bytes() == 8);
+                let (d, x) = (self.reg(r), self.reg(x));
+                self.v2(if double { VCVTTPD2DQ } else { VCVTTPS2DQ }, w, d, x);
+            }
             Inst::Select(k, a, b) if self.ty(k).is_vector() => self.wide_select(r, k, a, b),
             Inst::Select(k, a, b) if self.ty(a).is_float() && !self.ty(a).is_vector() => return self.select_scalar(r, k, a, b),
             Inst::Un(UnOp::MoveMask, a) => {

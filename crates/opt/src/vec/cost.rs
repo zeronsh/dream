@@ -77,7 +77,8 @@ pub fn supported(f: &Function, op: &Inst) -> bool {
                 CastOp::Zext | CastOp::Sext => !to.is_ptr(),
                 CastOp::Trunc => true,
                 CastOp::SiToFp | CastOp::UiToFp => from != Type::B1 && from.scalar_bits() <= 32,
-                CastOp::FpToSi => to == Type::I32,
+                CastOp::FpToSi => matches!(to, Type::I8 | Type::I16 | Type::I32),
+                CastOp::FpToUi => matches!(to, Type::I8 | Type::I16) || to == Type::I32 && from == Type::F32,
                 CastOp::FpExt | CastOp::FpTrunc => true,
                 CastOp::Bitcast => true,
                 _ => false,
@@ -259,6 +260,15 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
                 CastOp::FpExt => r.vector(Kind::FConvertWiden, wide),
                 CastOp::FpTrunc => r.vector(Kind::FConvertNarrow, wide),
                 CastOp::SiToFp if t == 8 => r.vector(Kind::FConvertWiden, wide),
+                CastOp::FpToSi | CastOp::FpToUi if t < 4 => {
+                    r.vector(Kind::FConvert, wide);
+                    r.alu(2.0 * wide);
+                    r.shuffle(wide);
+                }
+                CastOp::FpToUi => {
+                    r.vector(Kind::FConvert, wide);
+                    r.alu(6.0 * wide);
+                }
                 _ => r.vector(Kind::FConvert, wide),
             }
         }

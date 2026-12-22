@@ -1,3 +1,4 @@
+use crate::expand::splat_bits;
 use crate::isel::*;
 use crate::mir::*;
 use super::{MInst, Op, X64};
@@ -820,6 +821,24 @@ impl Isel<'_, X64> {
                 let (x, y) = (self.part(a, p), self.part(b, p));
                 self.v4(op, w, d, y, x, m);
             }
+        }
+    }
+    pub fn converted_or_least(&self, fits: Value, whole: Value, least: Value) -> Option<Value> {
+        let Some(Inst::Cast(CastOp::FpToSi, to, x)) = self.def(whole) else { return None };
+        let fits = if let Some(Inst::Cast(CastOp::Trunc, _, m)) = self.def(fits) { m } else { fits };
+        let Some(Inst::Fcmp(Fcc::Lt, y, top)) = self.def(fits) else { return None };
+        let limit = if self.ty(x).scalar() == Type::F32 { 2147483648f32.to_bits() as u64 } else { 2147483648f64.to_bits() };
+        let known = to.is_vector() && to.scalar() == Type::I32 && splat_bits(self.f, top) == Some(limit) && splat_bits(self.f, least) == Some(1 << 31);
+        (known && x == y).then_some(x)
+    }
+    pub fn convert_or_least(&mut self, r: Value, x: Value) {
+        let (from, to) = (self.ty(x), self.ty(r));
+        if from.scalar() == Type::F64 {
+            return self.narrow_halves(r, to, x, |s, w, d, x| s.v2(vop::VCVTTPD2DQ, w, d, x));
+        }
+        for k in 0..self.parts_of(from) {
+            let (d, x) = (self.part(r, k), self.part(x, k));
+            self.v2(vop::VCVTTPS2DQ, self.width(from), d, x);
         }
     }
     pub fn select_vec_by_flag(&mut self, r: Value, k: Value, a: Value, b: Value) {

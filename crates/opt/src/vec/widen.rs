@@ -56,6 +56,24 @@ pub fn truncate(e: &mut Emit, parts: Parts, to: Type) -> Parts {
     cur
 }
 
+pub fn convert(e: &mut Emit, parts: Parts, o: CastOp, to: Type, lanes: u32) -> Parts {
+    let common = e.f.ty(parts[0]).lanes().min(lanes);
+    let x = regroup(e, parts, common);
+    let y = x.into_iter().map(|x| e.ins(Inst::Cast(o, to.vec(common), x))).collect();
+    regroup(e, y, lanes)
+}
+
+pub fn float_to_narrow_int(e: &mut Emit, parts: Parts, to: Type, ints: u32, signed: bool) -> Parts {
+    let bits = to.scalar_bits();
+    let (lo, hi) = if signed { (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1) } else { (0, (1i64 << bits) - 1) };
+    let ty = Type::I32.vec(ints);
+    let (lo, hi) = (e.vconst(ty, splat_bytes(Type::I32, ints, lo)), e.vconst(ty, splat_bytes(Type::I32, ints, hi)));
+    let y = convert(e, parts, CastOp::FpToSi, Type::I32, ints);
+    let y = y.into_iter().map(|x| e.bin(BinOp::SMin, x, hi)).collect::<Parts>();
+    let y = y.into_iter().map(|x| e.bin(BinOp::SMax, x, lo)).collect();
+    truncate(e, y, to)
+}
+
 pub fn splat_bytes(ty: Type, lanes: u32, c: i64) -> Vec<u8> {
     steps_bytes(ty, lanes, c, 0)
 }

@@ -835,6 +835,10 @@ impl Gen<'_> {
                 match o {
                     CastOp::Zext | CastOp::Sext | CastOp::Trunc => self.resize_int(x, to, o == CastOp::Sext),
                     CastOp::Bitcast => x.into_iter().map(|x| self.ins(Inst::Cast(o, to.vec(lanes), x))).collect(),
+                    CastOp::FpToSi | CastOp::FpToUi if to.scalar_bytes() < 4 => {
+                        let (_, ints) = self.split(4);
+                        self.emit(|e| widen::float_to_narrow_int(e, x, to, ints, o == CastOp::FpToSi))
+                    }
                     _ => {
                         let from_lanes = self.f.ty(x[0]).lanes();
                         let common = from_lanes.min(lanes);

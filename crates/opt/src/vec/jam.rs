@@ -378,14 +378,8 @@ impl<'a> Jam<'a> {
             CastOp::Zext | CastOp::Sext if from.scalar_bytes() < to.scalar_bytes() => self.emit(at, |e| widen::extend(e, x, to, lanes, o == CastOp::Sext)),
             CastOp::Trunc => self.emit(at, |e| widen::truncate(e, x, to)),
             CastOp::Bitcast => x.into_iter().map(|x| self.put(at, Inst::Cast(o, to.vec(lanes), x))).collect(),
-            _ => {
-                let common = self.f.ty(x[0]).lanes().min(lanes);
-                self.emit(at, |e| {
-                    let x = widen::regroup(e, x, common);
-                    let y = x.into_iter().map(|x| e.ins(Inst::Cast(o, to.vec(common), x))).collect();
-                    widen::regroup(e, y, lanes)
-                })
-            }
+            CastOp::FpToSi | CastOp::FpToUi if to.scalar_bytes() < 4 => return None,
+            _ => self.emit(at, |e| widen::convert(e, x, o, to, lanes)),
         })
     }
 

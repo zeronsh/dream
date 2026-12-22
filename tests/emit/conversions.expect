@@ -1,0 +1,9 @@
+== release asm conversions.whole
+has vcvttps2dq
+has vpminsd
+== release asm conversions.shades
+has vcvttps2dq
+has vpackuswb
+== release asm conversions.samples
+has vcvttps2dq
+has vpackssdw

@@ -1,0 +1,266 @@
+@noinline
+fn i8_of_f32(a: [f32], mut b: [i8]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as i8 }
+}
+
+@noinline
+fn one_i8_of_f32(a: f32) -> i8 { a as i8 }
+
+@noinline
+fn u8_of_f32(a: [f32], mut b: [u8]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as u8 }
+}
+
+@noinline
+fn one_u8_of_f32(a: f32) -> u8 { a as u8 }
+
+@noinline
+fn i16_of_f32(a: [f32], mut b: [i16]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as i16 }
+}
+
+@noinline
+fn one_i16_of_f32(a: f32) -> i16 { a as i16 }
+
+@noinline
+fn u16_of_f32(a: [f32], mut b: [u16]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as u16 }
+}
+
+@noinline
+fn one_u16_of_f32(a: f32) -> u16 { a as u16 }
+
+@noinline
+fn i32_of_f32(a: [f32], mut b: [i32]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as i32 }
+}
+
+@noinline
+fn one_i32_of_f32(a: f32) -> i32 { a as i32 }
+
+@noinline
+fn u32_of_f32(a: [f32], mut b: [u32]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as u32 }
+}
+
+@noinline
+fn one_u32_of_f32(a: f32) -> u32 { a as u32 }
+
+@noinline
+fn i64_of_f32(a: [f32], mut b: [i64]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as i64 }
+}
+
+@noinline
+fn one_i64_of_f32(a: f32) -> i64 { a as i64 }
+
+@noinline
+fn u64_of_f32(a: [f32], mut b: [u64]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as u64 }
+}
+
+@noinline
+fn one_u64_of_f32(a: f32) -> u64 { a as u64 }
+
+@noinline
+fn i8_of_f64(a: [f64], mut b: [i8]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as i8 }
+}
+
+@noinline
+fn one_i8_of_f64(a: f64) -> i8 { a as i8 }
+
+@noinline
+fn u8_of_f64(a: [f64], mut b: [u8]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as u8 }
+}
+
+@noinline
+fn one_u8_of_f64(a: f64) -> u8 { a as u8 }
+
+@noinline
+fn i16_of_f64(a: [f64], mut b: [i16]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as i16 }
+}
+
+@noinline
+fn one_i16_of_f64(a: f64) -> i16 { a as i16 }
+
+@noinline
+fn u16_of_f64(a: [f64], mut b: [u16]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as u16 }
+}
+
+@noinline
+fn one_u16_of_f64(a: f64) -> u16 { a as u16 }
+
+@noinline
+fn i32_of_f64(a: [f64], mut b: [i32]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as i32 }
+}
+
+@noinline
+fn one_i32_of_f64(a: f64) -> i32 { a as i32 }
+
+@noinline
+fn u32_of_f64(a: [f64], mut b: [u32]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as u32 }
+}
+
+@noinline
+fn one_u32_of_f64(a: f64) -> u32 { a as u32 }
+
+@noinline
+fn i64_of_f64(a: [f64], mut b: [i64]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as i64 }
+}
+
+@noinline
+fn one_i64_of_f64(a: f64) -> i64 { a as i64 }
+
+@noinline
+fn u64_of_f64(a: [f64], mut b: [u64]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as u64 }
+}
+
+@noinline
+fn one_u64_of_f64(a: f64) -> u64 { a as u64 }
+
+@noinline
+fn scaled(a: [f32], mut b: [u8]) {
+    for i in 0..a.len.min(b.len) { b[i] = (a[i] * 255.0 + 0.5) as u8 }
+}
+
+@noinline
+fn total(a: [f32]) -> i64 {
+    var s = 0i64
+    for x in a { s += (x * 3.0) as i32 as i64 }
+    s
+}
+
+fn check_f32(zero: f32) -> usize {
+    let hard = [0.0, -0.0, 0.99, -0.99, 1.5, -1.5, 127.0, 127.9, 128.0, -128.9, -129.0, 255.9, 256.0, 32767.9, 32768.0, -32768.5, -32769.0, 65535.5, 65536.0, 2147483520.0, 2147483648.0, -2147483648.0, -2147483904.0, 4294967040.0, 4294967296.0, 9.3e18, -9.3e18, 1.9e19, 1e30, -1e30, 1.0 / zero, -1.0 / zero, zero / zero, 3000000000.0]
+    var wrong = 0usize
+    var a = [0.0f32; 200]
+    for turn in 0..6usize {
+        for i in 0..200usize {
+            let plain = (i as f64 * 1.37 - 100.0) as f32
+            a[i] = if turn == 0 { plain } else if turn == 5 { hard[(i * 7 + 3) % 34] } else if i % (turn * 31) == turn { hard[(i + turn * 5) % 34] } else { plain }
+        }
+        for n in [0usize, 1, 7, 8, 31, 64, 65, 100, 129, 200] {
+            {
+                var b = [77i8; 200]
+                i8_of_f32(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_i8_of_f32(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77u8; 200]
+                u8_of_f32(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_u8_of_f32(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77i16; 200]
+                i16_of_f32(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_i16_of_f32(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77u16; 200]
+                u16_of_f32(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_u16_of_f32(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77i32; 200]
+                i32_of_f32(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_i32_of_f32(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77u32; 200]
+                u32_of_f32(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_u32_of_f32(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77i64; 200]
+                i64_of_f32(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_i64_of_f32(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77u64; 200]
+                u64_of_f32(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_u64_of_f32(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+        }
+    }
+    wrong
+}
+
+fn check_f64(zero: f64) -> usize {
+    let hard = [0.0, -0.0, 0.99, -0.99, 1.5, -1.5, 127.0, 127.9, 128.0, -128.9, -129.0, 255.9, 256.0, 32767.9, 32768.0, -32768.5, -32769.0, 65535.5, 65536.0, 2147483520.0, 2147483648.0, -2147483648.0, -2147483904.0, 4294967040.0, 4294967296.0, 9.3e18, -9.3e18, 1.9e19, 1e30, -1e30, 1.0 / zero, -1.0 / zero, zero / zero, 3000000000.0]
+    var wrong = 0usize
+    var a = [0.0f64; 200]
+    for turn in 0..6usize {
+        for i in 0..200usize {
+            let plain = (i as f64 * 1.37 - 100.0) as f64
+            a[i] = if turn == 0 { plain } else if turn == 5 { hard[(i * 7 + 3) % 34] } else if i % (turn * 31) == turn { hard[(i + turn * 5) % 34] } else { plain }
+        }
+        for n in [0usize, 1, 7, 8, 31, 64, 65, 100, 129, 200] {
+            {
+                var b = [77i8; 200]
+                i8_of_f64(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_i8_of_f64(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77u8; 200]
+                u8_of_f64(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_u8_of_f64(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77i16; 200]
+                i16_of_f64(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_i16_of_f64(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77u16; 200]
+                u16_of_f64(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_u16_of_f64(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77i32; 200]
+                i32_of_f64(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_i32_of_f64(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77u32; 200]
+                u32_of_f64(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_u32_of_f64(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77i64; 200]
+                i64_of_f64(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_i64_of_f64(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+            {
+                var b = [77u64; 200]
+                u64_of_f64(a[..n], mut b[..])
+                for i in 0..200usize { if b[i] != (if i < n { one_u64_of_f64(a[i]) } else { 77 }) { wrong += 1 } }
+            }
+        }
+    }
+    wrong
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let zero = (args.len - 1) as f32
+    Out.println("{check_f32(zero)} {check_f64(zero as f64)}")
+    var a = [0.0f32; 100]
+    var b = [0u8; 100]
+    for i in 0..100usize { a[i] = i as f32 / 90.0 - 0.05 }
+    scaled(a[..], mut b[..])
+    Out.println("{b[0]} {b[5]} {b[50]} {b[94]} {b[99]} {total(a[..])}")
+    a[17] = zero / zero
+    a[70] = 1e20
+    scaled(a[..], mut b[..])
+    Out.println("{b[0]} {b[17]} {b[70]} {b[71]} {total(a[..])}")
+    for x in [0.0f64, 1e10, -1e10, 300.7] { Out.println("{one_i8_of_f64(x)} {one_u8_of_f64(x)} {one_i16_of_f64(x)} {one_u16_of_f64(x)} {one_i32_of_f64(x)} {one_u32_of_f64(x)} {one_i64_of_f64(x)} {one_u64_of_f64(x)}") }
+}

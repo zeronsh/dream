@@ -258,6 +258,19 @@ impl<M: Machine> Expander<'_, M> {
                 let w = self.b.bin(BinOp::SMax, w, lo);
                 return Inst::Cast(CastOp::Trunc, to, w);
             }
+            CastOp::FpToUi if s == Type::F32 && t == Type::I32 => {
+                let k = self.b.f32(2147483648.0);
+                let half = self.b.ins(Inst::Splat(from, k));
+                let top = self.splat(ints, i32::MIN as i64);
+                let zero = self.splat(ints, 0);
+                let large = self.b.ins(Inst::Fcmp(Fcc::Ge, x, half));
+                let rest = self.b.bin(BinOp::FSub, x, half);
+                let low = self.b.ins(Inst::Select(large, rest, x));
+                let low = self.b.cast(CastOp::FpToSi, ints, low);
+                let low = self.b.bin(BinOp::SMax, low, zero);
+                let top = self.b.bin(BinOp::And, large, top);
+                return Inst::Bin(BinOp::Or, low, top);
+            }
             _ => {}
         }
         self.lanes(to, n, |e, k| {

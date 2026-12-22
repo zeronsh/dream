@@ -44,5 +44,5 @@ fn main(args: [str])
     for i in 0..300usize { a[i] = (i * args.len) as i32 }
     let n = args.len as u32
     Out.println("{below(a[..], 300)} {below(a[args.len..], 100)} {divisor(48 * n, 36)} {divisor(n, 5)}")
-    Out.println("{digits("9876543210".bytes())} {digits("123".bytes()[args.len - 1..])} {thirds(args.len as u64)} {thirds(12)} {last("abcabc".bytes(), b'b')}")
+    Out.println("{digits("9876543210".bytes())} {digits("123".bytes()[args.len - 1..])} {thirds(args.len as u64)} {thirds(12)} {last(args[0].bytes(), 1) == args[0].len}")
 }

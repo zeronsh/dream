@@ -1,0 +1,29 @@
+@noinline
+fn whole(a: [f32], mut b: [i32]) {
+    for i in 0..a.len.min(b.len) { b[i] = (a[i] * 10.0) as i32 }
+}
+
+@noinline
+fn shades(a: [f32], mut b: [u8]) {
+    for i in 0..a.len.min(b.len) { b[i] = (a[i] * 255.0) as u8 }
+}
+
+@noinline
+fn samples(a: [f32], mut b: [i16]) {
+    for i in 0..a.len.min(b.len) { b[i] = (a[i] * 32767.0) as i16 }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var a = [0.0f32; 1000]
+    for i in 0..1000usize { a[i] = (i * args.len) as f32 / 1000.0 }
+    var b = [0i32; 1000]
+    var c = [0u8; 1000]
+    var d = [0i16; 1000]
+    let n = 1000 / args.len
+    whole(a[..n], mut b[..])
+    shades(a[..n], mut c[..])
+    samples(a[..n], mut d[..])
+    Out.println("{b[999]} {c[500]} {d[250]}")
+}
