@@ -1,0 +1,86 @@
+struct Bad { why: i64 }
+
+fn say(s: str, n: i64) -> i64
+    needs Out
+{
+    Out.println(s)
+    n
+}
+
+fn risky(n: i64) -> i64
+    needs Out
+    fails Bad
+{
+    if n > 5 { fail Bad { why: n } }
+    Out.println("risky {n}")
+    n
+}
+
+fn bump(mut n: i64) -> i64 {
+    n += 1
+    n
+}
+
+fn f(a: i64, b: i64, c: i64 = 3) -> i64 { a * 100 + b * 10 + c }
+
+fn g(a: i64, b: i64) -> i64
+    fails Bad
+{
+    if a > b { fail Bad { why: a } }
+    b
+}
+
+fn text(a: str, b: str) -> usize { a.len * 10 + b.len }
+
+fn make(s: str) -> String
+    needs Out, Alloc
+{
+    Out.println("make {s}")
+    s.to_string()
+}
+
+fn own(move a: String, move b: String, mut c: i64) -> usize {
+    c += 1
+    a.len * 10 + b.len
+}
+
+fn chained() -> i64
+    needs Out
+    fails Bad
+{
+    f(c: risky(1)?, b: risky(2)?, a: risky(3)?)
+}
+
+fn pass() -> i64
+    needs Out
+    fails Bad
+{
+    g(b: say("b", 9), a: say("a", 2))?
+}
+
+struct P {
+    a: i64
+    b: i64
+}
+
+impl P { fn at(self, x: i64, y: i64) -> i64 { self.a + x * 10 + y * 100 } }
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{f(b: say("b", 1), a: say("a", 2))}")
+    let p = P { b: say("b", 1), a: say("a", 2) }
+    Out.println("{p.a} {p.b}")
+    var n = 1
+    Out.println("{f(b: n, a: bump(mut n))} {f(b: bump(mut n), a: n)}")
+    Out.println("{chained() catch { Bad { why } => why }} {pass() catch { Bad { why } => why }}")
+    Out.println("{g(b: say("b", 1), a: say("a", 2)) catch { Bad { why } => -why }} {g(b: say("b", 1), a: say("a", 2)) else { 77 }}")
+    Out.println("{text(b: make("bbb"), a: make("aa"))}")
+    let s = make("own")
+    var k = 5
+    Out.println("{own(c: mut k, b: make("xy"), a: move s)} {k}")
+    Out.println("{p.at(y: say("y", 1), x: say("x", 2))}")
+    let r = try g(b: say("b", 1), a: say("a", 2))
+    Out.println("{r is Ok(_)}")
+    f(b: say("b", 1), a: f(b: say("inner b", 1), a: say("inner a", 1)))
+}

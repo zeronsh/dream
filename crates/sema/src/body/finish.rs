@@ -23,6 +23,7 @@ impl<'a> Fcx<'a> {
         if !self.cx.in_std(self.owner) {
             self.keep_out_of_std();
         }
+        self.put_first();
     }
 
     fn keep_out_of_std(&mut self) {

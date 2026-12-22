@@ -290,7 +290,9 @@ impl<'a> Fcx<'a> {
             }
         }
         self.produced_iterators(sig, &inst, span);
+        let first = if simple || self.spec { vec![] } else { self.as_written(sig, &slots, &mut ids) };
         let r = self.finish_call(t.def, t.trait_, sig, inst, &ids, hidden, span, name_span);
+        self.after(r, first);
         self.give_ids(ids);
         r
     }

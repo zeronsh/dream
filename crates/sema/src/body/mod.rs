@@ -6,6 +6,7 @@ mod expr;
 mod finish;
 mod method;
 mod offer;
+mod order;
 mod pat;
 mod path;
 mod pure;
@@ -147,6 +148,7 @@ pub struct Fcx<'a> {
     quotes: bool,
     spec: bool,
     spec_code: Vec<pure::SpecCode>,
+    hoisted: Vec<order::Hoisted>,
     in_defer: bool,
     borrows_tuple: bool,
     old_ok: bool,
@@ -214,6 +216,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         quotes: false,
         spec: false,
         spec_code: vec![],
+        hoisted: vec![],
         in_defer: false,
         borrows_tuple: false,
         old_ok: false,
