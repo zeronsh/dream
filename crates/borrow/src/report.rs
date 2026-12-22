@@ -426,7 +426,7 @@ impl<'a> Checker<'a> {
             if self.props(local.ty) & props::ITERATOR != 0 {
                 continue;
             }
-            if *raw.get_or_insert_with(|| self.b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)))) {
+            if *raw.get_or_insert_with(|| self.b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_) | TyKind::Error))) {
                 return;
             }
             let name = local.name;
