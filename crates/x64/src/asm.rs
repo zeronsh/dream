@@ -249,10 +249,9 @@ impl Mem {
 pub struct Masking {
     pub k: u8,
     pub zero: bool,
-    pub broadcast: bool,
 }
 impl Masking {
-    pub const NONE: Masking = Masking { k: 0, zero: false, broadcast: false };
+    pub const NONE: Masking = Masking { k: 0, zero: false };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1388,11 +1387,11 @@ impl Asm {
             c.byte(0x62);
             c.byte((!reg >> 3 & 1) << 7 | (x ^ 1) << 6 | (b ^ 1) << 5 | (fourth(reg) ^ 1) << 4 | (o.0 >> 8 & 3) as u8);
             c.byte((o.0 >> 12 & 1) as u8 * 0x80 | (!v & 15) << 3 | 4 | (o.0 >> 10 & 3) as u8);
-            c.byte((how.zero as u8) << 7 | (l as u8) << 5 | (how.broadcast as u8) << 4 | (fourth(v) ^ 1) << 3 | how.k);
+            c.byte((how.zero as u8) << 7 | (l as u8) << 5 | (fourth(v) ^ 1) << 3 | how.k);
             c.byte(o.0 as u8);
             match rm {
                 Rm::M(m) if m.base < 16 && m.link == Link::None => {
-                    let n = if how.broadcast { o.lane_bytes() } else { o.memory_bytes(l) } as i32;
+                    let n = o.memory_bytes(l) as i32;
                     Self::modrm_compressed(&mut c, (reg & 7) << 3, m, n);
                 }
                 _ => self.modrm(&mut c, reg, rm, imm_len),

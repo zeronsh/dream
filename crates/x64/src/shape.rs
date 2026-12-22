@@ -33,13 +33,15 @@ pub fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
     }
     Some(match o {
         VMOVUPS | VMOVUPD | VMOVAPS | VMOVAPD | VMOVDQU | VMOVDQA | VSQRTPS | VSQRTPD | VRSQRTPS | VRCPPS | VPABSB | VPABSW | VPABSD | VPTEST | VTESTPS | VTESTPD
-        | VCVTDQ2PS | VCVTTPS2DQ | VCVTPS2DQ | VMOVSHDUP | VMOVSLDUP | VPSHUFD | VPSHUFHW | VPSHUFLW | VPERMILPS | VPERMILPD | VROUNDPS | VROUNDPD | VPERMQ | VPERMPD | VPABSQ | VPOPCNTB | VPOPCNTW | VPOPCNTD
+        | VCVTDQ2PS | VCVTTPS2DQ | VCVTPS2DQ | VMOVSHDUP | VMOVSLDUP | VPSHUFD | VPSHUFHW | VPSHUFLW | VPERMILPS | VPERMILPD | VROUNDPS | VROUNDPD | VPABSQ | VPOPCNTB | VPOPCNTW | VPOPCNTD
         | VPOPCNTQ | VPLZCNTD | VPLZCNTQ | VCVTUDQ2PS | VCVTQQ2PD | VCVTUQQ2PD | VMOVDQU8 | VMOVDQU16 | VMOVDQU32 | VMOVDQU64 => {
             (RegRm, [f, 0, f])
         }
+        VPERMQ | VPERMPD if !x => (RegRm, [f, 0, f]),
         VPHMINPOSUW => (RegRm, [f, 0, f]),
-        VMOVUPS_ST | VMOVUPD_ST | VMOVAPS_ST | VMOVAPD_ST | VMOVDQU_ST | VMOVDQA_ST | VMOVNTPS_ST | VMOVNTDQ_ST | VMOVDQU8_ST | VMOVDQU16_ST | VMOVDQU32_ST
+        VMOVUPS_ST | VMOVUPD_ST | VMOVAPS_ST | VMOVAPD_ST | VMOVDQU_ST | VMOVDQA_ST | VMOVDQU8_ST | VMOVDQU16_ST | VMOVDQU32_ST
         | VMOVDQU64_ST => (RmReg, [f, 0, f]),
+        VMOVNTPS_ST | VMOVNTDQ_ST if mem => (RmReg, [f, 0, f]),
         VMOVDDUP => (RegRm, [f, 0, if x && mem { 8 } else { f }]),
         VMOVSS if mem => (RegRm, [16, 0, 4]),
         VMOVSD if mem => (RegRm, [16, 0, 8]),
@@ -83,7 +85,7 @@ pub fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
         VPEXTRD_ST | VEXTRACTPS_ST => (RmReg, [16, 0, -4]),
         VPEXTRQ_ST => (RmReg, [16, 0, -8]),
         VINSERTPS => (RegVRm, [16, 16, 4]),
-        VPMOVMSKB | VMOVMSKPS | VMOVMSKPD => (RegRm, [-4, 0, f]),
+        VPMOVMSKB | VMOVMSKPS | VMOVMSKPD if !mem => (RegRm, [-4, 0, f]),
         VPMASKMOVD | VPMASKMOVQ | VMASKMOVPS | VMASKMOVPD if mem => (RegVRm, [f, f, f]),
         VPMASKMOVD_ST | VPMASKMOVQ_ST | VMASKMOVPS_ST | VMASKMOVPD_ST if mem => (RmVReg, [f, f, f]),
         VPSLLW | VPSLLD | VPSLLQ | VPSRLW | VPSRLD | VPSRLQ | VPSRAW | VPSRAD => (RegVRm, [f, f, 16]),
@@ -129,7 +131,8 @@ pub fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
         VMOVSS_ST | VMOVSD_ST | VMOVHLPS | VMOVLHPS | VMOVLPD | VMOVHPD | VMOVLPD_ST | VMOVHPD_ST | VBROADCASTSD | VBROADCASTF128 | VBROADCASTI128 | VINSERTF128
         | VINSERTI128 | VEXTRACTF128_ST | VEXTRACTI128_ST | VPMASKMOVD | VPMASKMOVQ | VMASKMOVPS | VMASKMOVPD | VPMASKMOVD_ST | VPMASKMOVQ_ST | VMASKMOVPS_ST | VMASKMOVPD_ST
         | VPERMD | VPERMPS | VPERM2F128 | VPERM2I128 | BLS | VINSERTI64X4 | VEXTRACTI64X4_ST | VSHUFI32X4 | VSHUFI64X2 | VPERMQV | VPBROADCASTB_GPR | VPBROADCASTW_GPR | VPBROADCASTD_GPR
-        | VPBROADCASTQ_GPR | VPMOVM2B | VPMOVM2W | VPMOVM2D | VPMOVM2Q | VPMOVB2M | VPMOVW2M | VPMOVD2M | VPMOVQ2M => return None,
+        | VPBROADCASTQ_GPR | VPMOVM2B | VPMOVM2W | VPMOVM2D | VPMOVM2Q | VPMOVB2M | VPMOVW2M | VPMOVD2M | VPMOVQ2M | VMOVNTPS_ST | VMOVNTDQ_ST
+        | VPERMQ | VPERMPD | VPMOVMSKB | VMOVMSKPS | VMOVMSKPD => return None,
         _ if !o.needs_evex() && o.is_mask_op() => return None,
         _ if !o.needs_evex() && o.0 & 0x309 == 0x209 && matches!(o.0 & 0xff, 0x99..=0xbf) => (RegVRm, [16, 16, if o.0 >> 12 & 1 != 0 { 8 } else { 4 }]),
         _ => (RegVRm, [f, f, f]),
@@ -166,6 +169,15 @@ impl Vop {
     pub const fn is_mask_op(self) -> bool {
         !self.needs_evex() && matches!(self.0 & 0x3ff, 0x141..=0x147 | 0x14a | 0x14b | 0x190..=0x193 | 0x198 | 0x199 | 0x330..=0x333)
     }
+    pub const fn takes_mask(self) -> bool {
+        use vop::*;
+        !matches!(
+            self,
+            VUCOMISS | VUCOMISD | VCOMISS | VCOMISD | VCVTSI2SS | VCVTSI2SD | VCVTTSS2SI | VCVTTSD2SI | VCVTSS2SI | VCVTSD2SI | VMOVD | VMOVD_ST | VMOVQ | VMOVQ_ST | VMOVQ_GPR | VMOVQ_GPR_ST | VMOVHLPS
+                | VMOVLHPS | VMOVLPD | VMOVHPD | VMOVLPD_ST | VMOVHPD_ST | VMOVNTPS_ST | VMOVNTDQ_ST | VINSERTPS | VEXTRACTPS_ST | VPINSRB | VPINSRW | VPINSRD | VPINSRQ | VPEXTRB_ST | VPEXTRW_ST
+                | VPEXTRD_ST | VPEXTRQ_ST | VPSADBW | VPMOVM2B | VPMOVM2W | VPMOVM2D | VPMOVM2Q | VPMOVB2M | VPMOVW2M | VPMOVD2M | VPMOVQ2M
+        )
+    }
     pub fn stores(self) -> bool {
         matches!(shape(self, L::X, false).or_else(|| shape(self, L::Z, false)), Some((Order::RmReg | Order::RmVReg, _)))
     }
@@ -190,8 +202,5 @@ impl Vop {
     pub fn folds(self, l: L) -> u8 {
         let o = if self.needs_evex() { Vop::from_evex(self.0) } else { Some(self) };
         o.and_then(|o| shape(o, l, true)).map(|s| s.1[2].unsigned_abs()).filter(|n| *n <= 64).unwrap_or(0)
-    }
-    pub const fn lane_bytes(self) -> u32 {
-        if self.0 >> 12 & 1 != 0 { 8 } else { 4 }
     }
 }

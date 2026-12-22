@@ -529,10 +529,10 @@ impl Decoder<'_> {
             2 => L::Z,
             _ => return self.bad("rounding control"),
         };
-        if p0 & 0x0c != 0 || p0 & 3 == 0 || p1 & 4 == 0 {
+        if p0 & 0x0c != 0 || p0 & 3 == 0 || p1 & 4 == 0 || p2 & 0x10 != 0 {
             return self.bad("a form of EVEX that is not emitted");
         }
-        let how = Masking { k: p2 & 7, zero: p2 & 0x80 != 0, broadcast: p2 & 0x10 != 0 };
+        let how = Masking { k: p2 & 7, zero: p2 & 0x80 != 0 };
         self.rex = (!p0 >> 7) << 2 | (!p0 >> 6 & 1) << 1 | !p0 >> 5 & 1;
         let v = !p1 >> 3 & 15 | (!p2 & 8) << 1;
         let op = self.byte()?;
@@ -544,7 +544,7 @@ impl Decoder<'_> {
             Arg::R(r) => Arg::R(Reg(r.0 | (!p0 & 0x40) >> 2)),
             rm => rm,
         };
-        if how.zero && how.k == 0 || how.broadcast && matches!(rm, Arg::R(_)) {
+        if how.zero && how.k == 0 {
             return self.bad("a form of EVEX that is not emitted");
         }
         let full = 16 << l as u8;
@@ -556,6 +556,9 @@ impl Decoder<'_> {
                 own & 0x7f == op & 15 | (reg & 7) << 4 && (w == quad)
             });
             let (Some(s), Arg::R(rm)) = (shift, rm) else { return self.bad("unknown instruction") };
+            if how.k != 0 && matches!(s, VShift::BytesRight | VShift::BytesLeft) {
+                return self.bad("unknown instruction");
+            }
             let mut d = self.done(Op::VecShift(*s), Sz::Q, &[(Arg::R(Reg::v(v)), full), (Arg::R(Reg::v(rm.0)), full)]);
             (d.l, d.evex, d.how) = (l, true, how);
             return self.byte_imm(d);
@@ -564,14 +567,11 @@ impl Decoder<'_> {
         let wide = key >> 12 != 0;
         let Some((order, widths)) = shape(o, l, matches!(rm, Arg::M(_))) else { return self.bad("unknown instruction") };
         let kept = matches!(rm, Arg::M(_)) && matches!(order, Order::RmReg) || widths[0] == K;
-        if how.broadcast && widths[2] != full as i8 || how.zero && kept {
+        if how.zero && kept || how.k != 0 && !o.takes_mask() {
             return self.bad("a form of EVEX that is not emitted");
         }
         let mut d = self.arranged(o, order, widths, wide, reg, v, rm)?;
         if let Some((Arg::M(m), n)) = d.args.iter_mut().find(|a| matches!(a.0, Arg::M(_))) {
-            if how.broadcast {
-                *n = if wide { 8 } else { 4 };
-            }
             if self.code[start] >> 6 == 1 {
                 m.disp *= *n as i32;
             }
@@ -618,6 +618,9 @@ impl Decoder<'_> {
         let l = if tail & 4 != 0 { L::Y } else { L::X };
         let v = !tail >> 3 & 15;
         let op = self.byte()?;
+        if !(1..=3).contains(&map) || (map, op) == (1, 0x77) && (tail & 3 != 0 || v != 0) {
+            return self.bad("unknown instruction");
+        }
         if (map, op) == (1, 0x77) {
             return self.plain(if l == L::Y { Op::Vzeroall } else { Op::Vzeroupper });
         }
@@ -626,7 +629,7 @@ impl Decoder<'_> {
         let as_vec = |a: Arg| if let Arg::R(r) = a { Arg::R(Reg::v(r.0)) } else { a };
         if map == 1 && matches!(op, 0x71..=0x73) {
             let shift = SHIFTS.iter().find(|s| !s.needs_evex() && **s as u8 == op & 15 | (reg & 7) << 4);
-            let (Some(s), Arg::R(_)) = (shift, rm) else { return self.bad("unknown instruction") };
+            let (Some(s), Arg::R(_), 1) = (shift, rm, tail & 3) else { return self.bad("unknown instruction") };
             let n = 16 << l as u8;
             let mut d = self.done(Op::VecShift(*s), Sz::Q, &[(Arg::R(Reg::v(v)), n), (as_vec(rm), n)]);
             d.l = l;
@@ -840,7 +843,6 @@ impl fmt::Display for Decoded {
             match a {
                 Arg::R(r) => f.write_str(&register(*r, *n))?,
                 Arg::M(m) if self.op == Op::Cmpxchg16b => write!(f, "OWORD PTR {m}")?,
-                Arg::M(m) if self.how.broadcast => write!(f, "{}{m}", pointer(*n).replace("PTR", "BCST"))?,
                 Arg::M(m) => write!(f, "{}{m}", pointer(*n))?,
                 Arg::I(v) if *n == 0 => write!(f, "{v}")?,
                 Arg::I(v) if *n < 8 => write!(f, "{:#x}", *v as u64 & ((1 << (8 * n)) - 1))?,

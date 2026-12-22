@@ -739,14 +739,12 @@ fn vectors_of_64_bytes_and_high_registers() {
             t.t(format!("vmovups {},{}{s}", v(l, Reg::v(30)), size(whole as u32)), |x| x.v2(vop::VMOVUPS, l, Reg::v(30), m));
         }
         for (m, s) in near_mems(4) {
-            let how = Masking { k: 3, zero: true, broadcast: true };
+            let how = Masking { k: 3, zero: true };
             let to = Reg::v(18);
-            t.t(format!("vpaddd {}{{k3}}{{z}},{},DWORD BCST {s}", v(l, to), v(l, Reg::v(1))), |x| x.v_masked(vop::VPADDD, l, Rm::R(to), Some(Reg::v(1)), Rm::M(m), None, how));
+            t.t(format!("vaddss {}{{k3}}{{z}},{},DWORD PTR {s}", v(L::X, to), v(L::X, Reg::v(1))), |x| x.v_masked(vop::VADDSS, L::X, Rm::R(to), Some(Reg::v(1)), Rm::M(m), None, how));
         }
         for (m, s) in near_mems(8) {
-            let how = Masking { k: 0, zero: false, broadcast: true };
             let to = Reg::v(18);
-            t.t(format!("vmulpd {},{},QWORD BCST {s}", v(l, to), v(l, Reg::v(1))), |x| x.v_masked(vop::VMULPD, l, Rm::R(to), Some(Reg::v(1)), Rm::M(m), None, how));
             t.t(format!("vpbroadcastq {},QWORD PTR {s}", v(l, to)), |x| x.v2(vop::VPBROADCASTQ, l, to, m));
         }
         for (a, b, _) in high_vecs() {
@@ -894,7 +892,7 @@ fn masks() {
             for (e, (load, store)) in [(vop::VMOVDQU8, vop::VMOVDQU8_ST), (vop::VMOVDQU16, vop::VMOVDQU16_ST), (vop::VMOVDQU32, vop::VMOVDQU32_ST), (vop::VMOVDQU64, vop::VMOVDQU64_ST)].into_iter().enumerate() {
                 let bits = 8 << e;
                 let a = Reg::v(19);
-                t.t(format!("vmovdqu{bits} {}{{k7}}{{z}},{p}{s}", v(l, a)), |x| x.v_masked(load, l, Rm::R(a), None, Rm::M(m), None, Masking { k: 7, zero: true, broadcast: false }));
+                t.t(format!("vmovdqu{bits} {}{{k7}}{{z}},{p}{s}", v(l, a)), |x| x.v_masked(load, l, Rm::R(a), None, Rm::M(m), None, Masking { k: 7, zero: true }));
                 t.t(format!("vmovdqu{bits} {p}{s}{{k1}},{}", v(l, a)), |x| x.v_masked(store, l, Rm::M(m), None, Rm::R(a), None, Masking { k: 1, ..Masking::NONE }));
             }
             t.t(format!("vpcmpltd k5,{},{p}{s}", v(l, Reg::v(4))), |x| x.v3i(vop::VPCMPD_K, l, Reg::k(5), Reg::v(4), m, 1));
@@ -1002,4 +1000,47 @@ fn relaxation_shrinks() {
     let c = a.finish(true);
     assert_eq!(c.bytes.len(), 2 + 100 + 2 + 1);
     assert_eq!(c.bytes[..2], [0x74, 102]);
+}
+
+fn accepted(starts: impl Iterator<Item = Vec<u8>>) -> (Vec<u8>, Vec<u32>) {
+    let (mut all, mut places) = (vec![], vec![]);
+    for start in starts {
+        for op in 0..=255 {
+            let fields = if matches!(op, 0x71..=0x73 | 0xf3) { 0..8 } else { 1..2 };
+            for modrm in fields.flat_map(|k| [k * 8 | 1, k * 8 | 0xc1]) {
+                let mut code = start.clone();
+                code.extend([op, modrm, 0]);
+                if let Ok(d) = decode::decode(&code, 0) {
+                    places.push(all.len() as u32);
+                    all.extend(&code[..d.end() as usize]);
+                    all.extend([0x90; 16]);
+                }
+            }
+        }
+    }
+    (all, places)
+}
+
+#[test]
+fn only_encodings_that_exist_are_decoded() {
+    let vex = (0..32).flat_map(|map| (0..=255).filter(|b| matches!(b >> 3 & 15, 14 | 15)).map(move |b| vec![0xc4, 0xe0 | map, b]));
+    let evex = (0..16).flat_map(|map| {
+        let second = (0..=255).filter(|b| matches!(b >> 3 & 15, 14 | 15));
+        second.flat_map(move |b| (0..=255).filter(|c| c & 14 == 8).map(move |c| vec![0x62, 0xf0 | map, b, c]))
+    });
+    for (name, (all, places)) in [("vex", accepted(vex)), ("evex", accepted(evex))] {
+        let Some(got) = disassemble(name, &all) else { return };
+        let texts: std::collections::HashMap<u32, &str> = got.iter().map(|g| (g.0, g.1.trim_start_matches("{evex} "))).collect();
+        let mut bad = 0;
+        for at in &places {
+            let d = decode::decode(&all, *at).unwrap();
+            if texts.get(at) != Some(&d.to_string().as_str()) {
+                bad += 1;
+                if bad <= 40 {
+                    eprintln!("want {:?}\n got `{d}` {:02x?}", texts.get(at), &all[*at as usize..d.end() as usize]);
+                }
+            }
+        }
+        assert_eq!(bad, 0, "{bad} of {} instructions with {name} do not exist or are others", places.len());
+    }
 }

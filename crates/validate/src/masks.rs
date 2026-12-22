@@ -178,9 +178,6 @@ impl Lifter<'_> {
         }
     }
     pub fn under_mask(&mut self, d: &Decoded) -> Res<()> {
-        if d.how.broadcast {
-            return unsupported(self.describe("an operand that is broadcast"));
-        }
         if d.args().iter().any(|(a, _)| matches!(a, Arg::R(r) if r.is_mask())) {
             let Op::Vec(o) = d.op else { return unsupported(self.describe("a mask")) };
             return self.mask_op(d, o);

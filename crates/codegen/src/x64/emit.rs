@@ -781,7 +781,7 @@ impl Emitter<'_> {
     fn masking(&self, i: &MInst) -> Masking {
         match i.mmask {
             NO_OPND => Masking::NONE,
-            k => Masking { k: self.r(k as usize).enc(), zero: i.has(MInst::ZERO), broadcast: false },
+            k => Masking { k: self.r(k as usize).enc(), zero: i.has(MInst::ZERO) },
         }
     }
     fn masked(&mut self, i: &MInst, l: L) {
