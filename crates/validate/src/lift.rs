@@ -526,8 +526,8 @@ impl<'a> Lifter<'a> {
     pub fn computes_with_garbage(&self) -> bool {
         self.sites.garbage.is_some()
     }
-    fn filled(&self, parts: Parts) -> Parts {
-        let Some(byte) = self.sites.garbage.filter(|_| parts.iter().any(|p| p.0 != Piece::Undef)) else { return parts };
+    fn filled(&self, parts: Parts, whole: bool) -> Parts {
+        let Some(byte) = self.sites.garbage.filter(|_| whole || parts.iter().any(|p| p.0 != Piece::Undef)) else { return parts };
         let mut out = vec![];
         for (p, mut n) in parts {
             if p != Piece::Undef {
@@ -545,7 +545,7 @@ impl<'a> Lifter<'a> {
     pub fn scalar(&mut self, parts: &[(Piece, u8)], n: u8) -> Res<Value> {
         let ty = Type::int_of_bytes(n as u32);
         let parts = self.settle(parts.to_vec());
-        let parts = self.filled(parts);
+        let parts = self.filled(parts, false);
         if let [(p, _)] = parts[..] {
             return self.scalar_piece(p, n);
         }
@@ -586,7 +586,7 @@ impl<'a> Lifter<'a> {
     pub fn typed(&mut self, parts: &[(Piece, u8)], ty: Type) -> Res<Value> {
         let n = ty.bytes() as u8;
         let parts = self.settle(part(parts, 0, n));
-        let parts = self.filled(parts);
+        let parts = self.filled(parts, false);
         debug_assert_eq!(parts.iter().map(|p| p.1).sum::<u8>(), n);
         if ty == Type::B1 {
             if let [(Piece::Bool(v), _)] = parts[..] {
@@ -843,7 +843,12 @@ impl<'a> Lifter<'a> {
 
     pub fn frame_parts(&mut self, f: Frame, n: u8) -> Res<Parts> {
         self.check_cell(f, n as i64, false)?;
-        Ok(self.s.cell(f, n as i64))
+        let parts = self.s.cell(f, n as i64);
+        if !self.strays || !self.computes_with_garbage() {
+            return Ok(parts);
+        }
+        let parts = self.settle(parts);
+        Ok(self.filled(parts, true))
     }
 
     pub fn write_gpr(&mut self, r: Reg, parts: Parts) -> Res<()> {
@@ -1619,7 +1624,8 @@ impl Lifter<'_> {
         let incoming: FxHashMap<Value, usize> = self.phis.iter().enumerate().map(|(k, p)| (p.param, k)).collect();
         for (v, r, at) in &self.restored {
             if !self.always(find(*v), self.bare(self.saved[r.0 as usize]), &incoming) {
-                return bad(format!("{r:?} is not restored at {at:#x}"));
+                let what = format!("{r:?} is not restored at {at:#x}");
+                return if self.strays { unsupported(what) } else { bad(what) };
             }
         }
         self.check_facts()?;
@@ -1646,7 +1652,7 @@ impl Lifter<'_> {
             Def::Param(..) => false,
         };
         if let Some((v, why)) = self.undefined.iter().filter(|(v, _)| used(v)).min_by_key(|(v, _)| (self.partly.contains(v), v.0)) {
-            return Err(match (self.mixed, self.partly.contains(v)) {
+            return Err(match (self.mixed, self.partly.contains(v) || self.strays) {
                 (true, _) => Stop::Unsupported(format!("{why}, or one whose bits are only partly defined")),
                 (false, true) => Stop::PartlyDefined(why.clone()),
                 (false, false) => Stop::Bad(why.clone()),

@@ -523,3 +523,105 @@ fn registers_exchanged_between_a_call_and_the_branch_on_its_failure() {
     let t = Target { m: &m, id: FuncId(1), f: m.bodies[FuncId(1)].as_ref().unwrap(), code: main, clobbers: &clobbers, helpers: &dream_fast::helpers() };
     assert_eq!(check(&t), Verdict::Proven);
 }
+
+const LANES_OUTSIDE_OF_A_SLOT: [&str; 2] = [
+    "declare @f0(i64, i8, i8, i16x8, i32) -> i16 fails () inline
+
+declare @f1(i64, i8, i8, i16x8, i32) -> i16 fails () inline
+
+func @main(v0: ptr) -> i64 export {
+  slot s0 32 align 16
+  slot s1 8 align 8
+  slot s2 8 align 8
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i8 0
+  v3 = iconst.ptr 0
+  v4 = slotaddr s0+0
+  v5 = slotaddr s1+0
+  store v1, v5 + 0 align 8
+  v6 = slotaddr s2+0
+  store v3, v6 + 0 align 8
+  v7 = iconst.i32 0
+  v8 = iconst.i64 0
+  v9 = iconst.i64 0
+  v10 = vconst.i32x8 x0000000000000000000000000000000000000000000000000000000000000000
+  v11 = maskload.i32x8 v10, v4 + 24 align 8
+  v12 = vconst.i16x8 x00000000000000000000000000000000
+  invoke @f1(v9, v2, v2, v12, v7) ok b1 err b4
+b1(v13: i16):
+  v14 = vconst.i16x8 x00000000000000000000000000000000
+  invoke @f1(v9, v2, v2, v14, v7) ok b2 err b3
+b2(v15: i16):
+  v16 = bitcast.i64x4 v11
+  v17 = reduce.xor v16
+  ret v17
+b3 cold:
+  ret v8
+b4 cold:
+  v18 = iconst.i64 0
+  ret v18
+}
+",
+    "func @main(v0: ptr) -> i64 export {
+  slot s0 64 align 8
+b0:
+  v1 = slotaddr s0+0
+  v2 = vconst.i32x4 x00000000000000000000000000000000
+  v3 = maskload.i32x4 v2, v1 + 52 align 1
+  v4 = bitcast.i64x2 v3
+  v5 = extract v4, 1
+  v6 = iconst.i64 17179869190
+  v7 = mul v5, v6
+  ret v7
+}
+",
+];
+
+const LANES_OVER_A_SAVED_REGISTER: &str = "func @main(v0: ptr) -> i64 export {
+  slot s0 16 align 16
+b0:
+  v1 = slotaddr s0+0
+  v2 = load.i64 v0 + 0 align 8
+  v3 = load.i64 v0 + 8 align 8
+  v4 = load.i64 v0 + 16 align 8
+  v5 = load.i64 v0 + 24 align 8
+  v6 = load.i64 v0 + 32 align 8
+  v7 = load.i64 v0 + 40 align 8
+  v8 = load.i64 v0 + 48 align 8
+  v9 = load.i64 v0 + 56 align 8
+  v10 = load.i64 v0 + 64 align 8
+  v11 = load.i64 v0 + 72 align 8
+  v12 = vconst.i16x16 x0000000000000000000000000000000000000000000000000000000000000000
+  maskstore v12, v12, v1 + 0 align 2
+  v13 = mul v2, v3
+  v14 = xor v13, v4
+  v15 = mul v14, v5
+  v16 = xor v15, v6
+  v17 = mul v16, v7
+  v18 = xor v17, v8
+  v19 = mul v18, v9
+  v20 = xor v19, v10
+  v21 = mul v20, v11
+  ret v21
+}
+";
+
+fn verdict_of_the_split(text: &str) -> Verdict {
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let code = compile(&m, Some(Cpu::baseline()));
+    let main = m.bodies.iter_enumerated().find_map(|(i, b)| b.as_ref().map(|_| i)).unwrap();
+    let (f, code) = (m.bodies[main].as_ref().unwrap(), code[main.0 as usize].as_ref().unwrap());
+    let split = dream_codegen::expand(f, &dream_codegen::Ctx::default());
+    check(&Target { m: &m, id: main, f: source(f, split.as_ref()), code, clobbers: &|_| CALLER_SAVED, helpers: &dream_fast::helpers() })
+}
+
+#[test]
+fn a_lane_that_is_never_accessed_may_lie_outside_of_its_slot() {
+    for text in LANES_OUTSIDE_OF_A_SLOT {
+        let v = verdict_of_the_split(text);
+        assert!(matches!(v, Verdict::Tested(n, _) if n > 0), "{v:?}\n{text}");
+    }
+    let v = verdict_of_the_split(LANES_OVER_A_SAVED_REGISTER);
+    assert!(matches!(v, Verdict::Inconclusive(_)), "{v:?}");
+}
