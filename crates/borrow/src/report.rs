@@ -4,7 +4,7 @@ use crate::path::{Path, Step};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Cell;
-use crate::token::{Death, Event, Gone, NOWHERE, Token};
+use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token};
 use dream_base::{Diag, Span, Symbol, sym};
 use dream_thir::*;
 
@@ -131,7 +131,8 @@ impl<'a> Checker<'a> {
                 "the block's memory".to_string()
             }
             Some(Token::Param { local, .. }) => self.root_text(local.0),
-            Some(Token::Caller { .. }) | None => "it".to_string(),
+            Some(Token::Caller { .. }) => "it".to_string(),
+            None => holder.trim_matches('`').to_string(),
         };
         let by = match self.callee_name(ev.callee) {
             Some(c) => format!("`{c}` may change `{name}` here"),
@@ -175,7 +176,7 @@ impl<'a> Checker<'a> {
         let what = self.text(op.expr).map_or("this value".into(), |t| format!("`{t}`"));
         let msg = match ev.death {
             Death::ScopeEnd | Death::StatementEnd => format!("{what} points into memory that ends before it is used"),
-            Death::Borrowed if ev.callee.is_some() => format!("{what} is passed to a call that also changes what it points into"),
+            Death::Borrowed if ev.callee.is_some() && ev.token != ITSELF => format!("{what} is passed to a call that also changes what it points into"),
             _ => format!("{what} changes while the expression around it is still being evaluated"),
         };
         let d = self.describe(Diag::error("E0503", span, msg), ev, &what);

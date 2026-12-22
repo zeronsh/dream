@@ -308,7 +308,7 @@ impl<'a> Checker<'a> {
                 let op = self.pending.last_mut().unwrap();
                 (op.sliced, op.running) = (sliced, running);
             }
-            Mode::Read if !is_scalar(t) && !t.always_copy() => {
+            Mode::Read if !is_scalar(t) && (!t.always_copy() || matches!(t.kind(), TyKind::Array(..) | TyKind::Tuple(_))) => {
                 let pl = self.place_or_temp(e);
                 self.access(&pl, Access::Read, self.span(e));
                 self.hold_place(pl, Mode::Read, e);

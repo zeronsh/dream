@@ -26,6 +26,7 @@ fn compile(user: &[PathBuf]) -> (Program, SourceMap, Vec<Diag>) {
         asts.push(a);
         diags.extend(d);
     }
+    diags.extend(dream_expand::expand(&mut asts, &sources));
     let (p, d) = dream_sema::check(&asts, &sources, dream_sema::Options { check_all: true, ..Default::default() });
     diags.extend(d);
     (p, sources, diags)
@@ -74,7 +75,7 @@ fn cases() {
 
 #[test]
 fn std_is_clean() {
-    let (p, sources, _) = compile(&[]);
-    let found: Vec<String> = dream_borrow::check(&p).iter().map(|d| d.render(&sources, false)).collect();
+    let (p, sources, diags) = compile(&[]);
+    let found: Vec<String> = diags.iter().chain(&dream_borrow::check(&p)).map(|d| d.render(&sources, false)).collect();
     assert!(found.is_empty(), "{} errors in std\n\n{}", found.len(), found.join("\n"));
 }

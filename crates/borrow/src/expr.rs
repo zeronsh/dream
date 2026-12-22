@@ -279,11 +279,16 @@ impl<'a> Checker<'a> {
     }
 
     fn interp(&mut self, e: ExprId, parts: List<InterpPart>, scratch: bool) -> Val {
+        let from = self.pending.len();
         for part in &self.b.interp[parts] {
             if let InterpPart::Expr { value, .. } = part {
-                self.look(*value);
+                let pl = self.look(*value);
+                if !is_scalar(self.ty(*value)) {
+                    self.hold_place(pl, Mode::Read, *value);
+                }
             }
         }
+        self.collect(from);
         if scratch {
             let root = self.temp_root(e, true);
             let top = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e) });

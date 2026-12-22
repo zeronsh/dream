@@ -1,0 +1,6 @@
+fn main()
+    needs Out, Alloc
+{
+    var xs: Vec<i32> = [1, 2, 3]
+    Out.println("{xs:?} {xs.remove(0)}")
+}

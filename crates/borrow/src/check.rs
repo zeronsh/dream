@@ -4,7 +4,7 @@ use crate::path::{Path, Step};
 use crate::props::{self, LENDS, Props, is_scalar};
 use crate::sets::{Set, Sets};
 use crate::state::{Cell, Delta, Mark, State, Val};
-use crate::token::{Death, Event, Gone, NOWHERE, Token, Tokens};
+use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token, Tokens};
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span};
 use dream_thir::*;
 
@@ -314,7 +314,7 @@ impl<'a> Checker<'a> {
             self.log_capture(root, path, how, span);
         }
         let lent = if how == Access::Read { self.s.tokens.is_lent_exclusively(root) } else { self.s.tokens.is_lent(root) };
-        if lent {
+        if lent || how != Access::Read && self.pending.len() > self.floor {
             let death = match how {
                 Access::Read => Death::Read,
                 Access::Write => Death::Written,
@@ -352,9 +352,10 @@ impl<'a> Checker<'a> {
     }
 
     pub fn kill(&mut self, root: u32, path: Path, death: Death, span: Span) {
-        if !self.reach || !self.s.tokens.is_lent(root) {
+        if !self.reach {
             return;
         }
+        let holders = if self.s.tokens.is_lent(root) { self.holders.len() } else { 0 };
         let ends = matches!(death, Death::ScopeEnd | Death::StatementEnd);
         let s = &mut *self.s;
         let mut event = 0;
@@ -365,7 +366,7 @@ impl<'a> Checker<'a> {
             }
             event
         };
-        for i in 0..self.holders.len() {
+        for i in 0..holders {
             let h = self.holders[i];
             let c = s.state.cells[h as usize];
             if c.poison != 0 || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
@@ -384,7 +385,7 @@ impl<'a> Checker<'a> {
             let place = op.place.map_or(Set::EMPTY, |p| p.lent);
             let mut hit = [place, op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit(&s.sets, x, root, path, death));
             if hit.is_none() && k < self.siblings && let Some(p) = op.place && (op.mode != Mode::Mut || p.behind) && p.root == root && p.path.overlaps(path) && death != Death::Read {
-                hit = Some(u32::MAX);
+                hit = Some(ITSELF);
             }
             if let Some(t) = hit {
                 op.poison = poison(t, &mut self.events, self.callee);

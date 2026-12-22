@@ -4,6 +4,7 @@ use dream_base::{FxHashMap, Span};
 use dream_thir::{DefId, LocalId};
 
 pub const NOWHERE: u32 = u32::MAX;
+pub const ITSELF: u32 = u32::MAX;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Token {

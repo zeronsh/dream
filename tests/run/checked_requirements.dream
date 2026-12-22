@@ -13,7 +13,8 @@ fn main(args: [str])
     bubble(mut xs)
     let at = args.len
     xs.insert(at, 77)
-    Out.println("{xs:?} {xs.remove(at)} {xs.chunks(at + 2).count()}")
+    Out.println("{xs:?}")
+    Out.println("{xs.remove(at)} {xs.chunks(at + 2).count()}")
     xs.swap(at, at + 9)
     Out.println("unreachable")
 }
