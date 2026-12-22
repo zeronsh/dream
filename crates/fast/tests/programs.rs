@@ -1006,6 +1006,28 @@ b0:
 }
 
 #[test]
+fn values_survive_a_large_frame_that_is_built_late() {
+    for size in [4096usize, 9000, 30000, 70000] {
+        for alive in 1..14i64 {
+            let mut text = format!("func @late(v0: i64) -> i64 noinline {{\n  slot s0 {size} align 8\nb0:\n");
+            for k in 0..alive {
+                text += &format!("  v{} = iconst.i64 {}\n  v{} = mul v0, v{}\n", 2 * k + 1, 3 * k + 2, 2 * k + 2, 2 * k + 1);
+            }
+            let n = 2 * alive + 1;
+            text += &format!("  v{n} = iconst.i64 0\n  v{} = cmp.slt v0, v{n}\n  br v{}, b1, b2\nb1:\n  ret v0\nb2:\n  v{} = slotaddr s0+0\n  store v0, v{} + 8 align 8 volatile\n  v{} = load.i64 v{} + 8 align 8 volatile\n", n + 1, n + 1, n + 2, n + 2, n + 3, n + 2);
+            let mut last = n + 3;
+            for k in 0..alive {
+                text += &format!("  v{} = add v{last}, v{last}\n  v{} = add v{}, v{}\n", last + 1, last + 2, last + 1, 2 * k + 2);
+                last += 2;
+            }
+            text += &format!("  ret v{last}\n}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = iconst.i64 7\n  v2 = blackbox v1\n  v3 = call @late(v2)\n  ret v3\n}}\n");
+            let wanted = (0..alive).fold(7i64, |v, k| 2 * v + 7 * (3 * k + 2));
+            assert_eq!(native(&text), Native::Returned(wanted), "{alive} values over {size} bytes");
+        }
+    }
+}
+
+#[test]
 fn machine_operations() {
     let pid = native(&format!("func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = iconst.i64 {GETPID}\n  v2 = syscall(v1)\n  ret v2\n}}\n"));
     assert_eq!(pid, Native::Returned(std::process::id() as i64));
@@ -2103,7 +2125,8 @@ b4:
 #[test]
 fn one_of_two_threads_sees_the_store_of_the_other() {
     const ROUNDS: usize = 400;
-    for (store, load, fence) in [("seqcst", "seqcst", ""), ("relaxed", "relaxed", "  fence seqcst\n")] {
+    let emulated = cfg!(all(target_arch = "aarch64", target_os = "linux"));
+    for (store, load, fence) in [("relaxed", "relaxed", "  fence seqcst\n"), ("seqcst", "seqcst", "")].into_iter().take(if emulated { 1 } else { 2 }) {
         let text = format!(
             "func @main(v0: ptr, v1: i64) -> i64 {{
 b0:

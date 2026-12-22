@@ -3,11 +3,12 @@ use super::*;
 impl Gen<'_> {
     pub(super) fn rare(&mut self, depth: usize) -> bool {
         let nest = depth < 4 && self.f.blocks.len() < 120;
-        match self.r.below(11) {
+        match self.r.below(12) {
             0..=2 if nest => return self.exhaustive_switch(depth),
             3..=5 if self.c.vectors && self.c.masks => self.merged(),
             6 if self.c.vectors => self.constant_flags(),
             7 | 8 if self.c.memory && self.mult <= 4 => self.nearly_equal(),
+            9 if self.c.vectors && self.c.masks => self.flags_across_a_join(),
             _ => self.awkward_factor(),
         }
         true
@@ -141,6 +142,45 @@ impl Gen<'_> {
         if self.r.chance(25) {
             self.vals.push((ty, v));
         }
+        if self.r.chance(40) {
+            self.vals.push((ty, pass));
+        }
+    }
+
+    fn flags_across_a_join(&mut self) {
+        let ty = self.some_vector();
+        let flags = if self.r.chance(50) { ty.mask() } else { Type::B1.vec(ty.lanes()) };
+        if flags.bytes() < 8 && !self.c.tiny_vectors {
+            return;
+        }
+        let tys = vec![flags; self.r.range(2, 12)];
+        let join = self.block_with(&tys);
+        let ones = if flags == ty.mask() { crate::sem::mask(flags.scalar_bits()) } else { 1 };
+        let ways = [0; 2].map(|_| {
+            tys.iter()
+                .map(|_| {
+                    let same = self.r.chance(50);
+                    match self.r.below(5) {
+                        0 | 1 => self.lanes_const(flags, |r| if same { ones } else { r.below(2) as u64 * ones }),
+                        2 => self.lanes_const(flags, |_| 0),
+                        _ => {
+                            let m = self.lane_mask(ty.mask(), 0);
+                            if flags == ty.mask() { m } else { self.raw(Inst::Cast(CastOp::Trunc, flags, m)) }
+                        }
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        let c = self.val(Type::B1);
+        self.b().br(c, join, &ways[0], join, &ways[1]);
+        self.cur = join;
+        let mut v = self.operand(ty);
+        for m in self.f.blocks[join].params.clone() {
+            let m = if flags == ty.mask() { m } else { self.raw(Inst::Cast(CastOp::Sext, ty.mask(), m)) };
+            let w = self.operand(ty);
+            v = if self.r.chance(50) { self.raw(Inst::Select(m, v, w)) } else { self.raw(Inst::Select(m, w, v)) };
+        }
+        self.vals.push((ty, v));
     }
 
     fn constant_flags(&mut self) {
@@ -152,7 +192,10 @@ impl Gen<'_> {
         }
         let x = self.operand(bytes);
         let some = self.raw(Inst::Cast(CastOp::Trunc, flags, x));
-        let fixed = if self.r.chance(60) {
+        let fixed = if self.r.chance(25) {
+            let x = self.operand(bytes);
+            self.raw(Inst::Cast(CastOp::Trunc, flags, x))
+        } else if self.r.chance(60) {
             let k = self.r.below(2) as i64;
             let k = self.iconst(Type::B1, k);
             self.raw(Inst::Splat(flags, k))
@@ -172,6 +215,9 @@ impl Gen<'_> {
             }
         };
         let v = if self.r.chance(80) { v } else { fixed };
+        if self.r.chance(25) {
+            self.ins(Inst::Un(UnOp::MoveMask, v));
+        }
         let mask = ty.mask();
         let m = if self.f.ty(v) == mask { v } else { self.raw(Inst::Cast(CastOp::Sext, mask, v)) };
         let (p, q) = (self.operand(ty), self.operand(ty));
