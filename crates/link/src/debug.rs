@@ -1,6 +1,6 @@
 use crate::lines::Position;
 use dream_base::SourceMap;
-use dream_x64::obj::Code;
+use dream_obj::{Arch, Code};
 
 const LINE_BASE: i32 = -5;
 const LINE_RANGE: i32 = 14;
@@ -18,12 +18,17 @@ const CFA_ADVANCE_LOC1: u8 = 0x02;
 const CFA_ADVANCE_LOC4: u8 = 0x04;
 const CFA_OFFSET: u8 = 0x80;
 const CFA_RESTORE: u8 = 0xc0;
+const CFA_OFFSET_EXTENDED: u8 = 0x05;
+const CFA_OFFSET_REGISTERS: u8 = 64;
 const CFA_DEF_CFA: u8 = 0x0c;
 const CFA_DEF_CFA_REGISTER: u8 = 0x0d;
 const CFA_DEF_CFA_OFFSET: u8 = 0x0e;
 const DWARF_RBP: u8 = 6;
 const DWARF_RSP: u8 = 7;
 const DWARF_RETURN_ADDRESS: u8 = 16;
+const DWARF_X29: u8 = 29;
+const DWARF_X30: u8 = 30;
+const DWARF_SP: u8 = 31;
 const DWARF_REGISTER: [u8; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15];
 
 fn uleb(out: &mut Vec<u8>, mut v: u64) {
@@ -117,8 +122,12 @@ impl LineProgram {
 
 pub const FRAME_ADDRESS: usize = 8;
 
-pub fn put_frame(code: &Code, out: &mut Vec<u8>) {
-    sized_entry(frame_entry(code), out);
+pub fn put_frame(arch: Arch, code: &Code, out: &mut Vec<u8>) {
+    let entry = match arch {
+        Arch::X64 => frame_entry(code),
+        Arch::A64 => frame_entry_a64(code),
+    };
+    sized_entry(entry, out);
 }
 
 fn sized_entry(mut body: Vec<u8>, out: &mut Vec<u8>) {
@@ -127,12 +136,14 @@ fn sized_entry(mut body: Vec<u8>, out: &mut Vec<u8>) {
     out.extend(body);
 }
 
-pub fn common_frame_entry() -> Vec<u8> {
+pub fn common_frame_entry(arch: Arch) -> Vec<u8> {
     let mut body = u32::MAX.to_le_bytes().to_vec();
     body.extend([1, 0, 1]);
     sleb(&mut body, -8);
-    body.push(DWARF_RETURN_ADDRESS);
-    body.extend([CFA_DEF_CFA, DWARF_RSP, 8, CFA_OFFSET | DWARF_RETURN_ADDRESS, 1]);
+    match arch {
+        Arch::X64 => body.extend([DWARF_RETURN_ADDRESS, CFA_DEF_CFA, DWARF_RSP, 8, CFA_OFFSET | DWARF_RETURN_ADDRESS, 1]),
+        Arch::A64 => body.extend([DWARF_X30, CFA_DEF_CFA, DWARF_SP, 0]),
+    }
     let mut out = vec![];
     sized_entry(body, &mut out);
     out
@@ -181,7 +192,11 @@ impl FrameRules {
         uleb(&mut self.body, depth as u64);
     }
     fn save(&mut self, (register, depth): (u8, u32)) {
-        self.body.push(CFA_OFFSET | register);
+        if register < CFA_OFFSET_REGISTERS {
+            self.body.push(CFA_OFFSET | register);
+        } else {
+            self.body.extend([CFA_OFFSET_EXTENDED, register]);
+        }
         uleb(&mut self.body, depth as u64 / 8);
     }
     fn leave(&mut self) {
@@ -221,6 +236,37 @@ enum FrameChange {
     Enters,
 }
 
+fn frame_entry_start(c: &Code) -> Vec<u8> {
+    let mut body = Vec::with_capacity(64);
+    body.extend(0u32.to_le_bytes());
+    body.extend(0u64.to_le_bytes());
+    body.extend((c.bytes.len() as u64).to_le_bytes());
+    body
+}
+
+const HAS_FRAME_RECORD: u32 = 0x0400_0000;
+const MOV_X29_SP: u32 = 0x9100_03fd;
+const ADDED_TO_SP: u32 = 0xfff << 10;
+const SAVED_PAIRS: [(u32, u8); 9] = [(1, 19), (2, 21), (4, 23), (8, 25), (0x10, 27), (0x100, 72), (0x200, 74), (0x400, 76), (0x800, 78)];
+
+fn frame_entry_a64(c: &Code) -> Vec<u8> {
+    let mut rules = FrameRules { body: frame_entry_start(c), at: 0, saved: vec![], depth: 16 };
+    let words = c.bytes[c.prologue as usize..].as_chunks::<4>().0;
+    let sets_frame = words.iter().position(|w| u32::from_le_bytes(*w) & !ADDED_TO_SP == MOV_X29_SP);
+    let Some(at) = sets_frame.filter(|_| c.unwind & HAS_FRAME_RECORD != 0) else { return rules.body };
+    let mut depth = 16;
+    let mut save = |r| {
+        depth += 8;
+        (r, depth)
+    };
+    let pairs = SAVED_PAIRS.iter().filter(|p| c.unwind & p.0 != 0);
+    let saved: Vec<(u8, u32)> = [(DWARF_X29, 16), (DWARF_X30, 8)].into_iter().chain(pairs.flat_map(|p| [save(p.1), save(p.1 + 1)])).collect();
+    rules.advance(c.prologue + at as u32 * 4 + 4);
+    rules.body.extend([CFA_DEF_CFA, DWARF_X29, 16]);
+    saved.into_iter().for_each(|s| rules.save(s));
+    rules.body
+}
+
 fn frame_entry(c: &Code) -> Vec<u8> {
     let bare_entry = c.unframed.first().is_some_and(|r| r.0 == 0);
     let frameless = bare_entry && c.prologue == 0;
@@ -242,10 +288,7 @@ fn frame_entry(c: &Code) -> Vec<u8> {
         }
         steps.push((at, step));
     }
-    let mut body = 0u32.to_le_bytes().to_vec();
-    body.extend(0u64.to_le_bytes());
-    body.extend((c.bytes.len() as u64).to_le_bytes());
-    let mut rules = FrameRules { body, at: 0, saved, depth };
+    let mut rules = FrameRules { body: frame_entry_start(c), at: 0, saved, depth };
     if frameless {
         return rules.body;
     }

@@ -1,35 +1,34 @@
-use crate::pieces::{Pieces, Shape, code_of};
-use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, debug, stack_needs, stub};
+use crate::pieces::{Pieces, code_of};
+use crate::start::{self, SIGNAL_STACK_SIZE, THREAD_BLOCK_SIZE};
+use crate::{EXTERN_PREFIX, LinkError, Options, Program, STACK_NEED_PREFIX, debug, elf, macho, stack_needs};
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
-use dream_ir::{FuncId, GlobalId, Sym};
-use dream_x64::obj::{Reloc, RelocTarget};
+use dream_ir::{FuncId, Global, GlobalId, Sym};
+use dream_obj::{Os, Reloc, RelocTarget};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const BASE_ADDRESS: u64 = 0x40_0000;
-const PAGE: u64 = 4096;
-const ADDRESS_LIMIT: u64 = 1 << 31;
+pub const ADDRESS_LIMIT: u64 = 1 << 31;
 const CHUNK_BYTES: usize = 96 << 10;
 const NOWHERE: u32 = u32::MAX;
-
-const EHDR_SIZE: u64 = 64;
-const PHDR_SIZE: u64 = 56;
-const SHDR_SIZE: usize = 64;
-const SYMBOL_SIZE: usize = 24;
-const NOP_FILL: u8 = 0xcc;
+const GAP_FILL: [u8; 2] = [0xcc, 0];
+const INSTRUCTION_ALIGNMENT: [u64; 2] = [1, 4];
+const LARGEST_ALIGNMENT_LOG2: u8 = 12;
+pub const START_NAME: &str = "_start";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Home {
+pub enum Home {
     Readonly,
+    Rebased,
     Writable,
     Zeroed,
 }
 
 #[derive(Clone)]
 pub(crate) struct Reachable {
-    functions: Vec<FuncId>,
-    globals: Vec<GlobalId>,
+    pub functions: Vec<FuncId>,
+    pub globals: Vec<GlobalId>,
+    pub externs: Vec<FuncId>,
 }
 
 pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, LinkError> {
@@ -41,7 +40,7 @@ pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, L
         Sym::Global(g) => functions + g.0,
     };
     let mut seen = BitSet::new(m.decls.len() + m.globals.len());
-    let mut out = Reachable { functions: Vec::with_capacity(m.decls.len()), globals: Vec::with_capacity(m.globals.len()) };
+    let mut out = Reachable { functions: Vec::with_capacity(m.decls.len()), globals: Vec::with_capacity(m.globals.len()), externs: vec![] };
     let mut cold = vec![];
     let mut work: Vec<(u32, u32)> = vec![];
     let name = |node: u32| if node < functions { m.decls[FuncId(node)].name.clone() } else { m.globals[GlobalId(node - functions)].name.clone() };
@@ -56,6 +55,8 @@ pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, L
                 let f = FuncId(node);
                 if node >= functions {
                     out.globals.push(GlobalId(node - functions));
+                } else if p.target.os == Os::MacOs && m.decls[f].name.starts_with(EXTERN_PREFIX) {
+                    out.externs.push(f);
                 } else if !pieces.has_code(f) {
                     return Err(LinkError::MissingCode { function: name(node), used_by: name(work.last().map_or(node, |w| w.0)) });
                 } else if pieces.shape(f).cold {
@@ -86,25 +87,25 @@ pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, L
     Ok(out)
 }
 
-struct Placed {
-    function: FuncId,
-    offset: u32,
+pub struct Placed {
+    pub function: FuncId,
+    pub offset: u32,
     rodata: u32,
     owns_rodata: bool,
-    name: u32,
+    pub name: u32,
 }
 
-struct Text {
-    functions: Vec<Placed>,
+pub struct Text {
+    pub functions: Vec<Placed>,
     chunks: Vec<Range<usize>>,
     sizes: Vec<Sizes>,
-    size: u64,
-    rodata_size: u64,
-    names_size: u32,
+    pub size: u64,
+    pub rodata_size: u64,
+    pub names_size: u32,
 }
 
 fn place_functions(p: &Program<'_>, pieces: &Pieces, order: &[FuncId]) -> Text {
-    let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: stub::template().len() as u64, rodata_size: 0, names_size: "\0_start\0".len() as u32 };
+    let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: start::code(p.target.arch).len() as u64, rodata_size: 0, names_size: START_NAME.len() as u32 + 2 };
     let mut pools: FxHashMap<(&[u8], u32), u32> = FxHashMap::default();
     let mut chunk_start = 0;
     let mut chunk_bytes = 0;
@@ -113,7 +114,7 @@ fn place_functions(p: &Program<'_>, pieces: &Pieces, order: &[FuncId]) -> Text {
     for (i, &function) in order.iter().enumerate() {
         let shape = pieces.shape(function);
         let align = match shape.align_log2 {
-            0 if shape.cold => 1,
+            0 if shape.cold => INSTRUCTION_ALIGNMENT[p.target.arch as usize],
             0 => 16,
             a => 1u64 << a,
         };
@@ -158,56 +159,86 @@ fn file_names(sources: &SourceMap, used: &BitSet) -> Vec<u8> {
     out
 }
 
-struct Globals {
-    homes: Vec<(GlobalId, Home, u64)>,
-    readonly_size: u64,
-    writable_size: u64,
-    zeroed_size: u64,
+pub struct Globals {
+    pub homes: Vec<(GlobalId, Home, u64)>,
+    pub sizes: [u64; 4],
+}
+impl Globals {
+    pub fn size(&self, home: Home) -> u64 {
+        self.sizes[home as usize]
+    }
 }
 
-fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64) -> Result<Globals, LinkError> {
-    let mut g = Globals { homes: Vec::with_capacity(order.len()), readonly_size: readonly_start, writable_size: 0, zeroed_size: stub::THREAD_BLOCK_SIZE + stub::SIGNAL_STACK_SIZE };
+pub fn largest_alignment(p: &Program<'_>, live: &Reachable) -> u64 {
+    1 << live.globals.iter().map(|g| p.module.globals[*g].align_log2).max().unwrap_or(0)
+}
+
+pub fn text_alignment(live: &Reachable, pieces: &Pieces) -> u32 {
+    live.functions.iter().map(|f| pieces.shape(*f).align_log2).max().unwrap_or(0).clamp(4, 12) as u32
+}
+
+fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64, readonly_home: impl Fn(&Global) -> Home) -> Result<Globals, LinkError> {
+    let mut sizes = [0; 4];
+    sizes[Home::Readonly as usize] = readonly_start;
+    sizes[Home::Zeroed as usize] = THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE;
+    let mut g = Globals { homes: Vec::with_capacity(order.len()), sizes };
     for &id in order {
         let d = &p.module.globals[id];
-        if d.align_log2 as u32 > PAGE.trailing_zeros() {
+        if d.align_log2 > LARGEST_ALIGNMENT_LOG2 {
             return Err(LinkError::TooLarge);
         }
         let untouched = d.data.is_empty() && d.relocs.is_empty() && !d.name.starts_with(STACK_NEED_PREFIX);
-        let (home, size) = match d.writable {
-            _ if untouched && d.zeroed > 0 => (Home::Zeroed, &mut g.zeroed_size),
-            true => (Home::Writable, &mut g.writable_size),
-            false => (Home::Readonly, &mut g.readonly_size),
+        let home = match d.writable {
+            _ if untouched && d.zeroed > 0 => Home::Zeroed,
+            true => Home::Writable,
+            false => readonly_home(d),
         };
-        let at = size.next_multiple_of(1 << d.align_log2);
+        let size = &mut g.sizes[home as usize];
+        let align = 1 << if d.relocs.is_empty() { d.align_log2 } else { d.align_log2.max(3) };
+        let at = size.next_multiple_of(align);
         *size = at.checked_add(d.data.len() as u64).and_then(|s| s.checked_add(d.zeroed)).filter(|s| *s < ADDRESS_LIMIT).ok_or(LinkError::TooLarge)?;
         g.homes.push((id, home, at));
     }
     Ok(g)
 }
 
-struct Buffer {
+pub struct Buffer {
     start: *mut u8,
     len: usize,
 }
 unsafe impl Sync for Buffer {}
 impl Buffer {
     #[allow(clippy::mut_from_ref)]
-    unsafe fn slice(&self, at: usize, len: usize) -> &mut [u8] {
+    pub unsafe fn slice(&self, at: usize, len: usize) -> &mut [u8] {
         assert!(at + len <= self.len);
         unsafe { std::slice::from_raw_parts_mut(self.start.add(at), len) }
     }
 }
 
-struct Addresses {
+pub struct Addresses {
+    base: u64,
     functions: Vec<u32>,
     globals: Vec<u32>,
 }
 impl Addresses {
-    fn of(&self, s: Sym) -> u32 {
-        match s {
+    pub fn new(p: &Program<'_>, base: u64, plan: &Plan<'_>, text: u64, homes: [u64; 4]) -> Addresses {
+        let mut a = Addresses { base, functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
+        for f in &plan.text.functions {
+            a.functions[f.function.0 as usize] = (text - base) as u32 + f.offset;
+        }
+        for &(id, home, at) in &plan.globals.homes {
+            a.globals[id.0 as usize] = (homes[home as usize] - base + at) as u32;
+        }
+        a
+    }
+    pub fn place(&mut self, f: FuncId, address: u64) {
+        self.functions[f.0 as usize] = (address - self.base) as u32;
+    }
+    pub fn of(&self, s: Sym) -> u64 {
+        self.base + match s {
             Sym::Func(f) => self.functions[f.0 as usize],
             Sym::Global(g) => self.globals[g.0 as usize],
-        }
+        } as u64
     }
 }
 
@@ -215,7 +246,7 @@ fn relocate(bytes: &mut [u8], address: u64, relocs: &[Reloc], code: u64, rodata:
     let mut fits = true;
     for r in relocs {
         let target = match r.target {
-            RelocTarget::Sym(s) => addresses.of(s) as u64,
+            RelocTarget::Sym(s) => addresses.of(s),
             RelocTarget::Rodata(o) => rodata + o as u64,
             RelocTarget::Code(o) => code + o as u64,
         };
@@ -226,99 +257,11 @@ fn relocate(bytes: &mut [u8], address: u64, relocs: &[Reloc], code: u64, rodata:
     fits
 }
 
-#[derive(Default, Clone, Copy)]
-struct Section {
-    name: &'static str,
-    kind: u32,
-    flags: u64,
-    address: u64,
-    offset: u64,
-    size: u64,
-    link: u32,
-    info: u32,
-    align: u64,
-    entry_size: u64,
-}
-
-struct Segment {
-    kind: u32,
-    flags: u32,
-    offset: u64,
-    address: u64,
-    file_size: u64,
-    memory_size: u64,
-    align: u64,
-}
-
-const PT_LOAD: u32 = 1;
-const PT_GNU_STACK: u32 = 0x6474_e551;
-const PF_X: u32 = 1;
-const PF_W: u32 = 2;
-const PF_R: u32 = 4;
-const SHT_PROGBITS: u32 = 1;
-const SHT_SYMTAB: u32 = 2;
-const SHT_STRTAB: u32 = 3;
-const SHT_NOBITS: u32 = 8;
-const SHF_WRITE: u64 = 1;
-const SHF_ALLOC: u64 = 2;
-const SHF_EXEC: u64 = 4;
-const STT_FUNC: u8 = 2;
-const TEXT_SECTION: u16 = 2;
-
-fn put_ehdr(out: &mut Vec<u8>, entry: u64, segments: usize, sections: usize, section_table: u64) {
-    out.extend([0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out.extend([2u16, 62].map(u16::to_le_bytes).concat());
-    out.extend(1u32.to_le_bytes());
-    out.extend([entry, EHDR_SIZE, section_table].map(u64::to_le_bytes).concat());
-    out.extend(0u32.to_le_bytes());
-    let names = sections.saturating_sub(1);
-    out.extend([EHDR_SIZE as u16, PHDR_SIZE as u16, segments as u16, SHDR_SIZE as u16, sections as u16, names as u16].map(u16::to_le_bytes).concat());
-}
-
-fn put_phdr(out: &mut Vec<u8>, s: &Segment) {
-    out.extend([s.kind, s.flags].map(u32::to_le_bytes).concat());
-    out.extend([s.offset, s.address, s.address, s.file_size, s.memory_size, s.align].map(u64::to_le_bytes).concat());
-}
-
-fn put_shdr(out: &mut Vec<u8>, s: &Section, name: u32) {
-    out.extend([name, s.kind].map(u32::to_le_bytes).concat());
-    out.extend([s.flags, s.address, s.offset, s.size].map(u64::to_le_bytes).concat());
-    out.extend([s.link, s.info].map(u32::to_le_bytes).concat());
-    out.extend([s.align, s.entry_size].map(u64::to_le_bytes).concat());
-}
-
-fn put_symbol(out: &mut [u8], name: u32, kind: u8, section: u16, value: u64, size: u64) {
-    out[0..4].copy_from_slice(&name.to_le_bytes());
-    out[4] = kind;
-    out[6..8].copy_from_slice(&section.to_le_bytes());
-    out[8..16].copy_from_slice(&value.to_le_bytes());
-    out[16..24].copy_from_slice(&size.to_le_bytes());
-}
-
-struct FileLayout {
-    next: u64,
-    sections: Vec<Section>,
-}
-impl FileLayout {
-    fn add(&mut self, s: Section) -> u64 {
-        let offset = self.next.next_multiple_of(s.align.max(1));
-        if s.kind != SHT_NOBITS {
-            self.next = offset + s.size;
-        }
-        self.sections.push(Section { offset, ..s });
-        offset
-    }
-}
-
-fn next_segment(address_end: u64, offset: u64) -> u64 {
-    address_end.next_multiple_of(PAGE) + offset % PAGE
-}
-
 #[derive(Clone, Copy, Default)]
-struct Sizes {
-    traps: usize,
-    lines: usize,
-    frames: usize,
+pub struct Sizes {
+    pub traps: usize,
+    pub lines: usize,
+    pub frames: usize,
 }
 impl Sizes {
     fn after(self, o: Sizes) -> Sizes {
@@ -331,146 +274,75 @@ pub fn link(p: &Program<'_>, options: Options) -> Result<Vec<u8>, LinkError> {
 }
 
 pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
-    let m = p.module;
-    assert_eq!(p.code.len(), m.decls.len());
+    assert_eq!(p.code.len(), p.module.decls.len());
     assert!(pieces.has_debug_info() || !options.debug_info);
-    let entry = m.entry.ok_or(LinkError::NoEntry)?;
+    match p.target.os {
+        Os::Linux => elf::link(p, pieces, options),
+        Os::MacOs => macho::link(p, pieces, options),
+    }
+}
+
+pub struct Plan<'a> {
+    pub entry: FuncId,
+    pub live: &'a Reachable,
+    pub text: Text,
+    pub sizes: Sizes,
+    pub file_names: Vec<u8>,
+    pub globals: Globals,
+    pub traps_in_readonly: u64,
+    pub names_in_readonly: u64,
+    pub readonly_size: u64,
+}
+
+pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, readonly_home: impl Fn(&Global) -> Home) -> Result<Plan<'a>, LinkError> {
+    let entry = p.module.entry.ok_or(LinkError::NoEntry)?;
     let live = pieces.live.as_ref().map_err(LinkError::clone)?;
-    let at_most = |s: Shape| s.code as u64 + s.rodata as u64 + (16 << s.align_log2) + s.rodata_align as u64;
-    let total: u64 = live.functions.iter().map(|f| at_most(pieces.shape(*f))).sum();
-    if total >= ADDRESS_LIMIT {
+    let at_most = |f: &FuncId| {
+        let s = pieces.shape(*f);
+        s.code as u64 + s.rodata as u64 + (16 << s.align_log2) + s.rodata_align as u64
+    };
+    if live.functions.iter().map(at_most).sum::<u64>() >= ADDRESS_LIMIT {
         return Err(LinkError::TooLarge);
     }
     let text = place_functions(p, pieces, &live.functions);
     let sizes = *text.sizes.last().expect("sizes start at nothing");
     let mut used_files = BitSet::default();
     text.functions.iter().flat_map(|f| pieces.files(f.function)).for_each(|f| _ = used_files.insert(*f as usize));
-    let names = file_names(p.sources, &used_files);
-    let trap_bytes = sizes.traps + 4;
+    let file_names = file_names(p.sources, &used_files);
+    let globals = place_globals(p, &live.globals, text.rodata_size, readonly_home)?;
+    let traps_in_readonly = globals.size(Home::Readonly);
+    let names_in_readonly = traps_in_readonly + sizes.traps as u64 + END_OF_TRAPS.len() as u64;
+    let readonly_size = names_in_readonly + file_names.len() as u64;
+    Ok(Plan { entry, live, text, sizes, file_names, globals, traps_in_readonly, names_in_readonly, readonly_size })
+}
 
-    let globals = place_globals(p, &live.globals, text.rodata_size)?;
-    let traps_in_readonly = globals.readonly_size;
-    let names_in_readonly = traps_in_readonly + trap_bytes as u64;
-    let readonly_size = names_in_readonly + names.len() as u64;
-    let segment_count = 4;
+const END_OF_TRAPS: [u8; 4] = [0xff; 4];
 
-    let mut file = FileLayout { next: EHDR_SIZE + PHDR_SIZE * segment_count, sections: vec![Section::default()] };
-    let page_aligned = live.globals.iter().map(|g| m.globals[*g].align_log2).max().unwrap_or(0) > 6;
-    let alignment = if page_aligned { PAGE } else { 64 };
-    let headers_end = file.next;
-    let readonly_align = if text.rodata_size == 0 && !live.globals.iter().any(|g| m.globals[*g].align_log2 > 3) { 8 } else { alignment };
-    let readonly_offset = file.add(Section { name: ".rodata", kind: SHT_PROGBITS, flags: SHF_ALLOC, address: BASE_ADDRESS + headers_end.next_multiple_of(readonly_align), size: readonly_size, align: readonly_align, ..Default::default() });
-    let readonly_address = BASE_ADDRESS + readonly_offset;
-    let text_align = live.functions.iter().map(|f| pieces.shape(*f).align_log2).max().unwrap_or(0).clamp(4, 12);
-    let text_offset = file.next.next_multiple_of(1 << text_align);
-    let text_address = next_segment(readonly_address + readonly_size, text_offset);
-    file.add(Section { name: ".text", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_EXEC, address: text_address, size: text.size, align: 1 << text_align, ..Default::default() });
-    let data_align = if globals.writable_size == 0 { 1 } else { alignment };
-    let data_offset = file.next.next_multiple_of(data_align);
-    let data_address = next_segment(text_address + text.size, data_offset);
-    if globals.writable_size > 0 {
-        file.add(Section { name: ".data", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_WRITE, address: data_address, size: globals.writable_size, align: data_align, ..Default::default() });
-    }
-    let zeroed_address = (data_address + globals.writable_size).next_multiple_of(alignment);
-    file.sections.push(Section { name: ".bss", kind: SHT_NOBITS, flags: SHF_ALLOC | SHF_WRITE, address: zeroed_address, offset: file.next, size: globals.zeroed_size, align: alignment, ..Default::default() });
-    let zeroed_end = zeroed_address + globals.zeroed_size;
-    if zeroed_end >= ADDRESS_LIMIT {
-        return Err(LinkError::TooLarge);
-    }
-    let segments = [
-        Segment { kind: PT_LOAD, flags: PF_R, offset: 0, address: BASE_ADDRESS, file_size: readonly_offset + readonly_size, memory_size: readonly_offset + readonly_size, align: PAGE },
-        Segment { kind: PT_LOAD, flags: PF_R | PF_X, offset: text_offset, address: text_address, file_size: text.size, memory_size: text.size, align: PAGE },
-        Segment { kind: PT_LOAD, flags: PF_R | PF_W, offset: data_offset, address: data_address, file_size: globals.writable_size, memory_size: zeroed_end - data_address, align: PAGE },
-        Segment { kind: PT_GNU_STACK, flags: PF_R | PF_W, offset: 0, address: 0, file_size: 0, memory_size: 0, align: 16 },
-    ];
+#[derive(Clone, Copy)]
+pub struct Position {
+    pub offset: u64,
+    pub address: u64,
+}
 
-    let mut addresses = Addresses { functions: vec![NOWHERE; m.decls.len()], globals: vec![NOWHERE; m.globals.len()] };
-    for f in &text.functions {
-        addresses.functions[f.function.0 as usize] = text_address as u32 + f.offset;
-    }
-    for &(id, home, at) in &globals.homes {
-        let start = match home {
-            Home::Readonly => readonly_address,
-            Home::Writable => data_address,
-            Home::Zeroed => zeroed_address,
-        };
-        addresses.globals[id.0 as usize] = (start + at) as u32;
-    }
+pub struct Places<'a> {
+    pub text: Position,
+    pub readonly: Position,
+    pub lines: Option<usize>,
+    pub frames: Option<usize>,
+    pub symbol: Option<&'a (dyn Fn(usize, &Placed, u64, &Buffer) + Sync)>,
+}
 
-    let mut symbols_offset = 0;
-    let mut names_offset = 0;
-    let symbol_count = text.functions.len() + 2;
-    let mut debug_blobs: Vec<(usize, Vec<u8>)> = vec![];
-    if options.symbols || options.debug_info {
-        let link = file.sections.len() as u32 + 1;
-        symbols_offset = file.add(Section { name: ".symtab", kind: SHT_SYMTAB, size: (symbol_count * SYMBOL_SIZE) as u64, link, info: symbol_count as u32, align: 8, entry_size: SYMBOL_SIZE as u64, ..Default::default() });
-        names_offset = file.add(Section { name: ".strtab", kind: SHT_STRTAB, size: text.names_size as u64, align: 1, ..Default::default() });
-        if options.debug_info {
-            let (abbreviations, info) = debug::compile_unit(p.sources, text_address, text.size);
-            let blobs = [(".debug_line", debug::line_header(p.sources, sizes.lines), sizes.lines), (".debug_frame", debug::common_frame_entry(), sizes.frames), (".debug_abbrev", abbreviations, 0), (".debug_info", info, 0)];
-            for (name, start, rest) in blobs {
-                let at = file.add(Section { name, kind: SHT_PROGBITS, size: (start.len() + rest) as u64, align: 1, ..Default::default() });
-                debug_blobs.push((at as usize, start));
-            }
-        }
-    }
-    let mut section_names = vec![0u8];
-    let mut name_offsets = vec![0u32];
-    for s in &file.sections[1..] {
-        name_offsets.push(section_names.len() as u32);
-        section_names.extend(s.name.as_bytes());
-        section_names.push(0);
-    }
-    name_offsets.push(section_names.len() as u32);
-    section_names.extend(b".shstrtab\0");
-    let section_names_offset = file.add(Section { name: ".shstrtab", kind: SHT_STRTAB, size: section_names.len() as u64, align: 1, ..Default::default() });
-    let section_table = file.next.next_multiple_of(8);
-    let file_size = section_table as usize + file.sections.len() * SHDR_SIZE;
-
-    let mut image = vec![0u8; file_size];
-    let mut header = Vec::with_capacity(headers_end as usize);
-    put_ehdr(&mut header, text_address, segments.len(), file.sections.len(), section_table);
-    segments.iter().for_each(|s| put_phdr(&mut header, s));
-    image[..header.len()].copy_from_slice(&header);
-    let mut table = Vec::with_capacity(file.sections.len() * SHDR_SIZE);
-    file.sections.iter().zip(&name_offsets).for_each(|(s, n)| put_shdr(&mut table, s, *n));
-    image[section_table as usize..].copy_from_slice(&table);
-    image[section_names_offset as usize..][..section_names.len()].copy_from_slice(&section_names);
-
-    let start = &mut image[text_offset as usize..][..stub::template().len()];
-    start.copy_from_slice(stub::template());
-    let trap_table = readonly_address + traps_in_readonly;
-    stub::patch(
-        start,
-        &stub::Params {
-            scratch_size: stub::SCRATCH_SIZE,
-            thread_block: zeroed_address as u32,
-            signal_stack: (zeroed_address + stub::THREAD_BLOCK_SIZE) as u32,
-            entry: addresses.functions[entry.0 as usize],
-            text_start: text_address as u32,
-            trap_table: trap_table as u32,
-            file_names: (readonly_address + names_in_readonly) as u32,
-            needs: stub::needs(options.compiled_for, options.needs),
-        },
-    );
-    if symbols_offset > 0 {
-        let start_size = stub::template().len() as u64;
-        put_symbol(&mut image[symbols_offset as usize + SYMBOL_SIZE..], 1, STT_FUNC, TEXT_SECTION, text_address, start_size);
-        image[names_offset as usize + 1..][..7].copy_from_slice(b"_start\0");
-    }
-    let traps_offset = (readonly_offset + traps_in_readonly) as usize;
-    image[traps_offset + sizes.traps..][..4].fill(0xff);
-    image[(readonly_offset + names_in_readonly) as usize..][..names.len()].copy_from_slice(&names);
-    for (at, blob) in &debug_blobs {
-        image[*at..][..blob.len()].copy_from_slice(blob);
-    }
-    let after_start = |i: usize| debug_blobs.get(i).map_or(0, |(at, blob)| at + blob.len());
-    let (lines_offset, frames_offset) = (after_start(0), after_start(1));
-
+pub fn fill(p: &Program<'_>, pieces: &Pieces, plan: &Plan<'_>, places: &Places<'_>, addresses: &Addresses, image: &mut [u8]) -> Result<(), LinkError> {
+    let Places { text: at_text, readonly, lines, frames, symbol } = *places;
+    let text = &plan.text;
+    let traps_offset = (readonly.offset + plan.traps_in_readonly) as usize;
+    image[traps_offset + plan.sizes.traps..][..4].copy_from_slice(&END_OF_TRAPS);
+    image[(readonly.offset + plan.names_in_readonly) as usize..][..plan.file_names.len()].copy_from_slice(&plan.file_names);
+    let gap_fill = GAP_FILL[p.target.arch as usize];
     let misfit = AtomicU32::new(NOWHERE);
     let buffer = Buffer { start: image.as_mut_ptr(), len: image.len() };
     par_for(text.chunks.len(), 1, |c| {
-        let mut at = Sizes { traps: traps_offset, lines: lines_offset, frames: frames_offset }.after(text.sizes[c]);
+        let mut at = Sizes { traps: traps_offset, lines: lines.unwrap_or(0), frames: frames.unwrap_or(0) }.after(text.sizes[c]);
         let mut start = vec![];
         let put = |at: &mut usize, start: &[u8], rest: &[u8]| {
             let (a, b) = unsafe { buffer.slice(*at, start.len() + rest.len()) }.split_at_mut(start.len());
@@ -482,65 +354,76 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
             let f = &text.functions[i];
             let code = code_of(p, f.function);
             let end = text.functions.get(i + 1).map_or(text.size, |n| n.offset as u64) as usize;
-            let bytes = unsafe { buffer.slice(text_offset as usize + f.offset as usize, end - f.offset as usize) };
+            let bytes = unsafe { buffer.slice(at_text.offset as usize + f.offset as usize, end - f.offset as usize) };
             let (body, gap) = bytes.split_at_mut(code.bytes.len());
             body.copy_from_slice(&code.bytes);
-            gap.fill(NOP_FILL);
-            let address = text_address + f.offset as u64;
-            let rodata = readonly_address + f.rodata as u64;
-            let mut fits = relocate(body, address, &code.relocs, address, rodata, &addresses);
+            gap.fill(gap_fill);
+            let address = at_text.address + f.offset as u64;
+            let rodata = readonly.address + f.rodata as u64;
+            let mut fits = relocate(body, address, &code.relocs, address, rodata, addresses);
             if f.owns_rodata {
-                let pool = unsafe { buffer.slice(readonly_offset as usize + f.rodata as usize, code.rodata.len()) };
+                let pool = unsafe { buffer.slice(readonly.offset as usize + f.rodata as usize, code.rodata.len()) };
                 pool.copy_from_slice(&code.rodata);
-                fits &= relocate(pool, rodata, &code.rodata_relocs, address, rodata, &addresses);
+                fits &= relocate(pool, rodata, &code.rodata_relocs, address, rodata, addresses);
             }
             let traps = pieces.traps(f.function, f.offset, &mut start);
             put(&mut at.traps, &start, traps);
-            if options.debug_info {
+            if lines.is_some() {
                 let lines = pieces.lines(f.function, address, &mut start);
                 put(&mut at.lines, &start, lines);
+            }
+            if frames.is_some() {
                 let frame = pieces.frame(f.function, address, &mut start);
                 put(&mut at.frames, &start, frame);
             }
             if !fits {
                 misfit.fetch_min(f.function.0, Ordering::Relaxed);
             }
-            if symbols_offset > 0 {
-                let entry = unsafe { buffer.slice(symbols_offset as usize + (i + 2) * SYMBOL_SIZE, SYMBOL_SIZE) };
-                put_symbol(entry, f.name, STT_FUNC, TEXT_SECTION, address, code.bytes.len() as u64);
-                let name = m.decls[f.function].name.as_bytes();
-                unsafe { buffer.slice(names_offset as usize + f.name as usize, name.len()) }.copy_from_slice(name);
+            if let Some(symbol) = symbol {
+                symbol(i, f, address, &buffer);
             }
         }
     });
     if misfit.load(Ordering::Relaxed) != NOWHERE {
-        return Err(LinkError::RelocationOutOfRange { function: m.decls[FuncId(misfit.into_inner())].name.clone() });
+        return Err(LinkError::RelocationOutOfRange { function: p.module.decls[FuncId(misfit.into_inner())].name.clone() });
     }
-    fill_globals(p, &globals, &addresses, &mut image, readonly_offset, data_offset)?;
-    Ok(image)
+    Ok(())
 }
 
-fn fill_globals(p: &Program<'_>, globals: &Globals, addresses: &Addresses, image: &mut [u8], readonly_offset: u64, data_offset: u64) -> Result<(), LinkError> {
+pub fn fill_globals(p: &Program<'_>, plan: &Plan<'_>, addresses: &Addresses, image: &mut [u8], offsets: [u64; 4], mut pointer: impl FnMut(u64, &mut [u8])) -> Result<(), LinkError> {
     let mut needs: Option<(Vec<Option<u32>>, FxHashMap<&str, FuncId>)> = None;
-    for &(id, home, at) in &globals.homes {
-        let start = match home {
-            Home::Readonly => readonly_offset,
-            Home::Writable => data_offset,
-            Home::Zeroed => continue,
-        };
+    for &(id, home, at) in plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed) {
         let g = &p.module.globals[id];
-        let bytes = &mut image[(start + at) as usize..][..g.data.len() + g.zeroed as usize];
+        let bytes = &mut image[(offsets[home as usize] + at) as usize..][..g.data.len() + g.zeroed as usize];
         bytes[..g.data.len()].copy_from_slice(&g.data);
         for &(offset, target, addend) in &g.relocs {
-            let value = addresses.of(target) as i64 + addend;
-            bytes[offset as usize..][..8].copy_from_slice(&value.to_le_bytes());
+            let value = addresses.of(target).wrapping_add_signed(addend);
+            pointer(value, &mut bytes[offset as usize..][..8]);
         }
         if let Some(function) = g.name.strip_prefix(STACK_NEED_PREFIX) {
-            let (needs, by_name) = needs.get_or_insert_with(|| (stack_needs(p.code), p.module.decls.iter_enumerated().map(|(i, d)| (d.name.as_str(), i)).collect()));
+            let (needs, by_name) = needs.get_or_insert_with(|| (stack_needs(p), p.module.decls.iter_enumerated().map(|(i, d)| (d.name.as_str(), i)).collect()));
             let target = by_name.get(function).ok_or_else(|| LinkError::UnknownStackNeedTarget { function: function.into() })?;
             let need = needs[target.0 as usize].unwrap_or(0) as u64;
             bytes[..8].copy_from_slice(&need.to_le_bytes());
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub enum DebugSection {
+    Line,
+    Frame,
+    Abbrev,
+    Info,
+}
+
+pub fn blobs_of_debug_info(p: &Program<'_>, plan: &Plan<'_>, text_address: u64) -> [(DebugSection, Vec<u8>, usize); 4] {
+    let (abbreviations, info) = debug::compile_unit(p.sources, text_address, plan.text.size);
+    [
+        (DebugSection::Line, debug::line_header(p.sources, plan.sizes.lines), plan.sizes.lines),
+        (DebugSection::Frame, debug::common_frame_entry(p.target.arch), plan.sizes.frames),
+        (DebugSection::Abbrev, abbreviations, 0),
+        (DebugSection::Info, info, 0),
+    ]
 }

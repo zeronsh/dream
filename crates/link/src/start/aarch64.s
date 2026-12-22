@@ -1,0 +1,463 @@
+.p2align 4
+.globl _dream_start_begin
+.globl dream_start_begin
+_dream_start_begin:
+dream_start_begin:
+.set MACOS, 0
+.set THREAD_BLOCK, 4
+.set SIGNAL_STACK, 8
+.set ENTRY, 12
+.set TEXT_SIZE, 16
+.set TRAP_TABLE, 20
+.set FILE_NAMES, 24
+.set IMPORTS, 28
+.set SCRATCH_SIZE, 32
+
+.set CALL_MMAP, 0
+.set CALL_MPROTECT, 1
+.set CALL_GETRLIMIT, 2
+.set CALL_SIGALTSTACK, 3
+.set CALL_SIGACTION, 4
+.set CALL_WRITE, 5
+.set CALL_EXIT, 6
+
+.set WORD_SCRATCH, 8
+.set WORD_SCRATCH_LIMIT, 16
+.set WORD_STACK_LIMIT, 40
+.set WORD_OTHER_SCRATCH, 48
+.set WORD_PENDING, 56
+.set WORD_ENTRY_STACK, 80
+.set WORD_SCRATCH_START, 88
+.set WORD_OTHER_SCRATCH_START, 96
+.set WORD_THREAD_STARTER, 104
+
+.set SAVED_X27, 216
+.set SAVED_SP, 248
+.set SAVED_PC, 256
+
+Lstart:
+    adr x25, Lstart
+    adr x26, Lparams
+    ldr w24, [x26, #MACOS]
+    sub x19, x1, #8
+    mov x9, sp
+    cmp w24, #0
+    csel x19, x19, x9, ne
+    ldrsw x27, [x26, #THREAD_BLOCK]
+    add x27, x25, x27
+    str x27, [x27]
+
+    ldr x20, [x26, #SCRATCH_SIZE]
+Lreserve_scratch:
+    mov x0, #0
+    mov x1, x20
+    mov w2, #3
+    mov w3, #0x1042
+    mov w9, #0x4022
+    cmp w24, #0
+    csel w3, w3, w9, ne
+    mov x4, #-1
+    mov x5, #0
+    mov w9, #CALL_MMAP
+    bl Lsystem
+    cmn x0, #4096
+    b.lo Lscratch_reserved
+    lsr x20, x20, #1
+    cbnz x20, Lreserve_scratch
+    brk #0xd008
+Lscratch_reserved:
+    str x0, [x27, #WORD_SCRATCH]
+    str x0, [x27, #WORD_SCRATCH_START]
+    add x9, x0, x20, lsr #1
+    str x9, [x27, #WORD_OTHER_SCRATCH]
+    str x9, [x27, #WORD_OTHER_SCRATCH_START]
+    add x0, x0, x20
+    sub x0, x0, #4, lsl #12
+    str x0, [x27, #WORD_SCRATCH_LIMIT]
+    str x19, [x27, #WORD_ENTRY_STACK]
+    adr x9, Lin_pthread
+    adr x10, Lclone_thread
+    cmp w24, #0
+    csel x9, x9, x10, ne
+    str x9, [x27, #WORD_THREAD_STARTER]
+    mov x1, #0x4000
+    mov w2, #0
+    mov w9, #CALL_MPROTECT
+    bl Lsystem
+
+    sub sp, sp, #48
+    mov w0, #3
+    mov x1, sp
+    mov w9, #CALL_GETRLIMIT
+    bl Lsystem
+    ldr x9, [sp]
+    mov x10, #0x40000000
+    cmp x9, x10
+    csel x9, x9, x10, lo
+    sub x9, x19, x9
+    add x9, x9, #16, lsl #12
+    str x9, [x27, #WORD_STACK_LIMIT]
+
+    ldrsw x9, [x26, #SIGNAL_STACK]
+    add x9, x25, x9
+    mov x10, #0x10000
+    stp x9, x10, [sp]
+    str xzr, [sp, #16]
+    cbnz w24, Lsignal_stack_described
+    stp xzr, x10, [sp, #8]
+Lsignal_stack_described:
+    mov x0, sp
+    mov x1, #0
+    mov w9, #CALL_SIGALTSTACK
+    bl Lsystem
+
+    adr x9, Lon_signal
+    stp x9, xzr, [sp]
+    stp xzr, xzr, [sp, #16]
+    adr x20, Lsignals_of_linux
+    cbnz w24, Lhandler_of_macos
+    movz w10, #0x0800, lsl #16
+    orr w10, w10, #4
+    str x10, [sp, #8]
+    b Lnext_signal
+Lhandler_of_macos:
+    adr x20, Lsignals_of_macos
+    mov w10, #0x41
+    str w10, [sp, #12]
+Lnext_signal:
+    ldrb w0, [x20], #1
+    cbz w0, Lsignals_handled
+    mov x1, sp
+    mov x2, #0
+    mov x3, #8
+    mov w9, #CALL_SIGACTION
+    bl Lsystem
+    b Lnext_signal
+Lsignals_handled:
+    add sp, sp, #48
+
+    ldrsw x9, [x26, #ENTRY]
+    add x9, x25, x9
+    mov x0, x19
+    mov x28, #0
+    mov x29, #0
+    mov x30, #0
+    blr x9
+    brk #0xd004
+
+Lsystem:
+    adr x16, Lparams
+    ldr w17, [x16, #MACOS]
+    cbz w17, Lsystem_of_linux
+    ldrsw x17, [x16, #IMPORTS]
+    adr x16, Lstart
+    add x16, x16, x17
+    ldr x16, [x16, w9, uxtw #3]
+    br x16
+Lsystem_of_linux:
+    adr x16, Lnumbers
+    ldrh w8, [x16, w9, uxtw #1]
+    svc #0
+    ret
+
+Lin_pthread:
+    stp x29, x30, [sp, #-32]!
+    stp x27, x28, [sp, #16]
+    mov x29, sp
+    ldr x27, [x0]
+    ldp x9, x0, [x0, #8]
+    mov x28, #0
+    blr x9
+    ldp x27, x28, [sp, #16]
+    ldp x29, x30, [sp], #32
+    mov x0, #0
+    ret
+
+Lclone_thread:
+    ldp x1, x6, [x0]
+    mov x3, #0
+    ldr x4, [x0, #16]
+    mov x2, #0
+    mov w0, #0x0f00
+    movk w0, #0x25, lsl #16
+    mov w8, #220
+    svc #0
+    cbz x0, Lin_clone
+    ret
+Lin_clone:
+    ldp x9, x0, [sp], #16
+    mov x27, x6
+    mov x28, #0
+    mov x29, #0
+    mov x30, #0
+    blr x9
+    brk #0xd004
+
+Lon_signal:
+    mov w19, w0
+    adr x25, Lstart
+    adr x26, Lparams
+    ldr w24, [x26, #MACOS]
+    ldr x20, [x2, #176]
+    add x21, x2, #184
+    cbz w24, Lcontext_found
+    ldr x21, [x2, #48]
+    ldr x20, [x21], #16
+Lcontext_found:
+    ldr x27, [x21, #SAVED_X27]
+    ldr x23, [x21, #SAVED_SP]
+    ldr x22, [x21, #SAVED_PC]
+    sub sp, sp, #0x2000
+    mov x28, sp
+    sub x10, x22, x25
+    ldr w9, [x26, #TEXT_SIZE]
+    cmp x10, x9
+    csel x27, x27, xzr, lo
+    b.hs Lnot_a_known_trap
+    ldrsw x1, [x26, #TRAP_TABLE]
+    add x1, x25, x1
+Lnext_function:
+    ldr w3, [x1], #4
+    cmn w3, #1
+    b.eq Lnot_a_known_trap
+    mov w4, #0
+    mov w5, #0
+Lnext_entry:
+    bl Lread_varint
+    and w6, w0, #15
+    lsr w0, w0, #4
+    cbz w6, Lnext_function
+    cmp w6, #15
+    b.ne Ltrap_entry
+    mov w4, w0
+    b Lnext_entry
+Ltrap_entry:
+    add w3, w3, w0
+    bl Lread_varint
+    and w8, w0, #1
+    neg w8, w8
+    eor w7, w8, w0, lsr #1
+    add w5, w5, w7
+    bl Lread_varint
+    cmp w3, w10
+    b.ne Lnext_entry
+
+    mov w11, w0
+    ldr x9, [x27, #WORD_PENDING]
+    cmp x9, #1
+    b.eq Lreason_written
+    adr x1, Lpanic
+    bl Lput_text
+    adr x1, Lreasons
+    sub w2, w6, #1
+    bl Lput_nth_text
+Lreason_written:
+    cbz w11, Lpanic_done
+    adr x1, Lat
+    bl Lput_text
+    ldrsw x1, [x26, #FILE_NAMES]
+    add x1, x25, x1
+    mov w2, w4
+    bl Lput_nth_text
+    mov w9, #58
+    strb w9, [x28], #1
+    mov w0, w5
+    bl Lput_decimal
+    mov w9, #58
+    strb w9, [x28], #1
+    mov w0, w11
+    bl Lput_decimal
+Lpanic_done:
+    mov w19, #101
+Lfinish:
+    mov w9, #10
+    strb w9, [x28], #1
+    mov x20, sp
+    mov x21, sp
+    cbz x27, Lno_pending_output
+    ldr x9, [x27, #WORD_PENDING]
+Lnext_output:
+    cmp x9, #1
+    b.ls Lwrite_outputs
+    ldp x9, x10, [x9]
+    str x10, [sp, #-16]!
+    b Lnext_output
+Lwrite_outputs:
+    mov x9, sp
+    cmp x9, x21
+    b.eq Lno_pending_output
+    ldr x9, [sp], #16
+    ldp x1, x2, [x9]
+    mov w0, #1
+    mov w9, #CALL_WRITE
+    bl Lsystem
+    b Lwrite_outputs
+Lno_pending_output:
+    mov w0, #2
+    mov x1, x20
+    sub x2, x28, x20
+    mov w9, #CALL_WRITE
+    bl Lsystem
+    mov w0, w19
+    mov w9, #CALL_EXIT
+    bl Lsystem
+    brk #0xd004
+
+Lnot_a_known_trap:
+    cmp w19, #11
+    b.eq Lmemory_fault
+    mov w9, #10
+    mov w10, #7
+    cmp w24, #0
+    csel w9, w9, w10, ne
+    cmp w19, w9
+    b.ne Lnot_stack_overflow
+Lmemory_fault:
+    sub x9, x20, x23
+    add x9, x9, #256, lsl #12
+    cmp x9, #512, lsl #12
+    b.ls Loverflowed
+    cbz x27, Lnot_stack_overflow
+    ldr w9, [x22]
+    ldr w10, Lprobe_of_loops
+    cmp w9, w10
+    b.eq Loverflowed
+    and w9, w9, #0xffc003ff
+    ldr w10, Lprobe
+    cmp w9, w10
+    b.ne Lnot_stack_overflow
+Loverflowed:
+    adr x1, Lstack_overflow
+    bl Lput_text
+    b Lpanic_done
+Lnot_stack_overflow:
+    adr x1, Lfatal
+    bl Lput_text
+    mov w0, w19
+    bl Lput_decimal
+    adr x1, Lat_pc
+    bl Lput_text
+    mov x0, x22
+    bl Lput_hex
+    adr x1, Lat_address
+    bl Lput_text
+    mov x0, x20
+    bl Lput_hex
+    add w19, w19, #128
+    b Lfinish
+
+Lread_varint:
+    mov w0, #0
+    mov w8, #0
+Lvarint_byte:
+    ldrb w9, [x1], #1
+    and w7, w9, #127
+    lsl w7, w7, w8
+    orr w0, w0, w7
+    add w8, w8, #7
+    tbnz w9, #7, Lvarint_byte
+    ret
+
+Lput_nth_text:
+    cbz w2, Lput_text
+Lskip_text:
+    ldrb w9, [x1], #1
+    cbnz w9, Lskip_text
+    sub w2, w2, #1
+    b Lput_nth_text
+Lput_text:
+    ldrb w9, [x1], #1
+    cbz w9, Lreturn
+    strb w9, [x28], #1
+    b Lput_text
+Lreturn:
+    ret
+
+Lput_decimal:
+    sub sp, sp, #16
+    add x7, sp, #16
+    mov w8, #10
+Lnext_digit:
+    udiv w9, w0, w8
+    msub w2, w9, w8, w0
+    add w2, w2, #48
+    strb w2, [x7, #-1]!
+    mov w0, w9
+    cbnz w0, Lnext_digit
+    add x8, sp, #16
+Lcopy_digit:
+    ldrb w9, [x7], #1
+    strb w9, [x28], #1
+    cmp x7, x8
+    b.ne Lcopy_digit
+    add sp, sp, #16
+    ret
+
+Lput_hex:
+    mov w8, #60
+Lhex_digit:
+    lsr x9, x0, x8
+    and w9, w9, #15
+    add w2, w9, #48
+    add w7, w9, #87
+    cmp w9, #10
+    csel w9, w2, w7, lo
+    strb w9, [x28], #1
+    subs w8, w8, #4
+    b.pl Lhex_digit
+    ret
+
+.p2align 2
+Lprobe:
+    .long 0xf94003ff
+Lprobe_of_loops:
+    .long 0xf8706bff
+Lnumbers:
+    .short 222, 226, 163, 132, 134, 64, 94
+Lsignals_of_linux:
+    .byte 4, 5, 7, 8, 11, 0
+Lsignals_of_macos:
+    .byte 4, 5, 8, 10, 11, 0
+Lpanic:
+    .asciz "panic: "
+Lat:
+    .asciz " at "
+Lstack_overflow:
+    .asciz "panic: stack overflow"
+Lfatal:
+    .asciz "fatal: signal "
+Lat_pc:
+    .asciz " at pc 0x"
+Lat_address:
+    .asciz ", address 0x"
+Lreasons:
+    .asciz "index out of bounds"
+    .asciz "integer overflow"
+    .asciz "division by zero"
+    .asciz "assertion failed"
+    .asciz "entered unreachable code"
+    .asciz "shift amount out of range"
+    .asciz "value does not fit the target type"
+    .asciz "stack overflow"
+    .asciz "out of memory"
+    .asciz "expected a value"
+    .asciz "explicit panic"
+.p2align 3
+Lparams:
+    .long 0
+    .long 0
+    .long 0
+    .long 0
+    .long 0
+    .long 0
+    .long 0
+    .long 0
+    .quad 0
+Lend:
+.p2align 3
+.globl _dream_start_sizes
+.globl dream_start_sizes
+_dream_start_sizes:
+dream_start_sizes:
+    .long Lend - Lstart
+    .long Lend - Lparams

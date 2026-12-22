@@ -7,6 +7,8 @@ publish.workspace = true
 dream-base.workspace = true
 dream-cpu.workspace = true
 dream-ir.workspace = true
-dream-x64.workspace = true
+dream-obj.workspace = true
+[dev-dependencies]
+dream-a64.workspace = true
 [lints]
 workspace = true

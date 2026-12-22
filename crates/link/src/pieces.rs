@@ -4,7 +4,7 @@ use crate::lines::{Cursor, LineIndex, Position};
 use crate::{LinkError, Program};
 use dream_base::par::par_map;
 use dream_ir::{FuncDecl, FuncId, Sym};
-use dream_x64::obj::{Code, RelocTarget};
+use dream_obj::{Arch, Code, RelocTarget};
 
 const PER_STORE: usize = 64;
 const SET_FILE: u32 = 15;
@@ -26,6 +26,7 @@ pub(crate) struct Shape {
     pub lines: u32,
     pub frame: u32,
     pub name: u32,
+    pub unwind: u32,
     pub align_log2: u8,
     pub cold: bool,
     pub alone: bool,
@@ -170,7 +171,7 @@ impl Writer<'_, '_, '_, '_> {
 }
 
 impl Store {
-    fn add(&mut self, store: usize, decl: &FuncDecl, code: &Code, cursor: &mut Cursor<'_, '_>, with_debug_info: bool) -> (Option<Piece>, Shape) {
+    fn add(&mut self, arch: Arch, store: usize, decl: &FuncDecl, code: &Code, cursor: &mut Cursor<'_, '_>, with_debug_info: bool) -> (Option<Piece>, Shape) {
         let (targets, files, areas) = (self.targets.len(), self.files.len(), self.areas.len());
         self.targets.extend(targets_of(code));
         let mut writer = Writer { store: self, areas, cursor };
@@ -183,7 +184,7 @@ impl Store {
             first_line = writer.lines(code);
             lines = Part::since(start, &writer.store.bytes);
             let start = writer.store.bytes.len();
-            debug::put_frame(code, &mut writer.store.bytes);
+            debug::put_frame(arch, code, &mut writer.store.bytes);
             frame = Part::since(start, &writer.store.bytes);
         }
         let piece = Piece {
@@ -205,6 +206,7 @@ impl Store {
             lines: piece.lines_size(0),
             frame: piece.frame.len,
             name: size(decl.name.len()),
+            unwind: code.unwind,
             align_log2: code.align_log2,
             cold: decl.attrs.cold,
             alone: !code.rodata_relocs.is_empty(),
@@ -280,7 +282,7 @@ impl Pieces {
             let mut store = Store::default();
             let mut cursor = index.cursor();
             let these = i * PER_STORE..p.code.len().min((i + 1) * PER_STORE);
-            let of: Vec<(Option<Piece>, Shape)> = these.map(|f| p.code[f].as_ref().map_or_else(Default::default, |c| store.add(i, &p.module.decls[FuncId(f as u32)], c, &mut cursor, with_debug_info))).collect();
+            let of: Vec<(Option<Piece>, Shape)> = these.map(|f| p.code[f].as_ref().map_or_else(Default::default, |c| store.add(p.target.arch, i, &p.module.decls[FuncId(f as u32)], c, &mut cursor, with_debug_info))).collect();
             (of, store)
         });
         let (mut of, mut shapes) = (Vec::with_capacity(p.code.len()), Vec::with_capacity(p.code.len()));
@@ -330,7 +332,7 @@ impl Pieces {
         let mut store = Store::default();
         for f in redo {
             let i = f.0 as usize;
-            (self.of[i], self.shapes[i]) = store.add(self.stores.len(), &p.module.decls[f], code_of(p, f), &mut cursor, self.with_debug_info);
+            (self.of[i], self.shapes[i]) = store.add(p.target.arch, self.stores.len(), &p.module.decls[f], code_of(p, f), &mut cursor, self.with_debug_info);
             if let Some(lines) = self.lines_moved.get_mut(i) {
                 *lines = 0;
             }

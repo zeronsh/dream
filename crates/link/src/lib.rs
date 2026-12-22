@@ -1,10 +1,15 @@
 mod debug;
+mod elf;
 mod image;
 mod lines;
+mod macho;
 mod output;
 mod pieces;
+mod sha256;
+mod signature;
 mod stack;
-mod stub;
+mod start;
+mod unwind;
 
 pub use image::{link, link_pieces};
 pub use output::write_executable;
@@ -14,9 +19,10 @@ pub use stack::stack_needs;
 use dream_cpu::{Cpu, Features};
 use dream_base::SourceMap;
 use dream_ir::Module;
-use dream_x64::obj::Code;
+use dream_obj::{Code, Target};
 
 pub struct Program<'a> {
+    pub target: Target,
     pub module: &'a Module,
     pub code: &'a [Option<Code>],
     pub sources: &'a SourceMap,
@@ -36,6 +42,7 @@ impl Default for Options {
 }
 
 pub const STACK_NEED_PREFIX: &str = "stack_need.";
+pub const EXTERN_PREFIX: &str = "extern.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkError {
@@ -58,5 +65,5 @@ impl std::fmt::Display for LinkError {
 }
 impl std::error::Error for LinkError {}
 
-#[cfg(all(test, target_arch = "x86_64", target_os = "linux"))]
+#[cfg(test)]
 mod tests;

@@ -209,7 +209,7 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
             functions.iter().map(|f| f.0).collect()
         }
     };
-    let program = Program { module, code, sources };
+    let program = Program { target: o.target, module, code, sources };
     timings.phase("index", || pieces.update(&program, &changed, &edits, lowered.renamed || !headers.is_empty()));
     generate::link(o, &program, pieces, output, timings).map(|program| Some(Built::Program(program)))
 }

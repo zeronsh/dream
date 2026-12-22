@@ -155,10 +155,11 @@ dependencies = [
 name = "dream-link"
 version = "0.1.0"
 dependencies = [
+ "dream-a64",
  "dream-base",
  "dream-cpu",
  "dream-ir",
- "dream-x64",
+ "dream-obj",
 ]
 
 [[package]]

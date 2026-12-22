@@ -64,7 +64,7 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
         let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu, &code))?;
         eprint!("{report}");
     }
-    let program = Program { module, code: &code, sources };
+    let program = Program { target: o.target, module, code: &code, sources };
     let pieces = timings.phase("index", || Pieces::new(&program, has_debug_info(o)));
     let stamp = link(o, &program, &pieces, output, timings)?;
     Ok((stamp, code, pieces))

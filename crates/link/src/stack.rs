@@ -1,8 +1,10 @@
-use dream_x64::obj::Code;
+use crate::{EXTERN_PREFIX, Program};
 
 const UNVISITED: u32 = u32::MAX;
+const NEED_OF_C_FUNCTIONS: u32 = 16 << 10;
 
-pub fn stack_needs(code: &[Option<Code>]) -> Vec<Option<u32>> {
+pub fn stack_needs(p: &Program<'_>) -> Vec<Option<u32>> {
+    let code = p.code;
     let n = code.len();
     let mut needs: Vec<Option<u32>> = vec![None; n];
     let mut order = vec![UNVISITED; n];
@@ -43,10 +45,14 @@ pub fn stack_needs(code: &[Option<Code>]) -> Vec<Option<u32>> {
             }
             let recursive = component.last() != Some(&f) || callees.iter().any(|c| c.0 as usize == f);
             if !recursive {
+                let is_extern = || p.module.decls.raw[f].name.starts_with(EXTERN_PREFIX);
                 needs[f] = code[f].as_ref().filter(|c| !c.has_indirect_calls).and_then(|c| {
                     let deepest = callees.iter().try_fold(0, |m, g| needs[g.0 as usize].map(|k| m.max(k)))?;
                     c.frame_size.checked_add(deepest)
                 });
+                if code[f].is_none() && is_extern() {
+                    needs[f] = Some(NEED_OF_C_FUNCTIONS);
+                }
             }
             while let Some(g) = component.pop() {
                 finished[g] = true;
