@@ -378,6 +378,19 @@ fn an_import_is_suggested_at_the_start_of_the_file_after_any_edit() {
     }
 }
 
+#[test]
+fn whether_a_branch_is_on_one_line_does_not_depend_on_which_function_was_edited() {
+    let dir = fresh("edits-line");
+    let text = "fn attempt<E>(tries: u32, f: fn(u32) -> u32 fails E) -> u32\n    fails E\n{\n    var i = 0\n    while i + 1 >= tries {\n        if try f(i) is Ok(v) { return v }\n        i += 1\n    }\n    f(i)?\n}\nstruct Nope { at: u32 }\nfn main()\n    needs Out\n{\n".to_string();
+    let main = "    let s = attempt(2, |i| { if i >= 3 { fail Nope { at: i } }; i }) catch { Nope { at } => at + 50 }\n    Out.println(\"{s}\")\n}\n";
+    let start = text + &"    Out.println(\"some line between the function and its caller\")\n".repeat(6) + main;
+    for text in [start.clone(), start.replace("i += 1", "i -= 1"), start] {
+        save(&dir, &vec![("main.dream".into(), text)]);
+        let (reused, clean) = (build(&dir, MODES[0], "--cache=store", "program"), build(&dir, MODES[0], "--no-cache", "clean"));
+        assert!(clean.code == Some(0) && reused == clean, "incremental: {}\nclean: {}", reused.describe(), clean.describe());
+    }
+}
+
 fn write_next(r: &mut Rng, dir: &Path, sources: &mut Sources) {
     let n = r.below(100_000);
     let text = &mut sources.iter_mut().find(|s| s.0 == "accounts.dream").unwrap().1;
