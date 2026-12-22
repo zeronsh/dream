@@ -1,4 +1,4 @@
-use super::cost;
+use super::{cost, cuts};
 use crate::loops::alias::*;
 use crate::loops::checks::*;
 use crate::loops::poly::*;
@@ -57,6 +57,7 @@ pub enum Shape {
     Consecutive,
     Reverse,
     Strided { factor: u32, member: u32, group: u32 },
+    Table,
     Gather,
 }
 
@@ -131,6 +132,8 @@ pub struct Plan {
     pub single: FxHashSet<Value>,
     pub late: FxHashSet<InstId>,
     pub mirrored: bool,
+    pub cuts: FxHashMap<Value, super::cuts::Cut>,
+    pub tables: FxHashMap<InstId, super::cuts::Table>,
 }
 
 impl Plan {
@@ -145,7 +148,7 @@ impl Plan {
     }
     fn runs_down(&self) -> bool {
         self.mem.values().any(|m| m.shape == Shape::Reverse)
-            && self.mem.values().all(|m| m.shape == Shape::Reverse || m.shape == Shape::Uniform && m.store.is_none())
+            && self.mem.values().all(|m| m.shape == Shape::Reverse || m.shape == Shape::Uniform && m.store.is_none() || m.shape == Shape::Table)
             && !self.headers.iter().any(|h| matches!(h, Header::Rec(_)))
             && !self.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(_)))
             && self.single.is_empty()
@@ -309,6 +312,8 @@ impl<'a> Planner<'a, '_> {
             single: FxHashSet::default(),
             late: FxHashSet::default(),
             mirrored: false,
+            cuts: FxHashMap::default(),
+            tables: FxHashMap::default(),
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -743,13 +748,14 @@ impl<'a> Planner<'a, '_> {
                     Some((r, s)) if s == size => (Shape::Consecutive, r, s),
                     Some((r, s)) if s == -size => (Shape::Reverse, r, s),
                     Some((r, s)) if s > 0 && s % size == 0 && s / size <= 4 => (Shape::Strided { factor: (s / size) as u32, member: 0, group: u32::MAX }, r, s),
+                    _ if store.is_none() && self.table(&mut p.tables, i, ptr, off, ty) => (Shape::Table, loc.addr, 0),
                     Some((r, s)) => (Shape::Gather, r, s),
                     None => (Shape::Gather, loc.addr, 0),
                 };
                 if stride.unsigned_abs() > MAX_STRIDE {
                     no!("stride {stride}");
                 }
-                if shape != Shape::Gather && !self.replicable(p, ptr) {
+                if !matches!(shape, Shape::Gather | Shape::Table) && !self.replicable(p, ptr) {
                     no!("address {ptr} follows control flow");
                 }
                 if store.is_some() {
@@ -765,6 +771,27 @@ impl<'a> Planner<'a, '_> {
         self.group_strided(p)
     }
 
+    fn table(&mut self, tables: &mut FxHashMap<InstId, cuts::Table>, i: InstId, ptr: Value, off: i32, ty: Type) -> bool {
+        let f = self.f();
+        let Some(Inst::Addr { base, index, scale: 1, disp }) = f.def_inst(ptr) else { return false };
+        let Some(Inst::GlobalAddr(g, from)) = f.def_inst(base) else { return false };
+        if !matches!(ty, Type::I8 | Type::B1) || index.is_none() || !self.inside(index) || self.max_vf < cuts::FEWEST_LANES {
+            return false;
+        }
+        let g = &self.alias.m.globals[g];
+        let start = from as i64 + disp as i64 + off as i64;
+        let size = g.data.len() as i64 + g.zeroed as i64;
+        if g.writable || !g.relocs.is_empty() || !(0..size).contains(&start) {
+            return false;
+        }
+        let count = self.s.range(index, false).1.saturating_add(1).min((size - start) as i128) as usize;
+        if count > cuts::LARGEST_TABLE {
+            return false;
+        }
+        let bytes = (start as usize..start as usize + count).map(|k| g.data.get(k).copied().unwrap_or(0)).collect();
+        tables.insert(i, cuts::Table { index, bytes });
+        true
+    }
     fn replicable(&self, p: &Plan, v: Value) -> bool {
         let f = self.f();
         if !self.inside(v) {
@@ -1040,20 +1067,34 @@ impl<'a> Planner<'a, '_> {
                     let op = f.insts[i].op;
                     if let Inst::Load(..) = op {
                         let m = p.mem[&i];
-                        if m.shape == Shape::Gather {
-                            self.gather_operands(p, m.ptr, &mut work)?;
+                        match m.shape {
+                            Shape::Gather => self.gather_operands(p, m.ptr, &mut work)?,
+                            Shape::Table => self.low_byte(p, p.tables[&i].index, &mut work),
+                            _ => {}
                         }
                         continue;
                     }
                     if !cost::supported(f, &op) {
                         no!("{op:?} has no vector form");
                     }
-                    f.operands(&op, |x| work.push(x));
+                    match op {
+                        Inst::Cast(CastOp::Trunc, Type::I8, x) => self.low_byte(p, x, &mut work),
+                        _ => f.operands(&op, |x| work.push(x)),
+                    }
                 }
                 _ => no!("{v}"),
             }
         }
         Some(())
+    }
+    fn low_byte(&self, p: &mut Plan, v: Value, work: &mut Vec<Value>) {
+        match cuts::low_byte(self.f(), &|x| self.inside(x), v) {
+            Some(c) => {
+                c.leaves(work);
+                p.cuts.insert(v, c);
+            }
+            None => work.push(v),
+        }
     }
     fn gather_operands(&mut self, p: &mut Plan, ptr: Value, work: &mut Vec<Value>) -> Option<()> {
         let f = self.f();
@@ -1250,7 +1291,7 @@ impl<'a> Planner<'a, '_> {
     }
 
     fn speculable(&mut self, p: &Plan, m: &MemOp) -> bool {
-        m.mem.has(Mem::DEREF) && m.shape == Shape::Uniform || self.covers(p, m).is_some()
+        m.shape == Shape::Table || m.mem.has(Mem::DEREF) && m.shape == Shape::Uniform || self.covers(p, m).is_some()
     }
     fn covers(&mut self, p: &Plan, m: &MemOp) -> Option<Root> {
         if m.shape == Shape::Gather && m.stride == 0 {

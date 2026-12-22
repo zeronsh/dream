@@ -1,0 +1,6 @@
+== release asm tables.high_digits
+has vpshufb
+== release asm tables.letters
+has vpshufb
+== release asm tables.middle
+has vpshufb

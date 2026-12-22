@@ -87,7 +87,7 @@ impl Gen<'_> {
         if self.in_pre { self.pre.push(i) } else { self.body.push(i) }
         self.f.insts[i].first
     }
-    fn emit<R>(&mut self, g: impl FnOnce(&mut Emit) -> R) -> R {
+    pub(super) fn emit<R>(&mut self, g: impl FnOnce(&mut Emit) -> R) -> R {
         let out = std::mem::take(if self.in_pre { &mut self.pre } else { &mut self.body });
         let mut e = Emit { f: self.f, out, span: self.span };
         let r = g(&mut e);
@@ -681,6 +681,7 @@ impl Gen<'_> {
                 }
                 (0..count).map(|j| self.gather_member(&raw[(j * factor) as usize..((j + 1) * factor) as usize], factor, member, lanes)).collect()
             }
+            Shape::Table => super::cuts::looked_up(self, &self.p.tables[&i]),
             Shape::Gather => {
                 let mut out = vec![];
                 for j in 0..count {
@@ -824,6 +825,9 @@ impl Gen<'_> {
                     }
                     let one = self.splat_const(to, lanes, 1);
                     return m.into_iter().map(|x| self.ins(Inst::Bin(BinOp::And, x, one))).collect();
+                }
+                if o == CastOp::Trunc && to == Type::I8 {
+                    return super::cuts::bytes(self, a);
                 }
                 if o == CastOp::Trunc
                     && let Some(lane) = self.p.slim_lane(to, a)

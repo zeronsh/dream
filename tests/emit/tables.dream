@@ -1,0 +1,39 @@
+const DIGITS: [u8] = b"0123456789abcdef"
+
+const LETTERS: [u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+@noinline
+fn high_digits(a: [u8], mut b: [u8]) {
+    for i in 0..a.len.min(b.len) { b[i] = DIGITS[(a[i] >> 4) as usize] }
+}
+
+@noinline
+fn letters(a: [u8], mut b: [u8]) {
+    for i in 0..a.len.min(b.len) { b[i] = LETTERS[(a[i] & 63) as usize] }
+}
+
+@noinline
+fn middle(a: [u32], mut b: [u8]) {
+    for i in 0..a.len.min(b.len) { b[i] = LETTERS[(a[i] >> 14 & 63) as usize] }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var a = [0u8; 1000]
+    var w = [0u32; 1000]
+    for i in 0..1000usize {
+        a[i] = (i * 7 + args.len) as u8
+        w[i] = (i * 99991 + args.len) as u32
+    }
+    var b = [0u8; 1000]
+    let n = 1000 / args.len
+    high_digits(a[..n], mut b[..])
+    var sum = 0u64
+    for x in b { sum = sum * 31 % 1000003 + x as u64 }
+    letters(a[..n], mut b[..])
+    for x in b { sum = sum * 31 % 1000003 + x as u64 }
+    middle(w[..n], mut b[..])
+    for x in b { sum = sum * 31 % 1000003 + x as u64 }
+    Out.println("{sum}")
+}

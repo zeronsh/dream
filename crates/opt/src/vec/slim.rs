@@ -69,11 +69,11 @@ fn idiom(f: &Function, p: &Plan, v: Value, lane: Type) -> Option<(Idiom, Value, 
 
 pub fn find(pl: &mut Planner, p: &mut Plan) {
     let f = pl.function();
-    let mut roots: Vec<Value> = p.need.iter().copied().filter(|v| matches!(f.def_inst(*v), Some(Inst::Cast(CastOp::Trunc, ..)))).collect();
-    roots.sort_unstable();
-    for v in roots {
-        let Some(Inst::Cast(_, to, a)) = f.def_inst(v) else { continue };
-        if to == Type::B1 || !pl.inside(a) || p.slim_lane(to, a).is_some() {
+    let cast = |v: &Value| if let Some(Inst::Cast(CastOp::Trunc, to, a)) = f.def_inst(*v) { Some((*v, to, a)) } else { None };
+    let mut roots: Vec<(Value, Type, Value)> = p.need.iter().filter_map(cast).chain(p.tables.values().map(|t| (t.index, Type::I8, t.index))).collect();
+    roots.sort_unstable_by_key(|r| r.0);
+    for (_, to, a) in roots {
+        if p.cuts.contains_key(&a) ||  to == Type::B1 || !pl.inside(a) || p.slim_lane(to, a).is_some() {
             continue;
         }
         for lane in [Type::I8, Type::I16, Type::I32] {

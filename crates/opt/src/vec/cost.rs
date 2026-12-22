@@ -391,7 +391,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     for (bytes, vf) in widths_of(cpu).flat_map(|w| (1..9).map(move |k| (w, 1 << k))) {
         let whole = if p.reds.is_empty() { bytes } else { bytes.max(WHOLE) };
         let top = (4 * whole / small).min(8 * whole / big).min(max_vf);
-        if vf > top || bytes > WHOLE && vf * big < bytes {
+        if vf > top || bytes > WHOLE && vf * big < bytes || !p.tables.is_empty() && vf < super::cuts::FEWEST_LANES {
             continue;
         }
         if p.masked.is_some() {
@@ -483,6 +483,11 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 let stages = super::weave::stages(factor, m.ty.bytes(), (vf * m.ty.bytes()).min(bytes), m.store.is_none()).filter(|_| if m.store.is_some() { p.weaves(factor) } else { p.woven(group, factor) });
                 r.shuffle(stages.map_or(1.5 * (factor - 1) as f64, |s| s as f64) * n);
             }
+            Shape::Table => {
+                let blocks = p.table_blocks(m.inst) as f64;
+                r.shuffle(blocks * n);
+                r.alu(2.0 * (blocks - 1.0) * n);
+            }
             Shape::Gather => {
                 r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, vf as f64);
                 let own = 1.0 - m.ty.bytes() as f64 / 16.0;
@@ -520,6 +525,9 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                         Inst::Ck(..) => r.alu(n),
                         op => vector_op(&mut r, f, &op, lane, vf),
                     }
+                } else if let Inst::Cast(CastOp::Trunc, Type::I8, a) = op
+                    && p.cuts.contains_key(&a)
+                {
                 } else if let Inst::Cast(CastOp::Trunc, to, a) = op
                     && let Some(lane) = p.slim_lane(to, a)
                 {
@@ -536,6 +544,9 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
             Def::Param(b, _) if b != p.shape.header => r.alu(r.split(vf, ty.scalar_bytes().max(4))),
             _ => {}
         }
+    }
+    for c in p.cuts.values() {
+        r.alu(c.operations() * r.split(vf, 1));
     }
     for h in &p.headers {
         if let Header::Rec(v) = h {

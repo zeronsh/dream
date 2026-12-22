@@ -31,6 +31,7 @@ struct Kernel<'a> {
     exit_block: Block,
     traps: bool,
     size: usize,
+    tables: Vec<(GlobalId, usize, Type)>,
 }
 
 pub fn generate(seed: u64) -> Case {
@@ -43,10 +44,11 @@ pub fn generate(seed: u64) -> Case {
     let mut r = Rng::new(seed ^ 0x6b65_726e);
     let floats = r.chance(40);
     let narrow = r.chance(50);
-    let main_ty = if floats { r.pick(&[Type::F32, Type::F64]) } else { r.pick(&INTS) };
+    let looks_up = r.chance(15);
+    let main_ty = if looks_up && r.chance(80) { Type::I8 } else if floats { r.pick(&[Type::F32, Type::F64]) } else { r.pick(&INTS) };
     let mut tys = [main_ty; REGIONS];
     for t in &mut tys {
-        if r.chance(if narrow { 20 } else { 40 }) {
+        if r.chance(if looks_up { 12 } else if narrow { 20 } else { 40 }) {
             *t = r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64, Type::F32, Type::F64, Type::I32, Type::I8]);
         }
     }
@@ -86,6 +88,16 @@ pub fn generate(seed: u64) -> Case {
         }
     }
     let mut m = Module::default();
+    let mut tables = vec![];
+    if looks_up {
+        for k in 0..r.range(1, 3) {
+            let ty = if r.chance(20) { Type::B1 } else { Type::I8 };
+            let size = if r.chance(50) { r.pick(&[16, 32, 64, 128]) } else { r.range(1, 150) };
+            let data = (0..size).map(|_| if ty == Type::B1 { r.below(2) as u8 } else { r.next() as u8 }).collect();
+            let g = Global { name: format!("table{k}"), data, zeroed: 0, align_log2: 0, writable: false, relocs: vec![] };
+            tables.push((m.globals.push(g), size, ty));
+        }
+    }
     let mut f = Function { sig: Sig { params: params.clone(), rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     let rets = {
         let b = Builder::start(&mut f);
@@ -93,8 +105,8 @@ pub fn generate(seed: u64) -> Case {
         let (n, len) = (b.param(REGIONS), b.param(REGIONS + 1));
         let fixed: Vec<(Type, Value)> = extra.iter().enumerate().map(|(k, t)| (*t, b.param(REGIONS + 2 + k))).collect();
         let writes = std::array::from_fn(|k| !readonly[k] || overlap && k == 1);
-        let traps = r.chance(45);
-        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0 };
+        let traps = r.chance(if looks_up { 10 } else { 45 });
+        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0, tables };
         g.kernel()
     };
     f.sig.rets = rets.clone();
@@ -306,9 +318,9 @@ impl Kernel<'_> {
             return self.r.pick(&outer);
         }
         let floats: Vec<Value> = self.vals.iter().filter(|x| x.0.is_float()).map(|x| x.1).collect();
-        if ty == Type::I32 && !floats.is_empty() && self.r.chance(30) {
+        if matches!(ty, Type::I8 | Type::I16 | Type::I32) && !floats.is_empty() && self.r.chance(30) {
             let x = self.r.pick(&floats);
-            return self.b.cast(CastOp::FpToSi, ty, x);
+            return self.b.cast(if self.r.chance(80) { CastOp::FpToSi } else { CastOp::FpToUi }, ty, x);
         }
         let others: Vec<(Type, Value)> = self.vals.iter().copied().filter(|x| x.0 != ty && x.0.is_int() == ty.is_int() && x.0 != Type::B1).collect();
         if !others.is_empty() && ty != Type::B1 && self.r.chance(70) {
@@ -593,6 +605,49 @@ impl Kernel<'_> {
         };
         self.vals.push((ty, v));
     }
+    fn table(&mut self) {
+        let (table, size, to) = self.r.pick(&self.tables.clone());
+        let ty = if self.r.chance(60) { Type::I8 } else { self.r.pick(&INTS) };
+        let v = self.val(ty);
+        let below = size.min(1 << (ty.scalar_bits() - 1).min(20)) as i64;
+        let below = if self.r.chance(85) { 1 << below.ilog2() } else { below };
+        let v = if below & (below - 1) == 0 {
+            let most = self.b.iconst(ty, below - 1);
+            self.b.bin(BinOp::And, v, most)
+        } else {
+            let count = self.b.iconst(ty, below);
+            self.b.bin(BinOp::URem, v, count)
+        };
+        let at = if ty == Type::I64 { v } else { self.b.cast(CastOp::Zext, Type::I64, v) };
+        let base = self.b.ins(Inst::GlobalAddr(table, 0));
+        let p = self.b.addr(base, at, 1, 0);
+        let v = self.b.load(to, p, 0);
+        self.vals.push((to, v));
+    }
+    fn joined(&mut self) {
+        let ty = self.r.pick(&[Type::I16, Type::I32, Type::I32, Type::I64]);
+        let mut all = Value::NONE;
+        for _ in 0..self.r.range(2, 5) {
+            let v = self.val(Type::I8);
+            let v = self.b.cast(CastOp::Zext, ty, v);
+            let by = if self.r.chance(80) { 8 * self.r.below(ty.bytes() as usize) } else { self.r.below(ty.scalar_bits() as usize) };
+            let by = self.b.iconst(ty, by as i64);
+            let v = self.b.bin(BinOp::Shl, v, by);
+            all = if all.is_none() { v } else { self.b.bin(self.r.pick(&[BinOp::Or, BinOp::Or, BinOp::Xor]), all, v) };
+        }
+        for _ in 0..self.r.range(1, 4) {
+            let by = self.r.below(ty.scalar_bits() as usize) as i64;
+            let by = self.b.iconst(ty, by);
+            let mut v = self.b.bin(BinOp::LShr, all, by);
+            if self.r.chance(60) {
+                let mask = self.r.pick(&[63i64, 15, 255, 1, 3, 0x7e, 0xf0]);
+                let mask = self.b.iconst(ty, mask);
+                v = self.b.bin(BinOp::And, v, mask);
+            }
+            let v = self.b.cast(CastOp::Trunc, Type::I8, v);
+            self.vals.push((Type::I8, v));
+        }
+    }
     fn wide_tree(&mut self) {
         let small: Vec<(Type, Value)> = self.vals.iter().copied().filter(|x| matches!(x.0, Type::I8 | Type::I16)).collect();
         if small.is_empty() {
@@ -750,8 +805,10 @@ impl Kernel<'_> {
     }
     fn statement(&mut self, carried: &[Value]) {
         match self.r.below(16) {
+            _ if !self.tables.is_empty() && self.r.chance(25) => self.table(),
             0 if self.r.chance(35) => self.look_up(),
             0..=3 => self.load(),
+            4 if self.r.chance(15) => self.joined(),
             4 if self.r.chance(50) => self.wide_tree(),
             4 if self.r.chance(60) => self.squeezed(),
             5 if self.r.chance(50) => self.recur(),
