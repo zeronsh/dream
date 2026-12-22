@@ -1,0 +1,32 @@
+@derive(Debug)
+pub struct Account {
+    pub id: u32
+    pub amount: u32
+}
+
+impl Account {
+    pub fn take(mut self, n: u32)
+        requires n <= self.amount
+        ensures self.amount == old(self.amount) - n
+    {
+        self.amount -= n
+    }
+    pub fn put(mut self, n: u32)
+        requires n <= 1000 && self.amount <= 1000000
+        ensures self.amount == old(self.amount) + n
+    {
+        self.amount += n
+    }
+}
+
+pub fn transfer(mut from: Account, mut to: Account, n: u32)
+    requires n <= from.amount && n <= 1000 && to.amount <= 1000000
+    ensures from.amount + n == old(from.amount)
+{
+    from.take(n)
+    to.put(n)
+}
+
+pub fn total(a: Account, b: Account) -> u64 {
+    a.amount as u64 + b.amount as u64
+}

@@ -100,8 +100,8 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
     }
     diagnostics::summarize();
     match (result?, o.command) {
-        (Built::Program(program), Command::Bench) => bench::run(&program, &o.program_args),
-        (Built::Program(program), Command::Run | Command::Test) => Err(process::replace_with(&program, &o.program_args)),
+        (Built::Program(program), Command::Bench) => bench::run(&program.path, &o.program_args),
+        (Built::Program(program), Command::Run | Command::Test) => Err(process::replace_with(&program.path, &o.program_args)),
         (Built::Counted(status), _) => Ok(status),
         (Built::Nothing, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
         _ => Ok(ExitCode::SUCCESS),
@@ -109,7 +109,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
 }
 
 enum Built {
-    Program(PathBuf),
+    Program(Stamp),
     Printed,
     Counted(ExitCode),
     Nothing,
@@ -121,9 +121,10 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
     let build_key = if o.emit.is_empty() && !o.count_checks && !matches!(o.command, Command::Check | Command::Expand) { fingerprint::build_key(o, &project.file, &output) } else { None };
     if let (Some(store), Some(key)) = (&store, build_key)
-        && fingerprint::is_current(store, key)
+        && let Some(shown) = fingerprint::current(store, key)
     {
-        return Ok(Built::Program(output));
+        diagnostics::show_again(&shown);
+        return Ok(Built::Program(Stamp::of(&output)));
     }
 
     let root = Stamp::of(&project.file);
@@ -164,16 +165,18 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     }
     let ledger = project.modules_root.join("dream.assume");
     let read = Stamp::of(&ledger);
-    let built = build_program(o, &ledger, files.len(), library.checked, &loaded, store.as_ref(), &output, timings)?;
-    if !matches!(built, Built::Program(_)) {
-        return Ok(built);
-    }
-    if let (Some(store), Some(key)) = (store, build_key) {
-        let mut written = vec![Stamp::of(&output)];
+    let built = build_program(o, &ledger, files.len(), library.checked, &loaded, store.as_ref(), &output, timings);
+    let Some(store) = store else { return built };
+    if let (Ok(Built::Program(program)), Some(key)) = (&built, build_key) {
+        let mut written = vec![program.clone()];
         let kept = Stamp::of(&ledger);
         if kept == read { &mut loaded.stamps } else { &mut written }.push(kept);
-        fingerprint::record(&store, key, &loaded.stamps, &written);
-        store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
+        fingerprint::record(&store, key, &diagnostics::shown(), &loaded.stamps, &written);
+    }
+    let committed = store.commit().map_err(|e| format!("cannot write the definition store: {e}"));
+    let built = built?;
+    if matches!(built, Built::Program(_)) {
+        committed?;
     }
     Ok(built)
 }
@@ -278,6 +281,5 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
         generate::executable(o, &module, &loaded.sources, None, output, timings)?;
         return counters.run(output, &o.program_args, &loaded.sources).map(Built::Counted);
     }
-    generate::executable(o, &module, &loaded.sources, store, output, timings)?;
-    Ok(Built::Program(output.into()))
+    generate::executable(o, &module, &loaded.sources, store, output, timings).map(Built::Program)
 }

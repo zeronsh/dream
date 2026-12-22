@@ -32,9 +32,11 @@ impl Stamp {
 }
 impl FileState {
     pub fn of(path: &Path) -> Option<FileState> {
+        std::fs::metadata(path).ok().as_ref().and_then(FileState::from)
+    }
+    pub fn from(m: &std::fs::Metadata) -> Option<FileState> {
         use std::os::unix::fs::MetadataExt;
-        let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
-        Some(FileState { modified: (m.mtime(), m.mtime_nsec()), size: m.size(), inode: m.ino() })
+        m.is_file().then(|| FileState { modified: (m.mtime(), m.mtime_nsec()), size: m.size(), inode: m.ino() })
     }
 }
 

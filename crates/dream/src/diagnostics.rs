@@ -14,9 +14,16 @@ struct State {
     warnings: usize,
     first_error: Option<&'static str>,
     internal: bool,
+    shown: String,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { json: false, color: false, errors: 0, warnings: 0, first_error: None, internal: false });
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Shown {
+    pub warnings: usize,
+    pub text: String,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { json: false, color: false, errors: 0, warnings: 0, first_error: None, internal: false, shown: String::new() });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -75,7 +82,23 @@ pub fn report(diags: Vec<Diag>, sources: &SourceMap) -> bool {
         }
     }
     write(&out);
+    s.shown += &out;
     diags.iter().any(|d| d.is_error())
+}
+
+pub fn style() -> u64 {
+    let s = state();
+    s.json as u64 | (s.color as u64) << 1
+}
+
+pub fn shown() -> Shown {
+    let s = state();
+    Shown { warnings: s.warnings, text: s.shown.clone() }
+}
+
+pub fn show_again(shown: &Shown) {
+    write(&shown.text);
+    state().warnings += shown.warnings;
 }
 
 fn count(n: usize, what: &str) -> String {

@@ -1,5 +1,6 @@
 use crate::backend;
 use crate::cli::{Emit, Engine, Options};
+use crate::modules::{FileState, Stamp};
 use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
@@ -24,7 +25,7 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings) {
     }
 }
 
-pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(), String> {
+pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
     let code = timings.phase("codegen", || backend::compile(module, o.engine, o.cpu, store))?;
     timings.work(code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     let refs: Vec<_> = code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
@@ -33,7 +34,7 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
     let image = timings.phase("link", || dream_link::link(&Program { module, code: &refs, sources }, options)).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
     let cannot_write = |e: std::io::Error| format!("cannot write {}: {e}", output.display());
-    timings.phase("write", || {
+    let written = timings.phase("write", || {
         if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(directory)?;
         }
@@ -42,5 +43,5 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
     if o.emit.contains(&Emit::Asm) {
         print!("{}", process::disassemble(output)?);
     }
-    Ok(())
+    Ok(Stamp { path: output.into(), state: FileState::from(&written) })
 }

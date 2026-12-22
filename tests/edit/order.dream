@@ -1,0 +1,39 @@
+pub struct Version {
+    pub major: u32
+    pub minor: u32
+}
+
+impl Eq for Version {
+    fn eq(self, other: Version) -> bool {
+        self.major == other.major && self.minor == other.minor
+    }
+}
+
+impl Ord for Version {
+    fn cmp(self, other: Version) -> Ordering {
+        if self.major != other.major { return self.major.cmp(other.major) }
+        self.minor.cmp(other.minor)
+    }
+}
+
+pub fn newest(a: Version, b: Version) -> Version {
+    if a.major > b.major { a } else { b }
+}
+
+pub fn find<T: Ord>(xs: [T], key: T) -> Option<usize>
+    ensures result is Some(i) implies i < xs.len
+{
+    var lo = 0
+    var hi = xs.len
+    while lo < hi
+        invariant hi <= xs.len
+    {
+        let mid = lo + (hi - lo) / 2
+        match xs[mid].cmp(key) {
+            Less => lo = mid + 1
+            Greater => hi = mid
+            Equal => return Some(mid)
+        }
+    }
+    None
+}

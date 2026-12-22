@@ -35,7 +35,7 @@ fn programs_are_the_same_when_std_is_checked_along_with_them() {
 fn the_image_is_made_anew_when_it_does_not_fit() {
     let dir = scratch("image");
     let compiler = dir.join("dream");
-    std::fs::copy(env!("CARGO_BIN_EXE_dream"), &compiler).unwrap();
+    assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_dream")).arg(&compiler).status().unwrap().success());
     let image = dir.join("dream.std");
     let program = repository().join("tests/run/hello.dream");
     let build = || {

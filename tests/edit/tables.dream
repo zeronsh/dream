@@ -1,0 +1,44 @@
+const LIMIT: usize = 8
+pub const SQUARES: [u32; LIMIT] = comptime squares()
+
+comptime fn squares() -> [u32; LIMIT] {
+    var out = [0u32; LIMIT]
+    for i in 0..LIMIT { out[i] = (i * i) as u32 }
+    out
+}
+
+pub fn square_of(i: usize) -> u32
+    requires i < 8
+{
+    SQUARES[i]
+}
+
+ghost fn sum_to(n: u32) -> u64 {
+    if n == 0 { 0 } else { n as u64 + sum_to(n - 1) }
+}
+
+law gauss {
+    any n: u32
+    sum_to(n) * 2 == n as u64 * (n as u64 + 1)
+}
+
+pub fn closed_sum(n: u32) -> u64
+    requires n <= 1000
+    ensures result == sum_to(n)
+{
+    let r = n as u64 * (n as u64 + 1) / 2
+    assert r == sum_to(n) by gauss(n)
+    r
+}
+
+fn even(n: u32) -> bool { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: u32) -> bool { if n == 0 { false } else { even(n - 1) } }
+
+pub fn sums(n: u32) -> u64 { if n <= 1000 { closed_sum(n) } else { 0 } }
+
+pub fn checked_half(n: u32) -> u32
+    ensures result <= n / 2 + 1
+{
+    let half = n / 2
+    if even(n) { half } else { half + 1 }
+}
