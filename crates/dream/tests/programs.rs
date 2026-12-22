@@ -1,3 +1,6 @@
+mod common;
+
+use common::modes;
 use dream_base::par::par_map;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -128,12 +131,12 @@ fn compare(what: &str, ran: &Ran, e: &Expectation) -> Result<(), String> {
     if wrong.is_empty() { Ok(()) } else { Err(format!("{what}: {}\n--- stderr\n{}", wrong.join("\n"), ran.stderr)) }
 }
 
-fn runs_in_every_mode(path: &Path, command: &[&str], modes: &[&str]) -> Verdict {
+fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict {
     let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     let tag = relative.replace('/', "-");
     let mut pending = false;
-    for mode in modes {
+    for mode in &modes(wanted) {
         let output = scratch().join(format!("{tag}{mode}"));
         let options: Vec<&str> = mode.split(' ').collect();
         let built = compiler(&[command, &options, &[relative, "--no-cache", "-o", output.to_str().unwrap()]].concat());
@@ -217,6 +220,9 @@ fn ir_programs() {
                 return Verdict::Failed(message);
             }
         }
+        if cfg!(not(all(target_arch = "x86_64", target_os = "linux"))) {
+            return Verdict::Passed;
+        }
         runs_in_every_mode(path, &["ir"], &["--fast", "--opt", "--opt --cpu=native"])
     });
 }
@@ -237,7 +243,7 @@ fn programs_with_contracts_hold_what_was_proven() {
 
 fn tests_pass(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-    for mode in ["--debug", "--release"] {
+    for mode in &modes(&["--debug", "--release"]) {
         let output = scratch().join(format!("{}{mode}-tests", relative.replace('/', "-")));
         let ran = compiler(&["test", relative, mode, "-o", output.to_str().unwrap()]);
         let _ = std::fs::remove_file(&output);

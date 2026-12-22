@@ -1,6 +1,7 @@
 use dream_base::{SourceMap, Span};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{Block, BlockData, Function, Global, Inst, InstId, Module, Order, RmwOp, Term, TrapCode, Type, Value};
+use dream_ir::{Block, BlockData, Callee, CastOp, Function, Global, Inst, InstId, Module, Order, RmwOp, Term, TrapCode, Type, Value};
+use dream_obj::EXTERN_PREFIX;
 use dream_prove::audit::{checks, code_exprs};
 use dream_thir::{FnFlavor, Program, fact};
 use std::collections::BTreeMap;
@@ -13,9 +14,9 @@ use std::process::ExitCode;
 
 const KINDS: [(u8, &str); 4] = [(fact::IN_BOUNDS, "bounds"), (fact::NO_OVERFLOW, "overflow"), (fact::NONZERO, "zero"), (fact::SHIFT_OK, "shift")];
 const COUNTED: [TrapCode; 4] = [TrapCode::Bounds, TrapCode::Overflow, TrapCode::DivZero, TrapCode::Shift];
-const COUNTS_FILE: i32 = 1000;
-const WRITE: i64 = 1;
-const EXIT: [i64; 2] = [60, 231];
+const COUNTS_FILE: i32 = 200;
+const EXIT: &str = "_exit";
+const WRITE: &str = "write";
 
 fn place(sources: &SourceMap, span: Span) -> String {
     sources.loc(span.lo).map_or("?".into(), |l| format!("{}:{}:{}", l.file.path.display(), l.line, l.col))
@@ -134,19 +135,38 @@ impl Counters {
                 all.push((s.code, s.span));
             }
         }
+        let named = |name: &str| format!("{EXTERN_PREFIX}{name}");
+        let exit = m.find(&named(EXIT));
+        let write = exit.map(|exit| m.find(&named(WRITE)).unwrap_or_else(|| m.declare(named(WRITE), m.decls[exit].sig.clone(), m.decls[exit].attrs)));
         for f in m.bodies.iter_mut().flatten() {
             for b in f.blocks.ids() {
                 let mut i = 0;
                 while i < f.blocks[b].insts.len() {
-                    if let Inst::Syscall(args) = f.insts[f.blocks[b].insts[i]].op
-                        && f.vals[args].first().and_then(|v| f.as_iconst(*v)).is_some_and(|n| EXIT.contains(&n))
-                    {
+                    let first = |f: &Function, args| f.vals[args].first().and_then(|v| f.as_iconst(*v));
+                    let number = match f.insts[f.blocks[b].insts[i]].op {
+                        Inst::Syscall(args) => match first(f, args) {
+                            Some(60 | 231) => Some(1),
+                            Some(93 | 94) => Some(64),
+                            _ => None,
+                        },
+                        Inst::Call(Callee::Func(callee), _) if Some(callee) == exit => Some(0),
+                        _ => None,
+                    };
+                    if let Some(number) = number {
                         let mut new = vec![];
-                        let mut write = vec![push(f, &mut new, Inst::Iconst(Type::I64, WRITE)), push(f, &mut new, Inst::Iconst(Type::I64, COUNTS_FILE as i64))];
-                        write.push(push(f, &mut new, Inst::GlobalAddr(table, 0)));
-                        write.push(push(f, &mut new, Inst::Iconst(Type::I64, all.len() as i64 * 8)));
-                        let write = f.vals.extend(write);
-                        push(f, &mut new, Inst::Syscall(write));
+                        let mut args = [number, COUNTS_FILE as i64, 0, all.len() as i64 * 8, 0, 0, 0].map(|n| push(f, &mut new, Inst::Iconst(Type::I64, n)));
+                        let counts = push(f, &mut new, Inst::GlobalAddr(table, 0));
+                        args[2] = push(f, &mut new, Inst::Cast(CastOp::PtrToInt, Type::I64, counts));
+                        match write {
+                            Some(write) => {
+                                let args = f.vals.extend(args[1..].iter().copied());
+                                new.push(f.make_inst(Inst::Call(Callee::Func(write), args), &[Type::I64], Span::NONE));
+                            }
+                            None => {
+                                let args = f.vals.extend(args[..4].iter().copied());
+                                push(f, &mut new, Inst::Syscall(args));
+                            }
+                        }
                         i += new.len();
                         f.blocks[b].insts.splice(i - new.len()..i - new.len(), new);
                     }

@@ -96,6 +96,7 @@ fn answer(program: &Path, name: &str) -> String {
 }
 
 #[test]
+#[cfg_attr(not(all(target_arch = "x86_64", target_os = "linux")), ignore = "steps through x86-64 code")]
 fn chains_cost_what_loops_cost() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cost");
     let mut sources: Vec<PathBuf> = std::fs::read_dir(root).unwrap().map(|e| e.unwrap().path()).collect();

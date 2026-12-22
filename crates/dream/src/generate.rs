@@ -18,11 +18,11 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     if o.engine == Engine::Interpreter {
         return Ok(());
     }
-    if target.arch == Arch::A64 {
-        return Err(match o.engine {
-            Engine::Optimizing => format!("optimized builds (`-O`) do not exist for {target} yet; build without `-O`, or with `--target={}`", Target::X64_LINUX),
-            _ => format!("programs for {target} cannot be built yet; `--target={}` works", Target::X64_LINUX),
-        });
+    if target.arch == Arch::A64 && o.engine == Engine::Optimizing {
+        return Err(format!("optimized builds (`-O`) do not exist for {target} yet; build without `-O`, or with `--target={}`", Target::X64_LINUX));
+    }
+    if target.arch == Arch::A64 && o.validate {
+        return Err(format!("`--validate` does not know the machine code of {target} yet"));
     }
     let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) || o.run;
     if runs && target != Target::host() {
@@ -58,7 +58,7 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: b
 }
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {
-    let code = timings.phase("codegen", || backend::compile(module, o.engine, o.cpu, store.filter(|_| !o.validate)))?;
+    let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, store.filter(|_| !o.validate)))?;
     timings.work(code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
         let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu, &code))?;

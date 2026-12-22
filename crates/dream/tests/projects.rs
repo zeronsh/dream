@@ -1,3 +1,6 @@
+mod common;
+
+use common::modes;
 use dream_base::par::par_for;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -39,7 +42,7 @@ fn a_project_of_several_modules_is_rebuilt_exactly_when_it_changed() {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stderr).contains("codegen")
     };
-    for mode in ["--debug", "--release"] {
+    for mode in &modes(&["--debug", "--release"]) {
         assert_eq!(succeeds(&dir, &["run", mode]), "16\n");
         std::thread::sleep(Duration::from_millis(40));
         let build = ["build", mode, "--time", "-o", "program"];
@@ -101,7 +104,7 @@ fn a_release_build_proves_only_what_changed() {
     let used: Vec<String> = (0..60).map(|k| format!("sum_{k}(xs)")).collect();
     let checks = |bound: u32| {
         std::fs::write(dir.join("main.dream"), format!("{unchanged}fn all(xs: [u32]) -> u32 {{ {} }}\nfn main()\n    needs Out\n{{\n    let xs = [1, 2, {bound}]\n    for i in 0..xs.len {{ Out.println(\"{{xs[i]}} {{all(xs)}}\") }}\n}}\n", used.join(" ^ "))).unwrap();
-        let o = dream(&dir, &["build", "main.dream", "--release", "--time", "-o", "program"]);
+        let o = dream(&dir, &["build", "main.dream", "--release", "--target=x86_64-linux", "--time", "-o", "program"]);
         let report = String::from_utf8_lossy(&o.stderr).into_owned();
         assert!(o.status.success(), "{report}");
         let line = report.lines().find(|l| l.contains("prove")).unwrap();
@@ -130,7 +133,7 @@ fn cached_programs_are_byte_identical_to_clean_ones() {
         let text = std::fs::read_to_string(&programs[i]).unwrap();
         let build = |cache: &str, output: &str| {
             let _ = std::fs::remove_file(dir.join(output));
-            succeeds(&dir, &["build", "--release", "main.dream", cache, "-o", output]);
+            succeeds(&dir, &["build", "--release", "--target=x86_64-linux", "main.dream", cache, "-o", output]);
             std::fs::read(dir.join(output)).unwrap()
         };
         let added = format!("fn added_before(x: i64) -> i64 {{ x * 3 + 1 }}\n\n{text}");
@@ -165,6 +168,7 @@ fn expand_shows_what_was_made_on_a_line() {
 }
 
 #[test]
+#[cfg_attr(not(all(target_arch = "x86_64", target_os = "linux")), ignore = "only x86-64 code can be validated")]
 fn generated_code_is_validated_on_request() {
     let dir = fresh("validated");
     let program = repository().join("examples/crc_table.dream");

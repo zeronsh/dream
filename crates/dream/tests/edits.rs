@@ -225,14 +225,14 @@ fn build_with(compiler: &Path, dir: &Path, how: &[&str], cache: &str, output: &s
         args.extend(["-o", output]);
     }
     let Output { status, stderr, .. } = command(compiler, dir, &args).output().unwrap();
-    let program = (how[0] == "build" && status.success()).then(|| std::fs::read(path).unwrap());
+    let program = (how[0] == "build" && status.success()).then(|| std::fs::read(&path).unwrap_or_else(|e| panic!("{e}: {} after {args:?} succeeded\n{}", path.display(), String::from_utf8_lossy(&stderr))));
     let text = String::from_utf8(stderr).unwrap();
     let (table, rest) = text.find("phase  ").map_or(("", ""), |at| text[at..].split_at(text[at..].find("\ntotal").and_then(|t| Some(t + 1 + text[at + t + 1..].find('\n')? + 1)).unwrap()));
     let diagnostics = format!("{}{rest}", &text[..text.len() - table.len() - rest.len()]);
     Built { quick: table.contains("\ncompare "), code: status.code(), diagnostics, program }
 }
 
-const MODES: [&[&str]; 3] = [&["build", "--debug"], &["build", "--release"], &["check"]];
+const MODES: [&[&str]; 3] = [&["build", "--debug"], &["build", "--release", "--target=x86_64-linux"], &["check"]];
 
 fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: impl Fn(&mut Rng, &str) -> String + Sync, start: impl Fn(usize) -> Sources + Sync) -> f64 {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
@@ -304,7 +304,7 @@ fn a_proof_is_only_reused_while_everything_it_rests_on_is_the_same() {
         let Change { what, source, before, after } = &CHANGES[i];
         let dir = root.join(i.to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        for how in [&["check"][..], &["build", "--release", "--all"]] {
+        for how in [&["check"][..], &["build", "--release", "--target=x86_64-linux", "--all"]] {
             let clean = [before, after].map(|part| {
                 save(&dir, &vec![("main.dream".into(), source.replace("@@", part) + "\nfn main() {}\n")]);
                 build(&dir, how, "--no-cache", "clean")

@@ -3,6 +3,7 @@ use dream_base::{BitSet, StableHasher};
 use dream_base::par::par_map;
 use dream_cpu::Cpu;
 use dream_ir::{FuncId, Function, Module};
+use dream_obj::Target;
 use dream_opt::Kept;
 use dream_opt::ipo::CallGraph;
 use dream_opt::ipo::schedule::{bottom_up, bottom_up_some};
@@ -15,11 +16,11 @@ use std::sync::OnceLock;
 
 const FUNCTIONS_PER_TASK: usize = 8;
 
-pub fn compile(module: &Module, engine: Engine, cpu: &Cpu, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
+pub fn compile(module: &Module, target: Target, engine: Engine, cpu: &Cpu, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
     match engine {
         Engine::Fast => Ok(par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
             let id = FuncId(i as u32);
-            module.bodies[id].as_ref().map(|f| dream_fast::compile(module, id, f))
+            module.bodies[id].as_ref().map(|f| dream_fast::compile_for(target, module, id, f))
         })),
         Engine::Optimizing => Ok(callees_first(module, |id, f, clobbers| {
             let cx = dream_codegen::Ctx { clobbers, cpu, check: dream_opt::checks_itself(), ..Default::default() };
@@ -41,8 +42,8 @@ pub fn validate(module: &Module, engine: Engine, cpu: &Cpu, code: &[Option<Code>
     if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }
 
-pub fn compile_again(module: &Module, functions: &[(FuncId, Function)]) -> Vec<Code> {
-    par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile(module, functions[i].0, &functions[i].1))
+pub fn compile_again(module: &Module, target: Target, functions: &[(FuncId, Function)]) -> Vec<Code> {
+    par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile_for(target, module, functions[i].0, &functions[i].1))
 }
 
 pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut Vec<Option<Code>>, cpu: &Cpu) -> Vec<FuncId> {
@@ -113,7 +114,7 @@ fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(
     done.into_iter().map(OnceLock::into_inner).collect()
 }
 
-fn target(cpu: &Cpu) -> u64 {
+fn tuned_for(cpu: &Cpu) -> u64 {
     let mut h = StableHasher::default();
     h.u64(Engine::Optimizing as u64).str(&cpu.name);
     h.finish().0
@@ -121,7 +122,7 @@ fn target(cpu: &Cpu) -> u64 {
 
 fn cached(module: &Module, f: &Function, cpu: &Cpu, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> RegSet + Sync), generate: impl FnOnce() -> Code) -> Code {
     let Some(store) = store else { return generate() };
-    let key = FunctionKey::new(module, f, target(cpu), |callee| clobbers(callee).0 as u64);
+    let key = FunctionKey::new(module, f, tuned_for(cpu), |callee| clobbers(callee).0 as u64);
     if let Some(code) = store.get(key.key).and_then(|data| decode_code(data, &key)) {
         return code;
     }

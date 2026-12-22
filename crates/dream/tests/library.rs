@@ -22,7 +22,7 @@ fn programs_are_the_same_when_std_is_checked_along_with_them() {
     for name in ["tests/run/services", "tests/run/derives", "tests/run/regex", "examples/get", "examples/lexer", "tests/run/hello"] {
         let program = repository().join(name).with_extension("dream");
         let compiler = Path::new(env!("CARGO_BIN_EXE_dream"));
-        let [prepared, afresh] = [&["-O"][..], &["-O", "--all"]].map(|options| intermediate(compiler, &program, &dir.join("program"), options));
+        let [prepared, afresh] = [&["-O", "--target=x86_64-linux"][..], &["-O", "--target=x86_64-linux", "--all"]].map(|options| intermediate(compiler, &program, &dir.join("program"), options));
         for built in [&prepared, &afresh] {
             assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         }

@@ -201,7 +201,7 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
             changed
         }
         _ => {
-            let again = timings.phase("codegen", || backend::compile_again(module, &functions));
+            let again = timings.phase("codegen", || backend::compile_again(module, o.target, &functions));
             code.resize_with(module.decls.len(), || None);
             for ((f, _), c) in functions.iter().zip(again) {
                 code[f.0 as usize] = Some(c);

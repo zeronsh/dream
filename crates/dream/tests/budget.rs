@@ -31,6 +31,9 @@ struct Event {
 }
 
 fn counter() -> Option<File> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
     let flags = DISABLED | INHERIT | EXCLUDE_KERNEL | EXCLUDE_HYPERVISOR | ENABLE_ON_EXEC;
     let event = Event { kind: 0, size: size_of::<Event>() as u32, config: INSTRUCTIONS, period: 0, sample: 0, read: 0, flags, rest: [0; 10] };
     let file = unsafe { syscall(PERF_EVENT_OPEN, &event, 0i64, -1i64, -1i64, CLOSE_ON_EXEC) };
@@ -125,7 +128,7 @@ fn build(name: &str) -> Spent {
     let (source, program) = (source(name, &directory), directory.join(name));
     let compiler = || {
         let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
-        c.args(["build", "-O", "-j1", "--no-cache", "-o"]).arg(&program).arg(&source).env("DREAM_VERIFY", "0");
+        c.args(["build", "-O", "--target=x86_64-linux", "-j1", "--no-cache", "-o"]).arg(&program).arg(&source).env("DREAM_VERIFY", "0");
         c
     };
     let listed = compiler().env("DREAM_TIME_PASSES", "1").output().unwrap();

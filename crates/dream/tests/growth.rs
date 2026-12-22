@@ -1,3 +1,6 @@
+mod common;
+
+use common::modes;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -11,7 +14,7 @@ fn compiles_in_time(name: &str, before: &str, body: &str) {
     let (source, program): (PathBuf, PathBuf) = (directory.join("main.dream"), directory.join("program"));
     std::fs::write(&source, format!("{before}\nfn main(args: [str])\n    needs Out\n{{\n    let seed = args.len as u32\n{body}}}\n")).unwrap();
     let mut compiler = Command::new(env!("CARGO_BIN_EXE_dream"));
-    compiler.args(["build", "-O", "--no-cache", "-o"]).arg(&program).arg(&source).stdout(Stdio::null());
+    compiler.args(["build", &modes(&["--release"])[0], "--no-cache", "-o"]).arg(&program).arg(&source).stdout(Stdio::null());
     let start = Instant::now();
     let mut child = compiler.spawn().unwrap();
     let status = loop {
