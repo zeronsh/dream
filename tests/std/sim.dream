@@ -1,0 +1,262 @@
+use std.fakedisk.{FakeDisk, Guarantees, Wear}
+use std.journal.Journal
+use std.os.IoError
+use std.sim
+use std.sim.World
+use std.task.Channel
+use std.time.{millis, seconds}
+
+const STRICT: Guarantees = Guarantees.STRICT
+const EXT4: Guarantees = Guarantees.EXT4
+const APFS: Guarantees = Guarantees.APFS
+
+fn put(path: str, text: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    let file = Fs.open(path, Write)?
+    defer Fs.close(move file)
+    Fs.write_all(file, text.bytes())?
+}
+
+fn put_and_sync(path: str, text: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    put(path, text)?
+    sync(path)?
+}
+
+fn sync(path: str)
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path, Append)?
+    defer Fs.close(move file)
+    Fs.sync(file)?
+}
+
+fn show(path: str) -> String
+    needs Fs, Alloc
+{
+    match try Fs.read_text(path) {
+        Ok(text) if text.len > 8 => "{text.len}"
+        Ok(text) => "'{text}'".replace("\0", "0")
+        Err(NotFound) => "-"
+        Err(e) => "{e}"
+    }
+}
+
+enum Step {
+    Name
+    NameAndFolder
+    Data
+    FolderOfData
+    Rename
+    RenameAndFolder
+    RemoveOne
+    TwoNames
+}
+
+fn act(step: Step)
+    needs Fs, Alloc
+    fails IoError
+{
+    match step {
+        Name => put_and_sync("a", "new")?
+        NameAndFolder => {
+            put_and_sync("a", "new")?
+            Fs.sync_folder(".")?
+        }
+        Data => put("a", "new")?
+        FolderOfData => {
+            put("a", "new")?
+            Fs.sync_folder(".")?
+        }
+        Rename => {
+            act(NameAndFolder)?
+            put_and_sync("b", "other")?
+            Fs.rename("b", "a")?
+        }
+        RenameAndFolder => {
+            act(Rename)?
+            Fs.sync_folder(".")?
+        }
+        RemoveOne => {
+            put_and_sync("a", "1")?
+            put_and_sync("b", "2")?
+            Fs.sync_folder(".")?
+            Fs.remove("a")?
+            Fs.remove("b")?
+        }
+        TwoNames => {
+            put_and_sync("a", "1")?
+            put_and_sync("b", "2")?
+        }
+    }
+}
+
+fn after_crashes(world: World, guarantees: Guarantees, step: Step) -> String
+    needs Alloc, Io
+    fails IoError
+{
+    var seen: Set<String> = Set.new()
+    for _ in 0..400 {
+        let disk = world.disk(Wear { guarantees, short_writes: 0.0 })
+        provide Fs = disk.files()
+        act(step)?
+        disk.start_again()
+        seen.insert("{show("a")}{show("b")}")
+    }
+    var all: Vec<String> = seen.into_iter().collect()
+    all.sort()
+    all.join(" ")
+}
+
+test "what a crash may leave behind" {
+    sim.each_seed(8, |world| {
+        provide Io = world.tasks()
+        expect after_crashes(world, STRICT, Name)? == "'new'- --"
+        expect after_crashes(world, STRICT, NameAndFolder)? == "'new'-"
+        expect after_crashes(world, STRICT, Data)? == "''- '000'- 'new'- --"
+        expect after_crashes(world, STRICT, FolderOfData)? == "''- '000'- 'new'-"
+        expect after_crashes(world, STRICT, Rename)? ==
+            "'new''other' 'new'- 'other''other' 'other'-"
+        expect after_crashes(world, STRICT, RenameAndFolder)? == "'other'-"
+        expect after_crashes(world, STRICT, RemoveOne)? == "'1''2' '1'- -'2' --"
+        expect after_crashes(world, STRICT, TwoNames)? == "'1''2' '1'- -'2' --"
+    })
+}
+
+test "what a crash may leave behind on ext4 and on APFS" {
+    sim.each_seed(8, |world| {
+        provide Io = world.tasks()
+        expect after_crashes(world, EXT4, Name)? == "'new'-"
+        expect after_crashes(world, EXT4, Data)? == "''- 'new'- --"
+        expect after_crashes(world, EXT4, Rename)? == "'new''other' 'other''other' 'other'-"
+        expect after_crashes(world, EXT4, RemoveOne)? == "'1''2' -'2' --"
+        expect after_crashes(world, EXT4, TwoNames)? == "'1''2'"
+        expect after_crashes(world, APFS, Name)? == "'new'- --"
+        expect after_crashes(world, APFS, Data)? == "''- '000'- 'new'- --"
+        expect after_crashes(world, APFS, RemoveOne)? == "'1''2' -'2' --"
+    })
+}
+
+test "a large write is torn at sectors only" {
+    sim.each_seed(300, |world| {
+        provide Io = world.tasks()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        put_and_sync("a", "1".repeat(3000))?
+        Fs.sync_folder(".")?
+        {
+            let file = Fs.open("a", ReadWrite)?
+            defer Fs.close(move file)
+            Fs.write_all(file, [b'2'; 2500])?
+        }
+        disk.start_again()
+        let bytes = Fs.load("a")?
+        expect bytes.len == 3000 && bytes[2500..].iter().all(|b| b == b'1')
+        for sector in 0..5usize {
+            var twos = 0
+            for i in sector * 512..min(sector * 512 + 512, 2500) {
+                twos += (bytes[i] == b'2') as i32
+            }
+            for i in 0..twos { expect bytes[sector * 512 + i as usize] == b'2' }
+        }
+    })
+}
+
+test "after a sync that failed the next one may promise too much" {
+    var lost = 0
+    sim.each_seed(1, |world| {
+        provide Io = world.tasks()
+        for _ in 0..200 {
+            let disk = world.disk(Wear { failing_syncs: 0.5 })
+            provide Fs = disk.files()
+            let failed = try put_and_sync("a", "text") is Err(_)
+            if !failed || try sync("a") is Err(_) || try Fs.sync_folder(".") is Err(_) { continue }
+            expect Fs.read_text("a")? == "text"
+            disk.start_again()
+            if Fs.read_text("a")? != "text" { lost += 1 }
+        }
+        expect lost > 0
+    })
+}
+
+test "work ends when the power fails and nothing after it reaches the disk" {
+    sim.each_seed(300, |world| {
+        provide Io = world.tasks()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        var confirmed = 0u64
+        let result: Option<()> = sim.until_power_fails(disk, millis(50), || {
+            let journal = Journal.over(Fs.open("log", Write)?, 0)
+            defer journal.close() else {}
+            Fs.sync_folder(".")?
+            loop {
+                journal.append(b"0123456789")?
+                confirmed += 10
+            }
+        })?
+        expect result is None && !disk.is_off() && disk.open_files() == 0
+        let size = if try Fs.info("log") is Ok(found) { found.size } else { 0 }
+        expect size >= confirmed
+    })
+}
+
+test "work that ends before keeps what it wrote" {
+    sim.each_seed(50, |world| {
+        provide Io = world.tasks()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        let result = sim.until_power_fails(disk, seconds(1000), || {
+            put("a", "text")?
+            7
+        })?
+        if result is Some(n) { expect n == 7 && Fs.read_text("a")? == "text" }
+    })
+}
+
+fn restart_twice(disk: FakeDisk)
+    needs Alloc
+{
+    disk.start_again()
+    disk.start_again()
+}
+
+test "files of a life before are closed" {
+    sim.each_seed(20, |world| {
+        provide Io = world.tasks()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        put("a", "text")?
+        let file = Fs.open("a", ReadWrite)?
+        defer Fs.close(move file)
+        restart_twice(disk)
+        expect try Fs.sync(file) is Err(Cancelled) && try Fs.write(file, b"x") is Err(Cancelled)
+    })
+}
+
+test "tasks run in an order that the seed decides" {
+    sim.each_seed(1, |world| {
+        provide Io = world.tasks()
+        var orders: Set<String> = Set.new()
+        for _ in 0..200 {
+            let written: Channel<str> = Channel.new(3)
+            Io.scope(|mut tasks| {
+                for name in ["a", "b", "c"] {
+                    let to: view Channel<str> = written
+                    tasks.spawn(move {
+                        Io.yield()?
+                        to.send(name) else {}
+                    })
+                }
+            })?
+            var order = "".to_string()
+            for _ in 0..3 { if written.receive()? is Some(name) { order.push_str(name) } }
+            orders.insert(move order)
+        }
+        expect orders.len() == 6
+    })
+}

@@ -45,6 +45,7 @@ fn number_on_arm(number: usize) -> usize {
         33 => 24
         35 => 101
         39 => 172
+        38 => 103
         40 => 71
         41 => 198
         42 => 203
@@ -370,6 +371,15 @@ pub fn wait_for_child(child: usize, status: usize) -> isize {
     }
 }
 
+pub fn alarm(seconds: usize) {
+    if on_macos() {
+        c_call("alarm", seconds, 0, 0, 0, 0, 0)
+        return
+    }
+    let limit = [0usize, 0, seconds, 0]
+    linux(38, 0, slice_ptr(limit).address(), 0, 0, 0, 0)
+}
+
 pub fn processors() -> usize {
     if on_macos() { return max(short(c_call("sysconf", 58, 0, 0, 0, 0, 0)), 1) as usize }
     var mask = [0u64; 128]
@@ -391,7 +401,15 @@ pub fn wait_on(at: usize, expected: u32) {
 pub fn wait_on_for(at: usize, expected: u32, nanos: u64) {
     if nanos == 0xffff_ffff_ffff_ffff { return wait_on(at, expected) }
     if on_macos() {
-        c_call("os_sync_wait_on_address_with_timeout", at, expected as usize, 4, 0, 32, nanos as usize)
+        c_call(
+            "os_sync_wait_on_address_with_timeout",
+            at,
+            expected as usize,
+            4,
+            0,
+            32,
+            nanos as usize
+        )
     } else {
         let limit = [nanos / 1_000_000_000, nanos % 1_000_000_000]
         linux(202, at, 128, expected as usize, slice_ptr(limit).address(), 0, 0)
@@ -1353,11 +1371,7 @@ fn part(launch: ptr<Launch>, stack: usize) -> isize {
     const SHARES_MEMORY_AND_WAITS: usize = 0x4111
     let child = linux(56, SHARES_MEMORY_AND_WAITS, 0, 0, 0, 0, 0)
     if child == 0 {
-        switch_stack(
-            addr_of_mut(mut launch.place().parent_stack),
-            stack,
-            launch.address()
-        )
+        switch_stack(addr_of_mut(mut launch.place().parent_stack), stack, launch.address())
     }
     child
 }

@@ -3,14 +3,13 @@ use std.intrinsics.{
     on_arm, on_macos, stack_need, switch_stack, thread_ptr
 }
 use std.cells.close_cells
+use std.dice.roll_at
 use std.os.IoError
 use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, close_inbox, errand_at, falls_asleep, has_bell, nap,
     new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
-use std.ring.{
-    FOREVER, ONLY_DATA, OPEN, POLL, Request, Ring, SEND, SYNC, WHOLE, WRITE, WRITE_PARTS
-}
+use std.ring.{FOREVER, ONLY_DATA, OPEN, POLL, Request, Ring, SEND, SYNC, WHOLE, WRITE, WRITE_PARTS}
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
 use std.sync.Confined
 use std.sys
@@ -126,6 +125,7 @@ pub struct Loop {
     clock_cycles: u64 = 0
     virtual_nanos: u64 = 0
     is_virtual: bool = false
+    dice: usize = 0
     free_stacks: [usize; 32] = [0; 32]
     blocks: usize = 0
     outer: usize = 0
@@ -319,6 +319,30 @@ impl Loop {
             self.clock_cycles = 0
         }
         self.expire()
+    }
+    @noinline
+    fn pick(mut self) -> usize {
+        var count = 0u64
+        for q in [self.ready.first, self.later.first] {
+            var at = q
+            while at != 0 {
+                count += 1
+                at = fiber_at(at).peek().next
+            }
+        }
+        var left = roll_at(self.dice, max(count, 1))
+        var at = self.ready.first
+        while at != 0 && left > 0 {
+            at = fiber_at(at).peek().next
+            left -= 1
+        }
+        if at == 0 { at = self.later.first }
+        while left > 0 {
+            at = fiber_at(at).peek().next
+            left -= 1
+        }
+        unlink(at)
+        at
     }
     fn glance(mut self) {
         if self.inbox != 0 { self.collect() }
@@ -611,7 +635,7 @@ fn restore_scratch(at: usize) {
 
 fn next_ready(l: ptr<Loop>) -> usize {
     l.change(|mut me| {
-        if me.watching != 0 || me.timers != 0 {
+        if me.watching != 0 || me.timers != 0 || me.dice != 0 {
             me.glance()
         } else if me.inbox != 0 {
             me.collect()
@@ -620,6 +644,7 @@ fn next_ready(l: ptr<Loop>) -> usize {
             me.poll()
             me.looked_at = cycle_count()
         }
+        if me.dice != 0 { return me.pick() }
         let urgent = me.ready.first != 0 && (me.later.first == 0 || me.streak < LONGEST_STREAK)
         me.streak = if urgent { me.streak + 1 } else { 0 }
         let next = if urgent { me.ready.first } else { me.later.first }
@@ -1102,7 +1127,13 @@ pub fn wait_for_any(watched: usize, count: usize, limit: u64) -> usize
     let waits_here = active_loop().address() == 0
     let end = if limit == FOREVER { FOREVER } else { now_nanos() +| limit }
     loop {
-        let left = if !waits_here { 0 } else if end == FOREVER { FOREVER } else { end -| now_nanos() }
+        let left = if !waits_here {
+            0
+        } else if end == FOREVER {
+            FOREVER
+        } else {
+            end -| now_nanos()
+        }
         let n = sys.wait_for_files(watched, count, left)
         if n > 0 { return n as usize }
         if n < 0 && n != sys.INTERRUPTED { fail IoError.from_errno(-n as i32) }
@@ -1582,6 +1613,7 @@ const NOT_STARTED: usize = 1
 pub struct TaskIo {
     manner: Manner = Usual
     at: usize = NOT_STARTED
+    dice: usize = 0
 }
 
 impl TaskIo {
@@ -1593,6 +1625,10 @@ impl TaskIo {
     }
     pub fn with_fake_time() -> TaskIo {
         TaskIo { manner: WithFakeTime }
+    }
+    @internal
+    pub fn by_chance(dice: usize) -> TaskIo {
+        TaskIo { manner: WithFakeTime, dice }
     }
 }
 
@@ -1625,6 +1661,7 @@ impl TaskIo {
                 outer: before[0],
                 prefers_epoll: self.manner is OnEpoll,
                 is_virtual: self.manner is WithFakeTime,
+                dice: self.dice,
                 desk: sys.prepare_stack(at, fn_addr(serve_desk))
             }
             root: Fiber {

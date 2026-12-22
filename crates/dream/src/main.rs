@@ -1,4 +1,4 @@
-use dream::{EXIT_FAILURE, EXIT_INTERNAL, EXIT_USAGE, cli, diagnostics, driver, explain, guide, ir_command, lsp};
+use dream::{EXIT_FAILURE, EXIT_INTERNAL, EXIT_USAGE, cli, diagnostics, driver, explain, guide, ir_command, lsp, process};
 use dream_base::alloc::ThreadHeap;
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -51,6 +51,10 @@ fn run() -> ExitCode {
         }
     };
     diagnostics::configure(options.diagnostics, options.color);
+    if let Some((name, value)) = options.chance.iter().find(|(name, value)| std::env::var_os(name).is_none_or(|v| v != value.as_str())) {
+        diagnostics::failure(&process::start_over_as(name, value));
+        return ExitCode::from(EXIT_FAILURE);
+    }
     if let Some(jobs) = options.jobs {
         dream_base::par::set_threads(jobs);
     }

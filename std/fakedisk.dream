@@ -1,0 +1,688 @@
+@trusted
+
+use std.dice.{chance_at, roll_at}
+use std.intrinsics.{int_to_ptr, size_of}
+use std.map.Map
+use std.os.{DirEntry, File, FileKind, Info, IoError, Mode}
+use std.string.String
+use std.sync.Confined
+use std.task.TaskIo
+use std.time.{Duration, Instant, Time, micros, nanos}
+
+pub struct Guarantees {
+    names_with_files: bool = false
+    names_in_order: bool = false
+    sizes_after_data: bool = false
+}
+
+impl Guarantees {
+    pub const STRICT: Guarantees = Guarantees {}
+    pub const EXT4: Guarantees = Guarantees {
+        names_with_files: true,
+        names_in_order: true,
+        sizes_after_data: true
+    }
+    pub const XFS: Guarantees = Guarantees {
+        names_with_files: true,
+        names_in_order: true,
+        sizes_after_data: true
+    }
+    pub const APFS: Guarantees = Guarantees { names_in_order: true }
+}
+
+pub struct Wear {
+    guarantees: Guarantees = Guarantees.STRICT
+    delay: Duration = micros(20)
+    jitter: Duration = micros(500)
+    short_writes: f64 = 0.05
+    failing_syncs: f64 = 0.0
+    failing_writes: f64 = 0.0
+}
+
+const SECTOR: usize = 512
+const ROOT: usize = 0
+
+enum Edit {
+    Bytes { at: usize, bytes: Vec<u8> }
+    Size(usize)
+}
+
+struct Node {
+    is_folder: bool
+    seen: Vec<u8> = []
+    kept: Vec<u8> = []
+    edits: Vec<Edit> = []
+    names: Map<String, usize>
+    kept_names: Map<String, usize>
+}
+
+struct Change {
+    folder: usize
+    name: String
+    to: Option<usize>
+    after: Option<usize>
+    number: usize
+}
+
+struct Handle {
+    node: usize
+    at: usize = 0
+    reads: bool
+    writes: bool
+    appends: bool
+    is_open: bool = true
+    life: u64
+}
+
+struct State {
+    wear: Wear
+    dice: usize
+    nodes: Vec<Node>
+    changes: Vec<Change> = []
+    numbers: usize = 0
+    handles: Vec<Handle> = []
+    life: u64 = 0
+    is_off: bool = false
+    ends_at: u64 = u64.MAX
+    syncs: usize = 0
+}
+
+@sealed
+pub struct FakeDisk {
+    state: ptr<State>
+    dice: usize
+    thread: Confined = Confined {}
+}
+
+@sealed
+pub struct FakeFiles {
+    disk: view FakeDisk
+}
+
+fn new_node(is_folder: bool) -> Node {
+    Node { is_folder, names: Map.new(), kept_names: Map.new() }
+}
+
+fn apply(mut to: Vec<u8>, edit: Edit)
+    needs Alloc
+{
+    match edit {
+        Bytes { at, bytes } => {
+            if to.len < at + bytes.len { to.resize(at + bytes.len, 0) }
+            to[at..at + bytes.len].copy_from(bytes)
+        }
+        Size(size) => to.resize(size, 0)
+    }
+}
+
+fn touched(edit: Edit, before: usize) -> (usize, usize) {
+    match edit {
+        Bytes { at, bytes } => (min(at, before), at + bytes.len)
+        Size(size) => (min(size, before), max(size, before))
+    }
+}
+
+enum Mood {
+    Everything
+    Nothing
+    Anything
+}
+
+impl Node {
+    fn keep(mut self)
+        needs Alloc
+    {
+        for edit in self.edits { apply(mut self.kept, edit) }
+        self.edits.clear()
+    }
+    fn survive(mut self, dice: usize, mood: Mood, in_order: bool)
+        needs Alloc
+    {
+        if self.edits.is_empty() { return }
+        if mood is Everything { return self.keep() }
+        if mood is Nothing {
+            self.edits.clear()
+            return
+        }
+        let first = self.kept.len
+        var now = self.kept.clone()
+        var image = self.kept.clone()
+        var size = first
+        var turns: Vec<u64> = []
+        for n in 0..self.edits.len {
+            let (from, to) = touched(self.edits[n], now.len)
+            apply(mut now, self.edits[n])
+            if roll_at(dice, n as u64 + 2) == 0 { size = now.len }
+            if image.len < now.len { image.resize(now.len, 0) }
+            for sector in from / SECTOR..to.div_ceil(SECTOR) {
+                if turns.len <= sector { turns.resize(sector + 1, 0) }
+                turns[sector] += 1
+                if roll_at(dice, turns[sector] + 1) != 0 { continue }
+                let start = sector * SECTOR
+                let end = min(start + SECTOR, image.len)
+                for i in start..end { image[i] = if i < now.len { now[i] } else { 0 } }
+            }
+        }
+        if image.len < size { image.resize(size, 0) }
+        if in_order && size > first {
+            var whole = first
+            while whole < min(size, now.len) && image[whole] == now[whole] { whole += 1 }
+            size = whole
+        }
+        image.truncate(size)
+        self.kept = move image
+        self.edits.clear()
+    }
+}
+
+struct Found {
+    folder: usize
+    name: String
+    node: Option<usize>
+}
+
+impl State {
+    fn find(self, path: str) -> Found
+        needs Alloc
+        fails IoError
+    {
+        if path.is_empty() { fail NotFound }
+        var found = Found { folder: ROOT, name: "", node: Some(ROOT) }
+        for part in path.split('/') {
+            if part == "" || part == "." { continue }
+            let folder = found.node else { fail NotFound }
+            if !self.nodes[folder].is_folder { fail NotADirectory }
+            if part == ".." { fail NotSupported }
+            let node = match self.nodes[folder].names.get(part) {
+                Some(n) => Some(n)
+                None => None
+            }
+            found = Found { folder, name: part.to_string(), node }
+        }
+        found
+    }
+    fn make(mut self, is_folder: bool) -> usize
+        needs Alloc
+    {
+        self.nodes.push(new_node(is_folder))
+        self.nodes.len - 1
+    }
+    fn set(mut self, folder: usize, name: str, to: Option<usize>, after: Option<usize>) -> usize
+        needs Alloc
+    {
+        match to {
+            Some(node) => { self.nodes[folder].names.insert(name.to_string(), node) }
+            None => { self.nodes[folder].names.remove(name) }
+        }
+        let number = self.numbers
+        self.numbers += 1
+        self.changes.push(Change { folder, name: name.to_string(), to, after, number })
+        number
+    }
+    fn keep_change(mut self, change: Change)
+        needs Alloc
+    {
+        match change.to {
+            Some(node) => {
+                self.nodes[change.folder].kept_names.insert(change.name.clone(), node)
+            }
+            None => { self.nodes[change.folder].kept_names.remove(change.name) }
+        }
+    }
+    fn keep_names(mut self, folder: Option<usize>)
+        needs Alloc
+    {
+        let changes = replace(mut self.changes, [])
+        var kept: Vec<usize> = []
+        for change in move changes {
+            let is_wanted = match folder { Some(f) => f == change.folder, None => true }
+            let is_free = match change.after {
+                Some(n) => !self.changes.iter().any(|c| c.number == n)
+                None => true
+            }
+            if is_wanted && is_free {
+                self.keep_change(change)
+                kept.push(change.number)
+            } else {
+                self.changes.push(move change)
+            }
+        }
+    }
+    fn lose_power(mut self)
+        needs Alloc
+    {
+        self.is_off = true
+        let dice = self.dice
+        let mood = match roll_at(dice, 8) { 0 => Everything, 1 => Nothing, _ => Anything }
+        let rules = self.wear.guarantees
+        for mut node in mut self.nodes { node.survive(dice, mood, rules.sizes_after_data) }
+        let changes = replace(mut self.changes, [])
+        let last = roll_at(dice, changes.len as u64 + 1) as usize
+        var lost: Vec<usize> = []
+        for i in 0..changes.len {
+            let is_kept = match mood {
+                Everything => true
+                Nothing => false
+                Anything if rules.names_in_order => i < last
+                Anything => roll_at(dice, 2) == 0
+            }
+            let is_free = match changes[i].after { Some(n) => !lost.contains(n), None => true }
+            if is_kept && is_free {
+                self.keep_change(changes[i])
+            } else {
+                lost.push(changes[i].number)
+            }
+        }
+    }
+    fn start_again(mut self)
+        needs Alloc
+    {
+        self.is_off = false
+        self.ends_at = u64.MAX
+        self.life += 1
+        for mut node in mut self.nodes {
+            node.seen = node.kept.clone()
+            node.names = node.kept_names.clone()
+        }
+    }
+    fn handle(self, file: File) -> usize
+        fails IoError
+    {
+        let i = file.fd as usize
+        if self.is_off || i >= self.handles.len || self.handles[i].life != self.life {
+            fail IoError.Cancelled
+        }
+        assert self.handles[i].is_open
+        i
+    }
+    fn change_file(mut self, node: usize, move edit: Edit)
+        needs Alloc
+    {
+        apply(mut self.nodes[node].seen, edit)
+        self.nodes[node].edits.push(move edit)
+    }
+    fn put(mut self, node: usize, at: usize, bytes: [u8])
+        needs Alloc
+    {
+        self.change_file(node, Bytes { at, bytes: bytes.to_vec() })
+    }
+    fn sync(mut self, node: usize) -> bool
+        needs Alloc
+    {
+        self.syncs += 1
+        let is_lost = chance_at(self.dice, self.wear.failing_syncs)
+        let rules = self.wear.guarantees
+        if is_lost {
+            self.nodes[node].survive(self.dice, Anything, rules.sizes_after_data)
+            return false
+        }
+        self.nodes[node].keep()
+        if self.nodes[node].is_folder {
+            self.keep_names(if rules.names_in_order { None } else { Some(node) })
+        } else if rules.names_with_files {
+            self.keep_names(None)
+        }
+        true
+    }
+    fn is_below(self, folder: usize, node: usize) -> bool {
+        if folder == node { return true }
+        for inner in self.nodes[folder].names.values() {
+            if self.nodes[inner].is_folder && self.is_below(inner, node) { return true }
+        }
+        false
+    }
+}
+
+impl FakeDisk {
+    @internal
+    pub fn driven_by(dice: usize, wear: Wear) -> FakeDisk
+        needs Alloc
+    {
+        let state = Alloc.alloc(size_of<State>(), 16).cast<State>()
+        var nodes: Vec<Node> = []
+        nodes.push(new_node(true))
+        state.store(State { wear, dice, nodes: move nodes })
+        FakeDisk { state, dice }
+    }
+    pub fn files(self) -> FakeFiles { FakeFiles { disk: self } }
+    pub fn lose_power_at(self, moment: Instant) {
+        self.state.change(|mut s| s.ends_at = moment.nanos)
+    }
+    pub fn stay_on(self) { self.state.change(|mut s| s.ends_at = u64.MAX) }
+    pub fn lose_power(self)
+        needs Alloc
+    {
+        if self.state.peek().is_off { return }
+        self.state.change(|mut s| s.lose_power())
+    }
+    pub fn start_again(self)
+        needs Alloc
+    {
+        self.lose_power()
+        self.state.change(|mut s| s.start_again())
+    }
+    pub fn is_off(self) -> bool { self.state.peek().is_off }
+    pub fn syncs(self) -> usize { self.state.peek().syncs }
+    pub fn open_files(self) -> usize {
+        let s = self.state.peek()
+        s.handles.iter().filter(|h| h.is_open && h.life == s.life).count()
+    }
+}
+
+impl FakeFiles {
+    fn state(self) -> ptr<State> { self.disk.state }
+    fn begin(self)
+        needs Io
+        fails IoError
+    {
+        let s = self.state().peek()
+        if s.is_off || Io.now().nanos >= s.ends_at { fail IoError.Cancelled }
+    }
+    fn take_time(self)
+        needs Io
+        fails IoError
+    {
+        let s = self.state().peek()
+        let spread = max(s.wear.jitter.nanos, 0) as u64
+        let more = roll_at(s.dice, spread + 1) as i64
+        Io.sleep(nanos(max(s.wear.delay.nanos, 0) + more))?
+        self.begin()?
+    }
+    fn node_of(self, file: File) -> usize
+        fails IoError
+    {
+        let s = self.state().peek()
+        s.handles[s.handle(file)?].node
+    }
+}
+
+fn info(node: Node, number: usize) -> Info {
+    let size = node.seen.len as u64
+    Info {
+        size,
+        modified: Time.EPOCH,
+        kind: if node.is_folder { Directory } else { Regular },
+        inode: number as u64 + 1,
+        device: 1,
+        links: 1,
+        mode: if node.is_folder { 0o755 } else { 0o644 },
+        blocks: size.div_ceil(512)
+    }
+}
+
+impl Fs for FakeFiles {
+    fn only_fills(self) -> bool { true }
+    fn open(self, path: str, mode: Mode) -> File
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        let fd = self.state().change(|mut s| {
+            let found = s.find(path)?
+            let node = match found.node {
+                Some(_) if mode is CreateNew => fail AlreadyExists
+                Some(n) => {
+                    if s.nodes[n].is_folder && !(mode is Read) { fail IsADirectory }
+                    if mode is Write && s.nodes[n].seen.len > 0 { s.change_file(n, Size(0)) }
+                    n
+                }
+                None => {
+                    if mode is Read { fail NotFound }
+                    let n = s.make(false)
+                    s.set(found.folder, found.name, Some(n), None)
+                    n
+                }
+            }
+            s.handles.push(Handle {
+                node,
+                reads: mode is Read || mode is ReadWrite || mode is CreateNew,
+                writes: !(mode is Read),
+                appends: mode is Append,
+                life: s.life
+            })
+            s.handles.len - 1
+        })?
+        self.take_time()?
+        File { fd: fd as i32 }
+    }
+    fn close(self, move file: File) {
+        let File { fd } = move file
+        self.state().change(|mut s| s.handles[fd as usize].is_open = false)
+    }
+    fn read(self, file: File, mut into: [u8]) -> usize
+        needs Io
+        fails IoError
+    {
+        self.take_time()?
+        let n = self.state().change(|mut s| {
+            let i = s.handle(file)?
+            if !s.handles[i].reads { fail Other(9) }
+            let (node, at) = (s.handles[i].node, s.handles[i].at)
+            if s.nodes[node].is_folder { fail IsADirectory }
+            let n = min(into.len, s.nodes[node].seen.len -| at)
+            into[..n].copy_from(s.nodes[node].seen[at..][..n])
+            s.handles[i].at += n
+            n
+        })?
+        assert n <= into.len
+        n
+    }
+    fn read_from(self, file: File, position: u64, mut into: [u8]) -> usize
+        needs Io
+        fails IoError
+    {
+        self.take_time()?
+        let n = self.state().change(|mut s| {
+            let node = s.handles[s.handle(file)?].node
+            let at = min(position, s.nodes[node].seen.len as u64) as usize
+            let n = min(into.len, s.nodes[node].seen.len - at)
+            into[..n].copy_from(s.nodes[node].seen[at..][..n])
+            n
+        })?
+        assert n <= into.len
+        n
+    }
+    fn write(self, file: File, bytes: [u8]) -> usize
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        let n = self.state().change(|mut s| {
+            let i = s.handle(file)?
+            if !s.handles[i].writes { fail Other(9) }
+            if chance_at(s.dice, s.wear.failing_writes) { fail NoSpace }
+            let is_short = bytes.len > 1 && chance_at(s.dice, s.wear.short_writes)
+            let n = if is_short {
+                1 + roll_at(s.dice, bytes.len as u64 - 1) as usize
+            } else {
+                bytes.len
+            }
+            let node = s.handles[i].node
+            let at = if s.handles[i].appends { s.nodes[node].seen.len } else { s.handles[i].at }
+            if n > 0 { s.put(node, at, bytes[..n]) }
+            s.handles[i].at = at + n
+            n
+        })?
+        self.take_time()?
+        n
+    }
+    fn write_to(self, file: File, position: u64, bytes: [u8]) -> usize
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        let n = self.state().change(|mut s| {
+            let i = s.handle(file)?
+            if !s.handles[i].writes { fail Other(9) }
+            if chance_at(s.dice, s.wear.failing_writes) { fail NoSpace }
+            let is_short = bytes.len > 1 && chance_at(s.dice, s.wear.short_writes)
+            let n = if is_short {
+                1 + roll_at(s.dice, bytes.len as u64 - 1) as usize
+            } else {
+                bytes.len
+            }
+            if n > 0 { s.put(s.handles[i].node, position as usize, bytes[..n]) }
+            n
+        })?
+        self.take_time()?
+        n
+    }
+    fn write_synced(self, file: File, parts: [[u8]], position: Option<u64>)
+        needs Io, Alloc
+        fails IoError
+    {
+        var at = position
+        for part in parts {
+            var rest = part
+            while rest.len > 0 {
+                let n = match at {
+                    Some(place) => self.write_to(file, place, rest)?
+                    None => self.write(file, rest)?
+                }
+                if at is Some(place) { at = Some(place + n as u64) }
+                rest = rest[n..]
+            }
+        }
+        self.sync(file)?
+    }
+    fn sync(self, file: File)
+        needs Io, Alloc
+        fails IoError
+    {
+        self.take_time()?
+        let is_kept = self.state().change(|mut s| {
+            let node = s.handles[s.handle(file)?].node
+            s.sync(node)
+        })?
+        if !is_kept { fail Other(5) }
+    }
+    fn allocate(self, file: File, size: u64)
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        self.state().change(|mut s| {
+            let node = s.handles[s.handle(file)?].node
+            if s.nodes[node].seen.len < size as usize { s.change_file(node, Size(size as usize)) }
+        })?
+        self.take_time()?
+    }
+    fn cut(self, file: File, size: u64)
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        self.state().change(|mut s| {
+            let node = s.handles[s.handle(file)?].node
+            s.change_file(node, Size(size as usize))
+        })?
+        self.take_time()?
+    }
+    fn seek(self, file: File, position: u64)
+        fails IoError
+    {
+        self.state().change(|mut s| {
+            let i = s.handle(file)?
+            s.handles[i].at = position as usize
+        })?
+    }
+    fn size(self, file: File) -> u64
+        fails IoError
+    {
+        self.state().peek().nodes[self.node_of(file)?].seen.len as u64
+    }
+    fn info_of(self, file: File) -> Info
+        fails IoError
+    {
+        let n = self.node_of(file)?
+        info(self.state().peek().nodes[n], n)
+    }
+    fn info(self, path: str) -> Info
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        let s = self.state().peek()
+        let n = s.find(path)?.node else { fail NotFound }
+        info(s.nodes[n], n)
+    }
+    fn remove(self, path: str)
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        self.state().change(|mut s| {
+            let found = s.find(path)?
+            let n = found.node else { fail NotFound }
+            if s.nodes[n].is_folder { fail IsADirectory }
+            s.set(found.folder, found.name, None, None)
+        })?
+        self.take_time()?
+    }
+    fn rename(self, from: str, to: str)
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        self.state().change(|mut s| {
+            let (old, new) = (s.find(from)?, s.find(to)?)
+            let n = old.node else { fail NotFound }
+            if old.name == "" || new.name == "" { fail PermissionDenied }
+            if new.node is Some(there) {
+                if there == n { return }
+                let (moves, stays) = (s.nodes[n].is_folder, s.nodes[there].is_folder)
+                if stays && !moves { fail IsADirectory }
+                if moves && !stays { fail NotADirectory }
+                if stays && s.nodes[there].names.len > 0 { fail NotEmpty }
+            }
+            if s.nodes[n].is_folder && s.is_below(n, new.folder) { fail Other(22) }
+            let made = s.set(new.folder, new.name, Some(n), None)
+            s.set(old.folder, old.name, None, Some(made))
+        })?
+        self.take_time()?
+    }
+    fn create_dir(self, path: str)
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        self.state().change(|mut s| {
+            let found = s.find(path)?
+            if found.node is Some(_) { fail AlreadyExists }
+            let n = s.make(true)
+            s.set(found.folder, found.name, Some(n), None)
+        })?
+        self.take_time()?
+    }
+    fn remove_dir(self, path: str)
+        needs Io, Alloc
+        fails IoError
+    {
+        self.begin()?
+        self.state().change(|mut s| {
+            let found = s.find(path)?
+            let n = found.node else { fail NotFound }
+            if !s.nodes[n].is_folder { fail NotADirectory }
+            if s.nodes[n].names.len > 0 { fail NotEmpty }
+            if n == ROOT { fail PermissionDenied }
+            s.set(found.folder, found.name, None, None)
+        })?
+        self.take_time()?
+    }
+    fn entries(self, path: str) -> Vec<DirEntry>
+        needs Io, Alloc
+        fails IoError
+    {
+        self.take_time()?
+        let s = self.state().peek()
+        let n = s.find(path)?.node else { fail NotFound }
+        if !s.nodes[n].is_folder { fail NotADirectory }
+        var found: Vec<DirEntry> = []
+        for (name, node) in s.nodes[n].names {
+            let kind = if s.nodes[node].is_folder { FileKind.Directory } else { Regular }
+            found.push(DirEntry { name: name.clone(), kind })
+        }
+        found.sort_by(|a, b| a.name.cmp(b.name))
+        found
+    }
+}

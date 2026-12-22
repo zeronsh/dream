@@ -25,7 +25,7 @@ Without `--release` it compiles fast; with it, the program runs fast.",
     Run "run" "compile and run a program" "[FILE | DIRECTORY] [ARGS]"
 "Everything after the file is passed to the program, apart from a `--trace` that follows it directly. The exit status is that of the program.\nA panic of a debug build shows the values involved, the calls that led there and their variables.",
     Test "test" "compile and run the `test` blocks" "[FILE | DIRECTORY] [NAME..]"
-"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.",
+"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.\nA test with `sim.each_seed` names the seed that failed; `--seed` runs only that one again, `--seeds` tries more.",
     Check "check" "report errors without generating code" "[FILE | DIRECTORY]"
 "The fastest way to see whether a program is valid.",
     Fix "fix" "apply the suggested fixes to the source files" "[FILE | DIRECTORY]"
@@ -143,6 +143,7 @@ pub struct Options {
     pub trace: Vec<String>,
     pub limit: usize,
     pub says: Option<String>,
+    pub chance: Vec<(&'static str, String)>,
     pub engine: Engine,
     pub cpu: CpuName,
     pub target: Target,
@@ -232,6 +233,8 @@ const MORE_OPTIONS: &str = "more options:
                     which only a wrong `assume` or a bug of the compiler can cause (exit status 102)
   --fast --opt --interp   for `ir`: the debug backend, the optimizer and optimizing backend, or the interpreter
   --run             for `ir`: run the program after building it
+  --seeds=N         for `test`: run every simulated world with N seeds
+  --seed=SEED[:N]   for `test`: run simulated worlds only with this seed, with chance only in the first N decisions
   --no-run          for `test`: only build the program that runs the tests, also for another machine
 ";
 const EXIT_STATUS: &str = "exit status:
@@ -337,6 +340,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         trace: vec![],
         limit: crate::debugger::MOST_LINES,
         says: None,
+        chance: vec![],
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
         cpu: CpuName::BASELINE,
         target: Target::host(),
@@ -403,7 +407,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -412,6 +416,15 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "-O" | "--release" | "--opt" => o.engine = Engine::Optimizing,
             "--debug" | "--fast" => o.engine = Engine::Fast,
             "--interp" => o.engine = Engine::Interpreter,
+            "--seed" | "--seeds" => {
+                let v = value()?.to_string_lossy().into_owned();
+                let is_number = |t: &str| t.parse::<u64>().is_ok();
+                let is_right = is_number(&v) || name == "--seed" && v.split_once(':').is_some_and(|(a, b)| is_number(a) && is_number(b));
+                if !is_right {
+                    return Err(format!("`{name}` needs a number, not `{v}`"));
+                }
+                o.chance.push((if name == "--seed" { "DREAM_SEED" } else { "DREAM_SEEDS" }, v));
+            }
             "--says" => o.says = Some(value()?.to_string_lossy().into_owned()),
             "--trace" | "--limit" => {
                 let v = value()?.to_string_lossy().into_owned();

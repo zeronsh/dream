@@ -1,7 +1,10 @@
-use record.{append_record, encoded_len, read_record, Damage}
+use record.{START_LEN, append_record, append_start, encoded_len, read_record, Damage}
 use std.btree.BTree
 use std.os.{DirEntry, File, Info, IoError, MemFs, Mode}
+use std.path.parent
 use std.rand.Random
+use std.sim
+use std.time.millis
 
 const SEGMENT_LIMIT: usize = 64 * 1024
 
@@ -24,6 +27,8 @@ pub linear struct Store {
     segments: Vec<Segment>
     limit: usize
     torn: bool
+    broken: Option<IoError>
+    next_id: u32
     pub recovered: Vec<Lost>
 }
 
@@ -69,11 +74,44 @@ fn list_segments(folder: str) -> Vec<u32>
 {
     var ids: Vec<u32> = []
     for name in Fs.list(folder)? {
-        if name.ends_with(".tmp") { Fs.remove("{folder}/{name}")? }
+        if name.ends_with(".fresh") { Fs.remove("{folder}/{name}")? }
         if segment_id(name) is Some(id) { ids.push(id) }
     }
     ids.sort()
     ids
+}
+
+fn take_id(mut next: u32) -> u32 {
+    next += 1
+    next - 1
+}
+
+fn read_place(path: str, at: u64, len: usize) -> Vec<u8>
+    needs Alloc, Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    var bytes: Vec<u8> = [0; len]
+    var filled = 0usize
+    while filled < bytes.len {
+        let n = Fs.read_from(file, at + filled as u64, mut bytes[filled..])?
+        if n == 0 { break }
+        filled += n
+    }
+    bytes.truncate(filled)
+    bytes
+}
+
+fn first_segment(folder: str, ids: [u32]) -> u32
+    needs Alloc, Fs
+    fails IoError
+{
+    for id in ids.rev() {
+        let start = read_place(segment_path(folder, id), 0, START_LEN)?
+        if try read_record(start, 0) is Ok((StartsAt(first), _)) { return first }
+    }
+    0
 }
 
 fn read_file(path: str) -> Vec<u8>
@@ -85,18 +123,17 @@ fn read_file(path: str) -> Vec<u8>
     Fs.read_bytes(file)?
 }
 
-fn write_file(path: str, bytes: [u8])
+fn open_log(folder: str, id: u32) -> File
     needs Alloc, Fs
     fails IoError
 {
-    let partial: String = "{path}.tmp"
-    {
-        let file = Fs.create(partial)?
-        defer Fs.close(move file)
-        Fs.write_all(file, bytes)?
-        Fs.sync(file)?
+    let log = Fs.open(segment_path(folder, id), Append)?
+    let kept = try Fs.sync_folder(folder)
+    if kept is Err(e) {
+        Fs.close(move log)
+        fail e
     }
-    Fs.rename(partial, path)?
+    log
 }
 
 struct Loading {
@@ -130,17 +167,22 @@ impl Loading {
                         kept: at as u64,
                         dropped: (bytes.len - at) as u64
                     })
-                    write_file(path, bytes[..at])?
+                    Fs.replace(path, bytes[..at])?
                     break
                 }
             }
-            self.forget(record.key)
             let len = (end - at) as u32
-            if record.value is Some(_) {
-                self.index.insert(record.key.to_string(), Place { segment: id, at: at as u64, len })
-                self.segments[slot].live += len as u64
-            } else {
-                self.index.remove(record.key)
+            match record {
+                Put { key, .. } => {
+                    self.forget(key)
+                    self.index.insert(key.to_string(), Place { segment: id, at: at as u64, len })
+                    self.segments[slot].live += len as u64
+                }
+                Removed(key) => {
+                    self.forget(key)
+                    self.index.remove(key)
+                }
+                StartsAt(_) => self.segments[slot].live += len as u64
             }
             at = end
         }
@@ -154,12 +196,22 @@ impl Store {
         fails StoreError
     {
         if !Fs.exists(folder) { Fs.create_dir(folder)? }
+        let above = parent(folder).or("")
+        Fs.sync_folder(if above == "" { "." } else { above })?
         var loading = Loading { index: BTree.new(), segments: [], recovered: [] }
-        for id in list_segments(folder)? { loading.load(folder, id)? }
+        let ids = list_segments(folder)?
+        let first = first_segment(folder, ids)?
+        for id in ids {
+            if id < first {
+                Fs.remove(segment_path(folder, id))?
+            } else {
+                loading.load(folder, id)?
+            }
+        }
         var Loading { index, segments, recovered } = move loading
         if segments.is_empty() { segments.push(Segment { id: 1, size: 0, live: 0 }) }
         let id = segments[segments.len - 1].id
-        let log = Fs.open(segment_path(folder, id), Append)?
+        let log = open_log(folder, id)?
         Store {
             folder: folder.to_string(),
             log: move log,
@@ -167,6 +219,8 @@ impl Store {
             segments: move segments,
             limit,
             torn: false,
+            broken: None,
+            next_id: id + 1,
             recovered: move recovered
         }
     }
@@ -207,23 +261,11 @@ impl Store {
         fails StoreError
     {
         let Some(place) = self.index.get(key) else { return None }
-        let path = segment_path(self.folder, place.segment)
-        let file = Fs.open(path)?
-        defer Fs.close(move file)
-        Fs.seek(file, place.at)?
-        var bytes: Vec<u8> = [0; place.len as usize]
-        var filled = 0usize
-        while filled < bytes.len {
-            let n = Fs.read(file, mut bytes[filled..])?
-            if n == 0 { break }
-            filled += n
-        }
-        let (record, _) = read_record(bytes[..filled], 0) catch {
+        let bytes =
+            read_place(segment_path(self.folder, place.segment), place.at, place.len as usize)?
+        match try read_record(bytes, 0) {
+            Ok((Put { value, .. }, _)) => Some(value.to_string())
             _ => fail Damaged { segment: place.segment, at: place.at as usize }
-        }
-        match record.value {
-            Some(value) => Some(value.to_string())
-            None => None
         }
     }
 
@@ -248,6 +290,7 @@ impl Store {
         fails StoreError
     {
         if key.len > 4096 { fail KeyTooLong { len: key.len } }
+        if self.broken is Some(e) { fail Io(e) }
         var bytes: Vec<u8> = []
         append_record(mut bytes, key, value)
         let current = self.segments.len - 1
@@ -277,20 +320,21 @@ impl Store {
         }
     }
 
-    pub fn sync(self)
+    pub fn sync(mut self)
         needs Fs
         fails StoreError
     {
-        Fs.sync(self.log)?
+        if self.broken is Some(e) { fail Io(e) }
+        Fs.sync_data(self.log) catch { e => { self.broken = Some(e); fail Io(e) } }
     }
 
     fn start_segment(mut self)
         needs Alloc, Fs
         fails StoreError
     {
-        Fs.sync(self.log)?
-        let id = self.segments[self.segments.len - 1].id + 1
-        let fresh = Fs.open(segment_path(self.folder, id), Append)?
+        self.sync()?
+        let id = take_id(mut self.next_id)
+        let fresh = open_log(self.folder, id)?
         Fs.close(replace(mut self.log, move fresh))
         self.segments.push(Segment { id, size: 0, live: 0 })
         self.torn = false
@@ -300,8 +344,10 @@ impl Store {
         needs Alloc, Fs
         fails StoreError
     {
-        let first = self.segments[self.segments.len - 1].id + 1
-        var id = first
+        self.sync()?
+        self.torn = true
+        let first = self.next_id
+        var id = take_id(mut self.next_id)
         var bytes: Vec<u8> = []
         var index: BTree<String, Place> = BTree.new()
         var segments: Vec<Segment> = []
@@ -309,22 +355,32 @@ impl Store {
             let value = self.get(key)? else { continue }
             let len = encoded_len(key, Some(value))
             if bytes.len > 0 && bytes.len + len > self.limit {
-                write_file(segment_path(self.folder, id), bytes)?
-                segments.push(Segment { id, size: bytes.len as u64, live: bytes.len as u64 })
+                segments.push(self.write_segment(id, bytes)?)
                 bytes.clear()
-                id += 1
+                id = take_id(mut self.next_id)
             }
             index.insert(key.clone(), Place { segment: id, at: bytes.len as u64, len: len as u32 })
             append_record(mut bytes, key, Some(value))
         }
-        write_file(segment_path(self.folder, id), bytes)?
-        segments.push(Segment { id, size: bytes.len as u64, live: bytes.len as u64 })
+        segments.push(self.write_segment(id, bytes)?)
+        id = take_id(mut self.next_id)
+        bytes.clear()
+        append_start(mut bytes, first)
+        segments.push(self.write_segment(id, bytes)?)
         let fresh = Fs.open(segment_path(self.folder, id), Append)?
         Fs.close(replace(mut self.log, move fresh))
-        for old in self.segments { Fs.remove(segment_path(self.folder, old.id))? }
         self.index = move index
-        self.segments = move segments
+        let old = replace(mut self.segments, move segments)
         self.torn = false
+        for segment in old { Fs.remove(segment_path(self.folder, segment.id)) else {} }
+    }
+
+    fn write_segment(self, id: u32, bytes: [u8]) -> Segment
+        needs Alloc, Fs
+        fails IoError
+    {
+        Fs.replace(segment_path(self.folder, id), bytes)?
+        Segment { id, size: bytes.len as u64, live: bytes.len as u64 }
     }
 }
 
@@ -456,7 +512,7 @@ test "a torn record is dropped and the rest is kept" {
     s.put("second", "2")?
     s.close()
     let bytes = read_file("db/00000001.log")?
-    write_file("db/00000001.log", bytes[..bytes.len - 3])?
+    Fs.replace("db/00000001.log", bytes[..bytes.len - 3])?
     {
         let again = Store.open("db")?
         defer again.close()
@@ -520,4 +576,78 @@ test "running out of space at any byte loses nothing that was acknowledged" {
             expect s.get(key)? == value.clone()
         }
     }
+}
+
+struct History {
+    changes: Vec<(String, Option<String>)> = []
+    confirmed: usize = 0
+}
+
+fn state_after(history: History, count: usize) -> BTree<String, String>
+    needs Alloc
+{
+    var state: BTree<String, String> = BTree.new()
+    for (key, value) in history.changes[..count] {
+        match value {
+            Some(v) => { state.insert(key.clone(), v.clone()) }
+            None => { state.remove(key) }
+        }
+    }
+    state
+}
+
+fn holds(s: Store, state: BTree<String, String>) -> bool
+    needs Alloc, Fs
+    fails StoreError
+{
+    if s.len() != state.len { return false }
+    for (key, value) in state.iter() { if s.get(key)? != Some(value.clone()) { return false } }
+    true
+}
+
+fn one_life(mut history: History)
+    needs Alloc, Fs, Rand
+    fails StoreError
+{
+    var s = Store.open("db", limit: 1500)?
+    defer s.close()
+    var kept = history.changes.len
+    while !holds(s, state_after(history, kept))? {
+        expect kept > history.confirmed
+        if kept <= history.confirmed { return }
+        kept -= 1
+    }
+    history.changes.truncate(kept)
+    history.confirmed = min(history.confirmed, kept)
+    for step in 0..40 {
+        let key: String = "k{Rand.below(6)}"
+        let old = s.get(key)?
+        if Rand.chance(0.04) {
+            s.compact()?
+            history.confirmed = history.changes.len
+        } else if Rand.chance(0.3) {
+            history.changes.push((key.clone(), None))
+            s.remove(key)?
+        } else {
+            let value: String = "{Rand.next()}".repeat(Rand.below(30) as usize)
+            history.changes.push((key.clone(), Some(value.clone())))
+            s.put(key, value)?
+        }
+        if Rand.chance(0.4) {
+            s.sync()?
+            history.confirmed = history.changes.len
+        }
+    }
+}
+
+test "what was synced survives when the power fails" {
+    sim.each_seed(1000, |world| {
+        provide Alloc = Arena.new(65536)
+        provide Io = world.tasks()
+        provide Rand = world.random()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        var history = History {}
+        for _ in 0..4 { sim.until_power_fails(disk, millis(40), || one_life(mut history)?)? }
+    })
 }

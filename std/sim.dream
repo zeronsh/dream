@@ -1,0 +1,261 @@
+@trusted
+
+use std.dice.{chance_at, put_dice, roll_at, taken_at}
+use std.fakedisk.{FakeDisk, Wear}
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, size_of,
+    slice_ptr, thread_ptr
+}
+use std.rand.Random
+use std.rt.{c_str, cpu_count, env_block, exit, write_err}
+use std.sys
+use std.task.{Cancelled, TaskIo}
+use std.time.{Duration, Instant, Time, millis, nanos}
+
+const TEST_WORD: usize = 9
+const POOL_WORD: usize = 14
+const TEST_RUNNING: u8 = 1
+const TEST_FAILED: u8 = 3
+const MOST_WORKERS: usize = 16
+const LONGEST_RUN: usize = 30
+const NONE: usize = 0xffff_ffff_ffff_ffff
+
+@sealed
+pub struct World {
+    dice: usize
+    seed: u64
+}
+
+pub struct FakeTime {
+    start: Time = Time { seconds: 1_700_000_000, nanos: 0 }
+}
+
+impl World {
+    pub fn seed(self) -> u64 { self.seed }
+    pub fn roll(self, sides: u64) -> u64
+        requires sides > 0
+        ensures result < sides
+    {
+        roll_at(self.dice, sides)
+    }
+    pub fn chance(self, p: f64) -> bool { chance_at(self.dice, p) }
+    pub fn tasks(self) -> TaskIo { TaskIo.by_chance(self.dice) }
+    pub fn clock(self) -> FakeTime { FakeTime {} }
+    pub fn random(self) -> Random { Random.new(self.seed ^ 0x5bd1_e995_9e37_79b9) }
+    pub fn disk(self, wear: Wear = Wear {}) -> FakeDisk
+        needs Alloc
+    {
+        FakeDisk.driven_by(self.dice, wear)
+    }
+}
+
+impl Clock for FakeTime {
+    fn now(self) -> Instant
+        needs Io
+    {
+        Io.now()
+    }
+    fn time(self) -> Time
+        needs Io
+    {
+        self.start.after(nanos(Io.now().nanos as i64))
+    }
+    fn pause(self, wait: Duration)
+        needs Io
+    {
+        Io.sleep(wait) else {}
+    }
+}
+
+pub fn until_power_fails<T, E>(
+    disk: FakeDisk,
+    within: Duration,
+    body: once fn() -> T fails E
+) -> Option<T>
+    needs Io, Alloc
+    fails E, Cancelled
+{
+    let limit = nanos(1 + roll_at(disk.dice, max(within.nanos, 1) as u64) as i64)
+    let end = Io.now().after(limit)
+    disk.lose_power_at(end)
+    let outcome = try Io.within(limit, body)
+    if Io.now().nanos >= end.nanos {
+        disk.start_again()
+        return None
+    }
+    disk.stay_on()
+    outcome?
+}
+
+struct Board {
+    next: usize = 0
+    first_bad: usize = NONE
+    running: [usize; 16] = [NONE; 16]
+    status: [u8; 16] = [0; 16]
+    dice: [[u64; 8]; 16] = [[0; 8]; 16]
+}
+
+struct Run {
+    seed: u64
+    calm_after: u64 = u64.MAX
+}
+
+fn setting(name: str) -> Option<str> {
+    let block = env_block()
+    var i = 0usize
+    while block.add(i).load() != 0 {
+        if c_str(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
+        i += 1
+    }
+    None
+}
+
+fn wanted_run() -> Option<Run> {
+    let text = setting("DREAM_SEED=")?
+    let Some((seed, calm)) = text.split_once(":") else { return Some(Run { seed: text.to_u64()? }) }
+    Some(Run { seed: seed.to_u64()?, calm_after: calm.to_u64()? })
+}
+
+fn attempt<E>(at: usize, run: Run, body: fn(World) fails E) {
+    put_dice(at, run.seed, run.calm_after)
+    if try body(World { dice: at, seed: run.seed }) is Err(_) {
+        fail_test("the run ended with an error that nobody handled\n")
+    }
+}
+
+fn fail_test(text: str) {
+    write_err(text)
+    let status = thread_ptr().add(TEST_WORD).load()
+    if status == 0 { panic("a simulated run failed") }
+    int_to_ptr<u8>(status).store(TEST_FAILED)
+}
+
+fn silence() {
+    let name = [b'/', b'd', b'e', b'v', b'/', b'n', b'u', b'l', b'l', 0]
+    let file = sys.open(slice_ptr(name).address(), 2, 2, 2, 0)
+    if file < 0 { return }
+    sys.become(file as usize, 1)
+    sys.become(file as usize, 2)
+}
+
+fn begin_child(board: ptr<Board>, worker: usize) -> usize {
+    let status = addr_of(board.place().status[worker])
+    status.store(TEST_RUNNING)
+    thread_ptr().add(TEST_WORD).store(status.address())
+    thread_ptr().add(POOL_WORD).store(0)
+    addr_of(board.place().dice[worker]).address()
+}
+
+fn look_for_bad<E>(
+    board: ptr<Board>,
+    worker: usize,
+    count: usize,
+    body: fn(World) fails E
+) -> never {
+    silence()
+    let dice = begin_child(board, worker)
+    loop {
+        let i = atomic_add(addr_of(board.place().next), 1usize)
+        if i >= count || i > atomic_load(addr_of(board.place().first_bad)) { exit(0) }
+        atomic_store(addr_of(board.place().running[worker]), i)
+        sys.alarm(LONGEST_RUN)
+        attempt(dice, Run { seed: i as u64 }, body)
+        atomic_store(addr_of(board.place().running[worker]), NONE)
+        if board.peek().status[worker] == TEST_FAILED {
+            note_bad(board, i)
+            exit(0)
+        }
+    }
+}
+
+fn note_bad(board: ptr<Board>, i: usize) {
+    let first = addr_of(board.place().first_bad)
+    loop {
+        let before = atomic_load(first)
+        if i >= before || atomic_cas(first, before, i).1 { return }
+    }
+}
+
+fn wait_for(child: isize) -> i32 {
+    var code = 0i32
+    while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == -4 {}
+    code
+}
+
+fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E) -> bool {
+    let child = sys.fork()
+    if child == 0 {
+        if quietly { silence() }
+        let dice = begin_child(board, 0)
+        sys.alarm(LONGEST_RUN)
+        attempt(dice, run, body)
+        exit(if board.peek().status[0] == TEST_FAILED { 1 } else { 0 })
+    }
+    if child < 0 { return false }
+    let code = wait_for(child)
+    if code & 127 == 14 && !quietly {
+        write_err("the run took longer than {LONGEST_RUN} seconds\n")
+    }
+    code != 0
+}
+
+fn calmest<E>(board: ptr<Board>, seed: u64, body: fn(World) fails E) -> u64 {
+    if !is_bad(board, Run { seed }, true, body) { return u64.MAX }
+    var (low, high) = (0u64, taken_at(addr_of(board.place().dice[0]).address()))
+    if !is_bad(board, Run { seed, calm_after: high }, true, body) { return u64.MAX }
+    while low < high {
+        let middle = low + (high - low) / 2
+        if is_bad(board, Run { seed, calm_after: middle }, true, body) {
+            high = middle
+        } else {
+            low = middle + 1
+        }
+    }
+    high
+}
+
+fn one_after_the_other<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) {
+    let status = thread_ptr().add(TEST_WORD).load()
+    for i in 0..count {
+        attempt(addr_of(board.place().dice[0]).address(), Run { seed: i as u64 }, body)
+        if status != 0 && int_to_ptr<u8>(status).load() == TEST_FAILED {
+            write_err("seed {i} of {count} fails\n")
+            return
+        }
+    }
+}
+
+pub fn each_seed<E>(count: usize, body: fn(World) fails E)
+    needs Alloc
+{
+    let board = int_to_ptr<Board>(sys.map_shared(size_of<Board>()) as usize)
+    board.store(Board {})
+    if wanted_run() is Some(run) {
+        attempt(addr_of(board.place().dice[0]).address(), run, body)
+        return
+    }
+    let count = if setting("DREAM_SEEDS=") is Some(n) { n.to_u64().or(0) as usize } else { count }
+    let workers = min(min(cpu_count(), count), MOST_WORKERS)
+    var children = [0isize; 16]
+    for w in 0..workers {
+        children[w] = sys.fork()
+        if children[w] == 0 { look_for_bad(board, w, count, body) }
+        if children[w] < 0 && w == 0 { return one_after_the_other(board, count, body) }
+    }
+    for w in 0..workers {
+        if children[w] < 0 { continue }
+        if wait_for(children[w]) != 0 { note_bad(board, board.peek().running[w]) }
+    }
+    let first = board.peek().first_bad
+    if first == NONE { return }
+    let calm = calmest(board, first as u64, body)
+    let name: str = if calm == u64.MAX { "{first}" } else { "{first}:{calm}" }
+    write_err("seed {first} of {count} fails; `dream test --seed {name} ..` runs it again")
+    write_err(
+        if calm == u64.MAX { ":\n" } else { ", with chance only in its first {calm} decisions:\n" }
+    )
+    if !is_bad(board, Run { seed: first as u64, calm_after: calm }, false, body) {
+        write_err("it does not fail when it runs alone: something outside of the simulated world decides\n")
+    }
+    fail_test("")
+}

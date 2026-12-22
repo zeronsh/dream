@@ -1,0 +1,41 @@
+use std.fakedisk.FakeDisk
+use std.sim
+
+fn files_from_an_inner_arena(disk: FakeDisk)
+    needs Io, Alloc
+{
+    provide Alloc = Arena.new(4096)
+    provide Fs = disk.files()
+    Fs.write_text("a", "text") else {}
+}
+
+fn restart_in_an_inner_arena(disk: FakeDisk)
+    needs Io
+{
+    provide Alloc = Arena.new(4096)
+    disk.start_again()
+}
+
+fn main()
+    needs Alloc
+{
+    var kept: Option<FakeDisk> = None
+    sim.each_seed(1, |world| {
+        provide Io = world.tasks()
+        provide Alloc = Arena.new(4096)
+        kept = Some(world.disk())
+    })
+    let is_kept = if kept is Some(disk) { disk.is_off() } else { false }
+    sim.each_seed(1, |world| {
+        provide Io = world.tasks()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        let name = {
+            provide Alloc = Arena.new(4096)
+            Fs.read_text("a") else { "" }
+        }
+        disk.start_again()
+        assert(Fs.exists(name) == is_kept)
+        [1, 2].par_each(|_| { disk.start_again() })
+    })
+}

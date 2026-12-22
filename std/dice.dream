@@ -1,0 +1,57 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of}
+use std.rand.Random
+
+struct State {
+    random: Random
+    taken: u64 = 0
+    calm_after: u64
+}
+
+fn state_at(at: usize) -> ptr<State> { int_to_ptr<State>(at) }
+
+@internal
+pub fn put_dice(at: usize, seed: u64, calm_after: u64) {
+    state_at(at).store(State { random: Random.new(seed), calm_after })
+}
+
+@internal
+pub fn taken_at(at: usize) -> u64 { state_at(at).peek().taken }
+
+fn next_at(at: usize) -> u64 {
+    let s = state_at(at)
+    if s.peek().taken >= s.peek().calm_after { return 0 }
+    addr_of(s.place().taken).store(s.peek().taken + 1)
+    addr_of(s.place().random).change(|mut r| r.next())
+}
+
+@internal
+pub fn roll_at(at: usize, sides: u64) -> u64
+    requires sides > 0
+    ensures result < sides
+{
+    let number = next_at(at)
+    number % sides
+}
+
+@internal
+pub fn chance_at(at: usize, p: f64) -> bool {
+    if p <= 0.0 { return false }
+    let number = next_at(at)
+    number != 0 && (number >> 11) as f64 * 1.1102230246251565e-16 < p
+}
+
+test "the same seed gives the same numbers until it is calm" {
+    var room = [[0u64; 8]; 2]
+    let one = addr_of_mut(mut room).address()
+    let two = one + size_of<[u64; 8]>()
+    put_dice(one, 7, 3)
+    put_dice(two, 7, u64.MAX)
+    for i in 0..100 {
+        let (a, b) = (roll_at(one, 1 << 60), roll_at(two, 1 << 60))
+        expect if i < 3 { a == b } else { a == 0 && b > 0 }
+    }
+    expect taken_at(one) == 3 && taken_at(two) == 100
+    expect !chance_at(one, 1.0) && chance_at(two, 1.0) && !chance_at(two, 0.0)
+}
