@@ -2,6 +2,7 @@ use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::build::Builder;
 use dream_ir::*;
 use std::cell::Cell;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 const STEPS: u32 = 64;
@@ -460,10 +461,10 @@ impl Lower for Builder<'_> {
         };
         if lanes < 16 {
             let to = lane(8 / lanes).vec(lanes);
-            return if self.f.ty(truth) == to {
-                truth
-            } else {
-                self.cast(CastOp::Trunc, to, truth)
+            return match self.f.ty(truth).scalar_bytes().cmp(&to.scalar_bytes()) {
+                Ordering::Less => self.cast(CastOp::Sext, to, truth),
+                Ordering::Equal => truth,
+                Ordering::Greater => self.cast(CastOp::Trunc, to, truth),
             };
         }
         let pairs = self.cast(CastOp::Bitcast, Type::I16.vec(8), truth);

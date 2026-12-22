@@ -1297,6 +1297,15 @@ fn walks_over_the_bits_of_a_mask() {
         ("f32x4", 4, ""),
         ("i64x2", 2, "cmp.ne v4, v5"),
         ("i8x8", 8, "cmp.eq v4, v5"),
+        ("i8x2", 2, "cmp.ule v4, v5"),
+        ("i8x2", 2, ""),
+        ("i8x4", 4, "cmp.sgt v4, v5"),
+        ("i8x4", 4, ""),
+        ("i16x2", 2, "cmp.eq v4, v5"),
+        ("i16x2", 2, ""),
+        ("i16x4", 4, "cmp.ult v4, v5"),
+        ("i32x2", 2, "cmp.ne v4, v5"),
+        ("f32x2", 2, ""),
     ];
     for (ty, lanes, cmp) in masks {
         let all = (1u32 << lanes) - 1;
@@ -1534,6 +1543,23 @@ fn shuffles_of_shuffles() {
             agrees(&format!(
                 "func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{vector} v0 + 0 align 1\n  v2 = load.{vector} v0 + 16 align 1\n  v3 = load.{vector} v0 + 32 align 1\n  v4 = shuffle v1, v2, x{p}\n  v6 = shuffle v3, v2, x{q}\n  v5 = shuffle {from}, x{s}\n  v7 = shuffle {last}, v3, x{t}\n  store v7, v0 + 64 align 1\n{used}  v90 = iconst.i64 0\n  ret v90\n}}\n"
             ));
+        }
+    }
+}
+
+#[test]
+fn switches_on_loaded_keys_look_at_every_bit() {
+    for (ty, bytes, keys) in [("i8", 1, [0i64, 3, -1, 100]), ("i16", 2, [0, 3, -1, 256]), ("i32", 4, [0, 3, -1, 1 << 16]), ("i64", 8, [0, 3, -1, 1 << 32]), ("i64", 8, [5, 1 << 40, i64::MIN, i64::MAX])] {
+        for dense in [false, true] {
+            let cases: Vec<String> = if dense { (0..12).map(|k| format!("{k}: b{}", 1 + k % 3)).collect() } else { vec!["0: b1".into(), "3: b2".into(), "5: b3".into()] };
+            for key in keys.into_iter().flat_map(|k| [k, k ^ 1 << (bytes * 8 - 1), k ^ 1 << (bytes * 4)]) {
+                let key = key << (64 - bytes * 8) >> (64 - bytes * 8);
+                let text = format!(
+                    "func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = iconst.{ty} {key}\n  store v1, v0 + {bytes} align {bytes}\n  jump b5\nb5:\n  v2 = load.{ty} v0 + {bytes} align {bytes}\n  switch v2 [{}, else b4]\nb1:\n  v3 = iconst.i64 1\n  ret v3\nb2:\n  v4 = iconst.i64 2\n  ret v4\nb3:\n  v5 = iconst.i64 3\n  ret v5\nb4:\n  v6 = iconst.i64 4\n  ret v6\n}}\n",
+                    cases.join(", ")
+                );
+                agrees(&text);
+            }
         }
     }
 }
