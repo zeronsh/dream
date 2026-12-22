@@ -1,7 +1,7 @@
 use super::Grow;
 use super::expr::{node, std};
 use super::scope::{Bind, Frame, State};
-use crate::helpers::{WRITTEN, known};
+use crate::helpers::{MADE, WRITTEN, known};
 use crate::model::tree::*;
 
 impl Grow {
@@ -26,8 +26,12 @@ impl Grow {
             self.p.helpers.push(lawful);
         }
         if self.d.chance(20) {
-            let vectors = known() + self.d.below(1 << 30);
+            let vectors = known() + self.d.below(MADE);
             self.p.helpers.push(vectors);
+        }
+        if self.d.chance(20) {
+            let grid = known() + MADE + self.d.below(MADE);
+            self.p.helpers.push(grid);
         }
         for t in 0..self.d.below(3) {
             self.trait_def(t);

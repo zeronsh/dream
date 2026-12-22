@@ -43,6 +43,8 @@ fn heap_order(xs: &[i128], at: usize, upto: i128, count: &mut i128, log: &mut Ve
 static HELPERS: LazyLock<Vec<Helper>> = LazyLock::new(|| written().into_iter().chain(crate::laws::helpers()).collect());
 pub static WRITTEN: LazyLock<usize> = LazyLock::new(|| written().len());
 
+pub const MADE: usize = 1 << 30;
+
 pub enum Found {
     Known(&'static Helper),
     Made(Box<Helper>),
@@ -59,7 +61,8 @@ impl std::ops::Deref for Found {
 pub fn helper(h: usize) -> Found {
     match HELPERS.get(h) {
         Some(h) => Found::Known(h),
-        None => Found::Made(Box::new(crate::vectors::helper((h - HELPERS.len()) as u64))),
+        None if h - HELPERS.len() < MADE => Found::Made(Box::new(crate::vectors::helper((h - HELPERS.len()) as u64))),
+        None => Found::Made(Box::new(crate::grids::helper((h - HELPERS.len() - MADE) as u64))),
     }
 }
 pub fn known() -> usize {

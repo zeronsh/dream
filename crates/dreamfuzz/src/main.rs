@@ -18,6 +18,7 @@ mod pipeline;
 mod reduce;
 mod system;
 mod vectors;
+mod grids;
 
 use behaviour::{Behaviour, End};
 use campaign::Plan;
