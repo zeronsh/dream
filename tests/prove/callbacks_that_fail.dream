@@ -1,0 +1,58 @@
+struct Stop
+
+struct Pair {
+    a: usize
+    b: usize
+    invariant a == b
+}
+
+fn through(mut p: Pair, xs: [usize], next: fn(move usize) -> usize) {
+    p.a = 9
+    for x in xs.iter().map(next) { p.b = x }
+    p.a = 1
+    p.b = 1
+}
+fn passed(mut p: Pair, xs: [usize], next: fn(move usize) -> usize) {
+    p.a = 9
+    let n = xs.iter().map(next).count()
+    p.a = 1
+    p.b = 1
+}
+fn within(mut p: Pair, next: fn(usize) -> usize) {
+    p.a = 9
+    let g = |x: usize| next(x) + 1
+    let n = g(3)
+    p.a = 1
+    p.b = 1
+}
+fn harmless(mut p: Pair, next: fn(usize) -> usize) {
+    p.a = 9
+    let g = |x: usize| x + 1
+    let n = g(3)
+    p.a = 1
+    p.b = 1
+    p.a = next(5)
+    p.b = p.a
+}
+fn declared(mut p: Pair, next: fn(usize) -> usize fails Stop) {
+    p.a = 9
+    let n = next(3) else { 1 }
+    p.a = n
+    p.b = n
+}
+fn stepped(mut p: Pair, move items: Iter<usize>) {
+    for x in move items {
+        p.a = x
+        p.b = x
+    }
+    p.a = 4
+    for x in 0..3usize { p.b = x }
+    p.b = 4
+}
+fn stepped_while_broken(mut p: Pair, move items: Iter<usize>) {
+    p.a = 4
+    for x in move items { p.b = x }
+    p.b = 4
+}
+
+fn main() {}

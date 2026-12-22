@@ -547,6 +547,13 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.at = at;
     }
 
+    fn leaves_by_a_callback(&mut self, e: ExprId) {
+        let left = Failing { at: self.at, env: self.fr.env.clone() };
+        let leaving = std::mem::replace(&mut self.leaving, self.fr.body.exprs[e].span);
+        self.propagate(left);
+        self.leaving = leaving;
+    }
+
     fn leave(&mut self, value: T) {
         let b = self.fr.body;
         if let Some(c) = self.closures.last() {
@@ -1615,6 +1622,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         if failable {
             self.fail_at = Some(Failing { at: self.at, env: if self.guarded { self.fr.env.clone() } else { vec![] } });
         }
+        if self.guarded && self.o.sh.fails_unseen(self.fr.def, b, e) {
+            self.leaves_by_a_callback(e);
+        }
         if ty == Ty::NEVER {
             self.dead = true;
             return JUNK;
@@ -2154,6 +2164,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                     None => {
                         done = Some(self.exit(&cells, JUNK));
                         let (_, it, _, _, given) = iter.as_ref().unwrap();
+                        if self.guarded && self.o.sh.fails_unseen(self.fr.def, b, e) {
+                            self.leaves_by_a_callback(e);
+                        }
                         if let (true, IterSource::Next { .. }) = (self.guarded, source) {
                             let v = match place {
                                 Some(p) => self.o.read(&self.fr, p),

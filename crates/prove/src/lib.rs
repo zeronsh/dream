@@ -16,6 +16,7 @@ pub mod show;
 pub mod smt;
 mod spec;
 pub mod term;
+mod unseen;
 #[cfg(test)]
 mod testing;
 mod valid;
