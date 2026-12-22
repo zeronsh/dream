@@ -543,10 +543,6 @@ impl<'a> Checker<'a> {
     }
     fn only_reads(&mut self, op: &Operand, slot: usize) -> bool {
         if let Some(item) = self.item_of(op.ty) {
-            let bounds = self.sig.map_or(&[][..], |s| &s.generics.bounds);
-            if matches!(item.kind(), TyKind::Param(..)) && dream_sema::resolve::is_copy_in(self.p, bounds, item) {
-                return true;
-            }
             return self.props(item) & (props::O | props::SHARED_OWNERS) == 0;
         }
         let k = self.props(op.ty);

@@ -4,11 +4,22 @@ fn labels<T: Copy + Debug>(one: T, words: [String]) -> Vec<String>
     words.iter().map(|w| one).map(|x| "{x:?}".to_string()).collect()
 }
 
+fn lengths<T: Copy + Debug>(one: T, words: [String]) -> Vec<Vec<usize>>
+    needs Alloc
+{
+    words
+        .iter()
+        .map(|w| (one, w.len))
+        .filter(|p| p.1 > 0)
+        .map(|p| [p.1, "{p.0:?}".len].to_vec())
+        .collect()
+}
+
 fn main()
     needs Alloc, Out
 {
     let words = ["a".to_string(), "b".to_string()]
     let made = labels(7u8, words)
     let same = labels(words[0].as_str(), words)
-    Out.println("{made:?} {same:?}")
+    Out.println("{made:?} {same:?} {lengths(7u8, words):?}")
 }
