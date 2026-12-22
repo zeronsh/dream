@@ -35,7 +35,7 @@ impl Grow {
         }
         let number = |g: &mut Self| if g.d.chance(30) { g.float_ty() } else { g.int_ty() };
         let (ty, second) = (number(self), number(self));
-        let len = self.d.pick(&[3, 5, 8, 9, 16, 17, 31, 33, 48, 64, 70]);
+        let len = self.d.pick(&[3, 5, 8, 9, 16, 17, 31, 33, 48, 64, 70, 100, 300, 513]);
         let mut lanes = Lanes { ty: ty.clone(), len, lists: vec![], others: vec![] };
         for _ in 0..self.d.between(1, 3) {
             lanes.lists.push(self.filled(&ty, len, out));
@@ -178,14 +178,20 @@ impl Grow {
         let op = if floats { self.d.pick(&[BinOp::Add, BinOp::Mul, BinOp::Sub]) } else { self.d.pick(&[BinOp::WrapAdd, BinOp::Xor, BinOp::WrapMul, BinOp::Or, BinOp::And]) };
         let len = std(Std::Len, &Ty::USIZE, vec![Arg::Read(local(&ty.clone().vec(), target))]);
         let end = if self.d.chance(50) { len } else { number(x.len) };
-        let kind = self.d.below(8);
+        let kind = self.d.below(12);
         let mut total = None;
-        if kind == 1 || kind == 2 {
-            let sum = if kind == 1 { ty.clone() } else { second.clone() };
+        if matches!(kind, 1 | 2 | 8 | 11) {
+            let sum = if kind == 2 { second.clone() } else { ty.clone() };
             let l = self.declare(&sum, Bind::Var, vec![]);
             let zero = if sum.floats() { Kind::Float(0) } else { Kind::Int(0, true) };
             out.push(Stmt::Let { pat: Pat::Bind(l), ty: None, init: node(&sum, zero), mutable: true, otherwise: None });
             total = Some((l, sum));
+        }
+        let mut place = None;
+        if kind == 8 || kind == 9 {
+            let l = self.declare(&Ty::USIZE, Bind::Var, vec![]);
+            out.push(Stmt::Let { pat: Pat::Bind(l), ty: None, init: node(&Ty::USIZE, Kind::Int(x.len as i128, true)), mutable: true, otherwise: None });
+            place = Some(l);
         }
         let i = self.hidden(&Ty::USIZE);
         let at = local(&Ty::USIZE, i);
@@ -229,6 +235,47 @@ impl Grow {
                 let value = self.lane(x, &at, 1);
                 (0, number(x.len.div_ceil(every)), assign(element(&ty, target, place), Some(op), value))
             }
+            8 => {
+                let (l, best) = total.clone().expect("the best one");
+                let value = self.lane(x, &at, 1);
+                let seen = self.hidden(&best);
+                let c = binary(self.d.pick(&[BinOp::Lt, BinOp::Gt, BinOp::Ge]), &Ty::Bool, local(&best, seen), local(&best, l));
+                let steps = vec![assign(local(&best, l), None, local(&best, seen)), assign(local(&Ty::USIZE, place.expect("where it is")), None, at.clone())];
+                let turn = Stmt::Expr(node(&Ty::Unit, Kind::If(Box::new(c), Block { stmts: steps, tail: None }, None)));
+                let bind = Stmt::Let { pat: Pat::Bind(seen), ty: Some(best.clone()), init: value, mutable: false, otherwise: None };
+                (0, end, Stmt::Expr(node(&Ty::Unit, Kind::Block(Block { stmts: vec![bind, turn], tail: None }))))
+            }
+            9 => {
+                let c = self.lane_condition(x, &at);
+                let found = assign(local(&Ty::USIZE, place.expect("where it is")), None, at.clone());
+                (0, end, Stmt::Expr(node(&Ty::Unit, Kind::If(Box::new(c), Block { stmts: vec![found, Stmt::Break(None)], tail: None }, None))))
+            }
+            10 => {
+                let side = x.len.isqrt().min(16);
+                let (j, k) = (self.hidden(&Ty::USIZE), self.hidden(&Ty::USIZE));
+                let cell = |list: usize, row: &Expr, column: usize| {
+                    let start = binary(BinOp::Mul, &Ty::USIZE, row.clone(), number(side));
+                    element(&ty, list, binary(BinOp::Add, &Ty::USIZE, start, local(&Ty::USIZE, column)))
+                };
+                let (left, right) = (self.d.pick(&x.lists), self.d.pick(&x.lists));
+                let inner = local(&Ty::USIZE, k);
+                let product = binary(if floats { BinOp::Mul } else { BinOp::WrapMul }, &ty, cell(left, &at, k), cell(right, &inner, j));
+                let step = assign(cell(target, &at, j), Some(op), product);
+                let (outer, within) = if self.d.chance(50) { (j, k) } else { (k, j) };
+                let turns = |l: usize, inside: Stmt| {
+                    let over = Over::Range(node(&Ty::USIZE, Kind::Int(0, true)), number(side), false);
+                    Stmt::For { pat: Pat::Bind(l), over, body: Block { stmts: vec![inside], tail: None }, label: None }
+                };
+                (0, number(side), turns(outer, turns(within, step)))
+            }
+            11 => {
+                let (l, sum) = total.clone().expect("a sum");
+                let value = self.lane(x, &at, 1);
+                let by = self.lane_constant(&sum);
+                let (times, plus) = if floats { (BinOp::Mul, BinOp::Add) } else { (BinOp::WrapMul, self.d.pick(&[BinOp::WrapAdd, BinOp::Xor])) };
+                let grown = binary(times, &sum, local(&sum, l), by);
+                (0, end, assign(local(&sum, l), None, binary(plus, &sum, grown, value)))
+            }
             _ => {
                 let rows = self.d.between(2, 4).min(x.len);
                 let row = x.len / rows;
@@ -243,6 +290,9 @@ impl Grow {
         };
         let over = Over::Range(node(&Ty::USIZE, Kind::Int(from as i128, true)), end, false);
         out.push(Stmt::For { pat: Pat::Bind(i), over, body: Block { stmts: vec![inner], tail: None }, label: None });
+        if let Some(l) = place {
+            out.push(Stmt::Print(vec![Piece::Lit("place ".into()), Piece::Show(local(&Ty::USIZE, l), Spec::Plain)]));
+        }
         if let Some((l, sum)) = total {
             let e = local(&sum, l);
             let e = if sum.floats() { super::bits(e) } else { e };

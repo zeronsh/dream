@@ -11,6 +11,7 @@ mod interpret;
 #[cfg_attr(not(target_os = "linux"), path = "elsewhere.rs")]
 mod isolate;
 mod judge;
+mod laws;
 mod library;
 mod model;
 mod pipeline;

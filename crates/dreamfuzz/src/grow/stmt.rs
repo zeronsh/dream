@@ -592,13 +592,24 @@ impl Grow {
         tys.extend(self.p.helpers.iter().map(|h| (HELPERS[*h].ret)()));
         let ty = self.d.maybe(&tys)?;
         let e = self.call(&ty, false, d.min(2))?;
+        Some(self.kept(e))
+    }
+
+    pub fn helped(&mut self, h: usize) -> Option<Stmt> {
+        let ty = (HELPERS[h].ret)();
+        let e = self.invoke((Callee::Helper(h), (HELPERS[h].params)(), ty.clone(), None), &ty, false, 1)?;
+        Some(self.kept(e))
+    }
+
+    fn kept(&mut self, e: Expr) -> Stmt {
+        let ty = e.ty.clone();
         if ty == Ty::Unit {
-            return Some(Stmt::Expr(e));
+            return Stmt::Expr(e);
         }
         let origins = if self.p.views(&ty) { self.origins(&e) } else { vec![] };
         let mutable = self.d.chance(40);
         let l = self.declare(&ty, if mutable { Bind::Var } else { Bind::Let }, origins);
-        Some(Stmt::Let { pat: Pat::Bind(l), ty: None, init: e, mutable, otherwise: None })
+        Stmt::Let { pat: Pat::Bind(l), ty: None, init: e, mutable, otherwise: None }
     }
 
     pub fn digest(&mut self, out: &mut Vec<Stmt>) {

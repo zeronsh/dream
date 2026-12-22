@@ -1,7 +1,7 @@
 use super::Grow;
 use super::expr::{node, std};
 use super::scope::{Bind, Frame, State};
-use crate::helpers::HELPERS;
+use crate::helpers::{HELPERS, WRITTEN};
 use crate::model::tree::*;
 
 impl Grow {
@@ -16,10 +16,14 @@ impl Grow {
         for _ in 0..self.d.below(3) {
             self.const_def();
         }
-        for (h, _) in HELPERS.iter().enumerate() {
+        for h in 0..*WRITTEN {
             if self.d.chance(14) {
                 self.p.helpers.push(h);
             }
+        }
+        if self.d.chance(16) {
+            let lawful = self.d.between(*WRITTEN, HELPERS.len() - 1);
+            self.p.helpers.push(lawful);
         }
         for t in 0..self.d.below(3) {
             self.trait_def(t);
@@ -400,6 +404,17 @@ impl Grow {
                     g.visit(f, &mut stmts);
                 }
                 g.stmts(&mut stmts, 1, 3);
+            }
+            for h in g.p.helpers.clone() {
+                if g.d.chance(70) {
+                    g.f.budget += 10;
+                    stmts.extend(g.helped(h));
+                }
+            }
+            if g.d.chance(30) {
+                g.f.budget += 20;
+                let last = g.kernel(&mut stmts);
+                stmts.extend(last);
             }
             g.digest(&mut stmts);
             Block { stmts, tail: None }
