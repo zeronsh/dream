@@ -97,8 +97,10 @@ fn assumptions_count_once_they_are_accepted() {
 #[test]
 fn a_release_build_proves_only_what_changed() {
     let dir = fresh("proofs");
+    let unchanged: String = (0..60).map(|k| format!("fn sum_{k}(xs: [u32]) -> u32 {{\n    var s = {k}u32\n    for i in 0..xs.len {{ s = s ^ xs[i] }}\n    s\n}}\n")).collect();
+    let used: Vec<String> = (0..60).map(|k| format!("sum_{k}(xs)")).collect();
     let checks = |bound: u32| {
-        std::fs::write(dir.join("main.dream"), format!("fn main()\n    needs Out\n{{\n    let xs = [1, 2, {bound}]\n    for i in 0..xs.len {{ Out.println(\"{{xs[i]}}\") }}\n}}\n")).unwrap();
+        std::fs::write(dir.join("main.dream"), format!("{unchanged}fn all(xs: [u32]) -> u32 {{ {} }}\nfn main()\n    needs Out\n{{\n    let xs = [1, 2, {bound}]\n    for i in 0..xs.len {{ Out.println(\"{{xs[i]}} {{all(xs)}}\") }}\n}}\n", used.join(" ^ "))).unwrap();
         let o = dream(&dir, &["build", "main.dream", "--release", "--time", "-o", "program"]);
         let report = String::from_utf8_lossy(&o.stderr).into_owned();
         assert!(o.status.success(), "{report}");
@@ -108,7 +110,7 @@ fn a_release_build_proves_only_what_changed() {
     };
     let first = checks(3);
     let second = checks(4);
-    assert!(first > 50 && second < 10, "{first} then {second}");
+    assert!(first > 50 && (1..10).contains(&second), "{first} then {second}");
 }
 
 #[test]
