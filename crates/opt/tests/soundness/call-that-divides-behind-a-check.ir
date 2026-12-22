@@ -1,0 +1,37 @@
+func @share(v0: i64) -> i64 noinline {
+b0:
+  v1 = iconst.i64 1000
+  v2 = udiv v1, v0
+  ret v2
+}
+
+func @sum(v0: ptr readonly nonnull, v1: i64, v2: i64) -> i64 noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v3)
+b1(v5: i64, v6: i64):
+  v7 = cmp.ult v5, v2
+  check.bounds v7
+  jump b2
+b2:
+  v8 = call @share(v2)
+  v9 = addr v0 + v5 * 8 + 0
+  v10 = load.i64 v9 + 0 align 8
+  v11 = mul v10, v8
+  v12 = add v6, v11
+  v13 = add v5, v4
+  v14 = cmp.ult v13, v1
+  br v14, b1(v13, v12), b3(v12)
+b3(v15: i64):
+  ret v15
+}
+
+func @main(v0: ptr nonnull deref 256) -> i64 export {
+b0:
+  v1 = iconst.i64 9
+  v2 = iconst.i64 0
+  v3 = blackbox v2
+  v4 = call @sum(v0, v1, v3)
+  ret v4
+}

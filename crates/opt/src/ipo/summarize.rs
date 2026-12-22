@@ -75,7 +75,7 @@ fn all_loops_end(f: &Function) -> bool {
 fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summary) -> Summary {
     let (f, cx) = (&body.f, body.cx);
     let captures = (0..f.sig.params.len() as u32).fold(0u64, |m, k| if ptrs.is_captured(Root::Param(k)) { m | 1u64.checked_shl(k).unwrap_or(0) } else { m });
-    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, fails: Codes::default(), diverges, returns: false, removable: false };
+    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, fails: Codes::default(), diverges, returns: false, removable: false, harmless: true };
     let call = |s: &mut Summary, c: Callee, args: dream_base::List<Value>| {
         let Callee::Func(g) = c else {
             let returns = s.returns;
@@ -95,10 +95,18 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summ
         s.io |= t.io;
         s.fails = s.fails.union(t.fails);
         s.diverges |= t.diverges;
+        s.harmless &= t.harmless;
     };
+    let divides = |x: BinOp, by: Value| x.is_div() && !f.as_iconst(by).is_some_and(|k| k != 0 && (k != -1 || matches!(x, BinOp::UDiv | BinOp::URem)));
     for &b in &cfg.rpo {
         for &i in &f.blocks[b].insts {
             let op = f.insts[i].op;
+            s.harmless &= match op {
+                Inst::Bin(x, _, by) => !divides(x, by),
+                Inst::Load(ty, p, off, _) => ptrs.dereferenceable(f, p, off as i64, ty.bytes() as u64),
+                Inst::MaskLoad(..) | Inst::MemEq(..) | Inst::MemCmp(..) | Inst::Assume(_) | Inst::Valid(..) => false,
+                _ => true,
+            };
             match op {
                 Inst::Load(_, p, _, m) if !m.has(Mem::VOLATILE) => s.reads = s.reads.union(touch(ptrs, p, false)),
                 Inst::Store(_, p, _, m) if !m.has(Mem::VOLATILE) => s.writes = s.writes.union(touch(ptrs, p, true)),
@@ -131,10 +139,12 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summ
                 s.returns = true;
             }
             Term::Trap(c) => s.fails = s.fails.union(Codes::of(c)),
+            Term::Unreachable => s.harmless = false,
             _ => {}
         }
     }
     s.removable = !s.io && !s.fails.some() && !s.diverges && s.returns && s.writes == Touch::Nothing;
+    s.harmless &= !s.io && s.returns && s.writes == Touch::Nothing;
     s
 }
 

@@ -276,7 +276,7 @@ fn hoist_from(ptrs: &Pointers, f: &mut Function, n: &mut Nest, l: LoopId) -> boo
                     false
                 } else if reads {
                     first && steady(&mut written)
-                } else { s.removable && each_turn || first || fails_alike };
+                } else { s.harmless && (s.removable && each_turn || fails_alike) || first };
                 if ok {
                     moved.push((b, i));
                     for r in f.insts[i].results() {
