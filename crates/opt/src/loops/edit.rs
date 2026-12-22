@@ -418,6 +418,7 @@ impl<'a> Emit<'a> {
                 BinOp::Sub => Some(x.wrapping_sub(y)),
                 BinOp::Mul => Some(x.wrapping_mul(y)),
                 BinOp::And => Some(x & y),
+                BinOp::Or => Some(x | y),
                 BinOp::UMin if ty == Type::I64 => Some((x as u64).min(y as u64) as i64),
                 BinOp::UMax if ty == Type::I64 => Some((x as u64).max(y as u64) as i64),
                 BinOp::LShr if ty == Type::I64 => Some((x as u64 >> (y & 63)) as i64),

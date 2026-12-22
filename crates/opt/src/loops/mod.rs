@@ -3,10 +3,12 @@ pub mod bounds;
 pub mod canon;
 pub mod checks;
 pub mod edit;
+pub mod forms;
 pub mod licm;
 pub mod poly;
 pub mod scev;
 pub mod unroll;
+pub mod unswitch;
 
 use crate::pm::{Body, Change, Pass};
 use dream_base::FxHashSet;
@@ -28,6 +30,8 @@ pub fn early(f: &mut Function, m: &Module) -> bool {
 pub fn main(f: &mut Function, m: &Module) -> bool {
     let mut c = canon::run(f);
     c |= bounds::hoist(f);
+    c |= forms::run(f, m);
+    c |= unswitch::run(f);
     let v = crate::vec::run(f, m);
     let mut done: FxHashSet<Block> = v.remainders.into_iter().chain(v.vector_headers).collect();
     c |= !done.is_empty();

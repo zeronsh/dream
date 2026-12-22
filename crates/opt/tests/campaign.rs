@@ -47,7 +47,7 @@ fn generated_kernels_survive_the_loop_passes() {
 #[test]
 fn generated_kernels_are_worth_running() {
     let c = Campaign::kernels(0, 600);
-    let (mut defined, mut finished, mut vectors) = (0, 0, 0);
+    let (mut defined, mut finished, mut vectors, mut bulk, mut gone) = (0, 0, 0, 0, 0);
     for seed in 0..c.count {
         let case = c.case(seed);
         dream_ir::verify::module(&case.module).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{}", case.module));
@@ -56,10 +56,14 @@ fn generated_kernels_are_worth_running() {
         finished += matches!(r.outcome, dream_interp::Outcome::Returned(_)) as u32;
         let mut m = case.module.clone();
         loops_only(&mut m);
+        let bulk_op = |f: &dream_ir::Function| f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, dream_ir::Inst::MemSet(..) | dream_ir::Inst::MemCopy(..) | dream_ir::Inst::MemMove(..)));
+        bulk += m.bodies.iter().flatten().any(bulk_op) as u32;
+        let looped = |f: &dream_ir::Function| !dream_ir::cfg::Loops::compute(f, &dream_ir::cfg::Cfg::compute(f)).loops.is_empty();
+        gone += !m.bodies.iter().flatten().any(looped) as u32;
         vectors += m.bodies.iter().flatten().any(|f| f.values.iter().any(|v| v.ty.is_vector())) as u32;
     }
-    eprintln!("{defined} defined, {finished} finished, {vectors} vectorized of {}", c.count);
-    assert!(defined > 500 && finished > 300 && vectors > 100, "{defined} defined, {finished} finished, {vectors} vectorized");
+    eprintln!("{defined} defined, {finished} finished, {vectors} vectorized, {bulk} with bulk memory operations, {gone} without loops of {}", c.count);
+    assert!(defined > 500 && finished > 300 && vectors > 100 && bulk >= 4 && gone >= 15, "{defined} defined, {finished} finished, {vectors} vectorized");
 }
 
 fn loops_only(m: &mut dream_ir::Module) {

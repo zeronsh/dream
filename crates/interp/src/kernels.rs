@@ -200,7 +200,8 @@ impl Kernel<'_> {
     fn small_bound(&mut self) -> Value {
         let k = self.r.below(20) as i64;
         let (c, one) = (self.b.i64(k), self.b.i64(1));
-        match self.r.below(7) {
+        match self.r.below(9) {
+            7 | 8 => c,
             0 => {
                 let less = self.b.cmp(Cc::Ult, self.n, c);
                 let wide = self.b.cast(CastOp::Sext, Type::I64, less);
@@ -415,7 +416,12 @@ impl Kernel<'_> {
     fn branch(&mut self) {
         let ty = self.some_ty();
         let ty = if ty == Type::B1 { Type::I32 } else { ty };
-        let c = self.cond();
+        let c = if self.r.chance(25) {
+            let k = self.b.i64(12);
+            self.b.cmp(Cc::Ult, self.len, k)
+        } else {
+            self.cond()
+        };
         let (a, m) = (self.b.block(), self.b.block());
         let p = self.b.f.add_param(m, ty);
         let stores = self.r.chance(30);
@@ -590,8 +596,17 @@ impl Kernel<'_> {
                 self.vals.push((self.b.f.ty(*p), *p));
             }
         }
-        self.load();
-        for _ in 0..self.r.range(1, 6) {
+        let plain = self.r.chance(12);
+        if !plain || self.r.chance(70) {
+            self.load();
+        }
+        if plain {
+            self.vals.retain(|_| self.r.chance(80));
+            if self.r.chance(70) {
+                self.store();
+            }
+        }
+        for _ in 0..if plain { 0 } else { self.r.range(1, 6) } {
             self.statement(&carried);
         }
         let mut next = vec![];
