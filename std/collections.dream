@@ -179,10 +179,10 @@ impl<T: Ord> MinHeap<T> {
     }
     pub fn from_vec(move items: Vec<T>) -> MinHeap<T> {
         var h = MinHeap { items: move items }
-        var i = h.items.len / 4 + 1
+        var i = h.items.len.div_ceil(4)
         while i > 0 {
             i -= 1
-            if i < h.items.len { h.sift_down(i) }
+            h.sift_down(i)
         }
         h
     }
@@ -206,7 +206,7 @@ impl<T: Ord> MinHeap<T> {
         var i = self.items.len - 1
         let held = p.add(i).load()
         while i > 0 {
-            let parent = (i - 1) / 4
+            let parent = i / 4
             if !(held < p.add(parent).peek()) { break }
             p.add(i).copy_from(p.add(parent), 1)
             i = parent
@@ -249,25 +249,28 @@ impl<T: Ord> MinHeap<T> {
         let held = p.add(start).load()
         var i = start
         loop {
-            let first = i *% 4 +% 1
+            let first = i *% 4
             if first +% 4 > n {
                 if first >= n { break }
                 var best = first
                 for c in first +% 1..n {
                     if p.add(c).peek() < p.add(best).peek() { best = c }
                 }
-                p.add(i).copy_from(p.add(best), 1)
-                i = best
+                if best != i {
+                    p.add(i).copy_from(p.add(best), 1)
+                    i = best
+                }
                 break
             }
             let a = first +% (p.add(first +% 1).peek() < p.add(first).peek()) as usize
             let b = first +% 2 +% (p.add(first +% 3).peek() < p.add(first +% 2).peek()) as usize
             let best = a +% (b -% a & 0 -% (p.add(b).peek() < p.add(a).peek()) as usize)
+            if best == i { break }
             p.add(i).copy_from(p.add(best), 1)
             i = best
         }
         while i > start {
-            let parent = (i -% 1) / 4
+            let parent = i / 4
             if !(held < p.add(parent).peek()) { break }
             p.add(i).copy_from(p.add(parent), 1)
             i = parent
