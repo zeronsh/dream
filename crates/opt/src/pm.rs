@@ -13,6 +13,8 @@ use std::time::Instant;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Change {
     None,
+    Marks,
+    Tidy,
     Insts,
     Cfg,
 }
@@ -72,6 +74,10 @@ impl<'a> Body<'a> {
         Body { f, id, cx, an: Analyses::default(), epoch: 0, ran: vec![], timing: Timing::default() }
     }
 
+    pub fn after(cx: &'a ModCx<'a>, id: FuncId, f: Function, done: &[Pass]) -> Self {
+        Body { ran: done.iter().map(|p| (p.name, 0)).collect(), ..Body::new(cx, id, f) }
+    }
+
     pub fn cfg(&mut self) -> Rc<Cfg> {
         let f = &self.f;
         self.an.cfg.get_or_insert_with(|| Rc::new(Cfg::compute(f))).clone()
@@ -85,11 +91,10 @@ impl<'a> Body<'a> {
     }
 
     pub fn invalidate(&mut self, c: Change) {
-        if c == Change::None {
-            return;
+        if c >= Change::Insts {
+            self.epoch += 1;
         }
-        self.epoch += 1;
-        if c == Change::Cfg {
+        if matches!(c, Change::Cfg | Change::Tidy) {
             self.an.cfg = None;
             self.an.loops = None;
         }
@@ -118,12 +123,12 @@ impl<'a> Body<'a> {
             None => self.ran.push((p.name, self.epoch)),
         }
         if ch != Change::None {
-            self.after(p.name, before);
+            self.report(p.name, before);
         }
         ch != Change::None
     }
 
-    fn after(&mut self, pass: &str, before: Option<Function>) {
+    fn report(&mut self, pass: &str, before: Option<Function>) {
         let opts = self.cx.opts;
         let name = || &self.cx.m.decls[self.id].name;
         let text = |f: &Function| print::function(Some(self.cx.m), name(), f);

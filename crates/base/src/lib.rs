@@ -1,4 +1,5 @@
 
+pub mod alloc;
 pub mod diag;
 pub mod hash;
 pub mod index;

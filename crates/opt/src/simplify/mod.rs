@@ -11,7 +11,11 @@ use std::rc::Rc;
 use table::Table;
 
 pub const SIMPLIFY: Pass = Pass { name: "simplify", run: |b| run(b, false) };
-pub const SIMPLIFY_LATE: Pass = Pass { name: "simplify-late", run: |b| run(b, true) };
+pub const SIMPLIFY_LATE: Pass = Pass { name: "simplify-late", run: |b| if divides(&b.f) { run(b, true) } else { Change::None } };
+
+fn divides(f: &Function) -> bool {
+    f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Bin(o, ..) if o.is_div())))
+}
 
 fn run(b: &mut Body, late: bool) -> Change {
     let cfg = b.cfg();
@@ -362,7 +366,9 @@ impl<'a> Simplifier<'a> {
         let list = visit_direct(&mut op, |v| *v = self.operand(*v));
         if let Some(l) = list {
             for k in l.range() {
-                self.f.vals.raw[k] = self.operand(self.f.vals.raw[k]);
+                let (old, new) = (self.f.vals.raw[k], self.operand(self.f.vals.raw[k]));
+                self.changed |= old != new;
+                self.f.vals.raw[k] = new;
             }
         }
         self.changed |= op != self.f.insts[i].op;
@@ -581,9 +587,15 @@ impl<'a> Simplifier<'a> {
                 }
                 _ => {}
             }
+            let mut changed = false;
             for l in targets {
-                vals[l].iter_mut().for_each(|v| *v = self.operand(*v));
+                for v in &mut vals[l] {
+                    let new = self.operand(*v);
+                    changed |= new != *v;
+                    *v = new;
+                }
             }
+            self.changed |= changed;
             self.f.vals = vals;
             self.f.blocks[b].term = t;
         }
@@ -681,9 +693,9 @@ impl<'a> Simplifier<'a> {
         self.facts.resize(n, Fact::top(Type::I64));
         let Simplifier { f, uses, .. } = self;
         f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
-        self.changed = true;
+        self.changed |= !is_leaf(&self.f.insts[i].op);
     }
-    fn place(&mut self, i: InstId, op: Inst) {
+    fn enter_table(&mut self, i: InstId, op: Inst) {
         let leaf = is_leaf(&op);
         if leaf {
             self.leaves.push(i);
@@ -691,6 +703,9 @@ impl<'a> Simplifier<'a> {
             self.out.push(i);
         }
         self.table.insert(&op, i, if leaf { Function::ENTRY } else { self.cur }, &self.f.insts);
+    }
+    fn place(&mut self, i: InstId, op: Inst) {
+        self.enter_table(i, op);
         for r in self.f.insts[i].results() {
             let ty = self.f.ty(r);
             if Fact::tracks(ty) {
@@ -713,9 +728,10 @@ impl<'a> Simplifier<'a> {
         if let Some(v) = self.lookup(&op) {
             return v;
         }
-        if Fact::tracks(ty) && !op.is_const() {
-            let fact = transfer(self.f, &op, ty, |v| self.facts[v.0 as usize]);
-            if let (Some(k), false) = (fact.as_const(), ty.is_ptr()) {
+        let mut fact = Fact::top(ty);
+        if Fact::tracks(ty) {
+            fact = transfer(self.f, &op, ty, |v| self.facts[v.0 as usize]);
+            if let (Some(k), false) = (fact.as_const(), ty.is_ptr() || op.is_const()) {
                 return self.konst(ty, k);
             }
         }
@@ -731,8 +747,10 @@ impl<'a> Simplifier<'a> {
                 i
             }
         };
-        self.place(i, op);
-        self.f.insts[i].first
+        self.enter_table(i, op);
+        let first = self.f.insts[i].first;
+        self.facts[first.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
+        first
     }
 
     fn ordered(&self, a: Value, b: Value) -> (Value, Value) {

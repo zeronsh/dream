@@ -25,7 +25,7 @@ pub const ALL: &[Pass] = &[
     dce::DROP_FACTS,
 ];
 
-const EARLY: &[Pass] = &[control::CLEAN_CFG, simplify::SIMPLIFY, promote::PROMOTE, simplify::SIMPLIFY, control::CLEAN_CFG];
+const EARLY: &[Pass] = &[control::CLEAN_CFG, promote::PROMOTE, simplify::SIMPLIFY, control::CLEAN_CFG];
 
 const SCALAR: &[Pass] = &[
     promote::PROMOTE,
@@ -55,6 +55,7 @@ const LATE: &[Pass] = &[
     control::IF_CONVERT,
     control::FORM_SWITCHES,
     dce::DROP_FACTS,
+    simplify::SIMPLIFY,
     simplify::SIMPLIFY_LATE,
     control::MERGE_TAILS,
     control::CLEAN_CFG,
@@ -136,7 +137,7 @@ pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing) {
     }
     let cx = ModCx { m, opts, reference: reference.as_ref(), timing: spent, summaries, shared: None };
     bodies = each(bodies, |id, f| {
-        let mut b = Body::new(&cx, id, f);
+        let mut b = Body::after(&cx, id, f, SCALAR);
         b.run_all(LATE);
         b.f.compact();
         b.finish()

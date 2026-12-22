@@ -24,25 +24,24 @@ fn invoke_lead(f: &Function, cx: &ModCx, p: Block, to: Block) -> usize {
 }
 
 fn clean(body: &mut Body) -> Change {
-    let mut changed = false;
-    changed |= stop_after_noreturn(body);
-    changed |= branches_to_checks(&mut body.f);
+    let changed = stop_after_noreturn(body) | branches_to_checks(&mut body.f);
     if changed {
         body.invalidate(Change::Cfg);
     }
     let cfg = body.cfg();
-    let mut bypassed = bypass_empty(&mut body.f, body.cx, &cfg);
+    let bypassed = bypass_empty(&mut body.f, body.cx, &cfg);
     if bypassed {
-        body.invalidate(Change::Cfg);
+        body.invalidate(Change::Tidy);
     }
     let cfg = body.cfg();
-    bypassed |= merge_chains(&mut body.f, &cfg);
-    if bypassed {
-        body.invalidate(Change::Cfg);
+    let marked = mark_cold(&mut body.f, body.cx, &cfg);
+    let merged = merge_chains(&mut body.f, &cfg);
+    match (changed, bypassed || merged, marked) {
+        (true, ..) => Change::Cfg,
+        (_, true, _) => Change::Tidy,
+        (.., true) => Change::Marks,
+        _ => Change::None,
     }
-    let cfg = body.cfg();
-    let cold = mark_cold(&mut body.f, body.cx, &cfg);
-    if changed || bypassed { Change::Cfg } else { Change::insts(cold) }
 }
 
 fn stop_after_noreturn(body: &mut Body) -> bool {
@@ -165,7 +164,10 @@ fn merge_chains(f: &mut Function, cfg: &Cfg) -> bool {
     for &b in &cfg.rpo[1..] {
         let [p] = cfg.preds[b] else { continue };
         let home = into[p.0 as usize];
-        let Term::Jump(t) = f.blocks[home].term else { continue };
+        let Term::Jump(t) = f.blocks[home].term else {
+            changed |= bind_params(f, home, b, &mut repl);
+            continue;
+        };
         if t.block != b || home == b {
             continue;
         }
@@ -198,6 +200,23 @@ fn merge_chains(f: &mut Function, cfg: &Cfg) -> bool {
         }
     }
     changed
+}
+
+fn bind_params(f: &mut Function, p: Block, b: Block, repl: &mut FxHashMap<Value, Value>) -> bool {
+    if f.blocks[b].params.is_empty() || matches!(f.blocks[p].term, Term::Invoke { .. }) {
+        return false;
+    }
+    let mut args = List::EMPTY;
+    f.map_targets(p, |t| {
+        if t.block != b {
+            return t;
+        }
+        args = t.args;
+        Target { block: b, args: List::EMPTY }
+    });
+    let params = std::mem::take(&mut f.blocks[b].params);
+    repl.extend(params.into_iter().zip(f.vals[args].iter().copied()));
+    true
 }
 
 fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {

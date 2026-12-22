@@ -15,7 +15,7 @@ fn drop_facts(b: &mut Body) -> Change {
         bd.insts.retain(|i| !matches!(insts[*i].op, Inst::Assume(_) | Inst::Valid(..)));
         changed |= bd.insts.len() != n;
     }
-    Change::insts(changed)
+    if changed { eliminate(&mut b.f, b.cx).max(Change::Marks) } else { Change::None }
 }
 
 pub fn removable_call(cx: &ModCx, op: &Inst) -> bool {
@@ -98,12 +98,16 @@ pub fn eliminate(f: &mut Function, cx: &ModCx) -> Change {
             }
         }
     }
-    let mut changed = false;
+    let mut change = Change::None;
+    let Function { blocks, insts, .. } = &mut *f;
     for &b in &rpo {
-        let insts = &mut f.blocks[b].insts;
-        let n = insts.len();
-        insts.retain(|i| keep.contains(i.0 as usize));
-        changed |= insts.len() != n;
+        blocks[b].insts.retain(|i| {
+            let kept = keep.contains(i.0 as usize);
+            if !kept {
+                change = change.max(if crate::simplify::is_leaf(&insts[*i].op) { Change::Marks } else { Change::Insts });
+            }
+            kept
+        });
     }
     let mut trimmed: Vec<Option<Vec<bool>>> = vec![None; f.blocks.len()];
     let mut any = false;
@@ -146,5 +150,5 @@ pub fn eliminate(f: &mut Function, cx: &ModCx) -> Change {
         }
         f.vals = vals;
     }
-    Change::insts(changed || any)
+    if any { Change::Insts } else { change }
 }

@@ -12,7 +12,11 @@ mod modules;
 mod process;
 mod timing;
 
+use dream_base::alloc::ThreadHeap;
 use std::process::ExitCode;
+
+#[global_allocator]
+static HEAP: ThreadHeap = ThreadHeap;
 
 pub const EXIT_FAILURE: u8 = 1;
 pub const EXIT_USAGE: u8 = 2;

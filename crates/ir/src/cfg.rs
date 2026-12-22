@@ -9,7 +9,8 @@ pub fn reverse_postorder(f: &Function) -> Vec<Block> {
         return rpo;
     }
     let mut seen = BitSet::new(n);
-    let mut stack: Vec<(Block, bool)> = vec![(Function::ENTRY, false)];
+    let mut stack: Vec<(Block, bool)> = Vec::with_capacity(32);
+    stack.push((Function::ENTRY, false));
     while let Some((b, done)) = stack.pop() {
         if done {
             rpo.push(b);
