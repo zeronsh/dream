@@ -855,7 +855,7 @@ impl Grow {
                 callees.push((Callee::Function(i, args.clone()), params.iter().map(|(m, t)| (*m, t.substitute(&args))).collect(), ty.clone(), fails));
             }
         }
-        for s in self.f.provided.iter().chain(&self.f.effects.services) {
+        for s in self.f.provided.iter().chain(&self.f.effects.services).filter(|_| self.f.calm == 0) {
             for (m, method) in self.p.services[*s].methods.iter().enumerate() {
                 if method.alloc && !self.f.effects.alloc {
                     continue;
@@ -953,7 +953,7 @@ impl Grow {
     }
 
     pub fn allowed(&self, e: &Effects) -> bool {
-        (!e.alloc || self.f.effects.alloc) && (!e.io || self.f.effects.io) && (!e.out || self.f.effects.out && self.f.calm == 0) && e.services.iter().all(|s| self.f.provided.contains(s) || self.f.effects.services.contains(s))
+        (!e.alloc || self.f.effects.alloc) && (!e.io || self.f.effects.io) && (!e.out || self.f.effects.out && self.f.calm == 0) && (self.f.calm == 0 || e.services.is_empty()) && e.services.iter().all(|s| self.f.provided.contains(s) || self.f.effects.services.contains(s))
     }
 
     pub fn instantiate(&mut self, bounds: &[Bounds], args: Vec<Option<Ty>>) -> Option<Vec<Ty>> {
