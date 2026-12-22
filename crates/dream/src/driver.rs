@@ -49,7 +49,7 @@ impl Project {
     pub fn around(modules_root: &Path, file: &Path) -> Result<Project, String> {
         let (file, modules_root) = (file.to_owned(), modules_root.to_owned());
         let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
-        let std = Some(modules_root.clone()).filter(|d| is_std(d));
+        let std = Some(modules_root.clone()).filter(|d| is_std(d)).or_else(|| std::env::var_os("DREAM_STD").map(PathBuf::from));
         let in_src = modules_root.file_name().is_some_and(|n| n == "src");
         let directory = if in_src { modules_root.parent().unwrap_or(Path::new("")).to_owned() } else { modules_root.clone() };
         let named = Path::new(".").join(&directory).canonicalize().ok().and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
@@ -57,7 +57,7 @@ impl Project {
         Ok(Project { file, module, modules_root, directory, name, std })
     }
     pub fn files(&self, o: &Options) -> Result<Vec<(PathBuf, String)>, String> {
-        let Some(std) = &self.std else { return Ok(vec![(self.file.clone(), self.module.clone())]) };
+        let Some(std) = self.std.as_ref().filter(|d| **d == self.modules_root) else { return Ok(vec![(self.file.clone(), self.module.clone())]) };
         let mut files = if o.inputs.iter().any(|i| i.is_dir()) {
             let entries = std::fs::read_dir(std).map_err(|e| format!("cannot read {}: {e}", std.display()))?;
             entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dream")).collect()
