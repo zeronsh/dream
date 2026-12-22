@@ -18,6 +18,7 @@ pub struct Code {
     pub callees: Vec<FuncId>,
     pub has_indirect_calls: bool,
     pub clobbers: crate::abi::RegSet,
+    pub slots: Vec<Option<i32>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

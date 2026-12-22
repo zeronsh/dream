@@ -57,6 +57,7 @@ struct Emitter<'a> {
     loc: [Loc; 24],
     callees: Vec<FuncId>,
     indirect: bool,
+    pushed: u32,
 }
 
 pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> Code {
@@ -81,15 +82,18 @@ pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> C
         loc: [Loc::None; 24],
         callees: vec![],
         indirect: false,
+        pushed: 0,
     };
     e.run(&lay);
-    let return_address_and_saves = 8 + 8 * e.frame.saved.len() as u32;
-    let (frame_size, mut callees, indirect) = (e.frame.size + return_address_and_saves, e.callees, e.indirect);
+    let saves = 8 * e.frame.saved.len() as u32;
+    let (below, pushed, mut callees, indirect) = (e.frame.size + saves, e.pushed, e.callees, e.indirect);
+    let slots = e.frame.slots.iter().map(|at| at.map(|at| at as i32 - below as i32)).collect();
     callees.sort();
     callees.dedup();
     let mut c = asm.finish(true);
     c.align_log2 = c.align_log2.max(4);
-    c.frame_size = frame_size;
+    c.frame_size = 8 + below + 8 * pushed;
+    c.slots = slots;
     c.callees = callees;
     c.has_indirect_calls = indirect;
     c.clobbers = written.inter(CALLER_SAVED);
@@ -232,6 +236,7 @@ impl Emitter<'_> {
                 (d, Loc::Remat(k)) => self.materialize_in_memory(d, k, s.bytes),
                 (d, a) => {
                     let (d, a) = (self.slot_mem(d), self.slot_mem(a));
+                    self.pushed = self.pushed.max(1);
                     for o in (0..s.bytes.max(8) as i32).step_by(8) {
                         self.asm.push_rm(a.offset(o));
                         self.asm.pop_rm(d.offset(o));
@@ -268,7 +273,7 @@ impl Emitter<'_> {
             Remat::Global(g, o) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Global(g)), o as i64),
             Remat::Func(g) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Func(g)), 0),
             Remat::Slot(s, o) => {
-                let o = self.frame.slots[s as usize] as i32 + o;
+                let o = self.frame.slots[s as usize].unwrap() as i32 + o;
                 if o == 0 {
                     self.asm.mov(Sz::Q, d, Reg::RSP);
                 } else {
@@ -300,6 +305,7 @@ impl Emitter<'_> {
             }
             _ => {
                 let t = Reg::RAX;
+                self.pushed = self.pushed.max(1);
                 self.asm.push(t);
                 self.materialize_pushed(t, k);
                 self.asm.mov_store(Sz::Q, m.offset(8), t);
@@ -310,7 +316,7 @@ impl Emitter<'_> {
     fn materialize_pushed(&mut self, t: Reg, k: u32) {
         match self.f.remats[k as usize] {
             Remat::Slot(s, o) => {
-                let o = self.frame.slots[s as usize] as i32 + o + 8;
+                let o = self.frame.slots[s as usize].unwrap() as i32 + o + 8;
                 self.asm.lea(Sz::Q, t, Mem::base(Reg::RSP, o));
             }
             _ => self.materialize(t, k, 8, true),
@@ -424,7 +430,7 @@ impl Emitter<'_> {
         };
         match i.msym {
             MSym::None => build(base, i.disp),
-            MSym::Slot => stack(self.frame.slots[i.mtarget as usize] as i32),
+            MSym::Slot => stack(self.frame.slots[i.mtarget as usize].unwrap() as i32),
             MSym::Out => stack(0),
             MSym::Global if base.is_none() && index.is_none() => Mem::sym(Sym::Global(GlobalId(i.mtarget)), i.disp),
             MSym::Global => build(base, i.disp).linked_sym(Sym::Global(GlobalId(i.mtarget))),
@@ -754,6 +760,7 @@ impl Emitter<'_> {
             RepMovs => self.asm.rep_movs(sz),
             RepStos => self.asm.rep_stos(sz),
             SwitchStack => {
+                self.pushed = self.pushed.max(1 + SAVE_ORDER.len() as u32);
                 let resume = self.asm.label();
                 self.asm.lea(Sz::Q, Reg::RAX, Mem::label(resume));
                 self.asm.push(Reg::RAX);

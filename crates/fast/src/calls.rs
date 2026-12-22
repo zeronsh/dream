@@ -78,7 +78,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn pushes(&self) -> impl DoubleEndedIterator<Item = Reg> + use<> {
+    pub fn pushes(&self) -> impl DoubleEndedIterator<Item = Reg> + use<> {
         let used = self.used & CALLEE_SAVED.0 | if self.realign != 0 { bit(Reg::RBP) } else { 0 };
         PUSH_ORDER.into_iter().filter(move |r| used & bit(*r) != 0)
     }

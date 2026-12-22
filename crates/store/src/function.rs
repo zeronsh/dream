@@ -194,7 +194,7 @@ fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>
 }
 
 pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
-    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unframed, callees, has_indirect_calls, clobbers } = code;
+    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unframed, callees, has_indirect_calls, clobbers, slots: _ } = code;
     let spans = &key.spans.index;
     let symbols = &key.symbols.index;
     let mut out = Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 20 + traps.len() * 12 + lines.len() * 8 + 64);
@@ -282,7 +282,7 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
         Sym::Func(f) => Some(*f),
         Sym::Global(_) => None,
     })?;
-    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unframed, callees, has_indirect_calls, clobbers })
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unframed, callees, has_indirect_calls, clobbers, slots: vec![] })
 }
 
 #[cfg(test)]
@@ -359,6 +359,7 @@ entry @main
             callees: vec![m.find("callee").unwrap()],
             has_indirect_calls: true,
             clobbers: RegSet(0x1234),
+            slots: vec![],
         };
         let old = build("", 10);
         let encoded = encode_code(&code(&old, 10), &main_key(&old)).unwrap();

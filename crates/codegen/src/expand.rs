@@ -344,6 +344,7 @@ impl Expander<'_> {
     fn copy_bytes(&mut self, d: Value, s: Value, n: Value, overlap: bool) -> Inst {
         let done = self.b.block();
         let (large, small) = (self.b.block(), self.b.block());
+        let zero = self.b.i64(0);
         self.at_least(n, 32, large, small);
         self.b.switch_to(small);
         self.small_sizes(n, done, &mut |e, ty| {
@@ -354,7 +355,6 @@ impl Expander<'_> {
             e.put(c, dt);
         });
         let one = self.b.block();
-        let zero = self.b.i64(0);
         let c = self.b.cmp(Cc::Ne, n, zero);
         self.b.br(c, one, &[], done, &[]);
         self.b.switch_to(one);
@@ -462,6 +462,7 @@ impl Expander<'_> {
         let done = self.b.block();
         let r = self.b.f.add_param(done, Type::B1);
         let (large, small) = (self.b.block(), self.b.block());
+        let (zero, yes, no) = (self.b.i64(0), self.b.iconst(Type::B1, 1), self.b.iconst(Type::B1, 0));
         self.at_least(n, 32, large, small);
         self.b.switch_to(small);
         self.small_sizes(n, done, &mut |e, ty| {
@@ -484,7 +485,6 @@ impl Expander<'_> {
             e.b.jump(done, &[k]);
         });
         let one = self.b.block();
-        let (zero, yes, no) = (self.b.i64(0), self.b.iconst(Type::B1, 1), self.b.iconst(Type::B1, 0));
         let c = self.b.cmp(Cc::Ne, n, zero);
         self.b.br(c, one, &[], done, &[yes]);
         self.b.switch_to(one);
@@ -542,11 +542,11 @@ impl Expander<'_> {
         let done = self.b.block();
         let r = self.b.f.add_param(done, Type::I32);
         let (large, small) = (self.b.block(), self.b.block());
+        let equal = self.b.iconst(Type::I32, 0);
         self.at_least(n, 32, large, small);
         self.b.switch_to(large);
         let last = self.b.i64(32);
         let last = self.b.bin(BinOp::Sub, n, last);
-        let equal = self.b.iconst(Type::I32, 0);
         self.scan(p, q, last, &mut |e, i, m| {
             let k = e.b.un(UnOp::Ctz, m);
             let k = e.b.cast(CastOp::Zext, Type::I64, k);

@@ -297,18 +297,24 @@ impl<'a> Compiler<'a> {
     }
 
     pub fn emit_helpers(&mut self) {
-        for k in 0..HELPERS {
+        for (k, emit) in EMITTERS.iter().enumerate() {
             if let Some(l) = self.helpers[k] {
                 self.a.bind(l);
-                match k {
-                    MOVE => move_helper(&mut self.a),
-                    SET => set_helper(&mut self.a),
-                    EQUAL => equal_helper(&mut self.a),
-                    _ => compare_helper(&mut self.a),
-                }
+                emit(&mut self.a);
             }
         }
     }
+}
+
+const EMITTERS: [fn(&mut Asm); HELPERS] = [move_helper, set_helper, equal_helper, compare_helper];
+
+pub fn helpers() -> Vec<Vec<u8>> {
+    let code = |emit: &fn(&mut Asm)| {
+        let mut a = Asm::new();
+        emit(&mut a);
+        a.finish(false).bytes
+    };
+    EMITTERS.iter().map(code).collect()
 }
 
 const D: Reg = Reg::RDI;

@@ -20,6 +20,8 @@ mod sched;
 mod spill;
 mod timing;
 
+pub use expand::expand;
+
 use dream_cpu::{Cpu, Features};
 use dream_ir::{FuncId, Function, Module};
 use dream_x64::abi::{CALLER_SAVED, RegSet};
@@ -62,7 +64,7 @@ struct Selected {
 }
 
 fn select(m: &Module, f: &Function, cx: &Ctx) -> Selected {
-    let expanded = expand::expand(f, cx.cpu);
+    let expanded = expand(f, cx.cpu);
     let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), cx);
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);

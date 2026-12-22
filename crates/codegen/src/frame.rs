@@ -9,7 +9,7 @@ const TAIL_LIMIT: usize = 8;
 
 pub struct Frame {
     pub spills: Vec<u32>,
-    pub slots: Vec<u32>,
+    pub slots: Vec<Option<u32>>,
     pub size: u32,
     pub saved: Vec<Reg>,
 }
@@ -156,13 +156,13 @@ impl Frame {
                 }
             }
         }
-        let mut slots = vec![0; f.slots.len()];
+        let mut slots = vec![None; f.slots.len()];
         for (k, &(size, log2)) in f.slots.iter().enumerate() {
             if used[k] {
                 let al = (1u32 << log2).clamp(1, 16);
                 align = align.max(al);
                 at = at.next_multiple_of(al);
-                slots[k] = at;
+                slots[k] = Some(at);
                 at += size + (1u32 << log2).max(16) - 16;
             }
         }

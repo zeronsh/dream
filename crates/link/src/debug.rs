@@ -26,7 +26,9 @@ const CFA_ADVANCE_LOC4: u8 = 0x04;
 const CFA_OFFSET: u8 = 0x80;
 const CFA_RESTORE: u8 = 0xc0;
 const CFA_DEF_CFA: u8 = 0x0c;
+const CFA_DEF_CFA_REGISTER: u8 = 0x0d;
 const CFA_DEF_CFA_OFFSET: u8 = 0x0e;
+const DWARF_RBP: u8 = 6;
 const DWARF_RSP: u8 = 7;
 const DWARF_RETURN_ADDRESS: u8 = 16;
 const DWARF_REGISTER: [u8; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15];
@@ -147,6 +149,7 @@ fn common_frame_entry() -> Vec<u8> {
 enum PrologueStep {
     Push(u8),
     Reserve(u32),
+    FramePointer,
 }
 
 fn prologue_step(code: &[u8]) -> Option<(usize, PrologueStep)> {
@@ -155,6 +158,7 @@ fn prologue_step(code: &[u8]) -> Option<(usize, PrologueStep)> {
         [0x41, op @ 0x50..=0x57, ..] => Some((2, PrologueStep::Push(8 | op & 7))),
         [0x48, 0x83, 0xec, n, ..] => Some((4, PrologueStep::Reserve(n as i8 as u32))),
         [0x48, 0x81, 0xec, a, b, c, d, ..] => Some((7, PrologueStep::Reserve(u32::from_le_bytes([a, b, c, d])))),
+        [0x48, 0x8b, 0xec, ..] | [0x48, 0x89, 0xe5, ..] => Some((3, PrologueStep::FramePointer)),
         _ => None,
     }
 }
@@ -198,7 +202,7 @@ impl FrameRules {
             self.save(s);
         }
     }
-    fn follow(&mut self, steps: &[(u32, PrologueStep)], frame_size: u32) {
+    fn follow(&mut self, steps: &[(u32, PrologueStep)]) {
         let mut depth = 8u32;
         for (end, step) in steps {
             self.advance(*end);
@@ -208,11 +212,12 @@ impl FrameRules {
                     self.save((DWARF_REGISTER[r as usize], depth));
                 }
                 PrologueStep::Reserve(n) => depth = depth.wrapping_add(n),
+                PrologueStep::FramePointer => {
+                    self.body.extend([CFA_DEF_CFA_REGISTER, DWARF_RBP]);
+                    return;
+                }
             }
             self.define_depth(depth);
-        }
-        if frame_size > depth {
-            self.define_depth(frame_size);
         }
     }
 }
@@ -238,13 +243,18 @@ fn frame_entry(f: &Function<'_>) -> Vec<u8> {
                 saved.push((DWARF_REGISTER[r as usize], depth));
             }
             PrologueStep::Reserve(n) => depth = depth.wrapping_add(n),
+            PrologueStep::FramePointer if at == c.prologue + 4 && saved == [(DWARF_RBP, 16)] => {
+                steps.push((at, step));
+                break;
+            }
+            PrologueStep::FramePointer => break,
         }
         steps.push((at, step));
     }
     let mut body = 0u32.to_le_bytes().to_vec();
     body.extend(f.address.to_le_bytes());
     body.extend((c.bytes.len() as u64).to_le_bytes());
-    let mut rules = FrameRules { body, at: 0, saved, depth: depth.max(c.frame_size) };
+    let mut rules = FrameRules { body, at: 0, saved, depth };
     if frameless {
         return rules.body;
     }
@@ -263,7 +273,7 @@ fn frame_entry(f: &Function<'_>) -> Vec<u8> {
                 if inside {
                     rules.leave();
                 }
-                rules.follow(&steps, c.frame_size);
+                rules.follow(&steps);
             }
             FrameChange::Leaves => rules.leave(),
             FrameChange::Enters => rules.enter(),
@@ -330,5 +340,12 @@ mod tests {
         let late = rules(&[&[0x90; 3], &push_rbx, &reserve_16, &[0x90; 9], &[0x90; 200]], 24, 3, &[(0, 3), (17, 117)]);
         let after = [0x49, CFA_DEF_CFA_OFFSET, 8, CFA_RESTORE | 3, CFA_ADVANCE_LOC1, 100, CFA_DEF_CFA_OFFSET, 32, CFA_OFFSET | 3, 2];
         assert_eq!(late, [&[0x43][..], &started, &after].concat());
+    }
+
+    #[test]
+    fn realigned_frames_are_found_through_the_frame_pointer() {
+        let (push_rbp, mov_rbp_rsp, realign, reserve) = ([0x55], [0x48, 0x89, 0xe5], [0x48, 0x83, 0xe4, 0xe0], [0x48, 0x83, 0xec, 64]);
+        let found = rules(&[&push_rbp, &mov_rbp_rsp, &realign, &reserve, &[0x90; 9]], 120, 0, &[]);
+        assert_eq!(found, [0x41, CFA_OFFSET | 6, 2, CFA_DEF_CFA_OFFSET, 16, 0x43, CFA_DEF_CFA_REGISTER, DWARF_RBP]);
     }
 }
