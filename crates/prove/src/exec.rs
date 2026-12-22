@@ -1913,6 +1913,41 @@ impl<'a, 'p> Exec<'a, 'p> {
                     let rep = o.ar.sym(K::VAL, sym::EMPTY);
                     return Some((Some(o.ar.mk(0, 1, &[rest, rep])), Some(r)));
                 }
+                "insert" => {
+                    let (pre, post) = o.ar.split_seq(s, v[1], v[1]);
+                    let x = o.ar.lit(&[v[2]], k);
+                    let post = o.ar.cat(x, post);
+                    o.ar.cat(pre, post)
+                }
+                "insert_all" => {
+                    let (pre, post) = o.ar.split_seq(s, v[1], v[1]);
+                    let post = o.ar.cat(v[2], post);
+                    o.ar.cat(pre, post)
+                }
+                "extend" => o.ar.cat(s, v[1]),
+                "remove" => {
+                    let next = o.ar.add(v[1], one);
+                    let (pre, post) = o.ar.split_seq(s, v[1], next);
+                    let (x, rest) = (o.ar.sel_valid(s, v[1]), o.ar.cat(pre, post));
+                    let rep = o.ar.sym(K::VAL, sym::EMPTY);
+                    return Some((Some(o.ar.mk(0, 1, &[rest, rep])), Some(x)));
+                }
+                "swap_remove" => {
+                    let (n, z) = (o.ar.seq_len(s), o.ar.int(0));
+                    let last = o.ar.sub(n, one);
+                    let (x, y) = (o.ar.sel_valid(s, v[1]), o.ar.sel_valid(s, last));
+                    let moved = o.ar.store(s, v[1], y);
+                    let rest = o.ar.sub_seq(moved, z, last);
+                    let rep = o.ar.sym(K::VAL, sym::EMPTY);
+                    return Some((Some(o.ar.mk(0, 1, &[rest, rep])), Some(x)));
+                }
+                "truncate" => {
+                    let (n, z) = (o.ar.seq_len(s), o.ar.int(0));
+                    let shorter = o.ar.lt(v[1], n);
+                    let pre = o.ar.sub_seq(s, z, v[1]);
+                    o.ar.ite(shorter, pre, s)
+                }
+                "drain_front" => o.ar.split_seq(s, v[1], v[1]).1,
                 _ => return None,
             };
             let rep = o.ar.sym(K::VAL, sym::EMPTY);

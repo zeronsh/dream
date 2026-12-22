@@ -1,0 +1,56 @@
+fn show(name: str, v: Vec<i64>)
+    needs Out
+{
+    Out.print("{name}: ")
+    for x in v { Out.print("{x} ") }
+    Out.println("")
+}
+
+fn numbers(n: i64) -> Vec<i64>
+    needs Alloc
+{
+    var v: Vec<i64> = []
+    for i in 0..n { v.push(i * 10) }
+    v
+}
+
+fn change(mut v: Vec<i64>, at: usize, x: i64)
+    needs Alloc, Out
+{
+    if at <= v.len {
+        v.insert(at, x)
+        assert v[at] == x
+        show("insert", v)
+        let y = v.remove(at)
+        assert y == x
+        show("remove", v)
+    }
+    if at < v.len {
+        let y = v.swap_remove(at)
+        Out.println("took {y}")
+        show("swap_remove", v)
+    }
+    let n = v.len
+    v.extend([1, 2, 3])
+    assert v[n] == 1 && v[n + 2] == 3
+    show("extend", v)
+    v.insert_all(1, [7, 8])
+    assert v[1] == 7 && v[2] == 8
+    show("insert_all", v)
+    v.drain_front(2)
+    assert v[0] == 8
+    show("drain_front", v)
+    v.truncate(3)
+    show("truncate", v)
+    v.truncate(9)
+    show("truncate", v)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for at in [0usize, 2, 4, 9] {
+        var v = numbers(5)
+        change(mut v, at, 99)
+    }
+}

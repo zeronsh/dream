@@ -1,0 +1,914 @@
+@derive(Eq)
+enum Axis { Row, Column }
+
+@derive(Eq)
+enum Length {
+    Auto
+    Fixed(i64)
+    Flex(i64)
+}
+
+@derive(Eq)
+struct Style {
+    axis: Axis
+    width: Length
+    height: Length
+    min: Size
+    max: Size
+    padding: i64
+    gap: i64
+}
+
+@derive(Eq)
+struct Size { w: i64, h: i64 }
+
+@derive(Eq)
+struct Rect { x: i64, y: i64, w: i64, h: i64 }
+
+@derive(Eq)
+struct Totals { along: i64, across: i64, weight: i64, count: i64 }
+
+fn larger(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+fn within(v: i64, lo: i64, hi: i64) -> i64 { larger(lo, if v < hi { v } else { hi }) }
+
+fn none() -> Totals { Totals { along: 0, across: 0, weight: 0, count: 0 } }
+
+fn with(t: Totals, axis: Axis, style: Style, size: Size) -> Totals {
+    let (along, across, length) = match axis {
+        Row => (size.w, size.h, style.width)
+        Column => (size.h, size.w, style.height)
+    }
+    Totals {
+        along: t.along + along,
+        across: larger(t.across, across),
+        weight: t.weight + weight(length),
+        count: t.count + 1
+    }
+}
+
+fn weight(l: Length) -> i64 { match l { Flex(n) => n, _ => 0 } }
+fn length(l: Length, content: i64) -> i64 { match l { Fixed(n) => n, _ => content } }
+
+fn gaps(s: Style, t: Totals) -> i64 { if t.count > 1 { s.gap * (t.count - 1) } else { 0 } }
+
+fn fit(s: Style, t: Totals) -> Size {
+    let along = t.along + gaps(s, t) + 2 * s.padding
+    let across = t.across + 2 * s.padding
+    let (w, h) = match s.axis { Row => (along, across), Column => (across, along) }
+    Size {
+        w: within(length(s.width, w), s.min.w, s.max.w),
+        h: within(length(s.height, h), s.min.h, s.max.h)
+    }
+}
+
+fn share(l: Length, base: i64, free: i64, t: Totals) -> i64 {
+    match l {
+        Flex(n) => if free > 0 && t.weight > 0 { base + free * n / t.weight } else { base },
+        _ => base
+    }
+}
+
+fn stretch(l: Length, base: i64, room: i64) -> i64 { match l { Fixed(_) => base, _ => room } }
+
+fn slot(s: Style, room: Size, t: Totals, at: i64, style: Style, size: Size) -> Rect {
+    let inner = Size { w: room.w - 2 * s.padding, h: room.h - 2 * s.padding }
+    match s.axis {
+        Row => Rect {
+            x: at,
+            y: s.padding,
+            w: within(
+                share(style.width, size.w, inner.w - t.along - gaps(s, t), t),
+                style.min.w,
+                style.max.w
+            ),
+            h: within(stretch(style.height, size.h, inner.h), style.min.h, style.max.h)
+        }
+        Column => Rect {
+            x: s.padding,
+            y: at,
+            w: within(stretch(style.width, size.w, inner.w), style.min.w, style.max.w),
+            h: within(
+                share(style.height, size.h, inner.h - t.along - gaps(s, t), t),
+                style.min.h,
+                style.max.h
+            )
+        }
+    }
+}
+
+fn after(s: Style, at: i64, r: Rect) -> i64 {
+    at + s.gap + (match s.axis { Row => r.w, Column => r.h })
+}
+
+struct Node {
+    style: Style
+    kids: Vec<Node>
+    size: Size
+    frame: Rect
+    resize: bool
+    resize_below: bool
+    loose: bool
+    loose_below: bool
+    ghost sizings: i64
+    ghost placings: i64
+
+    invariant !self.resize implies self.size == fit(self.style, totals(self.style.axis, self.kids))
+    invariant !self.resize_below implies forall k in self.kids: !k.resize && !k.resize_below
+    invariant !self.loose implies
+        forall i in 0..self.kids.len: self.kids[i].frame ==
+            place(self.style, room(self.frame), totals(self.style.axis, self.kids), self.kids, i)
+    invariant !self.loose_below implies forall k in self.kids: !k.loose && !k.loose_below
+}
+
+fn room(r: Rect) -> Size { Size { w: r.w, h: r.h } }
+
+ghost fn totals(axis: Axis, kids: [Node]) -> Totals {
+    if kids.len == 0 {
+        none()
+    } else {
+        with(
+            totals(axis, kids[..kids.len - 1]),
+            axis,
+            kids[kids.len - 1].style,
+            kids[kids.len - 1].size
+        )
+    }
+}
+
+ghost fn offset(s: Style, room: Size, t: Totals, kids: [Node]) -> i64 {
+    if kids.len == 0 {
+        s.padding
+    } else {
+        let at = offset(s, room, t, kids[..kids.len - 1])
+        after(s, at, slot(s, room, t, at, kids[kids.len - 1].style, kids[kids.len - 1].size))
+    }
+}
+
+ghost fn place(s: Style, room: Size, t: Totals, kids: [Node], i: usize) -> Rect {
+    slot(s, room, t, offset(s, room, t, kids[..i]), kids[i].style, kids[i].size)
+}
+
+ghost fn full_size(n: Node) -> Size { fit(n.style, full_totals(n.style.axis, n.kids)) }
+
+ghost fn full_totals(axis: Axis, kids: [Node]) -> Totals {
+    if kids.len == 0 {
+        none()
+    } else {
+        with(
+            full_totals(axis, kids[..kids.len - 1]),
+            axis,
+            kids[kids.len - 1].style,
+            full_size(kids[kids.len - 1])
+        )
+    }
+}
+
+ghost fn full_offset(s: Style, room: Size, t: Totals, kids: [Node]) -> i64 {
+    if kids.len == 0 {
+        s.padding
+    } else {
+        let at = full_offset(s, room, t, kids[..kids.len - 1])
+        after(s, at, slot(s, room, t, at, kids[kids.len - 1].style, full_size(kids[kids.len - 1])))
+    }
+}
+
+ghost fn full_place(s: Style, room: Size, kids: [Node], i: usize) -> Rect {
+    let t = full_totals(s.axis, kids)
+    slot(s, room, t, full_offset(s, room, t, kids[..i]), kids[i].style, full_size(kids[i]))
+}
+
+ghost fn laid_out(n: Node, frame: Rect) -> bool {
+    n.frame == frame &&
+        n.size == full_size(n) &&
+        (forall i in 0..n.kids.len: laid_out(
+            n.kids[i],
+            full_place(n.style, room(frame), n.kids, i)
+        ))
+}
+
+ghost fn same_tree(a: Node, b: Node) -> bool {
+    identical(a.style, b.style) &&
+        a.kids.len == b.kids.len &&
+        (forall i in 0..a.kids.len: same_tree(a.kids[i], b.kids[i]))
+}
+
+ghost fn same_layout(a: Node, b: Node) -> bool {
+    a.size == b.size &&
+        a.frame == b.frame &&
+        (forall i in 0..a.kids.len: same_layout(a.kids[i], b.kids[i]))
+}
+
+ghost fn only_one_size(a: Node, b: Node)
+    requires same_tree(a, b)
+    ensures full_size(a) == full_size(b)
+{
+    assert full_totals(a.style.axis, a.kids) == full_totals(b.style.axis, b.kids) by only_one_total(
+        a.style.axis,
+        a.kids,
+        b.kids
+    )
+}
+
+ghost fn only_one_total(axis: Axis, a: [Node], b: [Node])
+    requires a.len == b.len && (forall i in 0..a.len: same_tree(a[i], b[i]))
+    ensures full_totals(axis, a) == full_totals(axis, b)
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert full_totals(axis, a[..n]) == full_totals(axis, b[..n]) by only_one_total(
+            axis,
+            a[..n],
+            b[..n]
+        )
+        assert full_size(a[n]) == full_size(b[n]) by only_one_size(a[n], b[n])
+    }
+}
+
+ghost fn only_one_offset(s: Style, room: Size, t: Totals, a: [Node], b: [Node])
+    requires a.len == b.len && (forall i in 0..a.len: same_tree(a[i], b[i]))
+    ensures full_offset(s, room, t, a) == full_offset(s, room, t, b)
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert full_offset(s, room, t, a[..n]) ==
+            full_offset(s, room, t, b[..n]) by only_one_offset(s, room, t, a[..n], b[..n])
+        assert full_size(a[n]) == full_size(b[n]) by only_one_size(a[n], b[n])
+    }
+}
+
+ghost fn only_one_place(s: Style, room: Size, a: [Node], b: [Node], i: usize)
+    requires a.len == b.len && (forall k in 0..a.len: same_tree(a[k], b[k])) && i < a.len
+    ensures full_place(s, room, a, i) == full_place(s, room, b, i)
+{
+    let t = full_totals(s.axis, a)
+    assert t == full_totals(s.axis, b) by only_one_total(s.axis, a, b)
+    assert full_offset(s, room, t, a[..i]) == full_offset(s, room, t, b[..i]) by only_one_offset(
+        s,
+        room,
+        t,
+        a[..i],
+        b[..i]
+    )
+    assert full_size(a[i]) == full_size(b[i]) by only_one_size(a[i], b[i])
+}
+
+ghost fn only_one_layout(a: Node, b: Node, frame: Rect)
+    requires same_tree(a, b) && laid_out(a, frame) && laid_out(b, frame)
+    ensures same_layout(a, b)
+{
+    assert full_size(a) == full_size(b) by only_one_size(a, b)
+    assert forall i in 0..a.kids.len: full_place(a.style, room(frame), a.kids, i) ==
+        full_place(b.style, room(frame), b.kids, i) by only_one_place(
+            a.style,
+            room(frame),
+            a.kids,
+            b.kids,
+            i
+        )
+    assert forall i in 0..a.kids.len: laid_out(
+        a.kids[i],
+        full_place(a.style, room(frame), a.kids, i)
+    )
+    assert forall i in 0..a.kids.len: laid_out(
+        b.kids[i],
+        full_place(b.style, room(frame), b.kids, i)
+    )
+    assert forall i in 0..a.kids.len: same_layout(a.kids[i], b.kids[i]) by only_one_layout(
+        a.kids[i],
+        b.kids[i],
+        full_place(a.style, room(frame), a.kids, i)
+    )
+}
+
+ghost fn fresh(n: Node) -> bool { !n.resize && !n.resize_below }
+ghost fn settled(n: Node) -> bool { fresh(n) && !n.loose && !n.loose_below }
+
+ghost fn sized(n: Node)
+    requires fresh(n)
+    ensures n.size == full_size(n)
+{
+    assert totals(n.style.axis, n.kids) == full_totals(n.style.axis, n.kids) by all_sized(
+        n.style.axis,
+        n.kids
+    )
+}
+
+ghost fn all_sized(axis: Axis, kids: [Node])
+    requires forall k in kids: fresh(k)
+    ensures totals(axis, kids) == full_totals(axis, kids)
+{
+    if kids.len > 0 {
+        let n = kids.len - 1
+        assert totals(axis, kids[..n]) == full_totals(axis, kids[..n]) by all_sized(axis, kids[..n])
+        assert kids[n].size == full_size(kids[n]) by sized(kids[n])
+    }
+}
+
+ghost fn all_offset(s: Style, room: Size, t: Totals, kids: [Node])
+    requires forall k in kids: fresh(k)
+    ensures offset(s, room, t, kids) == full_offset(s, room, t, kids)
+{
+    if kids.len > 0 {
+        let n = kids.len - 1
+        assert offset(s, room, t, kids[..n]) == full_offset(s, room, t, kids[..n]) by all_offset(
+            s,
+            room,
+            t,
+            kids[..n]
+        )
+        assert kids[n].size == full_size(kids[n]) by sized(kids[n])
+    }
+}
+
+ghost fn placed(s: Style, room: Size, kids: [Node], i: usize)
+    requires i < kids.len && (forall k in kids: fresh(k))
+    ensures place(s, room, totals(s.axis, kids), kids, i) == full_place(s, room, kids, i)
+{
+    let t = totals(s.axis, kids)
+    assert t == full_totals(s.axis, kids) by all_sized(s.axis, kids)
+    assert offset(s, room, t, kids[..i]) == full_offset(s, room, t, kids[..i]) by all_offset(
+        s,
+        room,
+        t,
+        kids[..i]
+    )
+    assert kids[i].size == full_size(kids[i]) by sized(kids[i])
+}
+
+ghost fn correct(n: Node)
+    requires settled(n)
+    ensures laid_out(n, n.frame)
+{
+    assert n.size == full_size(n) by sized(n)
+    assert forall i in 0..n.kids.len: n.kids[i].frame ==
+        full_place(n.style, room(n.frame), n.kids, i) by placed(n.style, room(n.frame), n.kids, i)
+    assert forall i in 0..n.kids.len: laid_out(n.kids[i], n.kids[i].frame) by correct(n.kids[i])
+}
+
+ghost fn one(b: bool) -> i64 { if b { 1 } else { 0 } }
+
+ghost fn resized(a: [Node], b: [Node]) -> bool { exists i in 0..a.len: a[i].size != b[i].size }
+
+ghost fn sizing(a: Node, b: Node) -> bool {
+    identical(a.style, b.style) &&
+        identical(a.frame, b.frame) &&
+        a.kids.len == b.kids.len &&
+        a.placings == b.placings &&
+        b.sizings == a.sizings + one(a.resize || resized(a.kids, b.kids)) &&
+        b.loose == (a.loose || resized(a.kids, b.kids)) &&
+        (forall i in 0..a.kids.len: sizing(a.kids[i], b.kids[i]))
+}
+
+ghost fn placing(a: Node, b: Node) -> bool {
+    identical(a.style, b.style) &&
+        identical(a.size, b.size) &&
+        a.kids.len == b.kids.len &&
+        a.sizings == b.sizings &&
+        b.placings == a.placings + one(a.loose || room(a.frame) != room(b.frame)) &&
+        (forall i in 0..a.kids.len: placing(a.kids[i], b.kids[i]))
+}
+
+ghost fn sized_already(n: Node)
+    requires fresh(n)
+    ensures sizing(n, n)
+{
+    assert forall i in 0..n.kids.len: sizing(n.kids[i], n.kids[i]) by sized_already(n.kids[i])
+}
+
+ghost fn placed_already(n: Node)
+    requires settled(n)
+    ensures placing(n, n)
+{
+    assert forall i in 0..n.kids.len: placing(n.kids[i], n.kids[i]) by placed_already(n.kids[i])
+}
+
+ghost fn same_totals(axis: Axis, a: [Node], b: [Node])
+    requires a.len == b.len &&
+        (forall i in 0..a.len: identical(a[i].style, b[i].style) && identical(a[i].size, b[i].size))
+    ensures totals(axis, a) == totals(axis, b)
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert identical(a[n].style, b[n].style) && identical(a[n].size, b[n].size)
+        assert totals(axis, a[..n]) == totals(axis, b[..n]) by same_totals(axis, a[..n], b[..n])
+    }
+}
+
+ghost fn same_offset(s: Style, room: Size, t: Totals, a: [Node], b: [Node])
+    requires a.len == b.len &&
+        (forall i in 0..a.len: identical(a[i].style, b[i].style) && identical(a[i].size, b[i].size))
+    ensures offset(s, room, t, a) == offset(s, room, t, b)
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert identical(a[n].style, b[n].style) && identical(a[n].size, b[n].size)
+        assert offset(s, room, t, a[..n]) == offset(s, room, t, b[..n]) by same_offset(
+            s,
+            room,
+            t,
+            a[..n],
+            b[..n]
+        )
+    }
+}
+
+ghost fn same_places(s: Style, room: Size, t: Totals, a: [Node], b: [Node])
+    requires a.len == b.len &&
+        (forall i in 0..a.len: identical(a[i].style, b[i].style) && identical(a[i].size, b[i].size))
+    ensures forall i in 0..a.len: place(s, room, t, a, i) == place(s, room, t, b, i)
+{
+    assert forall i in 0..a.len: offset(s, room, t, a[..i]) ==
+        offset(s, room, t, b[..i]) by same_offset(s, room, t, a[..i], b[..i])
+}
+
+fn sum(axis: Axis, kids: [Node]) -> Totals
+    ensures result == totals(axis, kids)
+{
+    var t = none()
+    for i in 0..kids.len
+        invariant t == totals(axis, kids[..i])
+    {
+        t = with(t, axis, kids[i].style, kids[i].size)
+    }
+    t
+}
+
+fn measure(mut n: Node) -> bool
+    ensures fresh(n) && sizing(old(n), n)
+    ensures result == (n.size != old(n).size)
+{
+    let before = n.size
+    if n.resize_below {
+        var changed = false
+        for i in 0..n.kids.len
+            invariant n.kids.len == old(n).kids.len
+            invariant forall k in 0..i: fresh(n.kids[k]) && sizing(old(n).kids[k], n.kids[k])
+            invariant forall k in 0..i: identical(n.kids[k].style, old(n).kids[k].style) &&
+                identical(n.kids[k].frame, old(n).kids[k].frame)
+            invariant forall k in i..n.kids.len: identical(n.kids[k], old(n).kids[k])
+            invariant changed == (exists k in 0..i: old(n).kids[k].size != n.kids[k].size)
+        {
+            if n.kids[i].resize || n.kids[i].resize_below {
+                if measure(mut n.kids[i]) { changed = true }
+                if n.kids[i].loose || n.kids[i].loose_below { n.loose_below = true }
+            } else {
+                assert sizing(n.kids[i], n.kids[i]) by sized_already(n.kids[i])
+            }
+        }
+        n.resize_below = false
+        if changed {
+            n.resize = true
+            n.loose = true
+        } else {
+            ghost let t = totals(n.style.axis, n.kids)
+            assert t == totals(n.style.axis, old(n).kids) by same_totals(
+                n.style.axis,
+                n.kids,
+                old(n).kids
+            )
+            assert forall i in 0..n.kids.len: place(n.style, room(n.frame), t, n.kids, i) ==
+                place(n.style, room(n.frame), t, old(n).kids, i) by same_places(
+                    n.style,
+                    room(n.frame),
+                    t,
+                    n.kids,
+                    old(n).kids
+                )
+        }
+    } else {
+        assert forall i in 0..n.kids.len: sizing(n.kids[i], n.kids[i]) by sized_already(n.kids[i])
+    }
+    if n.resize {
+        n.size = fit(n.style, sum(n.style.axis, n.kids))
+        n.resize = false
+        ghost n.sizings += 1
+    }
+    n.size != before
+}
+
+fn arrange(mut n: Node, frame: Rect)
+    requires fresh(n)
+    ensures settled(n) && placing(old(n), n) && n.frame == frame
+{
+    if room(n.frame) != room(frame) { n.loose = true }
+    n.frame = frame
+    if n.loose {
+        let t = sum(n.style.axis, n.kids)
+        let inside = room(frame)
+        var at = n.style.padding
+        for i in 0..n.kids.len
+            invariant n.kids.len == old(n).kids.len
+            invariant forall k in 0..i: settled(n.kids[k]) && placing(old(n).kids[k], n.kids[k])
+            invariant forall k in 0..i: identical(n.kids[k].style, old(n).kids[k].style) &&
+                identical(n.kids[k].size, old(n).kids[k].size)
+            invariant forall k in 0..i: n.kids[k].frame == place(n.style, inside, t, old(n).kids, k)
+            invariant forall k in i..n.kids.len: identical(n.kids[k], old(n).kids[k])
+            invariant at == offset(n.style, inside, t, old(n).kids[..i])
+        {
+            let r = slot(n.style, inside, t, at, n.kids[i].style, n.kids[i].size)
+            if n.kids[i].loose || n.kids[i].loose_below || n.kids[i].frame != r {
+                arrange(mut n.kids[i], r)
+            } else {
+                assert placing(n.kids[i], n.kids[i]) by placed_already(n.kids[i])
+            }
+            at = after(n.style, at, r)
+        }
+        assert totals(n.style.axis, n.kids) == t by same_totals(n.style.axis, n.kids, old(n).kids)
+        assert forall i in 0..n.kids.len: place(n.style, inside, t, n.kids, i) ==
+            place(n.style, inside, t, old(n).kids, i) by same_places(
+                n.style,
+                inside,
+                t,
+                n.kids,
+                old(n).kids
+            )
+        n.loose = false
+        n.loose_below = false
+        ghost n.placings += 1
+        assert placing(old(n), n)
+    } else if n.loose_below {
+        for i in 0..n.kids.len
+            invariant n.kids.len == old(n).kids.len
+            invariant forall k in 0..i: settled(n.kids[k]) && placing(old(n).kids[k], n.kids[k])
+            invariant forall k in 0..i: identical(n.kids[k].style, old(n).kids[k].style) &&
+                identical(n.kids[k].size, old(n).kids[k].size) &&
+                identical(n.kids[k].frame, old(n).kids[k].frame)
+            invariant forall k in i..n.kids.len: identical(n.kids[k], old(n).kids[k])
+        {
+            if n.kids[i].loose || n.kids[i].loose_below {
+                let r = n.kids[i].frame
+                arrange(mut n.kids[i], r)
+            } else {
+                assert placing(n.kids[i], n.kids[i]) by placed_already(n.kids[i])
+            }
+        }
+        n.loose_below = false
+        ghost let t = totals(n.style.axis, n.kids)
+        assert t == totals(n.style.axis, old(n).kids) by same_totals(
+            n.style.axis,
+            n.kids,
+            old(n).kids
+        )
+        assert forall i in 0..n.kids.len: place(n.style, room(n.frame), t, n.kids, i) ==
+            place(n.style, room(n.frame), t, old(n).kids, i) by same_places(
+                n.style,
+                room(n.frame),
+                t,
+                n.kids,
+                old(n).kids
+            )
+        assert placing(old(n), n)
+    } else {
+        assert forall i in 0..n.kids.len: placing(n.kids[i], n.kids[i]) by placed_already(n.kids[i])
+    }
+}
+
+ghost fn exact(a: Node, c: Node) -> bool {
+    identical(a.style, c.style) &&
+        a.kids.len == c.kids.len &&
+        c.sizings == a.sizings + one(a.resize || resized(a.kids, c.kids)) &&
+        c.placings ==
+            a.placings +
+                one(a.loose || resized(a.kids, c.kids) || room(a.frame) != room(c.frame)) &&
+        (forall i in 0..a.kids.len: exact(a.kids[i], c.kids[i]))
+}
+
+ghost fn both(a: Node, b: Node, c: Node)
+    requires sizing(a, b) && placing(b, c)
+    ensures exact(a, c) && a.kids.len == c.kids.len && identical(b.size, c.size)
+{
+    assert forall i in 0..a.kids.len: exact(a.kids[i], c.kids[i]) &&
+        identical(b.kids[i].size, c.kids[i].size) by both(a.kids[i], b.kids[i], c.kids[i])
+    assert resized(a.kids, b.kids) == resized(a.kids, c.kids)
+}
+
+fn relayout(mut n: Node, frame: Rect)
+    ensures laid_out(n, frame) && exact(old(n), n)
+    ensures work(n) <= work(old(n)) + marks(old(n)) + changes(old(n), n)
+    ensures settled(n) && marks(n) == 0
+{
+    if n.resize || n.resize_below {
+        measure(mut n)
+    } else {
+        assert sizing(n, n) by sized_already(n)
+    }
+    ghost let between = n
+    if n.loose || n.loose_below || n.frame != frame {
+        arrange(mut n, frame)
+    } else {
+        assert placing(n, n) by placed_already(n)
+    }
+    assert exact(old(n), n) by both(old(n), between, n)
+    assert work(n) <= work(old(n)) + marks(old(n)) + changes(old(n), n) by bounded(old(n), n)
+    assert marks(n) == 0 by no_marks(n)
+    assert laid_out(n, frame) by correct(n)
+}
+
+ghost fn work(n: Node) -> i64 { n.sizings + n.placings + work_in(n.kids) }
+
+ghost fn work_in(kids: [Node]) -> i64 {
+    if kids.len == 0 { 0 } else { work_in(kids[..kids.len - 1]) + work(kids[kids.len - 1]) }
+}
+
+ghost fn marks(n: Node) -> i64 { one(n.resize) + one(n.loose) + marks_in(n.kids) }
+
+ghost fn marks_in(kids: [Node]) -> i64 {
+    if kids.len == 0 { 0 } else { marks_in(kids[..kids.len - 1]) + marks(kids[kids.len - 1]) }
+}
+
+ghost fn changes(a: Node, c: Node) -> i64 {
+    one(room(a.frame) != room(c.frame)) + changes_in(a.kids, c.kids)
+}
+
+ghost fn changes_in(a: [Node], c: [Node]) -> i64 {
+    if a.len == 0 || a.len != c.len {
+        0
+    } else {
+        let n = a.len - 1
+        changes_in(a[..n], c[..n]) + 2 * one(a[n].size != c[n].size) + changes(a[n], c[n])
+    }
+}
+
+ghost fn bounded(a: Node, c: Node)
+    requires exact(a, c)
+    ensures work(c) <= work(a) + marks(a) + changes(a, c)
+{
+    assert work_in(c.kids) + 2 * one(resized(a.kids, c.kids)) <=
+        work_in(a.kids) + marks_in(a.kids) + changes_in(a.kids, c.kids) by bounded_in(
+            a.kids,
+            c.kids
+        )
+}
+
+ghost fn bounded_in(a: [Node], c: [Node])
+    requires a.len == c.len && (forall i in 0..a.len: exact(a[i], c[i]))
+    ensures work_in(c) + 2 * one(resized(a, c)) <= work_in(a) + marks_in(a) + changes_in(a, c)
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert work_in(c[..n]) + 2 * one(resized(a[..n], c[..n])) <=
+            work_in(a[..n]) + marks_in(a[..n]) + changes_in(a[..n], c[..n]) by bounded_in(
+                a[..n],
+                c[..n]
+            )
+        assert work(c[n]) <= work(a[n]) + marks(a[n]) + changes(a[n], c[n]) by bounded(a[n], c[n])
+        assert resized(a, c) implies resized(a[..n], c[..n]) || a[n].size != c[n].size
+    }
+}
+
+ghost fn no_marks(n: Node)
+    requires settled(n)
+    ensures marks(n) == 0
+{
+    assert marks_in(n.kids) == 0 by no_marks_in(n.kids)
+}
+
+ghost fn no_marks_in(kids: [Node])
+    requires forall k in kids: settled(k)
+    ensures marks_in(kids) == 0
+{
+    if kids.len > 0 {
+        let n = kids.len - 1
+        assert marks_in(kids[..n]) == 0 by no_marks_in(kids[..n])
+        assert marks(kids[n]) == 0 by no_marks(kids[n])
+    }
+}
+
+ghost fn no_less(n: Node)
+    ensures marks(n) >= 0
+{
+    assert marks_in(n.kids) >= 0 by no_less_in(n.kids)
+}
+
+ghost fn no_less_in(kids: [Node])
+    ensures marks_in(kids) >= 0
+{
+    if kids.len > 0 {
+        assert marks_in(kids[..kids.len - 1]) >= 0 by no_less_in(kids[..kids.len - 1])
+        assert marks(kids[kids.len - 1]) >= 0 by no_less(kids[kids.len - 1])
+    }
+}
+
+ghost fn one_kid(a: [Node], b: [Node], i: usize)
+    requires a.len == b.len &&
+        i < a.len &&
+        (forall k in 0..a.len: k != i implies identical(a[k], b[k]))
+    ensures marks_in(b) == marks_in(a) - marks(a[i]) + marks(b[i])
+{
+    let n = a.len - 1
+    if i == n {
+        assert marks_in(a[..n]) == marks_in(b[..n]) by same_marks(a[..n], b[..n])
+    } else {
+        assert marks_in(b[..n]) == marks_in(a[..n]) - marks(a[i]) + marks(b[i]) by one_kid(
+            a[..n],
+            b[..n],
+            i
+        )
+        assert identical(a[n], b[n])
+    }
+}
+
+ghost fn same_marks(a: [Node], b: [Node])
+    requires a.len == b.len && (forall k in 0..a.len: identical(a[k], b[k]))
+    ensures marks_in(b) == marks_in(a)
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert marks_in(a[..n]) == marks_in(b[..n]) by same_marks(a[..n], b[..n])
+        assert identical(a[n], b[n])
+    }
+}
+
+ghost fn one_more(a: [Node], b: [Node], i: usize)
+    requires b.len == a.len + 1 && i < b.len
+    requires (forall k in 0..i: identical(a[k], b[k])) &&
+        (forall k in i..a.len: identical(a[k], b[k + 1]))
+    ensures marks_in(b) == marks_in(a) + marks(b[i])
+{
+    let n = a.len
+    if i == n {
+        assert marks_in(a) == marks_in(b[..n]) by same_marks(a, b[..n])
+    } else {
+        assert marks_in(b[..n]) == marks_in(a[..n - 1]) + marks(b[i]) by one_more(
+            a[..n - 1],
+            b[..n],
+            i
+        )
+        assert identical(a[n - 1], b[n])
+    }
+}
+
+enum Change {
+    Restyle(Style)
+    Insert(usize, Node)
+    Remove(usize)
+}
+
+ghost fn added(c: Change) -> i64 { match c { Insert(_, n) => marks(n), _ => 0 } }
+
+fn edit(mut n: Node, path: [usize], move change: Change)
+    needs Alloc
+    ensures n.size == old(n).size && n.frame == old(n).frame
+    ensures path.len > 0 implies identical(n.style, old(n).style)
+    ensures marks(n) <= marks(old(n)) + 4 + larger(0, added(change)) &&
+        (path.len == 0 implies marks(n) <= marks(old(n)) + 2 + larger(0, added(change)))
+{
+    if path.len > 0 {
+        let i = path[0]
+        if i < n.kids.len {
+            edit(mut n.kids[i], path[1..], move change)
+            assert marks_in(n.kids) ==
+                marks_in(old(n).kids) - marks(old(n).kids[i]) + marks(n.kids[i]) by one_kid(
+                    old(n).kids,
+                    n.kids,
+                    i
+                )
+            n.resize_below = true
+            n.loose_below = true
+            if path.len == 1 {
+                n.resize = true
+                n.loose = true
+            } else {
+                ghost let t = totals(n.style.axis, n.kids)
+                assert t == totals(n.style.axis, old(n).kids) by same_totals(
+                    n.style.axis,
+                    n.kids,
+                    old(n).kids
+                )
+                assert forall i in 0..n.kids.len: place(n.style, room(n.frame), t, n.kids, i) ==
+                    place(n.style, room(n.frame), t, old(n).kids, i) by same_places(
+                        n.style,
+                        room(n.frame),
+                        t,
+                        n.kids,
+                        old(n).kids
+                    )
+            }
+        }
+        return
+    }
+    n.resize = true
+    n.loose = true
+    match move change {
+        Restyle(style) => n.style = style
+        Insert(at, node) => if at <= n.kids.len {
+            n.resize_below = true
+            n.loose_below = true
+            n.kids.insert(at, move node)
+            assert marks_in(n.kids) == marks_in(old(n).kids) + marks(n.kids[at]) by one_more(
+                old(n).kids,
+                n.kids,
+                at
+            )
+        }
+        Remove(at) => if at < n.kids.len {
+            n.kids.remove(at)
+            assert marks_in(old(n).kids) == marks_in(n.kids) + marks(old(n).kids[at]) by one_more(
+                n.kids,
+                old(n).kids,
+                at
+            )
+            assert marks(old(n).kids[at]) >= 0 by no_less(old(n).kids[at])
+        }
+    }
+}
+
+struct Layout {
+    root: Node
+    screen: Rect
+    ghost edits: i64
+    ghost added: i64
+    ghost changed: i64
+    ghost done: i64
+
+    invariant self.done + marks(self.root) <= 4 * self.edits + self.added + self.changed
+}
+
+fn layout(move root: Node, screen: Rect) -> Layout {
+    ghost let added = marks(root)
+    Layout { root: move root, screen, edits: 0, added, changed: 0, done: 0 }
+}
+
+impl Layout {
+    fn edit(mut self, path: [usize], move change: Change)
+        needs Alloc
+        ensures self.edits == old(self).edits + 1 &&
+            self.added == old(self).added + larger(0, added(change))
+        ensures self.changed == old(self).changed && self.done == old(self).done
+    {
+        ghost self.edits += 1
+        ghost self.added += larger(0, added(change))
+        edit(mut self.root, path, move change)
+    }
+    fn update(mut self)
+        ensures laid_out(self.root, self.screen) && exact(old(self).root, self.root)
+        ensures self.edits == old(self).edits && self.added == old(self).added
+        ensures self.changed == old(self).changed + changes(old(self).root, self.root)
+        ensures self.done == old(self).done + work(self.root) - work(old(self).root)
+    {
+        ghost let before = self.root
+        relayout(mut self.root, self.screen)
+        ghost self.changed += changes(before, self.root)
+        ghost self.done += work(self.root) - work(before)
+    }
+}
+
+fn node(style: Style, move kids: Vec<Node>) -> Node {
+    Node {
+        style,
+        kids: move kids,
+        size: Size { w: 0, h: 0 },
+        frame: Rect { x: 0, y: 0, w: 0, h: 0 }
+        resize: true,
+        resize_below: true,
+        loose: true,
+        loose_below: true,
+        sizings: 0,
+        placings: 0
+    }
+}
+
+fn show(n: Node, depth: usize)
+    needs Out
+{
+    for _ in 0..depth { Out.print("  ") }
+    Out.println("{n.frame.x} {n.frame.y} {n.frame.w} {n.frame.h}")
+    for k in n.kids { show(k, depth + 1) }
+}
+
+fn plain(axis: Axis, width: Length, height: Length) -> Style {
+    Style {
+        axis,
+        width,
+        height,
+        min: Size { w: 0, h: 0 },
+        max: Size { w: 10000, h: 10000 },
+        padding: 0,
+        gap: 0
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var side: Vec<Node> = []
+    for i in 0..3 { side.push(node(plain(Row, Auto, Fixed(20 + i * 5)), [])) }
+    var body: Vec<Node> = []
+    body.push(node(Style { ..plain(Column, Fixed(120), Auto), padding: 8, gap: 4 }, move side))
+    body.push(node(plain(Column, Flex(2), Auto), []))
+    body.push(node(plain(Column, Flex(1), Auto), []))
+    var all: Vec<Node> = []
+    all.push(node(plain(Row, Auto, Fixed(40)), []))
+    all.push(node(Style { ..plain(Row, Auto, Flex(1)), gap: 10 }, move body))
+    var page =
+        layout(node(plain(Column, Auto, Auto), move all), Rect { x: 0, y: 0, w: 800, h: 600 })
+    page.update()
+    show(page.root, 0)
+    page.edit([1, 0, 1], Restyle(plain(Row, Auto, Fixed(60))))
+    page.edit([1, 1], Restyle(plain(Column, Fixed(200), Auto)))
+    page.edit([1, 0], Remove(0))
+    page.edit([], Insert(2, node(plain(Row, Auto, Fixed(30)), [])))
+    page.update()
+    Out.println("")
+    show(page.root, 0)
+}

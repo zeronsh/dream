@@ -1,0 +1,32 @@
+insert: 99 0 10 20 30 40 
+remove: 0 10 20 30 40 
+took 0
+swap_remove: 40 10 20 30 
+extend: 40 10 20 30 1 2 3 
+insert_all: 40 7 8 10 20 30 1 2 3 
+drain_front: 8 10 20 30 1 2 3 
+truncate: 8 10 20 
+truncate: 8 10 20 
+insert: 0 10 99 20 30 40 
+remove: 0 10 20 30 40 
+took 20
+swap_remove: 0 10 40 30 
+extend: 0 10 40 30 1 2 3 
+insert_all: 0 7 8 10 40 30 1 2 3 
+drain_front: 8 10 40 30 1 2 3 
+truncate: 8 10 40 
+truncate: 8 10 40 
+insert: 0 10 20 30 99 40 
+remove: 0 10 20 30 40 
+took 40
+swap_remove: 0 10 20 30 
+extend: 0 10 20 30 1 2 3 
+insert_all: 0 7 8 10 20 30 1 2 3 
+drain_front: 8 10 20 30 1 2 3 
+truncate: 8 10 20 
+truncate: 8 10 20 
+extend: 0 10 20 30 40 1 2 3 
+insert_all: 0 7 8 10 20 30 40 1 2 3 
+drain_front: 8 10 20 30 40 1 2 3 
+truncate: 8 10 20 
+truncate: 8 10 20 

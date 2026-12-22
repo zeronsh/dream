@@ -353,12 +353,12 @@ impl Engine {
         if self.goto(o, &g.tree, &mut g.loops, node) || self.quick.proves(&mut o.ar, goal) {
             return Verdict::Unsat;
         }
-        let first = self.prove(o, &g.tree, &g.loops, node, goal, Limits::FULL);
+        let first = self.prove(o, &g.tree, &g.loops, node, goal, Limits::PART);
         if !matches!(first, Verdict::Unsat) {
             for given in &g.inductions {
                 let given = o.ar.and(given);
                 let goal = o.ar.implies(given, goal);
-                if matches!(self.prove(o, &g.tree, &g.loops, node, goal, Limits::FULL), Verdict::Unsat) {
+                if matches!(self.prove(o, &g.tree, &g.loops, node, goal, Limits::PART), Verdict::Unsat) {
                     return Verdict::Unsat;
                 }
             }

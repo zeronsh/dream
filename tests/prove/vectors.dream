@@ -1,0 +1,162 @@
+struct Item { key: i64, tags: Vec<i64> }
+
+fn insert_at(mut v: Vec<i64>, i: usize, x: i64)
+    needs Alloc
+    requires i <= v.len
+    ensures v.len == old(v).len + 1 && v[i] == x
+    ensures forall k in 0..i: v[k] == old(v)[k]
+    ensures forall k in i..old(v).len: v[k + 1] == old(v)[k]
+{
+    v.insert(i, x)
+}
+
+fn insert_does_not_keep_places(mut v: Vec<i64>, i: usize, x: i64)
+    needs Alloc
+    requires i <= v.len
+    ensures forall k in 0..old(v).len: v[k] == old(v)[k]
+{
+    v.insert(i, x)
+}
+
+fn insert_twice(mut v: Vec<i64>)
+    needs Alloc
+    requires v.len == 0
+    ensures v.len == 2 && v[0] == 2 && v[1] == 1
+{
+    v.insert(0, 1)
+    v.insert(0, 2)
+}
+
+fn insert_twice_the_other_way(mut v: Vec<i64>)
+    needs Alloc
+    requires v.len == 0
+    ensures v.len == 2 && v[0] == 1
+{
+    v.insert(0, 1)
+    v.insert(0, 2)
+}
+
+fn remove_at(mut v: Vec<i64>, i: usize) -> i64
+    requires i < v.len
+    ensures result == old(v)[i] && v.len == old(v).len - 1
+    ensures forall k in 0..i: v[k] == old(v)[k]
+    ensures forall k in i..v.len: v[k] == old(v)[k + 1]
+{
+    v.remove(i)
+}
+
+fn remove_does_not_keep_the_rest(mut v: Vec<i64>, i: usize) -> i64
+    requires i < v.len
+    ensures forall k in 0..v.len: v[k] == old(v)[k]
+{
+    v.remove(i)
+}
+
+fn remove_gives_the_element(mut v: Vec<i64>, i: usize) -> i64
+    requires i + 1 < v.len
+    ensures result == v[i]
+{
+    v.remove(i)
+}
+
+fn there_and_back(mut v: Vec<i64>, i: usize, x: i64)
+    needs Alloc
+    requires i <= v.len
+    ensures v == old(v)
+{
+    v.insert(i, x)
+    v.remove(i)
+}
+
+fn there_and_not_back(mut v: Vec<i64>, i: usize, x: i64)
+    needs Alloc
+    requires i < v.len
+    ensures v == old(v)
+{
+    v.insert(i, x)
+    v.remove(i + 1)
+}
+
+fn swap_out(mut v: Vec<i64>, i: usize) -> i64
+    requires i < v.len
+    ensures result == old(v)[i] && v.len == old(v).len - 1
+    ensures forall k in 0..v.len: v[k] == (if k == i { old(v)[v.len] } else { old(v)[k] })
+{
+    v.swap_remove(i)
+}
+
+fn swap_out_keeps_the_order(mut v: Vec<i64>, i: usize) -> i64
+    requires i < v.len
+    ensures forall k in i..v.len: v[k] == old(v)[k + 1]
+{
+    v.swap_remove(i)
+}
+
+fn cut(mut v: Vec<i64>, n: usize)
+    ensures v.len == (if n < old(v).len { n } else { old(v).len })
+    ensures forall k in 0..v.len: v[k] == old(v)[k]
+{
+    v.truncate(n)
+}
+
+fn cut_always_cuts(mut v: Vec<i64>, n: usize)
+    ensures v.len == n
+{
+    v.truncate(n)
+}
+
+fn add_all(mut v: Vec<i64>, more: [i64])
+    needs Alloc
+    ensures v.len == old(v).len + more.len
+    ensures forall k in 0..old(v).len: v[k] == old(v)[k]
+    ensures forall k in 0..more.len: v[old(v).len + k] == more[k]
+{
+    v.extend(more)
+}
+
+fn add_all_in_front(mut v: Vec<i64>, more: [i64])
+    needs Alloc
+    ensures forall k in 0..more.len: v[k] == more[k]
+    ensures forall k in 0..old(v).len: v[more.len + k] == old(v)[k]
+{
+    v.insert_all(0, more)
+}
+
+fn add_all_replaces(mut v: Vec<i64>, more: [i64])
+    needs Alloc
+    ensures forall k in 0..more.len: v[k] == more[k]
+{
+    v.extend(more)
+}
+
+fn drop_front(mut v: Vec<i64>, n: usize)
+    requires n <= v.len
+    ensures v.len == old(v).len - n && (forall k in 0..v.len: v[k] == old(v)[k + n])
+{
+    v.drain_front(n)
+}
+
+fn drop_front_drops_the_back(mut v: Vec<i64>, n: usize)
+    requires n <= v.len
+    ensures forall k in 0..v.len: v[k] == old(v)[k]
+{
+    v.drain_front(n)
+}
+
+fn of_structs(mut v: Vec<Item>, i: usize, move x: Item)
+    needs Alloc
+    requires i < v.len && (forall k in v: k.key > 0) && x.key > 0
+    ensures (forall k in v: k.key > 0) && v[i].key == old(v)[i].key
+{
+    v.insert(i, move x)
+    let gone = v.remove(i)
+    assert gone.key > 0
+}
+
+fn of_structs_forgets_the_new_one(mut v: Vec<Item>, i: usize, move x: Item)
+    needs Alloc
+    requires i < v.len && (forall k in v: k.key > 0)
+    ensures forall k in v: k.key > 0
+{
+    v.insert(i, move x)
+}

@@ -423,8 +423,7 @@ impl<'p> Ops<'p> {
             Proj::Sub(a, b) => {
                 let old = if rest.is_empty() { new } else { self.get(v, first) };
                 let x = self.put(old, rest, new);
-                let (z, n) = (self.ar.int(0), self.ar.seq_len(v));
-                let (pre, post) = (self.ar.sub_seq(v, z, a), self.ar.sub_seq(v, b, n));
+                let (pre, post) = self.ar.split_seq(v, a, b);
                 let y = self.ar.cat(x, post);
                 self.ar.cat(pre, y)
             }

@@ -4,8 +4,13 @@ struct Point { x: i64, y: i64 }
 struct Bag { items: Vec<i64>, n: i64 }
 
 ghost fn weight(b: Box2, n: i64) -> i64 {
-    if n <= 0 { b.at.x } else { weight(b, n - 1) + (match b.side { Left => 1, Right(k) => k, Both(j, k) => j - k }) }
+    if n <= 0 {
+        b.at.x
+    } else {
+        weight(b, n - 1) + (match b.side { Left => 1, Right(k) => k, Both(j, k) => j - k })
+    }
 }
+
 ghost fn load(b: Bag, n: i64) -> i64 { if n <= 0 { b.n } else { load(b, n - 1) + 1 } }
 
 ghost fn same_side(a: Side, b: Side) -> bool {
@@ -16,6 +21,7 @@ ghost fn same_side(a: Side, b: Side) -> bool {
         _ => false
     }
 }
+
 ghost fn nearly_same_side(a: Side, b: Side) -> bool {
     match (a, b) {
         (Left, Left) => true
@@ -29,27 +35,38 @@ ghost fn equal_parts(a: Box2, b: Box2, n: i64)
     requires a.at.x == b.at.x && a.at.y == b.at.y && a.on == b.on && same_side(a.side, b.side)
     ensures weight(a, n) == weight(b, n) && identical(a, b)
 {}
+
 ghost fn one_part_is_open(a: Box2, b: Box2, n: i64)
     requires a.at.x == b.at.x && a.on == b.on && same_side(a.side, b.side)
     ensures weight(a, n) == weight(b, n)
 {}
+
 ghost fn one_value_of_a_variant_is_open(a: Box2, b: Box2, n: i64)
-    requires a.at.x == b.at.x && a.at.y == b.at.y && a.on == b.on && nearly_same_side(a.side, b.side)
+    requires a.at.x == b.at.x &&
+        a.at.y == b.at.y &&
+        a.on == b.on &&
+        nearly_same_side(a.side, b.side)
     ensures weight(a, n) == weight(b, n)
 {}
+
 ghost fn variants_differ(a: Side, b: Side)
     requires same_side(a, b)
     ensures !identical(a, b)
 {}
+
 ghost fn equal_lengths_are_not_enough(a: Bag, b: Bag, n: i64)
     requires a.n == b.n && a.items.len == b.items.len
     ensures load(a, n) == load(b, n)
 {}
+
 ghost fn built_again(b: Box2, n: i64)
-    ensures weight(Box2 { at: Point { x: b.at.x, y: b.at.y }, side: b.side, on: b.on }, n) == weight(b, n)
+    ensures weight(Box2 { at: Point { x: b.at.x, y: b.at.y }, side: b.side, on: b.on }, n) ==
+        weight(b, n)
 {}
+
 ghost fn built_with_a_change(b: Box2, n: i64)
-    ensures weight(Box2 { at: Point { x: b.at.x, y: b.at.y }, side: b.side, on: !b.on }, n) == weight(b, n)
+    ensures weight(Box2 { at: Point { x: b.at.x, y: b.at.y }, side: b.side, on: !b.on }, n) ==
+        weight(b, n)
 {}
 
 fn write_the_same(mut b: Box2)
@@ -59,17 +76,20 @@ fn write_the_same(mut b: Box2)
     b.on = !on
     b.on = on
 }
+
 fn write_another(mut b: Box2)
     ensures identical(b, old(b))
 {
     b.on = !b.on
 }
+
 fn keep_the_rest(mut v: Vec<Box2>, i: usize)
     requires i < v.len
     ensures forall k in 0..v.len: k != i implies identical(v[k], old(v)[k])
 {
     v[i].on = false
 }
+
 fn keep_too_much(mut v: Vec<Box2>, i: usize)
     requires i < v.len
     ensures forall k in 0..v.len: identical(v[k], old(v)[k])
@@ -90,6 +110,7 @@ fn many_paths(mut b: Box2, k: i64)
         if k < -20 && !b.on { b.at.x -= k } else { b.side = Left }
     }
 }
+
 fn one_path_is_wrong(mut b: Box2, k: i64)
     requires -100 <= k && k <= 100 && -100 <= b.at.x && b.at.x <= 100
     ensures old(b).on implies b.at.x == old(b).at.x
@@ -108,6 +129,7 @@ fn long_rule(p: Point, q: Point, k: i64) -> Point {
     let y = if k == 0 { p.y } else if k == 1 { q.y } else if k == 2 { p.y + q.y } else { p.y - q.y }
     Point { x: if x < 0 { 0 } else { x }, y: if y < 0 { 0 } else { y } }
 }
+
 fn small(p: Point) -> bool { p.x >= 0 && p.x <= 1000 && p.y >= 0 && p.y <= 1000 }
 
 fn follows_the_rule(p: Point, q: Point, k: i64) -> Point
@@ -116,20 +138,24 @@ fn follows_the_rule(p: Point, q: Point, k: i64) -> Point
 {
     long_rule(p, q, k)
 }
+
 fn breaks_the_rule(p: Point, q: Point, k: i64) -> Point
     requires small(p) && small(q)
     ensures identical(result, long_rule(q, p, k))
 {
     long_rule(p, q, k)
 }
+
 fn a_rule_that_overflows_says_nothing(p: Point, q: Point, k: i64)
     ensures long_rule(p, q, k).x >= 0
 {}
+
 fn a_rule_that_ran_says_all(p: Point, q: Point, k: i64) -> i64
     ensures result >= 0 && result == long_rule(p, q, k).x
 {
     long_rule(p, q, k).x
 }
+
 fn a_rule_that_ran_is_no_licence(p: Point, q: Point, k: i64) -> i64
     ensures 1 == 2
 {

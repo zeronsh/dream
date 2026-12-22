@@ -1297,6 +1297,10 @@ impl Arena {
     pub fn sub_seq(&mut self, s: T, lo: T, hi: T) -> T {
         self.intern(Op::Sub, self.node(s).k, 0, &[s, lo, hi], NEG_INF, INF)
     }
+    pub fn split_seq(&mut self, s: T, to: T, from: T) -> (T, T) {
+        let (z, n) = (self.int(0), self.seq_len(s));
+        (self.sub_seq(s, z, to), self.sub_seq(s, from, n))
+    }
     pub fn cat(&mut self, a: T, b: T) -> T {
         if self.op(a) == Op::Lit && self.args(a).is_empty() {
             return b;
