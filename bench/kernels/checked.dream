@@ -1,0 +1,75 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn checked_sum(a: [i32]) -> i32 {
+    var s = 0i32
+    for x in a { s += x }
+    s
+}
+
+@noinline
+fn checked_dot(a: [i32], b: [i32]) -> i64
+    requires a.len == b.len
+{
+    var s = 0i64
+    for i in 0..a.len { s += a[i] as i64 * b[i] as i64 }
+    s
+}
+
+@noinline
+fn checked_add(a: [i32], b: [i32], mut c: [i32])
+    requires a.len == c.len && b.len == c.len
+{
+    for i in 0..c.len { c[i] = a[i] + b[i] }
+}
+
+@noinline
+fn checked_scale(a: [i32], k: i32, mut c: [i32])
+    requires a.len == c.len
+{
+    for i in 0..c.len { c[i] = a[i] * k }
+}
+
+@noinline
+fn checked_index(at: [u32], a: [i32]) -> u64 {
+    var s = 0u64
+    for i in at { s = s +% a[i as usize] as u32 as u64 }
+    s
+}
+
+@noinline
+fn checked_horner(a: [u8]) -> i32 {
+    var s = 0i32
+    for x in a { s = s % 1000 * 31 + x as i32 }
+    s
+}
+
+@noinline
+fn checked_sum64(a: [i32]) -> i64 {
+    var s = 0i64
+    for x in a { s += x as i64 }
+    s
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "checked_sum" => for r in 0..reps { acc = mix(acc, checked_sum(d.i1[..n]) as u32 as u64); touch(mut d, r) }
+        "checked_dot" => for r in 0..reps { acc = mix(acc, checked_dot(d.i1[..n], d.i2[..n]) as u64); touch(mut d, r) }
+        "checked_add" => for r in 0..reps { checked_add(d.i1[..n], d.i2[..n], mut d.i3[..n]); touch(mut d, r) }
+        "checked_scale" => for r in 0..reps { checked_scale(d.i1[..n], (r % 100) as i32, mut d.i3[..n]); touch(mut d, r) }
+        "checked_index" => for r in 0..reps { acc = mix(acc, checked_index(d.u1[..n], d.i1[..n])); touch(mut d, r) }
+        "checked_horner" => for r in 0..reps { acc = mix(acc, checked_horner(d.b1[..n]) as u32 as u64); touch(mut d, r) }
+        "checked_sum64" => for r in 0..reps { acc = mix(acc, checked_sum64(d.i1[..n]) as u64); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

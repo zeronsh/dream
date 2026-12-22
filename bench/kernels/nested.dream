@@ -1,0 +1,146 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn mandelbrot(side: usize, limit: u32) -> u32 {
+    var total = 0u32
+    for r in 0..side {
+        for c in 0..side {
+            let (cr, ci) = (c as f64 * 3.0 / side as f64 - 2.0, r as f64 * 2.0 / side as f64 - 1.0)
+            var (x, y, k) = (0.0, 0.0, 0u32)
+            while k < limit && x * x + y * y <= 4.0 {
+                let t = x * x - y * y + cr
+                y = 2.0 * x * y + ci
+                x = t
+                k += 1
+            }
+            total = total +% k
+        }
+    }
+    total
+}
+
+@noinline
+fn collatz(limit: u64) -> u64 {
+    var most = 0u64
+    for s in 1..limit {
+        var (x, k) = (s, 0u64)
+        while x != 1 {
+            x = if x & 1 == 1 { x *% 3 +% 1 } else { x / 2 }
+            k += 1
+        }
+        most = max(most, k)
+    }
+    most
+}
+
+const C: [f64; 8] = [1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125]
+
+@noinline
+fn horner(x: [f64], mut y: [f64])
+    requires x.len == y.len
+{
+    for i in 0..x.len {
+        var s = 0.0
+        for k in 0..8usize { s = s * x[i] + C[7 - k] }
+        y[i] = s
+    }
+}
+
+@noinline
+fn edit_distance(a: [u8], b: [u8], mut row: [u32]) -> u32
+    requires a.len == b.len && row.len > a.len
+{
+    let n = a.len
+    for j in 0..n + 1 { row[j] = j as u32 }
+    for i in 0..n {
+        var corner = row[0]
+        row[0] = i as u32 + 1
+        for j in 0..n {
+            let (up, left) = (row[j + 1], row[j])
+            row[j + 1] = min(min(corner +% (a[i] != b[j]) as u32, up +% 1), left +% 1)
+            corner = up
+        }
+    }
+    row[n]
+}
+
+@noinline
+fn sieve(mut composite: [u8]) -> usize {
+    composite.fill(0)
+    var count = 0usize
+    for i in 2..composite.len {
+        if composite[i] != 0 { continue }
+        count += 1
+        var j = i *% i
+        while j < composite.len {
+            composite[j] = 1
+            j += i
+        }
+    }
+    count
+}
+
+@noinline
+fn nearest_pairs(a: [i32]) -> u32 {
+    var best = u32.MAX
+    for i in 0..a.len {
+        for j in i + 1..a.len {
+            let gap = if a[i] < a[j] { a[j] as u32 -% a[i] as u32 } else { a[i] as u32 -% a[j] as u32 }
+            best = min(best, gap)
+        }
+    }
+    best
+}
+
+@noinline
+fn gcd_all(a: [u32]) -> u64 {
+    var s = 0u64
+    for i in 1..a.len {
+        var (x, y) = (a[i - 1], a[i])
+        while y != 0 {
+            let t = x % y
+            x = y
+            y = t
+        }
+        s = s +% x as u64
+    }
+    s
+}
+
+@noinline
+fn floyd(mut m: [i32], side: usize) {
+    for k in 0..side {
+        for i in 0..side {
+            let via = m[i * side + k]
+            for j in 0..side {
+                let x = via +% m[k * side + j]
+                if x < m[i * side + j] { m[i * side + j] = x }
+            }
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    let side = d.side
+    var acc = 0u64
+    match args[1] {
+        "mandelbrot" => for r in 0..reps { acc = mix(acc, mandelbrot(side, 50 + r as u32 % 2) as u64); touch(mut d, r) }
+        "collatz" => for r in 0..reps { acc = mix(acc, collatz((n + r % 2) as u64)); touch(mut d, r) }
+        "horner" => for r in 0..reps { horner(d.d1[..n], mut d.d3[..n]); touch(mut d, r) }
+        "edit_distance" => for r in 0..reps { acc = mix(acc, edit_distance(d.text[..n / 16], d.b1[..n / 16], mut d.u2[..n]) as u64); touch(mut d, r) }
+        "sieve" => for r in 0..reps { acc = mix(acc, sieve(mut d.b3[..n]) as u64); touch(mut d, r) }
+        "nearest_pairs" => for r in 0..reps { acc = mix(acc, nearest_pairs(d.i1[..side * 4]) as u64); touch(mut d, r) }
+        "gcd_all" => for r in 0..reps { acc = mix(acc, gcd_all(d.u2[..n])); touch(mut d, r) }
+        "floyd" => for r in 0..reps { d.i3[..n].copy_from(d.sorted[..n]); d.i3[r % n] = (r % 100) as i32; floyd(mut d.i3[..n], side); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

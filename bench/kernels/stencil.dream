@@ -1,0 +1,98 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn smooth_f32(a: [f32], mut b: [f32])
+    requires a.len == b.len
+{
+    if a.len < 2 { return }
+    for i in 1..a.len - 1 { b[i] = (a[i - 1] + a[i] + a[i + 1]) * 0.25 }
+}
+
+@noinline
+fn jacobi_f32(a: [f32], mut b: [f32], side: usize) {
+    for r in 1..side - 1 {
+        for c in 1..side - 1 {
+            let i = r * side + c
+            b[i] = 0.25 * (a[i - side] + a[i + side] + a[i - 1] + a[i + 1])
+        }
+    }
+}
+
+@noinline
+fn heat_f64(a: [f64], mut b: [f64], side: usize, k: f64) {
+    for r in 1..side - 1 {
+        for c in 1..side - 1 {
+            let i = r * side + c
+            b[i] = a[i] + k * (a[i - side] + a[i + side] + a[i - 1] + a[i + 1] - 4.0 * a[i])
+        }
+    }
+}
+
+@noinline
+fn blur_u8(a: [u8], mut b: [u8])
+    requires a.len <= b.len
+{
+    if a.len < 2 { return }
+    for i in 1..a.len - 1 {
+        b[i] = ((a[i - 1] as u32 + 2 * a[i] as u32 + a[i + 1] as u32 + 2) >> 2) as u8
+    }
+}
+
+@noinline
+fn sobel_i16(a: [u8], mut b: [i16], side: usize) {
+    for r in 1..side - 1 {
+        for c in 1..side - 1 {
+            let i = r * side + c
+            let gx = a[i - side + 1] as i32 + 2 * a[i + 1] as i32 + a[i + side + 1] as i32 - a[i - side - 1] as i32 - 2 * a[i - 1] as i32 - a[i + side - 1] as i32
+            let gy = a[i + side - 1] as i32 + 2 * a[i + side] as i32 + a[i + side + 1] as i32 - a[i - side - 1] as i32 - 2 * a[i - side] as i32 - a[i - side + 1] as i32
+            b[i] = (gx.abs() + gy.abs()) as i16
+        }
+    }
+}
+
+@noinline
+fn life_u8(a: [u8], mut b: [u8], side: usize) {
+    for r in 1..side - 1 {
+        for c in 1..side - 1 {
+            let i = r * side + c
+            let k = (a[i - side - 1] & 1) + (a[i - side] & 1) + (a[i - side + 1] & 1) + (a[i - 1] & 1) + (a[i + 1] & 1) + (a[i + side - 1] & 1) + (a[i + side] & 1) + (a[i + side + 1] & 1)
+            b[i] = (k == 3 || (k == 2 && a[i] & 1 == 1)) as u8
+        }
+    }
+}
+
+@noinline
+fn convolve5_i32(a: [i32], k: [i32; 5], mut b: [i32])
+    requires a.len == b.len
+{
+    if a.len < 5 { return }
+    for i in 0..a.len - 4 {
+        var s = 0i32
+        for j in 0..5usize { s = s +% a[i + j] *% k[j] }
+        b[i] = s
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    let side = d.side
+    let acc = 0u64
+    match args[1] {
+        "smooth_f32" => for r in 0..reps { smooth_f32(d.f1[..n], mut d.f3[..n]); touch(mut d, r) }
+        "jacobi_f32" => for r in 0..reps { jacobi_f32(d.f1[..n], mut d.f3[..n], side); touch(mut d, r) }
+        "heat_f64" => for r in 0..reps { heat_f64(d.d1[..n], mut d.d3[..n], side, 0.1); touch(mut d, r) }
+        "blur_u8" => for r in 0..reps { blur_u8(d.b1[..n], mut d.b3[..n]); touch(mut d, r) }
+        "sobel_i16" => for r in 0..reps { sobel_i16(d.b1[..n], mut d.s3[..n], side); touch(mut d, r) }
+        "life_u8" => for r in 0..reps { life_u8(d.b1[..n], mut d.b3[..n], side); touch(mut d, r) }
+        "convolve5_i32" => for r in 0..reps { convolve5_i32(d.i1[..n], [d.i2[0], d.i2[1], d.i2[2], d.i2[3], d.i2[4]], mut d.i3[..n]); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

@@ -1,0 +1,192 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn compare_bytes(a: [u8], b: [u8]) -> i32
+    requires a.len == b.len
+{
+    for i in 0..a.len { if a[i] != b[i] { return if a[i] < b[i] { -1 } else { 1 } } }
+    0
+}
+
+@noinline
+fn equal_i32(a: [i32], b: [i32]) -> bool
+    requires a.len == b.len
+{
+    for i in 0..a.len { if a[i] != b[i] { return false } }
+    true
+}
+
+fn lower(x: u8) -> u8 { if x >= b'A' && x <= b'Z' { x + 32 } else { x } }
+
+@noinline
+fn equal_ignore_case(a: [u8], b: [u8]) -> bool
+    requires a.len == b.len
+{
+    for i in 0..a.len { if lower(a[i]) != lower(b[i]) { return false } }
+    true
+}
+
+fn order2(mut a: i32, mut b: i32) {
+    let (x, y) = (a, b)
+    a = min(x, y)
+    b = max(x, y)
+}
+
+@noinline
+fn sort4_blocks(a: [i32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len / 4 {
+        var (p, q, r, s) = (a[i * 4], a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3])
+        order2(mut p, mut q)
+        order2(mut r, mut s)
+        order2(mut p, mut r)
+        order2(mut q, mut s)
+        order2(mut q, mut r)
+        b[i * 4] = p
+        b[i * 4 + 1] = q
+        b[i * 4 + 2] = r
+        b[i * 4 + 3] = s
+    }
+}
+
+@noinline
+fn sort_columns(mut a: [i32], row: usize) {
+    for i in 0..row {
+        var (p, q, r, s) = (a[i], a[row + i], a[2 * row + i], a[3 * row + i])
+        order2(mut p, mut q)
+        order2(mut r, mut s)
+        order2(mut p, mut r)
+        order2(mut q, mut s)
+        order2(mut q, mut r)
+        a[i] = p
+        a[row + i] = q
+        a[2 * row + i] = r
+        a[3 * row + i] = s
+    }
+}
+
+@noinline
+fn insertion_sort(from: [i32], mut a: [i32])
+    requires from.len == a.len
+{
+    for b in 0..from.len / 16 {
+        let k = b * 16
+        for i in 0..16usize {
+            let x = from[k + i]
+            var j = i
+            while j > 0 && a[k + j - 1] > x {
+                a[k + j] = a[k + j - 1]
+                j -= 1
+            }
+            a[k + j] = x
+        }
+    }
+}
+
+@noinline
+fn filter_positive(a: [i32], mut b: [i32]) -> usize
+    requires a.len == b.len
+{
+    var o = 0usize
+    for i in 0..a.len
+        invariant o <= i
+    {
+        b[o] = a[i]
+        o += (a[i] > 0) as usize
+    }
+    o
+}
+
+@noinline
+fn partition_i32(a: [i32], mut b: [i32], pivot: i32) -> usize
+    requires a.len == b.len
+{
+    var (lo, hi) = (0usize, a.len)
+    for x in a {
+        if x < pivot {
+            b[lo] = x
+            lo += 1
+        } else {
+            hi -= 1
+            b[hi] = x
+        }
+    }
+    lo
+}
+
+@noinline
+fn dedup_sorted(a: [i32], mut b: [i32]) -> usize
+    requires a.len == b.len
+{
+    if a.len == 0 { return 0 }
+    var o = 1usize
+    b[0] = a[0]
+    for i in 1..a.len
+        invariant o <= i
+    {
+        if a[i] != a[i - 1] {
+            b[o] = a[i]
+            o += 1
+        }
+    }
+    o
+}
+
+@noinline
+fn merge_sorted(a: [i32], b: [i32], mut c: [i32]) {
+    var (i, j) = (0usize, 0usize)
+    for k in 0..a.len + b.len {
+        if j >= b.len || (i < a.len && a[i] <= b[j]) {
+            c[k] = a[i]
+            i += 1
+        } else {
+            c[k] = b[j]
+            j += 1
+        }
+    }
+}
+
+@noinline
+fn intersect_sorted(a: [i32], b: [i32]) -> usize {
+    var (i, j, c) = (0usize, 0usize, 0usize)
+    while i < a.len && j < b.len {
+        if a[i] == b[j] {
+            c += 1
+            i += 1
+            j += 1
+        } else if a[i] < b[j] {
+            i += 1
+        } else {
+            j += 1
+        }
+    }
+    c
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "compare_bytes" => for r in 0..reps { acc = mix(acc, (2 + compare_bytes(d.text[..n], d.text[..n]) + compare_bytes(d.text[..n], d.b1[..n])) as u64); touch(mut d, r) }
+        "equal_i32" => for r in 0..reps { acc = mix(acc, equal_i32(d.i1[..n], d.i1[..n]) as u64); touch(mut d, r) }
+        "equal_ignore_case" => for r in 0..reps { acc = mix(acc, equal_ignore_case(d.text[..n], d.text[..n]) as u64); touch(mut d, r) }
+        "sort4_blocks" => for r in 0..reps { sort4_blocks(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
+        "sort_columns" => for r in 0..reps { d.i3[..n].copy_from(d.i1[..n]); sort_columns(mut d.i3[..n], n / 4); touch(mut d, r) }
+        "insertion_sort" => for r in 0..reps { insertion_sort(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
+        "filter_positive" => for r in 0..reps { acc = mix(acc, filter_positive(d.i1[..n], mut d.i3[..n]) as u64); touch(mut d, r) }
+        "partition_i32" => for r in 0..reps { acc = mix(acc, partition_i32(d.i1[..n], mut d.i3[..n], 0) as u64); touch(mut d, r) }
+        "dedup_sorted" => for r in 0..reps { acc = mix(acc, dedup_sorted(d.sorted[..n], mut d.i3[..n]) as u64); touch(mut d, r) }
+        "merge_sorted" => for r in 0..reps { merge_sorted(d.sorted[..n / 2], d.sorted[n / 2..n], mut d.i3[..n]); touch(mut d, r) }
+        "intersect_sorted" => for r in 0..reps { acc = mix(acc, intersect_sorted(d.sorted[..n / 2], d.sorted[n / 4..n / 4 + n / 2]) as u64); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

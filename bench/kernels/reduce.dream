@@ -1,0 +1,136 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn sum_i32(a: [i32]) -> i32 {
+    var s = 0i32
+    for x in a { s = s +% x }
+    s
+}
+
+@noinline
+fn sum_wide(a: [i32]) -> i64 {
+    var s = 0i64
+    for x in a { s = s +% x as i64 }
+    s
+}
+
+@noinline
+fn sum_u8(a: [u8]) -> u64 {
+    var s = 0u64
+    for x in a { s = s +% x as u64 }
+    s
+}
+
+@noinline
+fn sum_f64(a: [f64]) -> f64 {
+    var s = 0.0
+    for x in a { s += x }
+    s
+}
+
+@noinline
+fn min_i32(a: [i32]) -> i32 {
+    var m = i32.MAX
+    for x in a { m = min(m, x) }
+    m
+}
+
+@noinline
+fn max_f32(a: [f32]) -> f32 {
+    var m = 0.0f32
+    for x in a { if x > m { m = x } }
+    m
+}
+
+@noinline
+fn xor_u64(a: [u64]) -> u64 {
+    var s = 0u64
+    for x in a { s = s ^ x }
+    s
+}
+
+@noinline
+fn energy_i16(a: [i16]) -> i64 {
+    var s = 0i64
+    for x in a { s = s +% (x as i32 * x as i32) as i64 }
+    s
+}
+
+@noinline
+fn count_above(a: [i32], limit: i32) -> usize {
+    var c = 0usize
+    for x in a { if x > limit { c += 1 } }
+    c
+}
+
+@noinline
+fn argmin_i32(a: [i32]) -> usize {
+    var at = 0usize
+    for i in 1..a.len { if a[i] < a[at] { at = i } }
+    at
+}
+
+@noinline
+fn sad_u8(a: [u8], b: [u8]) -> u64
+    requires a.len == b.len
+{
+    var s = 0u64
+    for i in 0..a.len { s = s +% (if a[i] > b[i] { a[i] - b[i] } else { b[i] - a[i] }) as u64 }
+    s
+}
+
+@noinline
+fn range_i32(a: [i32]) -> u64 {
+    var (lo, hi) = (i32.MAX, i32.MIN)
+    for x in a {
+        lo = min(lo, x)
+        hi = max(hi, x)
+    }
+    (hi as i64 - lo as i64) as u64
+}
+
+@noinline
+fn sum_even(a: [i32]) -> i64 {
+    var s = 0i64
+    for x in a { if x & 1 == 0 { s = s +% x as i64 } }
+    s
+}
+
+@noinline
+fn lanes_f32(a: [f32]) -> f32 {
+    var s = [0.0f32; 8]
+    for i in 0..a.len / 8 {
+        for j in 0..8usize { s[j] += a[i * 8 + j] }
+    }
+    s[0] + s[1] + s[2] + s[3] + s[4] + s[5] + s[6] + s[7]
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "sum_i32" => for r in 0..reps { acc = mix(acc, sum_i32(d.i1[..n]) as u32 as u64); touch(mut d, r) }
+        "sum_wide" => for r in 0..reps { acc = mix(acc, sum_wide(d.i1[..n]) as u64); touch(mut d, r) }
+        "sum_u8" => for r in 0..reps { acc = mix(acc, sum_u8(d.b1[..n])); touch(mut d, r) }
+        "sum_f64" => for r in 0..reps { acc = mix(acc, sum_f64(d.d1[..n]).to_bits()); touch(mut d, r) }
+        "min_i32" => for r in 0..reps { acc = mix(acc, min_i32(d.i1[..n]) as u32 as u64); touch(mut d, r) }
+        "max_f32" => for r in 0..reps { acc = mix(acc, max_f32(d.f1[..n]).to_bits() as u64); touch(mut d, r) }
+        "xor_u64" => for r in 0..reps { acc = mix(acc, xor_u64(d.w1[..n])); touch(mut d, r) }
+        "energy_i16" => for r in 0..reps { acc = mix(acc, energy_i16(d.s1[..n]) as u64); touch(mut d, r) }
+        "count_above" => for r in 0..reps { acc = mix(acc, count_above(d.i1[..n], 100) as u64); touch(mut d, r) }
+        "argmin_i32" => for r in 0..reps { acc = mix(acc, argmin_i32(d.i1[..n]) as u64); touch(mut d, r) }
+        "sad_u8" => for r in 0..reps { acc = mix(acc, sad_u8(d.b1[..n], d.b2[..n])); touch(mut d, r) }
+        "range_i32" => for r in 0..reps { acc = mix(acc, range_i32(d.i1[..n])); touch(mut d, r) }
+        "sum_even" => for r in 0..reps { acc = mix(acc, sum_even(d.i1[..n]) as u64); touch(mut d, r) }
+        "lanes_f32" => for r in 0..reps { acc = mix(acc, lanes_f32(d.f1[..n]).to_bits() as u64); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

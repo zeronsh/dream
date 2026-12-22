@@ -1,0 +1,176 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn histogram(a: [u8]) -> u32 {
+    var count = [0u32; 256]
+    for x in a { count[x as usize] = count[x as usize] +% 1 }
+    var most = 0u32
+    for c in count { most = max(most, c) }
+    most
+}
+
+@noinline
+fn histogram4(a: [u8]) -> u32 {
+    var count = [[0u32; 256]; 4]
+    for i in 0..a.len / 4 {
+        for k in 0..4usize {
+            let x = a[i * 4 + k] as usize
+            count[k][x] = count[k][x] +% 1
+        }
+    }
+    var most = 0u32
+    for i in 0..256usize { most = max(most, count[0][i] +% count[1][i] +% count[2][i] +% count[3][i]) }
+    most
+}
+
+@noinline
+fn radix_pass(a: [u32], mut b: [i32], shift: u32) {
+    var start = [0u32; 256]
+    for x in a {
+        let k = (x >> (shift & 31) & 255) as usize
+        start[k] = start[k] +% 1
+    }
+    var sum = 0u32
+    for i in 0..256usize {
+        let c = start[i]
+        start[i] = sum
+        sum = sum +% c
+    }
+    for x in a {
+        let k = (x >> (shift & 31) & 255) as usize
+        b[start[k] as usize] = x as i32
+        start[k] = start[k] +% 1
+    }
+}
+
+@noinline
+fn gather_f32(a: [f32], at: [u32], mut b: [f32])
+    requires at.len == b.len
+{
+    for i in 0..at.len { b[i] = a[at[i] as usize] }
+}
+
+@noinline
+fn translate_u8(a: [u8], table: [u8], mut b: [u8]) -> u8
+    requires a.len <= b.len && a.len > 0 && table.len >= 256
+{
+    for i in 0..a.len { b[i] = table[a[i] as usize] }
+    b[0]
+}
+
+@noinline
+fn prefix_sum(a: [i32], mut b: [i32])
+    requires a.len == b.len
+{
+    var s = 0i32
+    for i in 0..a.len {
+        s = s +% a[i]
+        b[i] = s
+    }
+}
+
+@noinline
+fn running_max(a: [i32], mut b: [i32])
+    requires a.len == b.len
+{
+    var m = i32.MIN
+    for i in 0..a.len {
+        m = max(m, a[i])
+        b[i] = m
+    }
+}
+
+@noinline
+fn delta_encode(a: [i32], mut b: [i32])
+    requires a.len == b.len
+{
+    var last = 0i32
+    for i in 0..a.len {
+        b[i] = a[i] -% last
+        last = a[i]
+    }
+}
+
+@noinline
+fn fnv1a(a: [u8]) -> u32 {
+    var h = 2166136261u32
+    for x in a { h = (h ^ x as u32) *% 16777619 }
+    h
+}
+
+fn crc_table() -> [u32; 256] {
+    var t = [0u32; 256]
+    for i in 0..256usize {
+        var x = i as u32
+        for _ in 0..8 { x = if x & 1 == 1 { 0xedb88320 ^ x >> 1 } else { x >> 1 } }
+        t[i] = x
+    }
+    t
+}
+
+const CRC: [u32; 256] = comptime crc_table()
+
+@noinline
+fn crc32_bytes(a: [u8]) -> u32 {
+    var c = 0xffffffffu32
+    for x in a { c = CRC[((c ^ x as u32) & 255) as usize] ^ c >> 8 }
+    ~c
+}
+
+@noinline
+fn adler32(data: [u8]) -> u32 {
+    var (a, b, i) = (1u32, 0u32, 0usize)
+    while i < data.len {
+        let end = if data.len - i < 4096 { data.len } else { i + 4096 }
+        while i < end
+            invariant end <= data.len
+        {
+            a = a +% data[i] as u32
+            b = b +% a
+            i += 1
+        }
+        a = a % 65521
+        b = b % 65521
+    }
+    b << 16 | a
+}
+
+@noinline
+fn hash_words(a: [u64]) -> u64 {
+    var h = 0u64
+    for w in a {
+        var x = w *% 0x9e3779b97f4a7c15
+        x = x ^ x >> 32
+        h = (h ^ x) *% 0xbf58476d1ce4e5b9
+        h = h << 27 | h >> 37
+    }
+    h
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "histogram" => for r in 0..reps { acc = mix(acc, histogram(d.b1[..n]) as u64); touch(mut d, r) }
+        "histogram4" => for r in 0..reps { acc = mix(acc, histogram4(d.b1[..n]) as u64); touch(mut d, r) }
+        "radix_pass" => for r in 0..reps { radix_pass(d.u2[..n], mut d.i3[..n], 8); touch(mut d, r) }
+        "gather_f32" => for r in 0..reps { gather_f32(d.f1[..n], d.u1[..n], mut d.f3[..n]); touch(mut d, r) }
+        "translate_u8" => for r in 0..reps { acc = mix(acc, translate_u8(d.text[..n], d.b2[..n], mut d.b3[..n]) as u64); touch(mut d, r) }
+        "prefix_sum" => for r in 0..reps { prefix_sum(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
+        "running_max" => for r in 0..reps { running_max(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
+        "delta_encode" => for r in 0..reps { delta_encode(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
+        "fnv1a" => for r in 0..reps { acc = mix(acc, fnv1a(d.b1[..n]) as u64); touch(mut d, r) }
+        "crc32_bytes" => for r in 0..reps { acc = mix(acc, crc32_bytes(d.b1[..n]) as u64); touch(mut d, r) }
+        "adler32" => for r in 0..reps { acc = mix(acc, adler32(d.b1[..n]) as u64); touch(mut d, r) }
+        "hash_words" => for r in 0..reps { acc = mix(acc, hash_words(d.w1[..n])); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

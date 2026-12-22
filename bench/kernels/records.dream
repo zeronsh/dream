@@ -1,0 +1,90 @@
+use common.{Particle, Point, digest, make, mix, touch}
+
+@noinline
+fn lengths_aos(p: [Point], mut out: [f32])
+    requires p.len == out.len
+{
+    for i in 0..p.len { out[i] = (p[i].x * p[i].x + p[i].y * p[i].y + p[i].z * p[i].z).sqrt() }
+}
+
+@noinline
+fn lengths_soa(x: [f32], y: [f32], mut out: [f32])
+    requires x.len == out.len && y.len == out.len
+{
+    for i in 0..out.len { out[i] = (x[i] * x[i] + y[i] * y[i]).sqrt() }
+}
+
+@noinline
+fn advance_aos(mut ps: [Particle], dt: f64) {
+    for mut p in mut ps {
+        p.x += dt * p.vx
+        p.y += dt * p.vy
+        p.z += dt * p.vz
+    }
+}
+
+@noinline
+fn advance_soa(mut x: [f64], v: [f64], dt: f64)
+    requires x.len == v.len
+{
+    for i in 0..x.len { x[i] += dt * v[i] }
+}
+
+@noinline
+fn scale_mass(mut ps: [Point], k: f32) {
+    for mut p in mut ps { p.m *= k }
+}
+
+@noinline
+fn complex_mul(a: [f32], b: [f32], mut c: [f32])
+    requires a.len == c.len && b.len == c.len
+{
+    for i in 0..c.len / 2 {
+        let (ar, ai, br, bi) = (a[2 * i], a[2 * i + 1], b[2 * i], b[2 * i + 1])
+        c[2 * i] = ar * br - ai * bi
+        c[2 * i + 1] = ar * bi + ai * br
+    }
+}
+
+@noinline
+fn center_of_mass(ps: [Point]) -> f64 {
+    var (x, m) = (0.0, 0.0)
+    for p in ps {
+        x += (p.x * p.m) as f64
+        m += p.m as f64
+    }
+    x / m
+}
+
+@noinline
+fn split_pairs(a: [i32], mut b: [i32]) {
+    let half = a.len / 2
+    for i in 0..half {
+        b[i] = a[2 * i]
+        b[half + i] = a[2 * i + 1]
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "lengths_aos" => for r in 0..reps { lengths_aos(d.points[..n], mut d.f3[..n]); touch(mut d, r) }
+        "lengths_soa" => for r in 0..reps { lengths_soa(d.f1[..n], d.f2[..n], mut d.f3[..n]); touch(mut d, r) }
+        "advance_aos" => for r in 0..reps { advance_aos(mut d.particles[..n], 0.01); touch(mut d, r) }
+        "advance_soa" => for r in 0..reps { advance_soa(mut d.d3[..n], d.d1[..n], 0.01); touch(mut d, r) }
+        "scale_mass" => for r in 0..reps { scale_mass(mut d.points[..n], 1.0001); touch(mut d, r) }
+        "complex_mul" => for r in 0..reps { complex_mul(d.f1[..n], d.f2[..n], mut d.f3[..n]); touch(mut d, r) }
+        "center_of_mass" => for r in 0..reps { acc = mix(acc, center_of_mass(d.points[..n]).to_bits()); touch(mut d, r) }
+        "split_pairs" => for r in 0..reps { split_pairs(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

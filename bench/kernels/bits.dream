@@ -1,0 +1,134 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn popcount_u64(a: [u64]) -> u64 {
+    var c = 0u64
+    for x in a { c = c +% x.count_ones() as u64 }
+    c
+}
+
+@noinline
+fn hamming(a: [u64], b: [u64]) -> u64
+    requires a.len == b.len
+{
+    var c = 0u64
+    for i in 0..a.len { c = c +% (a[i] ^ b[i]).count_ones() as u64 }
+    c
+}
+
+@noinline
+fn reverse_bits(a: [u32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len {
+        var x = a[i]
+        x = (x >> 1 & 0x55555555) | (x & 0x55555555) << 1
+        x = (x >> 2 & 0x33333333) | (x & 0x33333333) << 2
+        x = (x >> 4 & 0x0f0f0f0f) | (x & 0x0f0f0f0f) << 4
+        x = (x >> 8 & 0x00ff00ff) | (x & 0x00ff00ff) << 8
+        b[i] = (x >> 16 | x << 16) as i32
+    }
+}
+
+fn spread(v: u32) -> u64 {
+    var x = v as u64
+    x = (x | x << 16) & 0x0000ffff0000ffff
+    x = (x | x << 8) & 0x00ff00ff00ff00ff
+    x = (x | x << 4) & 0x0f0f0f0f0f0f0f0f
+    x = (x | x << 2) & 0x3333333333333333
+    (x | x << 1) & 0x5555555555555555
+}
+
+@noinline
+fn morton(a: [u32], b: [u32], mut c: [u64])
+    requires a.len == c.len && b.len == c.len
+{
+    for i in 0..c.len { c[i] = spread(a[i]) | spread(b[i]) << 1 }
+}
+
+@noinline
+fn leading_zeros(a: [u32]) -> u64 {
+    var s = 0u64
+    for x in a { s = s +% x.leading_zeros() as u64 }
+    s
+}
+
+@noinline
+fn set_bits(a: [u64]) -> u64 {
+    var s = 0u64
+    for i in 0..a.len {
+        var x = a[i]
+        while x != 0 {
+            s = s +% i as u64 *% 64 +% x.trailing_zeros() as u64
+            x = x & (x - 1)
+        }
+    }
+    s
+}
+
+@noinline
+fn rotate_mix(a: [u32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len {
+        let x = a[i]
+        b[i] = (((x << 7 | x >> 25) ^ (x << 18 | x >> 14) ^ x >> 3) +% x) as i32
+    }
+}
+
+@noinline
+fn byte_swap(a: [u32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = a[i].swap_bytes() as i32 }
+}
+
+@noinline
+fn xorshift(seed: u64, n: usize) -> u64 {
+    var (s, t) = (seed, 0u64)
+    for _ in 0..n {
+        s = s ^ s << 13
+        s = s ^ s >> 7
+        s = s ^ s << 17
+        t = t +% s
+    }
+    t
+}
+
+@noinline
+fn pack_flags(a: [i32], mut b: [u8]) -> usize {
+    var o = 0usize
+    for i in 0..a.len / 8 {
+        var x = 0u8
+        for j in 0..8usize { x = x | (a[i * 8 + j] < 0) as u8 << j as u32 }
+        b[o] = x
+        o += 1
+    }
+    o
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "popcount_u64" => for r in 0..reps { acc = mix(acc, popcount_u64(d.w1[..n])); touch(mut d, r) }
+        "hamming" => for r in 0..reps { acc = mix(acc, hamming(d.w1[..n], d.w2[..n])); touch(mut d, r) }
+        "reverse_bits" => for r in 0..reps { reverse_bits(d.u2[..n], mut d.i3[..n]); touch(mut d, r) }
+        "morton" => for r in 0..reps { morton(d.u1[..n], d.u2[..n], mut d.w3[..n]); touch(mut d, r) }
+        "leading_zeros" => for r in 0..reps { acc = mix(acc, leading_zeros(d.u2[..n])); touch(mut d, r) }
+        "set_bits" => for r in 0..reps { acc = mix(acc, set_bits(d.w1[..n])); touch(mut d, r) }
+        "rotate_mix" => for r in 0..reps { rotate_mix(d.u2[..n], mut d.i3[..n]); touch(mut d, r) }
+        "byte_swap" => for r in 0..reps { byte_swap(d.u2[..n], mut d.i3[..n]); touch(mut d, r) }
+        "xorshift" => for r in 0..reps { acc = mix(acc, xorshift(r as u64 + 1, n)); touch(mut d, r) }
+        "pack_flags" => for r in 0..reps { acc = mix(acc, pack_flags(d.i1[..n], mut d.b3[..n]) as u64); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

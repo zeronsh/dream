@@ -1,0 +1,97 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn normalize_u8(a: [u8], mut b: [f32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = (a[i] as f32 - 127.5) * (1.0 / 128.0) }
+}
+
+@noinline
+fn widen_mul(a: [i16], b: [i16], mut c: [i32])
+    requires a.len == c.len && b.len == c.len
+{
+    for i in 0..c.len { c[i] = a[i] as i32 * b[i] as i32 }
+}
+
+@noinline
+fn rgb_to_gray(a: [u8], mut b: [u8]) {
+    for i in 0..a.len / 3 {
+        b[i] = ((77 * a[3 * i] as u32 + 150 * a[3 * i + 1] as u32 + 29 * a[3 * i + 2] as u32) >> 8) as u8
+    }
+}
+
+@noinline
+fn blend_u8(a: [u8], b: [u8], k: u8, mut c: [u8])
+    requires a.len <= c.len && b.len == a.len
+{
+    for i in 0..a.len { c[i] = ((a[i] as u32 * k as u32 + b[i] as u32 * (255 - k as u32) + 128) >> 8) as u8 }
+}
+
+@noinline
+fn narrow_f64(a: [f64], mut b: [f32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = a[i] as f32 }
+}
+
+@noinline
+fn add_saturate(a: [u8], b: [u8], mut c: [u8])
+    requires a.len <= c.len && b.len == a.len
+{
+    for i in 0..a.len { c[i] = a[i] +| b[i] }
+}
+
+@noinline
+fn clamp_i16(a: [i32], mut b: [i16])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = min(max(a[i] / 4, -1000), 1000) as i16 }
+}
+
+@noinline
+fn quantize_f32(a: [f32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = (a[i] * 10.0) as i32 }
+}
+
+@noinline
+fn divide_const(a: [u32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = (a[i] / 10) as i32 }
+}
+
+@noinline
+fn ints_to_f64(a: [i32], mut b: [f64])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = a[i] as f64 * 0.5 }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    let acc = 0u64
+    match args[1] {
+        "normalize_u8" => for r in 0..reps { normalize_u8(d.b1[..n], mut d.f3[..n]); touch(mut d, r) }
+        "widen_mul" => for r in 0..reps { widen_mul(d.s1[..n], d.s2[..n], mut d.i3[..n]); touch(mut d, r) }
+        "rgb_to_gray" => for r in 0..reps { rgb_to_gray(d.b1[..n], mut d.b3[..n]); touch(mut d, r) }
+        "blend_u8" => for r in 0..reps { blend_u8(d.b1[..n], d.b2[..n], r as u8, mut d.b3[..n]); touch(mut d, r) }
+        "narrow_f64" => for r in 0..reps { narrow_f64(d.d1[..n], mut d.f3[..n]); touch(mut d, r) }
+        "add_saturate" => for r in 0..reps { add_saturate(d.b1[..n], d.b2[..n], mut d.b3[..n]); touch(mut d, r) }
+        "clamp_i16" => for r in 0..reps { clamp_i16(d.i1[..n], mut d.s3[..n]); touch(mut d, r) }
+        "quantize_f32" => for r in 0..reps { quantize_f32(d.f1[..n], mut d.i3[..n]); touch(mut d, r) }
+        "divide_const" => for r in 0..reps { divide_const(d.u2[..n], mut d.i3[..n]); touch(mut d, r) }
+        "ints_to_f64" => for r in 0..reps { ints_to_f64(d.i1[..n], mut d.d3[..n]); touch(mut d, r) }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

@@ -1,0 +1,150 @@
+use std.vec.vec_repeat
+
+pub struct Point {
+    x: f32
+    y: f32
+    z: f32
+    m: f32
+}
+
+pub struct Particle {
+    x: f64
+    y: f64
+    z: f64
+    vx: f64
+    vy: f64
+    vz: f64
+}
+
+pub struct Data {
+    n: usize
+    side: usize
+    f1: Vec<f32>
+    f2: Vec<f32>
+    f3: Vec<f32>
+    d1: Vec<f64>
+    d2: Vec<f64>
+    d3: Vec<f64>
+    i1: Vec<i32>
+    i2: Vec<i32>
+    i3: Vec<i32>
+    sorted: Vec<i32>
+    u1: Vec<u32>
+    u2: Vec<u32>
+    s1: Vec<i16>
+    s2: Vec<i16>
+    s3: Vec<i16>
+    b1: Vec<u8>
+    b2: Vec<u8>
+    b3: Vec<u8>
+    text: Vec<u8>
+    w1: Vec<u64>
+    w2: Vec<u64>
+    w3: Vec<u64>
+    points: Vec<Point>
+    particles: Vec<Particle>
+    m1: Vec<[[f32; 4]; 4]>
+    m2: Vec<[[f32; 4]; 4]>
+    m3: Vec<[[f32; 4]; 4]>
+    v1: Vec<[f32; 3]>
+    v2: Vec<[f32; 3]>
+}
+
+fn draw(mut s: u64) -> u64 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 7)
+    s = s ^ (s << 17)
+    s >> 20
+}
+
+@noinline
+pub fn make(n: usize) -> Data
+    needs Alloc
+{
+    var side = 0usize
+    while (side + 1) * (side + 1) <= n { side += 1 }
+    var d = Data {
+        n, side,
+        f1: vec_repeat(0.0f32, n), f2: vec_repeat(0.0f32, n), f3: vec_repeat(0.0f32, n),
+        d1: vec_repeat(0.0, n), d2: vec_repeat(0.0, n), d3: vec_repeat(0.0, n),
+        i1: vec_repeat(0i32, n), i2: vec_repeat(0i32, n), i3: vec_repeat(0i32, n), sorted: vec_repeat(0i32, n),
+        u1: vec_repeat(0u32, n), u2: vec_repeat(0u32, n),
+        s1: vec_repeat(0i16, n), s2: vec_repeat(0i16, n), s3: vec_repeat(0i16, n),
+        b1: vec_repeat(0u8, n), b2: vec_repeat(0u8, n), b3: vec_repeat(0u8, n * 2), text: vec_repeat(0u8, n),
+        w1: vec_repeat(0u64, n), w2: vec_repeat(0u64, n), w3: vec_repeat(0u64, n),
+        points: vec_repeat(Point { x: 0.0, y: 0.0, z: 0.0, m: 0.0 }, n),
+        particles: vec_repeat(Particle { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0 }, n),
+        m1: vec_repeat([[0.0f32; 4]; 4], n / 16), m2: vec_repeat([[0.0f32; 4]; 4], n / 16), m3: vec_repeat([[0.0f32; 4]; 4], n / 16),
+        v1: vec_repeat([0.0f32; 3], n / 3), v2: vec_repeat([0.0f32; 3], n / 3),
+    }
+    let letters = b"the quick brown fox, jumps 0123 456789\nover A LAZY Dog; \{x: 1.5\}"
+    var s = 88172645463325252u64
+    var last = 0i32
+    for i in 0..n {
+        d.f1[i] = (draw(mut s) % 1024) as f32 / 8.0
+        d.f2[i] = (draw(mut s) % 1024) as f32 / 16.0
+        d.d1[i] = (draw(mut s) % 1024) as f64 / 8.0
+        d.d2[i] = (draw(mut s) % 1024) as f64 / 16.0
+        d.i1[i] = (draw(mut s) % 65536) as i32 - 32768
+        d.i2[i] = (draw(mut s) % 65536) as i32 - 32768
+        last += (draw(mut s) % 4) as i32
+        d.sorted[i] = last
+        d.u1[i] = (draw(mut s) % n as u64) as u32
+        d.u2[i] = draw(mut s) as u32
+        d.s1[i] = draw(mut s) as i16
+        d.s2[i] = draw(mut s) as i16
+        d.b1[i] = draw(mut s) as u8
+        d.b2[i] = draw(mut s) as u8
+        d.text[i] = letters[(draw(mut s) % 64) as usize]
+        d.w1[i] = draw(mut s) *% 0x9e3779b97f4a7c15
+        d.w2[i] = draw(mut s) *% 0x9e3779b97f4a7c15
+        d.points[i] = Point { x: d.f1[i], y: d.f2[i], z: i as f32, m: 1.0 }
+        d.particles[i] = Particle { x: d.d1[i], y: d.d2[i], z: i as f64, vx: 1.0, vy: 0.5, vz: 0.25 }
+    }
+    for i in 0..n / 16 * 16 {
+        d.m1[i / 16][i / 4 % 4][i % 4] = d.f1[i]
+        d.m2[i / 16][i / 4 % 4][i % 4] = d.f2[i]
+    }
+    for i in 0..n / 3 * 3 { d.v1[i / 3][i % 3] = d.f1[i] }
+    d
+}
+
+@noinline
+pub fn touch(mut d: Data, r: usize) {
+    let i = r % d.n
+    d.f1[i] = (r % 100) as f32
+    d.d1[i] = (r % 100) as f64
+    d.i1[i] = (r % 1000) as i32
+    d.u1[i] = (r * 7 % d.n) as u32
+    d.u2[i] = d.u2[i] ^ r as u32
+    d.s1[i] = r as i16
+    d.b1[i] = d.b1[i] ^ r as u8
+    d.text[i] = 97 + (r % 26) as u8
+    d.w1[i] = d.w1[i] ^ r as u64
+    d.points[i].x = (r % 100) as f32
+    d.m1[r % (d.n / 16)][1][2] = (r % 100) as f32
+    d.v1[r % (d.n / 3)][1] = (r % 100) as f32
+}
+
+pub fn mix(h: u64, x: u64) -> u64 { (h ^ x) *% 0x100000001b3 }
+
+@noinline
+pub fn digest(d: Data) -> u64 {
+    var h = 0u64
+    for i in 0..d.n {
+        h = mix(h, d.f3[i].to_bits() as u64)
+        h = mix(h, d.d3[i].to_bits())
+        h = mix(h, d.i3[i] as u32 as u64)
+        h = mix(h, d.s3[i] as u16 as u64)
+        h = mix(h, d.b3[i] as u64)
+        h = mix(h, d.b3[i + d.n] as u64)
+        h = mix(h, d.w3[i])
+        h = mix(h, d.points[i].x.to_bits() as u64)
+        h = mix(h, d.points[i].m.to_bits() as u64)
+        h = mix(h, d.particles[i].x.to_bits())
+        h = mix(h, d.particles[i].vz.to_bits())
+    }
+    for i in 0..d.n / 16 * 16 { h = mix(h, d.m3[i / 16][i / 4 % 4][i % 4].to_bits() as u64) }
+    for i in 0..d.n / 3 * 3 { h = mix(h, d.v2[i / 3][i % 3].to_bits() as u64) }
+    h
+}
