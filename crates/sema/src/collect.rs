@@ -224,6 +224,11 @@ impl<'a> Collector<'a> {
             } else if !derives && !at.applied && !ast::attribute::FOR_ALL.contains(&name) {
                 self.unknown_attributes.push((scope, at.name));
             }
+            if ast::attribute::WITHOUT_ARGUMENTS.contains(&name) && !at.args.is_empty() {
+                let never = name == sym::INLINE && a.expr_lists[at.args].iter().any(|e| matches!(a.exprs[*e].kind, ExprKind::Path(p) if a.single_ident(p).is_some_and(|n| n.sym.as_str() == "never")));
+                let right = if never { sym::NOINLINE } else { name };
+                self.diags.push(Diag::error("E0104", at.span, format!("`@{name}` takes no arguments")).note(format!("write `@{right}`")).replace(at.span, format!("@{right}")));
+            }
             if name == sym::SAMPLED && !matches!(it.kind, ItemKind::Law { .. }) {
                 self.diags.push(Diag::error("E0104", at.name.span, "only a `law` can be `@sampled`"));
             }

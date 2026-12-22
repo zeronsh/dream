@@ -1,0 +1,7 @@
+@inline(never)
+fn one() -> i32 { 1 }
+
+@cold(3)
+fn two() -> i32 { 2 }
+
+fn main() needs Out { Out.println("{one() + two()}") }

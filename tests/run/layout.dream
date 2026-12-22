@@ -10,7 +10,7 @@ struct Head { tag: u8, size: Loose<u32>, more: Loose<u64>, end: u16 }
 @align(4096)
 struct Page { data: [u8; 4096] }
 
-@inline(never)
+@noinline
 fn mix(i: u32) -> u32 {
     var l = [Line { a: i, b: 1 }, Line { a: i + 1, b: 2 }]
     l[(i & 1) as usize].a += 3
