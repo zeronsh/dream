@@ -191,6 +191,21 @@ fn accepts_closures_and_iterators() {
 }
 
 #[test]
+fn variants_of_another_module_come_from_the_expected_type() {
+    let kinds = "@derive(Eq)\npub enum Color { Red, Green, Blue }\npub struct Pair<T> { a: T, b: Option<T> }\npub fn same<T>(a: T, b: T) -> T { a }";
+    let main = "use kinds.{Color, Pair, same}
+fn a(k: u8) -> Option<Color> { Some(match k { 0 => Red, _ => return None }) }
+fn b(k: u8) -> Option<Color> { Some(if k == 0 { Red } else { Green }) }
+fn c(k: u8) -> Pair<Color> { Pair { a: if k == 0 { Red } else { Blue }, b: Some(match k { 1 => Red, _ => Green }) } }
+fn d(k: u8) -> Result<Option<Color>, u8> { if k > 3 { return Err(k) }\n Ok(Some(if k == 0 { Red } else { Green })) }
+fn e(k: u8) -> Color { same(Red, if k == 0 { Red } else { Green }) }
+fn f(k: u8) -> usize needs Alloc { var v: Vec<Color> = []\n v.push(if k == 0 { Red } else { Green })\n v.push(match k { 0 => Blue, _ => Red })\n v.len }
+fn g(k: u8) -> bool { a(k) == Some(if k == 0 { Red } else { Green }) }
+fn main() {}";
+    run(&[("main", main), ("kinds", kinds)], Options::default()).ok();
+}
+
+#[test]
 fn accepts_contracts_and_laws() {
     accept(&[
         "fn get(xs: [i32], i: usize) -> i32 requires i < xs.len { xs[i] }

@@ -920,7 +920,7 @@ impl<'a> Fcx<'a> {
             Some(TyKind::Adt(_, args)) if self.is_range(self.s.infer.shallow(want)) => args[0],
             _ => NO,
         };
-        let hint = if hint != NO && matches!(self.s.infer.kind(hint), Some(Kind::Any)) { NO } else { hint };
+        let hint = if hint != NO && self.s.infer.is_open(hint) { NO } else { hint };
         let (lo, hi, t) = self.range_ends(lo, hi, hint, span);
         let l = &self.cx.lang;
         let (d, name) = match (lo.is_some(), hi.is_some()) {

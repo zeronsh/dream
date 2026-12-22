@@ -291,7 +291,7 @@ impl<'a> Fcx<'a> {
     pub fn begin_loop(&mut self, label: ast::Ident, want: Ty, takes_value: bool) -> LoopId {
         let id = LoopId(self.next_loop);
         self.next_loop += 1;
-        let value = if takes_value && want != NO && self.s.infer.shallow(want) != Ty::UNIT && self.s.infer.kind(want).is_none() { want } else { NO };
+        let value = if takes_value && want != NO && self.s.infer.shallow(want) != Ty::UNIT && self.s.infer.kind(self.s.infer.shallow(want)).is_none() { want } else { NO };
         self.loops.push(LoopCx { id, label: label.sym, value, breaks: false, takes_value });
         id
     }
@@ -453,7 +453,7 @@ pub struct Join {
 }
 impl Join {
     pub fn new(f: &Fcx, want: Ty) -> Join {
-        if want != NO && f.s.infer.kind(want) != Some(Kind::Any) { Join { ty: want, fixed: true } } else { Join { ty: NO, fixed: false } }
+        if want != NO && !f.s.infer.is_open(want) { Join { ty: want, fixed: true } } else { Join { ty: NO, fixed: false } }
     }
     pub fn start(&mut self, f: &Fcx, t: Ty) {
         if !self.fixed && t != Ty::NEVER {

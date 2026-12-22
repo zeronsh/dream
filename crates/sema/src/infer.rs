@@ -58,6 +58,9 @@ impl<'a> Infer<'a> {
             _ => None,
         }
     }
+    pub fn is_open(&self, t: Ty) -> bool {
+        self.kind(self.shallow(t)) == Some(Kind::Any)
+    }
     #[inline]
     pub fn shallow(&self, t: Ty) -> Ty {
         if t.has(flags::INFER | flags::VIEW) { self.follow(t) } else { t }

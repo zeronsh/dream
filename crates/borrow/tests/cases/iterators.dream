@@ -183,3 +183,42 @@ fn e0503_pieces_of_an_arena(text: str) -> usize
     }
     kept.len
 }
+
+struct Heap<T> { items: Vec<T> }
+impl<T> Heap<T> {
+    fn iter(self) -> Iter<view T> { for x in self.items { yield x } }
+    fn into_iter(move self) -> Iter<T> {
+        var all = move self
+        while all.items.pop() is Some(x) { yield x }
+    }
+}
+impl Heap<(u32, usize)> {
+    fn collected_copies_do_not_come_from_the_list(self) -> Vec<(u32, usize)>
+        needs Alloc
+    {
+        self.iter().collect()
+    }
+}
+impl Heap<String> {
+    fn collected_lengths(self) -> Vec<usize>
+        needs Alloc
+    {
+        self.iter().map(|s| s.len).collect()
+    }
+    fn e0504_collected_views(self) -> Vec<str>
+        needs Alloc
+    {
+        let copy = Heap { items: self.items.clone() }
+        copy.iter().map(|s| s.as_str()).collect()
+    }
+}
+fn e0503_collected_buffers_of_an_arena() -> usize
+    needs Alloc
+{
+    let kept = {
+        provide Alloc = Arena(1.kib)
+        let heap = Heap { items: ["a".to_string()] }
+        heap.into_iter().collect()
+    }
+    kept.len
+}

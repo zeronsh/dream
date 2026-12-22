@@ -211,7 +211,7 @@ impl<'a> Fcx<'a> {
             let p = &sig.params[0];
             ids[0] = self.receiver(r, p, sig, &inst);
         }
-        if want != NO && self.s.infer.shallow(want) != Ty::UNIT && sig.ret.has(flags::PARAM) && !matches!(sig.ret.kind(), TyKind::Param(..) if self.s.infer.kind(want) == Some(Kind::Any)) {
+        if want != NO && self.s.infer.shallow(want) != Ty::UNIT && sig.ret.has(flags::PARAM) && !matches!(sig.ret.kind(), TyKind::Param(..) if self.s.infer.is_open(want)) {
             let ret = sig.ret.subst(&inst);
             let snap = self.s.infer.snapshot();
             if ret.has(flags::ASSOC) || !self.s.infer.unify(ret, want) { self.s.infer.rollback(snap) } else { self.s.infer.commit(snap) }

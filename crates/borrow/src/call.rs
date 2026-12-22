@@ -484,6 +484,17 @@ impl<'a> Checker<'a> {
             _ => self.props(t) & props::VIEWS_OWNED != 0,
         }
     }
+    fn only_reads(&mut self, op: &Operand, slot: usize) -> bool {
+        if let TyKind::Opaque(f, args) = op.ty.kind()
+            && let Some(o) = self.p.opaque.get(&f)
+        {
+            let item = dream_sema::resolve::normalize(self.p, o.item.subst(args));
+            return self.props(item) & (props::O | props::SHARES) == 0;
+        }
+        let k = self.props(op.ty);
+        let through_views = slot != OWNED && !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_)) && k & props::EXCLUSIVE == 0;
+        k & props::SHARES == 0 && (op.mode == Mode::Read || through_views)
+    }
     fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool) -> Set {
         let mut out = Set::EMPTY;
         let mut m = from & !(ALLOC | SERVICES | PARAMETRIC);
@@ -506,7 +517,7 @@ impl<'a> Checker<'a> {
             if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && !self.views_owned_memory(op.ty) {
                 continue;
             }
-            if into == OWNED && op.mode == Mode::Read && !shares && self.props(op.ty) & props::SHARES == 0 {
+            if into == OWNED && !shares && self.only_reads(&op, slot) {
                 continue;
             }
             let s = self.slot(&op, slot, cx.wraps >> i & 1 != 0, cx.exclusive);
