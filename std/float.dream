@@ -760,3 +760,7 @@ test "floats survive a round trip" {
         if g.is_finite() { expect "{g}".to_f32().unwrap().to_bits() == x as u32 }
     }
 }
+
+test "floats with a width" {
+    expect "[{1.5:8.2}] [{1.005:.1}]" == "[    1.50] [1.0]"
+}

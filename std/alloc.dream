@@ -328,7 +328,7 @@ test "arena grows in place and across chunks" {
     expect f.add(4999999).load() == 9 && e.address() % 64 == 0
 }
 
-test "size classes round up tightly" {
+test "size classes turn up tightly" {
     for size in 1..=32768usize {
         let class = size_class(size, 8)
         expect class < SIZE_CLASSES
@@ -371,11 +371,11 @@ fn exercise_blocks()
 {
     var blocks: Vec<Block> = []
     var seed = 12345u64
-    for round in 0..3000usize {
+    for turn in 0..3000usize {
         seed = seed *% 6364136223846793005 +% 1442695040888963407
         let pick = (seed >> 33) as usize
-        let size = 1 + pick % if round % 50 == 0 { 100000 } else { 300 }
-        let mark = (round % 251) as u8
+        let size = 1 + pick % if turn % 50 == 0 { 100000 } else { 300 }
+        let mark = (turn % 251) as u8
         if blocks.len < 64 {
             let at = Alloc.alloc(size, 8)
             ptr_set(at, mark, size)
@@ -384,7 +384,7 @@ fn exercise_blocks()
         }
         let old = blocks.swap_remove(pick % blocks.len)
         for i in 0..old.size { expect old.at.add(i).load() == old.mark }
-        if round % 3 == 0 {
+        if turn % 3 == 0 {
             Alloc.free(old.at, old.size, 8)
         } else {
             let at = Alloc.grow(old.at, old.size, old.size + size, 8)

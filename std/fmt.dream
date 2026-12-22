@@ -465,7 +465,7 @@ test "debug" {
 }
 
 test "other values with a width" {
-    expect "[{true:>6}] [{'x':>3}] [{1.5:8.2}] [{1.005:.1}] [{Point { x: 3, y: 4 }:^10}]" == "[  true] [  x] [    1.50] [1.0] [  (3, 4)  ]"
+    expect "[{true:>6}] [{'x':>3}] [{Point { x: 3, y: 4 }:^10}]" == "[  true] [  x] [  (3, 4)  ]"
 }
 
 test "characters and text are escaped" {
