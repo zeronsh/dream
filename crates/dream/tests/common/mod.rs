@@ -1,4 +1,4 @@
-pub const OPTIMIZES: bool = cfg!(target_arch = "x86_64");
+pub const OPTIMIZES: bool = true;
 
 #[allow(dead_code)]
 pub fn modes(wanted: &[&str]) -> Vec<String> {

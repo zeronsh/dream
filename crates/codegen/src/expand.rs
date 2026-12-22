@@ -1,24 +1,14 @@
-use crate::x64::memory::{INLINE_COPY, INLINE_EQ};
-use crate::x64::vector::b1_op;
-use crate::x64::timing::feature;
+use crate::machine::Machine;
 use dream_cpu::Cpu;
 use dream_ir::build::Builder;
 use dream_ir::*;
-use dream_x64::asm::vop;
+use std::marker::PhantomData;
 
 const BYTES32: Type = Type::I8.vec(32);
 const BYTES16: Type = Type::I8.vec(16);
 
-pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
-    if !f.has_wide_or_masked() {
-        return expand_ops(f, cpu);
-    }
-    let f = f.halved(true, &|_| false);
-    Some(expand_ops(&f, cpu).unwrap_or(f))
-}
-
-fn expand_ops(f: &Function, cpu: &Cpu) -> Option<Function> {
-    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| needed(f, cpu, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
+pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu) -> Option<Function> {
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| M::needs_expansion(f, cpu, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
     if work.is_empty() {
         return None;
     }
@@ -26,10 +16,10 @@ fn expand_ops(f: &Function, cpu: &Cpu) -> Option<Function> {
     for b in work {
         let d = &mut f.blocks[b];
         let (insts, term, span, cold) = (std::mem::take(&mut d.insts), std::mem::replace(&mut d.term, Term::None), d.term_span, d.cold);
-        let mut x = Expander { b: Builder::at(&mut f, b), cpu };
+        let mut x = Expander { b: Builder::at(&mut f, b), cpu, machine: PhantomData::<M> };
         for i in insts {
             let op = x.b.f.insts[i].op;
-            if needed(x.b.f, cpu, cold, &op) {
+            if M::needs_expansion(x.b.f, cpu, cold, &op) {
                 x.b.span = x.b.f.spans[i];
                 let new = x.lower(op);
                 x.b.f.insts[i].op = new;
@@ -49,7 +39,7 @@ fn expand_ops(f: &Function, cpu: &Cpu) -> Option<Function> {
     Some(f)
 }
 
-fn splat_bits(f: &Function, v: Value) -> Option<u64> {
+pub fn splat_bits(f: &Function, v: Value) -> Option<u64> {
     match f.def_inst(v)? {
         Inst::Splat(_, x) => f.as_iconst(x).map(|x| x as u64),
         Inst::Vconst(ty, c) => {
@@ -62,69 +52,13 @@ fn splat_bits(f: &Function, v: Value) -> Option<u64> {
         _ => None,
     }
 }
-fn splat_value(f: &Function, v: Value) -> bool {
-    splat_bits(f, v).is_some()
-}
-
-fn needed(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
-    use BinOp::*;
-    let known = |n: Value, limit: i64| f.as_iconst(n).is_some_and(|k| (0..=limit).contains(&k));
-    match *op {
-        Inst::MemCopy(_, _, n, _) | Inst::MemSet(_, _, n, _) => !known(n, INLINE_COPY) && !cold,
-        Inst::MemMove(_, _, n, _) => !known(n, INLINE_COPY),
-        Inst::MemEq(_, _, n) => !known(n, INLINE_EQ),
-        Inst::MemCmp(_, _, n) => !f.as_iconst(n).is_some_and(|k| matches!(k, 0 | 1 | 2 | 4 | 8)),
-        Inst::Bin(o, a, b) => {
-            let ty = f.ty(a);
-            if !ty.is_vector() || o.is_float() {
-                return false;
-            }
-            if ty.scalar() == Type::B1 {
-                return b1_op(o).is_none();
-            }
-            let sb = ty.scalar_bytes();
-            let has = |v| feature(v).is_some_and(|x| cpu.features.has(x));
-            match o {
-                Add | Sub | Mul | And | Or | Xor | AndNot => false,
-                Shl | LShr | AShr if splat_value(f, b) => false,
-                Shl | LShr | AShr if sb == 2 => !has(vop::VPSLLVW),
-                Shl | LShr => sb < 4,
-                AShr => sb < 4 || sb == 8 && !has(vop::VPSRAVQ),
-                SMin | SMax | UMin | UMax => sb == 8 && !has(vop::VPMINSQ),
-                Rotl | Rotr => sb < 4 || !has(vop::VPROLVD),
-                SAddSat | SSubSat | UAddSat | USubSat => sb >= 4,
-                SMulHi | UMulHi => matches!(sb, 1 | 8),
-                _ => true,
-            }
-        }
-        Inst::Un(o, a) => {
-            let ty = f.ty(a);
-            ty.is_vector() && (matches!(o, UnOp::Clz | UnOp::Ctz) || ty.scalar() == Type::B1 && !matches!(o, UnOp::Not | UnOp::MoveMask | UnOp::Popcnt))
-        }
-        Inst::Cast(o, to, a) => {
-            let (from, to) = (f.ty(a), to);
-            if !from.is_vector() || !to.is_vector() {
-                return false;
-            }
-            let (s, t) = (from.scalar(), to.scalar());
-            match o {
-                CastOp::SiToFp => s != Type::I32,
-                CastOp::UiToFp => s != Type::I32 || t != Type::F64,
-                CastOp::FpToSi => t != Type::I32,
-                CastOp::FpToUi => true,
-                _ => false,
-            }
-        }
-        _ => false,
-    }
-}
-
-struct Expander<'a> {
+struct Expander<'a, M> {
     b: Builder<'a>,
     cpu: &'a Cpu,
+    machine: PhantomData<M>,
 }
 
-impl Expander<'_> {
+impl<M: Machine> Expander<'_, M> {
     fn ty(&self, v: Value) -> Type {
         self.b.f.ty(v)
     }
@@ -275,7 +209,7 @@ impl Expander<'_> {
     }
     fn shift(&mut self, o: BinOp, x: Value, n: Value) -> Value {
         let op = Inst::Bin(o, x, n);
-        let op = if needed(self.b.f, self.cpu, false, &op) { self.bin(o, x, n) } else { op };
+        let op = if M::needs_expansion(self.b.f, self.cpu, false, &op) { self.bin(o, x, n) } else { op };
         self.b.ins(op)
     }
     fn un(&mut self, o: UnOp, x: Value) -> Inst {
@@ -490,7 +424,9 @@ impl Expander<'_> {
             let (x, y) = (e.get(ty, q), e.get(ty, qt));
             let (x, y) = (e.b.bin(BinOp::Xor, a, x), e.b.bin(BinOp::Xor, c, y));
             let both = e.b.bin(BinOp::Or, x, y);
-            let k = if ty == BYTES16 {
+            let k = if ty == BYTES16 && !M::MASKS {
+                e.all_zero(both)
+            } else if ty == BYTES16 {
                 let zeros = e.b.vconst(BYTES16, &[0; 16]);
                 let m = e.b.cmp(Cc::Eq, both, zeros);
                 let m = e.b.un(UnOp::MoveMask, m);
@@ -527,13 +463,11 @@ impl Expander<'_> {
         let i = self.b.f.add_param(top, Type::I64);
         let (pi, qi) = (self.b.addr(p, i, 1, 0), self.b.addr(q, i, 1, 0));
         let (a, c) = (self.get(BYTES32, pi), self.get(BYTES32, qi));
-        let m = self.b.cmp(Cc::Eq, a, c);
-        let m = self.b.un(UnOp::MoveMask, m);
         let full = self.b.iconst(Type::I32, -1);
-        let same = self.b.cmp(Cc::Eq, m, full);
+        let (m, same) = self.same_bytes(a, c, full);
         self.b.br(same, next, &[], found, &[]);
         self.b.switch_to(found);
-        let m = self.b.un(UnOp::Not, m);
+        let m = self.other_bytes(m);
         differ(self, i, m);
         self.b.switch_to(next);
         let step = self.b.i64(32);
@@ -545,15 +479,32 @@ impl Expander<'_> {
         self.b.switch_to(repeat);
         let (pi, qi) = (self.b.addr(p, last, 1, 0), self.b.addr(q, last, 1, 0));
         let (a, c) = (self.get(BYTES32, pi), self.get(BYTES32, qi));
-        let m = self.b.cmp(Cc::Eq, a, c);
-        let m = self.b.un(UnOp::MoveMask, m);
-        let same = self.b.cmp(Cc::Eq, m, full);
+        let (m, same) = self.same_bytes(a, c, full);
         let found = self.b.block();
         self.b.br(same, end, &[], found, &[]);
         self.b.switch_to(found);
-        let m = self.b.un(UnOp::Not, m);
+        let m = self.other_bytes(m);
         differ(self, last, m);
         self.b.switch_to(end);
+    }
+    fn same_bytes(&mut self, a: Value, c: Value, full: Value) -> (Value, Value) {
+        if !M::MASKS {
+            let d = self.b.bin(BinOp::Xor, a, c);
+            return (d, self.all_zero(d));
+        }
+        let m = self.b.cmp(Cc::Eq, a, c);
+        let m = self.b.un(UnOp::MoveMask, m);
+        (m, self.b.cmp(Cc::Eq, m, full))
+    }
+    fn other_bytes(&mut self, m: Value) -> Value {
+        if M::MASKS { self.b.un(UnOp::Not, m) } else { m }
+    }
+    fn all_zero(&mut self, v: Value) -> Value {
+        let bytes = self.ty(v).bytes();
+        let words = self.b.cast(CastOp::Bitcast, Type::I64.vec(bytes / 8), v);
+        let any = self.b.ins(Inst::Reduce(RedOp::Or, words));
+        let zero = self.b.i64(0);
+        self.b.cmp(Cc::Eq, any, zero)
     }
 
     fn compare_bytes(&mut self, p: Value, q: Value, n: Value) -> Inst {
@@ -561,11 +512,15 @@ impl Expander<'_> {
         let r = self.b.f.add_param(done, Type::I32);
         let (large, small) = (self.b.block(), self.b.block());
         let equal = self.b.iconst(Type::I32, 0);
+        let (top, words, bytes) = (self.b.block(), self.b.block(), self.b.block());
         self.at_least(n, 32, large, small);
         self.b.switch_to(large);
         let last = self.b.i64(32);
         let last = self.b.bin(BinOp::Sub, n, last);
         self.scan(p, q, last, &mut |e, i, m| {
+            if !M::MASKS {
+                return e.b.jump(top, &[i]);
+            }
             let k = e.b.un(UnOp::Ctz, m);
             let k = e.b.cast(CastOp::Zext, Type::I64, k);
             let k = e.b.bin(BinOp::Add, i, k);
@@ -577,7 +532,6 @@ impl Expander<'_> {
 
         self.b.switch_to(small);
         let (zero, eight) = (self.b.i64(0), self.b.i64(8));
-        let (top, words, bytes) = (self.b.block(), self.b.block(), self.b.block());
         self.b.jump(top, &[zero]);
         self.b.switch_to(top);
         let i = self.b.f.add_param(top, Type::I64);

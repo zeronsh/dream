@@ -1,0 +1,149 @@
+name apple-m1
+arch a64
+features rcpc lse crc32 armaes sha2 armfp16 dotprod rdm
+fuses cmp test sub and add
+rmw_slots 1
+align_loop 32
+loop_ops 128
+dispatch 8
+retire 8
+window 600
+scheduler 150 140
+op_cache 65536
+fetch 8
+decode 8
+mispredict 13
+load_gpr 4
+load_vector 5 5 5
+store_forward 4 5
+cache 128 12288
+bank alu 123456
+bank mem 0123
+bank fp 0123
+bank div 0
+bank fdiv 0
+Alu 1 1 alu
+AluImm 1 1 alu
+MovImm 1 1 alu
+Move 0 1 -
+Extend 1 1 alu
+SignExtend 1 1 alu
+Adc 1 1 alu123
+Lea 2 1 2*alu
+Lea2 2 1 2*alu
+LeaS 2 1 2*alu
+LeaS2 2 1 2*alu
+Shift 1 1 alu
+ShiftCl 1 1 alu
+ShiftX 1 1 alu
+Rotate 1 1 alu
+Mul 3 1 alu56
+MulImm 3 1 alu56
+MulWide 3 1 alu56
+Mulx 3 1 alu6
+Div32 7 1 alu5+div~2
+Div64 7 1 alu5+div~2
+IDiv32 7 1 alu5+div~2
+IDiv64 7 1 alu5+div~2
+Popcnt 9 4 mem1+alu3+3*fp
+Lzcnt 1 1 alu
+Tzcnt 2 2 2*alu
+Bls 2 2 2*alu
+Andn 1 1 alu
+Bzhi 1 1 alu
+Pdep 1 1 alu6
+Bswap 1 1 alu
+Setcc 1 1 alu123
+Cmov 1 1 alu123
+CmovA 1 1 alu123
+Bt 1 1 alu123
+Xchg 4 2 mem12+mem12
+Load 4 1 mem123
+Store 1 1 mem01
+Jcc 1 1 alu12
+Jmp 1 1 alu12
+VMove 0 1 - / 0 2 - / none
+VLoad 5 1 mem123 / 5 2 2*mem123 / none
+VStore 1 1 mem01 / 1 2 2*mem01 / none
+VLogic 2 1 fp / 2 2 2*fp / none
+FLogic 2 1 fp / 2 2 2*fp / none
+VAdd 2 1 fp / 2 2 2*fp / none
+VAddSat 3 1 fp / 3 2 2*fp / none
+VMinMax 2 1 fp / 2 2 2*fp / none
+VAbs 3 1 fp / 3 2 2*fp / none
+VCmpEq 2 1 fp / 2 2 2*fp / none
+VCmpGt64 2 1 fp / 2 2 2*fp / none
+VMul16 3 1 fp / 3 2 2*fp / none
+VMul32 3 1 fp / 3 2 2*fp / none
+VMul64 10 7 7*fp / 10 14 14*fp / none
+VMulWide 3 1 fp / 3 2 2*fp / none
+VMadd 3 1 fp / 3 2 2*fp / none
+VSad 3 1 fp / 3 2 2*fp / none
+VShiftImm 2 1 fp / 2 2 2*fp / none
+VShiftVar 2 1 fp / 2 2 2*fp / none
+VShiftVar16 2 1 fp / 2 2 2*fp / none
+VRotate 4 2 2*fp / 4 4 4*fp / none
+VRotateVar 7 5 5*fp / 7 10 10*fp / none
+VByteShift 2 1 fp / 2 2 2*fp / none
+VShuffle 2 1 fp / 2 2 2*fp / none
+VShufB 2 1 fp / 2 2 2*fp / none
+VUnpack 2 1 fp / 2 2 2*fp / none
+VPack 2 1 fp / 2 2 2*fp / none
+VAlign 2 1 fp / 2 2 2*fp / none
+VPermQ 2 1 fp / 2 2 2*fp / none
+VPermD 4 2 2*fp / 4 4 4*fp / none
+VPermB 4 2 2*fp / 4 4 4*fp / none
+VPermT2D 4 2 2*fp / 4 4 4*fp / none
+VPerm2x128 0 1 - / 0 2 - / none
+VInsert128 0 1 - / 0 2 - / none
+VExtract128 0 1 - / 0 2 - / none
+VBroadcast 2 1 fp / 2 2 2*fp / none
+VBroadcastB 2 1 fp / 2 2 2*fp / none
+VBroadcastGpr 7 2 mem1+fp / 7 4 2*mem1+2*fp / none
+VBlendImm 2 1 fp01 / 2 2 2*fp01 / none
+VBlendVar 2 1 fp / 2 2 2*fp / none
+VBlendMask 2 1 fp / 2 2 2*fp / none
+VExtend 2 1 fp / 2 2 2*fp / none
+VTrunc 2 1 fp / 2 2 2*fp / none
+VMoveMask 9 5 4*fp+alu3 / 9 10 8*fp+2*alu3 / none
+VToGpr 5 1 mem1
+GprToV 5 1 mem1
+VExtractLane 5 1 mem1
+VInsertLane 5 1 mem1
+VPopcnt 8 3 3*fp / 8 6 6*fp / none
+VPopcntB 2 1 fp / 2 2 2*fp / none
+VLzcnt 2 1 fp / 2 2 2*fp / none
+VTernary 2 1 fp / 2 2 2*fp / none
+VDot 3 1 fp / 3 2 2*fp / none
+FAdd 3 1 fp / 3 2 2*fp / none
+FMul 4 1 fp / 4 2 2*fp / none
+Fma 4 1 fp / 4 2 2*fp / none
+FMinMax 4 2 2*fp / 4 4 4*fp / none
+FCmp 2 1 fp / 2 2 2*fp / none
+FComi 3 1 fp0
+FDiv32 8 1 fp0+fdiv~1 / 8 2 2*fp0+2*fdiv~1 / none
+FDiv64 10 1 fp0+fdiv~1 / 10 2 2*fp0+2*fdiv~1 / none
+FDivS32 8 1 fp0+fdiv~1
+FDivS64 10 1 fp0+fdiv~1
+FSqrt32 10 1 fp0+fdiv~2 / 10 2 2*fp0+2*fdiv~2 / none
+FSqrt64 13 1 fp0+fdiv~2 / 13 2 2*fp0+2*fdiv~2 / none
+FSqrtS64 13 1 fp0+fdiv~2
+FRound 3 1 fp / 3 2 2*fp / none
+FConvert 3 1 fp / 3 2 2*fp / none
+FConvertWiden 3 1 fp / 3 2 2*fp / none
+FConvertNarrow 3 1 fp / 3 2 2*fp / none
+IntToFloat 8 2 mem1+fp
+FloatToInt 8 2 fp+mem1
+VCmpMask none
+FCmpMask none
+VTestMask none
+MaskToV none
+VToMask none
+KLogic none
+KLogic64 none
+KShift none
+KUnpack none
+KToGpr none
+GprToK none
+KTest none
+Gather none

@@ -6,6 +6,7 @@ use crate::model::tree::Program;
 use crate::pipeline::{self, Std};
 use crate::{damage, grow, model};
 use dream_cpu::Cpu;
+use dream_obj::Target;
 
 const FORMATTED: u64 = 8;
 const VALIDATED: u64 = 32;
@@ -78,10 +79,10 @@ impl Bench {
         let rotating = self.processors[seed as usize % self.processors.len()];
         let mut processors = match wanted.and_then(|w| w.strip_prefix("optimized ")) {
             Some(w) => self.processors.iter().copied().filter(|c| w.starts_with(&format!("{} ", c.name))).collect(),
-            None => vec![Cpu::baseline(), Cpu::native().unwrap_or(Cpu::baseline()), rotating],
+            None => vec![Target::host().baseline(), Cpu::native().unwrap_or(Target::host().baseline()), rotating],
         };
         processors.dedup();
-        Trial { std: &self.std, processors, depth: wanted.map_or(Depth::Optimized, Depth::showing), expected, validate: seed % VALIDATED == 0 }
+        Trial { std: &self.std, processors, depth: wanted.map_or(Depth::Optimized, Depth::showing), expected, validate: cfg!(target_arch = "x86_64") && seed % VALIDATED == 0 }
     }
 }
 

@@ -45,6 +45,7 @@ pub enum Jump {
 }
 
 pub trait Select<M: Machine> {
+    const SPLITS: bool;
     fn inst(&mut self, i: InstId);
     fn jump_on(&mut self, v: Value, pinned: bool) -> Jump;
     fn jump_failed(&mut self);
@@ -282,6 +283,9 @@ where
     pub fn def(&self, v: Value) -> Option<Inst> {
         self.f.def_inst(v)
     }
+    pub fn repeats(&self) -> bool {
+        self.loops.of[self.cur].is_some()
+    }
     pub fn iconst(&self, v: Value) -> Option<i64> {
         self.f.as_iconst(v)
     }
@@ -492,13 +496,16 @@ where
     pub fn copy(&mut self, d: VReg, s: VReg) {
         self.push(MInst::new(M::Op::COPY, 8), &[Opnd::reg(d)], &[Opnd::reg(s)]);
     }
+    pub fn trap(&mut self, code: TrapCode) -> i32 {
+        let span = if self.at == u32::MAX { Span::NONE } else { self.out.spans[self.at as usize] };
+        self.out.traps.push((code, span));
+        self.out.traps.len() as i32 - 1
+    }
     pub fn trap_if(&mut self, c: u8, code: TrapCode) {
         if c == cc::FALSE {
             return;
         }
-        let span = if self.at == u32::MAX { Span::NONE } else { self.out.spans[self.at as usize] };
-        self.out.traps.push((code, span));
-        let t = self.out.traps.len() as i32 - 1;
+        let t = self.trap(code);
         self.push(MInst { sub: c, imm: t, flags: MInst::<M>::EFFECT, ..MInst::new(M::Op::TRAP_IF, 8) }, &[], &[]);
     }
 
@@ -785,8 +792,8 @@ where
                     }
                     out
                 };
-                let lo = lead(self, &sig.rets, &ok_p.places, ok);
-                let le = lead(self, sig.errs.as_ref().unwrap(), &err_p.places, err);
+                let lo = lead(self, &M::parts(&sig.rets), &ok_p.places, ok);
+                let le = lead(self, &M::parts(sig.errs.as_ref().unwrap()), &err_p.places, err);
                 let se = self.succ(b, err, &le, 0.005);
                 let so = self.succ(b, ok, &lo, 0.995);
                 self.call(callee, args, &defs);
@@ -812,6 +819,9 @@ where
     }
 
     fn splits(&self, v: Value) -> Option<(bool, Value, Value)> {
+        if !Self::SPLITS {
+            return None;
+        }
         let compares = |x: Value| matches!(self.def(x), Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if !self.ty(a).is_vector());
         let (and, x, y) = match self.def(v)? {
             Inst::Bin(BinOp::And, x, y) => (true, x, y),
@@ -924,7 +934,8 @@ where
             let rets = M::rets(&sig.rets);
             let errs = sig.errs.as_ref().map(|e| M::rets(e));
             let mut defs: Vec<Opnd> = vec![];
-            let all = sig.rets.iter().zip(&rets.places).chain(sig.errs.iter().flatten().zip(errs.iter().flat_map(|e| &e.places)));
+            let (ret_types, err_types) = (M::parts(&sig.rets), sig.errs.as_deref().map(M::parts));
+            let all = ret_types.iter().zip(&rets.places).chain(err_types.iter().flat_map(|t| t.iter()).zip(errs.iter().flat_map(|e| &e.places)));
             for (&ty, p) in all {
                 let Place::Reg(r) = *p else { unreachable!() };
                 match defs.iter().position(|d| d.arg == r.0) {

@@ -1,3 +1,4 @@
+mod a64;
 mod check;
 mod color;
 mod dump;
@@ -18,13 +19,11 @@ mod spill;
 mod timing;
 mod x64;
 
-pub use expand::expand;
-
 use dream_cpu::{Cpu, Features};
 use dream_ir::{FuncId, Function, Module};
-use dream_obj::Code;
+use dream_obj::{Arch, Code, Target};
 use machine::Machine;
-use x64::{MFunc, X64, timing::USED};
+use mir::MFunc;
 
 pub use timing::LoopEstimate;
 
@@ -33,34 +32,66 @@ pub struct Ctx<'a> {
     pub check: bool,
     pub cpu: &'a Cpu,
     pub withheld_registers: u32,
+    pub target: Target,
 }
 impl Default for Ctx<'_> {
     fn default() -> Self {
-        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), withheld_registers: 0 }
+        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), withheld_registers: 0, target: Target::X64_LINUX }
     }
 }
 
 const SHRINK_LIMIT: u32 = 6;
 
-pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
-    if f.frame_never_fits() {
-        return compile(m, id, &f.overflowing(), cx);
+impl Ctx<'_> {
+    pub fn native() -> Self {
+        Ctx::for_target(Target::host())
     }
-    let Selected { f: mf, fl, live, pressure } = select(m, f, cx);
-    let wanted = spill::callee_saved_wanted(&mf, &pressure);
-    let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
-    X64::idle().with_borrow_mut(|asm| emit::emit(&mf, &fl, &allocation, cx.cpu, asm))
+    pub fn for_target(target: Target) -> Self {
+        Ctx { cpu: target.baseline(), target, ..Ctx::default() }
+    }
 }
 
-struct Selected {
-    f: MFunc,
+pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
+    match cx.target.arch {
+        Arch::X64 => x64::X64::expand(f, cx.cpu),
+        Arch::A64 => a64::A64::expand(f, cx.cpu),
+    }
+}
+
+pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
+    assert_eq!(cx.cpu.arch, cx.target.arch, "{} is no CPU of {}", cx.cpu.name, cx.target);
+    match cx.target.arch {
+        Arch::X64 => compile_with::<x64::X64>(m, id, f, cx),
+        Arch::A64 => compile_with::<a64::A64>(m, id, f, cx),
+    }
+}
+
+fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code
+where
+    for<'a> isel::Isel<'a, M>: isel::Select<M>,
+    for<'a> emit::Emitter<'a, M>: emit::Emit<M>,
+{
+    if f.frame_never_fits() {
+        return compile_with::<M>(m, id, &f.overflowing(), cx);
+    }
+    let Selected { f: mf, fl, live, pressure } = select::<M>(m, f, cx);
+    let wanted = spill::callee_saved_wanted(&mf, &pressure);
+    let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
+    M::idle().with_borrow_mut(|asm| emit::emit(&mf, &fl, &allocation, cx.cpu, asm))
+}
+
+struct Selected<M: Machine> {
+    f: MFunc<M>,
     fl: flow::Flow,
     live: live::Live,
     pressure: spill::Pressure,
 }
 
-fn select(m: &Module, f: &Function, cx: &Ctx) -> Selected {
-    let expanded = expand(f, cx.cpu);
+fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> Selected<M>
+where
+    for<'a> isel::Isel<'a, M>: isel::Select<M>,
+{
+    let expanded = M::expand(f, cx.cpu);
     let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), cx);
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);
@@ -73,21 +104,34 @@ fn select(m: &Module, f: &Function, cx: &Ctx) -> Selected {
 }
 
 pub fn features_used(cpu: &Cpu) -> Features {
-    cpu.features.minus(cpu.features.minus(USED))
+    let used = match cpu.arch {
+        Arch::X64 => x64::timing::USED,
+        Arch::A64 => a64::timing::USED,
+    };
+    cpu.features.minus(cpu.features.minus(used))
 }
 
 pub fn estimate_loops(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate> {
-    let s = select(m, f, cx);
+    match cx.target.arch {
+        Arch::X64 => estimate::<x64::X64>(m, f, cx),
+        Arch::A64 => estimate::<a64::A64>(m, f, cx),
+    }
+}
+fn estimate<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate>
+where
+    for<'a> isel::Isel<'a, M>: isel::Select<M>,
+{
+    let s = select::<M>(m, f, cx);
     timing::estimate(&s.f, &s.fl, cx.cpu)
 }
 
-fn allocate(f: &MFunc, fl: &flow::Flow, live: &live::Live, pressure: &spill::Pressure, wanted: usize, cx: &Ctx) -> Result<resolve::Allocation, String> {
-    let most = X64::CALLEE_ORDER.len();
+fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressure: &spill::Pressure, wanted: usize, cx: &Ctx) -> Result<resolve::Allocation, String> {
+    let most = M::CALLEE_ORDER.len();
     let first = (wanted, cx.withheld_registers);
     let mut attempts = vec![first];
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
     for (saved, shrink) in attempts {
-        let avail = spill::available::<X64>(saved, f.ctx.is_some());
+        let avail = spill::available::<M>(saved, f.ctx.is_some());
         let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink]) else { continue };
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;

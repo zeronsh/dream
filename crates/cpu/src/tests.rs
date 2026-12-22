@@ -3,10 +3,10 @@ use crate::*;
 
 #[test]
 fn every_table_is_complete() {
-    for name in Cpu::names() {
+    for (name, base) in [Arch::X64, Arch::A64].into_iter().flat_map(|a| Cpu::names(a).map(move |n| (n, Cpu::all(a).next().unwrap()))) {
         let cpu = Cpu::named(name).unwrap();
         assert_eq!(cpu.name, name);
-        assert!(Cpu::baseline().features.minus(cpu.features).is_empty(), "{name} runs what the baseline runs");
+        assert!(base.features.minus(cpu.features).is_empty(), "{name} runs what the baseline runs");
         for &k in Kind::ALL {
             for w in [Width::B16, Width::B32] {
                 let Some(c) = cpu.costs[k as usize][w as usize] else { continue };
@@ -22,7 +22,7 @@ fn every_table_is_complete() {
 #[test]
 fn instructions_have_costs_exactly_where_the_cpu_has_them() {
     use Feature::*;
-    for name in Cpu::names() {
+    for name in Cpu::names(Arch::X64) {
         let cpu = Cpu::named(name).unwrap();
         for (k, f) in [(Kind::VMul64, Avx512dq), (Kind::VRotate, Avx512vl), (Kind::VTernary, Avx512vl), (Kind::VShiftVar16, Avx512bw), (Kind::VPopcnt, Vpopcntdq), (Kind::VPopcntB, Bitalg), (Kind::VPermB, Vbmi)] {
             assert_eq!(cpu.supports(k, Width::B32), cpu.features.has(f), "{name} {k:?}");
@@ -51,6 +51,12 @@ fn vector_features_need_the_system_to_save_the_registers() {
     assert!(Cpu::native().is_ok_and(|c| c.features.minus(Features::of_this_machine()).is_empty()));
 }
 
+#[test]
+fn this_machine_has_a_description() {
+    #[cfg(target_arch = "aarch64")]
+    assert!(Cpu::native().is_ok_and(|c| c.arch == Arch::A64 && c.features.minus(Features::of_this_machine()).is_empty()));
+}
+
 fn chain(cpu: &Cpu, kinds: &[Kind], carried: bool) -> f64 {
     let mut b = Body::new(kinds.len() as u32 + 1);
     for (i, k) in kinds.iter().enumerate() {
@@ -66,7 +72,7 @@ fn chain(cpu: &Cpu, kinds: &[Kind], carried: bool) -> f64 {
 
 #[test]
 fn chains_take_their_latency_and_independent_work_its_ports() {
-    for name in Cpu::names() {
+    for name in Cpu::names(Arch::X64) {
         let cpu = Cpu::named(name).unwrap();
         let near = |a: f64, b: f64| assert!((a - b).abs() < 0.15, "{name}: {a} instead of {b}");
         near(chain(cpu, &[Kind::Fma, Kind::FAdd], true), (cpu.latency(Kind::Fma, Width::B32) + cpu.latency(Kind::FAdd, Width::B32)) as f64);
@@ -92,7 +98,7 @@ fn pressure_is_the_best_distribution_over_ports() {
 
 #[test]
 fn divisions_keep_their_unit_busy() {
-    for name in Cpu::names() {
+    for name in Cpu::names(Arch::X64) {
         let cpu = Cpu::named(name).unwrap();
         for k in [Kind::FDiv64, Kind::FSqrt64, Kind::Div64] {
             let mut p = Pressure::default();

@@ -15,13 +15,16 @@ pub struct Toolchain {
     flags: &'static [&'static str],
 }
 
+const C_CPU: &str = if cfg!(target_arch = "aarch64") { "-mcpu=native" } else { "-march=znver3" };
+const RUST_CPU: &str = if cfg!(target_arch = "aarch64") { "-Ctarget-cpu=native" } else { "-Ctarget-cpu=znver3" };
+
 pub const TOOLCHAINS: [Toolchain; 7] = [
     Toolchain { name: "dream", language: Language::Dream, measured: true, flags: &["build", "--release", "--no-cache"] },
-    Toolchain { name: "clang-O3", language: Language::C, measured: true, flags: &["-O3", "-march=znver3", "-ffp-contract=off"] },
-    Toolchain { name: "rustc-O", language: Language::Rust, measured: true, flags: &["--edition=2024", "-O", "-Ctarget-cpu=znver3"] },
+    Toolchain { name: "clang-O3", language: Language::C, measured: true, flags: &["-O3", C_CPU, "-ffp-contract=off"] },
+    Toolchain { name: "rustc-O", language: Language::Rust, measured: true, flags: &["--edition=2024", "-O", RUST_CPU] },
     Toolchain { name: "dream-debug", language: Language::Dream, measured: false, flags: &["build", "--no-cache"] },
     Toolchain { name: "clang-O0", language: Language::C, measured: false, flags: &["-O0"] },
-    Toolchain { name: "clang-O2", language: Language::C, measured: false, flags: &["-O2", "-march=znver3", "-ffp-contract=off"] },
+    Toolchain { name: "clang-O2", language: Language::C, measured: false, flags: &["-O2", C_CPU, "-ffp-contract=off"] },
     Toolchain { name: "rustc-debug", language: Language::Rust, measured: false, flags: &["--edition=2024"] },
 ];
 

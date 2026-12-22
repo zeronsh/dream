@@ -4,7 +4,6 @@ use crate::modules::{FileState, Stamp};
 use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
-use dream_cpu::Cpu;
 use dream_ir::Module;
 use dream_obj::{Arch, Target};
 use dream_opt::Kept;
@@ -17,9 +16,6 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     let target = o.target;
     if o.engine == Engine::Interpreter {
         return Ok(());
-    }
-    if target.arch == Arch::A64 && o.engine == Engine::Optimizing {
-        return Err(format!("optimized builds (`-O`) do not exist for {target} yet; build without `-O`, or with `--target={}`", Target::X64_LINUX));
     }
     if target.arch == Arch::A64 && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
@@ -75,7 +71,7 @@ fn has_debug_info(o: &Options) -> bool {
 }
 
 pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
-    let cpu = if o.engine == Engine::Optimizing { o.cpu } else { Cpu::baseline() };
+    let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline() };
     let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu), symbols: !o.strip, debug_info: has_debug_info(o) };
     let image = timings.phase("link", || dream_link::link_pieces(program, pieces, options)).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");

@@ -1,0 +1,629 @@
+use super::address::{load_form, store_form};
+use super::memory::{COMPARES, EXCHANGES};
+use super::compare::{BY_MASK, CLEAR, NOT_ZERO, ZERO};
+use super::{A64, ALWAYS, FAR, MInst, Op, V31};
+use crate::emit::{Assembler, Emit};
+use crate::frame::Frame;
+use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat};
+use crate::resolve::{Loc, Step, Tie, tie};
+use dream_a64::abi::{self, Reg, SAVED_PAIRS, SWITCH_IMAGE, UNWIND_FRAME, UNWIND_FRAMELESS, UNWIND_PAIRS};
+use dream_a64::op::*;
+use dream_a64::{Asm, Encode, imm};
+use dream_base::Span;
+use dream_ir::{GlobalId, Sym, TrapCode};
+use dream_obj::{Code, Label, RelocTarget};
+
+const PAIRS: [(Reg, Reg); 9] = [
+    SAVED_PAIRS[0],
+    SAVED_PAIRS[1],
+    SAVED_PAIRS[2],
+    SAVED_PAIRS[3],
+    (abi::THREAD, abi::CTX),
+    SAVED_PAIRS[4],
+    SAVED_PAIRS[5],
+    SAVED_PAIRS[6],
+    SAVED_PAIRS[7],
+];
+const PAIR_BITS: [u32; 9] = [UNWIND_PAIRS[0], UNWIND_PAIRS[1], UNWIND_PAIRS[2], UNWIND_PAIRS[3], 0x10, UNWIND_PAIRS[4], UNWIND_PAIRS[5], UNWIND_PAIRS[6], UNWIND_PAIRS[7]];
+const LARGEST_FRAMELESS: u32 = 0xfff * 16;
+const FURTHEST_PAIR: u32 = 504;
+const FUNCTION_ALIGN: u8 = 4;
+
+type Emitter<'a> = crate::emit::Emitter<'a, A64>;
+
+pub fn pairs(frame: &Frame) -> impl DoubleEndedIterator<Item = usize> + Clone + use<'_> {
+    let saves = |r: Reg| frame.saved.iter().any(|s| s.0 == r.0);
+    (0..PAIRS.len()).filter(move |k| saves(PAIRS[*k].0) || saves(PAIRS[*k].1))
+}
+pub fn keeps_record(frame: &Frame) -> bool {
+    frame.calls || !frame.saved.is_empty() || frame.size > LARGEST_FRAMELESS
+}
+
+impl Assembler for Asm {
+    fn clear(&mut self) {
+        self.clear();
+    }
+    fn labels(&mut self, n: usize) -> Label {
+        self.labels(n)
+    }
+    fn label(&mut self) -> Label {
+        self.label()
+    }
+    fn bind(&mut self, l: Label) {
+        self.bind(l);
+    }
+    fn jump(&mut self, l: Label) {
+        self.b(l);
+    }
+    fn line(&mut self, span: Span) {
+        self.line(span);
+    }
+    fn trap(&mut self, code: TrapCode, span: Span) {
+        self.trap(code, span);
+    }
+    fn align(&mut self, log2: u8) {
+        self.align(log2);
+    }
+    fn align_loop(&mut self, log2: u8, _: Label) {
+        self.align(log2);
+    }
+    fn mark_prologue(&mut self) {
+        self.prologue = self.pos();
+    }
+    fn mark_frame(&mut self, _: bool) {
+        self.changes.push(self.pos());
+    }
+}
+
+fn reg(l: Loc) -> Option<Reg> {
+    match l {
+        Loc::Reg(r) => Some(Reg(r.0)),
+        _ => None,
+    }
+}
+
+impl Emit<A64> for Emitter<'_> {
+    fn begin(&mut self) {}
+    fn prologue(&mut self) {
+        let below = A64::frame_bytes(&self.frame);
+        if !keeps_record(&self.frame) {
+            if below > 0 {
+                self.move_sp(SUB, below);
+                self.asm.probe_stack(below);
+            }
+            return;
+        }
+        let saved: Vec<usize> = pairs(&self.frame).collect();
+        if below - 16 <= FURTHEST_PAIR {
+            let top = below as i32 - 16;
+            self.asm.alu_imm12(SUB, Width::X, Reg::SP, Reg::SP, below);
+            self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
+            for (n, k) in saved.into_iter().enumerate() {
+                let (x, y) = PAIRS[k];
+                self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
+            }
+            self.asm.alu_imm12(ADD, Width::X, Reg::FP, Reg::SP, top as u32);
+            return;
+        }
+        self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Pre(Reg::SP, -16));
+        self.asm.mov_sp(Reg::FP, Reg::SP);
+        for k in saved {
+            let (x, y) = PAIRS[k];
+            self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Pre(Reg::SP, -16));
+        }
+        if self.frame.size > 0 {
+            self.move_sp(SUB, self.frame.size);
+            self.asm.probe_stack(self.frame.size);
+        }
+    }
+    fn steps(&mut self, steps: &[Step], _: bool) {
+        for s in steps {
+            if s.swap {
+                let (Some(a), Some(b)) = (reg(s.dst), reg(s.src)) else { unreachable!() };
+                let t = if s.class == Class::Gpr { FAR } else { V31 };
+                self.mov(t, a);
+                self.mov(a, b);
+                self.mov(b, t);
+                continue;
+            }
+            match (s.dst, s.src) {
+                (Loc::Reg(d), Loc::Remat(k)) => self.materialize(Reg(d.0), k, s.bytes),
+                (Loc::Reg(d), Loc::Reg(a)) => self.mov(Reg(d.0), Reg(a.0)),
+                (Loc::Reg(d), m) => self.fill(Reg(d.0), m, s.bytes),
+                (m, Loc::Reg(a)) => self.spill(m, Reg(a.0), s.bytes),
+                (m, Loc::Remat(k)) => self.materialize_in_memory(m, k, s.class, s.bytes),
+                (d, a) => {
+                    self.fill(V31, a, s.bytes.max(8));
+                    self.spill(d, V31, s.bytes.max(8));
+                }
+            }
+        }
+    }
+    fn inst(&mut self, i: &MInst) {
+        match i.op {
+            Op::Args => {}
+            Op::Jmp | Op::Jcc | Op::Table => unreachable!(),
+            Op::Copy | Op::BlackBox => {
+                let d = self.r(0);
+                match self.loc[1] {
+                    Loc::Reg(s) => self.mov(d, Reg(s.0)),
+                    Loc::Remat(k) => self.materialize(d, k, self.f.vregs[self.f.opnds(i)[0].v].bytes),
+                    m => self.fill(d, m, self.f.vregs[self.f.opnds(i)[1].v].bytes),
+                }
+            }
+            Op::Plain => self.plain(i),
+            Op::Load | Op::Store => self.access(i),
+            Op::TrapIf => {
+                let t = self.trap_label(i.imm as u32);
+                self.jump_when(i, true, t);
+            }
+            Op::Call => {
+                let id = self.f.calls[i.imm as usize].target.unwrap();
+                self.callees.push(id);
+                self.asm.bl_sym(Sym::Func(id));
+            }
+            Op::CallInd => {
+                self.indirect = true;
+                let skipped = self.load_tail(i);
+                let to = self.loc[i.n() - 1 - skipped];
+                match to {
+                    Loc::Reg(r) => self.asm.blr(Reg(r.0)),
+                    Loc::Remat(k) => {
+                        self.materialize(Reg::X16, k, 8);
+                        self.asm.blr(Reg::X16);
+                    }
+                    m => {
+                        self.fill(Reg::X16, m, 8);
+                        self.asm.blr(Reg::X16);
+                    }
+                }
+            }
+            Op::TailCall | Op::TailCallInd => {
+                for at in (0..i.disp).step_by(16) {
+                    self.sp_access(LDR_Q, V31, at as u32);
+                    self.sp_access(STR_Q, V31, self.incoming(at as u32));
+                }
+                self.epilogue();
+                match self.f.calls[i.imm as usize].target {
+                    Some(id) => {
+                        self.callees.push(id);
+                        self.asm.b_sym(Sym::Func(id));
+                    }
+                    None => {
+                        self.indirect = true;
+                        self.asm.br(Reg(A64::TAIL_TARGET.0));
+                    }
+                }
+            }
+            Op::Syscall => {
+                if i.imm != 0 {
+                    self.asm.mov(Width::X, Reg::X16, Reg::X8);
+                    self.asm.svc(0x80);
+                    self.asm.sel(CSNEG, Width::X, Reg::X0, Reg::X0, Reg::X0, Cond::Lo);
+                } else {
+                    self.asm.svc(0);
+                }
+            }
+            Op::Exclusive => self.exclusive(i),
+            Op::SwitchStack => self.switch_stack(),
+            Op::Ret => {
+                self.epilogue();
+                if matches!(i.sub, 1 | 2) {
+                    self.asm.alu(if i.sub == 2 { SUBS } else { ADDS }, Width::X, Reg::ZR, Reg::ZR, Reg::ZR);
+                }
+                self.asm.ret();
+            }
+            Op::Trap => {
+                let (code, span) = self.f.traps[i.imm as usize];
+                self.asm.trap(code, span);
+            }
+            Op::Unreachable => self.asm.trap(TrapCode::Unreachable, Span::NONE),
+        }
+    }
+    fn branch(&mut self, last: &MInst, t: u32, e: u32, next: Option<u32>) {
+        if next == Some(t) {
+            let to = self.label(e);
+            return self.jump_when(last, false, to);
+        }
+        let to = self.label(t);
+        self.jump_when(last, true, to);
+        self.jump(e, next);
+    }
+    fn table(&mut self, x: crate::mir::Reg, targets: Vec<Label>) {
+        let start = self.asm.label();
+        self.asm.room(targets.len() + 8);
+        self.asm.adr(Reg::X16, start);
+        self.asm.load(LDRSW, FAR, Mem::Index(Reg::X16, Reg(x.0), Extend::Uxtw, true));
+        self.asm.alu(ADD, Width::X, Reg::X16, Reg::X16, FAR);
+        self.asm.br(Reg::X16);
+        self.asm.bind(start);
+        self.asm.jump_table(targets.len(), targets.into_iter());
+    }
+    fn finish(&mut self) -> Code {
+        let prologue = self.asm.prologue;
+        let mut changes = std::mem::take(&mut self.asm.changes);
+        let mut c = self.asm.finish();
+        if changes.len() % 2 != 0 {
+            changes.push(c.bytes.len() as u32);
+        }
+        c.prologue = prologue;
+        c.unframed = changes.as_chunks::<2>().0.iter().map(|r| (r[0], r[1])).filter(|r| r.0 != r.1).collect();
+        c.align_log2 = c.align_log2.max(FUNCTION_ALIGN);
+        c.unwind = if keeps_record(&self.frame) { pairs(&self.frame).fold(UNWIND_FRAME, |u, k| u | PAIR_BITS[k]) } else { UNWIND_FRAMELESS | (self.frame.size / 16) << 12 };
+        c
+    }
+}
+
+impl Emitter<'_> {
+    fn r(&self, k: usize) -> Reg {
+        reg(self.loc[k]).unwrap_or_else(|| panic!("operand {k} is in {:?}, not in a register", self.loc[k]))
+    }
+    fn mov(&mut self, d: Reg, s: Reg) {
+        if d == s {
+            return;
+        }
+        match (d.is_vec(), s.is_vec()) {
+            (true, true) => self.asm.vmov(d, s),
+            _ => self.asm.fmov(Width::X, d, s),
+        }
+    }
+    fn jump_when(&mut self, i: &MInst, yes: bool, to: Label) {
+        if i.sub == ALWAYS {
+            if yes {
+                self.asm.b(to);
+            }
+            return;
+        }
+        if i.nuses == 0 {
+            let c = unsafe { std::mem::transmute::<u8, Cond>(i.sub) };
+            return self.asm.b_if(if yes { c } else { c.negate() }, to);
+        }
+        let x = self.r(0);
+        let w = super::width_of(i.size);
+        match i.sub {
+            ZERO | NOT_ZERO => {
+                if (i.sub == ZERO) == yes {
+                    self.asm.cbz(w, x, to)
+                } else {
+                    self.asm.cbnz(w, x, to)
+                }
+            }
+            _ => {
+                if (i.sub == CLEAR) == yes {
+                    self.asm.tbz(x, i.disp as u32, to)
+                } else {
+                    self.asm.tbnz(x, i.disp as u32, to)
+                }
+            }
+        }
+    }
+    fn encoded(&self, k: usize) -> u32 {
+        match self.loc[k] {
+            Loc::Reg(r) => r.0 as u32 & 31,
+            Loc::Remat(z) if self.f.remats[z as usize] == Remat::Int(0) => 31,
+            l => panic!("operand {k} is in {l:?}, not in a register"),
+        }
+    }
+    fn plain(&mut self, i: &MInst) {
+        let n = i.n();
+        let ops = self.f.opnds(i);
+        let mut w = i.vop.0;
+        let mut at = i.disp as u32;
+        if i.ndefs > 0 && ops[0].con == crate::mir::Con::Tied {
+            let k = match tie(i, ops, &self.loc[..n]) {
+                Tie::Same(k) => k,
+                Tie::Move(k) => {
+                    self.mov(self.r(0), self.r(1 + k));
+                    k
+                }
+                Tie::Exchange(k) => {
+                    let (d, from) = (self.r(0), self.r(1 + k));
+                    let t = if d.is_vec() { V31 } else { FAR };
+                    self.mov(t, d);
+                    self.mov(d, from);
+                    let held = self.loc[0];
+                    for l in &mut self.loc[1..n] {
+                        if *l == held {
+                            *l = Loc::Reg(t.into());
+                        }
+                    }
+                    k
+                }
+            };
+            self.loc[1 + k] = self.loc[0];
+            if i.imm == BY_MASK {
+                let [m, x, y] = [self.r(1), self.r(2), self.r(3)];
+                let d = self.r(0);
+                return match k {
+                    0 => self.asm.v3(BSL, Arr::B16, d, x, y),
+                    1 => self.asm.v3(BIF, Arr::B16, d, y, m),
+                    _ => self.asm.v3(BIT, Arr::B16, d, x, m),
+                };
+            }
+        }
+        for k in 0..n {
+            w |= self.encoded(k) << (at & 31);
+            at >>= 5;
+        }
+        self.asm.word(w);
+    }
+
+    fn access(&mut self, i: &MInst) {
+        let form = Access(i.vop.0);
+        let t = match (i.ndefs + i.nuses) as usize {
+            n if n > (i.mbase != NO_OPND) as usize + (i.mindex != NO_OPND) as usize => {
+                if self.encoded(0) == 31 && !matches!(self.loc[0], Loc::Reg(_)) { Reg::ZR } else { self.r(0) }
+            }
+            _ => Reg::X0,
+        };
+        match i.msym {
+            MSym::Slot => return self.sp_access(form, t, (self.frame.slots[i.mtarget as usize].unwrap() as i32 + i.disp) as u32),
+            MSym::Out => return self.sp_access(form, t, i.disp as u32),
+            MSym::Global => {
+                let to = RelocTarget::Sym(Sym::Global(GlobalId(i.mtarget)));
+                self.asm.adrp(FAR, to, i.disp as i64);
+                return self.asm.access_low(form, t, FAR, to, i.disp as i64);
+            }
+            MSym::None => {}
+        }
+        let b = self.r(i.mbase as usize);
+        if i.mindex != NO_OPND {
+            let extend = [Extend::Uxtb, Extend::Uxth, Extend::Uxtw, Extend::Uxtx, Extend::Sxtb, Extend::Sxth, Extend::Sxtw, Extend::Sxtx][i.mscale as usize >> 1];
+            let x = self.r(i.mindex as usize);
+            return self.asm.load(form, t, Mem::Index(b, x, extend, i.mscale & 1 != 0));
+        }
+        self.reach(form, t, b, i.disp as i64);
+    }
+    fn reach(&mut self, form: Access, t: Reg, b: Reg, off: i64) {
+        if form.reaches(off) {
+            return self.near_access(form, t, b, off as i32);
+        }
+        let low = off & 0xfff;
+        if form.scaled(low) && off.unsigned_abs() < 1 << 24 {
+            self.add_far(FAR, b, off - low);
+            return self.asm.load(form, t, Mem::Off(FAR, low as i32));
+        }
+        self.add_far(FAR, b, off);
+        self.asm.load(form, t, Mem::base(FAR));
+    }
+    fn near_access(&mut self, form: Access, t: Reg, b: Reg, off: i32) {
+        if let Some(pair) = pair_of(form)
+            && let Some((first, first_off)) = self.previous(form, b)
+        {
+            let step = 1 << form.log2();
+            let is_load = form.0 >> 22 & 3 != 0 && form != STR_Q;
+            let clash = is_load && (first == t || first == b);
+            let low = off.min(first_off);
+            if !clash && (off - first_off).abs() == step && low % step == 0 && (-64..64).contains(&(low / step)) {
+                self.asm.buf.pop();
+                let (x, y) = if first_off < off { (first, t) } else { (t, first) };
+                return self.asm.pair(pair, x, y, Mem::Off(b, low));
+            }
+        }
+        self.asm.load(form, t, Mem::Off(b, off));
+    }
+    fn previous(&self, form: Access, b: Reg) -> Option<(Reg, i32)> {
+        let at = self.asm.pos();
+        if at == 0 || self.asm.bound == at || self.asm.relocs.last().is_some_and(|r| r.offset + 4 == at) {
+            return None;
+        }
+        let w = *self.asm.buf.last()?;
+        if w >> 5 & 31 != b.enc() {
+            return None;
+        }
+        let t = Reg((w & 31) as u8 | if form.0 >> 26 & 1 != 0 { 32 } else { 0 });
+        let base = w & !(0xfff << 10 | 0x3ff);
+        if base == 0x3900_0000 | form.0 {
+            return Some((t, ((w >> 10 & 0xfff) << form.log2()) as i32));
+        }
+        if w & !(0x1ff << 12 | 0x3ff) == 0x3800_0000 | form.0 {
+            return Some((t, (w as i32) << 11 >> 23));
+        }
+        None
+    }
+    fn sp_access(&mut self, form: Access, t: Reg, at: u32) {
+        self.reach(form, t, Reg::SP, at as i64);
+    }
+    fn stack_place(&self, l: Loc) -> u32 {
+        match l {
+            Loc::Spill(k) => self.frame.spills[k as usize],
+            Loc::In(o) => self.incoming(o),
+            l => panic!("{l:?} is not in memory"),
+        }
+    }
+    fn fill(&mut self, d: Reg, m: Loc, bytes: u8) {
+        let form = load_form(d.is_vec(), if d.is_vec() { bytes as u32 } else { 8 });
+        let at = self.stack_place(m);
+        self.sp_access(form, d, at);
+    }
+    fn spill(&mut self, m: Loc, s: Reg, bytes: u8) {
+        let form = store_form(s.is_vec(), if s.is_vec() { bytes as u32 } else { 8 });
+        let at = self.stack_place(m);
+        self.sp_access(form, s, at);
+    }
+    fn incoming(&self, off: u32) -> u32 {
+        off + if self.framed { A64::frame_bytes(&self.frame) } else { 0 }
+    }
+
+    fn materialize(&mut self, d: Reg, k: u32, bytes: u8) {
+        match self.f.remats[k as usize] {
+            Remat::Int(c) => self.asm.mov_imm(d, c as u64),
+            Remat::Zero => self.asm.movi(true, d, imm::modified(0).unwrap()),
+            Remat::Ones => self.asm.movi(true, d, imm::modified(!0).unwrap()),
+            Remat::Rodata { off, load } => {
+                let n = match load {
+                    ConstLoad::Full => bytes as usize,
+                    ConstLoad::Scalar32 => 4,
+                    ConstLoad::Scalar64 => 8,
+                };
+                let f = self.f;
+                self.constant(d, &f.rodata.bytes[off as usize..][..n]);
+            }
+            Remat::Global(g, o) => {
+                let close = if o.unsigned_abs() < 1 << 20 { o } else { 0 };
+                self.asm.address(d, Sym::Global(g), close as i64);
+                if close != o {
+                    self.add_far(d, d, o as i64);
+                }
+            }
+            Remat::Func(g) => self.asm.address(d, Sym::Func(g), 0),
+            Remat::Slot(s, o) => {
+                let at = self.frame.slots[s as usize].unwrap() as i64 + o as i64;
+                self.add_far(d, Reg::SP, at);
+            }
+        }
+    }
+    fn constant(&mut self, d: Reg, bytes: &[u8]) {
+        let field = match bytes.len() {
+            4 => imm::float32(u32::from_le_bytes(bytes.try_into().unwrap())),
+            8 => imm::float64(u64::from_le_bytes(bytes.try_into().unwrap())),
+            _ => None,
+        };
+        if let Some(field) = field {
+            return self.asm.fmov_imm(bytes.len() == 8, d, field);
+        }
+        let lane: [u8; 8] = std::array::from_fn(|k| bytes[k % bytes.len()]);
+        if bytes.chunks(8).all(|c| c == &lane[..c.len()]) {
+            let lane = u64::from_le_bytes(lane);
+            if let Some(m) = imm::modified(lane) {
+                return self.asm.movi(true, d, m);
+            }
+            if bytes.len() == 16 {
+                let float = if lane >> 32 == lane & 0xffff_ffff { imm::float32(lane as u32).map(|f| (Arr::S4, f)) } else { None };
+                if let Some((arr, field)) = float.or_else(|| imm::float64(lane).map(|f| (Arr::D2, f))) {
+                    return self.asm.v_fmov_imm(arr, d, field);
+                }
+            }
+        }
+        self.asm.load_literal(d, bytes);
+    }
+    fn materialize_in_memory(&mut self, m: Loc, k: u32, class: Class, bytes: u8) {
+        if matches!(self.f.remats[k as usize], Remat::Int(0)) {
+            let at = self.stack_place(m);
+            return self.sp_access(STR_X, Reg::ZR, at);
+        }
+        if class == Class::Vec {
+            self.materialize(V31, k, bytes);
+            return self.spill(m, V31, bytes.max(8));
+        }
+        self.materialize(FAR, k, 8);
+        if STR_X.reaches(self.stack_place(m) as i64) {
+            return self.spill(m, FAR, 8);
+        }
+        self.mov(V31, FAR);
+        self.spill(m, V31, 8);
+    }
+    fn add_far(&mut self, d: Reg, base: Reg, off: i64) {
+        let (op, n) = if off < 0 { (SUB, off.unsigned_abs()) } else { (ADD, off as u64) };
+        if let Some(field) = imm::arithmetic(n) {
+            if off != 0 || base != d {
+                self.asm.alu_imm12(op, Width::X, d, base, field);
+            }
+        } else if n < 1 << 24 {
+            self.asm.alu_imm12(op, Width::X, d, base, 1 << 12 | (n >> 12) as u32);
+            self.asm.alu_imm12(op, Width::X, d, d, n as u32 & 0xfff);
+        } else {
+            let t = if d == base { FAR } else { d };
+            self.asm.mov_imm(t, off as u64);
+            self.asm.alu_extend(ADD, Width::X, d, base, t, Extend::Uxtx, 0);
+        }
+    }
+    fn move_sp(&mut self, op: Alu, by: u32) {
+        if by < 1 << 24 {
+            if by >> 12 != 0 {
+                self.asm.alu_imm12(op, Width::X, Reg::SP, Reg::SP, 1 << 12 | by >> 12);
+            }
+            if by & 0xfff != 0 {
+                self.asm.alu_imm12(op, Width::X, Reg::SP, Reg::SP, by & 0xfff);
+            }
+        } else {
+            self.asm.mov_imm(FAR, by as u64);
+            self.asm.alu_extend(op, Width::X, Reg::SP, Reg::SP, FAR, Extend::Uxtx, 0);
+        }
+    }
+    fn epilogue(&mut self) {
+        if !self.framed {
+            return;
+        }
+        let below = A64::frame_bytes(&self.frame);
+        if !keeps_record(&self.frame) {
+            return self.move_sp(ADD, below);
+        }
+        let saved: Vec<usize> = pairs(&self.frame).collect();
+        if below - 16 <= FURTHEST_PAIR {
+            let top = below as i32 - 16;
+            for (n, &k) in saved.iter().enumerate().rev() {
+                let (x, y) = PAIRS[k];
+                self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
+            }
+            self.asm.pair(LDP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
+            return self.asm.alu_imm12(ADD, Width::X, Reg::SP, Reg::SP, below);
+        }
+        if self.frame.size > 0 {
+            self.move_sp(ADD, self.frame.size);
+        }
+        for k in saved.into_iter().rev() {
+            let (x, y) = PAIRS[k];
+            self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Post(Reg::SP, 16));
+        }
+        self.asm.pair(LDP_X, Reg::FP, Reg::LR, Mem::Post(Reg::SP, 16));
+    }
+    fn exclusive(&mut self, i: &MInst) {
+        let (size, w) = (i.size.ilog2(), super::width_of(i.size));
+        let d = self.r(0);
+        let b = self.r(i.n() - 1);
+        let mut x = reg(self.loc[i.n() - 2]).unwrap_or(Reg::ZR);
+        let (again, done) = (self.asm.label(), self.asm.label());
+        self.asm.bind(again);
+        self.asm.sync(LDAXR, size, d, b);
+        if i.sub == COMPARES {
+            let expected = self.r(1);
+            self.asm.alu(SUBS, w, Reg::ZR, d, expected);
+            self.asm.b_if(Cond::Ne, done);
+        } else if let Some(alu) = EXCHANGES[i.sub as usize].1 {
+            self.asm.alu(alu, w, Reg::X16, d, x);
+            x = Reg::X16;
+        }
+        self.asm.store_exclusive(STLXR, size, FAR, x, b);
+        self.asm.cbnz(Width::W, FAR, again);
+        self.asm.bind(done);
+    }
+    fn switch_stack(&mut self) {
+        const IMAGE: [(Reg, Reg); 9] =
+            [(Reg::X19, Reg::X20), (Reg::X21, Reg::X22), (Reg::X23, Reg::X24), (Reg::X25, Reg::X26), (abi::CTX, Reg::ZR), SAVED_PAIRS[4], SAVED_PAIRS[5], SAVED_PAIRS[6], SAVED_PAIRS[7]];
+        self.extra_stack = self.extra_stack.max(SWITCH_IMAGE as u32);
+        let a = &mut *self.asm;
+        let resume = a.label();
+        a.adr(Reg::X16, resume);
+        a.pair(STP_X, Reg::FP, Reg::X16, Mem::Pre(Reg::SP, -SWITCH_IMAGE));
+        for (k, (x, y)) in IMAGE.into_iter().enumerate() {
+            a.pair(if x.is_vec() { STP_D } else { STP_X }, x, y, Mem::Off(Reg::SP, 16 + 16 * k as i32));
+        }
+        a.mov_sp(Reg::X16, Reg::SP);
+        a.store(STR_X, Reg::X16, Mem::base(Reg::X1));
+        a.mov_sp(Reg::SP, Reg::X2);
+        for (k, (x, y)) in IMAGE.into_iter().enumerate() {
+            a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, Mem::Off(Reg::SP, 16 + 16 * k as i32));
+        }
+        a.pair(LDP_X, Reg::FP, Reg::X16, Mem::Post(Reg::SP, SWITCH_IMAGE));
+        a.br(Reg::X16);
+        a.bind(resume);
+    }
+}
+
+fn pair_of(form: Access) -> Option<Pair> {
+    Some(match form {
+        LDR_W => LDP_W,
+        LDR_X => LDP_X,
+        LDRSW => LDPSW,
+        LDR_S => LDP_S,
+        LDR_D => LDP_D,
+        LDR_Q => LDP_Q,
+        STR_W => STP_W,
+        STR_X => STP_X,
+        STR_S => STP_S,
+        STR_D => STP_D,
+        STR_Q => STP_Q,
+        _ => return None,
+    })
+}

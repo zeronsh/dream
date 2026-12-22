@@ -223,7 +223,7 @@ fn frame_sizes_cover_the_return_address_and_what_is_pushed() {
 fn expanded_memory_operations_are_valid_and_equivalent() {
     for op in ["memcopy v0, v1, v2 align 1", "memmove v0, v1, v2 align 1", "memset v0, v3, v2 align 1", "v9 = memeq v0, v1, v2", "v9 = memcmp v0, v1, v2"] {
         let m = parse_module(&format!("func @main(v0: ptr, v1: ptr, v2: i64, v3: i8) {{\nb0:\n  {op}\n  ret\n}}\n")).unwrap();
-        let expanded = dream_codegen::expand(m.bodies[m.find("main").unwrap()].as_ref().unwrap(), Cpu::baseline());
+        let expanded = dream_codegen::expand(m.bodies[m.find("main").unwrap()].as_ref().unwrap(), &dream_codegen::Ctx::default());
         if let Some(f) = expanded {
             verify::function(&m, &f).unwrap_or_else(|e| panic!("{op}: {e}\n{m}"));
         } else {

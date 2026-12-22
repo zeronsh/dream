@@ -8,6 +8,7 @@ pub struct Frame {
     pub slots: Vec<Option<u32>>,
     pub size: u32,
     pub saved: Vec<Reg>,
+    pub calls: bool,
 }
 
 pub struct Needs {
@@ -65,9 +66,9 @@ fn writes<M: Machine>(f: &MFunc<M>, a: &Allocation, ins: &MInst<M>) -> RegSet {
         if ins.disp > 0 {
             add(Loc::Reg(M::COPY_TEMP));
         }
-        w = w.union(f.calls[ins.imm as usize].clobbers);
+        w = w.union(f.calls[ins.imm as usize].clobbers.minus(M::HALF_SAVED));
     }
-    w.union(f.clobbers(ins))
+    w.union(f.clobbers(ins).minus(M::HALF_SAVED))
 }
 
 fn framed<M: Machine>(f: &MFunc<M>, l: Loc) -> bool {
@@ -93,8 +94,9 @@ fn step_demands<M: Machine>(f: &MFunc<M>, steps: &[Step], written: &mut RegSet) 
     need || w.inter(M::CALLEE_SAVED).0 != 0
 }
 
-pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, Needs) {
+pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Needs) {
     let mut written = RegSet::default();
+    let mut halves_lost = RegSet::default();
     let mut blocks = Vec::with_capacity(f.blocks.len());
     let mut at = 0;
     for d in f.blocks.iter() {
@@ -107,12 +109,15 @@ pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, Needs) {
         for ins in &f.insts[d.insts.start as usize..d.insts.end as usize] {
             let w = writes(f, a, ins);
             written = written.union(w);
+            if ins.op.is_call() || ins.op.is_tail_call() {
+                halves_lost = halves_lost.union(f.calls[ins.imm as usize].clobbers.inter(M::HALF_SAVED));
+            }
             need |= ins.op.enters_callee() || matches!(ins.msym, MSym::Slot | MSym::Out) || w.inter(M::CALLEE_SAVED).0 != 0 || a.loc[ins.range()].iter().any(|l| framed(f, *l));
         }
         blocks.push(need);
     }
     let edges = (0..f.succs.raw.len()).map(|k| step_demands(f, a.edge(k as u32), &mut written)).collect();
-    (written, Needs { blocks, edges })
+    (M::restored(written), halves_lost, Needs { blocks, edges })
 }
 
 impl Frame {
@@ -160,6 +165,6 @@ impl Frame {
         }
         let saved: Vec<Reg> = M::SAVE_ORDER.iter().copied().filter(|r| written.inter(M::CALLEE_SAVED).has(*r)).collect();
         let size = M::frame_size(at, align, saved.len() as u32);
-        Frame { spills, slots, size, saved }
+        Frame { spills, slots, size, saved, calls }
     }
 }

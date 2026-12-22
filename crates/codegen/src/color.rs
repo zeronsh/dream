@@ -107,6 +107,7 @@ struct Colorer<'a, M: Machine> {
     quiet: Option<Vec<bool>>,
     rank: Vec<u32>,
     stuck: Vec<u32>,
+    halves_lost: Vec<(u32, u64)>,
 }
 
 struct Resident {
@@ -171,6 +172,7 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> 
         quiet: if p.avail.inter(M::CALLEE_SAVED).is_empty() { None } else { quiet_blocks(f) },
         rank: vec![],
         stuck: vec![],
+        halves_lost: vec![],
     };
     let aff = c.collect();
     c.coalesce(&aff);
@@ -197,8 +199,11 @@ impl<M: Machine> Colorer<'_, M> {
                 let nd = ins.ndefs as usize;
                 let ops = f.opnds(ins);
                 let base = ins.ops as usize;
-                let clobbers = f.clobbers(ins).0;
-                self.out.occ[2 * i as usize + 1] |= clobbers;
+                let clobbers = f.clobbers(ins);
+                self.out.occ[2 * i as usize + 1] |= clobbers.minus(M::HALF_SAVED).0;
+                if !clobbers.inter(M::HALF_SAVED).is_empty() {
+                    self.halves_lost.push((2 * i + 1, clobbers.inter(M::HALF_SAVED).0));
+                }
                 for (k, o) in ops.iter().enumerate() {
                     let frag = self.p.op_frag[base + k];
                     if frag != MEM {
@@ -383,12 +388,12 @@ impl<M: Machine> Colorer<'_, M> {
         let mut fixed_of: Vec<(u32, u32)> = fixed.clone().map(|k| (self.fixed[k].frag, k as u32)).filter(|x| x.0 != MEM).collect();
         fixed_of.sort_unstable();
         let fixed_in = |frags: &[u32]| -> Vec<u32> { frags.iter().flat_map(|&i| fixed_of[fixed_of.partition_point(|x| x.0 < i)..].iter().take_while(move |x| x.0 == i)).map(|x| x.1).collect() };
-        let clobbering: Vec<(u32, u64)> = insts.clone().map(|i| (2 * i, f.clobbers(&f.insts[i as usize]).0)).filter(|c| c.1 != 0).collect();
+        let clobbering: Vec<(u32, u64)> = insts.clone().map(|i| (2 * i, f.clobbers(&f.insts[i as usize]).minus(M::HALF_SAVED).0)).filter(|c| c.1 != 0).collect();
         let homes: Vec<u32> = (first..last)
             .map(|i| {
                 let x = &p.frags[i as usize];
                 let crossed = clobbering[clobbering.partition_point(|c| c.0 < x.start)..].iter().take_while(|c| c.0 + 2 <= x.end);
-                (self.class_mask(i) & !crossed.fold(0, |m, c| m | c.1)).count_ones()
+                (self.class_mask(i) & !crossed.fold(0, |m, c| m | c.1) & !self.halves_lost(i, x.start, x.end)).count_ones()
             })
             .collect();
         for round in 0..ROUNDS {
@@ -426,7 +431,7 @@ impl<M: Machine> Colorer<'_, M> {
     fn vacate(&mut self, insts: Range<u32>, fixed: Range<usize>) {
         for i in insts {
             self.out.occ[2 * i as usize] = 0;
-            self.out.occ[2 * i as usize + 1] = self.f.clobbers(&self.f.insts[i as usize]).0;
+            self.out.occ[2 * i as usize + 1] = self.f.clobbers(&self.f.insts[i as usize]).minus(M::HALF_SAVED).0;
         }
         for k in fixed {
             let x = self.fixed[k];
@@ -445,7 +450,7 @@ impl<M: Machine> Colorer<'_, M> {
             here.retain(|r| self.frag(r.frag).end > 2 * i);
             while next < coming.len() && self.frag(coming[next]).start < 2 * i + 2 {
                 let fr = *self.frag(coming[next]);
-                let calm = self.class_mask(coming[next]) & !self.busy(fr.start, fr.end);
+                let calm = self.class_mask(coming[next]) & !self.busy_for(coming[next], fr.start, fr.end);
                 here.push(Resident { frag: coming[next], reg: UNSET, calm, allowed: 0, spots: 0 });
                 next += 1;
             }
@@ -461,6 +466,7 @@ impl<M: Machine> Colorer<'_, M> {
                     let point = 2 * i + spot;
                     let own = self.fixed[from..at].iter().filter(|x| x.frag == r.frag && (x.point..x.point + x.points as u32).contains(&point));
                     r.allowed &= !(self.out.occ[point as usize] & !own.fold(0, |m, x| m | 1u64 << x.reg));
+                    r.allowed &= !self.halves_lost(r.frag, point, point + 1);
                 }
             }
             here.sort_by_key(|r| (r.allowed.count_ones(), r.frag));
@@ -501,6 +507,17 @@ impl<M: Machine> Colorer<'_, M> {
         }
     }
 
+    fn halves_lost(&self, frag: u32, a: u32, b: u32) -> u64 {
+        let fr = self.frag(frag);
+        if M::HALF_SAVED.is_empty() || self.halves_lost.is_empty() || !self.f.is_wide(fr.v) || self.f.class(fr.v) == Class::Gpr {
+            return 0;
+        }
+        let from = self.halves_lost.partition_point(|x| x.0 < a.max(fr.start + 1));
+        self.halves_lost[from..].iter().take_while(|x| x.0 < b).fold(0, |m, x| m | x.1)
+    }
+    fn busy_for(&self, frag: u32, a: u32, b: u32) -> u64 {
+        self.busy(a, b) | self.halves_lost(frag, a, b)
+    }
     fn busy(&self, a: u32, b: u32) -> u64 {
         self.out.occ[a as usize..b as usize].iter().fold(0, |m, o| m | o)
     }
@@ -544,7 +561,7 @@ impl<M: Machine> Colorer<'_, M> {
         let want = self.class_mask(frags[0]);
         for &i in frags {
             let fr = *self.frag(i);
-            m |= self.busy(fr.start, fr.end);
+            m |= self.busy_for(i, fr.start, fr.end);
             if m & want == want {
                 break;
             }
@@ -710,7 +727,7 @@ impl<M: Machine> Colorer<'_, M> {
             let mut p = at;
             while p < fr.end {
                 let next = ((p | 1) + 1).min(fr.end);
-                let m = free & !self.busy(p, next);
+                let m = free & !self.busy_for(i, p, next);
                 if m == 0 {
                     break;
                 }

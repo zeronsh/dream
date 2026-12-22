@@ -5,6 +5,8 @@ use dream_cpu::Cpu;
 use dream_interp::diff::{Campaign, Execute, Source, check_natives};
 use dream_interp::fuzz::{Case, Config};
 use dream_ir::parse::parse_module;
+use dream_obj::Target;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 const BACKENDS: [Execute<'static>; 3] = [&common::execute, &common::execute_debug, &common::execute_mixed];
@@ -45,8 +47,26 @@ fn soak(limit: Duration, first: u64, step: u64, pressure: bool) {
     println!("{programs} programs, {functions} compiled functions, {failures} failures");
 }
 
+fn disassembled(code: &[u8]) -> String {
+    let path = std::env::temp_dir().join(format!("dream-tool-{}", std::process::id()));
+    let printed = |c: &mut Command| String::from_utf8(c.output().unwrap().stdout).unwrap();
+    let (text, skipped) = if cfg!(target_arch = "aarch64") {
+        let words: String = code.as_chunks::<4>().0.iter().map(|w| format!(".long {}\n", u32::from_le_bytes(*w))).collect();
+        let source = path.with_extension("s");
+        std::fs::write(&source, words).unwrap();
+        printed(Command::new("cc").args(["-c", "-o"]).arg(&path).arg(&source));
+        std::fs::remove_file(source).unwrap();
+        (printed(Command::new("objdump").args(["-d", "--no-show-raw-insn"]).arg(&path)), 6)
+    } else {
+        std::fs::write(&path, code).unwrap();
+        (printed(Command::new("objdump").args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel", "--no-show-raw-insn"]).arg(&path)), 7)
+    };
+    std::fs::remove_file(path).unwrap();
+    text.lines().skip(skipped).map(|l| format!("{l}\n")).collect()
+}
+
 fn main() {
-    let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or("x86-64-v3".into())).expect("DREAM_CPU names a known CPU");
+    let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or(Target::host().baseline().name.clone())).expect("DREAM_CPU names a known CPU");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, d: u64| args.get(i).map_or(d, |s| s.parse().unwrap());
     match args.first().map(|s| s.as_str()) {
@@ -85,13 +105,9 @@ fn main() {
             for (i, c) in common::compile_all(&m, cpu, 0).iter().enumerate() {
                 let name = &m.decls[dream_ir::FuncId(i as u32)].name;
                 let Some(c) = c.as_ref().filter(|_| wanted(name)) else { continue };
-                let path = std::env::temp_dir().join(format!("dream-tool-{}.bin", std::process::id()));
-                std::fs::write(&path, &c.bytes).unwrap();
                 println!("@{} frame {} clobbers {:x}", name, c.frame_size, c.clobbers);
-                let out = std::process::Command::new("objdump").args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel", "--no-show-raw-insn"]).arg(&path).output().unwrap();
-                String::from_utf8_lossy(&out.stdout).lines().skip(7).for_each(|l| println!("{l}"));
+                print!("{}", disassembled(&c.bytes));
                 c.relocs.iter().for_each(|r| println!("  {:x} {:?} {:?} {}", r.offset, r.kind, r.target, r.addend));
-                std::fs::remove_file(path).unwrap();
             }
         }
         _ => println!("usage: soak SECONDS FIRST STEP [pressure] | fuzz FIRST COUNT MAX [scalar|all] [kernels|edges|native] [opt] | asm FILE [FUNCTION.. opt|ir]"),

@@ -61,6 +61,7 @@ impl Opnd {
     pub const EARLY: u8 = 1;
     pub const LATE: u8 = 2;
     pub const MEM_OK: u8 = 4;
+    pub const ZERO: u8 = 8;
     pub fn reg(v: VReg) -> Opnd {
         Opnd { v, con: Con::Reg, arg: 0, flags: 0 }
     }
@@ -72,6 +73,9 @@ impl Opnd {
     }
     pub fn mem_ok(v: VReg) -> Opnd {
         Opnd { v, con: Con::Reg, arg: 0, flags: Opnd::MEM_OK }
+    }
+    pub fn or_zero(v: VReg) -> Opnd {
+        Opnd { v, con: Con::Reg, arg: 0, flags: Opnd::ZERO }
     }
     pub fn early(mut self) -> Opnd {
         self.flags |= Opnd::EARLY;
@@ -230,6 +234,12 @@ impl<M: Machine> MFunc<M> {
     }
     pub fn remat(&self, v: VReg) -> Option<Remat> {
         self.remats.get(self.vregs[v].remat as usize).copied()
+    }
+    pub fn is_zero(&self, v: VReg) -> bool {
+        self.remat(v) == Some(Remat::Int(0))
+    }
+    pub fn is_wide(&self, v: VReg) -> bool {
+        self.vregs[v].bytes > 8
     }
     pub fn opnds(&self, i: &MInst<M>) -> &[Opnd] {
         &self.ops[i.range()]

@@ -10,8 +10,9 @@ pub enum Leaf {
     ExtendedD,
     Extended1,
     Amd,
+    Arm,
 }
-pub const LEAVES: usize = 6;
+pub const LEAVES: usize = 7;
 
 macro_rules! features {
     ($($name:ident $text:literal $key:literal $leaf:ident $bit:literal;)*) => {
@@ -61,6 +62,14 @@ features! {
     Vpopcntdq "AVX-512VPOPCNTDQ" "vpopcntdq" ExtendedC 14;
     Fp16 "AVX-512FP16" "fp16" ExtendedD 23;
     Bf16 "AVX-512BF16" "bf16" Extended1 5;
+    ArmAes "AES" "armaes" Arm 3;
+    Sha2 "SHA-2" "sha2" Arm 6;
+    Crc32 "CRC32" "crc32" Arm 7;
+    Lse "LSE" "lse" Arm 8;
+    ArmFp16 "FP16" "armfp16" Arm 10;
+    Rdm "RDM" "rdm" Arm 12;
+    Rcpc "RCPC" "rcpc" Arm 15;
+    DotProd "DotProd" "dotprod" Arm 20;
 }
 
 const YMM_STATE: u32 = 0b110;
@@ -98,6 +107,7 @@ impl Features {
     pub fn parse(text: &str) -> Option<Features> {
         text.split_whitespace().try_fold(Features::NONE, |all, word| {
             Some(all.union(match word {
+                "none" => Features::NONE,
                 "v3" => Features::V3,
                 "v4" => Features::V4,
                 _ => Features::of(&[*Feature::ALL.iter().find(|f| f.key() == word)?]),
@@ -111,6 +121,9 @@ impl Features {
     pub fn from_words(words: [u32; LEAVES], saved: u32) -> Features {
         let (ymm, zmm) = (saved & YMM_STATE == YMM_STATE, saved & ZMM_STATE == ZMM_STATE);
         let usable = |f: Feature| {
+            if f.place().0 == Leaf::Arm {
+                return true;
+            }
             if f as u8 >= Feature::Avx512f as u8 {
                 return zmm;
             }

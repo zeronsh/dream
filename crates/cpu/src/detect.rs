@@ -1,10 +1,11 @@
-pub use machine::{features, model};
+pub use machine::{BASELINE, features, model};
 
 #[cfg(target_arch = "x86_64")]
 mod machine {
     use crate::features::{Features, LEAVES, Leaf};
     use std::arch::x86_64::{__cpuid as id, __cpuid_count as sub};
 
+    pub const BASELINE: &str = "x86-64-v3";
     const OSXSAVE: u32 = 27;
 
     pub fn model() -> &'static str {
@@ -37,18 +38,32 @@ mod machine {
     }
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(target_arch = "aarch64")]
 mod machine {
-    use crate::features::Features;
+    use crate::features::{Feature, Features};
+    use std::arch::is_aarch64_feature_detected as has;
+
+    pub const BASELINE: &str = crate::ARMV8;
 
     pub fn model() -> &'static str {
-        super::named(&[], 0)
+        if cfg!(target_os = "macos") { crate::APPLE_M1 } else { crate::ARMV8 }
     }
     pub fn features() -> Features {
-        Features::NONE
+        let found = [
+            (Feature::ArmAes, has!("aes")),
+            (Feature::Sha2, has!("sha2")),
+            (Feature::Crc32, has!("crc")),
+            (Feature::Lse, has!("lse")),
+            (Feature::ArmFp16, has!("fp16")),
+            (Feature::Rdm, has!("rdm")),
+            (Feature::Rcpc, has!("rcpc")),
+            (Feature::DotProd, has!("dotprod")),
+        ];
+        found.iter().filter(|f| f.1).fold(Features::NONE, |all, f| all.union(Features::of(&[f.0])))
     }
 }
 
+#[cfg(any(test, target_arch = "x86_64"))]
 pub fn named(vendor: &[u8], signature: u32) -> &'static str {
     let base = signature >> 8 & 15;
     let family = if base == 15 { base + (signature >> 20 & 255) } else { base };

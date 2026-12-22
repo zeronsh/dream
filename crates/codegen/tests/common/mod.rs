@@ -1,5 +1,6 @@
 #![allow(dead_code)]
-#[path = "../../../fast/tests/common/x64.rs"]
+#[cfg_attr(target_arch = "aarch64", path = "../../../fast/tests/common/a64.rs")]
+#[cfg_attr(target_arch = "x86_64", path = "../../../fast/tests/common/x64.rs")]
 mod machine;
 
 use dream_codegen::{Ctx, compile};
@@ -9,8 +10,8 @@ use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_d
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{FuncId, Module};
 use dream_opt::ipo::CallGraph;
-use dream_x64::obj::Code;
-use dream_validate::{Machine, Report};
+use dream_obj::{Code, Target};
+use dream_validate::Report;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ pub const BACKENDS: &[Execute<'static>] = &[&execute, &execute_mixed];
 pub fn runnable() -> Vec<&'static Cpu> {
     static FOUND: LazyLock<Vec<&'static Cpu>> = LazyLock::new(|| {
         let have = Features::of_this_machine();
-        Cpu::names().filter_map(Cpu::named).filter(|c| c.features.minus(have).is_empty()).collect()
+        Cpu::all(Target::host().arch).filter(|c| c.features.minus(have).is_empty()).collect()
     });
     FOUND.clone()
 }
@@ -35,11 +36,12 @@ pub fn compile_all(m: &Module, cpu: &Cpu, withheld_registers: u32) -> Vec<Option
 
 pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn Fn(FuncId) -> bool) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
+    let target = Target::host();
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
         let body = m.bodies[id].as_ref().unwrap();
-        let code = if debug(id) { dream_fast::compile(m, id, body) } else { compile(m, id, body, &Ctx { clobbers: &clobbers, check: true, cpu, withheld_registers }) };
+        let code = if debug(id) { dream_fast::compile_for(target, m, id, body) } else { compile(m, id, body, &Ctx { clobbers: &clobbers, check: true, cpu, withheld_registers, target }) };
         done[id.0 as usize] = Some(code);
     }
     done
@@ -54,12 +56,24 @@ fn varied_cpu(m: &Module, turn: usize) -> &'static Cpu {
 }
 fn withheld(m: &Module) -> u32 {
     let size = size(m);
-    if size % 3 == 0 { size / 3 % 7 } else { 0 }
+    if size % 3 == 0 { size / 3 % MOST_WITHHELD } else { 0 }
+}
+#[cfg(target_arch = "x86_64")]
+const MOST_WITHHELD: u32 = 7;
+#[cfg(target_arch = "x86_64")]
+fn check_code(m: &Module, code: &[Option<Code>], cpu: &'static Cpu, report: &Report) -> Result<(), String> {
+    dream_validate::Machine { m, code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, &Ctx { cpu, ..Ctx::default() })) }.check_all(report, BACKEND)
+}
+#[cfg(target_arch = "aarch64")]
+const MOST_WITHHELD: u32 = 19;
+#[cfg(target_arch = "aarch64")]
+fn check_code(m: &Module, code: &[Option<Code>], _: &'static Cpu, report: &Report) -> Result<(), String> {
+    check_debug_code(m, code, report)
 }
 pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
     let cpu = varied_cpu(m, 0);
     let code = compile_all(m, cpu, withheld(m));
-    Machine { m, code: &code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, cpu)) }.check_all(report, BACKEND)
+    check_code(m, &code, cpu, report)
 }
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
@@ -73,7 +87,7 @@ pub fn execute_mixed(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     run_mixed(varied_cpu(m, 3), m, f, mem, &|f| size.wrapping_add(f.0).wrapping_mul(0x9e37_79b9) >> 31 == 0)
 }
 pub fn execute_debug(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
-    run_mixed(Cpu::baseline(), m, f, mem, &|_| true)
+    run_mixed(Target::host().baseline(), m, f, mem, &|_| true)
 }
 pub fn execute_at(m: &Module, f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
     run_code(m, &compile_all(m, varied_cpu(m, 0), 0), f, mem, edge)

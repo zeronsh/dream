@@ -1,0 +1,40 @@
+use super::A64;
+use super::memory::{INLINE_COPY, INLINE_EQ};
+use super::vector::b1_op;
+use crate::expand::expand_ops;
+use dream_a64::abi::PART;
+use dream_cpu::Cpu;
+use dream_ir::*;
+
+pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+    let halves = f.has_wide_or_masked().then(|| f.halved(true, &|_| false));
+    let expanded = expand_ops::<A64>(halves.as_ref().unwrap_or(f), cpu).or(halves);
+    let f = expanded.as_ref().unwrap_or(f);
+    if f.has_wider_or_masked(PART) { Some(f.halved_to(PART, true, &|_| false)) } else { expanded }
+}
+
+pub fn needed(f: &Function, op: &Inst) -> bool {
+    use BinOp::*;
+    let known = |n: Value, limit: i64| f.as_iconst(n).is_some_and(|k| (0..=limit).contains(&k));
+    match *op {
+        Inst::MemCopy(_, _, n, _) | Inst::MemSet(_, _, n, _) | Inst::MemMove(_, _, n, _) => !known(n, INLINE_COPY),
+        Inst::MemEq(_, _, n) => !known(n, INLINE_EQ),
+        Inst::MemCmp(_, _, n) => !f.as_iconst(n).is_some_and(|k| matches!(k, 0 | 1 | 2 | 4 | 8)),
+        Inst::Bin(o, a, _) => {
+            let ty = f.ty(a);
+            if !ty.is_vector() || o.is_float() {
+                return false;
+            }
+            if ty.scalar() == Type::B1 {
+                return b1_op(o).is_none();
+            }
+            match o {
+                SMulHi | UMulHi => ty.scalar_bytes() == 8,
+                UDiv | SDiv | URem | SRem => true,
+                _ => false,
+            }
+        }
+        Inst::Un(UnOp::Clz | UnOp::Ctz, a) => f.ty(a).is_vector() && f.ty(a).scalar_bytes() == 8,
+        _ => false,
+    }
+}

@@ -129,7 +129,7 @@ fn instructions(module: &Module) -> usize {
 
 pub fn processors() -> Vec<&'static Cpu> {
     let here = Features::of_this_machine();
-    Cpu::names().filter_map(Cpu::named).filter(|c| dream_codegen::features_used(c).minus(here).is_empty()).collect()
+    Cpu::all(dream_obj::Target::host().arch).filter(|c| dream_codegen::features_used(c).minus(here).is_empty()).collect()
 }
 
 pub fn optimized(module: &Module, cpu: &'static Cpu) -> Module {

@@ -193,7 +193,8 @@ fn tests_are_built_without_running_for_every_machine() {
         assert!(built.status.success() && built.stdout.is_empty(), "{target}: {}", String::from_utf8_lossy(&built.stderr));
         assert_eq!(std::fs::read(dir.join(target)).unwrap()[18], machine);
     }
-    assert!(!dream(&dir, &["test", "main.dream", "--debug", "--target=aarch64-macos", "--no-run", "--run"]).status.success());
+    let foreign = if cfg!(target_os = "macos") { "--target=x86_64-linux" } else { "--target=aarch64-macos" };
+    assert!(!dream(&dir, &["test", "main.dream", "--debug", foreign, "--no-run", "--run"]).status.success());
     if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         let run = Command::new(dir.join("x86_64-linux")).output().unwrap();
         assert!(!run.status.success() && String::from_utf8_lossy(&[run.stdout, run.stderr].concat()).contains("1 passed, 1 failed"));

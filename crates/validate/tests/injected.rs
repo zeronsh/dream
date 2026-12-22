@@ -283,7 +283,7 @@ fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
     let mut r = Rng::new(c.mem.iter().fold(m.bodies.len() as u64, |h, b| h.wrapping_mul(0x100_0000_01b3) ^ *b as u64));
     for (id, body) in m.bodies.iter_enumerated() {
         let (Some(body), Some(right)) = (body, &code[id.0 as usize]) else { continue };
-        let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { dream_fast::expand(body) };
+        let expanded = if optimizing { dream_codegen::expand(body, &dream_codegen::Ctx::default()) } else { dream_fast::expand(body) };
         let f = source(body, expanded.as_ref());
         let judged = |code: &Code, seen: &dyn Fn(&Target) -> Verdict| seen(&Target { m, id, f, code, clobbers: &clobbers, helpers: &helpers });
         let all = reached(right)?;
@@ -400,7 +400,7 @@ fn a_realigned_frame_needs_its_room() {
     let body = m.bodies[id].as_ref().unwrap();
     for optimizing in [false, true] {
         let right = compile(&m, optimizing)[id.0 as usize].take().unwrap();
-        let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { dream_fast::expand(body) };
+        let expanded = if optimizing { dream_codegen::expand(body, &dream_codegen::Ctx::default()) } else { dream_fast::expand(body) };
         let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
         let f = source(body, expanded.as_ref());
         let judged = |code: &Code| check(&Target { m: &m, id, f, code, clobbers: &|_| CALLER_SAVED, helpers: &helpers });
@@ -420,7 +420,7 @@ fn an_address_in_the_slot_below_belongs_to_the_next() {
     let body = m.bodies[id].as_ref().unwrap();
     for optimizing in [false, true] {
         let code = compile(&m, optimizing)[id.0 as usize].take().unwrap();
-        let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { dream_fast::expand(body) };
+        let expanded = if optimizing { dream_codegen::expand(body, &dream_codegen::Ctx::default()) } else { dream_fast::expand(body) };
         let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
         let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &helpers });
         assert!(!matches!(v, Verdict::Failed(_)), "optimizing: {optimizing}: {v:?}");

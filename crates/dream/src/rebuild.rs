@@ -196,7 +196,7 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
         (Some(optimized), Some((functions_in_order, globals))) => {
             let order = dream_opt::Order { functions: functions_in_order, globals };
             let again = timings.phase("optimize", || optimized.redo(module, &generate::opt_options(o), functions, &order));
-            let changed = timings.phase("codegen", || backend::optimized_again(module, optimized, &again, code, o.cpu));
+            let changed = timings.phase("codegen", || backend::optimized_again(module, optimized, &again, code, o.target, o.cpu));
             timings.work(changed.len(), "functions");
             changed
         }

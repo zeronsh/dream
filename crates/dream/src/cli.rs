@@ -292,11 +292,16 @@ fn help_for(c: Command) -> String {
     format!("usage: dream {} {}\n\n{}\n\n`dream help options` lists the options.\n", c.name(), c.usage(), c.more())
 }
 
-fn cpu_named(name: &str) -> Result<&'static Cpu, String> {
-    if name == "native" {
-        return Cpu::native().map_err(|missing| format!("compiled programs cannot run on this CPU: it does not have {missing:?}"));
+fn cpu_named(name: &str, target: Target) -> Result<&'static Cpu, String> {
+    let choice = || format!("choose from native, {}", Cpu::names(target.arch).collect::<Vec<_>>().join(", "));
+    let cpu = match name {
+        "native" => Cpu::native().map_err(|missing| format!("compiled programs cannot run on this CPU: it does not have {missing:?}"))?,
+        _ => Cpu::named(name).ok_or_else(|| format!("unknown CPU `{name}`; {}", choice()))?,
+    };
+    if cpu.arch != target.arch {
+        return Err(format!("`{}` is no CPU for {target}; {}", cpu.name, choice()));
     }
-    Cpu::named(name).ok_or_else(|| format!("unknown CPU `{name}`; choose from native, {}", Cpu::names().collect::<Vec<_>>().join(", ")))
+    Ok(cpu)
 }
 
 fn target_named(name: &str) -> Result<Target, String> {
@@ -320,6 +325,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         _ => {}
     }
     let command = command_named(&first)?;
+    let mut cpu: Option<String> = None;
     let mut o = Options {
         command,
         inputs: vec![],
@@ -409,7 +415,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             }
             "-o" | "--output" => o.output = Some(value()?.into()),
             "--target" => o.target = target_named(&value()?.to_string_lossy())?,
-            "--cpu" => o.cpu = cpu_named(&value()?.to_string_lossy())?,
+            "--cpu" => cpu = Some(value()?.to_string_lossy().into_owned()),
             "-j" | "--jobs" => {
                 let v = value()?.to_string_lossy().into_owned();
                 o.jobs = Some(v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("`-j` needs a positive number, not `{v}`"))?);
@@ -469,6 +475,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     if o.engine == Engine::Interpreter {
         o.target = Target::X64_LINUX;
     }
+    o.cpu = cpu.map_or(Ok(o.target.baseline()), |name| cpu_named(&name, o.target))?;
     if command == Command::Guide {
         return match &o.inputs[..] {
             [] => Ok(Request::Guide(None)),
@@ -511,13 +518,19 @@ mod tests {
 
     #[test]
     fn programs_are_compiled_for_the_cpu_asked_for() {
-        assert_eq!(options("build a.dream").cpu.name, "x86-64-v3");
-        assert_eq!(options("build -O --cpu=znver4 a.dream").cpu.name, "znver4");
+        assert_eq!(options("build a.dream").cpu, Target::host().baseline());
+        assert_eq!(options("build --target=x86_64-linux a.dream").cpu.name, "x86-64-v3");
+        assert_eq!(options("build -O --target=aarch64-macos a.dream").cpu.name, "apple-m1");
+        assert_eq!(options("build -O --target=aarch64-linux a.dream").cpu.name, "armv8-a");
+        assert_eq!(options("build -O --cpu=znver4 --target=x86_64-linux a.dream").cpu.name, "znver4");
         if let Ok(native) = Cpu::native() {
             assert_eq!(options("build -O --cpu native a.dream").cpu, native);
         }
-        let error = parse("build --cpu=znver9 a.dream".split(' ').map(OsString::from)).unwrap_err();
-        assert!(error.contains("`znver9`") && error.contains("sapphirerapids"), "{error}");
+        let error = |line: &str| parse(line.split(' ').map(OsString::from)).unwrap_err();
+        let unknown = error("build --cpu=znver9 --target=x86_64-linux a.dream");
+        assert!(unknown.contains("`znver9`") && unknown.contains("sapphirerapids") && !unknown.contains("apple-m1"), "{unknown}");
+        let foreign = error("build --cpu=znver4 --target=aarch64-macos a.dream");
+        assert!(foreign.contains("`znver4` is no CPU for aarch64-macos") && foreign.contains("apple-m1"), "{foreign}");
     }
 
     #[test]

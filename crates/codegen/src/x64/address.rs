@@ -11,6 +11,7 @@ fn reaches(offset: i32) -> bool {
 }
 
 impl Select<X64> for Isel<'_, X64> {
+    const SPLITS: bool = true;
     fn inst(&mut self, i: InstId) {
         self.instruction(i);
     }

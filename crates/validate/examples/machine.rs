@@ -32,7 +32,7 @@ fn main() {
             if args.iter().find_map(|a| a.strip_prefix("fn=")).is_some_and(|n| n != m.decls[id].name) {
                 continue;
             }
-            let expanded = if fast { None } else { dream_codegen::expand(b, dream_codegen::Ctx::default().cpu) };
+            let expanded = if fast { None } else { dream_codegen::expand(b, &dream_codegen::Ctx::default()) };
             if let Some(e) = &expanded {
                 if let Verdict::Failed(why) = report.check_expansion(m, id, b, e) {
                     return Err(format!("@{}: {why}", m.decls[id].name));

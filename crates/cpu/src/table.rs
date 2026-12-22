@@ -1,4 +1,4 @@
-use crate::{Cost, Cpu, Features, FlagSetter, Kind, MAX_USES, Use};
+use crate::{Arch, Cost, Cpu, Features, FlagSetter, Kind, MAX_USES, Use};
 
 struct Bank<'a> {
     name: &'a str,
@@ -18,6 +18,7 @@ pub fn parse(text: &str) -> Result<Cpu, String> {
         let number = || list().map(|l| l[0]);
         match key {
             "name" => cpu.name = rest.into(),
+            "arch" => cpu.arch = if rest == "a64" { Arch::A64 } else { return Err(wrong()) },
             "features" => cpu.features = Features::parse(rest).ok_or_else(wrong)?,
             "fuses" => {
                 for w in rest.split(' ') {

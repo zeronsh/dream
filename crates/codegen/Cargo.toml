@@ -6,6 +6,7 @@ publish.workspace = true
 [features]
 arm = []
 [dependencies]
+dream-a64.workspace = true
 dream-base.workspace = true
 dream-cpu.workspace = true
 dream-ir.workspace = true

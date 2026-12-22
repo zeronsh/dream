@@ -9,6 +9,13 @@ pub use pressure::Pressure;
 
 use std::sync::OnceLock;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Arch {
+    #[default]
+    X64,
+    A64,
+}
+
 macro_rules! kinds {
     ($($name:ident),* $(,)?) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -92,6 +99,7 @@ impl FlagSetter {
 #[derive(Clone, Debug, Default)]
 pub struct Cpu {
     pub name: String,
+    pub arch: Arch,
     pub features: Features,
     pub dispatch: u32,
     pub retire: u32,
@@ -115,7 +123,7 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 8] = [
+const TABLES: [(&str, &str); 10] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
     ("znver4", include_str!("../tables/znver4.cost")),
@@ -124,7 +132,11 @@ const TABLES: [(&str, &str); 8] = [
     ("cascadelake", include_str!("../tables/cascadelake.cost")),
     ("alderlake", include_str!("../tables/alderlake.cost")),
     ("sapphirerapids", include_str!("../tables/sapphirerapids.cost")),
+    (ARMV8, include_str!("../tables/armv8-a.cost")),
+    (APPLE_M1, include_str!("../tables/apple-m1.cost")),
 ];
+pub const ARMV8: &str = "armv8-a";
+pub const APPLE_M1: &str = "apple-m1";
 static PARSED: [OnceLock<Cpu>; TABLES.len()] = [const { OnceLock::new() }; TABLES.len()];
 
 impl PartialEq for Cpu {
@@ -133,8 +145,11 @@ impl PartialEq for Cpu {
     }
 }
 impl Cpu {
-    pub fn names() -> impl Iterator<Item = &'static str> {
-        TABLES.iter().map(|t| t.0)
+    pub fn names(arch: Arch) -> impl Iterator<Item = &'static str> {
+        Cpu::all(arch).map(|c| c.name.as_str())
+    }
+    pub fn all(arch: Arch) -> impl Iterator<Item = &'static Cpu> {
+        TABLES.iter().filter_map(|t| Cpu::named(t.0)).filter(move |c| c.arch == arch)
     }
     pub fn named(name: &str) -> Option<&'static Cpu> {
         if name == "native" {
@@ -149,12 +164,13 @@ impl Cpu {
     pub fn native() -> Result<&'static Cpu, Features> {
         let have = Features::of_this_machine();
         let model = detect::model();
-        let missing = Cpu::baseline().features.minus(have);
+        let base = Cpu::named(detect::BASELINE).unwrap();
+        let missing = base.features.minus(have);
         if !missing.is_empty() {
             return Err(missing);
         }
         let cpu = Cpu::named(model).unwrap();
-        Ok(if cpu.features.minus(have).is_empty() { cpu } else { Cpu::baseline() })
+        Ok(if cpu.features.minus(have).is_empty() { cpu } else { base })
     }
 
     pub fn cost(&self, k: Kind, w: Width) -> Cost {

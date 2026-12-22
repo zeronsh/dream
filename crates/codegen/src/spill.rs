@@ -315,7 +315,7 @@ impl<M: Machine> Spiller<'_, M> {
                 let through_n = live.iter().filter(|l| l.dist >= LOOP_EXIT && !self.is_remat(l.v) && f.class(l.v) as usize == c).count();
                 cands[c].sort_by_key(|x| (x.2, x.0, x.1));
                 through[c].sort();
-                let survivors = if c == 0 { self.plan.avail.inter(M::CALLEE_SAVED).count() as usize } else { 0 };
+                let survivors = if c == 0 { self.plan.avail.inter(M::CALLEE_SAVED).inter(M::GPRS) } else { M::HALF_SAVED }.count() as usize;
                 let mut after_call = 0;
                 let peak = (lm[c] as usize).saturating_sub(through_n);
                 let mut remats = 0;
@@ -324,7 +324,7 @@ impl<M: Machine> Spiller<'_, M> {
                         break;
                     }
                     if dist >= CALL {
-                        if after_call >= survivors || remat {
+                        if after_call >= survivors || remat || c == 1 && f.is_wide(v) {
                             continue;
                         }
                         after_call += 1;
@@ -405,10 +405,10 @@ impl<M: Machine> Spiller<'_, M> {
         }
     }
 
-    fn victim(&self, c: usize, late: bool, tied_down: &[VReg]) -> Option<usize> {
+    fn victim(&self, c: usize, late: bool, tied_down: &[VReg], among: impl Fn(VReg) -> bool) -> Option<usize> {
         let mut best: Option<(u64, usize)> = None;
         for (i, h) in self.w[c].iter().enumerate() {
-            if !late && h.used & (USED | USED_LATE) != 0 || h.next == NEVER {
+            if !late && h.used & (USED | USED_LATE) != 0 || h.next == NEVER || !among(h.v) {
                 continue;
             }
             let remat = self.is_remat(h.v);
@@ -487,7 +487,9 @@ impl<M: Machine> Spiller<'_, M> {
         let ops = f.opnds(ins);
         let nd = ins.ndefs as usize;
         let mut fixed_early = 0u64;
-        let mut fixed_late = f.clobbers(ins).0;
+        let clobbers = f.clobbers(ins);
+        let halves_lost = clobbers.inter(M::HALF_SAVED);
+        let mut fixed_late = clobbers.minus(M::HALF_SAVED).0;
         let mut passing = 0u64;
         let mut early = [0u32; 2];
         let mut late = [0u32; 2];
@@ -545,6 +547,9 @@ impl<M: Machine> Spiller<'_, M> {
                 self.plan.op_frag[base + k] = h.frag;
                 continue;
             }
+            if o.has(Opnd::ZERO) && f.is_zero(o.v) {
+                continue;
+            }
             let after = self.after[base + k];
             let again = ops[k + 1..].iter().any(|p| p.v == o.v && p.con != Con::Fixed);
             let foldable = o.has(Opnd::MEM_OK) && can_fold && !again && self.foldable(o.v);
@@ -570,7 +575,7 @@ impl<M: Machine> Spiller<'_, M> {
                 if n + fixed + early[c] <= self.k[c] {
                     break;
                 }
-                let v = self.victim(c, false, &[])?;
+                let v = self.victim(c, false, &[], |_| true)?;
                 let mut h = self.w[c].swap_remove(v);
                 if h.used & BORN_FIXED != 0 {
                     h.used = 0;
@@ -608,11 +613,12 @@ impl<M: Machine> Spiller<'_, M> {
                 }
                 let through = ((fixed_late | passing) & avail & class_mask::<M>(c)).count_ones();
                 let room = self.k[c].saturating_sub(through.max(forbidden + late[c] + dying_late));
-                if self.w[c].len() as u32 <= room {
+                let only_wide = c == 1 && !halves_lost.is_empty() && self.w[1].iter().filter(|h| f.is_wide(h.v)).count() as u32 > room.saturating_sub(halves_lost.count());
+                if !only_wide && self.w[c].len() as u32 <= room {
                     break;
                 }
                 let tied_down: Vec<VReg> = ops[nd..].iter().filter(|o| o.con == Con::Fixed && fixed_late >> o.arg & 1 == 0).map(|o| o.v).collect();
-                let v = self.victim(c, true, &tied_down)?;
+                let v = self.victim(c, true, &tied_down, |v| !only_wide || f.is_wide(v))?;
                 let h = self.w[c].swap_remove(v);
                 self.evict(h, b, pt);
             }

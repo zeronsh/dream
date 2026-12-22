@@ -71,6 +71,7 @@ dependencies = [
 name = "dream-codegen"
 version = "0.1.0"
 dependencies = [
+ "dream-a64",
  "dream-base",
  "dream-cpu",
  "dream-fast",
@@ -184,6 +185,7 @@ name = "dream-obj"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+ "dream-cpu",
  "dream-ir",
 ]
 

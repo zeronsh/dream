@@ -10,10 +10,13 @@ const REMAT: u32 = 1 << 31;
 struct Checker<'a, M: Machine> {
     f: &'a MFunc<M>,
     a: &'a Allocation,
+    remat_bytes: Vec<u8>,
 }
 
 pub fn check<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, avail: RegSet) -> Result<(), String> {
-    let c = Checker { f, a };
+    let mut remat_bytes = vec![0; f.remats.len()];
+    f.vregs.iter().filter(|d| d.is_remat()).for_each(|d| remat_bytes[d.remat as usize] = d.bytes);
+    let c = Checker { f, a, remat_bytes };
     let nb = f.blocks.len();
     let mut entry: Vec<Option<State>> = vec![None; nb];
     let mut start = State::new();
@@ -77,6 +80,9 @@ impl<M: Machine> Checker<'_, M> {
         let d = &self.f.vregs[v];
         if d.is_remat() { REMAT | d.remat } else { v.0 }
     }
+    fn bytes(&self, name: u32) -> u8 {
+        if name & REMAT != 0 { self.remat_bytes[(name & !REMAT) as usize] } else { self.f.vregs[VReg(name)].bytes }
+    }
     fn holds(&self, s: &State, l: Loc, v: VReg) -> bool {
         match l {
             Loc::Remat(k) => self.f.vregs[v].remat == k,
@@ -124,7 +130,10 @@ impl<M: Machine> Checker<'_, M> {
                 }
             }
             for r in clobbers.iter() {
-                s.remove(&Loc::Reg(r));
+                match s.get_mut(&Loc::Reg(r)) {
+                    Some(names) if M::HALF_SAVED.has(r) => names.retain(|n| self.bytes(*n) <= 8),
+                    _ => drop(s.remove(&Loc::Reg(r))),
+                }
             }
             for (o, l) in ops[..nd].iter().zip(locs) {
                 for n in s.values_mut() {
@@ -152,6 +161,8 @@ impl<M: Machine> Checker<'_, M> {
                 if o.con != Con::Fixed && !avail.has(r) {
                     return Err(format!("operand {k} uses the reserved register {r:?}"));
                 }
+            } else if k >= nd && o.has(Opnd::ZERO) && f.is_zero(o.v) {
+                continue;
             } else if k < nd || !o.has(Opnd::MEM_OK) {
                 return Err(format!("operand {k} must be in a register, is in {l:?}"));
             } else {
@@ -174,7 +185,7 @@ impl<M: Machine> Checker<'_, M> {
                     return Err(format!("result and operand {} share {l:?}", u.v));
                 }
             }
-            if tied && ins.nuses > 1 && f.class(o.v) == Class::Vec && matches!(tie(ins, ops, locs), Tie::Exchange(_)) {
+            if !M::EXCHANGES_VECTORS && tied && ins.nuses > 1 && f.class(o.v) == Class::Vec && matches!(tie(ins, ops, locs), Tie::Exchange(_)) {
                 return Err("vector tie needs an exchange".into());
             }
         }
@@ -182,11 +193,12 @@ impl<M: Machine> Checker<'_, M> {
             if u.has(Opnd::LATE)
                 && let Loc::Reg(r) = *l
                 && clobbers.has(r)
+                && !(M::HALF_SAVED.has(r) && !f.is_wide(u.v))
             {
                 return Err(format!("operand {} is clobbered while in use", u.v));
             }
         }
-        if !clobbers.inter(M::CALLEE_SAVED).is_empty() {
+        if !clobbers.inter(M::CALLEE_SAVED).minus(M::HALF_SAVED).is_empty() {
             return Err(format!("instruction {i} clobbers callee-saved registers"));
         }
         Ok(())

@@ -53,7 +53,7 @@ pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, asm:
 where
     for<'a> Emitter<'a, M>: Emit<M>,
 {
-    let (written, needs) = frame::demands(f, a);
+    let (written, halves_lost, needs) = frame::demands(f, a);
     let frame = Frame::plan(f, a, written);
     let lay = layout(f, fl, a, &needs);
     asm.clear();
@@ -84,7 +84,7 @@ where
     c.callees.sort();
     c.callees.dedup();
     c.has_indirect_calls = e.indirect;
-    c.clobbers = written.inter(M::CALLER_SAVED).0;
+    c.clobbers = written.union(halves_lost).inter(M::CALLER_SAVED).0;
     c
 }
 

@@ -337,9 +337,11 @@ impl<M: Machine> Resolver<'_, M> {
         if f.insts[branch as usize].op != M::Op::JCC {
             return;
         }
+        let read = f.insts[branch as usize].range().fold(0u64, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
+        let reads = |l: Loc| matches!(l, Loc::Reg(r) if read >> r.0 & 1 != 0);
         let mut moved = vec![];
         while let (Some(a), Some(b)) = (edges[0].2.first(), edges[1].2.first()) {
-            if (a.swap, a.dst, a.src, a.class) != (b.swap, b.dst, b.src, b.class) || !a.dst.is_reg() {
+            if (a.swap, a.dst, a.src, a.class) != (b.swap, b.dst, b.src, b.class) || !a.dst.is_reg() || reads(a.dst) || a.swap && reads(a.src) {
                 break;
             }
             let bytes = a.bytes.max(b.bytes);
@@ -348,7 +350,7 @@ impl<M: Machine> Resolver<'_, M> {
         }
         if moved.is_empty() {
             let likely = if f.succs.raw[edges[0].0].prob >= f.succs.raw[edges[1].0].prob { 0 } else { 1 };
-            let needed_elsewhere = edges[1 - likely].1;
+            let needed_elsewhere = edges[1 - likely].1 | read;
             let steps = &mut edges[likely].2;
             let n = steps.iter().take_while(|s| !s.swap && matches!(s.dst, Loc::Reg(r) if needed_elsewhere >> r.0 & 1 == 0)).count();
             if n == steps.len() {

@@ -105,7 +105,7 @@ impl Trial<'_> {
         if self.depth == Depth::Compiled {
             return Ok(Verdict::Discarded);
         }
-        let baseline = Cpu::baseline();
+        let baseline = dream_obj::Target::host().baseline();
         let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validate);
         if let End::Crash(why) = &debug.end {
             return Ok(Verdict::Failed(failure("debug crash", why.clone())));

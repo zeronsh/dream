@@ -50,6 +50,9 @@ pub struct Asm {
     pub relocs: Vec<Reloc>,
     pub traps: Vec<(u32, TrapCode, Span)>,
     pub lines: Vec<(u32, Span)>,
+    pub bound: u32,
+    pub prologue: u32,
+    pub changes: Vec<u32>,
 }
 
 impl Encode for Asm {
@@ -80,6 +83,9 @@ impl Asm {
         self.relocs.clear();
         self.traps.clear();
         self.lines.clear();
+        self.bound = 0;
+        self.prologue = 0;
+        self.changes.clear();
     }
 
     #[cold]
@@ -115,6 +121,12 @@ impl Asm {
     pub fn bind(&mut self, l: Label) {
         debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
         self.labels[l.0 as usize] = self.buf.len() as u32;
+        self.bound = self.pos();
+    }
+    pub fn align(&mut self, log2: u8) {
+        while self.pos() & ((1 << log2) - 1) != 0 {
+            self.nop();
+        }
     }
 
     #[inline]
@@ -301,6 +313,7 @@ impl Asm {
             self.buf.pop();
         } else {
             self.buf[over] |= place(Reach::Whole, (self.buf.len() - over) as i64);
+            self.bound = self.pos();
         }
         fixes.append(&mut self.fixes);
         self.deadline = fixes.iter().map(|f| due(f.at as usize, f.reach)).min().unwrap_or(NEVER);

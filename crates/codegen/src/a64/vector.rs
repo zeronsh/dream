@@ -1,0 +1,923 @@
+use super::address::load_form;
+use super::compare::is_signed;
+use super::{*, MInst};
+use crate::mir::*;
+use dream_a64::Encode;
+use dream_a64::op::*;
+use dream_ir::*;
+
+const ALL: Arr = Arr::B16;
+
+pub fn lane_log2(ty: Type) -> u32 {
+    ty.scalar_bytes().ilog2()
+}
+pub fn arr(ty: Type) -> Arr {
+    assert!(ty.bytes() <= 16, "a vector of {} bytes was not split", ty.bytes());
+    Arr::new(lane_log2(ty), ty.bytes() == 16)
+}
+fn bytes_of(arr: Arr) -> Arr {
+    Arr::new(0, arr.q() != 0)
+}
+pub fn b1_op(o: BinOp) -> Option<BinOp> {
+    use BinOp::*;
+    Some(match o {
+        Add | Sub | Xor => Xor,
+        And | Mul | UMin | SMax => And,
+        Or | UMax | SMin | UAddSat | SAddSat => Or,
+        AndNot | USubSat | SSubSat => AndNot,
+        _ => return None,
+    })
+}
+fn same(o: BinOp, size: u32) -> Option<(Kind, Vec3)> {
+    let wide = size == 3;
+    Some(match o {
+        BinOp::Add => (Kind::VAdd, ADD_V),
+        BinOp::Sub => (Kind::VAdd, SUB_V),
+        BinOp::Mul if !wide => (Kind::VMul32, MUL_V),
+        BinOp::And => (Kind::VLogic, AND_V),
+        BinOp::Or => (Kind::VLogic, ORR_V),
+        BinOp::Xor => (Kind::VLogic, EOR_V),
+        BinOp::AndNot => (Kind::VLogic, BIC_V),
+        BinOp::SMin if !wide => (Kind::VMinMax, SMIN),
+        BinOp::SMax if !wide => (Kind::VMinMax, SMAX),
+        BinOp::UMin if !wide => (Kind::VMinMax, UMIN),
+        BinOp::UMax if !wide => (Kind::VMinMax, UMAX),
+        BinOp::SAddSat => (Kind::VAddSat, SQADD),
+        BinOp::SSubSat => (Kind::VAddSat, SQSUB),
+        BinOp::UAddSat => (Kind::VAddSat, UQADD),
+        BinOp::USubSat => (Kind::VAddSat, UQSUB),
+        BinOp::FAdd => (Kind::FAdd, FADD),
+        BinOp::FSub => (Kind::FAdd, FSUB),
+        BinOp::FMul => (Kind::FMul, FMUL),
+        BinOp::FDiv => (if wide { Kind::FDiv64 } else { Kind::FDiv32 }, FDIV),
+        _ => return None,
+    })
+}
+fn chosen(o: BinOp) -> Option<(Vec3, bool)> {
+    Some(match o {
+        BinOp::SMin => (CMGT, true),
+        BinOp::SMax => (CMGT, false),
+        BinOp::UMin => (CMHI, true),
+        BinOp::UMax => (CMHI, false),
+        BinOp::FMin => (FCMGT, true),
+        BinOp::FMax => (FCMGT, false),
+        _ => return None,
+    })
+}
+fn across_op(o: RedOp) -> Option<(Across, Vec3)> {
+    Some(match o {
+        RedOp::Add => (ADDV, ADDP),
+        RedOp::SMin => (SMINV, SMINP),
+        RedOp::SMax => (SMAXV, SMAXP),
+        RedOp::UMin => (UMINV, UMINP),
+        RedOp::UMax => (UMAXV, UMAXP),
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Turn {
+    Permute(Permute),
+    Ext(u32),
+    Rev(Vec2, u32),
+    Dup(u32),
+}
+impl Turn {
+    fn byte(self, arr: Arr, at: u32) -> (u32, u32) {
+        let whole = if arr.q() != 0 { 16 } else { 8 };
+        let size = arr.size();
+        let lanes = whole >> size;
+        let (k, j) = (at >> size, at & ((1 << size) - 1));
+        let (operand, lane) = match self {
+            Turn::Permute(ZIP1) => (k & 1, k / 2),
+            Turn::Permute(ZIP2) => (k & 1, k / 2 + lanes / 2),
+            Turn::Permute(UZP1) => (2 * k / lanes, 2 * k % lanes),
+            Turn::Permute(UZP2) => ((2 * k + 1) / lanes, (2 * k + 1) % lanes),
+            Turn::Permute(TRN1) => (k & 1, k & !1),
+            Turn::Permute(_) => (k & 1, k | 1),
+            Turn::Ext(first) => return ((at + first) / whole, (at + first) % whole),
+            Turn::Rev(_, container) => (0, k ^ ((container >> size) - 1)),
+            Turn::Dup(lane) => (0, lane),
+        };
+        (operand, lane << size | j)
+    }
+}
+
+impl Isel<'_, A64> {
+    fn v2(&mut self, kind: Kind, o: Vec2, arr: Arr, d: VReg, x: VReg) {
+        self.put(kind, word(|e| e.v2(o, arr, V, V)), d, &[x]);
+    }
+    fn v3(&mut self, kind: Kind, o: Vec3, arr: Arr, d: VReg, x: VReg, y: VReg) {
+        self.put(kind, word(|e| e.v3(o, arr, V, V, V)), d, &[x, y]);
+    }
+    fn every_byte(&mut self, b: u8, bytes: u32) -> VReg {
+        self.rodata(&vec![b; bytes.next_power_of_two().max(8) as usize])
+    }
+    fn vec_like(&mut self, ty: Type) -> VReg {
+        self.vec(ty.bytes().max(8) as u8)
+    }
+    pub fn splat_bits(&self, v: Value) -> Option<u64> {
+        crate::expand::splat_bits(self.f, v)
+    }
+    pub fn is_zero_vector(&self, v: Value) -> bool {
+        match self.def(v) {
+            Some(Inst::Fconst(_, c)) => c == 0,
+            Some(Inst::Vconst(_, c)) => self.f.consts[c].iter().all(|b| *b == 0),
+            Some(Inst::Splat(_, x)) => self.constant_bytes(x) == Some([0; 8]),
+            _ => false,
+        }
+    }
+    fn high_half(&self, v: Value) -> Option<Value> {
+        let Some(Inst::Shuffle(a, _, m)) = self.def(v) else { return None };
+        let mask = &self.f.consts[m];
+        let n = mask.len();
+        (!self.needed(v) && self.def_block(v) == self.cur && self.ty(a).bytes() == 16 && self.ty(v).bytes() == 8 && mask.iter().enumerate().all(|(k, m)| *m as usize == n + k)).then_some(a)
+    }
+
+    pub fn vec_cmp(&mut self, r: Value, k: Cc, a: Value, b: Value) {
+        let ty = self.ty(a);
+        let arr = arr(ty);
+        let d = self.reg(r);
+        let k = if is_signed(k) && ty.scalar() == Type::B1 { k.swap() } else { k };
+        let x = self.reg(a);
+        if self.is_zero_vector(b) {
+            let o = match k {
+                Cc::Eq => Some(CMEQ0),
+                Cc::Sgt => Some(CMGT0),
+                Cc::Sge => Some(CMGE0),
+                Cc::Slt => Some(CMLT0),
+                Cc::Sle => Some(CMLE0),
+                _ => None,
+            };
+            if let Some(o) = o {
+                return self.v2(Kind::VCmpEq, o, arr, d, x);
+            }
+            if matches!(k, Cc::Ne | Cc::Ugt) {
+                return self.v3(Kind::VCmpEq, CMTST, arr, d, x, x);
+            }
+        }
+        let y = self.reg(b);
+        let (o, x, y) = match k {
+            Cc::Eq | Cc::Ne => (CMEQ, x, y),
+            Cc::Sgt => (CMGT, x, y),
+            Cc::Sge => (CMGE, x, y),
+            Cc::Ugt => (CMHI, x, y),
+            Cc::Uge => (CMHS, x, y),
+            Cc::Slt => (CMGT, y, x),
+            Cc::Sle => (CMGE, y, x),
+            Cc::Ult => (CMHI, y, x),
+            Cc::Ule => (CMHS, y, x),
+        };
+        if k != Cc::Ne {
+            return self.v3(Kind::VCmpEq, o, arr, d, x, y);
+        }
+        let t = self.vec_like(ty);
+        self.v3(Kind::VCmpEq, o, arr, t, x, y);
+        self.v2(Kind::VLogic, NOT, bytes_of(arr), d, t);
+    }
+    pub fn vec_fcmp(&mut self, r: Value, k: Fcc, a: Value, b: Value) {
+        let ty = self.ty(a);
+        let arr = arr(ty);
+        let d = self.reg(r);
+        let (x, y) = (self.reg(a), self.reg(b));
+        let inverted = matches!(k, Fcc::Ne | Fcc::Uno);
+        let out = if inverted { self.vec_like(ty) } else { d };
+        let (o, x, y) = match k {
+            Fcc::Eq | Fcc::Ne => (FCMEQ, x, y),
+            Fcc::Gt => (FCMGT, x, y),
+            Fcc::Ge => (FCMGE, x, y),
+            Fcc::Lt => (FCMGT, y, x),
+            Fcc::Le => (FCMGE, y, x),
+            Fcc::Ord | Fcc::Uno => {
+                let (s, t) = (self.vec_like(ty), self.vec_like(ty));
+                self.v3(Kind::FCmp, FCMGE, arr, s, x, y);
+                self.v3(Kind::FCmp, FCMGT, arr, t, y, x);
+                (ORR_V, s, t)
+            }
+        };
+        self.v3(if o == ORR_V { Kind::VLogic } else { Kind::FCmp }, o, arr, out, x, y);
+        if inverted {
+            self.v2(Kind::VLogic, NOT, ALL, d, out);
+        }
+    }
+    pub fn vec_select(&mut self, r: Value, c: Value, a: Value, b: Value) {
+        let d = self.reg(r);
+        let (mut m, x, y) = (self.reg(c), self.reg(a), self.reg(b));
+        let ty = self.ty(c);
+        if ty.scalar() == Type::B1 {
+            let t = self.vec_like(ty);
+            self.v2(Kind::VAdd, NEG, ALL, t, m);
+            m = t;
+        }
+        self.choose_bits(d, m, x, y);
+    }
+    fn choose(&mut self, (greater, smaller): (Vec3, bool), arr: Arr, d: VReg, x: VReg, y: VReg) {
+        let m = self.vec(16);
+        let kind = if greater == FCMGT { Kind::FCmp } else { Kind::VCmpEq };
+        if smaller {
+            self.v3(kind, greater, arr, m, y, x);
+        } else {
+            self.v3(kind, greater, arr, m, x, y);
+        }
+        self.choose_bits(d, m, x, y);
+    }
+
+    pub fn splat(&mut self, r: Value, ty: Type, a: Value) {
+        let d = self.reg(r);
+        if self.out.vregs[d].is_remat() {
+            return;
+        }
+        let size = lane_log2(ty);
+        let from = self.ty(a);
+        if from.is_gpr() && from != Type::B1 && self.load_foldable(a) {
+            let am = self.fold_load(a, size).unwrap();
+            let t = self.vec(16);
+            self.load_as(load_form(true, from.bytes()), t, am, MInst::READS);
+            return self.put(Kind::VBroadcast, word(|e| e.dup_lane(arr(ty), V, V, 0)), d, &[t]);
+        }
+        if let Some(Inst::Extract(v, k)) = self.takes(a)
+            && self.ty(v).bytes() <= 16
+        {
+            let x = self.reg(v);
+            return self.put(Kind::VBroadcast, word(|e| e.dup_lane(arr(ty), V, V, k as u32)), d, &[x]);
+        }
+        let x = self.reg(a);
+        if from.is_gpr() {
+            self.put(Kind::VBroadcastGpr, word(|e| e.dup(arr(ty), V, O)), d, &[x]);
+        } else {
+            self.put(Kind::VBroadcast, word(|e| e.dup_lane(arr(ty), V, V, 0)), d, &[x]);
+        }
+    }
+    pub fn extract(&mut self, r: Value, a: Value, lane: u32) {
+        let ty = self.ty(a);
+        let size = lane_log2(ty);
+        let d = self.reg(r);
+        let x = self.reg(a);
+        if !ty.scalar().is_gpr() {
+            if lane == 0 {
+                return self.copy(d, x);
+            }
+            return self.put(Kind::VShuffle, word(|e| e.s_dup_lane(size, V, V, lane)), d, &[x]);
+        }
+        if lane == 0 && size >= 2 {
+            return self.put(Kind::VToGpr, word(|e| e.fmov(width(ty), O, V)), d, &[x]);
+        }
+        self.put(Kind::VExtractLane, word(|e| e.umov(size, O, V, lane)), d, &[x]);
+    }
+    pub fn insert(&mut self, r: Value, a: Value, b: Value, lane: u32) {
+        let size = lane_log2(self.ty(a));
+        let d = self.reg(r);
+        let x = self.reg(b);
+        if self.is_zero_vector(a) && lane == 0 && size >= 2 {
+            if self.out.class(x) == Class::Gpr {
+                let w = if size == 3 { Width::X } else { Width::W };
+                return self.put(Kind::GprToV, word(|e| e.fmov(w, V, O)), d, &[x]);
+            }
+            return self.put(Kind::VMove, word(|e| e.fp2(FMOV_S, size == 3, V, V)), d, &[x]);
+        }
+        let from = self.reg(a);
+        if self.out.class(x) == Class::Gpr {
+            if let Some(Inst::Extract(v, k)) = self.takes(b)
+                && self.ty(v).bytes() <= 16
+            {
+                let y = self.reg(v);
+                return self.change(Kind::VShuffle, word(|e| e.ins_lane(size, V, lane, V, k as u32)), d, from, &[y]);
+            }
+            return self.change(Kind::VInsertLane, word(|e| e.ins(size, V, lane, O)), d, from, &[x]);
+        }
+        self.change(Kind::VShuffle, word(|e| e.ins_lane(size, V, lane, V, 0)), d, from, &[x]);
+    }
+
+    pub fn shuffle(&mut self, r: Value, a: Value, b: Value, mask: ConstId) {
+        let f = self.f;
+        let (from, ty) = (self.ty(a), self.ty(r));
+        let size = ty.scalar_bytes();
+        let lanes = from.lanes();
+        let mask = &f.consts[mask];
+        let n = ty.bytes();
+        let wanted: Vec<(u32, u32)> = (0..n)
+            .map(|k| {
+                let m = mask[(k / size) as usize] as u32;
+                ((m >= lanes && a != b) as u32, m % lanes * size + k % size)
+            })
+            .collect();
+        let d = self.reg(r);
+        for side in 0..2 {
+            if wanted.iter().enumerate().all(|(k, w)| *w == (side, k as u32)) {
+                if from.bytes() > n
+                    && let Some((_, p, off)) = self.load_source(r)
+                {
+                    let am = self.amode(p, off, n.ilog2());
+                    return self.load_as(load_form(true, n), d, am, MInst::READS);
+                }
+                let x = self.reg(if side == 0 { a } else { b });
+                return self.copy(d, x);
+            }
+        }
+        if let (Some(Inst::Cast(CastOp::Trunc, _, p)), Some(Inst::Cast(CastOp::Trunc, _, q))) = (self.takes(a), self.takes(b))
+            && a != b
+            && n == 16
+            && from.bytes() == 8
+            && self.ty(p).bytes() == 16
+            && from.scalar() != Type::B1
+            && wanted.iter().enumerate().all(|(k, w)| *w == (k as u32 / 8, k as u32 % 8))
+        {
+            let (x, y) = (self.reg(p), self.reg(q));
+            return self.put(Kind::VPack, word(|e| e.permute(UZP1, arr(ty), V, V, V)), d, &[x, y]);
+        }
+        if let Some((turn, arr, x, y)) = turned(&wanted, from.bytes()) {
+            let pick = |s: &mut Self, k: u32| s.reg(if k == 0 { a } else { b });
+            let x = pick(self, x);
+            return match turn {
+                Turn::Permute(o) => {
+                    let y = pick(self, y);
+                    self.put(Kind::VUnpack, word(|e| e.permute(o, arr, V, V, V)), d, &[x, y])
+                }
+                Turn::Ext(first) => {
+                    let y = pick(self, y);
+                    self.put(Kind::VAlign, word(|e| e.ext(arr.q() != 0, V, V, V, first)), d, &[x, y])
+                }
+                Turn::Rev(o, _) => self.v2(Kind::VShuffle, o, arr, d, x),
+                Turn::Dup(lane) => self.put(Kind::VBroadcast, word(|e| e.dup_lane(arr, V, V, lane)), d, &[x]),
+            };
+        }
+        for base in 0..2 {
+            let mut lane = None;
+            let ok = (0..n / size).all(|k| {
+                let w = wanted[(k * size) as usize];
+                w == (base, k * size) || lane.replace((k, w)).is_none()
+            });
+            if ok && let Some((k, (side, at))) = lane {
+                let (x, y) = (self.reg(if base == 0 { a } else { b }), self.reg(if side == 0 { a } else { b }));
+                let log2 = size.ilog2();
+                return self.change(Kind::VShuffle, word(|e| e.ins_lane(log2, V, k, V, at >> log2)), d, x, &[y]);
+            }
+        }
+        let table = |s: &mut Self, side: u32| {
+            let mut t = vec![0xffu8; n.max(8) as usize];
+            wanted.iter().zip(&mut t).filter(|(w, _)| w.0 == side).for_each(|(w, t)| *t = w.1 as u8);
+            s.rodata(&t)
+        };
+        let first = wanted[0].0;
+        let one = wanted.iter().all(|w| w.0 == first);
+        let (x, y) = if first == 0 { (a, b) } else { (b, a) };
+        let (x, t) = (self.reg(x), table(self, first));
+        let out = if one { d } else { self.vec(16) };
+        self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), out, &[x, t]);
+        if !one {
+            let (y, t) = (self.reg(y), table(self, 1 - first));
+            self.change(Kind::VShufB, word(|e| e.tbl(true, true, V, V, 1, V)), d, out, &[y, t]);
+        }
+    }
+    pub fn shuffle_bytes(&mut self, r: Value, a: Value, b: Value) {
+        let d = self.reg(r);
+        let (x, y) = (self.reg(a), self.reg(b));
+        let m = self.every_byte(0x8f, 16);
+        let t = self.vec(16);
+        self.v3(Kind::VLogic, AND_V, ALL, t, y, m);
+        self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), d, &[x, t]);
+    }
+
+    pub fn reduce(&mut self, r: Value, o: RedOp, a: Value) {
+        let ty = self.ty(a);
+        let size = lane_log2(ty);
+        let lanes = ty.lanes();
+        let d = self.reg(r);
+        let x = self.reg(a);
+        let b1 = ty.scalar() == Type::B1;
+        let bin = o.bin();
+        if let Some((across, pair)) = across_op(o).filter(|_| !b1 && (size < 3 || o == RedOp::Add)) {
+            let mut t = self.vec(16);
+            if lanes >= 4 && ty.bytes() >= 8 {
+                self.put(Kind::VSad, word(|e| e.across(across, arr(ty), V, V)), t, &[x]);
+            } else {
+                let mut from = x;
+                let mut left = lanes;
+                while left > 1 {
+                    t = self.vec(16);
+                    self.v3(Kind::VAdd, pair, arr(ty), t, from, from);
+                    from = t;
+                    left /= 2;
+                }
+            }
+            return self.put(Kind::VToGpr, word(|e| e.fmov(width(ty), O, V)), d, &[t]);
+        }
+        let bin = if b1 { b1_op(bin).expect("no such reduction") } else { bin };
+        if let Some(alu) = match bin {
+            BinOp::And => Some(AND),
+            BinOp::Or => Some(ORR),
+            BinOp::Xor => Some(EOR),
+            _ => None,
+        } {
+            let mut bytes = ty.bytes();
+            let mut g = self.gpr();
+            if bytes == 16 {
+                let h = self.gpr();
+                self.put(Kind::VToGpr, word(|e| e.fmov(Width::X, O, V)), g, &[x]);
+                self.put(Kind::VExtractLane, word(|e| e.umov(3, O, V, 1)), h, &[x]);
+                bytes = 8;
+                let t = if bytes == ty.scalar_bytes() { d } else { self.gpr() };
+                self.put(Kind::Alu, word(|e| e.alu(alu, Width::X, O, O, O)), t, &[g, h]);
+                g = t;
+            } else {
+                self.put(Kind::VToGpr, word(|e| e.fmov(if bytes == 8 { Width::X } else { Width::W }, O, V)), g, &[x]);
+            }
+            while bytes > ty.scalar_bytes() {
+                bytes /= 2;
+                let t = if bytes == ty.scalar_bytes() { d } else { self.gpr() };
+                let w = if bytes == 4 { Width::X } else { Width::W };
+                self.put(Kind::LeaS, word(|e| e.alu_shift(alu, w, O, O, O, Shift::Lsr, bytes * 8)), t, &[g, g]);
+                g = t;
+            }
+            return;
+        }
+        if size == 3 && !bin.is_float() {
+            let (p, q) = (self.gpr(), self.gpr());
+            self.put(Kind::VToGpr, word(|e| e.fmov(Width::X, O, V)), p, &[x]);
+            self.put(Kind::VExtractLane, word(|e| e.umov(3, O, V, 1)), q, &[x]);
+            if bin == BinOp::Mul {
+                return self.put(Kind::Mul, word(|e| e.alu(MUL, Width::X, O, O, O)), d, &[p, q]);
+            }
+            self.test(Kind::Alu, word(|e| e.alu(SUBS, Width::X, O, O, O)), &[p, q]);
+            let c = match bin {
+                BinOp::SMin => Cond::Lt,
+                BinOp::SMax => Cond::Gt,
+                BinOp::UMin => Cond::Lo,
+                _ => Cond::Hi,
+            };
+            return self.put_if(Kind::Cmov, word(|e| e.sel(CSEL, Width::X, O, O, O, c)), d, &[p, q]);
+        }
+        let mut cur = x;
+        let mut bytes = ty.bytes();
+        let gpr = ty.scalar().is_gpr();
+        while bytes > ty.scalar_bytes() {
+            let half = bytes / 2;
+            let high = self.vec(16);
+            self.put(Kind::VAlign, word(|e| e.ext(bytes == 16, V, V, V, half)), high, &[cur, cur]);
+            let to = if half == ty.scalar_bytes() && !gpr { d } else { self.vec(16) };
+            match (same(bin, size), chosen(bin)) {
+                (Some((kind, o)), _) => self.v3(kind, o, arr(ty), to, cur, high),
+                (_, Some(c)) => self.choose(c, arr(ty), to, cur, high),
+                _ => unreachable!("no such reduction"),
+            }
+            cur = to;
+            bytes = half;
+        }
+        if gpr {
+            self.put(Kind::VToGpr, word(|e| e.fmov(Width::W, O, V)), d, &[cur]);
+        }
+    }
+
+    fn widened(&self, v: Value) -> Option<(bool, Value)> {
+        match self.def(v) {
+            Some(Inst::Cast(o @ (CastOp::Zext | CastOp::Sext), to, x))
+                if !self.needed(v) && self.def_block(v) == self.cur && self.ty(x).scalar() != Type::B1 && self.ty(x).scalar_bytes() * 2 == to.scalar_bytes() && to.bytes() == 16 =>
+            {
+                Some((o == CastOp::Sext, x))
+            }
+            _ => None,
+        }
+    }
+    fn long_product(&mut self, a: Value, b: Value) -> Option<(Code, Code, VReg, VReg)> {
+        let ((s, x), (t, y)) = (self.widened(a)?, self.widened(b)?);
+        if s != t {
+            return None;
+        }
+        let narrow = arr(self.ty(x));
+        let (long, sum) = if s { (SMULL_V, SMLAL) } else { (UMULL_V, UMLAL) };
+        let (narrow, x, y) = match (self.high_half(x), self.high_half(y)) {
+            (Some(p), Some(q)) => (narrow.full(), p, q),
+            _ => (narrow, x, y),
+        };
+        let (x, y) = (self.reg(x), self.reg(y));
+        Some((word(|e| e.long3(long, narrow, V, V, V)), word(|e| e.long3(sum, narrow, V, V, V)), x, y))
+    }
+    pub fn vec_bin(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
+        use BinOp::*;
+        let ty = self.ty(a);
+        if !ty.is_vector() {
+            return self.scalar_bin(r, o, a, b);
+        }
+        let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
+        let (arr, size, bits) = (arr(ty), lane_log2(ty), ty.scalar_bytes() * 8);
+        let d = self.reg(r);
+        if matches!(o, Add | Sub) {
+            let sides = if o == Add { [(a, b), (b, a)] } else { [(a, b), (a, b)] };
+            for (p, q) in sides {
+                let Some(Inst::Bin(Mul, x, y)) = self.takes(q) else { continue };
+                if let Some((_, sum, x, y)) = self.long_product(x, y) {
+                    let base = self.reg(p);
+                    let sum = if o == Add { sum } else { Code(sum.0 ^ 0x2000) };
+                    return self.change(Kind::VMadd, sum, d, base, &[x, y]);
+                }
+                if size < 3 {
+                    let (base, x, y) = (self.reg(p), self.reg(x), self.reg(y));
+                    return self.change(Kind::VMadd, word(|e| e.v3(if o == Add { MLA } else { MLS }, arr, V, V, V)), d, base, &[x, y]);
+                }
+            }
+            if ty.bytes() == 16 {
+                let sides = if o == Add { [(a, b), (b, a)] } else { [(a, b), (a, b)] };
+                for (p, q) in sides {
+                    if let Some((signed, x)) = self.widened(q).filter(|_| self.single(q)) {
+                        let narrow = super::vector::arr(self.ty(x));
+                        let (narrow, x) = match self.high_half(x) {
+                            Some(h) => (narrow.full(), h),
+                            None => (narrow, x),
+                        };
+                        let long = match (o, signed) {
+                            (Add, true) => SADDW,
+                            (Add, false) => UADDW,
+                            (_, true) => SSUBW,
+                            _ => USUBW,
+                        };
+                        let (p, x) = (self.reg(p), self.reg(x));
+                        return self.put(Kind::VAdd, word(|e| e.long3(long, narrow, V, V, V)), d, &[p, x]);
+                    }
+                }
+            }
+        }
+        if o == Mul
+            && let Some((long, _, x, y)) = self.long_product(a, b)
+        {
+            return self.put(Kind::VMulWide, long, d, &[x, y]);
+        }
+        if let Some(c) = self.splat_bits(b).filter(|_| matches!(o, Shl | LShr | AShr | Rotl | Rotr)) {
+            let c = c as u32 & (bits - 1);
+            let x = self.reg(a);
+            let left = match o {
+                Rotl => c,
+                Rotr => bits - c & (bits - 1),
+                _ if c == 0 => return self.copy(d, x),
+                Shl => return self.put(Kind::VShiftImm, word(|e| e.v_shl(SHL, arr, V, V, c)), d, &[x]),
+                LShr => return self.put(Kind::VShiftImm, word(|e| e.v_shr(USHR, arr, V, V, c)), d, &[x]),
+                _ => return self.put(Kind::VShiftImm, word(|e| e.v_shr(SSHR, arr, V, V, c)), d, &[x]),
+            };
+            if left == 0 {
+                return self.copy(d, x);
+            }
+            let swap = match (bits / 2 == left, size) {
+                (true, 1) => Some(REV16_V),
+                (true, 2) => Some(REV32_V),
+                (true, 3) => Some(REV64),
+                _ => None,
+            };
+            if let Some(o) = swap {
+                return self.v2(Kind::VShuffle, o, Arr::new(size - 1, arr.q() != 0), d, x);
+            }
+            let t = self.vec_like(ty);
+            self.put(Kind::VShiftImm, word(|e| e.v_shl(SHL, arr, V, V, left)), t, &[x]);
+            return self.change(Kind::VShiftImm, word(|e| e.v_shr(SRI, arr, V, V, bits - left)), d, t, &[x]);
+        }
+        if o == And {
+            for (p, q) in [(a, b), (b, a)] {
+                let n = match self.takes(q) {
+                    Some(Inst::Un(UnOp::Not, x)) => Some(x),
+                    Some(Inst::Bin(Xor, x, k)) if self.splat_bits(k).is_some_and(|c| c << (64 - bits) == u64::MAX << (64 - bits)) => Some(x),
+                    _ => None,
+                };
+                if let Some(n) = n.filter(|_| ty.scalar() != Type::B1) {
+                    let (x, y) = (self.reg(p), self.reg(n));
+                    return self.v3(Kind::VLogic, BIC_V, arr, d, x, y);
+                }
+            }
+        }
+        let (x, y) = (self.reg(a), self.reg(b));
+        if let Some((kind, o)) = same(o, size) {
+            let arr = if o.1 == Lanes::Bits { bytes_of(arr) } else { arr };
+            return self.v3(kind, o, arr, d, x, y);
+        }
+        if let Some(c) = chosen(o) {
+            return self.choose(c, arr, d, x, y);
+        }
+        match o {
+            FCopysign => self.copysign(ty, d, x, y),
+            Shl | LShr | AShr => {
+                let m = self.every_byte(bits as u8 - 1, ty.bytes());
+                let mut n = self.vec_like(ty);
+                self.v3(Kind::VLogic, AND_V, ALL, n, y, m);
+                if o != Shl {
+                    let t = self.vec_like(ty);
+                    self.v2(Kind::VAdd, NEG, ALL, t, n);
+                    n = t;
+                }
+                self.v3(Kind::VShiftVar, if o == AShr { SSHL } else { USHL }, arr, d, x, n);
+            }
+            Rotl | Rotr => {
+                let mut by = y;
+                if o == Rotr {
+                    by = self.vec_like(ty);
+                    self.v2(Kind::VAdd, NEG, ALL, by, y);
+                }
+                let m = self.every_byte(bits as u8 - 1, ty.bytes());
+                let whole = self.every_byte(bits as u8, ty.bytes());
+                let (l, r) = (self.vec_like(ty), self.vec_like(ty));
+                let (hi, lo) = (self.vec_like(ty), self.vec_like(ty));
+                self.v3(Kind::VLogic, AND_V, ALL, l, by, m);
+                self.v3(Kind::VAdd, SUB_V, ALL, r, l, whole);
+                self.v3(Kind::VShiftVar, USHL, arr, hi, x, l);
+                self.v3(Kind::VShiftVar, USHL, arr, lo, x, r);
+                self.v3(Kind::VLogic, ORR_V, ALL, d, hi, lo);
+            }
+            SMulHi | UMulHi if bits < 64 => {
+                let long = if o == SMulHi { SMULL_V } else { UMULL_V };
+                let (p, q) = (self.vec(16), self.vec(16));
+                self.put(Kind::VMulWide, word(|e| e.long3(long, Arr::new(size, false), V, V, V)), p, &[x, y]);
+                if arr.q() != 0 {
+                    self.put(Kind::VMulWide, word(|e| e.long3(long, arr, V, V, V)), q, &[x, y]);
+                    return self.put(Kind::VPack, word(|e| e.permute(UZP2, arr, V, V, V)), d, &[p, q]);
+                }
+                self.put(Kind::VPack, word(|e| e.permute(UZP2, arr.full(), V, V, V)), d, &[p, p]);
+            }
+            Mul => {
+                let t: [VReg; 6] = std::array::from_fn(|_| self.vec(16));
+                self.v2(Kind::VShuffle, REV64, Arr::S4, t[0], y);
+                self.v3(Kind::VMul32, MUL_V, Arr::S4, t[1], t[0], x);
+                self.v2(Kind::VSad, UADDLP, Arr::S4, t[2], t[1]);
+                self.v2(Kind::VPack, XTN, Arr::S2, t[3], x);
+                self.v2(Kind::VPack, XTN, Arr::S2, t[4], y);
+                self.put(Kind::VShiftImm, word(|e| e.v_shl(SHL, Arr::D2, V, V, 32)), t[5], &[t[2]]);
+                self.change(Kind::VMadd, word(|e| e.long3(UMLAL, Arr::S2, V, V, V)), d, t[5], &[t[3], t[4]]);
+            }
+            _ => unreachable!("{o} on lanes of {bits} bits must be expanded"),
+        }
+    }
+
+    pub fn vec_un(&mut self, r: Value, o: UnOp, a: Value) {
+        use UnOp::*;
+        let ty = self.ty(a);
+        if o == MoveMask {
+            return self.move_mask(r, a);
+        }
+        if !ty.is_vector() {
+            return self.scalar_un(r, o, a);
+        }
+        let arr = arr(ty);
+        let bytes = bytes_of(arr);
+        let size = lane_log2(ty);
+        let d = self.reg(r);
+        let x = self.reg(a);
+        if ty.scalar() == Type::B1 {
+            if !matches!(o, Not | Clz | Ctz) {
+                return self.copy(d, x);
+            }
+            let one = self.every_byte(1, ty.bytes());
+            return self.v3(Kind::VLogic, EOR_V, ALL, d, x, one);
+        }
+        let turn = [None, Some(REV16_V), Some(REV32_V), Some(REV64)][size as usize];
+        let simple = match o {
+            Neg => Some((Kind::VAdd, NEG, arr)),
+            Not => Some((Kind::VLogic, NOT, bytes)),
+            Abs => Some((Kind::VAbs, ABS, arr)),
+            FNeg => Some((Kind::FLogic, FNEG, arr)),
+            FAbs => Some((Kind::FLogic, FABS, arr)),
+            FSqrt => Some((if size == 3 { Kind::FSqrt64 } else { Kind::FSqrt32 }, FSQRT, arr)),
+            FFloor => Some((Kind::FRound, FRINTM, arr)),
+            FCeil => Some((Kind::FRound, FRINTP, arr)),
+            FTrunc => Some((Kind::FRound, FRINTZ, arr)),
+            FRound => Some((Kind::FRound, FRINTN, arr)),
+            Clz if size < 3 => Some((Kind::VLzcnt, CLZ_V, arr)),
+            Bswap => match turn {
+                Some(o) => Some((Kind::VShuffle, o, bytes)),
+                None => return self.copy(d, x),
+            },
+            _ => None,
+        };
+        if let Some((kind, o, arr)) = simple {
+            return self.v2(kind, o, arr, d, x);
+        }
+        match o {
+            Bitrev | Ctz => {
+                let mut from = x;
+                if let Some(o) = turn {
+                    from = self.vec_like(ty);
+                    self.v2(Kind::VShuffle, o, bytes, from, x);
+                }
+                let to = if o == Ctz { self.vec_like(ty) } else { d };
+                self.v2(Kind::VShuffle, RBIT_V, bytes, to, from);
+                if o == Ctz {
+                    self.v2(Kind::VLzcnt, CLZ_V, arr, d, to);
+                }
+            }
+            Popcnt => {
+                let mut from = x;
+                for k in 0..=size {
+                    let to = if k == size { d } else { self.vec_like(ty) };
+                    if k == 0 { self.v2(Kind::VPopcntB, CNT, bytes, to, from) } else { self.v2(Kind::VSad, UADDLP, Arr::new(k - 1, arr.q() != 0), to, from) }
+                    from = to;
+                }
+            }
+            _ => unreachable!("{o} on lanes of {} bytes must be expanded", ty.scalar_bytes()),
+        }
+    }
+    fn move_mask(&mut self, r: Value, a: Value) {
+        let ty = self.ty(a);
+        let form = arr(ty);
+        let size = ty.scalar_bytes() as usize;
+        let d = self.reg(r);
+        let x = self.reg(a);
+        let (m, w) = (self.vec(16), self.vec(16));
+        if ty.scalar() == Type::B1 { self.v2(Kind::VAdd, NEG, form, m, x) } else { self.put(Kind::VShiftImm, word(|e| e.v_shr(SSHR, form, V, V, size as u32 * 8)), m, &[x]) }
+        let mut weights = vec![0u8; ty.bytes().max(8) as usize];
+        for lane in 0..ty.lanes() as usize {
+            weights[lane * size] = 1 << (lane & 7);
+        }
+        let weights = self.rodata(&weights);
+        self.v3(Kind::VLogic, AND_V, ALL, w, m, weights);
+        let mut sums = w;
+        let mut arr = form;
+        if ty.lanes() == 16 {
+            let (h, z) = (self.vec(16), self.vec(16));
+            self.put(Kind::VAlign, word(|e| e.ext(true, V, V, V, 8)), h, &[w, w]);
+            self.put(Kind::VUnpack, word(|e| e.permute(ZIP1, Arr::B16, V, V, V)), z, &[w, h]);
+            sums = z;
+            arr = Arr::H8;
+        }
+        let t = self.vec(16);
+        if arr.size() == 3 || arr == Arr::S2 {
+            self.v3(Kind::VAdd, ADDP, arr, t, sums, sums);
+        } else {
+            self.put(Kind::VSad, word(|e| e.across(ADDV, arr, V, V)), t, &[sums]);
+        }
+        self.put(Kind::VToGpr, word(|e| e.fmov(Width::W, O, V)), d, &[t]);
+    }
+
+    pub fn vec_cast(&mut self, r: Value, o: CastOp, to: Type, a: Value) {
+        use CastOp::*;
+        let from = self.ty(a);
+        if o == Bitcast {
+            if from.is_gpr() || to.is_gpr() {
+                return self.float_cast(r, o, from, to, a);
+            }
+            let (d, x) = (self.reg(r), self.reg(a));
+            return self.copy(d, x);
+        }
+        let (s, t) = (lane_log2(from), lane_log2(to));
+        let truth = from.scalar() == Type::B1;
+        let full = to.bytes() == 16;
+        let d = self.reg(r);
+        match o {
+            Zext | Sext | SiToFp | UiToFp => {
+                let signed = matches!(o, Sext | SiToFp);
+                let mut cur = VReg::NONE;
+                let mut start = s;
+                let last = t.max(s);
+                let floats = to.is_float();
+                if s == 3 && t == 2 {
+                    return self.lanes_to_float(d, signed, a);
+                }
+                if s < t
+                    && !truth
+                    && let Some(h) = self.high_half(a)
+                {
+                    let x = self.reg(h);
+                    cur = if s + 1 == t && !floats { d } else { self.vec(16) };
+                    self.put(Kind::VExtend, word(|e| e.v_shl(if signed { SSHLL } else { USHLL }, Arr::new(s, true), V, V, 0)), cur, &[x]);
+                    start = s + 1;
+                }
+                if cur == VReg::NONE {
+                    cur = self.reg(a);
+                    if truth && signed {
+                        let n = if s == t && !floats { d } else { self.vec(16) };
+                        self.v2(Kind::VAdd, NEG, ALL, n, cur);
+                        cur = n;
+                    }
+                }
+                for k in start..last {
+                    let to = if k + 1 == last && !floats { d } else { self.vec(16) };
+                    self.put(Kind::VExtend, word(|e| e.v_shl(if signed { SSHLL } else { USHLL }, Arr::new(k, false), V, V, 0)), to, &[cur]);
+                    cur = to;
+                }
+                if floats {
+                    self.v2(Kind::FConvert, if signed { SCVTF } else { UCVTF }, Arr::new(t, full), d, cur);
+                } else if cur != d {
+                    self.copy(d, cur);
+                }
+            }
+            Trunc => {
+                let ones = to.scalar() == Type::B1;
+                if s == t + 1
+                    && !ones
+                    && let Some(Inst::Bin(BinOp::LShr | BinOp::AShr, x, k)) = self.takes(a)
+                    && let Some(k) = self.splat_bits(k)
+                    && (1..=8 << t).contains(&(k & 0xff))
+                {
+                    let x = self.reg(x);
+                    return self.put(Kind::VShiftImm, word(|e| e.v_shr(SHRN, Arr::new(t, false), V, V, k as u32 & 0xff)), d, &[x]);
+                }
+                let mut cur = self.reg(a);
+                for k in (t..s).rev() {
+                    let to = if k == t && !ones { d } else { self.vec(16) };
+                    self.v2(Kind::VPack, XTN, Arr::new(k, false), to, cur);
+                    cur = to;
+                }
+                if ones {
+                    let one = self.every_byte(1, 16);
+                    self.v3(Kind::VLogic, AND_V, ALL, d, cur, one);
+                } else if cur != d {
+                    self.copy(d, cur);
+                }
+            }
+            FpExt => {
+                let x = self.reg(a);
+                self.v2(Kind::FConvertWiden, FCVTL, Arr::S2, d, x);
+            }
+            FpTrunc => {
+                let x = self.reg(a);
+                self.v2(Kind::FConvertNarrow, FCVTN, Arr::S2, d, x);
+            }
+            FpToSi | FpToUi => {
+                let signed = o == FpToSi;
+                let mut cur = self.reg(a);
+                if to.scalar() == Type::B1 {
+                    let one = if signed { -1.0f64 } else { 1.0 };
+                    let lane = if s == 3 { one.to_bits().to_le_bytes().to_vec() } else { (one as f32).to_bits().to_le_bytes().to_vec() };
+                    let one = self.rodata(&lane.iter().copied().cycle().take(16).collect::<Vec<u8>>());
+                    let (p, q) = if signed { (one, cur) } else { (cur, one) };
+                    let m = self.vec(16);
+                    self.v3(Kind::FCmp, FCMGE, arr(from), m, p, q);
+                    cur = m;
+                    for k in (0..s).rev() {
+                        let n = self.vec(16);
+                        self.v2(Kind::VPack, XTN, Arr::new(k, false), n, cur);
+                        cur = n;
+                    }
+                    let ones = self.every_byte(1, 16);
+                    return self.v3(Kind::VLogic, AND_V, ALL, d, cur, ones);
+                }
+                let mut size = s;
+                if t > s {
+                    let w = self.vec(16);
+                    self.v2(Kind::FConvertWiden, FCVTL, Arr::S2, w, cur);
+                    cur = w;
+                    size = 3;
+                }
+                let form = Arr::new(size, from.bytes().max(to.bytes()) == 16);
+                let n = if size == t { d } else { self.vec(16) };
+                self.v2(Kind::FConvert, if signed { FCVTZS } else { FCVTZU }, form, n, cur);
+                cur = n;
+                for k in (t..size).rev() {
+                    let n = if k == t { d } else { self.vec(16) };
+                    self.v2(Kind::VPack, if signed { SQXTN } else { UQXTN }, Arr::new(k, false), n, cur);
+                    cur = n;
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn lanes_to_float(&mut self, d: VReg, signed: bool, a: Value) {
+        let x = self.reg(a);
+        let parts: [VReg; 2] = std::array::from_fn(|k| {
+            let (g, v) = (self.gpr(), self.vec(16));
+            if k == 0 { self.put(Kind::VToGpr, word(|e| e.fmov(Width::X, O, V)), g, &[x]) } else { self.put(Kind::VExtractLane, word(|e| e.umov(3, O, V, 1)), g, &[x]) }
+            self.put(Kind::IntToFloat, word(|e| e.from_int(if signed { SCVTF_G } else { UCVTF_G }, Width::X, false, V, O)), v, &[g]);
+            v
+        });
+        self.put(Kind::VUnpack, word(|e| e.permute(ZIP1, Arr::S2, V, V, V)), d, &parts);
+    }
+}
+
+fn turned(wanted: &[(u32, u32)], have: u32) -> Option<(Turn, Arr, u32, u32)> {
+    let n = wanted.len() as u32;
+    let fits = |t: Turn, arr: Arr, x: u32, y: u32| {
+        wanted.iter().enumerate().all(|(k, w)| {
+            let (operand, byte) = t.byte(arr, k as u32);
+            byte < have && *w == (if operand == 0 { x } else { y }, byte)
+        })
+    };
+    const PAIRS: [(u32, u32); 4] = [(0, 1), (1, 0), (0, 0), (1, 1)];
+    for full in [n == 16, true] {
+        for side in 0..2 {
+            for size in (0..4).rev() {
+                let arr = Arr::new(size, full);
+                if size < 3 || full {
+                    let lane = wanted[0].1 >> size;
+                    if wanted[0].0 == side && fits(Turn::Dup(lane), arr, side, side) {
+                        return Some((Turn::Dup(lane), arr, side, side));
+                    }
+                }
+                for (o, container) in [(REV64, 8), (REV32_V, 4), (REV16_V, 2)] {
+                    if 1 << size < container && fits(Turn::Rev(o, container), arr, side, side) {
+                        return Some((Turn::Rev(o, container), arr, side, side));
+                    }
+                }
+            }
+        }
+        for (x, y) in PAIRS {
+            for size in (0..if full { 4 } else { 3 }).rev() {
+                let arr = Arr::new(size, full);
+                for o in [ZIP1, ZIP2, UZP1, UZP2, TRN1, TRN2] {
+                    if fits(Turn::Permute(o), arr, x, y) {
+                        return Some((Turn::Permute(o), arr, x, y));
+                    }
+                }
+            }
+            for first in 1..if full { 16 } else { 8 } {
+                let arr = Arr::new(0, full);
+                if fits(Turn::Ext(first), arr, x, y) {
+                    return Some((Turn::Ext(first), arr, x, y));
+                }
+            }
+        }
+    }
+    None
+}

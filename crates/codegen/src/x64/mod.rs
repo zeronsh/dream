@@ -1,5 +1,6 @@
 mod address;
 pub mod emit;
+mod expand;
 pub mod memory;
 mod scalar;
 mod shuffle;
@@ -9,14 +10,14 @@ pub mod vector;
 use crate::frame::Frame;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
 use dream_cpu::{Cost, Cpu};
-use dream_ir::{Param, Type};
+use dream_ir::{Function, Inst, Param, Type};
 use dream_x64::abi::{self, Reg as R};
 use dream_x64::asm::{Asm, Vop, vop};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::thread::LocalKey;
 
 pub type MInst = crate::mir::MInst<X64>;
-pub type MFunc = crate::mir::MFunc<X64>;
 
 impl From<R> for Reg {
     fn from(r: R) -> Reg {
@@ -150,6 +151,7 @@ impl Machine for X64 {
     const VECS: RegSet = RegSet(0xffff_0000);
     const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.bits());
     const CALLEE_SAVED: RegSet = RegSet(abi::CALLEE_SAVED.bits());
+    const HALF_SAVED: RegSet = RegSet(0);
     const CALLEE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R14, R::R12, R::R13, R::R15]);
     const SAVE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R12, R::R13, R::R14, R::R15]);
     const ORDER: &'static [u8] = &[0, 1, 2, 6, 7, 8, 9, 10, 11, 3, 5, 14, 12, 13, 15, 4, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
@@ -159,9 +161,20 @@ impl Machine for X64 {
     const TAIL_TARGET: Reg = Reg(R::RAX.0);
     const PRESSURE: [u32; 2] = [14, 16];
     const RETURN_ADDRESS: u32 = 8;
+    const EXCHANGES_VECTORS: bool = false;
+    const MASKS: bool = true;
+    fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+        expand::expand(f, cpu)
+    }
+    fn needs_expansion(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
+        expand::needed(f, cpu, cold, op)
+    }
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
         thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
         &ASM
+    }
+    fn restored(written: RegSet) -> RegSet {
+        written
     }
     fn frame_size(locals: u32, align: u32, saved: u32) -> u32 {
         let size = locals.next_multiple_of(8);
@@ -172,6 +185,9 @@ impl Machine for X64 {
     }
     fn name(r: Reg) -> String {
         format!("{:?}", R(r.0))
+    }
+    fn parts(tys: &[Type]) -> Cow<'_, [Type]> {
+        Cow::Borrowed(tys)
     }
     fn args(params: &[Param]) -> Assignment {
         let mut a = abi::Assigner::default();

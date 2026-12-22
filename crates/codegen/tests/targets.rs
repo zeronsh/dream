@@ -3,7 +3,7 @@
 mod common;
 use common::{compile_all, execute_on, runnable};
 use dream_codegen::{Ctx, estimate_loops};
-use dream_cpu::{Cpu, Feature, Kind, Width};
+use dream_cpu::{Arch, Cpu, Feature, Kind, Width};
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
 use dream_ir::{BinOp, FuncId, Module};
@@ -73,7 +73,7 @@ fn no_cpu_gets_instructions_it_does_not_have() {
     let mut modules: Vec<Module> = (0..60).map(|seed| generate(seed, &Config::default()).module).collect();
     modules.push(parse_module(include_str!("../examples/kernels/kernels.ir")).unwrap());
     modules.push(wide_operations());
-    for name in Cpu::names() {
+    for name in Cpu::names(Arch::X64) {
         let cpu = Cpu::named(name).unwrap();
         let mut bytes = vec![];
         for m in &modules {
@@ -96,7 +96,7 @@ fn no_cpu_gets_instructions_it_does_not_have() {
 fn independent_chains_are_interleaved() {
     let m = parse_module(include_str!("../examples/kernels/loops.ir")).unwrap();
     let id = m.find("two_chains").unwrap();
-    for name in Cpu::names() {
+    for name in Cpu::names(Arch::X64) {
         let cpu = Cpu::named(name).unwrap();
         let code = compile_all(&m, cpu, 0);
         let Some(text) = disassembly(&format!("chains-{name}"), &code[id.0 as usize].as_ref().unwrap().bytes) else { continue };

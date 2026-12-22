@@ -1,10 +1,8 @@
+use dream_cpu::{APPLE_M1, ARMV8, Cpu};
 use std::fmt;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arch {
-    X64,
-    A64,
-}
+pub use dream_cpu::Arch;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Os {
     Linux,
@@ -28,6 +26,14 @@ impl Target {
             arch: if cfg!(target_arch = "aarch64") { Arch::A64 } else { Arch::X64 },
             os: if cfg!(target_os = "macos") { Os::MacOs } else { Os::Linux },
         }
+    }
+    pub fn baseline(self) -> &'static Cpu {
+        let name = match (self.arch, self.os) {
+            (Arch::X64, _) => return Cpu::baseline(),
+            (Arch::A64, Os::Linux) => ARMV8,
+            (Arch::A64, Os::MacOs) => APPLE_M1,
+        };
+        Cpu::named(name).unwrap()
     }
     pub fn name(self) -> &'static str {
         match (self.arch, self.os) {
