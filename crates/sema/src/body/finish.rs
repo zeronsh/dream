@@ -238,7 +238,7 @@ impl<'a> Fcx<'a> {
             return t;
         }
         let t = self.zonk(t);
-        self.normalize(t)
+        if matches!(t.kind(), TyKind::ErrorSet(_)) { self.errors_in(t) } else { self.normalize(t) }
     }
     fn final_tys(&mut self, ts: Tys) -> Tys {
         if ts.iter().all(|t| !t.has(flags::INFER | flags::ASSOC | flags::VIEW)) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }

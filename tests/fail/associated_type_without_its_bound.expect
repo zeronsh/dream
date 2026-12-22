@@ -1,0 +1,28 @@
+error[E0235]: `Holder` asks `type Item: Named`, which `Plain` does not implement
+  --> tests/fail/associated_type_without_its_bound.dream:12:17
+   |
+ 3 | trait Holder {
+   |       ------ declared here
+...
+12 |     type Item = Plain
+   |                 ^^^^^
+
+error[E0235]: `Holder` asks `type Item: Named`, which `T` does not implement
+  --> tests/fail/associated_type_without_its_bound.dream:19:17
+   |
+ 3 | trait Holder {
+   |       ------ declared here
+...
+19 |     type Item = T
+   |                 ^
+
+error[E0235]: `Conv` asks `type B: Into2<u64>`, which `Y` does not implement
+  --> tests/fail/associated_type_without_its_bound.dream:37:14
+   |
+25 | trait Conv {
+   |       ---- declared here
+...
+37 |     type B = Y
+   |              ^
+
+3 errors; `dream explain E0235` tells more

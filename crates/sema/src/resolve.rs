@@ -102,7 +102,17 @@ pub fn only_reads(p: &Program, trait_: DefId) -> bool {
 }
 
 pub fn in_env(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
-    env.iter().any(|b| b.ty == ty && implies(p, b.trait_, ty, t, 0))
+    env.iter().any(|b| b.ty == ty && implies(p, b.trait_, ty, t, 0)) || promised(p, ty).any(|b| implies(p, b, ty, t, 0))
+}
+pub fn promised(p: &Program, ty: Ty) -> impl Iterator<Item = TraitRef> + '_ {
+    let of = match ty.kind() {
+        TyKind::Assoc { of, trait_, args, name } => p.traits.get(&trait_).map(|t| (t, of, args, name)),
+        _ => None,
+    };
+    of.into_iter().flat_map(|(t, of, args, name)| {
+        let full: Vec<Ty> = std::iter::once(of).chain(args.iter().copied()).collect();
+        t.promises.iter().filter(move |b| b.0 == name).map(move |b| TraitRef { def: b.1.def, args: subst_tys(b.1.args, &full) })
+    })
 }
 fn implies(p: &Program, have: TraitRef, ty: Ty, want: TraitRef, depth: u32) -> bool {
     if have == want {

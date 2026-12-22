@@ -1,0 +1,13 @@
+trait Src {
+    type It: Iter<u64>
+    fn it(self) -> Self.It
+}
+
+fn go<A: Src>(a: A) -> u64 {
+    var x = a.it()
+    let p = x.next()
+    var y = move x
+    (y.next() else { 0 }) + (p else { 0 })
+}
+
+fn main() {}

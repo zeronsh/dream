@@ -1,0 +1,8 @@
+error[E0510]: `x` has already started and cannot move
+ --> tests/fail/iterator_of_an_associated_type_moves.dream:9:18
+  |
+9 |     var y = move x
+  |                  ^
+  = loop over it here, or collect the remaining items
+
+1 error; `dream explain E0510` tells more

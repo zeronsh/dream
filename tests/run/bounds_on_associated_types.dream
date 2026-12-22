@@ -1,0 +1,73 @@
+trait Named {
+    fn name(self) -> u32
+    fn twice(self) -> u32 { self.name() * 2 }
+}
+
+trait Holder {
+    type Item: Named
+    fn item(self) -> Self.Item
+    fn both(self) -> u32 { self.item().name() + self.item().twice() }
+}
+
+struct One { n: u32 }
+impl Named for One { fn name(self) -> u32 { self.n } }
+struct Box1 {}
+
+impl Holder for Box1 {
+    type Item = One
+    fn item(self) -> One { One { n: 1 } }
+}
+
+struct Wrap<T> { t: T }
+
+impl<T: Named + Copy> Holder for Wrap<T> {
+    type Item = T
+    fn item(self) -> T { self.t }
+}
+
+trait Node {
+    type Next: Node
+    fn next(self) -> Self.Next
+    fn depth(self) -> u32
+}
+
+struct Up { n: u32 }
+
+impl Node for Up {
+    type Next = Up
+    fn next(self) -> Up { Up { n: self.n + 1 } }
+    fn depth(self) -> u32 { self.n }
+}
+
+trait Outer: Holder { fn tag(self) -> u32 }
+impl Outer for Box1 { fn tag(self) -> u32 { 9 } }
+
+trait Makes {
+    type Made: Named
+    type Deep: Holder
+    fn deep(self) -> Self.Deep
+    fn made(self) -> Self.Made
+}
+
+struct M {}
+
+impl Makes for M {
+    type Made = One
+    type Deep = Wrap<One>
+    fn deep(self) -> Wrap<One> { Wrap { t: One { n: 70 } } }
+    fn made(self) -> One { One { n: 60 } }
+}
+
+fn use_it<H: Holder>(h: H) -> u32 { h.item().name() }
+fn named<N: Named>(n: N) -> u32 { n.name() }
+fn pass<H: Holder>(h: H) -> u32 { named(h.item()) + h.both() }
+fn third<N: Node>(n: N) -> u32 { n.next().next().next().depth() }
+fn over<O: Outer>(o: O) -> u32 { o.item().twice() + o.tag() }
+fn deep<M: Makes>(m: M) -> u32 { m.made().name() + m.deep().item().name() + use_it(m.deep()) }
+fn direct<M: Makes>(x: M.Deep.Item) -> u32 { x.name() }
+
+fn main()
+    needs Out
+{
+    Out.println("{use_it(Box1 {})} {use_it(Wrap { t: One { n: 5 } })} {pass(Box1 {})} {third(Up { n: 1 })} {over(Box1 {})} {deep(M {})}")
+}

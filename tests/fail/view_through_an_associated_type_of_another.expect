@@ -1,0 +1,31 @@
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/view_through_an_associated_type_of_another.dream:32:5
+   |
+30 |     var x: Vec<u32> = [1, 2, 3];
+   |         - local variable
+31 |     let h = H { v: V { s: x } };
+   |                           - borrowed here
+32 |     leak(h)
+   |     ^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `l` points into something that has changed
+  --> tests/fail/view_through_an_associated_type_of_another.dream:42:19
+   |
+39 |     let h = H { v: V { s: x } };
+   |                           - `l` points into `x` since here
+40 |     let l = leak(h);
+41 |     x.push(4);
+   |     - `push` may change `x` here
+42 |     Out.println("{l:?}")
+   |                   ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+warning[W0520]: `x` is never changed
+  --> tests/fail/view_through_an_associated_type_of_another.dream:48:9
+   |
+48 |     var x: Vec<u32> = [1, 2, 3]
+   |         ^
+   = write `let x`
+
+2 errors, 1 warning; `dream explain E0504` tells more

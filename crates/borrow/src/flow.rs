@@ -224,9 +224,10 @@ impl Builder<'_> {
                 cx.contains[i] |= self.shape_of_all(&cx, args).generics();
             }
         }
+        let bounds = self.with_promises(&g.bounds);
         loop {
             let before = cx.contains.clone();
-            for b in &g.bounds {
+            for b in &bounds {
                 let inside = self.shape_of_all(&cx, b.trait_.args).generics();
                 let owner = self.shape(&cx, b.ty).top;
                 let stores_items = self.has_types(b.trait_.def, 0);
@@ -237,12 +238,44 @@ impl Builder<'_> {
             }
         }
         let iter = self.p.lang.items.get(&sym::ITER).copied();
-        for b in &g.bounds {
+        for b in &bounds {
             if Some(b.trait_.def) != iter {
                 self.producers_of_bound(&mut cx, b, 0);
             }
         }
         cx
+    }
+    fn with_promises(&self, bounds: &[Bound]) -> Vec<Bound> {
+        let mentions = |t: Ty| {
+            let mut found = 0u64;
+            t.any(&mut |x| {
+                if let TyKind::Param(i, _) = x.kind() {
+                    found |= 1 << i.min(63);
+                }
+                false
+            });
+            found
+        };
+        let mut out = bounds.to_vec();
+        let mut seen: Vec<(DefId, Vec<u64>)> = vec![];
+        let mut left = bounds.to_vec();
+        while let Some(b) = left.pop() {
+            let key = (b.trait_.def, std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).map(mentions).collect());
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            let Some(t) = self.p.traits.get(&b.trait_.def) else { continue };
+            let full: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
+            left.extend(t.supers.iter().map(|s| Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &full) } }));
+            for (name, s) in &t.promises {
+                let ty = Ty::new(TyKind::Assoc { of: b.ty, trait_: b.trait_.def, args: b.trait_.args, name: *name });
+                let more = Bound { ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &full) } };
+                out.push(more);
+                left.push(more);
+            }
+        }
+        out
     }
     fn has_types(&self, t: DefId, depth: u32) -> bool {
         self.p.traits.get(&t).is_some_and(|t| !t.assoc.is_empty() || depth < 8 && t.supers.iter().any(|s| self.has_types(s.def, depth + 1)))

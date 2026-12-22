@@ -287,6 +287,9 @@ impl Cx<'_> {
         for b in env.generics.bounds.iter().filter(|b| b.ty == of) {
             self.traits_with_assoc(of, b.trait_, name.sym, 0, &mut givers);
         }
+        for t in self.asked_of(of) {
+            self.traits_with_assoc(of, t, name.sym, 0, &mut givers);
+        }
         match givers[..] {
             [] => {}
             [t] => return Ty::new(TyKind::Assoc { of, trait_: t.def, args: t.args, name: name.sym }),
@@ -316,6 +319,27 @@ impl Cx<'_> {
         }
         diags.push(Diag::error("E0215", name.span, format!("`{}` has no associated type `{}`", self.show(of), name.sym)).note("add a trait bound which declares it"));
         Ty::ERROR
+    }
+    fn asked_of(&self, t: Ty) -> Vec<TraitRef> {
+        let TyKind::Assoc { of, trait_, args, name } = t.kind() else { return vec![] };
+        let ItemKind::Trait { items, .. } = self.item(trait_).kind else { return vec![] };
+        let a = self.ast(trait_);
+        let Some(bounds) = a.item_lists[items].iter().find_map(|i| match a.items[*i].kind {
+            ItemKind::TypeAlias { bounds, .. } if a.items[*i].name.sym == name => Some(bounds),
+            _ => None,
+        }) else {
+            return vec![];
+        };
+        let me = Ty::param(0, sym::SELF_TYPE);
+        let mut generics = self.plain_generics(trait_);
+        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type });
+        let own: Vec<Ty> = generics.params.iter().enumerate().skip(1).map(|(i, p)| Ty::param(i as u32, p.name)).collect();
+        generics.bounds.push(Bound { ty: me, trait_: TraitRef { def: trait_, args: intern_tys(&own) } });
+        let env = TyEnv { scope: self.src[trait_].scope, generics: &generics, self_ty: Some(me), assoc: &[] };
+        let full: Vec<Ty> = std::iter::once(of).chain(args.iter().copied()).collect();
+        let mut out = vec![];
+        self.lower_bounds(a, env, t, bounds, &mut Sink { diags: &mut vec![], infer: None }, &mut out);
+        out.into_iter().map(|b| TraitRef { def: b.trait_.def, args: intern_tys(&b.trait_.args.iter().map(|x| x.subst(&full)).collect::<Vec<_>>()) }).collect()
     }
     fn traits_with_assoc(&self, of: Ty, t: TraitRef, name: Symbol, depth: u32, out: &mut Vec<TraitRef>) {
         let ItemKind::Trait { items, supers, .. } = self.item(t.def).kind else { return };

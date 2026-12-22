@@ -112,6 +112,10 @@ impl<'a, 'p> Keys<'a, 'p> {
             d.generics(&t.generics);
             t.supers.iter().for_each(|s| d.bound(s));
             t.assoc.iter().for_each(|s| d.sym(*s));
+            t.promises.iter().for_each(|b| {
+                d.sym(b.0);
+                d.bound(&b.1);
+            });
             d.methods(&t.methods);
             for i in p.impls_of_trait.get(&def).into_iter().flatten() {
                 d.def(*i);

@@ -183,6 +183,9 @@ impl<'a> Fcx<'a> {
         for b in &g.bounds {
             self.matching_supers(b.ty, b.trait_, ty, t, 0, &mut found);
         }
+        for b in resolve::promised(&self.cx.p, ty).collect::<Vec<_>>() {
+            self.matching_supers(ty, b, ty, t, 0, &mut found);
+        }
         match found[..] {
             [] => None,
             [(have, args)] => Some(self.matches_bound(have, args, ty, t)),

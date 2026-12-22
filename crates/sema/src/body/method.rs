@@ -78,7 +78,7 @@ impl<'a> Fcx<'a> {
         Some(self.trait_target(tr, m, t, None, span))
     }
     fn bound_on(&self, t: Ty, tr: DefId) -> bool {
-        self.generics.bounds.iter().any(|b| b.ty == t && b.trait_.def == tr)
+        self.generics.bounds.iter().any(|b| b.ty == t && b.trait_.def == tr) || crate::resolve::promised(&self.cx.p, t).any(|b| b.def == tr)
     }
     pub fn trait_target(&mut self, tr: DefId, m: DefId, t: Ty, args: Option<Vec<Ty>>, span: Span) -> Target {
         let args = args.unwrap_or_else(|| self.cx.p.traits[&tr].generics.params[1..].iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect());

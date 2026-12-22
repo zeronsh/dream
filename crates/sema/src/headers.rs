@@ -115,12 +115,18 @@ impl Cx<'_> {
                 let mut bounds = vec![];
                 let env = TyEnv { scope: src.scope, generics: &g, self_ty: Some(me), assoc: &[] };
                 self.lower_bounds(a, env, me, supers, &mut Sink { diags, infer: None }, &mut bounds);
-                let (mut methods, mut assoc) = (vec![], vec![]);
+                let (mut methods, mut assoc, mut promises) = (vec![], vec![], vec![]);
                 for i in &a.item_lists[items] {
                     let m = &a.items[*i];
                     match m.kind {
                         ItemKind::Fn(_) => methods.push((m.name.sym, self.item_defs[src.ast as usize][i])),
-                        ItemKind::TypeAlias { .. } => assoc.push(m.name.sym),
+                        ItemKind::TypeAlias { bounds: of, .. } => {
+                            assoc.push(m.name.sym);
+                            let t = Ty::new(TyKind::Assoc { of: me, trait_: d, args: intern_tys(&own), name: m.name.sym });
+                            let mut out = vec![];
+                            self.lower_bounds(a, env, t, of, &mut Sink { diags, infer: None }, &mut out);
+                            promises.extend(out.into_iter().map(|b| (m.name.sym, b.trait_)));
+                        }
                         ItemKind::Error => {}
                         ItemKind::Const { .. } => {
                             let note = format!("declare a function instead: `fn {}() -> ..`", m.name.sym.as_str().to_lowercase());
@@ -129,7 +135,7 @@ impl Cx<'_> {
                         _ => diags.push(Diag::error("E0225", m.span, "only functions and associated types can appear in a trait")),
                     }
                 }
-                Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, assoc })
+                Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, assoc, promises })
             }
             ItemKind::Service { generics, items } => {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
@@ -899,6 +905,21 @@ impl Cx<'_> {
                 }
             }
         }
+        if let Some(t) = self.p.traits.get(&target) {
+            let mut full = vec![i.ty];
+            full.extend_from_slice(args);
+            for (name, b) in &t.promises {
+                let Some((_, given)) = i.assoc.iter().find(|a| a.0 == *name) else { continue };
+                let env = &i.generics.bounds;
+                let given = crate::resolve::normalize_in(&self.p, env, *given);
+                let b = TraitRef { def: b.def, args: intern_tys(&b.args.iter().map(|x| crate::resolve::normalize_in(&self.p, env, x.subst(&full))).collect::<Vec<_>>()) };
+                if !crate::resolve::holds(&self.p, env, given, b) {
+                    let shown = crate::print::trait_ref(&self.p, b);
+                    let d = Diag::error("E0235", self.assoc_span(d, *name), format!("`{what}` asks `type {name}: {shown}`, which `{}` does not implement", self.show(given)));
+                    diags.push(d.label(def_span(self, target), "declared here"));
+                }
+            }
+        }
         if !missing.is_empty() {
             let kind = if is_service { "service" } else { "trait" };
             diags.push(Diag::error("E0236", self.impl_span(d), format!("this impl of {kind} `{what}` is missing {}", missing.join(", "))).label(def_span(self, target), "declared here"));
@@ -916,6 +937,15 @@ impl Cx<'_> {
         }
     }
 
+    fn assoc_span(&self, d: DefId, name: Symbol) -> Span {
+        let a = self.ast(d);
+        let ItemKind::Impl { items, .. } = self.item(d).kind else { return self.impl_span(d) };
+        let given = a.item_lists[items].iter().map(|i| &a.items[*i]).find(|m| m.name.sym == name);
+        match given.map(|m| m.kind) {
+            Some(ItemKind::TypeAlias { ty, .. }) if ty.is_some() => a.tys[ty].span,
+            _ => self.impl_span(d),
+        }
+    }
     fn check_signature(&self, i: &Impl, args: Tys, want: DefId, have: DefId, is_service: bool, diags: &mut Vec<Diag>) {
         let Some(h) = self.p.fns.get(&have) else { return };
         let w = &self.p.fns[&want];

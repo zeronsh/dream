@@ -1,0 +1,86 @@
+trait Work {
+    type Bad
+    fn go(self) -> u32
+        fails Self.Bad
+}
+
+enum Oops { Small { by: u32 }, Large }
+enum Other { Odd }
+struct W { n: u32 }
+
+impl Work for W {
+    type Bad = Oops
+    fn go(self) -> u32
+        fails Oops
+    {
+        if self.n > 5 { fail Large };
+        if self.n > 2 { fail Small { by: self.n } };
+        self.n
+    }
+}
+
+struct V {}
+
+impl Work for V {
+    type Bad = Other
+    fn go(self) -> u32
+        fails Other
+    {
+        fail Odd
+    }
+}
+
+enum All { Of(Oops), Rest(u32) }
+
+use std.traits.From
+
+impl From<Oops> for All { fn from(move e: Oops) -> All { Of(e) } }
+impl From<Other> for All { fn from(move e: Other) -> All { Rest(1) } }
+
+fn run<A: Work>(a: A) -> u32
+    fails A.Bad
+{
+    a.go()?
+}
+
+fn both<A: Work, B: Work>(a: A, b: B) -> u32
+    fails A.Bad, B.Bad
+{
+    a.go()? + b.go()?
+}
+
+fn up(n: u32) -> u32
+    fails Oops
+{
+    run(W { n })?
+}
+
+fn wide(n: u32) -> u32
+    fails All
+{
+    run(W { n })? + 1
+}
+
+fn keep<A: Work>(a: A) -> Result<u32, A.Bad> {
+    match try a.go() { Ok(x) => Ok(x), Err(e) => Err(move e) }
+}
+
+fn main()
+    needs Out
+{
+    for n in [1, 4, 9] {
+        let x = run(W { n }) catch { Small { by } => by * 10, Large => 99 }
+        let y = run(W { n }) catch { Oops.Small { by } => by, _ => 7 }
+        let z = both(W { n }, V {}) catch { Small { by } => by, Large => 8, Odd => 77 }
+        let w = both(W { n }, W { n: 3 }) catch { Small { by } => by, Large => 8 }
+        let u = up(n) catch { e => match e { Small { by } => by, Large => 5 } }
+        let v = match try wide(n) { Ok(x) => x, Err(Of(Small { by })) => by + 100, Err(_) => 1000 }
+        let k = match keep(W { n }) {
+            Ok(x) => x,
+            Err(Small { by }) => by + 200,
+            Err(Large) => 2000
+        }
+        let c = (|| run(W { n })?)() catch { Small { by } => by, Large => 3 }
+        Out.println("{x} {y} {z} {w} {u} {v} {k} {c}")
+    }
+}

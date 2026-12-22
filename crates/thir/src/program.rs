@@ -262,6 +262,7 @@ pub struct Trait {
     pub supers: Vec<TraitRef>,
     pub methods: Vec<(Symbol, DefId)>,
     pub assoc: Vec<Symbol>,
+    pub promises: Vec<(Symbol, TraitRef)>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Service {

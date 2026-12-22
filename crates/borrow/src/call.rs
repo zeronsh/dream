@@ -311,13 +311,16 @@ impl<'a> Checker<'a> {
         })
     }
     pub fn is_iterator(&self, g: &Generics, t: Ty) -> bool {
-        let TyKind::Param(i, _) = t.kind() else { return false };
         let iter = self.p.lang.items.get(&sym::ITER).copied();
-        let bound = matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter));
-        bound || iter.is_some() && g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter)
+        let written = match t.kind() {
+            TyKind::Param(i, _) => matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter)),
+            TyKind::Assoc { .. } => dream_sema::resolve::promised(self.p, t).any(|b| Some(b.def) == iter),
+            _ => return false,
+        };
+        written || iter.is_some() && g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter)
     }
     fn runs_in_place(&self, t: Ty) -> bool {
-        let TyKind::Adt(d, args) = t.kind() else { return matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..)) };
+        let TyKind::Adt(d, args) = t.kind() else { return matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..) | TyKind::Assoc { .. }) };
         let iter = self.p.lang.items.get(&sym::ITER).copied();
         self.p.impls.values().filter(|im| matches!(im.of, ImplOf::Trait(t) if Some(t.def) == iter)).all(|im| match im.ty.kind() {
             TyKind::Adt(of, pattern) if of == d => pattern.iter().zip(args).all(|(p, a)| self.can_move_running(*a) || self.is_iterator(&im.generics, *p) && self.runs_in_place(*a)),

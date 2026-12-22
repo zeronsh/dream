@@ -581,10 +581,11 @@ impl<'a> Fcx<'a> {
             let mut all = hidden;
             for f in &sig.fails {
                 let f = f.subst(&inst);
-                match self.s.infer.shallow(f).kind() {
+                let f = self.errors_in(f);
+                match f.kind() {
                     TyKind::Infer(_) => drop(self.s.infer.unify(f, self.no_fails)),
                     TyKind::ErrorSet(ts) => all.extend_from_slice(ts),
-                    _ => all.push(self.zonk(f)),
+                    _ => all.push(f),
                 }
             }
             Ty::error_set(&all)
@@ -643,7 +644,7 @@ impl<'a> Fcx<'a> {
             out.push(Arg { mode: *m, value });
         }
         let args = self.body.args.extend(out);
-        fails.iter_mut().for_each(|f| *f = self.s.infer.zonk(*f));
+        fails.iter_mut().for_each(|f| *f = self.errors_in(*f));
         let mut flat = vec![];
         for f in fails {
             match f.kind() {
@@ -753,14 +754,16 @@ impl<'a> Fcx<'a> {
         let mut open = None;
         let mut listed = vec![];
         for f in ft.fails {
-            match self.zonk(*f).kind() {
+            let t = self.errors_in(*f);
+            match t.kind() {
                 TyKind::Infer(_) => open = Some(*f),
                 TyKind::ErrorSet(ts) => listed.extend_from_slice(ts),
-                _ => listed.push(self.zonk(*f)),
+                _ => listed.push(t),
             }
         }
         let mut extra = vec![];
-        for t in raised.iter().map(|t| self.zonk(*t)) {
+        for t in raised {
+            let t = self.errors_in(*t);
             let each = if let TyKind::ErrorSet(ts) = t.kind() { ts } else { &[t][..] };
             extra.extend(each.iter().copied().filter(|t| !listed.contains(t)));
         }
@@ -994,7 +997,7 @@ impl<'a> Fcx<'a> {
     }
     fn enter_closure(&mut self, id: ClosureId, ft: &FnTy, ret: Ty) {
         debug_assert_eq!(self.frames.last().unwrap().closure, id);
-        let fails: Vec<Ty> = ft.fails.iter().map(|f| self.zonk(*f)).filter(|f| !f.has(flags::INFER)).collect();
+        let fails: Vec<Ty> = ft.fails.iter().map(|f| self.errors_in(*f)).filter(|f| !f.has(flags::INFER)).collect();
         let f = self.frames.last_mut().unwrap();
         f.ret = ret;
         f.fails = intern_tys(&fails);

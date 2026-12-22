@@ -1437,7 +1437,7 @@ impl<'a> Fcx<'a> {
         }
         if self.is_lang(t, self.cx.lang.result) {
             let TyKind::Adt(_, args) = t.kind() else { unreachable!() };
-            let e = self.zonk(args[1]);
+            let e = self.errors_in(args[1]);
             let errors = match e.kind() {
                 TyKind::ErrorSet(ts) => ts,
                 _ => intern_tys(&[e]),

@@ -1,0 +1,54 @@
+trait Src {
+    type It: Iter<u64>
+    fn it(self) -> Self.It
+}
+
+fn both<A: Src, B: Src>(a: A, b: B) -> u64 {
+    var s = 0
+    for (x, y) in a.it().zip(b.it()) { s += x * y }
+    var i = a.it()
+    s + (i.next() else { 0 })
+}
+
+struct R { n: u64 }
+
+impl Src for R {
+    type It = Range<u64>
+    fn it(self) -> Range<u64> { 0..self.n }
+}
+
+struct Er<E> { e: E }
+
+trait Work {
+    type Bad: Display
+    fn go(self) -> u32
+        fails Self.Bad
+}
+
+enum Oops { Small }
+impl Display for Oops { fn fmt(self, mut f: Fmt) { f.write("small") } }
+struct W {}
+
+impl Work for W {
+    type Bad = Oops
+    fn go(self) -> u32
+        fails Oops
+    {
+        fail Small
+    }
+}
+
+fn say<A: Work>(a: A) -> u32
+    needs Out
+{
+    a.go() catch { e => { Out.println("bad: {e}"); 5 } }
+}
+
+fn main()
+    needs Out
+{
+    let r = both(R { n: 4 }, R { n: 5 })
+    Out.println("{r} {say(W {})}")
+    let l = (|| (W {}).go()?)() catch { Small => 4 }
+    Out.println("{l}")
+}

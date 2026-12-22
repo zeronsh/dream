@@ -103,11 +103,26 @@ impl<'a> Fcx<'a> {
         out
     }
 
-    pub fn error_types(&self, set: Ty) -> Tys {
-        match self.zonk(set).kind() {
+    pub fn error_types(&mut self, set: Ty) -> Tys {
+        match self.errors_in(set).kind() {
             TyKind::ErrorSet(ts) => ts,
             _ => &[],
         }
+    }
+    pub fn errors_in(&mut self, set: Ty) -> Ty {
+        let set = self.zonk(set);
+        if !set.has(flags::ASSOC) {
+            return set;
+        }
+        let TyKind::ErrorSet(ts) = set.kind() else { return self.normalize(set) };
+        let mut flat = vec![];
+        for t in ts {
+            match self.normalize(*t).kind() {
+                TyKind::ErrorSet(inside) => flat.extend_from_slice(inside),
+                k => flat.push(Ty::new(k)),
+            }
+        }
+        Ty::error_set(&flat)
     }
     pub fn fails_of(&self, e: ExprId) -> Option<Ty> {
         match self.body.exprs[e].kind {

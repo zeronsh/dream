@@ -1,0 +1,52 @@
+trait Named {
+    type Made: Clone
+    fn name(self) -> Self.Made
+}
+
+trait Holder {
+    type Item: Named
+    fn item(self) -> Self.Item
+}
+
+struct V { s: [u32] }
+
+impl Named for V {
+    type Made = [u32]
+    fn name(self) -> [u32] { self.s }
+}
+
+struct H<T> { v: T }
+
+impl<T: Named + Copy> Holder for H<T> {
+    type Item = T
+    fn item(self) -> T { self.v }
+}
+
+fn leak<A: Holder>(a: A) -> A.Item.Made { a.item().name() }
+
+fn bad() -> [u32]
+    needs Alloc
+{
+    var x: Vec<u32> = [1, 2, 3];
+    let h = H { v: V { s: x } };
+    leak(h)
+}
+
+fn bad2()
+    needs Alloc, Out
+{
+    var x: Vec<u32> = [1, 2, 3];
+    let h = H { v: V { s: x } };
+    let l = leak(h);
+    x.push(4);
+    Out.println("{l:?}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var x: Vec<u32> = [1, 2, 3]
+    let h = H { v: V { s: x } }
+    let l = leak(h)
+    Out.println("{l:?} {bad():?}")
+}

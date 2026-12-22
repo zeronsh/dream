@@ -1,0 +1,41 @@
+trait Named { fn name(self) -> u32 }
+
+trait Holder {
+    type Item: Named
+    fn item(self) -> Self.Item
+}
+
+struct Plain {}
+struct Box2 {}
+
+impl Holder for Box2 {
+    type Item = Plain
+    fn item(self) -> Plain { Plain {} }
+}
+
+struct Any<T> { t: T }
+
+impl<T: Copy> Holder for Any<T> {
+    type Item = T
+    fn item(self) -> T { self.t }
+}
+
+trait Into2<T> { fn to(self) -> T }
+
+trait Conv {
+    type A
+    type B: Into2<Self.A>
+    fn b(self) -> Self.B
+}
+
+struct X {}
+struct Y {}
+impl Into2<u32> for Y { fn to(self) -> u32 { 3 } }
+
+impl Conv for X {
+    type A = u64
+    type B = Y
+    fn b(self) -> Y { Y {} }
+}
+
+fn main() {}

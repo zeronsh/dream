@@ -61,7 +61,7 @@ impl Checker<'_> {
                 }
                 None => self.flows.bodies.hidden(f).is_none_or(|h| !self.can_move_running(h.subst(args))),
             },
-            TyKind::Param(..) => self.is_iterator_param(x),
+            TyKind::Param(..) | TyKind::Assoc { .. } => self.is_iterator_param(x),
             _ => false,
         })
     }

@@ -279,6 +279,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
 
 impl<'a> Fcx<'a> {
     fn enter(&mut self, ret: Ty, fails: Tys, item: Ty) {
+        let fails = if fails.iter().any(|t| t.has(flags::ASSOC)) { self.error_types(Ty::error_set(fails)) } else { fails };
         self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, loops_base: 0, defer: None });
     }
     fn nothing(self) -> Checked<'a> {
