@@ -3,10 +3,11 @@ use super::*;
 impl Gen<'_> {
     pub(super) fn rare(&mut self, depth: usize) -> bool {
         let nest = depth < 4 && self.f.blocks.len() < 120;
-        match self.r.below(9) {
+        match self.r.below(11) {
             0..=2 if nest => return self.exhaustive_switch(depth),
             3..=5 if self.c.vectors && self.c.masks => self.merged(),
             6 if self.c.vectors => self.constant_flags(),
+            7 | 8 if self.c.memory && self.mult <= 4 => self.nearly_equal(),
             _ => self.awkward_factor(),
         }
         true
@@ -179,6 +180,60 @@ impl Gen<'_> {
             let (p, q) = (self.operand(bytes), self.operand(bytes));
             self.ins(Inst::Select(v, p, q));
         }
+    }
+
+    fn nearly_equal(&mut self) {
+        let size = self.r.pick(&[24u32, 40, 64, 72, 100, 129, 200, 320]);
+        self.cost += self.mult * size as u64 / 2;
+        let [a, b] = [0; 2].map(|_| {
+            let slot = self.b().slot(size, 8);
+            self.raw(Inst::SlotAddr(slot, 0))
+        });
+        let whole = self.iconst(Type::I64, size as i64);
+        let fill = self.operand(Type::I8);
+        self.eff(Inst::MemSet(a, fill, whole, 3));
+        for _ in 0..self.r.below(3) {
+            let (v, at) = (self.val(Type::I64), self.r.below(size as usize - 7) as i32);
+            self.eff(Inst::Store(v, a, at, Mem::align(1)));
+        }
+        self.eff(Inst::MemCopy(b, a, whole, 3));
+        if self.r.chance(75) {
+            let at = if self.r.chance(50) {
+                let k = self.r.below(size as usize) as i64;
+                self.iconst(Type::I64, k)
+            } else {
+                let x = self.val(Type::I64);
+                self.raw(Inst::Bin(BinOp::URem, x, whole))
+            };
+            let base = self.r.pick(&[a, b]);
+            let p = self.raw(Inst::Addr { base, index: at, scale: 1, disp: 0 });
+            let old = self.raw(Inst::Load(Type::I8, p, 0, Mem::align(1)));
+            let bit = 1i64 << self.r.below(8);
+            let bit = self.iconst(Type::I8, bit as i8 as i64);
+            let new = self.raw(Inst::Bin(BinOp::Xor, old, bit));
+            self.eff(Inst::Store(new, p, 0, Mem::align(1)));
+        }
+        let start = if self.r.chance(60) { 0 } else { self.r.below(20) as u32 };
+        let most = size - start;
+        let n = match self.r.below(4) {
+            0 => self.iconst(Type::I64, most as i64),
+            1 => {
+                let k = self.r.below(most as usize + 1) as i64;
+                self.iconst(Type::I64, k)
+            }
+            _ => {
+                let (x, k) = (self.val(Type::I64), self.iconst(Type::I64, most as i64 + 1));
+                self.raw(Inst::Bin(BinOp::URem, x, k))
+            }
+        };
+        let [p, q] = [a, b].map(|base| self.raw(Inst::Addr { base, index: Value::NONE, scale: 1, disp: start as i32 }));
+        if self.r.chance(50) {
+            self.ins(Inst::MemEq(p, q, n));
+            return;
+        }
+        let v = self.raw(Inst::MemCmp(p, q, n));
+        let (cc, zero) = (self.r.pick(&[Cc::Slt, Cc::Sgt, Cc::Eq, Cc::Sle]), self.iconst(Type::I32, 0));
+        self.ins(Inst::Cmp(cc, v, zero));
     }
 
     fn awkward_factor(&mut self) {
