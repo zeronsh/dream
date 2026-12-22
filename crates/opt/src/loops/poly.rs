@@ -1,5 +1,5 @@
 use dream_ir::cfg::LoopId;
-use dream_ir::{GlobalId, Slot, Value};
+use dream_ir::{Function, GlobalId, Slot, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Fac(u32);
@@ -16,6 +16,13 @@ pub enum FacKind {
 }
 impl Fac {
     pub const ONE: Fac = Fac(0);
+    pub fn is_ptr(self, f: &Function) -> bool {
+        match self.kind() {
+            FacKind::Slot(_) | FacKind::Global(_) => true,
+            FacKind::Val(v) => f.ty(v).is_ptr(),
+            _ => false,
+        }
+    }
     pub fn new(k: FacKind) -> Fac {
         let (t, i) = match k {
             FacKind::One => (0, 0),

@@ -365,6 +365,8 @@ fn counted(f: &mut Function, n: &Nest, p: &Plan, frozen: bool, join: Block, span
 
 fn build(f: &mut Function, n: &Nest, p: &Plan) -> Block {
     let sh = &p.shape;
+    let depth = n.loops.loops[p.l].depth;
+    f.alias.iter_mut().filter(|a| a.depth >= depth).for_each(|a| a.depth += 1);
     let span = f.blocks[sh.latch].term_span;
     let entry = edge_args(f, sh.pre, sh.header).to_vec();
     let params = f.blocks[sh.header].params.clone();

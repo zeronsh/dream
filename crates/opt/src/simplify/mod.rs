@@ -697,6 +697,27 @@ impl<'a> Simplifier<'a> {
             Def::Param(..) => Inst::Nop,
         }
     }
+    pub fn points_inside(&self, p: Value, k: i64) -> bool {
+        let (mut p, mut k) = (p, k);
+        let size = loop {
+            match self.def(p) {
+                Inst::Addr { base, index: Value::NONE, disp, .. } => (p, k) = (base, k + disp as i64),
+                Inst::SlotAddr(s, d) => {
+                    k += d as i64;
+                    break self.f.slots[s].size as u64;
+                }
+                Inst::GlobalAddr(g, d) => {
+                    k += d as i64;
+                    break self.m.globals[g].data.len() as u64 + self.m.globals[g].zeroed;
+                }
+                _ => match self.f.values[p].def {
+                    Def::Param(Function::ENTRY, n) => break self.f.sig.params[n as usize].deref as u64,
+                    _ => return false,
+                },
+            }
+        };
+        k >= 0 && (k as u64) < size
+    }
     pub fn single(&self, v: Value) -> bool {
         self.uses[v.0 as usize] <= 1
     }

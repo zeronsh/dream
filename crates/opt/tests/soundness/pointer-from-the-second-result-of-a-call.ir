@@ -1,0 +1,21 @@
+func @next(v0: ptr, v1: i64) -> i64, ptr noinline pure {
+b0:
+  v2 = addr v0 + v1*8
+  v3 = iconst.i64 1
+  v4 = add v1, v3
+  ret v4, v2
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 6
+  jump b1(v1)
+b1(v3: i64):
+  v4, v5 = call @next(v0, v3)
+  store v3, v5 + 0 align 8
+  v6 = cmp.ult v4, v2
+  br v6, b1(v4), b2
+b2:
+  store v1, v5 + 0 align 8
+  ret v1
+}

@@ -301,12 +301,25 @@ impl<'a> Scev<'a> {
             Inst::Un(UnOp::Neg, a) if !self.f.ty(a).is_vector() => Some(self.poly(a).scale(-1)),
             Inst::Addr { base, index, scale, disp } => {
                 let b = self.poly(base);
-                let b = if index.is_some() { b.add_scaled(&self.poly(index), scale as i64)? } else { b };
+                let b = if index.is_some() {
+                    let at = self.poly(index);
+                    let whose = |p: &Poly| !p.all_factors(|x| !x.is_ptr(self.f));
+                    if whose(&at) && !whose(&b) {
+                        return None;
+                    }
+                    b.add_scaled(&at, scale as i64)?
+                } else {
+                    b
+                };
                 Some(b.plus(disp as i64))
             }
             Inst::SlotAddr(s, d) => Some(Poly::atom(FacKind::Slot(s)).plus(d as i64)),
             Inst::GlobalAddr(g, d) => Some(Poly::atom(FacKind::Global(g)).plus(d as i64)),
-            Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, a) => Some(self.poly(a)),
+            Inst::Cast(CastOp::PtrToInt, _, a) => Some(self.poly(a)),
+            Inst::Cast(CastOp::IntToPtr, _, a) => {
+                let p = self.poly(a);
+                p.all_factors(|x| !x.is_ptr(self.f)).then_some(p)
+            }
             Inst::Cast(CastOp::Trunc, ty, a) if ty != Type::B1 && !ty.is_vector() => Some(self.poly(a)),
             Inst::Cast(CastOp::Zext, ty, a) if ty == Type::I64 => Some(self.ext(a, false)),
             Inst::Cast(CastOp::Sext, ty, a) if ty == Type::I64 => Some(self.ext(a, true)),
@@ -623,7 +636,8 @@ impl<'a> Scev<'a> {
             if !signed {
                 return Some(self.is_exact(p, true));
             }
-            if nr.0 < 0 || nr.1 > all.1 - d + 1 || !self.is_exact(p, false) {
+            let least = if cc == Cc::Ule && !on_next { d } else { d - 1 };
+            if nr.0 < 0 || nr.1 > all.1 - least || !self.is_exact(p, false) {
                 return None;
             }
             let (np, sp) = (self.ext(n, false), self.ext(start, false));
@@ -1121,15 +1135,9 @@ pub fn zext(ty: Type, c: i64) -> u64 {
 pub fn emit_poly(e: &mut Emit, p: &Poly) -> Value {
     let mut base = None;
     let mut acc: Option<Value> = None;
+    let alone = p.terms().iter().filter(|m| m.a.is_ptr(e.f) || m.b.is_ptr(e.f)).count() == 1;
     for m in p.terms() {
-        let ptr = m.b == Fac::ONE
-            && m.k == 1
-            && match m.a.kind() {
-                FacKind::Slot(_) | FacKind::Global(_) => true,
-                FacKind::Val(v) => e.f.ty(v).is_ptr(),
-                _ => false,
-            };
-        if ptr && base.is_none() {
+        if alone && m.b == Fac::ONE && m.k == 1 && m.a.is_ptr(e.f) {
             base = Some(emit_fac(e, m.a));
             continue;
         }
@@ -1172,6 +1180,14 @@ pub fn emit_poly(e: &mut Emit, p: &Poly) -> Value {
         }
     }
 }
+pub fn emit_int(e: &mut Emit, p: &Poly) -> Value {
+    let v = emit_poly(e, p);
+    e.cast(CastOp::PtrToInt, Type::I64, v)
+}
+pub fn emit_ptr(e: &mut Emit, p: &Poly) -> Value {
+    let v = emit_poly(e, p);
+    e.cast(CastOp::IntToPtr, Type::PTR, v)
+}
 fn emit_fac(e: &mut Emit, x: Fac) -> Value {
     match x.kind() {
         FacKind::Val(v) => v,
@@ -1198,7 +1214,7 @@ pub fn emit_trip(e: &mut Emit, t: &Trip) -> Value {
     if let Some(k) = t.known {
         return e.iconst(Type::I64, k as i64);
     }
-    let num = emit_poly(e, &t.num);
+    let num = emit_int(e, &t.num);
     let ceil = |e: &mut Emit, num: Value| {
         if t.den == 1 {
             return num;
@@ -1210,7 +1226,7 @@ pub fn emit_trip(e: &mut Emit, t: &Trip) -> Value {
     match &t.clamp {
         None => ceil(e, num),
         Some((cc, a, b)) => {
-            let (a, b) = (emit_poly(e, a), emit_poly(e, b));
+            let (a, b) = (emit_int(e, a), emit_int(e, b));
             let c = e.cmp(*cc, a, b);
             let n = ceil(e, num);
             let zero = e.iconst(Type::I64, 0);

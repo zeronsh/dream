@@ -183,8 +183,8 @@ impl Memory<'_> {
             for k in 0..self.f.blocks[b].insts.len() {
                 let i = self.f.blocks[b].insts[k];
                 self.event(i);
-                if self.cyclic && self.f.insts[i].count > 0 && !crate::simplify::is_leaf(&self.f.insts[i].op) {
-                    self.redefined(self.f.insts[i].first);
+                if self.cyclic && !crate::simplify::is_leaf(&self.f.insts[i].op) {
+                    self.f.insts[i].results().for_each(|v| self.redefined(v));
                 }
             }
             if let Term::Invoke { callee, args, .. } | Term::TailCall(callee, args) = self.f.blocks[b].term {

@@ -125,7 +125,7 @@ pub struct Plan {
 pub enum LiveOut {
     Invariant(Value),
     Reduced(usize),
-    Affine(Poly, i64),
+    Affine(Poly, i64, Type),
     Last(Value),
 }
 
@@ -824,7 +824,7 @@ impl<'a> Planner<'a, '_> {
                 && let Some(d) = step.as_const()
                 && f.ty(v).scalar_bits() == 64
             {
-                p.live_out.push((k, LiveOut::Affine(rest, d)));
+                p.live_out.push((k, LiveOut::Affine(rest, d, f.ty(v))));
                 continue;
             }
             if p.reds.iter().any(|r| r.chain.contains(&v)) || f.ty(v) == Type::B1 || matches!(f.values[v].def, Def::Param(b, _) if b == p.shape.header) {

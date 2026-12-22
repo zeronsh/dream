@@ -15,8 +15,10 @@ b0:
 
 func @pointers(v0: ptr, v1: i64) -> ptr export {
 b0:
-  v2 = addr v0 + v1 * 1 + 0
-  ret v2
+  v2 = ptrtoint.i64 v0
+  v3 = add v1, v2
+  v4 = inttoptr.ptr v3
+  ret v4
 }
 
 func @digits(v0: i64, v1: i32, v2: i32) -> i64, i32, i64 export {

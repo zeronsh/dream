@@ -157,7 +157,7 @@ impl Gen<'_> {
     fn advance(&mut self, phi: Value, by: &Poly) -> Value {
         let ty = self.f.ty(phi);
         let by_v = self.hoisted(|g| {
-            let w = g.emit(|e| emit_poly(e, by));
+            let w = g.emit(|e| emit_int(e, by));
             if ty.scalar_bits() < 64 { g.emit(|e| if let Some(c) = by.as_const() { e.iconst(ty, c) } else { e.cast(CastOp::Trunc, ty, w) }) } else { w }
         });
         let was = std::mem::replace(&mut self.in_pre, false);
@@ -1119,8 +1119,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
     for (a, b) in &p.conflicts {
         let mut ends = |s: &Span32| {
             let extent = e.bini(BinOp::Mul, last, s.stride);
-            let base = emit_poly(&mut e, &s.base);
-            let base = e.cast(CastOp::PtrToInt, Type::I64, base);
+            let base = emit_int(&mut e, &s.base);
             let (lo, hi) = if s.stride >= 0 {
                 let far = e.bin(BinOp::Add, base, extent);
                 (base, far)
@@ -1376,11 +1375,11 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
                     let l = g.f.ty(x).lanes();
                     g.ins(Inst::Extract(x, l as u8 - 1))
                 }
-                LiveOut::Affine(base, d) => g.emit(|e| {
-                    let b = emit_poly(e, base);
+                LiveOut::Affine(base, d, ty) => g.emit(|e| {
+                    let b = if ty.is_ptr() { emit_ptr(e, base) } else { emit_int(e, base) };
                     let k = e.bini(BinOp::Add, trip, -1);
                     let k = e.bini(BinOp::Mul, k, *d);
-                    if e.f.ty(b).is_ptr() { e.ins(Inst::Addr { base: b, index: k, scale: 1, disp: 0 }) } else { e.bin(BinOp::Add, b, k) }
+                    if ty.is_ptr() { e.ins(Inst::Addr { base: b, index: k, scale: 1, disp: 0 }) } else { e.bin(BinOp::Add, b, k) }
                 }),
             };
             finals.push(v);
@@ -1436,7 +1435,7 @@ fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {
                     debug_assert!(end, "induction variables are materialized before an early exit");
                     let start = entry[k];
                     g.emit(|e| {
-                        let s = emit_poly(e, &step);
+                        let s = emit_int(e, &step);
                         let by = e.bin(BinOp::Mul, whole, s);
                         if ty.is_ptr() {
                             e.ins(Inst::Addr { base: start, index: by, scale: 1, disp: 0 })

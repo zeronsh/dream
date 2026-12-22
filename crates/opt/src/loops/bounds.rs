@@ -158,7 +158,7 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span
         _ => unreachable!(),
     }
     for (cc, a, b) in list {
-        let (x, y) = (emit_poly(&mut e, &a), emit_poly(&mut e, &b));
+        let (x, y) = (emit_int(&mut e, &a), emit_int(&mut e, &b));
         out.push(e.cmp(cc, x, y));
     }
     e.append_to(pre);

@@ -1162,15 +1162,14 @@ impl Simplifier<'_> {
                 _ => None,
             },
             IntToPtr => match inner {
-                Inst::Cast(PtrToInt, _, x) => Some(x),
+                Inst::Cast(PtrToInt, _, x) if self.points_inside(x, 0) => Some(x),
                 Inst::Bin(BinOp::Add, x, y) => {
-                    for (x, y) in [(x, y), (y, x)] {
-                        if let Inst::Cast(PtrToInt, _, p) = self.def(x) {
-                            return Some(self.build(Inst::Addr { base: p, index: y, scale: 1, disp: 0 }, to, None));
-                        }
-                    }
                     let k = i32::try_from(self.k(y)? as i64).ok()?;
-                    let base = self.cast(IntToPtr, to, x);
+                    let base = match self.def(x) {
+                        Inst::Cast(PtrToInt, _, p) if self.points_inside(p, k as i64) => p,
+                        Inst::Cast(PtrToInt, ..) => return None,
+                        _ => self.cast(IntToPtr, to, x),
+                    };
                     Some(self.build(Inst::Addr { base, index: Value::NONE, scale: 1, disp: k }, to, None))
                 }
                 _ => None,

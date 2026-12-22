@@ -43,6 +43,7 @@ struct Leap {
     exact: bool,
     beside: Vec<(usize, i64)>,
     safe: Vec<InstId>,
+    late: Vec<InstId>,
 }
 
 fn guard(f: &Function, loops: &Loops, l: LoopId, b: Block) -> Option<(Guard, Target, Target)> {
@@ -144,9 +145,16 @@ fn countdown_behind(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, count: us
             }
             let counters: Vec<Value> = places.iter().copied().chain([left]).chain(beside.iter().map(|b| params[b.0])).collect();
             let mixed = guards.iter().any(|a| guards.iter().any(|b| a.place == b.place && a.signed != b.signed));
-            let exact = mixed || !same_way_out || !unseen(f, &before, leaves, &counters);
+            let late: Vec<InstId> = before[1..].iter().flat_map(|b| &f.blocks[*b].insts).copied().filter(|i| matches!(f.insts[*i].op, Inst::Load(..))).collect();
+            let mut early = false;
+            for b in &before {
+                let mut look = |v: Value| early |= matches!(f.values[v].def, Def::Inst(i, _) if late.contains(&i));
+                f.blocks[*b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut look));
+                f.term_operands(&f.blocks[*b].term, look);
+            }
+            let exact = mixed || early || !same_way_out || !unseen(f, &before, leaves, &counters);
             let body = loops.loops[l].blocks.iter().copied().filter(|b| !before.contains(b) && *b != test).collect();
-            return Some(Leap { header, guards, wait, test, arrive, body, exact, beside, safe });
+            return Some(Leap { header, guards, wait, test, arrive, body, exact, beside, safe, late: if exact { vec![] } else { late } });
         }
         let b = to.block;
         if b == test || !loops.contains(l, b) || !f.blocks[b].insts.iter().all(calm) {
@@ -228,6 +236,10 @@ fn apply(f: &mut Function, cfg: &Cfg, leap: &Leap) {
     let left = f.blocks[leap.header].params[leap.wait];
     let ty = f.ty(left);
     f.blocks[leap.test].term = Term::Jump(leap.arrive);
+    if !leap.late.is_empty() {
+        f.blocks.raw.iter_mut().for_each(|b| b.insts.retain(|i| !leap.late.contains(i)));
+        f.blocks[leap.test].insts.splice(0..0, leap.late.iter().copied());
+    }
     for i in &leap.safe {
         if let Inst::Ck(op, a, b) = f.insts[*i].op {
             f.insts[*i].op = Inst::Bin(op.wrapping(), a, b);

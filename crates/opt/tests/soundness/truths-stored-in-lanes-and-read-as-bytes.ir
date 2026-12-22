@@ -1,0 +1,10 @@
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i8x16 v0 + 0 align 1
+  v2 = trunc.b1x16 v1
+  store v2, v0 + 32 align 1
+  v3 = load.i8x16 v0 + 32 align 1
+  v4 = reduce.add v3
+  v5 = zext.i64 v4
+  ret v5
+}

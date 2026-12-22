@@ -74,25 +74,13 @@ impl<'a> Alias<'a> {
             handed: BitSet::new(f.slots.len() + f.sig.params.len()),
             params: f.sig.params.len(),
         };
-        for (k, &p) in f.blocks[Function::ENTRY].params.iter().enumerate() {
-            if f.ty(p).is_ptr() {
-                a.root[p] = Root::Param(k as u32);
-            }
-        }
+        a.find_roots(f, n);
         for &b in &n.cfg.rpo {
             for &i in &f.blocks[b].insts {
-                let node = &f.insts[i];
-                match node.op {
-                    Inst::SlotAddr(s, _) => a.root[node.first] = Root::Slot(s),
-                    Inst::GlobalAddr(g, _) => a.root[node.first] = Root::Global(g),
-                    Inst::Addr { base, .. } => a.root[node.first] = a.root[base],
-                    Inst::Select(_, x, y) if f.ty(x).is_ptr() => {
-                        if a.root[x] == a.root[y] {
-                            a.root[node.first] = a.root[x];
-                        } else {
-                            a.capture(x);
-                            a.capture(y);
-                        }
+                match f.insts[i].op {
+                    Inst::Select(_, x, y) if f.ty(x).is_ptr() && a.root[x] != a.root[y] => {
+                        a.capture(x);
+                        a.capture(y);
                     }
                     Inst::Cast(CastOp::PtrToInt, _, x) | Inst::BlackBox(x) => a.capture(x),
                     Inst::Store(v, ..) | Inst::AtomicStore(v, ..) | Inst::AtomicRmw(_, _, v, _) => a.capture(v),
@@ -117,26 +105,65 @@ impl<'a> Alias<'a> {
             f.successors(b, |t| {
                 let skip = f.blocks[t.block].params.len() - t.args.len();
                 for (k, &v) in f.vals[t.args].iter().enumerate() {
-                    let p = f.blocks[t.block].params[k + skip];
-                    if f.ty(p).is_ptr() && a.root[p] == Root::Foreign && a.root[v] != Root::Foreign && n.cfg.order[b] < n.cfg.order[t.block] {
-                        a.root[p] = a.root[v];
-                    }
-                }
-            });
-        }
-        for &b in &n.cfg.rpo {
-            f.successors(b, |t| {
-                let skip = f.blocks[t.block].params.len() - t.args.len();
-                for (k, &v) in f.vals[t.args].iter().enumerate() {
-                    let p = f.blocks[t.block].params[k + skip];
-                    if f.ty(p).is_ptr() && a.root[p] != a.root[v] {
+                    if f.ty(v).is_ptr() && a.root[f.blocks[t.block].params[k + skip]] != a.root[v] {
                         a.capture(v);
-                        a.capture(p);
                     }
                 }
             });
         }
         a
+    }
+    fn find_roots(&mut self, f: &Function, n: &Nest) {
+        let mut known = BitSet::new(f.values.len());
+        for (k, &p) in f.blocks[Function::ENTRY].params.iter().enumerate() {
+            known.insert(p.0 as usize);
+            if f.ty(p).is_ptr() {
+                self.root[p] = Root::Param(k as u32);
+            }
+        }
+        let mut again = true;
+        while again {
+            again = false;
+            for &b in &n.cfg.rpo {
+                for &i in &f.blocks[b].insts {
+                    let node = &f.insts[i];
+                    let known_as = |v: Value| known.contains(v.0 as usize).then(|| self.root[v]);
+                    let r = match node.op {
+                        Inst::SlotAddr(s, _) => Some(Root::Slot(s)),
+                        Inst::GlobalAddr(g, _) => Some(Root::Global(g)),
+                        Inst::Addr { base, .. } => known_as(base),
+                        Inst::Select(_, x, y) if f.ty(x).is_ptr() => match (known_as(x), known_as(y)) {
+                            (Some(x), Some(y)) => Some(if x == y { x } else { Root::Foreign }),
+                            (x, y) => x.or(y),
+                        },
+                        _ => Some(Root::Foreign),
+                    };
+                    if let Some(r) = r {
+                        for v in node.results() {
+                            known.insert(v.0 as usize);
+                            self.root[v] = r;
+                        }
+                    }
+                }
+                f.successors(b, |t| {
+                    let params = &f.blocks[t.block].params;
+                    let skip = params.len() - t.args.len();
+                    for &p in &params[..skip] {
+                        known.insert(p.0 as usize);
+                    }
+                    for (&p, &v) in params[skip..].iter().zip(&f.vals[t.args]) {
+                        if !f.ty(p).is_ptr() || !known.contains(v.0 as usize) {
+                            continue;
+                        }
+                        let r = if known.insert(p.0 as usize) || self.root[p] == self.root[v] { self.root[v] } else { Root::Foreign };
+                        if self.root[p] != r {
+                            self.root[p] = r;
+                            again |= n.cfg.order[t.block] <= n.cfg.order[b];
+                        }
+                    }
+                });
+            }
+        }
     }
     fn capture(&mut self, v: Value) {
         match self.root[v] {

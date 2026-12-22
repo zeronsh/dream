@@ -211,8 +211,7 @@ fn replace(f: &mut Function, n: &Nest, x: &Form) {
     if let Some((bulk, size, down, align)) = &x.bulk {
         let bytes = e.bini(BinOp::Mul, trip, *size as i64);
         let lowest = |e: &mut Emit, p: &Poly| {
-            let base = emit_poly(e, p);
-            let base = if e.f.ty(base).is_ptr() { base } else { e.cast(CastOp::IntToPtr, Type::PTR, base) };
+            let base = emit_ptr(e, p);
             if !*down {
                 return base;
             }
@@ -245,7 +244,7 @@ fn replace(f: &mut Function, n: &Nest, x: &Form) {
             Out::Same(v) => *v,
             Out::Last(ty, a, d) => {
                 let last = e.bini(BinOp::Add, trip, -1);
-                let d = emit_poly(&mut e, d);
+                let d = emit_int(&mut e, d);
                 let far = e.bin(BinOp::Mul, last, d);
                 let a = emit_poly(&mut e, a);
                 if e.f.ty(a).is_ptr() {
@@ -258,7 +257,7 @@ fn replace(f: &mut Function, n: &Nest, x: &Form) {
             }
             Out::Sum { ty, start, first, step, whole } => {
                 let n = if *whole { trip } else { e.bini(BinOp::Add, trip, -1) };
-                let flat = emit_poly(&mut e, first);
+                let flat = emit_int(&mut e, first);
                 let flat = e.bin(BinOp::Mul, n, flat);
                 let total = if step.as_const() == Some(0) {
                     flat
@@ -267,7 +266,7 @@ fn replace(f: &mut Function, n: &Nest, x: &Form) {
                     let odd = e.bini(BinOp::Or, before, 1);
                     let even = e.bini(BinOp::LShr, n, 1);
                     let pairs = e.bin(BinOp::Mul, even, odd);
-                    let d = emit_poly(&mut e, step);
+                    let d = emit_int(&mut e, step);
                     let grown = e.bin(BinOp::Mul, pairs, d);
                     e.bin(BinOp::Add, flat, grown)
                 };

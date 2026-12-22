@@ -56,12 +56,12 @@ impl<'a> Emitter<'a> {
         if from == to {
             return v;
         }
-        if from == Type::B1 {
-            let v = self.cast(CastOp::Zext, Type::I8, v);
+        if from.scalar() == Type::B1 {
+            let v = self.cast(CastOp::Zext, Type::I8.vec(from.lanes()), v);
             return self.coerce(v, to);
         }
-        if to == Type::B1 {
-            let v = self.coerce(v, Type::I8);
+        if to.scalar() == Type::B1 {
+            let v = self.coerce(v, Type::I8.vec(to.lanes()));
             return self.cast(CastOp::Trunc, to, v);
         }
         if from.is_ptr() {

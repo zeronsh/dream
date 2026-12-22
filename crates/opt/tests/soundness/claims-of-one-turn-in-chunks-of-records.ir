@@ -1,0 +1,54 @@
+func @f(v0: ptr noalias, v1: ptr, v2: i64) -> i64 noinline {
+  alias a0 domain 1 class 0 depth 1
+  alias a1 domain 1 class 1 depth 1
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i32 0
+  jump b1(v3, v5, v3)
+b1(v6: i64, v7: i32, v8: i64):
+  v9 = addr v0 + v6*4
+  v10 = load.i32 v9 + 0 align 4
+  v11 = addr v1 + v6*4
+  v12 = load.i32 v11 + 0 align 4 alias a0
+  v20 = add v12, v10
+  store v20, v11 + 4 align 4 alias a1
+  v13 = cmp.sgt v10, v7
+  v14 = select v13, v10, v7
+  v15 = select v13, v6, v8
+  v16 = add v6, v4
+  v17 = cmp.ult v16, v2
+  br v17, b1(v16, v14, v15), b2
+b2:
+  v18 = zext.i64 v14
+  v19 = add v18, v15
+  ret v19
+}
+func @main(v0: ptr) -> i64 export {
+  slot s0 2048 align 32
+  slot s1 2064 align 32
+b0:
+  v1 = slotaddr s0+0
+  v2 = slotaddr s1+0
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 512
+  v6 = iconst.i32 7
+  jump b1(v3)
+b1(v7: i64):
+  v8 = addr v1 + v7*4
+  v9 = trunc.i32 v7
+  v10 = and v9, v6
+  store v10, v8 + 0 align 4
+  v11 = addr v2 + v7*4
+  store v10, v11 + 0 align 4
+  v12 = add v7, v4
+  v13 = cmp.ult v12, v5
+  br v13, b1(v12), b2
+b2:
+  v14 = call @f(v1, v2, v5)
+  v15 = load.i32 v2 + 2048 align 4
+  v16 = zext.i64 v15
+  v17 = add v14, v16
+  ret v17
+}
