@@ -33,6 +33,17 @@ pub struct Plan {
     pub stores: Vec<(VReg, StoreAt)>,
 }
 
+const PUSH_AND_POP: f32 = 2.0;
+
+impl Plan {
+    pub fn worth_more_registers(&self, f: &MFunc, left: usize) -> bool {
+        let held = |v: VReg| f.class(v) == Class::Gpr && !f.vregs[v].is_remat();
+        let reloads: f32 = self.reloads.iter().map(|r| &self.frags[*r as usize]).filter(|r| held(r.v)).map(|r| f.blocks[r.block].freq).sum();
+        let spilled = f.vregs.ids().filter(|v| self.spilled[v.0 as usize] && held(*v)).count();
+        reloads > PUSH_AND_POP * spilled.min(left) as f32
+    }
+}
+
 pub struct Pressure {
     pub block: Vec<[u32; 2]>,
     calls: Vec<(f32, u32)>,
@@ -390,7 +401,7 @@ impl Spiller<'_> {
         }
     }
 
-    fn victim(&self, c: usize, late: bool) -> Option<usize> {
+    fn victim(&self, c: usize, late: bool, tied_down: &[VReg]) -> Option<usize> {
         let mut best: Option<(u64, usize)> = None;
         for (i, h) in self.w[c].iter().enumerate() {
             if !late && h.used & (USED | USED_LATE) != 0 || h.next == NEVER {
@@ -398,7 +409,9 @@ impl Spiller<'_> {
             }
             let remat = self.is_remat(h.v);
             let cheap = remat || self.plan.spilled[h.v.0 as usize];
-            let score = if late && remat { u64::MAX / 2 + h.next as u64 } else { (h.next as u64 + 1) * if cheap { 3 } else { 2 } };
+            let score = if tied_down.contains(&h.v) {
+                0
+            } else if late && remat { u64::MAX / 2 + h.next as u64 } else { (h.next as u64 + 1) * if cheap { 3 } else { 2 } };
             if best.is_none_or(|b| score > b.0) {
                 best = Some((score, i));
             }
@@ -498,9 +511,6 @@ impl Spiller<'_> {
                 if o.has(Opnd::LATE) {
                     fixed_late |= 1 << o.arg;
                 }
-                if at.is_none() || self.after[base + k] == NEVER {
-                    passing |= 1 << o.arg;
-                }
                 if let Some(p) = at {
                     let h = &mut self.w[c][p];
                     h.next = self.after[base + k];
@@ -544,7 +554,7 @@ impl Spiller<'_> {
                 if n + fixed + early[c] <= self.k[c] {
                     break;
                 }
-                let v = self.victim(c, false)?;
+                let v = self.victim(c, false, &[])?;
                 let mut h = self.w[c].swap_remove(v);
                 if h.used & BORN_FIXED != 0 {
                     h.used = 0;
@@ -572,10 +582,20 @@ impl Spiller<'_> {
                 }
             }
             let forbidden = (fixed_late & avail & class_mask(c)).count_ones();
-            let through = ((fixed_late | passing) & avail & class_mask(c)).count_ones();
-            let room = self.k[c].saturating_sub(through.max(forbidden + late[c] + dying_late));
-            while self.w[c].len() as u32 > room {
-                let v = self.victim(c, true)?;
+            let tied_down: Vec<VReg> = ops[nd..].iter().filter(|o| o.con == Con::Fixed && fixed_late >> o.arg & 1 == 0).map(|o| o.v).collect();
+            loop {
+                for (k, o) in ops.iter().enumerate().skip(nd).filter(|(_, o)| o.con == Con::Fixed && f.class(o.v) as usize == c) {
+                    let housed = ops[nd..k].iter().any(|p| p.v == o.v && p.con == Con::Fixed && fixed_late >> p.arg & 1 == 0);
+                    if housed || self.after[base + k] == NEVER || !self.w[c].iter().any(|h| h.v == o.v) {
+                        passing |= 1 << o.arg;
+                    }
+                }
+                let through = ((fixed_late | passing) & avail & class_mask(c)).count_ones();
+                let room = self.k[c].saturating_sub(through.max(forbidden + late[c] + dying_late));
+                if self.w[c].len() as u32 <= room {
+                    break;
+                }
+                let v = self.victim(c, true, &tied_down)?;
                 let h = self.w[c].swap_remove(v);
                 self.evict(h, b, pt);
             }
