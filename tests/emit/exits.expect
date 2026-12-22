@@ -7,3 +7,7 @@ has lea
 lacks imul
 == release asm exits.thirds
 lacks imul
+== release asm exits.last
+has vpminub
+lacks vperm
+lacks vpshufb

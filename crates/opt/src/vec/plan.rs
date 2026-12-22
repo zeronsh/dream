@@ -130,6 +130,7 @@ pub struct Plan {
     pub slim: FxHashMap<Value, super::slim::Slim>,
     pub single: FxHashSet<Value>,
     pub late: FxHashSet<InstId>,
+    pub mirrored: bool,
 }
 
 impl Plan {
@@ -141,6 +142,13 @@ impl Plan {
             && (self.limits.is_empty() && self.reds.is_empty() && self.live_out.is_empty() && self.clamp.is_none())
             && self.latch_exit.is_some()
             && self.headers.iter().all(steady)
+    }
+    fn runs_down(&self) -> bool {
+        self.mem.values().any(|m| m.shape == Shape::Reverse)
+            && self.mem.values().all(|m| m.shape == Shape::Reverse || m.shape == Shape::Uniform && m.store.is_none())
+            && !self.headers.iter().any(|h| matches!(h, Header::Rec(_)))
+            && !self.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(_)))
+            && self.single.is_empty()
     }
     pub fn may_be_masked(&self) -> bool {
         self.masks
@@ -297,6 +305,7 @@ impl<'a> Planner<'a, '_> {
             slim: FxHashMap::default(),
             single: FxHashSet::default(),
             late: FxHashSet::default(),
+            mirrored: false,
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -321,6 +330,7 @@ impl<'a> Planner<'a, '_> {
             self.behind_bails(&mut p, &guarded)?;
         }
         super::slim::find(self, &mut p);
+        p.mirrored = p.runs_down();
         p.resumed = self.s.resumption(self.l);
         p.masked = self.most_left.filter(|_| p.may_be_masked());
         (p.cycles, p.vf, p.vector) = cost::choose(self, &p, max_vf.min(self.max_vf))?;

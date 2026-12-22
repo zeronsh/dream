@@ -1,0 +1,146 @@
+@noinline
+fn last_of(a: [u8], x: u8) -> usize {
+    var i = a.len
+    while i > 0 {
+        i -= 1
+        if a[i] == x { return i }
+    }
+    a.len
+}
+
+@noinline
+fn last_above(a: [i32], x: i32) -> usize {
+    var i = a.len
+    while i > 0 {
+        i -= 1
+        if a[i] > x { return i }
+    }
+    a.len
+}
+
+@noinline
+fn numbered(mut a: [u32], from: u32) {
+    var i = a.len
+    while i > 0 {
+        i -= 1
+        a[i] = i as u32 *% 3 +% from
+    }
+}
+
+@noinline
+fn wider(mut a: [u32], b: [u8]) {
+    var i = a.len.min(b.len)
+    while i > 0 {
+        i -= 1
+        a[i] = b[i] as u32 +% i as u32
+    }
+}
+
+@noinline
+fn narrower(mut a: [u8], b: [u32]) {
+    var i = a.len.min(b.len)
+    while i > 0 {
+        i -= 1
+        a[i] = (b[i] >> 3) as u8
+    }
+}
+
+@noinline
+fn odd_ones(mut a: [i32], b: [i32]) {
+    var i = a.len.min(b.len)
+    while i > 0 {
+        i -= 1
+        if b[i] & 1 != 0 { a[i] = b[i] *% 5 }
+    }
+}
+
+@noinline
+fn weighed(a: [u16]) -> u64 {
+    var s = 0u64
+    var i = a.len
+    while i > 0 {
+        i -= 1
+        s = s +% a[i] as u64 *% i as u64
+    }
+    s
+}
+
+@noinline
+fn matching(a: [u8], b: [u8]) -> usize {
+    var n = 0usize
+    var i = a.len.min(b.len)
+    while i > 0 {
+        i -= 1
+        if a[i] < b[i] { n += 1 }
+    }
+    n
+}
+
+@noinline
+fn shifted_up(mut a: [u32]) {
+    var i = a.len
+    while i > 1 {
+        i -= 1
+        a[i] = a[i - 1] +% 1
+    }
+}
+
+@noinline
+fn turned(mut a: [u16], b: [u16]) {
+    let n = a.len.min(b.len)
+    for i in 0..n { a[i] = b[n - 1 - i] }
+}
+
+fn main()
+    needs Out
+{
+    var bytes = [0u8; 300]
+    var shorts = [0u16; 300]
+    var words = [0u32; 300]
+    var signed = [0i32; 300]
+    for i in 0..300usize {
+        bytes[i] = (i * 7 % 251) as u8
+        shorts[i] = (i * 641 % 65521) as u16
+        words[i] = (i * 40503) as u32
+        signed[i] = (i * 77 % 301) as i32 - 150
+    }
+    var wrong = [0usize; 10]
+    for n in 0..300usize {
+        var a = [0u8; 300]
+        var s = [0i32; 300]
+        for p in [0, n / 3, n / 2, n.max(1) - 1, n] {
+            if p < n { a[p] = 9; s[p] = 9 }
+            if last_of(a[..n], 9) != p { wrong[0] += 1 }
+            if last_above(s[..n], 8) != p { wrong[1] += 1 }
+            if p < n { a[p] = 0; s[p] = 0 }
+        }
+        var x = [5u32; 300]
+        numbered(mut x[..n], 11)
+        for i in 0..300usize { if x[i] != (if i < n { i as u32 * 3 + 11 } else { 5 }) { wrong[2] += 1 } }
+        var y = [5u32; 300]
+        wider(mut y[..n], bytes[..])
+        for i in 0..300usize { if y[i] != (if i < n { bytes[i] as u32 + i as u32 } else { 5 }) { wrong[3] += 1 } }
+        var z = [5u8; 300]
+        narrower(mut z[..n], words[..])
+        for i in 0..300usize { if z[i] != (if i < n { (words[i] >> 3 & 255) as u8 } else { 5 }) { wrong[4] += 1 } }
+        var o = [5i32; 300]
+        odd_ones(mut o[..n], signed[..])
+        for i in 0..300usize { if o[i] != (if i < n && signed[i] & 1 != 0 { signed[i] * 5 } else { 5 }) { wrong[5] += 1 } }
+        var sum = 0u64
+        var less = 0usize
+        for i in 0..n {
+            sum += shorts[i] as u64 * i as u64
+            if bytes[i] < bytes[i + 300 - n] { less += 1 }
+        }
+        if weighed(shorts[..n]) != sum { wrong[6] += 1 }
+        if matching(bytes[..n], bytes[300 - n..]) != less { wrong[7] += 1 }
+        var u = words
+        shifted_up(mut u[..n])
+        for i in 0..300usize { if u[i] != (if i > 0 && i < n { words[i - 1] + 1 } else { words[i] }) { wrong[8] += 1 } }
+        var t = [5u16; 300]
+        turned(mut t[..n], shorts[..n])
+        for i in 0..300usize { if t[i] != (if i < n { shorts[n - 1 - i] } else { 5 }) { wrong[9] += 1 } }
+    }
+    for w in wrong { Out.print("{w} ") }
+    Out.println("")
+}

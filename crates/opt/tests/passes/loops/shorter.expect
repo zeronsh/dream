@@ -129,10 +129,10 @@ b2(v33: i64x4, v34: i64):
   v40 = cmp.ult v35, v30
   v41 = cmp.ult v36, v30
   v42 = cmp.ult v37, v30
-  v43 = not v39
-  v44 = not v40
-  v45 = not v41
-  v46 = not v42
+  v43 = cmp.uge v33, v30
+  v44 = cmp.uge v35, v30
+  v45 = cmp.uge v36, v30
+  v46 = cmp.uge v37, v30
   v47 = addr v0 + v34 * 8 + 0
   v48 = or v43, v44
   v49 = or v48, v45

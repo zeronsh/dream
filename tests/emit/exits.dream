@@ -5,6 +5,16 @@ fn below(a: [i32], x: i32) -> bool {
 }
 
 @noinline
+fn last(a: [u8], x: u8) -> usize {
+    var i = a.len
+    while i > 0 {
+        i -= 1
+        if a[i] == x { return i }
+    }
+    a.len
+}
+
+@noinline
 fn divisor(a: u32, b: u32) -> u32 {
     var (x, y) = (a, b)
     while y != 0 {
@@ -34,5 +44,5 @@ fn main(args: [str])
     for i in 0..300usize { a[i] = (i * args.len) as i32 }
     let n = args.len as u32
     Out.println("{below(a[..], 300)} {below(a[args.len..], 100)} {divisor(48 * n, 36)} {divisor(n, 5)}")
-    Out.println("{digits("9876543210".bytes())} {digits("123".bytes()[args.len - 1..])} {thirds(args.len as u64)} {thirds(12)}")
+    Out.println("{digits("9876543210".bytes())} {digits("123".bytes()[args.len - 1..])} {thirds(args.len as u64)} {thirds(12)} {last("abcabc".bytes(), b'b')}")
 }

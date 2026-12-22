@@ -193,19 +193,20 @@ impl Gen<'_> {
         let (_, step) = self.p.polys[&v];
         let step = step.as_const().unwrap();
         let (count, lanes) = self.split(ty.scalar_bytes());
+        let (first, each) = if self.p.mirrored { (step.wrapping_mul(self.p.vf as i64 - 1), step.wrapping_neg()) } else { (0, step) };
         let Def::Param(b, k) = self.f.values[v].def else { unreachable!() };
         let init = edge_args(self.f, self.p.shape.pre, b)[k as usize];
         let start = self.hoisted(|g| {
             let init = if g.f.ty(init) == ty { init } else { g.ins(Inst::Cast(CastOp::Trunc, ty, init)) };
             let s = g.splat(init, lanes);
-            let c = g.emit(|e| e.vconst(ty.vec(lanes), widen::steps_bytes(ty, lanes, 0, step)));
+            let c = g.emit(|e| e.vconst(ty.vec(lanes), widen::steps_bytes(ty, lanes, first, each)));
             g.ins(Inst::Bin(BinOp::Add, s, c))
         });
         let phi = self.phi(ty.vec(lanes), start);
         let mut parts = vec![phi];
         let was = std::mem::replace(&mut self.in_pre, false);
         for j in 1..count {
-            let c = self.splat_const(ty, lanes, step.wrapping_mul((j * lanes) as i64));
+            let c = self.splat_const(ty, lanes, each.wrapping_mul((j * lanes) as i64));
             let x = self.ins(Inst::Bin(BinOp::Add, phi, c));
             parts.push(x);
         }
@@ -539,6 +540,7 @@ impl Gen<'_> {
 
     fn left_mask(&mut self, x: Lanes) -> Option<Value> {
         let left = self.left?;
+        let x = if self.p.mirrored { Lanes { from: self.p.vf - x.from - x.count, down: true, ..x } } else { x };
         if let Some(m) = self.left_masks.get(&x) {
             return Some(*m);
         }
@@ -620,7 +622,13 @@ impl Gen<'_> {
         }
         Mem { align_log2: m.mem.align_log2.min(m.ty.bytes().trailing_zeros() as u8), alias: self.checked_class(m), ..m.mem }
     }
+    fn down_to(&self, j: u32, lanes: u32) -> i64 {
+        (if self.p.mirrored { self.p.vf - j * lanes } else { (j + 1) * lanes }) as i64 - 1
+    }
     fn reversed(&mut self, x: Value) -> Value {
+        if self.p.mirrored {
+            return x;
+        }
         let l = self.f.ty(x).lanes() as u8;
         self.emit(|e| e.shuffle(x, x, (0..l).rev().collect()))
     }
@@ -642,7 +650,7 @@ impl Gen<'_> {
             Shape::Reverse => (0..count)
                 .map(|j| {
                     let mask = self.access_mask(&m, j, lanes);
-                    let at = self.part_addr(&m, -((((j + 1) * lanes) as i64 - 1) * size));
+                    let at = self.part_addr(&m, -(self.down_to(j, lanes) * size));
                     let x = self.load(vty, at, mem, mask);
                     self.reversed(x)
                 })
@@ -1159,7 +1167,7 @@ impl Gen<'_> {
             for (j, x) in parts.into_iter().enumerate() {
                 let j = j as u32;
                 let (shift, mut x) = match m.shape {
-                    Shape::Reverse => (-((((j + 1) * lanes) as i64 - 1) * size as i64), self.reversed(x)),
+                    Shape::Reverse => (-(self.down_to(j, lanes) * size as i64), self.reversed(x)),
                     _ => ((j * lanes * size) as i64, x),
                 };
                 let only = self.access_mask(&m, j, lanes);

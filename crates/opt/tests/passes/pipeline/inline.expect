@@ -50,16 +50,5 @@ b2 cold:
 func @countdown(v0: i64) -> i64 export {
 b0:
   v1 = iconst.i64 0
-  v2 = iconst.i64 -1
-  v3 = iconst.i64 1
-  v4 = cmp.eq v0, v1
-  br v4, b3, b1
-b1:
-  jump b2(v0)
-b2(v5: i64):
-  v6 = add v5, v2
-  v7 = cmp.eq v6, v1
-  br v7, b3, b2(v6)
-b3:
   ret v1
 }

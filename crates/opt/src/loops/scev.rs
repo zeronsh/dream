@@ -658,7 +658,7 @@ impl<'a> Scev<'a> {
             passes = last;
             let high = self.ext(high, signed);
             let limit = |passes: i128| i64::try_from(low + passes * closer - equal).ok().filter(|l| *l >= 0).map(Poly::konst);
-            let mut holds = |s: &mut Self, passes: i128| limit(passes).is_some_and(|l2| s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &high, &l2));
+            let holds = |s: &mut Self, passes: i128| limit(passes).is_some_and(|l2| s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &high, &l2));
             if !holds(self, passes) {
                 return None;
             }
@@ -964,7 +964,8 @@ impl<'a> Scev<'a> {
         match cc {
             Cc::Eq => return a == b,
             Cc::Ne => {
-                if let Some(d) = a.sub(b).and_then(|d| d.as_const()) {
+                let apart = a.sub(b);
+                if let Some(d) = apart.and_then(|d| d.as_const()) {
                     return d != 0;
                 }
                 let facts = self.entry_facts(l);
@@ -973,7 +974,7 @@ impl<'a> Scev<'a> {
                         return false;
                     }
                     let (p, q) = (self.poly(x.a), self.poly(x.b));
-                    p == *a && q == *b || p == *b && q == *a
+                    p == *a && q == *b || p == *b && q == *a || apart.is_some() && (p.sub(&q) == apart || q.sub(&p) == apart)
                 });
                 return direct
                     || self.prove(l, Cc::Ult, a, b)

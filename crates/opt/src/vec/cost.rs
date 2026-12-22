@@ -449,7 +449,9 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
             Shape::Consecutive => r.vector(access, n),
             Shape::Reverse => {
                 r.vector(access, n);
-                r.shuffle(1.5 * n);
+                if !p.mirrored {
+                    r.shuffle(1.5 * n);
+                }
             }
             Shape::Uniform => {
                 r.vector(access, 1.0);
