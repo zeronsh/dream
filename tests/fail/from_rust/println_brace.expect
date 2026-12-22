@@ -3,7 +3,7 @@ error[E0027]: text is printed with `Out.println("..")`, in a function that `need
   |
 4 |     println!("}")
   |     ^^^^^^^^
-  = try: Out.println("}")
+  = try: Out.println("\}")
 
 error[E0005]: a `}` in a string is written `\}`
  --> tests/fail/from_rust/println_brace.dream:4:15
