@@ -296,7 +296,7 @@ test "push, pop, insert and remove" {
     expect v.pop() == Some(99) && v.len == 99
     expect v.swap_remove(3) == 3 && v[3] == 98
     v.retain(|x| x % 2 == 0)
-    expect v.len == 49
+    expect v.len == 50
     v.clear()
     expect v.pop() == None
 }

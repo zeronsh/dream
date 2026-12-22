@@ -84,6 +84,26 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
     cx.p.main = Some(d);
 }
 
+fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Vec<DefId>) {
+    let mut roots: Vec<DefId> = vec![];
+    while let Some(s) = wanted.pop() {
+        let TyKind::Service(s, _) = s.kind() else { continue };
+        let Some(r) = cx.p.services[&s].root_handler.filter(|r| !roots.contains(r)) else { continue };
+        roots.push(r);
+        let handler = &cx.p.impls[&r];
+        if let TyKind::Adt(d, _) = handler.ty.kind() {
+            let defaults = cx.p.adts[&d].variants.iter().flat_map(|v| &v.fields).filter_map(|f| f.default);
+            work.extend(defaults.filter(|f| seen.insert(f.0 as usize)));
+        }
+        for m in handler.methods.values() {
+            wanted.extend(&cx.p.fns[m].needs);
+            if seen.insert(m.0 as usize) {
+                work.push(*m);
+            }
+        }
+    }
+}
+
 fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>) {
     let n = cx.p.defs.len();
     cx.late_bodies.resize_with(n, Default::default);
@@ -101,25 +121,9 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>)
         work.extend(tests.map(|i| defs[i]).filter(|d| seen.insert(d.0 as usize)));
     }
     if !opts.check_all {
-        let services = |needs: &[Ty]| needs.iter().filter_map(|n| if let TyKind::Service(s, _) = n.kind() { Some(s) } else { None }).collect::<Vec<DefId>>();
-        let mut wanted = cx.p.main.map_or(vec![], |m| services(&cx.p.fns[&m].needs));
-        wanted.extend(cx.p.lang.get("Alloc"));
-        let mut roots: Vec<DefId> = vec![];
-        while let Some(s) = wanted.pop() {
-            let Some(r) = cx.p.services[&s].root_handler.filter(|r| !roots.contains(r)) else { continue };
-            roots.push(r);
-            let handler = &cx.p.impls[&r];
-            if let TyKind::Adt(d, _) = handler.ty.kind() {
-                let defaults = cx.p.adts[&d].variants.iter().flat_map(|v| &v.fields).filter_map(|f| f.default);
-                work.extend(defaults.filter(|f| seen.insert(f.0 as usize)));
-            }
-            for m in handler.methods.values() {
-                wanted.extend(services(&cx.p.fns[m].needs));
-                if seen.insert(m.0 as usize) {
-                    work.push(*m);
-                }
-            }
-        }
+        let mut wanted = cx.p.main.map_or(vec![], |m| cx.p.fns[&m].needs.clone());
+        wanted.extend(cx.p.lang.get("Alloc").map(|a| Ty::new(TyKind::Service(a, &[]))));
+        start_handlers(cx, wanted, &mut seen, &mut work);
         let releases = cx.p.lang.get("Release").and_then(|t| cx.p.impls_of_trait.get(&t));
         for i in releases.into_iter().flatten() {
             work.extend(cx.p.impls[i].methods.values().filter(|m| seen.insert(m.0 as usize)));
@@ -140,9 +144,13 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>)
         });
         work.clear();
         let mut reveal = vec![];
+        let mut needed = vec![];
         for (d, c) in results.into_iter().flatten() {
             diags.extend(c.diags);
             bodies[d] = c.body;
+            if !c.needs.is_empty() {
+                needed.push((d, c.needs));
+            }
             if let Some(h) = c.hidden {
                 reveal.push((d, h));
             }
@@ -168,6 +176,10 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>)
                     work.push(*x);
                 }
             }
+        }
+        for (d, needs) in needed {
+            start_handlers(cx, needs.clone(), &mut seen, &mut work);
+            cx.p.fns.get_mut(&d).unwrap().needs = needs;
         }
         for (d, h) in reveal {
             if let Some(o) = cx.p.opaque.get_mut(&d) {

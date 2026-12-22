@@ -64,6 +64,7 @@ pub struct Checked<'a> {
     pub diags: Vec<Diag>,
     pub refs: Vec<DefId>,
     pub hidden: Option<Ty>,
+    pub needs: Vec<Ty>,
 }
 
 struct Frame {
@@ -117,6 +118,7 @@ pub struct Fcx<'a> {
     next_loop: u32,
     frames: Vec<Frame>,
     services: Vec<Ty>,
+    start_services: usize,
     pending: Vec<Obligation>,
     coverage: Vec<Coverage>,
     interps: Vec<ExprId>,
@@ -170,6 +172,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         next_loop: 0,
         frames: vec![],
         services: vec![],
+        start_services: 0,
         pending: vec![],
         coverage: vec![],
         interps: vec![],
@@ -212,6 +215,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         (DefKind::Test, ItemKind::Test { body }) => {
             f.enter(Ty::UNIT, &[], NO);
             f.provide_roots();
+            f.start_services = f.services.len();
             let body = f.open_body(body);
             let v = f.discard(body);
             f.done(v)
@@ -228,12 +232,13 @@ impl<'a> Fcx<'a> {
         self.close(vec![], false)
     }
     fn close(mut self, refs: Vec<DefId>, keep: bool) -> Checked<'a> {
+        let needs = self.frames.first_mut().map_or(vec![], |f| std::mem::take(&mut f.used));
         let body = exact_body(&mut self.body);
         self.owners.clear();
         self.undo.clear();
         self.given.clear();
         let scratch = Scratch { body: self.body, owners: self.owners, undo: self.undo, given: self.given, ..self.s };
-        Checked { scratch, body: keep.then_some(body), diags: self.diags, refs, hidden: self.hidden }
+        Checked { scratch, body: keep.then_some(body), diags: self.diags, refs, hidden: self.hidden, needs }
     }
 
     fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked<'a> {

@@ -276,7 +276,7 @@ mod tests {
     use super::*;
 
     fn load(root: &Path, all_of_std: bool, files: &[(PathBuf, String)], modules: &[String]) -> Loaded {
-        let mut loader = Loader::new(root, all_of_std);
+        let mut loader = Loader::new(root, None, all_of_std);
         loader.load(files, modules).unwrap();
         loader.loaded
     }
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn generated_code_brings_in_prelude_modules() {
-        let mut loader = Loader::new(Path::new("."), false);
+        let mut loader = Loader::new(Path::new("."), None, false);
         loader.load(&[], &[]).unwrap();
         let imports = |l: &Loader| l.loaded.asts[0].root.len();
         let (files, before) = (loader.loaded.asts.len(), imports(&loader));

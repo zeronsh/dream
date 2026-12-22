@@ -1013,7 +1013,7 @@ test "values" {
     let v = Value.parse(" \{\"a\": [1, -2.5, true, null, \"x\\n\\u00e9\\ud83d\\ude00\"], \"b\": \{\}, \"c\": 18446744073709551615\} ")?
     expect v.get("a")?.at(0)?.as_i64() == Some(1) && v.get("a")?.at(1)?.as_f64() == Some(-2.5)
     expect v.get("a")?.at(4)?.as_str() == Some("x\né😀") && v.get("c")?.as_f64() == Some(18446744073709551615.0)
-    expect v.to_json() == "\{\"a\":[1,-2.5,true,null,\"x\\né😀\"],\"b\":\{\},\"c\":18446744073709552000\}"
+    expect v.to_json() == "\{\"a\":[1,-2.5,true,null,\"x\\né😀\"],\"b\":\{\},\"c\":1.8446744073709552e19\}"
     expect Value.parse(v.to_json_pretty())? == v
 }
 

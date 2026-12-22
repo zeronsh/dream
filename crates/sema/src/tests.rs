@@ -57,7 +57,7 @@ impl Checked {
 
 #[test]
 fn all_of_std() {
-    run(&[("main", "fn main() {}")], Options { check_all: true, hashes: true }).ok();
+    run(&[("main", "fn main() {}")], Options { check_all: true, hashes: true, ..Default::default() }).ok();
 }
 
 #[test]

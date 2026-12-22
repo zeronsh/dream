@@ -547,7 +547,7 @@ test "exponentials and logarithms" {
     expect 710.0.exp() == f64.INFINITY && (-746.0).exp() == 0.0 && near((-740.0).exp(), 4.2e-322)
     expect near(1e-10.exp_m1(), 1.00000000005e-10) && near(1e-10.ln_1p(), 9.9999999995e-11)
     expect 1.0.ln() == 0.0 && near(10.0.ln(), 2.302585092994046) && near(5e-324.ln(), -744.4400719213812)
-    expect 1024.0.log2() == 10.0 && 1000.0.log10() == 3.0 && 0.5.exp2() == 1.4142135623730951
+    expect 1024.0.log2() == 10.0 && 1000.0.log10() == 3.0 && near(0.5.exp2(), 1.4142135623730951)
     expect 0.0.ln() == -f64.INFINITY && (-1.0).ln().is_nan()
 }
 

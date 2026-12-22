@@ -317,7 +317,7 @@ impl Program {
         parts.join(".")
     }
     pub fn ty_str(&self, t: Ty) -> String {
-        t.display(&|d| self.defs[d].name.to_string())
+        t.display(&|d| if d.is_none() { "start".into() } else { self.defs[d].name.to_string() })
     }
     pub fn sig(&self, d: DefId) -> &FnSig {
         &self.fns[&d]

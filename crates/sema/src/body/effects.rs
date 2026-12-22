@@ -44,8 +44,10 @@ impl<'a> Fcx<'a> {
             self.diags.push(d);
             return;
         };
+        let is_test = self.cx.p.defs[self.owner].kind == DefKind::Test;
         for f in &mut self.frames {
-            if f.closure.is_some() && i < f.services_base && !f.used.contains(&want) {
+            let from_outside = if f.closure.is_some() { i < f.services_base } else { is_test && i < self.start_services };
+            if from_outside && !f.used.contains(&want) {
                 f.used.push(want);
             }
         }
