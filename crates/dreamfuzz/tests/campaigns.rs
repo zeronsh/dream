@@ -41,6 +41,13 @@ fn a_program_that_sleeps_for_weeks_is_no_compiler_that_hangs() {
 }
 
 #[test]
+fn a_wrong_assumption_that_nobody_recorded_is_rejected() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/debug/assumed.dream");
+    let said = text(&fuzzer(&["survive", file.to_str().unwrap()]));
+    assert!(said.contains(": rejected, prove: E# this assumption is not in ``"), "{said}");
+}
+
+#[test]
 fn programs_behave_the_same_everywhere() {
     let mut programs = vec![];
     programs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run"), &mut programs);
