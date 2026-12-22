@@ -1,0 +1,3 @@
+fn length(move a: Option<String>) -> usize {
+    if move a is Some(p) { p.len() } else { 0 } + if a is Some(_) { 1 } else { 0 }
+}

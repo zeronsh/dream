@@ -1,0 +1,28 @@
+struct Named {
+    id: i64
+    name: String
+}
+
+fn pick(move o: Option<Named>) -> i64 {
+    if move o is Some(s) && s.id > 2 { s.id } else { 0 }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let a = "x".to_string()
+    let b = "y".to_string()
+    if (move a, b.clone()) is (p, q) && p.len() == 1 {
+        let joined: (String, String) = (move p, move q)
+        Out.println("{joined.0}{joined.1}")
+    }
+    Out.println(b)
+    let c = Some("z".to_string())
+    if (move c) is Some(p) {
+        let owned: String = move p
+        Out.println(owned)
+    }
+    Out.println("{pick(Some(Named { id: 3, name: "three".to_string() }))}")
+    Out.println("{pick(Some(Named { id: 1, name: "one".to_string() }))}")
+    Out.println("{pick(None)}")
+}

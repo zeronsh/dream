@@ -360,6 +360,7 @@ impl<'a> Fcx<'a> {
     pub fn is_handed_over(&self, e: ast::ExprId) -> bool {
         match self.ast.exprs[e].kind {
             E::Move(_) => true,
+            E::Paren(x) => self.is_handed_over(x),
             E::Tuple(es) => self.ast.expr_lists[es].iter().any(|x| matches!(self.ast.exprs[*x].kind, E::Move(_))),
             _ => false,
         }
@@ -373,10 +374,15 @@ impl<'a> Fcx<'a> {
         match kind {
             E::Paren(x) => self.cond(x),
             E::Is(x, p) => {
-                let v = self.matched(x);
+                let moved = self.is_handed_over(x);
+                let mut v = if moved { self.expr(x, NO) } else { self.matched(x) };
                 let t = self.shallow_ty(v);
-                let by = self.scrutinee(v, Mode::Read);
+                let by = self.scrutinee(v, if moved { Mode::Move } else { Mode::Read });
                 let p = self.pattern(p, t, by);
+                if moved {
+                    let span = self.body.exprs[v].span;
+                    v = self.push(ExprKind::Block { stmts: List::EMPTY, tail: v }, t, span);
+                }
                 self.push(ExprKind::Is(v, p), Ty::BOOL, span)
             }
             E::Binary(op @ (ast::BinOp::And | ast::BinOp::Implies), l, r) => {
