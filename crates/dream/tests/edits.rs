@@ -417,7 +417,7 @@ fn warnings_are_repeated_and_a_failed_build_keeps_the_proofs_that_held() {
         (run.status.success(), checks, text.contains("1 warning") && text.contains("unused"), text)
     };
     let (built, checks, warned, text) = run("fn wrong() -> u32\n    ensures result == 2\n{\n    1\n}\n");
-    assert!(!built && checks.unwrap() >= 20 && !warned, "{text}");
+    assert!(!built && checks.unwrap() >= 20 && warned, "{text}");
     let (built, checks, warned, text) = run("");
     assert!(built && checks.unwrap() < 5 && warned, "{text}");
     let (built, checks, warned, text) = run("");
