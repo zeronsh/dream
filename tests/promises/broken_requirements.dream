@@ -1,6 +1,7 @@
 use std.bytes.{copy_back, copy_over}
 use std.refs.Cells
 use std.str.parse_int
+use std.sync.Atomics
 
 fn broken(which: usize, one: usize)
     needs Out, Alloc
@@ -51,6 +52,7 @@ fn broken(which: usize, one: usize)
         38 => v.extend_within(one + 1, one)
         39 => v.extend_within(one, big)
         40 => v.extend_within(0, huge)
+        41 => { let _ = Atomics.new(big, 5u8).at(huge) }
         _ => { Out.println("none left"); return }
     }
     Out.println("it went on")

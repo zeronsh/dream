@@ -368,8 +368,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
 
             I::AtomicLoad => self.b.ins(Inst::AtomicLoad(ty, v[0], Order::SeqCst)),
-            I::AtomicStore => {
-                self.b.emit(Inst::AtomicStore(v[1], v[0], Order::SeqCst));
+            I::AtomicObserve => self.b.ins(Inst::AtomicLoad(ty, v[0], Order::Acquire)),
+            I::AtomicPeek => self.b.ins(Inst::AtomicLoad(ty, v[0], Order::Relaxed)),
+            I::AtomicStore | I::AtomicPublish | I::AtomicPut => {
+                let order = match op {
+                    I::AtomicStore => Order::SeqCst,
+                    I::AtomicPublish => Order::Release,
+                    _ => Order::Relaxed,
+                };
+                self.b.emit(Inst::AtomicStore(v[1], v[0], order));
+                return Self::unit();
+            }
+            I::AtomicTally => {
+                self.b.ins(Inst::AtomicRmw(RmwOp::Add, v[0], v[1], Order::Relaxed));
                 return Self::unit();
             }
             I::AtomicAdd | I::AtomicSub | I::AtomicAnd | I::AtomicOr | I::AtomicXchg => {

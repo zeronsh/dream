@@ -1,0 +1,79 @@
+use std.sync.{Atomic, Atomics}
+
+const SIZE: usize = 64
+const TOTAL: u64 = 200000
+
+struct Ring {
+    head: Atomic<u32>
+    tail: Atomic<u32>
+    items: Atomics<u64>
+}
+
+fn passed_on(ring: Ring, role: u32) -> u64 {
+    var (at, seen, sum) = (0u32, 0u32, 0u64)
+    for i in 0..TOTAL {
+        if role == 0 {
+            while at -% seen == SIZE as u32 { seen = ring.head.observe() }
+            ring.items.at(at as usize % SIZE).put(i * i)
+            at = at +% 1
+            ring.tail.publish(at)
+        } else {
+            while seen == at { seen = ring.tail.observe() }
+            let x = ring.items.at(at as usize % SIZE).peek()
+            sum = sum * 3 % 1000003 + (if x == i * i { 1 } else { 2 })
+            at = at +% 1
+            ring.head.publish(at)
+        }
+    }
+    sum
+}
+
+fn who_was_first(
+    mine: Atomics<u32>,
+    met: Atomic<u32>,
+    seen: Atomics<u32>,
+    role: usize,
+    rounds: usize
+) {
+    for i in 0..rounds {
+        met.add(1)
+        while met.load() < 2 * i as u32 + 2 {}
+        mine.at(2 * i + role).store(1)
+        seen.at(2 * i + role).put(mine.at(2 * i + 1 - role).load())
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let ring = Ring { head: Atomic.apart(0), tail: Atomic.apart(0), items: Atomics.new(SIZE, 0) }
+    let sums = [0u32, 1].par_map(|role| passed_on(ring, role))
+    var wanted = 0u64
+    for _ in 0..TOTAL { wanted = wanted * 3 % 1000003 + 1 }
+    Out.println("{sums[1] == wanted}")
+
+    const ROUNDS: usize = 20000
+    let (stored, seen) = (Atomics.new(2 * ROUNDS, 0u32), Atomics.new(2 * ROUNDS, 0u32))
+    let met = Atomic.apart(0u32)
+    let _ = [0usize, 1].par_map(|role| { who_was_first(stored, met, seen, role, ROUNDS); role })
+    let neither = (0..ROUNDS)
+        .iter()
+        .filter(|i| seen.at(2 * i).peek() == 0 && seen.at(2 * i + 1).peek() == 0)
+        .count()
+    Out.println("{neither}")
+
+    let (small, wide, signed) = (Atomic.new(250u8), Atomic.new(1u64 << 40), Atomic.new(-3i16))
+    let all = Atomics.new(3, 7u16)
+    let _ = (0..100u32).iter().collect().par_map(|i| {
+        small.tally(1)
+        wide.tally(i as u64)
+        signed.tally(-1)
+        all.at(i as usize % 3).tally(1)
+        i
+    })
+    Out.println("{small.load()} {wide.peek()} {signed.observe()}")
+    Out.println("{all.at(0).load()} {all.at(1).load()} {all.at(2).load()} {all.len}")
+    all.at(1).put(9)
+    all.at(2).publish(8)
+    Out.println("{all.at(0).load()} {all.at(1).load()} {all.at(2).load()}")
+}

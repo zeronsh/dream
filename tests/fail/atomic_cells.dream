@@ -1,0 +1,14 @@
+use std.sync.{Atomic, Atomics}
+
+fn of_text() { let a: Atomic<str> = Atomic.new("a") }
+fn of_decimals(a: Atomic<f64>) { a.tally(1.0) }
+fn an_answer(a: Atomic<u32>) -> u32 { a.tally(1) }
+fn in_a_contract(a: Atomic<u32>) { assert a.tally(1) == () }
+fn by_hand(all: Atomics<u32>) -> Atomics<u32> { Atomics { first: all.first, len: all.len + 1 } }
+
+fn past_the_region() -> Atomics<u32> {
+    provide Alloc = Arena(100)
+    Atomics.new(4, 0u32)
+}
+
+fn main() {}

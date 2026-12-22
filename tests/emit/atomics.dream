@@ -1,0 +1,30 @@
+use std.sync.{Atomic, Atomics}
+
+@noinline
+fn stored(a: Atomic<u64>, x: u64) { a.store(x) }
+
+@noinline
+fn published(a: Atomic<u64>, x: u64) { a.publish(x) }
+
+@noinline
+fn observed(a: Atomic<u64>) -> u64 { a.observe() }
+
+@noinline
+fn tallied(a: Atomic<u64>, x: u64) { a.tally(x) }
+
+@noinline
+fn cells(all: Atomics<u64>, at: usize) -> u64 {
+    all.at(at % 64).put(7)
+    all.at(at % 64).peek()
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.len as u64
+    let a = Atomic.new(n)
+    stored(a, n)
+    published(a, n + 1)
+    tallied(a, n)
+    Out.println("{observed(a)} {cells(Atomics.new(64, n), args.len)}")
+}

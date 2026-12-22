@@ -180,8 +180,9 @@ impl Isel<'_, A64> {
     fn at_address(&mut self, code: Code, layout: i32, defs: &[Opnd], uses: &[Opnd]) {
         self.push(MInst { disp: layout, flags: EVERYTHING, ..plain(Kind::Xchg, code) }, defs, uses);
     }
-    fn exclusive(&mut self, sub: u8, ty: Type, d: VReg, uses: &[Opnd]) {
-        self.push(MInst { sub, flags: EVERYTHING, ..MInst::new(Op::Exclusive, ty.bytes() as u8) }, &[Opnd::reg(d).early()], uses);
+    fn exclusive(&mut self, sub: u8, ty: Type, o: Order, d: VReg, uses: &[Opnd]) {
+        let (acquire, release) = sides(o);
+        self.push(MInst { sub, imm: acquire as i32 | (release as i32) << 1, flags: EVERYTHING, ..MInst::new(Op::Exclusive, ty.bytes() as u8) }, &[Opnd::reg(d).early()], uses);
     }
     pub fn atomic_load(&mut self, r: Value, ty: Type, p: Value, o: Order) {
         let form = load_form(!ty.is_gpr(), ty.bytes());
@@ -256,7 +257,7 @@ impl Isel<'_, A64> {
         let x = self.or_zero(x);
         if !self.cx.cpu.features.has(Feature::Lse) {
             let sub = EXCHANGES.iter().position(|k| k.0 == o).unwrap() as u8;
-            return self.exclusive(sub, ty, d, &[x, Opnd::reg(b)]);
+            return self.exclusive(sub, ty, order, d, &[x, Opnd::reg(b)]);
         }
         self.at_address(word(|e| e.rmw(o, ty.bytes().ilog2(), acquire, release, O, O, O)), EXCHANGED, &[Opnd::reg(d)], &[x, Opnd::reg(b)]);
     }
@@ -272,7 +273,7 @@ impl Isel<'_, A64> {
         if self.cx.cpu.features.has(Feature::Lse) {
             self.at_address(word(|e| e.cas(ty.bytes().ilog2(), acquire, release, O, O, O)), COMPARED, &[Opnd::tied(d, 1)], &[Opnd::reg(x), y, Opnd::reg(b)]);
         } else {
-            self.exclusive(COMPARES, ty, d, &[Opnd::reg(x), y, Opnd::reg(b)]);
+            self.exclusive(COMPARES, ty, o, d, &[Opnd::reg(x), y, Opnd::reg(b)]);
         }
         self.test(Kind::Alu, word(|e| e.alu(SUBS, width(ty), O, O, O)), &[d, x]);
         Cnd::Is(Cond::Eq)

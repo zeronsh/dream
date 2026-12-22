@@ -1,0 +1,13 @@
+== release asm atomics.stored
+has xchg
+== release asm atomics.published
+lacks xchg
+lacks fence
+== release asm atomics.observed
+lacks lock
+== release asm atomics.tallied
+count 1 lock
+lacks xadd
+== release asm atomics.cells
+lacks xchg
+lacks fence

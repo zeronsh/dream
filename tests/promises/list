@@ -83,6 +83,7 @@ checked std.string.String.insert_str by tests/promises/broken_requirements.dream
 checked std.string.String.push_byte by tests/promises/broken_requirements.dream
 checked std.string.String.remove by tests/promises/broken_requirements.dream
 checked std.string.String.replace_range by tests/promises/broken_requirements.dream
+checked std.sync.Atomics<T>.at by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.drain by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.drain_front by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.extend_within by tests/promises/broken_requirements.dream, tests/run/promises/vec_and_iterators_as_proven.dream
@@ -155,6 +156,7 @@ sealed std.regex.Skip by std/regex.dream
 sealed std.ring.Ring by std/ring.dream
 sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
 sealed std.sync.Atomic by std/sync.dream
+sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cells.dream
 sealed std.sync.Confined by std/sync.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream
 sealed std.task.Io by std/task.dream

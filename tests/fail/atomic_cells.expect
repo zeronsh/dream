@@ -1,0 +1,59 @@
+error[E0240]: `str` does not implement `Int`
+ --> tests/fail/atomic_cells.dream:3:44
+  |
+3 | fn of_text() { let a: Atomic<str> = Atomic.new("a") }
+  |                                            ^^^
+
+error[E0300]: `new` needs the service `Alloc`, which is not available here
+ --> tests/fail/atomic_cells.dream:3:44
+  |
+3 | fn of_text() { let a: Atomic<str> = Atomic.new("a") }
+  |    -------                                 ^^^
+  |    |
+  |    add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+  = try: fn of_text() needs Alloc { let a: Atomic<str> = Atomic.new("a") }
+
+error[E0240]: `f64` does not implement `Int`
+ --> tests/fail/atomic_cells.dream:4:36
+  |
+4 | fn of_decimals(a: Atomic<f64>) { a.tally(1.0) }
+  |                                    ^^^^^
+
+error[E0200]: expected `u32`, found `()`
+ --> tests/fail/atomic_cells.dream:5:39
+  |
+5 | fn an_answer(a: Atomic<u32>) -> u32 { a.tally(1) }
+  |                                       ^^^^^^^^^^
+  = this expression gives no value
+
+error[E0305]: a call that changes something shared cannot stand in a contract, an `assert`, a `law` or a `ghost fn`
+ --> tests/fail/atomic_cells.dream:6:43
+  |
+6 | fn in_a_contract(a: Atomic<u32>) { assert a.tally(1) == () }
+  |                                           ^^^^^^^^^^
+  = they only state what holds: nothing may change when they are left out of the program; bind the result with `let` before
+
+error[E0103]: only std can build `Atomics` from its fields
+ --> tests/fail/atomic_cells.dream:7:49
+  |
+7 | fn by_hand(all: Atomics<u32>) -> Atomics<u32> { Atomics { first: all.first, len: all.len + 1 } }
+  |                                                 ^^^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: raw pointers are internal to std
+ --> tests/fail/atomic_cells.dream:7:66
+  |
+7 | fn by_hand(all: Atomics<u32>) -> Atomics<u32> { Atomics { first: all.first, len: all.len + 1 } }
+  |                                                                  ^^^^^^^^^
+  = use `view T`, a slice, or an index into a collection
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/atomic_cells.dream:11:5
+   |
+10 |     provide Alloc = Arena(100)
+   |                     ---------- the block's memory comes from here
+11 |     Atomics.new(4, 0u32)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+8 errors; `dream explain E0240` tells more

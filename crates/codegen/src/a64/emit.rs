@@ -616,7 +616,7 @@ impl Emitter<'_> {
         let mut x = reg(self.loc[i.n() - 2]).unwrap_or(Reg::ZR);
         let (again, done) = (self.asm.label(), self.asm.label());
         self.asm.bind(again);
-        self.asm.sync(LDAXR, size, d, b);
+        self.asm.sync(if i.imm & 1 != 0 { LDAXR } else { LDXR }, size, d, b);
         if i.sub == COMPARES {
             let expected = self.r(1);
             self.asm.alu(SUBS, w, Reg::ZR, d, expected);
@@ -625,7 +625,7 @@ impl Emitter<'_> {
             self.asm.alu(alu, w, Reg::X16, d, x);
             x = Reg::X16;
         }
-        self.asm.store_exclusive(STLXR, size, FAR, x, b);
+        self.asm.store_exclusive(if i.imm & 2 != 0 { STLXR } else { STXR }, size, FAR, x, b);
         self.asm.cbnz(Width::W, FAR, again);
         self.asm.bind(done);
     }

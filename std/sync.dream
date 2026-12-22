@@ -1,6 +1,9 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, size_of
+    addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_observe, atomic_peek,
+    atomic_publish, atomic_put, atomic_store, atomic_sub, atomic_tally, atomic_xchg, size_of
 }
+use std.mem.Apart
+use std.memory.ready
 use std.sys
 use std.thread.{most_workers, par_workers}
 
@@ -28,6 +31,7 @@ pub struct Confined {}
 @sealed
 pub struct Atomic<T> {
     cell: ptr<T>
+    invariant ready(cell, 1)
 }
 
 impl<T: Int> Atomic<T> {
@@ -35,6 +39,13 @@ impl<T: Int> Atomic<T> {
         needs Alloc
     {
         let cell = Alloc.alloc(max(size_of<T>(), 8), 8).cast<T>()
+        cell.store(value)
+        Atomic { cell }
+    }
+    pub fn apart(value: T) -> Atomic<T>
+        needs Alloc
+    {
+        let cell = Alloc.alloc(size_of<Apart<T>>(), align_of<Apart<T>>()).cast<T>()
         cell.store(value)
         Atomic { cell }
     }
@@ -61,6 +72,45 @@ impl<T: Int> Atomic<T> {
     @inline
     pub fn replace(self, expected: T, value: T) -> bool {
         atomic_cas(self.cell, expected, value).1
+    }
+    @inline
+    pub fn observe(self) -> T { atomic_observe(self.cell) }
+    @inline
+    pub fn publish(self, value: T) { atomic_publish(self.cell, value) }
+    @inline
+    pub fn peek(self) -> T { atomic_peek(self.cell) }
+    @inline
+    pub fn put(self, value: T) { atomic_put(self.cell, value) }
+    @inline
+    pub fn tally(self, value: T) { atomic_tally(self.cell, value) }
+}
+
+@sealed
+pub struct Atomics<T> {
+    first: ptr<T>
+    len: usize
+    invariant ready(first, len)
+}
+
+impl<T: Int> Atomics<T> {
+    pub fn new(len: usize, value: T) -> Atomics<T>
+        needs Alloc
+        ensures result.len == len
+    {
+        let first = Alloc.alloc(max(len, 1) * size_of<T>(), align_of<T>()).cast<T>()
+        for i in 0..len
+            invariant ready(first, i)
+        {
+            first.add(i).store(value)
+        }
+        Atomics { first, len }
+    }
+    @inline
+    @checked
+    pub fn at(self, index: usize) -> Atomic<T>
+        requires index < self.len
+    {
+        Atomic { cell: self.first.add(index) }
     }
 }
 

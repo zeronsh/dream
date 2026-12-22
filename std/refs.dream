@@ -2,7 +2,7 @@ use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{align_of, prefetch, size_of}
 use std.mem.replace
-use std.memory.inside
+use std.memory.ready
 use std.option.Option
 use std.sync.Confined
 use std.traits.{Clone, Copy, Eq}
@@ -13,7 +13,7 @@ use std.vec.Vec
 pub struct Ref<T> {
     cell: ptr<T>
     thread: Confined = Confined {}
-    invariant inside(cell, 1)
+    invariant ready(cell, 1)
 }
 
 impl<T: Copy> Ref<T> {
@@ -46,7 +46,7 @@ impl<T: Copy + Debug> Debug for Ref<T> {
 pub struct Cells<T> {
     first: Ref<T>
     len: usize
-    invariant inside(first.cell, len)
+    invariant ready(first.cell, len)
 }
 
 impl<T: Copy> Cells<T> {
@@ -54,9 +54,13 @@ impl<T: Copy> Cells<T> {
         needs Alloc
         ensures result.len == len
     {
-        let room = if len == 0 { 1 } else { len }
-        let first = Alloc.alloc(room * size_of<T>(), align_of<T>()).cast<T>()
-        for i in 0..len { first.add(i).store(value) }
+        let first = Alloc.alloc(max(len, 1) * size_of<T>(), align_of<T>()).cast<T>()
+        first.store(value)
+        for i in 1..len
+            invariant ready(first, i)
+        {
+            first.add(i).store(value)
+        }
         Cells { first: Ref { cell: first }, len }
     }
     @inline
