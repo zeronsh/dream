@@ -935,6 +935,11 @@ impl Arena {
         }
         self.intern(Op::Eq, K::BOOL, 0, &[a.min(b), a.max(b)], NEG_INF, INF)
     }
+    pub fn comparable(&self, a: T, b: T) -> bool {
+        let (na, nb) = (self.node(a), self.node(b));
+        let alike = na.op == Op::Mk && nb.op == Op::Mk && na.payload >> 32 == nb.payload >> 32 && na.len == nb.len;
+        a == b || na.sort == nb.sort && (!alike || (0..na.len as usize).all(|i| self.comparable(self.arg(a, i), self.arg(b, i))))
+    }
     pub fn eq(&mut self, a: T, b: T) -> T {
         if a == b {
             return Self::TRUE;

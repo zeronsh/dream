@@ -275,3 +275,29 @@ fn a_known_element_is_a_witness() {
     let g = q.ar.not(none);
     assert!(q.proves(g));
 }
+
+#[test]
+fn the_same_none_belongs_to_options_of_several_types() {
+    for order in 0..8 {
+        let mut q = Q::new();
+        let (text, number) = (q.var(K::VAL, "text"), q.usize("number"));
+        let (a, b, c) = (q.var(K::VAL, "a"), q.var(K::VAL, "b"), q.usize("c"));
+        let none = q.ar.mk(0, 2, &[]);
+        let (some_text, some_number) = (q.ar.mk(1, 2, &[text]), q.ar.mk(1, 2, &[number]));
+        let sides = [(a, some_text), (a, none), (b, none), (b, some_number)];
+        for i in 0..4 {
+            let (x, y) = sides[if order & 1 == 0 { i } else { 3 - i }];
+            let e = q.ar.eq(x, y);
+            q.given(e);
+        }
+        let (of_a, of_b) = (q.ar.fld(1, 0, a, K::VAL), q.ar.fld(1, 0, b, K::int(IntTy::Usize)));
+        let (is_text, is_c) = (q.ar.eq(of_a, text), q.ar.eq(of_b, c));
+        if order & 2 != 0 {
+            q.given(is_text);
+        }
+        if order & 4 != 0 {
+            q.given(is_c);
+        }
+        assert!(q.proves(Arena::FALSE), "{order}");
+    }
+}

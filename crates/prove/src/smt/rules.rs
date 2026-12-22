@@ -251,10 +251,16 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
             let mut a = b.ar.args(o).to_vec();
             a[0] = u;
             let v = b.ar.remake(o, &a);
+            if !b.ar.comparable(x, u) || !b.ar.comparable(o, v) {
+                return vec![Arena::TRUE];
+            }
             let e = b.ar.eq_raw(x, u);
             b.unless(e).eq(o, v);
         }
         Rule::MkInjective(x, y) => {
+            if !b.ar.comparable(x, y) {
+                return vec![Arena::TRUE];
+            }
             let e = b.ar.eq_raw(x, y);
             b.unless(e).eq(x, y);
         }
