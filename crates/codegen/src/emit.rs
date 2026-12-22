@@ -1,6 +1,6 @@
 use crate::flow::Flow;
 use crate::frame::{self, Frame};
-use crate::layout::{FrameState, Layout, NONE, Node, Terminal, layout};
+use crate::layout::{FrameState, Layout, NONE, Node, Place, Terminal, layout};
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step};
 use dream_base::Span;
@@ -104,8 +104,8 @@ where
             let n = lay.order[k];
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
-            if node.align {
-                let log2 = self.cpu.align_loop.trailing_zeros() as u8;
+            if node.place != Place::Any {
+                let log2 = if node.place == Place::Aligned { self.cpu.align_loop.trailing_zeros() as u8 } else { 0 };
                 if node.repeats == NONE {
                     self.asm.align(log2);
                 } else {

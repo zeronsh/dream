@@ -548,6 +548,7 @@ const LINE_LOG2: u8 = 6;
 const LINE: usize = 1 << LINE_LOG2;
 const MAX_LINES: usize = 4;
 const SCRAP: usize = 16;
+const BRIEF: usize = 32;
 
 fn badly_placed(start: usize, size: usize) -> bool {
     let end = (start % LINE).saturating_add(size);
@@ -1320,14 +1321,14 @@ impl Asm {
         self.nops(pad);
         self.last_align = self.pos();
         self.align_log2 = self.align_log2.max(log2);
-        self.fixes.push(Fix { at: at as u32, label: pad as u32, kind: FixKind::Align, extra: log2 as i8, saved: 0 });
+        self.fixes.push(Fix { at: at as u32, label: pad as u32, kind: FixKind::Align, extra: log2 as i8, saved: (1i32 << log2) as i8 - 1 });
     }
 
     pub fn align_loop(&mut self, log2: u8, end: Label) {
         self.align(log2);
         if log2 < LINE_LOG2 {
             let fix = self.fixes.len() - 1;
-            self.fixes[fix].extra = LINE_LOG2 as i8;
+            self.fixes[fix].saved = LINE as i8 - 1;
             self.loops.push(LoopAlign { fix: fix as u32, end, log2 });
         }
     }
@@ -1611,13 +1612,17 @@ impl Asm {
         let Asm { buf, fixes, labels, slack, loops, align_log2, .. } = self;
         let n = fixes.len();
         let first_at = |fixes: &[Fix], p: u32| fixes.partition_point(|f| f.at < p || f.at == p && f.kind == FixKind::Align && f.label == 0);
+        for x in loops.iter().filter(|x| x.log2 == 0) {
+            let f = &mut fixes[x.fix as usize];
+            f.saved = labels[x.end.0 as usize].saturating_sub(f.at).clamp(1, BRIEF as u32) as i8 - 1;
+        }
         slack.clear();
         slack.resize(n + 1, 0);
         for _ in 0..4 {
             let mut sum = 0;
             for (i, f) in fixes.iter().enumerate() {
                 slack[i] = sum;
-                sum += if f.kind == FixKind::Align { f.label as i32 - ((1 << f.extra) - 1) } else { f.saved as i32 };
+                sum += if f.kind == FixKind::Align { f.label as i32 - f.saved as i32 } else { f.saved as i32 };
             }
             slack[n] = sum;
             let mut changed = false;
@@ -1660,11 +1665,16 @@ impl Asm {
                 Some(size) if within.clone().all(|f| f.kind != FixKind::Align) => size as usize - within.map(|f| f.saved as usize).sum::<usize>(),
                 _ => usize::MAX,
             };
-            if (0..LINE).step_by(1 << x.log2).any(|start| badly_placed(start, size)) {
+            if x.log2 == 0 {
+                if size <= BRIEF {
+                    *align_log2 = (size.next_power_of_two().trailing_zeros() as u8).max(*align_log2);
+                }
+            } else if (0..LINE).step_by(1 << x.log2).any(|start| badly_placed(start, size)) {
                 *align_log2 = LINE_LOG2.max(*align_log2);
             }
             tight.insert(x.fix, (x.log2, size));
         }
+        let line = 1 << (*align_log2).clamp(4, LINE_LOG2);
         let mut out: Vec<u8> = Vec::with_capacity(buf.len());
         let mut src = 0;
         let shift = slack;
@@ -1687,7 +1697,10 @@ impl Asm {
                     let small = tight.get(&(i as u32)).copied();
                     let log2 = small.map_or(f.extra as u8, |x| x.0);
                     let mut pad = out.len().wrapping_neg() & ((1 << log2) - 1);
-                    if let Some((_, size)) = small
+                    if let Some((0, size)) = small {
+                        let left = line - out.len() % line;
+                        pad = if left < size && size <= BRIEF { left } else { 0 };
+                    } else if let Some((_, size)) = small
                         && badly_placed(out.len() + pad, size)
                     {
                         pad = (pad..pad + LINE).step_by(1 << log2).find(|p| !badly_placed(out.len() + p, size)).unwrap_or(pad);

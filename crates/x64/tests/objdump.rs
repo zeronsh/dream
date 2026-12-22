@@ -929,7 +929,7 @@ fn relaxation_keeps_targets() {
             for i in 0..n {
                 match rng.below(8) {
                     0 | 1 => a.align(rng.below(6) as u8),
-                    2 => a.align_loop(5, l(rng.below(n as u64) as usize)),
+                    2 => a.align_loop([0, 5][rng.below(2) as usize], l(rng.below(n as u64) as usize)),
                     _ => {}
                 }
                 a.bind(l(i));
