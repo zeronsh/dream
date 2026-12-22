@@ -1,7 +1,2 @@
-error[E0906]: there is no vector `Simd<bool, 16>`: a vector has 1, 2, 4, 8, 16 or 32 numbers and at most 32 bytes
- --> tests/fail/vectors_of_truth_values.dream:4:31
-  |
-4 |     let yes: Simd<bool, 16> = Simd.splat(true)
-  |                               ^^^^^^^^^^^^^^^^
-
-1 error; `dream explain E0906` tells more
+== build
+== error E0906 4
