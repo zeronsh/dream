@@ -513,6 +513,10 @@ impl<'a> Scev<'a> {
                     (ck || r.0 >= all.0 && r.1 <= all.1).then_some(r)
                 }
                 Inst::Un(UnOp::Popcnt | UnOp::Clz | UnOp::Ctz, _) => nonneg(ty.scalar_bits() as i128),
+                Inst::Un(UnOp::Abs, a) => {
+                    let x = self.range(a, true);
+                    nonneg(x.1.max(-x.0)).map(|r| (if x.0 > 0 { x.0 } else { 0 }, r.1))
+                }
                 _ => None,
             },
             _ => None,

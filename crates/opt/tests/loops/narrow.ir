@@ -1,0 +1,184 @@
+func @slim_blur(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = addr v1 + v5 * 1 + 0
+  v11 = load.i8 v10 + 0 align 1
+  v12 = addr v1 + v5 * 1 + 1
+  v13 = load.i8 v12 + 0 align 1
+  v14 = addr v1 + v5 * 1 + 2
+  v15 = load.i8 v14 + 0 align 1
+  v20 = zext.i32 v11
+  v21 = zext.i32 v13
+  v22 = zext.i32 v15
+  v30 = iconst.i32 2
+  v31 = shl v21, v30
+  v32 = add v20, v31
+  v33 = add v32, v22
+  v34 = add v33, v30
+  v35 = lshr v34, v30
+  v90 = trunc.i8 v35
+  v100 = addr v0 + v5 * 1 + 0
+  store v90, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @slim_sobel(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = addr v1 + v5 * 1 + 0
+  v11 = load.i8 v10 + 0 align 1
+  v12 = addr v1 + v5 * 1 + 1
+  v13 = load.i8 v12 + 0 align 1
+  v14 = addr v1 + v5 * 1 + 2
+  v15 = load.i8 v14 + 0 align 1
+  v20 = zext.i32 v11
+  v21 = zext.i32 v13
+  v22 = zext.i32 v15
+  v31 = sub v20, v22
+  v32 = abs v31
+  v33 = iconst.i32 255
+  v34 = smin v32, v33
+  v90 = trunc.i8 v34
+  v100 = addr v0 + v5 * 1 + 0
+  store v90, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @slim_ashr(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = addr v1 + v5 * 1 + 0
+  v11 = load.i8 v10 + 0 align 1
+  v12 = addr v1 + v5 * 1 + 1
+  v13 = load.i8 v12 + 0 align 1
+  v14 = addr v1 + v5 * 1 + 2
+  v15 = load.i8 v14 + 0 align 1
+  v20 = zext.i32 v11
+  v21 = zext.i32 v13
+  v22 = zext.i32 v15
+  v30 = iconst.i32 3
+  v31 = sub v20, v22
+  v32 = ashr v31, v30
+  v33 = add v32, v21
+  v90 = trunc.i8 v33
+  v100 = addr v0 + v5 * 1 + 0
+  store v90, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @slim_divide(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = addr v1 + v5 * 1 + 0
+  v11 = load.i8 v10 + 0 align 1
+  v12 = addr v1 + v5 * 1 + 1
+  v13 = load.i8 v12 + 0 align 1
+  v14 = addr v1 + v5 * 1 + 2
+  v15 = load.i8 v14 + 0 align 1
+  v20 = zext.i32 v11
+  v21 = zext.i32 v13
+  v22 = zext.i32 v15
+  v30 = iconst.i32 3
+  v31 = add v20, v21
+  v32 = add v31, v22
+  v33 = udiv v32, v30
+  v90 = trunc.i8 v33
+  v100 = addr v0 + v5 * 1 + 0
+  store v90, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @slim_select(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = addr v1 + v5 * 1 + 0
+  v11 = load.i8 v10 + 0 align 1
+  v12 = addr v1 + v5 * 1 + 1
+  v13 = load.i8 v12 + 0 align 1
+  v14 = addr v1 + v5 * 1 + 2
+  v15 = load.i8 v14 + 0 align 1
+  v20 = zext.i32 v11
+  v21 = zext.i32 v13
+  v22 = zext.i32 v15
+  v31 = cmp.ult v11, v13
+  v32 = select v31, v22, v20
+  v33 = mul v32, v21
+  v30 = iconst.i32 8
+  v34 = lshr v33, v30
+  v90 = trunc.i8 v34
+  v100 = addr v0 + v5 * 1 + 0
+  store v90, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @slim_from_i64(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = addr v1 + v5 * 1 + 0
+  v11 = load.i8 v10 + 0 align 1
+  v12 = addr v1 + v5 * 1 + 1
+  v13 = load.i8 v12 + 0 align 1
+  v20 = zext.i64 v11
+  v21 = zext.i64 v13
+  v31 = mul v20, v21
+  v30 = iconst.i64 8
+  v32 = lshr v31, v30
+  v90 = trunc.i8 v32
+  v100 = addr v0 + v5 * 1 + 0
+  store v90, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}

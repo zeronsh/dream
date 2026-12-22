@@ -2,6 +2,7 @@ pub mod cost;
 pub mod divide;
 pub mod r#gen;
 pub mod plan;
+pub mod slim;
 
 use crate::loops::alias::Alias;
 use crate::loops::scev::{Nest, Scev};

@@ -16,7 +16,8 @@ struct Phi {
 pub(super) struct Gen<'a> {
     pub(super) f: &'a mut Function,
     n: &'a Nest,
-    p: &'a Plan,
+    pub(super) p: &'a Plan,
+    pub(super) slim: FxHashMap<(Value, Type), Parts>,
     pre: Vec<InstId>,
     body: Vec<InstId>,
     in_pre: bool,
@@ -78,16 +79,16 @@ impl Gen<'_> {
         *(if self.in_pre { &mut self.pre } else { &mut self.body }) = out;
         r
     }
-    fn hoisted<R>(&mut self, g: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn hoisted<R>(&mut self, g: impl FnOnce(&mut Self) -> R) -> R {
         let was = std::mem::replace(&mut self.in_pre, true);
         let r = g(self);
         self.in_pre = was;
         r
     }
-    fn inside(&self, v: Value) -> bool {
+    pub(super) fn inside(&self, v: Value) -> bool {
         self.n.defined_in(self.p.l, v)
     }
-    fn split(&self, bytes: u32) -> (u32, u32) {
+    pub(super) fn split(&self, bytes: u32) -> (u32, u32) {
         let total = self.p.vf * bytes;
         if total >= VBYTES { (total / VBYTES, VBYTES / bytes) } else { (1, self.p.vf) }
     }
@@ -99,7 +100,7 @@ impl Gen<'_> {
     fn set_next(&mut self, param: Value, next: Value) {
         self.phis.iter_mut().find(|p| p.param == param).unwrap().next = next;
     }
-    fn splat(&mut self, v: Value, lanes: u32) -> Value {
+    pub(super) fn splat(&mut self, v: Value, lanes: u32) -> Value {
         let ty = self.f.ty(v).vec(lanes);
         self.hoisted(|g| g.ins(Inst::Splat(ty, v)))
     }
@@ -203,7 +204,7 @@ impl Gen<'_> {
         parts
     }
 
-    fn vec(&mut self, v: Value) -> Parts {
+    pub(super) fn vec(&mut self, v: Value) -> Parts {
         if let Some(p) = self.parts.get(&v) {
             return p.clone();
         }
@@ -319,7 +320,7 @@ impl Gen<'_> {
         }
         out
     }
-    fn resize_int(&mut self, parts: Parts, to: Type, signed: bool) -> Parts {
+    pub(super) fn resize_int(&mut self, parts: Parts, to: Type, signed: bool) -> Parts {
         let from = self.f.ty(parts[0]);
         let (fb, tb) = (from.scalar_bytes(), to.scalar_bytes());
         if fb == tb {
@@ -358,7 +359,7 @@ impl Gen<'_> {
             _ => 1,
         }
     }
-    fn mask(&mut self, v: Value, w: u32) -> Parts {
+    pub(super) fn mask(&mut self, v: Value, w: u32) -> Parts {
         if let Some(p) = self.masks.get(&(v, w)) {
             return p.clone();
         }
@@ -403,7 +404,13 @@ impl Gen<'_> {
             x.into_iter().zip(y).map(|(x, y)| g.ins(Inst::Bin(op, x, y))).collect::<Parts>()
         };
         match self.f.insts[i].op {
-            Inst::Cmp(cc, a, b) if self.f.ty(a) != Type::B1 => self.lanewise(&[a, b], |g, x| g.ins(Inst::Cmp(cc, x[0], x[1]))),
+            Inst::Cmp(cc, a, b) if self.f.ty(a) != Type::B1 => {
+                if let Some((cc, k)) = inclusive(self.f, cc, b) {
+                    let k = self.splat_const(ity, lanes, k);
+                    return self.lanewise(&[a], |g, x| g.ins(Inst::Cmp(cc, x[0], k)));
+                }
+                self.lanewise(&[a, b], |g, x| g.ins(Inst::Cmp(cc, x[0], x[1])))
+            }
             Inst::Fcmp(cc, a, b) => self.lanewise(&[a, b], |g, x| g.ins(Inst::Fcmp(cc, x[0], x[1]))),
             Inst::Cmp(cc, a, b) => {
                 let x = zip(self, a, b, BinOp::Xor);
@@ -690,6 +697,12 @@ impl Gen<'_> {
                     }
                     let one = self.splat_const(to, lanes, 1);
                     return m.into_iter().map(|x| self.ins(Inst::Bin(BinOp::And, x, one))).collect();
+                }
+                if o == CastOp::Trunc
+                    && let Some(lane) = self.p.slim_lane(to, a)
+                {
+                    let x = super::slim::vector(self, a, lane);
+                    return self.resize_int(x, to, false);
                 }
                 let x = self.vec(a);
                 match o {
@@ -1027,6 +1040,17 @@ impl Gen<'_> {
     }
 }
 
+fn inclusive(f: &Function, cc: Cc, k: Value) -> Option<(Cc, i64)> {
+    let c = f.as_iconst(k)?;
+    let bits = f.ty(k).scalar_bits();
+    let c = c as u64 & (u64::MAX >> (64 - bits));
+    match cc {
+        Cc::Ult if c > 0 => Some((Cc::Ule, (c - 1) as i64)),
+        Cc::Ugt if c < u64::MAX >> (64 - bits) => Some((Cc::Uge, (c + 1) as i64)),
+        _ => None,
+    }
+}
+
 fn list(f: &mut Function, v: &[Value]) -> List<Value> {
     f.vals.extend(v.iter().copied())
 }
@@ -1114,6 +1138,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
         f,
         n,
         p,
+        slim: FxHashMap::default(),
         pre: vec![],
         body: vec![],
         in_pre: false,

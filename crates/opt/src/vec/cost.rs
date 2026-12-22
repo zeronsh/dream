@@ -254,7 +254,7 @@ fn widths(f: &Function, p: &Plan) -> (u32, u32) {
     };
     for &v in &p.need {
         if f.ty(v) != Type::B1 {
-            note(f.ty(v));
+            note(p.slim.get(&v).copied().unwrap_or(f.ty(v)));
         }
     }
     for m in p.mem.values() {
@@ -376,7 +376,23 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32) -> Work<'a> {
         match f.values[v].def {
             Def::Inst(i, _) => {
                 let op = f.insts[i].op;
-                if !matches!(op, Inst::Load(..)) {
+                if let Some(&lane) = p.slim.get(&v) {
+                    let n = split(vf, lane.scalar_bytes());
+                    match op {
+                        Inst::Cast(o, _, a) if f.ty(a).scalar_bytes() < lane.scalar_bytes() => vector_op(&mut r, f, &Inst::Cast(o, lane, a), lane, vf),
+                        Inst::Cast(..) => {}
+                        Inst::Ck(..) => r.alu(n),
+                        op => vector_op(&mut r, f, &op, lane, vf),
+                    }
+                } else if let Inst::Cast(CastOp::Trunc, to, a) = op
+                    && let Some(lane) = p.slim_lane(to, a)
+                {
+                    if to.scalar_bytes() < lane.scalar_bytes() {
+                        let n = split(vf, lane.scalar_bytes());
+                        r.shuffle(n);
+                        r.vector(Kind::VPermQ, n);
+                    }
+                } else if !matches!(op, Inst::Load(..)) {
                     let ck_free = matches!(op, Inst::Ck(..)) && !p.flagged.contains(&i);
                     if ck_free { r.alu(split(vf, ty.scalar_bytes())) } else { vector_op(&mut r, f, &op, ty, vf) }
                 }

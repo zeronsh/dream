@@ -96,13 +96,17 @@ pub fn stays_exact(s: &mut Scev, l: LoopId, a: Value, b: Value, op: CkOp, trip: 
             return Safe::Always;
         }
     }
-    if !start_ok || d.unsigned_abs() != 1 {
+    let may_wrap = !start_ok;
+    if d.unsigned_abs() != 1 || may_wrap && (signed || d < 0) {
         return Safe::Unknown;
     }
     let edge = Poly::konst(if d > 0 { all.1 } else { all.0 } as u64 as i64);
     let r0 = a0.plus(c as i64);
     let room = if d > 0 { edge.sub(&r0) } else { r0.sub(&edge) };
     let Some(room) = room else { return Safe::Unknown };
+    if may_wrap {
+        return Safe::AtLeast(Trip { num: room, den: 1, clamp: Some((Cc::Ule, a0, r0)), known: None });
+    }
     let limit = Trip { num: room.plus(1), den: 1, clamp: None, known: room.as_const().map(|c| (c as u64).saturating_add(1)) };
     match trip.and_then(|t| last_value(&a0, d, t)) {
         Some(last) => {

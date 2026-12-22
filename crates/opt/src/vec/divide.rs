@@ -2,9 +2,11 @@ use super::r#gen::Gen;
 use dream_ir::*;
 
 pub fn supported(f: &Function, op: Inst) -> bool {
-    let Inst::Bin(o, a, b) = op else { return false };
-    let ty = f.ty(a);
-    let Some(d) = f.as_iconst(b) else { return false };
+    matches!(op, Inst::Bin(o, a, b) if by_known(f, o, b, f.ty(a)))
+}
+
+pub fn by_known(f: &Function, o: BinOp, d: Value, ty: Type) -> bool {
+    let Some(d) = f.as_iconst(d) else { return false };
     if !matches!(ty, Type::I16 | Type::I32) {
         return false;
     }

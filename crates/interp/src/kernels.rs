@@ -453,6 +453,17 @@ impl Kernel<'_> {
                     let c = self.cond();
                     self.b.ins(Inst::Select(c, x, y))
                 }
+                4 if self.traps && ty != Type::B1 && self.r.chance(35) => {
+                    let start = self.fixed.iter().filter(|x| x.0 == Type::I64).map(|x| x.1).last().unwrap_or(self.len);
+                    let shift = self.r.pick(&[0i64, 0, 1, -40, -70, -130]);
+                    let shift = self.b.i64(shift);
+                    let start = self.b.bin(BinOp::Add, start, shift);
+                    let at = self.b.bin(BinOp::Add, start, self.i);
+                    let step = self.r.pick(&[1i64, 1, 2, 9]);
+                    let step = self.b.i64(step);
+                    let sum = self.b.ins(Inst::Ck(CkOp::UAdd, at, step));
+                    self.b.cast(CastOp::Trunc, ty, sum)
+                }
                 4 if self.traps && ty != Type::B1 => {
                     let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::USub]);
                     self.b.ins(Inst::Ck(op, x, y))
@@ -464,6 +475,65 @@ impl Kernel<'_> {
             }
         };
         self.vals.push((ty, v));
+    }
+    fn wide_tree(&mut self) {
+        let small: Vec<(Type, Value)> = self.vals.iter().copied().filter(|x| matches!(x.0, Type::I8 | Type::I16)).collect();
+        if small.is_empty() {
+            return self.load();
+        }
+        let ty = self.r.pick(&[Type::I32, Type::I32, Type::I64]);
+        let mut tree: Vec<Value> = vec![];
+        for _ in 0..2 + self.r.below(2) {
+            let (_, v) = self.r.pick(&small);
+            let op = self.r.pick(&[CastOp::Zext, CastOp::Zext, CastOp::Sext]);
+            tree.push(self.b.cast(op, ty, v));
+        }
+        for _ in 0..2 + self.r.below(6) {
+            let (x, y) = (self.r.pick(&tree), self.r.pick(&tree));
+            let v = match self.r.below(9) {
+                0 | 1 => {
+                    let c = self.r.pick(&[1i64, 2, 3, 7, 8, 15, 16]);
+                    let c = self.b.iconst(ty, c);
+                    let op = self.r.pick(&[BinOp::Shl, BinOp::LShr, BinOp::LShr, BinOp::AShr]);
+                    self.b.bin(op, x, c)
+                }
+                2 => {
+                    let op = self.r.pick(&[UnOp::Neg, UnOp::Not, UnOp::Abs, UnOp::Abs]);
+                    self.b.un(op, x)
+                }
+                3 => {
+                    let c = self.r.pick(&[3i64, 10, 255, 256, 1000, 40000, -5]);
+                    let c = self.b.iconst(ty, c);
+                    let op = self.r.pick(&[BinOp::UDiv, BinOp::SDiv, BinOp::URem, BinOp::SRem]);
+                    self.b.bin(op, x, c)
+                }
+                4 => {
+                    let c = self.r.pick(&[0i64, 1, 128, 255, 256, 32767, 32768, 65535, -128]);
+                    let c = self.b.iconst(ty, c);
+                    let op = self.r.pick(&[BinOp::SMin, BinOp::SMax, BinOp::UMin, BinOp::UMax, BinOp::Add, BinOp::Mul]);
+                    self.b.bin(op, x, c)
+                }
+                5 => {
+                    let c = self.cond();
+                    self.b.ins(Inst::Select(c, x, y))
+                }
+                _ => {
+                    let op = self.r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::And, BinOp::Or, BinOp::Xor]);
+                    self.b.bin(op, x, y)
+                }
+            };
+            tree.push(v);
+        }
+        for _ in 0..1 + self.r.below(3) {
+            let from = tree[tree.len() - 1 - self.r.below(2)];
+            let to = self.r.pick(&[Type::I8, Type::I8, Type::I16, Type::I32]);
+            if to != ty {
+                let v = self.b.cast(CastOp::Trunc, to, from);
+                self.vals.push((to, v));
+            } else {
+                self.vals.push((ty, from));
+            }
+        }
     }
     fn arm(&mut self, ty: Type, store: bool, to: Block) {
         let mark = self.vals.len();
@@ -512,6 +582,7 @@ impl Kernel<'_> {
     fn statement(&mut self, carried: &[Value]) {
         match self.r.below(16) {
             0..=3 => self.load(),
+            4 if self.r.chance(60) => self.wide_tree(),
             4..=8 => self.arith(),
             9 | 10 => self.branch(),
             11 | 12 => self.store(),

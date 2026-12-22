@@ -1178,7 +1178,11 @@ impl Simplifier<'_> {
             SiToFp | UiToFp => {
                 let f = self.known(a)?;
                 if o == UiToFp && from != Type::B1 && (f.nonnegative() || from.scalar_bits() < 64) {
-                    let x = if from.scalar_bits() < 64 { self.cast(Zext, Type::I64, a) } else { a };
+                    let x = match from.scalar_bits() {
+                        64 => a,
+                        32 => self.cast(Zext, Type::I64, a),
+                        _ => self.cast(Zext, Type::I32, a),
+                    };
                     return Some(self.cast(SiToFp, to, x));
                 }
                 match inner {

@@ -117,6 +117,7 @@ pub struct Plan {
     pub live_out: Vec<(usize, LiveOut)>,
     pub resumed: Option<(usize, Cc, Value)>,
     pub cycles: f64,
+    pub slim: FxHashMap<Value, Type>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -153,7 +154,7 @@ impl<'a> Planner<'a, '_> {
     fn f(&self) -> &'a Function {
         self.s.f
     }
-    fn inside(&self, v: Value) -> bool {
+    pub(super) fn inside(&self, v: Value) -> bool {
         self.s.n.defined_in(self.l, v)
     }
     fn collect_users(&mut self, blocks: &[Block]) {
@@ -245,6 +246,7 @@ impl<'a> Planner<'a, '_> {
             live_out: vec![],
             resumed: None,
             cycles: 0.0,
+            slim: FxHashMap::default(),
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -271,6 +273,7 @@ impl<'a> Planner<'a, '_> {
                 }
             }
         }
+        super::slim::find(self, &mut p);
         p.resumed = self.s.resumption(self.l);
         (p.cycles, p.vf) = cost::choose(self, &p, max_vf.min(self.max_vf))?;
         Some(p)
