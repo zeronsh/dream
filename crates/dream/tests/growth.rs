@@ -103,15 +103,17 @@ fn an_expression_has_at_most_four_thousand_links() {
 }
 
 #[test]
-fn a_hundred_thousand_errors_in_generated_code() {
-    let mut text = String::from("macro bad(input: Tokens) -> Code { quote { let x: i64 = $input } }\nfn main() {}\n");
-    (0..100_000).for_each(|k| writeln!(text, "fn f{k}() {{ bad!(\"a{k}\") }}").unwrap());
-    let source = std::env::temp_dir().join(format!("dream-growth-{}-generated.dream", std::process::id()));
-    std::fs::write(&source, text).unwrap();
-    let start = Instant::now();
-    let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&source).output().unwrap();
-    let told = String::from_utf8_lossy(&done.stderr);
-    assert!(start.elapsed() < LIMIT / 4, "{:?}", start.elapsed());
-    assert!(told.contains("100000 errors") && told.len() < 20_000, "{told}");
-    std::fs::remove_file(source).unwrap();
+fn a_hundred_thousand_errors_in_calls_of_macros_and_in_the_code_they_make() {
+    for (name, call, code) in [("refused", "bad!(1)", "E0027"), ("generated", "bad! { \"a\" }", "E0200")] {
+        let mut text = String::from("macro bad(input: Tokens) -> Code { quote { let x: i64 = $input } }\nfn main() {}\n");
+        (0..100_000).for_each(|k| writeln!(text, "fn f{k}() {{ {call} }}").unwrap());
+        let source = std::env::temp_dir().join(format!("dream-growth-{}-{name}.dream", std::process::id()));
+        std::fs::write(&source, text).unwrap();
+        let start = Instant::now();
+        let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&source).output().unwrap();
+        let told = String::from_utf8_lossy(&done.stderr);
+        assert!(start.elapsed() < LIMIT / 4, "{name}: {:?}", start.elapsed());
+        assert!(told.contains("100000 errors") && told.contains(code) && told.len() < 20_000, "{name}: {told}");
+        std::fs::remove_file(source).unwrap();
+    }
 }
