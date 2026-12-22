@@ -61,10 +61,13 @@ impl Holder<i32> { fn kind(self) -> i64 { 1 } }
 impl Holder<str> { fn kind(self) -> i64 { 2 } }
 impl<T> Holder<Option<T>> { fn kind(self) -> i64 { 3 } }
 
+fn mapped<S: Source, R>(s: S, f: fn(S.Item) -> R) -> R { f(s.get()) }
+
 fn main()
     needs Out, Alloc
 {
     Out.println("{pull(Num { n: 3 }):?} {pull(Tagged { inner: Tagged { inner: Num { n: 4 } } }).1:?}")
+    Out.println("{mapped(Num { n: 5 }, |x| x + 1)} {mapped(Tagged { inner: Num { n: 5 } }, |x| x.0 as f64 / 2.0)}")
     Out.println("{climb(Node { v: 5 })}")
     let v: Vec<i32> = [1, 2]
     Out.println("{shout(3i32)} {shout(v)} {5i32.loud()}")

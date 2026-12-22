@@ -242,12 +242,14 @@ impl<'a> Fcx<'a> {
                 self.check_mode(p.mode, g, p.name);
                 ids[i] = match implicit {
                     Some((slot, bound)) if is_callback => {
-                        let TyKind::Fn(ft) = bound.subst(&inst).kind() else { unreachable!() };
+                        let bound = self.normalize(bound.subst(&inst));
+                        let TyKind::Fn(ft) = bound.kind() else { unreachable!() };
                         self.callback(g.value, ft, inst[slot], &mut hidden)
                     }
                     Some((slot, bound)) => {
                         let v = self.expr(g.value, NO);
-                        self.iterator_arg(v, inst[slot], bound.subst(&inst), gspan)
+                        let bound = self.normalize(bound.subst(&inst));
+                        self.iterator_arg(v, inst[slot], bound, gspan)
                     }
                     None => {
                         let pt = p.ty.subst(&inst);

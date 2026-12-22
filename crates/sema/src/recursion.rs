@@ -21,6 +21,15 @@ impl Cx<'_> {
         }
         self.check_growth(diags);
     }
+    pub fn check_super_cycles(&self, diags: &mut Vec<Diag>) {
+        let above: FxHashMap<DefId, Vec<DefId>> = self.p.traits.iter().map(|(d, t)| (*d, t.supers.iter().map(|s| s.def).collect())).collect();
+        for (d, _) in self.p.traits.iter() {
+            if let Some(through) = way_back(*d, &above) {
+                let through = if through == *d { String::new() } else { format!(" through `{}`", self.name(through)) };
+                diags.push(Diag::error("E0219", def_span(self, *d), format!("trait `{}` requires itself{through}", self.name(*d))));
+            }
+        }
+    }
     fn field_types(&self, d: DefId) -> impl Iterator<Item = Ty> + '_ {
         self.p.adts[&d].variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty))
     }

@@ -687,6 +687,7 @@ impl Cx<'_> {
                 ImplOf::Inherent => {}
             }
         }
+        self.check_super_cycles(diags);
         self.check_recursion(diags);
         self.check_bounds(diags);
     }

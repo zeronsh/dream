@@ -9,4 +9,6 @@ struct Growing<T> { x: Vec<Growing<(T, T)>>
     v: T }
 struct Fine<T> { x: Vec<Fine<T>>
     v: T }
+trait Above: Below {}
+trait Below: Above {}
 fn main() {}
