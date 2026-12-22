@@ -473,58 +473,37 @@ fn a_volatile_vector_is_read_in_two_halves() {
     assert!(matches!(report.check_expansion(&m, id, body, &wrong), Verdict::Failed(_)));
 }
 
-const EXCHANGES_BEFORE_THE_BRANCH: &str = "func @f0(v0: ptr, v1: ptr) -> f64, i64, f32, i32, i64 fails () {
-b0:
-  v2 = fconst.f64 0x0 ; 0
-  v3 = iconst.i64 0
-  v4 = fconst.f32 0x0 ; 0
-  v5 = iconst.i32 0
-  v6 = iconst.i64 0
-  ret v2, v3, v4, v5, v6
+fn exchanges_before_a_branch(code: &Code) -> bool {
+    let all = disassemble(&code.bytes).unwrap();
+    let registers = |d: &Decoded| d.op == Op::Xchg && matches!((d.arg(0), d.arg(1)), (Arg::R(_), Arg::R(_)));
+    all.split(|d| d.op == Op::Call).skip(1).any(|after| {
+        let branch = after.iter().position(|d| matches!(d.op, Op::Jcc(_)));
+        branch.is_some_and(|b| after[..b].iter().any(registers))
+    })
 }
-
-func @main(v0: ptr) -> i64 export {
-b0:
-  v1 = load.i32 v0 + 0 align 4
-  v2 = load.i64 v0 + 8 align 8
-  v3 = addr v0 + 256
-  v4 = iconst.ptr 0
-  v5 = addr v0 + 384
-  v6 = iconst.i64 0
-  v7 = iconst.ptr 0
-  v8 = iconst.i8 0
-  v9 = iconst.i8 0
-  v10, v11 = cmpxchg v7, v8, v9 seqcst
-  invoke @f0(v4, v5) ok b1 err b2
-b1(v12: f64, v13: i64, v14: f32, v15: i32, v16: i64):
-  jump b3(v12)
-b2:
-  v17 = fconst.f64 0x0 ; 0
-  jump b3(v17)
-b3(v18: f64):
-  v19 = iconst.ptr 0
-  invoke @f0(v3, v19) ok b4 err b5
-b4(v20: f64, v21: i64, v22: f32, v23: i32, v24: i64):
-  v25 = bitcast.i64 v18
-  v26 = xor v25, v2
-  v27 = sext.i64 v1
-  v28 = xor v26, v27
-  store v28, v0 + 0 align 8
-  ret v28
-b5:
-  ret v6
-}
-";
 
 #[test]
 fn registers_exchanged_between_a_call_and_the_branch_on_its_failure() {
-    let m = parse_module(EXCHANGES_BEFORE_THE_BRANCH).unwrap_or_else(|e| panic!("{e}"));
-    let code = compile(&m, Some(Cpu::baseline()));
-    let clobbers = |f: FuncId| RegSet::from_bits(code[f.0 as usize].as_ref().unwrap().clobbers);
-    let main = code[1].as_ref().unwrap();
-    assert!(disassemble(&main.bytes).unwrap().iter().any(|d| d.op == Op::Xchg));
-    let t = Target { m: &m, id: FuncId(1), f: m.bodies[FuncId(1)].as_ref().unwrap(), code: main, clobbers: &clobbers, helpers: &dream_fast::helpers() };
-    assert_eq!(check(&t), Verdict::Proven);
+    let mut proven = 0;
+    for seed in 0..2000 {
+        let m = dream_interp::fuzz::generate(seed, &dream_interp::fuzz::Config::default()).module;
+        let code = compile(&m, Some(Cpu::baseline()));
+        let clobbers = |f: FuncId| code[f.0 as usize].as_ref().map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
+        for (id, body) in m.bodies.iter_enumerated() {
+            let (Some(body), Some(code)) = (body, &code[id.0 as usize]) else { continue };
+            if !exchanges_before_a_branch(code) {
+                continue;
+            }
+            let expanded = dream_codegen::expand(body, &dream_codegen::Ctx::default());
+            let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code, clobbers: &clobbers, helpers: &[] });
+            assert!(!matches!(v, Verdict::Failed(_)), "seed {seed}: {v:?}");
+            proven += (v == Verdict::Proven) as u32;
+        }
+        if proven == 4 {
+            return;
+        }
+    }
+    panic!("{proven} functions are proven");
 }
 
 const LANES_OUTSIDE_OF_A_SLOT: [&str; 2] = [
