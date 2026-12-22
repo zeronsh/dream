@@ -1,15 +1,16 @@
 use super::plan::*;
+use dream_base::{FxHashMap, FxHashSet};
 use dream_cpu::{Cpu, Kind, Pressure, Width};
 use dream_ir::*;
 
-const LOOP_OVERHEAD: f64 = 0.6;
+pub(super) const LOOP_OVERHEAD: f64 = 0.6;
 
-struct Work<'a> {
+pub(super) struct Work<'a> {
     cpu: &'a Cpu,
     total: Pressure,
 }
 impl<'a> Work<'a> {
-    fn new(cpu: &'a Cpu) -> Work<'a> {
+    pub(super) fn new(cpu: &'a Cpu) -> Work<'a> {
         Work { cpu, total: Pressure::default() }
     }
     fn scalar(&mut self, k: Kind, times: f64) {
@@ -27,7 +28,7 @@ impl<'a> Work<'a> {
     fn has(&self, k: Kind) -> bool {
         self.cpu.supports(k, Width::B32)
     }
-    fn cycles(&self) -> f64 {
+    pub(super) fn cycles(&self) -> f64 {
         self.total.cycles(self.cpu)
     }
 }
@@ -353,9 +354,10 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32) -> Work<'a> {
                 r.vector(access, 1.0);
                 r.shuffle(1.0);
             }
-            Shape::Strided { factor, .. } => {
+            Shape::Strided { factor, group, .. } => {
                 r.vector(access, n * if m.store.is_some() { 1.0 } else { 0.7 * factor as f64 });
-                r.shuffle(1.5 * n * (factor - 1) as f64);
+                let stages = super::weave::stages(factor, m.ty.bytes(), (vf * m.ty.bytes()).min(VBYTES), m.store.is_none()).filter(|_| m.store.is_some() || p.woven(group, factor));
+                r.shuffle(stages.map_or(1.5 * (factor - 1) as f64, |s| s as f64) * n);
             }
             Shape::Gather => {
                 r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, vf as f64);
@@ -425,4 +427,140 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32) -> Work<'a> {
         r.alu(bails * split(vf, 1).max(1.0));
     }
     r
+}
+
+const VECTOR_REGISTERS: usize = 15;
+const POINTER_REGISTERS: usize = 13;
+
+fn emitted(r: &mut Work, f: &Function, op: &Inst, result: Option<Type>) {
+    match *op {
+        Inst::Load(ty, ..) if ty.is_vector() => r.vector(Kind::VLoad, 1.0),
+        Inst::Store(v, ..) if f.ty(v).is_vector() => r.vector(Kind::VStore, 1.0),
+        Inst::Splat(_, x) if matches!(f.def_inst(x), Some(Inst::Load(..))) => {}
+        Inst::Splat(_, x) => {
+            r.vector(Kind::VBroadcast, 1.0);
+            r.scalar(Kind::GprToV, f.ty(x).is_int() as u32 as f64);
+        }
+        Inst::Insert(..) => r.vector(Kind::VInsertLane, 1.0),
+        Inst::Extract(..) => {
+            r.shuffle(1.0);
+            r.scalar(Kind::VToGpr, 1.0);
+        }
+        Inst::Shuffle(..) | Inst::ShuffleBytes(..) => r.shuffle(1.0),
+        Inst::Addr { .. } => r.scalar(Kind::Alu, 0.5),
+        _ => match result.filter(|t| t.is_vector()) {
+            Some(ty) => vector_op(r, f, op, ty.scalar(), ty.lanes()),
+            None => scalar_op(r, f, op, 1.0),
+        },
+    }
+}
+
+fn delay(cpu: &Cpu, f: &Function, op: &Inst, ty: Type) -> f64 {
+    let w = if ty.is_vector() { Width::of_bytes(ty.bytes()) } else { Width::B16 };
+    let wide = ty.scalar_bytes() == 8;
+    let k = match *op {
+        Inst::Load(..) => return if ty.is_gpr() { cpu.load_gpr } else { cpu.load_vector[w as usize] } as f64,
+        Inst::Bin(BinOp::FDiv, ..) => match (ty.is_vector(), wide) {
+            (true, true) => Kind::FDiv64,
+            (true, false) => Kind::FDiv32,
+            (false, true) => Kind::FDivS64,
+            (false, false) => Kind::FDivS32,
+        },
+        Inst::Bin(BinOp::FMul, ..) => Kind::FMul,
+        Inst::Bin(BinOp::FMin | BinOp::FMax, ..) => Kind::FMinMax,
+        Inst::Bin(o, ..) if o.is_float() => Kind::FAdd,
+        Inst::Fma(..) => Kind::Fma,
+        Inst::Un(UnOp::FSqrt, _) => match (ty.is_vector(), wide) {
+            (true, true) => Kind::FSqrt64,
+            (false, true) => Kind::FSqrtS64,
+            _ => Kind::FSqrt32,
+        },
+        Inst::Bin(BinOp::Mul, ..) if !ty.is_vector() => Kind::Mul,
+        Inst::Bin(BinOp::Mul, ..) => if wide { Kind::VMulWide } else { Kind::VMul32 },
+        Inst::Bin(o, a, _) if o.is_div() => if f.ty(a).scalar_bytes() == 8 { Kind::Div64 } else { Kind::Div32 },
+        Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) => return 0.0,
+        _ => return 1.0,
+    };
+    cpu.latency(k, w) as f64
+}
+
+pub(super) struct Turned<'a> {
+    pub insts: &'a FxHashSet<InstId>,
+    pub sides: &'a [(InstId, u32)],
+}
+
+pub(super) fn nest_part(cpu: &Cpu, f: &Function, blocks: &[Block], ends: Option<(Block, Block)>, unrolled: bool, turned: &Turned) -> Option<f64> {
+    let mut r = Work::new(cpu);
+    let mut own: FxHashSet<Value> = FxHashSet::default();
+    let mut used: FxHashSet<Value> = FxHashSet::default();
+    let mut counted: FxHashSet<Value> = FxHashSet::default();
+    if let (true, Some((h, latch))) = (unrolled, ends) {
+        let next = crate::loops::scev::edge_args(f, latch, h);
+        counted.extend(f.blocks[h].params.iter().zip(next).filter(|(p, n)| matches!(f.def_inst(**n), Some(Inst::Bin(BinOp::Add, a, b)) if a == **p && f.as_iconst(b).is_some())).map(|(p, _)| *p));
+    }
+    for &b in blocks {
+        own.extend(f.blocks[b].params.iter().copied());
+        for &i in &f.blocks[b].insts {
+            let node = &f.insts[i];
+            if turned.insts.contains(&i) {
+                own.extend(node.results());
+                if let Some((_, side)) = turned.sides.iter().find(|s| s.0 == i) {
+                    r.vector(Kind::VLoad, 1.0);
+                    r.shuffle(side.trailing_zeros() as f64);
+                }
+                continue;
+            }
+            if unrolled && node.first.is_some() {
+                let (mut some, mut all) = (false, true);
+                f.operands(&node.op, |v| {
+                    some |= counted.contains(&v);
+                    all &= counted.contains(&v) || f.as_iconst(v).is_some() || matches!(node.op, Inst::Addr { .. });
+                });
+                if some && all {
+                    counted.insert(node.first);
+                    own.insert(node.first);
+                    continue;
+                }
+            }
+            emitted(&mut r, f, &node.op, node.first.is_some().then(|| f.ty(node.first)));
+            f.operands(&node.op, |v| {
+                used.insert(v);
+            });
+            own.extend(node.results());
+        }
+        r.scalar(Kind::Jcc, 1.0);
+    }
+    let Some((h, latch)) = ends else { return Some(r.cycles()) };
+    let next = crate::loops::scev::edge_args(f, latch, h);
+    let chain = f.blocks[h].params.iter().zip(next).map(|(p, n)| path(cpu, f, blocks, *p, *n)).fold(0.0, f64::max);
+    let constant = |v: Value| matches!(f.def_inst(v), Some(Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..)));
+    let (mut vectors, mut others) = (2, 1);
+    for v in used.iter().filter(|v| !own.contains(v) && !constant(**v)).chain(&f.blocks[h].params) {
+        if f.ty(*v).is_gpr() { others += 1 } else { vectors += 1 }
+    }
+    if vectors > VECTOR_REGISTERS || others > POINTER_REGISTERS {
+        return None;
+    }
+    Some(if unrolled { r.cycles() } else { r.cycles().max(chain) + LOOP_OVERHEAD })
+}
+
+fn path(cpu: &Cpu, f: &Function, blocks: &[Block], from: Value, to: Value) -> f64 {
+    let mut depth: FxHashMap<Value, f64> = FxHashMap::default();
+    depth.insert(from, 0.0);
+    for i in blocks.iter().flat_map(|b| &f.blocks[*b].insts) {
+        let node = &f.insts[*i];
+        if node.first.is_none() {
+            continue;
+        }
+        let mut d: Option<f64> = None;
+        f.operands(&node.op, |v| {
+            if let Some(x) = depth.get(&v) {
+                d = Some(d.map_or(*x, |d| d.max(*x)));
+            }
+        });
+        if let Some(d) = d {
+            depth.insert(node.first, d + delay(cpu, f, &node.op, f.ty(node.first)));
+        }
+    }
+    depth.get(&to).copied().unwrap_or(0.0)
 }

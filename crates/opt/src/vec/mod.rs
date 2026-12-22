@@ -2,8 +2,13 @@ pub mod cost;
 pub mod divide;
 pub mod flags;
 pub mod r#gen;
+pub mod jam;
+pub mod outer;
 pub mod plan;
 pub mod slim;
+pub mod tiles;
+pub mod weave;
+pub mod widen;
 
 use crate::loops::alias::Alias;
 use crate::loops::known::Known;

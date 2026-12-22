@@ -212,3 +212,29 @@ fn long_loops_that_look_for_a_record_are_vectorized() {
         assert_eq!(f.values.iter().any(|v| v.ty.is_vector()), wanted, "@{name}:\n{}", print::function(Some(&m), name, &f));
     }
 }
+
+#[test]
+fn rows_of_a_nest_are_computed_side_by_side() {
+    let m = parse::parse_module(include_str!("loops/outer.ir")).unwrap();
+    for (name, wanted) in [("row_sums", true), ("column_sums", true), ("quotients", true), ("smaller_ones", true), ("overlapping_rows", false), ("turned", true), ("met", false)] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        f.compact();
+        let stored = f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::Store(v, ..) if f.ty(v).is_vector()));
+        assert_eq!(stored, wanted, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
+fn members_of_records_are_taken_apart_and_joined_in_vectors() {
+    let m = parse::parse_module(include_str!("loops/members.ir")).unwrap();
+    for id in m.bodies.ids() {
+        let name = &m.decls[id].name;
+        let mut f = m.bodies[id].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        f.compact();
+        let shuffles = f.insts.iter().filter(|i| matches!(i.op, dream_ir::Inst::Shuffle(..))).count();
+        let stores = f.insts.iter().filter(|i| matches!(i.op, dream_ir::Inst::Store(v, ..) if f.ty(v).is_vector())).count();
+        assert!(stores > 0 && shuffles <= 7 * stores, "@{name}: {shuffles} shuffles for {stores} stores\n{}", print::function(Some(&m), name, &f));
+    }
+}

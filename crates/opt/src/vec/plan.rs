@@ -121,6 +121,17 @@ pub struct Plan {
     pub slim: FxHashMap<Value, Type>,
 }
 
+impl Plan {
+    pub fn woven(&self, group: u32, factor: u32) -> bool {
+        let member = |m: &MemOp| match m.shape {
+            Shape::Strided { group: g, member, .. } if g == group && m.store.is_none() => Some(member),
+            _ => None,
+        };
+        let used: FxHashSet<u32> = self.mem.values().filter_map(member).collect();
+        group != u32::MAX && used.len() as u32 * 2 > factor
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum LiveOut {
     Invariant(Value),

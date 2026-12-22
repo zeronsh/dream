@@ -255,6 +255,7 @@ impl Isel<'_> {
         let (a, b) = if (o.commutative() && self.load_foldable(a)) && !self.load_foldable(b) { (b, a) } else { (a, b) };
         let shift_count = if matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr | BinOp::Rotl | BinOp::Rotr) { self.splat_const(b) } else { None };
         let widened = if o == BinOp::Mul && sb == 8 { self.widened_mul(a, b) } else { None };
+        let (a, b) = if widened == Some(vop::VPMULUDQ) { (self.low_halves(a), self.low_halves(b)) } else { (a, b) };
         let foldable = shift_count.is_none() && (ty.is_vector() && o.is_float() && o != BinOp::FCopysign || int_op(o, sb).is_some());
         let source = if foldable && parts_of(ty) > 1 && ty.bytes() % 32 == 0 { self.fold_load(b) } else { None };
         for k in 0..parts_of(ty) {
@@ -288,9 +289,16 @@ impl Isel<'_> {
             self.lanes(o, sb, w, d, x, y);
         }
     }
+    fn low_halves(&self, v: Value) -> Value {
+        match self.def(v) {
+            Some(Inst::Bin(BinOp::And, x, m)) if self.splat_const(m) == Some(u32::MAX as i64) => x,
+            _ => v,
+        }
+    }
     fn widened_mul(&self, a: Value, b: Value) -> Option<Vop> {
         let from = |v: Value| match self.def(v) {
             Some(Inst::Cast(o @ (CastOp::Sext | CastOp::Zext), _, x)) => Some((o == CastOp::Sext, self.ty(x).scalar_bits())),
+            Some(Inst::Bin(BinOp::And, _, m)) => self.splat_const(m).filter(|m| (0..1 << 32).contains(m)).map(|m| (false, 64 - m.leading_zeros())),
             _ => None,
         };
         let signed = |v| from(v).is_some_and(|(s, bits)| s || bits < 32);

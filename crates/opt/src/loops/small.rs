@@ -1,6 +1,7 @@
 use super::checks::{Safe, stays_exact};
 use super::edit::*;
 use super::known::Known;
+use super::poly::{Fac, FacKind};
 use super::scev::*;
 use crate::clone::Cloner;
 use dream_ir::cfg::LoopId;
@@ -23,10 +24,16 @@ struct World {
 pub fn run(f: &mut Function, k: &mut Known) -> bool {
     let n = k.nest(f);
     let mut worlds = vec![];
+    let mut taken: Vec<LoopId> = vec![];
     for l in n.loops.loops.ids() {
-        let top = n.loops.loops[l].parent.is_none();
-        if top && let Some(w) = world(f, &n, l) {
+        let parent = n.loops.loops[l].parent;
+        let nested = n.loops.loops.iter().any(|x| x.parent == l);
+        if parent.is_some() && (taken.iter().any(|t| n.within(l, *t)) || !nested) {
+            continue;
+        }
+        if let Some(w) = world(f, &n, l) {
             worlds.push(w);
+            taken.push(l);
         }
     }
     for w in &worlds {
@@ -49,6 +56,7 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
     }
     let mut checked: Vec<(LoopId, InstId)> = vec![];
     let mut lengths: Vec<Value> = vec![];
+    let mut indices: Vec<Value> = vec![];
     let mut limit = LIMIT;
     for &b in blocks {
         let l = n.loops.of[b];
@@ -61,6 +69,7 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
                 Inst::Ck(_, a, _) if f.ty(a) == Type::I64 => checked.push((l, i)),
                 Inst::Check(c, _) => {
                     if let Some(Inst::Cmp(Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge, a, b)) = f.def_inst(c) {
+                        indices.extend([a, b].iter().filter(|v| f.ty(**v) == Type::I64 && n.defined_in(top, **v) && n.loops.of[n.home[**v]] != top));
                         lengths.extend([a, b].iter().filter(|v| f.ty(**v) == Type::I64 && f.as_iconst(**v).is_none() && !n.defined_in(top, **v)));
                     }
                 }
@@ -70,7 +79,8 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
             }
         }
     }
-    if checked.is_empty() {
+    let rows = grids(f, n, top, &indices);
+    if checked.is_empty() && rows.is_empty() {
         return None;
     }
     let survey = |small: Option<Small>| {
@@ -91,16 +101,19 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
                 stays_exact(&mut s, l, a, b, op, trip.as_ref())
             })
             .collect();
-        (safe, s.small.map_or(vec![], |x| x.used))
+        let far = 1i128 << LENGTH_BITS;
+        let near = rows.iter().all(|v| s.range(*v, false).1 < far);
+        (safe, near, s.small.map_or(vec![], |x| x.used))
     };
-    let (plain, _) = survey(None);
+    let (plain, near, _) = survey(None);
     let nested = blocks.iter().any(|b| n.loops.of[*b] != top);
     let open = |x: &Safe| matches!(x, Safe::Unknown) || nested && !matches!(x, Safe::Always);
-    if !plain.iter().any(open) {
+    let checks = plain.iter().any(open);
+    if near && !checks {
         return None;
     }
-    let (within, small) = survey(Some(Small { limit, used: vec![] }));
-    let settled = !within.iter().any(open);
+    let (within, near, small) = survey(Some(Small { limit, used: vec![] }));
+    let settled = (near || checks) && !within.iter().any(open);
     if !settled || small.is_empty() || small.len() > MAX_SYMBOLS {
         return None;
     }
@@ -108,6 +121,12 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
     lengths.dedup();
     lengths.retain(|v| !small.contains(v));
     Some(World { l: top, small, lengths, limit })
+}
+
+fn grids(f: &Function, n: &Nest, top: LoopId, indices: &[Value]) -> Vec<Value> {
+    let mut s = Scev::new(f, n);
+    let row = Fac::new(FacKind::Iter(top));
+    indices.iter().copied().filter(|v| s.poly(*v).terms().iter().any(|m| m.b != Fac::ONE && (m.a == row || m.b == row))).collect()
 }
 
 fn enter(f: &mut Function, n: &Nest, w: &World) {

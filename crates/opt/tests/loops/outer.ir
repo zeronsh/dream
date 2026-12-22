@@ -1,0 +1,245 @@
+func @row_sums(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: ptr readonly nonnull, v3: i64, v4: i64) {
+b0:
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 3
+  v8 = fconst.f32 0x0
+  v9 = and v4, v7
+  v10 = cmp.ugt v3, v5
+  br v10, b1(v5), b5
+b1(v11: i64):
+  v12 = mul v11, v9
+  v13 = cmp.ugt v9, v5
+  br v13, b2(v5, v8), b4(v8)
+b2(v14: i64, v15: f32):
+  v16 = add v12, v14
+  v17 = addr v1 + v16 * 4 + 0
+  v18 = load.f32 v17 + 0 align 4
+  v19 = addr v2 + v14 * 4 + 0
+  v20 = load.f32 v19 + 0 align 4
+  v21 = fmul v18, v20
+  v22 = fadd v15, v21
+  v23 = add v14, v6
+  v24 = cmp.ult v23, v9
+  br v24, b2(v23, v22), b3
+b3:
+  jump b4(v22)
+b4(v25: f32):
+  v26 = addr v0 + v11 * 4 + 0
+  store v25, v26 + 0 align 4
+  v27 = add v11, v6
+  v28 = cmp.ult v27, v3
+  br v28, b1(v27), b5
+b5:
+  ret
+}
+
+func @column_sums(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: ptr readonly nonnull, v3: i64, v4: i64) {
+b0:
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 7
+  v8 = iconst.i32 0
+  v9 = and v4, v7
+  v10 = cmp.ugt v3, v5
+  br v10, b1(v5), b5
+b1(v11: i64):
+  v13 = cmp.ugt v9, v5
+  br v13, b2(v5, v8), b4(v8)
+b2(v14: i64, v15: i32):
+  v12 = mul v14, v3
+  v16 = add v12, v11
+  v17 = addr v1 + v16 * 2 + 0
+  v18 = load.i16 v17 + 0 align 2
+  v19 = addr v2 + v14 * 4 + 0
+  v20 = load.i32 v19 + 0 align 4
+  v29 = sext.i32 v18
+  v21 = mul v29, v20
+  v22 = add v15, v21
+  v23 = add v14, v6
+  v24 = cmp.ult v23, v9
+  br v24, b2(v23, v22), b3
+b3:
+  jump b4(v22)
+b4(v25: i32):
+  v26 = addr v0 + v11 * 4 + 0
+  store v25, v26 + 0 align 4
+  v27 = add v11, v6
+  v28 = cmp.ult v27, v3
+  br v28, b1(v27), b5
+b5:
+  ret
+}
+
+func @quotients(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64, v3: i64) {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = fconst.f64 0x0
+  v7 = fconst.f64 0x3ff0000000000000
+  jump b1(v4)
+b1(v8: i64):
+  v9 = cmp.ult v8, v2
+  br v9, b2(v4, v6), b5
+b2(v10: i64, v11: f64):
+  v12 = cmp.ult v10, v3
+  br v12, b3, b4
+b3:
+  v13 = ck.uadd v8, v10
+  v14 = ck.uadd v13, v5
+  v15 = ck.umul v13, v14
+  v16 = lshr v15, v5
+  v17 = ck.uadd v16, v8
+  v18 = ck.uadd v17, v5
+  v19 = uitofp.f64 v18
+  v20 = fdiv v7, v19
+  v21 = addr v1 + v10 * 8 + 0
+  v22 = load.f64 v21 + 0 align 8
+  v23 = fmul v20, v22
+  v24 = fadd v11, v23
+  v25 = add v10, v5
+  jump b2(v25, v24)
+b4:
+  v26 = addr v0 + v8 * 8 + 0
+  store v11, v26 + 0 align 8
+  v27 = add v8, v5
+  jump b1(v27)
+b5:
+  ret
+}
+
+func @smaller_ones(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: ptr readonly nonnull, v3: i64, v4: i64) {
+b0:
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 7
+  v8 = iconst.i64 0
+  v9 = and v4, v7
+  v10 = cmp.ugt v3, v5
+  v30 = sub v3, v6
+  br v10, b1(v5), b5
+b1(v11: i64):
+  v31 = addr v2 + v11 * 1 + 0
+  v32 = load.i8 v31 + 0 align 1
+  v13 = cmp.ugt v9, v5
+  br v13, b2(v5, v8), b4(v8)
+b2(v14: i64, v15: i64):
+  v12 = mul v14, v3
+  v16 = add v12, v11
+  v17 = addr v1 + v16 * 1 + 0
+  v18 = load.i8 v17 + 0 align 1
+  v19 = cmp.slt v18, v32
+  v20 = add v15, v14
+  v21 = add v20, v6
+  v22 = select v19, v21, v15
+  v23 = add v14, v6
+  v24 = cmp.ult v23, v9
+  br v24, b2(v23, v22), b3
+b3:
+  jump b4(v22)
+b4(v25: i64):
+  v33 = sub v30, v11
+  v26 = addr v0 + v33 * 8 + 0
+  store v25, v26 + 0 align 8
+  v27 = add v11, v6
+  v28 = cmp.ult v27, v3
+  br v28, b1(v27), b5
+b5:
+  ret
+}
+
+func @overlapping_rows(v0: ptr nonnull, v1: ptr readonly nonnull, v3: i64, v4: i64) {
+b0:
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 7
+  v8 = iconst.i32 0
+  v9 = and v4, v7
+  v10 = cmp.ugt v3, v5
+  br v10, b1(v5), b5
+b1(v11: i64):
+  v13 = cmp.ugt v9, v5
+  br v13, b2(v5, v8), b4(v8)
+b2(v14: i64, v15: i32):
+  v16 = add v14, v11
+  v17 = addr v0 + v16 * 4 + 0
+  v18 = load.i32 v17 + 0 align 4
+  v19 = addr v1 + v14 * 4 + 0
+  v20 = load.i32 v19 + 0 align 4
+  v21 = mul v18, v20
+  v22 = add v15, v21
+  v23 = add v14, v6
+  v24 = cmp.ult v23, v9
+  br v24, b2(v23, v22), b3
+b3:
+  jump b4(v22)
+b4(v25: i32):
+  v26 = addr v0 + v11 * 4 + 0
+  store v25, v26 + 0 align 4
+  v27 = add v11, v6
+  v28 = cmp.ult v27, v3
+  br v28, b1(v27), b5
+b5:
+  ret
+}
+
+func @turned(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 15
+  v6 = and v2, v5
+  v7 = cmp.ugt v6, v3
+  br v7, b1(v3), b4
+b1(v8: i64):
+  v9 = mul v8, v6
+  jump b2(v3)
+b2(v10: i64):
+  v11 = add v9, v10
+  v12 = addr v1 + v11 * 8 + 0
+  v13 = load.f64 v12 + 0 align 8
+  v14 = mul v10, v6
+  v15 = add v14, v8
+  v16 = addr v0 + v15 * 8 + 0
+  store v13, v16 + 0 align 8
+  v17 = add v10, v4
+  v18 = cmp.ult v17, v6
+  br v18, b2(v17), b3
+b3:
+  v19 = add v8, v4
+  v20 = cmp.ult v19, v6
+  br v20, b1(v19), b4
+b4:
+  ret
+}
+
+func @met(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 15
+  v6 = and v2, v5
+  v21 = sub v6, v4
+  v7 = cmp.ugt v6, v4
+  br v7, b1(v3), b4
+b1(v8: i64):
+  v9 = mul v8, v6
+  jump b2(v3)
+b2(v10: i64):
+  v11 = add v9, v10
+  v12 = addr v1 + v11 * 8 + 0
+  v13 = load.f64 v12 + 0 align 8
+  v14 = mul v10, v21
+  v15 = add v14, v8
+  v16 = addr v0 + v15 * 8 + 0
+  store v13, v16 + 0 align 8
+  v17 = add v10, v4
+  v18 = cmp.ult v17, v6
+  br v18, b2(v17), b3
+b3:
+  v19 = add v8, v4
+  v20 = cmp.ult v19, v6
+  br v20, b1(v19), b4
+b4:
+  ret
+}

@@ -1,12 +1,12 @@
 use super::plan::*;
+use super::weave;
+use super::widen::{self, Parts};
 use crate::loops::edit::*;
 use crate::loops::licm::{speculative, unclaimed};
 use crate::loops::poly::Poly;
 use crate::loops::scev::*;
 use dream_base::{FxHashMap, FxHashSet, List, Span};
 use dream_ir::*;
-
-type Parts = Vec<Value>;
 
 struct Phi {
     param: Value,
@@ -28,6 +28,7 @@ pub(super) struct Gen<'a> {
     scalar: FxHashMap<Value, Value>,
     parts: FxHashMap<Value, Parts>,
     masks: FxHashMap<(Value, u32), Parts>,
+    apart: FxHashMap<u32, Vec<Parts>>,
     block_masks: FxHashMap<(Block, u32), Option<Parts>>,
     edge_masks: FxHashMap<(Block, Block, u32), Option<Parts>>,
     group_loads: FxHashMap<(u32, u32), Value>,
@@ -106,9 +107,7 @@ impl Gen<'_> {
         self.hoisted(|g| g.ins(Inst::Splat(ty, v)))
     }
     pub(super) fn splat_const(&mut self, ty: Type, lanes: u32, c: i64) -> Value {
-        let s = ty.scalar_bytes() as usize;
-        let bytes: Vec<u8> = (0..lanes).flat_map(|_| c.to_le_bytes()[..s].to_vec()).collect();
-        self.hoisted(|g| g.emit(|e| e.vconst(ty.vec(lanes), bytes)))
+        self.hoisted(|g| g.emit(|e| e.vconst(ty.vec(lanes), widen::splat_bytes(ty, lanes, c))))
     }
 
     fn scalar(&mut self, v: Value) -> Value {
@@ -185,8 +184,7 @@ impl Gen<'_> {
         let init = edge_args(self.f, self.p.shape.pre, b)[k as usize];
         let start = self.hoisted(|g| {
             let s = g.splat(init, lanes);
-            let bytes: Vec<u8> = (0..lanes as i64).flat_map(|j| (j.wrapping_mul(step)).to_le_bytes()[..ty.scalar_bytes() as usize].to_vec()).collect();
-            let c = g.emit(|e| e.vconst(ty.vec(lanes), bytes));
+            let c = g.emit(|e| e.vconst(ty.vec(lanes), widen::steps_bytes(ty, lanes, 0, step)));
             g.ins(Inst::Bin(BinOp::Add, s, c))
         });
         let phi = self.phi(ty.vec(lanes), start);
@@ -283,14 +281,7 @@ impl Gen<'_> {
             }
             return out;
         }
-        let mut cur = parts;
-        let mut l = from;
-        while l < to {
-            let mask: Vec<u8> = (0..2 * l as u8).collect();
-            cur = cur.chunks(2).map(|c| self.emit(|e| e.shuffle(c[0], c[1], mask.clone()))).collect();
-            l *= 2;
-        }
-        cur
+        self.emit(|e| widen::regroup(e, parts, to))
     }
     fn narrow_loads(&mut self, v: Value, to: u32) -> Option<Parts> {
         let Def::Inst(i, 0) = self.f.values[v].def else { return None };
@@ -330,25 +321,9 @@ impl Gen<'_> {
         let (_, lanes) = self.split(tb);
         if fb < tb {
             let p = self.regroup(parts, lanes);
-            let op = if signed { CastOp::Sext } else { CastOp::Zext };
-            return p.into_iter().map(|x| self.ins(Inst::Cast(op, to.vec(lanes), x))).collect();
+            return self.emit(|e| widen::extend(e, p, to, lanes, signed));
         }
-        let mut cur = parts;
-        let mut b = fb;
-        while b > tb {
-            b /= 2;
-            let half = Type::int_of_bytes(b);
-            let l = self.f.ty(cur[0]).lanes();
-            if cur.len() == 1 {
-                cur = vec![self.ins(Inst::Cast(CastOp::Trunc, half.vec(l), cur[0]))];
-                continue;
-            }
-            let wide = half.vec(2 * l);
-            let cast: Parts = cur.iter().map(|x| self.ins(Inst::Cast(CastOp::Bitcast, wide, *x))).collect();
-            let mask: Vec<u8> = (0..2 * l as u16).map(|j| (2 * j) as u8).collect();
-            cur = cast.chunks(2).map(|c| self.emit(|e| e.shuffle(c[0], c[1], mask.clone()))).collect();
-        }
-        cur
+        self.emit(|e| widen::truncate(e, parts, to))
     }
 
     fn natural(&self, v: Value) -> u32 {
@@ -587,6 +562,9 @@ impl Gen<'_> {
                     };
                     raw.push(x);
                 }
+                if let Some(parts) = self.taken_apart(&raw, factor, member, group) {
+                    return parts.into_iter().map(|x| self.recast(x, vty)).collect();
+                }
                 (0..count).map(|j| self.gather_member(&raw[(j * factor) as usize..((j + 1) * factor) as usize], factor, member, lanes)).collect()
             }
             Shape::Gather => {
@@ -597,15 +575,21 @@ impl Gen<'_> {
                         let p = self.lane(m.ptr, j * lanes + t);
                         lane.push(self.ins(Inst::Load(ty, p, m.off, mem)));
                     }
-                    let mut acc = self.ins(Inst::Splat(vty, lane[0]));
-                    for (t, x) in lane.iter().enumerate().skip(1) {
-                        acc = self.ins(Inst::Insert(acc, *x, t as u8));
-                    }
-                    out.push(acc);
+                    out.push(self.emit(|e| widen::collect(e, &lane)));
                 }
                 out
             }
         }
+    }
+    fn taken_apart(&mut self, raw: &[Value], factor: u32, member: u32, group: u32) -> Option<Parts> {
+        if !self.apart.contains_key(&group) {
+            if !self.p.woven(group, factor) {
+                return None;
+            }
+            let each = raw.chunks(factor as usize).map(|c| self.emit(|e| weave::take_apart(e, c))).collect::<Option<Vec<Parts>>>()?;
+            self.apart.insert(group, each);
+        }
+        Some(self.apart[&group].iter().map(|p| p[member as usize]).collect())
     }
     fn recast(&mut self, x: Value, ty: Type) -> Value {
         if self.f.ty(x) == ty { x } else { self.ins(Inst::Cast(CastOp::Bitcast, ty, x)) }
@@ -1018,6 +1002,14 @@ impl Gen<'_> {
         let lanes = self.f.ty(vals[0][0]).lanes();
         let mem = self.mem_flags(&members[0]);
         for j in 0..vals[0].len() {
+            let row: Parts = vals.iter().map(|v| v[j]).collect();
+            if let Some(joined) = self.emit(|e| weave::join(e, &row)) {
+                for (out, x) in joined.into_iter().enumerate() {
+                    let (p, o) = self.part_addr(&members[0], ((j as u32 * factor + out as u32) * lanes * size) as i64);
+                    self.ins_store(x, p, o, mem);
+                }
+                continue;
+            }
             for out in 0..factor {
                 let spot = |t: u32| ((out * lanes + t) % factor, (out * lanes + t) / factor);
                 let mut acc = vals[0][j];
@@ -1152,6 +1144,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
         scalar: FxHashMap::default(),
         parts: FxHashMap::default(),
         masks: FxHashMap::default(),
+        apart: FxHashMap::default(),
         block_masks: FxHashMap::default(),
         edge_masks: FxHashMap::default(),
         group_loads: FxHashMap::default(),
