@@ -1,0 +1,65 @@
+service Left {
+    fn name() -> usize
+}
+
+service Right {
+    fn name() -> usize
+}
+
+struct Both { a: usize, b: usize }
+
+impl Left for Both {
+    fn name(self) -> usize { self.a }
+}
+
+impl Right for Both {
+    fn name(self) -> usize { self.b }
+}
+
+struct Far { value: usize }
+
+impl Right for Far {
+    fn name(self) -> usize { self.value }
+}
+
+struct Plain { value: usize }
+
+impl Left for Plain {
+    fn name(self) -> usize { self.value }
+}
+
+fn nested()
+    needs Left, Io, Right, Out
+{
+    let left = || Left.name()
+    Io.scope(|mut outer| {
+        outer.spawn(|| {
+            Io.scope(|mut inner| {
+                inner.spawn(|| Out.println("inside: right {Right.name()}"))
+                inner.spawn(|| Out.println("inside: left {Left.name()}"))
+            })
+            Io.scope(|mut inner| {
+                inner.spawn(|| {
+                    provide Right = Far { value: 9 }
+                    let again = || Right.name() * 10 + left()
+                    Io.scope(|mut deepest| {
+                        deepest.spawn(|| Out.println("deepest: {again()} {Right.name()}"))
+                    })
+                })
+            })
+        })
+    })
+}
+
+fn main()
+    needs Io, Out, Err
+{
+    provide Left = Both { a: 1, b: 2 }
+    provide Right = Both { a: 3, b: 4 }
+    nested()
+    {
+        provide Left = Plain { value: 5 }
+        provide Right = Far { value: 6 }
+        nested()
+    }
+}
