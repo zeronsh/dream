@@ -122,7 +122,7 @@ impl Promoter<'_> {
         let made = match self.f.def_inst(v) {
             Some(Inst::Iconst(..)) => constant(v).unwrap_or(whole),
             Some(Inst::Cast(CastOp::Zext, _, x)) => of(x),
-            Some(Inst::Bin(BinOp::And, x, y)) => of(x).min(of(y)),
+            Some(Inst::Bin(BinOp::And | BinOp::UMin, x, y)) => of(x).min(of(y)),
             Some(Inst::Bin(BinOp::Add, x, y) | Inst::Ck(CkOp::UAdd, x, y)) => fits(of(x).checked_add(of(y))),
             Some(Inst::Bin(BinOp::Mul, x, y) | Inst::Ck(CkOp::UMul, x, y)) => fits(of(x).checked_mul(of(y))),
             Some(Inst::Bin(BinOp::Shl, x, y)) => fits(constant(y).filter(|k| *k < 64).and_then(|k| of(x).checked_mul(1 << k))),

@@ -270,6 +270,42 @@ fn a_parameter_without_other_ways_to_its_memory_owns_it() {
 }
 
 #[test]
+fn a_load_made_ahead_of_a_forbidden_write_has_no_value() {
+    let src = |first: &str, used: &str| {
+        format!(
+            "func @g(v0: ptr {first}, v1: ptr) -> i64 noinline {{
+b0:
+  v2 = load.i64 v0 + 0 align 8 ahead
+  v3 = iconst.i64 9
+  store v3, v1 + 0 align 8
+  v4 = load.i64 v0 + 0 align 8 ahead
+  v5 = iconst.i64 9
+  v6 = cmp.eq {used}, v5
+  br v6, b1, b2
+b1:
+  ret v5
+b2:
+  ret v2
+}}
+func @f() -> i64 {{
+  slot s0 8 align 8
+b0:
+  v0 = slotaddr s0+0
+  v1 = iconst.i64 4
+  store v1, v0 + 0 align 8
+  v2 = call @g(v0, v0)
+  ret v2
+}}"
+        )
+    };
+    assert_eq!(run(&src("", "v4"), &[]), Outcome::Returned(vec![Val::i64(9)]));
+    for first in ["readonly", "noalias"] {
+        assert_eq!(run(&src(first, "v2"), &[]), Outcome::Returned(vec![Val::i64(4)]));
+        is_ub(run(&src(first, "v4"), &[]), "uninitialized");
+    }
+}
+
+#[test]
 fn a_load_made_ahead_claims_nothing() {
     let src = |more: &str, at: u32| format!("func @g(v0: ptr readonly, v1: ptr) -> i64 {{\nb0:\n v2 = load.i64 v0 + {at} align 8{more}\n store v2, v1 + 0 align 8\n ret v2\n}}\nfunc @f(v0: i64) -> i64 {{\n slot s0 8 align 8\nb0:\n v1 = slotaddr s0+0\n store v0, v1 + 0 align 8\n v2 = call @g(v1, v1)\n ret v2\n}}");
     is_ub(run(&src("", 0), &[Val::i64(5)]), "readonly");

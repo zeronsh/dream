@@ -1603,8 +1603,18 @@ impl Gen<'_> {
         for _ in 0..self.r.below(3) {
             let size = self.r.pick(&[16, 32, 32, 64, 128]);
             let align = if self.c.edges { self.r.pick(&[8, 16, 32, 64, 256, 4096]) } else { self.r.pick(&[8, 8, 16, 32]) };
-            let slot = self.b().slot(size, align);
-            let ptr = self.raw(Inst::SlotAddr(slot, 0));
+            let beside = align <= 64 && self.r.chance(50);
+            let lead = if beside { align.max(self.widest()) } else { 0 };
+            let behind = if beside { (lead + size).next_multiple_of(lead) } else { size };
+            let slot = self.b().slot(behind + lead, align.max(lead));
+            let ptr = self.raw(Inst::SlotAddr(slot, lead as i32));
+            for off in [0, behind].into_iter().filter(|_| beside) {
+                let ty = self.any_ty();
+                let whole = self.raw(Inst::SlotAddr(slot, 0));
+                let v = self.val(ty);
+                self.eff(Inst::Store(v, whole, off as i32, Mem::natural(ty)));
+                self.vars.push((slot, off as i32, ty));
+            }
             let n = self.iconst(Type::I64, size as i64);
             if self.r.chance(60) || self.regions.iter().all(|r| r.size < size) {
                 let b = self.val(Type::I8);

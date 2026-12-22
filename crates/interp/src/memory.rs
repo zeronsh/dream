@@ -196,6 +196,19 @@ impl Memory {
         t == from
     }
 
+    fn contested(a: &Alloc, tags: &[Tag], at: usize, len: usize, tag: u32) -> bool {
+        tag != 0
+            && a.guards.iter().any(|g| {
+                let child = Self::descends(tags, tag, g.tag);
+                let hostile = match g.kind {
+                    GuardKind::ReadOnly if child => FOREIGN_WRITE,
+                    GuardKind::NoAlias | GuardKind::Exclusive => if child { FOREIGN_WRITE } else { CHILD_WRITE },
+                    _ => 0,
+                };
+                (at..at + len).any(|k| k.checked_sub(g.base).and_then(|k| g.state.get(k)).is_some_and(|s| s & hostile != 0))
+            })
+    }
+
     fn locate(&self, p: &Val, off: i64, len: u64, align_log2: u8) -> Res<(u32, usize)> {
         if p.undef[0] != 0 {
             return ub("memory access through an uninitialized address");
@@ -399,6 +412,11 @@ impl Memory {
         let lane = if ty.is_float() { ty.scalar_bytes() } else { 0 };
         self.split_nan |= !a.nans.is_empty() && nans_among(a, at, n).any(|(o, size)| size != lane || o < at as u32 || (o - at as u32) % size != 0);
         let mut v = Val::from_bytes(ty, &a.data[at..at + n]);
+        if ahead && Self::contested(a, &self.tags, at, n, p.prov) {
+            v.undef = Val::from_bytes(ty, &[0xff; Type::MAX_BYTES as usize][..n]).w;
+            self.loaded_undefined = true;
+            return Ok(v);
+        }
         if a.undef[at..at + n].iter().any(|u| *u != 0) {
             v.undef = Val::from_bytes(ty, &a.undef[at..at + n]).w;
             self.loaded_undefined = true;
