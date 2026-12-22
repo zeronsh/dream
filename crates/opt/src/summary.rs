@@ -42,6 +42,9 @@ impl Summaries {
         static UNKNOWN: Summary = Summary::UNKNOWN;
         self.0[g.0 as usize].get().unwrap_or(&UNKNOWN)
     }
+    pub fn map(&self, f: impl Fn(FuncId, &Summary) -> Summary) -> Summaries {
+        Summaries(self.0.iter().enumerate().map(|(i, s)| s.get().map_or_else(OnceLock::new, |s| OnceLock::from(f(FuncId(i as u32), s)))).collect())
+    }
     pub fn set(&self, g: FuncId, s: Summary) {
         let _ = self.0[g.0 as usize].set(s);
     }

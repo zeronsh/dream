@@ -1,0 +1,561 @@
+use crate::alias::{Pointers, Root};
+use crate::pm::ModCx;
+use crate::summary::{Summary, Touch};
+use dream_base::{BitSet, FxHashMap, List, Span, par};
+use dream_ir::cfg::Cfg;
+use dream_ir::*;
+
+const MAX_CELLS: usize = 4;
+const MAX_REGISTER_PARAMS: usize = 8;
+const MAX_REGISTER_RETS: usize = 6;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Seen {
+    Never,
+    Always(Inst),
+    Varies,
+}
+impl Seen {
+    fn add(&mut self, op: Option<Inst>) {
+        *self = match (*self, op) {
+            (Seen::Never, Some(k)) => Seen::Always(k),
+            (Seen::Always(a), Some(b)) if a == b => Seen::Always(a),
+            _ => Seen::Varies,
+        };
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Cell {
+    off: i32,
+    ty: Type,
+    align_log2: u8,
+    written: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum Fate {
+    Keep,
+    Drop,
+    Leaf(Inst),
+    Cells(Vec<Cell>),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum Ret {
+    Keep,
+    Drop,
+    Leaf(Inst),
+}
+
+pub struct Change {
+    params: Vec<Fate>,
+    rets: Vec<Ret>,
+    outs: Vec<(usize, Cell)>,
+    sig: Sig,
+}
+
+struct Scan {
+    sites: Vec<(FuncId, Vec<Option<Inst>>, u64, bool)>,
+    addressed: Vec<FuncId>,
+    dead: u64,
+    cells: Vec<(usize, Vec<Cell>)>,
+    rets: Vec<Seen>,
+    tail_calls: bool,
+}
+
+fn leaf(f: &Function, v: Value) -> Option<Inst> {
+    f.def_inst(v).filter(|op| matches!(op, Inst::Iconst(..) | Inst::Fconst(..) | Inst::GlobalAddr(..) | Inst::FuncAddr(_)))
+}
+
+fn scan(cx: &ModCx, id: FuncId, f: &Function) -> Scan {
+    let mut used = BitSet::new(f.values.len());
+    let entry = &f.blocks[Function::ENTRY].params;
+    let own = |c: Callee| c == Callee::Func(id);
+    let mut out = Scan { sites: vec![], addressed: vec![], dead: 0, cells: vec![], rets: vec![Seen::Never; f.sig.rets.len()], tail_calls: false };
+    for bd in f.blocks.iter() {
+        for &i in &bd.insts {
+            match f.insts[i].op {
+                Inst::Call(c, l) if own(c) => f.vals[l].iter().enumerate().filter(|(k, v)| entry[*k] != **v).for_each(|(_, v)| {
+                    used.insert(v.0 as usize);
+                }),
+                Inst::FuncAddr(g) => out.addressed.push(g),
+                op => f.operands(&op, |v| {
+                    used.insert(v.0 as usize);
+                }),
+            }
+        }
+        f.term_operands(&bd.term, |v| {
+            used.insert(v.0 as usize);
+        });
+        match bd.term {
+            Term::Ret(l) => f.vals[l].iter().zip(&mut out.rets).for_each(|(v, s)| s.add(leaf(f, *v))),
+            Term::TailCall(..) => out.tail_calls = true,
+            _ => {}
+        }
+    }
+    for (k, v) in entry.iter().enumerate().take(64) {
+        out.dead |= (!used.contains(v.0 as usize) as u64) << k;
+    }
+    let mut site = |c: Callee, args: List<Value>, kept: u64, tail: bool| {
+        if let Callee::Func(g) = c {
+            let args = f.vals[args].iter().enumerate().map(|(k, v)| if own(c) && entry[k] == *v { Some(Inst::Nop) } else { leaf(f, *v) });
+            out.sites.push((g, args.collect(), kept, tail));
+        }
+    };
+    for bd in f.blocks.iter() {
+        for &i in &bd.insts {
+            if let Inst::Call(c, l) = f.insts[i].op {
+                let kept = f.insts[i].results().enumerate().fold(0u64, |m, (k, v)| m | (used.contains(v.0 as usize) as u64) << k.min(63));
+                site(c, l, kept, false);
+            }
+        }
+        match bd.term {
+            Term::Invoke { callee, args, ok, .. } => {
+                let kept = f.blocks[ok.block].params.iter().enumerate().fold(0u64, |m, (k, v)| m | (used.contains(v.0 as usize) as u64) << k.min(63));
+                site(callee, args, kept, false);
+            }
+            Term::TailCall(c, l) => site(c, l, u64::MAX, true),
+            _ => {}
+        }
+    }
+    out.cells = promotable(cx, f);
+    out
+}
+
+fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
+    let wanted = |p: &Param| p.ty.is_ptr() && p.deref > 0 && p.flags & (Param::NOALIAS | Param::READONLY) != 0 && !p.has(Param::CTX);
+    if !f.sig.params.iter().any(wanted) {
+        return vec![];
+    }
+    let cfg = Cfg::compute(f);
+    let ptrs = Pointers::compute(f, &cfg, cx);
+    let mut found: Vec<Option<Vec<Cell>>> = f.sig.params.iter().map(|p| wanted(p).then(Vec::new)).collect();
+    for bd in f.blocks.iter() {
+        for &i in &bd.insts {
+            let op = f.insts[i].op;
+            let mut deny = |v: Value| {
+                if let Root::Param(k) = ptrs.root(v) {
+                    found[k as usize] = None;
+                }
+            };
+            let (p, off, ty, m, written) = match op {
+                Inst::Load(ty, p, off, m) => (p, off, ty, m, false),
+                Inst::Store(v, p, off, m) => {
+                    deny(v);
+                    (p, off, f.ty(v), m, true)
+                }
+                Inst::Addr { index, .. } if index.is_none() => continue,
+                _ => {
+                    f.operands(&op, deny);
+                    continue;
+                }
+            };
+            let ty = if ty == Type::B1 { Type::I8 } else { ty };
+            let Root::Param(k) = ptrs.root(p) else { continue };
+            let k = k as usize;
+            let at = ptrs.offset(p).map(|o| o + off as i64);
+            let Some(cells) = &mut found[k] else { continue };
+            let sig = &f.sig.params[k];
+            let fits = at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= sig.deref as i64) && !m.has(Mem::VOLATILE) && (!written || sig.has(Param::NOALIAS));
+            let clash = |c: &Cell| at.is_some_and(|o| (c.off as i64, c.ty) != (o, ty) && o < c.off as i64 + c.ty.bytes() as i64 && (c.off as i64) < o + ty.bytes() as i64);
+            if !fits || cells.iter().any(clash) {
+                found[k] = None;
+                continue;
+            }
+            let off = at.unwrap() as i32;
+            if let Some(c) = cells.iter_mut().find(|c| c.off == off) {
+                c.written |= written;
+            } else if cells.len() < MAX_CELLS {
+                let align_log2 = (sig.align_log2 as u32).min(if off == 0 { 6 } else { off.trailing_zeros() }) as u8;
+                cells.push(Cell { off, ty, align_log2, written });
+            } else {
+                found[k] = None;
+            }
+        }
+        f.term_operands(&bd.term, |v| {
+            if let Root::Param(k) = ptrs.root(v) {
+                found[k as usize] = None;
+            }
+        });
+    }
+    let sorted = |mut c: Vec<Cell>| {
+        c.sort_by_key(|c| c.off);
+        c
+    };
+    found.into_iter().enumerate().filter_map(|(k, c)| c.filter(|c| !c.is_empty()).map(|c| (k, sorted(c)))).collect()
+}
+
+pub fn plan(cx: &ModCx, bodies: &[Option<Function>]) -> Vec<Option<Change>> {
+    let n = bodies.len();
+    let scans = par::par_map(n, 8, |i| bodies[i].as_ref().map(|f| scan(cx, FuncId(i as u32), f)));
+    let mut open: Vec<bool> = (0..n).map(|i| bodies[i].is_some() && !cx.m.decls.raw[i].attrs.export && cx.m.entry != Some(FuncId(i as u32)) && !cx.m.decls.raw[i].attrs.task_entry).collect();
+    for g in cx.m.globals.iter() {
+        for (_, s, _) in &g.relocs {
+            if let Sym::Func(f) = s {
+                open[f.0 as usize] = false;
+            }
+        }
+    }
+    scans.iter().flatten().flat_map(|s| &s.addressed).for_each(|g| open[g.0 as usize] = false);
+    let mut args: Vec<Vec<Seen>> = (0..n).map(|i| if open[i] { vec![Seen::Never; cx.m.decls.raw[i].sig.params.len()] } else { vec![] }).collect();
+    let mut kept = vec![0u64; n];
+    let mut tail = vec![false; n];
+    let mut called = vec![false; n];
+    for (g, a, k, t) in scans.iter().flatten().flat_map(|s| &s.sites) {
+        let g = g.0 as usize;
+        if open[g] {
+            for (seen, op) in args[g].iter_mut().zip(a) {
+                if *op != Some(Inst::Nop) {
+                    seen.add(*op);
+                }
+            }
+            kept[g] |= k;
+            tail[g] |= t;
+            called[g] = true;
+        }
+    }
+    let decide = |i: usize| {
+        if !open[i] || !called[i] {
+            return None;
+        }
+        let (s, f) = (scans[i].as_ref()?, bodies[i].as_ref()?);
+        let old = &f.sig;
+        let mut params: Vec<Fate> = vec![Fate::Keep; old.params.len()];
+        let mut rets: Vec<Ret> = vec![Ret::Keep; old.rets.len()];
+        for (k, p) in old.params.iter().enumerate() {
+            if p.has(Param::CTX) {
+                continue;
+            }
+            if k < 64 && s.dead >> k & 1 != 0 {
+                params[k] = Fate::Drop;
+            } else if let Seen::Always(op) = args[i][k] {
+                params[k] = Fate::Leaf(op);
+            }
+        }
+        let fixed = tail[i] || s.tail_calls;
+        if !fixed {
+            for k in 0..rets.len().min(63) {
+                if kept[i] >> k & 1 == 0 {
+                    rets[k] = Ret::Drop;
+                } else if let Seen::Always(op) = s.rets[k] {
+                    rets[k] = Ret::Leaf(op);
+                }
+            }
+        }
+        let mut outs = vec![];
+        let mut width = params.iter().filter(|p| **p == Fate::Keep).count();
+        let mut out_width = rets.iter().filter(|r| **r == Ret::Keep).count();
+        for (k, cells) in &s.cells {
+            let written = cells.iter().filter(|c| c.written).count();
+            if params[*k] != Fate::Keep || width + cells.len() - 1 > MAX_REGISTER_PARAMS || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && fixed {
+                continue;
+            }
+            width += cells.len() - 1;
+            out_width += written;
+            outs.extend(cells.iter().filter(|c| c.written).map(|c| (*k, *c)));
+            params[*k] = Fate::Cells(cells.clone());
+        }
+        if params.iter().all(|p| *p == Fate::Keep) && rets.iter().all(|r| *r == Ret::Keep) {
+            return None;
+        }
+        let mut sig = Sig { params: vec![], rets: vec![], errs: old.errs.clone() };
+        for (p, fate) in old.params.iter().zip(&params) {
+            match fate {
+                Fate::Keep => sig.params.push(*p),
+                Fate::Cells(c) => sig.params.extend(c.iter().map(|c| Param::new(c.ty))),
+                Fate::Drop | Fate::Leaf(_) => {}
+            }
+        }
+        sig.rets = old.rets.iter().zip(&rets).filter(|r| *r.1 == Ret::Keep).map(|r| *r.0).collect();
+        sig.rets.extend(outs.iter().map(|o| o.1.ty));
+        if let Some(e) = &mut sig.errs {
+            e.extend(outs.iter().map(|o| o.1.ty));
+        }
+        Some(Change { params, rets, outs, sig })
+    };
+    par::par_map(n, 16, decide)
+}
+
+pub fn adjust(s: &Summary, c: &Change) -> Summary {
+    let remap = |mask: u64| {
+        let (mut out, mut at) = (0u64, 0u32);
+        for (k, p) in c.params.iter().enumerate() {
+            match p {
+                Fate::Keep => {
+                    if k >= 64 || mask >> k & 1 != 0 {
+                        out |= 1u64.checked_shl(at).unwrap_or(0);
+                    }
+                    at += 1;
+                }
+                Fate::Cells(c) => at += c.len() as u32,
+                _ => {}
+            }
+        }
+        out
+    };
+    let touch = |t: Touch| match t {
+        Touch::Params(m) if remap(m) == 0 && !c.params.iter().any(|p| matches!(p, Fate::Leaf(_))) => Touch::Nothing,
+        Touch::Params(_) if c.params.iter().any(|p| matches!(p, Fate::Leaf(_))) => Touch::Anything,
+        Touch::Params(m) => Touch::Params(remap(m)),
+        t => t,
+    };
+    Summary { reads: touch(s.reads), writes: touch(s.writes), captures: remap(s.captures), ..s.clone() }
+}
+
+struct Edit<'a> {
+    f: &'a mut Function,
+    repl: FxHashMap<Value, Value>,
+    front: Vec<InstId>,
+}
+impl Edit<'_> {
+    fn one(&mut self, op: Inst, ty: Type, span: Span, to: &mut Vec<InstId>) -> Value {
+        let i = self.f.make_inst(op, &[ty], span);
+        to.push(i);
+        self.f.insts[i].first
+    }
+    fn leaf(&mut self, op: Inst) -> Value {
+        let ty = match op {
+            Inst::Iconst(ty, _) | Inst::Fconst(ty, _) => ty,
+            _ => Type::PTR,
+        };
+        let i = self.f.make_inst(op, &[ty], Span::NONE);
+        self.front.push(i);
+        self.f.insts[i].first
+    }
+    fn zero(&mut self, ty: Type) -> Value {
+        if ty.is_vector() {
+            let c = self.f.consts.push(vec![0u8; ty.bytes() as usize].into());
+            let i = self.f.make_inst(Inst::Vconst(ty, c), &[ty], Span::NONE);
+            self.front.push(i);
+            return self.f.insts[i].first;
+        }
+        match ty {
+            Type::F32 | Type::F64 => self.leaf(Inst::Fconst(ty, 0)),
+            Type::PTR => {
+                let zero = self.leaf(Inst::Iconst(Type::I64, 0));
+                let i = self.f.make_inst(Inst::Cast(CastOp::IntToPtr, Type::PTR, zero), &[ty], Span::NONE);
+                self.front.push(i);
+                self.f.insts[i].first
+            }
+            _ => self.leaf(Inst::Iconst(ty, 0)),
+        }
+    }
+    fn mem(c: &Cell) -> Mem {
+        Mem { align_log2: c.align_log2, flags: 0, alias: AliasId::NONE }
+    }
+    fn args(&mut self, args: List<Value>, c: &Change, span: Span, out: &mut Vec<InstId>) -> List<Value> {
+        let old = self.f.vals[args].to_vec();
+        let mut new = vec![];
+        for (v, fate) in old.into_iter().zip(&c.params) {
+            match fate {
+                Fate::Keep => new.push(v),
+                Fate::Cells(cells) => {
+                    for cell in cells {
+                        let x = self.one(Inst::Load(cell.ty, v, cell.off, Self::mem(cell)), cell.ty, span, out);
+                        new.push(x);
+                    }
+                }
+                Fate::Drop | Fate::Leaf(_) => {}
+            }
+        }
+        self.f.vals.extend(new)
+    }
+    fn write_back(&mut self, old_args: &[Value], values: &[Value], c: &Change, span: Span, out: &mut Vec<InstId>) {
+        for ((k, cell), v) in c.outs.iter().zip(values) {
+            let i = self.f.make_inst(Inst::Store(*v, old_args[*k], cell.off, Self::mem(cell)), &[], span);
+            out.push(i);
+        }
+    }
+
+    fn own(&mut self, c: &Change) {
+        let entry = Function::ENTRY;
+        let old = std::mem::take(&mut self.f.blocks[entry].params);
+        let mut slots: Vec<Option<Slot>> = vec![None; old.len()];
+        let mut inits = vec![];
+        for (k, (p, fate)) in old.into_iter().zip(&c.params).enumerate() {
+            match fate {
+                Fate::Keep => {
+                    self.f.values[p].def = Def::Param(entry, self.f.blocks[entry].params.len() as u32);
+                    self.f.blocks[entry].params.push(p);
+                }
+                Fate::Drop => {}
+                Fate::Leaf(op) => {
+                    let v = self.leaf(*op);
+                    self.repl.insert(p, v);
+                }
+                Fate::Cells(cells) => {
+                    let param = self.f.sig.params[k];
+                    let slot = self.f.slots.push(SlotData { size: param.deref, align_log2: param.align_log2 });
+                    slots[k] = Some(slot);
+                    let at = self.leaf(Inst::SlotAddr(slot, 0));
+                    self.repl.insert(p, at);
+                    for cell in cells {
+                        let v = self.f.add_param(entry, cell.ty);
+                        inits.push(self.f.make_inst(Inst::Store(v, at, cell.off, Self::mem(cell)), &[], Span::NONE));
+                    }
+                }
+            }
+        }
+        for b in self.f.blocks.ids() {
+            let (l, failed) = match self.f.blocks[b].term {
+                Term::Ret(l) => (l, false),
+                Term::Fail(l) => (l, true),
+                _ => continue,
+            };
+            let mut vals: Vec<Value> = self.f.vals[l].to_vec();
+            if !failed {
+                let mut k = 0;
+                vals.retain(|_| {
+                    k += 1;
+                    c.rets[k - 1] == Ret::Keep
+                });
+            }
+            let span = self.f.blocks[b].term_span;
+            let mut out = std::mem::take(&mut self.f.blocks[b].insts);
+            for (k, cell) in &c.outs {
+                let at = self.one(Inst::SlotAddr(slots[*k].unwrap(), 0), Type::PTR, span, &mut out);
+                vals.push(self.one(Inst::Load(cell.ty, at, cell.off, Self::mem(cell)), cell.ty, span, &mut out));
+            }
+            let l = self.f.vals.extend(vals);
+            self.f.blocks[b].insts = out;
+            self.f.blocks[b].term = if failed { Term::Fail(l) } else { Term::Ret(l) };
+        }
+        self.f.sig = c.sig.clone();
+        self.front.extend(inits);
+    }
+
+    fn results(&mut self, old: &[Value], new: &[Value], c: &Change) -> Vec<Value> {
+        let mut at = 0;
+        let mut out = vec![];
+        for (v, r) in old.iter().zip(&c.rets) {
+            out.push(match r {
+                Ret::Keep => {
+                    at += 1;
+                    new[at - 1]
+                }
+                Ret::Leaf(op) => self.leaf(*op),
+                Ret::Drop => self.zero(self.f.ty(*v)),
+            });
+        }
+        out
+    }
+
+    fn sites(&mut self, changes: &[Option<Change>]) {
+        for b in self.f.blocks.ids() {
+            let hit = |f: &Function, i: InstId| matches!(f.insts[i].op, Inst::Call(Callee::Func(g), _) if changes[g.0 as usize].is_some());
+            if self.f.blocks[b].insts.iter().any(|i| hit(self.f, *i)) {
+                let insts = std::mem::take(&mut self.f.blocks[b].insts);
+                let mut out = Vec::with_capacity(insts.len() + 8);
+                for i in insts {
+                    if !hit(self.f, i) {
+                        out.push(i);
+                        continue;
+                    }
+                    let Inst::Call(callee @ Callee::Func(g), args) = self.f.insts[i].op else { unreachable!() };
+                    let c = changes[g.0 as usize].as_ref().unwrap();
+                    let span = self.f.spans[i];
+                    let old_args = self.f.vals[args].to_vec();
+                    let new_args = self.args(args, c, span, &mut out);
+                    let call = self.f.make_inst(Inst::Call(callee, new_args), &c.sig.rets, span);
+                    out.push(call);
+                    let new: Vec<Value> = self.f.insts[call].results().collect();
+                    let old: Vec<Value> = self.f.insts[i].results().collect();
+                    let results = self.results(&old, &new, c);
+                    self.repl.extend(old.into_iter().zip(results));
+                    let kept = c.rets.iter().filter(|r| **r == Ret::Keep).count();
+                    self.write_back(&old_args, &new[kept..], c, span, &mut out);
+                }
+                self.f.blocks[b].insts = out;
+            }
+            match self.f.blocks[b].term {
+                Term::Invoke { callee: callee @ Callee::Func(g), args, ok, err } => {
+                    let Some(c) = &changes[g.0 as usize] else { continue };
+                    let span = self.f.blocks[b].term_span;
+                    let old_args = self.f.vals[args].to_vec();
+                    let mut out = std::mem::take(&mut self.f.blocks[b].insts);
+                    let args = self.args(args, c, span, &mut out);
+                    self.f.blocks[b].insts = out;
+                    let ok = self.landing(b, ok, c, &old_args, false);
+                    let err = if c.outs.is_empty() { err } else { self.landing(b, err, c, &old_args, true) };
+                    self.f.blocks[b].term = Term::Invoke { callee, args, ok, err };
+                }
+                Term::TailCall(callee @ Callee::Func(g), args) => {
+                    let Some(c) = &changes[g.0 as usize] else { continue };
+                    let span = self.f.blocks[b].term_span;
+                    let mut out = std::mem::take(&mut self.f.blocks[b].insts);
+                    let args = self.args(args, c, span, &mut out);
+                    self.f.blocks[b].insts = out;
+                    self.f.blocks[b].term = Term::TailCall(callee, args);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn landing(&mut self, from: Block, t: Target, c: &Change, old_args: &[Value], failed: bool) -> Target {
+        let span = self.f.blocks[from].term_span;
+        let nb = self.f.add_block();
+        self.f.blocks[nb].term_span = span;
+        self.f.blocks[nb].cold = self.f.blocks[t.block].cold;
+        let types = if failed { c.sig.errs.clone().unwrap() } else { c.sig.rets.clone() };
+        let new: Vec<Value> = types.iter().map(|ty| self.f.add_param(nb, *ty)).collect();
+        let kept = new.len() - c.outs.len();
+        let mut args = if failed {
+            new[..kept].to_vec()
+        } else {
+            let old = self.f.blocks[t.block].params[..c.rets.len()].to_vec();
+            self.results(&old, &new, c)
+        };
+        let mut out = vec![];
+        self.write_back(old_args, &new[kept..], c, span, &mut out);
+        self.f.blocks[nb].insts = out;
+        args.extend_from_slice(&self.f.vals[t.args]);
+        let args = self.f.vals.extend(args);
+        self.f.blocks[nb].term = Term::Jump(Target { block: t.block, args });
+        Target { block: nb, args: List::EMPTY }
+    }
+}
+
+pub fn apply(f: &mut Function, id: FuncId, changes: &[Option<Change>]) -> bool {
+    let affected = |c: Callee| matches!(c, Callee::Func(g) if changes[g.0 as usize].is_some());
+    let own = changes[id.0 as usize].as_ref();
+    let calls = f.blocks.iter().any(|b| {
+        matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if affected(callee)) || b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(c, _) if affected(c)))
+    });
+    if own.is_none() && !calls {
+        return false;
+    }
+    let mut e = Edit { f, repl: FxHashMap::default(), front: vec![] };
+    if calls {
+        e.sites(changes);
+    }
+    if let Some(c) = own {
+        e.own(c);
+    }
+    let Edit { f, repl, mut front } = e;
+    front.append(&mut f.blocks[Function::ENTRY].insts);
+    f.blocks[Function::ENTRY].insts = front;
+    if !repl.is_empty() {
+        let find = |mut v: Value| {
+            while let Some(n) = repl.get(&v) {
+                v = *n;
+            }
+            v
+        };
+        for b in f.blocks.ids() {
+            for k in 0..f.blocks[b].insts.len() {
+                let i = f.blocks[b].insts[k];
+                f.map_operands(i, find);
+            }
+            f.map_term_operands(b, find);
+        }
+    }
+    true
+}
+
+impl Change {
+    pub fn sig(&self) -> &Sig {
+        &self.sig
+    }
+}

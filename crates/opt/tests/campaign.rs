@@ -33,6 +33,16 @@ fn generated_kernels_survive_the_optimizer() {
 }
 
 #[test]
+fn generated_kernels_survive_the_optimizer() {
+    let c = Campaign::kernels(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
+    c.expect_clean(&|c| {
+        check_transform(c, &|m| {
+            optimize(m, &Opts { verify: true, ..Opts::from_env() });
+        })
+    });
+}
+
+#[test]
 fn generated_programs_survive_the_loop_passes() {
     let c = programs(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
     c.expect_clean(&|c| check_transform(c, &loops_only));

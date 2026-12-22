@@ -102,10 +102,10 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                         Inst::Check(_, c) => must && trap_ok && code.is_none_or(|x| x == c),
                         Inst::Ck(..) => must && trap_ok && code.is_none_or(|x| x == TrapCode::Overflow),
                         Inst::Assume(_) | Inst::Valid(..) => must && ub_ok,
-                        Inst::Load(_, _, _, mem) if !mem.has(Mem::VOLATILE) => {
+                        Inst::Load(ty, _, _, mem) if !mem.has(Mem::VOLATILE) => {
                             let Effect::Access([Some(a), _]) = effect_of(f, &op) else { unreachable!() };
                             let loc = alias.loc(&mut s, &a);
-                            (mem.has(Mem::DEREF) || must && ub_ok || alias.dereferenceable(f, &loc)) && (loc.frozen || {
+                            (must && ub_ok || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc))) && (loc.frozen || {
                                 let w = writes.get_or_insert_with(|| collect_writes(&mut s, alias, l));
                                 w.as_ref().is_some_and(|w| unwritten(f, alias, w, &loc))
                             })
@@ -371,7 +371,7 @@ impl Flow {
             }
             poisoned |= matches!(f.blocks[b].term, Term::Invoke { .. }) || n.loops.of[b] != l;
         }
-        if !guaranteed && !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF) {
+        if !guaranteed && (c.ty.scalar() == Type::B1 || !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF)) {
             return None;
         }
         for &(b, k, e) in &c.events {

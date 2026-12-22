@@ -1,9 +1,22 @@
-use crate::pm::{Change, ModCx, Pass};
+use crate::pm::{Body, Change, ModCx, Pass};
 use dream_base::{BitSet, List};
 use dream_ir::cfg::reverse_postorder;
 use dream_ir::*;
 
 pub const DCE: Pass = Pass { name: "dce", run: |b| eliminate(&mut b.f, b.cx) };
+
+pub const DROP_FACTS: Pass = Pass { name: "drop-facts", run: drop_facts };
+
+fn drop_facts(b: &mut Body) -> Change {
+    let mut changed = false;
+    let Function { blocks, insts, .. } = &mut b.f;
+    for bd in blocks.iter_mut() {
+        let n = bd.insts.len();
+        bd.insts.retain(|i| !matches!(insts[*i].op, Inst::Assume(_) | Inst::Valid(..)));
+        changed |= bd.insts.len() != n;
+    }
+    Change::insts(changed)
+}
 
 pub fn removable_call(cx: &ModCx, op: &Inst) -> bool {
     matches!(op, Inst::Call(Callee::Func(g), _) if cx.summary(*g).removable)

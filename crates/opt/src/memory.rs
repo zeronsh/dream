@@ -453,7 +453,7 @@ impl Memory<'_> {
                 continue;
             }
             let Inst::Load(ty, ptr, off, mem) = self.f.insts[i].op else { unreachable!() };
-            if !early && !mem.has(Mem::DEREF) && !self.ptrs.dereferenceable(self.f, ptr, off as i64, ty.bytes() as u64) {
+            if !early && (ty.scalar() == Type::B1 || !mem.has(Mem::DEREF) && !self.ptrs.dereferenceable(self.f, ptr, off as i64, ty.bytes() as u64)) {
                 continue;
             }
             let lacking: Vec<Block> = preds.iter().copied().filter(|p| !self.available_out(*p, l)).collect();
