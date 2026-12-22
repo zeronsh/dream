@@ -386,3 +386,31 @@ fn a_test_that_fails_and_then_panics_shows_both() {
         assert!(!run.status.success() && shown.matches("expected n == 4").count() == 2 && shown.contains("the end") && shown.contains("0 passed, 1 failed"), "{mode}: {shown}");
     }
 }
+
+#[test]
+fn a_file_of_a_program_is_looked_at_as_a_part_of_it() {
+    let dir = fresh("part");
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("src/main.dream", "use shapes.square.Square\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Square { side: 4 }.area()}\")\n}\n");
+    write("src/shapes/square.dream", "pub struct Square { pub side: i64 }\n");
+    write("src/shapes/area.dream", "use shapes.square.Square\n\nimpl Square {\n    pub fn area(self) -> i64 { self.side * self.side }\n}\n\ntest \"area\" { assert Square { side: 3 }.area() == 9 }\n");
+    let tested = dream(&dir, &["test", "src/shapes/area.dream"]);
+    assert!(tested.status.success() && String::from_utf8_lossy(&tested.stderr).contains("1 passed, 0 failed"), "{}", String::from_utf8_lossy(&tested.stderr));
+    succeeds(&dir, &["check", "src/shapes/area.dream"]);
+    succeeds(&dir.join("src/shapes"), &["check", "area.dream"]);
+    succeeds(&dir.join("src/shapes"), &["check", "../shapes/area.dream"]);
+    write("src/shapes/alone.dream", "use helper.two\n\nfn main()\n    needs Out\n{\n    Out.println(\"{two()}\")\n}\n");
+    write("src/shapes/helper.dream", "pub fn two() -> i64 { 2 }\n");
+    assert_eq!(succeeds(&dir, &["run", "src/shapes/alone.dream"]), "2\n");
+
+    let missing = dream(&dir, &["check"]);
+    let shown = String::from_utf8_lossy(&missing.stderr);
+    assert!(!missing.status.success() && shown.contains("E0112") && shown.contains("add `use shapes.area`"), "{shown}");
+    let fixed = dream(&dir, &["fix"]);
+    assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
+    assert_eq!(succeeds(&dir, &["run"]), "16\n");
+}

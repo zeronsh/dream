@@ -267,20 +267,43 @@ impl<'a> Cx<'a> {
             let shown: Vec<String> = paths.iter().take(4).map(|p| format!("`use {p}`")).collect();
             return if paths.is_empty() { Err(d) } else { Ok(d.note(format!("bring it into scope with {}", shown.join(" or ")))) };
         };
-        let d = d.note(format!("bring it into scope with `use {path}`"));
-        let Some(file) = self.sm.file_of(d.span.lo).filter(|_| !d.span.is_made()).map(|f| self.sm.file(f)) else { return Ok(d) };
+        Ok(self.with_use(d.note(format!("bring it into scope with `use {path}`")), path))
+    }
+    pub fn with_use(&self, d: Diag, path: &str) -> Diag {
+        let Some(file) = self.sm.file_of(d.span.lo).filter(|_| !d.span.is_made()).map(|f| self.sm.file(f)) else { return d };
         let mut rest = file.text.trim_start();
         while let Some(comment) = rest.strip_prefix("//") {
             rest = comment.split_once('\n').map_or("", |c| c.1).trim_start();
         }
         let at = file.base + (file.text.len() - rest.len()) as u32;
         let is_use = rest.starts_with("use ") || rest.starts_with("pub use ");
-        Ok(d.insert_before(Span::new(at, at + 1), format!("use {path}\n{}", if is_use { "" } else { "\n" })))
+        d.insert_before(Span::new(at, at + 1), format!("use {path}\n{}", if is_use { "" } else { "\n" }))
+    }
+    pub fn unread_module_with(&self, ty: DefId, name: Symbol) -> Option<String> {
+        let home = self.sm.file(self.sm.file_of(self.p.defs[ty].span.lo)?);
+        let root = home.path.ancestors().nth(home.module.split('.').count())?;
+        let ty = self.p.defs[ty].name;
+        let is_read = |module: &str| self.modules.contains_key(&Symbol::intern(module));
+        dream_base::package::modules_below(root).find(|(module, path)| {
+            !is_read(module) && std::fs::read_to_string(path).is_ok_and(|text| has_method(&text, ty.as_str(), name.as_str()))
+        }).map(|(module, _)| module)
     }
     pub fn show(&self, t: Ty) -> String {
         self.p.ty_str(t)
     }
 }
+
+fn has_method(text: &str, ty: &str, name: &str) -> bool {
+    let words = |line: &str| line.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let mut is_inside = false;
+    text.lines().any(|line| {
+        if !line.starts_with([' ', '\t', '}', '{']) && !line.is_empty() {
+            is_inside = line.starts_with("impl") && words(line).iter().any(|w| w == ty);
+        }
+        is_inside && words(line).windows(2).any(|w| w[0] == "fn" && w[1] == name)
+    })
+}
+
 impl Names {
     pub fn has(&self, ns: u8) -> bool {
         ns & TY != 0 && self.ty.is_some() || ns & VAL != 0 && self.val.is_some() || ns & MODULE != 0 && self.module.is_some() || ns & VARIANT != 0 && self.variant.0.is_some()

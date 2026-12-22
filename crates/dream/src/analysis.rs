@@ -49,13 +49,17 @@ pub fn program_around(file: &Path, text: &str) -> Option<PathBuf> {
     file.parent()?.ancestors().map(|d| d.join(MAIN)).find(|m| m.is_file())
 }
 
+pub fn module_name(modules_root: &Path, file: &Path) -> String {
+    let inside = file.strip_prefix(modules_root).unwrap_or(file).with_extension("");
+    inside.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join(".")
+}
+
 fn root_files(files: &[PathBuf], main: Option<PathBuf>, project: &Project) -> Vec<(PathBuf, String)> {
     let module = |file: &Path| {
         if project.std.is_some() {
             return format!("std.{}", file.file_stem().unwrap_or_default().display());
         }
-        let inside = file.strip_prefix(&project.modules_root).unwrap_or(file).with_extension("");
-        inside.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join(".")
+        module_name(&project.modules_root, file)
     };
     let others = files.iter().filter(|f| Some(*f) != main.as_ref());
     main.iter().chain(others).map(|f| (f.clone(), module(f))).collect()

@@ -322,6 +322,14 @@ impl<'a> Fcx<'a> {
                 _ => d,
             });
         }
+        if word.is_none()
+            && let Some((o, _)) = t.as_adt()
+            && !self.cx.in_std(o)
+            && let Some(module) = self.cx.unread_module_with(o, name.sym)
+        {
+            let d = d.note(format!("it is in the module `{module}`, which nothing uses yet: add `use {module}`"));
+            return self.diags.push(self.cx.with_use(d, &module));
+        }
         self.diags.push(match word {
             Some(w) => {
                 let d = foreign_word(d, w);

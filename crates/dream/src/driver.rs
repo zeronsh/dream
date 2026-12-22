@@ -1,3 +1,4 @@
+use crate::analysis::{module_name, program_around};
 use crate::damage::Damage;
 use crate::cli::{Cache, Command, Emit, Engine, Options};
 use crate::library::Library;
@@ -12,7 +13,7 @@ use dream_prove::ledger::Ledger;
 use dream_store::{Kind, Store};
 use dream_thir::DefId;
 use std::mem::ManuallyDrop;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
@@ -44,7 +45,22 @@ impl Project {
             return Err(format!("{} does not exist", file.display()));
         }
         let modules_root = file.parent().unwrap_or(Path::new("")).to_owned();
-        Project::around(&modules_root, &file)
+        let project = Project::around(&modules_root, &file)?;
+        Ok(if project.std.is_some() { project } else { project.in_its_program() })
+    }
+    fn in_its_program(self) -> Project {
+        let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+        let around = |file: &Path| {
+            let modules_root = program_around(file, &text)?.parent()?.to_owned();
+            let module = module_name(&modules_root, file);
+            Some((modules_root, module))
+        };
+        let within = |p: &Path| p.components().all(|c| c != Component::ParentDir);
+        let found = Some(&self.file).filter(|f| within(f)).and_then(|f| around(f)).or_else(|| around(&self.file.canonicalize().ok()?));
+        match found {
+            Some((modules_root, module)) => Project { directory: package_of(&modules_root).to_owned(), modules_root, module, ..self },
+            None => self,
+        }
     }
     pub fn around(modules_root: &Path, file: &Path) -> Result<Project, String> {
         let (file, modules_root) = (crate::modules::proven_by(file).unwrap_or_else(|| file.to_owned()), modules_root.to_owned());

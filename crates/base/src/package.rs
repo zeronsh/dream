@@ -68,6 +68,20 @@ fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
     Ok(names)
 }
 
+pub fn modules_below(root: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    const MOST_FOLDERS: usize = 200;
+    let mut folders = vec![(String::new(), root.to_owned())];
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let (prefix, folder) = folders.get(at).filter(|_| at < MOST_FOLDERS)?.clone();
+        at += 1;
+        let names = listed(&folder).unwrap_or_default();
+        folders.extend(names.iter().filter_map(|n| n.strip_suffix('/')).map(|n| (format!("{prefix}{n}."), folder.join(n))));
+        let files = names.into_iter().filter(|n| !n.contains(".proof.")).filter_map(|n| Some((n.strip_suffix(".dream")?.to_owned(), n)));
+        Some(files.map(|(stem, n)| (format!("{prefix}{stem}"), folder.join(n))).collect::<Vec<_>>())
+    }).flatten()
+}
+
 #[derive(Clone)]
 enum Content {
     Bytes(Arc<[u8]>),
