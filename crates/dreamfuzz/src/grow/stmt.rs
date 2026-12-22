@@ -523,7 +523,7 @@ impl Grow {
     }
 
     pub fn defer(&mut self) -> Option<Stmt> {
-        if self.f.yields.is_some() || self.f.lambdas > 0 {
+        if self.f.yields.is_some() {
             return None;
         }
         let inside = if self.f.effects.out && self.d.chance(60) {
@@ -537,8 +537,9 @@ impl Grow {
         };
         let e = unit(Kind::Block(Block { stmts: vec![inside], tail: None }));
         let uses = Uses::of(&e);
-        for l in uses.named.iter().filter(|l| !uses.changed.contains(l)) {
-            self.hold_frozen(*l);
+        let locals = self.f.locals.len();
+        for l in self.origins_of(&uses).into_iter().filter(|l| *l < locals && !uses.changed.contains(l)) {
+            self.hold_frozen(l);
         }
         for l in &uses.changed {
             self.changed(*l);
@@ -548,7 +549,7 @@ impl Grow {
     }
 
     pub fn provide(&mut self, d: usize) -> Option<Stmt> {
-        if self.f.yields.is_some() || self.f.lambdas > 0 {
+        if self.f.yields.is_some() {
             return None;
         }
         let ready: Vec<usize> = (0..self.p.handlers.len()).filter(|h| self.allowed(&self.handler_effects[*h])).collect();

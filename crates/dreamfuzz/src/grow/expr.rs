@@ -276,7 +276,7 @@ impl Grow {
                 let tys: Vec<(Ty, bool)> = fields.iter().map(|f| (f.ty.substitute(args), f.default.is_some())).collect();
                 let copies = self.p.copies(ty);
                 let base = if copies && self.d.chance(15) { let all = self.paths(false, &|t| t == ty); self.d.maybe(&all) } else { None };
-                let mut given_fields = vec![];
+                let (mut given_fields, mut held) = (vec![], vec![]);
                 let backwards = args.is_empty() && self.d.chance(20);
                 for k in 0..tys.len() {
                     let i = if backwards { tys.len() - 1 - k } else { k };
@@ -284,8 +284,9 @@ impl Grow {
                     if (*default || base.is_some()) && self.d.chance(50) {
                         continue;
                     }
-                    given_fields.push((i, self.own(t, given, d)));
+                    given_fields.push((i, self.own_beside(&mut held, t, given, d)));
                 }
+                self.thaw(held);
                 let (fields, mut values): (Vec<usize>, Vec<Expr>) = given_fields.into_iter().unzip();
                 self.in_order(&mut values, true);
                 let given_fields: Vec<(usize, Expr)> = fields.into_iter().zip(values).collect();
@@ -687,8 +688,26 @@ impl Grow {
             }
         }
     }
+    fn own_beside(&mut self, held: &mut Vec<usize>, ty: &Ty, demand: bool, d: usize) -> Expr {
+        let e = self.own(ty, demand, d);
+        if self.p.views(ty) {
+            self.freeze(self.origins(&e), held);
+        }
+        e
+    }
+    fn freeze(&mut self, origins: Vec<usize>, held: &mut Vec<usize>) {
+        let kept: Vec<usize> = origins.into_iter().filter(|l| *l < self.f.locals.len()).collect();
+        kept.iter().for_each(|l| self.f.locals[*l].frozen += 1);
+        held.extend(kept);
+    }
+    fn thaw(&mut self, held: Vec<usize>) {
+        held.into_iter().for_each(|l| self.f.locals[l].frozen -= 1);
+    }
+
     fn made_parts(&mut self, tys: &[Ty], demand: bool, d: usize) -> Vec<Expr> {
-        let mut all: Vec<Expr> = tys.iter().map(|t| self.own(t, demand, d)).collect();
+        let mut held = vec![];
+        let mut all: Vec<Expr> = tys.iter().map(|t| self.own_beside(&mut held, t, demand, d)).collect();
+        self.thaw(held);
         self.in_order(&mut all, demand);
         all
     }
@@ -768,12 +787,10 @@ impl Grow {
                 (_, t) => Arg::Read(self.read_or_text(t, d)),
             });
             if let Some(a) = args.last().filter(|a| matches!(a, Arg::Lambda(_)) || self.p.views(ty)) {
-                let kept: Vec<usize> = self.origins_of(&Uses::of_arg(a)).into_iter().filter(|l| *l < self.f.locals.len()).collect();
-                kept.iter().for_each(|l| self.f.locals[*l].frozen += 1);
-                held.extend(kept);
+                self.freeze(self.origins_of(&Uses::of_arg(a)), &mut held);
             }
         }
-        held.into_iter().for_each(|l| self.f.locals[l].frozen -= 1);
+        self.thaw(held);
         args
     }
 
@@ -985,13 +1002,11 @@ impl Grow {
             if let Piece::Show(e, _) = &p
                 && self.p.views(&e.ty)
             {
-                let kept: Vec<usize> = self.origins(e).into_iter().filter(|l| *l < self.f.locals.len()).collect();
-                kept.iter().for_each(|l| self.f.locals[*l].frozen += 1);
-                held.extend(kept);
+                self.freeze(self.origins(e), &mut held);
             }
             all.push(p);
         }
-        held.into_iter().for_each(|l| self.f.locals[l].frozen -= 1);
+        self.thaw(held);
         let mut shown: Vec<Expr> = all.iter().filter_map(|p| if let Piece::Show(e, _) = p { Some(e.clone()) } else { None }).collect();
         self.in_order(&mut shown, false);
         let mut shown = shown.into_iter();

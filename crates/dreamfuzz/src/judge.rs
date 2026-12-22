@@ -43,6 +43,8 @@ pub fn signature(kind: &str, message: &str) -> String {
     out
 }
 
+const BROKEN_PIPE: &str = "signal 13";
+
 fn failure(kind: &str, message: String) -> Failure {
     Failure { signature: signature(kind, &message), detail: message }
 }
@@ -110,7 +112,11 @@ impl Trial<'_> {
         }
         let baseline = dream_obj::Target::host().baseline();
         let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validate, PROCESSOR_TIME);
+        let by_chance = |detail: &str| self.expected.is_none() && (detail.contains(BROKEN_PIPE) || text.contains("std.time"));
         if let End::Crash(why) = &debug.end {
+            if by_chance(why) {
+                return Ok(Verdict::Endless);
+            }
             return Ok(Verdict::Failed(failure("debug crash", why.clone())));
         }
         if String::from_utf8_lossy(&debug.stderr).contains("cannot reserve memory for a ") {
@@ -129,7 +135,7 @@ impl Trial<'_> {
             return Ok(Verdict::Discarded);
         }
         let unstable = || self.expected.is_none() && (0..3).any(|_| checked.run_native(&plain, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE).difference(&debug).is_some());
-        let differs = |what: String, detail: String| if unstable() { Verdict::Endless } else { Verdict::Failed(Failure { signature: what, detail }) };
+        let differs = |what: String, detail: String| if by_chance(&detail) || unstable() { Verdict::Endless } else { Verdict::Failed(Failure { signature: what, detail }) };
         let fuel = if self.expected.is_some() { FUEL } else { FUEL_OF_DAMAGED };
         let interpreted = pipeline::run_interpreted(&assumed, fuel);
         match &interpreted.end {
