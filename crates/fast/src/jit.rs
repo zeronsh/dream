@@ -25,7 +25,7 @@ const TIMER_CREATE: i64 = 222;
 const TIMER_SETTIME: i64 = 223;
 const TIMER_DELETE: i64 = 226;
 const GETTID: i64 = 186;
-const THREAD_CPU_CLOCK: i64 = 3;
+const THREAD_USER_TIME_CLOCK: i64 = -3;
 const NOTIFY_THREAD: u32 = 4;
 const SIGILL: u64 = 4;
 const SIGALRM: i32 = 14;
@@ -266,7 +266,7 @@ impl Timer {
         let mut id = 0i32;
         let when = [0, 0, limit.as_secs(), limit.subsec_nanos().max(1) as u64];
         unsafe {
-            let r = system(TIMER_CREATE, [THREAD_CPU_CLOCK, event.as_ptr() as i64, &raw mut id as i64, 0, 0, 0]);
+            let r = system(TIMER_CREATE, [THREAD_USER_TIME_CLOCK, event.as_ptr() as i64, &raw mut id as i64, 0, 0, 0]);
             assert_eq!(r, 0, "cannot create a timer");
             let r = system(TIMER_SETTIME, [id as i64, 0, when.as_ptr() as i64, 0, 0, 0]);
             assert_eq!(r, 0, "cannot start a timer");
