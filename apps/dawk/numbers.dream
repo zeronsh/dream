@@ -99,7 +99,11 @@ pub fn put_number(mut out: Vec<u8>, x: f64, digits: usize)
 {
     let whole = x as i64
     if whole as f64 == x && whole != i64.MAX && whole != i64.MIN {
-        out.push_str("{whole}")
+        if whole >= 0 && whole < 10 {
+            out.push(b'0' + whole as u8)
+        } else {
+            out.push_str("{whole}")
+        }
         return
     }
     if !x.is_finite() {

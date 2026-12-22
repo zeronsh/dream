@@ -1224,8 +1224,9 @@ impl Machine {
         } else {
             0
         }
-        let from = first_letters(text, self.utf8, skipped).len
-        let until = from + first_letters(text[from..], self.utf8, taken).len
+        let wide = chars < text.len
+        let from = first_letters(text, wide, skipped).len
+        let until = from + first_letters(text[from..], wide, taken).len
         if view_of(c) is Some((whole, _)) {
             self.put(to, Piece { from: whole + from as u32, to: whole + until as u32 })
             return

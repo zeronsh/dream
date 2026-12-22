@@ -288,7 +288,8 @@ impl Fields {
                 self.complete = true
                 break
             }
-            let size = first_letters(text[self.scan..], utf8, 1).len
+            let is_wide = utf8 && text[self.scan] >= 0x80
+            let size = first_letters(text[self.scan..], is_wide, 1).len
             self.add(self.scan, self.scan + size)
             self.scan += size
         }
