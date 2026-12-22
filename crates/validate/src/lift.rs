@@ -97,6 +97,7 @@ pub struct Lifter<'a> {
     room: i64,
     incoming: i64,
     aligned_at: Option<(i64, i64)>,
+    strays: bool,
     deepest: i64,
     pub written: RegSet,
     called: FxHashSet<FuncId>,
@@ -131,6 +132,30 @@ impl Sites {
     pub fn syscall(&self, at: u32) -> Option<usize> {
         Sites::pick(at, &self.syscalls, &self.syscalls_at)
     }
+}
+
+fn strays(f: &Function) -> bool {
+    let outside = |mut p: Value, off: i32, bytes: u32| {
+        let mut at = off as i64;
+        loop {
+            match f.def_inst(p) {
+                Some(Inst::Addr { base, index, scale, disp }) if index.is_none() || f.as_iconst(index).is_some() => {
+                    at += disp as i64 + if index.is_none() { 0 } else { f.as_iconst(index).unwrap().wrapping_mul(scale as i64) };
+                    p = base;
+                }
+                Some(Inst::SlotAddr(s, o)) => {
+                    at += o as i64;
+                    return at < 0 || at + bytes as i64 > f.slots[s].size as i64;
+                }
+                _ => return false,
+            }
+        }
+    };
+    f.blocks.iter().flat_map(|b| &b.insts).any(|i| match f.insts[*i].op {
+        Inst::Load(ty, p, o, _) | Inst::MaskLoad(ty, _, p, o, _) => outside(p, o, ty.bytes()),
+        Inst::Store(v, p, o, _) | Inst::MaskStore(v, _, p, o, _) => outside(p, o, f.ty(v).bytes()),
+        _ => false,
+    })
 }
 
 pub fn lift(t: &Target, flow: &Flow, sites: &Sites, marks: &Marks) -> Res<Lifted> {
@@ -191,6 +216,7 @@ impl<'a> Lifter<'a> {
             room: 0,
             incoming: abi::args(&t.f.sig.params).stack as i64,
             aligned_at: None,
+            strays: strays(t.f),
             deepest: 0,
             written: RegSet::default(),
             called: FxHashSet::default(),
@@ -760,6 +786,12 @@ impl<'a> Lifter<'a> {
     }
 
     fn check_cell(&self, f: Frame, n: i64, write: bool) -> Res<()> {
+        match self.within_frame(f, n, write) {
+            Err(Stop::Bad(_)) if self.strays => unsupported(self.describe("an access outside of its slot, which must never run")),
+            r => r,
+        }
+    }
+    fn within_frame(&self, f: Frame, n: i64, write: bool) -> Res<()> {
         let sp = self.sp()?;
         let low = match (sp.aligned, f.aligned) {
             (true, false) => self.aligned_at.unwrap().0,

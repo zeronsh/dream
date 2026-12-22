@@ -557,6 +557,12 @@ fn vector_scalar() {
         }
     }
     let m = Mem::base(Reg::R12, 0);
+    for (n, o, p) in [("vpinsrb", vop::VPINSRB, "BYTE"), ("vpinsrw", vop::VPINSRW, "WORD"), ("vpinsrd", vop::VPINSRD, "DWORD"), ("vpinsrq", vop::VPINSRQ, "QWORD")] {
+        t.t(format!("{n} xmm9,xmm1,{p} PTR [r12],0x1"), |x| x.v3i(o, L::X, Reg::v(9), Reg::v(1), m, 1));
+    }
+    for (n, o, p) in [("vpextrb", vop::VPEXTRB_ST, "BYTE"), ("vpextrw", vop::VPEXTRW_ST, "WORD"), ("vpextrd", vop::VPEXTRD_ST, "DWORD"), ("vpextrq", vop::VPEXTRQ_ST, "QWORD")] {
+        t.t(format!("{n} {p} PTR [r12],xmm9,0x1"), |x| x.v_st_imm(o, L::X, m, Reg::v(9), 1));
+    }
     t.t("vmovd xmm1,DWORD PTR [r12]", |x| x.v2(vop::VMOVD, L::X, Reg::v(1), m));
     t.t("vmovq xmm1,QWORD PTR [r12]", |x| x.v2(vop::VMOVQ, L::X, Reg::v(1), m));
     t.t("vmovq xmm1,xmm12", |x| x.v2(vop::VMOVQ, L::X, Reg::v(1), Reg::v(12)));
@@ -733,6 +739,22 @@ fn relaxation_keeps_targets() {
                 assert_eq!(st as i64 + 4 + rel, place(i));
             }
         }
+    }
+}
+
+#[test]
+fn a_scalar_move_of_32_bytes_is_not_an_instruction() {
+    let mut a = Asm::new();
+    a.v_st(vop::VMOVQ_GPR_ST, L::X, Reg::RBP, Reg::v(5));
+    a.bmi3(vop::ANDN, Sz::Q, Reg::RAX, Reg::RCX, Reg::RDX);
+    a.bls(Bls::R, Sz::Q, Reg::RAX, Reg::RCX);
+    let mut at = 0;
+    while at < a.buf.len() {
+        let d = decode::decode(&a.buf, at as u32).unwrap();
+        let mut wide = a.buf.clone();
+        wide[at + 2] |= 4;
+        assert!(decode::decode(&wide, at as u32).is_err(), "{d}");
+        at = d.end() as usize;
     }
 }
 

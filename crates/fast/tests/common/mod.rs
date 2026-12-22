@@ -12,7 +12,7 @@ pub const BACKENDS: &[Execute<'static>] = &[&execute];
 
 pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
     let code: Vec<_> = m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect();
-    Machine { m, code: &code, helpers: &dream_fast::helpers(), expand: None }.check_all(report, BACKEND)
+    Machine { m, code: &code, helpers: &dream_fast::helpers(), expand: Some(&dream_fast::expand) }.check_all(report, BACKEND)
 }
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {

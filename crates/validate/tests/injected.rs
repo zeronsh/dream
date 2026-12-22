@@ -264,7 +264,7 @@ fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
     let mut r = Rng::new(c.mem.iter().fold(m.bodies.len() as u64, |h, b| h.wrapping_mul(0x100_0000_01b3) ^ *b as u64));
     for (id, body) in m.bodies.iter_enumerated() {
         let (Some(body), Some(right)) = (body, &code[id.0 as usize]) else { continue };
-        let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { None };
+        let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { dream_fast::expand(body) };
         let f = source(body, expanded.as_ref());
         let judged = |code: &Code, seen: &dyn Fn(&Target) -> Verdict| seen(&Target { m, id, f, code, clobbers: &clobbers, helpers: &helpers });
         let Ok(all) = disassemble(&right.bytes) else { continue };

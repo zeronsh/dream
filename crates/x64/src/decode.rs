@@ -576,6 +576,9 @@ impl Decoder<'_> {
             return self.byte_imm(d);
         }
         if narrow == vop::BLS {
+            if l != L::X {
+                return self.bad("unknown instruction");
+            }
             let sz = if wide { Sz::Q } else { Sz::D };
             let kind = match reg & 7 {
                 1 => Bls::R,
@@ -641,7 +644,16 @@ const EVEX: [Vop; 19] = [
     vop::VPOPCNTQ,
     vop::VPTERNLOGD,
 ];
-const G: i8 = -1;
+const G: i8 = i8::MIN;
+
+fn only_128(o: Vop) -> bool {
+    use vop::*;
+    matches!(
+        o,
+        VMOVD | VMOVD_ST | VMOVQ_GPR | VMOVQ_GPR_ST | VMOVQ | VMOVQ_ST | VMOVHLPS | VMOVLHPS | VMOVLPD | VMOVHPD | VMOVLPD_ST | VMOVHPD_ST | VINSERTPS | VEXTRACTPS_ST | VPINSRB | VPINSRW | VPINSRD | VPINSRQ
+            | VPEXTRB_ST | VPEXTRW_ST | VPEXTRD_ST | VPEXTRQ_ST | VPHMINPOSUW | ANDN | PDEP | PEXT | MULX | BZHI | BEXTR | SHLX | SARX | SHRX | RORX
+    )
+}
 
 fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
     use Order::*;
@@ -649,12 +661,15 @@ fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
     let f = 16 << l as i8;
     let x = l == L::X;
     o.name()?;
+    if !x && only_128(o) {
+        return None;
+    }
     Some(match o {
         VMOVUPS | VMOVUPD | VMOVAPS | VMOVAPD | VMOVDQU | VMOVDQA | VSQRTPS | VSQRTPD | VRSQRTPS | VRCPPS | VPABSB | VPABSW | VPABSD | VPTEST | VTESTPS | VTESTPD
         | VCVTDQ2PS | VCVTTPS2DQ | VCVTPS2DQ | VMOVSHDUP | VMOVSLDUP | VPSHUFD | VPSHUFHW | VPSHUFLW | VPERMILPS | VPERMILPD | VROUNDPS | VROUNDPD | VPERMQ | VPERMPD => {
             (RegRm, [f, 0, f])
         }
-        VPHMINPOSUW if x => (RegRm, [f, 0, f]),
+        VPHMINPOSUW => (RegRm, [f, 0, f]),
         VMOVUPS_ST | VMOVUPD_ST | VMOVAPS_ST | VMOVAPD_ST | VMOVDQU_ST | VMOVDQA_ST | VMOVNTPS_ST | VMOVNTDQ_ST => (RmReg, [f, 0, f]),
         VMOVDDUP => (RegRm, [f, 0, if x && mem { 8 } else { f }]),
         VMOVSS if mem => (RegRm, [16, 0, 4]),
@@ -710,7 +725,7 @@ fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
         ANDN | PDEP | PEXT | MULX => (RegVRm, [G, G, G]),
         BZHI | BEXTR | SHLX | SARX | SHRX => (RegRmV, [G, G, G]),
         RORX => (RegRm, [G, 0, G]),
-        VMOVSS_ST | VMOVSD_ST | VMOVHLPS | VMOVLHPS | VMOVLPD | VMOVHPD | VMOVLPD_ST | VMOVHPD_ST | VPHMINPOSUW | VBROADCASTSD | VBROADCASTF128 | VBROADCASTI128 | VINSERTF128
+        VMOVSS_ST | VMOVSD_ST | VMOVHLPS | VMOVLHPS | VMOVLPD | VMOVHPD | VMOVLPD_ST | VMOVHPD_ST | VBROADCASTSD | VBROADCASTF128 | VBROADCASTI128 | VINSERTF128
         | VINSERTI128 | VEXTRACTF128_ST | VEXTRACTI128_ST | VPMASKMOVD | VPMASKMOVQ | VMASKMOVPS | VMASKMOVPD | VPMASKMOVD_ST | VPMASKMOVQ_ST | VMASKMOVPS_ST | VMASKMOVPD_ST
         | VPERMD | VPERMPS | VPERM2F128 | VPERM2I128 | BLS => return None,
         _ if o.0 & 0x309 == 0x209 && o.0 & 0xff >= 0x99 => (RegVRm, [16, 16, if o.0 >> 12 != 0 { 8 } else { 4 }]),

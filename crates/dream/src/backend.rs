@@ -34,7 +34,7 @@ pub fn validate(module: &Module, engine: Engine, cpu: &Cpu, code: &[Option<Code>
     let expand = |f: &Function| dream_codegen::expand(f, cpu);
     let (name, expand): (_, Option<dream_validate::Expand>) = match engine {
         Engine::Optimizing => ("optimizing", Some(&expand)),
-        _ => ("fast", None),
+        _ => ("fast", Some(&dream_fast::expand)),
     };
     let machine = Machine { m: module, code, helpers: &dream_fast::helpers(), expand };
     let failures: Vec<String> = par_map(module.bodies.len(), 1, |i| machine.check(&report, name, FuncId(i as u32)).err()).into_iter().flatten().collect();

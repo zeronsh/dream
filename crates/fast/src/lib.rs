@@ -20,6 +20,10 @@ use std::sync::LazyLock;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
+pub fn expand(f: &Function) -> Option<Function> {
+    f.has_wide_or_masked().then(|| f.halved(true, &|_| false))
+}
+
 pub fn compile(m: &Module, id: FuncId, f: &Function) -> Code {
     compile_with::<x64::X64>(m, id, f)
 }
@@ -31,8 +35,8 @@ where
     if f.frame_never_fits() {
         return compile_with(m, id, &f.overflowing());
     }
-    if f.has_wide_or_masked() {
-        return compile(m, id, &f.halved(true, &|_| false));
+    if let Some(f) = expand(f) {
+        return compile(m, id, &f);
     }
     static EMPTY: LazyLock<(Module, Function)> = LazyLock::new(Default::default);
     let idle = M::idle().take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
