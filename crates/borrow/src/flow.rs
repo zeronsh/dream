@@ -221,12 +221,16 @@ impl Builder<'_> {
                 cx.contains[i] |= self.shape_of_all(&cx, args).generics();
             }
         }
-        for _ in 0..2 {
+        loop {
+            let before = cx.contains.clone();
             for b in &g.bounds {
                 let inside = self.shape_of_all(&cx, b.trait_.args).generics();
                 let owner = self.shape(&cx, b.ty).top;
                 let stores_items = self.has_types(b.trait_.def, 0);
                 bits(owner).for_each(|i| cx.contains[i] |= inside & !(1 << i) | (stores_items as u64) << i);
+            }
+            if cx.contains == before {
+                break;
             }
         }
         let iter = self.p.lang.items.get(&sym::ITER).copied();
