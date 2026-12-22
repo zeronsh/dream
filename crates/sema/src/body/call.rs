@@ -355,12 +355,13 @@ impl<'a> Fcx<'a> {
         let span = self.ast.exprs[g.value].span;
         let src = self.cx.sm.text(span);
         let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
+        let what = if name == sym::UNDERSCORE { "this parameter".to_string() } else { format!("parameter `{name}`") };
         let d = match (want, have) {
-            (Mode::Mut, _) => Diag::error("E0205", span, format!("parameter `{name}` is `mut`: write `mut {short}`")),
-            (Mode::Move, Mode::Mut) => Diag::error("E0205", span, format!("parameter `{name}` takes ownership: write `move {short}`")),
+            (Mode::Mut, _) => Diag::error("E0205", span, format!("{what} is `mut`: write `mut {short}`")),
+            (Mode::Move, Mode::Mut) => Diag::error("E0205", span, format!("{what} takes ownership: write `move {short}`")),
             (Mode::Move, _) => return,
-            (Mode::Read, Mode::Mut) => Diag::error("E0205", span, format!("parameter `{name}` is read-only: remove the `mut`")),
-            _ => Diag::error("E0205", span, format!("parameter `{name}` only borrows its argument: remove the `move`")),
+            (Mode::Read, Mode::Mut) => Diag::error("E0205", span, format!("{what} is read-only: remove the `mut`")),
+            _ => Diag::error("E0205", span, format!("{what} only borrows its argument: remove the `move`")),
         };
         self.diags.push(d);
     }

@@ -72,3 +72,262 @@ fn programs_and_examples() {
         }
     }
 }
+
+fn accept(cases: &[&str]) {
+    let modules: Vec<(String, &str)> = cases.iter().enumerate().map(|(i, c)| (format!("case{i}"), *c)).collect();
+    let mut all = vec![("main", "fn main() {}")];
+    all.extend(modules.iter().map(|(n, t)| (&n[..], *t)));
+    run(&all, Options::default()).ok();
+}
+
+#[track_caller]
+fn reject(cases: &[(&str, &[(&str, u32, &str)])]) {
+    let modules: Vec<(String, &str)> = cases.iter().enumerate().map(|(i, c)| (format!("case{i}"), c.0)).collect();
+    let mut all = vec![("main", "fn main() {}")];
+    all.extend(modules.iter().map(|(n, t)| (&n[..], *t)));
+    let c = run(&all, Options::default());
+    let mut wrong = String::new();
+    for (i, (text, want)) in cases.iter().enumerate() {
+        let mine: Vec<&Diag> = c.diags.iter().filter(|d| c.sm.loc(d.span.lo).is_some_and(|l| l.file.module == format!("case{i}"))).collect();
+        let same = mine.len() == want.len() && mine.iter().zip(*want).all(|(d, w)| d.code == w.0 && c.sm.loc(d.span.lo).unwrap().line == w.1 && d.render(&c.sm, false).contains(w.2));
+        if !same {
+            wrong += &format!("--- expected {want:?} for\n{}\n+++ found\n{}\n", text.trim(), mine.iter().map(|d| d.render(&c.sm, false)).collect::<String>());
+        }
+    }
+    let lost: Vec<Diag> = c.diags.iter().filter(|d| !c.sm.loc(d.span.lo).is_some_and(|l| l.file.module.starts_with("case"))).cloned().collect();
+    assert!(wrong.is_empty() && lost.is_empty(), "{wrong}{}", render(&lost, &c.sm));
+}
+
+#[test]
+fn accepts_enums_and_patterns() {
+    accept(&[
+        "enum Shape { Circle { r: f64 }\n Square(f64)\n Empty }
+fn area(s: Shape) -> f64 { match s { Circle { r } => r * r, Square(a) => a * a, Empty => 0 } }
+fn pick(n: i32) -> Shape { if n == 0 { return Empty }\n if n < 0 { Shape.Square(1) } else { Circle { r: 2.0 } } }",
+        "fn name(n: u8) -> str { match n { 0 => \"none\", 1 | 2 => \"few\", 3..=9 => \"some\", x if x % 2 == 0 => \"even\", _ => \"odd\" } }",
+        "struct P { x: i32\n y: i32 }
+fn f(p: P) -> i32 { match p { P { x: 0, y } => y, P { x, .. } => x } }
+fn g(p: P) -> bool { p is P { x: 1, .. } && !(p is P { y: 2.., .. }) }",
+        "fn head(xs: [i32]) -> i32 { match xs { [] => 0, [x] => x, [first, ..rest] => first + rest.len as i32 } }
+fn ends(xs: [i32]) -> i32 { match xs { [a, .., b] => a + b, _ => 0 } }",
+        "enum Tree { Leaf\n Node(Box2) }\nstruct Box2 { items: Vec<Tree> }
+fn size(t: Tree) -> usize { match t { Leaf => 1, Node(b) => b.items.iter().map(|x| size(x)).sum() } }",
+        "fn pair(a: Option<i32>, b: Option<i32>) -> i32 { match (a, b) { (Some(x), Some(y)) => x + y, (Some(x), None) | (None, Some(x)) => x, (None, None) => 0 } }",
+        "fn b(x: bool, y: bool) -> i32 { match (x, y) { (true, _) => 1, (false, true) => 2, (false, false) => 3 } }",
+        "fn whole(o: Option<i32>) -> i32 { match o { n @ Some(3) => if n is Some(k) { k } else { 0 }, Some(x) => x, None => 1 } }",
+        "enum Color { Red\n Green }\nfn next(c: Color) -> Color { let n = match c { Red => Green\n Green => Red }\n n }",
+    ]);
+}
+
+#[test]
+fn accepts_generics_and_traits() {
+    accept(&[
+        "fn id<T>(x: T) -> T { x }\nfn two() -> (i32, str) { (id(1), id(\"a\")) }",
+        "struct Pair<A, B> { a: A\n b: B }
+impl<A, B> Pair<A, B> { fn swap(self) -> Pair<B, A> where A: Copy, B: Copy { Pair { a: self.b, b: self.a } } }
+fn f() -> str { let p = Pair { a: 1, b: \"x\" }\n p.swap().a }",
+        "trait Area { fn area(self) -> f64\n fn twice(self) -> f64 { self.area() * 2 } }
+struct Sq { s: f64 }\nimpl Area for Sq { fn area(self) -> f64 { self.s * self.s } }
+fn total<T: Area>(xs: [T]) -> f64 { var sum = 0.0\n for x in xs { sum += x.twice() }\n sum }
+fn use_it() -> f64 { total([Sq { s: 1 }, Sq { s: 2 }]) }",
+        "trait Shape: Named { fn sides(self) -> u32 }\ntrait Named { fn name(self) -> str }
+struct T3 {}\nimpl Named for T3 { fn name(self) -> str { \"t\" } }\nimpl Shape for T3 { fn sides(self) -> u32 { 3 } }
+fn describe<S: Shape>(s: S) -> usize { s.name().len + s.sides() as usize }\nfn f() -> usize { describe(T3 {}) }",
+        "trait Source { type Item\n fn get(self) -> Self.Item }
+struct One {}\nimpl Source for One { type Item = u16\n fn get(self) -> u16 { 1 } }
+fn take<S: Source>(s: S) -> S.Item { s.get() }\nfn f() -> u16 { take(One {}) + 1 }",
+        "fn sum<const N: usize>(xs: [i32; N]) -> i32 { var s = 0\n for i in 0..N { s += xs[i] }\n s }\nfn f() -> i32 { sum([1, 2, 3]) }",
+        "struct Grid<const W: usize, const H: usize> { cells: [[u8; W]; H] }
+impl<const W: usize, const H: usize> Grid<W, H> { fn new() -> Grid<W, H> { Grid { cells: [[0; W]; H] } }\n fn at(self, x: usize, y: usize) -> u8 { self.cells[y][x] } }
+fn f() -> u8 { let g: Grid<4, 3> = Grid.new()\n g.at(1, 2) }",
+        "trait Zero { fn zero() -> Self }\nimpl Zero for i32 { fn zero() -> i32 { 0 } }\nimpl Zero for f64 { fn zero() -> f64 { 0.0 } }
+fn make<T: Zero>() -> T { T.zero() }\nfn f() -> i32 { make() }\nfn g() -> f64 { Zero.zero() }\nfn h() -> i32 { make<i32>() }",
+        "trait Show { fn show(self) -> usize }\nimpl<T: Show> Show for [T] { fn show(self) -> usize { var n = 0\n for x in self { n += x.show() }\n n } }
+impl Show for u8 { fn show(self) -> usize { self as usize } }\nfn f() -> usize { [1u8, 2][..].show() }",
+        "fn largest<T: Ord>(xs: [T]) -> Option<view T> { if xs.len == 0 { return None }\n var at = 0\n for i in 1..xs.len { if xs[i] > xs[at] { at = i } }\n Some(xs[at]) }",
+        "type Table<T> = Vec<(str, T)>\nfn n(t: Table<i32>) -> usize { t.len }",
+        "struct Money { cents: i64 }\nimpl Add<Money> for Money { fn add(self, other: Money) -> Money { Money { cents: self.cents + other.cents } } }
+use std.traits.Add\nfn f() -> i64 { (Money { cents: 1 } + Money { cents: 2 }).cents }",
+    ]);
+}
+
+#[test]
+fn accepts_errors_and_services() {
+    accept(&[
+        "enum E { Bad { at: usize }\n Empty }
+fn f(s: str) -> u8 fails E { if s.len == 0 { fail Empty }\n if s[0] == b'x' { fail Bad { at: 0 } }\n s[0] }
+fn g(s: str) -> u8 fails E { f(s)? + 1 }\nfn h(s: str) -> u8 { f(s) else { 0 } }
+fn i(s: str) -> u8 { f(s) catch { Bad { at } => at as u8, Empty => 1 } }\nfn j(s: str) -> bool { try f(s) is Ok(_) }",
+        "enum A { X }\nenum B { Y }\nfn a() fails A { fail X }\nfn b() fails B { fail Y }
+fn both() fails A, B { a()?\n b()? }\nfn all() -> i32 { both() catch { X => { return 1 }, Y => { return 2 } }\n 0 }",
+        "enum Low { L }\nenum High { Wrapped(Low) }\nimpl From<Low> for High { fn from(move e: Low) -> High { Wrapped(e) } }\nuse std.traits.From
+fn low() -> i32 fails Low { fail L }\nfn high() -> i32 fails High { low()? }",
+        "service Log { fn line(text: str) }\nstruct Count { n: usize }
+impl Log for Count { fn line(mut self, text: str) { self.n += text.len } }
+fn work() needs Log { Log.line(\"a\") }\nfn run() { provide Log = Count { n: 0 }\n work() }",
+        "service Store<T> { fn put(x: T) }\nstruct Keep { into: mut Vec<i32> }
+impl Store<i32> for Keep { fn put(mut self, x: i32) needs Alloc { self.into.push(x) } }
+fn fill() needs Store<i32> { Store.put(1) }
+fn f() -> usize needs Alloc { var v: Vec<i32> = []\n { provide Store<i32> = Keep { into: mut v }\n fill() }\n v.len }",
+        "fn first(a: Option<Option<i32>>) -> Option<i32> { let x = a?\n let y = x?\n Some(y + 1) }",
+        "enum E { X }\nfn each<T>(xs: [T], f: fn(T)) { for x in xs { f(x) } }\nfn check(x: i32) fails E { if x == 0 { fail X } }
+fn all(xs: [i32]) fails E { each(xs, |x| check(x)?)? }",
+        "test \"asks\" { let v = \"12\".to_i32()?\n expect v == 12 }",
+    ]);
+}
+
+#[test]
+fn accepts_closures_and_iterators() {
+    accept(&[
+        "fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }\nfn f() -> i32 { let k = 2\n apply(|x| x * k, 3) + apply(double, 4) }\nfn double(x: i32) -> i32 { x * 2 }",
+        "fn times(n: i32, f: fn(i32)) { for i in 0..n { f(i) } }\nfn f() -> i32 { var s = 0\n times(3) |i| { s += i }\n s }",
+        "struct Button { action: move fn(i32) -> i32 }\nfn make(k: i32) -> Button needs Alloc { Button { action: move |x| x + k } }\nfn press(b: Button) -> i32 { (b.action)(1) }",
+        "fn upto(n: i32) -> Iter<i32> { var i = 0\n while i < n { yield i\n i += 1 } }\nfn f() -> i32 { upto(4).filter(|x| x % 2 == 0).map(|x| x * x).sum() }",
+        "fn f() -> bool { \"a,b\".split(',') is [a, b] && a == \"a\" && b != a }",
+        "fn f() -> i64 { var it = (0..3).iter()\n var s = 0\n while it.next() is Some(x) { s += x }\n s }",
+        "fn cat(a: Iter<i32>, b: Iter<i32>) -> Iter<i32> { for x in a { yield x }\n for x in b { yield x } }\nfn f() -> usize { cat([1].iter().map(|x| x), [2, 3].iter().map(|x| x + 1)).count() }",
+        "fn words(s: str) -> Vec<str> needs Alloc { s.split(' ').filter(|w| w.len > 0).collect() }",
+        "fn fold<A, B>(xs: [A], start: B, f: fn(move B, A) -> B) -> B { var acc = move start\n for x in xs { acc = f(move acc, x) }\n acc }\nfn f() -> i64 { fold([1, 2], 0, |a, b| a + b) }",
+        "fn go(f: once fn() -> i32) -> i32 { f() }\nfn f() -> i32 { go(|| 1) }",
+        "fn grow(mut xs: Vec<i32>) needs Alloc { for mut x in mut xs { x += 1 }\n xs.push(1) }",
+    ]);
+}
+
+#[test]
+fn accepts_contracts_and_laws() {
+    accept(&[
+        "fn get(xs: [i32], i: usize) -> i32 requires i < xs.len { xs[i] }
+fn inc(mut n: i32) requires n < 100 ensures n == old(n) + 1 { n += 1 }",
+        "fn find(xs: [i32], x: i32) -> Option<usize> ensures result is Some(i) implies xs[i] == x { var i = 0\n while i < xs.len invariant i <= xs.len decreases xs.len - i { if xs[i] == x { return Some(i) }\n i += 1 }\n None }",
+        "ghost fn sorted(xs: [i32]) -> bool { forall i in 1..xs.len: xs[i - 1] <= xs[i] }\nfn first(xs: [i32]) -> i32 requires xs.len > 0 && sorted(xs) { assert xs[0] <= xs[xs.len - 1]\n xs[0] }",
+        "fn add(a: i32, b: i32) -> i32 { a +% b }\nlaw assoc { any a: i32, b: i32, c: i32\n add(add(a, b), c) == add(a, add(b, c)) }\nlaw comm { any a: i32, b: i32\n add(a, b) == add(b, a) }",
+        "const N: usize = 4\nconst T: [u32; N] = comptime squares()\ncomptime fn squares() -> [u32; N] { var t = [0u32; N]\n for i in 0..N { t[i] = (i * i) as u32 }\n t }\nfn f(i: usize) -> u32 { T[i] + comptime N as u32 }",
+    ]);
+}
+
+#[test]
+fn accepts_text_and_literals() {
+    accept(&[
+        "fn f(x: f64, n: i32) -> String needs Alloc { \"{x:.2} {n:>5} {n:x} {n:?}\" }",
+        "fn f() needs Out { let n = 3\n Out.println(\"{n} {n + 1} {\"in\"}\") }",
+        "fn f() -> u8 { let x = 200\n let y: u8 = x\n y }\nfn g(x: u64) -> u64 { x << 3 | 1 }",
+        "fn f(b: u8) -> char { b as char }\nfn g(x: f64) -> i32 { x as i32 + 'a' as i32 }",
+        "fn f() -> f32 { let x = 1.5\n let y = 2\n x * y }",
+        "fn f(s: str) -> str { s[1..s.len - 1] }\nfn g(s: str) -> str { s[..2] }",
+    ]);
+}
+
+#[test]
+fn rejects_names() {
+    reject(&[
+        ("fn f() {}\nfn f() {}", &[("E0100", 2, "`f` is defined twice")]),
+        ("fn f(a: i32, a: i32) {}", &[("E0100", 1, "declared twice")]),
+        ("use std.nothing.X", &[("E0101", 1, "nothing")]),
+        ("use std.vec.Vek", &[("E0101", 1, "did you mean `Vec`")]),
+        ("fn f(x: Strin) {}", &[("E0110", 1, "did you mean `String`")]),
+        ("fn f() -> i32 { let count = 1\n coutn }", &[("E0111", 2, "did you mean `count`")]),
+        ("struct P { width: i32 }\nfn f(p: P) -> i32 { p.widht }", &[("E0112", 2, "did you mean `width`")]),
+        ("struct P { x: i32 }\nfn f(p: P) { p.go() }", &[("E0112", 2, "`P` has no")]),
+        ("enum E { A }\nfn f() -> E { E.B }", &[("E0112", 2, "`E`")]),
+        ("enum A { X }\nenum B { X }\nfn f() { let a = X }", &[("E0111", 3, "write `A.X` or `B.X`")]),
+    ]);
+}
+
+#[test]
+fn rejects_types() {
+    reject(&[
+        ("fn f() -> i32 { \"a\" }", &[("E0200", 1, "expected `i32`, found `str`")]),
+        ("fn f(x: i32) -> i64 { x }", &[("E0200", 1, "expected `i64`, found `i32`")]),
+        ("fn f() { let x: u8 = 300 }", &[("E0222", 1, "300")]),
+        ("fn f() -> i32 { if true { 1 } else { \"a\" } }", &[("E0200", 1, "`str`")]),
+        ("fn f() { let v = [] }", &[("E0201", 1, "")]),
+        ("struct P { x: i32\n y: i32 }\nfn f() -> P { P { x: 1 } }", &[("E0202", 3, "`y`")]),
+        ("struct P { x: i32 }\nfn f() -> P { P { x: 1, z: 2 } }", &[("E0112", 2, "`z`")]),
+        ("fn g(a: i32) {}\nfn f() { g() }", &[("E0203", 2, "takes 1 argument (a), found 0")]),
+        ("fn g(a: i32) {}\nfn f() { g(1, 2) }", &[("E0203", 2, "")]),
+        ("fn f() { let x = 1\n x() }", &[("E0204", 2, "not a function")]),
+        ("fn f(a: bool) -> bool { a + a }", &[("E0207", 1, "`bool`")]),
+        ("fn f() { f() = 2 }", &[("E0208", 1, "cannot be assigned")]),
+        ("struct P {}\nfn f(p: P) -> i32 { p as i32 }", &[("E0209", 2, "`P`")]),
+        ("fn f(x: Vec) {}", &[("E0216", 1, "`Vec`")]),
+        ("fn f(x: Vec<i32, i32>) {}", &[("E0216", 1, "`Vec`")]),
+        ("fn f() { for x in 3 {} }", &[("E0245", 1, "")]),
+        ("fn f() { break }", &[("E0244", 1, "")]),
+        ("fn f(o: Option<i32>) { let Some(x) = o else { 1 } }", &[("E0243", 1, "must leave")]),
+        ("fn f(o: Option<i32>) { let Some(x) = o }", &[("E0252", 1, "None")]),
+        ("fn f(x: i32) -> i32 { x as str }", &[("E0209", 1, "str")]),
+        ("fn f() { let a: [i32; 2] = [1, 2, 3] }", &[("E0200", 1, "")]),
+        ("fn f() -> i32 { let s = \"\"\n s.len }", &[("E0200", 2, "expected `i32`, found `usize`")]),
+    ]);
+}
+
+#[test]
+fn rejects_ownership_modes() {
+    reject(&[
+        ("struct V { x: Vec<i32> }\nfn eat(move v: V) {}\nfn f(move v: V) { eat(v) }", &[("E0205", 3, "write `move v`")]),
+        ("fn inc(mut n: i32) { n += 1 }\nfn f() { var n = 1\n inc(n) }", &[("E0205", 3, "write `mut n`")]),
+        ("fn read(n: i32) {}\nfn f() { var n = 1\n read(mut n) }", &[("E0205", 3, "read-only")]),
+        ("struct V { x: Vec<i32> }\nfn f(v: V) { let w = v }", &[("E0205", 2, "only borrowed")]),
+    ]);
+}
+
+#[test]
+fn rejects_traits_and_impls() {
+    reject(&[
+        ("trait T { fn a(self) }\nstruct S {}\nimpl T for S {}", &[("E0236", 3, "`a`")]),
+        ("trait T { fn a(self) }\nstruct S {}\nimpl T for S { fn a(self) {}\n fn b(self) {} }", &[("E0237", 4, "`b`")]),
+        ("trait T { fn a(self) }\nstruct S {}\nimpl T for S { fn a(self) {} }\nimpl T for S { fn a(self) {} }", &[("E0232", 4, "")]),
+        ("trait T { fn a(self) }\nstruct S {}\nfn g<X: T>(x: X) {}\nfn f() { g(S {}) }", &[("E0240", 4, "`S` does not implement `T`")]),
+        ("struct S {}\nfn f(a: S, b: S) -> bool { a == b }", &[("E0240", 2, "`Eq`")]),
+        ("struct S {}\nfn f(a: S) needs Out { Out.print(\"{a}\") }", &[("E0240", 2, "`Display`")]),
+        ("trait A { fn go(self) }\ntrait B { fn go(self) }\nstruct S {}\nimpl A for S { fn go(self) {} }\nimpl B for S { fn go(self) {} }\nfn f(s: S) { s.go() }", &[("E0241", 6, "`A` and `B`")]),
+        ("fn f(x: Vec<i32>) -> [Vec<i32>; 2] { [x; 2] }", &[("E0242", 1, "")]),
+    ]);
+}
+
+#[test]
+fn rejects_missing_cases() {
+    reject(&[
+        ("enum E { A\n B\n C }\nfn f(e: E) -> i32 { match e { A => 1 } }", &[("E0250", 4, "`B`")]),
+        ("fn f(o: Option<bool>) -> i32 { match o { Some(true) => 1, None => 2 } }", &[("E0250", 1, "`Some(false)`")]),
+        ("fn f(x: u8) -> i32 { match x { 0..=9 => 1, 11.. => 2 } }", &[("E0250", 1, "`10`")]),
+        ("fn f(x: [i32]) -> i32 { match x { [] => 1, [a] => a } }", &[("E0250", 1, "[_, _, ..]")]),
+        ("fn f(o: Option<i32>) -> i32 { match o { _ => 1, None => 2 } }", &[("W0250", 1, "")]),
+        ("fn f(o: (bool, bool)) -> i32 { match o { (true, _) => 1, (_, true) => 2 } }", &[("E0250", 1, "`(false, false)`")]),
+    ]);
+}
+
+#[test]
+fn rejects_effects() {
+    reject(&[
+        ("fn f() { Out.print(\"a\") }", &[("E0300", 1, "`Out`")]),
+        ("enum E { X }\nfn g() fails E { fail X }\nfn f() { g()? }", &[("E0301", 3, "`E`")]),
+        ("enum E { X }\nfn g() fails E { fail X }\nfn f() { g() }", &[("E0303", 3, "`E`")]),
+        ("enum E { X }\nfn g() -> i32 fails E { fail X }\nfn f() fails E { defer g()? }", &[("E0302", 3, "")]),
+        ("fn f(o: Option<i32>) -> i32 { o? }", &[("E0304", 1, "")]),
+        ("ghost fn g() -> bool { true }\nfn f() -> bool { g() }", &[("E0305", 2, "ghost")]),
+        ("comptime fn g() -> i32 { 1 }\nfn f() -> i32 { g() }", &[("E0305", 2, "only runs at compile time")]),
+        ("fn f(x: i32) -> i32 { comptime x + 1 }", &[("E0305", 1, "only known when the program runs")]),
+        ("struct S {}\nfn f() { provide Out = S {} }", &[("E0306", 2, "")]),
+    ]);
+}
+
+#[test]
+fn prints_thir() {
+    let c = run(
+        &[(
+            "main",
+            "struct P { x: i32\n y: i32 = 2 }\nenum E { Bad }\nfn sum<T: Copy>(xs: [T], f: fn(T) -> i32) -> i32 { var s = 0\n for x in xs { s += f(x) }\n s }\nfn get(p: P) -> i32 fails E { if p.x == 0 { fail Bad }\n p.x }\nfn main() needs Out { let p = P { x: 1 }\n let n = get(p) else { 7 }\n let k = sum([1, 2, 3], |v| v * n)\n Out.println(\"{k:>4}\") }",
+        )],
+        Options::default(),
+    )
+    .ok();
+    let want = std::fs::read_to_string(format!("{ROOT}/crates/sema/testdata/printed.thir")).unwrap_or_default();
+    let have = c.thir();
+    if std::env::var_os("DREAM_BLESS").is_some() {
+        std::fs::create_dir_all(format!("{ROOT}/crates/sema/testdata")).unwrap();
+        std::fs::write(format!("{ROOT}/crates/sema/testdata/printed.thir"), &have).unwrap();
+        return;
+    }
+    assert!(have == want, "{have}");
+}

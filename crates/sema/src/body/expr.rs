@@ -136,7 +136,7 @@ impl<'a> Fcx<'a> {
                 }
                 v
             }
-            E::Block { stmts, tail } => self.block(e, stmts, tail, want, span),
+            E::Block { stmts, tail } => self.block(e, stmts, tail, want, false, span),
             E::If { cond, then, els } => self.if_expr(cond, then, els, want, span),
             E::Match { scrut, mode, arms } => self.match_expr(scrut, mode, arms, want, span),
             E::Loop { label, body } => {
@@ -222,6 +222,10 @@ impl<'a> Fcx<'a> {
                 self.push(ExprKind::Comptime(v), t, span)
             }
             E::Quote(_) => {
+                if !self.cx.p.fns.get(&self.owner).is_some_and(|f| matches!(f.flavor, FnFlavor::Comptime | FnFlavor::Macro)) {
+                    self.diags.push(Diag::error("E0305", span, "`quote` can only be used in a `comptime fn` or a `macro`"));
+                }
+                self.quotes = true;
                 let t = self.cx.lang_adt(self.cx.lang.code, "Code", &[], span, &mut self.diags);
                 self.push(ExprKind::Error, t, span)
             }
@@ -690,7 +694,7 @@ impl<'a> Fcx<'a> {
         };
         if !ok {
             self.diags.push(Diag::error("E0209", span, format!("`{}` cannot be converted to `{}` with `as`", self.show(from), self.show(to))));
-            return self.push(ExprKind::Error, to, span);
+            return self.error(span);
         }
         self.push(ExprKind::Cast(v), to, span)
     }

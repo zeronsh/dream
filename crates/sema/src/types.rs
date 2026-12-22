@@ -217,6 +217,13 @@ impl Cx<'_> {
         match name.sym.as_str() {
             "int" => d.note("integers are written with their size, for example `i64` or `usize`"),
             "string" => d.note("use `str` for text and `String` for a growable buffer"),
+            "boolean" => d.note("write `bool`"),
+            "float" | "double" => d.note("write `f64`"),
+            "byte" => d.note("write `u8`"),
+            "void" => d.note("leave the result type out"),
+            "HashMap" | "Dict" => d.note("write `Map`"),
+            "List" | "Array" => d.note("write `Vec<T>` for a growable list, `[T]` for a view of one and `[T; N]` for a fixed size"),
+            s if s.len() <= 2 && s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) => d.note(format!("a type parameter is declared first: `fn name<{s}>` or `impl<{s}>`")),
             _ => did_you_mean(d, best.get()),
         }
     }

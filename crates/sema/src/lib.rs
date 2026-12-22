@@ -31,7 +31,29 @@ pub fn check(asts: &[Ast], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>
         hash_defs(&mut cx);
     }
     diags.sort_by_key(|d| (d.span, d.code));
-    (cx.p, diags)
+    (cx.p, once_per_file(diags, sm))
+}
+
+fn once_per_file(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
+    let mut first: dream_base::FxHashMap<(u32, String), (usize, u32)> = Default::default();
+    let mut out: Vec<Diag> = vec![];
+    for d in diags {
+        if d.code == "E0110" {
+            let file = sm.file_of(d.span.lo).map_or(u32::MAX, |f| f.0);
+            match first.entry((file, d.msg.clone())) {
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    e.get_mut().1 += 1;
+                    continue;
+                }
+                std::collections::hash_map::Entry::Vacant(e) => drop(e.insert((out.len(), 0))),
+            }
+        }
+        out.push(d);
+    }
+    for (i, more) in first.into_values().filter(|v| v.1 > 0) {
+        out[i].notes.push(if more == 1 { "it is used once more in this file".to_string() } else { format!("it is used {more} more times in this file") });
+    }
+    out
 }
 
 fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {

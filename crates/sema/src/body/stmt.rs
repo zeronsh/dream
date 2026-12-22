@@ -21,7 +21,7 @@ impl<'a> Fcx<'a> {
         matches!(self.ast.exprs[e].kind, E::If { .. } | E::Match { .. } | E::Block { .. } | E::Catch { .. } | E::Loop { .. })
     }
 
-    pub fn block(&mut self, e: ast::ExprId, stmts: List<ast::Stmt>, tail: ast::ExprId, want: Ty, span: Span) -> ExprId {
+    pub fn block(&mut self, e: ast::ExprId, stmts: List<ast::Stmt>, tail: ast::ExprId, want: Ty, exact: bool, span: Span) -> ExprId {
         let mark = self.undo.len();
         let services = self.services.len();
         let scope = self.scope;
@@ -40,6 +40,8 @@ impl<'a> Fcx<'a> {
         if tail.is_some() {
             if want != NO && self.s.infer.shallow(want) == Ty::UNIT {
                 end = self.discard(tail);
+            } else if exact {
+                end = self.expr_to(tail, want);
             } else {
                 end = self.expr(tail, want);
             }
@@ -260,7 +262,12 @@ impl<'a> Fcx<'a> {
             self.unbind(mark);
             out.push(Arm { pat, guard, body: ExprId::NONE });
         }
-        let ty = j.finish(self, &mut ids);
+        let mut ty = j.finish(self, &mut ids);
+        if let Some(v) = first
+            && ty == Ty::NEVER
+        {
+            ty = if want != NO && self.s.infer.shallow(want) == Ty::UNIT { Ty::UNIT } else { self.shallow_ty(v) };
+        }
         out.iter_mut().zip(&ids).for_each(|(a, b)| a.body = *b);
         self.give_ids(ids);
         (self.body.arms.extend(out), ty)
@@ -442,16 +449,12 @@ impl Join {
         if self.ty != NO && f.s.infer.shallow(self.ty) == Ty::UNIT {
             return f.discard(e);
         }
-        let v = f.expr(e, self.ty);
+        let v = if self.ty == NO { f.expr(e, NO) } else { f.arm_to(e, self.ty) };
         let t = f.shallow_ty(v);
-        if t == Ty::NEVER {
-            return v;
-        }
-        if self.ty == NO {
+        if self.ty == NO && t != Ty::NEVER {
             self.ty = t;
-            return v;
         }
-        f.coerce(v, self.ty)
+        v
     }
     pub fn finish(&mut self, f: &mut Fcx, ids: &mut [ExprId]) -> Ty {
         if ids.iter().all(|i| f.shallow_ty(*i) == Ty::NEVER) {

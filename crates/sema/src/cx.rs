@@ -172,7 +172,7 @@ impl Closest {
     pub fn offer(&mut self, s: Symbol) {
         let limit = (self.want.len() / 3).max(1);
         let d = edit_distance(self.want, s.as_str(), limit);
-        if d <= limit && s != sym::EMPTY && self.best.is_none_or(|(b, t)| d < b || d == b && s.as_str() < t.as_str()) {
+        if d <= limit && s != sym::EMPTY && s.as_str() != self.want && self.best.is_none_or(|(b, t)| d < b || d == b && s.as_str() < t.as_str()) {
             self.best = Some((d, s));
         }
     }

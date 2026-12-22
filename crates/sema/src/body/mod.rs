@@ -97,6 +97,7 @@ pub struct Fcx<'a> {
     missing: Vec<Ty>,
     no_fails: Ty,
     early: Option<usize>,
+    quotes: bool,
     spec: bool,
     in_defer: bool,
     borrows_tuple: bool,
@@ -150,6 +151,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         missing: vec![],
         no_fails: Ty::error_set(&[]),
         early: None,
+        quotes: false,
         spec: false,
         in_defer: false,
         borrows_tuple: false,
@@ -339,7 +341,8 @@ impl<'a> Fcx<'a> {
         self.body.value = ExprIdOpt(v);
         self.finish();
         let refs = self.references();
-        Checked { scratch: self.s, body: Some(Box::new(self.body)), diags: self.diags, refs, hidden: self.hidden }
+        let body = if self.quotes { None } else { Some(Box::new(self.body)) };
+        Checked { scratch: self.s, body, diags: self.diags, refs, hidden: self.hidden }
     }
 
     fn contract(&mut self, e: ast::ExprId) -> ExprId {
@@ -535,10 +538,20 @@ impl<'a> Fcx<'a> {
     }
 
     fn expr_to(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
-        let r = self.expr(e, ty);
+        let r = match self.ast.exprs[e] {
+            ast::Expr { kind: ast::ExprKind::Block { stmts, tail }, span } if tail.is_some() && ty != NO => self.block(e, stmts, tail, ty, true, span),
+            _ => self.expr(e, ty),
+        };
         self.coerce(r, ty)
     }
 
+    pub fn arm_to(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
+        let v = match self.ast.exprs[e] {
+            ast::Expr { kind: ast::ExprKind::Block { stmts, tail }, span } if tail.is_some() => self.block(e, stmts, tail, ty, true, span),
+            _ => self.expr(e, ty),
+        };
+        if self.shallow_ty(v) == Ty::NEVER { v } else { self.coerce(v, ty) }
+    }
     fn expr_as(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
         let r = self.expr(e, ty);
         self.read_as(r, ty)
