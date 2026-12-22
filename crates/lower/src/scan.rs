@@ -140,6 +140,24 @@ pub fn reads_ghosts(b: &Body, e: ExprId) -> bool {
     found
 }
 
+pub fn runs(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, called: &mut Vec<DefId>) -> bool {
+    let mut all = match b.exprs[e].kind {
+        ExprKind::Old(_) | ExprKind::Coerce(Coercion::ToGhost | Coercion::FromGhost, _) => false,
+        ExprKind::Quant { lo, .. } => lo.is_some(),
+        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) => match bodies.contract(def).filter(|b| b.value.0.is_some()) {
+            Some(_) if called.contains(&def) => true,
+            Some(of) => {
+                called.push(def);
+                runs(p, bodies, of, of.value.0, called)
+            }
+            None => false,
+        },
+        _ => true,
+    };
+    children(b, e, &mut |x| all = all && runs(p, bodies, b, x, called));
+    all
+}
+
 pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {
     loop {
         match b.exprs[e].kind {

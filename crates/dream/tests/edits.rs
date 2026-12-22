@@ -255,9 +255,14 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             }
             save(&dir, &now);
             let how = r.pick(modes);
-            let clean = build(&dir, how, "--no-cache", "clean");
+            let incremental = || build(&dir, how, "--cache=store", "program");
+            let (clean, first) = std::thread::scope(|s| {
+                let first = s.spawn(incremental);
+                (build(&dir, how, "--no-cache", "clean"), first.join().unwrap())
+            });
+            let mut first = Some(first);
             for again in 0..1 + r.below(2) {
-                let reused = build(&dir, how, "--cache=store", "program");
+                let reused = first.take().unwrap_or_else(incremental);
                 assert!(reused == clean, "{name}: case {seed}, step {step}, {how:?}, build {again} in {}\nincremental: {}\nclean: {}", dir.display(), reused.describe(), clean.describe());
                 quick.fetch_add((again == 0 && reused.quick) as usize, Ordering::Relaxed);
             }

@@ -366,6 +366,17 @@ impl<'a> Roles<'a> {
                 }
             }
         }
+        for i in 0..self.ast.tokens.len() {
+            if !matches!(self.ast.tokens[i].kind, TokenKind::KwRequires | TokenKind::KwEnsures) {
+                continue;
+            }
+            let rest = self.ast.tokens[i + 1..].iter().take_while(|t| !t.nl && t.kind != TokenKind::LBrace).count();
+            for at in i + 1..i + 1 + rest {
+                if self.ast.tokens[at - 1].kind != TokenKind::Dot {
+                    self.word_at(Some(at), &[sym::OLD, sym::RESULT], Class::Contract);
+                }
+            }
+        }
     }
 
     fn name_kinds(&mut self) {

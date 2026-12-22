@@ -1,0 +1,1108 @@
+use std.macros.{Code, MacroError, Parser, Token, TokenKind, Tokens}
+
+enum Role { Input, Up, Fold, Down, Run }
+
+struct Rule {
+    role: Role
+    name: Token
+    ty: Code
+    first: Code
+    next: Code
+    own: Vec<usize>
+    kid: Vec<usize>
+}
+
+struct Rules {
+    node: str
+    all: Vec<Rule>
+    inputs: Vec<usize>
+    ups: Vec<usize>
+    folds: Vec<usize>
+    downs: Vec<usize>
+    runs: Vec<usize>
+    own: Vec<usize>
+    kid: Vec<usize>
+    room: Vec<usize>
+    seen: Vec<usize>
+}
+
+comptime fn position(names: [str], name: str) -> usize {
+    for i in 0..names.len { if names[i] == name { return i } }
+    names.len
+}
+
+comptime fn starts_a_rule(t: Token) -> bool { t.is("up") || t.is("down") || t.is("run") }
+
+comptime fn names_of(text: Tokens) -> Vec<str> {
+    var names: Vec<str> = []
+    for i in 0..text.len {
+        if i + 1 < text.len &&
+            text[i + 1].is(":") &&
+            (i == 0 || text[i].nl || starts_a_rule(text[i - 1]))
+        {
+            names.push(text[i].text)
+        }
+    }
+    names
+}
+
+comptime fn rule(mut p: Parser, names: [str]) -> Rule
+    fails MacroError
+{
+    let Some(word) = p.peek() else { fail p.error("expected a rule") }
+    let ruled = starts_a_rule(word)
+    if ruled { let _ = p.next() }
+    let name = p.ident()?
+    p.expect(":")?
+    let ty = p.ty()?
+    var own: Vec<usize> = []
+    var kid: Vec<usize> = []
+    if !ruled {
+        return Rule {
+            role: Input,
+            name,
+            ty,
+            first: Code.empty(),
+            next: Code.empty(),
+            own: move own,
+            kid: move kid
+        }
+    }
+    p.expect("=")?
+    var parts: Vec<Code> = []
+    for _ in 0..2 {
+        let before = p.rest()
+        let _ = p.expr()?
+        let text = before[..before.len - p.rest().len]
+        parts.push(read(text, names, mut own, mut kid)?)
+        if !p.eat(",") { break }
+    }
+    let two = parts.len == 2
+    if two && word.is("down") || !two && (word.is("run") || kid.len > 0 && word.is("up")) {
+        let msg = if two {
+            "a `down` rule has one expression"
+        } else {
+            "a rule that goes over the kids has two expressions: the first value, and the next one after a kid"
+        }
+        fail MacroError { msg, span: name.span }
+    }
+    let role: Role = if word.is("down") {
+        Down
+    } else if word.is("run") {
+        Run
+    } else if two {
+        Fold
+    } else {
+        Up
+    }
+    if two { own.retain(|v| names[v] != name.text) }
+    let next = parts.pop().unwrap()
+    let first = parts.pop() else { Code.empty() }
+    Rule { role, name, ty, first, next, own: move own, kid: move kid }
+}
+
+comptime fn read(text: Tokens, names: [str], mut own: Vec<usize>, mut kid: Vec<usize>) -> Code
+    fails MacroError
+{
+    var out: Vec<Code> = []
+    var i = 0usize
+    while i < text.len {
+        let t = text[i]
+        if t.is("(") || t.is("[") || t.is("\{") {
+            let end = text.close(i)
+            let inner = read(text[i + 1..end], names, mut own, mut kid)?
+            out.push(if t.is("(") {
+                quote { ($inner) }
+            } else if t.is("[") {
+                quote { [$inner] }
+            } else {
+                quote { { $inner } }
+            })
+            i = end + 1
+            continue
+        }
+        let dotted = i > 0 && text[i - 1].is(".")
+        if t.is("kid") && !dotted {
+            if i + 2 >= text.len ||
+                !text[i + 1].is(".") ||
+                position(names, text[i + 2].text) == names.len
+            {
+                fail MacroError { msg: "a kid is read field by field: `kid.name`", span: t.span }
+            }
+            let name = position(names, text[i + 2].text)
+            if !kid.contains(name) { kid.push(name) }
+            out.push(Code.ident("kid_{names[name]}").at(t.span))
+            i += 3
+            continue
+        }
+        let label = i + 1 < text.len && text[i + 1].is(":")
+        let name = position(names, t.text)
+        if t.kind == TokenKind.Name &&
+            !dotted &&
+            !label &&
+            name < names.len &&
+            !own.contains(name)
+        {
+            own.push(name)
+        }
+        out.push(t.code())
+        i += 1
+    }
+    out.join("")
+}
+
+impl Rule {
+    comptime fn is(self, roles: str) -> bool {
+        match self.role {
+            Input => roles.contains("i")
+            Up => roles.contains("u")
+            Fold => roles.contains("u") || roles.contains("f")
+            Down => roles.contains("d")
+            Run => roles.contains("r")
+        }
+    }
+}
+
+comptime fn each(names: [usize], one: fn(usize) -> Code) -> Vec<Code> {
+    var out: Vec<Code> = []
+    for n in names { out.push(one(n)) }
+    out
+}
+
+comptime fn both(tests: [Code]) -> Code {
+    if tests.len == 0 { return quote { true } }
+    let last = tests.len - 1
+    quote { $for t in tests[..last] { $t && } $(tests[last]) }
+}
+
+comptime fn either(tests: [Code]) -> Code {
+    if tests.len == 0 { return quote { false } }
+    let last = tests.len - 1
+    quote { $for t in tests[..last] { $t || } $(tests[last]) }
+}
+
+comptime fn sum(tests: [Code]) -> Code {
+    if tests.len == 0 { return quote { 0 } }
+    let last = tests.len - 1
+    quote { $for t in tests[..last] { $t + } $(tests[last]) }
+}
+
+comptime fn all_of(rules: [Rule], roles: str) -> Vec<usize> {
+    var out: Vec<usize> = []
+    for i in 0..rules.len { if rules[i].is(roles) { out.push(i) } }
+    out
+}
+
+comptime fn checked(node: str, move rules: Vec<Rule>) -> Rules
+    fails MacroError
+{
+    for i in 0..rules.len {
+        let r = rules[i]
+        if r.is("i") { continue }
+        let below = r.is("dr")
+        for v in r.own {
+            let read = rules[v]
+            if if below { read.is("r") && v == i && r.is("d") } else { read.is("dr") || v >= i } {
+                fail MacroError {
+                    msg: "`{r.name}` reads `{read.name}`, which is known only after it",
+                    span: r.name.span
+                }
+            }
+        }
+        for v in r.kid {
+            let read = rules[v]
+            if read.is("r") || read.is("d") && (!below || r.is("d") && v >= i) {
+                fail MacroError {
+                    msg: "`{r.name}` reads `kid.{read.name}`, which is known only after it",
+                    span: r.name.span
+                }
+            }
+        }
+    }
+    var own: Vec<usize> = []
+    var kid: Vec<usize> = []
+    for i in 0..rules.len {
+        if rules[i].is("r") { continue }
+        for r in rules {
+            if !r.is("dr") { continue }
+            if r.own.contains(i) && !own.contains(i) { own.push(i) }
+            if r.kid.contains(i) && !rules[i].is("d") && !kid.contains(i) { kid.push(i) }
+        }
+    }
+    var room: Vec<usize> = []
+    for v in own { if rules[v].is("d") { room.push(v) } }
+    var seen: Vec<usize> = []
+    for i in 0..rules.len {
+        var read = kid.contains(i)
+        for r in rules { if r.is("f") && r.kid.contains(i) { read = true } }
+        if read { seen.push(i) }
+    }
+    Rules {
+        node,
+        inputs: all_of(rules, "i"),
+        ups: all_of(rules, "u"),
+        folds: all_of(rules, "f"),
+        downs: all_of(rules, "d"),
+        runs: all_of(rules, "r"),
+        own: move own,
+        kid: move kid,
+        room: move room,
+        seen: move seen,
+        all: move rules
+    }
+}
+
+impl Rules {
+    comptime fn id(self, prefix: str, v: usize, suffix: str) -> Code {
+        Code.ident("{prefix}{self.all[v].name}{suffix}")
+    }
+    comptime fn name(self, v: usize) -> Code { self.id("", v, "") }
+    comptime fn made(self, prefix: str, suffix: str) -> Code {
+        Code.ident("{prefix}{self.node}{suffix}")
+    }
+    comptime fn call(self, prefix: str, v: usize, suffix: str) -> Code {
+        quote { $(self.made("", "")).$(self.id(prefix, v, suffix)) }
+    }
+
+    comptime fn among(self, names: [usize], roles: str) -> Vec<usize> {
+        var out: Vec<usize> = []
+        for v in names { if self.all[v].is(roles) { out.push(v) } }
+        out
+    }
+    comptime fn mine(self, u: usize) -> Vec<usize> { self.all[u].own.clone() }
+
+    comptime fn takes(self, names: [usize], prefix: str) -> Code {
+        quote { $for v in names { $(self.id(prefix, v, "")): $(self.all[v].ty), } }
+    }
+    comptime fn takes_moved(self, names: [usize]) -> Code {
+        quote { $for v in names { move $(self.name(v)): $(self.all[v].ty), } }
+    }
+    comptime fn gives(self, names: [usize], prefix: str) -> Code {
+        quote { $for v in names { $(self.id(prefix, v, "")), } }
+    }
+    comptime fn field(self, of: Code, v: usize) -> Code {
+        if self.all[v].is("d") {
+            quote { $of.place.$(self.name(v)) }
+        } else {
+            quote { $of.$(self.name(v)) }
+        }
+    }
+    comptime fn parts(self, of: Code, names: [usize]) -> Code {
+        quote { $for v in names { $(self.field(of, v)), } }
+    }
+    comptime fn full(self, of: Code, v: usize) -> Code {
+        if self.all[v].is("u") {
+            quote { $(self.call("full_", v, ""))($of) }
+        } else {
+            self.field(of, v)
+        }
+    }
+    comptime fn full_parts(self, of: Code, names: [usize]) -> Code {
+        quote { $for v in names { $(self.full(of, v)), } }
+    }
+    comptime fn same(self, names: [usize], a: Code, b: Code) -> Vec<Code> {
+        each(names, |v| quote { identical($(self.field(a, v)), $(self.field(b, v))) })
+    }
+
+    comptime fn up(self, prefix: str, u: usize, of: Code, kids: Code) -> Code {
+        if self.all[u].is("f") {
+            quote { $(self.call(prefix, u, "_in"))($(self.parts(of, self.all[u].own)) $kids) }
+        } else {
+            quote { $(self.call("", u, "_of"))($(self.parts(of, self.all[u].own))) }
+        }
+    }
+    comptime fn readers(self, v: usize, roles: str, of_kid: bool) -> Vec<usize> {
+        var out: Vec<usize> = []
+        for i in 0..self.all.len {
+            let r = self.all[i]
+            if r.is(roles) && (if of_kid { r.kid.contains(v) } else { r.own.contains(v) }) {
+                out.push(i)
+            }
+        }
+        out
+    }
+    comptime fn cost(self, v: usize, of_kid: bool) -> usize {
+        self.readers(v, "u", of_kid).len +
+            (if of_kid { self.kid.contains(v) } else { self.own.contains(v) }) as usize
+    }
+    comptime fn edit_cost(self) -> usize {
+        var here = self.folds.len + 1
+        var above = 0usize
+        for v in self.inputs {
+            here = max(here, self.cost(v, false))
+            above = max(above, self.cost(v, true))
+        }
+        here + above
+    }
+}
+
+comptime fn rule_items(r: Rules) -> Code {
+    let t = r.made("", "")
+    let place = r.made("", "Place")
+    let walk = r.made("", "Walk")
+    let last = quote { kids[n] }
+    var items: Vec<Code> = []
+    for u in r.ups {
+        let rule = r.all[u]
+        let params = r.takes(rule.own, "")
+        let given = r.gives(rule.own, "")
+        let full = r.full_parts(quote { n }, rule.own)
+        if !rule.is("f") {
+            items.push(quote {
+                fn $(r.id("", u, "_of"))($params) -> $(rule.ty) { $(rule.next) }
+                ghost fn $(r.id("full_", u, ""))(n: $t) -> $(rule.ty) { $(r.call("", u, "_of"))($full) }
+            })
+            continue
+        }
+        let first = r.call("", u, "_first")
+        let next = r.call("", u, "_next")
+        let within = r.call("", u, "_in")
+        let full_in = r.call("full_", u, "_in")
+        items.push(quote {
+            fn $(r.id("", u, "_first"))($params) -> $(rule.ty) { $(rule.first) }
+            fn $(r.id("", u, "_next"))($params $(rule.name): $(rule.ty), $(r.takes(rule.kid, "kid_"))) -> $(rule.ty) { $(rule.next) }
+            ghost fn $(r.id("", u, "_in"))($params kids: [$t]) -> $(rule.ty) {
+                if kids.len == 0 { $first($given) } else {
+                    let n = kids.len - 1
+                    $next($given $within($given kids[..n]), $(r.parts(last, rule.kid)))
+                }
+            }
+            ghost fn $(r.id("full_", u, "_in"))($params kids: [$t]) -> $(rule.ty) {
+                if kids.len == 0 { $first($given) } else {
+                    let n = kids.len - 1
+                    $next($given $full_in($given kids[..n]), $(r.full_parts(last, rule.kid)))
+                }
+            }
+            ghost fn $(r.id("full_", u, ""))(n: $t) -> $(rule.ty) { $full_in($full n.kids) }
+            fn $(r.id("make_", u, ""))($params kids: [$t]) -> $(rule.ty)
+                ensures result == $within($given kids)
+            {
+                var made = $first($given)
+                for n in 0..kids.len
+                    invariant made == $within($given kids[..n])
+                {
+                    made = $next($given made, $(r.parts(last, rule.kid)))
+                }
+                made
+            }
+            ghost fn $(r.id("same_", u, ""))($params a: [$t], b: [$t])
+                requires a.len == b.len && (forall i in 0..a.len: $(both(r.same(rule.kid, quote { a[i] }, quote { b[i] }))))
+                ensures $within($given a) == $within($given b)
+            {
+                if a.len > 0 {
+                    let n = a.len - 1
+                    assert $(both(r.same(rule.kid, quote { a[n] }, quote { b[n] })))
+                    assert $within($given a[..n]) == $within($given b[..n]) by $(r.call("same_", u, ""))($given a[..n], b[..n])
+                }
+            }
+            ghost fn $(r.id("made_full_", u, ""))($params kids: [$t])
+                requires forall k in kids: $t.ready(k)
+                ensures $within($given kids) == $full_in($given kids)
+            {
+                if kids.len > 0 {
+                    let n = kids.len - 1
+                    assert $within($given kids[..n]) == $full_in($given kids[..n]) by $(r.call("made_full_", u, ""))($given kids[..n])
+                    assert $t.is_full(kids[n]) by $t.made_full(kids[n])
+                    $for v in r.among(rule.kid, "u") { assert kids[n].$(r.name(v)) == $(r.call("full_", v, ""))(kids[n]) }
+                }
+            }
+            ghost fn $(r.id("one_", u, ""))($params a: [$t], b: [$t])
+                requires a.len == b.len && (forall i in 0..a.len: $t.same_tree(a[i], b[i]))
+                ensures $full_in($given a) == $full_in($given b)
+            {
+                if a.len > 0 {
+                    let n = a.len - 1
+                    assert $full_in($given a[..n]) == $full_in($given b[..n]) by $(r.call("one_", u, ""))($given a[..n], b[..n])
+                    assert $t.same_tree(a[n], b[n])
+                    assert $t.same_full(a[n], b[n]) by $t.one_full(a[n], b[n])
+                    $for v in r.among(rule.kid, "u") { assert $(r.call("full_", v, ""))(a[n]) == $(r.call("full_", v, ""))(b[n]) }
+                }
+            }
+        })
+    }
+    let params = r.takes(r.own, "")
+    let given = r.gives(r.own, "")
+    let walked = quote { $for v in r.runs { let $(r.name(v)) = walk.$(r.name(v)) } }
+    let placed = quote { $for v in r.downs { let $(r.id("kid_", v, "")) = place.$(r.name(v)) } }
+    items.push(quote {
+        fn place_of($params walk: $walk, $(r.takes(r.kid, "kid_"))) -> $place {
+            $walked
+            $for v in r.downs { let $(r.id("kid_", v, "")): $(r.all[v].ty) = $(r.all[v].next) }
+            $place { $for v in r.downs { $(r.name(v)): $(r.id("kid_", v, "")), } }
+        }
+        fn walk_first($params) -> $walk { $walk { $for v in r.runs { $(r.name(v)): $(r.all[v].first), } } }
+        fn walk_next($params walk: $walk, $(r.takes(r.kid, "kid_")) place: $place) -> $walk {
+            $walked
+            $placed
+            $walk { $for v in r.runs { $(r.name(v)): $(r.all[v].next), } }
+        }
+        ghost fn walk_in($params kids: [$t]) -> $walk {
+            if kids.len == 0 { $t.walk_first($given) } else {
+                let n = kids.len - 1
+                let walk = $t.walk_in($given kids[..n])
+                $t.walk_next($given walk, $(r.parts(last, r.kid)) $t.place_of($given walk, $(r.parts(last, r.kid))))
+            }
+        }
+        ghost fn full_walk_in($params kids: [$t]) -> $walk {
+            if kids.len == 0 { $t.walk_first($given) } else {
+                let n = kids.len - 1
+                let walk = $t.full_walk_in($given kids[..n])
+                $t.walk_next($given walk, $(r.full_parts(last, r.kid)) $t.place_of($given walk, $(r.full_parts(last, r.kid))))
+            }
+        }
+        ghost fn place_at($params kids: [$t], i: usize) -> $place { $t.place_of($given $t.walk_in($given kids[..i]), $(r.parts(quote { kids[i] }, r.kid))) }
+        ghost fn full_place_at($params kids: [$t], i: usize) -> $place { $t.place_of($given $t.full_walk_in($given kids[..i]), $(r.full_parts(quote { kids[i] }, r.kid))) }
+    })
+    items.join("\n")
+}
+
+comptime fn meaning_items(r: Rules) -> Code {
+    let t = r.made("", "")
+    let place = r.made("", "Place")
+    let params = r.takes(r.own, "")
+    let given = r.gives(r.own, "")
+    let n = quote { n }
+    let of_n = r.parts(n, r.own)
+    let full_at =
+        |of: Code, place: Code| quote { $for v in r.own { $if r.room.contains(v) { $place.$(r.name(v)), } else { $(r.full(of, v)), } } }
+    let full_of = |of: Code| full_at(of, quote { place })
+    let same_kids = quote { a.len == b.len && (forall k in 0..a.len: $t.same_tree(a[k], b[k])) }
+    let kid_ups = r.among(r.kid, "u")
+    quote {
+        ghost fn ready(n: $t) -> bool { $(both(each(r.ups, |u| quote { !n.$(r.id("stale_", u, "")) }))) && !n.stale_below }
+        ghost fn settled(n: $t) -> bool { $t.ready(n) && !n.loose && !n.loose_below }
+        ghost fn is_full(n: $t) -> bool { $(both(each(r.ups, |u| quote { n.$(r.name(u)) == $(r.call("full_", u, ""))(n) }))) }
+        ghost fn laid_out(n: $t, place: $place) -> bool {
+            n.place == place && $t.is_full(n) &&
+                (forall i in 0..n.kids.len: $t.laid_out(n.kids[i], $t.full_place_at($(full_of(n)) n.kids, i)))
+        }
+        ghost fn same_tree(a: $t, b: $t) -> bool {
+            $for i in r.inputs { identical(a.$(r.name(i)), b.$(r.name(i))) && } a.kids.len == b.kids.len &&
+                (forall i in 0..a.kids.len: $t.same_tree(a.kids[i], b.kids[i]))
+        }
+        ghost fn same_layout(a: $t, b: $t) -> bool {
+            a.place == b.place && $(both(each(r.ups, |u| quote { a.$(r.name(u)) == b.$(r.name(u)) }))) &&
+                (forall i in 0..a.kids.len: $t.same_layout(a.kids[i], b.kids[i]))
+        }
+        ghost fn same_full(a: $t, b: $t) -> bool { $(both(each(r.ups, |u| quote { $(r.call("full_", u, ""))(a) == $(r.call("full_", u, ""))(b) }))) }
+        ghost fn one_full(a: $t, b: $t)
+            requires $t.same_tree(a, b)
+            ensures $t.same_full(a, b)
+        {
+            $for u in r.ups {
+                $if r.all[u].is("f") {
+                    assert $(r.call("full_", u, "_in"))($(r.full_parts(quote { a }, r.all[u].own)) a.kids) == $(r.call("full_", u, "_in"))($(r.full_parts(quote { b }, r.all[u].own)) b.kids) by $(r.call("one_", u, ""))($(r.full_parts(quote { a }, r.all[u].own)) a.kids, b.kids)
+                }
+                assert $(r.call("full_", u, ""))(a) == $(r.call("full_", u, ""))(b)
+            }
+        }
+        ghost fn one_walk($params a: [$t], b: [$t])
+            requires $same_kids
+            ensures $t.full_walk_in($given a) == $t.full_walk_in($given b)
+        {
+            if a.len > 0 {
+                let n = a.len - 1
+                assert $t.full_walk_in($given a[..n]) == $t.full_walk_in($given b[..n]) by $t.one_walk($given a[..n], b[..n])
+                assert $t.same_tree(a[n], b[n])
+                assert $t.same_full(a[n], b[n]) by $t.one_full(a[n], b[n])
+                $for v in kid_ups { assert $(r.call("full_", v, ""))(a[n]) == $(r.call("full_", v, ""))(b[n]) }
+            }
+        }
+        ghost fn one_place($params a: [$t], b: [$t], i: usize)
+            requires i < a.len && $same_kids
+            ensures $t.full_place_at($given a, i) == $t.full_place_at($given b, i)
+        {
+            assert $t.full_walk_in($given a[..i]) == $t.full_walk_in($given b[..i]) by $t.one_walk($given a[..i], b[..i])
+            assert $t.same_tree(a[i], b[i])
+            assert $t.same_full(a[i], b[i]) by $t.one_full(a[i], b[i])
+            $for v in kid_ups { assert $(r.call("full_", v, ""))(a[i]) == $(r.call("full_", v, ""))(b[i]) }
+        }
+        ghost fn one_layout(a: $t, b: $t, place: $place)
+            requires $t.same_tree(a, b) && $t.laid_out(a, place) && $t.laid_out(b, place)
+            ensures $t.same_layout(a, b)
+        {
+            assert $t.same_full(a, b) by $t.one_full(a, b)
+            $for v in r.among(r.own, "u") { assert $(r.call("full_", v, ""))(a) == $(r.call("full_", v, ""))(b) }
+            assert forall i in 0..a.kids.len: $t.full_place_at($(full_of(quote { a })) a.kids, i) == $t.full_place_at($(full_of(quote { b })) b.kids, i) by $t.one_place($(full_of(quote { a })) a.kids, b.kids, i)
+            assert forall i in 0..a.kids.len: $t.laid_out(a.kids[i], $t.full_place_at($(full_of(quote { a })) a.kids, i))
+            assert forall i in 0..a.kids.len: $t.laid_out(b.kids[i], $t.full_place_at($(full_of(quote { b })) b.kids, i))
+            assert forall i in 0..a.kids.len: $t.same_layout(a.kids[i], b.kids[i]) by $t.one_layout(a.kids[i], b.kids[i], $t.full_place_at($(full_of(quote { a })) a.kids, i))
+        }
+        ghost fn made_full(n: $t)
+            requires $t.ready(n)
+            ensures $t.is_full(n)
+        {
+            $for u in r.ups {
+                $if r.all[u].is("f") {
+                    assert $(r.up("", u, n, quote { n.kids })) == $(r.up("full_", u, n, quote { n.kids })) by $(r.call("made_full_", u, ""))($(r.parts(n, r.all[u].own)) n.kids)
+                }
+                assert n.$(r.name(u)) == $(r.call("full_", u, ""))(n)
+            }
+        }
+        ghost fn full_walk($params kids: [$t])
+            requires forall k in kids: $t.ready(k)
+            ensures $t.walk_in($given kids) == $t.full_walk_in($given kids)
+        {
+            if kids.len > 0 {
+                let n = kids.len - 1
+                assert $t.walk_in($given kids[..n]) == $t.full_walk_in($given kids[..n]) by $t.full_walk($given kids[..n])
+                assert $t.is_full(kids[n]) by $t.made_full(kids[n])
+                $for v in kid_ups { assert kids[n].$(r.name(v)) == $(r.call("full_", v, ""))(kids[n]) }
+            }
+        }
+        ghost fn full_place($params kids: [$t], i: usize)
+            requires i < kids.len && (forall k in kids: $t.ready(k))
+            ensures $t.place_at($given kids, i) == $t.full_place_at($given kids, i)
+        {
+            assert $t.walk_in($given kids[..i]) == $t.full_walk_in($given kids[..i]) by $t.full_walk($given kids[..i])
+            assert $t.is_full(kids[i]) by $t.made_full(kids[i])
+            $for v in kid_ups { assert kids[i].$(r.name(v)) == $(r.call("full_", v, ""))(kids[i]) }
+        }
+        ghost fn correct(n: $t)
+            requires $t.settled(n)
+            ensures $t.laid_out(n, n.place)
+        {
+            assert $t.is_full(n) by $t.made_full(n)
+            $for v in r.among(r.own, "u") { assert n.$(r.name(v)) == $(r.call("full_", v, ""))(n) }
+            assert forall i in 0..n.kids.len: n.kids[i].place == $t.full_place_at($of_n n.kids, i) by $t.full_place($of_n n.kids, i)
+            assert forall i in 0..n.kids.len: n.kids[i].place == $t.full_place_at($(full_at(n, quote { n.place })) n.kids, i)
+            assert forall i in 0..n.kids.len: $t.laid_out(n.kids[i], n.kids[i].place) by $t.correct(n.kids[i])
+            assert forall i in 0..n.kids.len: $t.laid_out(n.kids[i], $t.full_place_at($(full_at(n, quote { n.place })) n.kids, i))
+        }
+        ghost fn same_walk($params a: [$t], b: [$t])
+            requires a.len == b.len && (forall i in 0..a.len: $(both(r.same(r.kid, quote { a[i] }, quote { b[i] }))))
+            ensures $t.walk_in($given a) == $t.walk_in($given b)
+        {
+            if a.len > 0 {
+                let n = a.len - 1
+                assert $(both(r.same(r.kid, quote { a[n] }, quote { b[n] })))
+                assert $t.walk_in($given a[..n]) == $t.walk_in($given b[..n]) by $t.same_walk($given a[..n], b[..n])
+            }
+        }
+        ghost fn same_places($params a: [$t], b: [$t])
+            requires a.len == b.len && (forall i in 0..a.len: $(both(r.same(r.kid, quote { a[i] }, quote { b[i] }))))
+            ensures forall i in 0..a.len: $t.place_at($given a, i) == $t.place_at($given b, i)
+        {
+            assert forall i in 0..a.len: $t.walk_in($given a[..i]) == $t.walk_in($given b[..i]) by $t.same_walk($given a[..i], b[..i])
+        }
+    }
+}
+
+comptime fn grew(r: Rules, v: usize, a: Code, b: Code) -> Code {
+    quote { $(r.call("grew_", v, ""))($a.kids, $b.kids) }
+}
+
+comptime fn changed(r: Rules, names: [usize], a: Code, b: Code) -> Vec<Code> {
+    each(names, |v| quote { $(r.field(a, v)) != $(r.field(b, v)) })
+}
+
+comptime fn reasons(
+    r: Rules,
+    own: [usize],
+    kid: [usize],
+    flag: Code,
+    a: Code,
+    b: Code
+) -> Vec<Code> {
+    var out: Vec<Code> = []
+    out.push(quote { $a.$flag })
+    for c in changed(r, r.among(own, "u"), a, b) { out.push(c) }
+    for v in r.among(kid, "u") { out.push(grew(r, v, a, b)) }
+    out
+}
+
+comptime fn counted(r: Rules, a: Code, b: Code) -> Code {
+    both(each(
+        r.ups,
+        |u| quote {
+            $b.$(r.id("made_", u, "")) == $a.$(r.id("made_", u, "")) + $(r.made("", "")).one($(either(reasons(r, r.all[u].own, r.all[u].kid, r.id("stale_", u, ""), a, b))))
+        }
+    ))
+}
+
+comptime fn pass_items(r: Rules) -> Code {
+    let t = r.made("", "")
+    let (a, b, c) = (quote { a }, quote { b }, quote { c })
+    let same_inputs = quote { $for i in r.inputs { identical(a.$(r.name(i)), b.$(r.name(i))) && } a.kids.len == b.kids.len }
+    let seen_ups = r.among(r.seen, "u")
+    let loosened = reasons(r, r.own, r.kid, quote { loose }, a, b)
+    let moved = either(changed(r, r.room, a, b))
+    quote {
+        ghost fn one(b: bool) -> i64 { if b { 1 } else { 0 } }
+        $for v in seen_ups {
+            ghost fn $(r.id("grew_", v, ""))(a: [$t], b: [$t]) -> bool { exists i in 0..a.len: a[i].$(r.name(v)) != b[i].$(r.name(v)) }
+        }
+        ghost fn up_pass(a: $t, b: $t) -> bool {
+            $same_inputs && identical(a.place, b.place) && a.placed == b.placed && $(counted(r, a, b)) &&
+                b.loose == ($(either(loosened))) && (forall i in 0..a.kids.len: $t.up_pass(a.kids[i], b.kids[i]))
+        }
+        ghost fn down_pass(a: $t, b: $t) -> bool {
+            $same_inputs && $(both(r.same(r.ups, a, b))) && $(both(each(r.ups, |u| quote { a.$(r.id("made_", u, "")) == b.$(r.id("made_", u, "")) }))) &&
+                b.placed == a.placed + $t.one(a.loose || $moved) && (forall i in 0..a.kids.len: $t.down_pass(a.kids[i], b.kids[i]))
+        }
+        ghost fn exact(a: $t, b: $t) -> bool {
+            $same_inputs && $(counted(r, a, b)) &&
+                b.placed == a.placed + $t.one($(either(loosened)) || $moved) && (forall i in 0..a.kids.len: $t.exact(a.kids[i], b.kids[i]))
+        }
+        ghost fn no_up_pass(n: $t)
+            requires $t.ready(n)
+            ensures $t.up_pass(n, n)
+        {
+            assert forall i in 0..n.kids.len: $t.up_pass(n.kids[i], n.kids[i]) by $t.no_up_pass(n.kids[i])
+        }
+        ghost fn no_down_pass(n: $t)
+            requires $t.settled(n)
+            ensures $t.down_pass(n, n)
+        {
+            assert forall i in 0..n.kids.len: $t.down_pass(n.kids[i], n.kids[i]) by $t.no_down_pass(n.kids[i])
+        }
+        ghost fn both_passes(a: $t, b: $t, c: $t)
+            requires $t.up_pass(a, b) && $t.down_pass(b, c)
+            ensures $t.exact(a, c) && a.kids.len == c.kids.len && $(both(r.same(r.ups, b, c)))
+        {
+            assert forall i in 0..a.kids.len: $t.exact(a.kids[i], c.kids[i]) && $(both(r.same(r.ups, quote { b.kids[i] }, quote { c.kids[i] }))) by $t.both_passes(a.kids[i], b.kids[i], c.kids[i])
+            $for v in seen_ups { assert $(grew(r, v, a, b)) == $(grew(r, v, a, c)) }
+        }
+    }
+}
+
+comptime fn engine_items(r: Rules) -> Code {
+    let t = r.made("", "")
+    let place = r.made("", "Place")
+    let n = quote { n }
+    let before = quote { old(n) }
+    let of_n = r.parts(n, r.own)
+    let seen_ups = r.among(r.seen, "u")
+    let quiet = |names: [usize]| both(each(names, |v| quote { !$(r.id("grew_", v, "")) }))
+    let same_ups = |mine: fn(usize) -> Code| quote { $for u in r.folds {
+        assert $(mine(u)) $(r.up("", u, n, quote { n.kids })) == $(r.up("", u, n, quote { old(n).kids })) by $(r.call("same_", u, ""))($(r.parts(n, r.all[u].own)) n.kids, old(n).kids)
+    } }
+    let same_places = quote { (forall i in 0..n.kids.len: $t.place_at($of_n n.kids, i) == $t.place_at($of_n old(n).kids, i)) by $t.same_places($of_n n.kids, old(n).kids) }
+    let still = |names: [usize]| both(r.same(names, quote { n.kids[k] }, quote { old(n).kids[k] }))
+    quote {
+        fn measure(mut n: $t)
+            ensures $t.ready(n) && $t.up_pass(old(n), n)
+        {
+            if n.stale_below {
+                $for v in seen_ups { var $(r.id("grew_", v, "")) = false }
+                for i in 0..n.kids.len
+                    invariant n.kids.len == old(n).kids.len
+                    invariant forall k in 0..i: $t.ready(n.kids[k]) && $t.up_pass(old(n).kids[k], n.kids[k])
+                    invariant forall k in 0..i: $for i in r.inputs { identical(n.kids[k].$(r.name(i)), old(n).kids[k].$(r.name(i))) && } identical(n.kids[k].place, old(n).kids[k].place)
+                    invariant forall k in i..n.kids.len: identical(n.kids[k], old(n).kids[k])
+                $for v in seen_ups { invariant $(r.id("grew_", v, "")) == (exists k in 0..i: old(n).kids[k].$(r.name(v)) != n.kids[k].$(r.name(v))) }
+                {
+                    if $for u in r.ups { n.kids[i].$(r.id("stale_", u, "")) || } n.kids[i].stale_below {
+                        $for v in seen_ups { let $(r.id("was_", v, "")) = n.kids[i].$(r.name(v)) }
+                        $t.measure(mut n.kids[i])
+                        $for v in seen_ups { if n.kids[i].$(r.name(v)) != $(r.id("was_", v, "")) { $(r.id("grew_", v, "")) = true } }
+                        if n.kids[i].loose || n.kids[i].loose_below { n.loose_below = true }
+                    } else {
+                        assert $t.up_pass(n.kids[i], n.kids[i]) by $t.no_up_pass(n.kids[i])
+                    }
+                }
+                n.stale_below = false
+                $(same_ups(|u| quote { $(quiet(r.among(r.all[u].kid, "u"))) implies }))
+                assert $(quiet(r.among(r.kid, "u"))) implies $same_places
+                $for v in seen_ups {
+                    if $(r.id("grew_", v, "")) {
+                        $for u in r.readers(v, "f", true) { n.$(r.id("stale_", u, "")) = true }
+                        $if r.kid.contains(v) { n.loose = true }
+                    }
+                }
+            } else {
+                assert forall i in 0..n.kids.len: $t.up_pass(n.kids[i], n.kids[i]) by $t.no_up_pass(n.kids[i])
+            }
+            $for u in r.ups {
+                if n.$(r.id("stale_", u, "")) {
+                    let next = $(if r.all[u].is("f") { quote { $(r.call("make_", u, ""))($(r.parts(n, r.all[u].own)) n.kids) } } else { r.up("", u, n, quote { n.kids }) })
+                    n.$(r.id("stale_", u, "")) = false
+                    ghost n.$(r.id("made_", u, "")) += 1
+                    if next != n.$(r.name(u)) {
+                        n.$(r.name(u)) = next
+                        $for w in r.readers(u, "u", false) { n.$(r.id("stale_", w, "")) = true }
+                        $if r.own.contains(u) { n.loose = true }
+                    }
+                }
+            }
+        }
+
+        fn arrange(mut n: $t, place: $place)
+            requires $t.ready(n)
+            ensures $t.settled(n) && $t.down_pass(old(n), n) && n.place == place
+        {
+            $if r.room.len > 0 { if $(either(each(r.room, |d| quote { n.place.$(r.name(d)) != place.$(r.name(d)) }))) { n.loose = true } }
+            n.place = place
+            if n.loose {
+                var walk = $t.walk_first($of_n)
+                for i in 0..n.kids.len
+                    invariant n.kids.len == old(n).kids.len
+                    invariant forall k in 0..i: $t.settled(n.kids[k]) && $t.down_pass(old(n).kids[k], n.kids[k])
+                    invariant forall k in 0..i: $(still(all_of(r.all, "iu")))
+                    invariant forall k in 0..i: n.kids[k].place == $t.place_at($of_n old(n).kids, k)
+                    invariant forall k in i..n.kids.len: identical(n.kids[k], old(n).kids[k])
+                    invariant walk == $t.walk_in($of_n old(n).kids[..i])
+                {
+                    let next = $t.place_of($of_n walk, $(r.parts(quote { n.kids[i] }, r.kid)))
+                    assert identical(n.kids[i], old(n).kids[i])
+                    assert next == $t.place_at($of_n old(n).kids, i)
+                    if n.kids[i].loose || n.kids[i].loose_below || n.kids[i].place != next {
+                        $t.arrange(mut n.kids[i], next)
+                    } else {
+                        assert $t.down_pass(n.kids[i], n.kids[i]) by $t.no_down_pass(n.kids[i])
+                    }
+                    walk = $t.walk_next($of_n walk, $(r.parts(quote { n.kids[i] }, r.kid)) next)
+                }
+                assert $same_places
+                $(same_ups(|_| Code.empty()))
+                n.loose = false
+                n.loose_below = false
+                ghost n.placed += 1
+                assert old(n).loose || $(either(changed(r, r.room, before, n)))
+                assert forall i in 0..n.kids.len: $t.down_pass(old(n).kids[i], n.kids[i])
+                assert $(both(r.same(all_of(r.all, "iu"), n, before)))
+                assert $t.down_pass(old(n), n)
+            } else if n.loose_below {
+                for i in 0..n.kids.len
+                    invariant n.kids.len == old(n).kids.len
+                    invariant forall k in 0..i: $t.settled(n.kids[k]) && $t.down_pass(old(n).kids[k], n.kids[k])
+                    invariant forall k in 0..i: $(still(all_of(r.all, "iu"))) && identical(n.kids[k].place, old(n).kids[k].place)
+                    invariant forall k in i..n.kids.len: identical(n.kids[k], old(n).kids[k])
+                {
+                    if n.kids[i].loose || n.kids[i].loose_below {
+                        let here = n.kids[i].place
+                        $t.arrange(mut n.kids[i], here)
+                    } else {
+                        assert $t.down_pass(n.kids[i], n.kids[i]) by $t.no_down_pass(n.kids[i])
+                    }
+                }
+                n.loose_below = false
+                assert $same_places
+                $(same_ups(|_| Code.empty()))
+                assert forall i in 0..n.kids.len: $t.down_pass(old(n).kids[i], n.kids[i])
+                assert $(both(r.same(all_of(r.all, "iu"), n, before)))
+                assert $t.down_pass(old(n), n)
+            } else {
+                assert forall i in 0..n.kids.len: $t.down_pass(n.kids[i], n.kids[i]) by $t.no_down_pass(n.kids[i])
+            }
+        }
+
+        fn relayout(mut n: $t, place: $place)
+            ensures $t.laid_out(n, place) && $t.exact(old(n), n)
+            ensures $t.work(n) <= $t.work(old(n)) + $t.marks(old(n)) + $t.changes(old(n), n)
+            ensures $t.settled(n) && $t.marks(n) == 0
+        {
+            if $for u in r.ups { n.$(r.id("stale_", u, "")) || } n.stale_below { $t.measure(mut n) } else { assert $t.up_pass(n, n) by $t.no_up_pass(n) }
+            ghost let between = n
+            if n.loose || n.loose_below || n.place != place { $t.arrange(mut n, place) } else { assert $t.down_pass(n, n) by $t.no_down_pass(n) }
+            assert $t.exact(old(n), n) by $t.both_passes(old(n), between, n)
+            assert $t.work(n) <= $t.work(old(n)) + $t.marks(old(n)) + $t.changes(old(n), n) by $t.bounded(old(n), n)
+            assert $t.marks(n) == 0 by $t.no_marks(n)
+            assert $t.laid_out(n, place) by $t.correct(n)
+        }
+    }
+}
+
+comptime fn count_items(r: Rules) -> Code {
+    let t = r.made("", "")
+    let seen_ups = r.among(r.seen, "u")
+    let (a, c) = (quote { a }, quote { c })
+    let own_changes = quote {
+        $t.one($(either(changed(r, r.room, a, c))))
+        $for u in r.ups { $if r.cost(u, false) > 0 { + $(r.cost(u, false)) * $t.one(a.$(r.name(u)) != c.$(r.name(u))) } }
+    }
+    let kid_changes = quote { $for v in seen_ups { + $(r.cost(v, true)) * $t.one(a[n].$(r.name(v)) != c[n].$(r.name(v))) } }
+    let grown =
+        |a: Code, c: Code| quote { $for v in seen_ups { + $(r.cost(v, true)) * $t.one($(r.call("grew_", v, ""))($a, $c)) } }
+    quote {
+        ghost fn work(n: $t) -> i64 { $for u in r.ups { n.$(r.id("made_", u, "")) + } n.placed + $t.work_in(n.kids) }
+        ghost fn work_in(kids: [$t]) -> i64 {
+            if kids.len == 0 { 0 } else { $t.work_in(kids[..kids.len - 1]) + $t.work(kids[kids.len - 1]) }
+        }
+        ghost fn marks(n: $t) -> i64 { $for u in r.ups { $t.one(n.$(r.id("stale_", u, ""))) + } $t.one(n.loose) + $t.marks_in(n.kids) }
+        ghost fn marks_in(kids: [$t]) -> i64 {
+            if kids.len == 0 { 0 } else { $t.marks_in(kids[..kids.len - 1]) + $t.marks(kids[kids.len - 1]) }
+        }
+        ghost fn changes(a: $t, c: $t) -> i64 { $own_changes + $t.changes_in(a.kids, c.kids) }
+        ghost fn changes_in(a: [$t], c: [$t]) -> i64 {
+            if a.len == 0 || a.len != c.len { 0 } else {
+                let n = a.len - 1
+                $t.changes_in(a[..n], c[..n]) $kid_changes + $t.changes(a[n], c[n])
+            }
+        }
+        ghost fn bounded(a: $t, c: $t)
+            requires $t.exact(a, c)
+            ensures $t.work(c) <= $t.work(a) + $t.marks(a) + $t.changes(a, c)
+        {
+            assert $t.work_in(c.kids) $(grown(quote { a.kids }, quote { c.kids })) <= $t.work_in(a.kids) + $t.marks_in(a.kids) + $t.changes_in(a.kids, c.kids) by $t.bounded_in(a.kids, c.kids)
+        }
+        ghost fn bounded_in(a: [$t], c: [$t])
+            requires a.len == c.len && (forall i in 0..a.len: $t.exact(a[i], c[i]))
+            ensures $t.work_in(c) $(grown(a, c)) <= $t.work_in(a) + $t.marks_in(a) + $t.changes_in(a, c)
+        {
+            if a.len > 0 {
+                let n = a.len - 1
+                assert $t.work_in(c[..n]) $(grown(quote { a[..n] }, quote { c[..n] })) <= $t.work_in(a[..n]) + $t.marks_in(a[..n]) + $t.changes_in(a[..n], c[..n]) by $t.bounded_in(a[..n], c[..n])
+                assert $t.work(c[n]) <= $t.work(a[n]) + $t.marks(a[n]) + $t.changes(a[n], c[n]) by $t.bounded(a[n], c[n])
+                $for v in seen_ups { assert $(r.call("grew_", v, ""))(a, c) implies $(r.call("grew_", v, ""))(a[..n], c[..n]) || a[n].$(r.name(v)) != c[n].$(r.name(v)) }
+            }
+        }
+        ghost fn no_marks(n: $t)
+            requires $t.settled(n)
+            ensures $t.marks(n) == 0
+        {
+            assert $t.marks_in(n.kids) == 0 by $t.no_marks_in(n.kids)
+        }
+        ghost fn no_marks_in(kids: [$t])
+            requires forall k in kids: $t.settled(k)
+            ensures $t.marks_in(kids) == 0
+        {
+            if kids.len > 0 {
+                let n = kids.len - 1
+                assert $t.marks_in(kids[..n]) == 0 by $t.no_marks_in(kids[..n])
+                assert $t.marks(kids[n]) == 0 by $t.no_marks(kids[n])
+            }
+        }
+        ghost fn no_less(n: $t)
+            ensures $t.marks(n) >= 0
+        {
+            assert $t.marks_in(n.kids) >= 0 by $t.no_less_in(n.kids)
+        }
+        ghost fn no_less_in(kids: [$t])
+            ensures $t.marks_in(kids) >= 0
+        {
+            if kids.len > 0 {
+                let n = kids.len - 1
+                assert $t.marks_in(kids[..n]) >= 0 by $t.no_less_in(kids[..n])
+                assert $t.marks(kids[n]) >= 0 by $t.no_less(kids[n])
+            }
+        }
+        ghost fn same_marks(a: [$t], b: [$t])
+            requires a.len == b.len && (forall k in 0..a.len: identical(a[k], b[k]))
+            ensures $t.marks_in(b) == $t.marks_in(a)
+        {
+            if a.len > 0 {
+                let n = a.len - 1
+                assert $t.marks_in(a[..n]) == $t.marks_in(b[..n]) by $t.same_marks(a[..n], b[..n])
+                assert identical(a[n], b[n])
+            }
+        }
+        ghost fn one_kid(a: [$t], b: [$t], i: usize)
+            requires a.len == b.len && i < a.len && (forall k in 0..a.len: k != i implies identical(a[k], b[k]))
+            ensures $t.marks_in(b) == $t.marks_in(a) - $t.marks(a[i]) + $t.marks(b[i])
+        {
+            let n = a.len - 1
+            if i == n {
+                assert $t.marks_in(a[..n]) == $t.marks_in(b[..n]) by $t.same_marks(a[..n], b[..n])
+            } else {
+                assert $t.marks_in(b[..n]) == $t.marks_in(a[..n]) - $t.marks(a[i]) + $t.marks(b[i]) by $t.one_kid(a[..n], b[..n], i)
+                assert identical(a[n], b[n])
+            }
+        }
+        ghost fn one_more(a: [$t], b: [$t], i: usize)
+            requires b.len == a.len + 1 && i < b.len
+            requires (forall k in 0..i: identical(a[k], b[k])) && (forall k in i..a.len: identical(a[k], b[k + 1]))
+            ensures $t.marks_in(b) == $t.marks_in(a) + $t.marks(b[i])
+        {
+            let n = a.len
+            if i == n {
+                assert $t.marks_in(a) == $t.marks_in(b[..n]) by $t.same_marks(a, b[..n])
+            } else {
+                assert $t.marks_in(b[..n]) == $t.marks_in(a[..n - 1]) + $t.marks(b[i]) by $t.one_more(a[..n - 1], b[..n], i)
+                assert identical(a[n - 1], b[n])
+            }
+        }
+    }
+}
+
+comptime fn edit_items(r: Rules) -> Code {
+    let t = r.made("", "")
+    let change = r.made("", "Change")
+    let n = quote { n }
+    let of_n = r.parts(n, r.own)
+    let seen = r.among(r.seen, "i")
+    let unseen =
+        |names: [usize]| both(each(r.among(names, "i"), |v| quote { !$(r.id("seen_", v, "")) }))
+    let is_set = |v: usize| quote { change is $(setter(r, v))(_) }
+    let restructured = quote {
+        $for u in r.folds { n.$(r.id("stale_", u, "")) = true }
+        n.loose = true
+    }
+    var above = 0usize
+    for v in r.inputs { above = max(above, r.cost(v, true)) }
+    let here = r.edit_cost() - above
+    quote {
+        ghost fn added(c: $change) -> i64 {
+            match c { Insert(_, n) => if $t.marks(n) > 0 { $t.marks(n) } else { 0 }, _ => 0 }
+        }
+
+        fn change(mut n: $t, path: [usize], move change: $change)
+            needs Alloc
+            ensures n.place == old(n).place && $(both(each(r.ups, |u| quote { n.$(r.name(u)) == old(n).$(r.name(u)) })))
+            ensures $(both(each(r.inputs, |v| quote { (path.len > 0 || !($(is_set(v))) implies identical(n.$(r.name(v)), old(n).$(r.name(v)))) })))
+            ensures $t.marks(n) <= $t.marks(old(n)) + $(here) + $t.added(change) + if path.len > 0 { $(above) } else { 0 }
+        {
+            if path.len > 0 {
+                let i = path[0]
+                if i < n.kids.len {
+                    $for v in seen { let $(r.id("seen_", v, "")) = path.len == 1 && $(is_set(v)) }
+                    $t.change(mut n.kids[i], path[1..], move change)
+                    assert $t.marks_in(n.kids) == $t.marks_in(old(n).kids) - $t.marks(old(n).kids[i]) + $t.marks(n.kids[i]) by $t.one_kid(old(n).kids, n.kids, i)
+                    $for u in r.folds {
+                        assert $(unseen(r.all[u].kid)) implies $(r.up("", u, n, quote { n.kids })) == $(r.up("", u, n, quote { old(n).kids })) by $(r.call("same_", u, ""))($(r.parts(n, r.all[u].own)) n.kids, old(n).kids)
+                    }
+                    assert $(unseen(r.kid)) implies (forall i in 0..n.kids.len: $t.place_at($of_n n.kids, i) == $t.place_at($of_n old(n).kids, i)) by $t.same_places($of_n n.kids, old(n).kids)
+                    n.stale_below = true
+                    n.loose_below = true
+                    $for v in seen {
+                        if $(r.id("seen_", v, "")) {
+                            $for u in r.readers(v, "f", true) { n.$(r.id("stale_", u, "")) = true }
+                            $if r.kid.contains(v) { n.loose = true }
+                        }
+                    }
+                }
+                return
+            }
+            match move change {
+                $for v in r.inputs {
+                    $(setter(r, v))(value) => {
+                        n.$(r.name(v)) = move value
+                        $for u in r.readers(v, "u", false) { n.$(r.id("stale_", u, "")) = true }
+                        $if r.own.contains(v) { n.loose = true }
+                    }
+                }
+                Insert(at, node) => if at <= n.kids.len {
+                    n.stale_below = true
+                    n.loose_below = true
+                    n.kids.insert(at, move node)
+                    assert $t.marks_in(n.kids) == $t.marks_in(old(n).kids) + $t.marks(n.kids[at]) by $t.one_more(old(n).kids, n.kids, at)
+                    $restructured
+                }
+                Remove(at) => if at < n.kids.len {
+                    n.kids.remove(at)
+                    assert $t.marks_in(old(n).kids) == $t.marks_in(n.kids) + $t.marks(old(n).kids[at]) by $t.one_more(n.kids, old(n).kids, at)
+                    assert $t.marks(old(n).kids[at]) >= 0 by $t.no_less(old(n).kids[at])
+                    $restructured
+                }
+            }
+        }
+
+        fn new($(r.takes_moved(r.inputs)) move kids: Vec<$t>) -> $t {
+            $t {
+                $for v in r.inputs { $(r.name(v)): move $(r.name(v)), }
+                kids: move kids,
+                $for u in r.ups { $(r.name(u)): Default.default(), $(r.id("stale_", u, "")): true, $(r.id("made_", u, "")): 0, }
+                place: Default.default(),
+                stale_below: true,
+                loose: true,
+                loose_below: true,
+                placed: 0
+            }
+        }
+    }
+}
+
+comptime fn setter(r: Rules, v: usize) -> Code {
+    let name = "{r.all[v].name}"
+    Code.ident("Set{name[..1].to_upper()}{name[1..]}")
+}
+
+pub macro layout(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser(input)
+    let node = p.ident()?
+    var body = Parser(p.group()?)
+    let names = names_of(body.rest())
+    var rules: Vec<Rule> = []
+    while !body.is_empty() {
+        let next = rule(mut body, names)?
+        rules.push(move next)
+        let _ = body.eat(",")
+    }
+    let r = checked("{node}", move rules)?
+    let t = r.made("", "")
+    let place = r.made("", "Place")
+    let layout = r.made("", "Layout")
+    let change = r.made("", "Change")
+    quote {
+        @derive(Eq, Default)
+        struct $place { $for v in r.downs { $(r.name(v)): $(r.all[v].ty), } }
+
+        @derive(Eq)
+        struct $(r.made("", "Walk")) { $for v in r.runs { $(r.name(v)): $(r.all[v].ty), } }
+
+        enum $change {
+            $for v in r.inputs { $(setter(r, v))($(r.all[v].ty)), }
+            Insert(usize, $t),
+            Remove(usize),
+        }
+
+        struct $t {
+            $for v in r.inputs { $(r.name(v)): $(r.all[v].ty), }
+            kids: Vec<$t>,
+            $for u in r.ups { $(r.name(u)): $(r.all[u].ty), }
+            place: $place,
+            $for u in r.ups { $(r.id("stale_", u, "")): bool, }
+            stale_below: bool,
+            loose: bool,
+            loose_below: bool,
+            $for u in r.ups { ghost $(r.id("made_", u, "")): i64, }
+            ghost placed: i64,
+
+            $for u in r.ups {
+                invariant !self.$(r.id("stale_", u, "")) implies self.$(r.name(u)) == $(r.up("", u, quote { self }, quote { self.kids }))
+            }
+                invariant !self.stale_below implies forall k in self.kids: $t.ready(k)
+                invariant !self.loose implies forall i in 0..self.kids.len: self.kids[i].place == $t.place_at($(r.parts(quote { self }, r.own)) self.kids, i)
+                invariant !self.loose_below implies forall k in self.kids: !k.loose && !k.loose_below
+        }
+
+        impl $t {
+            $(rule_items(r))
+            $(meaning_items(r))
+            $(pass_items(r))
+            $(engine_items(r))
+            $(count_items(r))
+            $(edit_items(r))
+        }
+
+        struct $layout {
+            root: $t,
+            place: $place,
+            ghost edits: i64,
+            ghost added: i64,
+            ghost changed: i64,
+            ghost done: i64,
+
+                invariant self.done + $t.marks(self.root) <= $(r.edit_cost()) * self.edits + self.added + self.changed
+        }
+
+        impl $layout {
+            fn new(move root: $t, place: $place) -> $layout {
+                ghost let added = $t.marks(root)
+                $layout { root: move root, place, edits: 0, added, changed: 0, done: 0 }
+            }
+            fn change(mut self, path: [usize], move change: $change)
+                needs Alloc
+                ensures self.edits == old(self).edits + 1 && self.added == old(self).added + $t.added(change)
+                ensures self.changed == old(self).changed && self.done == old(self).done
+            {
+                ghost self.edits += 1
+                ghost self.added += $t.added(change)
+                $t.change(mut self.root, path, move change)
+            }
+            fn update(mut self)
+                ensures $t.laid_out(self.root, self.place) && $t.exact(old(self).root, self.root)
+                ensures self.edits == old(self).edits && self.added == old(self).added
+                ensures self.changed == old(self).changed + $t.changes(old(self).root, self.root)
+                ensures self.done == old(self).done + $t.work(self.root) - $t.work(old(self).root)
+            {
+                ghost let before = self.root
+                $t.relayout(mut self.root, self.place)
+                ghost self.changed += $t.changes(before, self.root)
+                ghost self.done += $t.work(self.root) - $t.work(before)
+            }
+        }
+    }
+}

@@ -325,7 +325,12 @@ impl Planner {
                 for p in ast.params.of(f.params) { self.own(self.element(p.name.span.lo), group) }
                 let has_body = f.body.is_some()
                 let body = if has_body { self.first_of(f.body) } else { end }
-                self.head(after, self.tokens[open].closing() + 1, body, if has_body { AtEnd } else { Absent })
+                self.head(
+                    after,
+                    self.tokens[open].closing() + 1,
+                    body,
+                    if has_body { AtEnd } else { Absent }
+                )
             }
             Struct { fields, invariants, tuple, .. } => {
                 if tuple {

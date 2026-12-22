@@ -1,0 +1,143 @@
+use rules.layout
+
+@derive(Eq)
+enum Axis { Row, Column }
+
+@derive(Eq)
+enum Length {
+    Auto
+    Fixed(i64)
+    Flex(i64)
+}
+
+@derive(Eq)
+struct Style {
+    axis: Axis
+    width: Length
+    height: Length
+    min: Size
+    max: Size
+    padding: i64
+    gap: i64
+}
+
+@derive(Eq, Default)
+struct Size { w: i64, h: i64 }
+
+@derive(Eq, Default)
+struct Totals { along: i64, across: i64, weight: i64, count: i64 }
+
+fn larger(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+fn within(v: i64, lo: i64, hi: i64) -> i64 { larger(lo, if v < hi { v } else { hi }) }
+
+fn none() -> Totals { Totals { along: 0, across: 0, weight: 0, count: 0 } }
+
+fn with(t: Totals, axis: Axis, style: Style, size: Size) -> Totals {
+    let (along, across, length) = match axis {
+        Row => (size.w, size.h, style.width)
+        Column => (size.h, size.w, style.height)
+    }
+    Totals {
+        along: t.along + along,
+        across: larger(t.across, across),
+        weight: t.weight + weight(length),
+        count: t.count + 1
+    }
+}
+
+fn weight(l: Length) -> i64 { match l { Flex(n) => n, _ => 0 } }
+fn length(l: Length, content: i64) -> i64 { match l { Fixed(n) => n, _ => content } }
+
+fn gaps(s: Style, t: Totals) -> i64 { if t.count > 1 { s.gap * (t.count - 1) } else { 0 } }
+
+fn fit(s: Style, t: Totals) -> Size {
+    let along = t.along + gaps(s, t) + 2 * s.padding
+    let across = t.across + 2 * s.padding
+    let (w, h) = match s.axis { Row => (along, across), Column => (across, along) }
+    Size {
+        w: within(length(s.width, w), s.min.w, s.max.w),
+        h: within(length(s.height, h), s.min.h, s.max.h)
+    }
+}
+
+fn share(l: Length, base: i64, free: i64, t: Totals) -> i64 {
+    match l {
+        Flex(n) => if free > 0 && t.weight > 0 { base + free * n / t.weight } else { base },
+        _ => base
+    }
+}
+
+fn stretch(l: Length, base: i64, room: i64) -> i64 { match l { Fixed(_) => base, _ => room } }
+
+layout! {
+    Node {
+        style: Style
+
+        up totals: Totals = none(), with(totals, style.axis, kid.style, kid.size)
+        up size: Size = fit(style, totals)
+
+        run at: i64 = style.padding, at + style.gap + (if style.axis == Axis.Row { kid.w } else { kid.h })
+
+        down x: i64 = if style.axis == Axis.Row { at } else { style.padding }
+        down y: i64 = if style.axis == Axis.Row { style.padding } else { at }
+        down w: i64 = within(
+            if style.axis == Axis.Row { share(kid.style.width, kid.size.w, w - 2 * style.padding - totals.along - gaps(style, totals), totals) }
+            else { stretch(kid.style.width, kid.size.w, w - 2 * style.padding) },
+            kid.style.min.w, kid.style.max.w)
+        down h: i64 = within(
+            if style.axis == Axis.Row { stretch(kid.style.height, kid.size.h, h - 2 * style.padding) }
+            else { share(kid.style.height, kid.size.h, h - 2 * style.padding - totals.along - gaps(style, totals), totals) },
+            kid.style.min.h, kid.style.max.h)
+    }
+}
+
+fn node(style: Style, move kids: Vec<Node>) -> Node { Node.new(style, move kids) }
+
+fn show(n: Node, depth: usize)
+    needs Out
+{
+    for _ in 0..depth { Out.print("  ") }
+    Out.println("{n.place.x} {n.place.y} {n.place.w} {n.place.h}")
+    for k in n.kids { show(k, depth + 1) }
+}
+
+fn plain(axis: Axis, width: Length, height: Length) -> Style {
+    Style {
+        axis,
+        width,
+        height,
+        min: Size { w: 0, h: 0 },
+        max: Size { w: 10000, h: 10000 },
+        padding: 0,
+        gap: 0
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var side: Vec<Node> = []
+    for i in 0..3 { side.push(node(plain(Row, Auto, Fixed(20 + i * 5)), [])) }
+    var body: Vec<Node> = []
+    body.push(node(Style { ..plain(Column, Fixed(120), Auto), padding: 8, gap: 4 }, move side))
+    body.push(node(plain(Column, Flex(2), Auto), []))
+    body.push(node(plain(Column, Flex(1), Auto), []))
+    var all: Vec<Node> = []
+    all.push(node(plain(Row, Auto, Fixed(40)), []))
+    all.push(node(Style { ..plain(Row, Auto, Flex(1)), gap: 10 }, move body))
+    var page = NodeLayout.new(node(plain(Column, Auto, Auto), move all), NodePlace {
+        x: 0,
+        y: 0,
+        w: 800,
+        h: 600
+    })
+    page.update()
+    show(page.root, 0)
+    page.change([1, 0, 1], SetStyle(plain(Row, Auto, Fixed(60))))
+    page.change([1, 1], SetStyle(plain(Column, Fixed(200), Auto)))
+    page.change([1, 0], Remove(0))
+    page.change([], Insert(2, node(plain(Row, Auto, Fixed(30)), [])))
+    page.update()
+    Out.println("")
+    show(page.root, 0)
+}

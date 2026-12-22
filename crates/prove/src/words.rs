@@ -1,5 +1,5 @@
 use crate::visit::children;
-use dream_base::{FxHashMap, List, sym};
+use dream_base::{FxHashMap, List, Symbol, sym};
 use dream_thir::*;
 
 pub type Names = FxHashMap<LocalId, (String, u8)>;
@@ -76,7 +76,7 @@ impl Words<'_> {
     fn named(&self, l: LocalId) -> (String, u8) {
         self.names.get(&l).cloned().unwrap_or_else(|| match self.b.locals[l].name.as_str() {
             "" => ("_".into(), TIGHT),
-            n => (n.into(), TIGHT),
+            _ => (written(self.b.locals[l].name), TIGHT),
         })
     }
     fn list(&self, l: impl Iterator<Item = ExprId>) -> String {
@@ -124,7 +124,7 @@ impl Words<'_> {
     pub fn expr(&self, e: ExprId) -> (String, u8) {
         let b = self.b;
         let x = b.exprs[e];
-        let name = |d: DefId| self.p.defs[d].name.to_string();
+        let name = |d: DefId| written(self.p.defs[d].name);
         let tight = |s: String| (s, TIGHT);
         match x.kind {
             ExprKind::Int(i) => (i.to_string(), if i < 0 { 8 } else { TIGHT }),
@@ -255,6 +255,10 @@ impl Words<'_> {
             PatKind::Or(l) => list(l).join(" | "),
         }
     }
+}
+
+pub fn written(name: Symbol) -> String {
+    name.as_str().split('#').next().unwrap_or_default().to_string()
 }
 
 pub fn shorten(s: String) -> String {

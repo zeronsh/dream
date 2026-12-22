@@ -1029,6 +1029,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Assert { cond, .. } => {
                 if let Some(code) = self.guard(cond, fact::HOLDS, TrapCode::Assert)
                     && !crate::scan::reads_ghosts(self.body(), cond)
+                    && (code == TrapCode::Assert || crate::scan::runs(self.cx.p, self.cx.bodies, self.body(), cond, &mut vec![]))
                 {
                     self.require(cond, code, None);
                 }

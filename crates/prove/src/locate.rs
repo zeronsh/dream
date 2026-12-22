@@ -4,7 +4,7 @@ use crate::ops::{Frame, Ops, Proj};
 use crate::report::{Shown, value};
 use crate::smt::{Model, Verdict};
 use crate::term::{Arena, K, Op, Sort, T};
-use crate::words::{Names, TIGHT, Words};
+use crate::words::{Names, TIGHT, Words, written};
 use dream_base::{Span, sym};
 use dream_sema::resolve;
 use dream_thir::*;
@@ -230,7 +230,7 @@ impl<'p> Walk<'_, 'p> {
                 for (i, v) in adt.variants.iter().enumerate() {
                     let mut here = at.clone();
                     here.fr.env[var.0 as usize] = self.o.build(t, i as u32, &[], None);
-                    here.names.insert(var, (v.name.to_string(), TIGHT));
+                    here.names.insert(var, (written(v.name), TIGHT));
                     self.part(here, body);
                 }
             }
@@ -243,7 +243,7 @@ impl<'p> Walk<'_, 'p> {
                 at.given.extend(within);
                 let goal = self.eval(&mut at.clone(), body);
                 let Err(m) = self.test(at, goal) else { return };
-                let name = b.locals[var].name.to_string();
+                let name = written(b.locals[var].name);
                 let name = self.element(at, i, goal, &m, &name, Some(over));
                 at.names.insert(var, (name, TIGHT));
                 self.walk(at.clone(), body, m);

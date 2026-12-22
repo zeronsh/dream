@@ -81,7 +81,13 @@ fn as_written(text: &str) -> String {
         let mut rest = part;
         while let Some(at) = rest.find('#') {
             let (name, mark) = rest.split_at(at);
-            let end = mark[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).map_or(mark.len(), |e| e + 1);
+            let length = |s: &str, of: fn(char) -> bool| s.find(|c: char| !of(c)).unwrap_or(s.len());
+            let digits = 1 + length(&mark[1..], |c| c.is_ascii_digit());
+            let end = match mark[digits..].strip_prefix('.').map_or(0, |of| length(of, |c| c.is_ascii_digit())) {
+                _ if digits == 1 || mark[digits..].starts_with(|c: char| c.is_ascii_alphabetic()) => 1 + length(&mark[1..], |c| c.is_ascii_alphanumeric() || c == '_' || c == '.'),
+                0 => digits,
+                module => digits + 1 + module,
+            };
             let marked = i % 2 == 1 && name.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && end > 1;
             out.push_str(name);
             out.push_str(if marked { "" } else { &mark[..end] });
@@ -98,7 +104,7 @@ mod tests {
 
     #[test]
     fn marks_of_macros_are_not_shown() {
-        let d = Diag::error("E0111", Span::NONE, "there is no `size#12` in # 3").label(Span::NONE, "`Vec#std.vec<T#4>`").note("write `#fff` or a#b").without_marks();
-        assert_eq!((d.msg.as_str(), d.labels[0].1.as_str(), d.notes[0].as_str()), ("there is no `size` in # 3", "`Vec<T>`", "write `#fff` or a#b"));
+        let d = Diag::error("E0111", Span::NONE, "there is no `size#12` in # 3").label(Span::NONE, "`Vec#std.vec<T#4>`").note("write `#fff` or a#b").note("`n#0.kids[i#1.2].x == f#lib(n#0.12.y)`").without_marks();
+        assert_eq!((d.msg.as_str(), d.labels[0].1.as_str(), d.notes[0].as_str(), d.notes[1].as_str()), ("there is no `size` in # 3", "`Vec<T>`", "write `#fff` or a#b", "`n.kids[i].x == f(n.y)`"));
     }
 }

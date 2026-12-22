@@ -1,0 +1,39 @@
+struct Total {
+    values: Vec<i64>
+    sum: i64
+    ghost added: i64
+
+    invariant self.sum == total_of(self.values)
+}
+
+ghost fn total_of(values: [i64]) -> i64 {
+    if values.len == 0 { 0 } else { total_of(values[..values.len - 1]) + values[values.len - 1] }
+}
+
+ghost fn grew(a: Total, b: Total) -> bool { b.added == a.added + 1 && b.sum >= a.sum }
+
+fn add(mut t: Total, value: i64)
+    needs Alloc
+    requires value >= 0 && t.values.len < 1000
+    ensures grew(old(t), t) && t.values.len == old(t).values.len + 1
+{
+    t.values.push(value)
+    assert t.values.len == old(t).values.len + 1
+    assert identical(t.values[..t.values.len - 1], old(t).values[..])
+    t.sum += value
+    ghost t.added += 1
+    assert t.sum == total_of(t.values)
+    assert grew(old(t), t)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var t = Total { values: [], sum: 0, added: 0 }
+    for i in 0..5
+        invariant t.values.len as i64 == i
+    {
+        add(mut t, i * i)
+    }
+    Out.println("{t.sum}")
+}

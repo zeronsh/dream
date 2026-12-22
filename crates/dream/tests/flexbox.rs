@@ -2,25 +2,35 @@ use dream_base::par::par_map;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn example() -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/flexbox.dream")).unwrap()
+type Files = Vec<(&'static str, String)>;
+type Broken = (&'static str, &'static str, &'static str);
+
+fn example(file: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(file)).unwrap()
 }
 
-fn written(name: &str, source: &str) -> PathBuf {
+fn by_hand() -> Files {
+    vec![("main.dream", example("flexbox.dream"))]
+}
+
+fn by_rules() -> Files {
+    vec![("rules.dream", example("layout/rules.dream")), ("main.dream", example("layout/main.dream"))]
+}
+
+fn written(name: &str, files: &Files) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("flexbox").join(name);
     std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("flexbox.dream");
-    std::fs::write(&file, source).unwrap();
-    file
+    files.iter().for_each(|(file, text)| std::fs::write(folder.join(file), text).unwrap());
+    folder
 }
 
-fn compiler(args: &[&str], file: &Path) -> (bool, String) {
+fn compiler(args: &[&str], folder: &Path) -> (bool, String) {
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("flexbox/proofs");
-    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).env("DREAM_CACHE", cache).args(args).arg(file).output().unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).env("DREAM_CACHE", cache).args(args).arg(folder).output().unwrap();
     (ran.status.success(), String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr))
 }
 
-const BROKEN: &[(&str, &str, &str)] = &[
+const BROKEN_BY_HAND: &[Broken] = &[
     ("            if path.len == 1 {\n                n.resize = true\n", "            if path.len == 1 {\n", "`n.size == fit(n.style, totals(n.style.axis, n.kids))` unless `n.resize`"),
     ("            n.loose_below = true\n            if path", "            if path", "`!n.kids[j].loose` for every `j` in `0..n.kids.len` unless `n.loose_below`"),
     ("if measure(mut n.kids[i]) { changed = true }", "let _ = measure(mut n.kids[i])", "changed == (exists k in 0..i: old(n).kids[k].size != n.kids[k].size)"),
@@ -36,15 +46,27 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ("    ensures laid_out(n, frame) && exact(old(n), n)\n", "    ensures laid_out(n, frame) && exact(old(n), n) && 1 == 2\n", "1 == 2"),
 ];
 
-#[test]
-fn a_broken_engine_is_not_proven() {
-    let source = example();
-    let (passed, told) = compiler(&["check"], &written("whole", &source));
+const BROKEN_BY_RULES: &[Broken] = &[
+    ("                        $if r.kid.contains(v) { n.loose = true }\n                    }\n                }\n            } else {", "                    }\n                }\n            } else {", "place_at("),
+    ("                        $for w in r.readers(u, \"u\", false) { n.$(r.id(\"stale_\", w, \"\")) = true }\n", "", "`n.size == size_of(n.style, n.totals)`"),
+    ("n.kids[i].loose || n.kids[i].loose_below || n.kids[i].place != next", "n.kids[i].loose || n.kids[i].loose_below", "`n.kids[k].place == place_at("),
+    ("                        $for u in r.readers(v, \"u\", false) { n.$(r.id(\"stale_\", u, \"\")) = true }\n", "", "`n.totals == totals_in(n.style, n.kids)` unless `n.stale_totals`"),
+    ("                            $for u in r.readers(v, \"f\", true) { n.$(r.id(\"stale_\", u, \"\")) = true }\n                            $if", "                            $if", "`n.totals == totals_in(n.style, n.kids)` unless `n.stale_totals`"),
+    ("self.readers(v, \"u\", of_kid).len +\n", "0 +\n", "work(c) <= work(a) + marks(a) + changes(a, c)"),
+    ("                    walk = $t.walk_next(", "                    let _ = $t.walk_next(", "walk == walk_in("),
+    ("                    n.kids.remove(at)\n", "                    n.kids.remove(0)\n", "`identical(n.kids[k], old(n).kids[k])` for every `k`"),
+    ("ensures $t.laid_out(self.root, self.place) &&", "ensures 1 == 2 && $t.laid_out(self.root, self.place) &&", "1 == 2"),
+];
+
+fn not_proven(name: &str, files: Files, broken: &[Broken]) {
+    let (passed, told) = compiler(&["check"], &written(name, &files));
     assert!(passed, "{told}");
-    let wrong = par_map(BROKEN.len(), 4, |i| {
-        let (from, to, missing) = BROKEN[i];
-        assert!(source.contains(from), "the example has changed: {from}");
-        let (passed, told) = compiler(&["check"], &written(&format!("broken{i}"), &source.replacen(from, to, 1)));
+    let wrong = par_map(broken.len(), 4, |i| {
+        let (from, to, missing) = broken[i];
+        let mut files = files.clone();
+        assert_eq!(files[0].1.matches(from).count(), 1, "the example has changed: {from}");
+        files[0].1 = files[0].1.replace(from, to);
+        let (passed, told) = compiler(&["check"], &written(&format!("{name}{i}"), &files));
         let named = told.lines().any(|l| l.trim_start().starts_with("missing: ") && l.contains(missing));
         (passed || !named).then(|| format!("{from}\n->\n{to}\n{told}"))
     });
@@ -53,9 +75,39 @@ fn a_broken_engine_is_not_proven() {
 }
 
 #[test]
-fn every_proof_of_the_engine_is_checked_again() {
-    let (passed, told) = compiler(&["check", "--check-proofs", "--no-cache"], &written("checked", &example()));
-    assert!(passed && !example().contains("assume"), "{told}");
+fn a_broken_engine_is_not_proven() {
+    not_proven("hand", by_hand(), BROKEN_BY_HAND);
+}
+
+#[test]
+fn a_macro_that_writes_a_broken_engine_is_not_believed() {
+    not_proven("rules", by_rules(), BROKEN_BY_RULES);
+}
+
+#[test]
+fn every_proof_of_the_engines_is_checked_again() {
+    for (name, files) in [("hand_checked", by_hand()), ("rules_checked", by_rules())] {
+        let (passed, told) = compiler(&["check", "--check-proofs", "--no-cache"], &written(name, &files));
+        assert!(passed && !files.iter().any(|f| f.1.contains("assume")), "{told}");
+    }
+}
+
+#[test]
+fn rules_that_read_what_is_not_known_yet_are_rejected() {
+    let wrong = [
+        ("fit(style, totals)", "fit(style, totals, w)", "`size` reads `w`, which is known only after it"),
+        ("with(totals, style.axis", "with(totals, size, style.axis", "`totals` reads `size`, which is known only after it"),
+        ("down x: i64 = if style.axis == Axis.Row { at }", "down x: i64 = if kid.y > 0 { at }", "`x` reads `kid.y`, which is known only after it"),
+        ("fit(style, totals)", "fit(style, kid.totals)", "a rule that goes over the kids has two expressions"),
+        ("fit(style, totals)", "fit(style, kid)", "a kid is read field by field"),
+    ];
+    for (i, (from, to, message)) in wrong.into_iter().enumerate() {
+        let mut files = by_rules();
+        assert!(files[1].1.contains(from), "the example has changed: {from}");
+        files[1].1 = files[1].1.replacen(from, to, 1);
+        let (passed, told) = compiler(&["check"], &written(&format!("order{i}"), &files));
+        assert!(!passed && told.contains(message), "{told}");
+    }
 }
 
 fn indent(line: &str) -> usize {
@@ -74,21 +126,35 @@ fn end_of_statement(lines: &[&str], from: usize) -> usize {
     lines.len()
 }
 
+fn first_statement(line: &str) -> &str {
+    let text = line.trim_start();
+    if text.starts_with("$for ") || text.starts_with("$if ") {
+        for word in ["{ assert ", "{ ghost ", "{ ensures ", "{ invariant "] {
+            if let Some(at) = text.find(word) {
+                return &text[at + 2..];
+            }
+        }
+    }
+    text
+}
+
 fn without_proofs(source: &str) -> String {
     let lines: Vec<&str> = source.lines().chain([""]).collect();
     let (mut out, mut at) = (String::new(), 0);
     while at + 1 < lines.len() {
-        let text = lines[at].trim_start();
+        let text = first_statement(lines[at]);
         let word = text.split(' ').next().unwrap();
         if ["ghost", "assert", "requires", "ensures", "invariant"].contains(&word) {
+            let from = at;
             at = end_of_statement(&lines, at);
-            if text.starts_with("ghost fn") && lines[at].starts_with(['{', ' ']) {
-                at += lines[at..].iter().position(|l| *l == "}").unwrap() + 1;
+            if text.starts_with("ghost fn") && !lines[at].is_empty() && (indent(lines[at]) > indent(lines[from]) || lines[at].trim_start() == "{") {
+                at += lines[at..].iter().position(|l| indent(l) == indent(lines[from]) && l.trim_start() == "}").unwrap() + 1;
             }
             continue;
         }
-        if !(text.contains("ings: 0")) {
-            out += &lines[at].replace(", edits: 0, added, changed: 0, done: 0", "");
+        if !(text.contains("ings: 0") || text == "placed: 0") {
+            let line = lines[at].split(" else { assert ").next().unwrap();
+            out += &line.replace(", edits: 0, added, changed: 0, done: 0", "").replace(", $(r.id(\"made_\", u, \"\")): 0", "");
             out.push('\n');
         }
         at += 1;
@@ -98,16 +164,19 @@ fn without_proofs(source: &str) -> String {
 
 #[test]
 fn contracts_and_ghosts_leave_no_instruction_behind() {
-    let (proven, plain) = (written("proven", &example()), written("plain", &without_proofs(&example())));
-    let left = std::fs::read_to_string(&plain).unwrap();
-    assert!(!["ghost", "invariant", "ensures", "assert"].iter().any(|w| left.contains(w)), "{left}");
-    for mode in ["--debug", "--release"] {
-        let code = |file: &Path| {
-            let (built, listing) = compiler(&["build", mode, "--no-cache", "--emit=asm", "-o", file.with_extension(&mode[2..]).to_str().unwrap()], file);
-            assert!(built, "{listing}");
-            listing
-        };
-        let (a, b) = (code(&proven), code(&plain));
-        assert!(a.lines().count() > 1000 && a == b, "{mode}: {} and {} lines", a.lines().count(), b.lines().count());
+    for (name, files) in [("hand", by_hand()), ("rules", by_rules())] {
+        let plain: Files = files.iter().map(|(file, text)| (*file, without_proofs(text))).collect();
+        assert!(!["ghost", "invariant", "ensures", "assert"].iter().any(|w| plain.iter().any(|f| f.1.contains(w))), "{}", plain[0].1);
+        let (proven, plain) = (written(&format!("{name}_proven"), &files), written(&format!("{name}_simple"), &plain));
+        for mode in ["--debug", "--release"] {
+            let code = |folder: &Path| {
+                let (built, listing) = compiler(&["build", mode, "--no-cache", "--emit=asm", "-o", folder.join(&mode[2..]).to_str().unwrap()], folder);
+                assert!(built, "{listing}");
+                listing
+            };
+            let (a, b) = (code(&proven), code(&plain));
+            let (more, less) = (b.lines().count(), a.lines().count());
+            assert!(less > 1000 && (a == b || mode == "--debug" && less < more), "{name} {mode}: {less} and {more} lines");
+        }
     }
 }

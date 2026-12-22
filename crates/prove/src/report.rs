@@ -21,7 +21,7 @@ impl<'p> Shown<'_, 'p> {
         for (l, v) in own.env.iter().enumerate().filter(|x| x.1.is_some()) {
             let local = &own.body.locals[LocalId(l as u32)];
             if !local.name.as_str().is_empty() {
-                n.bind(*v, own.local_ty(LocalId(l as u32)), local.name.to_string(), 0);
+                n.bind(*v, own.local_ty(LocalId(l as u32)), crate::words::written(local.name), 0);
             }
         }
         n
