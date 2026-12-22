@@ -197,7 +197,7 @@ struct Lines<T: Owned> { sent: Channel<T> }
 """
 
 KINDS = ["T", "U", "M.Event", "M.Note", "P.Item"]
-OWNED = {"T": ["String", "i64", "Vec<String>", "Pair<String, i64>", "Vec<String>?", "Vec<Vec<String>>"], "U": ["str", "String", "Vec<str>", "Pair<String, str>", "str?", "Vec<String>"]}
+TYPES = {"T": ["String", "i64", "Vec<String>", "Pair<String, i64>", "Option<Vec<String>>", "Vec<Vec<String>>"], "U": ["str", "String", "Vec<str>", "Pair<String, str>", "Option<str>", "Vec<String>"]}
 MACHINES = {"Texts": ("String", "str", 'Texts { last: "first".to_string() }'), "Lists": ("Vec<String>", "Vec<str>", 'Lists { last: ["first".to_string()] }')}
 
 
@@ -390,7 +390,7 @@ class Gen:
         main = ["\nfn main(args: [str])\n    needs Out, Io, Alloc\n{\n", 'let line = "one {args.len - args.len} two three"\n', "var out = 1i64\n"]
         for n in names:
             for _ in range(3):
-                t, u, m = r.choice(OWNED["T"]), r.choice(OWNED["U"]), r.choice(list(MACHINES))
+                t, u, m = r.choice(TYPES["T"]), r.choice(TYPES["U"]), r.choice(list(MACHINES))
                 i = self.fresh("i")
                 main.append(f"let t{i} = read<{t}>(line)\nlet u{i} = read<{u}>(line)\nvar ts{i}: Vec<{t}> = [read<{t}>(line)]\nvar us{i}: Vec<{u}> = [read<{u}>(line)]\n")
                 main.append(f"var m{i} = {MACHINES[m][2]}\nlet p{i} = Bus {{ lines: Channel.new(64) }}\nlet d{i}: Lines<{t}> = Lines {{ sent: Channel.new(999) }}\n")
@@ -408,7 +408,7 @@ def twins(gen):
     for name, _, body in gen.functions:
         for n in range(2):
             m = r.choice(list(MACHINES))
-            as_types = {"T": r.choice(OWNED["T"]), "U": r.choice(OWNED["U"]), "M.Event": MACHINES[m][0], "M.Note": MACHINES[m][1], "P.Item": "String"}
+            as_types = {"T": r.choice(TYPES["T"]), "U": r.choice(["String", "i64", "Vec<String>"]), "M.Event": MACHINES[m][0], "M.Note": MACHINES[m][1], "P.Item": "String"}
             text = shown(body)[0]
             text = re.sub(r"\b(M\.Event|M\.Note|P\.Item|T|U)\b", lambda x: as_types[x[1]], text)
             text = re.sub(r"\bm: M\b", f"m: {m}", text)

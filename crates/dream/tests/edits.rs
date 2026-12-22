@@ -685,7 +685,7 @@ fn builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_build
 #[test]
 fn builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_builds() {
     let corpus = corpus();
-    let quick = campaign("edits-items", 80, 20, &ITEM_MODES, edit_items, |i| if i % 3 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    let quick = campaign("edits-items", 160, 20, &ITEM_MODES, edit_items, |i| if i % 3 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
     assert!(quick > 0.55, "{quick}");
 }
 
