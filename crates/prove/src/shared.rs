@@ -34,8 +34,8 @@ pub struct Shared<'p> {
     std_modules: Vec<bool>,
     infos: Slots<(FnInfo, Reads)>,
     demands: Slots<bool>,
-    pub lawful: Mutex<FxHashMap<DefId, (bool, Reads)>>,
-    pub terminates: Mutex<FxHashMap<DefId, (bool, Reads)>>,
+    pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
+    pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
 }
 
 #[derive(Clone, Copy)]

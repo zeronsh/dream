@@ -5,28 +5,63 @@ use crate::ops::{Frame, Key, Ops};
 use crate::shared::Shared;
 use crate::smt::{Limits, Verdict};
 use crate::term::{Arena, K, Sort, T};
-use dream_base::{Symbol, sym};
+use dream_base::{FxHashMap, Symbol, sym};
 use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
-thread_local! {
-    static ACTIVE: RefCell<Vec<DefId>> = const { RefCell::new(vec![]) };
+type Answers = FxHashMap<DefId, Answer>;
+
+#[derive(Clone)]
+pub struct Answer {
+    holds: bool,
+    reads: Reads,
+    met_a_cycle: bool,
 }
 
-fn once(map: &std::sync::Mutex<dream_base::FxHashMap<DefId, (bool, Reads)>>, d: DefId, f: impl FnOnce() -> bool) -> bool {
-    if let Some((r, reads)) = map.lock().unwrap().get(&d) {
-        replay(reads);
-        return *r;
+#[derive(Default)]
+struct Asking {
+    open: Vec<DefId>,
+    meanwhile: Answers,
+    met_a_cycle: bool,
+}
+
+thread_local! {
+    static ASKING: RefCell<Asking> = RefCell::default();
+}
+
+fn once(known: &std::sync::Mutex<Answers>, d: DefId, f: impl FnOnce() -> bool) -> bool {
+    let from_outside = ASKING.with_borrow(|a| a.open.is_empty());
+    let known_for_all = || known.lock().unwrap().get(&d).filter(|a| from_outside || !a.met_a_cycle).cloned();
+    if let Some(a) = known_for_all().or_else(|| ASKING.with_borrow(|a| a.meanwhile.get(&d).cloned())) {
+        replay(&a.reads);
+        ASKING.with_borrow_mut(|x| x.met_a_cycle |= a.met_a_cycle && !from_outside);
+        return a.holds;
     }
-    if ACTIVE.with_borrow(|a| a.contains(&d)) {
-        return false;
+    let around = ASKING.with_borrow_mut(|a| {
+        if a.open.contains(&d) {
+            a.met_a_cycle = true;
+            return None;
+        }
+        a.open.push(d);
+        Some(std::mem::take(&mut a.met_a_cycle))
+    });
+    let Some(around) = around else { return false };
+    let (holds, reads) = tracked(f);
+    let (met_a_cycle, last) = ASKING.with_borrow_mut(|a| {
+        a.open.pop();
+        let met = std::mem::replace(&mut a.met_a_cycle, false);
+        a.met_a_cycle = (around || met) && !from_outside;
+        (met, from_outside.then(|| std::mem::take(&mut a.meanwhile)))
+    });
+    drop(last);
+    let answer = Answer { holds, reads, met_a_cycle };
+    if from_outside || !met_a_cycle {
+        known.lock().unwrap().insert(d, answer);
+    } else {
+        ASKING.with_borrow_mut(|a| a.meanwhile.insert(d, answer));
     }
-    ACTIVE.with_borrow_mut(|a| a.push(d));
-    let (r, reads) = tracked(f);
-    ACTIVE.with_borrow_mut(|a| a.pop());
-    map.lock().unwrap().insert(d, (r, reads));
-    r
+    holds
 }
 
 fn valid(e: &mut Engine, o: &mut Ops, facts: &[T], goal: T) -> bool {

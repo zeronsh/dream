@@ -202,3 +202,55 @@ fn key_speed() {
         println!("{} bodies, {exprs} expressions: keys {keys:?}, proofs {:?}", work.len(), start.elapsed());
     }
 }
+
+#[test]
+fn judgements_do_not_depend_on_what_was_asked_first() {
+    let text = "struct Card { rank: i32, suit: i32 }
+
+impl Eq for Card {
+    fn eq(self, other: Self) -> bool {
+        match self.cmp(other) { Equal => true, _ => false }
+    }
+}
+
+impl Ord for Card {
+    fn cmp(self, other: Self) -> Ordering {
+        if self.rank < other.rank { Less } else if self.rank > other.rank { Greater } else { self.suit.cmp(other.suit) }
+    }
+}
+
+struct Hand { best: Card, other: Card }
+
+impl Eq for Hand {
+    fn eq(self, other: Self) -> bool { self.best == other.best && self.other == other.other }
+}
+
+struct Tree { size: i32, below: Vec<Branch> }
+
+impl Eq for Tree {
+    fn eq(self, other: Self) -> bool { self.size == other.size && self.below == other.below }
+}
+
+struct Branch { at: i32, trees: Vec<Tree> }
+
+impl Eq for Branch {
+    fn eq(self, other: Self) -> bool { self.at == other.at || self.at == other.at && self.trees == other.trees }
+}
+
+fn main() {}
+";
+    let (p, sm, diags) = load("program", text, false);
+    assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
+    let own: Vec<DefId> = p.impls.iter().map(|i| *i.0).filter(|d| !Shared::new(&p).is_std(*d)).collect();
+    let answers = |order: &mut dyn Iterator<Item = DefId>| {
+        let sh = Shared::new(&p);
+        let mut all: Vec<(DefId, bool)> = order.map(|d| (d, crate::law::lawful(&sh, d))).collect();
+        all.sort_unstable();
+        all
+    };
+    let first = answers(&mut own.iter().copied());
+    for k in 0..own.len() {
+        assert_eq!(first, answers(&mut own[k..].iter().chain(&own[..k]).copied()));
+        assert_eq!(first, answers(&mut own[k..].iter().chain(&own[..k]).rev().copied()));
+    }
+}
