@@ -85,6 +85,7 @@ pub struct World<'a> {
     new: Layer,
     looked_into: Mutex<Vec<ItemRef>>,
     pub is_settled: bool,
+    noted_from: usize,
 }
 
 const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 9] = [
@@ -125,7 +126,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), is_settled: false };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), is_settled: false, noted_from: old.files() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -140,9 +141,15 @@ impl<'a> World<'a> {
         self.new
     }
     pub fn look_into(&self, r: ItemRef) {
-        if r.file as usize >= self.old.files() {
+        if r.file as usize >= self.noted_from {
             self.looked_into.lock().unwrap().push(r);
         }
+    }
+    pub fn noting_all(self) -> World<'a> {
+        World { noted_from: 0, ..self }
+    }
+    pub fn noted(&self) -> Vec<(u32, ItemId)> {
+        self.looked_into.lock().unwrap().iter().map(|r| (r.file, r.item)).collect()
     }
     pub fn looked_into(self) -> Vec<ItemRef> {
         self.looked_into.into_inner().unwrap()

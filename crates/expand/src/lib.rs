@@ -4,6 +4,7 @@ mod declared;
 mod eval;
 mod iter;
 mod native;
+mod numbers;
 mod ops;
 mod quote;
 mod reflect;
@@ -24,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use world::{Layer, World};
 
 pub use eval::Limits;
+pub use numbers::Numbers;
 
 pub const MAX_DEPTH: u32 = 128;
 pub const MAX_EXPANSIONS: usize = 1 << 20;

@@ -43,6 +43,7 @@ pub struct Evaluator<'w> {
     pub world: &'w World<'w>,
     funcs: FxHashMap<ItemRef, Rc<Func>>,
     constants: FxHashMap<ItemRef, Value>,
+    computing: Vec<ItemRef>,
     defaults: FxHashMap<(AdtId, u32, u32), Rc<Func>>,
     field_types: FxHashMap<AdtId, Rc<Vec<Vec<TyLite>>>>,
     stack: Vec<Value>,
@@ -111,6 +112,7 @@ impl<'w> Evaluator<'w> {
             world,
             funcs: Default::default(),
             constants: Default::default(),
+            computing: vec![],
             defaults: Default::default(),
             field_types: Default::default(),
             stack: Vec::with_capacity(1024),
@@ -215,9 +217,14 @@ impl<'w> Evaluator<'w> {
             return Ok(v.clone());
         }
         let f = self.function(r);
+        if self.computing.contains(&r) {
+            return self.trapped(format!("the constant `{}` depends on itself", self.world.item(r).name.sym));
+        }
+        self.computing.push(r);
         let here = std::mem::replace(&mut self.here, ModId(r.file));
         let v = self.on_its_own(|ev| ev.call(&f, vec![]));
         self.here = here;
+        self.computing.pop();
         let v = v?;
         self.constants.insert(r, v.clone());
         Ok(v)

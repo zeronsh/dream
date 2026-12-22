@@ -82,6 +82,12 @@ impl Binds {
             Binds::Some(m) => m.get(&l),
         }
     }
+    pub fn first(&self, is: impl Fn(&Bind) -> bool) -> Option<LocalId> {
+        match self {
+            Binds::All(v) => v.iter().position(|b| b.as_ref().is_some_and(&is)).map(|i| LocalId(i as u32)),
+            Binds::Some(m) => m.iter().filter(|(_, b)| is(b)).map(|(l, _)| *l).min_by_key(|l| l.0),
+        }
+    }
     #[inline]
     pub fn set(&mut self, l: LocalId, b: Bind) {
         match self {

@@ -169,8 +169,7 @@ pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &mut Scratch<'a>) -> Chec
     *s = std::mem::take(&mut c.scratch);
     c
 }
-fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
-    let ast = cx.ast(owner);
+fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>) -> Checked<'a> {
     let src = cx.src[owner];
     let sig = cx.p.fns.get(&owner);
     let kind = cx.p.defs[owner].kind;
@@ -179,10 +178,53 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         Some(s) => &s.generics,
         None => container.unwrap_or(&EMPTY),
     };
+    let mut f = start(cx, owner, src, generics, self_ty, s);
+    let item = cx.item(owner);
+    if src.thunk.is_some() && src.thunk_ty.is_none() {
+        return f.invariants(sig.unwrap(), item.kind);
+    }
+    if src.thunk.is_some() {
+        let ret = sig.unwrap().ret;
+        f.enter(ret, &[], NO);
+        let v = f.expr_to(src.thunk, ret);
+        return f.done(v);
+    }
+    match (kind, item.kind) {
+        (DefKind::Fn, ItemKind::Fn(d)) => f.function(sig.unwrap(), d),
+        (DefKind::Const, ItemKind::Const { value, .. }) => {
+            let ty = cx.p.consts[&owner];
+            f.enter(NO, &[], NO);
+            if value.is_none() {
+                return f.nothing();
+            }
+            f.run_early();
+            let v = f.expr_to(value, ty);
+            f.done(v)
+        }
+        (DefKind::Law, ItemKind::Law { body, .. }) => f.law(sig.unwrap(), body),
+        (DefKind::Test, ItemKind::Test { body }) => {
+            f.enter(Ty::UNIT, &[], NO);
+            f.provide_roots();
+            f.start_services = f.services.len();
+            let v = f.discard(body);
+            f.done(v)
+        }
+        _ => f.nothing(),
+    }
+}
+pub fn check_number<'a>(cx: &'a Cx<'a>, n: Number) -> Vec<Diag> {
+    let src = Src { ast: n.ast, item: ast::ItemId::NONE, scope: n.scope, thunk: n.expr, thunk_ty: ast::TyId::NONE };
+    let mut f = start(cx, cx.scopes[n.scope].module, src, &EMPTY, None, Scratch::default());
+    f.enter(NO, &[], NO);
+    f.run_early();
+    let v = f.expr_to(n.expr, n.ty);
+    f.done(v).diags
+}
+fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, self_ty: Option<Ty>, mut s: Scratch<'a>) -> Fcx<'a> {
     s.infer.reset(&cx.p, &generics.bounds);
-    let mut f = Fcx {
+    Fcx {
         cx,
-        ast,
+        ast: &cx.asts[src.ast as usize],
         block_scopes: &cx.block_scopes[src.ast as usize],
         scope: src.scope,
         owner,
@@ -233,38 +275,6 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         alternatives: vec![],
         in_alternative: false,
         hidden: None,
-    };
-    let item = cx.item(owner);
-    if src.thunk.is_some() && src.thunk_ty.is_none() {
-        return f.invariants(sig.unwrap(), item.kind);
-    }
-    if src.thunk.is_some() {
-        let ret = sig.unwrap().ret;
-        f.enter(ret, &[], NO);
-        let v = f.expr_to(src.thunk, ret);
-        return f.done(v);
-    }
-    match (kind, item.kind) {
-        (DefKind::Fn, ItemKind::Fn(d)) => f.function(sig.unwrap(), d),
-        (DefKind::Const, ItemKind::Const { value, .. }) => {
-            let ty = cx.p.consts[&owner];
-            f.enter(NO, &[], NO);
-            if value.is_none() {
-                return f.nothing();
-            }
-            f.run_early();
-            let v = f.expr_to(value, ty);
-            f.done(v)
-        }
-        (DefKind::Law, ItemKind::Law { body, .. }) => f.law(sig.unwrap(), body),
-        (DefKind::Test, ItemKind::Test { body }) => {
-            f.enter(Ty::UNIT, &[], NO);
-            f.provide_roots();
-            f.start_services = f.services.len();
-            let v = f.discard(body);
-            f.done(v)
-        }
-        _ => f.nothing(),
     }
 }
 

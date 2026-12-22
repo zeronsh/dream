@@ -3,6 +3,7 @@ pub use dream_base::similar::Closest;
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
 use dream_thir::{DefId, Program, Ty};
 use std::ops::{Deref, DerefMut};
+use std::sync::Mutex;
 
 newtype_index!(pub struct ScopeId, "scope");
 
@@ -80,10 +81,29 @@ pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;
 pub type InnerMap = FxHashMap<(u64, Symbol, Option<u64>), Vec<(DefId, DefId)>>;
 pub const CROWDED: usize = 16;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Number {
+    pub ast: u32,
+    pub expr: ExprId,
+    pub scope: ScopeId,
+    pub ty: Ty,
+}
+pub struct Numbers {
+    pub values: dream_expand::Numbers,
+    pub constants: Mutex<FxHashMap<(DefId, Ty), i128>>,
+    pub used: Mutex<Vec<Number>>,
+}
+impl Numbers {
+    pub fn new(whole: bool) -> Numbers {
+        Numbers { values: dream_expand::Numbers::new(whole), constants: Mutex::default(), used: Mutex::default() }
+    }
+}
+
 pub struct Cx<'a> {
     pub asts: &'a [Ast],
     pub sm: &'a SourceMap,
     pub uses: Option<&'a crate::uses::Uses>,
+    pub numbers: Numbers,
     pub known: State,
 }
 impl Deref for Cx<'_> {
@@ -118,6 +138,7 @@ pub struct State {
     pub lang: LangIds,
     pub old: Extent,
     pub mentions: Vec<crate::signatures::Mention>,
+    pub looked_into: Vec<(u32, ItemId)>,
 }
 impl Default for State {
     fn default() -> State {
@@ -139,6 +160,7 @@ impl Default for State {
             lang: LangIds::NONE,
             old: Extent::default(),
             mentions: vec![],
+            looked_into: vec![],
         }
     }
 }

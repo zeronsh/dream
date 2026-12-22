@@ -1,0 +1,42 @@
+comptime fn size() -> usize { 4 * 2 }
+fn next_power(n: usize) -> usize {
+    var p = 1usize
+    while p < n { p *= 2 }
+    p
+}
+const NAMES: [str; 3] = ["a", "bc", "def"]
+const LIMITS: [u32] = [4, 9, 2]
+const N: usize = comptime size()
+const M: usize = next_power(N + 1)
+const TOTAL: usize = NAMES.iter().map(|n| n.len).sum()
+const WIDE: u8 = 250
+struct Point { x: i64, y: i64 }
+const P: Point = Point { x: 3, y: 4 }
+struct Table { cells: [u8; N], more: [u32; next_power(M * 2)] }
+struct Ring<T, const CAP: usize> { items: [T; CAP] }
+fn first(r: Ring<u8, { next_power(5) }>) -> usize { r.items.len }
+fn kept() -> [i64; NAMES.len + LIMITS.len] { [7; NAMES.len + LIMITS.len] }
+fn main()
+    needs Out
+{
+    let t = Table { cells: [1; N], more: [2; 32] }
+    var a: [i64; N] = [0; N]
+    a[N - 1] = 5
+    Out.println("{t.cells.len} {t.more.len} {a:?} {M} {TOTAL}")
+    let b = [0u8; TOTAL]
+    let c: [bool; if N > 4 { 3 } else { 1 }] = [true; 3]
+    let d: [u8; WIDE as usize + 6] = [0; 256]
+    let e: [u8; P.y as usize] = [1; 4]
+    let f: [u8; LIMITS[1] as usize] = [1; 9]
+    let g: [u8; max(N, 5)] = [1; 8]
+    let h: [u8; 300 as u8 as usize] = [1; 44]
+    Out.println("{b.len} {c.len} {d.len} {e.len} {f.len} {g.len} {h.len} {first(Ring { items: [0; 8] })} {kept().len}")
+    const LOCAL: usize = next_power(3)
+    let i: [u8; LOCAL * 2] = [0; 8]
+    Out.println("{i.len}")
+}
+const A0: usize = 1
+const A1: usize = A0 + A0
+const A2: usize = A1 + A1
+const A3: usize = A2 + A2
+const A4: usize = A3 * A3

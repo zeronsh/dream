@@ -171,7 +171,7 @@ impl<'a> Checker<'a> {
         let all = v.all(&mut self.s.sets);
         let v = Val { top: all, deep: all, ..v };
         let lent = c.val.all(&mut self.s.sets);
-        let place = Place { root: h.0, path: Path::ROOT, lent, val: c.val, reach: Reach::Owned, behind: false, viewed: false, expr: ExprId::NONE };
+        let place = Place { root: h.0, path: Path::ROOT, skipped: Some(0), lent, val: c.val, reach: Reach::Owned, behind: false, viewed: false, sliced: self.is_sliced(h), expr: ExprId::NONE };
         if self.is_shared(ty) {
             self.pending.push(Operand { place: Some(place), mode: Mode::Read, sliced: false, running: false, val: c.val, expr: ExprId::NONE, ty, linear: false, poison: 0 });
             self.share(self.pending.len() - 1, v, span);

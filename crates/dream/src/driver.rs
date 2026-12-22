@@ -226,7 +226,8 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let built = finish(built?, store, build_key, stamps, &ledger, read)?;
     if let (Built::Program(_), Some(r), Some(place)) = (&built, results, place) {
         let Results { checked, module, code, pieces, found, borrows, proofs, lowered, optimized } = r;
-        let looked_into = expanded.looked_into;
+        let mut looked_into = expanded.looked_into;
+        looked_into.extend_from_slice(checked.looked_into());
         loaded.sources.package.forget_contents();
         let state = State { loaded, checked, module, code, pieces, first_file: main, written_tokens, looked_into, outlines: vec![], found, borrows, proofs, lowered, optimized, began };
         timings.phase("keep", || place.save(state, o.command != Command::Build));

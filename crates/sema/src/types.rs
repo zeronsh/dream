@@ -555,14 +555,14 @@ impl Cx<'_> {
             return None;
         }
         match self.const_path_int(a, env, p, want, 0) {
-            Ok((n, _)) => Some(self.const_of(n, want, p.span, s)),
+            Ok(n) => Some(self.const_of(n, want, p.span, s)),
             Err(d) => {
                 s.diags.push(d);
                 None
             }
         }
     }
-    fn const_path_int(&self, a: &Ast, env: TyEnv, p: ast::Path, want: Ty, depth: u32) -> Result<(i128, Option<IntTy>), Diag> {
+    fn const_path_int(&self, a: &Ast, env: TyEnv, p: ast::Path, want: Ty, depth: u32) -> Result<i128, Diag> {
         let segs = &a.segs[p.segs];
         let bad = || Diag::error("E0221", p.span, format!("`{}` is not a constant integer", a.path_string(p))).note(RUN_TIME_LENGTH);
         let mut sink = vec![];
@@ -570,61 +570,47 @@ impl Cx<'_> {
         if d.is_none() || self.p.defs[d].kind != DefKind::Const {
             return Err(sink.pop().unwrap_or_else(bad));
         }
+        self.const_value(d, p.span, want, depth)
+    }
+    fn const_value(&self, d: DefId, span: Span, want: Ty, depth: u32) -> Result<i128, Diag> {
         if depth > ALIAS_DEPTH {
-            return Err(Diag::error("E0219", p.span, format!("constant `{}` refers to itself", self.name(d))));
+            return Err(Diag::error("E0219", span, format!("constant `{}` refers to itself", self.name(d))));
         }
-        self.const_item(d, want, depth, bad)
-    }
-    fn const_item(&self, d: DefId, want: Ty, depth: u32, bad: impl Fn() -> Diag) -> Result<(i128, Option<IntTy>), Diag> {
-        let ItemKind::Const { ty, value } = self.item(d).kind else { return Err(bad()) };
+        if let Some(n) = self.numbers.constants.lock().unwrap().get(&(d, want)) {
+            return Ok(*n);
+        }
+        let ItemKind::Const { value, ty } = self.item(d).kind else { return Err(Diag::error("E0221", span, "this is not a constant")) };
+        let g = Generics::default();
+        let (a, env) = (self.ast(d), TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None, assoc: &[] });
+        if ty.is_some() {
+            let own = self.lower_ty(a, env, ty, &mut Sink { diags: &mut vec![], infer: None });
+            if own != want && own != Ty::ERROR && want != Ty::ERROR {
+                return Err(Diag::error("E0200", span, format!("expected a constant of type `{}`, found `{}`", self.show(want), self.show(own))));
+            }
+        }
         if value.is_none() {
-            return Err(bad());
+            return Err(Diag::error("E0221", span, "this constant has no value"));
         }
-        let (a, g) = (self.ast(d), Generics::default());
-        let env = TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None, assoc: &[] };
-        let (n, found) = self.const_value(a, env, value, want, depth + 1)?;
-        Ok((n, self.const_ty(a, env, ty).or(found)))
+        let n = self.const_int(a, env, value, want, depth + 1)?;
+        self.numbers.constants.lock().unwrap().insert((d, want), n);
+        Ok(n)
     }
-    fn const_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId) -> Option<IntTy> {
-        if t.is_none() {
-            return None;
-        }
-        match self.lower_ty(a, env, t, &mut Sink { diags: &mut vec![], infer: None }).kind() {
-            TyKind::Int(i) => Some(i),
-            _ => None,
-        }
-    }
-    fn const_int(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, depth: u32) -> Result<i128, Diag> {
-        self.const_value(a, env, e, want, depth).map(|v| v.0)
-    }
-    fn const_value(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, depth: u32) -> Result<(i128, Option<IntTy>), Diag> {
+    pub fn const_int(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, depth: u32) -> Result<i128, Diag> {
         let x = a.exprs[e];
         let bad = || Diag::error("E0221", x.span, "this length must be a constant integer expression").note("literals, constants and the arithmetic operators can be used here");
         let wrong = |t: Ty| Diag::error("E0200", x.span, format!("expected a constant of type `{}`, found `{}`", self.show(want), self.show(t)));
-        let go = |e| self.const_value(a, env, e, want, depth);
-        let fits = |n: i128, t: Option<IntTy>| match t {
-            Some(t) if !(int_min(t)..=int_max(t)).contains(&n) => Err(Diag::error("E0222", x.span, format!("`{n}` does not fit in `{}`, which holds {} to {}", t.name(), int_min(t), int_max(t)))),
-            _ => Ok((n, t)),
-        };
+        let go = |e| self.const_int(a, env, e, want, depth);
         match x.kind {
-            ExprKind::Bool(b) if want == Ty::BOOL => Ok((b as i128, None)),
-            ExprKind::Char(c) if want == Ty::CHAR => Ok((c as i128, None)),
+            ExprKind::Bool(b) if want == Ty::BOOL => Ok(b as i128),
+            ExprKind::Char(c) if want == Ty::CHAR => Ok(c as i128),
             ExprKind::Bool(_) | ExprKind::Char(_) => Err(wrong(if matches!(x.kind, ExprKind::Bool(_)) { Ty::BOOL } else { Ty::CHAR })),
             ExprKind::Int { .. } | ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast(..) if want == Ty::BOOL || want == Ty::CHAR => Err(wrong(Ty::I64)),
-            ExprKind::Int { value, suffix } => match primitive(suffix).map(|t| t.kind()) {
-                Some(TyKind::Int(t)) => fits(value as i128, Some(t)),
-                _ => Ok((value as i128, None)),
-            },
-            ExprKind::Paren(e) | ExprKind::Comptime(e) => go(e),
-            ExprKind::Cast(e, t) => {
-                let to = self.const_ty(a, env, t).ok_or_else(bad)?;
-                Ok((wrapped(go(e)?.0, to), Some(to)))
-            }
+            ExprKind::Int { suffix, .. } if primitive(suffix).is_some_and(|t| t != want) => Err(wrong(primitive(suffix).unwrap())),
+            ExprKind::Int { value, .. } => Ok(value as i128),
+            ExprKind::Paren(e) => go(e),
+            ExprKind::Comptime(e) if matches!(a.exprs[e].kind, ExprKind::Int { .. } | ExprKind::Path(_)) => go(e),
             ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => go(tail),
-            ExprKind::Unary(UnOp::Neg, e) => {
-                let (n, t) = go(e)?;
-                fits(-n, t)
-            }
+            ExprKind::Unary(UnOp::Neg, e) => Ok(-go(e)?),
             ExprKind::Path(p) => self.const_path_int(a, env, p, want, depth),
             ExprKind::Field(..) => {
                 let mut segs = vec![];
@@ -639,7 +625,7 @@ impl Cx<'_> {
                             segs.extend(a.segs[p.segs].iter().rev());
                             break;
                         }
-                        _ => return Err(bad()),
+                        _ => return self.computed(a, env, e, want),
                     }
                 }
                 segs.reverse();
@@ -648,45 +634,44 @@ impl Cx<'_> {
                     && let TyKind::Int(i) = t.kind()
                 {
                     match m.name.sym.as_str() {
-                        "MAX" => return Ok((int_max(i), Some(i))),
-                        "MIN" => return Ok((int_min(i), Some(i))),
+                        "MAX" => return Ok(int_max(i)),
+                        "MIN" => return Ok(int_min(i)),
                         _ => {}
                     }
                 }
-                let n = self.module_path(env.scope, &segs, &mut vec![]).ok_or_else(bad)?.0.val;
-                if n.is_none() || self.p.defs[n].kind != DefKind::Const || depth > ALIAS_DEPTH {
-                    return Err(bad());
+                let n = self.module_path(env.scope, &segs, &mut vec![]).map_or(DefId::NONE, |n| n.0.val);
+                if n.is_none() || self.p.defs[n].kind != DefKind::Const {
+                    return self.computed(a, env, e, want);
                 }
-                self.const_item(n, want, depth, bad)
+                self.const_value(n, x.span, want, depth)
             }
             ExprKind::Binary(op, l, r) => {
-                let ((l, tl), (r, tr)) = (go(l)?, go(r)?);
-                let t = if matches!(op, BinOp::Shl | BinOp::Shr) { tl } else { tl.or(tr) };
-                let bits = t.map_or(64, |t| t.bits()) as i128;
-                let n = match op {
+                if !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor) || !matches!(want.kind(), TyKind::Int(_)) {
+                    return self.computed(a, env, e, want);
+                }
+                let (l, r) = (go(l)?, go(r)?);
+                match op {
                     BinOp::Add => l.checked_add(r),
                     BinOp::Sub => l.checked_sub(r),
                     BinOp::Mul => l.checked_mul(r),
                     BinOp::Div => l.checked_div(r),
                     BinOp::Rem => l.checked_rem(r),
-                    BinOp::Shl if (0..bits).contains(&r) => l.checked_mul(1 << r).map(|n| t.map_or(n, |t| wrapped(n, t))),
-                    BinOp::Shr if (0..bits).contains(&r) => Some(l >> r),
                     BinOp::BitAnd => Some(l & r),
                     BinOp::BitOr => Some(l | r),
                     BinOp::BitXor => Some(l ^ r),
                     _ => None,
                 }
-                .ok_or_else(bad)?;
-                fits(n, t)
+                .ok_or_else(bad)
             }
-            _ => Err(bad()),
+            _ => self.computed(a, env, e, want),
         }
     }
-}
-
-fn wrapped(n: i128, t: IntTy) -> i128 {
-    let kept = n & ((1i128 << t.bits()) - 1);
-    if kept > int_max(t) { kept - (1i128 << t.bits()) } else { kept }
+    fn computed(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty) -> Result<i128, Diag> {
+        let n = self.numbers.values.integer(self.asts, self.sm, a, e, Symbol::intern(&self.show(want)))?;
+        let ast = self.asts.iter().position(|x| std::ptr::eq(x, a)).unwrap() as u32;
+        self.numbers.used.lock().unwrap().push(Number { ast, expr: e, scope: env.scope, ty: want });
+        Ok(n)
+    }
 }
 
 pub enum TypeRes {

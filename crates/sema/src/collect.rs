@@ -29,7 +29,7 @@ impl<'a> Collector<'a> {
         known.old = known.extent();
         known.item_defs.resize_with(asts.len(), Default::default);
         known.block_scopes.resize_with(asts.len(), Default::default);
-        Collector { cx: Cx { asts, sm, uses, known }, diags: vec![], uses: vec![], unknown_attributes: vec![] }
+        Collector { cx: Cx { asts, sm, uses, numbers: crate::cx::Numbers::new(true), known }, diags: vec![], uses: vec![], unknown_attributes: vec![] }
     }
 
     pub fn run(mut self) -> (Cx<'a>, Vec<Diag>) {

@@ -249,6 +249,12 @@ impl<'c, 'w> Compiler<'c, 'w> {
         };
         c.finish(item.name.sym, params, body, !f.fails.is_empty())
     }
+    pub fn expression(ev: &'c mut Evaluator<'w>, module: ModId, ast: &Ast, e: ExprId, ty: TyLite) -> Rc<Func> {
+        let mut c = Compiler::new(ev, module);
+        let v = c.expr_as(Src { ast, toks: &ast.tokens }, e, &ty);
+        let body = c.coerced(v, ty);
+        c.finish(Symbol::intern("constant"), vec![], body, false)
+    }
     pub fn field_default(ev: &'c mut Evaluator<'w>, adt: AdtId, variant: usize, field: usize) -> Rc<Func> {
         let world = ev.world;
         let info = world.adt(adt);
@@ -641,7 +647,8 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 Node::Is(x, self.pattern(src, p))
             }
             ExprKind::Field(b, name) => {
-                if let Some(t) = self.target(src, b) {
+                let is_value = |t: &Target| matches!(t, Target::Item(r) if matches!(self.ev.world.item(*r).kind, ItemKind::Const { .. }));
+                if let Some(t) = self.target(src, b).filter(|t| !is_value(t)) {
                     if let Some(t) = self.target(src, e) {
                         return self.target_value(t, name.sym, span);
                     }

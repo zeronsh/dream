@@ -1,0 +1,34 @@
+fn small() -> u8 { 3 }
+fn endless() -> usize { 
+    var n = 1usize
+    while n > 0 { n = 1 }
+    n
+}
+fn half(n: usize) -> usize {
+    if n % 2 == 1 { panic("odd") }
+    n / 2
+}
+fn run(n: usize) -> usize { let xs: [u8; n] = [0; n]; xs.len }
+const A: usize = B
+const B: usize = half(A)
+fn selfish() -> usize { let xs = [0u8; C]; xs.len }
+const C: usize = selfish()
+fn talks() -> usize
+    needs Out
+{ Out.println("x"); 1 }
+const LEN8: u8 = 4
+fn main()
+    needs Out
+{
+    let a = [0; small()]
+    let b = [0; small() as usize + small()]
+    let c = [0u8; half(3)]
+    let d = [0u8; "ab"]
+    let e = [0u8; missing(3)]
+    let f = [0u8; A]
+    let g = [0u8; C]
+    let h = [0u8; talks()]
+    let i = [0u8; 0 - half(4)]
+    let j = [0u8; LEN8]
+    let k = [0u8; [1usize, 2][5]]
+}

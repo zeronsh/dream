@@ -48,6 +48,9 @@ impl Known {
     pub fn files(&self) -> usize {
         self.0.item_defs.len()
     }
+    pub fn looked_into(&self) -> &[(u32, dream_ast::ItemId)] {
+        &self.0.looked_into
+    }
     pub fn prepare_for_more(&mut self) {
         let s = &mut self.0;
         s.p.impl_cache.forget_failures();
@@ -81,10 +84,13 @@ pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, u
     let (mut cx, diags) = headers(asts, sm, uses, known.0);
     let mut found = diags.into_iter().map(|d| (DefId::NONE, d)).collect();
     check_bodies(&mut cx, asts, opts, &mut found);
+    check_numbers(&cx, &mut found);
     if opts.hashes {
         hash_defs(&mut cx);
     }
-    (Known(cx.known), found)
+    let Cx { numbers, mut known, .. } = cx;
+    known.looked_into = numbers.values.looked_into();
+    (Known(known), found)
 }
 
 pub fn arrange(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
@@ -122,12 +128,16 @@ impl Known {
         }
         signatures::renew(self, asts, sm, bodies)?;
         let s = &mut self.0;
-        let cx = Cx { asts, sm, uses: None, known: std::mem::take(s) };
+        let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(s) };
         let checked = dream_base::par::par_map(bodies.len(), 1, |i| {
             let c = body::check_body(&cx, bodies[i].def, &mut Default::default());
             (c.body, c.diags, c.hidden, c.needs)
         });
+        let refused = cx.numbers.values.refused();
         *s = cx.known;
+        if refused {
+            return None;
+        }
         let mut found = vec![];
         for (r, (body, diags, hidden, needs)) in bodies.iter().zip(checked) {
             let d = r.def;
@@ -243,6 +253,21 @@ struct Several {
     diags: Vec<(DefId, Diag)>,
     hidden: Vec<(DefId, Ty)>,
     needed: Vec<(DefId, Vec<Ty>)>,
+}
+
+fn check_numbers(cx: &Cx, diags: &mut Vec<(DefId, Diag)>) {
+    let mut seen = dream_base::FxHashSet::default();
+    loop {
+        let mut used = std::mem::take(&mut *cx.numbers.used.lock().unwrap());
+        used.retain(|n| seen.insert(*n));
+        if used.is_empty() {
+            return;
+        }
+        used.sort_by_key(|n| (n.ast, n.expr));
+        for n in used {
+            diags.extend(body::check_number(cx, n).into_iter().map(|d| (DefId::NONE, d)));
+        }
+    }
 }
 
 fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId, Diag)>) {

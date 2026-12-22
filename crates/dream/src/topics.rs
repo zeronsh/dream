@@ -75,7 +75,7 @@ pub const TOPICS: &[Topic] = &[
     told!("E0218", "a name that is not a type", "The name exists, but it is something else, for example a trait or a service. A trait is used as a bound: `fn show<T: Display>(x: T)`."),
     shown!("E0219", "a definition that needs itself", "An alias is only another name for a type, so it must end at a real one. For a recursive type declare a `struct` or an `enum`. In the same way a trait cannot require itself through the traits it builds on."),
     shown!("E0220", "not a trait", "Bounds after `:` and the name before `for` in an `impl` must be traits."),
-    shown!("E0221", "a length that is not a constant", "The length of an array is known when compiling: a literal, a constant, a constant parameter, or arithmetic with these. For a length known at run time use a `Vec<T>`."),
+    shown!("E0221", "a length that is not a constant", "The length of an array is known when compiling: a literal, a constant, a constant parameter, or arithmetic with these, and calls of functions that need no services. For a length known at run time use a `Vec<T>`."),
     shown!("E0222", "a number that does not fit", "Every integer type has a smallest and a largest value. Choose a larger type, or a signed one for negative numbers."),
     shown!("E0223", "`Copy` implemented by hand", "The compiler decides which types are copied: those whose parts are all copied. Copying anything else would leave two owners of the same memory. Implement or derive `Clone` instead."),
     shown!("E0225", "a constant in a trait", "Traits declare functions. A function without parameters does the job of a constant."),

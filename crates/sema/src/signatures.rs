@@ -97,9 +97,13 @@ pub(crate) fn renew(known: &mut Known, asts: &[Ast], sm: &SourceMap, bodies: &[R
     if !bodies.iter().any(|r| r.header) {
         return Some(());
     }
-    let cx = Cx { asts, sm, uses: None, known: std::mem::take(&mut known.0) };
+    let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(&mut known.0) };
     let new: Option<Vec<(DefId, FnSig)>> = bodies.iter().filter(|r| r.header).map(|r| Some((r.def, renewed(&cx, r)?))).collect();
+    let refused = cx.numbers.values.refused();
     known.0 = cx.known;
+    if refused {
+        return None;
+    }
     for (d, sig) in new? {
         known.0.p.fns.insert(d, sig);
     }

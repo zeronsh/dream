@@ -285,8 +285,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn is_only_run_here(&self, p: Place) -> bool {
         let Place::Mem(a) = p else { return true };
         let f = &self.frames[self.fr];
-        let owner = f.binds.iter().zip(f.body.locals.iter()).find(|(b, _)| matches!(b, Some(Bind { place: Place::Mem(x), .. }) if x.base == a.base && x.off == a.off));
-        a.temp || owner.is_some_and(|(_, l)| !l.mutable && matches!(l.kind, LocalKind::Var | LocalKind::Param(Mode::Move)))
+        let owner = f.binds.first(|b| matches!(b.place, Place::Mem(x) if x.base == a.base && x.off == a.off)).map(|l| &f.body.locals[l]);
+        a.temp || owner.is_some_and(|l| !l.mutable && matches!(l.kind, LocalKind::Var | LocalKind::Param(Mode::Move)))
     }
 
     pub fn build_iterator(&mut self, def: DefId, args: Tys, params: &[(Bind, Mode)], env: u32, il: Lay) -> Place {

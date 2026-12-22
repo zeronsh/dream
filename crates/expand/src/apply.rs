@@ -208,7 +208,7 @@ fn snake(s: &str) -> String {
 }
 
 impl Evaluator<'_> {
-    fn problem(&mut self, c: Ctl, what: &str, site: Span) -> Diag {
+    pub fn problem(&mut self, c: Ctl, what: &str, site: Span) -> Diag {
         let mut d = self.problem_at(c, what, site);
         if d.span.lo >= QUOTED {
             d.span = site;

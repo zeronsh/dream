@@ -1,0 +1,95 @@
+error[E0221]: `n` is not a constant integer
+  --> tests/fail/lengths_that_cannot_be_computed.dream:11:42
+   |
+11 | fn run(n: usize) -> usize { let xs: [u8; n] = [0; n]; xs.len }
+   |                                          ^
+   = a length known only at run time needs a `Vec`: `let xs: Vec<u8> = [0; n]`
+
+error[E0221]: `n` is not a constant integer
+  --> tests/fail/lengths_that_cannot_be_computed.dream:11:51
+   |
+11 | fn run(n: usize) -> usize { let xs: [u8; n] = [0; n]; xs.len }
+   |                                                   ^
+   = a length known only at run time needs a `Vec`: `let xs: Vec<u8> = [0; n]`
+
+error[E0221]: computing this constant stopped: the constant `A` depends on itself
+  --> tests/fail/lengths_that_cannot_be_computed.dream:13:18
+   |
+13 | const B: usize = half(A)
+   |                  ^^^^^^^
+   |                       |
+   |                       while running this
+
+error[E0221]: computing this constant stopped: the constant `C` depends on itself
+  --> tests/fail/lengths_that_cannot_be_computed.dream:15:18
+   |
+14 | fn selfish() -> usize { let xs = [0u8; C]; xs.len }
+   |                                        - while running this
+15 | const C: usize = selfish()
+   |                  ^^^^^^^^^
+
+error[E0200]: expected `usize`, found `u8`
+  --> tests/fail/lengths_that_cannot_be_computed.dream:23:17
+   |
+23 |     let a = [0; small()]
+   |                 ^^^^^^^
+   = convert it explicitly with `as usize`
+   = try: let a = [0; small() as usize]
+
+error[E0200]: expected `usize`, found `u8`
+  --> tests/fail/lengths_that_cannot_be_computed.dream:24:36
+   |
+24 |     let b = [0; small() as usize + small()]
+   |                                    ^^^^^^^
+   = convert it explicitly with `as usize`
+   = try: let b = [0; small() as usize + small() as usize]
+
+error[E0221]: computing this constant stopped: it panicked: odd
+  --> tests/fail/lengths_that_cannot_be_computed.dream:25:19
+   |
+ 8 |     if n % 2 == 1 { panic("odd") }
+   |                     ------------ while running this
+...
+25 |     let c = [0u8; half(3)]
+   |                   ^^^^^^^
+
+error[E0221]: this must be a constant of type `usize`, but it is "ab"
+  --> tests/fail/lengths_that_cannot_be_computed.dream:26:19
+   |
+26 |     let d = [0u8; "ab"]
+   |                   ^^^^
+
+error[E0221]: computing this constant stopped: `missing` is not available at compile time
+  --> tests/fail/lengths_that_cannot_be_computed.dream:27:19
+   |
+27 |     let e = [0u8; missing(3)]
+   |                   ^^^^^^^^^^ while running this
+
+error[E0221]: computing this constant stopped: the service `Out` is not available at compile time
+  --> tests/fail/lengths_that_cannot_be_computed.dream:30:19
+   |
+18 | { Out.println("x"); 1 }
+   |   ---------------- while running this
+...
+30 |     let h = [0u8; talks()]
+   |                   ^^^^^^^
+
+error[E0200]: the constant -2 does not fit in `usize`
+  --> tests/fail/lengths_that_cannot_be_computed.dream:31:19
+   |
+31 |     let i = [0u8; 0 - half(4)]
+   |                   ^^^^^^^^^^^
+
+error[E0200]: expected a constant of type `usize`, found `u8`
+  --> tests/fail/lengths_that_cannot_be_computed.dream:32:19
+   |
+32 |     let j = [0u8; LEN8]
+   |                   ^^^^
+
+error[E0221]: computing this constant stopped: index 5 is out of bounds
+  --> tests/fail/lengths_that_cannot_be_computed.dream:33:19
+   |
+33 |     let k = [0u8; [1usize, 2][5]]
+   |                   ^^^^^^^^^^^^^^ while running this
+
+13 errors; `dream explain E0221` tells more
