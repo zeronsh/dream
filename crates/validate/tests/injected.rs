@@ -372,3 +372,23 @@ fn mistakes_in_debug_code_are_never_proven() {
 fn mistakes_in_optimized_code_are_never_proven() {
     injected(true);
 }
+
+#[test]
+fn a_realigned_frame_needs_its_room() {
+    let text = "func @f(v0: i64) -> i64 {\n  slot s0 64 align 32\nb0:\n  v1 = iconst.i64 8\n  v2 = cmp.ult v0, v1\n  check.bounds v2\n  v3 = slotaddr s0+0\n  v4 = addr v3 + v0 * 8 + 0\n  store v0, v4 + 0 align 8\n  v5 = load.i64 v3 + 8 align 8\n  ret v5\n}\n";
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let id = m.find("f").unwrap();
+    let body = m.bodies[id].as_ref().unwrap();
+    for optimizing in [false, true] {
+        let right = compile(&m, optimizing)[id.0 as usize].take().unwrap();
+        let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { dream_fast::expand(body) };
+        let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
+        let f = source(body, expanded.as_ref());
+        let judged = |code: &Code| check(&Target { m: &m, id, f, code, clobbers: &|_| CALLER_SAVED, helpers: &helpers });
+        assert_eq!(judged(&right), Verdict::Proven);
+        let reserve = disassemble(&right.bytes).unwrap().into_iter().find(|d| d.op == Op::Alu(Alu::Sub) && d.arg(0) == Arg::R(Reg::RSP)).unwrap();
+        let mut wrong = right.clone();
+        wrong.bytes[reserve.at as usize..reserve.end() as usize].fill(0x90);
+        assert_ne!(judged(&wrong), Verdict::Proven, "optimizing: {optimizing}");
+    }
+}

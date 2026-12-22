@@ -691,6 +691,10 @@ impl<'a> Lifter<'a> {
         if sp.aligned == f.aligned && at < sp.off {
             return bad(self.describe("a slot below the stack pointer"));
         }
+        let end = at + self.t.f.slots[s].size as i64;
+        if f.aligned && end > self.room || !f.aligned && end > 0 && at < 8 {
+            return bad(self.describe("a slot above its frame"));
+        }
         let log2 = self.t.f.slots[s].align_log2;
         let known = self.aligned_at.map_or(16, |a| a.1);
         if 1 << log2 > known {
