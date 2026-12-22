@@ -104,9 +104,11 @@ impl Simplifier<'_> {
         let k = self.kf(b)?;
         let w = ty.scalar_bits();
         let one = if w == 32 { 1f32.to_bits() as u64 } else { 1f64.to_bits() };
+        let two = if w == 32 { 2f32.to_bits() as u64 } else { 2f64.to_bits() };
         let sign = 1u64 << (w - 1);
         match o {
             FMul | FDiv if k == one => Some(a),
+            FMul if k == two => Some(self.bin(FAdd, a, a)),
             FAdd if k == sign => Some(a),
             FSub if k == 0 => Some(a),
             FDiv => {
