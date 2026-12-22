@@ -1,5 +1,6 @@
 mod idioms;
 mod masks;
+mod rare;
 mod shapes;
 mod stacks;
 
@@ -31,6 +32,7 @@ pub struct Config {
     pub masks: bool,
     pub digests: bool,
     pub stacks: bool,
+    pub rare: bool,
 }
 #[cfg(target_arch = "x86_64")]
 pub fn machine_digests() -> bool {
@@ -71,6 +73,7 @@ impl Default for Config {
             masks: false,
             digests: machine_digests(),
             stacks: false,
+            rare: false,
         }
     }
 }
@@ -109,6 +112,7 @@ impl Config {
             tiny_vectors: r.chance(40),
             long_signatures: r.chance(40),
             stacks: Rng::new(seed ^ 0x7374_6163).chance(10),
+            rare: Rng::new(seed ^ 0x7261_7265).chance(25),
             ..Config::varied(seed)
         }
     }
@@ -1534,6 +1538,9 @@ impl Gen<'_> {
     fn stmt(&mut self, depth: usize) -> bool {
         if self.stacks.is_some_and(|w| w.turn.is_none()) && self.r.chance(12) {
             self.change_stacks();
+        }
+        if self.c.rare && self.r.chance(12) {
+            return self.rare(depth);
         }
         if self.c.shapes && self.r.chance(45) {
             return self.shape(depth);

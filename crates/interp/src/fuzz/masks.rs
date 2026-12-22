@@ -1,7 +1,7 @@
 use super::*;
 
 impl Gen<'_> {
-    fn some_vector(&mut self) -> Type {
+    pub(super) fn some_vector(&mut self) -> Type {
         loop {
             let ty = self.vec_ty();
             if ty.scalar() != Type::B1 {
@@ -36,7 +36,7 @@ impl Gen<'_> {
         });
         if self.r.chance(50) { self.raw(Inst::Cmp(Cc::Ult, steps, n)) } else { self.raw(Inst::Cmp(Cc::Ugt, n, steps)) }
     }
-    fn lane_mask(&mut self, ty: Type, depth: u32) -> Value {
+    pub(super) fn lane_mask(&mut self, ty: Type, depth: u32) -> Value {
         let (s, lanes, ones) = (ty.scalar(), ty.lanes(), crate::sem::mask(ty.scalar_bits()));
         let leaf = depth == 0;
         match self.r.weighted(&[40, 12, 6, 6, 6, if leaf { 0 } else { 40 }, if leaf { 0 } else { 10 }, if leaf { 0 } else { 10 }]) {

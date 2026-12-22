@@ -1,0 +1,202 @@
+use super::*;
+
+impl Gen<'_> {
+    pub(super) fn rare(&mut self, depth: usize) -> bool {
+        let nest = depth < 4 && self.f.blocks.len() < 120;
+        match self.r.below(9) {
+            0..=2 if nest => return self.exhaustive_switch(depth),
+            3..=5 if self.c.vectors && self.c.masks => self.merged(),
+            6 if self.c.vectors => self.constant_flags(),
+            _ => self.awkward_factor(),
+        }
+        true
+    }
+
+    fn exhaustive_switch(&mut self, depth: usize) -> bool {
+        let ty = self.int_ty();
+        let bits = ty.scalar_bits();
+        let count = 1i64 << self.r.pick(&[0, 1, 1, 2, 2, 2, 3, 3, 4, 5, 7]);
+        let (stride, first) = if self.r.chance(50) { (1, 0) } else { (self.r.pick(&[1, 1, 2, 3, -1, 40]), self.r.pick(&[0, 1, -3, 100, -128, 0x7fff_fff0])) };
+        let key = |k: i64| crate::sem::sx((k * stride + first) as u64, bits);
+        let mut keys: Vec<i64> = (0..count).map(key).collect();
+        keys.sort();
+        keys.dedup();
+        if keys.len() != count as usize {
+            return true;
+        }
+        let x = self.operand(ty);
+        let m = self.iconst(ty, count - 1);
+        let mut v = self.raw(Inst::Bin(BinOp::And, x, m));
+        if (stride, first) != (1, 0) {
+            let (s, o) = (self.iconst(ty, stride), self.iconst(ty, first));
+            v = self.raw(Inst::Bin(BinOp::Mul, v, s));
+            v = self.raw(Inst::Bin(BinOp::Add, v, o));
+        }
+        let impossible = self.r.chance(65);
+        if !impossible {
+            keys.retain(|_| self.r.chance(80));
+        }
+        if self.r.chance(35) {
+            for _ in 0..self.r.range(1, 3) {
+                let k = self.r.pick(&[-1, -2, count, count + 1, 200, i64::MAX, i64::MIN]);
+                keys.push(crate::sem::sx(k as u64, bits));
+            }
+        }
+        let mut seen = vec![];
+        keys.retain(|k| {
+            let new = !seen.contains(k);
+            seen.push(*k);
+            new
+        });
+        if self.r.chance(50) {
+            for k in (1..keys.len()).rev() {
+                let j = self.r.below(k + 1);
+                keys.swap(k, j);
+            }
+        }
+        let tys: Vec<Type> = (0..self.r.below(3)).map(|_| self.any_ty()).collect();
+        let arms: Vec<Block> = (0..self.r.pick(&[1, 1, 2, 3, 4, 6])).map(|_| self.block_with(&tys)).collect();
+        let mut used = vec![];
+        let mut cases = vec![];
+        for k in keys {
+            let b = self.r.pick(&arms);
+            if !used.contains(&b) {
+                used.push(b);
+            }
+            let args = self.args(&tys);
+            cases.push((k, self.target(b, &args)));
+        }
+        let default = if impossible || used.is_empty() {
+            let b = self.block_with(&[]);
+            if !impossible {
+                used.push(b);
+            }
+            self.target(b, &[])
+        } else {
+            let args = self.args(&tys);
+            self.target(used[0], &args)
+        };
+        if impossible {
+            self.f.blocks[default.block].term = Term::Unreachable;
+        }
+        arms.iter().filter(|b| !used.contains(b)).for_each(|b| self.f.blocks[*b].term = Term::Unreachable);
+        let cases = self.f.cases.extend(cases);
+        self.b().term(Term::Switch { val: v, cases, default });
+        self.arms(&used, depth, |_, _| true)
+    }
+
+    fn merged(&mut self) {
+        let ty = self.some_vector();
+        let s = ty.scalar();
+        let (a, b, c) = (self.operand(ty), self.operand(ty), self.operand(ty));
+        let what = self.r.below(8);
+        let v = match what {
+            0..=2 if s.is_float() => self.raw(Inst::Fma(a, b, c)),
+            3 | 4 if s.is_float() => {
+                let op = self.r.pick(&[UnOp::FNeg, UnOp::FAbs, UnOp::FSqrt, UnOp::FFloor, UnOp::FCeil, UnOp::FTrunc, UnOp::FRound]);
+                self.raw(Inst::Un(op, a))
+            }
+            _ if s.is_float() => {
+                let op = self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FDiv, BinOp::FMin, BinOp::FMax, BinOp::FCopysign]);
+                self.raw(Inst::Bin(op, a, b))
+            }
+            0 | 1 => {
+                let op = self.r.pick(&[BinOp::Shl, BinOp::LShr, BinOp::AShr, BinOp::Rotl, BinOp::Rotr]);
+                let n = self.r.below(s.scalar_bits() as usize) as i64;
+                let n = self.iconst(s, n);
+                let n = if self.r.chance(80) { self.raw(Inst::Splat(ty, n)) } else { b };
+                self.raw(Inst::Bin(op, a, n))
+            }
+            2 => {
+                let op = self.r.pick(&[UnOp::Neg, UnOp::Not, UnOp::Abs, UnOp::Clz, UnOp::Popcnt, UnOp::Bswap]);
+                self.raw(Inst::Un(op, a))
+            }
+            3 => {
+                let x = self.operand(s);
+                self.raw(Inst::Splat(ty, x))
+            }
+            4 if s.scalar_bytes() > 1 => {
+                let half = Type::int_of_bytes(s.scalar_bytes() / 2).vec(ty.lanes());
+                let (x, op) = (self.operand(half), self.r.pick(&[CastOp::Zext, CastOp::Sext]));
+                self.raw(Inst::Cast(op, ty, x))
+            }
+            5 => {
+                let (x, y, op) = (self.operand(ty), self.r.pick(BinOp::ALL), self.r.pick(&[BinOp::And, BinOp::Or, BinOp::Xor]));
+                let y = if matches!(y, BinOp::And | BinOp::Or | BinOp::Xor) { y } else { BinOp::Xor };
+                let x = self.raw(Inst::Bin(y, x, b));
+                self.raw(Inst::Bin(op, a, x))
+            }
+            _ => {
+                let op = self.r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::AndNot, BinOp::SMin, BinOp::UMax, BinOp::UAddSat, BinOp::SSubSat, BinOp::UMulHi]);
+                self.raw(Inst::Bin(op, a, b))
+            }
+        };
+        let m = self.lane_mask(ty.mask(), 1);
+        let zero = self.lanes_const(ty, |_| 0);
+        let other = self.val(ty);
+        let pass = self.r.pick(&[a, a, b, c, zero, other]);
+        let (x, y) = if self.r.chance(80) { (v, pass) } else { (pass, v) };
+        self.ins(Inst::Select(m, x, y));
+        if self.r.chance(25) {
+            self.vals.push((ty, v));
+        }
+    }
+
+    fn constant_flags(&mut self) {
+        let ty = self.some_vector();
+        let flags = Type::B1.vec(ty.lanes());
+        let bytes = Type::I8.vec(ty.lanes());
+        if bytes.bytes() < 8 && !self.c.tiny_vectors {
+            return;
+        }
+        let x = self.operand(bytes);
+        let some = self.raw(Inst::Cast(CastOp::Trunc, flags, x));
+        let fixed = if self.r.chance(60) {
+            let k = self.r.below(2) as i64;
+            let k = self.iconst(Type::B1, k);
+            self.raw(Inst::Splat(flags, k))
+        } else {
+            self.lanes_const(flags, |r| r.below(2) as u64)
+        };
+        let (a, b) = if self.r.chance(50) { (some, fixed) } else { (fixed, some) };
+        let v = match self.r.below(4) {
+            0 => {
+                let cc = self.r.pick(Cc::ALL);
+                self.raw(Inst::Cmp(cc, a, b))
+            }
+            1 => self.raw(Inst::Select(some, fixed, some)),
+            _ => {
+                let op = self.r.pick(&[BinOp::And, BinOp::Or, BinOp::Xor, BinOp::AndNot]);
+                self.raw(Inst::Bin(op, a, b))
+            }
+        };
+        let v = if self.r.chance(80) { v } else { fixed };
+        let mask = ty.mask();
+        let m = if self.f.ty(v) == mask { v } else { self.raw(Inst::Cast(CastOp::Sext, mask, v)) };
+        let (p, q) = (self.operand(ty), self.operand(ty));
+        self.ins(Inst::Select(m, p, q));
+        if self.f.ty(v) == flags && self.r.chance(50) {
+            let (p, q) = (self.operand(bytes), self.operand(bytes));
+            self.ins(Inst::Select(v, p, q));
+        }
+    }
+
+    fn awkward_factor(&mut self) {
+        let ty = self.int_ty();
+        let bits = ty.scalar_bits();
+        let k = self.r.pick(&[1i64, 3, 5, 9, 15, 25, 27, 45, 81, 7, 11]).wrapping_shl(self.r.below(bits as usize) as u32);
+        let k = k.wrapping_add(self.r.pick(&[0, 0, 0, 1, -1]));
+        let k = crate::sem::sx(if self.r.chance(30) { k.wrapping_neg() } else { k } as u64, bits);
+        let x = self.operand(ty);
+        let c = self.iconst(ty, k);
+        if k == 0 || self.r.chance(50) {
+            self.ins(Inst::Bin(BinOp::Mul, x, c));
+            return;
+        }
+        let op = self.r.pick(&[BinOp::UDiv, BinOp::URem, BinOp::SDiv, BinOp::SRem]);
+        if k == -1 && matches!(op, BinOp::SDiv | BinOp::SRem) {
+            return;
+        }
+        self.ins(Inst::Bin(op, x, c));
+    }
+}
