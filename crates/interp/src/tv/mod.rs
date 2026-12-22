@@ -228,8 +228,8 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        for (p, d, c) in &self.b.classes {
-            if !self.a.classes.contains(&(*p, *d, *c)) {
+        for (p, d, c, depth) in &self.b.classes {
+            if !(0..=*depth).any(|k| self.a.classes.contains(&(*p, *d, *c, k))) {
                 return Err("an access got an alias class it did not have".into());
             }
         }

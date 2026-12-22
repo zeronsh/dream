@@ -30,7 +30,7 @@ pub struct Side<'a> {
     pub slots: Vec<u32>,
     pub cuts: BitSet,
     pub live: IndexVec<Block, Vec<Value>>,
-    pub classes: FxHashSet<(T, u32, u32)>,
+    pub classes: FxHashSet<(T, u32, u32, u32)>,
     pub invariant: FxHashSet<T>,
 }
 
@@ -380,9 +380,9 @@ impl Run<'_, '_> {
     }
     fn access(&mut self, p: T, bytes: u64, m: Mem, write: bool) {
         if m.alias.is_some() {
-            for (domain, class) in alias_facts(self.s.f, m.alias) {
-                self.s.classes.insert((p, domain, class));
-                if self.s.first {
+            for AliasClass { domain, class, depth, .. } in self.s.f.alias_chain(m.alias) {
+                self.s.classes.insert((p, domain, class, depth));
+                if self.s.first && depth == 0 {
                     let e = self.t.objects.classes.entry(p).or_default();
                     if !e.contains(&(domain, class)) {
                         e.push((domain, class));
@@ -707,9 +707,6 @@ pub fn chunks(n: u64) -> Vec<(u64, Type)> {
     v
 }
 
-pub fn alias_facts(f: &Function, a: AliasId) -> Vec<(u32, u32)> {
-    vec![(f.alias[a], a.0)]
-}
 
 pub struct Escapes {
     pub slots: BitSet,
