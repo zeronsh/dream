@@ -8,7 +8,9 @@ use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, close_inbox, errand_at, falls_asleep, has_bell, nap,
     new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
-use std.ring.{FOREVER, ONLY_DATA, OPEN, POLL, Request, Ring, SEND, SYNC, WRITE, WRITE_PARTS}
+use std.ring.{
+    FOREVER, ONLY_DATA, OPEN, POLL, Request, Ring, SEND, SYNC, WHOLE, WRITE, WRITE_PARTS
+}
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
 use std.sync.Confined
 use std.sys
@@ -79,7 +81,6 @@ struct Fiber {
 const NOT_CUT: u32 = 0xffff_ffff
 const UNDER_WAY: u32 = 1
 const COMPLETE: u32 = 2
-const HALFWAY: u32 = 3
 
 struct Timer {
     deadline: u64
@@ -321,6 +322,7 @@ impl Loop {
     }
     fn glance(mut self) {
         if self.inbox != 0 { self.collect() }
+        if self.ready.first == 0 && self.later.first == 0 { return }
         let cycles = cycle_count()
         if cycles -% self.looked_at <= sys.patience() { return }
         self.looked_at = cycles
@@ -422,11 +424,8 @@ impl Loop {
             if done.owner == at {
                 addr_of(f.place().result).store(done.result)
             } else {
+                addr_of(f.place().result).store(WHOLE)
                 addr_of(f.place().synced).store(done.result)
-            }
-            if f.peek().phase == HALFWAY {
-                addr_of(f.place().phase).store(UNDER_WAY)
-                continue
             }
             addr_of(f.place().phase).store(COMPLETE)
             self.watching -= 1
@@ -617,7 +616,10 @@ fn next_ready(l: ptr<Loop>) -> usize {
         } else if me.inbox != 0 {
             me.collect()
         }
-        while me.ready.first == 0 && me.later.first == 0 { me.poll() }
+        while me.ready.first == 0 && me.later.first == 0 {
+            me.poll()
+            me.looked_at = cycle_count()
+        }
         let urgent = me.ready.first != 0 && (me.later.first == 0 || me.streak < LONGEST_STREAK)
         me.streak = if urgent { me.streak + 1 } else { 0 }
         let next = if urgent { me.ready.first } else { me.later.first }
@@ -732,7 +734,7 @@ impl Loop {
         let f = fiber_at(me)
         let errand = errand_at(f.peek().asked)
         let cut = f.peek().cut != NOT_CUT
-        if f.peek().phase == UNDER_WAY || f.peek().phase == HALFWAY {
+        if f.peek().phase == UNDER_WAY {
             if cut && !f.peek().stopping { self.stop(me, errand) }
             return
         }
@@ -748,7 +750,6 @@ impl Loop {
         addr_of(errand.place().slip.owner).store(me)
         self.use_kept_text(f, errand)
         if self.driver is Completion && request.fits_ring() {
-            addr_of(f.place().phase).store(if request.then_sync { HALFWAY } else { UNDER_WAY })
             return self.ring.submit(errand.peek().request, me)
         }
         if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
@@ -799,6 +800,12 @@ impl Loop {
             self.complete(me, sys.cancelled())
         }
     }
+}
+
+@internal
+pub fn let_others_first() {
+    push_back(addr_of(active_loop().place().ready), current())
+    suspend()
 }
 
 @internal

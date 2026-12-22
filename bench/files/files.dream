@@ -1,0 +1,181 @@
+use std.address.{Address, Ip}
+use std.journal.Journal
+use std.net.Net
+use std.os.{IoError, Pages}
+use std.rand.Random
+use std.sync.Atomic
+use std.time.Instant
+
+const BLOCK: usize = 4096
+const LARGE: usize = 1 << 20
+
+fn report(mut took: Vec<u64>, start: Instant)
+    needs Out, Clock
+{
+    let elapsed = Clock.now().since(start).nanos as f64
+    if took.is_empty() { return }
+    took.sort()
+    let per_second = took.len as f64 * 1e9 / elapsed
+    let (middle, late) = (took[took.len / 2] as f64 / 1e3, took[took.len * 99 / 100] as f64 / 1e3)
+    Out.println("{per_second:.0} /s  p50 {middle:.1} us  p99 {late:.1} us")
+}
+
+fn numbers(count: usize) -> Vec<usize>
+    needs Alloc
+{
+    (0..count).iter().collect()
+}
+
+fn together(lists: [Vec<u64>]) -> Vec<u64>
+    needs Alloc
+{
+    var all: Vec<u64> = []
+    for list in lists { all.extend(list) }
+    all
+}
+
+fn reads(path: str, depth: usize, count: usize)
+    needs Alloc, Fs, Io, Clock, Out
+    fails IoError
+    requires depth > 0
+{
+    let file = Fs.open_direct(path)?
+    defer Fs.close(move file)
+    let blocks = max(Fs.size(file)? / BLOCK as u64, 1)
+    let start = Clock.now()
+    let took = Io.map(numbers(depth), depth, |task| {
+        provide Rand = Random.new(task as u64 + 1)
+        var page = Pages.new(1)
+        var took: Vec<u64> = Vec.with_capacity(count / depth)
+        for _ in 0..count / depth {
+            let since = Clock.now()
+            let place = Rand.below(blocks) * BLOCK as u64
+            let n = page.change(|mut p| Fs.read_from(file, place, mut p)?)?
+            assert (n == BLOCK)
+            took.push(Clock.now().since(since).nanos as u64)
+        }
+        took
+    })?
+    report(mut together(took), start)
+}
+
+fn commits(path: str, clients: usize, count: usize)
+    needs Alloc, Fs, Io, Clock, Out
+    fails IoError
+    requires clients > 0
+{
+    let journal = Journal.over(Fs.open(path, Write)?, 0)
+    defer journal.close() else {}
+    let record = [b'r'; 128]
+    let start = Clock.now()
+    let took = Io.map(numbers(clients), clients, |_| {
+        var took: Vec<u64> = Vec.with_capacity(count / clients)
+        for _ in 0..count / clients {
+            let since = Clock.now()
+            journal.append(record)?
+            took.push(Clock.now().since(since).nanos as u64)
+        }
+        took
+    })?
+    report(mut together(took), start)
+}
+
+fn write(path: str, depth: usize, size: u64)
+    needs Alloc, Fs, Io, Clock, Out
+    fails IoError
+    requires depth > 0
+{
+    let file = Fs.open_direct(path, Write)?
+    defer Fs.close(move file)
+    Fs.allocate(file, size)?
+    let next = Atomic.new(0u64)
+    provide Rand = Random.new(5)
+    var block = Pages.new(depth * LARGE / BLOCK)
+    block.change(|mut bytes| Rand.fill(mut bytes))
+    let start = Clock.now()
+    Io.each(numbers(depth).iter(), depth, |task| {
+        let bytes = block.bytes()[task * LARGE..][..LARGE]
+        loop {
+            let place = next.add(LARGE as u64)
+            if place >= size { break }
+            let n = Fs.write_to(file, place, bytes)?
+            assert (n == LARGE)
+        }
+    })?
+    Fs.sync_data(file)?
+    Out.println("{size as f64 * 1e3 / Clock.now().since(start).nanos as f64:.0} MB/s")
+}
+
+fn read(path: str, depth: usize, size: u64)
+    needs Alloc, Fs, Io, Clock, Out
+    fails IoError
+    requires depth > 0
+{
+    let file = Fs.open_direct(path)?
+    defer Fs.close(move file)
+    let next = Atomic.new(0u64)
+    let start = Clock.now()
+    Io.each(numbers(depth).iter(), depth, |_| {
+        var block = Pages.new(LARGE / BLOCK)
+        loop {
+            let place = next.add(LARGE as u64)
+            if place >= size { break }
+            let n = block.change(|mut b| Fs.read_from(file, place, mut b)?)?
+            assert (n == LARGE)
+        }
+    })?
+    Out.println("{size as f64 * 1e3 / Clock.now().since(start).nanos as f64:.0} MB/s")
+}
+
+fn serve(path: str, depth: usize, port: usize)
+    needs Alloc, Fs, Io, Clock, Out, Net
+    fails IoError
+    requires depth > 0
+{
+    let door = Net.listen(Address { ip: Ip.LOCAL, port: port as u16 })?
+    defer Net.unlisten(move door)
+    let peer = Net.accept(door)?
+    defer Net.close(move peer)
+    let file = Fs.open_direct(path)?
+    defer Fs.close(move file)
+    let blocks = max(Fs.size(file)? / BLOCK as u64, 1)
+    let done = Atomic.new(0u64)
+    let start = Clock.now()
+    let readers = Io.spawn(
+        || Io.each(numbers(depth).iter(), depth, |task| {
+            provide Rand = Random.new(task as u64 + 1)
+            var page = Pages.new(1)
+            loop {
+                let place = Rand.below(blocks) * BLOCK as u64
+                page.change(|mut p| Fs.read_from(file, place, mut p)?)?
+                done.add(1)
+            }
+        })?
+    )
+    defer { try Io.wait(move readers) }
+    defer Io.cancel(readers)
+    var text = [0u8; 64]
+    loop {
+        let n = Net.read(peer, mut text)?
+        if n == 0 { break }
+        Net.write_all(peer, text[..n])?
+    }
+    let per_second = done.load() as f64 * 1e9 / Clock.now().since(start).nanos as f64
+    Out.println("beside {per_second:.0} reads/s")
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Io, Clock, Out, Net
+    fails IoError
+{
+    let [_, what, path, depth, count] = args else { return }
+    let (Some(depth), Some(count)) = (depth.to_usize(), count.to_usize()) else { return }
+    if depth == 0 { return }
+    match what {
+        "reads" => reads(path, depth, count)?
+        "commits" => commits(path, depth, count)?
+        "write" => write(path, depth, (count * LARGE) as u64)?
+        "read" => read(path, depth, (count * LARGE) as u64)?
+        _ => serve(path, depth, count)?
+    }
+}

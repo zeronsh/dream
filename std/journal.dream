@@ -1,0 +1,200 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr}
+use std.os.{File, IoError}
+use std.rt.{map_memory, unmap_memory}
+use std.sync.Confined
+use std.task.{TaskIo, call_back, is_cancelled, let_others_first, rest, task_here}
+
+const FIRST_ROOM: usize = 65536
+
+struct Waiter {
+    task: usize
+    upto: u64
+    next: usize = 0
+    previous: usize = 0
+    called: bool = false
+}
+
+struct Batch {
+    at: usize = 0
+    room: usize = 0
+    len: usize = 0
+}
+
+struct Desk {
+    settled: u64
+    end: u64
+    collecting: Batch = Batch {}
+    leaving: Batch = Batch {}
+    is_led: bool = false
+    broken: Option<IoError> = None
+    first: usize = 0
+    last: usize = 0
+}
+
+@sealed
+pub linear struct Journal {
+    file: File
+    desk: ptr<Desk>
+    thread: Confined = Confined {}
+}
+
+fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
+
+fn line_up(d: ptr<Desk>, at: usize) {
+    let last = d.peek().last
+    addr_of(waiter_at(at).place().previous).store(last)
+    if last == 0 {
+        addr_of(d.place().first).store(at)
+    } else {
+        addr_of(waiter_at(last).place().next).store(at)
+    }
+    addr_of(d.place().last).store(at)
+}
+
+fn step_out(d: ptr<Desk>, at: usize) {
+    let (next, previous) = (waiter_at(at).peek().next, waiter_at(at).peek().previous)
+    if previous == 0 {
+        addr_of(d.place().first).store(next)
+    } else {
+        addr_of(waiter_at(previous).place().next).store(next)
+    }
+    if next == 0 {
+        addr_of(d.place().last).store(previous)
+    } else {
+        addr_of(waiter_at(next).place().previous).store(previous)
+    }
+}
+
+fn call(d: ptr<Desk>, at: usize) {
+    step_out(d, at)
+    addr_of(waiter_at(at).place().called).store(true)
+    call_back(waiter_at(at).peek().task)
+}
+
+fn call_first(d: ptr<Desk>) { if d.peek().first != 0 { call(d, d.peek().first) } }
+
+fn call_settled(d: ptr<Desk>) {
+    let everybody = d.peek().broken is Some(_)
+    var at = d.peek().first
+    while at != 0 {
+        let next = waiter_at(at).peek().next
+        if everybody || waiter_at(at).peek().upto <= d.peek().settled { call(d, at) }
+        at = next
+    }
+    call_first(d)
+}
+
+fn make_room(b: ptr<Batch>, more: usize) {
+    let (at, room, len) = (b.peek().at, b.peek().room, b.peek().len)
+    if more <= room - len { return }
+    var wanted = max(room, FIRST_ROOM)
+    while wanted - len < more { wanted *= 2 }
+    let fresh = map_memory(wanted)
+    if len > 0 { int_to_ptr<u8>(fresh).copy_from(int_to_ptr<u8>(at), len) }
+    if room > 0 { unmap_memory(at, room) }
+    b.store(Batch { at: fresh, room: wanted, len })
+}
+
+impl Journal {
+    pub fn over(move file: File, position: u64) -> Journal {
+        let desk = int_to_ptr<Desk>(map_memory(size_of<Desk>()))
+        desk.store(Desk { settled: position, end: position })
+        Journal { file: move file, desk }
+    }
+    pub fn file(self) -> view File { self.file }
+    pub fn end(self) -> u64 { self.desk.peek().end }
+    pub fn settled(self) -> u64 { self.desk.peek().settled }
+    pub fn add(self, record: [u8]) -> u64 {
+        let d = self.desk
+        let b = addr_of(d.place().collecting)
+        make_room(b, record.len)
+        int_to_ptr<u8>(b.peek().at + b.peek().len).copy_from(slice_ptr(record), record.len)
+        addr_of(b.place().len).store(b.peek().len + record.len)
+        let end = d.peek().end + record.len as u64
+        addr_of(d.place().end).store(end)
+        end
+    }
+    pub fn sync(self, upto: u64)
+        needs Fs, Io
+        fails IoError
+    {
+        Io.start()
+        let d = self.desk
+        let wanted = min(upto, d.peek().end)
+        while d.peek().settled < wanted {
+            if d.peek().broken is Some(e) { fail e }
+            if is_cancelled() { fail Cancelled }
+            if d.peek().is_led { self.wait(wanted)? } else { self.lead()? }
+        }
+    }
+    pub fn append(self, record: [u8]) -> u64
+        needs Fs, Io
+        fails IoError
+    {
+        let end = self.add(record)
+        self.sync(end)?
+        end
+    }
+    pub fn close(move self)
+        needs Fs, Io
+        fails IoError
+    {
+        let outcome = try self.sync(self.end())
+        let Journal { file, desk, .. } = move self
+        Fs.close(move file)
+        for b in [desk.peek().collecting, desk.peek().leaving] {
+            if b.room > 0 { unmap_memory(b.at, b.room) }
+        }
+        unmap_memory(desk.address(), size_of<Desk>())
+        outcome?
+    }
+    fn lead(self)
+        needs Fs
+        fails IoError
+    {
+        let d = self.desk
+        addr_of(d.place().is_led).store(true)
+        let_others_first()
+        if d.peek().leaving.len == 0 {
+            let empty = d.peek().leaving
+            addr_of(d.place().leaving).store(d.peek().collecting)
+            addr_of(d.place().collecting).store(empty)
+        }
+        let batch = d.peek().leaving
+        let bytes = slice_from_raw(int_to_ptr<u8>(batch.at), batch.len)
+        let outcome = try Fs.write_synced(self.file, [bytes], Some(d.peek().settled))
+        addr_of(d.place().is_led).store(false)
+        match outcome {
+            Ok(_) => {
+                addr_of(d.place().settled).store(d.peek().settled + batch.len as u64)
+                addr_of(d.place().leaving).store(Batch { at: batch.at, room: batch.room })
+                call_settled(d)
+            }
+            Err(Cancelled) => {
+                call_first(d)
+                fail Cancelled
+            }
+            Err(e) => {
+                addr_of(d.place().broken).store(Some(e))
+                call_settled(d)
+                fail e
+            }
+        }
+    }
+    fn wait(self, upto: u64)
+        needs Io
+        fails IoError
+    {
+        let d = self.desk
+        var waiter = Waiter { task: task_here(), upto }
+        let w = addr_of_mut(mut waiter)
+        line_up(d, w.address())
+        while !w.peek().called && !is_cancelled() { rest() }
+        if !w.peek().called { step_out(d, w.address()) }
+        if !is_cancelled() || d.peek().settled >= upto { return }
+        if !d.peek().is_led { call_first(d) }
+        fail Cancelled
+    }
+}

@@ -55,6 +55,7 @@ pub const AT_ITS_PLACE: usize = 0xffff_ffff_ffff_ffff
 pub const ONLY_DATA: u32 = 1
 pub const A_FOLDER: u32 = 0x200
 pub const LONGEST: usize = 0x7fff_f000
+pub const WHOLE: i32 = 0x7fff_ffff
 
 pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 
@@ -161,7 +162,7 @@ impl Ring {
         if request.then_sync {
             while self.waiting_entries() + 1 > self.entry_mask { self.enter(0, 0) }
         }
-        self.add(request, owner, if request.then_sync { FOLLOWED } else { 0 })
+        self.add(request, owner, if request.then_sync { FOLLOWED | QUIET } else { 0 })
         if request.then_sync {
             self.add(Request { code: SYNC, fd: request.fd, flags: ONLY_DATA }, owner | 1, 0)
         }

@@ -1,0 +1,34 @@
+use std.journal.Journal
+use std.os.{File, IoError}
+
+fn threads(journal: Journal)
+    needs Alloc
+{
+    [1, 2, 3].par_each(|_| { journal.add(b"x") })
+}
+
+fn file_of_a_closed_journal(move file: File)
+    needs Fs, Io
+    fails IoError
+{
+    let journal = Journal.over(move file, 0)
+    let inner = journal.file()
+    journal.close()?
+    Fs.write_all(inner, b"x")?
+}
+
+fn a_task_after_the_end(move file: File)
+    needs Fs, Io
+{
+    let journal = Journal.over(move file, 0)
+    let task = Io.spawn(|| { journal.append(b"x")? })
+    journal.close() else {}
+    try Io.wait(move task)
+}
+
+fn forgotten(move file: File) {
+    let journal = Journal.over(move file, 0)
+    journal.add(b"x")
+}
+
+fn main() {}
