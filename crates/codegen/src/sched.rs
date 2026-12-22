@@ -37,7 +37,7 @@ struct Scheduler {
     out: Vec<MInst>,
 }
 
-pub fn schedule(f: &mut MFunc, fl: &Flow, live: &mut Live, pressure: &Pressure, cpu: &Cpu) -> bool {
+pub fn schedule(f: &mut MFunc, fl: &Flow, live: &Live, pressure: &Pressure, cpu: &Cpu) -> bool {
     let nv = f.vregs.len();
     let mut s = Scheduler { stamp: vec![0; nv], epoch: 0, def_unit: vec![u32::MAX; nv], out: vec![] };
     let mut changed = false;
@@ -51,9 +51,6 @@ pub fn schedule(f: &mut MFunc, fl: &Flow, live: &mut Live, pressure: &Pressure, 
         if fl.depth(b) > 0 {
             changed |= s.sink_steps(f, live, b);
         }
-    }
-    if changed {
-        live.refresh(f, fl);
     }
     changed
 }

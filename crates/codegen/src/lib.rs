@@ -69,9 +69,10 @@ fn select(m: &Module, f: &Function, cx: &Ctx) -> Selected {
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);
     let mut pressure = spill::pressure(&f, &live);
-    if sched::schedule(&mut f, &fl, &mut live, &pressure, cx.cpu) {
+    if sched::schedule(&mut f, &fl, &live, &pressure, cx.cpu) {
         pressure = spill::pressure(&f, &live);
     }
+    live.distances(&f, &fl);
     Selected { f, fl, live, pressure }
 }
 

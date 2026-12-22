@@ -127,17 +127,10 @@ impl Live {
             list[at[b.0 as usize] as usize].v = v;
             at[b.0 as usize] += 1;
         }
-        let mut l = Live { start, list, def_block };
-        l.distances(f, fl);
-        l
+        Live { start, list, def_block }
     }
 
-    pub fn refresh(&mut self, f: &MFunc, fl: &Flow) {
-        self.list.iter_mut().for_each(|l| l.dist = NEVER);
-        self.distances(f, fl);
-    }
-
-    fn distances(&mut self, f: &MFunc, fl: &Flow) {
+    pub fn distances(&mut self, f: &MFunc, fl: &Flow) {
         let nb = f.blocks.len();
         let mut scratch = vec![NEVER; f.vregs.len()];
         let mut local = vec![NEVER; self.list.len()];
@@ -180,10 +173,16 @@ impl Live {
             }
         }
         let rounds = if fl.loops.is_empty() { 1 } else { 2 };
-        for _ in 0..rounds {
+        let mut moved = vec![false; nb];
+        for round in 0..rounds {
             for i in (0..nb).rev() {
                 let b = MBlock(i as u32);
                 let d = &f.blocks[b];
+                if round > 0 && !f.succs[d.succs].iter().any(|s| s.block <= b || moved[s.block.0 as usize]) {
+                    moved[i] = false;
+                    continue;
+                }
+                moved[i] = round == 0;
                 for s in &f.succs[d.succs] {
                     let extra = LOOP_EXIT * fl.depth(b).saturating_sub(fl.depth(s.block));
                     for e in self.at(s.block) {
@@ -195,7 +194,9 @@ impl Live {
                 for k in self.start[i]..self.start[i + 1] {
                     let k = k as usize;
                     let v = self.list[k].v;
-                    self.list[k].dist = if local[k] != NEVER { local[k] } else { add(scratch[v.0 as usize], len + penalty[i][f.class(v) as usize]) };
+                    let dist = if local[k] != NEVER { local[k] } else { add(scratch[v.0 as usize], len + penalty[i][f.class(v) as usize]) };
+                    moved[i] |= dist != self.list[k].dist;
+                    self.list[k].dist = dist;
                 }
                 for s in &f.succs[d.succs] {
                     for k in self.start[s.block.0 as usize]..self.start[s.block.0 as usize + 1] {
