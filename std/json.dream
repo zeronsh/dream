@@ -548,7 +548,11 @@ impl Reader {
                     fail Unexpected { at: self.at, wanted: "a value" }
                 }
             }
-            _ => { self.float()? }
+            _ => {
+                self.start_of_number()?
+                let n = self.number()?
+                if n.exact && n.exponent <= 0 && n.exponent >= -20 { self.at = n.end } else { self.finish_float(n)? }
+            }
         }
     }
 }
