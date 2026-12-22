@@ -2,7 +2,8 @@ import argparse, concurrent.futures, glob, math, os, pathlib, re, shutil, subpro
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-LANGUAGES = ["dream", "clang", "avx2", "rustc"]
+LANGUAGES = ["dream", "native", "clang", "avx2", "rustc"]
+PAIRS = [("native", "clang"), ("dream", "avx2"), ("dream", "rustc")]
 
 
 def find_perf():
@@ -22,6 +23,7 @@ def compile_all(groups, out, dream):
     for g in groups:
         jobs += [
             [dream, "build", "--release", "--no-cache", f"{g}.dream", "-o", f"{out}/{g}.dream"],
+            [dream, "build", "--release", "--no-cache", "--cpu=native", f"{g}.dream", "-o", f"{out}/{g}.native"],
             ["clang", "-O3", "-march=native", "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.clang"],
             ["clang", "-O3", "-march=x86-64-v3", "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.avx2"],
             ["rustc", "--edition", "2024", "-O", f"{g}.rs", "-o", f"{out}/{g}.rustc"],
@@ -43,14 +45,15 @@ def cycles(perf, program, name, reps, size, core):
     return int(line.split(",")[0])
 
 
-def measure(perf, program, name, options, core):
-    probe = max(1, (cycles(perf, program, name, 200, options.size, core) - cycles(perf, program, name, 0, options.size, core)) / 200)
-    reps = max(20, int(options.budget / probe))
-    whole, empty = [], []
-    for _ in range(options.rounds):
-        whole.append(cycles(perf, program, name, reps, options.size, core))
-        empty.append(cycles(perf, program, "none", reps, options.size, core))
-    return max(1.0, (min(whole) - min(empty)) / reps)
+def measure(perf, programs, name, options, core):
+    def cost(program, reps, rounds):
+        whole = min(cycles(perf, program, name, reps, options.size, core) for _ in range(rounds))
+        empty = min(cycles(perf, program, "none", reps, options.size, core) for _ in range(rounds))
+        return max(1.0, (whole - empty) / reps)
+
+    fastest = min(cost(program, 200, 1) for program in programs)
+    reps = max(20, int(options.budget / fastest))
+    return [cost(program, reps, options.rounds) for program in programs]
 
 
 def main():
@@ -77,27 +80,28 @@ def main():
             print(f"{len(wanted) - wrong} of {len(wanted)} kernels agree")
             sys.exit(wrong != 0)
         perf = find_perf()
-        cores = list(range(options.jobs))
+        cores = list(range(0, os.cpu_count(), 2))[:options.jobs]
 
         def row(job):
             core = cores.pop()
             try:
                 g, k = job
-                return [measure(perf, f"{out}/{g}.{x}", k, options, core) for x in LANGUAGES]
+                return measure(perf, [f"{out}/{g}.{x}" for x in LANGUAGES], k, options, core)
             finally:
                 cores.append(core)
 
-        print(f"{'kernel':<28}" + "".join(f"{x:>10}" for x in LANGUAGES) + "".join(f"{'/' + x:>8}" for x in LANGUAGES[1:]))
+        print(f"{'kernel':<28}" + "".join(f"{x:>10}" for x in LANGUAGES) + "".join(f"{a + '/' + b:>14}" for a, b in PAIRS))
         ratios = []
         with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
             for (g, k), found in zip(wanted, pool.map(row, wanted)):
-                ratios.append([found[0] / x for x in found[1:]])
-                marks = "".join(f" >{x}" for x, r in zip(LANGUAGES[1:], ratios[-1]) if r > 1.05)
-                print(f"{g + '/' + k:<28}" + "".join(f"{x:>10.0f}" for x in found) + "".join(f"{x:>8.2f}" for x in ratios[-1]) + marks, flush=True)
-        for i, name in enumerate(["clang -O3 -march=native", "clang -O3 -march=x86-64-v3", "rustc -O"]):
+                cycles_of = dict(zip(LANGUAGES, found))
+                ratios.append([cycles_of[a] / cycles_of[b] for a, b in PAIRS])
+                marks = "".join(f" >{b}" for (_, b), r in zip(PAIRS, ratios[-1]) if r > 1.05)
+                print(f"{g + '/' + k:<28}" + "".join(f"{x:>10.0f}" for x in found) + "".join(f"{x:>14.2f}" for x in ratios[-1]) + marks, flush=True)
+        for i, (a, b) in enumerate(PAIRS):
             xs = [r[i] for r in ratios]
             mean = math.exp(sum(map(math.log, xs)) / len(xs))
-            print(f"against {name}: geometric mean {mean:.3f}, {sum(x > 1.05 for x in xs)} of {len(xs)} slower by over 5%")
+            print(f"{a} against {b}: geometric mean {mean:.3f}, {sum(x > 1.05 for x in xs)} of {len(xs)} slower by over 5%")
 
 
 main()
