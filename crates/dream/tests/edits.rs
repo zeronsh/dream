@@ -1014,6 +1014,68 @@ fn small_edits(name: &str, how: &[&str]) {
     remove(&root);
 }
 
+const WITH_SERVICES: &str = "service Log {
+    fn warn(n: u32)
+}
+
+struct Loud { by: u32 }
+
+impl Log for Loud {
+    fn warn(self, n: u32)
+        needs Out
+    {
+        Out.println(\"{n +% self.by}\")
+    }
+}
+
+fn work()
+    needs Log, Io, Out
+{
+    let warn = || Log.warn(2)
+    Io.scope(|mut all| {
+        all.spawn(|| Out.println(\"first\"))
+        all.spawn(|| warn())
+    })
+    let _ = Io.both(|| Log.warn(3), || Log.warn(4))
+}
+
+fn main()
+    needs Io, Out
+{
+    provide Log = Loud { by: 3 }
+    work()
+}
+";
+
+#[test]
+fn a_check_after_an_edit_does_not_look_at_code_that_is_gone() {
+    let root = fresh("edits-gone");
+    let edits = [
+        ("services in another order", "needs Log, Io, Out", "needs Out, Io, Log"),
+        ("a service twice", "needs Log, Io, Out", "needs Log, Io, Out, Log"),
+        ("closures less", "    let _ = Io.both(|| Log.warn(3), || Log.warn(4))\n", ""),
+        ("a closure in front of others", "    let warn = || Log.warn(2)\n", "    let more = || Log.warn(1)\n    more()\n    let warn = || Log.warn(2)\n"),
+        ("a handler that is written anew", "    {\n        Out.println(\"{n +% self.by}\")", "    // moved\n    {\n        Out.println(\"{n}\")"),
+        ("a function with another name", "work()", "labour()"),
+    ];
+    par_for(edits.len(), 1, |i| {
+        let (what, before, after) = edits[i];
+        let dir = root.join(i.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(WITH_SERVICES.contains(before), "{what}");
+        let edited = WITH_SERVICES.replace(before, after);
+        for (step, text) in [WITH_SERVICES, &edited, WITH_SERVICES, &edited].into_iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.to_owned())]);
+            let mut compiler = command(&COMPILER, &dir, &[]);
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            let reused = build_with(compiler, &dir, MODES[2], "--cache=store", "program");
+            let clean = build(&dir, MODES[2], "--no-cache", "clean");
+            assert!(reused == clean && clean.code == Some(0), "{what}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        }
+    });
+    remove(&root);
+}
+
 const ITEM_EDITS: [(&str, bool, &str, &str, &str); 17] = [
     ("a new function", true, "fn main()", "", "fn added(n: u32) -> u32 { n + 1 }\n\n"),
     ("a new type with derived code", true, "struct Pair", "", "@derive(Eq, Display)\nstruct Added { a: u8 }\n\n"),

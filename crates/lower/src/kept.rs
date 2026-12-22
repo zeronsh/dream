@@ -1,11 +1,11 @@
-use crate::cx::{ConstKey, Cx, Globals, LangIds, Shared, StackNeeds, Tables};
+use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Shared, StackNeeds, Tables};
 use crate::entry::{self, Compiled};
 use crate::{Opts, run_queue};
 use dream_obj::Target;
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
-use dream_thir::{DefId, Program, Ty};
+use dream_thir::{DefId, Program, Ty, TyKind};
 use std::sync::Arc;
 
 pub struct Kept {
@@ -90,6 +90,15 @@ fn forget(cx: &Cx, d: Dependent) {
     }
 }
 
+fn is_of_old_code(t: Ty, p: &Program, changed: &FxHashSet<DefId>) -> bool {
+    t.any(&mut |t| match t.kind() {
+        TyKind::Closure(d, ..) => d.is_some() && (changed.contains(&d) || p.body(d).is_none()),
+        TyKind::Opaque(d, _) => changed.contains(&d) || p.body(d).is_none(),
+        TyKind::Adt(d, args) => p.adts.get(&d).is_none_or(|a| a.generics.params.len() != args.len()),
+        _ => false,
+    })
+}
+
 fn gather<T: Clone>(x: &mut T) {
     *x = x.clone();
 }
@@ -129,9 +138,14 @@ impl Checked {
         let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, LangIds::load(p), self.shared, self.t);
         let old = cx.inst_count();
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
-        if !headers.is_empty() {
-            (0..old).filter(|i| headers.contains(&cx.inst_of(FuncId(*i as u32)).key.def)).for_each(|i| _ = gone.insert(i));
-        }
+        let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
+        let names_old = |i: &usize| {
+            let key = cx.inst_of(FuncId(*i as u32)).key;
+            let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Next | Part::State);
+            let is_deleted = key.def.is_some() && (is_inside || key.part == Part::Fn) && !p.fns.contains_key(&key.def) && p.body(key.def).is_none();
+            is_deleted || is_inside && changed_defs.contains(&key.def) || headers.contains(&key.def) || key.args.iter().any(|t| is_of_old_code(*t, p, &changed_defs))
+        };
+        (0..old).filter(names_old).for_each(|i| _ = gone.insert(i));
         let mut constants = vec![];
         for d in on(&self.dependents, &changed) {
             match d {
