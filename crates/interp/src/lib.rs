@@ -9,6 +9,7 @@ pub mod fuzz;
 pub mod kernels;
 pub mod lawful;
 pub mod nests;
+pub mod sentinels;
 pub mod machine;
 pub mod memory;
 pub mod mutate;

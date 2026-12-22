@@ -37,6 +37,9 @@ pub fn generate(seed: u64) -> Case {
     if seed % 4 == 1 {
         return crate::nests::generate(seed);
     }
+    if seed % 32 == 2 {
+        return crate::sentinels::generate(seed);
+    }
     let mut r = Rng::new(seed ^ 0x6b65_726e);
     let floats = r.chance(40);
     let narrow = r.chance(50);
