@@ -46,6 +46,8 @@ pub enum GuardKind {
 }
 struct Guard {
     frame: u64,
+    fiber: usize,
+    kept: FxHashMap<usize, u8>,
     tag: u32,
     kind: GuardKind,
     base: usize,
@@ -105,6 +107,8 @@ pub struct Memory {
     limit: u64,
     pub track_stamps: bool,
     pub now: u64,
+    pub fiber: usize,
+    pub closed: u64,
     pub pure_since: u64,
 }
 
@@ -116,7 +120,7 @@ pub enum Access {
 
 impl Memory {
     pub fn new(limit: u64) -> Memory {
-        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, pure_since: u64::MAX }
+        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
         if self.next >= INPUT_BASE {
@@ -205,7 +209,7 @@ impl Memory {
     }
 
     fn touch(&mut self, id: u32, at: usize, len: usize, tag: u32, mode: Access) -> Res<()> {
-        let Memory { allocs, tags, now, track_stamps, pure_since, .. } = self;
+        let Memory { allocs, tags, now, track_stamps, pure_since, fiber, closed, .. } = self;
         let a = allocs.get_mut(&id).unwrap();
         let write = mode == Access::Write;
         if write {
@@ -243,6 +247,12 @@ impl Memory {
                     if child {
                         return ub("write through a readonly parameter");
                     }
+                    if g.fiber != *fiber || g.frame < *closed {
+                        for (k, byte) in (at..at + len).zip(&a.data[at..]) {
+                            g.kept.entry(k).or_insert(*byte);
+                        }
+                        continue;
+                    }
                     for s in g.window(at, len) {
                         *s |= FOREIGN_WRITE;
                         if *s & CHILD_READ != 0 {
@@ -251,6 +261,9 @@ impl Memory {
                     }
                 }
                 GuardKind::ReadOnly if child => {
+                    if !g.kept.is_empty() && (at..at + len).zip(&a.data[at..]).any(|(k, byte)| g.kept.get(&k).is_some_and(|b| b != byte)) {
+                        return ub("readonly violated: a function that is not inlined or another stack changed the pointee of a readonly parameter and did not restore it");
+                    }
                     for s in g.window(at, len) {
                         *s |= CHILD_READ;
                         if *s & FOREIGN_WRITE != 0 {
@@ -280,7 +293,7 @@ impl Memory {
         for (on, kind) in [(noalias, GuardKind::NoAlias), (readonly, GuardKind::ReadOnly)] {
             if on {
                 let state = vec![CHILD_READ; deref as usize];
-                a.guards.push(Guard { frame, tag, kind, base: at, state });
+                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag, kind, base: at, state });
             }
         }
         Some(id)
@@ -299,7 +312,7 @@ impl Memory {
         let k = match a.guards.iter().position(|g| g.frame == frame && g.kind == GuardKind::Invariant) {
             Some(k) => k,
             None => {
-                a.guards.push(Guard { frame, tag: 0, kind: GuardKind::Invariant, base: at, state: vec![] });
+                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag: 0, kind: GuardKind::Invariant, base: at, state: vec![] });
                 a.guards.len() - 1
             }
         };

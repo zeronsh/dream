@@ -1,6 +1,6 @@
 use crate::sem;
 use dream_base::Span;
-use dream_ir::{TrapCode, Type};
+use dream_ir::{Sig, TrapCode, Type};
 
 pub const MAX_VALUE_BYTES: u32 = 32;
 
@@ -198,4 +198,9 @@ impl Default for Limits {
     fn default() -> Self {
         Limits { fuel: 1 << 32, memory: 1 << 30, depth: 1 << 16, stack: 16 << 20 }
     }
+}
+
+pub(crate) fn can_be_called_as(callee: &Sig, call: &Sig) -> bool {
+    let word = |t: Type| if t == Type::PTR { Type::I64 } else { t };
+    callee.params.iter().map(|p| word(p.ty)).eq(call.params.iter().map(|p| word(p.ty))) && callee.errs == call.errs && (callee.rets == call.rets || callee.rets.is_empty() && callee.errs.is_none())
 }

@@ -33,6 +33,7 @@ struct Frame {
     guarded: Vec<u32>,
     alias_log: FxHashMap<(u32, u64), u32>,
     pure_before: u64,
+    closed: u64,
 }
 const MANY_READERS: u32 = u32::MAX;
 
@@ -146,6 +147,7 @@ impl<'m> Machine<'m> {
         self.regs.clear();
         self.fibers = vec![Fiber::Running];
         self.fiber = 0;
+        self.mem.fiber = 0;
         self.mem.pure_since = u64::MAX;
         let o = match r {
             Ok(o) => o,
@@ -211,6 +213,7 @@ impl<'m> Machine<'m> {
         self.mem.now = self.uid;
         let mut guarded = vec![];
         for (a, p) in args.iter_mut().zip(&f.sig.params) {
+            a.ty = p.ty;
             if !p.ty.is_ptr() {
                 continue;
             }
@@ -239,11 +242,13 @@ impl<'m> Machine<'m> {
         for s in f.slots.iter() {
             slots.push(self.mem.allocate(Kind::Slot, s.size as u64, s.align_log2, true)?);
         }
+        let closed = if f.attrs.inline == Inline::Never { self.uid } else { self.frames.last().map_or(0, |fr| fr.closed) };
         self.regs.resize(regs + f.values.len(), Val::new(Type::B1, 0));
         for (v, a) in f.blocks[Function::ENTRY].params.iter().zip(&args) {
             self.regs[regs + v.0 as usize] = *a;
         }
-        self.frames.push(Frame { func: id, block: Function::ENTRY, ip: 0, regs, uid: self.uid, slots, guarded, alias_log: FxHashMap::default(), pure_before });
+        self.frames.push(Frame { func: id, block: Function::ENTRY, ip: 0, regs, uid: self.uid, slots, guarded, alias_log: FxHashMap::default(), pure_before, closed });
+        self.mem.closed = closed;
         Ok(None)
     }
     fn leave(&mut self) -> Res<()> {
@@ -255,6 +260,7 @@ impl<'m> Machine<'m> {
             self.mem.release(s.w[0])?;
         }
         self.mem.pure_since = fr.pure_before;
+        self.mem.closed = self.frames.last().map_or(0, |fr| fr.closed);
         self.regs.truncate(fr.regs);
         Ok(())
     }
@@ -295,7 +301,9 @@ impl<'m> Machine<'m> {
         if let Some(&i) = bd.insts.get(fr.ip) {
             self.frames.last_mut().unwrap().ip += 1;
             let Ok(vals) = r else { return ub("a called function failed without an invoke") };
-            for (d, v) in f.insts[i].results().zip(vals) {
+            let mut vals = vals.into_iter();
+            for d in f.insts[i].results() {
+                let v = vals.next().unwrap_or_else(|| Val::uninit(f.values[d].ty));
                 self.set(d, v);
             }
         } else {
@@ -415,7 +423,7 @@ impl<'m> Machine<'m> {
                 }
                 let Some(f) = addr_func(p.w[0]).filter(|f| (f.0 as usize) < self.m.decls.len()) else { return ub("call through a pointer that is not a function") };
                 let (d, s) = (&self.m.decls[f].sig, &self.m.sigs[s]);
-                if !d.params.iter().map(|p| p.ty).eq(s.params.iter().map(|p| p.ty)) || d.rets != s.rets || d.errs != s.errs {
+                if !can_be_called_as(d, s) {
                     return ub("indirect call with a signature that differs from the callee's");
                 }
                 Ok(f)
@@ -644,6 +652,7 @@ impl<'m> Machine<'m> {
             self.regs = regs;
             self.fiber = n as usize;
             let fr = self.frames.last().unwrap();
+            (self.mem.fiber, self.mem.closed) = (self.fiber, fr.closed);
             let f = self.body(fr.func);
             let result = f.insts[f.blocks[fr.block].insts[fr.ip]].first;
             self.set(result, Val { ty: Type::I64, ..arg });
@@ -661,6 +670,7 @@ impl<'m> Machine<'m> {
         let [p] = &ps[..] else { return ub("the entry function of a switched stack takes one argument") };
         self.fiber = self.fibers.len();
         self.fibers.push(Fiber::Running);
+        self.mem.fiber = self.fiber;
         if self.enter(f, vec![Val { ty: p.ty, prov: 0, ..arg }])?.is_some() {
             return Err(Stop::Unsupported("a switched stack enters a function without a body".into()));
         }

@@ -139,6 +139,21 @@ fn noalias() {
 }
 
 #[test]
+fn a_readonly_pointee_may_be_changed_and_restored_where_its_function_cannot_see_it() {
+    let run_with = |inline: &str, last: i64| {
+        let src = format!(
+            "func @w(v0: ptr) {inline} {{\nb0:\n v1 = iconst.i64 9\n store v1, v0 + 0 align 8\n v2 = iconst.i64 {last}\n store v2, v0 + 0 align 8\n ret\n}}\n\
+             func @g(v0: ptr readonly deref 8, v1: ptr) -> i64 {{\nb0:\n call @w(v1)\n v2 = load.i64 v0 + 0 align 8\n ret v2\n}}\n\
+             func @f() -> i64 {{\n slot s0 8 align 8\nb0:\n v0 = slotaddr s0+0\n v2 = iconst.i64 3\n store v2, v0 + 0 align 8\n v3 = call @g(v0, v0)\n ret v3\n}}"
+        );
+        run(&src, &[])
+    };
+    assert!(matches!(run_with("noinline", 3), Outcome::Returned(v) if v[0].bits() == 3));
+    is_ub(run_with("noinline", 4), "readonly");
+    is_ub(run_with("", 3), "readonly");
+}
+
+#[test]
 fn readonly_and_invariant() {
     let src = "func @g(v0: ptr readonly deref 8, v1: ptr) {\nb0:\n v2 = iconst.i64 1\n store v2, v1 + 0 align 8\n ret\n}\nfunc @f() -> i64 {\n slot s0 8 align 8\nb0:\n v0 = slotaddr s0+0\n v2 = iconst.i64 3\n store v2, v0 + 0 align 8\n call @g(v0, v0)\n ret v2\n}";
     is_ub(run(src, &[]), "readonly");

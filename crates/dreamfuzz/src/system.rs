@@ -1,9 +1,16 @@
 pub const WRITE: i64 = 1;
+pub const CLOSE: i64 = 3;
 pub const MMAP: i64 = 9;
+pub const MPROTECT: i64 = 10;
 pub const MUNMAP: i64 = 11;
 pub const MREMAP: i64 = 25;
 pub const MADVISE: i64 = 28;
 pub const EXIT: i64 = 60;
+pub const SCHED_GETAFFINITY: i64 = 204;
+pub const CLOCK_GETTIME: i64 = 228;
 pub const EXIT_GROUP: i64 = 231;
+pub const EPOLL_CREATE: i64 = 291;
+pub const IO_URING_SETUP: i64 = 425;
+pub const EPOLL_PWAIT2: i64 = 441;
 pub const BAD_FILE: i64 = -9;
 pub const NOT_AVAILABLE: i64 = -38;

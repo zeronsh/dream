@@ -8,12 +8,16 @@ use std::rc::Rc;
 const PAGE: u64 = 4096;
 const PENDING_WORD: u64 = 7;
 const ENTRY_STACK_WORD: u64 = 10;
+const SECOND: u64 = 1_000_000_000;
+const CLOCK_STEP: u64 = 1000;
+const EVENTS_FD: i64 = 1000;
 
 #[derive(Default)]
 struct Streams {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     left: Option<u8>,
+    clock: u64,
 }
 
 struct System(Rc<RefCell<Streams>>);
@@ -50,7 +54,25 @@ impl Host for System {
                 mem.free(from)?;
                 at as i64
             }
-            system::MADVISE => 0,
+            system::MADVISE | system::MPROTECT | system::CLOSE => 0,
+            system::CLOCK_GETTIME => {
+                streams.clock += CLOCK_STEP;
+                let parts = [SECOND + streams.clock / SECOND, streams.clock % SECOND];
+                mem.write(arg(2), &parts.map(u64::to_le_bytes).concat())?;
+                0
+            }
+            system::SCHED_GETAFFINITY => {
+                mem.write(arg(3), &1u64.to_le_bytes())?;
+                8
+            }
+            system::IO_URING_SETUP => system::NOT_AVAILABLE,
+            system::EPOLL_CREATE => EVENTS_FD,
+            system::EPOLL_PWAIT2 if arg(4) != 0 => {
+                let limit = mem.read(arg(4), 16)?;
+                let part = |i: usize| u64::from_le_bytes(limit[i * 8..][..8].try_into().unwrap());
+                streams.clock += part(0) * SECOND + part(1);
+                0
+            }
             system::EXIT | system::EXIT_GROUP => {
                 streams.left = Some(arg(1) as u8);
                 return Err(Stop::Unsupported("the program left".into()));
@@ -66,8 +88,13 @@ pub fn run(module: &Module, fuel: u64) -> Behaviour {
     let mut machine = Machine::with(module, limits, Box::new(System(streams.clone()))).expect("the globals fit");
     let entry = module.entry.expect("an executable module has an entry");
     let args: Vec<Val> = module.decls[entry].sig.params.iter().map(|_| machine.buffer(&[0; 64], 16).expect("a small buffer fits")).collect();
-    let (block, no_arguments) = (machine.thread_block().expect("a thread block fits"), machine.buffer(&[0; 64], 16).expect("a small buffer fits"));
-    machine.mem.poke_ptr(block.w[0] + ENTRY_STACK_WORD * 8, &no_arguments).expect("the thread block has this word");
+    let block = machine.thread_block().expect("a thread block fits");
+    let name = machine.buffer(b"program\0", 16).expect("a small buffer fits");
+    let mut words = [0; 64];
+    words[0] = 1;
+    let arguments = machine.buffer(&words, 16).expect("a small buffer fits");
+    machine.mem.poke_ptr(arguments.w[0] + 8, &name).expect("the buffer has this word");
+    machine.mem.poke_ptr(block.w[0] + ENTRY_STACK_WORD * 8, &arguments).expect("the thread block has this word");
     let (outcome, place) = machine.call_located(entry, &args);
     let left = streams.borrow().left;
     let end = match (outcome, left) {

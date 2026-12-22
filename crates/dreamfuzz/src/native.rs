@@ -11,7 +11,7 @@ const ARGUMENTS: usize = 7;
 const THREAD_BLOCK_WORDS: usize = 16;
 const PENDING_WORD: usize = 7;
 const ENTRY_STACK_WORD: usize = 10;
-static NO_ARGUMENTS: [u64; 8] = [0; 8];
+static NAME: [u8; 8] = *b"program\0";
 const SCRATCH: usize = 64 << 20;
 const MOST_OUTPUT: usize = 16 << 20;
 const PROT_READ_WRITE: i64 = 3;
@@ -27,11 +27,13 @@ struct World {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     maps: Vec<(i64, i64)>,
+    files: Vec<i64>,
 }
 
 thread_local! {
     static BLOCK: RefCell<Option<Box<ThreadBlock>>> = const { RefCell::new(None) };
     static WORLD: RefCell<World> = RefCell::default();
+    static ARGUMENTS_AT_ENTRY: [u64; 8] = [1, NAME.as_ptr() as u64, 0, 0, 0, 0, 0, 0];
 }
 
 unsafe fn kernel(n: i64, a: [i64; 6]) -> i64 {
@@ -86,10 +88,24 @@ unsafe extern "C" fn system_call(n: i64, a: i64, b: i64, c: i64, d: i64, _e: i64
             at
         }),
         system::MADVISE => 0,
-        _ => {
-            let _ = d;
-            system::NOT_AVAILABLE
+        system::EPOLL_CREATE => WORLD.with_borrow_mut(|w| {
+            let fd = unsafe { kernel(n, [a, 0, 0, 0, 0, 0]) };
+            w.files.push(fd);
+            fd
+        }),
+        system::CLOSE => WORLD.with_borrow_mut(|w| {
+            if !w.files.contains(&a) {
+                return system::BAD_FILE;
+            }
+            w.files.retain(|f| *f != a);
+            unsafe { kernel(n, [a, 0, 0, 0, 0, 0]) }
+        }),
+        system::SCHED_GETAFFINITY => {
+            unsafe { (c as *mut u64).write_unaligned(1) };
+            8
         }
+        system::MPROTECT | system::CLOCK_GETTIME | system::EPOLL_PWAIT2 => unsafe { kernel(n, [a, b, c, d, 0, 0]) },
+        _ => system::NOT_AVAILABLE,
     }
 }
 
@@ -107,7 +123,7 @@ fn thread_block() -> u64 {
         let (first, second) = (block.0[11], block.0[12]);
         let address = &raw const **block as u64;
         block.0 = [0; THREAD_BLOCK_WORDS];
-        for (word, value) in [(0, address), (1, first), (2, first + SCRATCH as u64), (6, second), (11, first), (12, second), (ENTRY_STACK_WORD, NO_ARGUMENTS.as_ptr() as u64)] {
+        for (word, value) in [(0, address), (1, first), (2, first + SCRATCH as u64), (6, second), (11, first), (12, second), (ENTRY_STACK_WORD, ARGUMENTS_AT_ENTRY.with(|a| a.as_ptr() as u64))] {
             block.0[word] = value;
         }
         address
@@ -194,7 +210,10 @@ pub fn run(module: &Module, code: &[Option<Code>]) -> Behaviour {
         Exit::Returned(_) | Exit::Failed(_) => End::Crash("the entry function returned".into()),
     };
     drop(jit);
-    let World { stdout, stderr, maps } = WORLD.take();
+    let World { stdout, stderr, maps, files } = WORLD.take();
+    for file in files {
+        unsafe { kernel(system::CLOSE, [file, 0, 0, 0, 0, 0]) };
+    }
     for (at, bytes) in maps {
         unsafe { kernel(system::MUNMAP, [at, bytes, 0, 0, 0, 0]) };
     }

@@ -1,0 +1,24 @@
+200 5 hello
+200 - line 0 of POST
+line 1 of POST
+line 2 of POST
+line 3 of POST
+line 4 of POST
+line 5 of POST
+line 6 of POST
+line 7 of POST
+line 8 of POST
+200 86 a longer text that does not fit the buffer of the server, which holds sixty-four bytes
+0 sockets left
+200 5 hello
+200 - line 0 of POST
+line 1 of POST
+line 2 of POST
+line 3 of POST
+line 4 of POST
+line 5 of POST
+line 6 of POST
+line 7 of POST
+line 8 of POST
+200 86 a longer text that does not fit the buffer of the server, which holds sixty-four bytes
+0 sockets left
