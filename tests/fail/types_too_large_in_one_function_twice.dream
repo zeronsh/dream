@@ -1,0 +1,20 @@
+use std.address.{Address}
+use std.net.{Socket}
+
+fn main(args: [str])
+    needs Out, Net
+    fails IoError
+{
+    let socket = Net.connect(Address.local(9))?
+    defer Net.close(move socket)
+    if args.len > 3 {
+        var block = [0u8; 9223372036854775807]
+        let n = Net.read(socket, mut block)?
+        Out.println("{n}")
+    }
+    for i in 0..args.len {
+        var block = [0u8; 9223372036854775807]
+        let n = Net.read(socket, mut block)?
+        Out.println("{n} {block[i]}")
+    }
+}
