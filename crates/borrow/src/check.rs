@@ -320,7 +320,7 @@ impl<'a> Checker<'a> {
         }
         if self.is_body_local(pl.root) {
             let c = self.s.state.cells[pl.root as usize];
-            let whole_write = how == Access::Write && pl.path.is_root();
+            let whole_write = how == Access::Write && pl.path.is_root() && self.b.locals[LocalId(pl.root)].kind != LocalKind::MutBorrow;
             if !whole_write {
                 if !c.gone.is_empty() && let Some(g) = self.gone_at(c.gone, pl.path, how == Access::Write) {
                     self.report_gone(pl, g, span);
