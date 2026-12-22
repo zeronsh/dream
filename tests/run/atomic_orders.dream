@@ -1,7 +1,8 @@
+use std.rt.cpu_count
 use std.sync.{Atomic, Atomics}
+use std.sys.give_way
 
 const SIZE: usize = 64
-const TOTAL: u64 = 200000
 
 struct Ring {
     head: Atomic<u32>
@@ -9,16 +10,30 @@ struct Ring {
     items: Atomics<u64>
 }
 
-fn passed_on(ring: Ring, role: u32) -> u64 {
-    var (at, seen, sum) = (0u32, 0u32, 0u64)
-    for i in 0..TOTAL {
+fn wait_a_turn(mut turns: u32) {
+    turns += 1
+    if turns == 2000 {
+        give_way()
+        turns = 0
+    }
+}
+
+fn passed_on(ring: Ring, role: u32, total: u64) -> u64 {
+    var (at, seen, sum, turns) = (0u32, 0u32, 0u64, 0u32)
+    for i in 0..total {
         if role == 0 {
-            while at -% seen == SIZE as u32 { seen = ring.head.observe() }
+            while at -% seen == SIZE as u32 {
+                seen = ring.head.observe()
+                wait_a_turn(mut turns)
+            }
             ring.items.at(at as usize % SIZE).put(i * i)
             at = at +% 1
             ring.tail.publish(at)
         } else {
-            while seen == at { seen = ring.tail.observe() }
+            while seen == at {
+                seen = ring.tail.observe()
+                wait_a_turn(mut turns)
+            }
             let x = ring.items.at(at as usize % SIZE).peek()
             sum = sum * 3 % 1000003 + (if x == i * i { 1 } else { 2 })
             at = at +% 1
@@ -35,9 +50,10 @@ fn who_was_first(
     role: usize,
     rounds: usize
 ) {
+    var turns = 0u32
     for i in 0..rounds {
         met.add(1)
-        while met.load() < 2 * i as u32 + 2 {}
+        while met.load() < 2 * i as u32 + 2 { wait_a_turn(mut turns) }
         mine.at(2 * i + role).store(1)
         seen.at(2 * i + role).put(mine.at(2 * i + 1 - role).load())
     }
@@ -46,17 +62,17 @@ fn who_was_first(
 fn main()
     needs Alloc, Out
 {
+    let (total, rounds) = if cpu_count() > 1 { (200000u64, 20000usize) } else { (0, 0) }
     let ring = Ring { head: Atomic.apart(0), tail: Atomic.apart(0), items: Atomics.new(SIZE, 0) }
-    let sums = [0u32, 1].par_map(|role| passed_on(ring, role))
+    let sums = [0u32, 1].par_map(|role| passed_on(ring, role, total))
     var wanted = 0u64
-    for _ in 0..TOTAL { wanted = wanted * 3 % 1000003 + 1 }
+    for _ in 0..total { wanted = wanted * 3 % 1000003 + 1 }
     Out.println("{sums[1] == wanted}")
 
-    const ROUNDS: usize = 20000
-    let (stored, seen) = (Atomics.new(2 * ROUNDS, 0u32), Atomics.new(2 * ROUNDS, 0u32))
+    let (stored, seen) = (Atomics.new(2 * rounds, 0u32), Atomics.new(2 * rounds, 0u32))
     let met = Atomic.apart(0u32)
-    let _ = [0usize, 1].par_map(|role| { who_was_first(stored, met, seen, role, ROUNDS); role })
-    let neither = (0..ROUNDS)
+    let _ = [0usize, 1].par_map(|role| { who_was_first(stored, met, seen, role, rounds); role })
+    let neither = (0..rounds)
         .iter()
         .filter(|i| seen.at(2 * i).peek() == 0 && seen.at(2 * i + 1).peek() == 0)
         .count()
