@@ -1,0 +1,92 @@
+use super::program::{load, root};
+use crate::shared::Shared;
+use crate::{Options, ProofCache, Prover, prove_all};
+use dream_base::{FxHashMap, Hash128, par::par_map};
+use dream_thir::*;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Default)]
+struct Memory {
+    proofs: Mutex<FxHashMap<Hash128, Vec<u8>>>,
+    found: AtomicUsize,
+}
+impl ProofCache for Memory {
+    fn get(&self, key: Hash128) -> Option<Vec<u8>> {
+        let r = self.proofs.lock().unwrap().get(&key).cloned();
+        self.found.fetch_add(r.is_some() as usize, Ordering::Relaxed);
+        r
+    }
+    fn put(&self, key: Hash128, proof: &[u8]) {
+        self.proofs.lock().unwrap().insert(key, proof.to_vec());
+    }
+}
+impl Memory {
+    fn counts(&self) -> (usize, usize) {
+        (self.found.swap(0, Ordering::Relaxed), self.proofs.lock().unwrap().len())
+    }
+}
+
+const OPTIMIZE: Options = Options { optimize: true, check_proofs: false };
+
+fn proven(cache: &Memory, text: &str) -> Option<Program> {
+    let (mut p, _, diags) = load("main", text, false);
+    diags.is_empty().then(|| {
+        prove_all(&mut p, OPTIMIZE, Some(cache));
+        p
+    })
+}
+
+#[test]
+fn only_changed_functions_are_proven_again() {
+    let text = |helper: &str, promise: &str, small: &str| {
+        format!("fn helper(n: usize) -> usize\n    requires n < 100\n    ensures result {promise}\n{{\n    var s = 0usize\n    for i in 0..n {{ s = {helper} }}\n    s.min(5)\n}}\nfn small(n: usize) -> usize {{ {small} }}\nfn caller(xs: [usize; 9], n: usize) -> usize {{ if n < 100 {{ xs[helper(n)] }} else {{ small(n) }} }}\nfn other() -> u32 {{ 7 }}\nfn main() {{ let _ = (caller([0usize; 9], 1), other()) }}\n")
+    };
+    let cache = Memory::default();
+    let mut proven = |t: String| {
+        proven(&cache, &t).unwrap();
+        cache.counts()
+    };
+    let (_, all) = proven(text("s +% i", "<= 5", "n ^ 1"));
+    assert_eq!(proven(text("s +% i", "<= 5", "n ^ 1")), (all, all));
+    assert_eq!(proven(format!("\n\n{}", text("s +% i", "<= 5", "n ^ 1"))), (all, all));
+    assert_eq!(proven(text("s ^ i", "<= 5", "n ^ 1")), (all - 1, all + 1));
+    assert_eq!(proven(text("s +% i", "<= 6", "n ^ 1")), (all - 3, all + 4));
+    assert_eq!(proven(text("s +% i", "<= 5", "n ^ 2")), (all - 3, all + 7));
+}
+
+#[test]
+fn cached_proofs_agree_with_fresh_ones_after_edits() {
+    const EDITS: [(&str, &str); 12] =
+        [(" <= ", " < "), (" < ", " <= "), (" + 1", " + 2"), (" - 1", ""), (" == ", " != "), (" && ", " || "), ("requires ", "ensures "), (" 0", " 1"), ("u32", "u8"), (" > ", " >= "), ("+", "-"), ("mut ", "")];
+    let count: usize = std::env::var("PROVE_EDITS").map_or(10, |n| n.parse().unwrap());
+    let start: usize = std::env::var("PROVE_SEED").map_or(0, |n| n.parse().unwrap());
+    let mut files: Vec<_> = std::fs::read_dir(root().join("tests/prove")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
+    files.sort();
+    let cache = Memory::default();
+    let compared: usize = par_map(files.len(), 1, |i| {
+        let text = std::fs::read_to_string(&files[i]).unwrap();
+        let mut edits: Vec<String> = EDITS.iter().flat_map(|(from, to)| text.match_indices(from).map(|(at, _)| format!("{}{to}{}", &text[..at], &text[at + from.len()..])).collect::<Vec<_>>()).collect();
+        let step = edits.len().div_ceil(count).max(1);
+        edits.truncate(edits.len() - start % step);
+        edits = edits.into_iter().rev().step_by(step).collect();
+        edits.insert(0, text);
+        let mut compared = 0;
+        for t in &edits {
+            let Some(p) = proven(&cache, t) else { continue };
+            let sh = Shared::new(&p);
+            let mut prover = Prover::new(&sh, OPTIMIZE);
+            for (d, b) in p.bodies.iter_enumerated() {
+                let Some(b) = b.as_ref().filter(|_| !sh.is_std(d)) else { continue };
+                let fresh = prover.prove(d);
+                assert!(fresh.facts == b.facts, "{}: facts of {} differ in\n{t}", files[i].display(), p.path(d));
+                compared += 1;
+            }
+        }
+        compared
+    })
+    .into_iter()
+    .sum();
+    let (found, all) = cache.counts();
+    assert!(compared > 100 && found > all, "{compared} compared, {found} found of {all}");
+}

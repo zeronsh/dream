@@ -12,6 +12,7 @@ use dream_base::{Hash128, StableHasher};
 pub enum Kind {
     Build = 1,
     Code = 2,
+    Proof = 3,
 }
 
 pub fn key(kind: Kind, content: Hash128) -> Hash128 {

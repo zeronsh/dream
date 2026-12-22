@@ -1,0 +1,723 @@
+use crate::shared::{FnInfo, Shared};
+use crate::visit::children;
+use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, StableHasher, Symbol, par::par_map};
+use dream_thir::*;
+use std::sync::{Arc, Mutex};
+
+pub trait ProofCache: Sync {
+    fn get(&self, key: Hash128) -> Option<Vec<u8>>;
+    fn put(&self, key: Hash128, proof: &[u8]);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum View {
+    Contract,
+    Whole,
+    Deep,
+}
+
+type Node = (DefId, View);
+
+struct Own {
+    hash: Hash128,
+    mentions: Vec<DefId>,
+}
+type Shape = Arc<(Hash128, Vec<DefId>)>;
+
+pub struct Keys<'a, 'p> {
+    sh: &'a Shared<'p>,
+    paths: Vec<Hash128>,
+    types: [Mutex<FxHashMap<Ty, Shape>>; 16],
+}
+
+struct Digest<'a, 'p> {
+    keys: &'a Keys<'a, 'p>,
+    h: StableHasher,
+    mentions: Vec<DefId>,
+}
+
+fn paths(p: &Program) -> Vec<Hash128> {
+    let mut twins: FxHashMap<(DefId, Symbol, DefKind), u32> = FxHashMap::default();
+    let steps: Vec<Hash128> = p
+        .defs
+        .iter()
+        .map(|d| {
+            let twin = twins.entry((d.parent, d.name, d.kind)).or_default();
+            *twin += 1;
+            StableHasher::default().u32(d.kind as u32).u64(d.name.stable_hash()).u32(*twin).finish()
+        })
+        .collect();
+    let path = |mut d: DefId| {
+        let mut h = StableHasher::default();
+        while d.is_some() {
+            h.hash(steps[d.0 as usize]);
+            d = p.defs[d].parent;
+        }
+        h.finish()
+    };
+    (0..p.defs.len()).map(|d| path(DefId(d as u32))).collect()
+}
+
+impl<'a, 'p> Keys<'a, 'p> {
+    fn digest(&'a self) -> Digest<'a, 'p> {
+        Digest { keys: self, h: StableHasher::default(), mentions: vec![] }
+    }
+    fn shape(&'a self, t: Ty) -> Shape {
+        let shard = &self.types[t.0 as usize % 16];
+        if let Some(s) = shard.lock().unwrap().get(&t) {
+            return s.clone();
+        }
+        let mut d = self.digest();
+        d.kind(t.kind());
+        let s = Arc::new(d.done());
+        shard.lock().unwrap().insert(t, s.clone());
+        s
+    }
+    fn own(&'a self, def: DefId, view: View) -> Own {
+        let p = self.sh.p;
+        let mut d = self.digest();
+        d.def(def);
+        d.def(p.defs[def].parent);
+        if let Some(t) = p.consts.get(&def) {
+            d.ty(*t);
+        }
+        if let Some(o) = p.opaque.get(&def) {
+            d.ty(o.item);
+            d.n(o.hidden.is_some() as u32);
+            o.hidden.iter().for_each(|t| d.ty(*t));
+        }
+        if let Some(a) = p.adts.get(&def) {
+            d.generics(&a.generics);
+            d.n(a.linear as u32 | (a.is_enum as u32) << 1);
+            d.n(a.variants.len() as u32);
+            for v in &a.variants {
+                d.sym(v.name);
+                d.n(v.fields.len() as u32);
+                v.fields.iter().for_each(|f| d.ty(f.ty));
+            }
+        }
+        if let Some(t) = p.traits.get(&def) {
+            d.generics(&t.generics);
+            t.supers.iter().for_each(|s| d.bound(s));
+            t.assoc.iter().for_each(|s| d.sym(*s));
+            d.methods(&t.methods);
+            for i in p.impls_of_trait.get(&def).into_iter().flatten() {
+                d.def(*i);
+                d.n(crate::law::lawful_if_compared(self.sh, *i) as u32);
+            }
+        }
+        if let Some(s) = p.services.get(&def) {
+            d.generics(&s.generics);
+            d.methods(&s.methods);
+        }
+        if let Some(i) = p.impls.get(&def) {
+            d.implementation(i);
+        }
+        if let Some(s) = p.fns.get(&def) {
+            d.signature(s);
+            let info = self.sh.info(def);
+            d.n(info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2);
+        }
+        if let Some(b) = p.body(def) {
+            match view {
+                View::Contract => d.contracts(b),
+                View::Whole | View::Deep => d.body(b),
+            }
+        }
+        let (hash, mentions) = d.done();
+        Own { hash, mentions }
+    }
+    fn view(&self, def: DefId, from: View) -> View {
+        match self.sh.p.fns.get(&def) {
+            _ if from == View::Deep || self.sh.p.defs[def].kind == DefKind::Law => View::Deep,
+            Some(s) if s.flavor == FnFlavor::Ghost => View::Deep,
+            Some(_) => match self.sh.info(def) {
+                FnInfo { inline: false, .. } => View::Contract,
+                FnInfo { recursive: true, .. } => View::Deep,
+                _ => View::Whole,
+            },
+            None => View::Whole,
+        }
+    }
+    fn impls(&'a self) -> Hash128 {
+        let mut d = self.digest();
+        for (def, i) in self.sh.p.impls.iter() {
+            d.def(*def);
+            d.implementation(i);
+        }
+        d.done().0
+    }
+
+    fn close(&self, own: &FxHashMap<Node, Own>, roots: &[Node]) -> FxHashMap<Node, Hash128> {
+        struct Visit {
+            node: Node,
+            next: usize,
+        }
+        let mut order: FxHashMap<Node, u32> = FxHashMap::default();
+        let mut low: FxHashMap<Node, u32> = FxHashMap::default();
+        let mut closed: FxHashMap<Node, Hash128> = FxHashMap::default();
+        let mut open: Vec<Node> = vec![];
+        for r in roots {
+            if order.contains_key(r) {
+                continue;
+            }
+            let mut path = vec![Visit { node: *r, next: 0 }];
+            while let Some(v) = path.last_mut() {
+                let n = v.node;
+                if v.next == 0 {
+                    let at = order.len() as u32;
+                    order.insert(n, at);
+                    low.insert(n, at);
+                    open.push(n);
+                }
+                let mentions = &own[&n].mentions;
+                if let Some(d) = mentions.get(v.next) {
+                    v.next += 1;
+                    let m = (*d, self.view(*d, n.1));
+                    match order.get(&m) {
+                        None => path.push(Visit { node: m, next: 0 }),
+                        Some(at) if !closed.contains_key(&m) => {
+                            let l = low.get_mut(&n).unwrap();
+                            *l = (*l).min(*at);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                path.pop();
+                let l = low[&n];
+                if let Some(up) = path.last() {
+                    let u = low.get_mut(&up.node).unwrap();
+                    *u = (*u).min(l);
+                }
+                if l == order[&n] {
+                    let at = open.iter().rposition(|x| *x == n).unwrap();
+                    let group = open.split_off(at);
+                    let mut parts: Vec<Hash128> = group.iter().map(|g| own[g].hash).collect();
+                    let inside: FxHashSet<Node> = group.iter().copied().collect();
+                    for g in &group {
+                        parts.extend(own[g].mentions.iter().map(|d| (*d, self.view(*d, g.1))).filter(|m| !inside.contains(m)).map(|m| closed[&m]));
+                    }
+                    parts.sort();
+                    parts.dedup();
+                    let mut h = StableHasher::default();
+                    parts.iter().for_each(|p| {
+                        h.hash(*p);
+                    });
+                    let all = h.finish();
+                    for g in group {
+                        closed.insert(g, StableHasher::default().hash(all).hash(own[&g].hash).finish());
+                    }
+                }
+            }
+        }
+        closed
+    }
+}
+
+pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> Vec<(Hash128, Vec<DefId>)> {
+    let k = Keys { sh, paths: paths(sh.p), types: Default::default() };
+    let roots: Vec<Node> = work.iter().map(|d| (*d, if k.view(*d, View::Whole) == View::Deep { View::Deep } else { View::Whole })).collect();
+    let mut own: FxHashMap<Node, Own> = FxHashMap::default();
+    let mut seen: FxHashSet<Node> = roots.iter().copied().collect();
+    let mut wave = roots.clone();
+    while !wave.is_empty() {
+        let found = par_map(wave.len(), 32, |i| k.own(wave[i].0, wave[i].1));
+        let mut next = vec![];
+        for (n, o) in wave.iter().zip(found) {
+            next.extend(o.mentions.iter().map(|d| (*d, k.view(*d, n.1))).filter(|m| seen.insert(*m)));
+            own.insert(*n, o);
+        }
+        wave = next;
+    }
+    let closed = k.close(&own, &roots);
+    let impls = k.impls();
+    roots.iter().map(|r| (StableHasher::default().u64(configuration).hash(impls).hash(closed[r]).finish(), std::mem::take(&mut own.get_mut(r).unwrap().mentions))).collect()
+}
+
+impl Digest<'_, '_> {
+    fn done(mut self) -> (Hash128, Vec<DefId>) {
+        let mut seen = FxHashSet::default();
+        self.mentions.retain(|d| seen.insert(*d));
+        (self.h.finish(), self.mentions)
+    }
+    fn n(&mut self, v: u32) {
+        self.h.u32(v);
+    }
+    fn wide(&mut self, v: i128) {
+        self.h.u64(v as u64).u64((v >> 64) as u64);
+    }
+    fn sym(&mut self, s: Symbol) {
+        self.h.u64(s.stable_hash());
+    }
+    fn def(&mut self, d: DefId) {
+        if d.is_none() {
+            return self.n(u32::MAX);
+        }
+        self.h.hash(self.keys.paths[d.0 as usize]);
+        self.mentions.push(d);
+    }
+    fn ty(&mut self, t: Ty) {
+        let s = self.keys.shape(t);
+        self.h.hash(s.0);
+        self.mentions.extend_from_slice(&s.1);
+    }
+    fn tys(&mut self, ts: &[Ty]) {
+        self.n(ts.len() as u32);
+        ts.iter().for_each(|t| self.ty(*t));
+    }
+    fn kind(&mut self, k: TyKind) {
+        match k {
+            TyKind::Error => self.n(0),
+            TyKind::Never => self.n(1),
+            TyKind::Bool => self.n(2),
+            TyKind::Char => self.n(3),
+            TyKind::Str => self.n(4),
+            TyKind::Int(i) => self.n(0x100 + i as u32),
+            TyKind::Float(f) => self.n(0x200 + f as u32),
+            TyKind::Slice(t) => self.one(5, t),
+            TyKind::MutRef(t) => self.one(6, t),
+            TyKind::View(t) => self.one(7, t),
+            TyKind::Ptr(t) => self.one(8, t),
+            TyKind::Array(t, n) => {
+                self.one(9, t);
+                self.ty(n);
+            }
+            TyKind::Simd(t, n) => {
+                self.one(10, t);
+                self.ty(n);
+            }
+            TyKind::Tuple(ts) => {
+                self.n(11);
+                self.tys(ts);
+            }
+            TyKind::ErrorSet(ts) => {
+                self.n(12);
+                self.tys(ts);
+            }
+            TyKind::Adt(d, ts) => self.applied(13, d, ts),
+            TyKind::Opaque(d, ts) => self.applied(14, d, ts),
+            TyKind::Service(d, ts) => self.applied(15, d, ts),
+            TyKind::Closure(d, i, ts) => {
+                self.applied(16, d, ts);
+                self.n(i);
+            }
+            TyKind::Fn(f) => {
+                self.n(17);
+                self.n(f.kind as u32);
+                self.n(f.params.len() as u32);
+                for (m, t) in f.params {
+                    self.one(*m as u32, *t);
+                }
+                self.ty(f.ret);
+                self.tys(f.needs);
+                self.tys(f.fails);
+            }
+            TyKind::ConstInt(v) => {
+                self.n(18);
+                self.wide(v);
+            }
+            TyKind::Param(i, name) => {
+                self.n(19);
+                self.n(i);
+                self.sym(name);
+            }
+            TyKind::Assoc { of, trait_, args, name } => {
+                self.one(20, of);
+                self.applied(21, trait_, args);
+                self.sym(name);
+            }
+            TyKind::Infer(i) => {
+                self.n(22);
+                self.n(i);
+            }
+        }
+    }
+    fn one(&mut self, tag: u32, t: Ty) {
+        self.n(tag);
+        self.ty(t);
+    }
+    fn applied(&mut self, tag: u32, d: DefId, ts: &[Ty]) {
+        self.n(tag);
+        self.def(d);
+        self.tys(ts);
+    }
+    fn bound(&mut self, t: &TraitRef) {
+        self.applied(0, t.def, t.args);
+    }
+    fn generics(&mut self, g: &Generics) {
+        self.n(g.params.len() as u32);
+        for x in &g.params {
+            match x.kind {
+                GenericKind::Type => self.n(0),
+                GenericKind::Errors => self.n(1),
+                GenericKind::Const(t) => self.one(2, t),
+                GenericKind::Implicit(t) => self.one(3, t),
+            }
+        }
+        self.n(g.bounds.len() as u32);
+        for b in &g.bounds {
+            self.ty(b.ty);
+            self.bound(&b.trait_);
+        }
+    }
+    fn methods(&mut self, ms: &[(Symbol, DefId)]) {
+        self.n(ms.len() as u32);
+        ms.iter().for_each(|m| self.def(m.1));
+    }
+    fn implementation(&mut self, i: &Impl) {
+        self.generics(&i.generics);
+        match i.of {
+            ImplOf::Inherent => self.n(0),
+            ImplOf::Trait(t) => self.bound(&t),
+            ImplOf::Service(d, ts) => self.applied(1, d, ts),
+        }
+        self.ty(i.ty);
+        let mut ms: Vec<(Symbol, DefId)> = i.methods.iter().map(|m| (*m.0, *m.1)).collect();
+        ms.sort_by_key(|m| m.1);
+        self.methods(&ms);
+        for (s, t) in &i.assoc {
+            self.sym(*s);
+            self.ty(*t);
+        }
+    }
+    fn signature(&mut self, s: &FnSig) {
+        self.generics(&s.generics);
+        self.n(s.flavor as u32);
+        self.n(s.has_self as u32);
+        self.n(s.params.len() as u32);
+        s.params.iter().for_each(|x| self.one(x.mode as u32, x.ty));
+        self.ty(s.ret);
+        self.n(s.generator.is_some() as u32);
+        s.generator.iter().for_each(|t| self.ty(*t));
+        self.tys(&s.needs);
+        self.tys(&s.fails);
+        self.n(s.callbacks as u32);
+        self.n(s.intrinsic.map_or(u32::MAX, |i| i as u32));
+        self.n(s.has_body as u32 | (s.checked as u32) << 1);
+    }
+
+    fn contracts(&mut self, b: &Body) {
+        self.n(b.requires.len() as u32);
+        let mut stack: Vec<ExprId> = b.requires.iter().chain(&b.ensures).copied().collect();
+        let mut seen = FxHashSet::default();
+        while let Some(e) = stack.pop() {
+            if seen.insert(e) {
+                self.n(e.0);
+                self.expr(b, e);
+                children(b, e, &mut |c| stack.push(c));
+            }
+        }
+        if !seen.is_empty() {
+            self.frame(b);
+            self.patterns(b);
+        }
+    }
+    fn body(&mut self, b: &Body) {
+        self.frame(b);
+        for l in [&b.requires, &b.ensures] {
+            self.n(l.len() as u32);
+            l.iter().for_each(|e| self.n(e.0));
+        }
+        self.n(b.value.0.0);
+        self.n(b.exprs.len() as u32);
+        b.exprs.iter_enumerated().for_each(|e| self.expr(b, e.0));
+        self.patterns(b);
+        self.n(b.locals.len() as u32);
+        for l in b.locals.iter() {
+            self.ty(l.ty);
+            self.n(l.mutable as u32);
+            match l.kind {
+                LocalKind::Param(m) => self.n(m as u32),
+                LocalKind::Var => self.n(4),
+                LocalKind::Borrow => self.n(5),
+                LocalKind::MutBorrow => self.n(6),
+                LocalKind::Result => self.n(7),
+                LocalKind::Quant => self.n(8),
+            }
+        }
+        for c in b.closures.iter() {
+            self.n(c.kind as u32);
+            self.n(c.params.len() as u32);
+            for x in &c.params {
+                self.n(x.mode as u32);
+                self.n(x.local.0);
+                self.n(x.pat.0);
+            }
+            self.n(c.captures.len() as u32);
+            for x in &c.captures {
+                self.ids(&[x.local.0, x.mode as u32]);
+                self.ty(x.ty);
+            }
+            self.n(c.body.0);
+            self.ty(c.ret);
+            self.tys(&c.needs);
+            self.tys(&c.fails);
+        }
+    }
+    fn frame(&mut self, b: &Body) {
+        self.n(b.params.len() as u32);
+        b.params.iter().for_each(|l| self.n(l.0));
+        self.n(b.result_local.0.0);
+    }
+    fn callee(&mut self, c: Callee) {
+        match c {
+            Callee::Fn { def, args } => self.applied(0, def, args),
+            Callee::Trait { method, self_ty, args } => {
+                self.applied(1, method, args);
+                self.ty(self_ty);
+            }
+            Callee::Service { service, method, args } => {
+                self.applied(2, method, args);
+                self.ty(service);
+            }
+            Callee::Value(e) => {
+                self.n(3);
+                self.n(e.0);
+            }
+        }
+    }
+    fn map(&mut self, m: ErrorMap) {
+        match m {
+            ErrorMap::Same => self.n(0),
+            ErrorMap::Widen => self.n(1),
+            ErrorMap::From { def, args } => self.applied(2, def, args),
+        }
+    }
+    fn list(&mut self, b: &Body, l: List<ExprId>) {
+        let l = &b.expr_lists[l];
+        self.n(l.len() as u32);
+        l.iter().for_each(|e| self.n(e.0));
+    }
+    fn arms(&mut self, b: &Body, l: List<Arm>) {
+        let l = &b.arms[l];
+        self.n(l.len() as u32);
+        for a in l {
+            self.ids(&[a.pat.0, a.guard.0, a.body.0]);
+        }
+    }
+    fn ids(&mut self, l: &[u32]) {
+        l.chunks(2).for_each(|c| {
+            self.h.u64(c[0] as u64 | (c.get(1).copied().unwrap_or(0) as u64) << 32);
+        });
+    }
+    fn expr(&mut self, b: &Body, e: ExprId) {
+        let x = &b.exprs[e];
+        self.ty(x.ty);
+        match x.kind {
+            ExprKind::Error => self.n(0),
+            ExprKind::Int(v) => {
+                self.n(1);
+                self.wide(v);
+            }
+            ExprKind::Float(v) => {
+                self.n(2);
+                self.h.u64(v);
+            }
+            ExprKind::Bool(v) => self.ids(&[3, v as u32]),
+            ExprKind::Char(v) => self.ids(&[4, v]),
+            ExprKind::Str(s) => {
+                self.n(5);
+                self.sym(s);
+            }
+            ExprKind::Bytes(s) => {
+                self.n(6);
+                self.sym(s);
+            }
+            ExprKind::Local(l) => self.ids(&[7, l.0]),
+            ExprKind::Const(d, ts) => self.applied(8, d, ts),
+            ExprKind::ConstParam(t) => self.one(9, t),
+            ExprKind::FnItem(d, ts) => self.applied(10, d, ts),
+            ExprKind::Interp { parts, scratch } => {
+                self.ids(&[11, scratch as u32]);
+                self.n(b.interp[parts].len() as u32);
+                for p in &b.interp[parts] {
+                    match *p {
+                        InterpPart::Lit(s) => self.sym(s),
+                        InterpPart::Expr { value, spec, method } => {
+                            self.n(value.0);
+                            self.sym(spec);
+                            self.callee(method);
+                        }
+                    }
+                }
+            }
+            ExprKind::Unary(op, ov, a) => self.ids(&[12, op as u32, ov as u32, a.0]),
+            ExprKind::Binary(op, ov, l, r) => {
+                self.ids(&[13, op as u32, ov as u32, l.0, r.0]);
+                if !matches!(b.ty(l).kind(), TyKind::Int(_) | TyKind::Bool | TyKind::Char) {
+                    let ids = &self.keys.sh.ids;
+                    self.def(ids.eq);
+                    self.def(ids.ord);
+                }
+            }
+            ExprKind::Logic(op, l, r) => self.ids(&[14, op as u32, l.0, r.0]),
+            ExprKind::Cast(a) => self.ids(&[15, a.0]),
+            ExprKind::Coerce(c, a) => self.ids(&[16, c as u32, a.0]),
+            ExprKind::Is(a, q) => self.ids(&[17, a.0, q.0]),
+            ExprKind::Field(a, i) => self.ids(&[18, a.0, i]),
+            ExprKind::Len(a) => self.ids(&[19, a.0]),
+            ExprKind::Index(a, i) => self.ids(&[20, a.0, i.0]),
+            ExprKind::Slice { base, lo, hi, inclusive } => self.ids(&[21, base.0, lo.0, hi.0, inclusive as u32]),
+            ExprKind::Adt { variant, fields, base } => {
+                self.ids(&[22, variant, base.0, b.field_inits[fields].len() as u32]);
+                b.field_inits[fields].iter().for_each(|f| self.ids(&[f.field, f.mode as u32, f.value.0]));
+            }
+            ExprKind::Tuple(l) => {
+                self.n(23);
+                self.list(b, l);
+            }
+            ExprKind::Array(l) => {
+                self.n(24);
+                self.list(b, l);
+            }
+            ExprKind::VecLit(l) => {
+                self.n(25);
+                self.list(b, l);
+            }
+            ExprKind::Repeat(a, n) => {
+                self.ids(&[26, a.0]);
+                self.ty(n);
+            }
+            ExprKind::VecRepeat(a, n) => self.ids(&[27, a.0, n.0]),
+            ExprKind::Range { lo, hi, inclusive } => self.ids(&[28, lo.0, hi.0, inclusive as u32]),
+            ExprKind::Call { callee, args, fails } => {
+                self.n(29);
+                self.callee(callee);
+                self.n(b.args[args].len() as u32);
+                b.args[args].iter().for_each(|a| self.ids(&[a.mode as u32, a.value.0]));
+                self.ty(fails);
+            }
+            ExprKind::Intrinsic { op, targs, args } => {
+                self.ids(&[30, op as u32]);
+                self.tys(targs);
+                self.list(b, args);
+            }
+            ExprKind::Block { stmts, tail } => {
+                self.ids(&[31, tail.0, b.stmts[stmts].len() as u32]);
+                for s in &b.stmts[stmts] {
+                    match s.kind {
+                        StmtKind::Let { pat, init, els, mode } => self.ids(&[0, pat.0, init.0, els.0, mode as u32]),
+                        StmtKind::Expr(a) => self.ids(&[1, a.0]),
+                        StmtKind::Provide { service, handler, value } => {
+                            self.ids(&[2, handler.0, value.0]);
+                            self.ty(service);
+                        }
+                        StmtKind::Defer(a) => self.ids(&[3, a.0]),
+                        StmtKind::Assert { cond, by } => self.ids(&[4, cond.0, by.0]),
+                        StmtKind::Assume(a) => self.ids(&[5, a.0]),
+                        StmtKind::Expect(a) => self.ids(&[6, a.0]),
+                    }
+                }
+            }
+            ExprKind::If { cond, then, els } => self.ids(&[32, cond.0, then.0, els.0]),
+            ExprKind::Match { scrut, mode, arms } => {
+                self.ids(&[33, scrut.0, mode as u32]);
+                self.arms(b, arms);
+            }
+            ExprKind::Loop { id, body } => self.ids(&[34, id.0, body.0]),
+            ExprKind::While { id, cond, invariants, decreases, body } => {
+                self.ids(&[35, id.0, cond.0, body.0]);
+                self.list(b, invariants);
+                self.list(b, decreases);
+            }
+            ExprKind::For { id, pat, iter, source, mode, invariants, body } => {
+                self.ids(&[36, id.0, pat.0, iter.0, mode as u32, body.0]);
+                match source {
+                    IterSource::Range => self.n(0),
+                    IterSource::Slice => self.n(1),
+                    IterSource::Array => self.n(2),
+                    IterSource::Generator => self.n(3),
+                    IterSource::Next { method, args } => self.applied(4, method, args),
+                }
+                self.list(b, invariants);
+            }
+            ExprKind::Break { id, value } => self.ids(&[37, id.0, value.0]),
+            ExprKind::Continue { id } => self.ids(&[38, id.0]),
+            ExprKind::Return(a) => self.ids(&[39, a.0]),
+            ExprKind::Fail { value, set } => {
+                self.ids(&[40, value.0]);
+                self.ty(set);
+            }
+            ExprKind::Yield(a) => self.ids(&[41, a.0]),
+            ExprKind::Propagate { call, map } => {
+                self.ids(&[42, call.0]);
+                self.map(map);
+            }
+            ExprKind::PropagateOption(a) => self.ids(&[43, a.0]),
+            ExprKind::PropagateResult { value, map } => {
+                self.ids(&[44, value.0]);
+                self.map(map);
+            }
+            ExprKind::ToResult(a) => self.ids(&[45, a.0]),
+            ExprKind::Catch { value, arms } => {
+                self.ids(&[46, value.0]);
+                self.arms(b, arms);
+            }
+            ExprKind::CatchResult { value, arms } => {
+                self.ids(&[47, value.0]);
+                self.arms(b, arms);
+            }
+            ExprKind::ElseFail { value, block } => self.ids(&[48, value.0, block.0]),
+            ExprKind::ElseOption { value, block } => self.ids(&[49, value.0, block.0]),
+            ExprKind::ElseResult { value, block } => self.ids(&[50, value.0, block.0]),
+            ExprKind::Closure(c) => self.ids(&[51, c.0]),
+            ExprKind::Assign { place, value } => self.ids(&[52, place.0, value.0]),
+            ExprKind::AssignOp { op, ov, place, value } => self.ids(&[53, op as u32, ov as u32, place.0, value.0]),
+            ExprKind::Comptime(a) => self.ids(&[54, a.0]),
+            ExprKind::Quant { forall, var, lo, hi, body } => self.ids(&[55, forall as u32, var.0, lo.0, hi.0, body.0]),
+            ExprKind::Old(a) => self.ids(&[56, a.0]),
+        }
+    }
+    fn patterns(&mut self, b: &Body) {
+        fn pats(d: &mut Digest, pool: &Pool<PatId>, l: List<PatId>) {
+            d.n(pool[l].len() as u32);
+            pool[l].iter().for_each(|q| d.n(q.0));
+        }
+        fn fields(d: &mut Digest, pool: &Pool<(u32, PatId)>, l: List<(u32, PatId)>) {
+            d.n(pool[l].len() as u32);
+            pool[l].iter().for_each(|f| d.ids(&[f.0, f.1.0]));
+        }
+        self.n(b.pats.len() as u32);
+        for q in b.pats.iter() {
+            self.ty(q.ty);
+            match q.kind {
+                PatKind::Error => self.n(0),
+                PatKind::Wild => self.n(1),
+                PatKind::Bind { local, sub } => self.ids(&[2, local.0, sub.0]),
+                PatKind::Lit(e) => self.ids(&[3, e.0]),
+                PatKind::Range { lo, hi, inclusive } => self.ids(&[4, lo.0, hi.0, inclusive as u32]),
+                PatKind::Variant { variant, fields: l } => {
+                    self.ids(&[5, variant]);
+                    fields(self, &b.field_pats, l);
+                }
+                PatKind::Struct { fields: l } => {
+                    self.n(6);
+                    fields(self, &b.field_pats, l);
+                }
+                PatKind::Tuple(l) => {
+                    self.n(7);
+                    pats(self, &b.pat_lists, l);
+                }
+                PatKind::ErrorCase { ty, pat } => {
+                    self.ids(&[8, pat.0]);
+                    self.ty(ty);
+                }
+                PatKind::Seq { before, rest, has_rest, after } => {
+                    self.ids(&[9, rest.0, has_rest as u32]);
+                    pats(self, &b.pat_lists, before);
+                    pats(self, &b.pat_lists, after);
+                }
+                PatKind::IterSeq { items, next } => {
+                    self.n(10);
+                    pats(self, &b.pat_lists, items);
+                    self.callee(next);
+                }
+                PatKind::Or(l) => {
+                    self.n(11);
+                    pats(self, &b.pat_lists, l);
+                }
+            }
+        }
+    }
+}

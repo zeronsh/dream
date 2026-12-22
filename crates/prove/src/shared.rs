@@ -30,6 +30,7 @@ pub struct Shared<'p> {
     pub ids: Ids,
     std_modules: Vec<bool>,
     infos: Vec<OnceLock<FnInfo>>,
+    demands: Vec<OnceLock<bool>>,
     pub lawful: Mutex<FxHashMap<DefId, bool>>,
     pub terminates: Mutex<FxHashMap<DefId, bool>>,
 }
@@ -67,7 +68,7 @@ impl<'p> Shared<'p> {
             let i = d.0 as usize;
             std_modules[i] = if def.parent.is_some() { def.parent < d && std_modules[def.parent.0 as usize] || def.parent > d && climbs_to_std(p, d) } else { def.name == sym::STD };
         }
-        Shared { p, ids, std_modules, infos: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), lawful: Mutex::default(), terminates: Mutex::default() }
+        Shared { p, ids, std_modules, infos: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), demands: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), lawful: Mutex::default(), terminates: Mutex::default() }
     }
     pub fn is_std(&self, d: DefId) -> bool {
         self.std_modules[d.0 as usize]
@@ -99,6 +100,26 @@ impl<'p> Shared<'p> {
         let deterministic = shape && reach.deterministic;
         let inline = deterministic && b.value.0.is_some() && b.exprs.len() <= INLINE_LIMIT && sig.fails.is_empty() && simple(b, b.value.0);
         FnInfo { deterministic, inline, recursive: reach.recursive }
+    }
+
+    fn demands(&self, d: DefId) -> bool {
+        *self.demands[d.0 as usize].get_or_init(|| self.contracts(d, &[]).iter().any(|s| !s.body.requires.is_empty()))
+    }
+    pub fn owes_proof(&self, d: DefId) -> bool {
+        let Some(b) = self.p.body(d) else { return false };
+        if self.p.fns.get(&d).is_none_or(|s| s.flavor != FnFlavor::Normal) {
+            return true;
+        }
+        let promises = || !self.contracts(d, &[]).is_empty();
+        b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Assume(_)))
+            || b.exprs.raw.iter().any(|e| match e.kind {
+                ExprKind::Call { callee: Callee::Fn { def: d, .. } | Callee::Trait { method: d, .. } | Callee::Service { method: d, .. }, .. } => self.demands(d) && !self.p.sig(d).checked,
+                ExprKind::FnItem(d, _) => self.demands(d),
+                ExprKind::While { invariants, decreases, .. } => !b.expr_lists[invariants].is_empty() || !b.expr_lists[decreases].is_empty(),
+                ExprKind::For { invariants, .. } => !b.expr_lists[invariants].is_empty(),
+                _ => false,
+            })
+            || promises()
     }
 
     pub fn contracts(&self, def: DefId, targs: Tys) -> Vec<Source<'p>> {

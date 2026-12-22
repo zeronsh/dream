@@ -36,7 +36,7 @@ pub struct Limits {
 }
 impl Limits {
     pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4 };
-    pub const SHORT: Limits = Limits { conflicts: 300, rounds: 60, instances: 120, work: 100_000, nodes: 2_500, depth: 1 };
+    pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1 };
 }
 
 #[derive(Clone, Debug, Default)]

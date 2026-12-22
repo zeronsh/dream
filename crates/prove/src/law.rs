@@ -34,6 +34,12 @@ fn valid(e: &mut Engine, o: &mut Ops, facts: &[T], goal: T) -> bool {
     matches!(e.solve(o, &f, Limits::FULL), Verdict::Unsat)
 }
 
+pub fn lawful_if_compared<'p>(sh: &'p Shared<'p>, im: DefId) -> bool {
+    match sh.p.impls[&im].of {
+        ImplOf::Trait(t) if [sh.ids.ord, sh.ids.eq].contains(&t.def) => lawful(sh, im),
+        _ => true,
+    }
+}
 pub fn lawful<'p>(sh: &'p Shared<'p>, im: DefId) -> bool {
     if sh.is_std(im) {
         return true;

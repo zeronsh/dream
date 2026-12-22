@@ -3,5 +3,6 @@
 53: E0701 cannot prove this `ensures`
 88: open bounds
 101: E0701 cannot prove this `ensures`
-124: E0700 cannot prove what `thrice` requires
-125: E0700 cannot prove what `forgets` requires
+131: E0700 cannot prove what `half` requires
+139: E0700 cannot prove what `thrice` requires
+140: E0700 cannot prove what `forgets` requires

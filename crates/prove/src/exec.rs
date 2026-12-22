@@ -482,6 +482,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         match x.kind {
             ExprKind::Local(l) => self.o.local(&self.fr, l),
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Float(_) | ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) => {
+                if let ExprKind::FnItem(def, args) = x.kind {
+                    self.any_call(def, args, x.span);
+                }
                 let v = self.o.eval(&mut self.fr, e);
                 self.flush();
                 v
@@ -1010,6 +1013,18 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let v = self.ex(c);
                 if !self.dead {
                     self.assume(v);
+                }
+            }
+        }
+    }
+    fn any_call(&mut self, def: DefId, targs: Tys, call: Span) {
+        let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();
+        let targs = intern_tys(&targs);
+        for s in self.o.sh.contracts(def, targs) {
+            if s.requires && !s.body.requires.is_empty() {
+                let vals: Vec<T> = self.o.sh.p.fns[&def].params.iter().map(|p| self.o.fresh(p.ty.subst(targs), p.name)).collect();
+                for (c, clause) in self.clauses(&s, &vals, &s.body.requires) {
+                    self.oblige(c, Why::Requires { call, clause, callee: def });
                 }
             }
         }

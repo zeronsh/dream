@@ -1,17 +1,109 @@
-use crate::term::{Arena, INF, Lin, NEG_INF, Op, Sort, T};
-use dream_base::FxHashMap;
+use std::hash::Hasher;
+
+use crate::term::{Arena, INF, NEG_INF, Op, Sort, T};
 
 const NONE: u32 = u32::MAX;
 const DEPTH: u32 = 5;
 const FUEL: u32 = 160;
+const CANDIDATE_FUEL: u32 = 48;
+const MEMO: usize = 256;
 const MAX_ATOMS: usize = 5;
 
+const WIDTH: usize = 8;
+
 #[derive(Clone, Copy)]
-struct Ineq {
-    t: T,
-    sign: i8,
-    plus: i8,
+struct Form {
+    k: i128,
+    n: u8,
+    t: [T; WIDTH],
+    c: [i64; WIDTH],
 }
+impl Form {
+    fn konst(k: i128) -> Form {
+        Form { k, n: 0, t: [T(0); WIDTH], c: [0; WIDTH] }
+    }
+    fn one(t: T, c: i64) -> Form {
+        let mut f = Form::konst(0);
+        f.push(t, c);
+        f
+    }
+    fn len(&self) -> usize {
+        self.n as usize
+    }
+    fn items(&self) -> impl Iterator<Item = (T, i128)> + '_ {
+        (0..self.len()).map(|i| (self.t[i], self.c[i] as i128))
+    }
+    #[inline]
+    fn push(&mut self, t: T, c: i64) -> bool {
+        let i = self.len();
+        if i == WIDTH {
+            return false;
+        }
+        self.t[i] = t;
+        self.c[i] = c;
+        self.n += 1;
+        true
+    }
+    fn of(ar: &Arena, t: T) -> Option<Form> {
+        if ar.op(t) != Op::Lin {
+            return Some(Form::one(t, 1));
+        }
+        let mut f = Form::konst(ar.lin_const(t));
+        for (a, c) in ar.args(t).iter().zip(ar.lin_coefs(t)) {
+            if !f.push(*a, i64::try_from(*c).ok()?) {
+                return None;
+            }
+        }
+        Some(f)
+    }
+    fn coef(&self, t: T) -> i64 {
+        (0..self.len()).find(|&i| self.t[i] == t).map_or(0, |i| self.c[i])
+    }
+    #[inline]
+    fn plus(&self, scale: i64, by: i64, o: &Form) -> Option<Form> {
+        let k = self.k.checked_mul(scale as i128)?.checked_add(o.k.checked_mul(by as i128)?)?;
+        let mut r = Form::konst(k);
+        let (mut i, mut j) = (0, 0);
+        while i < self.len() || j < o.len() {
+            let a = if i < self.len() { self.t[i].0 } else { u32::MAX };
+            let b = if j < o.len() { o.t[j].0 } else { u32::MAX };
+            let mut c = 0i64;
+            if a <= b {
+                c = self.c[i].checked_mul(scale)?;
+                i += 1;
+            }
+            if b <= a {
+                c = c.checked_add(o.c[j].checked_mul(by)?)?;
+                j += 1;
+            }
+            if c != 0 && !r.push(T(a.min(b)), c) {
+                return None;
+            }
+        }
+        (k.abs() <= K_LIMIT).then_some(r)
+    }
+    fn add(&self, by: i64, o: &Form) -> Option<Form> {
+        self.plus(1, by, o)
+    }
+    fn more(mut self, k: i128) -> Form {
+        self.k += k;
+        self
+    }
+    fn key(&self) -> u64 {
+        let mut h = dream_base::hash::FxHasher::default();
+        h.write_u64(self.k as u64);
+        h.write_u64((self.k >> 64) as u64);
+        for i in 0..self.len() {
+            h.write_u64(self.t[i].0 as u64 | (self.c[i] as u64).rotate_left(32));
+        }
+        h.finish()
+    }
+    fn not(&self) -> Option<Form> {
+        Form::konst(1).add(-1, self)
+    }
+}
+const K_LIMIT: i128 = 1 << 120;
+
 #[derive(Clone, Copy)]
 struct Post {
     ineq: u32,
@@ -24,16 +116,24 @@ enum Undo {
     Clause,
 }
 
+#[derive(Clone, Copy)]
+struct Info {
+    lo: i128,
+    hi: i128,
+    head: u32,
+    truth: Option<bool>,
+}
+
 #[derive(Default)]
 pub struct Quick {
-    bounds: FxHashMap<T, (i128, i128)>,
-    heads: FxHashMap<T, u32>,
-    truths: FxHashMap<T, bool>,
+    info: Vec<Info>,
     posts: Vec<Post>,
-    ineqs: Vec<Ineq>,
+    ineqs: Vec<Form>,
     clauses: Vec<T>,
     undo: Vec<Undo>,
     fuel: u32,
+    context: u32,
+    failed: Vec<(u64, u32, u32)>,
     pub steps: u64,
 }
 
@@ -53,9 +153,7 @@ fn times(a: i128, c: i128) -> i128 {
 
 impl Quick {
     pub fn clear(&mut self) {
-        self.bounds.clear();
-        self.heads.clear();
-        self.truths.clear();
+        self.info.clear();
         self.posts.clear();
         self.ineqs.clear();
         self.clauses.clear();
@@ -67,23 +165,57 @@ impl Quick {
     pub fn pop(&mut self, m: &Mark) {
         while self.undo.len() > m.undo {
             match self.undo.pop().unwrap() {
-                Undo::Bound(t, lo, hi) => drop(self.bounds.insert(t, (lo, hi))),
-                Undo::Head(t, h) => drop(self.heads.insert(t, h)),
-                Undo::True(t) => drop(self.truths.remove(&t)),
-                Undo::Clause => drop(self.clauses.pop()),
+                Undo::Bound(t, lo, hi) => {
+                    let x = &mut self.info[t.0 as usize];
+                    (x.lo, x.hi) = (lo, hi);
+                }
+                Undo::Head(t, h) => self.info[t.0 as usize].head = h,
+                Undo::True(t) => self.info[t.0 as usize].truth = None,
+                Undo::Clause => {
+                    self.clauses.pop();
+                }
             }
         }
         self.posts.truncate(m.posts);
         self.ineqs.truncate(m.ineqs);
     }
-    pub fn range(&self, ar: &Arena, t: T) -> (i128, i128) {
-        self.bounds.get(&t).copied().unwrap_or_else(|| ar.range(t))
+    #[inline]
+    fn range(&self, ar: &Arena, t: T) -> (i128, i128) {
+        self.info.get(t.0 as usize).map_or_else(|| ar.range(t), |x| (x.lo, x.hi))
     }
-    pub fn upper(&self, ar: &Arena, l: &Lin) -> i128 {
+    #[inline]
+    fn known(&self, t: T) -> Option<bool> {
+        self.info.get(t.0 as usize)?.truth
+    }
+    fn info(&mut self, ar: &Arena, t: T) -> &mut Info {
+        let i = t.0 as usize;
+        while self.info.len() <= i {
+            let (lo, hi) = ar.range(T(self.info.len() as u32));
+            self.info.push(Info { lo, hi, head: NONE, truth: None });
+        }
+        &mut self.info[i]
+    }
+    fn upper(&self, ar: &Arena, l: &Form) -> i128 {
         let mut s = l.k;
-        for &(t, c) in &l.v {
+        for (t, c) in l.items() {
             let (lo, hi) = self.range(ar, t);
             let x = times(if c > 0 { hi } else { lo }, c);
+            if x == INF {
+                return INF;
+            }
+            s = s.saturating_add(x);
+        }
+        s
+    }
+    fn within(&self, ar: &Arena, t: T, sign: i128) -> i128 {
+        if ar.op(t) != Op::Lin {
+            let (lo, hi) = self.range(ar, t);
+            return times(if sign > 0 { hi } else { lo }, sign);
+        }
+        let mut s = ar.lin_const(t) * sign;
+        for (a, c) in ar.args(t).iter().zip(ar.lin_coefs(t)) {
+            let (lo, hi) = self.range(ar, *a);
+            let x = times(if *c * sign > 0 { hi } else { lo }, *c * sign);
             if x == INF {
                 return INF;
             }
@@ -111,18 +243,19 @@ impl Quick {
             }
             _ => {}
         }
-        match self.truths.get(&f) {
-            Some(&b) => return b == truth,
-            None => {
-                self.truths.insert(f, truth);
-                self.undo.push(Undo::True(f));
-            }
+        if let Some(b) = self.known(f) {
+            return b == truth;
         }
+        self.info(ar, f).truth = Some(truth);
+        self.undo.push(Undo::True(f));
         match (ar.op(f), truth) {
-            (Op::Le, _) => self.add(ar, Ineq { t: ar.arg(f, 0), sign: if truth { 1 } else { -1 }, plus: !truth as i8 }),
+            (Op::Le, _) => {
+                let l = Form::of(ar, ar.arg(f, 0));
+                (if truth { l } else { l.and_then(|l| l.not()) }).is_none_or(|l| self.add(ar, l))
+            }
             (Op::Eq, true) if ar.sort(ar.arg(f, 0)) == Sort::Int => {
-                let d = ar.sub(ar.arg(f, 0), ar.arg(f, 1));
-                self.add(ar, Ineq { t: d, sign: 1, plus: 0 }) && self.add(ar, Ineq { t: d, sign: -1, plus: 0 })
+                let Some((a, b)) = Form::of(ar, ar.arg(f, 0)).zip(Form::of(ar, ar.arg(f, 1))) else { return true };
+                a.add(-1, &b).is_none_or(|l| self.add(ar, l)) && b.add(-1, &a).is_none_or(|l| self.add(ar, l))
             }
             (Op::Eq, false) if ar.sort(ar.arg(f, 0)) == Sort::Int => self.separate(ar, ar.arg(f, 0), ar.arg(f, 1)),
             (Op::Or, true) | (Op::And, false) => {
@@ -132,7 +265,7 @@ impl Quick {
             }
             (Op::Ite, _) => {
                 let (c, a, b) = (ar.arg(f, 0), ar.arg(f, 1), ar.arg(f, 2));
-                match self.truths.get(&c) {
+                match self.known(c) {
                     Some(true) => self.assume_as(ar, a, truth),
                     Some(false) => self.assume_as(ar, b, truth),
                     None => true,
@@ -180,7 +313,8 @@ impl Quick {
         let new = (old.0.max(lo), old.1.min(hi));
         if new != old {
             self.undo.push(Undo::Bound(t, old.0, old.1));
-            self.bounds.insert(t, new);
+            let x = self.info(ar, t);
+            (x.lo, x.hi) = new;
         }
         new.0 <= new.1
     }
@@ -191,33 +325,33 @@ impl Quick {
             Op::Not => return self.truth(ar, ar.arg(f, 0)).map(|b| !b),
             _ => {}
         }
-        if let Some(b) = self.truths.get(&f) {
-            return Some(*b);
+        if let Some(b) = self.known(f) {
+            return Some(b);
         }
         if ar.op(f) == Op::Le {
-            let l = ar.lin(ar.arg(f, 0));
-            if self.upper(ar, &l) <= 0 {
+            if self.within(ar, ar.arg(f, 0), 1) <= 0 {
                 return Some(true);
             }
-            if Lin::konst(1).add_scaled(-1, &l).is_some_and(|n| self.upper(ar, &n) <= 0) {
+            if self.within(ar, ar.arg(f, 0), -1) < 0 {
                 return Some(false);
             }
         }
         None
     }
-    fn add(&mut self, ar: &Arena, q: Ineq) -> bool {
+    fn add(&mut self, ar: &Arena, l: Form) -> bool {
         let id = self.ineqs.len() as u32;
-        self.ineqs.push(q);
-        let l = self.lin_of(ar, q);
-        for &(t, _) in &l.v {
-            let old = self.heads.insert(t, self.posts.len() as u32).unwrap_or(NONE);
+        self.ineqs.push(l);
+        for i in 0..l.len() {
+            let t = l.t[i];
+            let head = self.posts.len() as u32;
+            let old = std::mem::replace(&mut self.info(ar, t).head, head);
             self.posts.push(Post { ineq: id, next: old });
             self.undo.push(Undo::Head(t, old));
         }
-        for i in 0..l.v.len() {
-            let (t, c) = l.v[i];
+        for i in 0..l.len() {
+            let (t, c) = (l.t[i], l.c[i] as i128);
             let mut rest = l.k;
-            for (j, &(u, d)) in l.v.iter().enumerate() {
+            for (j, (u, d)) in l.items().enumerate() {
                 if j != i {
                     let (lo, hi) = self.range(ar, u);
                     let m = times(if d > 0 { lo } else { hi }, d);
@@ -236,27 +370,24 @@ impl Quick {
                 return false;
             }
         }
-        l.v.iter().all(|x| {
+        l.items().all(|x| {
             let r = self.range(ar, x.0);
             r.0 <= r.1
-        }) && (!l.v.is_empty() || l.k <= 0)
+        }) && (l.n > 0 || l.k <= 0)
     }
-    fn lin_of(&self, ar: &Arena, q: Ineq) -> Lin {
-        let mut l = ar.lin(q.t);
-        if q.sign < 0 {
-            l.k = -l.k;
-            l.v.iter_mut().for_each(|x| x.1 = -x.1);
-        }
-        l.k += q.plus as i128;
-        l
-    }
-
     pub fn proves(&mut self, ar: &mut Arena, goal: T) -> bool {
-        self.fuel = FUEL;
+        self.search(ar, goal, FUEL)
+    }
+    pub fn supports(&mut self, ar: &mut Arena, goal: T) -> bool {
+        self.search(ar, goal, CANDIDATE_FUEL)
+    }
+    fn search(&mut self, ar: &mut Arena, goal: T, fuel: u32) -> bool {
+        self.fuel = fuel;
+        self.context = self.context.wrapping_add(1);
         let m = self.mark();
         let r = self.goal(ar, goal, true, DEPTH);
         self.pop(&m);
-        self.steps += (FUEL - self.fuel) as u64;
+        self.steps += (fuel - self.fuel) as u64;
         r
     }
     fn goal(&mut self, ar: &mut Arena, g: T, truth: bool, depth: u32) -> bool {
@@ -272,23 +403,22 @@ impl Quick {
                 let mut r = false;
                 for i in 0..n {
                     let a = ar.arg(g, i);
+                    self.context = self.context.wrapping_add(1);
                     if self.goal(ar, a, truth, depth) || i + 1 < n && !self.assume_as(ar, a, !truth) {
                         r = true;
                         break;
                     }
                 }
                 self.pop(&m);
+                self.context = self.context.wrapping_add(1);
                 r
             }
             (Op::Ite, _) => {
                 let (c, a, b) = (ar.arg(g, 0), ar.arg(g, 1), ar.arg(g, 2));
                 self.split(ar, c, depth, &mut |s, ar, then| s.goal(ar, if then { a } else { b }, truth, depth.saturating_sub(1)))
             }
-            (Op::Le, true) => {
-                let l = ar.lin(ar.arg(g, 0));
-                self.nonpositive(ar, &l, depth)
-            }
-            (Op::Le, false) => Lin::konst(1).add_scaled(-1, &ar.lin(ar.arg(g, 0))).is_some_and(|l| self.nonpositive(ar, &l, depth)),
+            (Op::Le, true) => Form::of(ar, ar.arg(g, 0)).is_some_and(|l| self.nonpositive(ar, &l, depth)),
+            (Op::Le, false) => Form::of(ar, ar.arg(g, 0)).and_then(|l| l.not()).is_some_and(|l| self.nonpositive(ar, &l, depth)),
             (Op::Eq, true) if ar.sort(ar.arg(g, 0)) == Sort::Int => {
                 let (a, b) = (ar.arg(g, 0), ar.arg(g, 1));
                 self.below(ar, a, b, 0, depth) && self.below(ar, b, a, 0, depth)
@@ -309,125 +439,118 @@ impl Quick {
         }
         [true, false].into_iter().all(|side| {
             let m = self.mark();
+            self.context = self.context.wrapping_add(1);
             let r = !self.assume_as(ar, c, side) || !self.revisit(ar) || f(self, ar, side);
             self.pop(&m);
+            self.context = self.context.wrapping_add(1);
             r
         })
     }
     fn below(&mut self, ar: &mut Arena, a: T, b: T, gap: i128, depth: u32) -> bool {
-        let Some(mut l) = ar.lin(a).add_scaled(-1, &ar.lin(b)) else { return false };
-        l.k += gap;
-        self.nonpositive(ar, &l, depth)
+        let Some((x, y)) = Form::of(ar, a).zip(Form::of(ar, b)) else { return false };
+        x.add(-1, &y).is_some_and(|l| self.nonpositive(ar, &l.more(gap), depth))
     }
-    fn nonpositive(&mut self, ar: &mut Arena, l: &Lin, depth: u32) -> bool {
+    fn nonpositive(&mut self, ar: &mut Arena, l: &Form, depth: u32) -> bool {
         if self.upper(ar, l) <= 0 {
             return true;
         }
-        if depth == 0 || self.fuel == 0 || l.v.is_empty() {
+        if depth == 0 || self.fuel == 0 || l.n == 0 {
             return false;
         }
+        let key = l.key();
+        if self.failed.is_empty() {
+            self.failed.resize(MEMO, (0, 0, 0));
+        }
+        let slot = key as usize % MEMO;
+        let (old, context, searched) = self.failed[slot];
+        if (old, context) == (key, self.context) && searched >= depth {
+            return false;
+        }
+        self.failed[slot] = (key, self.context, depth);
         self.fuel -= 1;
-        for &(t, c) in &l.v {
-            let mut p = self.heads.get(&t).copied().unwrap_or(NONE);
+        for i in 0..l.len() {
+            let (t, c) = (l.t[i], l.c[i]);
+            let mut p = self.info.get(t.0 as usize).map_or(NONE, |x| x.head);
             let mut tried = 0;
             while p != NONE && tried < 12 {
                 let post = self.posts[p as usize];
                 p = post.next;
                 tried += 1;
-                let f = self.lin_of(ar, self.ineqs[post.ineq as usize]);
+                let f = self.ineqs[post.ineq as usize];
                 if self.eliminate(ar, l, t, c, &f, depth) {
                     return true;
                 }
             }
         }
-        for i in 0..l.v.len() {
-            let (t, c) = l.v[i];
-            if self.structural(ar, l, t, c, depth) {
-                return true;
-            }
-        }
-        false
+        (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
     }
-    fn eliminate(&mut self, ar: &mut Arena, l: &Lin, t: T, c: i128, f: &Lin, depth: u32) -> bool {
+    fn eliminate(&mut self, ar: &mut Arena, l: &Form, t: T, c: i64, f: &Form, depth: u32) -> bool {
         let d = f.coef(t);
         if d == 0 || (d > 0) != (c > 0) || self.fuel == 0 {
             return false;
         }
-        let g = crate::term::gcd(c, d);
-        let (scale, by) = ((d / g).abs(), (c / g).abs());
-        let Some(r) = Lin::konst(0).add_scaled(scale, l).and_then(|x| x.add_scaled(-by, f)) else { return false };
-        if r.v.len() > MAX_ATOMS || r.v.len() > l.v.len() + 1 {
+        let (scale, by) = if c == d {
+            (1, 1)
+        } else {
+            let g = crate::term::gcd(c as i128, d as i128) as i64;
+            ((d / g).abs(), (c / g).abs())
+        };
+        let Some(r) = l.plus(scale, -by, f) else { return false };
+        if r.len() > MAX_ATOMS || r.len() > l.len() + 1 {
             return false;
         }
         self.nonpositive(ar, &r, depth - 1)
     }
     fn at_least(&mut self, ar: &mut Arena, t: T, k: i128, depth: u32) -> bool {
-        let Some(l) = Lin::konst(k).add_scaled(-1, &ar.lin(t)) else { return false };
-        self.nonpositive(ar, &l, depth - 1)
+        Form::of(ar, t).and_then(|f| Form::konst(k).add(-1, &f)).is_some_and(|l| self.nonpositive(ar, &l, depth - 1))
     }
-    fn structural(&mut self, ar: &mut Arena, l: &Lin, t: T, c: i128, depth: u32) -> bool {
-        let one = |t: T, k: i128| Lin { k: 0, v: vec![(t, k)] };
+    fn beneath(&mut self, ar: &mut Arena, l: &Form, t: T, c: i64, x: T, gap: i128, depth: u32) -> bool {
+        Form::of(ar, x).and_then(|x| Form::one(t, 1).add(-1, &x)).is_some_and(|f| self.eliminate(ar, l, t, c, &f.more(gap), depth))
+    }
+    fn structural(&mut self, ar: &mut Arena, l: &Form, t: T, c: i64, depth: u32) -> bool {
         match ar.op(t) {
             Op::Ite => {
                 let (cond, a, b) = (ar.arg(t, 0), ar.arg(t, 1), ar.arg(t, 2));
-                let Some(rest) = l.add_scaled(-1, &one(t, c)) else { return false };
-                let l = [a, b].map(|x| rest.add_scaled(c, &ar.lin(x)));
-                self.split(ar, cond, depth, &mut |s, ar, then| match &l[!then as usize] {
-                    Some(l) => s.nonpositive(ar, l, depth - 1),
-                    None => false,
-                })
+                let Some(rest) = l.add(-1, &Form::one(t, c)) else { return false };
+                let l = [a, b].map(|x| Form::of(ar, x).and_then(|x| rest.add(c, &x)));
+                self.split(ar, cond, depth, &mut |s, ar, then| l[!then as usize].is_some_and(|l| s.nonpositive(ar, &l, depth - 1)))
             }
             Op::Div => {
                 let (x, d) = (ar.arg(t, 0), ar.arg(t, 1));
                 let Some(d) = ar.as_int(d).filter(|d| *d > 1) else {
-                    return c > 0 && self.at_least(ar, d, 1, depth) && self.at_least(ar, x, 0, depth) && one(t, 1).add_scaled(-1, &ar.lin(x)).is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth));
+                    return c > 0 && self.at_least(ar, d, 1, depth) && self.at_least(ar, x, 0, depth) && self.beneath(ar, l, t, c, x, 0, depth);
                 };
+                let (Ok(d), Some(lx)) = (i64::try_from(d), Form::of(ar, x)) else { return false };
                 if !self.at_least(ar, x, 0, depth) {
                     return false;
                 }
-                let lx = ar.lin(x);
                 if c > 0 {
-                    let tight = one(t, d).add_scaled(-1, &lx);
-                    if tight.is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth)) {
-                        return true;
-                    }
-                    if self.at_least(ar, x, 1, depth) {
-                        let mut f = one(t, 1).add_scaled(-1, &lx);
-                        f.iter_mut().for_each(|f| f.k += 1);
-                        return f.is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth));
-                    }
-                    false
+                    let tight = Form::one(t, d).add(-1, &lx);
+                    tight.is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth)) || self.at_least(ar, x, 1, depth) && self.beneath(ar, l, t, c, x, 1, depth)
                 } else {
-                    let mut f = lx.add_scaled(-d, &one(t, 1));
-                    f.iter_mut().for_each(|f| f.k -= d - 1);
-                    f.is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth))
+                    let f = lx.add(-1, &Form::one(t, d));
+                    f.is_some_and(|f| self.eliminate(ar, l, t, c, &f.more(1 - d as i128), depth))
                 }
             }
             Op::Rem if c > 0 => {
                 let (x, d) = (ar.arg(t, 0), ar.arg(t, 1));
-                if !self.at_least(ar, x, 0, depth) || !self.at_least(ar, d, 1, depth) {
-                    return false;
-                }
-                let mut f = one(t, 1).add_scaled(-1, &ar.lin(d));
-                f.iter_mut().for_each(|f| f.k += 1);
-                f.is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth)) || one(t, 1).add_scaled(-1, &ar.lin(x)).is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth))
+                self.at_least(ar, x, 0, depth) && self.at_least(ar, d, 1, depth) && (self.beneath(ar, l, t, c, d, 1, depth) || self.beneath(ar, l, t, c, x, 0, depth))
             }
             Op::BitAnd if c > 0 => (0..2).any(|i| {
                 let x = ar.arg(t, i);
-                self.at_least(ar, x, 0, depth) && one(t, 1).add_scaled(-1, &ar.lin(x)).is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth))
+                self.at_least(ar, x, 0, depth) && self.beneath(ar, l, t, c, x, 0, depth)
             }),
             Op::Shr if c > 0 => {
                 let (x, n) = (ar.arg(t, 0), ar.arg(t, 1));
-                self.at_least(ar, x, 0, depth) && self.at_least(ar, n, 0, depth) && one(t, 1).add_scaled(-1, &ar.lin(x)).is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth))
+                self.at_least(ar, x, 0, depth) && self.at_least(ar, n, 0, depth) && self.beneath(ar, l, t, c, x, 0, depth)
             }
             Op::Wrap => {
-                let x = ar.arg(t, 0);
+                let Some(x) = Form::of(ar, ar.arg(t, 0)) else { return false };
                 let (lo, hi) = crate::term::int_bounds(crate::term::int_ty_of(ar.payload(t)));
-                let up = ar.lin(x).add_scaled(1, &Lin::konst(-hi));
-                if !self.at_least(ar, x, lo, depth) || !up.is_some_and(|u| self.nonpositive(ar, &u, depth - 1)) {
+                if !self.at_least(ar, ar.arg(t, 0), lo, depth) || !self.nonpositive(ar, &x.more(-hi), depth - 1) {
                     return false;
                 }
-                let r = l.add_scaled(-1, &one(t, c)).and_then(|r| r.add_scaled(c, &ar.lin(x)));
+                let r = l.add(-1, &Form::one(t, c)).and_then(|r| r.add(c, &x));
                 r.is_some_and(|r| self.nonpositive(ar, &r, depth - 1))
             }
             _ => false,

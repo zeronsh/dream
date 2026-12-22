@@ -116,6 +116,21 @@ fn closures(xs: [u32]) -> usize {
     k +% seen
 }
 
+fn half(n: usize) -> usize
+    requires n % 2 == 0
+{
+    n / 2
+}
+fn next(n: usize) -> usize
+    ensures result != n
+{
+    n +% 1
+}
+
+fn as_values() -> usize {
+    apply(4, half) +% apply(3, next)
+}
+
 fn main()
     needs Alloc
 {
@@ -130,6 +145,6 @@ fn main()
     var v: Vec<u32> = []
     push_twice(mut v)
     wrong_push(mut v)
-    let _ = (swapped(1), falls_back([1u8], t), closures(v))
+    let _ = (swapped(1), falls_back([1u8], t), closures(v), as_values())
     let _ = uses_parse([1u8], t) else { 0 }
 }

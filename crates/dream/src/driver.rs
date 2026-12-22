@@ -2,9 +2,9 @@ use crate::cli::{Cache, Command, Emit, Engine, Options};
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, diagnostics, fingerprint, format, generate, process};
-use dream_base::SourceMap;
+use dream_base::{Hash128, SourceMap};
 use dream_prove::ledger::Ledger;
-use dream_store::Store;
+use dream_store::{Kind, Store};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -210,6 +210,16 @@ fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dream_
     Ok(diags)
 }
 
+struct Proofs<'s>(&'s Store);
+impl dream_prove::ProofCache for Proofs<'_> {
+    fn get(&self, key: Hash128) -> Option<Vec<u8>> {
+        self.0.get(dream_store::key(Kind::Proof, key)).map(<[u8]>::to_vec)
+    }
+    fn put(&self, key: Hash128, proof: &[u8]) {
+        self.0.put(dream_store::key(Kind::Proof, key), proof);
+    }
+}
+
 fn build_program(o: &Options, ledger: &Path, tested: usize, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<bool, String> {
     let (mut program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() }));
     timings.work(program.bodies.iter().flatten().count(), "bodies");
@@ -225,7 +235,8 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, loaded: &mut Loaded,
         return Ok(false);
     }
     let options = dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing };
-    let (diags, assumptions, stats) = timings.phase("prove", || dream_prove::prove_all(&mut program, options));
+    let proofs = store.map(Proofs);
+    let (diags, assumptions, stats) = timings.phase("prove", || dream_prove::prove_all(&mut program, options, proofs.as_ref().map(|c| c as _)));
     timings.work(stats.checks as usize, "checks");
     if diagnostics::report(diags, &loaded.sources) || diagnostics::report(keep_ledger(ledger, &program, &assumptions, o)?, &loaded.sources) {
         return Ok(false);

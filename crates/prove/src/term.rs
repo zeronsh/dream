@@ -674,7 +674,11 @@ impl Arena {
         if op == Op::BitXor {
             let mut odd: Vec<T> = vec![];
             for t in all {
-                if odd.last() == Some(&t) { drop(odd.pop()) } else { odd.push(t) }
+                if odd.last() == Some(&t) {
+                    odd.pop();
+                } else {
+                    odd.push(t)
+                }
             }
             all = odd;
         } else {

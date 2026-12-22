@@ -1,6 +1,7 @@
 mod ctx;
 mod discharge;
 mod exec;
+mod keys;
 mod law;
 pub mod ledger;
 mod ops;
@@ -19,6 +20,7 @@ mod visit;
 use ctx::Why;
 use discharge::Engine;
 pub use discharge::Stats;
+pub use keys::ProofCache;
 use dream_base::{Diag, FxHashSet, par::par_map};
 use dream_thir::*;
 use exec::Exec;
@@ -136,14 +138,63 @@ pub fn prove(p: &Program, def: DefId, options: Options) -> Proof {
     Prover::new(&sh, options).prove(def)
 }
 
-pub fn prove_all(p: &mut Program, options: Options) -> (Vec<Diag>, Vec<Assumption>, Stats) {
+impl Proof {
+    fn encode(&self, mentions: &[DefId]) -> Option<Vec<u8>> {
+        if !self.diags.is_empty() || !self.assumptions.is_empty() {
+            return None;
+        }
+        let shapes = self.law.as_ref().map_or(&[][..], |l| &l.shapes);
+        let mut out = vec![if self.law.is_some() { shapes.len() as u8 + 1 } else { 0 }];
+        for s in shapes {
+            let (kind, d) = match *s {
+                LawShape::Associative(d) => (0, d),
+                LawShape::Commutative(d) => (1, d),
+                LawShape::LeftIdentity(d) => (2, d),
+                LawShape::RightIdentity(d) => (3, d),
+                LawShape::Idempotent(d) => (4, d),
+            };
+            out.push(kind);
+            out.extend((mentions.iter().position(|m| *m == d)? as u32).to_le_bytes());
+        }
+        out.extend(&self.facts);
+        Some(out)
+    }
+    fn decode(data: &[u8], mentions: &[DefId], exprs: usize) -> Option<Proof> {
+        let (count, mut data) = data.split_first()?;
+        let mut shapes = vec![];
+        for _ in 1..*count {
+            let (shape, rest) = data.split_at_checked(5)?;
+            let d = *mentions.get(u32::from_le_bytes(shape[1..].try_into().ok()?) as usize)?;
+            shapes.push([LawShape::Associative, LawShape::Commutative, LawShape::LeftIdentity, LawShape::RightIdentity, LawShape::Idempotent].get(shape[0] as usize)?(d));
+            data = rest;
+        }
+        (data.len() == exprs).then(|| Proof { facts: data.to_vec(), law: (*count > 0).then_some(Law { proven: true, shapes }), ..Proof::default() })
+    }
+}
+
+pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCache>) -> (Vec<Diag>, Vec<Assumption>, Stats) {
     let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some()).map(|b| b.0).collect();
     let sh = Shared::new(p);
-    let work: Vec<DefId> = work.into_iter().filter(|d| options.optimize || !sh.is_std(*d)).collect();
+    let work: Vec<DefId> = work.into_iter().filter(|d| options.optimize || !sh.is_std(*d) && sh.owes_proof(*d)).collect();
+    let cache = cache.filter(|_| !options.check_proofs);
+    let keys = cache.map_or(vec![], |_| keys::keys(&sh, &work, options.optimize as u64));
+    let known = |prover: &mut Prover, i: usize| {
+        let d = work[i];
+        let Some(cache) = cache else { return prover.prove(d) };
+        let (key, mentions) = &keys[i];
+        if let Some(proof) = cache.get(*key).and_then(|data| Proof::decode(&data, mentions, p.body(d)?.exprs.len())) {
+            return proof;
+        }
+        let proof = prover.prove(d);
+        if let Some(data) = proof.encode(mentions) {
+            cache.put(*key, &data);
+        }
+        proof
+    };
     let chunk = 16;
     let results = par_map(work.len().div_ceil(chunk), 1, |i| {
         let mut prover = Prover::new(&sh, options);
-        work[i * chunk..work.len().min((i + 1) * chunk)].iter().map(|d| (*d, prover.prove(*d))).collect::<Vec<_>>()
+        (i * chunk..work.len().min((i + 1) * chunk)).map(|i| (work[i], known(&mut prover, i))).collect::<Vec<_>>()
     });
     let mut unlawful = FxHashSet::default();
     for (d, i) in p.impls.iter() {

@@ -133,7 +133,7 @@ pub fn run(name: &str, text: &str) -> (String, String) {
     let (mut p, sm, diags) = load(name, text, false);
     let rendered = |d: &[Diag]| d.iter().map(|d| d.render(&sm, false)).collect::<String>();
     assert!(diags.is_empty(), "{}", rendered(&diags));
-    let (mut diags, mut assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true });
+    let (mut diags, mut assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true }, None);
     let user = |s: dream_base::Span| sm.loc(s.lo).is_some_and(|l| l.file.module == "main");
     diags.retain(|d| user(d.span));
     assumptions.retain(|a| user(a.span));
@@ -163,7 +163,7 @@ fn show_std() {
     let rendered = |d: &[Diag]| d.iter().map(|d| d.render(&sm, false)).collect::<String>();
     println!("{} errors before", diags.len());
     let start = std::time::Instant::now();
-    let (diags, assumptions, stats) = prove_all(&mut p, Options { optimize: true, ..Options::default() });
+    let (diags, assumptions, stats) = prove_all(&mut p, Options { optimize: true, ..Options::default() }, None);
     println!("{}\n{} assumed {stats:?} {:?}", rendered(&diags), assumptions.len(), start.elapsed());
 }
 
@@ -184,7 +184,7 @@ fn slowest() {
     let (p, _, _) = load("program", &text, file.is_err());
     let only = std::env::var("PROVE_ONLY").ok();
     let sh = crate::shared::Shared::new(&p);
-    let mut prover = crate::Prover::new(&sh, Options { optimize: true, ..Options::default() });
+    let mut prover = crate::Prover::new(&sh, Options { optimize: std::env::var_os("PROVE_FAST").is_none(), ..Options::default() });
     let mut times: Vec<_> = p
         .bodies
         .iter_enumerated()
@@ -207,7 +207,7 @@ fn slowest() {
 fn std_is_proven_up_to_its_ledger() {
     let (mut p, sm, diags) = load("empty", "fn main() {}", true);
     assert!(diags.is_empty(), "{} errors in std", diags.len());
-    let (mut diags, assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true });
+    let (mut diags, assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true }, None);
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/dream.assume");
     let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()).unwrap() };
     let before = ledger.render();
@@ -217,5 +217,25 @@ fn std_is_proven_up_to_its_ledger() {
         std::fs::write(path, ledger.render()).unwrap();
     } else {
         assert_eq!(before, ledger.render(), "std has fewer assumptions than its ledger records");
+    }
+}
+
+#[test]
+#[ignore]
+fn key_speed() {
+    for optimize in [true, false] {
+        let file = std::env::var("PROVE_FILE");
+        let text = file.as_ref().map_or("fn main() {}".into(), |f| std::fs::read_to_string(f).unwrap());
+        let (mut p, _, _) = load("program", &text, file.is_err());
+        let sh = Shared::new(&p);
+        let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && (optimize || !sh.is_std(b.0))).map(|b| b.0).collect();
+        let exprs: usize = work.iter().map(|d| p.body(*d).unwrap().exprs.len()).sum();
+        let start = std::time::Instant::now();
+        crate::keys::keys(&sh, &work, 0);
+        let keys = start.elapsed();
+        drop(sh);
+        let start = std::time::Instant::now();
+        prove_all(&mut p, Options { optimize, ..Options::default() }, None);
+        println!("{} bodies, {exprs} expressions: keys {keys:?}, proofs {:?}", work.len(), start.elapsed());
     }
 }

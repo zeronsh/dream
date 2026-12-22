@@ -48,6 +48,7 @@ pub struct Engine {
     pub certify: bool,
     pub thorough: bool,
     settles: usize,
+    hasty: bool,
 }
 
 const ROUNDS: usize = 6;
@@ -72,9 +73,9 @@ impl Engine {
         self.settles = SETTLES + SETTLES_PER_LOOP * loops.len();
         let mut failures = vec![];
         let (mut tries, mut misses) = (0, 0);
-        for ob in obligations {
+        let open = self.first_pass(o, tree, loops, obligations, facts);
+        for ob in open.into_iter().map(|i| &obligations[i]) {
             let contract = ob.why.is_contract();
-            self.stats.checks += 1;
             let dead = self.goto(o, tree, loops, ob.node);
             if let Why::Unreachable(e) = ob.why {
                 if dead {
@@ -109,13 +110,7 @@ impl Engine {
                 };
                 self.stats.open += 1;
                 misses += !contract as u32;
-                match ob.why {
-                    Why::Check(e, n) => facts[e.0 as usize] &= !bit(n),
-                    Why::Exact(e) => facts[e.0 as usize] &= !fact::CAST_EXACT,
-                    Why::Assert(e) => facts[e.0 as usize] &= !fact::HOLDS,
-                    Why::Checked(e) => facts[e.0 as usize] &= !fact::REQUIREMENTS_MET,
-                    _ => {}
-                }
+                self.deny(ob.why, facts);
                 if contract {
                     failures.push(Failure { obligation: ob.clone(), part, model });
                 }
@@ -123,6 +118,40 @@ impl Engine {
             }
         }
         failures
+    }
+
+    fn first_pass(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], obligations: &[Obligation], facts: &mut [u8]) -> Vec<usize> {
+        self.hasty = true;
+        let mut open = vec![];
+        for (i, ob) in obligations.iter().enumerate() {
+            self.stats.checks += 1;
+            if !self.thorough && !ob.why.is_contract() {
+                self.stats.open += 1;
+                self.deny(ob.why, facts);
+            } else if self.goto(o, tree, loops, ob.node) || parts(&mut o.ar, ob.goal).into_iter().all(|p| self.quick.proves(&mut o.ar, p)) {
+                self.stats.quick += 1;
+                if let Why::Unreachable(e) = ob.why {
+                    facts[e.0 as usize] |= fact::UNREACHABLE;
+                }
+            } else {
+                open.push(i);
+            }
+        }
+        self.hasty = false;
+        self.rewind(0);
+        if open.iter().all(|i| matches!(obligations[*i].why, Why::Unreachable(_))) {
+            open.clear();
+        }
+        open
+    }
+    fn deny(&self, why: Why, facts: &mut [u8]) {
+        match why {
+            Why::Check(e, n) => facts[e.0 as usize] &= !bit(n),
+            Why::Exact(e) => facts[e.0 as usize] &= !fact::CAST_EXACT,
+            Why::Assert(e) => facts[e.0 as usize] &= !fact::HOLDS,
+            Why::Checked(e) => facts[e.0 as usize] &= !fact::REQUIREMENTS_MET,
+            _ => {}
+        }
     }
 
     fn goto(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], n: u32) -> bool {
@@ -139,7 +168,8 @@ impl Engine {
             }
             at = tree.nodes[at as usize].prev;
         }
-        if let Some(join) = todo.iter().copied().find(|&id| matches!(tree.nodes[id as usize].kind, NodeKind::Join { .. }))
+        if !self.hasty
+            && let Some(join) = todo.iter().copied().find(|&id| matches!(tree.nodes[id as usize].kind, NodeKind::Join { .. }))
             && let Some(l) = loops.iter().position(|l| !l.settled && l.before < join)
         {
             let before = loops[l].before;
@@ -156,6 +186,7 @@ impl Engine {
             let kind = tree.nodes[id as usize].kind;
             if let NodeKind::Head(l) = kind
                 && !loops[l as usize].settled
+                && !self.hasty
             {
                 if self.path.last().is_some_and(|s| s.dead) {
                     loops[l as usize].settled = true;
@@ -239,7 +270,7 @@ impl Engine {
     }
 
     fn holds(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, wanted: bool) -> bool {
-        self.quick.proves(&mut o.ar, goal) || wanted && matches!(self.prove(o, tree, loops, node, goal, Limits::SHORT), Verdict::Unsat)
+        self.quick.supports(&mut o.ar, goal) || wanted && matches!(self.prove(o, tree, loops, node, goal, Limits::SHORT), Verdict::Unsat)
     }
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
         let mut facts = vec![];

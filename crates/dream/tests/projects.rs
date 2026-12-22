@@ -64,6 +64,54 @@ fn a_project_of_several_modules_is_rebuilt_exactly_when_it_changed() {
 }
 
 #[test]
+fn assumptions_count_once_they_are_accepted() {
+    let dir = fresh("assumptions");
+    let source = |fact: &str| format!("fn known(n: u32) -> u32\n    ensures result < 7\n{{\n    let r = n\n    {fact}\n    r\n}}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{known(3)}}\")\n}}\n");
+    let write = |text: String| std::fs::write(dir.join("main.dream"), text).unwrap();
+    let ledger = dir.join("dream.assume");
+    let refused = |code: &str| {
+        let o = dream(&dir, &["build", "main.dream", "-o", "program"]);
+        let message = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.code() == Some(1) && message.contains(code), "{message}");
+    };
+    write(source(""));
+    refused("E0701");
+    write(source("assume r < 7"));
+    refused("E0709");
+    assert!(!ledger.exists());
+    succeeds(&dir, &["build", "main.dream", "-o", "program", "--accept-assume"]);
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), "main.known 1\n");
+    std::thread::sleep(Duration::from_millis(40));
+    for _ in 0..2 {
+        assert_eq!(succeeds(&dir, &["run", "main.dream"]), "3\n");
+        succeeds(&dir, &["build", "main.dream", "-o", "program"]);
+    }
+    std::fs::remove_file(&ledger).unwrap();
+    refused("E0709");
+    std::fs::write(&ledger, "main.known 1\n").unwrap();
+    write(source("if r >= 7 { return 0 }"));
+    succeeds(&dir, &["build", "main.dream", "-o", "program", "--check-proofs"]);
+    assert!(!ledger.exists());
+}
+
+#[test]
+fn a_release_build_proves_only_what_changed() {
+    let dir = fresh("proofs");
+    let checks = |bound: u32| {
+        std::fs::write(dir.join("main.dream"), format!("fn main()\n    needs Out\n{{\n    let xs = [1, 2, {bound}]\n    for i in 0..xs.len {{ Out.println(\"{{xs[i]}}\") }}\n}}\n")).unwrap();
+        let o = dream(&dir, &["build", "main.dream", "--release", "--time", "-o", "program"]);
+        let report = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{report}");
+        let line = report.lines().find(|l| l.contains("prove")).unwrap();
+        let count = line.split("checks").next().unwrap().split_whitespace().last().unwrap();
+        count.parse::<u32>().unwrap_or_else(|_| panic!("{line}"))
+    };
+    let first = checks(3);
+    let second = checks(4);
+    assert!(first > 50 && second < 10, "{first} then {second}");
+}
+
+#[test]
 fn cached_programs_are_byte_identical_to_clean_ones() {
     let root = fresh("cached-programs");
     let mut programs = vec![];

@@ -1,4 +1,5 @@
 use super::eval::{Eval, V};
+use crate::quick::Quick;
 use crate::smt::{Limits, Solver, Verdict, check::check, sat::Origin};
 use crate::term::{Arena, K, Op, T};
 use dream_base::{FxHashMap, sym};
@@ -328,4 +329,56 @@ fn agrees_with_brute_force() {
     let sat = r.iter().filter(|x| x.1).count();
     eprintln!("{rounds} rounds: {unsat} refuted, {sat} with a model, {} open", r.len() - unsat - sat);
     assert!(unsat * 20 > r.len());
+}
+
+fn quick_round(seed: u64) -> usize {
+    let mut g = Gen::new(seed);
+    let n = 1 + g.r.below(4);
+    let facts: Vec<T> = (0..n)
+        .map(|_| {
+            let d = 1 + g.r.below(3) as u32;
+            g.formula(d)
+        })
+        .collect();
+    let mut models = vec![];
+    for _ in 0..300 {
+        let (m, salt) = (g.model(), g.r.next());
+        let mut e = Eval::new(&g.ar, m.clone(), salt);
+        if models.len() < 12 && facts.iter().all(|f| e.eval(*f).is_some_and(|v| v.bool())) {
+            models.push((m, salt));
+        }
+    }
+    let mut q = Quick::default();
+    let possible = facts.iter().all(|f| q.assume(&mut g.ar, *f));
+    assert!(possible || models.is_empty(), "seed {seed}: the facts were refuted but {:?} satisfies them", models[0]);
+    if !possible {
+        return 1;
+    }
+    let mut proven = 0;
+    for _ in 0..12 {
+        let d = 1 + g.r.below(3) as u32;
+        let (goal, extra) = (g.formula(d), g.formula(d));
+        let before = q.proves(&mut g.ar, goal);
+        let mark = q.mark();
+        q.assume(&mut g.ar, extra);
+        q.pop(&mark);
+        assert_eq!(before, q.proves(&mut g.ar, goal), "seed {seed}: undoing an assumption changed what is known");
+        if before {
+            proven += 1;
+            for (m, salt) in &models {
+                let mut e = Eval::new(&g.ar, m.clone(), *salt);
+                assert!(e.eval(goal).is_none_or(|v| v.bool()), "seed {seed}: proved {} which is false in {m:?}", crate::show::raw(&g.ar, goal));
+            }
+        }
+    }
+    proven
+}
+
+#[test]
+fn the_quick_tier_agrees_with_brute_force() {
+    let rounds = std::env::var("PROVE_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(4000u64);
+    let start = std::env::var("PROVE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0u64);
+    let proven: usize = dream_base::par::par_map(rounds as usize, 16, |i| quick_round(start + i as u64)).into_iter().sum();
+    eprintln!("{rounds} rounds: {proven} goals proven");
+    assert!(proven as u64 > rounds / 2);
 }
