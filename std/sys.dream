@@ -2092,11 +2092,11 @@ pub fn send_at_once(fd: usize, at: usize, len: usize, flags: usize) -> isize {
 }
 
 @inline
-pub fn receive_message_at_once(fd: usize, message: usize) -> isize {
+pub fn receive_message_at_once(fd: usize, message: usize, flags: usize) -> isize {
     if on_macos() {
         long(c_call("recvmsg", fd, message, 0x80, 0, 0, 0))
     } else {
-        linux(47, fd, message, 0x40, 0, 0, 0)
+        linux(47, fd, message, flags | 0x40, 0, 0, 0)
     }
 }
 
@@ -2107,6 +2107,268 @@ pub fn send_message_at_once(fd: usize, message: usize, flags: usize) -> isize {
     } else {
         linux(46, fd, message, flags | 0x40, 0, 0, 0)
     }
+}
+
+pub fn create_local_socket(kind: usize) -> isize {
+    if on_macos() {
+        let fd = short(c_call("socket", 1, kind, 0, 0, 0, 0))
+        if fd >= 0 { prepare_socket(fd as usize) }
+        fd
+    } else {
+        linux(41, 1, 0o2000000 | kind, 0, 0, 0, 0)
+    }
+}
+
+pub fn start_of_local_name(len: usize) -> [u8; 2] {
+    if on_macos() { [len as u8, 1] } else { [1, 0] }
+}
+
+pub fn longest_local_name() -> usize { if on_macos() { 103 } else { 107 } }
+
+pub fn is_local_name(word: u64) -> bool {
+    if on_macos() { word >> 8 & 0xff == 1 } else { word & 0xffff == 1 }
+}
+
+pub fn is_inet_name(word: u64) -> bool {
+    let family = if on_macos() { word >> 8 & 0xff } else { word & 0xffff }
+    family == 2 || family == if on_macos() { 30 } else { 10 }
+}
+
+pub const PASSES_CLOSED_ON_EXEC: u32 = 0x4000_0000
+
+pub fn write_passed_file(control: usize, fd: usize) -> usize {
+    if on_macos() {
+        int_to_ptr<[u32; 4]>(control).store([16, 0xffff, 1, fd as u32])
+        16
+    } else {
+        int_to_ptr<[u64; 3]>(control).store([20, 1 | 1 << 32, fd as u64])
+        24
+    }
+}
+
+pub fn room_for_passed_file() -> usize { if on_macos() { 16 } else { 20 } }
+
+pub fn read_passed_file(message: ptr<u64>, control: usize) -> isize {
+    let head = int_to_ptr<[u32; 5]>(control).load()
+    if on_macos() {
+        if message.add(5).load() as u32 < 16 || head[1] != 0xffff || head[2] != 1 { return -1 }
+        close_on_exec(head[3] as usize)
+        return head[3] as isize
+    }
+    if message.add(5).load() < 20 || head[2] != 1 || head[3] != 1 { return -1 }
+    head[4] as isize
+}
+
+pub fn peer_of(fd: usize) -> Option<[u32; 3]> {
+    var about = [0xffff_ffffu32; 3]
+    let at = addr_of_mut(mut about).address()
+    if on_macos() {
+        if c_call("getpeereid", fd, at + 4, at + 8, 0, 0, 0) as i32 != 0 { return None }
+        let size = [4u32]
+        c_call("getsockopt", fd, 0, 2, at, slice_ptr(size).address(), 0)
+    } else {
+        let size = [12u32]
+        if linux(55, fd, 1, 17, at, slice_ptr(size).address(), 0) != 0 || about[0] == 0 { return None }
+    }
+    Some(int_to_ptr<[u32; 3]>(at).load())
+}
+
+pub enum Tuning {
+    SendsAtOnce
+    KeepsAlive
+    AliveAfter
+    AliveEvery
+    AliveCount
+    SendRoom
+    ReceiveRoom
+    Lingers
+    Broadcasts
+    AnswerLimit
+    Hops
+    Class
+    MulticastEcho
+    MulticastHops
+    MulticastFrom
+    JoinsGroup
+    LeavesGroup
+}
+
+fn place_of_tuning(which: Tuning, v6: bool) -> (usize, usize) {
+    const TCP: usize = 6
+    const V6: usize = 41
+    if on_macos() {
+        const ANY: usize = 0xffff
+        return match which {
+            SendsAtOnce => (TCP, 1)
+            KeepsAlive => (ANY, 8)
+            AliveAfter => (TCP, 0x10)
+            AliveEvery => (TCP, 0x101)
+            AliveCount => (TCP, 0x102)
+            SendRoom => (ANY, 0x1001)
+            ReceiveRoom => (ANY, 0x1002)
+            Lingers => (ANY, 0x1080)
+            Broadcasts => (ANY, 0x20)
+            AnswerLimit => (TCP, 0x80)
+            Hops => if v6 { (V6, 4) } else { (0, 4) }
+            Class => if v6 { (V6, 36) } else { (0, 3) }
+            MulticastEcho => if v6 { (V6, 11) } else { (0, 11) }
+            MulticastHops => if v6 { (V6, 10) } else { (0, 10) }
+            MulticastFrom => if v6 { (V6, 9) } else { (0, 9) }
+            JoinsGroup => if v6 { (V6, 12) } else { (0, 12) }
+            LeavesGroup => if v6 { (V6, 13) } else { (0, 13) }
+        }
+    }
+    match which {
+        SendsAtOnce => (TCP, 1)
+        KeepsAlive => (1, 9)
+        AliveAfter => (TCP, 4)
+        AliveEvery => (TCP, 5)
+        AliveCount => (TCP, 6)
+        SendRoom => (1, 7)
+        ReceiveRoom => (1, 8)
+        Lingers => (1, 13)
+        Broadcasts => (1, 6)
+        AnswerLimit => (TCP, 18)
+        Hops => if v6 { (V6, 16) } else { (0, 2) }
+        Class => if v6 { (V6, 67) } else { (0, 1) }
+        MulticastEcho => if v6 { (V6, 19) } else { (0, 34) }
+        MulticastHops => if v6 { (V6, 18) } else { (0, 33) }
+        MulticastFrom => if v6 { (V6, 17) } else { (0, 32) }
+        JoinsGroup => if v6 { (V6, 20) } else { (0, 35) }
+        LeavesGroup => if v6 { (V6, 21) } else { (0, 36) }
+    }
+}
+
+pub fn tune(fd: usize, which: Tuning, v6: bool, at: usize, len: usize) -> isize {
+    let (level, option) = place_of_tuning(which, v6)
+    if on_macos() {
+        short(c_call("setsockopt", fd, level, option, at, len, 0))
+    } else {
+        linux(54, fd, level, option, at, len, 0)
+    }
+}
+
+pub fn unit_of_answer_limit() -> i64 { if on_macos() { 1_000_000_000 } else { 1_000_000 } }
+
+pub struct InterfaceFacts {
+    name: [u8; 16] = [0; 16]
+    number: u32
+    flags: u32 = 0
+    mtu: u32 = 0
+    hardware: Option<[u8; 6]> = None
+    address: Option<(bool, [u8; 16], u8)> = None
+}
+
+pub const IS_UP: u32 = 1
+pub const IS_LOOPBACK: u32 = 8
+
+fn bytes_from<const N: usize>(at: usize, len: usize) -> [u8; N] {
+    var found = [0u8; N]
+    for i in 0..min(len, N) { found[i] = int_to_ptr<u8>(at + i).load() }
+    found
+}
+
+fn interfaces_on_macos(visit: fn(InterfaceFacts)) -> isize {
+    var list = [0usize]
+    let result = short(c_call("getifaddrs", addr_of_mut(mut list).address(), 0, 0, 0, 0, 0))
+    if result < 0 { return result }
+    var at = list[0]
+    while at != 0 {
+        let entry = int_to_ptr<[usize; 7]>(at).load()
+        at = entry[0]
+        var length = 0usize
+        while length < 15 && int_to_ptr<u8>(entry[1] + length).load() != 0 { length += 1 }
+        let number = c_call("if_nametoindex", entry[1], 0, 0, 0, 0, 0) as u32
+        var facts = InterfaceFacts {
+            name: bytes_from<16>(entry[1], length),
+            number,
+            flags: entry[2] as u32
+        }
+        if entry[3] != 0 {
+            let family = int_to_ptr<u8>(entry[3] + 1).load()
+            if family == 18 {
+                let head = bytes_from<8>(entry[3], 8)
+                if head[6] == 6 {
+                    facts.hardware = Some(bytes_from<6>(entry[3] + 8 + head[5] as usize, 6))
+                }
+                if entry[6] != 0 { facts.mtu = int_to_ptr<u32>(entry[6] + 8).load() }
+            } else if family == 2 || family == 30 {
+                let v4 = family == 2
+                let (start, size) = if v4 { (4usize, 4usize) } else { (8, 16) }
+                var prefix = 0u8
+                if entry[4] != 0 {
+                    let mask = bytes_from<16>(entry[4] + start, size)
+                    for b in mask { prefix += b.count_ones() as u8 }
+                }
+                facts.address = Some((v4, bytes_from<16>(entry[3] + start, size), prefix))
+            }
+        }
+        visit(facts)
+    }
+    c_call("freeifaddrs", list[0], 0, 0, 0, 0, 0)
+    0
+}
+
+fn hear_of_interfaces(fd: usize, question: u32, visit: fn(InterfaceFacts)) -> isize {
+    const ALL: u32 = 0x301 << 16
+    const LAST: u32 = 3
+    const PROBLEM: u32 = 2
+    const NEW_LINK: u32 = 16
+    let message = [20u32, question | ALL, 1, 0, 0]
+    let sent = linux(44, fd, slice_ptr(message).address(), 20, 0, 0, 0)
+    if sent < 0 { return sent }
+    loop {
+        var block = [0u64; 4096]
+        let start = addr_of_mut(mut block).address()
+        let n = linux(45, fd, start, 32768, 0, 0, 0)
+        if n == INTERRUPTED { continue }
+        if n <= 0 { return n }
+        var at = start
+        while at + 16 <= start + n as usize {
+            let size = int_to_ptr<u32>(at).load() as usize
+            let kind = int_to_ptr<u32>(at + 4).load() & 0xffff
+            if kind == LAST { return 0 }
+            if kind == PROBLEM { return int_to_ptr<i32>(at + 16).load() as isize }
+            if size < 16 { return 0 }
+            let is_link = kind == NEW_LINK
+            let about = int_to_ptr<[u32; 4]>(at + 16).load()
+            var facts = InterfaceFacts {
+                number: about[1],
+                flags: if is_link { about[2] } else { 0 }
+            }
+            let v4 = about[0] & 0xff == 2
+            var part = at + if is_link { 32 } else { 24 }
+            while part + 4 <= at + size {
+                let head = int_to_ptr<u32>(part).load()
+                let (length, what) = ((head & 0xffff) as usize, head >> 16)
+                if length < 4 { break }
+                let data = length - 4
+                if is_link {
+                    if what == 1 && data == 6 { facts.hardware = Some(bytes_from<6>(part + 4, 6)) }
+                    if what == 3 { facts.name = bytes_from<16>(part + 4, min(data, 15)) }
+                    if what == 4 { facts.mtu = int_to_ptr<u32>(part + 4).load() }
+                } else if what == 2 || what == 1 && facts.address is None {
+                    let bytes = bytes_from<16>(part + 4, data)
+                    facts.address = Some((v4, bytes, (about[0] >> 8) as u8))
+                }
+                part += (length + 3) & ~3
+            }
+            visit(facts)
+            at += (size + 3) & ~3
+        }
+    }
+}
+
+pub fn each_interface(visit: fn(InterfaceFacts)) -> isize {
+    const LINKS: u32 = 18
+    const ADDRESSES: u32 = 22
+    if on_macos() { return interfaces_on_macos(visit) }
+    let fd = linux(41, 16, 0o2000003, 0, 0, 0, 0)
+    if fd < 0 { return fd }
+    var result = hear_of_interfaces(fd as usize, LINKS, visit)
+    if result >= 0 { result = hear_of_interfaces(fd as usize, ADDRESSES, visit) }
+    close(fd as usize)
+    result
 }
 
 @inline

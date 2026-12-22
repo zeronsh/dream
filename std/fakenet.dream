@@ -735,7 +735,7 @@ impl Net for FakeNetHandler {
         let Listener { fd, .. } = move listener
         self.shut(fd as usize)
     }
-    fn bind(self, at: Address) -> Post
+    fn bind(self, at: Address, shared: bool) -> Post
         needs Io, Alloc
         fails IoError
     {

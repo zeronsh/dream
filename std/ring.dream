@@ -362,7 +362,7 @@ impl Request {
             let result = match self.code {
                 RECEIVE => sys.receive_at_once(fd, self.at, self.len)
                 SEND => sys.send_at_once(fd, self.at, self.len, flags)
-                RECEIVE_MESSAGE => sys.receive_message_at_once(fd, self.at)
+                RECEIVE_MESSAGE => sys.receive_message_at_once(fd, self.at, flags)
                 SEND_MESSAGE => sys.send_message_at_once(fd, self.at, flags)
                 ACCEPT => sys.accept_at_once(fd, self.at, self.extra, flags)
                 CONNECT => sys.connect_at_once(fd, self.at, self.extra)
