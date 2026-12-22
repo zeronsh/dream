@@ -1,3 +1,5 @@
+use std.memory.{agreed, aligned, alone, apart, inside, is_text, ready}
+
 @intrinsic("size_of")
 pub fn size_of<T>() -> usize
 
@@ -12,36 +14,51 @@ pub fn is_copy<T>() -> bool
 
 @intrinsic("ptr_load")
 pub fn ptr_load<T>(p: ptr<T>) -> T
+    requires ready(p, 1)
 
 @intrinsic("ptr_store")
 pub fn ptr_store<T>(p: ptr<T>, move value: T)
+    requires inside(p, 1)
 
 @intrinsic("ptr_add")
 pub fn ptr_add<T>(p: ptr<T>, count: usize) -> ptr<T>
+    requires inside(p, count)
 
 @intrinsic("ptr_cast")
 pub fn ptr_cast<T, U>(p: ptr<T>) -> ptr<U>
+    requires aligned<U>(ptr_to_int(p))
 
 @intrinsic("ptr_to_int")
 pub fn ptr_to_int<T>(p: ptr<T>) -> usize
 
 @intrinsic("int_to_ptr")
 pub fn int_to_ptr<T>(address: usize) -> ptr<T>
+    requires aligned<T>(address)
 
 @intrinsic("ptr_copy")
 pub fn ptr_copy<T>(to: ptr<T>, from: ptr<T>, count: usize)
+    requires inside(to, count)
+    requires ready(from, count)
+    requires apart(to, from, count)
 
 @intrinsic("ptr_move")
 pub fn ptr_move<T>(to: ptr<T>, from: ptr<T>, count: usize)
+    requires inside(to, count)
+    requires ready(from, count)
 
 @intrinsic("ptr_set")
 pub fn ptr_set(to: ptr<u8>, byte: u8, count: usize)
+    requires inside(to, count)
 
 @intrinsic("ptr_eq_bytes")
 pub fn ptr_eq_bytes(a: ptr<u8>, b: ptr<u8>, count: usize) -> bool
+    requires ready(a, count)
+    requires ready(b, count)
 
 @intrinsic("ptr_cmp_bytes")
 pub fn ptr_cmp_bytes(a: ptr<u8>, b: ptr<u8>, count: usize) -> i32
+    requires ready(a, count)
+    requires ready(b, count)
 
 @intrinsic("addr_of")
 pub fn addr_of<T>(place: T) -> ptr<T>
@@ -51,15 +68,19 @@ pub fn addr_of_mut<T>(mut place: T) -> ptr<T>
 
 @intrinsic("slice_from_raw")
 pub fn slice_from_raw<T>(p: ptr<T>, len: usize) -> [T]
+    requires ready(p, len)
 
 @intrinsic("mut_slice_from_raw")
 pub fn mut_slice_from_raw<T>(p: ptr<T>, len: usize) -> mut [T]
+    requires ready(p, len)
+    requires alone(p, len)
 
 @intrinsic("slice_ptr")
 pub fn slice_ptr<T>(s: [T]) -> ptr<T>
 
 @intrinsic("str_from_bytes")
 pub fn str_from_bytes(bytes: [u8]) -> str
+    requires is_text(bytes)
 
 @intrinsic("str_bytes")
 pub fn str_bytes(s: str) -> [u8]
@@ -138,9 +159,11 @@ pub fn simd_splat<T, const N: usize>(x: T) -> Simd<T, N>
 
 @intrinsic("simd_load")
 pub fn simd_load<T, const N: usize>(p: ptr<T>) -> Simd<T, N>
+    requires ready(p, N)
 
 @intrinsic("simd_store")
 pub fn simd_store<T, const N: usize>(p: ptr<T>, v: Simd<T, N>)
+    requires inside(p, N)
 
 @intrinsic("simd_add")
 pub fn simd_add<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
@@ -198,9 +221,11 @@ pub fn simd_shuffle_bytes<const N: usize>(table: Simd<u8, N>, index: Simd<u8, N>
 
 @intrinsic("simd_extract")
 pub fn simd_extract<T, const N: usize>(v: Simd<T, N>, lane: usize) -> T
+    requires lane < N
 
 @intrinsic("simd_insert")
 pub fn simd_insert<T, const N: usize>(v: Simd<T, N>, lane: usize, x: T) -> Simd<T, N>
+    requires lane < N
 
 @intrinsic("simd_reduce_add")
 pub fn simd_reduce_add<T, const N: usize>(v: Simd<T, N>) -> T
@@ -252,27 +277,35 @@ pub fn aes_undo_last_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 1
 
 @intrinsic("atomic_load")
 pub fn atomic_load<T>(p: ptr<T>) -> T
+    requires ready(p, 1)
 
 @intrinsic("atomic_store")
 pub fn atomic_store<T>(p: ptr<T>, x: T)
+    requires ready(p, 1)
 
 @intrinsic("atomic_add")
 pub fn atomic_add<T>(p: ptr<T>, x: T) -> T
+    requires ready(p, 1)
 
 @intrinsic("atomic_sub")
 pub fn atomic_sub<T>(p: ptr<T>, x: T) -> T
+    requires ready(p, 1)
 
 @intrinsic("atomic_and")
 pub fn atomic_and<T>(p: ptr<T>, x: T) -> T
+    requires ready(p, 1)
 
 @intrinsic("atomic_or")
 pub fn atomic_or<T>(p: ptr<T>, x: T) -> T
+    requires ready(p, 1)
 
 @intrinsic("atomic_xchg")
 pub fn atomic_xchg<T>(p: ptr<T>, x: T) -> T
+    requires ready(p, 1)
 
 @intrinsic("atomic_cas")
 pub fn atomic_cas<T>(p: ptr<T>, expected: T, new: T) -> (T, bool)
+    requires ready(p, 1)
 
 @intrinsic("fence")
 pub fn fence()
@@ -282,9 +315,11 @@ pub fn publish()
 
 @intrinsic("syscall")
 pub fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
+    requires agreed()
 
 @intrinsic("c_call")
 pub fn c_call(name: str, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
+    requires agreed()
 
 @intrinsic("on_macos")
 pub fn on_macos() -> bool
@@ -294,15 +329,18 @@ pub fn on_arm() -> bool
 
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
+    ensures ready(result, 16)
 
 @intrinsic("switch_stack")
 pub fn switch_stack(save: ptr<usize>, to: usize, arg: usize) -> usize
+    requires agreed()
 
 @intrinsic("fn_addr")
 pub fn fn_addr<F>(f: F) -> usize
 
 @intrinsic("call_addr")
 pub fn call_addr(address: usize, arg: usize) -> usize
+    requires agreed()
 
 @intrinsic("stack_need")
 pub fn stack_need<F>(f: F) -> usize
@@ -312,6 +350,7 @@ pub fn trap() -> never
 
 @intrinsic("unreachable")
 pub fn unreachable() -> never
+    requires false
 
 @intrinsic("likely")
 pub fn likely(cond: bool) -> bool

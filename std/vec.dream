@@ -3,6 +3,7 @@ use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{align_of, is_copy, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr}
 use std.mem.dangling
+use std.memory.{alone, inside, owned, ready}
 use std.option.Option
 use std.rt.panic
 use std.traits.{Clone, Copy, Default, Eq, From, Ord, Ordering, max}
@@ -13,6 +14,9 @@ pub struct Vec<T> {
     ptr: ptr<T>
     len: usize
     cap: usize
+    invariant owned(ptr, cap)
+    invariant inside(ptr, cap) && len <= cap
+    invariant ready(ptr, len)
 }
 
 impl<T> Vec<T> {
@@ -44,6 +48,7 @@ impl<T> Vec<T> {
     @noinline
     fn grow_to(mut self, cap: usize)
         needs Alloc
+        requires cap >= self.len
         ensures self.len == old(self.len)
         ensures self.cap == cap
     {
@@ -174,7 +179,9 @@ impl<T> Vec<T> {
     {
         if len > self.len {
             self.reserve(len -% self.len)
-            for i in self.len..len { self.ptr.add(i).store(value) }
+            for i in self.len..len
+                invariant ready(self.ptr, i)
+            { self.ptr.add(i).store(value) }
         }
         self.len = len
     }
@@ -185,7 +192,11 @@ impl<T> Vec<T> {
             p.add(kept).move_from(p.add(seen), n -% seen)
             self.len = kept +% (n -% seen)
         }
-        while seen < n {
+        while seen < n
+            invariant kept <= seen && seen <= n
+            invariant ready(p, kept)
+            invariant ready(p.add(seen), n -% seen)
+        {
             let stays = keep(p.add(seen).peek())
             p.add(kept).move_from(p.add(seen), 1)
             kept +%= stays as usize
@@ -197,7 +208,11 @@ impl<T> Vec<T> {
     {
         if self.len < 2 { return }
         var kept = 1usize
-        for i in 1..self.len {
+        for i in 1..self.len
+            invariant 1 <= kept && kept <= i
+            invariant ready(self.ptr, kept)
+            invariant ready(self.ptr.add(i), self.len -% i)
+        {
             if self[i] != self[kept - 1] {
                 if kept != i { self.ptr.add(kept).store(self.ptr.add(i).load()) }
                 kept +%= 1
@@ -213,7 +228,11 @@ impl<T> Vec<T> {
             p.add(kept).move_from(p.add(seen), n -% seen)
             self.len = kept +% (n -% seen)
         }
-        while seen < n {
+        while seen < n
+            invariant 1 <= kept && kept <= seen && seen <= n
+            invariant ready(p, kept)
+            invariant ready(p.add(seen), n -% seen)
+        {
             let stays = key(p.add(seen).peek()) != key(p.add(kept -% 1).peek())
             p.add(kept).move_from(p.add(seen), 1)
             kept +%= stays as usize
@@ -267,7 +286,11 @@ impl<T> Vec<T> {
     @lang("Vec.into_iter")
     pub fn into_iter(move self) -> Iter<T> {
         let (p, n) = (self.ptr, self.len)
-        for i in 0..n { yield p.add(i).load() }
+        for i in 0..n
+            invariant ready(p.add(i), n -% i)
+        {
+            yield p.add(i).load()
+        }
     }
     @inline
     pub fn as_slice(self) -> [T] {
@@ -337,7 +360,9 @@ pub fn vec_repeat<T: Copy>(value: T, n: usize) -> Vec<T>
     ensures result.len == n
 {
     let v: Vec<T> = vec_with_len(n)
-    for i in 0..n { v.ptr.add(i).store(value) }
+    for i in 0..n
+        invariant ready(v.ptr, i)
+    { v.ptr.add(i).store(value) }
     v
 }
 

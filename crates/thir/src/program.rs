@@ -397,6 +397,8 @@ impl Bodies for Program {
     }
 }
 
+pub const MEMORY_STATES: [&str; 9] = ["inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
+
 impl Program {
     pub fn reserve(&mut self, defs: usize) {
         self.defs.raw.reserve(defs);
@@ -488,6 +490,9 @@ impl Program {
     pub fn body(&self, d: DefId) -> Option<&Body> {
         self.changeable.note(d);
         self.contract(d)
+    }
+    pub fn states_of_memory(&self, d: DefId) -> bool {
+        MEMORY_STATES.contains(&self.defs[d].name.as_str()) && self.lang.items.get(&self.defs[d].name) == Some(&d)
     }
     #[inline]
     pub fn contract(&self, d: DefId) -> Option<&Body> {

@@ -26,6 +26,8 @@ pub struct Body {
     pub params: Vec<LocalId>,
     pub requires: Vec<ExprId>,
     pub ensures: Vec<ExprId>,
+    pub raw_requires: Vec<ExprId>,
+    pub raw_ensures: Vec<ExprId>,
     pub result_local: LocalIdOpt,
     pub value: ExprIdOpt,
     pub facts: Vec<u8>,

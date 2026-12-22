@@ -1,0 +1,35 @@
+@lang("inside")
+@internal
+pub ghost fn inside<T>(p: ptr<T>, count: usize) -> bool
+
+@lang("ready")
+@internal
+pub ghost fn ready<T>(p: ptr<T>, count: usize) -> bool
+
+@lang("apart")
+@internal
+pub ghost fn apart<T>(a: ptr<T>, b: ptr<T>, count: usize) -> bool
+
+@lang("alone")
+@internal
+pub ghost fn alone<T>(p: ptr<T>, count: usize) -> bool
+
+@lang("owned")
+@internal
+pub ghost fn owned<T>(p: ptr<T>, count: usize) -> bool
+
+@lang("carried")
+@internal
+pub ghost fn carried<T>(to: ptr<T>, from: ptr<T>, count: usize) -> bool
+
+@lang("aligned")
+@internal
+pub ghost fn aligned<T>(address: usize) -> bool
+
+@lang("is_text")
+@internal
+pub ghost fn is_text(bytes: [u8]) -> bool
+
+@lang("agreed")
+@internal
+pub ghost fn agreed() -> bool

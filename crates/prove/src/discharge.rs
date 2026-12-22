@@ -63,6 +63,7 @@ pub struct Engine {
 const ROUNDS: usize = 16;
 const SETTLES: usize = 64;
 const SETTLES_PER_LOOP: usize = 4;
+const MOST_PARTS: usize = 64;
 const SOLVER_CHECKS: u32 = 48;
 const MOST_CASES: u32 = 5;
 const SOLVER_MISSES: u32 = 12;
@@ -84,7 +85,7 @@ impl Engine {
         let (mut tries, mut misses) = ([0; 2], [0; 2]);
         let open = self.first_pass(o, tree, loops, obligations, facts);
         for ob in open.into_iter().map(|i| &obligations[i]) {
-            let contract = self.must_hold(ob.why);
+            let (raw, contract) = (matches!(ob.why, Why::Raw(_)), self.must_hold(ob.why));
             let assertion = matches!(ob.why, Why::Assert(_));
             let (tries, misses) = (&mut tries[assertion as usize], &mut misses[assertion as usize]);
             let dead = self.goto(o, tree, loops, ob.node);
@@ -98,7 +99,7 @@ impl Engine {
                 self.stats.quick += 1;
                 continue;
             }
-            for part in parts(&mut o.ar, ob.goal) {
+            for part in if raw { vec![ob.goal] } else { parts(&mut o.ar, ob.goal) } {
                 if self.quick.proves(&mut o.ar, part) {
                     self.stats.quick += 1;
                     continue;
@@ -106,7 +107,7 @@ impl Engine {
                 let attempt = contract || self.thorough && *tries < SOLVER_CHECKS && *misses < SOLVER_MISSES && !matches!(ob.why, Why::Exact(_));
                 let verdict = if attempt {
                     *tries += !contract as u32;
-                    self.prove(o, tree, loops, ob.node, part, if contract || assertion { self.budget } else { Limits::SHORT })
+                    self.prove(o, tree, loops, ob.node, part, if (contract || assertion) && !raw { self.budget } else { Limits::SHORT })
                 } else {
                     Verdict::Exhausted
                 };
@@ -141,7 +142,7 @@ impl Engine {
             if !self.thorough && !self.must_hold(ob.why) && !matches!(ob.why, Why::Assert(_)) {
                 self.stats.open += 1;
                 self.deny(ob.why, facts);
-            } else if self.goto(o, tree, loops, ob.node) || parts(&mut o.ar, ob.goal).into_iter().all(|p| self.quick.proves(&mut o.ar, p)) {
+            } else if self.goto(o, tree, loops, ob.node) || self.quickly(o, ob) {
                 self.stats.quick += 1;
                 if let Why::Unreachable(e) = ob.why {
                     facts[e.0 as usize] |= fact::UNREACHABLE;
@@ -160,8 +161,43 @@ impl Engine {
         }
         open
     }
+    fn quickly(&mut self, o: &mut Ops, ob: &Obligation) -> bool {
+        if matches!(ob.why, Why::Raw(_)) {
+            return self.some_way(&mut o.ar, ob.goal, &[], &mut { MOST_PARTS });
+        }
+        parts(&mut o.ar, ob.goal).into_iter().all(|p| self.quick.proves(&mut o.ar, p))
+    }
+    fn some_way(&mut self, ar: &mut Arena, goal: T, or: &[T], left: &mut usize) -> bool {
+        let with = |x: T| [or, &[x]].concat();
+        if goal == Arena::TRUE {
+            return true;
+        }
+        let args = ar.args(goal).to_vec();
+        match ar.op(goal) {
+            Op::And => return args.into_iter().all(|x| self.some_way(ar, x, or, left)),
+            Op::Ite => {
+                let not = ar.not(args[0]);
+                return self.some_way(ar, args[1], &with(not), left) && self.some_way(ar, args[2], &with(args[0]), left);
+            }
+            _ => {}
+        }
+        if *left == 0 {
+            return false;
+        }
+        *left -= 1;
+        let whole = ar.or(&with(goal));
+        if self.quick.proves(ar, whole) {
+            return true;
+        }
+        if ar.op(goal) != Op::Or {
+            return false;
+        }
+        let (ways, plain): (Vec<T>, Vec<T>) = args.into_iter().partition(|x| matches!(ar.op(*x), Op::And | Op::Ite));
+        let or = [or, &plain].concat();
+        ways.into_iter().any(|w| self.some_way(ar, w, &or, left))
+    }
     fn must_hold(&self, why: Why) -> bool {
-        why.is_contract() && !matches!(why, Why::Assert(e) if self.testable.contains(&e))
+        matches!(why, Why::Raw(_)) || why.is_contract() && !matches!(why, Why::Assert(e) if self.testable.contains(&e))
     }
     fn deny(&self, why: Why, facts: &mut [u8]) {
         match why {
@@ -487,31 +523,30 @@ fn strongest(ar: &Arena, facts: &[T]) -> Vec<T> {
 }
 
 pub fn parts(ar: &mut Arena, g: T) -> Vec<T> {
-    match ar.op(g) {
-        Op::And => {
-            let v = ar.args(g).to_vec();
-            v.into_iter().flat_map(|x| parts(ar, x)).collect()
+    fn split(ar: &mut Arena, g: T, out: &mut Vec<T>, left: &mut usize) {
+        if *left == 0 {
+            return;
         }
-        Op::Or => {
-            let v = ar.args(g).to_vec();
-            if let Some(i) = v.iter().position(|x| ar.op(*x) == Op::And) {
-                let inner = ar.args(v[i]).to_vec();
-                if inner.len() <= 6 {
-                    return inner
-                        .into_iter()
-                        .flat_map(|x| {
-                            let mut w = v.clone();
-                            w[i] = x;
-                            let y = ar.or(&w);
-                            parts(ar, y)
-                        })
-                        .collect();
+        let all = ar.args(g).to_vec();
+        match ar.op(g) {
+            Op::And => all.into_iter().for_each(|x| split(ar, x, out, left)),
+            Op::Or if let Some(i) = all.iter().position(|x| ar.op(*x) == Op::And && ar.args(*x).len() <= 6) => {
+                for x in ar.args(all[i]).to_vec() {
+                    let mut w = all.clone();
+                    w[i] = x;
+                    let y = ar.or(&w);
+                    split(ar, y, out, left);
                 }
             }
-            vec![g]
+            _ => {
+                *left -= 1;
+                out.push(g);
+            }
         }
-        _ => vec![g],
     }
+    let (mut out, mut left) = (vec![], MOST_PARTS);
+    split(ar, g, &mut out, &mut left);
+    if left == 0 { vec![g] } else { out }
 }
 
 fn unsettled(tree: &Tree, loops: &[Loop], join: u32) -> Option<usize> {

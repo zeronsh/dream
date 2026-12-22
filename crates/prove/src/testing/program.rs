@@ -12,13 +12,16 @@ pub fn root() -> PathBuf {
 }
 
 pub fn load(name: &str, text: &str, all: bool) -> (Program, SourceMap, Vec<Diag>) {
+    load_with(name, text, all, |_, text| text)
+}
+fn load_with(name: &str, text: &str, all: bool, change: impl Fn(&str, String) -> String) -> (Program, SourceMap, Vec<Diag>) {
     let mut sm = SourceMap::default();
     let mut std: Vec<PathBuf> = std::fs::read_dir(root().join("std")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
     std.sort();
     let mut ids = vec![sm.add(name, "main", text)];
     for p in std {
         let module = format!("std.{}", p.file_stem().unwrap().to_str().unwrap());
-        let text = std::fs::read_to_string(&p).unwrap();
+        let text = change(&module, std::fs::read_to_string(&p).unwrap());
         ids.push(sm.add(&p, module, text));
     }
     let mut diags = vec![];
@@ -132,6 +135,20 @@ fn show_std() {
 
 #[test]
 #[ignore]
+fn show_conditions() {
+    let (p, sm, diags) = load("empty", "fn main() {}", true);
+    assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
+    let only = std::env::var("PROVE_ONLY").unwrap_or_default();
+    let start = std::time::Instant::now();
+    let c = crate::conditions(&p, |d| p.path(d).contains(&only));
+    for a in &c.assumed {
+        println!("{}: {}", p.path(a.owner), a.what);
+    }
+    println!("stated {:?} proven {:?} assumed {} in {:?}", c.stated, c.proven, c.assumed.len(), start.elapsed());
+}
+
+#[test]
+#[ignore]
 fn show_file() {
     let f = std::env::var("PROVE_FILE").unwrap();
     let (got, full) = run(&f, &std::fs::read_to_string(&f).unwrap());
@@ -170,7 +187,8 @@ fn slowest() {
 fn std_is_proven_up_to_its_ledger() {
     let (mut p, sm, diags) = load("empty", "fn main() {}", true);
     assert!(diags.is_empty(), "{} errors in std", diags.len());
-    let (mut diags, assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, None);
+    let (mut diags, mut assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, None);
+    assumptions.extend(crate::conditions(&p, |_| true).assumed);
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/dream.assume");
     let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()) };
     let before = ledger.render();
@@ -181,6 +199,63 @@ fn std_is_proven_up_to_its_ledger() {
     } else {
         assert_eq!(before, ledger.render(), "std has fewer assumptions than its ledger records");
     }
+}
+
+const MISTAKES: [(&str, &str, &str); 27] = [
+    ("std.vec", "self.ptr.add(n).store(move value)", "self.ptr.add(n + 1).store(move value)"),
+    ("std.vec", "if n == self.cap { self.grow_for(1) }", ""),
+    ("std.vec", "p.add(1).move_from(p, self.len -% index)", "p.add(1).move_from(p, self.len -% index +% 1)"),
+    ("std.vec", "p.move_from(p.add(1), self.len -% index)", "p.move_from(p.add(1), self.len +% 1 -% index)"),
+    ("std.vec", "self.len = kept +% (n -% seen)", "self.len = kept +% (n -% seen) +% 1"),
+    ("std.vec", "p.add(kept).move_from(p.add(seen), n -% seen)", "p.add(seen).move_from(p.add(kept), n -% seen)"),
+    ("std.vec", "p.add(kept).move_from(p.add(seen), 1)", "p.add(kept).move_from(p.add(seen), 2)"),
+    ("std.vec", "kept +%= stays as usize", "kept +%= 1 + stays as usize"),
+    ("std.vec", "self.cap = cap\n", "self.cap = cap + 1\n"),
+    ("std.vec", "Alloc.alloc(cap * size, align_of<T>())", "Alloc.alloc(cap, align_of<T>())"),
+    ("std.vec", "Alloc.alloc(cap * size, align_of<T>())", "Alloc.alloc(cap * size, 1)"),
+    ("std.vec", "for i in self.len..len", "for i in self.len + 1..len"),
+    ("std.vec", "yield p.add(i).load()", "yield p.add(i + 1).load()"),
+    ("std.slice", "v.ptr.copy_from(slice_ptr(self), self.len)", "v.ptr.copy_from(slice_ptr(self), self.len + 1)"),
+    ("std.slice", "mut_slice_from_raw(p.add(index), self.len - index)", "mut_slice_from_raw(p.add(index), self.len)"),
+    ("std.slice", "p.add(to).move_from(p.add(from), count)", "p.add(to + 1).move_from(p.add(from), count)"),
+    ("std.string", "p.add(text.len).move_from(p, self.bytes.len - at)", "p.add(text.len + 1).move_from(p, self.bytes.len - at)"),
+    ("std.string", "p.add(from).move_from(p.add(to), self.bytes.len - to)", "p.add(from).move_from(p.add(to), self.bytes.len - from)"),
+    ("std.str", "var hits = simd_mask(simd_load<u8, 32>(p.add(i)", "var hits = simd_mask(simd_load<u8, 32>(p.add(i + 1)"),
+    ("std.str", "simd_load<u8, 32>(p.add(i - 3))", "simd_load<u8, 32>(p.add(i -% 4))"),
+    ("std.collections", "(self.head +% index) & self.mask", "(self.head +% index)"),
+    ("std.collections", "if self.len == self.cap { self.grow() }", ""),
+    ("std.collections", "self.cap = cap\n        self.mask = cap - 1", "self.cap = cap\n        self.mask = cap"),
+    ("std.collections", "Alloc.free(self.ptr.cast<u8>(), self.cap * size_of<T>(), align_of<T>())", "Alloc.free(self.ptr.cast<u8>(), self.mask * size_of<T>(), align_of<T>())"),
+    ("std.map", "at = (at +% stride) & self.mask", "at = at +% stride"),
+    ("std.map", "((at -% GROUP) & self.mask) +% GROUP).store(tag)", "(at & self.mask) +% GROUP +% 1).store(tag)"),
+    ("std.map", "ptr_set(self.control(), EMPTY, self.mask + 1 + GROUP)", "ptr_set(self.control(), EMPTY, self.mask + 2 + GROUP)"),
+];
+
+#[test]
+fn a_mistake_in_std_leaves_a_condition_open() {
+    let open = |module: &str, change: &dyn Fn(String) -> String| {
+        let (mut p, sm, diags) = load_with("empty", "fn main() {}", true, |m, text| if m == module { change(text) } else { text });
+        assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
+        let mut open: Vec<String> = crate::conditions(&p, |d| p.path(d).starts_with(module)).assumed.iter().map(|a| format!("{}: {}", p.path(a.owner), a.what)).collect();
+        let (diags, ..) = prove_all(&mut p, Options { optimize: true, ..Options::default() }, None);
+        open.extend(diags.iter().map(|d| d.msg.to_string()));
+        open.sort();
+        open
+    };
+    let mut modules: Vec<&str> = MISTAKES.iter().map(|m| m.0).collect();
+    modules.dedup();
+    let known: std::collections::HashMap<&str, Vec<String>> = dream_base::par::par_map(modules.len(), 1, |i| (modules[i], open(modules[i], &|text| text))).into_iter().collect();
+    let unseen = dream_base::par::par_map(MISTAKES.len(), 1, |i| {
+        let (module, right, wrong) = MISTAKES[i];
+        let before = &known[module];
+        let after = open(module, &|text| {
+            assert!(text.contains(right), "{module} no longer contains `{right}`");
+            text.replacen(right, wrong, 1)
+        });
+        (after.iter().filter(|x| !before.contains(x)).count() == 0 && after.len() <= before.len()).then(|| format!("{module}: `{wrong}` instead of `{right}`"))
+    });
+    let unseen: Vec<String> = unseen.into_iter().flatten().collect();
+    assert!(unseen.is_empty(), "no condition fails with\n{}", unseen.join("\n"));
 }
 
 #[test]

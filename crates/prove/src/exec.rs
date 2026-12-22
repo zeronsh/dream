@@ -1,5 +1,6 @@
 use crate::ctx::*;
 use crate::infer::growth;
+use crate::memory::Asker;
 use crate::ops::{Frame, Need, Ops, Place, Proj};
 use crate::shared::Source;
 use crate::term::{Arena, INF, K, Op, Sort, T};
@@ -28,6 +29,7 @@ struct Failing {
 }
 #[derive(Clone)]
 struct Deferred {
+    does: ExprId,
     changes: Vec<(LocalId, Change)>,
     relies_on: Vec<LocalId>,
     at: Span,
@@ -82,6 +84,7 @@ pub struct Exec<'a, 'p> {
     guarded: bool,
     runs_with: ExprId,
     items: FxHashMap<T, Items>,
+    pub asked: Vec<crate::memory::Asked>,
 }
 
 pub fn bit(n: Need) -> u8 {
@@ -109,8 +112,8 @@ impl<'a, 'p> Exec<'a, 'p> {
     pub fn new(o: &'a mut Ops<'p>, fr: Frame<'p>) -> Exec<'a, 'p> {
         let mut tree = Tree::default();
         tree.clear();
-        let guarded = o.sh.any_invariant;
-        Exec {
+        let guarded = o.sh.any_invariant || o.memory.on;
+        let mut x = Exec {
             o,
             fr,
             tree,
@@ -132,7 +135,10 @@ impl<'a, 'p> Exec<'a, 'p> {
             guarded,
             runs_with: ExprId::NONE,
             items: FxHashMap::default(),
-        }
+            asked: vec![],
+        };
+        x.starts_with_memory();
+        x
     }
 
     pub fn run(&mut self) {
@@ -173,6 +179,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
             }
         }
+        self.starts_with_what_is_stated(&args);
         self.fr.log.clear();
         let v = self.ex(b.value.0);
         if !self.dead {
@@ -279,6 +286,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             let (l, v) = self.fr.log.pop().unwrap();
             self.fr.env[l.0 as usize] = v;
         }
+        self.sync_memory();
         delta
     }
     fn branch(&mut self, base: u32, cond: T, exits: &mut Vec<Exit>, f: impl FnOnce(&mut Self) -> T) {
@@ -305,6 +313,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             for (l, v) in last.delta {
                 self.fr.set(l, v);
             }
+            self.sync_memory();
             return last.value;
         }
         let plain = last.plain && exits.iter().all(|e| e.plain);
@@ -336,6 +345,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         self.at = if plain { base } else { last.at };
+        self.sync_memory();
         last.value
     }
     fn unreachable(&mut self, e: ExprId) {
@@ -390,7 +400,10 @@ impl<'a, 'p> Exec<'a, 'p> {
         s
     }
 
-    fn trust(&mut self, v: T, t: Ty) {
+    pub fn trust(&mut self, v: T, t: Ty) {
+        if self.o.memory.on {
+            self.trust_pointers(v, t);
+        }
         if self.guarded && self.o.carries(t) {
             let f = self.o.valid(v, t);
             self.assume(f);
@@ -401,12 +414,15 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     pub fn trust_local(&mut self, l: LocalId) {
         let t = self.fr.local_ty(l);
-        if self.guarded && self.o.carries(t) {
+        if self.guarded && (self.o.memory.on || self.o.carries(t)) {
             let v = self.o.local(&self.fr, l);
             self.trust(v, t);
         }
     }
-    fn owe(&mut self, v: T, t: Ty, at: Span, when: When, path: Symbol) {
+    pub fn owe(&mut self, v: T, t: Ty, at: Span, when: When, path: Symbol) {
+        if self.o.memory.on {
+            self.owe_pointers(v, t, at, when);
+        }
         if !self.guarded || !self.o.carries(t) {
             return;
         }
@@ -419,7 +435,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn owe_local(&mut self, l: LocalId, at: Span, when: When) {
         let t = self.fr.local_ty(l);
-        if self.guarded && self.o.carries(t) {
+        if self.guarded && (self.o.memory.on || self.o.carries(t)) {
             let v = self.o.local(&self.fr, l);
             self.owe(v, t, at, when, self.fr.body.locals[l].name);
         }
@@ -542,8 +558,10 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         let at = std::mem::replace(&mut self.at, failing.at);
         let env = std::mem::replace(&mut self.fr.env, failing.env);
+        self.sync_memory();
         self.fail_out();
         self.fr.env = env;
+        self.sync_memory();
         self.at = at;
     }
 
@@ -594,6 +612,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.oblige_clause(v, Why::Ensures { at: span, clause: s.body.exprs[*c].span, promised: s.def }, &from, *c, Named::Alike);
             }
         }
+        self.owes_what_is_stated(&args, value, self.leaving);
         if b.result_local.0.is_some() {
             self.fr.env[b.result_local.0.0 as usize] = T::NONE;
         }
@@ -847,6 +866,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                 if self.guarded {
                     let mut own = vec![];
                     self.o.own_parts(r, self.o.bare(ty), sym::EMPTY, &mut own);
+                    if self.o.memory.on {
+                        self.owe_pointers(r, ty, x.span, When::Built);
+                    }
                     for p in &own {
                         self.owes(p.goal, Why::Valid { at: x.span, clause: p.clause, of: p.of, path: p.path, when: When::Built }, |_| p.from.clone());
                     }
@@ -886,8 +908,13 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.o.fresh(ty, sym::EMPTY)
             }
             ExprKind::Call { callee, args, fails } => self.call(e, callee, &b.args[args], fails, ty),
-            ExprKind::Intrinsic { op, targs, .. } => {
+            ExprKind::Intrinsic { op, targs, args } => {
                 let Some(v) = self.values(e) else { return JUNK };
+                if self.o.memory.on
+                    && let Some(r) = self.raw_operation(op, targs, &v, ty, &b.expr_lists[args], x.span)
+                {
+                    return r;
+                }
                 self.intrinsic(op, targs, &v, ty)
             }
             ExprKind::Block { stmts, tail } => {
@@ -1298,6 +1325,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
                 self.flush();
             }
+            StmtKind::Defer(e) if self.o.memory.on => self.deferred.push(Deferred { does: e, changes: vec![], relies_on: vec![], at: s.span }),
             StmtKind::Defer(e) => {
                 let changed = Changes::within(b, e);
                 let (base, mark) = (self.at, self.fr.log.len());
@@ -1318,7 +1346,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.dead = false;
                 self.undo(mark);
                 self.at = base;
-                self.deferred.push(Deferred { changes: changed, relies_on, at: s.span });
+                self.deferred.push(Deferred { does: e, changes: changed, relies_on, at: s.span });
             }
             StmtKind::Assert { cond, by } => {
                 let split = by.is_some() && self.o.speaks_of(self.fr.body, cond, by);
@@ -1349,7 +1377,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             StmtKind::Assume(c) => {
                 self.fr.math = true;
-                let v = self.o.eval(&mut self.fr, c);
+                let v = self.supposing(|x| x.o.eval(&mut x.fr, c));
                 self.assumptions.push(Assumption { span: s.span, owner: self.fr.def, what: Symbol::intern(&crate::words::Words { p: self.o.sh.p, b, names: &Default::default() }.whole(c)) });
                 self.assume(v);
             }
@@ -1493,6 +1521,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.havoc(l, c);
             self.trust_local(l);
         }
+        self.memory_elsewhere();
         for p in &cl.params {
             let v = self.o.fresh(self.fr.local_ty(p.local), self.fr.body.locals[p.local].name);
             self.fr.set(p.local, v);
@@ -1607,6 +1636,17 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         let old = vals.clone();
+        let stated = if self.o.memory.on { target.map_or(vec![], |(d, a)| self.o.sh.raw_contracts(d, a)) } else { vec![] };
+        if self.o.memory.on {
+            let given: Vec<ExprId> = args.iter().map(|a| a.value).collect();
+            for s in &stated {
+                if s.requires {
+                    self.asks_before(Asker::Contract, s, &vals, &given, span);
+                }
+            }
+            let given: Vec<(T, Ty, Mode)> = args.iter().zip(&vals).map(|(a, v)| (*v, self.fr.ty(a.value), a.mode)).collect();
+            self.memory_after(target.map(|t| t.0), &given);
+        }
         let model = target.and_then(|(d, a)| self.model(d, a, &vals));
         for (i, pl, t) in &outs {
             let n = match model.as_ref().and_then(|m| m.0) {
@@ -1631,10 +1671,12 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         let result = match (model.and_then(|m| m.1), target) {
             (Some(v), _) => v,
+            (_, Some((def, targs))) if self.o.memory.on && let Some(v) = self.o.follow(def, targs, &vals, 4) => v,
             (_, Some((def, targs))) if outs.is_empty() && !self.o.raw => self.result(callee, def, targs, &vals, ty),
             _ => self.o.fresh(ty, sym::EMPTY),
         };
         self.flush();
+        self.told_after(&stated, &vals, result);
         self.trust(result, ty);
         if let Some((def, targs)) = target
             && self.trusted(def, targs)
@@ -1889,7 +1931,10 @@ impl<'a, 'p> Exec<'a, 'p> {
 
     fn exit(&mut self, cells: &[Cell], value: T) -> Exit {
         let cond = self.o.ar.sym(K::BOOL, sym::EMPTY);
-        let delta = cells.iter().map(|c| (c.local, self.fr.env[c.local.0 as usize])).collect();
+        let mut delta: Vec<(LocalId, T)> = cells.iter().map(|c| (c.local, self.fr.env[c.local.0 as usize])).collect();
+        if self.o.memory.on {
+            delta.push((self.memory_slot(), self.o.memory.now));
+        }
         Exit { cond, at: self.at, delta, value, plain: false }
     }
     fn cell(&mut self, c: Cell) -> T {
@@ -1904,7 +1949,11 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.fr.math = true;
         for c in list {
             let v = self.o.eval(&mut self.fr, *c);
-            self.oblige_own(v, why(self.fr.body.exprs[*c].span), *c);
+            let at = self.fr.body.exprs[*c].span;
+            if self.asks_in_a_loop(v, *c, at) {
+                continue;
+            }
+            self.oblige_own(v, why(at), *c);
         }
     }
     fn bind_counter(&mut self, index: Option<(PatId, T)>) {
@@ -1915,6 +1964,14 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn run_deferred(&mut self, depth: usize) {
         for k in (depth..self.deferred.len()).rev() {
             let d = self.deferred[k].clone();
+            if self.o.memory.on {
+                let later = self.deferred.split_off(k);
+                let was = std::mem::take(&mut self.dead);
+                self.ex(d.does);
+                self.dead = was;
+                self.deferred.extend(later);
+                continue;
+            }
             for l in &d.relies_on {
                 self.owe_local(*l, d.at, When::Deferred);
             }
@@ -1949,6 +2006,11 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.oblige(goal, Why::Decreases(span));
         }
         let cells = self.targets[i].cells.clone();
+        if self.o.memory.on {
+            for c in &cells {
+                self.owe_local(c.local, self.fr.body.exprs[self.fr.body.value.0].span, When::Passed);
+            }
+        }
         let mut vals: Vec<T> = cells.iter().map(|c| self.cell(*c)).collect();
         vals.extend(next);
         let at = self.at;
@@ -2063,6 +2125,11 @@ impl<'a, 'p> Exec<'a, 'p> {
             cells.push((Cell { local: l, proj }, c, t));
         }
         let index = self.loops.len();
+        if self.o.memory.on {
+            for (cell, ..) in &cells {
+                self.owe_local(cell.local, self.fr.body.exprs[e].span, When::Passed);
+            }
+        }
         let before = self.at;
         let entry: Vec<T> = cells.iter().map(|c| self.cell(c.0)).collect();
         self.at = self.tree.push(self.at, NodeKind::Head(index as u32));
@@ -2086,6 +2153,12 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.assume(below);
         }
         self.flush();
+        if self.o.memory.on {
+            self.memory_in_a_loop(e);
+            for (cell, ..) in &cells {
+                self.trust_local(cell.local);
+            }
+        }
         let mut leaves = vec![];
         for ((_, c, t), h) in cells.iter().zip(&heads) {
             let t = match *c {
@@ -2115,7 +2188,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.bind_counter(named);
         self.fr.math = true;
         for c in &spec.2 {
-            let v = self.o.eval(&mut self.fr, *c);
+            let v = self.supposing(|x| x.o.eval(&mut x.fr, *c));
             self.assume(v);
         }
         let measure: Vec<T> = spec.3.iter().map(|d| self.o.eval(&mut self.fr, *d)).collect();

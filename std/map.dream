@@ -5,6 +5,7 @@ use std.intrinsics.{
     align_of, ctz, likely, ptr_set, simd_eq, simd_load, simd_mask, simd_splat, size_of, slice_ptr
 }
 use std.mem.{dangling, replace}
+use std.memory.{inside, ready}
 use std.option.Option
 use std.traits.{Clone, Default, Eq, max}
 use std.vec.Vec
@@ -27,17 +28,24 @@ pub struct Map<K, V> {
     mask: usize
     len: usize
     left: usize
+    invariant ready(tags.cast<u8>(), mask + GROUP) && (mask == 0 implies left == 0)
+    invariant mask != 0 implies inside(tags.cast<u8>(), mask + 1 + GROUP)
+    invariant mask != 0 implies inside(slots, mask + 1)
 }
 
 const NO_CONTROL: [u8; 16] = [0xff; 16]
 
 @inline
-fn matches(at: ptr<u8>, byte: u8) -> u32 {
+fn matches(at: ptr<u8>, byte: u8) -> u32
+    requires ready(at, GROUP)
+{
     simd_mask(simd_eq(simd_load<u8, 16>(at), simd_splat<u8, 16>(byte)))
 }
 
 @inline
-fn vacancies(at: ptr<u8>) -> u32 {
+fn vacancies(at: ptr<u8>) -> u32
+    requires ready(at, GROUP)
+{
     simd_mask(simd_load<u8, 16>(at))
 }
 
@@ -78,6 +86,8 @@ impl<K, V> Map<K, V> {
     }
     fn allocate(mut self, count: usize)
         needs Alloc
+        requires count > 1
+        ensures self.mask == count - 1
     {
         let bytes = count * size_of<Slot<K, V>>()
         let align = max(align_of<Slot<K, V>>(), 16)
@@ -101,15 +111,23 @@ impl<K, V> Map<K, V> {
         }
     }
     @inline
-    fn mark(mut self, at: usize, tag: u8) {
+    fn mark(mut self, at: usize, tag: u8)
+        requires at <= self.mask
+        requires inside(self.control(), self.mask + 1 + GROUP)
+        ensures self.mask == old(self.mask)
+    {
         self.control().add(at).store(tag)
         self.control().add(((at -% GROUP) & self.mask) +% GROUP).store(tag)
     }
     @inline
-    fn vacancy(self, hash: u64) -> usize {
+    fn vacancy(self, hash: u64) -> usize
+        ensures result <= self.mask
+    {
         var at = hash as usize & self.mask
         var stride = 0usize
-        loop {
+        loop
+            invariant at <= self.mask
+        {
             let found = vacancies(self.control().add(at))
             if found != 0 { return (at +% ctz(found) as usize) & self.mask }
             stride +%= GROUP
@@ -117,7 +135,10 @@ impl<K, V> Map<K, V> {
         }
     }
     @inline
-    fn slot_view(self, at: usize) -> view Slot<K, V> {
+    fn slot_view(self, at: usize) -> view Slot<K, V>
+        requires inside(self.slots, at)
+        requires ready(self.slots.add(at), 1)
+    {
         self.slots.add(at).peek()
     }
     fn occupied(self) -> Iter<usize> {
@@ -165,7 +186,11 @@ impl<K, V> Map<K, V> {
         }
     }
     @inline
-    fn erase(mut self, at: usize) {
+    fn erase(mut self, at: usize)
+        requires at <= self.mask
+        requires inside(self.control(), self.mask + 1 + GROUP)
+        ensures self.mask == old(self.mask)
+    {
         let before = matches(self.control().add((at -% GROUP) & self.mask), EMPTY)
         let after = matches(self.control().add(at), EMPTY)
         let run = (before << 16).leading_zeros() + (after | 0x10000).trailing_zeros()
@@ -191,11 +216,17 @@ impl<K, V> Map<K, V> {
 
 impl<K: Hash + Eq, V> Map<K, V> {
     @inline
-    fn find(self, key: view K, hash: u64) -> Option<usize> {
+    fn find(self, key: view K, hash: u64) -> Option<usize>
+        ensures result is Some(i) implies i <= self.mask
+        ensures result is Some(i) implies inside(self.slots, i) && ready(self.slots.add(i), 1)
+        ensures result is Some(_) implies inside(self.control(), self.mask + 1 + GROUP)
+    {
         let tag = tag_of(hash)
         var at = hash as usize & self.mask
         var stride = 0usize
-        loop {
+        loop
+            invariant at <= self.mask
+        {
             let group = self.control().add(at)
             var found = matches(group, tag)
             while found != 0 {
@@ -211,6 +242,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
     @noinline
     fn rebuild(mut self)
         needs Alloc
+        ensures self.mask != 0
     {
         let count = if self.mask == 0 {
             SMALLEST
@@ -236,6 +268,8 @@ impl<K: Hash + Eq, V> Map<K, V> {
     @inline
     fn place(mut self, hash: u64, move key: K, move value: V) -> usize
         needs Alloc
+        ensures result <= self.mask
+        ensures ready(self.slots.add(result), 1)
     {
         if self.left == 0 { self.rebuild() }
         let at = self.vacancy(hash)
@@ -299,6 +333,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
     @noinline
     fn grow_to(mut self, count: usize)
         needs Alloc
+        requires count > 1
     {
         var next: Map<K, V> = Map.new()
         next.allocate(count)

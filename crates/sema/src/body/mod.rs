@@ -60,6 +60,8 @@ fn exact_body(w: &mut Body) -> Box<Body> {
     out.params = std::mem::take(&mut w.params);
     out.requires = std::mem::take(&mut w.requires);
     out.ensures = std::mem::take(&mut w.ensures);
+    out.raw_requires = std::mem::take(&mut w.raw_requires);
+    out.raw_ensures = std::mem::take(&mut w.raw_ensures);
     out
 }
 
@@ -311,7 +313,7 @@ impl<'a> Fcx<'a> {
         let mark = self.undo.len();
         for &r in &self.ast.expr_lists[d.requires] {
             let c = self.contract(r);
-            self.body.requires.push(c);
+            if sig.intrinsic.is_some() || self.speaks_of_memory(c) { self.body.raw_requires.push(c) } else { self.body.requires.push(c) }
             self.unbind(mark);
         }
         if !d.ensures.is_empty() {
@@ -322,7 +324,7 @@ impl<'a> Fcx<'a> {
             for &r in &self.ast.expr_lists[d.ensures] {
                 self.bind(sym::RESULT, l);
                 let c = self.contract(r);
-                self.body.ensures.push(c);
+                if sig.intrinsic.is_some() || self.speaks_of_memory(c) { self.body.raw_ensures.push(c) } else { self.body.ensures.push(c) }
                 self.unbind(mark);
             }
             self.old_ok = false;
@@ -360,7 +362,7 @@ impl<'a> Fcx<'a> {
         let mark = self.undo.len();
         for &e in &self.ast.expr_lists[invariants] {
             let c = self.contract(e);
-            self.body.requires.push(c);
+            if self.speaks_of_memory(c) { self.body.raw_requires.push(c) } else { self.body.requires.push(c) }
             self.unbind(mark);
         }
         self.finish();
@@ -458,6 +460,13 @@ impl<'a> Fcx<'a> {
         self.close(refs, keep)
     }
 
+    fn speaks_of_memory(&self, e: ExprId) -> bool {
+        match self.body.exprs[e].kind {
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.cx.p.states_of_memory(def),
+            ExprKind::Logic(_, x, y) => self.speaks_of_memory(x) || self.speaks_of_memory(y),
+            _ => false,
+        }
+    }
     fn contract(&mut self, e: ast::ExprId) -> ExprId {
         self.in_spec(false, |f| f.cond(e))
     }

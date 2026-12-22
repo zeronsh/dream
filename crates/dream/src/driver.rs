@@ -277,7 +277,8 @@ pub fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dr
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
-    let diags = ledger.update(program, assumptions, o.accept_assume);
+    let raw = if of_std { dream_prove::conditions(program, |_| true).assumed } else { vec![] };
+    let diags = ledger.update(program, &[assumptions, &raw].concat(), o.accept_assume);
     let new = ledger.render();
     if diags.is_empty() && new != text {
         let written = if new.is_empty() { std::fs::remove_file(path) } else { std::fs::write(path, new) };

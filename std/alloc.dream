@@ -1,5 +1,6 @@
 use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, ptr_set, slice_ptr, thread_ptr}
 use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
+use std.memory.{carried, inside, owned}
 use std.rt.panic
 use std.traits.{Release, max, min}
 use std.vec.Vec
@@ -8,8 +9,15 @@ use std.vec.Vec
 @sealed
 pub service Alloc {
     fn alloc(size: usize, align: usize) -> ptr<u8>
+        ensures owned(result, size)
+        ensures inside(result, size) && result.address() % align == 0
     fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
+        requires owned(p, old)
+        ensures owned(result, new)
+        ensures inside(result, new) && result.address() % align == 0
+        ensures carried(result, p, old)
     fn free(p: ptr<u8>, size: usize, align: usize)
+        requires owned(p, size)
 }
 
 const CHUNK_HEADER: usize = 64

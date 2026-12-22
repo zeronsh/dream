@@ -56,6 +56,7 @@ pub struct Shared<'p> {
     pub ids: Ids,
     infos: Slots<(FnInfo, Reads)>,
     demands: Slots<bool>,
+    pub conditions: OnceLock<FxHashMap<(Intrinsic, bool), DefId>>,
     shared: Mutex<FxHashMap<Ty, bool>>,
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
@@ -112,8 +113,8 @@ impl<'p> Shared<'p> {
             permutation: id(sym::PERMUTATION),
             identical: id(Symbol::intern("identical")),
         };
-        let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some());
-        Shared { p, any_invariant, any_ghost: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
+        let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty())));
+        Shared { p, any_invariant, any_ghost: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
     }
     pub fn any_ghost(&self) -> bool {
         let ghost = self.ids.ghost;

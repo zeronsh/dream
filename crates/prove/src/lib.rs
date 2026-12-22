@@ -5,6 +5,7 @@ mod exec;
 mod infer;
 mod keys;
 mod law;
+mod memory;
 pub mod ledger;
 mod locate;
 mod ops;
@@ -27,10 +28,11 @@ use ctx::Why;
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
-use dream_base::{Diag, FxHashSet, par::par_map};
+use dream_base::{Diag, FxHashMap, FxHashSet, par::par_map};
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
 use exec::Exec;
+use memory::Asked;
 use ops::{Frame, Ops};
 pub use shared::{FnInfo, Shared};
 
@@ -189,6 +191,71 @@ impl<'p> Prover<'p> {
         out.stats = self.engine.stats;
         out
     }
+}
+
+#[derive(Debug, Default)]
+pub struct Conditions {
+    pub stated: [usize; 3],
+    pub proven: [usize; 3],
+    pub assumed: Vec<Assumption>,
+}
+
+impl<'p> Prover<'p> {
+    fn conditions(&mut self, def: DefId, body: &'p Body, out: &mut Conditions) {
+        let sh = self.ops.sh;
+        self.ops.reset(bounds_of(sh.p, def), true);
+        self.ops.memory.on = true;
+        self.engine.reset();
+        let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
+        x.run();
+        let Exec { tree, mut loops, mut obligations, asked, .. } = x;
+        obligations.iter_mut().filter(|o| !matches!(o.why, Why::Raw(_))).for_each(|o| o.goal = term::Arena::TRUE);
+        let mut facts = vec![0; body.exprs.len()];
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &[], &mut facts);
+        let mut open = vec![false; asked.len()];
+        for f in failures {
+            if let Why::Raw(i) = f.obligation.why {
+                open[i as usize] = true;
+            }
+        }
+        let mut sites: FxHashMap<_, usize> = FxHashMap::default();
+        let mut all: Vec<(&Asked, bool)> = vec![];
+        for (a, open) in asked.iter().zip(open) {
+            let at = *sites.entry((a.by, a.span, &a.what)).or_insert(all.len());
+            match all.get_mut(at) {
+                Some(x) => x.1 |= open,
+                None => all.push((a, open)),
+            }
+        }
+        for (a, open) in all {
+            out.stated[a.by as usize] += 1;
+            out.proven[a.by as usize] += !open as usize;
+            if open {
+                out.assumed.push(Assumption { span: a.span, owner: def, what: dream_base::Symbol::intern(&a.what) });
+            }
+        }
+    }
+}
+
+pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
+    let sh = Shared::new(p);
+    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.as_ref().is_some_and(|b| b.value.0.is_some())).map(|b| b.0).filter(|d| of(*d)).collect();
+    let normal = |d: &DefId| p.fns.get(d).is_none_or(|s| s.flavor == FnFlavor::Normal) && matches!(p.defs[*d].kind, DefKind::Fn);
+    let work: Vec<DefId> = work.into_iter().filter(normal).filter(|d| sh.touches_memory(p.body(*d).unwrap())).collect();
+    let parts = par_map(work.len(), 1, |i| {
+        let mut prover = Prover::new(&sh, Options { optimize: true, ..Options::default() });
+        let mut out = Conditions::default();
+        prover.conditions(work[i], p.body(work[i]).unwrap(), &mut out);
+        out
+    });
+    parts.into_iter().fold(Conditions::default(), |mut all, x| {
+        for k in 0..3 {
+            all.stated[k] += x.stated[k];
+            all.proven[k] += x.proven[k];
+        }
+        all.assumed.extend(x.assumed);
+        all
+    })
 }
 
 pub fn prove(p: &Program, def: DefId, options: Options) -> Proof {

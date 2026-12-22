@@ -98,7 +98,7 @@ impl Printer<'_> {
             let _ = write!(self.o, ": {}", p.ty_str(*t));
         }
         self.depth = 1;
-        for (w, l) in [("requires", &b.requires), ("ensures", &b.ensures)] {
+        for (w, l) in [("requires", &b.requires), ("requires", &b.raw_requires), ("ensures", &b.ensures), ("ensures", &b.raw_ensures)] {
             for e in l {
                 self.line();
                 self.o += w;

@@ -101,6 +101,7 @@ pub struct Ops<'p> {
     pub ghost_calls: bool,
     pub watch: Option<Watch>,
     pub family: Vec<DefId>,
+    pub memory: crate::memory::Memory,
 }
 
 #[derive(Default)]
@@ -144,6 +145,7 @@ impl<'p> Ops<'p> {
             ghost_calls: false,
             watch: None,
             family: vec![],
+            memory: Default::default(),
         }
     }
     pub fn reset(&mut self, bounds: Vec<Bound>, raw: bool) {
@@ -163,6 +165,7 @@ impl<'p> Ops<'p> {
         self.raw = raw;
         self.proving = None;
         self.family.clear();
+        self.memory = Default::default();
     }
 
     pub fn bare(&self, mut t: Ty) -> Ty {
@@ -955,6 +958,9 @@ impl<'p> Ops<'p> {
         }
         if self.sh.info(def).varies {
             return self.fresh(ret, sym::EMPTY);
+        }
+        if sig.flavor == FnFlavor::Ghost && !sig.has_body && p.states_of_memory(def) {
+            return self.state(def, targs, args);
         }
         let ids = &self.sh.ids;
         if def == ids.identical {

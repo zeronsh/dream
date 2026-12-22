@@ -23,7 +23,7 @@ pub fn verify(p: &Program) -> Vec<(Span, String)> {
         };
         let mut v = Verifier { p, b, generics, out: &mut out, seen: vec![false; b.exprs.len()] };
         v.locals();
-        for &e in b.requires.iter().chain(&b.ensures).chain([&b.value.0]) {
+        for &e in b.requires.iter().chain(&b.ensures).chain(&b.raw_requires).chain(&b.raw_ensures).chain([&b.value.0]) {
             if e.is_some() {
                 v.expr(e);
             }

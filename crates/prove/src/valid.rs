@@ -19,7 +19,7 @@ impl Shared<'_> {
         if !self.any_invariant {
             return None;
         }
-        self.p.adts.get(&d)?.invariant
+        self.p.adts.get(&d)?.invariant.filter(|i| self.p.contract(*i).is_none_or(|b| !b.requires.is_empty()))
     }
     pub fn may_carry(&self, types: impl Iterator<Item = Ty>) -> bool {
         self.any_invariant && {

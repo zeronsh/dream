@@ -233,6 +233,7 @@ pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, b
     let def = scene.own.def;
     let name = |d: DefId| p.defs[d].name;
     let mut d = match f.obligation.why {
+        Why::Raw(_) => unreachable!("conditions of raw operations go to the ledger"),
         Why::Requires { call, callee, .. } => Diag::error("E0700", call, format!("cannot prove what `{}` requires", name(callee))),
         Why::Ensures { at, clause, promised } => {
             let d = Diag::error("E0701", clause, "cannot prove this `ensures`").label(at, "of the value returned here");

@@ -2,6 +2,7 @@ use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{align_of, size_of, slice_from_raw}
 use std.mem.{dangling, replace}
+use std.memory.{inside, owned, ready}
 use std.option.Option
 use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
 use std.vec.Vec
@@ -13,6 +14,8 @@ pub struct Deque<T> {
     head: usize
     len: usize
     cap: usize
+    invariant owned(ptr, cap)
+    invariant inside(ptr, cap) && len <= cap && (cap == 0 || head < cap && mask == cap - 1)
 }
 
 impl<T> Deque<T> {
@@ -26,6 +29,8 @@ impl<T> Deque<T> {
     @noinline
     fn grow(mut self)
         needs Alloc
+        requires self.len == self.cap
+        ensures self.len == old(self.len) && self.len < self.cap
     {
         let cap = if self.cap == 0 { 8 } else { self.cap * 2 }
         let p = Alloc.alloc(cap * size_of<T>(), align_of<T>()).cast<T>()
