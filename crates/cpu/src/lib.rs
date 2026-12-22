@@ -117,6 +117,7 @@ pub struct Cpu {
     pub store_forward: [u32; 2],
     pub l1_kib: u32,
     pub l2_kib: u32,
+    vector: u32,
     pub rmw_slots: u32,
     pub align_loop: u32,
     pub loop_ops: u32,
@@ -197,6 +198,9 @@ impl Cpu {
         Ok(if cpu.features.minus(have).is_empty() { cpu } else { base })
     }
 
+    pub fn vector_bytes(&self) -> u32 {
+        self.vector
+    }
     pub fn cost(&self, k: Kind, w: Width) -> Cost {
         let row = &self.costs[k as usize];
         row[w as usize].unwrap_or_else(|| panic!("{} has no {k:?} for {w:?}", self.name))

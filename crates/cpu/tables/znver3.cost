@@ -1,6 +1,7 @@
 name znver3
 features v3 adx aes pclmul sha vaes vpclmul
 fuses cmp test add sub and or xor
+vector_bytes 32
 rmw_slots 1
 align_loop 32
 loop_ops 64

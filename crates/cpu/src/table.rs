@@ -37,6 +37,7 @@ pub fn parse(text: &str) -> Result<Cpu, String> {
             "load_vector" => cpu.load_vector = list()?.try_into().map_err(|_| wrong())?,
             "store_forward" => cpu.store_forward = list()?.try_into().map_err(|_| wrong())?,
             "cache" => [cpu.l1_kib, cpu.l2_kib] = list()?.try_into().map_err(|_| wrong())?,
+            "vector_bytes" => cpu.vector = number()?,
             "rmw_slots" => cpu.rmw_slots = number()?,
             "align_loop" => cpu.align_loop = number()?,
             "loop_ops" => cpu.loop_ops = number()?,

@@ -1,6 +1,7 @@
 name sapphirerapids
 features v4 adx aes pclmul sha vaes vpclmul gfni ifma vbmi vbmi2 vnni bitalg vpopcntdq bf16 fp16 avxvnni
 fuses cmp test add sub and
+vector_bytes 64
 rmw_slots 2
 align_loop 64
 loop_ops 64

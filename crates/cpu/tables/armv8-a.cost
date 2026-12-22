@@ -1,6 +1,7 @@
 name armv8-a
 arch a64
 features none
+vector_bytes 16
 fuses cmp test sub and add
 rmw_slots 1
 align_loop 16

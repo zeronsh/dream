@@ -1,6 +1,7 @@
 name skylake
 features v3 adx aes pclmul
 fuses cmp test add sub and
+vector_bytes 32
 rmw_slots 2
 align_loop 32
 loop_ops 48

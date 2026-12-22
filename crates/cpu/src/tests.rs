@@ -13,9 +13,10 @@ fn every_table_is_complete() {
                 assert!(c.slots > 0 && c.latency < 130, "{name} {k:?}");
             }
         }
-        let positive = [cpu.dispatch, cpu.retire, cpu.window, cpu.scheduler[0], cpu.op_cache, cpu.fetch, cpu.decode, cpu.mispredict, cpu.load_gpr, cpu.rmw_slots, cpu.loop_ops, cpu.l1_kib, cpu.l2_kib];
+        let positive = [cpu.vector_bytes(), cpu.dispatch, cpu.retire, cpu.window, cpu.scheduler[0], cpu.op_cache, cpu.fetch, cpu.decode, cpu.mispredict, cpu.load_gpr, cpu.rmw_slots, cpu.loop_ops, cpu.l1_kib, cpu.l2_kib];
         assert!(positive.iter().chain(&cpu.load_vector).all(|n| *n > 0), "{name}");
         assert!(cpu.align_loop.is_power_of_two());
+        assert!(cpu.vector_bytes() >= cpu.vector_width().bytes(), "{name}");
     }
 }
 
@@ -28,6 +29,9 @@ fn instructions_have_costs_exactly_where_the_cpu_has_them() {
             assert_eq!(cpu.supports(k, Width::B32), cpu.features.has(f), "{name} {k:?}");
         }
         assert_eq!(cpu.supports(Kind::VAdd, Width::B64), cpu.features.has(Avx512f), "{name}");
+        let wide = matches!(name, "znver4" | "znver5" | "sapphirerapids");
+        assert_eq!(cpu.vector_bytes(), if wide { 64 } else { 32 }, "{name}");
+        assert!(!wide || [Avx512f, Avx512bw, Avx512dq, Avx512vl].iter().all(|f| cpu.features.has(*f)), "{name}");
     }
 }
 

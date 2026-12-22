@@ -1,6 +1,7 @@
 name alderlake
 features v3 adx aes pclmul sha vaes vpclmul gfni avxvnni
 fuses cmp test add sub and
+vector_bytes 32
 rmw_slots 2
 align_loop 64
 loop_ops 64

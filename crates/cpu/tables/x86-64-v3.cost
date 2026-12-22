@@ -1,6 +1,7 @@
 name x86-64-v3
 features v3
 fuses cmp test add sub and
+vector_bytes 32
 rmw_slots 1
 align_loop 32
 loop_ops 64
