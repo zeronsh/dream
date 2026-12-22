@@ -264,7 +264,7 @@ impl<'a> Planner<'a, '_> {
         let max_vf = self.dependences(&mut p)?;
         let speculative = !p.bails.is_empty() || !p.flagged.is_empty() || p.reds.iter().any(|r| matches!(r.overflow, Overflow::Magnitude | Overflow::AbsSum));
         if speculative {
-            let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none() && m.shape != Shape::Uniform).copied().collect();
+            let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none()).copied().collect();
             for m in loads {
                 if !self.speculable(&p, &m) {
                     no!("load {} may not be speculated past an early exit", f.insts[m.inst].first);
