@@ -600,6 +600,126 @@ b2(v8: i8) cold:
 }
 
 #[test]
+fn a_shift_leaves_a_value_that_is_shifted_again() {
+    agrees(
+        "sig 0 (i64, i32, i8, i8, i64) -> i32 fails ()
+
+func @f0(v0: i64, v1: i32, v2: i8, v3: i8, v4: i64) -> i32 fails () {
+b0:
+  v5 = iconst.i32 0
+  ret v5
+}
+
+func @f1(v0: i32, v1: i32) -> i32 {
+b0:
+  v2 = iconst.i32 0
+  ret v2
+}
+
+func @f2(v0: ptr, v1: ptr, v2: i32) -> i32 {
+b0:
+  ret v2
+}
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i8 v0 + 4 align 1
+  v3 = load.i32 v0 + 8 align 4
+  v4 = addr v0 + 256
+  v5 = iconst.ptr 0
+  v6 = iconst.ptr 0
+  v7 = zext.i64 v3
+  v8 = iconst.i64 0
+  v9 = iconst.b1 0
+  v10 = iconst.i64 0
+  v11 = trunc.i16 v8
+  invoke @f0(v10, v3, v2, v2, v8) ok b1 err b14(v8)
+b1(v12: i32):
+  jump b2(v12)
+b2(v13: i32):
+  v14 = iconst.i64 0
+  v15 = bitcast.i64 v7
+  v16 = ssubsat v2, v2
+  v17 = iconst.i32 1
+  v18 = call @f1(v12, v17)
+  v19 = iconst.i64 0
+  v20 = funcaddr @f0
+  invoke v20:sig0(v19, v12, v2, v2, v15) ok b3 err b4
+b3(v21: i32):
+  v22 = iconst.i64 0
+  v23 = call @f1(v13, v3)
+  v24 = iconst.i64 0
+  ret v24
+b4 cold:
+  jump b5(v3)
+b5(v25: i32):
+  v26 = call @f2(v4, v5, v18)
+  v27 = iconst.i64 0
+  invoke @f0(v27, v18, v2, v16, v15) ok b6 err b9
+b6(v28: i32):
+  v76 = iconst.b1 0
+  v30 = iconst.i64 0
+  invoke @f0(v30, v3, v16, v2, v15) ok b7(v25) err b8
+b7(v31: i32, v32: i32):
+  v77 = iconst.i64 0
+  store v11, v0 + 50 align 2
+  jump b13
+b8 cold:
+  v34 = iconst.i64 0
+  ret v34
+b9 cold:
+  v75 = iconst.b1 0
+  v36, v37 = mulwide.u v7, v15
+  v38 = iconst.i64 1
+  v39 = iconst.i64 0
+  jump b10(v39, v18, v18, v2)
+b10(v40: i64, v41: i32, v42: i32, v43: i8):
+  v44 = cmp.ult v40, v38
+  br v44, b11, b12(v36, v75)
+b11:
+  v45 = bswap v41
+  v46 = rotr v16, v43
+  v47 = call @f1(v12, v45)
+  jump b10(v40, v47, v18, v46)
+b12(v48: i64, v49: b1):
+  v50 = addr v6 + v36 * 4 + 0
+  store v1, v50 + 0 align 4
+  jump b13
+b13:
+  v51 = sext.i64 v26
+  v52 = zext.i64 v25
+  v53 = xor v51, v52
+  v54 = zext.i64 v16
+  v55 = xor v53, v54
+  v56 = xor v55, v15
+  v57 = sext.i64 v13
+  v58 = xor v56, v57
+  v59 = zext.i64 v12
+  v60 = iconst.i64 1
+  v61 = xor v58, v59
+  v62 = sext.i64 v2
+  v63 = iconst.i64 1
+  v64 = xor v61, v62
+  v65 = zext.i64 v9
+  v66 = xor v64, v65
+  v67 = iconst.i64 0
+  v68 = xor v66, v7
+  v69 = zext.i64 v3
+  v70 = xor v68, v69
+  v71 = zext.i64 v1
+  v72 = xor v70, v71
+  store v72, v0 + 0 align 8
+  ret v72
+b14(v73: i64):
+  v74 = iconst.i64 0
+  ret v74
+}
+",
+    );
+}
+
+#[test]
 fn parameters_whose_upper_bits_are_undefined() {
     let program = "func @reversed(v0: i16) -> i64 {
 b0:

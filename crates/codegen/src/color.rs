@@ -395,7 +395,8 @@ impl<M: Machine> Colorer<'_, M> {
             let rank = |i: u32| if round == 0 { self.rank[i as usize] } else { self.frag(i).start };
             let mut rest: Vec<u32> = (first..last).filter(|i| round == 1 || !urgent.contains(i)).collect();
             rest.sort_by_key(|&i| (homes[(i - first) as usize], rank(i), self.frag(i).start, self.frag(i).end, i));
-            let groups: Vec<Vec<u32>> = rest.chunk_by(|a, b| round == 0 && self.rank[*a as usize] == self.rank[*b as usize]).map(|g| g.to_vec()).collect();
+            let mut groups: Vec<Vec<u32>> = rest.chunk_by(|a, b| round == 0 && self.rank[*a as usize] == self.rank[*b as usize]).map(|g| g.to_vec()).collect();
+            groups.iter_mut().for_each(|g| g.sort_by_key(|&i| (self.frag(i).start, self.frag(i).end, i)));
             self.out.reg[first as usize..last as usize].fill(UNSET);
             self.vacate(insts.clone(), fixed.clone());
             for &i in urgent.iter().filter(|_| round != 1) {
