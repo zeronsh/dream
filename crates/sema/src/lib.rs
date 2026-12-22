@@ -96,11 +96,28 @@ fn check_bodies(cx: &mut Cx, opts: Options, diags: &mut Vec<Diag>) {
         }
     }
     if !opts.check_all {
-        let roots: Vec<DefId> = cx.p.main.iter().flat_map(|m| &cx.p.fns[m].needs).filter_map(|n| if let TyKind::Service(s, _) = n.kind() { cx.p.services[&s].root_handler } else { None }).collect();
-        let release = |h: &DefId| crate::resolve::find_impl(&cx.p, cx.lang.release, cx.p.impls[h].ty, &[]).map(|r| r.0);
-        let releases: Vec<DefId> = roots.iter().filter_map(release).collect();
-        for r in roots.into_iter().chain(releases) {
-            work.extend(cx.p.impls[&r].methods.values().filter(|m| seen.insert(m.0 as usize)));
+        let services = |needs: &[Ty]| needs.iter().filter_map(|n| if let TyKind::Service(s, _) = n.kind() { Some(s) } else { None }).collect::<Vec<DefId>>();
+        let mut wanted = cx.p.main.map_or(vec![], |m| services(&cx.p.fns[&m].needs));
+        wanted.extend(cx.p.lang.get("Alloc"));
+        let mut roots: Vec<DefId> = vec![];
+        while let Some(s) = wanted.pop() {
+            let Some(r) = cx.p.services[&s].root_handler.filter(|r| !roots.contains(r)) else { continue };
+            roots.push(r);
+            let handler = &cx.p.impls[&r];
+            if let TyKind::Adt(d, _) = handler.ty.kind() {
+                let defaults = cx.p.adts[&d].variants.iter().flat_map(|v| &v.fields).filter_map(|f| f.default);
+                work.extend(defaults.filter(|f| seen.insert(f.0 as usize)));
+            }
+            for m in handler.methods.values() {
+                wanted.extend(services(&cx.p.fns[m].needs));
+                if seen.insert(m.0 as usize) {
+                    work.push(*m);
+                }
+            }
+        }
+        let releases = cx.p.lang.get("Release").and_then(|t| cx.p.impls_of_trait.get(&t));
+        for i in releases.into_iter().flatten() {
+            work.extend(cx.p.impls[i].methods.values().filter(|m| seen.insert(m.0 as usize)));
         }
         let mut lang: Vec<DefId> = cx.p.lang.items.values().copied().filter(|d| cx.p.defs[*d].kind == DefKind::Fn && seen.insert(d.0 as usize)).collect();
         lang.sort();
