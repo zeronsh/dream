@@ -1261,10 +1261,15 @@ impl Isel<'_, X64> {
                     Some(Inst::Un(UnOp::Neg, x)) if x == p => return self.bls(3, size, d, p),
                     Some(Inst::Bin(BinOp::Add | BinOp::Sub, _, m)) if self.iconst(m).is_some_and(|m| matches!(m, 1 | -1)) && self.mask_width(q).is_some() => {
                         let n = self.mask_width(q).unwrap();
+                        let most = size as i32 * 8 - 1;
+                        let bounded = self.is_masked(n, most as i64);
                         let (n, p) = (self.reg(n), self.reg(p));
                         let i = MInst { vop: vop::BZHI, ..MInst::new(Op::BmiShift, size) };
+                        if bounded {
+                            return self.push(i, &[Opnd::reg(d)], &[Opnd::reg(n), Opnd::mem_ok(p)]);
+                        }
                         let t = self.gpr();
-                        self.alu_ri(Alu::And, 4, t, n, size as i32 * 8 - 1);
+                        self.alu_ri(Alu::And, 4, t, n, most);
                         return self.push(i, &[Opnd::reg(d)], &[Opnd::reg(t), Opnd::mem_ok(p)]);
                     }
                     _ => {}
@@ -1275,6 +1280,13 @@ impl Isel<'_, X64> {
         let x = self.reg(a);
         let y = self.rm_sized(b, size);
         self.alu_src(Alu::And, size, d, x, y);
+    }
+    fn is_masked(&self, v: Value, most: i64) -> bool {
+        match self.def(v) {
+            Some(Inst::Bin(BinOp::And, _, m)) => self.iconst(m).is_some_and(|m| (0..=most).contains(&m)),
+            Some(Inst::Cast(CastOp::Zext, _, x)) => self.ty(x) != Type::B1 && self.is_masked(x, most),
+            _ => false,
+        }
     }
     fn mask_width(&self, m: Value) -> Option<Value> {
         let s = match self.def(m)? {
@@ -1292,12 +1304,12 @@ impl Isel<'_, X64> {
     fn masked_count(&mut self, b: Value, bits: u32) -> VReg {
         let hw = if bits == 64 { 63 } else { 31 };
         let mut v = b;
-        while let Some(Inst::Bin(BinOp::And, x, m)) = self.def(v) {
-            if bits >= 32 && !self.needed(v) && self.iconst(m).is_some_and(|m| m & hw == hw) {
-                v = x;
-            } else {
-                break;
-            }
+        while bits >= 32 && !self.needed(v) {
+            v = match self.def(v) {
+                Some(Inst::Bin(BinOp::And, x, m)) if self.iconst(m).is_some_and(|m| m & hw == hw) => x,
+                Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x)) if matches!(self.ty(x), Type::I8 | Type::I16 | Type::I32 | Type::I64) => x,
+                _ => break,
+            };
         }
         let n = self.reg(v);
         if bits >= 32 {

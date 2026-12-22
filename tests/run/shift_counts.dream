@@ -1,0 +1,36 @@
+fn wide(x: u64, n: usize) -> u64 { x << (n & 63) as u32 }
+fn narrow(x: u64, n: u8) -> u64 { x >> (n & 63) as u32 }
+fn short(x: u32, n: u64) -> u32 { x << ((n & 31) as u8) as u32 }
+fn signed(x: i64, n: i8) -> i64 { x >> (n & 63) as u32 }
+fn chosen(x: u64, n: bool) -> u64 { x << n as u32 }
+fn low(x: u64, n: u16) -> u64 { x & ((1u64 << (n & 63) as u32) - 1) }
+fn low_word(x: u32, n: u64) -> u32 { x & ((1u32 << (n & 31) as u32) - 1) }
+fn turned(x: u64, n: u8) -> u64 { x.rotate_left((n & 63) as u32) }
+
+fn both(x: u64, n: usize) -> u64 {
+    let count = (n & 63) as u32
+    (x << count) +% count as u64
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let x = 0x8123_4567_89ab_cdefu64 +% args.len as u64 -% 1
+    var sum = 0u64
+    for n in 0..700usize {
+        let m = n *% 37
+        let k = (m & 63) as u32
+        let expected = [x *% (1..=k).fold(1u64, |p, _| p *% 2), (0..m & 63).fold(x, |p, _| p / 2)]
+        assert wide(x, m) == expected[0]
+        assert narrow(x, m as u8) == expected[1]
+        assert short(x as u32, m as u64) == (0..m & 31).fold(x as u32, |p, _| p *% 2)
+        assert signed(x as i64, m as i8) == (0..m & 63).fold(x as i64, |p, _| p.div_floor(2))
+        assert chosen(x, m % 2 == 1) == if m % 2 == 1 { x *% 2 } else { x }
+        assert low(x, m as u16) == x - expected[1] *% (1..=k).fold(1u64, |p, _| p *% 2)
+        assert low_word(x as u32, m as u64) == x as u32 % (0..m & 31).fold(1u32, |p, _| p * 2)
+        assert both(x, m) == expected[0] +% k as u64
+        assert turned(x, m as u8) == if k == 0 { x } else { x << k | x >> (64 - k) }
+        sum = sum *% 31 +% wide(x, m) +% narrow(x, m as u8) +% low(x, m as u16)
+    }
+    Out.println("{sum}")
+}

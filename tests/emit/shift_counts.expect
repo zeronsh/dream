@@ -1,0 +1,8 @@
+== release asm shift_counts.moved
+lacks and
+== release asm shift_counts.from_byte
+lacks and
+== release asm shift_counts.low
+count 1 and
+== release asm shift_counts.short
+lacks and

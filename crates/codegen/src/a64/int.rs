@@ -977,12 +977,12 @@ impl Isel<'_, A64> {
     fn shift_count(&mut self, b: Value, bits: u32) -> VReg {
         let hw = if bits == 64 { 63 } else { 31 };
         let mut v = b;
-        while bits >= 32
-            && !self.needed(v)
-            && let Some(Inst::Bin(BinOp::And, x, m)) = self.def(v)
-            && self.iconst(m).is_some_and(|m| m & hw == hw)
-        {
-            v = x;
+        while bits >= 32 && !self.needed(v) {
+            v = match self.def(v) {
+                Some(Inst::Bin(BinOp::And, x, m)) if self.iconst(m).is_some_and(|m| m & hw == hw) => x,
+                Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x)) if matches!(self.ty(x), Type::I8 | Type::I16 | Type::I32 | Type::I64) => x,
+                _ => break,
+            };
         }
         let n = self.reg(v);
         if bits >= 32 {
