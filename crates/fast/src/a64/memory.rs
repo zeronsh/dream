@@ -160,7 +160,8 @@ impl Memory for Compiler64<'_> {
         self.release(p);
         let d = self.result(v);
         let t = if d.is_vec() { TEMP } else { d };
-        self.a.sync(if o == Order::SeqCst { LDAR } else { LDAPR }, ty.bytes().ilog2(), t, b);
+        let weak = o != Order::SeqCst && self.newer();
+        self.a.sync(if weak { LDAPR } else { LDAR }, ty.bytes().ilog2(), t, b);
         if d.is_vec() {
             self.a.fmov(Width::X, d, t);
         }
@@ -191,6 +192,30 @@ impl Memory for Compiler64<'_> {
         let ty = self.inf(v).ty;
         assert!(ty.is_gpr(), "atomic {op} needs an integer or pointer in @{}", self.m.decls[self.id].name);
         let op = if ty == Type::B1 && matches!(op, RmwOp::Add | RmwOp::Sub) { RmwOp::Xor } else { op };
+        let (acquire, release) = sides(o);
+        let log2 = ty.bytes().ilog2();
+        if !self.newer() {
+            let b = self.exact_address(p);
+            let r = self.reg(x);
+            let d = self.replaced(v, x, p);
+            let again = self.a.label();
+            self.a.bind(again);
+            self.a.sync(if acquire { LDAXR } else { LDXR }, log2, d, b);
+            let alu = match op {
+                RmwOp::Add => Some(ADD),
+                RmwOp::Sub => Some(SUB),
+                RmwOp::And => Some(AND),
+                RmwOp::Or => Some(ORR),
+                RmwOp::Xor => Some(EOR),
+                RmwOp::Xchg => None,
+            };
+            if let Some(alu) = alu {
+                self.a.alu(alu, Width::X, FAR, d, r);
+            }
+            self.a.store_exclusive(if release { STLXR } else { STXR }, log2, TEMP, if alu.is_some() { FAR } else { r }, b);
+            self.a.cbnz(Width::W, TEMP, again);
+            return self.define(v, d);
+        }
         let b = self.exact_address(p);
         let mut r = self.reg(x);
         let d = self.replace(v, x, p);
@@ -210,8 +235,7 @@ impl Memory for Compiler64<'_> {
             RmwOp::Xor => LDEOR,
             RmwOp::Xchg => SWP,
         };
-        let (acquire, release) = sides(o);
-        self.a.rmw(code, ty.bytes().ilog2(), acquire, release, r, d, b);
+        self.a.rmw(code, log2, acquire, release, r, d, b);
     }
     fn cmpxchg(&mut self, v: Value, p: Value, e: Value, x: Value, o: Order, fused: bool) {
         let ty = self.inf(v).ty;
@@ -221,8 +245,20 @@ impl Memory for Compiler64<'_> {
         let old = self.take(e, v);
         self.extend(TEMP, old, ty, false);
         let (acquire, release) = sides(o);
-        self.a.cas(ty.bytes().ilog2(), acquire, release, old, r, b);
-        self.a.alu(SUBS, width_of(ty), Reg::ZR, old, TEMP);
+        let log2 = ty.bytes().ilog2();
+        if self.newer() {
+            self.a.cas(log2, acquire, release, old, r, b);
+            self.a.alu(SUBS, width_of(ty), Reg::ZR, old, TEMP);
+        } else {
+            let (again, done) = (self.a.label(), self.a.label());
+            self.a.bind(again);
+            self.a.sync(if acquire { LDAXR } else { LDXR }, log2, old, b);
+            self.a.alu(SUBS, width_of(ty), Reg::ZR, old, TEMP);
+            self.a.b_if(Cond::Ne, done);
+            self.a.store_exclusive(if release { STLXR } else { STXR }, log2, FAR, r, b);
+            self.a.cbnz(Width::W, FAR, again);
+            self.a.bind(done);
+        }
         self.release(x);
         self.release(p);
         self.define(v, old);
@@ -272,6 +308,9 @@ fn chunks(n: i64) -> impl Iterator<Item = i64> {
 }
 
 impl Compiler64<'_> {
+    fn newer(&self) -> bool {
+        self.own.os == Os::MacOs
+    }
     pub fn address_parts(&mut self, mut base: Value, index: Value, scale: u32, mut disp: i64) -> Parts {
         let mut by = None;
         if index.is_some() {

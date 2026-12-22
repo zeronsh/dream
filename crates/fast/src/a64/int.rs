@@ -477,7 +477,7 @@ impl Compiler64<'_> {
         self.release(b);
         self.result(v)
     }
-    fn replaced(&mut self, v: Value, a: Value, b: Value) -> Reg {
+    pub fn replaced(&mut self, v: Value, a: Value, b: Value) -> Reg {
         let d = self.alloc_for(v);
         self.release(a);
         self.release(b);

@@ -4,13 +4,16 @@ use dream_ir::verify;
 use dream_obj::{Code, Target};
 
 fn compiled(text: &str) -> Code {
+    compiled_for(Target::A64_LINUX, text)
+}
+fn compiled_for(target: Target, text: &str) -> Code {
     let m = parse_module(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     verify::module(&m).unwrap();
     let main = m.find("main").unwrap();
-    dream_fast::compile_for(Target::A64_LINUX, &m, main, m.bodies[main].as_ref().unwrap())
+    dream_fast::compile_for(target, &m, main, m.bodies[main].as_ref().unwrap())
 }
-fn names(text: &str) -> Vec<String> {
-    lines(&compiled(text))
+fn names(target: Target, text: &str) -> Vec<String> {
+    lines(&compiled_for(target, text))
 }
 fn lines(code: &Code) -> Vec<String> {
     code.bytes.chunks(4).map(|w| decode(u32::from_le_bytes(w.try_into().unwrap())).unwrap().text(0)).collect()
@@ -23,7 +26,7 @@ fn atomics_keep_their_order() {
     for (ty, size) in [("i8", "b"), ("i16", "h"), ("i32", ""), ("i64", "")] {
         let one = |line: &str, want: String| {
             let text = format!("func @main(v0: ptr, v1: {ty}) -> i64 {{\nb0:\n  {line}\n  v9 = iconst.i64 0\n  ret v9\n}}\n");
-            let all = names(&text);
+            let all = names(Target::A64_MACOS, &text);
             assert_eq!(all.iter().filter(|l| l.starts_with(&format!("{want} "))).count(), 1, "{line}: {want} in {all:#?}");
             let accesses = all.iter().filter(|l| l.contains("[x0]")).count();
             assert_eq!(accesses, 1, "{all:#?}");
@@ -43,8 +46,33 @@ fn atomics_keep_their_order() {
         }
     }
     for (order, want) in [("acquire", "dmb ishld"), ("release", "dmb ish"), ("acqrel", "dmb ish"), ("seqcst", "dmb ish")] {
-        let all = names(&format!("func @main() {{\nb0:\n  fence {order}\n  ret\n}}\n"));
+        let all = names(Target::A64_LINUX, &format!("func @main() {{\nb0:\n  fence {order}\n  ret\n}}\n"));
         assert!(all.iter().any(|l| l == want), "{order}: {all:#?}");
+    }
+}
+
+#[test]
+fn atomics_need_nothing_the_oldest_processors_lack() {
+    const RMW: [(&str, &str); 5] = [("add", "add"), ("sub", "sub"), ("and", "and"), ("or", "orr"), ("xor", "eor")];
+    for (ty, size) in [("i8", "b"), ("i16", "h"), ("i32", ""), ("i64", "")] {
+        let accesses = |line: &str| {
+            let all = names(Target::A64_LINUX, &format!("func @main(v0: ptr, v1: {ty}) -> i64 {{\nb0:\n  {line}\n  v9 = iconst.i64 0\n  ret v9\n}}\n"));
+            let at = |l: &String| l.contains("[x0]");
+            let list: Vec<String> = all.iter().filter(|l| at(l)).map(|l| l.split(' ').next().unwrap().into()).collect();
+            let within = all.iter().skip_while(|l| !at(l)).skip(1).take_while(|l| !at(l)).map(|l| l.split(' ').next().unwrap().into()).collect::<Vec<String>>();
+            (list, within)
+        };
+        for order in ["acquire", "seqcst"] {
+            assert_eq!(accesses(&format!("v2 = aload.{ty} v0 {order}")).0, [format!("ldar{size}")]);
+        }
+        for (order, load, store) in [("relaxed", "ldxr", "stxr"), ("acquire", "ldaxr", "stxr"), ("release", "ldxr", "stlxr"), ("acqrel", "ldaxr", "stlxr"), ("seqcst", "ldaxr", "stlxr")] {
+            let pair = [format!("{load}{size}"), format!("{store}{size}")];
+            for (op, name) in RMW {
+                assert_eq!(accesses(&format!("v2 = armw.{op} v0, v1 {order}")), (pair.to_vec(), vec![name.to_string()]));
+            }
+            assert_eq!(accesses(&format!("v2 = armw.xchg v0, v1 {order}")), (pair.to_vec(), vec![]));
+            assert_eq!(accesses(&format!("v2, v3 = cmpxchg v0, v1, v1 {order}")), (pair.to_vec(), vec!["cmp".into(), "b.ne".into()]));
+        }
     }
 }
 
