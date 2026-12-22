@@ -1,0 +1,19 @@
+fn bump(mut x: usize) -> bool {
+    x += 100
+    true
+}
+
+fn get(xs: [i64], i: usize) -> i64 {
+    var i = i
+    if i < 4 && xs.len >= 4 {
+        assert bump(mut i)
+        return xs[i]
+    }
+    0
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{get([1, 2, 3, 4], 2)}")
+}

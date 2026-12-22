@@ -25,7 +25,7 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn captures(&mut self) {
-        if self.body.closures.is_empty() {
+        if self.body.closures.is_empty() && self.spec_code.is_empty() {
             return;
         }
         let b = &self.body;
@@ -103,6 +103,7 @@ impl<'a> Fcx<'a> {
         for (c, f) in self.body.closures.iter_mut().zip(all) {
             c.captures = f;
         }
+        self.check_spec_code(&marks);
     }
     pub fn inside(&self, mut owner: ClosureId, c: ClosureId) -> bool {
         while owner.is_some() {

@@ -114,7 +114,7 @@ pub const TOPICS: &[Topic] = &[
     shown!("E0302", "an error inside `defer`", "`defer` runs while the block is being left, perhaps already because of an error. An error in it has nowhere to go and must be handled on the spot."),
     shown!("E0303", "an error that is not handled", "The call can fail, and the code must say what happens then. `?` hands the error on to the caller, `catch { E => .. }` handles it by kind, and `else { .. }` gives a replacement."),
     shown!("E0304", "nothing that can fail", "`?`, `catch` and `else` handle a call that can fail, an `Option` or a `Result`. In a function that does not return an `Option`, a missing value is handled with `else { .. }`."),
-    shown!("E0305", "run time and compile time mixed up", "Ghost functions exist only for contracts, and `comptime` code runs while compiling. Neither can use, or be used as, ordinary code of the running program."),
+    shown!("E0305", "run time and compile time mixed up", "Ghost functions exist only for contracts, and `comptime` code runs while compiling. Neither can use, or be used as, ordinary code of the running program. A contract, an `assert`, a `law` and a `ghost fn` only state what holds, so they contain no assignment, no `mut` or `move` argument and nothing else that changes a value."),
     shown!("E0306", "a handler that does not fit", "The value given to `provide` must have an `impl Service for Type` with all methods of the service."),
     shown!("E0310", "a macro or constant that failed", "Code that runs while compiling was stopped, or ended in a panic. The message shows where it was at that moment."),
     shown!("E0311", "input a macro does not accept", "The macro decides which input it takes, and it rejected this one with its own message."),

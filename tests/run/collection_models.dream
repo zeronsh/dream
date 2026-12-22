@@ -48,18 +48,21 @@ fn vectors(seed: u64)
             }
             6 if at < len => {
                 assert at < v.len
-                assert v.remove(at) == name(model[at])
+                let out = v.remove(at)
+                assert out == name(model[at])
                 for i in at + 1..len { model[i - 1] = model[i] }
                 len -= 1
             }
             7 if at < len => {
                 assert at < v.len
-                assert v.swap_remove(at) == name(model[at])
+                let out = v.swap_remove(at)
+                assert out == name(model[at])
                 len -= 1
                 model[at] = model[len]
             }
             8 if len > 0 => {
-                assert v.pop() == Some(name(model[len - 1]))
+                let out = v.pop()
+                assert out == Some(name(model[len - 1]))
                 len -= 1
             }
             9 if d.roll(8) == 0 => {
@@ -101,9 +104,13 @@ fn deques(seed: u64)
             }
             4 => {
                 let expected = if model.len == 0 { None } else { Some(name(model.remove(0))) }
-                assert q.pop_front() == expected
+                let out = q.pop_front()
+                assert out == expected
             }
-            5 => { assert q.pop_back() == named(model.pop()) }
+            5 => {
+                let (out, wanted) = (q.pop_back(), model.pop())
+                assert out == named(wanted)
+            }
             _ if model.len > 0 => {
                 let at = d.roll(model.len)
                 assert q.at(at) == Some(name(model[at])) && q.at(model.len) is None
@@ -135,7 +142,8 @@ fn heaps(seed: u64)
                 var best = 0usize
                 for i in 0..model.len { if model[i] < model[best] { best = i } }
                 let expected = if model.len == 0 { None } else { Some(model.swap_remove(best)) }
-                assert h.pop() == expected
+                let out = h.pop()
+                assert out == expected
             }
             _ => {
                 var best = 0usize
@@ -153,7 +161,10 @@ fn heaps(seed: u64)
     }
     model.sort()
     assert MinHeap.from_vec(h.clone_items()).into_sorted() == model
-    while h.pop() is Some(x) { assert x == model.remove(0) }
+    while h.pop() is Some(x) {
+        let wanted = model.remove(0)
+        assert x == wanted
+    }
     assert model.is_empty
 }
 
@@ -178,8 +189,10 @@ fn tables(seed: u64)
         let growing = step / 1000 % 2 == 0
         let k = d.roll(300)
         if (d.roll(4) == 0) != growing {
-            assert map.insert(name(k), step) == model[k] && tree.insert(name(k), step) == model[k]
-            assert numbers.insert(k as u16, step) == model[k] && set.insert(k) == model[k].is_none()
+            let (a, b) = (map.insert(name(k), step), tree.insert(name(k), step))
+            assert a == model[k] && b == model[k]
+            let (c, fresh) = (numbers.insert(k as u16, step), set.insert(k))
+            assert c == model[k] && fresh == model[k].is_none()
             model[k] = Some(step)
         } else if d.roll(5) == 0 {
             let was = model[k]
@@ -189,8 +202,10 @@ fn tables(seed: u64)
             set.insert(k)
             model[k] = Some(was.or(7) + 1)
         } else {
-            assert map.remove(name(k)) == model[k] && tree.remove(name(k)) == model[k]
-            assert numbers.remove(k as u16) == model[k] && set.remove(k) == model[k].is_some()
+            let (a, b) = (map.remove(name(k)), tree.remove(name(k)))
+            assert a == model[k] && b == model[k]
+            let (c, had) = (numbers.remove(k as u16), set.remove(k))
+            assert c == model[k] && had == model[k].is_some()
             model[k] = None
         }
         let look = d.roll(320)
@@ -229,7 +244,8 @@ fn slots(seed: u64)
             live += 1
         } else {
             let id = d.roll(200)
-            assert slab.remove(id as u32) == named(model[id])
+            let out = slab.remove(id as u32)
+            assert out == named(model[id])
             if model[id].is_some() { live -= 1 }
             model[id] = None
             bits.remove(id)

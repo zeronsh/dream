@@ -8,6 +8,7 @@ mod method;
 mod offer;
 mod pat;
 mod path;
+mod pure;
 mod select;
 mod stmt;
 
@@ -144,6 +145,7 @@ pub struct Fcx<'a> {
     early: Option<usize>,
     quotes: bool,
     spec: bool,
+    spec_code: Vec<pure::SpecCode>,
     in_defer: bool,
     borrows_tuple: bool,
     old_ok: bool,
@@ -209,6 +211,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         early: None,
         quotes: false,
         spec: false,
+        spec_code: vec![],
         in_defer: false,
         borrows_tuple: false,
         old_ok: false,
@@ -286,7 +289,6 @@ impl<'a> Fcx<'a> {
             self.bind(p.name, l);
             self.body.params.push(l);
         }
-        self.spec = sig.flavor == FnFlavor::Ghost;
         if matches!(sig.flavor, FnFlavor::Comptime | FnFlavor::Macro) {
             self.run_early();
         }
@@ -314,8 +316,11 @@ impl<'a> Fcx<'a> {
             let refs = self.references();
             return self.close(refs, true);
         }
-        let body = d.body;
-        let v = if ret == Ty::UNIT {
+        let v = if sig.flavor == FnFlavor::Ghost { self.in_spec(true, |f| f.function_body(d.body, ret)) } else { self.function_body(d.body, ret) };
+        self.done(v)
+    }
+    fn function_body(&mut self, body: ast::ExprId, ret: Ty) -> ExprId {
+        if ret == Ty::UNIT {
             self.discard(body)
         } else if let TyKind::Opaque(f, _) = ret.kind()
             && f == self.owner
@@ -323,8 +328,7 @@ impl<'a> Fcx<'a> {
             self.iterator_body(body)
         } else {
             self.expr_to(body, ret)
-        };
-        self.done(v)
+        }
     }
 
     fn iterator_body(&mut self, e: ast::ExprId) -> ExprId {
@@ -363,7 +367,6 @@ impl<'a> Fcx<'a> {
 
     fn law(mut self, sig: &'a FnSig, body: ast::ExprId) -> Checked<'a> {
         self.enter(Ty::UNIT, &[], NO);
-        self.spec = true;
         let ast::ItemKind::Law { params, .. } = self.cx.item(self.owner).kind else { unreachable!() };
         for (p, q) in sig.params.iter().zip(&self.ast.params[params]) {
             let l = self.local(p.name, p.ty, false, LocalKind::Param(Mode::Read), q.name.span);
@@ -372,6 +375,12 @@ impl<'a> Fcx<'a> {
         }
         let ast::ExprKind::Block { stmts, tail } = self.ast.exprs[body].kind else { return self.nothing() };
         let span = self.ast.exprs[body].span;
+        let out = self.in_spec(false, |f| f.law_body(stmts, tail));
+        let stmts = self.body.stmts.extend(out);
+        let v = self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::UNIT, span);
+        self.done(v)
+    }
+    fn law_body(&mut self, stmts: dream_base::List<ast::Stmt>, tail: ast::ExprId) -> Vec<Stmt> {
         let mut out = vec![];
         for st in &self.ast.stmts[stmts] {
             match st.kind {
@@ -393,9 +402,7 @@ impl<'a> Fcx<'a> {
             let c = self.contract(tail);
             out.push(Stmt { kind: StmtKind::Expr(c), span: self.ast.exprs[tail].span });
         }
-        let stmts = self.body.stmts.extend(out);
-        let v = self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::UNIT, span);
-        self.done(v)
+        out
     }
 
     fn done(mut self, v: ExprId) -> Checked<'a> {
@@ -407,10 +414,7 @@ impl<'a> Fcx<'a> {
     }
 
     fn contract(&mut self, e: ast::ExprId) -> ExprId {
-        let old = std::mem::replace(&mut self.spec, true);
-        let r = self.cond(e);
-        self.spec = old;
-        r
+        self.in_spec(false, |f| f.cond(e))
     }
 
     #[inline]

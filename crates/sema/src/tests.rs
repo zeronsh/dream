@@ -330,6 +330,45 @@ fn rejects_traits_and_impls() {
 }
 
 #[test]
+fn rejects_specifications_that_change_things() {
+    let bump = "struct V { x: Vec<i64> }\nfn eat(move v: V) -> bool { true }\nfn bump(mut n: usize) -> bool { n += 1\n true }\n";
+    let texts = [
+        ("fn f(n: usize) { var n = n\n assert bump(mut n) }", "changes its argument"),
+        ("fn f(n: usize) { var n = n\n assert { n = 2\n true } }", "assignment"),
+        ("fn f(n: usize) { var n = n\n assume { n += 2\n true } }", "assignment"),
+        ("fn f(n: usize) { assert { var m = n\n m += 1\n m > 0 } }", "assignment"),
+        ("fn f(mut n: usize) requires bump(mut n) {}", "changes its argument"),
+        ("fn f(mut n: usize) ensures bump(mut n) {}", "changes its argument"),
+        ("fn f(n: usize) { var n = n\n while n > 9 invariant bump(mut n) { n -= 1 } }", "changes its argument"),
+        ("fn f(n: usize) { var n = n\n while n > 9 decreases ({ n += 1\n n }) { n -= 1 } }", "assignment"),
+        ("law l { any n: usize\n let m = { var k = n\n k += 1\n k }\n m > n }", "assignment"),
+        ("ghost fn g(n: usize) -> usize { var m = n\n m += 1\n m }", "assignment"),
+        ("law l { any n: usize\n n == n }\nfn f(n: usize) { var n = n\n assert n == n by l({ n = 3\n n }) }", "assignment"),
+        ("fn f(move v: V) { assert eat(move v) }", "a `move`"),
+        ("fn f(move v: V) { assert { let w = move v\n w.x.len == 0 } }", "a `move`"),
+        ("fn f(move v: V) needs Alloc { assert (move || v.x.len == 0)() }", "takes ownership"),
+        ("fn f(n: usize) { var n = n\n let c = || { n += 1\n n }\n assert c() == 1 }", "closure that changes"),
+        ("fn f(n: usize) { var n = n\n assert (|| { n += 1\n n })() == 1 }", "assignment"),
+        ("fn f(xs: [i64]) needs Alloc { var v = xs.to_vec()\n assert v.pop() is None }", "changes its argument"),
+        ("fn f(xs: [i64]) needs Alloc { var v = xs.to_vec()\n assert { for mut x in mut v {}\n true } }", "`mut` borrow"),
+        ("fn f() -> i64 { assert { return 5 }\n 1 }", "`return`"),
+        ("fn f(o: Option<i64>) -> Option<i64> { assert o? == 5\n o }", "`?`"),
+        ("fn f() { loop { assert { break } } }", "`break`"),
+        ("fn f() { assert { defer {}\n true } }", "`defer`"),
+    ];
+    for (text, words) in texts {
+        let c = run(&[("main", &format!("{bump}{text}"))], Options::default());
+        let found = render(&c.diags, &c.sm);
+        assert!(c.diags.iter().filter(|d| d.is_error()).count() == 1 && found.contains("E0305") && found.contains(words), "{text}\n{found}");
+    }
+    accept(&[
+        "ghost fn g(n: u32) -> u32 { if n == 0 { return 1 }\n n }\nfn f(n: u32) requires g(n) > 0 { assert g(n) > 0 }",
+        "fn f(xs: [i64]) { assert xs.iter().map(|x| { if x > 3 { return 1 }\n 2 }).count() == xs.len }",
+        "fn f(xs: [i64]) { assert { for x in xs { if x == 0 { break } }\n true } }",
+    ]);
+}
+
+#[test]
 fn rejects_missing_cases() {
     reject(&[
         ("enum E { A\n B\n C }\nfn f(e: E) -> i32 { match e { A => 1 } }", &[("E0250", 4, "`B`")]),

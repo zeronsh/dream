@@ -1,0 +1,16 @@
+fn never() -> bool
+    ensures false
+{
+    loop {}
+}
+
+fn get(xs: [i64], i: usize) -> i64 {
+    assert false by never()
+    xs[i]
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{get([1, 2, 3, 4], 200000)}")
+}

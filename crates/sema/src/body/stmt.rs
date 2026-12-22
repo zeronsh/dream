@@ -168,9 +168,8 @@ impl<'a> Fcx<'a> {
         r
     }
     pub fn lemma(&mut self, by: ast::ExprId) -> ExprId {
-        let old = std::mem::replace(&mut self.spec, true);
-        let b = self.expr(by, NO);
-        self.spec = old;
+        let b = self.in_spec(false, |f| f.expr(by, NO));
+        self.check_lemma(b);
         b
     }
     fn let_pattern(&mut self, pat: ast::PatId, t: Ty, by: pat::By, mutable: bool) -> PatId {
@@ -373,11 +372,7 @@ impl<'a> Fcx<'a> {
             let mark = self.undo.len();
             match *s {
                 ast::LoopSpec::Invariant(e) => inv.push(self.contract(e)),
-                ast::LoopSpec::Decreases(e) => {
-                    let spec = std::mem::replace(&mut self.spec, true);
-                    dec.push(self.expr(e, NO));
-                    self.spec = spec;
-                }
+                ast::LoopSpec::Decreases(e) => dec.push(self.in_spec(false, |f| f.expr(e, NO))),
             }
             self.unbind(mark);
         }
