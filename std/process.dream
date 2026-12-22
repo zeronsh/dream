@@ -1,11 +1,13 @@
-use std.intrinsics.{addr_of, addr_of_mut, on_macos, slice_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, on_arm, on_macos, slice_ptr}
+use std.machine.{beginning_of, kilobytes_after}
 use std.option.Option
-use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, PathBuffer, blame, on_path, retrying}
+use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, PathBuffer, blame, check, on_path, retrying}
 use std.rt.{c_str, env_block, write_and_exit, write_pending_output}
 use std.string.String
 use std.sys
 use std.task.{
-    TaskIo, close_file, has_tasks, hold_cancelling, resume_cancelling, wait_for_any, wait_ready_within
+    TaskIo, close_file, has_tasks, hold_cancelling, resume_cancelling, wait_for_any,
+    wait_ready_within
 }
 use std.time.{Duration, seconds}
 use std.vec.Vec
@@ -120,7 +122,7 @@ struct Held {
     number: usize
     leads: bool
     ended: Option<(Ending, Usage)> = None
-    ends: [i32; 3]
+    ends: [i32; 4]
 }
 
 @sealed
@@ -129,7 +131,7 @@ pub linear struct Child {
 }
 
 const CLOSED: i32 = -1
-const NAMES: [str; 3] = ["input", "output", "error stream"]
+const NAMES: [str; 4] = ["input", "output", "error stream", "screen"]
 
 impl Child {
     pub fn id(self) -> u32 { self.held.number as u32 }
@@ -142,6 +144,7 @@ impl Child {
 
     fn check_end(self, number: usize) {
         if self.held.ends[number] != CLOSED { return }
+        if number == 3 { panic("this child has no screen: start it with `Proc.start_on_screen`") }
         panic("the {NAMES[number]} of this child is no open pipe: start it with `Piped`")
     }
     fn end(self, number: usize) -> view File {
@@ -235,6 +238,22 @@ pub service Proc {
     {
         Proc.start_raw(raw_words(command), input, out, err, folder, environment, group)?
     }
+    fn start_on_screen(
+        command: [str],
+        rows: usize = 24,
+        columns: usize = 80,
+        folder: str = ".",
+        environment: Environment = Same
+    ) -> Child
+        needs Alloc
+        fails IoError
+    fn read_screen(child: Child, mut into: [u8]) -> usize
+        fails IoError
+        ensures result <= into.len
+    fn write_screen(child: Child, from: [u8])
+        fails IoError
+    fn resize_screen(child: Child, rows: usize, columns: usize)
+        fails IoError
     fn capture(
         command: [[u8]],
         input: [u8] = [],
@@ -282,6 +301,8 @@ pub service Proc {
     fn stop(move child: Child, grace: Duration = seconds(5)) -> Ending
     fn leave(move child: Child)
     fn on_terminal(stream: usize) -> bool { false }
+    fn usage() -> Usage
+    fn memory() -> u64
 }
 
 pub struct OsProc {}
@@ -484,6 +505,14 @@ fn duration_of(seconds: u64, micros: u64) -> Duration {
     Duration { nanos: seconds as i64 * 1_000_000_000 + micros as i64 % 1_000_000 * 1000 }
 }
 
+fn usage_of(used: [u64; 18]) -> Usage {
+    Usage {
+        user: duration_of(used[0], used[1] & 0xffff_ffff),
+        system: duration_of(used[2], used[3] & 0xffff_ffff),
+        peak_memory: sys.memory_in_usage(used)
+    }
+}
+
 fn collect(number: usize, waits: bool) -> Option<(Ending, Usage)>
     fails IoError
 {
@@ -494,16 +523,12 @@ fn collect(number: usize, waits: bool) -> Option<(Ending, Usage)>
         return None
     }
     let (word, used) = (into.load().word, usage.load())
-    let usage = Usage {
-        user: duration_of(used[0], used[1] & 0xffff_ffff),
-        system: duration_of(used[2], used[3] & 0xffff_ffff),
-        peak_memory: sys.memory_in_usage(used),
-        dumped: word & 128 != 0
-    }
+    let usage = Usage { dumped: word & 128 != 0, ..usage_of(used) }
     Some((if word & 127 == 0 { Code(word >> 8 & 255) } else { Signal(word & 127) }, usage))
 }
 
 const NO_LIMIT: u64 = sys.FOREVER
+const ENDED: isize = -5
 
 fn nanos_of(limit: Duration) -> u64 {
     if limit == Duration.MAX { NO_LIMIT } else { max(limit.nanos, 0) as u64 }
@@ -543,7 +568,7 @@ fn drain(fd: usize, mut into: Vec<u8>) -> bool
     n > 0 || n == sys.INTERRUPTED || n == sys.again()
 }
 
-fn close_ends(ends: [i32; 3]) { for fd in ends { close_file(fd) } }
+fn close_ends(ends: [i32; 4]) { for fd in ends { close_file(fd) } }
 
 struct Exchange {
     input: usize
@@ -638,6 +663,20 @@ impl Proc for OsProc {
         on_path(path.bytes(), || sys.enter_folder(buffer.address()))?
     }
     fn on_terminal(self, stream: usize) -> bool { sys.is_terminal(stream) }
+    fn usage(self) -> Usage {
+        var used = [0u64; 18]
+        let at = addr_of_mut(mut used)
+        sys.own_usage(at.address())
+        usage_of(at.load())
+    }
+    fn memory(self) -> u64 {
+        if on_macos() { return sys.own_memory() }
+        var room = [0u8; 4096]
+        let place = if on_arm() { "/proc/self/status" } else { "/proc/self/statm" }
+        let text = beginning_of(place, mut room) else { return 0 }
+        if on_arm() { return kilobytes_after(text, "VmRSS:").or(0) }
+        text.split(" ").nth(1).or("").to_u64().or(0) * 4096
+    }
     fn start_raw(
         self,
         command: [[u8]],
@@ -667,8 +706,11 @@ impl Proc for OsProc {
                 fail e
             }
         }
-        plan.streams =
-            [first.theirs, second.theirs, if err is WithOut { second.theirs } else { third.theirs }]
+        plan.streams = [
+            first.theirs,
+            second.theirs,
+            if err is WithOut { second.theirs } else { third.theirs }
+        ]
         let at = addr_of_mut(mut plan)
         let number = sys.launch(at)
         for ends in [first, second, third] {
@@ -680,9 +722,78 @@ impl Proc for OsProc {
             held: Held {
                 number: number as usize,
                 leads: group is Own || group is Detached,
-                ends: [first.number(), second.number(), third.number()]
+                ends: [first.number(), second.number(), third.number(), CLOSED]
             }
         }
+    }
+    fn start_on_screen(
+        self,
+        command: [str],
+        rows: usize,
+        columns: usize,
+        folder: str,
+        environment: Environment
+    ) -> Child
+        needs Alloc
+        fails IoError
+    {
+        let words = raw_words(command)
+        var plan = plan_of(words, folder, environment)?
+        var screen = sys.NewScreen {}
+        let at = addr_of_mut(mut screen)
+        check(sys.open_screen(at))?
+        let ours = at.peek().ours
+        let theirs = at.peek().theirs
+        sys.resize_screen(ours, rows, columns)
+        plan.streams = [theirs, theirs, theirs]
+        plan.group = sys.OWN_SESSION
+        plan.screen = addr_of(at.peek().name).address()
+        let into = addr_of_mut(mut plan)
+        let number = sys.launch(into)
+        sys.close(theirs)
+        if number < 0 { sys.close(ours) }
+        explain_failure(into.load(), number, words, folder)?
+        let ends = [CLOSED, CLOSED, CLOSED, ours as i32]
+        Child { held: Held { number: number as usize, leads: true, ends } }
+    }
+    fn read_screen(self, child: Child, mut into: [u8]) -> usize
+        fails IoError
+    {
+        let fd = child.end(3).fd
+        if into.len == 0 { return 0 }
+        loop {
+            if has_tasks() { wait_ready_within(fd, false, NO_LIMIT)? }
+            let n = sys.read(fd as usize, slice_ptr(into).address(), into.len)
+            if n >= 0 && n as usize <= into.len { return n as usize }
+            if n == ENDED { return 0 }
+            if n == sys.again() {
+                wait_ready_within(fd, false, NO_LIMIT)?
+            } else if n != sys.INTERRUPTED {
+                check(n)?
+            }
+        }
+    }
+    fn write_screen(self, child: Child, from: [u8])
+        fails IoError
+    {
+        let fd = child.end(3).fd
+        if has_tasks() { sys.never_block(fd as usize, 0) }
+        var left = from
+        while left.len > 0 {
+            let n = sys.write(fd as usize, slice_ptr(left).address(), left.len)
+            if n >= 0 && n as usize <= left.len {
+                left = left[n as usize..]
+            } else if n == sys.again() {
+                wait_ready_within(fd, true, NO_LIMIT)?
+            } else if n != sys.INTERRUPTED {
+                check(n)?
+            }
+        }
+    }
+    fn resize_screen(self, child: Child, rows: usize, columns: usize)
+        fails IoError
+    {
+        check(sys.resize_screen(child.end(3).fd as usize, rows, columns))?
     }
     fn capture(
         self,
@@ -801,6 +912,15 @@ impl Proc for OsProc {
     }
 }
 
+test "what this program used" {
+    provide Proc = OsProc {}
+    let before = Proc.usage()
+    let much: Vec<u64> = [7; 8_000_000]
+    let (after, memory) = (Proc.usage(), Proc.memory())
+    expect much[5] == 7 && memory > 64_000_000 && after.user >= before.user
+    expect after.peak_memory + 4_000_000 >= memory
+}
+
 test "a missing command" {
     provide Proc = OsProc {}
     for command in ["/no/such/program", "no-such-program", ""] {
@@ -811,6 +931,60 @@ test "a missing command" {
     expect try Proc.run(["/etc/passwd/below"]) is Err(NotFound)
     expect try Proc.run(["true"], folder: "/no/such/folder") is Err(NotFound)
     expect Proc.folder()?.starts_with("/") && Proc.id() > 0
+}
+
+fn seen_on_screen(child: Child, end: str) -> String
+    needs Alloc, Proc
+    fails IoError
+{
+    var seen: Vec<u8> = []
+    var room = [0u8; 256]
+    loop {
+        let n = Proc.read_screen(child, mut room)?
+        seen.extend(room[..n])
+        let text = String.from_utf8_lossy(seen.clone())
+        if n == 0 || end != "" && text.contains(end) { return text }
+    }
+}
+
+fn exercise_screens()
+    needs Alloc, Proc
+    fails IoError
+{
+    let script = "tty >/dev/null && : </dev/tty && stty size; read -r x; stty size; echo got $x"
+    let child = Proc.start_on_screen(["sh", "-c", script], rows: 30, columns: 100)?
+    let before = try seen_on_screen(child, "30 100")
+    let resized = try Proc.resize_screen(child, 10, 20)
+    let written = try Proc.write_screen(child, b"hello\n")
+    let after = try seen_on_screen(child, "")
+    expect Proc.wait(move child)? == Code(0)
+    resized?
+    written?
+    expect before?.contains("30 100")
+    let after = after?
+    expect after.contains("10 20\r\n") && after.ends_with("got hello\r\n")
+    let left = Proc.start_on_screen(["sleep", "30"])?
+    expect Proc.wait(move left)? == Signal(1)
+}
+
+test "a child with a screen" {
+    provide Proc = OsProc {}
+    exercise_screens()?
+    expect try Proc.start_on_screen(["/no/such/program"]) is Err(NotFound)
+}
+
+test "children with screens beside tasks" {
+    provide Proc = OsProc {}
+    provide Io = TaskIo.new()
+    let (_, ticks) = Io.both(|| exercise_screens()?, || {
+        var ticks = 0
+        for _ in 0..5 {
+            Io.sleep(Duration { nanos: 1000 })?
+            ticks += 1
+        }
+        ticks
+    })?
+    expect ticks == 5
 }
 
 test "a command that does not read its input" {
@@ -847,7 +1021,10 @@ test "a child sees the environment it was given" {
     provide Proc = OsProc {}
     let only = Proc.run(["/usr/bin/env"], environment: Only([("ONE", "1"), ("TWO", "a=b c")]))?
     expect only.out == "ONE=1\nTWO=a=b c\n"
-    let more = Proc.run(["sh", "-c", "echo $HOME$DREAM_X"], environment: With([("HOME", "h"), ("DREAM_X", "x")]))?
+    let more = Proc.run(
+        ["sh", "-c", "echo $HOME$DREAM_X"],
+        environment: With([("HOME", "h"), ("DREAM_X", "x")])
+    )?
     expect more.out == "hx\n"
     expect try Proc.run(["env"], environment: With([("PATH", "/no/such")])) is Err(NotFound)
     expect try Proc.run(["env"], environment: With([("A=B", "")])) is Err(BadPath)
@@ -919,7 +1096,10 @@ test "several children are waited for at once" {
     }
     let first = Proc.wait_for_any(mut all) else { None }
     let none = Proc.wait_for_any(mut all, Duration { nanos: 1000 }) else { None }
-    let ended = match move all.take(1) { Some(child) => try Proc.wait(move child), None => Ok(Code(1)) }
+    let ended = match move all.take(1) {
+        Some(child) => try Proc.wait(move child),
+        None => Ok(Code(1))
+    }
     let later = Proc.wait_for_any(mut all, Duration { nanos: 20_000_000 }) else { None }
     let left = all.len()
     all.stop()

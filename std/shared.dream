@@ -1,0 +1,350 @@
+@trusted
+
+use std.intrinsics.{
+    addr_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, pause, size_of,
+    unlikely
+}
+use std.lock.{during, holds, refuse_second_time}
+use std.mem.Plain
+use std.os.{File, Fs, IoError, OsFs, check}
+use std.rt.unmap_memory
+use std.sys
+use std.task.{close_file, now_nanos}
+use std.thread.threads
+use std.time.{Duration, millis}
+
+const MARK: u64 = 0x3172_6168_536d_6144
+const SEATS: u32 = 0x1fff_ffff
+const ABANDONED: u32 = 0x2000_0000
+const AWAITED: u32 = 0x8000_0000
+const SPINS: u32 = 100
+const UNTIL_ASKED: u64 = 100_000_000
+const UNTIL_LOOKED: u64 = 1_000_000_000
+const FOREVER: u64 = 0xffff_ffff_ffff_ffff
+const EVERYONE: usize = 0x7fff_ffff
+const HEAD: usize = 64
+
+@ordered
+struct Head {
+    mark: u64 = MARK
+    size: u64
+    state: u32 = 0
+    changes: u32 = 0
+    watched: u32 = 0
+    unused: [u32; 9] = [0; 9]
+}
+
+@derive(Eq, Debug)
+pub enum SharedError {
+    Abandoned
+    OtherShape
+}
+
+@sealed
+@shared
+pub linear struct Shared<T: Plain> {
+    head: ptr<Head>
+    value: ptr<T>
+    seat: u32
+    fd: i32
+}
+
+fn is_head_of(head: Head, size: usize) -> bool { head.mark == MARK && head.size == size as u64 }
+
+fn prepare<T: Plain>(file: File, start: T)
+    needs Fs
+    fails IoError, SharedError
+{
+    let whole = (HEAD + size_of<T>()) as u64
+    if Fs.size(file)? == whole { return }
+    Fs.lock(file)?
+    defer Fs.unlock(file) else {}
+    let size = Fs.size(file)?
+    if size == whole { return }
+    let head = Head { size: size_of<T>() as u64 }
+    if size > 0 {
+        var found = [0u8; HEAD]
+        let n = Fs.read_from(file, 0, mut found)?
+        if size > whole || found[..n] != [head].as_bytes()[..n] { fail OtherShape }
+    }
+    Fs.write_all(file, [head].as_bytes())?
+    Fs.write_all(file, [start].as_bytes())?
+}
+
+fn sit_down(fd: usize) -> u32
+    fails IoError
+{
+    var seat = sys.process_id() % SEATS + 1
+    loop {
+        let result = sys.take_seat(fd, seat)
+        if result >= 0 { return seat }
+        if result != sys.again() && result != -13 { check(result)? }
+        seat = seat % SEATS + 1
+    }
+}
+
+impl<T: Plain> Shared<T> {
+    pub fn open(path: str, start: T) -> Shared<T>
+        needs Fs
+        fails IoError, SharedError
+    {
+        let file = Fs.open_with(path, ReadWrite, 0o600)?
+        let (at, seat) = Shared.attach(file, start) catch {
+            e => {
+                Fs.close(move file)
+                fail e
+            }
+        }
+        let File { fd } = move file
+        let head = int_to_ptr<Head>(at)
+        let shared = Shared { head, value: int_to_ptr<T>(at + HEAD), seat, fd }
+        let state = shared.state()
+        let now = atomic_load(state)
+        if now & SEATS == seat { atomic_cas(state, now, now & AWAITED | ABANDONED) }
+        shared
+    }
+    fn attach(file: File, start: T) -> (usize, u32)
+        needs Fs
+        fails IoError, SharedError
+    {
+        prepare(file, start)?
+        let whole = HEAD + size_of<T>()
+        let at = check(sys.map_writable_file(file.fd as usize, whole))?
+        if !is_head_of(int_to_ptr<Head>(at).peek(), size_of<T>()) {
+            unmap_memory(at, whole)
+            fail OtherShape
+        }
+        let seat = sit_down(file.fd as usize) catch {
+            e => {
+                unmap_memory(at, whole)
+                fail e
+            }
+        }
+        (at, seat)
+    }
+    pub fn close(move self) {
+        let Shared { head, value, seat, fd } = move self
+        unmap_memory(head.address(), HEAD + size_of<T>())
+        close_file(fd)
+    }
+
+    fn state(self) -> ptr<u32> { int_to_ptr<u32>(addr_of(self.head.place().state).address()) }
+
+    @cold
+    @noinline
+    fn wait_to_enter(self) -> bool {
+        if holds(self.head.address()) { refuse_second_time() }
+        let state = self.state()
+        var (mine, spins) = (self.seat, 0u32)
+        loop {
+            let now = atomic_load(state)
+            if now & SEATS == 0 {
+                if atomic_cas(state, now, now & ABANDONED | mine).1 { return now & ABANDONED == 0 }
+                continue
+            }
+            if spins < SPINS {
+                spins += 1
+                pause()
+                continue
+            }
+            if now & AWAITED == 0 && !atomic_cas(state, now, now | AWAITED).1 { continue }
+            mine = self.seat | AWAITED
+            let seen = now | AWAITED
+            sys.wait_among(state.address(), seen, UNTIL_ASKED, true)
+            let holder = now & SEATS
+            if atomic_load(state) == seen &&
+                holder != self.seat &&
+                !sys.is_seat_taken(self.fd as usize, holder)
+            {
+                atomic_cas(state, seen, ABANDONED | AWAITED)
+            }
+        }
+    }
+    @inline
+    fn enter(self) -> bool {
+        if unlikely(!atomic_cas(self.state(), 0u32, self.seat).1) { return self.wait_to_enter() }
+        true
+    }
+    @inline
+    fn leave(self, mark: u32) {
+        let state = self.state()
+        if unlikely(atomic_xchg(state, mark) & AWAITED != 0) {
+            sys.wake_among(state.address(), 1, true)
+        }
+    }
+    @inline
+    fn enter_whole(self)
+        fails SharedError
+    {
+        if unlikely(!self.enter()) {
+            self.leave(ABANDONED)
+            fail Abandoned
+        }
+    }
+    @inline
+    fn leave_after_change(self) {
+        let watched = addr_of(self.head.place().watched)
+        if watched.load() == 0 { return self.leave(0) }
+        watched.store(0)
+        let changes = addr_of(self.head.place().changes)
+        atomic_store(changes, changes.load() +% 1)
+        self.leave(0)
+        sys.wake_among(changes.address(), EVERYONE, true)
+    }
+    fn wait_until(self, ready: fn(T) -> bool, end: u64) -> bool
+        fails SharedError
+    {
+        self.enter_whole()?
+        while !during(self.head.address(), || ready(self.value.place())) {
+            let left = if end == FOREVER {
+                UNTIL_LOOKED
+            } else {
+                min(end -| now_nanos(), UNTIL_LOOKED)
+            }
+            let changes = addr_of(self.head.place().changes)
+            let seen = changes.load()
+            if left > 0 { addr_of(self.head.place().watched).store(1) }
+            self.leave(0)
+            if left == 0 { return false }
+            sys.wait_among(changes.address(), seen, left, true)
+            self.enter_whole()?
+        }
+        true
+    }
+
+    @inline
+    pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
+        fails E, SharedError
+    {
+        self.enter_whole()?
+        let result = try during(self.head.address(), || body(mut self.value.place())?)
+        self.leave_after_change()
+        result?
+    }
+    @inline
+    pub fn read<R, E>(self, body: once fn(T) -> R fails E) -> R
+        fails E, SharedError
+    {
+        self.enter_whole()?
+        let result = try during(self.head.address(), || body(self.value.place())?)
+        self.leave(0)
+        result?
+    }
+    pub fn change_when<R, E>(self, ready: fn(T) -> bool, body: once fn(mut T) -> R fails E) -> R
+        fails E, SharedError
+    {
+        self.wait_until(ready, FOREVER)?
+        let result = try during(self.head.address(), || body(mut self.value.place())?)
+        self.leave_after_change()
+        result?
+    }
+    pub fn change_within<R, E>(
+        self,
+        limit: Duration,
+        ready: fn(T) -> bool,
+        body: once fn(mut T) -> R fails E
+    ) -> Option<R>
+        fails E, SharedError
+    {
+        let end = now_nanos() +| max(limit.nanos, 0) as u64
+        if !self.wait_until(ready, end)? { return None }
+        let result = try during(self.head.address(), || body(mut self.value.place())?)
+        self.leave_after_change()
+        Some(result?)
+    }
+    pub fn repair<R, E>(self, body: once fn(mut T) -> R fails E) -> R
+        fails E
+    {
+        let whole = self.enter()
+        let result = try during(self.head.address(), || body(mut self.value.place())?)
+        if !whole && result is Err(_) { self.leave(ABANDONED) } else { self.leave_after_change() }
+        result?
+    }
+}
+
+@ordered
+struct Tally {
+    sum: u64 = 0
+    turns: u64 = 0
+}
+
+fn count_up(path: str, times: u64)
+    fails IoError, SharedError
+{
+    provide Fs = OsFs {}
+    let tally = Shared.open(path, Tally {})?
+    defer tally.close()
+    for i in 0..times {
+        tally.change(|mut t| {
+            t.sum += i
+            t.turns += 1
+        })?
+    }
+}
+
+fn take_turns(path: str, mine: u64)
+    fails IoError, SharedError
+{
+    provide Fs = OsFs {}
+    let tally = Shared.open(path, Tally {})?
+    defer tally.close()
+    for _ in 0..200 { tally.change_when(|t| t.turns % 2 == mine, |mut t| t.turns += 1)? }
+}
+
+fn exercise(folder: str)
+    needs Alloc, Fs
+    fails IoError, SharedError
+{
+    let (path, other) = ("{folder}/tally".to_string(), "{folder}/turns".to_string())
+    threads(|mut t| for _ in 0..4 { t.start(|| count_up(path, 5000)?) })?
+    let tally = Shared.open(path, Tally {})?
+    defer tally.close()
+    expect tally.read(|t| t.turns)? == 20000 && tally.read(|t| t.sum)? == 4 * 5000 * 4999 / 2
+    threads(|mut t| for i in 0..2u64 { t.start(|| take_turns(other, i)?) })?
+    let turns = Shared.open(other, Tally {})?
+    defer turns.close()
+    expect turns.read(|t| t.turns)? == 400
+    expect turns.change_within(millis(5), |t| t.turns == 1, |mut t| t.turns)? is None
+    expect turns.change_within(millis(5), |t| t.turns == 400, |mut t| t.turns)? == Some(400)
+    expect try Shared.open(path, 0u32) is Err(OtherShape)
+    Fs.save("{folder}/text", b"something else")?
+    expect try Shared.open("{folder}/text", Tally {}) is Err(OtherShape)
+    expect Fs.load("{folder}/text")? == b"something else"
+    expect try Shared.open("{folder}/none/x", 0u32) is Err(NotFound)
+}
+
+test "a value shared through a file" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|folder| exercise(folder)?)?
+}
+
+fn lose_a_holder(folder: str)
+    needs Alloc, Fs
+    fails IoError, SharedError
+{
+    let path: String = "{folder}/x"
+    let ours = Shared.open(path, 5u64)?
+    defer ours.close()
+    let theirs = Shared.open(path, 0u64)?
+    let seat = theirs.seat
+    expect seat != ours.seat && theirs.enter()
+    theirs.close()
+    expect atomic_load(ours.state()) == seat
+    let again = Shared.open(path, 0u64)?
+    defer again.close()
+    expect again.seat == seat && atomic_load(ours.state()) == ABANDONED
+    expect try ours.read(|x| x) is Err(Abandoned) &&
+        try ours.change(|mut x| x += 1) is Err(Abandoned)
+    expect again.repair(|mut x| { x += 1; x }) == 6 && ours.read(|x| x)? == 6
+    let third = Shared.open(path, 0u64)?
+    expect third.enter()
+    third.close()
+    expect try ours.read(|x| x) is Err(Abandoned)
+    ours.repair(|mut x| x = 9)
+    expect again.read(|x| x)? == 9
+}
+
+test "a holder that ended is noticed" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|folder| lose_a_holder(folder)?)?
+}

@@ -53,7 +53,8 @@ fn state_of(g: ptr<Gate>) -> ptr<u32> { int_to_ptr<u32>(addr_of(g.place().state)
 @inline
 fn me() -> usize { thread_ptr().address() }
 
-fn holds(gate: usize) -> bool {
+@internal
+pub fn holds(gate: usize) -> bool {
     var at = thread_ptr().add(HELD_WORD).load()
     while at != 0 {
         let held = int_to_ptr<Held>(at)
@@ -63,9 +64,10 @@ fn holds(gate: usize) -> bool {
     false
 }
 
+@internal
 @cold
 @noinline
-fn refuse_second_time() -> never {
+pub fn refuse_second_time() -> never {
     panic("this lock is asked for by code that runs while the same thread holds it")
 }
 
@@ -337,8 +339,9 @@ fn wait_for_change(g: ptr<Gate>, limit: u64) {
     watchers.store(watchers.load() - 1)
 }
 
+@internal
 @inline
-fn during<R, E>(gate: usize, body: once fn() -> R fails E) -> R
+pub fn during<R, E>(gate: usize, body: once fn() -> R fails E) -> R
     fails E
 {
     let word = thread_ptr().add(HELD_WORD)

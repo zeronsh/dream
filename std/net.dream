@@ -315,13 +315,14 @@ fn name_at(fd: i32, far: bool) -> Address
     decode(words)
 }
 
-struct LocalName {
+@internal
+pub struct LocalName {
     words: [u64; 14] = [0; 14]
     len: usize = 0
 }
 
 impl LocalName {
-    fn of(path: str) -> LocalName
+    pub fn of(path: str) -> LocalName
         fails IoError
     {
         if path.len == 0 || path.len > sys.longest_local_name() || path.bytes().contains(0) {
@@ -334,7 +335,7 @@ impl LocalName {
         at.add(2).copy_from(slice_ptr(path.bytes()), path.len)
         name
     }
-    fn address(self) -> usize { slice_ptr(self.words).address() }
+    pub fn address(self) -> usize { slice_ptr(self.words).address() }
     fn path(self) -> usize { self.address() + 2 }
 }
 

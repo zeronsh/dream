@@ -196,6 +196,7 @@ sealed std.ring.Request by std/ring.dream
 sealed std.ring.Ring by std/ring.dream
 sealed std.room.Blank by tests/fail/room_made_by_hand.dream
 sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
+sealed std.shared.Shared by std/shared.dream
 sealed std.sim.World by tests/std/sim.dream
 sealed std.signal.Watched by std/signal.dream
 sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
@@ -203,6 +204,7 @@ sealed std.sync.Atomic by std/sync.dream
 sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cells.dream
 sealed std.sync.Confined by std/sync.dream
 sealed std.sys.Launch by std/process.dream
+sealed std.systemlog.OsSystemLog by std/systemlog.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream
 sealed std.task.Io by std/task.dream
 sealed std.task.Loop by std/task.dream

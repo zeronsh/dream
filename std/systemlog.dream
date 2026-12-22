@@ -1,0 +1,204 @@
+use std.intrinsics.{addr_of_mut, on_macos, slice_ptr}
+use std.net.LocalName
+use std.os.{Fs, IoError, OsFs, check, on_path}
+use std.process.OsProc
+use std.sys
+use std.task.{close_file, wait_ready_within}
+
+@derive(Eq, Debug)
+pub enum Level {
+    Emergency
+    Alert
+    Critical
+    Error
+    Warning
+    Notice
+    Info
+    Debug
+}
+
+impl Level {
+    pub fn number(self) -> usize {
+        match self {
+            Emergency => 0
+            Alert => 1
+            Critical => 2
+            Error => 3
+            Warning => 4
+            Notice => 5
+            Info => 6
+            Debug => 7
+        }
+    }
+}
+
+pub service SystemLog {
+    fn write(level: Level, text: str)
+        fails IoError
+}
+
+const DATAGRAMS: usize = 2
+const NOT_FOUND: isize = -2
+const QUIET: usize = 0x4000
+const PLACE: str = "/dev/log"
+const STARTS: [str; 8] = ["<8>", "<9>", "<10>", "<11>", "<12>", "<13>", "<14>", "<15>"]
+
+fn connect_to(path: str) -> isize {
+    let name = LocalName.of(path) else { return NOT_FOUND }
+    let fd = sys.create_local_socket(DATAGRAMS)
+    if fd < 0 { return fd }
+    let result = sys.connect_at_once(fd as usize, name.address(), name.len)
+    if result >= 0 { return fd }
+    sys.close(fd as usize)
+    result
+}
+
+@sealed
+pub struct OsSystemLog {
+    fd: i32 = -1
+    place: str = PLACE
+    start: String
+}
+
+impl OsSystemLog {
+    pub fn open(name: str) -> OsSystemLog
+        needs Alloc
+        fails IoError
+    {
+        OsSystemLog.open_at(PLACE, name)?
+    }
+    fn open_at(place: str, name: str) -> OsSystemLog
+        needs Alloc
+        fails IoError
+    {
+        let fd = if on_macos() { -1 } else { on_path(place.bytes(), || connect_to(place))? as i32 }
+        OsSystemLog { fd, place, start: "{name}[{sys.process_id()}]: " }
+    }
+    fn reopen(self)
+        fails IoError
+    {
+        let fd = on_path(self.place.bytes(), || connect_to(self.place))?
+        sys.put_in_place_of(self.fd as usize, fd)
+        sys.close(fd)
+    }
+}
+
+impl SystemLog for OsSystemLog {
+    fn write(self, level: Level, text: str)
+        fails IoError
+    {
+        if on_macos() {
+            sys.write_log_of_macos(level.number(), slice_ptr(text.bytes()).address(), text.len)
+            return
+        }
+        let first = STARTS[level.number()]
+        let parts = [
+            slice_ptr(first.bytes()).address(),
+            first.len,
+            slice_ptr(self.start.bytes()).address(),
+            self.start.len,
+            slice_ptr(text.bytes()).address(),
+            text.len
+        ]
+        let message = [0, 0, slice_ptr(parts).address(), 3, 0, 0, 0usize]
+        var tries = 0
+        loop {
+            let n = sys.send_message_at_once(self.fd as usize, slice_ptr(message).address(), QUIET)
+            if n >= 0 { return }
+            if n == sys.again() {
+                wait_ready_within(self.fd, true, sys.FOREVER)?
+                continue
+            }
+            if n == sys.INTERRUPTED { continue }
+            let problem = IoError.from_errno(-n as i32)
+            if tries > 0 || problem is MessageTooLong { fail problem }
+            tries += 1
+            self.reopen()?
+        }
+    }
+}
+
+impl Release for OsSystemLog {
+    fn release(mut self) { if self.fd >= 0 { close_file(self.fd) } }
+}
+
+@derive(Eq, Debug)
+pub struct Entry {
+    level: Level
+    text: String
+}
+
+pub struct CollectSystemLog {
+    into: mut Vec<Entry>
+}
+
+impl SystemLog for CollectSystemLog {
+    fn write(mut self, level: Level, text: str)
+        needs Alloc
+        fails IoError
+    {
+        self.into.push(Entry { level, text: text.to_string() })
+    }
+}
+
+fn listen_at(path: str) -> usize
+    fails IoError
+{
+    let name = LocalName.of(path)?
+    let fd = check(sys.create_local_socket(DATAGRAMS))?
+    check(sys.bind(fd, name.address(), name.len)) catch { e => { sys.close(fd); fail e } }
+    fd
+}
+
+fn heard(fd: usize) -> String
+    needs Alloc
+{
+    var room = [0u8; 256]
+    let n = sys.receive_at_once(fd, addr_of_mut(mut room).address(), 256)
+    if n < 0 { "nothing" } else { String.from_utf8_lossy(room[..n as usize].to_vec()) }
+}
+
+fn exercise(folder: str)
+    needs Alloc, Fs
+    fails IoError
+{
+    let place: String = "{folder}/log"
+    expect try OsSystemLog.open_at(place, "x") is Err(NotFound)
+    let first = listen_at(place)?
+    provide SystemLog = OsSystemLog.open_at(place, "shop")?
+    SystemLog.write(Info, "open")?
+    SystemLog.write(Emergency, "")?
+    let id = OsProc {}.id()
+    let (one, two, none) = (heard(first), heard(first), heard(first))
+    expect one == "<14>shop[{id}]: open" && two == "<8>shop[{id}]: " && none == "nothing"
+    sys.close(first)
+    expect try SystemLog.write(Info, "lost") is Err(ConnectionRefused)
+    Fs.remove(place)?
+    let second = listen_at(place)?
+    defer sys.close(second)
+    SystemLog.write(Debug, "back")?
+    expect heard(second) == "<15>shop[{id}]: back"
+    expect try SystemLog.write(Info, "x".repeat(10_000_000)) is Err(MessageTooLong)
+}
+
+test "messages reach the log of the system, also after it started again" {
+    if on_macos() { return }
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|folder| exercise(folder)?)?
+}
+
+fn greet()
+    needs SystemLog
+    fails IoError
+{
+    SystemLog.write(Notice, "hello")?
+}
+
+test "messages are collected" {
+    var all: Vec<Entry> = []
+    {
+        provide SystemLog = CollectSystemLog { into: mut all }
+        greet()?
+    }
+    expect all.len == 1 && all[0] == Entry { level: Notice, text: "hello" }
+}

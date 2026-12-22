@@ -413,31 +413,42 @@ pub fn wait_on(at: usize, expected: u32) {
 
 pub fn wait_on_for(at: usize, expected: u32, nanos: u64) {
     if nanos == 0xffff_ffff_ffff_ffff { return wait_on(at, expected) }
+    wait_among(at, expected, nanos, false)
+}
+
+pub fn wait_among(at: usize, expected: u32, nanos: u64, processes: bool) {
     if on_macos() {
+        let whom = if processes { 1usize } else { 0 }
         c_call(
             "os_sync_wait_on_address_with_timeout",
             at,
             expected as usize,
             4,
-            0,
+            whom,
             32,
             nanos as usize
         )
     } else {
         let limit = [nanos / 1_000_000_000, nanos % 1_000_000_000]
-        linux(202, at, 128, expected as usize, slice_ptr(limit).address(), 0, 0)
+        let how = if processes { 0usize } else { 128 }
+        linux(202, at, how, expected as usize, slice_ptr(limit).address(), 0, 0)
     }
 }
 
-pub fn wake(at: usize, count: usize) {
+@inline
+pub fn wake(at: usize, count: usize) { wake_among(at, count, false) }
+
+@inline
+pub fn wake_among(at: usize, count: usize, processes: bool) {
     if on_macos() {
+        let whom = if processes { 1usize } else { 0 }
         if count == 1 {
-            c_call("os_sync_wake_by_address_any", at, 4, 0, 0, 0, 0)
+            c_call("os_sync_wake_by_address_any", at, 4, whom, 0, 0, 0)
         } else {
-            c_call("os_sync_wake_by_address_all", at, 4, 0, 0, 0, 0)
+            c_call("os_sync_wake_by_address_all", at, 4, whom, 0, 0, 0)
         }
     } else {
-        linux(202, at, 129, count, 0, 0, 0)
+        linux(202, at, if processes { 1 } else { 129 }, count, 0, 0, 0)
     }
 }
 
@@ -550,6 +561,129 @@ pub fn name_thread(name: usize) {
 
 pub fn stay_on(cores: usize, bytes: usize) -> isize {
     if on_macos() { -45 } else { linux(203, 0, bytes, cores, 0, 0, 0) }
+}
+
+pub fn describe_system(into: usize) -> isize {
+    if on_macos() {
+        short(c_call("uname", into, 0, 0, 0, 0, 0))
+    } else {
+        linux(63, into, 0, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn length_of_system_name() -> usize {
+    if on_macos() { 256 } else { 65 }
+}
+
+fn value_of(name: str, into: usize, len: usize) -> isize {
+    if !on_macos() { return -38 }
+    let size = [len]
+    let at = slice_ptr(size).address()
+    short(c_call("sysctlbyname", slice_ptr(name.bytes()).address(), into, at, 0, 0, 0))
+}
+
+pub fn load_and_memory(into: usize) -> isize {
+    if !on_macos() { return linux(99, into, 0, 0, 0, 0, 0) }
+    let words = int_to_ptr<u64>(into)
+    var load = [0.0f64; 3]
+    c_call("getloadavg", addr_of_mut(mut load).address(), 3, 0, 0, 0, 0)
+    for i in 0..3 { words.add(1 + i).store((load[i] * 65536.0) as u64) }
+    var started = [0u64; 2]
+    value_of("kern.boottime\0", addr_of_mut(mut started).address(), 16)
+    let now = clock(false)
+    words.store((now[0] as u64) -| started[0])
+    value_of("hw.memsize\0", words.add(4).address(), 8)
+    var swap = [0u64; 4]
+    value_of("vm.swapusage\0", addr_of_mut(mut swap).address(), 32)
+    words.add(8).store(swap[0])
+    words.add(9).store(swap[1])
+    addr_of_mut(mut int_to_ptr<[u32; 28]>(into).place()[26]).store(1)
+    var pages = [0u32; 160]
+    let count = [38u32]
+    let host = c_call("mach_host_self", 0, 0, 0, 0, 0, 0) as usize
+    let at = addr_of_mut(mut pages).address()
+    if c_call("host_statistics64", host, 4, at, slice_ptr(count).address(), 0, 0) as i32 == 0 {
+        let page = c_call("getpagesize", 0, 0, 0, 0, 0, 0) as u32 as u64
+        words.add(5).store((pages[0] as u64 + pages[2] as u64) * page)
+    }
+    0
+}
+
+pub fn own_memory() -> u64 {
+    if !on_macos() { return 0 }
+    var facts = [0u64; 12]
+    let at = addr_of_mut(mut facts).address()
+    c_call("proc_pid_rusage", c_call("getpid", 0, 0, 0, 0, 0, 0) as usize, 0, at, 0, 0, 0)
+    facts[8]
+}
+
+pub fn own_usage(into: usize) -> isize {
+    if on_macos() {
+        short(c_call("getrusage", 0, into, 0, 0, 0, 0))
+    } else {
+        linux(98, 0, into, 0, 0, 0, 0)
+    }
+}
+
+pub fn own_user() -> u32 {
+    if on_macos() {
+        c_call("geteuid", 0, 0, 0, 0, 0, 0) as u32
+    } else {
+        linux(107, 0, 0, 0, 0, 0, 0) as u32
+    }
+}
+
+pub fn own_group() -> u32 {
+    if on_macos() {
+        c_call("getegid", 0, 0, 0, 0, 0, 0) as u32
+    } else {
+        linux(108, 0, 0, 0, 0, 0, 0) as u32
+    }
+}
+
+pub fn own_groups(into: usize, most: usize) -> isize {
+    if on_macos() {
+        short(c_call("getgroups", most, into, 0, 0, 0, 0))
+    } else {
+        linux(115, most, into, 0, 0, 0, 0)
+    }
+}
+
+pub fn look_up_on_macos(what: usize, key: usize, into: usize, room: usize, bytes: usize) -> isize {
+    if !on_macos() { return -38 }
+    var found = [0usize]
+    let at = addr_of_mut(mut found).address()
+    let result = match what {
+        0 => c_call("getpwuid_r", key, into, room, bytes, at, 0)
+        1 => c_call("getpwnam_r", key, into, room, bytes, at, 0)
+        2 => c_call("getgrgid_r", key, into, room, bytes, at, 0)
+        _ => c_call("getgrnam_r", key, into, room, bytes, at, 0)
+    }
+    if result as i32 != 0 { return -(result as i32 as isize) }
+    if found[0] == 0 { 0 } else { 1 }
+}
+
+pub fn write_log_of_macos(level: usize, text: usize, len: usize) {
+    if !on_macos() { return }
+    let given = [min(len, 0x7fff_ffff), text]
+    c_call(
+        "vsyslog",
+        8 | level,
+        slice_ptr(b"%.*s\0").address(),
+        slice_ptr(given).address(),
+        0,
+        0,
+        0
+    )
+}
+
+pub fn put_in_place_of(fd: usize, new: usize) -> isize {
+    if on_macos() {
+        short(c_call("dup2", new, fd, 0, 0, 0, 0))
+    } else {
+        linux(292, new, fd, 0o2000000, 0, 0, 0)
+    }
 }
 
 pub fn is_first_thread() -> bool {
@@ -1413,6 +1547,30 @@ pub fn lock_file(fd: usize, how: usize) -> isize {
     }
 }
 
+const SEATS: u64 = 1 << 40
+
+fn seat(fd: usize, number: u32, asks: bool) -> (isize, u64) {
+    let at = SEATS + number as u64
+    var lock = if on_macos() { [at, 1, 3 << 32, 0] } else { [1, at, 1, 0] }
+    let into = addr_of_mut(mut lock)
+    let result = if on_macos() {
+        short(c_call("fcntl", fd, if asks { 92 } else { 90 }, into.address(), 0, 0, 0))
+    } else {
+        linux(72, fd, if asks { 36 } else { 37 }, into.address(), 0, 0, 0)
+    }
+    let after = into.load()
+    (result, (if on_macos() { after[2] >> 32 } else { after[0] }) & 0xffff)
+}
+
+pub fn take_seat(fd: usize, number: u32) -> isize { seat(fd, number, false).0 }
+
+pub fn is_seat_taken(fd: usize, number: u32) -> bool {
+    let (result, kind) = seat(fd, number, true)
+    result < 0 || kind != 2
+}
+
+pub fn map_writable_file(fd: usize, len: usize) -> isize { map(len, READ_WRITE, 1, 1, fd) }
+
 pub fn make_hole(fd: usize, from: usize, len: usize) -> isize {
     if !on_macos() { return linux(285, fd, 3, from, len, 0, 0) }
     const BLOCK: usize = 4096
@@ -1652,6 +1810,7 @@ pub struct Launch {
     folder: usize
     streams: [usize; 3]
     group: usize
+    screen: usize = 0
     error: isize = 0
     step: Step = Preparing
     parent_stack: usize = 0
@@ -1713,6 +1872,10 @@ fn prepare_child(launch: ptr<Launch>) -> isize {
     if joined < 0 { return joined }
     let connected = set_up_streams(plan.streams)
     if connected < 0 { return connected }
+    if plan.screen != 0 {
+        let taken = linux(16, 0, 0x540e, 0, 0, 0, 0)
+        if taken < 0 { return taken }
+    }
     linux(436, 3, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
     if plan.folder != 0 {
         addr_of_mut(mut launch.place().step).store(Entering)
@@ -1792,7 +1955,9 @@ fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
         }
     }
     for to in 0..3usize {
-        if c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32 != -1 {
+        if plan.screen != 0 && to == 0 {
+            c_call("posix_spawn_file_actions_addopen", doing, 0, plan.screen, 2, 0, 0)
+        } else if c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32 != -1 {
             c_call("posix_spawn_file_actions_adddup2", doing, from[to], to, 0, 0, 0)
         }
     }
@@ -1837,6 +2002,60 @@ fn spawn_first(plan: Launch, doing: usize, how: usize) -> isize {
         }
         i += 1
     }
+}
+
+pub struct NewScreen {
+    ours: usize = 0
+    theirs: usize = 0
+    name: [u8; 128] = [0; 128]
+}
+
+pub fn resize_screen(fd: usize, rows: usize, columns: usize) -> isize {
+    let size = [(min(rows, 65535) | min(columns, 65535) << 16) as u64]
+    let from = slice_ptr(size).address()
+    if on_macos() {
+        short(c_call("ioctl", fd, 0x8008_7467, from, 0, 0, 0))
+    } else {
+        linux(16, fd, 0x5414, from, 0, 0, 0)
+    }
+}
+
+pub fn open_screen(into: ptr<NewScreen>) -> isize {
+    let name = addr_of_mut(mut into.place().name).address()
+    let ours = if on_macos() {
+        short(c_call("posix_openpt", 0x2_0002, 0, 0, 0, 0, 0))
+    } else {
+        linux(2, slice_ptr(b"/dev/ptmx\0").address(), 0o2000402, 0, 0, 0, 0)
+    }
+    if ours < 0 { return ours }
+    let theirs = open_other_side(ours as usize, name)
+    if theirs < 0 {
+        close(ours as usize)
+        return theirs
+    }
+    into.place().ours = ours as usize
+    into.place().theirs = theirs as usize
+    0
+}
+
+fn open_other_side(ours: usize, name: usize) -> isize {
+    if !on_macos() {
+        let unlocked = [0u64]
+        let done = linux(16, ours, 0x4004_5431, slice_ptr(unlocked).address(), 0, 0, 0)
+        return if done < 0 { done } else { linux(16, ours, 0x5441, 0o2000402, 0, 0, 0) }
+    }
+    close_on_exec(ours)
+    for step in 0..3 {
+        let done = match step {
+            0 => c_call("grantpt", ours, 0, 0, 0, 0, 0)
+            1 => c_call("unlockpt", ours, 0, 0, 0, 0, 0)
+            _ => c_call("ptsname_r", ours, name, 128, 0, 0, 0)
+        }
+        if done as i32 != 0 { return -last_error() }
+    }
+    let theirs = short(c_call("open", name, 0x2_0002, 0, 0, 0, 0))
+    if theirs >= 0 { close_on_exec(theirs as usize) }
+    theirs
 }
 
 pub fn watch_child(child: usize) -> isize {
