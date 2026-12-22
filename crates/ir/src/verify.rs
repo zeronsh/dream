@@ -157,8 +157,15 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
         }
     }
     match n.op {
-        Iconst(ty, _) => want(!ty.is_float() && !ty.is_vector(), "iconst type"),
-        Fconst(ty, _) => want(ty.is_float() && !ty.is_vector(), "fconst type"),
+        Iconst(ty, c) => {
+            want(!ty.is_float() && !ty.is_vector(), "iconst type")?;
+            let above = 64 - ty.scalar_bits();
+            want(c == if ty == Type::B1 { c & 1 } else { c << above >> above }, "iconst is not extended from its type")
+        }
+        Fconst(ty, c) => {
+            want(ty.is_float() && !ty.is_vector(), "fconst type")?;
+            want(ty.bytes() == 8 || c >> 32 == 0, "fconst has bits above its type")
+        }
         Bin(o, a, b) => {
             same(a, b)?;
             want(if o.is_float() { t(a).is_float() } else { t(a).is_int() }, "wrong operand class")
