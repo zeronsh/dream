@@ -144,7 +144,9 @@ ghost fn offset(s: Style, room: Size, t: Totals, kids: [Node]) -> i64 {
     }
 }
 
-ghost fn place(s: Style, room: Size, t: Totals, kids: [Node], i: usize) -> Rect {
+ghost fn place(s: Style, room: Size, t: Totals, kids: [Node], i: usize) -> Rect
+    requires i < kids.len
+{
     slot(s, room, t, offset(s, room, t, kids[..i]), kids[i].style, kids[i].size)
 }
 
@@ -172,7 +174,9 @@ ghost fn full_offset(s: Style, room: Size, t: Totals, kids: [Node]) -> i64 {
     }
 }
 
-ghost fn full_place(s: Style, room: Size, kids: [Node], i: usize) -> Rect {
+ghost fn full_place(s: Style, room: Size, kids: [Node], i: usize) -> Rect
+    requires i < kids.len
+{
     let t = full_totals(s.axis, kids)
     slot(s, room, t, full_offset(s, room, t, kids[..i]), kids[i].style, full_size(kids[i]))
 }
@@ -195,6 +199,7 @@ ghost fn same_tree(a: Node, b: Node) -> bool {
 ghost fn same_layout(a: Node, b: Node) -> bool {
     a.size == b.size &&
         a.frame == b.frame &&
+        a.kids.len == b.kids.len &&
         (forall i in 0..a.kids.len: same_layout(a.kids[i], b.kids[i]))
 }
 
@@ -347,7 +352,11 @@ ghost fn correct(n: Node)
 
 ghost fn one(b: bool) -> i64 { if b { 1 } else { 0 } }
 
-ghost fn resized(a: [Node], b: [Node]) -> bool { exists i in 0..a.len: a[i].size != b[i].size }
+ghost fn resized(a: [Node], b: [Node]) -> bool
+    requires a.len == b.len
+{
+    exists i in 0..a.len: a[i].size != b[i].size
+}
 
 ghost fn sizing(a: Node, b: Node) -> bool {
     identical(a.style, b.style) &&

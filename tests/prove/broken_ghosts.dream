@@ -124,7 +124,9 @@ fn a_later_view(mut xs: Vec<i64>)
     assert tail[0] == xs[1]
 }
 
-fn cannot_be_tested(xs: [i64], i: usize) {
+fn cannot_be_tested(xs: [i64], i: usize)
+    requires i < xs.len
+{
     ghost let x = xs[i]
     assert x == xs[i]
     assert x > 3

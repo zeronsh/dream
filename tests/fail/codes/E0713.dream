@@ -1,0 +1,7 @@
+fn first(xs: [i64]) -> i64
+    requires xs[0] > 0
+{
+    if xs.len == 0 { 0 } else { xs[0] }
+}
+
+fn main() {}

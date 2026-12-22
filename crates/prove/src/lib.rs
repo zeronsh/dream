@@ -137,7 +137,11 @@ impl<'p> Prover<'p> {
         }
         let mut out = Proof { facts: vec![0; body.exprs.len()], ..Proof::default() };
         let early = sh.p.fns.get(&def).is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro));
-        if body.value.0.is_none() || early && !sh.touches_invariants(body) {
+        if body.value.0.is_none() {
+            self.stated_alone(def, body, &mut out);
+            return out;
+        }
+        if early && !sh.touches_invariants(body) {
             return out;
         }
         if sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) {
@@ -165,6 +169,19 @@ impl<'p> Prover<'p> {
         }
         out
     }
+    fn stated_alone(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
+        if !self.ops.sh.speaks_of_parts(body) {
+            return;
+        }
+        let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
+        x.stated_alone();
+        let Exec { tree, mut loops, obligations, expected, scenes, .. } = x;
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
+        let mut ground = Ground { tree, loops, inductions: vec![] };
+        for f in failures {
+            out.diags.push(report::diagnose(&mut self.ops, &mut self.engine, &mut ground, body, &f, &scenes));
+        }
+    }
     fn ghost(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         let sh = self.ops.sh;
         if sh.info(def).recursive && !law::terminates(sh, def) {
@@ -172,7 +189,8 @@ impl<'p> Prover<'p> {
             out.diags.push(Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name)).note("some argument must get smaller in every recursive call: an integer that stays at or above 0, a sequence, or a part of a value; functions that call each other are looked at together"));
             return;
         }
-        if body.ensures.is_empty() && !body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) {
+        let proves = !body.ensures.is_empty() || body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));
+        if !proves && !(sh.speaks_of_parts(body) && shared::simple(body, body.value.0, true)) {
             return;
         }
         if !shared::simple(body, body.value.0, true) {

@@ -71,6 +71,17 @@ pub struct Trusted {
     pub goal: T,
 }
 
+fn compared_in(ar: &Arena, f: T) -> Vec<T> {
+    let (mut stack, mut out) = (vec![f], vec![]);
+    while let Some(t) = stack.pop() {
+        match ar.op(t) {
+            Op::Not | Op::And | Op::Or | Op::Iff | Op::Le | Op::Eq | Op::Lin => stack.extend_from_slice(ar.args(t)),
+            _ => out.push(t),
+        }
+    }
+    out
+}
+
 const ROUNDS: usize = 16;
 const SETTLES: usize = 64;
 const SETTLES_PER_LOOP: usize = 4;
@@ -100,7 +111,7 @@ impl Engine {
         let open = self.first_pass(o, tree, loops, obligations, facts);
         for ob in open.into_iter().map(|i| &obligations[i]) {
             let (raw, contract) = (matches!(ob.why, Why::Raw(_)), self.must_hold(ob.why));
-            let assertion = matches!(ob.why, Why::Assert(_));
+            let assertion = matches!(ob.why, Why::Assert(_) | Why::Exists { .. });
             let (tries, misses) = (&mut tries[assertion as usize], &mut misses[assertion as usize]);
             let dead = self.goto(o, tree, loops, ob.node);
             if let Why::Unreachable(e) = ob.why {
@@ -187,6 +198,12 @@ impl Engine {
             if tries.into_iter().any(|limits| matches!(self.solve(o, &and_not_the_goal, limits), Verdict::Unsat)) {
                 continue;
             }
+            let compared = compared_in(&o.ar, part);
+            let near = |f: &T| *f == *and_not_the_goal.last().unwrap() || compared_in(&o.ar, *f).iter().any(|t| compared.contains(t));
+            let close: Vec<T> = and_not_the_goal.iter().copied().filter(near).collect();
+            if tries.into_iter().any(|limits| matches!(self.solve(o, &close, limits), Verdict::Unsat)) {
+                continue;
+            }
             self.trusted.push(Trusted { what, facts, goal: part });
         }
     }
@@ -196,7 +213,7 @@ impl Engine {
         let mut open = vec![];
         for (i, ob) in obligations.iter().enumerate() {
             self.stats.checks += 1;
-            if !self.thorough && !self.must_hold(ob.why) && !matches!(ob.why, Why::Assert(_)) {
+            if !self.thorough && !self.must_hold(ob.why) && !matches!(ob.why, Why::Assert(_) | Why::Exists { .. }) {
                 self.stats.open += 1;
                 self.deny(ob.why, facts);
             } else if self.goto(o, tree, loops, ob.node) || self.quickly(o, ob) {
@@ -255,13 +272,13 @@ impl Engine {
         ways.into_iter().any(|w| self.some_way(ar, w, &or, left))
     }
     fn must_hold(&self, why: Why) -> bool {
-        matches!(why, Why::Raw(_)) || why.is_contract() && !matches!(why, Why::Assert(e) if self.testable.contains(&e))
+        matches!(why, Why::Raw(_)) || why.is_contract() && !matches!(why, Why::Assert(e) | Why::Exists { within: e, .. } if self.testable.contains(&e))
     }
     fn deny(&self, why: Why, facts: &mut [u8]) {
         match why {
             Why::Check(e, n) => facts[e.0 as usize] &= !bit(n),
             Why::Exact(e) => facts[e.0 as usize] &= !fact::CAST_EXACT,
-            Why::Assert(e) => facts[e.0 as usize] &= !fact::HOLDS,
+            Why::Assert(e) | Why::Exists { within: e, .. } if e.is_some() => facts[e.0 as usize] &= !fact::HOLDS,
             Why::Checked(e) => facts[e.0 as usize] &= !fact::REQUIREMENTS_MET,
             _ => {}
         }

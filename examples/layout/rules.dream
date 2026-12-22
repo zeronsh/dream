@@ -454,8 +454,16 @@ comptime fn rule_items(r: Rules) -> Code {
                 $t.walk_next($given walk, $(r.full_parts(last, r.kid)) $t.place_of($given walk, $(r.full_parts(last, r.kid))))
             }
         }
-        ghost fn place_at($params kids: [$t], i: usize) -> $place { $t.place_of($given $t.walk_in($given kids[..i]), $(r.parts(quote { kids[i] }, r.kid))) }
-        ghost fn full_place_at($params kids: [$t], i: usize) -> $place { $t.place_of($given $t.full_walk_in($given kids[..i]), $(r.full_parts(quote { kids[i] }, r.kid))) }
+        ghost fn place_at($params kids: [$t], i: usize) -> $place
+            requires i < kids.len
+        {
+            $t.place_of($given $t.walk_in($given kids[..i]), $(r.parts(quote { kids[i] }, r.kid)))
+        }
+        ghost fn full_place_at($params kids: [$t], i: usize) -> $place
+            requires i < kids.len
+        {
+            $t.place_of($given $t.full_walk_in($given kids[..i]), $(r.full_parts(quote { kids[i] }, r.kid)))
+        }
     })
     items.join("\n")
 }
@@ -485,7 +493,7 @@ comptime fn meaning_items(r: Rules) -> Code {
                 (forall i in 0..a.kids.len: $t.same_tree(a.kids[i], b.kids[i]))
         }
         ghost fn same_layout(a: $t, b: $t) -> bool {
-            a.place == b.place && $(both(each(r.ups, |u| quote { a.$(r.name(u)) == b.$(r.name(u)) }))) &&
+            a.place == b.place && a.kids.len == b.kids.len && $(both(each(r.ups, |u| quote { a.$(r.name(u)) == b.$(r.name(u)) }))) &&
                 (forall i in 0..a.kids.len: $t.same_layout(a.kids[i], b.kids[i]))
         }
         ghost fn same_full(a: $t, b: $t) -> bool { $(both(each(r.ups, |u| quote { $(r.call("full_", u, ""))(a) == $(r.call("full_", u, ""))(b) }))) }
@@ -635,7 +643,11 @@ comptime fn pass_items(r: Rules) -> Code {
     quote {
         ghost fn one(b: bool) -> i64 { if b { 1 } else { 0 } }
         $for v in seen_ups {
-            ghost fn $(r.id("grew_", v, ""))(a: [$t], b: [$t]) -> bool { exists i in 0..a.len: a[i].$(r.name(v)) != b[i].$(r.name(v)) }
+            ghost fn $(r.id("grew_", v, ""))(a: [$t], b: [$t]) -> bool
+                requires a.len == b.len
+            {
+                exists i in 0..a.len: a[i].$(r.name(v)) != b[i].$(r.name(v))
+            }
         }
         ghost fn up_pass(a: $t, b: $t) -> bool {
             $same_inputs && identical(a.place, b.place) && a.placed == b.placed && $(counted(r, a, b)) &&

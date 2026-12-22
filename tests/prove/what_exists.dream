@@ -1,0 +1,133 @@
+fn at(v: [i64], i: usize) -> i64
+    requires i < v.len
+{
+    v[i]
+}
+
+fn half(a: i64, b: i64) -> i64 { a / b }
+
+ghost fn is_zero(v: [i64], i: usize) -> bool { v[i] == 0 }
+
+ghost fn is_one(v: [i64], i: usize) -> bool
+    requires i < v.len
+{
+    v[i] == 1
+}
+
+ghost fn total(v: [i64], n: usize) -> i64
+    requires n <= v.len
+{
+    if n == 0 { 0 } else { total(v, n - 1) + v[n - 1] }
+}
+
+ghost fn total_of_too_many(v: [i64], n: usize) -> i64 { if n == 0 { 0 } else { total(v, n) } }
+
+trait Shelf {
+    fn pick(self, v: [i64], i: usize) -> i64
+        ensures result == v[i]
+    fn find(self, v: [i64]) -> usize
+        requires v.len > 0
+        ensures result < v.len && v[result] > 0
+}
+
+struct Marked {
+    v: Vec<i64>
+    k: usize
+    invariant v[k] == 1
+}
+
+struct MarkedWell {
+    v: Vec<i64>
+    k: usize
+    invariant k < v.len && v[k] == 1
+}
+
+fn too_late(v: [i64]) -> i64
+    requires v[0] == 1
+    requires v.len > 0
+{
+    v[0]
+}
+
+fn in_time(v: [i64]) -> i64
+    requires v.len > 1
+    requires v[0] == 1 && at(v, 1) == 2
+    ensures v[0] == result
+{
+    v[0]
+}
+
+fn promises(v: [i64]) -> i64
+    requires v.len > 0
+    ensures v[1] == 0 || true
+{
+    v[0]
+}
+
+fn divided(n: i64, k: usize) -> i64
+    requires 10 / n == 1
+    requires 1 << k > 1
+    requires n > 0 && half(12, n) > 0
+{
+    n
+}
+
+fn asks(v: [i64], o: Option<i64>, k: usize)
+    requires at(v, k) == 1
+    requires o.unwrap() == 3
+    requires half(3, k as i64) == 1
+{}
+
+fn asks_well(v: [i64], o: Option<i64>, k: usize)
+    requires k < v.len && at(v, k) == 1 && is_one(v, k)
+    requires o is Some(_) && o.unwrap() == 3
+    requires k > 0 implies half(3, k as i64) == 1
+{
+    assert o == Some(3)
+}
+
+fn part(v: [i64], n: usize) -> i64
+    requires v[..n].len == 3
+{
+    0
+}
+
+fn before(mut v: Vec<i64>, i: usize)
+    ensures v.len == old(v).len
+    ensures v[i] == old(v)[i]
+{}
+
+law picks {
+    any v: [i64]
+    v[2] == v[2]
+}
+
+law picks_well {
+    any v: [i64]
+    v.len > 2 implies v[2] == v[2]
+}
+
+fn loops(v: [i64]) {
+    var i = 0
+    while i < 3
+        invariant i <= 3
+        invariant v[i] == v[i]
+    {
+        i += 1
+    }
+    var k = 0
+    while k < v.len
+        invariant k <= v.len
+        invariant forall j in 0..k: v[j] == v[j]
+    {
+        k += 1
+    }
+}
+
+fn asserts(v: [i64], w: [i64]) {
+    assert forall i in 0..v.len: v[i] == v[i]
+    assert forall i in 0..v.len: identical(w[i], w[i])
+    assert v[7] == v[7]
+}
+
+fn main() {}

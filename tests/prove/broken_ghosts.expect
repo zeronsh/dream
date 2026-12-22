@@ -26,5 +26,5 @@
 115: E0708 this element of a ghost value is not known to exist
 124: E0706 cannot prove this `assert`, and it cannot be checked at runtime
 124: open assert
-130: E0706 cannot prove this `assert`, and it cannot be checked at runtime
-130: open assert
+132: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+132: open assert

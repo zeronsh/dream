@@ -1,0 +1,10 @@
+error[E0713]: this speaks about a part that may not exist
+ --> tests/fail/codes/E0713.dream:2:14
+  |
+2 |     requires xs[0] > 0
+  |              ^^^^^
+  = missing: `xs.len > 0`
+  = counterexample, as far as is known here: xs.len = 0
+  = a statement must say when its parts exist, before it speaks about them: `i < v.len && ..`, `i < v.len implies ..` or an earlier clause
+
+1 error; `dream explain E0713` tells more

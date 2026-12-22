@@ -237,6 +237,13 @@ impl<'p> Shared<'p> {
     pub fn demands(&self, d: DefId) -> bool {
         *self.demands.get_or_init(d.0 as usize, || self.contracts(d, &[]).iter().any(|s| !s.body.requires.is_empty()))
     }
+    pub fn speaks_of_parts(&self, b: &Body) -> bool {
+        b.exprs.raw.iter().any(|e| match e.kind {
+            ExprKind::Index(..) | ExprKind::Slice { .. } | ExprKind::Call { .. } => true,
+            ExprKind::Binary(op, ..) => matches!(op, BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr),
+            _ => false,
+        })
+    }
     pub fn owes_proof(&self, d: DefId) -> bool {
         let Some(b) = self.p.body(d) else { return false };
         if self.p.fns.get(&d).is_none_or(|s| s.flavor != FnFlavor::Normal) {
@@ -425,9 +432,7 @@ impl Reach<'_, '_> {
                 ExprKind::Call { callee, .. } => match callee {
                     Callee::Fn { def, .. } => {
                         self.recursive |= def == self.target;
-                        if sh.p.fns.get(&def).is_some_and(|s| s.ret == Ty::NEVER) {
-                            self.deterministic = false;
-                        } else {
+                        if sh.p.fns.get(&def).is_none_or(|s| s.ret != Ty::NEVER) {
                             self.visit(def);
                         }
                     }

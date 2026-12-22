@@ -1,36 +1,36 @@
 error[E0710]: cannot prove the `invariant` of the `Doc` changed by the function that ends here
-  --> tests/fail/messages/dependents.dream:45:1
+  --> tests/fail/messages/dependents.dream:49:1
    |
-33 |         (!self.dirty[n].height implies self.boxes[n].height == full_height(self.nodes, n))
+37 |         (!self.dirty[n].height implies self.boxes[n].height == full_height(self.nodes, n))
    |                                        -------------------------------------------------- this must hold
 ...
-45 | {
+49 | {
    | ^
    = missing: `doc.boxes[n].height == full_height(doc.nodes, n)` unless `doc.dirty[n].height`
    = counterexample, as far as is known here: doc.boxes[n].height = 2, full_height(doc.nodes, n) = 2147483647, n = 0, doc.nodes[n].padding = 1, doc.nodes[n].margin = 2147483647, doc.nodes.len = 1
 
 error[E0710]: cannot prove the `invariant` of the `Doc` changed by the function that ends here
-  --> tests/fail/messages/dependents.dream:52:1
+  --> tests/fail/messages/dependents.dream:56:1
    |
-32 |             self.boxes[n].width == full_width(self.nodes, n)) &&
+36 |             self.boxes[n].width == full_width(self.nodes, n)) &&
    |             ------------------------------------------------ this must hold
 ...
-52 | {
+56 | {
    | ^
    = missing: `doc.boxes[n].width == full_width(doc.nodes, n)` unless `doc.dirty[n].width`
    = counterexample, as far as is known here: doc.boxes[n].width = 0, full_width(doc.nodes, n) = 2147483647, n = 0, doc.nodes[n].width = 1, doc.nodes[n].margin = 2147483647, doc.nodes.len = 1
 
 error[E0710]: cannot prove the `invariant` of the `Doc` changed by the function that ends here
-  --> tests/fail/messages/dependents.dream:58:1
+  --> tests/fail/messages/dependents.dream:62:1
    |
-31 |     invariant forall n in 0..self.nodes.len: (!self.dirty[n].width implies
+35 |     invariant forall n in 0..self.nodes.len: (!self.dirty[n].width implies
    |               ------------------------------------------------------------ this must hold
-32 |             self.boxes[n].width == full_width(self.nodes, n)) &&
+36 |             self.boxes[n].width == full_width(self.nodes, n)) &&
    |             ------------------------------------------------ this part is not known to hold
-33 |         (!self.dirty[n].height implies self.boxes[n].height == full_height(self.nodes, n))
+37 |         (!self.dirty[n].height implies self.boxes[n].height == full_height(self.nodes, n))
    |                                        -------------------------------------------------- this part is not known to hold
 ...
-58 | {
+62 | {
    | ^
    = missing: `doc.boxes[i].width == full_width(doc.nodes, i)` for every `i` in `0..doc.nodes.len` unless `doc.dirty[i].width`
    = counterexample, as far as is known here: doc.boxes[i].width = 0, full_width(doc.nodes, i) = 2147483647, i = 0, doc.nodes[i].width = 1, doc.nodes[i].margin = 2147483647, doc.nodes.len = 1

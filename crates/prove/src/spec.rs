@@ -36,6 +36,7 @@ impl<'p> Ops<'p> {
             ExprKind::Binary(op, ov, p, q) => {
                 let (u, v) = (self.eval(fr, p), self.eval(fr, q));
                 let operand = fr.ty(p);
+                self.site = e;
                 self.binary(op, ov, u, v, operand, ty, fr.math)
             }
             ExprKind::Logic(op, p, q) => {
@@ -79,6 +80,7 @@ impl<'p> Ops<'p> {
                 let z = self.ar.int(0);
                 let ok = [self.ar.le(z, i), self.ar.lt(i, n)];
                 let ok = self.ar.and(&ok);
+                self.site = e;
                 self.need(Need::InBounds, ok);
                 self.ar.sel(v, i)
             }
@@ -94,6 +96,7 @@ impl<'p> Ops<'p> {
                     }
                     false => n,
                 };
+                self.site = e;
                 self.range_need(lo, hi, n);
                 self.slice(v, lo, hi, n)
             }
@@ -125,8 +128,19 @@ impl<'p> Ops<'p> {
             }
             ExprKind::Call { callee, args, .. } => {
                 let v: Vec<T> = b.args[args].iter().map(|a| self.eval(fr, a.value)).collect();
+                if ty == Ty::NEVER {
+                    self.site = e;
+                    self.need(Need::Ends, Arena::FALSE);
+                    return self.fresh(ty, sym::EMPTY);
+                }
                 let sub = |fr: &Frame<'p>, a: Tys| if fr.targs.is_empty() { a } else { subst_tys(a, fr.targs) };
                 self.in_math = fr.math && !self.sh.p.laws.contains_key(&fr.def) && self.sh.p.fns.get(&fr.def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
+                self.site = e;
+                if let Callee::Fn { def, args } | Callee::Trait { method: def, args, .. } = callee {
+                    let math = self.in_math;
+                    self.requirements(def, sub(fr, args), &v);
+                    (self.in_math, self.site) = (math, e);
+                }
                 match callee {
                     Callee::Fn { def, args } => self.call(def, sub(fr, args), &v, ty),
                     Callee::Trait { method, args, .. } => self.trait_call(method, sub(fr, args), &v, ty),
@@ -237,6 +251,14 @@ impl<'p> Ops<'p> {
                     }
                     self.needs = Some(open);
                 }
+                if let Some(mut open) = self.gaps.take() {
+                    for g in &mut open {
+                        if self.mentions(g.cond, &[i]) {
+                            g.cond = self.ar.forall(&[i], g.cond);
+                        }
+                    }
+                    self.gaps = Some(open);
+                }
                 if forall { q } else { self.ar.not(q) }
             }
             ExprKind::Old(a) => {
@@ -331,9 +353,7 @@ impl<'p> Ops<'p> {
         {
             let mut fr = Frame::new(d, b, targs);
             self.depth += 1;
-            let needs = self.needs.take();
-            let v = self.eval(&mut fr, b.value.0);
-            self.needs = needs;
+            let v = self.unasked(|o| o.eval(&mut fr, b.value.0));
             self.depth -= 1;
             if self.ar.as_int(v).is_some() || matches!(self.ar.op(v), Op::True | Op::False | Op::Str) || self.ar.is_table(v) {
                 return v;

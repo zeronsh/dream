@@ -428,6 +428,7 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<D
         for s in &b.stmts[stmts] {
             if let StmtKind::Expr(e) = s.kind {
                 let (v, ok) = holds(x.o, &mut x.fr, e);
+                x.exists(e);
                 let goal = x.o.ar.implies(ok, v);
                 stated.push((e, s.span));
                 x.owes(goal, Why::Law(s.span), |own| Some(Clause { given: vec![ok], ..Clause::of(own, e, Named::Alike) }));

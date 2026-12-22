@@ -1,0 +1,26 @@
+7: open overflow
+7: open zero
+9: E0713 this speaks about a part that may not exist
+23: E0713 this speaks about a call of `total`, and what that requires is not known
+27: E0713 this speaks about a part that may not exist
+36: E0713 this speaks about a part that may not exist
+46: E0713 this speaks about a part that may not exist
+62: E0713 this speaks about a part that may not exist
+68: E0713 this speaks about a division that may be by zero
+69: E0713 this speaks about a shift that may be too wide
+76: E0713 this speaks about a call of `at`, and what that requires is not known
+77: E0713 this speaks about a result of `unwrap` that may not exist: the call can panic
+78: E0713 this speaks about a result of `half` that may not exist: the call can panic
+90: E0713 this speaks about a part that may not exist
+97: E0713 this speaks about a part that may not exist
+97: E0713 this speaks about a part that may not exist
+100: law open
+102: E0713 this speaks about a part that may not exist
+102: E0713 this speaks about a part that may not exist
+105: law proven
+114: E0713 this speaks about a part that may not exist
+114: E0713 this speaks about a part that may not exist
+129: open assert
+129: E0713 this speaks about a part that may not exist
+129: E0713 this speaks about a part that may not exist
+130: open assert

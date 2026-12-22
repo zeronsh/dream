@@ -1,7 +1,7 @@
 use crate::ctx::*;
 use crate::infer::growth;
 use crate::memory::Asker;
-use crate::ops::{Frame, Need, Ops, Place, Proj};
+use crate::ops::{Frame, Gap, Lack, Need, Ops, Place, Proj};
 use crate::shared::Source;
 use crate::term::{Arena, INF, K, Op, Sort, T};
 use crate::visit::{Change, Changes, children, distinct, pat_nodes};
@@ -93,6 +93,7 @@ pub fn bit(n: Need) -> u8 {
         Need::NoOverflow => fact::NO_OVERFLOW,
         Need::Nonzero => fact::NONZERO,
         Need::ShiftOk => fact::SHIFT_OK,
+        Need::Ends => 0,
     }
 }
 
@@ -174,6 +175,14 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         for s in &sources {
             if s.requires {
+                if s.def == def {
+                    let mut fr = self.o.frame(s, &args);
+                    for c in &s.body.requires {
+                        let v = self.state_in(&mut fr, *c, &[]);
+                        self.assume(v);
+                    }
+                    continue;
+                }
                 for (c, _) in self.clauses(s, &args, &s.body.requires).1 {
                     self.assume(c);
                 }
@@ -187,6 +196,70 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.leave(v);
         }
     }
+    fn exist(&mut self, gaps: Option<Vec<Gap>>, given: &[T], within: ExprId) {
+        self.flush();
+        for g in gaps.into_iter().flatten() {
+            let given = self.o.ar.and(given);
+            let goal = self.o.ar.implies(given, g.cond);
+            self.owes(goal, Why::Exists { at: g.at, lack: g.lack, within }, |_| None);
+        }
+    }
+    fn state(&mut self, e: ExprId, within: ExprId) -> T {
+        self.o.gaps = Some(vec![]);
+        let v = self.o.eval(&mut self.fr, e);
+        let gaps = self.o.gaps.take();
+        self.exist(gaps, &[], within);
+        v
+    }
+    pub fn exists(&mut self, e: ExprId) {
+        self.o.gaps = Some(vec![]);
+        self.o.eval(&mut self.fr, e);
+        let mut gaps = self.o.gaps.take().unwrap();
+        gaps.retain(|g| !matches!(g.lack, Lack::Result(_)));
+        self.exist(Some(gaps), &[], ExprId::NONE);
+    }
+    fn state_in(&mut self, fr: &mut Frame<'p>, e: ExprId, given: &[T]) -> T {
+        self.o.gaps = Some(vec![]);
+        let v = self.o.eval(fr, e);
+        let gaps = self.o.gaps.take();
+        self.exist(gaps, given, ExprId::NONE);
+        v
+    }
+    pub fn stated_alone(&mut self) {
+        let b = self.fr.body;
+        for l in &b.params {
+            let v = self.o.fresh(self.fr.local_ty(*l), b.locals[*l].name);
+            self.fr.env[l.0 as usize] = v;
+            self.trust_local(*l);
+        }
+        self.flush();
+        self.fr.old = self.fr.env.clone();
+        self.fr.math = true;
+        for c in &b.requires {
+            let v = self.state(*c, ExprId::NONE);
+            self.assume(v);
+        }
+        if b.ensures.is_empty() {
+            return;
+        }
+        for l in &b.params {
+            if self.o.sh.p.fns.get(&self.fr.def).is_some_and(|s| s.params[l.0 as usize].mode == Mode::Mut) {
+                let v = self.o.fresh(self.fr.local_ty(*l), b.locals[*l].name);
+                self.fr.env[l.0 as usize] = v;
+                self.trust_local(*l);
+            }
+        }
+        if b.result_local.0.is_some() {
+            let v = self.o.fresh(self.fr.local_ty(b.result_local.0), sym::EMPTY);
+            self.fr.env[b.result_local.0.0 as usize] = v;
+            self.trust_local(b.result_local.0);
+        }
+        self.flush();
+        for c in &b.ensures {
+            let v = self.state(*c, ExprId::NONE);
+            self.assume(v);
+        }
+    }
     pub fn ghost(&mut self) {
         let b = self.fr.body;
         for l in &b.params {
@@ -197,14 +270,14 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.flush();
         self.fr.old = self.fr.env.clone();
         for c in &b.requires {
-            let v = self.o.eval(&mut self.fr, *c);
+            let v = self.state(*c, ExprId::NONE);
             self.assume(v);
         }
         if b.value.0.is_some() {
             (self.o.proving, self.o.in_body) = (Some(self.fr.def), true);
             self.o.family = self.o.sh.family(self.fr.def);
             self.reasons = b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));
-            let v = if self.reasons { self.ex(b.value.0) } else { self.o.eval(&mut self.fr, b.value.0) };
+            let v = if self.reasons { self.ex(b.value.0) } else { self.state(b.value.0, ExprId::NONE) };
             self.o.in_body = false;
             self.flush();
             if b.result_local.0.is_some() {
@@ -212,7 +285,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         for c in &b.ensures {
-            let v = self.o.eval(&mut self.fr, *c);
+            let v = self.state(*c, ExprId::NONE);
             let clause = b.exprs[*c].span;
             self.oblige_own(v, Why::Ensures { at: clause, clause, promised: self.fr.def }, *c);
         }
@@ -606,9 +679,10 @@ impl<'a, 'p> Exec<'a, 'p> {
                     self.fr.env[b.result_local.0.0 as usize] = value;
                 }
             }
-            let from = Rc::new(fr.clone());
+            let (from, mut before) = (Rc::new(fr.clone()), vec![]);
             for c in &s.body.ensures {
-                let v = self.o.eval(&mut fr, *c);
+                let v = if s.def == self.fr.def { self.state_in(&mut fr, *c, &before) } else { self.o.eval(&mut fr, *c) };
+                before.push(v);
                 self.oblige_clause(v, Why::Ensures { at: span, clause: s.body.exprs[*c].span, promised: s.def }, &from, *c, Named::Alike);
             }
         }
@@ -1365,7 +1439,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                     return;
                 }
                 self.fr.math = true;
-                let c = self.o.eval(&mut self.fr, cond);
+                let c = self.state(cond, cond);
                 if !self.o.sh.effect(b, cond).varies {
                     self.expected.push((cond, fact::HOLDS));
                     self.oblige_own(c, Why::Assert(cond), cond);
@@ -1398,7 +1472,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.o.in_body = in_body;
         self.lemma(by);
         self.o.in_body = false;
-        let c = self.o.eval(&mut self.fr, rest);
+        let c = self.state(rest, cond);
         self.expected.push((cond, fact::HOLDS));
         self.oblige_own(c, Why::Assert(cond), rest);
         self.at = base;
@@ -1408,7 +1482,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn known(&mut self, e: ExprId) -> T {
         let math = std::mem::replace(&mut self.fr.math, true);
-        let v = self.o.eval(&mut self.fr, e);
+        let v = self.state(e, ExprId::NONE);
         self.fr.math = math;
         self.flush();
         v
@@ -2223,7 +2297,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.bind_counter(named);
         self.fr.math = true;
         for c in &spec.2 {
-            let v = self.supposing(|x| x.o.eval(&mut x.fr, *c));
+            let v = self.supposing(|x| x.state(*c, ExprId::NONE));
             self.assume(v);
         }
         let measure: Vec<T> = spec.3.iter().map(|d| self.o.eval(&mut self.fr, *d)).collect();

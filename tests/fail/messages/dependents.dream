@@ -15,11 +15,15 @@ struct Dirty {
     height: bool
 }
 
-ghost fn full_width(nodes: [Node], n: usize) -> i32 {
+ghost fn full_width(nodes: [Node], n: usize) -> i32
+    requires n < nodes.len
+{
     nodes[n].width +| nodes[n].margin
 }
 
-ghost fn full_height(nodes: [Node], n: usize) -> i32 {
+ghost fn full_height(nodes: [Node], n: usize) -> i32
+    requires n < nodes.len
+{
     nodes[n].padding +| nodes[n].margin
 }
 

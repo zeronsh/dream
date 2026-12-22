@@ -1,7 +1,7 @@
 use crate::shared::{Shared, Source};
 use crate::smt::Unfold;
 use crate::term::{Arena, K, Op, Sort, T, int_bounds};
-use dream_base::{FxHashMap, Symbol, sym};
+use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -77,6 +77,20 @@ pub enum Need {
     NoOverflow,
     Nonzero,
     ShiftOk,
+    Ends,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lack {
+    Of(Need),
+    Result(DefId),
+    Requires(DefId, Span),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Gap {
+    pub at: ExprId,
+    pub lack: Lack,
+    pub cond: T,
 }
 
 pub struct Ops<'p> {
@@ -92,6 +106,9 @@ pub struct Ops<'p> {
     pub side: Vec<T>,
     pub bound: Vec<T>,
     pub needs: Option<Vec<(Need, T)>>,
+    pub gaps: Option<Vec<Gap>>,
+    pub site: ExprId,
+    pub granted: T,
     pub path: Vec<T>,
     pub depth: u32,
     pub in_math: bool,
@@ -137,6 +154,9 @@ impl<'p> Ops<'p> {
             side: vec![],
             bound: vec![],
             needs: None,
+            gaps: None,
+            site: ExprId::NONE,
+            granted: Arena::TRUE,
             path: vec![],
             depth: 0,
             in_math: false,
@@ -163,6 +183,7 @@ impl<'p> Ops<'p> {
         self.side.clear();
         self.bound.clear();
         self.needs = None;
+        self.gaps = None;
         self.path.clear();
         self.depth = 0;
         self.raw = raw;
@@ -503,7 +524,10 @@ impl<'p> Ops<'p> {
     }
 
     pub fn need(&mut self, n: Need, cond: T) {
-        if self.needs.is_none() || cond == Arena::TRUE {
+        if self.needs.is_none() {
+            return self.gap(Lack::Of(n), cond);
+        }
+        if cond == Arena::TRUE {
             return;
         }
         let path = self.path.clone();
@@ -511,6 +535,43 @@ impl<'p> Ops<'p> {
         let c = self.ar.implies(p, cond);
         if c != Arena::TRUE {
             self.needs.as_mut().unwrap().push((n, c));
+        }
+    }
+    pub fn gap(&mut self, lack: Lack, cond: T) {
+        if self.gaps.is_none() || cond == Arena::TRUE {
+            return;
+        }
+        let mut path = self.path.clone();
+        if let Lack::Result(_) = lack {
+            path.push(self.granted);
+        }
+        let p = self.ar.and(&path);
+        let cond = self.ar.implies(p, cond);
+        if cond != Arena::TRUE {
+            self.gaps.as_mut().unwrap().push(Gap { at: self.site, lack, cond });
+        }
+    }
+    pub fn unasked<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let asked = (self.needs.take(), self.gaps.take(), self.site);
+        let r = f(self);
+        (self.needs, self.gaps, self.site) = asked;
+        r
+    }
+    pub fn requirements(&mut self, def: DefId, targs: Tys, args: &[T]) {
+        self.granted = Arena::TRUE;
+        if self.gaps.is_none() || !self.sh.demands(def) {
+            return;
+        }
+        for s in self.sh.contracts(def, targs) {
+            if !s.requires {
+                continue;
+            }
+            let mut fr = self.frame(&s, args);
+            for c in &s.body.requires {
+                let v = self.unasked(|o| o.eval(&mut fr, *c));
+                self.gap(Lack::Requires(s.def, s.body.exprs[*c].span), v);
+                self.granted = self.ar.and(&[self.granted, v]);
+            }
         }
     }
     pub fn in_range(&mut self, t: IntTy, v: T) -> T {
@@ -1029,10 +1090,11 @@ impl<'p> Ops<'p> {
                 fr.env[s.body.result_local.0.0 as usize] = result;
             }
             self.depth += 1;
-            let needs = self.needs.take();
-            let r: Vec<T> = s.body.requires.iter().map(|e| self.eval(&mut fr, *e)).collect();
-            let e: Vec<T> = s.body.ensures.iter().map(|e| self.eval(&mut fr, *e)).collect();
-            self.needs = needs;
+            let (r, e) = self.unasked(|o| {
+                let r: Vec<T> = s.body.requires.iter().map(|e| o.eval(&mut fr, *e)).collect();
+                let e: Vec<T> = s.body.ensures.iter().map(|e| o.eval(&mut fr, *e)).collect();
+                (r, e)
+            });
             self.depth -= 1;
             let (r, e) = (self.ar.and(&r), self.ar.and(&e));
             let fits = self.fits(s.body, s.targs, args);
@@ -1110,13 +1172,18 @@ impl<'p> Ops<'p> {
             return None;
         }
         let in_math = self.in_math;
-        let (v, ok) = self.open(def, targs, args);
+        let (v, fits, ends) = self.open_parts(def, targs, args);
+        if self.needs.is_some() && !in_math {
+            self.need(Need::NoOverflow, fits);
+            self.need(Need::Ends, ends);
+            return Some(v);
+        }
+        let ok = self.ar.and(&[fits, ends]);
         if ok == Arena::TRUE {
             return Some(v);
         }
-        if self.needs.is_some() && !in_math {
-            self.need(Need::NoOverflow, ok);
-            return Some(v);
+        if self.sh.p.fns[&def].flavor != FnFlavor::Ghost {
+            self.gap(Lack::Result(def), ends);
         }
         let ret = self.sh.p.fns[&def].ret.subst(targs);
         let k = self.kind(ret);
@@ -1124,18 +1191,27 @@ impl<'p> Ops<'p> {
         Some(self.ar.ite(ok, v, other))
     }
     pub fn open(&mut self, def: DefId, targs: Tys, args: &[T]) -> (T, T) {
+        let (v, fits, ends) = self.open_parts(def, targs, args);
+        (v, self.ar.and(&[fits, ends]))
+    }
+    fn open_parts(&mut self, def: DefId, targs: Tys, args: &[T]) -> (T, T, T) {
         let body = self.sh.p.body(def).unwrap();
         let mut fr = self.frame(&Source { def, body, targs, requires: false, skip: 0 }, args);
         let path = std::mem::take(&mut self.path);
-        let needs = self.needs.replace(vec![]);
+        let (needs, gaps, site, granted) = (self.needs.replace(vec![]), self.gaps.take(), self.site, self.granted);
         self.depth += 1;
         fr.math = self.sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
         let v = self.eval(&mut fr, body.value.0);
         self.depth -= 1;
         self.path = path;
         let inner = std::mem::replace(&mut self.needs, needs).unwrap();
-        let conds: Vec<T> = inner.iter().map(|n| n.1).collect();
-        (v, self.ar.and(&conds))
+        (self.gaps, self.site, self.granted) = (gaps, site, granted);
+        let mut of = |overflow: bool| {
+            let conds: Vec<T> = inner.iter().filter(|n| (n.0 == Need::NoOverflow) == overflow).map(|n| n.1).collect();
+            self.ar.and(&conds)
+        };
+        let (fits, ends) = (of(true), of(false));
+        (v, fits, ends)
     }
     pub fn trait_call(&mut self, method: DefId, args_ty: Tys, args: &[T], ret: Ty) -> T {
         let p = self.sh.p;

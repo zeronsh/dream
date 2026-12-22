@@ -1,4 +1,4 @@
-use crate::ops::{Frame, Need};
+use crate::ops::{Frame, Lack, Need};
 use crate::term::{Arena, T};
 use dream_base::{FxHashSet, Span, Symbol};
 use dream_thir::{DefId, ExprId};
@@ -61,6 +61,7 @@ pub enum Why {
     Decreases(Span),
     Assert(ExprId),
     Law(Span),
+    Exists { at: ExprId, lack: Lack, within: ExprId },
     Inherited { clause: Span, promised: DefId },
     Unsupported(Span, &'static str),
     Valid { at: Span, clause: Span, of: DefId, path: Symbol, when: When },

@@ -1,7 +1,7 @@
 use crate::ctx::{Scene, When, Why};
 use crate::discharge::{Engine, Failure, Ground};
 use crate::locate::locate;
-use crate::ops::{Frame, Key, Ops};
+use crate::ops::{Frame, Key, Lack, Need, Ops};
 use crate::smt::Model;
 use crate::term::{Arena, Op, Sort, T};
 use dream_base::{Diag, FxHashMap, FxHashSet, Symbol};
@@ -52,7 +52,10 @@ impl<'p> Shown<'_, 'p> {
             self.shown.push(n);
             return;
         }
-        if depth == 3 || self.o.variants(bare) > 1 {
+        if self.o.variants(bare) > 1 {
+            return self.bind_variants(v, bare, &name);
+        }
+        if depth == 3 {
             return;
         }
         let names: Vec<String> = match bare.kind() {
@@ -64,6 +67,21 @@ impl<'p> Shown<'_, 'p> {
             let p = self.o.field_proj(bare, 0, i as u32);
             let x = self.o.get(v, p);
             self.bind(x, self.o.field_ty(bare, 0, i as u32), format!("{name}.{f}"), depth + 1);
+        }
+    }
+    fn bind_variants(&mut self, v: T, t: Ty, name: &str) {
+        let Some(a) = t.as_adt().and_then(|(d, _)| self.o.sh.p.adts.get(&d)) else { return };
+        let n = a.variants.len() as u32;
+        let tag = self.o.ar.tag(v, n);
+        for (i, x) in a.variants.iter().enumerate() {
+            let k = self.o.ar.int(i as i128);
+            let here = self.o.ar.eq(tag, k);
+            let fields = match (x.tuple, x.fields.len()) {
+                (_, 0) => String::new(),
+                (true, k) => format!("({})", vec!["_"; k].join(", ")),
+                _ => " { .. }".to_string(),
+            };
+            self.of.entry(here).or_insert_with(|| format!("{name} is {}{fields}", x.name));
         }
     }
     pub fn index(&self, t: T) -> String {
@@ -172,7 +190,7 @@ impl<'p> Shown<'_, 'p> {
     fn formula(&self, t: T, truth: bool) -> String {
         let ar = &self.o.ar;
         if let Some(n) = self.of.get(&t) {
-            return if truth { n.clone() } else { format!("!{n}") };
+            return if truth { n.clone() } else if n.contains(' ') { format!("!({n})") } else { format!("!{n}") };
         }
         let a = |i: usize| ar.arg(t, i);
         match (ar.op(t), truth) {
@@ -186,7 +204,10 @@ impl<'p> Shown<'_, 'p> {
                 if given.is_empty() || goals.is_empty() { format!("({})", show(v, truth, " || ")) } else { format!("({} implies {})", show(&given, !truth, " && "), show(&goals, truth, " || ")) }
             }
             (Op::Le, _) => self.compare(a(0), truth),
-            (Op::Eq, _) => format!("{} {} {}", self.int(a(0), false), if truth { "==" } else { "!=" }, self.int(a(1), false)),
+            (Op::Eq, _) => {
+                let (l, r) = if ar.as_int(a(0)).is_some() { (a(1), a(0)) } else { (a(0), a(1)) };
+                format!("{} {} {}", self.int(l, false), if truth { "==" } else { "!=" }, self.int(r, false))
+            }
             (Op::Iff, _) => format!("({}) {} ({})", self.formula(a(0), true), if truth { "==" } else { "!=" }, self.formula(a(1), true)),
             (Op::Forall, true) => format!("forall {}: {}", self.bound_names(t), self.formula(a(0), true)),
             (Op::Forall, false) => format!("exists {}: {}", self.bound_names(t), self.formula(a(0), false)),
@@ -258,6 +279,19 @@ pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, b
                 When::Lent => "changed here through a view, which must keep it at every step",
             };
             Diag::error("E0710", at, format!("cannot prove the `invariant` of the `{}` {what}", name(of)))
+        }
+        Why::Exists { at, lack, .. } => {
+            let what = match lack {
+                Lack::Of(Need::InBounds) => "this speaks about a part that may not exist".to_string(),
+                Lack::Of(Need::Nonzero) => "this speaks about a division that may be by zero".to_string(),
+                Lack::Of(Need::ShiftOk) => "this speaks about a shift that may be too wide".to_string(),
+                Lack::Of(_) => "this speaks about a value that may not exist".to_string(),
+                Lack::Result(f) => format!("this speaks about a result of `{}` that may not exist: the call can panic", name(f)),
+                Lack::Requires(f, _) => format!("this speaks about a call of `{}`, and what that requires is not known", name(f)),
+            };
+            let d = Diag::error("E0713", body.exprs[at].span, what);
+            let d = if let Lack::Requires(_, clause) = lack { d.label(clause, "required here") } else { d };
+            return in_general(o, d, f, scene).note("a statement must say when its parts exist, before it speaks about them: `i < v.len && ..`, `i < v.len implies ..` or an earlier clause");
         }
         Why::Unsupported(s, what) => return Diag::error("E0708", s, what),
         Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) | Why::Checked(_) => unreachable!(),

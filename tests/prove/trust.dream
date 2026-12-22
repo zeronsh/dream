@@ -49,7 +49,7 @@ fn oldest(vs: [Version]) -> usize
 
 fn oddest(vs: [Odd]) -> usize
     requires vs.len > 0
-    ensures forall i in 0..vs.len: vs[result] <= vs[i]
+    ensures result < vs.len && forall i in 0..vs.len: vs[result] <= vs[i]
 {
     least(vs)
 }
