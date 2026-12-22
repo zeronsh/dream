@@ -1,0 +1,50 @@
+error[E0101]: module `std` has no `heap`
+ --> tests/fail/imports_from_the_wrong_module.dream:1:9
+  |
+1 | use std.heap.MinHeap
+  |         ^^^^
+  = it is in `std.collections.MinHeap`
+  = try: use std.collections.MinHeap
+
+error[E0101]: module `std.io` has no `Fs`
+ --> tests/fail/imports_from_the_wrong_module.dream:2:12
+  |
+2 | use std.io.Fs
+  |            ^^
+  = `Fs` is always in scope: remove this line
+
+error[E0101]: module `std.fmt` has no `extension`
+ --> tests/fail/imports_from_the_wrong_module.dream:3:25
+  |
+3 | use std.{path.join, fmt.extension}
+  |                         ^^^^^^^^^
+  = it is in `std.path.extension`
+
+error[E0110]: there is no type `MinHeap` in scope
+ --> tests/fail/imports_from_the_wrong_module.dream:6:12
+  |
+6 |     let h: MinHeap<i64> = MinHeap.new()
+  |            ^^^^^^^
+  = bring it into scope with `use std.collections.MinHeap`
+  = it is used once more in this file
+  = try:
+        use std.collections.MinHeap
+        use std.heap.MinHeap
+
+error[E0110]: there is no type `Random` in scope
+ --> tests/fail/imports_from_the_wrong_module.dream:7:13
+  |
+7 |     let r = Random.new(3)
+  |             ^^^^^^
+  = bring it into scope with `use std.rand.Random`
+  = try:
+        use std.rand.Random
+        use std.heap.MinHeap
+
+error[E0111]: there is no `isqrt` in scope
+ --> tests/fail/imports_from_the_wrong_module.dream:8:13
+  |
+8 |     let s = isqrt(16)
+  |             ^^^^^
+
+6 errors; `dream explain E0101` tells more

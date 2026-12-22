@@ -1,0 +1,9 @@
+use std.heap.MinHeap
+use std.io.Fs
+use std.{path.join, fmt.extension}
+
+fn main() {
+    let h: MinHeap<i64> = MinHeap.new()
+    let r = Random.new(3)
+    let s = isqrt(16)
+}

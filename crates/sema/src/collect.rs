@@ -348,9 +348,28 @@ impl<'a> Collector<'a> {
             }
             let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
-            return Err(crate::types::absent(Diag::error("E0101", seg.span, format!("module `{path}` has no `{}`", seg.sym)), &path, seg.sym, c.get()));
+            let d = Diag::error("E0101", seg.span, format!("module `{path}` has no `{}`", seg.sym));
+            return Err(self.imported_from(u, d).unwrap_or_else(|d| crate::types::absent(d, &path, seg.sym, c.get())));
         }
         unreachable!()
+    }
+    fn imported_from(&self, u: &Use, d: Diag) -> Result<Diag, Diag> {
+        let cx = &self.cx;
+        let name = *u.prefix.last().unwrap();
+        let whole = u.prefix[0].span.to(name.span);
+        let simple = u.prefix.windows(2).all(|w| w[0].span.hi + 1 == w[1].span.lo);
+        if cx.lookup(cx.prelude, name.sym, TY | VAL).has(TY | VAL) {
+            let d = d.note(format!("`{}` is always in scope: remove this line", name.sym));
+            let line = Span::new(whole.lo.saturating_sub(4), whole.hi + 1);
+            let alone = simple && cx.sm.settled_span(line) == line && cx.sm.text(line).starts_with("use ") && cx.sm.text(line).ends_with('\n');
+            return Ok(if alone { d.replace(line, "") } else { d });
+        }
+        let paths = cx.elsewhere(u.scope, name.sym, TY | VAL);
+        match &paths[..] {
+            [] => Err(d),
+            [path] if simple => Ok(d.note(format!("it is in `{path}`")).replace(whole, path.as_str())),
+            _ => Ok(d.note(format!("it is in {}", paths.iter().take(4).map(|p| format!("`{p}`")).collect::<Vec<_>>().join(" or ")))),
+        }
     }
     fn variant_use(&self, ty: DefId, u: &Use, at: usize) -> Result<Names, Diag> {
         let cx = &self.cx;

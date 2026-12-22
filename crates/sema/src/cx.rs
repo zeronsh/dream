@@ -220,6 +220,36 @@ impl<'a> Cx<'a> {
         }
         best.get()
     }
+    pub fn elsewhere(&self, scope: ScopeId, name: Symbol, ns: u8) -> Vec<String> {
+        let home = self.scopes[scope].module;
+        let mut paths: Vec<String> = vec![];
+        for (&m, &s) in &self.module_scope {
+            let Some(n) = self.scopes[s].names.get(&name) else { continue };
+            let n = n.only_exported();
+            let d = if ns & TY != 0 && n.ty.is_some() { n.ty } else if ns & VAL != 0 { n.val } else { DefId::NONE };
+            if d.is_some() && m != home && self.module_of(d) == m && !self.p.defs[d].internal {
+                paths.push(format!("{}.{name}", self.p.path(m)));
+            }
+        }
+        paths.sort();
+        paths
+    }
+    pub fn import_missing(&self, d: Diag, scope: ScopeId, name: Symbol, ns: u8) -> Result<Diag, Diag> {
+        let paths = self.elsewhere(scope, name, ns);
+        let [path] = &paths[..] else {
+            let shown: Vec<String> = paths.iter().take(4).map(|p| format!("`use {p}`")).collect();
+            return if paths.is_empty() { Err(d) } else { Ok(d.note(format!("bring it into scope with {}", shown.join(" or ")))) };
+        };
+        let d = d.note(format!("bring it into scope with `use {path}`"));
+        let ast = self.asts.iter().find(|a| a.tokens.first().is_some_and(|t| t.span().lo <= d.span.lo) && a.tokens.last().is_some_and(|t| t.span().hi >= d.span.hi));
+        Ok(match ast.and_then(|a| a.root.first().zip(a.tokens.first())) {
+            Some((first, t)) => {
+                let is_use = matches!(ast.unwrap().items[*first].kind, dream_ast::ItemKind::Use(_));
+                d.insert_before(t.span(), format!("use {path}\n{}", if is_use { "" } else { "\n" }))
+            }
+            None => d,
+        })
+    }
     pub fn show(&self, t: Ty) -> String {
         self.p.ty_str(t)
     }

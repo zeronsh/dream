@@ -228,3 +228,13 @@ fn a_parameter_is_mutable_before_its_name() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(std::fs::read_to_string(dir.join("main.dream")).unwrap().contains("fn f(mut a: A, mut xs: [i64])"));
 }
+
+#[test]
+fn a_name_of_another_module_is_imported() {
+    let dir = with("imports", "// first\nuse std.heap.MinHeap\nuse std.io.Fs\nuse shapes.area\n\nfn main() {\n    let h: MinHeap<i64> = MinHeap.new()\n    let t = extension(\"a.b\")\n    let s = side(area(2))\n}\n");
+    std::fs::write(dir.join("shapes.dream"), "pub fn area(n: i64) -> i64 { n * n }\npub fn side(n: i64) -> i64 { n }\nfn hidden() {}\n").unwrap();
+    let o = dream(&dir, &["fix", "main.dream"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert!(text.starts_with("// first\nuse ") && ["use std.path.extension\n", "use shapes.side\n", "use std.collections.MinHeap\nuse shapes.area\n"].iter().all(|l| text.contains(l)), "{text}");
+}

@@ -206,7 +206,11 @@ fn edited(sources: &SourceMap, fix: &[(Span, String)]) -> Option<Vec<String>> {
                 break;
             }
         }
-        new.push_str(&f.text[at..to]);
+        if at > from && new.is_empty() && f.text[..at].ends_with('\n') {
+            to = at.saturating_sub(1);
+        } else {
+            new.push_str(&f.text[at..to]);
+        }
         if done.is_some_and(|d| d + 1 != from) {
             return None;
         }

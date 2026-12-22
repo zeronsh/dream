@@ -219,6 +219,10 @@ impl Cx<'_> {
         if let Some(word) = vocabulary::ty(name.sym.as_str()) {
             return foreign_word(d, word);
         }
+        let d = match self.import_missing(d, env.scope, name.sym, TY) {
+            Ok(d) => return d,
+            Err(d) => d,
+        };
         match name.sym.as_str() {
             s if s.len() <= 2 && s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) => d.note(format!("a type parameter is declared first: `fn name<{s}>` or `impl<{s}>`")),
             _ => did_you_mean(d, best.get()),
