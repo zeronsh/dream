@@ -376,7 +376,8 @@ impl<'a> Fcx<'a> {
                 if x.ty.has(flags::ERROR) || x.ty == Ty::NEVER {
                     continue;
                 }
-                let is_debug = format_spec(spec.as_str()).is_some_and(spec_is_debug);
+                let is_number = matches!(x.ty.kind(), TyKind::Int(_) | TyKind::Float(_));
+                let is_debug = format_spec(spec.as_str()).is_some_and(spec_is_debug) && !(is_number && spec.as_str() != "?");
                 let (tr, m) = if is_debug { (debug, shown) } else { (display, if spec == sym::EMPTY { plain } else { with }) };
                 if m.is_none() {
                     self.diags.push(Diag::error("E0199", x.span, "the standard library does not define `Display` and `Debug`"));

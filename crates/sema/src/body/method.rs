@@ -279,6 +279,15 @@ impl<'a> Fcx<'a> {
         {
             d = if word.is_some() { d } else { d.note(format!("this may be `None`: get the `{}` with `?`, `else {{ .. }}` or `match`", self.show(args[0]))) };
         }
+        if name.sym.as_str() == "iter" && self.iter_item_direct(t).is_some() {
+            let after = self.cx.sm.text(Span::new(name.span.lo, name.span.hi + 3));
+            let d = d.note("it is an iterator already");
+            return self.diags.push(match after {
+                "iter()." => d.replace(Span::new(name.span.lo, name.span.hi + 3), ""),
+                _ if after.starts_with("iter()") => d.replace(Span::new(name.span.lo - 1, name.span.hi + 2), ""),
+                _ => d,
+            });
+        }
         self.diags.push(match word {
             Some(w) => {
                 let d = foreign_word(d, w);

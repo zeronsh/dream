@@ -875,6 +875,35 @@ impl Parser<'_> {
         }
         Ok(None)
     }
+    fn foreign_pairs(&self, whole: Span, at: usize, list: usize) -> Diag {
+        let (pair, xs) = (self.short(at, list, "i, x"), self.short(list + 1, self.i, "xs"));
+        let written = &self.toks[at..self.i];
+        if written.iter().any(|t| t.kind == KwMut) {
+            return Diag::error(CONTROL, whole, "a loop that counts elements and changes them runs over the indices: `for i in 0..xs.len { xs[i] = .. }`");
+        }
+        if written[0].kind == Ident && matches!(written[0].sym().as_str(), "k" | "key") {
+            return Diag::error(CONTROL, whole, format!("pairs are taken apart with `for ({pair}) in {xs}`")).replace(whole, format!("({pair}) in {xs}"));
+        }
+        let (mut simple, mut i, mut called) = (true, list + 1, None);
+        while i < self.i {
+            let t = self.toks[i];
+            if t.kind.is_open() {
+                called = (t.kind == LParen && i > list + 1 && self.toks[i - 1].kind == Ident).then(|| self.toks[i - 1].sym());
+                i = t.close_index();
+            } else {
+                called = None;
+                simple = simple && matches!(t.kind, Ident | Dot | Question);
+            }
+            i += 1;
+        }
+        let counted = match called {
+            _ if !simple => format!("({xs}).iter().enumerate()"),
+            Some(m) if m.as_str() == "enumerate" => xs,
+            Some(_) => format!("{xs}.enumerate()"),
+            None => format!("{xs}.iter().enumerate()"),
+        };
+        Diag::error(CONTROL, whole, format!("elements are counted with `for ({pair}) in {counted}`")).replace(whole, format!("({pair}) in {counted}"))
+    }
     #[cold]
     pub(crate) fn foreign_loop(&mut self, first: usize) -> R<ExprKind> {
         self.seek(first);
@@ -895,8 +924,7 @@ impl Parser<'_> {
             Diag::error(CONTROL, whole, format!("a loop over a collection is written `for {x} in {xs}`")).replace(whole, format!("{x} in {xs}"))
         } else if has(Comma) && has(KwIn) {
             let list = flat.iter().position(|t| t.kind == KwIn).unwrap_or(0) + at;
-            let (pair, xs) = (self.short(at, list, "i, x"), self.short(list + 1, self.i, "xs"));
-            Diag::error(CONTROL, whole, format!("elements are counted with `for ({pair}) in {xs}.enumerate()`")).replace(whole, format!("({pair}) in {xs}.enumerate()"))
+            self.foreign_pairs(whole, at, list)
         } else if has(Colon) && !has(KwIn) {
             Diag::error(CONTROL, whole, format!("a loop over a collection is written `for {x} in {xs}`"))
         } else if flat.iter().any(|t| matches!(t.kind, Lt | Le | Gt | Ge | EqEq | Ne | AmpAmp | PipePipe | Dot | Bang)) {

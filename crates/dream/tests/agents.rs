@@ -81,6 +81,22 @@ fn fixes_are_applied_until_none_is_left() {
 }
 
 #[test]
+fn loops_that_count_are_repaired_whatever_they_run_over() {
+    let dir = with(
+        "count",
+        "struct Row { cells: Vec<i64> }\n\nfn odd() -> Iter<i64> {\n    yield 1\n    yield 3\n}\n\nfn made() -> Vec<i64>\n    needs Alloc\n{\n    [7, 8]\n}\n\nfn over(xs: [i64], move it: Iter<i64>)\n    needs Out\n{\n    for i, x in xs { Out.print(\"a{i}{x} \") }\n    for i, x in it { Out.print(\"b{i}{x} \") }\n}\n\nfn main()\n    needs Out, Alloc\n{\n    let v: Vec<i64> = [5, 6]\n    let row = Row { cells: [4] }\n    over(v, odd())\n    for i, x in v { Out.print(\"c{i}{x} \") }\n    for i, x in row.cells { Out.print(\"d{i}{x} \") }\n    for i, x in v[1..] { Out.print(\"e{i}{x} \") }\n    for i, x in odd() { Out.print(\"f{i}{x} \") }\n    for i, x in made() { Out.print(\"g{i}{x} \") }\n    for i, x in 8..10 { Out.print(\"h{i}{x} \") }\n    for i, x in v.rev() { Out.print(\"i{i}{x} \") }\n    for i, x in v.iter().enumerate() { Out.print(\"j{i}{x} \") }\n    for i, x in [2, 3] { Out.print(\"k{i}{x} \") }\n    var m: Map<i64, i64> = {}\n    m.insert(1, 2)\n    for k, x in m { Out.print(\"l{k}{x} \") }\n}\n",
+    );
+    let o = dream(&dir, &["fix", "main.dream"]);
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}{fixed}", stdout(&o), stderr(&o));
+    for part in ["(i, x) in xs.iter().enumerate()", "(i, x) in row.cells.iter().enumerate()", "(i, x) in odd().enumerate()", "(i, x) in made().iter().enumerate()", "(k, x) in m {"] {
+        assert!(fixed.contains(part), "{part}: {fixed}");
+    }
+    let o = dream(&dir, &["run", "main.dream"]);
+    assert_eq!(stdout(&o), "a05 a16 b01 b13 c05 c16 d04 e06 f01 f13 g07 g18 h08 h19 i06 i15 j05 j16 k02 k13 l12 ", "{}", stderr(&o));
+}
+
+#[test]
 fn piped_messages_are_brief_and_repeated_ones_are_joined() {
     let dir = with("brief", "fn main() {\n    let mut a = 1\n    let mut a = 2\n}\n");
     let o = dream(&dir, &["check", "main.dream"]);
