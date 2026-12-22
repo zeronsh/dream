@@ -1,6 +1,6 @@
 use crate::cx::{ConstKey, Cx, Globals, LangIds, Shared, Tables};
 use crate::entry::{self, Compiled};
-use crate::{Opts, run_queue, uses_of};
+use crate::{Opts, run_queue};
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
@@ -194,7 +194,7 @@ impl Kept {
             }
         }
         let root = module.entry?;
-        let mut made: FxHashMap<FuncId, (Compiled, Vec<Sym>)> = FxHashMap::default();
+        let mut made: FxHashMap<FuncId, Box<Compiled>> = FxHashMap::default();
         let mut seen: FxHashSet<GlobalId> = FxHashSet::default();
         let mut visited = BitSet::new(old);
         let mut work = vec![Sym::Func(root)];
@@ -203,7 +203,7 @@ impl Kept {
             while let Some(s) = work.pop() {
                 match s {
                     Sym::Func(f) if visited.insert(f.0 as usize) => match made.get(&f) {
-                        Some((_, uses)) => work.extend(uses),
+                        Some(c) => work.extend(&c.uses),
                         None if stale.contains(f.0 as usize) || self.of(f).iter().any(|s| matches!(s, Sym::Func(g) if gone.contains(g.0 as usize))) => wave.push(f),
                         None => work.extend(self.of(f)),
                     },
@@ -218,15 +218,12 @@ impl Kept {
                 break;
             }
             wave.iter().for_each(|f| cx.queue.push(*f));
-            for (f, c) in run_queue(&cx) {
-                let uses = uses_of(&c.f);
-                made.insert(f, (c, uses));
-            }
+            made.extend(run_queue(&cx));
             if !cx.diags.get_mut().unwrap().is_empty() {
                 return None;
             }
             for f in &wave {
-                work.extend(&made.get(f)?.1);
+                work.extend(&made.get(f)?.uses);
             }
         }
 
@@ -244,8 +241,8 @@ impl Kept {
             let globals = &cx.t.globals.lock().unwrap().list;
             let needs = cx.t.stack_needs.lock().unwrap().clone();
             if renamed || with_order {
-                let uses = |f: FuncId| made.get(&f).map_or_else(|| self.of(f), |m| &m.1);
-                order = Some(crate::order(root, count, globals, &needs, |f| uses(f).to_vec()));
+                let uses = |f: FuncId| made.get(&f).map_or_else(|| self.of(f), |m| &m.uses);
+                order = Some(crate::order(root, count, globals, &needs, |f, work| work.extend_from_slice(uses(f))));
             }
             if renamed {
                 let mut seen: FxHashMap<String, u32> = FxHashMap::default();
@@ -258,7 +255,7 @@ impl Kept {
         }
         let mut done: Vec<(FuncId, Function)> = vec![];
         let mut sigs: FxHashMap<Sig, SigId> = FxHashMap::default();
-        for (f, (c, _)) in made {
+        for (f, c) in made {
             if sigs.is_empty() && !c.sigs.is_empty() {
                 sigs.extend(module.sigs.iter_enumerated().map(|(id, s)| (s.clone(), id)));
             }

@@ -235,6 +235,17 @@ pub fn par_map_large<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T>
     collect(n, |put| share(n, true, |i| put(i, f(i))))
 }
 
+pub fn par_convert<T: Send, U: Send>(items: Vec<T>, grain: usize, f: impl Fn(usize, T) -> U + Sync) -> Vec<U> {
+    struct Taken<T>(*mut T);
+    unsafe impl<T: Send> Sync for Taken<T> {}
+    let mut items = items;
+    let taken = Taken(items.as_mut_ptr());
+    let t = &taken;
+    let n = items.len();
+    unsafe { items.set_len(0) };
+    par_map(n, grain, |i| f(i, unsafe { t.0.add(i).read() }))
+}
+
 fn collect<T: Send>(n: usize, fill: impl FnOnce(&(dyn Fn(usize, T) + Sync))) -> Vec<T> {
     struct Out<T>(*mut T);
     unsafe impl<T: Send> Sync for Out<T> {}
@@ -364,6 +375,15 @@ mod tests {
             let v = par_map(1000, 7, |i| i * 2);
             assert!(v.iter().enumerate().all(|(i, x)| *x == i * 2));
             assert_eq!(par_map_large(5, |i| i.to_string()), ["0", "1", "2", "3", "4"]);
+        }
+    }
+
+    #[test]
+    fn every_item_is_converted_once() {
+        for n in [0, 1, 7, 1000] {
+            let items: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+            let doubled = super::par_convert(items, 3, |i, s| (i, s.clone() + &s));
+            assert!(doubled.len() == n && doubled.iter().enumerate().all(|(i, d)| *d == (i, format!("{i}{i}"))));
         }
     }
 

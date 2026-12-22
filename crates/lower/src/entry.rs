@@ -7,27 +7,28 @@ use crate::fx::*;
 use crate::homes::Record;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_base::FxHashMap;
-use dream_ir::{Function, Sig, Sym, Type};
+use dream_base::{FxHashMap, IndexVec};
+use dream_ir::{FuncDecl, FuncId, Function, Sig, Sym, Type};
 use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
 
 pub struct Compiled {
     pub f: Function,
     pub sigs: Vec<Sig>,
+    pub uses: Vec<Sym>,
     pub reads: Reads,
     pub record: Option<Box<Record>>,
 }
 
 pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     let (c, reads) = separately(|| translate(cx, cache, key));
-    Compiled { reads, ..c }
+    Compiled { reads, uses: crate::uses_of(&c.f), ..c }
 }
 
 fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if key.part == Part::Next {
         let m = cx.machine(Ty::new(TyKind::Opaque(key.def, key.args)));
-        return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), reads: Reads::default(), record: None };
+        return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), uses: vec![], reads: Reads::default(), record: None };
     }
     lower_body(cx, cache, key, false).or_else(|| lower_body(cx, cache, key, true)).unwrap()
 }
@@ -60,7 +61,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
     let f = crate::finish::finish_with(f, &forward, &mut [], &mut vec![], record.as_deref_mut());
-    Some(Compiled { f, sigs, reads: Reads::default(), record })
+    Some(Compiled { f, sigs, uses: vec![], reads: Reads::default(), record })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -348,15 +349,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 }
 
-pub fn assemble_names(cx: &Cx, order: &[dream_ir::FuncId]) -> Vec<(usize, String)> {
-    let mut seen: FxHashMap<String, u32> = FxHashMap::default();
-    order
-        .iter()
-        .map(|f| {
-            let name = cx.name_of(&cx.inst_of(*f).key);
-            (name.len(), number(&mut seen, name))
-        })
-        .collect()
+pub fn repeated(decls: &IndexVec<FuncId, FuncDecl>) -> Vec<(FuncId, u32)> {
+    let mut seen: FxHashMap<&str, u32> = FxHashMap::with_capacity_and_hasher(decls.len(), Default::default());
+    let counted = decls.iter_enumerated().map(|(f, d)| {
+        let n = seen.entry(&d.name).or_insert(0);
+        *n += 1;
+        (f, *n)
+    });
+    counted.filter(|c| c.1 > 1).collect()
 }
 pub fn number(seen: &mut FxHashMap<String, u32>, mut name: String) -> String {
     let n = seen.entry(name.clone()).or_insert(0);

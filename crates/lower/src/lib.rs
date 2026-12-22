@@ -130,11 +130,14 @@ fn check_constants(cx: &Cx, p: &Program, sources: &SourceMap) {
     }
 }
 
-pub(crate) fn run_queue(cx: &Cx) -> Vec<(FuncId, Compiled)> {
-    let done = cx.queue.run(Default::default, |(out, cache): &mut (Vec<(FuncId, Compiled)>, fx::Cache), id| {
+const FUNCTIONS_PER_TASK: usize = 64;
+pub(crate) type Lowered = Vec<(FuncId, Box<Compiled>)>;
+
+pub(crate) fn run_queue(cx: &Cx) -> Lowered {
+    let done = cx.queue.run(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
         let key = cx.inst_of(id).key;
         match dream_base::crash::catch(|| entry::compile(cx, cache, key)) {
-            Ok(c) => out.push((id, c)),
+            Ok(c) => out.push((id, Box::new(c))),
             Err(why) => {
                 let span = cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span);
                 cx.error("E0999", span, format!("internal compiler error while lowering `{}`: {why}", cx.name_of(&key)));
@@ -197,25 +200,25 @@ pub(crate) fn uses_of(f: &Function) -> Vec<Sym> {
     found
 }
 
-pub(crate) fn order(root: FuncId, functions: usize, globals: &[Global], needs: &[(FuncId, GlobalId)], mut uses: impl FnMut(FuncId) -> Vec<Sym>) -> (Vec<FuncId>, Vec<GlobalId>) {
+pub(crate) fn order(root: FuncId, functions: usize, globals: &[Global], needs: &[(FuncId, GlobalId)], mut each: impl FnMut(FuncId, &mut Vec<Sym>)) -> (Vec<FuncId>, Vec<GlobalId>) {
     let (mut order, mut kept) = (vec![], vec![]);
     let mut seen = (BitSet::new(functions), BitSet::new(globals.len()));
     let mut work = vec![Sym::Func(root)];
     while let Some(s) = work.pop() {
-        let mut found = vec![];
+        let below = work.len();
         match s {
             Sym::Func(f) if seen.0.insert(f.0 as usize) => {
                 order.push(f);
-                found = uses(f);
+                each(f, &mut work);
             }
             Sym::Global(g) if seen.1.insert(g.0 as usize) => {
                 kept.push(g);
-                found.extend(globals[g.0 as usize].relocs.iter().map(|r| r.1));
-                found.extend(needs.iter().filter(|n| n.1 == g).map(|n| Sym::Func(n.0)));
+                work.extend(globals[g.0 as usize].relocs.iter().map(|r| r.1));
+                work.extend(needs.iter().filter(|n| n.1 == g).map(|n| Sym::Func(n.0)));
             }
             _ => {}
         }
-        work.extend(found.into_iter().rev());
+        work[below..].reverse();
     }
     (order, kept)
 }
@@ -230,67 +233,70 @@ pub(crate) struct Assembled {
     pub numbering: Numbering,
 }
 
-pub(crate) fn assemble(cx: &Cx, bodies: Vec<(FuncId, Compiled)>, root: FuncId) -> Assembled {
-    let mut table: Vec<Option<Compiled>> = (0..cx.inst_count()).map(|_| None).collect();
+pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
+    let mut table: Vec<Option<Box<Compiled>>> = (0..cx.inst_count()).map(|_| None).collect();
     for (id, c) in bodies {
         table[id.0 as usize] = Some(c);
     }
-    let globals = cx.global_snapshot();
+    let globals = &cx.t.globals.lock().unwrap().list;
     let needs = cx.t.stack_needs.lock().unwrap().clone();
     let (mut uses, mut starts) = (vec![], vec![0]);
-    let (order, kept) = order(root, table.len(), &globals, &needs, |f| {
-        let found = table[f.0 as usize].as_ref().map_or(vec![], |c| uses_of(&c.f));
-        uses.extend_from_slice(&found);
+    let (order, kept) = order(root, table.len(), globals, &needs, |f, work| {
+        if let Some(c) = &table[f.0 as usize] {
+            uses.extend_from_slice(&c.uses);
+            work.extend_from_slice(&c.uses);
+        }
         starts.push(uses.len() as u32);
-        found
     });
     let mut func: Vec<FuncId> = vec![FuncId::NONE; table.len()];
     let mut global: Vec<GlobalId> = vec![GlobalId::NONE; globals.len()];
     order.iter().enumerate().for_each(|(k, f)| func[f.0 as usize] = FuncId(k as u32));
     kept.iter().enumerate().for_each(|(k, g)| global[g.0 as usize] = GlobalId(k as u32));
 
-    let names = entry::assemble_names(cx, &order);
     let mut m = Module::default();
     let mut sigs: FxHashMap<Sig, SigId> = FxHashMap::default();
-    let mut decls: IndexVec<FuncId, FuncDecl> = IndexVec::default();
-    let mut out: IndexVec<FuncId, Option<Function>> = IndexVec::default();
-    let (mut written, mut reads) = (FxHashMap::default(), Vec::with_capacity(order.len()));
-    for (f, (length, name)) in order.iter().zip(names) {
-        if name.len() > length {
-            written.insert(func[f.0 as usize], length);
-        }
-        let inst = cx.inst_of(*f);
+    let ordered: Vec<(FuncId, Option<Box<Compiled>>, Vec<SigId>)> = order
+        .iter()
+        .map(|f| {
+            let c = table[f.0 as usize].take();
+            let ids = c.iter().flat_map(|c| &c.sigs).map(|s| *sigs.entry(s.clone()).or_insert_with(|| m.sigs.push(s.clone()))).collect();
+            (*f, c, ids)
+        })
+        .collect();
+    let made = dream_base::par::par_convert(ordered, FUNCTIONS_PER_TASK, |_, (f, c, ids)| {
+        let inst = cx.inst_of(f);
         let span = cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span);
-        decls.push(FuncDecl { name, sig: inst.abi.sig.clone(), attrs: inst.abi.attrs, span });
-        let Some(c) = table[f.0 as usize].take() else {
-            out.push(None);
-            reads.push(Default::default());
-            continue;
-        };
-        let map: Vec<SigId> = c
-            .sigs
-            .iter()
-            .map(|s| {
-                *sigs.entry(s.clone()).or_insert_with(|| m.sigs.push(s.clone()))
-            })
-            .collect();
-        reads.push(c.reads);
-        let mut body = c.f;
+        let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.clone(), attrs: inst.abi.attrs, span };
+        let Some(c) = c else { return (decl, None, Default::default()) };
+        let Compiled { f: mut body, reads, .. } = *c;
         renumber(&mut body, |s| {
             Some(match s {
                 Sym::Func(f) => Sym::Func(func[f.0 as usize]),
                 Sym::Global(g) => Sym::Global(global[g.0 as usize]),
             })
         });
-        callees(&mut body, |c| {
-            if let Callee::Indirect(_, s) = c {
-                *s = map[s.0 as usize];
-            }
-        });
-        out.push(Some(body));
+        if !ids.is_empty() {
+            callees(&mut body, |c| {
+                if let Callee::Indirect(_, s) = c {
+                    *s = ids[s.0 as usize];
+                }
+            });
+        }
+        (decl, Some(body), reads)
+    });
+    let mut written = FxHashMap::default();
+    let mut reads = Vec::with_capacity(order.len());
+    (m.decls, m.bodies) = (IndexVec::with_capacity(order.len()), IndexVec::with_capacity(order.len()));
+    for (decl, body, r) in made {
+        m.decls.push(decl);
+        m.bodies.push(body);
+        reads.push(r);
     }
-    m.decls = decls;
-    m.bodies = out;
+    for (f, number) in entry::repeated(&m.decls) {
+        let name = &mut m.decls[f].name;
+        written.insert(f, name.len());
+        *name += &format!("#{number}");
+    }
     for (k, g) in kept.iter().enumerate() {
         let mut d = globals[g.0 as usize].clone();
         for r in &mut d.relocs {
