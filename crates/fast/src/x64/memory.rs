@@ -1,6 +1,6 @@
 use crate::analyze::*;
-use crate::regs::*;
-use crate::Compiler;
+use crate::machine::*;
+use crate::x64::*;
 use dream_ir::*;
 use dream_x64::*;
 use dream_x64::Mem;
@@ -13,8 +13,8 @@ const COMPARE: usize = 3;
 const HELPER_CLOBBERS: RegSet = RegSet::of(&[Reg::RAX, Reg::RCX, Reg::RDX, Reg::RSI, Reg::RDI]);
 const INLINE_COPY: i64 = 128;
 
-impl<'a> Compiler<'a> {
-    pub fn store(&mut self, x: Value, p: Value, off: i32) {
+impl Memory for Compiler64<'_> {
+    fn store(&mut self, x: Value, p: Value, off: i32) {
         let ty = self.inf(x).ty;
         let i = *self.inf(x);
         if self.reg_of(x).is_none() {
@@ -42,7 +42,7 @@ impl<'a> Compiler<'a> {
         self.release(x);
         self.release(p);
     }
-    pub fn atomic_store(&mut self, x: Value, p: Value, o: Order) {
+    fn atomic_store(&mut self, x: Value, p: Value, o: Order) {
         if o != Order::SeqCst {
             return self.store(x, p, 0);
         }
@@ -61,7 +61,7 @@ impl<'a> Compiler<'a> {
         self.release(x);
         self.release(p);
     }
-    pub fn atomic_rmw(&mut self, v: Value, op: RmwOp, p: Value, x: Value) {
+    fn atomic_rmw(&mut self, v: Value, op: RmwOp, p: Value, x: Value, _: Order) {
         let ty = self.inf(v).ty;
         assert!(ty.is_gpr(), "atomic {op} needs an integer or pointer in @{}", self.m.decls[self.id].name);
         let sz = Sz::of(ty);
@@ -114,7 +114,7 @@ impl<'a> Compiler<'a> {
             }
         }
     }
-    pub fn cmpxchg(&mut self, v: Value, p: Value, e: Value, x: Value, fused: bool) {
+    fn cmpxchg(&mut self, v: Value, p: Value, e: Value, x: Value, _: Order, fused: bool) {
         let ty = self.inf(v).ty;
         assert!(ty.is_gpr(), "cmpxchg needs an integer or pointer in @{}", self.m.decls[self.id].name);
         self.into_fixed(e, Reg::RAX);
@@ -128,47 +128,14 @@ impl<'a> Compiler<'a> {
         self.define(v, Reg::RAX);
         self.lock(Reg::RAX);
         let flag = Value(v.0 + 1);
-        let hit = crate::edges::Cnd::One(Cond::E);
+        let hit = Cnd::One(Cond::E);
         if fused {
             self.pending = Some((flag, hit));
         } else if self.inf(flag).uses != 0 {
             self.set_condition(flag, hit);
         }
     }
-
-    fn chunk(left: i64) -> i64 {
-        1 << (63 - left.min(32).leading_zeros() as i64)
-    }
-    fn load_chunk(&mut self, r: Reg, m: Mem, size: i64) {
-        self.load_vec(r, Type::I8.vec(size as u32), m);
-    }
-    fn store_chunk(&mut self, m: Mem, r: Reg, size: i64) {
-        self.store_vec(m, Type::I8.vec(size as u32), r);
-    }
-    fn chunks(n: i64) -> impl Iterator<Item = (i64, i64)> {
-        let size = Self::chunk(n);
-        (0..(n + size - 1) / size).map(move |k| ((k * size).min(n - size), size))
-    }
-    fn helper(&mut self, k: usize) {
-        let l = match self.helpers[k] {
-            Some(l) => l,
-            None => *self.helpers[k].insert(self.a.label()),
-        };
-        self.extra_stack = self.extra_stack.max(8);
-        self.a.call_label(l);
-    }
-    fn call_helper(&mut self, k: usize, ops: [Value; 3], regs: [Reg; 3]) {
-        for v in ops {
-            if self.reg_of(v).is_none() && self.inf(v).kind == Kind::Addr {
-                self.reg(v);
-                self.unlock();
-            }
-        }
-        self.fixed_args(&ops, &regs, HELPER_CLOBBERS);
-        self.helper(k);
-        self.bury_args(&ops);
-    }
-    pub fn mem_copy(&mut self, d: Value, s: Value, n: Value, overlaps: bool) {
+    fn mem_copy(&mut self, d: Value, s: Value, n: Value, overlaps: bool) {
         if let Some(n0) = self.iconst_of(n)
             && (0..=INLINE_COPY).contains(&n0)
             && (!overlaps || n0 <= 2 * Self::chunk(n0.max(1)))
@@ -204,7 +171,7 @@ impl<'a> Compiler<'a> {
         self.release(s);
         self.release(n);
     }
-    pub fn mem_set(&mut self, d: Value, b: Value, n: Value) {
+    fn mem_set(&mut self, d: Value, b: Value, n: Value) {
         let small = self.iconst_of(n).filter(|n| (0..=INLINE_COPY).contains(n));
         if let Some(n0) = small {
             if n0 > 0 {
@@ -242,7 +209,7 @@ impl<'a> Compiler<'a> {
         self.release(b);
         self.release(n);
     }
-    pub fn mem_eq(&mut self, v: Value, x: Value, y: Value, n: Value) {
+    fn mem_eq(&mut self, v: Value, x: Value, y: Value, n: Value) {
         let small = self.iconst_of(n).filter(|n| (0..=64).contains(n));
         let Some(n0) = small else {
             self.call_helper(EQUAL, [x, y, n], [Reg::RDI, Reg::RSI, Reg::RCX]);
@@ -289,16 +256,98 @@ impl<'a> Compiler<'a> {
         self.release(x);
         self.release(y);
         self.release(n);
-        self.set_condition(v, crate::edges::Cnd::One(Cond::E));
+        self.set_condition(v, Cnd::One(Cond::E));
     }
-    pub fn mem_cmp(&mut self, v: Value, x: Value, y: Value, n: Value) {
+    fn mem_cmp(&mut self, v: Value, x: Value, y: Value, n: Value) {
         self.call_helper(COMPARE, [x, y, n], [Reg::RDI, Reg::RSI, Reg::RCX]);
         self.define(v, Reg::RAX);
+    }
+    fn folds_next(&self, v: Value, ty: Type, bd: &BlockData, k: usize) -> bool {
+        let Some(&next) = bd.insts.get(k + 1) else { return false };
+        let node = &self.f.insts[next];
+        let constant = |x: Value| self.inf(x).kind.is_remat();
+        match node.op {
+            Inst::Bin(op, a, b) => {
+                use BinOp::*;
+                let placed = if b == v { a != v } else { a == v && op.commutative() && !constant(b) };
+                placed && self.inf(node.first).uses != 0 && match ty {
+                    Type::I32 | Type::I64 => matches!(op, Add | Sub | And | Or | Xor | Mul),
+                    Type::F32 | Type::F64 => matches!(op, FAdd | FSub | FMul | FDiv),
+                    _ => false,
+                }
+            }
+            Inst::Cmp(_, a, b) => {
+                if !ty.is_gpr() || ty == Type::B1 || (a == v) == (b == v) {
+                    return false;
+                }
+                let c = node.first;
+                let i = self.inf(c);
+                i.uses != 0 && (!self.defers_condition(c) || self.consumed_next(c, bd, k + 1))
+            }
+            Inst::Cast(CastOp::Zext | CastOp::Sext, _, a) => a == v && ty.is_gpr() && ty != Type::B1 && self.inf(node.first).uses != 0,
+            _ => false,
+        }
+    }
+    #[inline]
+    fn load(&mut self, v: Value, ty: Type, p: Value, off: i32) {
+        let m = self.addr_of(p, off);
+        self.release(p);
+        let r = self.result(v);
+        self.load_mem_to(r, ty, m);
+    }
+    fn atomic_load(&mut self, v: Value, ty: Type, p: Value, _: Order) {
+        self.load(v, ty, p, 0);
+    }
+    fn fence(&mut self, o: Order) {
+        if o == Order::SeqCst {
+            self.a.mfence();
+        }
+    }
+    fn prefetch(&mut self, p: Value) {
+        let m = self.addr_of(p, 0);
+        self.a.prefetch(Prefetch::T0, m);
+        self.release(p);
+    }
+}
+
+impl Compiler64<'_> {
+
+    fn chunk(left: i64) -> i64 {
+        1 << (63 - left.min(32).leading_zeros() as i64)
+    }
+    fn load_chunk(&mut self, r: Reg, m: Mem, size: i64) {
+        self.load_vec(r, Type::I8.vec(size as u32), m);
+    }
+    fn store_chunk(&mut self, m: Mem, r: Reg, size: i64) {
+        self.store_vec(m, Type::I8.vec(size as u32), r);
+    }
+    fn chunks(n: i64) -> impl Iterator<Item = (i64, i64)> {
+        let size = Self::chunk(n);
+        (0..(n + size - 1) / size).map(move |k| ((k * size).min(n - size), size))
+    }
+    fn helper(&mut self, k: usize) {
+        let l = match self.own.helpers[k] {
+            Some(l) => l,
+            None => *self.own.helpers[k].insert(self.a.label()),
+        };
+        self.extra_stack = self.extra_stack.max(8);
+        self.a.call_label(l);
+    }
+    fn call_helper(&mut self, k: usize, ops: [Value; 3], regs: [Reg; 3]) {
+        for v in ops {
+            if self.reg_of(v).is_none() && self.inf(v).kind == Kind::Addr {
+                self.reg(v);
+                self.unlock();
+            }
+        }
+        self.fixed_args(&ops, &regs, HELPER_CLOBBERS.bits());
+        self.helper(k);
+        self.bury_args(&ops);
     }
 
     pub fn emit_helpers(&mut self) {
         for (k, emit) in EMITTERS.iter().enumerate() {
-            if let Some(l) = self.helpers[k] {
+            if let Some(l) = self.own.helpers[k] {
                 self.a.bind(l);
                 emit(&mut self.a);
             }

@@ -1,17 +1,12 @@
 use crate::analyze::*;
-use crate::edges::Cnd;
-use crate::regs::*;
-use crate::Compiler;
+use crate::machine::*;
+use crate::x64::*;
 use dream_ir::*;
 use dream_x64::*;
 use dream_x64::Mem;
 
-impl<'a> Compiler<'a> {
-    pub fn iconst_of(&self, v: Value) -> Option<i64> {
-        let i = self.inf(v);
-        if i.kind == Kind::Iconst { Some(i.aux) } else { None }
-    }
-    pub fn bin(&mut self, v: Value, op: BinOp, mut a: Value, mut b: Value) {
+impl Integers<X64> for Compiler64<'_> {
+    fn bin(&mut self, v: Value, op: BinOp, mut a: Value, mut b: Value) {
         use BinOp::*;
         let ty = self.inf(v).ty;
         if ty.is_vector() {
@@ -157,6 +152,333 @@ impl<'a> Compiler<'a> {
             FAdd | FSub | FMul | FDiv | FMin | FMax | FCopysign => unreachable!(),
         }
     }
+    fn un(&mut self, v: Value, op: UnOp, a: Value) {
+        use UnOp::*;
+        let ty = self.inf(a).ty;
+        if ty.is_vector() {
+            return self.vec_un(v, op, a);
+        }
+        if ty.is_float() {
+            return self.fun(v, op, a);
+        }
+        let bits = ty.scalar_bits();
+        let sz = Sz::of(ty);
+        let w = sz.at_least_d();
+        if ty == Type::B1 {
+            let d = self.take(a, v);
+            if matches!(op, Not | Clz | Ctz) {
+                self.a.alu_imm(Alu::Xor, Sz::D, d, 1);
+            }
+            return self.define(v, d);
+        }
+        match op {
+            Neg | Not => {
+                let d = self.take(a, v);
+                self.a.unary(if op == Neg { Un1::Neg } else { Un1::Not }, w, d);
+                self.define(v, d);
+            }
+            Abs => {
+                let x = if bits < 32 { self.extended(a, true) } else { self.reg(a) };
+                let t = self.gpr_temp();
+                self.a.mov(w, t, x);
+                self.a.unary(Un1::Neg, w, t);
+                self.a.cmov(Cond::S, w, t, x);
+                self.release(a);
+                self.define(v, t);
+            }
+            Clz | Ctz | Popcnt => {
+                let x = if bits < 32 { Rm::R(self.extended(a, false)) } else { self.rm(a) };
+                self.release(a);
+                if op == Ctz && bits < 32 {
+                    let Rm::R(t) = x else { unreachable!() };
+                    self.a.bt_imm(Bt::Set, Sz::D, t, bits as u8);
+                }
+                let d = self.result(v);
+                match op {
+                    Clz => {
+                        self.a.lzcnt(w, d, x);
+                        if bits < 32 {
+                            self.a.alu_imm(Alu::Sub, Sz::D, d, 32 - bits as i32);
+                        }
+                    }
+                    Ctz => self.a.tzcnt(w, d, x),
+                    _ => self.a.popcnt(w, d, x),
+                }
+            }
+            Bswap => {
+                let d = self.take(a, v);
+                match bits {
+                    8 => {}
+                    16 => self.a.shift_imm(Shift::Rol, Sz::W, d, 8),
+                    _ => self.a.bswap(w, d),
+                }
+                self.define(v, d);
+            }
+            Bitrev => {
+                let d = self.take(a, v);
+                self.reverse_bits(d, w);
+                if bits < 32 {
+                    self.a.shift_imm(Shift::Shr, Sz::D, d, 32 - bits as u8);
+                }
+                self.define(v, d);
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn cast(&mut self, v: Value, op: CastOp, to: Type, a: Value) {
+        use CastOp::*;
+        let from = self.inf(a).ty;
+        if op == Bitcast {
+            return self.bitcast(v, to, a);
+        }
+        if from.is_vector() {
+            return self.vec_cast(v, op, to, a);
+        }
+        match op {
+            Zext | Sext => {
+                if let Some(r) = self.reg_of(a)
+                    && op == Zext
+                {
+                    self.release(a);
+                    let d = self.result(v);
+                    return self.a.movzx(Sz::of(from), d, r);
+                }
+                let signed = op == Sext;
+                if from == Type::B1 || self.inf(a).kind == Kind::Iconst {
+                    let t = self.extended(a, signed);
+                    self.release(a);
+                    return self.define(v, t);
+                }
+                let o = self.rm(a);
+                self.release(a);
+                let d = self.result(v);
+                if signed {
+                    self.a.movsx(Sz::of(from), Sz::of(to).at_least_d(), d, o);
+                } else {
+                    self.a.movzx(Sz::of(from), d, o);
+                }
+            }
+            Trunc => {
+                let d = self.take(a, v);
+                if to == Type::B1 {
+                    self.a.alu_imm(Alu::And, Sz::D, d, 1);
+                }
+                self.define(v, d);
+            }
+            PtrToInt | IntToPtr => {
+                let d = self.take(a, v);
+                self.define(v, d);
+            }
+            _ => self.float_cast(v, op, from, to, a),
+        }
+    }
+    fn compare(&mut self, mut cc: Cc, mut a: Value, mut b: Value) -> Cnd {
+        let ty = self.inf(a).ty;
+        if ty == Type::B1 && matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge) {
+            cc = cc.swap();
+        }
+        if self.inf(a).kind.is_remat() && !self.inf(b).kind.is_remat() {
+            std::mem::swap(&mut a, &mut b);
+            cc = cc.swap();
+        }
+        let sz = Sz::of(ty);
+        let y = self.opnd(b);
+        let mut x = self.opnd(a);
+        if matches!(x, Opnd::I(_)) || matches!((x, y), (Opnd::M(_), Opnd::M(_))) {
+            x = match (x, self.inf(a).kind) {
+                (Opnd::M(m), Kind::Load) => {
+                    let t = self.gpr_temp();
+                    self.a.movzx(sz, t, m);
+                    Opnd::R(t)
+                }
+                _ => Opnd::R(self.reg(a)),
+            };
+        }
+        match (x, y) {
+            (Opnd::R(r), Opnd::I(0)) if matches!(cc, Cc::Eq | Cc::Ne) && self.own.tested == (self.a.pos(), r, sz) => {}
+            (Opnd::R(r), Opnd::I(0)) => self.a.test(sz, r, r),
+            (Opnd::R(r), Opnd::I(i)) => self.a.alu_imm(Alu::Cmp, sz, r, i),
+            (Opnd::M(m), Opnd::I(i)) => self.a.alu_imm(Alu::Cmp, sz, m, i),
+            (Opnd::R(r), y) => self.a.alu(Alu::Cmp, sz, r, y.rm()),
+            (Opnd::M(m), Opnd::R(r)) => self.a.alu_mr(Alu::Cmp, sz, m, r),
+            _ => unreachable!(),
+        }
+        self.release(a);
+        self.release(b);
+        Cnd::One(Cond::of(cc))
+    }
+    fn truth(&mut self, c: Value) -> Cnd {
+        match self.opnd(c) {
+            Opnd::R(r) => self.a.test(Sz::B, r, r),
+            Opnd::M(m) => self.a.alu_imm(Alu::Cmp, Sz::B, m, 0),
+            Opnd::I(_) => unreachable!(),
+        }
+        Cnd::One(Cond::Ne)
+    }
+    fn set_condition(&mut self, v: Value, c: Cnd) {
+        let d = self.alloc_for(v);
+        match c {
+            Cnd::One(cc) => self.a.setcc(cc, d),
+            Cnd::And(x, y) | Cnd::Or(x, y) => {
+                let t = self.gpr_temp();
+                self.a.setcc(x, d);
+                self.a.setcc(y, t);
+                self.a.alu(if matches!(c, Cnd::And(..)) { Alu::And } else { Alu::Or }, Sz::D, d, t);
+            }
+            Cnd::Const(b) => self.a.mov_imm(d, b as i64),
+        }
+        self.define(v, d);
+    }
+    fn select(&mut self, v: Value, c: Value, a: Value, b: Value) {
+        if self.inf(c).ty.is_vector() {
+            return self.vec_select(v, c, a, b);
+        }
+        let ty = self.inf(v).ty;
+        if a == b {
+            let d = self.take(a, v);
+            self.release(b);
+            let _ = self.condition(c);
+            return self.define(v, d);
+        }
+        if !ty.is_gpr() {
+            let ra = self.reg(a);
+            let d = self.take(b, v);
+            self.flags_live = true;
+            let c = self.condition(c);
+            let skip = self.a.label();
+            self.jump_unless(c, skip);
+            self.a.vmov(L::of(ty), d, ra);
+            self.a.bind(skip);
+            self.flags_live = false;
+            self.release(a);
+            return self.define(v, d);
+        }
+        let w = Sz::of(ty).at_least_d();
+        let swap = self.inf(c).kind != Kind::Cmp && self.dying(a, 1) && !self.dying(b, 1);
+        let (x, y) = if swap { (b, a) } else { (a, b) };
+        let rx = self.reg(x);
+        let d = self.take(y, v);
+        let mut k = self.condition(c);
+        if swap {
+            k = k.negate();
+        }
+        match k {
+            Cnd::One(cc) => self.a.cmov(cc, w, d, rx),
+            Cnd::Or(p, q) => {
+                self.a.cmov(p, w, d, rx);
+                self.a.cmov(q, w, d, rx);
+            }
+            Cnd::And(p, q) => {
+                let t = self.gpr_temp();
+                self.a.mov(w, t, d);
+                self.a.cmov(p, w, d, rx);
+                self.a.cmov(q.negate(), w, d, t);
+            }
+            Cnd::Const(true) => self.a.mov(w, d, rx),
+            Cnd::Const(false) => {}
+        }
+        self.release(x);
+        self.define(v, d);
+    }
+    fn checked(&mut self, v: Value, op: CkOp, mut a: Value, mut b: Value) -> (Reg, Cnd) {
+        let ty = self.inf(a).ty;
+        let sz = Sz::of(ty);
+        if !matches!(op, CkOp::SSub | CkOp::USub) && self.inf(a).kind.is_remat() {
+            std::mem::swap(&mut a, &mut b);
+        }
+        match op {
+            CkOp::SAdd | CkOp::UAdd | CkOp::SSub | CkOp::USub => {
+                let o = self.opnd(b);
+                let d = self.take(a, v);
+                self.alu_op(if op.wrapping() == BinOp::Add { Alu::Add } else { Alu::Sub }, sz, d, o);
+                self.release(b);
+                (d, Cnd::One(if matches!(op, CkOp::SAdd | CkOp::SSub) { Cond::O } else { Cond::C }))
+            }
+            CkOp::SMul if sz != Sz::B => {
+                if let Some(c) = self.iconst_of(b)
+                    && c == c as i32 as i64
+                {
+                    let o = self.rm(a);
+                    let d = self.alloc_for(v);
+                    self.a.imul_imm(sz, d, o, c as i32);
+                    self.release(a);
+                    self.release(b);
+                    return (d, Cnd::One(Cond::O));
+                }
+                let o = self.rm(b);
+                let d = self.take(a, v);
+                self.a.imul(sz, d, o);
+                self.release(b);
+                (d, Cnd::One(Cond::O))
+            }
+            CkOp::SMul | CkOp::UMul if sz <= Sz::W => {
+                let signed = op == CkOp::SMul;
+                let x = self.extended(a, signed);
+                let y = self.extended(b, signed);
+                self.a.imul(Sz::D, x, y);
+                if signed { self.a.movsx(sz, Sz::D, y, x) } else { self.a.movzx(sz, y, x) }
+                self.a.alu(Alu::Cmp, Sz::D, y, x);
+                self.release(a);
+                self.release(b);
+                (x, Cnd::One(Cond::Ne))
+            }
+            _ => {
+                self.into_fixed(a, Reg::RAX);
+                self.claim(Reg::RDX);
+                let o = self.rm(b);
+                self.a.unary(Un1::Mul, sz, o);
+                self.release(a);
+                self.release(b);
+                (Reg::RAX, Cnd::One(Cond::O))
+            }
+        }
+    }
+    fn mul_wide(&mut self, v: Value, signed: bool, a: Value, b: Value) {
+        self.into_fixed(a, Reg::RAX);
+        self.claim(Reg::RDX);
+        let o = self.rm(b);
+        self.a.unary(if signed { Un1::Imul } else { Un1::Mul }, Sz::Q, o);
+        self.release(a);
+        self.release(b);
+        self.define(v, Reg::RAX);
+        self.define(Value(v.0 + 1), Reg::RDX);
+    }
+    fn address(&mut self, v: Value, base: Value, index: Value, scale: u32, disp: i32, id: InstId) {
+        if index.is_none() || matches!(scale, 1 | 2 | 4 | 8) || self.inf(index).kind == Kind::Iconst {
+            self.defer(v, Kind::Addr, id);
+            let m = self.addr_mem(v, 0);
+            self.inf_mut(v).kind = Kind::Normal;
+            self.release(base);
+            if index.is_some() {
+                self.release(index);
+            }
+            let d = self.result(v);
+            return self.a.lea(Sz::Q, d, m);
+        }
+        let i = self.rm(index);
+        let t = self.gpr_temp();
+        if let Ok(scale) = i32::try_from(scale) {
+            self.a.imul_imm(Sz::Q, t, i, scale);
+        } else {
+            self.a.mov_imm(t, scale as i64);
+            self.a.imul(Sz::Q, t, i);
+        }
+        let o = self.addr_of(base, disp);
+        let b = self.gpr_temp();
+        self.a.lea(Sz::Q, b, o);
+        self.a.alu(Alu::Add, Sz::Q, t, b);
+        self.release(base);
+        self.release(index);
+        self.define(v, t);
+    }
+    #[inline]
+    fn defers_address(&self, v: Value, index: Value, scale: u32) -> bool {
+        let simple = index.is_none() || matches!(scale, 1 | 2 | 4 | 8) || self.inf(index).kind == Kind::Iconst;
+        simple && self.inf(v).flags & ESCAPES == 0
+    }
+}
+
+impl Compiler64<'_> {
 
     fn bin_b1(&mut self, v: Value, op: BinOp, a: Value, b: Value) {
         use BinOp::*;
@@ -202,7 +524,7 @@ impl<'a> Compiler<'a> {
         let o = self.opnd(b);
         let d = self.take(a, v);
         self.alu_op(op, w, d, o);
-        self.tested = (self.a.pos(), d, w);
+        self.own.tested = (self.a.pos(), d, w);
         self.release(b);
         self.define(v, d);
     }
@@ -403,79 +725,6 @@ impl<'a> Compiler<'a> {
         r
     }
 
-    pub fn un(&mut self, v: Value, op: UnOp, a: Value) {
-        use UnOp::*;
-        let ty = self.inf(a).ty;
-        if ty.is_vector() {
-            return self.vec_un(v, op, a);
-        }
-        if ty.is_float() {
-            return self.fun(v, op, a);
-        }
-        let bits = ty.scalar_bits();
-        let sz = Sz::of(ty);
-        let w = sz.at_least_d();
-        if ty == Type::B1 {
-            let d = self.take(a, v);
-            if matches!(op, Not | Clz | Ctz) {
-                self.a.alu_imm(Alu::Xor, Sz::D, d, 1);
-            }
-            return self.define(v, d);
-        }
-        match op {
-            Neg | Not => {
-                let d = self.take(a, v);
-                self.a.unary(if op == Neg { Un1::Neg } else { Un1::Not }, w, d);
-                self.define(v, d);
-            }
-            Abs => {
-                let x = if bits < 32 { self.extended(a, true) } else { self.reg(a) };
-                let t = self.gpr_temp();
-                self.a.mov(w, t, x);
-                self.a.unary(Un1::Neg, w, t);
-                self.a.cmov(Cond::S, w, t, x);
-                self.release(a);
-                self.define(v, t);
-            }
-            Clz | Ctz | Popcnt => {
-                let x = if bits < 32 { Rm::R(self.extended(a, false)) } else { self.rm(a) };
-                self.release(a);
-                if op == Ctz && bits < 32 {
-                    let Rm::R(t) = x else { unreachable!() };
-                    self.a.bt_imm(Bt::Set, Sz::D, t, bits as u8);
-                }
-                let d = self.result(v);
-                match op {
-                    Clz => {
-                        self.a.lzcnt(w, d, x);
-                        if bits < 32 {
-                            self.a.alu_imm(Alu::Sub, Sz::D, d, 32 - bits as i32);
-                        }
-                    }
-                    Ctz => self.a.tzcnt(w, d, x),
-                    _ => self.a.popcnt(w, d, x),
-                }
-            }
-            Bswap => {
-                let d = self.take(a, v);
-                match bits {
-                    8 => {}
-                    16 => self.a.shift_imm(Shift::Rol, Sz::W, d, 8),
-                    _ => self.a.bswap(w, d),
-                }
-                self.define(v, d);
-            }
-            Bitrev => {
-                let d = self.take(a, v);
-                self.reverse_bits(d, w);
-                if bits < 32 {
-                    self.a.shift_imm(Shift::Shr, Sz::D, d, 32 - bits as u8);
-                }
-                self.define(v, d);
-            }
-            _ => unreachable!(),
-        }
-    }
     pub fn reverse_bits(&mut self, d: Reg, w: Sz) {
         let t = self.gpr_temp();
         let m = self.gpr_temp();
@@ -491,53 +740,6 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    pub fn cast(&mut self, v: Value, op: CastOp, to: Type, a: Value) {
-        use CastOp::*;
-        let from = self.inf(a).ty;
-        if op == Bitcast {
-            return self.bitcast(v, to, a);
-        }
-        if from.is_vector() {
-            return self.vec_cast(v, op, to, a);
-        }
-        match op {
-            Zext | Sext => {
-                if let Some(r) = self.reg_of(a)
-                    && op == Zext
-                {
-                    self.release(a);
-                    let d = self.result(v);
-                    return self.a.movzx(Sz::of(from), d, r);
-                }
-                let signed = op == Sext;
-                if from == Type::B1 || self.inf(a).kind == Kind::Iconst {
-                    let t = self.extended(a, signed);
-                    self.release(a);
-                    return self.define(v, t);
-                }
-                let o = self.rm(a);
-                self.release(a);
-                let d = self.result(v);
-                if signed {
-                    self.a.movsx(Sz::of(from), Sz::of(to).at_least_d(), d, o);
-                } else {
-                    self.a.movzx(Sz::of(from), d, o);
-                }
-            }
-            Trunc => {
-                let d = self.take(a, v);
-                if to == Type::B1 {
-                    self.a.alu_imm(Alu::And, Sz::D, d, 1);
-                }
-                self.define(v, d);
-            }
-            PtrToInt | IntToPtr => {
-                let d = self.take(a, v);
-                self.define(v, d);
-            }
-            _ => self.float_cast(v, op, from, to, a),
-        }
-    }
     fn bitcast(&mut self, v: Value, to: Type, a: Value) {
         let from = self.inf(a).ty;
         if from.is_gpr() == to.is_gpr() {
@@ -550,228 +752,6 @@ impl<'a> Compiler<'a> {
         self.copy(d, r, from);
     }
 
-    pub fn compare(&mut self, mut cc: Cc, mut a: Value, mut b: Value) -> Cnd {
-        let ty = self.inf(a).ty;
-        if ty == Type::B1 && matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge) {
-            cc = cc.swap();
-        }
-        if self.inf(a).kind.is_remat() && !self.inf(b).kind.is_remat() {
-            std::mem::swap(&mut a, &mut b);
-            cc = cc.swap();
-        }
-        let sz = Sz::of(ty);
-        let y = self.opnd(b);
-        let mut x = self.opnd(a);
-        if matches!(x, Opnd::I(_)) || matches!((x, y), (Opnd::M(_), Opnd::M(_))) {
-            x = match (x, self.inf(a).kind) {
-                (Opnd::M(m), Kind::Load) => {
-                    let t = self.gpr_temp();
-                    self.a.movzx(sz, t, m);
-                    Opnd::R(t)
-                }
-                _ => Opnd::R(self.reg(a)),
-            };
-        }
-        match (x, y) {
-            (Opnd::R(r), Opnd::I(0)) if matches!(cc, Cc::Eq | Cc::Ne) && self.tested == (self.a.pos(), r, sz) => {}
-            (Opnd::R(r), Opnd::I(0)) => self.a.test(sz, r, r),
-            (Opnd::R(r), Opnd::I(i)) => self.a.alu_imm(Alu::Cmp, sz, r, i),
-            (Opnd::M(m), Opnd::I(i)) => self.a.alu_imm(Alu::Cmp, sz, m, i),
-            (Opnd::R(r), y) => self.a.alu(Alu::Cmp, sz, r, y.rm()),
-            (Opnd::M(m), Opnd::R(r)) => self.a.alu_mr(Alu::Cmp, sz, m, r),
-            _ => unreachable!(),
-        }
-        self.release(a);
-        self.release(b);
-        Cnd::One(Cond::of(cc))
-    }
-    pub fn condition(&mut self, c: Value) -> Cnd {
-        if let Some((v, k)) = self.pending
-            && v == c
-        {
-            self.pending = None;
-            self.release(c);
-            return k;
-        }
-        let i = *self.inf(c);
-        let k = match i.kind {
-            Kind::Cmp => {
-                self.inf_mut(c).kind = Kind::Normal;
-                match self.f.insts[InstId(i.aux as u32)].op {
-                    Inst::Cmp(cc, a, b) => self.compare(cc, a, b),
-                    Inst::Fcmp(cc, a, b) => self.fcompare(cc, a, b),
-                    _ => unreachable!(),
-                }
-            }
-            Kind::Iconst => Cnd::Const(i.aux & 1 != 0),
-            _ => {
-                match self.opnd(c) {
-                    Opnd::R(r) => self.a.test(Sz::B, r, r),
-                    Opnd::M(m) => self.a.alu_imm(Alu::Cmp, Sz::B, m, 0),
-                    Opnd::I(_) => unreachable!(),
-                }
-                Cnd::One(Cond::Ne)
-            }
-        };
-        self.release(c);
-        k
-    }
-    pub fn set_condition(&mut self, v: Value, c: Cnd) {
-        let d = self.alloc_for(v);
-        match c {
-            Cnd::One(cc) => self.a.setcc(cc, d),
-            Cnd::And(x, y) | Cnd::Or(x, y) => {
-                let t = self.gpr_temp();
-                self.a.setcc(x, d);
-                self.a.setcc(y, t);
-                self.a.alu(if matches!(c, Cnd::And(..)) { Alu::And } else { Alu::Or }, Sz::D, d, t);
-            }
-            Cnd::Const(b) => self.a.mov_imm(d, b as i64),
-        }
-        self.define(v, d);
-    }
-    pub fn select(&mut self, v: Value, c: Value, a: Value, b: Value) {
-        if self.inf(c).ty.is_vector() {
-            return self.vec_select(v, c, a, b);
-        }
-        let ty = self.inf(v).ty;
-        if a == b {
-            let d = self.take(a, v);
-            self.release(b);
-            let _ = self.condition(c);
-            return self.define(v, d);
-        }
-        if !ty.is_gpr() {
-            let ra = self.reg(a);
-            let d = self.take(b, v);
-            self.flags_live = true;
-            let c = self.condition(c);
-            let skip = self.a.label();
-            self.jump_unless(c, skip);
-            self.a.vmov(L::of(ty), d, ra);
-            self.a.bind(skip);
-            self.flags_live = false;
-            self.release(a);
-            return self.define(v, d);
-        }
-        let w = Sz::of(ty).at_least_d();
-        let swap = self.inf(c).kind != Kind::Cmp && self.dying(a, 1) && !self.dying(b, 1);
-        let (x, y) = if swap { (b, a) } else { (a, b) };
-        let rx = self.reg(x);
-        let d = self.take(y, v);
-        let mut k = self.condition(c);
-        if swap {
-            k = k.negate();
-        }
-        match k {
-            Cnd::One(cc) => self.a.cmov(cc, w, d, rx),
-            Cnd::Or(p, q) => {
-                self.a.cmov(p, w, d, rx);
-                self.a.cmov(q, w, d, rx);
-            }
-            Cnd::And(p, q) => {
-                let t = self.gpr_temp();
-                self.a.mov(w, t, d);
-                self.a.cmov(p, w, d, rx);
-                self.a.cmov(q.negate(), w, d, t);
-            }
-            Cnd::Const(true) => self.a.mov(w, d, rx),
-            Cnd::Const(false) => {}
-        }
-        self.release(x);
-        self.define(v, d);
-    }
 
-    pub fn checked(&mut self, v: Value, op: CkOp, mut a: Value, mut b: Value) -> (Reg, Cnd) {
-        let ty = self.inf(a).ty;
-        let sz = Sz::of(ty);
-        if !matches!(op, CkOp::SSub | CkOp::USub) && self.inf(a).kind.is_remat() {
-            std::mem::swap(&mut a, &mut b);
-        }
-        match op {
-            CkOp::SAdd | CkOp::UAdd | CkOp::SSub | CkOp::USub => {
-                let o = self.opnd(b);
-                let d = self.take(a, v);
-                self.alu_op(if op.wrapping() == BinOp::Add { Alu::Add } else { Alu::Sub }, sz, d, o);
-                self.release(b);
-                (d, Cnd::One(if matches!(op, CkOp::SAdd | CkOp::SSub) { Cond::O } else { Cond::C }))
-            }
-            CkOp::SMul if sz != Sz::B => {
-                if let Some(c) = self.iconst_of(b)
-                    && c == c as i32 as i64
-                {
-                    let o = self.rm(a);
-                    let d = self.alloc_for(v);
-                    self.a.imul_imm(sz, d, o, c as i32);
-                    self.release(a);
-                    self.release(b);
-                    return (d, Cnd::One(Cond::O));
-                }
-                let o = self.rm(b);
-                let d = self.take(a, v);
-                self.a.imul(sz, d, o);
-                self.release(b);
-                (d, Cnd::One(Cond::O))
-            }
-            CkOp::SMul | CkOp::UMul if sz <= Sz::W => {
-                let signed = op == CkOp::SMul;
-                let x = self.extended(a, signed);
-                let y = self.extended(b, signed);
-                self.a.imul(Sz::D, x, y);
-                if signed { self.a.movsx(sz, Sz::D, y, x) } else { self.a.movzx(sz, y, x) }
-                self.a.alu(Alu::Cmp, Sz::D, y, x);
-                self.release(a);
-                self.release(b);
-                (x, Cnd::One(Cond::Ne))
-            }
-            _ => {
-                self.into_fixed(a, Reg::RAX);
-                self.claim(Reg::RDX);
-                let o = self.rm(b);
-                self.a.unary(Un1::Mul, sz, o);
-                self.release(a);
-                self.release(b);
-                (Reg::RAX, Cnd::One(Cond::O))
-            }
-        }
-    }
-    pub fn mul_wide(&mut self, v: Value, signed: bool, a: Value, b: Value) {
-        self.into_fixed(a, Reg::RAX);
-        self.claim(Reg::RDX);
-        let o = self.rm(b);
-        self.a.unary(if signed { Un1::Imul } else { Un1::Mul }, Sz::Q, o);
-        self.release(a);
-        self.release(b);
-        self.define(v, Reg::RAX);
-        self.define(Value(v.0 + 1), Reg::RDX);
-    }
 
-    pub fn address(&mut self, v: Value, base: Value, index: Value, scale: u32, disp: i32, id: InstId) {
-        if index.is_none() || matches!(scale, 1 | 2 | 4 | 8) || self.inf(index).kind == Kind::Iconst {
-            self.defer(v, Kind::Addr, id);
-            let m = self.addr_mem(v, 0);
-            self.inf_mut(v).kind = Kind::Normal;
-            self.release(base);
-            if index.is_some() {
-                self.release(index);
-            }
-            let d = self.result(v);
-            return self.a.lea(Sz::Q, d, m);
-        }
-        let i = self.rm(index);
-        let t = self.gpr_temp();
-        if let Ok(scale) = i32::try_from(scale) {
-            self.a.imul_imm(Sz::Q, t, i, scale);
-        } else {
-            self.a.mov_imm(t, scale as i64);
-            self.a.imul(Sz::Q, t, i);
-        }
-        let o = self.addr_of(base, disp);
-        let b = self.gpr_temp();
-        self.a.lea(Sz::Q, b, o);
-        self.a.alu(Alu::Add, Sz::Q, t, b);
-        self.release(base);
-        self.release(index);
-        self.define(v, t);
-    }
 }

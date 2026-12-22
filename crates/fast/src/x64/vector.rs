@@ -1,7 +1,7 @@
 use crate::analyze::*;
-use crate::float::pick;
-use crate::regs::*;
-use crate::Compiler;
+use super::float::pick;
+use crate::machine::*;
+use crate::x64::*;
 use dream_ir::*;
 use dream_x64::*;
 use dream_x64::Mem;
@@ -64,7 +64,262 @@ fn greater_op(sz: Sz) -> Vop {
     [vop::VPCMPGTB, vop::VPCMPGTW, vop::VPCMPGTD, vop::VPCMPGTQ][sz as usize]
 }
 
-impl<'a> Compiler<'a> {
+impl Vectors for Compiler64<'_> {
+    fn vec_cmp(&mut self, v: Value, cc: Cc, a: Value, b: Value) {
+        let ty = self.inf(a).ty;
+        self.check_width(ty);
+        let l = L::of(ty);
+        let sz = Sz::of(ty.scalar());
+        let mut x = self.reg(a);
+        let mut y = self.reg(b);
+        self.release(a);
+        self.release(b);
+        let mut cc = cc;
+        if matches!(cc, Cc::Slt | Cc::Ult | Cc::Sge | Cc::Uge) {
+            std::mem::swap(&mut x, &mut y);
+            cc = cc.swap();
+        }
+        if ty.scalar() == Type::B1 {
+            let zero = self.splat_mem(0, Sz::B, l);
+            let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
+            self.a.v3(vop::VPCMPGTB, l, X0, x, zero);
+            self.a.v3(vop::VPCMPGTB, l, X1, y, zero);
+            (x, y) = if signed { (X0, X1) } else { (X1, X0) };
+            cc = match cc {
+                Cc::Ugt => Cc::Sgt,
+                Cc::Ule => Cc::Sle,
+                c => c,
+            };
+        }
+        let invert = match cc {
+            Cc::Eq | Cc::Ne => {
+                self.a.v3(equal_op(sz), l, X0, x, y);
+                cc == Cc::Ne
+            }
+            Cc::Sgt | Cc::Sle => {
+                self.a.v3(greater_op(sz), l, X0, x, y);
+                cc == Cc::Sle
+            }
+            _ if sz == Sz::Q => {
+                self.wide_greater(l, x, y, true);
+                cc == Cc::Ule
+            }
+            _ => {
+                let m = min_max(BinOp::UMin, sz).unwrap();
+                self.a.v3(m, l, X0, x, y);
+                self.a.v3(equal_op(sz), l, X0, X0, x);
+                cc == Cc::Ugt
+            }
+        };
+        let d = self.result(v);
+        if invert {
+            self.a.v3(vop::VPCMPEQD, l, X1, X1, X1);
+            self.a.v3(vop::VPXOR, l, d, X0, X1);
+        } else {
+            self.a.vmov(l, d, X0);
+        }
+    }
+    fn vec_fcmp(&mut self, v: Value, cc: Fcc, a: Value, b: Value) {
+        let ty = self.inf(a).ty;
+        self.check_width(ty);
+        let l = L::of(ty);
+        let y = self.full_operand(b);
+        let x = self.reg(a);
+        self.release(a);
+        self.release(b);
+        let d = self.result(v);
+        self.a.v3i(pick(ty.scalar() == Type::F64, vop::VCMPPS, vop::VCMPPD), l, d, x, y, fcc_imm(cc));
+    }
+    fn splat(&mut self, v: Value, ty: Type, a: Value) {
+        self.check_width(ty);
+        let l = L::of(ty);
+        let sz = Sz::of(ty.scalar());
+        let x = self.reg(a);
+        self.release(a);
+        let d = self.result(v);
+        let op = [vop::VPBROADCASTB, vop::VPBROADCASTW, vop::VPBROADCASTD, vop::VPBROADCASTQ][sz as usize];
+        if x.is_vec() {
+            self.a.v2(op, l, d, x);
+        } else {
+            self.a.v2(if sz == Sz::Q { vop::VMOVQ_GPR } else { vop::VMOVD }, L::X, d, x);
+            self.a.v2(op, l, d, d);
+        }
+    }
+    fn extract(&mut self, v: Value, a: Value, lane: u8) {
+        let ty = self.inf(a).ty;
+        self.check_width(ty);
+        let sz = Sz::of(ty.scalar());
+        let per = 16 / sz.bytes() as u8;
+        let mut x = self.reg(a);
+        self.release(a);
+        if lane >= per {
+            self.a.v_st_imm(vop::VEXTRACTI128_ST, L::Y, X0, x, 1);
+            x = X0;
+        }
+        let k = lane % per;
+        let d = self.result(v);
+        if ty.scalar().is_float() {
+            match (sz, k) {
+                (_, 0) => self.a.vmov(L::X, d, x),
+                (Sz::D, _) => self.a.v2i(vop::VPERMILPS, L::X, d, x, k),
+                _ => self.a.v2i(vop::VPERMILPD, L::X, d, x, k),
+            }
+            return;
+        }
+        match sz {
+            Sz::B => self.a.v_st_imm(vop::VPEXTRB_ST, L::X, d, x, k),
+            Sz::W => self.a.v_st_imm(vop::VPEXTRW_ST, L::X, d, x, k),
+            Sz::D if k == 0 => self.a.v_st(vop::VMOVD_ST, L::X, d, x),
+            Sz::D => self.a.v_st_imm(vop::VPEXTRD_ST, L::X, d, x, k),
+            Sz::Q if k == 0 => self.a.v_st(vop::VMOVQ_GPR_ST, L::X, d, x),
+            Sz::Q => self.a.v_st_imm(vop::VPEXTRQ_ST, L::X, d, x, k),
+        }
+    }
+    fn insert(&mut self, v: Value, a: Value, x: Value, lane: u8) {
+        let ty = self.inf(a).ty;
+        self.check_width(ty);
+        let sz = Sz::of(ty.scalar());
+        let per = 16 / sz.bytes() as u8;
+        let k = lane % per;
+        let s = self.reg(x);
+        let r = self.reg(a);
+        self.release(a);
+        self.release(x);
+        let high = lane >= per;
+        let base = if high {
+            self.a.v_st_imm(vop::VEXTRACTI128_ST, L::Y, X0, r, 1);
+            X0
+        } else {
+            r
+        };
+        let wide = ty.bytes() > 16;
+        let d = self.result(v);
+        let t = if wide { X0 } else { d };
+        match (sz, s.is_vec()) {
+            (Sz::D, true) => self.a.v3i(vop::VINSERTPS, L::X, t, base, s, k << 4),
+            (_, true) if k == 0 => self.a.v3(vop::VMOVSD, L::X, t, base, s),
+            (_, true) => self.a.v3(vop::VMOVLHPS, L::X, t, base, s),
+            (Sz::B, _) => self.a.v3i(vop::VPINSRB, L::X, t, base, s, k),
+            (Sz::W, _) => self.a.v3i(vop::VPINSRW, L::X, t, base, s, k),
+            (Sz::D, _) => self.a.v3i(vop::VPINSRD, L::X, t, base, s, k),
+            (Sz::Q, _) => self.a.v3i(vop::VPINSRQ, L::X, t, base, s, k),
+        }
+        if wide {
+            if high {
+                self.a.v3i(vop::VINSERTI128, L::Y, d, r, X0, 1);
+            } else {
+                self.a.v3i(vop::VPBLENDD, L::Y, d, r, X0, 0x0f);
+            }
+        }
+    }
+    fn shuffle(&mut self, v: Value, a: Value, b: Value, mask: ConstId) {
+        let f = self.f;
+        let from = self.inf(a).ty;
+        let ty = self.inf(v).ty;
+        self.check_width(ty);
+        self.check_width(from);
+        let sb = ty.scalar_bytes() as usize;
+        let lanes = from.lanes() as usize;
+        let mask = &f.consts[mask];
+        let mut bytes = [0u8; 32];
+        for (i, &m) in mask.iter().enumerate() {
+            let (src, lane) = if (m as usize) < lanes { (0, m as usize) } else { (32, m as usize - lanes) };
+            for k in 0..sb {
+                bytes[i * sb + k] = (src + lane * sb + k) as u8;
+            }
+        }
+        let n = ty.bytes() as usize;
+        let (x, y) = (self.reg(a), self.reg(b));
+        let t = self.vec_temp();
+        if from.bytes() == 32 && n == 32 && sb >= 4 && (bytes.iter().all(|b| *b < 32) || bytes.iter().all(|b| *b >= 32)) {
+            let src = if bytes[0] < 32 { x } else { y };
+            let mut idx = [0u8; 32];
+            for (d, s) in idx.chunks_mut(4).zip(bytes.chunks(4)) {
+                d[0] = (s[0] & 31) / 4;
+            }
+            let m = self.bytes_mem(&idx);
+            self.a.v2(vop::VMOVUPS, L::Y, X0, m);
+            self.a.v3(vop::VPERMD, L::Y, t, X0, src);
+        } else {
+            for half in (0..n.div_ceil(16)).rev() {
+                let want = &bytes[half * 16..(half * 16 + 16).min(n)];
+                let mut any = false;
+                for part in 0..4u8 {
+                    if !want.iter().any(|b| b / 16 == part) {
+                        continue;
+                    }
+                    let mut m = [0x80u8; 16];
+                    for (d, s) in m.iter_mut().zip(want) {
+                        if s / 16 == part {
+                            *d = s % 16;
+                        }
+                    }
+                    let mut src = if part < 2 { x } else { y };
+                    if part & 1 != 0 {
+                        self.a.v_st_imm(vop::VEXTRACTI128_ST, L::Y, X1, src, 1);
+                        src = X1;
+                    }
+                    let m = self.bytes_mem(&m);
+                    if any {
+                        self.a.v3(vop::VPSHUFB, L::X, X1, src, m);
+                        self.a.v3(vop::VPOR, L::X, X0, X0, X1);
+                    } else {
+                        self.a.v3(vop::VPSHUFB, L::X, X0, src, m);
+                        any = true;
+                    }
+                }
+                if half == 1 {
+                    self.a.vmov(L::X, t, X0);
+                } else if n > 16 {
+                    self.a.v3i(vop::VINSERTI128, L::Y, t, X0, t, 1);
+                } else {
+                    self.a.vmov(L::X, t, X0);
+                }
+            }
+        }
+        self.release(a);
+        self.release(b);
+        self.define(v, t);
+    }
+    fn shuffle_bytes(&mut self, v: Value, a: Value, b: Value) {
+        let l = L::of(self.inf(v).ty);
+        let y = self.full_operand(b);
+        let x = self.reg(a);
+        self.release(a);
+        self.release(b);
+        let d = self.result(v);
+        self.a.v3(vop::VPSHUFB, l, d, x, y);
+    }
+    fn reduce(&mut self, v: Value, op: RedOp, a: Value) {
+        let ty = self.inf(a).ty;
+        self.check_width(ty);
+        let bin = reduction(op);
+        let Some(vop) = simple_bin(bin, ty) else { return self.lanes_reduce(v, bin, a) };
+        let x = self.reg(a);
+        self.release(a);
+        let mut cur = x;
+        let mut width = ty.bytes();
+        while width > ty.scalar_bytes() {
+            let half = width / 2;
+            if half == 16 {
+                self.a.v_st_imm(vop::VEXTRACTI128_ST, L::Y, X1, cur, 1);
+            } else {
+                self.a.v_shift(VShift::BytesRight, L::X, X1, cur, half as u8);
+            }
+            self.a.v3(vop, L::X, X0, cur, X1);
+            cur = X0;
+            width = half;
+        }
+        let d = self.result(v);
+        if d.is_vec() {
+            self.a.vmov(L::X, d, cur);
+        } else {
+            self.a.v_st(vop::VMOVQ_GPR_ST, L::X, d, cur);
+        }
+    }
+}
+
+impl Compiler64<'_> {
     fn check_width(&self, ty: Type) {
         assert!(ty.bytes() <= 32, "@{}: vectors of {} bytes are not supported by the debug backend", self.m.decls[self.id].name, ty.bytes());
     }
@@ -345,71 +600,6 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    pub fn vec_cmp(&mut self, v: Value, cc: Cc, a: Value, b: Value) {
-        let ty = self.inf(a).ty;
-        self.check_width(ty);
-        let l = L::of(ty);
-        let sz = Sz::of(ty.scalar());
-        let mut x = self.reg(a);
-        let mut y = self.reg(b);
-        self.release(a);
-        self.release(b);
-        let mut cc = cc;
-        if matches!(cc, Cc::Slt | Cc::Ult | Cc::Sge | Cc::Uge) {
-            std::mem::swap(&mut x, &mut y);
-            cc = cc.swap();
-        }
-        if ty.scalar() == Type::B1 {
-            let zero = self.splat_mem(0, Sz::B, l);
-            let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
-            self.a.v3(vop::VPCMPGTB, l, X0, x, zero);
-            self.a.v3(vop::VPCMPGTB, l, X1, y, zero);
-            (x, y) = if signed { (X0, X1) } else { (X1, X0) };
-            cc = match cc {
-                Cc::Ugt => Cc::Sgt,
-                Cc::Ule => Cc::Sle,
-                c => c,
-            };
-        }
-        let invert = match cc {
-            Cc::Eq | Cc::Ne => {
-                self.a.v3(equal_op(sz), l, X0, x, y);
-                cc == Cc::Ne
-            }
-            Cc::Sgt | Cc::Sle => {
-                self.a.v3(greater_op(sz), l, X0, x, y);
-                cc == Cc::Sle
-            }
-            _ if sz == Sz::Q => {
-                self.wide_greater(l, x, y, true);
-                cc == Cc::Ule
-            }
-            _ => {
-                let m = min_max(BinOp::UMin, sz).unwrap();
-                self.a.v3(m, l, X0, x, y);
-                self.a.v3(equal_op(sz), l, X0, X0, x);
-                cc == Cc::Ugt
-            }
-        };
-        let d = self.result(v);
-        if invert {
-            self.a.v3(vop::VPCMPEQD, l, X1, X1, X1);
-            self.a.v3(vop::VPXOR, l, d, X0, X1);
-        } else {
-            self.a.vmov(l, d, X0);
-        }
-    }
-    pub fn vec_fcmp(&mut self, v: Value, cc: Fcc, a: Value, b: Value) {
-        let ty = self.inf(a).ty;
-        self.check_width(ty);
-        let l = L::of(ty);
-        let y = self.full_operand(b);
-        let x = self.reg(a);
-        self.release(a);
-        self.release(b);
-        let d = self.result(v);
-        self.a.v3i(pick(ty.scalar() == Type::F64, vop::VCMPPS, vop::VCMPPD), l, d, x, y, fcc_imm(cc));
-    }
     pub fn vec_select(&mut self, v: Value, c: Value, a: Value, b: Value) {
         let ty = self.inf(v).ty;
         self.check_width(ty);
@@ -508,203 +698,16 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    pub fn splat(&mut self, v: Value, ty: Type, a: Value) {
-        self.check_width(ty);
-        let l = L::of(ty);
-        let sz = Sz::of(ty.scalar());
-        let x = self.reg(a);
-        self.release(a);
-        let d = self.result(v);
-        let op = [vop::VPBROADCASTB, vop::VPBROADCASTW, vop::VPBROADCASTD, vop::VPBROADCASTQ][sz as usize];
-        if x.is_vec() {
-            self.a.v2(op, l, d, x);
-        } else {
-            self.a.v2(if sz == Sz::Q { vop::VMOVQ_GPR } else { vop::VMOVD }, L::X, d, x);
-            self.a.v2(op, l, d, d);
-        }
-    }
-    pub fn extract(&mut self, v: Value, a: Value, lane: u8) {
-        let ty = self.inf(a).ty;
-        self.check_width(ty);
-        let sz = Sz::of(ty.scalar());
-        let per = 16 / sz.bytes() as u8;
-        let mut x = self.reg(a);
-        self.release(a);
-        if lane >= per {
-            self.a.v_st_imm(vop::VEXTRACTI128_ST, L::Y, X0, x, 1);
-            x = X0;
-        }
-        let k = lane % per;
-        let d = self.result(v);
-        if ty.scalar().is_float() {
-            match (sz, k) {
-                (_, 0) => self.a.vmov(L::X, d, x),
-                (Sz::D, _) => self.a.v2i(vop::VPERMILPS, L::X, d, x, k),
-                _ => self.a.v2i(vop::VPERMILPD, L::X, d, x, k),
-            }
-            return;
-        }
-        match sz {
-            Sz::B => self.a.v_st_imm(vop::VPEXTRB_ST, L::X, d, x, k),
-            Sz::W => self.a.v_st_imm(vop::VPEXTRW_ST, L::X, d, x, k),
-            Sz::D if k == 0 => self.a.v_st(vop::VMOVD_ST, L::X, d, x),
-            Sz::D => self.a.v_st_imm(vop::VPEXTRD_ST, L::X, d, x, k),
-            Sz::Q if k == 0 => self.a.v_st(vop::VMOVQ_GPR_ST, L::X, d, x),
-            Sz::Q => self.a.v_st_imm(vop::VPEXTRQ_ST, L::X, d, x, k),
-        }
-    }
-    pub fn insert(&mut self, v: Value, a: Value, x: Value, lane: u8) {
-        let ty = self.inf(a).ty;
-        self.check_width(ty);
-        let sz = Sz::of(ty.scalar());
-        let per = 16 / sz.bytes() as u8;
-        let k = lane % per;
-        let s = self.reg(x);
-        let r = self.reg(a);
-        self.release(a);
-        self.release(x);
-        let high = lane >= per;
-        let base = if high {
-            self.a.v_st_imm(vop::VEXTRACTI128_ST, L::Y, X0, r, 1);
-            X0
-        } else {
-            r
-        };
-        let wide = ty.bytes() > 16;
-        let d = self.result(v);
-        let t = if wide { X0 } else { d };
-        match (sz, s.is_vec()) {
-            (Sz::D, true) => self.a.v3i(vop::VINSERTPS, L::X, t, base, s, k << 4),
-            (_, true) if k == 0 => self.a.v3(vop::VMOVSD, L::X, t, base, s),
-            (_, true) => self.a.v3(vop::VMOVLHPS, L::X, t, base, s),
-            (Sz::B, _) => self.a.v3i(vop::VPINSRB, L::X, t, base, s, k),
-            (Sz::W, _) => self.a.v3i(vop::VPINSRW, L::X, t, base, s, k),
-            (Sz::D, _) => self.a.v3i(vop::VPINSRD, L::X, t, base, s, k),
-            (Sz::Q, _) => self.a.v3i(vop::VPINSRQ, L::X, t, base, s, k),
-        }
-        if wide {
-            if high {
-                self.a.v3i(vop::VINSERTI128, L::Y, d, r, X0, 1);
-            } else {
-                self.a.v3i(vop::VPBLENDD, L::Y, d, r, X0, 0x0f);
-            }
-        }
-    }
 
-    pub fn shuffle(&mut self, v: Value, a: Value, b: Value, mask: ConstId) {
-        let f = self.f;
-        let from = self.inf(a).ty;
-        let ty = self.inf(v).ty;
-        self.check_width(ty);
-        self.check_width(from);
-        let sb = ty.scalar_bytes() as usize;
-        let lanes = from.lanes() as usize;
-        let mask = &f.consts[mask];
-        let mut bytes = [0u8; 32];
-        for (i, &m) in mask.iter().enumerate() {
-            let (src, lane) = if (m as usize) < lanes { (0, m as usize) } else { (32, m as usize - lanes) };
-            for k in 0..sb {
-                bytes[i * sb + k] = (src + lane * sb + k) as u8;
-            }
-        }
-        let n = ty.bytes() as usize;
-        let (x, y) = (self.reg(a), self.reg(b));
-        let t = self.vec_temp();
-        if from.bytes() == 32 && n == 32 && sb >= 4 && (bytes.iter().all(|b| *b < 32) || bytes.iter().all(|b| *b >= 32)) {
-            let src = if bytes[0] < 32 { x } else { y };
-            let mut idx = [0u8; 32];
-            for (d, s) in idx.chunks_mut(4).zip(bytes.chunks(4)) {
-                d[0] = (s[0] & 31) / 4;
-            }
-            let m = self.bytes_mem(&idx);
-            self.a.v2(vop::VMOVUPS, L::Y, X0, m);
-            self.a.v3(vop::VPERMD, L::Y, t, X0, src);
-        } else {
-            for half in (0..n.div_ceil(16)).rev() {
-                let want = &bytes[half * 16..(half * 16 + 16).min(n)];
-                let mut any = false;
-                for part in 0..4u8 {
-                    if !want.iter().any(|b| b / 16 == part) {
-                        continue;
-                    }
-                    let mut m = [0x80u8; 16];
-                    for (d, s) in m.iter_mut().zip(want) {
-                        if s / 16 == part {
-                            *d = s % 16;
-                        }
-                    }
-                    let mut src = if part < 2 { x } else { y };
-                    if part & 1 != 0 {
-                        self.a.v_st_imm(vop::VEXTRACTI128_ST, L::Y, X1, src, 1);
-                        src = X1;
-                    }
-                    let m = self.bytes_mem(&m);
-                    if any {
-                        self.a.v3(vop::VPSHUFB, L::X, X1, src, m);
-                        self.a.v3(vop::VPOR, L::X, X0, X0, X1);
-                    } else {
-                        self.a.v3(vop::VPSHUFB, L::X, X0, src, m);
-                        any = true;
-                    }
-                }
-                if half == 1 {
-                    self.a.vmov(L::X, t, X0);
-                } else if n > 16 {
-                    self.a.v3i(vop::VINSERTI128, L::Y, t, X0, t, 1);
-                } else {
-                    self.a.vmov(L::X, t, X0);
-                }
-            }
-        }
-        self.release(a);
-        self.release(b);
-        self.define(v, t);
-    }
-    pub fn shuffle_bytes(&mut self, v: Value, a: Value, b: Value) {
-        let l = L::of(self.inf(v).ty);
-        let y = self.full_operand(b);
-        let x = self.reg(a);
-        self.release(a);
-        self.release(b);
-        let d = self.result(v);
-        self.a.v3(vop::VPSHUFB, l, d, x, y);
-    }
 
-    pub fn reduce(&mut self, v: Value, op: RedOp, a: Value) {
-        let ty = self.inf(a).ty;
-        self.check_width(ty);
-        let bin = reduction(op);
-        let Some(vop) = simple_bin(bin, ty) else { return self.lanes_reduce(v, bin, a) };
-        let x = self.reg(a);
-        self.release(a);
-        let mut cur = x;
-        let mut width = ty.bytes();
-        while width > ty.scalar_bytes() {
-            let half = width / 2;
-            if half == 16 {
-                self.a.v_st_imm(vop::VEXTRACTI128_ST, L::Y, X1, cur, 1);
-            } else {
-                self.a.v_shift(VShift::BytesRight, L::X, X1, cur, half as u8);
-            }
-            self.a.v3(vop, L::X, X0, cur, X1);
-            cur = X0;
-            width = half;
-        }
-        let d = self.result(v);
-        if d.is_vec() {
-            self.a.vmov(L::X, d, cur);
-        } else {
-            self.a.v_st(vop::VMOVQ_GPR_ST, L::X, d, cur);
-        }
-    }
 
     fn lanes_area(&mut self) -> [i32; 3] {
-        if self.lanes_slot < 0 {
+        if self.own.lanes_slot < 0 {
             let at = (self.frame + 31) & !31;
             self.frame = at + 96;
-            self.lanes_slot = at;
+            self.own.lanes_slot = at;
         }
-        [self.lanes_slot, self.lanes_slot + 32, self.lanes_slot + 64]
+        [self.own.lanes_slot, self.own.lanes_slot + 32, self.own.lanes_slot + 64]
     }
     fn lane_mem(&self, area: i32, ty: Type, i: u32) -> Mem {
         self.frame_mem(area + (i * ty.scalar_bytes()) as i32)

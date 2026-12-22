@@ -1,7 +1,6 @@
 use crate::analyze::*;
-use crate::edges::Cnd;
-use crate::regs::*;
-use crate::Compiler;
+use crate::machine::*;
+use crate::x64::*;
 use dream_ir::*;
 use dream_x64::*;
 use dream_x64::Mem;
@@ -17,7 +16,51 @@ pub fn pick(double: bool, single_op: Vop, double_op: Vop) -> Vop {
     if double { double_op } else { single_op }
 }
 
-impl<'a> Compiler<'a> {
+impl Floats<X64> for Compiler64<'_> {
+    fn fma(&mut self, v: Value, a: Value, b: Value, c: Value) {
+        let ty = self.inf(v).ty;
+        let l = L::of(ty);
+        let dbl = ty.scalar() == Type::F64;
+        let vector = ty.is_vector();
+        let forms = |s: Vop, d: Vop, ps: Vop, pd: Vop| if vector { pick(dbl, ps, pd) } else { pick(dbl, s, d) };
+        let y = self.reg(b);
+        if self.dying(c, 1) || !self.dying(a, 1) {
+            let x = self.reg(a);
+            let d = self.take(c, v);
+            self.a.v3(forms(vop::VFMADD231SS, vop::VFMADD231SD, vop::VFMADD231PS, vop::VFMADD231PD), l, d, x, y);
+            self.release(a);
+            self.release(b);
+            return self.define(v, d);
+        }
+        let z = self.reg(c);
+        let d = self.take(a, v);
+        self.a.v3(forms(vop::VFMADD213SS, vop::VFMADD213SD, vop::VFMADD213PS, vop::VFMADD213PD), l, d, y, z);
+        self.release(b);
+        self.release(c);
+        self.define(v, d);
+    }
+    fn fcompare(&mut self, cc: Fcc, a: Value, b: Value) -> Cnd {
+        let dbl = self.inf(a).ty == Type::F64;
+        let (a, b, c) = match cc {
+            Fcc::Eq => (a, b, Cnd::And(Cond::E, Cond::Np)),
+            Fcc::Ne => (a, b, Cnd::Or(Cond::Ne, Cond::P)),
+            Fcc::Lt => (b, a, Cnd::One(Cond::A)),
+            Fcc::Le => (b, a, Cnd::One(Cond::Ae)),
+            Fcc::Gt => (a, b, Cnd::One(Cond::A)),
+            Fcc::Ge => (a, b, Cnd::One(Cond::Ae)),
+            Fcc::Ord => (a, b, Cnd::One(Cond::Np)),
+            Fcc::Uno => (a, b, Cnd::One(Cond::P)),
+        };
+        let x = self.reg(a);
+        let y = self.vrm(b);
+        self.a.v2(pick(dbl, vop::VUCOMISS, vop::VUCOMISD), L::X, x, y);
+        self.release(a);
+        self.release(b);
+        c
+    }
+}
+
+impl Compiler64<'_> {
     pub fn vrm(&mut self, v: Value) -> Rm {
         match self.opnd(v) {
             Opnd::R(r) => Rm::R(r),
@@ -99,47 +142,6 @@ impl<'a> Compiler<'a> {
             self.a.v3i(pick(dbl, vop::VROUNDSS, vop::VROUNDSD), l, d, x, x, round);
         }
     }
-    pub fn fma(&mut self, v: Value, a: Value, b: Value, c: Value) {
-        let ty = self.inf(v).ty;
-        let l = L::of(ty);
-        let dbl = ty.scalar() == Type::F64;
-        let vector = ty.is_vector();
-        let forms = |s: Vop, d: Vop, ps: Vop, pd: Vop| if vector { pick(dbl, ps, pd) } else { pick(dbl, s, d) };
-        let y = self.reg(b);
-        if self.dying(c, 1) || !self.dying(a, 1) {
-            let x = self.reg(a);
-            let d = self.take(c, v);
-            self.a.v3(forms(vop::VFMADD231SS, vop::VFMADD231SD, vop::VFMADD231PS, vop::VFMADD231PD), l, d, x, y);
-            self.release(a);
-            self.release(b);
-            return self.define(v, d);
-        }
-        let z = self.reg(c);
-        let d = self.take(a, v);
-        self.a.v3(forms(vop::VFMADD213SS, vop::VFMADD213SD, vop::VFMADD213PS, vop::VFMADD213PD), l, d, y, z);
-        self.release(b);
-        self.release(c);
-        self.define(v, d);
-    }
-    pub fn fcompare(&mut self, cc: Fcc, a: Value, b: Value) -> Cnd {
-        let dbl = self.inf(a).ty == Type::F64;
-        let (a, b, c) = match cc {
-            Fcc::Eq => (a, b, Cnd::And(Cond::E, Cond::Np)),
-            Fcc::Ne => (a, b, Cnd::Or(Cond::Ne, Cond::P)),
-            Fcc::Lt => (b, a, Cnd::One(Cond::A)),
-            Fcc::Le => (b, a, Cnd::One(Cond::Ae)),
-            Fcc::Gt => (a, b, Cnd::One(Cond::A)),
-            Fcc::Ge => (a, b, Cnd::One(Cond::Ae)),
-            Fcc::Ord => (a, b, Cnd::One(Cond::Np)),
-            Fcc::Uno => (a, b, Cnd::One(Cond::P)),
-        };
-        let x = self.reg(a);
-        let y = self.vrm(b);
-        self.a.v2(pick(dbl, vop::VUCOMISS, vop::VUCOMISD), L::X, x, y);
-        self.release(a);
-        self.release(b);
-        c
-    }
 
     pub fn float_cast(&mut self, v: Value, op: CastOp, from: Type, to: Type, a: Value) {
         use CastOp::*;
@@ -185,7 +187,7 @@ impl<'a> Compiler<'a> {
             self.a.jcc(Cond::S, stub);
             self.a.v3(op.wide(), L::X, d, V15, r);
             self.a.bind(back);
-            self.stubs.push(Stub::U64ToFloat { from: stub, back, r, t: t.unwrap(), d, double: dbl });
+            self.own.stubs.push(Stub::U64ToFloat { from: stub, back, r, t: t.unwrap(), d, double: dbl });
             return;
         }
         let wide = from.scalar() == Type::I64 || from.scalar() == Type::I32 && !signed;
@@ -213,7 +215,7 @@ impl<'a> Compiler<'a> {
             self.a.test(Sz::Q, d, d);
             self.a.jcc(Cond::S, stub);
             self.a.bind(back);
-            return self.stubs.push(Stub::FloatToU64 { from: stub, back, x, d, double });
+            return self.own.stubs.push(Stub::FloatToU64 { from: stub, back, x, d, double });
         }
         let (min, max) = if signed { (i64::MIN >> (64 - bits), i64::MAX >> (64 - bits)) } else { (0, (u64::MAX >> (64 - bits)) as i64) };
         let sz = Sz::of(to);
@@ -233,12 +235,12 @@ impl<'a> Compiler<'a> {
             self.a.jcc(Cond::Ne, stub);
         }
         self.a.bind(back);
-        self.stubs.push(Stub::Saturate { from: stub, back, x, d, double, min, max });
+        self.own.stubs.push(Stub::Saturate { from: stub, back, x, d, double, min, max });
     }
 
     pub fn emit_stubs(&mut self) {
-        for k in 0..self.stubs.len() {
-            let s = self.stubs[k];
+        for k in 0..self.own.stubs.len() {
+            let s = self.own.stubs[k];
             let a = &mut self.a;
             match s {
                 Stub::Saturate { from, back, x, d, double, min, max } => {

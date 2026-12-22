@@ -1,6 +1,7 @@
+use crate::machine::*;
 use crate::{Compiler, NONE};
 use dream_ir::*;
-use dream_x64::abi::Assigner;
+use std::marker::PhantomData;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -63,7 +64,7 @@ pub struct LoopCx {
     pub parent: u32,
     pub has_call: bool,
     pub hint_count: u8,
-    pub regs: u32,
+    pub regs: u64,
     pub hints: [u32; MAX_HINTS],
 }
 impl LoopCx {
@@ -80,7 +81,7 @@ const DONE: u32 = 1 << 31;
 const UNSEEN: u32 = u32::MAX;
 const OPEN: u32 = u32::MAX - 1;
 
-impl Compiler<'_> {
+impl<M: Machine> Compiler<'_, M> {
     pub fn order_blocks(&mut self) {
         let f = self.f;
         let n = f.blocks.len();
@@ -201,7 +202,7 @@ impl Compiler<'_> {
         if self.info.len() < f.values.len() {
             self.info.resize(f.values.len(), Info::BLANK);
         }
-        let mut s = Scan {
+        let mut s = Scan::<M::Assigner> {
             info: &mut self.info,
             loops: &mut self.loops,
             f,
@@ -211,6 +212,7 @@ impl Compiler<'_> {
             calls: 0,
             out: 0,
             vals: f.vals.raw.as_slice(),
+            assigner: PhantomData,
         };
         for (i, &b) in self.order.iter().enumerate() {
             s.cur = i as u32;
@@ -219,7 +221,7 @@ impl Compiler<'_> {
         }
         let (out, calls) = (s.out, s.calls);
         self.has_calls = calls != 0;
-        self.out_area = out.next_multiple_of(32);
+        self.out_area = out.next_multiple_of(M::OUT_ALIGN);
         for i in (0..self.loops.len()).rev() {
             let l = self.loops[i];
             if l.parent == NONE {
@@ -236,7 +238,7 @@ impl Compiler<'_> {
     }
 }
 
-struct Scan<'a> {
+struct Scan<'a, A> {
     info: &'a mut Vec<Info>,
     loops: &'a mut Vec<LoopCx>,
     f: &'a Function,
@@ -246,9 +248,10 @@ struct Scan<'a> {
     loop_: u32,
     calls: u32,
     out: u32,
+    assigner: PhantomData<A>,
 }
 
-impl Scan<'_> {
+impl<A: Assign> Scan<'_, A> {
     #[inline(always)]
     fn at(&mut self, v: Value) -> &mut Info {
         debug_assert!((v.0 as usize) < self.info.len());
@@ -323,9 +326,9 @@ impl Scan<'_> {
         }
         self.list(args);
         if args.len() > 8 {
-            let mut a = Assigner::default();
+            let mut a = A::default();
             for p in &self.m.callee_sig(c).params {
-                a.arg(p);
+                (0..A::parts(p.ty)).for_each(|_| _ = a.arg(p));
             }
             self.out = self.out.max(a.stack_bytes());
         }

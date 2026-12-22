@@ -6,6 +6,7 @@ publish.workspace = true
 [dependencies]
 dream-base.workspace = true
 dream-ir.workspace = true
+dream-obj.workspace = true
 dream-x64.workspace = true
 [dev-dependencies]
 dream-validate.workspace = true

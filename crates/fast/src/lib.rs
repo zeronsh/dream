@@ -1,55 +1,57 @@
 mod analyze;
 mod calls;
 mod edges;
-mod float;
-mod int;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod jit;
-mod memory;
+mod machine;
 mod regs;
-mod vector;
+mod x64;
 
-pub use memory::helpers;
+pub use x64::memory::helpers;
 
 use analyze::*;
-use calls::Jump;
 use dream_base::Span;
 use dream_ir::*;
-use dream_x64::abi::CALLER_SAVED;
-use dream_x64::obj::Code;
-use dream_x64::*;
-use edges::{Cnd, Move};
+use dream_obj::{Code, Label};
+use edges::{Jump, Move};
+use machine::*;
 use regs::*;
-use std::cell::Cell;
 use std::sync::LazyLock;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
 pub fn compile(m: &Module, id: FuncId, f: &Function) -> Code {
+    compile_with::<x64::X64>(m, id, f)
+}
+
+fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function) -> Code
+where
+    for<'a> Compiler<'a, M>: Backend<M>,
+{
     if f.frame_never_fits() {
-        return compile(m, id, &f.overflowing());
+        return compile_with(m, id, &f.overflowing());
     }
     static EMPTY: LazyLock<(Module, Function)> = LazyLock::new(Default::default);
-    thread_local!(static IDLE: Cell<Option<Box<Compiler<'static>>>> = const { Cell::new(None) });
-    let idle = IDLE.take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
+    let idle = M::idle().take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
     let mut c = Compiler::rebind(idle, m, id, f);
     let code = c.run();
-    IDLE.set(Some(Compiler::rebind(c, &EMPTY.0, FuncId(0), &EMPTY.1)));
+    M::idle().set(Some(Compiler::rebind(c, &EMPTY.0, FuncId(0), &EMPTY.1)));
     code
 }
 
-pub(crate) struct Compiler<'a> {
+pub(crate) struct Compiler<'a, M: Machine> {
     m: &'a Module,
     f: &'a Function,
     id: FuncId,
-    a: Asm,
+    a: M::Asm,
+    own: M::State,
     info: Vec<Info>,
     pos: Vec<u32>,
     order: Vec<Block>,
     blocks: Vec<BlockCx>,
     blocks_by_pos: Vec<BlockCx>,
     loops: Vec<LoopCx>,
-    states: Vec<Regs>,
+    states: Vec<Regs<M::Homes>>,
     work: Vec<u32>,
     keys: Vec<(i64, u32)>,
     case_labels: Vec<Label>,
@@ -58,25 +60,21 @@ pub(crate) struct Compiler<'a> {
     free_slots: [Vec<i32>; 3],
     limbo: Vec<(usize, i32)>,
     traps: Vec<(Label, TrapCode, Span)>,
-    stubs: Vec<float::Stub>,
-    incoming: Vec<u32>,
     returns: Vec<u32>,
     tails: Vec<(u32, Jump)>,
     callees: Vec<FuncId>,
 
-    r: Regs,
-    locked: u32,
-    used: u32,
-    gprs: u32,
-    loop_regs: u32,
+    r: Regs<M::Homes>,
+    locked: u64,
+    used: u64,
+    gprs: u64,
+    loop_regs: u64,
     clock: u32,
     cur: u32,
     first_label: u32,
     epilogue: Label,
-    helpers: [Option<Label>; memory::HELPERS],
     flags_live: bool,
-    tested: (u32, Reg, Sz),
-    pending: Option<(Value, Cnd)>,
+    pending: Option<(Value, M::Cnd)>,
     span: Span,
     frame: i32,
     frame_bytes: i32,
@@ -84,7 +82,6 @@ pub(crate) struct Compiler<'a> {
     incoming_bytes: u32,
     extra_stack: u32,
     realign: i32,
-    lanes_slot: i32,
     has_calls: bool,
     makes_calls: bool,
     indirect: bool,
@@ -93,13 +90,17 @@ pub(crate) struct Compiler<'a> {
     returns_at_end: bool,
 }
 
-impl<'a> Compiler<'a> {
-    fn new(m: &'a Module, id: FuncId, f: &'a Function) -> Compiler<'a> {
+impl<'a, M: Machine> Compiler<'a, M>
+where
+    Self: Backend<M>,
+{
+    fn new(m: &'a Module, id: FuncId, f: &'a Function) -> Compiler<'a, M> {
         Compiler {
             m,
             f,
             id,
-            a: Asm::new(),
+            a: M::Asm::default(),
+            own: M::State::default(),
             info: vec![],
             pos: vec![],
             order: vec![],
@@ -115,23 +116,19 @@ impl<'a> Compiler<'a> {
             free_slots: [vec![], vec![], vec![]],
             limbo: vec![],
             traps: vec![],
-            stubs: vec![],
-            incoming: vec![],
             returns: vec![],
             tails: vec![],
             callees: vec![],
             r: Regs::EMPTY,
             locked: 0,
             used: 0,
-            gprs: GPRS,
+            gprs: M::GPRS,
             loop_regs: 0,
             clock: 0,
             cur: 0,
             first_label: 0,
             epilogue: Label(0),
-            helpers: [None; memory::HELPERS],
             flags_live: false,
-            tested: (0, Reg::RAX, Sz::B),
             pending: None,
             span: Span::NONE,
             frame: 0,
@@ -140,7 +137,6 @@ impl<'a> Compiler<'a> {
             incoming_bytes: 0,
             extra_stack: 0,
             realign: 0,
-            lanes_slot: -1,
             has_calls: false,
             makes_calls: false,
             indirect: false,
@@ -149,8 +145,8 @@ impl<'a> Compiler<'a> {
             returns_at_end: false,
         }
     }
-    fn rebind<'b>(c: Box<Compiler<'_>>, m: &'b Module, id: FuncId, f: &'b Function) -> Box<Compiler<'b>> {
-        let mut c: Box<Compiler<'b>> = unsafe { std::mem::transmute(c) };
+    fn rebind<'b>(c: Box<Compiler<'_, M>>, m: &'b Module, id: FuncId, f: &'b Function) -> Box<Compiler<'b, M>> {
+        let mut c: Box<Compiler<'b, M>> = unsafe { std::mem::transmute(c) };
         (c.m, c.f, c.id) = (m, f, id);
         c
     }
@@ -159,8 +155,6 @@ impl<'a> Compiler<'a> {
         self.free_slots.iter_mut().for_each(|s| s.clear());
         self.limbo.clear();
         self.traps.clear();
-        self.stubs.clear();
-        self.incoming.clear();
         self.returns.clear();
         self.tails.clear();
         self.callees.clear();
@@ -168,15 +162,14 @@ impl<'a> Compiler<'a> {
         self.r = Regs::EMPTY;
         self.locked = 0;
         self.used = 0;
-        self.gprs = GPRS;
+        self.gprs = M::GPRS;
         self.loop_regs = 0;
         self.clock = 0;
         self.cur = 0;
-        self.helpers = [None; memory::HELPERS];
         self.flags_live = false;
         self.pending = None;
         self.extra_stack = 0;
-        self.lanes_slot = -1;
+        self.reset_state();
         self.makes_calls = false;
         self.indirect = false;
         self.keeps_flags = self.f.sig.errs.is_some();
@@ -189,16 +182,13 @@ impl<'a> Compiler<'a> {
         self.order_blocks();
         self.measure_values();
         self.lay_out_frame();
-        if self.realign != 0 {
-            self.gprs &= !bit(Reg::RBP);
-        }
         let n = self.order.len();
         if self.states.len() < n {
             self.states.resize(n, Regs::EMPTY);
         }
         self.first_label = self.a.labels(n).0;
         self.epilogue = self.a.label();
-        self.a.buf.resize(calls::PROLOGUE_ROOM, 0xcc);
+        self.start();
         self.entry();
         for i in 0..n {
             let b = self.order[i];
@@ -207,9 +197,8 @@ impl<'a> Compiler<'a> {
             self.block(b);
             self.leave_block();
         }
-        let (skip, frame_size) = self.finish_frame();
-        self.emit_stubs();
-        self.emit_helpers();
+        let frame = self.finish_frame();
+        self.finish_code();
         for k in 0..self.traps.len() {
             let (l, code, span) = self.traps[k];
             self.a.bind(l);
@@ -223,13 +212,13 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
-        let mut code = self.a.finish_from(skip as u32);
-        code.frame_size = frame_size;
+        let mut code = self.a.finish_from(frame.skip);
+        code.frame_size = frame.size;
+        code.unwind = frame.unwind;
         code.callees = self.callees.as_slice().into();
         code.has_indirect_calls = self.indirect;
-        code.clobbers = CALLER_SAVED.bits();
-        let below = if self.realign != 0 { 0 } else { self.frame_bytes + 8 * self.pushes().count() as i32 };
-        code.slots = self.slot_at.iter().map(|at| Some(at - below)).collect();
+        code.clobbers = M::CLOBBERS;
+        code.slots = self.slot_at.iter().map(|at| Some(at - frame.below)).collect();
         code
     }
 
@@ -278,10 +267,7 @@ impl<'a> Compiler<'a> {
         let v = n.first;
         match n.op {
             Nop | Assume(_) | Valid(..) | Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) => {}
-            ThreadPtr => {
-                let r = self.result(v);
-                self.a.mov_fs(r, 0);
-            }
+            ThreadPtr => self.thread_ptr(v),
             Bin(op, a, b) => self.bin(v, op, a, b),
             Un(op, a) => self.un(v, op, a),
             Cast(op, to, a) => self.cast(v, op, to, a),
@@ -329,8 +315,7 @@ impl<'a> Compiler<'a> {
                 self.trap_if(c.negate(), code);
             }
             Addr { base, index, scale, disp } => {
-                let simple = index.is_none() || matches!(scale, 1 | 2 | 4 | 8) || self.inf(index).kind == Kind::Iconst;
-                if simple && self.inf(v).flags & ESCAPES == 0 {
+                if self.defers_address(v, index, scale) {
                     self.defer(v, Kind::Addr, id);
                 } else {
                     self.address(v, base, index, scale, disp, id);
@@ -341,10 +326,7 @@ impl<'a> Compiler<'a> {
                     self.defer(v, Kind::Load, id);
                     return;
                 }
-                let m = self.addr_of(p, off);
-                self.release(p);
-                let r = self.result(v);
-                self.load_mem_to(r, ty, m);
+                self.load(v, ty, p, off);
             }
             Store(x, p, off, _) => self.store(x, p, off),
             MemCopy(d, s, n, _) => self.mem_copy(d, s, n, false),
@@ -359,38 +341,18 @@ impl<'a> Compiler<'a> {
             Shuffle(a, b, m) => self.shuffle(v, a, b, m),
             ShuffleBytes(a, b) => self.shuffle_bytes(v, a, b),
             Reduce(op, a) => self.reduce(v, op, a),
-            AtomicLoad(ty, p, _) => {
-                let m = self.addr_of(p, 0);
-                self.release(p);
-                let r = self.result(v);
-                self.load_mem_to(r, ty, m);
-            }
+            AtomicLoad(ty, p, o) => self.atomic_load(v, ty, p, o),
             AtomicStore(x, p, o) => self.atomic_store(x, p, o),
-            AtomicRmw(op, p, x, _) => self.atomic_rmw(v, op, p, x),
-            CmpXchg(p, e, x, _) => {
+            AtomicRmw(op, p, x, o) => self.atomic_rmw(v, op, p, x, o),
+            CmpXchg(p, e, x, o) => {
                 let flag = Value(v.0 + 1);
                 let fused = self.inf(flag).uses == 1 && self.consumed_next(flag, bd, k);
-                self.cmpxchg(v, p, e, x, fused);
+                self.cmpxchg(v, p, e, x, o, fused);
             }
-            Fence(o) => {
-                if o == Order::SeqCst {
-                    self.a.mfence();
-                }
-            }
+            Fence(o) => self.fence(o),
             Syscall(l) => self.syscall(l, v),
-            Prefetch(p) => {
-                let m = self.addr_of(p, 0);
-                self.a.prefetch(dream_x64::Prefetch::T0, m);
-                self.release(p);
-            }
-            CycleCount => {
-                self.claim(Reg::RAX);
-                self.claim(Reg::RDX);
-                self.a.rdtsc();
-                self.a.shift_imm(Shift::Shl, Sz::Q, Reg::RDX, 32);
-                self.a.alu(Alu::Or, Sz::Q, Reg::RAX, Reg::RDX);
-                self.define(v, Reg::RAX);
-            }
+            Prefetch(p) => self.prefetch(p),
+            CycleCount => self.cycle_count(v),
             BlackBox(a) => {
                 let r = self.take(a, v);
                 self.define(v, r);
@@ -416,35 +378,37 @@ impl<'a> Compiler<'a> {
             None => matches!(bd.term, Term::Br { cond, .. } if cond == flag),
         }
     }
-    fn folds_next(&self, v: Value, ty: Type, bd: &BlockData, k: usize) -> bool {
-        let Some(&next) = bd.insts.get(k + 1) else { return false };
-        let node = &self.f.insts[next];
-        let constant = |x: Value| self.inf(x).kind.is_remat();
-        match node.op {
-            Inst::Bin(op, a, b) => {
-                use BinOp::*;
-                let placed = if b == v { a != v } else { a == v && op.commutative() && !constant(b) };
-                placed && self.inf(node.first).uses != 0 && match ty {
-                    Type::I32 | Type::I64 => matches!(op, Add | Sub | And | Or | Xor | Mul),
-                    Type::F32 | Type::F64 => matches!(op, FAdd | FSub | FMul | FDiv),
-                    _ => false,
-                }
-            }
-            Inst::Cmp(_, a, b) => {
-                if !ty.is_gpr() || ty == Type::B1 || (a == v) == (b == v) {
-                    return false;
-                }
-                let c = node.first;
-                let i = self.inf(c);
-                i.uses != 0 && (!self.defers_condition(c) || self.consumed_next(c, bd, k + 1))
-            }
-            Inst::Cast(CastOp::Zext | CastOp::Sext, _, a) => a == v && ty.is_gpr() && ty != Type::B1 && self.inf(node.first).uses != 0,
-            _ => false,
+    pub fn iconst_of(&self, v: Value) -> Option<i64> {
+        let i = self.inf(v);
+        if i.kind == Kind::Iconst { Some(i.aux) } else { None }
+    }
+    pub fn condition(&mut self, c: Value) -> M::Cnd {
+        if let Some((v, k)) = self.pending
+            && v == c
+        {
+            self.pending = None;
+            self.release(c);
+            return k;
         }
+        let i = *self.inf(c);
+        let k = match i.kind {
+            Kind::Cmp => {
+                self.inf_mut(c).kind = Kind::Normal;
+                match self.f.insts[InstId(i.aux as u32)].op {
+                    Inst::Cmp(cc, a, b) => self.compare(cc, a, b),
+                    Inst::Fcmp(cc, a, b) => self.fcompare(cc, a, b),
+                    _ => unreachable!(),
+                }
+            }
+            Kind::Iconst => M::Cnd::known(i.aux & 1 != 0),
+            _ => self.truth(c),
+        };
+        self.release(c);
+        k
     }
 
-    fn trap_if(&mut self, c: Cnd, code: TrapCode) {
-        if c == Cnd::Const(false) {
+    fn trap_if(&mut self, c: M::Cnd, code: TrapCode) {
+        if c.constant() == Some(false) {
             return;
         }
         let l = self.a.label();
