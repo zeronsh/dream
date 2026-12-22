@@ -1,5 +1,3 @@
-//! Shared foundations: interning, spans, diagnostics, index arenas, hashing and
-//! the parallel-for used by every phase. No dependencies, no global locks on hot paths.
 
 pub mod diag;
 pub mod hash;

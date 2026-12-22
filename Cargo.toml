@@ -7,7 +7,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Dream owns its whole stack: no third-party crates, no LLVM, no system linker.
 [workspace.dependencies]
 dream-base = { path = "crates/base" }
 dream-ast = { path = "crates/ast" }
@@ -30,7 +29,6 @@ dream-store = { path = "crates/store" }
 [workspace.lints.rust]
 unused_must_use = "deny"
 
-# Crates are wired up before they are all in use.
 [workspace.lints.cargo]
 unused_dependencies = "allow"
 unused_workspace_dependencies = "allow"
@@ -46,7 +44,6 @@ codegen-units = 1
 panic = "abort"
 debug = "line-tables-only"
 
-# Optimised but quick to link: what tests and benchmarks use while iterating.
 [profile.fastrel]
 inherits = "release"
 lto = false

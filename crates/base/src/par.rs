@@ -1,5 +1,3 @@
-//! Data parallelism: a lazily started, process-wide worker pool with an atomic work index.
-//! `par_for` runs inline when the job is small, so tiny builds never touch a thread.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -21,7 +19,6 @@ impl Job {
             if s >= self.n {
                 return;
             }
-            // Safety: `par_for` does not return while `active` > 0 or indices remain.
             let f = unsafe { &*self.f };
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 for i in s..(s + self.grain).min(self.n) {
@@ -46,7 +43,6 @@ static POOL: OnceLock<&'static PoolState> = OnceLock::new();
 static THREADS: AtomicUsize = AtomicUsize::new(0);
 thread_local!(static IN_POOL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
-/// Caps worker threads (the CLI's `-j`). Call before the first `par_for`.
 pub fn set_threads(n: usize) {
     THREADS.store(n.max(1), Ordering::Relaxed);
 }
@@ -101,7 +97,6 @@ fn pool() -> &'static PoolState {
     })
 }
 
-/// Calls `f(i)` for every `i < n`, in chunks of `grain`, on all threads. Nested calls run inline.
 pub fn par_for(n: usize, grain: usize, f: impl Fn(usize) + Sync) {
     let grain = grain.max(1);
     if n <= grain || threads() == 1 || IN_POOL.get() {
@@ -111,7 +106,6 @@ pub fn par_for(n: usize, grain: usize, f: impl Fn(usize) + Sync) {
     let Ok(_busy) = p.busy.try_lock() else { return (0..n).for_each(f) };
     let fr: &(dyn Fn(usize) + Sync) = &f;
     let job = Arc::new(Job {
-        // Safety: lifetime erased; see `Job::run`.
         f: unsafe { std::mem::transmute::<*const (dyn Fn(usize) + Sync + '_), *const (dyn Fn(usize) + Sync)>(fr) },
         next: AtomicUsize::new(0),
         n,
@@ -139,14 +133,12 @@ pub fn par_for(n: usize, grain: usize, f: impl Fn(usize) + Sync) {
     }
 }
 
-/// Parallel map preserving order.
 pub fn par_map<T: Send>(n: usize, grain: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     struct Out<T>(*mut std::mem::MaybeUninit<T>);
     unsafe impl<T: Send> Sync for Out<T> {}
     let mut v: Vec<std::mem::MaybeUninit<T>> = Vec::with_capacity(n);
     let out = Out(v.as_mut_ptr());
     let o = &out;
-    // Safety: each index is written exactly once, into reserved capacity.
     par_for(n, grain, |i| unsafe { (*o.0.add(i)).write(f(i)); });
     unsafe {
         v.set_len(n);

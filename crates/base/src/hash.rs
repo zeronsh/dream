@@ -1,5 +1,3 @@
-//! Fast non-cryptographic hashing for tables, and a stable 128-bit hash for the
-//! definition store (same value across runs, machines and thread schedules).
 
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -64,7 +62,6 @@ const P0: u64 = 0xa076_1d64_78bd_642f;
 const P1: u64 = 0xe703_7ed1_a0b4_28db;
 const P2: u64 = 0x8ebc_6af0_9c88_c6e3;
 
-/// wyhash-style byte hash; deterministic.
 #[inline]
 pub fn hash_bytes(b: &[u8]) -> u64 {
     hash_bytes_seeded(b, P2)
@@ -107,7 +104,6 @@ impl std::fmt::Debug for Hash128 {
     }
 }
 
-/// Streaming 128-bit stable hasher (two independent multiply-fold lanes).
 #[derive(Clone)]
 pub struct StableHasher {
     a: u64,

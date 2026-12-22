@@ -1,16 +1,13 @@
-//! Cursor-style construction of function bodies.
 
 use crate::*;
 
 pub struct Builder<'a> {
     pub f: &'a mut Function,
     pub cur: Block,
-    /// Attached to every instruction emitted.
     pub span: Span,
 }
 
 impl<'a> Builder<'a> {
-    /// Starts a body: creates the entry block and its parameters from `f.sig`.
     pub fn start(f: &'a mut Function) -> Builder<'a> {
         debug_assert!(f.blocks.is_empty());
         let b = f.add_block();
@@ -50,7 +47,6 @@ impl<'a> Builder<'a> {
         self.ins(Inst::Vconst(ty, c))
     }
 
-    /// Emits an instruction with statically known results; returns the id.
     pub fn emit(&mut self, op: Inst) -> InstId {
         let tys = self.f.result_types(&op).expect("use Builder::call for calls");
         let i = self.f.make_inst(op, tys.as_slice(), self.span);
@@ -58,7 +54,6 @@ impl<'a> Builder<'a> {
         self.f.blocks[self.cur].insts.push(i);
         i
     }
-    /// Emits an instruction and returns its first result.
     #[inline]
     pub fn ins(&mut self, op: Inst) -> Value {
         let i = self.emit(op);

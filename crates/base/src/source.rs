@@ -1,5 +1,3 @@
-//! Source files and spans. A span is a half-open byte range in one global position
-//! space: each file gets a base offset, so a span alone identifies its file.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,10 +38,8 @@ impl std::fmt::Debug for Span {
 #[derive(Clone)]
 pub struct SourceFile {
     pub path: PathBuf,
-    /// Module path, e.g. `std.text.json`.
     pub module: String,
     pub text: Arc<str>,
-    /// Global position of byte 0. The first file starts at 1 so `Span::NONE` is never real.
     pub base: u32,
 }
 
@@ -54,8 +50,8 @@ pub struct SourceMap {
 
 pub struct Loc<'a> {
     pub file: &'a SourceFile,
-    pub line: u32, // 1-based
-    pub col: u32,  // 1-based, in bytes
+    pub line: u32,
+    pub col: u32,
 }
 
 impl SourceMap {

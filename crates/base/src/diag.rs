@@ -1,5 +1,3 @@
-//! Diagnostics. Phases collect `Vec<Diag>`; the driver sorts by position and renders,
-//! so output is deterministic whatever the thread schedule.
 
 use crate::source::{SourceMap, Span};
 use std::fmt::Write;
@@ -14,8 +12,6 @@ pub enum Severity {
 #[derive(Clone, Debug)]
 pub struct Diag {
     pub severity: Severity,
-    /// Stable code such as `E0301`. Ranges: 00xx lex/parse, 01xx expand, 02xx resolve,
-    /// 03xx types, 04xx effects, 05xx ownership, 06xx contracts, 07xx lowering, 08xx driver.
     pub code: &'static str,
     pub msg: String,
     pub span: Span,

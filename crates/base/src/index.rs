@@ -1,4 +1,3 @@
-//! Typed u32 indices, vectors keyed by them, and flat pools for variable-length lists.
 
 use std::marker::PhantomData;
 use std::ops::{Index, IndexMut};
@@ -8,7 +7,6 @@ pub trait Idx: Copy + Eq + std::hash::Hash + std::fmt::Debug + 'static {
     fn index(self) -> usize;
 }
 
-/// `newtype_index!(pub struct ExprId, "e");` — a 4-byte id. `NONE` is a niche-free sentinel.
 #[macro_export]
 macro_rules! newtype_index {
     ($(#[$m:meta])* $v:vis struct $name:ident, $prefix:expr) => {
@@ -128,7 +126,6 @@ impl<I: Idx, T> IndexMut<I> for IndexVec<I, T> {
     }
 }
 
-/// A run of elements in a [`Pool`]. 8 bytes, `Copy`.
 pub struct List<T> {
     pub start: u32,
     pub len: u32,
@@ -185,7 +182,6 @@ impl<T> std::fmt::Debug for List<T> {
     }
 }
 
-/// Append-only storage for lists.
 #[derive(Clone, Debug)]
 pub struct Pool<T> {
     pub raw: Vec<T>,
@@ -202,8 +198,6 @@ impl<T> Pool<T> {
         self.raw.extend(it);
         List::new(s, self.raw.len() as u32 - s)
     }
-    /// Moves the tail of a scratch stack into the pool: parsers push children on a
-    /// shared scratch `Vec` and commit them with this, so no per-list allocation.
     #[inline]
     pub fn commit(&mut self, scratch: &mut Vec<T>, from: usize) -> List<T> {
         if scratch.len() == from {
@@ -236,7 +230,6 @@ impl<T> IndexMut<List<T>> for Pool<T> {
     }
 }
 
-/// Dense bit set.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct BitSet {
     pub words: Vec<u64>,
@@ -249,7 +242,6 @@ impl BitSet {
     pub fn contains(&self, i: usize) -> bool {
         self.words.get(i / 64).is_some_and(|w| w >> (i % 64) & 1 != 0)
     }
-    /// Returns true if the bit was newly set.
     #[inline]
     pub fn insert(&mut self, i: usize) -> bool {
         if i / 64 >= self.words.len() {
@@ -269,7 +261,6 @@ impl BitSet {
     pub fn clear(&mut self) {
         self.words.fill(0);
     }
-    /// Returns true if `self` changed.
     pub fn union_with(&mut self, o: &BitSet) -> bool {
         if self.words.len() < o.words.len() {
             self.words.resize(o.words.len(), 0);

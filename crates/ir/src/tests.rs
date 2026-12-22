@@ -6,7 +6,6 @@ sig 0 (i64) -> i64 fails i32
 global $msg align 1 x68690a
 global $tab align 8 x0000000000000000 zero 8 reloc 0 @sum+0 reloc 8 $msg+1
 
-; sum of an array, checked
 func @sum(v0: ptr readonly nonnull, v1: i64) -> i64 pure {
 b0:
   v2 = iconst.i64 0

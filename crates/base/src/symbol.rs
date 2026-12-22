@@ -1,5 +1,3 @@
-//! Global string interner. `Symbol` is 4 bytes; equality is pointer-free integer equality.
-//! Interning takes one shard lock; reading a symbol's text is lock-free.
 
 use crate::hash::hash_bytes;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
@@ -10,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 pub struct Symbol(pub u32);
 
 const SHARDS: usize = 64;
-const BASE: usize = 4096; // first chunk length; chunk k holds BASE << k entries
+const BASE: usize = 4096;
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -20,7 +18,7 @@ struct Entry {
 #[repr(align(64))]
 struct Shard(Mutex<ShardInner>);
 struct ShardInner {
-    table: Vec<u32>, // 0 = empty, else id + 1
+    table: Vec<u32>,
     len: usize,
     chunk: *mut u8,
     left: usize,
@@ -59,7 +57,6 @@ impl Interner {
     #[inline]
     fn entry(&self, id: u32) -> Entry {
         let (k, o) = locate(id);
-        // Safety: ids are only handed out after their entry is written.
         unsafe { *self.chunks[k].load(Ordering::Acquire).add(o) }
     }
     fn put(&self, id: u32, e: Entry) {
@@ -71,7 +68,7 @@ impl Interner {
             p = match self.chunks[k].compare_exchange(std::ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire)
             {
                 Ok(_) => fresh,
-                Err(cur) => cur, // lost the race; leak the spare chunk
+                Err(cur) => cur,
             };
         }
         unsafe { p.add(o).write(e) }
@@ -137,7 +134,6 @@ impl Symbol {
     pub fn as_str(self) -> &'static str {
         INTERNER.entry(self.0).s
     }
-    /// Deterministic hash of the text (unlike the id, which depends on interning order).
     #[inline]
     pub fn stable_hash(self) -> u64 {
         INTERNER.entry(self.0).hash
@@ -156,7 +152,6 @@ impl std::fmt::Display for Symbol {
 
 macro_rules! symbols {
     ($($name:ident = $text:expr),* $(,)?) => {
-        /// Predefined symbols with compile-time ids. Append freely; order is the id.
         #[allow(non_upper_case_globals, non_camel_case_types, clippy::upper_case_acronyms)]
         pub mod sym {
             use super::Symbol;

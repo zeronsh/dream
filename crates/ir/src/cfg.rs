@@ -1,18 +1,12 @@
-//! Control-flow analyses shared by the optimizer and the backends.
 
 use crate::*;
 use dream_base::BitSet;
 
-/// Reverse postorder, predecessors, dominators and natural loops, computed in one go.
 #[derive(Clone, Debug, Default)]
 pub struct Cfg {
-    /// Reachable blocks in reverse postorder; entry first.
     pub rpo: Vec<Block>,
-    /// Position in `rpo`, or `u32::MAX` if unreachable.
     pub order: IndexVec<Block, u32>,
-    /// One entry per edge (a block branching twice to the same target appears twice).
     pub preds: IndexVec<Block, Vec<Block>>,
-    /// Immediate dominator; the entry's is itself; `NONE` if unreachable.
     pub idom: IndexVec<Block, Block>,
 }
 
@@ -28,7 +22,6 @@ impl Cfg {
         if n == 0 {
             return c;
         }
-        // Iterative DFS; successors are pushed so the first successor ends up first in RPO.
         let mut seen = BitSet::new(n);
         let mut stack: Vec<(Block, bool)> = vec![(Function::ENTRY, false)];
         while let Some((b, done)) = stack.pop() {
@@ -53,7 +46,6 @@ impl Cfg {
         for &b in &c.rpo {
             f.successors(b, |t| c.preds[t.block].push(b));
         }
-        // Cooper-Harvey-Kennedy.
         c.idom[Function::ENTRY] = Function::ENTRY;
         let mut changed = true;
         while changed {
@@ -88,14 +80,12 @@ impl Cfg {
     pub fn reachable(&self, b: Block) -> bool {
         self.order[b] != u32::MAX
     }
-    /// Does `a` dominate `b`? Both must be reachable.
     pub fn dominates(&self, a: Block, mut b: Block) -> bool {
         while self.order[b] > self.order[a] {
             b = self.idom[b];
         }
         a == b
     }
-    /// Children lists of the dominator tree.
     pub fn dom_children(&self) -> IndexVec<Block, Vec<Block>> {
         let mut ch = IndexVec::from_elem(vec![], self.idom.len());
         for &b in self.rpo.iter().skip(1) {
@@ -111,17 +101,12 @@ pub struct Loop {
     pub header: Block,
     pub parent: LoopId,
     pub depth: u32,
-    /// Sources of back edges.
     pub latches: Vec<Block>,
-    /// All blocks, header first, including nested loops' blocks, in RPO.
     pub blocks: Vec<Block>,
 }
-/// Natural loops (irreducible cycles are ignored; lowering never makes them).
 #[derive(Clone, Debug, Default)]
 pub struct Loops {
-    /// Outer loops come before the loops they contain.
     pub loops: IndexVec<LoopId, Loop>,
-    /// Innermost loop of each block, or `NONE`.
     pub of: IndexVec<Block, LoopId>,
 }
 impl Loops {

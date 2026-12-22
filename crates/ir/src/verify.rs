@@ -1,9 +1,7 @@
-//! Structural and type checks. Run after lowering and after every pass in debug builds.
 
 use crate::cfg::Cfg;
 use crate::*;
 
-/// Verifies every body; the error names the function and the offending instruction.
 pub fn module(m: &Module) -> Result<(), String> {
     for (id, b) in m.bodies.iter_enumerated() {
         if let Some(f) = b {
@@ -31,7 +29,6 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
     if !cfg.preds[Function::ENTRY].is_empty() {
         return Err("entry block has predecessors".into());
     }
-    // Position of each definition: (block, index); params at 0, instruction k at k + 1.
     let mut pos: IndexVec<Value, (Block, u32)> = IndexVec::from_elem((Block::NONE, 0), f.values.len());
     for &b in &cfg.rpo {
         for (n, &p) in f.blocks[b].params.iter().enumerate() {

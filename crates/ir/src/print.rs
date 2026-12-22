@@ -1,4 +1,3 @@
-//! Text form. `parse::parse_module(&m.to_string())` round-trips.
 
 use crate::*;
 use std::fmt::{Display, Formatter, Result, Write};
@@ -21,7 +20,6 @@ pub(crate) fn hex(b: &[u8]) -> String {
         s
     })
 }
-/// Bare if it is a plain identifier path, else quoted.
 fn name(n: &str) -> String {
     if !n.is_empty() && n.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.$".contains(&c)) { n.into() } else { format!("{n:?}") }
 }

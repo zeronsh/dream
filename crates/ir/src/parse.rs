@@ -1,13 +1,9 @@
-//! Parser for the text form (tests, tools). Functions and globals may be used before
-//! definition. Values must be defined textually before use except as branch-target forward
-//! references to blocks. Value and block numbers are free-form; they are renumbered densely.
 
 use crate::*;
 use dream_base::FxHashMap;
 
 #[derive(Clone, PartialEq, Debug)]
 enum Tok {
-    /// Identifier, including dotted mnemonics (`load.i64`) and numbers-with-letters (`v0`).
     Id(String),
     Func(String),
     Global(String),
@@ -125,7 +121,6 @@ struct P {
 
 pub fn parse_module(s: &str) -> R<Module> {
     let mut p = P { t: lex(s)?, i: 0, m: Module::default(), funcs: Default::default(), globals: Default::default(), vals: Default::default(), blocks: Default::default() };
-    // Pre-declare names so order does not matter.
     for k in 0..p.t.len() {
         match (&p.t[k].0, p.t.get(k + 1).map(|t| t.0.clone())) {
             (Tok::Id(w), Some(Tok::Func(n))) if w == "func" || w == "declare" => {
@@ -142,7 +137,6 @@ pub fn parse_module(s: &str) -> R<Module> {
             _ => {}
         }
     }
-    // Headers first: calls need callee signatures.
     let mut bodies = vec![];
     while p.peek() != &Tok::Eof {
         let w = p.id()?;
@@ -382,7 +376,6 @@ impl P {
         let mut f = Function { sig: self.m.decls[id].sig.clone(), attrs: self.m.decls[id].attrs, ..Default::default() };
         self.vals.clear();
         self.blocks.clear();
-        // Blocks in textual order: a label is `word[(..)] [cold]:` — found by scanning for `:` ends.
         let start = self.i;
         while self.peek() != &Tok::P('}') {
             if let Tok::Id(w) = self.peek().clone()
@@ -426,12 +419,8 @@ impl P {
                 break;
             }
         }
-        // Declare all block params up front, then parse in textual order. Uses of values defined
-        // in textually later blocks are resolved by a pre-scan that reserves nothing: we require
-        // textual def-before-use, which RPO printing guarantees for reducible code. To accept any
-        // order, unresolved names are patched at the end.
         let mut cur = Block::NONE;
-        let mut fix: Vec<(usize, String)> = vec![]; // placeholder value index -> name
+        let mut fix: Vec<(usize, String)> = vec![];
         while !self.eat('}') {
             if self.is_label() {
                 let w = self.id()?;
@@ -474,13 +463,11 @@ impl P {
         }
         Ok(f)
     }
-    /// At `bN`, `bN(..)`, optionally `cold`, followed by `:`?
     fn is_label(&self) -> bool {
         let Tok::Id(w) = self.peek() else { return false };
         if !w.starts_with('b') || self.i > 0 && matches!(&self.t[self.i - 1].0, Tok::P(',' | '(') ) {
             return false;
         }
-        // `b1` the type is never at statement start.
         let mut j = self.i + 1;
         if self.t[j].0 == Tok::P('(') {
             while self.t[j].0 != Tok::P(')') {
@@ -569,7 +556,6 @@ impl P {
     }
 
     fn stmt(&mut self, f: &mut Function, b: Block, slots: &FxHashMap<String, Slot>, fix: &mut Vec<(usize, String)>) -> R<()> {
-        // Results: `v1, v2 = op ...`
         let mut res = vec![];
         let save = self.i;
         while let Tok::Id(w) = self.peek().clone() {
@@ -741,7 +727,6 @@ impl P {
                 }
             }
         };
-        // Types may depend on a forward-referenced operand; that is not supported for typed-by-operand ops.
         let mut fwd = false;
         f.operands(&inst, |v| fwd |= v.0 >> 31 == 1);
         let tys: Vec<Type> = match inst {
