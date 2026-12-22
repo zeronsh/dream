@@ -1,4 +1,4 @@
-hello 858 arch_prctl exit_group getrlimit mmap*2 mprotect munmap sigaction*4 sigaltstack write
+hello 858 arch_prctl exit_group getrlimit*2 mmap*2 mprotect*2 munmap sigaction*4 sigaltstack write
 open_close 225 close openat
 stat 264 newfstatat
 stat_missing 178 newfstatat
