@@ -1007,7 +1007,14 @@ pub service Io {
         var problem: Option<E> = None
         let slot = addr_of_mut(mut problem)
         let depth = enter_scope()
-        var tasks = Tasks { at: 0, group: g, problem: slot, owner: current(), depth, borrows: [] }
+        var tasks = Tasks {
+            at: 0,
+            group: int_to_ptr<Group>(g.address()),
+            problem: int_to_ptr<Option<E>>(slot.address()),
+            owner: current(),
+            depth,
+            borrows: []
+        }
         tasks.at = addr_of(tasks).address()
         let outcome = try body(mut tasks)
         let body_failed = outcome is Err(_) && !is_cancelled()

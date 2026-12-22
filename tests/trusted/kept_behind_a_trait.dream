@@ -1,0 +1,31 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+use std.memory.ready
+
+trait Made { fn made(from: [u32]) -> Self }
+
+struct Cursor {
+    at: ptr<u32>
+    count: usize
+    invariant ready(at, count)
+}
+
+impl Made for Cursor {
+    fn made(from: [u32]) -> Cursor { Cursor { at: slice_ptr(from), count: from.len } }
+}
+
+fn from_a_local<T: Made + Owned>() -> T
+    needs Alloc
+{
+    let xs = [1u32, 2].to_vec()
+    T.made(xs)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let c = from_a_local<Cursor>()
+    let other = [7u32, 8].to_vec()
+    if c.count > 0 { Out.println("{c.at.load()} {other[0]}") }
+}

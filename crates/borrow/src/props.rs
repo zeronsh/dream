@@ -119,7 +119,7 @@ impl Props {
                 let bound = if confined || handle && !p.defs[d].shared { CONFINED } else { 0 };
                 let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle { SHARED | CHANNELS } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
-                    r |= self.field(p, f.ty.subst(args), handle);
+                    r |= self.field(p, f.ty, args, handle);
                 }
                 if p.lang.items.get(&sym::REF) == Some(&d) {
                     r = r & !(GROWS | CHANNELS) | REFS;
@@ -149,14 +149,14 @@ impl Props {
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }
     }
-    fn field(&mut self, p: &Program, t: Ty, handle: bool) -> u32 {
-        match t.kind() {
-            TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x)),
-            TyKind::Adt(d, args) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => O | LENDS | GROWS | behind_ptr(self.of(p, args[0])),
-            TyKind::Adt(d, args) if handle && p.lang.items.get(&sym::OPTION) == Some(&d) => self.field(p, args[0], handle),
-            TyKind::Array(x, _) if handle => LENDS | self.field(p, x, handle),
-            TyKind::Tuple(ts) if handle => ts.iter().fold(0, |r, x| r | self.field(p, *x, handle)),
-            _ => self.of(p, t),
+    fn field(&mut self, p: &Program, written: Ty, args: Tys, handle: bool) -> u32 {
+        match written.kind() {
+            TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),
+            TyKind::Adt(d, own) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => O | LENDS | GROWS | behind_ptr(self.of(p, own[0].subst(args))),
+            TyKind::Adt(d, own) if handle && p.lang.items.get(&sym::OPTION) == Some(&d) => self.field(p, own[0], args, handle),
+            TyKind::Array(x, _) if handle => LENDS | self.field(p, x, args, handle),
+            TyKind::Tuple(ts) if handle => ts.iter().fold(0, |r, x| r | self.field(p, *x, args, handle)),
+            _ => self.of(p, written.subst(args)),
         }
     }
     fn keeps_only_cells(&mut self, p: &Program, a: &Adt) -> bool {

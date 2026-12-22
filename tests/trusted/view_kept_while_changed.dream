@@ -24,5 +24,4 @@ fn show(a: Cell, b: Cell)
 
 fn main()
     needs Out, Alloc
-{
-}
+{}

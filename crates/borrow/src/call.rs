@@ -672,6 +672,11 @@ impl<'a> Checker<'a> {
         let t = self.ty(e);
         let k = self.props(t);
         let needs: &[Ty] = sig.map_or(&[], |s| &s.needs);
+        if t.as_adt().is_some_and(|(d, _)| self.p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d)) {
+            for op in self.pending[first..].to_vec() {
+                self.kept_address(op.val, op.ty, self.span(op.expr));
+            }
+        }
         if !self.provides.is_empty() && self.reach {
             for s in needs {
                 self.service_views(s.subst(targs));
@@ -801,6 +806,7 @@ impl<'a> Checker<'a> {
             let own = self.pending[i].val;
             let fresh = Val { owned: self.minus(v.owned, own.owned), top: self.minus(v.top, own.top), deep: self.minus(v.deep, own.deep), home: Set::EMPTY };
             if !fresh.is_none() {
+                let v = if self.is_in_a_field(op.expr) { self.kept_address(v, op.ty, self.span(op.expr)) } else { v };
                 self.store(&pl, v, false, self.span(e));
             }
         }

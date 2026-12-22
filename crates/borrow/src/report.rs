@@ -242,6 +242,23 @@ impl<'a> Checker<'a> {
         }
         self.span(e)
     }
+    pub fn report_kept(&mut self, t: u32, span: Span) {
+        let (from, at) = match self.s.tokens.all[t as usize] {
+            Token::Param { local, .. } if matches!(self.b.locals[local].ty.kind(), TyKind::Ptr(_)) => {
+                let name = self.root_text(local.0);
+                let d = Diag::error("E0504", span, format!("this keeps `{name}`, and nothing says that its memory stays after the call"));
+                return self.report(d.note("a pointer that a function gets may come from a view: take the memory from `Alloc` where the type is made, or pass a value of a type that holds the pointer"));
+            }
+            Token::Loan { root, path, site, .. } => (self.path_text(root, path), site),
+            Token::Param { local, .. } => (self.root_text(local.0), Span::NONE),
+            _ => return,
+        };
+        let mut d = Diag::error("E0504", span, format!("this keeps an address in `{from}`, which is only lent here"));
+        if !at.is_none() && at != span {
+            d = d.label(at, "borrowed here");
+        }
+        self.report(d.note("a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan").note("keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`"));
+    }
     pub fn report_escape(&mut self, t: u32, span: Span, what: &str) {
         let d = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, site, .. } => {

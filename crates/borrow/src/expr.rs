@@ -6,7 +6,7 @@ use crate::props::{self, is_scalar};
 use crate::sets::Set;
 use crate::state::{Cell, Delta, Mark, Val};
 use crate::token::{Death, NOWHERE, Token};
-use dream_base::{List, Span};
+use dream_base::{List, Span, sym};
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
@@ -70,7 +70,7 @@ impl<'a> Checker<'a> {
                 self.mask(v, x.ty)
             }
             ExprKind::Interp { parts, scratch } => self.interp(e, parts, scratch),
-            ExprKind::Adt { fields, base, .. } => self.adt(e, fields, base),
+            ExprKind::Adt { variant, fields, base } => self.adt(e, variant, fields, base),
             ExprKind::Tuple(_) | ExprKind::Array(_) => {
                 let base = self.pending.len();
                 order::turns(self.b, e, &mut |_, _, x| self.operand_value(x));
@@ -355,7 +355,7 @@ impl<'a> Checker<'a> {
         self.mask(Val { owned: region, top: region, deep: Set::EMPTY, home: region }, self.ty(e))
     }
 
-    fn adt(&mut self, e: ExprId, fields: List<FieldInit>, base: ExprId) -> Val {
+    fn adt(&mut self, e: ExprId, variant: u32, fields: List<FieldInit>, base: ExprId) -> Val {
         let from = self.pending.len();
         self.check_slices_in(e);
         order::turns(self.b, e, &mut |_, turn, x| {
@@ -367,19 +367,40 @@ impl<'a> Checker<'a> {
             } else if x == base {
                 self.rest_of(x, fields)
             } else {
-                self.stored_value(x)
+                let v = self.expr(x);
+                let field = self.b.field_inits[fields].iter().find(|f| f.value == x).map(|f| f.field);
+                let written = field.zip(self.ty(e).as_adt()).map(|(f, (d, _))| self.p.adts[&d].variants[variant as usize].fields[f as usize].ty);
+                if written.is_some_and(|t| holds_address(self.p, t)) { self.kept_address(v, self.ty(x), self.span(x)) } else { v }
             };
             self.hold(v, x);
         });
         let v = self.collect(from);
         self.mask(v, self.ty(e))
     }
-    fn stored_value(&mut self, e: ExprId) -> Val {
-        let v = self.expr(e);
-        if matches!(self.ty(e).kind(), TyKind::Ptr(_)) {
-            return Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, ..v };
+    pub fn is_in_a_field(&self, mut place: ExprId) -> bool {
+        loop {
+            place = match self.b.exprs[place].kind {
+                ExprKind::Field(x, _) if content_of(self.ty(x)).as_adt().is_some() => return true,
+                ExprKind::Field(x, _) | ExprKind::Index(x, _) => x,
+                _ => return false,
+            }
         }
-        v
+    }
+    pub fn kept_address(&mut self, v: Val, t: Ty, span: Span) -> Val {
+        if !holds_address(self.p, t) {
+            return v;
+        }
+        let is_lent = |t: &u32| match self.s.tokens.all[*t as usize] {
+            Token::Loan { .. } => true,
+            Token::Param { slot, .. } => slot as usize != flow::OWNED,
+            _ => false,
+        };
+        let own = self.s.sets.get(v.owned);
+        if self.reach && let Some(t) = self.s.sets.get(v.top).iter().copied().find(|t| is_lent(t) && !own.contains(t)) {
+            self.report_kept(t, span);
+            return Val { top: Set::EMPTY, ..v };
+        }
+        Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, ..v }
     }
     fn rest_of(&mut self, base: ExprId, given: List<FieldInit>) -> Val {
         if !self.is_place(base) || self.is_copy(self.ty(base)) {
@@ -422,7 +443,6 @@ impl<'a> Checker<'a> {
     }
 
     fn assign(&mut self, e: ExprId, place: ExprId, span: Span) -> Val {
-        let direct = matches!(self.b.exprs[place].kind, ExprKind::Local(_));
         let mut target = None;
         self.stored_through = (self.ref_behind(place), None);
         order::turns(self.b, e, &mut |_, turn, x| {
@@ -446,7 +466,7 @@ impl<'a> Checker<'a> {
         self.access(&pl, Access::Write, span);
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
-        let v = if matches!(t.kind(), TyKind::Ptr(_)) && !direct { Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, ..v } } else { v };
+        let v = if self.is_in_a_field(place) { self.kept_address(v, t, span) } else { v };
         if let Some(target) = self.stored_through.1.take() {
             self.link(&target, v, span);
             return Val::NONE;
@@ -1251,5 +1271,15 @@ impl<'a> Checker<'a> {
     fn releases(&self, t: Ty) -> bool {
         let Some(tr) = self.p.lang.items.get(&dream_base::Symbol::intern("Release")) else { return false };
         dream_sema::resolve::find_impl(self.p, *tr, t, &[]).is_some()
+    }
+}
+
+fn holds_address(p: &Program, t: Ty) -> bool {
+    match t.kind() {
+        TyKind::Ptr(_) => true,
+        TyKind::Array(x, _) => holds_address(p, x),
+        TyKind::Tuple(ts) => ts.iter().any(|x| holds_address(p, *x)),
+        TyKind::Adt(d, args) => p.lang.items.get(&sym::OPTION) == Some(&d) && holds_address(p, args[0]),
+        _ => false,
     }
 }

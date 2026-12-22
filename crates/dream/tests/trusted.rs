@@ -113,6 +113,7 @@ struct Writer {
     places: Vec<String>,
     numbers: Vec<String>,
     boxes: Vec<String>,
+    keeps: bool,
 }
 
 impl Writer {
@@ -187,7 +188,7 @@ impl Writer {
                 let (p, n) = (self.r.one_of(&self.places.clone()), 1 + self.r.below(5));
                 self.line(depth, &format!("Alloc.free({p}.cast<u8>(), {}, 8)", n * 8));
             }
-            9 => {
+            9 if self.keeps => {
                 let (name, p, n) = (self.fresh("b"), self.place(), self.number());
                 self.line(depth, &format!("let {name} = Row {{ at: {p}, len: {n} }}"));
                 self.boxes.push(name);
@@ -237,7 +238,7 @@ impl Writer {
 }
 
 fn written(seed: u64) -> String {
-    let mut w = Writer { r: Random(seed), out: String::new(), names: 0, places: vec!["p".into(), "q".into()], numbers: vec!["n".into()], boxes: vec![] };
+    let mut w = Writer { r: Random(seed), out: String::new(), names: 0, places: vec!["p".into(), "q".into()], numbers: vec!["n".into()], boxes: vec![], keeps: false };
     w.line(0, "@trusted\n\nuse std.memory.{inside, ready, within}\n");
     let promise = w.state("at", "len");
     w.line(0, &format!("struct Row {{\n    at: ptr<usize>\n    len: usize\n    invariant {promise}\n}}\n"));
@@ -256,7 +257,7 @@ fn written(seed: u64) -> String {
     let count = 2 + w.r.below(4);
     w.block(1, count);
     w.line(0, "    sum % 1000\n}\n\nfn main(args: [str])\n    needs Alloc, Out\n{\n    var sum = 0usize\n    let one = args.len");
-    (w.places, w.numbers) = (vec![], vec!["one".into()]);
+    (w.places, w.numbers, w.keeps) = (vec![], vec!["one".into()], true);
     for name in ["a", "b"] {
         let n = 2 + w.r.below(4);
         w.line(1, &format!("let {name} = Alloc.alloc({}, 8).cast<usize>()", n * 8));

@@ -1,0 +1,161 @@
+@trusted
+
+use std.alloc.Arena
+use std.intrinsics.slice_ptr
+use std.memory.{Keeps, inside, ready}
+
+struct Cell {
+    at: ptr<u32>
+    invariant ready(at, 1) && inside(at, 1)
+}
+
+impl Copy for Cell {}
+
+impl Cell {
+    fn new(value: u32) -> Cell
+        needs Alloc
+    {
+        let at = Alloc.alloc(4, 4).cast<u32>()
+        at.store(value)
+        Cell { at }
+    }
+    fn get(self) -> u32 { self.at.load() }
+}
+
+struct Holder<T> {
+    at: ptr<T>?
+    others: [ptr<T>; 2]
+    pair: (ptr<T>, usize)
+}
+
+struct Hidden<T> {
+    first: ptr<u8>
+    kept: Keeps<T>
+}
+
+@shared
+struct Everywhere { at: ptr<u64> }
+
+struct Wrapped<T> { inner: T, seen: usize }
+
+fn w0522_inner<T: Owned>(f: fn() -> T) -> T { f() }
+
+fn w0522_copied<T: Owned + Copy>(xs: [T]) -> T { xs[0] }
+
+fn lent(xs: [Cell]) -> Cell { w0522_copied(xs) }
+
+fn kept_by_the_caller() -> Cell
+    needs Alloc
+{
+    let cells = [Cell.new(1), Cell.new(2)]
+    lent(cells)
+}
+
+fn e0504_left_through_a_generic() -> Cell {
+    provide Alloc = Arena(100)
+    let cells = [Cell.new(1), Cell.new(2)]
+    w0522_copied(cells)
+}
+
+fn e0504_left_through_two() -> Cell {
+    provide Alloc = Arena(100)
+    let cells = [Cell.new(1), Cell.new(2)]
+    lent(cells)
+}
+
+fn e0504_left_through_a_callback() -> Cell {
+    provide Alloc = Arena(100)
+    w0522_inner(|| Cell.new(3))
+}
+
+fn e0504_left_in_a_wrapper() -> Wrapped<Cell> {
+    provide Alloc = Arena(100)
+    Wrapped { inner: Cell.new(1), seen: 0 }
+}
+
+fn e0504_left_in_an_option() -> Cell? {
+    provide Alloc = Arena(100)
+    Some(Cell.new(1))
+}
+
+fn e0504_view_behind_an_option(xs: [u32]) -> Holder<u32> {
+    let p = slice_ptr(xs)
+    Holder { at: Some(p), others: [p, p], pair: (p, 1) }
+}
+
+trait Made { fn made(from: [u32]) -> Self }
+
+struct E0504Pointer { at: ptr<u32> }
+
+impl Made for E0504Pointer {
+    fn made(from: [u32]) -> E0504Pointer { E0504Pointer { at: slice_ptr(from) } }
+}
+
+impl Made for u32 {
+    fn made(from: [u32]) -> u32 { from[0] }
+}
+
+fn from_a_local<T: Made + Owned>() -> T
+    needs Alloc
+{
+    let xs = [1u32, 2].to_vec()
+    T.made(xs)
+}
+
+struct Counted { first: usize, kept: Keeps<u32> }
+
+fn same<T>(move x: T) -> T { move x }
+
+fn e0504_kept_by_a_generic(xs: [u32]) -> Cell { same(Cell { at: slice_ptr(xs) }) }
+
+fn e0504_kept_in_a_list(xs: [u32], mut all: Vec<Cell>)
+    needs Alloc
+{
+    all.push(Cell { at: slice_ptr(xs) })
+}
+
+fn e0504_kept_in_a_field(xs: [u32], mut c: Cell) { c.at = slice_ptr(xs) }
+
+fn e0504_kept_by_a_swap(xs: [u32], c: Cell) -> Cell {
+    var d = c
+    var p = slice_ptr(xs)
+    swap(mut d.at, mut p)
+    d
+}
+
+fn e0504_kept_by_an_address(xs: [u32]) -> Counted {
+    let p = slice_ptr(xs)
+    Counted { first: p.address(), kept: Keeps.of(p) }
+}
+
+fn e0504_kept_without_an_owner(p: ptr<u32>) -> Cell { Cell { at: p } }
+
+fn kept_by_a_new_handle(c: Cell) -> Cell { Cell { at: c.at } }
+
+fn held_for_a_while(xs: [u32]) -> usize {
+    let p = Some(slice_ptr(xs))
+    var both = [slice_ptr(xs), slice_ptr(xs)]
+    var one: ptr<u32>? = None
+    one = p
+    both[0] = slice_ptr(xs)
+    if one is Some(_) { both.len } else { 0 }
+}
+
+fn e0504_held_for_too_long(xs: [u32]) -> Cell? {
+    let both = [slice_ptr(xs), slice_ptr(xs)]
+    Some(Cell { at: both[0] })
+}
+
+struct Pool { cells: ptr<Cell>, count: usize }
+
+impl Pool {
+    fn collect(mut self, roots: [Cell]) { for c in roots { self.cells.store(c) } }
+    fn first(mut self, roots: [Cell]) -> Cell {
+        self.collect(roots)
+        self.cells.load()
+    }
+    fn found(roots: [Cell], shown: [(Cell, str)]) -> Cell {
+        for c in roots { if c.get() > 1 { return Cell { at: c.at } } }
+        Cell { at: shown[0].0.at }
+    }
+}
