@@ -412,7 +412,7 @@ pub struct Listener<'a> {
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter { Target::X64_LINUX } else { o.target };
     let trusts = program.trusts() || o.command == Command::Test && o.inputs.iter().any(|f| f.parent().is_some_and(is_std));
-    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: o.engine != Engine::Optimizing && trusts, inline: o.engine != Engine::Interpreter || !trusts, ..Default::default() }
+    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: o.engine != Engine::Optimizing && trusts, inline: o.engine != Engine::Interpreter, ..Default::default() }
 }
 
 pub struct Whole<'a> {
