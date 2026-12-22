@@ -230,7 +230,7 @@ impl Campaign {
             Source::Programs => generate(seed, &self.config.clone().unwrap_or_else(|| Config::varied(seed))),
             Source::Kernels => kernels::generate(seed),
             Source::Edges => edges::generate(seed),
-            Source::Native => generate(seed, &Config::native(seed)),
+            Source::Native => generate(seed, &self.config.clone().unwrap_or_else(|| Config::native(seed))),
         }
     }
     pub fn run(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) -> Vec<Failure> {

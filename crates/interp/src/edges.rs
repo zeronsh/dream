@@ -365,7 +365,11 @@ impl Edges<'_> {
 
     fn dependent(&mut self) {
         let (id, width) = self.r.pick(&self.helpers);
-        let region = self.r.pick(&self.regions);
+        let without_nans: Vec<Value> = (0..REGIONS).filter(|k| !self.tys[*k].is_float()).map(|k| self.regions[k]).collect();
+        if without_nans.is_empty() {
+            return self.straight();
+        }
+        let region = self.r.pick(&without_nans);
         let trips = self.r.range(2, 40) as i64;
         let outer = self.b.i64(if self.r.chance(40) { 2 } else { 1 });
         let (zero, one, n) = (self.b.i64(0), self.b.i64(1), self.b.i64(trips));
