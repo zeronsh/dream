@@ -1,0 +1,15 @@
+func @always_overflows(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 -1
+  v3 = iconst.i64 1
+  v4 = iconst.i64 6
+  jump b1(v1)
+b1(v5: i64):
+  v6 = ck.usub v5, v2
+  v7 = ck.sadd v5, v3
+  v8 = cmp.ne v7, v4
+  br v8, b1(v7), b2
+b2:
+  ret v0
+}

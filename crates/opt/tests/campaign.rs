@@ -73,3 +73,27 @@ fn loops_only(m: &mut dream_ir::Module) {
         m.bodies[id] = Some(f);
     }
 }
+
+#[test]
+fn chosen_seeds_survive_every_single_pass() {
+    let seed = setting("DREAM_FUZZ_SEED", u64::MAX);
+    if seed == u64::MAX {
+        return;
+    }
+    for c in [Campaign::new(seed, 1), Campaign::kernels(seed, 1)] {
+        let case = c.case(seed);
+        if well_defined(&case).is_err() {
+            continue;
+        }
+        let step = |m: &dream_ir::Module, id: dream_ir::FuncId, _: &str, before: &dream_ir::Function, after: &dream_ir::Function| {
+            let with = |f: &dream_ir::Function| {
+                let mut m = m.clone();
+                m.bodies[id] = Some(f.clone());
+                run(&m, case.entry, &case.mem, FUZZ_LIMITS)
+            };
+            refines(&with(before), &with(after))
+        };
+        let mut m = case.module.clone();
+        optimize(&mut m, &Opts { verify: true, validate: Some(&step), ..Opts::from_env() });
+    }
+}

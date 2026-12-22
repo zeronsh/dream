@@ -164,11 +164,20 @@ impl Memory<'_> {
             self.contained.push(list);
         }
         self.ranges = vec![(0, 0); self.f.blocks.len()];
+        let cyclic = cfg.rpo.iter().any(|b| cfg.preds[*b].iter().any(|p| cfg.order[*p] >= cfg.order[*b]));
         for &b in &cfg.rpo {
             let start = self.events.len() as u32;
+            if cyclic {
+                for k in 0..self.f.blocks[b].params.len() {
+                    self.redefined(self.f.blocks[b].params[k]);
+                }
+            }
             for k in 0..self.f.blocks[b].insts.len() {
                 let i = self.f.blocks[b].insts[k];
                 self.event(i);
+                if cyclic && self.f.insts[i].count > 0 && !crate::simplify::is_leaf(&self.f.insts[i].op) {
+                    self.redefined(self.f.insts[i].first);
+                }
             }
             if let Term::Invoke { callee, args, .. } | Term::TailCall(callee, args) = self.f.blocks[b].term {
                 self.call(callee, args);
@@ -200,6 +209,12 @@ impl Memory<'_> {
             }
         }
         id
+    }
+    fn redefined(&mut self, ptr: Value) {
+        if self.by_ptr.contains_key(&ptr) {
+            let row = self.row_of(|_, q| q.ptr == ptr);
+            self.events.push(Event::Effect(row, row));
+        }
     }
     fn empty_row(&mut self) -> u32 {
         self.row_of(|_, _| false)

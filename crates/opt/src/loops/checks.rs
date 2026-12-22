@@ -42,13 +42,13 @@ pub fn stays_exact(s: &mut Scev, l: LoopId, a: Value, b: Value, op: CkOp, trip: 
         return Safe::Always;
     }
     let (x, y) = (s.ext(a, signed), s.ext(b, signed));
+    let wide = |c: i64| if signed { c as i128 } else { c as u64 as i128 };
     let (base, c) = match (op.wrapping(), x.as_const(), y.as_const()) {
-        (BinOp::Add, _, Some(c)) => (x, c as i128),
-        (BinOp::Add, Some(c), _) => (y, c as i128),
-        (BinOp::Sub, _, Some(c)) => (x, -(c as i128)),
+        (BinOp::Add, _, Some(c)) => (x, wide(c)),
+        (BinOp::Add, Some(c), _) => (y, wide(c)),
+        (BinOp::Sub, _, Some(c)) => (x, -wide(c)),
         _ => return Safe::Unknown,
     };
-    let c = if !signed && op.wrapping() == BinOp::Add { c as i64 as u64 as i128 } else { c };
     let Some((a0, d)) = base.split_iter(l) else { return Safe::Unknown };
     let Some(d) = d.as_const() else { return Safe::Unknown };
     if d == 0 || !s.n.invariant(l, &a0) || c.unsigned_abs() > 1 << 32 {

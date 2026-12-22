@@ -1,0 +1,32 @@
+func @moving_pointer(v0: ptr, v1: i64) export {
+b0:
+  jump b1(v1)
+b1(v2: i64):
+  v3 = iconst.i64 1
+  v4 = sub v2, v3
+  v5 = addr v0 + v4 * 4 + 0
+  v6 = load.f32 v5 + 32 align 4
+  store v6, v5 + 0 align 4
+  v7 = iconst.i64 0
+  v8 = cmp.ne v4, v7
+  br v8, b1(v4), b2
+b2:
+  ret
+}
+
+func @fixed_pointer(v0: ptr, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  store v2, v0 + 0 align 8
+  jump b1(v2)
+b1(v3: i64):
+  v4 = load.i64 v0 + 0 align 8
+  v5 = add v4, v3
+  store v5, v0 + 0 align 8
+  v6 = iconst.i64 1
+  v7 = add v3, v6
+  v8 = cmp.slt v7, v1
+  br v8, b1(v7), b2
+b2:
+  ret v5
+}
