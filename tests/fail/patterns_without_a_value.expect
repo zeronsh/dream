@@ -1,0 +1,22 @@
+error[E0010]: a pattern takes a value apart, and here is none
+ --> tests/fail/patterns_without_a_value.dream:2:9
+  |
+2 |     let (a, b): (i64, i64)
+  |         ^^^^^^
+  = only a variable with a name of its own can get its value later: `let name: Type`
+
+error[E0010]: a pattern takes a value apart, and here is none
+ --> tests/fail/patterns_without_a_value.dream:7:9
+  |
+7 |     var Some(a)
+  |         ^^^^^^^
+  = only a variable with a name of its own can get its value later: `let name: Type`
+
+error[E0010]: a pattern takes a value apart, and here is none
+  --> tests/fail/patterns_without_a_value.dream:12:9
+   |
+12 |     let _: i64
+   |         ^
+   = only a variable with a name of its own can get its value later: `let name: Type`
+
+3 errors; `dream explain E0010` tells more

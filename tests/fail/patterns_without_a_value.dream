@@ -1,0 +1,22 @@
+fn pair() -> i64 {
+    let (a, b): (i64, i64)
+    a + b
+}
+
+fn some() -> i64 {
+    var Some(a)
+    a
+}
+
+fn nothing() -> i64 {
+    let _: i64
+    let later: i64
+    later = 4
+    later
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{pair()} {some()} {nothing()}")
+}

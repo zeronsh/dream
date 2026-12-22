@@ -957,6 +957,9 @@ impl Parser<'_> {
                             els = self.block()?;
                         }
                     }
+                } else if !ghost && !matches!(self.ast.pats[pat].kind, PatKind::Bind { sub: PatId::NONE, .. }) {
+                    let d = Diag::error("E0010", self.ast.pats[pat].span, "a pattern takes a value apart, and here is none");
+                    self.diags.push(d.note("only a variable with a name of its own can get its value later: `let name: Type`"));
                 }
                 StmtKind::Let { pat, mutable, ty, init, els, ghost }
             }
