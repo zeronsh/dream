@@ -44,6 +44,7 @@ pub fn write_f64(mut out: Vec<u8>, x: f64)
     }
     let (d, exponent) = shortest_decimal(y)
     var text: Vec<u8> = Vec.with_capacity(20)
+    defer text.free()
     write_u64(mut text, d)
     let n = text.len as i32
     let point = n + exponent
@@ -128,6 +129,7 @@ pub fn parse_number(mut h: Heap, t: [u8]) -> u64?
 {
     let Some(p) = parts(t) else { return special(t) }
     var exact: Vec<u8> = []
+    defer exact.free()
     for b in t[p.lead..p.end] {
         if b != b'.' && (b != b'0' || exact.len > 0) { exact.push(b) }
     }
@@ -181,6 +183,7 @@ pub fn finish(mut h: Heap, negative: bool, exact: [u8], exponent: i64) -> u64
     }
     if n <= 15 {
         var plain: Vec<u8> = Vec.with_capacity(32)
+        defer plain.free()
         write_f64(mut plain, x)
         if plain == h.text[from..] {
             h.text.truncate(from)

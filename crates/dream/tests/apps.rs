@@ -416,6 +416,33 @@ fn djq_answers_as_recorded() {
 }
 
 #[test]
+fn djq_reads_one_big_document_in_pieces() {
+    use std::io::Write;
+    let djq = scratch().join("djq-pieces");
+    dream(&["build", "--release", "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+    let mut text = String::from("[");
+    for i in 0..20_000 {
+        let tail = ["\\\\", "\\\"]", "{[", "", "\\\\\\\""][i % 5];
+        text.push_str(&format!("{{\"{}\":[{i},{{\"b\":\"{}{tail}\"}}]}},", "k".repeat(i % 37), "é]".repeat(i % 11)));
+    }
+    text.push_str("null]");
+    let text = text + "\n" + &text + "\n7\n";
+    for size in [text.len(), 65_536, 4_999] {
+        let mut ran = Command::new(&djq).args(["-c", "."]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut input = ran.stdin.take().unwrap();
+        let bytes = text.clone().into_bytes();
+        let writer = std::thread::spawn(move || {
+            for piece in bytes.chunks(size) {
+                input.write_all(piece).unwrap();
+            }
+        });
+        let out = ran.wait_with_output().unwrap();
+        writer.join().unwrap();
+        assert!(out.status.success() && out.stdout == text.as_bytes(), "pieces of {size}: {} bytes of {}", out.stdout.len(), text.len());
+    }
+}
+
+#[test]
 fn ddu_answers_as_recorded() {
     answers_as_recorded("ddu");
 }

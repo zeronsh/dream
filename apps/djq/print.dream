@@ -332,6 +332,7 @@ pub fn write(mut out: Vec<u8>, h: Heap, v: u64, f: Format, depth: u32)
     piece(mut out, f, 6, b"\{")
     if f.sorted {
         let order = h.order_of_keys(v)
+        defer order.free()
         for i in 0..n { write_field(mut out, h, v, order[i] as usize, i, f, depth) }
     } else {
         for i in 0..n { write_field(mut out, h, v, i, i, f, depth) }

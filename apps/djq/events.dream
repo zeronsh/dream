@@ -11,12 +11,14 @@ enum Mark {
 
 enum Key {
     Place(usize)
-    Name(Vec<u8>)
+    Name(usize)
     Unnamed
 }
 
 pub struct Events {
     path: Vec<Key> = []
+    names: Vec<u8> = []
+    kept: Vec<u64> = []
     last: Mark = Nothing
     next: u64 = 0xfffa_0000_0000_0003
     queue: Vec<u64> = []
@@ -77,19 +79,52 @@ const DEEPEST: usize = 10000
 impl Events {
     pub fn is_open(self) -> bool { !self.path.is_empty }
 
-    pub fn path_value(self, mut h: Heap) -> u64
+    pub fn path_value(mut self, mut h: Heap) -> u64
         needs Alloc
     {
         var out = h.new_array(self.path.len)
+        var end = self.names.len
+        for i in 0..self.path.len {
+            if self.path[self.path.len - 1 - i] is Name(from) {
+                let name = h.new_text(self.names[from..end])
+                end = from
+                self.kept.push(name)
+            }
+        }
         for k in self.path {
             let v = match k {
                 Place(i) => count(i)
-                Name(text) => h.new_text(text)
+                Name(_) => self.kept.pop() else { NULL }
                 Unnamed => NULL
             }
             out = h.push(out, v)
         }
         out
+    }
+
+    fn pop(mut self) -> Key? {
+        let key = self.path.pop()
+        if key is Some(Name(from)) { self.names.truncate(from) }
+        key
+    }
+
+    pub fn clear(mut self) {
+        self.path.clear()
+        self.names.clear()
+        self.queue.clear()
+        self.sent = 0
+        self.last = Nothing
+        self.next = ABSENT
+    }
+
+    pub fn free(move self)
+        needs Alloc
+    {
+        let Events { path, names, kept, queue, .. } = move self
+        path.free()
+        names.free()
+        kept.free()
+        queue.free()
     }
 
     fn send(mut self, mut h: Heap, v: u64)
@@ -150,7 +185,8 @@ impl Events {
                 if self.next == ABSENT { fail KeyBeforeColon }
                 if !is_text(self.next) { fail KeyMustBeText }
                 self.path.pop()
-                self.path.push(Name(h.bytes(self.next).to_vec()))
+                self.path.push(Name(self.names.len))
+                self.names.extend(h.bytes(self.next))
                 self.next = ABSENT
                 self.last = Colon
             }
@@ -158,7 +194,7 @@ impl Events {
                 if self.path.is_empty || !(self.last is Value) { fail ValueBeforeComma }
                 if self.path.last() is Some(Unnamed) { fail KeyValuePairs }
                 if self.next != ABSENT { self.send(mut h, self.next) }
-                let key = self.path.pop()
+                let key = self.pop()
                 self.path.push(if key is Some(Place(i)) { Place(i + 1) } else { Unnamed })
                 self.last = Comma
             }
@@ -185,12 +221,12 @@ impl Events {
         needs Alloc
     {
         if is_empty {
-            self.path.pop()
+            self.pop()
             self.send(mut h, if b == b']' { h.new_array(0) } else { h.new_object(0) })
         } else {
             if self.next != ABSENT { self.send(mut h, self.next) }
             self.send(mut h, ABSENT)
-            self.path.pop()
+            self.pop()
         }
         self.last = Value
     }

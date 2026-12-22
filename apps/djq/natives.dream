@@ -10,8 +10,9 @@ use std.str.{find_byte, find_bytes}
 use strict.{Strict, push_code}
 use times.{broken_time, clock_time, format_time, parse_time}
 use value.{
-    CANONICAL_NAN, FALSE, Heap, NULL, Raised, TRUE, boolean, count, hash_bytes, is_array,
-    is_container, is_number, is_object, is_plain, is_text, kind_name, number, shared, truthy
+    start_of_text, CANONICAL_NAN, FALSE, Heap, NULL, Raised, TRUE, boolean, count, hash_bytes,
+    is_array, is_container, is_number, is_object, is_plain, is_text, kind_name, number, shared,
+    truthy
 }
 
 @derive(Eq)
@@ -164,6 +165,12 @@ pub const NATIVES: [(str, u32, Native)] = [
     ("_item", 1, Item)
 ]
 
+@inline
+pub fn only_looks(f: Native) -> bool {
+    f is Length | Utf8Length | Not | Kind | ToJson | Has | Contains | StartsWith | EndsWith | Join |
+        Places | TextPlaces | Index | LastIndex | Search | Keys | KeysUnsorted
+}
+
 pub fn native_of(name: str, count: u32) -> Native? {
     for n in NATIVES {
         if n.1 == count && n.0 == name { return Some(n.2) }
@@ -180,14 +187,22 @@ pub fn native_of(name: str, count: u32) -> Native? {
 fn fault(mut h: Heap, v: u64, message: str) -> Raised
     needs Alloc
 {
-    let text: String = "{shown(h, v)} {message}"
+    let value = shown(h, v)
+    defer value.free()
+    let text: String = "{value} {message}"
+    defer text.free()
     wrong(mut h, text)
 }
 
 fn fault2(mut h: Heap, a: u64, b: u64, message: str) -> Raised
     needs Alloc
 {
-    let text: String = "{shown(h, a)} and {shown(h, b)} {message}"
+    let first = shown(h, a)
+    defer first.free()
+    let second = shown(h, b)
+    defer second.free()
+    let text: String = "{first} and {second} {message}"
+    defer text.free()
     wrong(mut h, text)
 }
 
@@ -201,6 +216,7 @@ pub fn to_json(mut h: Heap, v: u64) -> u64
     needs Alloc
 {
     var out: Vec<u8> = []
+    defer out.free()
     write(mut out, h, v, COMPACT, 0)
     h.new_text(out)
 }
@@ -211,21 +227,26 @@ pub fn from_json(mut h: Heap, v: u64) -> u64
 {
     if !is_text(v) { fail fault(mut h, v, "only strings can be parsed") }
     let text: Vec<u8> = h.bytes(v).to_vec()
+    defer text.free()
     var p = Strict {}
-    var message: String = ""
-    match p.next(mut h, text, true) {
+    defer p.free()
+    let first = p.next(mut h, text, true)
+    let message: String = match move first {
         Got(x) => {
-            match p.next(mut h, text, true) {
+            let second = p.next(mut h, text, true)
+            match move second {
                 End | More => return x
-                Got(_) => message = "Unexpected extra JSON values".to_string()
-                Bad(m) => message = m.clone()
+                Got(_) => "Unexpected extra JSON values"
+                Bad(m) => m
             }
         }
-        End | More => message = "Expected JSON value".to_string()
-        Bad(m) => message = m.clone()
+        End | More => "Expected JSON value"
+        Bad(m) => m
     }
+    defer message.free()
     let end = text.find(0) else { text.len }
     let shown: String = "{message} (while parsing '{str.from_utf8(text[..end]) else { "" }}')"
+    defer shown.free()
     fail wrong(mut h, shown)
 }
 
@@ -249,15 +270,18 @@ pub fn keys(mut h: Heap, v: u64, sorted: bool) -> u64
 {
     if is_array(v) {
         var out: Vec<u64> = Vec.with_capacity(h.len(v))
+        defer out.free()
         for i in 0..h.len(v) { out.push(count(i)) }
         return h.array_of(out)
     }
     if !is_object(v) { fail fault(mut h, v, "has no keys") }
     if sorted {
         let names = h.sorted_keys(v)
+        defer names.free()
         return h.array_of(names)
     }
     var names: Vec<u64> = Vec.with_capacity(h.len(v))
+    defer names.free()
     for i in 0..h.len(v) { names.push(h.key(v, i)) }
     h.array_of(names)
 }
@@ -285,8 +309,10 @@ fn to_entries(mut h: Heap, v: u64) -> u64
 pub fn iterate(mut h: Heap, v: u64) -> Raised
     needs Alloc
 {
-    let text: String =
-        "Cannot iterate over {if v == NULL { "null (null)".to_string() } else { shown(h, v) }}"
+    let value: String = if v == NULL { "null (null)" } else { shown(h, v) }
+    defer value.free()
+    let text: String = "Cannot iterate over {value}"
+    defer text.free()
     wrong(mut h, text)
 }
 
@@ -440,17 +466,138 @@ struct Ranked {
     at: u32
 }
 
+struct Distinct {
+    ids: Vec<u32> = []
+    firsts: Vec<u32> = []
+    hashes: Vec<u32> = []
+    table: Vec<u32> = []
+}
+
+const FREE: u32 = 0xffff_ffff
+const SAMPLE: usize = 1000
+
+impl Distinct {
+    fn grow(mut self)
+        needs Alloc
+    {
+        let size = max(self.table.len * 4, 1024)
+        self.table.clear()
+        self.table.resize(size, FREE)
+        for id in 0..self.hashes.len {
+            var at = self.hashes[id] as usize & size - 1
+            while self.table[at] != FREE { at = at + 1 & size - 1 }
+            self.table[at] = id as u32
+        }
+    }
+
+    fn of(h: Heap, items: [u64]) -> Distinct?
+        needs Alloc
+    {
+        var d = Distinct {}
+        d.ids.reserve(items.len)
+        d.grow()
+        for i in 0..items.len {
+            if i == SAMPLE && d.firsts.len > SAMPLE / 4 * 3 {
+                d.free()
+                return None
+            }
+            let t = h.bytes(items[i])
+            let hash = hash_bytes(t)
+            let mask = d.table.len - 1
+            var at = hash as usize & mask
+            loop {
+                let id = d.table[at]
+                if id == FREE {
+                    d.table[at] = d.firsts.len as u32
+                    d.ids.push(d.firsts.len as u32)
+                    d.firsts.push(i as u32)
+                    d.hashes.push(hash)
+                    if d.firsts.len * 2 > d.table.len { d.grow() }
+                    break
+                }
+                if d.hashes[id as usize] == hash &&
+                    h.bytes(items[d.firsts[id as usize] as usize]) == t
+                {
+                    d.ids.push(id)
+                    break
+                }
+                at = at + 1 & mask
+            }
+        }
+        Some(move d)
+    }
+
+    fn free(move self)
+        needs Alloc
+    {
+        let Distinct { ids, firsts, hashes, table } = move self
+        ids.free()
+        firsts.free()
+        hashes.free()
+        table.free()
+    }
+
+    fn order(self, h: Heap, items: [u64], shared: usize) -> Vec<u32>
+        needs Alloc
+    {
+        var order: Vec<Ranked> = Vec.with_capacity(self.firsts.len)
+        defer order.free()
+        for id in 0..self.firsts.len {
+            order.push(Ranked {
+                order: start_of_text(h.bytes(items[self.firsts[id] as usize]), shared),
+                at: id as u32
+            })
+        }
+        order.sort_unstable_by(|a, b| {
+            if a.order != b.order { return a.order.cmp(b.order) }
+            h.bytes(items[self.firsts[a.at as usize] as usize])
+                .cmp(h.bytes(items[self.firsts[b.at as usize] as usize]))
+        })
+        var places: Vec<u32> = []
+        defer places.free()
+        places.resize(self.firsts.len, 0)
+        for id in self.ids { places[id as usize] += 1 }
+        var from = 0u32
+        for r in order {
+            let n = places[r.at as usize]
+            places[r.at as usize] = from
+            from += n
+        }
+        var sorted: Vec<u32> = []
+        sorted.resize(items.len, 0)
+        for i in 0..self.ids.len {
+            let id = self.ids[i] as usize
+            sorted[places[id] as usize] = i as u32
+            places[id] += 1
+        }
+        sorted
+    }
+}
+
 fn sorted(mut h: Heap, v: u64, keys: u64, message: str) -> Vec<u32>
     needs Alloc
     fails Raised
 {
     var order: Vec<Ranked> = Vec.with_capacity(h.len(v))
+    defer order.free()
     var is_deep = false
     let items = h.items(keys)
     var is_told = true
+    let shared = h.shared_start(items)
+    if shared is Some(n) && items.len > SAMPLE && Distinct.of(h, items) is Some(d) {
+        let order = d.order(h, items, n)
+        d.free()
+        return move order
+    }
     for i in 0..items.len {
-        order.push(Ranked { order: h.order(items[i], 0), at: i as u32 })
-        is_told = is_told && h.is_told(items[i])
+        if shared is Some(n) {
+            let t = h.bytes(items[i])
+            order.push(Ranked { order: start_of_text(t, n), at: i as u32 })
+            is_told = is_told && t.len - n < 8
+        } else {
+            order.push(Ranked { order: h.order(items[i], 0), at: i as u32 })
+            is_told = is_told && h.is_told(items[i])
+        }
     }
     if is_told {
         order.sort_unstable_by(|a, b| if a.order != b.order {
@@ -510,6 +657,7 @@ fn sort_by(mut h: Heap, f: Native, v: u64, keys: u64, raw: u64) -> u64
         return h.item(v, best)
     }
     let order = sorted(mut h, v, keys, DEEP_ORDER)?
+    defer order.free()
     if f is SortBy {
         let out = h.new_array(n)
         for i in order { h.push(out, h.item(v, i as usize)) }
@@ -550,6 +698,7 @@ fn explode(mut h: Heap, v: u64) -> u64
 {
     if !is_text(v) { fail wrong(mut h, "explode input must be a string") }
     var codes: Vec<u64> = []
+    defer codes.free()
     let t = h.bytes(v)
     var i = 0usize
     while i < t.len {
@@ -577,6 +726,7 @@ fn implode(mut h: Heap, v: u64) -> u64
 {
     if !is_array(v) { fail wrong(mut h, "implode input must be an array") }
     var out: Vec<u8> = []
+    defer out.free()
     for i in 0..h.len(v) {
         let x = h.items(v)[i]
         if !is_number(x) || h.to_f64(x) != h.to_f64(x) {
@@ -662,10 +812,31 @@ fn transpose(mut h: Heap, v: u64) -> u64
     out
 }
 
+fn places_of_byte(t: [u8], b: u8) -> Vec<usize>
+    needs Alloc
+{
+    var places: Vec<usize> = []
+    var i = 0usize
+    while t.len - i >= 32 {
+        let v: Simd<u8, 32> = Simd.load(t[i..i + 32])
+        var found = v.lanes_eq(Simd.splat(b)).mask()
+        while found != 0 {
+            places.push(i + found.trailing_zeros() as usize)
+            found &= found - 1
+        }
+        i += 32
+    }
+    for k in i..t.len {
+        if t[k] == b { places.push(k) }
+    }
+    places
+}
+
 pub fn split(mut h: Heap, v: u64, by: u64) -> u64
     needs Alloc
 {
     var parts: Vec<u64> = []
+    defer parts.free()
     let n = h.text_len(v)
     let m = h.text_len(by)
     if n == 0 { return h.new_array(0) }
@@ -679,13 +850,18 @@ pub fn split(mut h: Heap, v: u64, by: u64) -> u64
         }
         return h.array_of(parts)
     }
-    loop {
-        let rest = h.bytes(v)[at..]
-        let found = if m == 1 {
-            find_byte(rest, h.bytes(by)[0])
-        } else {
-            find_bytes(rest, h.bytes(by))
+    if m == 1 {
+        let ends = places_of_byte(h.bytes(v), h.bytes(by)[0])
+        defer ends.free()
+        for end in ends {
+            parts.push(h.part_of(v, at, end))
+            at = end + 1
         }
+        parts.push(h.part_of(v, at, n))
+        return h.array_of(parts)
+    }
+    loop {
+        let found = find_bytes(h.bytes(v)[at..], h.bytes(by))
         let to = if found is Some(i) { at + i } else { n }
         parts.push(h.part_of(v, at, to))
         if found is None { break }
@@ -702,6 +878,7 @@ fn join(mut h: Heap, v: u64, by: u64) -> u64
     let n = h.len(v)
     if n == 0 { return h.new_text([]) }
     var out: Vec<u8> = []
+    defer out.free()
     for i in 0..n {
         if i > 0 {
             if is_text(by) {
@@ -728,6 +905,7 @@ fn text_places(mut h: Heap, v: u64, part: u64) -> u64
     needs Alloc
 {
     var out: Vec<u64> = []
+    defer out.free()
     let (t, p) = (h.bytes(v), h.bytes(part))
     if p.len == 0 { return h.new_array(0) }
     var at = 0usize
@@ -864,6 +1042,7 @@ pub fn native1(mut h: Heap, f: Native, a: u64) -> u64
             if is_number(a) { return a }
             if is_text(a) {
                 let t: Vec<u8> = h.bytes(a).to_vec()
+                defer t.free()
                 if parse_number(mut h, t) is Some(v) { return v }
             }
             fail fault(mut h, a, "cannot be parsed as a number")
@@ -921,7 +1100,9 @@ pub fn native1(mut h: Heap, f: Native, a: u64) -> u64
         True => TRUE
         Stream => {
             var path: Vec<u64> = []
+            defer path.free()
             var out: Vec<u64> = []
+            defer out.free()
             stream(mut h, a, mut path, mut out)
             h.array_of(out)
         }
@@ -953,6 +1134,7 @@ pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
             }
             if a == NULL { return FALSE }
             let message: String = "Cannot check whether {kind_name(a)} has a {kind_name(b)} key"
+            defer message.free()
             fail wrong(mut h, message)
         }
         Contains => {
@@ -1009,6 +1191,7 @@ pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
             let sign = h.compare(b, count(0), 0) else { Equal }
             if sign is Less { fail wrong(mut h, "flatten depth must not be negative") }
             var out: Vec<u64> = []
+            defer out.free()
             flatten(mut h, a, b, mut out)?
             h.array_of(out)
         }
@@ -1019,8 +1202,10 @@ pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
         Format => {
             if !is_text(b) { fail fault(mut h, b, "is not a valid format") }
             let name: String = (str.from_utf8(h.bytes(b)) else { "" }).to_string()
+            defer name.free()
             let format = format_name(name) else {
                 let message: String = "{name} is not a valid format"
+                defer message.free()
                 fail wrong(mut h, message)
             }
             apply_format(mut h, format, a)?

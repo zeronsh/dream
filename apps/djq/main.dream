@@ -425,6 +425,8 @@ fn execute(
                     host.flush()
                     if host.settings.sequence {
                         Err.println("jq: ignoring parse error: {e.message}")
+                        e.free()
+                        if !host.settings.slurp && !host.has_events() { h.reset() }
                         continue
                     }
                     Err.println("jq: parse error: {e.message}")
@@ -468,6 +470,7 @@ fn record(mut h: Heap, mut machine: Machine, mut host: Host, v: u64) -> i32
             } else {
                 "{host.place()}:{line}"
             }
+            defer place.free()
             if is_text(e) {
                 Err.println("jq: error (at {place}): {until_nul(h.bytes(e))}")
             } else {

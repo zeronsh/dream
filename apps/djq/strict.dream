@@ -100,6 +100,15 @@ impl Wrong {
 pub fn is_blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\t' || b == b'\r' }
 
 impl Strict {
+    pub fn free(move self)
+        needs Alloc
+    {
+        let Strict { token, stack, events, .. } = move self
+        token.free()
+        stack.free()
+        events.free()
+    }
+
     pub fn is_clean(self) -> bool {
         self.stack.is_empty &&
             self.next == ABSENT &&
@@ -195,6 +204,7 @@ impl Strict {
     {
         if self.token.is_empty { return }
         let t = take(mut self.token)
+        defer t.free()
         let v = match t[0] {
             b't' => literal(t, b"true", TRUE)?
             b'f' => literal(t, b"false", FALSE)?
@@ -265,9 +275,10 @@ impl Strict {
             Inside => {
                 if b == b'"' {
                     self.state = Normal
-                    let t = take(mut self.token)
                     let from = h.text.len
-                    decode_text(t, mut h.text)?
+                    let is_good = try decode_text(self.token, mut h.text)
+                    self.token.clear()
+                    is_good?
                     let v = h.text_value(from)
                     self.value(v)?
                     return self.done(mut h)
@@ -324,7 +335,7 @@ impl Strict {
         self.opened = 0
         self.stack.clear()
         self.next = ABSENT
-        self.events = Events {}
+        self.events.clear()
         self.after_blank = true
     }
 

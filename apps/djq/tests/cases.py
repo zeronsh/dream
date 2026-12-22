@@ -401,8 +401,55 @@ MODULES = [
     "get_search_list",
 ]
 
+MANY = '[range(3000) | {k: "p/\\(. * 7 % 41)", l: "item number \\(. * 13 % 1201)", n: (. * 37 % 97 / 4), i: .}]'
+STATES = [
+    "\"12\\n\", \"7 \\n x\", \"2000\" | strptime(\"%Y\")",
+    "reduce range(3000) as $i ([]; length as $n | .[$n] = $n + (.[$n - 1] // 0)) | length, last",
+    "reduce range(3000) as $i ([]; if length > 100 then .[1:] else . end | . + [$i]) | length, .[0], last",
+    'reduce range(3000) as $i ({}; length as $n | .["k\\($i % 700)"] += $n) | length, add',
+    'reduce range(3000) as $i ({}; . as $old | .a += [$i] | if has("b") then .b = ($old.a | length) else .b = 0 end) | .b, (.a | length)',
+    "reduce range(2000) as $i ([[]]; . as [$x] | .[0] += [$x | length]) | .[0] | length, last, add",
+    "reduce range(2000) as $i ([]; index($i - 1) as $at | type as $t | . + [[$at, $t]]) | length, last, .[1000]",
+    "[foreach range(2000) as $i ([]; . + [$i]; if length % 500 == 0 then . else empty end)] | map(length, last)",
+    "reduce range(2000) as $i ([]; keys as $k | . + [$k | length]) | . as $a | (. + [1] | length), ($a | length)",
+    "reduce range(500) as $i ([]; tojson as $t | . + [$t | length]) | last",
+    "reduce range(30000) as $i ([]; [range($i % 90)]) | length",
+]
+LARGE = [
+    "group_by(.k) | map([.[0].k, length, .[0].i, .[-1].i])",
+    "map(.k) | unique",
+    "map(.l) | unique | length, .[0:3], .[-2:]",
+    "sort_by(.l) | map(.i) | .[0:9], .[-9:], .[1500:1510]",
+    "map(.l) | sort | .[0:4]",
+    "map(.l + .k) | sort | .[0:3], .[2000:2003]",
+    "unique_by(.n) | map(.i)",
+    "sort_by(.n, .k) | map(.i) | .[0:20]",
+    "sort_by(-.n) | map(.i) | .[0:20]",
+    "map(.k), map(.k[0:4]) | group_by(.) | map(length)",
+    "map(if .i % 2 == 0 then .k else .n end) | sort | .[0:3], .[-3:]",
+    'map("") | unique, length',
+    "map(if .i < 1000 then .k else .l end) | unique | length",
+    "map([.k, .n]) | sort | .[0:3]",
+    "map({(.l): .i}) | add | length",
+    'map(.k) | join(",") | split(",") | length, .[2999]',
+    'map(.l) | join(" é ") | split("é") | length, .[7]',
+    'map(.k) | index("p/40")',
+    "map(.k) | add | length, .[100:120], .[-5:]",
+    'map(.l) | add + "é" + (map(.k) | add) | .[41000:41010], length',
+    'reduce .[] as $x ({}; .[$x.k] += $x.i) | length, .["p/3"]',
+    "map(select(.i % 3 == 0)) | map_values(select(.i % 2 == 0)) | length",
+    ".[].i |= empty | .[0:2]",
+    "tojson | length, (fromjson | length)",
+    'tojson | [scan("p/4[0-9]*")] | length',
+    "[limit(3; .[] | select(.i > 2500))]",
+]
+
 
 def fixed_cases():
+    for program in STATES:
+        yield ["-nc", program], "b.ndjson", 0
+    for program in LARGE:
+        yield ["-nc", MANY + " | " + program], "b.ndjson", 1
     yield from fixed(random.Random(1))
     for program in MODULES:
         yield ["-nc", "-L", "m", program], "b.ndjson", 0

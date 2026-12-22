@@ -13,13 +13,18 @@ pub fn wrong(mut h: Heap, message: str) -> Raised
 pub fn shown(h: Heap, v: u64) -> String
     needs Alloc
 {
-    "{kind_name(v)} ({shortened(h, v)})"
+    let value = shortened(h, v)
+    defer value.free()
+    "{kind_name(v)} ({value})"
 }
 
 fn no_index(mut h: Heap, v: u64, key: u64) -> Raised
     needs Alloc
 {
-    let message: String = "Cannot index {kind_name(v)} with {shown(h, key)}"
+    let key = shown(h, key)
+    defer key.free()
+    let message: String = "Cannot index {kind_name(v)} with {key}"
+    defer message.free()
     wrong(mut h, message)
 }
 
@@ -293,10 +298,12 @@ pub fn delete_paths(mut h: Heap, v: u64, paths: u64) -> u64
 {
     if !is_array(paths) { fail wrong(mut h, "Paths must be specified as an array") }
     var order: Vec<u64> = h.items(paths).to_vec()
+    defer order.free()
     order.sort_by(|a, b| h.compare(a, b, 0) else { Equal })
     for p in order {
         if !is_array(p) {
             let message: String = "Path must be specified as array, not {kind_name(p)}"
+            defer message.free()
             fail wrong(mut h, message)
         }
     }
@@ -329,6 +336,7 @@ fn delete_sorted(mut h: Heap, v: u64, paths: [u64], depth: usize) -> u64
 {
     var out = v
     var keys: Vec<u64> = []
+    defer keys.free()
     var i = 0usize
     while i < paths.len {
         let key = h.items(paths[i])[depth]
@@ -358,6 +366,7 @@ pub fn delete_keys(mut h: Heap, v: u64, keys: [u64]) -> u64
         for key in keys {
             if !is_text(key) {
                 let message: String = "Cannot delete {kind_name(key)} field of object"
+                defer message.free()
                 fail wrong(mut h, message)
             }
             if h.find(out, key) is Some(i) { out = h.remove_at(out, i) }
@@ -366,10 +375,12 @@ pub fn delete_keys(mut h: Heap, v: u64, keys: [u64]) -> u64
     }
     if !is_array(v) {
         let message: String = "Cannot delete fields from {kind_name(v)}"
+        defer message.free()
         fail wrong(mut h, message)
     }
     let n = h.len(v)
     var drops: Vec<bool> = [false; n]
+    defer drops.free()
     for key in keys {
         if is_number(key) {
             if array_index(n, h.to_f64(key)) is Some(i) { drops[i] = true }
@@ -381,6 +392,7 @@ pub fn delete_keys(mut h: Heap, v: u64, keys: [u64]) -> u64
             drops[b.from..b.to].fill(true)
         } else {
             let message: String = "Cannot delete {kind_name(key)} element of array"
+            defer message.free()
             fail wrong(mut h, message)
         }
     }

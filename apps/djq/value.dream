@@ -111,6 +111,12 @@ fn rank(v: u64) -> u32 {
     }
 }
 
+pub fn start_of_text(t: [u8], from: usize) -> u64 {
+    var x = 0u64
+    for i in from..from + 7 { x = x << 8 | (if i < t.len { t[i] as u64 } else { 0 }) }
+    x << 8 | min(t.len - from, 8) as u64
+}
+
 pub fn hash_bytes(b: [u8]) -> u32 {
     var h = b.len as u64 *% 0x9e37_79b9_7f4a_7c15
     var i = 0usize
@@ -171,6 +177,12 @@ impl Heap {
         self.wants_room = false
     }
 
+    @inline
+    pub fn all_is_needed(mut self) {
+        self.limit = (1 << 19) + self.words.len * 4
+        self.text_limit = (1 << 22) + self.text.len * 2
+        self.wants_room = false
+    }
     @inline
     pub fn is_full(self) -> bool {
         self.words.len > self.limit || self.text.len > self.text_limit || self.wants_room
@@ -601,6 +613,23 @@ impl Heap {
         order
     }
 
+    pub fn shared_start(self, items: [u64]) -> usize? {
+        if items.is_empty || !is_text(items[0]) { return None }
+        let first = self.bytes(items[0])
+        var n = first.len
+        for v in items {
+            if !is_text(v) { return None }
+            let t = self.bytes(v)
+            n = min(n, t.len)
+            if t[..n] != first[..n] {
+                var i = 0usize
+                while i < n && t[i] == first[i] { i += 1 }
+                n = i
+            }
+        }
+        Some(n)
+    }
+
     fn payload(self, v: u64, depth: u32) -> u64 {
         match rank(v) {
             3 => {
@@ -667,7 +696,10 @@ impl Heap {
                 self.len(a).cmp(self.len(b))
             }
             _ => {
-                let (ka, kb) = (self.order_of_keys(a), self.order_of_keys(b))
+                let ka = self.order_of_keys(a)
+                defer ka.free()
+                let kb = self.order_of_keys(b)
+                defer kb.free()
                 let n = min(ka.len, kb.len)
                 for i in 0..n {
                     let c = self.bytes(self.key(a, ka[i] as usize))

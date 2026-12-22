@@ -3,8 +3,8 @@ use compile.{INPUT, INPUT_PATH, PARAMS, SIZE}
 use formats.{Format, apply_format}
 use host.Host
 use natives.{
-    difference, iterate, native1, native2, native3, native4, part, product, quotient, remainder,
-    sum, to_json
+    only_looks, difference, iterate, native1, native2, native3, native4, part, product, quotient,
+    remainder, sum, to_json
 }
 use number.negate
 use paths.{
@@ -240,8 +240,13 @@ impl Machine {
         fails Raised
     {
         if !is_identical(h.item(path, 2), of) {
+            let wanted = shortened(h, key)
+            defer wanted.free()
+            let value = shortened(h, of)
+            defer value.free()
             let message: String =
-                "Invalid path expression near attempt to access element {shortened(h, key)} of {shortened(h, of)}"
+                "Invalid path expression near attempt to access element {wanted} of {value}"
+            defer message.free()
             fail wrong(mut h, message)
         }
         shared(h.array_of([path, key, ABSENT]))
@@ -251,6 +256,7 @@ impl Machine {
         needs Alloc
     {
         var keys: Vec<u64> = []
+        defer keys.free()
         var at = path
         loop {
             let above = h.item(at, 0)
@@ -269,6 +275,7 @@ impl Machine {
         if format & LITERAL != 0 {
             let message: String =
                 "{self.code.words[(format & ~LITERAL) as usize]} is not a valid format"
+            defer message.free()
             fail wrong(mut h, message)
         }
         apply_format(mut h, format_at(format), v)?
@@ -331,8 +338,10 @@ impl Machine {
         fails Raised
     {
         if !is_identical(h.item(path, 2), v) {
-            let message: String =
-                "Invalid path expression near attempt to iterate through {shortened(h, v)}"
+            let value = shortened(h, v)
+            defer value.free()
+            let message: String = "Invalid path expression near attempt to iterate through {value}"
+            defer message.free()
             fail wrong(mut h, message)
         }
     }
@@ -503,8 +512,10 @@ impl Machine {
                 }
                 Path { to, path, v } => {
                     if !is_identical(h.item(self.get(path), 2), self.get(v)) {
-                        let message: String =
-                            "Invalid path expression with result {shortened(h, self.get(v))}"
+                        let value = shortened(h, self.get(v))
+                        defer value.free()
+                        let message: String = "Invalid path expression with result {value}"
+                        defer message.free()
                         fail wrong(mut h, message)
                     }
                     self.set(to, self.path_list(mut h, self.get(path)))
@@ -536,7 +547,10 @@ impl Machine {
                 Negate { to, a, is_exact } => {
                     let v = self.get(a)
                     if !is_number(v) {
-                        let message: String = "{shown(h, v)} cannot be negated"
+                        let value = shown(h, v)
+                        defer value.free()
+                        let message: String = "{value} cannot be negated"
+                        defer message.free()
                         fail wrong(mut h, message)
                     }
                     self.set(to, if is_exact || h.to_f64(v) != 0.0 {
@@ -572,7 +586,10 @@ impl Machine {
                         )
                         let key = self.get(k)
                         if !is_text(key) {
-                            let message: String = "Cannot use {shown(h, key)} as object key"
+                            let value = shown(h, key)
+                            defer value.free()
+                            let message: String = "Cannot use {value} as object key"
+                            defer message.free()
                             fail wrong(mut h, message)
                         }
                         let v = self.give(x)
@@ -582,7 +599,10 @@ impl Machine {
                 }
                 KeyText(k) => {
                     if !is_text(self.get(k)) {
-                        let message: String = "Cannot use {shown(h, self.get(k))} as object key"
+                        let value = shown(h, self.get(k))
+                        defer value.free()
+                        let message: String = "Cannot use {value} as object key"
+                        defer message.free()
                         fail wrong(mut h, message)
                     }
                 }
@@ -591,12 +611,12 @@ impl Machine {
                 Format { to, a, format } =>
                     self.set(to, self.formatted(mut h, self.get(a), format)?)
                 Call { to, f, a } => {
-                    let x = self.give(a)
+                    let x = if only_looks(f) { self.get(a) } else { self.give(a) }
                     self.set(to, native1(mut h, f, x)?)
                 }
                 Call2 { to, f, a, b } => {
-                    let y = self.give(b)
-                    let x = self.give(a)
+                    let y = if only_looks(f) { self.get(b) } else { self.give(b) }
+                    let x = if only_looks(f) { self.get(a) } else { self.give(a) }
                     self.set(to, native2(mut h, f, x, y)?)
                 }
                 Call3 { to, f, a, b, c } => {
@@ -624,7 +644,10 @@ impl Machine {
                         Halt => return Halted(0)
                         HaltWith => {
                             if !is_number(x) {
-                                let message: String = "{shown(h, v)} halt_error/1: number required"
+                                let value = shown(h, v)
+                                defer value.free()
+                                let message: String = "{value} halt_error/1: number required"
+                                defer message.free()
                                 fail wrong(mut h, message)
                             }
                             host.halt_text(h, v)
@@ -641,7 +664,7 @@ impl Machine {
                     }
                 }
                 InputNext(to) => {
-                    let next = host.next(mut h, true) catch { e => fail wrong(mut h, e.message) }
+                    let next = host.next_inside(mut h)?
                     if next is Some(v) {
                         self.fork(pc, Plain)
                         self.set(to, v)
@@ -735,6 +758,7 @@ impl Machine {
                 Compact(of) => h.compact(self.get(of))
                 Delete { to, of, first, count } => {
                     var keys: Vec<u64> = []
+                    defer keys.free()
                     let v = self.give(of)
                     var at = shared(v)
                     for k in first..first + count {
@@ -752,6 +776,7 @@ impl Machine {
                 Enter { is_tail, unit, hops, input, input_path, first, count, .. } => {
                     if h.is_full() { self.collect(mut h, mut host) }
                     var args: Vec<u64> = Vec.with_capacity(3 * count as usize)
+                    defer args.free()
                     for i in 0..count {
                         let (code, env) = match self.code.args[(first + 2 * i) as usize] {
                             Closure { unit, hops } => (unit as u64, self.env(hops) as u64)

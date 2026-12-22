@@ -1,4 +1,5 @@
 use paths.wrong
+use std.mem.replace
 use value.{Heap, Raised, count, is_array, is_number, is_text, number}
 
 const DAYS: [str] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -174,21 +175,41 @@ impl Rule {
     }
 }
 
+fn rename(mut name: String, move to: String)
+    needs Alloc
+{
+    let old = replace(mut name, move to)
+    old.free()
+}
+
 impl Zone {
     fn read_rules(mut self, text: [u8])
         needs Alloc
     {
         var p = Letters { text: text.to_vec() }
-        self.name = p.name()
+        defer p.text.free()
+        rename(mut self.name, p.name())
         self.offset = -p.time()
         if p.at >= p.text.len { return }
-        self.summer = p.name()
+        rename(mut self.summer, p.name())
         self.summer_offset = self.offset + 3600
         if p.at < p.text.len && !p.is(b',') { self.summer_offset = -p.time() }
         self.from = Some(Rule { month: 3, week: 2, day: 0, kind: b'M', time: 7200 })
         self.until = Some(Rule { month: 11, week: 1, day: 0, kind: b'M', time: 7200 })
         if p.take(b',') { self.from = Some(p.rule()) }
         if p.take(b',') { self.until = Some(p.rule()) }
+    }
+
+    fn free(move self)
+        needs Alloc
+    {
+        var Zone { times, kinds, types, name, summer, .. } = move self
+        times.free()
+        kinds.free()
+        while types.pop() is Some((_, name)) { name.free() }
+        types.free()
+        name.free()
+        summer.free()
     }
 
     fn at(self, seconds: i64) -> (i64, str) {
@@ -265,7 +286,7 @@ fn read_zone(t: [u8]) -> Zone?
     }
     if z.types.len > 0 {
         let last = if z.kinds.last() is Some(k) { k } else { 0 }
-        z.name = z.types[last].1.clone()
+        rename(mut z.name, z.types[last].1.clone())
         z.offset = z.types[last].0
     }
     if end + 1 < t.len {
@@ -281,6 +302,7 @@ fn local_zone() -> Zone
 {
     var name = Env.get("TZ") else {
         let bytes = Fs.load("/etc/localtime") else { return Zone { name: "UTC" } }
+        defer bytes.free()
         return read_zone(bytes) else { Zone { name: "UTC" } }
     }
     if name.starts_with(':') { name = name[1..] }
@@ -290,11 +312,21 @@ fn local_zone() -> Zone
     } else {
         "/usr/share/zoneinfo/{name}"
     }
+    defer path.free()
     let bytes = Fs.load(path) else { [] }
+    defer bytes.free()
     if read_zone(bytes) is Some(z) { return move z }
     var z = Zone { name: "UTC" }
     z.read_rules(name.bytes())
     move z
+}
+
+fn in_local_zone(seconds: i64) -> Clocked
+    needs Alloc, Env, Fs
+{
+    let z = local_zone()
+    defer z.free()
+    in_zone(z, seconds)
 }
 
 fn in_zone(z: Zone, seconds: i64) -> Clocked {
@@ -343,7 +375,7 @@ pub fn broken_time(mut h: Heap, v: u64, local: bool) -> u64
     }
     let x = h.to_f64(v)
     let seconds = whole_seconds(mut h, x)?
-    let t = if local { in_zone(local_zone(), seconds) } else { civil(seconds) }
+    let t = if local { in_local_zone(seconds) } else { civil(seconds) }
     listed(mut h, t, x - x.floor())
 }
 
@@ -392,6 +424,7 @@ fn put_number(mut out: Vec<u8>, x: i64, digits: usize, pad: u8, s: Style)
 {
     let fill = if s.pad == 0 { pad } else { s.pad }
     let text: String = "{if x < 0 { -x } else { x }}"
+    defer text.free()
     let width = if s.width > 0 { s.width } else { digits }
     let used = text.len + (x < 0) as usize
     if x < 0 && fill != b' ' { out.push(b'-') }
@@ -470,6 +503,7 @@ fn write_time(mut out: Vec<u8>, t: Clocked, format: [u8], seconds: i64, zone: st
         }
         if !inner.is_empty {
             var text: Vec<u8> = []
+            defer text.free()
             write_time(mut text, t, inner.bytes(), seconds, zone, s)
             for _ in text.len..max(s.width, text.len) {
                 out.push(if s.pad == b'0' { b'0' } else { b' ' })
@@ -548,33 +582,39 @@ pub fn format_time(mut h: Heap, v: u64, format: u64, local: bool) -> u64
     var seconds = 0i64
     var t = Clocked {}
     let z = if local { local_zone() } else { Zone { name: "GMT" } }
+    defer z.free()
     if is_number(v) {
         let x = h.to_f64(v)
         seconds = whole_seconds(mut h, x)?
         t = in_zone(z, seconds)
     } else if is_array(v) {
         let message: String = "{name} requires parsed datetime inputs"
+        defer message.free()
         t = from_list(mut h, v, message)?
         seconds = t.seconds()
         if local { seconds = z.guess(seconds) }
         t = in_zone(z, seconds)
     } else {
         let message: String = "{name} requires parsed datetime inputs"
+        defer message.free()
         fail wrong(mut h, message)
     }
     if !is_text(format) {
         let message: String = "{name} requires a string format"
+        defer message.free()
         fail wrong(mut h, message)
     }
     var out: Vec<u8> = []
+    defer out.free()
     let pattern: Vec<u8> = h.bytes(format).to_vec()
+    defer pattern.free()
     write_time(mut out, t, pattern, seconds, z.at(seconds).1, Style {})
     h.new_text(out)
 }
 
 struct Parse {
     t: Clocked = Clocked {}
-    text: Vec<u8>
+    text: [u8]
     at: usize = 0
     has_date: bool = false
     has_weekday: bool = false
@@ -724,7 +764,7 @@ impl Parse {
                         self.at += 1
                     }
                     if self.at == start { fail NoMatch }
-                    self.t = in_zone(local_zone(), x)
+                    self.t = in_local_zone(x)
                     self.has_weekday = true
                     self.has_yearday = true
                     self.has_month = true
@@ -848,14 +888,22 @@ pub fn parse_time(mut h: Heap, v: u64, format: u64) -> u64
         fail wrong(mut h, "strptime/1 requires string inputs and arguments")
     }
     let pattern: Vec<u8> = h.bytes(format).to_vec()
-    var p = Parse { text: h.bytes(v).to_vec(), t: Clocked { weekday: 8, yearday: 367 } }
+    defer pattern.free()
+    let text: Vec<u8> = h.bytes(v).to_vec()
+    defer text.free()
+    var p = Parse { text, t: Clocked { weekday: 8, yearday: 367 } }
     let is_good = try p.run(pattern) is Ok(_) && (p.at == p.text.len || p.text[p.at].is_space())
     if !is_good {
         let message: String = "date \"{str.from_utf8(p.text) else { "" }}\" does not match format \"{str.from_utf8(pattern) else { "" }}\""
+        defer message.free()
         fail wrong(mut h, message)
     }
+    let rest = p.at
     p.finish()
-    listed(mut h, p.t, 0.0)
+    let list = listed(mut h, p.t, 0.0)
+    if rest == text.len { return list }
+    let more = h.new_text(text[rest..])
+    h.push(list, more)
 }
 
 test "dates" {

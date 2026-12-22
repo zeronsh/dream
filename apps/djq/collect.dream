@@ -41,6 +41,13 @@ impl Marks {
         }
         total * GRAIN
     }
+    fn free(move self)
+        needs Alloc
+    {
+        let Marks { bits, before, .. } = move self
+        bits.free()
+        before.free()
+    }
     fn moved(self, from: usize) -> usize {
         let g = (from - self.base) / GRAIN
         let below = self.bits[g / 64] & (1u64 << g as u32 % 64) - 1
@@ -222,12 +229,14 @@ impl Collector {
     pub fn finish(move self, mut h: Heap)
         needs Alloc
     {
-        let Collector { words, .. } = move self
-        h.words = move words
-        h.limit = (1 << 19) + h.words.len * 4
-        h.text_limit = (1 << 22) + h.text.len * 2
+        let Collector { words, longs, text, window, .. } = move self
+        let old = replace(mut h.words, move words)
+        old.free()
+        longs.free()
+        text.free()
+        window.free()
+        h.all_is_needed()
         h.refers = false
         h.shift = 0
-        h.wants_room = false
     }
 }

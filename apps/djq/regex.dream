@@ -1438,16 +1438,19 @@ impl Matcher {
             return true
         }
         var best: Vec<usize> = []
+        defer best.free()
         var is_good = self.exec(r, t, 0, at, at)
         while is_good {
             if best.is_empty || self.end > best[1] {
-                best = self.regs.clone()
+                best.clear()
+                best.extend(self.regs)
                 best[1] = self.end
             }
             is_good = self.resume(r, t, 0, at)
         }
         if best.is_empty { return false }
-        self.regs = move best
+        self.regs.clear()
+        self.regs.extend(best)
         true
     }
 
@@ -1589,6 +1592,7 @@ impl Matcher {
                         if x == UNSET || y == UNSET { continue }
                         if fold {
                             var codes: Vec<u32> = []
+                            defer codes.free()
                             var k = x
                             while k < y {
                                 let c = read(t, k)
@@ -1841,6 +1845,7 @@ impl Matcher {
             }
             let c = read(t, at)
             var codes: Vec<u32> = []
+            defer codes.free()
             fold_into(r, c.code, mut codes)
             for x in codes {
                 if i >= wanted.len || wanted[i] != x { return None }

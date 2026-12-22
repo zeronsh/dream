@@ -48,7 +48,10 @@ fn as_text(h: Heap, v: u64) -> Vec<u8>
 fn refused(mut h: Heap, v: u64, message: str) -> Raised
     needs Alloc
 {
-    let text: String = "{shown(h, v)} {message}"
+    let value = shown(h, v)
+    defer value.free()
+    let text: String = "{value} {message}"
+    defer text.free()
     wrong(mut h, text)
 }
 
@@ -78,6 +81,7 @@ pub fn repaired_text(mut h: Heap, bytes: [u8]) -> u64
 {
     if str.from_utf8(bytes) is Some(_) { return h.new_text(bytes) }
     let fixed = repaired(bytes)
+    defer fixed.free()
     h.new_text(fixed)
 }
 
@@ -87,6 +91,7 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
 {
     if f is Text && is_text(v) { return v }
     var out: Vec<u8> = []
+    defer out.free()
     match f {
         Text => write(mut out, h, v, COMPACT, 0)
         Json => write(mut out, h, v, COMPACT, 0)
@@ -131,7 +136,9 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
             }
         }
         Html => {
-            for b in as_text(h, v) {
+            let t = as_text(h, v)
+            defer t.free()
+            for b in t {
                 match b {
                     b'<' => out.extend(b"&lt;")
                     b'>' => out.extend(b"&gt;")
@@ -144,7 +151,9 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
             }
         }
         Uri => {
-            for b in as_text(h, v) {
+            let t = as_text(h, v)
+            defer t.free()
+            for b in t {
                 if is_unreserved(b) {
                     out.push(b)
                 } else {
@@ -154,6 +163,7 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
         }
         FromUri => {
             let t = as_text(h, v)
+            defer t.free()
             var i = 0usize
             while i < t.len {
                 if t[i] != b'%' {
@@ -171,7 +181,7 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
                 i += 3
             }
             if str.from_utf8(out) is None {
-                fail refused_text(mut h, as_text(h, v), "is not a valid uri encoding")
+                fail refused_text(mut h, t, "is not a valid uri encoding")
             }
             return h.new_text(out)
         }
@@ -191,6 +201,7 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
         }
         Base64 => {
             let t = as_text(h, v)
+            defer t.free()
             var i = 0usize
             while i < t.len {
                 let n = min(3, t.len - i)
@@ -206,6 +217,7 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
         }
         FromBase64 => {
             let t = as_text(h, v)
+            defer t.free()
             var code = 0u32
             var bits = 0u32
             var ended = false

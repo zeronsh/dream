@@ -35,7 +35,10 @@ impl Place {
 fn not_text(mut h: Heap, v: u64, message: str) -> Raised
     needs Alloc
 {
-    let text: String = "{shown(h, v)} {message}"
+    let value = shown(h, v)
+    defer value.free()
+    let text: String = "{value} {message}"
+    defer text.free()
     wrong(mut h, text)
 }
 
@@ -72,6 +75,7 @@ impl Searcher {
         if !is_good {
             let message: String =
                 "{str.from_utf8(given) else { "" }} is not a valid modifier string"
+            defer message.free()
             fail wrong(mut h, message)
         }
         let pattern = h.bytes(re).to_vec()
@@ -79,6 +83,7 @@ impl Searcher {
         let regex = compile_regex(str.from_utf8(pattern) else { "" }, f) catch {
             Wrong { message } => {
                 let text: String = "Regex failure: {message}"
+                defer text.free()
                 fail wrong(mut h, text)
             }
         }
