@@ -1,0 +1,106 @@
+use dream_base::FxHashMap;
+use dream_thir::*;
+
+pub const O: u16 = 1;
+pub const V0: u16 = 2;
+pub const V1: u16 = 4;
+pub const SLOTS: u16 = O | V0 | V1;
+pub const LINEAR: u16 = 8;
+pub const EXCLUSIVE: u16 = 16;
+pub const ITERATOR: u16 = 32;
+pub const LENDS: u16 = 64;
+pub const STORES_LINEAR: u16 = 128;
+pub const VIEWS_OWNED: u16 = 256;
+const KNOWN: u16 = 1 << 15;
+const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED;
+
+#[derive(Default)]
+pub struct Props {
+    known: Vec<u16>,
+    open: FxHashMap<Ty, u16>,
+    touched_open: bool,
+}
+
+fn behind_view(content: u16) -> u16 {
+    let kept = if content & SLOTS != 0 { V1 } else { 0 };
+    let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
+    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED)
+}
+fn behind_ptr(content: u16) -> u16 {
+    let views = if content & (V0 | V1) != 0 { V1 } else { 0 };
+    let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
+    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED)
+}
+
+impl Props {
+    #[inline]
+    pub fn of(&mut self, p: &Program, t: Ty) -> u16 {
+        match self.known.get(t.0 as usize) {
+            Some(k) if k & KNOWN != 0 => k & !KNOWN,
+            _ => self.compute(p, t),
+        }
+    }
+    fn compute(&mut self, p: &Program, t: Ty) -> u16 {
+        if let Some(assumed) = self.open.get(&t) {
+            self.touched_open = true;
+            return *assumed;
+        }
+        let outer = std::mem::replace(&mut self.touched_open, false);
+        let mut r = 0;
+        if let TyKind::Adt(..) = t.kind() {
+            if self.open.len() > 40 {
+                self.touched_open = true;
+                return UNKNOWN_CONTENT | EXCLUSIVE;
+            }
+            loop {
+                self.open.insert(t, r);
+                let next = self.shallow(p, t);
+                if next == r {
+                    break;
+                }
+                r = next;
+            }
+            self.open.remove(&t);
+        } else {
+            r = self.shallow(p, t);
+        }
+        if !self.touched_open || self.open.is_empty() {
+            if self.known.len() <= t.0 as usize {
+                self.known.resize(t.0 as usize + 256, 0);
+            }
+            self.known[t.0 as usize] = r | KNOWN;
+        }
+        self.touched_open |= outer;
+        r
+    }
+    fn shallow(&mut self, p: &Program, t: Ty) -> u16 {
+        match t.kind() {
+            TyKind::Str => V0,
+            TyKind::Slice(x) | TyKind::View(x) => V0 | behind_view(self.of(p, x)),
+            TyKind::MutRef(x) => V0 | EXCLUSIVE | behind_view(self.of(p, x)),
+            TyKind::Ptr(x) => O | V0 | behind_ptr(self.of(p, x)),
+            TyKind::Array(x, _) => LENDS | self.of(p, x),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
+            TyKind::Adt(d, args) => {
+                let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
+                let mut r = if a.linear { LINEAR } else { 0 };
+                for f in a.variants.iter().flat_map(|v| &v.fields) {
+                    r |= match f.ty.kind() {
+                        TyKind::Ptr(x) => O | LENDS | behind_ptr(self.of(p, x.subst(args))),
+                        _ => self.of(p, f.ty.subst(args)),
+                    };
+                }
+                r
+            }
+            TyKind::Fn(_) => UNKNOWN_CONTENT,
+            TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE,
+            TyKind::Opaque(..) => UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR,
+            TyKind::Param(..) | TyKind::Assoc { .. } => UNKNOWN_CONTENT,
+            TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
+        }
+    }
+}
+
+pub fn is_scalar(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Ptr(_) | TyKind::Never | TyKind::Tuple(&[]) | TyKind::Simd(..))
+}

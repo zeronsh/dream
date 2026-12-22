@@ -1,0 +1,940 @@
+use crate::check::{Access, Checker, Loop, Operand, Place, Reach, Scope};
+use crate::flow::{self, Viewed, contains};
+use crate::path::Path;
+use crate::place::content_of;
+use crate::props::{self, is_scalar};
+use crate::sets::Set;
+use crate::state::{Cell, Delta, Mark, Val};
+use crate::token::{Death, NOWHERE, Token};
+use dream_base::{List, Span};
+use dream_thir::*;
+
+impl<'a> Checker<'a> {
+    pub fn expr(&mut self, e: ExprId) -> Val {
+        let x = self.b.exprs[e];
+        match x.kind {
+            ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) => Val::NONE,
+            ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) | ExprKind::Quant { .. } | ExprKind::Old(_) => Val::NONE,
+            ExprKind::Comptime(e) => {
+                self.expr(e);
+                Val::NONE
+            }
+            ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } => self.place_value(e),
+            ExprKind::Unary(_, _, a) | ExprKind::Cast(a) => {
+                self.read(a);
+                Val::NONE
+            }
+            ExprKind::Len(a) => {
+                self.look(a);
+                Val::NONE
+            }
+            ExprKind::Binary(_, _, a, b) => {
+                self.both(a, b);
+                Val::NONE
+            }
+            ExprKind::Logic(_, a, b) => {
+                self.expr(a);
+                self.maybe(|c| c.expr(b));
+                Val::NONE
+            }
+            ExprKind::Coerce(c, a) => self.coerce(e, c, a),
+            ExprKind::Is(a, pat) => {
+                self.scrutinee(a, Mode::Read, |c, pl, owned| c.bind(pat, pl, owned));
+                Val::NONE
+            }
+            ExprKind::Range { lo, hi, .. } => {
+                let base = self.pending.len();
+                for b in [lo, hi] {
+                    if b.is_some() {
+                        self.operand_value(b);
+                    }
+                }
+                let v = self.collect(base);
+                self.mask(v, x.ty)
+            }
+            ExprKind::Interp { parts, scratch } => self.interp(e, parts, scratch),
+            ExprKind::Adt { fields, base, .. } => self.adt(e, fields, base),
+            ExprKind::Tuple(l) | ExprKind::Array(l) => {
+                let base = self.pending.len();
+                self.b.expr_lists[l].iter().for_each(|x| self.operand_value(*x));
+                self.collect(base)
+            }
+            ExprKind::Repeat(v, _) => self.expr(v),
+            ExprKind::VecLit(l) => {
+                let base = self.pending.len();
+                self.b.expr_lists[l].iter().for_each(|x| self.operand_value(*x));
+                let v = self.collect(base);
+                if l.is_empty() { Val::NONE } else { self.boxed(v) }
+            }
+            ExprKind::VecRepeat(v, n) => {
+                let base = self.pending.len();
+                self.operand_value(v);
+                self.read(n);
+                let v = self.collect(base);
+                self.boxed(v)
+            }
+            ExprKind::Call { callee, args, .. } => self.call(e, callee, args).0,
+            ExprKind::Intrinsic { op, args, .. } => self.intrinsic(e, op, args),
+            ExprKind::Block { stmts, tail } => self.block(e, stmts, tail),
+            ExprKind::If { cond, then, els } => {
+                self.expr(cond);
+                let m = self.s.state.mark();
+                let before = self.reach;
+                let a = self.expr(then);
+                let left = self.leave_branch(m, before);
+                let b = if els.is_some() { self.expr(els) } else { Val::NONE };
+                let right = self.leave_branch(m, before);
+                self.meet(m, left, right);
+                self.join(a, b)
+            }
+            ExprKind::Match { scrut, mode, arms } => {
+                let mut out = Val::NONE;
+                self.scrutinee(scrut, mode, |c, pl, owned| out = c.arms(arms, pl, owned));
+                out
+            }
+            ExprKind::Loop { id, body } => self.run_loop(id, |c, _| {
+                c.expr(body);
+                None
+            }),
+            ExprKind::While { id, cond, body, .. } => self.run_loop(id, |c, m| {
+                c.open();
+                c.expr(cond);
+                let out = c.reach.then(|| c.s.state.capture(m));
+                c.expr(body);
+                c.close(Span::NONE);
+                out
+            }),
+            ExprKind::For { id, pat, iter, source, mode, body, .. } => self.for_loop(id, pat, iter, source, mode, body),
+            ExprKind::Break { id, value } => {
+                let v = if value.is_some() { self.expr(value) } else { Val::NONE };
+                self.leave_loop(id, Some(v), x.span);
+                Val::NONE
+            }
+            ExprKind::Continue { id } => {
+                self.leave_loop(id, None, x.span);
+                Val::NONE
+            }
+            ExprKind::Return(v) => {
+                let val = if v.is_some() { self.expr(v) } else { Val::NONE };
+                self.leave_fn(val, if v.is_some() { v } else { e }, false);
+                Val::NONE
+            }
+            ExprKind::Fail { value, .. } => {
+                let val = self.expr(value);
+                self.leave_fn(val, value, true);
+                Val::NONE
+            }
+            ExprKind::Yield(v) => self.yields(v),
+            ExprKind::Propagate { call, .. } => {
+                let (ok, err) = self.fallible(call);
+                self.may_leave(ok, err, e, true);
+                ok
+            }
+            ExprKind::PropagateOption(v) => {
+                let val = self.expr(v);
+                self.may_leave(val, Val::NONE, e, false);
+                self.mask(val, x.ty)
+            }
+            ExprKind::PropagateResult { value, .. } => {
+                let val = self.expr(value);
+                self.may_leave(val, val, e, true);
+                self.mask(val, x.ty)
+            }
+            ExprKind::ToResult(v) => {
+                let (ok, err) = self.fallible(v);
+                self.join(ok, err)
+            }
+            ExprKind::Catch { value, arms } => {
+                let (ok, err) = self.fallible(value);
+                self.recover(value, ok, err, arms)
+            }
+            ExprKind::CatchResult { value, arms } => {
+                let v = self.expr(value);
+                let ok = self.mask(v, x.ty);
+                self.recover(value, ok, v, arms)
+            }
+            ExprKind::ElseFail { value, block } => {
+                let (ok, _) = self.fallible(value);
+                self.otherwise(value, ok, block)
+            }
+            ExprKind::ElseOption { value, block } | ExprKind::ElseResult { value, block } => {
+                let v = self.expr(value);
+                let ok = self.mask(v, x.ty);
+                self.otherwise(value, ok, block)
+            }
+            ExprKind::Closure(c) => self.closure(e, c, None).0,
+            ExprKind::Assign { place, value } => self.assign(place, value, x.span),
+            ExprKind::AssignOp { place, value, .. } => {
+                let pl = self.place(place);
+                self.hold_place(pl, Mode::Mut, place);
+                self.read(value);
+                let op = self.pending.pop().unwrap();
+                self.check_operand(&op);
+                self.require_mutable(&pl, place);
+                self.access(&pl, Access::Read, x.span);
+                self.access(&pl, Access::Write, x.span);
+                Val::NONE
+            }
+        }
+    }
+
+    fn place_value(&mut self, e: ExprId) -> Val {
+        let pl = self.place_or_temp(e);
+        self.take_value(&pl, e)
+    }
+    pub fn take_value(&mut self, pl: &Place, e: ExprId) -> Val {
+        let t = self.ty(e);
+        if is_scalar(t) {
+            self.access(pl, Access::Read, self.span(e));
+            return if self.props(t) != 0 { self.load(pl, e) } else { Val::NONE };
+        }
+        if self.is_copy(t) || self.exclusive_slice(e) {
+            self.access(pl, Access::Read, self.span(e));
+            return self.load(pl, e);
+        }
+        self.move_out(pl, t, self.span(e))
+    }
+    pub fn read(&mut self, e: ExprId) -> Val {
+        if !self.is_place(e) {
+            return self.expr(e);
+        }
+        let pl = self.place(e);
+        self.access(&pl, Access::Read, self.span(e));
+        self.load(&pl, e)
+    }
+    pub fn look(&mut self, e: ExprId) -> Place {
+        let pl = if matches!(self.b.exprs[e].kind, ExprKind::Coerce(..)) { self.elements(e) } else { self.place_or_temp(e) };
+        self.access(&pl, Access::Read, self.span(e));
+        pl
+    }
+    fn both(&mut self, a: ExprId, b: ExprId) {
+        let v = self.read(a);
+        if v.is_none() {
+            self.read(b);
+            return;
+        }
+        self.hold(v, a);
+        self.read(b);
+        let op = self.pending.pop().unwrap();
+        self.check_operand(&op);
+    }
+
+    pub fn hold(&mut self, val: Val, e: ExprId) {
+        let ty = self.ty(e);
+        let linear = self.is_linear(ty);
+        self.pending.push(Operand { place: None, mode: Mode::Move, sliced: false, running: false, val, expr: e, ty, linear, poison: 0 });
+    }
+    pub fn hold_place(&mut self, pl: Place, mode: Mode, e: ExprId) {
+        let ty = if e.is_some() { self.ty(e) } else { Ty::UNIT };
+        self.pending.push(Operand { place: Some(pl), mode, sliced: false, running: false, val: pl.val, expr: e, ty, linear: false, poison: 0 });
+    }
+    pub fn operand_value(&mut self, e: ExprId) {
+        let v = self.expr(e);
+        self.hold(v, e);
+    }
+    pub fn check_operand(&mut self, op: &Operand) {
+        if op.poison != 0 && self.reach {
+            self.report_operand(op);
+        }
+    }
+    pub fn collect(&mut self, base: usize) -> Val {
+        let mut v = Val::NONE;
+        for i in base..self.pending.len() {
+            let op = self.pending[i];
+            self.check_operand(&op);
+            v = self.join(v, op.val);
+        }
+        self.pending.truncate(base);
+        v
+    }
+    fn boxed(&mut self, v: Val) -> Val {
+        let deep = v.views(&mut self.s.sets);
+        let region = self.alloc_region();
+        Val { owned: self.union(v.owned, region), top: Set::EMPTY, deep }
+    }
+
+    fn coerce(&mut self, e: ExprId, c: Coercion, a: ExprId) -> Val {
+        match c {
+            Coercion::NeverToAny => {
+                self.expr(a);
+                Val::NONE
+            }
+            Coercion::Closure => {
+                let v = if self.runs_once(self.ty(a)) { self.callee_value(a) } else { self.expr(a) };
+                if let TyKind::Fn(ft) = self.ty(e).kind() {
+                    self.check_reuse(a, ft.kind);
+                }
+                if v.is_none() {
+                    return v;
+                }
+                let region = self.alloc_region();
+                Val { owned: self.union(v.owned, region), ..v }
+            }
+            _ if self.reborrows(c, e, a) => {
+                let pl = self.place(e);
+                self.take_value(&pl, e)
+            }
+            _ => self.expr(a),
+        }
+    }
+
+    fn interp(&mut self, e: ExprId, parts: List<InterpPart>, scratch: bool) -> Val {
+        for part in &self.b.interp[parts] {
+            if let InterpPart::Expr { value, .. } = part {
+                self.look(*value);
+            }
+        }
+        if scratch {
+            let root = self.temp_root(e, true);
+            let top = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e) });
+            return Val { top, ..Val::NONE };
+        }
+        let region = self.alloc_region();
+        self.mask(Val { owned: region, top: region, deep: Set::EMPTY }, self.ty(e))
+    }
+
+    fn adt(&mut self, e: ExprId, fields: List<FieldInit>, base: ExprId) -> Val {
+        let from = self.pending.len();
+        for f in &self.b.field_inits[fields] {
+            if f.mode == Mode::Mut {
+                let pl = self.element_or_place(f.value);
+                self.require_mutable(&pl, f.value);
+                self.access(&pl, Access::Borrow, self.span(f.value));
+                let v = self.as_view(&pl, content_of(self.ty(f.value)), true);
+                self.hold(v, f.value);
+            } else {
+                let v = self.stored_value(f.value);
+                self.hold(v, f.value);
+            }
+        }
+        if base.is_some() {
+            let v = self.rest_of(base, fields);
+            self.hold(v, base);
+        }
+        let v = self.collect(from);
+        self.mask(v, self.ty(e))
+    }
+    fn stored_value(&mut self, e: ExprId) -> Val {
+        let v = self.expr(e);
+        if matches!(self.ty(e).kind(), TyKind::Ptr(_)) {
+            return Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, deep: v.deep };
+        }
+        v
+    }
+    fn rest_of(&mut self, base: ExprId, given: List<FieldInit>) -> Val {
+        if !self.is_place(base) || self.is_copy(self.ty(base)) {
+            return self.expr(base);
+        }
+        let pl = self.place(base);
+        let TyKind::Adt(d, args) = self.ty(base).kind() else { return self.expr(base) };
+        let adt = &self.p.adts[&d];
+        let mut v = Val::NONE;
+        for (i, f) in adt.variants[0].fields.iter().enumerate() {
+            if self.b.field_inits[given].iter().any(|g| g.field == i as u32) {
+                continue;
+            }
+            let t = f.ty.subst(args);
+            let part = self.step(&pl, crate::path::Step::Field(i as u32));
+            let got = if self.is_copy(t) {
+                self.access(&part, Access::Read, self.span(base));
+                self.mask(part.val, t)
+            } else {
+                self.move_out(&part, t, self.span(base))
+            };
+            v = self.join(v, got);
+        }
+        v
+    }
+    pub fn element_or_place(&mut self, e: ExprId) -> Place {
+        if matches!(self.ty(e).kind(), TyKind::Slice(_)) { self.elements(e) } else { self.place_or_temp(e) }
+    }
+
+    fn assign(&mut self, place: ExprId, value: ExprId, span: Span) -> Val {
+        let direct = matches!(self.b.exprs[place].kind, ExprKind::Local(_));
+        let (pl, v) = if direct {
+            let v = self.expr(value);
+            (self.place(place), v)
+        } else {
+            let pl = self.place(place);
+            self.hold_place(pl, Mode::Mut, place);
+            let v = self.expr(value);
+            let op = self.pending.pop().unwrap();
+            self.check_operand(&op);
+            (Place { val: pl.val, ..pl }, v)
+        };
+        self.require_assignable(&pl, place);
+        let t = self.ty(place);
+        if self.reach && self.is_linear(t) {
+            self.check_overwritten(&pl, place, span);
+        }
+        self.hold(v, value);
+        self.access(&pl, Access::Write, span);
+        let op = self.pending.pop().unwrap();
+        self.check_operand(&op);
+        let v = if matches!(t.kind(), TyKind::Ptr(_)) && !direct { Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, deep: v.deep } } else { v };
+        self.store(&pl, v, true, span);
+        Val::NONE
+    }
+
+    fn block(&mut self, e: ExprId, stmts: List<Stmt>, tail: ExprId) -> Val {
+        let mut body = self.runs.last().map_or(self.b.value.0, |r| self.b.closures[r.closure].body);
+        while let ExprKind::Coerce(_, x) = self.b.exprs[body].kind {
+            body = x;
+        }
+        let is_body = e == body;
+        self.open();
+        for s in &self.b.stmts[stmts] {
+            self.stmt(s);
+        }
+        let v = if tail.is_some() { self.expr(tail) } else { Val::NONE };
+        if is_body || v.is_none() && !(tail.is_some() && self.is_linear(self.ty(tail))) {
+            self.close(if tail.is_some() { self.span(tail) } else { Span::NONE });
+            return v;
+        }
+        self.hold(v, tail);
+        self.close(self.span(tail));
+        let op = self.pending.pop().unwrap();
+        self.check_operand(&op);
+        if op.poison != 0 { Val::NONE } else { v }
+    }
+    fn stmt(&mut self, s: &Stmt) {
+        let base = self.scratch.len();
+        match s.kind {
+            StmtKind::Let { pat, init, els } => self.let_stmt(pat, init, els),
+            StmtKind::Expr(e) => self.discard(e),
+            StmtKind::Provide { service, handler, value } => {
+                let val = self.expr(value);
+                self.declare(handler, Cell { val, ..Cell::default() });
+                self.provides.push((service, handler));
+            }
+            StmtKind::Defer(e) => self.defers.push(e),
+            StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
+                self.expr(cond);
+            }
+            StmtKind::Assume(_) => {}
+        }
+        for i in base..self.scratch.len() {
+            let r = self.scratch[i];
+            self.kill(r, Path::ROOT, Death::StatementEnd, s.span);
+        }
+        self.scratch.truncate(base);
+    }
+    pub fn discard(&mut self, e: ExprId) {
+        if self.is_place(e) {
+            self.look(e);
+            return;
+        }
+        self.expr(e);
+        if self.reach && self.is_linear(self.ty(e)) {
+            self.report_dropped(e);
+        }
+    }
+    fn let_stmt(&mut self, pat: PatId, init: ExprId, els: ExprId) {
+        if init.is_none() {
+            if let PatKind::Bind { local, .. } = self.b.pats[pat].kind {
+                let mut c = Cell::default();
+                self.take(&mut c, Path::ROOT, self.b.pats[pat].span, true);
+                self.declare(local, c);
+            }
+            return;
+        }
+        if els.is_some() {
+            let v = self.expr(init);
+            self.hold(v, init);
+            self.maybe(|c| c.expr(els));
+            let op = self.pending.pop().unwrap();
+            self.check_operand(&op);
+            let pl = self.temp_place(init, v);
+            self.bind(pat, pl, true);
+            return;
+        }
+        match self.b.pats[pat].kind {
+            PatKind::Bind { local, sub } if sub.is_none() => {
+                let val = self.expr(init);
+                self.declare(local, Cell { val, ..Cell::default() });
+            }
+            _ => {
+                let v = self.expr(init);
+                let pl = self.temp_place(init, v);
+                self.bind(pat, pl, true);
+            }
+        }
+    }
+
+    pub fn open(&mut self) {
+        self.scopes.push(Scope {
+            locals: self.locals.len() as u32,
+            defers: self.defers.len() as u32,
+            linears: self.linears.len() as u32,
+            holders: self.holders.len() as u32,
+            provides: self.provides.len() as u32,
+        });
+    }
+    pub fn close(&mut self, span: Span) {
+        let s = *self.scopes.last().unwrap();
+        if self.reach {
+            self.finish_scope(self.scopes.len() - 1, true, span);
+        }
+        self.scopes.pop();
+        self.locals.truncate(s.locals as usize);
+        self.defers.truncate(s.defers as usize);
+        self.linears.truncate(s.linears as usize);
+        self.holders.truncate(s.holders as usize);
+        self.provides.truncate(s.provides as usize);
+    }
+    fn finish_scope(&mut self, i: usize, kill: bool, span: Span) {
+        let s = self.scopes[i];
+        let upper = |v: fn(&Scope) -> u32, len: usize, c: &Self| c.scopes.get(i + 1).map_or(len, |n| v(n) as usize);
+        let defers = upper(|s| s.defers, self.defers.len(), self);
+        for d in (s.defers as usize..defers).rev() {
+            let e = self.defers[d];
+            let tail = self.defers.split_off(d);
+            self.discard(e);
+            self.defers.extend(tail);
+        }
+        let provides = upper(|s| s.provides, self.provides.len(), self);
+        for k in (s.provides as usize..provides).rev() {
+            let (_, h) = self.provides[k];
+            self.release_handler(h, span);
+        }
+        let linears = upper(|s| s.linears, self.linears.len(), self);
+        for k in s.linears as usize..linears {
+            let l = self.linears[k];
+            if !self.quits_test {
+                self.check_consumed(l, span);
+            }
+        }
+        if kill {
+            let locals = upper(|s| s.locals, self.locals.len(), self);
+            for k in s.locals as usize..locals {
+                let r = self.locals[k];
+                if self.s.tokens.is_lent(r) && self.kind_of(r) != Some(LocalKind::MutBorrow) {
+                    self.kill(r, Path::ROOT, Death::ScopeEnd, span);
+                }
+            }
+        }
+    }
+    fn leave_scopes(&mut self, down_to: usize, pending: usize, kill: bool, span: Span) {
+        let floor = std::mem::replace(&mut self.floor, self.pending.len());
+        for i in (down_to..self.scopes.len()).rev() {
+            self.finish_scope(i, kill, span);
+        }
+        self.floor = floor;
+        for k in pending..self.pending.len() {
+            let op = self.pending[k];
+            if op.linear && self.reach {
+                self.report_lost_operand(&op, span);
+            }
+        }
+    }
+
+    pub fn leave_branch(&mut self, m: Mark, before: bool) -> Option<Delta> {
+        let d = self.reach.then(|| self.s.state.capture(m));
+        self.s.state.undo(m);
+        self.reach = before;
+        d
+    }
+    pub fn meet(&mut self, _m: Mark, a: Option<Delta>, b: Option<Delta>) {
+        let d = self.s.state.merge(a, b, &mut self.s.sets);
+        self.reach = d.is_some();
+        if let Some(d) = d {
+            self.s.state.apply(d);
+        }
+        self.s.state.unmark();
+    }
+
+    fn run_loop(&mut self, id: LoopId, mut once: impl FnMut(&mut Self, Mark) -> Option<Delta>) -> Val {
+        if !self.reach {
+            self.loops.push(Loop { id, mark: Mark { trail: 0, born: 0 }, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, breaks: None, continues: None, value: Val::NONE });
+            let m = self.s.state.mark();
+            once(self, m);
+            self.s.state.undo(m);
+            self.s.state.unmark();
+            self.loops.pop();
+            self.reach = false;
+            return Val::NONE;
+        }
+        let m = self.s.state.mark();
+        if let Some(i) = self.heads.iter().position(|h| h.0 == id) {
+            for k in 0..self.heads[i].1.len() {
+                let (cell, seen) = self.heads[i].1[k];
+                self.s.state.absorb(cell, seen, &mut self.s.sets);
+            }
+        }
+        let mut grew_ever = false;
+        let done = loop {
+            let head = self.s.state.here(m);
+            self.loops.push(Loop { id, mark: head, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, breaks: None, continues: None, value: Val::NONE });
+            let exit = once(self, head);
+            let l = self.loops.pop().unwrap();
+            let back = self.reach.then(|| self.s.state.capture(head));
+            let back = self.s.state.merge(back, l.continues, &mut self.s.sets);
+            self.s.state.undo(head);
+            self.reach = true;
+            let grew = back.is_some_and(|d| self.s.state.widen(d, &mut self.s.sets));
+            if !grew {
+                break (self.s.state.merge(l.breaks, exit, &mut self.s.sets), l.value);
+            }
+            grew_ever = true;
+        };
+        if grew_ever && !self.loops.is_empty() {
+            let head = self.s.state.cells_since(m);
+            self.heads.retain(|h| h.0 != id);
+            self.heads.push((id, head));
+        } else if self.loops.is_empty() {
+            self.heads.clear();
+        }
+        let (d, value) = done;
+        self.reach = d.is_some();
+        if let Some(d) = d {
+            self.s.state.apply(d);
+        }
+        self.s.state.unmark();
+        value
+    }
+    fn leave_loop(&mut self, id: LoopId, value: Option<Val>, span: Span) {
+        if !self.reach {
+            return;
+        }
+        let Some(i) = self.loops.iter().rposition(|l| l.id == id) else { return };
+        let (scope, pending, mark) = (self.loops[i].scope as usize, self.loops[i].pending as usize, self.loops[i].mark);
+        self.leave_scopes(scope, pending, true, span);
+        if let Some(v) = value {
+            self.check_break_value(v, scope, span);
+        }
+        let d = self.s.state.capture(mark);
+        let l = &mut self.loops[i];
+        match value {
+            Some(v) => {
+                l.value = l.value.join(v, &mut self.s.sets);
+                l.breaks = self.s.state.merge(l.breaks.take(), Some(d), &mut self.s.sets);
+            }
+            None => l.continues = self.s.state.merge(l.continues.take(), Some(d), &mut self.s.sets),
+        }
+        self.reach = false;
+    }
+    fn check_break_value(&mut self, v: Val, scope: usize, span: Span) {
+        let from = self.scopes.get(scope).map_or(self.locals.len(), |s| s.locals as usize);
+        let all = v.all(&mut self.s.sets);
+        let escaping = self.s.sets.get(all).iter().copied().find(|t| {
+            let r = self.s.tokens.root(*t);
+            r != NOWHERE && self.kind_of(r) != Some(LocalKind::MutBorrow) && self.locals[from..].contains(&r)
+        });
+        if let Some(t) = escaping {
+            self.report_escape(t, span, "the loop");
+        }
+    }
+
+    fn for_loop(&mut self, id: LoopId, pat: PatId, iter: ExprId, source: IterSource, mode: Mode, body: ExprId) -> Val {
+        let cell = self.b.locals.len() + id.0 as usize;
+        self.s.state.grow(cell + 1);
+        self.s.tokens.ensure_root(cell as u32);
+        let mut item = Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Owned, behind: false, viewed: false, expr: iter };
+        let mut held = Cell::default();
+        let mut owned = true;
+        match source {
+            IterSource::Range => {
+                self.read(iter);
+            }
+            IterSource::Slice | IterSource::Array if mode != Mode::Move => {
+                let pl = self.element_place(iter);
+                if mode == Mode::Mut {
+                    self.require_mutable(&pl, iter);
+                }
+                self.access(&pl, if mode == Mode::Mut { Access::Borrow } else { Access::Read }, self.span(iter));
+                held.place = self.borrow(&pl, mode == Mode::Mut);
+                held.val = pl.val;
+                item.lent = held.place;
+                item.val = pl.val;
+                item.behind = pl.behind;
+                item.reach = if mode == Mode::Mut { Reach::Exclusive } else { Reach::Shared };
+                item.viewed = !crate::place::is_view(self.b.pats[pat].ty);
+                owned = false;
+            }
+            IterSource::Slice | IterSource::Array => {
+                let v = self.expr(iter);
+                let inline = matches!(self.ty(iter).kind(), TyKind::Array(..));
+                held.val = v;
+                item.val = if inline { v } else { self.behind(v) };
+            }
+            IterSource::Generator | IterSource::Next { .. } => {
+                let v = if mode == Mode::Mut {
+                    let pl = self.place_or_temp(iter);
+                    self.require_mutable(&pl, iter);
+                    self.access(&pl, Access::Borrow, self.span(iter));
+                    self.start_iterator(&pl, iter);
+                    held.place = self.borrow(&pl, true);
+                    pl.val
+                } else {
+                    self.consume_iterator(iter)
+                };
+                held.val = v;
+                item.val = self.items_of(v, self.ty(iter), self.b.pats[pat].ty);
+            }
+        }
+        self.s.state.declare(cell, held);
+        let holders = self.holders.len();
+        self.holders.push(cell as u32);
+        let v = self.run_loop(id, |c, m| {
+            let now = c.s.state.cells[cell];
+            if now.poison != 0 && c.reach {
+                c.report_iterated(iter, now.poison);
+            }
+            let out = c.reach.then(|| c.s.state.capture(m));
+            c.open();
+            let item = if owned { c.temp_place(iter, item.val) } else { item };
+            c.bind(pat, item, owned);
+            c.expr(body);
+            c.close(Span::NONE);
+            out
+        });
+        self.holders.truncate(holders);
+        v
+    }
+    fn consume_iterator(&mut self, iter: ExprId) -> Val {
+        if let ExprKind::Local(l) = self.b.exprs[iter].kind {
+            let i = l.0 as usize;
+            let c = self.s.state.cells[i];
+            if c.started {
+                self.s.state.set(i, Cell { started: false, ..c });
+            }
+        }
+        self.expr(iter)
+    }
+    pub fn items_of(&mut self, v: Val, t: Ty, item: Ty) -> Val {
+        let views = if matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..)) { v.deep } else { v.views(&mut self.s.sets) };
+        if views.is_empty() {
+            return Val { owned: v.owned, top: views, deep: views };
+        }
+        let seen = Viewed::of(self.p, item);
+        let top = self.supplying(views, &seen.top, &seen.open[0]);
+        let deep = self.supplying(views, &seen.deep, &seen.open[1]);
+        Val { owned: v.owned, top, deep }
+    }
+    fn supplying(&mut self, from: Set, wanted: &[Ty], open: &[Ty]) -> Set {
+        let fresh = self.flow.map_or(!0, |f| f.fresh);
+        if open.iter().any(|t| !matches!(t.kind(), TyKind::Param(i, _) if i < 64 && fresh >> i & 1 == 0)) {
+            return from;
+        }
+        let (p, b, tokens) = (self.p, self.b, &self.s.tokens);
+        self.s.sets.filter(from, |t| {
+            let root = match tokens.all[t as usize] {
+                Token::Loan { root, .. } => root,
+                Token::Param { local, slot } if slot as usize == flow::PLACE => local.0,
+                _ => return true,
+            };
+            let Some(l) = b.locals.raw.get(root as usize) else { return true };
+            wanted.iter().any(|w| *w != Ty::ERROR && contains(p, content_of(l.ty), *w))
+        })
+    }
+    pub fn is_running(&self, pl: &Place) -> bool {
+        pl.root != NOWHERE && self.is_body_local(pl.root) && self.s.state.cells[pl.root as usize].started
+    }
+    pub fn start_iterator(&mut self, pl: &Place, e: ExprId) {
+        if pl.root == NOWHERE || !self.is_body_local(pl.root) || !self.holds_iterator(self.ty(e)) {
+            return;
+        }
+        let kind = self.kind_of(pl.root);
+        if self.reach && (pl.behind && kind != Some(LocalKind::Param(Mode::Mut)) || kind == Some(LocalKind::MutBorrow)) && !self.can_move_running(self.ty(e)) {
+            self.report_buried_iterator(e);
+        }
+        let i = pl.root as usize;
+        let c = self.s.state.cells[i];
+        self.s.state.set(i, Cell { started: true, ..c });
+    }
+
+    fn arms(&mut self, arms: List<Arm>, pl: Place, owned: bool) -> Val {
+        let m = self.s.state.mark();
+        let before = self.reach;
+        let mut out = Val::NONE;
+        let mut merged = None;
+        for arm in &self.b.arms[arms] {
+            self.open();
+            self.bind(arm.pat, pl, owned);
+            let mut fell = None;
+            if arm.guard.is_some() {
+                self.expr(arm.guard);
+                fell = self.reach.then(|| self.s.state.capture(m));
+            }
+            let v = self.expr(arm.body);
+            self.hold(v, arm.body);
+            self.close(self.span(arm.body));
+            let op = self.pending.pop().unwrap();
+            self.check_operand(&op);
+            out = self.join(out, v);
+            let d = self.leave_branch(m, before);
+            merged = self.s.state.merge(merged, d, &mut self.s.sets);
+            if let Some(f) = fell {
+                self.s.state.widen(f, &mut self.s.sets);
+            }
+        }
+        self.s.state.undo(m);
+        self.reach = merged.is_some();
+        if let Some(d) = merged {
+            self.s.state.apply(d);
+        }
+        self.s.state.unmark();
+        out
+    }
+    fn recover(&mut self, value: ExprId, ok: Val, err: Val, arms: List<Arm>) -> Val {
+        self.hold(ok, value);
+        let m = self.s.state.mark();
+        let before = self.reach;
+        let pl = self.temp_place(value, err);
+        let v = self.arms(arms, pl, true);
+        let left = self.leave_branch(m, before);
+        let right = before.then(Delta::default);
+        self.meet(m, left, right);
+        let op = self.pending.pop().unwrap();
+        self.check_operand(&op);
+        self.join(ok, v)
+    }
+    fn otherwise(&mut self, value: ExprId, ok: Val, block: ExprId) -> Val {
+        self.hold(ok, value);
+        let v = self.maybe(|c| c.expr(block));
+        let op = self.pending.pop().unwrap();
+        self.check_operand(&op);
+        self.join(ok, v)
+    }
+
+    fn scrutinee(&mut self, e: ExprId, mode: Mode, f: impl FnOnce(&mut Self, Place, bool)) {
+        if mode == Mode::Read
+            && let ExprKind::Tuple(l) = self.b.exprs[e].kind
+            && self.b.expr_lists[l].iter().any(|x| self.is_place(*x) && !self.is_copy(self.ty(*x)))
+        {
+            let pl = self.borrowed_tuple(e, l);
+            return f(self, pl, false);
+        }
+        if mode == Mode::Move || !self.is_place(e) {
+            let v = self.expr(e);
+            let pl = self.temp_place(e, v);
+            return f(self, pl, true);
+        }
+        let pl = self.place(e);
+        let pl = self.through_view(pl, e);
+        if mode == Mode::Mut {
+            self.require_mutable(&pl, e);
+        }
+        self.access(&pl, Access::Read, self.span(e));
+        f(self, pl, false);
+    }
+
+    fn borrowed_tuple(&mut self, e: ExprId, l: List<ExprId>) -> Place {
+        let base = self.pending.len();
+        for x in &self.b.expr_lists[l] {
+            if self.is_place(*x) && !self.is_copy(self.ty(*x)) {
+                let pl = self.place(*x);
+                self.access(&pl, Access::Read, self.span(*x));
+                self.hold_place(pl, Mode::Read, *x);
+            } else {
+                self.operand_value(*x);
+            }
+        }
+        let mut lent = Set::EMPTY;
+        for i in base..self.pending.len() {
+            if let Some(pl) = self.pending[i].place {
+                let s = self.borrow(&pl, false);
+                lent = self.union(lent, s);
+            }
+        }
+        let val = self.collect(base);
+        Place { root: NOWHERE, path: Path::ROOT, lent, val, reach: Reach::Shared, behind: true, viewed: false, expr: e }
+    }
+
+    fn may_leave(&mut self, ok: Val, value: Val, e: ExprId, failing: bool) {
+        if !self.reach {
+            return;
+        }
+        let scope = self.runs.last().map_or(0, |r| r.scope as usize);
+        let base = self.runs.last().map_or(0, |r| r.pending as usize);
+        let quiet = value.is_none() && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.runs.is_empty();
+        if quiet && !self.pending[base..].iter().any(|o| o.linear) {
+            return;
+        }
+        self.hold(ok, e);
+        self.pending.last_mut().unwrap().linear = false;
+        self.maybe(|c| c.leave_fn(value, e, failing));
+        self.pending.pop();
+    }
+    pub fn leave_fn(&mut self, v: Val, e: ExprId, failing: bool) {
+        if !self.reach {
+            return;
+        }
+        let span = self.span(e);
+        match self.runs.last() {
+            None => {
+                self.hold(v, e);
+                self.pending.last_mut().unwrap().linear = false;
+                let n = self.pending.len() - 1;
+                self.leave_with_value(0, 0, n, span);
+                if let Some(f) = self.flow {
+                    self.check_sink(v, if failing { f.error } else { f.result }, e, failing);
+                }
+            }
+            Some(r) => {
+                let (scope, pending, mark) = (r.scope as usize, r.pending as usize, r.mark);
+                self.check_closure_exit(v, e, failing);
+                self.leave_scopes(scope, pending, true, span);
+                let d = self.s.state.capture(mark);
+                let r = self.runs.last_mut().unwrap();
+                r.returns = self.s.state.merge(r.returns.take(), Some(d), &mut self.s.sets);
+                if failing {
+                    r.error = r.error.join(v, &mut self.s.sets);
+                } else {
+                    r.value = r.value.join(v, &mut self.s.sets);
+                }
+            }
+        }
+        self.reach = false;
+    }
+    fn leave_with_value(&mut self, scope: usize, pending: usize, value: usize, span: Span) {
+        let floor = std::mem::replace(&mut self.floor, value);
+        let op = self.pending[value];
+        self.quits_test = self.p.defs[self.def].kind == DefKind::Test;
+        for i in (scope..self.scopes.len()).rev() {
+            self.finish_scope(i, false, span);
+        }
+        self.floor = floor;
+        for k in pending..value {
+            let lost = self.pending[k];
+            if lost.linear && !self.quits_test {
+                self.report_lost_operand(&lost, span);
+            }
+        }
+        self.quits_test = false;
+        let after = self.pending.pop().unwrap();
+        if after.poison != op.poison {
+            self.check_operand(&after);
+        }
+    }
+
+    fn yields(&mut self, v: ExprId) -> Val {
+        let val = if self.is_place(v) && !self.is_copy(self.ty(v)) { self.place_value(v) } else { self.expr(v) };
+        if let (Some(f), true) = (self.flow, self.reach) {
+            self.check_sink(val, f.item, v, false);
+        }
+        if self.reach {
+            self.note_suspension();
+        }
+        Val::NONE
+    }
+
+    pub fn alloc_region(&mut self) -> Set {
+        let alloc = self.p.lang.items.get(&dream_base::sym::ALLOC).copied();
+        let local = self.provides.iter().rev().find(|(s, _)| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)).map(|x| x.1);
+        match local {
+            Some(handler) => self.token(Token::Region { handler }),
+            None => self.token(Token::Caller { alloc: true }),
+        }
+    }
+    fn release_handler(&mut self, h: LocalId, span: Span) {
+        let c = self.s.state.cells[h.0 as usize];
+        if c.poison != 0 && self.props(self.b.locals[h].ty) & props::EXCLUSIVE != 0 && self.releases(self.b.locals[h].ty) {
+            self.report_poisoned(h, c.poison, span);
+        }
+    }
+    fn releases(&self, t: Ty) -> bool {
+        let Some(tr) = self.p.lang.items.get(&dream_base::Symbol::intern("Release")) else { return false };
+        dream_sema::resolve::find_impl(self.p, *tr, t, &[]).is_some()
+    }
+}

@@ -1,0 +1,547 @@
+use crate::flow::{self, Flow, Flows, Sources};
+use crate::path::{Path, Step};
+use crate::props::{self, LENDS, Props, is_scalar};
+use crate::sets::{Set, Sets};
+use crate::state::{Cell, Delta, Mark, State, Val};
+use crate::token::{Death, Event, Gone, NOWHERE, Token, Tokens};
+use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span};
+use dream_thir::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Access {
+    Read,
+    Write,
+    Borrow,
+    Move,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reach {
+    Owned,
+    Shared,
+    Exclusive,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub root: u32,
+    pub path: Path,
+    pub lent: Set,
+    pub val: Val,
+    pub reach: Reach,
+    pub behind: bool,
+    pub viewed: bool,
+    pub expr: ExprId,
+}
+
+#[derive(Clone, Copy)]
+pub struct Operand {
+    pub place: Option<Place>,
+    pub mode: Mode,
+    pub sliced: bool,
+    pub running: bool,
+    pub val: Val,
+    pub expr: ExprId,
+    pub ty: Ty,
+    pub linear: bool,
+    pub poison: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Scope {
+    pub locals: u32,
+    pub defers: u32,
+    pub linears: u32,
+    pub holders: u32,
+    pub provides: u32,
+}
+
+pub struct Loop {
+    pub id: LoopId,
+    pub mark: Mark,
+    pub scope: u32,
+    pub pending: u32,
+    pub breaks: Option<Delta>,
+    pub continues: Option<Delta>,
+    pub value: Val,
+}
+
+pub struct Run {
+    pub closure: ClosureId,
+    pub born: u32,
+    pub mark: Mark,
+    pub scope: u32,
+    pub pending: u32,
+    pub log: Vec<(u32, Path, bool)>,
+    pub returns: Option<Delta>,
+    pub value: Val,
+    pub error: Val,
+    pub body: Flow,
+}
+
+#[derive(Default)]
+pub struct Shared {
+    pub props: Props,
+    pub state: State,
+    pub sets: Sets,
+    pub tokens: Tokens,
+    pub callbacks: FxHashMap<Ty, std::sync::Arc<Flow>>,
+}
+
+pub struct Checker<'a> {
+    pub p: &'a Program,
+    pub flows: &'a Flows,
+    pub b: &'a Body,
+    pub def: DefId,
+    pub sig: Option<&'a FnSig>,
+    pub flow: Option<&'a Flow>,
+    pub checks_contract: bool,
+    pub s: &'a mut Shared,
+    pub reach: bool,
+    pub quits_test: bool,
+    pub events: Vec<Event>,
+    pub pending: Vec<Operand>,
+    pub floor: usize,
+    pub siblings: usize,
+    pub holders: Vec<u32>,
+    pub scopes: Vec<Scope>,
+    pub locals: Vec<u32>,
+    pub defers: Vec<ExprId>,
+    pub linears: Vec<LocalId>,
+    pub provides: Vec<(Ty, LocalId)>,
+    pub loops: Vec<Loop>,
+    pub heads: Vec<(LoopId, Vec<(u32, Cell)>)>,
+    pub runs: Vec<Run>,
+    pub scratch: Vec<u32>,
+    pub temps: FxHashMap<ExprId, u32>,
+    pub params: Vec<u8>,
+    pub mutated: BitSet,
+    pub single_use: BitSet,
+    pub joining: bool,
+    pub pinned: bool,
+    pub callee: DefId,
+    pub diags: Vec<Diag>,
+    pub reported: FxHashSet<(&'static str, Span)>,
+}
+
+const NOT_A_PARAM: u8 = u8::MAX;
+
+impl<'a> Checker<'a> {
+    pub fn new(p: &'a Program, flows: &'a Flows, s: &'a mut Shared, def: DefId, b: &'a Body) -> Self {
+        let n = b.locals.len();
+        s.state.reset(n);
+        s.sets.clear();
+        s.tokens.clear(n);
+        let sig = p.fns.get(&def);
+        let flow = sig.map(|_| flows.of(p, &mut s.props, def));
+        Checker {
+            p,
+            flows,
+            b,
+            def,
+            sig,
+            flow,
+            checks_contract: Flows::contract(p, def).0 != def,
+            s,
+            reach: true,
+            quits_test: false,
+            events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE }],
+            pending: vec![],
+            floor: 0,
+            siblings: usize::MAX,
+            holders: vec![],
+            scopes: vec![],
+            locals: vec![],
+            defers: vec![],
+            linears: vec![],
+            provides: vec![],
+            loops: vec![],
+            heads: vec![],
+            runs: vec![],
+            scratch: vec![],
+            temps: FxHashMap::default(),
+            params: vec![NOT_A_PARAM; n],
+            mutated: BitSet::new(n),
+            single_use: BitSet::new(b.closures.len()),
+            joining: false,
+            pinned: false,
+            callee: DefId::NONE,
+            diags: vec![],
+            reported: FxHashSet::default(),
+        }
+    }
+
+    pub fn ty(&self, e: ExprId) -> Ty {
+        self.b.exprs[e].ty
+    }
+    pub fn span(&self, e: ExprId) -> Span {
+        self.b.exprs[e].span
+    }
+    #[inline]
+    pub fn props(&mut self, t: Ty) -> u16 {
+        self.s.props.of(self.p, t)
+    }
+    pub fn is_linear(&mut self, t: Ty) -> bool {
+        self.props(t) & props::LINEAR != 0
+    }
+    pub fn is_copy(&mut self, t: Ty) -> bool {
+        t.always_copy() || dream_sema::resolve::is_copy_in(self.p, self.sig.map_or(&[], |s| &s.generics.bounds), t)
+    }
+    pub fn join(&mut self, a: Val, b: Val) -> Val {
+        a.join(b, &mut self.s.sets)
+    }
+    pub fn union(&mut self, a: Set, b: Set) -> Set {
+        self.s.sets.union(a, b)
+    }
+    pub fn mask(&mut self, v: Val, t: Ty) -> Val {
+        if v.is_none() {
+            return v;
+        }
+        let k = self.props(t);
+        let pick = |s: Set, bit: u16| if k & bit != 0 { s } else { Set::EMPTY };
+        Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1) }
+    }
+    pub fn token(&mut self, t: Token) -> Set {
+        let id = self.s.tokens.id(t);
+        self.s.sets.one(id)
+    }
+
+    pub fn is_body_local(&self, root: u32) -> bool {
+        (root as usize) < self.b.locals.len()
+    }
+    pub fn kind_of(&self, root: u32) -> Option<LocalKind> {
+        self.is_body_local(root).then(|| self.b.locals[LocalId(root)].kind)
+    }
+
+    pub fn declare(&mut self, l: LocalId, mut c: Cell) {
+        let i = l.0 as usize;
+        if self.joining && self.s.state.born[i] != u32::MAX && self.locals.contains(&l.0) {
+            let old = self.s.state.cells[i];
+            c.val = self.join(c.val, old.val);
+            c.place = self.union(c.place, old.place);
+            self.s.state.set(i, c);
+            return;
+        }
+        self.s.state.declare(i, c);
+        self.locals.push(l.0);
+        let local = &self.b.locals[l];
+        let k = self.props(local.ty);
+        if k & props::SLOTS != 0 || !c.place.is_empty() {
+            self.holders.push(l.0);
+        }
+        if k & props::STORES_LINEAR != 0 && self.reach {
+            self.report_linear_storage(l);
+        }
+        if k & props::LINEAR != 0 && matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) {
+            self.linears.push(l);
+        }
+    }
+
+    pub fn temp_root(&mut self, e: ExprId, scratch: bool) -> u32 {
+        let r = match self.temps.get(&e) {
+            Some(r) => *r,
+            None => {
+                let r = self.s.tokens.new_root();
+                self.temps.insert(e, r);
+                r
+            }
+        };
+        if scratch { self.scratch.push(r) } else { self.locals.push(r) }
+        r
+    }
+
+    pub fn borrow(&mut self, pl: &Place, exclusive: bool) -> Set {
+        let mut s = pl.lent;
+        if pl.root != NOWHERE && pl.reach != Reach::Shared {
+            let site = if pl.expr.is_some() { self.span(pl.expr) } else { Span::NONE };
+            let t = self.token(Token::Loan { root: pl.root, path: pl.path, exclusive, site });
+            s = self.union(s, t);
+        }
+        self.union(s, pl.val.owned)
+    }
+    pub fn as_view(&mut self, pl: &Place, content: Ty, exclusive: bool) -> Val {
+        let top = self.borrow(pl, exclusive);
+        let deep = self.kept_behind(pl.val, content);
+        Val { owned: Set::EMPTY, top, deep }
+    }
+    pub fn kept_behind(&mut self, v: Val, content: Ty) -> Set {
+        if self.props(content) & props::O != 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) }
+    }
+    pub fn inside(&mut self, v: Val) -> Val {
+        Val { owned: self.union(v.owned, v.deep), top: v.deep, deep: v.deep }
+    }
+    pub fn behind(&mut self, v: Val) -> Val {
+        let deep = v.deep;
+        Val { owned: v.owned, top: deep, deep }
+    }
+
+    pub fn access(&mut self, pl: &Place, how: Access, span: Span) {
+        if pl.root == NOWHERE || !self.reach {
+            return;
+        }
+        if self.is_body_local(pl.root) {
+            let c = self.s.state.cells[pl.root as usize];
+            let whole_write = how == Access::Write && pl.path.is_root();
+            if !whole_write {
+                if !c.gone.is_empty() && let Some(g) = self.gone_at(c.gone, pl.path, how == Access::Write) {
+                    self.report_gone(pl, g, span);
+                } else if c.poison != 0 {
+                    self.report_poisoned(LocalId(pl.root), c.poison, span);
+                }
+            }
+            if how != Access::Read && how != Access::Move {
+                self.mutated.insert(pl.root as usize);
+            }
+        }
+        self.disturb(pl.root, pl.path, how, span);
+    }
+    fn gone_at(&self, gone: Set, path: Path, store: bool) -> Option<Gone> {
+        self.s.sets.get(gone).iter().map(|g| self.s.tokens.gone[*g as usize]).find(|g| if store { g.path != path && g.path.covers(path) } else { g.path.overlaps(path) })
+    }
+    #[inline]
+    pub fn disturb(&mut self, root: u32, path: Path, how: Access, span: Span) {
+        if !self.runs.is_empty() {
+            self.log_capture(root, path, how != Access::Read);
+        }
+        let lent = if how == Access::Read { self.s.tokens.is_lent_exclusively(root) } else { self.s.tokens.is_lent(root) };
+        if lent {
+            let death = match how {
+                Access::Read => Death::Read,
+                Access::Write => Death::Written,
+                Access::Borrow => Death::Borrowed,
+                Access::Move => Death::Moved,
+            };
+            self.kill(root, path, death, span);
+        }
+    }
+    fn log_capture(&mut self, root: u32, path: Path, exclusive: bool) {
+        if !self.is_body_local(root) {
+            return;
+        }
+        let born = self.s.state.born[root as usize];
+        for r in self.runs.iter_mut().rev() {
+            if born > r.born {
+                break;
+            }
+            if !r.log.contains(&(root, path, exclusive)) {
+                r.log.push((root, path, exclusive));
+            }
+        }
+    }
+
+    pub fn kill(&mut self, root: u32, path: Path, death: Death, span: Span) {
+        if !self.reach || !self.s.tokens.is_lent(root) {
+            return;
+        }
+        let ends = matches!(death, Death::ScopeEnd | Death::StatementEnd);
+        let s = &mut *self.s;
+        let mut event = 0;
+        let mut poison = |token: u32, events: &mut Vec<Event>, callee: DefId| {
+            if event == 0 {
+                event = events.len() as u32;
+                events.push(Event { death, span, token, callee });
+            }
+            event
+        };
+        for i in 0..self.holders.len() {
+            let h = self.holders[i];
+            let c = s.state.cells[h as usize];
+            if c.poison != 0 || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
+                continue;
+            }
+            let hit = [c.place, c.val.top, c.val.deep, c.val.owned].into_iter().find_map(|x| s.tokens.hit(&s.sets, x, root, path, death));
+            if let Some(t) = hit {
+                let poison = poison(t, &mut self.events, self.callee);
+                s.state.set(h as usize, Cell { poison, ..c });
+            }
+        }
+        for (k, op) in self.pending.iter_mut().enumerate().skip(self.floor) {
+            if op.poison != 0 || !ends && matches!(op.ty.kind(), TyKind::Ptr(_)) {
+                continue;
+            }
+            let place = op.place.map_or(Set::EMPTY, |p| p.lent);
+            let mut hit = [place, op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit(&s.sets, x, root, path, death));
+            if hit.is_none() && k < self.siblings && let Some(p) = op.place && (op.mode != Mode::Mut || p.behind) && p.root == root && p.path.overlaps(path) && death != Death::Read {
+                hit = Some(u32::MAX);
+            }
+            if let Some(t) = hit {
+                op.poison = poison(t, &mut self.events, self.callee);
+            }
+        }
+    }
+
+    pub fn move_out(&mut self, pl: &Place, ty: Ty, span: Span) -> Val {
+        let val = self.mask(pl.val, ty);
+        if pl.root == NOWHERE {
+            if pl.reach != Reach::Owned && self.reach {
+                self.report_move_from_borrow(pl, ty, span);
+            }
+            return val;
+        }
+        if !self.is_body_local(pl.root) {
+            return val;
+        }
+        if pl.reach != Reach::Owned || !pl.path.is_exact() || pl.behind {
+            self.access(pl, Access::Read, span);
+            if self.reach {
+                self.report_move_from_borrow(pl, ty, span);
+            }
+            return val;
+        }
+        self.access(pl, Access::Move, span);
+        let i = pl.root as usize;
+        let mut c = self.s.state.cells[i];
+        if c.started && self.reach && self.holds_iterator(ty) && !self.can_move_running(ty) {
+            self.report_started(pl, span);
+        }
+        self.take(&mut c, pl.path, span, false);
+        self.s.state.set(i, c);
+        val
+    }
+    pub fn take(&mut self, c: &mut Cell, path: Path, span: Span, unset: bool) {
+        let g = self.s.tokens.gone_id(Gone { path, span, unset });
+        let g = self.s.sets.one(g);
+        c.gone = self.union(c.gone, g);
+        let d = self.s.tokens.path_id(path);
+        let d = self.s.sets.one(d);
+        c.done = self.union(c.done, d);
+    }
+    pub fn holds_iterator(&mut self, t: Ty) -> bool {
+        if is_scalar(t) || !t.has(flags::PARAM | flags::OPAQUE) && self.props(t) & props::ITERATOR == 0 {
+            return false;
+        }
+        t.any(&mut |x| matches!(x.kind(), TyKind::Opaque(..)) || self.is_iterator_param(x))
+    }
+
+    pub fn store(&mut self, pl: &Place, v: Val, whole: bool, span: Span) {
+        if !self.reach {
+            return;
+        }
+        if pl.root != NOWHERE && self.is_body_local(pl.root) {
+            let l = LocalId(pl.root);
+            let i = pl.root as usize;
+            let mut c = self.s.state.cells[i];
+            if whole && pl.path.is_root() {
+                c.val = self.mask(v, self.b.locals[l].ty);
+                (c.gone, c.done, c.poison, c.started) = (Set::EMPTY, Set::EMPTY, 0, false);
+            } else {
+                if whole && !c.gone.is_empty() {
+                    self.refill(&mut c, pl.path);
+                }
+                let t = self.b.locals[l].ty;
+                let shifted = if pl.behind { self.sink_down(v, t) } else { v };
+                let v = self.mask(shifted, t);
+                c.val = self.join(c.val, v);
+            }
+            self.s.state.set(i, c);
+            if self.b.locals[l].kind == LocalKind::Param(Mode::Mut) || self.is_handler_self(l) {
+                self.check_param_store(l, v, span);
+            }
+        }
+        if !v.is_none() && !pl.lent.is_empty() {
+            self.store_through(pl.lent, v, span, 0);
+        }
+    }
+    pub fn is_handler_self(&self, l: LocalId) -> bool {
+        self.params[l.0 as usize] == 0 && self.flow.is_some() && Flows::contract(self.p, self.def).1
+    }
+    fn refill(&mut self, c: &mut Cell, path: Path) {
+        let tokens = &self.s.tokens;
+        c.gone = self.s.sets.filter(c.gone, |g| !path.covers(tokens.gone[g as usize].path));
+        c.done = self.s.sets.filter(c.done, |d| !path.covers(tokens.paths[d as usize]));
+    }
+    fn sink_down(&mut self, v: Val, holder: Ty) -> Val {
+        let deep = if self.props(holder) & props::O == 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) };
+        Val { owned: v.owned, top: Set::EMPTY, deep }
+    }
+    fn store_through(&mut self, lent: Set, v: Val, span: Span, depth: u32) {
+        let targets: Vec<u32> = self
+            .s
+            .sets
+            .get(lent)
+            .iter()
+            .filter_map(|t| match self.s.tokens.all[*t as usize] {
+                Token::Loan { root, .. } => Some(root),
+                Token::Param { local, slot } if slot as usize == flow::PLACE || slot as usize == flow::TOP => Some(local.0),
+                _ => None,
+            })
+            .collect();
+        for root in targets {
+            if !self.is_body_local(root) || depth > 8 {
+                continue;
+            }
+            let l = LocalId(root);
+            let mut c = self.s.state.cells[root as usize];
+            let t = self.b.locals[l].ty;
+            let spread = self.sink_down(v, t);
+            let more = self.mask(Val { top: spread.deep, ..spread }, t);
+            c.val = self.join(c.val, more);
+            self.s.state.set(root as usize, c);
+            let kind = self.b.locals[l].kind;
+            if kind == LocalKind::Param(Mode::Mut) || self.is_handler_self(l) {
+                self.check_param_store(l, v, span);
+            }
+            if !c.place.is_empty() {
+                self.store_through(c.place, v, span, depth + 1);
+            }
+        }
+    }
+
+    pub fn param_index(&self, l: LocalId) -> Option<usize> {
+        let i = self.params[l.0 as usize];
+        (i != NOT_A_PARAM).then_some(i as usize)
+    }
+    pub fn closure_param(&self, l: LocalId) -> Option<(usize, usize)> {
+        self.runs.iter().enumerate().rev().find_map(|(r, run)| {
+            let c = &self.b.closures[run.closure];
+            Some((r, c.params.iter().position(|q| q.local == l)?))
+        })
+    }
+
+    pub fn maybe<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let m = self.s.state.mark();
+        let before = self.reach;
+        let r = f(self);
+        let d = self.reach.then(|| self.s.state.capture(m));
+        self.s.state.undo(m);
+        self.reach = before;
+        if let Some(d) = d {
+            self.s.state.widen(d, &mut self.s.sets);
+        }
+        self.s.state.unmark();
+        r
+    }
+
+    pub fn param_cell(&mut self, l: LocalId, mode: Mode) -> Cell {
+        let t = self.b.locals[l].ty;
+        let k = self.props(t);
+        let mut slot = |bit: u16, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
+        let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP) };
+        let started = mode == Mode::Mut && self.holds_iterator(t);
+        let place = if mode != Mode::Read || is_scalar(t) {
+            Set::EMPTY
+        } else if self.runs.is_empty() && self.sig.is_some_and(|s| s.generator.is_some()) && self.is_copy(t) {
+            self.token(Token::Loan { root: l.0, path: Path::ROOT, exclusive: false, site: Span::NONE })
+        } else {
+            self.token(Token::Param { local: l, slot: flow::PLACE as u8 })
+        };
+        Cell { val, place, started, ..Cell::default() }
+    }
+
+    pub fn lends(&mut self, t: Ty) -> bool {
+        self.props(t) & LENDS != 0
+    }
+
+    pub fn allows_service_memory(&self, mask: Sources, alloc: bool) -> bool {
+        mask & if alloc { flow::ALLOC } else { flow::SERVICES } != 0 || !self.checks_contract && mask & flow::PARAMETRIC != 0 || self.sig.is_none()
+    }
+    pub fn allowed(&self, mask: Sources, param: usize, slot: usize) -> bool {
+        mask & flow::source(param, slot) != 0
+            || self.checks_contract && slot == flow::TOP && mask & flow::source(param, flow::DEEP) != 0
+            || !self.checks_contract && slot != flow::PLACE && mask & flow::PARAMETRIC != 0
+    }
+
+    pub fn step(&mut self, pl: &Place, step: Step) -> Place {
+        Place { path: if pl.root == NOWHERE { Path::ROOT } else { pl.path.push(step) }, ..*pl }
+    }
+}

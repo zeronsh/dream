@@ -271,6 +271,13 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Int(value), ty, span)
     }
 
+    pub fn is_handed_over(&self, e: ast::ExprId) -> bool {
+        match self.ast.exprs[e].kind {
+            E::Move(_) => true,
+            E::Tuple(es) => self.ast.expr_lists[es].iter().any(|x| matches!(self.ast.exprs[*x].kind, E::Move(_))),
+            _ => false,
+        }
+    }
     pub fn matched(&mut self, e: ast::ExprId) -> ExprId {
         self.borrows_tuple = matches!(self.ast.exprs[e].kind, E::Tuple(_));
         self.expr(e, NO)

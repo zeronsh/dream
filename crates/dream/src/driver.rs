@@ -170,8 +170,13 @@ fn build_program(o: &Options, loaded: &mut Loaded, store: Option<&Store>, output
     if diagnostics::report(diags, &loaded.sources) {
         return Ok(false);
     }
+    let diags = timings.phase("borrow", || dream_borrow::check(&program));
+    timings.work(program.bodies.iter().flatten().count(), "bodies");
+    if diagnostics::report(diags, &loaded.sources) {
+        return Ok(false);
+    }
     if o.command == Command::Check {
-        return Err("borrow checking is not part of this compiler yet".into());
+        return Ok(true);
     }
     let (mut module, diags) = timings.phase("lower", || dream_lower::lower(&program, &loaded.sources, dream_lower::Opts { tests: o.command == Command::Test, ..Default::default() }));
     timings.work(generate::instruction_count(&module), "insts");

@@ -1,0 +1,121 @@
+struct Pair {
+    a: Vec<u32>
+    b: Vec<u32>
+}
+struct Bag {
+    items: Vec<u32>
+    count: usize
+}
+impl Bag {
+    fn add(mut self, x: u32)
+        needs Alloc
+    {
+        self.items.push(x)
+        self.count += 1
+    }
+    fn add_all(mut self, xs: [u32])
+        needs Alloc
+    {
+        for x in xs { self.add(x) }
+    }
+    fn size(self) -> usize { self.count }
+}
+
+fn both(mut a: Vec<u32>, mut b: Vec<u32>) { swap(mut a, mut b) }
+fn copy_into(mut to: Vec<u32>, from: [u32]) { to[0] = from[0] }
+fn halves(mut a: [u32], mut b: [u32]) { swap(mut a[0], mut b[0]) }
+fn change(mut x: u32) { x += 1 }
+
+fn e0503_same_twice(mut v: Vec<u32>) {
+    both(mut v, mut v)
+}
+fn e0503_mut_and_read(mut v: Vec<u32>) {
+    copy_into(mut v, v)
+}
+fn e0503_mut_and_slice(mut v: Vec<u32>) {
+    copy_into(mut v, v[1..])
+}
+fn e0503_whole_and_field(mut p: Pair) {
+    pair_and_part(mut p, mut p.a)
+}
+fn pair_and_part(mut p: Pair, mut a: Vec<u32>) { swap(mut p.a, mut a) }
+fn e0503_unknown_indices(mut v: Vec<Vec<u32>>, i: usize, j: usize) {
+    both(mut v[i], mut v[j])
+}
+fn e0503_overlapping_ranges(mut v: Vec<u32>, m: usize) {
+    halves(mut v[..m + 1], mut v[m..])
+}
+fn e0503_method_and_argument(mut b: Bag)
+    needs Alloc
+{
+    b.add_all(b.items)
+}
+fn e0503_view_of_changed_argument(mut v: Vec<u32>) {
+    let s: [u32] = v
+    copy_into(mut v, s)
+}
+
+fn e0507_param_is_read_only(v: Vec<u32>)
+    needs Alloc
+{
+    v.push(1)
+}
+fn e0507_let_is_read_only()
+    needs Alloc
+{
+    let v: Vec<u32> = []
+    v.push(1)
+}
+fn e0507_field_of_param(b: Bag) {
+    b.count = 1
+}
+fn e0507_loop_element(v: Vec<Bag>) {
+    for b in v { b.count = 1 }
+}
+fn e0507_through_a_view(s: [u32]) {
+    s[0] = 1
+}
+fn e0507_assign_let() -> u32 {
+    let x = 1u32
+    x = 2
+    x
+}
+
+fn disjoint_fields(mut p: Pair) {
+    both(mut p.a, mut p.b)
+    copy_into(mut p.a, p.b)
+}
+fn split_ranges(mut v: Vec<u32>, m: usize)
+    requires m <= v.len
+{
+    halves(mut v[..m], mut v[m..])
+}
+fn neighbours(mut v: Vec<Vec<u32>>, i: usize)
+    requires i + 1 < v.len
+{
+    both(mut v[i], mut v[i + 1])
+}
+fn argument_reads_first(mut b: Bag)
+    needs Alloc
+{
+    b.add(b.count as u32)
+    b.add(b.size() as u32)
+    b.add(b.items[0])
+}
+fn change_elements(mut v: Vec<u32>) {
+    for mut x in mut v { x += 1 }
+    for i in 0..v.len { change(mut v[i]) }
+}
+fn local_is_mutable()
+    needs Alloc
+{
+    var v: Vec<u32> = []
+    v.push(1)
+    change(mut v[0])
+}
+fn reborrow_twice(mut b: Bag, xs: [u32])
+    needs Alloc
+{
+    b.add_all(xs)
+    b.add_all(xs)
+}

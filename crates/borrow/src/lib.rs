@@ -1,0 +1,95 @@
+mod call;
+mod check;
+mod expr;
+mod flow;
+mod path;
+mod pattern;
+mod pin;
+mod place;
+mod props;
+mod report;
+mod sets;
+mod state;
+mod token;
+
+use check::{Checker, Shared};
+use dream_base::Diag;
+use dream_base::par::par_map;
+use dream_thir::*;
+use flow::Flows;
+use state::Cell;
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub struct Borrow<'p> {
+    id: u64,
+    program: &'p Program,
+    flows: Flows,
+}
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+pub struct Checked {
+    pub diags: Vec<Diag>,
+}
+
+thread_local! {
+    static SHARED: RefCell<(u64, Shared)> = RefCell::default();
+}
+
+impl<'p> Borrow<'p> {
+    pub fn new(program: &'p Program) -> Self {
+        Borrow { id: NEXT.fetch_add(1, Ordering::Relaxed), program, flows: Flows::new(program) }
+    }
+    pub fn check(&self, def: DefId) -> Checked {
+        let Some(body) = self.program.body(def) else { return Checked::default() };
+        SHARED.with_borrow_mut(|(owner, shared)| {
+            if *owner != self.id {
+                *owner = self.id;
+                *shared = Shared::default();
+            }
+            shared.callbacks.clear();
+            Checked { diags: check_body(self.program, &self.flows, shared, def, body).diags }
+        })
+    }
+    pub fn check_all(&self) -> Vec<Diag> {
+        let n = self.program.bodies.len();
+        let mut out: Vec<Vec<Diag>> = par_map(n, 16, |i| self.check(DefId(i as u32)).diags);
+        SHARED.with_borrow_mut(|s| s.0 = 0);
+        out.iter_mut().flat_map(std::mem::take).collect()
+    }
+}
+
+pub fn check(program: &Program) -> Vec<Diag> {
+    Borrow::new(program).check_all()
+}
+
+#[derive(Default)]
+struct Outcome {
+    diags: Vec<Diag>,
+    pinned: bool,
+}
+
+fn check_body(p: &Program, flows: &Flows, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
+    if p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost) || p.defs[def].kind == DefKind::Law {
+        return Outcome::default();
+    }
+    let mut c = Checker::new(p, flows, s, def, b);
+    c.open();
+    for (i, l) in b.params.iter().enumerate() {
+        c.params[l.0 as usize] = i.min(254) as u8;
+        let mode = match b.locals[*l].kind {
+            LocalKind::Param(m) => m,
+            _ => Mode::Read,
+        };
+        let cell: Cell = c.param_cell(*l, mode);
+        c.declare(*l, cell);
+    }
+    let value = b.value.0;
+    if value.is_some() {
+        let v = c.expr(value);
+        c.leave_fn(v, value, false);
+    }
+    c.warn_unused();
+    Outcome { diags: std::mem::take(&mut c.diags), pinned: c.pinned }
+}

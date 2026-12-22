@@ -1,0 +1,304 @@
+struct Doc {
+    text: String
+    title: String
+    words: Vec<str>
+}
+struct Cursor {
+    text: str
+    at: usize
+}
+
+fn eat(move s: String) {}
+fn len_of(s: str) -> usize { s.len }
+
+fn e0502_push_while_viewed(mut v: Vec<u32>) -> u32
+    needs Alloc
+{
+    let s: [u32] = v
+    v.push(1)
+    s[0]
+}
+fn e0502_string_changed_while_viewed(mut a: String) -> usize
+    needs Alloc
+{
+    let s = a.as_str()
+    a.push_str("x")
+    s.len
+}
+fn e0502_moved_while_viewed(move a: String) -> usize {
+    let s = a.trim()
+    eat(move a)
+    s.len
+}
+fn e0502_overwritten_while_viewed() -> usize
+    needs Alloc
+{
+    var a = "one".to_string()
+    let s = a.as_str()
+    a = "two".to_string()
+    s.len
+}
+fn e0502_owner_ends_first() -> usize
+    needs Alloc
+{
+    var s = ""
+    {
+        let a = "one".to_string()
+        s = a
+    }
+    s.len
+}
+fn view_renewed_after_change(mut a: String) -> usize
+    needs Alloc
+{
+    var s = ""
+    var n = 0usize
+    for i in 0..3 {
+        n += s.len
+        a.push_str("x")
+        s = a
+    }
+    n
+}
+fn e0502_view_from_last_iteration() -> usize
+    needs Alloc
+{
+    var last = ""
+    var n = 0usize
+    for i in 0..3 {
+        let a = "x".to_string()
+        n += last.len
+        last = a
+    }
+    n
+}
+fn e0502_through_a_struct(mut a: String) -> usize
+    needs Alloc
+{
+    let c = Cursor { text: a, at: 0 }
+    a.push_str("x")
+    c.text.len
+}
+fn e0502_through_a_call(mut a: String) -> usize
+    needs Alloc
+{
+    let s = a.trim().first_chars(2)
+    a.clear()
+    s.len
+}
+fn e0502_in_one_branch(mut a: String, c: bool) -> usize
+    needs Alloc
+{
+    let s = if c { a.as_str() } else { "static" }
+    a.push_str("x")
+    s.len
+}
+fn e0502_field_changed(mut d: Doc) -> usize
+    needs Alloc
+{
+    let t = d.title.as_str()
+    d.title.push_str("!")
+    t.len
+}
+struct Card { title: String }
+fn e0502_whole_changed(mut d: Card, move e: Card) -> usize {
+    let t = d.title.as_str()
+    d = move e
+    t.len
+}
+fn e0502_nested_views(mut v: Vec<str>) -> usize
+    needs Alloc
+{
+    let inner: [str] = v
+    let rest = inner[1..]
+    v.push("x")
+    rest.len
+}
+fn e0502_stored_in_a_local_vec() -> usize
+    needs Alloc
+{
+    var a = "one two".to_string()
+    var parts: Vec<str> = []
+    for w in a.words() { parts.push(w) }
+    a.clear()
+    parts[0].len
+}
+fn e0502_grows_while_iterated(mut v: Vec<u32>)
+    needs Alloc
+{
+    for x in v { v.push(x) }
+}
+fn e0502_iterator_outlives_change(mut v: Vec<u32>) -> usize
+    needs Alloc
+{
+    var it = v.iter()
+    v.push(1)
+    it.count()
+}
+
+fn e0504_return_local() -> str
+    needs Alloc
+{
+    let a = "one".to_string()
+    a
+}
+fn e0504_return_view_of_owned(move a: String) -> str {
+    a.trim()
+}
+fn e0504_return_struct_of_local() -> Cursor
+    needs Alloc
+{
+    let a = "one".to_string()
+    Cursor { text: a, at: 0 }
+}
+fn e0504_return_vec_of_local_views() -> Vec<str>
+    needs Alloc
+{
+    let a = "one two".to_string()
+    var parts: Vec<str> = []
+    for w in a.words() { parts.push(w) }
+    parts
+}
+fn e0504_return_local_slice() -> [u32]
+    needs Alloc
+{
+    let v: Vec<u32> = [1, 2, 3]
+    v[1..]
+}
+fn e0504_return_iterator_over_local() -> Iter<u32>
+    needs Alloc
+{
+    let v: Vec<u32> = [1, 2, 3]
+    v.iter()
+}
+fn e0504_return_local_early(c: bool) -> str
+    needs Alloc
+{
+    let a = "one".to_string()
+    if c { return a }
+    ""
+}
+fn e0504_yield_local() -> Iter<str>
+    needs Alloc
+{
+    let a = "one".to_string()
+    yield a.as_str()
+}
+fn e0504_fail_with_local() -> u32
+    needs Alloc
+    fails Bad
+{
+    let a = "one".to_string()
+    fail Bad { text: a }
+}
+struct Bad { text: str }
+
+fn e0505_store_in_param(mut out: Vec<str>, s: str)
+    needs Alloc
+{
+    out.push(s)
+}
+fn e0505_store_local_in_param(mut out: Vec<str>)
+    needs Alloc
+{
+    let a = "one".to_string()
+    out.push(a)
+}
+fn e0505_store_in_param_field(mut d: Doc, s: str)
+    needs Alloc
+{
+    d.words.push(s)
+}
+fn e0505_assign_param_view(mut c: Cursor, s: str) {
+    c.text = s
+}
+fn e0505_view_of_itself(mut d: Doc)
+    needs Alloc
+{
+    d.words.push(d.text)
+}
+
+fn view_then_change(mut v: Vec<u32>) -> usize
+    needs Alloc
+{
+    let s: [u32] = v
+    let n = s.len
+    v.push(1)
+    n + v.len
+}
+fn view_renewed_each_time(mut a: String) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for i in 0..3 {
+        let s = a.as_str()
+        n += s.len
+        a.push_str("x")
+    }
+    n
+}
+fn rebound_view(mut a: String) -> usize
+    needs Alloc
+{
+    var s = a.as_str()
+    a.push_str("x")
+    s = a
+    s.len
+}
+fn other_field(mut d: Doc) -> usize
+    needs Alloc
+{
+    let t = d.title.as_str()
+    d.text.push_str("!")
+    t.len
+}
+fn index_then_push(mut v: Vec<u32>)
+    needs Alloc
+{
+    v.push(v[0])
+    v.push(v.len as u32)
+}
+fn return_param_view(a: String) -> str { a.trim() }
+fn return_part(s: str) -> str { s[1..] }
+fn return_static() -> str { "static" }
+fn return_words(line: str) -> Vec<str>
+    needs Alloc
+{
+    var parts: Vec<str> = []
+    for w in line.words() { parts.push(w) }
+    parts
+}
+fn return_from_mut_param(mut a: String) -> str
+    needs Alloc
+{
+    a.push_str("x")
+    a.trim()
+}
+fn advance(mut c: Cursor) -> char? {
+    let ch = c.text[c.at..].first_char()?
+    c.at += ch.utf8_len()
+    Some(ch)
+}
+fn shrink(mut c: Cursor) {
+    c.text = c.text[1..]
+}
+fn store_static(mut out: Vec<str>)
+    needs Alloc
+{
+    out.push("static")
+}
+fn store_allocated(mut out: Vec<String>, s: str)
+    needs Alloc
+{
+    out.push(s.to_string())
+}
+fn longest(xs: [str]) -> str {
+    var best = ""
+    for x in xs { if x.len > best.len { best = x } }
+    best
+}
+fn uses_longest(line: str) -> str
+    needs Alloc
+{
+    longest(return_words(line))
+}

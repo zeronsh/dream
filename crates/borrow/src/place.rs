@@ -1,0 +1,250 @@
+use crate::check::{Access, Checker, Place, Reach};
+use crate::token::Token;
+use crate::flow;
+use crate::path::{Path, Step};
+use crate::sets::Set;
+use crate::state::Val;
+use crate::token::NOWHERE;
+use dream_thir::*;
+
+impl<'a> Checker<'a> {
+    pub fn is_place(&self, e: ExprId) -> bool {
+        match self.b.exprs[e].kind {
+            ExprKind::Local(_) => true,
+            ExprKind::Field(b, _) => self.is_place(b),
+            ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.ty(b).kind(), TyKind::Slice(_) | TyKind::Str),
+            ExprKind::Coerce(c, b) => self.reborrows(c, e, b) && self.is_place(b),
+            _ => false,
+        }
+    }
+    pub fn reborrows(&self, c: Coercion, e: ExprId, b: ExprId) -> bool {
+        !matches!(c, Coercion::StrToString | Coercion::SliceToVec) && self.lends_place(c, e, b)
+    }
+    fn lends_place(&self, c: Coercion, e: ExprId, b: ExprId) -> bool {
+        matches!(c, Coercion::ArrayToSlice | Coercion::VecToSlice | Coercion::StringToStr) || is_view(self.ty(e)) != is_view(self.ty(b)) && c != Coercion::NeverToAny
+    }
+
+    pub fn place(&mut self, e: ExprId) -> Place {
+        match self.b.exprs[e].kind {
+            ExprKind::Local(l) => self.local_place(l, e),
+            ExprKind::Field(b, i) => {
+                let base = self.place_or_temp(b);
+                let base = self.through_view(base, b);
+                let mut pl = self.step(&base, Step::Field(i));
+                pl.expr = e;
+                if self.field_is_mut_ref(b, i) {
+                    pl.lent = self.union(pl.lent, base.val.top);
+                    pl.val = self.inside(pl.val);
+                    pl.behind = true;
+                    if base.reach != Reach::Shared || self.is_self_place(&base) {
+                        pl.reach = Reach::Exclusive;
+                    }
+                }
+                let stored = self.field_type(b, i);
+                if matches!(stored.map(|t| t.kind()), Some(TyKind::Ptr(_))) {
+                    pl.val.top = self.union(pl.val.top, pl.val.owned);
+                }
+                pl.viewed = is_view(self.ty(e)) && !stored.is_some_and(is_view);
+                pl
+            }
+            ExprKind::Index(b, i) => {
+                let base = self.elements(b);
+                let at = match self.b.exprs[i].kind {
+                    ExprKind::Int(n) => u64::try_from(n).ok(),
+                    _ => None,
+                };
+                let base = self.while_evaluating(base, |c| {
+                    c.read(i);
+                });
+                let mut pl = self.step(&base, Step::Index(at));
+                pl.expr = e;
+                pl.viewed = is_view(self.ty(e)) && !matches!(self.ty(b).kind(), TyKind::Slice(x) | TyKind::Array(x, _) if is_view(x));
+                pl
+            }
+            ExprKind::Slice { base, lo, hi, .. } => {
+                let pl = self.elements(base);
+                let mut pl = self.while_evaluating(pl, |c| {
+                    if lo.is_some() {
+                        c.read(lo);
+                    }
+                    if hi.is_some() {
+                        c.read(hi);
+                    }
+                });
+                pl.expr = e;
+                pl
+            }
+            ExprKind::Coerce(c, b) if self.reborrows(c, e, b) => {
+                if is_view(self.ty(b)) && !is_view(self.ty(e)) && !matches!(self.ty(e).kind(), TyKind::Slice(_) | TyKind::Str) {
+                    let pl = self.place_or_temp(b);
+                    self.through_view(pl, b)
+                } else if is_view(self.ty(e)) && !is_view(self.ty(b)) {
+                    let mut pl = self.place_or_temp(b);
+                    (pl.viewed, pl.expr) = (true, e);
+                    pl
+                } else {
+                    let mut pl = self.elements(e);
+                    pl.expr = e;
+                    pl
+                }
+            }
+            _ => self.temp(e),
+        }
+    }
+    fn while_evaluating(&mut self, pl: Place, f: impl FnOnce(&mut Self)) -> Place {
+        self.hold_place(pl, Mode::Read, pl.expr);
+        f(self);
+        let op = self.pending.pop().unwrap();
+        self.check_operand(&op);
+        pl
+    }
+    fn is_self_place(&self, pl: &Place) -> bool {
+        pl.root != NOWHERE && self.is_body_local(pl.root) && self.is_handler_self(LocalId(pl.root))
+    }
+
+    fn local_place(&mut self, l: LocalId, e: ExprId) -> Place {
+        let c = self.s.state.cells[l.0 as usize];
+        let reach = match self.b.locals[l].kind {
+            LocalKind::Param(Mode::Read) | LocalKind::Borrow | LocalKind::Result | LocalKind::Quant => Reach::Shared,
+            LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
+            LocalKind::Param(Mode::Move) | LocalKind::Var => Reach::Owned,
+        };
+        Place { root: l.0, path: Path::ROOT, lent: c.place, val: c.val, reach, behind: false, viewed: false, expr: e }
+    }
+    pub fn place_or_temp(&mut self, e: ExprId) -> Place {
+        let projection = matches!(self.b.exprs[e].kind, ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. });
+        if projection || self.is_place(e) {
+            self.place(e)
+        } else if self.is_static(e) {
+            Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, expr: e }
+        } else {
+            self.temp(e)
+        }
+    }
+    fn is_static(&self, e: ExprId) -> bool {
+        match self.b.exprs[e].kind {
+            ExprKind::Const(..) => true,
+            ExprKind::Array(l) => l.is_empty(),
+            _ => false,
+        }
+    }
+    pub fn temp(&mut self, e: ExprId) -> Place {
+        let val = self.expr(e);
+        self.temp_place(e, val)
+    }
+    pub fn temp_place(&mut self, e: ExprId, val: Val) -> Place {
+        let root = self.temp_root(e, false);
+        Place { root, path: Path::ROOT, lent: Set::EMPTY, val, reach: Reach::Owned, behind: false, viewed: false, expr: e }
+    }
+    fn is_handed_in(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Param(i, _) if i < 64 && self.flow.is_some_and(|f| f.fresh >> i & 1 == 0))
+    }
+    pub fn pointee(&mut self, pointer: Val, t: Ty, e: ExprId) -> Place {
+        let mut val = self.inside(Val { owned: Set::EMPTY, ..pointer });
+        if self.is_handed_in(content_of(t)) {
+            let tokens = &self.s.tokens;
+            val.top = self.s.sets.filter(val.deep, |t| !matches!(tokens.all[t as usize], Token::Param { slot, .. } if slot as usize == flow::OWNED));
+            val.deep = val.top;
+        }
+        Place { root: NOWHERE, path: Path::ROOT, lent: pointer.top, val, reach: Reach::Shared, behind: true, viewed: true, expr: e }
+    }
+    pub fn through_view(&mut self, pl: Place, e: ExprId) -> Place {
+        if pl.viewed || !is_view(self.ty(e)) {
+            return pl;
+        }
+        self.access(&pl, Access::Read, self.span(e));
+        self.pointee(pl.val, self.ty(e), e)
+    }
+
+    pub fn elements(&mut self, e: ExprId) -> Place {
+        match (self.b.exprs[e].kind, self.ty(e).kind()) {
+            (ExprKind::Coerce(c @ (Coercion::VecToSlice | Coercion::StringToStr | Coercion::ArrayToSlice), b), _) => {
+                let pl = self.place_or_temp(b);
+                let mut pl = self.through_view(pl, b);
+                if c != Coercion::ArrayToSlice {
+                    pl.val = self.behind(pl.val);
+                    pl.behind = true;
+                }
+                pl.viewed = false;
+                pl
+            }
+            (ExprKind::Slice { .. }, _) => self.place(e),
+            (ExprKind::Local(l), TyKind::Slice(_)) if matches!(self.b.locals[l].kind, LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow) => {
+                let mut pl = self.local_place(l, e);
+                pl.val = self.inside(pl.val);
+                pl.behind = true;
+                pl
+            }
+            (ExprKind::Field(b, i), TyKind::Slice(_)) if self.field_is_mut_ref(b, i) => {
+                let mut pl = self.place(e);
+                pl.val = self.inside(pl.val);
+                pl
+            }
+            (_, TyKind::Slice(_) | TyKind::Str) => {
+                let v = self.read(e);
+                let mut pl = self.pointee(v, self.ty(e), e);
+                pl.viewed = false;
+                pl
+            }
+            _ => {
+                let pl = self.place_or_temp(e);
+                self.through_view(pl, e)
+            }
+        }
+    }
+    pub fn element_place(&mut self, iter: ExprId) -> Place {
+        let pl = self.elements(iter);
+        if matches!(self.ty(iter).kind(), TyKind::Adt(..)) {
+            let val = self.behind(pl.val);
+            return Place { val, behind: true, ..pl };
+        }
+        pl
+    }
+
+    pub fn field_type(&self, b: ExprId, i: u32) -> Option<Ty> {
+        let mut t = self.ty(b);
+        while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+            t = x;
+        }
+        match t.kind() {
+            TyKind::Adt(d, args) => self.p.adts.get(&d)?.variants.first()?.fields.get(i as usize).map(|f| f.ty.subst(args)),
+            TyKind::Tuple(ts) => ts.get(i as usize).copied(),
+            _ => None,
+        }
+    }
+    pub fn field_is_mut_ref(&self, b: ExprId, i: u32) -> bool {
+        matches!(self.field_type(b, i).map(|t| t.kind()), Some(TyKind::MutRef(_)))
+    }
+    pub fn exclusive_slice(&self, e: ExprId) -> bool {
+        matches!(self.ty(e).kind(), TyKind::Slice(_))
+            && match self.b.exprs[e].kind {
+                ExprKind::Local(l) => matches!(self.b.locals[l].kind, LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow),
+                ExprKind::Field(b, i) => self.field_is_mut_ref(b, i),
+                _ => false,
+            }
+    }
+
+    pub fn load(&mut self, pl: &Place, e: ExprId) -> Val {
+        let t = self.ty(e);
+        let elements = matches!(self.b.exprs[e].kind, ExprKind::Slice { .. } | ExprKind::Coerce(..)) && matches!(t.kind(), TyKind::Slice(_) | TyKind::Str);
+        if pl.viewed && is_view(t) || elements || is_view(t) && matches!(self.b.exprs[e].kind, ExprKind::Coerce(..)) {
+            let v = self.as_view(pl, content_of(t), false);
+            return self.mask(v, t);
+        }
+        if self.exclusive_slice(e) {
+            let val = self.inside(pl.val);
+            return self.as_view(&Place { val, ..*pl }, content_of(t), false);
+        }
+        self.mask(pl.val, t)
+    }
+}
+
+pub fn is_view(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::View(_))
+}
+pub fn content_of(t: Ty) -> Ty {
+    match t.kind() {
+        TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Ptr(x) => x,
+        _ => t,
+    }
+}

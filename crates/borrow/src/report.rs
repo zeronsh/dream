@@ -1,0 +1,400 @@
+use crate::check::{Checker, Operand, Place};
+use crate::flow;
+use crate::path::{Path, Step};
+use crate::props;
+use crate::sets::Set;
+use crate::state::Cell;
+use crate::token::{Death, Event, Gone, NOWHERE, Token};
+use dream_base::{Diag, Span, Symbol, sym};
+use dream_thir::*;
+
+impl<'a> Checker<'a> {
+    fn report(&mut self, d: Diag) {
+        if self.reach && self.reported.insert((d.code, d.span)) {
+            self.diags.push(d);
+        }
+    }
+    pub fn text(&self, e: ExprId) -> Option<String> {
+        if e.is_none() {
+            return None;
+        }
+        match self.b.exprs[e].kind {
+            ExprKind::Local(l) => self.name(l),
+            ExprKind::Field(b, i) => {
+                let base = self.text(b)?;
+                let mut t = self.ty(b);
+                while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+                    t = x;
+                }
+                match t.kind() {
+                    TyKind::Adt(d, _) => Some(format!("{base}.{}", self.p.adts.get(&d)?.variants.first()?.fields.get(i as usize)?.name)),
+                    _ => Some(format!("{base}.{i}")),
+                }
+            }
+            ExprKind::Index(b, i) => match self.b.exprs[i].kind {
+                ExprKind::Int(n) => Some(format!("{}[{n}]", self.text(b)?)),
+                _ => Some(format!("{}[{}]", self.text(b)?, self.text(i).unwrap_or_else(|| "..".into()))),
+            },
+            ExprKind::Slice { base, .. } => Some(format!("{}[..]", self.text(base)?)),
+            ExprKind::Coerce(_, x) => self.text(x),
+            _ => None,
+        }
+    }
+    fn name(&self, l: LocalId) -> Option<String> {
+        let n = self.b.locals[l].name;
+        (n != sym::EMPTY).then(|| n.to_string())
+    }
+    fn root_text(&self, root: u32) -> String {
+        match self.kind_of(root) {
+            Some(_) => self.name(LocalId(root)).unwrap_or_else(|| "this value".into()),
+            None => "this temporary value".into(),
+        }
+    }
+    fn path_text(&self, root: u32, path: Path) -> String {
+        let mut out = self.root_text(root);
+        if self.kind_of(root).is_none() {
+            return out;
+        }
+        let mut t = self.b.locals[LocalId(root)].ty;
+        for s in path.steps() {
+            while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+                t = x;
+            }
+            let field = match (s, t.kind()) {
+                (Step::Field(i), TyKind::Adt(d, args)) => self.p.adts.get(&d).filter(|a| !a.is_enum).and_then(|a| Some((a.variants.first()?.fields.get(i as usize)?, args))),
+                _ => None,
+            };
+            match (s, field) {
+                (_, Some((f, args))) => {
+                    out += &format!(".{}", f.name);
+                    t = f.ty.subst(args);
+                }
+                (Step::Field(i), None) => match t.kind() {
+                    TyKind::Tuple(ts) if (i as usize) < ts.len() => {
+                        out += &format!(".{i}");
+                        t = ts[i as usize];
+                    }
+                    _ => return out,
+                },
+                (Step::Index(i), _) => {
+                    return match i {
+                        Some(i) => format!("{out}[{i}]"),
+                        None => format!("{out}[..]"),
+                    };
+                }
+            }
+        }
+        out
+    }
+    fn place_text(&self, pl: &Place) -> String {
+        self.text(pl.expr).unwrap_or_else(|| if pl.root == NOWHERE { "this value".into() } else { self.path_text(pl.root, pl.path) })
+    }
+    fn callee_name(&self, d: DefId) -> Option<Symbol> {
+        d.is_some().then(|| self.p.defs[d].name)
+    }
+
+    pub fn report_gone(&mut self, pl: &Place, g: Gone, span: Span) {
+        let name = self.place_text(pl);
+        if g.unset {
+            return self.report(Diag::error("E0501", span, format!("`{name}` may not have a value yet")).label(g.span, "declared here without a value").note("give it a value on every path that reaches this use"));
+        }
+        let gone = self.path_text(pl.root, g.path);
+        let mut d = if g.span == span {
+            Diag::error("E0500", span, format!("`{name}` is moved again by the next iteration of the loop")).label(span, "moved here in an earlier iteration")
+        } else {
+            Diag::error("E0500", span, format!("`{name}` was moved and can no longer be used")).label(g.span, format!("`{gone}` moved here"))
+        };
+        let t = self.b.locals[LocalId(pl.root)].ty;
+        d = if self.is_linear(t) {
+            d.note(format!("`{}` is linear: it is consumed exactly once", self.p.ty_str(t)))
+        } else if matches!(t.kind(), TyKind::Param(..)) {
+            d.note(format!("values of `{0}` move unless every `{0}` can be copied; add `where {0}: Copy` or pass it without `move`", self.p.ty_str(t)))
+        } else {
+            d.note(format!("pass `{gone}` without `move` if the callee only reads it, or use `{gone}.clone()` for a second copy"))
+        };
+        self.report(d);
+    }
+
+    fn describe(&self, d: Diag, ev: Event, holder: &str) -> Diag {
+        let mut d = d;
+        let name = match self.s.tokens.all.get(ev.token as usize) {
+            Some(Token::Loan { root, path, exclusive, site }) => {
+                let owner = self.path_text(*root, *path);
+                if !site.is_none() && *site != ev.span {
+                    d = d.label(*site, if *exclusive { format!("{holder} borrows `{owner}` exclusively here") } else { format!("{holder} points into `{owner}` since here") });
+                }
+                owner
+            }
+            Some(Token::Region { handler }) => {
+                let l = &self.b.locals[*handler];
+                d = d.label(l.span, "the memory belongs to this `provide` block");
+                "the block's memory".to_string()
+            }
+            Some(Token::Param { local, .. }) => self.root_text(local.0),
+            Some(Token::Caller { .. }) | None => "it".to_string(),
+        };
+        let by = match self.callee_name(ev.callee) {
+            Some(c) => format!("`{c}` may change `{name}` here"),
+            None => format!("`{name}` is borrowed as `mut` here"),
+        };
+        match ev.death {
+            Death::Written => d.label(ev.span, format!("`{name}` is overwritten here")),
+            Death::Borrowed => d.label(ev.span, by),
+            Death::Moved => d.label(ev.span, format!("`{name}` is moved away here")),
+            Death::Read => d.label(ev.span, format!("`{name}` is used directly here, which ends the exclusive borrow")),
+            Death::ScopeEnd => d.label(ev.span, format!("`{name}` ends with this block")),
+            Death::StatementEnd => d.label(ev.span, "the interpolated text is freed at the end of this statement"),
+        }
+    }
+    fn remedy(&self, ev: Event, d: Diag) -> Diag {
+        match (ev.death, self.s.tokens.all.get(ev.token as usize)) {
+            (Death::ScopeEnd, Some(Token::Region { .. })) => d.note("allocate it outside the block, or copy it with an outer `Alloc` before the block ends"),
+            (Death::ScopeEnd, _) => d.note("declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)"),
+            (Death::StatementEnd, _) => d.note("bind the text with `let` first, or store it with `.to_string()`"),
+            (Death::Moved, _) => d.note("finish using the view before the move, or keep an owned copy"),
+            _ => d.note("use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)"),
+        }
+    }
+    pub fn report_poisoned(&mut self, l: LocalId, poison: u32, span: Span) {
+        let ev = self.events[poison as usize];
+        let name = self.name(l).unwrap_or_else(|| "this value".into());
+        let span = if span.is_none() { ev.span } else { span };
+        let msg = match ev.death {
+            Death::ScopeEnd | Death::StatementEnd => format!("`{name}` points into memory that no longer exists"),
+            Death::Moved => format!("`{name}` points into a value that has moved"),
+            Death::Read => format!("`{name}` is no longer the only access to what it borrows"),
+            _ => format!("`{name}` points into something that has changed"),
+        };
+        let d = self.describe(Diag::error("E0502", span, msg), ev, &format!("`{name}`"));
+        let d = self.remedy(ev, d);
+        self.report(d);
+    }
+    pub fn report_operand(&mut self, op: &Operand) {
+        let ev = self.events[op.poison as usize];
+        let span = self.span(op.expr);
+        let what = self.text(op.expr).map_or("this value".into(), |t| format!("`{t}`"));
+        let msg = match ev.death {
+            Death::ScopeEnd | Death::StatementEnd => format!("{what} points into memory that ends before it is used"),
+            Death::Borrowed if ev.callee.is_some() => format!("{what} is passed to a call that also changes what it points into"),
+            _ => format!("{what} changes while the expression around it is still being evaluated"),
+        };
+        let d = self.describe(Diag::error("E0503", span, msg), ev, &what);
+        let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.remedy(ev, d) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
+        self.report(d);
+    }
+    pub fn report_iterated(&mut self, iter: ExprId, poison: u32) {
+        let ev = self.events[poison as usize];
+        let what = self.text(iter).map_or("the collection".into(), |t| format!("`{t}`"));
+        let d = self.describe(Diag::error("E0502", ev.span, format!("{what} changes while a `for` loop is running over it")), ev, &what);
+        let d = d.label(self.span(iter), "the loop reads it here before every iteration").note("loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change");
+        self.report(d);
+    }
+    pub fn report_overlap(&mut self, a: &Operand, b: &Operand, call: Span) {
+        let (x, y) = (self.text(a.expr).unwrap_or_else(|| "this value".into()), self.text(b.expr).unwrap_or_else(|| "this value".into()));
+        let how = match b.mode {
+            Mode::Read => "read",
+            Mode::Mut => "changed",
+            Mode::Move => "moved",
+        };
+        let mut d = Diag::error("E0503", self.span(a.expr), format!("`{x}` is passed as `mut` while the same call also gets `{y}`")).label(self.span(b.expr), format!("{how} by the same call here"));
+        let indexed = |e: ExprId| matches!(self.b.exprs[e].kind, ExprKind::Index(..) | ExprKind::Slice { .. });
+        d = if indexed(a.expr) && indexed(b.expr) {
+            d.note("two elements are only separate if their indices are known to differ: use `swap(i, j)`, `split_at_mut`, or slices with a common bound `[..m]` and `[m..]`")
+        } else {
+            d.note(format!("copy what the call needs from `{y}` into a `let` first, or pass separate fields"))
+        };
+        let _ = call;
+        self.report(d);
+    }
+    pub fn report_escape(&mut self, t: u32, span: Span, what: &str) {
+        let d = match self.s.tokens.all[t as usize] {
+            Token::Loan { root, path, site, .. } => {
+                let owner = self.path_text(root, path);
+                let mut d = Diag::error("E0504", span, format!("{what} would point into `{owner}`, which ends here"));
+                if self.is_body_local(root) && self.b.locals[LocalId(root)].span != span {
+                    d = d.label(self.b.locals[LocalId(root)].span, if self.kind_of(root) == Some(LocalKind::Param(Mode::Move)) { "owned by this function" } else { "local variable" });
+                }
+                if !site.is_none() && site != span {
+                    d = d.label(site, "borrowed here");
+                }
+                d.note("hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)")
+            }
+            Token::Region { handler } => {
+                Diag::error("E0504", span, format!("{what} uses memory that is freed when this `provide` block ends")).label(self.b.locals[handler].span, "the block's memory comes from here").note("let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory")
+            }
+            Token::Param { local, slot } => {
+                let name = self.root_text(local.0);
+                if self.closure_param(local).is_some() {
+                    Diag::error("E0504", span, format!("{what} would keep a view of `{name}`, which only lives during this call of the closure")).note("return an owned copy (`.clone()`, `.to_string()`)")
+                } else if self.is_handler_self(local) && slot as usize == flow::PLACE {
+                    Diag::error("E0504", span, format!("{what} would point into the handler, whose next call may change it")).note("a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`")
+                } else {
+                    Diag::error("E0504", span, format!("{what} takes a view from `{name}` that the signature does not announce")).note("callers rely on the signature: views in a type parameter only come from arguments of that same type")
+                }
+            }
+            Token::Caller { .. } => Diag::error("E0504", span, format!("{what} keeps memory of a service that may end earlier")).note("copy it, or store it in memory from the same `Alloc`"),
+        };
+        self.report(d);
+    }
+    pub fn report_stored(&mut self, t: u32, l: LocalId, span: Span) {
+        let name = self.root_text(l.0);
+        let from = match self.s.tokens.all[t as usize] {
+            Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
+            Token::Param { local, .. } => format!("a view from `{}`", self.root_text(local.0)),
+            Token::Region { .. } => "memory of this `provide` block".into(),
+            Token::Caller { .. } => "memory of a service".into(),
+        };
+        let d = Diag::error("E0505", span, format!("this stores {from} in `{name}`, which the caller keeps"));
+        let d = match self.s.tokens.all[t as usize] {
+            Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
+            _ => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
+        };
+        self.report(d);
+    }
+    pub fn report_move_from_borrow(&mut self, pl: &Place, t: Ty, span: Span) {
+        let name = self.place_text(pl);
+        let ty = self.p.ty_str(t);
+        let mut d = Diag::error("E0506", span, format!("`{name}` is only borrowed here, so its `{ty}` cannot be moved out"));
+        if pl.root != NOWHERE && self.is_body_local(pl.root) {
+            let l = &self.b.locals[LocalId(pl.root)];
+            d = match l.kind {
+                LocalKind::Param(Mode::Read) if pl.path.is_root() => d.label(l.span, format!("write `move {}` to take ownership", l.name)),
+                LocalKind::Param(_) => d.label(l.span, "borrowed from the caller"),
+                LocalKind::Borrow | LocalKind::MutBorrow => d.label(l.span, "borrowed by this pattern"),
+                _ => d,
+            };
+        }
+        d = d.note(if pl.behind {
+            "take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`"
+        } else {
+            "copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`"
+        });
+        self.report(d);
+    }
+    pub fn report_immutable(&mut self, pl: &Place, e: ExprId) {
+        let span = self.span(e);
+        let name = self.place_text(pl);
+        let mut d = Diag::error("E0507", span, format!("`{name}` cannot be changed"));
+        if pl.root != NOWHERE && self.is_body_local(pl.root) {
+            let l = &self.b.locals[LocalId(pl.root)];
+            let n = l.name;
+            d = match l.kind {
+                LocalKind::Var => d.label(l.span, format!("declared with `let`; write `var {n}` to make it mutable")),
+                LocalKind::Param(Mode::Read) => d.label(l.span, format!("a plain parameter is read-only; declare it `mut {n}`")),
+                LocalKind::Param(Mode::Move) => d.label(l.span, format!("bind it with `var {n} = move {n}` to change it")),
+                _ => d.label(l.span, format!("a read-only borrow; bind it with `mut {n}` over a `mut` value")),
+            };
+        } else {
+            d = d.note("it is a read-only view of something else");
+        }
+        self.report(d);
+    }
+    pub fn report_started(&mut self, pl: &Place, span: Span) {
+        let name = self.place_text(pl);
+        self.report(Diag::error("E0510", span, format!("`{name}` has already started and cannot move")).note("loop over it here, or collect the remaining items"));
+    }
+    pub fn report_buried_iterator(&mut self, e: ExprId) {
+        let name = self.text(e).map_or("this iterator".into(), |t| format!("`{t}`"));
+        self.report(Diag::error("E0510", self.span(e), format!("{name} cannot run inside a collection")).note("an iterator must stay in place while it runs: move it into a `var` first"));
+    }
+
+    pub fn report_linear_storage(&mut self, l: LocalId) {
+        let local = &self.b.locals[l];
+        let t = self.p.ty_str(local.ty);
+        self.report(Diag::error("E0511", local.span, format!("`{t}` would store linear values")).note("collections may drop their elements, so linear values cannot be kept in them; use `Option`, a tuple or a struct"));
+    }
+    pub fn report_single_use(&mut self, e: ExprId) {
+        self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note("it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`"));
+    }
+    pub fn report_dropped(&mut self, e: ExprId) {
+        let t = self.p.ty_str(self.ty(e));
+        self.report(Diag::error("E0509", self.span(e), format!("this `{t}` is linear and must not be dropped")).note("bind it and consume it: pass it on with `move`, or take it apart with a pattern"));
+    }
+    pub fn report_ignored(&mut self, span: Span, t: Ty) {
+        let t = self.p.ty_str(t);
+        self.report(Diag::error("E0509", span, format!("`_` would drop a linear `{t}`")).note("bind it to a name and consume it"));
+    }
+    pub fn report_field_ignored(&mut self, span: Span, field: Symbol, t: Ty) {
+        let t = self.p.ty_str(t);
+        self.report(Diag::error("E0509", span, format!("this pattern drops the linear field `{field}` of type `{t}`")).note(format!("name `{field}` in the pattern and consume it")));
+    }
+    pub fn report_lost_operand(&mut self, op: &Operand, span: Span) {
+        let t = self.p.ty_str(op.ty);
+        let at = self.span(op.expr);
+        self.report(Diag::error("E0508", span, format!("leaving here loses a linear `{t}`")).label(at, "already evaluated for the call around it").note("evaluate the part that can leave first, with its own `let`"));
+    }
+    fn consumed(&mut self, t: Ty, path: Path, done: Set) -> bool {
+        if self.s.sets.get(done).iter().any(|d| self.s.tokens.paths[*d as usize].covers(path)) {
+            return true;
+        }
+        if !self.s.sets.get(done).iter().any(|d| path.covers(self.s.tokens.paths[*d as usize])) {
+            return false;
+        }
+        match t.kind() {
+            TyKind::Tuple(ts) => ts.iter().enumerate().all(|(i, x)| !self.is_linear(*x) || self.consumed(*x, path.push(Step::Field(i as u32)), done)),
+            TyKind::Adt(d, args) => {
+                let Some(a) = self.p.adts.get(&d).filter(|a| !a.is_enum && !a.linear) else { return false };
+                a.variants[0].fields.iter().enumerate().all(|(i, f)| {
+                    let x = f.ty.subst(args);
+                    !self.is_linear(x) || self.consumed(x, path.push(Step::Field(i as u32)), done)
+                })
+            }
+            _ => false,
+        }
+    }
+    pub fn check_consumed(&mut self, l: LocalId, at: Span) {
+        if !self.reach {
+            return;
+        }
+        let Cell { done, gone, .. } = self.s.state.cells[l.0 as usize];
+        let local = &self.b.locals[l];
+        if self.consumed(local.ty, Path::ROOT, done) {
+            return;
+        }
+        let name = self.root_text(l.0);
+        let mut d = Diag::error("E0508", local.span, format!("`{name}` is linear and is not consumed on every path"));
+        if !at.is_none() && at != local.span {
+            d = d.label(at, "still there when this path ends");
+        }
+        if let Some(g) = self.s.sets.get(gone).first().map(|g| self.s.tokens.gone[*g as usize]).filter(|g| !g.unset) {
+            d = d.label(g.span, "consumed here on another path");
+        }
+        self.report(d.note(format!("consume `{name}` on this path too, or right after creating it write `defer` with the call that consumes it")));
+    }
+    pub fn check_overwritten(&mut self, pl: &Place, e: ExprId, span: Span) {
+        if pl.root == NOWHERE || !self.is_body_local(pl.root) {
+            return;
+        }
+        let c = self.s.state.cells[pl.root as usize];
+        let t = self.ty(e);
+        if !self.consumed(t, pl.path, c.done) {
+            let name = self.place_text(pl);
+            self.report(Diag::error("E0509", span, format!("overwriting `{name}` would drop the linear value it holds")).note(format!("consume `{name}` before assigning to it")));
+        }
+    }
+
+    pub fn warn_unused(&mut self) {
+        if self.diags.iter().any(Diag::is_error) {
+            return;
+        }
+        self.reach = true;
+        let mut raw = None;
+        for (l, local) in self.b.locals.iter_enumerated() {
+            if self.s.state.born[l.0 as usize] == u32::MAX || self.mutated.contains(l.0 as usize) || !local.mutable || local.name == sym::EMPTY || local.name.as_str().starts_with('_') {
+                continue;
+            }
+            if self.props(local.ty) & props::ITERATOR != 0 {
+                continue;
+            }
+            if *raw.get_or_insert_with(|| self.b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)))) {
+                return;
+            }
+            let name = local.name;
+            match local.kind {
+                LocalKind::Var => self.report(Diag::warning("W0520", local.span, format!("`{name}` is never changed")).note(format!("write `let {name}`"))),
+                LocalKind::Param(Mode::Mut) if !self.checks_contract => self.report(Diag::warning("W0521", local.span, format!("`{name}` is `mut` but never changed")).note(format!("a plain parameter `{name}` lets callers keep using it"))),
+                _ => {}
+            }
+        }
+    }
+}

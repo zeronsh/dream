@@ -1,0 +1,43 @@
+struct Bag<K> { items: Vec<K> }
+impl<K> Bag<K> {
+    fn all(self) -> Iter<view K> { for k in self.items { yield k } }
+    fn put(mut self, move k: K) needs Alloc { self.items.push(move k) }
+}
+fn copy_a<K: Clone>(b: Bag<K>) -> Vec<K> needs Alloc {
+    var s: Vec<K> = Vec.new()
+    for k in b.items { s.push(k.clone()) }
+    s
+}
+fn copy_b<K: Clone>(b: Bag<K>) -> Vec<K> needs Alloc {
+    var s: Vec<K> = Vec.new()
+    for k in b.all() { s.push(k.clone()) }
+    s
+}
+fn copy_first<K: Clone>(b: Bag<K>) -> K? needs Alloc {
+    for k in b.all() { return Some(k.clone()) }
+    None
+}
+struct Table<K, V> { keys: Vec<K>, values: Vec<V> }
+impl<K: Clone, V: Clone> Clone for Table<K, V> {
+    fn clone(self) -> Table<K, V> needs Alloc {
+        var t = Table<K, V> { keys: [], values: [] }
+        for k in self.keys.iter() { t.keys.push(k.clone()) }
+        for v in self.values.iter() { t.values.push(v.clone()) }
+        t
+    }
+}
+
+struct Peek<K> { items: view Vec<K> }
+fn first_of<K: Clone>(p: Peek<K>) -> K? needs Alloc {
+    for k in p.items.iter() { return Some(k.clone()) }
+    None
+}
+trait Again { fn again(self) -> Self }
+fn same<K: Again>(k: view K) -> K { k.again() }
+impl<K: Again> Again for E0504Holding<K> {
+    fn again(self) -> E0504Holding<K> {
+        for k in self.inner.iter() { return E0504Holding { inner: self.inner, held: Some(k.again()) } }
+        E0504Holding { inner: self.inner, held: None }
+    }
+}
+struct E0504Holding<K> { inner: view Vec<K>, held: K? }

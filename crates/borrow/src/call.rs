@@ -1,0 +1,815 @@
+use crate::check::{Access, Checker, Operand, Place, Reach, Run};
+use crate::flow::{self, ALLOC, Builder, Callback, DEEP, Flow, OWNED, PARAMETRIC, PLACE, PRODUCED, SERVICES, Sink, Sources, TOP, source};
+use crate::path::Path;
+use crate::place::{content_of, is_view};
+use crate::props::{self, is_scalar};
+use crate::sets::Set;
+use crate::state::{Cell, Val};
+use crate::token::{NOWHERE, Token};
+use dream_base::{List, Span, Symbol, sym};
+use dream_thir::*;
+use std::sync::Arc;
+
+pub enum Contract<'a> {
+    Declared(&'a Flow),
+    Callback(Arc<Flow>),
+}
+impl std::ops::Deref for Contract<'_> {
+    type Target = Flow;
+    fn deref(&self) -> &Flow {
+        match self {
+            Contract::Declared(f) => f,
+            Contract::Callback(f) => f,
+        }
+    }
+}
+
+impl<'a> Checker<'a> {
+    fn callee_contract(&mut self, callee: Callee) -> (Contract<'a>, Option<&'a FnSig>, Tys) {
+        let (d, args) = match callee {
+            Callee::Fn { def, args } => (def, args),
+            Callee::Trait { method, args, .. } | Callee::Service { method, args, .. } => (method, args),
+            Callee::Value(f) => return (Contract::Callback(self.value_contract(f)), None, &[]),
+        };
+        let sig = self.p.sig(d);
+        (Contract::Declared(self.flows.of(self.p, &mut self.s.props, d)), Some(sig), args)
+    }
+    fn value_contract(&mut self, f: ExprId) -> Arc<Flow> {
+        let t = self.ty(f);
+        if let Some(c) = self.s.callbacks.get(&t).filter(|_| !matches!(t.kind(), TyKind::Param(..))) {
+            return c.clone();
+        }
+        let none = Generics::default();
+        let generics = self.sig.map_or(&none, |s| &s.generics);
+        let made = match (flow::callback_type(t, generics), t.kind()) {
+            (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
+            (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, places_as_views: true }),
+        };
+        let made = Arc::new(made);
+        self.s.callbacks.insert(t, made.clone());
+        made
+    }
+    fn closure_contract(&mut self, c: ClosureId) -> Flow {
+        let c = &self.b.closures[c];
+        let params: Vec<(Mode, Ty)> = c.params.iter().map(|q| (q.mode, self.b.locals[q.local].ty)).collect();
+        let TyKind::Fn(ft) = Ty::func(FnKind::Many, &params, c.ret, &[], &c.fails).kind() else { unreachable!() };
+        let none = Generics::default();
+        Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, self.sig.map_or(&none, |s| &s.generics))
+    }
+
+    pub fn fallible(&mut self, e: ExprId) -> (Val, Val) {
+        match self.b.exprs[e].kind {
+            ExprKind::Call { callee, args, .. } => self.call(e, callee, args),
+            ExprKind::Coerce(Coercion::Reveal | Coercion::Subset, a) => self.fallible(a),
+            _ => {
+                let v = self.expr(e);
+                (v, v)
+            }
+        }
+    }
+
+    pub fn call(&mut self, e: ExprId, callee: Callee, args: List<Arg>) -> (Val, Val) {
+        let list = &self.b.args[args];
+        let (contract, sig, targs) = self.callee_contract(callee);
+        let base = self.pending.len();
+        let mut closures = false;
+        if let Callee::Value(f) = callee {
+            let v = self.callee_value(f);
+            self.hold(v, f);
+            self.pending.last_mut().unwrap().linear = false;
+        }
+        let first = self.pending.len();
+        let expected = self.expected_types(callee, sig, targs);
+        for (i, a) in list.iter().enumerate() {
+            let wanted = sig.and_then(|s| flow::callback_type(s.params.get(i)?.ty, &s.generics)).map(|ft| ft.kind);
+            if self.closure_in(a.value).is_some() {
+                closures = true;
+                self.hold(Val::NONE, a.value);
+            } else if wanted == Some(FnKind::Once) {
+                let v = self.callee_value(a.value);
+                self.hold(v, a.value);
+            } else {
+                self.argument(a, expected.map_or(Ty::ERROR, |x| x.get(i)));
+                wanted.into_iter().for_each(|kind| self.check_reuse(a.value, kind));
+            }
+        }
+        let mut thrown = Val::NONE;
+        if closures {
+            for (i, a) in list.iter().enumerate() {
+                if let Some((c, owned)) = self.closure_in(a.value) {
+                    let cb = contract.callbacks.get(i).and_then(|c| c.as_ref()).cloned();
+                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)));
+                    if owned && !v.is_none() {
+                        let region = self.alloc_region();
+                        v.owned = self.union(v.owned, region);
+                    }
+                    self.pending[first + i].val = v;
+                    thrown = self.join(thrown, err);
+                }
+            }
+        }
+        self.callee = match callee {
+            Callee::Fn { def, .. } => def,
+            Callee::Trait { method, .. } | Callee::Service { method, .. } => method,
+            Callee::Value(_) => DefId::NONE,
+        };
+        if let Some(sig) = sig {
+            self.check_running_arguments(sig, first);
+        }
+        self.activate(e, first);
+        let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown);
+        self.callee = DefId::NONE;
+        self.pending.truncate(base);
+        if self.ty(e) == Ty::NEVER {
+            self.reach = false;
+        }
+        out
+    }
+
+    fn check_running_arguments(&mut self, sig: &FnSig, first: usize) {
+        for (i, q) in sig.params.iter().enumerate() {
+            let Some(op) = self.pending.get(first + i).copied() else { continue };
+            let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
+            if !op.running || !self.reach || self.expects_iterator(&sig.generics, q.ty) || self.can_move_running(op.ty) {
+                continue;
+            }
+            self.report_started(&pl, self.span(op.expr));
+        }
+    }
+    fn expects_iterator(&self, g: &Generics, t: Ty) -> bool {
+        let iter = self.p.lang.items.get(&sym::ITER).copied();
+        match t.kind() {
+            TyKind::Param(i, _) => matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter)) || g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter),
+            TyKind::Adt(..) => true,
+            _ => false,
+        }
+    }
+
+    fn closure_in(&self, e: ExprId) -> Option<(ClosureId, bool)> {
+        match self.b.exprs[e].kind {
+            ExprKind::Closure(c) => Some((c, false)),
+            ExprKind::Coerce(Coercion::Closure, x) => self.closure_in(x).map(|c| (c.0, true)),
+            _ => None,
+        }
+    }
+    pub fn callee_value(&mut self, f: ExprId) -> Val {
+        if !self.is_place(f) {
+            return self.expr(f);
+        }
+        let pl = self.place(f);
+        let once = match flow::callback_type(self.ty(f), self.sig.map_or(&Generics::default(), |s| &s.generics)) {
+            Some(ft) => ft.kind == FnKind::Once,
+            None => self.runs_once(self.ty(f)),
+        };
+        if once {
+            let callback = Place { reach: Reach::Owned, ..pl };
+            return self.move_out(if matches!(self.b.exprs[f].kind, ExprKind::Local(_)) { &callback } else { &pl }, self.ty(f), self.span(f));
+        }
+        self.access(&pl, Access::Read, self.span(f));
+        self.load(&pl, f)
+    }
+
+    pub fn runs_once(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Closure(_, i, _) if self.single_use.contains(i as usize) || self.b.closures.raw.get(i as usize).is_some_and(|c| c.kind == FnKind::Once))
+    }
+    pub fn check_reuse(&mut self, e: ExprId, kind: FnKind) {
+        if kind != FnKind::Once && self.runs_once(self.ty(e)) && self.reach {
+            self.report_single_use(e);
+        }
+    }
+    fn expected_types(&self, callee: Callee, sig: Option<&'a FnSig>, targs: Tys) -> Option<Expected<'a>> {
+        if let Callee::Value(f) = callee {
+            let none = Generics::default();
+            return flow::callback_type(self.ty(f), self.sig.map_or(&none, |s| &s.generics)).map(Expected::Callback);
+        }
+        sig.map(|s| Expected::Declared(&s.params, targs))
+    }
+    fn argument(&mut self, a: &Arg, wanted: Ty) {
+        let (e, t) = (a.value, self.ty(a.value));
+        if a.mode == Mode::Read
+            && let TyKind::View(content) = t.kind()
+            && wanted == content
+        {
+            let pl = self.place_or_temp(e);
+            let pl = self.through_view(pl, e);
+            self.access(&pl, Access::Read, self.span(e));
+            self.hold_place(pl, Mode::Read, e);
+            self.pending.last_mut().unwrap().ty = content;
+            return;
+        }
+        let sliced = matches!(t.kind(), TyKind::Slice(_) | TyKind::Str);
+        match a.mode {
+            Mode::Mut => {
+                let pl = self.element_or_place(e);
+                self.require_mutable(&pl, e);
+                let running = self.is_running(&pl);
+                self.start_iterator(&pl, e);
+                self.hold_place(pl, Mode::Mut, e);
+                let op = self.pending.last_mut().unwrap();
+                (op.sliced, op.running) = (sliced, running);
+            }
+            Mode::Read if !is_scalar(t) && !t.always_copy() => {
+                let pl = self.place_or_temp(e);
+                self.access(&pl, Access::Read, self.span(e));
+                self.hold_place(pl, Mode::Read, e);
+            }
+            Mode::Read if matches!(self.b.exprs[e].kind, ExprKind::Coerce(c, b) if self.reborrows(c, e, b)) || self.exclusive_slice(e) => {
+                let pl = if sliced { self.elements(e) } else { self.place(e) };
+                self.access(&pl, Access::Read, self.span(e));
+                self.hold_place(pl, Mode::Read, e);
+                self.pending.last_mut().unwrap().sliced = true;
+            }
+            _ => self.operand_value(e),
+        }
+    }
+
+    fn activate(&mut self, e: ExprId, first: usize) {
+        let n = self.pending.len();
+        for i in first..n {
+            let op = self.pending[i];
+            let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
+            for j in first..n {
+                let other = self.pending[j];
+                if i == j || other.poison != 0 || other.mode == Mode::Mut && j < i {
+                    continue;
+                }
+                if let Some(q) = other.place
+                    && pl.root != NOWHERE
+                    && pl.root == q.root
+                    && pl.path.overlaps(q.path)
+                    && !self.provably_disjoint(op.expr, other.expr)
+                {
+                    self.report_overlap(&op, &other, self.span(e));
+                    return;
+                }
+            }
+            self.siblings = first;
+            self.access(&pl, Access::Borrow, self.span(op.expr));
+            self.siblings = usize::MAX;
+        }
+        for i in first..n {
+            let op = self.pending[i];
+            self.check_operand(&op);
+        }
+    }
+    fn provably_disjoint(&self, a: ExprId, b: ExprId) -> bool {
+        match (self.b.exprs[a].kind, self.b.exprs[b].kind) {
+            (ExprKind::Field(x, i), ExprKind::Field(y, j)) => i == j && self.provably_disjoint(x, y),
+            (ExprKind::Coerce(_, x), _) => self.provably_disjoint(x, b),
+            (_, ExprKind::Coerce(_, y)) => self.provably_disjoint(a, y),
+            (ExprKind::Index(x, i), ExprKind::Index(y, j)) => self.same_place(x, y) && self.less(i, j, true) || self.same_place(x, y) && self.less(j, i, true),
+            (ExprKind::Slice { base: x, lo, hi, inclusive }, ExprKind::Slice { base: y, lo: lo2, hi: hi2, inclusive: inclusive2 }) => {
+                self.same_place(x, y) && (hi.is_some() && lo2.is_some() && self.less(hi, lo2, inclusive) || hi2.is_some() && lo.is_some() && self.less(hi2, lo, inclusive2))
+            }
+            (ExprKind::Index(x, i), ExprKind::Slice { base: y, lo, hi, inclusive }) | (ExprKind::Slice { base: y, lo, hi, inclusive }, ExprKind::Index(x, i)) => {
+                self.same_place(x, y) && (lo.is_some() && self.less(i, lo, true) || hi.is_some() && self.less(hi, i, inclusive))
+            }
+            _ => false,
+        }
+    }
+    fn same_place(&self, a: ExprId, b: ExprId) -> bool {
+        match (self.b.exprs[a].kind, self.b.exprs[b].kind) {
+            (ExprKind::Local(x), ExprKind::Local(y)) => x == y,
+            (ExprKind::Field(x, i), ExprKind::Field(y, j)) => i == j && self.same_place(x, y),
+            (ExprKind::Coerce(c, x), ExprKind::Coerce(d, y)) => c == d && self.same_place(x, y),
+            _ => false,
+        }
+    }
+    fn less(&self, a: ExprId, b: ExprId, strict: bool) -> bool {
+        let (Some((x, i)), Some((y, j))) = (self.linear_term(a), self.linear_term(b)) else { return false };
+        x == y && if strict { i < j } else { i <= j }
+    }
+    fn linear_term(&self, e: ExprId) -> Option<(LocalId, i128)> {
+        match self.b.exprs[e].kind {
+            ExprKind::Int(n) => Some((LocalId::NONE, n)),
+            ExprKind::Local(l) if !self.b.locals[l].mutable => Some((l, 0)),
+            ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), Overflow::Trap, a, b) => {
+                let (x, i) = self.linear_term(a)?;
+                let (LocalId::NONE, j) = self.linear_term(b)? else { return None };
+                Some((x, if op == BinOp::Add { i + j } else { i - j }))
+            }
+            _ => None,
+        }
+    }
+
+    fn slot(&mut self, op: &Operand, slot: usize, wraps: bool, exclusive: bool) -> Set {
+        let views = |c: &mut Self, v: Val| v.views(&mut c.s.sets);
+        let exclusive = exclusive && op.mode == Mode::Mut;
+        match (op.place, slot) {
+            (Some(pl), PLACE) => {
+                let s = self.borrow(&pl, exclusive);
+                self.union(s, pl.val.owned)
+            }
+            (Some(pl), TOP) if op.sliced => self.borrow(&pl, exclusive),
+            (Some(pl), DEEP) if op.sliced => self.kept_behind(pl.val, content_of(op.ty)),
+            (Some(_), OWNED) if op.sliced => Set::EMPTY,
+            (_, OWNED) => op.val.owned,
+            (_, TOP) => op.val.top,
+            (_, DEEP) if wraps && !matches!(op.ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) => views(self, op.val),
+            (_, DEEP) => op.val.deep,
+            _ => Set::EMPTY,
+        }
+    }
+    fn gather(&mut self, from: Sources, into: usize, cx: &Site, places: bool) -> Set {
+        let mut out = Set::EMPTY;
+        let mut m = from & !(ALLOC | SERVICES | PARAMETRIC);
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let (i, slot) = (bit / 4, bit % 4);
+            if 1 << bit & PRODUCED != 0 {
+                if cx.has_callee {
+                    let op = self.pending[cx.first - 1];
+                    let s = self.slot(&op, slot, false, false);
+                    out = self.union(out, s);
+                }
+                continue;
+            }
+            if cx.first + i >= self.pending.len() {
+                continue;
+            }
+            let op = self.pending[cx.first + i];
+            if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot == DEEP && self.props(op.ty) & props::VIEWS_OWNED == 0 {
+                continue;
+            }
+            let s = self.slot(&op, slot, cx.wraps >> i & 1 != 0, cx.exclusive);
+            out = self.union(out, s);
+        }
+        if from & ALLOC != 0 {
+            out = self.union(out, cx.alloc);
+        }
+        if from & SERVICES != 0 {
+            out = self.union(out, cx.services);
+        }
+        out
+    }
+    fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
+        let k = self.props(t);
+        let mut slot = |i: usize, bit: u16| if k & bit != 0 { self.gather(sink[i], i, cx, places) } else { Set::EMPTY };
+        let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1) };
+        Val { owned: self.regions(v.owned), ..v }
+    }
+
+    fn regions(&mut self, s: Set) -> Set {
+        let tokens = &self.s.tokens;
+        self.s.sets.filter(s, |t| !matches!(tokens.all[t as usize], Token::Loan { .. }))
+    }
+
+    fn site(&mut self, callee: Callee, contract: &Flow, needs: &[Ty], targs: Tys, first: usize, exclusive: bool) -> Site {
+        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, alloc: Set::EMPTY, services: Set::EMPTY, exclusive };
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        for s in needs {
+            let s = s.subst(targs);
+            if matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc) {
+                site.alloc = self.alloc_region();
+            } else {
+                let t = self.service_views(s);
+                site.services = self.union(site.services, t);
+            }
+        }
+        if let Callee::Service { service, .. } = callee {
+            let t = self.service_views(service);
+            let region = if matches!(service.kind(), TyKind::Service(d, _) if Some(d) == alloc) { self.alloc_region() } else { t };
+            site.services = self.union(site.services, region);
+        }
+        site
+    }
+    fn service_views(&mut self, service: Ty) -> Set {
+        let Some(h) = self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) else {
+            return self.token(Token::Caller { alloc: false });
+        };
+        let c = self.s.state.cells[h.0 as usize];
+        if c.poison != 0 && self.reach {
+            self.report_poisoned(h, c.poison, Span::NONE);
+        }
+        let region = self.token(Token::Region { handler: h });
+        let views = c.val.views(&mut self.s.sets);
+        self.union(region, views)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_call(&mut self, e: ExprId, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize, thrown: Val) -> (Val, Val) {
+        let t = self.ty(e);
+        let k = self.props(t);
+        let needs: &[Ty] = sig.map_or(&[], |s| &s.needs);
+        if !self.provides.is_empty() && self.reach {
+            for s in needs {
+                self.service_views(s.subst(targs));
+            }
+        }
+        let writes = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Mut && self.pending[i].place.is_some());
+        let fails = match self.b.exprs[e].kind {
+            ExprKind::Call { fails, .. } => fails,
+            _ => Ty::error_set(&[]),
+        };
+        let fails_with_views = self.props(fails) & props::SLOTS != 0;
+        if let Callee::Value(f) = callee {
+            self.check_callback_arguments(f, first);
+        }
+        if k & props::SLOTS == 0 && !writes && !fails_with_views {
+            return (Val::NONE, thrown);
+        }
+        let exclusive = k & (props::EXCLUSIVE | props::ITERATOR) != 0;
+        let mut site = self.site(callee, contract, needs, targs, first, exclusive);
+        let places = contract.places_as_views || is_view(t) || exclusive;
+        let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&contract.result, t, &site, places) };
+        if let Callee::Service { .. } = callee {
+            let builder = Builder { p: self.p, props: &mut self.s.props };
+            let from_caller = sig.is_some_and(|s| builder.needs_alloc(s));
+            let v = Val { owned: if from_caller { Set::EMPTY } else { site.services }, top: site.services, deep: site.services };
+            let v = self.mask(v, t);
+            ok = self.join(ok, v);
+        }
+        site.exclusive = false;
+        if matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) && self.is_iterator_next(self.callee) && matches!(self.pending[first].ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) {
+            let v = self.pending[first].val;
+            let items = self.items_of(v, self.pending[first].ty, t);
+            ok = self.mask(items, t);
+        }
+        let mut err = thrown;
+        if fails_with_views {
+            let mut v = self.gather_all(&contract.error, fails, &site, contract.places_as_views);
+            if let Callee::Service { .. } = callee {
+                v.top = self.union(v.top, site.services);
+            }
+            err = self.join(err, v);
+        }
+        for i in first..self.pending.len() {
+            let op = self.pending[i];
+            let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
+            let Some(sink) = contract.params.get(i - first) else { continue };
+            let mut sink = *sink;
+            if matches!(op.ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) && i - first < flow::MAX_PARAMS {
+                sink[DEEP] &= !source(i - first, TOP);
+            }
+            let v = if op.sliced {
+                let v = self.gather_all(&sink, content_of(op.ty), &site, false);
+                Val { top: self.union(v.top, v.deep), ..v }
+            } else {
+                self.gather_all(&sink, op.ty, &site, false)
+            };
+            let own = self.pending[i].val;
+            let fresh = Val { owned: self.minus(v.owned, own.owned), top: self.minus(v.top, own.top), deep: self.minus(v.deep, own.deep) };
+            if !fresh.is_none() {
+                self.store(&pl, v, false, self.span(e));
+            }
+        }
+        (ok, err)
+    }
+    fn minus(&mut self, a: Set, b: Set) -> Set {
+        if a == b { Set::EMPTY } else { a }
+    }
+    fn is_iterator_next(&self, d: DefId) -> bool {
+        d.is_some() && self.p.defs[d].name == Symbol::intern("next") && self.p.lang.items.get(&sym::ITER) == Some(&self.p.defs[d].parent)
+    }
+
+    fn check_callback_arguments(&mut self, f: ExprId, first: usize) {
+        if !self.reach {
+            return;
+        }
+        let ExprKind::Local(l) = self.b.exprs[f].kind else { return };
+        let (Some(p), Some(flow)) = (self.param_index(l), self.flow) else { return };
+        let Some(Some(cb)) = flow.callbacks.get(p) else { return };
+        for (j, a) in cb.params.iter().enumerate() {
+            let Some(op) = self.pending.get(first + j).copied() else { continue };
+            let v = [self.slot(&op, OWNED, false, false), self.slot(&op, TOP, false, false), self.slot(&op, DEEP, false, false)];
+            for (slot, set) in v.into_iter().enumerate() {
+                if a.explicit >> slot & 1 == 0 && let Some(t) = self.first_forbidden(set, a.from[slot], false) {
+                    self.report_escape(t, self.span(op.expr), "the callback's argument");
+                }
+            }
+        }
+    }
+
+    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>) -> (Val, Val) {
+        let closure = &self.b.closures[c];
+        let owned = closure.kind == FnKind::Owned;
+        let mut captured = Val::NONE;
+        let mut saved = vec![];
+        if owned {
+            for cap in &closure.captures {
+                let pl = self.capture_place(cap.local);
+                let t = self.b.locals[cap.local].ty;
+                let v = if self.is_copy(t) {
+                    self.access(&pl, Access::Read, self.span(e));
+                    self.mask(pl.val, t)
+                } else {
+                    self.move_out(&pl, t, self.span(e))
+                };
+                captured = self.join(captured, v);
+                let i = cap.local.0 as usize;
+                let was = self.s.state.cells[i];
+                saved.push((i, was));
+                self.s.state.set(i, Cell { val: v, ..Cell::default() });
+            }
+        }
+        let body = match &given {
+            Some((cb, _)) => (*cb.body).clone(),
+            None => self.closure_contract(c),
+        };
+        let mut log = vec![];
+        let mut value = Val::NONE;
+        let mut error = Val::NONE;
+        let m = self.s.state.mark();
+        let before = self.reach;
+        let provides = self.provides.len();
+        loop {
+            let head = self.s.state.here(m);
+            self.runs.push(Run {
+                closure: c,
+                born: self.s.state.clock,
+                mark: head,
+                scope: self.scopes.len() as u32,
+                pending: self.pending.len() as u32,
+                log: std::mem::take(&mut log),
+                returns: None,
+                value: Val::NONE,
+                error: Val::NONE,
+                body: body.clone(),
+            });
+            self.open();
+            for (j, q) in closure.params.iter().enumerate() {
+                let mut cell = self.param_cell(q.local, q.mode);
+                if let Some((cb, first)) = &given
+                    && let Some(a) = cb.params.get(j)
+                {
+                    let site = Site { first: *first, has_callee: false, wraps: 0, alloc: Set::EMPTY, services: Set::EMPTY, exclusive: false };
+                    let t = self.b.locals[q.local].ty;
+                    let alloc = self.alloc_region();
+                    let from = self.gather_all(&a.from, t, &Site { alloc, ..site }, false);
+                    let keep = |s: Set, slot: usize| if a.explicit >> slot & 1 != 0 { s } else { Set::EMPTY };
+                    cell.val = Val { owned: keep(cell.val.owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP) };
+                    cell.val = self.join(cell.val, from);
+                }
+                self.declare(q.local, cell);
+                if q.pat.is_some() {
+                    let pl = self.capture_place(q.local);
+                    self.bind(q.pat, pl, q.mode == Mode::Move);
+                }
+            }
+            let v = self.expr(closure.body);
+            if self.reach {
+                self.leave_fn(v, closure.body, false);
+            }
+            self.reach = false;
+            self.close(Span::NONE);
+            let r = self.runs.pop().unwrap();
+            log = r.log;
+            value = self.join(value, r.value);
+            error = self.join(error, r.error);
+            self.s.state.undo(head);
+            self.reach = before;
+            if given.is_none() && r.returns.as_ref().is_some_and(|d| self.s.state.moves_older(d, r.born, &self.s.sets)) {
+                self.single_use.insert(c.0 as usize);
+            }
+            let once = closure.kind == FnKind::Once || self.single_use.contains(c.0 as usize);
+            let grew = r.returns.is_some_and(|d| self.s.state.widen(d, &mut self.s.sets));
+            if !grew || once {
+                break;
+            }
+        }
+        self.provides.truncate(provides);
+        for (i, was) in saved.into_iter().rev() {
+            self.s.state.set(i, was);
+        }
+        self.s.state.unmark();
+        let produced = self.outside_closure(value, c);
+        if owned {
+            return (self.closure_value(captured, produced), error);
+        }
+        let mut held = captured;
+        for (root, path, exclusive) in log {
+            let cell = self.s.state.cells[root as usize];
+            for r in self.runs.iter_mut().rev() {
+                if self.s.state.born[root as usize] > r.born {
+                    break;
+                }
+                if !r.log.contains(&(root, path, exclusive)) {
+                    r.log.push((root, path, exclusive));
+                }
+            }
+            let l = LocalId(root);
+            let mut pl = self.capture_place(l);
+            pl.path = path;
+            pl.expr = e;
+            let lent = self.borrow(&pl, exclusive);
+            let inner = cell.val.views(&mut self.s.sets);
+            let inner = self.union(inner, lent);
+            held = self.join(held, Val { owned: cell.val.owned, top: inner, deep: inner });
+        }
+        (self.closure_value(held, produced), error)
+    }
+    fn closure_value(&mut self, held: Val, produced: Val) -> Val {
+        let held = held.all(&mut self.s.sets);
+        let deep = produced.views(&mut self.s.sets);
+        Val { owned: produced.owned, top: self.union(held, deep), deep }
+    }
+    fn outside_closure(&mut self, v: Val, c: ClosureId) -> Val {
+        let own = &self.b.closures[c].params;
+        let tokens = &self.s.tokens;
+        let sets = &mut self.s.sets;
+        let mut keep = |s: Set| sets.filter(s, |t| !matches!(tokens.all[t as usize], Token::Param { local, .. } if own.iter().any(|q| q.local == local)));
+        Val { owned: keep(v.owned), top: keep(v.top), deep: keep(v.deep) }
+    }
+    fn capture_place(&mut self, l: LocalId) -> Place {
+        let c = self.s.state.cells[l.0 as usize];
+        let reach = match self.b.locals[l].kind {
+            LocalKind::Param(Mode::Read) | LocalKind::Borrow | LocalKind::Result | LocalKind::Quant => Reach::Shared,
+            LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
+            _ => Reach::Owned,
+        };
+        Place { root: l.0, path: Path::ROOT, lent: c.place, val: c.val, reach, behind: false, viewed: false, expr: ExprId::NONE }
+    }
+
+    pub fn first_forbidden(&mut self, set: Set, mask: Sources, in_closure: bool) -> Option<u32> {
+        let tokens = self.s.sets.get(set);
+        tokens.iter().copied().find(|t| !self.permitted(*t, mask, in_closure))
+    }
+    fn permitted(&self, t: u32, mask: Sources, in_closure: bool) -> bool {
+        match self.s.tokens.all[t as usize] {
+            Token::Caller { alloc } => in_closure || self.allows_service_memory(mask, alloc),
+            Token::Region { handler } => in_closure && !self.born_in_run(handler.0),
+            Token::Param { local, slot } => {
+                if in_closure {
+                    return match self.closure_param(local) {
+                        Some((r, i)) if r + 1 == self.runs.len() => mask & source(i, slot as usize) != 0,
+                        _ => true,
+                    };
+                }
+                match self.param_index(local) {
+                    Some(i) => self.allowed(mask, i, slot as usize),
+                    None => false,
+                }
+            }
+            Token::Loan { root, .. } => {
+                if self.kind_of(root) == Some(LocalKind::MutBorrow) {
+                    return true;
+                }
+                if in_closure {
+                    return self.is_body_local(root) && !self.born_in_run(root) || !self.is_body_local(root) && !self.temp_in_run(root);
+                }
+                match self.is_body_local(root).then(|| self.param_index(LocalId(root))).flatten() {
+                    Some(i) => self.kind_of(root) == Some(LocalKind::Param(Mode::Mut)) && self.allowed(mask, i, PLACE),
+                    None => false,
+                }
+            }
+        }
+    }
+    fn born_in_run(&self, root: u32) -> bool {
+        self.runs.last().is_some_and(|r| self.s.state.born[root as usize] > r.born)
+    }
+    fn temp_in_run(&self, root: u32) -> bool {
+        self.runs.last().is_some_and(|r| {
+            let from = self.scopes.get(r.scope as usize).map_or(self.locals.len(), |s| s.locals as usize);
+            self.locals[from..].contains(&root) || self.scratch.contains(&root)
+        })
+    }
+
+    pub fn check_sink(&mut self, v: Val, sink: Sink, e: ExprId, failing: bool) {
+        for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
+            let shown = if sink[slot] & PARAMETRIC != 0 && !self.checks_contract { sink[TOP] } else { 0 };
+            if let Some(t) = self.first_forbidden(set, sink[slot] | shown, false) {
+                return self.report_escape(t, self.span(e), if failing { "the error" } else { "the result" });
+            }
+        }
+    }
+    pub fn check_closure_exit(&mut self, v: Val, e: ExprId, failing: bool) {
+        let r = self.runs.last().unwrap();
+        let sink = if failing { [0; 3] } else { r.body.result };
+        for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
+            if let Some(t) = self.first_forbidden(set, sink[slot], true) {
+                return self.report_escape(t, self.span(e), if failing { "the error" } else { "the closure's result" });
+            }
+        }
+    }
+    pub fn check_param_store(&mut self, l: LocalId, v: Val, span: Span) {
+        let v = self.mask_for_param(v, l);
+        let (sink, own, in_closure) = match self.param_index(l) {
+            Some(i) => match self.flow {
+                Some(f) => (f.params.get(i).copied().unwrap_or([!0; 3]), i, false),
+                None => return,
+            },
+            None => match self.closure_param(l) {
+                Some((r, i)) => (self.runs[r].body.params.get(i).copied().unwrap_or([!0; 3]), i, true),
+                None => return,
+            },
+        };
+        if in_closure && let Some((r, _)) = self.closure_param(l) {
+            let known = self.runs[r].value;
+            self.runs[r].value = self.join(known, v);
+        }
+        let any = (sink[TOP] | sink[DEEP]) & !PARAMETRIC | sink[TOP] & sink[DEEP] & PARAMETRIC | if own < flow::MAX_PARAMS { source(own, OWNED) } else { 0 };
+        for (set, mask) in [(v.owned, sink[OWNED] | any & source(own.min(flow::MAX_PARAMS - 1), DEEP)), (v.top, any), (v.deep, any)] {
+            if let Some(t) = self.first_forbidden(set, mask, false) {
+                if in_closure && self.permitted_in_callback(t, mask) {
+                    continue;
+                }
+                return self.report_stored(t, l, span);
+            }
+        }
+    }
+    fn permitted_in_callback(&self, t: u32, mask: Sources) -> bool {
+        match self.s.tokens.all[t as usize] {
+            Token::Param { local, slot } => match self.closure_param(local) {
+                Some((r, i)) if r + 1 == self.runs.len() => mask & source(i, slot as usize) != 0,
+                _ => mask & PRODUCED != 0,
+            },
+            Token::Region { handler } => !self.born_in_run(handler.0) && mask & PRODUCED != 0,
+            Token::Caller { .. } => mask & PRODUCED != 0,
+            Token::Loan { root, .. } => mask & PRODUCED != 0 && (self.is_body_local(root) && !self.born_in_run(root) || !self.is_body_local(root) && !self.temp_in_run(root)),
+        }
+    }
+    fn mask_for_param(&mut self, v: Val, l: LocalId) -> Val {
+        let k = self.props(self.b.locals[l].ty);
+        if k & props::SLOTS == 0 { Val::NONE } else { v }
+    }
+
+    pub fn intrinsic(&mut self, e: ExprId, op: Intrinsic, args: List<ExprId>) -> Val {
+        use Intrinsic::*;
+        let list = &self.b.expr_lists[args];
+        let base = self.pending.len();
+        match op {
+            AddrOf => {
+                let pl = self.place_or_temp(list[0]);
+                self.access(&pl, Access::Borrow, self.span(list[0]));
+                let v = self.as_view(&pl, self.ty(list[0]), false);
+                return Val { owned: pl.val.owned, ..v };
+            }
+            _ => list.iter().for_each(|a| {
+                if matches!(op, PtrStore) || !self.is_place(*a) { self.operand_value(*a) } else {
+                    let v = self.read(*a);
+                    self.hold(v, *a);
+                }
+            }),
+        }
+        let first = self.pending.get(base).map_or(Val::NONE, |o| o.val);
+        let all = self.collect(base);
+        let t = self.ty(e);
+        let v = match op {
+            PtrLoad | AtomicLoad | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep },
+            SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep },
+            _ => all,
+        };
+        self.mask(v, t)
+    }
+
+    pub fn require_mutable(&mut self, pl: &Place, e: ExprId) {
+        if !self.reach || pl.root == NOWHERE && pl.reach == Reach::Exclusive {
+            return;
+        }
+        if pl.root == NOWHERE {
+            return self.report_immutable(pl, e);
+        }
+        if !self.is_body_local(pl.root) {
+            return;
+        }
+        let l = &self.b.locals[LocalId(pl.root)];
+        let through = pl.lent != Set::EMPTY && pl.reach == Reach::Exclusive;
+        let ok = match l.kind {
+            LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => true,
+            LocalKind::Var | LocalKind::Param(Mode::Move) => l.mutable || through,
+            _ => through,
+        };
+        if ok && pl.reach != Reach::Shared {
+            self.mutated.insert(pl.root as usize);
+        } else {
+            self.report_immutable(pl, e);
+        }
+    }
+    pub fn require_assignable(&mut self, pl: &Place, e: ExprId) {
+        if pl.path.is_root() && pl.root != NOWHERE && self.is_body_local(pl.root) {
+            let c = self.s.state.cells[pl.root as usize];
+            let first = self.s.sets.get(c.gone).iter().any(|g| self.s.tokens.gone[*g as usize].unset);
+            let definitely = !self.s.sets.get(c.done).is_empty();
+            if first && definitely && matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Var) {
+                return;
+            }
+        }
+        self.require_mutable(pl, e);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Site {
+    first: usize,
+    has_callee: bool,
+    wraps: u32,
+    alloc: Set,
+    services: Set,
+    exclusive: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Expected<'a> {
+    Callback(&'static FnTy),
+    Declared(&'a [Param], Tys),
+}
+impl Expected<'_> {
+    fn get(self, i: usize) -> Ty {
+        match self {
+            Expected::Callback(ft) => ft.params.get(i).map_or(Ty::ERROR, |q| q.1),
+            Expected::Declared(params, targs) => params.get(i).map_or(Ty::ERROR, |q| q.ty.subst(targs)),
+        }
+    }
+}

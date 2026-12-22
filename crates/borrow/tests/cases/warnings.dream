@@ -1,0 +1,12 @@
+fn w0520_var_never_changed() -> u32 {
+    var x = 1u32
+    x + 1
+}
+fn w0521_mut_never_used(mut v: Vec<u32>) -> usize {
+    v.len
+}
+fn var_changed() -> u32 {
+    var x = 1u32
+    x += 1
+    x
+}

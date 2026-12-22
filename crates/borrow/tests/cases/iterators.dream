@@ -1,0 +1,87 @@
+struct Tokens {
+    text: str
+    at: usize
+}
+impl Iter<str> for Tokens {
+    fn next(mut self) -> str? {
+        if self.at >= self.text.len { return None }
+        let from = self.at
+        self.at += 1
+        Some(self.text[from..self.at])
+    }
+}
+fn numbers(n: u32) -> Iter<u32> {
+    for i in 0..n { yield i }
+}
+fn from_own_buffer() -> Iter<u32> {
+    let xs = [1u32, 2, 3]
+    let s: [u32] = xs
+    for x in s { yield x }
+}
+fn items(v: Vec<String>) -> Iter<str> {
+    for s in v { yield s.as_str() }
+}
+fn drain(move it: Iter<u32>) -> usize {
+    var n = 0usize
+    for x in move it { n += 1 }
+    n
+}
+
+fn e0510_pinned_moves_after_start() -> usize {
+    var it = from_own_buffer()
+    let a = it.next()
+    drain(move it)
+}
+fn e0510_pinned_swapped_after_start() {
+    var a = from_own_buffer()
+    var b = from_own_buffer()
+    let x = a.next()
+    swap(mut a, mut b)
+}
+fn e0502_source_changes(mut v: Vec<String>) -> usize
+    needs Alloc
+{
+    var it = items(v)
+    let a = it.next()
+    v.push("x".to_string())
+    it.count()
+}
+fn e0502_item_outlives_source(mut v: Vec<String>) -> usize {
+    let first = items(v).next() else { return 0 }
+    v.clear()
+    first.len
+}
+fn e0502_user_iterator(mut a: String) -> usize
+    needs Alloc
+{
+    var t = Tokens { text: a, at: 0 }
+    a.push_str("x")
+    t.next()
+    0
+}
+
+fn plain_generator_moves() -> usize {
+    var it = numbers(4)
+    let a = it.next()
+    drain(move it)
+}
+fn pinned_moves_before_start() -> usize {
+    let it = from_own_buffer()
+    drain(move it)
+}
+fn item_outlives_iterator(v: Vec<String>) -> str {
+    var it = items(v)
+    let a = it.next() else { return "" }
+    let b = it.next() else { return a }
+    if a.len > b.len { a } else { b }
+}
+fn item_outlives_user_iterator(s: str) -> str {
+    var t = Tokens { text: s, at: 0 }
+    t.next() else { "" }
+}
+fn adapters(v: Vec<String>) -> usize {
+    items(v).filter(|s| s.len > 1).map(|s| s.len).sum()
+}
+fn ranges_in_closures() -> usize {
+    (0..3u32).iter().flat_map(|n| (0..n).iter()).count()
+}

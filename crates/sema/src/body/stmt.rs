@@ -232,7 +232,7 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn match_expr(&mut self, scrut: ast::ExprId, mode: ast::Mode, arms: List<ast::Arm>, want: Ty, span: Span) -> ExprId {
-        let mode = if matches!(self.ast.exprs[scrut].kind, E::Move(_)) { Mode::Move } else { crate::types::mode(mode) };
+        let mode = if self.is_handed_over(scrut) { Mode::Move } else { crate::types::mode(mode) };
         let v = if mode == Mode::Read { self.matched(scrut) } else { self.expr(scrut, NO) };
         self.settle();
         let t = self.shallow_ty(v);

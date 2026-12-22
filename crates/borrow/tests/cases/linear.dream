@@ -1,0 +1,135 @@
+linear struct Handle { id: u32 }
+
+fn open(id: u32) -> Handle { Handle { id } }
+fn try_open(id: u32) -> Handle fails Bad {
+    if id == 0 { fail Bad }
+    Handle { id }
+}
+struct Bad {}
+fn close(move h: Handle) { let Handle { id } = move h }
+fn peek(h: Handle) -> u32 { h.id }
+fn work(id: u32) -> u32 fails Bad {
+    if id == 1 { fail Bad }
+    id
+}
+
+fn e0508_never_closed() {
+    let h = open(1)
+}
+fn e0508_only_looked_at() -> u32 {
+    let h = open(1)
+    peek(h)
+}
+fn e0508_closed_in_one_branch(c: bool) {
+    let h = open(1)
+    if c { close(move h) }
+}
+fn e0508_lost_on_return(c: bool) {
+    let h = open(1)
+    if c { return }
+    close(move h)
+}
+fn e0508_lost_on_error() -> u32
+    fails Bad
+{
+    let h = open(1)
+    let n = work(2)?
+    close(move h)
+    n
+}
+fn e0508_lost_on_fail(c: bool) fails Bad {
+    let h = open(1)
+    if c { fail Bad }
+    close(move h)
+}
+fn e0508_lost_on_break(xs: [u32]) {
+    for x in xs {
+        let h = open(x)
+        if x == 2 { break }
+        close(move h)
+    }
+}
+fn e0508_lost_on_continue(xs: [u32]) {
+    for x in xs {
+        let h = open(x)
+        if x == 2 { continue }
+        close(move h)
+    }
+}
+fn e0508_param_never_closed(move h: Handle) {}
+fn e0509_dropped() {
+    open(1)
+}
+fn e0509_ignored_by_wildcard() {
+    let _ = open(1)
+}
+fn e0509_overwritten() {
+    var h = open(1)
+    h = open(2)
+    close(move h)
+}
+fn e0500_closed_twice() {
+    let h = open(1)
+    close(move h)
+    close(move h)
+}
+fn e0500_closed_and_deferred() {
+    let h = open(1)
+    defer close(move h)
+    close(move h)
+}
+fn e0511_kept_in_vec()
+    needs Alloc
+{
+    let v: Vec<Handle> = []
+}
+fn e0508_option_forgotten() {
+    let h: Handle? = Some(open(1))
+}
+
+fn closed() {
+    let h = open(1)
+    close(move h)
+}
+fn closed_by_defer() -> u32
+    fails Bad
+{
+    let h = open(1)
+    defer close(move h)
+    let n = work(peek(h))?
+    if n == 3 { return 4 }
+    n
+}
+fn handed_on() -> Handle {
+    let h = open(1)
+    h
+}
+fn closed_on_every_path(c: bool) {
+    let h = open(1)
+    if c {
+        close(move h)
+        return
+    }
+    close(move h)
+}
+fn closed_in_loop(xs: [u32]) {
+    for x in xs {
+        let h = open(x)
+        if x == 2 {
+            close(move h)
+            continue
+        }
+        close(move h)
+    }
+}
+fn opened_fallibly() fails Bad {
+    let h = try_open(1)?
+    close(move h)
+}
+fn option_taken_apart() {
+    let h: Handle? = Some(open(1))
+    match move h {
+        Some(x) => close(move x)
+        None => {}
+    }
+}

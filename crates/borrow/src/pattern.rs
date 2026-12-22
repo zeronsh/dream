@@ -1,0 +1,179 @@
+use crate::check::{Access, Checker, Place, Reach};
+use crate::path::{Path, Step};
+use crate::place::{content_of, is_view};
+use crate::state::{Cell, Val};
+use crate::token::NOWHERE;
+use dream_thir::*;
+
+impl<'a> Checker<'a> {
+    pub fn bind(&mut self, pat: PatId, pl: Place, owned: bool) {
+        let q = self.b.pats[pat];
+        match q.kind {
+            PatKind::Error | PatKind::Lit(_) | PatKind::Range { .. } => {}
+            PatKind::Wild => {
+                if owned && self.reach && self.is_linear(q.ty) {
+                    self.report_ignored(q.span, q.ty);
+                }
+            }
+            PatKind::Bind { local, sub } => {
+                self.bind_local(pat, local, &pl, owned);
+                if sub.is_some() {
+                    self.bind(sub, pl, owned);
+                }
+            }
+            PatKind::Variant { variant, fields } => {
+                let inner = self.opened(pl, q.ty);
+                self.bind_fields(&inner, q, variant, fields, owned);
+            }
+            PatKind::Struct { fields } => {
+                let inner = self.opened(pl, q.ty);
+                self.bind_fields(&inner, q, 0, fields, owned);
+            }
+            PatKind::Tuple(l) => {
+                let inner = self.opened(pl, q.ty);
+                for (i, x) in self.b.pat_lists[l].iter().enumerate() {
+                    let part = self.step(&inner, Step::Field(i as u32));
+                    self.bind(*x, part, owned);
+                }
+            }
+            PatKind::ErrorCase { pat, .. } => self.bind(pat, pl, owned),
+            PatKind::Seq { before, rest, after, .. } => {
+                let base = self.pattern_elements(pl, q.ty);
+                let by_value = owned && matches!(q.ty.kind(), TyKind::Array(..));
+                for (i, x) in self.b.pat_lists[before].iter().enumerate() {
+                    let part = self.step(&base, Step::Index(Some(i as u64)));
+                    self.bind(*x, part, by_value);
+                }
+                for x in &self.b.pat_lists[after] {
+                    let part = self.step(&base, Step::Index(None));
+                    self.bind(*x, part, by_value);
+                }
+                if rest.is_some() {
+                    self.bind_rest(rest, &base);
+                }
+            }
+            PatKind::IterSeq { items, .. } => {
+                for x in &self.b.pat_lists[items] {
+                    let val = self.items_of(pl.val, q.ty, self.b.pats[*x].ty);
+                    let item = Place { val, ..pl };
+                    self.bind(*x, item, true);
+                }
+            }
+            PatKind::Or(l) => {
+                for (i, x) in self.b.pat_lists[l].iter().enumerate() {
+                    let outer = self.joining;
+                    self.joining |= i > 0;
+                    self.bind(*x, pl, owned);
+                    self.joining = outer;
+                }
+            }
+        }
+    }
+    fn opened(&mut self, pl: Place, t: Ty) -> Place {
+        if is_view(t) && !pl.viewed { self.pointee(pl.val, t, pl.expr) } else { pl }
+    }
+    fn pattern_elements(&mut self, pl: Place, t: Ty) -> Place {
+        match t.kind() {
+            TyKind::Slice(_) | TyKind::Str if pl.reach == Reach::Exclusive => {
+                let val = self.inside(pl.val);
+                Place { val, behind: true, viewed: false, ..pl }
+            }
+            TyKind::Slice(_) | TyKind::Str => {
+                let p = self.pointee(pl.val, t, pl.expr);
+                Place { viewed: false, ..p }
+            }
+            TyKind::View(x) => {
+                let p = self.opened(pl, t);
+                self.pattern_elements(Place { viewed: false, ..p }, x)
+            }
+            TyKind::Adt(..) => {
+                let val = self.behind(pl.val);
+                Place { val, behind: true, ..pl }
+            }
+            _ => pl,
+        }
+    }
+    fn bind_rest(&mut self, rest: PatId, base: &Place) {
+        let q = self.b.pats[rest];
+        let view = self.as_view(base, content_of(q.ty), base.reach == Reach::Exclusive);
+        match q.kind {
+            PatKind::Bind { local, .. } => {
+                let borrowed = self.b.locals[local].kind == LocalKind::MutBorrow;
+                let cell = if borrowed { Cell { place: view.top, val: Val { deep: view.deep, ..Val::NONE }, ..Cell::default() } } else { Cell { val: view, ..Cell::default() } };
+                self.declare(local, cell);
+            }
+            PatKind::Wild => {}
+            _ => {
+                let pl = Place { root: NOWHERE, path: Path::ROOT, lent: view.top, val: view, reach: Reach::Shared, behind: true, viewed: false, expr: base.expr };
+                self.bind(rest, pl, false);
+            }
+        }
+    }
+
+    fn bind_fields(&mut self, pl: &Place, q: Pat, variant: u32, fields: dream_base::List<(u32, PatId)>, owned: bool) {
+        let list = &self.b.field_pats[fields];
+        for (i, x) in list {
+            let mut part = self.step(pl, Step::Field(*i));
+            let stored = self.stored_field(q.ty, variant, *i);
+            if let Some(TyKind::MutRef(_)) = stored.map(|t| t.kind()) {
+                part.lent = self.union(part.lent, pl.val.top);
+                part.val = self.inside(part.val);
+                part.behind = true;
+            }
+            if let Some(TyKind::Ptr(_)) = stored.map(|t| t.kind()) {
+                part.val.top = self.union(part.val.top, part.val.owned);
+            }
+            part.viewed = is_view(self.b.pats[*x].ty) && !stored.is_some_and(is_view);
+            self.bind(*x, part, owned);
+        }
+        if owned && self.reach && self.is_linear(q.ty) {
+            self.check_fields_consumed(q, variant, list);
+        }
+    }
+    fn stored_field(&self, t: Ty, variant: u32, i: u32) -> Option<Ty> {
+        let mut t = t;
+        while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+            t = x;
+        }
+        let (d, args) = t.as_adt()?;
+        Some(self.p.adts.get(&d)?.variants.get(variant as usize)?.fields.get(i as usize)?.ty.subst(args))
+    }
+    fn check_fields_consumed(&mut self, q: Pat, variant: u32, list: &[(u32, PatId)]) {
+        let Some((d, args)) = q.ty.as_adt() else { return };
+        let Some(v) = self.p.adts.get(&d).and_then(|a| a.variants.get(variant as usize)) else { return };
+        for (i, f) in v.fields.iter().enumerate() {
+            let t = f.ty.subst(args);
+            if !list.iter().any(|x| x.0 == i as u32) && self.is_linear(t) {
+                self.report_field_ignored(q.span, f.name, t);
+            }
+        }
+    }
+
+    fn bind_local(&mut self, pat: PatId, l: LocalId, pl: &Place, owned: bool) {
+        let local = &self.b.locals[l];
+        let (t, span) = (local.ty, self.b.pats[pat].span);
+        let cell = match local.kind {
+            LocalKind::Borrow => Cell { place: self.borrow(pl, false), val: self.mask(pl.val, t), ..Cell::default() },
+            LocalKind::MutBorrow => {
+                self.access(pl, Access::Borrow, span);
+                let mut val = pl.val;
+                if matches!(t.kind(), TyKind::Slice(_)) {
+                    val = Val { owned: val.owned, top: crate::sets::Set::EMPTY, deep: self.kept_behind(val, content_of(t)) };
+                }
+                Cell { place: self.borrow(pl, true), val: self.mask(val, t), ..Cell::default() }
+            }
+            _ => {
+                let val = if is_view(t) && pl.viewed {
+                    let v = self.as_view(pl, content_of(t), false);
+                    self.mask(v, t)
+                } else if owned || self.is_copy(t) {
+                    self.mask(pl.val, t)
+                } else {
+                    self.move_out(pl, t, span)
+                };
+                Cell { val, ..Cell::default() }
+            }
+        };
+        self.declare(l, cell);
+    }
+}
