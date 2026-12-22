@@ -28,6 +28,21 @@ pub struct Step {
     pub bytes: u8,
 }
 
+const MOSTLY: f32 = 0.6;
+
+struct EdgeMoves {
+    succ: usize,
+    steps: Vec<Step>,
+    wanted: Vec<Step>,
+}
+impl EdgeMoves {
+    fn needs(&self, moved: &[Step]) -> u64 {
+        let place = |s: &Step| if moved.iter().any(|m| m.dst == s.dst) { s.dst } else { s.src };
+        let places = self.wanted.iter().map(place).chain(self.steps.iter().map(|s| s.src));
+        places.fold(0, |m, l| if let Loc::Reg(r) = l { m | 1 << r.0 } else { m })
+    }
+}
+
 #[derive(Default)]
 pub struct Allocation {
     pub loc: Vec<Loc>,
@@ -293,14 +308,14 @@ impl<M: Machine> Resolver<'_, M> {
             for &(v, frag) in &self.p.exit[b.0 as usize] {
                 leaving[v.0 as usize] = (b, frag);
             }
-            let mut edges: Vec<(usize, u64, Vec<Step>)> = d.succs.range().map(|k| self.edge(b, k, &leaving, &always_home)).collect();
+            let mut edges: Vec<EdgeMoves> = d.succs.range().map(|k| self.edge(b, k, &leaving, &always_home)).collect();
             if d.succs.range().len() == 2 {
                 self.hoist(d, &mut edges, &mut hoisted);
             }
-            for (k, _, steps) in edges {
+            for e in edges {
                 let from = self.out.steps.len() as u32;
-                self.out.steps.extend(steps);
-                self.out.edges[k] = (from, self.out.steps.len() as u32);
+                self.out.steps.extend(e.steps);
+                self.out.edges[e.succ] = (from, self.out.steps.len() as u32);
             }
         }
         for (at, steps) in hoisted {
@@ -318,7 +333,7 @@ impl<M: Machine> Resolver<'_, M> {
         }
     }
 
-    fn edge(&mut self, b: MBlock, k: usize, leaving: &[(MBlock, u32)], always_home: &[bool]) -> (usize, u64, Vec<Step>) {
+    fn edge(&mut self, b: MBlock, k: usize, leaving: &[(MBlock, u32)], always_home: &[bool]) -> EdgeMoves {
         let f = self.f;
         let s = f.succs.raw[k];
         let t = &f.blocks[s.block];
@@ -342,14 +357,22 @@ impl<M: Machine> Resolver<'_, M> {
                 group.push(self.step(p, self.memory(p), locate(a)));
             }
         }
-        let needs = group.iter().fold(0, |m, s| if let Loc::Reg(r) = s.src { m | 1u64 << r.0 } else { m });
         let busy = self.c.occ[end as usize] | self.c.occ[start as usize];
         let from = self.out.steps.len();
-        self.sequence(group, busy);
-        (k, needs, self.out.steps.split_off(from))
+        self.sequence(group.clone(), busy);
+        EdgeMoves { succ: k, steps: self.out.steps.split_off(from), wanted: group }
     }
 
-    fn hoist(&self, d: &MBlockData, edges: &mut [(usize, u64, Vec<Step>)], out: &mut Vec<(u32, Vec<Step>)>) {
+    fn restored(&self, r: Loc, steps: &[Step], other: &EdgeMoves, needed: u64) -> Option<Step> {
+        let bytes = other.wanted.iter().chain(&other.steps).filter(|s| s.src == r || s.dst == r).map(|s| s.bytes).max()?;
+        let lost = steps.iter().position(|s| s.dst == r)?;
+        let kept = steps[..lost].iter().find(|s| s.src == r && s.bytes >= bytes)?;
+        let Loc::Reg(k) = kept.dst else { return None };
+        let once = steps.iter().filter(|s| s.dst == kept.dst || s.dst == r).count() == 2;
+        (once && needed >> k.0 & 1 == 0).then_some(Step { dst: r, src: kept.dst, ..*kept })
+    }
+
+    fn hoist(&self, d: &MBlockData, edges: &mut [EdgeMoves], out: &mut Vec<(u32, Vec<Step>)>) {
         let f = self.f;
         let branch = d.insts.end - 1;
         if f.insts[branch as usize].op != M::Op::JCC {
@@ -358,21 +381,25 @@ impl<M: Machine> Resolver<'_, M> {
         let read = f.insts[branch as usize].range().fold(0u64, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
         let reads = |l: Loc| matches!(l, Loc::Reg(r) if read >> r.0 & 1 != 0);
         let mut moved = vec![];
-        while let (Some(a), Some(b)) = (edges[0].2.first(), edges[1].2.first()) {
+        while let (Some(a), Some(b)) = (edges[0].steps.first(), edges[1].steps.first()) {
             if (a.swap, a.dst, a.src, a.class) != (b.swap, b.dst, b.src, b.class) || !a.dst.is_reg() || reads(a.dst) || a.swap && reads(a.src) {
                 break;
             }
             let bytes = a.bytes.max(b.bytes);
-            edges[1].2.remove(0);
-            moved.push(Step { bytes, ..edges[0].2.remove(0) });
+            edges[1].steps.remove(0);
+            moved.push(Step { bytes, ..edges[0].steps.remove(0) });
         }
-        if moved.is_empty() {
-            let likely = if f.succs.raw[edges[0].0].prob >= f.succs.raw[edges[1].0].prob { 0 } else { 1 };
-            let needed_elsewhere = edges[1 - likely].1 | read;
-            let steps = &mut edges[likely].2;
-            let n = steps.iter().take_while(|s| !s.swap && matches!(s.dst, Loc::Reg(r) if needed_elsewhere >> r.0 & 1 == 0)).count();
-            if n == steps.len() {
-                moved.append(steps);
+        if !moved.iter().any(|s: &Step| s.swap) {
+            let likely = if f.succs.raw[edges[0].succ].prob >= f.succs.raw[edges[1].succ].prob { 0 } else { 1 };
+            let needed_elsewhere = edges[1 - likely].needs(&moved);
+            let taken = |l: Loc, by: u64| matches!(l, Loc::Reg(r) if by >> r.0 & 1 != 0);
+            let steps = &edges[likely].steps;
+            if steps.iter().all(|s| !s.swap && s.dst.is_reg() && !taken(s.dst, read)) {
+                let back: Option<Vec<Step>> = steps.iter().filter(|s| taken(s.dst, needed_elsewhere)).map(|s| self.restored(s.dst, steps, &edges[1 - likely], needed_elsewhere)).collect();
+                if let Some(back) = back.filter(|b| b.is_empty() || f.succs.raw[edges[likely].succ].prob >= MOSTLY) {
+                    edges[1 - likely].steps.splice(0..0, back);
+                    moved.append(&mut edges[likely].steps);
+                }
             }
         }
         if moved.is_empty() {

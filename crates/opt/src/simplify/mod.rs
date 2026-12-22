@@ -802,8 +802,9 @@ impl<'a> Simplifier<'a> {
     fn divided_once(&mut self, x: Value, d: u64) -> bool {
         let mut counts = self.divided.take().unwrap_or_else(|| {
             let mut counts = FxHashMap::default();
-            for &i in self.cfg.rpo.iter().flat_map(|b| &self.f.blocks[*b].insts) {
-                if let Inst::Bin(BinOp::UDiv | BinOp::URem, x, d) = self.f.insts[i].op
+            for i in &self.f.insts.raw {
+                if let Inst::Bin(BinOp::UDiv | BinOp::URem, x, d) = i.op
+                    && self.uses.get(i.first.0 as usize).is_some_and(|n| *n > 0)
                     && let Some(d) = self.k(d)
                 {
                     *counts.entry((self.find(x), d)).or_insert(0) += 1;

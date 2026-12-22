@@ -663,6 +663,35 @@ impl Isel<'_, X64> {
         }
     }
 
+    fn none_holds(&mut self, any: Value) -> Option<VReg> {
+        let mut parts = vec![any];
+        let mut at = 0;
+        while at < parts.len() {
+            let v = parts[at];
+            if self.comparison(v) {
+                at += 1;
+                continue;
+            }
+            match self.def(v) {
+                Some(Inst::Bin(BinOp::Or, a, b)) if self.single(v) && !self.needed(v) && self.def_block(v) == self.cur => {
+                    parts[at] = a;
+                    parts.insert(at + 1, b);
+                }
+                _ => return None,
+            }
+        }
+        if parts.len() < 2 {
+            return None;
+        }
+        let mut within = None;
+        for v in parts {
+            let k = self.knew();
+            self.compare(k, v, within, true);
+            within = Some(k);
+        }
+        within
+    }
+
     pub fn mask_test(&mut self, c: Cc, a: Value, b: Value) -> Option<u8> {
         if !matches!(c, Cc::Eq | Cc::Ne) {
             return None;
@@ -674,7 +703,9 @@ impl Isel<'_, X64> {
         if !self.single(a) || self.needed(a) || bits != 0 && !full {
             return None;
         }
-        let k = self.mask(m);
+        let none = if lanes >= 8 && !full { self.none_holds(m) } else { None };
+        let full = full || none.is_some();
+        let k = none.unwrap_or_else(|| self.mask(m));
         let vop = by_lanes([KORTESTB, KORTESTW, KORTESTD, KORTESTQ], lanes);
         self.push(MInst { vop, ..MInst::new(Op::VCmp, 16) }, &[], &[Opnd::reg(k), Opnd::reg(k)]);
         Some(match (full, c) {

@@ -965,6 +965,15 @@ impl Isel<'_, X64> {
             _ => None,
         }
     }
+    fn scaled_operand(&self, v: Value) -> Option<(Value, u8, u8)> {
+        if self.needed(v) || !self.single(v) || self.ty(v).bytes() < 4 {
+            return None;
+        }
+        let Some(Inst::Bin(BinOp::Mul, x, k)) = self.def(v) else { return None };
+        let k = self.iconst(k)?;
+        let s = 1 << k.trailing_zeros().min(3);
+        (s > 1 && matches!(k / s, 3 | 5 | 9)).then(|| (x, (k / s) as u8, s as u8))
+    }
 
     pub fn bin(&mut self, r: Value, o: BinOp, a: Value, b: Value, ty: Type) {
         use BinOp::*;
@@ -1130,6 +1139,12 @@ impl Isel<'_, X64> {
             if let Some((x, s)) = self.shift_operand(p) {
                 let (x, q) = (self.reg(x), self.reg(q));
                 self.lea(size, d, Am { base: Some(q), index: Some(x), scale: s, ..Am::NONE });
+                return;
+            }
+            if let Some((x, m, s)) = self.scaled_operand(p) {
+                let (t, x, q) = (self.gpr(), self.reg(x), self.reg(q));
+                self.lea(size, t, Am { base: Some(x), index: Some(x), scale: m - 1, ..Am::NONE });
+                self.lea(size, d, Am { base: Some(q), index: Some(t), scale: s, ..Am::NONE });
                 return;
             }
         }

@@ -1,0 +1,38 @@
+@noinline
+fn below(a: [i32], x: i32) -> bool {
+    for v in a { if v >= x { return false } }
+    true
+}
+
+@noinline
+fn divisor(a: u32, b: u32) -> u32 {
+    var (x, y) = (a, b)
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    x
+}
+
+@noinline
+fn digits(a: [u8]) -> u64 {
+    var x = 0u64
+    for c in a { x = x *% 10 +% (c & 15) as u64 }
+    x
+}
+
+@noinline
+fn thirds(x: u64) -> u64 {
+    if x % 3 == 0 { 7 } else if x % 3 == 1 { x } else { 9 }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var a = [0i32; 300]
+    for i in 0..300usize { a[i] = (i * args.len) as i32 }
+    let n = args.len as u32
+    Out.println("{below(a[..], 300)} {below(a[args.len..], 100)} {divisor(48 * n, 36)} {divisor(n, 5)}")
+    Out.println("{digits("9876543210".bytes())} {digits("123".bytes()[args.len - 1..])} {thirds(args.len as u64)} {thirds(12)}")
+}

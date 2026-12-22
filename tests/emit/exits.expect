@@ -1,0 +1,9 @@
+== release asm exits.below
+has vpmaxsd
+== release asm exits.divisor
+lacks jmp
+== release asm exits.digits
+has lea
+lacks imul
+== release asm exits.thirds
+lacks imul

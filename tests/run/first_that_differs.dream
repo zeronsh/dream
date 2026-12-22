@@ -1,0 +1,704 @@
+@noinline
+fn below_i32(a: [i32], x: i32) -> usize {
+    for i in 0..a.len { if a[i] < x { return i } }
+    a.len
+}
+
+@noinline
+fn up_to_i32(a: [i32], x: i32) -> usize {
+    for i in 0..a.len { if a[i] <= x { return i } }
+    a.len
+}
+
+@noinline
+fn above_i32(a: [i32], x: i32) -> usize {
+    for i in 0..a.len { if a[i] > x { return i } }
+    a.len
+}
+
+@noinline
+fn from_i32(a: [i32], x: i32) -> usize {
+    for i in 0..a.len { if a[i] >= x { return i } }
+    a.len
+}
+
+@noinline
+fn same_i32(a: [i32], x: i32) -> usize {
+    for i in 0..a.len { if a[i] == x { return i } }
+    a.len
+}
+
+@noinline
+fn other_i32(a: [i32], x: i32) -> usize {
+    for i in 0..a.len { if a[i] != x { return i } }
+    a.len
+}
+
+@noinline
+fn apart_i32(a: [i32], b: [i32]) -> usize {
+    for i in 0..a.len.min(b.len) { if a[i] != b[i] { return i } }
+    a.len.min(b.len)
+}
+
+@noinline
+fn outside_i32(a: [i32], x: i32, y: i32) -> usize {
+    for i in 0..a.len { if a[i] < x || a[i] > y { return i } }
+    a.len
+}
+
+fn check_i32() -> usize {
+    var wrong = 0usize
+    for n in 0..75usize {
+        for p in 0..n + 1 {
+            {
+                var a = [70i32; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if below_i32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70i32; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if up_to_i32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20i32; 75]
+                if p < n { a[p] = 70 }
+                if p + 1 < n { a[n - 1] = 70 }
+                if above_i32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20i32; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if from_i32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70i32; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if same_i32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [50i32; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if other_i32(a[..n], 50) != p { wrong += 1 }
+            }
+            var a = [30i32; 75]
+            let b = a
+            if p < n { a[p] = 90 }
+            if apart_i32(a[..n], b[..]) != p { wrong += 1 }
+            if outside_i32(a[..n], 30, 89) != p { wrong += 1 }
+            if p < n { a[p] = 29 }
+            if outside_i32(a[..n], 30, 89) != p { wrong += 1 }
+        }
+    }
+    wrong
+}
+
+@noinline
+fn below_u32(a: [u32], x: u32) -> usize {
+    for i in 0..a.len { if a[i] < x { return i } }
+    a.len
+}
+
+@noinline
+fn up_to_u32(a: [u32], x: u32) -> usize {
+    for i in 0..a.len { if a[i] <= x { return i } }
+    a.len
+}
+
+@noinline
+fn above_u32(a: [u32], x: u32) -> usize {
+    for i in 0..a.len { if a[i] > x { return i } }
+    a.len
+}
+
+@noinline
+fn from_u32(a: [u32], x: u32) -> usize {
+    for i in 0..a.len { if a[i] >= x { return i } }
+    a.len
+}
+
+@noinline
+fn same_u32(a: [u32], x: u32) -> usize {
+    for i in 0..a.len { if a[i] == x { return i } }
+    a.len
+}
+
+@noinline
+fn other_u32(a: [u32], x: u32) -> usize {
+    for i in 0..a.len { if a[i] != x { return i } }
+    a.len
+}
+
+@noinline
+fn apart_u32(a: [u32], b: [u32]) -> usize {
+    for i in 0..a.len.min(b.len) { if a[i] != b[i] { return i } }
+    a.len.min(b.len)
+}
+
+@noinline
+fn outside_u32(a: [u32], x: u32, y: u32) -> usize {
+    for i in 0..a.len { if a[i] < x || a[i] > y { return i } }
+    a.len
+}
+
+fn check_u32() -> usize {
+    var wrong = 0usize
+    for n in 0..75usize {
+        for p in 0..n + 1 {
+            {
+                var a = [70u32; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if below_u32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70u32; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if up_to_u32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20u32; 75]
+                if p < n { a[p] = 70 }
+                if p + 1 < n { a[n - 1] = 70 }
+                if above_u32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20u32; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if from_u32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70u32; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if same_u32(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [50u32; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if other_u32(a[..n], 50) != p { wrong += 1 }
+            }
+            var a = [30u32; 75]
+            let b = a
+            if p < n { a[p] = 90 }
+            if apart_u32(a[..n], b[..]) != p { wrong += 1 }
+            if outside_u32(a[..n], 30, 89) != p { wrong += 1 }
+            if p < n { a[p] = 29 }
+            if outside_u32(a[..n], 30, 89) != p { wrong += 1 }
+        }
+    }
+    wrong
+}
+
+@noinline
+fn below_u8(a: [u8], x: u8) -> usize {
+    for i in 0..a.len { if a[i] < x { return i } }
+    a.len
+}
+
+@noinline
+fn up_to_u8(a: [u8], x: u8) -> usize {
+    for i in 0..a.len { if a[i] <= x { return i } }
+    a.len
+}
+
+@noinline
+fn above_u8(a: [u8], x: u8) -> usize {
+    for i in 0..a.len { if a[i] > x { return i } }
+    a.len
+}
+
+@noinline
+fn from_u8(a: [u8], x: u8) -> usize {
+    for i in 0..a.len { if a[i] >= x { return i } }
+    a.len
+}
+
+@noinline
+fn same_u8(a: [u8], x: u8) -> usize {
+    for i in 0..a.len { if a[i] == x { return i } }
+    a.len
+}
+
+@noinline
+fn other_u8(a: [u8], x: u8) -> usize {
+    for i in 0..a.len { if a[i] != x { return i } }
+    a.len
+}
+
+@noinline
+fn apart_u8(a: [u8], b: [u8]) -> usize {
+    for i in 0..a.len.min(b.len) { if a[i] != b[i] { return i } }
+    a.len.min(b.len)
+}
+
+@noinline
+fn outside_u8(a: [u8], x: u8, y: u8) -> usize {
+    for i in 0..a.len { if a[i] < x || a[i] > y { return i } }
+    a.len
+}
+
+fn check_u8() -> usize {
+    var wrong = 0usize
+    for n in 0..75usize {
+        for p in 0..n + 1 {
+            {
+                var a = [70u8; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if below_u8(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70u8; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if up_to_u8(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20u8; 75]
+                if p < n { a[p] = 70 }
+                if p + 1 < n { a[n - 1] = 70 }
+                if above_u8(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20u8; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if from_u8(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70u8; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if same_u8(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [50u8; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if other_u8(a[..n], 50) != p { wrong += 1 }
+            }
+            var a = [30u8; 75]
+            let b = a
+            if p < n { a[p] = 90 }
+            if apart_u8(a[..n], b[..]) != p { wrong += 1 }
+            if outside_u8(a[..n], 30, 89) != p { wrong += 1 }
+            if p < n { a[p] = 29 }
+            if outside_u8(a[..n], 30, 89) != p { wrong += 1 }
+        }
+    }
+    wrong
+}
+
+@noinline
+fn below_i16(a: [i16], x: i16) -> usize {
+    for i in 0..a.len { if a[i] < x { return i } }
+    a.len
+}
+
+@noinline
+fn up_to_i16(a: [i16], x: i16) -> usize {
+    for i in 0..a.len { if a[i] <= x { return i } }
+    a.len
+}
+
+@noinline
+fn above_i16(a: [i16], x: i16) -> usize {
+    for i in 0..a.len { if a[i] > x { return i } }
+    a.len
+}
+
+@noinline
+fn from_i16(a: [i16], x: i16) -> usize {
+    for i in 0..a.len { if a[i] >= x { return i } }
+    a.len
+}
+
+@noinline
+fn same_i16(a: [i16], x: i16) -> usize {
+    for i in 0..a.len { if a[i] == x { return i } }
+    a.len
+}
+
+@noinline
+fn other_i16(a: [i16], x: i16) -> usize {
+    for i in 0..a.len { if a[i] != x { return i } }
+    a.len
+}
+
+@noinline
+fn apart_i16(a: [i16], b: [i16]) -> usize {
+    for i in 0..a.len.min(b.len) { if a[i] != b[i] { return i } }
+    a.len.min(b.len)
+}
+
+@noinline
+fn outside_i16(a: [i16], x: i16, y: i16) -> usize {
+    for i in 0..a.len { if a[i] < x || a[i] > y { return i } }
+    a.len
+}
+
+fn check_i16() -> usize {
+    var wrong = 0usize
+    for n in 0..75usize {
+        for p in 0..n + 1 {
+            {
+                var a = [70i16; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if below_i16(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70i16; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if up_to_i16(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20i16; 75]
+                if p < n { a[p] = 70 }
+                if p + 1 < n { a[n - 1] = 70 }
+                if above_i16(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20i16; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if from_i16(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70i16; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if same_i16(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [50i16; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if other_i16(a[..n], 50) != p { wrong += 1 }
+            }
+            var a = [30i16; 75]
+            let b = a
+            if p < n { a[p] = 90 }
+            if apart_i16(a[..n], b[..]) != p { wrong += 1 }
+            if outside_i16(a[..n], 30, 89) != p { wrong += 1 }
+            if p < n { a[p] = 29 }
+            if outside_i16(a[..n], 30, 89) != p { wrong += 1 }
+        }
+    }
+    wrong
+}
+
+@noinline
+fn below_u64(a: [u64], x: u64) -> usize {
+    for i in 0..a.len { if a[i] < x { return i } }
+    a.len
+}
+
+@noinline
+fn up_to_u64(a: [u64], x: u64) -> usize {
+    for i in 0..a.len { if a[i] <= x { return i } }
+    a.len
+}
+
+@noinline
+fn above_u64(a: [u64], x: u64) -> usize {
+    for i in 0..a.len { if a[i] > x { return i } }
+    a.len
+}
+
+@noinline
+fn from_u64(a: [u64], x: u64) -> usize {
+    for i in 0..a.len { if a[i] >= x { return i } }
+    a.len
+}
+
+@noinline
+fn same_u64(a: [u64], x: u64) -> usize {
+    for i in 0..a.len { if a[i] == x { return i } }
+    a.len
+}
+
+@noinline
+fn other_u64(a: [u64], x: u64) -> usize {
+    for i in 0..a.len { if a[i] != x { return i } }
+    a.len
+}
+
+@noinline
+fn apart_u64(a: [u64], b: [u64]) -> usize {
+    for i in 0..a.len.min(b.len) { if a[i] != b[i] { return i } }
+    a.len.min(b.len)
+}
+
+@noinline
+fn outside_u64(a: [u64], x: u64, y: u64) -> usize {
+    for i in 0..a.len { if a[i] < x || a[i] > y { return i } }
+    a.len
+}
+
+fn check_u64() -> usize {
+    var wrong = 0usize
+    for n in 0..75usize {
+        for p in 0..n + 1 {
+            {
+                var a = [70u64; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if below_u64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70u64; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if up_to_u64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20u64; 75]
+                if p < n { a[p] = 70 }
+                if p + 1 < n { a[n - 1] = 70 }
+                if above_u64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20u64; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if from_u64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70u64; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if same_u64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [50u64; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if other_u64(a[..n], 50) != p { wrong += 1 }
+            }
+            var a = [30u64; 75]
+            let b = a
+            if p < n { a[p] = 90 }
+            if apart_u64(a[..n], b[..]) != p { wrong += 1 }
+            if outside_u64(a[..n], 30, 89) != p { wrong += 1 }
+            if p < n { a[p] = 29 }
+            if outside_u64(a[..n], 30, 89) != p { wrong += 1 }
+        }
+    }
+    wrong
+}
+
+@noinline
+fn below_i64(a: [i64], x: i64) -> usize {
+    for i in 0..a.len { if a[i] < x { return i } }
+    a.len
+}
+
+@noinline
+fn up_to_i64(a: [i64], x: i64) -> usize {
+    for i in 0..a.len { if a[i] <= x { return i } }
+    a.len
+}
+
+@noinline
+fn above_i64(a: [i64], x: i64) -> usize {
+    for i in 0..a.len { if a[i] > x { return i } }
+    a.len
+}
+
+@noinline
+fn from_i64(a: [i64], x: i64) -> usize {
+    for i in 0..a.len { if a[i] >= x { return i } }
+    a.len
+}
+
+@noinline
+fn same_i64(a: [i64], x: i64) -> usize {
+    for i in 0..a.len { if a[i] == x { return i } }
+    a.len
+}
+
+@noinline
+fn other_i64(a: [i64], x: i64) -> usize {
+    for i in 0..a.len { if a[i] != x { return i } }
+    a.len
+}
+
+@noinline
+fn apart_i64(a: [i64], b: [i64]) -> usize {
+    for i in 0..a.len.min(b.len) { if a[i] != b[i] { return i } }
+    a.len.min(b.len)
+}
+
+@noinline
+fn outside_i64(a: [i64], x: i64, y: i64) -> usize {
+    for i in 0..a.len { if a[i] < x || a[i] > y { return i } }
+    a.len
+}
+
+fn check_i64() -> usize {
+    var wrong = 0usize
+    for n in 0..75usize {
+        for p in 0..n + 1 {
+            {
+                var a = [70i64; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if below_i64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70i64; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if up_to_i64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20i64; 75]
+                if p < n { a[p] = 70 }
+                if p + 1 < n { a[n - 1] = 70 }
+                if above_i64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [20i64; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if from_i64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [70i64; 75]
+                if p < n { a[p] = 50 }
+                if p + 1 < n { a[n - 1] = 50 }
+                if same_i64(a[..n], 50) != p { wrong += 1 }
+            }
+            {
+                var a = [50i64; 75]
+                if p < n { a[p] = 20 }
+                if p + 1 < n { a[n - 1] = 20 }
+                if other_i64(a[..n], 50) != p { wrong += 1 }
+            }
+            var a = [30i64; 75]
+            let b = a
+            if p < n { a[p] = 90 }
+            if apart_i64(a[..n], b[..]) != p { wrong += 1 }
+            if outside_i64(a[..n], 30, 89) != p { wrong += 1 }
+            if p < n { a[p] = 29 }
+            if outside_i64(a[..n], 30, 89) != p { wrong += 1 }
+        }
+    }
+    wrong
+}
+
+@noinline
+fn sum_6_u32(x: u32, y: u32) -> u32 { y +% x *% 6 }
+
+@noinline
+fn sum_12_u32(x: u32, y: u32) -> u32 { y +% x *% 12 }
+
+@noinline
+fn sum_24_u32(x: u32, y: u32) -> u32 { y +% x *% 24 }
+
+@noinline
+fn sum_10_u32(x: u32, y: u32) -> u32 { y +% x *% 10 }
+
+@noinline
+fn sum_20_u32(x: u32, y: u32) -> u32 { y +% x *% 20 }
+
+@noinline
+fn sum_40_u32(x: u32, y: u32) -> u32 { y +% x *% 40 }
+
+@noinline
+fn sum_18_u32(x: u32, y: u32) -> u32 { y +% x *% 18 }
+
+@noinline
+fn sum_36_u32(x: u32, y: u32) -> u32 { y +% x *% 36 }
+
+@noinline
+fn sum_72_u32(x: u32, y: u32) -> u32 { y +% x *% 72 }
+
+@noinline
+fn sum_6_u64(x: u64, y: u64) -> u64 { y +% x *% 6 }
+
+@noinline
+fn sum_12_u64(x: u64, y: u64) -> u64 { y +% x *% 12 }
+
+@noinline
+fn sum_24_u64(x: u64, y: u64) -> u64 { y +% x *% 24 }
+
+@noinline
+fn sum_10_u64(x: u64, y: u64) -> u64 { y +% x *% 10 }
+
+@noinline
+fn sum_20_u64(x: u64, y: u64) -> u64 { y +% x *% 20 }
+
+@noinline
+fn sum_40_u64(x: u64, y: u64) -> u64 { y +% x *% 40 }
+
+@noinline
+fn sum_18_u64(x: u64, y: u64) -> u64 { y +% x *% 18 }
+
+@noinline
+fn sum_36_u64(x: u64, y: u64) -> u64 { y +% x *% 36 }
+
+@noinline
+fn sum_72_u64(x: u64, y: u64) -> u64 { y +% x *% 72 }
+
+@noinline
+fn digits(a: [u8]) -> u64 {
+    var x = 0u64
+    for c in a { x = x *% 10 +% (c & 15) as u64 }
+    x
+}
+
+@noinline
+fn thirds(x: u64) -> u64 {
+    if x % 3 == 0 { 7 } else if x % 3 == 1 { x } else { 9 }
+}
+
+@noinline
+fn parts(x: u32) -> u32 {
+    let q = x / 12
+    if x % 12 == 0 { q } else { q + 1000 }
+}
+
+@noinline
+fn divisor(a: u32, b: u32) -> u32 {
+    var (x, y) = (a, b)
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    x
+}
+
+@noinline
+fn turns(a: u64, b: u64, n: u64) -> u64 {
+    var (x, y, k) = (a, b, n)
+    while k != 0 {
+        let t = x +% y
+        x = y
+        y = t
+        k -= 1
+    }
+    x *% 3 +% y
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{check_i32()} {check_u32()} {check_u8()} {check_i16()} {check_u64()} {check_i64()}")
+    Out.println("{sum_6_u32(4000000001, 7)} {sum_12_u32(4000000001, 7)} {sum_24_u32(4000000001, 7)} {sum_10_u32(4000000001, 7)} {sum_20_u32(4000000001, 7)} {sum_40_u32(4000000001, 7)} {sum_18_u32(4000000001, 7)} {sum_36_u32(4000000001, 7)} {sum_72_u32(4000000001, 7)}")
+    Out.println("{sum_6_u64(9000000000000000001, 7)} {sum_12_u64(9000000000000000001, 7)} {sum_24_u64(9000000000000000001, 7)} {sum_10_u64(9000000000000000001, 7)} {sum_20_u64(9000000000000000001, 7)} {sum_40_u64(9000000000000000001, 7)} {sum_18_u64(9000000000000000001, 7)} {sum_36_u64(9000000000000000001, 7)} {sum_72_u64(9000000000000000001, 7)}")
+    Out.println("{digits("9876543210".bytes())} {digits("".bytes())} {thirds(4)} {thirds(12)} {thirds(5)} {parts(144)} {parts(145)}")
+    Out.println("{divisor(48, 36)} {divisor(36, 48)} {divisor(7, 0)} {divisor(1, 5)} {turns(0, 1, 30)} {turns(5, 6, 0)}")
+}

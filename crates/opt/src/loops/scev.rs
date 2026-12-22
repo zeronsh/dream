@@ -953,6 +953,10 @@ impl<'a> Scev<'a> {
         }
         r
     }
+    fn a_step_below(&mut self, l: LoopId, a: &Poly, b: &Poly, signed: bool) -> bool {
+        let step = b.sub(a).and_then(|d| d.as_const()).filter(|d| *d > 0);
+        step.is_some_and(|d| self.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &Poly::konst(d), b))
+    }
     pub fn prove(&mut self, l: LoopId, cc: Cc, a: &Poly, b: &Poly) -> bool {
         if let (Some(x), Some(y)) = (a.as_const(), b.as_const()) {
             return eval_cmp(cc, x, y);
@@ -990,10 +994,7 @@ impl<'a> Scev<'a> {
         if ra.1 < rb.0 || !strict && ra.1 <= rb.0 {
             return true;
         }
-        if let Some(d) = b.sub(a).and_then(|d| d.as_const())
-            && d > 0
-            && self.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &Poly::konst(d), b)
-        {
+        if self.a_step_below(l, a, b, signed) {
             return true;
         }
         if let Some(c) = a.as_const().filter(|c| *c >= 0)
@@ -1014,7 +1015,7 @@ impl<'a> Scev<'a> {
                 return true;
             }
             let rx = self.poly_range(&x, signed);
-            if at > 1 && (rx.1 < rb.0 || rx.1 <= rb.0 && (s || !strict)) {
+            if at > 1 && (rx.1 < rb.0 || rx.1 <= rb.0 && (s || !strict) || a.as_const().is_none() && self.a_step_below(l, &x, b, signed)) {
                 return true;
             }
             let mut next: Vec<(Poly, bool)> = vec![];

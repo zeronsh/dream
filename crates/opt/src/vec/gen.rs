@@ -407,7 +407,11 @@ impl Gen<'_> {
         })
     }
     fn invert(&mut self, p: Parts) -> Parts {
-        p.into_iter().map(|x| self.ins(Inst::Un(UnOp::Not, x))).collect()
+        let opposite = |g: &Self, x: Value| match g.f.def_inst(x) {
+            Some(Inst::Cmp(c, a, b)) => Inst::Cmp(c.negate(), a, b),
+            _ => Inst::Un(UnOp::Not, x),
+        };
+        p.into_iter().map(|x| self.ins(opposite(self, x))).collect()
     }
     fn mask_def(&mut self, v: Value, w: u32) -> Parts {
         let ity = Type::int_of_bytes(w);
@@ -875,11 +879,71 @@ impl Gen<'_> {
         };
         self.overflow.insert(w, r);
     }
-    fn any(&mut self, parts: Parts) -> Value {
-        let mut acc = parts[0];
-        for x in &parts[1..] {
-            acc = self.ins(Inst::Bin(BinOp::Or, acc, *x));
+    fn folded(&mut self, o: BinOp, parts: &[Value]) -> Value {
+        parts[1..].iter().fold(parts[0], |acc, x| self.ins(Inst::Bin(o, acc, *x)))
+    }
+    fn one_comparison(&mut self, parts: &[Value]) -> Option<Value> {
+        let def = |g: &Self, v: Value| match g.f.def_inst(v) {
+            Some(Inst::Cmp(c, a, b)) => Some((c, a, b)),
+            _ => None,
+        };
+        if self.p.masks && !self.p.mem.values().any(|m| m.masked) {
+            for (cc, each) in [(Cc::Eq, BinOp::UMin), (Cc::Ne, BinOp::Or)] {
+                if parts.iter().all(|v| self.tested(*v, cc)) {
+                    let tests: Vec<Value> = parts.iter().map(|v| self.difference(*v, cc)).collect();
+                    let all = self.folded(each, &tests);
+                    let ty = self.f.ty(all);
+                    let zero = self.splat_const(ty.scalar(), ty.lanes(), 0);
+                    return Some(self.ins(Inst::Cmp(cc, all, zero)));
+                }
+            }
         }
+        let (cc, a, b) = def(self, parts[0])?;
+        let ty = self.f.ty(a);
+        let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
+        let greatest = matches!(cc, Cc::Sgt | Cc::Sge | Cc::Ugt | Cc::Uge);
+        if matches!(cc, Cc::Eq | Cc::Ne) || ty.is_ptr() || !ty.is_int() || ty.scalar() == Type::B1 || ty.scalar_bytes() == 8 && !self.p.masks {
+            return None;
+        }
+        let pick = |high: bool| match (signed, high) {
+            (true, true) => BinOp::SMax,
+            (true, false) => BinOp::SMin,
+            (false, true) => BinOp::UMax,
+            (false, false) => BinOp::UMin,
+        };
+        let sides: Vec<(Value, Value)> = parts.iter().map(|v| def(self, *v).filter(|d| d.0 == cc).map(|d| (d.1, d.2))).collect::<Option<_>>()?;
+        if sides.iter().all(|s| s.1 == b) {
+            let left: Vec<Value> = sides.iter().map(|s| s.0).collect();
+            let all = self.folded(pick(greatest), &left);
+            return Some(self.ins(Inst::Cmp(cc, all, b)));
+        }
+        if sides.iter().all(|s| s.0 == a) {
+            let right: Vec<Value> = sides.iter().map(|s| s.1).collect();
+            let all = self.folded(pick(!greatest), &right);
+            return Some(self.ins(Inst::Cmp(cc, a, all)));
+        }
+        None
+    }
+    fn tested(&self, v: Value, cc: Cc) -> bool {
+        match self.f.def_inst(v) {
+            Some(Inst::Cmp(c, a, _)) => c == cc && self.f.ty(a).is_int() && self.f.ty(a).scalar() != Type::B1,
+            Some(Inst::Bin(o, a, b)) if o == BinOp::Or || o == BinOp::And && cc == Cc::Eq => self.tested(a, cc) && self.tested(b, cc),
+            _ => false,
+        }
+    }
+    fn difference(&mut self, v: Value, cc: Cc) -> Value {
+        match self.f.def_inst(v) {
+            Some(Inst::Cmp(_, a, b)) => self.ins(Inst::Bin(BinOp::Xor, a, b)),
+            Some(Inst::Bin(o, a, b)) => {
+                let (x, y) = (self.difference(a, cc), self.difference(b, cc));
+                self.ins(Inst::Bin(if o == BinOp::Or && cc == Cc::Eq { BinOp::UMin } else { BinOp::Or }, x, y))
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn any(&mut self, parts: Parts) -> Value {
+        let one = if parts.len() > 1 { self.one_comparison(&parts) } else { None };
+        let acc = one.unwrap_or_else(|| self.folded(BinOp::Or, &parts));
         let m = self.ins(Inst::Un(UnOp::MoveMask, acc));
         self.emit(|e| {
             let z = e.iconst(e.f.ty(m), 0);

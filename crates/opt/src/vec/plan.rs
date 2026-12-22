@@ -783,7 +783,7 @@ impl<'a> Planner<'a, '_> {
             let between = || all.iter().filter(turn).any(|o| apart(&o.base, &m.base)) && all.iter().filter(turn).any(|o| apart(&end(m), &end(o)));
             let read = all.iter().any(|o| same(&o)) || m.shape != Shape::Gather && between();
             if m.store.is_none() {
-                if p.masks && !read && matches!(m.shape, Shape::Consecutive | Shape::Reverse) {
+                if p.masks && !read && matches!(m.shape, Shape::Consecutive | Shape::Reverse) && !self.speculable(p, m) {
                     p.mem.get_mut(&m.inst).unwrap().masked = true;
                 } else if !read && !self.speculable(p, m) {
                     no!("conditional load {}", f.insts[m.inst].first);
