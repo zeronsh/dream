@@ -1,0 +1,19 @@
+fn f(c: char) -> usize {
+    var n = 0usize
+    for i in 0..3usize {
+        match c {
+            '(' => n += 2
+            ')' | ']' => {
+                if i == 2 { return n }
+                n += 1
+            }
+            _ => {}
+        }
+    }
+    n
+}
+fn main()
+    needs Out
+{
+    Out.println("{f(')')} {f('(')} {f('-')}")
+}
