@@ -29,8 +29,8 @@ struct Mutant {
 
 static CPUS: LazyLock<Vec<&Cpu>> = LazyLock::new(|| {
     let have = Features::of_this_machine();
-    let more = |c: &&Cpu| c.features.minus(have).is_empty() && c.features.has(Feature::Avx512vl);
-    [Cpu::baseline()].into_iter().chain(Cpu::names().filter_map(Cpu::named).filter(more)).collect()
+    let more = |c: &&Cpu| dream_codegen::features_used(c.arch, c.features).minus(have).is_empty() && c.features.has(Feature::Avx512vl);
+    [Cpu::baseline()].into_iter().chain(Cpu::all(dream_x64::obj::Arch::X64).filter(more)).collect()
 });
 
 fn compile(m: &Module, cpu: Option<&Cpu>) -> Vec<Option<Code>> {

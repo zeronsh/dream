@@ -3,7 +3,7 @@
 #[cfg_attr(target_arch = "x86_64", path = "../../../fast/tests/common/x64.rs")]
 mod machine;
 
-use dream_codegen::{Ctx, compile};
+use dream_codegen::{Ctx, compile, features_used};
 use dream_cpu::{Cpu, Features};
 use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
 use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
@@ -25,7 +25,8 @@ pub const BACKENDS: &[Execute<'static>] = &[&execute, &execute_mixed];
 pub fn runnable() -> Vec<&'static Cpu> {
     static FOUND: LazyLock<Vec<&'static Cpu>> = LazyLock::new(|| {
         let have = Features::of_this_machine();
-        Cpu::all(Target::host().arch).filter(|c| c.features.minus(have).is_empty()).collect()
+        let only = std::env::var("FUZZ_CPU").ok();
+        Cpu::all(Target::host().arch).filter(|c| only.as_ref().is_none_or(|o| *o == c.name)).filter(|c| features_used(c.arch, c.features).minus(have).is_empty()).collect()
     });
     FOUND.clone()
 }
