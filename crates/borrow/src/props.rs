@@ -82,7 +82,10 @@ impl Props {
     fn shallow(&mut self, p: &Program, t: Ty) -> u16 {
         match t.kind() {
             TyKind::Str => V0,
-            TyKind::Slice(x) | TyKind::View(x) => V0 | behind_view(self.of(p, x)),
+            TyKind::Slice(x) | TyKind::View(x) => {
+                let content = self.of(p, x);
+                V0 | behind_view(content) | if content & SHARED != 0 { content & GROWS } else { 0 }
+            }
             TyKind::MutRef(x) => {
                 let content = self.of(p, x);
                 V0 | EXCLUSIVE | behind_view(content) | content & GROWS

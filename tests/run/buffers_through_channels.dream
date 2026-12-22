@@ -1,0 +1,44 @@
+use std.task.Channel
+
+fn next(c: Channel<Vec<u64>>) -> Vec<u64>
+    needs Io
+{
+    let got = c.receive() else { None }
+    move got else { [] }
+}
+
+fn collect(c: Channel<Vec<u64>>) -> Vec<u64>
+    needs Alloc, Io
+{
+    var all: Vec<u64> = []
+    while c.len() > 0 {
+        var x = next(c)
+        x.push(9)
+        all.extend(x)
+    }
+    all
+}
+
+fn main()
+    needs Out, Alloc, Io
+{
+    let c = Channel<Vec<u64>>.new(3)
+    let numbers = Channel<u64>.new(3)
+    let work = Io.spawn(|| {
+        var x = next(c)
+        x.push(1)
+        x.len
+    })
+    c.send([1, 2]) else {}
+    let count = Io.wait(move work)
+    c.send([3]) else {}
+    c.send([4, 5]) else {}
+    let all = collect(c)
+    numbers.send(7) else {}
+    provide Alloc = Heap {}
+    var here: Vec<u64> = []
+    let number = numbers.receive() else { None }
+    here.push(number else { 0 })
+    here.extend(all)
+    Out.println("{count} {here.len} {here[0]} {here[2]}")
+}

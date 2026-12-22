@@ -1,4 +1,4 @@
-use crate::check::{Checker, NOT_A_PARAM};
+use crate::check::{Checker, NOT_A_PARAM, Operand};
 use crate::flow::{Builder, DEEP, OWNED, PLACE, TOP};
 use crate::props;
 use crate::sets::Set;
@@ -116,6 +116,30 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn reached_by(&mut self, op: &Operand) -> Reached {
+        let mut found = Reached::default();
+        let held = op.val.all(&mut self.s.sets);
+        self.reach_shared(held, &mut found);
+        if let (Some(pl), Mode::Read) = (op.place, op.mode) {
+            self.reach_shared(pl.lent, &mut found);
+            let is_param = self.is_body_local(pl.root) && matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Param(Mode::Read | Mode::Mut));
+            let mut work = vec![];
+            if pl.root != crate::token::NOWHERE {
+                self.reach_root(pl.root, is_param, &mut found, &mut work);
+            }
+            let more = work.iter().fold(Set::EMPTY, |s, t| {
+                let t = self.s.sets.one(*t);
+                self.union(s, t)
+            });
+            self.reach_shared(more, &mut found);
+        }
+        found
+    }
+    pub fn sharing(&mut self, op: &Operand) -> Vec<u32> {
+        let found = self.reached_by(op);
+        found.locals.into_iter().chain(found.passed).chain(found.params.into_iter().map(|l| l.0)).filter(|r| self.is_body_local(*r)).collect()
+    }
+
     pub fn check_provided_sharing(&mut self, service: Ty, value: ExprId, val: Val) {
         if !self.reach || !self.is_shared(self.ty(value)) {
             return;
@@ -143,22 +167,7 @@ impl<'a> Checker<'a> {
         if !self.reach || v.is_none() || op.poison != 0 {
             return;
         }
-        let mut found = Reached::default();
-        let held = op.val.all(&mut self.s.sets);
-        self.reach_shared(held, &mut found);
-        if let (Some(pl), Mode::Read) = (op.place, op.mode) {
-            self.reach_shared(pl.lent, &mut found);
-            let is_param = self.is_body_local(pl.root) && matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Param(Mode::Read | Mode::Mut));
-            let mut work = vec![];
-            if pl.root != crate::token::NOWHERE {
-                self.reach_root(pl.root, is_param, &mut found, &mut work);
-            }
-            let more = work.iter().fold(Set::EMPTY, |s, t| {
-                let t = self.s.sets.one(*t);
-                self.union(s, t)
-            });
-            self.reach_shared(more, &mut found);
-        }
+        let found = self.reached_by(&op);
         for l in found.params {
             let t = self.b.locals[l].ty;
             let given = self.accepted(v, t);

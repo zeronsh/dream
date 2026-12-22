@@ -1,0 +1,176 @@
+use std.task.Channel
+
+fn some(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    [x, 2, 3]
+}
+
+fn run_once(f: once fn()) { f() }
+
+fn send(c: Channel<Vec<u64>>, move v: Vec<u64>)
+    needs Io
+{
+    c.send(move v) else {}
+}
+
+fn got(c: Channel<Vec<u64>>) -> Vec<u64>
+    needs Io
+{
+    let g = c.receive() else { None }
+    move g else { [] }
+}
+
+struct Box { c: Channel<Vec<u64>> }
+
+impl Box {
+    fn get(self) -> Vec<u64>
+        needs Io
+    {
+        got(self.c)
+    }
+}
+
+struct Seen { c: view Channel<Vec<u64>> }
+
+service Pull { fn pull() -> usize }
+
+impl Pull for Seen {
+    fn pull(self) -> usize
+        needs Io
+    {
+        provide Alloc = Heap {}
+        var x = got(self.c)
+        x.push(1)
+        x.len
+    }
+}
+
+fn grown(c: Channel<Vec<u64>>)
+    needs Io
+{
+    provide Alloc = Heap {}
+    var x = got(c)
+    x.push(1)
+}
+
+fn recv_fn()
+    needs Alloc, Io
+{
+    let c = Channel<Vec<u64>>.new(3)
+    provide Alloc = Heap {}
+    var x = got(c)
+    x.push(4)
+}
+
+fn recv_field()
+    needs Alloc, Io
+{
+    let c = Channel<Vec<u64>>.new(3)
+    let b = Box { c: move c }
+    provide Alloc = Heap {}
+    var x = b.get()
+    x.push(4)
+}
+
+fn recv_view2()
+    needs Alloc, Io
+{
+    let c = Channel<Vec<u64>>.new(3)
+    let d: view Channel<Vec<u64>> = c
+    provide Alloc = Heap {}
+    var x = got(d)
+    x.push(4)
+}
+
+fn recv_seen()
+    needs Alloc, Io
+{
+    let c = Channel<Vec<u64>>.new(3)
+    let d = Seen { c }
+    provide Alloc = Heap {}
+    var x = got(d.c)
+    x.push(4)
+}
+
+fn sent()
+    needs Alloc, Io
+{
+    let a = some(1)
+    provide Alloc = Heap {}
+    let c = Channel<Vec<u64>>.new(3)
+    c.send(move a) else {}
+    var x = got(c)
+    x.push(4)
+}
+
+fn sent_fn()
+    needs Alloc, Io
+{
+    let a = some(1)
+    provide Alloc = Heap {}
+    let c = Channel<Vec<u64>>.new(3)
+    send(c, move a)
+    var x = got(c)
+    x.push(4)
+}
+
+fn sent_view()
+    needs Alloc, Io
+{
+    let a = some(1)
+    provide Alloc = Heap {}
+    let c = Channel<Vec<u64>>.new(3)
+    let d: view Channel<Vec<u64>> = c
+    d.send(move a) else {}
+    var x = got(c)
+    x.push(4)
+}
+
+fn sent_closure()
+    needs Alloc, Io
+{
+    let a = some(1)
+    provide Alloc = Heap {}
+    let c = Channel<Vec<u64>>.new(3)
+    run_once(|| c.send(move a) else {})
+    var x = got(c)
+    x.push(4)
+}
+
+fn sent_task()
+    needs Alloc, Io
+{
+    let a = some(1)
+    provide Alloc = Heap {}
+    let c = Channel<Vec<u64>>.new(3)
+    let d: view Channel<Vec<u64>> = c
+    Io.wait(Io.spawn(move || { d.send(move a) else {}; d.len() }))
+    var x = got(c)
+    x.push(4)
+}
+
+fn fill_for()
+    needs Alloc, Io
+{
+    let c = Channel<Vec<u64>>.new(3)
+    provide Alloc = Heap {}
+    var x: Vec<u64> = []
+    for _ in 0..2 { x.push(1); x = got(c) }
+    x.push(4)
+}
+
+fn main()
+    needs Alloc, Io
+{
+    recv_fn()
+    recv_field()
+    recv_view2()
+    recv_seen()
+    sent()
+    sent_fn()
+    sent_view()
+    sent_closure()
+    sent_task()
+    fill_for()
+}

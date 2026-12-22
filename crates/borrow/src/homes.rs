@@ -15,6 +15,32 @@ impl<'a> Checker<'a> {
         };
         self.props(t) & props::GROWS != 0
     }
+    fn shares_grown(&mut self, t: Ty) -> bool {
+        if self.props(t) & (props::SHARED | props::GROWS) != props::SHARED | props::GROWS {
+            return false;
+        }
+        match crate::shared::content(t).kind() {
+            TyKind::Adt(d, args) if !args.is_empty() && self.p.defs[d].sealed => args.iter().any(|a| self.props(*a) & props::GROWS != 0),
+            _ => true,
+        }
+    }
+    fn home_of(&mut self, op: &Operand) -> Set {
+        if op.mode != Mode::Read || !self.shares_grown(op.ty) {
+            return op.val.home;
+        }
+        self.sharing(op).into_iter().fold(op.val.home, |all, r| {
+            let home = self.s.state.cells[r as usize].val.home;
+            self.union(all, home)
+        })
+    }
+    pub fn rehome_shared(&mut self, op: &Operand, homes: Set) {
+        if homes.is_empty() || op.mode != Mode::Read || !self.shares_grown(op.ty) {
+            return;
+        }
+        for r in self.sharing(op) {
+            self.rehome(r, Set::EMPTY, homes, 0);
+        }
+    }
     fn needs_alloc(&mut self, sig: Option<&FnSig>) -> bool {
         sig.is_some_and(|s| Builder { p: self.p, props: &mut self.s.props }.needs_alloc(s))
     }
@@ -24,7 +50,7 @@ impl<'a> Checker<'a> {
             return self.alloc_region();
         }
         let is_callback = self.is_callback(self.b.locals[l].ty);
-        if mode == Mode::Read && !is_callback {
+        if mode == Mode::Read && !is_callback && !self.shares_grown(self.b.locals[l].ty) {
             return Set::EMPTY;
         }
         let (contract, is_handler) = Flows::contract(self.p, self.def);
@@ -81,12 +107,16 @@ impl<'a> Checker<'a> {
     fn homes_of_operands(&mut self, list: &[Arg], first: usize) -> Set {
         let mut homes = Set::EMPTY;
         for (i, a) in list.iter().enumerate() {
-            let Some(op) = self.pending.get(first + i).copied().filter(|op| !op.val.home.is_empty()) else { continue };
-            if !self.is_callback_operand(&op) && a.mode != Mode::Read && self.grows(op.ty, a.mode) {
-                homes = self.union(homes, op.val.home);
+            let Some(op) = self.pending.get(first + i).copied() else { continue };
+            let home = self.home_of(&op);
+            if !home.is_empty() && !self.is_callback_operand(&op) && self.hands_on(op.ty, a.mode) {
+                homes = self.union(homes, home);
             }
         }
         homes
+    }
+    fn hands_on(&mut self, t: Ty, mode: Mode) -> bool {
+        if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
     }
     fn is_callback_operand(&self, op: &Operand) -> bool {
         matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty)
@@ -120,11 +150,12 @@ impl<'a> Checker<'a> {
             for (i, a) in list.iter().enumerate() {
                 let Some(op) = self.pending.get(first + i).copied() else { continue };
                 let is_callback = self.is_callback_operand(&op);
-                let concerned = if is_callback { self.callback_reaches(op.ty) } else { a.mode != Mode::Read && self.grows(op.ty, a.mode) };
+                let concerned = if is_callback { self.callback_reaches(op.ty) } else { self.hands_on(op.ty, a.mode) };
                 if !concerned || op.poison != 0 {
                     continue;
                 }
-                let Some(foreign) = self.outside(op.val.home, here) else { continue };
+                let home = self.home_of(&op);
+                let Some(foreign) = self.outside(home, here) else { continue };
                 let declared = sig.params.get(i).map_or(Ty::ERROR, |q| q.ty);
                 if matches!(callee, Callee::Trait { .. }) || self.may_grow(declared, &sig.generics) {
                     return self.report_foreign_memory(&op, foreign, is_callback);

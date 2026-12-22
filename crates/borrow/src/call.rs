@@ -682,6 +682,7 @@ impl<'a> Checker<'a> {
         }
         for i in first..self.pending.len() {
             let op = self.pending[i];
+            self.rehome_shared(&op, homes);
             let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
             if self.grows(op.ty, Mode::Mut) {
                 self.rehome(pl.root, pl.lent, homes, 0);
