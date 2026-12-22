@@ -415,7 +415,16 @@ impl<'a> Fcx<'a> {
             let mark = self.undo.len();
             match *s {
                 ast::LoopSpec::Invariant(e) => inv.push(self.contract(e)),
-                ast::LoopSpec::Decreases(e) => dec.push(self.in_spec(false, |f| f.expr(e, NO))),
+                ast::LoopSpec::Decreases(e) => {
+                    let measure = self.in_spec(false, |f| f.expr(e, NO));
+                    self.settle();
+                    let t = self.shallow_ty(measure);
+                    if !(t.is_int() || self.is_generic_int(t) || t == Ty::ERROR || matches!(self.s.infer.kind(t), Some(Kind::Int | Kind::Any))) {
+                        self.diags.push(Diag::error("E0200", self.body.exprs[measure].span, format!("what `decreases` must be an integer, found {}", self.quoted(t))));
+                        continue;
+                    }
+                    dec.push(measure);
+                }
             }
             self.unbind(mark);
         }

@@ -1,0 +1,28 @@
+fn half(x: f64) {
+    var i = x
+    while i > 1.0
+        decreases i
+    {
+        i = i / 2.0
+    }
+}
+
+fn once(b: bool) {
+    var i = b
+    while i
+        decreases i
+    {
+        i = false
+    }
+}
+
+fn all(n: usize) {
+    var i = n
+    while i > 0
+        decreases i
+    {
+        i -= 1
+    }
+}
+
+fn main() {}

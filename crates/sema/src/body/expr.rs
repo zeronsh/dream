@@ -1069,7 +1069,7 @@ impl<'a> Fcx<'a> {
         }
         (a, b, t)
     }
-    fn is_generic_int(&self, t: Ty) -> bool {
+    pub(super) fn is_generic_int(&self, t: Ty) -> bool {
         let int = self.cx.lang.int;
         t.has(flags::PARAM) && int.is_some() && crate::resolve::in_env(&self.cx.p, &self.generics.bounds, t, TraitRef { def: int, args: &[] })
     }
