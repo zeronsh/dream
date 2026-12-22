@@ -116,6 +116,28 @@ impl<'a> Checker<'a> {
         }
     }
 
+    pub fn check_provided_sharing(&mut self, service: Ty, value: ExprId, val: Val) {
+        if !self.reach || !self.is_shared(self.ty(value)) {
+            return;
+        }
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        let mut stored = Set::EMPTY;
+        for used in self.captured_services(service, self.ty(value)) {
+            let lent = if matches!(used.kind(), TyKind::Service(d, _) if Some(d) == alloc) {
+                self.alloc_region()
+            } else if self.lends_own_memory(used) {
+                self.service_views(used)
+            } else {
+                continue;
+            };
+            stored = self.union(stored, lent);
+        }
+        self.hold(val, value);
+        let v = Val { owned: stored, top: stored, deep: stored, home: Set::EMPTY };
+        self.share(self.pending.len() - 1, v, self.span(value));
+        self.pending.pop();
+    }
+
     pub fn share(&mut self, operand: usize, v: Val, span: Span) {
         let op = self.pending[operand];
         if !self.reach || v.is_none() || op.poison != 0 {

@@ -1,0 +1,45 @@
+service Log { fn note(x: u32) }
+struct ToChannel { lines: view Channel<String> }
+impl Log for ToChannel {
+    fn note(self, x: u32)
+        needs Alloc, Io
+    {
+        let line: String = "number {x}"
+        self.lines.send(move line) else {}
+    }
+}
+
+fn same_memory(lines: Channel<String>)
+    needs Alloc, Io
+{
+    provide Log = ToChannel { lines }
+    Log.note(1)
+}
+
+fn shorter_memory(lines: Channel<String>)
+    needs Io
+{
+    provide Alloc = Arena.new(100)
+    provide Log = ToChannel { lines }
+    Log.note(2)
+}
+
+fn main()
+    needs Out, Alloc, Io
+{
+    let lines = Channel<String>.new(10)
+    provide Log = ToChannel { lines }
+    Log.note(3)
+    {
+        provide Alloc = Arena.new(100)
+        let inner = Channel<String>.new(10)
+        provide Log = ToChannel { lines: inner }
+        Log.note(4)
+    }
+    {
+        provide Alloc = Arena.new(100)
+        provide Log = ToChannel { lines }
+        Log.note(5)
+    }
+    if (lines.receive() else { None }) is Some(line) { Out.println(line) }
+}

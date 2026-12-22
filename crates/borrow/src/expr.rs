@@ -438,6 +438,7 @@ impl<'a> Checker<'a> {
                     val.top = self.union(val.top, seen);
                 }
                 self.check_provided_memory(service, value, val.home);
+                self.check_provided_sharing(service, value, val);
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provides.push((service, handler));
             }

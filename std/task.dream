@@ -264,6 +264,7 @@ impl Loop {
         self.watches = reserve(HIGHEST_FD * 64)
     }
     fn watch_of(self, fd: usize) -> ptr<Watch> {
+        if fd >= HIGHEST_FD { panic("tasks cannot wait for a file with a number of {HIGHEST_FD} or more") }
         int_to_ptr<Watch>(self.watches + fd * 64)
     }
     fn release(mut self) {
