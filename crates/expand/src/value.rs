@@ -238,17 +238,17 @@ impl Shape {
         }
         self.last = Some(k);
     }
-    pub fn join(&mut self, inner: &Shape, lead: Lead) {
+    pub fn join(&mut self, inner: &Shape, lead: Lead, grouped: bool) {
         if !inner.some {
             return;
         }
         if self.depth == 0 {
             self.sequence |= inner.sequence || lead.nl && self.some && !self.last.is_some_and(continues);
-            self.operator |= inner.operator && !inner.group();
+            self.operator |= inner.operator && !grouped;
             self.partial |= inner.partial && !self.some;
         }
         self.some = true;
-        self.last = Some(if inner.group() { TokenKind::GroupClose } else { inner.last.unwrap_or(TokenKind::GroupClose) });
+        self.last = Some(if grouped { TokenKind::GroupClose } else { inner.last.unwrap_or(TokenKind::GroupClose) });
     }
     pub fn group(&self) -> bool {
         self.operator && !self.sequence && !self.partial && !self.last.is_some_and(continues)
@@ -311,9 +311,9 @@ fn shape_of(shape: &mut Shape, p: &Piece, next: Option<&Piece>) {
                     i += 1;
                 }
             }
-            shape.join(&inner, *lead)
+            shape.join(&inner, *lead, false)
         }
-        Piece::Code(c, lead) => shape.join(&c.shape, *lead),
+        Piece::Code(c, lead) => shape.join(&c.shape, *lead, c.shape.group()),
     }
 }
 

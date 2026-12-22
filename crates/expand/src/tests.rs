@@ -1,10 +1,11 @@
 use crate::quote::render;
 use crate::{Expanded, Options, expand_with};
-use dream_ast::TokenKind;
+use dream_ast::{Ast, TokenKind};
 use dream_base::{FileId, SourceMap};
 
 pub struct Run {
     pub sm: SourceMap,
+    pub asts: Vec<Ast>,
         pub out: Expanded,
 }
 
@@ -16,6 +17,9 @@ fn std_modules() -> Vec<(String, String)> {
 }
 
 pub fn run(modules: &[(&str, &str)]) -> Run {
+    run_within(modules, Options::default())
+}
+fn run_within(modules: &[(&str, &str)], limits: Options) -> Run {
     let mut sm = SourceMap::default();
     let mut asts = vec![];
     let mut all: Vec<(String, String)> = modules.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
@@ -26,8 +30,8 @@ pub fn run(modules: &[(&str, &str)]) -> Run {
         assert!(diags.is_empty(), "{}", diags[0].render(&sm, false));
         asts.push(ast);
     }
-    let out = expand_with(&mut asts, &sm, Options { record: true, ..Default::default() });
-    Run { sm, out }
+    let out = expand_with(&mut asts, &sm, Options { record: true, ..limits });
+    Run { sm, asts, out }
 }
 
 fn squeeze(s: &str) -> String {
@@ -53,7 +57,9 @@ fn expands(src: &str, want: &[&str]) {
     assert_eq!(r.out.expansions.iter().filter(|e| e.file == FileId(0)).count(), want.len());
 }
 fn fails(src: &str, code: &str, msg: &str, at: &str) {
-    let r = run(&[("main", src)]);
+    fails_with(run(&[("main", src)]), code, msg, at)
+}
+fn fails_with(r: Run, code: &str, msg: &str, at: &str) {
     let d = r.out.diags.first().unwrap_or_else(|| panic!("expected {code}"));
     assert_eq!(d.code, code, "{}", d.render(&r.sm, false));
     assert!(d.msg.contains(msg), "{}", d.render(&r.sm, false));
@@ -119,4 +125,270 @@ fn errors_point_into_the_input() {
 fn main() { number! { abc } }
 ";
     fails(src, "E0311", "expected a number", "abc");
+}
+
+const QUOTED: &str = "macro same(input: Tokens) -> Code { quote { $input } }\n";
+
+#[test]
+fn every_position() {
+    expands(
+        &format!(
+            "{QUOTED}{}",
+            "same! { fn made() -> i32 { 1 } }
+struct S {}
+impl S { same! { fn method(self) {} } }
+fn main() {
+    let x: same! { [u8; 4] } = [1, 2, 3, 4]
+    match 3 { same! { 1 | 2 } => {}, _ => {} }
+    same! { let y = 2
+        let z = 3 }
+    f(same! { 1 + 2 })
+}
+fn f(n: i32) {}
+"
+        ),
+        &["fn made() -> i32 { 1 }", "fn method(self) {}", "let y = 2 let z = 3", "1 + 2", "1 | 2", "[u8; 4]"],
+    );
+}
+
+#[test]
+fn conditions_and_loops() {
+    expands(
+        r#"
+macro m(input: Tokens) -> Code {
+    let names = ["a", "b", "c"]
+    quote {
+        $for n in names { let $n = $n }
+        $for (i, n) in names.iter().enumerate() {
+            $if i == 0 { first($n) } else if i == 1 { second($n) } else { rest($n, $i) }
+        }
+        let t = [$for n in names { $n, }]
+        let u = P { $for n in names { $n: 0, } }
+        let e = $("a").$("b").$("c")
+    }
+}
+struct P { a: i32, b: i32, c: i32 }
+fn first(s: str) {}
+fn second(s: str) {}
+fn rest(s: str, i: usize) {}
+fn main() { m! {} }
+"#,
+        &[r#"let a = "a" let b = "b" let c = "c" first("a") second("b") rest("c", 2) let t = ["a", "b", "c",] let u = P { a: 0, b: 0, c: 0, } let e = "a".b.c"#],
+    );
+}
+
+#[test]
+fn spliced_code_is_one_unit() {
+    let r = run(&[("main", "macro double(input: Tokens) -> Code { quote { $input * 2 } }\nmacro neg(input: Tokens) -> Code { quote { -$input } }\nfn main() { let a = double! { 1 + 2 }\n let b = neg! { double! { 3 - 4 } } }")]).ok();
+    let shapes: Vec<String> = ["Binary(Mul", "Unary(Neg"].iter().map(|s| s.to_string()).collect();
+    let ast = &r.asts[0];
+    let lets: Vec<_> = ast.stmts.raw.iter().filter_map(|s| if let dream_ast::StmtKind::Let { init, .. } = s.kind { Some(format!("{:?}", ast.exprs[init].kind)) } else { None }).collect();
+    assert!(lets[0].starts_with(&shapes[0]) && lets[1].starts_with(&shapes[1]), "{lets:?}");
+}
+
+fn local_names(r: &Run) -> Vec<String> {
+    r.asts[0].pats.raw.iter().filter_map(|p| if let dream_ast::PatKind::Bind { name, .. } = p.kind { Some(name.sym.to_string()) } else { None }).collect()
+}
+
+#[test]
+fn hygiene_renames_what_a_quote_introduces() {
+    let src = r#"
+macro swap2(input: Tokens) -> Code fails MacroError {
+    var p = Parser(input)
+    let a = p.expr()?
+    p.expect(",")?
+    let b = p.expr()?
+    quote {
+        let tmp = $a
+        $a = $b
+        $b = tmp
+    }
+}
+macro define(input: Tokens) -> Code { quote { let $input = 5 } }
+fn main() {
+    var tmp = 1
+    var other = 2
+    swap2! { tmp, other }
+    define! { visible }
+    let q = visible
+}
+"#;
+    let r = run(&[("main", src)]).ok();
+    assert_eq!(r.text(0), "let tmp = tmp tmp = other other = tmp");
+    let names = local_names(&r);
+    assert!(names.contains(&"visible".into()) && names.iter().any(|n| n.starts_with("tmp#")), "{names:?}");
+}
+
+#[test]
+fn names_resolve_where_the_macro_is() {
+    let lib = "macro call(input: Tokens) -> Code { quote { helper(LIMIT, Hidden {}, $input) } }\nfn helper(n: i32, h: Hidden, x: i32) {}\nconst LIMIT: i32 = 3\nstruct Hidden {}\n";
+    let r = run(&[("main", "use lib.call\nfn main() { let helper = 1\n call! { helper } }"), ("lib", lib)]).ok();
+    let paths: Vec<String> = r.asts[0].exprs.raw.iter().filter_map(|e| if let dream_ast::ExprKind::Path(p) = e.kind { Some(r.asts[0].path_string(p)) } else { None }).collect();
+    assert!(paths.contains(&"helper#lib".into()) && paths.contains(&"LIMIT#lib".into()) && paths.contains(&"helper".into()), "{paths:?}");
+    let uses = r.asts[0].root.iter().filter(|i| matches!(r.asts[0].items[**i].kind, dream_ast::ItemKind::Use(u) if u.alias.sym.as_str().contains('#'))).count();
+    assert_eq!(uses, 3);
+    fails("macro bad(input: Tokens) -> Code { quote { local + 1 } }\nfn main() { let local = 1\n let x = bad! {} }", "E0312", "`local` is not known", "bad! {}");
+}
+
+#[test]
+fn macros_expand_into_macros() {
+    expands(
+        r#"
+macro count(input: Tokens) -> Code {
+    if input.len == 0 { return quote { 0 } }
+    let rest = input[1..]
+    quote { 1 + count! { $rest } }
+}
+fn main() { let n = count! { a b c } }
+"#,
+        &["1 + count! { b c }", "1 + count! { c }", "1 + count! { }", "0"],
+    );
+    fails("macro forever(input: Tokens) -> Code { quote { 1 + forever! { x } } }\nfn main() { let n = forever! { x } }", "E0313", "more than 128", "forever! { x }");
+}
+
+#[test]
+fn macros_used_inside_macros() {
+    expands(
+        r#"
+macro twice(input: Tokens) -> Code { quote { { let v = $input
+        v + v } } }
+macro outer(input: Tokens) -> Code {
+    let v = 20
+    let n = twice! { v + 1 }
+    quote { $n }
+}
+fn main() { let n = outer! {} }
+"#,
+        &["{ let v = v + 1 v + v }", "42"],
+    );
+}
+
+#[test]
+fn evaluates_programs() {
+    let body = r#"
+enum Tree { Leaf(i32) , Node { left: [Tree], value: i32 } }
+struct Counter { n: u8 = 0 }
+impl Counter { fn bump(mut self) -> u8 { self.n += 1
+    self.n } }
+fn squares(n: i32) -> Iter<i32> { for i in 0..n { yield i * i } }
+fn check(n: i32) -> i32 fails MacroError { if n > 3 { fail MacroError { msg: "big", span: Span.none() } }
+    n }
+fn add_all(mut out: Vec<i32>, xs: [i32]) { for x in xs { out.push(x) } }
+fn sum(t: Tree) -> i32 { match t { Leaf(n) => n, Node { left, value } => value + left.iter().map(|x| sum(x)).sum() } }
+macro results(input: Tokens) -> Code {
+    var out: Vec<str> = []
+    var c = Counter {}
+    c.bump()
+    c.bump()
+    out.push("{c.n}")
+    out.push("{squares(5).collect():?}")
+    out.push("{squares(1000000).skip(3).first():?}")
+    out.push("{check(9) else { 7 }} {check(2) else { 7 }}")
+    out.push("{check(9) catch { e => e.msg.len as i32 }}")
+    quote { [$out] }
+}
+"#;
+    expands(
+        &format!(
+            "{}{}",
+            body,
+            r#"macro more(input: Tokens) -> Code {
+    var out: Vec<str> = []
+    var xs = [3, 1, 2]
+    add_all(mut xs, [9, 8])
+    xs.sort()
+    out.push("{xs:?} {xs.iter().rev().map(|x| x * 2).collect():?}")
+    let t = Tree.Node { left: [Tree.Leaf(1), Tree.Leaf(2)], value: 39 }
+    out.push("{sum(t)} {t:?}")
+    var m: Map<str, i32> = Map.new()
+    for w in "a b a c a".split(' ') { m.update(w, 0, |n| n += 1) }
+    out.push("{m.get("a"):?} {m.len} {m.contains("z")}")
+    let [first, ..rest] = xs else { return quote {} }
+    out.push("{first} {rest:?} {xs[1..3]:?}")
+    var i = 0
+    let found = 'outer: loop { while true { i += 1
+        if i * i > 50 { break 'outer i } } }
+    out.push("{found:>4}|{found:<4}|{found:04}|{255u8:x}|{1.5:.2}")
+    out.push("{200u8 +% 100} {200u8 +| 100} {-7 / 2} {1u32 << 4}")
+    var total = 0
+    let bump = |x| { total += x }
+    bump(4)
+    bump(5)
+    out.push("{total}")
+    quote { [$out] }
+}
+fn main() { let a = results! {}
+    let b = more! {} }
+"#
+        ),
+        &[
+            r#"["2", "[0, 1, 4, 9, 16]", "Some(9)", "7 2", "3"]"#,
+            r#"["[1, 2, 3, 8, 9] [18, 16, 6, 4, 2]", "42 Node \{ left: [Leaf(1), Leaf(2)], value: 39 \}", "Some(3) 3 false", "1 [2, 3, 8, 9] [2, 3]", "   8|8   |0008|ff|1.50", "44 255 -3 16", "9"]"#,
+        ],
+    );
+}
+
+#[test]
+fn stops_runaway_macros() {
+    let main = "\nfn main() { m! {} }";
+    let stops = |src: &str, msg: &str| fails_with(run_within(&[("main", src)], Options { fuel: 20_000_000, memory: 64 << 20, record: false }), "E0310", msg, "m! {}");
+    stops(&format!("macro m(input: Tokens) -> Code {{ loop {{}}\n quote {{}} }}{main}"), "ran longer");
+    stops(&format!("fn f(n: i32) -> i32 {{ f(n + 1) + 1 }}\nmacro m(input: Tokens) -> Code {{ f(0)\n quote {{}} }}{main}"), "recursed too deeply");
+    stops(&format!("macro m(input: Tokens) -> Code {{ var v = [0]\n loop {{ v.extend(v) }}\n quote {{}} }}{main}"), "more memory");
+    stops(&format!("macro m(input: Tokens) -> Code {{ let v = [1]\n let n = v[4]\n quote {{}} }}{main}"), "index 4 is out of bounds");
+    stops(&format!("macro m(input: Tokens) -> Code {{ let n = 200u8 + 100\n quote {{}} }}{main}"), "overflows u8");
+}
+
+#[test]
+fn useful_errors() {
+    fails("fn main() { nothing! { x } }", "E0314", "there is no macro `nothing`", "nothing");
+    fails("@derive(Shiny)\nstruct S {}", "E0314", "`Shiny` cannot be derived", "Shiny");
+    fails("macro m(input: Tokens) -> Code { quote { let = } }\nfn main() { m! {} }", "E0315", "does not parse", "m! {}");
+    fails("macro m(input: Tokens) -> Code fails MacroError { var p = Parser(input)\n p.expect(\"from\")?\n quote {} }\nfn main() { m! { select } }", "E0311", "expected `from`, found `select`", "select");
+    fails("macro m(input: Tokens) -> Code fails MacroError { var p = Parser(input)\n p.ident()?\n p.ident()?\n quote {} }\nfn main() { m! { one } }", "E0311", "expected a name, found the end of the input", "}");
+}
+
+#[test]
+fn derives_reach_generic_types() {
+    let r = run(&[(
+        "main",
+        "trait Show { fn show(self) }
+comptime fn derive_show(t: Type) -> Code { quote { impl Show for $t { fn show(self) { $for f in t.fields { self.$f.show() } } } } }
+@derive(Show)
+struct Pair<A, B: Copy> { a: A, b: B }
+",
+    )])
+    .ok();
+    assert_eq!(r.text(0), "impl Show for Pair<A, B> { fn show(self) { self.a.show() self.b.show() } }");
+    let ast = &r.asts[0];
+    let found = ast.root.iter().find_map(|i| if let dream_ast::ItemKind::Impl { generics, .. } = ast.items[*i].kind { Some(generics) } else { None }).unwrap();
+    let bounds: Vec<usize> = ast.generic_params[found.params].iter().map(|p| p.bounds.len()).collect();
+    assert_eq!(bounds, [1, 2]);
+}
+
+#[test]
+fn reflection() {
+    expands(
+        r#"
+comptime fn derive_about(t: Type) -> Code {
+    let kinds = t.variants.iter().map(|v| "{v.name}:{v.fields.len}:{v.is_unit}").collect()
+    let fields = t.fields.iter().map(|f| "{f.name} {f.ty} {f.ty.name} {f.ty.args.len} {f.default is Some(_)} {f.has("skip")}").collect()
+    let head = "{t.name} {t.kind:?} {t.module} {t.generics:?}"
+    quote { const $(Code.ident(t.name.to_upper())): [str; $(kinds.len + fields.len + 1)] = [$head, $for k in kinds { $k, } $for f in fields { $f, }] }
+}
+@derive(About)
+struct Item<T> {
+    @skip
+    id: u64 = 1 + 2
+    tags: Vec<Map<str, T>>
+    next: Option<Item<T>>
+}
+@derive(About)
+enum E { A, B(i32, str), C { x: u8 } }
+"#,
+        &[
+            r#"const ITEM: [str; 4] = ["Item Struct main [\"T\"]", "id u64 u64 0 true true", "tags Vec<Map<str, T>> Vec 1 false false", "next Option<Item<T>> Option 1 false false",]"#,
+            r#"const E: [str; 4] = ["E Enum main []", "A:0:true", "B:2:false", "C:1:false",]"#,
+        ],
+    );
 }

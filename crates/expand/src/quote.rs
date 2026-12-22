@@ -234,12 +234,12 @@ impl Evaluator<'_> {
                         let mut inner = vec![];
                         self.quote(f, body, &mut inner)?;
                         self.charge(inner.len() * 24)?;
-                        let lead = Lead { nl: if first { at.nl } else { !commas }, ws: true };
+                        let lead = Lead { nl: if first { at.nl } else { !commas }, ws: at.ws || !first };
                         inline(out, inner, lead);
                         first = false;
                     }
                     if first {
-                        out.push(Piece::Code(Code::default(), Lead { nl: at.nl, ws: at.ws }));
+                        out.push(Piece::Code(Code::default(), Lead { nl: at.nl, ws: false }));
                     }
                 }
                 Op::If { arms, els, at } => {
@@ -310,7 +310,7 @@ impl Evaluator<'_> {
                 };
                 self.burn(items.len())?;
                 if items.len() == 0 {
-                    out.push(Piece::Code(Code::default(), lead));
+                    out.push(Piece::Code(Code::default(), Lead { ws: false, ..lead }));
                 }
                 for (i, x) in items.items().iter().enumerate() {
                     if i > 0 && commas {
@@ -454,15 +454,14 @@ impl Evaluator<'_> {
                     if inner.is_empty() {
                         continue;
                     }
-                    if depth > 100_000 {
-                        return;
-                    }
                     if inner.shape.group() {
                         put(out, edge(TokenKind::GroupOpen), &mut lead);
                         let at = out.len();
+                        let ws = out[at - 1].ws;
                         self.lay(inner, Lead::default(), site, out, depth + 1);
                         if let Some(t) = out.get_mut(at) {
                             t.nl = false;
+                            t.ws = ws;
                         }
                         out.push(edge(TokenKind::GroupClose));
                     } else {
@@ -490,14 +489,14 @@ impl Evaluator<'_> {
 fn inline(out: &mut Vec<Piece>, inner: Vec<Piece>, lead: Lead) {
     let mut inner = inner;
     match inner.first_mut() {
-        None => return out.push(Piece::Code(Code::default(), lead)),
+        None => return out.push(Piece::Code(Code::default(), Lead { ws: false, ..lead })),
         Some(Piece::Token(t) | Piece::Quoted(t)) => {
             t.nl |= lead.nl;
-            t.ws |= lead.ws;
+            t.ws = lead.ws || t.nl;
         }
         Some(Piece::Slice(_, l) | Piece::Code(_, l)) => {
             l.nl |= lead.nl;
-            l.ws |= lead.ws;
+            l.ws = lead.ws || l.nl;
         }
     }
     out.append(&mut inner);
