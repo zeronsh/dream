@@ -7,6 +7,7 @@ use dream::modules::{Loaded, Loader};
 use dream_base::{Diag, SourceMap};
 use dream_ir::Module;
 use dream_thir::Program;
+use dream_x64::obj::Target;
 use std::path::Path;
 
 pub const FILE: &str = "case.dream";
@@ -100,7 +101,7 @@ pub fn optimized(module: &Module) -> Module {
 
 pub fn run_native(module: &Module, engine: Engine) -> Behaviour {
     let hosted = native::hosted(module);
-    let code = backend::compile(&hosted, engine, target(module), None).expect("both backends generate code");
+    let code = backend::compile(&hosted, Target::X64_LINUX, engine, target(module), None).expect("both backends generate code");
     native::run(&hosted, &code)
 }
 
