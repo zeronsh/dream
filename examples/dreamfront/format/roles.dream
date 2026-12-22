@@ -176,6 +176,7 @@ pub fn spaced(tokens: [Token], roles: [Role], i: usize) -> bool {
     if (role == AngleClose || role == ImplClose || role == PipeClose) && t.kind != PipePipe { return false }
     match t.kind {
         Comma | Semi | RParen | RBracket | Question | Colon => return false
+        Dot if p.kind == Int && tokens[i + 1].kind == Int && (i < 2 || tokens[i - 2].kind != Dot) => return true
         Dot | DotDot | DotDotEq if operand => return false
         Bang if role == Plain => return false
         RBrace => return p.kind != LBrace

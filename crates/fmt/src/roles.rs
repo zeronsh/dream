@@ -225,6 +225,7 @@ pub fn spaced(toks: &[Token], roles: &[Role], i: usize) -> bool {
         _ if role == Role::AngleOpen => return false,
         _ if matches!(role, Role::AngleClose | Role::ImplClose | Role::PipeClose) && t.kind != PipePipe => return false,
         Comma | Semi | RParen | RBracket | Question | Colon => return false,
+        Dot if p.kind == Int && toks[i + 1].kind == Int && (i < 2 || toks[i - 2].kind != Dot) => return true,
         Dot | DotDot | DotDotEq if operand => return false,
         Bang if role == Role::Plain => return false,
         RBrace => return p.kind != LBrace,
