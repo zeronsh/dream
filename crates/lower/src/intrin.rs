@@ -60,7 +60,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if vl.ssa {
                     let parts = self.read(v, vl);
                     for (c, v) in vl.comps.iter().zip(parts.iter()) {
-                        self.b.store(v, p, c.off as i32, Mem::align(1));
+                        self.b.store(*v, p, c.off as i32, Mem::align(1));
                     }
                 } else {
                     self.put(Addr::ptr(p), v, vl);

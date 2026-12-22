@@ -263,7 +263,7 @@ impl<'a> Cx<'a> {
     pub fn unsized_layout(&self, ty: Ty) -> Lay {
         let shard = &self.shared.lazy[ty.0 as usize % SHARDS];
         let mut s = shard.lock().unwrap();
-        s.entry(ty).or_insert_with(|| Box::leak(Box::new(Layout { size: u64::MAX, align: 8, ssa: false, ..empty(ty, false) })))
+        s.entry(ty).or_insert_with(|| Box::leak(Box::new(Layout { size: u64::MAX, align: 1, ssa: false, ..empty(ty, false) })))
     }
     pub fn param_layout(&self, ty: Ty) -> Lay {
         if matches!(ty.kind(), TyKind::Opaque(..)) { self.unsized_layout(ty) } else { self.layout(ty) }
