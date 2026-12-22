@@ -426,7 +426,7 @@ fn djq_reads_one_big_document_in_pieces() {
         text.push_str(&format!("{{\"{}\":[{i},{{\"b\":\"{}{tail}\"}}]}},", "k".repeat(i % 37), "é]".repeat(i % 11)));
     }
     text.push_str("null]");
-    let text = text + "\n" + &text + "\n7\n";
+    let text = format!("{text}\n{text}\n7\n");
     for size in [text.len(), 65_536, 4_999] {
         let mut ran = Command::new(&djq).args(["-c", "."]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut input = ran.stdin.take().unwrap();
@@ -440,6 +440,32 @@ fn djq_reads_one_big_document_in_pieces() {
         writer.join().unwrap();
         assert!(out.status.success() && out.stdout == text.as_bytes(), "pieces of {size}: {} bytes of {}", out.stdout.len(), text.len());
     }
+}
+
+#[test]
+fn djq_streams_in_constant_memory() {
+    let djq = scratch().join("djq-streams");
+    dream(&["build", "--release", "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+    let lines: String = (0..600_000).map(|i| format!("{{\"a\":{i},\"t\":\"x{}y/z\"}}\n", i % 977)).collect();
+    let input = scratch().join("djq-long.ndjson");
+    std::fs::write(&input, lines).unwrap();
+    for program in [
+        ".a",
+        ".t|gsub(\"[0-9]+\";\"-\")|split(\"/\")|join(\"+\")",
+        "tojson|fromjson|to_entries|from_entries|keys",
+        "(try error(.) catch .a), (.a.b?), ([.t,.a]|@csv)",
+        "path(..)|tostring",
+        ".t as $t|reduce range(3) as $i ([];.+[$t])|sort|group_by(.)|length",
+        "\"2015-03-05T23:51:47Z\"|strptime(\"%Y-%m-%dT%H:%M:%SZ\")|mktime|todate",
+    ] {
+        let ran = Command::new("sh")
+            .args(["-c", "ulimit -v 16000; exec \"$0\" -c \"$1\" \"$2\" > /dev/null"])
+            .args([djq.to_str().unwrap(), program, input.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{program}: {}", String::from_utf8_lossy(&ran.stderr));
+    }
+    std::fs::remove_file(&input).unwrap();
 }
 
 #[test]
