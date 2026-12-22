@@ -1,14 +1,13 @@
 use crate::behaviour::{Behaviour, End};
 use crate::system;
 use dream_fast::jit::{Exit, Jit, leave_with};
-use dream_ir::{Block, Callee, CastOp, Def, Function, Inst, InstId, InstNode, Module, Param, Sig, SigId, Type, Value, ValueData};
+use dream_ir::{THREAD_BLOCK_WORDS, Block, Callee, CastOp, Def, Function, Inst, InstId, InstNode, Module, Param, Sig, SigId, Type, Value, ValueData};
 use dream_x64::obj::Code;
 use std::arch::naked_asm;
 use std::cell::RefCell;
 use std::time::Duration;
 
 const ARGUMENTS: usize = 7;
-const THREAD_BLOCK_WORDS: usize = 18;
 const CPU_FEATURES_WORD: usize = 16;
 const PENDING_WORD: usize = 7;
 const ENTRY_STACK_WORD: usize = 10;

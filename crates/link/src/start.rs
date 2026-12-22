@@ -6,7 +6,7 @@ static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
 static AARCH64: &[u8] = include_bytes!("start/aarch64.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
-pub const THREAD_BLOCK_SIZE: u64 = 18 * 8;
+pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
 pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit"];
 

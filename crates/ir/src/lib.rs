@@ -10,6 +10,8 @@ pub mod verify;
 pub use build::Builder;
 use dream_base::{IndexVec, List, Pool, Span, newtype_index};
 
+pub const THREAD_BLOCK_WORDS: usize = 18;
+
 newtype_index!(pub struct FuncId, "@");
 newtype_index!(pub struct GlobalId, "g");
 newtype_index!(pub struct SigId, "sig");

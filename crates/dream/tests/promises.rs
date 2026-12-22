@@ -34,7 +34,10 @@ fn a_broken_requirement_of_std_stops_the_program() {
 
 #[test]
 fn std_does_nothing_undefined_in_its_tests() {
-    let modules = ["alloc", "btree", "collections", "io", "iter", "map", "mem", "option", "ptr", "range", "result", "slice", "string", "sync", "vec"];
+    let modules = [
+        "address", "aes", "alloc", "btree", "bytes", "char", "checksum", "collections", "derive", "flags", "fmt", "hash", "ignore", "io", "iter", "map", "math", "mem", "num", "option", "path", "patternsyntax", "ptr", "rand", "range", "refs",
+        "result", "ring", "simd", "slice", "string", "sync", "traits", "vec",
+    ];
     let ran = par_map(modules.len(), 1, |i| dream(&["test", "--interp", &format!("std/{}.dream", modules[i])]));
     for (module, ran) in modules.iter().zip(&ran) {
         let said = text(ran);

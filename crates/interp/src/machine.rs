@@ -739,7 +739,7 @@ impl<'m> Machine<'m> {
             return Ok(t);
         }
         const SCRATCH: u64 = 1 << 20;
-        let t = self.mem.allocate(Kind::Thread, 128, 6, true)?;
+        let t = self.mem.allocate(Kind::Thread, dream_ir::THREAD_BLOCK_WORDS as u64 * 8, 6, true)?;
         let s = self.mem.allocate(Kind::Thread, SCRATCH, 6, true)?;
         let half = offset(s, SCRATCH as i64 / 2);
         for (k, v) in [(0, t), (1, s), (2, offset(s, SCRATCH as i64)), (6, half), (11, s), (12, half)] {
