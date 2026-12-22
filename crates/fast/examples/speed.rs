@@ -199,6 +199,9 @@ fn typical(functions: usize) -> Module {
     m
 }
 
+fn runs_anywhere(f: &Function) -> bool {
+    !f.insts.iter().any(|n| matches!(n.op, Inst::Digest(..) | Inst::ShaRounds(..)))
+}
 fn measure(name: &str, modules: &[Module], limit: Duration) {
     let only = std::env::args().nth(2);
     for t in [Target::X64_LINUX, Target::A64_MACOS].into_iter().filter(|t| only.as_ref().is_none_or(|n| *n == t.name())) {
@@ -207,7 +210,7 @@ fn measure(name: &str, modules: &[Module], limit: Duration) {
 }
 fn measure_for(target: Target, name: &str, modules: &[Module], limit: Duration) {
     let (mut insts, mut functions) = (0, 0);
-    for f in modules.iter().flat_map(|m| m.bodies.iter().flatten()) {
+    for f in modules.iter().flat_map(|m| m.bodies.iter().flatten()).filter(|f| runs_anywhere(f)) {
         functions += 1;
         insts += f.blocks.iter().map(|b| b.insts.len() + 1).sum::<usize>();
     }
@@ -218,7 +221,7 @@ fn measure_for(target: Target, name: &str, modules: &[Module], limit: Duration) 
         let t = Instant::now();
         bytes = 0;
         for m in modules {
-            for (id, f) in m.bodies.iter_enumerated().filter_map(|(i, f)| Some((i, f.as_ref()?))) {
+            for (id, f) in m.bodies.iter_enumerated().filter_map(|(i, f)| Some((i, f.as_ref()?))).filter(|(_, f)| runs_anywhere(f)) {
                 bytes += black_box(dream_fast::compile_for(target, m, id, f)).bytes.len();
             }
         }
