@@ -1,5 +1,5 @@
 use super::machine::{self, BREAK, LONGEST_PROLOGUE, Registers, SLOTS_BELOW_CFA};
-use super::system::Memory;
+use super::system::{Memory, slide};
 use crate::cli::{Command, Options};
 use crate::driver::{Project, Proofs, lower_options, prove_options};
 use crate::library::Library;
@@ -110,7 +110,7 @@ impl Tables {
     }
 
     pub fn start_of(&self, f: FuncId) -> Option<u64> {
-        self.placed.iter().find(|p| p.2 == Some(f)).map(|p| p.0)
+        self.placed.iter().find(|p| p.2 == Some(f)).map(|p| p.0 + slide())
     }
 
     pub fn is_current(&self, f: FuncId, memory: &Memory) -> bool {
@@ -133,9 +133,10 @@ impl Tables {
     }
 
     fn around(&self, pc: u64) -> Option<(u64, u64, Option<FuncId>)> {
-        let i = self.placed.partition_point(|p| p.0 <= pc);
-        let found = *self.placed.get(i.checked_sub(1)?)?;
-        (pc < found.0 + found.1).then_some(found)
+        let at = pc.wrapping_sub(slide());
+        let i = self.placed.partition_point(|p| p.0 <= at);
+        let (start, len, f) = *self.placed.get(i.checked_sub(1)?)?;
+        (at < start + len).then_some((start + slide(), len, f))
     }
 
     pub fn frames(&self, r: &Registers, memory: &Memory) -> Vec<Frame> {
@@ -382,23 +383,4 @@ impl Stack<'_> {
         let i = (at - from) as usize;
         held.1.get(i..i + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).or_else(|| self.memory.word(at))
     }
-}
-
-pub fn symbols(program: &std::path::Path) -> Option<Vec<(String, u64, u64)>> {
-    let file = std::fs::read(program).ok()?;
-    let number = |at: usize, n: usize| -> Option<u64> { Some(file.get(at..at + n)?.iter().rev().fold(0, |v, b| v << 8 | *b as u64)) };
-    let sections = number(40, 8)? as usize;
-    let count = number(60, 2)? as usize;
-    const SYMBOLS: u64 = 2;
-    let table = (0..count).map(|i| sections + i * 64).find(|s| number(s + 4, 4) == Some(SYMBOLS))?;
-    let (at, size) = (number(table + 24, 8)? as usize, number(table + 32, 8)? as usize);
-    let names = number(sections + number(table + 40, 4)? as usize * 64 + 24, 8)? as usize;
-    let mut out = vec![];
-    for s in (at..at + size).step_by(24) {
-        let from = names + number(s, 4)? as usize;
-        let len = file.get(from..)?.iter().position(|b| *b == 0)?;
-        let name = String::from_utf8_lossy(&file[from..from + len]).into_owned();
-        out.push((name, number(s + 8, 8)?, number(s + 16, 8)?));
-    }
-    Some(out)
 }

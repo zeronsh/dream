@@ -298,6 +298,7 @@ Lno_pending_output:
     sub x2, x28, x20
     mov w9, #CALL_WRITE
     bl Lsystem
+Lleave:
     mov w0, w19
     mov w9, #CALL_EXIT
     bl Lsystem
@@ -461,3 +462,5 @@ _dream_start_sizes:
 dream_start_sizes:
     .long Lend - Lstart
     .long Lend - Lparams
+    .long Lsystem - Lstart
+    .long Lleave - Lstart

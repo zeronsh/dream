@@ -21,7 +21,7 @@ const DEFAULTS: [&str; 6] = ["{}", "0", "\"\"", "[]", "false", "None"];
 const LEFT_OUT: [&str; 4] = [".dream", ".git", "target", "node_modules"];
 
 unsafe extern "C" {
-    fn kill(pid: i32, signal: i32) -> i32;
+    safe fn kill(pid: i32, signal: i32) -> i32;
 }
 
 type Edit = Vec<(Range<usize>, String)>;
@@ -77,7 +77,7 @@ fn run_in(place: &Path, command: &[OsString], patience: Duration) -> Result<Ran,
         }
         looks += 1;
         if began.elapsed() > patience || looks % BETWEEN_LOOKS == 0 && memory_is_short() {
-            unsafe { kill(-(child.id() as i32), KILL) };
+            kill(-(child.id() as i32), KILL);
             let _ = child.wait();
             break None;
         }

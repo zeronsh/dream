@@ -411,8 +411,17 @@ pub fn end_of(fd: usize) -> isize {
     }
 }
 
+fn hidden_file() -> isize {
+    var name = [0u8; 18]
+    for i in 0..17 { name[i] = b"/tmp/dream-XXXXXX"[i] }
+    let at = slice_ptr(name).address()
+    let file = short(c_call("mkostemp", at, 0x100_0008, 0, 0, 0, 0))
+    if file >= 0 { c_call("unlink", at, 0, 0, 0, 0, 0) }
+    file
+}
+
 pub fn memory_file(name: usize) -> isize {
-    if on_macos() { return NOT_PERMITTED }
+    if on_macos() { return hidden_file() }
     let file = linux(319, name, 0, 0, 0, 0, 0)
     if file >= 0 { linux(72, file as usize, SET_FLAGS, APPENDING, 0, 0, 0) }
     file

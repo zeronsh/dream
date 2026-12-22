@@ -91,6 +91,10 @@ impl Trace {
             reached: vec![false; targets.len()], targets, stops, calls: vec![], seen: HashMap::new(), lines: 0, limit, hits: 0, is_over: false })
     }
 
+    pub fn slide(&mut self, by: u64) {
+        self.stops = std::mem::take(&mut self.stops).into_iter().map(|(at, stops)| (at + by, stops)).collect();
+    }
+
     fn say(&mut self, depth: usize, text: String) {
         if self.lines == self.limit {
             eprintln!(".. the trace ends after {} lines; `--limit N` allows more", self.limit);

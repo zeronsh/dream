@@ -1,7 +1,8 @@
 use super::machine::{Registers, TRAP_SIGNAL};
-use super::tracee::{End, Stepped, Watcher};
+use super::tracee::{End, Stepped, Watcher, kill};
 use std::ffi::OsString;
 use std::fs::File;
+use std::io::Write as _;
 use std::os::unix::fs::FileExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -10,7 +11,6 @@ use std::sync::atomic::{AtomicI32, Ordering};
 unsafe extern "C" {
     fn ptrace(request: i32, pid: i32, address: usize, data: usize) -> i64;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
-    fn kill(pid: i32, signal: i32) -> i32;
     fn sigaction(signal: i32, new: *const Handler, old: *mut Handler) -> i32;
 }
 
@@ -52,7 +52,7 @@ extern "C" fn forward(signal: i32, info: *const i32, _: *const u8) {
     let (code, sender) = unsafe { (*info.add(2), *info.add(4)) };
     let program = PROGRAM.load(Ordering::Relaxed);
     if program > 0 && code <= 0 && sender != program {
-        unsafe { kill(program, signal) };
+        kill(program, signal);
     }
 }
 
@@ -92,6 +92,36 @@ pub fn registers(pid: i32) -> Registers {
 pub fn set_registers(pid: i32, r: &Registers) {
     let place = [r as *const Registers as usize, size_of::<Registers>()];
     unsafe { ptrace(SET_REGISTERS, pid, GENERAL, place.as_ptr() as usize) };
+}
+
+pub fn slide() -> u64 {
+    0
+}
+
+pub fn tell(pid: i32, text: &str, itself: bool) {
+    let own = itself.then(|| File::options().append(true).open(format!("/proc/{pid}/fd/2")));
+    if !own.and_then(std::result::Result::ok).is_some_and(|mut f| f.write_all(text.as_bytes()).is_ok()) {
+        eprint!("{text}");
+    }
+}
+
+pub fn symbols(program: &Path) -> Option<Vec<(String, u64, u64)>> {
+    let file = std::fs::read(program).ok()?;
+    let number = |at: usize, n: usize| -> Option<u64> { Some(file.get(at..at + n)?.iter().rev().fold(0, |v, b| v << 8 | *b as u64)) };
+    let sections = number(40, 8)? as usize;
+    let count = number(60, 2)? as usize;
+    const SYMBOLS: u64 = 2;
+    let table = (0..count).map(|i| sections + i * 64).find(|s| number(s + 4, 4) == Some(SYMBOLS))?;
+    let (at, size) = (number(table + 24, 8)? as usize, number(table + 32, 8)? as usize);
+    let names = number(sections + number(table + 40, 4)? as usize * 64 + 24, 8)? as usize;
+    let mut out = vec![];
+    for s in (at..at + size).step_by(24) {
+        let from = names + number(s, 4)? as usize;
+        let len = file.get(from..)?.iter().position(|b| *b == 0)?;
+        let name = String::from_utf8_lossy(&file[from..from + len]).into_owned();
+        out.push((name, number(s + 8, 8)?, number(s + 16, 8)?));
+    }
+    Some(out)
 }
 
 fn resume(how: i32, pid: i32, signal: i32) {
@@ -165,10 +195,10 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             }
             PROGRAM.store(0, Ordering::Relaxed);
             for p in children {
-                unsafe { kill(p, STOP) };
+                kill(p, STOP);
                 unsafe { waitpid(p, &mut status, ANY_KIND) };
                 resume(DETACH, p, 0);
-                unsafe { kill(p, 18) };
+                kill(p, 18);
             }
             return Some(match status & 0x7f {
                 0 => End::Exit((status >> 8) as u8),

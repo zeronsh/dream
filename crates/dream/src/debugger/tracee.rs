@@ -1,13 +1,14 @@
 use super::system::set_handler;
 
 unsafe extern "C" {
-    safe fn kill(pid: i32, signal: i32) -> i32;
+    pub safe fn kill(pid: i32, signal: i32) -> i32;
     safe fn getpid() -> i32;
 }
 
 pub enum Stepped {
     Done(Option<i32>),
     Crashed(i32),
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Gone(i32),
 }
 

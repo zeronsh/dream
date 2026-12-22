@@ -3,7 +3,8 @@ mod breaks;
 #[cfg_attr(target_arch = "aarch64", path = "a64.rs")]
 mod machine;
 mod report;
-#[path = "linux.rs"]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod system;
 mod tables;
 mod trace;
@@ -14,17 +15,15 @@ pub use trace::MOST_LINES;
 use crate::cli::{Command, Engine, Options};
 use dream_obj::Target;
 use breaks::Breaks;
-use std::fs::File;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use tables::{Tables, symbols};
+use tables::Tables;
 use trace::Trace;
 use machine::{PAST_BREAK, return_address};
-use system::{Memory, registers};
+use system::{Memory, registers, slide, symbols};
 use tracee::{Stepped, Watcher};
 
-const EXISTS: bool = cfg!(target_os = "linux");
+const EXISTS: bool = cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")));
 const CHECK_FAILED: &str = "rt.expect_failed";
 
 pub fn watches(o: &Options) -> bool {
@@ -80,10 +79,7 @@ impl Observer<'_> {
     }
 
     fn tell(&self, pid: i32, text: &str) {
-        let own = (self.o.command == Command::Test).then(|| File::options().append(true).open(format!("/proc/{pid}/fd/2")));
-        if !own.and_then(Result::ok).is_some_and(|mut f| f.write_all(text.as_bytes()).is_ok()) {
-            eprint!("{text}");
-        }
+        system::tell(pid, text, self.o.command == Command::Test);
     }
 
     fn check_failed(&mut self, pid: i32, memory: &Memory) {
@@ -103,7 +99,10 @@ impl Watcher for Observer<'_> {
         self.main = pid;
         let Some(memory) = Memory::of(pid) else { return };
         if self.o.command == Command::Test {
-            self.checks = symbols(&self.program).and_then(|all| all.into_iter().find(|s| s.0.ends_with(CHECK_FAILED))).map(|s| s.1);
+            self.checks = symbols(&self.program).and_then(|all| all.into_iter().find(|s| s.0.ends_with(CHECK_FAILED))).map(|s| s.1 + slide());
+        }
+        if let Some(t) = &mut self.trace {
+            t.slide(slide());
         }
         let traced = self.trace.iter().flat_map(|t| t.stops.keys().copied());
         for at in traced.chain(self.checks) {

@@ -15,6 +15,7 @@ pub use image::{link, link_pieces};
 pub use output::write_executable;
 pub use pieces::{Edit, Pieces};
 pub use stack::stack_needs;
+pub use start::{CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SYSTEM_ON_ARM};
 
 use dream_cpu::{Cpu, Features};
 use dream_base::SourceMap;

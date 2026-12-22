@@ -20,7 +20,7 @@ const PAGES: u32 = 1 << 22;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Registers([u64; 34]);
+pub struct Registers(pub [u64; 34]);
 
 impl Default for Registers {
     fn default() -> Registers {

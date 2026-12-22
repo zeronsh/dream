@@ -24,7 +24,7 @@ fn interpreted_programs_use_the_files_of_this_system() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 fn reports_and_traces_are_as_written() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugging");
     let _ = std::fs::remove_dir_all(&dir);
@@ -52,7 +52,7 @@ fn reports_and_traces_are_as_written() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 fn endless_recursion_is_shortened() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("recursion");
     let _ = std::fs::remove_dir_all(&dir);

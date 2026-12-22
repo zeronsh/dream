@@ -18,6 +18,10 @@ const YMM_SAVED: u8 = 2;
 const ZMM_SAVED: u8 = 7;
 const END: u8 = 255;
 
+pub const SYSTEM_ON_ARM: u64 = 388;
+pub const LEAVE_ON_ARM: u64 = 920;
+pub const CALL_WRITE_ON_ARM: u64 = 5;
+
 pub struct Places {
     pub text: u64,
     pub text_size: u64,
@@ -106,9 +110,11 @@ mod tests {
     fn assembled() -> (&'static [u8], usize) {
         unsafe extern "C" {
             static dream_start_begin: u8;
-            static dream_start_sizes: [u32; 2];
+            static dream_start_sizes: [u32; 4];
         }
-        let [size, params] = unsafe { dream_start_sizes }.map(|n| n as usize);
+        let [size, params, system, leave] = unsafe { dream_start_sizes }.map(|n| n as usize);
+        assert_eq!([system as u64, leave as u64], [SYSTEM_ON_ARM, LEAVE_ON_ARM]);
+        assert_eq!(IMPORTS[CALL_WRITE_ON_ARM as usize], "write");
         (unsafe { std::slice::from_raw_parts(&raw const dream_start_begin, size) }, params)
     }
 
