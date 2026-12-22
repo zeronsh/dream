@@ -1131,7 +1131,15 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 2] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 4] = [(
+    "what cannot be proven of an iterator is not shown beside a syntax error",
+    "fn odd(xs: [i64]) -> Iter<i64>\n    ensures result == result\n{ for x in xs { yield x } }\nfn main() {}\n",
+    "fn ends() -> Iter<i64<= { yield 1 }\nfn odd(xs: [i64]) -> Iter<i64>\n    ensures result == result\n{ for x in xs { yield x } }\nfn main() {}\n",
+), (
+    "one of two brackets that are never closed is gone, it was the one that was reported",
+    "fn a(mut x( u32, y: u32) -> u32 {\n    1\n}\n\nfn b() {}\n\nfn c(mut x( u32, y: u32) -> u32 {\n    2\n}\n\nfn main() {}\n",
+    "fn a(mut x( u32, y: u32) -> u32 {\n    1\n}\n\nfn b() {}\n\nfn main() {}\n",
+), (
     "a trait of a type of std has the name of a new type",
     "trait More {\n    fn more(self) -> u32 { 1 }\n}\nimpl<T: Clone> More for Vec<T> {}\nfn all(xs: Vec<u8>) -> u32 { xs.more() }\nfn main() {\n    let _ = all([1u8])\n}\n",
     "struct More { a: u32 }\ntrait More {\n    fn more(self) -> u32 { 1 }\n}\nimpl<T: Clone> More for Vec<T> {}\nfn all(xs: Vec<u8>) -> u32 { xs.more() }\nfn main() {\n    let _ = all([1u8])\n}\n",
@@ -1194,6 +1202,7 @@ fn a_damaged_state_is_not_used() {
     for round in 0..60 {
         save(&dir, &vec![("main.dream".into(), LIVELY.to_owned())]);
         build(&dir, MODES[0], "--cache=store", "program");
+        wait_for_new_states(&dir);
         let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.to_str().unwrap().contains("/state-")).collect();
         assert!(!states.is_empty());
         for state in states {

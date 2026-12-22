@@ -2,8 +2,10 @@ use dream_ast::attribute::is_of_the_language;
 use dream_ast::{Ast, Attr, ItemId, ItemKind, TokenKind, TokenRange};
 use dream_base::par::par_map;
 use dream_base::source::is_made;
-use dream_base::{Diag, FxHashSet, SourceMap, Span, Symbol};
+use dream_base::{Diag, FileId, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
 use dream_thir::{Body, DefId, DefKind, Program, Ty, TyKind, flags};
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 
 const BODIES_PER_TASK: usize = 128;
 
@@ -39,26 +41,84 @@ fn holds(ast: &Ast, range: TokenRange, at: u32) -> bool {
     ast.extents(range).any(|s| s.lo <= at && at < s.hi)
 }
 
-struct Extents {
-    all: Vec<(Span, (usize, usize), ItemId)>,
+type Order = (usize, usize);
+
+#[derive(Default)]
+struct Spread {
+    all: Vec<(Span, Order, ItemId)>,
     reached: Vec<u32>,
 }
 
-impl Extents {
-    fn of(asts: &[Ast], stage: Stage) -> Extents {
-        let items = asts.iter().enumerate().flat_map(|(n, a)| outermost(a, stage).enumerate().map(move |(k, i)| ((n, k), a, i)));
-        let mut all: Vec<_> = items.flat_map(|(n, a, i)| a.extents(a.items[i].tokens).map(move |s| (s, n, i))).collect();
+impl Spread {
+    fn of(items: impl Iterator<Item = (Order, ItemId)>, asts: &[Ast]) -> Spread {
+        let mut all: Vec<_> = items.flat_map(|(n, i)| asts[n.0].extents(asts[n.0].items[i].tokens).map(move |s| (s, n, i))).collect();
         all.sort_unstable_by_key(|e| e.0.lo);
         let reached = all.iter().scan(0, |most, e| {
             *most = e.0.hi.max(*most);
             Some(*most)
         });
-        Extents { reached: reached.collect(), all }
+        Spread { reached: reached.collect(), all }
     }
-    fn around(&self, at: u32) -> Option<(usize, ItemId)> {
+    fn around(&self, at: u32) -> Option<(Order, ItemId)> {
         let before = self.all.partition_point(|e| e.0.lo <= at);
         let near = (0..before).rev().take_while(|i| self.reached[*i] > at).map(|i| self.all[i]);
-        near.filter(|e| at < e.0.hi).min_by_key(|e| e.1).map(|(_, (n, _), i)| (n, i))
+        near.filter(|e| at < e.0.hi).map(|e| (e.1, e.2)).min_by_key(|e| e.0)
+    }
+}
+
+struct Written {
+    ast: usize,
+    items: Vec<(TokenRange, usize, ItemId)>,
+}
+
+struct Extents<'a> {
+    asts: &'a [Ast],
+    sources: &'a SourceMap,
+    stage: Stage,
+    made: OnceCell<Spread>,
+    files: RefCell<FxHashMap<FileId, Rc<(Vec<Written>, Spread)>>>,
+}
+
+impl<'a> Extents<'a> {
+    fn of(asts: &'a [Ast], sources: &'a SourceMap, stage: Stage) -> Extents<'a> {
+        Extents { asts, sources, stage, made: OnceCell::new(), files: RefCell::default() }
+    }
+    fn items(&self, ast: usize) -> impl Iterator<Item = (Order, ItemId)> {
+        outermost(&self.asts[ast], self.stage).enumerate().map(move |(k, i)| ((ast, k), i))
+    }
+    fn is_written(&self, (ast, k): Order, i: ItemId) -> bool {
+        let a = &self.asts[ast];
+        k < a.root.len() && a.items[i].tokens.end as usize <= a.written && a.items[i].tokens.start < a.items[i].tokens.end
+    }
+    fn of_file(&self, file: FileId) -> (Vec<Written>, Spread) {
+        let of_file: Vec<usize> = (0..self.asts.len()).filter(|n| self.asts[*n].file.0 == file).collect();
+        let written = |ast: usize| {
+            let mut items: Vec<_> = self.items(ast).filter(|(n, i)| self.is_written(*n, *i)).map(|(n, i)| (self.asts[ast].items[i].tokens, n.1, i)).collect();
+            items.sort_unstable_by_key(|i| i.0.start);
+            Written { ast, items }
+        };
+        let others = of_file.iter().flat_map(|n| self.items(*n)).filter(|(n, i)| !self.is_written(*n, *i));
+        (of_file.iter().map(|n| written(*n)).collect(), Spread::of(others, self.asts))
+    }
+    fn around(&self, at: u32) -> Option<(usize, ItemId)> {
+        if is_made(at) {
+            let made = self.made.get_or_init(|| Spread::of((0..self.asts.len()).flat_map(|n| self.items(n)).filter(|(n, i)| !self.is_written(*n, *i)), self.asts));
+            return made.around(at).map(|(n, i)| (n.0, i));
+        }
+        let file = self.sources.file_of(at)?;
+        let found = self.files.borrow().get(&file).cloned();
+        let found = found.unwrap_or_else(|| {
+            let new = Rc::new(self.of_file(file));
+            self.files.borrow_mut().insert(file, new.clone());
+            new
+        });
+        let within = |w: &Written| {
+            let a = &self.asts[w.ast];
+            let token = a.tokens[..a.written].partition_point(|t| t.lo <= at).checked_sub(1)?;
+            let (range, k, i) = w.items[..w.items.partition_point(|i| i.0.start as usize <= token)].last()?;
+            (token < range.end as usize && at < a.tokens[range.end as usize - 1].hi).then_some(((w.ast, *k), *i))
+        };
+        found.0.iter().filter_map(within).chain(found.1.around(at)).min_by_key(|e| e.0).map(|(n, i)| (n.0, i))
     }
 }
 
@@ -78,6 +138,11 @@ fn names_in<'t>(text: &'t str) -> impl Iterator<Item = &'t str> {
     text.split('`').skip(1).step_by(2).flat_map(|quoted| quoted.split(|c: char| !(c.is_alphanumeric() || c == '_'))).filter(|w| !w.is_empty())
 }
 
+pub fn unfinished(p: &Program, first: usize) -> Vec<DefId> {
+    let has_errors = |b: &Body| b.exprs.iter().any(|e| e.ty.has(flags::ERROR)) || b.locals.iter().any(|l| l.ty.has(flags::ERROR));
+    p.defs.ids().skip(first).filter(|d| p.contract(*d).is_some_and(has_errors)).collect()
+}
+
 impl Damage {
     pub fn is_empty(&self) -> bool {
         self.places.is_empty() && self.names.is_empty()
@@ -93,7 +158,7 @@ impl Damage {
         if diags.peek().is_none() {
             return;
         }
-        let items = Extents::of(asts, stage);
+        let items = Extents::of(asts, sources, stage);
         for d in diags {
             self.damaged(d.span, sources);
             let around = |at: u32| items.around(at).map(|(a, i)| (&asts[a], i));
@@ -176,7 +241,7 @@ impl Damage {
         let whole = |b: &Body| !b.exprs.iter().any(|e| broken(e.ty)) && !b.locals.iter().any(|l| broken(l.ty));
         let looked_at = |d: DefId| !lost.is_empty() || unfinished.is_none_or(|u| u.binary_search(&d).is_ok());
         let program = &*p;
-        let unsound = |d: DefId| program.contract(d).is_some_and(|b| self.covers(program.defs[d].span, sources) || looked_at(d) && !whole(b));
+        let unsound = |d: DefId| (self.covers(program.defs[d].span, sources) || looked_at(d)) && program.contract(d).is_some_and(|b| self.covers(program.defs[d].span, sources) || !whole(b));
         let n = p.defs.len() - first;
         let found = par_map(n.div_ceil(BODIES_PER_TASK), 1, |i| {
             let defs = (first + i * BODIES_PER_TASK..first + ((i + 1) * BODIES_PER_TASK).min(n)).map(|d| DefId(d as u32));

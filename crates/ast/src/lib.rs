@@ -30,6 +30,7 @@ impl std::fmt::Debug for Ident {
 pub struct Ast {
     pub file: FileIdOpt,
     pub damaged: Span,
+    pub strays: u32,
     pub tokens: Vec<Token>,
     pub written: usize,
     pub sites: Vec<u32>,

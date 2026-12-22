@@ -8,10 +8,29 @@ enum Member {
 impl Parser<'_> {
     pub fn root_items(&mut self) -> Vec<ItemId> {
         let mut out = vec![];
+        self.all_items(&mut out);
+        out
+    }
+    pub(crate) fn file_items(&mut self, resumes: Option<u32>) -> Vec<ItemId> {
+        let mut out = vec![];
+        if let Some(at) = resumes.map(|at| at as usize).filter(|at| self.item_starts_at(*at)) {
+            let (end, eof) = (self.end, self.eof);
+            let t = self.toks[at];
+            (self.end, self.eof) = (at, Token { kind: Eof, val: sym::EMPTY.0, ..t });
+            self.all_items(&mut out);
+            (self.end, self.eof) = (end, eof);
+            self.diags.retain(|d| d.span.lo != t.lo);
+            self.last_error = None;
+            self.seek(at);
+        }
+        self.all_items(&mut out);
+        out
+    }
+    fn all_items(&mut self, out: &mut Vec<ItemId>) {
         loop {
-            self.items(&mut out);
+            self.items(out);
             if self.at_end() {
-                return out;
+                return;
             }
             let _ = self.unexpected::<()>("a declaration such as `fn`, `struct`, `enum` or `use`");
             self.bump();

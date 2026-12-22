@@ -306,8 +306,9 @@ impl Edited<'_> {
         }
         let before = moves.len();
         let rest = root.len() - range.end;
-        for more in (0..=LONGEST_REACH.min(rest)).chain(Some(rest).filter(|r| *r > LONGEST_REACH)) {
-            let region = self.region(root, range.start..range.end + more, (base, base + old.len() as u32), 0)?;
+        let reaches = (0..=LONGEST_REACH.min(rest)).chain(Some(rest).filter(|r| *r > LONGEST_REACH));
+        for slots in reaches.map(|more| range.start..range.end + more).chain([0..root.len()]) {
+            let region = self.region(root, slots, (base, base + old.len() as u32), 0)?;
             if let Some(found) = self.pieces(&region, root, from, moves, edit, by_units) {
                 return Some(found);
             }
@@ -456,7 +457,7 @@ impl Edited<'_> {
         let mut i = first_token;
         while i < tokens.len() && tokens[i].kind != TokenKind::Eof && tokens[i].lo < at {
             let end = if tokens[i].kind.is_open() { tokens[i].close_index().max(i) } else { i };
-            if end > i && tokens.get(end).is_some_and(|t| t.lo >= at) {
+            if end > i && tokens.get(end).is_none_or(|t| t.lo >= at) {
                 return true;
             }
             i = end + 1;
@@ -465,10 +466,13 @@ impl Edited<'_> {
     }
 
     fn parse(&self, region: &Region, slots: &[Slot], from: u32) -> Option<Parsed> {
-        if region.is_open {
+        let is_root = std::ptr::eq(slots, &self.outline.root[..]);
+        let is_all = is_root && region.slots == (0..slots.len());
+        let damaged = self.damaged();
+        let hides_more = self.old_ast.strays > 1 && region.left <= damaged.lo && damaged.lo < region.right;
+        if region.is_open || hides_more && !is_all {
             return None;
         }
-        let is_root = std::ptr::eq(slots, &self.outline.root[..]);
         let text = self.new.get(region.start..region.end)?;
         let ends = text.trim_end_matches([' ', '\t']);
         let is_apart = ends.is_empty() || ends.ends_with('\n') || region.end == self.new.len();
@@ -768,6 +772,14 @@ mod tests {
         assert_eq!(after(&[("{ 1 }", "{ 1 + }"), ("{ one() }", "{ two() }")]).unwrap().broken, 1);
         let units = after(&[("{ 1 }", "{ /* 1 }"), ("{ one() }", "{ two() */ }")]).unwrap().units.unwrap();
         assert_eq!(units.len(), 3, "{units:?}");
+    }
+
+    #[test]
+    fn what_follows_a_brace_that_is_never_closed_is_not_read_again() {
+        let seen = after(&[("    n\n", "    if n > 1 {\n    n\n")]).unwrap();
+        assert_eq!(seen.broken, 1);
+        assert!(seen.read < BEFORE.len() / 2, "{} of {}", seen.read, BEFORE.len());
+        assert!(!seen.units.unwrap().iter().any(|u| u.contains("fn two")));
     }
 
     #[test]

@@ -480,7 +480,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     state.checked.program().rank_types(state.checked.program().changeable.first);
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
     let Some((Remade { mut changed, reads_names: headers, is_reshaped }, Taken { edits, numbers, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
-    let State { loaded, checked, found, borrows, proofs, lowered, first_file, .. } = state;
+    let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
     let real = SourceMap { files: sources.files.clone(), ..SourceMap::default() };
@@ -497,10 +497,11 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     };
     let mut borrowed = std::mem::take(&mut found.borrowed);
     let mut stale: FxHashSet<DefId> = FxHashSet::default();
+    let looked_at = with(unfinished);
     let judged = judge.bodies(
         program,
         found,
-        Some(&changed),
+        Some(&looked_at),
         |program, left_out| {
             let mut t = timings.borrow_mut();
             let (again, diags) = t.phase("borrow", || borrows.redo(program, &with(left_out)));

@@ -47,9 +47,9 @@ pub fn parse_lexed(id: FileId, lexed: lexer::Lexed, lazy: bool) -> (Ast, Vec<Dia
 }
 
 fn parse_tokens(id: FileId, lexed: lexer::Lexed, lazy: bool, source: (&str, u32)) -> (Ast, Vec<Diag>) {
-    let lexer::Lexed { tokens, sites, mut diags, damaged } = lexed;
+    let lexer::Lexed { tokens, sites, mut diags, damaged, strays, resumes } = lexed;
     let n = tokens.len();
-    let mut ast = Ast { file: FileIdOpt(id), damaged, sites, ..Default::default() };
+    let mut ast = Ast { file: FileIdOpt(id), damaged, strays, sites, ..Default::default() };
     let scale = if lazy { 8 } else { 1 };
     ast.exprs.raw.reserve(n / 3 / scale);
     ast.stmts.raw.reserve(n / 16 / scale);
@@ -62,7 +62,7 @@ fn parse_tokens(id: FileId, lexed: lexer::Lexed, lazy: bool, source: (&str, u32)
     let mut p = Parser::new(&mut ast, &tokens, TokenRange { start: 0, end: n as u32 - 1 });
     p.source = source;
     p.lazy = lazy && diags.is_empty();
-    let root = p.root_items();
+    let root = p.file_items(resumes);
     let end = tokens.last().map_or(u32::MAX, |t| t.lo);
     diags.extend(p.diags.drain(..).filter(|d| damaged.is_none() || d.span.lo < damaged.lo || d.span.lo >= damaged.hi && d.span.lo < end));
     ast.root = root;

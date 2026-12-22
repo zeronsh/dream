@@ -71,6 +71,8 @@ pub struct Lexed {
     pub sites: Vec<u32>,
     pub diags: Vec<Diag>,
     pub damaged: Span,
+    pub strays: u32,
+    pub resumes: Option<u32>,
 }
 
 impl Lexed {
@@ -122,15 +124,15 @@ pub fn lex(src: &str, base: u32) -> Lexed {
     l.nl = true;
     l.i = src.len();
     l.push(Eof, src.len(), sym::EMPTY);
-    let damaged = if let Some(at) = l.endless {
-        Span::new(at, u32::MAX)
+    let (damaged, strays, resumes) = if let Some(at) = l.endless {
+        (Span::new(at, u32::MAX), 0, None)
     } else if l.unbalanced || !l.open.is_empty() {
         l.explain_brackets()
     } else {
-        Span::NONE
+        (Span::NONE, 0, None)
     };
     l.cache.give_back();
-    let lexed = Lexed { tokens: l.out, sites: l.sites, diags: l.diags, damaged };
+    let lexed = Lexed { tokens: l.out, sites: l.sites, diags: l.diags, damaged, strays, resumes };
     scan::recycle(bytes);
     lexed
 }
@@ -165,17 +167,18 @@ impl Lexer<'_> {
         self.diags.push(Diag::error(code, sp, msg));
     }
     #[cold]
-    fn explain_brackets(&mut self) -> Span {
+    fn explain_brackets(&mut self) -> (Span, u32, Option<u32>) {
         let n = self.out.len();
-        let Some(i) = token::link_brackets(&mut self.out, 0..n) else { return Span::NONE };
+        let (Some(i), strays) = token::link_and_count(&mut self.out, 0..n) else { return (Span::NONE, 0, None) };
         let t = self.out[i];
         if !t.kind.is_open() {
             self.diags.push(Diag::error("E0001", t.span(), format!("this `{}` closes nothing", t.kind.text())));
             let end = self.out[i + 1..].iter().find(|t| t.nl).map_or(t.hi, |t| t.lo);
-            return Span::new(t.lo, end);
+            return (Span::new(t.lo, end), strays, None);
         }
         let mut d = Diag::error("E0001", t.span(), format!("this `{}` is never closed", t.kind.text()));
         let mut end = u32::MAX;
+        let mut resumes = None;
         if let Some(j) = self.suspect_line(i) {
             d = d.label(self.out[j].span(), format!("the `{}` seems to be missing before this", t.kind.closer().text()));
             self.out[i].val = j as u32 - 1;
@@ -184,9 +187,10 @@ impl Lexer<'_> {
                 k = if self.out[k].kind.is_open() { self.out[k].close_index().min(n - 2) + 1 } else { k + 1 };
             }
             end = if self.out[k].kind == Eof { self.out[j].lo } else { self.out[k].hi };
+            resumes = (strays == 1 && self.out[k].kind == Eof).then_some(j as u32);
         }
         self.diags.push(d);
-        Span::new(t.lo, end)
+        (Span::new(t.lo, end), strays, resumes)
     }
     fn column(&self, t: Token) -> usize {
         let at = (t.lo - self.base) as usize;

@@ -51,6 +51,7 @@ pub struct State {
     pub outlines: Vec<Outline>,
     pub found: Found,
     pub left_out: Vec<DefId>,
+    pub unfinished: Vec<DefId>,
     pub borrows: dream_borrow::Kept,
     pub proofs: dream_prove::Kept,
     pub lowered: Lowered,
@@ -140,7 +141,7 @@ impl State {
         let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed || missed, read: expanded.looked_up, ..Macros::default() };
         loaded.sources.package.forget_contents();
         let took = now().saturating_sub(began);
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, borrows, proofs, lowered, began, took, edited: Edited::default(), roots, given, read }
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), roots, given, read }
     }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();
@@ -151,6 +152,7 @@ impl State {
             Outline::new(&loaded.asts[file], &loaded.sources, &looked_into, |item| checked.def_of(file, item))
         }).collect();
         checked.index_mentions(&loaded.asts, self.first_file);
+        self.unfinished = crate::damage::unfinished(checked.program(), checked.program().changeable.first.0 as usize);
         self.borrows.settle();
         self.proofs.settle(checked.program());
         match &mut self.lowered {

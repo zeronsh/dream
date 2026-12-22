@@ -222,8 +222,13 @@ impl TokenKind {
 }
 
 pub fn link_brackets(toks: &mut [Token], range: std::ops::Range<usize>) -> Option<usize> {
+    link_and_count(toks, range).0
+}
+
+pub fn link_and_count(toks: &mut [Token], range: std::ops::Range<usize>) -> (Option<usize>, u32) {
     let mut stack: Vec<usize> = Vec::with_capacity(16);
     let mut bad = None;
+    let mut strays = 0;
     for i in range.clone() {
         let k = toks[i].kind;
         if k.is_open() {
@@ -236,12 +241,16 @@ pub fn link_brackets(toks: &mut [Token], range: std::ops::Range<usize>) -> Optio
                         bad = bad.or(Some(*stack.last().unwrap()));
                     }
                     let o = stack[p];
+                    strays += stack.len() - p - 1;
                     stack.truncate(p);
                     toks[o].val = i as u32;
                 }
-                None => bad = bad.or(Some(i)),
+                None => {
+                    strays += 1;
+                    bad = bad.or(Some(i));
+                }
             }
         }
     }
-    bad.or(stack.last().copied())
+    (bad.or(stack.last().copied()), (strays + stack.len()) as u32)
 }

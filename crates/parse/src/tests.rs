@@ -188,6 +188,18 @@ fn a_brace_that_closes_nothing_in_a_foreign_macro_is_reported() {
 }
 
 #[test]
+fn what_follows_a_brace_that_is_never_closed_is_read() {
+    let names = |text: &str| {
+        let (a, d) = parse(text);
+        assert_eq!(d.len(), 1, "{}", d.join("\n"));
+        a.root.iter().map(|i| a.items[*i].name.sym.as_str().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(names("fn a() {}\nfn b() {\n    if x {\n}\nfn c() {}\nstruct D { d: u32 }\n"), ["a", "c", "D"]);
+    assert_eq!(names("fn a() {}\nimpl B {\n    fn b() {\n        1\n}\nfn c() {}\n"), ["a", "c"]);
+    assert_eq!(names("fn b() {\nlet x = 1\n    if x {\n}\n"), [""; 0]);
+}
+
+#[test]
 fn lazy_bodies_match_eager_ones() {
     let mut sm = SourceMap::default();
     for text in [include_str!("../testdata/design.dream"), include_str!("../testdata/grammar.dream")] {

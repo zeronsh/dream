@@ -26,7 +26,7 @@ macro_rules! arenas {
             }
             fn finish(self, file: FileIdOpt, sites: Vec<u32>, root: Vec<ItemId>) -> Ast {
                 let tokens = self.tokens.finish();
-                Ast { damaged: Span::NONE, file, sites, root, written: tokens.len(), tokens, $($arena: from_raw(self.$arena.finish())),* }
+                Ast { damaged: Span::NONE, strays: 0, file, sites, root, written: tokens.len(), tokens, $($arena: from_raw(self.$arena.finish())),* }
             }
         }
     };

@@ -61,7 +61,7 @@ pub fn unpack(data: &[u8], base: u32) -> Lexed {
         let val = if kind.is_open() { word(8) } else { symbols[word(8) as usize].0 };
         Token { lo: word(0) + base, hi: word(4) + base, val, kind, nl: t[13] != 0, ws: t[14] != 0 }
     };
-    Lexed { tokens: tokens.as_chunks().0.iter().map(token).collect(), sites: words(sites).collect(), diags: vec![], damaged: Span::NONE }
+    Lexed { tokens: tokens.as_chunks().0.iter().map(token).collect(), sites: words(sites).collect(), diags: vec![], damaged: Span::NONE, strays: 0, resumes: None }
 }
 
 #[cfg(test)]
