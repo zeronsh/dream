@@ -712,6 +712,81 @@ pub fn folded(ranges: [(u32, u32)], unicode: bool) -> Vec<(u32, u32)>
     all
 }
 
+fn other_case(c: u32, upper: bool) -> u32
+    needs Alloc
+{
+    let wanted = if upper { "Uppercase" } else { "Lowercase" }
+    let letters = property(wanted) else { return c }
+    let title = property("Lt") else { return c }
+    let from_title = is_within(title, c)
+    if is_within(letters, c) || c == 0xdf || c == 0x1e9e && upper { return c }
+    var best = c
+    var distance = u64.MAX
+    for (from, to) in folded([(c, c)], true) {
+        for other in from..=to {
+            if other == c || other == 0x3f4 { continue }
+            let apart = other.abs_diff(c)
+            let fits = is_within(letters, other)
+            if !fits && !(upper && !from_title && is_within(title, other)) { continue }
+            let rank = if !fits { apart + (1 << 32) } else if apart == 32 { 0 } else { apart }
+            if rank < distance {
+                best = other
+                distance = rank
+            }
+        }
+    }
+    best
+}
+
+fn is_within(ranges: [(u32, u32)], c: u32) -> bool {
+    ranges.iter().any(|(a, b)| a <= c && c <= b)
+}
+
+pub fn uppercase_of(c: u32) -> u32
+    needs Alloc
+{
+    if c < 128 { return if c >= 97 && c <= 122 { c - 32 } else { c } }
+    if c == 0x131 { return 73 }
+    other_case(c, true)
+}
+
+pub fn lowercase_of(c: u32) -> u32
+    needs Alloc
+{
+    if c < 128 { return if c >= 65 && c <= 90 { c + 32 } else { c } }
+    if c == 0x130 { return 105 }
+    if c == 0x3f4 { return 0x3b8 }
+    other_case(c, false)
+}
+
+test "upper and lower case of a letter" {
+    let pairs: [(char, char)] = [
+        ('A', 'a'),
+        ('É', 'é'),
+        ('Σ', 'σ'),
+        ('Μ', 'μ'),
+        ('Ж', 'ж'),
+        ('Ǳ', 'ǳ'),
+        ('Ÿ', 'ÿ'),
+        ('Ⅷ', 'ⅷ'),
+        ('Ⴀ', 'ⴀ')
+    ]
+    for (upper, lower) in pairs {
+        expect uppercase_of(lower as u32) == upper as u32
+        expect lowercase_of(upper as u32) == lower as u32
+        expect uppercase_of(upper as u32) == upper as u32
+        expect lowercase_of(lower as u32) == lower as u32
+    }
+    expect uppercase_of('ς' as u32) == 'Σ' as u32
+    expect uppercase_of('µ' as u32) == 'Μ' as u32
+    expect uppercase_of('ſ' as u32) == 'S' as u32
+    expect lowercase_of(0x212a) == 'k' as u32
+    expect uppercase_of('ß' as u32) == 'ß' as u32
+    expect lowercase_of('ǲ' as u32) == 'ǳ' as u32
+    expect uppercase_of('ǲ' as u32) == 'Ǳ' as u32
+    expect uppercase_of('1' as u32) == '1' as u32
+}
+
 test "classes of characters" {
     expect is_word('ä' as u32) && is_word('_' as u32) && !is_word('€' as u32) && is_word(0x4e00)
     expect is_uppercase('Ä' as u32) && !is_uppercase('ä' as u32) && is_uppercase('Q' as u32)
