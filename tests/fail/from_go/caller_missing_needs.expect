@@ -5,5 +5,9 @@ error[E0300]: `log` needs the service `Out`, which is not available here
   |    ---- add `needs Out` to this function, or `provide Out = ..` before the call
 8 |     log("start")
   |     ^^^
+  = try:
+        fn work()
+            needs Out
+        {
 
 1 error; `dream explain E0300` tells more

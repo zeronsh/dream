@@ -1,4 +1,5 @@
 use super::*;
+use dream_ast::token::TokenKind;
 
 impl<'a> Fcx<'a> {
     pub fn provide_roots(&mut self) {
@@ -38,7 +39,10 @@ impl<'a> Fcx<'a> {
             let d = if self.spec {
                 d.note("contracts and ghost functions cannot use services")
             } else if owner.kind == DefKind::Fn {
-                d.label(owner.span, format!("add `needs {name}` to this function, or `provide {name} = ..` before the call"))
+                let d = d.label(owner.span, format!("add `needs {name}` to this function, or `provide {name} = ..` before the call"));
+                let outermost = self.cx.p.main == Some(self.owner);
+                let unknown_to_the_system = matches!(want.kind(), TyKind::Service(s, _) if self.cx.p.services[&s].root_handler.is_none() && s != self.cx.lang.alloc);
+                if outermost && unknown_to_the_system { d } else { self.with_clause(d, TokenKind::KwNeeds, &name) }
             } else {
                 d.note(format!("`provide {name} = ..` before the call"))
             };
@@ -61,6 +65,33 @@ impl<'a> Fcx<'a> {
                 f.used.push(want);
             }
         }
+    }
+
+    fn with_clause(&self, d: Diag, clause: TokenKind, name: &str) -> Diag {
+        let ast::ItemKind::Fn(f) = self.cx.item(self.owner).kind else { return d };
+        let parent = self.cx.p.defs[self.owner].parent;
+        let fixed_elsewhere = self.cx.p.impls.get(&parent).is_some_and(|i| matches!(i.of, ImplOf::Trait(_)) || clause == TokenKind::KwFails && i.of != ImplOf::Inherent);
+        let given = &self.ast.ty_lists[if clause == TokenKind::KwNeeds { f.needs } else { f.fails }];
+        let written = |s: Span, text: &str| self.cx.sm.text(s) == text;
+        let Some(open) = self.ast.tokens.get(f.body_tokens.start as usize).filter(|t| written(t.span(), "{")) else { return d };
+        if fixed_elsewhere || f.body_tokens.is_empty() {
+            return d;
+        }
+        if let Some(last) = given.last() {
+            return d.insert_after(self.ast.tys[*last].span, format!(", {name}"));
+        }
+        let Some(before) = f.body_tokens.start.checked_sub(1).map(|i| self.ast.tokens[i as usize]) else { return d };
+        let indent = self.cx.sm.loc(self.cx.item(self.owner).span.lo).map_or(0, |l| l.col as usize - 1);
+        let (margin, word) = (" ".repeat(indent), clause.text());
+        let one_line = !self.cx.sm.text(Span::new(open.lo, self.cx.item(self.owner).span.hi)).contains('\n');
+        if one_line {
+            return d.insert_after(before.span(), format!(" {word} {name}"));
+        }
+        let has_clauses = f.needs.len() + f.fails.len() + f.requires.len() + f.ensures.len() > 0;
+        if has_clauses {
+            return d.insert_after(before.span(), format!("\n{margin}    {word} {name}"));
+        }
+        d.replace(Span::new(before.hi, open.hi), format!("\n{margin}    {word} {name}\n{margin}{{"))
     }
 
     pub fn listed_errors(&self) -> Vec<Ty> {
@@ -120,7 +151,11 @@ impl<'a> Fcx<'a> {
         let name = self.show(t);
         let owner = &self.cx.p.defs[self.owner];
         let d = Diag::error("E0301", span, format!("this can fail with `{name}`, which the function does not declare"));
-        let d = if owner.kind == DefKind::Fn { d.label(owner.span, format!("add `fails {name}` to this function")) } else { d.note("handle it here with `catch` or `else`") };
+        let d = if owner.kind == DefKind::Fn {
+            self.with_clause(d.label(owner.span, format!("add `fails {name}` to this function")), TokenKind::KwFails, &name)
+        } else {
+            d.note("handle it here with `catch` or `else`")
+        };
         self.diags.push(d);
         None
     }
@@ -199,7 +234,7 @@ impl<'a> Fcx<'a> {
         if names.is_empty() {
             return;
         }
-        self.diags.push(Diag::error("E0303", span, format!("this call can fail with {}, which is not handled", names.join(" or "))).note("add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`"));
+        self.diags.push(Diag::error("E0303", span, format!("this call can fail with {}, which is not handled", names.join(" or "))).note("add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`").insert_after(span, "?"));
     }
 
     pub fn fail(&mut self, e: ast::ExprId, span: Span) -> ExprId {

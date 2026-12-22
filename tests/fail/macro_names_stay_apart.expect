@@ -1,3 +1,9 @@
+error[E0111]: there is no `hidden` in scope
+ --> tests/fail/macro_names_stay_apart.dream:7:25
+  |
+7 |     let x = conceals! { hidden }
+  |                         ^^^^^^
+
 error[E0312]: `outer` is not known where the macro is defined
   --> tests/fail/macro_names_stay_apart.dream:12:13
    |
@@ -5,4 +11,4 @@ error[E0312]: `outer` is not known where the macro is defined
    |             ^^^^^^^^^^^
    = code in `quote` cannot see names at the call; splice them with `$` instead of writing `outer`
 
-1 error; `dream explain E0312` tells more
+2 errors; `dream explain E0111` tells more

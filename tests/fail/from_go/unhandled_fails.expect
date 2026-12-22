@@ -4,5 +4,6 @@ error[E0303]: this call can fail with `Bad`, which is not handled
 13 |     let n = load(true)
    |             ^^^^^^^^^^
    = add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`
+   = try: let n = load(true)?
 
 1 error; `dream explain E0303` tells more

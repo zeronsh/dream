@@ -5,5 +5,9 @@ error[E0300]: a `String` allocates, which needs the service `Alloc`
   |    ---- add `needs Alloc` to this function, or `provide Alloc = ..` before the call
 4 |     greet("bob")
   |           ^^^^^
+  = try:
+        fn main()
+            needs Alloc
+        {
 
 1 error; `dream explain E0300` tells more

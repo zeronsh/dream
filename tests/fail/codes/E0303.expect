@@ -4,5 +4,6 @@ error[E0303]: this call can fail with `Empty`, which is not handled
 11 |     let x = first([1, 2])
    |             ^^^^^^^^^^^^^
    = add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`
+   = try: let x = first([1, 2])?
 
 1 error; `dream explain E0303` tells more

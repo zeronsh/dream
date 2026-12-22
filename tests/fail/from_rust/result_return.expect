@@ -5,5 +5,9 @@ error[E0301]: this can fail with `Bad`, which the function does not declare
   |    ---- add `fails Bad` to this function
 9 |     let n = parse("1")?
   |             ^^^^^^^^^^^
+  = try:
+        fn main()
+            fails Bad
+        {
 
 1 error; `dream explain E0301` tells more

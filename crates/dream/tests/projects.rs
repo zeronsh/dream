@@ -15,7 +15,7 @@ fn fresh(name: &str) -> PathBuf {
 }
 
 fn dream(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(dir).env("NO_COLOR", "1").output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap()
 }
 
 fn succeeds(dir: &Path, args: &[&str]) -> String {

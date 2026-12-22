@@ -249,7 +249,46 @@ fn json_location(sources: &SourceMap, sp: Span, out: &mut String) {
     let _ = write!(out, ",\"start\":{lo},\"end\":{hi},\"line\":{line},\"column\":{column},\"end_line\":{end_line},\"end_column\":{end_column}}}");
 }
 
+const SHORTEST_QUOTE: usize = 3;
+
 impl Diag {
+    pub fn brief(&self, sources: &SourceMap) -> String {
+        let place = |sp: Span| {
+            let file = sources.file(sources.file_of(sp.lo).filter(|_| !sp.is_none())?);
+            let (lo, _) = within(file, sp);
+            Some((file, position(file, lo), lo))
+        };
+        let Some((file, (line, column), at)) = place(self.span) else {
+            return format!("{} {}: {}\n", self.severity.name(), self.code, printable(&self.msg)) + &self.remarks(sources);
+        };
+        let mut o = format!("{}:{line}:{column}: {} {}: {}\n", file.path.display(), self.severity.name(), self.code, printable(&self.msg));
+        let start = file.text[..at].rfind('\n').map_or(0, |p| p + 1);
+        let end = columns(&file.text[start..within(file, self.span).1.max(at)]);
+        let source = shorten(line_at(&file.text, start), &mut [Mark { from: columns(&file.text[start..at]), to: end, primary: true, text: "" }]);
+        if source.trim().len() >= SHORTEST_QUOTE {
+            let _ = writeln!(o, "    {}", source.trim());
+        }
+        for (sp, text) in self.labels.iter().filter(|l| !l.1.is_empty()) {
+            match place(*sp) {
+                Some((_, (l, c), _)) if *sp == self.span || (l, c) == (line, column) => _ = writeln!(o, "  {}", printable(text)),
+                Some((f, (l, _), _)) if f.path == file.path => _ = writeln!(o, "  line {l}: {}", printable(text)),
+                Some((f, (l, _), _)) => _ = writeln!(o, "  {}:{l}: {}", f.path.display(), printable(text)),
+                None => {}
+            }
+        }
+        o + &self.remarks(sources)
+    }
+
+    fn remarks(&self, sources: &SourceMap) -> String {
+        let mut o: String = self.notes.iter().map(|n| format!("  {}\n", printable(n))).collect();
+        if let Some(lines) = edited(sources, &self.fix) {
+            o += "  fix: ";
+            o += &lines.join("\n       ");
+            o.push('\n');
+        }
+        o
+    }
+
     pub fn json(&self, sources: &SourceMap) -> String {
         let mut o = format!("{{\"severity\":\"{}\",\"code\":\"{}\",\"message\":", self.severity.name(), self.code);
         quote(&self.msg, &mut o);

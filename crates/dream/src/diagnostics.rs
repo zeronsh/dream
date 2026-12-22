@@ -1,15 +1,18 @@
-use crate::cli::Color;
+use crate::cli::{Color, Style};
 use dream_base::{Diag, SourceMap, render};
 use std::io::{IsTerminal, Write as _};
 use std::sync::Mutex;
 
 const MOST_SHOWN: usize = 100;
+const MOST_SHOWN_BRIEFLY: usize = 25;
 pub const INTERNAL: &str = "E0999";
 
 #[derive(Default)]
 struct State {
-    json: bool,
+    style: Style,
     color: bool,
+    hidden: usize,
+    fixable: usize,
     errors: usize,
     warnings: usize,
     first_error: Option<&'static str>,
@@ -23,21 +26,46 @@ pub struct Shown {
     pub text: String,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { json: false, color: false, errors: 0, warnings: 0, first_error: None, internal: false, shown: String::new() });
+struct Held {
+    diags: Vec<Diag>,
+    sources: SourceMap,
+}
+static HELD: Mutex<Option<Held>> = Mutex::new(None);
+
+pub fn hold(diags: Vec<Diag>, sources: &SourceMap) -> bool {
+    let failed = diags.iter().any(Diag::is_error);
+    if !diags.is_empty() {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        held.get_or_insert_with(|| Held { diags: vec![], sources: sources.clone() }).diags.extend(diags);
+    }
+    failed
+}
+
+pub fn take_held() -> Option<(Vec<Diag>, SourceMap)> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).take().map(|h| (h.diags, h.sources))
+}
+
+pub fn release() -> bool {
+    take_held().is_some_and(|(diags, sources)| report(&diags, &sources))
+}
+
+static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, shown: String::new() });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn configure(json: bool, color: Color) {
+pub fn configure(style: Option<Style>, color: Color) {
+    let asked = || std::env::var("DREAM_DIAGNOSTICS").ok().and_then(|name| Style::named(&name));
+    let style = style.or_else(asked).unwrap_or(if std::io::stderr().is_terminal() { Style::Text } else { Style::Brief });
     let wanted = match color {
         Color::Always => true,
         Color::Never => false,
         Color::Auto => std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && std::env::var_os("TERM").is_none_or(|t| t != "dumb"),
     };
     let mut s = state();
-    s.json = json;
-    s.color = wanted && !json;
+    s.style = style;
+    s.color = wanted && style != Style::Json;
 }
 
 fn write(text: &str) {
@@ -46,7 +74,7 @@ fn write(text: &str) {
 
 pub fn failure(message: &str) {
     let s = state();
-    if s.json {
+    if s.style == Style::Json {
         return write(&(render::json_message("error", message) + "\n"));
     }
     let (red, off) = if s.color { ("\x1b[1;31m", "\x1b[0m") } else { ("", "") };
@@ -67,8 +95,15 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
     let diags = arrange(diags);
     let mut s = state();
     let mut out = String::new();
-    for d in &diags {
-        let shown = s.json || s.errors + s.warnings < MOST_SHOWN;
+    let most = match s.style {
+        Style::Brief => MOST_SHOWN_BRIEFLY,
+        Style::Text => MOST_SHOWN,
+        Style::Json => usize::MAX,
+    };
+    let same = |a: &Diag, b: &Diag| s.style == Style::Brief && (a.code, &a.msg, &a.notes) == (b.code, &b.msg, &b.notes);
+    let repeats: Vec<bool> = diags.iter().enumerate().map(|(i, d)| diags[..i].iter().any(|e| same(e, d))).collect();
+    let mut blocks = s.errors + s.warnings;
+    for (i, d) in diags.iter().enumerate() {
         if d.is_error() {
             s.errors += 1;
             s.first_error.get_or_insert(d.code);
@@ -76,10 +111,28 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
         } else {
             s.warnings += 1;
         }
-        if shown {
-            out += &if s.json { d.json(sources) } else { d.render(sources, s.color) };
-            out.push('\n');
+        s.fixable += !d.fix.is_empty() as usize;
+        if repeats[i] {
+            continue;
         }
+        if blocks >= most {
+            s.hidden += 1;
+            continue;
+        }
+        blocks += 1;
+        match s.style {
+            Style::Json => out += &d.json(sources),
+            Style::Text => out += &d.render(sources, s.color),
+            Style::Brief => {
+                out += &d.brief(sources);
+                let others: Vec<String> = diags[i + 1..].iter().filter(|e| (d.code, &d.msg, &d.notes) == (e.code, &e.msg, &e.notes)).filter_map(|e| sources.loc(e.span.lo)).map(|l| format!("{}:{}", l.line, l.col)).collect();
+                if !others.is_empty() {
+                    out += &format!("  also at {}\n", others.join(", "));
+                }
+                continue;
+            }
+        }
+        out.push('\n');
     }
     write(&out);
     s.shown += &out;
@@ -88,7 +141,7 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
 
 pub fn style() -> u64 {
     let s = state();
-    s.json as u64 | (s.color as u64) << 1
+    s.style as u64 | (s.color as u64) << 2
 }
 
 pub fn shown() -> Shown {
@@ -108,17 +161,22 @@ fn count(n: usize, what: &str) -> String {
 pub fn summarize() {
     let s = state();
     let total = s.errors + s.warnings;
-    if s.json || total == 0 {
+    if s.style == Style::Json || total == 0 {
         return;
     }
-    let hidden = if total > MOST_SHOWN { format!("... and {} more\n\n", total - MOST_SHOWN) } else { String::new() };
+    let hidden = match s.hidden {
+        0 => String::new(),
+        n if s.style == Style::Brief => format!("... and {n} more\n"),
+        n => format!("... and {n} more\n\n"),
+    };
     let counts = match (s.errors, s.warnings) {
         (0, w) => count(w, "warning"),
         (e, 0) => count(e, "error"),
         (e, w) => format!("{}, {}", count(e, "error"), count(w, "warning")),
     };
+    let fixes = if s.fixable == 0 || s.style == Style::Text { String::new() } else { format!("; `dream fix` repairs {}", s.fixable) };
     let more = s.first_error.map_or(String::new(), |code| format!("; `dream explain {code}` tells more"));
-    write(&format!("{hidden}{counts}{more}\n"));
+    write(&format!("{hidden}{counts}{fixes}{more}\n"));
 }
 
 pub fn found_internal_error() -> bool {

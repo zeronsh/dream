@@ -1,3 +1,52 @@
+error[E0203]: `read` takes 2 arguments (file, into), found 1
+   --> tests/fail/macro_uses_a_service.dream:1:34
+    |
+  1 | comptime fn size() -> usize { Fs.read("/etc/hosts").len }
+    |                                  ^^^^
+   --> std/os.dream:202:8
+    |
+202 |     fn read(file: File, mut into: [u8]) -> usize
+    |        ---- defined here
+
+error[E0300]: `read` needs the service `Fs`, which is not available here
+ --> tests/fail/macro_uses_a_service.dream:1:34
+  |
+1 | comptime fn size() -> usize { Fs.read("/etc/hosts").len }
+  |             ----                 ^^^^
+  |             |
+  |             add `needs Fs` to this function, or `provide Fs = ..` before the call
+  = try: comptime fn size() -> usize needs Fs { Fs.read("/etc/hosts").len }
+
+error[E0112]: `usize` has no field or method `len`
+ --> tests/fail/macro_uses_a_service.dream:1:53
+  |
+1 | comptime fn size() -> usize { Fs.read("/etc/hosts").len }
+  |                                                     ^^^
+
+error[E0300]: `println` needs the service `Out`, which is not available here
+ --> tests/fail/macro_uses_a_service.dream:4:9
+  |
+3 | macro shout(input: Tokens) -> Code {
+  |       ----- add `needs Out` to this function, or `provide Out = ..` before the call
+4 |     Out.println("expanding")
+  |         ^^^^^^^
+  = try:
+        macro shout(input: Tokens) -> Code
+            needs Out
+        {
+
+error[E0300]: `now` needs the service `Clock`, which is not available here
+ --> tests/fail/macro_uses_a_service.dream:9:19
+  |
+8 | macro time(input: Tokens) -> Code {
+  |       ---- add `needs Clock` to this function, or `provide Clock = ..` before the call
+9 |     let t = Clock.now()
+  |                   ^^^
+  = try:
+        macro time(input: Tokens) -> Code
+            needs Clock
+        {
+
 error[E0310]: `shout!` stopped: macros are pure: the service `Out` is not available
   --> tests/fail/macro_uses_a_service.dream:16:13
    |
@@ -25,4 +74,4 @@ error[E0310]: `file!` stopped: macros are pure: the service `Fs` is not availabl
 18 |     let z = file! {}
    |             ^^^^^^^^
 
-3 errors; `dream explain E0310` tells more
+8 errors; `dream explain E0203` tells more

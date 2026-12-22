@@ -19,8 +19,14 @@ pub fn replace_with(program: &Path, args: &[OsString]) -> String {
 }
 
 pub fn start_over(with: &str) -> String {
+    start_over_as(with, "1")
+}
+
+pub fn start_over_as(name: &str, value: &str) -> String {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
     let program = std::env::current_exe().unwrap_or_default();
-    let error = Command::new(&program).args(std::env::args_os().skip(1)).env(with, "1").exec();
+    let error = Command::new(&program).args(std::env::args_os().skip(1)).env(name, value).exec();
     format!("cannot run {}: {error}", program.display())
 }
 

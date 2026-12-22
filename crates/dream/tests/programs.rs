@@ -77,7 +77,7 @@ fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
     input.write_all(stdin.as_bytes()).unwrap();
     input.rewind().unwrap();
     let mut command = Command::new(program);
-    command.args(args).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1");
+    command.args(args).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text");
     let output = loop {
         match command.output() {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),

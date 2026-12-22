@@ -659,14 +659,15 @@ impl Parser<'_> {
                 base = p.expr()?;
                 return Ok(None);
             }
+            let shorthand = if p.at(KwMove) && p.nth(1).kind == Ident { p.mode() } else { Mode::Read };
             let name = p.member_name()?;
-            if p.eat(Colon) {
+            if shorthand == Mode::Read && p.eat(Colon) {
                 let mode = p.mode();
                 return Ok(Some(FieldInit { name, mode, value: p.expr()? }));
             }
             let segs = p.ast.segs.extend([PathSeg { name, args: List::EMPTY }]);
             let value = p.ast.exprs.push(Expr { kind: ExprKind::Path(Path { segs, span: name.span }), span: name.span });
-            Ok(Some(FieldInit { name, mode: Mode::Read, value }))
+            Ok(Some(FieldInit { name, mode: shorthand, value }))
         }, |p, f| p.inits.extend(f))?;
         let fields = self.ast.field_inits.commit(&mut self.inits, from);
         Ok(self.mk(ExprKind::Struct { path, fields, base }, s))

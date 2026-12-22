@@ -214,7 +214,7 @@ fn renamed_names_are_reported_like_the_compiler_does() {
         let (parent, name) = file.rsplit_once('/').unwrap();
         let changed = format!("{parent}/renamed_{i}_{name}");
         std::fs::write(dir.join(&changed), renamed(&std::fs::read_to_string(repository().join(file)).unwrap(), &mut r)).unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", &changed]).current_dir(&dir).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--diagnostics=text", &changed]).current_dir(&dir).output().unwrap();
         let text = String::from_utf8_lossy(&o.stderr).into_owned() + &String::from_utf8_lossy(&o.stdout);
         let mut wanted: Vec<String> = text.lines().filter_map(|l| l.strip_prefix("error[")).filter(|l| NAMING.iter().any(|c| l.starts_with(c))).map(|l| l.replacen("]: ", " ", 1)).collect();
         let mut got = unresolved(&dir, &changed);

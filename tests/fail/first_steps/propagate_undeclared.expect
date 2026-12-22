@@ -5,5 +5,9 @@ error[E0301]: this can fail with `Bad`, which the function does not declare
    |    ---- add `fails Bad` to this function
 10 |     check(4)?
    |     ^^^^^^^^^
+   = try:
+         fn work()
+             fails Bad
+         {
 
 1 error; `dream explain E0301` tells more

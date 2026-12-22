@@ -12,6 +12,10 @@ fn main() -> ExitCode {
         if cfg!(panic = "unwind") && dream_base::crash::note(info) {
             return;
         }
+        if diagnostics::release() {
+            diagnostics::summarize();
+            std::process::exit(EXIT_FAILURE.into());
+        }
         diagnostics::failure(&format!("internal compiler error: {info}\n\nthis is a bug in the compiler, not in your program"));
         std::process::exit(EXIT_INTERNAL.into());
     }));
@@ -23,12 +27,12 @@ fn main() -> ExitCode {
         }
         Ok(cli::Request::Explain(code)) => return explain::run(code.as_deref()),
         Err(message) => {
-            diagnostics::configure(false, cli::Color::Auto);
+            diagnostics::configure(None, cli::Color::Auto);
             diagnostics::failure(&format!("{message}\n\n`dream help` shows how to use it"));
             return ExitCode::from(EXIT_USAGE);
         }
     };
-    diagnostics::configure(options.json, options.color);
+    diagnostics::configure(options.diagnostics, options.color);
     if let Some(jobs) = options.jobs {
         dream_base::par::set_threads(jobs);
     }

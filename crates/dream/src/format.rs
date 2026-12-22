@@ -96,7 +96,7 @@ fn only_lines(id: FileId, file: &SourceFile, (first, last): (usize, usize)) -> R
     Ok(Formatted { text: dream_fmt::apply(&file.text, &edits), problems: dream_parse::parse_file(id, file).1 })
 }
 
-fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     let target = path.canonicalize().map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     let partial = target.with_extension(format!("dream-{}", std::process::id()));
     let permissions = std::fs::metadata(&target).map(|m| m.permissions());

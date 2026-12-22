@@ -1,5 +1,6 @@
 use crate::backend;
 use crate::cli::Options;
+use crate::damage::Damage;
 use crate::driver::{Built, Proofs, keep_ledger, lower_options, prove_options, verify, without_owners};
 use crate::modules::Stamp;
 use crate::outline::{Change, Edited};
@@ -30,7 +31,8 @@ impl Shown<'_> {
         self.waiting.last().unwrap().iter().any(Diag::is_error)
     }
     fn report(&mut self) {
-        self.waiting.drain(..).for_each(|w| _ = diagnostics::report(&w, &self.real));
+        self.waiting.drain(..).for_each(|w| _ = diagnostics::hold(w, &self.real));
+        diagnostics::release();
     }
 }
 
@@ -109,7 +111,7 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
     let old = SourceMap { files: state.loaded.sources.files.clone(), moves: vec![] };
     let Some((rewritten, edits)) = timings.phase("parse", || take_in(state, edited)) else { return Ok(None) };
     timings.work(rewritten.len(), "bodies");
-    let State { loaded, checked, module, code, pieces, found, borrows, proofs, lowered, .. } = state;
+    let State { loaded, checked, module, code, pieces, found, borrows, proofs, lowered, first_file, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     let real = SourceMap { files: sources.files.clone(), moves: vec![] };
     let mut shown = Shown { sources, real, waiting: vec![] };
@@ -117,49 +119,58 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
     shown.add(parsed);
     shown.add(expanded);
 
-    let Some((changed, diags)) = timings.phase("check", || checked.recheck(asts, sources, &rewritten)) else { return Ok(None) };
+    let Some((mut changed, diags)) = timings.phase("check", || checked.recheck(asts, sources, &rewritten)) else { return Ok(None) };
     timings.work(changed.len(), "bodies");
     let headers: Vec<DefId> = rewritten.iter().filter(|r| r.header).map(|r| r.def).collect();
     replace(in_types, &changed, diags);
     let settled = without_owners(in_types).into_iter().map(|d| d.settled(sources)).collect();
     shown.waiting.push(dream_sema::arrange(settled, &shown.real));
-    let mut failed = shown.waiting.last().unwrap().iter().any(Diag::is_error);
     let program = checked.program_mut();
-    if !failed {
-        let (again, diags) = timings.phase("borrow", || borrows.redo(program, &changed));
-        timings.work(again.len(), "bodies");
-        replace(borrowed, &again, diags);
-        failed = shown.add(&without_owners(borrowed));
+    let mut damage = Damage::default();
+    damage.add(in_types.iter().map(|f| &f.1), &asts[*first_file..], sources);
+    if !damage.is_empty() {
+        let users: Vec<DefId> = program.defs.ids().skip(program.changeable.first.0 as usize).collect();
+        changed.extend(damage.leave_out(program, users.into_iter()));
+        changed.sort_unstable();
+        changed.dedup();
+    }
+    let (again, diags) = timings.phase("borrow", || borrows.redo(program, &changed));
+    timings.work(again.len(), "bodies");
+    replace(borrowed, &again, diags);
+    shown.add(&without_owners(borrowed));
+    if borrowed.iter().any(|f| f.1.is_error()) {
+        damage.add(borrowed.iter().map(|f| &f.1), &asts[*first_file..], sources);
+        let owners: Vec<DefId> = borrowed.iter().map(|f| f.0).collect();
+        changed.extend(damage.leave_out(program, owners.into_iter()));
+        changed.sort_unstable();
+        changed.dedup();
     }
     let mut stale: FxHashSet<DefId> = changed.iter().copied().collect();
-    if !failed {
-        let options = prove_options(o, program.changeable.first.0 as usize);
-        let Some(redone) = timings.phase("prove", || proofs.redo(program, &changed, options, Some(&Proofs(store)))) else { return Ok(None) };
-        timings.work(redone.stats.checks as usize, "checks");
-        let mut again: Vec<DefId> = changed.clone();
-        let mut diags = vec![];
-        for (d, proof) in redone.proofs {
-            again.push(d);
-            diags.extend(proof.diags.into_iter().map(|x| (d, x)));
-            assumptions.retain(|a| a.owner != d);
-            assumptions.extend(proof.assumptions);
-            if let (Some(new), Some(old)) = (proof.law, program.laws.get(&d))
-                && (new.proven != old.proven || new.shapes != old.shapes)
-            {
-                return Ok(None);
-            }
-            let body = program.bodies[d].as_mut().expect("what is proven has a body");
-            if body.facts != proof.facts {
-                body.facts = proof.facts;
-                stale.insert(d);
-            }
+    let options = prove_options(o, program.changeable.first.0 as usize);
+    let Some(redone) = timings.phase("prove", || proofs.redo(program, &changed, options, Some(&Proofs(store)))) else { return Ok(None) };
+    timings.work(redone.stats.checks as usize, "checks");
+    let mut again: Vec<DefId> = changed.clone();
+    let mut diags = vec![];
+    for (d, proof) in redone.proofs {
+        again.push(d);
+        diags.extend(proof.diags.into_iter().map(|x| (d, x)));
+        assumptions.retain(|a| a.owner != d);
+        assumptions.extend(proof.assumptions);
+        if let (Some(new), Some(old)) = (proof.law, program.laws.get(&d))
+            && (new.proven != old.proven || new.shapes != old.shapes)
+        {
+            return Ok(None);
         }
-        again.sort_unstable();
-        replace(proven, &again, diags);
-        failed = shown.add(&without_owners(proven));
-        failed = failed || shown.add(&keep_ledger(ledger, program, assumptions, o)?);
+        let Some(body) = program.bodies[d].as_mut() else { continue };
+        if body.facts != proof.facts {
+            body.facts = proof.facts;
+            stale.insert(d);
+        }
     }
-    if failed {
+    again.sort_unstable();
+    replace(proven, &again, diags);
+    let failed = shown.add(&without_owners(proven)) || !damage.is_empty();
+    if failed || shown.add(&keep_ledger(ledger, program, assumptions, o)?) {
         shown.report();
         return Ok(Some(Built::Nothing));
     }

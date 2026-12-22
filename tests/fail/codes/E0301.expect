@@ -5,5 +5,9 @@ error[E0301]: this can fail with `Empty`, which the function does not declare
   |    ----- add `fails Empty` to this function
 4 |     if xs.len == 0 { fail Empty }
   |                      ^^^^^^^^^^
+  = try:
+        fn first(xs: [u32]) -> u32
+            fails Empty
+        {
 
 1 error; `dream explain E0301` tells more
