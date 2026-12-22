@@ -400,6 +400,16 @@ fn rejects_impls_that_do_not_fit() {
 }
 
 #[test]
+fn rejects_wrong_ranges_and_ambiguous_cases() {
+    reject(&[
+        ("fn f(xs: [i64]) -> [i64] { let r: Range<i32> = 1..3\n xs[r] }", &[("E0200", 2, "`usize`")]),
+        ("fn f(xs: [i64]) -> [i64] { let r = 'a'..'b'\n xs[r] }", &[("E0200", 2, "`usize`")]),
+        ("fn f(xs: [i64]) -> [i64] { let r = 1..3\n let n: i64 = r.start\n xs[r] }", &[("E0200", 3, "`usize`")]),
+    ]);
+    accept(&["fn f(xs: [i64]) -> [i64] { let r = 1..3\n xs[r] }"]);
+}
+
+#[test]
 fn rejects_missing_cases() {
     reject(&[
         ("enum E { A\n B\n C }\nfn f(e: E) -> i32 { match e { A => 1 } }", &[("E0250", 4, "`B`")]),

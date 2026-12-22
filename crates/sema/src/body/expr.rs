@@ -884,6 +884,11 @@ impl<'a> Fcx<'a> {
                 self.diags.push(Diag::error("E0200", ispan, "bind this range to a variable before slicing with it"));
                 return self.push(ExprKind::Error, view, span);
             }
+            let TyKind::Adt(_, ends) = ti.kind() else { unreachable!() };
+            if !self.s.infer.unify(ends[0], Ty::USIZE) {
+                self.diags.push(Diag::error("E0200", ispan, format!("the ends of a slice must be `usize`, found `{}`", self.show(ti))));
+                return self.push(ExprKind::Error, view, span);
+            }
             let kind = self.body.exprs[ix].kind;
             let l = &self.cx.lang;
             let (start, end) = if self.is_lang(ti, l.range_from) {
