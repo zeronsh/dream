@@ -1,0 +1,1122 @@
+use super::select::Sel;
+use super::*;
+use dream_ast::ExprKind as E;
+use dream_base::List;
+
+pub struct DeferredOp {
+    pub at: ExprId,
+    pub op: ast::BinOp,
+    pub l: ExprId,
+    pub r: ExprId,
+}
+
+fn overflow(op: ast::BinOp) -> (BinOp, Overflow) {
+    use ast::BinOp as B;
+    match op {
+        B::Add => (BinOp::Add, Overflow::Trap),
+        B::Sub => (BinOp::Sub, Overflow::Trap),
+        B::Mul => (BinOp::Mul, Overflow::Trap),
+        B::Div => (BinOp::Div, Overflow::Trap),
+        B::Rem => (BinOp::Rem, Overflow::Trap),
+        B::WAdd => (BinOp::Add, Overflow::Wrap),
+        B::WSub => (BinOp::Sub, Overflow::Wrap),
+        B::WMul => (BinOp::Mul, Overflow::Wrap),
+        B::SAdd => (BinOp::Add, Overflow::Saturate),
+        B::SSub => (BinOp::Sub, Overflow::Saturate),
+        B::Shl => (BinOp::Shl, Overflow::Trap),
+        B::Shr => (BinOp::Shr, Overflow::Trap),
+        B::WShl => (BinOp::Shl, Overflow::Wrap),
+        B::WShr => (BinOp::Shr, Overflow::Wrap),
+        B::BitAnd => (BinOp::And, Overflow::Wrap),
+        B::BitOr => (BinOp::Or, Overflow::Wrap),
+        B::BitXor => (BinOp::Xor, Overflow::Wrap),
+        B::Eq => (BinOp::Eq, Overflow::Wrap),
+        B::Ne => (BinOp::Ne, Overflow::Wrap),
+        B::Lt => (BinOp::Lt, Overflow::Wrap),
+        B::Le => (BinOp::Le, Overflow::Wrap),
+        B::Gt => (BinOp::Gt, Overflow::Wrap),
+        B::Ge => (BinOp::Ge, Overflow::Wrap),
+        B::And | B::Or | B::Implies => unreachable!(),
+    }
+}
+fn is_shift(op: BinOp) -> bool {
+    matches!(op, BinOp::Shl | BinOp::Shr)
+}
+fn is_bitwise(op: BinOp) -> bool {
+    matches!(op, BinOp::And | BinOp::Or | BinOp::Xor)
+}
+
+impl<'a> Fcx<'a> {
+    pub fn expr(&mut self, e: ast::ExprId, want: Ty) -> ExprId {
+        let r = self.fallible(e, want);
+        if let ExprKind::Call { fails, .. } = self.body.exprs[r].kind
+            && fails != self.no_fails
+        {
+            self.unhandled(r, fails);
+            self.body.exprs[r].kind = ExprKind::Error;
+        }
+        r
+    }
+
+    pub fn fallible(&mut self, e: ast::ExprId, want: Ty) -> ExprId {
+        let ast::Expr { kind, span } = self.ast.exprs[e];
+        match kind {
+            E::Error => self.error(span),
+            E::Int { value, suffix } => self.int(value as i128, suffix, want, span),
+            E::Float { bits, suffix } => {
+                let ty = match suffix {
+                    sym::F32 => Ty::F32,
+                    sym::F64 => Ty::F64,
+                    _ if want.0 == Ty::F64.0 || want.0 == Ty::F32.0 => want,
+                    _ => self.s.infer.fresh(Kind::Float, span),
+                };
+                self.push(ExprKind::Float(bits), ty, span)
+            }
+            E::Bool(b) => self.push(ExprKind::Bool(b), Ty::BOOL, span),
+            E::Char(c) => self.push(ExprKind::Char(c), Ty::CHAR, span),
+            E::Byte(b) => self.push(ExprKind::Int(b as i128), Ty::U8, span),
+            E::Str(s) => {
+                let v = self.push(ExprKind::Str(s), Ty::STR, span);
+                v
+            }
+            E::ByteStr(s) => self.push(ExprKind::Bytes(s), Ty::slice(Ty::U8), span),
+            E::Interp(parts) => self.interp(parts, false, want, span),
+            E::Path(p) => self.path(p, want),
+            E::Unary(op, x) => self.unary(op, x, want, span),
+            E::Binary(op, l, r) => self.binary(op, l, r, want, span),
+            E::Assign { op, place, value } => self.assign(op, place, value, span),
+            E::Cast(x, t) => self.cast(x, t, span),
+            E::Is(..) => {
+                let mark = self.undo.len();
+                let r = self.cond(e);
+                self.unbind(mark);
+                r
+            }
+            E::Field(b, name) => self.field_expr(e, b, name, want),
+            E::Index(b, i) => self.index(b, i, span),
+            E::Call { callee, args } => self.call_expr(e, callee, args, want),
+            E::Method { recv, name, targs, args } => self.method_call(e, recv, name, targs, args, want),
+            E::Range { lo, hi, inclusive } => self.range(lo, hi, inclusive, want, span),
+            E::Struct { path, fields, base } => self.struct_lit(path, fields, base, want, span),
+            E::Tuple(es) => {
+                let hints: Tys = match self.hint_kind(want) {
+                    Some(TyKind::Tuple(ts)) if ts.len() == es.len() => ts,
+                    _ => &[],
+                };
+                let mut ids = self.take_ids();
+                let mut tys = self.take_tys();
+                for (i, x) in self.ast.expr_lists[es].iter().enumerate() {
+                    let v = match hints.get(i) {
+                        Some(h) => self.expr_to(*x, *h),
+                        None => self.expr(*x, NO),
+                    };
+                    ids.push(v);
+                    tys.push(self.body.exprs[v].ty);
+                }
+                let l = self.body.expr_lists.extend(ids.iter().copied());
+                let t = Ty::tuple(&tys);
+                self.give_ids(ids);
+                self.give_tys(tys);
+                self.push(ExprKind::Tuple(l), t, span)
+            }
+            E::Array(es) => self.array(es, want, span),
+            E::Repeat(v, n) => self.repeat(v, n, want, span),
+            E::Paren(x) => self.fallible(x, want),
+            E::Move(x) => {
+                let v = self.expr(x, want);
+                if !self.is_place(v) {
+                    self.diags.push(Diag::warning("W0205", span, "`move` has no effect on a temporary value"));
+                }
+                v
+            }
+            E::Block { stmts, tail } => self.block(e, stmts, tail, want, span),
+            E::If { cond, then, els } => self.if_expr(cond, then, els, want, span),
+            E::Match { scrut, mode, arms } => self.match_expr(scrut, mode, arms, want, span),
+            E::Loop { label, body } => {
+                let id = self.begin_loop(label, want, true);
+                let b = self.discard(body);
+                let l = self.loops.pop().unwrap();
+                let ty = if !l.breaks {
+                    Ty::NEVER
+                } else if l.value == NO {
+                    Ty::UNIT
+                } else {
+                    l.value
+                };
+                self.push(ExprKind::Loop { id, body: b }, ty, span)
+            }
+            E::While { label, cond, specs, body } => {
+                let mark = self.undo.len();
+                let c = self.cond(cond);
+                let id = self.begin_loop(label, Ty::UNIT, false);
+                let (invariants, decreases) = self.loop_specs(specs);
+                let b = self.discard(body);
+                self.loops.pop();
+                self.unbind(mark);
+                self.push(ExprKind::While { id, cond: c, invariants, decreases, body: b }, Ty::UNIT, span)
+            }
+            E::For { label, pat, iter, mode, specs, body } => self.for_loop(label, pat, iter, mode, specs, body, span),
+            E::Break { label, value } => self.break_expr(label, value, span),
+            E::Continue { label } => match self.find_loop(label, span, "continue") {
+                Some(i) => {
+                    let id = self.loops[i].id;
+                    self.push(ExprKind::Continue { id }, Ty::NEVER, span)
+                }
+                None => self.push(ExprKind::Error, Ty::NEVER, span),
+            },
+            E::Return(x) => self.return_expr(x, span),
+            E::Fail(x) => self.fail(x, span),
+            E::Yield(x) => {
+                let item = self.frames.last().unwrap().item;
+                if item == NO {
+                    let msg = if self.frames.len() > 1 { "`yield` cannot be used inside a callback" } else { "`yield` is only allowed in a function returning `Iter<T>`" };
+                    self.diags.push(Diag::error("E0239", span, msg));
+                    self.expr(x, NO);
+                    return self.push(ExprKind::Error, Ty::UNIT, span);
+                }
+                let v = self.expr_to(x, item);
+                self.push(ExprKind::Yield(v), Ty::UNIT, span)
+            }
+            E::Propagate(x) => self.propagate_expr(x, want, span),
+            E::ToResult(x) => {
+                let v = self.fallible(x, NO);
+                let Some(set) = self.fails_of(v) else {
+                    if self.shallow_ty(v) != Ty::ERROR {
+                        self.diags.push(Diag::error("E0304", span, "`try` needs a call that can fail"));
+                    }
+                    return self.error(span);
+                };
+                let errors = self.error_types(set);
+                let err = if let [one] = errors { *one } else { set };
+                let ty = self.cx.lang_adt(self.cx.lang.result, "Result", &[self.body.exprs[v].ty, err], span, &mut self.diags);
+                self.push(ExprKind::ToResult(v), ty, span)
+            }
+            E::Catch { value, arms } => self.catch(value, arms, want, span),
+            E::Else { value, block } => self.else_expr(value, block, want, span),
+            E::Closure { .. } => {
+                let expected = match self.hint_kind(want) {
+                    Some(TyKind::Fn(f)) => Some(f),
+                    _ => None,
+                };
+                self.closure(e, expected)
+            }
+            E::Comptime(x) => {
+                let v = self.expr(x, want);
+                let t = self.body.exprs[v].ty;
+                self.push(ExprKind::Comptime(v), t, span)
+            }
+            E::Quote(_) => {
+                let t = self.cx.lang_adt(self.cx.lang.code, "Code", &[], span, &mut self.diags);
+                self.push(ExprKind::Error, t, span)
+            }
+            E::MacroCall { path, .. } => {
+                self.diags.push(Diag::error("E0102", path.span, format!("there is no macro `{}` in scope", self.ast.path_string(path))));
+                self.error(span)
+            }
+            E::Quant { forall, var, range, body } => {
+                if !self.spec {
+                    self.diags.push(Diag::error("E0305", span, "`forall` and `exists` can only be used in contracts"));
+                }
+                let E::Range { lo, hi, inclusive } = self.ast.exprs[range].kind else {
+                    self.diags.push(Diag::error("E0200", self.ast.exprs[range].span, "expected a range `a..b`"));
+                    return self.error(span);
+                };
+                let (lo, hi, t) = self.range_ends(lo, hi, NO, span);
+                if lo.is_none() || hi.is_none() || inclusive {
+                    self.diags.push(Diag::error("E0200", self.ast.exprs[range].span, "a quantifier needs a range `a..b` with both ends"));
+                    return self.error(span);
+                }
+                let mark = self.undo.len();
+                let l = self.local(var.sym, t, false, LocalKind::Quant, var.span);
+                self.bind(var.sym, l);
+                let b = self.cond(body);
+                self.unbind(mark);
+                self.push(ExprKind::Quant { forall, var: l, lo, hi, body: b }, Ty::BOOL, span)
+            }
+        }
+    }
+
+    pub fn hint_kind(&self, want: Ty) -> Option<TyKind> {
+        (want != NO).then(|| self.s.infer.shallow(want).kind())
+    }
+
+    fn int(&mut self, value: i128, suffix: Symbol, want: Ty, span: Span) -> ExprId {
+        let ty = if suffix != sym::EMPTY {
+            crate::types::primitive(suffix).unwrap_or(Ty::ERROR)
+        } else if want != NO && want.is_numeric() {
+            want
+        } else {
+            self.s.infer.fresh(Kind::Int, span)
+        };
+        self.push(ExprKind::Int(value), ty, span)
+    }
+
+    pub fn cond(&mut self, e: ast::ExprId) -> ExprId {
+        let ast::Expr { kind, span } = self.ast.exprs[e];
+        match kind {
+            E::Paren(x) => self.cond(x),
+            E::Is(x, p) => {
+                let v = self.expr(x, NO);
+                let t = self.shallow_ty(v);
+                let by = if self.is_place(v) { pat::By::Borrow } else { pat::By::Value };
+                let p = self.pattern(p, t, by);
+                self.push(ExprKind::Is(v, p), Ty::BOOL, span)
+            }
+            E::Binary(op @ (ast::BinOp::And | ast::BinOp::Implies), l, r) => {
+                let a = self.cond(l);
+                let mark = self.undo.len();
+                let b = self.cond(r);
+                if op == ast::BinOp::Implies {
+                    self.unbind(mark);
+                }
+                let op = if op == ast::BinOp::And { LogicOp::And } else { LogicOp::Implies };
+                self.push(ExprKind::Logic(op, a, b), Ty::BOOL, span)
+            }
+            _ => self.expr_to(e, Ty::BOOL),
+        }
+    }
+
+    fn unary(&mut self, op: ast::UnOp, x: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        if op == ast::UnOp::Neg {
+            match self.ast.exprs[x].kind {
+                E::Int { value, suffix } => return self.int(-(value as i128), suffix, want, span),
+                E::Float { bits, .. } => {
+                    let v = self.expr(x, want);
+                    self.body.exprs[v].kind = ExprKind::Float((-f64::from_bits(bits)).to_bits());
+                    self.body.exprs[v].span = span;
+                    return v;
+                }
+                _ => {}
+            }
+        }
+        let hint = if op == ast::UnOp::Not { Ty::BOOL } else { want };
+        let v = self.expr(x, hint);
+        let mut t = self.shallow_ty(v);
+        if matches!(t.kind(), TyKind::Infer(_)) {
+            self.settle();
+            t = self.shallow_ty(v);
+        }
+        if t == Ty::ERROR || t == Ty::NEVER {
+            return v;
+        }
+        let k = self.s.infer.kind(t);
+        let numeric = t.is_numeric() || matches!(k, Some(Kind::Int | Kind::Float));
+        let integer = t.is_int() || k == Some(Kind::Int);
+        let (op, ov) = match op {
+            ast::UnOp::Neg if numeric => {
+                if let TyKind::Int(i) = t.kind()
+                    && !i.signed()
+                {
+                    self.diags.push(Diag::error("E0207", span, format!("an unsigned `{}` cannot be negated", self.show(t))).note("use `0 -% x` for the wrapping negation"));
+                    return self.error(span);
+                }
+                (UnOp::Neg, Overflow::Trap)
+            }
+            ast::UnOp::Neg => {
+                let tr = self.cx.lang.neg;
+                if tr.is_some()
+                    && let Some(r) = self.operator_call(tr, vec![v], span)
+                {
+                    return r;
+                }
+                self.diags.push(Diag::error("E0207", span, format!("`-` cannot be applied to `{}`", self.show(t))));
+                return self.error(span);
+            }
+            ast::UnOp::Not if t == Ty::BOOL || matches!(k, Some(Kind::Any)) && self.s.infer.unify(t, Ty::BOOL) => (UnOp::Not, Overflow::Wrap),
+            ast::UnOp::BitNot if integer => (UnOp::BitNot, Overflow::Wrap),
+            ast::UnOp::Not => {
+                let d = Diag::error("E0207", span, format!("`!` needs a `bool`, found `{}`", self.show(t)));
+                self.diags.push(if integer { d.note("use `~` to invert bits") } else { d });
+                return self.error(span);
+            }
+            ast::UnOp::BitNot => {
+                self.diags.push(Diag::error("E0207", span, format!("`~` needs an integer, found `{}`", self.show(t))));
+                return self.error(span);
+            }
+        };
+        self.push(ExprKind::Unary(op, ov, v), t, span)
+    }
+
+    fn binary(&mut self, op: ast::BinOp, l: ast::ExprId, r: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        use ast::BinOp as B;
+        if op.is_logic() {
+            let mark = self.undo.len();
+            let (a, b) = if op == B::Or {
+                let a = self.expr_to(l, Ty::BOOL);
+                (a, self.cond(r))
+            } else {
+                let a = self.cond(l);
+                (a, self.cond(r))
+            };
+            self.unbind(mark);
+            let op = match op {
+                B::And => LogicOp::And,
+                B::Or => LogicOp::Or,
+                _ => LogicOp::Implies,
+            };
+            return self.push(ExprKind::Logic(op, a, b), Ty::BOOL, span);
+        }
+        let hint = if op.is_compare() || want == NO || !want.is_numeric() { NO } else { want };
+        let a = self.expr(l, hint);
+        let mut ta = self.shallow_ty(a);
+        if self.s.infer.kind(ta) == Some(Kind::Any) {
+            self.settle();
+            ta = self.shallow_ty(a);
+        }
+        if op.is_compare() {
+            if let Some(view) = self.as_view(a, ta) {
+                let tv = self.body.exprs[view].ty;
+                let b = self.expr_to(r, tv);
+                return self.operator(op, view, b, span);
+            }
+            let hint = if matches!(ta.kind(), TyKind::Infer(_)) { NO } else { ta };
+            let b = self.expr(r, hint);
+            let tb = self.shallow_ty(b);
+            if matches!(ta.kind(), TyKind::Slice(_) | TyKind::Str)
+                && let Some(b) = self.as_view(b, tb)
+            {
+                return self.operator(op, a, b, span);
+            }
+            return self.operator(op, a, b, span);
+        }
+        let (bop, _) = overflow(op);
+        let hint = if ta.is_numeric() && !is_shift(bop) { ta } else { NO };
+        let b = self.expr(r, hint);
+        self.operator(op, a, b, span)
+    }
+    fn scalar_view(&self, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Str => true,
+            TyKind::Slice(x) => self.is_scalar(self.s.infer.shallow(x)),
+            _ => false,
+        }
+    }
+    fn is_scalar(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char) || matches!(self.s.infer.kind(t), Some(Kind::Int | Kind::Float))
+    }
+
+    pub fn operator(&mut self, op: ast::BinOp, a: ExprId, b: ExprId, span: Span) -> ExprId {
+        let (ta, tb) = (self.shallow_ty(a), self.shallow_ty(b));
+        if ta == Ty::NEVER || tb == Ty::NEVER {
+            let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Expr(a), span: self.body.exprs[a].span }, Stmt { kind: StmtKind::Expr(b), span: self.body.exprs[b].span }]);
+            return self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::NEVER, span);
+        }
+        if ta == Ty::ERROR || tb == Ty::ERROR {
+            let t = if op.is_compare() { Ty::BOOL } else { Ty::ERROR };
+            return self.push(ExprKind::Error, t, span);
+        }
+        let (bop, ov) = overflow(op);
+        let (ka, kb) = (self.s.infer.kind(ta), self.s.infer.kind(tb));
+        let scalar_a = self.is_scalar(ta);
+        let scalar_b = self.is_scalar(tb);
+        if is_shift(bop) {
+            let int = |t: Ty, k| t.is_int() || k == Some(Kind::Int);
+            if int(ta, ka) && int(tb, kb) {
+                return self.push(ExprKind::Binary(bop, ov, a, b), ta, span);
+            }
+            if ka != Some(Kind::Any) && kb != Some(Kind::Any) {
+                return self.bad_operands(op, ta, tb, span);
+            }
+        }
+        if ka == Some(Kind::Any) || kb == Some(Kind::Any) {
+            if !op.is_compare() && (scalar_a || scalar_b) || ka == kb || op.is_compare() {
+                if !self.s.infer.unify(ta, tb) {
+                    return self.bad_operands(op, ta, tb, span);
+                }
+                if !self.is_scalar(self.shallow_ty(a)) {
+                    let t = if op.is_compare() { Ty::BOOL } else { ta };
+                    let at = self.push(ExprKind::Binary(bop, ov, a, b), t, span);
+                    self.deferred.push(DeferredOp { at, op, l: a, r: b });
+                    return at;
+                }
+            } else {
+                self.diags.push(Diag::error("E0201", span, format!("the type of this operand of `{}` must be known here", op.as_str())).note("add a type annotation where the value is introduced"));
+                return self.error(span);
+            }
+        }
+        if scalar_a && scalar_b {
+            if !self.s.infer.unify(ta, tb) {
+                return self.bad_operands(op, ta, tb, span);
+            }
+            let t = self.shallow_ty(a);
+            let k = self.s.infer.kind(t);
+            let numeric = t.is_numeric() || k.is_some();
+            let ok = if op.is_compare() {
+                true
+            } else if is_bitwise(bop) {
+                t.is_int() || t == Ty::BOOL || k == Some(Kind::Int)
+            } else if ov != Overflow::Trap {
+                t.is_int() || k == Some(Kind::Int)
+            } else {
+                numeric
+            };
+            if !ok {
+                return self.bad_operands(op, ta, tb, span);
+            }
+            return self.push(ExprKind::Binary(bop, ov, a, b), if op.is_compare() { Ty::BOOL } else { t }, span);
+        }
+        if op.is_compare() {
+            if self.scalar_view(ta) && self.scalar_view(tb) {
+                if !self.s.infer.unify(ta, tb) {
+                    return self.bad_operands(op, ta, tb, span);
+                }
+                return self.push(ExprKind::Binary(bop, ov, a, b), Ty::BOOL, span);
+            }
+            return self.compare_call(op, a, b, span);
+        }
+        let l = &self.cx.lang;
+        let tr = match op {
+            ast::BinOp::Add => l.add,
+            ast::BinOp::Sub => l.sub,
+            ast::BinOp::Mul => l.mul,
+            ast::BinOp::Div => l.div,
+            ast::BinOp::Rem => l.rem,
+            _ => DefId::NONE,
+        };
+        if tr.is_some()
+            && let Some(r) = self.operator_call(tr, vec![a, b], span)
+        {
+            return r;
+        }
+        self.bad_operands(op, ta, tb, span)
+    }
+    fn bad_operands(&mut self, op: ast::BinOp, a: Ty, b: Ty, span: Span) -> ExprId {
+        let (a, b) = (self.zonk(a), self.zonk(b));
+        let s = op.as_str();
+        let d = if a.is_numeric() && b.is_numeric() && a != b {
+            Diag::error("E0207", span, format!("`{s}` needs operands of the same type, found `{}` and `{}`", self.show(a), self.show(b))).note("convert one side explicitly with `as`")
+        } else if op.is_compare() && a != b {
+            Diag::error("E0207", span, format!("cannot compare `{}` with `{}`", self.show(a), self.show(b)))
+        } else if op == ast::BinOp::Add && a == Ty::STR {
+            Diag::error("E0207", span, "`str` values cannot be added").note("use an interpolated string: `\"{a}{b}\"`")
+        } else {
+            Diag::error("E0207", span, format!("`{s}` cannot be applied to `{}` and `{}`", self.show(a), self.show(b)))
+        };
+        self.diags.push(d);
+        let t = if op.is_compare() { Ty::BOOL } else { Ty::ERROR };
+        self.push(ExprKind::Error, t, span)
+    }
+    pub fn operator_call(&mut self, tr: DefId, ids: Vec<ExprId>, span: Span) -> Option<ExprId> {
+        let (_, m) = *self.cx.p.traits[&tr].methods.first()?;
+        let t = self.shallow_ty(ids[0]);
+        let n = self.cx.p.traits[&tr].generics.params.len() - 1;
+        let args: Vec<Ty> = (0..n).map(|i| if i == 0 && ids.len() > 1 { self.shallow_ty(ids[1]) } else { self.s.infer.fresh(Kind::Any, span) }).collect();
+        if matches!(self.select(t, TraitRef { def: tr, args: intern_tys(&args) }), Sel::None) {
+            return None;
+        }
+        let target = self.trait_target(tr, m, t, Some(args), span);
+        let sig = &self.cx.p.fns[&target.def];
+        let mut inst = target.inst;
+        for _ in inst.len()..sig.generics.params.len() {
+            inst.push(self.s.infer.fresh(Kind::Any, span));
+        }
+        if sig.params.len() != ids.len() {
+            return None;
+        }
+        let ids: Vec<ExprId> = ids
+            .iter()
+            .zip(&sig.params)
+            .map(|(e, p)| {
+                let to = p.ty.subst(&inst);
+                let to = self.normalize(to);
+                self.coerce(*e, to)
+            })
+            .collect();
+        Some(self.finish_call(target.def, target.trait_, sig, inst, &ids, vec![], span, span))
+    }
+    fn compare_call(&mut self, op: ast::BinOp, a: ExprId, b: ExprId, span: Span) -> ExprId {
+        use ast::BinOp as B;
+        let (ta, tb) = (self.shallow_ty(a), self.shallow_ty(b));
+        let equality = matches!(op, B::Eq | B::Ne);
+        let l = &self.cx.lang;
+        let (tr, name) = if equality { (l.eq, "Eq") } else { (l.ord, "Ord") };
+        if !self.s.infer.unify(ta, tb) {
+            return self.bad_operands(op, ta, tb, span);
+        }
+        if tr.is_none() {
+            self.diags.push(Diag::error("E0199", span, format!("the standard library does not define `{name}`")));
+            return self.push(ExprKind::Error, Ty::BOOL, span);
+        }
+        let Some(call) = self.operator_call(tr, vec![a, b], span) else {
+            let t = self.zonk(ta);
+            let what = if equality { "compared with `==`" } else { "ordered" };
+            let d = Diag::error("E0240", span, format!("`{}` cannot be {what}: it does not implement `{name}`", self.show(t)));
+            self.diags.push(match t.kind() {
+                TyKind::Adt(d2, _) => d.note(format!("add `@derive({name})` to `{}`", self.cx.name(d2))),
+                TyKind::Param(_, p) => d.note(format!("add the bound `{p}: {name}`")),
+                _ => d,
+            });
+            return self.push(ExprKind::Error, Ty::BOOL, span);
+        };
+        if op == B::Eq {
+            return call;
+        }
+        if op == B::Ne {
+            return self.push(ExprKind::Unary(UnOp::Not, Overflow::Wrap, call), Ty::BOOL, span);
+        }
+        let ord = self.body.exprs[call].ty;
+        let (name, negate) = match op {
+            B::Lt => (sym::LESS, false),
+            B::Gt => (sym::GREATER, false),
+            B::Le => (sym::GREATER, true),
+            _ => (sym::LESS, true),
+        };
+        let Some(variant) = self.variant_named(ord, name) else {
+            return self.push(ExprKind::Error, Ty::BOOL, span);
+        };
+        let p = self.body.pats.push(Pat { kind: PatKind::Variant { variant, fields: List::EMPTY }, ty: ord, span });
+        let r = self.push(ExprKind::Is(call, p), Ty::BOOL, span);
+        if negate { self.push(ExprKind::Unary(UnOp::Not, Overflow::Wrap, r), Ty::BOOL, span) } else { r }
+    }
+
+    pub fn is_place(&self, e: ExprId) -> bool {
+        match self.body.exprs[e].kind {
+            ExprKind::Local(_) => true,
+            ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.body.exprs[b].ty.kind(), TyKind::Slice(_) | TyKind::Str),
+            ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr, b) => self.is_place(b),
+            ExprKind::Const(..) => true,
+            _ => false,
+        }
+    }
+
+    fn assign(&mut self, op: Option<ast::BinOp>, place: ast::ExprId, value: ast::ExprId, span: Span) -> ExprId {
+        if let E::Path(p) = self.ast.exprs[place].kind
+            && op.is_none()
+            && self.ast.single_ident(p).is_some_and(|i| i.sym == sym::UNDERSCORE)
+        {
+            let v = self.expr(value, NO);
+            return self.to_unit(v);
+        }
+        let p = self.expr(place, NO);
+        let t = self.shallow_ty(p);
+        if t != Ty::ERROR && !matches!(self.body.exprs[p].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. }) {
+            self.diags.push(Diag::error("E0208", self.span_of(p), "this expression cannot be assigned to"));
+        }
+        let Some(op) = op else {
+            let v = self.expr_to(value, t);
+            return self.push(ExprKind::Assign { place: p, value: v }, Ty::UNIT, span);
+        };
+        let (bop, ov) = overflow(op);
+        let hint = if t.is_numeric() && !is_shift(bop) { t } else { NO };
+        let v = self.expr(value, hint);
+        let tv = self.shallow_ty(v);
+        if t == Ty::ERROR || tv == Ty::ERROR {
+            return self.push(ExprKind::Error, Ty::UNIT, span);
+        }
+        if self.is_scalar(t) {
+            let int = |k: Ty, s: &Self| k.is_int() || s.s.infer.kind(k) == Some(Kind::Int);
+            let ok = if is_shift(bop) {
+                int(t, self) && int(tv, self)
+            } else {
+                self.s.infer.unify(t, tv) && if is_bitwise(bop) { int(t, self) || t == Ty::BOOL } else { (ov == Overflow::Trap || int(t, self)) && (t.is_numeric() || self.s.infer.kind(t).is_some()) }
+            };
+            if !ok {
+                self.bad_operands(op, t, tv, span);
+                return self.push(ExprKind::Error, Ty::UNIT, span);
+            }
+            return self.push(ExprKind::AssignOp { op: bop, ov, place: p, value: v }, Ty::UNIT, span);
+        }
+        let again = self.expr(place, NO);
+        let r = self.operator(op, again, v, span);
+        let r = self.coerce(r, t);
+        self.push(ExprKind::Assign { place: p, value: r }, Ty::UNIT, span)
+    }
+
+    fn cast(&mut self, x: ast::ExprId, t: ast::TyId, span: Span) -> ExprId {
+        let to = self.lower_ty(t);
+        let v = self.expr(x, NO);
+        self.settle();
+        let from = self.shallow_ty(v);
+        if from == Ty::ERROR || to == Ty::ERROR {
+            return self.push(ExprKind::Error, to, span);
+        }
+        if from == Ty::NEVER {
+            return self.coerce(v, to);
+        }
+        let kind = self.s.infer.kind(from);
+        if kind == Some(Kind::Any) && !self.s.infer.unify(from, to) {
+            return self.error(span);
+        }
+        if let ExprKind::Int(n) = self.body.exprs[v].kind
+            && kind == Some(Kind::Int)
+        {
+            let fits = match to.kind() {
+                TyKind::Int(i) => (crate::types::int_min(i)..=crate::types::int_max(i)).contains(&n),
+                TyKind::Float(_) => true,
+                _ => false,
+            };
+            if fits {
+                self.s.infer.unify(from, to);
+                self.body.exprs[v].span = span;
+                return v;
+            }
+        }
+        let numeric = |t: Ty| t.is_numeric();
+        let ok = match (from.kind(), to.kind()) {
+            (_, _) if kind.is_some() => numeric(to) || to == Ty::CHAR,
+            (TyKind::Bool | TyKind::Char, TyKind::Int(_)) => true,
+            (TyKind::Int(IntTy::U8 | IntTy::U32), TyKind::Char) => true,
+            (TyKind::Ptr(_), TyKind::Ptr(_)) => true,
+            (TyKind::Adt(d, _), TyKind::Int(_)) => {
+                let a = &self.cx.p.adts[&d];
+                a.is_enum && a.variants.iter().all(|v| v.fields.is_empty())
+            }
+            _ => numeric(from) && numeric(to) || from == to,
+        };
+        if !ok {
+            self.diags.push(Diag::error("E0209", span, format!("`{}` cannot be converted to `{}` with `as`", self.show(from), self.show(to))));
+            return self.push(ExprKind::Error, to, span);
+        }
+        self.push(ExprKind::Cast(v), to, span)
+    }
+
+    fn index(&mut self, b: ast::ExprId, i: ast::ExprId, span: Span) -> ExprId {
+        let mut base = self.expr(b, NO);
+        let mut t = self.shallow_ty(base);
+        if matches!(t.kind(), TyKind::Infer(_)) {
+            self.settle();
+            t = self.shallow_ty(base);
+        }
+        if t == Ty::ERROR {
+            self.expr(i, NO);
+            return self.error(span);
+        }
+        if let TyKind::Array(..) = t.kind() {
+        } else if let Some(v) = self.as_view(base, t) {
+            base = v;
+            t = self.body.exprs[base].ty;
+        }
+        let el = match t.kind() {
+            TyKind::Slice(x) | TyKind::Array(x, _) => x,
+            TyKind::Str => Ty::U8,
+            TyKind::Infer(_) => {
+                self.diags.push(Diag::error("E0201", self.span_of(base), "the type of this value must be known before it can be indexed"));
+                self.expr(i, NO);
+                return self.error(span);
+            }
+            _ => return self.index_call(base, t, i, span),
+        };
+        let ispan = self.ast.exprs[i].span;
+        let mut whole = i;
+        while let E::Paren(x) = self.ast.exprs[whole].kind {
+            whole = x;
+        }
+        let view = if t == Ty::STR { Ty::STR } else { Ty::slice(el) };
+        if let E::Range { lo, hi, inclusive } = self.ast.exprs[whole].kind {
+            let (lo, hi, _) = self.range_ends(lo, hi, Ty::USIZE, ispan);
+            return self.push(ExprKind::Slice { base, lo, hi, inclusive }, view, span);
+        }
+        let ix = self.expr(i, Ty::USIZE);
+        let ti = self.shallow_ty(ix);
+        if self.is_lang(ti, self.cx.lang.range) {
+            if !matches!(self.body.exprs[ix].kind, ExprKind::Local(_)) {
+                self.diags.push(Diag::error("E0200", ispan, "bind this range to a variable before slicing with it"));
+                return self.push(ExprKind::Error, view, span);
+            }
+            let kind = self.body.exprs[ix].kind;
+            let again = self.push(kind, ti, ispan);
+            let lo = self.push(ExprKind::Field(ix, 0), Ty::USIZE, ispan);
+            let hi = self.push(ExprKind::Field(again, 1), Ty::USIZE, ispan);
+            return self.push(ExprKind::Slice { base, lo, hi, inclusive: false }, view, span);
+        }
+        if ti.is_int() && ti != Ty::USIZE {
+            self.diags.push(Diag::error("E0200", ispan, format!("an index must be `usize`, found `{}`", self.show(ti))).note("convert it with `as usize`"));
+            return self.push(ExprKind::Error, el, span);
+        }
+        let ix = self.coerce(ix, Ty::USIZE);
+        self.push(ExprKind::Index(base, ix), el, span)
+    }
+    fn index_call(&mut self, base: ExprId, t: Ty, i: ast::ExprId, span: Span) -> ExprId {
+        let tr = self.cx.lang.index;
+        if tr.is_some() && !matches!(self.select_index(t), Sel::None) {
+            let target = self.trait_target(tr, self.cx.p.traits[&tr].methods[0].1, t, None, span);
+            let sig = &self.cx.p.fns[&target.def];
+            let to = sig.params[1].ty.subst(&target.inst);
+            let to = self.normalize(to);
+            let v = self.expr_to(i, to);
+            return self.finish_call(target.def, target.trait_, sig, target.inst, &[base, v], vec![], span, span);
+        }
+        self.expr(i, NO);
+        self.diags.push(Diag::error("E0207", span, format!("`{}` cannot be indexed", self.show(t))));
+        self.error(span)
+    }
+    fn select_index(&mut self, t: Ty) -> Sel {
+        let tr = self.cx.lang.index;
+        let args: Vec<Ty> = self.cx.p.traits[&tr].generics.params[1..].iter().map(|_| self.s.infer.fresh(Kind::Any, Span::NONE)).collect();
+        self.select(t, TraitRef { def: tr, args: intern_tys(&args) })
+    }
+
+    pub fn range_ends(&mut self, lo: ast::ExprId, hi: ast::ExprId, want: Ty, span: Span) -> (ExprId, ExprId, Ty) {
+        let one = |s: &mut Self, e: ast::ExprId, t: Ty| if e.is_some() { s.expr(e, t) } else { ExprId::NONE };
+        let a = one(self, lo, want);
+        let ta = if a.is_some() { self.shallow_ty(a) } else { want };
+        let b = one(self, hi, if ta != NO && ta.is_int() { ta } else { want });
+        let t = if want != NO {
+            want
+        } else if a.is_some() {
+            ta
+        } else if b.is_some() {
+            self.shallow_ty(b)
+        } else {
+            Ty::USIZE
+        };
+        let t2 = if t == Ty::ERROR && b.is_some() { self.shallow_ty(b) } else { t };
+        let a = if a.is_some() { self.coerce(a, t2) } else { a };
+        let b = if b.is_some() { self.coerce(b, t2) } else { b };
+        let t = self.s.infer.shallow(t2);
+        if !(t.is_int() || t == Ty::CHAR || t == Ty::ERROR || self.s.infer.kind(t) == Some(Kind::Int)) {
+            self.diags.push(Diag::error("E0200", span, format!("a range needs integers, found `{}`", self.show(t))));
+        }
+        (a, b, t)
+    }
+    fn range(&mut self, lo: ast::ExprId, hi: ast::ExprId, inclusive: bool, want: Ty, span: Span) -> ExprId {
+        let hint = match self.hint_kind(want) {
+            Some(TyKind::Adt(d, args)) if d == self.cx.lang.range && !args.is_empty() => args[0],
+            _ => NO,
+        };
+        let hint = if hint != NO && matches!(self.s.infer.kind(hint), Some(Kind::Any)) { NO } else { hint };
+        let (lo, hi, t) = self.range_ends(lo, hi, hint, span);
+        let ty = self.range_ty(t, span);
+        self.push(ExprKind::Range { lo, hi, inclusive }, ty, span)
+    }
+    pub fn range_ty(&mut self, t: Ty, span: Span) -> Ty {
+        let d = self.cx.lang.range;
+        let generic = d.is_some() && !self.cx.p.adts[&d].generics.params.is_empty();
+        self.cx.lang_adt(d, "Range", if generic { std::slice::from_ref(&t) } else { &[] }, span, &mut self.diags)
+    }
+
+    fn array(&mut self, es: List<ast::ExprId>, want: Ty, span: Span) -> ExprId {
+        let hint = self.hint_kind(want);
+        let vec = match hint {
+            Some(TyKind::Adt(d, args)) if d == self.cx.lang.vec => Some(args[0]),
+            _ => None,
+        };
+        let mut el = match hint {
+            Some(TyKind::Slice(x) | TyKind::Array(x, _)) => x,
+            _ => vec.unwrap_or(NO),
+        };
+        let mut ids = self.take_ids();
+        for x in &self.ast.expr_lists[es] {
+            let v = if el == NO {
+                let v = self.expr(*x, NO);
+                if self.shallow_ty(v) != Ty::NEVER {
+                    el = self.shallow_ty(v);
+                }
+                v
+            } else {
+                self.expr_to(*x, el)
+            };
+            ids.push(v);
+        }
+        if el == NO {
+            el = self.s.infer.fresh(Kind::Any, span);
+        }
+        let n = ids.len() as u64;
+        let l = self.body.expr_lists.extend(ids.iter().copied());
+        self.give_ids(ids);
+        if vec.is_some() {
+            if n > 0 {
+                self.need_alloc(span, "a `Vec` with elements");
+            }
+            let ty = Ty::adt(self.cx.lang.vec, &[el]);
+            return self.push(ExprKind::VecLit(l), ty, span);
+        }
+        self.push(ExprKind::Array(l), Ty::array(el, n), span)
+    }
+    fn repeat(&mut self, v: ast::ExprId, n: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        let hint = self.hint_kind(want);
+        if let Some(TyKind::Adt(d, args)) = hint
+            && d == self.cx.lang.vec
+        {
+            let v = self.expr_to(v, args[0]);
+            let n = self.expr_to(n, Ty::USIZE);
+            self.need_alloc(span, "a `Vec` with elements");
+            let ty = Ty::adt(d, args);
+            return self.push(ExprKind::VecRepeat(v, n), ty, span);
+        }
+        let el = match hint {
+            Some(TyKind::Slice(x) | TyKind::Array(x, _)) => x,
+            _ => NO,
+        };
+        let v = if el == NO { self.expr(v, NO) } else { self.expr_to(v, el) };
+        let env = self.env();
+        let count = self.cx.const_arg(self.ast, env, n, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
+        let el = self.body.exprs[v].ty;
+        if !self.is_copy(el) && count.as_const() != Some(1) && self.s.infer.kind(el).is_none() && !el.has(flags::ERROR) {
+            self.diags.push(Diag::error("E0242", span, format!("`[value; n]` copies its value, but `{}` is not copyable", self.show(el))));
+        }
+        self.push(ExprKind::Repeat(v, count), Ty::new(TyKind::Array(el, count)), span)
+    }
+    pub fn need_alloc(&mut self, span: Span, what: &str) {
+        let a = self.cx.lang.alloc;
+        if a.is_none() {
+            return;
+        }
+        let s = Ty::new(TyKind::Service(a, &[]));
+        let before = self.diags.len();
+        self.use_service(s, span, None);
+        if self.diags.len() > before {
+            let d = &mut self.diags[before];
+            d.msg = format!("{what} allocates, which needs the service `Alloc`");
+        }
+    }
+
+    pub fn is_interp(&self, e: ast::ExprId) -> bool {
+        match self.ast.exprs[e].kind {
+            E::Interp(_) => true,
+            E::Paren(x) => self.is_interp(x),
+            _ => false,
+        }
+    }
+    pub fn scratch_interp(&mut self, e: ast::ExprId, to: Ty) -> ExprId {
+        match self.ast.exprs[e].kind {
+            E::Interp(parts) => {
+                let span = self.ast.exprs[e].span;
+                let v = self.interp(parts, true, NO, span);
+                self.coerce(v, to)
+            }
+            E::Paren(x) => self.scratch_interp(x, to),
+            _ => unreachable!(),
+        }
+    }
+    fn interp(&mut self, parts: List<ast::InterpPart>, scratch: bool, want: Ty, span: Span) -> ExprId {
+        let mut out = vec![];
+        for p in &self.ast.interp[parts] {
+            out.push(match *p {
+                ast::InterpPart::Lit(s) => InterpPart::Lit(s),
+                ast::InterpPart::Expr { value, spec } => {
+                    let v = if self.is_interp(value) { self.scratch_interp(value, NO) } else { self.expr(value, NO) };
+                    InterpPart::Expr { value: v, spec, method: Callee::Trait { method: DefId::NONE, self_ty: self.body.exprs[v].ty, args: &[] } }
+                }
+            });
+        }
+        let parts = self.body.interp.extend(out);
+        let owned = want != NO && self.is_lang(self.s.infer.shallow(want), self.cx.lang.string);
+        if !scratch {
+            self.need_alloc(span, "an interpolated string that is kept");
+        }
+        let ty = if owned && !scratch { Ty::adt(self.cx.lang.string, &[]) } else { Ty::STR };
+        let e = self.push(ExprKind::Interp { parts, scratch }, ty, span);
+        self.interps.push(e);
+        e
+    }
+
+    fn struct_lit(&mut self, path: ast::Path, fields: List<ast::FieldInit>, base: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        let Some((ty, variant)) = self.struct_target(path, want) else {
+            for f in &self.ast.field_inits[fields] {
+                self.expr(f.value, NO);
+            }
+            return self.error(span);
+        };
+        let Some((d, _)) = ty.as_adt() else {
+            self.diags.push(Diag::error("E0202", path.span, format!("`{}` is not a struct", self.show(ty))));
+            return self.error(span);
+        };
+        let v = &self.cx.p.adts[&d].variants[variant as usize];
+        if want != NO && ty.has(flags::INFER) {
+            let snap = self.s.infer.snapshot();
+            if self.s.infer.unify(ty, want) { self.s.infer.commit(snap) } else { self.s.infer.rollback(snap) }
+        }
+        let TyKind::Adt(_, inst) = ty.kind() else { unreachable!() };
+        let mut out: Vec<FieldInit> = vec![];
+        let mut seen = vec![false; v.fields.len()];
+        for f in &self.ast.field_inits[fields] {
+            let Some(i) = v.fields.iter().position(|x| x.name == f.name.sym) else {
+                let mut c = Closest::new(f.name.sym);
+                v.fields.iter().for_each(|x| c.offer(x.name));
+                self.diags.push(did_you_mean(Diag::error("E0112", f.name.span, format!("`{}` has no field `{}`", v.name, f.name.sym)), c.get()));
+                self.expr(f.value, NO);
+                continue;
+            };
+            if std::mem::replace(&mut seen[i], true) {
+                self.diags.push(Diag::error("E0202", f.name.span, format!("field `{}` is given twice", f.name.sym)));
+            }
+            let ft = v.fields[i].ty.subst(inst);
+            let mut mode = crate::types::mode(f.mode);
+            let value = if let TyKind::MutRef(x) = ft.kind() {
+                if mode != Mode::Mut {
+                    self.diags.push(Diag::error("E0205", self.ast.exprs[f.value].span, format!("field `{0}` borrows exclusively: write `{0}: mut ..`", f.name.sym)));
+                }
+                self.expr_to(f.value, x)
+            } else {
+                if mode == Mode::Mut {
+                    self.diags.push(Diag::error("E0205", self.ast.exprs[f.value].span, format!("field `{}` holds a value, not a borrow: remove the `mut`", f.name.sym)));
+                }
+                mode = Mode::Move;
+                self.expr_to(f.value, ft)
+            };
+            out.push(FieldInit { field: i as u32, mode, value });
+        }
+        self.check_struct_access(d, path.span);
+        let base = if base.is_some() { self.expr_to(base, ty) } else { ExprId::NONE };
+        if base.is_none() {
+            let mut missing = vec![];
+            for (i, f) in v.fields.iter().enumerate().filter(|(i, _)| !seen[*i]) {
+                match f.default {
+                    Some(t) => {
+                        let value = self.default_arg(t, inst, f.ty, span);
+                        out.push(FieldInit { field: i as u32, mode: Mode::Move, value });
+                    }
+                    None => missing.push(format!("`{}`", f.name)),
+                }
+            }
+            if !missing.is_empty() {
+                let plural = if missing.len() == 1 { "" } else { "s" };
+                self.diags.push(Diag::error("E0202", path.span, format!("missing field{plural} {} of `{}`", missing.join(", "), v.name)));
+            }
+        }
+        let fields = self.body.field_inits.extend(out);
+        self.push(ExprKind::Adt { variant, fields, base }, ty, span)
+    }
+    fn check_struct_access(&mut self, d: DefId, span: Span) {
+        let def = &self.cx.p.defs[d];
+        if !def.is_pub && self.cx.package_of(d) != self.cx.package_of(self.owner) {
+            self.diags.push(Diag::error("E0103", span, format!("`{}` is private to its package", def.name)));
+        }
+    }
+    fn struct_target(&mut self, path: ast::Path, want: Ty) -> Option<(Ty, u32)> {
+        let segs = &self.ast.segs[path.segs];
+        let last = segs[segs.len() - 1];
+        if segs.len() == 1 {
+            let w = if want == NO { want } else { self.s.infer.shallow(want) };
+            if want != NO
+                && let Some(v) = self.variant_named(w, last.name.sym)
+            {
+                return Some((w, v));
+            }
+            let n = self.cx.lookup(self.scope, last.name.sym, TY | VARIANT);
+            if n.ty.is_none() && n.variant.0.is_some() {
+                return Some((self.adt_instance(n.variant.0, want), n.variant.1));
+            }
+            if n.ty.is_none() && last.name.sym != sym::SELF_TYPE && self.cx.param_index(self.env(), last.name.sym).is_none() {
+                self.unknown_value(last.name);
+                return None;
+            }
+        } else {
+            let head = ast::Path { segs: path.segs.sub(0, segs.len() - 1), span: path.span };
+            let env = self.env();
+            if matches!(self.cx.type_path(self.ast, env, head, &mut vec![]), crate::types::TypeRes::Def(_) | crate::types::TypeRes::Ty(_)) {
+                let t = self.path_type(head);
+                if t == Ty::ERROR {
+                    return None;
+                }
+                return match self.variant_named(t, last.name.sym) {
+                    Some(v) => Some((t, v)),
+                    None => {
+                        self.no_member(t, last.name, true);
+                        None
+                    }
+                };
+            }
+        }
+        let t = self.path_type(path);
+        if t == Ty::ERROR {
+            return None;
+        }
+        if t.as_adt().is_some_and(|(d, _)| self.cx.p.adts.get(&d).is_some_and(|a| a.is_enum)) {
+            self.diags.push(Diag::error("E0202", path.span, format!("`{}` is an enum; name one of its variants", self.show(t))));
+            return None;
+        }
+        Some((t, 0))
+    }
+
+    fn propagate_expr(&mut self, x: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        let _ = want;
+        let v = self.fallible(x, NO);
+        if let Some(set) = self.fails_of(v) {
+            return self.propagate(v, set, span);
+        }
+        self.settle();
+        let t = self.shallow_ty(v);
+        if t == Ty::ERROR {
+            return v;
+        }
+        if self.in_defer {
+            self.diags.push(Diag::error("E0302", span, "`?` cannot leave a `defer`"));
+        }
+        if self.is_lang(t, self.cx.lang.option) {
+            let TyKind::Adt(_, args) = t.kind() else { unreachable!() };
+            let ret = self.frames.last().unwrap().ret;
+            let r = self.s.infer.shallow(ret);
+            if matches!(r.kind(), TyKind::Infer(_)) {
+                let inner = self.s.infer.fresh(Kind::Any, span);
+                self.s.infer.unify(r, Ty::adt(self.cx.lang.option, &[inner]));
+            } else if !self.is_lang(r, self.cx.lang.option) {
+                self.diags.push(Diag::error("E0304", span, "`?` on an `Option` returns `None`, but this function does not return an `Option`").note("handle the missing value with `else { .. }`"));
+                return self.push(ExprKind::Error, args[0], span);
+            }
+            return self.push(ExprKind::PropagateOption(v), args[0], span);
+        }
+        if self.is_lang(t, self.cx.lang.result) {
+            let TyKind::Adt(_, args) = t.kind() else { unreachable!() };
+            let e = self.zonk(args[1]);
+            let errors = match e.kind() {
+                TyKind::ErrorSet(ts) => ts,
+                _ => intern_tys(&[e]),
+            };
+            let mut map = ErrorMap::Same;
+            for x in errors {
+                match self.raise(*x, span) {
+                    Some(m @ ErrorMap::From { .. }) => map = m,
+                    Some(_) => {}
+                    None => return self.push(ExprKind::Error, args[0], span),
+                }
+            }
+            return self.push(ExprKind::PropagateResult { value: v, map }, args[0], span);
+        }
+        self.diags.push(Diag::error("E0304", span, format!("`?` needs a call that can fail, an `Option` or a `Result`, found `{}`", self.show(t))));
+        self.error(span)
+    }
+
+    fn catch(&mut self, value: ast::ExprId, arms: List<ast::Arm>, want: Ty, span: Span) -> ExprId {
+        let v = self.fallible(value, want);
+        let t = self.shallow_ty(v);
+        if let Some(set) = self.fails_of(v) {
+            let (arms, ty) = self.arms(arms, set, pat::By::Value, want, Some(v));
+            self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span, ty: set });
+            return self.push(ExprKind::Catch { value: v, arms }, ty, span);
+        }
+        if self.is_lang(t, self.cx.lang.result) {
+            let TyKind::Adt(_, args) = t.kind() else { unreachable!() };
+            let value = self.push(ExprKind::Error, args[0], span);
+            let (arms, ty) = self.arms(arms, args[1], pat::By::Value, want, Some(value));
+            self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span, ty: args[1] });
+            return self.push(ExprKind::CatchResult { value: v, arms }, ty, span);
+        }
+        if t != Ty::ERROR {
+            self.diags.push(Diag::error("E0304", self.span_of(v), "`catch` needs a call that can fail or a `Result`"));
+        }
+        self.error(span)
+    }
+    fn else_expr(&mut self, value: ast::ExprId, block: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        let v = self.fallible(value, NO);
+        let mut t = self.shallow_ty(v);
+        if self.fails_of(v).is_some() {
+            let b = self.expr_to_or_diverge(block, t);
+            return self.push(ExprKind::ElseFail { value: v, block: b }, t, span);
+        }
+        if matches!(t.kind(), TyKind::Infer(_)) {
+            self.settle();
+            t = self.shallow_ty(v);
+        }
+        let l = &self.cx.lang;
+        let is_option = self.is_lang(t, l.option);
+        if is_option || self.is_lang(t, l.result) {
+            let TyKind::Adt(_, args) = t.kind() else { unreachable!() };
+            if want != NO && matches!(self.s.infer.shallow(args[0]).kind(), TyKind::Infer(_)) {
+                self.s.infer.unify(args[0], want);
+            }
+            let b = self.expr_to_or_diverge(block, args[0]);
+            let k = if is_option { ExprKind::ElseOption { value: v, block: b } } else { ExprKind::ElseResult { value: v, block: b } };
+            return self.push(k, args[0], span);
+        }
+        self.expr(block, NO);
+        if t != Ty::ERROR {
+            self.diags.push(Diag::error("E0304", self.span_of(v), format!("`else` needs a call that can fail, an `Option` or a `Result`, found `{}`", self.show(t))));
+        }
+        self.error(span)
+    }
+    fn expr_to_or_diverge(&mut self, e: ast::ExprId, t: Ty) -> ExprId {
+        if self.s.infer.shallow(t) == Ty::UNIT { self.discard(e) } else { self.expr_to(e, t) }
+    }
+}

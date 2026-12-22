@@ -1,0 +1,760 @@
+use crate::cx::*;
+use crate::infer::{Infer, Kind};
+use crate::types::*;
+use dream_ast as ast;
+use dream_ast::{Ast, ExprKind, ItemKind, TyKind as A, token::TokenKind};
+use dream_base::{Diag, FxHashMap, List, Span, Symbol, sym};
+use dream_thir::*;
+
+enum Head {
+    None,
+    Adt(Adt),
+    Trait(Trait),
+    Service(Service),
+    Impl(Impl, bool),
+    Const(Ty),
+    Law(FnSig),
+    Fn(FnSig, Option<OpaqueIter>),
+}
+
+impl Cx<'_> {
+    pub fn build_headers(&mut self, diags: &mut Vec<Diag>) {
+        self.pass(diags, |k| matches!(k, DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::Service | DefKind::Impl), false);
+        self.index_impls(diags);
+        self.pass(diags, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
+        self.pass(diags, |k| k == DefKind::Fn, true);
+        self.index_members(diags);
+        self.validate(diags);
+    }
+
+    fn pass(&mut self, diags: &mut Vec<Diag>, want: impl Fn(DefKind) -> bool, thunks: bool) {
+        let ids: Vec<DefId> = self.p.defs.iter_enumerated().filter(|(d, x)| want(x.kind) && self.src[*d].thunk.is_some() == thunks).map(|(d, _)| d).collect();
+        let this = &*self;
+        let out = dream_base::par::par_map(ids.len(), 64, |i| {
+            let mut ds = vec![];
+            (this.header(ids[i], &mut ds), ds)
+        });
+        for (d, (h, ds)) in ids.into_iter().zip(out) {
+            diags.extend(ds);
+            match h {
+                Head::None => {}
+                Head::Adt(a) => drop(self.p.adts.insert(d, a)),
+                Head::Trait(t) => drop(self.p.traits.insert(d, t)),
+                Head::Service(s) => drop(self.p.services.insert(d, s)),
+                Head::Impl(i, root) => {
+                    if let (true, ImplOf::Service(s, _)) = (root, i.of)
+                        && let Some(s) = self.p.services.get_mut(&s)
+                    {
+                        s.root_handler = Some(d);
+                    }
+                    self.p.impls.insert(d, i);
+                }
+                Head::Const(t) => drop(self.p.consts.insert(d, t)),
+                Head::Law(s) => {
+                    self.p.laws.insert(d, Law { proven: false, shapes: vec![] });
+                    self.p.fns.insert(d, s);
+                }
+                Head::Fn(s, o) => {
+                    if let Some(o) = o {
+                        self.p.opaque.insert(d, o);
+                    }
+                    self.p.fns.insert(d, s);
+                }
+            }
+        }
+    }
+
+    fn header(&self, d: DefId, diags: &mut Vec<Diag>) -> Head {
+        let a = self.ast(d);
+        let it = self.item(d);
+        let src = self.src[d];
+        if src.thunk.is_some() {
+            return self.thunk_header(d, diags);
+        }
+        match it.kind {
+            ItemKind::Struct { generics, fields, linear, tuple } => {
+                let g = self.generics(a, src.scope, None, generics, None, &[], diags);
+                let v = Variant { name: it.name.sym, fields: self.fields(a, src, &g, fields, diags), tuple };
+                Head::Adt(Adt { generics: g, linear, is_enum: false, variants: vec![v] })
+            }
+            ItemKind::Enum { generics, variants } => {
+                let g = self.generics(a, src.scope, None, generics, None, &[], diags);
+                let mut seen: FxHashMap<Symbol, Span> = FxHashMap::default();
+                let vs = a.variants[variants]
+                    .iter()
+                    .map(|v| {
+                        if let Some(old) = seen.insert(v.name.sym, v.name.span) {
+                            diags.push(Diag::error("E0100", v.name.span, format!("variant `{}` is defined twice", v.name.sym)).label(old, "first defined here"));
+                        }
+                        Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
+                    })
+                    .collect();
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, variants: vs })
+            }
+            ItemKind::Trait { generics, supers, items } => {
+                let me = Ty::param(0, sym::SELF_TYPE);
+                let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type }], parent_count: 0, bounds: vec![] };
+                let mut g = self.generics(a, src.scope, Some(&base), generics, Some(me), &[], diags);
+                g.parent_count = 0;
+                let own: Vec<Ty> = g.params.iter().enumerate().skip(1).map(|(i, p)| Ty::param(i as u32, p.name)).collect();
+                g.bounds.insert(0, Bound { ty: me, trait_: TraitRef { def: d, args: intern_tys(&own) } });
+                let mut bounds = vec![];
+                let env = TyEnv { scope: src.scope, generics: &g, self_ty: Some(me) };
+                self.lower_bounds(a, env, me, supers, &mut Sink { diags, infer: None }, &mut bounds);
+                let (mut methods, mut assoc) = (vec![], vec![]);
+                for i in &a.item_lists[items] {
+                    let m = &a.items[*i];
+                    match m.kind {
+                        ItemKind::Fn(_) => methods.push((m.name.sym, self.item_defs[src.ast as usize][i])),
+                        ItemKind::TypeAlias { .. } => assoc.push(m.name.sym),
+                        ItemKind::Error => {}
+                        _ => diags.push(Diag::error("E0225", m.span, "only functions and associated types can appear in a trait")),
+                    }
+                }
+                Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, assoc })
+            }
+            ItemKind::Service { generics, items } => {
+                let g = self.generics(a, src.scope, None, generics, None, &[], diags);
+                let mut methods = vec![];
+                for i in &a.item_lists[items] {
+                    let m = &a.items[*i];
+                    match m.kind {
+                        ItemKind::Fn(_) => methods.push((m.name.sym, self.item_defs[src.ast as usize][i])),
+                        ItemKind::Error => {}
+                        _ => diags.push(Diag::error("E0225", m.span, "only functions can appear in a service")),
+                    }
+                }
+                Head::Service(Service { generics: g, methods, root_handler: None })
+            }
+            ItemKind::Impl { generics, of, ty, items } => self.impl_header(d, a, src, it, generics, of, ty, items, diags),
+            ItemKind::Const { ty, value } => {
+                let (g, self_ty) = self.container(d);
+                let env = TyEnv { scope: src.scope, generics: g.unwrap_or(&EMPTY), self_ty };
+                if value.is_none() {
+                    diags.push(Diag::error("E0226", it.span, format!("constant `{}` has no value", it.name.sym)));
+                }
+                if ty.is_none() {
+                    diags.push(Diag::error("E0226", it.name.span, format!("constant `{}` needs a type", it.name.sym)).note(format!("write `const {}: usize = ..`", it.name.sym)));
+                    return Head::Const(Ty::ERROR);
+                }
+                Head::Const(self.lower_ty(a, env, ty, &mut Sink { diags, infer: None }))
+            }
+            ItemKind::Law { params, .. } => {
+                let env = TyEnv { scope: src.scope, generics: &EMPTY, self_ty: None };
+                let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None }).collect();
+                Head::Law(FnSig { params: ps, flavor: FnFlavor::Ghost, ..plain_sig() })
+            }
+            ItemKind::Test { .. } => Head::Fn(plain_sig(), None),
+            ItemKind::Fn(f) => {
+                let (s, o) = self.fn_header(d, a, src, it, f, diags);
+                Head::Fn(s, o)
+            }
+            ItemKind::TypeAlias { ty, generics, .. } if ty.is_some() && !matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Impl | DefKind::Trait) => {
+                let args: Vec<Ty> = a.generic_params[generics.params].iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name.sym)).collect();
+                self.expand_alias(d, &args, it.name.span, diags, 0);
+                Head::None
+            }
+            _ => Head::None,
+        }
+    }
+
+    fn thunk_header(&self, d: DefId, diags: &mut Vec<Diag>) -> Head {
+        let src = self.src[d];
+        let owner = self.p.defs[d].parent;
+        let (g, self_ty) = match self.p.adts.get(&owner) {
+            Some(x) => (&x.generics, None),
+            None => (&self.p.fns[&owner].generics, self.container(owner).1),
+        };
+        let env = TyEnv { scope: src.scope, generics: g, self_ty };
+        let _ = diags;
+        let ret = self.lower_ty(self.ast(d), env, src.thunk_ty, &mut Sink { diags: &mut vec![], infer: None });
+        Head::Fn(FnSig { generics: g.clone(), ret, inline: InlineHint::Always, has_body: true, ..plain_sig() }, None)
+    }
+
+    pub fn container(&self, d: DefId) -> (Option<&Generics>, Option<Ty>) {
+        let parent = self.p.defs[d].parent;
+        match self.p.defs[parent].kind {
+            DefKind::Impl => {
+                let i = &self.p.impls[&parent];
+                (Some(&i.generics), Some(i.ty))
+            }
+            DefKind::Trait => (Some(&self.p.traits[&parent].generics), Some(Ty::param(0, sym::SELF_TYPE))),
+            DefKind::Service => (Some(&self.p.services[&parent].generics), None),
+            _ => (None, None),
+        }
+    }
+
+    fn generics(&self, a: &Ast, scope: ScopeId, parent: Option<&Generics>, g: ast::Generics, self_ty: Option<Ty>, errors: &[Symbol], diags: &mut Vec<Diag>) -> Generics {
+        let mut out = parent.cloned().unwrap_or_default();
+        out.parent_count = out.params.len() as u32;
+        let own = &a.generic_params[g.params];
+        if own.is_empty() && g.wheres.is_empty() {
+            return out;
+        }
+        for p in own {
+            if out.params.iter().any(|x| x.name == p.name.sym) {
+                diags.push(Diag::error("E0100", p.name.span, format!("generic parameter `{}` is declared twice", p.name.sym)));
+            }
+            let kind = if p.const_ty.is_some() {
+                let t = self.lower_ty(a, TyEnv { scope, generics: &EMPTY, self_ty: None }, p.const_ty, &mut Sink { diags, infer: None });
+                if !(t.is_int() || t == Ty::BOOL || t == Ty::CHAR || t == Ty::ERROR) {
+                    diags.push(Diag::error("E0227", a.tys[p.const_ty].span, "constant parameters must be integers, `bool` or `char`"));
+                }
+                GenericKind::Const(t)
+            } else if errors.contains(&p.name.sym) {
+                GenericKind::Errors
+            } else {
+                GenericKind::Type
+            };
+            out.params.push(GenericParam { name: p.name.sym, kind });
+        }
+        for (i, p) in own.iter().enumerate() {
+            let me = Ty::param(out.parent_count + i as u32, p.name.sym);
+            for b in &a.ty_lists[p.bounds] {
+                let env = TyEnv { scope, generics: &out, self_ty };
+                if let Some(trait_) = self.lower_bound(a, env, *b, &mut Sink { diags, infer: None }) {
+                    out.bounds.push(Bound { ty: me, trait_ });
+                }
+            }
+        }
+        for w in &a.wheres[g.wheres] {
+            let ty = self.lower_ty(a, TyEnv { scope, generics: &out, self_ty }, w.ty, &mut Sink { diags, infer: None });
+            for b in &a.ty_lists[w.bounds] {
+                let env = TyEnv { scope, generics: &out, self_ty };
+                if let Some(trait_) = self.lower_bound(a, env, *b, &mut Sink { diags, infer: None }) {
+                    out.bounds.push(Bound { ty, trait_ });
+                }
+            }
+        }
+        out
+    }
+
+    fn fields(&self, a: &Ast, src: Src, g: &Generics, l: List<ast::FieldDecl>, diags: &mut Vec<Diag>) -> Vec<Field> {
+        let env = TyEnv { scope: src.scope, generics: g, self_ty: None };
+        let fs = &a.fields[l];
+        let mut out: Vec<Field> = Vec::with_capacity(fs.len());
+        for f in fs {
+            if fs.len() < 32
+                && let Some(old) = out.iter().find(|o| o.name == f.name.sym)
+            {
+                diags.push(Diag::error("E0100", f.name.span, format!("field `{}` is declared twice", f.name.sym)).label(old.span, "first declared here"));
+            }
+            let mut ty = self.lower_ty(a, env, f.ty, &mut Sink { diags, infer: None });
+            if let TyKind::Fn(ft) = ty.kind()
+                && ft.kind != FnKind::Owned
+            {
+                diags.push(Diag::error("E0212", a.tys[f.ty].span, "a borrowed callback cannot be stored in a field").note("write `move fn(..)` for an owned callback"));
+                ty = Ty::ERROR;
+            }
+            let default = self.thunks.get(&(src.ast, f.default)).copied();
+            out.push(Field { name: f.name.sym, ty, default, span: f.name.span });
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn impl_header(&self, d: DefId, a: &Ast, src: Src, it: &ast::Item, generics: ast::Generics, of: ast::TyId, ty: ast::TyId, items: List<dream_ast::ItemId>, diags: &mut Vec<Diag>) -> Head {
+        let g = self.generics(a, src.scope, None, generics, None, &[], diags);
+        let env = TyEnv { scope: src.scope, generics: &g, self_ty: None };
+        let self_ty = self.lower_top_ty(a, env, ty, &mut Sink { diags, infer: None });
+        let env = TyEnv { self_ty: Some(self_ty), ..env };
+        let mut assoc = vec![];
+        for i in &a.item_lists[items] {
+            if let ItemKind::TypeAlias { ty, .. } = a.items[*i].kind
+                && ty.is_some()
+            {
+                assoc.push((a.items[*i].name.sym, self.lower_ty(a, env, ty, &mut Sink { diags, infer: None })));
+            }
+        }
+        let mut ok = self_ty != Ty::ERROR;
+        let mut target = ImplOf::Inherent;
+        if of.is_some() {
+            ok = false;
+            if let A::Path(p) = a.tys[of].kind {
+                match self.type_path(a, env, p, diags) {
+                    TypeRes::Def(t) if self.p.defs[t].kind == DefKind::Service => {
+                        if let TyKind::Service(s, args) = self.lower_service(a, env, of, &mut Sink { diags, infer: None }).kind() {
+                            target = ImplOf::Service(s, args);
+                            ok = self_ty != Ty::ERROR;
+                        }
+                    }
+                    TypeRes::Error => {}
+                    _ => {
+                        if let Some(t) = self.lower_bound(a, env, of, &mut Sink { diags, infer: None }) {
+                            target = ImplOf::Trait(t);
+                            ok = self_ty != Ty::ERROR;
+                        }
+                    }
+                }
+            } else {
+                diags.push(Diag::error("E0220", a.tys[of].span, "expected a trait or a service before `for`"));
+            }
+        }
+        let mut methods: FxHashMap<Symbol, DefId> = FxHashMap::default();
+        for i in &a.item_lists[items] {
+            let m = &a.items[*i];
+            match m.kind {
+                ItemKind::Fn(_) | ItemKind::Const { .. } => {
+                    let md = self.item_defs[src.ast as usize][i];
+                    if let Some(old) = methods.insert(m.name.sym, md) {
+                        diags.push(Diag::error("E0100", m.name.span, format!("`{}` is defined twice in this impl", m.name.sym)).label(def_span(self, old), "first defined here"));
+                    }
+                }
+                ItemKind::TypeAlias { .. } | ItemKind::Error => {}
+                _ => diags.push(Diag::error("E0225", m.span, "only functions, constants and associated types can appear in an impl")),
+            }
+        }
+        let used = |i: usize| self_ty.any(&mut |t| matches!(t.kind(), TyKind::Param(k, _) if k as usize == i));
+        for (i, p) in g.params.iter().enumerate() {
+            let in_target = match target {
+                ImplOf::Trait(t) => t.args,
+                ImplOf::Service(_, args) => args,
+                ImplOf::Inherent => &[],
+            };
+            let hit = used(i) || in_target.iter().any(|t| t.any(&mut |t| matches!(t.kind(), TyKind::Param(k, _) if k as usize == i)));
+            if ok && !hit {
+                diags.push(Diag::error("E0228", it.name.span, format!("generic parameter `{}` does not appear in the implemented type", p.name)));
+                ok = false;
+            }
+        }
+        let root = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::ROOT);
+        let _ = d;
+        if !ok {
+            target = ImplOf::Inherent;
+        }
+        Head::Impl(Impl { generics: g, of: target, ty: if ok { self_ty } else { Ty::ERROR }, methods, assoc }, root)
+    }
+
+    fn fn_header(&self, d: DefId, a: &Ast, src: Src, it: &ast::Item, f: ast::FnDecl, diags: &mut Vec<Diag>) -> (FnSig, Option<OpaqueIter>) {
+        let (parent, self_ty) = self.container(d);
+        let mut errors = vec![];
+        let mut note = |l: List<ast::TyId>| {
+            for t in &a.ty_lists[l] {
+                if let A::Path(p) = a.tys[*t].kind
+                    && let Some(i) = a.single_ident(p)
+                {
+                    errors.push(i.sym);
+                }
+            }
+        };
+        if !f.generics.params.is_empty() {
+            note(f.fails);
+            for p in &a.params[f.params] {
+                if p.ty.is_some()
+                    && let A::Fn { fails, .. } = a.tys[p.ty].kind
+                {
+                    note(fails);
+                }
+            }
+        }
+        let mut g = self.generics(a, src.scope, parent, f.generics, self_ty, &errors, diags);
+        let mut params: Vec<Param> = Vec::with_capacity(f.params.len());
+        let mut has_self = false;
+        let mut implicit = vec![];
+        for (i, p) in a.params[f.params].iter().enumerate() {
+            let env = TyEnv { scope: src.scope, generics: &g, self_ty };
+            let mut ty = if p.name.sym == sym::SELF_VALUE && p.ty.is_none() {
+                has_self = i == 0;
+                match self_ty {
+                    Some(t) if i == 0 => t,
+                    _ => {
+                        diags.push(Diag::error("E0229", p.name.span, if self_ty.is_some() { "`self` must be the first parameter" } else { "`self` is only allowed in functions inside a trait or an impl" }));
+                        Ty::ERROR
+                    }
+                }
+            } else {
+                self.lower_top_ty(a, env, p.ty, &mut Sink { diags, infer: None })
+            };
+            if params.len() < 32
+                && let Some(_) = params.iter().find(|q| q.name == p.name.sym && p.name.sym != sym::UNDERSCORE)
+            {
+                diags.push(Diag::error("E0100", p.name.span, format!("parameter `{}` is declared twice", p.name.sym)));
+            }
+            let by_bound = match ty.kind() {
+                TyKind::Fn(ft) => ft.kind != FnKind::Owned,
+                TyKind::Adt(x, _) => x == self.lang.iter && x.is_some(),
+                _ => false,
+            };
+            if by_bound {
+                let at = (g.params.len() + implicit.len()) as u32;
+                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ty) });
+                ty = Ty::param(at, p.name.sym);
+            }
+            params.push(Param { name: p.name.sym, mode: mode(p.mode), ty, default: self.thunks.get(&(src.ast, p.default)).copied() });
+        }
+        g.params.extend(implicit);
+        let env = TyEnv { scope: src.scope, generics: &g, self_ty };
+        let sink = &mut Sink { diags, infer: None };
+        let mut ret = if f.ret.is_some() { self.lower_top_ty(a, env, f.ret, sink) } else { Ty::UNIT };
+        let needs = self.lower_needs(a, env, f.needs, sink);
+        let fails = self.lower_fails(a, env, f.fails, sink);
+        let mut opaque = None;
+        let mut generator = None;
+        if let TyKind::Adt(x, args) = ret.kind()
+            && x == self.lang.iter
+            && x.is_some()
+        {
+            let ids: Vec<Ty> = g.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect();
+            ret = Ty::new(TyKind::Opaque(d, intern_tys(&ids)));
+            opaque = Some(OpaqueIter { item: args[0], hidden: None });
+            if a.tokens[f.body_tokens.range()].iter().any(|t| t.kind == TokenKind::KwYield) {
+                generator = Some(args[0]);
+            }
+        } else if let TyKind::Fn(ft) = ret.kind()
+            && ft.kind != FnKind::Owned
+        {
+            diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback"));
+            ret = Ty::ERROR;
+        }
+        let mut sig = FnSig {
+            generics: g,
+            flavor: match f.flavor {
+                ast::FnFlavor::Normal => FnFlavor::Normal,
+                ast::FnFlavor::Comptime => FnFlavor::Comptime,
+                ast::FnFlavor::Ghost => FnFlavor::Ghost,
+                ast::FnFlavor::Macro => FnFlavor::Macro,
+            },
+            params,
+            has_self,
+            ret,
+            generator,
+            needs,
+            fails,
+            has_body: f.body.is_some() || !f.body_tokens.is_empty(),
+            has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
+            ..plain_sig()
+        };
+        for at in &a.attrs[it.attrs] {
+            match at.name.sym {
+                sym::INLINE => sig.inline = InlineHint::Always,
+                sym::NOINLINE => sig.inline = InlineHint::Never,
+                sym::COLD => sig.cold = true,
+                sym::INTRINSIC => match a.expr_lists[at.args].first().map(|e| a.exprs[*e].kind) {
+                    Some(ExprKind::Str(s)) if Intrinsic::from_name(s).is_some() => sig.intrinsic = Intrinsic::from_name(s),
+                    _ => diags.push(Diag::error("E0230", at.span, "unknown intrinsic")),
+                },
+                _ => {}
+            }
+        }
+        let parent_kind = self.p.defs[self.p.defs[d].parent].kind;
+        if !sig.has_body && sig.intrinsic.is_none() && !matches!(parent_kind, DefKind::Trait | DefKind::Service) {
+            diags.push(Diag::error("E0231", it.name.span, format!("function `{}` has no body", it.name.sym)));
+        }
+        if has_self && parent_kind == DefKind::Service {
+            diags.push(Diag::error("E0229", it.name.span, "service methods take no `self`; the handler's methods do"));
+        }
+        (sig, opaque)
+    }
+
+    fn index_impls(&mut self, diags: &mut Vec<Diag>) {
+        let mut index = std::mem::take(&mut self.p.impl_index);
+        let mut by_trait = DefMap::default();
+        let mut by_service = DefMap::default();
+        for (d, i) in self.p.impls.iter() {
+            let target = match i.of {
+                ImplOf::Trait(t) => t.def,
+                ImplOf::Service(s, _) => s,
+                ImplOf::Inherent => continue,
+            };
+            let list = index.entry((target, head_key(i.ty).unwrap_or(0))).or_default();
+            list.push(*d);
+            let map: &mut DefMap<Vec<DefId>> = if matches!(i.of, ImplOf::Trait(_)) { &mut by_trait } else { &mut by_service };
+            map.or_default(target).push(*d);
+        }
+        self.p.impl_index = index;
+        self.p.impls_of_trait = by_trait;
+        self.p.impls_of_service = by_service;
+        for (_, impls) in self.p.impls_of_trait.iter().chain(self.p.impls_of_service.iter()) {
+            self.check_overlap(impls, diags);
+        }
+    }
+    fn check_overlap(&self, impls: &[DefId], diags: &mut Vec<Diag>) {
+        let mut groups: FxHashMap<u64, Vec<DefId>> = FxHashMap::default();
+        for d in impls {
+            groups.entry(head_key(self.p.impls[d].ty).unwrap_or(0)).or_default().push(*d);
+        }
+        let blanket = groups.remove(&0).unwrap_or_default();
+        let mut report = |x: DefId, y: DefId| {
+            if self.overlaps(x, y) {
+                let (first, second) = (x.min(y), x.max(y));
+                let what = match self.p.impls[&first].of {
+                    ImplOf::Trait(t) => self.name(t.def),
+                    ImplOf::Service(s, _) => self.name(s),
+                    ImplOf::Inherent => sym::EMPTY,
+                };
+                let d = Diag::error("E0232", self.impl_span(second), format!("`{what}` is implemented twice for `{}`", self.show(self.p.impls[&second].ty)));
+                diags.push(d.label(self.impl_span(first), "first implemented here"));
+            }
+        };
+        for g in groups.values().chain([&blanket]) {
+            for (i, x) in g.iter().enumerate() {
+                g[i + 1..].iter().for_each(|y| report(*x, *y));
+            }
+        }
+        for b in &blanket {
+            groups.values().flatten().for_each(|x| report(*b, *x));
+        }
+        diags.sort_by_key(|d| d.span);
+    }
+    fn overlaps(&self, x: DefId, y: DefId) -> bool {
+        let (a, b) = (&self.p.impls[&x], &self.p.impls[&y]);
+        let args = |i: &Impl| match i.of {
+            ImplOf::Trait(t) => t.args,
+            ImplOf::Service(_, a) => a,
+            ImplOf::Inherent => &[],
+        };
+        let mut inf = Infer::default();
+        let mut fresh = |i: &Impl| -> Vec<Ty> { i.generics.params.iter().map(|_| inf.fresh(Kind::Any, Span::NONE)).collect() };
+        let (ga, gb) = (fresh(a), fresh(b));
+        if !inf.unify(a.ty.subst(&ga), b.ty.subst(&gb)) || !args(a).iter().zip(args(b)).all(|(s, t)| inf.unify(s.subst(&ga), t.subst(&gb))) {
+            return false;
+        }
+        let excluded = |i: &Impl, g: &[Ty]| {
+            i.generics.bounds.iter().any(|b| {
+                let t = inf.zonk(b.ty.subst(g));
+                !t.has(flags::INFER | flags::PARAM | flags::ERROR) && b.trait_.args.is_empty() && !crate::resolve::holds(&self.p, &[], t, b.trait_)
+            })
+        };
+        !excluded(a, &ga) && !excluded(b, &gb)
+    }
+    pub fn impl_span(&self, d: DefId) -> Span {
+        match self.item(d).kind {
+            ItemKind::Impl { of, ty, .. } => {
+                let a = self.ast(d);
+                if of.is_some() { a.tys[of].span.to(a.tys[ty].span) } else { a.tys[ty].span }
+            }
+            _ => def_span(self, d),
+        }
+    }
+
+    fn index_members(&mut self, diags: &mut Vec<Diag>) {
+        let mut inherent: FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>> = FxHashMap::default();
+        for (d, i) in self.p.impls.iter() {
+            if i.of != ImplOf::Inherent || i.ty == Ty::ERROR {
+                continue;
+            }
+            let Some(head) = head_key(i.ty) else {
+                diags.push(Diag::error("E0233", self.impl_span(*d), "methods cannot be added to every type; implement a trait instead"));
+                continue;
+            };
+            let mut ms: Vec<(Symbol, DefId)> = i.methods.iter().map(|(s, m)| (*s, *m)).collect();
+            ms.sort_by_key(|m| m.1);
+            for (s, m) in ms {
+                let list = inherent.entry((head, s)).or_default();
+                if let Some(old) = list.iter().find(|o| self.overlaps(o.0, *d)) {
+                    diags.push(Diag::error("E0100", def_span(self, m), format!("`{s}` is already defined for `{}`", self.show(i.ty))).label(def_span(self, old.1), "first defined here"));
+                    continue;
+                }
+                list.push((*d, m));
+            }
+        }
+        self.inherent = inherent;
+        let mut tm: FxHashMap<Symbol, Vec<(DefId, DefId)>> = FxHashMap::default();
+        for (d, t) in self.p.traits.iter() {
+            for (s, m) in &t.methods {
+                tm.entry(*s).or_default().push((*d, *m));
+            }
+        }
+        self.trait_methods = tm;
+    }
+
+    fn validate(&mut self, diags: &mut Vec<Diag>) {
+        for (d, i) in self.p.impls.iter() {
+            match i.of {
+                ImplOf::Trait(t) => self.check_conformance(*d, i, t.def, t.args, &self.p.traits[&t.def].methods, diags),
+                ImplOf::Service(s, args) => self.check_conformance(*d, i, s, args, &self.p.services[&s].methods, diags),
+                ImplOf::Inherent => {}
+            }
+        }
+        for (d, _) in self.p.adts.iter() {
+            let mut path = vec![*d];
+            if self.contains_itself(*d, *d, &mut path) {
+                let through = if path.len() > 1 { format!(" through `{}`", self.name(path[1])) } else { String::new() };
+                diags.push(Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("store an index, or put the recursive part in a `Vec`"));
+            }
+        }
+    }
+    fn contains_itself(&self, target: DefId, at: DefId, path: &mut Vec<DefId>) -> bool {
+        if path.len() > 32 {
+            return false;
+        }
+        let Some(a) = self.p.adts.get(&at) else { return false };
+        let mut stack: Vec<Ty> = a.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty)).collect();
+        while let Some(t) = stack.pop() {
+            match t.kind() {
+                TyKind::Array(e, _) => stack.push(e),
+                TyKind::Tuple(ts) => stack.extend_from_slice(ts),
+                TyKind::Adt(d, args) => {
+                    if d == target {
+                        return true;
+                    }
+                    if self.p.adts.get(&d).is_some_and(|x| x.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Param(..)))) {
+                        stack.extend_from_slice(args);
+                    }
+                    if !path.contains(&d) {
+                        path.push(d);
+                        if self.contains_itself(target, d, path) {
+                            return true;
+                        }
+                        path.pop();
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn check_conformance(&self, d: DefId, i: &Impl, target: DefId, args: Tys, wanted: &[(Symbol, DefId)], diags: &mut Vec<Diag>) {
+        let is_service = matches!(i.of, ImplOf::Service(..));
+        let what = self.name(target);
+        let mut missing = vec![];
+        for (name, m) in wanted {
+            match i.methods.get(name) {
+                Some(have) => self.check_signature(i, args, *m, *have, is_service, diags),
+                None if !self.p.fns[m].has_body => missing.push(format!("`{name}`")),
+                None => {}
+            }
+        }
+        if let Some(t) = self.p.traits.get(&target) {
+            missing.extend(t.assoc.iter().filter(|a| !i.assoc.iter().any(|b| b.0 == **a)).map(|a| format!("`type {a}`")));
+            for s in &t.supers {
+                let mut full = vec![i.ty];
+                full.extend_from_slice(args);
+                let s = TraitRef { def: s.def, args: subst_tys(s.args, &full) };
+                if !crate::resolve::holds(&self.p, &i.generics.bounds, i.ty, s) {
+                    diags.push(Diag::error("E0235", self.impl_span(d), format!("`{what}` requires `{}`, which `{}` does not implement", self.name(s.def), self.show(i.ty))));
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let kind = if is_service { "service" } else { "trait" };
+            diags.push(Diag::error("E0236", self.impl_span(d), format!("this impl of {kind} `{what}` is missing {}", missing.join(", "))).label(def_span(self, target), "declared here"));
+        }
+        for (name, m) in sorted(&i.methods) {
+            if !wanted.iter().any(|w| w.0 == name) {
+                let mut c = Closest::new(name);
+                wanted.iter().for_each(|w| c.offer(w.0));
+                diags.push(did_you_mean(Diag::error("E0237", def_span(self, m), format!("`{what}` has no method `{name}`")), c.get()));
+            }
+        }
+    }
+
+    fn check_signature(&self, i: &Impl, args: Tys, want: DefId, have: DefId, is_service: bool, diags: &mut Vec<Diag>) {
+        let Some(h) = self.p.fns.get(&have) else { return };
+        let w = &self.p.fns[&want];
+        let span = def_span(self, have);
+        let (wn, hn) = (w.generics.parent_count as usize, h.generics.parent_count as usize);
+        let fail = |diags: &mut Vec<Diag>, msg: String| diags.push(Diag::error("E0238", span, msg).label(def_span(self, want), "declared here"));
+        let name = self.name(have);
+        if w.generics.params.len() - wn != h.generics.params.len() - hn {
+            return fail(diags, format!("`{name}` does not have the same generic parameters as its declaration"));
+        }
+        let mut map: Vec<Ty> = if is_service { args.to_vec() } else { std::iter::once(i.ty).chain(args.iter().copied()).collect() };
+        map.extend(h.generics.params[hn..].iter().enumerate().map(|(k, p)| Ty::param((hn + k) as u32, p.name)));
+        let env = &h.generics.bounds;
+        let sub = |t: Ty| erase_names(crate::resolve::normalize_in(&self.p, env, t.subst(&map)));
+        let norm = |t: Ty| erase_names(crate::resolve::normalize_in(&self.p, env, t));
+        let mut hp = &h.params[..];
+        if is_service {
+            if !h.has_self {
+                return fail(diags, format!("handler method `{name}` must take `self` first"));
+            }
+            hp = &hp[1..];
+        } else if h.has_self != w.has_self {
+            return fail(diags, format!("`{name}` {} take `self`", if w.has_self { "must" } else { "must not" }));
+        }
+        if hp.len() != w.params.len() {
+            return fail(diags, format!("`{name}` takes {} parameters, its declaration has {}", hp.len(), w.params.len()));
+        }
+        for (x, y) in hp.iter().zip(&w.params) {
+            if x.ty.has(flags::ERROR) || y.ty.has(flags::ERROR) {
+                continue;
+            }
+            if x.mode != y.mode {
+                return fail(diags, format!("parameter `{}` of `{name}` must be {}", x.name, mode_words(y.mode)));
+            }
+            if norm(x.ty) != sub(y.ty) {
+                return fail(diags, format!("parameter `{}` of `{name}` must have type `{}`, found `{}`", x.name, self.show(sub(y.ty)), self.show(x.ty)));
+            }
+        }
+        for (x, y) in h.generics.params[hn..].iter().zip(&w.generics.params[wn..]) {
+            if let (GenericKind::Implicit(x), GenericKind::Implicit(y)) = (x.kind, y.kind)
+                && norm(x) != sub(y)
+            {
+                return fail(diags, format!("a callback of `{name}` must have type `{}`, found `{}`", self.show(sub(y)), self.show(x)));
+            }
+        }
+        match (h.ret.kind(), w.ret.kind()) {
+            (TyKind::Opaque(x, _), TyKind::Opaque(y, _)) => {
+                let (x, y) = (self.p.opaque[&x].item, self.p.opaque[&y].item);
+                if norm(x) != sub(y) {
+                    return fail(diags, format!("`{name}` must yield `{}`, not `{}`", self.show(sub(y)), self.show(x)));
+                }
+            }
+            _ if h.ret.has(flags::ERROR) || w.ret.has(flags::ERROR) => {}
+            _ if norm(h.ret) != sub(w.ret) => return fail(diags, format!("`{name}` must return `{}`, found `{}`", self.show(sub(w.ret)), self.show(h.ret))),
+            _ => {}
+        }
+        for b in &h.generics.bounds[..] {
+            let known = i.generics.bounds.contains(b) || w.generics.bounds.iter().any(|x| sub(x.ty) == norm(b.ty) && x.trait_.def == b.trait_.def);
+            if !known {
+                return fail(diags, format!("`{name}` requires `{}: {}`, which its declaration does not", self.show(b.ty), self.name(b.trait_.def)));
+            }
+        }
+        for e in &h.fails {
+            if !w.fails.iter().any(|x| sub(*x) == norm(*e)) {
+                return fail(diags, format!("`{name}` may fail with `{}`, which its declaration does not list", self.show(*e)));
+            }
+        }
+        if !is_service {
+            for s in &h.needs {
+                if !w.needs.iter().any(|x| sub(*x) == norm(*s)) {
+                    return fail(diags, format!("`{name}` needs `{}`, which its declaration does not list", self.show(*s)));
+                }
+            }
+        }
+    }
+}
+
+fn sorted(m: &FxHashMap<Symbol, DefId>) -> Vec<(Symbol, DefId)> {
+    let mut v: Vec<_> = m.iter().map(|(s, d)| (*s, *d)).collect();
+    v.sort_by_key(|x| x.1);
+    v
+}
+fn erase_names(t: Ty) -> Ty {
+    if !t.has(flags::PARAM) {
+        return t;
+    }
+    match t.kind() {
+        TyKind::Param(i, _) => Ty::param(i, sym::EMPTY),
+        _ => t.map(&mut erase_names),
+    }
+}
+pub fn mode_words(m: Mode) -> &'static str {
+    match m {
+        Mode::Read => "a plain (read-only) parameter",
+        Mode::Mut => "a `mut` parameter",
+        Mode::Move => "a `move` parameter",
+    }
+}
+
+pub static EMPTY: Generics = Generics { params: vec![], parent_count: 0, bounds: vec![] };
+
+pub fn plain_sig() -> FnSig {
+    FnSig {
+        generics: Generics::default(),
+        flavor: FnFlavor::Normal,
+        params: vec![],
+        has_self: false,
+        ret: Ty::UNIT,
+        generator: None,
+        needs: vec![],
+        fails: vec![],
+        inline: InlineHint::Auto,
+        cold: false,
+        intrinsic: None,
+        has_body: true,
+        has_contracts: false,
+    }
+}

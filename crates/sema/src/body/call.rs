@@ -1,0 +1,879 @@
+use super::path::{Base, Value};
+use super::*;
+use dream_ast::GenericArg;
+use dream_base::List;
+
+pub struct Target {
+    pub def: DefId,
+    pub inst: Vec<Ty>,
+    pub trait_: bool,
+}
+
+impl<'a> Fcx<'a> {
+    pub fn call_expr(&mut self, e: ast::ExprId, callee: ast::ExprId, args: List<ast::Arg>, want: Ty) -> ExprId {
+        let span = self.ast.exprs[e].span;
+        if let ast::ExprKind::Path(p) = self.ast.exprs[callee].kind {
+            let segs = &self.ast.segs[p.segs];
+            if let [seg] = segs {
+                return self.named_call(seg.name, seg.args, args, want, span);
+            }
+            let last = segs[segs.len() - 1];
+            let head = ast::Path { segs: p.segs.sub(0, segs.len() - 1), span: p.span };
+            let env = self.env();
+            let b = match self.cx.type_path(self.ast, env, head, &mut vec![]) {
+                crate::types::TypeRes::Def(_) | crate::types::TypeRes::Ty(_) => Base::Ty(self.path_type(head)),
+                _ => match self.cx.module_path(self.scope, segs, &mut self.diags) {
+                    Some((n, _)) if n.val.is_some() => return self.def_call(n.val, last.args, args, want, span, last.name.span),
+                    _ => Base::Bad,
+                },
+            };
+            return self.static_call(b, last.name, last.args, args, want, span);
+        }
+        let f = self.expr(callee, NO);
+        self.call_value(f, args, want, span)
+    }
+
+    fn named_call(&mut self, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
+        if name.sym == sym::OLD && self.find_local(name.sym).is_none() {
+            return self.old(args, want, span);
+        }
+        match self.value_name(name, want) {
+            Some(Value::Fn(d)) => self.def_call(d, targs, args, want, span, name.span),
+            Some(Value::Variant(d, i)) => self.construct(d, i, args, want, NO, span),
+            Some(Value::Struct(d)) => self.struct_call(d, targs, args, want, span, name),
+            Some(v) => {
+                let f = self.value(v, List::EMPTY, NO, name.span);
+                self.call_value(f, args, want, span)
+            }
+            None => {
+                if name.sym == sym::SELF_TYPE
+                    && let Some((d, _)) = self.self_ty.and_then(|t| t.as_adt())
+                {
+                    let t = self.self_ty.unwrap();
+                    if self.cx.p.adts[&d].variants[0].tuple {
+                        return self.construct(d, 0, args, want, t, span);
+                    }
+                    return self.static_call(Base::Ty(t), ast::Ident { sym: Symbol::intern("new"), span: name.span }, targs, args, want, span);
+                }
+                if self.cx.param_index(self.env(), name.sym).is_some() || self.cx.lookup(self.scope, name.sym, TY).ty.is_some() {
+                    self.diags.push(Diag::error("E0204", name.span, format!("`{}` cannot be called", name.sym)));
+                } else {
+                    self.unknown_value(name);
+                }
+                self.check_args_loosely(args);
+                self.error(span)
+            }
+        }
+    }
+    fn struct_call(&mut self, d: DefId, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span, name: ast::Ident) -> ExprId {
+        let adt = &self.cx.p.adts[&d];
+        let mut t = NO;
+        if !targs.is_empty() {
+            let env = self.env();
+            let mut s = Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) };
+            let given: Vec<Ty> = self.ast.generic_args[targs].iter().zip(&adt.generics.params).map(|(g, p)| self.cx.generic_arg(self.ast, env, *g, matches!(p.kind, GenericKind::Const(_)), &mut s, 0)).collect();
+            if given.len() == adt.generics.params.len() {
+                t = Ty::adt(d, &given);
+            }
+        }
+        if adt.variants[0].tuple {
+            return self.construct(d, 0, args, want, t, span);
+        }
+        if t == NO {
+            t = self.adt_instance(d, want);
+        }
+        self.static_call(Base::Ty(t), ast::Ident { sym: Symbol::intern("new"), span: name.span }, List::EMPTY, args, want, span)
+    }
+
+    pub fn static_call(&mut self, b: Base, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
+        match b {
+            Base::Module(m) => match self.module_value(m, name) {
+                Value::Fn(d) => self.def_call(d, targs, args, want, span, name.span),
+                Value::Struct(d) => self.struct_call(d, targs, args, want, span, name),
+                Value::Variant(d, i) => self.construct(d, i, args, want, NO, span),
+                Value::Bad => {
+                    self.check_args_loosely(args);
+                    self.error(span)
+                }
+                v => {
+                    let f = self.value(v, List::EMPTY, NO, name.span);
+                    self.call_value(f, args, want, span)
+                }
+            },
+            Base::Ty(t) => {
+                if let Some((d, _)) = t.as_adt()
+                    && let Some(v) = self.variant_named(t, name.sym)
+                {
+                    return self.construct(d, v, args, want, t, span);
+                }
+                match self.find_static(t, name.sym) {
+                    Some(target) => {
+                        self.check_visible(target.def, name);
+                        self.call(target, None, targs, args, want, span, name.span)
+                    }
+                    None => {
+                        self.no_member(t, name, true);
+                        self.check_args_loosely(args);
+                        self.error(span)
+                    }
+                }
+            }
+            Base::Service(s) => self.service_call(s, name, targs, args, want, span),
+            Base::Trait(t) => {
+                self.diags.push(Diag::error("E0111", span, format!("`{}` is a trait; call the method on a value or name the type", self.cx.name(t))));
+                self.check_args_loosely(args);
+                self.error(span)
+            }
+            Base::Bad => {
+                self.check_args_loosely(args);
+                self.error(span)
+            }
+        }
+    }
+
+    pub fn service_call(&mut self, s: Ty, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
+        let TyKind::Service(d, sargs) = s.kind() else {
+            self.check_args_loosely(args);
+            return self.error(span);
+        };
+        let methods = &self.cx.p.services[&d].methods;
+        let Some((_, m)) = methods.iter().find(|m| m.0 == name.sym) else {
+            let mut c = Closest::new(name.sym);
+            methods.iter().for_each(|m| c.offer(m.0));
+            self.diags.push(did_you_mean(Diag::error("E0112", name.span, format!("service `{}` has no method `{}`", self.cx.name(d), name.sym)), c.get()));
+            self.check_args_loosely(args);
+            return self.error(span);
+        };
+        self.use_service(s, name.span, Some(*m));
+        self.call(Target { def: *m, inst: sargs.to_vec(), trait_: false }, None, targs, args, want, span, name.span)
+    }
+
+    fn def_call(&mut self, d: DefId, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span, name_span: Span) -> ExprId {
+        if self.cx.p.defs[d].kind != DefKind::Fn {
+            let f = self.value(Value::Const(d), List::EMPTY, NO, name_span);
+            return self.call_value(f, args, want, span);
+        }
+        self.call(Target { def: d, inst: vec![], trait_: false }, None, targs, args, want, span, name_span)
+    }
+
+    pub fn explicit_args(&mut self, d: DefId, sig: &FnSig, inst: &mut [Ty], targs: List<GenericArg>, span: Span) {
+        if targs.is_empty() {
+            return;
+        }
+        let from = sig.generics.parent_count as usize;
+        let own = &sig.generics.params[from..];
+        let declared = own.iter().filter(|p| matches!(p.kind, GenericKind::Type | GenericKind::Const(_))).count();
+        let given = &self.ast.generic_args[targs];
+        if given.len() != declared {
+            let plural = if declared == 1 { "" } else { "s" };
+            self.diags.push(Diag::error("E0216", span, format!("`{}` takes {declared} type argument{plural}, found {}", self.cx.name(d), given.len())).label(def_span(self.cx, d), "defined here"));
+            return;
+        }
+        let env = self.env();
+        for (i, g) in given.iter().enumerate() {
+            let is_const = matches!(own[i].kind, GenericKind::Const(_));
+            let t = self.cx.generic_arg(self.ast, env, *g, is_const, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) }, 0);
+            self.s.infer.unify(inst[from + i], t);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn call(&mut self, t: Target, recv: Option<ExprId>, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span, name_span: Span) -> ExprId {
+        let Some(sig) = self.cx.p.fns.get(&t.def) else {
+            self.diags.push(Diag::error("E0204", span, format!("`{}` cannot be called", self.cx.name(t.def))));
+            return self.error(span);
+        };
+        let mut inst = t.inst;
+        for _ in inst.len()..sig.generics.params.len() {
+            let v = self.s.infer.fresh(Kind::Any, span);
+            inst.push(v);
+        }
+        self.explicit_args(t.def, sig, &mut inst, targs, name_span);
+        let given = &self.ast.args[args];
+        let skip = recv.is_some() as usize;
+        let mut ids = self.take_ids();
+        ids.resize(sig.params.len(), ExprId::NONE);
+        if let Some(r) = recv {
+            let p = &sig.params[0];
+            ids[0] = self.receiver(r, p, sig, &inst);
+        }
+        if want != NO && sig.ret.has(flags::PARAM) && !matches!(sig.ret.kind(), TyKind::Param(..) if self.s.infer.kind(want) == Some(Kind::Any)) {
+            let ret = sig.ret.subst(&inst);
+            let snap = self.s.infer.snapshot();
+            if ret.has(flags::ASSOC) || !self.s.infer.unify(ret, want) { self.s.infer.rollback(snap) } else { self.s.infer.commit(snap) }
+        }
+        let simple = given.len() + skip == sig.params.len() && given.iter().all(|g| g.name.is_none());
+        let mut slots: Vec<u32> = vec![];
+        if !simple {
+            slots = vec![u32::MAX; sig.params.len()];
+            if !self.assign_slots(t.def, sig, given, skip, &mut slots, span, name_span) {
+                self.give_ids(ids);
+                self.check_args_loosely(args);
+                let ret = sig.ret.subst(&inst);
+                return self.push(ExprKind::Error, if ret.has(flags::PARAM | flags::INFER | flags::ASSOC) { Ty::ERROR } else { ret }, span);
+            }
+        }
+        let mut hidden: Vec<Ty> = vec![];
+        for pass in 0..2 {
+            for i in skip..sig.params.len() {
+                let at = if simple { i - skip } else { slots[i] as usize };
+                let p = &sig.params[i];
+                let implicit = self.implicit_bound(sig, p.ty);
+                let is_callback = matches!(implicit.map(|b| b.1.kind()), Some(TyKind::Fn(_)));
+                if is_callback != (pass == 1) {
+                    continue;
+                }
+                if at == u32::MAX as usize {
+                    ids[i] = self.default_arg(p.default.unwrap(), &inst, p.ty, span);
+                    continue;
+                }
+                let g = given[at];
+                let gspan = self.ast.exprs[g.value].span;
+                self.check_mode(p.mode, g, p.name);
+                ids[i] = match implicit {
+                    Some((slot, bound)) if is_callback => {
+                        let TyKind::Fn(ft) = bound.subst(&inst).kind() else { unreachable!() };
+                        self.callback(g.value, ft, inst[slot], &mut hidden)
+                    }
+                    Some((slot, bound)) => {
+                        let v = self.expr(g.value, NO);
+                        self.iterator_arg(v, inst[slot], bound.subst(&inst), gspan)
+                    }
+                    None => {
+                        let pt = p.ty.subst(&inst);
+                        let pt = self.normalize(pt);
+                        if p.mode == Mode::Read && self.is_interp(g.value) { self.scratch_interp(g.value, pt) } else { self.expr_to(g.value, pt) }
+                    }
+                };
+            }
+        }
+        let r = self.finish_call(t.def, t.trait_, sig, inst, &ids, hidden, span, name_span);
+        self.give_ids(ids);
+        r
+    }
+    pub fn implicit_bound(&self, sig: &FnSig, t: Ty) -> Option<(usize, Ty)> {
+        if let TyKind::Param(i, _) = t.kind()
+            && let GenericKind::Implicit(b) = sig.generics.params[i as usize].kind
+        {
+            return Some((i as usize, b));
+        }
+        None
+    }
+    fn receiver(&mut self, r: ExprId, p: &Param, sig: &FnSig, inst: &[Ty]) -> ExprId {
+        if let Some((slot, bound)) = self.implicit_bound(sig, p.ty) {
+            let span = self.span_of(r);
+            return self.iterator_arg(r, inst[slot], bound.subst(inst), span);
+        }
+        let to = p.ty.subst(inst);
+        let to = self.normalize(to);
+        self.coerce(r, to)
+    }
+    pub fn iterator_arg(&mut self, v: ExprId, slot: Ty, bound: Ty, span: Span) -> ExprId {
+        let t = self.shallow_ty(v);
+        let TyKind::Adt(_, args) = bound.kind() else { return v };
+        match self.iterated(t) {
+            Some(i) => {
+                if !self.s.infer.unify(args[0], i) {
+                    self.mismatch(span, args[0], i);
+                }
+                self.s.infer.unify(slot, t);
+                v
+            }
+            None => {
+                if t != Ty::ERROR {
+                    let d = Diag::error("E0200", span, format!("expected an iterator over `{}`, found `{}`", self.show(args[0]), self.show(t)));
+                    let listy = matches!(t.kind(), TyKind::Slice(_) | TyKind::Array(..)) || self.is_lang(t, self.cx.lang.vec);
+                    self.diags.push(if listy { d.note("call `.iter()` on it") } else { d });
+                }
+                self.s.infer.unify(slot, Ty::ERROR);
+                self.error(span)
+            }
+        }
+    }
+    fn check_mode(&mut self, want: Mode, g: ast::Arg, name: Symbol) {
+        let have = crate::types::mode(g.mode);
+        let is_move = matches!(self.ast.exprs[g.value].kind, ast::ExprKind::Move(_));
+        let have = if is_move && have == Mode::Read { Mode::Move } else { have };
+        if have == want {
+            return;
+        }
+        let span = self.ast.exprs[g.value].span;
+        let src = self.cx.sm.text(span);
+        let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
+        let d = match (want, have) {
+            (Mode::Mut, _) => Diag::error("E0205", span, format!("parameter `{name}` is `mut`: write `mut {short}`")),
+            (Mode::Move, _) => {
+                if self.is_temporary(g.value) {
+                    return;
+                }
+                Diag::error("E0205", span, format!("parameter `{name}` takes ownership: write `move {short}`"))
+            }
+            (Mode::Read, Mode::Mut) => Diag::error("E0205", span, format!("parameter `{name}` is read-only: remove the `mut`")),
+            _ => Diag::error("E0205", span, format!("parameter `{name}` only borrows its argument: remove the `move`")),
+        };
+        self.diags.push(d);
+    }
+    pub fn is_temporary(&self, e: ast::ExprId) -> bool {
+        use ast::ExprKind as E;
+        match self.ast.exprs[e].kind {
+            E::Path(p) => match self.ast.single_ident(p) {
+                Some(i) => self.find_local(i.sym).is_none(),
+                None => true,
+            },
+            E::Field(b, _) | E::Index(b, _) => self.is_temporary(b),
+            E::Paren(b) => self.is_temporary(b),
+            _ => true,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assign_slots(&mut self, d: DefId, sig: &FnSig, given: &[ast::Arg], skip: usize, slots: &mut [u32], span: Span, name_span: Span) -> bool {
+        let mut next = skip;
+        let name = self.cx.name(d);
+        let declared = def_span(self.cx, d);
+        for (i, g) in given.iter().enumerate() {
+            let gspan = self.ast.exprs[g.value].span;
+            let trailing = matches!(self.ast.exprs[g.value].kind, ast::ExprKind::Closure { trailing: true, .. });
+            let at = if !g.name.is_none() {
+                match sig.params[skip..].iter().position(|p| p.name == g.name.sym) {
+                    Some(p) => p + skip,
+                    None => {
+                        let mut c = Closest::new(g.name.sym);
+                        sig.params[skip..].iter().for_each(|p| c.offer(p.name));
+                        self.diags.push(did_you_mean(Diag::error("E0203", g.name.span, format!("`{name}` has no parameter `{}`", g.name.sym)).label(declared, "defined here"), c.get()));
+                        return false;
+                    }
+                }
+            } else if trailing && i + 1 == given.len() && sig.params.len() > skip {
+                sig.params.len() - 1
+            } else {
+                next += 1;
+                next - 1
+            };
+            if at >= sig.params.len() {
+                self.count_error(name, sig, skip, given.len(), gspan, declared);
+                return false;
+            }
+            if slots[at] != u32::MAX {
+                self.diags.push(Diag::error("E0203", gspan, format!("parameter `{}` is given twice", sig.params[at].name)));
+                return false;
+            }
+            slots[at] = i as u32;
+        }
+        for (i, p) in sig.params.iter().enumerate().skip(skip) {
+            if slots[i] == u32::MAX && p.default.is_none() {
+                if given.iter().all(|g| g.name.is_none()) {
+                    self.count_error(name, sig, skip, given.len(), name_span, declared);
+                } else {
+                    self.diags.push(Diag::error("E0203", span, format!("parameter `{}` of `{name}` is missing", p.name)).label(declared, "defined here"));
+                }
+                return false;
+            }
+        }
+        true
+    }
+    fn count_error(&mut self, name: Symbol, sig: &FnSig, skip: usize, found: usize, span: Span, declared: Span) {
+        let most = sig.params.len() - skip;
+        let least = sig.params[skip..].iter().filter(|p| p.default.is_none()).count();
+        let want = if least == most { format!("{most}") } else { format!("{least} to {most}") };
+        let plural = if most == 1 { "" } else { "s" };
+        let shape: Vec<String> = sig.params[skip..].iter().map(|p| p.name.to_string()).collect();
+        self.diags.push(Diag::error("E0203", span, format!("`{name}` takes {want} argument{plural} ({}), found {found}", shape.join(", "))).label(declared, "defined here"));
+    }
+
+    pub fn default_arg(&mut self, thunk: DefId, inst: &[Ty], ty: Ty, span: Span) -> ExprId {
+        let src = self.cx.src[thunk];
+        let a = &self.cx.asts[src.ast as usize];
+        let ty = ty.subst(inst);
+        let mut e = src.thunk;
+        let mut neg = false;
+        if let ast::ExprKind::Unary(ast::UnOp::Neg, x) = a.exprs[e].kind {
+            e = x;
+            neg = true;
+        }
+        let literal = match a.exprs[e].kind {
+            ast::ExprKind::Int { value, .. } if ty.is_int() => Some(ExprKind::Int(if neg { -(value as i128) } else { value as i128 })),
+            ast::ExprKind::Int { value, .. } if ty.is_float() => Some(ExprKind::Float((if neg { -(value as f64) } else { value as f64 }).to_bits())),
+            ast::ExprKind::Float { bits, .. } if ty.is_float() => Some(ExprKind::Float(if neg { (-f64::from_bits(bits)).to_bits() } else { bits })),
+            ast::ExprKind::Bool(b) if ty == Ty::BOOL => Some(ExprKind::Bool(b)),
+            ast::ExprKind::Char(c) if ty == Ty::CHAR => Some(ExprKind::Char(c)),
+            ast::ExprKind::Str(s) if ty == Ty::STR => Some(ExprKind::Str(s)),
+            _ => None,
+        };
+        if let Some(k) = literal {
+            return self.push(k, ty, span);
+        }
+        let n = self.cx.p.fns[&thunk].generics.params.len();
+        let args = intern_tys(&inst[..n]);
+        self.push(ExprKind::Call { callee: Callee::Fn { def: thunk, args }, args: List::EMPTY, fails: self.no_fails }, ty, span)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_call(&mut self, def: DefId, trait_: bool, sig: &'a FnSig, inst: Vec<Ty>, ids: &[ExprId], hidden: Vec<Ty>, span: Span, name_span: Span) -> ExprId {
+        for b in &sig.generics.bounds {
+            let ty = b.ty.subst(&inst);
+            let t = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, &inst) };
+            if trait_ && ty == inst[0] && self.cx.p.defs[def].parent == t.def {
+                continue;
+            }
+            let ty = self.normalize(ty);
+            self.require(ty, t, name_span);
+        }
+        for s in &sig.needs {
+            let s = s.subst(&inst);
+            self.use_service(s, name_span, Some(def));
+        }
+        if self.spec && sig.flavor == FnFlavor::Comptime {
+            self.diags.push(Diag::error("E0305", name_span, "compile-time functions cannot be used in contracts"));
+        }
+        if !self.spec && sig.flavor == FnFlavor::Ghost {
+            self.diags.push(Diag::error("E0305", name_span, format!("`{}` is a ghost function: it can only be used in contracts, `assert` and `law`", self.cx.name(def))));
+        }
+        let fails = if sig.fails.is_empty() && hidden.is_empty() {
+            self.no_fails
+        } else {
+            let mut all = hidden;
+            for f in &sig.fails {
+                let f = f.subst(&inst);
+                match self.s.infer.shallow(f).kind() {
+                    TyKind::Infer(_) => drop(self.s.infer.unify(f, self.no_fails)),
+                    TyKind::ErrorSet(ts) => all.extend_from_slice(ts),
+                    _ => all.push(self.zonk(f)),
+                }
+            }
+            Ty::error_set(&all)
+        };
+        let ret = sig.ret.subst(&inst);
+        let ret = self.normalize(ret);
+        if let Some(op) = sig.intrinsic {
+            let args = self.body.expr_lists.extend(ids.iter().copied());
+            return self.push(ExprKind::Intrinsic { op, targs: intern_tys(&inst), args }, ret, span);
+        }
+        let args = self.body.args.extend(ids.iter().zip(&sig.params).map(|(v, p)| Arg { mode: p.mode, value: *v }));
+        let parent = self.cx.p.defs[def].parent;
+        let targs = intern_tys(&inst);
+        let callee = if trait_ {
+            Callee::Trait { method: def, self_ty: inst[0], args: targs }
+        } else if parent.is_some() && self.cx.p.defs[parent].kind == DefKind::Service {
+            let n = self.cx.p.services[&parent].generics.params.len();
+            Callee::Service { service: Ty::new(TyKind::Service(parent, intern_tys(&inst[..n]))), method: def, args: targs }
+        } else {
+            Callee::Fn { def, args: targs }
+        };
+        self.push(ExprKind::Call { callee, args, fails }, ret, span)
+    }
+
+    pub fn call_value(&mut self, f: ExprId, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
+        let _ = want;
+        let t = self.shallow_ty(f);
+        let given = &self.ast.args[args];
+        if t == Ty::ERROR {
+            self.check_args_loosely(args);
+            return self.error(span);
+        }
+        let Some((params, ret, needs, mut fails)) = self.callable(t) else {
+            self.diags.push(Diag::error("E0204", self.span_of(f), format!("`{}` is not a function", self.show(t))));
+            self.check_args_loosely(args);
+            return self.error(span);
+        };
+        if params.len() != given.len() {
+            let plural = if params.len() == 1 { "" } else { "s" };
+            self.diags.push(Diag::error("E0203", span, format!("this function takes {} argument{plural}, found {}", params.len(), given.len())));
+            self.check_args_loosely(args);
+            return self.push(ExprKind::Error, ret, span);
+        }
+        for s in needs {
+            self.use_service(s, span, None);
+        }
+        let mut out = vec![];
+        for (g, (m, t)) in given.iter().zip(&params) {
+            self.check_mode(*m, *g, sym::UNDERSCORE);
+            let value = if *m == Mode::Read && self.is_interp(g.value) { self.scratch_interp(g.value, *t) } else { self.expr_to(g.value, *t) };
+            out.push(Arg { mode: *m, value });
+        }
+        let args = self.body.args.extend(out);
+        fails.iter_mut().for_each(|f| *f = self.s.infer.zonk(*f));
+        let mut flat = vec![];
+        for f in fails {
+            match f.kind() {
+                TyKind::ErrorSet(ts) => flat.extend_from_slice(ts),
+                _ => flat.push(f),
+            }
+        }
+        let fails = if flat.is_empty() { self.no_fails } else { Ty::error_set(&flat) };
+        self.push(ExprKind::Call { callee: Callee::Value(f), args, fails }, ret, span)
+    }
+    #[allow(clippy::type_complexity)]
+    pub fn callable(&self, t: Ty) -> Option<(Vec<(Mode, Ty)>, Ty, Vec<Ty>, Vec<Ty>)> {
+        let from_fn = |f: &FnTy| (f.params.to_vec(), f.ret, f.needs.to_vec(), f.fails.to_vec());
+        match t.kind() {
+            TyKind::Fn(f) => Some(from_fn(f)),
+            TyKind::Param(i, _) => match self.generics.params[i as usize].kind {
+                GenericKind::Implicit(b) => match b.kind() {
+                    TyKind::Fn(f) => Some(from_fn(f)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            TyKind::Closure(d, i, _) if d == self.owner => {
+                let c = self.body.closures.get(ClosureId(i))?;
+                let ps = c.params.iter().map(|p| (p.mode, self.body.locals[p.local].ty)).collect();
+                Some((ps, c.ret, vec![], c.fails.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn construct(&mut self, d: DefId, variant: u32, args: List<ast::Arg>, want: Ty, known: Ty, span: Span) -> ExprId {
+        let adt = &self.cx.p.adts[&d];
+        let v = &adt.variants[variant as usize];
+        let ty = if known != NO { known } else { self.adt_instance(d, NO) };
+        if known == NO && want != NO {
+            let snap = self.s.infer.snapshot();
+            if self.s.infer.unify(ty, want) { self.s.infer.commit(snap) } else { self.s.infer.rollback(snap) }
+        }
+        let given = &self.ast.args[args];
+        if !v.tuple || given.len() != v.fields.len() {
+            let msg = if v.fields.is_empty() {
+                format!("`{}` carries no data", v.name)
+            } else if !v.tuple {
+                format!("`{0}` has named fields: write `{0} {{ .. }}`", v.name)
+            } else {
+                format!("`{}` takes {} value{}, found {}", v.name, v.fields.len(), if v.fields.len() == 1 { "" } else { "s" }, given.len())
+            };
+            self.diags.push(Diag::error("E0202", span, msg));
+            self.check_args_loosely(args);
+            return self.push(ExprKind::Error, ty, span);
+        }
+        let TyKind::Adt(_, inst) = ty.kind() else { unreachable!() };
+        let mut fs = vec![];
+        for (i, (g, f)) in given.iter().zip(&v.fields).enumerate() {
+            let ft = f.ty.subst(inst);
+            let value = self.expr_to(g.value, ft);
+            fs.push(FieldInit { field: i as u32, mode: Mode::Move, value });
+        }
+        let fields = self.body.field_inits.extend(fs);
+        self.push(ExprKind::Adt { variant, fields, base: ExprId::NONE }, ty, span)
+    }
+
+    pub fn callback(&mut self, e: ast::ExprId, ft: &'static FnTy, slot: Ty, hidden: &mut Vec<Ty>) -> ExprId {
+        let span = self.ast.exprs[e].span;
+        let v = match self.ast.exprs[e].kind {
+            ast::ExprKind::Paren(x) => return self.callback(x, ft, slot, hidden),
+            ast::ExprKind::Closure { .. } => self.closure(e, Some(ft)),
+            _ => match self.function_value(e) {
+                Some(f) => self.eta(f, ft, span),
+                None => self.expr(e, NO),
+            },
+        };
+        let t = self.shallow_ty(v);
+        if t == Ty::ERROR {
+            self.s.infer.unify(slot, Ty::ERROR);
+            return v;
+        }
+        match self.callable(t) {
+            Some((ps, ret, _, fails)) => {
+                let same = ps.len() == ft.params.len() && ps.iter().zip(ft.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1));
+                if !same || !self.s.infer.unify(ft.ret, ret) && ft.ret != Ty::UNIT && self.shallow_owned(ret) != Ty::NEVER {
+                    let want = Ty::new(TyKind::Fn(ft));
+                    let got = Ty::func(ft.kind, &ps, ret, &[], &[]);
+                    self.mismatch(span, want, got);
+                }
+                self.bind_errors(ft, &fails, hidden);
+            }
+            None => {
+                let want = Ty::new(TyKind::Fn(ft));
+                self.mismatch(span, want, t);
+                self.s.infer.unify(slot, Ty::ERROR);
+                return self.error(span);
+            }
+        }
+        self.s.infer.unify(slot, t);
+        v
+    }
+    fn shallow_owned(&self, t: Ty) -> Ty {
+        self.s.infer.shallow(t)
+    }
+    fn bind_errors(&mut self, ft: &FnTy, raised: &[Ty], hidden: &mut Vec<Ty>) {
+        let mut open = None;
+        let mut listed = vec![];
+        for f in ft.fails {
+            match self.zonk(*f).kind() {
+                TyKind::Infer(_) => open = Some(*f),
+                TyKind::ErrorSet(ts) => listed.extend_from_slice(ts),
+                _ => listed.push(self.zonk(*f)),
+            }
+        }
+        let extra: Vec<Ty> = raised.iter().map(|t| self.zonk(*t)).filter(|t| !listed.contains(t)).collect();
+        match open {
+            Some(v) => {
+                let set = Ty::error_set(&extra);
+                self.s.infer.unify(v, set);
+            }
+            None => {
+                for t in extra {
+                    match t.kind() {
+                        TyKind::ErrorSet(ts) => hidden.extend_from_slice(ts),
+                        _ => hidden.push(t),
+                    }
+                }
+            }
+        }
+    }
+
+    fn function_value(&mut self, e: ast::ExprId) -> Option<Value> {
+        match self.ast.exprs[e].kind {
+            ast::ExprKind::Path(p) => {
+                let i = self.ast.single_ident(p)?;
+                match self.value_name(i, NO)? {
+                    Value::Variant(d, i) if self.cx.p.adts[&d].variants[i as usize].fields.is_empty() => None,
+                    v @ (Value::Fn(_) | Value::Variant(..)) => Some(v),
+                    Value::Struct(d) if self.cx.p.adts[&d].variants[0].tuple => Some(Value::Variant(d, 0)),
+                    _ => None,
+                }
+            }
+            ast::ExprKind::Field(b, name) => match self.static_base(b)? {
+                Base::Module(m) => match self.module_value(m, name) {
+                    Value::Fn(d) => Some(Value::Fn(d)),
+                    _ => None,
+                },
+                Base::Ty(t) => {
+                    if let Some((d, _)) = t.as_adt()
+                        && let Some(v) = self.variant_named(t, name.sym)
+                    {
+                        return (!self.cx.p.adts[&d].variants[v as usize].fields.is_empty()).then_some(Value::Variant(d, v));
+                    }
+                    let t = self.find_static(t, name.sym)?;
+                    (self.cx.p.defs[t.def].kind == DefKind::Fn).then_some(Value::Fn(t.def))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    fn eta(&mut self, f: Value, ft: &'static FnTy, span: Span) -> ExprId {
+        let id = self.begin_closure(ft.kind);
+        let mut params = vec![];
+        let mut ids = vec![];
+        for (m, t) in ft.params {
+            let local = self.local(sym::EMPTY, *t, false, LocalKind::Param(*m), span);
+            params.push(ClosureParam { mode: *m, local, pat: PatId::NONE });
+            ids.push(self.push(ExprKind::Local(local), *t, span));
+        }
+        self.enter_closure(id, ft, ft.ret);
+        let v = match f {
+            Value::Fn(d) => {
+                let sig = &self.cx.p.fns[&d];
+                let inst = self.fresh_args(&sig.generics);
+                if sig.params.len() != ids.len() {
+                    self.count_error(self.cx.name(d), sig, 0, ids.len(), span, def_span(self.cx, d));
+                    self.error(span)
+                } else {
+                    for i in 0..ids.len() {
+                        if sig.params[i].mode != ft.params[i].0 {
+                            self.diags.push(Diag::error("E0205", span, format!("parameter `{}` of `{}` must be {}", sig.params[i].name, self.cx.name(d), crate::headers::mode_words(ft.params[i].0))));
+                        }
+                        ids[i] = match self.implicit_bound(sig, sig.params[i].ty) {
+                            Some((slot, b)) if matches!(b.kind(), TyKind::Adt(..)) => self.iterator_arg(ids[i], inst[slot], b.subst(&inst), span),
+                            Some((slot, _)) => {
+                                self.s.infer.unify(inst[slot], ft.params[i].1);
+                                ids[i]
+                            }
+                            None => {
+                                let to = sig.params[i].ty.subst(&inst);
+                                self.coerce(ids[i], to)
+                            }
+                        };
+                    }
+                    self.finish_call(d, false, sig, inst, &ids, vec![], span, span)
+                }
+            }
+            Value::Variant(d, i) => {
+                let ty = self.adt_instance(d, ft.ret);
+                let v = &self.cx.p.adts[&d].variants[i as usize];
+                let TyKind::Adt(_, inst) = ty.kind() else { unreachable!() };
+                if v.fields.len() != ids.len() {
+                    self.diags.push(Diag::error("E0202", span, format!("`{}` takes {} values, the callback gets {}", v.name, v.fields.len(), ids.len())));
+                    self.error(span)
+                } else {
+                    let mut fs = vec![];
+                    for (k, f) in v.fields.iter().enumerate() {
+                        let value = self.coerce(ids[k], f.ty.subst(inst));
+                        fs.push(FieldInit { field: k as u32, mode: Mode::Move, value });
+                    }
+                    let fields = self.body.field_inits.extend(fs);
+                    self.push(ExprKind::Adt { variant: i, fields, base: ExprId::NONE }, ty, span)
+                }
+            }
+            _ => self.error(span),
+        };
+        let v = match self.fails_of(v) {
+            Some(set) => self.propagate(v, set, span),
+            None => v,
+        };
+        let v = if ft.ret == Ty::UNIT { self.to_unit(v) } else { self.coerce(v, ft.ret) };
+        self.end_closure(id, ft.kind, params, v, span)
+    }
+
+    pub fn closure(&mut self, e: ast::ExprId, expected: Option<&'static FnTy>) -> ExprId {
+        let ast::Expr { kind: ast::ExprKind::Closure { params, body, owned, .. }, span } = self.ast.exprs[e] else { unreachable!() };
+        let kind = match expected {
+            Some(f) => f.kind,
+            None if owned => FnKind::Owned,
+            None => FnKind::Many,
+        };
+        if let Some(f) = expected
+            && f.kind == FnKind::Owned
+            && !owned
+        {
+            self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it"));
+        }
+        let given = &self.ast.closure_params[params];
+        if let Some(f) = expected
+            && f.params.len() != given.len()
+        {
+            let plural = if f.params.len() == 1 { "" } else { "s" };
+            self.diags.push(Diag::error("E0203", span, format!("this callback gets {} argument{plural}, found {} parameter{}", f.params.len(), given.len(), if given.len() == 1 { "" } else { "s" })));
+            return self.error(span);
+        }
+        let id = self.begin_closure(kind);
+        let mark = self.undo.len();
+        let mut ps = vec![];
+        let mut patterns = vec![];
+        for (i, p) in given.iter().enumerate() {
+            let pspan = self.ast.pats[p.pat].span;
+            let mut mode = crate::types::mode(p.mode);
+            let mut pat_mode = None;
+            if let ast::PatKind::Bind { mode: m, .. } = self.ast.pats[p.pat].kind
+                && m != ast::Mode::Read
+            {
+                pat_mode = Some(crate::types::mode(m));
+            }
+            mode = pat_mode.unwrap_or(mode);
+            let mut ty = if p.ty.is_some() { self.lower_ty(p.ty) } else { NO };
+            if let Some(f) = expected {
+                let (m, t) = f.params[i];
+                if ty != NO && !self.s.infer.unify(t, ty) {
+                    self.mismatch(pspan, t, ty);
+                }
+                ty = self.s.infer.shallow(t);
+                if mode != m && mode != Mode::Read {
+                    self.diags.push(Diag::error("E0205", pspan, format!("this callback parameter is {}", crate::headers::mode_words(m))));
+                }
+                mode = m;
+            } else if ty == NO {
+                ty = self.s.infer.fresh(Kind::Any, pspan);
+            }
+            match self.ast.pats[p.pat].kind {
+                ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } => {
+                    let l = self.local(name.sym, ty, mode == Mode::Mut, LocalKind::Param(mode), pspan);
+                    self.bind(name.sym, l);
+                    ps.push(ClosureParam { mode, local: l, pat: PatId::NONE });
+                }
+                ast::PatKind::Wild => {
+                    let l = self.local(sym::UNDERSCORE, ty, false, LocalKind::Param(mode), pspan);
+                    ps.push(ClosureParam { mode, local: l, pat: PatId::NONE });
+                }
+                _ => {
+                    let l = self.local(sym::EMPTY, ty, false, LocalKind::Param(mode), pspan);
+                    ps.push(ClosureParam { mode, local: l, pat: PatId::NONE });
+                    patterns.push((i, p.pat, ty, mode));
+                }
+            }
+        }
+        for (i, p, ty, mode) in patterns {
+            let by = match mode {
+                Mode::Read => pat::By::Borrow,
+                Mode::Mut => pat::By::Mut,
+                Mode::Move => pat::By::Value,
+            };
+            let q = self.pattern(p, ty, by);
+            self.coverage.push(Coverage { kind: CoverKind::Irrefutable(q, "a callback parameter"), span: self.ast.pats[p].span, ty });
+            ps[i].pat = q;
+        }
+        let ret = match expected {
+            Some(f) => f.ret,
+            None => self.s.infer.fresh(Kind::Any, span),
+        };
+        self.enter_closure(id, expected.unwrap_or(plain_fn()), ret);
+        let v = if self.s.infer.shallow(ret) == Ty::UNIT { self.discard(body) } else { self.closure_body(body, ret) };
+        self.unbind(mark);
+        self.end_closure(id, kind, ps, v, span)
+    }
+    fn closure_body(&mut self, body: ast::ExprId, ret: Ty) -> ExprId {
+        let v = self.expr(body, ret);
+        let t = self.shallow_ty(v);
+        if t == Ty::NEVER && self.s.infer.kind(ret) == Some(Kind::Any) && self.s.infer.shallow(ret) == ret {
+            return v;
+        }
+        self.coerce(v, ret)
+    }
+    fn begin_closure(&mut self, kind: FnKind) -> ClosureId {
+        let parent = self.frames.last().map_or(ClosureId::NONE, |f| f.closure);
+        self.closure_parents.push(parent);
+        self.closure_ranges.push((self.body.exprs.len() as u32, 0));
+        let id = self.body.closures.push(Closure { kind, params: vec![], captures: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], fails: vec![] });
+        self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), loops_base: self.loops.len() });
+        id
+    }
+    fn enter_closure(&mut self, id: ClosureId, ft: &FnTy, ret: Ty) {
+        debug_assert_eq!(self.frames.last().unwrap().closure, id);
+        self.services.extend_from_slice(ft.needs);
+        let fails: Vec<Ty> = ft.fails.iter().map(|f| self.zonk(*f)).filter(|f| !f.has(flags::INFER)).collect();
+        let f = self.frames.last_mut().unwrap();
+        f.ret = ret;
+        f.fails = intern_tys(&fails);
+    }
+    fn end_closure(&mut self, id: ClosureId, kind: FnKind, params: Vec<ClosureParam>, body: ExprId, span: Span) -> ExprId {
+        let f = self.frames.pop().unwrap();
+        self.closure_ranges[id.0 as usize].1 = self.body.exprs.len() as u32;
+        self.services.truncate(f.services_base);
+        let mut fails = f.fails.to_vec();
+        fails.extend(f.raised);
+        let c = &mut self.body.closures[id];
+        *c = Closure { kind, params, captures: vec![], body, ret: f.ret, needs: f.used, fails };
+        let args: Vec<Ty> = self.generics.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect();
+        let ty = Ty::new(TyKind::Closure(self.owner, id.0, intern_tys(&args)));
+        self.push(ExprKind::Closure(id), ty, span)
+    }
+    pub fn own_closure(&mut self, e: ExprId, id: ClosureId, f: &'static FnTy, to: Ty, span: Span) -> ExprId {
+        let c = &self.body.closures[id];
+        let (n, ret) = (c.params.len(), c.ret);
+        let ps: Vec<(Mode, Ty)> = c.params.iter().map(|p| (p.mode, self.body.locals[p.local].ty)).collect();
+        let same = n == f.params.len() && ps.iter().zip(f.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(a.1, b.1));
+        if !same || !self.s.infer.unify(f.ret, ret) {
+            let got = Ty::func(FnKind::Owned, &ps, ret, &[], &[]);
+            self.mismatch(span, to, got);
+            return self.error(span);
+        }
+        if self.body.closures[id].kind != FnKind::Owned {
+            self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it"));
+        }
+        let extra: Vec<Ty> = self.body.closures[id].fails.iter().copied().filter(|t| !f.fails.contains(t)).collect();
+        if let Some(t) = extra.first() {
+            self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which its type `{}` does not allow", self.show(*t), self.show(to))));
+        }
+        if let Some(s) = self.body.closures[id].needs.first() {
+            self.diags.push(Diag::error("E0300", span, format!("an owned callback cannot capture the service `{}`", self.show(*s))).note("list it in the callback type with `needs`"));
+        }
+        self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
+    }
+
+    fn old(&mut self, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
+        let [a] = self.ast.args[args] else {
+            self.diags.push(Diag::error("E0203", span, "`old` takes one argument"));
+            return self.error(span);
+        };
+        if !self.old_ok {
+            self.diags.push(Diag::error("E0305", span, "`old` can only be used in `ensures` and loop invariants"));
+        }
+        let v = self.expr(a.value, want);
+        let t = self.body.exprs[v].ty;
+        self.push(ExprKind::Old(v), t, span)
+    }
+}
+
+fn plain_fn() -> &'static FnTy {
+    static PLAIN: FnTy = FnTy { kind: FnKind::Many, params: &[], ret: Ty::UNIT, needs: &[], fails: &[] };
+    &PLAIN
+}

@@ -1,0 +1,347 @@
+use crate::cx::*;
+use dream_ast as ast;
+use dream_ast::{Ast, ExprKind, ItemId, ItemKind, StmtKind};
+use dream_base::{Diag, FxHashMap, Hash128, IndexVec, SourceMap, Span, Symbol, sym};
+use dream_thir::{Def, DefId, DefKind, Program};
+
+pub struct Collector<'a> {
+    pub cx: Cx<'a>,
+    pub diags: Vec<Diag>,
+    modules: FxHashMap<Symbol, DefId>,
+    uses: Vec<Use>,
+}
+struct Use {
+    ast: u32,
+    tree: ast::UseTree,
+    prefix: Vec<ast::Ident>,
+    scope: ScopeId,
+    exported: bool,
+    done: bool,
+}
+
+impl<'a> Collector<'a> {
+    pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> Self {
+        let cx = Cx {
+            asts,
+            sm,
+            p: Program::default(),
+            src: IndexVec::new(),
+            scopes: IndexVec::new(),
+            module_scope: FxHashMap::default(),
+            prelude: ScopeId::NONE,
+            item_defs: vec![FxHashMap::default(); asts.len()],
+            block_scopes: vec![FxHashMap::default(); asts.len()],
+            thunks: FxHashMap::default(),
+            inherent: FxHashMap::default(),
+            trait_methods: FxHashMap::default(),
+            lang: LangIds::NONE,
+        };
+        Collector { cx, diags: vec![], modules: FxHashMap::default(), uses: vec![] }
+    }
+
+    pub fn run(mut self) -> (Cx<'a>, Vec<Diag>) {
+        let modules: Vec<DefId> = self.cx.asts.iter().map(|a| self.module(&self.module_name(a))).collect();
+        self.cx.prelude = self.modules.get(&Symbol::intern("std.prelude")).map_or(ScopeId::NONE, |m| self.cx.module_scope[m]);
+        for (_, s) in self.cx.scopes.raw.iter_mut().enumerate().filter(|(i, _)| *i as u32 != self.cx.prelude.0) {
+            s.parent = self.cx.prelude;
+        }
+        for (i, m) in modules.iter().enumerate() {
+            let ast = &self.cx.asts[i];
+            let scope = self.cx.module_scope[m];
+            for &it in &ast.root {
+                self.item(i as u32, it, *m, scope);
+            }
+            if ast.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Item(_))) {
+                self.local_items(i as u32, *m, scope);
+            }
+        }
+        self.cx.lang = LangIds::load(&self.cx.p);
+        self.resolve_uses();
+        (self.cx, self.diags)
+    }
+
+    fn module_name(&self, a: &Ast) -> String {
+        if a.file.0.is_none() { "main".into() } else { self.cx.sm.file(a.file.0).module.clone() }
+    }
+    fn module(&mut self, path: &str) -> DefId {
+        let key = Symbol::intern(path);
+        if let Some(m) = self.modules.get(&key) {
+            return *m;
+        }
+        let (parent, name) = match path.rsplit_once('.') {
+            Some((p, n)) => (self.module(p), n),
+            None => (DefId::NONE, path),
+        };
+        let name = Symbol::intern(name);
+        let d = self.def(DefKind::Module, name, parent, Span::NONE, true, Src { ast: 0, item: ItemId::NONE, scope: ScopeId::NONE, thunk: ast::ExprId::NONE, thunk_ty: ast::TyId::NONE });
+        let s = self.cx.scopes.push(Scope { parent: ScopeId::NONE, module: d, names: FxHashMap::default() });
+        self.cx.src[d].scope = s;
+        self.cx.module_scope.insert(d, s);
+        self.modules.insert(key, d);
+        if parent.is_some() {
+            let ps = self.cx.module_scope[&parent];
+            let n = self.cx.scopes[ps].names.entry(name).or_insert(Names::NONE);
+            n.module = d;
+            n.exported |= MODULE;
+        }
+        d
+    }
+
+    fn def(&mut self, kind: DefKind, name: Symbol, parent: DefId, span: Span, is_pub: bool, src: Src) -> DefId {
+        self.cx.src.push(src);
+        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, hash: Hash128::default() })
+    }
+
+    fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
+        let n = self.cx.scopes[scope].names.entry(name.sym).or_insert(Names::NONE);
+        let slot = if ns == TY { &mut n.ty } else { &mut n.val };
+        if slot.is_some() {
+            let old = self.cx.p.defs[*slot].span;
+            self.diags.push(Diag::error("E0100", name.span, format!("`{}` is defined twice in this module", name.sym)).label(old, "first defined here"));
+            return;
+        }
+        *slot = d;
+        if exported {
+            n.exported |= ns;
+        }
+    }
+
+    fn item(&mut self, ai: u32, id: ItemId, parent: DefId, scope: ScopeId) -> DefId {
+        let a = &self.cx.asts[ai as usize];
+        let it = a.items[id];
+        let src = Src { ast: ai, item: id, scope, thunk: ast::ExprId::NONE, thunk_ty: ast::TyId::NONE };
+        let (kind, ns) = match it.kind {
+            ItemKind::Error => return DefId::NONE,
+            ItemKind::Fn(_) => (DefKind::Fn, VAL),
+            ItemKind::Struct { .. } => (DefKind::Struct, TY),
+            ItemKind::Enum { .. } => (DefKind::Enum, TY),
+            ItemKind::TypeAlias { .. } => (DefKind::Alias, TY),
+            ItemKind::Const { .. } => (DefKind::Const, VAL),
+            ItemKind::Trait { .. } => (DefKind::Trait, TY),
+            ItemKind::Service { .. } => (DefKind::Service, TY),
+            ItemKind::Impl { .. } => (DefKind::Impl, 0),
+            ItemKind::Law { .. } => (DefKind::Law, VAL),
+            ItemKind::Test { .. } => (DefKind::Test, 0),
+            ItemKind::Use(tree) => {
+                self.uses.push(Use { ast: ai, tree, prefix: vec![], scope, exported: it.is_pub, done: false });
+                return DefId::NONE;
+            }
+            ItemKind::MacroCall { path, .. } => {
+                self.diags.push(Diag::error("E0102", path.span, format!("there is no macro `{}` in scope", a.path_string(path))));
+                return DefId::NONE;
+            }
+        };
+        let is_member = matches!(self.cx.p.defs[parent].kind, DefKind::Impl | DefKind::Trait | DefKind::Service);
+        let of_trait = is_member && (self.cx.p.defs[parent].kind != DefKind::Impl || matches!(self.cx.item(parent).kind, ItemKind::Impl { of, .. } if of.is_some()));
+        let d = self.def(kind, it.name.sym, parent, if it.name.span.is_none() { it.span } else { it.name.span }, it.is_pub || of_trait, src);
+        self.cx.item_defs[ai as usize].insert(id, d);
+        if ns != 0 && !is_member {
+            self.bind(scope, it.name, d, ns, it.is_pub);
+        }
+        for at in &a.attrs[it.attrs] {
+            if at.name.sym == sym::LANG
+                && let [arg] = a.expr_lists[at.args]
+                && let ExprKind::Str(s) = a.exprs[arg].kind
+            {
+                self.cx.p.lang.items.insert(s, d);
+            }
+        }
+        match it.kind {
+            ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } | ItemKind::Impl { items, .. } => {
+                for &m in &a.item_lists[items] {
+                    self.item(ai, m, d, scope);
+                }
+            }
+            ItemKind::Fn(f) => {
+                for p in &a.params[f.params] {
+                    self.thunk(src, d, p.name, p.default, p.ty);
+                }
+            }
+            ItemKind::Struct { fields, .. } => self.field_thunks(src, d, fields),
+            ItemKind::Enum { variants, .. } => {
+                for v in &a.variants[variants] {
+                    self.field_thunks(src, d, v.fields);
+                }
+            }
+            ItemKind::Test { .. } => self.cx.p.tests.push(d),
+            _ => {}
+        }
+        d
+    }
+    fn field_thunks(&mut self, src: Src, d: DefId, fields: dream_base::List<ast::FieldDecl>) {
+        let a = &self.cx.asts[src.ast as usize];
+        for f in &a.fields[fields] {
+            self.thunk(src, d, f.name, f.default, f.ty);
+        }
+    }
+    fn thunk(&mut self, src: Src, owner: DefId, name: ast::Ident, default: ast::ExprId, ty: ast::TyId) {
+        if default.is_some() {
+            let d = self.def(DefKind::Fn, name.sym, owner, name.span, true, Src { thunk: default, thunk_ty: ty, ..src });
+            self.cx.thunks.insert((src.ast, default), d);
+        }
+    }
+
+    fn local_items(&mut self, ai: u32, module: DefId, module_scope: ScopeId) {
+        let a = &self.cx.asts[ai as usize];
+        let mut blocks: Vec<(Span, ast::ExprId, dream_base::List<ast::Stmt>)> = vec![];
+        for (e, x) in a.exprs.iter_enumerated() {
+            if let ExprKind::Block { stmts, .. } = x.kind
+                && a.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Item(_)))
+            {
+                blocks.push((x.span, e, stmts));
+            }
+        }
+        blocks.sort_by_key(|b| (b.0.lo, std::cmp::Reverse(b.0.hi)));
+        let mut open: Vec<(Span, ScopeId)> = vec![];
+        for (span, e, stmts) in blocks {
+            while open.last().is_some_and(|o| o.0.hi < span.hi) {
+                open.pop();
+            }
+            let parent = open.last().map_or(module_scope, |o| o.1);
+            let scope = self.cx.scopes.push(Scope { parent, module, names: FxHashMap::default() });
+            open.push((span, scope));
+            self.cx.block_scopes[ai as usize].insert(e, scope);
+            for s in &a.stmts[stmts] {
+                if let StmtKind::Item(i) = s.kind {
+                    self.item(ai, i, module, scope);
+                }
+            }
+        }
+    }
+
+    fn resolve_uses(&mut self) {
+        let mut flat = vec![];
+        let mut work = std::mem::take(&mut self.uses);
+        work.reverse();
+        while let Some(u) = work.pop() {
+            let a = &self.cx.asts[u.ast as usize];
+            let mut path = u.prefix.clone();
+            path.extend_from_slice(&a.idents[u.tree.path]);
+            if u.tree.braced {
+                for c in a.uses[u.tree.children].iter().rev() {
+                    work.push(Use { tree: *c, prefix: path.clone(), ..u });
+                }
+            } else {
+                flat.push(Use { prefix: path, ..u });
+            }
+        }
+        loop {
+            let mut progress = false;
+            for u in flat.iter_mut().filter(|u| !u.done) {
+                if let Ok(n) = self.find_use(u) {
+                    u.done = true;
+                    progress = true;
+                    self.import(u, n);
+                }
+            }
+            if !progress {
+                break;
+            }
+        }
+        for u in flat.iter_mut() {
+            if !u.done {
+                if let Err(d) = self.find_use(u) {
+                    self.diags.push(d);
+                }
+            } else if let Ok(n) = self.find_use(u) {
+                self.import(u, n);
+            }
+        }
+    }
+    fn import(&mut self, u: &Use, found: Names) {
+        let e = self.cx.scopes[u.scope].names.entry(u.tree.alias.sym).or_insert(Names::NONE);
+        let mut clash = DefId::NONE;
+        for (ns, slot, new) in [(TY, &mut e.ty, found.ty), (VAL, &mut e.val, found.val), (MODULE, &mut e.module, found.module)] {
+            if new.is_none() {
+                continue;
+            }
+            if slot.is_some() && *slot != new {
+                clash = *slot;
+                continue;
+            }
+            *slot = new;
+            if u.exported {
+                e.exported |= ns;
+            }
+        }
+        if found.variant.0.is_some() {
+            e.variant = found.variant;
+            if u.exported {
+                e.exported |= VARIANT;
+            }
+        }
+        if clash.is_some() {
+            let old = self.cx.p.defs[clash].span;
+            let d = Diag::error("E0100", u.tree.alias.span, format!("`{}` is already defined in this module", u.tree.alias.sym)).label(old, "defined here").note("import it under another name with `as`");
+            if !self.diags.iter().any(|x| x.span == d.span && x.code == d.code) {
+                self.diags.push(d);
+            }
+        }
+    }
+    fn find_use(&self, u: &Use) -> Result<Names, Diag> {
+        let cx = &self.cx;
+        let home = cx.scopes[u.scope].module;
+        let first = u.prefix[0];
+        let mut cur = match self.modules.get(&first.sym) {
+            Some(m) => *m,
+            None => {
+                let sibling = cx.p.defs[home].parent;
+                let n = if sibling.is_some() { cx.scopes[cx.module_scope[&sibling]].names.get(&first.sym).copied().unwrap_or(Names::NONE) } else { Names::NONE };
+                let n = if n.module.is_some() { n } else { cx.lookup(u.scope, first.sym, MODULE | TY) };
+                if n.module.is_some() && u.prefix.len() > 1 {
+                    n.module
+                } else if n.ty.is_some() && u.prefix.len() > 1 {
+                    return self.variant_use(n.ty, u, 1);
+                } else {
+                    let mut c = Closest::new(first.sym);
+                    self.modules.keys().filter(|m| !m.as_str().contains('.')).for_each(|m| c.offer(*m));
+                    return Err(did_you_mean(Diag::error("E0101", first.span, format!("there is no module `{}`", first.sym)), c.get()));
+                }
+            }
+        };
+        if u.prefix.len() == 1 {
+            return Ok(Names { module: cur, ..Names::NONE });
+        }
+        for (i, seg) in u.prefix.iter().enumerate().skip(1) {
+            let scope = cx.module_scope[&cur];
+            let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE);
+            let n = if cur == home { all } else { all.only_exported() };
+            if i + 1 == u.prefix.len() {
+                if !n.is_empty() {
+                    return Ok(n);
+                }
+            } else if n.module.is_some() {
+                cur = n.module;
+                continue;
+            } else if n.ty.is_some() {
+                return self.variant_use(n.ty, u, i + 1);
+            }
+            let path = cx.p.path(cur);
+            if !all.is_empty() {
+                let d = Diag::error("E0103", seg.span, format!("`{}` is private to module `{path}`", seg.sym));
+                let at = if all.ty.is_some() { all.ty } else { all.val };
+                return Err(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d });
+            }
+            let mut c = Closest::new(seg.sym);
+            cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
+            return Err(did_you_mean(Diag::error("E0101", seg.span, format!("module `{path}` has no `{}`", seg.sym)), c.get()));
+        }
+        unreachable!()
+    }
+    fn variant_use(&self, ty: DefId, u: &Use, at: usize) -> Result<Names, Diag> {
+        let cx = &self.cx;
+        let name = u.prefix[at];
+        if at + 1 == u.prefix.len()
+            && let ItemKind::Enum { variants, .. } = cx.item(ty).kind
+        {
+            let vs = &cx.ast(ty).variants[variants];
+            if let Some(i) = vs.iter().position(|v| v.name.sym == name.sym) {
+                return Ok(Names { variant: (ty, i as u32), ..Names::NONE });
+            }
+            let mut c = Closest::new(name.sym);
+            vs.iter().for_each(|v| c.offer(v.name.sym));
+            return Err(did_you_mean(Diag::error("E0101", name.span, format!("`{}` has no variant `{}`", cx.name(ty), name.sym)), c.get()));
+        }
+        Err(Diag::error("E0101", name.span, format!("`{}` is not a module", u.prefix[at - 1].sym)))
+    }
+}

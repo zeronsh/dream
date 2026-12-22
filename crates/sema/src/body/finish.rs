@@ -1,0 +1,312 @@
+use super::exhaust::{Coverer, Gap};
+use super::select::Sel;
+use super::*;
+use crate::types::{int_max, int_min};
+
+impl<'a> Fcx<'a> {
+    pub fn finish(&mut self) {
+        self.unbind(0);
+        self.settle();
+        self.run_deferred();
+        self.s.infer.default_literals();
+        self.settle();
+        self.run_deferred();
+        self.report_open();
+        self.zonk_body();
+        self.captures();
+        self.cover();
+    }
+
+    fn run_deferred(&mut self) {
+        let ops = std::mem::take(&mut self.deferred);
+        for d in ops {
+            if self.s.infer.kind(self.shallow_ty(d.l)) == Some(Kind::Any) && self.s.infer.kind(self.shallow_ty(d.r)) == Some(Kind::Any) {
+                self.deferred.push(d);
+                continue;
+            }
+            let old = self.body.exprs[d.at];
+            let new = self.operator(d.op, d.l, d.r, old.span);
+            let x = self.body.exprs[new];
+            if !self.s.infer.unify(old.ty, x.ty) {
+                self.mismatch(old.span, old.ty, x.ty);
+            }
+            self.body.exprs[d.at] = x;
+            self.body.exprs[new].kind = ExprKind::Error;
+        }
+    }
+
+    fn report_open(&mut self) {
+        let open: Vec<u32> = self.s.infer.open_vars().collect();
+        let mut reported = self.diags.iter().any(|d| d.is_error());
+        let mut sure: Vec<u32> = vec![];
+        if !open.is_empty() && !reported {
+            let mut used = |t: Ty| {
+                self.s.infer.zonk(t).any(&mut |x| {
+                    if let TyKind::Infer(i) = x.kind()
+                        && !sure.contains(&i)
+                    {
+                        sure.push(i);
+                    }
+                    false
+                });
+            };
+            self.body.locals.iter().filter(|l| l.ty.has(flags::INFER)).for_each(|l| used(l.ty));
+            self.body.exprs.iter().filter(|e| e.ty.has(flags::INFER)).for_each(|e| used(e.ty));
+        }
+        for i in open {
+            if !reported && sure.contains(&i) {
+                let local = self.body.locals.iter().find(|l| self.s.infer.zonk(l.ty).any(&mut |x| x.kind() == TyKind::Infer(i)));
+                let span = match local {
+                    Some(l) => l.span,
+                    None => {
+                        let at = self.body.exprs.iter().find(|e| self.s.infer.zonk(e.ty).any(&mut |x| x.kind() == TyKind::Infer(i)));
+                        at.map_or(self.s.infer.span(i), |e| e.span)
+                    }
+                };
+                let d = match local {
+                    Some(l) if l.name != sym::EMPTY => Diag::error("E0201", span, format!("the type of `{}` cannot be determined: `{}`", l.name, self.show(l.ty))).note(format!("annotate it: `{}: Type`", l.name)),
+                    _ => Diag::error("E0201", span, "the type of this expression cannot be determined").note("add a type annotation or type arguments"),
+                };
+                self.diags.push(d);
+                reported = true;
+            }
+            self.s.infer.fail(i);
+        }
+        self.pending.clear();
+    }
+
+    fn final_ty(&mut self, t: Ty) -> Ty {
+        if t == NO || !t.has(flags::INFER | flags::ASSOC) {
+            return t;
+        }
+        let t = self.zonk(t);
+        self.normalize(t)
+    }
+    fn final_tys(&mut self, ts: Tys) -> Tys {
+        if ts.iter().all(|t| !t.has(flags::INFER | flags::ASSOC)) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }
+    }
+    fn final_target(&mut self, method: DefId, args: Tys) -> Option<(DefId, Tys)> {
+        let tr = self.cx.p.defs[method].parent;
+        let n = self.cx.p.traits.get(&tr)?.generics.params.len();
+        match self.select(args[0], TraitRef { def: tr, args: intern_tys(&args[1..n]) }) {
+            Sel::Impl(d, iargs) => {
+                let im = &self.cx.p.impls[&d];
+                Some(match im.methods.get(&self.cx.name(method)) {
+                    Some(m) => {
+                        let mut v = iargs;
+                        v.extend_from_slice(&args[n..]);
+                        (*m, intern_tys(&v))
+                    }
+                    None => (method, args),
+                })
+            }
+            _ => None,
+        }
+    }
+    fn final_callee(&mut self, c: Callee) -> Callee {
+        match c {
+            Callee::Fn { def, args } => Callee::Fn { def, args: self.final_tys(args) },
+            Callee::Trait { method, self_ty, args } => {
+                let args = self.final_tys(args);
+                match self.final_target(method, args) {
+                    Some((def, args)) => Callee::Fn { def, args },
+                    None => Callee::Trait { method, self_ty: self.final_ty(self_ty), args },
+                }
+            }
+            Callee::Service { service, method, args } => Callee::Service { service: self.final_ty(service), method, args: self.final_tys(args) },
+            Callee::Value(_) => c,
+        }
+    }
+
+    fn zonk_body(&mut self) {
+        for i in 0..self.body.exprs.len() {
+            let id = ExprId(i as u32);
+            let x = self.body.exprs[id];
+            let ty = self.final_ty(x.ty);
+            let kind = match x.kind {
+                ExprKind::Int(n) => match ty.kind() {
+                    TyKind::Float(f) => ExprKind::Float(if f == FloatTy::F32 { (n as f32) as f64 } else { n as f64 }.to_bits()),
+                    TyKind::Int(t) => {
+                        if !(int_min(t)..=int_max(t)).contains(&n) {
+                            self.diags.push(Diag::error("E0222", x.span, format!("`{n}` does not fit in `{}`, which holds {} to {}", t.name(), int_min(t), int_max(t))));
+                        }
+                        x.kind
+                    }
+                    _ => x.kind,
+                },
+                ExprKind::Call { callee, args, fails } => ExprKind::Call { callee: self.final_callee(callee), args, fails: self.final_ty(fails) },
+                ExprKind::Intrinsic { op, targs, args } => ExprKind::Intrinsic { op, targs: self.final_tys(targs), args },
+                ExprKind::Const(d, args) => ExprKind::Const(d, self.final_tys(args)),
+                ExprKind::FnItem(d, args) => ExprKind::FnItem(d, self.final_tys(args)),
+                ExprKind::Repeat(e, n) => ExprKind::Repeat(e, self.final_ty(n)),
+                ExprKind::Fail { value, set } => ExprKind::Fail { value, set: self.final_ty(set) },
+                ExprKind::For { id, pat, iter, source: IterSource::Next { method, args }, mode, invariants, body } => {
+                    let args = self.final_tys(args);
+                    let (method, args) = if self.cx.p.defs[self.cx.p.defs[method].parent].kind == DefKind::Trait { self.final_target(method, args).unwrap_or((method, args)) } else { (method, args) };
+                    ExprKind::For { id, pat, iter, source: IterSource::Next { method, args }, mode, invariants, body }
+                }
+                k => k,
+            };
+            self.body.exprs[id] = Expr { kind, ty, span: x.span };
+        }
+        for i in 0..self.body.locals.len() {
+            let l = LocalId(i as u32);
+            let t = self.final_ty(self.body.locals[l].ty);
+            let copy = self.body.locals[l].kind == LocalKind::Borrow && self.is_copy(t);
+            let l = &mut self.body.locals[l];
+            l.ty = t;
+            if copy {
+                l.kind = LocalKind::Var;
+            }
+        }
+        for i in 0..self.body.pats.len() {
+            let p = PatId(i as u32);
+            let q = self.body.pats[p];
+            let ty = self.final_ty(q.ty);
+            let kind = match q.kind {
+                PatKind::ErrorCase { ty, pat } => PatKind::ErrorCase { ty: self.final_ty(ty), pat },
+                PatKind::IterSeq { items, next } => PatKind::IterSeq { items, next: self.final_callee(next) },
+                k => k,
+            };
+            self.body.pats[p] = Pat { kind, ty, span: q.span };
+        }
+        for i in 0..self.body.closures.len() {
+            let c = ClosureId(i as u32);
+            let (ret, needs, fails) = {
+                let c = &self.body.closures[c];
+                (c.ret, c.needs.clone(), c.fails.clone())
+            };
+            let ret = self.final_ty(ret);
+            let needs = needs.into_iter().map(|t| self.final_ty(t)).collect();
+            let mut flat = vec![];
+            for f in fails {
+                match self.final_ty(f).kind() {
+                    TyKind::ErrorSet(ts) => flat.extend_from_slice(ts),
+                    _ => flat.push(self.final_ty(f)),
+                }
+            }
+            let c = &mut self.body.closures[c];
+            c.ret = ret;
+            c.needs = needs;
+            c.fails = flat;
+        }
+        for i in 0..self.body.stmts.raw.len() {
+            if let StmtKind::Provide { service, handler, value } = self.body.stmts.raw[i].kind {
+                self.body.stmts.raw[i].kind = StmtKind::Provide { service: self.final_ty(service), handler, value };
+            }
+        }
+        self.resolve_interps();
+        if let Some(h) = self.hidden {
+            self.hidden = Some(self.final_ty(h));
+        }
+    }
+
+    fn resolve_interps(&mut self) {
+        let tr = self.cx.lang.display;
+        let Some(m) = self.cx.p.traits.get(&tr).and_then(|t| t.methods.first()).map(|m| m.1) else { return };
+        for e in std::mem::take(&mut self.interps) {
+            let ExprKind::Interp { parts, .. } = self.body.exprs[e].kind else { continue };
+            for i in parts.range() {
+                let InterpPart::Expr { value, spec, .. } = self.body.interp.raw[i] else { continue };
+                let t = self.body.exprs[value].ty;
+                if t == Ty::UNIT || matches!(t.kind(), TyKind::Closure(..) | TyKind::Fn(_) | TyKind::Opaque(..)) {
+                    self.diags.push(Diag::error("E0240", self.body.exprs[value].span, format!("`{}` cannot be shown as text", self.show(t))));
+                }
+                let args = intern_tys(&[t]);
+                let method = self.final_callee(Callee::Trait { method: m, self_ty: t, args });
+                self.body.interp.raw[i] = InterpPart::Expr { value, spec, method };
+            }
+        }
+    }
+
+    fn cover(&mut self) {
+        let work = std::mem::take(&mut self.coverage);
+        let mut out = vec![];
+        for c in work {
+            let ty = self.final_ty(c.ty);
+            if ty.has(flags::ERROR) {
+                continue;
+            }
+            let mut v = Coverer::new(&self.cx.p, &self.body);
+            match c.kind {
+                CoverKind::Arms(arms) => {
+                    let arms = &self.body.arms[arms];
+                    if arms.iter().any(|a| self.has_error(a.pat)) {
+                        continue;
+                    }
+                    let (gap, dead) = v.arms(arms, ty);
+                    match gap {
+                        Gap::None => {}
+                        Gap::Witness(w) => out.push(Diag::error("E0250", c.span, format!("not every case is handled: `{w}` is missing")).note("add an arm for it, or `_ => ..` for everything else")),
+                        Gap::TooComplex => out.push(Diag::error("E0251", c.span, "these patterns are too complex to check; add a final `_` arm")),
+                    }
+                    for i in dead {
+                        out.push(Diag::warning("W0250", self.body.pats[arms[i].pat].span, "this arm can never match: the arms before it handle every such value"));
+                    }
+                }
+                CoverKind::Irrefutable(p, place) => {
+                    if self.has_error(p) {
+                        continue;
+                    }
+                    if let Some(w) = v.refutation(p) {
+                        out.push(Diag::error("E0252", c.span, format!("{place} needs a pattern which always matches, but `{w}` is not covered")));
+                    }
+                }
+            }
+        }
+        self.diags.extend(out);
+    }
+    fn has_error(&self, p: PatId) -> bool {
+        if p.is_none() {
+            return false;
+        }
+        let b = &self.body;
+        match b.pats[p].kind {
+            PatKind::Error => true,
+            PatKind::Bind { sub, .. } => self.has_error(sub),
+            PatKind::Lit(e) => matches!(b.exprs[e].kind, ExprKind::Error),
+            PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().any(|f| self.has_error(f.1)),
+            PatKind::Tuple(l) | PatKind::Or(l) => b.pat_lists[l].iter().any(|p| self.has_error(*p)),
+            PatKind::ErrorCase { pat, .. } => self.has_error(pat),
+            PatKind::Seq { before, after, rest, .. } => self.has_error(rest) || b.pat_lists[before].iter().chain(&b.pat_lists[after]).any(|p| self.has_error(*p)),
+            _ => false,
+        }
+    }
+
+    pub fn references(&self) -> Vec<DefId> {
+        let mut out = vec![];
+        let mut callee = |c: Callee| match c {
+            Callee::Fn { def, .. } => out.push(def),
+            Callee::Trait { method, .. } => out.push(method),
+            Callee::Service { method, .. } => out.push(method),
+            Callee::Value(_) => {}
+        };
+        for x in self.body.exprs.iter() {
+            match x.kind {
+                ExprKind::Call { callee: c, .. } => callee(c),
+                ExprKind::Const(d, _) | ExprKind::FnItem(d, _) => callee(Callee::Fn { def: d, args: &[] }),
+                ExprKind::Propagate { map: ErrorMap::From { def, args }, .. } | ExprKind::PropagateResult { map: ErrorMap::From { def, args }, .. } => callee(Callee::Fn { def, args }),
+                ExprKind::For { source: IterSource::Next { method, args }, .. } => callee(Callee::Fn { def: method, args }),
+                _ => {}
+            }
+        }
+        for p in &self.body.interp.raw {
+            if let InterpPart::Expr { method, .. } = p
+                && !matches!(method, Callee::Trait { method: DefId::NONE, .. })
+            {
+                callee(*method);
+            }
+        }
+        for p in self.body.pats.iter() {
+            if let PatKind::IterSeq { next, .. } = p.kind {
+                callee(next);
+            }
+        }
+        for h in &self.handlers {
+            out.extend(self.cx.p.impls[h].methods.values());
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+}

@@ -1,0 +1,434 @@
+use super::select::Sel;
+use super::*;
+use dream_ast::{ExprKind as E, StmtKind as S};
+use dream_base::List;
+
+impl<'a> Fcx<'a> {
+    pub fn to_unit(&mut self, v: ExprId) -> ExprId {
+        let t = self.shallow_ty(v);
+        if t == Ty::UNIT || t == Ty::NEVER || t == Ty::ERROR {
+            return v;
+        }
+        let span = self.span_of(v);
+        let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Expr(v), span }]);
+        self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::UNIT, span)
+    }
+    pub fn discard(&mut self, e: ast::ExprId) -> ExprId {
+        let v = self.expr(e, Ty::UNIT);
+        self.to_unit(v)
+    }
+    fn is_statement_like(&self, e: ast::ExprId) -> bool {
+        matches!(self.ast.exprs[e].kind, E::If { .. } | E::Match { .. } | E::Block { .. } | E::Catch { .. } | E::Loop { .. })
+    }
+
+    pub fn block(&mut self, e: ast::ExprId, stmts: List<ast::Stmt>, tail: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        let mark = self.undo.len();
+        let services = self.services.len();
+        let scope = self.scope;
+        if let Some(s) = self.cx.block_scopes[self.ast_index as usize].get(&e) {
+            self.scope = *s;
+        }
+        let mut out = vec![];
+        let mut diverges = false;
+        for s in &self.ast.stmts[stmts] {
+            let from = out.len();
+            self.stmt(s, &mut out);
+            diverges |= out[from..].iter().any(|s| self.stmt_diverges(s));
+        }
+        let mut t = NO;
+        let mut end = ExprId::NONE;
+        if tail.is_some() {
+            if want != NO && self.s.infer.shallow(want) == Ty::UNIT {
+                end = self.discard(tail);
+            } else {
+                end = self.expr(tail, want);
+            }
+            t = self.shallow_ty(end);
+        }
+        self.unbind(mark);
+        self.services.truncate(services);
+        self.scope = scope;
+        let ty = if diverges {
+            Ty::NEVER
+        } else if end.is_some() {
+            t
+        } else {
+            Ty::UNIT
+        };
+        let stmts = self.body.stmts.extend(out);
+        self.push(ExprKind::Block { stmts, tail: end }, ty, span)
+    }
+    fn stmt_diverges(&self, s: &Stmt) -> bool {
+        match s.kind {
+            StmtKind::Expr(e) => self.body.exprs[e].ty == Ty::NEVER,
+            StmtKind::Let { init, .. } => init.is_some() && self.diverging_init(init),
+            _ => false,
+        }
+    }
+    fn diverging_init(&self, e: ExprId) -> bool {
+        let x = self.body.exprs[e];
+        x.ty == Ty::NEVER || matches!(x.kind, ExprKind::Coerce(Coercion::NeverToAny, _))
+    }
+
+    pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<Stmt>) {
+        let span = s.span;
+        let kind = match s.kind {
+            S::Item(_) => return,
+            S::Expr(e) => {
+                let v = if self.is_statement_like(e) { self.discard(e) } else { self.expr(e, NO) };
+                StmtKind::Expr(v)
+            }
+            S::Let { pat, mutable, ty, init, els } => {
+                let want = if ty.is_some() { self.lower_ty(ty) } else { NO };
+                if init.is_none() {
+                    let t = if want == NO { self.s.infer.fresh(Kind::Any, self.ast.pats[pat].span) } else { want };
+                    let p = self.let_pattern(pat, t, mutable);
+                    out.push(Stmt { kind: StmtKind::Let { pat: p, init: ExprId::NONE, els: ExprId::NONE }, span });
+                    return;
+                }
+                let init = if want == NO { self.expr(init, NO) } else { self.expr_to(init, want) };
+                let t = if want == NO { self.shallow_ty(init) } else { want };
+                let els = if els.is_some() {
+                    let b = self.expr(els, NO);
+                    let tb = self.shallow_ty(b);
+                    if tb != Ty::NEVER && tb != Ty::ERROR {
+                        self.diags.push(Diag::error("E0243", self.ast.exprs[els].span, "the `else` block of a `let` must leave the function or the loop").note("end it with `return`, `fail`, `break` or `continue`"));
+                    }
+                    b
+                } else {
+                    ExprId::NONE
+                };
+                let p = self.let_pattern(pat, t, mutable);
+                if els.is_none() {
+                    self.coverage.push(Coverage { kind: CoverKind::Irrefutable(p, "`let` without `else`"), span: self.ast.pats[pat].span, ty: t });
+                }
+                StmtKind::Let { pat: p, init, els }
+            }
+            S::Provide { service, value } => {
+                let Some(k) = self.provide(service, value) else { return };
+                k
+            }
+            S::Defer(e) => {
+                let old = std::mem::replace(&mut self.in_defer, true);
+                let v = self.discard(e);
+                self.in_defer = old;
+                StmtKind::Defer(v)
+            }
+            S::Assert { cond, by } => {
+                let c = self.contract(cond);
+                let by = if by.is_some() {
+                    let old = std::mem::replace(&mut self.spec, true);
+                    let b = self.expr(by, NO);
+                    self.spec = old;
+                    b
+                } else {
+                    ExprId::NONE
+                };
+                StmtKind::Assert { cond: c, by }
+            }
+            S::Assume(c) => StmtKind::Assume(self.contract(c)),
+            S::Expect(c) => {
+                if self.cx.p.defs[self.owner].kind != DefKind::Test && !self.frames.is_empty() && self.cx.p.fns.get(&self.owner).is_some_and(|f| f.flavor == FnFlavor::Ghost) {
+                    self.diags.push(Diag::error("E0305", span, "`expect` cannot be used in a ghost function"));
+                }
+                StmtKind::Expect(self.cond(c))
+            }
+        };
+        out.push(Stmt { kind, span });
+    }
+    fn let_pattern(&mut self, pat: ast::PatId, t: Ty, mutable: bool) -> PatId {
+        let from = self.body.locals.len();
+        let p = self.pattern(pat, t, pat::By::Value);
+        if mutable {
+            self.body.locals.raw[from..].iter_mut().for_each(|l| l.mutable = true);
+        }
+        p
+    }
+
+    fn provide(&mut self, service: ast::TyId, value: ast::ExprId) -> Option<StmtKind> {
+        let env = self.env();
+        let s = self.cx.lower_service(self.ast, env, service, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
+        let v = self.expr(value, NO);
+        self.settle();
+        let t = self.shallow_ty(v);
+        let vspan = self.span_of(v);
+        let handler = self.local(sym::EMPTY, t, true, LocalKind::Var, vspan);
+        let TyKind::Service(d, args) = s.kind() else { return None };
+        if t != Ty::ERROR {
+            match self.select(t, TraitRef { def: d, args }) {
+                Sel::Impl(im, iargs) => {
+                    self.handlers.push(im);
+                    let mut methods: Vec<DefId> = self.cx.p.impls[&im].methods.values().copied().collect();
+                    methods.sort();
+                    for m in methods {
+                        let Some(sig) = self.cx.p.fns.get(&m) else { continue };
+                        for n in &sig.needs {
+                            let n = n.subst(&iargs);
+                            self.use_service(n, vspan, Some(m));
+                        }
+                    }
+                }
+                Sel::Unknown => self.diags.push(Diag::error("E0201", vspan, "the type of this handler must be known here")),
+                _ => {
+                    let name = self.show(s);
+                    self.diags.push(Diag::error("E0306", vspan, format!("`{}` does not handle the service `{name}`", self.show(t))).note(format!("write `impl {name} for {} {{ .. }}`", self.show(t))));
+                }
+            }
+        }
+        self.services.push(s);
+        Some(StmtKind::Provide { service: s, handler, value: v })
+    }
+
+    pub fn if_expr(&mut self, cond: ast::ExprId, then: ast::ExprId, els: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        let mark = self.undo.len();
+        let c = self.cond(cond);
+        if els.is_none() {
+            let t = self.discard(then);
+            self.unbind(mark);
+            return self.push(ExprKind::If { cond: c, then: t, els: ExprId::NONE }, Ty::UNIT, span);
+        }
+        let mut j = Join::new(self, want);
+        let a = j.add(self, then);
+        self.unbind(mark);
+        let b = j.add(self, els);
+        let mut ids = [a, b];
+        let ty = j.finish(self, &mut ids);
+        self.push(ExprKind::If { cond: c, then: ids[0], els: ids[1] }, ty, span)
+    }
+
+    pub fn match_expr(&mut self, scrut: ast::ExprId, mode: ast::Mode, arms: List<ast::Arm>, want: Ty, span: Span) -> ExprId {
+        let v = self.expr(scrut, NO);
+        self.settle();
+        let t = self.shallow_ty(v);
+        let mode = if matches!(self.ast.exprs[scrut].kind, E::Move(_)) { Mode::Move } else { crate::types::mode(mode) };
+        let by = match mode {
+            Mode::Move => pat::By::Value,
+            Mode::Mut => pat::By::Mut,
+            Mode::Read if self.is_place(v) => pat::By::Borrow,
+            Mode::Read => pat::By::Value,
+        };
+        let (arms, mut ty) = self.arms(arms, t, by, want, None);
+        if t == Ty::NEVER {
+            ty = Ty::NEVER;
+        }
+        self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span: self.span_of(v), ty: t });
+        self.push(ExprKind::Match { scrut: v, mode, arms }, ty, span)
+    }
+    pub fn arms(&mut self, arms: List<ast::Arm>, t: Ty, by: pat::By, want: Ty, first: Option<ExprId>) -> (List<Arm>, Ty) {
+        let mut j = Join::new(self, want);
+        if let Some(v) = first {
+            let t = self.shallow_ty(v);
+            if want == NO || self.s.infer.shallow(want) != Ty::UNIT {
+                j.start(self, t);
+            }
+        }
+        let mut out: Vec<Arm> = Vec::with_capacity(arms.len());
+        let mut ids = self.take_ids();
+        for a in &self.ast.arms[arms] {
+            let mark = self.undo.len();
+            let pat = self.pattern(a.pat, t, by);
+            let guard = if a.guard.is_some() { self.cond(a.guard) } else { ExprId::NONE };
+            ids.push(j.add(self, a.body));
+            self.unbind(mark);
+            out.push(Arm { pat, guard, body: ExprId::NONE });
+        }
+        let ty = j.finish(self, &mut ids);
+        out.iter_mut().zip(&ids).for_each(|(a, b)| a.body = *b);
+        self.give_ids(ids);
+        (self.body.arms.extend(out), ty)
+    }
+
+    pub fn begin_loop(&mut self, label: ast::Ident, want: Ty, takes_value: bool) -> LoopId {
+        let id = LoopId(self.next_loop);
+        self.next_loop += 1;
+        let value = if takes_value && want != NO && self.s.infer.shallow(want) != Ty::UNIT && self.s.infer.kind(want).is_none() { want } else { NO };
+        self.loops.push(LoopCx { id, label: label.sym, value, breaks: false, takes_value });
+        id
+    }
+    pub fn find_loop(&mut self, label: ast::Ident, span: Span, what: &str) -> Option<usize> {
+        let base = self.frames.last().map_or(0, |f| f.loops_base);
+        let i = self.loops.iter().rposition(|l| label.is_none() || l.label == label.sym);
+        match i {
+            Some(i) if i >= base => Some(i),
+            Some(_) => {
+                self.diags.push(Diag::error("E0244", span, format!("`{what}` cannot leave a callback")).note("return a value from the callback and act on it after the call"));
+                None
+            }
+            None => {
+                let d = if label.is_none() { Diag::error("E0244", span, format!("`{what}` outside of a loop")) } else { Diag::error("E0244", label.span, format!("there is no loop labelled `{}`", label.sym)) };
+                self.diags.push(d);
+                None
+            }
+        }
+    }
+    pub fn break_expr(&mut self, label: ast::Ident, value: ast::ExprId, span: Span) -> ExprId {
+        let Some(i) = self.find_loop(label, span, "break") else {
+            return self.push(ExprKind::Error, Ty::NEVER, span);
+        };
+        let id = self.loops[i].id;
+        let mut v = ExprId::NONE;
+        if value.is_some() {
+            if !self.loops[i].takes_value {
+                self.diags.push(Diag::error("E0244", span, "only `loop` can give a value with `break`"));
+            }
+            let want = self.loops[i].value;
+            v = if want == NO { self.expr(value, NO) } else { self.expr_to(value, want) };
+            if want == NO {
+                let t = self.shallow_ty(v);
+                if self.loops[i].breaks && self.loops[i].takes_value {
+                    self.mismatch(span, Ty::UNIT, t);
+                }
+                self.loops[i].value = t;
+            }
+        } else if self.loops[i].value != NO && self.loops[i].breaks {
+            let t = self.loops[i].value;
+            self.mismatch(span, t, Ty::UNIT);
+        }
+        self.loops[i].breaks = true;
+        self.push(ExprKind::Break { id, value: v }, Ty::NEVER, span)
+    }
+    pub fn return_expr(&mut self, x: ast::ExprId, span: Span) -> ExprId {
+        if self.in_defer {
+            self.diags.push(Diag::error("E0302", span, "`return` cannot leave a `defer`"));
+        }
+        let ret = self.frames.last().unwrap().ret;
+        let in_closure = self.frames.last().unwrap().closure.is_some();
+        let r = self.s.infer.shallow(ret);
+        let v = if x.is_none() {
+            if r != Ty::UNIT && !self.s.infer.unify(r, Ty::UNIT) {
+                self.diags.push(Diag::error("E0200", span, format!("this function returns `{}`: `return` needs a value", self.show(r))));
+            }
+            ExprId::NONE
+        } else if !in_closure && matches!(r.kind(), TyKind::Opaque(f, _) if f == self.owner) {
+            let v = self.expr(x, NO);
+            self.reveal(v)
+        } else {
+            self.expr_to(x, ret)
+        };
+        self.push(ExprKind::Return(v), Ty::NEVER, span)
+    }
+
+    pub fn loop_specs(&mut self, specs: List<ast::LoopSpec>) -> (List<ExprId>, List<ExprId>) {
+        if specs.is_empty() {
+            return (List::EMPTY, List::EMPTY);
+        }
+        let old = std::mem::replace(&mut self.old_ok, true);
+        let (mut inv, mut dec) = (vec![], vec![]);
+        for s in &self.ast.loop_specs[specs] {
+            let mark = self.undo.len();
+            match *s {
+                ast::LoopSpec::Invariant(e) => inv.push(self.contract(e)),
+                ast::LoopSpec::Decreases(e) => {
+                    let spec = std::mem::replace(&mut self.spec, true);
+                    dec.push(self.expr(e, NO));
+                    self.spec = spec;
+                }
+            }
+            self.unbind(mark);
+        }
+        self.old_ok = old;
+        (self.body.expr_lists.extend(inv), self.body.expr_lists.extend(dec))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn for_loop(&mut self, label: ast::Ident, pat: ast::PatId, iter: ast::ExprId, mode: ast::Mode, specs: List<ast::LoopSpec>, body: ast::ExprId, span: Span) -> ExprId {
+        let mut v = self.expr(iter, NO);
+        self.settle();
+        let mut t = self.shallow_ty(v);
+        let mut mode = if matches!(self.ast.exprs[iter].kind, E::Move(_)) { Mode::Move } else { crate::types::mode(mode) };
+        if let ast::PatKind::Bind { mode: ast::Mode::Mut, .. } = self.ast.pats[pat].kind
+            && mode == Mode::Read
+            && !matches!(self.ast.exprs[iter].kind, E::Range { .. })
+        {
+            self.diags.push(Diag::error("E0205", self.ast.exprs[iter].span, "changing the elements needs exclusive access: write `mut` before the collection"));
+            mode = Mode::Mut;
+        }
+        if self.is_lang(t, self.cx.lang.vec)
+            && let Some(x) = self.as_view(v, t)
+            && mode != Mode::Move
+        {
+            v = x;
+            t = self.body.exprs[v].ty;
+        }
+        let ispan = self.ast.exprs[iter].span;
+        let by = match mode {
+            Mode::Mut => pat::By::Mut,
+            Mode::Move => pat::By::Value,
+            Mode::Read => pat::By::Borrow,
+        };
+        let (source, item, by) = match t.kind() {
+            TyKind::Error => (IterSource::Range, Ty::ERROR, by),
+            TyKind::Slice(x) => (IterSource::Slice, x, by),
+            TyKind::Array(x, _) => (IterSource::Array, x, by),
+            TyKind::Adt(d, args) if d == self.cx.lang.range => (IterSource::Range, args.first().copied().unwrap_or(Ty::USIZE), pat::By::Value),
+            TyKind::Adt(d, args) if d == self.cx.lang.vec => (IterSource::Slice, args[0], by),
+            _ => match self.iterated(t) {
+                Some(x) if self.iter_item_direct(t).is_some() => (IterSource::Generator, x, pat::By::Value),
+                Some(x) => {
+                    let tr = self.cx.lang.iter;
+                    let m = self.cx.p.traits[&tr].methods.iter().find(|m| m.0 == sym::NEXT).map_or(DefId::NONE, |m| m.1);
+                    let target = self.trait_target(tr, m, t, Some(vec![x]), ispan);
+                    (IterSource::Next { method: target.def, args: intern_tys(&target.inst) }, x, pat::By::Value)
+                }
+                None => {
+                    let d = Diag::error("E0245", ispan, format!("`{}` cannot be iterated over", self.show(t)));
+                    self.diags.push(match t.kind() {
+                        TyKind::Str => d.note("use `.chars()`, `.bytes()` or `.lines()`"),
+                        TyKind::Int(_) => d.note("write a range: `0..n`"),
+                        TyKind::Infer(_) => d.note("its type must be known here; add an annotation"),
+                        _ => d.note("implement `Iter` for it, or call a method that returns one"),
+                    });
+                    (IterSource::Range, Ty::ERROR, by)
+                }
+            },
+        };
+        let mark = self.undo.len();
+        let p = self.pattern(pat, item, by);
+        self.coverage.push(Coverage { kind: CoverKind::Irrefutable(p, "a `for` loop"), span: self.ast.pats[pat].span, ty: item });
+        let id = self.begin_loop(label, Ty::UNIT, false);
+        let (invariants, _) = self.loop_specs(specs);
+        let b = self.discard(body);
+        self.loops.pop();
+        self.unbind(mark);
+        self.push(ExprKind::For { id, pat: p, iter: v, source, mode, invariants, body: b }, Ty::UNIT, span)
+    }
+}
+
+pub struct Join {
+    ty: Ty,
+    fixed: bool,
+}
+impl Join {
+    pub fn new(f: &Fcx, want: Ty) -> Join {
+        if want != NO && f.s.infer.kind(want) != Some(Kind::Any) { Join { ty: want, fixed: true } } else { Join { ty: NO, fixed: false } }
+    }
+    pub fn start(&mut self, f: &Fcx, t: Ty) {
+        if !self.fixed && t != Ty::NEVER {
+            self.ty = f.s.infer.shallow(t);
+        }
+    }
+    pub fn add(&mut self, f: &mut Fcx, e: ast::ExprId) -> ExprId {
+        if self.ty != NO && f.s.infer.shallow(self.ty) == Ty::UNIT {
+            return f.discard(e);
+        }
+        let v = f.expr(e, self.ty);
+        let t = f.shallow_ty(v);
+        if t == Ty::NEVER {
+            return v;
+        }
+        if self.ty == NO {
+            self.ty = t;
+            return v;
+        }
+        f.coerce(v, self.ty)
+    }
+    pub fn finish(&mut self, f: &mut Fcx, ids: &mut [ExprId]) -> Ty {
+        if ids.iter().all(|i| f.shallow_ty(*i) == Ty::NEVER) {
+            return Ty::NEVER;
+        }
+        for i in ids.iter_mut() {
+            *i = f.coerce(*i, self.ty);
+        }
+        self.ty
+    }
+}

@@ -1,0 +1,349 @@
+use super::call::Target;
+use super::*;
+use crate::types::{TypeRes, primitive};
+use dream_ast::GenericArg;
+use dream_base::List;
+
+#[derive(Clone, Copy)]
+pub enum Base {
+    Module(DefId),
+    Ty(Ty),
+    Service(Ty),
+    Trait(DefId),
+    Bad,
+}
+pub enum Value {
+    Local(LocalId),
+    Fn(DefId),
+    Const(DefId),
+    ConstParam(Ty),
+    Struct(DefId),
+    Variant(DefId, u32),
+    Result(LocalId),
+    Bad,
+}
+
+impl<'a> Fcx<'a> {
+    pub fn static_base(&mut self, e: ast::ExprId) -> Option<Base> {
+        match self.ast.exprs[e].kind {
+            ast::ExprKind::Path(p) => {
+                let segs = &self.ast.segs[p.segs];
+                let first = segs[0].name;
+                if segs.len() == 1 {
+                    let c = first.sym.as_str().as_bytes()[0];
+                    if self.find_local(first.sym).is_some() || first.sym == sym::SELF_VALUE {
+                        return None;
+                    }
+                    if !c.is_ascii_uppercase() {
+                        if let Some(t) = primitive(first.sym) {
+                            return Some(Base::Ty(t));
+                        }
+                        let n = self.cx.lookup(self.scope, first.sym, MODULE | VAL);
+                        return (n.val.is_none() && n.module.is_some()).then_some(Base::Module(n.module)).or_else(|| (first.sym == sym::PTR && !segs[0].args.is_empty()).then(|| Base::Ty(self.path_type(p))));
+                    }
+                    if self.cx.param_index(self.env(), first.sym).is_none() && first.sym != sym::SELF_TYPE {
+                        let n = self.cx.lookup(self.scope, first.sym, TY | VAL | VARIANT);
+                        if n.ty.is_none() && (n.val.is_some() || n.variant.0.is_some()) {
+                            return None;
+                        }
+                        if n.ty.is_some() && segs[0].args.is_empty() && self.cx.p.defs[n.ty].kind == DefKind::Service {
+                            let env = self.env();
+                            return Some(Base::Service(self.service_path(env, p)));
+                        }
+                    }
+                }
+                Some(self.type_base(p))
+            }
+            ast::ExprKind::Field(b, name) => match self.static_base(b)? {
+                Base::Module(m) => {
+                    let home = self.cx.scopes[self.scope].module;
+                    let n = self.cx.member(home, m, name, &mut vec![])?;
+                    if n.module.is_some() && n.ty.is_none() && n.val.is_none() { Some(Base::Module(n.module)) } else if n.ty.is_some() { Some(self.def_base(n.ty, &[], self.ast.exprs[e].span)) } else { None }
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    fn service_path(&mut self, env: TyEnv, p: ast::Path) -> Ty {
+        let n = self.cx.type_path(self.ast, env, p, &mut self.diags);
+        let TypeRes::Def(d) = n else { return Ty::ERROR };
+        let args: Vec<Ty> = self.cx.p.services[&d].generics.params.iter().map(|_| self.s.infer.fresh(Kind::Any, p.span)).collect();
+        Ty::new(TyKind::Service(d, intern_tys(&args)))
+    }
+    fn type_base(&mut self, p: ast::Path) -> Base {
+        let env = self.env();
+        let mut quiet = vec![];
+        match self.cx.type_path(self.ast, env, p, &mut quiet) {
+            TypeRes::Def(d) if self.cx.p.defs[d].kind == DefKind::Trait && d != self.cx.lang.iter => Base::Trait(d),
+            TypeRes::Def(d) if self.cx.p.defs[d].kind == DefKind::Service => {
+                let mut s = Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) };
+                let args: Vec<Ty> = self.ast.generic_args[self.ast.segs[p.segs].last().unwrap().args].iter().map(|g| self.cx.generic_arg(self.ast, env, *g, false, &mut s, 0)).collect();
+                Base::Service(Ty::new(TyKind::Service(d, intern_tys(&args))))
+            }
+            TypeRes::Error => {
+                self.diags.extend(quiet);
+                Base::Bad
+            }
+            _ => match self.path_type(p) {
+                Ty::ERROR => Base::Bad,
+                t => Base::Ty(t),
+            },
+        }
+    }
+    fn def_base(&mut self, d: DefId, args: &[Ty], span: Span) -> Base {
+        match self.cx.p.defs[d].kind {
+            DefKind::Struct | DefKind::Enum => {
+                let args = if args.is_empty() { self.cx.p.adts[&d].generics.params.iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect() } else { args.to_vec() };
+                Base::Ty(Ty::adt(d, &args))
+            }
+            DefKind::Alias => {
+                let args: Vec<Ty> = self.cx.declared_generics(d).iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
+                Base::Ty(self.cx.expand_alias(d, &args, span, &mut self.diags, 0))
+            }
+            DefKind::Service => {
+                let args: Vec<Ty> = self.cx.p.services[&d].generics.params.iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
+                Base::Service(Ty::new(TyKind::Service(d, intern_tys(&args))))
+            }
+            DefKind::Trait => Base::Trait(d),
+            _ => Base::Bad,
+        }
+    }
+    pub fn path_type(&mut self, p: ast::Path) -> Ty {
+        let env = self.env();
+        self.cx.lower_path_ty(self.ast, env, p, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) })
+    }
+
+    pub fn value_name(&mut self, name: ast::Ident, want: Ty) -> Option<Value> {
+        if let Some(l) = self.find_local(name.sym) {
+            return Some(if name.sym == sym::RESULT { Value::Result(l) } else { Value::Local(l) });
+        }
+        let upper = name.sym.as_str().as_bytes()[0].is_ascii_uppercase();
+        if upper {
+            if want != NO
+                && let w = self.s.infer.shallow(want)
+                && let Some((d, _)) = w.as_adt()
+                && let Some(v) = self.variant_named(w, name.sym)
+            {
+                return Some(Value::Variant(d, v));
+            }
+            if let Some(i) = self.cx.param_index(self.env(), name.sym)
+                && let GenericKind::Const(_) = self.generics.params[i as usize].kind
+            {
+                return Some(Value::ConstParam(Ty::param(i, name.sym)));
+            }
+        }
+        let n = self.cx.lookup(self.scope, name.sym, VAL | VARIANT | TY);
+        self.names_value(n).or_else(|| if upper { self.lang_variant(name.sym) } else { None })
+    }
+    fn names_value(&self, n: Names) -> Option<Value> {
+        if n.val.is_some() {
+            return match self.cx.p.defs[n.val].kind {
+                DefKind::Fn => Some(Value::Fn(n.val)),
+                DefKind::Const => Some(Value::Const(n.val)),
+                _ => None,
+            };
+        }
+        if n.variant.0.is_some() {
+            return Some(Value::Variant(n.variant.0, n.variant.1));
+        }
+        (n.ty.is_some() && self.cx.p.defs[n.ty].kind == DefKind::Struct).then_some(Value::Struct(n.ty))
+    }
+    pub fn lang_variant(&self, name: Symbol) -> Option<Value> {
+        for d in [self.cx.lang.option, self.cx.lang.result] {
+            if let Some(a) = self.cx.p.adts.get(&d)
+                && let Some(i) = a.variants.iter().position(|v| v.name == name)
+            {
+                return Some(Value::Variant(d, i as u32));
+            }
+        }
+        None
+    }
+    pub fn module_value(&mut self, m: DefId, name: ast::Ident) -> Value {
+        let home = self.cx.scopes[self.scope].module;
+        match self.cx.member(home, m, name, &mut self.diags) {
+            Some(n) => match self.names_value(n) {
+                Some(v) => v,
+                None => {
+                    self.diags.push(Diag::error("E0111", name.span, format!("`{}` is not a value", name.sym)));
+                    Value::Bad
+                }
+            },
+            None => Value::Bad,
+        }
+    }
+
+    pub fn unknown_value(&mut self, name: ast::Ident) {
+        let mut best = Closest::new(name.sym);
+        for (n, _) in &self.undo {
+            if self.find_local(*n).is_some() {
+                best.offer(*n);
+            }
+        }
+        if let Some(s) = self.cx.suggest(self.scope, name.sym, VAL | VARIANT) {
+            best.offer(s);
+        }
+        let d = Diag::error("E0111", name.span, format!("there is no `{}` in scope", name.sym));
+        let owners: Vec<String> = self.cx.p.adts.iter().filter(|(_, a)| a.is_enum && a.variants.iter().any(|v| v.name == name.sym)).map(|(d, _)| format!("`{}.{}`", self.cx.name(*d), name.sym)).take(3).collect();
+        let d = if owners.is_empty() { did_you_mean(d, best.get()) } else { d.note(format!("write {}", owners.join(" or "))) };
+        let d = if self.self_ty.is_some() && self.has_member(name.sym) { d.note(format!("write `self.{}`", name.sym)) } else { d };
+        self.diags.push(d);
+    }
+    fn has_member(&self, name: Symbol) -> bool {
+        let Some(t) = self.self_ty else { return false };
+        let Some(h) = head_key(t) else { return false };
+        self.cx.inherent.contains_key(&(h, name)) || t.as_adt().is_some_and(|(d, _)| self.cx.p.adts.get(&d).is_some_and(|a| !a.is_enum && a.variants[0].fields.iter().any(|f| f.name == name)))
+    }
+
+    pub fn path(&mut self, p: ast::Path, want: Ty) -> ExprId {
+        let segs = &self.ast.segs[p.segs];
+        let [seg] = segs else {
+            return self.long_path(p, want);
+        };
+        let v = match self.value_name(seg.name, want) {
+            Some(v) => v,
+            None => {
+                if self.cx.lookup(self.scope, seg.name.sym, TY | MODULE).is_empty() && primitive(seg.name.sym).is_none() && self.cx.param_index(self.env(), seg.name.sym).is_none() {
+                    self.unknown_value(seg.name);
+                } else {
+                    self.diags.push(Diag::error("E0111", p.span, format!("`{}` is not a value", seg.name.sym)));
+                }
+                return self.error(p.span);
+            }
+        };
+        self.value(v, seg.args, want, p.span)
+    }
+    fn long_path(&mut self, p: ast::Path, want: Ty) -> ExprId {
+        let segs = &self.ast.segs[p.segs];
+        let last = segs[segs.len() - 1];
+        let head = ast::Path { segs: p.segs.sub(0, segs.len() - 1), span: p.span };
+        let env = self.env();
+        if let TypeRes::Def(_) | TypeRes::Ty(_) = self.cx.type_path(self.ast, env, head, &mut vec![]) {
+            let t = self.path_type(head);
+            return self.type_member(t, last.name, want, p.span);
+        }
+        match self.cx.module_path(self.scope, segs, &mut self.diags) {
+            Some((n, _)) => match self.names_value(n) {
+                Some(v) => self.value(v, last.args, want, p.span),
+                None => {
+                    self.diags.push(Diag::error("E0111", p.span, format!("`{}` is not a value", self.ast.path_string(p))));
+                    self.error(p.span)
+                }
+            },
+            None => self.error(p.span),
+        }
+    }
+
+    pub fn value(&mut self, v: Value, targs: List<GenericArg>, want: Ty, span: Span) -> ExprId {
+        match v {
+            Value::Local(l) | Value::Result(l) => {
+                let ty = self.body.locals[l].ty;
+                self.push(ExprKind::Local(l), ty, span)
+            }
+            Value::Const(d) => {
+                let ty = self.cx.p.consts[&d];
+                self.push(ExprKind::Const(d, &[]), ty, span)
+            }
+            Value::ConstParam(t) => {
+                let TyKind::Param(i, _) = t.kind() else { unreachable!() };
+                let GenericKind::Const(ty) = self.generics.params[i as usize].kind else { unreachable!() };
+                self.push(ExprKind::ConstParam(t), ty, span)
+            }
+            Value::Fn(d) => self.fn_item(d, targs, span),
+            Value::Struct(d) => {
+                if self.cx.p.adts[&d].variants[0].fields.is_empty() {
+                    return self.construct_unit(d, 0, want, span);
+                }
+                self.diags.push(Diag::error("E0111", span, format!("`{0}` is a struct; build one with `{0} {{ .. }}`", self.cx.name(d))));
+                self.error(span)
+            }
+            Value::Variant(d, i) => {
+                let v = &self.cx.p.adts[&d].variants[i as usize];
+                if v.fields.is_empty() {
+                    return self.construct_unit(d, i, want, span);
+                }
+                let shape = if v.tuple { "(..)" } else { " { .. }" };
+                self.diags.push(Diag::error("E0202", span, format!("variant `{0}` carries data: write `{0}{shape}`", v.name)));
+                self.error(span)
+            }
+            Value::Bad => self.error(span),
+        }
+    }
+    fn fn_item(&mut self, d: DefId, targs: List<GenericArg>, span: Span) -> ExprId {
+        let sig = &self.cx.p.fns[&d];
+        let mut inst = self.fresh_args(&sig.generics);
+        self.explicit_args(d, sig, &mut inst, targs, span);
+        let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();
+        let ty = Ty::func(FnKind::Many, &ps, sig.ret.subst(&inst), &sig.needs, &sig.fails);
+        self.push(ExprKind::FnItem(d, intern_tys(&inst)), ty, span)
+    }
+    pub fn construct_unit(&mut self, d: DefId, variant: u32, want: Ty, span: Span) -> ExprId {
+        let ty = self.adt_instance(d, want);
+        self.push(ExprKind::Adt { variant, fields: List::EMPTY, base: ExprId::NONE }, ty, span)
+    }
+    pub fn adt_instance(&mut self, d: DefId, want: Ty) -> Ty {
+        let g = &self.cx.p.adts[&d].generics;
+        if g.params.is_empty() {
+            return Ty::adt(d, &[]);
+        }
+        if want != NO {
+            let w = self.s.infer.shallow(want);
+            if let Some((x, _)) = w.as_adt()
+                && x == d
+            {
+                return w;
+            }
+        }
+        let args = self.fresh_args(g);
+        Ty::adt(d, &args)
+    }
+
+    pub fn field_expr(&mut self, e: ast::ExprId, base: ast::ExprId, name: ast::Ident, want: Ty) -> ExprId {
+        let span = self.ast.exprs[e].span;
+        if let Some(b) = self.static_base(base) {
+            return match b {
+                Base::Module(m) => {
+                    let v = self.module_value(m, name);
+                    self.value(v, List::EMPTY, want, span)
+                }
+                Base::Ty(t) => self.type_member(t, name, want, span),
+                Base::Service(s) => self.service_call(s, name, List::EMPTY, List::EMPTY, want, span),
+                Base::Trait(_) => {
+                    self.diags.push(Diag::error("E0111", span, "a trait has no values; name the type instead"));
+                    self.error(span)
+                }
+                Base::Bad => self.error(span),
+            };
+        }
+        let b = self.expr(base, NO);
+        self.member(b, name, want, span)
+    }
+    fn type_member(&mut self, t: Ty, name: ast::Ident, want: Ty, span: Span) -> ExprId {
+        if let Some((d, _)) = t.as_adt()
+            && let Some(v) = self.variant_named(t, name.sym)
+        {
+            if !self.cx.p.adts[&d].variants[v as usize].fields.is_empty() {
+                return self.value(Value::Variant(d, v), List::EMPTY, want, span);
+            }
+            return self.push(ExprKind::Adt { variant: v, fields: List::EMPTY, base: ExprId::NONE }, t, span);
+        }
+        match self.find_static(t, name.sym) {
+            Some(Target { def, inst, .. }) if self.cx.p.defs[def].kind == DefKind::Const => {
+                let ty = self.cx.p.consts[&def].subst(&inst);
+                self.push(ExprKind::Const(def, intern_tys(&inst)), ty, span)
+            }
+            Some(t) => {
+                let sig = &self.cx.p.fns[&t.def];
+                if sig.params.is_empty() {
+                    return self.call(t, None, List::EMPTY, List::EMPTY, want, span, name.span);
+                }
+                self.diags.push(Diag::error("E0111", span, format!("`{}` is a function; call it with `{}(..)`", name.sym, name.sym)));
+                self.error(span)
+            }
+            None => {
+                self.no_member(t, name, true);
+                self.error(span)
+            }
+        }
+    }
+}

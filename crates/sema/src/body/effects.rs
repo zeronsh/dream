@@ -1,0 +1,220 @@
+use super::*;
+
+impl<'a> Fcx<'a> {
+    pub fn provide_roots(&mut self) {
+        for (d, s) in self.cx.p.services.iter() {
+            if s.generics.params.is_empty() && (s.root_handler.is_some() || *d == self.cx.lang.alloc) {
+                self.services.push(Ty::new(TyKind::Service(*d, &[])));
+            }
+        }
+    }
+
+    pub fn use_service(&mut self, s: Ty, span: Span, by: Option<DefId>) {
+        let want = self.zonk(s);
+        let mut found = None;
+        for i in (0..self.services.len()).rev() {
+            let have = self.services[i];
+            if have == want || (have.has(flags::INFER) || want.has(flags::INFER)) && self.s.infer.unify(have, want) {
+                found = Some(i);
+                break;
+            }
+        }
+        let Some(i) = found else {
+            if want.has(flags::ERROR) || self.missing.contains(&want) {
+                return;
+            }
+            self.missing.push(want);
+            let name = self.show(want);
+            let who = by.map_or("this".to_string(), |d| format!("`{}`", self.cx.name(d)));
+            let d = Diag::error("E0300", span, format!("{who} needs the service `{name}`, which is not available here"));
+            let owner = &self.cx.p.defs[self.owner];
+            let d = if self.spec {
+                d.note("contracts and ghost functions cannot use services")
+            } else if owner.kind == DefKind::Fn {
+                d.label(owner.span, format!("add `needs {name}` to this function, or `provide {name} = ..` before the call"))
+            } else {
+                d.note(format!("`provide {name} = ..` before the call"))
+            };
+            self.diags.push(d);
+            return;
+        };
+        for f in &mut self.frames {
+            if f.closure.is_some() && i < f.services_base && !f.used.contains(&want) {
+                f.used.push(want);
+            }
+        }
+    }
+
+    pub fn listed_errors(&self) -> Vec<Ty> {
+        let mut out = vec![];
+        for f in self.frames.iter().rev() {
+            for t in f.fails {
+                match self.zonk(*t).kind() {
+                    TyKind::ErrorSet(ts) => out.extend_from_slice(ts),
+                    TyKind::Infer(_) => {}
+                    _ => out.push(*t),
+                }
+            }
+        }
+        out.dedup();
+        out
+    }
+
+    pub fn error_types(&self, set: Ty) -> Tys {
+        match self.zonk(set).kind() {
+            TyKind::ErrorSet(ts) => ts,
+            _ => &[],
+        }
+    }
+    pub fn fails_of(&self, e: ExprId) -> Option<Ty> {
+        match self.body.exprs[e].kind {
+            ExprKind::Call { fails, .. } if fails != self.no_fails => Some(fails),
+            _ => None,
+        }
+    }
+
+    pub fn raise(&mut self, t: Ty, span: Span) -> Option<ErrorMap> {
+        let f = self.frames.last_mut().unwrap();
+        if f.fails.contains(&t) {
+            return Some(ErrorMap::Same);
+        }
+        if f.closure.is_some() {
+            if !f.raised.contains(&t) {
+                f.raised.push(t);
+            }
+            return Some(ErrorMap::Same);
+        }
+        let from = self.cx.lang.from;
+        if from.is_some() {
+            let targets: Vec<Ty> = f.fails.to_vec();
+            for to in targets {
+                if let select::Sel::Impl(d, args) = self.select(to, TraitRef { def: from, args: intern_tys(&[t]) }) {
+                    let im = &self.cx.p.impls[&d];
+                    if let Some(m) = self.cx.p.traits[&from].methods.first().and_then(|m| im.methods.get(&m.0)) {
+                        return Some(ErrorMap::From { def: *m, args: intern_tys(&args) });
+                    }
+                }
+            }
+        }
+        if t.has(flags::ERROR) {
+            return None;
+        }
+        let name = self.show(t);
+        let owner = &self.cx.p.defs[self.owner];
+        let d = Diag::error("E0301", span, format!("this can fail with `{name}`, which the function does not declare"));
+        let d = if owner.kind == DefKind::Fn { d.label(owner.span, format!("add `fails {name}` to this function")) } else { d.note("handle it here with `catch` or `else`") };
+        self.diags.push(d);
+        None
+    }
+
+    pub fn propagate(&mut self, call: ExprId, set: Ty, span: Span) -> ExprId {
+        let ty = self.body.exprs[call].ty;
+        if self.in_defer {
+            self.diags.push(Diag::error("E0302", span, "an error cannot leave a `defer`; handle it with `catch` or `else`"));
+        }
+        let errors = self.error_types(set);
+        let mut maps: Vec<ErrorMap> = vec![];
+        for t in errors {
+            match self.raise(*t, span) {
+                Some(m) => maps.push(m),
+                None => return self.push(ExprKind::Error, ty, span),
+            }
+        }
+        let map = match maps[..] {
+            [m @ ErrorMap::From { .. }] => m,
+            _ if maps.iter().all(|m| *m == ErrorMap::Same) => {
+                let whole = self.frames.last().is_some_and(|f| f.closure.is_none() && f.fails.len() == errors.len());
+                if whole { ErrorMap::Same } else { ErrorMap::Widen }
+            }
+            _ => return self.convert_errors(call, set, errors, &maps, ty, span),
+        };
+        self.push(ExprKind::Propagate { call, map }, ty, span)
+    }
+    fn convert_errors(&mut self, call: ExprId, set: Ty, errors: Tys, maps: &[ErrorMap], ty: Ty, span: Span) -> ExprId {
+        let mut arms = vec![];
+        for (t, m) in errors.iter().zip(maps) {
+            let local = self.local(sym::EMPTY, *t, false, LocalKind::Var, span);
+            let inner = self.body.pats.push(Pat { kind: PatKind::Bind { local, sub: PatId::NONE }, ty: *t, span });
+            let pat = self.body.pats.push(Pat { kind: PatKind::ErrorCase { ty: *t, pat: inner }, ty: set, span });
+            let mut value = self.push(ExprKind::Local(local), *t, span);
+            let mut single = *t;
+            if let ErrorMap::From { def, args } = *m {
+                single = self.cx.p.fns[&def].ret.subst(args);
+                let args_list = self.body.args.extend([Arg { mode: Mode::Read, value }]);
+                value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: args_list, fails: self.no_fails }, single, span);
+            }
+            let fail = self.push(ExprKind::Fail { value, set: Ty::error_set(&[single]) }, Ty::NEVER, span);
+            let body = self.push(ExprKind::Coerce(Coercion::NeverToAny, fail), ty, span);
+            arms.push(Arm { pat, guard: ExprId::NONE, body });
+        }
+        let arms = self.body.arms.extend(arms);
+        self.push(ExprKind::Catch { value: call, arms }, ty, span)
+    }
+
+    pub fn unhandled(&mut self, e: ExprId, fails: Ty) {
+        let span = self.span_of(e);
+        let names: Vec<String> = self.error_types(fails).iter().map(|t| format!("`{}`", self.show(*t))).collect();
+        if names.is_empty() {
+            return;
+        }
+        self.diags.push(Diag::error("E0303", span, format!("this call can fail with {}, which is not handled", names.join(" or "))).note("add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`"));
+    }
+
+    pub fn fail(&mut self, e: ast::ExprId, span: Span) -> ExprId {
+        if self.in_defer {
+            self.diags.push(Diag::error("E0302", span, "`fail` cannot leave a `defer`"));
+        }
+        let listed = self.listed_errors();
+        let hint = match self.bare_variant(e) {
+            Some(n) => listed.iter().copied().find(|t| self.variant_named(*t, n).is_some()).unwrap_or(NO),
+            None => match listed[..] {
+                [t] => t,
+                _ => NO,
+            },
+        };
+        let v = self.expr(e, hint);
+        self.settle();
+        let t = self.zonk(self.body.exprs[v].ty);
+        if t.has(flags::ERROR) {
+            return self.push(ExprKind::Error, Ty::NEVER, span);
+        }
+        let errors = match t.kind() {
+            TyKind::ErrorSet(ts) => ts,
+            _ => intern_tys(&[t]),
+        };
+        let mut value = v;
+        let mut single = t;
+        for x in errors {
+            match self.raise(*x, span) {
+                Some(ErrorMap::From { def, args }) if errors.len() == 1 => {
+                    single = self.cx.p.fns[&def].ret.subst(args);
+                    let l = self.body.args.extend([Arg { mode: Mode::Read, value }]);
+                    value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: l, fails: self.no_fails }, single, span);
+                }
+                Some(_) => {}
+                None => return self.push(ExprKind::Error, Ty::NEVER, span),
+            }
+        }
+        self.push(ExprKind::Fail { value, set: Ty::error_set(&[single]) }, Ty::NEVER, span)
+    }
+    fn bare_variant(&self, e: ast::ExprId) -> Option<Symbol> {
+        let path = match self.ast.exprs[e].kind {
+            ast::ExprKind::Path(p) | ast::ExprKind::Struct { path: p, .. } => p,
+            ast::ExprKind::Paren(e) => return self.bare_variant(e),
+            ast::ExprKind::Call { callee, .. } => match self.ast.exprs[callee].kind {
+                ast::ExprKind::Path(p) => p,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        self.ast.single_ident(path).map(|i| i.sym)
+    }
+    pub fn variant_named(&self, t: Ty, name: Symbol) -> Option<u32> {
+        let (d, _) = t.as_adt()?;
+        let a = &self.cx.p.adts[&d];
+        if !a.is_enum {
+            return None;
+        }
+        a.variants.iter().position(|v| v.name == name).map(|i| i as u32)
+    }
+}

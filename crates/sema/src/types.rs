@@ -1,0 +1,578 @@
+use crate::cx::*;
+use crate::infer::{Infer, Kind};
+use dream_ast as ast;
+use dream_ast::{Ast, BinOp, ExprKind, GenericArg, ItemKind, TyKind as A, UnOp};
+use dream_base::{Diag, Span, Symbol, sym};
+use dream_thir::{Bound, DefId, DefKind, FnKind, GenericKind, Generics, IntTy, Mode, TraitRef, Ty, TyKind};
+
+#[derive(Clone, Copy)]
+pub struct TyEnv<'e> {
+    pub scope: ScopeId,
+    pub generics: &'e Generics,
+    pub self_ty: Option<Ty>,
+}
+pub struct Sink<'e> {
+    pub diags: &'e mut Vec<Diag>,
+    pub infer: Option<&'e mut Infer>,
+}
+
+pub fn mode(m: ast::Mode) -> Mode {
+    match m {
+        ast::Mode::Read => Mode::Read,
+        ast::Mode::Mut => Mode::Mut,
+        ast::Mode::Move => Mode::Move,
+    }
+}
+pub fn primitive(s: Symbol) -> Option<Ty> {
+    Some(match s {
+        sym::I8 => Ty::I8,
+        sym::I16 => Ty::I16,
+        sym::I32 => Ty::I32,
+        sym::I64 => Ty::I64,
+        sym::ISIZE => Ty::ISIZE,
+        sym::U8 => Ty::U8,
+        sym::U16 => Ty::U16,
+        sym::U32 => Ty::U32,
+        sym::U64 => Ty::U64,
+        sym::USIZE => Ty::USIZE,
+        sym::F32 => Ty::F32,
+        sym::F64 => Ty::F64,
+        sym::BOOL => Ty::BOOL,
+        sym::CHAR => Ty::CHAR,
+        sym::STR => Ty::STR,
+        sym::NEVER => Ty::NEVER,
+        _ => return None,
+    })
+}
+const ALIAS_DEPTH: u32 = 64;
+
+impl Cx<'_> {
+    pub fn lower_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink) -> Ty {
+        let r = self.ty_at(a, env, t, s, 0);
+        if let TyKind::Adt(d, _) = r.kind()
+            && d == self.lang.iter
+        {
+            s.diags.push(Diag::error("E0211", a.tys[t].span, "an `Iter` can only be a parameter or a return type").note("collect it into a `Vec`, or make the enclosing item generic over the iterator"));
+            return Ty::ERROR;
+        }
+        r
+    }
+    pub fn lower_top_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink) -> Ty {
+        self.ty_at(a, env, t, s, 0)
+    }
+
+    fn ty_at(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
+        let ast::Ty { kind, span } = a.tys[t];
+        match kind {
+            A::Error | A::MacroCall { .. } => Ty::ERROR,
+            A::View(x) => Ty::view(self.inner_ty(a, env, x, s, depth)),
+            A::Infer => match &mut s.infer {
+                Some(i) => i.fresh(Kind::Any, span),
+                None => {
+                    s.diags.push(Diag::error("E0210", span, "`_` is not allowed here; write the type"));
+                    Ty::ERROR
+                }
+            },
+            A::Path(p) => self.path_ty(a, env, p, s, depth),
+            A::Slice(e) => Ty::slice(self.inner_ty(a, env, e, s, depth)),
+            A::Array(e, n) => {
+                let el = self.inner_ty(a, env, e, s, depth);
+                let n = self.const_arg(a, env, n, s);
+                Ty::new(TyKind::Array(el, n))
+            }
+            A::Tuple(ts) => {
+                let v: Vec<Ty> = a.ty_lists[ts].iter().map(|t| self.inner_ty(a, env, *t, s, depth)).collect();
+                Ty::tuple(&v)
+            }
+            A::Option(e) => {
+                let e = self.inner_ty(a, env, e, s, depth);
+                self.lang_adt(self.lang.option, "Option", &[e], span, s.diags)
+            }
+            A::Mut(e) => Ty::mut_ref(self.inner_ty(a, env, e, s, depth)),
+            A::Fn { kind, params, ret, needs, fails } => {
+                let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.inner_ty(a, env, p.ty, s, depth))).collect();
+                let ret = if ret.is_some() { self.inner_ty(a, env, ret, s, depth) } else { Ty::UNIT };
+                let needs = self.lower_needs(a, env, needs, s);
+                let fails = self.lower_fails(a, env, fails, s);
+                let kind = match kind {
+                    ast::FnTyKind::Many => FnKind::Many,
+                    ast::FnTyKind::Once => FnKind::Once,
+                    ast::FnTyKind::Owned => FnKind::Owned,
+                };
+                Ty::func(kind, &ps, ret, &needs, &fails)
+            }
+        }
+    }
+    fn inner_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
+        let r = self.ty_at(a, env, t, s, depth);
+        match r.kind() {
+            TyKind::Adt(d, _) if d == self.lang.iter && d.is_some() => {
+                s.diags.push(Diag::error("E0211", a.tys[t].span, "an `Iter` cannot be stored inside another type").note("collect it into a `Vec`, or make the enclosing item generic over the iterator"));
+                Ty::ERROR
+            }
+            TyKind::Fn(f) if f.kind != FnKind::Owned => {
+                s.diags.push(Diag::error("E0212", a.tys[t].span, "a borrowed callback can only be a parameter").note("write `move fn(..)` for an owned callback, which can be stored"));
+                Ty::ERROR
+            }
+            _ => r,
+        }
+    }
+
+    pub fn lang_adt(&self, d: DefId, name: &str, args: &[Ty], span: Span, diags: &mut Vec<Diag>) -> Ty {
+        if d.is_none() {
+            diags.push(Diag::error("E0199", span, format!("the standard library does not define `{name}`")));
+            return Ty::ERROR;
+        }
+        Ty::adt(d, args)
+    }
+    pub fn lower_needs(&self, a: &Ast, env: TyEnv, l: dream_base::List<ast::TyId>, s: &mut Sink) -> Vec<Ty> {
+        a.ty_lists[l].iter().map(|t| self.lower_service(a, env, *t, s)).filter(|t| *t != Ty::ERROR).collect()
+    }
+    pub fn lower_service(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink) -> Ty {
+        let span = a.tys[t].span;
+        if let A::Path(p) = a.tys[t].kind {
+            let r = self.type_path(a, env, p, s.diags);
+            return match r {
+                TypeRes::Def(d) if self.p.defs[d].kind == DefKind::Service => {
+                    let args = self.path_args(a, env, d, p, s, 0);
+                    Ty::new(TyKind::Service(d, dream_thir::intern_tys(&args)))
+                }
+                TypeRes::Error => Ty::ERROR,
+                _ => {
+                    s.diags.push(Diag::error("E0213", span, format!("`{}` is not a service", a.path_string(p))));
+                    Ty::ERROR
+                }
+            };
+        }
+        s.diags.push(Diag::error("E0213", span, "expected the name of a service"));
+        Ty::ERROR
+    }
+    pub fn lower_fails(&self, a: &Ast, env: TyEnv, l: dream_base::List<ast::TyId>, s: &mut Sink) -> Vec<Ty> {
+        a.ty_lists[l].iter().map(|t| self.inner_ty(a, env, *t, s, 0)).filter(|t| *t != Ty::ERROR).collect()
+    }
+
+    pub fn param_index(&self, env: TyEnv, name: Symbol) -> Option<u32> {
+        env.generics.params.iter().rposition(|g| g.name == name && !matches!(g.kind, GenericKind::Implicit(_))).map(|i| i as u32)
+    }
+
+    pub fn type_path(&self, a: &Ast, env: TyEnv, p: ast::Path, diags: &mut Vec<Diag>) -> TypeRes {
+        let segs = &a.segs[p.segs];
+        let first = segs[0].name;
+        if segs.len() == 1 {
+            if first.sym == sym::SELF_TYPE {
+                return match env.self_ty {
+                    Some(t) => TypeRes::Ty(t),
+                    None => {
+                        diags.push(Diag::error("E0214", first.span, "`Self` is only available inside a trait or an impl"));
+                        TypeRes::Error
+                    }
+                };
+            }
+            if let Some(i) = self.param_index(env, first.sym) {
+                return TypeRes::Ty(Ty::param(i, first.sym));
+            }
+            let n = self.lookup(env.scope, first.sym, TY);
+            if n.ty.is_some() {
+                return TypeRes::Def(n.ty);
+            }
+            if let Some(t) = primitive(first.sym) {
+                return TypeRes::Ty(t);
+            }
+            if first.sym == sym::PTR || first.sym == sym::SIMD {
+                return TypeRes::Builtin(first.sym);
+            }
+            diags.push(self.unknown_type(env, first));
+            return TypeRes::Error;
+        }
+        let head = if first.sym == sym::SELF_TYPE { env.self_ty } else { self.param_index(env, first.sym).map(|i| Ty::param(i, first.sym)) };
+        if let Some(t) = head {
+            let mut t = t;
+            for s in &segs[1..] {
+                t = self.projection(env, t, s.name, diags);
+            }
+            return if t == Ty::ERROR { TypeRes::Error } else { TypeRes::Ty(t) };
+        }
+        match self.module_path(env.scope, segs, diags) {
+            Some((n, _)) if n.ty.is_some() => TypeRes::Def(n.ty),
+            Some(_) => {
+                diags.push(Diag::error("E0110", p.span, format!("`{}` is not a type", a.path_string(p))));
+                TypeRes::Error
+            }
+            None => TypeRes::Error,
+        }
+    }
+    pub fn unknown_type(&self, env: TyEnv, name: ast::Ident) -> Diag {
+        let mut best = Closest::new(name.sym);
+        env.generics.params.iter().for_each(|g| best.offer(g.name));
+        self.suggest(env.scope, name.sym, TY).into_iter().for_each(|s| best.offer(s));
+        ["i64", "u64", "u32", "i32", "usize", "bool", "str", "char", "f64", "u8"].iter().for_each(|s| best.offer(Symbol::intern(s)));
+        let d = Diag::error("E0110", name.span, format!("there is no type `{}` in scope", name.sym));
+        match name.sym.as_str() {
+            "int" => d.note("integers are written with their size, for example `i64` or `usize`"),
+            "string" => d.note("use `str` for text and `String` for a growable buffer"),
+            _ => did_you_mean(d, best.get()),
+        }
+    }
+
+    pub fn module_path(&self, scope: ScopeId, segs: &[ast::PathSeg], diags: &mut Vec<Diag>) -> Option<(Names, usize)> {
+        let first = segs[0].name;
+        let n = self.lookup(scope, first.sym, MODULE);
+        if n.module.is_none() {
+            let d = Diag::error("E0101", first.span, format!("there is no module `{}` in scope", first.sym));
+            diags.push(did_you_mean(d, self.suggest(scope, first.sym, MODULE)));
+            return None;
+        }
+        let home = self.scopes[scope].module;
+        let mut cur = n.module;
+        for (i, s) in segs.iter().enumerate().skip(1) {
+            let n = self.member(home, cur, s.name, diags)?;
+            if i + 1 == segs.len() || n.module.is_none() {
+                return Some((n, i));
+            }
+            cur = n.module;
+        }
+        None
+    }
+    pub fn member(&self, home: DefId, module: DefId, name: ast::Ident, diags: &mut Vec<Diag>) -> Option<Names> {
+        let sc = &self.scopes[self.module_scope[&module]];
+        let all = sc.names.get(&name.sym).copied().unwrap_or(Names::NONE);
+        let n = if home == module { all } else { all.only_exported() };
+        if !n.is_empty() {
+            return Some(n);
+        }
+        let path = self.p.path(module);
+        if !all.is_empty() {
+            let at = if all.ty.is_some() { all.ty } else { all.val };
+            let d = Diag::error("E0103", name.span, format!("`{}` is private to module `{path}`", name.sym));
+            diags.push(if at.is_some() { d.label(def_span(self, at), "add `pub` here to use it from other modules") } else { d });
+            return None;
+        }
+        let mut c = Closest::new(name.sym);
+        sc.names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
+        diags.push(did_you_mean(Diag::error("E0101", name.span, format!("module `{path}` has no `{}`", name.sym)), c.get()));
+        None
+    }
+
+    fn projection(&self, env: TyEnv, of: Ty, name: ast::Ident, diags: &mut Vec<Diag>) -> Ty {
+        for b in &env.generics.bounds {
+            if b.ty == of
+                && let Some(t) = self.trait_with_assoc(b.trait_.def, name.sym, 0)
+            {
+                let args = if t == b.trait_.def { b.trait_.args } else { &[] };
+                return Ty::new(TyKind::Assoc { of, trait_: t, args, name: name.sym });
+            }
+        }
+        if !matches!(of.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) {
+            for (d, i) in self.p.impls.iter() {
+                if i.ty == of
+                    && let Some(x) = i.assoc.iter().find(|x| x.0 == name.sym)
+                {
+                    let _ = d;
+                    return x.1;
+                }
+            }
+        }
+        diags.push(Diag::error("E0215", name.span, format!("`{}` has no associated type `{}`", self.show(of), name.sym)).note("add a trait bound which declares it"));
+        Ty::ERROR
+    }
+    fn trait_with_assoc(&self, t: DefId, name: Symbol, depth: u32) -> Option<DefId> {
+        let ItemKind::Trait { items, supers, .. } = self.item(t).kind else { return None };
+        let a = self.ast(t);
+        if a.item_lists[items].iter().any(|i| matches!(a.items[*i].kind, ItemKind::TypeAlias { .. }) && a.items[*i].name.sym == name) {
+            return Some(t);
+        }
+        if depth > 16 {
+            return None;
+        }
+        a.ty_lists[supers].iter().find_map(|s| match a.tys[*s].kind {
+            A::Path(p) => {
+                let empty = Generics::default();
+                let env = TyEnv { scope: self.src[t].scope, generics: &empty, self_ty: None };
+                match self.type_path(a, env, p, &mut vec![]) {
+                    TypeRes::Def(d) if self.p.defs[d].kind == DefKind::Trait => self.trait_with_assoc(d, name, depth + 1),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    }
+
+    pub fn declared_generics(&self, d: DefId) -> &[ast::GenericParam] {
+        let a = self.ast(d);
+        match self.item(d).kind {
+            ItemKind::Struct { generics, .. } | ItemKind::Enum { generics, .. } | ItemKind::TypeAlias { generics, .. } | ItemKind::Trait { generics, .. } | ItemKind::Service { generics, .. } => &a.generic_params[generics.params],
+            _ => &[],
+        }
+    }
+
+    fn path_args(&self, a: &Ast, env: TyEnv, d: DefId, p: ast::Path, s: &mut Sink, depth: u32) -> Vec<Ty> {
+        let last = a.segs[p.segs].last().unwrap();
+        self.generic_args(a, env, d, &a.generic_args[last.args], last.name.span, s, depth)
+    }
+    fn generic_args(&self, a: &Ast, env: TyEnv, d: DefId, given: &[GenericArg], span: Span, s: &mut Sink, depth: u32) -> Vec<Ty> {
+        let params = self.declared_generics(d);
+        if given.is_empty()
+            && !params.is_empty()
+            && let Some(i) = &mut s.infer
+        {
+            return params.iter().map(|_| i.fresh(Kind::Any, span)).collect();
+        }
+        if given.len() != params.len() {
+            let plural = if params.len() == 1 { "" } else { "s" };
+            s.diags.push(Diag::error("E0216", span, format!("`{}` takes {} type argument{plural}, found {}", self.name(d), params.len(), given.len())).label(def_span(self, d), "defined here"));
+            return vec![Ty::ERROR; params.len()];
+        }
+        given.iter().zip(params).map(|(g, p)| self.generic_arg(a, env, *g, p.const_ty.is_some(), s, depth)).collect()
+    }
+    pub fn generic_arg(&self, a: &Ast, env: TyEnv, g: GenericArg, is_const: bool, s: &mut Sink, depth: u32) -> Ty {
+        match g {
+            GenericArg::Ty(t) if is_const => match a.tys[t].kind {
+                A::Path(p) => self.const_path(a, env, p, s).unwrap_or(Ty::ERROR),
+                A::Infer => self.ty_at(a, env, t, s, depth),
+                _ => {
+                    s.diags.push(Diag::error("E0217", a.tys[t].span, "expected a constant here, found a type"));
+                    Ty::ERROR
+                }
+            },
+            GenericArg::Ty(t) => self.inner_ty(a, env, t, s, depth),
+            GenericArg::Const(e) if is_const => self.const_arg(a, env, e, s),
+            GenericArg::Const(e) => {
+                s.diags.push(Diag::error("E0217", a.exprs[e].span, "expected a type here, found a constant"));
+                Ty::ERROR
+            }
+        }
+    }
+
+    pub fn lower_path_ty(&self, a: &Ast, env: TyEnv, p: ast::Path, s: &mut Sink) -> Ty {
+        self.path_ty(a, env, p, s, 0)
+    }
+    fn path_ty(&self, a: &Ast, env: TyEnv, p: ast::Path, s: &mut Sink, depth: u32) -> Ty {
+        let last = a.segs[p.segs].last().unwrap();
+        match self.type_path(a, env, p, s.diags) {
+            TypeRes::Error => Ty::ERROR,
+            TypeRes::Ty(t) => {
+                if !last.args.is_empty() {
+                    s.diags.push(Diag::error("E0216", p.span, format!("`{}` takes no type arguments", last.name.sym)));
+                }
+                t
+            }
+            TypeRes::Builtin(name) => {
+                let args = &a.generic_args[last.args];
+                match (name, args) {
+                    (sym::PTR, [t]) => Ty::ptr(self.generic_arg(a, env, *t, false, s, depth)),
+                    (sym::SIMD, [t, n]) => {
+                        let el = self.generic_arg(a, env, *t, false, s, depth);
+                        let n = self.generic_arg(a, env, *n, true, s, depth);
+                        Ty::new(TyKind::Simd(el, n))
+                    }
+                    _ => {
+                        s.diags.push(Diag::error("E0216", p.span, if name == sym::PTR { "write `ptr<T>`" } else { "write `Simd<T, N>`" }));
+                        Ty::ERROR
+                    }
+                }
+            }
+            TypeRes::Def(d) => match self.p.defs[d].kind {
+                DefKind::Struct | DefKind::Enum => {
+                    if self.declared_generics(d).is_empty() && last.args.is_empty() {
+                        return Ty::adt(d, &[]);
+                    }
+                    Ty::adt(d, &self.path_args(a, env, d, p, s, depth))
+                }
+                DefKind::Alias => {
+                    let args = self.path_args(a, env, d, p, s, depth);
+                    self.expand_alias(d, &args, p.span, s.diags, depth)
+                }
+                DefKind::Trait if d == self.lang.iter => Ty::adt(d, &self.path_args(a, env, d, p, s, depth)),
+                k => {
+                    let what = if k == DefKind::Trait { "a trait" } else { "a service" };
+                    let mut e = Diag::error("E0218", p.span, format!("`{}` is {what}, not a type", self.name(d)));
+                    if k == DefKind::Trait {
+                        e = e.note(format!("take a generic parameter instead: `<T: {}>`", self.name(d)));
+                    }
+                    s.diags.push(e);
+                    Ty::ERROR
+                }
+            },
+        }
+    }
+    pub fn expand_alias(&self, d: DefId, args: &[Ty], span: Span, diags: &mut Vec<Diag>, depth: u32) -> Ty {
+        if depth > ALIAS_DEPTH {
+            diags.push(Diag::error("E0219", span, format!("type alias `{}` refers to itself", self.name(d))));
+            return Ty::ERROR;
+        }
+        let ItemKind::TypeAlias { ty, .. } = self.item(d).kind else { return Ty::ERROR };
+        if ty.is_none() {
+            return Ty::ERROR;
+        }
+        let g = self.plain_generics(d);
+        let env = TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None };
+        self.ty_at(self.ast(d), env, ty, &mut Sink { diags, infer: None }, depth + 1).subst(args)
+    }
+    fn plain_generics(&self, d: DefId) -> Generics {
+        let params = self
+            .declared_generics(d)
+            .iter()
+            .map(|p| dream_thir::GenericParam { name: p.name.sym, kind: if p.const_ty.is_some() { GenericKind::Const(Ty::USIZE) } else { GenericKind::Type } })
+            .collect();
+        Generics { params, parent_count: 0, bounds: vec![] }
+    }
+
+    pub fn lower_bound(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink) -> Option<TraitRef> {
+        let A::Path(p) = a.tys[t].kind else {
+            s.diags.push(Diag::error("E0220", a.tys[t].span, "expected a trait"));
+            return None;
+        };
+        if let Some(i) = a.single_ident(p)
+            && i.sym == sym::COPY
+            && self.lang.copy.is_none()
+        {
+            s.diags.push(Diag::error("E0199", i.span, "the standard library does not define `Copy`"));
+            return None;
+        }
+        match self.type_path(a, env, p, s.diags) {
+            TypeRes::Def(d) if self.p.defs[d].kind == DefKind::Trait => {
+                let args = self.path_args(a, env, d, p, s, 0);
+                Some(TraitRef { def: d, args: dream_thir::intern_tys(&args) })
+            }
+            TypeRes::Error => None,
+            _ => {
+                s.diags.push(Diag::error("E0220", p.span, format!("`{}` is not a trait", a.path_string(p))));
+                None
+            }
+        }
+    }
+    pub fn lower_bounds(&self, a: &Ast, env: TyEnv, ty: Ty, l: dream_base::List<ast::TyId>, s: &mut Sink, out: &mut Vec<Bound>) {
+        for b in &a.ty_lists[l] {
+            if let Some(trait_) = self.lower_bound(a, env, *b, s) {
+                out.push(Bound { ty, trait_ });
+            }
+        }
+    }
+
+    pub fn const_arg(&self, a: &Ast, env: TyEnv, e: ast::ExprId, s: &mut Sink) -> Ty {
+        if let ExprKind::Path(p) = a.exprs[e].kind {
+            return self.const_path(a, env, p, s).unwrap_or(Ty::ERROR);
+        }
+        match self.const_int(a, env, e, 0) {
+            Ok(n) => Ty::const_int(n),
+            Err(d) => {
+                s.diags.push(d);
+                Ty::ERROR
+            }
+        }
+    }
+    fn const_path(&self, a: &Ast, env: TyEnv, p: ast::Path, s: &mut Sink) -> Option<Ty> {
+        if let Some(i) = a.single_ident(p)
+            && let Some(k) = self.param_index(env, i.sym)
+        {
+            if let GenericKind::Const(_) = env.generics.params[k as usize].kind {
+                return Some(Ty::param(k, i.sym));
+            }
+            s.diags.push(Diag::error("E0217", p.span, format!("`{}` is a type, a constant is needed here", i.sym)));
+            return None;
+        }
+        match self.const_path_int(a, env, p, 0) {
+            Ok(n) => Some(Ty::const_int(n)),
+            Err(d) => {
+                s.diags.push(d);
+                None
+            }
+        }
+    }
+    fn const_path_int(&self, a: &Ast, env: TyEnv, p: ast::Path, depth: u32) -> Result<i128, Diag> {
+        let segs = &a.segs[p.segs];
+        let bad = || Diag::error("E0221", p.span, format!("`{}` is not a constant integer", a.path_string(p)));
+        let mut sink = vec![];
+        let d = if segs.len() == 1 { self.lookup(env.scope, segs[0].name.sym, VAL).val } else { self.module_path(env.scope, segs, &mut sink).map_or(DefId::NONE, |n| n.0.val) };
+        if d.is_none() || self.p.defs[d].kind != DefKind::Const {
+            return Err(sink.pop().unwrap_or_else(bad));
+        }
+        if depth > ALIAS_DEPTH {
+            return Err(Diag::error("E0219", p.span, format!("constant `{}` refers to itself", self.name(d))));
+        }
+        let ItemKind::Const { value, .. } = self.item(d).kind else { return Err(bad()) };
+        if value.is_none() {
+            return Err(bad());
+        }
+        let g = Generics::default();
+        self.const_int(self.ast(d), TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None }, value, depth + 1)
+    }
+    pub fn const_int(&self, a: &Ast, env: TyEnv, e: ast::ExprId, depth: u32) -> Result<i128, Diag> {
+        let x = a.exprs[e];
+        let bad = || Diag::error("E0221", x.span, "this length must be a constant integer expression").note("literals, constants and the arithmetic operators can be used here");
+        let go = |e| self.const_int(a, env, e, depth);
+        match x.kind {
+            ExprKind::Int { value, .. } => Ok(value as i128),
+            ExprKind::Paren(e) | ExprKind::Comptime(e) | ExprKind::Cast(e, _) => go(e),
+            ExprKind::Unary(UnOp::Neg, e) => Ok(-go(e)?),
+            ExprKind::Path(p) => self.const_path_int(a, env, p, depth),
+            ExprKind::Field(..) => {
+                let mut segs = vec![];
+                let mut cur = e;
+                loop {
+                    match a.exprs[cur].kind {
+                        ExprKind::Field(b, n) => {
+                            segs.push(ast::PathSeg { name: n, args: dream_base::List::EMPTY });
+                            cur = b;
+                        }
+                        ExprKind::Path(p) => {
+                            segs.extend(a.segs[p.segs].iter().rev());
+                            break;
+                        }
+                        _ => return Err(bad()),
+                    }
+                }
+                segs.reverse();
+                if let [t, m] = &segs[..]
+                    && let Some(t) = primitive(t.name.sym)
+                    && let TyKind::Int(i) = t.kind()
+                {
+                    match m.name.sym.as_str() {
+                        "MAX" => return Ok(int_max(i)),
+                        "MIN" => return Ok(int_min(i)),
+                        _ => {}
+                    }
+                }
+                let n = self.module_path(env.scope, &segs, &mut vec![]).ok_or_else(bad)?.0.val;
+                if n.is_none() || self.p.defs[n].kind != DefKind::Const || depth > ALIAS_DEPTH {
+                    return Err(bad());
+                }
+                let ItemKind::Const { value, .. } = self.item(n).kind else { return Err(bad()) };
+                let g = Generics::default();
+                self.const_int(self.ast(n), TyEnv { scope: self.src[n].scope, generics: &g, self_ty: None }, value, depth + 1)
+            }
+            ExprKind::Binary(op, l, r) => {
+                let (l, r) = (go(l)?, go(r)?);
+                match op {
+                    BinOp::Add => l.checked_add(r),
+                    BinOp::Sub => l.checked_sub(r),
+                    BinOp::Mul => l.checked_mul(r),
+                    BinOp::Div => l.checked_div(r),
+                    BinOp::Rem => l.checked_rem(r),
+                    BinOp::Shl if (0..64).contains(&r) => l.checked_mul(1 << r),
+                    BinOp::Shr if (0..64).contains(&r) => Some(l >> r),
+                    BinOp::BitAnd => Some(l & r),
+                    BinOp::BitOr => Some(l | r),
+                    BinOp::BitXor => Some(l ^ r),
+                    _ => None,
+                }
+                .ok_or_else(bad)
+            }
+            _ => Err(bad()),
+        }
+    }
+}
+
+pub enum TypeRes {
+    Error,
+    Ty(Ty),
+    Def(DefId),
+    Builtin(Symbol),
+}
+
+pub fn int_max(i: IntTy) -> i128 {
+    (1i128 << (i.bits() - i.signed() as u32)) - 1
+}
+pub fn int_min(i: IntTy) -> i128 {
+    if i.signed() { -(1i128 << (i.bits() - 1)) } else { 0 }
+}

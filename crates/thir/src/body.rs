@@ -146,6 +146,7 @@ pub enum ExprKind {
     Bytes(Symbol),
     Local(LocalId),
     Const(DefId, Tys),
+    ConstParam(Ty),
     FnItem(DefId, Tys),
     Interp { parts: List<InterpPart>, scratch: bool },
     Unary(UnOp, Overflow, ExprId),

@@ -109,6 +109,7 @@ type ImplAnswer = Option<(DefId, Tys)>;
 #[derive(Default)]
 pub struct ImplCache {
     shards: [Mutex<FxHashMap<ImplKey, ImplAnswer>>; 16],
+    copyable: [Mutex<FxHashMap<Ty, bool>>; 16],
 }
 impl ImplCache {
     fn shard(&self, k: &ImplKey) -> &Mutex<FxHashMap<ImplKey, ImplAnswer>> {
@@ -119,6 +120,12 @@ impl ImplCache {
     }
     pub fn put(&self, k: ImplKey, v: ImplAnswer) {
         self.shard(&k).lock().unwrap().insert(k, v);
+    }
+    pub fn copyable(&self, t: Ty) -> Option<bool> {
+        self.copyable[t.0 as usize % 16].lock().unwrap().get(&t).copied()
+    }
+    pub fn set_copyable(&self, t: Ty, v: bool) {
+        self.copyable[t.0 as usize % 16].lock().unwrap().insert(t, v);
     }
 }
 

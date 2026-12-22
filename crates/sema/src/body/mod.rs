@@ -1,0 +1,489 @@
+mod call;
+mod capture;
+mod effects;
+mod exhaust;
+mod expr;
+mod finish;
+mod method;
+mod pat;
+mod path;
+mod select;
+mod stmt;
+
+use crate::cx::*;
+use crate::headers::EMPTY;
+use crate::infer::{Infer, Kind};
+use crate::types::{Sink, TyEnv};
+use dream_ast as ast;
+use dream_ast::{Ast, ItemKind};
+use dream_base::{Diag, Span, Symbol, sym};
+use dream_thir::*;
+
+pub const NO: Ty = Ty(u32::MAX);
+
+#[derive(Default)]
+pub struct Scratch {
+    names: Vec<u32>,
+    infer: Infer,
+    ty_bufs: Vec<Vec<Ty>>,
+    id_bufs: Vec<Vec<ExprId>>,
+}
+
+pub struct Checked {
+    pub body: Option<Box<Body>>,
+    pub diags: Vec<Diag>,
+    pub refs: Vec<DefId>,
+    pub hidden: Option<Ty>,
+}
+
+struct Frame {
+    closure: ClosureId,
+    ret: Ty,
+    item: Ty,
+    fails: Tys,
+    raised: Vec<Ty>,
+    used: Vec<Ty>,
+    services_base: usize,
+    loops_base: usize,
+}
+struct LoopCx {
+    id: LoopId,
+    label: Symbol,
+    value: Ty,
+    breaks: bool,
+    takes_value: bool,
+}
+struct Obligation {
+    ty: Ty,
+    trait_: TraitRef,
+    span: Span,
+}
+struct Coverage {
+    kind: CoverKind,
+    span: Span,
+    ty: Ty,
+}
+enum CoverKind {
+    Arms(dream_base::List<Arm>),
+    Irrefutable(PatId, &'static str),
+}
+
+pub struct Fcx<'a> {
+    pub cx: &'a Cx<'a>,
+    ast: &'a Ast,
+    ast_index: u32,
+    scope: ScopeId,
+    owner: DefId,
+    generics: &'a Generics,
+    self_ty: Option<Ty>,
+    body: Body,
+    owners: Vec<ClosureId>,
+    closure_parents: Vec<ClosureId>,
+    closure_ranges: Vec<(u32, u32)>,
+    s: &'a mut Scratch,
+    undo: Vec<(Symbol, u32)>,
+    diags: Vec<Diag>,
+    loops: Vec<LoopCx>,
+    next_loop: u32,
+    frames: Vec<Frame>,
+    services: Vec<Ty>,
+    pending: Vec<Obligation>,
+    coverage: Vec<Coverage>,
+    interps: Vec<ExprId>,
+    deferred: Vec<expr::DeferredOp>,
+    handlers: Vec<DefId>,
+    missing: Vec<Ty>,
+    no_fails: Ty,
+    spec: bool,
+    in_defer: bool,
+    old_ok: bool,
+    alternatives: Vec<(Symbol, LocalId)>,
+    in_alternative: bool,
+    hidden: Option<Ty>,
+}
+
+pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &'a mut Scratch) -> Checked {
+    let ast = cx.ast(owner);
+    let src = cx.src[owner];
+    let sig = cx.p.fns.get(&owner);
+    let kind = cx.p.defs[owner].kind;
+    let (container, self_ty) = if src.thunk.is_some() { (None, cx.container(cx.p.defs[owner].parent).1) } else { cx.container(owner) };
+    let generics = match sig {
+        Some(s) => &s.generics,
+        None => container.unwrap_or(&EMPTY),
+    };
+    s.infer.reset();
+    let mut f = Fcx {
+        cx,
+        ast,
+        ast_index: src.ast,
+        scope: src.scope,
+        owner,
+        generics,
+        self_ty,
+        body: Body::default(),
+        owners: vec![],
+        closure_parents: vec![],
+        closure_ranges: vec![],
+        s,
+        undo: vec![],
+        diags: vec![],
+        loops: vec![],
+        next_loop: 0,
+        frames: vec![],
+        services: vec![],
+        pending: vec![],
+        coverage: vec![],
+        interps: vec![],
+        deferred: vec![],
+        handlers: vec![],
+        missing: vec![],
+        no_fails: Ty::error_set(&[]),
+        spec: false,
+        in_defer: false,
+        old_ok: false,
+        alternatives: vec![],
+        in_alternative: false,
+        hidden: None,
+    };
+    let item = cx.item(owner);
+    if src.thunk.is_some() {
+        let ret = sig.unwrap().ret;
+        f.enter(ret, &[], NO);
+        let v = f.expr_to(src.thunk, ret);
+        return f.done(v);
+    }
+    match (kind, item.kind) {
+        (DefKind::Fn, ItemKind::Fn(d)) => f.function(sig.unwrap(), d),
+        (DefKind::Const, ItemKind::Const { value, .. }) => {
+            let ty = cx.p.consts[&owner];
+            f.enter(ty, &[], NO);
+            if value.is_none() {
+                return f.nothing();
+            }
+            let v = f.expr_to(value, ty);
+            f.done(v)
+        }
+        (DefKind::Law, ItemKind::Law { body, .. }) => f.law(sig.unwrap(), body),
+        (DefKind::Test, ItemKind::Test { body }) => {
+            f.enter(Ty::UNIT, &[], NO);
+            f.provide_roots();
+            let v = f.discard(body);
+            f.done(v)
+        }
+        _ => f.nothing(),
+    }
+}
+
+impl<'a> Fcx<'a> {
+    fn enter(&mut self, ret: Ty, fails: Tys, item: Ty) {
+        self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, loops_base: 0 });
+    }
+    fn nothing(self) -> Checked {
+        Checked { body: None, diags: self.diags, refs: vec![], hidden: None }
+    }
+
+    fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked {
+        let has_body = d.body.is_some();
+        if !has_body && !sig.has_contracts {
+            return self.nothing();
+        }
+        let item = match (sig.generator, sig.ret.kind()) {
+            (Some(t), _) => t,
+            _ => NO,
+        };
+        let ret = if sig.generator.is_some() { Ty::UNIT } else { sig.ret };
+        self.enter(ret, intern_tys(&sig.fails), item);
+        self.services.extend_from_slice(&sig.needs);
+        for (p, q) in sig.params.iter().zip(&self.ast.params[d.params]) {
+            let l = self.local(p.name, p.ty, p.mode == Mode::Mut, LocalKind::Param(p.mode), q.name.span);
+            self.bind(p.name, l);
+            self.body.params.push(l);
+        }
+        self.spec = sig.flavor == FnFlavor::Ghost;
+        let mark = self.undo.len();
+        for &r in &self.ast.expr_lists[d.requires] {
+            let c = self.contract(r);
+            self.body.requires.push(c);
+            self.unbind(mark);
+        }
+        if !d.ensures.is_empty() {
+            let ret = if sig.ret.has(flags::OPAQUE) { Ty::ERROR } else { sig.ret };
+            let l = self.local(sym::RESULT, ret, false, LocalKind::Result, item_span(self.cx, self.owner));
+            self.body.result_local = LocalIdOpt(l);
+            self.old_ok = true;
+            for &r in &self.ast.expr_lists[d.ensures] {
+                self.bind(sym::RESULT, l);
+                let c = self.contract(r);
+                self.body.ensures.push(c);
+                self.unbind(mark);
+            }
+            self.old_ok = false;
+        }
+        if !has_body {
+            self.finish();
+            let hidden = self.hidden;
+            let refs = self.references();
+            return Checked { body: Some(Box::new(self.body)), diags: self.diags, refs, hidden };
+        }
+        let v = if ret == Ty::UNIT {
+            self.discard(d.body)
+        } else if let TyKind::Opaque(f, _) = ret.kind()
+            && f == self.owner
+        {
+            self.iterator_body(d.body)
+        } else {
+            self.expr_to(d.body, ret)
+        };
+        self.done(v)
+    }
+
+    fn iterator_body(&mut self, e: ast::ExprId) -> ExprId {
+        let v = self.expr(e, NO);
+        self.reveal(v)
+    }
+    fn reveal(&mut self, v: ExprId) -> ExprId {
+        let t = self.shallow_ty(v);
+        let span = self.body.exprs[v].span;
+        if t == Ty::NEVER || t == Ty::ERROR {
+            return v;
+        }
+        let item = self.cx.p.opaque[&self.owner].item;
+        let hidden = match self.iterated(t) {
+            Some(i) => {
+                if !self.s.infer.unify(i, item) {
+                    self.mismatch(span, item, i);
+                }
+                self.s.infer.zonk(t)
+            }
+            None => {
+                let d = Diag::error("E0200", span, format!("expected an iterator over `{}`, found `{}`", self.show(item), self.show(t)));
+                self.diags.push(if matches!(t.kind(), TyKind::Slice(_) | TyKind::Array(..)) || self.is_lang(t, self.cx.lang.vec) { d.note("call `.iter()` on it, or `yield` the elements in a loop") } else { d.note("a function returning `Iter` either yields values or returns another iterator") });
+                return self.error(span);
+            }
+        };
+        match self.hidden {
+            Some(h) if h != hidden => {
+                self.diags.push(Diag::error("E0239", span, "every return of this function must give the same kind of iterator").note("use `yield` in the branches instead"));
+            }
+            _ => self.hidden = Some(hidden),
+        }
+        let ret = self.frames[0].ret;
+        self.push(ExprKind::Coerce(Coercion::Reveal, v), ret, span)
+    }
+
+    fn law(mut self, sig: &'a FnSig, body: ast::ExprId) -> Checked {
+        self.enter(Ty::UNIT, &[], NO);
+        self.spec = true;
+        let ast::ItemKind::Law { params, .. } = self.cx.item(self.owner).kind else { unreachable!() };
+        for (p, q) in sig.params.iter().zip(&self.ast.params[params]) {
+            let l = self.local(p.name, p.ty, false, LocalKind::Param(Mode::Read), q.name.span);
+            self.bind(p.name, l);
+            self.body.params.push(l);
+        }
+        let ast::ExprKind::Block { stmts, tail } = self.ast.exprs[body].kind else { return self.nothing() };
+        let span = self.ast.exprs[body].span;
+        let mut out = vec![];
+        for st in &self.ast.stmts[stmts] {
+            match st.kind {
+                ast::StmtKind::Expr(e) => {
+                    let c = self.contract(e);
+                    out.push(Stmt { kind: StmtKind::Expr(c), span: st.span });
+                }
+                _ => self.stmt(st, &mut out),
+            }
+        }
+        if tail.is_some() {
+            let c = self.contract(tail);
+            out.push(Stmt { kind: StmtKind::Expr(c), span: self.ast.exprs[tail].span });
+        }
+        let stmts = self.body.stmts.extend(out);
+        let v = self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::UNIT, span);
+        self.done(v)
+    }
+
+    fn done(mut self, v: ExprId) -> Checked {
+        self.body.value = ExprIdOpt(v);
+        self.finish();
+        let refs = self.references();
+        Checked { body: Some(Box::new(self.body)), diags: self.diags, refs, hidden: self.hidden }
+    }
+
+    fn contract(&mut self, e: ast::ExprId) -> ExprId {
+        let old = std::mem::replace(&mut self.spec, true);
+        let r = self.cond(e);
+        self.spec = old;
+        r
+    }
+
+    #[inline]
+    fn push(&mut self, kind: ExprKind, ty: Ty, span: Span) -> ExprId {
+        self.body.exprs.push(Expr { kind, ty, span })
+    }
+    fn error(&mut self, span: Span) -> ExprId {
+        self.push(ExprKind::Error, Ty::ERROR, span)
+    }
+    #[inline]
+    fn shallow_ty(&self, e: ExprId) -> Ty {
+        self.s.infer.shallow(self.body.exprs[e].ty)
+    }
+    fn span_of(&self, e: ExprId) -> Span {
+        self.body.exprs[e].span
+    }
+    fn show(&self, t: Ty) -> String {
+        let t = self.s.infer.zonk(t);
+        if let Some(k) = self.s.infer.kind(t) {
+            return match k {
+                Kind::Any => "_".into(),
+                Kind::Int => "an integer".into(),
+                Kind::Float => "a float".into(),
+            };
+        }
+        let mut names = |x: Ty| self.readable(x);
+        fn walk(t: Ty, f: &mut dyn FnMut(Ty) -> Ty) -> Ty {
+            f(t).map(&mut |x| walk(x, f))
+        }
+        self.cx.show(walk(t, &mut names))
+    }
+    fn readable(&self, x: Ty) -> Ty {
+        match (x.kind(), self.s.infer.kind(x)) {
+            (_, Some(k)) => Ty::param(u32::MAX, Symbol::intern(if k == Kind::Any { "_" } else if k == Kind::Int { "{integer}" } else { "{float}" })),
+            _ => x,
+        }
+    }
+
+    fn local(&mut self, name: Symbol, ty: Ty, mutable: bool, kind: LocalKind, span: Span) -> LocalId {
+        self.owners.push(self.frames.last().map_or(ClosureId::NONE, |f| f.closure));
+        self.body.locals.push(Local { name, ty, mutable, kind, span })
+    }
+    fn bind(&mut self, name: Symbol, l: LocalId) {
+        let i = name.0 as usize;
+        if i >= self.s.names.len() {
+            self.s.names.resize(i + 1024, 0);
+        }
+        self.undo.push((name, self.s.names[i]));
+        self.s.names[i] = l.0 + 1;
+    }
+    fn unbind(&mut self, mark: usize) {
+        while self.undo.len() > mark {
+            let (n, old) = self.undo.pop().unwrap();
+            self.s.names[n.0 as usize] = old;
+        }
+    }
+    #[inline]
+    fn find_local(&self, name: Symbol) -> Option<LocalId> {
+        match self.s.names.get(name.0 as usize) {
+            Some(n) if *n != 0 => Some(LocalId(n - 1)),
+            _ => None,
+        }
+    }
+
+    fn env(&self) -> TyEnv<'a> {
+        TyEnv { scope: self.scope, generics: self.generics, self_ty: self.self_ty }
+    }
+    fn lower_ty(&mut self, t: ast::TyId) -> Ty {
+        let env = self.env();
+        self.cx.lower_ty(self.ast, env, t, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) })
+    }
+
+    fn mismatch(&mut self, span: Span, want: Ty, got: Ty) {
+        let (w, g) = (self.s.infer.zonk(want), self.s.infer.zonk(got));
+        if w.has(flags::ERROR) || g.has(flags::ERROR) {
+            return;
+        }
+        let mut d = Diag::error("E0200", span, format!("expected `{}`, found `{}`", self.show(w), self.show(g)));
+        let lang = &self.cx.lang;
+        match (w.kind(), g.kind()) {
+            _ if w.is_numeric() && g.is_numeric() => d = d.note(format!("convert it explicitly with `as {}`", self.show(w))),
+            (TyKind::Adt(o, args), _) if o == lang.option && args[0] == g => d = d.note("wrap the value in `Some(..)`"),
+            (_, TyKind::Adt(o, args)) if o == lang.option && args[0] == w => d = d.note("the value may be missing: handle it with `else { .. }`, or pass the `None` on with `?`"),
+            (_, TyKind::Adt(o, args)) if o == lang.result && args[0] == w => d = d.note("handle the error with `?`, `catch` or `else`"),
+            (TyKind::Adt(o, _), TyKind::Str) if o == lang.string => d = d.note("a `String` owns its text; build one from the `str`"),
+            (_, TyKind::Tuple([])) => d = d.note("this expression gives no value"),
+            _ => {}
+        }
+        self.diags.push(d);
+    }
+
+    fn is_lang(&self, t: Ty, d: DefId) -> bool {
+        d.is_some() && matches!(t.kind(), TyKind::Adt(x, _) if x == d)
+    }
+
+    pub fn coerce(&mut self, e: ExprId, to: Ty) -> ExprId {
+        let from = self.body.exprs[e].ty;
+        if from == to || to == NO {
+            return e;
+        }
+        let (from, to) = (self.s.infer.shallow(from), self.s.infer.shallow(to));
+        if from == to {
+            return e;
+        }
+        let span = self.span_of(e);
+        if from == Ty::NEVER {
+            return self.push(ExprKind::Coerce(Coercion::NeverToAny, e), to, span);
+        }
+        if to == Ty::ERROR || from == Ty::ERROR {
+            return e;
+        }
+        let vec = self.cx.lang.vec;
+        match (from.kind(), to.kind()) {
+            (TyKind::Adt(d, args), TyKind::Slice(x)) if d == vec => {
+                if self.s.infer.unify(args[0], x) {
+                    return self.push(ExprKind::Coerce(Coercion::VecToSlice, e), to, span);
+                }
+            }
+            (TyKind::Array(y, _), TyKind::Slice(x)) => {
+                if self.s.infer.unify(x, y) {
+                    return self.push(ExprKind::Coerce(Coercion::ArrayToSlice, e), to, span);
+                }
+            }
+            (TyKind::Adt(d, _), TyKind::Str) if d == self.cx.lang.string => return self.push(ExprKind::Coerce(Coercion::StringToStr, e), to, span),
+            (TyKind::Closure(_, i, _), TyKind::Fn(f)) if f.kind == FnKind::Owned => return self.own_closure(e, ClosureId(i), f, to, span),
+            (_, TyKind::ErrorSet(want)) => {
+                let have: &[Ty] = match from.kind() {
+                    TyKind::ErrorSet(h) => h,
+                    _ => &[from],
+                };
+                if have.iter().all(|h| want.contains(h)) {
+                    return self.push(ExprKind::Coerce(Coercion::Subset, e), to, span);
+                }
+            }
+            _ => {
+                if self.s.infer.unify(to, from) {
+                    return e;
+                }
+                self.settle();
+                let (f2, t2) = (self.normalize(from), self.normalize(to));
+                if (f2 != from || t2 != to) && self.s.infer.unify(t2, f2) {
+                    return e;
+                }
+            }
+        }
+        self.mismatch(span, to, from);
+        self.error(span)
+    }
+
+    fn expr_to(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
+        let r = self.expr(e, ty);
+        self.coerce(r, ty)
+    }
+
+    fn take_tys(&mut self) -> Vec<Ty> {
+        self.s.ty_bufs.pop().unwrap_or_default()
+    }
+    fn give_tys(&mut self, mut v: Vec<Ty>) {
+        v.clear();
+        self.s.ty_bufs.push(v);
+    }
+    fn take_ids(&mut self) -> Vec<ExprId> {
+        self.s.id_bufs.pop().unwrap_or_default()
+    }
+    fn give_ids(&mut self, mut v: Vec<ExprId>) {
+        v.clear();
+        self.s.id_bufs.push(v);
+    }
+}
+
+pub fn item_span(cx: &Cx, d: DefId) -> Span {
+    def_span(cx, d)
+}

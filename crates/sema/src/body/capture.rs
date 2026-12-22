@@ -1,0 +1,116 @@
+use super::*;
+
+impl<'a> Fcx<'a> {
+    fn root(&self, mut e: ExprId) -> Option<ExprId> {
+        loop {
+            match self.body.exprs[e].kind {
+                ExprKind::Local(_) => return Some(e),
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => e = b,
+                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr, b) => e = b,
+                _ => return None,
+            }
+        }
+    }
+    fn mark(&self, e: ExprId, m: Mode, marks: &mut [Mode]) {
+        if e.is_none() {
+            return;
+        }
+        if m == Mode::Move && self.is_copy(self.body.exprs[e].ty) {
+            return;
+        }
+        if let Some(r) = self.root(e) {
+            let at = &mut marks[r.0 as usize];
+            *at = (*at).max(m);
+        }
+    }
+
+    pub fn captures(&mut self) {
+        if self.body.closures.is_empty() {
+            return;
+        }
+        let b = &self.body;
+        let mut marks = vec![Mode::Read; b.exprs.len()];
+        let consume = |e: ExprId, marks: &mut Vec<Mode>| self.mark(e, Mode::Move, marks);
+        for x in b.exprs.iter() {
+            match x.kind {
+                ExprKind::Assign { place, value } => {
+                    self.mark(place, Mode::Mut, &mut marks);
+                    consume(value, &mut marks);
+                }
+                ExprKind::AssignOp { place, .. } => self.mark(place, Mode::Mut, &mut marks),
+                ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode != Mode::Read).for_each(|a| self.mark(a.value, a.mode, &mut marks)),
+                ExprKind::Adt { fields, base, .. } => {
+                    b.field_inits[fields].iter().for_each(|a| self.mark(a.value, a.mode, &mut marks));
+                    consume(base, &mut marks);
+                }
+                ExprKind::Tuple(l) | ExprKind::Array(l) | ExprKind::VecLit(l) => b.expr_lists[l].iter().for_each(|e| consume(*e, &mut marks)),
+                ExprKind::Repeat(e, _) | ExprKind::VecRepeat(e, _) | ExprKind::Return(e) | ExprKind::Fail { value: e, .. } | ExprKind::Break { value: e, .. } | ExprKind::PropagateOption(e) => consume(e, &mut marks),
+                ExprKind::PropagateResult { value, .. } | ExprKind::CatchResult { value, .. } => consume(value, &mut marks),
+                ExprKind::ElseOption { value, block } | ExprKind::ElseResult { value, block } => {
+                    consume(value, &mut marks);
+                    consume(block, &mut marks);
+                }
+                ExprKind::ElseFail { block, .. } => consume(block, &mut marks),
+                ExprKind::If { then, els, .. } => {
+                    consume(then, &mut marks);
+                    consume(els, &mut marks);
+                }
+                ExprKind::Match { scrut, mode, arms } => {
+                    if mode != Mode::Read {
+                        self.mark(scrut, mode, &mut marks);
+                    }
+                    b.arms[arms].iter().for_each(|a| consume(a.body, &mut marks));
+                }
+                ExprKind::Catch { arms, .. } => b.arms[arms].iter().for_each(|a| consume(a.body, &mut marks)),
+                ExprKind::For { iter, mode, source, .. } => {
+                    let m = if matches!(source, IterSource::Generator | IterSource::Next { .. }) { Mode::Move } else { mode };
+                    if m != Mode::Read {
+                        self.mark(iter, m, &mut marks);
+                    }
+                }
+                ExprKind::Block { stmts, tail } => {
+                    consume(tail, &mut marks);
+                    for s in &b.stmts[stmts] {
+                        match s.kind {
+                            StmtKind::Let { init, .. } => consume(init, &mut marks),
+                            StmtKind::Provide { value, .. } => consume(value, &mut marks),
+                            _ => {}
+                        }
+                    }
+                }
+                ExprKind::Closure(c) => consume(b.closures[c].body, &mut marks),
+                _ => {}
+            }
+        }
+        let mut all = vec![];
+        for c in b.closures.ids() {
+            let (from, to) = self.closure_ranges[c.0 as usize];
+            let owned = b.closures[c].kind == FnKind::Owned;
+            let mut found: Vec<Capture> = vec![];
+            for i in from..to {
+                let ExprKind::Local(l) = b.exprs[ExprId(i)].kind else { continue };
+                if self.inside(self.owners[l.0 as usize], c) {
+                    continue;
+                }
+                let mode = if owned { Mode::Move } else { marks[i as usize] };
+                match found.iter_mut().find(|f| f.local == l) {
+                    Some(f) => f.mode = f.mode.max(mode),
+                    None => found.push(Capture { local: l, mode, ty: b.locals[l].ty }),
+                }
+            }
+            all.push(found);
+        }
+        for (c, f) in self.body.closures.iter_mut().zip(all) {
+            c.captures = f;
+        }
+    }
+    fn inside(&self, mut owner: ClosureId, c: ClosureId) -> bool {
+        while owner.is_some() {
+            if owner == c {
+                return true;
+            }
+            owner = self.closure_parents[owner.0 as usize];
+        }
+        false
+    }
+}

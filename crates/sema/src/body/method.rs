@@ -1,0 +1,299 @@
+use super::call::Target;
+use super::select::Sel;
+use super::*;
+use dream_ast::GenericArg;
+use dream_base::List;
+
+pub struct Found {
+    pub target: Target,
+    pub recv: ExprId,
+}
+
+impl<'a> Fcx<'a> {
+    fn inherent(&mut self, t: Ty, name: Symbol) -> Option<Target> {
+        let list = self.cx.inherent.get(&(head_key(t)?, name))?;
+        for &(im, m) in list {
+            let i = &self.cx.p.impls[&im];
+            if i.generics.params.is_empty() {
+                if i.ty == t || t.has(flags::INFER) && self.s.infer.unify(i.ty, t) {
+                    return Some(Target { def: m, inst: vec![], trait_: false });
+                }
+                continue;
+            }
+            let snap = self.s.infer.snapshot();
+            let inst = self.fresh_args(&i.generics);
+            if self.s.infer.unify(i.ty.subst(&inst), t) {
+                self.s.infer.commit(snap);
+                return Some(Target { def: m, inst, trait_: false });
+            }
+            self.s.infer.rollback(snap);
+        }
+        None
+    }
+    fn iterator_method(&mut self, t: Ty, name: Symbol) -> Option<Target> {
+        let iter = self.cx.lang.iter;
+        if iter.is_none() {
+            return None;
+        }
+        let list = self.cx.inherent.get(&(1 << 32 | iter.0 as u64, name))?;
+        let item = self.iterated(t)?;
+        let &(im, m) = list.first()?;
+        let i = &self.cx.p.impls[&im];
+        let inst = self.fresh_args(&i.generics);
+        self.s.infer.unify(i.ty.subst(&inst), Ty::adt(iter, &[item]));
+        Some(Target { def: m, inst, trait_: false })
+    }
+    fn trait_method(&mut self, t: Ty, name: Symbol, span: Span) -> Option<Target> {
+        let list = self.cx.trait_methods.get(&name)?;
+        let mut hits = vec![];
+        for &(tr, m) in list {
+            let snap = self.s.infer.snapshot();
+            let pending = self.pending.len();
+            let args: Vec<Ty> = self.cx.p.traits[&tr].generics.params[1..].iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
+            let r = self.select(t, TraitRef { def: tr, args: intern_tys(&args) });
+            self.pending.truncate(pending);
+            self.s.infer.rollback(snap);
+            match r {
+                Sel::Env => {
+                    hits = vec![(tr, m)];
+                    break;
+                }
+                Sel::None => {}
+                _ => hits.push((tr, m)),
+            }
+        }
+        if hits.len() > 1 {
+            let names: Vec<String> = hits.iter().map(|h| format!("`{}`", self.cx.name(h.0))).collect();
+            self.diags.push(Diag::error("E0241", span, format!("`{name}` is ambiguous: {} all provide it for `{}`", names.join(" and "), self.show(t))));
+        }
+        let (tr, m) = *hits.first()?;
+        Some(self.trait_target(tr, m, t, None, span))
+    }
+    pub fn trait_target(&mut self, tr: DefId, m: DefId, t: Ty, args: Option<Vec<Ty>>, span: Span) -> Target {
+        let args = args.unwrap_or_else(|| self.cx.p.traits[&tr].generics.params[1..].iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect());
+        let mut inst = vec![t];
+        inst.extend_from_slice(&args);
+        match self.select(t, TraitRef { def: tr, args: intern_tys(&args) }) {
+            Sel::Impl(d, iargs) => match self.cx.p.impls[&d].methods.get(&self.cx.name(m)) {
+                Some(x) => Target { def: *x, inst: iargs, trait_: false },
+                None => Target { def: m, inst, trait_: false },
+            },
+            _ => Target { def: m, inst, trait_: true },
+        }
+    }
+
+    pub fn find_method(&mut self, recv: ExprId, name: Symbol, span: Span) -> Option<Found> {
+        let mut recv = recv;
+        let mut t = self.shallow_ty(recv);
+        if matches!(t.kind(), TyKind::Infer(_)) {
+            self.settle();
+            t = self.shallow_ty(recv);
+            if let Some(k) = self.s.infer.kind(t)
+                && k != Kind::Any
+            {
+                return self.literal_method(recv, t, k, name, span);
+            }
+        }
+        for step in 0..2 {
+            if t.has(flags::INFER) {
+                t = self.zonk(t);
+            }
+            let m = self.inherent(t, name).or_else(|| self.trait_method(t, name, span)).or_else(|| self.iterator_method(t, name));
+            if let Some(target) = m {
+                return Some(Found { target, recv });
+            }
+            if step == 0 {
+                recv = self.as_view(recv, t)?;
+                t = self.shallow_ty(recv);
+            }
+        }
+        None
+    }
+    pub fn as_view(&mut self, e: ExprId, t: Ty) -> Option<ExprId> {
+        let span = self.span_of(e);
+        let (c, to) = match t.kind() {
+            TyKind::Array(x, _) => (Coercion::ArrayToSlice, Ty::slice(x)),
+            TyKind::Adt(d, args) if d == self.cx.lang.vec && d.is_some() => (Coercion::VecToSlice, Ty::slice(args[0])),
+            TyKind::Adt(d, _) if d == self.cx.lang.string && d.is_some() => (Coercion::StringToStr, Ty::STR),
+            _ => return None,
+        };
+        Some(self.push(ExprKind::Coerce(c, e), to, span))
+    }
+    fn literal_method(&mut self, recv: ExprId, t: Ty, k: Kind, name: Symbol, span: Span) -> Option<Found> {
+        const INTS: [Ty; 10] = [Ty::I64, Ty::USIZE, Ty::U64, Ty::I32, Ty::U32, Ty::U8, Ty::U16, Ty::I8, Ty::I16, Ty::ISIZE];
+        const FLOATS: [Ty; 2] = [Ty::F64, Ty::F32];
+        let options: &[Ty] = if k == Kind::Int { &INTS } else { &FLOATS };
+        for o in options {
+            if self.cx.inherent.contains_key(&(head_key(*o).unwrap(), name)) {
+                self.s.infer.unify(t, *o);
+                let target = self.inherent(*o, name)?;
+                return Some(Found { target, recv });
+            }
+        }
+        self.s.infer.unify(t, options[0]);
+        let target = self.trait_method(options[0], name, span)?;
+        Some(Found { target, recv })
+    }
+
+    pub fn find_static(&mut self, t: Ty, name: Symbol) -> Option<Target> {
+        let t = self.s.infer.shallow(t);
+        if let Some(x) = self.inherent(t, name) {
+            return Some(x);
+        }
+        self.trait_method(t, name, Span::NONE)
+    }
+
+    pub fn member(&mut self, b: ExprId, name: ast::Ident, want: Ty, span: Span) -> ExprId {
+        let mut t = self.shallow_ty(b);
+        if matches!(t.kind(), TyKind::Infer(_)) {
+            self.settle();
+            t = self.shallow_ty(b);
+        }
+        match t.kind() {
+            TyKind::Error => return self.error(span),
+            TyKind::Never => return b,
+            TyKind::Adt(d, args) => {
+                if let Some(a) = self.cx.p.adts.get(&d)
+                    && !a.is_enum
+                    && let Some(i) = a.variants[0].fields.iter().position(|f| f.name == name.sym)
+                {
+                    self.check_field_access(d, name);
+                    let mut ty = a.variants[0].fields[i].ty.subst(args);
+                    if let TyKind::MutRef(x) = ty.kind() {
+                        ty = x;
+                    }
+                    let ty = self.normalize(ty);
+                    return self.push(ExprKind::Field(b, i as u32), ty, span);
+                }
+            }
+            TyKind::Tuple(ts) => {
+                if let Ok(i) = name.sym.as_str().parse::<usize>() {
+                    if let Some(t) = ts.get(i) {
+                        return self.push(ExprKind::Field(b, i as u32), *t, span);
+                    }
+                    self.diags.push(Diag::error("E0112", name.span, format!("`{}` has only {} elements", self.show(t), ts.len())));
+                    return self.error(span);
+                }
+            }
+            _ => {}
+        }
+        if name.sym == sym::LEN {
+            let v = if matches!(t.kind(), TyKind::Slice(_) | TyKind::Str | TyKind::Array(..)) { Some(b) } else { self.as_view(b, t) };
+            if let Some(v) = v {
+                return self.push(ExprKind::Len(v), Ty::USIZE, span);
+            }
+        }
+        if let Some(f) = self.find_method(b, name.sym, name.span) {
+            if let Some(sig) = self.cx.p.fns.get(&f.target.def)
+                && sig.has_self
+                && sig.params.len() == 1
+            {
+                return self.call(f.target, Some(f.recv), List::EMPTY, List::EMPTY, want, span, name.span);
+            }
+            self.diags.push(Diag::error("E0112", span, format!("`{0}` is a method with arguments; call it with `{0}(..)`", name.sym)));
+            return self.error(span);
+        }
+        self.no_member(t, name, false);
+        self.error(span)
+    }
+    pub fn check_field_access(&mut self, d: DefId, name: ast::Ident) {
+        let def = &self.cx.p.defs[d];
+        if !def.is_pub && self.cx.package_of(d) != self.cx.package_of(self.owner) {
+            self.diags.push(Diag::error("E0103", name.span, format!("the fields of `{}` are private to its package", def.name)));
+        }
+    }
+    pub fn no_member(&mut self, t: Ty, name: ast::Ident, on_type: bool) {
+        let t = self.zonk(t);
+        if t.has(flags::ERROR) {
+            return;
+        }
+        if matches!(t.kind(), TyKind::Infer(_)) {
+            self.diags.push(Diag::error("E0201", name.span, format!("the type of this value must be known before `.{}` can be used", name.sym)).note("add a type annotation where the value is introduced"));
+            return;
+        }
+        let mut best = Closest::new(name.sym);
+        if let Some((d, _)) = t.as_adt()
+            && let Some(a) = self.cx.p.adts.get(&d)
+        {
+            if !a.is_enum && !on_type {
+                a.variants[0].fields.iter().for_each(|f| best.offer(f.name));
+            } else if a.is_enum && on_type {
+                a.variants.iter().for_each(|v| best.offer(v.name));
+            }
+        }
+        let mut heads: Vec<u64> = head_key(t).into_iter().collect();
+        match t.kind() {
+            TyKind::Array(..) => heads.extend(head_key(Ty::slice(Ty::U8))),
+            TyKind::Adt(d, _) if d == self.cx.lang.vec => heads.extend(head_key(Ty::slice(Ty::U8))),
+            TyKind::Adt(d, _) if d == self.cx.lang.string => heads.extend(head_key(Ty::STR)),
+            TyKind::Opaque(..) => heads.push(1 << 32 | self.cx.lang.iter.0 as u64),
+            _ => {}
+        }
+        self.cx.inherent.keys().filter(|k| heads.contains(&k.0)).for_each(|k| best.offer(k.1));
+        let what = if on_type { "nothing called" } else { "no field or method" };
+        let mut d = Diag::error("E0112", name.span, format!("`{}` has {what} `{}`", self.show(t), name.sym));
+        if let TyKind::Param(_, p) = t.kind()
+            && let Some(ts) = self.cx.trait_methods.get(&name.sym)
+        {
+            d = d.note(format!("add the bound `{p}: {}`", self.cx.name(ts[0].0)));
+        } else if let Some((o, args)) = t.as_adt()
+            && o == self.cx.lang.option
+            && o.is_some()
+        {
+            d = d.note(format!("this may be `None`: get the `{}` with `?`, `else {{ .. }}` or `match`", self.show(args[0])));
+        }
+        self.diags.push(did_you_mean(d, best.get()));
+    }
+
+    pub fn method_call(&mut self, e: ast::ExprId, recv: ast::ExprId, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty) -> ExprId {
+        let span = self.ast.exprs[e].span;
+        if let Some(b) = self.static_base(recv) {
+            return self.static_call(b, name, targs, args, want, span);
+        }
+        let r = self.expr(recv, NO);
+        let t = self.shallow_ty(r);
+        if t == Ty::ERROR {
+            self.check_args_loosely(args);
+            return self.error(span);
+        }
+        if let Some(f) = self.find_method(r, name.sym, name.span) {
+            let def = f.target.def;
+            self.check_visible(def, name);
+            let sig = self.cx.p.fns.get(&def);
+            if sig.is_some_and(|s| !s.has_self) {
+                self.diags.push(Diag::error("E0112", name.span, format!("`{0}` takes no `self`; call it as `{1}.{0}(..)`", name.sym, self.show(t))));
+                self.check_args_loosely(args);
+                return self.error(span);
+            }
+            return self.call(f.target, Some(f.recv), targs, args, want, span, name.span);
+        }
+        if let Some((d, targs2)) = t.as_adt()
+            && let Some(a) = self.cx.p.adts.get(&d)
+            && !a.is_enum
+            && let Some(i) = a.variants[0].fields.iter().position(|f| f.name == name.sym)
+        {
+            let ty = a.variants[0].fields[i].ty.subst(targs2);
+            if matches!(ty.kind(), TyKind::Fn(_)) {
+                let f = self.push(ExprKind::Field(r, i as u32), ty, span);
+                return self.call_value(f, args, want, span);
+            }
+        }
+        self.no_member(self.shallow_ty(r), name, false);
+        self.check_args_loosely(args);
+        self.error(span)
+    }
+    pub fn check_visible(&mut self, def: DefId, name: ast::Ident) {
+        let d = &self.cx.p.defs[def];
+        if !d.is_pub && self.cx.module_of(def) != self.cx.scopes[self.scope].module {
+            let m = self.cx.p.path(self.cx.module_of(def));
+            self.diags.push(Diag::error("E0103", name.span, format!("`{}` is private to module `{m}`", name.sym)).label(d.span, "add `pub` here to use it from other modules"));
+        }
+    }
+    pub fn check_args_loosely(&mut self, args: List<ast::Arg>) {
+        for a in &self.ast.args[args] {
+            if !matches!(self.ast.exprs[a.value].kind, ast::ExprKind::Closure { .. }) {
+                self.expr(a.value, NO);
+            }
+        }
+    }
+}

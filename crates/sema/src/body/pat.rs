@@ -1,0 +1,419 @@
+use super::path::Value;
+use super::*;
+use dream_ast::PatKind as P;
+use dream_base::List;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    Value,
+    Borrow,
+    Mut,
+}
+
+impl<'a> Fcx<'a> {
+    fn mkp(&mut self, kind: PatKind, ty: Ty, span: Span) -> PatId {
+        self.body.pats.push(Pat { kind, ty, span })
+    }
+
+    pub fn pattern(&mut self, p: ast::PatId, ty: Ty, by: By) -> PatId {
+        let ast::Pat { kind, span } = self.ast.pats[p];
+        let t = self.s.infer.shallow(ty);
+        if let TyKind::ErrorSet(set) = t.kind() {
+            return self.error_pattern(p, t, set, by);
+        }
+        match kind {
+            P::Error | P::MacroCall { .. } => self.mkp(PatKind::Error, t, span),
+            P::Wild => self.mkp(PatKind::Wild, t, span),
+            P::Bind { name, mode, sub } => {
+                let local = self.pattern_local(name, mode, t, by);
+                let sub = if sub.is_some() { self.pattern(sub, t, by) } else { PatId::NONE };
+                self.mkp(PatKind::Bind { local, sub }, t, span)
+            }
+            P::Lit(e) => {
+                let v = self.literal(e, t);
+                self.mkp(PatKind::Lit(v), t, span)
+            }
+            P::Range { lo, hi, inclusive } => {
+                let lo = if lo.is_some() { self.literal(lo, t) } else { ExprId::NONE };
+                let hi = if hi.is_some() { self.literal(hi, t) } else { ExprId::NONE };
+                let t = self.s.infer.shallow(t);
+                if !(t.is_numeric() || t == Ty::CHAR || t == Ty::ERROR || self.s.infer.kind(t).is_some()) {
+                    self.diags.push(Diag::error("E0200", span, format!("a range pattern needs a number or a `char`, found `{}`", self.show(t))));
+                }
+                self.mkp(PatKind::Range { lo, hi, inclusive }, t, span)
+            }
+            P::Tuple(ps) => {
+                let ps = &self.ast.pat_lists[ps];
+                let ts: Vec<Ty> = match t.kind() {
+                    TyKind::Tuple(ts) if ts.len() == ps.len() => ts.to_vec(),
+                    TyKind::Infer(_) => {
+                        let ts: Vec<Ty> = ps.iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
+                        self.s.infer.unify(t, Ty::tuple(&ts));
+                        ts
+                    }
+                    TyKind::Error => vec![Ty::ERROR; ps.len()],
+                    _ => {
+                        self.diags.push(Diag::error("E0200", span, format!("this pattern has {} elements, but the value is a `{}`", ps.len(), self.show(t))));
+                        vec![Ty::ERROR; ps.len()]
+                    }
+                };
+                let ids: Vec<PatId> = ps.iter().zip(&ts).map(|(p, t)| self.pattern(*p, *t, by)).collect();
+                let l = self.body.pat_lists.extend(ids);
+                self.mkp(PatKind::Tuple(l), t, span)
+            }
+            P::Seq { before, rest, after } => self.sequence(before, rest, after, t, by, span),
+            P::Path(path) => self.path_pattern(path, t, span),
+            P::TupleVariant { path, pats } => {
+                let ps = &self.ast.pat_lists[pats];
+                let Some((t, i)) = self.pattern_target(path, t) else {
+                    ps.iter().for_each(|p| {
+                    self.pattern(*p, Ty::ERROR, by);
+                });
+                    return self.mkp(PatKind::Error, t, span);
+                };
+                self.tuple_fields(path, t, i, ps, by, span)
+            }
+            P::Record { path, fields, rest } => {
+                let fs = &self.ast.field_pats[fields];
+                let Some((t, i)) = self.pattern_target(path, t) else {
+                    fs.iter().for_each(|f| {
+                        self.pattern(f.pat, Ty::ERROR, by);
+                    });
+                    return self.mkp(PatKind::Error, t, span);
+                };
+                self.record_fields(t, i, fs, rest, by, span)
+            }
+            P::Or(ps) => self.or_pattern(ps, t, by, span),
+        }
+    }
+
+    fn or_pattern(&mut self, ps: List<ast::PatId>, t: Ty, by: By, span: Span) -> PatId {
+        let outer = std::mem::take(&mut self.alternatives);
+        let was = std::mem::replace(&mut self.in_alternative, false);
+        let mut ids = vec![];
+        let mark = self.undo.len();
+        let mut names: Vec<(Symbol, LocalId)> = vec![];
+        for (i, p) in self.ast.pat_lists[ps].iter().enumerate() {
+            if i == 0 {
+                ids.push(self.pattern(*p, t, by));
+                names = self.undo[mark..].iter().filter_map(|(n, _)| self.find_local(*n).map(|l| (*n, l))).collect();
+                self.alternatives = names.clone();
+                self.in_alternative = true;
+                continue;
+            }
+            let from = self.undo.len();
+            ids.push(self.pattern(*p, t, by));
+            let pspan = self.ast.pats[*p].span;
+            for (n, _) in &names {
+                if !self.undo[from..].iter().any(|u| u.0 == *n) {
+                    self.diags.push(Diag::error("E0246", pspan, format!("`{n}` is bound in the first alternative, but not in this one")));
+                }
+            }
+        }
+        self.alternatives = outer;
+        self.in_alternative = was;
+        let l = self.body.pat_lists.extend(ids);
+        self.mkp(PatKind::Or(l), t, span)
+    }
+
+    fn pattern_local(&mut self, name: ast::Ident, mode: ast::Mode, t: Ty, by: By) -> LocalId {
+        if self.in_alternative {
+            match self.alternatives.iter().find(|a| a.0 == name.sym).copied() {
+                Some((_, l)) => {
+                    let old = self.body.locals[l].ty;
+                    if !self.s.infer.unify(old, t) {
+                        self.mismatch(name.span, old, t);
+                    }
+                    self.bind(name.sym, l);
+                    return l;
+                }
+                None => self.diags.push(Diag::error("E0246", name.span, format!("`{}` is not bound in every alternative", name.sym))),
+            }
+        }
+        let kind = match (by, mode) {
+            (By::Mut, _) => LocalKind::MutBorrow,
+            (By::Value, _) | (By::Borrow, ast::Mode::Move) => LocalKind::Var,
+            (By::Borrow, ast::Mode::Mut) => {
+                self.diags.push(Diag::error("E0205", name.span, "this value is only borrowed: write `mut` before the matched value to change it"));
+                LocalKind::MutBorrow
+            }
+            (By::Borrow, ast::Mode::Read) => LocalKind::Borrow,
+        };
+        let l = self.local(name.sym, t, mode == ast::Mode::Mut, kind, name.span);
+        self.bind(name.sym, l);
+        l
+    }
+    fn literal(&mut self, e: ast::ExprId, t: Ty) -> ExprId {
+        let want = if self.is_lang(t, self.cx.lang.string) { Ty::STR } else { t };
+        self.expr_to(e, want)
+    }
+
+    fn sequence(&mut self, before: List<ast::PatId>, rest: Option<ast::PatId>, after: List<ast::PatId>, t: Ty, by: By, span: Span) -> PatId {
+        let (bs, afs) = (&self.ast.pat_lists[before], &self.ast.pat_lists[after]);
+        let direct = match t.kind() {
+            TyKind::Slice(x) => Some((x, Ty::slice(x))),
+            TyKind::Array(x, n) => {
+                let least = (bs.len() + afs.len()) as i128;
+                if let Some(n) = n.as_const() {
+                    if n < least || rest.is_none() && n != least {
+                        self.diags.push(Diag::error("E0200", span, format!("this pattern has {least} elements, but the array has {n}")));
+                    }
+                    Some((x, Ty::array(x, (n - least).max(0) as u64)))
+                } else {
+                    Some((x, Ty::slice(x)))
+                }
+            }
+            TyKind::Adt(d, args) if d == self.cx.lang.vec => Some((args[0], Ty::slice(args[0]))),
+            TyKind::Str => {
+                self.diags.push(Diag::error("E0200", span, "a `str` cannot be matched by a sequence pattern").note("match on `.bytes()` instead"));
+                Some((Ty::ERROR, Ty::ERROR))
+            }
+            TyKind::Error => Some((Ty::ERROR, Ty::ERROR)),
+            _ => None,
+        };
+        let Some((el, rest_ty)) = direct else {
+            let Some(item) = self.iterated(t) else {
+                self.diags.push(Diag::error("E0200", span, format!("a sequence pattern cannot match `{}`", self.show(t))));
+                bs.iter().chain(afs).for_each(|p| {
+                    self.pattern(*p, Ty::ERROR, by);
+                });
+                return self.mkp(PatKind::Error, t, span);
+            };
+            if rest.is_some() {
+                self.diags.push(Diag::error("E0247", span, "`..` cannot be used when matching an iterator").note("collect it into a `Vec` first"));
+            }
+            let ids: Vec<PatId> = bs.iter().chain(afs).map(|p| self.pattern(*p, item, By::Value)).collect();
+            let items = self.body.pat_lists.extend(ids);
+            let tr = self.cx.lang.iter;
+            let m = self.cx.p.traits[&tr].methods.iter().find(|m| m.0 == sym::NEXT).map_or(DefId::NONE, |m| m.1);
+            let target = self.trait_target(tr, m, t, Some(vec![item]), span);
+            let args = intern_tys(&target.inst);
+            let next = if target.trait_ { Callee::Trait { method: m, self_ty: t, args } } else { Callee::Fn { def: target.def, args } };
+            return self.mkp(PatKind::IterSeq { items, next }, t, span);
+        };
+        let ids: Vec<PatId> = bs.iter().map(|p| self.pattern(*p, el, by)).collect();
+        let before = self.body.pat_lists.extend(ids);
+        let r = match rest {
+            Some(p) if p.is_some() => {
+                let by = if by == By::Mut { By::Mut } else { by };
+                self.pattern(p, rest_ty, by)
+            }
+            _ => PatId::NONE,
+        };
+        let ids: Vec<PatId> = afs.iter().map(|p| self.pattern(*p, el, by)).collect();
+        let after = self.body.pat_lists.extend(ids);
+        self.mkp(PatKind::Seq { before, rest: r, has_rest: rest.is_some(), after }, t, span)
+    }
+
+    fn pattern_target(&mut self, path: ast::Path, t: Ty) -> Option<(Ty, u32)> {
+        let segs = &self.ast.segs[path.segs];
+        let last = segs[segs.len() - 1].name;
+        if t == Ty::ERROR {
+            return None;
+        }
+        if let Some(v) = self.variant_named(t, last.sym) {
+            if segs.len() > 1 {
+                let head = ast::Path { segs: path.segs.sub(0, segs.len() - 1), span: path.span };
+                let q = self.path_type(head);
+                if q != Ty::ERROR && !self.s.infer.unify(q, t) {
+                    self.mismatch(path.span, t, q);
+                }
+            }
+            return Some((t, v));
+        }
+        if let TyKind::Infer(_) = t.kind() {
+            let env = self.env();
+            let n = self.cx.lookup(self.scope, last.sym, VARIANT);
+            let known = if segs.len() > 1 {
+                let head = ast::Path { segs: path.segs.sub(0, segs.len() - 1), span: path.span };
+                Some(self.path_type(head))
+            } else if n.variant.0.is_some() {
+                Some(self.adt_instance(n.variant.0, NO))
+            } else if let Some(Value::Variant(d, _)) = self.lang_variant(last.sym) {
+                Some(self.adt_instance(d, NO))
+            } else if self.cx.lookup(env.scope, last.sym, TY).ty.is_some() {
+                Some(self.path_type(path))
+            } else {
+                None
+            };
+            let Some(k) = known else {
+                self.diags.push(Diag::error("E0201", path.span, "the type of the matched value must be known here"));
+                return None;
+            };
+            self.s.infer.unify(t, k);
+            return self.pattern_target(path, k);
+        }
+        if let Some((d, _)) = t.as_adt()
+            && let Some(a) = self.cx.p.adts.get(&d)
+        {
+            if !a.is_enum && a.variants[0].name == last.sym {
+                return Some((t, 0));
+            }
+            if a.is_enum {
+                let mut c = Closest::new(last.sym);
+                a.variants.iter().for_each(|v| c.offer(v.name));
+                self.diags.push(did_you_mean(Diag::error("E0112", last.span, format!("`{}` has no variant `{}`", self.show(t), last.sym)), c.get()));
+                return None;
+            }
+        }
+        self.diags.push(Diag::error("E0200", path.span, format!("this pattern cannot match a value of type `{}`", self.show(t))));
+        None
+    }
+    fn wrap_fields(&mut self, t: Ty, i: u32, fields: Vec<(u32, PatId)>, span: Span) -> PatId {
+        let is_enum = t.as_adt().is_some_and(|(d, _)| self.cx.p.adts[&d].is_enum);
+        let fields = self.body.field_pats.extend(fields);
+        self.mkp(if is_enum { PatKind::Variant { variant: i, fields } } else { PatKind::Struct { fields } }, t, span)
+    }
+    fn tuple_fields(&mut self, path: ast::Path, t: Ty, i: u32, ps: &[ast::PatId], by: By, span: Span) -> PatId {
+        let TyKind::Adt(d, args) = t.kind() else { unreachable!() };
+        let v = &self.cx.p.adts[&d].variants[i as usize];
+        if !v.tuple || v.fields.len() != ps.len() {
+            let msg = if v.fields.is_empty() {
+                format!("`{}` carries no data", v.name)
+            } else if !v.tuple {
+                format!("`{0}` has named fields: write `{0} {{ .. }}`", v.name)
+            } else {
+                format!("`{}` has {} value{}, this pattern has {}", v.name, v.fields.len(), if v.fields.len() == 1 { "" } else { "s" }, ps.len())
+            };
+            self.diags.push(Diag::error("E0200", path.span, msg));
+            ps.iter().for_each(|p| {
+                    self.pattern(*p, Ty::ERROR, by);
+                });
+            return self.mkp(PatKind::Error, t, span);
+        }
+        let mut fields = vec![];
+        for (k, (p, f)) in ps.iter().zip(&v.fields).enumerate() {
+            let ft = f.ty.subst(args);
+            fields.push((k as u32, self.pattern(*p, ft, by)));
+        }
+        self.wrap_fields(t, i, fields, span)
+    }
+    fn record_fields(&mut self, t: Ty, i: u32, fs: &[ast::FieldPat], rest: bool, by: By, span: Span) -> PatId {
+        let TyKind::Adt(d, args) = t.kind() else { unreachable!() };
+        let v = &self.cx.p.adts[&d].variants[i as usize];
+        let mut fields: Vec<(u32, PatId)> = vec![];
+        for f in fs {
+            match v.fields.iter().position(|x| x.name == f.name.sym) {
+                Some(k) => {
+                    if fields.iter().any(|x| x.0 == k as u32) {
+                        self.diags.push(Diag::error("E0202", f.name.span, format!("field `{}` is matched twice", f.name.sym)));
+                    }
+                    self.check_field_access(d, f.name);
+                    let ft = v.fields[k].ty.subst(args);
+                    fields.push((k as u32, self.pattern(f.pat, ft, by)));
+                }
+                None => {
+                    let mut c = Closest::new(f.name.sym);
+                    v.fields.iter().for_each(|x| c.offer(x.name));
+                    self.diags.push(did_you_mean(Diag::error("E0112", f.name.span, format!("`{}` has no field `{}`", v.name, f.name.sym)), c.get()));
+                    self.pattern(f.pat, Ty::ERROR, by);
+                }
+            }
+        }
+        if !rest && fields.len() < v.fields.len() && fields.len() == fs.len() {
+            let missing: Vec<String> = v.fields.iter().enumerate().filter(|(k, _)| !fields.iter().any(|x| x.0 == *k as u32)).map(|(_, f)| format!("`{}`", f.name)).collect();
+            self.diags.push(Diag::error("E0202", span, format!("this pattern does not mention {}", missing.join(", "))).note("add `..` to ignore the other fields"));
+        }
+        self.wrap_fields(t, i, fields, span)
+    }
+    fn path_pattern(&mut self, path: ast::Path, t: Ty, span: Span) -> PatId {
+        let segs = &self.ast.segs[path.segs];
+        let last = segs[segs.len() - 1].name;
+        let is_variant = self.variant_named(t, last.sym).is_some();
+        if !is_variant && segs.len() == 1 {
+            let n = self.cx.lookup(self.scope, last.sym, VAL);
+            let param = self.cx.param_index(self.env(), last.sym).filter(|i| matches!(self.generics.params[*i as usize].kind, GenericKind::Const(_)));
+            if n.val.is_some() && self.cx.p.defs[n.val].kind == DefKind::Const || param.is_some() {
+                let v = self.path(path, NO);
+                let v = self.coerce(v, t);
+                return self.mkp(PatKind::Lit(v), t, span);
+            }
+        }
+        if !is_variant && segs.len() > 1 && !matches!(t.kind(), TyKind::Infer(_) | TyKind::Adt(..)) {
+            let v = self.path(path, t);
+            let v = self.coerce(v, t);
+            return self.mkp(PatKind::Lit(v), t, span);
+        }
+        let Some((t, i)) = self.pattern_target(path, t) else {
+            return self.mkp(PatKind::Error, t, span);
+        };
+        let TyKind::Adt(d, _) = t.kind() else { unreachable!() };
+        let v = &self.cx.p.adts[&d].variants[i as usize];
+        if !v.fields.is_empty() {
+            let shape = if v.tuple { "(..)" } else { " { .. }" };
+            self.diags.push(Diag::error("E0200", span, format!("`{0}` carries data: write `{0}{shape}`", v.name)));
+        }
+        self.wrap_fields(t, i, vec![], span)
+    }
+
+    fn error_pattern(&mut self, p: ast::PatId, t: Ty, set: Tys, by: By) -> PatId {
+        let ast::Pat { kind, span } = self.ast.pats[p];
+        let case = |s: &mut Self, ty: Ty, pat: PatId| s.mkp(PatKind::ErrorCase { ty, pat }, t, span);
+        let path = match kind {
+            P::Error => return self.mkp(PatKind::Error, t, span),
+            P::Wild => return self.mkp(PatKind::Wild, t, span),
+            P::Bind { name, mode, sub } => {
+                if let [one] = set {
+                    let inner = self.pattern(p, *one, by);
+                    return case(self, *one, inner);
+                }
+                let local = self.pattern_local(name, mode, t, by);
+                let sub = if sub.is_some() { self.pattern(sub, t, by) } else { PatId::NONE };
+                return self.mkp(PatKind::Bind { local, sub }, t, span);
+            }
+            P::Or(ps) => return self.or_pattern(ps, t, by, span),
+            P::Path(path) | P::TupleVariant { path, .. } | P::Record { path, .. } => path,
+            _ => {
+                if let [one] = set {
+                    let inner = self.pattern(p, *one, by);
+                    return case(self, *one, inner);
+                }
+                self.diags.push(Diag::error("E0200", span, format!("this pattern cannot match the errors `{}`", self.show(t))));
+                return self.mkp(PatKind::Error, t, span);
+            }
+        };
+        let segs = &self.ast.segs[path.segs];
+        let last = segs[segs.len() - 1].name;
+        if segs.len() > 1 || self.variant_among(set, last.sym).is_none() {
+            let env = self.env();
+            let named = match self.cx.type_path(self.ast, env, path, &mut vec![]) {
+                crate::types::TypeRes::Def(d) => set.iter().copied().find(|t| t.as_adt().is_some_and(|x| x.0 == d)),
+                crate::types::TypeRes::Ty(x) => set.iter().copied().find(|t| *t == x),
+                _ => None,
+            };
+            if let Some(e) = named {
+                let whole = matches!(kind, P::Path(_)) && e.as_adt().is_some_and(|(d, _)| self.cx.p.adts[&d].is_enum || !self.cx.p.adts[&d].variants[0].fields.is_empty());
+                let inner = if whole { self.mkp(PatKind::Wild, e, span) } else { self.pattern(p, e, by) };
+                return case(self, e, inner);
+            }
+        }
+        if segs.len() > 1 {
+            let head = ast::Path { segs: path.segs.sub(0, segs.len() - 1), span: path.span };
+            let q = self.path_type(head);
+            if q != Ty::ERROR {
+                if set.contains(&q) {
+                    let inner = self.pattern(p, q, by);
+                    return case(self, q, inner);
+                }
+                self.diags.push(Diag::error("E0200", path.span, format!("this call cannot fail with `{}`", self.show(q))));
+            }
+            return self.mkp(PatKind::Error, t, span);
+        }
+        if let Some(e) = self.variant_among(set, last.sym) {
+            let inner = self.pattern(p, e, by);
+            return case(self, e, inner);
+        }
+        let mut c = Closest::new(last.sym);
+        for e in set {
+            if let Some((d, _)) = e.as_adt() {
+                c.offer(self.cx.name(d));
+                self.cx.p.adts[&d].variants.iter().for_each(|v| c.offer(v.name));
+            }
+        }
+        self.diags.push(did_you_mean(Diag::error("E0112", last.span, format!("`{}` is not one of the errors `{}`", last.sym, self.show(t))), c.get()));
+        self.mkp(PatKind::Error, t, span)
+    }
+    fn variant_among(&self, set: Tys, name: Symbol) -> Option<Ty> {
+        set.iter().copied().find(|t| self.variant_named(*t, name).is_some())
+    }
+}

@@ -1,0 +1,152 @@
+mod body;
+mod collect;
+mod cx;
+mod headers;
+mod infer;
+pub mod print;
+pub mod resolve;
+#[cfg(test)]
+mod tests;
+mod types;
+
+use cx::Cx;
+use dream_ast::Ast;
+use dream_base::{BitSet, Diag, SourceMap, sym};
+use dream_thir::*;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    pub check_all: bool,
+    pub hashes: bool,
+}
+
+pub fn check(asts: &[Ast], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>) {
+    let (mut cx, mut diags) = collect::Collector::new(asts, sm).run();
+    cx.build_headers(&mut diags);
+    find_main(&mut cx, asts, &mut diags);
+    check_bodies(&mut cx, opts, &mut diags);
+    if opts.hashes {
+        hash_defs(&mut cx);
+    }
+    diags.sort_by_key(|d| (d.span, d.code));
+    (cx.p, diags)
+}
+
+fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
+    let module = |a: &Ast| if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() };
+    let user = asts.iter().position(|a| {
+        let m = module(a);
+        m != "std" && !m.starts_with("std.")
+    });
+    let Some(user) = user else { return };
+    let found = asts[user].root.iter().find(|i| matches!(asts[user].items[**i].kind, dream_ast::ItemKind::Fn(_)) && asts[user].items[**i].name.sym == sym::MAIN);
+    let Some(d) = found.and_then(|i| cx.item_defs[user].get(i)).copied() else { return };
+    let sig = &cx.p.fns[&d];
+    let span = cx.p.defs[d].span;
+    let strs = |t: Ty| t == Ty::slice(Ty::STR);
+    if !sig.generics.params.is_empty() || sig.params.len() > 1 || sig.params.iter().any(|p| !strs(p.ty) || p.mode != Mode::Read) {
+        diags.push(Diag::error("E0260", span, "`main` takes no parameters, or one `args: [str]`"));
+    } else if sig.ret != Ty::UNIT && sig.ret != Ty::NEVER && sig.ret != Ty::ERROR {
+        diags.push(Diag::error("E0260", span, "`main` cannot return a value").note("fail with an error to exit with a failure status"));
+    }
+    for n in &sig.needs {
+        if let TyKind::Service(s, _) = n.kind()
+            && cx.p.services[&s].root_handler.is_none()
+        {
+            diags.push(Diag::error("E0261", span, format!("`main` cannot need `{}`: the system does not provide it", cx.p.ty_str(*n))).note("`provide` a handler for it inside `main`"));
+        }
+    }
+    cx.p.main = Some(d);
+}
+
+fn check_bodies(cx: &mut Cx, opts: Options, diags: &mut Vec<Diag>) {
+    let n = cx.p.defs.len();
+    let mut seen = BitSet::new(n);
+    let mut work: Vec<DefId> = vec![];
+    let std = cx.std_root();
+    for (d, def) in cx.p.defs.iter_enumerated() {
+        let has_code = matches!(def.kind, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test);
+        if has_code && (opts.check_all || cx.package_of(d) != std) && seen.insert(d.0 as usize) {
+            work.push(d);
+        }
+    }
+    if !opts.check_all {
+        let roots: Vec<DefId> = cx.p.main.iter().flat_map(|m| &cx.p.fns[m].needs).filter_map(|n| if let TyKind::Service(s, _) = n.kind() { cx.p.services[&s].root_handler } else { None }).collect();
+        for r in roots {
+            work.extend(cx.p.impls[&r].methods.values().filter(|m| seen.insert(m.0 as usize)));
+        }
+        let mut lang: Vec<DefId> = cx.p.lang.items.values().copied().filter(|d| cx.p.defs[*d].kind == DefKind::Fn && seen.insert(d.0 as usize)).collect();
+        lang.sort();
+        work.extend(lang);
+    }
+    let mut bodies = dream_base::IndexVec::from_raw((0..n).map(|_| None).collect());
+    let mut dispatched: Vec<(DefId, DefId)> = vec![];
+    while !work.is_empty() {
+        work.sort();
+        let this = &*cx;
+        let chunk = 32;
+        let results = dream_base::par::par_map(work.len().div_ceil(chunk), 1, |i| {
+            let mut scratch = body::Scratch::default();
+            work[i * chunk..work.len().min((i + 1) * chunk)].iter().map(|d| (*d, body::check_body(this, *d, &mut scratch))).collect::<Vec<_>>()
+        });
+        work.clear();
+        let mut reveal = vec![];
+        for (d, c) in results.into_iter().flatten() {
+            diags.extend(c.diags);
+            bodies[d] = c.body;
+            if let Some(h) = c.hidden {
+                reveal.push((d, h));
+            }
+            for r in c.refs {
+                if !seen.insert(r.0 as usize) {
+                    continue;
+                }
+                let parent = cx.p.defs[r].parent;
+                if cx.p.fns.contains_key(&r) || cx.p.consts.contains_key(&r) {
+                    work.push(r);
+                }
+                if parent.is_some() && matches!(cx.p.defs[parent].kind, DefKind::Trait) {
+                    dispatched.push((parent, r));
+                }
+            }
+        }
+        for (t, m) in dispatched.drain(..) {
+            let name = cx.p.defs[m].name;
+            for i in cx.p.impls_of_trait.get(&t).into_iter().flatten() {
+                if let Some(x) = cx.p.impls[i].methods.get(&name)
+                    && seen.insert(x.0 as usize)
+                {
+                    work.push(*x);
+                }
+            }
+        }
+        for (d, h) in reveal {
+            if let Some(o) = cx.p.opaque.get_mut(&d) {
+                o.hidden = Some(h);
+            }
+        }
+    }
+    cx.p.bodies = bodies;
+}
+
+fn hash_defs(cx: &mut Cx) {
+    let this = &*cx;
+    let hashes = dream_base::par::par_map(cx.p.defs.len(), 256, |i| {
+        let d = DefId(i as u32);
+        let mut h = dream_base::StableHasher::default();
+        h.str(&this.p.path(d));
+        if this.p.defs[d].kind != DefKind::Module {
+            let a = this.ast(d);
+            for t in &a.tokens[this.item(d).tokens.range()] {
+                h.u64(t.kind as u64);
+                if !t.kind.is_open() {
+                    h.u64(t.sym().stable_hash());
+                }
+            }
+        }
+        h.finish()
+    });
+    for (d, h) in cx.p.defs.iter_mut().zip(hashes) {
+        d.hash = h;
+    }
+}
