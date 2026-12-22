@@ -1,0 +1,17 @@
+fn group(n: usize, work: fn(usize) -> u64 needs Alloc) -> u64 {
+    provide Alloc = Arena(1.mib)
+    work(n)
+}
+
+fn ones(n: usize) -> u64
+    needs Alloc
+{
+    let v: Vec<u64> = [1; n]
+    v.iter().sum()
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{group(3, |n| ones(n))}")
+}

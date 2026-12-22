@@ -302,6 +302,7 @@ fn rejects_missing_cases() {
 fn rejects_effects() {
     reject(&[
         ("fn f() { Out.print(\"a\") }", &[("E0300", 1, "`Out`")]),
+        ("fn g(f: fn() needs Out) needs Out { f() }\nfn f() needs Out { g(|| Out.print(\"a\")) }", &[("E0300", 2, "of the function that calls it")]),
         ("enum E { X }\nfn g() fails E { fail X }\nfn f() { g()? }", &[("E0301", 3, "`E`")]),
         ("enum E { X }\nfn g() fails E { fail X }\nfn f() { g() }", &[("E0303", 3, "`E`")]),
         ("enum E { X }\nfn g() -> i32 fails E { fail X }\nfn f() fails E { defer g()? }", &[("E0302", 3, "")]),

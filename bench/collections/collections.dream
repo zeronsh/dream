@@ -1,0 +1,265 @@
+use std.btree.BTree
+use std.collections.{Bits, Deque, MinHeap}
+
+const BUDGET: i64 = 700
+
+struct Mixer {
+    state: u64
+}
+
+impl Mixer {
+    fn next(mut self) -> u64 {
+        self.state +%= 0x9e37_79b9_7f4a_7c15
+        var z = self.state
+        z = (z ^ z >> 30) *% 0xbf58_476d_1ce4_e5b9
+        z = (z ^ z >> 27) *% 0x94d0_49bb_1331_11eb
+        z ^ z >> 31
+    }
+}
+
+struct Report {
+    best: [i64; 64] = [i64.MAX; 64]
+    at: usize = 0
+    sink: u64 = 0
+    done: bool = false
+}
+
+fn measure<S>(mut report: Report, name: str, n: usize, prepare: fn() -> S, run: fn(mut S) -> u64)
+    needs Clock, Alloc, Out
+{
+    let batch = max(1, 2048 / n)
+    var states: Vec<S> = Vec.with_capacity(batch)
+    for _ in 0..batch { states.push(prepare()) }
+    let start = Clock.now()
+    for i in 0..batch { report.sink ^= run(mut states[i]) }
+    let took = Clock.now().since(start).as_nanos()
+    let best = min(report.best[report.at], took)
+    report.best[report.at] = best
+    report.at += 1
+    if report.done { Out.println("{name} {n} {best as f64 / (batch * n) as f64:.3}") }
+}
+
+fn numbers(n: usize) -> Vec<u64>
+    needs Alloc
+    ensures result.len == n
+{
+    var m = Mixer { state: 1 }
+    var v: Vec<u64> = [0; n]
+    for i in 0..n { v[i] = m.next() }
+    v
+}
+
+fn words(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var m = Mixer { state: 1 }
+    var v: Vec<String> = Vec.with_capacity(n)
+    for _ in 0..n { v.push("key{m.next() >> 24}") }
+    v
+}
+
+fn number_map(n: usize) -> Map<u64, u64>
+    needs Alloc
+{
+    var m: Map<u64, u64> = Map.new()
+    for x in numbers(n) { m.insert(x, x) }
+    m
+}
+
+fn number_tree(n: usize) -> BTree<u64, u64>
+    needs Alloc
+{
+    var m: BTree<u64, u64> = BTree.new()
+    for x in numbers(n) { m.insert(x, x) }
+    m
+}
+
+fn vectors(mut r: Report, n: usize)
+    needs Clock, Alloc, Out
+{
+    measure(mut r, "vec.push", n, || 0u64) |_| {
+        provide Alloc = Arena(1.mib)
+        var v: Vec<u64> = []
+        for i in 0..n { v.push(i as u64) }
+        v[n - 1]
+    }
+    measure(mut r, "vec.sum", n, || numbers(n)) |v| {
+        var sum = 0u64
+        for x in v { sum +%= x }
+        sum
+    }
+    measure(mut r, "vec.retain", n, || numbers(n)) |mut v| {
+        v.retain(|x| x & 1 == 0)
+        v.len as u64
+    }
+    measure(mut r, "vec.pop", n, || numbers(n)) |mut v| {
+        var sum = 0u64
+        while v.pop() is Some(x) { sum +%= x }
+        sum
+    }
+}
+
+fn sorting(mut r: Report, n: usize)
+    needs Clock, Alloc, Out
+{
+    measure(mut r, "sort.u64", n, || numbers(n)) |mut v| { v.sort(); v[n / 2] }
+    measure(mut r, "sort.u32", n, || numbers(n).iter().map(|x| x as u32).collect()) |mut v| { v.sort(); v[n / 2] as u64 }
+    measure(mut r, "sort.few", n, || numbers(n).iter().map(|x| x % 16).collect()) |mut v| { v.sort(); v[n / 2] }
+    measure(mut r, "sort.ascending", n, || (0..n as u64).iter().collect()) |mut v| { v.sort(); v[n / 2] }
+    measure(mut r, "sort.descending", n, || (0..n as u64).rev().collect()) |mut v| { v.sort(); v[n / 2] }
+    measure(mut r, "sort.runs", n, || (0..n as u64).iter().map(|i| i * 16 % n as u64).collect()) |mut v| { v.sort(); v[n / 2] }
+    measure(mut r, "sort.pair", n, || numbers(n).iter().map(|x| (x % 1024, x)).collect()) |mut v| { v.sort(); v[n / 2].1 }
+    measure(mut r, "sort.string", n, || words(n)) |mut v| { v.sort(); v[n / 2].len as u64 }
+    measure(mut r, "sort.key", n, || numbers(n).iter().map(|x| (x, x)).collect()) |mut v| { v.sort_by_key(|p| p.0); v[n / 2].1 }
+    measure(mut r, "sort.f64", n, || numbers(n).iter().map(|x| x as f64).collect()) |mut v| { v.sort_by(|a, b| a.cmp(b)); v[n / 2] as u64 }
+    measure(mut r, "unstable.u64", n, || numbers(n)) |mut v| { v.sort_unstable(); v[n / 2] }
+    measure(mut r, "unstable.pair", n, || numbers(n).iter().map(|x| (x % 1024, x)).collect()) |mut v| { v.sort_unstable(); v[n / 2].1 }
+    measure(mut r, "unstable.string", n, || words(n)) |mut v| { v.sort_unstable(); v[n / 2].len as u64 }
+    measure(mut r, "select.u64", n, || numbers(n)) |mut v| {
+        assert n / 2 < v.len
+        v.select(n / 2)
+        v[n / 2]
+    }
+    measure(mut r, "search.u64", n, || { var v = numbers(n); v.sort(); (move v, numbers(n)) }) |p| {
+        var sum = 0u64
+        for x in p.1 { sum +%= p.0.lower_bound(|y| y < x) as u64 }
+        sum
+    }
+}
+
+fn maps(mut r: Report, n: usize)
+    needs Clock, Alloc, Out
+{
+    measure(mut r, "map.insert", n, || numbers(n)) |v| {
+        var m: Map<u64, u64> = Map.new()
+        for x in v { m.insert(x, x) }
+        m.len as u64
+    }
+    measure(mut r, "map.hit", n, || (number_map(n), numbers(n))) |p| {
+        var sum = 0u64
+        for x in p.1 { sum +%= p.0.get(x).or(0) }
+        sum
+    }
+    measure(mut r, "map.miss", n, || (number_map(n), numbers(n))) |p| {
+        var sum = 0u64
+        for x in p.1 { sum +%= p.0.contains(x + 1) as u64 }
+        sum
+    }
+    measure(mut r, "map.iterate", n, || number_map(n)) |m| {
+        var sum = 0u64
+        for (k, v) in m.iter() { sum +%= k ^ v << 1 }
+        sum
+    }
+    measure(mut r, "map.remove", n, || (number_map(n), numbers(n))) |mut p| {
+        var sum = 0u64
+        for x in p.1 { sum +%= p.0.remove(x).or(0) }
+        sum
+    }
+    measure(mut r, "map.word", n, || { var m: Map<String, u64> = Map.new(); for w in words(n) { m.insert(w.clone(), 1) }; (move m, words(n)) }) |p| {
+        var sum = 0u64
+        for w in p.1 { sum +%= p.0.get(w).or(0) }
+        sum
+    }
+}
+
+fn trees(mut r: Report, n: usize)
+    needs Clock, Alloc, Out
+{
+    measure(mut r, "btree.insert", n, || numbers(n)) |v| {
+        var m: BTree<u64, u64> = BTree.new()
+        for x in v { m.insert(x, x) }
+        m.len as u64
+    }
+    measure(mut r, "btree.append", n, || 0u64) |mut _| {
+        var m: BTree<u64, u64> = BTree.new()
+        for x in 0..n as u64 { m.insert(x, x) }
+        m.len as u64
+    }
+    measure(mut r, "btree.get", n, || (number_tree(n), numbers(n))) |p| {
+        var sum = 0u64
+        for x in p.1 { sum +%= p.0.get(x).or(0) }
+        sum
+    }
+    measure(mut r, "btree.iterate", n, || number_tree(n)) |m| {
+        var sum = 0u64
+        for (k, v) in m.iter() { sum +%= k ^ v << 1 }
+        sum
+    }
+    measure(mut r, "btree.remove", n, || (number_tree(n), numbers(n))) |mut p| {
+        var sum = 0u64
+        for x in p.1 { sum +%= p.0.remove(x).or(0) }
+        sum
+    }
+    measure(mut r, "btree.word", n, || { var m: BTree<String, u64> = BTree.new(); for w in words(n) { m.insert(w.clone(), 1) }; (move m, words(n)) }) |p| {
+        var sum = 0u64
+        for w in p.1 { sum +%= p.0.get(w).or(0) }
+        sum
+    }
+}
+
+fn queues(mut r: Report, n: usize)
+    needs Clock, Alloc, Out
+{
+    measure(mut r, "heap.push", n, || numbers(n)) |v| {
+        var h: MinHeap<u64> = MinHeap.new()
+        for x in v { h.push(x) }
+        h.peek().or(0)
+    }
+    measure(mut r, "heap.pop", n, || MinHeap.from_vec(numbers(n))) |mut h| {
+        var sum = 0u64
+        while h.pop() is Some(x) { sum = sum *% 3 +% x }
+        sum
+    }
+    measure(mut r, "deque.cycle", n, || { var d: Deque<u64> = Deque.new(); for x in numbers(n) { d.push_back(x) }; d }) |mut d| {
+        var sum = 0u64
+        for _ in 0..n {
+            let x = d.pop_front().or(0)
+            sum +%= x
+            d.push_back(x ^ sum)
+        }
+        sum
+    }
+    measure(mut r, "deque.iterate", n, || { var d: Deque<u64> = Deque.new(); for x in numbers(n) { d.push_back(x) }; d }) |d| {
+        var sum = 0u64
+        for x in d.iter() { sum +%= x }
+        sum
+    }
+    measure(mut r, "bits.count", n, || { var b = Bits.new(n); for x in numbers(n) { b.insert((x % n as u64) as usize) }; b }) |b| {
+        b.count() as u64
+    }
+    measure(mut r, "bits.iterate", n, || { var b = Bits.new(n); for x in numbers(n) { b.insert((x % n as u64) as usize) }; b }) |b| {
+        var sum = 0u64
+        for i in b.iter() { sum +%= i as u64 }
+        sum
+    }
+}
+
+fn main(args: [str])
+    needs Clock, Out
+{
+    let filter = if args.len > 1 { args[1] } else { "" }
+    var sink = 0u64
+    for n in [16usize, 1000, 30000, 1000000] {
+        for part in 0..5usize {
+            if !["vectors", "sorting", "maps", "trees", "queues"][part].contains(filter) { continue }
+            var r = Report {}
+            let start = Clock.now()
+            var rounds = 0
+            while !r.done {
+                provide Alloc = Arena(1.mib)
+                rounds += 1
+                r.done = rounds >= 3 && Clock.now().since(start).as_millis() >= BUDGET
+                r.at = 0
+                match part {
+                    0 => vectors(mut r, n)
+                    1 => sorting(mut r, n)
+                    2 => maps(mut r, n)
+                    3 => trees(mut r, n)
+                    _ => queues(mut r, n)
+                }
+            }
+            sink ^= r.sink
+        }
+    }
+    Out.println("sink {sink != 1}")
+}

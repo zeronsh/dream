@@ -873,7 +873,7 @@ impl<'a> Fcx<'a> {
         self.closure_parents.push(parent);
         self.closure_ranges.push((self.body.exprs.len() as u32, 0));
         let id = self.body.closures.push(Closure { kind, params: vec![], captures: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], fails: vec![] });
-        self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), loops_base: self.loops.len() });
+        self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), services_given: 0, loops_base: self.loops.len() });
         id
     }
     fn enter_closure(&mut self, id: ClosureId, ft: &FnTy, ret: Ty) {
@@ -883,6 +883,7 @@ impl<'a> Fcx<'a> {
         let f = self.frames.last_mut().unwrap();
         f.ret = ret;
         f.fails = intern_tys(&fails);
+        f.services_given = ft.needs.len();
     }
     fn end_closure(&mut self, id: ClosureId, kind: FnKind, params: Vec<ClosureParam>, body: ExprId, span: Span) -> ExprId {
         let f = self.frames.pop().unwrap();

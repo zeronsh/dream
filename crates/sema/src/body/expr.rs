@@ -211,7 +211,7 @@ impl<'a> Fcx<'a> {
                 let early = self.early.replace(self.body.locals.len());
                 let services = std::mem::take(&mut self.services);
                 let loops = self.loops.len();
-                self.frames.push(Frame { closure: ClosureId::NONE, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: 0, loops_base: loops });
+                self.frames.push(Frame { closure: ClosureId::NONE, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: 0, services_given: 0, loops_base: loops });
                 self.run_early();
                 self.early = Some(self.body.locals.len());
                 let v = self.expr(x, want);

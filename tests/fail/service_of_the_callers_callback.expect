@@ -1,0 +1,8 @@
+error[E0300]: a callback cannot use the service `Alloc` of the function that calls it
+  --> tests/fail/service_of_the_callers_callback.dream:16:32
+   |
+16 |     Out.println("{group(3, |n| ones(n))}")
+   |                                ^^^^
+   = leave `needs Alloc` out of the callback type: the callback then uses the `Alloc` of the function it is written in
+
+1 error; `dream explain E0300` tells more
