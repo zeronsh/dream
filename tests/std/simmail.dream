@@ -1,0 +1,217 @@
+use std.mail.{Answer, Letter, Mailbox, Unanswered, ask}
+use std.sim
+use std.sim.World
+use std.sync.Atomic
+use std.task.Cancelled
+use std.time.{Duration, micros}
+
+@derive(Letter)
+struct Question { number: usize, text: String, answer: Answer<String> }
+
+enum Refused { TooHard }
+
+const ASKERS: usize = 12
+
+struct Office {
+    doors: [Mailbox<Question>; 2]
+    asked: [Atomic<u32>; 12]
+    told: [Atomic<u32>; 12]
+    heard: [Atomic<u32>; 12]
+}
+
+fn some_time(world: World) -> Duration { micros(world.roll(400) as i64) }
+
+fn answer_to(number: usize) -> String
+    needs Alloc
+{
+    "{number}".repeat(number + 1)
+}
+
+fn deal_with(
+    world: World,
+    office: Office,
+    move question: Question,
+    mut held: Option<(usize, Answer<String>)>
+)
+    needs Alloc, Io
+{
+    let Question { number, text, answer } = move question
+    expect text == "what about {number}"
+    match world.roll(6) {
+        0 => answer.decline()
+        1 => {
+            answer.by(|| {
+                Io.sleep(some_time(world)) else {}
+                fail TooHard
+            }) else {}
+        }
+        2 => {
+            let before = replace(mut held, Some((number, move answer)))
+            if move before is Some((other, waiting)) { tell(office, other, move waiting) }
+        }
+        3 => {
+            let other: view Mailbox<Question> = office.doors[world.roll(2) as usize]
+            if other.len() > 0 { return answer.decline() }
+            other.send(Question { number, text: move text, answer: move answer }) else {}
+        }
+        _ => {
+            if world.chance(0.5) { Io.sleep(some_time(world)) else {} }
+            tell(office, number, move answer)
+        }
+    }
+}
+
+fn tell(office: Office, number: usize, move answer: Answer<String>)
+    needs Alloc
+{
+    if answer.give(answer_to(number)) { office.told[number].add(1) }
+}
+
+fn answer_at_once(world: World, office: Office, at: usize)
+    needs Alloc, Io
+    fails Cancelled
+{
+    office.doors[at].serve(|question| {
+        let Question { number, answer, .. } = move question
+        Io.sleep(some_time(world)) else {}
+        tell(office, number, move answer)
+    })?
+}
+
+fn serve(world: World, office: Office, at: usize)
+    needs Alloc, Io
+    fails Cancelled
+{
+    var held: Option<(usize, Answer<String>)> = None
+    let ended: Result<(), Cancelled> = loop {
+        let got = try Io.within(some_time(world), || office.doors[at].receive()?)
+        match move got {
+            Ok(Some(Some(question))) => deal_with(world, office, move question, mut held)
+            Ok(Some(None)) => break Ok(())
+            Ok(None) => {
+                if replace(mut held, None) is Some((number, answer)) {
+                    tell(office, number, move answer)
+                }
+            }
+            Err(e) => break Err(e)
+        }
+    }
+    if move held is Some((number, answer)) {
+        if world.chance(0.2) { answer.decline() } else { tell(office, number, move answer) }
+    }
+    ended?
+}
+
+fn ask_once(world: World, office: Office, number: usize)
+    needs Alloc, Io
+    fails Cancelled
+{
+    Io.sleep(some_time(world))?
+    let door = office.doors[world.roll(2) as usize]
+    let text: String = "what about {number}"
+    office.asked[number].add(1)
+    let got = try ask(|answer| {
+        door.send(Question { number, text: move text, answer: move answer })?
+    })
+    if got is Ok(value) {
+        expect value == answer_to(number)
+        office.heard[number].add(1)
+    }
+    if got is Err(Unanswered.Cancelled) { fail Cancelled }
+}
+
+fn live(world: World, office: Office)
+    needs Alloc, Io
+    fails Cancelled
+{
+    Io.scope(|mut tasks| {
+        for i in 0..2 + world.roll(3) as usize {
+            let (world, office): (view World, view Office) = (world, office)
+            let is_quick = world.chance(0.3)
+            tasks.spawn(move {
+                if is_quick {
+                    answer_at_once(world, office, i % 2)?
+                } else {
+                    serve(world, office, i % 2)?
+                }
+            })
+        }
+        Io.scope(|mut askers| {
+            for number in 0..ASKERS {
+                let (world, office): (view World, view Office) = (world, office)
+                askers.spawn(move {
+                    if world.chance(0.6) { return ask_once(world, office, number)? }
+                    Io.within(some_time(world), || ask_once(world, office, number)?)?
+                })
+            }
+            if world.chance(0.3) {
+                Io.sleep(some_time(world))?
+                office.doors[world.roll(2) as usize].close()
+            }
+        })?
+        for door in office.doors { door.close() }
+    })?
+}
+
+test "who is told that the answer arrived is right, whatever is cancelled or closed" {
+    sim.each_seed(2000, |world| {
+        provide Alloc = Arena.new(65536)
+        provide Io = world.tasks()
+        let none = || Atomic.new(0u32)
+        let office = Office {
+            doors: [
+                Mailbox.new(1 + world.roll(3) as usize),
+                Mailbox.new(1 + world.roll(3) as usize)
+            ],
+            asked: [
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none()
+            ],
+            told: [
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none()
+            ],
+            heard: [
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none(),
+                none()
+            ]
+        }
+        if world.chance(0.3) {
+            Io.within(some_time(world), || live(world, office)?)?
+        } else {
+            live(world, office)?
+        }
+        for i in 0..ASKERS { expect office.told[i].load() == office.heard[i].load() }
+        for door in office.doors { door.abandon() }
+    })
+}
