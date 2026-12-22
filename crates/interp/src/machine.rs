@@ -772,13 +772,17 @@ impl<'m> Machine<'m> {
             self.set(result, Val { ty: Type::I64, ..arg });
             return Ok(());
         }
-        for k in 0..6 {
+        let mut entry = self.mem.load(Type::PTR, &to, 8, 3, false)?;
+        let arm = !entry.is_undef() && entry.w[0] != 0;
+        for k in (0..if arm { 20 } else { 6 }).filter(|k| !arm || *k != 1) {
             let w = self.mem.load(Type::I64, &to, k * 8, 3, false)?;
             if w.is_undef() || w.w[0] != 0 {
                 return ub("switch to a stack that was not prepared");
             }
         }
-        let entry = self.mem.load(Type::PTR, &to, 48, 3, false)?;
+        if !arm {
+            entry = self.mem.load(Type::PTR, &to, 48, 3, false)?;
+        }
         let Some(f) = addr_func(entry.w[0]).filter(|f| !entry.is_undef() && (f.0 as usize) < self.m.decls.len()) else { return ub("a prepared stack does not hold a function address") };
         let ps = &self.m.decls[f].sig.params;
         let [p] = &ps[..] else { return ub("the entry function of a switched stack takes one argument") };

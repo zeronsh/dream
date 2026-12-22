@@ -1,6 +1,7 @@
 mod idioms;
 mod masks;
 mod shapes;
+mod stacks;
 
 use crate::rng::Rng;
 use dream_base::{FxHashMap, Span};
@@ -29,6 +30,7 @@ pub struct Config {
     pub wide_vectors: bool,
     pub masks: bool,
     pub digests: bool,
+    pub stacks: bool,
 }
 #[cfg(target_arch = "x86_64")]
 pub fn machine_digests() -> bool {
@@ -68,6 +70,7 @@ impl Default for Config {
             wide_vectors: false,
             masks: false,
             digests: machine_digests(),
+            stacks: false,
         }
     }
 }
@@ -105,6 +108,7 @@ impl Config {
             edges: r.chance(80),
             tiny_vectors: r.chance(40),
             long_signatures: r.chance(40),
+            stacks: Rng::new(seed ^ 0x7374_6163).chance(10),
             ..Config::varied(seed)
         }
     }
@@ -187,6 +191,7 @@ struct Gen<'c> {
     me: Option<Proto>,
     depth_left: Option<Value>,
     self_calls: u32,
+    stacks: Option<stacks::Worker>,
 }
 
 pub fn generate(seed: u64, c: &Config) -> Case {
@@ -212,8 +217,15 @@ pub fn generate(seed: u64, c: &Config) -> Case {
         me: None,
         depth_left: None,
         self_calls: 0,
+        stacks: None,
     };
     g.globals();
+    if c.stacks {
+        if c.calls && g.r.chance(70) {
+            g.function();
+        }
+        g.worker();
+    }
     if c.calls {
         for _ in 0..g.r.below(c.functions + 1) {
             g.function();
@@ -1168,6 +1180,10 @@ impl Gen<'_> {
         live
     }
     fn leave(&mut self) -> bool {
+        if let Some(turn) = self.stacks.and_then(|w| w.turn) {
+            self.go(turn);
+            return false;
+        }
         match self.r.weighted(&[60, 30, if self.c.traps { 4 } else { 0 }, 40]) {
             1 if self.f.sig.errs.is_some() => {
                 let tys = self.f.sig.errs.clone().unwrap();
@@ -1516,6 +1532,9 @@ impl Gen<'_> {
         true
     }
     fn stmt(&mut self, depth: usize) -> bool {
+        if self.stacks.is_some_and(|w| w.turn.is_none()) && self.r.chance(12) {
+            self.change_stacks();
+        }
         if self.c.shapes && self.r.chance(45) {
             return self.shape(depth);
         }
@@ -1874,6 +1893,7 @@ impl Gen<'_> {
             at += size;
         }
         self.prologue();
+        self.prepare_stack();
         let n = self.r.range(self.c.statements / 2 + 1, self.c.statements + 2);
         let mut live = self.body(n, 0);
         if live && self.c.calls {

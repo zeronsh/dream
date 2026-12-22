@@ -1,7 +1,7 @@
 #![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"), feature = "arm")))]
 
 mod common;
-use common::{GETPID, GUARDED, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, is_trap, valid};
+use common::{GETPID, GUARDED, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, is_trap, on_threads, valid};
 use dream_fast::jit::Edge;
 use dream_base::Span;
 use dream_interp::diff::Native;
@@ -2011,5 +2011,128 @@ b0:
                 ));
             }
         }
+    }
+}
+
+#[test]
+fn no_change_is_lost_between_threads() {
+    const THREADS: usize = 4;
+    const ROUNDS: u64 = 20001;
+    for bits in [8, 16, 32, 64] {
+        let ty = format!("i{bits}");
+        let part = |v: u32, of: &str| if bits == 64 { format!("  v{v} = bitcast.i64 {of}\n") } else { format!("  v{v} = trunc.{ty} {of}\n") };
+        let cells: String = (0..9).map(|k| format!("  v{} = addr v0 + {}\n", 10 + k, 64 * k)).collect();
+        let text = format!(
+            "func @main(v0: ptr, v1: i64) -> i64 {{
+b0:
+{cells}  v20 = iconst.i64 1
+  v21 = shl v20, v1
+  v22 = add v1, v20
+{}{}  v25 = iconst.{ty} -1
+  v26 = xor v24, v25
+  v27 = iconst.{ty} 1
+  v28 = iconst.{ty} 0
+  v29 = iconst.i64 0
+  v30 = iconst.i64 {ROUNDS}
+  jump b1(v29, v29, v23)
+b1(v31: i64, v32: i64, v33: {ty}):
+  v34 = armw.add v10, v27 relaxed
+  v35 = armw.sub v11, v23 release
+  v36 = armw.add v12, v23 acqrel
+  v37 = armw.xor v13, v24 seqcst
+  v38 = armw.xor v14, v24 seqcst
+  v39 = and v38, v24
+  v40 = cmp.ne v39, v28
+  v41 = zext.i64 v40
+  v42 = xor v41, v31
+  v43 = and v42, v20
+  v44 = armw.or v15, v24 acquire
+  v45 = armw.and v15, v26 seqcst
+  v46 = and v45, v24
+  v47 = cmp.eq v46, v28
+  v48 = zext.i64 v47
+  v49 = armw.or v16, v24 seqcst
+  v50 = and v49, v24
+  v51 = cmp.ne v50, v28
+  v52 = zext.i64 v51
+  v53 = armw.and v16, v26 relaxed
+  v54 = armw.xchg v17, v33 seqcst
+  v55 = add v43, v48
+  v56 = add v55, v52
+  v57 = add v32, v56
+  v58 = blackbox v36
+  jump b2
+b2:
+  v60 = aload.{ty} v18 acquire
+  v61 = add v60, v27
+  v62, v63 = cmpxchg v18, v60, v61 seqcst
+  br v63, b3, b2
+b3:
+  v64 = add v31, v20
+  v65 = cmp.ult v64, v30
+  br v65, b1(v64, v57, v54), b4
+b4:
+  v66 = addr v0 + v1 * 8 + 1024
+  store v54, v66 + 0 align 8
+  ret v57
+}}
+",
+            part(23, "v22"),
+            part(24, "v21"),
+        );
+        let (m, main) = module(&text);
+        on_threads(&m, main, THREADS, 256, &|cells, wrong| {
+            assert_eq!(wrong, [0; THREADS], "{ty}: a thread saw its own bit changed");
+            let low = |v: u64| v & u64::MAX >> (64 - bits);
+            let all = (1..=THREADS as u64).sum::<u64>();
+            let held: u64 = cells[128..128 + THREADS].iter().sum();
+            let found = [cells[0], cells[8], cells[16], cells[24], cells[32], cells[40], cells[48], cells[56].wrapping_add(held), cells[64]].map(low);
+            let every = (1 << THREADS) - 1;
+            assert_eq!(found, [ROUNDS * THREADS as u64, (all * ROUNDS).wrapping_neg(), all * ROUNDS, every, every, 0, 0, all, ROUNDS * THREADS as u64].map(low), "{ty}");
+        });
+    }
+}
+
+#[test]
+fn one_of_two_threads_sees_the_store_of_the_other() {
+    const ROUNDS: usize = 400;
+    for (store, load, fence) in [("seqcst", "seqcst", ""), ("relaxed", "relaxed", "  fence seqcst\n")] {
+        let text = format!(
+            "func @main(v0: ptr, v1: i64) -> i64 {{
+b0:
+  v2 = iconst.i64 1
+  v3 = xor v1, v2
+  v4 = iconst.i64 0
+  v5 = iconst.i64 {ROUNDS}
+  v6 = addr v0 + 64
+  jump b1(v4)
+b1(v7: i64):
+  v8 = add v7, v2
+  v9 = add v8, v8
+  v10 = armw.add v6, v2 seqcst
+  jump b2
+b2:
+  v11 = aload.i64 v6 seqcst
+  v12 = cmp.ult v11, v9
+  br v12, b2, b3
+b3:
+  v13 = addr v0 + v7 * 128 + 1024
+  v14 = addr v13 + v1 * 64
+  v15 = addr v13 + v3 * 64
+  astore v2, v14 {store}
+{fence}  v16 = aload.i64 v15 {load}
+  store v16, v14 + 8 align 8
+  v17 = cmp.ult v8, v5
+  br v17, b1(v8), b4
+b4:
+  ret v4
+}}
+"
+        );
+        let (m, main) = module(&text);
+        on_threads(&m, main, 2, 128 + 16 * ROUNDS, &|cells, _| {
+            let neither = (0..ROUNDS).filter(|r| cells[128 + 16 * r + 1] + cells[128 + 16 * r + 9] == 0).count();
+            assert_eq!(neither, 0, "{store}: both threads read before either store was seen");
+        });
     }
 }

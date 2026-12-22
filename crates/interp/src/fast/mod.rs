@@ -234,10 +234,12 @@ impl<'m> Vm<'m> {
             let ok = self.stacks.get(n as usize).is_some_and(|s| s.parked.is_some());
             return if ok { Ok(Ok(n as usize)) } else { ub("switch to a stack that is not suspended") };
         }
-        let b = self.mem.slice(to, 56)?;
-        let entry = u64::from_le_bytes(b[48..56].try_into().unwrap());
-        match addr_func(entry) {
-            Some(f) if b[..48].iter().all(|x| *x == 0) && (f.0 as usize) < self.m.decls.len() && !self.is_external(f) => Ok(Err(f)),
+        let word = |b: &[u8], k: usize| u64::from_le_bytes(b[8 * k..8 * k + 8].try_into().unwrap());
+        let arm = word(self.mem.slice(to, 56)?, 1) != 0;
+        let (size, at) = if arm { (20, 1) } else { (7, 6) };
+        let b = self.mem.slice(to, 8 * size as u64)?;
+        match addr_func(word(b, at)) {
+            Some(f) if (0..size).all(|k| k == at || word(b, k) == 0) && (f.0 as usize) < self.m.decls.len() && !self.is_external(f) => Ok(Err(f)),
             _ => ub("switch to a stack that was not prepared"),
         }
     }

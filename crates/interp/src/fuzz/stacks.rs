@@ -1,0 +1,74 @@
+use super::*;
+
+const STACK: u64 = 1 << 17;
+const IMAGE: (u64, u64) = if cfg!(target_arch = "aarch64") { (160, 8) } else { (64, 48) };
+
+#[derive(Clone, Copy)]
+pub(super) struct Worker {
+    stack: GlobalId,
+    here: GlobalId,
+    back: GlobalId,
+    id: FuncId,
+    cost: u64,
+    pub turn: Option<Block>,
+}
+
+impl Gen<'_> {
+    pub(super) fn worker(&mut self) {
+        let mut memory = |name: &str, zeroed, align_log2| self.m.globals.push(Global { name: name.into(), data: vec![], zeroed, align_log2, writable: true, relocs: vec![] });
+        let (stack, here, back) = (memory("stack", STACK, 6), memory("here", 8, 3), memory("back", 8, 3));
+        let sig = Sig { params: vec![Param::new(Type::I64)], ..Sig::default() };
+        let id = self.m.declare("worker", sig.clone(), FuncAttrs::default());
+        self.reset(sig);
+        let first = self.f.blocks[Function::ENTRY].params[0];
+        self.vals.push((Type::I64, first));
+        self.prologue();
+        let kept: Vec<Type> = (0..self.r.below(if self.c.pressure { 24 } else { 5 })).map(|_| self.any_ty()).collect();
+        let tys = [&[Type::I64][..], &kept].concat();
+        let (turn, work) = (self.block_with(&tys), self.block_with(&tys));
+        let mut start = self.args(&kept);
+        start.insert(0, first);
+        self.b().jump(work, &start);
+        let w = Worker { stack, here, back, id, cost: 0, turn: Some(turn) };
+        self.stacks = Some(w);
+        let mark = self.vals.len();
+        self.open(turn);
+        let mut next = self.f.blocks[turn].params.clone();
+        next[0] = self.change(here, back, next[0]);
+        self.b().jump(work, &next);
+        self.vals.truncate(mark);
+        self.open(work);
+        let n = self.r.range(1, self.c.statements);
+        if self.body(n, 1) {
+            self.go(turn);
+        }
+        let cost = self.cost + 4;
+        self.finish(id, false);
+        self.stacks = Some(Worker { cost, turn: None, ..w });
+    }
+    fn change(&mut self, save: GlobalId, to: GlobalId, arg: Value) -> Value {
+        let save = self.raw(Inst::GlobalAddr(save, 0));
+        let to = self.raw(Inst::GlobalAddr(to, 0));
+        let to = self.raw(Inst::Load(Type::PTR, to, 0, Mem::natural(Type::PTR)));
+        self.writes = true;
+        self.ins(Inst::SwitchStack { save, to, arg })
+    }
+    pub(super) fn prepare_stack(&mut self) {
+        let Some(w) = self.stacks else { return };
+        let (size, entry) = IMAGE;
+        let image = self.raw(Inst::GlobalAddr(w.stack, (STACK - size) as i32));
+        let code = self.raw(Inst::FuncAddr(w.id));
+        self.eff(Inst::Store(code, image, entry as i32, Mem::natural(Type::PTR)));
+        let here = self.raw(Inst::GlobalAddr(w.here, 0));
+        self.eff(Inst::Store(image, here, 0, Mem::natural(Type::PTR)));
+    }
+    pub(super) fn change_stacks(&mut self) {
+        let Some(w) = self.stacks.filter(|w| w.turn.is_none()) else { return };
+        if w.cost * self.mult + self.cost > self.c.dynamic {
+            return;
+        }
+        self.cost += w.cost * self.mult;
+        let arg = self.val(Type::I64);
+        self.change(w.back, w.here, arg);
+    }
+}

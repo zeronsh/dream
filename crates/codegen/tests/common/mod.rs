@@ -12,7 +12,7 @@ use dream_ir::{FuncId, Module};
 use dream_opt::ipo::CallGraph;
 use dream_obj::{Code, Target};
 use dream_validate::Report;
-use std::sync::LazyLock;
+use std::sync::{Barrier, LazyLock};
 use std::time::Duration;
 
 #[allow(unused_imports)]
@@ -109,6 +109,30 @@ pub fn run_code(m: &Module, code: &[Option<Code>], f: FuncId, mem: &mut [u8], ed
         Exit::Crashed(s) => Native::Crashed(s),
         Exit::Left(status) => Native::Crashed(format!("the program left with {status}")),
     }
+}
+
+pub fn on_threads(m: &Module, f: FuncId, threads: usize, words: usize, check: &dyn Fn(&[u64], &[i64])) {
+    for cpu in runnable() {
+        let jit = Jit::link(m, &compile_all(m, cpu, 0));
+        let mut shared = vec![0u64; words];
+        let results = run_on_threads(&jit, m, f, threads, &mut shared);
+        check(&shared, &results);
+    }
+}
+fn run_on_threads(jit: &Jit, m: &Module, f: FuncId, threads: usize, shared: &mut [u64]) -> Vec<i64> {
+    let start = Barrier::new(threads);
+    let at = shared.as_mut_ptr() as u64;
+    let one = |k: usize| {
+        start.wait();
+        match unsafe { jit.call(m, f, &[[at, 0, 0, 0], [k as u64, 0, 0, 0]], None) } {
+            Exit::Returned(v) => v[0][0] as i64,
+            _ => panic!("a thread did not return"),
+        }
+    };
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..threads).map(|k| s.spawn({ let one = &one; move || one(k) })).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    })
 }
 
 pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> {
