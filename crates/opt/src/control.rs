@@ -530,7 +530,7 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg) -> bool {
                 continue;
             }
             let copyable = |i: &InstId| !matches!(f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..));
-            if !bd.insts.iter().all(copyable) || cfg.preds[b].iter().any(|p| cfg.dominates(b, *p)) {
+            if !bd.insts.iter().all(copyable) || cfg.preds[b].iter().any(|p| cfg.dominates(b, *p)) || stores_then_selects(f, cfg, b) {
                 continue;
             }
             let mut edges = vec![];
@@ -602,6 +602,16 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg) -> bool {
     let cfg = Cfg::compute(f);
     ssa::repair(f, &cfg, &defs);
     true
+}
+
+fn stores_then_selects(f: &Function, cfg: &Cfg, b: Block) -> bool {
+    let Term::Br { then, els, .. } = f.blocks[b].term else { return false };
+    let cheap = |arm: Target, other: Target| {
+        let bd = &f.blocks[arm.block];
+        let Term::Jump(t) = bd.term else { return false };
+        t.block == other.block && bd.params.is_empty() && cfg.preds[arm.block].len() == 1 && t.args.len() == 1 && speculation_cost(f, arm.block).is_some_and(|c| c <= 1)
+    };
+    f.blocks[b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Store(..))) && (cheap(then, els) || cheap(els, then))
 }
 
 fn speculation_cost(f: &Function, b: Block) -> Option<u32> {
