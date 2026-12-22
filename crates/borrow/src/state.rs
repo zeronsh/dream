@@ -156,7 +156,9 @@ impl State {
     pub fn undo(&mut self, m: Mark) {
         while self.trail.len() > m.trail as usize {
             let (i, c) = self.trail.pop().unwrap();
-            self.cells[i as usize] = c;
+            if self.born[i as usize] <= m.born {
+                self.cells[i as usize] = c;
+            }
         }
     }
     pub fn recycle(&mut self, mut d: Delta) {
