@@ -223,13 +223,22 @@ fn set_return(f: &mut Function, b: Block, keep: usize) -> bool {
     f.compact_if_valid()
 }
 fn jump_only(f: &mut Function, b: Block, n: usize) -> bool {
-    if b.0 as usize >= f.blocks.len() || !matches!(f.blocks[b].term, Term::Br { .. } | Term::Switch { .. }) {
+    if b.0 as usize >= f.blocks.len() || !matches!(f.blocks[b].term, Term::Br { .. } | Term::Switch { .. } | Term::Invoke { .. }) {
         return false;
     }
     let mut ts = vec![];
     f.successors(b, |t| ts.push(t));
     let Some(&t) = ts.get(n) else { return false };
-    f.blocks[b].term = Term::Jump(t);
+    let lead = f.blocks[t.block].params.len() - t.args.len();
+    let mut args = vec![];
+    for k in 0..lead {
+        let i = zero(f, f.ty(f.blocks[t.block].params[k]));
+        f.blocks[b].insts.push(i);
+        args.push(f.insts[i].first);
+    }
+    args.extend_from_slice(&f.vals[t.args]);
+    let args = f.vals.extend(args);
+    f.blocks[b].term = Term::Jump(Target { block: t.block, args });
     f.compact_if_valid()
 }
 fn neutralize(f: &mut Function, b: Block, start: usize, end: usize) -> bool {
