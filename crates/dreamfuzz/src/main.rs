@@ -17,6 +17,7 @@ mod model;
 mod pipeline;
 mod reduce;
 mod system;
+mod vectors;
 
 use behaviour::{Behaviour, End};
 use campaign::Plan;

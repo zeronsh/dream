@@ -1,7 +1,7 @@
 use super::tree::*;
 use super::value::{self, ERR, OK, SOME, Value};
 use crate::behaviour::{Behaviour, End};
-use crate::helpers::HELPERS;
+use crate::helpers::helper;
 use dream_ir::TrapCode;
 use std::rc::Rc;
 
@@ -900,7 +900,7 @@ impl<'p> Eval<'p> {
             }
             Callee::Helper(h) => {
                 let mut all = values;
-                match (HELPERS[*h].run)(&mut all) {
+                match (helper(*h).run)(&mut all) {
                     Ok(v) => (v, all),
                     Err(code) => return trap(code),
                 }

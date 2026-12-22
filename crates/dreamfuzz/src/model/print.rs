@@ -1,6 +1,6 @@
 use super::tree::*;
 use super::value::{field_name, type_name, variant_name};
-use crate::helpers::HELPERS;
+use crate::helpers::helper;
 use std::fmt::Write;
 
 const POSTFIX: u8 = 15;
@@ -23,7 +23,7 @@ struct Printer<'p> {
 pub fn program(p: &Program) -> String {
     let mut x = Printer { p, out: String::new(), depth: 0, method: false, head: false, tasks: 0 };
     for h in &p.helpers {
-        x.out.push_str(&HELPERS[*h].text);
+        x.out.push_str(&helper(*h).text);
         x.out.push_str("\n\n");
     }
     for (i, t) in p.types.iter().enumerate() {
@@ -1147,7 +1147,7 @@ impl Printer<'_> {
                 self.args(args);
             }
             Callee::Helper(h) => {
-                self.out.push_str(&HELPERS[*h].name);
+                self.out.push_str(&helper(*h).name);
                 self.args(args);
             }
             Callee::Service(s, m) => {

@@ -1,6 +1,6 @@
 use super::Grow;
 use super::scope::Bind;
-use crate::helpers::HELPERS;
+use crate::helpers::helper;
 use crate::model::tree::*;
 use crate::model::walk::{Uses, never};
 use std::rc::Rc;
@@ -873,7 +873,7 @@ impl Grow {
             }
         }
         for h in self.p.helpers.clone() {
-            let helper = &HELPERS[h];
+            let helper = helper(h);
             if (helper.ret)() == *ty && (!helper.allocates || self.f.effects.alloc) && self.f.functions > 0 {
                 callees.push((Callee::Helper(h), (helper.params)(), ty.clone(), None));
             }

@@ -40,8 +40,31 @@ fn heap_order(xs: &[i128], at: usize, upto: i128, count: &mut i128, log: &mut Ve
     goes_on
 }
 
-pub static HELPERS: LazyLock<Vec<Helper>> = LazyLock::new(|| written().into_iter().chain(crate::laws::helpers()).collect());
+static HELPERS: LazyLock<Vec<Helper>> = LazyLock::new(|| written().into_iter().chain(crate::laws::helpers()).collect());
 pub static WRITTEN: LazyLock<usize> = LazyLock::new(|| written().len());
+
+pub enum Found {
+    Known(&'static Helper),
+    Made(Box<Helper>),
+}
+impl std::ops::Deref for Found {
+    type Target = Helper;
+    fn deref(&self) -> &Helper {
+        match self {
+            Found::Known(h) => h,
+            Found::Made(h) => h,
+        }
+    }
+}
+pub fn helper(h: usize) -> Found {
+    match HELPERS.get(h) {
+        Some(h) => Found::Known(h),
+        None => Found::Made(Box::new(crate::vectors::helper((h - HELPERS.len()) as u64))),
+    }
+}
+pub fn known() -> usize {
+    HELPERS.len()
+}
 
 fn written() -> Vec<Helper> {
     vec![
@@ -597,7 +620,7 @@ fn all_accepted(xs: [i64]) -> i64
             text: "fn small_floats(xs: [u16]) -> u32 {
     var s = 0.0f32
     for x in xs { s = s * 0.5 + x as f32 / 3.0 }
-    s.to_bits()
+    if s.is_nan() { 0 } else { s.to_bits() }
 }".into(),
             params: || vec![(Mode::Read, Ty::Slice(Box::new(Ty::Int(IntTy::U16))))],
             ret: || Ty::U32,

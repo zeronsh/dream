@@ -1,7 +1,7 @@
 use super::Grow;
 use super::expr::{node, read, std};
 use super::scope::{Bind, Path, State, Step};
-use crate::helpers::HELPERS;
+use crate::helpers::helper;
 use crate::model::tree::*;
 use crate::model::walk::{Uses, departs, has_chains, leaves, root, speaks_of_parts};
 
@@ -233,7 +233,8 @@ impl Grow {
         let places = self.paths(true, &|t| matches!(t, Ty::Vec(_) | Ty::Text | Ty::Map(..) | Ty::Array(..)));
         let p = self.d.maybe(&places)?;
         let e = self.calmly(|g| g.place(&p));
-        let made = self.without(&[p.root], |g| g.mutation(out, &e, d));
+        let origins = self.f.locals.get(p.root).map_or(vec![], |l| l.origins.clone());
+        let made = self.frozen(&origins, |g| g.without(&[p.root], |g| g.mutation(out, &e, d)));
         self.changed(p.root);
         made
     }
@@ -589,15 +590,15 @@ impl Grow {
         for s in self.f.provided.iter().chain(&self.f.effects.services) {
             tys.extend(self.p.services[*s].methods.iter().map(|m| m.ret.clone()));
         }
-        tys.extend(self.p.helpers.iter().map(|h| (HELPERS[*h].ret)()));
+        tys.extend(self.p.helpers.iter().map(|h| (helper(*h).ret)()));
         let ty = self.d.maybe(&tys)?;
         let e = self.call(&ty, false, d.min(2))?;
         Some(self.kept(e))
     }
 
     pub fn helped(&mut self, h: usize) -> Option<Stmt> {
-        let ty = (HELPERS[h].ret)();
-        let e = self.invoke((Callee::Helper(h), (HELPERS[h].params)(), ty.clone(), None), &ty, false, 1)?;
+        let ty = (helper(h).ret)();
+        let e = self.invoke((Callee::Helper(h), (helper(h).params)(), ty.clone(), None), &ty, false, 1)?;
         Some(self.kept(e))
     }
 
