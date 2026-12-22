@@ -1,0 +1,1052 @@
+use std.derive.{rebuild, variant_pattern}
+use std.float.parse_f64_prefix
+use std.fmt.{Debug, Display, Fmt}
+use std.map.Map
+use std.simd.scan
+use std.str.parse_int
+
+const DEEPEST: u32 = 512
+
+pub enum JsonError {
+    UnexpectedEnd { at: usize }
+    Unexpected { at: usize, wanted: str }
+    BadNumber { at: usize }
+    BadText { at: usize }
+    TooDeep { at: usize }
+    MissingField { name: str, at: usize }
+    UnknownVariant { at: usize }
+    TrailingData { at: usize }
+}
+
+impl Display for JsonError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            UnexpectedEnd { at } => out.write("unexpected end of JSON at byte {at}")
+            Unexpected { at, wanted } => out.write("expected {wanted} at byte {at}")
+            BadNumber { at } => out.write("invalid or out of range number at byte {at}")
+            BadText { at } => out.write("invalid string at byte {at}")
+            TooDeep { at } => out.write("JSON nested too deeply at byte {at}")
+            MissingField { name, at } => out.write("missing field {name:?} in the object ending at byte {at}")
+            UnknownVariant { at } => out.write("unknown variant at byte {at}")
+            TrailingData { at } => out.write("unexpected data after the JSON value at byte {at}")
+        }
+    }
+}
+
+impl Debug for JsonError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+pub trait Json {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    fn read(mut from: Reader) -> Self
+        needs Alloc
+        fails JsonError
+    fn absent() -> Option<Self> {
+        None
+    }
+    fn to_json(self) -> String
+        needs Alloc
+    {
+        var out = Writer.new()
+        self.write(mut out)
+        out.finish()
+    }
+    fn to_json_pretty(self) -> String
+        needs Alloc
+    {
+        var out = Writer { indent: 2 }
+        self.write(mut out)
+        out.finish()
+    }
+}
+
+pub fn parse<T: Json>(text: str) -> T
+    needs Alloc
+    fails JsonError
+{
+    var from = Reader { bytes: text.bytes() }
+    let value = T.read(mut from)?
+    from.skip_space()
+    if from.at < from.bytes.len { fail TrailingData { at: from.at } }
+    value
+}
+
+pub struct Writer {
+    text: String = String.new()
+    indent: u32 = 0
+    depth: u32 = 0
+    fresh: bool = true
+}
+
+impl Writer {
+    pub fn new() -> Writer {
+        Writer {}
+    }
+    pub fn finish(move self) -> String {
+        let Writer { text, .. } = move self
+        text
+    }
+    @inline
+    pub fn raw(mut self, text: str)
+        needs Alloc
+    {
+        self.text.push_str(text)
+    }
+    fn new_line(mut self)
+        needs Alloc
+    {
+        if self.indent > 0 {
+            self.text.push_byte(b'\n')
+            for _ in 0..self.depth * self.indent { self.text.push_byte(b' ') }
+        }
+    }
+    fn open(mut self, bracket: u8)
+        needs Alloc
+    {
+        self.text.push_byte(bracket)
+        self.depth += 1
+        self.fresh = true
+    }
+    fn close(mut self, bracket: u8)
+        needs Alloc
+    {
+        self.depth -= 1
+        if !self.fresh { self.new_line() }
+        self.fresh = false
+        self.text.push_byte(bracket)
+    }
+    pub fn begin_object(mut self)
+        needs Alloc
+    {
+        self.open(b'\{')
+    }
+    pub fn end_object(mut self)
+        needs Alloc
+    {
+        self.close(b'\}')
+    }
+    pub fn begin_list(mut self)
+        needs Alloc
+    {
+        self.open(b'[')
+    }
+    pub fn end_list(mut self)
+        needs Alloc
+    {
+        self.close(b']')
+    }
+    pub fn item(mut self)
+        needs Alloc
+    {
+        if !self.fresh { self.text.push_byte(b',') }
+        self.fresh = false
+        self.new_line()
+    }
+    pub fn key(mut self, name: str)
+        needs Alloc
+    {
+        self.item()
+        self.string(name)
+        self.text.push_byte(b':')
+        if self.indent > 0 { self.text.push_byte(b' ') }
+    }
+    pub fn field<T: Json>(mut self, name: str, value: T)
+        needs Alloc
+    {
+        self.key(name)
+        value.write(mut self)
+    }
+    pub fn object(mut self, body: once fn(mut Writer))
+        needs Alloc
+    {
+        self.begin_object()
+        body(mut self)
+        self.end_object()
+    }
+    pub fn string(mut self, value: str)
+        needs Alloc
+    {
+        let b = value.bytes()
+        self.text.reserve(b.len + 2)
+        self.text.push_byte(b'"')
+        var at = 0usize
+        loop {
+            let end = plain_end(b, at)
+            self.text.push_str(value[at..end])
+            if end == b.len { break }
+            self.escape(b[end])
+            at = end + 1
+        }
+        self.text.push_byte(b'"')
+    }
+    @cold
+    fn escape(mut self, b: u8)
+        needs Alloc
+    {
+        self.text.push_byte(b'\\')
+        match b {
+            b'"' | b'\\' => self.text.push_byte(b)
+            b'\n' => self.text.push_byte(b'n')
+            b'\r' => self.text.push_byte(b'r')
+            b'\t' => self.text.push_byte(b't')
+            _ => self.text.push_str("u{b:04x}")
+        }
+    }
+}
+
+@inline
+fn plain_end(b: [u8], from: usize) -> usize
+    requires from <= b.len
+    ensures result <= b.len
+{
+    let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
+    let slash: Simd<u8, 32> = Simd.splat(b'\\')
+    let control: Simd<u8, 32> = Simd.splat(0x1f)
+    scan(b, from, |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v), |x| x == b'"' || x == b'\\' || x < 0x20)
+}
+
+pub struct Reader {
+    bytes: [u8]
+    at: usize = 0
+    depth: u32 = 0
+    fresh: bool = false
+}
+
+impl Reader {
+    @inline
+    pub fn skip_space(mut self) {
+        while self.at < self.bytes.len {
+            let b = self.bytes[self.at]
+            if b > 32 || (b != b' ' && b != b'\n' && b != b'\r' && b != b'\t') { return }
+            self.at += 1
+        }
+    }
+    @inline
+    pub fn peek(mut self) -> u8
+        fails JsonError
+    {
+        self.skip_space()
+        if self.at == self.bytes.len { fail UnexpectedEnd { at: self.at } }
+        self.bytes[self.at]
+    }
+    @inline
+    fn expect_byte(mut self, wanted: u8, name: str)
+        fails JsonError
+    {
+        if self.peek()? != wanted { fail Unexpected { at: self.at, wanted: name } }
+        self.at += 1
+    }
+    fn enter(mut self, bracket: u8, name: str)
+        fails JsonError
+    {
+        self.expect_byte(bracket, name)?
+        self.depth += 1
+        self.fresh = true
+        if self.depth > DEEPEST { fail TooDeep { at: self.at } }
+    }
+    pub fn begin_object(mut self)
+        fails JsonError
+    {
+        self.enter(b'\{', "an object")?
+    }
+    pub fn begin_list(mut self)
+        fails JsonError
+    {
+        self.enter(b'[', "a list")?
+    }
+    pub fn next_item(mut self) -> bool
+        fails JsonError
+    {
+        let b = self.peek()?
+        if b == b']' {
+            self.at += 1
+            self.depth -= 1
+            self.fresh = false
+            return false
+        }
+        self.separate(b)?
+        true
+    }
+    @inline
+    fn separate(mut self, b: u8)
+        fails JsonError
+    {
+        if self.fresh {
+            self.fresh = false
+        } else {
+            if b != b',' { fail Unexpected { at: self.at, wanted: "`,`" } }
+            self.at += 1
+        }
+    }
+    pub fn next_key(mut self) -> Option<str>
+        needs Alloc
+        fails JsonError
+    {
+        let b = self.peek()?
+        if b == b'\}' {
+            self.at += 1
+            self.depth -= 1
+            self.fresh = false
+            return None
+        }
+        self.separate(b)?
+        let name = self.string()?
+        self.expect_byte(b':', "`:`")?
+        Some(name)
+    }
+    pub fn string(mut self) -> str
+        needs Alloc
+        fails JsonError
+    {
+        self.expect_byte(b'"', "a string")?
+        let start = self.at
+        let end = plain_end(self.bytes, start)
+        if end == self.bytes.len { fail UnexpectedEnd { at: end } }
+        if self.bytes[end] == b'"' {
+            self.at = end + 1
+            return str.from_utf8(self.bytes[start..end]) else { fail BadText { at: start } }
+        }
+        self.escaped(start, end)?
+    }
+    @cold
+    fn escaped(mut self, start: usize, first: usize) -> str
+        needs Alloc
+        fails JsonError
+    {
+        var text = String.new()
+        var from = start
+        var end = first
+        loop {
+            let piece = str.from_utf8(self.bytes[from..end]) else { fail BadText { at: from } }
+            text.push_str(piece)
+            self.at = end
+            if end == self.bytes.len { fail UnexpectedEnd { at: end } }
+            let b = self.bytes[end]
+            self.at += 1
+            if b == b'"' { return text.leak() }
+            if b != b'\\' { fail BadText { at: end } }
+            text.push(self.escape()?)
+            from = self.at
+            end = plain_end(self.bytes, from)
+        }
+    }
+    fn escape(mut self) -> char
+        fails JsonError
+    {
+        if self.at == self.bytes.len { fail UnexpectedEnd { at: self.at } }
+        let b = self.bytes[self.at]
+        self.at += 1
+        match b {
+            b'"' => '"'
+            b'\\' => '\\'
+            b'/' => '/'
+            b'b' => '\u{8}'
+            b'f' => '\u{c}'
+            b'n' => '\n'
+            b'r' => '\r'
+            b't' => '\t'
+            b'u' => {
+                let first = self.hex()?
+                if first < 0xd800 || first >= 0xe000 { return char.from_u32(first) else { fail BadText { at: self.at } } }
+                if first >= 0xdc00 || !self.bytes[self.at..].starts_with(b"\\u") { fail BadText { at: self.at } }
+                self.at += 2
+                let second = self.hex()?
+                if second < 0xdc00 || second >= 0xe000 { fail BadText { at: self.at } }
+                char.from_u32(0x10000 + (first - 0xd800 << 10) + second - 0xdc00) else { fail BadText { at: self.at } }
+            }
+            _ => fail BadText { at: self.at - 1 }
+        }
+    }
+    fn hex(mut self) -> u32
+        fails JsonError
+    {
+        if self.bytes.len - self.at < 4 { fail UnexpectedEnd { at: self.bytes.len } }
+        var x = 0u32
+        for b in self.bytes[self.at..self.at + 4] {
+            let digit = (b as char).digit(16) else { fail BadText { at: self.at } }
+            x = x << 4 | digit
+        }
+        self.at += 4
+        x
+    }
+    pub fn literal(mut self, word: str) -> bool {
+        self.skip_space()
+        if !self.bytes[self.at..].starts_with(word.bytes()) { return false }
+        self.at += word.len
+        true
+    }
+    fn number_end(self) -> (usize, bool)
+        fails JsonError
+    {
+        let b = self.bytes
+        var i = self.at
+        if i < b.len && b[i] == b'-' { i += 1 }
+        let digits = i
+        while i < b.len && b[i].is_digit() { i += 1 }
+        if i == digits || (b[digits] == b'0' && i > digits + 1) { fail BadNumber { at: self.at } }
+        var whole = true
+        if i < b.len && b[i] == b'.' {
+            whole = false
+            i += 1
+            let fraction = i
+            while i < b.len && b[i].is_digit() { i += 1 }
+            if i == fraction { fail BadNumber { at: self.at } }
+        }
+        if i < b.len && (b[i] | 32) == b'e' {
+            whole = false
+            i += 1
+            if i < b.len && (b[i] == b'+' || b[i] == b'-') { i += 1 }
+            let exponent = i
+            while i < b.len && b[i].is_digit() { i += 1 }
+            if i == exponent { fail BadNumber { at: self.at } }
+        }
+        (i, whole)
+    }
+    pub fn int<T: Int>(mut self) -> T
+        fails JsonError
+    {
+        let b = self.peek()?
+        if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
+        let (end, whole) = self.number_end()?
+        if !whole { fail Unexpected { at: self.at, wanted: "a whole number" } }
+        let text = str.from_utf8(self.bytes[self.at..end]) else { fail BadNumber { at: self.at } }
+        let x = parse_int<T>(text) else { fail BadNumber { at: self.at } }
+        self.at = end
+        x
+    }
+    pub fn float(mut self) -> f64
+        fails JsonError
+    {
+        let b = self.peek()?
+        if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
+        let (end, _) = self.number_end()?
+        let (x, _) = parse_f64_prefix(self.bytes[..end], self.at) else { fail BadNumber { at: self.at } }
+        self.at = end
+        x
+    }
+    pub fn skip_value(mut self)
+        needs Alloc
+        fails JsonError
+    {
+        match self.peek()? {
+            b'"' => { self.string()? }
+            b'\{' => {
+                self.begin_object()?
+                while self.next_key()? is Some(_) { self.skip_value()? }
+            }
+            b'[' => {
+                self.begin_list()?
+                while self.next_item()? { self.skip_value()? }
+            }
+            b't' | b'f' | b'n' => {
+                if !self.literal("true") && !self.literal("false") && !self.literal("null") { fail Unexpected { at: self.at, wanted: "a value" } }
+            }
+            _ => { self.float()? }
+        }
+    }
+}
+
+pub fn read_as<T: Json>(mut from: Reader) -> T
+    needs Alloc
+    fails JsonError
+{
+    T.read(mut from)?
+}
+
+pub fn or_absent<T: Json>(move value: Option<T>, name: str, at: usize) -> T
+    fails JsonError
+{
+    match move value {
+        Some(x) => x
+        None => T.absent() else { fail MissingField { name, at } }
+    }
+}
+
+pub enum Value {
+    Null
+    Bool(bool)
+    Int(i64)
+    Number(f64)
+    Text(String)
+    List(Vec<Value>)
+    Object(Vec<(String, Value)>)
+}
+
+impl Value {
+    pub fn parse(text: str) -> Value
+        needs Alloc
+        fails JsonError
+    {
+        parse<Value>(text)?
+    }
+    pub fn at(self, index: usize) -> Option<view Value> {
+        match self {
+            List(items) => items.at(index)
+            _ => None
+        }
+    }
+    pub fn get(self, name: str) -> Option<view Value> {
+        let Object(fields) = self else { return None }
+        for (key, value) in fields {
+            if key == name { return Some(value) }
+        }
+        None
+    }
+    pub fn as_str(self) -> Option<str> {
+        if self is Text(text) { Some(text) } else { None }
+    }
+    pub fn as_i64(self) -> Option<i64> {
+        if self is Int(x) { Some(x) } else { None }
+    }
+    pub fn as_f64(self) -> Option<f64> {
+        match self {
+            Int(x) => Some(x as f64)
+            Number(x) => Some(x)
+            _ => None
+        }
+    }
+    pub fn as_bool(self) -> Option<bool> {
+        if self is Bool(x) { Some(x) } else { None }
+    }
+}
+
+impl Eq for Value {
+    fn eq(self, other: Value) -> bool {
+        match (self, other) {
+            (Null, Null) => true
+            (Bool(a), Bool(b)) => a == b
+            (Int(a), Int(b)) => a == b
+            (Number(a), Number(b)) => a == b
+            (Text(a), Text(b)) => a == b
+            (List(a), List(b)) => a == b
+            (Object(a), Object(b)) => a == b
+            _ => false
+        }
+    }
+}
+
+impl Json for Value {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        match self {
+            Null => out.raw("null")
+            Bool(x) => x.write(mut out)
+            Int(x) => x.write(mut out)
+            Number(x) => x.write(mut out)
+            Text(x) => out.string(x)
+            List(items) => items.write(mut out)
+            Object(fields) => {
+                out.begin_object()
+                for (key, value) in fields { out.field(key, value) }
+                out.end_object()
+            }
+        }
+    }
+    fn read(mut from: Reader) -> Value
+        needs Alloc
+        fails JsonError
+    {
+        match from.peek()? {
+            b'"' => Text(from.string()?.to_string())
+            b'\{' => {
+                var fields: Vec<(String, Value)> = []
+                from.begin_object()?
+                while from.next_key()? is Some(key) { fields.push((key.to_string(), Value.read(mut from)?)) }
+                Object(move fields)
+            }
+            b'[' => List(Json.read(mut from)?)
+            b't' | b'f' => Bool(bool.read(mut from)?)
+            b'n' => {
+                if !from.literal("null") { fail Unexpected { at: from.at, wanted: "a value" } }
+                Null
+            }
+            _ => {
+                let start = from.at
+                let (_, whole) = from.number_end()?
+                if whole {
+                    let x = try from.int<i64>()
+                    if x is Ok(n) { return Int(n) }
+                    from.at = start
+                }
+                Number(from.float()?)
+            }
+        }
+    }
+}
+
+impl Debug for Value {
+    fn debug(self, mut out: Fmt) {
+        match self {
+            Null => out.write("null")
+            Bool(x) => out.write("{x}")
+            Int(x) => out.write("{x}")
+            Number(x) => out.write("{x}")
+            Text(x) => out.write("{x:?}")
+            List(items) => out.write("{items:?}")
+            Object(fields) => out.write("{fields:?}")
+        }
+    }
+}
+
+impl Json for bool {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw(if self { "true" } else { "false" })
+    }
+    fn read(mut from: Reader) -> bool
+        needs Alloc
+        fails JsonError
+    {
+        if from.literal("true") { return true }
+        if from.literal("false") { return false }
+        fail Unexpected { at: from.at, wanted: "`true` or `false`" }
+    }
+}
+
+impl Json for f64 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        if self.is_finite() { out.raw("{self}") } else { out.raw("null") }
+    }
+    fn read(mut from: Reader) -> f64
+        needs Alloc
+        fails JsonError
+    {
+        from.float()?
+    }
+}
+
+impl Json for f32 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        if self.is_finite() { out.raw("{self}") } else { out.raw("null") }
+    }
+    fn read(mut from: Reader) -> f32
+        needs Alloc
+        fails JsonError
+    {
+        from.float()? as f32
+    }
+}
+
+impl Json for i8 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> i8
+        needs Alloc
+        fails JsonError
+    {
+        from.int<i8>()?
+    }
+}
+
+impl Json for i16 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> i16
+        needs Alloc
+        fails JsonError
+    {
+        from.int<i16>()?
+    }
+}
+
+impl Json for i32 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> i32
+        needs Alloc
+        fails JsonError
+    {
+        from.int<i32>()?
+    }
+}
+
+impl Json for i64 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> i64
+        needs Alloc
+        fails JsonError
+    {
+        from.int<i64>()?
+    }
+}
+
+impl Json for isize {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> isize
+        needs Alloc
+        fails JsonError
+    {
+        from.int<isize>()?
+    }
+}
+
+impl Json for u8 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> u8
+        needs Alloc
+        fails JsonError
+    {
+        from.int<u8>()?
+    }
+}
+
+impl Json for u16 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> u16
+        needs Alloc
+        fails JsonError
+    {
+        from.int<u16>()?
+    }
+}
+
+impl Json for u32 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> u32
+        needs Alloc
+        fails JsonError
+    {
+        from.int<u32>()?
+    }
+}
+
+impl Json for u64 {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> u64
+        needs Alloc
+        fails JsonError
+    {
+        from.int<u64>()?
+    }
+}
+
+impl Json for usize {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+    fn read(mut from: Reader) -> usize
+        needs Alloc
+        fails JsonError
+    {
+        from.int<usize>()?
+    }
+}
+
+impl Json for str {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.string(self)
+    }
+    fn read(mut from: Reader) -> str
+        needs Alloc
+        fails JsonError
+    {
+        from.string()?
+    }
+}
+
+impl Json for String {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.string(self)
+    }
+    fn read(mut from: Reader) -> String
+        needs Alloc
+        fails JsonError
+    {
+        from.string()?.to_string()
+    }
+}
+
+impl<T: Json> Json for Option<T> {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        match self {
+            Some(x) => x.write(mut out)
+            None => out.raw("null")
+        }
+    }
+    fn read(mut from: Reader) -> Option<T>
+        needs Alloc
+        fails JsonError
+    {
+        if from.literal("null") { None } else { Some(T.read(mut from)?) }
+    }
+    fn absent() -> Option<Option<T>> {
+        Some(None)
+    }
+}
+
+impl<T: Json> Json for Vec<T> {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.begin_list()
+        for x in self {
+            out.item()
+            x.write(mut out)
+        }
+        out.end_list()
+    }
+    fn read(mut from: Reader) -> Vec<T>
+        needs Alloc
+        fails JsonError
+    {
+        var items: Vec<T> = Vec.new()
+        from.begin_list()?
+        while from.next_item()? { items.push(T.read(mut from)?) }
+        items
+    }
+}
+
+impl<V: Json> Json for Map<String, V> {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.begin_object()
+        for (key, value) in self.iter() { out.field(key, value) }
+        out.end_object()
+    }
+    fn read(mut from: Reader) -> Map<String, V>
+        needs Alloc
+        fails JsonError
+    {
+        var map: Map<String, V> = Map.new()
+        from.begin_object()?
+        while from.next_key()? is Some(key) { map.insert(key.to_string(), V.read(mut from)?) }
+        map
+    }
+}
+
+impl<A: Json, B: Json> Json for (A, B) {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.begin_list()
+        out.item()
+        self.0.write(mut out)
+        out.item()
+        self.1.write(mut out)
+        out.end_list()
+    }
+    fn read(mut from: Reader) -> (A, B)
+        needs Alloc
+        fails JsonError
+    {
+        from.begin_list()?
+        if !from.next_item()? { fail Unexpected { at: from.at, wanted: "two items" } }
+        let a = A.read(mut from)?
+        if !from.next_item()? { fail Unexpected { at: from.at, wanted: "two items" } }
+        let b = B.read(mut from)?
+        if from.next_item()? { fail Unexpected { at: from.at, wanted: "two items" } }
+        (move a, move b)
+    }
+}
+
+comptime fn write_fields(fields: Vec<Field>, value: fn(Field) -> Code) -> Code {
+    quote {
+        out.begin_object()
+        $for f in fields { out.field($(f.name), $(value(f))) }
+        out.end_object()
+    }
+}
+
+comptime fn read_fields(fields: Vec<Field>, build: fn(Vec<Code>) -> Code) -> Code {
+    let slots = fields.iter().map(|f| Code.ident("slot{f.index}")).collect()
+    let values = fields.iter().map(|f| {
+        if f.default is Some(d) { quote { $(slots[f.index]) else { $d } } } else { quote { or_absent(move $(slots[f.index]), $(f.name), from.at)? } }
+    }).collect()
+    quote {
+        $for f in fields { var $(slots[f.index]): Option<$(f.ty)> = None }
+        from.begin_object()?
+        while from.next_key()? is Some(key) {
+            match key {
+                $for f in fields { $(f.name) => $(slots[f.index]) = Some(read_as<$(f.ty)>(mut from)?) }
+                _ => from.skip_value()?
+            }
+        }
+        $(build(values))
+    }
+}
+
+comptime fn write_variant(v: Variant) -> Code {
+    if v.fields.len == 0 { return quote { out.string($(v.name)) } }
+    let body = if v.fields[0].name != "0" {
+        write_fields(v.fields, |f| Code.ident("a{f.index}"))
+    } else if v.fields.len == 1 {
+        quote { a0.write(mut out) }
+    } else {
+        quote {
+            out.begin_list()
+            $for f in v.fields {
+                out.item()
+                $(Code.ident("a{f.index}")).write(mut out)
+            }
+            out.end_list()
+        }
+    }
+    quote {
+        out.begin_object()
+        out.key($(v.name))
+        $body
+        out.end_object()
+    }
+}
+
+comptime fn read_variant(t: Type, v: Variant) -> Code {
+    if v.fields[0].name != "0" { return read_fields(v.fields, |values| rebuild(t, v, values)) }
+    if v.fields.len == 1 { return rebuild(t, v, [quote { read_as<$(v.fields[0].ty)>(mut from)? }]) }
+    let slots = v.fields.iter().map(|f| Code.ident("part{f.index}")).collect()
+    quote {
+        from.begin_list()?
+        $for f in v.fields {
+            if !from.next_item()? { fail Unexpected { at: from.at, wanted: "another item" } }
+            let $(slots[f.index]) = read_as<$(f.ty)>(mut from)?
+        }
+        if from.next_item()? { fail Unexpected { at: from.at, wanted: "`]`" } }
+        $(rebuild(t, v, slots.iter().map(|s| quote { move $s }).collect()))
+    }
+}
+
+pub comptime fn derive_json(t: Type) -> Code {
+    if t.kind is Enum {
+        let plain = t.variants.iter().filter(|v| v.fields.len == 0).collect()
+        let full = t.variants.iter().filter(|v| v.fields.len > 0).collect()
+        return quote {
+            impl Json for $t {
+                fn write(self, mut out: Writer)
+                    needs Alloc
+                {
+                    match self {
+                        $for v in t.variants { $(variant_pattern(v, "a")) => { $(write_variant(v)) } }
+                    }
+                }
+                fn read(mut from: Reader) -> $t
+                    needs Alloc
+                    fails JsonError
+                {
+                    $if plain.len > 0 {
+                        if from.peek()? == b'"' {
+                            return match from.string()? {
+                                $for v in plain { $(v.name) => $(rebuild(t, v, [])) }
+                                _ => fail UnknownVariant { at: from.at }
+                            }
+                        }
+                    }
+                    $if full.len == 0 { fail Unexpected { at: from.at, wanted: "the name of a variant" } } else {
+                        from.begin_object()?
+                        let name = from.next_key()? else { fail UnknownVariant { at: from.at } }
+                        let value = match name {
+                            $for v in full { $(v.name) => { $(read_variant(t, v)) } }
+                            _ => fail UnknownVariant { at: from.at }
+                        }
+                        if from.next_key()? is Some(_) { fail Unexpected { at: from.at, wanted: "one variant" } }
+                        value
+                    }
+                }
+            }
+        }
+    }
+    quote {
+        impl Json for $t {
+            fn write(self, mut out: Writer)
+                needs Alloc
+            {
+                $(write_fields(t.fields, |f| quote { self.$(Code.ident(f.name)) }))
+            }
+            fn read(mut from: Reader) -> $t
+                needs Alloc
+                fails JsonError
+            {
+                $(read_fields(t.fields, |values| quote { $t { $for f in t.fields { $(Code.ident(f.name)): $(values[f.index]), } } }))
+            }
+        }
+    }
+}
+
+test "values" {
+    let v = Value.parse(" \{\"a\": [1, -2.5, true, null, \"x\\n\\u00e9\\ud83d\\ude00\"], \"b\": \{\}, \"c\": 18446744073709551615\} ")?
+    expect v.get("a")?.at(0)?.as_i64() == Some(1) && v.get("a")?.at(1)?.as_f64() == Some(-2.5)
+    expect v.get("a")?.at(4)?.as_str() == Some("x\né😀") && v.get("c")?.as_f64() == Some(18446744073709551615.0)
+    expect v.to_json() == "\{\"a\":[1,-2.5,true,null,\"x\\né😀\"],\"b\":\{\},\"c\":18446744073709552000\}"
+    expect Value.parse(v.to_json_pretty())? == v
+}
+
+test "bad documents" {
+    for text in ["", "[1,]", "[1 2]", "\{\"a\"\}", "\{a:1\}", "01", "1.", "-", "\"\\x\"", "\"\\ud800\"", "\"a\nb\"", "tru", "[1] 2", "nul", "[", "\"abc", "1e", "+1", "\{\"a\":1,\}"] {
+        expect try Value.parse(text) is Err(_)
+    }
+    expect try Value.parse("[".repeat(100000)) is Err(TooDeep { .. })
+}
+
+@derive(Eq, Json, Debug)
+struct Config {
+    name: String
+    port: u16 = 80
+    tags: Vec<String> = []
+    ratio: f64?
+}
+
+@derive(Eq, Json, Debug)
+enum Event {
+    Stop
+    Move { x: i32, y: i32 }
+    Say(String)
+    Pair(u8, bool)
+}
+
+test "derived" {
+    let c = parse<Config>("\{\"tags\":[\"a\",\"b\"],\"extra\":[1,\{\}],\"name\":\"web\"\}")?
+    expect c.name == "web" && c.port == 80 && c.tags == ["a", "b"] && c.ratio == None
+    expect c.to_json() == "\{\"name\":\"web\",\"port\":80,\"tags\":[\"a\",\"b\"],\"ratio\":null\}"
+    expect try parse<Config>("\{\"port\":1\}") is Err(MissingField { name: "name", .. })
+    expect try parse<Config>("\{\"name\":\"x\",\"port\":70000\}") is Err(BadNumber { .. })
+    let events = parse<Vec<Event>>("[\"Stop\",\{\"Move\":\{\"y\":2,\"x\":-1\}\},\{\"Say\":\"hi\"\},\{\"Pair\":[7,true]\}]")?
+    expect events == [Stop, Move { x: -1, y: 2 }, Say("hi".to_string()), Pair(7, true)]
+    expect events.to_json() == "[\"Stop\",\{\"Move\":\{\"x\":-1,\"y\":2\}\},\{\"Say\":\"hi\"\},\{\"Pair\":[7,true]\}]"
+    expect try parse<Event>("\"Go\"") is Err(UnknownVariant { .. })
+}

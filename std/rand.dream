@@ -9,13 +9,12 @@ pub service Rand {
     fn below(limit: u64) -> u64
         requires limit > 0
     {
-        let (low, high) = mul_wide(Rand.next(), limit)
-        var (l, h) = (low, high)
-        if l < limit {
+        var wide = mul_wide(Rand.next(), limit)
+        if wide.0 < limit {
             let least = (0 -% limit) % limit
-            while l < least { (l, h) = mul_wide(Rand.next(), limit) }
+            while wide.0 < least { wide = mul_wide(Rand.next(), limit) }
         }
-        h
+        wide.1
     }
     fn between(low: i64, high: i64) -> i64
         requires low <= high

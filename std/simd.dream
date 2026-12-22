@@ -1,0 +1,142 @@
+use std.fmt.{Debug, Fmt}
+use std.intrinsics.{simd_add, simd_and, simd_andnot, simd_div, simd_eq, simd_extract, simd_fma, simd_gt, simd_insert, simd_load, simd_lt, simd_mask, simd_max, simd_min, simd_mul, simd_or, simd_reduce_add, simd_select, simd_splat, simd_store, simd_sub, simd_xor, slice_ptr}
+use std.traits.{Add, BitAnd, BitOr, BitXor, Copy, Div, Mul, Sub}
+
+impl<T: Copy, const N: usize> Simd<T, N> {
+    @inline
+    pub fn splat(x: T) -> Simd<T, N> {
+        simd_splat<T, N>(x)
+    }
+    @inline
+    pub fn load(xs: [T]) -> Simd<T, N>
+        requires xs.len >= N
+    {
+        simd_load<T, N>(slice_ptr(xs))
+    }
+    @inline
+    pub fn store(self, mut xs: [T])
+        requires xs.len >= N
+    {
+        simd_store<T, N>(slice_ptr(xs), self)
+    }
+    @inline
+    pub fn lane(self, i: usize) -> T
+        requires i < N
+    {
+        simd_extract(self, i)
+    }
+    @inline
+    pub fn with_lane(self, i: usize, x: T) -> Simd<T, N>
+        requires i < N
+    {
+        simd_insert(self, i, x)
+    }
+    @inline
+    pub fn sum(self) -> T {
+        simd_reduce_add(self)
+    }
+    @inline
+    pub fn min(self, other: Simd<T, N>) -> Simd<T, N> {
+        simd_min(self, other)
+    }
+    @inline
+    pub fn max(self, other: Simd<T, N>) -> Simd<T, N> {
+        simd_max(self, other)
+    }
+    @inline
+    pub fn mul_add(self, factor: Simd<T, N>, term: Simd<T, N>) -> Simd<T, N> {
+        simd_fma(self, factor, term)
+    }
+    @inline
+    pub fn lanes_eq(self, other: Simd<T, N>) -> Simd<T, N> {
+        simd_eq(self, other)
+    }
+    @inline
+    pub fn lanes_lt(self, other: Simd<T, N>) -> Simd<T, N> {
+        simd_lt(self, other)
+    }
+    @inline
+    pub fn lanes_gt(self, other: Simd<T, N>) -> Simd<T, N> {
+        simd_gt(self, other)
+    }
+    @inline
+    pub fn and_not(self, cleared: Simd<T, N>) -> Simd<T, N> {
+        simd_andnot(cleared, self)
+    }
+    @inline
+    pub fn select(self, yes: Simd<T, N>, no: Simd<T, N>) -> Simd<T, N> {
+        simd_select(self, yes, no)
+    }
+    @inline
+    pub fn mask(self) -> u32 {
+        simd_mask(self)
+    }
+}
+
+impl<T: Copy, const N: usize> Add for Simd<T, N> { @inline fn add(self, other: Simd<T, N>) -> Simd<T, N> { simd_add(self, other) } }
+impl<T: Copy, const N: usize> Sub for Simd<T, N> { @inline fn sub(self, other: Simd<T, N>) -> Simd<T, N> { simd_sub(self, other) } }
+impl<T: Copy, const N: usize> Mul for Simd<T, N> { @inline fn mul(self, other: Simd<T, N>) -> Simd<T, N> { simd_mul(self, other) } }
+impl<T: Copy, const N: usize> Div for Simd<T, N> { @inline fn div(self, other: Simd<T, N>) -> Simd<T, N> { simd_div(self, other) } }
+impl<T: Copy, const N: usize> BitAnd for Simd<T, N> { @inline fn bit_and(self, other: Simd<T, N>) -> Simd<T, N> { simd_and(self, other) } }
+impl<T: Copy, const N: usize> BitOr for Simd<T, N> { @inline fn bit_or(self, other: Simd<T, N>) -> Simd<T, N> { simd_or(self, other) } }
+impl<T: Copy, const N: usize> BitXor for Simd<T, N> { @inline fn bit_xor(self, other: Simd<T, N>) -> Simd<T, N> { simd_xor(self, other) } }
+
+impl<T: Debug + Copy, const N: usize> Debug for Simd<T, N> {
+    fn debug(self, mut out: Fmt) {
+        out.write("<")
+        for i in 0..N {
+            if i > 0 { out.write(", ") }
+            simd_extract(self, i).debug(mut out)
+        }
+        out.write(">")
+    }
+}
+
+@inline
+pub fn scan(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>, single: fn(u8) -> bool) -> usize
+    requires from <= bytes.len
+    ensures result <= bytes.len
+{
+    let p = slice_ptr(bytes)
+    var i = from
+    while bytes.len - i >= 32
+        invariant i <= bytes.len
+    {
+        let hits = simd_mask(wide(simd_load<u8, 32>(p.add(i))))
+        if hits != 0 {
+            let at = i + hits.trailing_zeros() as usize
+            assume at < bytes.len
+            return at
+        }
+        i += 32
+    }
+    while i < bytes.len
+        invariant i <= bytes.len
+    {
+        if single(bytes[i]) { return i }
+        i += 1
+    }
+    i
+}
+
+test "lanes" {
+    let a: Simd<f64, 4> = Simd.load([1.0, 2.0, 3.0, 4.0])
+    let b: Simd<f64, 4> = Simd.splat(2.0)
+    expect (a * b + b).sum() == 28.0 && a.mul_add(b, b).lane(3) == 10.0
+    expect a.lanes_gt(b).mask() == 0b1100 && a.lanes_gt(b).select(a, b).sum() == 11.0
+    var out = [0.0; 4]
+    a.max(b).store(mut out)
+    expect out == [2.0, 2.0, 3.0, 4.0]
+}
+
+test "scanning" {
+    var bytes = [b'a'; 100]
+    for n in 0..100usize {
+        bytes[n] = b'x'
+        for from in 0..100usize {
+            let wanted: Simd<u8, 32> = Simd.splat(b'x')
+            expect scan(bytes, from, |v| v.lanes_eq(wanted), |b| b == b'x') == if from <= n { n } else { 100 }
+        }
+        bytes[n] = b'a'
+    }
+}

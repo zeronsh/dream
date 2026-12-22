@@ -22,7 +22,7 @@ pub trait Iter<T> {
             if f(move x) is Some(y) { yield y }
         }
     }
-    fn flat_map<U>(move self, f: fn(move T) -> Iter<U>) -> Iter<U> {
+    fn flat_map<U, I: Iter<U>>(move self, f: fn(move T) -> I) -> Iter<U> {
         for x in move self {
             for y in f(move x) { yield y }
         }

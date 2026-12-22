@@ -1,0 +1,237 @@
+use std.fmt.{Debug, Fmt}
+use std.hash.{Hash, Hasher}
+use std.traits.{Clone, Default, Eq, Ord, Ordering}
+
+pub comptime fn variant_pattern(v: Variant, prefix: str) -> Code {
+    let name = Code.ident(v.name)
+    if v.fields.len == 0 { return quote { $name } }
+    let slots = v.fields.iter().map(|f| Code.ident("{prefix}{f.index}")).collect()
+    if v.fields[0].name == "0" { return quote { $name($(slots.join(","))) } }
+    let named = v.fields.iter().map(|f| quote { $(Code.ident(f.name)): $(slots[f.index]) }).collect()
+    quote { $name { $(named.join(",")) } }
+}
+
+pub comptime fn variant_ignored(v: Variant) -> Code {
+    let name = Code.ident(v.name)
+    if v.fields.len == 0 { return quote { $name } }
+    if v.fields[0].name == "0" { return quote { $name($(v.fields.iter().map(|_| quote { _ }).collect().join(","))) } }
+    quote { $name { .. } }
+}
+
+pub comptime fn rebuild(t: Type, v: Variant, values: Vec<Code>) -> Code {
+    let name = Code.ident(v.name)
+    if v.fields.len == 0 { return quote { $t.$name } }
+    if v.fields[0].name == "0" { return quote { $t.$name($(values.join(","))) } }
+    let named = v.fields.iter().map(|f| quote { $(Code.ident(f.name)): $(values[f.index]) }).collect()
+    quote { $t.$name { $(named.join(",")) } }
+}
+
+pub comptime fn derive_eq(t: Type) -> Code {
+    if t.kind is Enum {
+        return quote {
+            impl Eq for $t {
+                fn eq(self, other: $t) -> bool {
+                    match (self, other) {
+                        $for v in t.variants {
+                            ($(variant_pattern(v, "a")), $(variant_pattern(v, "b"))) => $(all_equal(v.fields.iter().map(|f| quote { $(Code.ident("a{f.index}")) == $(Code.ident("b{f.index}")) }).collect()))
+                        }
+                        $if t.variants.len > 1 { _ => false }
+                    }
+                }
+            }
+        }
+    }
+    quote {
+        impl Eq for $t {
+            fn eq(self, other: $t) -> bool {
+                $(all_equal(t.fields.iter().map(|f| quote { self.$(Code.ident(f.name)) == other.$(Code.ident(f.name)) }).collect()))
+            }
+        }
+    }
+}
+
+comptime fn all_equal(tests: Vec<Code>) -> Code {
+    if tests.len == 0 { return quote { true } }
+    tests.join("&&")
+}
+
+pub comptime fn derive_ord(t: Type) -> Code {
+    if t.kind is Enum {
+        return quote {
+            impl Ord for $t {
+                fn cmp(self, other: $t) -> Ordering {
+                    $if t.variants.iter().any(|v| v.fields.len > 0) {
+                        match (self, other) {
+                            $for v in t.variants {
+                                $if v.fields.len > 0 {
+                                    ($(variant_pattern(v, "a")), $(variant_pattern(v, "b"))) => {
+                                        $for f in v.fields {
+                                            let order = $(Code.ident("a{f.index}")).cmp($(Code.ident("b{f.index}")))
+                                            if !(order is Equal) { return order }
+                                        }
+                                        return Equal
+                                    }
+                                }
+                            }
+                            $if t.variants.len > 1 { _ => {} }
+                        }
+                    }
+                    let left = match self { $for v in t.variants { $(variant_ignored(v)) => $(v.index)u32 } }
+                    let right = match other { $for v in t.variants { $(variant_ignored(v)) => $(v.index)u32 } }
+                    left.cmp(right)
+                }
+            }
+        }
+    }
+    quote {
+        impl Ord for $t {
+            fn cmp(self, other: $t) -> Ordering {
+                $for f in t.fields {
+                    let order = self.$(Code.ident(f.name)).cmp(other.$(Code.ident(f.name)))
+                    if !(order is Equal) { return order }
+                }
+                Equal
+            }
+        }
+    }
+}
+
+pub comptime fn derive_hash(t: Type) -> Code {
+    if t.kind is Enum {
+        return quote {
+            impl Hash for $t {
+                fn hash(self, mut h: Hasher) {
+                    match self {
+                        $for v in t.variants {
+                            $(variant_pattern(v, "a")) => {
+                                h.word($(v.index))
+                                $for f in v.fields { $(Code.ident("a{f.index}")).hash(mut h) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    quote {
+        impl Hash for $t {
+            fn hash(self, mut h: Hasher) {
+                $for f in t.fields { self.$(Code.ident(f.name)).hash(mut h) }
+            }
+        }
+    }
+}
+
+comptime fn debug_fields(name: str, fields: Vec<Field>, value: fn(Field) -> Code) -> Code {
+    if fields.len == 0 { return quote { out.write($name) } }
+    if fields[0].name == "0" {
+        return quote {
+            out.write($("{name}("))
+            $for f in fields {
+                $if f.index > 0 { out.write(", ") }
+                $(value(f)).debug(mut out)
+            }
+            out.write(")")
+        }
+    }
+    quote {
+        out.write($("{name} \{ "))
+        $for f in fields {
+            out.write($(if f.index > 0 { ", {f.name}: " } else { "{f.name}: " }))
+            $(value(f)).debug(mut out)
+        }
+        out.write(" \}")
+    }
+}
+
+pub comptime fn derive_debug(t: Type) -> Code {
+    if t.kind is Enum {
+        return quote {
+            impl Debug for $t {
+                fn debug(self, mut out: Fmt) {
+                    match self {
+                        $for v in t.variants {
+                            $(variant_pattern(v, "a")) => { $(debug_fields(v.name, v.fields, |f| Code.ident("a{f.index}"))) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    quote {
+        impl Debug for $t {
+            fn debug(self, mut out: Fmt) {
+                $(debug_fields(t.name, t.fields, |f| quote { self.$(Code.ident(f.name)) }))
+            }
+        }
+    }
+}
+
+pub comptime fn derive_clone(t: Type) -> Code {
+    if t.kind is Enum {
+        return quote {
+            impl Clone for $t {
+                fn clone(self) -> $t
+                    needs Alloc
+                {
+                    match self {
+                        $for v in t.variants {
+                            $(variant_pattern(v, "a")) => $(rebuild(t, v, v.fields.iter().map(|f| quote { $(Code.ident("a{f.index}")).clone() }).collect()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    quote {
+        impl Clone for $t {
+            fn clone(self) -> $t
+                needs Alloc
+            {
+                $t { $for f in t.fields { $(Code.ident(f.name)): self.$(Code.ident(f.name)).clone(), } }
+            }
+        }
+    }
+}
+
+pub comptime fn derive_default(t: Type) -> Code {
+    if t.kind is Enum {
+        return quote {
+            impl Default for $t {
+                fn default() -> $t { $t.$(Code.ident(t.variants[0].name)) }
+            }
+        }
+    }
+    quote {
+        impl Default for $t {
+            fn default() -> $t {
+                $t { $for f in t.fields { $if f.default is None { $(Code.ident(f.name)): $(f.ty).default(), } } }
+            }
+        }
+    }
+}
+
+@derive(Eq, Ord, Hash, Debug, Clone, Default)
+struct Point {
+    x: i32
+    y: i32 = 7
+}
+
+@derive(Eq, Ord, Hash, Debug, Clone)
+enum Shape {
+    Empty
+    Circle(u32)
+    Named { name: String, at: Point }
+}
+
+test "derived structs" {
+    let p = Point.default()
+    expect p == Point { x: 0, y: 7 } && p != Point { x: 1 } && p < Point { x: 1, y: 0 } && "{p:?}" == "Point \{ x: 0, y: 7 \}"
+    expect hash_of(p) == hash_of(p.clone()) && hash_of(p) != hash_of(Point { x: 7, y: 0 })
+}
+
+test "derived enums" {
+    let a = Shape.Named { name: "corner".to_string(), at: Point { x: 1 } }
+    expect a == a.clone() && a != Shape.Empty && Shape.Empty < Shape.Circle(1) && Shape.Circle(1) < Shape.Circle(2) && Shape.Circle(9) < a
+    expect "{a:?} {Shape.Circle(3):?} {Shape.Empty:?}" == "Named \{ name: \"corner\", at: Point \{ x: 1, y: 7 \} \} Circle(3) Empty"
+}

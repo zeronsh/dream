@@ -1,0 +1,241 @@
+use std.intrinsics.{bswap, ptr_cast, slice_ptr}
+
+comptime fn crc_tables(polynomial: u32) -> [[u32; 256]; 8] {
+    var tables = [[0u32; 256]; 8]
+    for i in 0..256usize {
+        var c = i as u32
+        for _ in 0..8 { c = if c & 1 == 1 { c >> 1 ^ polynomial } else { c >> 1 } }
+        tables[0][i] = c
+    }
+    for t in 1..8usize {
+        for i in 0..256usize {
+            let c = tables[t - 1][i]
+            tables[t][i] = c >> 8 ^ tables[0][(c & 255) as usize]
+        }
+    }
+    tables
+}
+
+const IEEE: [[u32; 256]; 8] = comptime crc_tables(0xedb8_8320)
+const CASTAGNOLI: [[u32; 256]; 8] = comptime crc_tables(0x82f6_3b78)
+
+fn update(tables: [[u32; 256]; 8], start: u32, data: [u8]) -> u32 {
+    var c = start
+    var i = 0usize
+    let p = slice_ptr(data)
+    while data.len - i >= 8 {
+        let x = ptr_cast<u8, u64>(p.add(i)).load() ^ c as u64
+        c = tables[7][(x & 255) as usize] ^ tables[6][(x >> 8 & 255) as usize] ^ tables[5][(x >> 16 & 255) as usize] ^ tables[4][(x >> 24 & 255) as usize] ^
+            tables[3][(x >> 32 & 255) as usize] ^ tables[2][(x >> 40 & 255) as usize] ^ tables[1][(x >> 48 & 255) as usize] ^ tables[0][(x >> 56) as usize]
+        i += 8
+    }
+    while i < data.len {
+        c = c >> 8 ^ tables[0][((c ^ data[i] as u32) & 255) as usize]
+        i += 1
+    }
+    c
+}
+
+pub fn crc32(data: [u8]) -> u32 {
+    ~update(IEEE, 0xffff_ffff, data)
+}
+
+pub fn crc32_more(crc: u32, data: [u8]) -> u32 {
+    ~update(IEEE, ~crc, data)
+}
+
+pub fn crc32c(data: [u8]) -> u32 {
+    ~update(CASTAGNOLI, 0xffff_ffff, data)
+}
+
+pub fn adler32(data: [u8]) -> u32 {
+    var (a, b) = (1u32, 0u32)
+    for piece in data.chunks(5552) {
+        for x in piece {
+            a +%= x as u32
+            b +%= a
+        }
+        a %= 65521
+        b %= 65521
+    }
+    b << 16 | a
+}
+
+const ROUND: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]
+
+pub struct Sha256 {
+    state: [u32; 8]
+    block: [u8; 64]
+    used: usize
+    total: u64
+}
+
+fn mix(mut state: [u32; 8], data: [u8]) {
+    let p = slice_ptr(data)
+    var w = [0u32; 64]
+    for i in 0..16usize { w[i] = bswap(ptr_cast<u8, u32>(p.add(i * 4)).load()) }
+    for i in 16..64usize {
+        let (x, y) = (w[i - 15], w[i - 2])
+        let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ x >> 3
+        let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ y >> 10
+        w[i] = w[i - 16] +% s0 +% w[i - 7] +% s1
+    }
+    var (a, b, c, d) = (state[0], state[1], state[2], state[3])
+    var (e, f, g, h) = (state[4], state[5], state[6], state[7])
+    for i in 0..64usize {
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25)
+        let t1 = h +% s1 +% (g ^ e & (f ^ g)) +% ROUND[i] +% w[i]
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22)
+        let t2 = s0 +% (a & b | c & (a | b))
+        h = g
+        g = f
+        f = e
+        e = d +% t1
+        d = c
+        c = b
+        b = a
+        a = t1 +% t2
+    }
+    let added = [a, b, c, d, e, f, g, h]
+    for i in 0..8usize { state[i] +%= added[i] }
+}
+
+impl Sha256 {
+    pub fn new() -> Sha256 {
+        Sha256 {
+            state: [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+            block: [0u8; 64]
+            used: 0
+            total: 0
+        }
+    }
+    pub fn add(mut self, data: [u8]) {
+        self.total += data.len as u64
+        var i = 0usize
+        if self.used > 0 {
+            i = min(64 - self.used, data.len)
+            self.block[self.used..self.used + i].copy_from(data[..i])
+            self.used += i
+            if self.used < 64 { return }
+            mix(mut self.state, self.block)
+            self.used = 0
+        }
+        while data.len - i >= 64 {
+            mix(mut self.state, data[i..i + 64])
+            i += 64
+        }
+        self.block[..data.len - i].copy_from(data[i..])
+        self.used = data.len - i
+    }
+    pub fn finish(self) -> [u8; 32] {
+        var last = self
+        let bits = self.total *% 8
+        last.block[last.used] = 0x80
+        last.block[last.used + 1..].fill(0)
+        if last.used >= 56 {
+            mix(mut last.state, last.block)
+            last.block.fill(0)
+        }
+        for i in 0..8usize { last.block[63 - i] = (bits >> (i * 8) as u32) as u8 }
+        mix(mut last.state, last.block)
+        var digest = [0u8; 32]
+        for i in 0..32usize { digest[i] = (last.state[i / 4] >> (24 - i % 4 * 8) as u32) as u8 }
+        digest
+    }
+}
+
+pub fn sha256(data: [u8]) -> [u8; 32] {
+    var hasher = Sha256.new()
+    hasher.add(data)
+    hasher.finish()
+}
+
+pub fn to_hex(data: [u8]) -> String
+    needs Alloc
+{
+    var text = String.with_capacity(data.len * 2)
+    for b in data {
+        text.push_byte(b"0123456789abcdef"[(b >> 4) as usize])
+        text.push_byte(b"0123456789abcdef"[(b & 15) as usize])
+    }
+    text
+}
+
+pub fn from_hex(text: str) -> Option<Vec<u8>>
+    needs Alloc
+{
+    if text.len % 2 != 0 { return None }
+    var bytes: Vec<u8> = Vec.with_capacity(text.len / 2)
+    for pair in text.bytes().chunks(2) { bytes.push((hex_digit(pair[0])? << 4) | hex_digit(pair[1])?) }
+    Some(move bytes)
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    if b.is_digit() { return Some(b - 48) }
+    let low = b | 32
+    if low >= b'a' && low <= b'f' { Some(low - 87) } else { None }
+}
+
+const LETTERS: [u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+pub fn to_base64(data: [u8]) -> String
+    needs Alloc
+{
+    var text = String.with_capacity(data.len.div_ceil(3) * 4)
+    for three in data.chunks(3) {
+        var x = 0u32
+        for i in 0..3usize { x = x << 8 | if i < three.len { three[i] as u32 } else { 0 } }
+        for i in 0..4usize {
+            text.push_byte(if i <= three.len { LETTERS[(x >> (18 - i * 6) as u32 & 63) as usize] } else { b'=' })
+        }
+    }
+    text
+}
+
+pub fn from_base64(text: str) -> Option<Vec<u8>>
+    needs Alloc
+{
+    let b = text.bytes()
+    if b.len % 4 != 0 { return None }
+    var bytes: Vec<u8> = Vec.with_capacity(b.len / 4 * 3)
+    for (at, four) in b.chunks(4).enumerate() {
+        let missing = if (at + 1) * 4 < b.len || four[3] != b'=' { 0usize } else if four[2] == b'=' { 2 } else { 1 }
+        var x = 0u32
+        for i in 0..4 - missing { x = x << 6 | LETTERS.find(four[i])? as u32 }
+        x = x << (missing * 6) as u32
+        for i in 0..3 - missing { bytes.push((x >> (16 - i * 8) as u32) as u8) }
+    }
+    Some(move bytes)
+}
+
+test "checksums" {
+    expect crc32(b"123456789") == 0xcbf43926 && crc32c(b"123456789") == 0xe3069283 && crc32(b"") == 0
+    expect adler32(b"Wikipedia") == 0x11e60398
+    let text = b"The quick brown fox jumps over the lazy dog"
+    expect crc32(text) == 0x414fa339
+    for i in 0..text.len { expect crc32_more(crc32(text[..i]), text[i..]) == 0x414fa339 }
+}
+
+test "sha256" {
+    expect to_hex(sha256(b"")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    expect to_hex(sha256(b"abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    expect to_hex(sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    var pieces = Sha256.new()
+    let million: Vec<u8> = [b'a'; 1000000]
+    for piece in million.chunks(977) { pieces.add(piece) }
+    expect to_hex(pieces.finish()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+}
+
+test "hex and base64" {
+    expect from_hex("00ffA5") == Some([0, 255, 165]) && from_hex("0") == None && from_hex("zz") == None
+    for (plain, coded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("foobar", "Zm9vYmFy")] {
+        expect to_base64(plain.bytes()) == coded
+        expect from_base64(coded) == Some(plain.bytes().to_vec())
+    }
+    expect from_base64("Zg=") == None && from_base64("Z!==") == None
+}

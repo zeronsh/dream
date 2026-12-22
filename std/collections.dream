@@ -342,10 +342,10 @@ test "bits" {
 
 test "slab" {
     var s: Slab<String> = Slab.new()
-    let a = s.insert("a")
-    let b = s.insert("b")
+    let a = s.insert("a".to_string())
+    let b = s.insert("b".to_string())
     expect s.remove(a) == Some("a") && s.remove(a) == None && s.get(a) == None
-    let c = s.insert("c")
+    let c = s.insert("c".to_string())
     expect c == a && s.len == 2 && s.get(b) == Some("b")
     s.change(b) |mut x| { x.push_str("!") }
     expect s.iter().map(|(id, x)| "{id}{x}").collect() == ["0c", "1b!"]
