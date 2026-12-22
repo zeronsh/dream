@@ -1,5 +1,5 @@
 use std.address.{Address, split_port}
-use std.alloc.Heap
+use std.alloc.{Heap, give_bytes, take_bytes}
 use std.httpwire.{Body, Field, Framing, Head, Kind, Limits, Refused, is_host, is_target, is_token, is_value, reason, same_word, text_of}
 use std.intrinsics.{int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr}
 use std.json.{Json, JsonError, parse}
@@ -149,16 +149,13 @@ struct Block {
 }
 
 impl Block {
-    fn new(size: usize) -> Block
-        needs Alloc
-    {
+    fn new(size: usize) -> Block {
         if size == 0 { return Block { at: 1, size: 0 } }
-        let at = Alloc.alloc(size, 1)
-        mut_slice_from_raw(at, size).fill(0)
-        Block { at: at.address(), size }
+        let at = take_bytes(size)
+        mut_slice_from_raw(int_to_ptr<u8>(at), size).fill(0)
+        Block { at, size }
     }
     fn grow(mut self, size: usize)
-        needs Alloc
         requires size >= self.size
     {
         let more = Block.new(size)
@@ -167,10 +164,8 @@ impl Block {
         self.at = more.at
         self.size = more.size
     }
-    fn free(self)
-        needs Alloc
-    {
-        if self.size > 0 { Alloc.free(int_to_ptr<u8>(self.at), self.size, 1) }
+    fn free(self) {
+        if self.size > 0 { give_bytes(self.at, self.size) }
     }
     @inline
     fn all(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
@@ -251,9 +246,7 @@ fn name_of_day(day: Weekday) -> str {
 const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 impl Reply {
-    fn new(move socket: Socket, settings: Settings) -> Reply
-        needs Alloc
-    {
+    fn new(move socket: Socket, settings: Settings) -> Reply {
         Reply {
             socket: move socket
             out: Block.new(max(settings.buffer, 1024))
@@ -646,7 +639,7 @@ impl Reply {
         }
     }
     fn hang_up(move self)
-        needs Net, Alloc
+        needs Net
     {
         let Reply { socket, out, raw, .. } = move self
         out.free()
@@ -682,7 +675,7 @@ fn status_for(e: HttpError) -> u16 {
 }
 
 fn gather(mut reply: Reply, mut body: Block) -> usize
-    needs Net, Io, Alloc
+    needs Net, Io
     fails IoError, HttpError, Cancelled
 {
     if reply.body.framing == Sized && reply.body.left > reply.settings.limits.body { fail TooLarge }
@@ -941,7 +934,7 @@ impl Connection {
         Connection { socket: move socket, host: kept, settings, raw: Block.new(max(settings.limits.head, 4096)), raw_at: 0, raw_end: 0, body: Body {}, received: 0, used: false, reusable: true }
     }
     pub fn close(move self)
-        needs Net, Alloc
+        needs Net
     {
         let Connection { socket, host, raw, .. } = move self
         host.free()

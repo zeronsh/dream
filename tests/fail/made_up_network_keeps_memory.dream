@@ -1,0 +1,32 @@
+use std.address.Address
+use std.fakenet.FakeNet
+use std.net.Net
+use std.os.IoError
+use std.task.TaskIo
+
+fn visit()
+    needs Net
+    fails IoError
+{
+    let door = Net.listen(Address.local(80))?
+    Net.unlisten(move door)
+}
+
+fn main()
+    needs Out, Alloc
+    fails IoError
+{
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    {
+        provide Alloc = Arena.new(100)
+        provide Net = net.handler()
+        visit()?
+    }
+    {
+        provide Net = net.handler()
+        provide Alloc = Arena.new(100)
+        visit()?
+    }
+    Out.println("{net.open_sockets()}")
+}

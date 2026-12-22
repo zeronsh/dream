@@ -168,6 +168,16 @@ fn give_chunk(chunk: usize, bytes: usize) {
     head.store(chunk)
 }
 
+@internal
+pub fn take_bytes(size: usize) -> usize {
+    take_chunk(chunk_size_for(size))
+}
+
+@internal
+pub fn give_bytes(at: usize, size: usize) {
+    give_chunk(at, chunk_size_for(size))
+}
+
 const SHARED_BYTES: usize = 32768
 const SHARED_SLOTS: usize = 511
 const SHARED_LARGEST_STEP: usize = 4194304

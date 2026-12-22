@@ -1,0 +1,52 @@
+use std.address.Address
+use std.fakenet.FakeNet
+use std.http.{Call, Connection, HttpError}
+use std.net.Net
+use std.os.IoError
+use std.task.{Task, TaskIo, Cancelled}
+
+fn outlives() -> Connection
+    needs Net, Io
+    fails IoError, HttpError
+{
+    provide Alloc = Arena.new(1000)
+    Connection.open("127.0.0.1", 80)?
+}
+
+fn closed_elsewhere()
+    needs Net, Io, Alloc
+    fails IoError, HttpError
+{
+    provide Alloc = Arena.new(100000)
+    let c = Connection.open("127.0.0.1", 80)?
+    provide Alloc = Heap {}
+    c.close()
+}
+
+fn main()
+    needs Out, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let door = Net.listen(Address.local(80))?
+    defer Net.unlisten(move door)
+    closed_elsewhere()?
+    Net.close(Net.accept(door)?)
+    var c = outlives()?
+    defer c.close()
+    provide Alloc = Arena.new(1000)
+    var junk: Vec<Vec<u8>> = []
+    for size in [16, 64, 256, 512, 1000, 1024, 1100, 2000, 2048, 4096, 8192, 16384, 32768, 65536] {
+        for _ in 0..4 { junk.push([b'S'; size]) }
+    }
+    let peer = Net.accept(door)?
+    defer Net.close(move peer)
+    let asking: Task<(), _> = Io.spawn(|| { try c.start(Call {}) })
+    defer Io.wait(move asking)
+    var seen = [0u8; 200]
+    let n = Net.read(peer, mut seen)?
+    Net.finish(peer)?
+    Out.println("{str.from_utf8(seen[..n]) else { "?" }} {junk.len}")
+}
