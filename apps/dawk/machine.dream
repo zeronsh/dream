@@ -89,6 +89,8 @@ pub struct Machine {
     calls: Vec<Call> = []
     number_style: Style
     output_style: Style
+    next_pc: usize = 0
+    next_base: usize = 0
     records: f64 = 0.0
     file_records: f64 = 0.0
     how: Records = Lines
@@ -119,7 +121,7 @@ pub struct Machine {
 }
 
 @inline
-fn at(x: u16, base: usize) -> usize { (x & 0x7fff) as usize + if x >= LOCAL { base } else { 0 } }
+fn at(x: u16, base: usize) -> usize { (x & 0x7fff) as usize +% if x >= LOCAL { base } else { 0 } }
 
 @inline
 fn view_of(c: Cell) -> Option<(u32, u32)> {
@@ -359,6 +361,16 @@ impl Machine {
     fn page(self) -> [u8] { page_of(self.owned, self.own, self.main.buffer) }
     @inline
     fn number(self, c: Cell) -> f64 {
+        if c is Number(x) { return x }
+        self.number_slowly(c)
+    }
+    @inline
+    fn pair(self, a: usize, b: usize) -> (f64, f64) {
+        if self.cells[a] is Number(x) && self.cells[b] is Number(y) { return (x, y) }
+        (self.number(self.cells[a]), self.number(self.cells[b]))
+    }
+    @noinline
+    fn number_slowly(self, c: Cell) -> f64 {
         match c {
             Number(x) | Digits(x) | Looks { number: x, .. } => x
             Text(t) | Input(t) => to_number(self.texts.get(t))
@@ -385,6 +397,11 @@ impl Machine {
     }
     @inline
     fn truth(self, c: Cell) -> bool {
+        if c is Number(x) { return x != 0.0 }
+        self.truth_slowly(c)
+    }
+    @noinline
+    fn truth_slowly(self, c: Cell) -> bool {
         match c {
             Number(x) | Looks { number: x, .. } => x != 0.0
             Empty => false
@@ -397,17 +414,19 @@ impl Machine {
     }
     @inline
     fn put(mut self, i: usize, c: Cell) {
-        self.texts.drop_cell(self.cells[i])
+        if text_in(self.cells[i]) is Some(old) { self.texts.drop(old) }
         self.cells[i] = c
     }
     @inline
     fn put_new(mut self, i: usize, x: f64) {
         match self.cells[i] {
             Number(_) | Empty => {}
-            old => self.texts.drop_cell(old)
+            old => self.drop_slowly(old)
         }
         self.cells[i] = Number(x)
     }
+    @noinline
+    fn drop_slowly(mut self, c: Cell) { self.texts.drop_cell(c) }
     @inline
     fn put_bool(mut self, i: usize, x: bool) { self.put_new(i, if x { 1.0 } else { 0.0 }) }
     fn kept(mut self, c: Cell) -> Cell
@@ -430,11 +449,17 @@ impl Machine {
     fn assign(mut self, i: usize, c: Cell)
         needs Alloc
     {
+        if c is Number(x) {
+            self.put_new(i, x)
+            return
+        }
+        self.assign_slowly(i, c)
+    }
+    @noinline
+    fn assign_slowly(mut self, i: usize, c: Cell)
+        needs Alloc
+    {
         match c {
-            Number(x) => {
-                self.put_new(i, x)
-                return
-            }
             Part { from, to } | Piece { from, to } => {
                 let old = match self.cells[i] {
                     Text(t) | Input(t) | Looks { text: t, .. } => t
@@ -460,6 +485,7 @@ impl Machine {
         self.cells[i] = Cell.Text(self.texts.replace(old, self.built))
     }
 
+    @noinline
     fn compare(mut self, a: usize, b: usize) -> Ordering
         needs Alloc
     {
@@ -503,6 +529,7 @@ impl Machine {
         }
         true
     }
+    @noinline
     fn count_fields(mut self) -> usize
         needs Alloc
     {
@@ -802,6 +829,7 @@ impl Machine {
         let text = show(self.texts, page, self.number_style, mut self.second, c)
         self.patterns.add(text)?
     }
+    @noinline
     fn matches(mut self, a: usize, b: usize) -> bool
         needs Alloc
         fails Trouble
@@ -984,7 +1012,7 @@ impl Machine {
         }
         self.built.extend(self.after)
     }
-    @inline
+    @noinline
     fn print_whole(mut self, mut streams: Streams)
         needs Alloc, Fs
     {
@@ -994,7 +1022,7 @@ impl Machine {
         streams.out.extend(self.after)
         streams.settle()
     }
-    @inline
+    @noinline
     fn print_here(mut self, mut streams: Streams, code: [Op], pc: usize, count: usize, base: usize) -> usize
         needs Alloc, Fs
     {
@@ -1247,7 +1275,7 @@ impl Machine {
             if !self.open_next(mut streams)? { return false }
         }
     }
-    @inline
+    @noinline
     fn next_record(mut self, mut streams: Streams) -> bool
         needs Alloc, Fs, Err
         fails Trouble
@@ -1324,6 +1352,7 @@ impl Machine {
             _ => self.release_slowly(i)
         }
     }
+    @noinline
     fn release_slowly(mut self, i: usize)
         needs Alloc
     {
@@ -1521,6 +1550,256 @@ impl Machine {
         put_time(mut self.built, form, seconds)
     }
 
+    @noinline
+    fn other(mut self, program: Program, mut streams: Streams, here: usize, from: usize) -> bool
+        needs Alloc, Fs, Proc, Err, Clock
+        fails Trouble
+    {
+        let code = program.code.as_slice()
+        var base = from
+        var pc = here + 1
+        match code[here] {
+            Pow { to, a, b } => {
+                let (x, y) = self.pair(at(a, base), at(b, base))
+                self.put_new(at(to, base), power(x, y))
+            }
+            Concat { to, count } => {
+                pc = self.gather(code, pc, count as usize, base)
+                self.build()
+                self.put_built(at(to, base))
+            }
+            AppendTo { to, count } => {
+                pc = self.gather(code, pc, count as usize, base)
+                self.append_to(at(to, base))
+            }
+            Key { to, count } => {
+                pc = self.gather(code, pc, count as usize, base)
+                self.build_key()
+                self.put_built(at(to, base))
+            }
+            More { .. } => {}
+            Delete { table, key } => {
+                let id = self.table_at(at(table, base))?
+                let k = self.cells[at(key, base)]
+                self.remove(id, k)
+            }
+            DeleteAll { table } => {
+                let id = self.table_at(at(table, base))?
+                self.tables[id].clear(mut self.texts)
+            }
+            NeedTable { a } => match self.cells[at(a, base)] {
+                Table(_) | OwnTable(_) => {}
+                _ => {
+                    let id = self.new_table()
+                    self.put(at(a, base), OwnTable(id))
+                }
+            }
+            Op.Walk { table } => {
+                let id = self.table_at(at(table, base))?
+                var keys: Vec<Cell> = []
+                self.tables[id].keys(mut keys, mut self.texts)
+                self.walks.push(Walk { keys: move keys, at: 0 })
+            }
+            EndWalk => if self.walks.pop() is Some(w) {
+                for c in w.keys { self.texts.drop_cell(c) }
+            }
+            SetField { index, value } => {
+                let n = self.number(self.cells[at(index, base)])
+                let c = self.cells[at(value, base)]
+                self.set_field(n, c)?
+            }
+            SetSpecial { which, to, value } => {
+                let c = self.cells[at(value, base)]
+                self.set_special(which, at(to, base), c)?
+            }
+            Substr { to, a, b } => {
+                let start = self.number(self.cells[at(b, base)])
+                self.substring(at(to, base), at(a, base), start, f64.INFINITY)
+            }
+            SubstrFor { to, a, b } => {
+                let start = self.number(self.cells[at(b, base)])
+                let count = if code[pc] is More { a: c, .. } { self.number(self.cells[at(c, base)]) } else { 0.0 }
+                pc += 1
+                self.substring(at(to, base), at(a, base), start, count)
+            }
+            Index { to, a, b } => {
+                let x = self.index_of(at(a, base), at(b, base))
+                self.put_new(at(to, base), x)
+            }
+            Split { to, a, table } => {
+                let by = if code[pc] is More { a: c, .. } && c != NONE { Some(self.cells[at(c, base)]) } else { None }
+                pc += 1
+                self.split_text(at(to, base), at(a, base), at(table, base), by)?
+            }
+            Lower { to, a } => self.change_case(at(to, base), at(a, base), false)
+            Upper { to, a } => self.change_case(at(to, base), at(a, base), true)
+            Int { to, a } => self.put_new(at(to, base), self.number(self.cells[at(a, base)]).trunc())
+            Replace { to, a, with } | ReplaceAll { to, a, with } => {
+                let all = code[here] is ReplaceAll { .. }
+                let (by, result) = if code[pc] is More { a: x, b: y, .. } { (x, y) } else { (to, to) }
+                pc += 1
+                self.replace(at(to, base), at(a, base), at(with, base), at(by, base), at(result, base), all)?
+            }
+            Find { to, a, b } => self.find_match(at(to, base), at(a, base), at(b, base))?
+            Sprintf { to, count } => {
+                pc = self.gather(code, pc, count as usize, base)
+                self.format_arguments()?
+                self.put_built(at(to, base))
+            }
+            Printf { count, to, direction } => {
+                pc = self.gather(code, pc, count as usize, base)
+                self.format_arguments()?
+                if direction == Standard {
+                    streams.out.extend(self.built)
+                    streams.settle()
+                } else {
+                    self.print_far(mut streams, direction, at(to, base))?
+                }
+            }
+            GetMain { to, into } => {
+                let target = if into == NONE { None } else { Some(at(into, base)) }
+                let x = self.get_main(mut streams, target)?
+                self.put_new(at(to, base), x)
+            }
+            ReadFile { to, a, into } | ReadCommand { to, a, into } => {
+                let target = if into == NONE { None } else { Some(at(into, base)) }
+                let x = self.get_other(mut streams, code[here] is ReadCommand { .. }, at(a, base), target)?
+                self.put_new(at(to, base), x)
+            }
+            Rare { to, count, which } => {
+                pc = self.gather(code, pc, count as usize, base)
+                self.rare(mut streams, at(to, base), which)?
+            }
+            Exit { a } => {
+                if a != NONE { self.status = self.number(self.cells[at(a, base)]) as i64 as i32 }
+                if self.phase == Ending { return true }
+                self.phase = Phase.Ending
+                self.unwind()
+                base = self.absolute
+                pc = program.end as usize
+            }
+            Finish => return true
+            _ => {}
+        }
+        self.next_pc = pc
+        self.next_base = base
+        false
+    }
+    @noinline
+    fn element(mut self, to: usize, table: usize, key: usize)
+        needs Alloc
+        fails Trouble
+    {
+        let id = self.table_at(table)?
+        let k = self.cells[key]
+        var c = self.find_element(id, k)
+        if c is Absent {
+            let place = self.locate(id, k)
+            self.tables[id].put(place, Empty)
+            c = Empty
+        }
+        self.texts.keep_cell(c)
+        self.put(to, c)
+    }
+    @noinline
+    fn store_at(mut self, table: usize, key: usize, value: usize)
+        needs Alloc
+        fails Trouble
+    {
+        let id = self.table_at(table)?
+        let (k, c) = (self.cells[key], self.cells[value])
+        self.store(id, k, c)
+    }
+    @noinline
+    fn add_to(mut self, table: usize, key: usize, value: usize)
+        needs Alloc
+        fails Trouble
+    {
+        let id = self.table_at(table)?
+        let k = self.cells[key]
+        let place = self.locate(id, k)
+        let old = self.tables[id].at(place)
+        let sum = self.number(old) + self.number(self.cells[value])
+        self.texts.drop_cell(old)
+        self.tables[id].put(place, Number(sum))
+    }
+    @noinline
+    fn contains(mut self, to: usize, table: usize, key: usize)
+        needs Alloc
+        fails Trouble
+    {
+        let id = self.table_at(table)?
+        let k = self.cells[key]
+        let c = self.find_element(id, k)
+        self.put_bool(to, !(c is Absent))
+    }
+    @noinline
+    fn length_into(mut self, to: usize, a: usize)
+        needs Alloc
+    {
+        let c = self.cells[a]
+        let n = match c {
+            Table(id) | OwnTable(id) => self.tables[id as usize].len()
+            Number(_) | Digits(_) => {
+                self.first.clear()
+                show_into(mut self.first, self.texts, [], self.number_style, c)
+                self.first.len
+            }
+            _ if self.utf8 => {
+                let page = page_of(self.owned, self.own, self.main.buffer)
+                let text = show(self.texts, page, self.number_style, mut self.first, c)
+                if is_ascii(text) { text.len } else { count_chars(text) }
+            }
+            _ => self.length_of(c)
+        }
+        self.put_new(to, n as f64)
+    }
+    @noinline
+    fn step_to(mut self, to: usize) -> bool
+    {
+        let w = self.walks.len - 1
+        let i = self.walks[w].at
+        if i == self.walks[w].keys.len {
+            return true
+        } else {
+            let c = self.walks[w].keys[i]
+            self.walks[w].keys[i] = Empty
+            self.walks[w].at = i + 1
+            self.put(to, c)
+        }
+        false
+    }
+    @noinline
+    fn enter(mut self, program: Program, function: u16, pc: usize, base: usize, new: usize, to: usize)
+        needs Alloc
+        fails Trouble
+    {
+        let size = program.functions[function as usize].size as usize
+        if new + size + 8 > self.cells.len {
+            if self.cells.len > DEEPEST * 16 { fail TooDeep }
+            self.cells.resize((new + size) * 2, Empty)
+        }
+        if self.calls.len > DEEPEST { fail TooDeep }
+        self.calls.push(Call { pc, base, to, size })
+    }
+    @noinline
+    fn leave(mut self, a: u16, base: usize)
+        needs Alloc
+        fails Trouble
+    {
+        let call = self.calls.pop() else { fail TooDeep }
+        let c = if a == NONE { Cell.Empty } else { self.cells[at(a, base)] }
+        if !(c is Number(_)) || base == call.to {
+            self.assign(call.to, c)
+        } else {
+            self.put(call.to, c)
+        }
+        for i in base..base + call.size {
+            if i != call.to { self.release_cell(i) }
+        }
+        self.next_base = call.base
+        self.next_pc = call.pc
+    }
     pub fn run(mut self, program: Program, mut streams: Streams) -> i32
         needs Alloc, Fs, Proc, Err, Clock
         fails Trouble
@@ -1530,9 +1809,9 @@ impl Machine {
         var pc = 0usize
         self.free_tables.reserve(64)
         loop {
-            let op = code[pc]
-            pc += 1
-            match op {
+            let here = pc
+            pc +%= 1
+            match code[here] {
                 Set { to, from } => {
                     let c = self.cells[at(from, base)]
                     self.assign(at(to, base), c)
@@ -1558,32 +1837,26 @@ impl Machine {
                 }
                 Op.Records { to, of_file } => self.put_new(at(to, base), if of_file { self.file_records } else { self.records })
                 Add { to, a, b } => {
-                    let (x, y) = (self.cells[at(a, base)], self.cells[at(b, base)])
-                    self.put_new(at(to, base), self.number(x) + self.number(y))
+                    let (x, y) = self.pair(at(a, base), at(b, base))
+                    self.put_new(at(to, base), x + y)
                 }
                 Sub { to, a, b } => {
-                    let (x, y) = (self.cells[at(a, base)], self.cells[at(b, base)])
-                    self.put_new(at(to, base), self.number(x) - self.number(y))
+                    let (x, y) = self.pair(at(a, base), at(b, base))
+                    self.put_new(at(to, base), x - y)
                 }
                 Mul { to, a, b } => {
-                    let (x, y) = (self.cells[at(a, base)], self.cells[at(b, base)])
-                    self.put_new(at(to, base), self.number(x) * self.number(y))
+                    let (x, y) = self.pair(at(a, base), at(b, base))
+                    self.put_new(at(to, base), x * y)
                 }
                 Div { to, a, b } => {
-                    let (x, y) = (self.cells[at(a, base)], self.cells[at(b, base)])
-                    let by = self.number(y)
-                    if by == 0.0 { fail ByZero }
-                    self.put_new(at(to, base), self.number(x) / by)
+                    let (x, y) = self.pair(at(a, base), at(b, base))
+                    if y == 0.0 { fail ByZero }
+                    self.put_new(at(to, base), x / y)
                 }
                 Rem { to, a, b } => {
-                    let (x, y) = (self.cells[at(a, base)], self.cells[at(b, base)])
-                    let by = self.number(y)
-                    if by == 0.0 { fail ByZeroInRem }
-                    self.put_new(at(to, base), remainder(self.number(x), by))
-                }
-                Pow { to, a, b } => {
-                    let (x, y) = (self.cells[at(a, base)], self.cells[at(b, base)])
-                    self.put_new(at(to, base), power(self.number(x), self.number(y)))
+                    let (x, y) = self.pair(at(a, base), at(b, base))
+                    if y == 0.0 { fail ByZeroInRem }
+                    self.put_new(at(to, base), remainder(x, y))
                 }
                 Negate { to, a } => self.put_new(at(to, base), -self.number(self.cells[at(a, base)]))
                 Plain { to, a } => self.put_new(at(to, base), self.number(self.cells[at(a, base)]))
@@ -1609,6 +1882,8 @@ impl Machine {
                 JumpUnless { a, to } => if !self.truth(self.cells[at(a, base)]) { pc = to as usize }
                 UnlessLess { a, b, by } => if !self.less(at(a, base), at(b, base)) { pc = step(pc, by) }
                 UnlessAtMost { a, b, by } => if !self.at_most(at(a, base), at(b, base)) { pc = step(pc, by) }
+                IfLess { a, b, by } => if self.less(at(a, base), at(b, base)) { pc = step(pc, by) }
+                IfAtMost { a, b, by } => if self.at_most(at(a, base), at(b, base)) { pc = step(pc, by) }
                 UnlessSame { a, b, by } => if !self.same(at(a, base), at(b, base)) { pc = step(pc, by) }
                 UnlessDifferent { a, b, by } => if self.same(at(a, base), at(b, base)) { pc = step(pc, by) }
                 UnlessMatch { a, b, by } => if !self.matches(at(a, base), at(b, base))? { pc = step(pc, by) }
@@ -1616,187 +1891,23 @@ impl Machine {
                     let yes = self.matches(at(a, base), at(b, base))?
                     self.put_bool(at(to, base), yes)
                 }
-                Concat { to, count } => {
-                    pc = self.gather(code, pc, count as usize, base)
-                    self.build()
-                    self.put_built(at(to, base))
-                }
-                AppendTo { to, count } => {
-                    pc = self.gather(code, pc, count as usize, base)
-                    self.append_to(at(to, base))
-                }
-                Key { to, count } => {
-                    pc = self.gather(code, pc, count as usize, base)
-                    self.build_key()
-                    self.put_built(at(to, base))
-                }
-                More { .. } => {}
-                Element { to, table, key } => {
-                    let id = self.table_at(at(table, base))?
-                    let key = self.cells[at(key, base)]
-                    var c = self.find_element(id, key)
-                    if c is Absent {
-                        let place = self.locate(id, key)
-                        self.tables[id].put(place, Empty)
-                        c = Empty
-                    }
-                    self.texts.keep_cell(c)
-                    self.put(at(to, base), c)
-                }
-                Store { table, key, value } => {
-                    let id = self.table_at(at(table, base))?
-                    let (k, c) = (self.cells[at(key, base)], self.cells[at(value, base)])
-                    self.store(id, k, c)
-                }
-                AddTo { table, key, value } => {
-                    let id = self.table_at(at(table, base))?
-                    let k = self.cells[at(key, base)]
-                    let place = self.locate(id, k)
-                    let old = self.tables[id].at(place)
-                    let sum = self.number(old) + self.number(self.cells[at(value, base)])
-                    self.texts.drop_cell(old)
-                    self.tables[id].put(place, Number(sum))
-                }
-                Contains { to, table, key } => {
-                    let id = self.table_at(at(table, base))?
-                    let k = self.cells[at(key, base)]
-                    let c = self.find_element(id, k)
-                    self.put_bool(at(to, base), !(c is Absent))
-                }
-                Delete { table, key } => {
-                    let id = self.table_at(at(table, base))?
-                    let k = self.cells[at(key, base)]
-                    self.remove(id, k)
-                }
-                DeleteAll { table } => {
-                    let id = self.table_at(at(table, base))?
-                    self.tables[id].clear(mut self.texts)
-                }
-                NeedTable { a } => match self.cells[at(a, base)] {
-                    Table(_) | OwnTable(_) => {}
-                    _ => {
-                        let id = self.new_table()
-                        self.put(at(a, base), OwnTable(id))
-                    }
-                }
-                Op.Walk { table } => {
-                    let id = self.table_at(at(table, base))?
-                    var keys: Vec<Cell> = []
-                    self.tables[id].keys(mut keys, mut self.texts)
-                    self.walks.push(Walk { keys: move keys, at: 0 })
-                }
-                Step { to, end } => {
-                    let w = self.walks.len - 1
-                    let i = self.walks[w].at
-                    if i == self.walks[w].keys.len {
-                        pc = end as usize
-                    } else {
-                        let c = self.walks[w].keys[i]
-                        self.walks[w].keys[i] = Empty
-                        self.walks[w].at = i + 1
-                        self.put(at(to, base), c)
-                    }
-                }
-                EndWalk => if self.walks.pop() is Some(w) {
-                    for c in w.keys { self.texts.drop_cell(c) }
-                }
-                SetField { index, value } => {
-                    let n = self.number(self.cells[at(index, base)])
-                    let c = self.cells[at(value, base)]
-                    self.set_field(n, c)?
-                }
-                SetSpecial { which, to, value } => {
-                    let c = self.cells[at(value, base)]
-                    self.set_special(which, at(to, base), c)?
-                }
+                Element { to, table, key } => self.element(at(to, base), at(table, base), at(key, base))?
+                Store { table, key, value } => self.store_at(at(table, base), at(key, base), at(value, base))?
+                AddTo { table, key, value } => self.add_to(at(table, base), at(key, base), at(value, base))?
+                Contains { to, table, key } => self.contains(at(to, base), at(table, base), at(key, base))?
+                Step { to, end } => if self.step_to(at(to, base)) { pc = end as usize }
                 Op.Call { function, first, to } => {
-                    let size = program.functions[function as usize].size as usize
                     let new = base + first as usize
-                    if new + size + 8 > self.cells.len {
-                        if self.cells.len > DEEPEST * 16 { fail TooDeep }
-                        self.cells.resize((new + size) * 2, Empty)
-                    }
-                    if self.calls.len > DEEPEST { fail TooDeep }
-                    self.calls.push(Call { pc, base, to: at(to, base), size })
+                    self.enter(program, function, pc, base, new, at(to, base))?
                     base = new
                     pc = program.functions[function as usize].entry as usize
                 }
                 Return { a } => {
-                    let call = self.calls.pop() else { fail TooDeep }
-                    let c = if a == NONE { Cell.Empty } else { self.cells[at(a, base)] }
-                    if !(c is Number(_)) || base == call.to {
-                        self.assign(call.to, c)
-                    } else {
-                        self.put(call.to, c)
-                    }
-                    for i in base..base + call.size {
-                        if i != call.to { self.release_cell(i) }
-                    }
-                    base = call.base
-                    pc = call.pc
+                    self.leave(a, base)?
+                    base = self.next_base
+                    pc = self.next_pc
                 }
-                Length { to, a } => {
-                    let c = self.cells[at(a, base)]
-                    let n = match c {
-                        Table(id) | OwnTable(id) => self.tables[id as usize].len()
-                        Number(_) | Digits(_) => {
-                            self.first.clear()
-                            show_into(mut self.first, self.texts, [], self.number_style, c)
-                            self.first.len
-                        }
-                        _ if self.utf8 => {
-                            let page = page_of(self.owned, self.own, self.main.buffer)
-                            let text = show(self.texts, page, self.number_style, mut self.first, c)
-                            if is_ascii(text) { text.len } else { count_chars(text) }
-                        }
-                        _ => self.length_of(c)
-                    }
-                    self.put_new(at(to, base), n as f64)
-                }
-                Substr { to, a, b } => {
-                    let start = self.number(self.cells[at(b, base)])
-                    self.substring(at(to, base), at(a, base), start, f64.INFINITY)
-                }
-                SubstrFor { to, a, b } => {
-                    let start = self.number(self.cells[at(b, base)])
-                    let count = if code[pc] is More { a: c, .. } { self.number(self.cells[at(c, base)]) } else { 0.0 }
-                    pc += 1
-                    self.substring(at(to, base), at(a, base), start, count)
-                }
-                Index { to, a, b } => {
-                    let x = self.index_of(at(a, base), at(b, base))
-                    self.put_new(at(to, base), x)
-                }
-                Split { to, a, table } => {
-                    let by = if code[pc] is More { a: c, .. } && c != NONE { Some(self.cells[at(c, base)]) } else { None }
-                    pc += 1
-                    self.split_text(at(to, base), at(a, base), at(table, base), by)?
-                }
-                Lower { to, a } => self.change_case(at(to, base), at(a, base), false)
-                Upper { to, a } => self.change_case(at(to, base), at(a, base), true)
-                Int { to, a } => self.put_new(at(to, base), self.number(self.cells[at(a, base)]).trunc())
-                Replace { to, a, with } | ReplaceAll { to, a, with } => {
-                    let all = op is ReplaceAll { .. }
-                    let (by, result) = if code[pc] is More { a: x, b: y, .. } { (x, y) } else { (to, to) }
-                    pc += 1
-                    self.replace(at(to, base), at(a, base), at(with, base), at(by, base), at(result, base), all)?
-                }
-                Find { to, a, b } => self.find_match(at(to, base), at(a, base), at(b, base))?
-                Sprintf { to, count } => {
-                    pc = self.gather(code, pc, count as usize, base)
-                    self.format_arguments()?
-                    self.put_built(at(to, base))
-                }
-                Printf { count, to, direction } => {
-                    pc = self.gather(code, pc, count as usize, base)
-                    self.format_arguments()?
-                    if direction == Standard {
-                        streams.out.extend(self.built)
-                        streams.settle()
-                    } else {
-                        self.print_far(mut streams, direction, at(to, base))?
-                    }
-                }
+                Length { to, a } => self.length_into(at(to, base), at(a, base))
                 Print { count, to, direction } => if direction != Standard {
                     pc = self.gather(code, pc, count as usize, base)
                     self.build_line()
@@ -1805,20 +1916,6 @@ impl Machine {
                     self.print_whole(mut streams)
                 } else {
                     pc = self.print_here(mut streams, code, pc, count as usize, base)
-                }
-                GetMain { to, into } => {
-                    let target = if into == NONE { None } else { Some(at(into, base)) }
-                    let x = self.get_main(mut streams, target)?
-                    self.put_new(at(to, base), x)
-                }
-                ReadFile { to, a, into } | ReadCommand { to, a, into } => {
-                    let target = if into == NONE { None } else { Some(at(into, base)) }
-                    let x = self.get_other(mut streams, op is ReadCommand { .. }, at(a, base), target)?
-                    self.put_new(at(to, base), x)
-                }
-                Rare { to, count, which } => {
-                    pc = self.gather(code, pc, count as usize, base)
-                    self.rare(mut streams, at(to, base), which)?
                 }
                 NextRecord { end } => {
                     self.phase = Phase.Reading
@@ -1830,19 +1927,15 @@ impl Machine {
                 Next | NextFile => {
                     if self.calls.len > 0 || self.walks.len > 0 { self.unwind() }
                     base = self.absolute
-                    if op is NextFile { self.skip_file() }
+                    if code[here] is NextFile { self.skip_file() }
                     if self.phase == Ending { return self.status }
                     pc = program.main as usize
                 }
-                Exit { a } => {
-                    if a != NONE { self.status = self.number(self.cells[at(a, base)]) as i64 as i32 }
-                    if self.phase == Ending { return self.status }
-                    self.phase = Phase.Ending
-                    self.unwind()
-                    base = self.absolute
-                    pc = program.end as usize
+                _ => {
+                    if self.other(program, mut streams, here, base)? { return self.status }
+                    pc = self.next_pc
+                    base = self.next_base
                 }
-                Finish => return self.status
             }
         }
     }
@@ -1876,7 +1969,7 @@ impl Machine {
 }
 
 @inline
-fn step(pc: usize, by: i16) -> usize { (pc as i64 + by as i64) as usize }
+fn step(pc: usize, by: i16) -> usize { pc +% by as i64 as usize }
 
 fn remainder(x: f64, y: f64) -> f64 {
     if x.abs() < 9e15 && y.abs() < 9e15 && x.trunc() == x && y.trunc() == y {

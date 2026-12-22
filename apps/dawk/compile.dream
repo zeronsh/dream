@@ -223,6 +223,8 @@ impl Compiler {
             NextRecord { .. } => NextRecord { end: to }
             UnlessLess { a, b, .. } if near => UnlessLess { a, b, by }
             UnlessAtMost { a, b, .. } if near => UnlessAtMost { a, b, by }
+            IfLess { a, b, .. } if near => IfLess { a, b, by }
+            IfAtMost { a, b, .. } if near => IfAtMost { a, b, by }
             UnlessSame { a, b, .. } if near => UnlessSame { a, b, by }
             UnlessDifferent { a, b, .. } if near => UnlessDifferent { a, b, by }
             UnlessMatch { a, b, .. } if near => UnlessMatch { a, b, by }
@@ -930,14 +932,14 @@ impl Compiler {
                 self.next = mark
                 return
             }
-            Compare { a, b, how } if self.fused && (!when || how == Same || how == Differs) => {
+            Compare { a, b, how } if self.fused => {
                 let (x, y) = self.pair(a, b)?
                 let by = 0i16
                 jumps.push(self.emit(match how {
-                    Less => UnlessLess { a: x, b: y, by }
-                    AtMost => UnlessAtMost { a: x, b: y, by }
-                    More => UnlessLess { a: y, b: x, by }
-                    AtLeast => UnlessAtMost { a: y, b: x, by }
+                    Less => if when { IfLess { a: x, b: y, by } } else { UnlessLess { a: x, b: y, by } }
+                    AtMost => if when { IfAtMost { a: x, b: y, by } } else { UnlessAtMost { a: x, b: y, by } }
+                    More => if when { IfLess { a: y, b: x, by } } else { UnlessLess { a: y, b: x, by } }
+                    AtLeast => if when { IfAtMost { a: y, b: x, by } } else { UnlessAtMost { a: y, b: x, by } }
                     Same => if when { UnlessDifferent { a: x, b: y, by } } else { UnlessSame { a: x, b: y, by } }
                     Differs => if when { UnlessSame { a: x, b: y, by } } else { UnlessDifferent { a: x, b: y, by } }
                 }))

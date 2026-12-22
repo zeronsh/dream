@@ -3,13 +3,13 @@ pub struct List {
     count: u32 = 0
 }
 
-@derive(Eq)
+@derive(Eq, Debug)
 pub struct Name {
     id: u32
     local: bool
 }
 
-@derive(Eq)
+@derive(Eq, Debug)
 pub enum Arith {
     Add
     Sub
@@ -19,7 +19,7 @@ pub enum Arith {
     Pow
 }
 
-@derive(Eq)
+@derive(Eq, Debug)
 pub enum Relation {
     Less
     AtMost
@@ -68,7 +68,7 @@ pub enum Builtin {
     Compl
 }
 
-@derive(Eq)
+@derive(Eq, Debug)
 pub enum Special {
     Plain
     FieldCount
@@ -118,7 +118,7 @@ pub enum Expr {
     Many(List)
 }
 
-@derive(Eq)
+@derive(Eq, Debug)
 pub enum Direction {
     Standard
     Write

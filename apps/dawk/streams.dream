@@ -95,6 +95,18 @@ impl Input {
         fails IoError
     {
         if self.done { return false }
+        if self.at == self.filled && self.at > 0 {
+            let n = Fs.read(files.at(self.place), mut self.buffer)?
+            if n == 0 {
+                self.done = true
+                return false
+            }
+            self.at = 0
+            self.filled = n
+            self.ends.reset()
+            self.fields.reset()
+            return true
+        }
         if self.at > 0 {
             self.buffer.copy_within(self.at, self.filled - self.at, 0)
             self.filled -= self.at

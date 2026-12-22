@@ -3,6 +3,7 @@ use tree.{Builtin, Direction, Special}
 pub const LOCAL: u16 = 0x8000
 pub const NONE: u16 = 0xffff
 
+@derive(Debug)
 pub enum Op {
     Set { to: u16, from: u16 }
     Clear { to: u16 }
@@ -31,6 +32,8 @@ pub enum Op {
     UnlessAtMost { a: u16, b: u16, by: i16 }
     UnlessSame { a: u16, b: u16, by: i16 }
     UnlessDifferent { a: u16, b: u16, by: i16 }
+    IfLess { a: u16, b: u16, by: i16 }
+    IfAtMost { a: u16, b: u16, by: i16 }
     UnlessMatch { a: u16, b: u16, by: i16 }
     Matches { to: u16, a: u16, b: u16 }
     Concat { to: u16, count: u16 }
