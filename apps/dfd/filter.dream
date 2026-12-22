@@ -1,4 +1,4 @@
-use std.os.{FakeEnv, MemFs}
+use std.os.{FakeEnv, MemFs, number_of_account}
 use std.time.{Date, civil_from_days, days_from_civil}
 use std.walk.{Entry, Kind, Stat}
 use zone.Zone
@@ -301,7 +301,10 @@ fn read_who(text: str, file: str) -> Option<Who>
     if name.len == 0 { return if text.len == 0 { Some(Anyone) } else { None } }
     let id = match name.to_u32() {
         Some(n) => n
-        None => number_of(name, file)?
+        None => match number_of(name, file) {
+            Some(n) => n
+            None => number_of_account(name, file == "/etc/group")?
+        }
     }
     Some(if text[0] == b'!' { Not(id) } else { Is(id) })
 }

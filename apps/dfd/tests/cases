@@ -16691,3 +16691,6 @@ $ 0	-u	-g	f*
  names/foo.txt.gz\n
  times/future\n
  types/full/\n
+$ 0	-u	-S	12b	.	links
+ links/file\n
+$ 0	-u	-S	3b	.	links

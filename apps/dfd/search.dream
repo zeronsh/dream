@@ -129,8 +129,10 @@ impl Search {
         }
         if o.sizes.len > 0 {
             if !(entry.kind is File || entry.kind is Link) { return false }
-            let stat = entry.target() else { return false }
-            if !(stat.kind is File) { return false }
+            if entry.kind is Link && !((entry.target() else { return false }).kind is File) {
+                return false
+            }
+            let stat = entry.stat() else { return false }
             if !o.sizes.iter().all(|rule| rule.allows(stat.size)) { return false }
         }
         if o.newer is Some(_) || o.older is Some(_) {
