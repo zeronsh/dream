@@ -182,9 +182,9 @@ const PREFIX: &str = "state-";
 const OTHER_STATES: usize = 3;
 const MOST_BYTES: u64 = 512 << 20;
 const NEXT: &str = "next";
-const WORTH_WAITING_FOR: u32 = 20;
+const WORTH_WAITING_FOR: u32 = 4;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
-const MANY_ITEMS: usize = 8;
+const MANY_ITEMS: usize = 1;
 const MANY_BYTES: usize = 64 << 10;
 
 fn forget_old_states(directory: &Path, except: &Path) {
