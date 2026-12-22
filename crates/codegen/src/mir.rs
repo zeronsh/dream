@@ -11,6 +11,11 @@ newtype_index!(pub struct MBlock, "m");
 pub enum Class {
     Gpr,
     Vec,
+    Mask,
+}
+pub const CLASSES: usize = 3;
+impl Class {
+    pub const ALL: [Class; CLASSES] = [Class::Gpr, Class::Vec, Class::Mask];
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -19,6 +24,7 @@ pub enum Remat {
     Rodata { off: u32, load: ConstLoad },
     Zero,
     Ones,
+    Lanes(u8),
     Global(GlobalId, i32),
     Func(FuncId),
     Slot(u32, i32),
@@ -28,6 +34,7 @@ pub enum ConstLoad {
     Full,
     Scalar32,
     Scalar64,
+    Mask,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -116,6 +123,7 @@ pub struct MInst<M: Machine> {
     pub nuses: u8,
     pub mbase: u8,
     pub mindex: u8,
+    pub mmask: u8,
     pub mscale: u8,
     pub msym: MSym,
     pub mtarget: u32,
@@ -131,6 +139,7 @@ impl<M: Machine> MInst<M> {
     pub const READS: u8 = 8;
     pub const WRITES: u8 = 16;
     pub const EFFECT: u8 = 32;
+    pub const ZERO: u8 = 64;
 
     pub fn new(op: M::Op, size: u8) -> MInst<M> {
         MInst {
@@ -143,6 +152,7 @@ impl<M: Machine> MInst<M> {
             nuses: 0,
             mbase: NO_OPND,
             mindex: NO_OPND,
+            mmask: NO_OPND,
             mscale: 1,
             msym: MSym::None,
             mtarget: 0,
@@ -224,6 +234,7 @@ pub struct MFunc<M: Machine> {
     pub in_homes: Vec<(VReg, u32)>,
     pub ctx: Option<VReg>,
     pub fallible: bool,
+    pub wide: bool,
 }
 impl<M: Machine> MFunc<M> {
     pub fn vreg(&mut self, class: Class, bytes: u8) -> VReg {

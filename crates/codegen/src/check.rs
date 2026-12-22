@@ -152,7 +152,7 @@ impl<M: Machine> Checker<'_, M> {
         let mut memory = ins.has(MInst::<M>::HAS_MEM) as u32;
         for (k, (o, l)) in ops.iter().zip(locs).enumerate() {
             if let Loc::Reg(r) = *l {
-                if r == M::STACK || M::VECS.has(r) != (f.class(o.v) == Class::Vec) {
+                if r == M::STACK || !M::registers(f.class(o.v)).has(r) {
                     return Err(format!("operand {k} of the wrong class in {l:?}"));
                 }
                 if o.con == Con::Fixed && o.preg() != r {

@@ -89,6 +89,9 @@ fn step_demands<M: Machine>(f: &MFunc<M>, steps: &[Step], written: &mut RegSet) 
                 w.add(r);
             }
         }
+        if s.swap && s.class == Class::Mask {
+            w = w.union(M::MASK_TEMP);
+        }
     }
     *written = written.union(w);
     need || w.inter(M::CALLEE_SAVED).0 != 0
@@ -142,7 +145,7 @@ impl Frame {
         let mut at = f.out_args;
         let mut align = if calls || f.out_args > 0 { 16 } else { 8 };
         let mut spills = vec![0; a.slots.len()];
-        for size in [8u8, 16, 32] {
+        for size in [8u8, 16, 32, 64] {
             for (k, &s) in a.slots.iter().enumerate() {
                 if s == size {
                     let al = size.min(16) as u32;

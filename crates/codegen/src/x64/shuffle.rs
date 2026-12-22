@@ -38,7 +38,7 @@ impl Isel<'_, X64> {
         let mask = &self.f.consts[m];
         let rt = self.ty(r);
         let per = (32 / sb) as usize;
-        for k in 0..parts_of(rt) {
+        for k in 0..self.parts_of(rt) {
             let d = self.part(r, k);
             let part = &mask[k as usize * per..mask.len().min((k as usize + 1) * per)];
             let mut bytes = Vec::with_capacity(32);
@@ -118,6 +118,159 @@ impl Isel<'_, X64> {
         }
     }
 
+    pub fn wide_shuffle(&mut self, r: Value, a: Value, b: Value, m: ConstId) {
+        let ty = self.ty(a);
+        if !self.needed(a)
+            && let Some((p, off)) = self.loaded_part(&Inst::Shuffle(a, b, m))
+        {
+            let am = self.amode(p, off);
+            return self.load_am(r, self.ty(r), am, MInst::READS);
+        }
+        let (sb, lanes) = (ty.scalar_bytes(), ty.lanes());
+        let d = self.reg(r);
+        let f = self.f;
+        let mut bytes = Vec::with_capacity(64);
+        for &l in f.consts[m].iter() {
+            let l = l as u32;
+            let (v, l) = if l >= lanes { (b, l - lanes) } else { (a, l) };
+            let src = self.reg(v);
+            bytes.extend((0..sb).map(|j| Some((src, (l * sb + j) as u8))));
+        }
+        self.wide_shuffle_part(d, &bytes);
+    }
+    pub fn wide_shuffle_part(&mut self, d: VReg, m: &[Option<(VReg, u8)>]) {
+        let mut w = m.len().max(16);
+        let mut picks: Vec<Option<(VReg, u8)>> = m.to_vec();
+        let mut srcs: Vec<VReg> = vec![];
+        for (v, _) in m.iter().flatten() {
+            if !srcs.contains(v) {
+                srcs.push(*v);
+            }
+        }
+        for s in srcs {
+            let used = |p: &&mut Option<(VReg, u8)>| p.is_some_and(|p| p.0 == s);
+            let window = picks.iter().flatten().find(|p| p.0 == s).unwrap().1 as usize / w;
+            let inside = picks.iter().flatten().filter(|p| p.0 == s).all(|p| p.1 as usize / w == window);
+            if inside && window > 0 {
+                let part = self.vec(w as u8);
+                let whole = if self.out.vregs[s].bytes > 32 { 64 } else { 32 };
+                self.vextract(if w == 32 { vop::VEXTRACTI64X4_ST } else { vop::VEXTRACTI128_ST }, whole, part, s, window as u8);
+                picks.iter_mut().filter(used).for_each(|p| *p = p.map(|p| (part, p.1 % w as u8)));
+            }
+        }
+        if picks.iter().flatten().any(|p| p.1 as usize >= w) {
+            w = 64;
+        }
+        let mut srcs: Vec<VReg> = vec![];
+        let mut mask: Vec<Pick> = picks
+            .iter()
+            .map(|p| {
+                p.map(|(v, i)| {
+                    let s = srcs.iter().position(|x| *x == v).unwrap_or_else(|| {
+                        srcs.push(v);
+                        srcs.len() - 1
+                    });
+                    (s, i)
+                })
+            })
+            .collect();
+        mask.resize(w, None);
+        self.shuffle_srcs(d, &mut srcs, mask);
+    }
+    fn indices(&mut self, el: &[Pick], w: usize) -> VReg {
+        let (n, e) = (el.len(), w / el.len());
+        let bytes: Vec<u8> = el.iter().flat_map(|p| (p.map_or(0, |(s, i)| s as u64 * n as u64 + i as u64)).to_le_bytes().into_iter().take(e)).collect();
+        self.rodata(&bytes)
+    }
+    fn permute_wide(&mut self, d: VReg, x: VReg, m: &[Pick]) {
+        let w = m.len();
+        let blocks = w / 16;
+        let in_lane = m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize / 16 == i / 16));
+        let same = |el: &[Pick], n: usize| -> Option<Vec<Pick>> {
+            let mut one = vec![None; n];
+            for (i, p) in el.iter().enumerate() {
+                let Some((_, at)) = *p else { continue };
+                let (base, k) = (i / n * n, i % n);
+                if (at as usize) < base || at as usize >= base + n || one[k].is_some_and(|(_, q)| q as usize != at as usize - base) {
+                    return None;
+                }
+                one[k] = Some((0, at - base as u8));
+            }
+            Some(one)
+        };
+        if let Some(one) = elements(m, 4).and_then(|el| same(&el, 4)) {
+            return self.v2i(vop::VPSHUFD, w as u8, d, x, imm4(&one));
+        }
+        if let Some(el) = elements(m, 8) {
+            if let Some(one) = same(&el, 4) {
+                return self.v2i(vop::VPERMQ, w as u8, d, x, imm4(&one));
+            }
+            let i = self.indices(&el, w);
+            return self.v3(vop::VPERMQV, w as u8, d, i, x);
+        }
+        if in_lane {
+            let c = self.byte_mask(m, |p| p.1 & 15);
+            return self.v3(vop::VPSHUFB, w as u8, d, x, c);
+        }
+        for (e, op) in [(4, vop::VPERMD), (2, vop::VPERMW), (1, vop::VPERMB)] {
+            if e == 1 && !self.has(op) {
+                break;
+            }
+            if let Some(el) = elements(m, e) {
+                let i = self.indices(&el, w);
+                return self.v3(op, w as u8, d, i, x);
+            }
+        }
+        debug_assert!(blocks > 1);
+        let t: [VReg; 4] = std::array::from_fn(|_| self.vec(w as u8));
+        for side in 0..2 {
+            let words: Vec<Pick> = (0..w / 2).map(|k| m[2 * k + side].map(|p| (0, p.1 / 2))).collect();
+            let i = self.indices(&words, w);
+            self.v3(vop::VPERMW, w as u8, t[side], i, x);
+            let pick: Vec<Pick> = m.iter().enumerate().map(|(k, p)| p.filter(|_| k % 2 == side).map(|p| (0, (k & 14) as u8 | p.1 & 1))).collect();
+            let c = self.byte_mask(&pick, |p| p.1);
+            self.v3(vop::VPSHUFB, w as u8, t[2 + side], t[side], c);
+        }
+        self.v3(vop::VPOR, w as u8, d, t[2], t[3]);
+    }
+    fn permute_two(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
+        let w = m.len();
+        if let Some(el) = elements(m, 16)
+            && w == 64
+        {
+            for (x, y, first) in [(a, b, 0), (b, a, 1)] {
+                let fits = el.iter().enumerate().all(|(k, p)| p.is_none_or(|p| (p.0 == first) == (k < 2)));
+                if fits {
+                    self.v3i(vop::VSHUFI64X2, 64, d, x, y, imm4(&el));
+                    return true;
+                }
+            }
+        }
+        if let Some(el) = elements(m, 4) {
+            let n = el.len();
+            for (lo, hi, first) in [(a, b, 0), (b, a, 1)] {
+                for by in 1..n {
+                    let fits = el.iter().enumerate().all(|(k, p)| p.is_none_or(|p| (p.0 == first) == (k + by < n) && p.1 as usize == (k + by) % n));
+                    if fits {
+                        self.v3i(vop::VALIGND, w as u8, d, hi, lo, by as u8);
+                        return true;
+                    }
+                }
+            }
+        }
+        for (e, op) in [(8, vop::VPERMT2Q), (4, vop::VPERMT2D), (2, vop::VPERMT2W), (1, vop::VPERMT2B)] {
+            if e == 1 && !self.has(op) {
+                break;
+            }
+            if let Some(el) = elements(m, e) {
+                let i = self.indices(&el, w);
+                self.push(MInst { vop: op, ..MInst::new(Op::VTernary, w as u8) }, &[Opnd::tied(d, 1)], &[Opnd::reg(a), Opnd::reg(i).late(), Opnd::reg(b).late()]);
+                return true;
+            }
+        }
+        false
+    }
+
     fn permute(&mut self, d: VReg, x: VReg, m: &[Pick]) {
         let w = m.len() as u8;
         if m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize == i)) {
@@ -127,7 +280,7 @@ impl Isel<'_, X64> {
         for (e, op) in [(1usize, vop::VPBROADCASTB), (2, vop::VPBROADCASTW), (4, vop::VPBROADCASTD), (8, vop::VPBROADCASTQ)] {
             if let Some(el) = elements(m, e)
                 && el.iter().all(|p| p.is_none_or(|p| p.1 == 0))
-                && (w == 32 || e < 4)
+                && (w >= 32 || e < 4)
             {
                 return self.v2(op, w, d, x);
             }
@@ -138,6 +291,9 @@ impl Isel<'_, X64> {
             }
             let c = self.byte_mask(m, |p| p.1);
             return self.v3(vop::VPSHUFB, 16, d, x, c);
+        }
+        if self.wide {
+            return self.permute_wide(d, x, m);
         }
         if w == 32 {
             if let Some(el) = elements(m, 8) {
@@ -207,7 +363,12 @@ impl Isel<'_, X64> {
         if !m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize == i)) {
             return false;
         }
-        let bits = |el: &[Pick]| el.iter().enumerate().fold(0u32, |x, (k, p)| x | (p.is_some_and(|p| p.0 == 1) as u32) << k);
+        let bits = |el: &[Pick]| el.iter().enumerate().fold(0u64, |x, (k, p)| x | (p.is_some_and(|p| p.0 == 1) as u64) << k);
+        if self.wide {
+            let (e, el) = [8, 4, 2, 1].into_iter().find_map(|e| elements(m, e).map(|el| (e, el))).unwrap();
+            self.blend_const(e as u32, w, d, a, b, bits(&el));
+            return true;
+        }
         if let Some(el) = elements(m, 4) {
             self.v3i(vop::VPBLENDD, w, d, a, b, bits(&el) as u8);
             return true;
@@ -233,8 +394,18 @@ impl Isel<'_, X64> {
         if w == 16 && m.iter().flatten().any(|p| p.1 >= 16) {
             return false;
         }
+        if let Some(el) = elements(m, 32)
+            && w == 64
+            && el[1].is_some_and(|p| p.1 == 0)
+            && el[0].is_none_or(|p| p.1 == 0 && p.0 != el[1].unwrap().0)
+        {
+            let (lo, hi) = if el[1].unwrap().0 == 0 { (b, a) } else { (a, b) };
+            self.v3i(vop::VINSERTI64X4, 64, d, lo, hi, 1);
+            return true;
+        }
         if let Some(el) = elements(m, 16)
             && w == 32
+            && (!self.wide || el[0].is_none_or(|p| p.1 == 0 && p.0 == 0) && el[1].is_some_and(|p| p.1 == 0))
         {
             let code = |p: Pick| p.map_or(0, |p| (p.0 as u8) << 1 | p.1);
             if el[0].is_none_or(|p| p.1 == 0 && p.0 == 0) && el[1].is_some_and(|p| p.1 == 0) {
@@ -247,7 +418,7 @@ impl Isel<'_, X64> {
         }
         let in_lane = m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize / 16 == i / 16));
         if !in_lane {
-            return false;
+            return self.wide && self.permute_two(d, a, b, m);
         }
         const LO: [Vop; 4] = [vop::VPUNPCKLBW, vop::VPUNPCKLWD, vop::VPUNPCKLDQ, vop::VPUNPCKLQDQ];
         const HI: [Vop; 4] = [vop::VPUNPCKHBW, vop::VPUNPCKHWD, vop::VPUNPCKHDQ, vop::VPUNPCKHQDQ];
@@ -281,9 +452,9 @@ impl Isel<'_, X64> {
         if let Some(el) = elements(m, 4) {
             for swap in [0usize, 1] {
                 let side = el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.0 == (i % 4 / 2) ^ swap));
-                let uniform = lanes == 1 || (0..4).all(|k| el[k].is_none() || el[k + 4].is_none() || el[k].unwrap().1 & 3 == el[k + 4].unwrap().1 & 3);
+                let one: Vec<Pick> = (0..4).map(|k| (0..lanes).find_map(|l| el[k + 4 * l])).collect();
+                let uniform = el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 & 3 == one[i % 4].unwrap().1 & 3));
                 if side && uniform {
-                    let one: Vec<Pick> = (0..4).map(|k| el[k].or(if lanes == 2 { el[k + 4] } else { None })).collect();
                     let (x, y) = if swap == 0 { (a, b) } else { (b, a) };
                     self.v3i(vop::VSHUFPS, w, d, x, y, imm4(&one));
                     return true;
@@ -302,6 +473,9 @@ impl Isel<'_, X64> {
                     return true;
                 }
             }
+        }
+        if self.wide && w > 16 && self.permute_two(d, a, b, m) {
+            return true;
         }
         let parts: [Vec<Pick>; 2] = std::array::from_fn(|s| m.iter().map(|p| p.filter(|p| p.0 == s)).collect());
         let (c0, c1) = (self.byte_mask(&parts[0], |p| p.1 & 15), self.byte_mask(&parts[1], |p| p.1 & 15));

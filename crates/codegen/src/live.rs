@@ -1,5 +1,6 @@
 use crate::flow::{Flow, NO_LOOP};
 use crate::mir::*;
+use crate::machine::{Machine, RegSet};
 
 pub const FAR: u32 = 1_000_000;
 pub const LOOP_EXIT: u32 = 50_000;
@@ -144,10 +145,10 @@ impl Live {
         let nb = f.blocks.len();
         let mut scratch = vec![NEVER; f.vregs.len()];
         let mut local = vec![NEVER; self.list.len()];
-        let mut penalty = vec![[0u32; 2]; nb];
+        let mut penalty = vec![[0u32; CLASSES]; nb];
         for (b, d) in f.blocks.iter_enumerated() {
             let mut touched: Vec<VReg> = vec![];
-            let mut calls = [0u32; 2];
+            let mut calls = [0u32; CLASSES];
             for (n, i) in d.insts.clone().enumerate() {
                 let ins = &f.insts[i as usize];
                 for o in &f.opnds(ins)[ins.ndefs as usize..] {
@@ -161,8 +162,12 @@ impl Live {
                 if c.inter(M::GPRS).count() >= 8 {
                     calls[0] += CALL;
                 }
-                if c.inter(M::VECS) == M::VECS {
-                    calls[1] += CALL;
+                let unused = if f.wide { RegSet::default() } else { M::HIGH_VECS };
+                for class in [Class::Vec, Class::Mask] {
+                    let all = M::registers(class).minus(unused);
+                    if !all.is_empty() && all.minus(c).is_empty() {
+                        calls[class as usize] += CALL;
+                    }
                 }
             }
             penalty[b.0 as usize] = calls;

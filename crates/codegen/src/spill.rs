@@ -45,23 +45,23 @@ impl Plan {
 }
 
 pub struct Pressure {
-    pub block: Vec<[u32; 2]>,
+    pub block: Vec<[u32; CLASSES]>,
     calls: Vec<(f32, u32)>,
 }
 
 fn class_mask<M: Machine>(c: usize) -> u64 {
-    if c == 0 { M::GPRS.0 } else { M::VECS.0 }
+    M::registers(Class::ALL[c]).0
 }
 
 pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
     let mut stamp = vec![0u32; f.vregs.len()];
-    let mut p = Pressure { block: vec![[0; 2]; f.blocks.len()], calls: vec![] };
+    let mut p = Pressure { block: vec![[0; CLASSES]; f.blocks.len()], calls: vec![] };
     let mut epoch = 0;
     for (b, d) in f.blocks.iter_enumerated() {
         epoch += 1;
-        let mut n = [0u32; 2];
-        let mut max = [0u32; 2];
-        let enter = |v: VReg, n: &mut [u32; 2], stamp: &mut [u32]| {
+        let mut n = [0u32; CLASSES];
+        let mut max = [0u32; CLASSES];
+        let enter = |v: VReg, n: &mut [u32; CLASSES], stamp: &mut [u32]| {
             let s = &mut stamp[v.0 as usize];
             let vd = f.vregs[v];
             if *s != epoch && !vd.is_remat() {
@@ -77,7 +77,7 @@ pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
                 enter(a, &mut n, &mut stamp);
             }
         }
-        for c in 0..2 {
+        for c in 0..CLASSES {
             max[c] = max[c].max(n[c]);
         }
         for i in d.insts.clone().rev() {
@@ -102,7 +102,7 @@ pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
             for o in uses {
                 enter(o.v, &mut n, &mut stamp);
             }
-            for c in 0..2 {
+            for c in 0..CLASSES {
                 max[c] = max[c].max(n[c]).max(late[c]);
             }
         }
@@ -135,8 +135,8 @@ pub fn callee_saved_wanted<M: Machine>(f: &MFunc<M>, p: &Pressure) -> usize {
     n
 }
 
-pub fn available<M: Machine>(callee_saved: usize, ctx: bool) -> RegSet {
-    let mut s = M::CALLER_SAVED;
+pub fn available<M: Machine>(callee_saved: usize, ctx: bool, high: bool) -> RegSet {
+    let mut s = M::CALLER_SAVED.minus(M::MASK_TEMP).minus(if high { RegSet::default() } else { M::HIGH_VECS });
     for r in &M::CALLEE_ORDER[..callee_saved] {
         s.add(*r);
     }
@@ -162,18 +162,18 @@ struct Spiller<'a, M: Machine> {
     fl: &'a Flow,
     live: &'a Live,
     plan: Plan,
-    k: [u32; 2],
-    w: [Vec<Held>; 2],
+    k: [u32; CLASSES],
+    w: [Vec<Held>; CLASSES],
     evictions: Vec<(VReg, MBlock)>,
     after: Vec<u32>,
     next: Vec<u32>,
     in_home: Vec<bool>,
     entered: Vec<MBlock>,
     left: Vec<MBlock>,
-    touched: [bool; 2],
+    touched: [bool; CLASSES],
 }
 
-pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; 2]) -> Option<Plan> {
+pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; CLASSES]) -> Option<Plan> {
     let nb = f.blocks.len();
     let nv = f.vregs.len();
     let mut in_home = vec![false; nv];
@@ -182,7 +182,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         in_home[v.0 as usize] = true;
         spilled[v.0 as usize] = true;
     }
-    let k = [avail.inter(M::GPRS).count() - shrink[0], avail.inter(M::VECS).count() - shrink[1]];
+    let k = std::array::from_fn(|c| (avail.0 & class_mask::<M>(c)).count_ones() - if M::registers(Class::ALL[c]).is_empty() { 0 } else { shrink[c] });
     let mut s = Spiller {
         f,
         fl,
@@ -198,19 +198,19 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
             ..Default::default()
         },
         k,
-        w: [vec![], vec![]],
+        w: Default::default(),
         evictions: vec![],
         after: vec![NEVER; f.ops.len()],
         next: vec![NEVER; nv],
         in_home,
         entered: vec![MBlock::NONE; nv],
         left: vec![MBlock::NONE; nv],
-        touched: [true; 2],
+        touched: [true; CLASSES],
     };
-    let mut loop_max = vec![[0u32; 2]; fl.loops.len()];
+    let mut loop_max = vec![[0u32; CLASSES]; fl.loops.len()];
     for (l, m) in fl.loops.iter().zip(&mut loop_max) {
         for p in &pressure.block[l.start as usize..=l.end as usize] {
-            for c in 0..2 {
+            for c in 0..CLASSES {
                 m[c] = m[c].max(p[c]);
             }
         }
@@ -311,7 +311,7 @@ impl<M: Machine> Spiller<'_, M> {
         known.iter().zip(first).filter(|(_, share)| **share < SELDOM).map(|(v, _)| *v).collect()
     }
 
-    fn choose_entry(&mut self, b: MBlock, loop_max: &[[u32; 2]]) -> [Vec<(VReg, u32)>; 2] {
+    fn choose_entry(&mut self, b: MBlock, loop_max: &[[u32; CLASSES]]) -> [Vec<(VReg, u32)>; CLASSES] {
         let f = self.f;
         let mut have: Vec<(VReg, f32)> = vec![];
         let mut total = 0.0;
@@ -332,13 +332,13 @@ impl<M: Machine> Spiller<'_, M> {
             have[i..].iter().take_while(|h| h.0 == v).map(|h| h.1).sum::<f32>() / total.max(1e-12)
         };
         let params = &f.regs[f.blocks[b].params];
-        let mut picks: [Vec<(VReg, u32)>; 2] = [vec![], vec![]];
+        let mut picks: [Vec<(VReg, u32)>; CLASSES] = Default::default();
         let live = self.live.at(b);
         let first_uses = params.iter().map(|&p| (p, self.next[p.0 as usize], true)).chain(live.iter().map(|l| (l.v, l.dist, false)));
         if header {
             let lm = loop_max[self.fl.loop_of[b] as usize];
-            let mut cands: [Vec<(u32, VReg, bool)>; 2] = [vec![], vec![]];
-            let mut through: [Vec<(bool, u32, VReg)>; 2] = [vec![], vec![]];
+            let mut cands: [Vec<(u32, VReg, bool)>; CLASSES] = Default::default();
+            let mut through: [Vec<(bool, u32, VReg)>; CLASSES] = Default::default();
             let seldom = self.seldom_used(b);
             for (v, dist, param) in first_uses {
                 if dist == NEVER {
@@ -355,7 +355,7 @@ impl<M: Machine> Spiller<'_, M> {
                     through[c].push((remat, dist, v));
                 }
             }
-            for c in 0..2 {
+            for c in 0..CLASSES {
                 let k = self.k[c] as usize;
                 let through_n = live.iter().filter(|l| l.dist >= LOOP_EXIT && !self.is_remat(l.v) && f.class(l.v) as usize == c).count();
                 cands[c].sort_by_key(|x| (x.2, x.0, x.1));
@@ -393,7 +393,7 @@ impl<M: Machine> Spiller<'_, M> {
             }
             return picks;
         }
-        let mut cands: [Vec<(bool, u32, VReg)>; 2] = [vec![], vec![]];
+        let mut cands: [Vec<(bool, u32, VReg)>; CLASSES] = Default::default();
         for (v, dist, param) in first_uses {
             if dist == NEVER {
                 continue;
@@ -406,7 +406,7 @@ impl<M: Machine> Spiller<'_, M> {
                 cands[c].push((self.is_remat(v), dist, v));
             }
         }
-        for c in 0..2 {
+        for c in 0..CLASSES {
             cands[c].sort();
             picks[c].extend(cands[c].iter().take(self.k[c] as usize).map(|x| (x.2, x.1)));
         }
@@ -468,12 +468,12 @@ impl<M: Machine> Spiller<'_, M> {
         best.map(|b| b.1)
     }
 
-    fn block(&mut self, b: MBlock, loop_max: &[[u32; 2]]) -> Option<()> {
+    fn block(&mut self, b: MBlock, loop_max: &[[u32; CLASSES]]) -> Option<()> {
         let f = self.f;
         let d = &f.blocks[b];
         self.annotate(b);
         let start = 2 * d.insts.start;
-        let picks = if b.0 == 0 { [vec![], vec![]] } else { self.choose_entry(b, loop_max) };
+        let picks = if b.0 == 0 { Default::default() } else { self.choose_entry(b, loop_max) };
         let mut entry = vec![];
         for (c, ps) in picks.into_iter().enumerate() {
             self.w[c].clear();
@@ -511,7 +511,7 @@ impl<M: Machine> Spiller<'_, M> {
         }
         let end = 2 * d.insts.end;
         let mut exit = vec![];
-        for c in 0..2 {
+        for c in 0..CLASSES {
             for h in &self.w[c] {
                 self.plan.frags[h.frag as usize].end = end;
                 exit.push((h.v, h.frag));
@@ -536,8 +536,8 @@ impl<M: Machine> Spiller<'_, M> {
         let halves_lost = clobbers.inter(M::HALF_SAVED);
         let mut fixed_late = clobbers.minus(M::HALF_SAVED).0;
         let mut passing = 0u64;
-        let mut early = [0u32; 2];
-        let mut late = [0u32; 2];
+        let mut early = [0u32; CLASSES];
+        let mut late = [0u32; CLASSES];
         for o in &ops[..nd] {
             let c = f.class(o.v) as usize;
             match o.con {
@@ -559,7 +559,7 @@ impl<M: Machine> Spiller<'_, M> {
                 w.iter_mut().for_each(|h| h.used = 0);
             }
         }
-        let mut dying = [false; 2];
+        let mut dying = [false; CLASSES];
         let mut any_fixed = false;
         let mut can_fold = !ins.has(MInst::<M>::HAS_MEM);
         for k in nd..ops.len() {
@@ -613,7 +613,7 @@ impl<M: Machine> Spiller<'_, M> {
             early[f.class(o.v) as usize] += separate as u32;
         }
         let avail = self.plan.avail.0;
-        for c in 0..2 {
+        for c in 0..CLASSES {
             let fixed = (fixed_early & avail & class_mask::<M>(c)).count_ones();
             while self.w[c].len() as u32 + fixed + early[c] > self.k[c] {
                 let n = self.w[c].iter().filter(|h| h.used & (USED | USED_LATE) != 0 || h.next != NEVER).count() as u32;

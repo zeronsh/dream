@@ -34,12 +34,15 @@ fn extreme(o: BinOp) -> Cond {
 
 impl Isel<'_, X64> {
     pub fn instruction(&mut self, i: InstId) {
+        if self.wide { self.wide_inst(i) } else { self.plain_inst(i) }
+    }
+    pub fn plain_inst(&mut self, i: InstId) {
         use Inst::*;
         let node = &self.f.insts[i];
         let r = node.first;
         match node.op {
             Nop | Assume(_) | Valid(..) => {}
-            MaskLoad(..) | MaskStore(..) => unreachable!("masked accesses are expanded"),
+            MaskLoad(..) | MaskStore(..) => unreachable!("a masked access without mask registers"),
             Iconst(..) | Fconst(..) | Vconst(..) | FuncAddr(_) => {}
             GlobalAddr(g, o) => {
                 if !near(o) {
@@ -92,7 +95,7 @@ impl Isel<'_, X64> {
             Call(callee, args) => self.call_inst(i, callee, args),
             Syscall(l) => self.syscall(r, l),
             BlackBox(a) => {
-                for k in 0..parts_of(self.ty(a)) {
+                for k in 0..self.parts_of(self.ty(a)) {
                     let d = self.part(r, k);
                     let s = self.part(a, k);
                     self.push(MInst { flags: MInst::EFFECT, ..MInst::new(Op::BlackBox, 8) }, &[Opnd::tied(d, 1)], &[Opnd::reg(s)]);
@@ -494,6 +497,11 @@ impl Isel<'_, X64> {
         if self.iconst(a).is_some() && self.iconst(b).is_none() {
             return self.cmp(k.swap(), b, a);
         }
+        if self.wide
+            && let Some(c) = self.mask_test(k, a, b)
+        {
+            return c;
+        }
         if ty == Type::B1 {
             let k = match k {
                 Cc::Slt => Cc::Ugt,
@@ -809,9 +817,9 @@ impl Isel<'_, X64> {
     }
     pub fn load_am(&mut self, r: Value, ty: Type, am: Am, flags: u8) {
         if !ty.is_gpr() {
-            for k in 0..parts_of(ty) {
+            for k in 0..self.parts_of(ty) {
                 let d = self.part(r, k);
-                self.vload_bytes(d, part_bytes_exact(ty), am.offset(32 * k as i32), flags);
+                self.vload_bytes(d, self.part_bytes_exact(ty), am.offset((self.chunk * k) as i32), flags);
             }
             return;
         }
@@ -1822,6 +1830,4 @@ impl Isel<'_, X64> {
     }
 }
 
-pub fn part_bytes_exact(ty: Type) -> u32 {
-    ty.bytes().min(32)
-}
+

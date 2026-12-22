@@ -1,6 +1,6 @@
 use crate::emit::Assembler;
 use crate::frame::Frame;
-use crate::mir::{MFunc, MInst, Remat};
+use crate::mir::{CLASSES, Class, MFunc, MInst, Remat};
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Function, Inst, Param, Type};
 use std::borrow::Cow;
@@ -115,12 +115,24 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const STACK: Reg;
     const COPY_TEMP: Reg;
     const TAIL_TARGET: Reg;
-    const PRESSURE: [u32; 2];
+    const HIGH_VECS: RegSet;
+    const MASK_REGS: RegSet;
+    const MASK_TEMP: RegSet;
+    const PRESSURE: [u32; CLASSES];
     const RETURN_ADDRESS: u32;
     const EXCHANGES_VECTORS: bool;
     const MASKS: bool;
+    fn registers(c: Class) -> RegSet {
+        [Self::GPRS, Self::VECS, Self::MASK_REGS][c as usize]
+    }
+    fn wide(_: &Function, _: &Cpu) -> bool {
+        false
+    }
+    fn reaches_high_registers(_: &MInst<Self>) -> bool {
+        true
+    }
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function>;
-    fn needs_expansion(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool;
+    fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool;
     fn share(f: &mut MFunc<Self>);
     fn worth_keeping(r: Remat) -> bool;
     fn idle() -> &'static LocalKey<RefCell<Self::Asm>>;

@@ -4,7 +4,7 @@ use dream_ir::*;
 use dream_x64::abi::Reg;
 use dream_x64::decode::{Arg, Decoded, Op};
 use dream_x64::obj::{RelocKind, RelocTarget};
-use dream_x64::{Alu, Bls, Bt, Shift, Sz, Un1, Vop, vop};
+use dream_x64::{Alu, Bls, Bt, L, Masking, Shift, Sz, Un1, Vop, vop};
 
 const RAX: Reg = Reg::RAX;
 const RDX: Reg = Reg::RDX;
@@ -207,6 +207,9 @@ impl Lifter<'_> {
     }
 
     pub fn step(&mut self, d: &Decoded) -> Res<()> {
+        if d.l == L::Z || d.how != Masking::NONE || d.args().iter().any(|(a, _)| matches!(a, Arg::R(r) if r.is_high() || r.is_mask())) {
+            return unsupported(self.describe("masks and vectors of 64 bytes"));
+        }
         let sz = d.sz.bytes() as u8;
         for &(a, n) in d.args() {
             if let (Arg::R(r), 1..8) = (a, n)

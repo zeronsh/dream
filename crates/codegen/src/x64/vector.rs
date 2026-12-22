@@ -1,15 +1,10 @@
 use crate::isel::*;
-use crate::x64::scalar::part_bytes_exact;
 use crate::mir::*;
 use super::{MInst, Op, X64};
 use crate::x64::timing::feature;
 use dream_cpu::Feature;
 use dream_ir::*;
-use dream_x64::asm::{Alu, Cond, VShift, Vop, vop};
-
-fn width(ty: Type) -> u8 {
-    if ty.bytes() > 16 { 32 } else { 16 }
-}
+use dream_x64::asm::{Alu, Cond, L, VShift, Vop, vop};
 
 pub fn lane_op(ops: [Vop; 4], sb: u32) -> Vop {
     ops[sb.trailing_zeros() as usize]
@@ -18,7 +13,7 @@ pub const VADD: [Vop; 4] = [vop::VPADDB, vop::VPADDW, vop::VPADDD, vop::VPADDQ];
 pub const VSUB: [Vop; 4] = [vop::VPSUBB, vop::VPSUBW, vop::VPSUBD, vop::VPSUBQ];
 pub const VCMPEQ: [Vop; 4] = [vop::VPCMPEQB, vop::VPCMPEQW, vop::VPCMPEQD, vop::VPCMPEQQ];
 pub const VCMPGT: [Vop; 4] = [vop::VPCMPGTB, vop::VPCMPGTW, vop::VPCMPGTD, vop::VPCMPGTQ];
-const VBROADCAST: [Vop; 4] = [vop::VPBROADCASTB, vop::VPBROADCASTW, vop::VPBROADCASTD, vop::VPBROADCASTQ];
+pub const VBROADCAST: [Vop; 4] = [vop::VPBROADCASTB, vop::VPBROADCASTW, vop::VPBROADCASTD, vop::VPBROADCASTQ];
 
 fn float_op(o: BinOp, ty: Type) -> Vop {
     let k = (ty.scalar() == Type::F64) as usize + 2 * !ty.is_vector() as usize;
@@ -79,7 +74,7 @@ fn logic(o: BinOp, a: u8, b: u8) -> Option<u8> {
 }
 
 impl Isel<'_, X64> {
-    fn has(&self, v: Vop) -> bool {
+    pub fn has(&self, v: Vop) -> bool {
         let have = self.cx.cpu.features;
         have.has(Feature::Avx512vl) && feature(v).is_some_and(|f| have.has(f))
     }
@@ -102,9 +97,9 @@ impl Isel<'_, X64> {
         } else {
             return false;
         };
-        for k in 0..parts_of(ty) {
+        for k in 0..self.parts_of(ty) {
             let (d, x, y, z) = (self.part(r, k), self.part(x, k), self.part(y, k), self.part(z, k));
-            let i = MInst { vop: vop::VPTERNLOGD, imm: table.unwrap() as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::VTernary, width(ty)) };
+            let i = MInst { vop: vop::VPTERNLOGD, imm: table.unwrap() as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::VTernary, self.width(ty)) };
             self.push(i, &[Opnd::tied(d, 1)], &[Opnd::reg(x), Opnd::reg(y).late(), Opnd::reg(z).late()]);
         }
         true
@@ -133,8 +128,11 @@ impl Isel<'_, X64> {
     pub fn vshift(&mut self, s: VShift, w: u8, d: VReg, a: VReg, n: u8) {
         self.push(MInst { sub: s as u8, imm: n as i32, ..MInst::new(Op::VShift, w) }, &[Opnd::reg(d)], &[Opnd::reg(a)]);
     }
-    fn mem_width(i: &MInst) -> u8 {
-        if i.vop.is_evex() {
+    fn mem_width(&self, i: &MInst) -> u8 {
+        if self.wide {
+            return if matches!(i.vop, vop::VMOVSS | vop::VMOVSD) { 0 } else { i.vop.folds(L::of_bytes(i.size as u32)) };
+        }
+        if i.vop.needs_evex() {
             return 0;
         }
         let scalar_pp = i.vop.0 >> 10 & 3 >= 2;
@@ -154,7 +152,7 @@ impl Isel<'_, X64> {
     pub fn push_vrm(&mut self, i: MInst, defs: &[Opnd], uses: &[Opnd], s: Src) {
         match s {
             Src::R(b) => {
-                let n = Self::mem_width(&i);
+                let n = self.mem_width(&i);
                 let o = if n != 0 && self.out.vregs[b].bytes >= n { Opnd::mem_ok(b) } else { Opnd::reg(b) };
                 let mut u = [Opnd::reg(VReg::NONE); 4];
                 u[..uses.len()].copy_from_slice(uses);
@@ -168,9 +166,12 @@ impl Isel<'_, X64> {
     pub fn vrm(&mut self, v: Value, bytes: u8) -> Src {
         if self.ty(v).bytes() == bytes as u32 && (bytes < 16 || self.ty(v).bytes() >= 16) { self.rm(v) } else { Src::R(self.reg(v)) }
     }
-    fn vrm_part(&mut self, v: Value, k: u32) -> Src {
+    fn is_whole(&self, ty: Type) -> bool {
+        matches!(ty.bytes(), 16 | 32) || self.wide && ty.bytes() == 64
+    }
+    pub fn vrm_part(&mut self, v: Value, k: u32) -> Src {
         let ty = self.ty(v);
-        if ty.bytes() == 16 || ty.bytes() == 32 {
+        if self.is_whole(ty) {
             return self.rm(v);
         }
         Src::R(self.part(v, k))
@@ -189,7 +190,7 @@ impl Isel<'_, X64> {
             }
             4 => vop::VMOVSS,
             8 => vop::VMOVSD,
-            16 | 32 => vop::VMOVUPS,
+            16 | 32 | 64 => vop::VMOVUPS,
             _ => unreachable!(),
         };
         self.push_mem(MInst { vop: op, flags, ..MInst::new(Op::V2, bytes.max(16) as u8) }, &[Opnd::reg(d)], &[], am);
@@ -214,10 +215,10 @@ impl Isel<'_, X64> {
     pub fn vstore_reg(&mut self, op: Vop, w: u8, d: VReg, s: VReg) {
         self.push(MInst { vop: op, ..MInst::new(Op::VStore, w) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);
     }
-    fn vextract(&mut self, op: Vop, w: u8, d: VReg, s: VReg, imm: u8) {
+    pub fn vextract(&mut self, op: Vop, w: u8, d: VReg, s: VReg, imm: u8) {
         self.push(MInst { vop: op, flags: MInst::HAS_IMM, imm: imm as i32, ..MInst::new(Op::VStore, w) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);
     }
-    fn high_half(&mut self, s: VReg) -> VReg {
+    pub fn high_half(&mut self, s: VReg) -> VReg {
         let d = self.vec(16);
         self.vextract(vop::VEXTRACTI128_ST, 32, d, s, 1);
         d
@@ -232,11 +233,11 @@ impl Isel<'_, X64> {
             let am = self.amode(p, off);
             return self.vstore_bytes(s, ty.bytes() as u8, am);
         }
-        let regs: Vec<VReg> = (0..parts_of(ty)).map(|k| self.part(v, k)).collect();
+        let regs: Vec<VReg> = (0..self.parts_of(ty)).map(|k| self.part(v, k)).collect();
         let am = self.amode(p, off);
-        let n = part_bytes_exact(ty) as u8;
+        let n = self.part_bytes_exact(ty) as u8;
         for (k, r) in regs.into_iter().enumerate() {
-            let am = am.offset(32 * k as i32);
+            let am = am.offset((self.chunk * k as u32) as i32);
             if m.has(Mem::NONTEMPORAL) && n >= 16 && 1u32 << m.align_log2 >= n as u32 {
                 self.vstore_op(vop::VMOVNTPS_ST, n, r, am, None);
             } else {
@@ -247,7 +248,7 @@ impl Isel<'_, X64> {
 
     pub fn vec_bin(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
         let ty = self.ty(a);
-        let w = width(ty);
+        let w = self.width(ty);
         let sb = ty.scalar_bytes();
         let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
         if self.ternary(r, o, a, b) {
@@ -258,8 +259,8 @@ impl Isel<'_, X64> {
         let widened = if o == BinOp::Mul && sb == 8 { self.widened_mul(a, b) } else { None };
         let (a, b) = if widened == Some(vop::VPMULUDQ) { (self.low_halves(a), self.low_halves(b)) } else { (a, b) };
         let foldable = shift_count.is_none() && (ty.is_vector() && o.is_float() && o != BinOp::FCopysign || int_op(o, sb).is_some());
-        let source = if foldable && parts_of(ty) > 1 && ty.bytes() % 32 == 0 { self.fold_load(b) } else { None };
-        for k in 0..parts_of(ty) {
+        let source = if foldable && self.parts_of(ty) > 1 && ty.bytes() % 32 == 0 { self.fold_load(b) } else { None };
+        for k in 0..self.parts_of(ty) {
             let d = self.part(r, k);
             let x = self.part(a, k);
             if let Some(op) = widened {
@@ -362,6 +363,11 @@ impl Isel<'_, X64> {
                 return self.v3(vop::VPAND, w, d, t, m);
             }
             (BinOp::AShr, _) => {
+                if n as u32 == sb * 8 - 1 && self.wide {
+                    let k = self.knew();
+                    self.v2(vop::VPMOVB2M, w, k, x);
+                    return self.v2(vop::VPMOVM2B, w, d, k);
+                }
                 if n as u32 == sb * 8 - 1 {
                     let z = self.constant(Remat::Zero, w);
                     return self.v3(lane_op(VCMPGT, sb), w, d, z, x);
@@ -382,6 +388,8 @@ impl Isel<'_, X64> {
             return self.v3(op, w, d, x, y);
         }
         match (o, sb) {
+            (BinOp::Shl | BinOp::LShr | BinOp::AShr, 1) if self.wide => self.shift_bytes(o, w, d, x, y),
+            (BinOp::SMulHi | BinOp::UMulHi, 1) if self.wide => self.high_bytes(o == BinOp::SMulHi, w, d, x, y),
             (BinOp::Mul, 8) if self.has(vop::VPMULLQ) => self.v3(vop::VPMULLQ, w, d, x, y),
             (BinOp::SMin, 8) => self.v3(vop::VPMINSQ, w, d, x, y),
             (BinOp::SMax, 8) => self.v3(vop::VPMAXSQ, w, d, x, y),
@@ -436,6 +444,9 @@ impl Isel<'_, X64> {
                 self.vshift(VShift::Qrl, w, t[2], y, 32);
                 self.v3(op, w, t[3], t[1], t[2]);
                 self.vshift(VShift::Qrl, w, t[4], t[0], 32);
+                if self.wide {
+                    return self.blend_const(4, w, d, t[4], t[3], 0xaaaa & (1 << (w / 4)) - 1);
+                }
                 self.v3i(vop::VPBLENDD, w, d, t[4], t[3], 0xaa);
             }
             _ => panic!("vector {o} on {}-byte lanes must be expanded", sb),
@@ -452,11 +463,11 @@ impl Isel<'_, X64> {
 
     pub fn vec_un(&mut self, r: Value, o: UnOp, a: Value) {
         let ty = self.ty(a);
-        let (w, sb) = (width(ty), ty.scalar_bytes());
+        let (w, sb) = (self.width(ty), ty.scalar_bytes());
         if o == UnOp::MoveMask {
             return self.movemask(r, a);
         }
-        for k in 0..parts_of(ty) {
+        for k in 0..self.parts_of(ty) {
             let d = self.part(r, k);
             let x = self.part(a, k);
             let f64_ = ty.scalar() == Type::F64;
@@ -578,8 +589,8 @@ impl Isel<'_, X64> {
     }
     fn movemask(&mut self, r: Value, a: Value) {
         let ty = self.ty(a);
-        let (w, sb) = (width(ty), ty.scalar_bytes());
-        let parts = parts_of(ty);
+        let (w, sb) = (self.width(ty), ty.scalar_bytes());
+        let parts = self.parts_of(ty);
         let per = ty.lanes() / parts;
         let mut acc: Option<VReg> = None;
         for k in 0..parts {
@@ -639,7 +650,7 @@ impl Isel<'_, X64> {
 
     pub fn vec_cmp(&mut self, r: Value, k: Cc, a: Value, b: Value) {
         let ty = self.ty(a);
-        let (w, sb) = (width(ty), ty.scalar_bytes());
+        let (w, sb) = (self.width(ty), ty.scalar_bytes());
         let b1 = ty.scalar() == Type::B1;
         let k = match k {
             Cc::Slt if b1 => Cc::Ugt,
@@ -649,7 +660,7 @@ impl Isel<'_, X64> {
             k => k,
         };
         let (a, b) = if k == Cc::Eq && self.load_foldable(a) && !self.load_foldable(b) { (b, a) } else { (a, b) };
-        for p in 0..parts_of(ty) {
+        for p in 0..self.parts_of(ty) {
             let d = self.part(r, p);
             if matches!(k, Cc::Eq | Cc::Sgt) {
                 let x = self.part(a, p);
@@ -712,7 +723,7 @@ impl Isel<'_, X64> {
             }
         }
     }
-    fn fpred(k: Fcc) -> u8 {
+    pub fn fpred(k: Fcc) -> u8 {
         match k {
             Fcc::Eq => 0,
             Fcc::Lt => 17,
@@ -726,9 +737,9 @@ impl Isel<'_, X64> {
     }
     pub fn vec_fcmp(&mut self, r: Value, k: Fcc, a: Value, b: Value) {
         let ty = self.ty(a);
-        let w = width(ty);
+        let w = self.width(ty);
         let op = if ty.scalar() == Type::F64 { vop::VCMPPD } else { vop::VCMPPS };
-        for p in 0..parts_of(ty) {
+        for p in 0..self.parts_of(ty) {
             let d = self.part(r, p);
             let x = self.part(a, p);
             let y = self.vrm_part(b, p);
@@ -736,7 +747,7 @@ impl Isel<'_, X64> {
         }
     }
 
-    fn is_zero(&self, v: Value) -> bool {
+    pub fn is_zero(&self, v: Value) -> bool {
         match self.def(v) {
             Some(Inst::Fconst(_, 0)) => true,
             Some(Inst::Vconst(_, c)) => self.f.consts[c].iter().all(|b| *b == 0),
@@ -744,7 +755,7 @@ impl Isel<'_, X64> {
             _ => false,
         }
     }
-    fn min_max_pattern(&self, k: Value, a: Value, b: Value) -> Option<(BinOp, Value, Value)> {
+    pub fn min_max_pattern(&self, k: Value, a: Value, b: Value) -> Option<(BinOp, Value, Value)> {
         if !self.ty(a).is_float() {
             return None;
         }
@@ -766,7 +777,7 @@ impl Isel<'_, X64> {
     }
     pub fn vec_select(&mut self, r: Value, k: Value, a: Value, b: Value) {
         let ty = self.ty(a);
-        let w = width(ty);
+        let w = self.width(ty);
         if let Some((o, x, y)) = self.min_max_pattern(k, a, b) {
             return self.vec_bin(r, o, x, y);
         }
@@ -775,7 +786,7 @@ impl Isel<'_, X64> {
             Type::F64 => vop::VBLENDVPD,
             _ => vop::VPBLENDVB,
         };
-        for p in 0..parts_of(ty) {
+        for p in 0..self.parts_of(ty) {
             let d = self.part(r, p);
             let mut m = self.part(k, p);
             if self.ty(k).scalar() == Type::B1 {
@@ -826,7 +837,7 @@ impl Isel<'_, X64> {
             }
             return;
         }
-        let n = parts_of(ty);
+        let n = self.parts_of(ty);
         let t: Vec<VReg> = (0..n).map(|p| self.part(a, p)).collect();
         let e: Vec<VReg> = (0..n).map(|p| self.part(b, p)).collect();
         let d: Vec<VReg> = (0..n).map(|p| self.part(r, p)).collect();
@@ -843,13 +854,13 @@ impl Isel<'_, X64> {
             std::mem::swap(&mut t, &mut e);
         }
         for p in 0..n as usize {
-            self.push(MInst { sub: c, ..MInst::new(Op::VCmov, width(ty)) }, &[Opnd::tied(d[p], 1)], &[Opnd::reg(e[p]), Opnd::reg(t[p]).late()]);
+            self.push(MInst { sub: c, ..MInst::new(Op::VCmov, self.width(ty)) }, &[Opnd::tied(d[p], 1)], &[Opnd::reg(e[p]), Opnd::reg(t[p]).late()]);
         }
     }
 
     pub fn fma(&mut self, r: Value, a: Value, b: Value, c: Value) {
         let ty = self.ty(a);
-        let w = width(ty);
+        let w = self.width(ty);
         let strip = |s: &Self, v: Value| match s.def(v) {
             Some(Inst::Un(UnOp::FNeg, x)) if !s.needed(v) && s.single(v) => (x, true),
             _ => (v, false),
@@ -861,10 +872,10 @@ impl Isel<'_, X64> {
         let scalar = !ty.is_vector();
         let mw = if scalar { ty.bytes() as u8 } else { w };
         let sub = kind | (scalar as u8) << 2 | ((ty.scalar() == Type::F64) as u8) << 3;
-        for p in 0..parts_of(ty) {
+        for p in 0..self.parts_of(ty) {
             let d = self.part(r, p);
             let i = MInst { sub, imm: 3, ..MInst::new(Op::Fma, w) };
-            let whole = scalar || matches!(ty.bytes(), 16 | 32);
+            let whole = scalar || self.is_whole(ty);
             let pick = [c, b, a].into_iter().position(|v| whole && self.load_foldable(v));
             match pick {
                 Some(j) => {
@@ -884,7 +895,7 @@ impl Isel<'_, X64> {
     }
 
     pub fn splat(&mut self, r: Value, ty: Type, a: Value) {
-        let w = width(ty);
+        let w = self.width(ty);
         let sb = ty.scalar_bytes();
         if self.constant_bytes(a).is_some() {
             return;
@@ -893,7 +904,7 @@ impl Isel<'_, X64> {
         if let Some(am) = self.fold_load(a) {
             let op = match ty.scalar() {
                 Type::F32 => vop::VBROADCASTSS,
-                Type::F64 if w == 32 => vop::VBROADCASTSD,
+                Type::F64 if w > 16 => vop::VBROADCASTSD,
                 Type::F64 => vop::VMOVDDUP,
                 _ => lane_op(VBROADCAST, sb),
             };
@@ -909,13 +920,13 @@ impl Isel<'_, X64> {
             };
             let op = match ty.scalar() {
                 Type::F32 => vop::VBROADCASTSS,
-                Type::F64 if w == 32 => vop::VBROADCASTSD,
+                Type::F64 if w > 16 => vop::VBROADCASTSD,
                 Type::F64 => vop::VMOVDDUP,
                 _ => lane_op(VBROADCAST, sb),
             };
             self.v2(op, w, first, x);
         }
-        for k in 1..parts_of(ty) {
+        for k in 1..self.parts_of(ty) {
             let d = self.part(r, k);
             self.copy(d, first);
         }
@@ -934,7 +945,7 @@ impl Isel<'_, X64> {
         }
         self.extract_low(d, x, lane, ty.scalar());
     }
-    fn extract_low(&mut self, d: VReg, x: VReg, lane: u32, ty: Type) {
+    pub fn extract_low(&mut self, d: VReg, x: VReg, lane: u32, ty: Type) {
         match (ty, lane) {
             (Type::F32 | Type::F64, 0) => self.copy(d, x),
             (Type::F64, _) => self.v2i(vop::VPERMILPD, 16, d, x, 1),
@@ -952,7 +963,7 @@ impl Isel<'_, X64> {
         let ty = self.ty(a);
         let sb = ty.scalar_bytes();
         let per = 32 / sb;
-        for k in 0..parts_of(ty) {
+        for k in 0..self.parts_of(ty) {
             if k != lane / per {
                 let (d, x) = (self.part(r, k), self.part(a, k));
                 self.copy(d, x);
@@ -974,7 +985,7 @@ impl Isel<'_, X64> {
             self.insert_low(d, x, v, lane, ty.scalar());
         }
     }
-    fn insert_low(&mut self, d: VReg, x: VReg, v: Value, lane: u32, ty: Type) {
+    pub fn insert_low(&mut self, d: VReg, x: VReg, v: Value, lane: u32, ty: Type) {
         let k = lane as u8;
         match ty {
             Type::F32 => {
@@ -1004,11 +1015,11 @@ impl Isel<'_, X64> {
 
     pub fn shuffle_bytes(&mut self, r: Value, a: Value, b: Value) {
         let ty = self.ty(a);
-        for k in 0..parts_of(ty) {
+        for k in 0..self.parts_of(ty) {
             let d = self.part(r, k);
             let x = self.part(a, k);
             let y = self.vrm_part(b, k);
-            self.v3m(vop::VPSHUFB, width(ty), d, x, y);
+            self.v3m(vop::VPSHUFB, self.width(ty), d, x, y);
         }
     }
 
@@ -1035,8 +1046,8 @@ impl Isel<'_, X64> {
             DigestOp::AesDecLast => (vop::VAESDECLAST, None),
         };
         match imm {
-            Some(k) => self.v3i(op, width(ty), d, x, y, k),
-            None => self.v3(op, width(ty), d, x, y),
+            Some(k) => self.v3i(op, self.width(ty), d, x, y, k),
+            None => self.v3(op, self.width(ty), d, x, y),
         }
     }
     pub fn sha_rounds(&mut self, r: Value, a: Value, b: Value, c: Value) {
@@ -1046,38 +1057,38 @@ impl Isel<'_, X64> {
 
     pub fn reduce(&mut self, r: Value, o: RedOp, a: Value) {
         let ty = self.ty(a);
-        let sb = ty.scalar_bytes();
-        let st = ty.scalar();
-        let bin = o.bin();
-        let bin = if st == Type::B1 { b1_op(bin).unwrap() } else { bin };
-        let apply = |s: &mut Self, w: u8, d: VReg, x: VReg, y: VReg| {
-            if bin.is_float() {
-                s.v3(float_op(bin, st.vec(2)), w, d, x, y);
-            } else {
-                s.lanes_any(bin, sb, w, d, x, y);
-            }
-        };
-        let mut parts: Vec<VReg> = (0..parts_of(ty)).map(|k| self.part(a, k)).collect();
+        let mut parts: Vec<VReg> = (0..self.parts_of(ty)).map(|k| self.part(a, k)).collect();
         while parts.len() > 1 {
             let h = parts.len() / 2;
             for k in 0..h {
                 let t = self.vec(32);
-                apply(self, 32, t, parts[k], parts[k + h]);
+                self.reduce_step(o, ty.scalar(), 32, t, parts[k], parts[k + h]);
                 parts[k] = t;
             }
             parts.truncate(h);
         }
-        let mut x = parts[0];
+        self.reduce_reg(r, o, ty, parts[0]);
+    }
+    pub fn reduce_step(&mut self, o: RedOp, st: Type, w: u8, d: VReg, x: VReg, y: VReg) {
+        let bin = if st == Type::B1 { b1_op(o.bin()).unwrap() } else { o.bin() };
+        if bin.is_float() {
+            self.v3(float_op(bin, st.vec(2)), w, d, x, y);
+        } else {
+            self.lanes_any(bin, st.scalar_bytes(), w, d, x, y);
+        }
+    }
+    pub fn reduce_reg(&mut self, r: Value, o: RedOp, ty: Type, mut x: VReg) {
+        let (sb, st) = (ty.scalar_bytes(), ty.scalar());
         let mut n = ty.bytes().min(32);
         if n == 32 {
             let h = self.high_half(x);
             let t = self.vec(16);
-            apply(self, 16, t, x, h);
+            self.reduce_step(o, st, 16, t, x, h);
             x = t;
             n = 16;
         }
         let d = self.reg(r);
-        if bin == BinOp::Add && sb == 1 && n >= 8 {
+        if o.bin() == BinOp::Add && st == Type::I8 && n >= 8 {
             let z = self.constant(Remat::Zero, 16);
             let t = self.vec(16);
             self.v3(vop::VPSADBW, 16, t, x, z);
@@ -1100,7 +1111,7 @@ impl Isel<'_, X64> {
                 _ => self.vshift(VShift::Wrl, 16, h, x, 8),
             }
             let t = if n == sb && ty.is_float() { d } else { self.vec(16) };
-            apply(self, 16, t, x, h);
+            self.reduce_step(o, st, 16, t, x, h);
             x = t;
         }
         if !ty.is_float() {
@@ -1296,9 +1307,9 @@ impl Isel<'_, X64> {
     pub fn vec_cast(&mut self, r: Value, o: CastOp, to: Type, a: Value) {
         let from = self.ty(a);
         let (fb, tb) = (from.scalar_bytes(), to.scalar_bytes());
-        let parts = parts_of(to);
+        let parts = self.parts_of(to);
         let per = (32 / tb).min(to.lanes());
-        let w = width(to);
+        let w = self.width(to);
         match o {
             CastOp::Bitcast => {
                 if from.is_gpr() || to.is_gpr() || !to.is_vector() || !from.is_vector() {
@@ -1439,11 +1450,11 @@ impl Isel<'_, X64> {
     }
     fn narrow_halves(&mut self, r: Value, to: Type, a: Value, f: impl Fn(&mut Self, u8, VReg, VReg)) {
         let from = self.ty(a);
-        if parts_of(from) == 1 {
+        if self.parts_of(from) == 1 {
             let (d, x) = (self.reg(r), self.reg(a));
-            return f(self, width(from), d, x);
+            return f(self, self.width(from), d, x);
         }
-        for k in 0..parts_of(to) {
+        for k in 0..self.parts_of(to) {
             let d = self.part(r, k);
             let (x, y) = (self.part(a, 2 * k), self.part(a, 2 * k + 1));
             let (l, h) = (self.vec(16), self.vec(16));

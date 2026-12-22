@@ -7,8 +7,8 @@ use std::marker::PhantomData;
 const BYTES32: Type = Type::I8.vec(32);
 const BYTES16: Type = Type::I8.vec(16);
 
-pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu) -> Option<Function> {
-    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| M::needs_expansion(f, cpu, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
+pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| M::needs_expansion(f, cpu, wide, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
     if work.is_empty() {
         return None;
     }
@@ -16,10 +16,10 @@ pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu) -> Option<Function> {
     for b in work {
         let d = &mut f.blocks[b];
         let (insts, term, span, cold) = (std::mem::take(&mut d.insts), std::mem::replace(&mut d.term, Term::None), d.term_span, d.cold);
-        let mut x = Expander { b: Builder::at(&mut f, b), cpu, machine: PhantomData::<M> };
+        let mut x = Expander { b: Builder::at(&mut f, b), cpu, wide, machine: PhantomData::<M> };
         for i in insts {
             let op = x.b.f.insts[i].op;
-            if M::needs_expansion(x.b.f, cpu, cold, &op) {
+            if M::needs_expansion(x.b.f, cpu, wide, cold, &op) {
                 x.b.span = x.b.f.spans[i];
                 let new = x.lower(op);
                 x.b.f.insts[i].op = new;
@@ -55,6 +55,7 @@ pub fn splat_bits(f: &Function, v: Value) -> Option<u64> {
 struct Expander<'a, M> {
     b: Builder<'a>,
     cpu: &'a Cpu,
+    wide: bool,
     machine: PhantomData<M>,
 }
 
@@ -209,7 +210,7 @@ impl<M: Machine> Expander<'_, M> {
     }
     fn shift(&mut self, o: BinOp, x: Value, n: Value) -> Value {
         let op = Inst::Bin(o, x, n);
-        let op = if M::needs_expansion(self.b.f, self.cpu, false, &op) { self.bin(o, x, n) } else { op };
+        let op = if M::needs_expansion(self.b.f, self.cpu, self.wide, false, &op) { self.bin(o, x, n) } else { op };
         self.b.ins(op)
     }
     fn un(&mut self, o: UnOp, x: Value) -> Inst {

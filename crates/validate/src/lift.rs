@@ -1308,6 +1308,9 @@ impl<'a> Lifter<'a> {
     fn clobbered(&mut self, c: Callee, sig: &Sig, stack: Frame) -> Res<()> {
         for r in self.lost(c).iter() {
             self.written.add(r);
+            if r.is_high() || r.is_mask() {
+                continue;
+            }
             if r.is_vec() { self.s.vecs[r.enc() as usize] = vec![(Piece::Undef, 32)] } else { self.s.gprs[r.0 as usize] = vec![(Piece::Undef, 8)] }
         }
         self.s.flags = Flags::all(Flag::Undef);

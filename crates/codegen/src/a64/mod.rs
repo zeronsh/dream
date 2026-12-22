@@ -14,7 +14,7 @@ mod vector;
 use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
-use crate::mir::{Class, MFunc, Opnd, Remat, VReg};
+use crate::mir::{CLASSES, Class, MFunc, Opnd, Remat, VReg};
 use dream_a64::abi::{self, Assigner, Reg as R};
 use dream_a64::op::Cond;
 use dream_a64::{Asm, Width, Word, decode};
@@ -176,14 +176,17 @@ impl Machine for A64 {
     const STACK: Reg = Reg(R::SP.0);
     const COPY_TEMP: Reg = Reg(V31.0);
     const TAIL_TARGET: Reg = Reg(R::X16.0);
-    const PRESSURE: [u32; 2] = [23, 30];
+    const PRESSURE: [u32; CLASSES] = [23, 30, 0];
+    const HIGH_VECS: RegSet = RegSet(0);
+    const MASK_REGS: RegSet = RegSet(0);
+    const MASK_TEMP: RegSet = RegSet(0);
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
         expand::expand(f, cpu)
     }
-    fn needs_expansion(f: &Function, _: &Cpu, _: bool, op: &Inst) -> bool {
+    fn needs_expansion(f: &Function, _: &Cpu, _: bool, _: bool, op: &Inst) -> bool {
         expand::needed(f, op)
     }
     fn share(f: &mut MFunc<A64>) {

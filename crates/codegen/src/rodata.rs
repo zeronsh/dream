@@ -11,7 +11,7 @@ impl Rodata {
         if let Some(&o) = self.seen.get(data) {
             return o;
         }
-        let align = data.len().next_power_of_two().min(32);
+        let align = data.len().next_power_of_two().min(64);
         self.align = self.align.max(align as u32);
         self.bytes.resize(self.bytes.len().next_multiple_of(align), 0);
         let off = self.bytes.len() as u32;

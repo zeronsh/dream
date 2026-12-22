@@ -1,5 +1,6 @@
 use crate::abi::Reg;
-use crate::asm::{Alu, Bls, Bt, Cond, L, Prefetch, Shift, Sz, Un1, VShift, Vop, vop};
+use crate::asm::{Alu, Bls, Bt, Cond, L, Masking, Prefetch, Shift, Sz, Un1, VShift, Vop, vop};
+use crate::shape::{G, K, Order, shape};
 use std::fmt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -98,6 +99,8 @@ pub struct Decoded {
     pub l: L,
     pub lock: bool,
     pub imm_at: u32,
+    pub evex: bool,
+    pub how: Masking,
     args: [(Arg, u8); 4],
     count: u8,
 }
@@ -129,15 +132,6 @@ struct Decoder<'a> {
 }
 
 type Res<T> = Result<T, String>;
-
-#[derive(Clone, Copy)]
-enum Order {
-    RegRm,
-    RmReg,
-    RegVRm,
-    RmVReg,
-    RegRmV,
-}
 
 impl Decoder<'_> {
     fn bad<T>(&self, what: &str) -> Res<T> {
@@ -209,7 +203,7 @@ impl Decoder<'_> {
         let mut all = [NONE; 4];
         all[..args.len()].copy_from_slice(args);
         let args_len = args.len() as u8;
-        Decoded { at: self.at as u32, len: (self.pos - self.at) as u32, op, sz, l: L::X, lock: false, imm_at: 0, args: all, count: args_len }
+        Decoded { at: self.at as u32, len: (self.pos - self.at) as u32, op, sz, l: L::X, lock: false, imm_at: 0, evex: false, how: Masking::NONE, args: all, count: args_len }
     }
     fn plain(&self, op: Op) -> Res<Decoded> {
         Ok(self.done(op, Sz::D, &[]))
@@ -529,33 +523,86 @@ impl Decoder<'_> {
 
     fn evex(&mut self) -> Res<Decoded> {
         let (p0, p1, p2) = (self.byte()?, self.byte()?, self.byte()?);
-        if p0 & 0x5c != 0x50 || p1 & 4 == 0 || !matches!(p2, 0x08 | 0x28) {
+        let l = match p2 >> 5 & 3 {
+            0 => L::X,
+            1 => L::Y,
+            2 => L::Z,
+            _ => return self.bad("rounding control"),
+        };
+        if p0 & 0x0c != 0 || p0 & 3 == 0 || p1 & 4 == 0 {
             return self.bad("a form of EVEX that is not emitted");
         }
-        self.rex = (!p0 >> 7) << 2 | !p0 >> 5 & 1;
-        let (l, v, w) = (if p2 & 0x20 != 0 { L::Y } else { L::X }, !p1 >> 3 & 15, p1 >> 7);
+        let how = Masking { k: p2 & 7, zero: p2 & 0x80 != 0, broadcast: p2 & 0x10 != 0 };
+        self.rex = (!p0 >> 7) << 2 | (!p0 >> 6 & 1) << 1 | !p0 >> 5 & 1;
+        let v = !p1 >> 3 & 15 | (!p2 & 8) << 1;
         let op = self.byte()?;
+        let key = op as u32 | (p0 as u32 & 3) << 8 | (p1 as u32 & 3) << 10 | (p1 as u32 >> 7) << 12;
+        let start = self.pos;
         let (reg, rm) = self.modrm()?;
-        let Arg::R(rm) = rm else { return self.bad("EVEX with a memory operand") };
-        let n = 16 << l as u8;
-        let vec = |r: u8| (Arg::R(Reg::v(r)), n);
-        let key = op as u32 | (p0 as u32 & 3) << 8 | (p1 as u32 & 3) << 10 | (w as u32) << 12;
-        if key & 0xfff == 0x572 {
-            let shift = SHIFTS.iter().find(|s| s.is_evex() && **s as u8 == op & 15 | (reg & 7) << 4 | w << 7);
-            let Some(s) = shift else { return self.bad("unknown instruction") };
-            let mut d = self.done(Op::VecShift(*s), Sz::Q, &[vec(v), vec(rm.0)]);
-            d.l = l;
+        let reg = reg | (!p0 & 0x10);
+        let rm = match rm {
+            Arg::R(r) => Arg::R(Reg(r.0 | (!p0 & 0x40) >> 2)),
+            rm => rm,
+        };
+        if how.zero && how.k == 0 || how.broadcast && matches!(rm, Arg::R(_)) {
+            return self.bad("a form of EVEX that is not emitted");
+        }
+        let full = 16 << l as u8;
+        if matches!(key & 0xfff, 0x571..=0x573) {
+            let quad = key >> 12 != 0;
+            let shift = SHIFTS.iter().find(|s| {
+                let own = **s as u8;
+                let w = own >> 7 != 0 || matches!(s, VShift::Qrl | VShift::Qll);
+                own & 0x7f == op & 15 | (reg & 7) << 4 && (w == quad)
+            });
+            let (Some(s), Arg::R(rm)) = (shift, rm) else { return self.bad("unknown instruction") };
+            let mut d = self.done(Op::VecShift(*s), Sz::Q, &[(Arg::R(Reg::v(v)), full), (Arg::R(Reg::v(rm.0)), full)]);
+            (d.l, d.evex, d.how) = (l, true, how);
             return self.byte_imm(d);
         }
-        let Some(o) = EVEX.into_iter().find(|o| o.0 & 0x1fff == key) else { return self.bad("unknown instruction") };
-        let unary = matches!(o, vop::VPABSQ | vop::VPOPCNTB | vop::VPOPCNTW | vop::VPOPCNTD | vop::VPOPCNTQ);
-        if unary && v != 0 {
+        let Some(o) = Vop::from_evex(key).or_else(|| Vop::from_evex(key & 0xfff).filter(|o| sized(*o))) else { return self.bad("unknown instruction") };
+        let wide = key >> 12 != 0;
+        let Some((order, widths)) = shape(o, l, matches!(rm, Arg::M(_))) else { return self.bad("unknown instruction") };
+        let kept = matches!(rm, Arg::M(_)) && matches!(order, Order::RmReg) || widths[0] == K;
+        if how.broadcast && widths[2] != full as i8 || how.zero && kept {
+            return self.bad("a form of EVEX that is not emitted");
+        }
+        let mut d = self.arranged(o, order, widths, wide, reg, v, rm)?;
+        if let Some((Arg::M(m), n)) = d.args.iter_mut().find(|a| matches!(a.0, Arg::M(_))) {
+            if how.broadcast {
+                *n = if wide { 8 } else { 4 };
+            }
+            if self.code[start] >> 6 == 1 {
+                m.disp *= *n as i32;
+            }
+        }
+        (d.l, d.evex, d.how) = (l, true, how);
+        if has_immediate(o) { self.byte_imm(d) } else { Ok(d) }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn arranged(&mut self, o: Vop, order: Order, widths: [i8; 3], wide: bool, reg: u8, v: u8, rm: Arg) -> Res<Decoded> {
+        let sz = if wide { Sz::Q } else { Sz::D };
+        let place = |a: Arg, w: i8| match (a, w) {
+            (Arg::R(r), K) => (Arg::R(Reg::k(r.0 & 7)), 8),
+            (Arg::R(r), 0..) => (Arg::R(Reg::v(r.0)), w as u8),
+            (a, G) => (a, sz.bytes() as u8),
+            (a, w) => (a, w.unsigned_abs()),
+        };
+        let r = place(Arg::R(Reg(reg)), widths[0]);
+        let vv = place(Arg::R(Reg(v)), widths[1]);
+        let m = place(rm, widths[2]);
+        let general = |a: (Arg, u8), w: i8| w < 0 && matches!(a.0, Arg::R(r) if r.is_vec());
+        if v != 0 && matches!(order, Order::RegRm | Order::RmReg) || general(r, widths[0]) || general(m, widths[2]) {
             return self.bad("unused operand is set");
         }
-        let args = [vec(reg), vec(v), vec(rm.0)];
-        let mut d = if unary { self.done(Op::Vec(o), Sz::Q, &[args[0], args[2]]) } else { self.done(Op::Vec(o), Sz::Q, &args) };
-        d.l = l;
-        if o == vop::VPTERNLOGD { self.byte_imm(d) } else { Ok(d) }
+        let args: &[_] = match order {
+            Order::RegRm => &[r, m],
+            Order::RmReg => &[m, r],
+            Order::RegVRm => &[r, vv, m],
+            Order::RmVReg => &[m, vv, r],
+            Order::RegRmV => &[r, m, vv],
+        };
+        Ok(self.done(Op::Vec(o), sz, args))
     }
 
     fn vex(&mut self, first: u8) -> Res<Decoded> {
@@ -578,7 +625,7 @@ impl Decoder<'_> {
         let narrow = Vop(op as u32 | (map as u32) << 8 | (tail as u32 & 3) << 10);
         let as_vec = |a: Arg| if let Arg::R(r) = a { Arg::R(Reg::v(r.0)) } else { a };
         if map == 1 && matches!(op, 0x71..=0x73) {
-            let shift = SHIFTS.iter().find(|s| !s.is_evex() && **s as u8 == op & 15 | (reg & 7) << 4);
+            let shift = SHIFTS.iter().find(|s| !s.needs_evex() && **s as u8 == op & 15 | (reg & 7) << 4);
             let (Some(s), Arg::R(_)) = (shift, rm) else { return self.bad("unknown instruction") };
             let n = 16 << l as u8;
             let mut d = self.done(Op::VecShift(*s), Sz::Q, &[(Arg::R(Reg::v(v)), n), (as_vec(rm), n)]);
@@ -598,29 +645,11 @@ impl Decoder<'_> {
             };
             return Ok(self.done(Op::Bls(kind), sz, &[(Arg::R(Reg(v)), sz.bytes() as u8), (rm, sz.bytes() as u8)]));
         }
-        let sized = matches!(narrow, vop::VCVTSI2SS | vop::VCVTSI2SD | vop::VCVTTSS2SI | vop::VCVTTSD2SI | vop::VCVTSS2SI | vop::VCVTSD2SI)
-            || matches!(narrow, vop::ANDN | vop::PDEP | vop::PEXT | vop::MULX | vop::BZHI | vop::BEXTR | vop::SHLX | vop::SARX | vop::SHRX | vop::RORX);
-        let o = Vop(narrow.0 | if wide && !sized { 1 << 12 } else { 0 });
-        let sz = if wide { Sz::Q } else { Sz::D };
+        let o = Vop(narrow.0 | if wide && !sized(narrow) { 1 << 12 } else { 0 });
         let Some((order, widths)) = shape(o, l, matches!(rm, Arg::M(_))) else { return self.bad("unknown instruction") };
-        let integer = |w: i8| if w == G { sz.bytes() as u8 } else { w.unsigned_abs() };
-        let place = |a: Arg, w: i8| (if w < 0 { a } else { as_vec(a) }, integer(w));
-        let r = place(Arg::R(Reg(reg)), widths[0]);
-        let vv = place(Arg::R(Reg(v)), widths[1]);
-        let m = place(rm, widths[2]);
-        if v != 0 && matches!(order, Order::RegRm | Order::RmReg) {
-            return self.bad("unused operand is set");
-        }
-        let args: &[_] = match order {
-            Order::RegRm => &[r, m],
-            Order::RmReg => &[m, r],
-            Order::RegVRm => &[r, vv, m],
-            Order::RmVReg => &[m, vv, r],
-            Order::RegRmV => &[r, m, vv],
-        };
-        let mut d = self.done(Op::Vec(o), sz, args);
+        let mut d = self.arranged(o, order, widths, wide, reg, v, rm)?;
         d.l = l;
-        if map == 3 || matches!(o.0 & 0x3ff, 0x170 | 0x1c2 | 0x1c4 | 0x1c6) {
+        if has_immediate(o) {
             d = self.byte_imm(d)?;
             if let (vop::VBLENDVPS | vop::VBLENDVPD | vop::VPBLENDVB, Arg::I(m)) = (o, d.args[3].0) {
                 d.args[3] = (Arg::R(Reg::v(m as u8 >> 4)), 16 << l as u8);
@@ -633,114 +662,13 @@ impl Decoder<'_> {
 const ALUS: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp];
 const BTS: [Bt; 4] = [Bt::Test, Bt::Set, Bt::Reset, Bt::Flip];
 const SHIFTS: [VShift; 13] = VShift::ALL;
-const EVEX: [Vop; 19] = [
-    vop::VPMULLQ,
-    vop::VPSRAVQ,
-    vop::VPABSQ,
-    vop::VPMINSQ,
-    vop::VPMAXSQ,
-    vop::VPMINUQ,
-    vop::VPMAXUQ,
-    vop::VPSLLVW,
-    vop::VPSRLVW,
-    vop::VPSRAVW,
-    vop::VPROLVD,
-    vop::VPROLVQ,
-    vop::VPRORVD,
-    vop::VPRORVQ,
-    vop::VPOPCNTB,
-    vop::VPOPCNTW,
-    vop::VPOPCNTD,
-    vop::VPOPCNTQ,
-    vop::VPTERNLOGD,
-];
-const G: i8 = i8::MIN;
 
-fn only_128(o: Vop) -> bool {
+fn sized(o: Vop) -> bool {
     use vop::*;
-    matches!(
-        o,
-        VMOVD | VMOVD_ST | VMOVQ_GPR | VMOVQ_GPR_ST | VMOVQ | VMOVQ_ST | VMOVHLPS | VMOVLHPS | VMOVLPD | VMOVHPD | VMOVLPD_ST | VMOVHPD_ST | VINSERTPS | VEXTRACTPS_ST | VPINSRB | VPINSRW | VPINSRD | VPINSRQ
-            | VPEXTRB_ST | VPEXTRW_ST | VPEXTRD_ST | VPEXTRQ_ST | VPHMINPOSUW | ANDN | PDEP | PEXT | MULX | BZHI | BEXTR | SHLX | SARX | SHRX | RORX
-    )
+    matches!(o, VCVTSI2SS | VCVTSI2SD | VCVTTSS2SI | VCVTTSD2SI | VCVTSS2SI | VCVTSD2SI | ANDN | PDEP | PEXT | MULX | BZHI | BEXTR | SHLX | SARX | SHRX | RORX)
 }
-
-fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
-    use Order::*;
-    use vop::*;
-    let f = 16 << l as i8;
-    let x = l == L::X;
-    o.name()?;
-    if !x && only_128(o) {
-        return None;
-    }
-    Some(match o {
-        VMOVUPS | VMOVUPD | VMOVAPS | VMOVAPD | VMOVDQU | VMOVDQA | VSQRTPS | VSQRTPD | VRSQRTPS | VRCPPS | VPABSB | VPABSW | VPABSD | VPTEST | VTESTPS | VTESTPD
-        | VCVTDQ2PS | VCVTTPS2DQ | VCVTPS2DQ | VMOVSHDUP | VMOVSLDUP | VPSHUFD | VPSHUFHW | VPSHUFLW | VPERMILPS | VPERMILPD | VROUNDPS | VROUNDPD | VPERMQ | VPERMPD => {
-            (RegRm, [f, 0, f])
-        }
-        VPHMINPOSUW => (RegRm, [f, 0, f]),
-        VMOVUPS_ST | VMOVUPD_ST | VMOVAPS_ST | VMOVAPD_ST | VMOVDQU_ST | VMOVDQA_ST | VMOVNTPS_ST | VMOVNTDQ_ST => (RmReg, [f, 0, f]),
-        VMOVDDUP => (RegRm, [f, 0, if x && mem { 8 } else { f }]),
-        VMOVSS if mem => (RegRm, [16, 0, 4]),
-        VMOVSD if mem => (RegRm, [16, 0, 8]),
-        VMOVSS => (RegVRm, [16, 16, 16]),
-        VMOVSD => (RegVRm, [16, 16, 16]),
-        VMOVSS_ST if mem => (RmReg, [16, 0, 4]),
-        VMOVSD_ST if mem => (RmReg, [16, 0, 8]),
-        VMOVD => (RegRm, [16, 0, -4]),
-        VMOVD_ST => (RmReg, [16, 0, -4]),
-        VMOVQ_GPR => (RegRm, [16, 0, -8]),
-        VMOVQ_GPR_ST => (RmReg, [16, 0, -8]),
-        VMOVQ => (RegRm, [16, 0, 8]),
-        VMOVQ_ST => (RmReg, [16, 0, 8]),
-        VMOVHLPS | VMOVLHPS if !mem => (RegVRm, [16, 16, 16]),
-        VMOVLPD | VMOVHPD if mem => (RegVRm, [16, 16, 8]),
-        VMOVLPD_ST | VMOVHPD_ST if mem => (RmReg, [16, 0, 8]),
-        VUCOMISS | VCOMISS => (RegRm, [16, 0, 4]),
-        VUCOMISD | VCOMISD => (RegRm, [16, 0, 8]),
-        VCVTSI2SS | VCVTSI2SD => (RegVRm, [16, 16, G]),
-        VCVTTSS2SI | VCVTSS2SI => (RegRm, [G, 0, 4]),
-        VCVTTSD2SI | VCVTSD2SI => (RegRm, [G, 0, 8]),
-        VCVTPS2PD | VCVTDQ2PD | VCVTPH2PS | VPMOVSXBW | VPMOVSXWD | VPMOVSXDQ | VPMOVZXBW | VPMOVZXWD | VPMOVZXDQ => (RegRm, [f, 0, f / 2]),
-        VPMOVSXBD | VPMOVSXWQ | VPMOVZXBD | VPMOVZXWQ => (RegRm, [f, 0, f / 4]),
-        VPMOVSXBQ | VPMOVZXBQ => (RegRm, [f, 0, f / 8]),
-        VCVTPD2PS | VCVTTPD2DQ | VCVTPD2DQ => (RegRm, [16, 0, f]),
-        VCVTPS2PH_ST => (RmReg, [f, 0, f / 2]),
-        VPBROADCASTB => (RegRm, [f, 0, 1]),
-        VPBROADCASTW => (RegRm, [f, 0, 2]),
-        VPBROADCASTD | VBROADCASTSS => (RegRm, [f, 0, 4]),
-        VPBROADCASTQ => (RegRm, [f, 0, 8]),
-        VBROADCASTSD if !x => (RegRm, [f, 0, 8]),
-        VBROADCASTF128 | VBROADCASTI128 if !x && mem => (RegRm, [f, 0, 16]),
-        VINSERTF128 | VINSERTI128 if !x => (RegVRm, [f, f, 16]),
-        VEXTRACTF128_ST | VEXTRACTI128_ST if !x => (RmReg, [f, 0, 16]),
-        VPINSRB => (RegVRm, [16, 16, if mem { -1 } else { -4 }]),
-        VPINSRW => (RegVRm, [16, 16, if mem { -2 } else { -4 }]),
-        VPINSRD => (RegVRm, [16, 16, -4]),
-        VPINSRQ => (RegVRm, [16, 16, -8]),
-        VPEXTRB_ST => (RmReg, [16, 0, if mem { -1 } else { -4 }]),
-        VPEXTRW_ST => (RmReg, [16, 0, if mem { -2 } else { -4 }]),
-        VPEXTRD_ST | VEXTRACTPS_ST => (RmReg, [16, 0, -4]),
-        VPEXTRQ_ST => (RmReg, [16, 0, -8]),
-        VINSERTPS => (RegVRm, [16, 16, 4]),
-        VPMOVMSKB | VMOVMSKPS | VMOVMSKPD => (RegRm, [-4, 0, f]),
-        VPMASKMOVD | VPMASKMOVQ | VMASKMOVPS | VMASKMOVPD if mem => (RegVRm, [f, f, f]),
-        VPMASKMOVD_ST | VPMASKMOVQ_ST | VMASKMOVPS_ST | VMASKMOVPD_ST if mem => (RmVReg, [f, f, f]),
-        VPSLLW | VPSLLD | VPSLLQ | VPSRLW | VPSRLD | VPSRLQ | VPSRAW | VPSRAD => (RegVRm, [f, f, 16]),
-        VPERMD | VPERMPS | VPERM2F128 | VPERM2I128 if !x => (RegVRm, [f, f, f]),
-        VADDSS | VMULSS | VSUBSS | VMINSS | VDIVSS | VMAXSS | VSQRTSS | VCVTSS2SD | VCMPSS | VROUNDSS => (RegVRm, [16, 16, 4]),
-        VADDSD | VMULSD | VSUBSD | VMINSD | VDIVSD | VMAXSD | VSQRTSD | VCVTSD2SS | VCMPSD | VROUNDSD => (RegVRm, [16, 16, 8]),
-        VPGATHERDD | VPGATHERDQ | VPGATHERQD | VPGATHERQQ | VGATHERDPS | VGATHERDPD | VGATHERQPS | VGATHERQPD => return None,
-        ANDN | PDEP | PEXT | MULX => (RegVRm, [G, G, G]),
-        BZHI | BEXTR | SHLX | SARX | SHRX => (RegRmV, [G, G, G]),
-        RORX => (RegRm, [G, 0, G]),
-        VMOVSS_ST | VMOVSD_ST | VMOVHLPS | VMOVLHPS | VMOVLPD | VMOVHPD | VMOVLPD_ST | VMOVHPD_ST | VBROADCASTSD | VBROADCASTF128 | VBROADCASTI128 | VINSERTF128
-        | VINSERTI128 | VEXTRACTF128_ST | VEXTRACTI128_ST | VPMASKMOVD | VPMASKMOVQ | VMASKMOVPS | VMASKMOVPD | VPMASKMOVD_ST | VPMASKMOVQ_ST | VMASKMOVPS_ST | VMASKMOVPD_ST
-        | VPERMD | VPERMPS | VPERM2F128 | VPERM2I128 | BLS => return None,
-        _ if o.0 & 0x309 == 0x209 && matches!(o.0 & 0xff, 0x99..=0xbf) => (RegVRm, [16, 16, if o.0 >> 12 != 0 { 8 } else { 4 }]),
-        _ => (RegVRm, [f, f, f]),
-    })
+fn has_immediate(o: Vop) -> bool {
+    o.0 >> 8 & 3 == 3 || matches!(o.0 & 0x3ff, 0x170 | 0x1c2 | 0x1c4 | 0x1c6)
 }
 
 pub fn decode(code: &[u8], at: u32) -> Result<Decoded, String> {
@@ -763,8 +691,11 @@ pub fn disassemble(code: &[u8]) -> Result<Vec<Decoded>, String> {
 
 fn register(r: Reg, bytes: u8) -> String {
     let n = r.enc() as usize;
+    if r.is_mask() {
+        return format!("k{n}");
+    }
     if r.is_vec() {
-        return format!("{}mm{n}", if bytes == 32 { "y" } else { "x" });
+        return format!("{}mm{n}", ["x", "y", "z"][(bytes / 16).max(1).ilog2() as usize]);
     }
     if n >= 8 {
         return format!("r{n}{}", ["b", "w", "d", ""][bytes.trailing_zeros().min(3) as usize]);
@@ -786,7 +717,8 @@ fn pointer(bytes: u8) -> &'static str {
         4 => "DWORD PTR ",
         8 => "QWORD PTR ",
         16 => "XMMWORD PTR ",
-        _ => "YMMWORD PTR ",
+        32 => "YMMWORD PTR ",
+        _ => "ZMMWORD PTR ",
     }
 }
 
@@ -841,14 +773,53 @@ impl Decoded {
             }
             Op::Vec(o) => {
                 let n = format!("{o:?}").to_lowercase();
-                let n = n.trim_end_matches("_st").trim_end_matches("_gpr");
+                let n = n.trim_end_matches("_st").trim_end_matches("_to_gpr").trim_end_matches("_gpr").trim_end_matches("_k");
+                if self.evex {
+                    return self.evex_name(n);
+                }
                 match (n.strip_prefix("vcmp"), self.args.get(3)) {
-                    (Some(kind), Some((Arg::I(p @ 0..8), _))) => format!("vcmp{}{kind}", ["eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord"][*p as usize]),
+                    (Some(kind), Some((Arg::I(p @ 0..8), _))) => format!("vcmp{}{kind}", PREDICATES[*p as usize]),
                     _ => n.into(),
                 }
             }
             o => format!("{o:?}").to_lowercase(),
         }
+    }
+}
+
+const PREDICATES: [&str; 8] = ["eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord"];
+
+impl Decoded {
+    fn evex_name(&self, n: &str) -> String {
+        let n = match n {
+            "vpand" => "vpandd",
+            "vpandn" => "vpandnd",
+            "vpor" => "vpord",
+            "vpxor" => "vpxord",
+            "vmovdqu" => "vmovdqu32",
+            "vmovdqa" => "vmovdqa32",
+            "vinserti128" => "vinserti32x4",
+            "vinsertf128" => "vinsertf32x4",
+            "vextracti128" => "vextracti32x4",
+            "vextractf128" => "vextractf32x4",
+            "vbroadcasti128" => "vbroadcasti32x4",
+            "vbroadcastf128" => "vbroadcastf32x4",
+            "vpermqv" => "vpermq",
+            n => n,
+        };
+        if let Some(kind) = n.strip_prefix("vround") {
+            return format!("vrndscale{kind}");
+        }
+        let imm = self.args().last().and_then(|a| if let (Arg::I(v), _) = a { Some(*v as usize) } else { None });
+        match (n.strip_prefix("vpcmp"), n.strip_prefix("vcmp"), imm) {
+            (Some(kind), _, Some(p @ (0 | 1 | 2 | 4 | 5 | 6))) => format!("vpcmp{}{kind}", PREDICATES[p]),
+            (_, Some(kind), Some(p @ 0..8)) => format!("vcmp{}{kind}", PREDICATES[p]),
+            _ => n.into(),
+        }
+    }
+    fn hides_immediate(&self, name: &str) -> bool {
+        let raw = matches!(self.op, Op::Vec(o) if o.name().is_some_and(|n| name.to_uppercase() == n.trim_end_matches("_K")));
+        name.starts_with("vcmp") || name.starts_with("vpclmul") && name != "vpclmulqdq" || name.starts_with("vpcmp") && !raw && self.evex
     }
 }
 
@@ -863,17 +834,21 @@ impl fmt::Display for Decoded {
             Op::RepStos => return write!(f, " {p}es:[rdi],{a}"),
             _ => {}
         }
-        let count = if name.starts_with("vcmp") || name.starts_with("vpclmul") && name != "vpclmulqdq" { 3 } else { self.count as usize };
+        let count = if self.hides_immediate(&name) { 3 } else { self.count as usize };
         for (i, (a, n)) in self.args[..count].iter().enumerate() {
             f.write_str(if i == 0 { " " } else { "," })?;
             match a {
                 Arg::R(r) => f.write_str(&register(*r, *n))?,
                 Arg::M(m) if self.op == Op::Cmpxchg16b => write!(f, "OWORD PTR {m}")?,
+                Arg::M(m) if self.how.broadcast => write!(f, "{}{m}", pointer(*n).replace("PTR", "BCST"))?,
                 Arg::M(m) => write!(f, "{}{m}", pointer(*n))?,
                 Arg::I(v) if *n == 0 => write!(f, "{v}")?,
                 Arg::I(v) if *n < 8 => write!(f, "{:#x}", *v as u64 & ((1 << (8 * n)) - 1))?,
                 Arg::I(v) => write!(f, "{v:#x}")?,
                 Arg::Code(t) => write!(f, "{t:#x}")?,
+            }
+            if i == 0 && self.how.k != 0 {
+                write!(f, "{{k{}}}{}", self.how.k, if self.how.zero { "{z}" } else { "" })?;
             }
         }
         Ok(())

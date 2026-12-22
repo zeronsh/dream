@@ -1,7 +1,7 @@
 use super::address::load_form;
 use super::compare::{Cnd, masked};
 use super::{*, MInst};
-use crate::isel::{Am, alu_size, near, parts_of};
+use crate::isel::{Am, alu_size, near};
 use crate::magic;
 use crate::mir::*;
 use dream_a64::op::*;
@@ -80,7 +80,7 @@ impl Isel<'_, A64> {
             Call(callee, args) => self.call_inst(i, callee, args),
             Syscall(l) => self.syscall(r, l),
             BlackBox(a) => {
-                for k in 0..parts_of(self.ty(a)) {
+                for k in 0..self.parts_of(self.ty(a)) {
                     let d = self.part(r, k);
                     let s = self.part(a, k);
                     self.push(MInst { flags: MInst::EFFECT, ..MInst::new(Op::BlackBox, 8) }, &[Opnd::reg(d)], &[Opnd::reg(s)]);

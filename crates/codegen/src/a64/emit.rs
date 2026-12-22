@@ -494,6 +494,7 @@ impl Emitter<'_> {
                     ConstLoad::Full => bytes as usize,
                     ConstLoad::Scalar32 => 4,
                     ConstLoad::Scalar64 => 8,
+                    ConstLoad::Mask => unreachable!("no mask registers"),
                 };
                 let f = self.f;
                 self.constant(d, &f.rodata.bytes[off as usize..][..n]);
@@ -506,6 +507,7 @@ impl Emitter<'_> {
                 }
             }
             Remat::Func(g) => self.asm.address(d, Sym::Func(g), 0),
+            Remat::Lanes(_) => unreachable!("no mask registers"),
             Remat::Slot(s, o) => {
                 let at = self.frame.slots[s as usize].unwrap() as i64 + o as i64;
                 self.add_far(d, Reg::SP, at);

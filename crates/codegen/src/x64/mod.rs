@@ -6,9 +6,11 @@ mod scalar;
 mod shuffle;
 pub mod timing;
 pub mod vector;
+pub mod wide;
 
 use crate::frame::Frame;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
+use crate::mir::CLASSES;
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Function, Inst, Param, Type};
 use dream_x64::abi::{self, Reg as R};
@@ -16,6 +18,8 @@ use dream_x64::asm::{Asm, Vop, vop};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::thread::LocalKey;
+
+pub const MASK_TEMP: R = R::k(0);
 
 pub type MInst = crate::mir::MInst<X64>;
 
@@ -149,28 +153,37 @@ impl Machine for X64 {
     type Vop = Vop;
     type Asm = Asm;
     type Notes = ();
-    const REGS: usize = 32;
+    const REGS: usize = R::COUNT;
     const GPRS: RegSet = RegSet(0xffff);
-    const VECS: RegSet = RegSet(0xffff_0000);
+    const VECS: RegSet = RegSet(abi::RegSet::VECTORS.bits());
+    const HIGH_VECS: RegSet = RegSet(abi::RegSet::HIGH_VECTORS.bits());
+    const MASK_REGS: RegSet = RegSet(abi::RegSet::MASKS.bits());
+    const MASK_TEMP: RegSet = RegSet::of(regs([MASK_TEMP]));
     const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.bits());
     const CALLEE_SAVED: RegSet = RegSet(abi::CALLEE_SAVED.bits());
     const HALF_SAVED: RegSet = RegSet(0);
     const CALLEE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R14, R::R12, R::R13, R::R15]);
     const SAVE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R12, R::R13, R::R14, R::R15]);
-    const ORDER: &'static [u8] = &[0, 1, 2, 6, 7, 8, 9, 10, 11, 3, 5, 14, 12, 13, 15, 4, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+    const ORDER: &'static [u8] = &[0, 1, 2, 6, 7, 8, 9, 10, 11, 3, 5, 14, 12, 13, 15, 4, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55];
     const CTX: Reg = Reg(abi::CTX.0);
     const STACK: Reg = Reg(R::RSP.0);
     const COPY_TEMP: Reg = Reg(R::v(15).0);
     const TAIL_TARGET: Reg = Reg(R::RAX.0);
-    const PRESSURE: [u32; 2] = [14, 16];
+    const PRESSURE: [u32; CLASSES] = [14, 16, 7];
     const RETURN_ADDRESS: u32 = 8;
     const EXCHANGES_VECTORS: bool = false;
     const MASKS: bool = true;
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
         expand::expand(f, cpu)
     }
-    fn needs_expansion(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
-        expand::needed(f, cpu, cold, op)
+    fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool {
+        expand::needed(f, cpu, wide, cold, op)
+    }
+    fn wide(f: &Function, cpu: &Cpu) -> bool {
+        f.has_wide_or_masked() && wide::has_masks(cpu)
+    }
+    fn reaches_high_registers(i: &MInst) -> bool {
+        timing::reaches_high_registers(i)
     }
     fn share(_: &mut crate::mir::MFunc<X64>) {}
     fn worth_keeping(_: crate::mir::Remat) -> bool {

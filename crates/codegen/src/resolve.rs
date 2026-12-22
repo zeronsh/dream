@@ -403,8 +403,9 @@ impl<M: Machine> Resolver<'_, M> {
                 ok
             };
             let free = self.p.avail.inter(M::VECS).0 & !busy;
-            if all_regs && (s.class == Class::Gpr || free == 0) {
-                self.out.steps.push(Step { swap: true, bytes: 32, ..s });
+            if all_regs && (s.class != Class::Vec || free == 0) {
+                let bytes = m.iter().map(|s| s.bytes).max().unwrap().max(32);
+                self.out.steps.push(Step { swap: true, bytes, ..s });
                 m.remove(0);
                 for x in &mut m {
                     if x.src == s.dst {
@@ -422,10 +423,13 @@ impl<M: Machine> Resolver<'_, M> {
                 self.out.used.add(r);
                 Loc::Reg(r)
             } else {
+                let size = slot_bytes(reader.bytes).max(32);
                 let t = *self.temp.get_or_insert_with(|| {
-                    self.out.slots.push(32);
+                    self.out.slots.push(size);
                     self.out.slots.len() as u32 - 1
                 });
+                let slot = &mut self.out.slots[t as usize];
+                *slot = (*slot).max(size);
                 Loc::Spill(t)
             };
             self.out.steps.push(Step { swap: false, dst: temp, src: s.dst, class: reader.class, bytes: reader.bytes });

@@ -92,7 +92,7 @@ fn r(sz: Sz, r: Reg) -> String {
     }
 }
 fn v(l: L, x: Reg) -> String {
-    format!("{}{}", if l == L::Y { "ymm" } else { "xmm" }, x.enc())
+    format!("{}{}", ["xmm", "ymm", "zmm"][l as usize], x.enc())
 }
 fn size(bytes: u32) -> &'static str {
     match bytes {
@@ -102,7 +102,8 @@ fn size(bytes: u32) -> &'static str {
         4 => "DWORD PTR ",
         8 => "QWORD PTR ",
         16 => "XMMWORD PTR ",
-        _ => "YMMWORD PTR ",
+        32 => "YMMWORD PTR ",
+        _ => "ZMMWORD PTR ",
     }
 }
 fn hex(i: i64, sz: Sz) -> String {
@@ -451,7 +452,7 @@ fn vector_three_operand() {
             }
         }
     }
-    for (n, o) in ops!(VPMULLQ VPSRAVQ VPMINSQ VPMAXSQ VPMINUQ VPMAXUQ VPSLLVW VPSRLVW VPSRAVW VPROLVD VPROLVQ VPRORVD VPRORVQ) {
+    for (n, o) in ops!(VPANDQ VPANDNQ VPORQ VPXORQ VPMULLQ VPSRAVQ VPMINSQ VPMAXSQ VPMINUQ VPMAXUQ VPSLLVW VPSRLVW VPSRAVW VPROLVD VPROLVQ VPRORVD VPRORVQ) {
         for l in LS {
             for (a, b, c) in vecs() {
                 t.t(format!("{n} {},{},{}", v(l, a), v(l, b), v(l, c)), |x| x.v3(o, l, a, b, c));
@@ -688,6 +689,221 @@ fn decode_branch(b: &[u8], at: usize) -> (usize, i64) {
         0x0f => (6, at as i64 + 6 + i32_at(at + 2)),
         x => panic!("not a branch: {x:#x} at {at}"),
     }
+}
+
+const ALL_LS: [L; 3] = [L::X, L::Y, L::Z];
+
+fn high_vecs() -> impl Iterator<Item = (Reg, Reg, Reg)> {
+    [(0, 1, 16), (7, 24, 9), (31, 0, 7), (17, 30, 8), (23, 23, 28), (3, 15, 31)].into_iter().map(|(a, b, c)| (Reg::v(a), Reg::v(b), Reg::v(c)))
+}
+fn near_mems(n: i32) -> Vec<(Mem, String)> {
+    let mut out = vec![];
+    for (b, x) in [(Reg::RAX, Reg::R9), (Reg::RBP, Reg::RCX), (Reg::RSP, Reg::RBP), (Reg::R12, Reg::R13), (Reg::R13, Reg::RAX)] {
+        for d in [0, 1, n, -n, 127 * n, 128 * n, -128 * n, -129 * n, 64, 8] {
+            let ds = if d == 0 && b.0 & 7 != 5 { String::new() } else { disp(d) };
+            out.push((Mem::base(b, d), format!("[{}{ds}]", r(Sz::Q, b))));
+            out.push((Mem::base_index(b, x, 4, d), format!("[{}+{}*4{ds}]", r(Sz::Q, b), r(Sz::Q, x))));
+        }
+    }
+    out.push((Mem::index(Reg::R9, 8, 0x40), "[r9*8+0x40]".into()));
+    out.push((Mem::abs(0x1234), "ds:0x1234".into()));
+    out.push((Mem::rodata(0), "[rip+0x0]".into()));
+    out
+}
+
+#[test]
+fn vectors_of_64_bytes_and_high_registers() {
+    let mut t = T::new();
+    let same = ops!(VADDPS VMULPD VSUBPS VMINPD VDIVPS VMAXPD VANDPS VANDNPD VORPS VXORPS VXORPD VPADDB VPADDW VPADDD VPADDQ VPSUBB VPSUBW VPSUBD VPSUBQ VPADDSB VPADDSW VPADDUSB VPADDUSW VPSUBSB
+        VPSUBSW VPSUBUSB VPSUBUSW VPMULLW VPMULLD VPMULLQ VPMULHW VPMULHUW VPMULUDQ VPMULDQ VPMADDWD VPMADDUBSW VPSADBW VPMINUB VPMINSW VPMAXUB VPMAXSW VPMINSB VPMINSD VPMINUW VPMINUD VPMAXSB
+        VPMAXSD VPMAXUW VPMAXUD VPMINSQ VPMAXUQ VPSLLVD VPSLLVQ VPSRLVD VPSRLVQ VPSRAVD VPSRAVQ VPSLLVW VPSRLVW VPSRAVW VPROLVD VPRORVQ VPSHUFB VUNPCKLPD VPUNPCKLBW VPUNPCKLWD VPUNPCKLDQ
+        VPUNPCKLQDQ VPUNPCKHBW VPUNPCKHWD VPUNPCKHDQ VPUNPCKHQDQ VPACKSSWB VPACKSSDW VPACKUSWB VPACKUSDW VFMADD132PS VFMADD213PD VFMADD231PS VFNMADD231PD VFMSUB213PS VFNMSUB132PD VPBLENDMB VPBLENDMW
+        VPBLENDMD VPBLENDMQ VPERMB VPERMW VPERMT2B VPERMT2W VPERMT2D VPERMT2Q);
+    let renamed = [("vpandd", vop::VPAND), ("vpandnd", vop::VPANDN), ("vpord", vop::VPOR), ("vpxord", vop::VPXOR)];
+    for (n, o) in same.into_iter().chain(renamed.map(|(n, o)| (n.to_string(), o))) {
+        for l in ALL_LS {
+            for (a, b, c) in high_vecs() {
+                t.t(format!("{n} {},{},{}", v(l, a), v(l, b), v(l, c)), |x| x.v3(o, l, a, b, c));
+            }
+            let (a, b) = (Reg::v(17), Reg::v(9));
+            for (m, s) in near_mems(16 << l as i32).iter().step_by(7) {
+                t.t(format!("{n} {},{},{}{s}", v(l, a), v(l, b), size(16 << l as u32)), |x| x.v3(o, l, a, b, *m));
+            }
+        }
+    }
+    for l in ALL_LS {
+        let whole = 16 << l as i32;
+        for (m, s) in near_mems(whole) {
+            t.t(format!("vpaddd {},{},{}{s}", v(l, Reg::v(18)), v(l, Reg::v(1)), size(whole as u32)), |x| x.v3(vop::VPADDD, l, Reg::v(18), Reg::v(1), m));
+            t.t(format!("vmovups {}{s},{}", size(whole as u32), v(l, Reg::v(30))), |x| x.v_st(vop::VMOVUPS_ST, l, m, Reg::v(30)));
+            t.t(format!("vmovups {},{}{s}", v(l, Reg::v(30)), size(whole as u32)), |x| x.v2(vop::VMOVUPS, l, Reg::v(30), m));
+        }
+        for (m, s) in near_mems(4) {
+            let how = Masking { k: 3, zero: true, broadcast: true };
+            let to = Reg::v(18);
+            t.t(format!("vpaddd {}{{k3}}{{z}},{},DWORD BCST {s}", v(l, to), v(l, Reg::v(1))), |x| x.v_masked(vop::VPADDD, l, Rm::R(to), Some(Reg::v(1)), Rm::M(m), None, how));
+        }
+        for (m, s) in near_mems(8) {
+            let how = Masking { k: 0, zero: false, broadcast: true };
+            let to = Reg::v(18);
+            t.t(format!("vmulpd {},{},QWORD BCST {s}", v(l, to), v(l, Reg::v(1))), |x| x.v_masked(vop::VMULPD, l, Rm::R(to), Some(Reg::v(1)), Rm::M(m), None, how));
+            t.t(format!("vpbroadcastq {},QWORD PTR {s}", v(l, to)), |x| x.v2(vop::VPBROADCASTQ, l, to, m));
+        }
+        for (a, b, _) in high_vecs() {
+            for (n, o) in ops!(VPABSB VPABSW VPABSD VPABSQ VSQRTPS VSQRTPD VCVTDQ2PS VCVTTPS2DQ VPOPCNTB VPOPCNTW VPOPCNTD VPOPCNTQ VPLZCNTD VPLZCNTQ VMOVDQU8 VMOVDQU16 VMOVDQU32 VMOVDQU64 VMOVSHDUP VCVTUDQ2PS VCVTQQ2PD VCVTUQQ2PD) {
+                t.t(format!("{n} {},{}", v(l, a), v(l, b)), |x| x.v2(o, l, a, b));
+            }
+            for (n, o) in [("vrndscaleps", vop::VROUNDPS), ("vrndscalepd", vop::VROUNDPD), ("vpshufd", vop::VPSHUFD), ("vpermilps", vop::VPERMILPS), ("vpermilpd", vop::VPERMILPD)] {
+                let n = if l == L::Z || a.is_high() || b.is_high() { n.to_string() } else { n.replace("rndscale", "round") };
+                t.t(format!("{n} {},{},0x9", v(l, a), v(l, b)), |x| x.v2i(o, l, a, b, 9));
+            }
+            for (n, o, k) in [("vpmovzxbw", vop::VPMOVZXBW, 2), ("vpmovsxbd", vop::VPMOVSXBD, 4), ("vpmovzxbq", vop::VPMOVZXBQ, 8), ("vpmovsxdq", vop::VPMOVSXDQ, 2), ("vcvtps2pd", vop::VCVTPS2PD, 2), ("vcvtudq2pd", vop::VCVTUDQ2PD, 2)] {
+                let half = [L::X, L::Y, L::Z][((16 << l as usize) / k / 16usize).max(1).ilog2() as usize];
+                t.t(format!("{n} {},{}", v(l, a), v(half, b)), |x| x.v2(o, l, a, b));
+                for (m, s) in near_mems(whole / k as i32).iter().step_by(9) {
+                    t.t(format!("{n} {},{}{s}", v(l, a), size(whole as u32 / k as u32)), |x| x.v2(o, l, a, *m));
+                }
+            }
+            for (n, o, k) in [("vpmovwb", vop::VPMOVWB_ST, 2), ("vpmovdb", vop::VPMOVDB_ST, 4), ("vpmovqb", vop::VPMOVQB_ST, 8), ("vpmovdw", vop::VPMOVDW_ST, 2), ("vpmovqw", vop::VPMOVQW_ST, 4), ("vpmovqd", vop::VPMOVQD_ST, 2)] {
+                let half = [L::X, L::Y, L::Z][((16 << l as usize) / k / 16usize).max(1).ilog2() as usize];
+                t.t(format!("{n} {},{}", v(half, a), v(l, b)), |x| x.v_st(o, l, a, b));
+                for (m, s) in near_mems(whole / k as i32).iter().step_by(9) {
+                    t.t(format!("{n} {}{s},{}", size(whole as u32 / k as u32), v(l, b)), |x| x.v_st(o, l, *m, b));
+                }
+            }
+            for (n, s) in [("vpsrlw", VShift::Wrl), ("vpsraw", VShift::Wra), ("vpsllw", VShift::Wll), ("vpsrld", VShift::Drl), ("vpsrad", VShift::Dra), ("vpslld", VShift::Dll), ("vpsrlq", VShift::Qrl), ("vpsllq", VShift::Qll), ("vpsrldq", VShift::BytesRight), ("vprold", VShift::RotateD), ("vprolq", VShift::RotateQ), ("vpsraq", VShift::Qra)] {
+                t.t(format!("{n} {},{},0x5", v(l, a), v(l, b)), |x| x.v_shift(s, l, a, b, 5));
+            }
+            for (n, o, g) in [("vpbroadcastb", vop::VPBROADCASTB_GPR, "ecx"), ("vpbroadcastw", vop::VPBROADCASTW_GPR, "ecx"), ("vpbroadcastd", vop::VPBROADCASTD_GPR, "ecx"), ("vpbroadcastq", vop::VPBROADCASTQ_GPR, "rcx")] {
+                t.t(format!("{n} {},{g}", v(l, a)), |x| x.v2(o, l, a, Reg::RCX));
+            }
+            for (n, o) in ops!(VPBROADCASTB VPBROADCASTW VPBROADCASTD VPBROADCASTQ VBROADCASTSS) {
+                t.t(format!("{n} {},{}", v(l, a), v(L::X, b)), |x| x.v2(o, l, a, b));
+            }
+        }
+        for (a, b, c) in high_vecs() {
+            for (n, o) in ops!(VPTERNLOGD VPTERNLOGQ VPALIGNR VALIGND VALIGNQ VSHUFPS VSHUFPD) {
+                t.t(format!("{n} {},{},{},0x3", v(l, a), v(l, b), v(l, c)), |x| x.v3i(o, l, a, b, c, 3));
+            }
+            if l != L::X {
+                for (n, o) in ops!(VSHUFI32X4 VSHUFI64X2) {
+                    t.t(format!("{n} {},{},{},0x3", v(l, a), v(l, b), v(l, c)), |x| x.v3i(o, l, a, b, c, 3));
+                }
+                for (n, o) in [("vpermd", vop::VPERMD), ("vpermps", vop::VPERMPS), ("vpermq", vop::VPERMQV)] {
+                    t.t(format!("{n} {},{},{}", v(l, a), v(l, b), v(l, c)), |x| x.v3(o, l, a, b, c));
+                }
+                t.t(format!("vpermq {},{},0x1b", v(l, a), v(l, b)), |x| x.v2i(vop::VPERMQ, l, a, b, 0x1b));
+                t.t(format!("vinserti32x4 {},{},{},0x1", v(l, a), v(l, b), v(L::X, c)), |x| x.v3i(vop::VINSERTI128, l, a, b, c, 1));
+                let n = if l == L::Z || a.is_high() || b.is_high() { "vextracti32x4" } else { "vextracti128" };
+                t.t(format!("{n} {},{},0x1", v(L::X, a), v(l, b)), |x| x.v_st_imm(vop::VEXTRACTI128_ST, l, a, b, 1));
+                t.t(format!("vbroadcastsd {},{}", v(l, a), v(L::X, b)), |x| x.v2(vop::VBROADCASTSD, l, a, b));
+            }
+            if l == L::Z {
+                t.t(format!("vinserti64x4 {},{},{},0x1", v(l, a), v(l, b), v(L::Y, c)), |x| x.v3i(vop::VINSERTI64X4, l, a, b, c, 1));
+                t.t(format!("vextracti64x4 {},{},0x1", v(L::Y, a), v(l, b)), |x| x.v_st_imm(vop::VEXTRACTI64X4_ST, l, a, b, 1));
+                t.t(format!("vcvtpd2ps {},{}", v(L::Y, a), v(l, b)), |x| x.v2(vop::VCVTPD2PS, l, a, b));
+                t.t(format!("vcvttpd2dq {},{}", v(L::Y, a), v(l, b)), |x| x.v2(vop::VCVTTPD2DQ, l, a, b));
+            }
+        }
+    }
+    let (a, b, c) = (Reg::v(16), Reg::v(3), Reg::v(29));
+    for (n, o) in ops!(VADDSS VMULSD VSUBSS VDIVSD VMINSS VMAXSD VSQRTSS VSQRTSD VCVTSS2SD VCVTSD2SS VFMADD213SD VFNMADD231SS VMOVSS VMOVSD) {
+        t.t(format!("{n} xmm16,xmm3,xmm29"), |x| x.v3(o, L::X, a, b, c));
+    }
+    t.t("vrndscalesd xmm16,xmm3,xmm29,0x9", |x| x.v3i(vop::VROUNDSD, L::X, a, b, c, 9));
+    for q in [false, true] {
+        let g = if q { "rdx" } else { "edx" };
+        t.t(format!("vcvtsi2sd xmm16,xmm3,{g}"), |x| x.v3(vop::VCVTSI2SD.wide_if(q), L::X, a, b, Reg::RDX));
+        t.t(format!("vcvttss2si {g},xmm29"), |x| x.v2(vop::VCVTTSS2SI.wide_if(q), L::X, Reg::RDX, c));
+    }
+    t.t("vmovd xmm16,edx", |x| x.v2(vop::VMOVD, L::X, a, Reg::RDX));
+    t.t("vmovd edx,xmm16", |x| x.v_st(vop::VMOVD_ST, L::X, Reg::RDX, a));
+    t.t("vmovq xmm16,rdx", |x| x.v2(vop::VMOVQ_GPR, L::X, a, Reg::RDX));
+    t.t("vmovq rdx,xmm16", |x| x.v_st(vop::VMOVQ_GPR_ST, L::X, Reg::RDX, a));
+    t.t("vpinsrb xmm16,xmm3,edx,0x3", |x| x.v3i(vop::VPINSRB, L::X, a, b, Reg::RDX, 3));
+    t.t("vpinsrq xmm16,xmm3,rdx,0x1", |x| x.v3i(vop::VPINSRQ, L::X, a, b, Reg::RDX, 1));
+    t.t("vpextrw edx,xmm16,0x3", |x| x.v_st_imm(vop::VPEXTRW_ST, L::X, Reg::RDX, a, 3));
+    t.t("vinsertps xmm16,xmm3,xmm29,0x10", |x| x.v3i(vop::VINSERTPS, L::X, a, b, c, 16));
+    t.t("vmovss xmm16,DWORD PTR [rax+0x40]", |x| x.v2(vop::VMOVSS, L::X, a, Mem::base(Reg::RAX, 64)));
+    t.t("vmovsd QWORD PTR [rax+0x41],xmm16", |x| x.v_st(vop::VMOVSD_ST, L::X, Mem::base(Reg::RAX, 65), a));
+    t.t("vucomiss xmm16,xmm3", |x| x.v2(vop::VUCOMISS, L::X, a, b));
+    t.t("vucomisd xmm16,QWORD PTR [rax+0x8]", |x| x.v2(vop::VUCOMISD, L::X, a, Mem::base(Reg::RAX, 8)));
+    t.check("wide");
+}
+
+#[test]
+fn masks() {
+    let mut t = T::new();
+    let ks = [(1u8, 2u8, 7u8), (7, 7, 0), (3, 0, 5)].map(|(a, b, c)| (Reg::k(a), Reg::k(b), Reg::k(c)));
+    for (a, b, c) in ks {
+        let (x, y, z) = (a.enc(), b.enc(), c.enc());
+        for (n, o) in ops!(KANDB KANDW KANDD KANDQ KANDNB KANDNW KANDND KANDNQ KORB KORW KORD KORQ KXNORB KXNORW KXNORD KXNORQ KXORB KXORW KXORD KXORQ KUNPCKBW KUNPCKWD KUNPCKDQ) {
+            t.t(format!("{n} k{x},k{y},k{z}"), |s| s.v3(o, L::Y, a, b, c));
+        }
+        for (n, o) in ops!(KNOTB KNOTW KNOTD KNOTQ KMOVB KMOVW KMOVD KMOVQ KORTESTB KORTESTW KORTESTD KORTESTQ) {
+            t.t(format!("{n} k{x},k{y}"), |s| s.v2(o, L::X, a, b));
+        }
+        for (n, o) in ops!(KSHIFTRB KSHIFTRW KSHIFTRD KSHIFTRQ KSHIFTLB KSHIFTLW KSHIFTLD KSHIFTLQ) {
+            t.t(format!("{n} k{x},k{y},0x9"), |s| s.v2i(o, L::X, a, b, 9));
+        }
+        for g in regs() {
+            for (n, to, from, sz) in [
+                ("kmovb", vop::KMOVB_GPR, vop::KMOVB_TO_GPR, Sz::D),
+                ("kmovw", vop::KMOVW_GPR, vop::KMOVW_TO_GPR, Sz::D),
+                ("kmovd", vop::KMOVD_GPR, vop::KMOVD_TO_GPR, Sz::D),
+                ("kmovq", vop::KMOVQ_GPR, vop::KMOVQ_TO_GPR, Sz::Q),
+            ] {
+                t.t(format!("{n} k{x},{}", r(sz, g)), |s| s.v2(to, L::X, a, g));
+                t.t(format!("{n} {},k{x}", r(sz, g)), |s| s.v2(from, L::X, g, a));
+            }
+        }
+        for (m, text) in some_mems() {
+            for (n, to, from, bytes) in [("kmovb", vop::KMOVB, vop::KMOVB_ST, 1), ("kmovw", vop::KMOVW, vop::KMOVW_ST, 2), ("kmovd", vop::KMOVD, vop::KMOVD_ST, 4), ("kmovq", vop::KMOVQ, vop::KMOVQ_ST, 8)] {
+                t.t(format!("{n} k{x},{}{text}", size(bytes)), |s| s.v2(to, L::X, a, m));
+                t.t(format!("{n} {}{text},k{x}", size(bytes)), |s| s.v_st(from, L::X, m, a));
+            }
+        }
+    }
+    let kind = ["b", "w", "d", "q"];
+    let signed = [vop::VPCMPB_K, vop::VPCMPW_K, vop::VPCMPD_K, vop::VPCMPQ_K];
+    let unsigned = [vop::VPCMPUB_K, vop::VPCMPUW_K, vop::VPCMPUD_K, vop::VPCMPUQ_K];
+    for l in ALL_LS {
+        let whole = 16 << l as i32;
+        for (a, b, _) in high_vecs() {
+            for e in 0..4 {
+                for (p, i) in [("eq", 0), ("lt", 1), ("le", 2), ("neq", 4), ("nlt", 5), ("nle", 6)] {
+                    t.t(format!("vpcmp{p}{} k5,{},{}", kind[e], v(l, a), v(l, b)), |x| x.v3i(signed[e], l, Reg::k(5), a, b, i));
+                    t.t(format!("vpcmp{p}u{} k5,{},{}", kind[e], v(l, a), v(l, b)), |x| x.v3i(unsigned[e], l, Reg::k(5), a, b, i));
+                }
+                let (to, from) = ([vop::VPMOVM2B, vop::VPMOVM2W, vop::VPMOVM2D, vop::VPMOVM2Q][e], [vop::VPMOVB2M, vop::VPMOVW2M, vop::VPMOVD2M, vop::VPMOVQ2M][e]);
+                t.t(format!("vpmovm2{} {},k5", kind[e], v(l, a)), |x| x.v2(to, l, a, Reg::k(5)));
+                t.t(format!("vpmov{}2m k5,{}", kind[e], v(l, a)), |x| x.v2(from, l, Reg::k(5), a));
+            }
+            for (n, o) in ops!(VPTESTMB VPTESTMW VPTESTMD VPTESTMQ VPTESTNMB VPTESTNMW VPTESTNMD VPTESTNMQ) {
+                t.t(format!("{n} k5,{},{}", v(l, a), v(l, b)), |x| x.v3(o, l, Reg::k(5), a, b));
+            }
+            for (p, i) in [("eq", 0), ("lt", 1), ("neq", 4), ("ord", 7)] {
+                t.t(format!("vcmp{p}ps k5{{k2}},{},{}", v(l, a), v(l, b)), |x| {
+                    x.v_masked(vop::VCMPPS_K, l, Rm::R(Reg::k(5)), Some(a), Rm::R(b), Some(i), Masking { k: 2, ..Masking::NONE })
+                });
+                t.t(format!("vcmp{p}pd k5,{},{}", v(l, a), v(l, b)), |x| x.v3i(vop::VCMPPD_K, l, Reg::k(5), a, b, i));
+            }
+        }
+        for (m, s) in near_mems(whole) {
+            let p = size(whole as u32);
+            for (e, (load, store)) in [(vop::VMOVDQU8, vop::VMOVDQU8_ST), (vop::VMOVDQU16, vop::VMOVDQU16_ST), (vop::VMOVDQU32, vop::VMOVDQU32_ST), (vop::VMOVDQU64, vop::VMOVDQU64_ST)].into_iter().enumerate() {
+                let bits = 8 << e;
+                let a = Reg::v(19);
+                t.t(format!("vmovdqu{bits} {}{{k7}}{{z}},{p}{s}", v(l, a)), |x| x.v_masked(load, l, Rm::R(a), None, Rm::M(m), None, Masking { k: 7, zero: true, broadcast: false }));
+                t.t(format!("vmovdqu{bits} {p}{s}{{k1}},{}", v(l, a)), |x| x.v_masked(store, l, Rm::M(m), None, Rm::R(a), None, Masking { k: 1, ..Masking::NONE }));
+            }
+            t.t(format!("vpcmpltd k5,{},{p}{s}", v(l, Reg::v(4))), |x| x.v3i(vop::VPCMPD_K, l, Reg::k(5), Reg::v(4), m, 1));
+        }
+        for (a, b, c) in high_vecs() {
+            t.t(format!("vaddps {}{{k6}},{},{}", v(l, a), v(l, b), v(l, c)), |x| x.v_masked(vop::VADDPS, l, Rm::R(a), Some(b), Rm::R(c), None, Masking { k: 6, ..Masking::NONE }));
+        }
+    }
+    t.check("masks");
 }
 
 #[test]

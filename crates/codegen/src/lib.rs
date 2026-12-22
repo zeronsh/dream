@@ -91,8 +91,9 @@ fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> Selected<M>
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
+    let wide = M::wide(f, cx.cpu);
     let expanded = M::expand(f, cx.cpu);
-    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), cx);
+    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), wide, cx);
     M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);
@@ -131,9 +132,10 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     let first = (wanted, cx.withheld_registers);
     let mut attempts = vec![first];
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
+    let high = f.wide && f.insts.iter().all(M::reaches_high_registers);
     for (saved, shrink) in attempts {
-        let avail = spill::available::<M>(saved, f.ctx.is_some());
-        let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink]) else { continue };
+        let avail = spill::available::<M>(saved, f.ctx.is_some(), high);
+        let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)]) else { continue };
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;
         }

@@ -1,13 +1,14 @@
-use super::{MInst, Op, X64};
+use super::{MASK_TEMP, MInst, Op, X64};
 use crate::emit::{Assembler, Emit};
-use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat, cc};
+use crate::mir::{Class, Con, ConstLoad, MSym, Machine, NO_OPND, Remat, cc};
 use crate::resolve::{Loc, Step, Tie, tie};
 use crate::x64::timing::{USED, feature};
+use crate::x64::wide::has_masks;
 use dream_base::Span;
 use dream_cpu::Feature;
 use dream_ir::{GlobalId, Sym, TrapCode};
 use dream_x64::abi::Reg;
-use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Mem, Rm, Shift, Sz, Un1, Vop, vop};
+use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Masking, Mem, Rm, Shift, Sz, Un1, Vop, vop};
 use dream_x64::obj::{Code, RelocTarget};
 
 const ALU: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp];
@@ -26,7 +27,13 @@ fn size(i: &MInst) -> Sz {
     Sz::of_bytes(i.size as u32)
 }
 fn vlen(bytes: u8) -> L {
-    if bytes > 16 { L::Y } else { L::X }
+    if bytes > 32 {
+        L::Z
+    } else if bytes > 16 {
+        L::Y
+    } else {
+        L::X
+    }
 }
 
 type Emitter<'a> = crate::emit::Emitter<'a, X64>;
@@ -90,24 +97,25 @@ impl Emit<X64> for Emitter<'_> {
             if s.swap {
                 let (Loc::Reg(a), Loc::Reg(b)) = (s.dst, s.src) else { unreachable!() };
                 let (a, b) = (Reg(a.0), Reg(b.0));
-                if s.class == Class::Gpr {
-                    self.asm.xchg(Sz::Q, a, b);
-                } else {
-                    self.asm.v3(vop::VXORPS, L::Y, a, a, b);
-                    self.asm.v3(vop::VXORPS, L::Y, b, b, a);
-                    self.asm.v3(vop::VXORPS, L::Y, a, a, b);
+                match s.class {
+                    Class::Gpr => self.asm.xchg(Sz::Q, a, b),
+                    Class::Vec => {
+                        for (x, y) in [(a, b), (b, a), (a, b)] {
+                            self.asm.v3(vop::VXORPS, vlen(s.bytes), x, x, y);
+                        }
+                    }
+                    Class::Mask => {
+                        for (d, s) in [(MASK_TEMP, a), (a, b), (b, MASK_TEMP)] {
+                            self.asm.v2(vop::KMOVQ, L::X, d, s);
+                        }
+                    }
                 }
                 continue;
             }
             match (s.dst, s.src) {
                 (Loc::Reg(d), Loc::Remat(k)) => self.materialize(Reg(d.0), k, s.bytes, flags_live),
                 (Loc::Reg(d), Loc::Reg(a)) => {
-                    let (d, a) = (Reg(d.0), Reg(a.0));
-                    if s.class == Class::Gpr {
-                        self.asm.mov(Sz::Q, d, a)
-                    } else {
-                        self.asm.vmov(vlen(s.bytes), d, a)
-                    }
+                    self.copy(s.class, s.bytes, Reg(d.0), Reg(a.0));
                 }
                 (Loc::Reg(d), m) => {
                     let m = self.slot_mem(m);
@@ -118,6 +126,8 @@ impl Emit<X64> for Emitter<'_> {
                     let m = self.slot_mem(m);
                     if s.class == Class::Gpr {
                         self.asm.mov_store(Sz::Q, m, a);
+                    } else if s.class == Class::Mask {
+                        self.asm.v_st(vop::KMOVQ_ST, L::X, m, a);
                     } else {
                         let (o, l) = match s.bytes {
                             4 => (vop::VMOVSS_ST, L::X),
@@ -145,7 +155,9 @@ impl Emit<X64> for Emitter<'_> {
         let sz = size(i);
         let ops = self.f.opnds(i);
         let l = vlen(i.size);
-        let evex = i.op == Op::VShift && asm::VShift::ALL.iter().any(|s| *s as u8 == i.sub && s.is_evex());
+        let evex = i.op == Op::VShift && asm::VShift::ALL.iter().any(|s| *s as u8 == i.sub && s.needs_evex());
+        let high = self.loc[..i.n().min(self.loc.len())].iter().any(|l| matches!(*l, Loc::Reg(r) if X64::HIGH_VECS.union(X64::MASK_REGS).has(r)));
+        assert!(!(high || i.size == 64 || i.mmask != NO_OPND) || has_masks(self.cpu), "{:?} needs AVX-512, which {} does not have", i.op, self.cpu.name);
         if let Some(needed) = feature(i.vop).or(evex.then_some(Feature::Avx512vl)) {
             assert!(self.cpu.features.has(needed) && USED.has(needed), "{:?} needs {}, which {} does not have", i.vop, needed.name(), self.cpu.name);
         }
@@ -155,7 +167,8 @@ impl Emit<X64> for Emitter<'_> {
             Copy => {
                 let (d, s) = (self.r(0), self.r(1));
                 if d != s {
-                    if d.is_vec() { self.asm.vmov(vlen(self.f.vregs[ops[0].v].bytes), d, s) } else { self.asm.mov(Sz::Q, d, s) }
+                    let v = &self.f.vregs[ops[0].v];
+                    self.copy(v.class, v.bytes, d, s);
                 }
             }
             Load => self.asm.mov(sz, self.r(0), self.mem(i)),
@@ -293,6 +306,7 @@ impl Emit<X64> for Emitter<'_> {
                 let (c, s) = if k == 0 { (c, self.operand(2)) } else { (c.negate(), self.operand(1)) };
                 self.asm.cmov(c, sz, self.r(0), s);
             }
+            V2 | V3 | VTernary | VStore | Op::VShift if i.mmask != NO_OPND => self.masked(i, l),
             V2 => {
                 let s = self.rm(i, 1);
                 if i.has(MInst::HAS_IMM) { self.asm.v2i(i.vop, l, self.r(0), s, i.imm as u8) } else { self.asm.v2(i.vop, l, self.r(0), s) }
@@ -337,7 +351,8 @@ impl Emit<X64> for Emitter<'_> {
             }
             VTernary => {
                 self.tied(i);
-                self.asm.v3i(i.vop, l, self.r(0), self.r(2), self.operand(3), i.imm as u8);
+                let (d, x, y) = (self.r(0), self.r(2), self.operand(3));
+                if i.has(MInst::HAS_IMM) { self.asm.v3i(i.vop, l, d, x, y, i.imm as u8) } else { self.asm.v3(i.vop, l, d, x, y) }
             }
             VStore => {
                 let (dst, src) = if nd == 1 { (Rm::R(self.r(0)), self.r(1)) } else { (Rm::M(self.mem(i)), self.r(0)) };
@@ -547,9 +562,19 @@ impl Emitter<'_> {
         }
     }
 
+    fn copy(&mut self, class: Class, bytes: u8, d: Reg, s: Reg) {
+        match class {
+            Class::Gpr => self.asm.mov(Sz::Q, d, s),
+            Class::Vec => self.asm.vmov(vlen(bytes), d, s),
+            Class::Mask => self.asm.v2(vop::KMOVQ, L::X, d, s),
+        }
+    }
     fn fill(&mut self, d: Reg, m: Mem, bytes: u8, class: Class) {
         if class == Class::Gpr {
             return self.asm.mov(Sz::Q, d, m);
+        }
+        if class == Class::Mask {
+            return self.asm.v2(vop::KMOVQ, L::X, d, m);
         }
         let (o, l) = match bytes {
             4 => (vop::VMOVSS, L::X),
@@ -563,12 +588,24 @@ impl Emitter<'_> {
             Remat::Int(0) if !flags_live => self.asm.zero(d),
             Remat::Int(c) => self.asm.mov_imm(d, c),
             Remat::Zero => self.asm.v3(vop::VXORPS, L::X, d, d, d),
+            Remat::Ones if d.is_high() || bytes > 32 => self.asm.v3i(vop::VPTERNLOGD, vlen(bytes), d, d, d, 0xff),
             Remat::Ones => self.asm.v3(vop::VPCMPEQD, vlen(bytes), d, d, d),
+            Remat::Lanes(n) => {
+                let o = match n {
+                    0 => vop::KXORQ,
+                    8 => vop::KXNORB,
+                    16 => vop::KXNORW,
+                    32 => vop::KXNORD,
+                    _ => vop::KXNORQ,
+                };
+                self.asm.v3(o, L::Y, d, d, d);
+            }
             Remat::Rodata { off, load } => {
                 let n = match load {
                     ConstLoad::Full => bytes,
                     ConstLoad::Scalar32 => 4,
                     ConstLoad::Scalar64 => 8,
+                    ConstLoad::Mask => return self.fill(d, Mem::rodata(off), 8, Class::Mask),
                 };
                 self.fill(d, Mem::rodata(off), n, Class::Vec);
             }
@@ -591,6 +628,11 @@ impl Emitter<'_> {
             Remat::Int(c) => {
                 self.asm.mov_store_imm(Sz::D, m, c as i32);
                 self.asm.mov_store_imm(Sz::D, m.offset(4), (c >> 32) as i32);
+            }
+            Remat::Lanes(n) => {
+                let ones = u64::MAX.checked_shr(64 - n as u32).unwrap_or(0);
+                self.asm.mov_store_imm(Sz::D, m, ones as i32);
+                self.asm.mov_store_imm(Sz::D, m.offset(4), (ones >> 32) as i32);
             }
             Remat::Zero | Remat::Ones => {
                 let c = if self.f.remats[k as usize] == Remat::Zero { 0 } else { -1 };
@@ -736,7 +778,39 @@ impl Emitter<'_> {
         self.asm.lea(sz, d, m);
     }
 
+    fn masking(&self, i: &MInst) -> Masking {
+        match i.mmask {
+            NO_OPND => Masking::NONE,
+            k => Masking { k: self.r(k as usize).enc(), zero: i.has(MInst::ZERO), broadcast: false },
+        }
+    }
+    fn masked(&mut self, i: &MInst, l: L) {
+        if i.ndefs == 1 && self.f.opnds(i)[0].con == Con::Tied {
+            self.tied(i);
+        }
+        let how = self.masking(i);
+        let imm = i.has(MInst::HAS_IMM).then_some(i.imm as u8);
+        match i.op {
+            Op::V2 => self.asm.v_masked(i.vop, l, Rm::R(self.r(0)), None, self.rm(i, 1), imm, how),
+            Op::V3 => self.asm.v_masked(i.vop, l, Rm::R(self.r(0)), Some(self.r(1)), self.rm(i, 2), imm, how),
+            Op::VTernary => self.asm.v_masked(i.vop, l, Rm::R(self.r(0)), Some(self.r(2)), self.operand(3), imm, how),
+            Op::VShift => {
+                let s = asm::VShift::ALL.into_iter().find(|s| *s as u8 == i.sub).unwrap();
+                self.asm.v_shift_masked(s, l, self.r(0), self.r(1), i.imm as u8, how);
+            }
+            _ if i.ndefs == 1 => self.asm.v_masked(i.vop, l, Rm::R(self.r(0)), None, Rm::R(self.r(1)), imm, how),
+            _ => self.asm.v_masked(i.vop, l, Rm::M(self.mem(i)), None, Rm::R(self.r(0)), imm, how),
+        }
+    }
+
+    fn fma_op(&mut self, how: Masking, o: Vop, l: L, d: Reg, x: Reg, y: Rm) {
+        if how == Masking::NONE { self.asm.v3(o, l, d, x, y) } else { self.asm.v_masked(o, l, Rm::R(d), Some(x), y, None, how) }
+    }
     fn fma(&mut self, i: &MInst, l: L) {
+        if i.mmask != NO_OPND && !i.has(MInst::ZERO) {
+            self.tied(i);
+        }
+        let how = self.masking(i);
         let d = self.r(0);
         let m = if i.has(MInst::HAS_MEM) { Some(Rm::M(self.mem(i))) } else { None };
         let mut k = 1;
@@ -756,13 +830,13 @@ impl Emitter<'_> {
         let me = Some(d);
         if reg(c) == me {
             let (x, y) = if let Some(x) = reg(a) { (x, b) } else { (reg(b).unwrap(), a) };
-            return self.asm.v3(op(f231), l, d, x, y);
+            return self.fma_op(how, op(f231), l, d, x, y);
         }
         for (x, y) in [(a, b), (b, a)] {
             if reg(x) == me {
                 return match (reg(c), reg(y)) {
-                    (Some(c), None) => self.asm.v3(op(f132), l, d, c, y),
-                    (_, Some(y)) => self.asm.v3(op(f213), l, d, y, c),
+                    (Some(c), None) => self.fma_op(how, op(f132), l, d, c, y),
+                    (_, Some(y)) => self.fma_op(how, op(f213), l, d, y, c),
                     (None, None) => unreachable!("two memory operands"),
                 };
             }
@@ -770,10 +844,10 @@ impl Emitter<'_> {
         if let Some(r) = reg(c) {
             self.asm.vmov(l, d, r);
             let (x, y) = if let Some(x) = reg(a) { (x, b) } else { (reg(b).unwrap(), a) };
-            self.asm.v3(op(f231), l, d, x, y);
+            self.fma_op(how, op(f231), l, d, x, y);
         } else {
             self.asm.vmov(l, d, reg(a).unwrap());
-            self.asm.v3(op(f213), l, d, reg(b).unwrap(), c);
+            self.fma_op(how, op(f213), l, d, reg(b).unwrap(), c);
         }
     }
 }

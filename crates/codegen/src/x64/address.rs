@@ -1,6 +1,8 @@
+use super::wide::mask_values;
 use super::{MInst, Op, X64};
 use crate::isel::{Am, Isel, Jump, Select, Src, near};
 use crate::mir::*;
+use dream_base::BitSet;
 use dream_cpu::{Kind, Width};
 use dream_ir::*;
 use dream_x64::Shift;
@@ -12,6 +14,15 @@ fn reaches(offset: i32) -> bool {
 
 impl Select<X64> for Isel<'_, X64> {
     const SPLITS: bool = true;
+    fn mask_values(f: &Function) -> BitSet {
+        mask_values(f)
+    }
+    fn mask_params(&mut self, b: Block) {
+        self.convert_params(b)
+    }
+    fn mask_of(&mut self, v: Value) -> VReg {
+        self.mask(v)
+    }
     fn inst(&mut self, i: InstId) {
         self.instruction(i);
     }

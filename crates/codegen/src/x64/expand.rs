@@ -2,20 +2,24 @@ use super::X64;
 use super::memory::{INLINE_COPY, INLINE_EQ};
 use super::timing::feature;
 use super::vector::b1_op;
+use super::wide::has_masks;
 use crate::expand::{expand_ops, splat_bits};
-use dream_cpu::Cpu;
+use dream_cpu::{Cpu, Feature};
 use dream_ir::*;
 use dream_x64::asm::vop;
 
 pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
     if !f.has_wide_or_masked() {
-        return expand_ops::<X64>(f, cpu);
+        return expand_ops::<X64>(f, cpu, false);
+    }
+    if has_masks(cpu) {
+        return expand_ops::<X64>(f, cpu, true);
     }
     let f = f.halved(true, &|_| false);
-    Some(expand_ops::<X64>(&f, cpu).unwrap_or(f))
+    Some(expand_ops::<X64>(&f, cpu, false).unwrap_or(f))
 }
 
-pub fn needed(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
+pub fn needed(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool {
     use BinOp::*;
     let known = |n: Value, limit: i64| f.as_iconst(n).is_some_and(|k| (0..=limit).contains(&k));
     match *op {
@@ -36,6 +40,7 @@ pub fn needed(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
             match o {
                 Add | Sub | Mul | And | Or | Xor | AndNot => false,
                 Shl | LShr | AShr if splat_bits(f, b).is_some() => false,
+                Shl | LShr | AShr | SMulHi | UMulHi if wide && sb == 1 => false,
                 Shl | LShr | AShr if sb == 2 => !has(vop::VPSLLVW),
                 Shl | LShr => sb < 4,
                 AShr => sb < 4 || sb == 8 && !has(vop::VPSRAVQ),
@@ -48,7 +53,8 @@ pub fn needed(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
         }
         Inst::Un(o, a) => {
             let ty = f.ty(a);
-            ty.is_vector() && (matches!(o, UnOp::Clz | UnOp::Ctz) || ty.scalar() == Type::B1 && !matches!(o, UnOp::Not | UnOp::MoveMask | UnOp::Popcnt))
+            let leading = wide && o == UnOp::Clz && ty.is_int() && ty.scalar_bytes() >= 4 && cpu.features.has(Feature::Avx512cd);
+            ty.is_vector() && !leading && (matches!(o, UnOp::Clz | UnOp::Ctz) || ty.scalar() == Type::B1 && !matches!(o, UnOp::Not | UnOp::MoveMask | UnOp::Popcnt))
         }
         Inst::Cast(o, to, a) => {
             let (from, to) = (f.ty(a), to);
@@ -57,6 +63,7 @@ pub fn needed(f: &Function, cpu: &Cpu, cold: bool, op: &Inst) -> bool {
             }
             let (s, t) = (from.scalar(), to.scalar());
             match o {
+                CastOp::SiToFp | CastOp::UiToFp if wide && (s == Type::I32 || s == Type::I64 && t == Type::F64) => false,
                 CastOp::SiToFp => s != Type::I32,
                 CastOp::UiToFp => s != Type::I32 || t != Type::F64,
                 CastOp::FpToSi => t != Type::I32,

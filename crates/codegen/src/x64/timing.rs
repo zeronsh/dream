@@ -3,7 +3,7 @@ use crate::mir::*;
 use dream_cpu::{Cost, Cpu, Feature, Features, FlagSetter, Kind, Width};
 use dream_x64::asm::{Alu, Cond, Shift, Un1, VShift, Vop, vop::*};
 
-pub const USED: Features = Features::V3.union(Features::of(&[Feature::Avx512f, Feature::Avx512dq, Feature::Avx512bw, Feature::Avx512vl, Feature::Vpopcntdq, Feature::Bitalg]));
+pub const USED: Features = Features::V3.union(Features::of(&[Feature::Avx512f, Feature::Avx512dq, Feature::Avx512bw, Feature::Avx512vl, Feature::Vpopcntdq, Feature::Bitalg, Feature::Vbmi, Feature::Avx512cd]));
 
 pub fn feature(v: Vop) -> Option<Feature> {
     Some(match v {
@@ -11,7 +11,9 @@ pub fn feature(v: Vop) -> Option<Feature> {
         VPSLLVW | VPSRLVW | VPSRAVW => Feature::Avx512bw,
         VPOPCNTD | VPOPCNTQ => Feature::Vpopcntdq,
         VPOPCNTB | VPOPCNTW => Feature::Bitalg,
-        v if v.is_evex() => Feature::Avx512vl,
+        VPERMB | VPERMT2B => Feature::Vbmi,
+        VPLZCNTD | VPLZCNTQ => Feature::Avx512cd,
+        v if v.needs_evex() || v.is_mask_op() => Feature::Avx512vl,
         _ => return None,
     })
 }
@@ -19,12 +21,32 @@ pub fn feature(v: Vop) -> Option<Feature> {
 fn vector_kind(v: Vop, narrow: bool) -> Kind {
     match v {
         VMOVSS | VMOVSD | VMOVUPS | VMOVD | VMOVQ_GPR => Kind::GprToV,
-        VPAND | VPOR | VPXOR | VPANDN => Kind::VLogic,
+        VPAND | VPOR | VPXOR | VPANDN | VPANDQ | VPORQ | VPXORQ | VPANDNQ => Kind::VLogic,
         VANDPS | VANDNPS | VORPS | VXORPS => Kind::FLogic,
         VPADDB | VPADDW | VPADDD | VPADDQ | VPSUBB | VPSUBW | VPSUBD | VPSUBQ => Kind::VAdd,
         VPADDSB | VPADDSW | VPADDUSB | VPADDUSW | VPSUBSB | VPSUBSW | VPSUBUSB | VPSUBUSW => Kind::VAddSat,
         VPMINSB | VPMINSW | VPMINSD | VPMINUB | VPMINUW | VPMINUD | VPMAXSB | VPMAXSW | VPMAXSD | VPMAXUB | VPMAXUW | VPMAXUD => Kind::VMinMax,
         VPMINSQ | VPMINUQ | VPMAXSQ | VPMAXUQ => Kind::VMinMax,
+        VPCMPB_K | VPCMPW_K | VPCMPD_K | VPCMPQ_K | VPCMPUB_K | VPCMPUW_K | VPCMPUD_K | VPCMPUQ_K => Kind::VCmpMask,
+        VCMPPS_K | VCMPPD_K => Kind::FCmpMask,
+        VPTESTMB | VPTESTMW | VPTESTMD | VPTESTMQ | VPTESTNMB | VPTESTNMW | VPTESTNMD | VPTESTNMQ => Kind::VTestMask,
+        VPMOVM2B | VPMOVM2W | VPMOVM2D | VPMOVM2Q => Kind::MaskToV,
+        VPMOVB2M | VPMOVW2M | VPMOVD2M | VPMOVQ2M => Kind::VToMask,
+        VPBLENDMB | VPBLENDMW | VPBLENDMD | VPBLENDMQ | VMOVDQU8 | VMOVDQU16 | VMOVDQU32 | VMOVDQU64 => Kind::VBlendMask,
+        KMOVB_GPR | KMOVW_GPR | KMOVD_GPR | KMOVQ_GPR => Kind::GprToK,
+        KMOVB_TO_GPR | KMOVW_TO_GPR | KMOVD_TO_GPR | KMOVQ_TO_GPR => Kind::KToGpr,
+        KORTESTB | KORTESTW | KORTESTD | KORTESTQ => Kind::KTest,
+        KANDQ | KANDNQ | KORQ | KXORQ | KXNORQ | KNOTQ => Kind::KLogic64,
+        v if v.is_mask_op() => Kind::KLogic,
+        VPMOVWB_ST | VPMOVDB_ST | VPMOVQB_ST | VPMOVDW_ST | VPMOVQW_ST | VPMOVQD_ST => Kind::VTrunc,
+        VPERMB => Kind::VPermB,
+        VPERMT2B | VPERMT2W | VPERMT2D | VPERMT2Q => Kind::VPermT2D,
+        VSHUFI64X2 => Kind::VPerm2x128,
+        VINSERTI64X4 => Kind::VInsert128,
+        VEXTRACTI64X4_ST => Kind::VExtract128,
+        VPBROADCASTB_GPR | VPBROADCASTW_GPR | VPBROADCASTD_GPR | VPBROADCASTQ_GPR => Kind::VBroadcastGpr,
+        VPLZCNTD | VPLZCNTQ => Kind::VLzcnt,
+        VPERMW | VPERMQV | VALIGND => Kind::VPermD,
         VPABSB | VPABSW | VPABSD | VPABSQ => Kind::VAbs,
         VPCMPEQB | VPCMPEQW | VPCMPEQD | VPCMPEQQ | VPCMPGTB | VPCMPGTW | VPCMPGTD => Kind::VCmpEq,
         VPCMPGTQ => Kind::VCmpGt64,
@@ -40,7 +62,7 @@ fn vector_kind(v: Vop, narrow: bool) -> Kind {
         VPROLVD | VPROLVQ | VPRORVD | VPRORVQ => Kind::VRotateVar,
         VPOPCNTD | VPOPCNTQ => Kind::VPopcnt,
         VPOPCNTB | VPOPCNTW => Kind::VPopcntB,
-        VPTERNLOGD => Kind::VTernary,
+        VPTERNLOGD | VPTERNLOGQ => Kind::VTernary,
         VPSHUFD | VPERMILPS | VPERMILPD | VMOVSHDUP | VMOVDDUP | VSHUFPS | VSHUFPD => Kind::VShuffle,
         VPSHUFB => Kind::VShufB,
         VPUNPCKLBW | VPUNPCKLWD | VPUNPCKLDQ | VPUNPCKLQDQ | VPUNPCKHBW | VPUNPCKHWD | VPUNPCKHDQ | VPUNPCKHQDQ | VUNPCKLPD | VINSERTPS => Kind::VUnpack,
@@ -73,8 +95,8 @@ fn vector_kind(v: Vop, narrow: bool) -> Kind {
         VSQRTPD => Kind::FSqrt64,
         VSQRTSD => Kind::FSqrtS64,
         VROUNDPS | VROUNDPD | VROUNDSS | VROUNDSD => Kind::FRound,
-        VCVTDQ2PS | VCVTTPS2DQ | VCVTPS2DQ => Kind::FConvert,
-        VCVTPS2PD | VCVTDQ2PD | VCVTSS2SD => Kind::FConvertWiden,
+        VCVTDQ2PS | VCVTTPS2DQ | VCVTPS2DQ | VCVTUDQ2PS | VCVTQQ2PD | VCVTUQQ2PD => Kind::FConvert,
+        VCVTPS2PD | VCVTDQ2PD | VCVTUDQ2PD | VCVTSS2SD => Kind::FConvertWiden,
         VCVTPD2PS | VCVTTPD2DQ | VCVTSD2SS => Kind::FConvertNarrow,
         v if v == VCVTSI2SD || v == VCVTSI2SS || v == VCVTSI2SD.wide() || v == VCVTSI2SS.wide() => Kind::IntToFloat,
         v if v == VCVTTSD2SI || v == VCVTTSS2SI || v == VCVTTSD2SI.wide() || v == VCVTTSS2SI.wide() => Kind::FloatToInt,
@@ -137,7 +159,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
             s if s == VShift::RotateD as u8 || s == VShift::RotateQ as u8 => Kind::VRotate,
             _ => Kind::VShiftImm,
         },
-        Op::V2 | Op::V3 if i.has(MInst::HAS_MEM) && matches!(i.vop, VMOVSS | VMOVSD | VMOVUPS | VMOVD | VMOVQ_GPR | VBROADCASTSS | VBROADCASTSD | VMOVDDUP | VPBROADCASTD | VPBROADCASTQ) => return None,
+        Op::V2 | Op::V3 if i.has(MInst::HAS_MEM) && matches!(i.vop, VMOVDQU8 | VMOVDQU16 | VMOVDQU32 | VMOVDQU64 | VMOVSS | VMOVSD | VMOVUPS | VMOVD | VMOVQ_GPR | VBROADCASTSS | VBROADCASTSD | VMOVDDUP | VPBROADCASTD | VPBROADCASTQ) => return None,
         Op::VStore if i.ndefs == 0 && !i.has(MInst::HAS_IMM) => return None,
         Op::V2 | Op::V3 | Op::V4 | Op::VTernary | Op::VCmp | Op::Bmi3 | Op::BmiShift | Op::VStore => vector_kind(i.vop, i.size <= 16),
         Op::VCmov => Kind::VMove,
@@ -145,6 +167,14 @@ pub fn kind(i: &MInst) -> Option<Kind> {
         Op::Jmp => Kind::Jmp,
         _ => return None,
     })
+}
+
+pub fn reaches_high_registers(i: &MInst) -> bool {
+    match i.op {
+        Op::V2 | Op::V3 | Op::VStore | Op::VTernary | Op::VCmp => i.vop.evex_form().is_some(),
+        Op::V4 | Op::Sha => false,
+        _ => true,
+    }
 }
 
 pub fn width(i: &MInst) -> Width {

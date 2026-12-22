@@ -45,11 +45,20 @@ impl Sz {
 pub enum L {
     X = 0,
     Y = 1,
+    Z = 2,
 }
 impl L {
     #[inline]
     pub const fn of(ty: Type) -> L {
-        if ty.bytes() > 16 { L::Y } else { L::X }
+        L::of_bytes(ty.bytes())
+    }
+    #[inline]
+    pub const fn of_bytes(n: u32) -> L {
+        match n {
+            0..=16 => L::X,
+            17..=32 => L::Y,
+            _ => L::Z,
+        }
     }
 }
 
@@ -236,6 +245,16 @@ impl Mem {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Masking {
+    pub k: u8,
+    pub zero: bool,
+    pub broadcast: bool,
+}
+impl Masking {
+    pub const NONE: Masking = Masking { k: 0, zero: false, broadcast: false };
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rm {
     R(Reg),
@@ -274,10 +293,10 @@ impl Vop {
         Vop(op(pp, map, opcode) | w << 12)
     }
     const EVEX: u32 = 1 << 13;
-    const fn evex(self) -> Vop {
+    pub(crate) const fn evex(self) -> Vop {
         Vop(self.0 | Vop::EVEX)
     }
-    pub const fn is_evex(self) -> bool {
+    pub const fn needs_evex(self) -> bool {
         self.0 & Vop::EVEX != 0
     }
     pub const fn wide(self) -> Vop {
@@ -296,6 +315,7 @@ macro_rules! vops {
             $(pub const $name: Vop = Vop::new($pp, $map, $w, $op)$(.$evex())?;)*
         }
         impl Vop {
+            pub const ALL: &'static [Vop] = &[$(vop::$name),*];
             pub fn name(self) -> Option<&'static str> {
                 match self {
                     $(vop::$name => Some(stringify!($name)),)*
@@ -423,7 +443,42 @@ vops! {
     VPSLLVW = P66 M38 1 0x12 evex; VPSRLVW = P66 M38 1 0x10 evex; VPSRAVW = P66 M38 1 0x11 evex;
     VPROLVD = P66 M38 0 0x15 evex; VPROLVQ = P66 M38 1 0x15 evex; VPRORVD = P66 M38 0 0x14 evex; VPRORVQ = P66 M38 1 0x14 evex;
     VPOPCNTB = P66 M38 0 0x54 evex; VPOPCNTW = P66 M38 1 0x54 evex; VPOPCNTD = P66 M38 0 0x55 evex; VPOPCNTQ = P66 M38 1 0x55 evex;
-    VPTERNLOGD = P66 M3A 0 0x25 evex;
+    VPANDQ = P66 M0F 1 0xdb evex; VPANDNQ = P66 M0F 1 0xdf evex; VPORQ = P66 M0F 1 0xeb evex; VPXORQ = P66 M0F 1 0xef evex;
+    VPTERNLOGD = P66 M3A 0 0x25 evex; VPTERNLOGQ = P66 M3A 1 0x25 evex;
+    VMOVDQU8 = PF2 M0F 0 0x6f evex; VMOVDQU8_ST = PF2 M0F 0 0x7f evex; VMOVDQU16 = PF2 M0F 1 0x6f evex; VMOVDQU16_ST = PF2 M0F 1 0x7f evex;
+    VMOVDQU32 = PF3 M0F 0 0x6f evex; VMOVDQU32_ST = PF3 M0F 0 0x7f evex; VMOVDQU64 = PF3 M0F 1 0x6f evex; VMOVDQU64_ST = PF3 M0F 1 0x7f evex;
+    VPCMPB_K = P66 M3A 0 0x3f evex; VPCMPW_K = P66 M3A 1 0x3f evex; VPCMPD_K = P66 M3A 0 0x1f evex; VPCMPQ_K = P66 M3A 1 0x1f evex;
+    VPCMPUB_K = P66 M3A 0 0x3e evex; VPCMPUW_K = P66 M3A 1 0x3e evex; VPCMPUD_K = P66 M3A 0 0x1e evex; VPCMPUQ_K = P66 M3A 1 0x1e evex;
+    VCMPPS_K = NP M0F 0 0xc2 evex; VCMPPD_K = P66 M0F 1 0xc2 evex;
+    VPTESTMB = P66 M38 0 0x26 evex; VPTESTMW = P66 M38 1 0x26 evex; VPTESTMD = P66 M38 0 0x27 evex; VPTESTMQ = P66 M38 1 0x27 evex;
+    VPTESTNMB = PF3 M38 0 0x26 evex; VPTESTNMW = PF3 M38 1 0x26 evex; VPTESTNMD = PF3 M38 0 0x27 evex; VPTESTNMQ = PF3 M38 1 0x27 evex;
+    VPMOVM2B = PF3 M38 0 0x28 evex; VPMOVM2W = PF3 M38 1 0x28 evex; VPMOVM2D = PF3 M38 0 0x38 evex; VPMOVM2Q = PF3 M38 1 0x38 evex;
+    VPMOVB2M = PF3 M38 0 0x29 evex; VPMOVW2M = PF3 M38 1 0x29 evex; VPMOVD2M = PF3 M38 0 0x39 evex; VPMOVQ2M = PF3 M38 1 0x39 evex;
+    VPBLENDMB = P66 M38 0 0x66 evex; VPBLENDMW = P66 M38 1 0x66 evex; VPBLENDMD = P66 M38 0 0x64 evex; VPBLENDMQ = P66 M38 1 0x64 evex;
+    VPMOVWB_ST = PF3 M38 0 0x30 evex; VPMOVDB_ST = PF3 M38 0 0x31 evex; VPMOVQB_ST = PF3 M38 0 0x32 evex;
+    VPMOVDW_ST = PF3 M38 0 0x33 evex; VPMOVQW_ST = PF3 M38 0 0x34 evex; VPMOVQD_ST = PF3 M38 0 0x35 evex;
+    VPERMB = P66 M38 0 0x8d evex; VPERMW = P66 M38 1 0x8d evex; VPERMQV = P66 M38 1 0x36 evex;
+    VPERMT2B = P66 M38 0 0x7d evex; VPERMT2W = P66 M38 1 0x7d evex; VPERMT2D = P66 M38 0 0x7e evex; VPERMT2Q = P66 M38 1 0x7e evex;
+    VSHUFI32X4 = P66 M3A 0 0x43 evex; VSHUFI64X2 = P66 M3A 1 0x43 evex; VALIGND = P66 M3A 0 0x03 evex; VALIGNQ = P66 M3A 1 0x03 evex;
+    VINSERTI64X4 = P66 M3A 1 0x3a evex; VEXTRACTI64X4_ST = P66 M3A 1 0x3b evex;
+    VPBROADCASTB_GPR = P66 M38 0 0x7a evex; VPBROADCASTW_GPR = P66 M38 0 0x7b evex; VPBROADCASTD_GPR = P66 M38 0 0x7c evex; VPBROADCASTQ_GPR = P66 M38 1 0x7c evex;
+    VCVTUDQ2PS = PF2 M0F 0 0x7a evex; VCVTUDQ2PD = PF3 M0F 0 0x7a evex; VCVTQQ2PD = PF3 M0F 1 0xe6 evex; VCVTUQQ2PD = PF3 M0F 1 0x7a evex;
+    VPLZCNTD = P66 M38 0 0x44 evex; VPLZCNTQ = P66 M38 1 0x44 evex;
+
+    KANDB = P66 M0F 0 0x41; KANDW = NP M0F 0 0x41; KANDD = P66 M0F 1 0x41; KANDQ = NP M0F 1 0x41;
+    KANDNB = P66 M0F 0 0x42; KANDNW = NP M0F 0 0x42; KANDND = P66 M0F 1 0x42; KANDNQ = NP M0F 1 0x42;
+    KORB = P66 M0F 0 0x45; KORW = NP M0F 0 0x45; KORD = P66 M0F 1 0x45; KORQ = NP M0F 1 0x45;
+    KXNORB = P66 M0F 0 0x46; KXNORW = NP M0F 0 0x46; KXNORD = P66 M0F 1 0x46; KXNORQ = NP M0F 1 0x46;
+    KXORB = P66 M0F 0 0x47; KXORW = NP M0F 0 0x47; KXORD = P66 M0F 1 0x47; KXORQ = NP M0F 1 0x47;
+    KNOTB = P66 M0F 0 0x44; KNOTW = NP M0F 0 0x44; KNOTD = P66 M0F 1 0x44; KNOTQ = NP M0F 1 0x44;
+    KUNPCKBW = P66 M0F 0 0x4b; KUNPCKWD = NP M0F 0 0x4b; KUNPCKDQ = NP M0F 1 0x4b;
+    KMOVB = P66 M0F 0 0x90; KMOVW = NP M0F 0 0x90; KMOVD = P66 M0F 1 0x90; KMOVQ = NP M0F 1 0x90;
+    KMOVB_ST = P66 M0F 0 0x91; KMOVW_ST = NP M0F 0 0x91; KMOVD_ST = P66 M0F 1 0x91; KMOVQ_ST = NP M0F 1 0x91;
+    KMOVB_GPR = P66 M0F 0 0x92; KMOVW_GPR = NP M0F 0 0x92; KMOVD_GPR = PF2 M0F 0 0x92; KMOVQ_GPR = PF2 M0F 1 0x92;
+    KMOVB_TO_GPR = P66 M0F 0 0x93; KMOVW_TO_GPR = NP M0F 0 0x93; KMOVD_TO_GPR = PF2 M0F 0 0x93; KMOVQ_TO_GPR = PF2 M0F 1 0x93;
+    KORTESTB = P66 M0F 0 0x98; KORTESTW = NP M0F 0 0x98; KORTESTD = P66 M0F 1 0x98; KORTESTQ = NP M0F 1 0x98;
+    KSHIFTRB = P66 M3A 0 0x30; KSHIFTRW = P66 M3A 1 0x30; KSHIFTRD = P66 M3A 0 0x31; KSHIFTRQ = P66 M3A 1 0x31;
+    KSHIFTLB = P66 M3A 0 0x32; KSHIFTLW = P66 M3A 1 0x32; KSHIFTLD = P66 M3A 0 0x33; KSHIFTLQ = P66 M3A 1 0x33;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -446,8 +501,13 @@ pub enum VShift {
 impl VShift {
     pub const ALL: [VShift; 13] =
         [VShift::Wrl, VShift::Wra, VShift::Wll, VShift::Drl, VShift::Dra, VShift::Dll, VShift::Qrl, VShift::Qll, VShift::BytesRight, VShift::BytesLeft, VShift::RotateD, VShift::RotateQ, VShift::Qra];
-    pub const fn is_evex(self) -> bool {
+    pub const fn needs_evex(self) -> bool {
         matches!(self, VShift::RotateD | VShift::RotateQ | VShift::Qra)
+    }
+    const fn form(self, evex: bool) -> Vop {
+        let quad = self.needs_evex() && self as u32 >> 7 != 0 || evex && matches!(self, VShift::Qrl | VShift::Qll);
+        let o = Vop::new(P66, M0F, quad as u32, 0x70 | self as u32 & 15);
+        if evex || self.needs_evex() { o.evex() } else { o }
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1289,8 +1349,9 @@ impl Asm {
 
     #[inline(always)]
     fn vex(&mut self, o: Vop, l: L, reg: u8, v: u8, rm: Rm, imm: u8, imm_len: usize) {
-        if o.is_evex() {
-            return self.evex(o, l, reg, v, rm, imm, imm_len);
+        let high = |r: u8| r & 0x30 == 0x20;
+        if o.needs_evex() || l == L::Z || high(reg) || high(v) || matches!(rm, Rm::R(r) if r.is_high()) {
+            return self.evex(o, l, reg, v, rm, imm, imm_len, Masking::NONE);
         }
         let mut c = self.begin();
         let (x, b) = Self::rm_bits(rm);
@@ -1314,20 +1375,59 @@ impl Asm {
         self.end(c);
     }
     #[cold]
-    fn evex(&mut self, o: Vop, l: L, reg: u8, v: u8, rm: Rm, imm: u8, imm_len: usize) {
-        assert!(matches!(rm, Rm::R(_)), "memory operands need the compressed displacements of EVEX");
-        let (_, b) = Self::rm_bits(rm);
+    #[allow(clippy::too_many_arguments)]
+    fn evex(&mut self, o: Vop, l: L, reg: u8, v: u8, rm: Rm, imm: u8, imm_len: usize, how: Masking) {
+        let Some(o) = o.evex_form() else { panic!("{o:?} has no form with 64 bytes, registers above 15 or masks") };
+        let fourth = |r: u8| (r & 0x30 == 0x20) as u8;
+        let (mut x, b) = Self::rm_bits(rm);
+        if let Rm::R(r) = rm {
+            x = fourth(r.0);
+        }
         let mut c = self.begin();
         unsafe {
             c.byte(0x62);
-            c.byte((!reg >> 3 & 1) << 7 | 1 << 6 | (b ^ 1) << 5 | 1 << 4 | (o.0 >> 8 & 3) as u8);
+            c.byte((!reg >> 3 & 1) << 7 | (x ^ 1) << 6 | (b ^ 1) << 5 | (fourth(reg) ^ 1) << 4 | (o.0 >> 8 & 3) as u8);
             c.byte((o.0 >> 12 & 1) as u8 * 0x80 | (!v & 15) << 3 | 4 | (o.0 >> 10 & 3) as u8);
-            c.byte((l as u8) << 5 | 8);
+            c.byte((how.zero as u8) << 7 | (l as u8) << 5 | (how.broadcast as u8) << 4 | (fourth(v) ^ 1) << 3 | how.k);
             c.byte(o.0 as u8);
-            self.modrm(&mut c, reg, rm, imm_len);
+            match rm {
+                Rm::M(m) if m.base < 16 && m.link == Link::None => {
+                    let n = if how.broadcast { o.lane_bytes() } else { o.memory_bytes(l) } as i32;
+                    Self::modrm_compressed(&mut c, (reg & 7) << 3, m, n);
+                }
+                _ => self.modrm(&mut c, reg, rm, imm_len),
+            }
             c.byte_if(imm, imm_len != 0);
         }
         self.end(c);
+    }
+    unsafe fn modrm_compressed(c: &mut Cursor, reg: u8, m: Mem, n: i32) {
+        let b = m.base & 7;
+        let short = m.disp % n == 0 && (-128..128).contains(&(m.disp / n));
+        let (md, disp) = match m.disp {
+            0 if b != 5 => (0u8, 0),
+            d if short => (1, d / n),
+            d => (2, d),
+        };
+        unsafe {
+            if m.index == NO_REG && b != 4 {
+                c.byte(md << 6 | reg | b);
+            } else {
+                c.byte(md << 6 | reg | 4);
+                let i = if m.index == NO_REG { 4 } else { m.index & 7 };
+                c.byte(m.scale_log2 << 6 | i << 3 | b);
+            }
+            c.imm(disp as i64, [0, 1, 4][md as usize]);
+        }
+    }
+    pub fn v_masked(&mut self, o: Vop, l: L, dst: Rm, a: Option<Reg>, src: Rm, imm: Option<u8>, how: Masking) {
+        let (reg, rm) = match (dst, src) {
+            (Rm::M(_), Rm::R(s)) => (s, dst),
+            (Rm::R(d), Rm::R(s)) if o.stores() => (s, Rm::R(d)),
+            (Rm::R(d), _) => (d, src),
+            (Rm::M(_), Rm::M(_)) => panic!("two memory operands"),
+        };
+        self.evex(o, l, reg.0, a.map_or(0, |a| a.0), rm, imm.unwrap_or(0), imm.is_some() as usize, how);
     }
     #[inline]
     pub fn v2(&mut self, o: Vop, l: L, dst: Reg, src: impl Into<Rm>) {
@@ -1368,8 +1468,11 @@ impl Asm {
     }
     #[inline]
     pub fn v_shift(&mut self, s: VShift, l: L, dst: Reg, src: Reg, imm: u8) {
-        let o = Vop::new(P66, M0F, s as u32 >> 7, 0x70 | s as u32 & 15);
-        self.vex(if s.is_evex() { o.evex() } else { o }, l, s as u8 >> 4 & 7, dst.0, Rm::R(src), imm, 1);
+        let wide = l == L::Z || dst.is_high() || src.is_high();
+        self.vex(s.form(wide), l, s as u8 >> 4 & 7, dst.0, Rm::R(src), imm, 1);
+    }
+    pub fn v_shift_masked(&mut self, s: VShift, l: L, dst: Reg, src: Reg, imm: u8, how: Masking) {
+        self.evex(s.form(true), l, s as u8 >> 4 & 7, dst.0, Rm::R(src), imm, 1, how);
     }
     pub fn vzeroupper(&mut self) {
         self.bytes(&[0xc5, 0xf8, 0x77]);
@@ -1379,7 +1482,7 @@ impl Asm {
     }
     #[inline]
     pub fn vmov(&mut self, l: L, dst: Reg, src: Reg) {
-        if src.0 & 8 != 0 && dst.0 & 8 == 0 {
+        if src.0 & 8 != 0 && dst.0 & 8 == 0 && !src.is_high() {
             self.v_st(vop::VMOVAPS_ST, l, dst, src);
         } else {
             self.v2(vop::VMOVAPS, l, dst, src);

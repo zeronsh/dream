@@ -551,8 +551,7 @@ impl<M: Machine> Colorer<'_, M> {
     }
 
     fn class_mask(&self, frag: u32) -> u64 {
-        let c = self.f.class(self.frag(frag).v);
-        self.p.avail.inter(if c == Class::Gpr { M::GPRS } else { M::VECS }).0
+        self.p.avail.inter(M::registers(self.f.class(self.frag(frag).v))).0
     }
 
     fn free_mask(&mut self, frags: &[u32], fixed: &[u32]) -> u64 {

@@ -46,6 +46,13 @@ pub enum Jump {
 
 pub trait Select<M: Machine> {
     const SPLITS: bool;
+    fn mask_values(_: &Function) -> BitSet {
+        BitSet::new(0)
+    }
+    fn mask_params(&mut self, _: Block) {}
+    fn mask_of(&mut self, _: Value) -> VReg {
+        unreachable!("no mask registers")
+    }
     fn inst(&mut self, i: InstId);
     fn jump_on(&mut self, v: Value, pinned: bool) -> Jump;
     fn jump_failed(&mut self);
@@ -67,6 +74,10 @@ pub struct Isel<'a, M: Machine> {
     pub cx: &'a Ctx<'a>,
     pub out: MFunc<M>,
     vmap: Vec<VReg>,
+    pub kmap: Vec<VReg>,
+    pub masks: BitSet,
+    pub wide: bool,
+    pub chunk: u32,
     pub uses: Vec<u32>,
     local_use: Vec<u32>,
     pub foldable: BitSet,
@@ -90,7 +101,7 @@ pub struct Isel<'a, M: Machine> {
     cfg: Cfg,
 }
 
-pub fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> MFunc<M>
+pub fn select<M: Machine>(m: &Module, f: &Function, wide: bool, cx: &Ctx) -> MFunc<M>
 where
     for<'a> Isel<'a, M>: Select<M>,
 {
@@ -103,8 +114,12 @@ where
         m,
         f,
         cx,
-        out: MFunc { fallible: f.sig.errs.is_some(), ..Default::default() },
+        out: MFunc { fallible: f.sig.errs.is_some(), wide, ..Default::default() },
         vmap: vec![VReg::NONE; nv],
+        kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
+        masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
+        wide,
+        chunk: if wide { 64 } else { 32 },
         uses: vec![0; nv],
         local_use: vec![0; nv],
         foldable: BitSet::new(nv),
@@ -167,12 +182,6 @@ fn contiguous_order(cfg: &Cfg, loops: &Loops, n: usize) -> Vec<Block> {
 
 pub fn class_of(ty: Type) -> Class {
     if ty.is_gpr() { Class::Gpr } else { Class::Vec }
-}
-pub fn parts_of(ty: Type) -> u32 {
-    if ty.is_gpr() { 1 } else { ty.bytes().div_ceil(32).max(1) }
-}
-pub fn part_bytes(ty: Type) -> u8 {
-    if ty.is_gpr() { 8 } else { ty.bytes().clamp(4, 32) as u8 }
 }
 pub fn near(offset: i32) -> bool {
     (-(1 << 20)..1 << 24).contains(&offset)
@@ -310,6 +319,7 @@ where
             return v;
         }
         let class = match r {
+            Remat::Rodata { load: ConstLoad::Mask, .. } | Remat::Lanes(_) => Class::Mask,
             Remat::Rodata { .. } | Remat::Zero | Remat::Ones => Class::Vec,
             _ => Class::Gpr,
         };
@@ -330,7 +340,7 @@ where
         if n >= 16 && data.iter().all(|b| *b == 0xff) {
             return self.constant(Remat::Ones, n as u8);
         }
-        let mut full = [0u8; 32];
+        let mut full = [0u8; 64];
         full[..n].copy_from_slice(data);
         let n = n.max(4);
         let off = self.out.rodata.add(&full[..n]);
@@ -359,8 +369,8 @@ where
             Inst::Fconst(_, b) => self.rodata(&b.to_le_bytes()),
             Inst::Vconst(ty, c) => {
                 let data = &self.f.consts[c];
-                let step = part_bytes(ty) as usize;
-                if parts_of(ty) == 1 {
+                let step = self.part_bytes(ty) as usize;
+                if self.parts_of(ty) == 1 {
                     self.rodata(data)
                 } else {
                     let vs: Vec<VReg> = data.chunks(step).map(|d| self.rodata(d)).collect();
@@ -374,15 +384,15 @@ where
             }
             Inst::Splat(ty, x) => {
                 let lane = self.constant_bytes(x)?;
-                let bytes = part_bytes(ty) as usize;
+                let bytes = self.part_bytes(ty) as usize;
                 let lane = &lane[..ty.scalar_bytes() as usize];
                 let data: Vec<u8> = lane.iter().copied().cycle().take(bytes.min(ty.bytes() as usize)).collect();
                 let r = self.rodata(&data);
-                if parts_of(ty) == 1 {
+                if self.parts_of(ty) == 1 {
                     return Some(r);
                 }
                 let first = self.out.vregs.next_id();
-                for _ in 0..parts_of(ty) {
+                for _ in 0..self.parts_of(ty) {
                     let d = self.out.vregs[r];
                     self.out.vregs.push(d);
                 }
@@ -404,8 +414,8 @@ where
             None => {
                 let ty = self.ty(v);
                 let first = self.out.vregs.next_id();
-                for _ in 0..parts_of(ty) {
-                    self.out.vreg(class_of(ty), part_bytes(ty));
+                for _ in 0..self.parts_of(ty) {
+                    self.out.vreg(class_of(ty), self.part_bytes(ty));
                 }
                 first
             }
@@ -417,7 +427,29 @@ where
         self.part(v, 0)
     }
     pub fn needed(&self, v: Value) -> bool {
+        self.in_vector(v) || self.in_mask(v)
+    }
+    pub fn in_vector(&self, v: Value) -> bool {
         self.vmap[v.0 as usize].is_some()
+    }
+    pub fn in_mask(&self, v: Value) -> bool {
+        self.wide && self.kmap[v.0 as usize].is_some()
+    }
+    pub fn parts_of(&self, ty: Type) -> u32 {
+        if ty.is_gpr() { 1 } else { ty.bytes().div_ceil(self.chunk).max(1) }
+    }
+    pub fn part_bytes(&self, ty: Type) -> u8 {
+        if ty.is_gpr() { 8 } else { ty.bytes().clamp(4, self.chunk) as u8 }
+    }
+    pub fn part_bytes_exact(&self, ty: Type) -> u32 {
+        ty.bytes().min(self.chunk)
+    }
+    pub fn width(&self, ty: Type) -> u8 {
+        match ty.bytes() {
+            0..=16 => 16,
+            17..=32 => 32,
+            _ => self.chunk as u8,
+        }
     }
 
     pub fn push(&mut self, mut i: MInst<M>, defs: &[Opnd], uses: &[Opnd]) {
@@ -620,15 +652,22 @@ where
         }
         if b == Function::ENTRY {
             self.entry();
-            self.flush();
         }
+        if self.wide {
+            self.mask_params(b);
+        }
+        self.flush();
         let end = self.rev.len() as u32;
         let mut params = vec![];
         if b != Function::ENTRY {
             for &p in &bd.params {
-                if self.needed(p) {
+                if self.masks.contains(p.0 as usize) {
+                    if self.needed(p) {
+                        params.push(self.mask_of(p));
+                    }
+                } else if self.needed(p) {
                     let r = self.reg(p);
-                    params.extend((0..parts_of(self.ty(p))).map(|k| VReg(r.0 + k)));
+                    params.extend((0..self.parts_of(self.ty(p))).map(|k| VReg(r.0 + k)));
                 }
             }
         }
@@ -645,7 +684,7 @@ where
             if !self.needed(p) {
                 continue;
             }
-            assert!(parts_of(self.ty(p)) == 1, "vector parameters wider than 32 bytes are not supported by the calling convention");
+            assert!(self.parts_of(self.ty(p)) == 1, "vector parameters wider than 32 bytes are not supported by the calling convention");
             let v = self.reg(p);
             if sp.has(Param::CTX) {
                 self.out.ctx = Some(v);
@@ -662,13 +701,19 @@ where
         let back = self.cfg.order[t.block] <= self.cfg.order[from];
         let params = &self.f.blocks[t.block].params;
         for (k, &p) in params.iter().enumerate() {
+            let masked = self.masks.contains(p.0 as usize);
             if back {
-                self.reg(p);
+                if masked { self.mask_of(p) } else { self.reg(p) };
             }
             if !self.needed(p) {
                 continue;
             }
-            let n = parts_of(self.ty(p));
+            if masked {
+                let a = self.mask_of(self.f.vals[t.args][k - lead.len()]);
+                out.push(a);
+                continue;
+            }
+            let n = self.parts_of(self.ty(p));
             if k < lead.len() {
                 assert!(n == 1);
                 out.push(lead[k]);
@@ -781,11 +826,11 @@ where
                         let v = match defs.iter().find(|d| d.arg == r.0) {
                             Some(d) => {
                                 let v = d.v;
-                                s.out.vregs[v].bytes = s.out.vregs[v].bytes.max(part_bytes(ty));
+                                s.out.vregs[v].bytes = s.out.vregs[v].bytes.max(s.part_bytes(ty));
                                 v
                             }
                             None => {
-                                let v = s.out.vreg(class_of(ty), part_bytes(ty));
+                                let v = s.out.vreg(class_of(ty), s.part_bytes(ty));
                                 defs.push(Opnd::fixed(v, r));
                                 v
                             }
@@ -868,7 +913,7 @@ where
         let mut uses = vec![];
         for (&v, p) in vals.iter().zip(&pl.places) {
             let Place::Reg(r) = *p else { unreachable!() };
-            assert!(parts_of(self.ty(v)) == 1, "vector results wider than 32 bytes are not supported by the calling convention");
+            assert!(self.parts_of(self.ty(v)) == 1, "vector results wider than 32 bytes are not supported by the calling convention");
             let x = self.reg(v);
             uses.push(Opnd::fixed(x, r));
         }
@@ -882,7 +927,7 @@ where
         let mut uses = vec![];
         let mut stack = vec![];
         for (&v, p) in f.vals[args].iter().zip(&asg.places) {
-            assert!(parts_of(self.ty(v)) == 1, "vector arguments wider than 32 bytes are not supported by the calling convention");
+            assert!(self.parts_of(self.ty(v)) == 1, "vector arguments wider than 32 bytes are not supported by the calling convention");
             let x = self.reg(v);
             match *p {
                 Place::Reg(r) => uses.push(Opnd::fixed(x, r)),
@@ -943,10 +988,10 @@ where
                 match defs.iter().position(|d| d.arg == r.0) {
                     Some(k) => {
                         let v = defs[k].v;
-                        self.out.vregs[v].bytes = self.out.vregs[v].bytes.max(part_bytes(ty));
+                        self.out.vregs[v].bytes = self.out.vregs[v].bytes.max(self.part_bytes(ty));
                     }
                     None => {
-                        let v = self.out.vreg(class_of(ty), part_bytes(ty));
+                        let v = self.out.vreg(class_of(ty), self.part_bytes(ty));
                         defs.push(Opnd::fixed(v, r));
                     }
                 }
