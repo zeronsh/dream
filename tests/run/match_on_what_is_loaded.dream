@@ -1,0 +1,101 @@
+@noinline
+fn route(path: str) -> u32 {
+    match path {
+        "/" => 1
+        "/flushed" => 2
+        "/ignored" => 3
+        "/nothing" => 4
+        "/upload" => 5
+        "/refuse" => 6
+        "/late" => 7
+        "/segments/a%20b/c" => 8
+        _ => 0
+    }
+}
+
+@noinline
+fn of_i64(p: [i64], i: usize) -> u32
+    requires i < p.len
+{
+    match p[i] {
+        4294967301 => 1
+        5 => 2
+        -5 => 3
+        -4294967301 => 4
+        9223372036854775807 => 5
+        _ => 0
+    }
+}
+
+@noinline
+fn of_u64(p: [u64], i: usize) -> u32
+    requires i < p.len
+{
+    match p[i] {
+        18446744073709551615 => 1
+        4294967295 => 2
+        4294967296 => 3
+        _ => 0
+    }
+}
+
+@noinline
+fn of_i32(p: [i32], i: usize) -> u32
+    requires i < p.len
+{
+    match p[i] {
+        -2147483648 => 1
+        -1 => 2
+        65535 => 3
+        2147483647 => 4
+        _ => 0
+    }
+}
+
+@noinline
+fn of_i16(p: [i16], i: usize) -> u32
+    requires i < p.len
+{
+    match p[i] {
+        -32768 => 1
+        -1 => 2
+        255 => 3
+        300 => 4
+        _ => 0
+    }
+}
+
+@noinline
+fn of_u8(p: [u8], i: usize) -> u32
+    requires i < p.len
+{
+    match p[i] {
+        255 => 1
+        128 => 2
+        127 => 3
+        1 => 4
+        _ => 0
+    }
+}
+
+fn main()
+    needs Out
+{
+    for path in [
+        "/", "/flushed", "/ignored", "/nothing", "/upload", "/refuse", "/late", "/segments/a%20b/c",
+        "/flusher", "/flusted"
+    ] {
+        Out.println("{path} {route(path)}")
+    }
+    let a = [4294967301i64, 5, -5, -4294967301, 9223372036854775807, 0]
+    let b = [18446744073709551615u64, 4294967295, 4294967296, 0]
+    let c = [-2147483648i32, -1, 65535, 2147483647, 0]
+    let d = [-32768i16, -1, 255, 300, 0]
+    let e = [255u8, 128, 127, 1, 0]
+    for i in 0..a.len { Out.print("{of_i64(a, i)} ") }
+    for i in 0..b.len { Out.print("{of_u64(b, i)} ") }
+    for i in 0..c.len { Out.print("{of_i32(c, i)} ") }
+    for i in 0..d.len { Out.print("{of_i16(d, i)} ") }
+    for i in 0..e.len { Out.print("{of_u8(e, i)} ") }
+    Out.println("")
+}
