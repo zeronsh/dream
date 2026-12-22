@@ -1,0 +1,52 @@
+
+func @zip(v0: ptr, v1: i64, v2: ptr, v3: i64) -> i64 export {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = iconst.i32 0
+  v7 = iconst.i32 1
+  jump b1(v4, v6, v4, v4)
+b1(v8: i64, v9: i32, v10: i64, v11: i64):
+  v12 = cmp.ult v8, v1
+  br v12, b2, b11(v11)
+b2:
+  v13 = addr v0 + v8 * 8 + 0
+  v14 = load.i64 v13 + 0 align 8
+  v15 = cmp.eq v9, v6
+  jump b3
+b3:
+  jump b4(v4)
+b4(v16: i64):
+  v17 = cmp.ult v16, v3
+  br v17, b5, b11(v11)
+b5:
+  v18 = addr v2 + v16 * 8 + 0
+  v19 = load.i64 v18 + 0 align 8
+  v20 = mul v14, v19
+  v21 = add v11, v20
+  v22 = add v8, v5
+  jump b6(v22, v7, v16, v21)
+b6(v23: i64, v24: i32, v25: i64, v26: i64):
+  v27 = cmp.ult v23, v1
+  br v27, b7, b11(v26)
+b7:
+  v28 = addr v0 + v23 * 8 + 0
+  v29 = load.i64 v28 + 0 align 8
+  v30 = cmp.eq v24, v6
+  jump b8
+b8:
+  v31 = add v25, v5
+  jump b9(v31)
+b9(v32: i64):
+  v33 = cmp.ult v32, v3
+  br v33, b10, b11(v26)
+b10:
+  v34 = addr v2 + v32 * 8 + 0
+  v35 = load.i64 v34 + 0 align 8
+  v36 = mul v29, v35
+  v37 = add v26, v36
+  v38 = add v23, v5
+  jump b6(v38, v7, v32, v37)
+b11(v39: i64):
+  ret v39
+}

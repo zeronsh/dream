@@ -1,0 +1,43 @@
+
+func @skip(v0: ptr, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v2, v3)
+b1(v5: i64, v6: i64, v7: i64):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b11(v7)
+b2:
+  v9 = cmp.eq v6, v3
+  br v9, b3, b9
+b3:
+  v10 = addr v0 + v5 * 8 + 0
+  v11 = load.i64 v10 + 0 align 8
+  v12 = xor v7, v11
+  jump b4(v6, v12)
+b4(v13: i64, v14: i64):
+  v15 = add v5, v4
+  jump b5(v15, v13, v14)
+b5(v16: i64, v17: i64, v18: i64):
+  v19 = cmp.ult v16, v1
+  br v19, b6, b11(v18)
+b6:
+  v20 = cmp.eq v17, v3
+  jump b7
+b7:
+  v21 = addr v0 + v16 * 8 + 0
+  v22 = load.i64 v21 + 0 align 8
+  v23 = xor v18, v22
+  jump b8(v17, v23)
+b8(v24: i64, v25: i64):
+  v26 = add v16, v4
+  jump b5(v26, v24, v25)
+b9:
+  v27 = sub v6, v4
+  jump b10(v27, v7)
+b10(v28: i64, v29: i64):
+  v30 = add v5, v4
+  jump b1(v30, v28, v29)
+b11(v31: i64):
+  ret v31
+}

@@ -1,0 +1,18 @@
+func @countdown(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 1
+  v2 = iconst.i64 -1
+  v3 = iconst.i64 3
+  jump b1(v0, v1)
+b1(v4: i64, v5: i64):
+  v6 = mul v5, v3
+  v7 = add v4, v2
+  v8 = cmp.eq v4, v1
+  br v8, b2, b1(v7, v6)
+b2:
+  v9 = add v4, v3
+  v10 = cmp.eq v4, v1
+  v11 = zext.i64 v10
+  v12 = add v9, v11
+  ret v12
+}

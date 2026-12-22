@@ -190,7 +190,8 @@ fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
 pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) -> usize {
     let lp = &n.loops.loops[l];
     let shape = n.shape[l].as_ref().unwrap();
-    if lp.blocks.len() > 3 {
+    let forwards = |b: &&Block| f.blocks[**b].insts.is_empty() && matches!(f.blocks[**b].term, Term::Jump(_));
+    if lp.blocks.len() - lp.blocks.iter().filter(forwards).count() > 3 {
         return 1;
     }
     let insts: Vec<InstId> = lp.blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied()).filter(|i| !matches!(f.insts[*i].op, Inst::Check(..)) || !removed.contains(i)).collect();

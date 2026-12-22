@@ -1,0 +1,54 @@
+
+func @twins(v0: ptr, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 5
+  v5 = cmp.ult v2, v1
+  br v5, b1, b4(v2)
+b1:
+  v6 = iconst.i64 5
+  jump b2(v2, v2)
+b2(v7: i64, v8: i64):
+  v9 = add v7, v6
+  v10 = addr v0 + v7 * 8 + 0
+  v11 = load.i64 v10 + 0 align 8
+  v12 = mul v11, v9
+  v13 = add v8, v12
+  v14 = add v7, v3
+  v15 = add v9, v3
+  v16 = cmp.ult v14, v1
+  br v16, b2(v14, v13), b3(v13)
+b3(v17: i64):
+  jump b4(v17)
+b4(v18: i64):
+  ret v18
+}
+
+func @ahead(v0: ptr, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = add v2, v3
+  v5 = cmp.ult v4, v1
+  br v5, b1, b4(v2)
+b1:
+  v6 = iconst.i64 1
+  v7 = add v2, v6
+  v8 = iconst.i64 1
+  v9 = iconst.i64 1
+  jump b2(v7, v2)
+b2(v10: i64, v11: i64):
+  v12 = add v10, v8
+  v13 = addr v0 + v10 * 8 + 0
+  v14 = load.i64 v13 + 0 align 8
+  v15 = xor v11, v14
+  v16 = add v10, v3
+  v17 = cmp.ult v16, v1
+  v18 = add v10, v9
+  br v17, b2(v18, v15), b3(v15)
+b3(v19: i64):
+  jump b4(v19)
+b4(v20: i64):
+  ret v20
+}

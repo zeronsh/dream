@@ -4,6 +4,7 @@ pub mod canon;
 pub mod checks;
 pub mod edit;
 pub mod forms;
+pub mod ivs;
 pub mod licm;
 pub mod poly;
 pub mod scev;
@@ -25,6 +26,7 @@ fn has_loops(b: &mut Body) -> bool {
 
 pub fn early(f: &mut Function, m: &Module) -> bool {
     let mut c = canon::run(f);
+    c |= ivs::run(f);
     c |= licm::run(f, m);
     c
 }

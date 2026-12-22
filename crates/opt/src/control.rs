@@ -293,12 +293,11 @@ impl Threader<'_> {
                 None => return Known::Nothing,
             },
             Def::Inst(i, 0) if depth < 6 && self.f.blocks[b].insts.contains(&i) => {
-                let get = |x: Value| self.known(x, b, args, p, depth + 1);
-                let op = self.f.insts[i].op;
-                return match self.evaluate(&op, get) {
-                    Some(k) => Known::Const(k),
-                    None => Known::Nothing,
+                let get = |x: Value| match self.known(x, b, args, p, depth + 1) {
+                    Known::Const(k) => Some(k),
+                    Known::Nothing => None,
                 };
+                return evaluate(self.f, &self.f.insts[i].op, get).map_or(Known::Nothing, Known::Const);
             }
             _ => v,
         };
@@ -306,32 +305,6 @@ impl Threader<'_> {
             return Known::Const(k);
         }
         self.implied(v, p, b).map_or(Known::Nothing, Known::Const)
-    }
-
-    fn evaluate(&self, op: &Inst, get: impl Fn(Value) -> Known) -> Option<u64> {
-        let k = |v: Value| match get(v) {
-            Known::Const(k) => Some(k),
-            Known::Nothing => None,
-        };
-        let ty = |v: Value| self.f.ty(v);
-        match *op {
-            Inst::Bin(o, a, b) if !ty(a).is_vector() => {
-                let (x, y) = (k(a), k(b));
-                match (o, x, y) {
-                    (BinOp::And, Some(0), _) | (BinOp::And, _, Some(0)) => Some(0),
-                    (BinOp::Or, Some(1), _) | (BinOp::Or, _, Some(1)) if ty(a) == Type::B1 => Some(1),
-                    _ => fold::bin(o, ty(a), x?, y?),
-                }
-            }
-            Inst::Un(o, a) if !ty(a).is_vector() => fold::un(o, ty(a), k(a)?),
-            Inst::Cast(o, to, a) if !to.is_vector() && !ty(a).is_vector() => fold::cast(o, ty(a), to, k(a)?),
-            Inst::Cmp(cc, a, b) if !ty(a).is_vector() => Some(fold::cmp(cc, ty(a), k(a)?, k(b)?) as u64),
-            Inst::Fcmp(cc, a, b) if !ty(a).is_vector() => Some(fold::fcmp(cc, ty(a), k(a)?, k(b)?) as u64),
-            Inst::Select(c, a, b) if ty(c) == Type::B1 => {
-                if k(c)? & 1 != 0 { k(a) } else { k(b) }
-            }
-            _ => None,
-        }
     }
 
     fn implied(&self, v: Value, mut p: Block, mut to: Block) -> Option<u64> {
@@ -371,6 +344,28 @@ impl Threader<'_> {
     }
 }
 
+pub fn evaluate(f: &Function, op: &Inst, k: impl Fn(Value) -> Option<u64>) -> Option<u64> {
+    let ty = |v: Value| f.ty(v);
+    match *op {
+        Inst::Bin(o, a, b) if !ty(a).is_vector() => {
+            let (x, y) = (k(a), k(b));
+            match (o, x, y) {
+                (BinOp::And, Some(0), _) | (BinOp::And, _, Some(0)) => Some(0),
+                (BinOp::Or, Some(1), _) | (BinOp::Or, _, Some(1)) if ty(a) == Type::B1 => Some(1),
+                _ => fold::bin(o, ty(a), x?, y?),
+            }
+        }
+        Inst::Un(o, a) if !ty(a).is_vector() => fold::un(o, ty(a), k(a)?),
+        Inst::Cast(o, to, a) if !to.is_vector() && !ty(a).is_vector() => fold::cast(o, ty(a), to, k(a)?),
+        Inst::Cmp(cc, a, b) if !ty(a).is_vector() => Some(fold::cmp(cc, ty(a), k(a)?, k(b)?) as u64),
+        Inst::Fcmp(cc, a, b) if !ty(a).is_vector() => Some(fold::fcmp(cc, ty(a), k(a)?, k(b)?) as u64),
+        Inst::Select(c, a, b) if ty(c) == Type::B1 => {
+            if k(c)? & 1 != 0 { k(a) } else { k(b) }
+        }
+        _ => None,
+    }
+}
+
 fn implication(have: Cc, want: Cc) -> Option<bool> {
     if have == want {
         return Some(true);
@@ -395,7 +390,7 @@ fn implication(have: Cc, want: Cc) -> Option<bool> {
     }
 }
 
-fn constant(f: &Function, v: Value) -> Option<u64> {
+pub fn constant(f: &Function, v: Value) -> Option<u64> {
     match f.def_inst(v)? {
         Inst::Iconst(ty, c) => Some(c as u64 & fold::mask(ty.scalar_bits())),
         Inst::Fconst(_, b) => Some(b),
