@@ -87,7 +87,7 @@ fn main() {
                 let Some(c) = c.as_ref().filter(|_| wanted(name)) else { continue };
                 let path = std::env::temp_dir().join(format!("dream-tool-{}.bin", std::process::id()));
                 std::fs::write(&path, &c.bytes).unwrap();
-                println!("@{} frame {} clobbers {:x}", name, c.frame_size, c.clobbers.0);
+                println!("@{} frame {} clobbers {:x}", name, c.frame_size, c.clobbers);
                 let out = std::process::Command::new("objdump").args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel", "--no-show-raw-insn"]).arg(&path).output().unwrap();
                 String::from_utf8_lossy(&out.stdout).lines().skip(7).for_each(|l| println!("{l}"));
                 c.relocs.iter().for_each(|r| println!("  {:x} {:?} {:?} {}", r.offset, r.kind, r.target, r.addend));

@@ -1636,7 +1636,7 @@ impl Lifter<'_> {
         if self.deepest + 8 > c.frame_size as i64 {
             return bad(format!("the frame uses {} bytes, more than the {} it reports", self.deepest + 8, c.frame_size));
         }
-        let hidden = self.written.inter(abi::CALLER_SAVED).minus(c.clobbers);
+        let hidden = self.written.inter(abi::CALLER_SAVED).minus(RegSet::from_bits(c.clobbers));
         if let Some(r) = hidden.iter().next() {
             return bad(format!("{r:?} is changed but not listed as clobbered"));
         }

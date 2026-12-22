@@ -6,7 +6,7 @@ use dream_ir::parse::parse_module;
 use dream_ir::{FuncId, Module, Sym, TrapCode};
 use dream_opt::ipo::CallGraph;
 use dream_validate::{Report, Target, Verdict, check, source};
-use dream_x64::abi::{CALLER_SAVED, Reg};
+use dream_x64::abi::{CALLER_SAVED, Reg, RegSet};
 use dream_x64::asm::Alu;
 use dream_x64::decode::{Arg, Decoded, Op, decode, disassemble};
 use dream_x64::obj::{Code, RelocTarget};
@@ -29,7 +29,7 @@ fn compile(m: &Module, optimizing: bool) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
-        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
         let code = dream_codegen::compile(m, id, m.bodies[id].as_ref().unwrap(), &dream_codegen::Ctx { clobbers: &clobbers, ..Default::default() });
         done[id.0 as usize] = Some(code);
     }
@@ -183,10 +183,10 @@ fn described(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
             let written = |d: &Decoded| matches!(d.op, Op::Mov | Op::Alu(Alu::Add | Alu::Sub | Alu::Xor)).then(|| d.arg(0));
             let some = first_stretch(all);
             let Some(Arg::R(reg)) = written(some.get(r.below(some.len().max(1)))?) else { return None };
-            if !code.clobbers.has(reg) {
+            if !RegSet::from_bits(code.clobbers).has(reg) {
                 return None;
             }
-            code.clobbers.0 &= !(1 << reg.0);
+            code.clobbers &= !(1 << reg.0);
             "hidden clobber"
         }
         4 => {
@@ -258,7 +258,7 @@ fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
     let m = &c.module;
     let code = compile(m, optimizing);
     let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
-    let clobbers = |f: FuncId| code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+    let clobbers = |f: FuncId| code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
     let mut r = Rng::new(c.mem.iter().fold(m.bodies.len() as u64, |h, b| h.wrapping_mul(0x100_0000_01b3) ^ *b as u64));
     for (id, body) in m.bodies.iter_enumerated() {
         let (Some(body), Some(right)) = (body, &code[id.0 as usize]) else { continue };

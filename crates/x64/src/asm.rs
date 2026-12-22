@@ -1,5 +1,6 @@
 use crate::abi::Reg;
 use crate::obj::{Code, Reloc, RelocKind, RelocTarget};
+pub use crate::obj::Label;
 use dream_base::{FxHashMap, Span};
 use dream_ir::{Sym, TrapCode, Type};
 
@@ -148,9 +149,6 @@ impl Cond {
         }
     }
 }
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
-pub struct Label(pub u32);
 
 const STACK_PAGE: i32 = 4096;
 const UNROLLED_PROBES: i32 = 4;

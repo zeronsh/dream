@@ -2,14 +2,14 @@ use dream_interp::diff::{Campaign, Source, guarded};
 use dream_ir::{FuncId, Module};
 use dream_opt::ipo::CallGraph;
 use dream_validate::{Report, Target, Verdict, lifted, source};
-use dream_x64::abi::CALLER_SAVED;
+use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::obj::Code;
 
 fn codegen(m: &Module) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
-        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+        let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
         let code = dream_codegen::compile(m, id, m.bodies[id].as_ref().unwrap(), &dream_codegen::Ctx { clobbers: &clobbers, ..Default::default() });
         done[id.0 as usize] = Some(code);
     }
@@ -26,7 +26,7 @@ fn main() {
     let helpers = dream_fast::helpers();
     let check = |m: &Module| -> Result<(), String> {
         let code = if fast { m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect() } else { codegen(m) };
-        let clobbers = |f: FuncId| code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+        let clobbers = |f: FuncId| code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
         for (id, b) in m.bodies.iter_enumerated() {
             let (Some(b), Some(c)) = (b, &code[id.0 as usize]) else { continue };
             if args.iter().find_map(|a| a.strip_prefix("fn=")).is_some_and(|n| n != m.decls[id].name) {

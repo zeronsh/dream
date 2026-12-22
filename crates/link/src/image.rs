@@ -3,7 +3,7 @@ use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, debug, stack_needs, 
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, GlobalId, Sym};
-use dream_x64::obj::{Reloc, RelocKind, RelocTarget};
+use dream_x64::obj::{Reloc, RelocTarget};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -221,18 +221,7 @@ fn relocate(bytes: &mut [u8], address: u64, relocs: &[Reloc], code: u64, rodata:
         };
         let value = target as i64 + r.addend;
         let at = r.offset as usize;
-        match r.kind {
-            RelocKind::Pc32 => {
-                let delta = value - (address + at as u64) as i64;
-                fits &= i32::try_from(delta).is_ok();
-                bytes[at..at + 4].copy_from_slice(&(delta as i32).to_le_bytes());
-            }
-            RelocKind::Abs32 => {
-                fits &= (0..ADDRESS_LIMIT as i64).contains(&value);
-                bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
-            }
-            RelocKind::Abs64 => bytes[at..at + 8].copy_from_slice(&value.to_le_bytes()),
-        }
+        fits &= r.kind.apply(&mut bytes[at..], address + at as u64, value);
     }
     fits
 }

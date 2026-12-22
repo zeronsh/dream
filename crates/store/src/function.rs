@@ -1,7 +1,6 @@
 use crate::{Kind, key};
 use dream_base::{FxHashMap, Hash128, Span, StableHasher};
 use dream_ir::{BlockData, Callee, FuncAttrs, FuncId, Function, GlobalId, Inst, Module, SigId, Sym, Term, TrapCode};
-use dream_x64::abi::RegSet;
 use dream_x64::obj::{Code, Reloc, RelocKind, RelocTarget};
 use std::hash::{Hash, Hasher};
 
@@ -194,11 +193,11 @@ fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>
 }
 
 pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
-    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unframed, callees, has_indirect_calls, clobbers, slots: _ } = code;
+    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, callees, has_indirect_calls, clobbers, slots: _ } = code;
     let spans = &key.spans.index;
     let symbols = &key.symbols.index;
     let mut out = Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 20 + traps.len() * 12 + lines.len() * 8 + 64);
-    for v in [bytes.len() as u32, rodata.len() as u32, *rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32, clobbers.0] {
+    for v in [bytes.len() as u32, rodata.len() as u32, *rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32, *clobbers as u32, (*clobbers >> 32) as u32, *unwind] {
         put(&mut out, v);
     }
     out.extend(bytes);
@@ -250,12 +249,7 @@ impl<'a> Reader<'a> {
             let offset = r.u32()?;
             let tag = r.u32()?;
             let value = r.u32()?;
-            let kind = match tag >> 2 {
-                k if k == RelocKind::Pc32 as u32 => RelocKind::Pc32,
-                k if k == RelocKind::Abs32 as u32 => RelocKind::Abs32,
-                k if k == RelocKind::Abs64 as u32 => RelocKind::Abs64,
-                _ => return None,
-            };
+            let kind = *RelocKind::ALL.get((tag >> 2) as usize)?;
             let target = match tag & 3 {
                 0 => RelocTarget::Sym(*symbols.get(value as usize)?),
                 1 => RelocTarget::Rodata(value),
@@ -270,7 +264,8 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
     let (spans, symbols) = (&key.spans.items, &key.symbols.items);
     let mut r = Reader(data);
     let sizes = [r.u32()?, r.u32()?].map(|n| n as usize);
-    let (rodata_align, align_log2, frame_size, prologue, has_indirect_calls, clobbers) = (r.u32()?, r.u32()? as u8, r.u32()?, r.u32()?, r.u32()? != 0, RegSet(r.u32()?));
+    let (rodata_align, align_log2, frame_size, prologue, has_indirect_calls, clobbers) = (r.u32()?, r.u32()? as u8, r.u32()?, r.u32()?, r.u32()? != 0, r.u32()? as u64 | (r.u32()? as u64) << 32);
+    let unwind = r.u32()?;
     let bytes = r.take(sizes[0])?.to_vec();
     let rodata = r.take(sizes[1])?.to_vec();
     let relocs = r.relocs(symbols)?;
@@ -282,7 +277,7 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
         Sym::Func(f) => Some(*f),
         Sym::Global(_) => None,
     })?;
-    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unframed, callees, has_indirect_calls, clobbers, slots: vec![] })
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, callees, has_indirect_calls, clobbers, slots: vec![] })
 }
 
 #[cfg(test)]
@@ -355,10 +350,11 @@ entry @main
             lines: vec![(0, Span::new(at, at + 1)), (2, Span::new(at + 2, at + 3))],
             frame_size: 24,
             prologue: 3,
+            unwind: 0x0400_0003,
             unframed: vec![(0, 3), (9, 12)],
             callees: vec![m.find("callee").unwrap()],
             has_indirect_calls: true,
-            clobbers: RegSet(0x1234),
+            clobbers: 0x1_0000_1234,
             slots: vec![],
         };
         let old = build("", 10);

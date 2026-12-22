@@ -96,7 +96,7 @@ pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> C
     c.slots = slots;
     c.callees = callees;
     c.has_indirect_calls = indirect;
-    c.clobbers = written.inter(CALLER_SAVED);
+    c.clobbers = written.inter(CALLER_SAVED).bits();
     c
 }
 

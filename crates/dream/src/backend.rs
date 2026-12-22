@@ -50,9 +50,9 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
     code.resize_with(n, || None);
     let old = &*code;
     let done: Vec<OnceLock<Option<Code>>> = (0..n).map(|_| OnceLock::new()).collect();
-    let before = |f: FuncId| old[f.0 as usize].as_ref().map(|c| c.clobbers);
+    let before = |f: FuncId| old[f.0 as usize].as_ref().map(|c| RegSet::from_bits(c.clobbers));
     let now = |f: FuncId| match done[f.0 as usize].get()? {
-        Some(c) => Some(c.clobbers),
+        Some(c) => Some(RegSet::from_bits(c.clobbers)),
         None => before(f),
     };
     let clobbers = |f: FuncId| now(f).unwrap_or(CALLER_SAVED);
@@ -102,7 +102,7 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
 fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(FuncId) -> RegSet + Sync)) -> Code + Sync) -> Vec<Option<Code>> {
     let components = CallGraph::build(module).components();
     let done: Vec<OnceLock<Code>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
-    let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(OnceLock::get).map_or(CALLER_SAVED, |c| c.clobbers);
+    let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(OnceLock::get).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
     bottom_up(&components, |c| {
         for &id in components.members(c) {
             let f = module.bodies[id].as_ref().expect("components list functions with bodies");
@@ -148,9 +148,9 @@ mod tests {
         for _ in 0..50 {
             let code = callees_first(&module, |f, _, clobbers| {
                 let below = &callees.iter().find(|c| c.0 == f).unwrap().1;
-                Code { clobbers: below.iter().fold(own(f), |all, c| all.union(clobbers(*c))), ..Code::default() }
+                Code { clobbers: below.iter().fold(own(f), |all, c| all.union(clobbers(*c))).bits(), ..Code::default() }
             });
-            let of = |name: &str| code[id(name).0 as usize].as_ref().unwrap().clobbers;
+            let of = |name: &str| code[id(name).0 as usize].as_ref().map(|c| RegSet::from_bits(c.clobbers)).unwrap();
             assert_eq!(of("leaf"), own(id("leaf")));
             assert_eq!(of("middle"), own(id("middle")).union(of("leaf")));
             assert_eq!(of("loop_a"), CALLER_SAVED.union(own(id("loop_a"))));

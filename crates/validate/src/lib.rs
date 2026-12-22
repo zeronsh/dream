@@ -365,7 +365,7 @@ impl Machine<'_> {
                 return failed(why);
             }
         }
-        let clobbers = |f: FuncId| self.code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
+        let clobbers = |f: FuncId| self.code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
         let t = Target { m: self.m, id, f: source(f, expanded.as_ref()), code, clobbers: &clobbers, helpers: self.helpers };
         match report.check(backend, &t) {
             Verdict::Failed(why) => failed(why),

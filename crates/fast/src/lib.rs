@@ -226,7 +226,7 @@ impl<'a> Compiler<'a> {
         code.frame_size = frame_size;
         code.callees = self.callees.as_slice().into();
         code.has_indirect_calls = self.indirect;
-        code.clobbers = CALLER_SAVED;
+        code.clobbers = CALLER_SAVED.bits();
         let below = if self.realign != 0 { 0 } else { self.frame_bytes + 8 * self.pushes().count() as i32 };
         code.slots = self.slot_at.iter().map(|at| Some(at - below)).collect();
         code

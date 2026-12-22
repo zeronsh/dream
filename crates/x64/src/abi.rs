@@ -36,6 +36,12 @@ impl RegSet {
         }
         RegSet(b)
     }
+    pub const fn bits(self) -> u64 {
+        self.0 as u64
+    }
+    pub const fn from_bits(bits: u64) -> RegSet {
+        RegSet(bits as u32)
+    }
     pub const fn has(self, r: Reg) -> bool {
         self.0 >> r.0 & 1 != 0
     }

@@ -165,6 +165,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dream-obj"
+version = "0.1.0"
+dependencies = [
+ "dream-base",
+ "dream-ir",
+]
+
+[[package]]
 name = "dream-opt"
 version = "0.1.0"
 dependencies = [
@@ -239,6 +247,7 @@ version = "0.1.0"
 dependencies = [
  "dream-base",
  "dream-ir",
+ "dream-obj",
 ]
 
 [[package]]

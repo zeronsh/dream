@@ -1,6 +1,6 @@
 use dream_ir::{FuncId, Module, Sym, TrapCode, Type};
 use dream_x64::abi::{Assigner, Place, Reg};
-use dream_x64::obj::{Code, Reloc, RelocKind, RelocTarget};
+use dream_x64::obj::{Code, Reloc, RelocTarget};
 use std::arch::{asm, naked_asm};
 use std::cell::Cell;
 use std::sync::{Mutex, Once};
@@ -380,11 +380,7 @@ impl Jit {
                     } as i64
                         + r.addend;
                     let p = start + r.offset as usize;
-                    match r.kind {
-                        RelocKind::Pc32 => image[p..p + 4].copy_from_slice(&i32::try_from(target - (base as i64 + p as i64)).unwrap().to_le_bytes()),
-                        RelocKind::Abs32 => image[p..p + 4].copy_from_slice(&i32::try_from(target).unwrap().to_le_bytes()),
-                        RelocKind::Abs64 => image[p..p + 8].copy_from_slice(&target.to_le_bytes()),
-                    }
+                    assert!(r.kind.apply(&mut image[p..], base + p as u64, target), "a relocation does not reach its target");
                 }
             };
             fix(at, &c.relocs);
