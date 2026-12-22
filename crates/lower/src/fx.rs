@@ -917,6 +917,7 @@ where
                 if local.mutable || matches!(local.kind, Param(Mode::Mut)) { self.new_vars(lay, &v) } else { Place::Val(v) }
             }
         };
+        let place = if let Place::Mem(a) = place { Place::Mem(a.kept()) } else { place };
         self.set_bind(l, place, lay);
     }
 
