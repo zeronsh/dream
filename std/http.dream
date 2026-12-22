@@ -359,6 +359,7 @@ impl Reply {
         self.put(b"\r\n")
         self.stage = Heading
     }
+    @checked
     pub fn status(mut self, status: u16)
         needs Net, Io
         requires status >= 200 && status <= 999
@@ -599,7 +600,7 @@ impl Reply {
             return
         }
         if closes { self.closes = true }
-        self.status = status
+        self.status = if status >= 400 && status <= 599 { status } else { 500 }
         self.send("text/plain; charset=utf-8", why.bytes())?
     }
     pub fn read(mut self, mut into: [u8]) -> usize

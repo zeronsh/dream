@@ -1,0 +1,24 @@
+GET /books 
+  200 {"books":[],"more":false}
+POST /books {"title": "Middlemarch", "author": "George Eliot", "pages": 880}
+  201 {"id":1,"title":"Middlemarch","author":"George Eliot","pages":880,"lent_to":null}
+POST /books {"title": "Emma", "author": "Jane Austen", "pages": 474}
+  201 {"id":2,"title":"Emma","author":"Jane Austen","pages":474,"lent_to":null}
+POST /books {"title": "", "author": "Nobody", "pages": 1}
+  422 {"error":"a book needs a title"}
+POST /books {"title": 5}
+  400 {"error":"expected a string at byte 10"}
+GET /books?q=austen 
+  200 {"books":[{"id":2,"title":"Emma","author":"Jane Austen","pages":474,"lent_to":null}],"more":false}
+PUT /books/2/loan {"reader": "Ada"}
+  200 {"id":2,"title":"Emma","author":"Jane Austen","pages":474,"lent_to":"Ada"}
+PUT /books/2/loan {"reader": "Ben"}
+  409 {"error":"somebody else has this book"}
+DELETE /books/1 
+  204 
+GET /books/1 
+  404 {"error":"there is no such book"}
+PATCH /books/2 
+  405 {"error":"this method is not offered here"}
+GET /health 
+  200 1 books

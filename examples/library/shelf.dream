@@ -1,0 +1,118 @@
+@derive(Json, Eq, Clone)
+pub struct Book {
+    id: u64
+    title: String
+    author: String
+    pages: u32
+    lent_to: Option<String>
+}
+
+@derive(Json)
+pub struct Draft {
+    title: str
+    author: str
+    pages: u32
+}
+
+pub enum Problem {
+    NoTitle
+    NoAuthor
+    NoPages
+    TooLong
+}
+
+impl Display for Problem {
+    fn fmt(self, mut out: Fmt) {
+        out.write(match self {
+            NoTitle => "a book needs a title"
+            NoAuthor => "a book needs an author"
+            NoPages => "a book needs at least one page"
+            TooLong => "titles and authors have at most 200 characters"
+        })
+    }
+}
+
+impl Draft {
+    pub fn check(self)
+        fails Problem
+    {
+        if self.title.trim().is_empty { fail NoTitle }
+        if self.author.trim().is_empty { fail NoAuthor }
+        if self.pages == 0 { fail NoPages }
+        if self.title.char_count() > 200 || self.author.char_count() > 200 { fail TooLong }
+    }
+}
+
+pub enum Lending {
+    Done
+    Unknown
+    Taken
+}
+
+pub service Shelf {
+    fn add(draft: Draft) -> u64
+    fn find(id: u64) -> Option<Book>
+        needs Alloc
+    fn search(word: str, after: u64, most: usize) -> Vec<Book>
+        needs Alloc
+    fn lend(id: u64, reader: str) -> Lending
+    fn take_back(id: u64) -> bool
+    fn remove(id: u64) -> bool
+    fn count() -> usize
+}
+
+pub struct InMemory {
+    books: Vec<Book> = []
+    last_id: u64 = 0
+}
+
+impl InMemory {
+    fn place(self, id: u64) -> Option<usize> {
+        self.books.iter().position(|b| b.id == id)
+    }
+}
+
+impl Shelf for InMemory {
+    fn add(mut self, draft: Draft) -> u64
+        needs Alloc
+    {
+        self.last_id += 1
+        self.books.push(Book { id: self.last_id, title: draft.title.trim().to_string(), author: draft.author.trim().to_string(), pages: draft.pages, lent_to: None })
+        self.last_id
+    }
+    fn find(self, id: u64) -> Option<Book>
+        needs Alloc
+    {
+        Some(self.books[self.place(id)?].clone())
+    }
+    fn search(self, word: str, after: u64, most: usize) -> Vec<Book>
+        needs Alloc
+    {
+        let wanted: String = word.to_lower()
+        var found: Vec<Book> = []
+        for b in self.books {
+            if found.len == most { break }
+            if b.id > after && (b.title.to_lower().contains(wanted.as_str()) || b.author.to_lower().contains(wanted.as_str())) { found.push(b.clone()) }
+        }
+        found
+    }
+    fn lend(mut self, id: u64, reader: str) -> Lending
+        needs Alloc
+    {
+        let i = self.place(id) else { return Unknown }
+        if self.books[i].lent_to is Some(_) { return Taken }
+        self.books[i].lent_to = Some(reader.to_string())
+        Done
+    }
+    fn take_back(mut self, id: u64) -> bool {
+        let i = self.place(id) else { return false }
+        self.books[i].lent_to = None
+        true
+    }
+    fn remove(mut self, id: u64) -> bool {
+        let i = self.place(id) else { return false }
+        self.books.remove(i)
+        true
+    }
+    fn count(self) -> usize { self.books.len }
+}

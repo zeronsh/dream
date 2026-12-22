@@ -1,0 +1,165 @@
+use api.answer
+use shelf.{Book, InMemory, Shelf}
+use std.address.{Address, Ip}
+use std.fakenet.{FakeNet, Weather}
+use std.http.{Call, Connection, HttpError, Response, Settings, serve}
+use std.json.parse
+use std.net.{Listener, Net}
+use std.os.IoError
+use std.task.{Cancelled, Task, TaskIo}
+use std.time.{Duration, millis}
+
+struct Usage
+
+impl Display for Usage {
+    fn fmt(self, mut out: Fmt) { out.write("usage: library [PORT]") }
+}
+
+fn run(listener: Listener)
+    needs Net, Io, Clock, Err, Shelf
+    fails IoError, Cancelled
+{
+    serve(listener, Settings {}, |request, mut reply| answer(request, mut reply)?)?
+}
+
+fn beside_a_server(body: once fn(mut Connection, u16) fails IoError, HttpError)
+    needs Net, Io, Clock, Err, Alloc
+    fails IoError, HttpError
+{
+    provide Shelf = InMemory {}
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let port = Net.listens_at(listener)?.port
+    let server: Task<(), _> = Io.spawn(|| run(listener)?)
+    var connection = Connection.open("127.0.0.1", port) catch { e => { Io.cancel(server); try Io.wait(move server); fail e } }
+    let outcome = try body(mut connection, port)
+    connection.close()
+    Io.cancel(server)
+    try Io.wait(move server)
+    outcome?
+}
+
+fn show(mut to: Connection, method: str, target: str, body: str = "")
+    needs Net, Io, Out, Alloc
+    fails IoError, HttpError
+{
+    let r = to.exchange(Call { method, target, body: body.bytes() })?
+    Out.println("{method} {target} {body}")
+    Out.println("  {r.status} {r.text()?.trim()}")
+}
+
+fn main(args: [str])
+    needs Net, Io, Clock, Out, Err, Alloc
+    fails IoError, HttpError, Cancelled, Usage
+{
+    match args[1..] {
+        [] => beside_a_server(|mut c, _| {
+            show(mut c, "GET", "/books")?
+            show(mut c, "POST", "/books", r#"{"title": "Middlemarch", "author": "George Eliot", "pages": 880}"#)?
+            show(mut c, "POST", "/books", r#"{"title": "Emma", "author": "Jane Austen", "pages": 474}"#)?
+            show(mut c, "POST", "/books", r#"{"title": "", "author": "Nobody", "pages": 1}"#)?
+            show(mut c, "POST", "/books", r#"{"title": 5}"#)?
+            show(mut c, "GET", "/books?q=austen")?
+            show(mut c, "PUT", "/books/2/loan", r#"{"reader": "Ada"}"#)?
+            show(mut c, "PUT", "/books/2/loan", r#"{"reader": "Ben"}"#)?
+            show(mut c, "DELETE", "/books/1")?
+            show(mut c, "GET", "/books/1")?
+            show(mut c, "PATCH", "/books/2")?
+            show(mut c, "GET", "/health")?
+        })?
+        [text] => {
+            let port = text.to_u16() else { fail Usage {} }
+            provide Shelf = InMemory {}
+            let listener = Net.listen(Address { ip: Ip.LOCAL, port })?
+            defer Net.unlisten(move listener)
+            Out.println("the library is open at http://{Net.listens_at(listener)?}/books")
+            Out.flush()
+            run(listener)?
+        }
+        _ => fail Usage {}
+    }
+}
+
+fn status_of(mut c: Connection, method: str, target: str, body: str = "") -> u16
+    needs Net, Io, Alloc
+    fails IoError, HttpError
+{
+    c.exchange(Call { method, target, body: body.bytes() })?.status
+}
+
+fn book_in(r: Response) -> Book
+    needs Alloc
+    fails HttpError
+{
+    parse<Book>(r.text()?) catch { _ => fail HttpError.Malformed }
+}
+
+fn draft(title: str) -> String
+    needs Alloc
+{
+    "\{\"title\": {title:?}, \"author\": \"A. Writer\", \"pages\": 7\}"
+}
+
+test "a book is added, found, lent and removed" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new(Weather { delay: millis(20), random_sizes: true })
+    provide Net = net.handler()
+    beside_a_server(|mut c, _| {
+        let made = c.exchange(Call { method: "POST", target: "/books", body: draft("Tea & \"Rain\"").bytes() })?
+        expect made.status == 201 && made.header("location") == Some("/books/1")
+        let book = book_in(made)?
+        expect book == Book { id: 1, title: "Tea & \"Rain\"".to_string(), author: "A. Writer".to_string(), pages: 7, lent_to: None }
+        expect status_of(mut c, "PUT", "/books/1/loan", r#"{"reader": "Ada"}"#)? == 200
+        expect book_in(c.exchange(Call { target: "/books/1" })?)?.lent_to == Some("Ada".to_string())
+        expect status_of(mut c, "PUT", "/books/1/loan", r#"{"reader": "Ben"}"#)? == 409
+        expect status_of(mut c, "DELETE", "/books/1/loan")? == 204 && status_of(mut c, "PUT", "/books/1/loan", r#"{"reader": "Ben"}"#)? == 200
+        expect status_of(mut c, "DELETE", "/books/1")? == 204 && status_of(mut c, "DELETE", "/books/1")? == 404 && status_of(mut c, "GET", "/books/1")? == 404
+    })?
+    expect net.open_sockets() == 0
+}
+
+test "mistakes are told apart" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    beside_a_server(|mut c, _| {
+        for (method, target, body, status) in [
+            ("POST", "/books", "", 400u16),
+            ("POST", "/books", "[]", 400),
+            ("POST", "/books", r#"{"title": "x"}"#, 400),
+            ("POST", "/books", r#"{"title": " ", "author": "a", "pages": 1}"#, 422),
+            ("POST", "/books", r#"{"title": "x", "author": "a", "pages": 0}"#, 422),
+            ("POST", "/books", r#"{"title": "x", "author": "a", "pages": -1}"#, 400),
+            ("PUT", "/books", "", 405),
+            ("POST", "/books/1", "", 405),
+            ("GET", "/books/1/loan", "", 405),
+            ("PUT", "/books/9/loan", r#"{"reader": "Ada"}"#, 404),
+            ("GET", "/books/one", "", 404),
+            ("GET", "/books/1/2/3", "", 404),
+            ("GET", "/b%zz", "", 400),
+            ("GET", "/", "", 404),
+        ] {
+            expect status_of(mut c, method, target, body)? == status
+        }
+        expect c.exchange(Call { method: "PUT", target: "/books" })?.header("allow") == Some("GET, HEAD, POST")
+    })?
+}
+
+test "many readers at once get books of their own" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new(Weather { jitter: Duration { nanos: 900_000 }, random_sizes: true })
+    provide Net = net.handler()
+    beside_a_server(|mut c, port| {
+        let ids = Io.map((0..60usize).iter().collect(), 20, |i| {
+            var mine = Connection.open("127.0.0.1", port)?
+            defer mine.close()
+            book_in(mine.exchange(Call { method: "POST", target: "/books", body: draft("book {i}").bytes() })?)?.id
+        })?
+        var sorted = ids.to_vec()
+        sorted.sort()
+        expect sorted == (1..61u64).iter().collect()
+        expect c.exchange(Call { target: "/health" })?.body == b"60 books\n"
+        let first = c.exchange(Call { target: "/books" })?
+        expect first.text()?.contains("\"more\":true") && c.exchange(Call { target: "/books?after=50&q=book%20" })?.text()?.count("\"id\"") == 10
+    })?
+}
