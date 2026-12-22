@@ -1,0 +1,16 @@
+error[E0200]: expected `Vec<i64>`, found an integer
+ --> tests/fail/from_python/append.dream:5:20
+  |
+5 |     numbers.append(2)
+  |                    ^
+  = `append` empties another list into this one, `push` adds one value
+  = try: numbers.push(2)
+
+error[E0205]: parameter `other` is `mut`: write `mut more`
+ --> tests/fail/from_python/append.dream:7:20
+  |
+7 |     numbers.append(more)
+  |                    ^^^^
+  = try: numbers.append(mut more)
+
+2 errors; `dream explain E0200` tells more

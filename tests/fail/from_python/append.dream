@@ -1,0 +1,9 @@
+fn main()
+    needs Out, Alloc
+{
+    var numbers: Vec<i64> = [1]
+    numbers.append(2)
+    let more: Vec<i64> = [3]
+    numbers.append(more)
+    Out.println("{numbers:?}")
+}

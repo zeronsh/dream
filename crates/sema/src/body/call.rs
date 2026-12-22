@@ -267,7 +267,9 @@ impl<'a> Fcx<'a> {
                 }
                 let g = given[at];
                 let gspan = self.ast.exprs[g.value].span;
+                let before = self.diags.len();
                 self.check_mode(p.mode, g, p.name);
+                let written = self.diags.len();
                 ids[i] = match implicit {
                     Some((slot, bound)) if is_callback => {
                         let bound = self.normalize(bound.subst(&inst));
@@ -283,6 +285,10 @@ impl<'a> Fcx<'a> {
                         let pt = p.ty.subst(&inst);
                         let pt = self.normalize(pt);
                         let v = self.argument(g, p.mode, pt);
+                        if p.mode == Mode::Mut && self.diags.len() > written && matches!(self.body.exprs[v].kind, ExprKind::Error) {
+                            self.diags.drain(before..written);
+                            self.one_value_for_a_list(t.def, pt, name_span);
+                        }
                         if p.mode == Mode::Mut
                             && matches!(self.body.exprs[v].kind, ExprKind::Slice { .. })
                             && matches!(p.ty.kind(), TyKind::Param(..))
@@ -302,6 +308,14 @@ impl<'a> Fcx<'a> {
         self.after(r, first);
         self.give_ids(ids);
         r
+    }
+    fn one_value_for_a_list(&mut self, def: DefId, want: Ty, name_span: Span) {
+        if self.is_lang(want, self.cx.lang.vec)
+            && self.cx.name(def).as_str() == "append"
+            && let Some(d) = self.diags.pop()
+        {
+            self.diags.push(d.note("`append` empties another list into this one, `push` adds one value").replace(name_span, "push"));
+        }
     }
     fn can_change(&self, b: &Bound) -> bool {
         let p = &self.cx.p;
