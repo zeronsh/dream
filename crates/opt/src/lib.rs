@@ -1,4 +1,5 @@
 pub mod alias;
+pub mod bits;
 pub mod clone;
 pub mod control;
 pub mod dce;

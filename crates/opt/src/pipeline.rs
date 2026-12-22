@@ -2,7 +2,7 @@ use crate::ipo::graph::CallGraph;
 use crate::ipo::{inline, merge, schedule, signature, summarize, tail};
 use crate::pm::{Body, ModCx, Pass, Shared, Timing};
 use crate::summary::Summaries;
-use crate::{Opts, control, dce, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
+use crate::{Opts, bits, control, dce, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
 use dream_base::{BitSet, IndexVec, par};
 use dream_ir::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +24,7 @@ pub const ALL: &[Pass] = &[
     inline::INLINE,
     tail::TAIL_RECURSION,
     tail::TAIL_CALLS,
+    bits::BIT_ORDERS,
     nests::JOIN_NESTS,
     settle::SETTLE_STATES,
     leaps::LEAP,
@@ -184,6 +185,9 @@ fn middle(cx: &ModCx, id: FuncId, f: Function) -> Function {
     if b.run(tail::TAIL_RECURSION) {
         b.run_all(EARLY);
         b.run_all(SCALAR);
+    }
+    if b.run(bits::BIT_ORDERS) {
+        b.run_all(EARLY);
     }
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
         b.run_all(SCALAR);

@@ -26,9 +26,13 @@ fn invoke_lead(f: &Function, cx: &ModCx, p: Block, to: Block) -> usize {
 }
 
 fn clean(body: &mut Body) -> Change {
-    let changed = stop_after_noreturn(body) | branches_to_checks(&mut body.f);
+    let mut changed = stop_after_noreturn(body) | branches_to_checks(&mut body.f);
     if changed {
         body.invalidate(Change::Cfg);
+    }
+    if branches_to_absolutes(body) {
+        body.invalidate(Change::Cfg);
+        changed = true;
     }
     let cfg = body.cfg();
     let bypassed = bypass_empty(&mut body.f, body.cx, &cfg);
@@ -61,6 +65,82 @@ fn stop_after_noreturn(body: &mut Body) -> bool {
             bd.term = Term::Unreachable;
             changed = true;
         }
+    }
+    changed
+}
+
+fn below_zero(f: &Function, c: Value) -> Option<(Value, bool)> {
+    let Some(Inst::Cmp(cc, x, k)) = f.def_inst(c) else { return None };
+    match (cc, f.as_iconst(k)?) {
+        _ if f.ty(x).is_vector() || !f.ty(x).is_int() => None,
+        (Cc::Slt | Cc::Sle, 0) => Some((x, true)),
+        (Cc::Sgt | Cc::Sge, 0) | (Cc::Sgt, -1) => Some((x, false)),
+        _ => None,
+    }
+}
+
+fn branches_to_absolutes(body: &mut Body) -> bool {
+    let f = &body.f;
+    let found: Vec<(Block, Value, Block, Block)> = f
+        .blocks
+        .ids()
+        .filter_map(|b| {
+            let Term::Br { cond, then, els, .. } = f.blocks[b].term else { return None };
+            let (x, first) = below_zero(f, cond)?;
+            let (negated, kept) = if first { (then, els) } else { (els, then) };
+            let meets = match f.blocks[negated.block].term {
+                Term::Jump(j) if f.blocks[negated.block].params.is_empty() && j.block != negated.block => j,
+                _ => return None,
+            };
+            let other = match f.blocks[kept.block].term {
+                _ if kept.block == meets.block => kept,
+                Term::Jump(j) if j.block == meets.block && f.blocks[kept.block].insts.is_empty() && f.blocks[kept.block].params.is_empty() => j,
+                _ => return None,
+            };
+            let differing: Vec<(Value, Value)> = f.vals[meets.args].iter().copied().zip(f.vals[other.args].iter().copied()).filter(|(p, q)| p != q).collect();
+            let [(n, y)] = differing[..] else { return None };
+            let negates = match f.def_inst(n)? {
+                Inst::Un(UnOp::Neg, z) => z == x,
+                Inst::Ck(CkOp::SSub, k, z) | Inst::Bin(BinOp::Sub, k, z) => z == x && f.as_iconst(k) == Some(0),
+                _ => false,
+            };
+            let alone = f.blocks[negated.block].insts.iter().all(|i| is_leaf(&f.insts[*i].op) || f.insts[*i].first == n);
+            let made_here = f.blocks[negated.block].insts.iter().any(|i| f.insts[*i].first == n);
+            (y == x && negates && alone && made_here).then_some((b, x, negated.block, meets.block))
+        })
+        .collect();
+    if found.is_empty() {
+        return false;
+    }
+    let cfg = body.cfg();
+    let f = &mut body.f;
+    let mut changed = false;
+    for (b, x, arm, meets) in found {
+        if cfg.preds[arm] != [b] {
+            continue;
+        }
+        let Term::Jump(j) = f.blocks[arm].term else { continue };
+        let k = f.vals[j.args].iter().position(|v| matches!(f.values[*v].def, Def::Inst(i, _) if f.blocks[arm].insts.contains(&i) && !is_leaf(&f.insts[i].op))).unwrap();
+        let Def::Inst(i, _) = f.values[f.vals[j.args][k]].def else { unreachable!() };
+        let (ty, span) = (f.ty(x), f.spans[i]);
+        let checked = matches!(f.insts[i].op, Inst::Ck(..));
+        let mut ops: Vec<InstId> = f.blocks[arm].insts.iter().copied().filter(|x| *x != i).collect();
+        if checked {
+            let least = f.make_inst(Inst::Iconst(ty, i64::MIN >> (64 - ty.scalar_bits())), &[ty], span);
+            let fine = f.make_inst(Inst::Cmp(Cc::Ne, x, f.insts[least].first), &[Type::B1], span);
+            let check = f.make_inst(Inst::Check(f.insts[fine].first, TrapCode::Overflow), &[], span);
+            ops.extend([least, fine, check]);
+        }
+        let abs = f.make_inst(Inst::Un(UnOp::Abs, x), &[ty], span);
+        ops.push(abs);
+        let mut args = f.vals[j.args].to_vec();
+        args[k] = f.insts[abs].first;
+        let args = f.vals.extend(args);
+        f.blocks[b].insts.extend(ops);
+        f.blocks[b].term = Term::Jump(Target { block: meets, args });
+        f.blocks[arm].insts.clear();
+        f.blocks[arm].term = Term::Unreachable;
+        changed = true;
     }
     changed
 }

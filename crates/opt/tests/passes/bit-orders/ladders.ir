@@ -1,0 +1,203 @@
+func @reversed32(v0: i32) -> i32 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = iconst.i32 1431655765
+  v3 = lshr v0, v1
+  v4 = and v3, v2
+  v5 = and v0, v2
+  v6 = shl v5, v1
+  v7 = or v4, v6
+  v8 = iconst.i32 2
+  v9 = iconst.i32 858993459
+  v10 = lshr v7, v8
+  v11 = and v10, v9
+  v12 = and v7, v9
+  v13 = shl v12, v8
+  v14 = or v11, v13
+  v15 = iconst.i32 4
+  v16 = iconst.i32 252645135
+  v17 = lshr v14, v15
+  v18 = and v17, v16
+  v19 = and v14, v16
+  v20 = shl v19, v15
+  v21 = or v18, v20
+  v22 = iconst.i32 8
+  v23 = iconst.i32 16711935
+  v24 = lshr v21, v22
+  v25 = and v24, v23
+  v26 = and v21, v23
+  v27 = shl v26, v22
+  v28 = or v25, v27
+  v29 = iconst.i32 16
+  v30 = lshr v28, v29
+  v31 = shl v28, v29
+  v32 = or v30, v31
+  ret v32
+}
+
+func @reversed64(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 32
+  v2 = lshr v0, v1
+  v3 = shl v0, v1
+  v4 = or v2, v3
+  v5 = iconst.i64 16
+  v6 = iconst.i64 281470681808895
+  v7 = lshr v4, v5
+  v8 = and v7, v6
+  v9 = and v4, v6
+  v10 = shl v9, v5
+  v11 = or v8, v10
+  v12 = iconst.i64 8
+  v13 = iconst.i64 71777214294589695
+  v14 = lshr v11, v12
+  v15 = and v14, v13
+  v16 = and v11, v13
+  v17 = shl v16, v12
+  v18 = or v15, v17
+  v19 = iconst.i64 4
+  v20 = iconst.i64 1085102592571150095
+  v21 = lshr v18, v19
+  v22 = and v21, v20
+  v23 = and v18, v20
+  v24 = shl v23, v19
+  v25 = or v22, v24
+  v26 = iconst.i64 2
+  v27 = iconst.i64 3689348814741910323
+  v28 = lshr v25, v26
+  v29 = and v28, v27
+  v30 = and v25, v27
+  v31 = shl v30, v26
+  v32 = or v29, v31
+  v33 = iconst.i64 1
+  v34 = iconst.i64 6148914691236517205
+  v35 = lshr v32, v33
+  v36 = and v35, v34
+  v37 = and v32, v34
+  v38 = shl v37, v33
+  v39 = or v36, v38
+  ret v39
+}
+
+func @bytes64(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 8
+  v2 = iconst.i64 71777214294589695
+  v3 = lshr v0, v1
+  v4 = and v3, v2
+  v5 = and v0, v2
+  v6 = shl v5, v1
+  v7 = or v4, v6
+  v8 = iconst.i64 16
+  v9 = iconst.i64 281470681808895
+  v10 = lshr v7, v8
+  v11 = and v10, v9
+  v12 = and v7, v9
+  v13 = shl v12, v8
+  v14 = or v11, v13
+  v15 = iconst.i64 32
+  v16 = lshr v14, v15
+  v17 = shl v14, v15
+  v18 = or v16, v17
+  ret v18
+}
+
+func @reversed16(v0: i16) -> i16 export {
+b0:
+  v1 = iconst.i16 1
+  v2 = iconst.i16 21845
+  v3 = lshr v0, v1
+  v4 = and v3, v2
+  v5 = and v0, v2
+  v6 = shl v5, v1
+  v7 = or v4, v6
+  v8 = iconst.i16 2
+  v9 = iconst.i16 13107
+  v10 = lshr v7, v8
+  v11 = and v10, v9
+  v12 = and v7, v9
+  v13 = shl v12, v8
+  v14 = or v11, v13
+  v15 = iconst.i16 4
+  v16 = iconst.i16 3855
+  v17 = lshr v14, v15
+  v18 = and v17, v16
+  v19 = and v14, v16
+  v20 = shl v19, v15
+  v21 = or v18, v20
+  v22 = iconst.i16 8
+  v23 = lshr v21, v22
+  v24 = shl v21, v22
+  v25 = or v23, v24
+  ret v25
+}
+
+func @one_bit_off(v0: i32) -> i32 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = iconst.i32 1431655765
+  v3 = lshr v0, v1
+  v4 = and v3, v2
+  v5 = and v0, v2
+  v6 = shl v5, v1
+  v7 = or v4, v6
+  v8 = iconst.i32 2
+  v9 = iconst.i32 858993459
+  v10 = lshr v7, v8
+  v11 = and v10, v9
+  v12 = and v7, v9
+  v13 = shl v12, v8
+  v14 = or v11, v13
+  v15 = iconst.i32 4
+  v16 = iconst.i32 252645167
+  v17 = lshr v14, v15
+  v18 = and v17, v16
+  v19 = and v14, v16
+  v20 = shl v19, v15
+  v21 = or v18, v20
+  v22 = iconst.i32 8
+  v23 = iconst.i32 16711935
+  v24 = lshr v21, v22
+  v25 = and v24, v23
+  v26 = and v21, v23
+  v27 = shl v26, v22
+  v28 = or v25, v27
+  v29 = iconst.i32 16
+  v30 = lshr v28, v29
+  v31 = shl v28, v29
+  v32 = or v30, v31
+  ret v32
+}
+
+func @one_step_less(v0: i32) -> i32 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = iconst.i32 1431655765
+  v3 = lshr v0, v1
+  v4 = and v3, v2
+  v5 = and v0, v2
+  v6 = shl v5, v1
+  v7 = or v4, v6
+  v8 = iconst.i32 2
+  v9 = iconst.i32 858993459
+  v10 = lshr v7, v8
+  v11 = and v10, v9
+  v12 = and v7, v9
+  v13 = shl v12, v8
+  v14 = or v11, v13
+  v15 = iconst.i32 4
+  v16 = iconst.i32 252645135
+  v17 = lshr v14, v15
+  v18 = and v17, v16
+  v19 = and v14, v16
+  v20 = shl v19, v15
+  v21 = or v18, v20
+  v22 = iconst.i32 8
+  v23 = iconst.i32 16711935
+  v24 = lshr v21, v22
+  v25 = and v24, v23
+  v26 = and v21, v23
+  v27 = shl v26, v22
+  v28 = or v25, v27
+  ret v28
+}
