@@ -1,0 +1,25 @@
+struct Account { name: str, balance: i64 }
+
+fn fee(amount: i64) -> i64 { amount / 100 + 1 }
+
+fn withdraw(mut a: Account, amount: i64) {
+    let left = a.balance - amount - fee(amount)
+    if left < 0 { panic("{a.name} has too little") }
+    a.balance = left
+}
+
+fn main()
+    needs Out
+{
+    var a = Account { name: "ann", balance: 250 }
+    for amount in [100, 120, 40] { withdraw(mut a, amount) }
+    Out.println("{a.balance}")
+}
+
+test "a fee is one percent" { expect fee(200) == 2 }
+
+test "money is taken" {
+    var a = Account { name: "bob", balance: 50 }
+    withdraw(mut a, 10)
+    expect a.balance == 39
+}

@@ -220,3 +220,11 @@ fn a_test_checks_without_parentheses() {
     assert_eq!(dream(&dir, &["fix", "main.dream"]).status.code(), Some(0));
     assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), "fn half(n: i64) -> i64 { n / 2 }\n\ntest \"half\" {\n    expect half(8) == 4\n    expect half(9) == 4\n}\n");
 }
+
+#[test]
+fn a_parameter_is_mutable_before_its_name() {
+    let dir = with("misplaced", "struct A { n: i64 }\nfn f(a: mut A, xs: &mut [i64]) { a.n += 1; xs[0] = 2 }\nfn main() {\n    var a = A { n: 0 }\n    var x = [1]\n    f(mut a, mut x)\n}\n");
+    let o = dream(&dir, &["fix", "main.dream"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(std::fs::read_to_string(dir.join("main.dream")).unwrap().contains("fn f(mut a: A, mut xs: [i64])"));
+}

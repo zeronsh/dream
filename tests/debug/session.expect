@@ -1,0 +1,38 @@
+$ run session.dream
+panic: ann has too little at session.dream:7:19
+in withdraw(a = Account { name: "ann", balance: 26 }, amount = 40) at session.dream:7:19
+    if left < 0 { panic("{a.name} has too little") }
+  left = -15
+in main() at session.dream:15:36
+    for amount in [100, 120, 40] { withdraw(mut a, amount) }
+  a = Account { name: "ann", balance: 26 }, amount = 40
+--- exit status 101
+$ run session.dream --trace withdraw
+withdraw(a = Account { name: "ann", balance: 250 }, amount = 100) at session.dream:5:4
+  6: left = 148
+  8: a = Account { name: "ann", balance: 148 }
+withdraw returns
+withdraw(a = Account { name: "ann", balance: 148 }, amount = 120)
+  6: left = 26
+  8: a = Account { name: "ann", balance: 26 }
+withdraw returns
+withdraw(a = Account { name: "ann", balance: 26 }, amount = 40)
+  6: left = -15
+panic: ann has too little at session.dream:7:19
+in withdraw(a = Account { name: "ann", balance: 26 }, amount = 40) at session.dream:7:19
+    if left < 0 { panic("{a.name} has too little") }
+  left = -15
+in main() at session.dream:15:36
+    for amount in [100, 120, 40] { withdraw(mut a, amount) }
+  a = Account { name: "ann", balance: 26 }, amount = 40
+--- exit status 101
+$ test session.dream
+FAILED a fee is one percent
+  session.dream:19: expected fee(200) == 2
+    left:  3
+    right: 2
+1 passed, 1 failed
+--- exit status 1
+$ test session.dream money
+1 passed, 0 failed
+--- exit status 0

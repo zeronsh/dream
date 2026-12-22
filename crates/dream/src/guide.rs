@@ -9,11 +9,12 @@ pub struct Topic {
     pub text: &'static str,
     pub program: &'static str,
     pub notes: &'static [(&'static str, &'static str)],
+    pub session: &'static str,
 }
 
 macro_rules! topic {
     ($name:literal, $title:literal, $text:literal, $notes:expr) => {
-        Topic { name: $name, title: $title, text: $text, program: include_str!(concat!("../../../tests/guide/", $name, ".dream")), notes: &$notes }
+        Topic { name: $name, title: $title, text: $text, program: include_str!(concat!("../../../tests/guide/", $name, ".dream")), notes: &$notes, session: "" }
     };
 }
 
@@ -22,7 +23,8 @@ Dream: a compiled language with explicit effects, no garbage collector and no re
 Put a program in main.dream. Then:
   dream run main.dream ARGS     build and run (`dream check` only looks for errors, `-O` optimizes)
   dream fix main.dream          apply every fix the compiler is sure of; run it first when there are errors
-  dream test main.dream         run the `test` blocks
+  dream test main.dream         run the `test` blocks; `dream test main.dream WORD` only those with the word in the name
+  dream run main.dream --trace NAME   print arguments, changes and results of a function; more: `dream guide debugging`
   dream api NAME..              exact signatures of a type, service or module: `dream api Vec Map str In Fs`
   dream api --search WORDS      find a function: `dream api --search read line`
   dream guide TOPIC             more about one topic, listed at the end
@@ -154,6 +156,20 @@ Tasks of `Io` run on one thread and switch only where they wait. `Io.both` runs 
 the others, which then fail with `Cancelled` where they wait. `par_map`, `par_each` and `par_change` of lists use all cores; their closures may not change captured variables.", [
         ("Io.within(millis(5))", "None: the time was up"),
     ]),
+    Topic {
+        name: "debugging",
+        title: "panics, traces, tests, undefined behaviour, shrinking a program",
+        text: "\
+There is no debugger to attach; the commands print what one would show. Without `-O`, `dream run` and `dream test` answer a panic with the values
+involved, the calls that led there and their variables. `--trace FUNCTION` or `--trace FILE:LINE`, right after the file, prints arguments, changes and
+results; several are separated by commas, and `--limit N` ends the trace (default 200 lines). `dream test FILE NAME..` runs the tests with one of these
+words in the name; only failures are printed. `--interp` runs step by step and stops at the first undefined behaviour, which only a false `assume` or a bug
+of the compiler can cause. `dream reduce FILE --says TEXT -- COMMAND` shrinks a program while the command still fails and prints TEXT. `dream query
+NAME` or `dream query FILE:LINE:COLUMN` shows the definition, uses and callers, and through which calls a function needs a service or fails.",
+        program: include_str!("../../../tests/debug/session.dream"),
+        notes: &[],
+        session: include_str!("../../../tests/debug/session.expect"),
+    },
     topic!("macros", "derive, JSON, compile-time code, macros", "\
 `comptime f(x)` and `const` run ordinary functions while compiling. A macro gets the tokens between its braces and returns code; `quote` builds it and `$name` or `$(expr)`
 fills in. `dream expand FILE` shows the result. Macros come last: a function is nearly always enough.", [
@@ -179,6 +195,9 @@ fn shown(t: &Topic) -> String {
             out += &format!("  // {note}");
         }
         out.push('\n');
+    }
+    for line in t.session.lines().filter(|l| !l.starts_with("--- ")) {
+        out += &line.strip_prefix("$ ").map_or(format!("{line}\n"), |l| format!("\n$ dream {l}\n"));
     }
     out
 }
@@ -229,7 +248,7 @@ mod tests {
             for (place, _) in t.notes {
                 assert_eq!(t.program.matches(place).count(), 1, "{}: `{place}`", t.name);
             }
-            assert!(t.text.len() + t.program.len() < 5000, "{}", t.name);
+            assert!(t.text.len() + t.program.len() + t.session.len() < 5000, "{}", t.name);
         }
         assert!(overview().len() < 12_500, "{} bytes are more than 4,000 tokens", overview().len());
     }

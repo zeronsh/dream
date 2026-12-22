@@ -510,9 +510,13 @@ impl Parser<'_> {
             if p.at(KwVar) {
                 p.variable_parameter();
             }
-            let mode = p.mode();
+            let mut mode = p.mode();
             let name = p.ident()?;
             let ty = if p.eat(Colon) {
+                if p.at(KwMut) {
+                    p.misplaced_mut(name, mode);
+                    mode = Mode::Mut;
+                }
                 if matches!(p.peek(), Amp | Star) { p.reference_type(Some((name, mode)))? } else { p.ty()? }
             } else if name.sym == sym::SELF_VALUE {
                 TyId::NONE

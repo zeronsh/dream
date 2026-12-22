@@ -285,6 +285,12 @@ impl Parser<'_> {
         self.mention(d.replace(deleted, ""));
     }
     #[cold]
+    pub(crate) fn misplaced_mut(&mut self, name: Name, mode: Mode) {
+        let s = self.bump().span();
+        let d = Diag::error(REFERENCE, s, format!("`mut` stands before the name of the parameter: `mut {}: ..`", name.sym)).replace(Span::new(s.lo, self.cur.lo), "");
+        self.mention(if mode == Mode::Read { d.insert_before(name.span, "mut ") } else { d });
+    }
+    #[cold]
     pub(crate) fn reference_type(&mut self, parameter: Option<(Name, Mode)>) -> R<TyId> {
         let star = self.at(Star);
         let s = self.bump().span();
