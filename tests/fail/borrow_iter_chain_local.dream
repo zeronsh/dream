@@ -1,0 +1,5 @@
+fn evens() -> Iter<u32> {
+    let xs = [1u32, 2, 3, 4]
+    xs.iter().filter(|x| x % 2 == 0)
+}
+fn main() needs Out { for x in evens() { Out.println("{x}") } }

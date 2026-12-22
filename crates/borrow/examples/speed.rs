@@ -25,6 +25,9 @@ fn main() {
     let lines = modules * TYPICAL.lines().count();
     for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std")).unwrap() {
         let path = f.unwrap().path();
+        if path.extension().is_none_or(|e| e != "dream") {
+            continue;
+        }
         add(format!("std.{}", path.file_stem().unwrap().to_str().unwrap()), std::fs::read_to_string(&path).unwrap());
     }
     let failed = dream_expand::expand(&mut asts, &sm);

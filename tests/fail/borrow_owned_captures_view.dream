@@ -1,0 +1,8 @@
+struct Holder { f: move fn() -> usize }
+fn mk() -> Holder needs Alloc {
+    let s = "abc".to_string()
+    let v = s.as_str()
+    Holder { f: move || v.len }
+}
+fn main() needs Out, Alloc { let h = mk()
+    Out.println("{(h.f)()}") }

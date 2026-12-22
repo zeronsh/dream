@@ -1,0 +1,8 @@
+fn main() needs Out, Alloc {
+    var a: Vec<String> = ["x".to_string()]
+    var views: Vec<str> = []
+    for s in a { views.push(s.as_str()) }
+    a.clear()
+    a.push("yyyyyyyyyyyyyyyyyyyyyyyy".to_string())
+    Out.println(views[0])
+}

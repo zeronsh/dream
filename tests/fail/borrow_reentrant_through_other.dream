@@ -1,0 +1,16 @@
+service Db { fn each(f: fn(str))
+  fn add(s: str) }
+service Log { fn say(s: str) }
+struct Mem { rows: Vec<String> }
+impl Db for Mem {
+    fn each(self, f: fn(str)) { for r in self.rows { f(r) } }
+    fn add(mut self, s: str) needs Alloc { self.rows.push(s.to_string()) }
+}
+struct DbLog { n: u32 }
+impl Log for DbLog { fn say(mut self, s: str) needs Alloc, Db { Db.add(s) } }
+fn main() needs Out, Alloc {
+    provide Db = Mem { rows: ["a".to_string()] }
+    provide Log = DbLog { n: 0 }
+    Db.each(|r| { Log.say("more")
+        Out.println(r) })
+}

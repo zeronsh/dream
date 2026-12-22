@@ -1,0 +1,5 @@
+fn call(f: fn(u32)) { f(1) }
+fn main() needs Out, Alloc {
+    var v: Vec<u32> = [1, 2]
+    for x in v { call(|y| v.push(y)) }
+}

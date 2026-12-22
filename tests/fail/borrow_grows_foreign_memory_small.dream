@@ -1,0 +1,12 @@
+use std.alloc.Heap
+
+fn main()
+    needs Out, Alloc
+{
+    var a: Vec<u8> = Vec.with_capacity(8)
+    var b: Vec<u8> = Vec.with_capacity(8)
+    for i in 0..8u8 { a.push(1); b.push(2) }
+    provide Alloc = Heap {}
+    for i in 0..8u8 { a.push(7) }
+    Out.println("{a:?} {b:?}")
+}

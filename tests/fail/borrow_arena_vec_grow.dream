@@ -1,0 +1,9 @@
+fn main() needs Out, Alloc {
+    var v: Vec<u32> = []
+    {
+        provide Alloc = Arena.new(4096)
+        for i in 0..100u32 { v.push(i) }
+    }
+    v.push(1)
+    Out.println("{v[0]}")
+}

@@ -1,0 +1,6 @@
+fn main() needs Out, Alloc {
+    var s = "abc".to_string()
+    let v = s.as_str()
+    defer Out.println(v)
+    s.push_str("defdefdefdefdefdefdef")
+}

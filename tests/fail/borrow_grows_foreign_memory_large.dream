@@ -1,0 +1,11 @@
+use std.alloc.Heap
+
+fn main()
+    needs Out, Alloc
+{
+    var a: Vec<u64> = []
+    for i in 0..10000u64 { a.push(i) }
+    provide Alloc = Heap {}
+    for i in 0..100000u64 { a.push(i) }
+    Out.println("{a.len} {a[5]} {a[50000]}")
+}

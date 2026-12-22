@@ -1,0 +1,8 @@
+fn pick(a: [u32], b: [u32]) -> [u32] { if a.len > 1 { a } else { b } }
+fn main() needs Out, Alloc {
+    let a: Vec<u32> = [1]
+    var r: [u32] = a
+    { let b: Vec<u32> = [7, 8]
+      r = pick(a, b) }
+    Out.println("{r[0]}")
+}

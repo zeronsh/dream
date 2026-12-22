@@ -1,0 +1,7 @@
+fn drain(mut v: Vec<u32>) -> Iter<u32> { while v.pop() is Some(x) { yield x } }
+fn main() needs Out, Alloc {
+    var v: Vec<u32> = [1, 2, 3]
+    var it = drain(mut v)
+    v.push(4)
+    for x in it { Out.println("{x}") }
+}

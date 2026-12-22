@@ -1,0 +1,7 @@
+fn main() needs Out, Alloc {
+    var outer: Vec<str> = ["a"]
+    { let s = "inner".to_string()
+      var inner: Vec<str> = [s.as_str()]
+      swap(mut outer, mut inner) }
+    Out.println(outer[0])
+}

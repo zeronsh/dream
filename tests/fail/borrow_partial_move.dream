@@ -1,0 +1,8 @@
+struct P { a: String, b: String }
+fn eat(move s: String) {}
+fn main() needs Out, Alloc {
+    let p = P { a: "x".to_string(), b: "y".to_string() }
+    eat(move p.a)
+    let q = p
+    Out.println(q.a)
+}

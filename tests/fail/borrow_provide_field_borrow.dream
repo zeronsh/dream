@@ -1,0 +1,10 @@
+service Sink { fn put(x: u32) }
+struct Collect { into: mut Vec<u32> }
+impl Sink for Collect { fn put(mut self, x: u32) needs Alloc { self.into.push(x) } }
+fn main() needs Out, Alloc {
+    var seen: Vec<u32> = [1, 2]
+    provide Sink = Collect { into: mut seen }
+    let first = seen[..1]
+    Sink.put(3)
+    Out.println("{first[0]}")
+}

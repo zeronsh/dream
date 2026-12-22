@@ -1,0 +1,7 @@
+fn main() needs Out, Alloc {
+    var m: Map<str, String> = Map.new()
+    m.insert("a", "1".to_string())
+    let v = m.get("a").unwrap()
+    m.insert("b", "2".to_string())
+    Out.println(v)
+}

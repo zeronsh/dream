@@ -1,0 +1,9 @@
+fn main() needs Out, Alloc {
+    var last: str = "none"
+    var buf = "start".to_string()
+    for i in 0..3u32 {
+        Out.println(last)
+        last = buf.as_str()
+        buf.push_str("more and more and more text")
+    }
+}

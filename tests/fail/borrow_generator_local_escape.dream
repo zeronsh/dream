@@ -1,0 +1,11 @@
+fn gen() -> Iter<str> needs Alloc {
+    for i in 0..3u32 {
+        let s = "n{i}".to_string()
+        yield s.as_str()
+    }
+}
+fn main() needs Out, Alloc {
+    var all: Vec<str> = []
+    for s in gen() { all.push(s) }
+    for s in all { Out.println(s) }
+}

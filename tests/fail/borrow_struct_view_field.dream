@@ -1,0 +1,9 @@
+struct Tok { text: str }
+fn main() needs Out, Alloc {
+    var t = Tok { text: "" }
+    {
+        provide Alloc = Arena.new(4096)
+        t = Tok { text: "hello".to_string() }
+    }
+    Out.println(t.text)
+}

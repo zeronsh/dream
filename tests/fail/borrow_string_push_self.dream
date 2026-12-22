@@ -1,0 +1,5 @@
+fn main() needs Out, Alloc {
+    var s = "abc".to_string()
+    s.push_str(s)
+    Out.println(s)
+}

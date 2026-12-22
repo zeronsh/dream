@@ -1,0 +1,5 @@
+fn two(mut a: String, b: String) needs Alloc { a.push_str(b) }
+fn main() needs Out, Alloc {
+    var v: Vec<String> = ["a".to_string(), "b".to_string()]
+    two(mut v[0], v[0])
+}

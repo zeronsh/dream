@@ -1,0 +1,10 @@
+struct Bad { what: str }
+fn parse(s: str) -> u32 fails Bad { if s.len == 0 { fail Bad { what: "e" } }
+  fail Bad { what: s } }
+fn main() needs Out, Alloc {
+    var keep = Bad { what: "" }
+    { let s = "zzz".to_string()
+      let x = parse(s) catch { e => { keep = e
+        0 } } }
+    Out.println(keep.what)
+}

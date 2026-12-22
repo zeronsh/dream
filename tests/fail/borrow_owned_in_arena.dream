@@ -1,0 +1,8 @@
+struct Holder { f: move fn() -> u32 }
+fn mk() -> Holder needs Alloc {
+    provide Alloc = Arena.new(4096)
+    let n = 5u32
+    Holder { f: move || n }
+}
+fn main() needs Out, Alloc { let h = mk()
+    Out.println("{(h.f)()}") }

@@ -1,0 +1,7 @@
+struct P { name: String }
+fn main() needs Out, Alloc {
+    var p = P { name: "abc".to_string() }
+    let v = p.name.as_str()
+    let old = replace(mut p.name, "zz".to_string())
+    Out.println(v)
+}

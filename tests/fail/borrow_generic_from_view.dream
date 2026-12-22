@@ -1,0 +1,9 @@
+struct W { s: str }
+impl From<str> for W { fn from(move s: str) -> W { W { s } } }
+fn make<T: From<str>>(s: str) -> T { T.from(s) }
+fn main() needs Out, Alloc {
+    var w = W { s: "" }
+    { let s = "abc".to_string()
+      w = make(s) }
+    Out.println(w.s)
+}

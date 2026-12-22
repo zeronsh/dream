@@ -1,0 +1,12 @@
+trait Src { type Item
+  fn get(self) -> Self.Item }
+struct S { s: String }
+impl Src for S { type Item = str
+  fn get(self) -> str { self.s.as_str() } }
+fn pull<T: Src>(x: T) -> T.Item { x.get() }
+fn main() needs Out, Alloc {
+    var a: str = ""
+    { let s = S { s: "abc".to_string() }
+      a = pull(s) }
+    Out.println(a)
+}
