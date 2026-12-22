@@ -305,13 +305,35 @@ impl str {
     }
     pub fn words(self) -> Iter<str> {
         let b = self.bytes()
-        var i = 0usize
+        let p = slice_ptr(b)
+        let (space, tab, four): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b' '), Simd.splat(b'\t'), Simd.splat(4))
+        var (i, start) = (0usize, 0usize)
+        var apart = 1u32
+        while b.len - i >= 32 {
+            let v = simd_load<u8, 32>(p.add(i))
+            let spaces = simd_mask(v.lanes_eq(space) | (v - tab).lanes_le(four)) as u32
+            let behind = spaces << 1 | apart
+            let starts = behind & ~spaces
+            var ends = spaces & ~behind
+            while ends != 0 {
+                let before = starts & ~ends & (ends -% 1)
+                if before != 0 { start = i + 31 - before.leading_zeros() as usize }
+                yield self[start..i + ends.trailing_zeros() as usize]
+                ends &= ends -% 1
+            }
+            if starts != 0 { start = i + 31 - starts.leading_zeros() as usize }
+            apart = spaces >> 31
+            i += 32
+        }
         loop {
-            while i < b.len && is_space_byte(b[i]) { i += 1 }
-            if i == b.len { break }
-            let start = i
+            if apart == 1 {
+                while i < b.len && is_space_byte(b[i]) { i += 1 }
+                if i == b.len { break }
+                start = i
+            }
             while i < b.len && !is_space_byte(b[i]) { i += 1 }
             yield self[start..i]
+            apart = 1
         }
     }
 
@@ -821,6 +843,31 @@ test "split" {
     expect "x\u{e9}y\u{e9}".split('\u{e9}').collect() == ["x", "y", ""]
     let [a, b] = "k=v".split('=') else { panic("split") }
     expect a == "k" && b == "v"
+}
+
+test "words of texts longer than a vector" {
+    var state = 9u64
+    for size in 0..140usize {
+        for dense in 1..6u64 {
+            var text = String.new()
+            for _ in 0..size {
+                state = state *% 6364136223846793005 +% 1442695040888963407
+                let roll = state >> 40
+                let space = [b' ', b'\t', b'\n', b'\r', 11, 12][(roll % 6) as usize]
+                let other = [b'a', 8, 14, b'!', 31, 127, b'0', 0][(roll % 8) as usize]
+                text.push_byte(if (roll >> 8) % 6 < dense { other } else { space })
+            }
+            var expected: Vec<str> = []
+            var start = 0usize
+            for i in 0..=size {
+                if i == size || is_space_byte(text.bytes()[i]) {
+                    if start < i { expected.push(text[start..i]) }
+                    start = i + 1
+                }
+            }
+            expect text.words().collect() == expected
+        }
+    }
 }
 
 test "lines and words" {
