@@ -2,6 +2,7 @@ use dream_ast::token::TokenKind;
 use dream_ast::{Ast, ItemId, ItemKind, Token, UseTree};
 use dream_base::par::par_map;
 use dream_base::{Diag, FileId, FxHashSet, List, SourceMap, Symbol};
+use dream_expand::Expanded;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -120,11 +121,18 @@ impl Loader {
     }
 
     pub fn load(&mut self, files: &[(PathBuf, String)], modules: &[String]) -> Result<(), String> {
-        let mut found = vec![];
-        for (path, module) in files {
+        let read = |(path, module): &(PathBuf, String)| {
             let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            Ok((path.clone(), module.clone(), text.into()))
+        };
+        self.load_texts(files.iter().map(read).collect::<Result<_, String>>()?, modules)
+    }
+
+    pub fn load_texts(&mut self, files: Vec<(PathBuf, String, Arc<str>)>, modules: &[String]) -> Result<(), String> {
+        let mut found = vec![];
+        for (path, module, text) in files {
             self.requested.insert(module.clone());
-            found.push((module.clone(), Found { path: path.clone(), text: text.into(), embedded: None }));
+            found.push((module, Found { path, text, embedded: None }));
         }
         let mut wanted: Vec<Vec<String>> = modules.iter().map(|m| split(m)).collect();
         wanted.push(split(PRELUDE));
@@ -135,6 +143,18 @@ impl Loader {
         let needs = generated.iter().fold(0, |all, tokens| all | mentioned(tokens, &self.mentions)) & self.optional;
         self.optional &= !needs;
         self.follow(vec![], optional_modules(needs).map(split).collect())
+    }
+
+    pub fn expand_from(&mut self, first: &mut usize, record: bool) -> Result<Expanded, String> {
+        let written: Vec<usize> = self.loaded.asts.iter().map(|a| a.tokens.len()).collect();
+        let Loaded { asts, sources, .. } = &mut self.loaded;
+        let expanded = dream_expand::expand_with(asts, sources, dream_expand::Options { first: *first, record, ..Default::default() });
+        *first = written.len();
+        if expanded.count > 0 && !expanded.diags.iter().any(Diag::is_error) {
+            let generated: Vec<Vec<Token>> = asts.iter().zip(written).map(|(a, n)| a.tokens[n..].to_vec()).collect();
+            self.load_mentioned_by(&generated.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        }
+        Ok(expanded)
     }
 
     fn follow(&mut self, mut found: Vec<(String, Found)>, mut wanted: Vec<Vec<String>>) -> Result<(), String> {

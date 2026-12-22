@@ -1,0 +1,96 @@
+use crate::behaviour::{Behaviour, End};
+use crate::system;
+use dream_interp::{Host, HostMem, Limits, Machine, Outcome, Res, Stop, Val};
+use dream_ir::Module;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const PAGE: u64 = 4096;
+const PENDING_WORD: i64 = 7;
+
+#[derive(Default)]
+struct Streams {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    left: Option<u8>,
+}
+
+struct System(Rc<RefCell<Streams>>);
+
+impl Host for System {
+    fn syscall(&mut self, mem: &mut dyn HostMem, args: &[i64]) -> Res<i64> {
+        let arg = |i: usize| args.get(i).copied().unwrap_or(0) as u64;
+        let mut streams = self.0.borrow_mut();
+        Ok(match args[0] {
+            system::WRITE => {
+                let bytes = mem.read(arg(2), arg(3))?;
+                match arg(1) {
+                    1 => streams.stdout.extend(&bytes),
+                    2 => streams.stderr.extend(&bytes),
+                    _ => return Ok(system::BAD_FILE),
+                }
+                bytes.len() as i64
+            }
+            system::MMAP => {
+                let at = mem.alloc(arg(2), PAGE)?;
+                mem.write(at, &vec![0; arg(2) as usize])?;
+                at as i64
+            }
+            system::MUNMAP => {
+                mem.free(arg(1))?;
+                0
+            }
+            system::MREMAP => {
+                let (from, old, new) = (arg(1), arg(2), arg(3));
+                let kept = mem.read(from, old.min(new))?;
+                let at = mem.alloc(new, PAGE)?;
+                mem.write(at, &vec![0; new as usize])?;
+                mem.write(at, &kept)?;
+                mem.free(from)?;
+                at as i64
+            }
+            system::MADVISE => 0,
+            system::EXIT | system::EXIT_GROUP => {
+                streams.left = Some(arg(1) as u8);
+                return Err(Stop::Unsupported("the program left".into()));
+            }
+            n => return Err(Stop::Unsupported(format!("system call {n}"))),
+        })
+    }
+}
+
+pub fn run(module: &Module, fuel: u64) -> Behaviour {
+    let streams = Rc::new(RefCell::new(Streams::default()));
+    let limits = Limits { fuel, ..Limits::default() };
+    let mut machine = Machine::with(module, limits, Box::new(System(streams.clone()))).expect("the globals fit");
+    let entry = module.entry.expect("an executable module has an entry");
+    let args: Vec<Val> = module.decls[entry].sig.params.iter().map(|_| machine.buffer(&[0; 64], 16).expect("a small buffer fits")).collect();
+    let (outcome, place) = machine.call_located(entry, &args);
+    let left = streams.borrow().left;
+    let end = match (outcome, left) {
+        (_, Some(status)) => End::Exit(status),
+        (Outcome::Trapped(code, _), None) => {
+            let pending = pending_output(&mut machine);
+            streams.borrow_mut().stdout.extend(pending);
+            End::Trap(code)
+        }
+        (Outcome::OutOfFuel | Outcome::OutOfMemory, None) => End::TooLong,
+        (Outcome::UndefinedBehaviour(why), None) => End::Undefined(format!("{why} in {place}")),
+        (other, None) => End::Crash(format!("{other:?} in {place}")),
+    };
+    drop(machine);
+    let Streams { stdout, stderr, .. } = streams.take();
+    Behaviour { stdout, stderr, end }
+}
+
+fn pending_output(machine: &mut Machine) -> Vec<u8> {
+    let read = |machine: &Machine, at: u64, len: u64| machine.mem.peek(at, len).map(|r| r.0).unwrap_or_default();
+    let word = |machine: &Machine, at: u64| u64::from_le_bytes(read(machine, at, 8).try_into().unwrap_or_default());
+    let Ok(block) = machine.thread_block() else { return vec![] };
+    let pending = word(machine, block.w[0] + PENDING_WORD as u64 * 8);
+    if pending == 0 {
+        return vec![];
+    }
+    let (buffer, used) = (word(machine, pending), word(machine, pending + 8));
+    if used == 0 { vec![] } else { read(machine, buffer, used) }
+}

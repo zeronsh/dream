@@ -1,0 +1,9 @@
+pub const WRITE: i64 = 1;
+pub const MMAP: i64 = 9;
+pub const MUNMAP: i64 = 11;
+pub const MREMAP: i64 = 25;
+pub const MADVISE: i64 = 28;
+pub const EXIT: i64 = 60;
+pub const EXIT_GROUP: i64 = 231;
+pub const BAD_FILE: i64 = -9;
+pub const NOT_AVAILABLE: i64 = -38;

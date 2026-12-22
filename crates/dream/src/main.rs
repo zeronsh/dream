@@ -1,31 +1,10 @@
-mod backend;
-mod bench;
-mod cli;
-mod diagnostics;
-mod driver;
-mod explain;
-mod fingerprint;
-mod format;
-mod generate;
-mod incremental;
-mod interpret;
-mod ir_command;
-mod memory;
-mod modules;
-mod process;
-mod timing;
-mod topics;
-
+use dream::{EXIT_FAILURE, EXIT_INTERNAL, EXIT_USAGE, cli, diagnostics, driver, explain, ir_command, memory};
 use dream_base::alloc::ThreadHeap;
 use std::io::Write as _;
 use std::process::ExitCode;
 
 #[global_allocator]
 static HEAP: ThreadHeap = ThreadHeap;
-
-pub const EXIT_FAILURE: u8 = 1;
-pub const EXIT_USAGE: u8 = 2;
-pub const EXIT_INTERNAL: u8 = 70;
 
 fn main() -> ExitCode {
     memory::grow_heaps_in_large_steps();

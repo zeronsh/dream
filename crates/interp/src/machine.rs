@@ -603,7 +603,7 @@ impl<'m> Machine<'m> {
         Ok(Flow::Next)
     }
 
-    fn thread_block(&mut self) -> Res<Val> {
+    pub fn thread_block(&mut self) -> Res<Val> {
         if let Some(t) = self.thread {
             return Ok(t);
         }

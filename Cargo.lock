@@ -189,3 +189,26 @@ dependencies = [
  "dream-base",
  "dream-ir",
 ]
+
+[[package]]
+name = "dreamfuzz"
+version = "0.1.0"
+dependencies = [
+ "dream",
+ "dream-ast",
+ "dream-base",
+ "dream-borrow",
+ "dream-codegen",
+ "dream-fast",
+ "dream-interp",
+ "dream-ir",
+ "dream-link",
+ "dream-lower",
+ "dream-opt",
+ "dream-parse",
+ "dream-prove",
+ "dream-sema",
+ "dream-store",
+ "dream-thir",
+ "dream-x64",
+]

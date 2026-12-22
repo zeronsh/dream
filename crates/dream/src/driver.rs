@@ -141,21 +141,15 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         if diagnostics::report(std::mem::take(&mut loader.loaded.diags), &loader.loaded.sources) {
             return Ok(Built::Nothing);
         }
-        let parsed: Vec<usize> = loader.loaded.asts.iter().map(|a| a.tokens.len()).collect();
-        let Loaded { asts, sources, .. } = &mut loader.loaded;
-        let options = dream_expand::Options { first, record: o.command == Command::Expand, ..Default::default() };
-        let expanded = timings.phase("expand", || dream_expand::expand_with(asts, sources, options));
+        let written = loader.loaded.asts[0].tokens.len();
+        let expanded = timings.phase("expand", || loader.expand_from(&mut first, o.command == Command::Expand))?;
         timings.work(expanded.count, "macros");
+        let Loaded { asts, sources, .. } = &loader.loaded;
         if o.command == Command::Expand {
-            print_expansions(o, &expanded.expansions, &asts[0], parsed[0], sources);
+            print_expansions(o, &expanded.expansions, &asts[0], written, sources);
         }
         if diagnostics::report(expanded.diags, sources) {
             return Ok(Built::Nothing);
-        }
-        first = parsed.len();
-        if expanded.count > 0 {
-            let generated: Vec<Vec<dream_ast::Token>> = asts.iter().zip(parsed).map(|(a, n)| a.tokens[n..].to_vec()).collect();
-            loader.load_mentioned_by(&generated.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
         }
     }
     if o.command == Command::Expand {

@@ -32,6 +32,7 @@ pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
         Exit::Trapped(c) => Native::Trapped(Some(c)),
         Exit::TimedOut => Native::Crashed("the program did not finish".into()),
         Exit::Crashed(s) => Native::Crashed(s),
+        Exit::Left(status) => Native::Crashed(format!("the program left with {status}")),
     }
 }
 

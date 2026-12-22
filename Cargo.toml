@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+dream = { path = "crates/dream" }
 dream-base = { path = "crates/base" }
 dream-ast = { path = "crates/ast" }
 dream-parse = { path = "crates/parse" }

@@ -29,6 +29,8 @@ const THREAD_CPU_CLOCK: i64 = 3;
 const NOTIFY_THREAD: u32 = 4;
 const SIGILL: u64 = 4;
 const SIGALRM: i32 = 14;
+const LEFT: u64 = u64::MAX;
+const STACK_LEFT_UNDISTURBED: usize = 32 << 10;
 const SIGNALS: [i32; 5] = [SIGILL as i32, 7, 8, 11, SIGALRM];
 const SA_SIGINFO: u64 = 4;
 const SA_RESTORER: u64 = 0x0400_0000;
@@ -45,6 +47,7 @@ pub enum Exit {
     Trapped(TrapCode),
     Crashed(String),
     TimedOut,
+    Left(i64),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -153,6 +156,7 @@ unsafe extern "C" fn enter(frame: *mut Frame) {
         "push rbx", "push rbp", "push r12", "push r13", "push r14", "push r15", "sub rsp, 8",
         "mov r14, rdi",
         "mov [r14 + 352], rsp",
+        "sub rsp, {undisturbed}",
         "mov rcx, [r14 + 344]",
         "mov rsi, [r14 + 336]",
         "sub rsp, rcx",
@@ -173,10 +177,11 @@ unsafe extern "C" fn enter(frame: *mut Frame) {
         "xor rbx, 0x1111", "xor rbp, 0x2222", "xor r12, 0x4444", "xor r13, 0x8888",
         "xor r15, [r14 + 320]",
         "or rbx, rbp", "or rbx, r12", "or rbx, r13", "or rbx, r15",
-        "mov rax, [r14 + 352]", "sub rax, [r14 + 344]", "sub rax, rsp", "or rbx, rax",
+        "mov rax, [r14 + 352]", "sub rax, [r14 + 344]", "sub rax, {undisturbed}", "sub rax, rsp", "or rbx, rax",
         "mov [r14 + 368], rbx",
         "jmp {leave}",
         leave = sym leave,
+        undisturbed = const STACK_LEFT_UNDISTURBED,
     )
 }
 
@@ -188,6 +193,16 @@ unsafe extern "C" fn leave() {
         "add rsp, 8", "pop r15", "pop r14", "pop r13", "pop r12", "pop rbp", "pop rbx",
         "ret",
     )
+}
+
+pub unsafe fn leave_with(status: i64) -> ! {
+    let frame = ACTIVE.get();
+    assert!(!frame.is_null(), "no generated code is running");
+    unsafe {
+        (*frame).signal = LEFT;
+        (*frame).fault = status as u64;
+        asm!("mov r14, {frame}", "jmp {leave}", frame = in(reg) frame, leave = sym leave, options(noreturn))
+    }
 }
 
 #[unsafe(naked)]
@@ -390,6 +405,9 @@ impl Jit {
         ACTIVE.set(outer);
         drop(timer);
         let fr = unsafe { std::ptr::read_volatile(&raw const fr) };
+        if fr.signal == LEFT {
+            return Exit::Left(fr.fault as i64);
+        }
         if fr.signal != 0 {
             let at = fr.fault.wrapping_sub(self.base);
             if fr.signal == SIGALRM as u64 {

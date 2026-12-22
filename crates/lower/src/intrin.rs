@@ -34,7 +34,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return Place::Val(Vals::of(&[p]));
                 }
                 if l.ssa {
-                    return Place::Val(self.load_all(Addr::ptr(p), l));
+                    return Place::Val(l.comps.iter().map(|c| self.b.load(c.ty, p, c.off as i32, Mem::align(1))).collect());
                 }
                 let d = dst.unwrap_or_else(|| self.temp(l));
                 self.copy(d, Addr::ptr(p), l, false);
@@ -54,7 +54,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let vl = self.lay_of(args[1]);
                 let v = self.eval(args[1], None);
                 let v = self.settle(v, vl);
-                if !self.b.dead() {
+                if self.b.dead() {
+                    return Self::unit();
+                }
+                if vl.ssa {
+                    let parts = self.read(v, vl);
+                    for (c, v) in vl.comps.iter().zip(parts.iter()) {
+                        self.b.store(v, p, c.off as i32, Mem::align(1));
+                    }
+                } else {
                     self.put(Addr::ptr(p), v, vl);
                 }
                 return Self::unit();

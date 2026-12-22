@@ -1,0 +1,21 @@
+pub mod backend;
+mod bench;
+pub mod cli;
+pub mod diagnostics;
+pub mod driver;
+pub mod explain;
+mod fingerprint;
+mod format;
+mod generate;
+mod incremental;
+mod interpret;
+pub mod ir_command;
+pub mod memory;
+pub mod modules;
+mod process;
+mod timing;
+mod topics;
+
+pub const EXIT_FAILURE: u8 = 1;
+pub const EXIT_USAGE: u8 = 2;
+pub const EXIT_INTERNAL: u8 = 70;
