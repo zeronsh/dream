@@ -1,0 +1,41 @@
+trait T0<S, R> {
+    fn make(self, s: S) -> R
+}
+
+trait T1<S, R>: T0<S, R> {}
+trait T2<S, R>: T1<S, R> {}
+trait T3<S, R>: T2<S, R> {}
+trait T4<S, R>: T3<S, R> {}
+trait T5<S, R>: T4<S, R> {}
+trait T6<S, R>: T5<S, R> {}
+trait T7<S, R>: T6<S, R> {}
+trait T8<S, R>: T7<S, R> {}
+trait T9<S, R>: T8<S, R> {}
+struct Whole {}
+
+impl T0<str, Option<str>> for Whole {
+    fn make(self, s: str) -> Option<str> { Some(s) }
+}
+
+impl T1<str, Option<str>> for Whole {}
+impl T2<str, Option<str>> for Whole {}
+impl T3<str, Option<str>> for Whole {}
+impl T4<str, Option<str>> for Whole {}
+impl T5<str, Option<str>> for Whole {}
+impl T6<str, Option<str>> for Whole {}
+impl T7<str, Option<str>> for Whole {}
+impl T8<str, Option<str>> for Whole {}
+impl T9<str, Option<str>> for Whole {}
+fn made<X: T9<S, R>, S, R>(x: X, s: S) -> R { x.make(s) }
+
+fn main()
+    needs Out, Alloc
+{
+    var r: Option<str> = None
+    {
+        let s = "a text that is long enough to be stored".to_string()
+        r = made(Whole {}, s.as_str())
+    }
+    let t = "another text of the same length, as it is".to_string()
+    Out.println("{r:?} {t}")
+}

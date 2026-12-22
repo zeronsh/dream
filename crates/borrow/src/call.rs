@@ -136,7 +136,9 @@ impl<'a> Checker<'a> {
             let v = self.callee_value(f);
             self.ran.push(self.span(f));
             self.hold(v, f);
-            self.pending.last_mut().unwrap().linear = false;
+            let called = self.is_place(f) && self.is_stateful(self.ty(f)) && !self.runs_once(self.ty(f)) && matches!(self.ty(f).kind(), TyKind::Closure(..));
+            let op = self.pending.last_mut().unwrap();
+            (op.linear, op.called) = (false, called);
         }
         let first = self.pending.len();
         let expected = self.expected_types(callee, sig, targs);
@@ -784,7 +786,7 @@ impl<'a> Checker<'a> {
                 self.link(&op, v, self.span(e));
             }
             if self.grows(op.ty, Mode::Mut) {
-                self.rehome(pl.root, pl.lent, homes, 0);
+                self.rehome(pl.root, pl.lent, homes, &mut vec![]);
             }
             let Some(sink) = contract.params.get(i - first) else { continue };
             let mut sink = *sink;
@@ -854,7 +856,7 @@ impl<'a> Checker<'a> {
             }
             all.top = Set::EMPTY;
             for (ty, val) in given {
-                let op = Operand { place: None, mode: Mode::Read, sliced: false, running: false, val, expr: e, ty, linear: false, poison: 0 };
+                let op = Operand { place: None, mode: Mode::Read, sliced: false, running: false, val, expr: e, ty, linear: false, called: false, poison: 0 };
                 if self.props(ty) & props::REFS != 0 && !self.link(&op, all, self.span(e)) {
                     break;
                 }

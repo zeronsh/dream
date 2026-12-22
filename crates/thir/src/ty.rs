@@ -105,6 +105,7 @@ pub mod flags {
 struct Entry {
     kind: TyKind,
     flags: u8,
+    size: u32,
 }
 const SHARDS: usize = 32;
 const BASE: usize = 1024;
@@ -205,10 +206,23 @@ impl Interner {
                 Err(c) => c,
             };
         }
-        unsafe { p.add(o).write(Entry { kind, flags }) };
+        unsafe { p.add(o).write(Entry { kind, flags, size: self.size_of(&kind) }) };
         let t = Ty(id << 1 | (flags != 0) as u32);
         g.insert(kind, t);
         t
+    }
+    fn size_of(&self, k: &TyKind) -> u32 {
+        let f = |t: Ty| self.entry(t.0).size;
+        let l = |ts: Tys| ts.iter().fold(0u32, |a, t| a.saturating_add(f(*t)));
+        let parts = match *k {
+            TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::Ptr(t) | TyKind::View(t) => f(t),
+            TyKind::Array(t, n) | TyKind::Simd(t, n) => f(t).saturating_add(f(n)),
+            TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::ErrorSet(ts) | TyKind::Service(_, ts) | TyKind::Closure(_, _, ts) | TyKind::Opaque(_, ts) => l(ts),
+            TyKind::Assoc { of, args, .. } => f(of).saturating_add(l(args)),
+            TyKind::Fn(ft) => ft.params.iter().fold(f(ft.ret).saturating_add(l(ft.needs)).saturating_add(l(ft.fails)), |a, (_, t)| a.saturating_add(f(*t))),
+            _ => 0,
+        };
+        parts.saturating_add(1)
     }
     fn flags_of(&self, k: &TyKind) -> u8 {
         let f = |t: Ty| self.entry(t.0).flags;
@@ -267,6 +281,9 @@ impl Ty {
     #[inline]
     pub fn flags(self) -> u8 {
         INTERNER.get().entry(self.0).flags
+    }
+    pub fn size(self) -> u32 {
+        INTERNER.get().entry(self.0).size
     }
     #[inline]
     pub fn has(self, f: u8) -> bool {

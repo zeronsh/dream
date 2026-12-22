@@ -285,10 +285,10 @@ impl Cx<'_> {
     fn projection(&self, env: TyEnv, of: Ty, name: ast::Ident, diags: &mut Vec<Diag>) -> Ty {
         let mut givers = vec![];
         for b in env.generics.bounds.iter().filter(|b| b.ty == of) {
-            self.traits_with_assoc(of, b.trait_, name.sym, 0, &mut givers);
+            self.traits_with_assoc(of, b.trait_, name.sym, &mut vec![], &mut givers);
         }
         for t in self.asked_of(of) {
-            self.traits_with_assoc(of, t, name.sym, 0, &mut givers);
+            self.traits_with_assoc(of, t, name.sym, &mut vec![], &mut givers);
         }
         match givers[..] {
             [] => {}
@@ -341,7 +341,7 @@ impl Cx<'_> {
         self.lower_bounds(a, env, t, bounds, &mut Sink { diags: &mut vec![], infer: None }, &mut out);
         out.into_iter().map(|b| TraitRef { def: b.trait_.def, args: intern_tys(&b.trait_.args.iter().map(|x| x.subst(&full)).collect::<Vec<_>>()) }).collect()
     }
-    fn traits_with_assoc(&self, of: Ty, t: TraitRef, name: Symbol, depth: u32, out: &mut Vec<TraitRef>) {
+    fn traits_with_assoc(&self, of: Ty, t: TraitRef, name: Symbol, path: &mut Vec<DefId>, out: &mut Vec<TraitRef>) {
         let ItemKind::Trait { items, supers, .. } = self.item(t.def).kind else { return };
         let a = self.ast(t.def);
         if a.item_lists[items].iter().any(|i| matches!(a.items[*i].kind, ItemKind::TypeAlias { .. }) && a.items[*i].name.sym == name) {
@@ -350,9 +350,10 @@ impl Cx<'_> {
             }
             return;
         }
-        if depth > 16 || supers.is_empty() {
+        if supers.is_empty() || path.contains(&t.def) {
             return;
         }
+        path.push(t.def);
         let me = Ty::param(0, sym::SELF_TYPE);
         let mut generics = self.plain_generics(t.def);
         generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type });
@@ -361,9 +362,10 @@ impl Cx<'_> {
         for s in &a.ty_lists[supers] {
             if let Some(s) = self.lower_bound(a, env, me, *s, &mut Sink { diags: &mut vec![], infer: None }) {
                 let s = TraitRef { def: s.def, args: intern_tys(&s.args.iter().map(|x| x.subst(&args)).collect::<Vec<_>>()) };
-                self.traits_with_assoc(of, s, name, depth + 1, out);
+                self.traits_with_assoc(of, s, name, path, out);
             }
         }
+        path.pop();
     }
 
     pub fn declared_generics(&self, d: DefId) -> &[ast::GenericParam] {

@@ -271,11 +271,11 @@ impl<'a> Checker<'a> {
     pub fn hold(&mut self, val: Val, e: ExprId) {
         let ty = self.ty(e);
         let linear = self.is_linear(ty);
-        self.pending.push(Operand { place: None, mode: Mode::Move, sliced: false, running: false, val, expr: e, ty, linear, poison: 0 });
+        self.pending.push(Operand { place: None, mode: Mode::Move, sliced: false, running: false, val, expr: e, ty, linear, called: false, poison: 0 });
     }
     pub fn hold_place(&mut self, pl: Place, mode: Mode, e: ExprId) {
         let ty = if e.is_some() { self.ty(e) } else { Ty::UNIT };
-        self.pending.push(Operand { place: Some(pl), mode, sliced: false, running: false, val: pl.val, expr: e, ty, linear: false, poison: 0 });
+        self.pending.push(Operand { place: Some(pl), mode, sliced: false, running: false, val: pl.val, expr: e, ty, linear: false, called: false, poison: 0 });
     }
     pub fn hold_address(&mut self, pl: Place, mode: Mode, e: ExprId) {
         if (mode != Mode::Mut || pl.behind) && pl.root != NOWHERE && self.reach {

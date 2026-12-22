@@ -173,15 +173,15 @@ impl<'a> Checker<'a> {
         let lent = c.val.all(&mut self.s.sets);
         let place = Place { root: h.0, path: Path::ROOT, skipped: Some(0), lent, val: c.val, reach: Reach::Owned, behind: false, viewed: false, sliced: self.is_sliced(h), expr: ExprId::NONE };
         if self.is_shared(ty) {
-            self.pending.push(Operand { place: Some(place), mode: Mode::Read, sliced: false, running: false, val: c.val, expr: ExprId::NONE, ty, linear: false, poison: 0 });
+            self.pending.push(Operand { place: Some(place), mode: Mode::Read, sliced: false, running: false, val: c.val, expr: ExprId::NONE, ty, linear: false, called: false, poison: 0 });
             self.share(self.pending.len() - 1, v, span);
             self.pending.pop();
         }
         let kept = self.mask(v, ty);
         let val = self.join(c.val, kept);
         self.s.state.set(h.0 as usize, Cell { val, ..c });
-        self.store_through(lent, v, span, 0);
-        self.rehome(h.0, lent, v.home, 0);
+        self.store_through(lent, v, span, &mut vec![]);
+        self.rehome(h.0, lent, v.home, &mut vec![]);
     }
 
     pub fn check_provided_storage(&mut self, service: Ty, value: ExprId, home: Set) {

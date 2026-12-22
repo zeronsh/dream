@@ -36,7 +36,7 @@ impl<'a> Checker<'a> {
             return;
         }
         for r in self.sharing(op) {
-            self.rehome(r, Set::EMPTY, homes, 0);
+            self.rehome(r, Set::EMPTY, homes, &mut vec![]);
         }
     }
     fn needs_alloc(&mut self, sig: Option<&FnSig>) -> bool {
@@ -246,8 +246,8 @@ impl<'a> Checker<'a> {
         depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && sig.params.iter().any(|q| q.mode != Mode::Read)) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
     }
 
-    pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, depth: u32) {
-        if homes.is_empty() || depth > 8 {
+    pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, seen: &mut Vec<u32>) {
+        if homes.is_empty() {
             return;
         }
         if root != NOWHERE && self.is_body_local(root) {
@@ -261,8 +261,12 @@ impl<'a> Checker<'a> {
         }
         let roots: Vec<u32> = self.s.sets.get(lent).iter().map(|t| self.s.tokens.root(*t)).filter(|r| *r != NOWHERE && *r != root).collect();
         for r in roots {
+            if seen.contains(&r) {
+                continue;
+            }
+            seen.push(r);
             let further = if self.is_body_local(r) { self.s.state.cells[r as usize].place } else { Set::EMPTY };
-            self.rehome(r, further, homes, depth + 1);
+            self.rehome(r, further, homes, seen);
         }
     }
 

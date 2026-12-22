@@ -147,6 +147,7 @@ impl<'a> Checker<'a> {
         match ev.death {
             Death::Written => d.label(ev.span, format!("`{name}` is overwritten here")),
             Death::Borrowed => d.label(ev.span, by),
+            Death::Ran => d.label(ev.span, format!("a closure that may change `{name}` runs here")),
             Death::Moved => d.label(ev.span, format!("`{name}` is moved away here")),
             Death::Read => d.label(ev.span, format!("`{name}` is used directly here, which ends the exclusive borrow")),
             Death::ScopeEnd => d.label(ev.span, format!("`{name}` ends with this block")),

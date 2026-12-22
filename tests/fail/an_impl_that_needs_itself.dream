@@ -1,0 +1,37 @@
+trait Show {
+    fn show(self) -> i64
+}
+
+struct Pair<T> {
+    t: T
+}
+
+struct Deeper<T> {
+    t: T
+}
+
+impl<T> Show for Pair<T>
+    where Pair<(T, T)>: Show
+{
+    fn show(self) -> i64 { 1 }
+}
+
+impl<T> Show for Deeper<T>
+    where Deeper<Option<T>>: Show
+{
+    fn show(self) -> i64 { 2 }
+}
+
+fn shown<X: Show>(x: X) -> i64 { x.show() }
+
+fn same(
+    a: Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<i64>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+) -> bool { a == a }
+
+fn main()
+    needs Out
+{
+    Out.println("{shown(Pair { t: 1 })}")
+    Out.println("{shown(Deeper { t: 1 })}")
+    Out.println("{same(None)}")
+}

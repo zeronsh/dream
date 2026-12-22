@@ -1,0 +1,44 @@
+fn apply(mut f: fn(i64) -> i64, x: i64) -> i64 { f(x) }
+
+fn deep(n: i64, mut f: fn(i64) -> i64, x: i64) -> i64 {
+    if n == 0 { x } else { deep(n - 1, mut f, x + f(x)) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let say = |x: i64| {
+        Out.println("a {x}")
+        7
+    }
+    [9, -9].iter().each(|y| { let _ = say(y) })
+    let say_twice = |x: i64| say(x) + say(x + 1)
+    Out.println("{[1, 2].iter().map(|y| say_twice(y)).sum()}")
+
+    var n = 0
+    var text = "".to_string()
+    let bump = |x: i64| {
+        n += x
+        text.push_str("{x}.")
+        n
+    }
+    var both = |x: i64| {
+        let before = n
+        let first = bump(x)
+        assert first == n && before + x == n
+        let _ = bump(1)
+        Out.println("{before} {first} {n} {text.len}")
+        n
+    }
+    Out.println("{both(3)} {n}")
+    Out.println("{apply(mut both, n)} {n} {text}")
+    var outer = |x: i64| {
+        let was = n
+        let now = both(x)
+        [was, now, n].iter().sum()
+    }
+    Out.println("{deep(2, mut outer, 1)} {n}")
+    let end = n
+    let _ = outer(0)
+    Out.println("{end} {n} {text}")
+}

@@ -1,0 +1,52 @@
+fn counted()
+    needs Out
+{
+    var n = 0
+    let bump = || { n += 1 }
+    assert n == 0
+    bump()
+    assert n >= 0
+    let was = n
+    bump()
+    assert n == was
+    assert was == was
+}
+
+fn nested()
+    needs Alloc
+{
+    var xs = [1, 2, 3].to_vec()
+    let drop_one = || { let _ = xs.pop() }
+    let drop_two = || {
+        drop_one()
+        drop_one()
+    }
+    if xs.len == 3 {
+        assert xs.len > 2
+        drop_two()
+        assert xs.len > 2
+    }
+    drop_two()
+    assert xs.len <= 3
+}
+
+fn passed(ys: [i64]) {
+    var i = 0usize
+    var step = || { i += 1 }
+    while i < ys.len {
+        assert i < ys.len
+        ys.iter().each(|_| {})
+        run(mut step)
+        assert i < ys.len
+    }
+}
+
+fn run(mut f: fn()) { f() }
+
+fn main()
+    needs Out, Alloc
+{
+    counted()
+    nested()
+    passed([1])
+}

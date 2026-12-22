@@ -9,6 +9,11 @@ pub enum Sel {
     None,
 }
 
+fn shortened(name: String) -> String {
+    const LONGEST: usize = 200;
+    if name.chars().count() <= LONGEST { name } else { name.chars().take(LONGEST).chain("..".chars()).collect() }
+}
+
 impl<'a> Fcx<'a> {
     pub fn zonk(&self, t: Ty) -> Ty {
         self.s.infer.zonk(t)
@@ -54,6 +59,9 @@ impl<'a> Fcx<'a> {
         }
     }
     pub fn suggest_derive(&mut self, d: Diag, ty: Ty, tr: DefId) -> Diag {
+        if let Some(why) = resolve::why_stopped(&self.cx.p, &self.generics.bounds, ty, TraitRef { def: tr, args: &[] }) {
+            return d.note(why);
+        }
         match self.lacking(ty, tr) {
             Some(a) => {
                 let d = d.note(format!("add `@derive({})` to `{}`", self.cx.name(tr), self.cx.name(a)));
@@ -181,10 +189,10 @@ impl<'a> Fcx<'a> {
         let g = self.generics;
         let mut found = vec![];
         for b in &g.bounds {
-            self.matching_supers(b.ty, b.trait_, ty, t, 0, &mut found);
+            self.matching_supers(b.ty, b.trait_, ty, t, &mut found);
         }
         for b in resolve::promised(&self.cx.p, ty).collect::<Vec<_>>() {
-            self.matching_supers(ty, b, ty, t, 0, &mut found);
+            self.matching_supers(ty, b, ty, t, &mut found);
         }
         match found[..] {
             [] => None,
@@ -195,22 +203,15 @@ impl<'a> Fcx<'a> {
     fn matches_bound(&mut self, have: Ty, args: Tys, ty: Ty, t: TraitRef) -> bool {
         self.s.infer.unify(have, ty) && args.iter().zip(t.args).all(|(a, b)| self.s.infer.unify(*a, *b))
     }
-    fn matching_supers(&mut self, have_ty: Ty, have: TraitRef, ty: Ty, t: TraitRef, depth: u32, found: &mut Vec<(Ty, Tys)>) {
-        if have.def == t.def && !found.contains(&(have_ty, have.args)) {
-            let snap = self.s.infer.snapshot();
-            if self.matches_bound(have_ty, have.args, ty, t) {
-                found.push((have_ty, have.args));
+    fn matching_supers(&mut self, have_ty: Ty, have: TraitRef, ty: Ty, t: TraitRef, found: &mut Vec<(Ty, Tys)>) {
+        for have in resolve::with_supers(&self.cx.p, have_ty, have) {
+            if have.def == t.def && !found.contains(&(have_ty, have.args)) {
+                let snap = self.s.infer.snapshot();
+                if self.matches_bound(have_ty, have.args, ty, t) {
+                    found.push((have_ty, have.args));
+                }
+                self.s.infer.rollback(snap);
             }
-            self.s.infer.rollback(snap);
-        }
-        if depth > 16 {
-            return;
-        }
-        let mut args = vec![have_ty];
-        args.extend_from_slice(have.args);
-        let supers = &self.cx.p.traits[&have.def].supers;
-        for s in supers {
-            self.matching_supers(have_ty, TraitRef { def: s.def, args: subst_tys(s.args, &args) }, ty, t, depth + 1, found);
         }
     }
 
@@ -253,8 +254,10 @@ impl<'a> Fcx<'a> {
         }
         let name = self.cx.name(t.def);
         let shown = if args.is_empty() { name.to_string() } else { format!("{name}<{}>", args.iter().map(|a| self.show(*a)).collect::<Vec<_>>().join(", ")) };
-        let d = Diag::error("E0240", span, format!("`{}` does not implement `{shown}`", self.show(ty)));
+        let d = Diag::error("E0240", span, format!("`{}` does not implement `{shown}`", shortened(self.show(ty))));
+        let stopped = resolve::why_stopped(&self.cx.p, &self.generics.bounds, ty, TraitRef { def: t.def, args });
         let d = match ty.kind() {
+            _ if let Some(why) = stopped => d.note(why),
             TyKind::Param(_, n) => d.note(format!("add the bound `{n}: {shown}`")),
             _ if t.args.is_empty() && matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default" | "Sample") => self.suggest_derive(d, ty, t.def),
             TyKind::Adt(a, _) if t.def == self.cx.lang.copy && self.cx.p.own_clone.contains(&a) => d.note(format!("`{}` has a `Clone` of its own, so it is copied by `.clone()` and not on its own", self.cx.name(a))),
@@ -285,7 +288,7 @@ impl<'a> Fcx<'a> {
                 let ty = self.zonk(o.ty);
                 self.cause = o.span;
                 self.depth = o.depth;
-                if o.depth > resolve::DEPTH {
+                if resolve::too_far(ty, o.depth) {
                     self.unsatisfied(ty, o.trait_, o.span);
                     continue;
                 }

@@ -286,7 +286,7 @@ impl<'a> Fcx<'a> {
                         if p.mode == Mode::Mut
                             && matches!(self.body.exprs[v].kind, ExprKind::Slice { .. })
                             && matches!(p.ty.kind(), TyKind::Param(..))
-                            && !sig.generics.bounds.iter().any(|b| b.ty == p.ty && self.can_change(b.trait_.def, 0))
+                            && !sig.generics.bounds.iter().any(|b| b.ty == p.ty && self.can_change(b))
                         {
                             let d = Diag::error("E0208", gspan, format!("`{}` can only replace this slice as a whole, which changes none of its elements", self.cx.name(t.def)));
                             self.diags.push(d.note("change the elements one by one in a loop"));
@@ -303,9 +303,9 @@ impl<'a> Fcx<'a> {
         self.give_ids(ids);
         r
     }
-    fn can_change(&self, t: DefId, depth: u32) -> bool {
-        let t = &self.cx.p.traits[&t];
-        t.methods.iter().any(|m| self.cx.p.fns[&m.1].params.iter().any(|p| p.mode == Mode::Mut)) || depth < 16 && t.supers.iter().any(|s| self.can_change(s.def, depth + 1))
+    fn can_change(&self, b: &Bound) -> bool {
+        let p = &self.cx.p;
+        crate::resolve::with_supers(p, b.ty, b.trait_).iter().any(|t| p.traits[&t.def].methods.iter().any(|m| p.fns[&m.1].params.iter().any(|p| p.mode == Mode::Mut)))
     }
     fn produced_iterators(&mut self, sig: &FnSig, inst: &[Ty], span: Span) {
         for (k, g) in sig.generics.params.iter().enumerate() {

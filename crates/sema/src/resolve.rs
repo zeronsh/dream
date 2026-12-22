@@ -1,8 +1,47 @@
 use crate::cx::head_key;
 use dream_base::{Symbol, sym};
 use dream_thir::*;
+use std::cell::Cell;
 
 pub const DEPTH: u32 = 32;
+const NESTED: u32 = 1000;
+const LARGEST: u32 = 10000;
+
+thread_local! {
+    static CUT: Cell<bool> = const { Cell::new(false) };
+}
+pub fn too_far(ty: Ty, depth: u32) -> bool {
+    depth > DEPTH || depth > 0 && ty.size() > LARGEST
+}
+pub fn why_stopped(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> Option<String> {
+    let cut = is_cut(|| _ = holds(p, env, ty, t));
+    cut.then(|| format!("the search stopped after {DEPTH} steps, each of which asked for one more `impl`: the type is nested too deeply, or an `impl` needs itself for a larger type"))
+}
+fn is_cut(search: impl FnOnce()) -> bool {
+    let before = CUT.replace(false);
+    search();
+    CUT.replace(before)
+}
+
+pub fn with_supers(p: &Program, ty: Ty, t: TraitRef) -> Vec<TraitRef> {
+    let mut all = vec![t];
+    let mut below = vec![usize::MAX];
+    let mut k = 0;
+    while k < all.len() {
+        let round = std::iter::successors(Some(below[k]), |b| below.get(*b).copied()).take_while(|b| *b != usize::MAX).any(|b| all[b].def == all[k].def);
+        let supers = p.traits.get(&all[k].def).filter(|_| !round).map_or(&[][..], |t| &t.supers[..]);
+        let args: Vec<Ty> = std::iter::once(ty).chain(all[k].args.iter().copied()).collect();
+        for s in supers {
+            let s = TraitRef { def: s.def, args: subst_tys(s.args, &args) };
+            if !all.contains(&s) {
+                all.push(s);
+                below.push(k);
+            }
+        }
+        k += 1;
+    }
+    all
+}
 
 pub fn match_ty(pat: Ty, t: Ty, binds: &mut [Ty]) -> bool {
     if !pat.has(flags::PARAM) {
@@ -54,13 +93,22 @@ pub fn find_impl_in(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args
     if cacheable && let Some(hit) = p.impl_cache.get(&key) {
         return hit;
     }
-    if depth > DEPTH {
+    if too_far(self_ty, depth) {
+        CUT.set(true);
         return None;
     }
+    let mut answer = None;
+    let cut = is_cut(|| answer = search_impl(p, env, trait_, self_ty, args, depth));
+    CUT.set(CUT.get() || cut);
+    if cacheable && (answer.is_some() || depth == 0 && !cut) {
+        p.impl_cache.put(key, answer);
+    }
+    answer
+}
+fn search_impl(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args: Tys, depth: u32) -> Option<(DefId, Tys)> {
     if let TyKind::View(x) = self_ty.kind() {
         return if only_reads(p, trait_) { find_impl_in(p, env, trait_, x, args, depth + 1) } else { None };
     }
-    let mut answer = None;
     for d in candidates(p, trait_, self_ty) {
         let im = &p.impls[&d];
         let of_args = match im.of {
@@ -81,14 +129,10 @@ pub fn find_impl_in(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args
         }
         let ok = im.generics.bounds.iter().all(|b| holds_in(p, env, b.ty.subst(&binds), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, &binds) }, depth + 1));
         if ok {
-            answer = Some((d, intern_tys(&binds)));
-            break;
+            return Some((d, intern_tys(&binds)));
         }
     }
-    if cacheable && (answer.is_some() || depth == 0) {
-        p.impl_cache.put(key, answer);
-    }
-    answer
+    None
 }
 
 pub fn only_reads(p: &Program, trait_: DefId) -> bool {
@@ -102,7 +146,7 @@ pub fn only_reads(p: &Program, trait_: DefId) -> bool {
 }
 
 pub fn in_env(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
-    env.iter().any(|b| b.ty == ty && implies(p, b.trait_, ty, t, 0)) || promised(p, ty).any(|b| implies(p, b, ty, t, 0))
+    env.iter().any(|b| b.ty == ty && implies(p, b.trait_, ty, t)) || promised(p, ty).any(|b| implies(p, b, ty, t))
 }
 pub fn promised(p: &Program, ty: Ty) -> impl Iterator<Item = TraitRef> + '_ {
     let of = match ty.kind() {
@@ -114,16 +158,8 @@ pub fn promised(p: &Program, ty: Ty) -> impl Iterator<Item = TraitRef> + '_ {
         t.promises.iter().filter(move |b| b.0 == name).map(move |b| TraitRef { def: b.1.def, args: subst_tys(b.1.args, &full) })
     })
 }
-fn implies(p: &Program, have: TraitRef, ty: Ty, want: TraitRef, depth: u32) -> bool {
-    if have == want {
-        return true;
-    }
-    if depth > DEPTH {
-        return false;
-    }
-    let mut args = vec![ty];
-    args.extend_from_slice(have.args);
-    p.traits.get(&have.def).is_some_and(|tr| tr.supers.iter().any(|s| implies(p, TraitRef { def: s.def, args: subst_tys(s.args, &args) }, ty, want, depth + 1)))
+fn implies(p: &Program, have: TraitRef, ty: Ty, want: TraitRef) -> bool {
+    have == want || p.traits.get(&have.def).is_some_and(|t| !t.supers.is_empty()) && with_supers(p, ty, have).contains(&want)
 }
 
 pub fn holds(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
@@ -173,7 +209,7 @@ fn plain(p: &Program, env: &[Bound], t: Ty, depth: u32) -> Option<Extent> {
                 _ => Extent { known: false, ..x },
             })
         }
-        TyKind::Adt(d, args) if depth < DEPTH => {
+        TyKind::Adt(d, args) if depth < NESTED => {
             let a = p.adts.get(&d)?;
             let fields = &a.variants.first()?.fields;
             if p.lang.items.get(&sym::LOOSE) == Some(&d) {
@@ -290,7 +326,7 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
                 return true;
             }
             let Some(a) = p.adts.get(&d) else { return false };
-            if a.linear || depth > DEPTH || p.defs[d].sealed && p.lang.items.get(&sym::LOOSE) != Some(&d) || p.own_clone.contains(&d) {
+            if a.linear || depth > NESTED || p.defs[d].sealed && p.lang.items.get(&sym::LOOSE) != Some(&d) || p.own_clone.contains(&d) {
                 return false;
             }
             let declared = copy.is_some_and(|c| p.impl_index.contains_key(&(c, head_key(t).unwrap())));

@@ -184,6 +184,13 @@ fn fixed_length(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Slice(_) | TyKind::Array(..))
 }
 
+pub fn closure_of(b: &Body, l: LocalId) -> Option<ClosureId> {
+    match b.locals[l].ty.kind() {
+        TyKind::Closure(_, c, _) => Some(ClosureId(c)).filter(|c| c.0 < b.closures.len() as u32),
+        _ => None,
+    }
+}
+
 pub fn distinct(changes: impl IntoIterator<Item = (LocalId, Change)>) -> Vec<(LocalId, Change)> {
     let mut v: Vec<(LocalId, Change)> = vec![];
     for (l, c) in changes {
@@ -237,6 +244,21 @@ impl Changes {
             }
         });
     }
+    fn captured(&mut self, b: &Body, c: ClosureId, seen: &mut Vec<ClosureId>) {
+        if seen.contains(&c) {
+            return;
+        }
+        seen.push(c);
+        for x in &b.closures[c].captures {
+            if x.mode == Mode::Mut {
+                let change = if matches!(b.locals[x.local].ty.kind(), TyKind::Slice(_)) { Change::Elements } else { Change::Whole };
+                self.log.push(self.resolve(x.local, change));
+            }
+            if let Some(kept) = closure_of(b, x.local) {
+                self.captured(b, kept, seen);
+            }
+        }
+    }
     fn walk(&mut self, b: &Body, e: ExprId) {
         let start = self.log.len() as u32;
         match b.exprs[e].kind {
@@ -256,12 +278,7 @@ impl Changes {
                 }
             }
             ExprKind::Closure(c) => {
-                for x in &b.closures[c].captures {
-                    if x.mode == Mode::Mut {
-                        let c = if matches!(b.locals[x.local].ty.kind(), TyKind::Slice(_)) { Change::Elements } else { Change::Whole };
-                        self.log.push(self.resolve(x.local, c));
-                    }
-                }
+                self.captured(b, c, &mut vec![]);
                 for p in b.closures[c].params.iter().filter(|p| p.mode == Mode::Mut) {
                     pat_nodes(b, p.pat, &mut |q| {
                         if let PatKind::Bind { local, .. } = b.pats[q].kind
@@ -270,6 +287,11 @@ impl Changes {
                             self.borrowed.insert(local, (p.local, Change::Whole));
                         }
                     });
+                }
+            }
+            ExprKind::Local(l) => {
+                if let Some(c) = closure_of(b, l) {
+                    self.captured(b, c, &mut vec![]);
                 }
             }
             ExprKind::Match { scrut, mode: Mode::Mut, arms } => {

@@ -105,6 +105,10 @@ impl<'a> Fcx<'a> {
             }
             all.push(found);
         }
+        for c in b.closures.ids().filter(|c| !b.closures[*c].moves) {
+            let changed = self.changed_by_kept(&all, c);
+            all[c.0 as usize].iter_mut().filter(|q| q.mode == Mode::Read && !q.ghost && changed.contains(&q.local)).for_each(|q| q.mode = Mode::Mut);
+        }
         for (c, l) in self.copied_captures(&all) {
             all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
         }
@@ -112,6 +116,27 @@ impl<'a> Fcx<'a> {
             c.captures = f;
         }
         self.check_spec_code(&marks);
+    }
+    fn changed_by_kept(&self, all: &[Vec<Capture>], c: ClosureId) -> Vec<LocalId> {
+        let kept = |q: &Capture| match q.ty.kind() {
+            TyKind::Closure(d, i, _) if d == self.owner => Some(ClosureId(i)),
+            _ => None,
+        };
+        let mut runs: Vec<ClosureId> = all[c.0 as usize].iter().filter_map(kept).collect();
+        let mut changed = vec![];
+        let mut k = 0;
+        while let Some(&r) = runs.get(k) {
+            for q in &all[r.0 as usize] {
+                if q.mode == Mode::Mut {
+                    changed.push(q.local);
+                }
+                if let Some(more) = kept(q).filter(|m| !runs.contains(m)) {
+                    runs.push(more);
+                }
+            }
+            k += 1;
+        }
+        changed
     }
     fn copied_captures(&self, all: &[Vec<Capture>]) -> Vec<(ClosureId, LocalId)> {
         let b = &self.body;

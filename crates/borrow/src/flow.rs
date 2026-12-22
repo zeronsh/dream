@@ -2,7 +2,7 @@ use crate::handlers::Handlers;
 use crate::pin::Generator;
 use crate::props::{self, LENDS, Props, is_scalar};
 use dream_base::{FxHashMap, Slots, Symbol, sym};
-use dream_sema::resolve::is_plain;
+use dream_sema::resolve::{self, is_plain};
 use dream_thir::reads::{Reads, replay};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -232,7 +232,7 @@ impl Builder<'_> {
             for b in &bounds {
                 let inside = self.shape_of_all(&cx, b.trait_.args).generics();
                 let owner = self.shape(&cx, b.ty).top;
-                let stores_items = self.has_types(b.trait_.def, 0);
+                let stores_items = resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| self.p.traits.get(&t.def).is_some_and(|t| !t.assoc.is_empty()));
                 bits(owner).for_each(|i| cx.contains[i] |= inside & !(1 << i) | (stores_items as u64) << i);
             }
             if cx.contains == before {
@@ -242,7 +242,9 @@ impl Builder<'_> {
         let iter = self.p.lang.items.get(&sym::ITER).copied();
         for b in &bounds {
             if Some(b.trait_.def) != iter {
-                self.producers_of_bound(&mut cx, b, 0);
+                for t in resolve::with_supers(self.p, b.ty, b.trait_) {
+                    self.producers_of_bound(&mut cx, &Bound { ty: b.ty, trait_: t });
+                }
             }
         }
         cx
@@ -281,24 +283,19 @@ impl Builder<'_> {
     }
     fn never_taken_apart(&mut self, cx: &Context, g: &Generics) -> u64 {
         let plain = (0..g.params.len().min(64)).filter(|i| matches!(g.params[*i].kind, GenericKind::Type)).fold(0, |a, i| a | 1 << i);
-        g.bounds.iter().fold(plain, |a, b| if self.gives_memory(cx, b, 0) { a & !self.shape(cx, b.ty).generics() } else { a })
+        g.bounds.iter().fold(plain, |a, b| if resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| self.gives_memory(cx, &Bound { ty: b.ty, trait_: *t })) { a & !self.shape(cx, b.ty).generics() } else { a })
     }
-    fn gives_memory(&mut self, cx: &Context, b: &Bound, depth: u32) -> bool {
+    fn gives_memory(&mut self, cx: &Context, b: &Bound) -> bool {
         let Some(t) = self.p.traits.get(&b.trait_.def) else { return true };
         let mut args = vec![b.ty];
         args.extend_from_slice(b.trait_.args);
         !t.assoc.is_empty()
-            || depth > 8
             || t.methods.iter().any(|(_, m)| {
                 self.p.fns.get(m).is_none_or(|sig| {
                     let mut holds = |t: Ty| self.shape(cx, t.subst(&args)).explicit != 0;
                     holds(sig.ret) || sig.fails.iter().any(|t| holds(*t)) || sig.generator.is_some() || sig.params.iter().skip(sig.has_self as usize).any(|q| q.mode == Mode::Mut && holds(q.ty))
                 })
             })
-            || t.supers.iter().any(|s| self.gives_memory(cx, &Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &args) } }, depth + 1))
-    }
-    fn has_types(&self, t: DefId, depth: u32) -> bool {
-        self.p.traits.get(&t).is_some_and(|t| !t.assoc.is_empty() || depth < 8 && t.supers.iter().any(|s| self.has_types(s.def, depth + 1)))
     }
     fn producers_of_service(&mut self, cx: &mut Context, service: Ty) {
         let TyKind::Service(d, args) = service.kind() else { return };
@@ -312,7 +309,7 @@ impl Builder<'_> {
         }
         cx.producers.push(Producer { makes, from: Need { ambient: true, ..Need::default() } });
     }
-    fn producers_of_bound(&mut self, cx: &mut Context, b: &Bound, depth: u32) {
+    fn producers_of_bound(&mut self, cx: &mut Context, b: &Bound) {
         let Some(t) = self.p.traits.get(&b.trait_.def) else { return };
         let mut args = vec![b.ty];
         args.extend_from_slice(b.trait_.args);
@@ -327,11 +324,6 @@ impl Builder<'_> {
             }
             if makes & !from.generics != 0 || makes != 0 && (from.explicit || from.ambient || from.generics & !makes != 0) {
                 cx.producers.push(Producer { makes, from });
-            }
-        }
-        if depth < 8 {
-            for s in &t.supers {
-                self.producers_of_bound(cx, &Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &args) } }, depth + 1);
             }
         }
     }

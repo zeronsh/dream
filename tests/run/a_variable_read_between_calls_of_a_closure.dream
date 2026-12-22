@@ -1,0 +1,126 @@
+struct Tally {
+    count: i64,
+    names: Vec<String>,
+}
+
+fn twice(mut f: fn(i64)) {
+    f(1)
+    f(2)
+}
+
+fn total(xs: [i64]) -> i64 {
+    var sum = 0
+    let add = |x: i64| { sum += x }
+    for x in xs {
+        let before = sum
+        add(x)
+        if sum - before != x { return -1 }
+    }
+    sum
+}
+
+fn counted(xs: [u32]) -> u64 {
+    var (a, b) = (0u32, 0u64)
+    let step = |x: u32| {
+        a = a +% x
+        b += a as u64
+    }
+    for x in xs {
+        step(x)
+        step(a)
+        if b > 1000 { break }
+    }
+    let kept = b
+    step(1)
+    b * 1000 + kept
+}
+
+fn steps(n: usize) -> usize {
+    var at = 0usize
+    var jumps = 0usize
+    let jump = |by: usize| {
+        at += by
+        if at > n { return false }
+        jumps += 1
+        true
+    }
+    while jump(at + 1) {}
+    at * 100 + jumps
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var n = 0
+    let bump = || { n += 1 }
+    bump()
+    Out.println("{n}")
+    bump()
+    if n == 2 { Out.println("two") }
+    let both = || {
+        bump()
+        bump()
+    }
+    both()
+    let was = n
+    both()
+    Out.println("{was} {n}")
+
+    var xs: Vec<i64> = []
+    var add = |x: i64| { xs.push(x) }
+    add(1)
+    let k = xs.len
+    add(2)
+    twice(mut add)
+    Out.println("{k} {xs.len}")
+    add(9)
+    Out.println("{xs:?}")
+    add(xs[0] + xs.len as i64)
+    if xs.last() is Some(last) { Out.println("last {last}") }
+    let longest = xs.iter().fold(0, |a, x| max(a, x))
+    add(longest)
+    Out.println("{total(xs)} of {xs.clone():?}")
+
+    var word = "a".to_string()
+    let grow = || { word.push_str(word.clone()) }
+    let grow_and_tell = |k: usize| {
+        let before = word.len
+        grow()
+        let between = word.len
+        for _ in 0..k { grow() }
+        Out.println("{before} {between} {word.len} {word}")
+        word.len - before
+    }
+    let more = grow_and_tell(1)
+    Out.println("{word} {more}")
+    let less = grow_and_tell(word.len / 4)
+    Out.println("{word} {less}")
+
+    var t = Tally { count: 0, names: [] }
+    let note = |name: str| {
+        t.count += 1
+        t.names.push(name.to_string())
+    }
+    for i in 0..3 {
+        note("n{i}")
+        if t.count % 2 == 0 { continue }
+        Out.println("{t.count} {t.names.len}")
+        defer Out.println("then {t.count}")
+        note("again")
+    }
+
+    var state = [1u32, 2, 3]
+    let turn = || {
+        let first = state[0]
+        state[0] = state[1]
+        state[1] = state[2]
+        state[2] = first
+    }
+    var seen = 0u32
+    while state[0] != 3 {
+        seen = seen * 10 + state[0]
+        turn()
+    }
+    Out.println("{seen} {total([4, 5, 6])}")
+    Out.println("{counted([3, 0, 5])} {steps(10)}")
+}

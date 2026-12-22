@@ -18,6 +18,7 @@ pub enum Token {
 pub enum Death {
     Written,
     Borrowed,
+    Ran,
     Moved,
     Read,
     ScopeEnd,

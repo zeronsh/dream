@@ -4,7 +4,7 @@ use crate::memory::Asker;
 use crate::ops::{Frame, Gap, Lack, Need, Ops, Place, Proj};
 use crate::shared::Source;
 use crate::term::{Arena, INF, K, Op, Sort, T};
-use crate::visit::{Change, Changes, children, distinct, pat_nodes};
+use crate::visit::{Change, Changes, children, closure_of, distinct, pat_nodes};
 use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::order::{self, Turn};
@@ -776,7 +776,10 @@ impl<'a, 'p> Exec<'a, 'p> {
         let x = b.exprs[e];
         let ty = self.fr.subst(x.ty);
         match x.kind {
-            ExprKind::Local(l) => self.o.local(&self.fr, l),
+            ExprKind::Local(l) => {
+                self.runs_closure(e);
+                self.o.local(&self.fr, l)
+            }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Float(_) | ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) => {
                 if let ExprKind::FnItem(def, args) = x.kind {
                     self.any_call(def, args, x.span);
@@ -1579,13 +1582,45 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
     }
 
+    fn changed_by(&self, c: ClosureId, seen: &mut Vec<ClosureId>, out: &mut Vec<(LocalId, Change)>) {
+        if seen.contains(&c) {
+            return;
+        }
+        seen.push(c);
+        let cl = &self.fr.body.closures[c];
+        let inside = Changes::within(self.fr.body, cl.body);
+        for x in &cl.captures {
+            if x.mode == Mode::Mut {
+                let whole = inside.contains(&(x.local, Change::Whole));
+                out.push((x.local, if whole { Change::Whole } else { self.lent(self.fr.local_ty(x.local)) }));
+            }
+            if let Some(kept) = closure_of(self.fr.body, x.local) {
+                self.changed_by(kept, seen, out);
+            }
+        }
+    }
+    fn runs_closure(&mut self, e: ExprId) {
+        let b = self.fr.body;
+        let c = match b.exprs[e].kind {
+            ExprKind::Local(l) => closure_of(b, l),
+            ExprKind::Coerce(_, x) => return self.runs_closure(x),
+            _ => None,
+        };
+        let Some(c) = c else { return };
+        let mut changed = vec![];
+        self.changed_by(c, &mut vec![], &mut changed);
+        for (l, c) in changed {
+            self.havoc(l, c);
+            self.trust_local(l);
+        }
+    }
+
     fn closure(&mut self, c: ClosureId) -> T {
         let cl = &self.fr.body.closures[c];
         self.flush();
         let (base, mark) = (self.at, self.fr.log.len());
-        let inside = Changes::within(self.fr.body, cl.body);
-        let replaced = |l: LocalId| inside.contains(&(l, Change::Whole));
-        let captured: Vec<(LocalId, Change)> = cl.captures.iter().filter(|x| x.mode == Mode::Mut).map(|x| (x.local, if replaced(x.local) { Change::Whole } else { self.lent(self.fr.local_ty(x.local)) })).collect();
+        let mut captured = vec![];
+        self.changed_by(c, &mut vec![], &mut captured);
         let at = self.fr.body.exprs[cl.body].span;
         for &(l, _) in &captured {
             self.owe_local(l, at, When::Captured);
@@ -1731,6 +1766,10 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.trust(n, *t);
             self.write(pl, n, span);
         }
+        if let Callee::Value(f) = callee {
+            self.runs_closure(f);
+        }
+        args.iter().for_each(|a| self.runs_closure(a.value));
         self.flush();
         let failable = !matches!(fails.kind(), TyKind::ErrorSet(l) if l.is_empty());
         if failable {

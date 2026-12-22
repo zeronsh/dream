@@ -583,7 +583,7 @@ impl Cx<'_> {
                 },
                 _ => false,
             });
-            if borrowed && !given && !called && !sig.generics.bounds.iter().any(|b| b.ty == me && self.can_make(b.trait_.def, 0)) {
+            if borrowed && !given && !called && !sig.generics.bounds.iter().any(|b| b.ty == me && crate::resolve::with_supers(&self.p, me, b.trait_).iter().any(|t| self.can_make(t.def))) {
                 sig.generics.bounds.push(Bound { ty: me, trait_: copy });
             }
         }
@@ -614,14 +614,13 @@ impl Cx<'_> {
             _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j)),
         }
     }
-    fn can_make(&self, t: DefId, depth: u32) -> bool {
+    fn can_make(&self, t: DefId) -> bool {
         let ItemKind::Trait { items, .. } = self.item(t).kind else { return false };
         let a = self.ast(t);
-        let own = a.item_lists[items].iter().any(|i| match a.items[*i].kind {
+        a.item_lists[items].iter().any(|i| match a.items[*i].kind {
             ItemKind::Fn(f) => f.ret.is_some() && names_self(a, f.ret) && !a.wheres[f.generics.wheres].iter().any(|w| names_self(a, w.ty)),
             _ => false,
-        });
-        own || depth < 16 && self.p.traits[&t].supers.iter().any(|s| self.can_make(s.def, depth + 1))
+        })
     }
 
     fn derives_clone(&self, d: DefId) -> bool {
@@ -876,7 +875,10 @@ impl Cx<'_> {
                 let want = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) };
                 if !ty.has(flags::ERROR) && !crate::resolve::holds(&self.p, env, ty, want) {
                     let d = Diag::error("E0240", span, format!("`{}` needs `{}: {}`", self.show(x), self.show(ty), self.name(want.def)));
-                    diags.push(if let TyKind::Param(_, n) = ty.kind() { d.note(format!("add the bound `{n}: {}`", self.name(want.def))) } else { d });
+                    let stopped = crate::resolve::why_stopped(&self.p, env, ty, want);
+                    diags.push(if let Some(why) = stopped {
+                        d.note(why)
+                    } else if let TyKind::Param(_, n) = ty.kind() { d.note(format!("add the bound `{n}: {}`", self.name(want.def))) } else { d });
                 }
             }
             false

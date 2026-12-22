@@ -1,0 +1,68 @@
+struct Tally {
+    count: i64,
+    names: Vec<String>,
+}
+
+fn apply(mut f: fn(i64), mut x: i64) { f(x) }
+
+fn each_of(mut f: fn(), g: fn() -> i64) -> i64 {
+    f()
+    g()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var n = 0
+    let add = |x: i64| { n += x }
+    add(n)
+    n = 5
+    add(1)
+
+    var t = Tally { count: 0, names: [] }
+    let note = |name: str| { t.names.push(name.to_string()) }
+    note("a")
+    let first = t.names[0].as_str()
+    note("b")
+    Out.println(first)
+    note(t.names[0].as_str())
+    for name in t.names { note(name.as_str()) }
+    let names = t.names
+    note("c")
+    Out.println("{names.len}")
+
+    var m = 0
+    let read = || m + 1
+    let change = || { m += 1 }
+    change()
+    let at = read()
+    change()
+    Out.println("{at}")
+
+    var k = 0
+    let up = || { k += 1 }
+    let both = || {
+        up()
+        k
+    }
+    let later = || k + 1
+    Out.println("{both()} {later()}")
+
+    var j = 0
+    var down = || { j -= 1 }
+    Out.println("{each_of(mut down, || j)}")
+
+    var i = 0
+    var more = |x: i64| { i += x }
+    apply(mut more, mut i)
+
+    var xs = [1, 2, 3].to_vec()
+    let shrink = || { let _ = xs.pop() }
+    let shrink_twice = || {
+        shrink()
+        shrink()
+    }
+    let one = xs.last()
+    shrink_twice()
+    Out.println("{one:?}")
+}

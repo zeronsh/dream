@@ -48,6 +48,7 @@ pub struct Operand {
     pub expr: ExprId,
     pub ty: Ty,
     pub linear: bool,
+    pub called: bool,
     pub poison: u32,
 }
 
@@ -128,6 +129,7 @@ pub struct Checker<'a> {
     pub checks_contract: bool,
     pub s: &'a mut Shared,
     pub reach: bool,
+    pub ran_now: Vec<u32>,
     pub quits_test: bool,
     pub must_hold: bool,
     pub stored_through: (ExprId, Option<Operand>),
@@ -173,6 +175,10 @@ pub struct Checker<'a> {
 
 pub const NOT_A_PARAM: u8 = u8::MAX;
 
+fn is_closure(b: &Body, local: u32) -> bool {
+    b.locals.raw.get(local as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Closure(..)))
+}
+
 impl<'a> Checker<'a> {
     pub fn new(p: &'a Program, flows: &'a Flows<'a>, s: &'a mut Shared, def: DefId, b: &'a Body) -> Self {
         let n = b.locals.len();
@@ -191,6 +197,7 @@ impl<'a> Checker<'a> {
             checks_contract: Flows::contract(p, def).0 != def,
             s,
             reach: true,
+            ran_now: vec![],
             quits_test: false,
             must_hold: false,
             stored_through: (ExprId::NONE, None),
@@ -371,6 +378,43 @@ impl<'a> Checker<'a> {
             }
         }
         self.disturb(pl.root, pl.path, how, span);
+        if how != Access::Read && is_closure(self.b, pl.root) {
+            self.run_kept(pl.root, span);
+        }
+    }
+    fn waits_to_run(&self, op: &Operand) -> bool {
+        op.called || op.mode == Mode::Mut && op.place.is_some() && matches!(op.ty.kind(), TyKind::Closure(..))
+    }
+    fn closure_behind(&self, op: &Operand) -> u32 {
+        match (op.place, self.b.exprs[op.expr].kind) {
+            (Some(p), _) => p.root,
+            (_, ExprKind::Local(l)) => l.0,
+            _ => NOWHERE,
+        }
+    }
+    fn run_kept(&mut self, closure: u32, span: Span) {
+        let mut ran = vec![closure];
+        let mut changed = vec![];
+        let mut k = 0;
+        while k < ran.len() {
+            let c = self.s.state.cells[ran[k] as usize];
+            for t in [c.place, c.val.top, c.val.deep, c.val.owned].into_iter().flat_map(|s| self.s.sets.get(s)) {
+                if let Token::Loan { root, path, exclusive: true, .. } = self.s.tokens.all[*t as usize]
+                    && !changed.contains(&(root, path))
+                {
+                    changed.push((root, path));
+                    if is_closure(self.b, root) && !ran.contains(&root) {
+                        ran.push(root);
+                    }
+                }
+            }
+            k += 1;
+        }
+        self.ran_now = ran;
+        for (root, path) in changed {
+            self.kill(root, path, Death::Ran, span);
+        }
+        self.ran_now.clear();
     }
     fn gone_at(&self, gone: Set, path: Path, store: bool) -> Option<Gone> {
         self.s.sets.get(gone).iter().map(|g| self.s.tokens.gone[*g as usize]).find(|g| if store { g.path != path && g.path.covers(path) } else { g.path.overlaps(path) })
@@ -424,6 +468,7 @@ impl<'a> Checker<'a> {
         }
         let holders = if self.s.tokens.is_lent(root) { self.holders.len() } else { 0 };
         let ends = matches!(death, Death::ScopeEnd | Death::StatementEnd);
+        let waits: Vec<usize> = (self.floor..self.pending.len()).filter(|k| self.waits_to_run(&self.pending[*k]) && (death == Death::Read || self.ran_now.contains(&self.closure_behind(&self.pending[*k])))).collect();
         let s = &mut *self.s;
         let mut event = 0;
         let mut poison = |token: u32, events: &mut Vec<Event>, callee: DefId| {
@@ -438,6 +483,9 @@ impl<'a> Checker<'a> {
             if self.bound.get(self.apart..).is_some_and(|b| b.contains(&h)) {
                 continue;
             }
+            if self.ran_now.contains(&h) || death == Death::Read && is_closure(self.b, h) {
+                continue;
+            }
             let c = s.state.cells[h as usize];
             if c.poison != 0 || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
                 continue;
@@ -449,7 +497,7 @@ impl<'a> Checker<'a> {
             }
         }
         for (k, op) in self.pending.iter_mut().enumerate().skip(self.floor) {
-            if op.poison != 0 || !ends && matches!(op.ty.kind(), TyKind::Ptr(_)) {
+            if op.poison != 0 || !ends && matches!(op.ty.kind(), TyKind::Ptr(_)) || waits.contains(&k) {
                 continue;
             }
             let place = op.place.map_or(Set::EMPTY, |p| p.lent);
@@ -533,7 +581,7 @@ impl<'a> Checker<'a> {
             }
         }
         if !v.is_none() && !pl.lent.is_empty() {
-            self.store_through(pl.lent, v, span, 0);
+            self.store_through(pl.lent, v, span, &mut vec![]);
         }
     }
     pub fn is_handler_self(&self, l: LocalId) -> bool {
@@ -548,7 +596,7 @@ impl<'a> Checker<'a> {
         let deep = if self.props(holder) & props::O == 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) };
         Val { top: Set::EMPTY, deep, ..v }
     }
-    pub fn store_through(&mut self, lent: Set, v: Val, span: Span, depth: u32) {
+    pub fn store_through(&mut self, lent: Set, v: Val, span: Span, seen: &mut Vec<u32>) {
         let targets: Vec<u32> = self
             .s
             .sets
@@ -561,9 +609,10 @@ impl<'a> Checker<'a> {
             })
             .collect();
         for root in targets {
-            if !self.is_body_local(root) || depth > 8 {
+            if !self.is_body_local(root) || seen.contains(&root) {
                 continue;
             }
+            seen.push(root);
             let l = LocalId(root);
             let mut c = self.s.state.cells[root as usize];
             let t = self.b.locals[l].ty;
@@ -576,7 +625,7 @@ impl<'a> Checker<'a> {
                 self.check_param_store(l, v, span);
             }
             if !c.place.is_empty() {
-                self.store_through(c.place, v, span, depth + 1);
+                self.store_through(c.place, v, span, seen);
             }
         }
     }

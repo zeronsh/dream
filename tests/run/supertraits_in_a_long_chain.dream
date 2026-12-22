@@ -1,0 +1,112 @@
+trait T0 {
+    type Item
+    fn bump(mut self)
+    fn item(self) -> Self.Item
+        needs Alloc
+}
+
+trait T1: T0 {}
+trait T2: T1 {}
+trait T3: T2 {}
+trait T4: T3 {}
+trait T5: T4 {}
+trait T6: T5 {}
+trait T7: T6 {}
+trait T8: T7 {}
+trait T9: T8 {}
+trait T10: T9 {}
+trait T11: T10 {}
+trait T12: T11 {}
+trait T13: T12 {}
+trait T14: T13 {}
+trait T15: T14 {}
+trait T16: T15 {}
+trait T17: T16 {}
+trait T18: T17 {}
+trait T19: T18 {}
+trait T20: T19 {}
+trait T21: T20 {}
+trait T22: T21 {}
+trait T23: T22 {}
+trait T24: T23 {}
+trait T25: T24 {}
+trait T26: T25 {}
+trait T27: T26 {}
+trait T28: T27 {}
+trait T29: T28 {}
+trait T30: T29 {}
+trait T31: T30 {}
+trait T32: T31 {}
+trait T33: T32 {}
+trait T34: T33 {}
+trait T35: T34 {}
+trait T36: T35 {}
+trait T37: T36 {}
+trait T38: T37 {}
+trait T39: T38 {}
+
+impl T0 for i64 {
+    type Item = String
+    fn bump(mut self) { self += 1 }
+    fn item(self) -> String
+        needs Alloc
+    {
+        "{self} items"
+    }
+}
+
+impl T1 for i64 {}
+impl T2 for i64 {}
+impl T3 for i64 {}
+impl T4 for i64 {}
+impl T5 for i64 {}
+impl T6 for i64 {}
+impl T7 for i64 {}
+impl T8 for i64 {}
+impl T9 for i64 {}
+impl T10 for i64 {}
+impl T11 for i64 {}
+impl T12 for i64 {}
+impl T13 for i64 {}
+impl T14 for i64 {}
+impl T15 for i64 {}
+impl T16 for i64 {}
+impl T17 for i64 {}
+impl T18 for i64 {}
+impl T19 for i64 {}
+impl T20 for i64 {}
+impl T21 for i64 {}
+impl T22 for i64 {}
+impl T23 for i64 {}
+impl T24 for i64 {}
+impl T25 for i64 {}
+impl T26 for i64 {}
+impl T27 for i64 {}
+impl T28 for i64 {}
+impl T29 for i64 {}
+impl T30 for i64 {}
+impl T31 for i64 {}
+impl T32 for i64 {}
+impl T33 for i64 {}
+impl T34 for i64 {}
+impl T35 for i64 {}
+impl T36 for i64 {}
+impl T37 for i64 {}
+impl T38 for i64 {}
+impl T39 for i64 {}
+
+fn item_of<X: T39>(mut x: X) -> X.Item
+    needs Alloc
+{
+    x.bump()
+    x.bump()
+    x.item()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var a = 1
+    let item = item_of(mut a)
+    Out.println("{a}, {item}")
+}

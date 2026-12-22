@@ -597,7 +597,7 @@ impl<'a> Cx<'a> {
                         }
                     }
                 }
-                if held.is_empty() && self.info(d).closure_env[id as usize].is_empty() {
+                if held.is_empty() && !self.runs_with_handlers(d, id) {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
                 let handlers = if args.len() == n { &[] } else { &args[n..n + self.needs(d, args).len()] };
@@ -686,6 +686,9 @@ impl<'a> Cx<'a> {
             out.push(((iterator, generics), intern_tys(&[generics, own].concat())));
         }
         out
+    }
+    fn runs_with_handlers(&self, d: DefId, id: u32) -> bool {
+        !self.info(d).closure_env[id as usize].is_empty() || self.bodies.body(d).unwrap().closures[ClosureId(id)].captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))
     }
     fn open_iterators(&self, d: DefId, id: u32, args: Tys) -> Vec<(DefId, Tys)> {
         let body = self.bodies.body(d).unwrap();
