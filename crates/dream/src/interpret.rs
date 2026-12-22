@@ -1,7 +1,7 @@
 use dream_base::{SourceMap, Span};
 use dream_interp::{Host, HostMem, Limits, Machine, Outcome, Res, Stop, Val};
 use dream_ir::{Module, TrapCode};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -53,6 +53,13 @@ const LONGEST_PATH: u64 = 4096;
 const TRAPPED: u8 = 101;
 const UNDEFINED: u8 = 102;
 const MOST_CALLS: usize = 10;
+const MAP_SHARED: i64 = 1;
+const SHARED_ROOM: usize = 4096;
+const SHARED_PER_TEST: usize = 32;
+const SHARED_HEAD: usize = 64;
+const SHARED_LOGS: usize = 24;
+const TEST_RUNNING: u8 = 1;
+const TEST_FAILED: u8 = 3;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use here::really;
@@ -67,6 +74,28 @@ mod elsewhere;
 struct Terminal {
     exit: Rc<Cell<Option<u8>>>,
     open_line: Rc<Cell<bool>>,
+    shared: Rc<RefCell<Shared>>,
+}
+
+#[derive(Default)]
+struct Shared {
+    at: u64,
+    bytes: Vec<u8>,
+}
+
+impl Shared {
+    fn go_on(&mut self, machine: &Machine) -> bool {
+        let Some(tests) = self.bytes.len().checked_sub(SHARED_ROOM).map(|n| n / SHARED_PER_TEST) else { return false };
+        let Ok(now) = machine.read(Val::ptr(self.at), self.bytes.len() as u64) else { return false };
+        self.bytes = now.0;
+        let first = SHARED_HEAD + tests * SHARED_LOGS;
+        let states = &mut self.bytes[first..first + tests];
+        let running = states.iter().position(|s| *s == TEST_RUNNING);
+        running.is_some_and(|i| {
+            states[i] = TEST_FAILED;
+            true
+        })
+    }
 }
 
 fn reason(code: TrapCode) -> &'static str {
@@ -150,6 +179,11 @@ impl Host for Terminal {
                 let mut bytes = vec![0; b as usize];
                 if e as i32 != -1 {
                     really(PREAD, [e, bytes.as_mut_ptr() as i64, b, f]);
+                } else if d & MAP_SHARED != 0 {
+                    let mut shared = self.shared.borrow_mut();
+                    shared.bytes.resize(bytes.len(), 0);
+                    bytes.copy_from_slice(&shared.bytes);
+                    shared.at = at;
                 }
                 mem.write(at, &bytes)?;
                 at as i64
@@ -234,13 +268,25 @@ fn calls(machine: &Machine, module: &Module, sources: &SourceMap, name: &dyn Fn(
     out
 }
 
-pub fn run(module: &Module, sources: &SourceMap, args: &[OsString], name: &dyn Fn(Span) -> Option<String>) -> Result<ExitCode, String> {
+pub fn run(module: &Module, sources: &SourceMap, args: &[OsString], tests: bool, name: &dyn Fn(Span) -> Option<String>) -> Result<ExitCode, String> {
+    let shared = Rc::new(RefCell::new(Shared::default()));
+    let mut undefined = false;
+    loop {
+        let (status, goes_on) = run_once(module, sources, args, &shared, name)?;
+        undefined |= status == UNDEFINED;
+        if !(tests && goes_on) {
+            return Ok(ExitCode::from(if undefined { UNDEFINED } else { status }));
+        }
+    }
+}
+
+fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc<RefCell<Shared>>, name: &dyn Fn(Span) -> Option<String>) -> Result<(u8, bool), String> {
     let entry = module.entry.ok_or("the module has no entry function")?;
     let exit = Rc::new(Cell::new(None));
     let open_line = Rc::new(Cell::new(false));
     let limits = Limits { fuel: u64::MAX, memory: 1 << 32, ..Limits::default() };
     let failed = |e: Stop| format!("cannot set up the interpreter: {e:?}");
-    let mut machine = Machine::with(module, limits, Box::new(Terminal { exit: exit.clone(), open_line: open_line.clone() })).map_err(failed)?;
+    let mut machine = Machine::with(module, limits, Box::new(Terminal { exit: exit.clone(), open_line: open_line.clone(), shared: shared.clone() })).map_err(failed)?;
     let given = match module.decls[entry].sig.params.len() {
         0 => vec![],
         _ => vec![machine.buffer(&[0; 64], 16).map_err(failed)?],
@@ -250,7 +296,7 @@ pub fn run(module: &Module, sources: &SourceMap, args: &[OsString], name: &dyn F
     machine.mem.poke(thread.w[0] + ENTRY_STACK_WORD * 8, &start.w[0].to_le_bytes()).map_err(failed)?;
     let outcome = machine.call(entry, &given);
     if let Some(status) = exit.get() {
-        return Ok(ExitCode::from(status));
+        return Ok((status, false));
     }
     let where_from = calls(&machine, module, sources, name);
     if matches!(outcome, Outcome::Trapped(..) | Outcome::UndefinedBehaviour(_)) {
@@ -275,5 +321,5 @@ pub fn run(module: &Module, sources: &SourceMap, args: &[OsString], name: &dyn F
         Outcome::Unsupported(what) => return Err(what),
         other => return Err(format!("{other:?}")),
     };
-    Ok(ExitCode::from(stopped))
+    Ok((stopped, shared.borrow_mut().go_on(&machine)))
 }

@@ -71,3 +71,23 @@ FAILED half of nine
     right: 5
 0 passed, 1 failed
 --- exit status 1
+$ test --interp tests.dream
+  tests.dream:8: expected half(9) == 5
+    left:  4
+    right: 5
+panic: index out of bounds at tests.dream:2:39
+in pick at tests.dream:2:39
+    fn pick(xs: [i64], i: usize) -> i64 { xs[i] }
+in picks
+  tests.dream:17: expected name.len == 4
+    left:  3
+    right: 4
+  tests.dream:21: expected small(a)
+  tests.dream:25: expected found is None
+FAILED half of nine
+FAILED picks
+FAILED both sides
+FAILED a truth
+FAILED a pattern
+1 passed, 5 failed
+--- exit status 1

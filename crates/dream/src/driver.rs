@@ -385,7 +385,7 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
             let path = program.path(program.defs.ids().skip(first).find(holds)?);
             Some(path.split_once('.').map_or(path.clone(), |p| p.1.into()))
         };
-        return interpret::run(&module, sources, &o.program_args, &around).map(Built::Counted);
+        return interpret::run(&module, sources, &o.program_args, o.command == Command::Test, &around).map(Built::Counted);
     }
     if o.count_checks {
         let counters = checks::Counters::insert(&mut module);
