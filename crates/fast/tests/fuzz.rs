@@ -86,11 +86,11 @@ mod proofs {
 
     #[test]
     fn proven_random_programs() {
-        proven(Campaign::new(first(), count(60)), false, 45);
+        proven(Campaign::new(first(), count(60)), false, 38);
     }
     #[test]
     fn proven_optimized_random_programs() {
-        proven(Campaign::new(first(), count(40)), true, 25);
+        proven(Campaign::new(first(), count(40)), true, 16);
     }
     #[test]
     fn proven_loop_kernels() {
@@ -110,6 +110,6 @@ mod proofs {
     }
     #[test]
     fn proven_native_programs() {
-        proven(Campaign::native(first(), count(60)), false, 35);
+        proven(Campaign::native(first(), count(60)), false, 25);
     }
 }

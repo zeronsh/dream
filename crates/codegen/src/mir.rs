@@ -233,7 +233,6 @@ pub struct MFunc<M: Machine> {
     pub rodata: crate::rodata::Rodata,
     pub slots: Vec<(u32, u8)>,
     pub out_args: u32,
-    pub in_args: u32,
     pub in_homes: Vec<(VReg, u32)>,
     pub ctx: Option<VReg>,
     pub fallible: bool,

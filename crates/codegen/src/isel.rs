@@ -724,7 +724,6 @@ where
     fn entry(&mut self) {
         let f = self.f;
         let asg = M::args(f.sig.conv, &f.sig.params);
-        self.out.in_args = asg.stack;
         let mut defs = vec![];
         for ((&p, pl), sp) in f.blocks[Function::ENTRY].params.iter().zip(&asg.places).zip(&f.sig.params) {
             if !self.needed(p) {

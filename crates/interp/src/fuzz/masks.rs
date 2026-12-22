@@ -28,6 +28,9 @@ impl Gen<'_> {
         let x = self.val(s);
         let most = self.iconst(s, most as i64);
         let n = self.raw(Inst::Bin(BinOp::UMin, x, most));
+        self.lanes_before(ty, n)
+    }
+    fn lanes_before(&mut self, ty: Type, n: Value) -> Value {
         let n = self.raw(Inst::Splat(ty, n));
         let mut k = 0;
         let steps = self.lanes_const(ty, |_| {
@@ -41,6 +44,12 @@ impl Gen<'_> {
         let leaf = depth == 0;
         match self.r.weighted(&[40, 12, 6, 6, 6, if leaf { 0 } else { 40 }, if leaf { 0 } else { 10 }, if leaf { 0 } else { 10 }]) {
             0 => self.compared_lanes(ty),
+            1 if self.r.chance(30) => {
+                let (x, bits) = (self.val(s), self.r.pick(&[0x103, 0x107, 0x10f, 0x11f, 0x1ff, 0xff07, -0x100, -1]));
+                let bits = self.iconst(s, bits);
+                let n = self.raw(Inst::Bin(BinOp::And, x, bits));
+                self.lanes_before(ty, n)
+            }
             1 => {
                 let most = self.r.below(lanes as usize + 1) as u64;
                 self.counted_lanes(ty, most)

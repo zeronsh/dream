@@ -50,7 +50,6 @@ pub struct Allocation {
     pub before: Vec<(u32, u32, u32)>,
     pub edges: Vec<(u32, u32)>,
     pub slots: Vec<u8>,
-    pub used: RegSet,
 }
 impl Allocation {
     pub fn edge(&self, succ: u32) -> &[Step] {
@@ -92,7 +91,7 @@ struct Resolver<'a, M: Machine> {
 }
 
 pub fn resolve<M: Machine>(f: &MFunc<M>, live: &Live, p: &mut Plan, c: &Coloring) -> Allocation {
-    let mut r = Resolver { f, p, c, out: Allocation { used: c.used, ..Default::default() }, slot: vec![u32::MAX; f.vregs.len()], incoming: vec![u32::MAX; f.vregs.len()], temp: None };
+    let mut r = Resolver { f, p, c, out: Allocation::default(), slot: vec![u32::MAX; f.vregs.len()], incoming: vec![u32::MAX; f.vregs.len()], temp: None };
     for &(v, o) in &f.in_homes {
         r.incoming[v.0 as usize] = o;
     }
@@ -181,7 +180,6 @@ impl<M: Machine> Resolver<'_, M> {
                 let o = &f.ops[j];
                 let frag = self.p.op_frag[j];
                 self.out.loc[j] = if o.con == Con::Fixed {
-                    self.out.used.add(o.preg());
                     Loc::Reg(o.preg())
                 } else if frag == MEM {
                     self.memory(o.v)
@@ -190,7 +188,6 @@ impl<M: Machine> Resolver<'_, M> {
                     Loc::Reg(self.c.at(frag, 2 * i as u32 + late as u32))
                 };
             }
-            self.out.used = self.out.used.union(f.clobbers(ins));
         }
     }
 
@@ -464,9 +461,7 @@ impl<M: Machine> Resolver<'_, M> {
             }
             let reader = *m.iter().find(|x| x.src == s.dst).unwrap();
             let temp = if all_regs {
-                let r = Reg(free.trailing_zeros() as u8);
-                self.out.used.add(r);
-                Loc::Reg(r)
+                Loc::Reg(Reg(free.trailing_zeros() as u8))
             } else {
                 let size = slot_bytes(reader.bytes).max(32);
                 let t = *self.temp.get_or_insert_with(|| {
