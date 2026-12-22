@@ -34,6 +34,7 @@ fn number_on_arm(number: usize) -> usize {
         16 => 29
         25 => 216
         24 => 124
+        17 => 67
         28 => 233
         33 => 24
         35 => 101
@@ -411,6 +412,14 @@ pub fn open(path: usize, x64: usize, arm: usize, macos: usize, permissions: usiz
 }
 
 @inline
+pub fn read_from(fd: usize, at: usize, len: usize, position: usize) -> isize {
+    if on_macos() {
+        long(c_call("pread", fd, at, len, position, 0, 0))
+    } else {
+        linux(17, fd, at, len, position, 0, 0)
+    }
+}
+
 pub fn seek(fd: usize, position: usize) -> isize {
     if on_macos() {
         long(c_call("lseek", fd, position, 0, 0, 0, 0))

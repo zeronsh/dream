@@ -40,6 +40,7 @@ address std.walk.Kept.arena by std/walk.dream
 address std.walk.Level.above by std/walk.dream
 address std.walk.Node.parent by std/walk.dream
 address std.walk.Queue.buffer by std/walk.dream
+address std.walk.Rest.node by std/walk.dream
 address std.walk.Root.top by std/walk.dream
 address std.walk.Shared.explicit by std/walk.dream
 address std.walk.Shared.global by std/walk.dream

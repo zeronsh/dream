@@ -246,6 +246,13 @@ pub service Fs {
     fn read(file: File, mut into: [u8]) -> usize
         fails IoError
         ensures result <= into.len
+    fn read_from(file: File, position: u64, mut into: [u8]) -> usize
+        fails IoError
+        ensures result <= into.len
+    {
+        Fs.seek(file, position)?
+        Fs.read(file, mut into)?
+    }
     fn write(file: File, bytes: [u8]) -> usize
         fails IoError
     fn seek(file: File, position: u64)
@@ -635,6 +642,14 @@ impl Fs for OsFs {
     {
         let (at, len) = (slice_ptr(into).address(), into.len)
         let n = retrying(|| sys.read(file.fd as usize, at, len))?
+        assert n <= into.len
+        n
+    }
+    fn read_from(self, file: File, position: u64, mut into: [u8]) -> usize
+        fails IoError
+    {
+        let (at, len) = (slice_ptr(into).address(), into.len)
+        let n = retrying(|| sys.read_from(file.fd as usize, at, len, position as usize))?
         assert n <= into.len
         n
     }
