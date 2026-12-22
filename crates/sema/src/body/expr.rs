@@ -1272,7 +1272,8 @@ impl<'a> Fcx<'a> {
             let Some(i) = v.fields.iter().position(|x| x.name == f.name.sym) else {
                 let mut c = Closest::new(f.name.sym.as_str());
                 v.fields.iter().for_each(|x| c.offer(x.name));
-                self.diags.push(did_you_mean(Diag::error("E0112", f.name.span, format!("`{}` has no field `{}`", v.name, f.name.sym)), c.get()));
+                let e = Diag::error("E0112", f.name.span, format!("`{}` has no field `{}`", v.name, f.name.sym));
+                self.diags.push(did_you_mean(self.name_the_enum(e, d), c.get()));
                 self.expr(f.value, NO);
                 continue;
             };
@@ -1323,11 +1324,16 @@ impl<'a> Fcx<'a> {
             }
             if !missing.is_empty() {
                 let plural = if missing.len() == 1 { "" } else { "s" };
-                self.diags.push(Diag::error("E0202", path.span, format!("missing field{plural} {} of `{}`", missing.join(", "), v.name)));
+                let e = Diag::error("E0202", path.span, format!("missing field{plural} {} of `{}`", missing.join(", "), v.name));
+                self.diags.push(self.name_the_enum(e, d));
             }
         }
         let fields = self.body.field_inits.extend(out);
         self.push(ExprKind::Adt { variant, fields, base }, ty, span)
+    }
+    pub fn name_the_enum(&self, e: Diag, d: DefId) -> Diag {
+        let a = &self.cx.p.adts[&d];
+        if a.is_enum { e.note(format!("this name is a case of the enum `{}` here", self.cx.name(d))) } else { e }
     }
     fn check_struct_access(&mut self, d: DefId, path: ast::Path, by_defaults: bool) {
         let (def, span) = (&self.cx.p.defs[d], path.span);

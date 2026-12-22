@@ -658,7 +658,7 @@ impl Parser<'_> {
                         break;
                     }
                 }
-                _ => return self.unexpected("`}` closing the interpolation"),
+                _ => return self.unexpected(CLOSING),
             }
         }
         parts.retain(|p| !matches!(p, InterpPart::Lit(s) if *s == sym::EMPTY));

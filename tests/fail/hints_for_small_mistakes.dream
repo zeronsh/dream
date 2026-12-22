@@ -1,0 +1,19 @@
+enum Op { Range { from: i32, to: i32 }, Nop }
+
+use Op.{Range, Nop}
+
+struct Name { text: String }
+
+fn same<T>(x: T) -> T { x }
+
+fn main()
+    needs Out, Alloc
+{
+    var o = Some(1)
+    if o is Some(mut f) { f += 1 }
+    let q = Range { start: 1, end: 2 }
+    let a = [(1, 2)(3, 4)]
+    let n = Name { text: "a".to_string() }
+    let m = same(n)
+    Out.println("{a.len} {m.text}")
+}

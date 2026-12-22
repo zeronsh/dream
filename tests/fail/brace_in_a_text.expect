@@ -1,0 +1,8 @@
+error[E0010]: expected `}` closing the interpolation, found `,`
+ --> tests/fail/brace_in_a_text.dream:4:21
+  |
+4 |     Out.println("x{2,3}")
+  |                     ^
+  = for the character `{` in a string write `\{`, or a raw string `r".."`
+
+1 error; `dream explain E0010` tells more

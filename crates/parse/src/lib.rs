@@ -139,6 +139,7 @@ struct Ctx {
 const MAX_DEPTH: u32 = 256;
 const MAX_LINKS: u32 = 4000;
 const MAX_ELSE_IF: u32 = 4096;
+const CLOSING: &str = "`}` closing the interpolation";
 
 pub struct Parser<'a> {
     pub ast: &'a mut Ast,
@@ -321,6 +322,9 @@ impl<'a> Parser<'a> {
         let mut d = Diag::error("E0010", t.span(), format!("expected {wanted}, found {}", Self::describe(t)));
         if let Some(n) = Self::hint(t, matches!(wanted, "a name" | "a pattern")) {
             d = d.note(n);
+        }
+        if wanted == CLOSING {
+            d = d.note("for the character `{` in a string write `\\{`, or a raw string `r\"..\"`");
         }
         self.report(d);
         Err(())

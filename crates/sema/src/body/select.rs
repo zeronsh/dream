@@ -239,6 +239,10 @@ impl<'a> Fcx<'a> {
             self.require(b.ty.subst(args), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) }, span);
         }
     }
+    fn owns_something(&self, a: DefId, args: Tys) -> bool {
+        let fields = self.cx.p.adts[&a].variants.iter().flat_map(|v| &v.fields);
+        fields.into_iter().any(|f| !resolve::is_copy_in(&self.cx.p, &self.generics.bounds, f.ty.subst(args)))
+    }
     fn unsatisfied(&mut self, ty: Ty, t: TraitRef, span: Span) {
         let args = self.zonk_tys(t.args);
         if ty.has(flags::ERROR) || args.iter().any(|a| a.has(flags::ERROR)) {
@@ -251,6 +255,9 @@ impl<'a> Fcx<'a> {
             TyKind::Param(_, n) => d.note(format!("add the bound `{n}: {shown}`")),
             _ if t.args.is_empty() && matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default" | "Sample") => self.suggest_derive(d, ty, t.def),
             TyKind::Adt(a, _) if t.def == self.cx.lang.copy && self.cx.p.own_clone.contains(&a) => d.note(format!("`{}` has a `Clone` of its own, so it is copied by `.clone()` and not on its own", self.cx.name(a))),
+            TyKind::Adt(a, args) if t.def == self.cx.lang.copy && self.owns_something(a, args) => {
+                d.note("it owns what it holds, so it is never copied: a function that keeps or returns its `T` takes it as `move x: T`, and is called with `move`")
+            }
             TyKind::Adt(..) if t.def == self.cx.lang.copy => d.note("a type is copyable when all its parts are"),
             _ if self.cx.p.lang.items.get(&sym::PLAIN) == Some(&t.def) => d.note(resolve::PLAIN_RULE),
             TyKind::Adt(a, _) => d.note(format!("write `impl {shown} for {}`", self.cx.name(a))),

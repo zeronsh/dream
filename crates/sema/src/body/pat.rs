@@ -214,7 +214,7 @@ impl<'a> Fcx<'a> {
             (By::Mut, _) => LocalKind::MutBorrow,
             (By::Value | By::Each(0), _) | (By::Borrow | By::Each(_), ast::Mode::Move) => LocalKind::Var,
             (By::Borrow | By::Each(_), ast::Mode::Mut) => {
-                self.diags.push(Diag::error("E0205", name.span, "this value is only borrowed: write `mut` before the matched value to change it"));
+                self.diags.push(Diag::error("E0205", name.span, "this value is only borrowed, it cannot be changed here").note("use `match mut value { .. }`, or `for mut x in mut value` for a loop, to change what is matched"));
                 LocalKind::MutBorrow
             }
             (By::Borrow | By::Each(_), ast::Mode::Read) => LocalKind::Borrow,
@@ -423,7 +423,8 @@ impl<'a> Fcx<'a> {
                 None => {
                     let mut c = Closest::new(f.name.sym.as_str());
                     v.fields.iter().for_each(|x| c.offer(x.name));
-                    self.diags.push(did_you_mean(Diag::error("E0112", f.name.span, format!("`{}` has no field `{}`", v.name, f.name.sym)), c.get()));
+                    let e = Diag::error("E0112", f.name.span, format!("`{}` has no field `{}`", v.name, f.name.sym));
+                self.diags.push(did_you_mean(self.name_the_enum(e, d), c.get()));
                     self.pattern(f.pat, Ty::ERROR, by);
                 }
             }

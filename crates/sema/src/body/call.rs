@@ -621,7 +621,9 @@ impl<'a> Fcx<'a> {
             return self.error(span);
         }
         let Some((params, ret, needs, mut fails)) = self.callable(t) else {
-            self.diags.push(Diag::error("E0204", self.span_of(f), format!("{} is not a function", self.quoted(t))));
+            let d = Diag::error("E0204", self.span_of(f), format!("{} is not a function", self.quoted(t)));
+            let listed = matches!(self.body.exprs[f].kind, ExprKind::Tuple(_));
+            self.diags.push(if listed { d.note("two tuples in a row need a `,` between them") } else { d });
             self.check_args_loosely(args);
             return self.error(span);
         };
