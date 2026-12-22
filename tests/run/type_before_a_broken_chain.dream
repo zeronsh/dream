@@ -1,8 +1,12 @@
 fn main()
     needs Out
 {
-    let word_whose_name_is_so_long_that_the_line_does_not_fit =
-        Simd<u32, 4>.splat(258).view_as<u8, 16>().view_as<u32, 4>().view_as<u8, 16>()
-    let first = word_whose_name_is_so_long_that_the_line_does_not_fit
-    Out.println("{first.lane(0)} {first.lane(1)} {first.lane(4)}")
+    let word = Simd<u32, 4>
+        .splat(258)
+        .view_as<u8, 16>()
+        .view_as<u32, 4>()
+        .view_as<u8, 16>()
+        .view_as<u32, 4>()
+        .view_as<u8, 16>()
+    Out.println("{word.lane(0)} {word.lane(1)} {word.lane(4)}")
 }
