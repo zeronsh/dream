@@ -28,12 +28,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match callee {
             Callee::Fn { def, args: targs } => {
                 let targs = self.mono_list(targs);
-                self.call_fn(def, targs, args, l, dst, on_fail)
+                let unmet = self.unmet(e, def, targs);
+                self.call_fn(def, targs, args, unmet, l, dst, on_fail)
             }
             Callee::Trait { method, args: targs, .. } => {
                 let targs = self.mono_list(targs);
+                let unmet = self.unmet(e, method, targs);
                 match self.resolve_trait(method, targs) {
-                    Some((d, a)) => self.call_fn(d, a, args, l, dst, on_fail),
+                    Some((d, a)) => self.call_fn(d, a, args, unmet, l, dst, on_fail),
                     None => self.builtin_method(method, targs, args, l, dst, on_fail),
                 }
             }
@@ -113,7 +115,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let sig = self.cx.p.sig(def);
         if sig.flavor == FnFlavor::Ghost {
             if l.zero() {
@@ -135,8 +137,46 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.append_parts(parts);
             return Self::unit();
         }
-        let ops: Vec<Operand> = args.iter().map(|a| self.argument(a.value, a.mode)).collect();
+        let mut ops: Vec<Operand> = args.iter().map(|a| self.argument(a.value, a.mode)).collect();
+        if let Some((def, args)) = unmet {
+            self.check_requirements(def, args, &mut ops);
+        }
         self.call_def(def, targs, ops, l, dst, on_fail)
+    }
+
+    fn unmet(&self, e: ExprId, def: DefId, args: Tys) -> Option<(DefId, Tys)> {
+        (self.cx.p.sig(def).checked && !self.fact(e, fact::REQUIREMENTS_MET)).then_some((def, args))
+    }
+
+    fn fit_operands(&mut self, def: DefId, args: Tys, ops: &mut [Operand]) {
+        for (o, p) in ops.iter_mut().zip(&self.cx.p.sig(def).params) {
+            if !matches!(o.place, Place::Known(_)) {
+                let want = self.lay(self.cx.mono(p.ty, args));
+                o.place = self.fit(o.place, o.lay, want);
+                o.lay = want;
+            }
+        }
+    }
+
+    fn check_requirements(&mut self, def: DefId, args: Tys, ops: &mut [Operand]) {
+        if self.b.dead() {
+            return;
+        }
+        self.fit_operands(def, args, ops);
+        let (caller, span) = (self.fr, self.b.span);
+        let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
+        self.fr = self.new_frame(def, args, env, ret, fail);
+        self.frames[self.fr].site = span;
+        let body = self.body();
+        for (p, o) in body.params.iter().zip(ops.iter()) {
+            self.set_bind(*p, o.place, o.lay);
+        }
+        for clause in &body.requires {
+            let wanted = self.cx.sources.text(body.exprs[*clause].span);
+            self.require(*clause, Some(&format!("`{}` requires `{wanted}`", self.cx.p.defs[def].name)));
+        }
+        self.fr = caller;
+        self.b.span = span;
     }
 
     pub fn call_def(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
@@ -216,13 +256,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call_with(&mut self, def: DefId, targs: Tys, mut ops: Vec<Operand>, env: Vec<EnvNode>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let args = self.full_args(targs, &env);
         let sig = self.cx.p.sig(def);
-        for (o, p) in ops.iter_mut().zip(&sig.params) {
-            if !matches!(o.place, Place::Known(_)) {
-                let want = self.lay(self.cx.mono(p.ty, args));
-                o.place = self.fit(o.place, o.lay, want);
-                o.lay = want;
-            }
-        }
+        self.fit_operands(def, args, &mut ops);
         if self.b.dead() {
             return self.dead_place(l);
         }
@@ -278,7 +312,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn new_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize) -> usize {
         let body: &'a Body = self.cx.bodies.body(def).expect("function without a body");
         let info = self.cx.info(def);
-        self.frames.push(Frame { def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), env, ret, fail, out: fail, proven: self.cx.p.facts_hold(def, args), yields: None });
+        let site = match self.frames.get(self.fr) {
+            Some(caller) if self.cx.p.is_std(def) => if caller.site.is_none() && !self.cx.p.is_std(caller.def) { self.b.span } else { caller.site },
+            _ => dream_base::Span::NONE,
+        };
+        self.frames.push(Frame { site, def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), env, ret, fail, out: fail, proven: self.cx.p.facts_hold(def, args), yields: None });
         self.frames.len() - 1
     }
 
@@ -684,7 +722,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if let ExprKind::Call { .. } = self.kind(e) {
             let here = self.body().exprs[e].span;
-            let span = std::mem::replace(&mut self.b.span, here);
+            let span = self.enter(here);
             let r = self.call(e, l, dst, target);
             self.b.span = span;
             if self.b.dead() {

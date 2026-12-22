@@ -109,6 +109,7 @@ impl Engine {
                     Why::Check(e, n) => facts[e.0 as usize] &= !bit(n),
                     Why::Exact(e) => facts[e.0 as usize] &= !fact::CAST_EXACT,
                     Why::Assert(e) => facts[e.0 as usize] &= !fact::HOLDS,
+                    Why::Checked(e) => facts[e.0 as usize] &= !fact::REQUIREMENTS_MET,
                     _ => {}
                 }
                 if contract {

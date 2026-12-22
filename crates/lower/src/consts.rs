@@ -35,6 +35,7 @@ thread_local! {
 struct Sandbox;
 impl Host for Sandbox {
     fn syscall(&mut self, mem: &mut dyn HostMem, a: &[i64]) -> Result<i64, Stop> {
+        const WRITE: i64 = 1;
         const MMAP: i64 = 9;
         const MUNMAP: i64 = 11;
         const MREMAP: i64 = 25;
@@ -48,6 +49,10 @@ impl Host for Sandbox {
                 let d = mem.read(at, old.min(new))?;
                 mem.write(p, &d)?;
                 Ok(p as i64)
+            }
+            WRITE if a[1] == 2 => {
+                let text = mem.read(a[2] as u64, a[3] as u64)?;
+                Err(Stop::Unsupported(String::from_utf8_lossy(&text).trim_end().to_string()))
             }
             _ => Err(Stop::Unsupported("the operating system cannot be used at compile time".into())),
         }

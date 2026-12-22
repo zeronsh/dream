@@ -392,6 +392,7 @@ impl<T> [T] {
         unstable_quicksort(slice_ptr(self), self.len, depth_for(self.len), |a, b| a < b)
         assume permutation(old(self), self)
     }
+    @checked
     pub fn select(mut self, index: usize)
         where T: Ord
         requires index < self.len

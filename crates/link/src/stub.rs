@@ -156,11 +156,14 @@ dream_start_begin:
     jne .Lnext_entry
 
     push rax
+    cmp qword ptr fs:[56], 1
+    je .Lreason_written
     lea rsi, [rip + .Lpanic]
     call .Lput_text
     lea rsi, [rip + .Lreasons]
     lea ecx, [rbx - 1]
     call .Lput_nth_text
+.Lreason_written:
     pop r9
     test r9d, r9d
     jz .Lpanic_done
@@ -184,8 +187,8 @@ dream_start_begin:
     stosb
     mov r12, rdi
     mov rax, qword ptr fs:[56]
-    test rax, rax
-    jz .Lno_pending_output
+    cmp rax, 1
+    jbe .Lno_pending_output
     mov rsi, qword ptr [rax]
     mov rdx, qword ptr [rax + 8]
     mov edi, 1

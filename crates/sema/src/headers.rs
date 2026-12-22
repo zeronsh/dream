@@ -448,6 +448,7 @@ impl Cx<'_> {
                 sym::INLINE => sig.inline = InlineHint::Always,
                 sym::NOINLINE => sig.inline = InlineHint::Never,
                 sym::COLD => sig.cold = true,
+                sym::CHECKED => sig.checked = true,
                 sym::OVERLAPPING => sig.callbacks = Callbacks::Overlapping,
                 sym::PARALLEL => sig.callbacks = Callbacks::Parallel,
                 sym::KEEPS => sig.keeps = true,
@@ -869,5 +870,6 @@ pub fn plain_sig() -> FnSig {
         intrinsic: None,
         has_body: true,
         has_contracts: false,
+        checked: false,
     }
 }

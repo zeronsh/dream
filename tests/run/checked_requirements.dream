@@ -1,0 +1,19 @@
+fn bubble(mut xs: [i32]) {
+    for i in 0..xs.len {
+        for j in 1..xs.len - i {
+            if xs[j - 1] > xs[j] { xs.swap(j - 1, j) }
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    var xs: Vec<i32> = [5, 2, 9, 1]
+    bubble(mut xs)
+    let at = args.len
+    xs.insert(at, 77)
+    Out.println("{xs:?} {xs.remove(at)} {xs.chunks(at + 2).count()}")
+    xs.swap(at, at + 9)
+    Out.println("unreachable")
+}

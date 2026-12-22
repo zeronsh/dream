@@ -53,6 +53,7 @@ pub mod fact {
     pub const SHIFT_OK: u8 = 16;
     pub const HOLDS: u8 = 32;
     pub const CAST_EXACT: u8 = 64;
+    pub const REQUIREMENTS_MET: u8 = 128;
 }
 
 #[derive(Clone, Debug)]

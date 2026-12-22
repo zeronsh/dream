@@ -48,6 +48,7 @@ impl<T: Int> Range<T> {
             yield i
         }
     }
+    @checked
     pub fn step_by(self, step: T) -> Iter<T>
         requires step > T.from_int(0)
     {

@@ -16,6 +16,7 @@ const MAP_PRIVATE_ANONYMOUS: usize = 0x22
 const MAP_SHARED_ANONYMOUS: usize = 0x21
 const MADV_HUGEPAGE: usize = 14
 const HUGE_THRESHOLD: usize = 4194304
+const PENDING_WORD: usize = 7
 const TEST_WORD: usize = 9
 const ENTRY_STACK_WORD: usize = 10
 
@@ -42,12 +43,25 @@ pub fn write_err(text: str) {
     write_all(2, text)
 }
 
-@cold
-@noinline
+@inline
 @lang("rt.panic")
 pub fn panic(message: str) -> never {
-    write_err("{message}\n")
+    report(message)
     trap()
+}
+
+@cold
+@noinline
+@lang("rt.report")
+fn report(message: str) {
+    let word = thread_ptr().add(PENDING_WORD)
+    if word.load() > 1 {
+        let pending = int_to_ptr<usize>(word.load())
+        write_all(1, str_from_bytes(slice_from_raw(int_to_ptr<u8>(pending.load()), pending.add(1).load())))
+        pending.add(1).store(0)
+    }
+    write_err("panic: {message}")
+    word.store(1)
 }
 
 @cold

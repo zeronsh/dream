@@ -246,6 +246,7 @@ impl str {
         }
         yield self[start..]
     }
+    @checked
     pub fn split_at(self, index: usize) -> (str, str)
         requires index <= self.len
     {

@@ -85,6 +85,7 @@ pub struct Frame<'a> {
     pub fail: usize,
     pub out: usize,
     pub proven: bool,
+    pub site: dream_base::Span,
     pub yields: Option<YieldTo>,
 }
 
@@ -189,6 +190,10 @@ where
         self.b.trap(TrapCode::Unreachable);
     }
 
+    pub fn enter(&mut self, s: dream_base::Span) -> dream_base::Span {
+        let site = self.frames[self.fr].site;
+        std::mem::replace(&mut self.b.span, if site.is_none() { s } else { site })
+    }
     pub fn body(&self) -> &'a Body {
         self.frames[self.fr].body
     }

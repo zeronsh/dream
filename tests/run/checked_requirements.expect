@@ -1,0 +1,5 @@
+== exit 101
+== stderr panic: `swap` requires `j < self.len` at
+== stderr checked_requirements.dream:17:
+== stdout
+[1, 77, 2, 5, 9] 77 2

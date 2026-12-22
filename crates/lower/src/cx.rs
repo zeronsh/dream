@@ -33,7 +33,7 @@ lang_ids! {
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_repeat = "Vec.repeat",
     fmt_to_string = "fmt.to_string",
-    rt_args = "rt.args", rt_exit = "rt.exit", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
+    rt_args = "rt.args", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed",
 }
 

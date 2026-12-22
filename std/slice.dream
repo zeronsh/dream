@@ -44,6 +44,7 @@ impl<T> [T] {
             yield self[i]
         }
     }
+    @checked
     pub fn windows(self, size: usize) -> Iter<[T]>
         requires size > 0
     {
@@ -51,6 +52,7 @@ impl<T> [T] {
             for i in 0..self.len - size + 1 { yield self[i..i + size] }
         }
     }
+    @checked
     pub fn chunks(self, size: usize) -> Iter<[T]>
         requires size > 0
     {
@@ -62,6 +64,7 @@ impl<T> [T] {
         }
     }
     @inline
+    @checked
     pub fn split_at(self, index: usize) -> ([T], [T])
         requires index <= self.len
     {
@@ -161,6 +164,7 @@ impl<T> [T] {
         v
     }
     @inline
+    @checked
     pub fn swap(mut self, i: usize, j: usize)
         requires i < self.len
         requires j < self.len
@@ -181,12 +185,14 @@ impl<T> [T] {
         let p = slice_ptr(self)
         for i in 0..self.len { p.add(i).store(value) }
     }
+    @checked
     pub fn copy_from(mut self, from: [T])
         where T: Copy
         requires from.len == self.len
     {
         slice_ptr(self).copy_from(slice_ptr(from), self.len)
     }
+    @checked
     pub fn copy_within(mut self, from: usize, count: usize, to: usize)
         where T: Copy
         requires from <= self.len && count <= self.len - from
@@ -195,11 +201,13 @@ impl<T> [T] {
         let p = slice_ptr(self)
         p.add(to).move_from(p.add(from), count)
     }
+    @checked
     pub fn rotate_right(mut self, count: usize)
         requires count <= self.len
     {
         self.rotate_left(self.len - count)
     }
+    @checked
     pub fn rotate_left(mut self, count: usize)
         requires count <= self.len
     {

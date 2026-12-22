@@ -89,6 +89,7 @@ impl<T> Vec<T> {
         self.len -%= 1
         Some(self.ptr.add(self.len).load())
     }
+    @checked
     pub fn insert(mut self, index: usize, move value: T)
         needs Alloc
         requires index <= self.len
@@ -100,6 +101,7 @@ impl<T> Vec<T> {
         p.store(move value)
         self.len +%= 1
     }
+    @checked
     pub fn remove(mut self, index: usize) -> T
         requires index < self.len
         ensures self.len == old(self.len) - 1
@@ -110,6 +112,7 @@ impl<T> Vec<T> {
         p.move_from(p.add(1), self.len -% index)
         x
     }
+    @checked
     pub fn swap_remove(mut self, index: usize) -> T
         requires index < self.len
         ensures self.len == old(self.len) - 1
@@ -201,6 +204,7 @@ impl<T> Vec<T> {
         }
         self.len = kept
     }
+    @checked
     pub fn split_off(mut self, at: usize) -> Vec<T>
         needs Alloc
         requires at <= self.len
@@ -211,6 +215,7 @@ impl<T> Vec<T> {
         self.len = at
         rest
     }
+    @checked
     pub fn drain(mut self, from: usize, to: usize) -> Vec<T>
         needs Alloc
         requires from <= to
@@ -223,6 +228,7 @@ impl<T> Vec<T> {
         self.len -= taken.len
         taken
     }
+    @checked
     pub fn insert_all(mut self, index: usize, items: [T])
         needs Alloc
         where T: Copy
@@ -235,6 +241,7 @@ impl<T> Vec<T> {
         p.copy_from(slice_ptr(items), items.len)
         self.len +%= items.len
     }
+    @checked
     pub fn drain_front(mut self, count: usize)
         requires count <= self.len
     {

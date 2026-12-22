@@ -1,0 +1,11 @@
+fn place(xs: [i32], wanted: i32) -> usize {
+    xs.find(wanted).unwrap()
+}
+
+const AT: usize = place([1, 2, 3], 9)
+
+fn main()
+    needs Out
+{
+    Out.println("{AT}")
+}

@@ -1,0 +1,11 @@
+fn place(xs: [i32], wanted: i32) -> usize {
+    xs.find(wanted).unwrap()
+}
+
+fn main()
+    needs Out
+{
+    let xs = [1, 2, 3]
+    Out.println("{place(xs, 2)}")
+    Out.println("{place(xs, 9)}")
+}

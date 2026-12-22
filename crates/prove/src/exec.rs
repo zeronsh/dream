@@ -1135,10 +1135,14 @@ impl<'a, 'p> Exec<'a, 'p> {
             return self.intrinsic(op, targs, &vals, ty);
         }
         let sources = target.map_or(vec![], |(d, a)| self.o.sh.contracts(d, a));
+        let checked = matches!(callee, Callee::Fn { def, .. } | Callee::Trait { method: def, .. } if p.fns.get(&def).is_some_and(|s| s.checked));
+        if checked {
+            self.expected.push((e, fact::REQUIREMENTS_MET));
+        }
         for s in &sources {
             if s.requires {
                 for (c, clause) in self.clauses(s, &vals, &s.body.requires) {
-                    self.oblige(c, Why::Requires { call: b.exprs[e].span, clause, callee: s.def });
+                    self.oblige(c, if checked { Why::Checked(e) } else { Why::Requires { call: b.exprs[e].span, clause, callee: s.def } });
                     self.assume(c);
                 }
             }
@@ -1681,7 +1685,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let from = self.loops[index].obligations.0 as usize;
         hints.extend(self.obligations[from..].iter().filter(|o| matches!(o.why, Why::Check(..))).map(|o| o.goal).take(12));
         self.loops[index].hints = hints;
-        self.loops[index].wanted = self.obligations[from..].iter().filter(|o| matches!(o.why, Why::Requires { .. } | Why::Assert(_) | Why::Preserved(_))).map(|o| o.goal).take(8).collect();
+        self.loops[index].wanted = self.obligations[from..].iter().filter(|o| matches!(o.why, Why::Requires { .. } | Why::Checked(_) | Why::Assert(_) | Why::Preserved(_))).map(|o| o.goal).take(8).collect();
         let mut exits = t.exits;
         if let Some(mut d) = done {
             d.value = self.o.unit();

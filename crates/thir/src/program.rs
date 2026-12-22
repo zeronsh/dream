@@ -217,6 +217,7 @@ pub struct FnSig {
     pub intrinsic: Option<Intrinsic>,
     pub has_body: bool,
     pub has_contracts: bool,
+    pub checked: bool,
 }
 #[derive(Clone, Debug)]
 pub struct Param {
@@ -344,6 +345,13 @@ impl Program {
     }
     pub fn sig(&self, d: DefId) -> &FnSig {
         &self.fns[&d]
+    }
+    pub fn is_std(&self, d: DefId) -> bool {
+        let mut at = d;
+        while self.defs[at].parent.is_some() {
+            at = self.defs[at].parent;
+        }
+        self.defs[at].name == dream_base::sym::STD
     }
     pub fn facts_hold(&self, d: DefId, args: Tys) -> bool {
         let broken = |t: Ty| match t.kind() {

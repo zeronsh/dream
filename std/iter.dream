@@ -59,6 +59,7 @@ pub trait Iter<T> {
             yield x
         }
     }
+    @checked
     fn step_by(move self, step: usize) -> Iter<T>
         requires step > 0
     {
@@ -280,6 +281,7 @@ pub trait Iter<T> {
         }
         true
     }
+    @checked
     fn chunks(move self, size: usize) -> Iter<Vec<T>>
         needs Alloc
         requires size > 0

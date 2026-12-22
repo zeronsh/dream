@@ -33,7 +33,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         let x = &self.body().exprs[e];
-        let old = std::mem::replace(&mut self.b.span, x.span);
+        let old = self.enter(x.span);
         let r = self.node(e, l, dst);
         self.b.span = old;
         if self.b.dead() {
@@ -511,7 +511,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(want);
         }
         let here = self.body().exprs[e].span;
-        let old = std::mem::replace(&mut self.b.span, here);
+        let old = self.enter(here);
         let p = match self.kind(e) {
             ExprKind::Local(l) => {
                 let b = self.bind_of(l);
@@ -776,7 +776,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if self.b.dead() {
                 break;
             }
-            self.b.span = s.span;
+            self.enter(s.span);
             self.stmt(s);
         }
         let mut r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
@@ -867,23 +867,34 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Defer(e) => self.defer(Action::Expr(e)),
             StmtKind::Assert { cond, .. } => {
                 if !self.fact(cond, fact::HOLDS) {
-                    let (ok, bad) = (self.b.join(0), self.b.join(0));
-                    self.b.set_cold(bad);
-                    if self.is_simple_condition(cond) {
-                        let v = self.scalar(cond);
-                        self.b.check(v, TrapCode::Assert);
-                        self.b.goto(ok, &[]);
-                    } else {
-                        self.cond(cond, ok, bad);
-                    }
-                    self.b.seal(bad);
-                    self.b.trap(TrapCode::Assert);
-                    self.b.seal(ok);
+                    self.require(cond, None);
                 }
             }
             StmtKind::Assume(_) => {}
             StmtKind::Expect(e) => self.expect(e, s.span),
         }
+    }
+    pub fn require(&mut self, cond: ExprId, broken: Option<&str>) {
+        let (ok, bad) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(bad);
+        if broken.is_none() && self.is_simple_condition(cond) {
+            let v = self.scalar(cond);
+            self.b.check(v, TrapCode::Assert);
+            self.b.goto(ok, &[]);
+        } else {
+            self.cond(cond, ok, bad);
+        }
+        self.b.seal(bad);
+        match broken {
+            Some(why) if !self.b.dead() => {
+                let message = crate::call::Operand { place: Place::Val(self.str_value(why)), lay: self.lay(Ty::STR), mode: Mode::Read };
+                let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
+                self.call_def(self.cx.lang.report, &[], vec![message], unit, None, out);
+                self.b.trap(TrapCode::Panic);
+            }
+            _ => self.b.trap(TrapCode::Assert),
+        }
+        self.b.seal(ok);
     }
     fn quantifier(&mut self, forall: bool, var: LocalId, lo: ExprId, hi: ExprId, body: ExprId) -> Value {
         let (lo_type, first, end) = (self.type_of(lo), self.scalar(lo), self.scalar(hi));

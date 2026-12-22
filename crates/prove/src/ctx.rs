@@ -52,6 +52,7 @@ pub enum Why {
     Unreachable(ExprId),
     Exact(ExprId),
     Requires { call: Span, clause: Span, callee: DefId },
+    Checked(ExprId),
     Ensures { at: Span, clause: Span, promised: DefId },
     Entry(Span),
     Preserved(Span),
@@ -63,7 +64,7 @@ pub enum Why {
 }
 impl Why {
     pub fn is_contract(&self) -> bool {
-        !matches!(self, Why::Check(..) | Why::Unreachable(_) | Why::Exact(_))
+        !matches!(self, Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) | Why::Checked(_))
     }
 }
 

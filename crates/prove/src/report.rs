@@ -223,7 +223,7 @@ pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Sce
         Why::Decreases(s) => Diag::error("E0705", s, "cannot prove that this `decreases` on every iteration"),
         Why::Assert(e) => Diag::error("E0706", body.exprs[e].span, "cannot prove this `assert`, and it cannot be checked at runtime"),
         Why::Unsupported(s, what) => return Diag::error("E0708", s, what),
-        Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) => unreachable!(),
+        Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) | Why::Checked(_) => unreachable!(),
     };
     let goal = n.formula(f.part, true);
     if f.part == Arena::FALSE {
