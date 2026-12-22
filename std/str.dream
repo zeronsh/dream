@@ -9,7 +9,7 @@ use std.num.Int
 use std.option.Option
 use std.simd.scan
 use std.string.String
-use std.traits.{Clone, Default, Eq, Ord, Ordering, min}
+use std.traits.{Clone, Default, Eq, Ord, Ordering, max, min}
 use std.vec.Vec
 
 pub trait Pattern {
@@ -98,13 +98,10 @@ impl Pattern for str {
         }
     }
     fn rfind_in(self, text: str) -> Option<(usize, usize)> {
-        if self.len > text.len { return None }
-        var i = text.len - self.len + 1
-        while i > 0 {
-            i -= 1
-            if text[i..i + self.len] == self { return Some((i, i + self.len)) }
+        match rfind_bytes(str_bytes(text), str_bytes(self)) {
+            Some(i) => Some((i, i + self.len))
+            None => None
         }
-        None
     }
     fn prefix_len(self, text: str) -> Option<usize> {
         if text.len >= self.len && text[..self.len] == self { Some(self.len) } else { None }
@@ -144,6 +141,117 @@ pub fn find_byte(bytes: [u8], wanted: u8) -> Option<usize>
     if i < bytes.len { Some(i) } else { None }
 }
 
+const PATIENCE: usize = 1024
+
+@inline
+fn byte_from(bytes: [u8], index: usize, backwards: bool) -> u8 {
+    if backwards { bytes[bytes.len - 1 - index] } else { bytes[index] }
+}
+
+fn largest_suffix(word: [u8], backwards: bool, turned: bool) -> (usize, usize) {
+    var (start, next, same, period) = (0usize, 1usize, 0usize, 1usize)
+    while next + same < word.len {
+        let a = byte_from(word, next + same, backwards)
+        let b = byte_from(word, start + same, backwards)
+        if a == b {
+            same += 1
+            if same == period {
+                next += same
+                same = 0
+            }
+        } else if (a < b) != turned {
+            next += same + 1
+            same = 0
+            period = next - start
+        } else {
+            start = next
+            next += 1
+            same = 0
+            period = 1
+        }
+    }
+    (start, period)
+}
+
+fn find_steadily(bytes: [u8], word: [u8], backwards: bool) -> Option<usize> {
+    let (a, b) = (largest_suffix(word, backwards, false), largest_suffix(word, backwards, true))
+    var (middle, period) = if a.0 > b.0 { a } else { b }
+    var repeats = true
+    for i in 0..middle {
+        if i + period >= word.len ||
+            byte_from(word, i, backwards) != byte_from(word, i + period, backwards)
+        {
+            repeats = false
+            break
+        }
+    }
+    if !repeats { period = max(middle, word.len - middle) + 1 }
+    var (at, known) = (0usize, 0usize)
+    while at + word.len <= bytes.len {
+        var i = max(middle, known)
+        while i < word.len && byte_from(word, i, backwards) == byte_from(bytes, at + i, backwards) {
+            i += 1
+        }
+        if i < word.len {
+            at += i - middle + 1
+            known = 0
+            continue
+        }
+        i = middle
+        while i > known &&
+            byte_from(word, i - 1, backwards) == byte_from(bytes, at + i - 1, backwards)
+        {
+            i -= 1
+        }
+        if i <= known { return Some(at) }
+        at += period
+        known = if repeats { word.len - period } else { 0 }
+    }
+    None
+}
+
+pub fn rfind_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
+    ensures result is Some(i) implies i + wanted.len <= bytes.len
+{
+    if wanted.len > bytes.len { return None }
+    let last = bytes.len - wanted.len
+    if wanted.len == 0 { return Some(last) }
+    let p = slice_ptr(bytes)
+    let first: Simd<u8, 32> = Simd.splat(wanted[0])
+    let final: Simd<u8, 32> = Simd.splat(wanted[wanted.len - 1])
+    var end = last + 1
+    var wasted = 0usize
+    while end >= 32
+        invariant end <= last + 1
+    {
+        let i = end - 32
+        let starts = simd_load<u8, 32>(p.add(i)).lanes_eq(first)
+        let ends = simd_load<u8, 32>(p.add(i + wanted.len - 1)).lanes_eq(final)
+        var hits = simd_mask(starts & ends) as u32
+        while hits != 0 {
+            let top = 31 - hits.leading_zeros()
+            let at = i + top as usize
+            if bytes[at..at + wanted.len] == wanted { return Some(at) }
+            hits ^= 1u32 << top
+            wasted +%= 1 + wanted.len / 32
+        }
+        end = i
+        if wasted > last - end + PATIENCE {
+            if end == 0 { return None }
+            let left = end - 1 + wanted.len
+            let after = find_steadily(bytes[..left], wanted, true)?
+            return if after < end { Some(end - 1 - after) } else { None }
+        }
+    }
+    while end > 0
+        invariant end <= last + 1
+    {
+        end -= 1
+        if bytes[end] == wanted[0] && bytes[end..end + wanted.len] == wanted { return Some(end) }
+    }
+    None
+}
+
 pub fn find_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
     ensures result is Some(i) implies i + wanted.len <= bytes.len
 {
@@ -154,6 +262,7 @@ pub fn find_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
     let first: Simd<u8, 32> = Simd.splat(wanted[0])
     let final: Simd<u8, 32> = Simd.splat(wanted[wanted.len - 1])
     var i = 0usize
+    var wasted = 0usize
     while i + 31 <= last {
         let starts = simd_load<u8, 32>(p.add(i)).lanes_eq(first)
         let ends = simd_load<u8, 32>(p.add(i + wanted.len - 1)).lanes_eq(final)
@@ -162,8 +271,13 @@ pub fn find_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
             let at = i + hits.trailing_zeros() as usize
             if bytes[at..at + wanted.len] == wanted { return Some(at) }
             hits &= hits -% 1
+            wasted +%= 1 + wanted.len / 32
         }
         i += 32
+        if wasted > i + PATIENCE {
+            let after = find_steadily(bytes[i..], wanted, false)?
+            return if after <= last - i { Some(i + after) } else { None }
+        }
     }
     while i <= last {
         if bytes[i] == wanted[0] && bytes[i..i + wanted.len] == wanted { return Some(i) }
@@ -306,7 +420,11 @@ impl str {
     pub fn words(self) -> Iter<str> {
         let b = self.bytes()
         let p = slice_ptr(b)
-        let (space, tab, four): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b' '), Simd.splat(b'\t'), Simd.splat(4))
+        let (space, tab, four): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (
+            Simd.splat(b' '),
+            Simd.splat(b'\t'),
+            Simd.splat(4)
+        )
         var (i, start) = (0usize, 0usize)
         var apart = 1u32
         while b.len - i >= 32 {
@@ -843,6 +961,68 @@ test "split" {
     expect "x\u{e9}y\u{e9}".split('\u{e9}').collect() == ["x", "y", ""]
     let [a, b] = "k=v".split('=') else { panic("split") }
     expect a == "k" && b == "v"
+}
+
+fn first_place(text: [u8], word: [u8], backwards: bool) -> Option<usize> {
+    if word.len > text.len { return None }
+    for k in 0..=text.len - word.len {
+        let at = if backwards { text.len - word.len - k } else { k }
+        if text[at..at + word.len] == word { return Some(at) }
+    }
+    None
+}
+
+test "words that nearly occur" {
+    var state = 3u64
+    for round in 0..1500usize {
+        var next = || {
+            state = state *% 6364136223846793005 +% 1442695040888963407
+            (state >> 40) as usize
+        }
+        let (letters, period) = (1 + next() % 3, 1 + next() % 9)
+        var word: Vec<u8> = []
+        for i in 0..1 + next() % 40 {
+            word.push(if i >= period && next() % 16 != 0 {
+                word[i - period]
+            } else {
+                b'a' + (next() % letters) as u8
+            })
+        }
+        var text: Vec<u8> = []
+        let size = next() % 400
+        while text.len < size {
+            if next() % 3 == 0 {
+                text.push(b'a' + (next() % letters) as u8)
+            } else {
+                let end = next() % (word.len + 1)
+                for b in word[..end] { text.push(b) }
+            }
+        }
+        for backwards in [false, true] {
+            let expected = first_place(text, word, backwards)
+            let found = if backwards { rfind_bytes(text, word) } else { find_bytes(text, word) }
+            expect found == expected
+            let steadily = find_steadily(text, word, backwards)
+            let placed = if backwards {
+                steadily.map(|i| text.len - word.len - i)
+            } else {
+                steadily
+            }
+            expect placed == expected
+        }
+    }
+}
+
+test "a search never compares a long word at every place" {
+    var text: Vec<u8> = []
+    for _ in 0..300000 { text.push(b'a') }
+    var word: Vec<u8> = []
+    for i in 0..60001 { word.push(if i == 30000 { b'b' } else { b'a' }) }
+    expect find_bytes(text, word) is None
+    expect rfind_bytes(text, word) is None
+    text[200000] = b'b'
+    expect find_bytes(text, word) == Some(170000)
+    expect rfind_bytes(text, word) == Some(170000)
 }
 
 test "words of texts longer than a vector" {
