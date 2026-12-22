@@ -1640,3 +1640,61 @@ b4(v9: i64):
 ",
     );
 }
+
+#[test]
+fn a_long_product_with_lanes_of_a_splat_and_others() {
+    for (narrow, half, wide, scalar, lanes) in [("i8x16", "i8x8", "i16x8", "i8", 16usize), ("i16x8", "i16x4", "i32x4", "i16", 8), ("i32x4", "i32x2", "i64x2", "i32", 4)] {
+        for cast in ["zext", "sext"] {
+            for shape in 0..6 {
+                let lane = |k: usize| match shape {
+                    0 => k,
+                    1 => k + lanes / 2,
+                    2 => k + lanes,
+                    3 => 2 * k,
+                    4 => 2 * lanes - 1 - k,
+                    _ => (k * 7 + lanes - 1) % (2 * lanes),
+                };
+                let mask: String = (0..lanes / 2).map(|k| format!("{:02x}", lane(k))).collect();
+                for pair in ["v3, v4", "v4, v3"] {
+                    for product in ["v7, v8", "v8, v7"] {
+                        agrees(&format!(
+                            "func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{half} v0 + 0 align 1\n  v2 = load.{scalar} v0 + 32 align 1\n  v3 = splat.{narrow} v2\n  v4 = load.{narrow} v0 + 48 align 1\n  v5 = shuffle {pair}, x{mask}\n  v7 = {cast}.{wide} v1\n  v8 = {cast}.{wide} v5\n  v9 = mul {product}\n  store v9, v0 + 64 align 1\n  v10 = iconst.i64 0\n  ret v10\n}}\n"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn results_are_widened_whatever_stood_above_their_operands() {
+    let whole = ["add", "sub", "mul", "udiv", "sdiv", "urem", "srem", "and", "or", "xor", "shl", "lshr", "ashr", "rotl", "rotr", "smin", "smax", "umin", "umax", "saddsat", "ssubsat", "uaddsat", "usubsat", "smulhi", "umulhi", "andnot", "ck.sadd", "ck.uadd", "ck.ssub", "ck.usub", "ck.smul", "ck.umul", "cmp.slt", "cmp.ult", "cmp.eq", "cmp.uge"];
+    let single = ["neg", "not", "abs", "clz", "ctz", "popcnt", "bswap", "bitrev"];
+    let uses = ["v9 = zext.i64 v7", "v9 = sext.i64 v7", "v8 = sitofp.f64 v7\n  v9 = bitcast.i64 v8", "v8 = uitofp.f32 v7\n  v10 = bitcast.i32 v8\n  v9 = zext.i64 v10", "v8 = zext.i64 v7\n  v10 = iconst.i64 3\n  v11 = shl v8, v10\n  v9 = add v11, v1", "v8 = cmp.ugt v7, v5\n  v9 = zext.i64 v8", "v8 = cmp.slt v7, v5\n  v9 = zext.i64 v8"];
+    let mut defined = 0;
+    for (ty, bits) in [("i8", 8), ("i16", 16), ("i32", 32)] {
+        let constants = [0i64, 1, -1, 2, 7, 8, 1 << (bits - 1) >> 1, (1i64 << (bits - 1)) - 1, -(1i64 << (bits - 1)), bits - 1];
+        let mut middles: Vec<String> = single.iter().map(|o| format!("  v6 = iconst.i8 0\n  v7 = {o} v4\n")).collect();
+        for o in whole {
+            middles.push(format!("  v7 = {o} v4, v5\n"));
+            middles.push(format!("  v7 = {o} v4, v4\n"));
+            for c in constants {
+                middles.push(format!("  v6 = iconst.{ty} {c}\n  v7 = {o} v4, v6\n"));
+                middles.push(format!("  v6 = iconst.{ty} {c}\n  v7 = {o} v6, v4\n"));
+            }
+        }
+        for middle in middles {
+            for user in uses {
+                if middle.contains("cmp.") && user.contains("cmp.") {
+                    continue;
+                }
+                let (m, main) = module(&format!(
+                    "func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i64 v0 + 0 align 8\n  v2 = load.i64 v0 + 8 align 8\n  v4 = trunc.{ty} v1\n  v5 = trunc.{ty} v2\n{middle}  {user}\n  ret v9\n}}\n"
+                ));
+                defined += (0..3).filter(|seed| agree(m.clone(), main, memory(*seed)).is_ok()).count();
+            }
+        }
+    }
+    assert!(defined > 30000, "only {defined} programs were defined");
+}

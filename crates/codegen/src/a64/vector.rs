@@ -617,9 +617,10 @@ impl Isel<'_, A64> {
                 self.rodata(&lane[..bits as usize / 8].repeat(128 / bits as usize))
             } else if let Some((s, y)) = self.widened(q)
                 && s == signed
-                && let Some(Inst::Shuffle(whole, _, _)) = self.def(y)
+                && let Some(Inst::Shuffle(whole, _, m)) = self.def(y)
                 && let Some(Inst::Splat(..)) = self.def(whole)
                 && self.ty(whole).bytes() == 16
+                && self.f.consts[m].iter().all(|l| (*l as u32) < self.ty(whole).lanes())
             {
                 self.reg(whole)
             } else {
