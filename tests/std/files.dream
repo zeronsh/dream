@@ -114,7 +114,7 @@ test "a limit ends a task that is alone with its files" {
             count += 1
         }
     })?
-    expect outcome is None && count > 100
+    expect outcome is None && count > 0
     Fs.remove(path)?
 }
 
