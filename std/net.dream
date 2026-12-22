@@ -16,6 +16,7 @@ const NO_SIGNAL: u32 = 0x4000
 @sealed
 pub linear struct Socket {
     fd: i32
+    session: usize = 0
     thread: Confined = Confined {}
 }
 
@@ -23,6 +24,7 @@ pub linear struct Socket {
 pub linear struct Listener {
     fd: i32
     local: bool = false
+    secure: bool = false
     thread: Confined = Confined {}
 }
 
@@ -69,6 +71,13 @@ pub struct Interface {
     mtu: u32
     hardware: Option<[u8; 6]>
     addresses: Vec<(Ip, u8)>
+}
+
+pub struct Security {
+    cipher: str
+    host: String
+    protocol: String
+    certificate: Vec<u8>
 }
 
 @lang("Net")
@@ -176,6 +185,31 @@ pub service Net {
             if record is Pointer(name) { names.push(name.clone()) }
         }
         names
+    }
+
+    fn secure(move socket: Socket, host: Option<str>) -> Socket
+        fails IoError
+    {
+        Net.close(move socket)
+        blame(b"TLS needs `provide Net = Tls {..}`", NotSupported)
+        fail NotSupported
+    }
+    fn listen_secure(at: Address, shared: bool = false) -> Listener
+        fails IoError
+    {
+        blame(b"TLS needs `provide Net = Tls {..}`", NotSupported)
+        fail NotSupported
+    }
+    fn security(socket: Socket) -> Option<Security>
+        needs Alloc
+    {
+        None
+    }
+    fn dial_secure(host: str, port: u16, limit: Duration = seconds(30)) -> Socket
+        needs Alloc
+        fails IoError
+    {
+        Net.secure(Net.dial(host, port, limit)?, Some(host))?
     }
 
     @internal

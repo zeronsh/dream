@@ -309,7 +309,7 @@ fn exercise_client(rounds: usize, seed: u64)
         })?
         expect fetch("http://127.0.0.1:{at.port}/flushed")?.body == b"onetwo"
         expect fetch("http://localhost:{at.port}")?.body == b"Hello, World!"
-        expect try fetch("https://localhost/") is Err(BadAddress)
+        expect try fetch("https://localhost:{at.port}/") is Err(IoError.NotSupported)
     })?
 }
 
@@ -409,8 +409,9 @@ test "addresses and escapes" {
     expect Url.parse("http://a.b:81/x?y")? == Url { host: "a.b", port: 81, target: "/x?y" }
     expect Url.parse("http://[::1]")? == Url { host: "::1", port: 80, target: "/" } &&
         Url.parse("http://[::1]:8/")?.port == 8
+    expect Url.parse("https://a.b/x")? == Url { host: "a.b", port: 443, target: "/x", secure: true }
     for bad in [
-        "", "a", "https://a", "http://", "http:///x", "http://a:b", "http://a:", "http://a:0/",
+        "", "a", "https:/a", "http://", "http:///x", "http://a:b", "http://a:", "http://a:0/",
         "http://u@a/", "http://a/#x", "http://a/ b", "http://a:1:2/", "http://a\r\nb/",
         "http://a:99999/"
     ] { expect try Url.parse(bad) is Err(BadAddress) }

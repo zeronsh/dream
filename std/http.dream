@@ -936,20 +936,23 @@ pub struct Url {
     host: str
     port: u16
     target: str
+    secure: bool = false
 }
 
 impl Url {
     pub fn parse(text: str) -> Url
         fails HttpError
     {
-        let rest = text.strip_prefix("http://") else { fail BadAddress }
+        let plain = text.strip_prefix("http://")
+        let secure = plain is None
+        let rest = plain else { text.strip_prefix("https://") else { fail BadAddress } }
         let end = rest.bytes().iter().position(|b| b == b'/' || b == b'?' || b == b'#') else {
             rest.len
         }
         let whole = rest[..end]
         let (host, port) = split_port(whole).or((
             whole.strip_prefix("[").or(whole).strip_suffix("]").or(whole),
-            80
+            if secure { 443 } else { 80 }
         ))
         if host.len == 0 ||
             !is_host(whole) ||
@@ -964,7 +967,7 @@ impl Url {
         }
         let target = if end == rest.len { "/" } else { rest[end..] }
         if !is_target(target) { fail BadAddress }
-        Url { host, port, target }
+        Url { host, port, target, secure }
     }
 }
 
@@ -1025,15 +1028,24 @@ impl Connection {
     pub fn open(
         host: str,
         port: u16 = 80,
-        settings: ClientSettings = ClientSettings {}
+        settings: ClientSettings = ClientSettings {},
+        secure: bool = false
     ) -> Connection
         needs Net, Io, Alloc
         fails IoError, HttpError
     {
         if host.len == 0 || !is_host(host) { fail BadAddress }
-        let socket = Net.dial(host, port, settings.connect_time)?
+        let socket = if secure {
+            Net.dial_secure(host, port, settings.connect_time)?
+        } else {
+            Net.dial(host, port, settings.connect_time)?
+        }
         let named: String = if host.contains(":") { "[{host}]" } else { host.to_string() }
-        let shown: String = if port == 80 { move named } else { "{named}:{port}" }
+        let shown: String = if port == if secure { 443 } else { 80 } {
+            move named
+        } else {
+            "{named}:{port}"
+        }
         var kept = Block.new(shown.len)
         kept.put_at(0, shown.bytes())
         Connection {
@@ -1241,7 +1253,7 @@ pub fn fetch(
     fails IoError, HttpError
 {
     let at = Url.parse(url)?
-    var connection = Connection.open(at.host, at.port, settings)?
+    var connection = Connection.open(at.host, at.port, settings, at.secure)?
     defer connection.close()
     connection.exchange(Call { target: at.target, ..call })?
 }
