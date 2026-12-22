@@ -79,7 +79,7 @@ pub fn check(std: &Std, text: &str) -> Result<Checked, Rejected> {
     }
     let program = known.program();
     let own: Vec<DefId> = program.defs.ids().skip(first).collect();
-    let diags: Vec<Diag> = dream_borrow::check_tracked(program, &own).0.into_iter().map(|d| d.1).collect();
+    let diags: Vec<Diag> = dream_borrow::check_tracked(program, &own).diags.into_iter().map(|d| d.1).collect();
     if rejects(&diags) {
         return refused("borrow", diags, &mut loaded);
     }
