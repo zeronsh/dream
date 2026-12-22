@@ -1,0 +1,60 @@
+comptime fn pascal(name: str) -> String {
+    let words = name.split("_").filter(|w| !w.is_empty())
+    words.map(|w| "{w[..1].to_upper()}{w[1..]}").collect().join("")
+}
+
+macro memoized(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    if item.kind != ItemKind.Fn || item.is_method || item.params.is_empty() {
+        fail MacroError { msg: "`@memoized` is for functions with parameters", span: item.span }
+    }
+    if item.params.iter().any(|p| p.mode != Passing.Read) {
+        fail MacroError {
+            msg: "a function that changes its arguments cannot be memoized",
+            span: item.span
+        }
+    }
+    let result = item.result.unwrap()
+    let types: Vec<Type> = item.params.iter().map(|p| p.ty.unwrap()).collect()
+    let key = quote { ($types,) }
+    let given = quote { ($(item.arguments),) }
+    let cache = Code.ident("{pascal(item.name)}Cache")
+    let table = Code.ident("{pascal(item.name)}Table")
+    let body = item.body.unwrap()
+    let kept = quote {
+        service $cache {
+            fn known(key: $key) -> Option<$result>
+                fn keep(key: $key, value: $result)
+        }
+        struct $table {
+            values: Map<$key, $result> = Map.new()
+        }
+        impl $cache for $table {
+            fn known(self, key: $key) -> Option<$result> { Some(self.values.get(key)?) }
+            fn keep(mut self, key: $key, value: $result) needs Alloc { self.values.insert(key, value) }
+        }
+    }
+    item.add_needs(cache)
+        .with_body(quote {
+            if $cache.known($given) is Some(before) { return before }
+            let value = { $body }
+            $cache.keep($given, value)
+            value
+        })
+        .beside(kept)
+}
+
+@memoized
+fn paths(width: u64, height: u64) -> u64 {
+    if width == 0 || height == 0 { return 1 }
+    paths(width - 1, height) + paths(width, height - 1)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide PathsCache = PathsTable {}
+    Out.println("{paths(16, 16)}")
+    Out.println("{paths(17, 17)}")
+}

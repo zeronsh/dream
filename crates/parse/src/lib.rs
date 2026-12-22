@@ -66,6 +66,7 @@ fn parse_tokens(id: FileId, lexed: lexer::Lexed, lazy: bool, source: (&str, u32)
     let end = tokens.last().map_or(u32::MAX, |t| t.lo);
     diags.extend(p.diags.drain(..).filter(|d| damaged.is_none() || d.span.lo < damaged.lo || d.span.lo >= damaged.hi && d.span.lo < end));
     ast.root = root;
+    ast.written = n;
     ast.tokens = tokens;
     (ast, diags)
 }
@@ -119,8 +120,8 @@ pub fn parse_body_in_place(ast: &mut Ast, item: ItemId) -> Vec<Diag> {
     diags
 }
 
-pub fn parse_fragment<T>(ast: &mut Ast, toks: &[Token], f: impl FnOnce(&mut Parser) -> T) -> (T, Vec<Diag>) {
-    let range = ast.append_tokens(toks);
+pub fn parse_fragment<T>(ast: &mut Ast, toks: &[Token], position: Option<u32>, f: impl FnOnce(&mut Parser) -> T) -> (T, Vec<Diag>) {
+    let range = ast.append_made(toks, position);
     let tokens = std::mem::take(&mut ast.tokens);
     let mut p = Parser::new(ast, &tokens, range);
     let r = f(&mut p);

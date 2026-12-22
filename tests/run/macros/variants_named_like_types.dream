@@ -35,6 +35,8 @@ macro sum(input: Tokens) -> Code {
     quote { $n }
 }
 
-fn main() needs Out {
+fn main()
+    needs Out
+{
     Out.println("{LISTED:?} {sum! {}}")
 }

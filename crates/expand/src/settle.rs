@@ -1,4 +1,4 @@
-use crate::quote::base_name;
+use dream_base::written::base_name;
 use crate::value::IntTy;
 use crate::world::{Def, ModId, World};
 use dream_ast::*;
@@ -69,14 +69,17 @@ impl Settler<'_, '_> {
             }
         }
         let mut plain: FxHashSet<Symbol> = Default::default();
+        let mut quotes = false;
         for p in &ast.pats.raw[from.pats..] {
             if let PatKind::Bind { name, .. } = p.kind {
                 self.bind(name.sym);
             }
         }
         for e in &ast.exprs.raw[from.exprs..] {
-            if let ExprKind::Quant { var, .. } = e.kind {
-                self.bind(var.sym);
+            match e.kind {
+                ExprKind::Quant { var, .. } => self.bind(var.sym),
+                ExprKind::Quote(_) => quotes = true,
+                _ => {}
             }
         }
         let given = |base: Symbol| toks.iter().any(|t| t.kind == TokenKind::Ident && t.sym() == base);
@@ -126,11 +129,15 @@ impl Settler<'_, '_> {
             ast.attrs.raw[i].name.sym = if dream_ast::attribute::is_of_the_language(base) { base } else { self.macro_name(name) };
         }
 
+        if quotes {
+            self.settle_quotes(ast, from);
+        }
+
         let marks = self.marks;
         let bound = &self.names.bound;
         let bare = |n: &mut Ident| {
             if let Some((base, _)) = marks.get(n.sym) {
-                n.sym = base;
+                n.sym = Symbol::intern(base_name(base));
             }
         };
         let kept = |n: &mut Ident| {
@@ -159,13 +166,37 @@ impl Settler<'_, '_> {
             }
         }
     }
+    fn settle_quotes(&self, ast: &mut Ast, from: &Sizes) {
+        for e in &ast.exprs.raw[from.exprs..] {
+            let ExprKind::Quote(range) = e.kind else { continue };
+            for i in range.range() {
+                let t = ast.tokens[i];
+                if t.kind != TokenKind::Ident || self.names.bound.contains(&t.sym()) {
+                    continue;
+                }
+                let Some((base, home)) = self.origin(t.sym()) else { continue };
+                let before = ast.tokens[i - 1].kind;
+                let is_macro = before == TokenKind::At && !dream_ast::attribute::is_of_the_language(base) || ast.tokens.get(i + 1).is_some_and(|n| n.kind == TokenKind::Bang && !n.ws);
+                let known = match before {
+                    TokenKind::Dot => false,
+                    _ if is_macro => self.world.find_macro(home, base).is_some(),
+                    _ => !primitive(base.as_str()) && self.world.lookup(home, base).is_some(),
+                };
+                ast.tokens[i].val = if known { self.at_home(base, home) } else { base }.0;
+            }
+        }
+    }
+    fn origin(&self, s: Symbol) -> Option<(Symbol, ModId)> {
+        let (base, home) = self.marks.get(s)?;
+        Some(self.world.alias(base).unwrap_or((base, home)))
+    }
     fn bind(&mut self, s: Symbol) {
         if self.marks.has(s) {
             self.names.bound.insert(s);
         }
     }
     fn macro_name(&self, s: Symbol) -> Symbol {
-        let Some((base, home)) = self.marks.get(s) else { return s };
+        let Some((base, home)) = self.origin(s) else { return s };
         if self.world.find_macro(home, base).is_some() { self.at_home(base, home) } else { base }
     }
     fn at_home(&self, base: Symbol, home: ModId) -> Symbol {
@@ -177,7 +208,7 @@ impl Settler<'_, '_> {
         ast.attrs[ast.items[r.item].attrs].iter().any(|a| matches!(a.name.sym, sym::SEALED | sym::INTERNAL))
     }
     fn free(&mut self, name: Ident) -> Symbol {
-        let Some((base, home)) = self.marks.get(name.sym) else { return name.sym };
+        let Some((base, home)) = self.origin(name.sym) else { return name.sym };
         if let Some(s) = self.names.settled.get(&(base, home)) {
             return *s;
         }

@@ -1,0 +1,29 @@
+macro guarded(args: Tokens, item: Item) -> Item {
+    let body = item.body
+    let limit = item.params[0]
+    item.with_body(quote {
+        assert $limit > 0
+        $body
+    })
+}
+
+@guarded
+fn half(limit: u32) -> u32 {
+    limit / 2
+}
+
+macro at(input: Tokens) -> Code {
+    quote { pick($input) }
+}
+
+fn pick(n: u32) -> u32
+    requires n < 4
+{
+    n
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{half(0)} {at! { 9 }}")
+}

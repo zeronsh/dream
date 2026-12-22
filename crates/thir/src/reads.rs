@@ -15,7 +15,6 @@ pub enum What {
     Line(u32),
 }
 impl Read {
-    pub const POSITIONS: u32 = PLACE;
     pub fn body(d: DefId) -> Read {
         debug_assert!(d.0 < SUMMARY);
         Read(d.0)

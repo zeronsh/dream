@@ -18,6 +18,7 @@ pub enum Ctl {
     Trap,
     Enough,
     Later,
+    Unknown,
 }
 pub type R<T> = Result<T, Ctl>;
 
@@ -988,6 +989,7 @@ impl<'w> Evaluator<'w> {
                 self.trapped(format!("assertion failed: {text}"))
             }
             Node::Trap(m) => self.trapped(m.clone()),
+            Node::Unknown(m) => self.trapped(m.clone()).map_err(|_: Ctl| Ctl::Unknown),
             Node::Nowhere => self.trapped("`_` has no value"),
         }
     }
@@ -1047,7 +1049,7 @@ impl<'w> Evaluator<'w> {
             r = self.eval(f, t);
         }
         for d in defers.into_iter().rev() {
-            if matches!(r, Err(Ctl::Trap | Ctl::Enough)) {
+            if matches!(r, Err(Ctl::Trap | Ctl::Enough | Ctl::Unknown)) {
                 break;
             }
             let carry = self.take_carry();
@@ -1207,7 +1209,9 @@ impl<'w> Evaluator<'w> {
                 self.bind_all(ps, &vs)?
             }
             Pt::Seq(before, rest, after) => {
+                let tokens = if let Value::Tokens(t) = &v { Some(t.clone()) } else { None };
                 let l = match v {
+                    Value::Tokens(t) => List::new(t.items().iter().map(|t| Value::Token(Rc::new(*t))).collect()),
                     Value::List(l) => l,
                     Value::Iter(i) => {
                         let mut out = vec![];
@@ -1236,7 +1240,10 @@ impl<'w> Evaluator<'w> {
                     }
                 }
                 match rest {
-                    Some(p) => self.bind(p, Value::List(l.sub(before.len(), n - after.len())))?,
+                    Some(p) => {
+                        let (from, to) = (before.len(), n - after.len());
+                        self.bind(p, tokens.map_or_else(|| Value::List(l.sub(from, to)), |t| Value::Tokens(t.sub(from, to))))?
+                    }
                     None => true,
                 }
             }

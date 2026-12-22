@@ -30,7 +30,7 @@ fn main() {
         let mut copy = asts.clone();
         cloning += start.elapsed().as_secs_f64();
         let start = Instant::now();
-        let out = dream_expand::expand_with(&mut copy, &sm, &Default::default(), Default::default());
+        let out = dream_expand::expand_with(&mut copy, &mut sm.clone(), &Default::default(), Default::default());
         best = best.min(start.elapsed().as_secs_f64());
         assert!(out.diags.is_empty(), "{}", out.diags[0].render(&sm, false));
         expansions = out.count;

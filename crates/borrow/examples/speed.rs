@@ -30,7 +30,7 @@ fn main() {
         }
         add(format!("std.{}", path.file_stem().unwrap().to_str().unwrap()), std::fs::read_to_string(&path).unwrap());
     }
-    let failed = dream_expand::expand(&mut asts, &sm);
+    let failed = dream_expand::expand(&mut asts, &mut sm);
     assert!(failed.is_empty());
     let (program, diags) = dream_sema::check(&asts, &sm, Default::default());
     assert!(diags.is_empty(), "{}", diags[0].render(&sm, false));

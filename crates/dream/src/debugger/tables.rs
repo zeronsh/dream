@@ -5,6 +5,7 @@ use crate::driver::{Project, Proofs, lower_options, prove_options};
 use crate::library::Library;
 use crate::modules::Loader;
 use dream_base::par::par_map;
+use dream_base::written::base_name;
 use dream_base::{SourceMap, Span};
 use dream_fast::{Cause, Origin, Origins};
 use dream_ir::FuncId;
@@ -246,7 +247,7 @@ impl Tables {
                         continue;
                     }
                     let all = statements.entry(visit.def).or_insert_with(|| self.program.body(visit.def).map_or(vec![], statements_of));
-                    let Some(statement) = all.iter().filter(|s| within(**s, at)).min_by_key(|s| s.hi - s.lo).copied() else { continue };
+                    let Some(statement) = all.iter().filter(|s| self.within(**s, at)).min_by_key(|s| self.sources.extent(**s)).copied() else { continue };
                     if latest.insert(inside, statement) != Some(statement) {
                         add(*offset, inside, statement, Moment::Before(statement));
                     }
@@ -284,12 +285,12 @@ impl Tables {
     }
 
     pub fn statement(&self, place: &Place) -> Option<Span> {
-        statements_of(self.body(place)?).into_iter().filter(|s| within(*s, place.at)).min_by_key(|s| s.hi - s.lo)
+        statements_of(self.body(place)?).into_iter().filter(|s| self.within(*s, place.at)).min_by_key(|s| self.sources.extent(*s))
     }
 
     pub fn line_starts(&self, file: std::ops::Range<u32>) -> Vec<u32> {
         let starts = self.stops(|_, m| matches!(m, Moment::Before(_)));
-        starts.iter().filter_map(|s| self.sources.loc(s.place.at.lo).filter(|_| file.contains(&s.place.at.lo))).map(|l| l.line).collect()
+        starts.iter().filter(|s| file.contains(&self.sources.settled(s.place.at.lo))).filter_map(|s| self.sources.loc(s.place.at.lo)).map(|l| l.line).collect()
     }
 
     pub fn is_shown(&self, d: DefId) -> bool {
@@ -316,15 +317,16 @@ impl Tables {
         let (Some(record), Some(body)) = (self.record(place.function), self.body(place)) else { return vec![] };
         let scopes = scopes(body);
         let inside = &record.inside[place.inside as usize];
-        let closures = body.closures.iter().filter(|c| contains(body.exprs[c.body].span, place.at));
-        let closure = closures.min_by_key(|c| body.exprs[c.body].span.hi - body.exprs[c.body].span.lo).filter(|_| inside.callback);
-        let is_seen = |l: LocalId| closure.is_none_or(|c| within(body.exprs[c.body].span, scopes[l.0 as usize]) || c.captures.iter().any(|k| k.local == l));
+        let closures = body.closures.iter().filter(|c| self.sources.holds(body.exprs[c.body].span, place.at.lo));
+        let closure = closures.min_by_key(|c| self.sources.extent(body.exprs[c.body].span)).filter(|_| inside.callback);
+        let is_seen = |l: LocalId| closure.is_none_or(|c| self.within(body.exprs[c.body].span, scopes[l.0 as usize]) || c.captures.iter().any(|k| k.local == l));
         let mut out: Vec<(u32, Variable)> = vec![];
         for h in record.homes.iter().rev().filter(|h| h.frame == inside.frame && (h.local.0 as usize) < scopes.len() && is_seen(h.local)) {
-            if out.iter().any(|o| o.0 == h.local.0) || !contains(scopes[h.local.0 as usize], place.at) {
+            if out.iter().any(|o| o.0 == h.local.0) || self.sources.is_made_by_std(body.locals[h.local].span) || !self.sources.holds(scopes[h.local.0 as usize], place.at.lo) {
                 continue;
             }
-            if out.iter().any(|o| o.1.name == h.name.as_str() && scopes[o.0 as usize].lo >= scopes[h.local.0 as usize].lo) {
+            let name = base_name(h.name);
+            if out.iter().any(|o| o.1.name == name && scopes[o.0 as usize].lo >= scopes[h.local.0 as usize].lo) {
                 continue;
             }
             let Some(address) = self.address(frame, place.function, h) else { continue };
@@ -333,16 +335,20 @@ impl Tables {
                 Some(c) => c.params.iter().any(|p| p.local == h.local),
                 None => body.params.contains(&h.local),
             };
-            out.push((h.local.0, Variable { name: h.name.as_str(), value: value.unwrap_or_else(|| "?".into()), argument, local: h.local, bound_at: bound_by_loop(body, h.local) }));
+            out.push((h.local.0, Variable { name, value: value.unwrap_or_else(|| "?".into()), argument, local: h.local, bound_at: self.bound_by_loop(body, h.local) }));
         }
         out.sort_by_key(|v| v.0);
         out.into_iter().map(|v| v.1).collect()
     }
-}
 
-fn bound_by_loop(body: &Body, l: LocalId) -> Option<Span> {
-    let at = body.locals[l].span;
-    body.exprs.iter().any(|e| matches!(e.kind, ExprKind::For { pat, .. } if within(body.pats[pat].span, at))).then_some(at)
+    fn bound_by_loop(&self, body: &Body, l: LocalId) -> Option<Span> {
+        let at = body.locals[l].span;
+        body.exprs.iter().any(|e| matches!(e.kind, ExprKind::For { pat, .. } if self.within(body.pats[pat].span, at))).then_some(at)
+    }
+
+    fn within(&self, outer: Span, inner: Span) -> bool {
+        self.sources.holds(outer, inner.lo) && self.sources.holds(outer, inner.hi.saturating_sub(1).max(inner.lo))
+    }
 }
 
 fn statements_of(body: &Body) -> Vec<Span> {
@@ -354,14 +360,6 @@ fn statements_of(body: &Body) -> Vec<Span> {
     let mut found: Vec<Span> = of_blocks.chain(body.arms.raw.iter().map(|a| span(a.body))).chain(body.closures.iter().map(|c| span(c.body))).chain([span(body.value.0)]).collect();
     found.retain(|s| !s.is_none());
     found
-}
-
-fn contains(outer: Span, inner: Span) -> bool {
-    !outer.is_none() && outer.lo <= inner.lo && inner.lo < outer.hi
-}
-
-fn within(outer: Span, inner: Span) -> bool {
-    contains(outer, inner) && inner.hi <= outer.hi
 }
 
 struct Stack<'a> {

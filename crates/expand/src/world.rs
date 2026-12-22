@@ -398,7 +398,7 @@ impl<'a> World<'a> {
     pub fn returns_an_item(&self, r: ItemRef) -> bool {
         let ItemKind::Fn(f) = self.item(r).kind else { return false };
         let ast = self.ast(r);
-        f.ret.is_some() && matches!(ast.tys[f.ret].kind, TyKind::Path(p) if ast.segs[p.segs].last().is_some_and(|s| crate::quote::base_name(s.name.sym) == "Item"))
+        f.ret.is_some() && matches!(ast.tys[f.ret].kind, TyKind::Path(p) if ast.segs[p.segs].last().is_some_and(|s| dream_base::written::base_name(s.name.sym) == "Item"))
     }
     pub fn macro_at(&self, m: ModId, path: &[Symbol]) -> Option<ItemRef> {
         let (last, prefix) = path.split_last()?;

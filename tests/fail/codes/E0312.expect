@@ -3,6 +3,9 @@ error[E0312]: `limit` is not known where the macro is defined
   |
 7 |     let x = add_limit! {}
   |             ^^^^^^^^^^^^^
+  = in the code made by `add_limit!` (tests/fail/codes/E0312.dream:2:17):
+  |     1 + limit
+  |         ^^^^^
   = code in `quote` cannot see names at the call; splice them with `$` instead of writing `limit`
 
 1 error; `dream explain E0312` tells more

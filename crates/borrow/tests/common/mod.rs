@@ -27,7 +27,7 @@ pub fn compile(user: &[PathBuf]) -> (Program, SourceMap, Vec<Diag>, Vec<Ast>) {
         asts.push(a);
         diags.extend(d);
     }
-    diags.extend(dream_expand::expand(&mut asts, &sources));
+    diags.extend(dream_expand::expand(&mut asts, &mut sources));
     let (p, d) = dream_sema::check(&asts, &sources, dream_sema::Options { check_all: true, ..Default::default() });
     diags.extend(d);
     (p, sources, diags, asts)

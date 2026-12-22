@@ -1,3 +1,4 @@
+use crate::generated::Generated;
 use crate::source::{SourceMap, Span};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
@@ -25,11 +26,12 @@ pub struct Diag {
     pub labels: Vec<(Span, String)>,
     pub notes: Vec<String>,
     pub fix: Vec<(Span, String)>,
+    pub generated: Option<Box<Generated>>,
 }
 
 impl Diag {
     pub fn error(code: &'static str, span: Span, msg: impl Into<String>) -> Diag {
-        Diag { severity: Severity::Error, code, msg: msg.into(), span, labels: vec![], notes: vec![], fix: vec![] }
+        Diag { severity: Severity::Error, code, msg: msg.into(), span, labels: vec![], notes: vec![], fix: vec![], generated: None }
     }
     pub fn warning(code: &'static str, span: Span, msg: impl Into<String>) -> Diag {
         Diag { severity: Severity::Warning, ..Diag::error(code, span, msg) }
@@ -54,13 +56,16 @@ impl Diag {
     }
     pub fn without_marks(mut self) -> Diag {
         let texts = [&mut self.msg].into_iter().chain(self.labels.iter_mut().map(|l| &mut l.1)).chain(&mut self.notes);
+        let marks = self.generated.iter_mut().flat_map(|g| &mut g.lines).flat_map(|l| &mut l.marks).map(|m| &mut m.text);
+        let texts = texts.chain(marks);
         texts.filter(|t| t.contains('#')).for_each(|t| *t = as_written(t));
         self
     }
-    pub fn settled(mut self, sources: &SourceMap) -> Diag {
-        let places = self.labels.iter_mut().chain(&mut self.fix).map(|l| &mut l.0);
-        places.chain([&mut self.span]).for_each(|s| *s = sources.settled_span(*s));
-        self
+    pub fn settled(self, sources: &SourceMap) -> Diag {
+        let mut d = self.explained(sources);
+        let places = d.labels.iter_mut().chain(&mut d.fix).map(|l| &mut l.0).chain(d.generated.as_mut().map(|g| &mut g.origin));
+        places.chain([&mut d.span]).for_each(|s| *s = sources.settled_span(*s));
+        d
     }
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error

@@ -352,6 +352,9 @@ impl<'a> Cx<'a> {
     pub fn tests(&self) -> Vec<DefId> {
         self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some()).collect()
     }
+    pub fn placed(&self, span: Span) -> Span {
+        if self.opts.record { span } else { self.sources.called(span) }
+    }
     pub fn place_of(&self, span: Span) -> String {
         if !self.p.changeable.first.is_none() {
             note(Read::line(span.lo));

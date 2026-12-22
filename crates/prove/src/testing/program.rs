@@ -33,7 +33,7 @@ fn load_with(name: &str, text: &str, all: bool, change: impl Fn(&str, String) ->
             a
         })
         .collect();
-    let expanded = dream_expand::expand_with(&mut asts, &sm, &Default::default(), dream_expand::Options::default());
+    let expanded = dream_expand::expand_with(&mut asts, &mut sm, &Default::default(), dream_expand::Options::default());
     diags.extend(expanded.diags);
     let (p, d) = dream_sema::check(&asts, &sm, dream_sema::Options { check_all: all, hashes: true, ..Default::default() });
     diags.extend(d);

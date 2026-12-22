@@ -1,9 +1,10 @@
-use crate::eval::Evaluator;
+use crate::eval::{Ctl, Evaluator};
 use crate::native::{self, Nat, StaticTy};
 use crate::value::*;
 use crate::world::{Def, Head, ItemRef, ModId};
 use dream_ast::token::TokenKind;
 use dream_ast::*;
+use dream_base::written::base_name;
 use dream_base::{List as Range, Span, Symbol, sym};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -131,6 +132,7 @@ pub enum Node {
     Quote(Vec<Op>),
     Assert(N, Symbol),
     Trap(String),
+    Unknown(String),
     Nowhere,
 }
 
@@ -188,6 +190,7 @@ pub struct Compiler<'c, 'w> {
     ret: TyLite,
     fails: Vec<AdtId>,
     names: crate::settle::Names,
+    inner_quote: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -200,7 +203,7 @@ enum Target {
 
 impl<'c, 'w> Compiler<'c, 'w> {
     pub fn new(ev: &'c mut Evaluator<'w>, module: ModId) -> Compiler<'c, 'w> {
-        Compiler { ev, module, self_ty: None, self_head: None, cx: vec![Ctx::new(false)], want: None, hints: vec![], ret: TyLite::Any, fails: vec![], names: Default::default() }
+        Compiler { ev, module, self_ty: None, self_head: None, cx: vec![Ctx::new(false)], want: None, hints: vec![], ret: TyLite::Any, fails: vec![], names: Default::default(), inner_quote: 0 }
     }
 
     pub fn function(ev: &'c mut Evaluator<'w>, r: ItemRef) -> Rc<Func> {
@@ -302,6 +305,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
     }
     fn trap(&mut self, s: Span, m: impl Into<String>) -> N {
         self.push(Node::Trap(m.into()), s)
+    }
+    fn unknown(&mut self, s: Span, m: impl Into<String>) -> N {
+        self.push(Node::Unknown(m.into()), s)
     }
     fn declare(&mut self, name: Symbol) -> u32 {
         let c = self.cur();
@@ -532,7 +538,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         }
         match target {
             Some(t) => self.target_value(t, name, span),
-            None => self.trap(span, format!("`{}` is not known to the macro", src.ast.path_string(p))),
+            None => self.unknown(span, format!("`{}` is not known to the macro", src.ast.path_string(p))),
         }
     }
     fn is_value(&self, t: Target) -> bool {
@@ -643,7 +649,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
                         let n = Node::Static { ty, name: name.sym, nat: native::find(name.sym), args: vec![] };
                         return self.push(n, span);
                     }
-                    return self.trap(span, format!("`{}` is not known to the macro", name.sym));
+                    return self.unknown(span, format!("`{}` is not known to the macro", name.sym));
                 }
                 Node::Field(self.expr(src, b), name.sym, native::find(name.sym))
             }
@@ -737,7 +743,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 return self.closure(src, &ps, body, owned, span);
             }
             ExprKind::Quote(range) => {
+                let within = std::mem::take(&mut self.inner_quote);
                 let ops = self.template(src, range, false);
+                self.inner_quote = within;
                 Node::Quote(ops)
             }
             ExprKind::MacroCall { path, tokens } => return self.nested_macro(src, path, tokens, span),
@@ -871,7 +879,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             StmtKind::Defer(e) => Stm::Defer(self.expr(src, e)),
             StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
                 let c = self.expr(src, cond);
-                let text = Symbol::intern(self.ev.world.sm.text(src.ast.exprs[cond].span));
+                let text = Symbol::intern(&self.ev.world.sm.written(src.ast.exprs[cond].span));
                 Stm::Expr(self.push(Node::Assert(c, text), st.span))
             }
             StmtKind::Assume(_) | StmtKind::Step { .. } => Stm::Expr(self.push(Node::Const(Value::Unit), st.span)),
@@ -1015,7 +1023,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             .or_else(|| (0..w.adt_count()).map(|i| AdtId(i as u32)).find(|a| !w.adt(*a).is_enum && w.adt(*a).name == name).map(|a| (a, None)))
         };
         let Some((adt, variant)) = found else {
-            return self.trap(path.span, format!("`{name}` is not known to the macro"));
+            return self.unknown(path.span, format!("`{name}` is not known to the macro"));
         };
         let info = &w.adt(adt).variants[variant.unwrap_or(0) as usize];
         let mut out = vec![];
@@ -1120,11 +1128,13 @@ impl<'c, 'w> Compiler<'c, 'w> {
     fn nested_macro(&mut self, src: Src, path: Path, tokens: TokenRange, span: Span) -> N {
         let toks: Vec<Token> = src.toks[tokens.range()].to_vec();
         let name = src.ast.segs[path.segs].last().unwrap().name.sym;
-        let Ok(out) = self.ev.expand_inside(self.module, name, &toks, span) else {
-            return self.trap(span, "a macro used by this function failed");
+        let out = match self.ev.expand_inside(self.module, name, &toks, span) {
+            Ok(out) => out,
+            Err(Ctl::Unknown) => return self.unknown(span, "a macro used by this function is not known"),
+            Err(_) => return self.trap(span, "a macro used by this function failed"),
         };
         let mut ast = Ast { file: src.ast.file, ..Default::default() };
-        let (root, diags) = dream_parse::parse_fragment(&mut ast, &out, |p| p.block_contents());
+        let (root, diags) = dream_parse::parse_fragment(&mut ast, &out, None, |p| p.block_contents());
         if !diags.is_empty() {
             return self.trap(span, format!("the code made by `{name}!` does not parse: {}", diags[0].msg));
         }
@@ -1146,6 +1156,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
         while i < end {
             let t = toks[i];
             if t.kind != TokenKind::Dollar || i + 1 >= end {
+                if t.kind == TokenKind::KwQuote && i + 1 < end && toks[i + 1].kind == TokenKind::LBrace && i >= self.inner_quote {
+                    self.inner_quote = toks[i + 1].close_index();
+                }
                 if t.kind.is_open() {
                     nesting.push(t.kind != TokenKind::LBrace);
                 } else if t.kind.is_close() && nesting.len() > 1 {
@@ -1234,7 +1247,14 @@ impl<'c, 'w> Compiler<'c, 'w> {
                             let mut ast = Ast::default();
                             let mut p = dream_parse::Parser::new(&mut ast, toks, TokenRange { start: i as u32 + 1, end: i as u32 + 2 });
                             let e = p.expr().unwrap();
-                            self.expr(Src { ast: &ast, toks }, e)
+                            let node = self.expr(Src { ast: &ast, toks }, e);
+                            if i < self.inner_quote
+                                && let Node::Unknown(m) = &mut self.cur().nodes[node as usize]
+                            {
+                                let name = base_name(next.sym());
+                                *m = format!("`${name}` belongs to the outer `quote`, which does not know `{name}`; write `$${name}` to leave it to the inner one");
+                            }
+                            node
                         }
                     };
                     let mut j = i + 2;

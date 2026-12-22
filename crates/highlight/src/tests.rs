@@ -76,6 +76,11 @@ fn keywords_are_keywords_and_strings_are_strings() {
 }
 
 #[test]
+fn attributes_from_other_modules_are_attributes() {
+    check("@web.route(\"/\")\nfn f() {}\n", "@ attribute\nweb attribute\nroute attribute\n\\\"/\\\" string\nfn keyword\nf function+declaration");
+}
+
+#[test]
 fn strings_are_taken_apart() {
     check(
         "fn f() { \"a\\n{x:>4}\\u{e9}{\"b{y}\"}\\}\" }",

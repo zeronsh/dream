@@ -245,7 +245,8 @@ impl<'a> Cx<'a> {
             return if paths.is_empty() { Err(d) } else { Ok(d.note(format!("bring it into scope with {}", shown.join(" or ")))) };
         };
         let d = d.note(format!("bring it into scope with `use {path}`"));
-        let ast = self.asts.iter().find(|a| a.tokens.first().is_some_and(|t| t.span().lo <= d.span.lo) && a.tokens.last().is_some_and(|t| t.span().hi >= d.span.hi));
+        let file = self.sm.file_of(d.span.lo).filter(|_| !d.span.is_made());
+        let ast = file.and_then(|f| self.asts.iter().find(|a| a.file.0 == f));
         Ok(match ast.and_then(|a| a.root.first().zip(a.tokens.first())) {
             Some((first, t)) => {
                 let is_use = matches!(ast.unwrap().items[*first].kind, dream_ast::ItemKind::Use(_));

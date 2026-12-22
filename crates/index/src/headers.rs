@@ -19,13 +19,16 @@ fn joined(text: &str) -> String {
 }
 
 fn in_order(ast: &Ast, from: usize, to: usize) -> bool {
-    from < to && to <= ast.tokens.len() && ast.tokens[from].lo < ast.tokens[to - 1].hi
+    from < to && to <= ast.tokens.len() && (to > ast.written || ast.tokens[from].lo < ast.tokens[to - 1].hi)
 }
 
 impl Index<'_> {
     fn text_between(&self, ast: &Ast, from: usize, to: usize) -> String {
         if !in_order(ast, from, to) {
             return String::new();
+        }
+        if to > ast.written {
+            return joined(&dream_base::written::render(&ast.tokens[from..to]));
         }
         joined(self.sources.text(Span::new(ast.tokens[from].lo, ast.tokens[to - 1].hi)))
     }
@@ -77,11 +80,11 @@ impl Index<'_> {
             ItemKind::Struct { fields, invariants, tuple: false, .. } => {
                 let open = self.brace(ast, item).unwrap_or(ast.items[item].tokens.end as usize);
                 let head = self.text_between(ast, self.after_attributes(ast, item), open);
-                let written = |t| joined(self.sources.text(ast.tys[t].span));
+                let written = |t| joined(&self.sources.written(ast.tys[t].span));
                 let hidden = |f: &&dream_ast::FieldDecl| !self.is_user(d) && (f.name.sym.as_str().starts_with('_') || written(f.ty).contains("ptr<"));
                 let all = &ast.fields[fields];
                 let mut shown: Vec<String> = all.iter().filter(|f| !hidden(f)).map(|f| format!("{}{}: {}", if f.ghost { "ghost " } else { "" }, f.name.sym, written(f.ty))).collect();
-                shown.extend(ast.expr_lists[invariants].iter().map(|e| format!("invariant {}", joined(self.sources.text(ast.exprs[*e].span)))));
+                shown.extend(ast.expr_lists[invariants].iter().map(|e| format!("invariant {}", joined(&self.sources.written(ast.exprs[*e].span)))));
                 if shown.len() < all.len() || self.program.defs[d].sealed {
                     shown.retain(|f| f == "len: usize");
                     shown.push("..".to_owned());
@@ -91,7 +94,7 @@ impl Index<'_> {
             ItemKind::Enum { .. } => {
                 let from = self.after_attributes(ast, item);
                 let open = self.brace(ast, item).unwrap_or(from);
-                let cases = self.sources.text(Span::new(ast.tokens[open].hi, ast.tokens[ast.items[item].tokens.end as usize - 1].lo));
+                let cases = self.sources.written(Span::new(ast.tokens[open].hi, ast.tokens[ast.items[item].tokens.end as usize - 1].lo));
                 let cases: Vec<&str> = cases.lines().map(|l| l.split(" //").next().unwrap_or("").trim().trim_end_matches(',')).filter(|l| !l.is_empty() && !l.starts_with(['@', '/'])).collect();
                 format!("{} {{ {} }}", self.text_between(ast, from, open), cases.join(", "))
             }

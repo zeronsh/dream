@@ -254,8 +254,8 @@ fn expand_shows_what_was_made_on_a_line() {
     assert_eq!(names(8), ["8: one"]);
     assert_eq!(names(9), ["9: two", "9: one"]);
     assert_eq!(names(7), ["8: one", "9: two", "9: one"]);
-    assert_eq!(names(3), ["3: derive_eq"]);
-    assert_eq!(names(5), ["3: derive_eq"]);
+    assert_eq!(names(3), ["3: @derive(Eq)"]);
+    assert_eq!(names(5), ["3: @derive(Eq)"]);
     let nothing = dream(&dir, &["expand", "main.dream:11"]);
     assert!(nothing.status.success() && nothing.stdout.is_empty());
     assert_eq!(String::from_utf8(nothing.stderr).unwrap(), "nothing is expanded on line 11 of main.dream\n");

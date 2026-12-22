@@ -1,6 +1,7 @@
 use crate::fx::{Addr, Base, Fx, Place, Visit};
 use crate::layout::Lay;
 use crate::ssa::Sites;
+use dream_base::written::base_name;
 use dream_base::{Span, Symbol, sym};
 use dream_ir::Slot;
 use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, PatId, PatKind, StmtKind, Tys};
@@ -47,7 +48,7 @@ pub struct Record {
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn keep_home(&mut self, l: LocalId, place: Place, lay: Lay) {
         let name = self.body().locals[l].name;
-        if !name.as_str().is_empty() && !name.as_str().contains('#') && !lay.lazy() && !lay.zero() {
+        if !base_name(name).is_empty() && !lay.lazy() && !lay.zero() {
             self.keep(l, name, place, lay);
         }
     }

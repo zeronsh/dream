@@ -103,10 +103,7 @@ impl Types<'_, '_> {
 }
 
 fn owners(ast: &Ast, ix: &Index, file: usize) -> Vec<(Span, DefId)> {
-    let mut out: Vec<(Span, DefId)> = ix.items.iter().filter(|(_, i)| i.0 == file).filter(|(d, _)| ix.program.defs[**d].kind != DefKind::Import).filter_map(|(d, (_, item))| {
-        let tokens = ast.tokens.get(ast.items[*item].tokens.range())?;
-        Some((Span::new(tokens.first()?.lo, tokens.last()?.hi), *d))
-    }).collect();
+    let mut out: Vec<(Span, DefId)> = ix.items.iter().filter(|(_, i)| i.0 == file).filter(|(d, _)| ix.program.defs[**d].kind != DefKind::Import).flat_map(|(d, (_, item))| ast.extents(ast.items[*item].tokens).map(|s| (s, *d))).collect();
     out.sort_by_key(|(s, d)| (s.hi - s.lo, *d));
     out
 }

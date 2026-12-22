@@ -11,6 +11,9 @@ error[E0300]: `println` needs the service `Out`, which is not available here
    |    -----     ^^^^^^^^^^^^^^^^
    |    |
    |    add `needs Out` to this function, or `provide Out = ..` before the call
+   = in the code made by `log!` (tests/fail/macro_output_is_checked.dream:6:48):
+   |     Out.println("hello")
+   |         ^^^^^^^
    = try: fn quiet() needs Out { log! { "hello" } }
 
 error[E0303]: this call can fail with `str`, which is not handled
@@ -18,14 +21,19 @@ error[E0303]: this call can fail with `str`, which is not handled
    |
 26 | fn calm() -> u32 { grab! { 4 } }
    |                    ^^^^^^^^^^^
+   = in the code made by `grab!` (tests/fail/macro_output_is_checked.dream:8:45):
+   |     risky(4)
+   |     ^^^^^^^^
    = add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`
-   = try: fn calm() -> u32 { grab! { 4 }? }
 
 error[E0112]: `str` has no field or method `lenn`
   --> tests/fail/macro_output_is_checked.dream:28:25
    |
 28 | fn spelled() -> usize { misspelled! { 1 } }
    |                         ^^^^^^^^^^^^^^^^^
+   = in the code made by `misspelled!` (tests/fail/macro_output_is_checked.dream:12:14):
+   |     word.lenn + 1
+   |          ^^^^
    = `dream api str` lists what it has
 
 4 errors; `dream explain E0200` tells more

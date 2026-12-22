@@ -87,7 +87,8 @@ pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, u
     (Known(cx.known), found)
 }
 
-pub fn arrange(mut diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
+pub fn arrange(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
+    let mut diags: Vec<Diag> = diags.into_iter().map(|d| d.explained(sm)).collect();
     diags.sort_by_key(|d| (d.span, d.code));
     once_per_file(diags, sm)
 }

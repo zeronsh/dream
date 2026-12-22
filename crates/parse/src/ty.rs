@@ -253,6 +253,6 @@ impl Parser<'_> {
             }
         };
         self.prev = Span::new(t.lo, t.lo + 1);
-        self.cur = Token { kind: rest, lo: t.lo + 1, nl: false, ws: false, ..t };
+        self.cur = Token { kind: rest, lo: if t.span().is_made() { t.lo } else { t.lo + 1 }, nl: false, ws: false, ..t };
     }
 }

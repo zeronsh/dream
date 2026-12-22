@@ -1,0 +1,10 @@
+error[E0310]: `makes_a_macro!` stopped: `$shown` belongs to the outer `quote`, which does not know `shown`; write `$$shown` to leave it to the inner one
+  --> tests/fail/generated/quotes_in_quotes.dream:10:1
+   |
+ 5 |             quote { $shown }
+   |                      ----- while running this
+...
+10 | makes_a_macro! {}
+   | ^^^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0310` tells more

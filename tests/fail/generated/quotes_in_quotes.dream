@@ -1,0 +1,12 @@
+macro makes_a_macro(input: Tokens) -> Code {
+    quote {
+        macro made(input: Tokens) -> Code {
+            let shown = input.len() as i64
+            quote { $shown }
+        }
+    }
+}
+
+makes_a_macro! {}
+
+fn main() {}

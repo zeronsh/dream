@@ -1,0 +1,10 @@
+error[E0310]: `names!` stopped: the macro panicked: nothing given
+  --> tests/fail/generated/lost_items.dream:16:1
+   |
+ 3 |         panic("nothing given")
+   |         ---------------------- while running this
+...
+16 | names! {}
+   | ^^^^^^^^^
+
+1 error; `dream explain E0310` tells more

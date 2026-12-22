@@ -1,9 +1,8 @@
 pub mod attribute;
 mod join;
-pub mod token;
 
 use dream_base::{FileId, IndexVec, List, Pool, Span, Symbol, newtype_index};
-pub use token::{Token, TokenKind, TokenRange};
+pub use dream_base::token::{self, Token, TokenKind, TokenRange};
 
 newtype_index!(pub struct ItemId, "item");
 newtype_index!(pub struct ExprId, "e");
@@ -31,6 +30,7 @@ impl std::fmt::Debug for Ident {
 pub struct Ast {
     pub file: FileIdOpt,
     pub tokens: Vec<Token>,
+    pub written: usize,
     pub sites: Vec<u32>,
     pub root: Vec<ItemId>,
     pub items: IndexVec<ItemId, Item>,
@@ -399,6 +399,17 @@ impl Ast {
             _ => None,
         }
     }
+    pub fn written_tokens(&self) -> &[Token] {
+        &self.tokens[..self.written.min(self.tokens.len())]
+    }
+    pub fn extents(&self, range: TokenRange) -> impl Iterator<Item = Span> {
+        let tokens = self.tokens.get(range.range()).unwrap_or_default();
+        let ends = tokens.first().zip(tokens.last()).map(|(a, b)| (a.span(), b.span()));
+        let is_mixed = range.end as usize > self.written;
+        let of = |made: bool| tokens.iter().filter(move |t| t.span().is_made() == made).map(|t| t.span()).reduce(Span::to);
+        let (written, made) = if is_mixed { (of(false), of(true)) } else { (ends.map(|(a, b)| a.to(b)), None) };
+        written.into_iter().chain(made)
+    }
     pub fn path_string(&self, p: Path) -> String {
         self.segs[p.segs].iter().map(|s| s.name.sym.as_str()).collect::<Vec<_>>().join(".")
     }
@@ -408,9 +419,13 @@ impl Ast {
         }
         same!(items exprs pats tys stmts expr_lists pat_lists ty_lists item_lists segs generic_args generic_params args params fn_ty_params closure_params fields variants field_inits field_pats arms interp attrs wheres loop_specs uses idents)
     }
-    pub fn append_tokens(&mut self, toks: &[Token]) -> TokenRange {
+    pub fn append_made(&mut self, toks: &[Token], position: Option<u32>) -> TokenRange {
         let start = self.tokens.len();
         self.tokens.extend_from_slice(toks);
+        if let Some(first) = position {
+            let new = self.tokens[start..].iter_mut().zip(first..);
+            new.filter(|(t, _)| t.is_made()).for_each(|(t, at)| (t.lo, t.hi) = (at, at + 1));
+        }
         let end = self.tokens.len();
         token::link_brackets(&mut self.tokens, start..end);
         TokenRange { start: start as u32, end: end as u32 }

@@ -157,8 +157,9 @@ impl<'a> Index<'a> {
     }
 
     pub fn at(&self, position: u32) -> Option<Found> {
-        let ast = self.asts.iter().find(|a| a.tokens.first().is_some_and(|t| t.lo <= position) && a.tokens.last().is_some_and(|t| position < t.hi) && self.sources.file_of(position) == Some(a.file.0))?;
-        let token = ast.tokens[..ast.tokens.partition_point(|t| t.lo <= position)].last().filter(|t| position < t.hi)?;
+        let ast = self.asts.iter().find(|a| self.sources.file_of(position) == Some(a.file.0))?;
+        let tokens = ast.written_tokens();
+        let token = tokens[..tokens.partition_point(|t| t.lo <= position)].last().filter(|t| position < t.hi)?;
         let here = |s: Span| s.lo <= position && position < s.hi;
         if token.kind == TokenKind::Ident || token.kind.is_keyword() {
             let declared = self.items.keys().copied().filter(|d| here(self.program.defs[*d].span) && self.sources.text(self.program.defs[*d].span) == self.program.defs[*d].name.as_str()).min();
@@ -176,12 +177,8 @@ impl<'a> Index<'a> {
     }
 
     pub fn owner_at(&self, position: u32) -> Option<DefId> {
-        let extent = |(file, item): (usize, ItemId)| {
-            let ast = &self.asts[file];
-            let tokens = ast.tokens.get(ast.items[item].tokens.range())?;
-            Some(Span::new(tokens.first()?.lo, tokens.last()?.hi))
-        };
-        let around = self.items.iter().filter_map(|(d, i)| Some((*d, extent(*i)?))).filter(|(_, s)| s.lo <= position && position < s.hi);
+        let extent = |(file, item): (usize, ItemId)| self.asts[file].extents(self.asts[file].items[item].tokens).find(|s| s.lo <= position && position < s.hi);
+        let around = self.items.iter().filter_map(|(d, i)| Some((*d, extent(*i)?)));
         around.min_by_key(|(d, s)| (s.hi - s.lo, *d)).map(|(d, _)| d)
     }
 
@@ -237,8 +234,9 @@ impl<'a> Index<'a> {
 }
 
 pub fn token_in(ast: &Ast, span: Span, name: Symbol, except: &[Span]) -> Option<Span> {
-    let from = ast.tokens.partition_point(|t| t.lo < span.lo);
-    let inside = ast.tokens[from..].iter().take_while(|t| t.hi <= span.hi);
+    let tokens = ast.written_tokens();
+    let from = tokens.partition_point(|t| t.lo < span.lo);
+    let inside = tokens[from..].iter().take_while(|t| t.hi <= span.hi);
     let free = |t: &dream_ast::Token| !except.iter().any(|s| s.lo <= t.lo && t.hi <= s.hi);
     inside.filter(|t| t.kind == TokenKind::Ident && t.sym() == name && free(t)).map(|t| t.span()).next()
 }

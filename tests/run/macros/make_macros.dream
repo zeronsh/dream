@@ -1,0 +1,60 @@
+macro constant(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    let name = p.ident()?
+    p.expect("=")?
+    let value = p.rest()
+    quote {
+        macro $name(input: Tokens) -> Code {
+            quote { $value }
+        }
+    }
+}
+
+constant! { seven = 3 + 4 }
+
+macro adders(input: Tokens) -> Code {
+    quote {
+        $for n in input {
+            macro $(Code.name("add_{n.text}"))(input: Tokens) -> Code {
+                quote { ($$input + $n) }
+            }
+        }
+    }
+}
+
+adders! { 1 2 }
+
+macro maker_of(input: Tokens) -> Code {
+    quote {
+        macro made_later(input: Tokens) -> Code {
+            quote {
+                fn from_made() -> str { "a macro made by a macro made this" }
+            }
+        }
+        made_later! {}
+    }
+}
+
+maker_of! {}
+
+macro noted(input: Tokens) -> Code {
+    quote {
+        macro note(args: Tokens, item: Item) -> Code {
+            let shown = item.name.to_string()
+            quote { const NOTED: str = $$shown }
+        }
+    }
+}
+
+noted! {}
+
+@note
+fn here() {}
+
+fn main()
+    needs Out
+{
+    Out.println("{seven! {} * 2} {add_1! { 5 } * 2} {add_2! { 5 }} {from_made()} {NOTED}")
+}

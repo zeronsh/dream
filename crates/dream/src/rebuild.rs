@@ -7,6 +7,7 @@ use crate::outline::{Change, Edited};
 use crate::state::{Found, State};
 use crate::timing::Timings;
 use crate::{diagnostics, generate};
+use dream_base::source::MADE;
 use dream_base::{Diag, FileId, FxHashSet, SourceMap};
 use dream_ir::FuncId;
 use dream_link::{Edit, Program};
@@ -97,7 +98,7 @@ fn take_in(state: &mut State, changed: Vec<(usize, Arc<str>)>) -> Option<(Vec<Re
             asts.push(ast);
         }
     }
-    if next >= Read::POSITIONS {
+    if next >= MADE {
         return None;
     }
     moves.extend(later);

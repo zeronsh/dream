@@ -1,0 +1,6 @@
+Books { id: 1, title: "Emma", pages: 474, lent_to: None }
+select title, pages, lent_to from books where pages > ? and id < ? [400, 10]
+Emma 475 None
+Middlemarch 881 Some("Ada")
+select since from readers []
+Some(1811)

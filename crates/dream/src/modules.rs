@@ -1,6 +1,7 @@
 use dream_ast::{Ast, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
+use dream_base::source::MADE;
 use dream_base::par::{par_map, par_map_large};
 use dream_base::{Diag, FileId, FxHashSet, List, SourceMap, StableHasher};
 use std::path::{Path, PathBuf};
@@ -138,6 +139,10 @@ impl Loader {
             found.extend(self.find(&wanted)?);
             if found.is_empty() {
                 return Ok(());
+            }
+            let size: usize = found.iter().map(|f| f.1.text.len() + 1).sum();
+            if self.loaded.sources.end() as usize + size >= MADE as usize {
+                return Err("the source files are larger than 1 GiB together".into());
             }
             wanted = self.parse(std::mem::take(&mut found));
         }

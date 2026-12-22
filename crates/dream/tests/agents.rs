@@ -140,6 +140,17 @@ fn queries_answer_where_who_and_why() {
     assert_eq!(of(&["query", "main.dream:19:9"]), "local s: Shape\n  defined at main.dream:19:9\n  uses:\n    main.dream:20:17 Out.println(s.label())\n    main.dream:21:26 Out.println(\"{middle(s.name)?}\")\n");
 }
 
+const LABELLED: &str = "macro labelled(input: Tokens) -> Code {\n    quote {\n        let sum = $input + 1\n        sum + \"label\"\n    }\n}\n\nfn main() {\n    let a = labelled! { 2 }\n}\n";
+
+#[test]
+fn errors_in_generated_code_are_told_apart_in_json() {
+    let o = dream(&with("generated", LABELLED), &["check", "main.dream", "--json"]);
+    let text = stdout(&o) + &stderr(&o);
+    assert!(text.contains("\"code\":\"E0240\"") && text.contains("\"line\":9,\"column\":13"), "{text}");
+    let wanted = "\"generated\":{\"by\":\"`labelled!`\",\"from\":{\"file\":\"main.dream\",\"start\":89,\"end\":102,\"line\":4,\"column\":9,\"end_line\":4,\"end_column\":22},\"lines\":[{\"text\":\"sum + \\\"label\\\"\",\"marks\":[{\"start\":0,\"end\":13,\"primary\":true,\"message\":\"\"}]}]}";
+    assert!(text.contains(wanted), "{text}");
+}
+
 const AROUND: &str = "enum Bad { Bad }\n\nstruct Owned { x: String }\n\nfn read(text: str) -> i64 fails Bad { fail Bad }\n\nfn around(args: [str], x: i64, f: f64, text: str, o: Option<i64>, mut xs: Vec<i64>, mut m: Map<String, i64>, mut s: String)\n    needs Alloc, In, Out, Proc\n    fails IoError, Bad\n{\n    HERE\n}\n\nfn main() needs Out { Out.print(\"\") }\n";
 
 fn judged(name: &str, programs: Vec<(String, bool)>) {

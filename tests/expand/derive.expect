@@ -1,11 +1,11 @@
-tests/expand/derive.dream:1: derive_eq
+tests/expand/derive.dream:1: @derive(Eq)
 impl Eq for Point {
     fn eq(self, other: Point) -> bool {
         self.x == other.x && self.y == other.y
     }
 }
 
-tests/expand/derive.dream:1: derive_debug
+tests/expand/derive.dream:1: @derive(Debug)
 impl Debug for Point {
     fn debug(self, mut out: Fmt) {
         out.write("Point \{ ")
@@ -17,7 +17,7 @@ impl Debug for Point {
     }
 }
 
-tests/expand/derive.dream:7: derive_clone
+tests/expand/derive.dream:7: @derive(Clone)
 impl Clone for Shape {
     fn clone(self) -> Shape
     needs Alloc

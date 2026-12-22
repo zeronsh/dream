@@ -1,7 +1,8 @@
 use crate::declared::{ItemInfo, Sort};
 use crate::eval::{Evaluator, R};
 use crate::native::Nat;
-use crate::quote::{base_name, input, list_iter, token_is, token_text};
+use crate::quote::{input, list_iter};
+use dream_base::written::{base_name, token_is, token_text};
 use crate::value::*;
 use crate::world::{Def, ItemRef, ModId};
 use dream_ast::token::{TokenKind, TokenRange};
@@ -82,7 +83,7 @@ impl Scan<'_> {
         let mut args = TokenRange::default();
         if self.kind() == TokenKind::LParen {
             let close = self.close().min(self.end - 1);
-            args = TokenRange { start: self.i as u32 + 1, end: close.max(self.i + 1) as u32 };
+            args = TokenRange::between(self.i, close);
             self.i = close + 1;
         }
         (name, args)
@@ -254,7 +255,7 @@ impl Evaluator<'_> {
         let mut ast = Ast::default();
         let mut p = Parser::new(&mut ast, &code.rc.tokens, TokenRange { start: 0, end: code.hi });
         let ty = p.ty().unwrap_or(TyId::NONE);
-        let mut name = Symbol::intern(&crate::quote::render(code.items()));
+        let mut name = Symbol::intern(&dream_base::written::render(code.items()));
         let mut item = None;
         let mut args = vec![];
         if ty.is_some() {
@@ -416,7 +417,7 @@ impl Evaluator<'_> {
                 "text" => Value::str(token_text(t)),
                 "raw" => {
                     let mut s = String::new();
-                    crate::quote::write_token(&mut s, t);
+                    dream_base::written::write_token(&mut s, t);
                     Value::str(s)
                 }
                 "span" => Value::Span(t.span()),

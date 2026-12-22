@@ -1,0 +1,127 @@
+use std.html.{Html, Markup}
+
+struct Source {
+    file: str
+    text: str
+    at: usize = 0
+    span: Span
+}
+
+impl Source {
+    comptime fn wrong(self, why: str) -> MacroError {
+        let line = self.text[..self.at].count("\n") + 1
+        MacroError { msg: "{self.file}:{line}: {why}", span: self.span }
+    }
+    comptime fn until(mut self, end: str) -> str
+        fails MacroError
+    {
+        let rest = self.text[self.at..]
+        let length = rest.find(end) else { fail self.wrong("`{end}` is missing") }
+        self.at += length + end.len
+        rest[..length]
+    }
+}
+
+comptime fn value(source: Source, path: str, known: Vec<str>) -> Code
+    fails MacroError
+{
+    let first = path.split(".").next().unwrap()
+    if known.contains(first) { return Code.ident(path) }
+    fail source.wrong("there is no `{first}` here; there are {known.join(", ")}")
+}
+
+comptime fn block(mut source: Source, known: Vec<str>, is_inside: bool) -> (Code, str)
+    fails MacroError
+{
+    var steps: Vec<Code> = []
+    loop {
+        let rest = source.text[source.at..]
+        let length = rest.find("\{\{").or(rest.len).min(rest.find("\{%").or(rest.len))
+        if length > 0 {
+            let text = rest[..length]
+            let plain = if text.trim().is_empty() && text.contains("\n") { "\n" } else { text }
+            steps.push(quote { out.raw($plain) })
+        }
+        source.at += length
+        if source.at == source.text.len {
+            if is_inside { fail source.wrong("`\{% end %\}` is missing") }
+            return (steps.join("\n"), "")
+        }
+        if source.text[source.at..].starts_with("\{\{") {
+            source.at += 2
+            let shown = value(source, source.until("\}\}")?.trim(), known)?
+            steps.push(quote { out.add($shown) })
+            continue
+        }
+        source.at += 2
+        let words: Vec<str> = source.until("%\}")?.split(" ").filter(|w| !w.is_empty()).collect()
+        match words[..] {
+            ["for", name, "in", path] => {
+                let list = value(source, path, known)?
+                var inner = known.clone()
+                inner.push(name)
+                let (body, _) = block(mut source, inner, true)?
+                let each = Code.ident(name)
+                steps.push(quote { for $each in $list { $body } })
+            }
+            ["if", path] => {
+                let test = value(source, path, known)?
+                let (yes, end) = block(mut source, known, true)?
+                let no = if end == "else" {
+                    block(mut source, known, true)?.0
+                } else {
+                    Code.empty()
+                }
+                steps.push(quote { if $test { $yes } else { $no } })
+            }
+            ["else"] | ["end"] if is_inside => return (steps.join("\n"), words[0])
+            _ => fail source.wrong("`{words.join(" ")}` is not understood")
+        }
+    }
+}
+
+macro template(args: Tokens, item: Item) -> Code
+    fails MacroError
+{
+    let file = args[0].text
+    let known: Vec<str> = item.fields.iter().map(|f| f.name).collect()
+    var source = Source { file, text: Package.text(file, args.span()), span: args.span() }
+    let (body, _) = block(mut source, known, false)?
+    let page = Code.ident(item.name)
+    let fields: Vec<Code> = known.iter().map(|k| Code.ident(k)).collect()
+    quote {
+        impl Markup for $page {
+            fn render(self, mut out: Html)
+                needs Alloc
+            {
+                let $page { $(fields.join(", ")) } = self
+                $body
+            }
+        }
+    }
+}
+
+struct Book {
+    title: str
+    author: str
+    is_lent: bool = false
+}
+
+@template("./templates/books.html")
+struct Shelf {
+    title: str
+    books: Vec<Book>
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let books: Vec<Book> = [
+        Book { title: "Emma", author: "Jane Austen", is_lent: true },
+        Book { title: "Tom & Jerry", author: "<unknown>" }
+    ]
+    var page = Html.new()
+    page.add(Shelf { title: "Books", move books })
+    page.add(Shelf { title: "Nothing", books: [] })
+    Out.println("{page}")
+}

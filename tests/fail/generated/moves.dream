@@ -1,0 +1,14 @@
+macro twice(input: Tokens) -> Code {
+    quote {
+        let first = $input
+        let second = move first
+        first.len() + second.len()
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let words: Vec<u32> = [1, 2]
+    Out.println("{twice! { words }}")
+}

@@ -118,7 +118,7 @@ impl Parser<'_> {
             let name = self.attribute_name()?;
             let mut arguments = TokenRange::default();
             let args = if self.at(LParen) && !self.tok().ws {
-                arguments = TokenRange { start: self.i as u32 + 1, end: self.cur.close_index().min(self.end) as u32 };
+                arguments = TokenRange::between(self.i, self.cur.close_index().min(self.end));
                 self.attribute_arguments(name.sym)?
             } else {
                 List::EMPTY
@@ -257,7 +257,7 @@ impl Parser<'_> {
             return self.unexpected("`{`");
         }
         let c = t.close_index().min(self.end);
-        let r = TokenRange { start: self.i as u32 + 1, end: c as u32 };
+        let r = TokenRange::between(self.i, c);
         self.seek(c + 1);
         Ok(r)
     }

@@ -1,6 +1,8 @@
 use crate::eval::{Ctl, Evaluator, R};
 use crate::native::Nat;
-use crate::quote::{base_name, input, render, token_text};
+use crate::quote::input;
+use dream_base::generated::quoted;
+use dream_base::written::{base_name, render, token_text};
 use crate::reflect::{Scan, unit};
 use crate::value::*;
 use crate::world::{Def, ItemRef, ModId};
@@ -518,7 +520,7 @@ impl Evaluator<'_> {
             Some(v) => self.to_code(v)?,
             None => Code::default(),
         };
-        Ok(self.flatten(&code, self.site))
+        Ok(self.flatten(&code))
     }
     fn wrong_sort<T>(&mut self, i: &ItemInfo, method: &str, wanted: &str) -> R<T> {
         let shown = if i.name().is_empty() { "this item".to_owned() } else { format!("`{}`", i.name()) };
@@ -528,8 +530,8 @@ impl Evaluator<'_> {
     pub fn change_item(&mut self, n: Nat, i: &Rc<ItemInfo>, a: &[Value]) -> R<Option<Value>> {
         let p = &i.parts;
         let is_fn = matches!(p.sort, Sort::Fn | Sort::Macro);
-        let site = self.site;
-        let word = |k: TokenKind| Token { nl: true, ..Token::synth(k, sym::EMPTY, site) };
+        let made = |k: TokenKind| Token::synth(k, sym::EMPTY, quoted(Span::NONE));
+        let word = |k: TokenKind| Token { nl: true, ..made(k) };
         let joined = |k: TokenKind, mut new: Vec<Token>| {
             if let Some(t) = new.first_mut() {
                 (t.nl, t.ws) = (false, true);
@@ -551,7 +553,7 @@ impl Evaluator<'_> {
             Nat::with_name => {
                 let Some(at) = p.name else { return self.wrong_sort(i, "with_name", "items with a name") };
                 let name = self.identifier(&text)?;
-                let name = self.flatten(&name, i.span());
+                let name = self.flatten(&name);
                 let ws = i.toks()[at].ws;
                 vec![(at..at + 1, name.into_iter().map(|t| Token { ws, ..t }).collect())]
             }
@@ -561,8 +563,7 @@ impl Evaluator<'_> {
                 }
                 let mut body = self.laid(a.first())?;
                 if body.first().is_none_or(|t| t.kind != TokenKind::LBrace) || body[0].close_index() + 1 != body.len() {
-                    let edge = |k| Token::synth(k, sym::EMPTY, self.site);
-                    body = [vec![edge(TokenKind::LBrace)], body, vec![edge(TokenKind::RBrace)]].concat();
+                    body = [vec![made(TokenKind::LBrace)], body, vec![made(TokenKind::RBrace)]].concat();
                 }
                 body[0].nl = !p.clauses.is_empty();
                 body[0].ws = true;
@@ -577,8 +578,7 @@ impl Evaluator<'_> {
                 match p.result.is_empty() {
                     true => {
                         let at = p.params_at.end as usize + 1;
-                        let arrow = Token::synth(TokenKind::Arrow, sym::EMPTY, self.site);
-                        vec![(at..at, [vec![arrow], ty.into_iter().enumerate().map(|(i, t)| Token { ws: t.ws || i == 0, ..t }).collect()].concat())]
+                        vec![(at..at, [vec![made(TokenKind::Arrow)], ty.into_iter().enumerate().map(|(i, t)| Token { ws: t.ws || i == 0, ..t }).collect()].concat())]
                     }
                     false => vec![(p.result.range(), ty.into_iter().enumerate().map(|(i, t)| Token { ws: t.ws || i == 0, ..t }).collect())],
                 }
@@ -610,7 +610,7 @@ impl Evaluator<'_> {
                 let mut new = self.laid(a.first())?;
                 let at = p.params_at.end as usize;
                 if !p.params.is_empty() && i.toks()[at - 1].kind != TokenKind::Comma {
-                    new.insert(0, Token { ws: false, ..Token::synth(TokenKind::Comma, sym::EMPTY, self.site) });
+                    new.insert(0, Token { ws: false, ..made(TokenKind::Comma) });
                     new[1].ws = true;
                 }
                 vec![(at..at, new)]
@@ -623,7 +623,7 @@ impl Evaluator<'_> {
                 let at = p.body.end as usize - 1;
                 let mut new = on_a_line(self.laid(a.first())?);
                 if at < end && at > p.body.start as usize + 1 && !i.toks()[at].nl && i.toks()[at - 1].kind != TokenKind::Comma && n == Nat::add_field {
-                    new.insert(0, Token { ws: false, ..Token::synth(TokenKind::Comma, sym::EMPTY, self.site) });
+                    new.insert(0, Token { ws: false, ..made(TokenKind::Comma) });
                 }
                 vec![(at..at, new), (at..at + 1, vec![Token { nl: true, ..i.toks()[at] }])]
             }
@@ -749,7 +749,7 @@ impl Evaluator<'_> {
 
     pub fn item_from(&mut self, v: &Value, module: ModId) -> R<Value> {
         let code = self.to_code(v)?;
-        let mut tokens = self.flatten(&code, self.site);
+        let mut tokens = self.flatten(&code);
         let n = tokens.len();
         let mut ast = dream_ast::Ast::default();
         let mut p = dream_parse::Parser::new(&mut ast, &tokens, TokenRange { start: 0, end: n as u32 });

@@ -1,0 +1,15 @@
+macro n(input: Tokens) -> Code {
+    match input {
+        [a, b, c] => Code.str("three {b.text}")
+        [] => Code.str("none")
+        [first, ..] => Code.str("first {first.text}")
+    }
+}
+
+fn main()
+    needs Out
+{
+    Out.println(n! { a, "x" })
+    Out.println(n! { })
+    Out.println(n! { q })
+}

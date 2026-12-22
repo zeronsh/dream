@@ -1,5 +1,6 @@
 use crate::json::Quoted;
 use crate::diag::Diag;
+use crate::generated::{self, Generated, Line};
 use crate::source::{FileId, SourceFile, SourceMap, Span};
 use std::fmt::Write;
 
@@ -250,8 +251,49 @@ fn json_location(sources: &SourceMap, sp: Span, out: &mut String) {
 
 const SHORTEST_QUOTE: usize = 3;
 
+impl Generated {
+    fn place(&self, sources: &SourceMap) -> String {
+        sources.loc(self.origin.lo).filter(|_| !self.origin.is_none()).map_or(String::new(), |l| format!(" ({}:{}:{})", l.file.path.display(), l.line, l.col))
+    }
+    fn json(&self, sources: &SourceMap, o: &mut String) {
+        o.push_str(",\"generated\":{\"by\":");
+        quote(&self.by, o);
+        o.push_str(",\"from\":");
+        json_location(sources, self.origin, o);
+        o.push_str(",\"lines\":[");
+        for (i, l) in self.lines.iter().enumerate() {
+            o.push_str(if i > 0 { ",{\"text\":" } else { "{\"text\":" });
+            quote(&l.text, o);
+            o.push_str(",\"marks\":[");
+            for (i, m) in l.marks.iter().enumerate() {
+                let _ = write!(o, "{}{{\"start\":{},\"end\":{},\"primary\":{},\"message\":", if i > 0 { "," } else { "" }, m.from, m.to, m.primary);
+                quote(&m.text, o);
+                o.push('}');
+            }
+            o.push_str("]}");
+        }
+        o.push_str("]}");
+    }
+    fn shown(&self) -> Vec<(String, Vec<Mark<'_>>)> {
+        fn columns_of<'a>(l: &Line, m: &'a generated::Mark) -> Mark<'a> {
+            let from = columns(&l.text[..m.from]);
+            Mark { from, to: columns(&l.text[..m.to]).max(from + 1), primary: m.primary, text: &m.text }
+        }
+        self.lines
+            .iter()
+            .map(|l| {
+                let mut marks: Vec<Mark> = l.marks.iter().map(|m| columns_of(l, m)).collect();
+                (shorten(&l.text, &mut marks), marks)
+            })
+            .collect()
+    }
+}
+
 impl Diag {
     pub fn brief(&self, sources: &SourceMap) -> String {
+        if self.is_unexplained() {
+            return self.clone().explained(sources).brief(sources);
+        }
         let place = |sp: Span| {
             let file = sources.file(sources.file_of(sp.lo).filter(|_| !sp.is_none())?);
             let (lo, _) = within(file, sp);
@@ -269,6 +311,13 @@ impl Diag {
         let source = shorten(line_at(&file.text, start), &mut [Mark { from: columns(&file.text[start..at]), to: end, primary: true, text: "" }]);
         if source.trim().len() >= SHORTEST_QUOTE {
             let _ = writeln!(o, "    {}", source.trim());
+        }
+        if let Some(g) = &self.generated {
+            let _ = writeln!(o, "  in the code made by {}{}:", g.by, g.place(sources));
+            for (line, marks) in g.shown() {
+                let _ = writeln!(o, "    {line}");
+                marks.iter().filter(|m| !m.text.is_empty()).for_each(|m| _ = writeln!(o, "  {}", printable(m.text)));
+            }
         }
         for (sp, text) in self.labels.iter().filter(|l| !l.1.is_empty()) {
             match place(*sp) {
@@ -291,7 +340,14 @@ impl Diag {
         o
     }
 
+    pub fn is_unexplained(&self) -> bool {
+        self.span.is_made() || self.labels.iter().chain(&self.fix).any(|l| l.0.is_made())
+    }
+
     pub fn json(&self, sources: &SourceMap) -> String {
+        if self.is_unexplained() {
+            return self.clone().explained(sources).json(sources);
+        }
         let mut o = format!("{{\"severity\":\"{}\",\"code\":\"{}\",\"message\":", self.severity.name(), self.code);
         quote(&self.msg, &mut o);
         o.push_str(",\"location\":");
@@ -312,10 +368,17 @@ impl Diag {
             o.push_str(if i > 0 { "," } else { "" });
             quote(n, &mut o);
         }
-        o + "]}"
+        o.push(']');
+        if let Some(g) = &self.generated {
+            g.json(sources, &mut o);
+        }
+        o + "}"
     }
 
     pub fn render(&self, sources: &SourceMap, color: bool) -> String {
+        if self.is_unexplained() {
+            return self.clone().explained(sources).render(sources, color);
+        }
         let severity = if self.is_error() { "\x1b[1;31m" } else { "\x1b[1;33m" };
         let c = if color { Colors { severity, frame: "\x1b[1;34m", bold: "\x1b[1m", fix: "\x1b[1;32m", off: "\x1b[0m" } } else { Colors { severity: "", frame: "", bold: "", fix: "", off: "" } };
         let (frame, off) = (c.frame, c.off);
@@ -357,6 +420,15 @@ impl Diag {
                 let _ = writeln!(o, "{frame}{line:gutter$} |{off} {text}");
                 for row in mark_rows(&mut marks.iter().collect::<Vec<_>>(), &c) {
                     let _ = writeln!(o, "{pad} {frame}|{off} {}", row.trim_end());
+                }
+            }
+        }
+        if let Some(g) = &self.generated {
+            let _ = writeln!(o, "{pad} {frame}={off} in the code made by {}{}:", g.by, g.place(sources));
+            for (line, marks) in g.shown() {
+                let _ = writeln!(o, "{pad} {frame}|{off}     {line}");
+                for row in mark_rows(&mut marks.iter().collect::<Vec<_>>(), &c) {
+                    let _ = writeln!(o, "{pad} {frame}|{off}     {}", row.trim_end());
                 }
             }
         }

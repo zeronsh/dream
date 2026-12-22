@@ -130,7 +130,7 @@ pub fn grammar() -> Json {
         ("interpolation", interpolation),
         ("format", one(":[^}\"]*", Format)),
         ("groups", groups),
-        ("attributes", parts(&format!("(@)({NAME})"), &[Attribute, Attribute])),
+        ("attributes", parts(&format!("(@)({NAME}(?:\\.{NAME})*)"), &[Attribute, Attribute])),
         ("macros", list(vec![parts(&format!("\\b({NAME})(!)(?=\\s*\\{{)"), &[Macro, Macro]), one("\\$", Interpolation)])),
         ("members", members),
         ("declarations", declarations),

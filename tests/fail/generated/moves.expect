@@ -1,0 +1,13 @@
+error[E0506]: `first` is only borrowed here, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/generated/moves.dream:13:19
+   |
+13 |     Out.println("{twice! { words }}")
+   |                   ^^^^^^^^^^^^^^^^
+   = in the code made by `twice!` (tests/fail/generated/moves.dream:4:27):
+   |     let first = words
+   |         ----- borrowed by this pattern
+   |     let second = move first
+   |                       ^^^^^
+   = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+1 error; `dream explain E0506` tells more

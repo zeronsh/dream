@@ -365,7 +365,7 @@ impl TokenText {
                 at += (i > 0 && (t.nl || t.ws)) as u32;
                 starts.push(at);
                 text.clear();
-                crate::quote::write_token(&mut text, t);
+                dream_base::written::write_token(&mut text, t);
                 at += text.len() as u32;
             }
             starts

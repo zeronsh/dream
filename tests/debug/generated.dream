@@ -1,0 +1,36 @@
+macro logged(args: Tokens, item: Item) -> Item {
+    let body = item.body
+    let count = item.params[0]
+    item.with_body(quote {
+        let before = $count + 1
+        assert before < 4
+        $body
+    })
+}
+
+macro third(input: Tokens) -> Code {
+    quote {
+        let items = [1, 2, 3]
+        let place = $input + 1
+        items[place]
+    }
+}
+
+@logged
+fn double(count: u32) -> u32 {
+    let twice = count * 2
+    twice
+}
+
+fn main()
+    needs Out
+{
+    var n = 1u32
+    loop {
+        Out.println("{double(n)}")
+        if n == 2 {
+            Out.println("{third! { n as usize }}")
+        }
+        n += 1
+    }
+}

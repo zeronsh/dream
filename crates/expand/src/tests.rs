@@ -1,4 +1,4 @@
-use crate::quote::render;
+use dream_base::written::render;
 use crate::{Expanded, Options, expand_with};
 use dream_ast::Ast;
 use dream_base::{FileId, SourceMap};
@@ -30,7 +30,7 @@ fn run_within(modules: &[(&str, &str)], limits: Options) -> Run {
         assert!(diags.is_empty(), "{}", diags[0].render(&sm, false));
         asts.push(ast);
     }
-    let out = expand_with(&mut asts, &sm, &Default::default(), Options { record: true, ..limits });
+    let out = expand_with(&mut asts, &mut sm, &Default::default(), Options { record: true, ..limits });
     Run { sm, asts, out }
 }
 
@@ -62,7 +62,7 @@ fn fails_with(r: Run, code: &str, msg: &str, at: &str) {
     let d = r.out.diags.first().unwrap_or_else(|| panic!("expected {code}"));
     assert_eq!(d.code, code, "{}", d.render(&r.sm, false));
     assert!(d.msg.contains(msg), "{}", d.render(&r.sm, false));
-    assert_eq!(r.sm.text(d.span), at, "{}", d.render(&r.sm, false));
+    assert_eq!(r.sm.text(r.sm.called(d.span)), at, "{}", d.render(&r.sm, false));
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn main() { let a = results! { "x<y" } }
 fn code_can_be_placed() {
     let r = run(&[("main", "macro m(input: Tokens) -> Code { quote { f(1); $(quote { g($input) }.at(input[1].span)) } }\nfn f(x: i32) {}\nfn g(x: i32) {}\nfn main() { m! { 1 + 2 } }\n")]).ok();
     let e = r.out.expansions.iter().find(|e| e.file == FileId(0)).unwrap();
-    let at = |name: &str| e.tokens.iter().find(|t| t.kind == dream_ast::TokenKind::Ident && t.sym().as_str().starts_with(name)).map(|t| r.sm.text(t.span()).to_owned()).unwrap();
+    let at = |name: &str| e.tokens.iter().find(|t| t.kind == dream_ast::TokenKind::Ident && t.sym().as_str().starts_with(name)).map(|t| r.sm.text(if t.span().is_made() { e.site } else { t.span() }).to_owned()).unwrap();
     assert_eq!((at("f").as_str(), at("g").as_str()), ("m! { 1 + 2 }", "+"));
 }
 

@@ -1,0 +1,161 @@
+struct Column {
+    name: str
+    is_text: bool
+    is_needed: bool
+}
+
+struct Table {
+    name: str
+    columns: Vec<Column>
+}
+
+comptime fn without_comma(word: str) -> str {
+    word.strip_suffix(",").or(word)
+}
+
+comptime fn tables(file: str, at: Span) -> Vec<Table>
+    fails MacroError
+{
+    var all: Vec<Table> = []
+    for line in Package.text(file, at).lines() {
+        let words: Vec<str> = without_comma(line.trim()).split(" ").collect()
+        match words[..] {
+            ["create", "table", name, "("] => all.push(Table { name, columns: [] })
+            [name, "text" | "integer", ..] => {
+                let column = Column {
+                    name,
+                    is_text: words[1] == "text",
+                    is_needed: words.contains("null")
+                }
+                let last = all.len - 1
+                all[last].columns.push(column)
+            }
+            [""] | [");"] => {}
+            _ => fail MacroError {
+                msg: "`{file}` has a line that is not understood: {line}",
+                span: at
+            }
+        }
+    }
+    all
+}
+
+comptime fn type_of(c: Column) -> Code {
+    let plain = if c.is_text { quote { String } } else { quote { i64 } }
+    if c.is_needed { plain } else { quote { Option<$plain> } }
+}
+
+macro schema(input: Tokens) -> Code
+    fails MacroError
+{
+    var made: Vec<Code> = []
+    for t in tables(input[0].text, input.span())? {
+        let name = Code.ident("{t.name[..1].to_upper()}{t.name[1..]}")
+        let fields = t.columns
+            .iter()
+            .map(|c| quote { $(Code.ident(c.name)): $(type_of(c)) })
+            .collect()
+            .join("\n")
+        made.push(quote {
+            @derive(Debug, Eq)
+            struct $name { $fields }
+        })
+    }
+    made.join("\n")
+}
+
+macro query(input: Tokens) -> Code
+    fails MacroError
+{
+    let [store, _, text, ..given] = input else {
+        fail MacroError { msg: "write `query! \{ store, \"select ..\" \}`", span: input.span() }
+    }
+    let wrong = |why: str| MacroError { msg: why, span: text.span }
+    let words: Vec<str> = text.text.split(" ").map(|w| without_comma(w)).collect()
+    let from = words.iter().position(|w| w == "from") else { fail wrong("`from` is missing") }
+    let all = tables("./library.sql", text.span)?
+    let table = all.iter().find(|t| t.name == words[from + 1]) else {
+        fail wrong("there is no table `{words[from + 1]}`")
+    }
+    var types: Vec<Code> = []
+    var cells: Vec<Code> = []
+    for (i, name) in words[1..from].iter().enumerate() {
+        let c = table.columns.iter().find(|c| c.name == name) else {
+            fail wrong("`{table.name}` has no column `{name}`")
+        }
+        let ty = type_of(c)
+        types.push(ty)
+        cells.push(quote { $ty.of_cell(row[$i]) })
+    }
+    let values = given.split(",").iter().skip(1).map(|v| quote { ($v) as i64 }).collect()
+    let places = text.text.count("?")
+    if values.len != places {
+        fail wrong("the query has {places} places for values, but {values.len} are given")
+    }
+    quote {
+        {
+            var found: Vec<($types,)> = []
+            for row in $store.run($(text.text), [$values]) { found.push(($cells,)) }
+            found
+        }
+    }
+}
+
+trait Cell {
+    fn of_cell(cell: Option<str>) -> Self
+        needs Alloc
+}
+
+impl Cell for i64 {
+    fn of_cell(cell: Option<str>) -> i64
+        needs Alloc
+    {
+        cell.and_then(|c| c.to_i64()).or(0)
+    }
+}
+
+impl Cell for String {
+    fn of_cell(cell: Option<str>) -> String
+        needs Alloc
+    {
+        cell.or("").to_string()
+    }
+}
+
+impl<T: Cell> Cell for Option<T> {
+    fn of_cell(cell: Option<str>) -> Option<T>
+        needs Alloc
+    {
+        if cell is None { None } else { Some(T.of_cell(cell)) }
+    }
+}
+
+struct Store {
+    rows: Vec<Vec<Option<str>>>
+}
+
+impl Store {
+    fn run(self, text: str, values: [i64]) -> Vec<Vec<Option<str>>>
+        needs Alloc, Out
+    {
+        Out.println("{text} {values:?}")
+        self.rows.clone()
+    }
+}
+
+schema! { "./library.sql" }
+
+fn main()
+    needs Out, Alloc
+{
+    let emma = Books { id: 1, title: "Emma".to_string(), pages: 474, lent_to: None }
+    Out.println("{emma:?}")
+    let books = Store {
+        rows: [[Some("Emma"), Some("474"), None], [Some("Middlemarch"), Some("880"), Some("Ada")]]
+    }
+    let least = 400
+    let long = query! { books, "select title, pages, lent_to from books where pages > ? and id < ?", least, 10 }
+    for (title, pages, reader) in long { Out.println("{title} {pages + 1} {reader:?}") }
+    let readers = Store { rows: [[Some("1811")]] }
+    for (since,) in query! { readers, "select since from readers" } { Out.println("{since:?}") }
+}

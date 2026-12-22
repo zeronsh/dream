@@ -267,7 +267,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     let ordered: Vec<(FuncId, Option<Box<Compiled>>)> = order.iter().map(|f| (*f, table[f.0 as usize].take())).collect();
     let (decls, bodies, reads) = dream_base::par::par_unzip(ordered, FUNCTIONS_PER_TASK, |_, (f, c)| {
         let inst = cx.inst_of(f);
-        let span = cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span);
+        let span = cx.placed(cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span));
         let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.clone(), attrs: inst.abi.attrs, span };
         let Some(c) = c else { return (decl, None, Default::default()) };
         let Compiled { f: mut body, reads, .. } = *c;

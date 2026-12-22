@@ -364,6 +364,22 @@ fn files_read_while_compiling_are_watched() {
 }
 
 #[test]
+fn generated_code_is_shown_where_the_macro_writes_it() {
+    let text = "macro labelled(input: Tokens) -> Code {\n    quote {\n        let sum = $input + 1\n        sum + \"label\"\n    }\n}\n\nfn main() {\n    let a = labelled! { 2 }\n    let b = labelled! { missing }\n}\n";
+    let mut c = Client::ready("generated", EVERYTHING);
+    c.open("main.dream", text);
+    let found = c.found("main.dream", 1);
+    let of = |line: u32| found.iter().find(|d| d.at("range.start.line").index() == Some(line)).unwrap();
+    let related = of(8).get("relatedInformation").list();
+    assert_eq!(related.len(), 1, "{found:?}");
+    assert_eq!(related[0].get("message").text(), Some("in the code made by `labelled!`:\nsum + \"label\""));
+    assert_eq!(related[0].at("location.range.start.line").index(), Some(3));
+    assert_eq!(of(9).at("range.start.character").index(), Some(24));
+    assert!(of(9).get("relatedInformation").is_null());
+    c.finish();
+}
+
+#[test]
 fn requests_can_be_cancelled() {
     let mut c = Client::ready("cancel", "{}");
     let large: String = (0..4000).map(|i| format!("fn f{i}(x:u32)->u32{{ x+{i} }}\n")).collect();

@@ -262,6 +262,12 @@ fn a_type_in_a_quote_ends_its_line() {
 }
 
 #[test]
+fn a_quote_that_is_never_closed_has_nothing_in_it() {
+    stays("macro m(input: Tokens) -> Code { quote {\nfn  b() {\n    let x = 1\n}\n");
+    stays("@name(\nfn  b() {}\n");
+}
+
+#[test]
 fn damaged_files_are_formatted_or_left_alone() {
     const PIECES: [&str; 20] = ["(", ")", "[", "]", "{", "}", ",", ";", ":", ".", "=>", "|", "<", "=", "if", "fn", "\"", "\n", "/*", "'"];
     check_files(|_, text| {

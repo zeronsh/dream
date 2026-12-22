@@ -1,0 +1,24 @@
+macro names(input: Tokens) -> Code {
+    if input.is_empty() {
+        panic("nothing given")
+    }
+    quote {
+        const FIRST: str = "a"
+        macro second(input: Tokens) -> Code {
+            quote { "b" }
+        }
+        macro third(args: Tokens, item: Item) -> Item {
+            item
+        }
+    }
+}
+
+names! {}
+
+@third
+fn main()
+    needs Out
+{
+    Out.println(FIRST)
+    Out.println(second! {})
+}

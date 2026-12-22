@@ -229,7 +229,9 @@ impl<'a> Roles<'a> {
     }
     fn attributes(&mut self, attrs: List<Attr>) {
         for a in &self.ast.attrs[attrs] {
-            self.set(a.name.span, Class::Attribute);
+            for i in self.at(a.name.span.lo).into_iter().flat_map(|i| (i..self.ast.tokens.len()).step_by(2)).take_while(|i| self.ast.tokens[*i].hi <= a.name.span.hi) {
+                self.marks[i] = Class::Attribute.into();
+            }
             for e in &self.ast.expr_lists[a.args] {
                 if let ExprKind::Path(p) = self.ast.exprs[*e].kind {
                     self.path(p, Class::Attribute);

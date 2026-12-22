@@ -1,0 +1,11 @@
+<style>h1 { margin: 0 }</style>
+<h1>{{ title }}</h1>
+{% if books.is_empty %}
+<p>There is nothing here.</p>
+{% else %}
+<ul>
+{% for book in books %}
+  <li>{{ book.title }} by {{ book.author }}{% if book.is_lent %} (lent){% end %}</li>
+{% end %}
+</ul>
+{% end %}

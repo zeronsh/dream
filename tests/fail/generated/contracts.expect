@@ -1,0 +1,15 @@
+error[E0700]: cannot prove what `pick` requires
+  --> tests/fail/generated/contracts.dream:28:29
+   |
+20 |     requires n < 4
+   |              ----- required here
+...
+28 |     Out.println("{half(0)} {at! { 9 }}")
+   |                             ^^^^^^^^^
+   = in the code made by `at!` (tests/fail/generated/contracts.dream:16:13):
+   |     pick(9)
+   |     ^^^^^^^
+   = missing: `9 < 4`
+   = it is false whenever this point is reached
+
+1 error; `dream explain E0700` tells more

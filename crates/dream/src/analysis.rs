@@ -86,7 +86,7 @@ impl Analysis {
             if news.iter().any(Diag::is_error) {
                 damage.add(all, &loaded.asts[main..], &loaded.sources);
             }
-            diags.extend(news);
+            diags.extend(news.into_iter().map(|d| d.explained(&loaded.sources)));
         };
         let parsed = std::mem::take(&mut loaded.diags);
         judge(parsed.clone(), &parsed, &loaded, &mut damage);
@@ -137,7 +137,7 @@ impl Analysis {
         let options = dream_prove::Options { first: self.first.0 as usize, ..Default::default() };
         let (found, assumptions, _) = dream_prove::prove_all(program, options, None);
         let proven = !found.iter().any(Diag::is_error);
-        self.diags.extend(found);
+        self.diags.extend(found.into_iter().map(|d| d.explained(&self.loaded.sources)));
         if proven && self.damage.is_empty() {
             self.diags.extend(unrecorded(&self.ledger, self.checked.program(), &assumptions));
             self.diags.extend(dream_lower::check(self.checked.program(), &self.loaded.sources, dream_obj::Target::host()));

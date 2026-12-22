@@ -75,6 +75,13 @@ fn diagnostic(places: &mut Places, d: &Diag, main: &Path) -> Json {
             _ => message += &format!("\n{text}"),
         }
     }
+    if let Some(g) = &d.generated {
+        let text = g.lines.iter().flat_map(|l| std::iter::once(l.text.as_str()).chain(l.marks.iter().map(|m| &*m.text).filter(|t| !t.is_empty()))).collect::<Vec<_>>().join("\n");
+        match places.place(g.origin) {
+            Some((file, range)) if file.is_absolute() => related.push(Json::object([("path", (*file.to_string_lossy()).into()), ("range", range), ("message", format!("in the code made by {}:\n{text}", g.by).into())])),
+            _ => message += &format!("\nin the code made by {}:\n{text}", g.by),
+        }
+    }
     message.extend(d.notes.iter().map(|n| format!("\n{n}")));
     let edits = d.fix.iter().filter_map(|(span, text)| {
         let (file, range) = places.place(*span)?;

@@ -1,4 +1,5 @@
-use dream_ast::{Ast, ItemId, ItemKind, token::TokenKind};
+use dream_ast::attribute::is_of_the_language;
+use dream_ast::{Ast, Attr, ItemId, ItemKind, TokenKind, TokenRange};
 use dream_base::{Diag, FxHashSet, SourceMap, Span};
 use dream_thir::{Body, DefId, Program, Ty, TyKind, flags};
 
@@ -7,6 +8,7 @@ pub struct Damage {
     places: Vec<Span>,
     lost: FxHashSet<Span>,
     names: FxHashSet<String>,
+    lacks_items: bool,
     left_out: FxHashSet<DefId>,
 }
 
@@ -17,9 +19,8 @@ fn members(kind: ItemKind) -> dream_base::List<ItemId> {
     }
 }
 
-fn extent(ast: &Ast, item: ItemId) -> Option<Span> {
-    let tokens = ast.tokens.get(ast.items[item].tokens.range())?;
-    Some(Span::new(tokens.first()?.lo, tokens.last()?.hi))
+fn holds(ast: &Ast, range: TokenRange, at: u32) -> bool {
+    ast.extents(range).any(|s| s.lo <= at && at < s.hi)
 }
 
 fn names_in<'t>(text: &'t str) -> impl Iterator<Item = &'t str> {
@@ -34,9 +35,13 @@ impl Damage {
     pub fn add<'d>(&mut self, diags: impl IntoIterator<Item = &'d Diag>, asts: &[Ast], sources: &SourceMap) {
         for d in diags.into_iter().filter(|d| d.is_error()) {
             self.places.push(d.span);
-            let at = d.span.lo;
-            let holds = |ast: &Ast, i: &ItemId| extent(ast, *i).is_some_and(|s| s.lo <= at && at < s.hi);
-            let found = asts.iter().find_map(|a| Some((a, a.root.iter().copied().find(|i| holds(a, i))?)));
+            let around = |at: u32| asts.iter().find_map(|a| Some((a, a.root.iter().copied().find(|i| holds(a, a.items[*i].tokens, at))?)));
+            let (mut at, mut found) = (d.span.lo, around(d.span.lo));
+            if found.is_none() && d.span.is_made() {
+                let site = sources.called(d.span);
+                self.places.push(site);
+                (at, found) = (site.lo, around(site.lo));
+            }
             if let Some((ast, outer)) = found {
                 self.reach(ast, outer, at);
             } else if let Some(ast) = sources.file_of(at).and_then(|f| asts.iter().find(|a| a.file.0 == f)) {
@@ -46,11 +51,12 @@ impl Damage {
     }
 
     fn reach(&mut self, ast: &Ast, outer: ItemId, at: u32) {
-        let holds = |i: &ItemId| extent(ast, *i).is_some_and(|s| s.lo <= at && at < s.hi);
-        let inner = ast.item_lists[members(ast.items[outer].kind)].iter().copied().find(holds).unwrap_or(outer);
+        let inner = ast.item_lists[members(ast.items[outer].kind)].iter().copied().find(|i| holds(ast, ast.items[*i].tokens, at)).unwrap_or(outer);
         let item = &ast.items[inner];
-        self.places.extend(extent(ast, inner));
-        let in_body = matches!(item.kind, ItemKind::Fn(f) if !f.body_tokens.is_empty() && ast.tokens[f.body_tokens.start as usize].lo <= at);
+        let of_the_program = |a: &Attr| a.span.lo <= at && at < a.span.hi && !is_of_the_language(a.name.sym);
+        self.lacks_items |= matches!(item.kind, ItemKind::Error) || ast.attrs[item.attrs].iter().any(of_the_program);
+        self.places.extend(ast.extents(item.tokens));
+        let in_body = matches!(item.kind, ItemKind::Fn(f) if holds(ast, f.body_tokens, at));
         if !in_body {
             self.names.insert(item.name.sym.to_string());
         }
@@ -60,8 +66,8 @@ impl Damage {
     }
 
     fn lose(&mut self, ast: &Ast, at: u32) {
-        let from = ast.root.iter().filter(|i| extent(ast, **i).is_some_and(|s| s.hi <= at)).map(|i| ast.items[*i].tokens.end as usize).max().unwrap_or(0);
-        let to = ast.root.iter().filter(|i| extent(ast, **i).is_some_and(|s| s.lo > at)).map(|i| ast.items[*i].tokens.start as usize).min().unwrap_or(ast.tokens.len());
+        let from = ast.root.iter().filter(|i| ast.extents(ast.items[**i].tokens).next().is_some_and(|s| s.hi <= at)).map(|i| ast.items[*i].tokens.end as usize).max().unwrap_or(0);
+        let to = ast.root.iter().filter(|i| ast.extents(ast.items[**i].tokens).next().is_some_and(|s| s.lo > at)).map(|i| ast.items[*i].tokens.start as usize).min().unwrap_or(ast.tokens.len());
         if let (Some(first), Some(last)) = (ast.tokens.get(from), ast.tokens.get(to.saturating_sub(1))) {
             let place = Span::new(first.lo, last.hi);
             if !self.lost.insert(place) {
@@ -85,7 +91,7 @@ impl Damage {
     }
 
     pub fn caused(&self, d: &Diag) -> bool {
-        self.covers(d.span) || std::iter::once(&d.msg).chain(d.labels.iter().map(|l| &l.1)).any(|t| names_in(t).any(|n| self.names.contains(n)))
+        self.lacks_items && matches!(d.code, "E0101" | "E0104" | "E0110" | "E0111" | "E0112") || self.covers(d.span) || std::iter::once(&d.msg).chain(d.labels.iter().map(|l| &l.1)).any(|t| names_in(t).any(|n| self.names.contains(n)))
     }
 
     fn covers(&self, span: Span) -> bool {

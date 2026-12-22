@@ -1,12 +1,15 @@
 use crate::declared::ItemInfo;
 use crate::eval::{Ctl, Evaluator, Limits, R};
-use crate::quote::{base_name, input, render};
+use crate::quote::input;
 use crate::settle::{MarkMap, Marks, Names, Settler, Sizes, import_items};
 use crate::value::*;
 use crate::world::{Def, ItemRef, ModId, World};
 use crate::{Expansion, MAX_DEPTH, Options};
 use dream_ast::attribute::is_of_the_language;
 use dream_ast::*;
+use dream_base::generated::QUOTED;
+use dream_base::source::Fragment;
+use dream_base::written::base_name;
 use dream_base::{Diag, FxHashMap, FxHashSet, List as Range, Span, Symbol, sym};
 use std::rc::Rc;
 
@@ -30,6 +33,9 @@ impl Site {
             Site::Sampled(_, s) => s,
             Site::Attributes(i) => ast.attrs[ast.items[i].attrs].iter().find(|a| !a.applied && !is_of_the_language(a.name.sym)).map_or(ast.items[i].span, |a| a.span),
         }
+    }
+    pub fn may_make_macros(self) -> bool {
+        matches!(self, Site::Item(_) | Site::Attributes(_))
     }
     fn token(self, ast: &Ast) -> u32 {
         match (self, self.call(ast)) {
@@ -180,7 +186,9 @@ fn has_own_attributes(ast: &Ast, item: ItemId) -> bool {
 
 pub struct Outcome {
     pub ast: Ast,
+    pub made: Vec<Fragment>,
     pub made_macros: bool,
+    pub lost_items: bool,
     pub state: FileState,
     pub diags: Vec<Diag>,
     pub expansions: Vec<Expansion>,
@@ -201,6 +209,17 @@ fn snake(s: &str) -> String {
 
 impl Evaluator<'_> {
     fn problem(&mut self, c: Ctl, what: &str, site: Span) -> Diag {
+        let mut d = self.problem_at(c, what, site);
+        if d.span.lo >= QUOTED {
+            d.span = site;
+        }
+        d.labels.retain_mut(|(at, _)| {
+            (at.lo, at.hi) = (at.lo & !QUOTED, at.hi & !QUOTED);
+            !at.is_none()
+        });
+        d
+    }
+    fn problem_at(&mut self, c: Ctl, what: &str, site: Span) -> Diag {
         if c == Ctl::Fail {
             let e = self.take_carry();
             if let Value::Struct(r) = &e
@@ -232,7 +251,7 @@ impl Evaluator<'_> {
         self.result_code(v)
     }
 
-    fn run_attributes(&mut self, ast: &Ast, item: ItemRef, steps: &[Step]) -> Result<(Option<Rc<ItemInfo>>, Vec<Code>), Diag> {
+    fn run_attributes(&mut self, ast: &Ast, item: ItemRef, steps: &[Step]) -> Result<(Option<Rc<ItemInfo>>, Vec<Code>), Stopped> {
         let mut now = self.item_value(item, self.world.impl_of(item));
         let mut added = vec![];
         let mut replaced = false;
@@ -251,16 +270,20 @@ impl Evaluator<'_> {
                 let v = ev.call(&f, vec![args, given])?;
                 ev.unwrapped(v)
             });
-            let failed = |ev: &mut Self, c: Ctl| if c == Ctl::Later { Diag::error(LATER, attribute.span, "") } else { ev.problem(c, &format!("`@{name}`"), attribute.span) };
+            let failed = |ev: &mut Self, c: Ctl| match c {
+                Ctl::Later => Stopped::Later,
+                Ctl::Unknown => Stopped::Unknown(ev.problem(c, &format!("`@{name}`"), attribute.span)),
+                c => Stopped::Failed(ev.problem(c, &format!("`@{name}`"), attribute.span)),
+            };
             match made {
                 Ok(Value::Item(new)) => {
                     if let Some(lost) = self.lost_contract(&now, &new) {
-                        return Err(Diag::error("E0317", attribute.span, format!("`@{name}` loses {lost}")).note("a macro keeps the contracts of what it changes, or gives them up in words with `item.without_contracts()`"));
+                        return Err(Stopped::Failed(Diag::error("E0317", attribute.span, format!("`@{name}` loses {lost}")).note("a macro keeps the contracts of what it changes, or gives them up in words with `item.without_contracts()`")));
                     }
                     replaced = true;
                     now = new;
                 }
-                Ok(v) if step.replaces => return Err(Diag::error("E0310", attribute.span, format!("`@{name}` says that it returns an `Item`, but it returned {}", v.describe()))),
+                Ok(v) if step.replaces => return Err(Stopped::Failed(Diag::error("E0310", attribute.span, format!("`@{name}` says that it returns an `Item`, but it returned {}", v.describe())))),
                 Ok(v) => added.push(self.to_code(&v).map_err(|c| failed(self, c))?),
                 Err(c) => return Err(failed(self, c)),
             }
@@ -279,7 +302,7 @@ impl Evaluator<'_> {
 
     pub fn expand_inside(&mut self, module: ModId, name: Symbol, toks: &[Token], span: Span) -> R<Vec<Token>> {
         let Some(r) = self.world.find_macro(module, name) else {
-            return self.trapped(format!("there is no macro `{}` here", base_name(name)));
+            return self.trapped(format!("there is no macro `{}` here", base_name(name))).map_err(|_: Ctl| Ctl::Unknown);
         };
         if self.nesting >= MAX_DEPTH {
             return self.trapped(format!("macros used by macros nest more than {MAX_DEPTH} levels deep"));
@@ -296,7 +319,8 @@ impl Evaluator<'_> {
         self.mark_cache = saved;
         self.nesting -= 1;
         match out {
-            Ok(c) => Ok(self.flatten(&c, span)),
+            Ok(c) => Ok(self.flatten(&c)),
+            Err(Ctl::Unknown) => Err(Ctl::Unknown),
             Err(c) => {
                 let d = self.problem(c, &format!("`{}!`", base_name(name)), span);
                 self.where_ = d.span;
@@ -306,14 +330,16 @@ impl Evaluator<'_> {
     }
 }
 
-const LATER: &str = "later";
+enum Stopped {
+    Later,
+    Unknown(Diag),
+    Failed(Diag),
+}
 
 pub struct Made {
     replaces: Option<usize>,
     site: Site,
-    span: Span,
-    name: Symbol,
-    tokens: Vec<Token>,
+    piece: Fragment,
     marks: MarkMap,
 }
 
@@ -322,7 +348,14 @@ pub struct Batch {
     made: Vec<Made>,
     waiting: Vec<Site>,
     unknown: Vec<(Site, Option<Diag>)>,
+    failed: Vec<Site>,
     diags: Vec<Diag>,
+}
+
+impl Batch {
+    pub fn size(&self) -> usize {
+        self.made.iter().map(|m| m.piece.tokens.len() + 1).sum()
+    }
 }
 
 pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<usize>, o: &Options) -> Batch {
@@ -331,12 +364,12 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
     let here = ModId(state.file);
     let mut diags = vec![];
     let mut made = Vec::with_capacity(range.len());
-    let (mut waiting, mut unknown) = (vec![], vec![]);
+    let (mut waiting, mut unknown, mut failed) = (vec![], vec![], vec![]);
     for i in range {
         let site = state.sites[i];
         let span = site.span(old);
         ev.begin(&Limits { fuel: o.fuel, memory: o.memory }, state.mark + i as u32, here, span);
-        let (name, what, run) = match site.call(old) {
+        let (by, what, run) = match site.call(old) {
             Some((path, tokens)) => {
                 let segs: Vec<Symbol> = old.segs[path.segs].iter().map(|s| s.name.sym).collect();
                 let name = segs[segs.len() - 1];
@@ -349,6 +382,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 };
                 if world.takes_an_item(r) {
                     diags.push(Diag::error("E0314", path.span, format!("`{shown}` is an attribute: write `@{shown}` above the item it is for")));
+                    failed.push(site);
                     continue;
                 }
                 let end = old.tokens.get(tokens.end as usize).map_or(span, |t| t.span());
@@ -358,15 +392,15 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let of = Symbol::intern("sampled");
                 let Some(r) = world.module_named("std.sample").and_then(|m| world.module(m).items.get(&of)) else { continue };
                 let it = &old.items[item];
-                let at = |lo: u32| old.tokens.partition_point(|t| t.span().lo < lo) as u32;
-                let tokens = TokenRange { start: at(it.name.span.lo), end: at(it.span.hi) };
-                (of, "`@sampled`".to_string(), ev.run_macro(*r, Value::Tokens(input(&old.tokens, tokens, it.span))))
+                let name = it.tokens.range().find(|i| old.tokens[*i].span() == it.name.span).unwrap_or(it.tokens.start as usize);
+                let tokens = TokenRange { start: name as u32, end: it.tokens.end };
+                (Symbol::intern("@sampled"), "`@sampled`".to_string(), ev.run_macro(*r, Value::Tokens(input(&old.tokens, tokens, it.span))))
             }
             None => {
                 if let Site::Attributes(item) = site {
                     let steps = &state.steps[&item];
                     let names: Vec<&str> = steps.iter().map(|s| world.item(s.with).name.sym.as_str()).collect();
-                    let name = Symbol::intern(&names.join(", "));
+                    let by = Symbol::intern(&format!("@{}", names.join("`, `@")));
                     match ev.run_attributes(old, ItemRef { file: state.file, item }, steps) {
                         Ok((now, added)) => {
                             let mut tokens = vec![];
@@ -377,7 +411,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                                 replaces = Some(tokens.len());
                             }
                             for code in added.iter().chain(&beside) {
-                                let mut more = ev.flatten(code, span);
+                                let mut more = ev.flatten(code);
                                 if let Some(t) = more.first_mut() {
                                     t.nl = true;
                                 }
@@ -385,10 +419,14 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                             }
                             let n = tokens.len();
                             token::link_brackets(&mut tokens, 0..n);
-                            made.push(Made { replaces, site, span, name, tokens, marks: std::mem::take(&mut ev.marks) });
+                            made.push(Made { replaces, site, piece: Fragment { start: 0, site: span, by, tokens }, marks: std::mem::take(&mut ev.marks) });
                         }
-                        Err(d) if d.code == LATER => waiting.push(site),
-                        Err(d) => diags.push(d),
+                        Err(Stopped::Later) => waiting.push(site),
+                        Err(Stopped::Unknown(d)) => unknown.push((site, Some(d))),
+                        Err(Stopped::Failed(d)) => {
+                            diags.push(d);
+                            failed.push(site);
+                        }
                     }
                     continue;
                 }
@@ -414,29 +452,40 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                     continue;
                 };
                 let t = ev.type_value(ItemRef { file: state.file, item });
-                (name, format!("deriving `{shown}`"), ev.run_macro(r, t))
+                (Symbol::intern(&format!("@derive({shown})")), format!("deriving `{shown}`"), ev.run_macro(r, t))
             }
         };
         match run {
-            Ok(code) => made.push(Made { replaces: None, site, span, name, tokens: ev.flatten(&code, span), marks: std::mem::take(&mut ev.marks) }),
+            Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, tokens: ev.flatten(&code) }, marks: std::mem::take(&mut ev.marks) }),
             Err(Ctl::Later) => waiting.push(site),
-            Err(c) => diags.push(ev.problem(c, &what, span)),
+            Err(Ctl::Unknown) => unknown.push((site, Some(ev.problem(Ctl::Unknown, &what, span)))),
+            Err(c) => {
+                diags.push(ev.problem(c, &what, span));
+                failed.push(site);
+            }
         }
     }
-    Batch { made, waiting, unknown, diags }
+    Batch { made, waiting, unknown, failed, diags }
 }
 
 const SAMPLE: usize = 64;
 
-pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, depth: u32, o: &Options) -> Outcome {
+pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_position: u32, depth: u32, o: &Options) -> Outcome {
     let old = &world.asts[state.file as usize];
     let mut diags = vec![];
     let mut made = Vec::with_capacity(state.sites.len());
+    let mut position = first_position;
+    let mut failed = vec![];
     for b in batches {
-        made.extend(b.made);
+        for mut m in b.made {
+            m.piece.start = position;
+            position += m.piece.tokens.len() as u32 + 1;
+            made.push(m);
+        }
         diags.extend(b.diags);
         state.waiting.extend(b.waiting);
         state.unknown.extend(b.unknown);
+        failed.extend(b.failed);
     }
     state.mark += state.sites.len() as u32;
     state.sites = vec![];
@@ -450,6 +499,8 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, depth: 
         let start = ast.items[item].attrs.start as usize;
         steps.iter().for_each(|s| ast.attrs.raw[start + s.attribute].applied = true);
     }
+    failed.iter().for_each(|s| silence(&mut ast, *s));
+    let mut lost_items = failed.iter().any(|s| s.may_make_macros());
     let mut b = Builder { ast: &mut ast, world, state: &mut state, diags: &mut diags, stmts: Default::default(), items: Default::default(), again: vec![], derived: Default::default(), grown_members: false };
     let in_statement: FxHashSet<ExprId> = if made.iter().any(|m| matches!(m.site, Site::Expr(_))) {
         b.ast.stmts.raw.iter().filter_map(|s| if let StmtKind::Expr(e) = s.kind { Some(e) } else { None }).collect()
@@ -458,9 +509,11 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, depth: 
     };
     for (i, m) in made.iter().enumerate() {
         if i == SAMPLE {
-            from.reserve(b.ast, made[i..].iter().map(|m| m.tokens.len()).sum());
+            from.reserve(b.ast, made[i..].iter().map(|m| m.piece.tokens.len()).sum());
         }
+        let before = b.diags.len();
         b.place(m, matches!(m.site, Site::Expr(e) if in_statement.contains(&e)));
+        lost_items |= b.diags.len() > before && m.site.may_make_macros();
     }
     b.finish();
     let again = std::mem::take(&mut b.again);
@@ -470,9 +523,10 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, depth: 
     if !state.is_done() {
         state.marks.extend(made.iter().flat_map(|m| &m.marks).map(|(s, origin)| (*s, *origin)));
     }
-    let expansions = if o.record { made.into_iter().filter(|m| !m.tokens.is_empty()).map(|m| Expansion { name: Symbol::intern(base_name(m.name)), file: old.file.0, site: m.span, depth, tokens: m.tokens }).collect() } else { vec![] };
+    let made: Vec<Fragment> = made.into_iter().map(|m| m.piece).filter(|p| !p.tokens.is_empty()).collect();
+    let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: old.file.0, site: p.site, depth, tokens: p.tokens.clone() }).collect() } else { vec![] };
     let made_macros = ast.items.raw[from.items..].iter().any(|i| matches!(i.kind, ItemKind::Fn(f) if matches!(f.flavor, FnFlavor::Macro | FnFlavor::Comptime)));
-    Outcome { ast, made_macros, state, diags, expansions }
+    Outcome { ast, made, made_macros, lost_items, state, diags, expansions }
 }
 
 fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Option<ItemRef> {
@@ -501,25 +555,18 @@ struct Builder<'b, 'w> {
 impl Builder<'_, '_> {
     fn parse<T>(&mut self, m: &Made, f: impl FnOnce(&mut dream_parse::Parser) -> T) -> Option<T> {
         let from = Sizes::of(self.ast);
-        let (r, problems) = dream_parse::parse_fragment(self.ast, &m.tokens, |p| {
+        let first = self.ast.tokens.len();
+        let (r, problems) = dream_parse::parse_fragment(self.ast, &m.piece.tokens, Some(m.piece.start), |p| {
             let r = f(p);
-            (r, p.at_end())
+            (r, p.at_end(), p.position())
         });
-        let shown = base_name(m.name);
-        let what = match m.site {
-            Site::Derive(..) => format!("`{shown}`"),
-            Site::Attributes(_) | Site::Sampled(..) => format!("`@{shown}`"),
-            _ => format!("`{shown}!`"),
-        };
+        let what = m.piece.maker();
         if let Some(d) = problems.into_iter().next() {
-            let at = if d.span.is_none() { m.span } else { d.span };
+            let at = if d.span.is_none() { m.piece.site } else { d.span };
             let mut out = Diag::error("E0315", at, format!("the code made by {what} does not parse: {}", d.msg));
             out.notes = d.notes;
-            let text = render(&m.tokens);
-            if text.len() < 600 {
-                out = out.note(format!("it made: {text}"));
-            }
             self.diags.push(out);
+            silence(self.ast, m.site);
             return None;
         }
         if !r.1 {
@@ -529,7 +576,9 @@ impl Builder<'_, '_> {
                 Site::Ty(_) => "a type",
                 _ => "items",
             };
-            self.diags.push(Diag::error("E0315", m.span, format!("the code made by {what} is not {place}")));
+            let at = self.ast.tokens.get(r.2.max(first)).map_or(m.piece.site, |t| t.span());
+            self.diags.push(Diag::error("E0315", at, format!("the code made by {what} is not {place}")));
+            silence(self.ast, m.site);
             return None;
         }
         let mut s = Settler { world: self.world, marks: Marks { here: &m.marks, before: &self.state.marks }, names: &mut self.state.names, call: ModId(self.state.file), diags: vec![] };
@@ -592,7 +641,7 @@ impl Builder<'_, '_> {
                 if let Some(len) = m.replaces {
                     let whole = items.first().is_some_and(|n| self.ast.items[*n].tokens.end as usize <= start + len) && items.get(1).is_none_or(|n| self.ast.items[*n].tokens.start as usize >= start + len);
                     if !whole {
-                        self.diags.push(Diag::error("E0315", m.span, format!("the item made by `@{}` is not one item", base_name(m.name))));
+                        self.diags.push(Diag::error("E0315", m.piece.site, format!("the item made by {} is not one item", m.piece.maker())));
                         return;
                     }
                     self.replace_item(i, items.remove(0));

@@ -1,0 +1,34 @@
+error[E0112]: `Book` has no field or method `title`
+  --> tests/fail/generated/types.dream:23:1
+   |
+23 | @add_name
+   | ^^^^^^^^^
+   = in the code made by `@add_name` (tests/fail/generated/types.dream:17:22):
+   |     self.title
+   |          ^^^^^
+
+error[E0240]: `i64` does not implement `Add<str>`
+  --> tests/fail/generated/types.dream:31:13
+   |
+31 |     let a = labelled! { 2 }
+   |             ^^^^^^^^^^^^^^^
+   = in the code made by `labelled!` (tests/fail/generated/types.dream:4:9):
+   |     sum + "label"
+   |     ^^^^^^^^^^^^^
+
+error[E0240]: `i64` does not implement `Add<str>`
+  --> tests/fail/generated/types.dream:32:13
+   |
+32 |     let b = both! { 3 }
+   |             ^^^^^^^^^^^
+   = in the code made by `labelled!` inside `both!` (tests/fail/generated/types.dream:4:9):
+   |     sum + "label"
+   |     ^^^^^^^^^^^^^
+
+error[E0111]: there is no `missing` in scope
+  --> tests/fail/generated/types.dream:33:25
+   |
+33 |     let c = labelled! { missing }
+   |                         ^^^^^^^
+
+4 errors; `dream explain E0112` tells more

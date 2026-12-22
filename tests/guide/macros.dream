@@ -24,6 +24,20 @@ macro assert_all(input: Tokens) -> Code
     out
 }
 
+macro command(args: Tokens, item: Item) -> Code { Code.empty() }
+
+macro answer(input: Tokens) -> Code {
+    let all = Module.here().marked("command")
+    let arms = all.iter().map(|f| quote { $(f.name) => $(f.path)() }).collect().join("\n")
+    quote { match $input { $arms, _ => "unknown" } }
+}
+
+@command
+fn hello() -> str { "good morning" }
+
+@command
+fn bye() -> str { "good night" }
+
 fn small(p: Point) -> bool {
     assert_all! { p.x < 10, p.y < 10 }
     true
@@ -36,4 +50,5 @@ fn main()
     let p: Point = parse("\{\"x\": 3\}")?
     Out.println("{p:?} {p.to_json()} {p == Point { x: 3 }} {small(p)}")
     Out.println("{TENS[3]} {comptime powers(2)[7]}")
+    Out.println("{answer! { "bye" }}, {answer! { "sing" }}")
 }

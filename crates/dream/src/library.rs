@@ -36,7 +36,7 @@ impl Library {
         let mut loader = Loader::new(Path::new(""), None, Loaded::default());
         loader.load(&[], &all_of_std())?;
         let Loaded { mut sources, mut asts, mut diags, stamps } = loader.loaded;
-        diags.extend(dream_expand::expand(&mut asts, &sources));
+        diags.extend(dream_expand::expand(&mut asts, &mut sources));
         let options = dream_sema::Options { check_all: true, ..Default::default() };
         let (mut checked, found) = dream_sema::check_after(Default::default(), &asts, &sources, options);
         diags.extend(found);

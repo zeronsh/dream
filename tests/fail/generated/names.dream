@@ -1,0 +1,18 @@
+macro table(input: Tokens) -> Code {
+    quote {
+        fn rows() -> usize {
+            count_rows()
+        }
+    }
+}
+
+table! { 1 }
+
+macro counter(args: Tokens, item: Item) -> Code {
+    quote { const TOTAL: u32 = start() }
+}
+
+@counter
+fn one() {}
+
+fn main() {}

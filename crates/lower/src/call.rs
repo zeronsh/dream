@@ -283,7 +283,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.trap(TrapCode::Assert);
                 break;
             }
-            let wanted = self.cx.sources.text(body.exprs[*clause].span);
+            let wanted = self.cx.sources.written(body.exprs[*clause].span);
             self.require(*clause, TrapCode::Assert, Some(&format!("`{}` requires `{wanted}`", self.cx.p.defs[def].name)));
         }
         self.go(caller);

@@ -68,7 +68,10 @@ pub fn position(t: &Tables, at: Span) -> String {
 
 pub fn line_of(t: &Tables, at: Span) -> String {
     let Some(l) = t.sources.loc(at.lo) else { return String::new() };
-    let line = l.file.text.lines().nth(l.line as usize - 1).unwrap_or("").trim();
+    short(l.file.text.lines().nth(l.line as usize - 1).unwrap_or("").trim())
+}
+
+fn short(line: &str) -> String {
     if line.chars().count() <= LONGEST_LINE { line.into() } else { line.chars().take(LONGEST_LINE).chain("..".chars()).collect() }
 }
 
@@ -90,7 +93,7 @@ pub fn behind_check(t: &Tables, r: &Registers, memory: &Memory) -> Option<String
     let caller = frames.get(1)?;
     let place = *t.places(caller).first()?;
     let checked = t.statement(&place)?;
-    let text = t.sources.text(checked);
+    let text = t.sources.written(checked);
     let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
     let sides: Vec<&str> = text.trim_start_matches("expect").split(['=', '!', '<', '>', '&']).map(str::trim).collect();
     let used = t.variables(caller, &place, memory, ROOM).into_iter().filter(|v| words.contains(&v.name) && !sides.contains(&v.name));
@@ -101,10 +104,13 @@ pub fn behind_check(t: &Tables, r: &Registers, memory: &Memory) -> Option<String
 pub fn level(t: &Tables, frame: &Frame, place: &Place, memory: &Memory) -> String {
     let variables = t.variables(frame, place, memory, ROOM);
     let begins = t.body_start(place);
-    let is_entered = begins.is_none() || begins.lo <= place.at.lo;
+    let is_entered = begins.is_none() || t.sources.called(begins).lo <= t.sources.called(place.at).lo;
     let list = |arguments: bool| variables.iter().filter(|v| v.argument == arguments).map(|v| format!("{} = {}", v.name, v.value)).collect::<Vec<_>>().join(", ");
     let arguments = list(true);
     let mut out = format!("in {} at {}\n    {}\n", heading(t, place, if is_entered { &arguments } else { ".." }), position(t, place.at), line_of(t, place.at));
+    if let Some((by, line)) = t.sources.made_line(place.at) {
+        out += &format!("  in the code made by {by}: {}\n", short(&line));
+    }
     let locals = list(false);
     if !locals.is_empty() {
         out += &format!("  {locals}\n");

@@ -27,7 +27,7 @@ fn main() {
         let path = f.unwrap().path();
         add(format!("std.{}", path.file_stem().unwrap().to_str().unwrap()), std::fs::read_to_string(&path).unwrap());
     }
-    let failed = dream_expand::expand(&mut asts, &sm);
+    let failed = dream_expand::expand(&mut asts, &mut sm);
     assert!(failed.is_empty());
     let mut best = f64::MAX;
     for _ in 0..rounds {

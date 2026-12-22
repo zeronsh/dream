@@ -101,7 +101,7 @@ impl Grow {
             13 => self.revive(),
             14 if self.d.chance(60) => Some(Stmt::Pause),
             14 => {
-                let mut one = |g: &mut Self| Some(g.any_ty(1, false)).filter(|t| g.heapless(t));
+                let one = |g: &mut Self| Some(g.any_ty(1, false)).filter(|t| g.heapless(t));
                 let (a, b) = (one(self), one(self));
                 let ty = match (a, b) {
                     (Some(a), Some(b)) if !self.f.effects.alloc || self.d.chance(50) => Some(Ty::Tuple(vec![a, b])),

@@ -1,0 +1,34 @@
+$ run generated.dream
+panic: index out of bounds at generated.dream:32:27
+  the index is 3, the length is 3
+in main() at generated.dream:32:27
+    Out.println("{third! { n as usize }}")
+  in the code made by `third!`: items[place]
+  n = 2, items = [1, 2, 3], place = 3
+--- output
+2
+4
+--- exit status 101
+$ run generated.dream --trace double
+double(count = 1) at generated.dream:20:4
+  19: before = 2
+double returns 2
+double(count = 2)
+  19: before = 3
+double returns 4
+panic: index out of bounds at generated.dream:32:27
+  the index is 3, the length is 3
+in main() at generated.dream:32:27
+    Out.println("{third! { n as usize }}")
+  in the code made by `third!`: items[place]
+  n = 2, items = [1, 2, 3], place = 3
+--- output
+2
+4
+--- exit status 101
+$ run -O generated.dream
+panic: index out of bounds at generated.dream:32:27
+--- output
+2
+4
+--- exit status 101

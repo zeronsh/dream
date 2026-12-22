@@ -5,59 +5,15 @@ use crate::value::*;
 use crate::world::ModId;
 use dream_ast::token::{TokenKind, link_brackets};
 use dream_ast::{Token, TokenRange};
+use dream_base::generated::quoted;
+use dream_base::written::render;
 use dream_base::{Span, Symbol, sym};
-use std::fmt::Write;
 use std::rc::Rc;
 
-pub fn base_name(s: Symbol) -> &'static str {
-    let t = s.as_str();
-    t.split_once('#').map_or(t, |p| p.0)
-}
-pub fn token_text(t: &Token) -> &'static str {
-    use TokenKind::*;
-    match t.kind {
-        Ident => base_name(t.sym()),
-        Int | Float | Str | StrHead | StrMid | StrTail | FmtSpec | ByteStr | Char | Byte | Label | Unknown => t.sym().as_str(),
-        TokenKind::GroupOpen => "(",
-        TokenKind::GroupClose => ")",
-        k => k.text(),
-    }
-}
-fn literal(k: TokenKind) -> bool {
-    use TokenKind::*;
-    matches!(k, Str | StrHead | StrMid | StrTail | FmtSpec | ByteStr | Char | Byte)
-}
-pub fn token_is(t: &Token, s: &str) -> bool {
-    !literal(t.kind) && token_text(t) == s
-}
-
-fn escaped(o: &mut String, s: &str, quote: char, braces: bool) {
-    for c in s.chars() {
-        match c {
-            '\n' => o.push_str("\\n"),
-            '\r' => o.push_str("\\r"),
-            '\t' => o.push_str("\\t"),
-            '\0' => o.push_str("\\0"),
-            '\\' => o.push_str("\\\\"),
-            '{' | '}' if braces => {
-                o.push('\\');
-                o.push(c);
-            }
-            c if c == quote => {
-                o.push('\\');
-                o.push(c);
-            }
-            c if (c as u32) < 32 || c as u32 == 127 => {
-                let _ = write!(o, "\\x{:02x}", c as u32);
-            }
-            c => o.push(c),
-        }
-    }
-}
 fn source_span(t: &Tokens) -> Option<Span> {
     let items = t.items();
     let (a, b) = (items.first()?, items.last()?);
-    let whole = !a.span().is_none() && t.rc.in_order_until(t.lo as usize) >= t.hi as usize && b.hi - a.lo < 1 << 26;
+    let whole = !a.span().is_none() && !a.span().is_made() && !b.span().is_made() && t.rc.in_order_until(t.lo as usize) >= t.hi as usize && b.hi - a.lo < 1 << 26;
     whole.then(|| a.span().to(b.span()))
 }
 pub fn located(c: &Code, span: Span) -> Code {
@@ -68,97 +24,6 @@ pub fn located(c: &Code, span: Span) -> Code {
     });
     Code::new(pieces.collect())
 }
-pub fn write_token(o: &mut String, t: &Token) {
-    use TokenKind::*;
-    let s = token_text(t);
-    match t.kind {
-        Str => {
-            o.push('"');
-            escaped(o, s, '"', true);
-            o.push('"');
-        }
-        StrHead => {
-            o.push('"');
-            escaped(o, s, '"', true);
-            o.push('{');
-        }
-        StrMid => {
-            o.push('}');
-            escaped(o, s, '"', true);
-            o.push('{');
-        }
-        StrTail => {
-            o.push('}');
-            escaped(o, s, '"', true);
-            o.push('"');
-        }
-        FmtSpec => {
-            o.push(':');
-            o.push_str(s);
-        }
-        ByteStr => {
-            o.push_str("b\"");
-            for c in s.chars() {
-                match c {
-                    '"' | '\\' => {
-                        o.push('\\');
-                        o.push(c);
-                    }
-                    ' '..='~' => o.push(c),
-                    c => {
-                        let _ = write!(o, "\\x{:02x}", c as u32);
-                    }
-                }
-            }
-            o.push('"');
-        }
-        Char => {
-            o.push('\'');
-            escaped(o, s, '\'', false);
-            o.push('\'');
-        }
-        Byte => {
-            o.push_str("b'");
-            escaped(o, s, '\'', false);
-            o.push('\'');
-        }
-        Label => {
-            o.push('\'');
-            o.push_str(s);
-        }
-        _ => o.push_str(s),
-    }
-}
-pub fn render(toks: &[Token]) -> String {
-    let mut o = String::new();
-    for (i, t) in toks.iter().enumerate() {
-        if i > 0 && t.nl {
-            o.push('\n');
-        } else if i > 0 && t.ws {
-            o.push(' ');
-        }
-        write_token(&mut o, t);
-    }
-    o
-}
-
-pub fn render_indented(toks: &[Token]) -> String {
-    let mut o = String::new();
-    let mut depth = 0usize;
-    for (i, t) in toks.iter().enumerate() {
-        depth -= t.kind.is_close() as usize;
-        if i > 0 && t.nl {
-            o.push('\n');
-            o.extend(std::iter::repeat_n("    ", depth));
-        } else if i > 0 && t.ws {
-            o.push(' ');
-        }
-        depth += t.kind.is_open() as usize;
-        write_token(&mut o, t);
-    }
-    o
-}
-
 impl Evaluator<'_> {
     pub fn tokens_text(&self, t: &Tokens) -> String {
         match (t.items(), source_span(t)) {
@@ -177,7 +42,7 @@ impl Evaluator<'_> {
     }
     pub fn code_text(&self, c: &Code) -> String {
         let mut out = vec![];
-        self.lay(c, Lead::default(), Span::NONE, &mut out, 0);
+        self.lay(c, Lead::default(), &mut out);
         drop_needless_groups(&mut out);
         render(&out)
     }
@@ -456,7 +321,7 @@ impl Evaluator<'_> {
         Ok(Value::Code(c))
     }
 
-    fn lay(&self, c: &Code, lead: Lead, site: Span, out: &mut Vec<Token>, depth: u32) {
+    fn lay(&self, c: &Code, lead: Lead, out: &mut Vec<Token>) {
         let mut lead = lead;
         let put = |out: &mut Vec<Token>, mut t: Token, lead: &mut Lead| {
             t.nl |= lead.nl;
@@ -464,11 +329,14 @@ impl Evaluator<'_> {
             *lead = Lead::default();
             out.push(t);
         };
-        let edge = |k: TokenKind| Token { ws: false, ..Token::synth(k, sym::EMPTY, site) };
+        let edge = |k: TokenKind| Token { ws: false, ..Token::synth(k, sym::EMPTY, quoted(Span::NONE)) };
         for p in c.rc.iter() {
             match p {
                 Piece::Token(t) => put(out, *t, &mut lead),
-                Piece::Quoted(t) => put(out, Token { lo: site.lo, hi: site.hi, ..*t }, &mut lead),
+                Piece::Quoted(t) => {
+                    let at = quoted(t.span());
+                    put(out, Token { lo: at.lo, hi: at.hi, ..*t }, &mut lead)
+                },
                 Piece::Slice(t, l) => {
                     lead.nl |= l.nl;
                     lead.ws |= l.ws;
@@ -485,12 +353,12 @@ impl Evaluator<'_> {
                     if inner.shape.group() {
                         put(out, edge(TokenKind::GroupOpen), &mut lead);
                         let at = out.len();
-                        self.lay(inner, Lead::default(), site, out, depth + 1);
+                        self.lay(inner, Lead::default(), out);
                         lead_in(&mut out[at..], Lead::default());
                         out.push(edge(TokenKind::GroupClose));
                     } else {
                         let at = out.len();
-                        self.lay(inner, Lead::default(), site, out, depth + 1);
+                        self.lay(inner, Lead::default(), out);
                         if at > 0 && out[at - 1].kind == TokenKind::PipePipe && out[at].kind == TokenKind::LBrace {
                             out[at].ws = false;
                             out.insert(at, edge(TokenKind::GroupOpen));
@@ -504,9 +372,9 @@ impl Evaluator<'_> {
             }
         }
     }
-    pub fn flatten(&self, c: &Code, site: Span) -> Vec<Token> {
+    pub fn flatten(&self, c: &Code) -> Vec<Token> {
         let mut out = vec![];
-        self.lay(c, Lead::default(), site, &mut out, 0);
+        self.lay(c, Lead::default(), &mut out);
         drop_needless_groups(&mut out);
         let n = out.len();
         link_brackets(&mut out, 0..n);

@@ -290,6 +290,7 @@ where
         self.b.site = self.frames[frame].visit;
     }
     pub fn enter(&mut self, s: dream_base::Span) -> dream_base::Span {
+        let s = self.cx.placed(s);
         let site = self.frames[self.fr].site;
         std::mem::replace(&mut self.b.span, if site.is_none() { s } else { site })
     }

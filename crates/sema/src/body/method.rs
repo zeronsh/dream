@@ -300,7 +300,7 @@ impl<'a> Fcx<'a> {
             None => match best.get() {
                 Some(b) if given.is_none_or(|n| self.accepts(&heads, b, n)) => did_you_mean(d, Some(b)),
                 Some(b) => d.label(name.span, format!("did you mean `{b}`?")),
-                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) => d.note(format!("`dream api {}` lists what it has", self.show(t).split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),
+                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) => d.note(format!("`dream api {}` lists what it has", if matches!(t.kind(), TyKind::Slice(..)) { "[T]".into() } else { self.show(t) }.split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),
                 None => d,
             },
         });

@@ -198,7 +198,7 @@ impl World {
             if text.contains(".") || self.is_attribute(a) {
                 let module = self.scopes.at(a.scope).module
                 self.modules.change(module, |mut m| { m.open = true })
-            } else {
+            } else if !self.is_open(a.scope) {
                 Report.add(Diag.error(104, a.name.span, "there is no attribute `@{text}`"))
             }
         }

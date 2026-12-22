@@ -1,0 +1,140 @@
+use std.http.{HttpError, Reply, Request}
+use std.os.IoError
+
+@derive(Json)
+struct Mistake {
+    error: str
+}
+
+pub fn mistake(mut reply: Reply, status: u16, why: str)
+    needs Net, Io, Clock, Alloc
+    fails IoError, HttpError
+    requires status >= 400 && status <= 599
+{
+    reply.status(status)?
+    reply.json(Mistake { error: why })?
+}
+
+pub fn only(mut reply: Reply, methods: str)
+    needs Net, Io, Clock, Alloc
+    fails IoError, HttpError
+{
+    reply.header("Allow", methods)?
+    mistake(mut reply, 405, "this method is not offered here")?
+}
+
+struct Route {
+    method: str
+    parts: Vec<str>
+    shape: String
+    handler: Item
+}
+
+comptime fn route_of(args: Tokens, handler: Item) -> Route
+    fails MacroError
+{
+    let [method, comma, path] = args else {
+        fail MacroError { msg: "write `@route(\"GET\", \"/path/:name\")`", span: args.span() }
+    }
+    if !comma.is(",") || !path.text.starts_with("/") {
+        fail MacroError { msg: "a path starts with `/`", span: path.span }
+    }
+    let parts: Vec<str> = path.text.split("/").filter(|p| !p.is_empty()).collect()
+    var shape: Vec<str> = []
+    for p in parts {
+        let name = named(p)
+        if name is Some(n) && !handler.params.iter().any(|q| q.name == n) {
+            fail MacroError { msg: "`{handler.name}` has no parameter `{n}`", span: path.span }
+        }
+        shape.push(if name is Some(_) { "*" } else { p })
+    }
+    Route { method: method.text, move parts, shape: shape.join("/"), handler }
+}
+
+comptime fn named(part: str) -> Option<str> {
+    part.strip_prefix(":")
+}
+
+pub macro route(args: Tokens, item: Item) -> Code
+    fails MacroError
+{
+    route_of(args, item)?
+    Code.empty()
+}
+
+pub macro routes(input: Tokens) -> Code
+    fails MacroError
+{
+    let given = input.split(",")
+    let (request, reply, unreadable) = (given[0], given[1], given[2])
+    var all: Vec<Route> = []
+    var shapes: Vec<String> = []
+    for handler in Module.here().marked("route") {
+        let r = route_of(handler.attr("route").unwrap().args, handler)?
+        if !shapes.contains(r.shape) {
+            shapes.push(r.shape.clone())
+        }
+        all.push(move r)
+    }
+    var tried: Vec<Code> = []
+    for shape in shapes {
+        let here: Vec<view Route> = all.iter().filter(|r| r.shape == shape).collect()
+        let methods = here.iter()
+            .map(|r| if r.method == "GET" { "GET, HEAD" } else { r.method })
+            .collect()
+            .join(", ")
+        let parts = here[0].parts
+        var tests: Vec<Code> = [quote { parts.len == $(parts.len) }]
+        for (i, p) in parts.iter().enumerate() {
+            if named(p) is None {
+                tests.push(quote { parts[$i] == $p })
+            }
+        }
+        var arms: Vec<Code> = []
+        for r in here {
+            let methods = if r.method == "GET" {
+                quote { "GET" | "HEAD" }
+            } else {
+                quote { $(r.method) }
+            }
+            arms.push(quote { $methods => return $(call(r, request, reply, unreadable))? })
+        }
+        tried.push(quote {
+            if $(tests.join(" && ")) {
+                match $request.method {
+                    $(arms.join("\n"))
+                    _ => return only(mut $reply, $methods)?
+                }
+            }
+        })
+    }
+    quote {
+        let parts = $request.segments() else {
+            return mistake(mut $reply, 400, "the path is malformed")?
+        }
+        $(tried.join("\n"))
+        mistake(mut $reply, 404, "there is nothing here")?
+    }
+}
+
+comptime fn call(r: Route, request: Tokens, reply: Tokens, unreadable: Tokens) -> Code {
+    var given: Vec<Code> = []
+    for p in r.handler.params {
+        let ty = p.ty.unwrap()
+        let place = r.parts.iter().position(|q| named(q) == Some(p.name))
+        given.push(match (place, ty.name) {
+            (Some(i), "str") => quote { parts[$i] }
+            (Some(i), kind) => quote {
+                parts[$i].$(Code.ident("to_{kind}"))() else {
+                    return mistake(mut $reply, 404, $unreadable)?
+                }
+            }
+            (None, "Request") => quote { $request }
+            (None, "Reply") => quote { mut $reply }
+            _ => quote {
+                $request.json<$ty>() catch { e => return mistake(mut $reply, 400, "{e}")? }
+            }
+        })
+    }
+    quote { $(r.handler.path)($(given.join(", "))) }
+}

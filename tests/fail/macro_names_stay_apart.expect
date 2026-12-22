@@ -9,6 +9,9 @@ error[E0312]: `outer` is not known where the macro is defined
    |
 14 |     let x = reaches! {}
    |             ^^^^^^^^^^^
+   = in the code made by `reaches!` (tests/fail/macro_names_stay_apart.dream:6:48):
+   |     outer + 1
+   |     ^^^^^
    = code in `quote` cannot see names at the call; splice them with `$` instead of writing `outer`
 
 2 errors; `dream explain E0111` tells more

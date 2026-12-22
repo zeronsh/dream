@@ -1,6 +1,6 @@
+use routes.{mistake, route, routes}
 use shelf.{Book, Draft, Shelf}
 use std.http.{HttpError, Reply, Request}
-use std.json.parse
 use std.os.IoError
 
 const MOST_BOOKS: usize = 50
@@ -11,31 +11,9 @@ struct Loan {
 }
 
 @derive(Json)
-struct Mistake {
-    error: str
-}
-
-@derive(Json)
 struct Page {
     books: Vec<Book>
     more: bool
-}
-
-fn mistake(mut reply: Reply, status: u16, why: str)
-    needs Net, Io, Clock, Alloc
-    fails IoError, HttpError
-    requires status >= 400 && status <= 599
-{
-    reply.status(status)?
-    reply.json(Mistake { error: why })?
-}
-
-fn only(mut reply: Reply, methods: str)
-    needs Net, Io, Clock, Alloc
-    fails IoError, HttpError
-{
-    reply.header("Allow", methods)?
-    mistake(mut reply, 405, "this method is not offered here")?
 }
 
 pub fn answer(request: Request, mut reply: Reply)
@@ -43,87 +21,79 @@ pub fn answer(request: Request, mut reply: Reply)
     fails IoError, HttpError
 {
     provide Alloc = Arena {}
-    let parts = request.segments() else { return mistake(mut reply, 400, "the path is malformed")? }
-    if parts.len == 1 && parts[0] == "health" { return reply.text("{Shelf.count()} books\n")? }
-    if parts.len == 0 || parts.len > 3 || parts[0] != "books" {
-        return mistake(mut reply, 404, "there is nothing here")?
-    }
-    if parts.len == 1 { return all(request, mut reply)? }
-    let id = parts[1].to_u64() else {
-        return mistake(mut reply, 404, "a book is named by its number")?
-    }
-    if parts.len == 2 { return one(request, mut reply, id)? }
-    if parts[2] == "loan" { return loan(request, mut reply, id)? }
-    mistake(mut reply, 404, "there is nothing here")?
+    routes! { request, reply, "a book is named by its number" }
 }
 
+@route("GET", "/health")
+fn health(mut reply: Reply)
+    needs Net, Io, Clock, Shelf, Alloc
+    fails IoError, HttpError
+{
+    reply.text("{Shelf.count()} books\n")?
+}
+
+@route("GET", "/books")
 fn all(request: Request, mut reply: Reply)
     needs Net, Io, Clock, Shelf, Alloc
     fails IoError, HttpError
 {
-    match request.method {
-        "GET" | "HEAD" => {
-            let word = request.param("q").or("".to_string())
-            let after = request.param("after").and_then(|a| a.to_u64()).or(0)
-            var books = Shelf.search(word, after, MOST_BOOKS + 1)
-            let more = books.len > MOST_BOOKS
-            if more { books.pop() }
-            reply.json(Page { books: books.clone_all(), more })?
-        }
-        "POST" => {
-            let text = str.from_utf8(request.body) else {
-                return mistake(mut reply, 400, "the body is not text")?
-            }
-            let draft = parse<Draft>(text) catch { e => return mistake(mut reply, 400, "{e}")? }
-            draft.check() catch { e => return mistake(mut reply, 422, "{e}")? }
-            let id = Shelf.add(draft)
-            reply.status(201)?
-            reply.header("Location", "/books/{id}")?
-            reply.json(Shelf.find(id))?
-        }
-        _ => only(mut reply, "GET, HEAD, POST")?
-    }
+    let word = request.param("q").or("".to_string())
+    let after = request.param("after").and_then(|a| a.to_u64()).or(0)
+    var books = Shelf.search(word, after, MOST_BOOKS + 1)
+    let more = books.len > MOST_BOOKS
+    if more { books.pop() }
+    reply.json(Page { books: books.clone_all(), more })?
 }
 
-fn one(request: Request, mut reply: Reply, id: u64)
+@route("POST", "/books")
+fn add(mut reply: Reply, draft: Draft)
     needs Net, Io, Clock, Shelf, Alloc
     fails IoError, HttpError
 {
-    match request.method {
-        "GET" | "HEAD" => match Shelf.find(id) {
-            Some(book) => reply.json(book)?
-            None => mistake(mut reply, 404, "there is no such book")?
-        }
-        "DELETE" => if Shelf.remove(id) {
-            reply.status(204)?
-        } else {
-            mistake(mut reply, 404, "there is no such book")?
-        }
-        _ => only(mut reply, "GET, HEAD, DELETE")?
-    }
+    draft.check() catch { e => return mistake(mut reply, 422, "{e}")? }
+    let id = Shelf.add(draft)
+    reply.status(201)?
+    reply.header("Location", "/books/{id}")?
+    reply.json(Shelf.find(id))?
 }
 
-fn loan(request: Request, mut reply: Reply, id: u64)
+@route("GET", "/books/:id")
+fn one(mut reply: Reply, id: u64)
     needs Net, Io, Clock, Shelf, Alloc
     fails IoError, HttpError
 {
-    match request.method {
-        "PUT" => {
-            let text = str.from_utf8(request.body) else {
-                return mistake(mut reply, 400, "the body is not text")?
-            }
-            let wanted = parse<Loan>(text) catch { e => return mistake(mut reply, 400, "{e}")? }
-            match Shelf.lend(id, wanted.reader) {
-                Done => reply.json(Shelf.find(id))?
-                Unknown => mistake(mut reply, 404, "there is no such book")?
-                Taken => mistake(mut reply, 409, "somebody else has this book")?
-            }
-        }
-        "DELETE" => if Shelf.take_back(id) {
-            reply.status(204)?
-        } else {
-            mistake(mut reply, 404, "there is no such book")?
-        }
-        _ => only(mut reply, "PUT, DELETE")?
+    match Shelf.find(id) {
+        Some(book) => reply.json(book)?
+        None => mistake(mut reply, 404, "there is no such book")?
     }
+}
+
+@route("DELETE", "/books/:id")
+fn remove(mut reply: Reply, id: u64)
+    needs Net, Io, Clock, Shelf, Alloc
+    fails IoError, HttpError
+{
+    if !Shelf.remove(id) { return mistake(mut reply, 404, "there is no such book")? }
+    reply.status(204)?
+}
+
+@route("PUT", "/books/:id/loan")
+fn lend(mut reply: Reply, id: u64, wanted: Loan)
+    needs Net, Io, Clock, Shelf, Alloc
+    fails IoError, HttpError
+{
+    match Shelf.lend(id, wanted.reader) {
+        Done => reply.json(Shelf.find(id))?
+        Unknown => mistake(mut reply, 404, "there is no such book")?
+        Taken => mistake(mut reply, 409, "somebody else has this book")?
+    }
+}
+
+@route("DELETE", "/books/:id/loan")
+fn take_back(mut reply: Reply, id: u64)
+    needs Net, Io, Clock, Shelf, Alloc
+    fails IoError, HttpError
+{
+    if !Shelf.take_back(id) { return mistake(mut reply, 404, "there is no such book")? }
+    reply.status(204)?
 }

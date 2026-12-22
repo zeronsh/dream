@@ -1,0 +1,21 @@
+error[E0312]: `count_rows` is not known where the macro is defined
+ --> tests/fail/generated/names.dream:9:1
+  |
+9 | table! { 1 }
+  | ^^^^^^^^^^^^
+  = in the code made by `table!` (tests/fail/generated/names.dream:4:13):
+  |     count_rows()
+  |     ^^^^^^^^^^
+  = code in `quote` cannot see names at the call; splice them with `$` instead of writing `count_rows`
+
+error[E0312]: `start` is not known where the macro is defined
+  --> tests/fail/generated/names.dream:15:1
+   |
+15 | @counter
+   | ^^^^^^^^
+   = in the code made by `@counter` (tests/fail/generated/names.dream:12:32):
+   |     const TOTAL: u32 = start()
+   |                        ^^^^^
+   = code in `quote` cannot see names at the call; splice them with `$` instead of writing `start`
+
+2 errors; `dream explain E0312` tells more

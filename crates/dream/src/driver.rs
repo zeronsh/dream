@@ -251,10 +251,13 @@ fn finish(built: Built, store: Store, key: Option<Hash128>, mut stamps: Vec<Stam
 fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &dream_ast::Ast, written_tokens: usize, sources: &SourceMap) {
     let line_of = |at: u32| sources.loc(at).map_or(0, |l| l.line);
     let here = |e: &&dream_expand::Expansion| e.file == root.file.0;
-    let on = |e: &dream_expand::Expansion, line: u32| (line_of(e.site.lo)..=line_of(e.site.hi)).contains(&line);
+    let on = |e: &dream_expand::Expansion, line: u32| {
+        let site = sources.called(e.site);
+        (line_of(site.lo)..=line_of(site.hi)).contains(&line)
+    };
     let around = |e: &dream_expand::Expansion, line: u32| {
         let items = root.items.iter().filter(|i| i.tokens.end as usize <= written_tokens).map(|i| &root.tokens[i.tokens.range()]).filter_map(|t| Some((t.first()?.lo, t.last()?.hi)));
-        let smallest = items.filter(|(lo, hi)| (*lo..*hi).contains(&e.site.lo)).min_by_key(|(lo, hi)| hi - lo);
+        let smallest = items.filter(|(lo, hi)| (*lo..*hi).contains(&sources.called(e.site).lo)).min_by_key(|(lo, hi)| hi - lo);
         smallest.is_some_and(|(lo, hi)| (line_of(lo)..=line_of(hi)).contains(&line))
     };
     let shown: Vec<_> = match o.line {

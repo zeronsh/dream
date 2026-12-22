@@ -3,5 +3,8 @@ error[E0313]: macros expand into macros more than 128 levels deep
   |
 6 |     again! { x }
   |     ^^^^^^^^^^^^
+  = in the code made by `again!` (tests/fail/codes/E0313.dream:2:13):
+  |     again! { x }
+  |     ^^^^^^^^^^^^
 
 1 error; `dream explain E0313` tells more

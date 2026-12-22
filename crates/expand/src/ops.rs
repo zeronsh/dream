@@ -1,6 +1,6 @@
 use crate::compile::TyLite;
 use crate::eval::{Evaluator, R};
-use crate::quote::{token_is, token_text};
+use dream_base::written::{token_is, token_text};
 use crate::value::*;
 use dream_ast::{BinOp, UnOp};
 use dream_base::{Symbol, sym};

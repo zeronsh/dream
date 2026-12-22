@@ -1,0 +1,35 @@
+macro labelled(input: Tokens) -> Code {
+    quote {
+        let sum = $input + 1
+        sum + "label"
+    }
+}
+
+macro both(input: Tokens) -> Code {
+    quote { labelled! { $input } }
+}
+
+macro add_name(args: Tokens, item: Item) -> Code {
+    let name = item.name
+    quote {
+        impl $name {
+            fn describe(self) -> str {
+                self.title
+            }
+        }
+    }
+}
+
+@add_name
+struct Book {
+    pages: u32
+}
+
+fn main()
+    needs Out
+{
+    let a = labelled! { 2 }
+    let b = both! { 3 }
+    let c = labelled! { missing }
+    Out.println(Book { pages: 1 }.describe())
+}

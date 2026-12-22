@@ -4,6 +4,7 @@ pub mod alloc;
 pub mod diag;
 pub mod render;
 pub mod similar;
+pub mod generated;
 pub mod hash;
 pub mod image;
 pub mod index;
@@ -15,7 +16,9 @@ pub mod slots;
 pub mod source;
 pub mod symbol;
 pub mod system;
+pub mod token;
 pub mod wide;
+pub mod written;
 
 pub use diag::{Diag, Severity};
 pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};

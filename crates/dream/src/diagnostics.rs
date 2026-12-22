@@ -37,7 +37,7 @@ pub fn hold(diags: Vec<Diag>, sources: &SourceMap) -> bool {
     let failed = diags.iter().any(Diag::is_error);
     if !diags.is_empty() {
         let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-        held.get_or_insert_with(|| Held { diags: vec![], sources: sources.clone() }).diags.extend(diags);
+        held.get_or_insert_with(|| Held { diags: vec![], sources: sources.clone() }).diags.extend(diags.into_iter().map(|d| d.explained(sources)));
     }
     failed
 }

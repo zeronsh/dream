@@ -246,10 +246,10 @@ impl<'a> Collector<'a> {
             if let ExprKind::Block { stmts, .. } = x.kind
                 && a.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Item(_)))
             {
-                blocks.push((x.span, e, stmts));
+                blocks.push((self.cx.sm.called(x.span), e, stmts));
             }
         }
-        blocks.sort_by_key(|b| (b.0.lo, std::cmp::Reverse(b.0.hi)));
+        blocks.sort_by_key(|b| (b.0.lo, std::cmp::Reverse(b.0.hi), a.exprs[b.1].span.lo, std::cmp::Reverse(a.exprs[b.1].span.hi)));
         let mut open: Vec<(Span, ScopeId)> = vec![];
         for (span, e, stmts) in blocks {
             while open.last().is_some_and(|o| o.0.hi < span.hi) {

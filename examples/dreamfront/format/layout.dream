@@ -339,7 +339,9 @@ impl Layout {
             if flags & QUOTED == 0 {
                 return if statement && t.kind != Eof { scope.inside + 1 } else { scope.inside }
             }
-            let previous = self.tokens[i - 1].kind
+            let last = self.tokens[i - 1]
+            let closes = (last.kind == Kind.Gt || last.kind == Kind.Shr) && !last.spaced
+            let previous = if closes { Kind.RParen } else { last.kind }
             let next = self.tokens[i + 1]
             let continued = statement &&
                 (continues_line(t.kind) ||

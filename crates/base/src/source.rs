@@ -1,5 +1,7 @@
 
 use crate::package::Package;
+use crate::symbol::Symbol;
+use crate::token::Token;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -24,11 +26,33 @@ impl Span {
         if o.is_none() {
             return self;
         }
+        let made = [self.lo, self.hi, o.lo, o.hi].map(is_made);
+        if made.contains(&true) && made.contains(&false) {
+            return Span { lo: self.lo, hi: o.hi };
+        }
         Span { lo: self.lo.min(o.lo), hi: self.hi.max(o.hi) }
     }
     pub fn is_none(self) -> bool {
         self.hi == 0
     }
+    #[inline]
+    pub fn is_made(self) -> bool {
+        is_made(self.lo) || is_made(self.hi)
+    }
+}
+
+pub const MADE: u32 = 1 << 30;
+#[inline]
+pub fn is_made(position: u32) -> bool {
+    position >= MADE
+}
+
+#[derive(Clone, Debug)]
+pub struct Fragment {
+    pub start: u32,
+    pub site: Span,
+    pub by: Symbol,
+    pub tokens: Vec<Token>,
 }
 impl std::fmt::Debug for Span {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -49,6 +73,7 @@ pub struct SourceMap {
     pub files: Vec<SourceFile>,
     pub moves: Vec<Move>,
     pub package: Arc<Package>,
+    pub made: Arc<Vec<Fragment>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,6 +88,12 @@ pub struct Loc<'a> {
     pub col: u32,
 }
 
+impl Fragment {
+    fn is_above(&self) -> bool {
+        self.by.as_str().starts_with('@')
+    }
+}
+
 impl SourceMap {
     pub fn add(&mut self, path: impl AsRef<Path>, module: impl Into<String>, text: impl Into<Arc<str>>) -> FileId {
         let base = self.end();
@@ -72,8 +103,37 @@ impl SourceMap {
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]
     }
+    pub fn fragment_of(&self, pos: u32) -> Option<&Fragment> {
+        let i = self.made.partition_point(|p| p.start <= pos).checked_sub(1).filter(|_| is_made(pos))?;
+        Some(&self.made[i]).filter(|p| pos - p.start <= p.tokens.len() as u32)
+    }
+    pub fn end_of_made(&self) -> u32 {
+        self.made.last().map_or(MADE, |p| p.start + p.tokens.len() as u32 + 1)
+    }
+    #[inline]
+    pub fn called(&self, s: Span) -> Span {
+        if s.is_made() { self.site_of(s) } else { s }
+    }
+    fn site_of(&self, s: Span) -> Span {
+        let outermost = |pos: u32| {
+            let mut piece = self.fragment_of(pos)?;
+            while let Some(outer) = self.fragment_of(piece.site.lo).or_else(|| self.fragment_of(piece.site.hi.saturating_sub(1))) {
+                piece = outer;
+            }
+            Some(piece)
+        };
+        let (lo, hi) = (outermost(s.lo), outermost(s.hi.saturating_sub(1).max(s.lo)));
+        match (lo, hi) {
+            (Some(a), Some(b)) => a.site.to(b.site),
+            (Some(a), None) if s.hi > a.site.hi && !is_made(s.hi) && !a.is_above() => a.site.to(s),
+            (None, Some(b)) if s.lo < b.site.lo && !b.is_above() => Span { lo: s.lo, hi: b.site.hi },
+            (Some(p), None) | (None, Some(p)) => p.site,
+            (None, None) => Span::NONE,
+        }
+    }
     #[inline]
     pub fn settled(&self, pos: u32) -> u32 {
+        let pos = if is_made(pos) { self.site_of(Span { lo: pos, hi: pos + 1 }).lo } else { pos };
         if self.moves.is_empty() { pos } else { self.moved(pos) }
     }
     fn moved(&self, pos: u32) -> u32 {
@@ -83,6 +143,7 @@ impl SourceMap {
         }
     }
     pub fn settled_span(&self, s: Span) -> Span {
+        let s = self.called(s);
         if s.is_none() {
             return s;
         }
@@ -103,6 +164,9 @@ impl SourceMap {
         (i > 0).then(|| FileId(i as u32 - 1))
     }
     pub fn text(&self, s: Span) -> &str {
+        if s.is_made() {
+            return "";
+        }
         let s = self.settled_span(s);
         match self.file_at(s.lo) {
             Some(f) if !s.is_none() => {

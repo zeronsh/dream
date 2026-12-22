@@ -33,7 +33,7 @@ fn run(modules: &[(&str, &str)], options: Options) -> Checked {
         asts.push(ast);
         diags.extend(d);
     }
-    diags.extend(dream_expand::expand(&mut asts, &sm));
+    diags.extend(dream_expand::expand(&mut asts, &mut sm));
     assert!(diags.is_empty(), "{}", render(&diags, &sm));
     let (program, diags) = check(&asts, &sm, options);
     Checked { sm, program, diags }

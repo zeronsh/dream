@@ -1,4 +1,6 @@
-use dream_base::{Span, Symbol};
+use crate::generated::QUOTED;
+use crate::source::Span;
+use crate::symbol::Symbol;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Token {
@@ -12,6 +14,9 @@ pub struct Token {
 impl Token {
     pub fn span(self) -> Span {
         Span::new(self.lo, self.hi)
+    }
+    pub fn is_made(self) -> bool {
+        self.lo & QUOTED != 0 || self.hi == 0
     }
     pub fn sym(self) -> Symbol {
         debug_assert!(!self.kind.is_open());
@@ -32,6 +37,9 @@ pub struct TokenRange {
     pub end: u32,
 }
 impl TokenRange {
+    pub fn between(open: usize, close: usize) -> TokenRange {
+        TokenRange { start: open as u32 + 1, end: close.max(open + 1) as u32 }
+    }
     pub fn range(self) -> std::ops::Range<usize> {
         self.start as usize..self.end as usize
     }

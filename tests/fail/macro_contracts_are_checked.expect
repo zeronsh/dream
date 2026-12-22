@@ -6,6 +6,9 @@ error[E0700]: cannot prove what `half` requires
 ...
 13 |     Out.println("{halved! { 5 }}")
    |                   ^^^^^^^^^^^^^
+   = in the code made by `halved!` (tests/fail/macro_contracts_are_checked.dream:7:47):
+   |     half(5)
+   |     ^^^^^^^
    = missing: `5 % 2 == 0`
    = it is false whenever this point is reached
 

@@ -25,7 +25,8 @@ macro_rules! arenas {
                 $(self.$arena.put(by.$arena as usize, a.$arena.raw.iter().map(|x| x.moved(by)));)*
             }
             fn finish(self, file: FileIdOpt, sites: Vec<u32>, root: Vec<ItemId>) -> Ast {
-                Ast { file, sites, root, tokens: self.tokens.finish(), $($arena: from_raw(self.$arena.finish())),* }
+                let tokens = self.tokens.finish();
+                Ast { file, sites, root, written: tokens.len(), tokens, $($arena: from_raw(self.$arena.finish())),* }
             }
         }
     };
