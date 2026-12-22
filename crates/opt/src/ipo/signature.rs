@@ -218,8 +218,8 @@ pub fn open<'l>(m: &Module, order: Option<&Order>, links: impl Fn(FuncId) -> Opt
     open
 }
 
-pub fn plan<'l>(m: &Module, arch: Arch, open: &[bool], scans: &[Option<&Scan>], calls: impl Fn(usize) -> &'l [u32], which: &[u32]) -> Vec<Option<Change>> {
-    let n = scans.len();
+pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) -> Option<&'s Scan> + Sync, calls: impl Fn(usize) -> &'l [u32], which: &[u32]) -> Vec<Option<Change>> {
+    let n = open.len();
     let all = which.len() == n;
     let mut asked = BitSet::new(n);
     which.iter().filter(|g| open[**g as usize]).for_each(|g| _ = asked.insert(*g as usize));
@@ -229,8 +229,8 @@ pub fn plan<'l>(m: &Module, arch: Arch, open: &[bool], scans: &[Option<&Scan>], 
     let mut kept = vec![0u64; n];
     let mut tail = vec![false; n];
     let mut called = vec![false; n];
-    let looked_into = scans.iter().enumerate().filter(|(i, _)| all || calls(*i).iter().any(|g| wanted(*g as usize)));
-    for (g, a, k, t) in looked_into.filter_map(|(_, s)| *s).flat_map(|s| &s.sites) {
+    let looked_into = (0..n).filter(|i| all || calls(*i).iter().any(|g| wanted(*g as usize)));
+    for (g, a, k, t) in looked_into.filter_map(&scan).flat_map(|s| &s.sites) {
         let g = g.0 as usize;
         if wanted(g) {
             for (seen, op) in args[g].iter_mut().zip(a) {
@@ -247,7 +247,7 @@ pub fn plan<'l>(m: &Module, arch: Arch, open: &[bool], scans: &[Option<&Scan>], 
         if !open[i] || !called[i] || m.decls.raw[i].attrs.grows != 0 {
             return None;
         }
-        let s = scans[i]?;
+        let s = scan(i)?;
         let old = &m.decls.raw[i].sig;
         let mut params: Vec<Fate> = vec![Fate::Keep; old.params.len()];
         let mut rets: Vec<Ret> = vec![Ret::Keep; old.rets.len()];

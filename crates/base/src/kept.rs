@@ -397,7 +397,7 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
         prefer_huge_pages(Zone::Kept.start(), len);
         par_for(count, 16, |target| loaded.unpack(target, unsafe { &mut *(loaded.layout.address(target) as *mut Block) }));
     }
-    prefer_huge_pages(Zone::Scratch.start() + HUGE_PAGE, ZONE - HUGE_PAGE);
+    prefer_huge_pages(Zone::Scratch.start(), ZONE);
     Zone::Scratch.end().store(Zone::Scratch.start() + PAGE, Ordering::SeqCst);
     IS_LOADED.store(true, Ordering::Relaxed);
     switch(Zone::Scratch);

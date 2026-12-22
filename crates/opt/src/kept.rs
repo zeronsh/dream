@@ -47,14 +47,23 @@ struct Middle {
 }
 
 #[derive(Clone)]
+struct Changes(Vec<(u32, signature::Change)>);
+impl Changes {
+    fn new(of: impl Iterator<Item = Option<signature::Change>>) -> Changes {
+        Changes(of.enumerate().filter_map(|(i, c)| Some((i as u32, c?))).collect())
+    }
+    fn of(&self, i: usize) -> Option<&signature::Change> {
+        self.0.binary_search_by_key(&(i as u32), |c| c.0).ok().map(|at| &self.0[at].1)
+    }
+}
+
+#[derive(Clone)]
 struct Round {
     given: Vec<Version>,
-    known: Summaries,
     open: Vec<bool>,
     scans: Vec<Option<Scan>>,
     scan_reads: Reads,
-    changes: Vec<Option<signature::Change>>,
-    adjusted: Summaries,
+    changes: Changes,
     reads: Reads,
     made: Vec<Version>,
 }
@@ -63,7 +72,6 @@ struct Round {
 struct Last {
     given: Vec<Version>,
     prepared: Vec<bool>,
-    known: Summaries,
     reads: Reads,
     made: Vec<Version>,
 }
@@ -118,6 +126,28 @@ struct Stages<'a> {
     reference: Option<Module>,
     rehomed: bool,
     resigned: Option<BitSet>,
+    news: News,
+}
+
+#[derive(Default)]
+struct News {
+    some: bool,
+    summaries: BitSet,
+    globals: BitSet,
+}
+impl News {
+    fn summary(&mut self, i: usize) {
+        self.some = true;
+        self.summaries.insert(i);
+    }
+    fn is_old(&self, reads: &Reads, i: usize) -> bool {
+        !self.some
+            || reads.of(i).iter().all(|r| match r {
+                Read::Summary(g) => !self.summaries.contains(g.0 as usize),
+                Read::Global(g) => !self.globals.contains(g.0 as usize),
+                _ => true,
+            })
+    }
 }
 
 struct Done {
@@ -163,16 +193,6 @@ fn places(comps: &Components, n: usize) -> (Vec<u64>, Vec<u32>) {
         }
     }
     (places, component)
-}
-
-fn differing(a: &Summaries, b: &Summaries, n: usize) -> BitSet {
-    let mut out = BitSet::new(n);
-    (0..n).filter(|i| !a.is_same(b, FuncId(*i as u32))).for_each(|i| _ = out.insert(i));
-    out
-}
-
-fn untouched(reads: &[Read], facts: &BitSet) -> bool {
-    reads.iter().all(|r| !matches!(r, Read::Summary(g) if facts.contains(g.0 as usize)))
 }
 
 fn by_function(n: usize, which: Vec<usize>, new: Vec<(Scan, Vec<Read>)>) -> (Vec<Option<Scan>>, Reads) {
@@ -284,6 +304,7 @@ impl Stages<'_> {
         let summaries = Summaries::unknown(n);
         let progress = Progress { done: (0..n).map(|_| OnceLock::new()).collect(), before: before.map(|b| b.0), versions: self.versions };
         let inliner = Inliner { graph, finished: &progress };
+        let mut news = News { some: rehomed.iter().next().is_some(), summaries: BitSet::new(n), globals: rehomed.clone() };
         type Before<'a> = (&'a Middle, &'a Vec<Version>);
         let once_as_before = |b: &Before, g: FuncId| b.0.called_once.get(g.0 as usize) == Some(&graph.called_once(g));
         let same_input = |b: &Before, i: usize| b.1.get(i) == Some(&given[i]) && b.0.places[i] == places[i];
@@ -362,7 +383,13 @@ impl Stages<'_> {
         let (mut all_summaries, mut costs, mut reads) = (vec![None; filled], vec![None; filled], vec![vec![]; filled]);
         let (mut which, mut bodies) = (vec![], vec![]);
         for (i, d) in progress.done.into_iter().enumerate() {
-            match d.into_inner() {
+            let d = d.into_inner();
+            match &d {
+                Some(Some(d)) if before.is_some() && !d.same_summary => news.summary(i),
+                None if before.is_some_and(|b| b.1.get(i).is_some_and(|v| v.is_some())) => news.summary(i),
+                _ => {}
+            }
+            match d {
                 Some(Some(d)) if d.same_body => made[i] = before.expect("the same as before").0.made[i],
                 Some(Some(d)) => {
                     which.push(i);
@@ -378,6 +405,7 @@ impl Stages<'_> {
         for (i, v) in which.into_iter().zip(self.versions.add_all(bodies)) {
             made[i] = v;
         }
+        self.news = news;
         let called_once = if records { (0..n).map(|f| graph.called_once(FuncId(f as u32))).collect() } else { vec![] };
         (Middle { places, called_once, summaries: all_summaries, costs, reads: Reads::new(reads.into_iter()), made }, summaries)
     }
@@ -390,57 +418,59 @@ impl Stages<'_> {
             let before = self.before.and_then(|b| b.rounds.get(r));
             let live = reachable(self.m, self.order, |f| self.versions.links(now[f.0 as usize]));
             (0..n).filter(|i| !live.contains(*i)).for_each(|i| now[i] = Version::NONE);
-            let changed = before.map(|b| differing(&b.known, &summaries, n));
-            let taken = |i: usize| {
-                let b = before.filter(|b| b.given.get(i) == Some(&now[i]) && untouched(b.scan_reads.of(i), changed.as_ref().unwrap()))?;
-                b.scans[i].as_ref()
-            };
-            let mut all: Vec<Option<&Scan>> = (0..n).map(|i| now[i].is_some().then(|| taken(i)).flatten()).collect();
-            let which: Vec<usize> = (0..n).filter(|i| now[*i].is_some() && all[*i].is_none()).collect();
+            let is_taken = |i: usize| before.is_some_and(|b| b.given.get(i) == Some(&now[i]) && self.news.is_old(&b.scan_reads, i));
+            let which: Vec<usize> = (0..n).filter(|i| now[*i].is_some() && !is_taken(*i)).collect();
             let new = par::par_map(which.len(), 8, |k| {
                 let cx = self.cx(&summaries, None);
                 let s = signature::scan(&cx, FuncId(which[k] as u32), self.versions.get(now[which[k]]));
                 (s, cx.into_reads())
             });
-            which.iter().zip(&new).for_each(|(i, s)| all[*i] = Some(&s.0));
+            let mut fresh = vec![u32::MAX; n];
+            which.iter().enumerate().for_each(|(k, i)| fresh[*i] = k as u32);
+            let scan_before = |i: usize| before.filter(|b| b.given.get(i).is_some_and(|v| v.is_some()))?.scans[i].as_ref();
+            let scan_of = |i: usize| match new.get(fresh[i] as usize) {
+                Some(s) => Some(&s.0),
+                None => scan_before(i).filter(|_| now[i].is_some()),
+            };
             let calls = |i: usize| self.versions.links(now[i]).calls;
             let open = signature::open(self.m, self.order, |f| now[f.0 as usize].is_some().then(|| self.versions.links(now[f.0 as usize])));
             let last_plan = before.map(|b| {
                 let mut affected = self.resigned.clone().unwrap_or_else(|| BitSet::new(n));
-                let of = |i: usize| b.scans.get(i).and_then(|s| s.as_ref());
+                let had = |i: usize| b.given.get(i).is_some_and(|v| v.is_some());
                 for i in 0..n {
                     if b.open.get(i) != Some(&open[i]) {
                         affected.insert(i);
                     }
-                    let (old, new) = (of(i), all[i]);
-                    let same = match (old, new) {
-                        (Some(a), Some(b)) => std::ptr::eq(a, b) || a == b,
-                        (a, b) => a.is_none() && b.is_none(),
-                    };
-                    if same {
+                    if fresh[i] == u32::MAX && had(i) == now[i].is_some() {
+                        continue;
+                    }
+                    let (old, new) = (scan_before(i), scan_of(i));
+                    if old == new {
                         continue;
                     }
                     affected.insert(i);
                     old.into_iter().chain(new).flat_map(|s| s.called()).for_each(|g| _ = affected.insert(g.0 as usize));
                 }
-                (affected, &b.changes[..])
+                (affected, &b.changes)
             });
             let wanted: Vec<u32> = last_plan.as_ref().map_or_else(|| (0..n as u32).collect(), |(a, _)| a.iter().map(|i| i as u32).collect());
-            let planned = signature::plan(self.m, self.opts.cpu.arch, &open, &all, calls, &wanted);
-            let mut changes: Vec<Option<&signature::Change>> = (0..n).map(|i| last_plan.as_ref().and_then(|(_, c)| c.get(i)?.as_ref())).collect();
+            let planned = signature::plan(self.m, self.opts.cpu.arch, &open, scan_of, calls, &wanted);
+            let mut changes: Vec<Option<&signature::Change>> = vec![None; n];
+            last_plan.iter().flat_map(|(_, c)| &c.0).for_each(|(i, c)| changes[*i as usize] = Some(c));
             wanted.iter().zip(&planned).for_each(|(i, c)| changes[*i as usize] = c.as_ref());
             if self.before.is_some() {
-                let old = |i: usize| before.and_then(|b| b.changes.get(i)?.as_ref());
-                self.resign((0..n).filter(|i| old(*i) != changes[*i]));
+                let differs = |i: &usize| before.and_then(|b| b.changes.of(*i)) != changes[*i];
+                let other: Vec<usize> = wanted.iter().map(|i| *i as usize).filter(differs).collect();
+                other.iter().for_each(|i| self.news.summary(*i));
+                self.resign(other.into_iter());
             }
             ran += 1;
             let none = changes.iter().all(|c| c.is_none());
             let given = if records { now.clone() } else { vec![] };
-            let known = if records { summaries.clone() } else { Summaries::default() };
             if none {
                 if records {
                     let (scans, scan_reads) = by_function(n, which, new);
-                    rounds.push(Round { given, known, open, scans, scan_reads, changes: planned, adjusted: Summaries::default(), reads: Reads::default(), made: vec![] });
+                    rounds.push(Round { given, open, scans, scan_reads, changes: Changes::new(planned.into_iter()), reads: Reads::default(), made: vec![] });
                 }
                 break;
             }
@@ -448,12 +478,15 @@ impl Stages<'_> {
                 if let Some(c) = c {
                     let old = std::mem::replace(&mut self.m.decls.raw[i].sig, c.sig().clone());
                     self.undo.sigs.push((FuncId(i as u32), old));
+                    summaries.change(FuncId(i as u32), |s| signature::adjust(s, c));
                 }
             }
-            summaries = summaries.map(|g, s| changes[g.0 as usize].map_or_else(|| s.clone(), |c| signature::adjust(s, c)));
             let before = before.filter(|b| !b.made.is_empty());
-            let changed = before.map(|b| differing(&b.adjusted, &summaries, n));
-            let same_change = |b: &Round, g: usize| b.changes.get(g).map(|c| c.as_ref()) == Some(changes[g]);
+            let mut other_change = BitSet::new(n);
+            if let Some(b) = before {
+                wanted.iter().map(|i| *i as usize).filter(|i| *i >= b.given.len() || b.changes.of(*i) != changes[*i]).for_each(|i| _ = other_change.insert(i));
+            }
+            let same_change = |g: usize| !other_change.contains(g);
             let mut made = vec![Version::NONE; n];
             let mut jobs = vec![];
             for i in 0..n {
@@ -463,7 +496,7 @@ impl Stages<'_> {
                 }
                 prepared[i] = true;
                 let as_before = |b: &&Round| {
-                    b.given.get(i) == Some(&now[i]) && b.made[i].is_some() && same_change(b, i) && calls.iter().all(|g| same_change(b, *g as usize)) && untouched(b.reads.of(i), changed.as_ref().unwrap()) && !self.calls_resigned(now[i])
+                    b.given.get(i) == Some(&now[i]) && b.made[i].is_some() && same_change(i) && calls.iter().all(|g| same_change(*g as usize)) && self.news.is_old(&b.reads, i) && !self.calls_resigned(now[i])
                 };
                 match before.filter(as_before) {
                     Some(b) => made[i] = b.made[i],
@@ -486,12 +519,14 @@ impl Stages<'_> {
             (0..n).filter(|i| made[*i].is_some()).for_each(|i| now[i] = made[i]);
             if records {
                 let (scans, scan_reads) = by_function(n, which, new);
-                rounds.push(Round { given, known, open, scans, scan_reads, changes: planned, adjusted: summaries.clone(), reads: Reads::new(reads.into_iter()), made });
+                rounds.push(Round { given, open, scans, scan_reads, changes: Changes::new(planned.into_iter()), reads: Reads::new(reads.into_iter()), made });
             }
         }
         let before = self.before;
         for b in before.iter().flat_map(|b| b.rounds.iter().skip(ran)) {
-            self.resign((0..n).filter(|i| b.changes.get(*i).is_some_and(|c| c.is_some())));
+            let changed = || b.changes.0.iter().map(|c| c.0 as usize).filter(|i| *i < n);
+            changed().for_each(|i| self.news.summary(i));
+            self.resign(changed());
         }
         (rounds, prepared, summaries)
     }
@@ -517,14 +552,13 @@ impl Stages<'_> {
     fn last(&mut self, now: Vec<Version>, prepared: Vec<bool>, summaries: Summaries) -> Last {
         let n = now.len();
         let before = self.before.map(|b| &b.last);
-        let changed = before.map(|b| differing(&b.known, &summaries, n));
         let mut made = vec![Version::NONE; n];
         let mut jobs = vec![];
         for i in 0..n {
             if !now[i].is_some() {
                 continue;
             }
-            match before.filter(|b| b.given.get(i) == Some(&now[i]) && b.prepared[i] == prepared[i] && untouched(b.reads.of(i), changed.as_ref().unwrap()) && !self.calls_resigned(now[i])) {
+            match before.filter(|b| b.given.get(i) == Some(&now[i]) && b.prepared[i] == prepared[i] && self.news.is_old(&b.reads, i) && !self.calls_resigned(now[i])) {
                 Some(b) => made[i] = b.made[i],
                 None => jobs.push((FuncId(i as u32), now[i])),
             }
@@ -533,7 +567,7 @@ impl Stages<'_> {
         let mut reads: Vec<Vec<Read>> = vec![vec![]; if self.records() { n } else { 0 }];
         let bodies = self.each(&jobs, bodies, &summaries, &mut reads, |cx, id, f| complete(cx, id, f, prepared[id.0 as usize]));
         self.put(&jobs, bodies, before.map(|b| &b.made[..]), &mut made);
-        Last { given: now, prepared, known: summaries, reads: Reads::new(reads.into_iter()), made }
+        Last { given: now, prepared, reads: Reads::new(reads.into_iter()), made }
     }
 }
 
@@ -543,7 +577,7 @@ pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing, keep: bool) -> Opti
     let given = versions.add_all(std::mem::take(&mut m.bodies.raw));
     m.bodies.raw = (0..n).map(|_| None).collect();
     let mut undo = Undo::default();
-    let mut stages = Stages { m, opts, spent: Mutex::new(std::mem::take(timing)), versions: &mut versions, undo: &mut undo, order: None, before: None, reference: None, rehomed: false, resigned: None };
+    let mut stages = Stages { m, opts, spent: Mutex::new(std::mem::take(timing)), versions: &mut versions, undo: &mut undo, order: None, before: None, reference: None, rehomed: false, resigned: None, news: News::default() };
     let records = stages.run(given);
     *timing = stages.spent.into_inner().unwrap();
     for (body, v) in m.bodies.iter_mut().zip(&records.finished.kept) {
@@ -590,7 +624,7 @@ impl Kept {
         for (f, v) in ids.iter().zip(self.versions.add_all(bodies)) {
             now[f.0 as usize] = v;
         }
-        let mut stages = Stages { m, opts, spent: Mutex::default(), versions: &mut self.versions, undo: &mut self.undo, order: Some(order), before: Some(&self.records), reference: None, rehomed: false, resigned: None };
+        let mut stages = Stages { m, opts, spent: Mutex::default(), versions: &mut self.versions, undo: &mut self.undo, order: Some(order), before: Some(&self.records), reference: None, rehomed: false, resigned: None, news: News::default() };
         let finished = stages.run(now).finished.kept;
         let graph = stages.graph(3, &finished);
         let resigned = stages.resigned.unwrap_or_else(|| BitSet::new(finished.len()));

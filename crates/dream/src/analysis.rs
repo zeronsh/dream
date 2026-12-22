@@ -9,6 +9,7 @@ use dream_sema::choices::Choices;
 use dream_sema::uses::{Meaning, Uses};
 use dream_thir::{DefId, Program};
 use std::mem::ManuallyDrop;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -38,11 +39,12 @@ fn is_program(text: &str) -> bool {
     text.lines().any(|l| l.strip_prefix("pub ").unwrap_or(l).starts_with("fn main("))
 }
 
-pub fn program_around(file: &Path, text: &str) -> Option<PathBuf> {
-    if file.ends_with(MAIN) || is_program(text) {
+pub fn program_around<T: Deref<Target = str>>(file: &Path, text: impl FnOnce() -> T) -> Option<PathBuf> {
+    if file.ends_with(MAIN) {
         return None;
     }
-    file.parent()?.ancestors().map(|d| d.join(MAIN)).find(|m| m.is_file())
+    let main = file.parent()?.ancestors().map(|d| d.join(MAIN)).find(|m| m.is_file())?;
+    (!is_program(&text())).then_some(main)
 }
 
 pub fn module_name(modules_root: &Path, file: &Path) -> String {
@@ -60,8 +62,8 @@ impl Origin {
         let mut files: Vec<PathBuf> = files.iter().map(|f| crate::modules::proven_by(f).unwrap_or_else(|| f.clone())).collect();
         files.dedup();
         let first_file = files.first().ok_or("nothing to look at")?.clone();
-        let text = texts.get(&first_file).cloned().or_else(|| std::fs::read_to_string(&first_file).ok().map(Into::into)).unwrap_or_default();
-        let main = program_around(&first_file, &text);
+        let text = || texts.get(&first_file).cloned().or_else(|| std::fs::read_to_string(&first_file).ok().map(Into::into)).unwrap_or_default();
+        let main = program_around(&first_file, text);
         let root = main.clone().unwrap_or(first_file);
         let project = Project::around(root.parent().unwrap_or(Path::new("")), &root)?;
         let files = root_files(&files, main, &project);

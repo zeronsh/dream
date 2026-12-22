@@ -498,7 +498,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         return Ok(None);
     }
     let mut old = SourceMap { files: state.loaded.sources.files.clone(), ..SourceMap::default() };
-    state.checked.program().rank_types(state.checked.program().changeable.first);
+    dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
     let Some((Remade { mut changed, reads_names: headers, is_reshaped }, Taken { edits, numbers, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, .. } = state;

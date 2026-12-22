@@ -679,5 +679,5 @@ fn shown(d: &Document) -> Json {
 }
 
 fn program_of(path: &Path, text: &str) -> PathBuf {
-    program_around(path, text).unwrap_or_else(|| path.to_owned())
+    program_around(path, || text).unwrap_or_else(|| path.to_owned())
 }

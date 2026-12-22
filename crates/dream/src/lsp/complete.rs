@@ -228,7 +228,7 @@ fn plain(names: impl Iterator<Item = impl Into<Json>>, kind: u32) -> Json {
 fn modules_beside(path: &Path, before: &str) -> Vec<String> {
     let tokens = dream_parse::lexer::lex(before, 0).tokens;
     let from = tokens.iter().rposition(|t| t.kind == KwUse).map_or(tokens.len(), |i| i + 1);
-    let mut directory = program_around(path, before).as_deref().unwrap_or(path).parent().unwrap_or(Path::new("")).to_owned();
+    let mut directory = program_around(path, || before).as_deref().unwrap_or(path).parent().unwrap_or(Path::new("")).to_owned();
     directory.extend(tokens[from..].iter().filter(|t| t.kind == Ident).map(|t| t.sym().as_str()));
     let modules = std::fs::read_dir(directory).into_iter().flatten().flatten().filter_map(|e| {
         let file = e.path();

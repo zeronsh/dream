@@ -61,6 +61,7 @@ pub struct State {
     pub took: Duration,
     pub edited: Edited,
     pub is_broken: bool,
+    pub ranks: Vec<u128>,
     pub roots: Vec<(PathBuf, String)>,
     pub given: Vec<PathBuf>,
     pub read: Option<Read>,
@@ -119,9 +120,23 @@ impl Generated {
         lowered.gather();
         module.decls.raw = with_room(module.decls.iter().cloned());
         module.globals.raw = with_room(module.globals.iter().cloned());
-        *code = with_room(code.iter().cloned());
+        *code = gathered(code);
         pieces.gather();
     }
+}
+
+fn gathered(code: &[Option<Code>]) -> Vec<Option<Code>> {
+    let mut all = with_room(code.iter().map(|c| c.as_ref().map(|c| Code { bytes: c.bytes.clone(), ..Code::default() })));
+    let mut each = |put: fn(&mut Code, &Code)| all.iter_mut().zip(code).filter_map(|(to, c)| Some((to.as_mut()?, c.as_ref()?))).for_each(|(to, c)| put(to, c));
+    each(|to, c| to.rodata = c.rodata.clone());
+    each(|to, c| (to.relocs, to.rodata_relocs) = (c.relocs.clone(), c.rodata_relocs.clone()));
+    each(|to, c| {
+        let Code { bytes, rodata, relocs, rodata_relocs, .. } = std::mem::take(to);
+        let Code { rodata_align, align_log2, frame_size, prologue, unwind, has_indirect_calls, clobbers, .. } = *c;
+        let (traps, lines, unframed, callees, slots) = (c.traps.clone(), c.lines.clone(), c.unframed.clone(), c.callees.clone(), c.slots.clone());
+        *to = Code { bytes, rodata, relocs, rodata_relocs, rodata_align, align_log2, frame_size, prologue, unwind, has_indirect_calls, clobbers, traps, lines, unframed, callees, slots };
+    });
+    all
 }
 
 pub struct Made {
@@ -145,7 +160,7 @@ impl State {
         loaded.sources.package.forget_contents();
         let took = now().saturating_sub(began);
         let is_broken = matches!(lowered, Lowered::Nothing);
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, roots, given, read }
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, ranks: vec![], roots, given, read }
     }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();
@@ -157,6 +172,7 @@ impl State {
         }).collect();
         checked.index_mentions(&loaded.asts, self.first_file);
         self.unfinished = crate::damage::unfinished(checked.program(), checked.program().changeable.first.0 as usize);
+        self.ranks = checked.program().ranks_of_types(checked.program().changeable.first);
         self.borrows.settle();
         self.proofs.settle(checked.program());
         match &mut self.lowered {

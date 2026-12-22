@@ -54,9 +54,8 @@ impl Project {
         Ok(if project.std.is_some() { project } else { project.in_its_program() })
     }
     fn in_its_program(self) -> Project {
-        let text = std::fs::read_to_string(&self.file).unwrap_or_default();
         let around = |file: &Path| {
-            let modules_root = program_around(file, &text)?.parent()?.to_owned();
+            let modules_root = program_around(file, || std::fs::read_to_string(&self.file).unwrap_or_default())?.parent()?.to_owned();
             let module = module_name(&modules_root, file);
             Some((modules_root, module))
         };

@@ -64,12 +64,10 @@ impl Summaries {
         static UNKNOWN: Summary = Summary::UNKNOWN;
         self.0[g.0 as usize].get().unwrap_or(&UNKNOWN)
     }
-    pub fn map(&self, f: impl Fn(FuncId, &Summary) -> Summary) -> Summaries {
-        Summaries(self.0.iter().enumerate().map(|(i, s)| s.get().map_or_else(OnceLock::new, |s| OnceLock::from(f(FuncId(i as u32), s)))).collect())
-    }
-    pub fn is_same(&self, o: &Summaries, g: FuncId) -> bool {
-        let of = |s: &Summaries| s.0.get(g.0 as usize).and_then(OnceLock::get).cloned();
-        of(self) == of(o)
+    pub fn change(&mut self, g: FuncId, f: impl FnOnce(&Summary) -> Summary) {
+        if let Some(s) = self.0[g.0 as usize].get_mut() {
+            *s = f(s);
+        }
     }
     pub fn set(&self, g: FuncId, s: Summary) {
         let _ = self.0[g.0 as usize].set(s);
