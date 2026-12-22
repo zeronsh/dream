@@ -43,7 +43,7 @@ fn is_clause(k: TokenKind) -> bool {
     matches!(k, KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | KwInvariant | KwDecreases)
 }
 fn awaits_more(k: TokenKind) -> bool {
-    matches!(k, Eq | Arrow | FatArrow | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq | ShlEq | ShrEq | PlusWEq | MinusWEq | StarWEq | Pipe | Minus | Dot | KwIs | KwAs | KwImplies)
+    matches!(k, Eq | Arrow | FatArrow | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq | ShlEq | ShrEq | PlusWEq | MinusWEq | StarWEq | PlusSEq | MinusSEq | Pipe | Minus | Dot | KwIs | KwAs | KwImplies)
         || dream_parse::continues_line(k) && !matches!(k, Question | Comma | KwElse | KwCatch)
 }
 fn columns(indentation: &str) -> usize {

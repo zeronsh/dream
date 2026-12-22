@@ -92,7 +92,7 @@ impl<'a> Checker<'a> {
                 self.scrutinee(scrut, mode, |c, pl, owned| out = c.arms(arms, pl, owned));
                 out
             }
-            ExprKind::Loop { id, body } => self.run_loop(id, |c, _| {
+            ExprKind::Loop { id, body, .. } => self.run_loop(id, |c, _| {
                 c.expr(body);
                 None
             }),
@@ -781,7 +781,7 @@ impl<'a> Checker<'a> {
                 _ => return true,
             };
             let Some(l) = b.locals.raw.get(root as usize) else { return true };
-            wanted.iter().any(|w| *w != Ty::ERROR && contains(p, content_of(l.ty), *w))
+            wanted.iter().any(|w| *w != Ty::ERROR && contains(p, if matches!(l.ty.kind(), TyKind::Slice(_)) { l.ty } else { content_of(l.ty) }, *w))
         })
     }
     pub fn is_running(&self, pl: &Place) -> bool {

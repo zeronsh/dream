@@ -268,7 +268,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let adopts = self.adopts(scrut, mode);
                 self.match_arms(p, sl, arms, l, d, mode, adopts)
             }
-            ExprKind::Loop { id, body: inner } => {
+            ExprKind::Loop { id, body: inner, .. } => {
                 let d = self.error_dst(l, dst);
                 let brk = self.b.join(Self::merge_args(l));
                 self.b.loop_begin();

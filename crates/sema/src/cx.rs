@@ -70,10 +70,10 @@ macro_rules! lang_items {
 lang_items! {
     option = "Option", result = "Result", vec = "Vec", string = "String", iter = "Iter", release = "Release",
     range = "Range", range_inclusive = "RangeInclusive", range_from = "RangeFrom", range_to = "RangeTo",
-    eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", from = "From", index = "Index", int = "Int",
+    eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", clone = "Clone", from = "From", index = "Index", int = "Int",
     add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg", not = "Not",
     bit_and = "BitAnd", bit_or = "BitOr", bit_xor = "BitXor", shl = "Shl", shr = "Shr",
-    code = "Code", alloc = "Alloc", clone = "Clone",
+    code = "Code", alloc = "Alloc",
 }
 
 pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;

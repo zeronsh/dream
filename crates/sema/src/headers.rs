@@ -589,9 +589,13 @@ impl Cx<'_> {
                 g[i + 1..].iter().for_each(|y| report(*x, *y));
             }
         }
-        for b in &blanket {
+        for b in blanket.iter().filter(|b| !self.clones_copies(**b)) {
             groups.values().flatten().for_each(|x| report(*b, *x));
         }
+    }
+    fn clones_copies(&self, d: DefId) -> bool {
+        let i = &self.p.impls[&d];
+        matches!(i.of, ImplOf::Trait(t) if t.def == self.lang.clone) && i.generics.bounds.iter().any(|b| b.trait_.def == self.lang.copy)
     }
     fn overlaps(&self, x: DefId, y: DefId) -> bool {
         let (a, b) = (&self.p.impls[&x], &self.p.impls[&y]);

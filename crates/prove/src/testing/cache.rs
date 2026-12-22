@@ -56,6 +56,19 @@ fn only_changed_functions_are_proven_again() {
 }
 
 #[test]
+fn clauses_of_an_endless_loop_belong_to_its_proof() {
+    let text = |bound: &str| format!("fn main() {{\n    var i = 0u32\n    loop\n        invariant i <= {bound}\n        decreases 9 - i\n    {{\n        if i == 9 {{ break }}\n        i += 1\n    }}\n}}\n");
+    let cache = Memory::default();
+    let mut proven = |bound: &str| {
+        proven(&cache, &text(bound)).unwrap();
+        cache.counts()
+    };
+    let (_, all) = proven("9");
+    assert_eq!(proven("9"), (all, all));
+    assert_eq!(proven("3 + 6 * 1"), (all - 1, all + 1));
+}
+
+#[test]
 fn cached_proofs_agree_with_fresh_ones_after_edits() {
     const EDITS: [(&str, &str); 12] =
         [(" <= ", " < "), (" < ", " <= "), (" + 1", " + 2"), (" - 1", ""), (" == ", " != "), (" && ", " || "), ("requires ", "ensures "), (" 0", " 1"), ("u32", "u8"), (" > ", " >= "), ("+", "-"), ("mut ", "")];

@@ -87,3 +87,68 @@ fn e0502_filled_in_arena() -> usize needs Alloc {
     }
     s.numbers.len
 }
+fn clones_pushed_twice<T: Clone>(x: T, y: T) -> Vec<T> needs Alloc {
+    var all: Vec<T> = []
+    for _ in 0..3 { all.push(x.clone()) }
+    all.push(y.clone())
+    all
+}
+fn clones_in_pairs<T: Clone>(mut all: Vec<(T, u32)>, x: T) needs Alloc {
+    all.push((x.clone(), 1))
+    all.push((x.clone(), 2))
+}
+fn e0504_clones_may_be_allocated(line: str) -> str needs Alloc {
+    provide Alloc = Arena(1.kib)
+    let parts = clones_pushed_twice(line[1..], line)
+    parts[0]
+}
+fn e0504_clones_of_local(line: str) -> Vec<str> needs Alloc {
+    let own = line.to_string()
+    clones_pushed_twice(own.as_str(), own.as_str())
+}
+fn e0504_clones_leave_arena(line: String) -> Vec<String> needs Alloc {
+    provide Alloc = Arena(1.kib)
+    clones_pushed_twice(line, line)
+}
+fn copies_collected(points: [(u32, u32)]) -> Vec<(u32, u32)> needs Alloc {
+    points.iter().collect()
+}
+fn copies_collected_in_pairs(points: [(u32, u32)]) -> Vec<(u32, (u32, u32))> needs Alloc {
+    points.iter().map(|p| (p.0, p)).collect()
+}
+struct Bundle<T> { items: Vec<T>, spare: T? }
+impl<T: Clone> Bundle<T> {
+    fn rotates(mut self) -> T? needs Alloc {
+        let last = self.items.pop()?
+        self.items.push(last.clone())
+        self.items.push(last.clone())
+        self.spare = Some(last.clone())
+        self.items.pop()
+    }
+}
+fn e0502_bundle_of_arena(mut out: Vec<usize>) needs Alloc {
+    var b = Bundle<Vec<u32>> { items: [], spare: None }
+    {
+        provide Alloc = Arena(1.kib)
+        b.items.push([1, 2])
+        b.rotates()
+    }
+    if b.items.pop() is Some(v) { out.push(v.len) }
+}
+struct Spot { x: u32, y: u32 }
+struct Map2 { spots: Vec<Spot>, rows: Vec<(u32, Spot)> }
+fn spots_collected(spots: [Spot]) -> Vec<Spot> needs Alloc {
+    spots.iter().map(|s| s).filter(|s| s.x > 1).collect()
+}
+fn spots_in_a_struct(spots: [Spot]) -> Map2 needs Alloc {
+    let rows = spots.iter().map(|s| { (s.x, s) }).collect()
+    Map2 { spots: rows.iter().map(|r| r.1).collect(), rows: move rows }
+}
+fn e0504_views_of_spots() -> Vec<str> needs Alloc {
+    let names: Vec<String> = ["a".to_string()]
+    names.iter().map(|n| n.as_str()).collect()
+}
+fn e0504_owners_leave_arena(names: [String]) -> Vec<String> needs Alloc {
+    provide Alloc = Arena(1.kib)
+    names.iter().map(|n| n.clone()).collect()
+}

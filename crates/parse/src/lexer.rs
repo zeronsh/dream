@@ -704,6 +704,7 @@ fn operator(c: u8, d: u8, e: u8) -> (TokenKind, usize) {
             b'+' => match (d, e) {
                 (b'%', b'=') => (PlusWEq, 3),
                 (b'%', _) => (PlusW, 2),
+                (b'|', b'=') => (PlusSEq, 3),
                 (b'|', e) if e != b'|' => (PlusS, 2),
                 (b'=', _) => (PlusEq, 2),
                 _ => (Plus, 1),
@@ -712,6 +713,7 @@ fn operator(c: u8, d: u8, e: u8) -> (TokenKind, usize) {
                 (b'>', _) => (Arrow, 2),
                 (b'%', b'=') => (MinusWEq, 3),
                 (b'%', _) => (MinusW, 2),
+                (b'|', b'=') => (MinusSEq, 3),
                 (b'|', e) if e != b'|' => (MinusS, 2),
                 (b'=', _) => (MinusEq, 2),
                 _ => (Minus, 1),

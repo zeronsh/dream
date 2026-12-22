@@ -287,7 +287,7 @@ pub enum ExprKind {
     Block { stmts: List<Stmt>, tail: ExprId },
     If { cond: ExprId, then: ExprId, els: ExprId },
     Match { scrut: ExprId, mode: Mode, arms: List<Arm> },
-    Loop { label: Ident, body: ExprId },
+    Loop { label: Ident, specs: List<LoopSpec>, body: ExprId },
     While { label: Ident, cond: ExprId, specs: List<LoopSpec>, body: ExprId },
     For { label: Ident, pat: PatId, iter: ExprId, mode: Mode, specs: List<LoopSpec>, body: ExprId },
     Break { label: Ident, value: ExprId },

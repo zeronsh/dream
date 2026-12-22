@@ -615,7 +615,11 @@ impl Digest<'_, '_> {
                 self.ids(&[33, scrut.0, mode as u32]);
                 self.arms(b, arms);
             }
-            ExprKind::Loop { id, body } => self.ids(&[34, id.0, body.0]),
+            ExprKind::Loop { id, invariants, decreases, body } => {
+                self.ids(&[34, id.0, body.0]);
+                self.list(b, invariants);
+                self.list(b, decreases);
+            }
             ExprKind::While { id, cond, invariants, decreases, body } => {
                 self.ids(&[35, id.0, cond.0, body.0]);
                 self.list(b, invariants);

@@ -87,6 +87,8 @@ fn assign(k: TokenKind) -> Option<Option<BinOp>> {
         ShrEq => B::Shr,
         PlusWEq => B::WAdd,
         MinusWEq => B::WSub,
+        PlusSEq => B::SAdd,
+        MinusSEq => B::SSub,
         StarWEq => B::WMul,
         _ => return None,
     }))
@@ -112,7 +114,7 @@ impl Parser<'_> {
     fn expr_no_else(&mut self) -> R<ExprId> {
         let s = self.span();
         let lhs = self.prec(0)?;
-        if self.peek() < Eq || self.peek() > StarWEq || self.line_break() {
+        if self.peek() < Eq || self.peek() > MinusSEq || self.line_break() {
             return Ok(lhs);
         }
         let Some(op) = assign(self.peek()) else { return Ok(lhs) };
@@ -720,7 +722,10 @@ impl Parser<'_> {
             return self.unexpected("`for`, `while` or `loop` after the label");
         }
         Ok(match self.bump().kind {
-            KwLoop => ExprKind::Loop { label, body: self.block()? },
+            KwLoop => {
+                let specs = self.loop_specs()?;
+                ExprKind::Loop { label, specs, body: self.block()? }
+            }
             KwWhile => {
                 let cond = self.in_head(|p| p.expr())?;
                 let specs = self.loop_specs()?;

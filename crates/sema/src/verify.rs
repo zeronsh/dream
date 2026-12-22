@@ -420,7 +420,11 @@ impl Verifier<'_> {
                 self.expr(scrut);
                 self.arms(arms, ty(scrut), t);
             }
-            ExprKind::Loop { body, .. } => self.expr(body),
+            ExprKind::Loop { invariants, decreases, body, .. } => {
+                self.list(invariants);
+                self.list(decreases);
+                self.expr(body);
+            }
             ExprKind::While { cond, invariants, decreases, body, .. } => {
                 self.expr(cond);
                 self.list(invariants);

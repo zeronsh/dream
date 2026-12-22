@@ -1,0 +1,43 @@
+fn collatz(start: u64, mut seen: [u64]) -> usize
+    ensures result <= seen.len
+{
+    var x = start
+    var filled = 0
+    loop
+        invariant filled <= seen.len
+    {
+        if filled == seen.len { break filled }
+        seen[filled] = x
+        filled += 1
+        if x == 1 { break filled }
+        x = if x % 2 == 0 { x / 2 } else { 3 * x + 1 }
+    }
+}
+
+fn count_down(from: u32) -> u32 {
+    var left = from
+    var rounds = 0u32
+    loop
+        invariant left <= from
+        decreases left
+    {
+        left -|= 3
+        rounds +|= 1
+        if left == 0 { return rounds }
+    }
+}
+
+fn main()
+    needs Out
+{
+    var seen = [0u64; 20]
+    let n = collatz(6, mut seen)
+    Out.println("{seen[..n]:?}")
+    Out.println("{collatz(27, mut seen)} {count_down(10)} {count_down(0)}")
+    var level = 250u8
+    level +|= 10
+    Out.print("{level} ")
+    level -|= 251
+    level -|= 9
+    Out.println("{level}")
+}

@@ -29,7 +29,6 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
         | ExprKind::Old(a)
         | ExprKind::Fail { value: a, .. }
         | ExprKind::Break { value: a, .. }
-        | ExprKind::Loop { body: a, .. }
         | ExprKind::Propagate { call: a, .. }
         | ExprKind::PropagateResult { value: a, .. } => opt(a),
         ExprKind::Is(a, p) => {
@@ -99,6 +98,10 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
                 opt(a.guard);
                 opt(a.body)
             }
+        }
+        ExprKind::Loop { invariants, decreases, body, .. } => {
+            b.expr_lists[invariants].iter().chain(&b.expr_lists[decreases]).for_each(|x| opt(*x));
+            opt(body)
         }
         ExprKind::While { cond, invariants, decreases, body, .. } => {
             opt(cond);

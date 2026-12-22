@@ -518,7 +518,10 @@ impl Dump<'_> {
                 self.expr(value);
                 self.arms(arms);
             }
-            ExprKind::Loop { body, .. } => self.expr(body),
+            ExprKind::Loop { specs, body, .. } => {
+                self.specs(specs);
+                self.expr(body);
+            }
             ExprKind::While { cond, specs, body, .. } => {
                 self.expr(cond);
                 self.specs(specs);

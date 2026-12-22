@@ -1,0 +1,6 @@
+fn zeros(n: usize) -> usize {
+    let xs = [0u8; n + 1]
+    xs.len
+}
+
+fn main() {}

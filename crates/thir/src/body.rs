@@ -175,7 +175,7 @@ pub enum ExprKind {
     Block { stmts: List<Stmt>, tail: ExprId },
     If { cond: ExprId, then: ExprId, els: ExprId },
     Match { scrut: ExprId, mode: Mode, arms: List<Arm> },
-    Loop { id: LoopId, body: ExprId },
+    Loop { id: LoopId, invariants: List<ExprId>, decreases: List<ExprId>, body: ExprId },
     While { id: LoopId, cond: ExprId, invariants: List<ExprId>, decreases: List<ExprId>, body: ExprId },
     For { id: LoopId, pat: PatId, iter: ExprId, source: IterSource, mode: Mode, invariants: List<ExprId>, body: ExprId },
     Break { id: LoopId, value: ExprId },

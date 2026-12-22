@@ -47,6 +47,8 @@ pub fn primitive(s: Symbol) -> Option<Ty> {
 }
 const ALIAS_DEPTH: u32 = 64;
 
+const RUN_TIME_LENGTH: &str = "a length known only at run time needs a `Vec`: `let xs: Vec<u8> = [0; n]`";
+
 impl Cx<'_> {
     pub fn lower_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink) -> Ty {
         let r = self.ty_at(a, env, t, s, 0);
@@ -529,7 +531,7 @@ impl Cx<'_> {
     }
     fn const_path_int(&self, a: &Ast, env: TyEnv, p: ast::Path, want: Ty, depth: u32) -> Result<i128, Diag> {
         let segs = &a.segs[p.segs];
-        let bad = || Diag::error("E0221", p.span, format!("`{}` is not a constant integer", a.path_string(p)));
+        let bad = || Diag::error("E0221", p.span, format!("`{}` is not a constant integer", a.path_string(p))).note(RUN_TIME_LENGTH);
         let mut sink = vec![];
         let d = if segs.len() == 1 { self.lookup(env.scope, segs[0].name.sym, VAL).val } else { self.module_path(env.scope, segs, &mut sink).map_or(DefId::NONE, |n| n.0.val) };
         if d.is_none() || self.p.defs[d].kind != DefKind::Const {

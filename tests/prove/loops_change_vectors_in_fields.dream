@@ -1,0 +1,25 @@
+struct Rows {
+    starts: Vec<u32>
+    indices: Vec<u32>
+    values: Vec<f64>
+}
+
+fn gather(entries: [(u32, f64)], rows: usize) -> Rows
+    needs Alloc
+{
+    var m = Rows { starts: [0; rows + 1], indices: [], values: [] }
+    var last: Option<u32> = None
+    for (column, v) in entries {
+        if last == Some(column) && !m.values.is_empty {
+            let end = m.values.len - 1
+            m.values[end] += v
+        } else {
+            m.indices.push(column)
+            m.values.push(v)
+            last = Some(column)
+        }
+    }
+    m
+}
+
+fn main() {}

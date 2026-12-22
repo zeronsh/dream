@@ -31,7 +31,7 @@ pub fn code_exprs(b: &Body) -> Vec<ExprId> {
         }
         crate::visit::children(b, e, &mut |c| stack.push(c));
         let spec: Vec<ExprId> = match b.exprs[e].kind {
-            ExprKind::While { invariants, decreases, .. } => b.expr_lists[invariants].iter().chain(&b.expr_lists[decreases]).copied().collect(),
+            ExprKind::Loop { invariants, decreases, .. } | ExprKind::While { invariants, decreases, .. } => b.expr_lists[invariants].iter().chain(&b.expr_lists[decreases]).copied().collect(),
             ExprKind::For { invariants, .. } => b.expr_lists[invariants].to_vec(),
             ExprKind::Block { stmts, .. } => b.stmts[stmts]
                 .iter()

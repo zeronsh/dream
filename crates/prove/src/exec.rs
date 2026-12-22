@@ -1513,11 +1513,10 @@ impl<'a, 'p> Exec<'a, 'p> {
         };
         let changed = changes.of(e);
         self.changes = Some(changes);
-        let mut spec = (LoopId(0), ExprId::NONE, vec![], vec![]);
+        let spec;
         let mut iter = None;
         match b.exprs[e].kind {
-            ExprKind::Loop { id, body } => (spec.0, spec.1) = (id, body),
-            ExprKind::While { id, invariants, decreases, body, .. } => spec = (id, body, b.expr_lists[invariants].to_vec(), b.expr_lists[decreases].to_vec()),
+            ExprKind::Loop { id, invariants, decreases, body } | ExprKind::While { id, invariants, decreases, body, .. } => spec = (id, body, b.expr_lists[invariants].to_vec(), b.expr_lists[decreases].to_vec()),
             ExprKind::For { id, pat, iter: it, source, mode, invariants, body } => {
                 spec = (id, body, b.expr_lists[invariants].to_vec(), vec![]);
                 let place = if mode == Mode::Mut || matches!(source, IterSource::Next { .. } | IterSource::Generator) { self.place(it) } else { None };
@@ -1610,8 +1609,12 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.flush();
         let mut leaves = vec![];
-        for ((_, _, t), h) in cells.iter().zip(&heads) {
-            self.leaves(*h, *t, 0, &mut leaves);
+        for ((_, c, t), h) in cells.iter().zip(&heads) {
+            let t = match *c {
+                Change::Field(i) => self.o.field_ty(*t, 0, i),
+                _ => *t,
+            };
+            self.leaves(*h, t, 0, &mut leaves);
         }
         leaves.truncate(8 - index_term.is_some() as usize);
         leaves.extend(index_term);

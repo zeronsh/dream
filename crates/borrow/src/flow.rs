@@ -58,6 +58,7 @@ struct Shape {
     top: u64,
     deep: u64,
     owned: u64,
+    viewed: bool,
     lends: bool,
     wraps: bool,
 }
@@ -67,6 +68,7 @@ impl Shape {
         self.top |= o.top;
         self.deep |= o.deep;
         self.owned |= o.owned;
+        self.viewed |= o.viewed;
         self.lends |= o.lends;
         self.wraps |= o.wraps;
     }
@@ -144,7 +146,7 @@ impl Builder<'_> {
             TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) => {
                 let inner = self.shape(cx, x);
                 let kept = if inner.explicit != 0 { 1 << DEEP } else { 0 };
-                s = Shape { explicit: kept | 1 << TOP, top: 0, deep: inner.generics(), owned: 0, lends: false, wraps: inner.wraps };
+                s = Shape { explicit: kept | 1 << TOP, top: 0, deep: inner.generics(), owned: 0, viewed: true, lends: false, wraps: inner.wraps };
             }
             TyKind::Ptr(x) => {
                 s = self.shape(cx, x).behind();
@@ -189,10 +191,11 @@ impl Builder<'_> {
                 s = self.shape(cx, of);
                 s.add(self.shape_of_all(cx, args));
                 let any = s.generics();
-                (s.top, s.deep, s.owned, s.lends) = (any, any, any, true);
+                (s.top, s.deep, s.owned, s.viewed, s.lends) = (any, any, any, true, true);
             }
             TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) => {
                 s.explicit = 0b111;
+                s.viewed = true;
                 s.lends = true;
             }
             _ => {}
@@ -434,7 +437,13 @@ impl Builder<'_> {
                     let own = source(i, DEEP);
                     [s[OWNED] | own, 0, (s[TOP] | s[DEEP] | own) & !source(i, TOP)]
                 }
-                (Mode::Mut, _) => sink(&shapes[i], Some(i), [0; 3]),
+                (Mode::Mut, _) => {
+                    let mut s = sink(&shapes[i], Some(i), [0; 3]);
+                    if !shapes[i].viewed {
+                        s[OWNED] &= !source(i, DEEP);
+                    }
+                    s
+                }
                 _ => [0; 3],
             });
         }
@@ -446,7 +455,7 @@ impl Builder<'_> {
             params[0] = [given & REGIONS, given, given];
         }
         let item_ty = match sig.ret.kind() {
-            TyKind::Opaque(f, args) => sig.item.or_else(|| Some(self.p.opaque.get(&f)?.item.subst(args))),
+            TyKind::Opaque(f, args) => sig.item.or_else(|| Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))),
             _ => sig.item,
         };
         let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret) } else { [0; 3] });
@@ -629,8 +638,9 @@ impl Viewed {
             self.open = [vec![Ty::ERROR], vec![Ty::ERROR]];
         }
         let content = match t.kind() {
-            TyKind::Str => Ty::U8,
-            TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) => x,
+            TyKind::Str => Ty::slice(Ty::U8),
+            TyKind::Slice(_) => t,
+            TyKind::View(x) | TyKind::MutRef(x) => x,
             TyKind::Ptr(x) if inside => return self.walk(p, x, true, true),
             _ if is_open(t) || self.seen.len() > MOST_TYPES => Ty::ERROR,
             _ => return parts(p, t, &mut |x| self.walk(p, x, behind, true)),
@@ -640,20 +650,26 @@ impl Viewed {
             out.push(content);
         }
         if content != Ty::ERROR {
-            self.walk(p, content, true, true);
+            self.walk(p, element(content), true, true);
         }
     }
 }
+fn element(memory: Ty) -> Ty {
+    if let TyKind::Slice(x) = memory.kind() { x } else { memory }
+}
 pub fn contains(p: &Program, memory: Ty, wanted: Ty) -> bool {
-    if is_open(wanted) {
+    let several = matches!(wanted.kind(), TyKind::Slice(_));
+    let (start, item) = (element(memory), element(wanted));
+    if is_open(item) || several && memory == wanted {
         return true;
     }
-    let mut work = vec![memory];
+    let mut work = vec![start];
     let mut next = 0;
     while next < work.len() {
         let t = work[next];
         let inner = matches!(t.kind(), TyKind::Ptr(_)) && next > 0;
-        if t == wanted || !inner && is_open(t) || work.len() > MOST_TYPES {
+        let found = if several { matches!(t.kind(), TyKind::Array(x, _) | TyKind::Ptr(x) | TyKind::Simd(x, _) if x == item) } else { t == item };
+        if found || !inner && is_open(t) || work.len() > MOST_TYPES {
             return true;
         }
         let mut add = |x: Ty| {

@@ -45,7 +45,7 @@ impl TokenRange {
 pub enum TokenKind {
     KwAs, KwAssert, KwAssume, KwBreak, KwCatch, KwComptime, KwConst, KwContinue, KwDefer, KwElse, KwEnsures, KwEnum, KwFail, KwFails, KwFalse, KwFn, KwFor, KwGhost, KwIf, KwImpl, KwImplies, KwIn, KwInvariant, KwIs, KwLet, KwLoop, KwMatch, KwMove, KwMut, KwNeeds, KwProvide, KwPub, KwQuote, KwRequires, KwReturn, KwService, KwStruct, KwTrait, KwTrue, KwTry, KwType, KwUse, KwVar, KwWhere, KwWhile, KwYield, KwForall, KwExists, KwDecreases, KwMacro,
     Ident, Int, Float, Str, StrHead, StrMid, StrTail, FmtSpec, ByteStr, Char, Byte, Label,
-    LParen, RParen, LBracket, RBracket, LBrace, RBrace, Comma, Semi, Colon, Dot, DotDot, DotDotEq, Question, Arrow, FatArrow, At, Dollar, Hash, Tilde, Bang, Eq, EqEq, Ne, Lt, Le, Gt, Ge, Shl, Shr, ShlW, ShrW, Plus, Minus, Star, Slash, Percent, PlusW, MinusW, StarW, PlusS, MinusS, Amp, Pipe, Caret, AmpAmp, PipePipe, PlusEq, MinusEq, StarEq, SlashEq, PercentEq, AmpEq, PipeEq, CaretEq, ShlEq, ShrEq, PlusWEq, MinusWEq, StarWEq,
+    LParen, RParen, LBracket, RBracket, LBrace, RBrace, Comma, Semi, Colon, Dot, DotDot, DotDotEq, Question, Arrow, FatArrow, At, Dollar, Hash, Tilde, Bang, Eq, EqEq, Ne, Lt, Le, Gt, Ge, Shl, Shr, ShlW, ShrW, Plus, Minus, Star, Slash, Percent, PlusW, MinusW, StarW, PlusS, MinusS, Amp, Pipe, Caret, AmpAmp, PipePipe, PlusEq, MinusEq, StarEq, SlashEq, PercentEq, AmpEq, PipeEq, CaretEq, ShlEq, ShrEq, PlusWEq, MinusWEq, StarWEq, PlusSEq, MinusSEq,
     GroupOpen, GroupClose, Unknown, Eof,
 }
 pub const KEYWORD_COUNT: u32 = 50;
@@ -194,6 +194,8 @@ impl TokenKind {
             ShrEq => ">>=",
             PlusWEq => "+%=",
             MinusWEq => "-%=",
+            PlusSEq => "+|=",
+            MinusSEq => "-|=",
             StarWEq => "*%=",
             Ident => "identifier",
             Int => "integer",

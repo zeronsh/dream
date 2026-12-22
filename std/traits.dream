@@ -165,6 +165,8 @@ pub trait Clone {
         needs Alloc
 }
 
+impl<T: Copy> Clone for T { @inline fn clone(self) -> T needs Alloc { self } }
+
 @lang("Release")
 pub trait Release {
     fn release(mut self)

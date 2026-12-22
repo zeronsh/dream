@@ -1,0 +1,36 @@
+struct Point {
+    x: i32
+    y: i32
+}
+
+@derive(Clone)
+struct Path {
+    name: String
+    points: Vec<Point>
+    ends: (Point, [Point; 1])
+}
+
+fn copies<T: Clone>(x: T, count: usize) -> Vec<T>
+    needs Alloc
+{
+    var all: Vec<T> = []
+    for _ in 0..count { all.push(x.clone()) }
+    all
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let points: Vec<Point> = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
+    var moved = points.clone()
+    moved[0].x = 10
+    moved.push(Point { x: 5, y: 6 })
+    Out.println("{points[0].x} {moved[0].x} {moved.len}")
+    let path = Path { name: "p", points: move points, ends: (moved[0], [moved[1]]) }
+    var other = path.clone()
+    other.points[1].y = 9
+    other.name.push('q')
+    Out.println("{path.name}{path.points[1].y} {other.name}{other.points[1].y} {other.ends.1[0].x}")
+    let several = copies(moved[2], 3)
+    Out.println("{several.len} {several[2].y}")
+}

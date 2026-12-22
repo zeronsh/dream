@@ -654,7 +654,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 let s = self.expr(src, scrut);
                 Node::Match(s, self.arms(src, arms, want))
             }
-            ExprKind::Loop { label, body } => {
+            ExprKind::Loop { label, body, .. } => {
                 let l = self.enter_loop(label.sym);
                 let b = self.expr(src, body);
                 self.cur().labels.pop();

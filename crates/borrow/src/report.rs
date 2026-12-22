@@ -492,7 +492,7 @@ impl<'a> Checker<'a> {
             match local.kind {
                 LocalKind::Var if self.declared_with_changed(local.span) => {}
                 LocalKind::Var => self.report(Diag::warning("W0520", local.span, format!("`{name}` is never changed")).note(format!("write `let {name}`"))),
-                LocalKind::Param(Mode::Mut) if !self.checks_contract && !in_interface => self.report(Diag::warning("W0521", local.span, format!("`{name}` is `mut` but never changed")).note(format!("a plain parameter `{name}` lets callers keep using it"))),
+                LocalKind::Param(Mode::Mut) if !self.checks_contract && !in_interface && !self.b.closures.iter().any(|c| c.params.iter().any(|p| p.local == l)) => self.report(Diag::warning("W0521", local.span, format!("`{name}` is `mut` but never changed")).note(format!("a plain parameter `{name}` lets callers keep using it"))),
                 _ => {}
             }
         }

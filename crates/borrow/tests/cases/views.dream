@@ -411,3 +411,39 @@ fn e0504_view_of_the_list_itself(args: [Letters]) -> Vec<[u8]>
     if mine.at(0) is Some(l) { found.push(l.bytes) }
     found
 }
+
+enum Sign { Plus(u8), Minus(i16), Name(u32) }
+struct Entry { name: str, slot: u8 }
+struct Reader { text: str, at: usize, entries: Vec<Entry>, signs: Vec<Sign> }
+enum ReadError { Bad(str) }
+impl Reader {
+    fn word(mut self) -> str fails ReadError {
+        let start = self.at
+        while self.at < self.text.len && self.text[self.at] != b' ' { self.at += 1 }
+        if start == self.at { fail Bad(self.text[start..]) }
+        self.text[start..self.at]
+    }
+    fn declares(mut self) needs Alloc fails ReadError {
+        let name = self.word()?
+        self.signs.push(Plus(1))
+        self.entries.push(Entry { name, slot: self.entries.len as u8 })
+    }
+}
+fn reads_names(text: str) -> Vec<str> needs Alloc fails ReadError {
+    var r = Reader { text, at: 0, entries: [], signs: [] }
+    r.declares()?
+    [r.word()?]
+}
+struct Owner { text: str, names: Vec<String>, tag: [u8; 4] }
+impl Owner {
+    fn tag_text(self) -> [u8] { self.tag }
+    fn newest(self) -> str { if self.names.last() is Some(n) { n } else { "" } }
+}
+fn e0504_tag_of_local() -> [u8] {
+    let o = Owner { text: "", names: [], tag: [1, 2, 3, 4] }
+    o.tag_text()
+}
+fn e0504_name_of_local(text: str) -> str {
+    let o = Owner { text, names: [], tag: [1, 2, 3, 4] }
+    o.newest()
+}

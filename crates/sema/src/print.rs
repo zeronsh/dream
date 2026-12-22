@@ -442,8 +442,11 @@ impl Printer<'_> {
                 self.expr(scrut);
                 self.arms(arms);
             }
-            ExprKind::Loop { id, body } => {
-                let _ = write!(self.o, "{id:?}: loop ");
+            ExprKind::Loop { id, invariants, decreases, body } => {
+                let _ = write!(self.o, "{id:?}: loop");
+                self.specs("invariant", invariants);
+                self.specs("decreases", decreases);
+                self.o.push(' ');
                 self.expr(body);
             }
             ExprKind::While { id, cond, invariants, decreases, body } => {

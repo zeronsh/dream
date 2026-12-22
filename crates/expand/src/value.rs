@@ -239,7 +239,7 @@ impl Shape {
                 Comma | Semi | Colon | FatArrow => true,
                 KwLet | KwVar | KwReturn | KwBreak | KwContinue | KwFail | KwYield | KwDefer | KwAssert | KwAssume | KwProvide | KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwUse | KwPub | KwConst | KwComptime | KwGhost | KwMacro
                 | KwType | At | KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | KwMut => !member,
-                Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq | ShlEq | ShrEq | PlusWEq | MinusWEq | StarWEq => true,
+                Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq | ShlEq | ShrEq | PlusWEq | MinusWEq | StarWEq | PlusSEq | MinusSEq => true,
                 _ => t.nl && !first && !continues(k) && !self.last.is_some_and(continues),
             };
             self.operator |= match k {

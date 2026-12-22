@@ -139,8 +139,9 @@ impl<'a> Fcx<'a> {
             E::Block { stmts, tail } => self.block(e, stmts, tail, want, false, span),
             E::If { cond, then, els } => self.if_expr(cond, then, els, want, span),
             E::Match { scrut, mode, arms } => self.match_expr(scrut, mode, arms, want, span),
-            E::Loop { label, body } => {
+            E::Loop { label, specs, body } => {
                 let id = self.begin_loop(label, want, true);
+                let (invariants, decreases) = self.loop_specs(specs);
                 let b = self.discard(body);
                 let l = self.loops.pop().unwrap();
                 let ty = if !l.breaks {
@@ -150,7 +151,7 @@ impl<'a> Fcx<'a> {
                 } else {
                     l.value
                 };
-                self.push(ExprKind::Loop { id, body: b }, ty, span)
+                self.push(ExprKind::Loop { id, invariants, decreases, body: b }, ty, span)
             }
             E::While { label, cond, specs, body } => {
                 let mark = self.undo.len();
