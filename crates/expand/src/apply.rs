@@ -714,16 +714,23 @@ impl Builder<'_, '_> {
     fn generalize(&mut self, made: ItemId, source: ItemId) {
         let (ItemKind::Struct { generics: g, .. } | ItemKind::Enum { generics: g, .. }) = self.ast.items[source].kind else { return };
         let ItemKind::Impl { generics, of, ty, items } = self.ast.items[made].kind else { return };
-        if g.params.is_empty() || !generics.params.is_empty() {
+        if g.params.is_empty() {
             return;
         }
         let TyKind::Path(p) = self.ast.tys[ty].kind else { return };
         if self.ast.segs[p.segs].last().unwrap().name.sym != self.ast.items[source].name.sym {
             return;
         }
-        let mut params = self.ast.generic_params[g.params].to_vec();
+        let declared = self.ast.generic_params[g.params].to_vec();
+        let names_them = !generics.params.is_empty();
+        let mut params = if names_them { self.ast.generic_params[generics.params].to_vec() } else { declared.clone() };
         for p in &mut params {
-            if p.const_ty.is_none() && of.is_some() {
+            if names_them {
+                let Some(d) = declared.iter().find(|d| d.name.sym == p.name.sym) else { continue };
+                if p.bounds.is_empty() && p.const_ty.is_none() {
+                    (p.bounds, p.const_ty) = (d.bounds, d.const_ty);
+                }
+            } else if p.const_ty.is_none() && of.is_some() {
                 let bounds: Vec<TyId> = self.ast.ty_lists[p.bounds].iter().copied().chain([of]).collect();
                 p.bounds = self.ast.ty_lists.extend(bounds);
             }

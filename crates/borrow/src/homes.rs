@@ -31,13 +31,41 @@ impl<'a> Checker<'a> {
             self.union(all, home)
         })
     }
-    pub fn rehome_shared(&mut self, op: &Operand, homes: Set) {
-        if homes.is_empty() || op.mode != Mode::Read || !self.shares_grown(op.ty) {
+    pub fn rehome_shared(&mut self, op: &Operand, homes: Set, is_new: bool) {
+        if homes.is_empty() || op.mode != Mode::Read && !self.passes_on(op.ty) || !self.shares_grown(op.ty) {
+            return;
+        }
+        if op.mode == Mode::Move {
+            if let Some(foreign) = self.unannounced(crate::token::NOWHERE, homes, op.val.home)
+                && self.reach
+                && is_new
+            {
+                self.report_foreign_letter(op, foreign);
+            }
             return;
         }
         for r in self.sharing(op) {
+            let known = self.s.state.cells[r as usize].val.home;
+            if let Some(foreign) = self.unannounced(r, homes, known)
+                && self.reach
+                && is_new
+                && op.poison == 0
+            {
+                return self.report_foreign_letter(op, foreign);
+            }
             self.rehome(r, Set::EMPTY, homes, &mut vec![]);
         }
+    }
+    fn unannounced(&self, shared: u32, homes: Set, known: Set) -> Option<u32> {
+        if known.is_empty() {
+            return None;
+        }
+        let of_caller = |t: Token| matches!(t, Token::Param { .. } | Token::Caller { alloc: true });
+        let is_param = self.b.params.contains(&LocalId(shared));
+        let known = self.s.sets.get(known);
+        let from_param = |t: &u32| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if self.b.params.contains(&local));
+        let is_param = is_param || known.iter().all(from_param);
+        self.s.sets.get(homes).iter().copied().find(|t| !known.contains(t) && !(is_param && of_caller(self.s.tokens.all[*t as usize])))
     }
     fn needs_alloc(&mut self, sig: Option<&FnSig>) -> bool {
         sig.is_some_and(|s| Builder { p: self.p, props: &mut self.s.props }.needs_alloc(s))

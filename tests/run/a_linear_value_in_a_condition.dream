@@ -1,0 +1,17 @@
+linear struct Key { number: u32 }
+
+fn found(n: u32) -> Option<Key> { if n > 2 { None } else { Some(Key { number: n }) } }
+
+fn used(move key: Key) -> u32 {
+    let Key { number } = move key
+    number
+}
+
+fn main()
+    needs Out
+{
+    for n in 0..5u32 {
+        if found(n) is Some(key) { Out.println("{used(move key)}") }
+        if n > 0 && found(n) is Some(key) { Out.println("again {used(move key)}") } else { Out.println("none") }
+    }
+}

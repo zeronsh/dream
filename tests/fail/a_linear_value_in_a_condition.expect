@@ -1,0 +1,25 @@
+error[E0508]: `key` is linear and is not consumed on every path
+ --> tests/fail/a_linear_value_in_a_condition.dream:9:40
+  |
+9 | fn after(n: u32) { if found(n) is Some(key) && n > 1 { used(move key) } }
+  |                    --------------------^^^-----------------------------
+  |                    |                                             |
+  |                    |                                             consumed here on another path
+  |                    still there when this path ends
+  = consume `key` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `key` is linear and is not consumed on every path
+  --> tests/fail/a_linear_value_in_a_condition.dream:11:41
+   |
+11 | fn inside(n: u32) { if found(n) is Some(key) {} }
+   |                     --------------------^^^---- still there when this path ends
+   = consume `key` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `key` is linear and is not consumed on every path
+  --> tests/fail/a_linear_value_in_a_condition.dream:13:52
+   |
+13 | fn either(n: u32) { if n > 1 || !(found(n) is Some(key)) {} }
+   |                     -------------------------------^^^----- still there when this path ends
+   = consume `key` on this path too, or right after creating it write `defer` with the call that consumes it
+
+3 errors; `dream explain E0508` tells more

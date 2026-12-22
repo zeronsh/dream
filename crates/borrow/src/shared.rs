@@ -62,10 +62,12 @@ impl<'a> Checker<'a> {
         }
         memory.extend(self.provides.iter().filter(|(s, _)| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)).map(|(_, h)| Token::Region { handler: *h }));
         let leaves = self.is_shared(ret);
+        let other = self.token(Token::Caller { alloc: false });
         for t in memory {
             let t = self.token(t);
             let allowed = |c: &mut Self, slot: usize| !leaves || c.first_forbidden(t, c.flow.map_or(0, |f| f.result[slot]), false).is_none();
-            if allowed(self, OWNED) {
+            let is_owner = t != other || needs.iter().any(|s| Builder { p: self.p, props: &mut self.s.props }.lends_owners(*s));
+            if is_owner && allowed(self, OWNED) {
                 v.owned = self.union(v.owned, t);
             }
             if allowed(self, DEEP) {
@@ -142,6 +144,64 @@ impl<'a> Checker<'a> {
             self.reach_shared(more, &mut found);
         }
         found
+    }
+    fn hands_owners(&mut self, t: Ty) -> bool {
+        let k = self.props(t);
+        let content = storable(self.p, self.props_for(t), t);
+        k & props::CHANNELS != 0 && (content == t || self.props(content) & props::O != 0)
+    }
+    pub fn known_through(&mut self, from: Val, v: Val) -> Val {
+        let kept = from.all(&mut self.s.sets);
+        let kept = self.regions(kept);
+        Val { owned: self.union(v.owned, kept), home: self.union(v.home, from.home), ..v }
+    }
+    pub fn known_to_asker(&mut self, given: &[ClosureId], t: Ty) -> Val {
+        let mut v = Val::NONE;
+        for c in given {
+            let closure = &self.b.closures[*c];
+            for cap in &closure.captures {
+                let l = cap.local;
+                if self.is_callback(self.b.locals[l].ty) {
+                    let c = self.s.state.cells[l.0 as usize];
+                    v = self.known_through(c.val, v);
+                    continue;
+                }
+                if !self.is_shared(self.b.locals[l].ty) {
+                    continue;
+                }
+                let mut found = Reached::default();
+                let c = self.s.state.cells[l.0 as usize];
+                let behind = c.val.all(&mut self.s.sets);
+                let behind = self.union(behind, c.place);
+                self.reach_shared(behind, &mut found);
+                let roots = found.locals.into_iter().chain(found.params.into_iter().map(|l| l.0)).chain((!self.only_refers(l)).then_some(l.0));
+                for r in roots.collect::<Vec<_>>() {
+                    if !self.is_body_local(r) || !self.hands_owners(self.b.locals[LocalId(r)].ty) {
+                        continue;
+                    }
+                    let c = self.s.state.cells[r as usize];
+                    v = self.known_through(c.val, v);
+                }
+            }
+            let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+            for s in &closure.needs {
+                if matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc) {
+                    let own = self.alloc_region();
+                    v.owned = self.union(v.owned, own);
+                } else if !(Builder { p: self.p, props: &mut self.s.props }).hands_back(*s) {
+                    let known = self.known_when_shared(t);
+                    let views = self.service_views(*s);
+                    v = self.join(v, known);
+                    v.owned = self.union(v.owned, views);
+                    v.home = self.union(v.home, views);
+                }
+            }
+        }
+        if v.home.is_empty() {
+            v.home = self.alloc_region();
+        }
+        v.deep = v.owned;
+        v
     }
     pub fn sharing(&mut self, op: &Operand) -> Vec<u32> {
         let found = self.reached_by(op);

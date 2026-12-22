@@ -20,6 +20,7 @@ pub const CHANNELS: u32 = 1 << 14;
 pub const REFS: u32 = 1 << 15;
 pub const LINKS: u32 = 1 << 16;
 pub const VIEWS_BEHIND: u32 = 1 << 17;
+pub const PASSES: u32 = 1 << 18;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
@@ -121,6 +122,9 @@ impl Props {
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     r |= self.field(p, f.ty, args, handle);
                 }
+                if r & STORES_LINEAR != 0 && self.returns_letters(p, d, a, args) {
+                    r &= !STORES_LINEAR;
+                }
                 if p.lang.items.get(&sym::REF) == Some(&d) {
                     r = r & !(GROWS | CHANNELS) | REFS;
                     r |= if self.of(p, args[0]) & (REFS | GENERIC) != 0 { LINKS } else { 0 };
@@ -154,10 +158,22 @@ impl Props {
             TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),
             TyKind::Adt(d, own) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => O | LENDS | GROWS | behind_ptr(self.of(p, own[0].subst(args))),
             TyKind::Adt(d, own) if handle && p.lang.items.get(&sym::OPTION) == Some(&d) => self.field(p, own[0], args, handle),
+            TyKind::Adt(d, own) if p.lang.items.get(&sym::PASSES_TYPE) == Some(&d) => {
+                let content = self.of(p, own[0].subst(args));
+                if content & (SLOTS | CONFINED | GENERIC) == 0 { content } else { content | SHARED | CHANNELS | PASSES }
+            }
             TyKind::Array(x, _) if handle => LENDS | self.field(p, x, args, handle),
             TyKind::Tuple(ts) if handle => ts.iter().fold(0, |r, x| r | self.field(p, *x, args, handle)),
             _ => self.of(p, written.subst(args)),
         }
+    }
+    fn returns_letters(&mut self, p: &Program, d: DefId, a: &Adt, args: Tys) -> bool {
+        let Some(letter) = p.lang.items.get(&sym::LETTER).copied() else { return false };
+        let is_letter = |i: usize| a.generics.bounds.iter().any(|b| b.trait_.def == letter && matches!(b.ty.kind(), TyKind::Param(j, _) if j as usize == i));
+        p.defs[d].sealed && p.is_handle(d) && args.iter().enumerate().all(|(i, t)| {
+            let k = self.of(p, *t);
+            k & STORES_LINEAR == 0 && (k & LINEAR == 0 || is_letter(i))
+        })
     }
     fn keeps_only_cells(&mut self, p: &Program, a: &Adt) -> bool {
         a.variants.iter().flat_map(|v| &v.fields).all(|f| self.behind(p, f.ty) & (V0 | V1 | GROWS | LINEAR | STORES_LINEAR | GENERIC) == 0)

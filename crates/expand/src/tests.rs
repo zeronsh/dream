@@ -486,6 +486,24 @@ struct Pair<A, B: Copy> { a: A, b: B }
 }
 
 #[test]
+fn a_derive_that_names_the_parameters_adds_no_bound() {
+    let r = run(&[(
+        "main",
+        "trait Mark { fn mark(self) }
+comptime fn derive_mark(t: Type) -> Code { quote { impl<$for g in t.generics { $(Code.ident(g)), }> Mark for $t { fn mark(self) {} } } }
+@derive(Mark)
+struct Pair<A, B: Copy> { a: A, b: B }
+@derive(Mark)
+struct Plain { a: u8 }
+",
+    )])
+    .ok();
+    let ast = &r.asts[0];
+    let bounds: Vec<Vec<usize>> = ast.root.iter().filter_map(|i| if let dream_ast::ItemKind::Impl { generics, .. } = ast.items[*i].kind { Some(ast.generic_params[generics.params].iter().map(|p| p.bounds.len()).collect()) } else { None }).collect();
+    assert_eq!(bounds, [vec![0, 1], vec![]]);
+}
+
+#[test]
 fn reflection() {
     expands(
         r#"

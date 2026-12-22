@@ -64,3 +64,8 @@ impl<T> Keeps<T> {
     @inline
     pub fn at(self, address: usize) -> ptr<T> { int_to_ptr<T>(address) }
 }
+
+@lang("Passes")
+@internal
+@raw
+pub struct Passes<T> {}

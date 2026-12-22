@@ -341,6 +341,21 @@ impl Builder<'_> {
                 })
             })
     }
+    pub fn lends_owners(&mut self, service: Ty) -> bool {
+        let TyKind::Service(d, args) = service.kind() else { return true };
+        let Some(sv) = self.p.services.get(&d) else { return true };
+        if self.p.lang.items.get(&sym::ALLOC) == Some(&d) || self.hands_back(service) {
+            return false;
+        }
+        sv.methods.iter().any(|(_, m)| {
+            self.p.fns.get(m).is_none_or(|sig| {
+                let from_caller = self.needs_alloc(sig);
+                let mut owns = |t: Ty| self.props.of(self.p, t.subst(args)) & props::O != 0;
+                let shown = |t: Ty| callback_type(t, &sig.generics).map_or(&[][..], |f| f.params);
+                !from_caller && (owns(sig.ret) || sig.generator.is_some_and(&mut owns) || sig.fails.iter().any(|t| owns(*t)) || sig.params.iter().any(|q| q.mode == Mode::Mut && owns(q.ty) || shown(q.ty).iter().any(|a| owns(a.1))))
+            })
+        })
+    }
     pub fn calls_handlers(&mut self, ret: Ty, needs: &[Ty]) -> bool {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         needs.iter().any(|s| !matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) && self.props.of(self.p, ret) & props::ITERATOR != 0
@@ -407,7 +422,13 @@ impl Builder<'_> {
             kept = Some(self.ambient(&h.needs, true) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
-        Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs }, &sig.generics) }
+        let mut flow = Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs }, &sig.generics) };
+        if kept.is_none() && sig.params.len() <= MAX_PARAMS && ambient & SERVICES != 0 && !sig.needs.iter().any(|s| self.lends_owners(*s)) {
+            let given = flow.callbacks.iter_mut().flatten().flat_map(|c| &mut c.params).map(|a| &mut a.from);
+            let sinks = [&mut flow.result, &mut flow.error, &mut flow.item].into_iter().chain(&mut flow.params).chain(given);
+            sinks.for_each(|s| s[OWNED] &= !SERVICES);
+        }
+        flow
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
         self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false, keeps: false, services: &[] }, generics)
@@ -516,7 +537,7 @@ impl Builder<'_> {
 
         let mut kept_by_owner = 0;
         for (i, (mode, t)) in sig.params.iter().enumerate() {
-            if *mode == Mode::Read && self.props.of(self.p, *t) & props::COPIED_OWNERS == 0 {
+            if *mode == Mode::Read && told.as_mut().unwrap_or(self.props).of(self.p, *t) & (props::COPIED_OWNERS | props::SHARED) == 0 {
                 kept_by_owner |= source(i, OWNED);
             }
         }

@@ -1,0 +1,64 @@
+use std.task.Channel
+
+enum Trouble { Empty, Broken(String) }
+
+fn receive(box: Channel<String>) -> String
+    needs Io
+    fails Trouble
+{
+    box.receive() catch { _ => fail Empty } else { fail Empty }
+}
+
+fn directly() -> String
+    needs Io
+    fails Trouble
+{
+    provide Alloc = Arena(65536)
+    let box: Channel<String> = Channel.new(1)
+    box.send("made in memory that ends".to_string()) catch { _ => fail Empty }
+    box.receive() catch { _ => fail Empty } else { fail Empty }
+}
+
+fn through_a_function() -> String
+    needs Io
+    fails Trouble
+{
+    provide Alloc = Arena(65536)
+    let box: Channel<String> = Channel.new(1)
+    receive(box)?
+}
+
+fn into_a_variable() -> usize
+    needs Io
+    fails Trouble
+{
+    var last: Option<String> = None
+    {
+        provide Alloc = Arena(65536)
+        let box: Channel<String> = Channel.new(1)
+        last = box.receive() catch { _ => fail Empty }
+    }
+    if last is Some(x) { x.len } else { 0 }
+}
+
+struct Room { name: u32, box: Channel<String> }
+
+fn in_a_struct() -> Option<String>
+    needs Io
+    fails Trouble
+{
+    provide Alloc = Arena(65536)
+    let room = Room { name: 1, box: Channel.new(1) }
+    room.box.receive() catch { _ => fail Empty }
+}
+
+fn visit(body: fn(Channel<String>) fails Trouble)
+    fails Trouble
+{
+    provide Alloc = Arena(65536)
+    let box: Channel<String> = Channel.new(1)
+    let open: view Channel<String> = box
+    body(open)?
+}
+
+fn main() {}

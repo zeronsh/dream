@@ -1,0 +1,71 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:19:5
+   |
+16 |     provide Alloc = Arena(65536)
+   |                     ------------ the block's memory comes from here
+...
+19 |     box.receive() catch { _ => fail Empty } else { fail Empty }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the error uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:28:5
+   |
+26 |     provide Alloc = Arena(65536)
+   |                     ------------ the block's memory comes from here
+27 |     let box: Channel<String> = Channel.new(1)
+28 |     receive(box)?
+   |     ^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:41:8
+   |
+37 |         provide Alloc = Arena(65536)
+   |                         ------------ the memory belongs to this `provide` block
+38 |         let box: Channel<String> = Channel.new(1)
+39 |         last = box.receive() catch { _ => fail Empty }
+   |         ---------------------------------------------- `the block's memory` ends with this block
+40 |     }
+41 |     if last is Some(x) { x.len } else { 0 }
+   |        ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:52:5
+   |
+50 |     provide Alloc = Arena(65536)
+   |                     ------------ the block's memory comes from here
+51 |     let room = Room { name: 1, box: Channel.new(1) }
+52 |     room.box.receive() catch { _ => fail Empty }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the error keeps memory of a service that may end earlier
+  --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:61:5
+   |
+61 |     body(open)?
+   |     ^^^^^^^^^^^
+   = copy it, or store it in memory from the same `Alloc`
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:61:10
+   |
+58 |     provide Alloc = Arena(65536)
+   |                     ------------ the block's memory comes from here
+...
+61 |     body(open)?
+   |          ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0519]: this puts memory into `open` that is not from the `Alloc` it was made with
+  --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:61:10
+   |
+58 |     provide Alloc = Arena(65536)
+   |                     ------------ the current `Alloc`
+...
+61 |     body(open)?
+   |          ^^^^
+   = whoever takes a value out of a `Channel<String>` grows and frees it with the `Alloc` the `Channel<String>` came from: make both under the same one, or put in a copy that was made there
+
+7 errors; `dream explain E0504` tells more

@@ -1,0 +1,19 @@
+use std.task.{Channel, TaskIo}
+
+fn early()
+    needs Out, Alloc
+{
+    let text = "a text of the outer memory".to_string()
+    provide Alloc = Arena(65536)
+    provide Io = TaskIo.new()
+    let box: Channel<String> = Channel.new(4)
+    Io.both(|| {
+        var s = box.receive()? else { return }
+        s.push_str(" grown inside, and long enough to need new memory for the whole text")
+        Out.println(s)
+    }, || box.send(move text)?) catch { _ => Out.println("failed") }
+}
+
+fn main()
+    needs Out, Alloc
+{ early() }

@@ -1,0 +1,11 @@
+error[E0519]: this puts memory into `box` that is not from the `Alloc` it was made with
+  --> tests/fail/a_channel_of_another_alloc.dream:14:11
+   |
+ 7 |     provide Alloc = Arena(65536)
+   |                     ------------ the current `Alloc`
+...
+14 |     }, || box.send(move text)?) catch { _ => Out.println("failed") }
+   |           ^^^
+   = whoever takes a value out of a `Channel<String>` grows and frees it with the `Alloc` the `Channel<String>` came from: make both under the same one, or put in a copy that was made there
+
+1 error; `dream explain E0519` tells more

@@ -162,6 +162,7 @@ pub struct Checker<'a> {
     pub single_use: BitSet,
     pub stateful: BitSet,
     pub served: Vec<(ClosureId, Ty)>,
+    pub asked: Vec<(ExprId, Val)>,
     pub callbacks: Callbacks,
     pub joining: bool,
     pub pinned: bool,
@@ -242,6 +243,7 @@ impl<'a> Checker<'a> {
             single_use: BitSet::new(b.closures.len()),
             stateful: BitSet::new(b.closures.len()),
             served: vec![],
+            asked: vec![],
             callbacks: p.fns.get(&Flows::contract(p, def).0).map_or(Callbacks::InTurn, |s| s.callbacks),
             joining: false,
             pinned: false,
@@ -688,7 +690,7 @@ impl<'a> Checker<'a> {
         let mut slot = |bit: u32, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
         let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY };
         let val = Val { home: if k & props::GROWS != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
-        let val = if mode == Mode::Move && k & props::SHARED != 0 {
+        let val = if mode == Mode::Move && k & props::SHARED != 0 && k & props::PASSES == 0 {
             let known = self.known_when_shared(t);
             self.join(val, known)
         } else {

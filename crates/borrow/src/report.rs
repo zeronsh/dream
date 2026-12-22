@@ -505,6 +505,13 @@ impl<'a> Checker<'a> {
             format!("an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create {name} inside of it, or go on with a copy (`.clone()`)")
         }));
     }
+    pub fn report_foreign_letter(&mut self, op: &Operand, foreign: u32) {
+        let name = self.text(op.expr).map_or("this value".into(), |t| format!("`{t}`"));
+        let t = self.p.ty_str(op.ty);
+        let msg = format!("this puts memory into {name} that is not from the `Alloc` it was made with");
+        let d = self.label_regions(Diag::error("E0519", self.span(op.expr), msg), foreign);
+        self.report(d.note(format!("whoever takes a value out of a `{t}` grows and frees it with the `Alloc` the `{t}` came from: make both under the same one, or put in a copy that was made there")));
+    }
     pub fn report_handler_memory(&mut self, into: Option<LocalId>, e: ExprId) {
         let (span, what) = match into {
             Some(l) => (self.b.locals[l].span, format!("`{}` gets", self.b.locals[l].name)),
