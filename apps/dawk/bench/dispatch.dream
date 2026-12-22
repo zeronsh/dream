@@ -1,0 +1,184 @@
+enum Cell {
+    Empty
+    Number(f64)
+    Text(u32)
+}
+
+enum Op {
+    Move { to: u16, from: u16 }
+    Add { to: u16, a: u16, b: u16 }
+    Sub { to: u16, a: u16, b: u16 }
+    Mul { to: u16, a: u16, b: u16 }
+    IfLess { a: u16, b: u16, by: i16 }
+    IfAtMost { a: u16, b: u16, by: i16 }
+    Jump { by: i16 }
+    Get { to: u16, index: u16 }
+    Put { index: u16, from: u16 }
+    Call { first: u16, by: i16 }
+    Return { a: u16 }
+    Halt { a: u16 }
+}
+
+enum Fault {
+    NotANumber
+    Outside
+}
+
+struct Frame {
+    pc: usize
+    base: usize
+}
+
+@inline
+fn number(cell: Cell) -> f64
+    fails Fault
+{
+    match cell {
+        Number(x) => x
+        Empty => 0.0
+        Text(_) => fail Fault.NotANumber
+    }
+}
+
+@inline
+fn at(place: u16, base: usize) -> usize {
+    let low = (place & 0x7fff) as usize
+    if place >= 0x8000 { low +% base } else { low }
+}
+
+@inline
+fn moved(pc: usize, by: i16) -> usize { pc +% (by as isize as usize) }
+
+@noinline
+fn run(code: [Op], mut cells: [Cell], mut memory: [f64], mut frames: [Frame], start: usize) -> f64
+    fails Fault
+{
+    var pc = 0usize
+    var base = start
+    var depth = 0usize
+    loop {
+        let here = pc
+        pc +%= 1
+        match code[here] {
+            Move { to, from } => cells[at(to, base)] = cells[at(from, base)]
+            Add { to, a, b } => {
+                let sum = number(cells[at(a, base)])? + number(cells[at(b, base)])?
+                cells[at(to, base)] = Cell.Number(sum)
+            }
+            Sub { to, a, b } => {
+                let rest = number(cells[at(a, base)])? - number(cells[at(b, base)])?
+                cells[at(to, base)] = Cell.Number(rest)
+            }
+            Mul { to, a, b } => {
+                let product = number(cells[at(a, base)])? * number(cells[at(b, base)])?
+                cells[at(to, base)] = Cell.Number(product)
+            }
+            IfLess { a, b, by } => {
+                if number(cells[at(a, base)])? < number(cells[at(b, base)])? { pc = moved(pc, by) }
+            }
+            IfAtMost { a, b, by } => {
+                if number(cells[at(a, base)])? <= number(cells[at(b, base)])? { pc = moved(pc, by) }
+            }
+            Jump { by } => pc = moved(pc, by)
+            Get { to, index } => {
+                let i = number(cells[at(index, base)])? as i64
+                if i < 0 || i as usize >= memory.len { fail Fault.Outside }
+                cells[at(to, base)] = Cell.Number(memory[i as usize])
+            }
+            Put { index, from } => {
+                let i = number(cells[at(index, base)])? as i64
+                if i < 0 || i as usize >= memory.len { fail Fault.Outside }
+                memory[i as usize] = number(cells[at(from, base)])?
+            }
+            Call { first, by } => {
+                if depth >= frames.len { fail Fault.Outside }
+                frames[depth] = Frame { pc: pc, base: base }
+                depth += 1
+                base = at(first, base)
+                pc = moved(pc, by)
+            }
+            Return { a } => {
+                cells[base] = cells[at(a, base)]
+                if depth == 0 { fail Fault.Outside }
+                depth -= 1
+                let back = frames[depth]
+                pc = back.pc
+                base = back.base
+            }
+            Halt { a } => return number(cells[at(a, base)])?
+        }
+    }
+}
+
+const LOOP: [Op; 5] = [
+    Op.Mul { to: 0, a: 0, b: 3 },
+    Op.Add { to: 0, a: 0, b: 1 },
+    Op.Add { to: 1, a: 1, b: 4 },
+    Op.IfLess { a: 1, b: 2, by: -4 },
+    Op.Halt { a: 0 }
+]
+
+const CALLS: [Op; 11] = [
+    Op.Move { to: 0x8000, from: 2 },
+    Op.Call { first: 0x8000, by: 1 },
+    Op.Halt { a: 0x8000 },
+    Op.IfLess { a: 0x8000, b: 5, by: 6 },
+    Op.Sub { to: 0x8001, a: 0x8000, b: 4 },
+    Op.Call { first: 0x8001, by: -3 },
+    Op.Sub { to: 0x8002, a: 0x8000, b: 5 },
+    Op.Call { first: 0x8002, by: -5 },
+    Op.Add { to: 0x8000, a: 0x8001, b: 0x8002 },
+    Op.Return { a: 0x8000 },
+    Op.Return { a: 0x8000 }
+]
+
+const SORT: [Op; 14] = [
+    Op.Move { to: 0, from: 4 },
+    Op.Get { to: 6, index: 0 },
+    Op.Sub { to: 7, a: 0, b: 4 },
+    Op.Jump { by: 3 },
+    Op.Add { to: 9, a: 7, b: 4 },
+    Op.Put { index: 9, from: 8 },
+    Op.Sub { to: 7, a: 7, b: 4 },
+    Op.IfLess { a: 7, b: 1, by: 2 },
+    Op.Get { to: 8, index: 7 },
+    Op.IfLess { a: 6, b: 8, by: -6 },
+    Op.Add { to: 9, a: 7, b: 4 },
+    Op.Put { index: 9, from: 6 },
+    Op.Add { to: 0, a: 0, b: 4 },
+    Op.IfLess { a: 0, b: 2, by: -13 }
+]
+
+fn timed(name: str, code: [Op], size: f64, digits: usize)
+    needs Alloc, Out, Clock
+    fails Fault
+{
+    var cells: Vec<Cell> = [Cell.Empty; 4096]
+    var memory: Vec<f64> = [0.0; 16384]
+    var frames: Vec<Frame> = [Frame { pc: 0, base: 0 }; 256]
+    cells[2] = Cell.Number(size)
+    cells[3] = Cell.Number(0.5)
+    cells[4] = Cell.Number(1.0)
+    cells[5] = Cell.Number(2.0)
+    var random = 12345u64
+    for i in 0..memory.len {
+        random = random *% 6364136223846793005 +% 1442695040888963407
+        memory[i] = (random >> 40) as f64
+    }
+    let start = Clock.now()
+    let answer = run(code, mut cells, mut memory, mut frames, 16)?
+    let spent = Clock.now().since(start)
+    Out.println("{name} {answer} {memory[digits]} {spent.as_secs_f64() * 1000.0}")
+}
+
+fn main()
+    needs Alloc, Out, Clock
+    fails Fault
+{
+    timed("loop", LOOP, 100000000.0, 0)?
+    timed("calls", CALLS, 35.0, 0)?
+    var sorting: Vec<Op> = []
+    for op in SORT { sorting.push(op) }
+    sorting.push(Op.Halt { a: 0 })
+    timed("sort", sorting, 12000.0, 6000)?
+}

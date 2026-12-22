@@ -1,6 +1,5 @@
 import hashlib
 import os
-import resource
 import statistics
 import subprocess
 import sys
@@ -81,12 +80,18 @@ def run(command, piped, keep=None):
     if reader:
         reader.stdin.close()
         reader.wait()
-    return (time.perf_counter() - start) * 1000, (used.ru_utime + used.ru_stime) * 1000, used.ru_maxrss / 1024, status
+    return (time.perf_counter() - start) * 1000, (used.ru_utime + used.ru_stime) * 1000, status
+
+
+def memory(command):
+    with tempfile.NamedTemporaryFile(dir="/dev/shm") as told:
+        run(["/usr/bin/time", "-q", "-f", "%M", "-o", told.name] + command, False)
+        return int(open(told.name).read().split()[-1]) / 1024
 
 
 def answer(command):
     with tempfile.TemporaryFile(dir="/dev/shm") as out:
-        status = run(command, False, out)[3]
+        status = run(command, False, out)[2]
         out.seek(0)
         text = out.read()
     return status, hashlib.sha256(b"".join(sorted(text.splitlines(True)))).hexdigest(), hashlib.sha256(text).hexdigest()
@@ -99,7 +104,7 @@ def main():
     print("tools:", ", ".join("%s %d bytes" % (n, os.path.getsize(os.path.realpath(p))) for n, p in tools))
     print("times in ms: least of the wall, median of the wall, least of user + system, least of the wall into a pipe; memory in MB")
     for title, group in [("rebuilt", REBUILT), ("own", OWN)]:
-        print("\n%-24s" % title + "".join("%33s" % n for n, _ in tools))
+        print("\n%-24s" % title + "".join("%35s" % n for n, _ in tools))
         for name, words, source in group:
             if wanted not in name:
                 continue
@@ -116,10 +121,10 @@ def main():
             line = "%-24s" % name
             for i in range(len(tools)):
                 if answers[i][:2] != true[:2]:
-                    line += "%33s" % "other answer"
+                    line += "%35s" % "other answer"
                     continue
                 walls = [s[0] for s in seen[i]]
-                line += "%8.1f%7.1f%7.1f%7.1f%4.0f" % (min(walls), statistics.median(walls), min(s[1] for s in seen[i]), min(piped[i]), max(s[2] for s in seen[i]))
+                line += "%8.1f%7.1f%7.1f%7.1f%6.1f" % (min(walls), statistics.median(walls), min(s[1] for s in seen[i]), min(piped[i]), memory(commands[i]))
             print(line, flush=True)
 
 
