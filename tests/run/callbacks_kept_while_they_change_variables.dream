@@ -1,0 +1,131 @@
+use std.time.Duration
+
+struct Broken
+
+struct Position {
+    at: i64
+    step: (i64, bool)
+}
+
+fn limit() -> Duration { Duration { nanos: 60_000_000_000 } }
+
+fn timed(mut total: i64, mut text: String, mut p: Position)
+    needs Io, Alloc
+    fails Cancelled
+{
+    Io.within(limit(), || total += 1)?
+    Io.within(limit(), || {
+        total += 10
+        text.push('x')
+        p.at += p.step.0
+        p.step.0 *= 2
+    })?
+}
+
+fn sum_of_changes(xs: [i64], change: fn(i64) -> i64) -> i64 {
+    var it = xs.iter().map(|x| change(x)).filter(|x| x > 1)
+    var sum = 0
+    while it.next() is Some(x) { sum += x }
+    sum
+}
+
+fn visits(xs: [i64], visit: fn(i64)) -> i64 {
+    var it = xs.iter().map(|x| {
+        visit(x)
+        x + 1
+    })
+    var sum = 0
+    while it.next() is Some(x) { sum += x }
+    sum
+}
+
+fn attempts(xs: [i64], try_one: fn(i64) -> i64 fails Broken) -> i64
+    fails Broken
+{
+    var it = xs.iter().map(|x| x * 2)
+    var kept = 0
+    while it.next() is Some(x) { kept += try_one(x)? }
+    kept
+}
+
+fn each_changed(xs: [i64], change: fn(i64) -> i64) -> Iter<i64> {
+    for x in xs { yield change(x) }
+}
+
+fn nested(xs: [i64], change: fn(i64) -> i64) -> i64 {
+    var rounds = 0
+    var outer = xs.iter().map(|x| {
+        rounds += 1
+        var inner = xs.iter().map(|y| change(x * y) + rounds)
+        var sum = 0
+        while inner.next() is Some(y) { sum += y }
+        sum
+    })
+    var total = 0
+    while outer.next() is Some(x) { total += x }
+    total * 100 + rounds
+}
+
+fn main(args: [str])
+    needs Out, Io, Alloc
+    fails Cancelled
+{
+    var n = args.len as i64
+    n = 0
+    Io.within(limit(), || n += 1)?
+    Out.println("{n}")
+
+    var text: String = "a"
+    var p = Position { at: 1, step: (3, true) }
+    timed(mut n, mut text, mut p)?
+    timed(mut n, mut text, mut p)?
+    Out.println("{n} {text} {p.at} {p.step.0} {p.step.1}")
+
+    var seen = 0
+    let sum = sum_of_changes([1, 2, 3], |x| {
+        seen += x
+        seen
+    })
+    Out.println("{seen} {sum}")
+
+    var visited = 0
+    Out.println("{visits([1, 2, 3], |x| visited += x)}")
+    Out.println("{visited}")
+
+    var tried = 0
+    let got = attempts([1, 2, 3], |x| {
+        tried += 1
+        if x > 4 { fail Broken }
+        x
+    }) else { -1 }
+    Out.println("{tried} {got}")
+
+    for round in 0..3 {
+        var count = round
+        let all = visits([1, 2], |x| {
+            count += x
+            n += count
+        })
+        Out.println("{count} {all} {n}")
+    }
+
+    var changes = 0
+    {
+        let xs = [1, 2, 3]
+        var it = each_changed(xs, |x| {
+            changes += x
+            changes
+        })
+        while it.next() is Some(x) {
+            if x > 100 { break }
+        }
+    }
+    Out.println("{changes}")
+
+    var calls = 0
+    let nested_sum = nested([1, 2, 3], |x| {
+        calls += 1
+        x
+    })
+    Out.println("{calls} {nested_sum}")
+}

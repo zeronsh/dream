@@ -314,7 +314,7 @@ pub fn lower_options(o: &Options) -> dream_lower::Opts {
 fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema::Known, loaded: &Loaded, main: usize, store: Option<&Store>, output: &Path, timings: &mut Timings, mut found: Found, mut damage: Damage, keep: bool, results: &mut Option<Results>) -> Result<Built, String> {
     let sources = &loaded.sources;
     let first = library.program().defs.len();
-    let options = dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() };
+    let options = dream_sema::Options { check_all: o.check_all, tested_files: if matches!(o.command, Command::Test | Command::Check | Command::Fix) { tested } else { 0 }, ..Default::default() };
     let (checked, diags) = timings.phase("check", || dream_sema::check_by_owner(library, &loaded.asts, sources, options));
     found.checked = diags;
     let mut checked = ManuallyDrop::new(checked);
@@ -363,7 +363,7 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
         print!("{}", checks::unproven(program, sources, o.check_all));
     }
     if matches!(o.command, Command::Check | Command::Fix) {
-        let diags = timings.phase("constants", || dream_lower::check_constants(&program, sources));
+        let diags = timings.phase("lower", || dream_lower::check(program, sources));
         return Ok(if diagnostics::hold(diags, sources) { Built::Nothing } else { Built::Printed });
     }
     let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &*program, sources, lower_options(o)));

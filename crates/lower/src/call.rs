@@ -625,7 +625,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let p = self.lend(p, l);
         if self.writebacks.len() > start {
             self.writebacks.truncate(start);
-            self.unsupported("a callback that changes a captured variable and is kept as a value here");
+            self.start_over_in_memory();
         }
         p
     }
@@ -674,7 +674,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 _ => {
                     let t = self.temp(b.lay);
                     self.put(t, p, b.lay);
-                    if cap.mode == Mode::Mut {
+                    if cap.mode == Mode::Mut && matches!(p, Place::Vars(_) | Place::Packed(..)) {
                         self.writebacks.push(Writeback { from: t, to: p, lay: b.lay });
                     }
                     t
@@ -756,7 +756,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.build_closure(self.fr, id, env, cl, Some(Addr::ptr(ptr)));
         if self.writebacks.len() > start {
             self.writebacks.truncate(start);
-            self.unsupported("an owned callback that changes a borrowed variable");
+            self.start_over_in_memory();
         }
         let (f, _) = self.cx.inst(InstKey { def, part: Part::OwnedCode(id.0), args: full });
         let code = self.b.ins(Inst::FuncAddr(f));

@@ -66,15 +66,16 @@ pub fn captured(cx: &Cx, def: DefId, args: Tys) -> Vec<Ty> {
 }
 
 pub fn build(cx: &Cx, ty: Ty) -> Machine {
-    let (m, reads) = tracked(|| construct(cx, ty));
+    let (m, reads) = tracked(|| construct(cx, ty, false).or_else(|| construct(cx, ty, true)).unwrap());
     Machine { reads, ..m }
 }
-fn construct(cx: &Cx, ty: Ty) -> Machine {
+fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let TyKind::Opaque(def, args) = ty.kind() else { panic!("not an iterator type") };
     let key = InstKey { def, part: Part::Next, args };
     let abi: &'static crate::abi::FnAbi = Box::leak(Box::new(crate::abi::of(cx, key)));
     let mut cache = Cache::default();
     let mut fx = Fx::new(cx, &mut cache, abi);
+    fx.in_memory = in_memory;
     let hl: Lay = Box::leak(Box::new(head(cx, ty, def, args)));
     let me = Addr::ptr(fx.b.param(abi.params[0].at as usize));
     let state_at = me.add(hl.fields()[0].off);
@@ -124,6 +125,9 @@ fn construct(cx: &Cx, ty: Ty) -> Machine {
     fx.effect(body.value.0);
     fx.b.goto(end, &[]);
     fx.b.seal(end);
+    if fx.starts_over {
+        return None;
+    }
     fx.finish_machine(state_at);
     fx.b.cur = entry;
     let state = fx.load(state_at, Type::I32);
@@ -156,7 +160,7 @@ fn construct(cx: &Cx, ty: Ty) -> Machine {
     let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).collect();
     let me = me(&f);
     let (f, size, align) = split(f, &pairs, &homes, me, size, align);
-    Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), reads: Reads::default() }, f, sigs, reads: Reads::default() }
+    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), reads: Reads::default() }, f, sigs, reads: Reads::default() })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {

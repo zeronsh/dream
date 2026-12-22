@@ -24,7 +24,7 @@ pub use kept::Kept;
 use kept::Numbering;
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
-use dream_thir::{Bodies, DefId, ExprKind, Program};
+use dream_thir::{Bodies, DefId, ExprKind, FnFlavor, FnSig, Program};
 use entry::Compiled;
 
 pub fn lower(p: &Program, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
@@ -45,9 +45,7 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
     let def = if opts.tests { DefId::NONE } else { p.main.unwrap() };
     let (root, _) = cx.inst(InstKey { def, part, args: &[] });
     let bodies = run_queue(&cx);
-    let mut diags = std::mem::take(&mut *cx.diags.lock().unwrap());
-    diags.sort_by(|a, b| (a.span, a.code, &a.msg).cmp(&(b.span, b.code, &b.msg)));
-    diags.dedup_by(|a, b| a.span == b.span && a.code == b.code && a.msg == b.msg);
+    let diags = found(&cx);
     if diags.iter().any(|d| d.is_error()) {
         return (Module::default(), None, diags);
     }
@@ -55,13 +53,48 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
     (module, Some(Kept::new(cx, numbering)), diags)
 }
 
-pub fn check_constants(p: &Program, sources: &SourceMap) -> Vec<Diag> {
+fn found(cx: &Cx) -> Vec<Diag> {
+    let mut diags = std::mem::take(&mut *cx.diags.lock().unwrap());
+    diags.sort_by(|a, b| (a.span, a.code, &a.msg).cmp(&(b.span, b.code, &b.msg)));
+    diags.dedup_by(|a, b| a.span == b.span && a.code == b.code && a.msg == b.msg);
+    diags
+}
+
+pub fn check(p: &Program, sources: &SourceMap) -> Vec<Diag> {
     let cx = Cx::new(p, p, sources, Opts::default());
-    let is_generic = |d: DefId| p.fns.get(&d).is_some_and(|s| !s.generics.params.is_empty()) || p.impls.get(&p.defs[d].parent).is_some_and(|i| !i.generics.params.is_empty());
+    check_constants(&cx, p, sources);
+    check_instances(&cx, p, sources);
+    found(&cx)
+}
+
+fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap) {
+    if let Some(main) = p.main {
+        cx.inst(InstKey { def: main, part: Part::Entry, args: &[] });
+    } else {
+        let alone = |d: &DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, *d) && is_users(p, sources, *d) && !p.services.contains_key(&p.defs[*d].parent);
+        for (d, _) in p.fns.iter().filter(|(d, s)| p.body(**d).is_some() && alone(d, s)) {
+            cx.inst(InstKey { def: *d, part: Part::Fn, args: &[] });
+        }
+    }
+    if !cx.tests().is_empty() {
+        cx.inst(InstKey { def: DefId::NONE, part: Part::TestEntry, args: &[] });
+    }
+    run_queue(cx);
+}
+
+fn is_generic(p: &Program, d: DefId) -> bool {
+    p.fns.get(&d).is_some_and(|s| !s.generics.params.is_empty()) || p.impls.get(&p.defs[d].parent).is_some_and(|i| !i.generics.params.is_empty())
+}
+fn is_users(p: &Program, sources: &SourceMap, d: DefId) -> bool {
+    let span = p.defs[d].span;
+    !span.is_none() && !sources.file_of(span.lo).is_some_and(|f| sources.file(f).module.starts_with("std."))
+}
+
+fn check_constants(cx: &Cx, p: &Program, sources: &SourceMap) {
     let mut keys = vec![];
-    for (d, def) in p.defs.iter_enumerated() {
+    for d in p.defs.ids() {
         let Some(body) = p.body(d) else { continue };
-        if def.span.is_none() || is_generic(d) || sources.file_of(def.span.lo).is_some_and(|f| sources.file(f).module.starts_with("std.")) {
+        if is_generic(p, d) || !is_users(p, sources, d) {
             continue;
         }
         if let Some(t) = p.consts.get(&d) {
@@ -73,14 +106,10 @@ pub fn check_constants(p: &Program, sources: &SourceMap) -> Vec<Diag> {
         }));
     }
     for (d, part, ty, span) in keys {
-        if let Err(why) = dream_base::crash::catch(|| consts::global_of(&cx, (d, &[], part), ty, span)) {
+        if let Err(why) = dream_base::crash::catch(|| consts::global_of(cx, (d, &[], part), ty, span)) {
             cx.error("E0999", span, format!("internal compiler error while evaluating this constant: {why}"));
         }
     }
-    let mut diags = std::mem::take(&mut *cx.diags.lock().unwrap());
-    diags.sort_by(|a, b| (a.span, a.code, &a.msg).cmp(&(b.span, b.code, &b.msg)));
-    diags.dedup_by(|a, b| a.span == b.span && a.code == b.code && a.msg == b.msg);
-    diags
 }
 
 pub(crate) fn run_queue(cx: &Cx) -> Vec<(FuncId, Compiled)> {

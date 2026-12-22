@@ -160,6 +160,8 @@ pub struct Fx<'a, 'c> {
     pub writebacks: Vec<Writeback>,
     pub suspends: crate::machine::Suspends,
     pub apart: u8,
+    pub in_memory: bool,
+    pub starts_over: bool,
 }
 
 pub const NO_ENV: u32 = u32::MAX;
@@ -191,6 +193,8 @@ where
             writebacks: vec![],
             suspends: Default::default(),
             apart: if abi.sig.params.iter().any(|p| p.has(Param::CTX)) { Mem::APART } else { 0 },
+            in_memory: false,
+            starts_over: false,
         }
     }
 
@@ -198,6 +202,12 @@ where
         let span = self.b.span;
         self.errors += 1;
         self.cx.error("E0900", span, format!("{what} is not part of this compiler yet"));
+        self.b.trap(TrapCode::Unreachable);
+    }
+
+    pub fn start_over_in_memory(&mut self) {
+        assert!(!self.in_memory, "a variable in memory has an address");
+        self.starts_over = true;
         self.b.trap(TrapCode::Unreachable);
     }
 
@@ -723,6 +733,11 @@ where
     }
 
     pub fn new_vars(&mut self, l: Lay, v: &[Value]) -> Place {
+        if self.in_memory && !l.zero() {
+            let home = self.temp(l).kept();
+            self.store_all(home, l, v);
+            return Place::Mem(home);
+        }
         let first = self.b.var_count();
         for (i, c) in l.comps.iter().enumerate() {
             self.b.new_var(c.ty, v.get(i).copied().unwrap_or(Value::NONE));

@@ -26,8 +26,13 @@ fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
         let m = cx.machine(Ty::new(TyKind::Opaque(key.def, key.args)));
         return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), reads: Reads::default() };
     }
+    lower_body(cx, cache, key, false).or_else(|| lower_body(cx, cache, key, true)).unwrap()
+}
+
+fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Option<Compiled> {
     let abi = cx.inst(key).1;
     let mut fx = Fx::new(cx, cache, abi);
+    fx.in_memory = in_memory;
     fx.b.span = cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span);
     let dst = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
     fx.scopes.push(Scope::Body { join: None, dst, lay: abi.ret });
@@ -42,9 +47,12 @@ fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
         Part::ConstEval(k) => fx.const_eval(key, k),
         Part::Next => unreachable!(),
     }
+    if fx.starts_over {
+        return None;
+    }
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
-    Compiled { f: crate::finish::finish(f, &forward, &mut [], &mut []), sigs, reads: Reads::default() }
+    Some(Compiled { f: crate::finish::finish(f, &forward, &mut [], &mut []), sigs, reads: Reads::default() })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
