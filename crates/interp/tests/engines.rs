@@ -1,5 +1,5 @@
 use dream_interp::*;
-use dream_ir::{BinOp, Cc, Def, Inst, Module, Value, parse::parse_module, verify};
+use dream_ir::{BinOp, Cc, Def, Inst, Module, Param, Sig, Type, Value, parse::parse_module, verify};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -125,6 +125,86 @@ fn halved(m: &Module, keep: &dyn Fn(dream_ir::Type) -> bool) -> Module {
     h
 }
 
+fn in_parts_of_16(m: &Module) -> Module {
+    let mut h = m.clone();
+    for f in h.bodies.iter_mut().flatten() {
+        *f = f.halved(true, &|_| false).halved_to(16, true, &|_| false);
+        f.compact();
+    }
+    let types = |tys: &[Type]| -> Vec<Type> { tys.iter().flat_map(|t| if t.bytes() > 16 { vec![t.scalar().vec(t.lanes() / 2); 2] } else { vec![*t] }).collect() };
+    for sig in h.decls.iter_mut().map(|d| &mut d.sig).chain(h.sigs.iter_mut()) {
+        let params: Vec<Type> = sig.params.iter().map(|p| p.ty).collect();
+        *sig = Sig { params: types(&params).into_iter().map(Param::new).collect(), rets: types(&sig.rets), errs: sig.errs.as_deref().map(types) };
+    }
+    verify::module(&h).unwrap_or_else(|e| panic!("{e}\n{h}"));
+    assert!(h.bodies.iter().flatten().all(|f| f.values.iter().all(|v| v.ty.bytes() <= 16)), "{h}");
+    h
+}
+
+#[test]
+fn signatures_split_into_halves() {
+    let text = "sig 0 (i64, i64x4) -> i64x4, i64
+func @turn(v0: i32x8, v1: i64, v2: i16x16) -> i64, i16x16, i32x8 fails i32x8, i64 {
+b0:
+  v3 = iconst.i64 0
+  v4 = cmp.slt v1, v3
+  v5 = bitcast.i32x8 v2
+  v6 = xor v5, v0
+  br v4, b1, b2
+b1:
+  fail v6, v1
+b2:
+  v7 = bitcast.i16x16 v6
+  v8 = add v1, v1
+  ret v8, v7, v0
+}
+func @plain(v0: i64x4, v1: i64) -> i64x4, i64 {
+b0:
+  v2 = add v0, v0
+  v3 = iconst.i64 5
+  v4 = mul v1, v3
+  ret v2, v4
+}
+func @again(v0: i64, v1: i64x4) -> i64x4, i64 {
+b0:
+  v2 = xor v1, v1
+  v3 = cmp.eq v1, v2
+  v4 = select v3, v2, v1
+  tailcall @plain(v4, v0)
+}
+func @main(v0: i64) -> i64 {
+b0:
+  v1 = trunc.i32 v0
+  v2 = splat.i32x8 v1
+  v3 = vconst.i16x16 x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+  invoke @turn(v2, v0, v3) ok b1(v2) err b2
+b1(v4: i64, v5: i16x16, v6: i32x8, v7: i32x8):
+  v8 = add v6, v7
+  v9 = bitcast.i64x4 v5
+  v10 = funcaddr @again
+  v11, v12 = call v10:sig0(v4, v9)
+  v13 = bitcast.i64x4 v8
+  v14 = xor v11, v13
+  v15 = reduce.add v14
+  v16 = add v15, v12
+  ret v16
+b2(v17: i32x8, v18: i64):
+  v19 = bitcast.i64x4 v17
+  v20 = reduce.xor v19
+  v21 = sub v20, v18
+  ret v21
+}
+";
+    let m = parse_module(text).unwrap();
+    verify::module(&m).unwrap();
+    let h = in_parts_of_16(&m);
+    for n in [0, 3, i64::MAX, -1, -123456789] {
+        let want = both(&m, &[Val::i64(n)]);
+        assert!(matches!(want, Outcome::Returned(_)));
+        assert_eq!(want, both(&h, &[Val::i64(n)]), "{h}");
+    }
+}
+
 #[test]
 fn wide_vectors_split_into_halves() {
     let mut bodies = vec![];
@@ -161,6 +241,10 @@ fn wide_vectors_split_into_halves() {
     bodies.push("  v30 = load.i32x16 v10 + 0 align 64\n  v31 = sitofp.f32x16 v30\n  v32 = fma v31, v31, v31\n  v33 = fcmp.olt v31, v32\n  v34 = select v33, v31, v32\n  v35 = fsqrt v34\n  v36 = reduce.fadd v35\n  store v36, v10 + 128 align 4\n  store v35, v10 + 64 align 64\n".into());
     for body in &bodies {
         let m = on_wide(body);
+        let quarters = in_parts_of_16(&m);
+        for seed in [1, -77] {
+            assert_eq!(both(&m, &[Val::i64(seed)]), both(&quarters, &[Val::i64(seed)]), "{m}\n{quarters}");
+        }
         for keep in [&|_| false, &|ty: dream_ir::Type| ty.scalar_bytes() >= 4] as [&dyn Fn(dream_ir::Type) -> bool; 2] {
             let h = halved(&m, keep);
             for seed in [1, -77] {

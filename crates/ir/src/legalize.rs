@@ -2,13 +2,16 @@ use crate::build::Builder;
 use crate::cfg::reverse_postorder;
 use crate::*;
 
-const HALF: u32 = 32;
+const LARGEST: u32 = 32;
 
 impl Function {
     pub fn has_wide_or_masked(&self) -> bool {
+        self.has_wider_or_masked(LARGEST)
+    }
+    pub fn has_wider_or_masked(&self, part: u32) -> bool {
         let mut vectors = false;
         for v in self.values.iter() {
-            if v.ty.bytes() > HALF {
+            if v.ty.bytes() > part {
                 return true;
             }
             vectors |= v.ty.is_vector();
@@ -16,9 +19,12 @@ impl Function {
         vectors && self.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(..) | Inst::MaskStore(..)))
     }
     pub fn halved(&self, split: bool, masked: &dyn Fn(Type) -> bool) -> Function {
+        self.halved_to(LARGEST, split, masked)
+    }
+    pub fn halved_to(&self, part: u32, split: bool, masked: &dyn Fn(Type) -> bool) -> Function {
         let halves = IndexVec::from_elem([Value::NONE; 2], self.values.len());
         let tails = IndexVec::from_raw(self.blocks.ids().collect());
-        let mut s = Splitter { f: self.clone(), halves, tails, split, masked };
+        let mut s = Splitter { f: self.clone(), halves, tails, part, split, masked };
         let rpo = reverse_postorder(self);
         for &b in &rpo {
             s.params(b);
@@ -36,12 +42,22 @@ impl Function {
             s.f.blocks[b].term = Term::Unreachable;
         }
         if split {
-            for v in s.f.values.iter_mut().filter(|v| v.ty.bytes() > HALF) {
+            for v in s.f.values.iter_mut().filter(|v| v.ty.bytes() > part) {
                 v.ty = half(v.ty);
             }
+            s.signature();
         }
         s.f
     }
+}
+
+fn halved_list(f: &mut Function, halves: &IndexVec<Value, [Value; 2]>, l: List<Value>, wide: impl Fn(Type) -> bool) -> List<Value> {
+    let old = f.vals[l].to_vec();
+    if !old.iter().any(|v| wide(f.ty(*v))) {
+        return l;
+    }
+    let new: Vec<Value> = old.iter().flat_map(|v| if wide(f.ty(*v)) { halves[*v].to_vec() } else { vec![*v] }).collect();
+    f.vals.extend(new)
 }
 
 pub fn half(ty: Type) -> Type {
@@ -52,13 +68,14 @@ struct Splitter<'a> {
     f: Function,
     halves: IndexVec<Value, [Value; 2]>,
     tails: IndexVec<Block, Block>,
+    part: u32,
     split: bool,
     masked: &'a dyn Fn(Type) -> bool,
 }
 
 impl Splitter<'_> {
     fn wide(&self, ty: Type) -> bool {
-        self.split && ty.bytes() > HALF
+        self.split && ty.bytes() > self.part
     }
     fn params(&mut self, b: Block) {
         let old = std::mem::take(&mut self.f.blocks[b].params);
@@ -80,14 +97,26 @@ impl Splitter<'_> {
             t
         });
         for l in &mut lists {
-            let old = self.f.vals[*l].to_vec();
-            if old.iter().any(|v| self.wide(self.f.ty(*v))) {
-                let new: Vec<Value> = old.iter().flat_map(|v| if self.wide(self.f.ty(*v)) { self.halves[*v].to_vec() } else { vec![*v] }).collect();
-                *l = self.f.vals.extend(new);
-            }
+            *l = self.halved_list(*l);
         }
         let mut lists = lists.into_iter();
         self.f.map_targets(b, |t| Target { args: lists.next().unwrap(), ..t });
+        let mut term = self.f.blocks[b].term;
+        if let Term::Ret(l) | Term::Fail(l) | Term::TailCall(_, l) | Term::Invoke { args: l, .. } = &mut term {
+            *l = self.halved_list(*l);
+            self.f.blocks[b].term = term;
+        }
+    }
+    fn halved_list(&mut self, l: List<Value>) -> List<Value> {
+        halved_list(&mut self.f, &self.halves, l, |ty| self.split && ty.bytes() > self.part)
+    }
+    fn signature(&mut self) {
+        let part = self.part;
+        let halved = |tys: &[Type]| -> Vec<Type> { tys.iter().flat_map(|t| if t.bytes() > part { vec![half(*t); 2] } else { vec![*t] }).collect() };
+        let sig = &mut self.f.sig;
+        sig.rets = halved(&sig.rets);
+        sig.errs = sig.errs.as_deref().map(halved);
+        sig.params = sig.params.iter().flat_map(|p| if p.ty.bytes() > part { vec![Param { ty: half(p.ty), ..*p }; 2] } else { vec![*p] }).collect();
     }
     fn block(&mut self, b: Block) {
         let f = &self.f;
@@ -102,11 +131,11 @@ impl Splitter<'_> {
         }
         let d = &mut self.f.blocks[b];
         let (insts, term, span, cold) = (std::mem::take(&mut d.insts), std::mem::replace(&mut d.term, Term::None), d.term_span, d.cold);
-        let mut x = Lowerer { b: Builder::at(&mut self.f, b), halves: &mut self.halves, split: self.split, masked: self.masked };
+        let mut x = Lowerer { b: Builder::at(&mut self.f, b), halves: &mut self.halves, part: self.part, split: self.split, masked: self.masked };
         for i in insts {
             x.b.span = x.b.f.spans[i];
-            let (op, first) = (x.b.f.insts[i].op, x.b.f.insts[i].first);
-            match x.lower(op, first) {
+            let InstNode { op, first, count } = x.b.f.insts[i];
+            match x.lower(op, first, count) {
                 Out::Same => {}
                 Out::Gone => {
                     x.b.f.insts[i].op = Inst::Nop;
@@ -141,6 +170,7 @@ enum Out {
 struct Lowerer<'a> {
     b: Builder<'a>,
     halves: &'a mut IndexVec<Value, [Value; 2]>,
+    part: u32,
     split: bool,
     masked: &'a dyn Fn(Type) -> bool,
 }
@@ -150,7 +180,7 @@ impl Lowerer<'_> {
         self.b.f.ty(v)
     }
     fn wide(&self, ty: Type) -> bool {
-        self.split && ty.bytes() > HALF
+        self.split && ty.bytes() > self.part
     }
     fn is_wide(&self, v: Value) -> bool {
         self.wide(self.ty(v))
@@ -177,19 +207,19 @@ impl Lowerer<'_> {
             self.b.ins(op)
         }))
     }
-    fn lower(&mut self, op: Inst, result: Value) -> Out {
+    fn lower(&mut self, op: Inst, result: Value, count: u32) -> Out {
         use Inst::*;
         let to = if result.is_some() { self.ty(result) } else { Type::B1 };
         match op {
             MaskLoad(ty, k, p, o, m) if self.wide(ty) => {
                 let k = self.halves[k];
                 let h = half(ty);
-                Out::Halves([(k[0], o), (k[1], o + HALF as i32)].map(|(k, o)| self.masked_load(h, k, p, o, Self::part(m))))
+                Out::Halves([(k[0], o), (k[1], o + self.part as i32)].map(|(k, o)| self.masked_load(h, k, p, o, self.part_of(m))))
             }
             MaskStore(v, k, p, o, m) if self.is_wide(v) => {
                 let (v, k) = (self.halves[v], self.halves[k]);
                 for n in 0..2 {
-                    self.masked_store(v[n], k[n], p, o + n as i32 * HALF as i32, Self::part(m));
+                    self.masked_store(v[n], k[n], p, o + n as i32 * self.part as i32, self.part_of(m));
                 }
                 Out::Gone
             }
@@ -203,17 +233,19 @@ impl Lowerer<'_> {
                 self.masked_store(v, k, p, o, m);
                 Out::Gone
             }
-            Load(ty, p, o, m) if self.wide(ty) => self.each(|_, k| Load(half(ty), p, o + k as i32 * HALF as i32, Self::part(m))),
+            Load(ty, p, o, m) if self.wide(ty) => self.each(|s, k| Load(half(ty), p, o + k as i32 * s.part as i32, s.part_of(m))),
             Store(v, p, o, m) if self.is_wide(v) => {
                 let v = self.halves[v];
                 for k in 0..2 {
-                    self.b.emit(Store(v[k], p, o + k as i32 * HALF as i32, Self::part(m)));
+                    let m = self.part_of(m);
+                    self.b.emit(Store(v[k], p, o + k as i32 * self.part as i32, m));
                 }
                 Out::Gone
             }
             Vconst(ty, c) if self.wide(ty) => {
                 let bytes = self.b.f.consts[c].clone();
-                Out::Halves([0, 1].map(|k| self.b.vconst(half(ty), &bytes[k * HALF as usize..][..HALF as usize])))
+                let n = self.part as usize;
+                Out::Halves([0, 1].map(|k| self.b.vconst(half(ty), &bytes[k * n..][..n])))
             }
             Splat(ty, x) if self.wide(ty) => {
                 let v = self.b.ins(Splat(half(ty), x));
@@ -264,7 +296,7 @@ impl Lowerer<'_> {
             }
             Cast(o, _, x) if self.wide(to) || self.is_wide(x) => {
                 let x = self.parts(x);
-                let h = if o == CastOp::Bitcast { to.scalar().vec(HALF / to.scalar_bytes()) } else { half(to) };
+                let h = if o == CastOp::Bitcast { to.scalar().vec(self.part / to.scalar_bytes()) } else { half(to) };
                 let v = x.map(|x| self.b.cast(o, h, x));
                 if self.wide(to) { Out::Halves(v) } else { Out::Op(self.join_op(v)) }
             }
@@ -296,8 +328,33 @@ impl Lowerer<'_> {
                     Out::Op(self.pick(&from, &mask))
                 }
             }
+            Call(callee, l) => self.call(callee, l, result, count),
             _ => Out::Same,
         }
+    }
+    fn call(&mut self, callee: Callee, l: List<Value>, first: Value, count: u32) -> Out {
+        let (split, part) = (self.split, self.part);
+        let l = halved_list(self.b.f, self.halves, l, |ty| split && ty.bytes() > part);
+        let results: Vec<Value> = (0..count).map(|k| Value(first.0 + k)).collect();
+        if !results.iter().any(|v| self.is_wide(*v)) {
+            return Out::Op(Inst::Call(callee, l));
+        }
+        let tys: Vec<Type> = results.iter().flat_map(|v| if self.is_wide(*v) { vec![half(self.ty(*v)); 2] } else { vec![self.ty(*v)] }).collect();
+        let call = self.b.f.make_inst(Inst::Call(callee, l), &tys, self.b.span);
+        let cur = self.b.cur;
+        self.b.f.blocks[cur].insts.push(call);
+        let mut new = self.b.f.insts[call].results();
+        for v in results {
+            if self.is_wide(v) {
+                self.halves[v] = [new.next().unwrap(), new.next().unwrap()];
+            } else {
+                let i = self.b.f.insts.push(InstNode { op: Inst::BlackBox(new.next().unwrap()), first: v, count: 1 });
+                self.b.f.spans.push(self.b.span);
+                self.b.f.values[v].def = Def::Inst(i, 0);
+                self.b.f.blocks[cur].insts.push(i);
+            }
+        }
+        Out::Gone
     }
     fn pick(&mut self, from: &[Value], mask: &[u32]) -> Inst {
         let n = self.ty(from[0]).lanes();
@@ -323,8 +380,8 @@ impl Lowerer<'_> {
         let c = mask.iter().zip(0..).map(|(l, k)| if first.contains(&(l / n)) { k } else { lanes + k } as u8).collect::<Vec<u8>>();
         Inst::Shuffle(a, b, self.b.f.consts.push(c.into()))
     }
-    fn part(m: Mem) -> Mem {
-        Mem { align_log2: m.align_log2.min(HALF.trailing_zeros() as u8), ..m }
+    fn part_of(&self, m: Mem) -> Mem {
+        Mem { align_log2: m.align_log2.min(self.part.trailing_zeros() as u8), ..m }
     }
     fn per_lane(&mut self, k: Value, cur: Option<Value>, mut f: impl FnMut(&mut Self, u32, Option<Value>) -> Option<Value>) -> Option<Value> {
         let ty = self.ty(k);
