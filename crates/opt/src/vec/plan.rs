@@ -1150,7 +1150,7 @@ impl<'a> Planner<'a, '_> {
                 if let (Some(d), true) = (d, a.stride == b.stride) {
                     let (sa, sb) = (a.ty.bytes() as i64, b.ty.bytes() as i64);
                     if a.stride == 0 {
-                        if d < sb && -d < sa {
+                        if d > -sa && d < sb {
                             no!("overlapping accesses to one location");
                         }
                         continue;

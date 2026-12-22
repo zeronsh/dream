@@ -621,13 +621,18 @@ impl<'a> Scev<'a> {
         let nr = self.range(n, signed);
         let csigned = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
         if cc == Cc::Ne {
+            if d.abs() != 1 {
+                return Some(false);
+            }
             let (np, sp) = (self.ext(n, signed), self.ext(start, signed));
-            let sp = if on_next { sp } else { sp.plus(-(d as i64)) };
-            return Some(match d {
-                1 => self.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &sp, &np) && self.prove(l, Cc::Ne, &sp, &np),
-                -1 => self.prove(l, if signed { Cc::Sge } else { Cc::Uge }, &sp, &np) && self.prove(l, Cc::Ne, &sp, &np),
-                _ => false,
-            });
+            let sp = if on_next { sp } else { sp.plus(-d as i64) };
+            let toward = match (signed, d > 0) {
+                (true, true) => Cc::Sle,
+                (false, true) => Cc::Ule,
+                (true, false) => Cc::Sge,
+                (false, false) => Cc::Uge,
+            };
+            return Some(self.prove(l, toward, &sp, &np) && self.prove(l, Cc::Ne, &sp, &np));
         }
         if csigned != signed {
             if d < 0 || self.range(start, true).0 < 0 {

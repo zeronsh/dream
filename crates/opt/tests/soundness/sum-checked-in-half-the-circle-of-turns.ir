@@ -1,0 +1,31 @@
+func @nest(v0: ptr, v1: ptr, v2: ptr, v3: i64, v4: i64, v5: i64) {
+b0:
+  v6 = iconst.i64 0
+  jump b1(v6)
+b1(v7: i64):
+  v8 = iconst.i64 0
+  jump b2(v8)
+b2(v9: i64):
+  v10 = cmp.ult v9, v3
+  br v10, b3, b4
+b3:
+  v11 = ck.uadd v7, v9
+  v12 = cmp.ult v11, v5
+  check.bounds v12
+  v13 = iconst.i64 1
+  v14 = add v9, v13
+  jump b2(v14)
+b4:
+  v15 = iconst.i64 1
+  jump b1(v15)
+}
+
+func @main(v0: ptr) export {
+b0:
+  v1 = iconst.i64 -9223372036854775808
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  call @nest(v0, v0, v0, v1, v2, v3)
+  ret
+}
+

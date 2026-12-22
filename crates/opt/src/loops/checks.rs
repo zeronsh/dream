@@ -23,9 +23,13 @@ impl Safe {
     }
 }
 
+fn steps_of(turns: u64) -> i64 {
+    turns.wrapping_sub(1) as i64
+}
+
 pub fn last_value(t0: &Poly, d: i64, trip: &Trip) -> Option<Poly> {
     if let Some(k) = trip.known {
-        return Some(t0.plus(d.wrapping_mul(k as i64 - 1)));
+        return Some(t0.plus(d.wrapping_mul(steps_of(k))));
     }
     if trip.den != 1 || trip.clamp.is_some() {
         return None;
@@ -38,7 +42,7 @@ pub fn covers(s: &mut Scev, alias: &Alias, l: LoopId, first: &Loc, stride: i64, 
         if stride.unsigned_abs() as u128 * k as u128 > i64::MAX as u128 {
             return None;
         }
-        let last = Loc { addr: first.addr.plus(stride.wrapping_mul(k as i64 - 1)), ..*first };
+        let last = Loc { addr: first.addr.plus(stride.wrapping_mul(steps_of(k))), ..*first };
         if [first, &last].iter().all(|e| alias.dereferenceable(s.f, e)) {
             return Some(first.root);
         }
@@ -236,7 +240,7 @@ fn ascending(s: &mut Scev, l: LoopId, cc: Cc, a: &Poly, d: &Poly, n: &Poly, trip
     }
     let steps = match trip.known {
         Some(0) => return None,
-        Some(k) => Poly::konst(k as i64 - 1),
+        Some(k) => Poly::konst(steps_of(k)),
         None if trip.den == 1 && trip.clamp.is_none() => trip.num.plus(-1),
         None => return None,
     };
