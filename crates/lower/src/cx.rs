@@ -269,10 +269,12 @@ impl<'a> Cx<'a> {
     pub fn keep_machine(&self, ty: Ty, m: crate::machine::Machine) -> Arc<crate::machine::Machine> {
         self.machines.lock().unwrap().entry(ty).or_insert_with(|| Arc::new(m)).clone()
     }
+    pub fn known_machine(&self, ty: Ty) -> Option<Arc<crate::machine::Machine>> {
+        self.machines.lock().unwrap().get(&ty).cloned()
+    }
     pub fn machine(&self, ty: Ty) -> Arc<crate::machine::Machine> {
         self.layout(ty);
-        let known = self.machines.lock().unwrap().get(&ty).cloned();
-        known.unwrap_or_else(|| self.keep_machine(ty, crate::machine::build(self, ty)))
+        self.known_machine(ty).unwrap_or_else(|| self.keep_machine(ty, crate::machine::build(self, ty)))
     }
     pub fn tests(&self) -> Vec<DefId> {
         self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some()).collect()

@@ -17,8 +17,15 @@ pub struct Suspends {
     pub homes: Vec<(Value, u32)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Init {
+    Bits(Inst),
+    Field(Type, u32),
+}
+
 pub struct Machine {
     pub lay: Layout,
+    pub init: Vec<(u32, Init)>,
     pub f: Function,
     pub sigs: Vec<dream_ir::Sig>,
 }
@@ -28,7 +35,11 @@ thread_local! {
 }
 
 pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
-    let TyKind::Opaque(def, _) = ty.kind() else { panic!("not an iterator type") };
+    let TyKind::Opaque(def, args) = ty.kind() else { panic!("not an iterator type") };
+    if args.len() < cx.generic_count(def) + cx.needs(def, args).len() {
+        cx.error("E0900", cx.p.defs[def].span, format!("keeping an iterator from `{}` as a value, although it needs services, is not part of this compiler yet; use it directly in `for` or call its methods at once", cx.p.path(def)));
+        return Layout { size: 8, align: 8, ..empty(ty, false) };
+    }
     if OPEN.with_borrow(|o| o.contains(&ty)) {
         cx.error("E0901", cx.p.defs[def].span, "this iterator contains itself, so it has no finite size");
         return Layout { size: 8, align: 8, ..empty(ty, false) };
@@ -120,14 +131,26 @@ pub fn build(cx: &Cx, ty: Ty) -> Machine {
     fx.b.term(Term::Switch { val: state, cases, default: to(over) });
 
     let mut homes = std::mem::take(&mut fx.suspends.homes);
-    let mut tracked: Vec<Block> = points.iter().flat_map(|p| [p.0, p.1]).collect();
+    let mut tracked: Vec<Block> = std::iter::once(start).chain(points.iter().flat_map(|p| [p.0, p.1])).collect();
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
-    let f = finish(f, &forward, &mut tracked, &mut homes);
-    let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).filter(|c| c.0.is_some()).collect();
-    let me = f.blocks[Function::ENTRY].params[abi.params[0].at as usize];
-    let (f, size, align) = split(f, &pairs, &homes, me, hl.size, hl.align);
-    Machine { lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone() }, f, sigs }
+    let mut f = finish(f, &forward, &mut tracked, &mut homes);
+    let (mut size, mut align) = (hl.size, hl.align);
+    let me = |f: &Function| f.blocks[Function::ENTRY].params[abi.params[0].at as usize];
+    let init = if tracked[0].is_some() {
+        let mut r = Rotation { state: hl.fields()[0].off as i32, me: me(&f), homes: &homes, size: &mut size, align: &mut align };
+        r.rotate(&mut f, &mut tracked)
+    } else {
+        vec![]
+    };
+    let mut tracked: Vec<Block> = tracked[1..].chunks(2).filter(|c| c[0].is_some()).flatten().copied().collect();
+    if !init.is_empty() {
+        f = finish(f, &FxHashMap::default(), &mut tracked, &mut homes);
+    }
+    let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).collect();
+    let me = me(&f);
+    let (f, size, align) = split(f, &pairs, &homes, me, size, align);
+    Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone() }, f, sigs }
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -202,6 +225,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             self.store(at, v);
         }
+        for (off, init) in self.cx.known_machine(il.ty).map_or(vec![], |m| m.init.clone()) {
+            let v = match init {
+                Init::Bits(op) => self.b.ins(op),
+                Init::Field(ty, from) => self.load(d.add(from), ty),
+            };
+            self.store(d.add(off), v);
+        }
         let n = self.cx.generic_count(def);
         let needs = self.cx.needs(def, args);
         for (i, s) in needs.iter().enumerate() {
@@ -219,6 +249,153 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
         Place::Mem(Addr { temp: true, ..d })
+    }
+}
+
+struct Step {
+    block: Block,
+    args: Vec<Value>,
+    before: usize,
+}
+struct Chain {
+    steps: Vec<Step>,
+    insts: Vec<(dream_ir::InstId, Inst)>,
+    walked: Vec<Block>,
+}
+
+const EAGER: usize = 12;
+
+fn chain(f: &Function, from: Block, homes: &[(Value, u32)]) -> Chain {
+    let mut c = Chain { steps: vec![], insts: vec![], walked: vec![] };
+    let mut known: FxHashMap<Value, Value> = FxHashMap::default();
+    let mut at = from;
+    while !c.walked.contains(&at) {
+        let d = &f.blocks[at];
+        let ok = |i: &dream_ir::InstId| {
+            let op = &f.insts[*i].op;
+            op.is_pure() && !op.may_trap() && !op.may_ub() || homes.iter().any(|h| h.0 == f.insts[*i].first)
+        };
+        let Term::Jump(t) = d.term else { break };
+        if !d.insts.iter().all(ok) || c.insts.len() + d.insts.len() > EAGER + homes.len() {
+            break;
+        }
+        c.walked.push(at);
+        for i in &d.insts {
+            let mut op = f.insts[*i].op;
+            visit_direct(&mut op, |o| *o = *known.get(o).unwrap_or(o));
+            c.insts.push((*i, op));
+        }
+        let args: Vec<Value> = f.vals[t.args].iter().map(|v| *known.get(v).unwrap_or(v)).collect();
+        for (p, a) in f.blocks[t.block].params.iter().zip(&args) {
+            known.insert(*p, *a);
+        }
+        c.steps.push(Step { block: t.block, args, before: c.insts.len() });
+        at = t.block;
+    }
+    c
+}
+
+struct Rotation<'r> {
+    state: i32,
+    me: Value,
+    homes: &'r [(Value, u32)],
+    size: &'r mut u64,
+    align: &'r mut u32,
+}
+impl Rotation<'_> {
+    fn rotate(&mut self, f: &mut Function, tracked: &mut [Block]) -> Vec<(u32, Init)> {
+        let first = chain(f, tracked[0], self.homes);
+        let chains: Vec<Option<Chain>> = tracked[1..].chunks(2).map(|c| c[0].is_some().then(|| chain(f, c[1], &[]))).collect();
+        let shared = |c: &Chain| c.steps.iter().find(|s| first.steps.iter().any(|x| x.block == s.block)).map(|s| s.block);
+        let Some(head) = chains.iter().flatten().find_map(shared) else { return vec![] };
+        let entry = first.steps.iter().find(|s| s.block == head).unwrap();
+        let mut inits = vec![];
+        for v in &entry.args {
+            let i = match (self.homes.iter().find(|h| h.0 == *v), f.def_inst(*v)) {
+                (Some(h), _) => Init::Field(f.ty(*v), h.1),
+                (_, Some(op @ (Inst::Iconst(..) | Inst::Fconst(..)))) => Init::Bits(op),
+                _ => return vec![],
+            };
+            inits.push(i);
+        }
+        let before = first.steps.iter().position(|s| s.block == head).unwrap() + 1;
+        if !self.hoist(f, &first.walked[..before]) {
+            return vec![];
+        }
+        let mut cells = vec![];
+        for v in &entry.args {
+            let w = f.ty(*v).bytes();
+            *self.size = self.size.div_ceil(w as u64) * w as u64;
+            *self.align = (*self.align).max(w);
+            cells.push(*self.size as u32);
+            *self.size += w as u64;
+        }
+        let resume = f.add_block();
+        let mut loads = vec![];
+        for (v, at) in entry.args.iter().zip(&cells) {
+            let ty = f.ty(*v);
+            loads.push(self.append(f, resume, Inst::Load(ty, self.me, *at as i32, Mem::natural(ty).with(Mem::DEREF))));
+        }
+        let args = f.vals.extend(loads);
+        f.blocks[resume].term = Term::Jump(Target { block: head, args });
+        let mut merged = vec![0i64];
+        for (k, c) in chains.iter().enumerate() {
+            let Some(step) = c.as_ref().and_then(|c| c.steps.iter().find(|s| s.block == head)) else { continue };
+            let from = tracked[1 + 2 * k];
+            let mut made: FxHashMap<Value, Value> = FxHashMap::default();
+            if let Some(at) = f.blocks[from].insts.iter().rposition(|i| matches!(f.insts[*i].op, Inst::Store(_, p, off, _) if p == self.me && off == self.state)) {
+                f.blocks[from].insts.remove(at);
+            }
+            for (i, op) in &c.as_ref().unwrap().insts[..step.before] {
+                let mut op = *op;
+                visit_direct(&mut op, |o| *o = *made.get(o).unwrap_or(o));
+                let old = f.insts[*i].first;
+                let new = self.append(f, from, op);
+                made.insert(old, new);
+            }
+            for (v, at) in step.args.iter().zip(&cells) {
+                let v = *made.get(v).unwrap_or(v);
+                let op = Inst::Store(v, self.me, *at as i32, Mem::natural(f.ty(v)));
+                self.append(f, from, op);
+            }
+            let zero = self.append(f, from, Inst::Iconst(Type::I32, 0));
+            self.append(f, from, Inst::Store(zero, self.me, self.state, Mem::natural(Type::I32)));
+            merged.push(k as i64 + 1);
+            tracked[1 + 2 * k] = Block::NONE;
+            tracked[2 + 2 * k] = Block::NONE;
+        }
+        let Term::Switch { val, cases, default } = f.blocks[Function::ENTRY].term else { unreachable!() };
+        let to = Target { block: resume, args: List::EMPTY };
+        let left: Vec<(i64, Target)> = std::iter::once((0, to)).chain(f.cases[cases].iter().copied().filter(|c| !merged.contains(&c.0))).collect();
+        let cases = f.cases.extend(left);
+        f.blocks[Function::ENTRY].term = Term::Switch { val, cases, default };
+        cells.into_iter().zip(inits).collect()
+    }
+    fn append(&self, f: &mut Function, b: Block, op: Inst) -> Value {
+        let tys = f.result_types(&op).unwrap();
+        let i = f.make_inst(op, tys.as_slice(), dream_base::Span::NONE);
+        f.blocks[b].insts.push(i);
+        f.insts[i].first
+    }
+    fn hoist(&self, f: &mut Function, blocks: &[Block]) -> bool {
+        let stays = |i: dream_ir::InstId| matches!(f.insts[i].op, Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::GlobalAddr(..)) || self.homes.iter().any(|h| h.0 == f.insts[i].first);
+        let inside = |v: Value| match f.values[v].def {
+            Def::Param(b, _) => blocks.contains(&b),
+            Def::Inst(i, _) => blocks.iter().any(|b| f.blocks[*b].insts.contains(&i)) && !stays(i),
+        };
+        let mut escapes = false;
+        for (b, d) in f.blocks.iter_enumerated().filter(|(b, _)| !blocks.contains(b)) {
+            let mut check = |v: Value| escapes |= v.is_some() && inside(v);
+            d.insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut check));
+            f.term_operands(&f.blocks[b].term, &mut check);
+        }
+        if escapes {
+            return false;
+        }
+        let moved: Vec<_> = blocks.iter().flat_map(|b| &f.blocks[*b].insts).copied().filter(|i| stays(*i)).collect();
+        f.blocks[Function::ENTRY].insts.extend(moved);
+        blocks.iter().for_each(|b| f.blocks[*b].insts.clear());
+        true
     }
 }
 
