@@ -1,7 +1,8 @@
 use std.json
 use std.json.Json
+use std.mail.{Answer, Letter, Mailbox, Unanswered, ask}
 use std.os.{IoError, Mode}
-use std.task.{Cancelled, Channel, SendError}
+use std.task.{Cancelled, SendError}
 
 pub trait Actor: Owned {
     type Message: Owned
@@ -27,6 +28,8 @@ impl From<IoError> for Failure { fn from(move e: IoError) -> Failure { Disk(e) }
 impl From<SendError> for Failure { fn from(move e: SendError) -> Failure { Failure.Cancelled } }
 
 impl From<Cancelled> for Failure { fn from(move e: Cancelled) -> Failure { Failure.Cancelled } }
+
+impl From<Unanswered> for Failure { fn from(move e: Unanswered) -> Failure { Failure.Cancelled } }
 
 pub struct Durable<A: Actor> {
     pub state: A
@@ -90,48 +93,45 @@ impl<A: Actor> Durable<A> {
         for e in move events { self.remember(move e) }
         reply
     }
-    pub fn run(mut self, letters: Channel<Letter<A.Message>>, desks: [Channel<A.Reply>])
+    pub fn run(mut self, door: Mailbox<Question<A>>)
         needs Alloc, Fs, Io
         fails Failure
     {
-        while letters.receive()? is Some(letter) {
-            desks[letter.desk].send(self.handle(letter.message)?)?
-        }
+        door.serve(|question| {
+            let Question { message, answer } = move question
+            answer.by(|| self.handle(message)?)?
+        })?
     }
 }
 
-pub struct Letter<M> { desk: usize, message: M }
+@derive(Letter)
+pub struct Question<A: Actor> { message: A.Message, answer: Answer<A.Reply> }
 
 pub struct Hall<A: Actor> {
-    doors: Map<String, Channel<Letter<A.Message>>>
-    desks: Vec<Channel<A.Reply>>
+    doors: Map<String, Mailbox<Question<A>>>
 }
 
 impl<A: Actor> Hall<A> {
-    pub fn ask(self, desk: usize, name: str, move message: A.Message) -> A.Reply
+    pub fn ask(self, name: str, move message: A.Message) -> A.Reply
         needs Io
         fails Failure
     {
         let door = self.doors.get(name) else { fail Unknown }
-        door.send(Letter { desk, message: move message })?
-        let Some(reply) = self.desks[desk].receive()? else { fail Failure.Cancelled }
-        reply
+        ask(|answer| door.send(Question { move message, move answer })?)?
     }
 }
 
 pub fn host<A: Actor>(
     folder: str,
     names: [str],
-    desks: usize,
     fresh: fn(str) -> A,
     visit: fn(Hall<A>) fails Failure
 )
     needs Alloc, Fs, Io
     fails Failure
 {
-    var hall: Hall<A> = Hall { doors: Map.new(), desks: [] }
-    for n in names { hall.doors.insert(n.to_string(), Channel.new(8)) }
-    for _ in 0..desks { hall.desks.push(Channel.new(1)) }
+    var hall: Hall<A> = Hall { doors: Map.new() }
+    for n in names { hall.doors.insert(n.to_string(), Mailbox.new(8)) }
     var awake: Vec<(Durable<A>, String)> = []
     for n in names { awake.push((Durable.wake(fresh(n), "{folder}/{n}.log")?, n.to_string())) }
     let open: view Hall<A> = hall
@@ -140,7 +140,7 @@ pub fn host<A: Actor>(
             tasks.spawn(move {
                 var actor = move actor
                 let Some(door) = open.doors.get(name) else { fail Unknown }
-                actor.run(door, open.desks)?
+                actor.run(door)?
             })
         }
         visit(open)?

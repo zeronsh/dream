@@ -1,6 +1,6 @@
 use std.intrinsics.{
     addr_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store, atomic_sub,
-    atomic_xchg, fn_addr, int_to_ptr, slice_ptr
+    atomic_xchg, fn_addr, int_to_ptr, pause, slice_ptr
 }
 use std.ring.{READ, Request}
 use std.rt.{map_memory, unmap_memory}
@@ -10,33 +10,46 @@ use std.thread.{end_of_thread, start_helper}
 
 pub const MOST_HELPERS: usize = 16
 const OFFICE_BYTES: usize = 4096
+const NAPS: u32 = 1
+pub const HEARS_BELL: u32 = 2
+const NO_BELL: u32 = 0xffff_ffff
 const CREW_PLACE: usize = 1024
 
 @sealed
 pub struct Inbox {
     first: usize = 0
     asleep: u32 = 0
-    bell_in: u32 = 0
-    bell_out: u32 = 0
+    visitors: u32 = 0
+    bell_in: u32 = NO_BELL
+    bell_out: u32 = NO_BELL
 }
 
 fn inbox_at(at: usize) -> ptr<Inbox> { int_to_ptr<Inbox>(at) }
 
 @internal
 pub fn new_inbox() -> usize {
-    let (out, into) = sys.new_bell()
-    if out < 0 { return 0 }
     let at = map_memory(OFFICE_BYTES)
-    inbox_at(at).store(Inbox { bell_out: out as u32, bell_in: into as u32 })
+    inbox_at(at).store(Inbox {})
     crew_at(at).store(Crew {})
     at
 }
 
 @internal
+pub fn has_bell(at: usize) -> bool {
+    if inbox_at(at).peek().bell_out != NO_BELL { return true }
+    let (out, into) = sys.new_bell()
+    if out < 0 { return false }
+    addr_of(inbox_at(at).place().bell_out).store(out as u32)
+    addr_of(inbox_at(at).place().bell_in).store(into as u32)
+    true
+}
+
+@internal
 pub fn close_inbox(at: usize) {
     if crew_at(at).peek().count > 0 { dismiss(at) }
+    while atomic_load(addr_of(inbox_at(at).place().visitors)) != 0 { pause() }
     let (out, into) = (inbox_at(at).peek().bell_out, inbox_at(at).peek().bell_in)
-    sys.close(out as usize)
+    if out != NO_BELL { sys.close(out as usize) }
     if into != out { sys.close(into as usize) }
     unmap_memory(at, OFFICE_BYTES)
 }
@@ -46,22 +59,34 @@ pub fn close_inbox(at: usize) {
 pub fn bell_of(at: usize) -> u32 { inbox_at(at).peek().bell_out }
 
 @internal
-pub fn falls_asleep(at: usize) -> bool {
-    atomic_store(addr_of(inbox_at(at).place().asleep), 1u32)
+pub fn falls_asleep(at: usize, how: u32) -> bool {
+    atomic_store(addr_of(inbox_at(at).place().asleep), how)
     if atomic_load(addr_of(inbox_at(at).place().first)) == 0 { return true }
     wakes_up(at)
     false
 }
 
 @internal
+pub fn nap(at: usize, limit: u64) {
+    if !falls_asleep(at, NAPS) { return }
+    sys.wait_on_for(addr_of(inbox_at(at).place().asleep).address(), NAPS, limit)
+    wakes_up(at)
+}
+
+@internal
 pub fn wakes_up(at: usize) { atomic_store(addr_of(inbox_at(at).place().asleep), 0u32) }
 
 @sealed
-pub struct Errand {
+pub struct Slip {
     next: usize = 0
     owner: usize
-    request: Request
     result: isize = 0
+}
+
+@sealed
+pub struct Errand {
+    slip: Slip
+    request: Request
 }
 
 struct Crew {
@@ -79,19 +104,30 @@ struct Crew {
 @internal
 pub fn errand_at(at: usize) -> ptr<Errand> { int_to_ptr<Errand>(at) }
 
+@inline
+@internal
+pub fn slip_at(at: usize) -> ptr<Slip> { int_to_ptr<Slip>(at) }
+
 @internal
 pub fn drop_in(inbox: usize, at: usize) {
     let inbox = inbox_at(inbox)
     let first = addr_of(inbox.place().first)
+    let visitors = addr_of(inbox.place().visitors)
+    atomic_add(visitors, 1u32)
     loop {
         let before = atomic_load(first)
-        addr_of(errand_at(at).place().next).store(before)
+        addr_of(slip_at(at).place().next).store(before)
         if atomic_cas(first, before, at).1 { break }
     }
     let asleep = addr_of(inbox.place().asleep)
-    if atomic_load(asleep) != 0 && atomic_xchg(asleep, 0u32) != 0 {
-        sys.ring_bell(inbox.peek().bell_in as usize)
+    if atomic_load(asleep) != 0 {
+        match atomic_xchg(asleep, 0u32) {
+            0 => {}
+            NAPS => futex_wake(asleep, 1)
+            _ => sys.ring_bell(inbox.peek().bell_in as usize)
+        }
     }
+    atomic_sub(visitors, 1u32)
 }
 
 @internal
@@ -106,8 +142,8 @@ fn take_held(inbox: usize) -> usize {
     var at = atomic_xchg(first, 0usize)
     var turned = 0usize
     while at != 0 {
-        let next = errand_at(at).peek().next
-        addr_of(errand_at(at).place().next).store(turned)
+        let next = slip_at(at).peek().next
+        addr_of(slip_at(at).place().next).store(turned)
         turned = at
         at = next
     }
@@ -117,11 +153,11 @@ fn take_held(inbox: usize) -> usize {
 fn crew_at(at: usize) -> ptr<Crew> { int_to_ptr<Crew>(at + CREW_PLACE) }
 
 fn append(c: ptr<Crew>, at: usize) {
-    addr_of(errand_at(at).place().next).store(0)
+    addr_of(errand_at(at).place().slip.next).store(0)
     if c.peek().last == 0 {
         addr_of(c.place().first).store(at)
     } else {
-        addr_of(errand_at(c.peek().last).place().next).store(at)
+        addr_of(errand_at(c.peek().last).place().slip.next).store(at)
     }
     addr_of(c.place().last).store(at)
 }
@@ -129,7 +165,7 @@ fn append(c: ptr<Crew>, at: usize) {
 fn take_first(c: ptr<Crew>) -> usize {
     let at = c.peek().first
     if at == 0 { return 0 }
-    let next = errand_at(at).peek().next
+    let next = errand_at(at).peek().slip.next
     addr_of(c.place().first).store(next)
     if next == 0 { addr_of(c.place().last).store(0) }
     at
@@ -167,14 +203,14 @@ pub fn take_back(crew: usize, at: usize) -> bool {
     var here = c.peek().first
     while here != 0 && here != at {
         before = here
-        here = errand_at(here).peek().next
+        here = errand_at(here).peek().slip.next
     }
     if here != 0 {
-        let next = errand_at(here).peek().next
+        let next = errand_at(here).peek().slip.next
         if before == 0 {
             addr_of(c.place().first).store(next)
         } else {
-            addr_of(errand_at(before).place().next).store(next)
+            addr_of(errand_at(before).place().slip.next).store(next)
         }
         if next == 0 { addr_of(c.place().last).store(before) }
     }
@@ -193,8 +229,8 @@ fn help(crew: usize) -> usize {
         end_turn(turn)
         if at != 0 {
             let errand = errand_at(at)
-            addr_of(errand.place().result).store(errand.peek().request.directly())
-            drop_in(crew, at)
+            addr_of(errand.place().slip.result).store(errand.peek().request.directly())
+            drop_in(crew, addr_of(errand.place().slip).address())
             continue
         }
         if atomic_load(ending) != 0 { return 0 }
@@ -226,7 +262,7 @@ test "helpers run errands and are gone afterwards" {
             let into = addr_of(s.place().bytes).address() + i * 5
             let errand = addr_of(s.place().errands).cast<Errand>().add(i)
             errand.store(Errand {
-                owner: i,
+                slip: Slip { owner: i }
                 request: Request { code: READ, fd: zeros, at: into, len: i % 6, extra: 0 }
             })
             expect send_errand(inbox, errand.address())
@@ -235,10 +271,10 @@ test "helpers run errands and are gone afterwards" {
         while count < 200 - round {
             var at = take_all(inbox)
             while at != 0 {
-                expect errand_at(at).peek().result == (errand_at(at).peek().owner % 6) as isize
-                total += errand_at(at).peek().owner
+                expect slip_at(at).peek().result == (slip_at(at).peek().owner % 6) as isize
+                total += slip_at(at).peek().owner
                 count += 1
-                at = errand_at(at).peek().next
+                at = slip_at(at).peek().next
             }
         }
         close_inbox(inbox)

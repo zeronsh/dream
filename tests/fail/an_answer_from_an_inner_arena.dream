@@ -1,0 +1,17 @@
+use std.mail.{Answer, Letter, Mailbox, ask}
+use std.task.TaskIo
+
+@derive(Letter)
+struct Name { answer: Answer<String> }
+
+fn inner(box: Mailbox<Name>) -> usize
+    needs Io, Alloc
+{
+    var n = 0usize
+    provide Alloc = Arena(65536)
+    var s = ask(|answer| box.send(Name { move answer })?) catch { _ => return 0 }
+    s.push_str("and grown")
+    s.len
+}
+
+fn main() {}

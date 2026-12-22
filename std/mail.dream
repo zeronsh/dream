@@ -1,0 +1,646 @@
+@trusted
+
+use std.crew.{Slip, drop_in}
+use std.derive.{variant_ignored, variant_pattern}
+use std.intrinsics.{
+    addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
+    atomic_xchg, int_to_ptr, size_of, slice_ptr
+}
+use std.macros.{Code, Field, Type}
+use std.memory.Passes
+use std.os.IoError
+use std.rt.{map_memory, unmap_memory}
+use std.sync.{Atomic, end_turn, take_turn}
+use std.time.millis
+use std.task.{
+    Cancelled, SendError, TaskIo, call_back, cells_of_loop, inbox_of_loop, is_cancelled, loop_here,
+    rest, task_here
+}
+
+const BLOCK_BYTES: usize = 4096
+const CELL_BYTES: usize = 64
+const ALIVE: isize = 0x4000_0000_0000_0000
+
+const OPEN: u32 = 0
+const FILLING: u32 = 1
+const SETTLED: u32 = 2
+const ON_ITS_WAY: u32 = 3
+const LEFT: u32 = 4
+
+struct Block {
+    next: usize
+    returned: usize
+    debt: isize
+    left: isize
+    home: usize
+    inbox: usize
+    free: usize
+}
+
+struct Cell {
+    state: u32
+    asker: usize
+    place: usize
+    next: usize
+    slip: Slip
+}
+
+fn block_at(at: usize) -> ptr<Block> { int_to_ptr<Block>(at) }
+
+fn cell_at(at: usize) -> ptr<Cell> { int_to_ptr<Cell>(at) }
+
+fn block_of(cell: usize) -> ptr<Block> { block_at(cell & ~(BLOCK_BYTES - 1)) }
+
+fn new_block(next: usize) -> usize {
+    let at = map_memory(BLOCK_BYTES)
+    var free = 0usize
+    var cell = at + BLOCK_BYTES - CELL_BYTES
+    while cell > at {
+        addr_of(cell_at(cell).place().next).store(free)
+        free = cell
+        cell -= CELL_BYTES
+    }
+    block_at(at).store(Block {
+        next,
+        returned: 0,
+        debt: ALIVE,
+        left: 0,
+        home: loop_here(),
+        inbox: inbox_of_loop(),
+        free
+    })
+    at
+}
+
+fn reclaim(block: ptr<Block>) {
+    if atomic_peek(addr_of(block.place().returned)) == 0 { return }
+    var at = atomic_xchg(addr_of(block.place().returned), 0usize)
+    while at != 0 {
+        let next = cell_at(at).peek().next
+        put_back(at)
+        addr_of(block.place().left).store(block.peek().left - 1)
+        atomic_add(addr_of(block.place().debt), 1isize)
+        at = next
+    }
+}
+
+fn put_back(cell: usize) {
+    let block = block_of(cell)
+    addr_of(cell_at(cell).place().next).store(block.peek().free)
+    addr_of(block.place().free).store(cell)
+}
+
+fn take_cell() -> usize {
+    let first = cells_of_loop()
+    var at = first.load()
+    while at != 0 {
+        let block = block_at(at)
+        if block.peek().free == 0 { reclaim(block) }
+        if block.peek().free != 0 { break }
+        at = block.peek().next
+    }
+    if at == 0 {
+        at = new_block(first.load())
+        first.store(at)
+    }
+    let cell = block_at(at).peek().free
+    addr_of(block_at(at).place().free).store(cell_at(cell).peek().next)
+    cell
+}
+
+@internal
+pub fn close_cells(first: usize) {
+    var at = first
+    while at != 0 {
+        let block = block_at(at)
+        let next = block.peek().next
+        let rest = block.peek().left - ALIVE
+        if atomic_add(addr_of(block.place().debt), rest) + rest == 0 { unmap_memory(at, BLOCK_BYTES) }
+        at = next
+    }
+}
+
+fn give_up(cell: usize) {
+    let block = block_of(cell)
+    let returned = addr_of(block.place().returned)
+    loop {
+        let before = atomic_load(returned)
+        addr_of(cell_at(cell).place().next).store(before)
+        if atomic_cas(returned, before, cell).1 { break }
+    }
+    if atomic_add(addr_of(block.place().debt), -1isize) == 1 {
+        unmap_memory(block.address(), BLOCK_BYTES)
+    }
+}
+
+pub enum Unanswered {
+    Declined
+    Cancelled
+}
+
+impl Display for Unanswered {
+    fn fmt(self, mut out: Fmt) {
+        out.write(match self { Declined => "nobody answered", Cancelled => "cancelled" })
+    }
+}
+
+impl From<Cancelled> for Unanswered {
+    fn from(move value: Cancelled) -> Unanswered { Unanswered.Cancelled }
+}
+
+@sealed
+@shared
+pub linear struct Answer<T: Owned> {
+    cell: usize
+    value: Passes<T> = Passes {}
+}
+
+impl<T: Owned> Answer<T> {
+    pub fn give(move self, move value: T) -> bool {
+        let Answer { cell, .. } = move self
+        settle(cell, |at| int_to_ptr<Option<T>>(at).store(Some(move value)))
+    }
+    pub fn decline(move self) {
+        let Answer { cell, .. } = move self
+        settle(cell, |_| {})
+    }
+    pub fn by<E>(move self, work: once fn() -> T fails E)
+        fails E
+    {
+        let value = work() catch {
+            e => {
+                self.decline()
+                fail e
+            }
+        }
+        self.give(move value)
+    }
+    pub fn is_awaited(self) -> bool {
+        atomic_load(addr_of(cell_at(self.cell).place().state)) == OPEN
+    }
+}
+
+fn settle(cell: usize, fill: once fn(usize)) -> bool {
+    let c = cell_at(cell)
+    let state = addr_of(c.place().state)
+    if block_of(cell).peek().home == loop_here() && atomic_load(state) == OPEN {
+        fill(c.peek().place)
+        addr_of(c.place().state).store(SETTLED)
+        call_back(c.peek().asker)
+        return true
+    }
+    if !atomic_cas(state, OPEN, FILLING).1 {
+        give_up(cell)
+        return false
+    }
+    fill(c.peek().place)
+    atomic_store(state, ON_ITS_WAY)
+    drop_in(block_of(cell).peek().inbox, addr_of(c.place().slip).address())
+    true
+}
+
+fn is_settled(c: ptr<Cell>) -> bool {
+    let state = atomic_load(addr_of(c.place().state))
+    state == SETTLED || state == ON_ITS_WAY && c.peek().slip.owner == 0
+}
+
+fn wait_until_settled(c: ptr<Cell>) {
+    while !is_settled(c) { rest() }
+}
+
+pub fn ask<T: Owned, E>(send: once fn(move Answer<T>) fails E) -> T
+    needs Io
+    fails E, Unanswered
+{
+    Io.start()
+    var value: Option<T> = None
+    let place = addr_of_mut(mut value)
+    let cell = take_cell()
+    let c = cell_at(cell)
+    let asker = task_here()
+    c.store(Cell {
+        state: OPEN,
+        asker,
+        place: place.address(),
+        next: 0,
+        slip: Slip { owner: asker | 1 }
+    })
+    var sent = try send(Answer { cell })
+    while sent is Ok(_) && !is_cancelled() && !is_settled(c) { rest() }
+    let is_left = !is_settled(c) && atomic_cas(addr_of(c.place().state), OPEN, LEFT).1
+    if is_left {
+        let block = block_of(cell)
+        addr_of(block.place().left).store(block.peek().left + 1)
+    } else {
+        wait_until_settled(c)
+        put_back(cell)
+    }
+    match move sent {
+        Err(e) => fail e
+        Ok(_) if is_left => fail Unanswered.Cancelled
+        Ok(_) => match place.load() { Some(x) => move x, None => fail Declined }
+    }
+}
+
+@lang("Letter")
+pub trait Letter {
+    fn undelivered(move self)
+}
+
+comptime fn has_answer(f: Field) -> bool { f.ty.name == "Answer" }
+
+pub comptime fn derive_letter(t: Type) -> Code {
+    if t.kind is Enum {
+        let whole = t.variants.iter().filter(|v| v.fields.iter().any(|f| has_answer(f)))
+        return quote {
+            impl<$for g in t.generics { $(Code.ident(g)), }> Letter for $t {
+                fn undelivered(move self) {
+                    match move self {
+                        $for v in whole {
+                            $(variant_pattern(v, "a")) => { $for f in v.fields { $if has_answer(f) { $(Code.ident("a{f.index}")).decline() } } }
+                        }
+                        $for v in t.variants.iter().filter(|v| !v.fields.iter().any(|f| has_answer(f))) { $(variant_ignored(v)) => {} }
+                    }
+                }
+            }
+        }
+    }
+    quote {
+        impl<$for g in t.generics { $(Code.ident(g)), }> Letter for $t {
+            fn undelivered(move self) {
+                $for f in t.fields { $if has_answer(f) { self.$(Code.ident(f.name)).decline() } }
+            }
+        }
+    }
+}
+
+struct Line {
+    first: usize = 0
+    last: usize = 0
+}
+
+struct Waiter {
+    slip: Slip
+    next: usize = 0
+    previous: usize = 0
+    line: usize = 0
+    home: usize
+    inbox: usize
+    called: bool = false
+}
+
+@shared
+struct Office<M> {
+    turn: u32
+    closed: bool
+    clerks: usize
+    capacity: usize
+    head: usize
+    len: usize
+    items: ptr<M>
+    receivers: Line
+    senders: Line
+}
+
+fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
+
+fn line_up(line: ptr<Line>, at: usize) {
+    let last = line.peek().last
+    let w = waiter_at(at)
+    addr_of(w.place().previous).store(last)
+    addr_of(w.place().next).store(0)
+    addr_of(w.place().line).store(line.address())
+    if last == 0 {
+        addr_of(line.place().first).store(at)
+    } else {
+        addr_of(waiter_at(last).place().next).store(at)
+    }
+    addr_of(line.place().last).store(at)
+}
+
+fn step_out(at: usize) {
+    let w = waiter_at(at)
+    let line = int_to_ptr<Line>(w.peek().line)
+    let (next, previous) = (w.peek().next, w.peek().previous)
+    if previous == 0 {
+        addr_of(line.place().first).store(next)
+    } else {
+        addr_of(waiter_at(previous).place().next).store(next)
+    }
+    if next == 0 {
+        addr_of(line.place().last).store(previous)
+    } else {
+        addr_of(waiter_at(next).place().previous).store(previous)
+    }
+    addr_of(w.place().line).store(0)
+}
+
+fn first_out(line: ptr<Line>) -> usize {
+    let at = line.peek().first
+    if at != 0 { step_out(at) }
+    at
+}
+
+fn call(at: usize) {
+    if at == 0 { return }
+    let w = waiter_at(at)
+    if w.peek().home == loop_here() {
+        let task = w.peek().slip.owner & ~1
+        addr_of(w.place().called).store(true)
+        call_back(task)
+    } else {
+        drop_in(w.peek().inbox, addr_of(w.place().slip).address())
+    }
+}
+
+fn all_out(line: ptr<Line>) -> usize {
+    let first = line.peek().first
+    var at = first
+    while at != 0 {
+        addr_of(waiter_at(at).place().line).store(0)
+        at = waiter_at(at).peek().next
+    }
+    line.store(Line {})
+    first
+}
+
+fn call_all(first: usize) {
+    var at = first
+    while at != 0 {
+        let next = waiter_at(at).peek().next
+        call(at)
+        at = next
+    }
+}
+
+fn is_called(w: ptr<Waiter>) -> bool { w.peek().called || w.peek().slip.owner == 0 }
+
+@sealed
+@shared
+pub struct Mailbox<M: Letter> {
+    office: ptr<Office<M>>
+}
+
+impl<M: Letter> Mailbox<M> {
+    pub fn new(capacity: usize) -> Mailbox<M>
+        needs Alloc
+        requires capacity > 0
+    {
+        let items = Alloc.alloc(capacity * size_of<M>(), align_of<M>()).cast<M>()
+        let office = Alloc.alloc(size_of<Office<M>>(), 8).cast<Office<M>>()
+        office.store(Office {
+            turn: 0,
+            closed: false,
+            clerks: 0,
+            capacity,
+            head: 0,
+            len: 0,
+            items,
+            receivers: Line {},
+            senders: Line {}
+        })
+        Mailbox { office }
+    }
+    @inline
+    fn enter(self) { take_turn(addr_of(self.office.place().turn)) }
+    @inline
+    fn leave(self) { end_turn(addr_of(self.office.place().turn)) }
+    pub fn len(self) -> usize {
+        self.enter()
+        let len = self.office.peek().len
+        self.leave()
+        len
+    }
+    fn waits_in(self, line: ptr<Line>) -> bool
+        needs Io
+    {
+        var waiter = Waiter {
+            slip: Slip { owner: task_here() | 1 },
+            home: loop_here(),
+            inbox: inbox_of_loop()
+        }
+        let w = addr_of_mut(mut waiter)
+        line_up(line, w.address())
+        self.leave()
+        while !is_called(w) && !is_cancelled() { rest() }
+        if !is_cancelled() { return true }
+        self.enter()
+        let was_called = w.peek().line == 0
+        if !was_called { step_out(w.address()) }
+        let next = if was_called { first_out(line) } else { 0 }
+        self.leave()
+        call(next)
+        while was_called && !is_called(w) { rest() }
+        false
+    }
+    @never_loses("M")
+    pub fn send(self, move letter: M)
+        needs Io
+        fails SendError
+    {
+        Io.start()
+        let o = self.office
+        loop {
+            self.enter()
+            if o.peek().closed {
+                self.leave()
+                letter.undelivered()
+                fail Closed
+            }
+            if o.peek().len < o.peek().capacity { break }
+            if !self.waits_in(addr_of(o.place().senders)) {
+                letter.undelivered()
+                fail SendError.Cancelled
+            }
+        }
+        let end = o.peek().head + o.peek().len
+        let at = if end >= o.peek().capacity { end - o.peek().capacity } else { end }
+        o.peek().items.add(at).store(move letter)
+        addr_of(o.place().len).store(o.peek().len + 1)
+        let next = first_out(addr_of(o.place().receivers))
+        self.leave()
+        call(next)
+    }
+    @moves
+    @never_loses("M")
+    fn take_first(self) -> Option<M> {
+        let o = self.office
+        if o.peek().len == 0 { return None }
+        let head = o.peek().head
+        let letter = o.peek().items.add(head).load()
+        addr_of(o.place().head).store(if head + 1 == o.peek().capacity { 0 } else { head + 1 })
+        addr_of(o.place().len).store(o.peek().len - 1)
+        Some(move letter)
+    }
+    @moves
+    @never_loses("M")
+    pub fn receive(self) -> Option<M>
+        needs Io
+        fails Cancelled
+    {
+        Io.start()
+        let o = self.office
+        loop {
+            self.enter()
+            if o.peek().len > 0 || o.peek().closed { break }
+            if !self.waits_in(addr_of(o.place().receivers)) { fail Cancelled }
+        }
+        let letter = self.take_first()
+        let next = if letter is Some(_) { first_out(addr_of(o.place().senders)) } else { 0 }
+        self.leave()
+        call(next)
+        move letter
+    }
+    pub fn close(self) {
+        let o = self.office
+        self.enter()
+        addr_of(o.place().closed).store(true)
+        let (senders, receivers) = (
+            all_out(addr_of(o.place().senders)),
+            all_out(addr_of(o.place().receivers))
+        )
+        self.leave()
+        call_all(senders)
+        call_all(receivers)
+    }
+    @never_loses("M")
+    pub fn abandon(self) {
+        self.close()
+        loop {
+            self.enter()
+            let letter = self.take_first()
+            self.leave()
+            match move letter { Some(x) => x.undelivered(), None => break }
+        }
+    }
+    @never_loses("M")
+    pub fn serve<E>(self, body: fn(move M) fails E)
+        needs Io
+        fails E, Cancelled
+    {
+        let clerks = addr_of(self.office.place().clerks)
+        self.enter()
+        clerks.store(clerks.load() + 1)
+        self.leave()
+        defer {
+            self.enter()
+            let rest = clerks.load() - 1
+            clerks.store(rest)
+            self.leave()
+            if rest == 0 { self.abandon() }
+        }
+        while self.receive()? is Some(letter) { body(move letter)? }
+    }
+}
+
+@derive(Letter)
+enum Errand {
+    Double(u64, Answer<u64>)
+    Name(Answer<String>)
+    Ignore(Answer<u64>)
+    Nothing
+}
+
+enum Trouble { Broken }
+
+fn clerk(box: Mailbox<Errand>)
+    needs Io, Alloc
+    fails Cancelled
+{
+    box.serve(|errand| {
+        match move errand {
+            Double(n, answer) => { answer.give(n * 2) }
+            Name(answer) => { answer.give("a name that is made here") }
+            Ignore(answer) => { answer.decline() }
+            Nothing => {}
+        }
+    })?
+}
+
+test "questions are answered once" {
+    provide Io = TaskIo.with_fake_time()
+    let box: Mailbox<Errand> = Mailbox.new(2)
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| clerk(box)?)
+        for i in 0..100u64 { expect ask(|a| box.send(Double(i, move a))?)? == i * 2 }
+        expect ask(|a| box.send(Name(move a))?)? == "a name that is made here"
+        expect try ask(|a| box.send(Ignore(move a))?) is Err(Declined)
+        box.send(Nothing)?
+        box.close()
+        expect try box.send(Nothing) is Err(Closed)
+    })?
+}
+
+fn expect_nobody(box: Mailbox<Errand>)
+    needs Io
+{
+    let answer = try ask(|a| box.send(Double(1, move a))?)
+    expect answer is Err(Declined) || answer is Err(Closed)
+}
+
+test "an asker learns at once that nobody will answer" {
+    provide Io = TaskIo.with_fake_time()
+    let box: Mailbox<Errand> = Mailbox.new(2)
+    Io.scope(|mut tasks| {
+        for _ in 0..5 { tasks.spawn(|| expect_nobody(box)) }
+        Io.yield()?
+        let served = try box.serve(|errand| {
+            errand.undelivered()
+            fail Broken
+        })
+        expect served is Err(Broken)
+    })?
+    expect box.len() == 0
+}
+
+test "an answer after the asker has gone is noticed" {
+    provide Io = TaskIo.with_fake_time()
+    let box: Mailbox<Errand> = Mailbox.new(1)
+    var late = 0
+    for round in 0..200u64 {
+        let given = Io.within(millis(1), || ask(|a| box.send(Double(round, move a))?)?)?
+        expect given is None
+        let errand = box.receive()? else { break }
+        match move errand {
+            Double(n, answer) => {
+                expect n == round && !answer.is_awaited()
+                if !answer.give(n) { late += 1 }
+            }
+            other => other.undelivered()
+        }
+    }
+    expect late == 200
+}
+
+test "an answer that is given while the question is sent" {
+    provide Io = TaskIo.new()
+    expect ask(|a| a.give(5u32))? == 5
+    expect try ask(|a: Answer<u32>| a.decline()) is Err(Declined)
+    let failed = try ask(|a: Answer<u32>| {
+        a.give(5)
+        fail Broken
+    })
+    expect failed is Err(Broken)
+}
+
+test "questions between threads" {
+    provide Alloc = SharedArena.new()
+    let box: Mailbox<Errand> = Mailbox.new(8)
+    let working = Atomic.new(3u32)
+    let total = [0u64, 1, 2, 3].par_map(|who| {
+        provide Io = TaskIo.new()
+        if who == 0 {
+            clerk(box) catch { _ => panic("cancelled") }
+            return 0
+        }
+        var sum = 0u64
+        for i in 0..2000u64 {
+            sum += ask(|a| box.send(Double(i, move a))?) catch { _ => panic("no answer") }
+        }
+        let name = ask(|a| box.send(Name(move a))?) catch { _ => panic("no name") }
+        expect name == "a name that is made here"
+        if working.sub(1) == 1 { box.close() }
+        sum
+    })
+    expect total == [0, 3998000, 3998000, 3998000]
+}

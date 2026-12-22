@@ -388,6 +388,16 @@ pub fn wait_on(at: usize, expected: u32) {
     }
 }
 
+pub fn wait_on_for(at: usize, expected: u32, nanos: u64) {
+    if nanos == 0xffff_ffff_ffff_ffff { return wait_on(at, expected) }
+    if on_macos() {
+        c_call("os_sync_wait_on_address_with_timeout", at, expected as usize, 4, 0, 32, nanos as usize)
+    } else {
+        let limit = [nanos / 1_000_000_000, nanos % 1_000_000_000]
+        linux(202, at, 128, expected as usize, slice_ptr(limit).address(), 0, 0)
+    }
+}
+
 pub fn wake(at: usize, count: usize) {
     if on_macos() {
         if count == 1 {

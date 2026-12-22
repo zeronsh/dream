@@ -90,12 +90,12 @@ fn open_account(name: str) -> Account
     Account { owner: name.to_string() }
 }
 
-fn deposit_forever(hall: Hall<Account>, desk: usize, name: str, pause: i64, mut confirmed: u64)
+fn deposit_forever(hall: Hall<Account>, name: str, pause: i64, mut confirmed: u64)
     needs Io
     fails Failure
 {
     loop {
-        if hall.ask(desk, name, Deposit(1))? is Ok(balance) { confirmed = balance }
+        if hall.ask(name, Deposit(1))? is Ok(balance) { confirmed = balance }
         Io.sleep(Duration { nanos: pause })?
     }
 }
@@ -106,10 +106,10 @@ fn work_until_stopped(limit: i64) -> (u64, u64)
 {
     var (ann, bob) = (0u64, 0u64)
     let end = Io.within(Duration { nanos: limit }, || {
-        host("bank", ["ann", "bob"], 2, open_account, |hall| {
+        host("bank", ["ann", "bob"], open_account, |hall| {
             Io.scope(|mut tasks| {
-                tasks.spawn(|| deposit_forever(hall, 0, "ann", 7, mut ann)?)
-                tasks.spawn(|| deposit_forever(hall, 1, "bob", 3, mut bob)?)
+                tasks.spawn(|| deposit_forever(hall, "ann", 7, mut ann)?)
+                tasks.spawn(|| deposit_forever(hall, "bob", 3, mut bob)?)
             })?
         })?
     })?
@@ -133,9 +133,9 @@ fn session()
     show("ann")?
     show("bob")?
     Fs.append_text("bank/ann.log", "\{\"Depos")?
-    host("bank", ["ann", "bob"], 1, open_account, |hall| {
+    host("bank", ["ann", "bob"], open_account, |hall| {
         for (name, order) in [("ann", Withdraw(4)), ("bob", Withdraw(1000)), ("ann", Balance)] {
-            match hall.ask(0, name, order)? {
+            match hall.ask(name, order)? {
                 Ok(balance) => Out.println("{name}: {balance}")
                 Err(why) => Out.println("{name}: {why}")
             }
@@ -145,9 +145,9 @@ fn session()
     show("bob")?
     let shelf = |_: str| Shelf { stock: Map.new() }
     for count in 1..=2u32 {
-        host("shop", ["shelf"], 1, shelf, |hall| {
-            let n = hall.ask(0, "shelf", Bring { what: "pears".to_string(), count })?
-            Out.println("{n} pears, {hall.ask(0, "shelf", Take("pears".to_string()))?} after one is taken")
+        host("shop", ["shelf"], shelf, |hall| {
+            let n = hall.ask("shelf", Bring { what: "pears".to_string(), count })?
+            Out.println("{n} pears, {hall.ask("shelf", Take("pears".to_string()))?} after one is taken")
         })?
     }
 }

@@ -2,10 +2,11 @@ use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, cycle_count, fn_addr, int_to_ptr, publish, size_of, slice_ptr,
     on_arm, on_macos, stack_need, switch_stack, thread_ptr
 }
+use std.mail.close_cells
 use std.os.IoError
 use std.crew.{
-    Errand, bell_of, close_inbox, errand_at, falls_asleep, new_inbox, send_errand, take_all,
-    take_back, wakes_up
+    Errand, HEARS_BELL, Slip, bell_of, close_inbox, errand_at, falls_asleep, has_bell, nap,
+    new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
 use std.ring.{FOREVER, ONLY_DATA, OPEN, POLL, Request, Ring, SEND, SYNC, WRITE, WRITE_PARTS}
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
@@ -27,6 +28,7 @@ const LARGEST_KEPT: usize = 1048576
 const POOL_WORD: usize = 14
 const DESK_BYTES: usize = 65536
 const BELL: usize = 2
+const CALLED: usize = 1
 const SURELY_FITS: usize = 4096
 
 pub enum Cancelled {
@@ -61,6 +63,7 @@ struct Fiber {
     asked: usize
     synced: i32
     stopping: bool
+    resting: bool
     class: u32
     finished: u32
     waiter: usize
@@ -129,6 +132,8 @@ pub struct Loop {
     desk: usize = 0
     inbox: usize = 0
     bell_is_heard: bool = false
+    resting: usize = 0
+    cells: usize = 0
 }
 
 @inline
@@ -296,7 +301,9 @@ impl Loop {
         }
     }
     fn poll(mut self) {
-        if self.timers == 0 && self.watching == 0 { panic("every task is waiting for another one") }
+        if self.timers == 0 && self.watching == 0 && (self.resting == 0 || !runs_beside_others()) {
+            panic("every task is waiting for another one")
+        }
         if self.timers == 0 {
             self.look(FOREVER)
             return
@@ -328,12 +335,22 @@ impl Loop {
         long
     }
     fn look(mut self, limit: u64) -> bool {
+        if self.watching == 0 {
+            if self.inbox == 0 {
+                var never = 0u32
+                sys.wait_on_for(addr_of_mut(mut never).address(), 0, limit)
+                return false
+            }
+            if self.collect() { return true }
+            nap(self.inbox, limit)
+            return self.collect()
+        }
         self.start_driver()
         if self.inbox != 0 {
             if self.collect() { return true }
             if limit != 0 {
                 self.hear_bell()
-                if !falls_asleep(self.inbox) {
+                if !falls_asleep(self.inbox, HEARS_BELL) {
                     self.collect()
                     return true
                 }
@@ -352,9 +369,15 @@ impl Loop {
         var at = take_all(self.inbox)
         let any = at != 0
         while at != 0 {
-            let errand = errand_at(at).load()
-            at = errand.next
-            self.complete(errand.owner, errand.result)
+            let slip = slip_at(at)
+            let (next, owner) = (slip.peek().next, slip.peek().owner)
+            if owner & CALLED == 0 {
+                self.complete(owner, slip.peek().result)
+            } else {
+                addr_of(slip.place().owner).store(0)
+                self.call_back(owner - CALLED)
+            }
+            at = next
         }
         any
     }
@@ -365,9 +388,13 @@ impl Loop {
         self.watching -= 1
         self.wake(at)
     }
+    fn call_back(mut self, at: usize) {
+        if fiber_at(at).peek().resting && self.is_waiting(at) { self.wake(at) }
+    }
     fn hear_bell(mut self) {
         if self.bell_is_heard { return }
         self.bell_is_heard = true
+        if !has_bell(self.inbox) { panic("the system cannot wake a waiting thread") }
         let bell = bell_of(self.inbox) as i32
         if self.driver is Completion {
             self.ring.submit(Request { code: POLL, fd: bell, flags: 1 }, BELL)
@@ -377,7 +404,7 @@ impl Loop {
     }
     fn send_out(mut self, at: usize) -> bool {
         if self.inbox == 0 { self.inbox = new_inbox() }
-        self.inbox != 0 && send_errand(self.inbox, at)
+        has_bell(self.inbox) && send_errand(self.inbox, at)
     }
     fn take_completions(mut self, limit: u64) -> bool {
         self.ring.exchange(limit)
@@ -462,7 +489,9 @@ impl Loop {
     }
     fn release(mut self) {
         if self.inbox != 0 { close_inbox(self.inbox) }
+        close_cells(self.cells)
         self.inbox = 0
+        self.cells = 0
         self.bell_is_heard = false
         if self.events != 0 {
             sys.close(self.events - 1)
@@ -580,7 +609,11 @@ fn restore_scratch(at: usize) {
 
 fn next_ready(l: ptr<Loop>) -> usize {
     l.change(|mut me| {
-        if me.watching != 0 || me.timers != 0 { me.glance() }
+        if me.watching != 0 || me.timers != 0 {
+            me.glance()
+        } else if me.inbox != 0 {
+            me.collect()
+        }
         while me.ready.first == 0 && me.later.first == 0 { me.poll() }
         let urgent = me.ready.first != 0 && (me.later.first == 0 || me.streak < LONGEST_STREAK)
         me.streak = if urgent { me.streak + 1 } else { 0 }
@@ -622,13 +655,16 @@ pub fn works_alone() -> bool {
     if at == 0 { return true }
     let l = int_to_ptr<Loop>(at)
     l.peek().others == 0 && l.peek().timers == 0 && !is_cancelled() ||
-        thread_ptr().add(POOL_WORD).load() == 1
+        runs_beside_others()
 }
+
+@inline
+fn runs_beside_others() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
 
 @internal
 @noinline
 pub fn wait_for(request: Request) -> isize {
-    var errand = Errand { owner: 0, request: request.again() }
+    var errand = Errand { slip: Slip { owner: 0 }, request: request.again() }
     let given = addr_of_mut(mut errand)
     let me = current()
     let f = fiber_at(me)
@@ -647,7 +683,7 @@ pub fn wait_for(request: Request) -> isize {
         let stray = f.peek().cut == NOT_CUT
         if result == sys.INTERRUPTED || result == sys.cancelled() && stray {
             if request.code == WRITE_PARTS { return sys.INTERRUPTED }
-            given.store(Errand { owner: 0, request: request.again() })
+            given.store(Errand { slip: Slip { owner: 0 }, request: request.again() })
             continue
         }
         if result < 0 { return result }
@@ -655,7 +691,7 @@ pub fn wait_for(request: Request) -> isize {
         if synced == 0 { return written }
         if synced != sys.INTERRUPTED && !(synced == sys.cancelled() && stray) { return synced }
         let again = Request { code: SYNC, fd: request.fd, flags: ONLY_DATA }
-        given.store(Errand { owner: 0, request: move again })
+        given.store(Errand { slip: Slip { owner: 0 }, request: move again })
     }
 }
 
@@ -706,7 +742,7 @@ impl Loop {
             return self.expire()
         }
         self.start_driver()
-        addr_of(errand.place().owner).store(me)
+        addr_of(errand.place().slip.owner).store(me)
         self.use_kept_text(f, errand)
         if self.driver is Completion && request.fits_ring() {
             addr_of(f.place().phase).store(if request.then_sync { HALFWAY } else { UNDER_WAY })
@@ -756,7 +792,7 @@ impl Loop {
             self.ring.cancel(me)
         } else if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
             self.complete(me, sys.cancelled())
-        } else if take_back(self.inbox, errand.address()) {
+        } else if self.inbox != 0 && take_back(self.inbox, errand.address()) {
             self.complete(me, sys.cancelled())
         }
     }
@@ -806,7 +842,8 @@ fn begin_with(
         depth: 0
         asked: 0
         synced: 0
-        stopping: false
+        stopping: false,
+        resting: false
         class
         finished: 0
         waiter: 0
@@ -890,8 +927,40 @@ fn cancel_group(group: ptr<Group>) {
     }
 }
 
+@internal
+pub fn loop_here() -> usize { thread_ptr().add(LOOP_WORD).load() }
+
+@internal
+pub fn task_here() -> usize { current() }
+
+@internal
+pub fn cells_of_loop() -> ptr<usize> {
+    int_to_ptr<usize>(addr_of(active_loop().place().cells).address())
+}
+
+@internal
+pub fn inbox_of_loop() -> usize {
+    let l = active_loop()
+    if l.peek().inbox == 0 { addr_of(l.place().inbox).store(new_inbox()) }
+    l.peek().inbox
+}
+
+@internal
+pub fn call_back(at: usize) { active_loop().change(|mut l| l.call_back(at)) }
+
+@internal
+pub fn rest() {
+    let (l, f) = (active_loop(), fiber_at(current()))
+    addr_of(f.place().resting).store(true)
+    addr_of(l.place().resting).store(l.peek().resting + 1)
+    suspend()
+    addr_of(l.place().resting).store(l.peek().resting - 1)
+    addr_of(f.place().resting).store(false)
+}
+
+@internal
 @inline
-fn is_cancelled() -> bool {
+pub fn is_cancelled() -> bool {
     fiber_at(current()).peek().cut != NOT_CUT
 }
 
@@ -1551,6 +1620,7 @@ impl TaskIo {
                 asked: 0,
                 synced: 0,
                 stopping: false,
+                resting: false,
                 class: 0,
                 finished: 0,
                 waiter: 0,

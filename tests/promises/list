@@ -12,6 +12,7 @@ address std.fakenet.World.pipes by std/fakenet.dream
 address std.http.Block.at by std/http.dream
 address std.io.OsOut.buffer by std/io.dream
 address std.io.OsOut.used by std/io.dream
+address std.mail.Waiter.line by std/mail.dream
 address std.net.Post.fd by std/net.dream
 address std.os.OsIn.at by std/os.dream
 address std.os.OsIn.buffer by std/os.dream
@@ -102,7 +103,14 @@ hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dr
 hidden_type std.task.Task.T by tests/run/promises/linear_values_come_out_once.dream
 keeps std.task.Io.spawn by tests/run/promises/linear_values_come_out_once.dream, tests/run/closures_inside_closures.dream
 keeps std.task.Tasks<E>.spawn by std/task.dream
+moves std.mail.Mailbox<M>.receive by std/mail.dream
+moves std.mail.Mailbox<M>.take_first by std/mail.dream
 moves std.task.Channel<T>.receive by tests/run/buffers_through_channels.dream
+never_loses std.mail.Mailbox<M>.abandon M by std/mail.dream
+never_loses std.mail.Mailbox<M>.receive M by std/mail.dream
+never_loses std.mail.Mailbox<M>.send M by std/mail.dream
+never_loses std.mail.Mailbox<M>.serve M by std/mail.dream
+never_loses std.mail.Mailbox<M>.take_first M by std/mail.dream
 never_loses std.mem.replace T by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.mem.swap T by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.task.Io.each T by tests/run/promises/linear_values_come_out_once.dream
@@ -131,6 +139,7 @@ sealed std.btree.BTree by std/btree.dream, tests/run/collection_models.dream
 sealed std.collections.Deque by tests/run/collection_models.dream
 sealed std.crew.Errand by std/crew.dream
 sealed std.crew.Inbox by std/crew.dream
+sealed std.crew.Slip by std/crew.dream
 sealed std.fakenet.FakeNet by tests/std/net.dream
 sealed std.fakenet.FakeNetHandler by std/fakenet.dream
 sealed std.fmt.Fmt by tests/run/formatting.dream
@@ -139,6 +148,8 @@ sealed std.http.Connection by tests/std/http.dream
 sealed std.http.Reply by tests/std/http.dream
 sealed std.io.OsOut by tests/run/output_handlers_inside_each_other.dream
 sealed std.io.SharedOut by tests/run/out_shared_by_threads.dream
+sealed std.mail.Answer by std/mail.dream
+sealed std.mail.Mailbox by std/mail.dream
 sealed std.map.Map by std/map.dream
 sealed std.mem.Loose by tests/run/plain_bytes.dream
 sealed std.net.Listener by tests/std/net.dream
