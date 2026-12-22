@@ -6,7 +6,7 @@ use kinds.{Kinds, TypeProblem}
 use link.{Link, encoded, link_of}
 use printer.{FULL, Held, Look, Printer, Styles}
 use decode.form_of
-use search.{FIRST_BLOCK, Job, SHARE, Task, Worker}
+use search.{FIRST_BLOCK, Job, PARTS_EACH, SHARE, Task, Worker}
 use std.glob.GlobError
 use std.ignore.{Rules, git_excludes_file}
 use std.option.Option
@@ -361,14 +361,15 @@ fn search_big(
     if n < first.len || !(form_of(first, plan.job.coding) is Plain { skip: 0 }) { return false }
     let look = plan.job.look
     let shown = shown_path(plan, path)
-    while helpers.len < plan.helpers { helpers.push(Worker {}) }
+    let parts = plan.helpers * PARTS_EACH
+    while helpers.len < parts { helpers.push(Worker {}) }
     var binary = plan.explicit
     if !explicit {
         if !(plan.found is Text) {
             var i = 0usize
             for mut helper in mut helpers {
-                let part = size / plan.helpers
-                helper.assign(part * i, if i + 1 == plan.helpers { size } else { part * (i + 1) })
+                let part = size / parts
+                helper.assign(part * i, if i + 1 == parts { size } else { part * (i + 1) })
                 i += 1
             }
             each(mut helpers, shown, file, Zeros)
@@ -661,6 +662,14 @@ fn main(args: [str])
         !flags.stop_after_run &&
         flags.limit is None &&
         !look.needs_spans()
+    let copies = look.is_bare() &&
+        !blocks &&
+        before == 0 &&
+        after == 0 &&
+        !first_only &&
+        !flags.pass_all &&
+        !flags.stop_after_run &&
+        flags.limit is None
     let job = Job {
         matcher: move matcher,
         look: move look,
@@ -675,7 +684,8 @@ fn main(args: [str])
         unzip: flags.unzip,
         counts_lines: numbers,
         first_only,
-        tallies
+        tallies,
+        copies
     }
     let as_text = flags.binary is Text || flags.zeros
     let shares = !blocks &&

@@ -52,6 +52,22 @@ pub struct Look {
 }
 
 impl Look {
+    pub fn is_bare(self) -> bool {
+        self.show is Lines &&
+            !self.needs_spans() &&
+            !self.quiet &&
+            !self.names &&
+            !self.numbers &&
+            !self.offsets &&
+            !self.trimmed &&
+            !self.colored &&
+            !self.crlf &&
+            !self.inverted &&
+            !self.by_line &&
+            self.width == 0 &&
+            self.link.is_none()
+    }
+
     fn paints(self) -> bool { self.colored && !self.styles.matched.is_empty() }
 
     pub fn needs_spans(self) -> bool {
@@ -209,6 +225,15 @@ impl Printer {
         self.counted += other.counted
         self.unseen += other.unseen
         self.passes_on(look)
+    }
+
+    pub fn copy(mut self, look: Look, lines: [u8], count: u64)
+        needs Alloc
+    {
+        self.out.extend(lines)
+        if lines.last() != Some(look.end) { self.finish_line(look) }
+        self.lines = count
+        self.rows = count
     }
 
     pub fn separate(mut self, look: Look)

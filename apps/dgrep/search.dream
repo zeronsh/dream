@@ -8,12 +8,14 @@ use std.zstd.Unzstd
 use printer.{FULL, Line, Look, Printer, end_of, push_number}
 use std.os.{File, IoError}
 use std.pattern.{Cache, Matcher}
-use std.str.count_byte
+use std.str.{count_byte, find_byte}
 use std.time.{Instant, micros}
 
 pub const FIRST_BLOCK: usize = 65536
 pub const SHARE: usize = 1 << 20
 const LARGE: u64 = 2 << 20
+const USUAL_LINE: usize = 4096
+pub const PARTS_EACH: usize = 4
 
 pub struct Job {
     matcher: Matcher
@@ -30,6 +32,7 @@ pub struct Job {
     counts_lines: bool = false
     first_only: bool = false
     tallies: bool = false
+    copies: bool = false
 }
 
 pub enum Task {
@@ -257,12 +260,48 @@ impl Worker {
         self.printer.lines += lines as u64
     }
 
+    fn copy_lines(mut self, job: Job, text: [u8]) -> bool
+        needs Alloc, Out, Clock
+    {
+        let may_be_binary = self.whole && !(self.binary is Text)
+        var (start, end, lines) = (self.at, self.at, 0u64)
+        loop {
+            let next = job.matcher.find_line(mut self.cache, text, end)
+            if next is Some((from, last)) && from == end {
+                end = min(last + 1, text.len)
+                lines += 1
+                continue
+            }
+            if lines > 0 {
+                let run = text[start..end]
+                if may_be_binary && find_byte(run, 0) is Some(_) {
+                    self.at = start
+                    return false
+                }
+                self.hits += lines
+                self.at = end
+                self.shown = end
+                self.printer.copy(job.look, run, self.hits)
+                self.printer.passes_on(job.look)
+            }
+            let Some((from, last)) = next else { break }
+            start = from
+            end = min(last + 1, text.len)
+            lines = 1
+        }
+        self.at = text.len
+        true
+    }
+
     fn scan(mut self, job: Job, path: [u8], text: [u8]) -> bool
         needs Alloc, Out, Clock
     {
         if job.tallies && !(self.whole && self.binary is Skip) {
             self.tally(job, text)
             return true
+        }
+        if job.copies && self.binary_at is None && self.at < text.len {
+            if self.copy_lines(job, text) { return true }
         }
         while self.at < text.len {
             if self.is_full(job) && self.left == 0 { return false }
@@ -520,8 +559,9 @@ impl Worker {
         fails IoError
     {
         let start = self.begins -| 1
-        var wanted = self.end - start
+        var wanted = self.end - start + USUAL_LINE
         var filled = 0usize
+        self.region.reserve(wanted + FIRST_BLOCK)
         loop {
             if self.region.len < wanted { self.region.resize(wanted, 0) }
             while filled < wanted {
@@ -530,11 +570,12 @@ impl Worker {
                 if n == 0 { break }
                 filled += n
             }
-            if filled < wanted { break }
+            if filled < self.end - start { break }
             if self.region[self.end - start - 1..filled].find(end) is Some(i) {
                 filled = self.end - start + i
                 break
             }
+            if filled < wanted { break }
             wanted += FIRST_BLOCK
         }
         self.filled = filled
@@ -614,7 +655,7 @@ impl Worker {
     {
         let began = if job.look.stats { Clock.now() } else { Instant { nanos: 0 } }
         self.start(job, binary, true)
-        let share = min(max(size / helpers.len + 1, SHARE / 4), SHARE)
+        let share = min(max(size / helpers.len + 1, SHARE / 4), SHARE / PARTS_EACH)
         var trouble: Option<IoError> = None
         var next = 0usize
         if self.detects(first, 0, first.len) { next = size }
