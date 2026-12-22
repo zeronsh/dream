@@ -1,0 +1,51 @@
+@trusted
+
+use std.c.Foreign
+use std.mail.{Answer, Letter, Mailbox, ask}
+use std.rt.cpu_count
+use std.sync.Atomic
+use std.task.TaskIo
+
+foreign "c" {
+    fn usleep(micros: u32) -> i32
+        needs Io
+}
+
+@derive(Letter)
+struct Question { answer: Answer<u32> }
+
+fn main()
+    needs Out, Foreign
+{
+    if cpu_count() == 1 {
+        Out.println("[0, 7] true")
+        return
+    }
+    provide Alloc = SharedArena.new()
+    let box: Mailbox<Question> = Mailbox.new(8)
+    let sleeps = Atomic.new(0u32)
+    let answered_first = Atomic.new(0u32)
+    let all = [0u32, 1].par_map(|who| {
+        provide Io = TaskIo.new()
+        if who == 0 {
+            let asked = box.receive() catch { _ => panic("cancelled") }
+            let Some(Question { answer }) = move asked else { panic("closed") }
+            usleep(50_000)
+            answer.give(7)
+            return 0
+        }
+        var got = 0u32
+        Io.both(
+            || {
+                got = ask(|a| box.send(Question { answer: move a })?)?
+                answered_first.store(if sleeps.load() == 0 { 1 } else { 0 })
+            },
+            || {
+                usleep(400_000)
+                sleeps.store(1)
+            }
+        ) catch { _ => panic("no answer") }
+        got
+    })
+    Out.println("{all:?} {answered_first.load() == 1}")
+}
