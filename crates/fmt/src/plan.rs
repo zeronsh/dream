@@ -81,6 +81,13 @@ fn prefer_newline(k: TokenKind) -> bool {
     !matches!(k, Comma | Semi) && !k.is_open()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Body {
+    AtEnd,
+    NextBrace,
+    Absent,
+}
+
 fn is_clause(k: TokenKind) -> bool {
     matches!(k, KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere)
 }
@@ -240,7 +247,7 @@ impl Planner<'_> {
         }
     }
 
-    fn head(&mut self, start: usize, from: usize, end: usize, has_body: bool) -> Option<usize> {
+    fn head(&mut self, start: usize, from: usize, end: usize, body: Body) -> Option<usize> {
         let mut i = from;
         let mut angles = 0i32;
         let mut clause = NONE;
@@ -250,7 +257,7 @@ impl Planner<'_> {
         while i < end {
             let t = self.toks.all[i];
             let role = self.roles[i];
-            if t.kind == LBrace && angles <= 0 && !has_body {
+            if t.kind == LBrace && angles <= 0 && body == Body::NextBrace {
                 found = Some(i);
                 break;
             }
@@ -273,7 +280,7 @@ impl Planner<'_> {
         }
         self.close_clause(clause, i.min(end));
         self.plan.groups[group as usize].end = i.min(end) as u32;
-        if has_body {
+        if body == Body::AtEnd {
             found = Some(end);
         }
         if let Some(open) = found {
@@ -324,7 +331,7 @@ impl Planner<'_> {
                 }
                 let close = self.toks.all[open].close_index();
                 let body = f.body_tokens.start as usize;
-                self.head(after_attrs, close + 1, body, f.body.is_some());
+                self.head(after_attrs, close + 1, body, if f.body.is_some() { Body::AtEnd } else { Body::Absent });
             }
             ItemKind::Struct { fields, invariants, tuple, .. } => {
                 if tuple {
@@ -333,9 +340,9 @@ impl Planner<'_> {
                         let group = self.bracket(Kind::List, open - 1);
                         self.fields(fields, group);
                         let close = self.toks.all[open - 1].close_index();
-                        self.head(after_attrs, close + 1, end, false);
+                        self.head(after_attrs, close + 1, end, Body::NextBrace);
                     }
-                } else if let Some(open) = self.head(after_attrs, name + 1, end, false) {
+                } else if let Some(open) = self.head(after_attrs, name + 1, end, Body::NextBrace) {
                     let group = self.braces(open);
                     self.fields(fields, group);
                     for e in &ast.expr_lists[invariants] {
@@ -348,7 +355,7 @@ impl Planner<'_> {
                 }
             }
             ItemKind::Enum { variants, .. } => {
-                let Some(open) = self.head(after_attrs, name + 1, end, false) else { return };
+                let Some(open) = self.head(after_attrs, name + 1, end, Body::NextBrace) else { return };
                 let close = self.toks.all[open].close_index();
                 let variants = &ast.variants[variants];
                 let plain = variants.iter().all(|v| v.shape == VariantShape::Unit && v.attrs.is_empty());
@@ -375,7 +382,7 @@ impl Planner<'_> {
                 }
             }
             ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } | ItemKind::Impl { items, .. } => {
-                let Some(open) = self.head(after_attrs, name + 1, end, false) else { return };
+                let Some(open) = self.head(after_attrs, name + 1, end, Body::NextBrace) else { return };
                 if matches!(item.kind, ItemKind::Impl { .. }) {
                     self.impl_head(after_attrs, open);
                 }

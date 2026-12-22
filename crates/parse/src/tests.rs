@@ -181,6 +181,13 @@ fn one_mistake_one_error() {
 }
 
 #[test]
+fn a_brace_that_closes_nothing_in_a_foreign_macro_is_reported() {
+    for text in ["}", "a } b", "{", "{}", "}{", "{{ }"] {
+        assert!(!parse(&format!("fn f() {{\n println!(\"{text}\")\n}}")).1.is_empty());
+    }
+}
+
+#[test]
 fn lazy_bodies_match_eager_ones() {
     let mut sm = SourceMap::default();
     for text in [include_str!("../testdata/design.dream"), include_str!("../testdata/grammar.dream")] {

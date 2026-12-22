@@ -247,6 +247,11 @@ fn what_belongs_to_no_item_is_left_as_it_is() {
 }
 
 #[test]
+fn braces_of_a_pattern_in_a_contract_are_no_body() {
+    stays("trait Next {\n    fn next(self, op: Op, size: usize) -> usize\n        requires op is Jump { to, .. } implies to < size\n        ensures result < size\n}\n");
+}
+
+#[test]
 fn angles_that_are_apart_stay_two() {
     becomes("fn f(c: Vec<Vec<f64>\n>) {}\n", "fn f(c: Vec<Vec<f64> >) {}\n");
 }

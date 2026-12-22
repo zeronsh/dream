@@ -20,6 +20,13 @@ pub const TALL: u16 = 256
 pub const QUOTED: u16 = 512
 pub const MACRO: u16 = 1024
 
+@derive(Eq)
+enum Body {
+    AtEnd,
+    NextBrace,
+    Absent,
+}
+
 @derive(Clone, Eq)
 pub enum Form {
     Root
@@ -238,7 +245,7 @@ impl Planner {
         for e in self.ast.expr_lists.of(list) { self.own(self.first_of(e), group) }
     }
 
-    fn head(mut self, start: usize, from: usize, end: usize, has_body: bool) -> Option<usize>
+    fn head(mut self, start: usize, from: usize, end: usize, body: Body) -> Option<usize>
         needs Alloc
     {
         var i = from
@@ -250,7 +257,7 @@ impl Planner {
         while i < end {
             let t = self.tokens[i]
             let role = self.roles[i]
-            if t.kind == LBrace && angles <= 0 && !has_body {
+            if t.kind == LBrace && angles <= 0 && body == NextBrace {
                 found = Some(i)
                 break
             }
@@ -276,7 +283,7 @@ impl Planner {
         }
         self.close_clause(clause, min(i, end))
         self.plan.groups[group].end = min(i, end)
-        if has_body { found = Some(end) }
+        if body == AtEnd { found = Some(end) }
         if found is Some(open) {
             self.body(open, group)
             if has_clauses { self.after_clauses(open) }
@@ -317,7 +324,7 @@ impl Planner {
                 for p in ast.params.of(f.params) { self.own(self.element(p.name.span.lo), group) }
                 let has_body = f.body.is_some()
                 let body = if has_body { self.first_of(f.body) } else { end }
-                self.head(after, self.tokens[open].closing() + 1, body, has_body)
+                self.head(after, self.tokens[open].closing() + 1, body, if has_body { AtEnd } else { Absent })
             }
             Struct { fields, invariants, tuple, .. } => {
                 if tuple {
@@ -329,9 +336,9 @@ impl Planner {
                     if open > 0 && self.kind(open - 1) == LParen {
                         let group = self.bracket(Items, open - 1)
                         self.fields(fields, group)
-                        self.head(after, self.tokens[open - 1].closing() + 1, end, false)
+                        self.head(after, self.tokens[open - 1].closing() + 1, end, NextBrace)
                     }
-                } else if self.head(after, name + 1, end, false) is Some(open) {
+                } else if self.head(after, name + 1, end, NextBrace) is Some(open) {
                     let group = self.braces(open)
                     self.fields(fields, group)
                     for e in ast.expr_lists.of(invariants) {
@@ -342,7 +349,7 @@ impl Planner {
                 }
             }
             Enum { variants, .. } => {
-                let open = self.head(after, name + 1, end, false) else { return }
+                let open = self.head(after, name + 1, end, NextBrace) else { return }
                 let close = self.tokens[open].closing()
                 let all = ast.variants.of(variants)
                 let plain = all.iter().all(|v| v.shape == Unit && v.attributes.is_empty())
@@ -374,7 +381,7 @@ impl Planner {
                 }
             }
             Trait { items, .. } | Service { items, .. } | Impl { items, .. } => {
-                let open = self.head(after, name + 1, end, false) else { return }
+                let open = self.head(after, name + 1, end, NextBrace) else { return }
                 if item.kind is Impl { .. } { self.impl_head(after, open) }
                 let group = self.braces(open)
                 for id in ast.item_lists.of(items) {
