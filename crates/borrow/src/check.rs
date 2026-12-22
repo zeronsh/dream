@@ -337,7 +337,7 @@ impl<'a> Checker<'a> {
             if born > r.born {
                 break;
             }
-            kept |= self.b.closures[r.closure].kind == FnKind::Owned && matches!(how, Access::Write | Access::Borrow);
+            kept |= self.b.closures[r.closure].moves && matches!(how, Access::Write | Access::Borrow);
             if self.b.closures[r.closure].kind != FnKind::Once {
                 overlap = overlap.max(r.callbacks);
             }

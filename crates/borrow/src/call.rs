@@ -670,7 +670,7 @@ impl<'a> Checker<'a> {
 
     pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, (overlap, entered, homes): (Callbacks, Option<Entered>, Set)) -> (Val, Val) {
         let closure = &self.b.closures[c];
-        let owned = closure.kind == FnKind::Owned;
+        let owned = closure.moves;
         let mut captured = Val::NONE;
         let mut saved = vec![];
         if owned {

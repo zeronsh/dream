@@ -1,9 +1,10 @@
-use std.intrinsics.{addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, size_of, slice_ptr, stack_need, switch_stack, syscall, thread_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, publish, size_of, slice_ptr, stack_need, switch_stack, syscall, thread_ptr}
 use std.os.IoError
 use std.rt.{map_memory, unmap_memory}
 use std.sync.Confined
 use std.time.{Duration, Instant, seconds}
 
+const SYS_CLOSE: usize = 3
 const SYS_MMAP: usize = 9
 const SYS_MPROTECT: usize = 10
 const SYS_POLL: usize = 7
@@ -52,14 +53,20 @@ struct Fiber {
     up: usize
     group_next: usize
     group_previous: usize
-    cancelled: u32
+    cut: u32
+    depth: u32
     class: u32
+    finished: u32
+    waiter: usize
+    outcome: usize
     memory: usize
     scratch: [usize; 2]
     scratch_start: [usize; 2]
     kept: [usize; 2]
     kept_size: [usize; 2]
 }
+
+const NOT_CUT: u32 = 0xffff_ffff
 
 struct Watch {
     readers: Queue
@@ -197,9 +204,9 @@ impl Loop {
     fn wake_all(mut self, q: ptr<Queue>) {
         while q.peek().first != 0 { self.wake(q.peek().first) }
     }
-    fn cancel(mut self, at: usize, reason: u32) {
+    fn cancel(mut self, at: usize, depth: u32) {
         let f = fiber_at(at)
-        addr_of(f.place().cancelled).store(f.peek().cancelled | reason)
+        addr_of(f.place().cut).store(min(f.peek().cut, depth))
         if at != current() && f.peek().queue != addr_of(self.ready).address() { self.wake(at) }
     }
     fn expire(mut self) {
@@ -257,6 +264,13 @@ impl Loop {
     }
     fn watch_of(self, fd: usize) -> ptr<Watch> {
         int_to_ptr<Watch>(self.watches + fd * 64)
+    }
+    fn release(mut self) {
+        if self.epoll != 0 {
+            syscall(SYS_CLOSE, self.epoll - 1, 0, 0, 0, 0, 0)
+            unmap_memory(self.watches, HIGHEST_FD * 64)
+            self.epoll = 0
+        }
     }
     fn stack_for(mut self, need: usize) -> (usize, u32) {
         let known = need > 0
@@ -353,15 +367,21 @@ pub fn suspend() {
 }
 
 fn begin(group: ptr<Group>, code: usize, env: usize, need: usize) {
+    begin_with(group, code, env, need, 0, 0, 0)
+}
+
+fn begin_with(group: ptr<Group>, code: usize, env: usize, need: usize, kept: usize, kept_len: usize, extra: usize) -> usize {
     let l = active_loop()
-    let (memory, class) = l.change(|mut s| s.stack_for(need))
-    let top = memory + (1usize << (class & 63))
-    let at = top - 256
+    let room = (kept_len + 15) & ~15
+    let (memory, class) = l.change(|mut s| s.stack_for(if need == 0 { 0 } else { need + room }))
+    let at = memory + (1usize << (class & 63)) - 256
+    let info_at = at - 32 - room
+    int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
-    let head = group.peek().first
+    let head = if group.address() == 0 { 0 } else { group.peek().first }
     f.store(Fiber {
-        stack_at: at - 80
+        stack_at: info_at - 64
         next: 0
         previous: 0
         queue: 0
@@ -371,8 +391,12 @@ fn begin(group: ptr<Group>, code: usize, env: usize, need: usize) {
         up: 0
         group_next: head
         group_previous: 0
-        cancelled: 0
+        cut: NOT_CUT
+        depth: 0
         class
+        finished: 0
+        waiter: 0
+        outcome: info_at
         memory
         scratch: [word, other]
         scratch_start: [word, other]
@@ -380,34 +404,40 @@ fn begin(group: ptr<Group>, code: usize, env: usize, need: usize) {
         kept_size: [0, 0]
     })
     if head != 0 { addr_of(fiber_at(head).place().group_previous).store(at) }
-    addr_of(group.place().first).store(at)
-    addr_of(group.place().live).store(group.peek().live + 1)
-    let info = int_to_ptr<usize>(at - 24)
+    if group.address() != 0 {
+        addr_of(group.place().first).store(at)
+        addr_of(group.place().live).store(group.peek().live + 1)
+    }
+    let info = int_to_ptr<usize>(info_at)
     info.store(code)
     info.add(1).store(env)
     info.add(2).store(group.address())
-    let frame = int_to_ptr<usize>(at - 80)
+    info.add(3).store(extra)
+    let frame = int_to_ptr<usize>(info_at - 64)
     for i in 0..6usize { frame.add(i).store(0) }
     frame.add(6).store(fn_addr(enter_task))
     let me = current()
     push_front(addr_of(l.place().ready), me)
     keep_scratch(me)
     thread_ptr().add(CURRENT_WORD).store(at)
-    switch_stack(addr_of(fiber_at(me).place().stack_at), at - 80, at)
+    switch_stack(addr_of(fiber_at(me).place().stack_at), info_at - 64, at)
     restore_scratch(me)
+    at
 }
 
 fn enter_task(at: usize) -> usize {
-    let info = int_to_ptr<usize>(at - 24)
-    call_addr(info.load(), info.add(1).load())
-    let group = int_to_ptr<Group>(info.add(2).load())
     let f = fiber_at(at)
-    let (next, previous) = (f.peek().group_next, f.peek().group_previous)
-    if previous == 0 { addr_of(group.place().first).store(next) } else { addr_of(fiber_at(previous).place().group_next).store(next) }
-    if next != 0 { addr_of(fiber_at(next).place().group_previous).store(previous) }
-    addr_of(group.place().live).store(group.peek().live - 1)
+    let info = int_to_ptr<usize>(f.peek().outcome)
+    call_addr(info.load(), info.add(1).load())
     let l = active_loop()
-    l.change(|mut s| s.wake_all(addr_of(group.place().waiting)))
+    if info.add(2).load() != 0 {
+        let group = int_to_ptr<Group>(info.add(2).load())
+        let (next, previous) = (f.peek().group_next, f.peek().group_previous)
+        if previous == 0 { addr_of(group.place().first).store(next) } else { addr_of(fiber_at(previous).place().group_next).store(next) }
+        if next != 0 { addr_of(fiber_at(next).place().group_previous).store(previous) }
+        addr_of(group.place().live).store(group.peek().live - 1)
+        l.change(|mut s| s.wake_all(addr_of(group.place().waiting)))
+    }
     let next_fiber = next_ready(l)
     l.change(|mut s| s.free_stack(f.peek().memory, f.peek().class))
     thread_ptr().add(CURRENT_WORD).store(next_fiber)
@@ -417,7 +447,7 @@ fn enter_task(at: usize) -> usize {
 fn finish_group(group: ptr<Group>) {
     var passed_on = false
     while group.peek().live > 0 {
-        if fiber_at(current()).peek().cancelled != 0 && !passed_on {
+        if is_cancelled() && !passed_on {
             passed_on = true
             cancel_group(group)
         }
@@ -429,19 +459,55 @@ fn finish_group(group: ptr<Group>) {
 fn cancel_group(group: ptr<Group>) {
     var at = group.peek().first
     while at != 0 {
-        active_loop().change(|mut s| s.cancel(at, 1))
+        active_loop().change(|mut s| s.cancel(at, 0))
         at = fiber_at(at).peek().group_next
     }
+}
+
+@inline
+fn is_cancelled() -> bool {
+    fiber_at(current()).peek().cut != NOT_CUT
+}
+
+fn enter_scope() -> u32 {
+    let f = fiber_at(current())
+    let depth = f.peek().depth + 1
+    addr_of(f.place().depth).store(depth)
+    depth
+}
+
+fn leave_scope(depth: u32) -> bool {
+    let f = fiber_at(current())
+    let cut = f.peek().cut
+    addr_of(f.place().depth).store(depth - 1)
+    if cut == depth { addr_of(f.place().cut).store(NOT_CUT) }
+    cut == depth
+}
+
+fn size_at<T>(at: ptr<T>) -> usize {
+    size_of<T>()
+}
+
+fn own_copy<T>(like: ptr<T>) -> ptr<T> {
+    int_to_ptr<T>(current() - ((size_of<T>() + 15) & ~15))
+}
+
+fn hand_over(outcome: usize) {
+    let f = fiber_at(current())
+    addr_of(f.place().outcome).store(outcome)
+    addr_of(f.place().finished).store(1)
+    if f.peek().waiter != 0 { active_loop().change(|mut s| s.wake(f.peek().waiter)) }
+    while f.peek().finished == 1 { suspend() }
 }
 
 fn stop_if_cancelled()
     fails Cancelled
 {
-    if fiber_at(current()).peek().cancelled != 0 { fail Cancelled }
+    if is_cancelled() { fail Cancelled }
 }
 
 fn wait_for_room(group: ptr<Group>, limit: usize) {
-    while group.peek().live >= limit && fiber_at(current()).peek().cancelled == 0 {
+    while group.peek().live >= limit && !is_cancelled() {
         push_back(addr_of(group.place().waiting), current())
         suspend()
     }
@@ -522,26 +588,86 @@ pub service Io {
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
         let g = addr_of_mut(mut group)
         let me = current()
+        let depth = enter_scope()
         var first: Option<Result<A, E>> = None
         let slot = addr_of_mut(mut first)
         let run = || {
             let outcome = try a()
-            if outcome is Err(_) && fiber_at(current()).peek().cancelled == 0 { active_loop().change(|mut s| s.cancel(me, 2)) }
+            if outcome is Err(_) && !is_cancelled() { active_loop().change(|mut s| s.cancel(me, depth)) }
             slot.store(Some(move outcome))
         }
         begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
         let second = try b()
         if second is Err(_) { cancel_group(g) }
         finish_group(g)
-        let mine = fiber_at(me)
-        let interrupted = mine.peek().cancelled & 2 != 0
-        addr_of(mine.place().cancelled).store(mine.peek().cancelled & 1)
+        let interrupted = leave_scope(depth)
         let one = slot.load().unwrap()
         match (move one, move second) {
             (Ok(x), Ok(y)) => (move x, move y)
             (Err(e), Ok(_)) => fail e
             (Ok(_), Err(f)) => fail f
             (Err(e), Err(f)) => { if interrupted { fail e } else { fail f } }
+        }
+    }
+    @overlapping
+    @keeps
+    fn spawn<T, E>(body: once fn() -> T fails E) -> Task<T, E> {
+        Io.start()
+        let given = addr_of(body)
+        let run = || {
+            let mine = own_copy(given).load()
+            let outcome = try mine()
+            hand_over(addr_of(outcome).address())
+        }
+        let nowhere = int_to_ptr<Group>(0)
+        let fiber = begin_with(nowhere, fn_addr(run), addr_of(run).address(), stack_need(run), given.address(), size_at(given), 0)
+        Task { fiber, borrows: [] }
+    }
+    fn cancel<T, E>(task: Task<T, E>) {
+        active_loop().change(|mut s| s.cancel(task.fiber, 0))
+    }
+    fn wait<T, E>(move task: Task<T, E>) -> T
+        fails E
+    {
+        let Task { fiber: at, borrows } = move task
+        let f = fiber_at(at)
+        var passed_on = false
+        addr_of(f.place().waiter).store(current())
+        while f.peek().finished == 0 {
+            if is_cancelled() && !passed_on {
+                passed_on = true
+                active_loop().change(|mut s| s.cancel(at, 0))
+            }
+            suspend()
+        }
+        let outcome = int_to_ptr<Result<T, E>>(f.peek().outcome).load()
+        addr_of(f.place().finished).store(2)
+        active_loop().change(|mut s| s.wake(at))
+        match move outcome {
+            Ok(x) => move x
+            Err(e) => fail e
+        }
+    }
+    fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
+        fails E, F
+    {
+        Io.start()
+        var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of_mut(mut group)
+        var problem: Option<E> = None
+        let slot = addr_of_mut(mut problem)
+        let depth = enter_scope()
+        var tasks = Tasks { at: 0, group: g, problem: slot, owner: current(), depth, borrows: [] }
+        tasks.at = addr_of(tasks).address()
+        let outcome = try body(mut tasks)
+        let body_failed = outcome is Err(_) && !is_cancelled()
+        if outcome is Err(_) { cancel_group(g) }
+        finish_group(g)
+        leave_scope(depth)
+        if !body_failed && slot.load() is Some(e) { fail e }
+        match move outcome {
+            Ok(x) => move x
+            Err(f) => fail f
         }
     }
     fn within<T, E>(limit: Duration, body: once fn() -> T fails E) -> Option<T>
@@ -595,7 +721,7 @@ pub service Io {
             }
             begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
             wait_for_room(g, limit)
-            if slot.peek() is Some(_) || fiber_at(current()).peek().cancelled != 0 { break }
+            if slot.peek() is Some(_) || is_cancelled() { break }
         }
         finish_group(g)
         if slot.load() is Some(e) { fail e }
@@ -616,9 +742,47 @@ pub service Io {
 }
 
 @sealed
+pub linear struct Task<T, E> {
+    fiber: usize
+    borrows: [move fn(); 0]
+}
+
+@sealed
+pub struct Tasks<E> {
+    at: usize
+    group: ptr<Group>
+    problem: ptr<Option<E>>
+    owner: usize
+    depth: u32
+    borrows: [move fn(); 0]
+}
+
+impl<E> Tasks<E> {
+    @overlapping
+    @keeps
+    pub fn spawn(mut self, body: once fn() fails E) {
+        if self.at != addr_of(self).address() { panic("the tasks of a scope cannot be moved to another scope") }
+        let given = addr_of(body)
+        let run = || {
+            let mine = own_copy(given).load()
+            let shared = int_to_ptr<Tasks<E>>(int_to_ptr<usize>(fiber_at(current()).peek().outcome).add(3).load())
+            let outcome = try mine()
+            if outcome.err() is Some(e) && shared.peek().problem.peek() is None {
+                shared.peek().problem.store(Some(move e))
+                cancel_group(shared.peek().group)
+                active_loop().change(|mut s| s.cancel(shared.peek().owner, shared.peek().depth))
+            }
+        }
+        begin_with(self.group, fn_addr(run), addr_of(run).address(), stack_need(run), given.address(), size_at(given), self.at)
+    }
+}
+
+@sealed
 pub struct TaskIo {
+    active: bool = false
+    before: [usize; 2] = [0, 0]
     tasks: Loop = Loop {}
-    root: Fiber = Fiber { stack_at: 0, next: 0, previous: 0, queue: 0, deadline: 0, left: 0, right: 0, up: 0, group_next: 0, group_previous: 0, cancelled: 0, class: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0] }
+    root: Fiber = Fiber { stack_at: 0, next: 0, previous: 0, queue: 0, deadline: 0, left: 0, right: 0, up: 0, group_next: 0, group_previous: 0, cut: NOT_CUT, depth: 0, class: 0, finished: 0, waiter: 0, outcome: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0] }
 }
 
 impl TaskIo {
@@ -631,18 +795,31 @@ impl TaskIo {
 impl Io for TaskIo {
     @inline
     fn start(mut self) {
-        let word = thread_ptr().add(LOOP_WORD)
-        if word.load() == addr_of(self.tasks).address() { return }
-        self.root.scratch_start = [thread_ptr().add(11).load(), thread_ptr().add(12).load()]
-        word.store(addr_of(self.tasks).address())
+        if thread_ptr().add(LOOP_WORD).load() != addr_of(self.tasks).address() { self.activate() }
+    }
+}
+
+impl TaskIo {
+    @noinline
+    fn activate(mut self) {
+        if self.active { panic("tasks of one `Io` handler cannot be used while another one is running") }
+        self.active = true
+        self.before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(CURRENT_WORD).load()]
+        self.root.scratch_start = if self.before[0] == 0 { [thread_ptr().add(11).load(), thread_ptr().add(12).load()] } else { [thread_ptr().add(1).load(), thread_ptr().add(6).load()] }
+        thread_ptr().add(LOOP_WORD).store(addr_of(self.tasks).address())
         thread_ptr().add(CURRENT_WORD).store(addr_of(self.root).address())
+        publish()
     }
 }
 
 impl Release for TaskIo {
     fn release(mut self) {
-        let word = thread_ptr().add(LOOP_WORD)
-        if word.load() == addr_of(self.tasks).address() { word.store(0) }
+        if !self.active { return }
+        self.active = false
+        thread_ptr().add(LOOP_WORD).store(self.before[0])
+        thread_ptr().add(CURRENT_WORD).store(self.before[1])
+        publish()
+        self.tasks.release()
     }
 }
 
@@ -701,6 +878,7 @@ impl<T> Channel<T> {
         addr_of(s.place().len).store(s.peek().len + 1)
         wake_one(addr_of(s.place().receivers))
     }
+    @moves
     pub fn receive(self) -> Option<T>
         needs Io
         fails Cancelled
@@ -830,4 +1008,125 @@ test "a full channel makes its sender wait" {
         while numbers.receive()? is Some(n) { total += n }
     })?
     expect total == 499500
+}
+
+test "a spawned task runs beside its parent and hands over its result" {
+    provide Io = TaskIo.with_fake_time()
+    var count = 0u32
+    let name: String = "dream"
+    let task = Io.spawn(|| {
+        for _ in 0..3 {
+            Io.sleep(Duration { nanos: 1000 })?
+            count += 1
+        }
+        "{name} {count}"
+    })
+    expect name == "dream"
+    let text = Io.wait(move task)?
+    expect text == "dream 3" && count == 3
+}
+
+test "tasks can be waited for in any order, finished or not" {
+    provide Io = TaskIo.with_fake_time()
+    let slow = Io.spawn(|| { Io.sleep(Duration { nanos: 5000 })?; [1u64; 40] })
+    let quick = Io.spawn(|| 2u8)
+    let nested = Io.spawn(|| {
+        let inner = Io.spawn(|| { Io.yield()?; 7 })
+        Io.wait(move inner)? + 1
+    })
+    expect Io.wait(move nested)? == 8
+    expect Io.wait(move slow)?[39] == 1
+    expect Io.wait(move quick) == 2
+}
+
+test "a cancelled task runs its defers and reports it" {
+    provide Io = TaskIo.with_fake_time()
+    let log = Channel<str>.new(4)
+    let start = Io.now()
+    let task = Io.spawn(|| {
+        defer log.send("closed") else {}
+        Io.sleep(Duration { nanos: 60_000_000_000 })?
+        log.send("late")?
+    })
+    Io.cancel(task)
+    expect try Io.wait(move task) is Err(_)
+    expect log.receive()? == Some("closed") && log.len() == 0 && Io.now().since(start).as_secs() == 0
+}
+
+test "a scope waits for its tasks" {
+    provide Io = TaskIo.with_fake_time()
+    let start = Io.now()
+    let done = Channel<u32>.new(64)
+    var last = 0u32
+    let given = Io.scope(|mut tasks| {
+        for i in 0..50u32 { tasks.spawn(|| { Io.sleep(Duration { nanos: 1_000_000_000 })?; done.send(1)? }) }
+        tasks.spawn(|| { Io.yield()?; last = 9 })
+        5
+    })?
+    expect given == 5 && last == 9 && done.len() == 50 && Io.now().since(start).as_secs() == 1
+}
+
+test "a failing task cancels its scope" {
+    provide Io = TaskIo.with_fake_time()
+    let start = Io.now()
+    let outcome = try Io.scope(|mut tasks| {
+        tasks.spawn(|| { Io.yield() else {}; broken()? })
+        Io.sleep(Duration { nanos: 60_000_000_000 }) else { return 1 }
+        2
+    })
+    expect outcome is Err(_) && Io.now().since(start).as_secs() == 0
+    Io.sleep(Duration { nanos: 1 })?
+}
+
+test "an inner scope does not swallow the end of an outer one" {
+    provide Io = TaskIo.with_fake_time()
+    let start = Io.now()
+    let outcome = try Io.both(|| { Io.yield() else {}; broken()? }, || {
+        Io.both(|| { Io.sleep(Duration { nanos: 60_000_000_000 }) else {} }, || {})
+        Io.sleep(Duration { nanos: 60_000_000_000 }) else { return 1 }
+        2
+    })
+    expect outcome is Err(_) && Io.now().since(start).as_secs() == 0
+}
+
+test "schedulers nest" {
+    provide Io = TaskIo.with_fake_time()
+    let task = Io.spawn(|| {
+        Io.yield()?
+        let inner = nested_scheduler()
+        Io.yield()?
+        inner + 1
+    })
+    Io.yield()?
+    expect Io.wait(move task)? == 42
+}
+
+fn nested_scheduler() -> u32 {
+    provide Io = TaskIo.with_fake_time()
+    let task = Io.spawn(|| { Io.sleep(Duration { nanos: 5 }) else {}; 41u32 })
+    Io.wait(move task)
+}
+
+test "many tasks reuse stacks" {
+    provide Io = TaskIo.with_fake_time()
+    var sum = 0u64
+    for round in 0..200u64 {
+        let a = Io.spawn(|| { Io.yield()?; round })
+        let b = Io.spawn(|| { Io.sleep(Duration { nanos: round as i64 + 1 })?; [round; 100] })
+        sum += Io.wait(move b)?[99] + Io.wait(move a)?
+    }
+    expect sum == 39800
+}
+
+test "a scope reports the failure of its body, not the cancellation it causes" {
+    provide Io = TaskIo.with_fake_time()
+    var seen = 0
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| Io.sleep(seconds(60))?)
+        broken()?
+    }) catch {
+        Cancelled => seen = 1
+        _ => seen = 2
+    }
+    expect seen == 2
 }

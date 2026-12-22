@@ -1,0 +1,24 @@
+fn reads_loop_variable()
+    needs Io
+{
+    Io.scope(|mut tasks| {
+        for i in 0..3u32 { tasks.spawn(|| { let twice = i * 2 }) }
+    })
+}
+
+fn changed_too_early() -> u32
+    needs Io
+{
+    var count = 0u32
+    let task = Io.spawn(|| { count += 1 })
+    count += 1
+    Io.wait(move task)
+    count
+}
+
+fn main()
+    needs Io
+{
+    reads_loop_variable()
+    changed_too_early()
+}

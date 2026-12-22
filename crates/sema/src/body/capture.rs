@@ -85,7 +85,7 @@ impl<'a> Fcx<'a> {
         let mut all = vec![];
         for c in b.closures.ids() {
             let (from, to) = self.closure_ranges[c.0 as usize];
-            let owned = b.closures[c].kind == FnKind::Owned;
+            let owned = b.closures[c].moves;
             let mut found: Vec<Capture> = vec![];
             for i in from..to {
                 let ExprKind::Local(l) = b.exprs[ExprId(i)].kind else { continue };

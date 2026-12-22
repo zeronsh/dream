@@ -485,6 +485,11 @@ impl<'a> Fcx<'a> {
         if !self.spec && sig.flavor == FnFlavor::Ghost {
             self.diags.push(Diag::error("E0305", name_span, format!("`{}` is a ghost function: it can only be used in contracts, `assert` and `law`", self.cx.name(def))));
         }
+        if let Some(t) = hidden.first()
+            && (sig.keeps || sig.callbacks != Callbacks::InTurn)
+        {
+            self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which `{}` cannot pass on", self.show(*t), self.cx.name(def))).note("it runs beside its caller: handle the error inside the callback"));
+        }
         let fails = if sig.fails.is_empty() && hidden.is_empty() {
             self.no_fails
         } else {
@@ -664,19 +669,18 @@ impl<'a> Fcx<'a> {
                 _ => listed.push(self.zonk(*f)),
             }
         }
-        let extra: Vec<Ty> = raised.iter().map(|t| self.zonk(*t)).filter(|t| !listed.contains(t)).collect();
+        let mut extra = vec![];
+        for t in raised.iter().map(|t| self.zonk(*t)) {
+            let each = if let TyKind::ErrorSet(ts) = t.kind() { ts } else { &[t][..] };
+            extra.extend(each.iter().copied().filter(|t| !listed.contains(t)));
+        }
         match open {
             Some(v) => {
                 let set = Ty::error_set(&extra);
                 self.s.infer.unify(v, set);
             }
             None => {
-                for t in extra {
-                    match t.kind() {
-                        TyKind::ErrorSet(ts) => hidden.extend_from_slice(ts),
-                        _ => hidden.push(t),
-                    }
-                }
+                hidden.extend_from_slice(&extra);
             }
         }
     }
@@ -712,7 +716,7 @@ impl<'a> Fcx<'a> {
         }
     }
     fn eta(&mut self, f: Value, ft: &'static FnTy, span: Span) -> ExprId {
-        let id = self.begin_closure(ft.kind);
+        let id = self.begin_closure(ft.kind, ft.kind == FnKind::Owned);
         let mut params = vec![];
         let mut ids = vec![];
         for (m, t) in ft.params {
@@ -799,7 +803,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0203", span, format!("this callback gets {} argument{plural}, found {} parameter{}", f.params.len(), given.len(), if given.len() == 1 { "" } else { "s" })));
             return self.error(span);
         }
-        let id = self.begin_closure(kind);
+        let id = self.begin_closure(kind, owned);
         let mark = self.undo.len();
         let mut ps = vec![];
         let mut patterns = vec![];
@@ -874,11 +878,11 @@ impl<'a> Fcx<'a> {
         }
         self.coerce(v, ret)
     }
-    fn begin_closure(&mut self, kind: FnKind) -> ClosureId {
+    fn begin_closure(&mut self, kind: FnKind, moves: bool) -> ClosureId {
         let parent = self.frames.last().map_or(ClosureId::NONE, |f| f.closure);
         self.closure_parents.push(parent);
         self.closure_ranges.push((self.body.exprs.len() as u32, 0));
-        let id = self.body.closures.push(Closure { kind, params: vec![], captures: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], fails: vec![] });
+        let id = self.body.closures.push(Closure { kind, moves, params: vec![], captures: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], fails: vec![] });
         self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), services_given: 0, loops_base: self.loops.len() });
         id
     }
@@ -898,7 +902,7 @@ impl<'a> Fcx<'a> {
         let mut fails = f.fails.to_vec();
         fails.extend(f.raised);
         let c = &mut self.body.closures[id];
-        *c = Closure { kind, params, captures: vec![], body, ret: f.ret, needs: f.used, fails };
+        *c = Closure { kind, moves: c.moves, params, captures: vec![], body, ret: f.ret, needs: f.used, fails };
         let args: Vec<Ty> = self.generics.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect();
         let ty = Ty::new(TyKind::Closure(self.owner, id.0, intern_tys(&args)));
         self.push(ExprKind::Closure(id), ty, span)

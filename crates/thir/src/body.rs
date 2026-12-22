@@ -239,6 +239,7 @@ pub struct Arm {
 #[derive(Clone, Debug)]
 pub struct Closure {
     pub kind: FnKind,
+    pub moves: bool,
     pub params: Vec<ClosureParam>,
     pub captures: Vec<Capture>,
     pub body: ExprId,

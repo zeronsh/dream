@@ -450,7 +450,7 @@ impl Builder<'_> {
         if let Some(kept) = sig.handler {
             params[0] = [kept | source(0, OWNED), kept | source(0, TOP) | source(0, DEEP), kept | source(0, TOP) | source(0, DEEP)];
         }
-        if sig.keeps && n > 0 {
+        if sig.keeps && sig.params.first().is_some_and(|q| q.0 == Mode::Mut) {
             let given = all & !source(0, PLACE);
             params[0] = [given & REGIONS, given, given];
         }

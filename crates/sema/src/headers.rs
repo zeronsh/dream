@@ -501,7 +501,7 @@ impl Cx<'_> {
             sig.has_self = false;
         }
         let in_impl = parent_kind == DefKind::Impl && self.p.impls[&self.p.defs[d].parent].of != ImplOf::Inherent;
-        if sig.has_body && !in_impl && parent_kind != DefKind::Trait && !sig.generics.params.is_empty() {
+        if sig.has_body && !in_impl && parent_kind != DefKind::Trait && !sig.generics.params.is_empty() && !a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::MOVES) {
             self.imply_copies(&mut sig, opaque.map(|o| o.item));
         }
         (sig, opaque)

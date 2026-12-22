@@ -292,7 +292,13 @@ impl Scan<'_> {
                         return self.all(b.args[args][1].value) || first;
                     }
                 }
-                if matches!(b.exprs[e].ty.kind(), TyKind::Opaque(..)) && !self.lent.contains(e.0 as usize) {
+                let method = match callee {
+                    Callee::Fn { def, .. } => def,
+                    Callee::Trait { method, .. } | Callee::Service { method, .. } => method,
+                    Callee::Value(_) => DefId::NONE,
+                };
+                let keeps = self.program.fns.get(&method).is_some_and(|s| s.keeps);
+                if keeps || matches!(b.exprs[e].ty.kind(), TyKind::Opaque(..)) && !self.lent.contains(e.0 as usize) {
                     self.keep_arguments(args);
                 }
             }

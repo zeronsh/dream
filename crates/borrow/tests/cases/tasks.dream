@@ -135,3 +135,27 @@ fn filled() -> usize
     s.clear()
     n
 }
+fn e0502_nursery_task_reads_the_loop_variable() {
+    nursery(|mut n| {
+        for i in 0..3u32 { n.start(|| { let y = i }) }
+    })
+}
+fn nursery_task_takes_the_loop_variable() {
+    nursery(|mut n| {
+        for i in 0..3u32 { n.start(move { let y = i }) }
+    })
+}
+fn e0500_used_after_a_task_took_it() -> usize
+    needs Alloc
+{
+    let name: String = "a"
+    let r = start(move { name.len })
+    finish(move r)
+    name.len
+}
+fn leaves_with_what_it_took() -> Running<usize, never>
+    needs Alloc
+{
+    let name: String = "a"
+    start(move { name.len })
+}

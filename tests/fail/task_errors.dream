@@ -1,0 +1,30 @@
+struct Odd {}
+struct Even {}
+
+fn odd()
+    fails Odd
+{
+    fail Odd
+}
+
+fn even()
+    fails Even
+{
+    fail Even
+}
+
+fn other_error() -> bool
+    needs Io
+{
+    let outcome = try Io.scope(|mut tasks| {
+        tasks.spawn(|| odd()?)
+        tasks.spawn(|| even()?)?
+    })
+    outcome is Ok(_)
+}
+
+fn main()
+    needs Io
+{
+    other_error()
+}

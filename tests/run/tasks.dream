@@ -1,0 +1,88 @@
+use std.task.TaskIo
+use std.time.Duration
+
+service Log { fn write(text: str) }
+
+struct Lines { count: u32 = 0 }
+
+impl Log for Lines {
+    fn write(mut self, text: str)
+        needs Out
+    {
+        self.count += 1
+        Out.println("{self.count}: {text}")
+    }
+}
+
+struct Refused { by: str }
+
+fn pause(micros: i64)
+    needs Io
+    fails Cancelled
+{
+    Io.sleep(Duration { nanos: micros * 1000 })?
+}
+
+fn ask(name: str, wait: i64) -> String
+    needs Io, Alloc
+    fails Cancelled, Refused
+{
+    pause(wait)?
+    if name == "nobody" { fail Refused { by: name } }
+    "hello {name}"
+}
+
+fn depth(n: u32) -> u32
+    needs Io
+    fails Cancelled
+{
+    if n == 0 { return 0 }
+    Io.yield()?
+    let below = Io.spawn(|| depth(n - 1)?)
+    Io.wait(move below)? + 1
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = TaskIo.with_fake_time()
+    provide Log = Lines {}
+
+    let slow = Io.spawn(|| ask("slow", 300)?)
+    let quick = Io.spawn(|| { let text = ask("quick", 100)?; Log.write(text); text })
+    Log.write("both asked")
+    let first = Io.wait(move slow) catch { _ => "lost" }
+    let second = Io.wait(move quick) catch { _ => "lost" }
+    Log.write("{first}, {second}")
+
+    let refused = Io.spawn(|| ask("nobody", 1)?)
+    let answer = Io.wait(move refused) catch {
+        Refused { by } => "refused by {by}"
+        Cancelled => "cancelled"
+    }
+    Log.write(answer)
+
+    let names = ["ann", "bo", "cy"]
+    let greetings = Channel<String>.new(8)
+    let sink: view Channel<String> = greetings
+    Io.scope(|mut tasks| {
+        for i in 0..names.len { tasks.spawn(move { sink.send(ask(names[i], 10 * (3 - i as i64))?)? }) }
+        Log.write("started")
+    }) else { Log.write("scope failed") }
+    greetings.close()
+    for _ in names {
+        let text = greetings.receive() else { None }
+        if text is Some(text) { Log.write(text) }
+    }
+
+    let outcome = try Io.scope(|mut tasks| {
+        tasks.spawn(|| { ask("nobody", 5)? })
+        tasks.spawn(|| {
+            defer Log.write("cleaned up")
+            ask("patient", 1_000_000)?
+        })
+        7
+    })
+    Log.write(if outcome is Err(Refused { by }) { "scope refused by {by}" } else { "unexpected" })
+    Log.write("depth {depth(200) else { 0 }}")
+}
