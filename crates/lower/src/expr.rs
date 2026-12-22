@@ -8,6 +8,8 @@ use dream_obj::{Arch, Os};
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
+const WORTH_BUILDING_IN_PLACE: u64 = 128;
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn dead_place(&mut self, l: Lay) -> Place {
         if l.ssa { Place::Val(Vals::dead(l.n())) } else { Place::Mem(Addr::ptr(Value::NONE)) }
@@ -875,6 +877,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    fn built_in_place(&mut self, stmts: dream_base::List<Stmt>, tail: ExprId, l: Lay, dst: Option<Addr>) -> Option<(usize, ExprId, LocalId, Addr)> {
+        let d = dst.filter(|d| !l.ssa && l.size > WORTH_BUILDING_IN_PLACE && !matches!(d.base, Base::Global(_)))?;
+        let body = self.body();
+        let ExprKind::Local(result) = body.exprs[tail.is_some().then_some(tail)?].kind else { return None };
+        let stmts = &body.stmts[stmts];
+        let (at, init) = stmts.iter().enumerate().find_map(|(i, s)| match s.kind {
+            StmtKind::Let { pat, init, els, .. } if init.is_some() && els.is_none() => match body.pats[pat].kind {
+                PatKind::Bind { local, sub } if local == result && sub.is_none() => Some((i, init)),
+                _ => None,
+            },
+            _ => None,
+        })?;
+        let local = &body.locals[result];
+        if local.kind != LocalKind::Var || self.mono(local.ty) != l.ty || self.type_of(init) != l.ty {
+            return None;
+        }
+        let mut leaves = false;
+        stmts[at + 1..].iter().for_each(|s| scan::stmt_children(s, &mut |e| leaves = leaves || scan::leaves_with_value(body, e)));
+        (!leaves).then_some((at, init, result, Addr { header: false, refilled: false, ..d.kept() }))
+    }
     fn block(&mut self, stmts: dream_base::List<Stmt>, tail: ExprId, l: Lay, dst: Option<Addr>) -> Place {
         let body = self.body();
         let (depth, env) = (self.scopes.len(), self.frames[self.fr].env);
@@ -885,13 +907,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => false,
         });
         let d = if deferred { self.error_dst(l, dst) } else { dst };
-        for s in &body.stmts[stmts] {
+        let built = if deferred { None } else { self.built_in_place(stmts, tail, l, dst) };
+        for (i, s) in body.stmts[stmts].iter().enumerate() {
             if self.b.dead() {
                 break;
             }
             self.enter(s.span);
             let loose = self.loose.len();
-            self.stmt(s);
+            match built {
+                Some((at, init, local, d)) if at == i => {
+                    self.with_scratch(init, |s| {
+                        let p = s.eval(init, Some(d));
+                        if !s.b.dead() {
+                            s.declare(local, p, l, true);
+                        }
+                        Self::unit()
+                    });
+                }
+                _ => self.stmt(s),
+            }
             if let Some(l) = self.dropped(s) {
                 self.defer(Action::Drop(l));
             }

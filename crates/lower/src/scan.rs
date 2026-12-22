@@ -142,6 +142,16 @@ pub fn stmt_children(s: &Stmt, f: &mut dyn FnMut(ExprId)) {
     }
 }
 
+pub fn leaves_with_value(b: &Body, e: ExprId) -> bool {
+    let mut found = match b.exprs[e].kind {
+        ExprKind::Return(value) | ExprKind::Break { value, .. } => value.is_some(),
+        ExprKind::PropagateOption(_) | ExprKind::PropagateResult { .. } => true,
+        _ => false,
+    };
+    children(b, e, &mut |x| found = found || leaves_with_value(b, x));
+    found
+}
+
 pub fn reads_ghosts(b: &Body, e: ExprId) -> bool {
     let mut found = matches!(b.exprs[e].kind, ExprKind::Coerce(Coercion::FromGhost, _));
     children(b, e, &mut |x| found = found || reads_ghosts(b, x));

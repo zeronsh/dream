@@ -1,0 +1,8 @@
+== release ir results_in_place.filled
+lacks slot
+lacks memcopy
+== release ir results_in_place.either
+has slot
+== debug ir results_in_place.filled
+lacks slot
+lacks memcopy
