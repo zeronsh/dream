@@ -19,6 +19,8 @@ const BLOCK_BYTES: usize = 32768
 const LONGEST_NAME: usize = 256
 const LONGEST_PLACE: usize = 4096
 const ALONE: usize = 48
+const ALONE_NANOS: i64 = 100_000
+const WORTH_SHARING: usize = 512
 const SPINS: usize = 400
 const EVERYONE: usize = 1 << 20
 const NO_FOLDER: isize = -1
@@ -357,6 +359,13 @@ struct Shared {
     after: [u64; 8]
 }
 
+struct Rest {
+    node: usize
+    turn: u32
+    from: u32
+    to: u32
+}
+
 struct Worker {
     shared: usize
     index: usize
@@ -365,6 +374,7 @@ struct Worker {
     wide: Bytes = Bytes {}
     block: usize = 0
     heap: Heap = Heap {}
+    alone_until: i64 = 0
 }
 
 fn c_bytes(at: usize) -> [u8] {
@@ -717,7 +727,15 @@ impl Walk {
         seen
     }
 
-    fn level_for(self, above: usize, base: usize, folder: isize, seen: Seen) -> usize {
+    fn that_count(self, above: usize, seen: Seen) -> Seen {
+        let in_git = !self.require_git ||
+            seen.repository ||
+            above != 0 && int_to_ptr<Level>(above).peek().in_git
+        Seen { ..seen, git: seen.git && in_git }
+    }
+
+    fn level_for(self, above: usize, base: usize, folder: isize, found: Seen) -> usize {
+        let seen = self.that_count(above, found)
         if !seen.custom && !seen.ignore && !seen.git && !seen.repository {
             if above != 0 { atomic_add(addr_of(int_to_ptr<Level>(above).place().users), 1u32) }
             return above
@@ -944,6 +962,39 @@ impl Worker {
         if (always || count > 1) && s.peek().workers > 1 { wake_one(s) }
     }
 
+    fn process_rest<S>(
+        mut self,
+        walk: Walk,
+        at: ptr<Rest>,
+        mut state: S,
+        failed: fn(mut S, Failure),
+        visit: fn(mut S, Entry) -> Step
+    ) {
+        let s = self.shared()
+        let rest = at.load()
+        let node = int_to_ptr<Node>(rest.node)
+        let (from, size) = (rest.from as usize, (rest.to - rest.from) as usize)
+        int_to_ptr<u8>(self.block + from).copy_from(at.add(1).cast<u8>(), size)
+        self.heap.free(at.cast<u8>(), size_of<Rest>() + size, 8)
+        if atomic_load(addr_of(s.place().stopped)) == 0 {
+            self.enter(node)
+            let (fd, to) = (node.peek().fd, rest.to as usize)
+            self.read_block(walk, node, fd, from, to, rest.turn, mut state, failed, visit)
+        }
+        drop_handle(s, node)
+        self.drop_node(node.address())
+    }
+
+    fn hand_over(mut self, node: ptr<Node>, turn: u32, from: usize, to: usize) {
+        let size = to - from
+        let rest = self.heap.alloc(size_of<Rest>() + size, 8).cast<Rest>()
+        rest.store(Rest { node: node.address(), turn, from: from as u32, to: to as u32 })
+        rest.add(1).cast<u8>().copy_from(int_to_ptr<u8>(self.block + from), size)
+        atomic_add(addr_of(node.place().users), 1u32)
+        atomic_add(addr_of(node.place().handles), 1u32)
+        self.push(rest.address() | 2, true)
+    }
+
     fn process<S>(
         mut self,
         walk: Walk,
@@ -953,6 +1004,10 @@ impl Worker {
         visit: fn(mut S, Entry) -> Step
     ) {
         let s = self.shared()
+        if item & 2 == 2 {
+            self.process_rest(walk, int_to_ptr<Rest>(item & ~3), mut state, failed, visit)
+            return
+        }
         let node = int_to_ptr<Node>(item & ~1)
         let resumed = item & 1 == 1
         let parent = node.peek().parent
@@ -1038,7 +1093,7 @@ impl Worker {
                     folder: node.peek().id
                 })
             }
-            if !self.read_block(walk, node, fd, filled, turn, mut state, failed, visit) { break }
+            if !self.read_block(walk, node, fd, 0, filled, turn, mut state, failed, visit) { break }
             if ended { break }
         }
         if !kept { sys.close(fd as usize) }
@@ -1084,6 +1139,7 @@ impl Worker {
         walk: Walk,
         node: ptr<Node>,
         fd: isize,
+        from: usize,
         filled: usize,
         turn: u32,
         mut state: S,
@@ -1097,9 +1153,27 @@ impl Worker {
         let root = self.root_of(node).peek()
         if ruled && root.outside_paths { self.widen(root) }
         let wide_prefix = self.wide.len
-        var at = self.block
-        let end = at + filled
+        var at = self.block + from
+        var end = self.block + filled
+        let shares = s.peek().workers > 1 && node.peek().fd == fd
+        let idle = addr_of(s.place().idle)
         while at < end {
+            if shares && end - at >= WORTH_SHARING {
+                if self.alone_until != 0 {
+                    if steady_nanos() > self.alone_until {
+                        self.hand_over(node, turn, at - self.block, end - self.block)
+                        return true
+                    }
+                } else if atomic_load(idle) > 0 {
+                    let middle = at + (end - at) / 2
+                    var cut = at
+                    while cut < middle { cut += int_to_ptr<u16>(cut + 16).load() as usize }
+                    if cut < end {
+                        self.hand_over(node, turn, cut - self.block, end - self.block)
+                        end = cut
+                    }
+                }
+            }
             let size = int_to_ptr<u16>(at + 16).load() as usize
             let name_at = int_to_ptr<u8>(at + 19)
             let number = int_to_ptr<u8>(at + 18).load()
@@ -1216,8 +1290,10 @@ impl Worker {
     ) {
         let s = self.shared()
         if self.block == 0 { self.block = map_memory(BLOCK_BYTES) }
+        self.alone_until = if most == ALONE { steady_nanos() + ALONE_NANOS } else { 0 }
         var done = 0usize
         while done < most {
+            if most == ALONE && done > 0 && steady_nanos() > self.alone_until { return }
             let item = find_work(s, self.index)
             if item == 0 {
                 if !wait_for_work(s) { return }
@@ -1228,6 +1304,11 @@ impl Worker {
             if atomic_sub(addr_of(s.place().pending), 1u32) == 1 { wake_all(s) }
         }
     }
+}
+
+fn steady_nanos() -> i64 {
+    let now = sys.clock(true)
+    now[0] * 1_000_000_000 + now[1]
 }
 
 fn name_of_address(node: ptr<Node>) -> usize { node.add(1).address() }
@@ -1428,7 +1509,10 @@ impl Walk {
             global: if global.is_empty() { 0 } else { addr_of(global).address() },
             explicit: if explicit.is_empty() { 0 } else { addr_of(explicit).address() },
             budget: (most_open * 3 / 4) as u32,
-            rules: self.chosen is Some(_) || self.file_names is Some(_) || !global.is_empty() || !explicit.is_empty(),
+            rules: self.chosen is Some(_) ||
+                self.file_names is Some(_) ||
+                !global.is_empty() ||
+                !explicit.is_empty(),
             pending: 0,
             padding: [0; 8],
             signal: 0,
@@ -1753,9 +1837,10 @@ impl Walk {
         }
     }
 
-    fn level_from(self, above: usize, base: usize, folder: [u8], seen: Seen) -> usize
+    fn level_from(self, above: usize, base: usize, folder: [u8], found: Seen) -> usize
         needs Fs
     {
+        let seen = self.that_count(above, found)
         let level = new_level(above, base)
         let fold = self.ignore_case
         if seen.custom {
