@@ -1,6 +1,6 @@
 use crate::{Kind, key};
 use dream_base::{FxHashMap, Hash128, Span, StableHasher};
-use dream_ir::{Callee, FuncId, Function, GlobalId, Inst, Module, SigId, Sym, Term, TrapCode};
+use dream_ir::{BlockData, Callee, FuncAttrs, FuncId, Function, GlobalId, Inst, Module, SigId, Sym, Term, TrapCode};
 use dream_x64::abi::RegSet;
 use dream_x64::obj::{Code, Reloc, RelocKind, RelocTarget};
 use std::hash::{Hash, Hasher};
@@ -142,31 +142,33 @@ impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
 
 impl FunctionKey {
     pub fn new(module: &Module, f: &Function, configuration: u64, callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
+        let Function { sig, attrs, blocks, insts, spans, values, vals, cases, consts, slots, alias } = f;
+        let FuncAttrs { inline, pure_, cold, task_entry, export } = *attrs;
         let mut d = Describe { module, callee_facts, out: Words(StableHasher::default()), spans: Numbering::new(), symbols: Numbering::new() };
         d.out.write_u64(configuration);
-        f.sig.hash(&mut d.out);
-        d.out.write_u64((f.attrs.inline as u64) << 8 | (f.attrs.pure_ as u64) | (f.attrs.cold as u64) << 1 | (f.attrs.task_entry as u64) << 2 | (f.attrs.export as u64) << 3);
-        for n in [f.blocks.len(), f.insts.len(), f.values.len(), f.cases.raw.len(), f.consts.len(), f.slots.len()] {
+        sig.hash(&mut d.out);
+        d.out.write_u64((inline as u64) << 8 | pure_ as u64 | (cold as u64) << 1 | (task_entry as u64) << 2 | (export as u64) << 3);
+        for n in [blocks.len(), insts.len(), values.len(), cases.raw.len(), consts.len(), slots.len()] {
             d.out.write_usize(n);
         }
-        for (node, span) in f.insts.iter().zip(f.spans.iter()) {
+        for (node, span) in insts.iter().zip(spans.iter()) {
             d.inst(node.op);
             d.out.write_u32(node.first.0);
             d.span(*span);
         }
-        for block in f.blocks.iter() {
-            d.out.write_u64((block.params.len() as u64) << 33 | (block.insts.len() as u64) << 1 | block.cold as u64);
-            block.params.iter().for_each(|v| d.out.write_u32(v.0));
-            block.insts.iter().for_each(|i| d.out.write_u32(i.0));
-            d.term(block.term);
-            d.span(block.term_span);
+        for BlockData { params, insts, term, term_span, cold } in blocks.iter() {
+            d.out.write_u64((params.len() as u64) << 33 | (insts.len() as u64) << 1 | *cold as u64);
+            params.iter().for_each(|v| d.out.write_u32(v.0));
+            insts.iter().for_each(|i| d.out.write_u32(i.0));
+            d.term(*term);
+            d.span(*term_span);
         }
-        f.values.iter().for_each(|v| d.out.write_u8(v.ty.0));
-        f.vals.raw.iter().for_each(|v| d.out.write_u32(v.0));
-        f.cases.raw.iter().for_each(|c| c.hash(&mut d.out));
-        f.consts.iter().for_each(|c| d.out.write(c));
-        f.slots.iter().for_each(|s| d.out.write_u64((s.size as u64) << 8 | s.align_log2 as u64));
-        f.alias.iter().for_each(|a| a.hash(&mut d.out));
+        values.iter().for_each(|v| d.out.write_u8(v.ty.0));
+        vals.raw.iter().for_each(|v| d.out.write_u32(v.0));
+        cases.raw.iter().for_each(|c| c.hash(&mut d.out));
+        consts.iter().for_each(|c| d.out.write(c));
+        slots.iter().for_each(|s| d.out.write_u64((s.size as u64) << 8 | s.align_log2 as u64));
+        alias.iter().for_each(|a| a.hash(&mut d.out));
         FunctionKey { key: key(Kind::Code, d.out.0.finish()), spans: d.spans, symbols: d.symbols }
     }
 }
