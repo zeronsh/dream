@@ -119,7 +119,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let project = Project::locate(o)?;
     let output = project.output(o);
     let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
-    let build_key = if o.emit.is_empty() && !o.count_checks && !matches!(o.command, Command::Check | Command::Expand) { fingerprint::build_key(o, &project.file, &output) } else { None };
+    let build_key = if o.emit.is_empty() && !o.count_checks && !o.validate && !matches!(o.command, Command::Check | Command::Expand) { fingerprint::build_key(o, &project.file, &output) } else { None };
     if let (Some(store), Some(key)) = (&store, build_key)
         && let Some(shown) = fingerprint::current(store, key)
     {

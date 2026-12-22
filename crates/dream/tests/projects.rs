@@ -159,3 +159,19 @@ fn expand_shows_what_was_made_on_a_line() {
     assert!(nothing.status.success() && nothing.stdout.is_empty());
     assert_eq!(String::from_utf8(nothing.stderr).unwrap(), "nothing is expanded on line 11 of main.dream\n");
 }
+
+#[test]
+fn generated_code_is_validated_on_request() {
+    let dir = fresh("validated");
+    let program = repository().join("examples/crc_table.dream");
+    std::fs::copy(&program, dir.join("main.dream")).unwrap();
+    let expected = std::fs::read_to_string(program.with_extension("expect")).unwrap();
+    for (options, backend) in [(&[][..], "fast"), (&["-O"][..], "optimizing")] {
+        let out = dream(&dir, &[&["run"], options, &["--validate", "main.dream"]].concat());
+        let (printed, report) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+        assert!(out.status.success(), "{report}");
+        assert!(expected.contains(printed.trim_end()), "{printed}");
+        let counts: Vec<&str> = report.lines().find(|l| l.starts_with(backend)).unwrap_or_else(|| panic!("no counts for {backend}: {report}")).split_whitespace().collect();
+        assert!(counts[1].parse::<u32>().unwrap() > 0 && counts[4] == "0", "{report}");
+    }
+}

@@ -30,8 +30,12 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings) {
 }
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
-    let code = timings.phase("codegen", || backend::compile(module, o.engine, o.cpu, store))?;
+    let code = timings.phase("codegen", || backend::compile(module, o.engine, o.cpu, store.filter(|_| !o.validate)))?;
     timings.work(code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
+    if o.validate {
+        let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu, &code))?;
+        eprint!("{report}");
+    }
     let refs: Vec<_> = code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
     let cpu = if o.engine == Engine::Optimizing { o.cpu } else { Cpu::baseline() };
     let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu), symbols: !o.strip, debug_info: o.debug_info.unwrap_or(o.engine != Engine::Optimizing) && !o.strip };

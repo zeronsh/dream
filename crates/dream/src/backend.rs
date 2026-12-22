@@ -6,6 +6,7 @@ use dream_ir::{FuncId, Function, Module};
 use dream_opt::ipo::CallGraph;
 use dream_opt::ipo::schedule::bottom_up;
 use dream_store::{FunctionKey, Store, decode_code, encode_code};
+use dream_validate::{Machine, Report};
 use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::obj::Code;
 use std::sync::OnceLock;
@@ -24,6 +25,18 @@ pub fn compile(module: &Module, engine: Engine, cpu: &Cpu, store: Option<&Store>
         })),
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
     }
+}
+
+pub fn validate(module: &Module, engine: Engine, cpu: &Cpu, code: &[Option<Code>]) -> Result<Report, String> {
+    let report = Report::default();
+    let expand = |f: &Function| dream_codegen::expand(f, cpu);
+    let (name, expand): (_, Option<dream_validate::Expand>) = match engine {
+        Engine::Optimizing => ("optimizing", Some(&expand)),
+        _ => ("fast", None),
+    };
+    let machine = Machine { m: module, code, helpers: &dream_fast::helpers(), expand };
+    let failures: Vec<String> = par_map(module.bodies.len(), 1, |i| machine.check(&report, name, FuncId(i as u32)).err()).into_iter().flatten().collect();
+    if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }
 
 fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(FuncId) -> RegSet + Sync)) -> Code + Sync) -> Vec<Option<Code>> {

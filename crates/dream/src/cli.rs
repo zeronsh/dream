@@ -86,6 +86,7 @@ pub struct Options {
     pub check_proofs: bool,
     pub check_facts: bool,
     pub count_checks: bool,
+    pub validate: bool,
     pub accept_assume: bool,
     pub check_only: bool,
     pub cache: Cache,
@@ -125,6 +126,7 @@ const OPTIONS: &str = "options:
   --check-proofs    let a second, independent checker verify every proof
   --check-facts     test at run time everything that was proven (with -O: before optimizing)
   --count-checks    for `run`: count how often each remaining check runs
+  --validate        prove the generated machine code equivalent to its IR, and count what could not be proven
   --time            print how long each phase took
   --fast --opt --interp   for `ir`: the debug backend, the optimizer and optimizing backend, or the interpreter
   --run             for `ir`: run the program after building it
@@ -203,6 +205,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         check_proofs: false,
         check_facts: false,
         count_checks: false,
+        validate: false,
         accept_assume: false,
         check_only: false,
         cache: Cache::Project,
@@ -285,6 +288,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--check-proofs" => o.check_proofs = true,
             "--check-facts" => o.check_facts = true,
             "--count-checks" if command == Command::Run => o.count_checks = true,
+            "--validate" => o.validate = true,
             "--accept-assume" => o.accept_assume = true,
             _ => return Err(format!("unknown option `{name}`")),
         }
