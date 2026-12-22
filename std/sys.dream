@@ -600,6 +600,46 @@ pub fn answer_signals_as_usual(signals: u64) {
     }
 }
 
+pub fn new_watch() -> isize {
+    if on_macos() { create_events() } else { linux(294, 0o2004000, 0, 0, 0, 0, 0) }
+}
+
+pub const NEW_NAME: u32 = 0x180
+pub const NAME_IS_GONE: u32 = 0x240
+pub const ITSELF_IS_GONE: u32 = 0xc00
+pub const FOLDER_IN_QUESTION: u32 = 0x4000_0000
+pub const NO_LONGER_WATCHED: u32 = 0x8000
+pub const SOME_WERE_LOST: u32 = 0x4000
+
+pub fn watch_folder(watch: usize, path: usize, whatever_it_is: bool) -> isize {
+    const OF_INTEREST: usize = 0x500_0fc6
+    const THE_FOLDER_ITSELF: usize = 0x200_0000
+    linux(254, watch, path, OF_INTEREST | if whatever_it_is { 0 } else { THE_FOLDER_ITSELF }, 0, 0, 0)
+}
+
+pub fn unwatch_folder(watch: usize, number: usize) { linux(255, watch, number, 0, 0, 0, 0) }
+
+pub fn open_to_watch(path: usize) -> isize {
+    const ONLY_FOR_EVENTS: usize = 0x120_8000
+    if !on_macos() { return -38 }
+    short(c_call("open", path, ONLY_FOR_EVENTS, 0, 0, 0, 0))
+}
+
+pub fn watch_open_file(watch: usize, fd: usize) -> isize {
+    const ANY_CHANGE: usize = 0x7f
+    if !on_macos() { return -38 }
+    let change = [fd, 0x21_fffc | ANY_CHANGE << 32, 0, 0]
+    short(c_call("kevent", watch, slice_ptr(change).address(), 1, 0, 0, 0))
+}
+
+pub fn drop_watched_events(watch: usize) {
+    if !on_macos() { return }
+    var events = [0usize; 256]
+    let at_once = [0usize; 2]
+    let into = addr_of_mut(mut events).address()
+    while c_call("kevent", watch, 0, 0, into, 64, slice_ptr(at_once).address()) as i32 == 64 {}
+}
+
 pub fn end_by_signal_after(nanos: u64, signal: usize) -> usize {
     let after = [0, 0, nanos / 1_000_000_000, nanos % 1_000_000_000]
     if on_macos() {

@@ -1,0 +1,563 @@
+use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos}
+use std.os.{FileKind, Info, IoError, OsFs, PathBuffer, blame, check}
+use std.path.{file_name, join, parent}
+use std.rt.c_str
+use std.sys
+use std.task.{Channel, TaskIo, close_file, rest, wait_ready, wait_ready_within}
+use std.time.{Duration, Time, millis, seconds}
+
+@derive(Eq, Debug)
+pub enum ChangeKind {
+    Created
+    Removed
+    Changed
+    Lost
+}
+
+@derive(Eq, Debug)
+pub struct Change {
+    path: String
+    kind: ChangeKind
+}
+
+struct Seen {
+    kind: FileKind
+    size: u64
+    modified: Time
+    changed: Time
+    inode: u64
+    fd: i32 = -1
+}
+
+@sealed
+pub linear struct Watching {
+    path: String
+    folder: String
+    only: Option<String> = None
+    deep: bool
+    fd: i32 = -1
+    all_have_events: bool = true
+    folders: Map<i32, String> = Map.new()
+    seen: Map<String, Seen> = Map.new()
+    waiting: Vec<Change> = []
+}
+
+pub service Changes {
+    fn watch(path: str, deep: bool = true) -> Watching
+        needs Alloc
+        fails IoError
+    fn next(mut watching: Watching, quiet: Duration = Duration.ZERO) -> Vec<Change>
+        needs Alloc
+        fails IoError
+}
+
+fn is_removed(change: Change, path: str) -> bool { change.kind is Removed && change.path == path }
+
+fn facts_of(info: Info) -> Seen {
+    Seen {
+        kind: info.kind,
+        size: info.size,
+        modified: info.modified,
+        changed: info.changed,
+        inode: info.inode
+    }
+}
+
+impl Watching {
+    fn new(path: str, deep: bool) -> Watching
+        needs Alloc
+        fails IoError
+    {
+        let fs = OsFs {}
+        if try fs.info(path) is Ok(info) && info.kind is Directory {
+            return Watching { path: path.to_string(), folder: path.to_string(), deep }
+        }
+        let above = parent(path).or("")
+        let folder = if above == "" { "." } else { above }
+        if fs.info(folder)?.kind != Directory {
+            blame(folder.bytes(), NotADirectory)
+            fail NotADirectory
+        }
+        let only = file_name(path) else { fail BadPath }
+        Watching {
+            path: path.to_string(),
+            folder: folder.to_string(),
+            only: Some(only.to_string()),
+            deep: false
+        }
+    }
+    pub fn close(move self) {
+        let Watching { fd, seen, .. } = move self
+        for (_, s) in seen.iter() { if s.fd >= 0 { sys.close(s.fd as usize) } }
+        close_file(fd)
+    }
+    fn say(mut self, path: str, kind: ChangeKind)
+        needs Alloc
+    {
+        if self.waiting.last() is Some(last) && last.path == path && last.kind == kind { return }
+        self.waiting.push(Change { path: path.to_string(), kind })
+    }
+    fn take(mut self) -> Vec<Change>
+        needs Alloc
+    {
+        let all = replace(mut self.waiting, [])
+        var last: Map<String, ChangeKind> = Map.new()
+        var kept: Vec<Change> = []
+        for change in all.into_iter() {
+            if last.get(change.path) is Some(kind) && kind == change.kind { continue }
+            last.insert(change.path.clone(), change.kind)
+            kept.push(move change)
+        }
+        kept
+    }
+    fn is_meant(self, name: str) -> bool {
+        match self.only { Some(only) => only == name, None => true }
+    }
+    fn path_of(self, folder: str, name: str) -> String
+        needs Alloc
+    {
+        if self.only is Some(_) { self.path.clone() } else { join(folder, name) }
+    }
+
+    fn enter(mut self, folder: str, announces: bool)
+        needs Alloc
+        fails IoError
+    {
+        let buffer = PathBuffer.of(folder)?
+        let is_first = self.folders.is_empty()
+        let number = sys.watch_folder(self.fd as usize, buffer.address(), is_first)
+        if number < 0 {
+            let error = IoError.from_errno(-number as i32)
+            let error: IoError = if error is NoSpace { TooManyOpen } else { error }
+            if announces && (error is NotFound || error is NotADirectory) { return }
+            blame(folder.bytes(), error)
+            fail error
+        }
+        self.folders.insert(number as i32, folder.to_string())
+        if !announces && !self.deep { return }
+        let entries = OsFs {}.entries(folder) catch {
+            NotFound if announces => return
+            e => fail e
+        }
+        for entry in entries {
+            let path = join(folder, entry.name)
+            if announces { self.say(path, Created) }
+            if entry.kind is Directory && self.deep { self.enter(path, announces)? }
+        }
+    }
+    fn enter_new(mut self, folder: str)
+        needs Alloc
+    {
+        if try self.enter(folder, true) is Err(_) { self.lose() }
+    }
+    fn lose(mut self)
+        needs Alloc
+    {
+        let path = self.path.clone()
+        self.say(path, Lost)
+    }
+    fn leave(mut self, folder: str)
+        needs Alloc
+    {
+        let inside = join(folder, "")
+        let gone: Vec<i32> = self
+            .folders
+            .iter()
+            .filter(|(_, path)| path == folder || path.starts_with(inside[..]))
+            .map(|(number, _)| number)
+            .collect()
+        for number in gone {
+            sys.unwatch_folder(self.fd as usize, number as u32 as usize)
+            self.folders.remove(number)
+        }
+    }
+    fn hear(mut self, number: i32, about: u32, name: str)
+        needs Alloc
+    {
+        if about & sys.SOME_WERE_LOST != 0 { return self.lose() }
+        let known = self.folders.get(number) else { return }
+        let folder = known.clone()
+        let is_folder = about & sys.FOLDER_IN_QUESTION != 0
+        if about & sys.NO_LONGER_WATCHED != 0 {
+            self.folders.remove(number)
+            return
+        }
+        if about & sys.ITSELF_IS_GONE != 0 {
+            if folder != self.folder { return }
+            self.leave(folder)
+            let path = self.path.clone()
+            return self.say(path, Removed)
+        }
+        if name == "" { return if self.only is None { self.say(folder, Changed) } }
+        if !self.is_meant(name) { return }
+        let path = self.path_of(folder, name)
+        if about & sys.NAME_IS_GONE != 0 {
+            if is_folder { self.leave(path) }
+            self.say(path, Removed)
+        } else if about & sys.NEW_NAME != 0 {
+            self.say(path, Created)
+            if is_folder && self.deep { self.enter_new(path) }
+        } else {
+            self.say(path, Changed)
+        }
+    }
+    fn listen(mut self)
+        needs Alloc
+        fails IoError
+    {
+        const ROOM: usize = 4096
+        loop {
+            var block = [0u64; 512]
+            let start = addr_of_mut(mut block).address()
+            let n = sys.read(self.fd as usize, start, ROOM)
+            if n == sys.again() || n == sys.INTERRUPTED { return }
+            let end = start + check(n)?
+            var at = start
+            while at < end {
+                let head = int_to_ptr<[u32; 4]>(at).load()
+                let name = if head[3] == 0 { "" } else { c_str(at + 16) }
+                self.hear(head[0] as i32, head[1], String.from_utf8_lossy(name.bytes().to_vec()))
+                at += 16 + head[3] as usize
+            }
+        }
+    }
+
+    fn look(mut self, mut found: Map<String, Seen>, folder: str)
+        needs Alloc
+    {
+        let fs = OsFs {}
+        for entry in fs.entries(folder) else { return } {
+            if !self.is_meant(entry.name) { continue }
+            let path = self.path_of(folder, entry.name)
+            let info = fs.link_info(path) else { continue }
+            let is_folder = info.kind is Directory
+            found.insert(path.clone(), facts_of(info))
+            if is_folder && self.deep { self.look(mut found, path) }
+        }
+    }
+    fn compare(mut self, announces: bool)
+        needs Alloc
+        fails IoError
+    {
+        var found: Map<String, Seen> = Map.new()
+        if self.only is None {
+            let fs = OsFs {}
+            if try fs.info(self.folder) is Ok(info) {
+                found.insert(self.folder.clone(), facts_of(info))
+            }
+        }
+        let folder = self.folder.clone()
+        self.look(mut found, folder)
+        let before = replace(mut self.seen, Map.new())
+        for (path, was) in before.iter() {
+            let still = found.get(path)
+            if still is Some(now) && now.inode == was.inode && now.kind == was.kind { continue }
+            if was.fd >= 0 { sys.close(was.fd as usize) }
+            if still is None { self.say(path, Removed) }
+        }
+        var fresh: Vec<String> = []
+        found.each_mut(|path, mut now| {
+            let was = before.get(path) else {
+                fresh.push(path.clone())
+                return
+            }
+            if was.inode != now.inode || was.kind != now.kind {
+                fresh.push(path.clone())
+                return
+            }
+            now.fd = was.fd
+            if was.size != now.size || was.modified != now.modified || was.changed != now.changed {
+                self.say(path, Changed)
+            }
+        })
+        fresh.sort()
+        for path in fresh {
+            if announces { self.say(path, Created) }
+            if self.fd >= 0 { self.open_for_events(mut found, path) }
+        }
+        self.seen = move found
+    }
+    fn open_for_events(mut self, mut found: Map<String, Seen>, path: str) {
+        let buffer = PathBuffer.of(path) else { return }
+        let fd = sys.open_to_watch(buffer.address())
+        if fd >= 0 && sys.watch_open_file(self.fd as usize, fd as usize) >= 0 {
+            found.change(path, |mut s| s.fd = fd as i32)
+            return
+        }
+        if fd >= 0 { sys.close(fd as usize) }
+        self.all_have_events = false
+    }
+}
+
+pub struct OsChanges {}
+
+const WITHOUT_EVENTS: u64 = 1_000_000_000
+
+@root
+impl Changes for OsChanges {
+    fn watch(self, path: str, deep: bool) -> Watching
+        needs Alloc
+        fails IoError
+    {
+        var watching = Watching.new(path, deep)?
+        let fd = sys.new_watch()
+        if fd < 0 {
+            watching.close()
+            fail IoError.from_errno(-fd as i32)
+        }
+        watching.fd = fd as i32
+        let folder = watching.folder.clone()
+        let begun = if on_macos() {
+            try watching.compare(false)
+        } else {
+            try watching.enter(folder, false)
+        }
+        if begun is Err(e) {
+            watching.close()
+            fail e
+        }
+        watching
+    }
+    fn next(self, mut watching: Watching, quiet: Duration) -> Vec<Change>
+        needs Alloc
+        fails IoError
+    {
+        loop {
+            if on_macos() {
+                sys.drop_watched_events(watching.fd as usize)
+                watching.compare(true)?
+            } else {
+                watching.listen()?
+            }
+            let any = !watching.waiting.is_empty()
+            if any && quiet.nanos <= 0 { return watching.take() }
+            if !any && !on_macos() && watching.folders.is_empty() {
+                blame(watching.path.bytes(), NotFound)
+                fail NotFound
+            }
+            if any {
+                if !wait_ready_within(watching.fd, false, quiet.nanos as u64)? {
+                    return watching.take()
+                }
+            } else if watching.all_have_events {
+                wait_ready(watching.fd, false)?
+            } else {
+                wait_ready_within(watching.fd, false, WITHOUT_EVENTS)?
+            }
+        }
+    }
+}
+
+pub struct ChangesByLooking {
+    every: Duration = millis(500)
+}
+
+impl Changes for ChangesByLooking {
+    fn watch(self, path: str, deep: bool) -> Watching
+        needs Alloc
+        fails IoError
+    {
+        var watching = Watching.new(path, deep)?
+        if try watching.compare(false) is Err(e) {
+            watching.close()
+            fail e
+        }
+        watching
+    }
+    fn next(self, mut watching: Watching, quiet: Duration) -> Vec<Change>
+        needs Alloc
+        fails IoError
+    {
+        loop {
+            let before = watching.waiting.len
+            watching.compare(true)?
+            let any = !watching.waiting.is_empty()
+            let calm = quiet.nanos <= 0 || watching.waiting.len == before
+            if any && calm { return watching.take() }
+            rest(max(if any { quiet.nanos } else { self.every.nanos }, 1) as u64)?
+        }
+    }
+}
+
+pub struct FakeChanges {
+    sent: Channel<Change>
+}
+
+impl FakeChanges {
+    pub fn new() -> FakeChanges
+        needs Alloc
+    {
+        FakeChanges { sent: Channel.new(1024) }
+    }
+    pub fn send(self, path: str, kind: ChangeKind)
+        needs Io, Alloc
+    {
+        self.sent.send(Change { path: path.to_string(), kind }) else {}
+    }
+    pub fn handler(self) -> FakeChangesHandler { FakeChangesHandler { changes: self } }
+}
+
+pub struct FakeChangesHandler {
+    changes: view FakeChanges
+}
+
+impl Changes for FakeChangesHandler {
+    fn watch(self, path: str, deep: bool) -> Watching
+        needs Alloc
+        fails IoError
+    {
+        Watching { path: path.to_string(), folder: path.to_string(), deep }
+    }
+    fn next(self, mut watching: Watching, quiet: Duration) -> Vec<Change>
+        needs Alloc, Io
+        fails IoError
+    {
+        let first = self.changes.sent.receive()? else { fail UnexpectedEnd }
+        watching.waiting.push(Change { path: first.path.clone(), kind: first.kind })
+        loop {
+            while self.changes.sent.len() > 0 {
+                if self.changes.sent.receive()? is Some(more) {
+                    watching.waiting.push(Change { path: more.path.clone(), kind: more.kind })
+                }
+            }
+            if quiet.nanos <= 0 { return watching.take() }
+            Io.sleep(quiet)?
+            if self.changes.sent.len() == 0 { return watching.take() }
+        }
+    }
+}
+
+fn told(changes: [Change], path: str, kind: ChangeKind) -> bool {
+    changes.iter().any(|c| c.path == path && c.kind == kind)
+}
+
+fn exercise(root: str)
+    needs Changes, Fs, Alloc
+    fails IoError
+{
+    const CALM: Duration = millis(30)
+    Fs.create_dirs("{root}/tree/old/inner")?
+    Fs.write_text("{root}/tree/old/file", "1")?
+    let tree = "{root}/tree"
+    var watching = Changes.watch(tree)?
+    defer watching.close()
+    Fs.write_text("{tree}/old/file", "changed")?
+    let first = Changes.next(mut watching, CALM)?
+    expect told(first, "{tree}/old/file", Changed) && !told(first, "{tree}/old/file", Created)
+    Fs.create_dirs("{tree}/new/deep/down")?
+    Fs.write_text("{tree}/new/deep/down/x", "1")?
+    let second = Changes.next(mut watching, CALM)?
+    for path in ["{tree}/new", "{tree}/new/deep", "{tree}/new/deep/down", "{tree}/new/deep/down/x"] {
+        expect told(second, path, Created)
+    }
+    Fs.rename("{tree}/new", "{tree}/moved")?
+    let third = Changes.next(mut watching, CALM)?
+    expect told(third, "{tree}/new", Removed) && told(third, "{tree}/moved/deep/down/x", Created)
+    Fs.write_text("{tree}/moved/deep/down/x", "22")?
+    let fourth = Changes.next(mut watching, CALM)?
+    expect told(fourth, "{tree}/moved/deep/down/x", Changed)
+    expect !fourth.iter().any(|c| c.path.contains("/new"))
+    Fs.remove_all("{tree}/moved")?
+    let fifth = Changes.next(mut watching, CALM)?
+    expect told(fifth, "{tree}/moved", Removed)
+}
+
+fn exercise_file(root: str)
+    needs Changes, Fs, Alloc
+    fails IoError
+{
+    let path = "{root}/settings"
+    var watching = Changes.watch(path)?
+    defer watching.close()
+    Fs.write_text("{root}/other", "1")?
+    Fs.write_text(path, "1")?
+    expect told(Changes.next(mut watching, millis(30))?, path, Created)
+    Fs.replace(path, b"22")?
+    let changes = Changes.next(mut watching, millis(30))?
+    expect changes.len > 0 && changes.iter().all(|c| c.path == path)
+    Fs.remove(path)?
+    expect told(Changes.next(mut watching, millis(30))?, path, Removed)
+}
+
+test "changes in a tree" {
+    provide Fs = OsFs {}
+    provide Changes = OsChanges {}
+    Fs.with_temporary_dir(|root| exercise(root)?)?
+    provide Io = TaskIo.new()
+    Fs.with_temporary_dir(|root| exercise(root)?)?
+}
+
+test "changes of a file that may not be there yet" {
+    provide Fs = OsFs {}
+    provide Changes = OsChanges {}
+    Fs.with_temporary_dir(|root| exercise_file(root)?)?
+}
+
+test "changes found by looking" {
+    provide Fs = OsFs {}
+    provide Changes = ChangesByLooking { every: millis(5) }
+    Fs.with_temporary_dir(|root| { exercise(root)?; exercise_file(root)? })?
+}
+
+test "whoever waits for changes can be cancelled and loses none" {
+    provide Fs = OsFs {}
+    provide Changes = OsChanges {}
+    provide Io = TaskIo.new()
+    Fs.with_temporary_dir(|root| {
+        var watching = Changes.watch(root)?
+        defer watching.close()
+        expect Io.within(millis(3), || Changes.next(mut watching)?)? is None
+        Fs.write_text("{root}/a", "1")?
+        expect Io.within(millis(3), || Changes.next(mut watching, quiet: millis(500))?)? is None
+        expect told(Changes.next(mut watching)?, "{root}/a", Created)
+    })?
+}
+
+test "a tree that goes away ends the watching" {
+    provide Fs = OsFs {}
+    provide Changes = OsChanges {}
+    Fs.with_temporary_dir(|root| {
+        let tree = "{root}/tree"
+        Fs.create_dirs("{tree}/sub")?
+        var watching = Changes.watch(tree)?
+        defer watching.close()
+        Fs.remove_all(tree)?
+        expect told(Changes.next(mut watching, millis(10))?, tree, Removed)
+        if !on_macos() { expect try Changes.next(mut watching) is Err(NotFound) }
+        expect try Changes.watch("{root}/none/x") is Err(NotFound)
+    })?
+}
+
+test "changes that were lost are said to be lost" {
+    provide Fs = OsFs {}
+    provide Changes = OsChanges {}
+    if on_macos() { return }
+    let most = Fs.read_text("/proc/sys/fs/inotify/max_queued_events") else { return }
+    let count = most.trim().to_u32().or(16384)
+    Fs.with_temporary_dir(|root| {
+        var watching = Changes.watch(root)?
+        defer watching.close()
+        Fs.write_text("{root}/a", "")?
+        Fs.write_text("{root}/b", "")?
+        for i in 0..count / 2 + 10 {
+            Fs.set_mode("{root}/a", 0o600)?
+            Fs.set_mode("{root}/b", 0o600)?
+        }
+        expect told(Changes.next(mut watching)?, root, Lost)
+    })?
+}
+
+test "changes that a test makes up" {
+    provide Io = TaskIo.with_fake_time()
+    let changes = FakeChanges.new()
+    provide Changes = changes.handler()
+    var watching = Changes.watch("/project")?
+    defer watching.close()
+    changes.send("/project/a", Changed)
+    changes.send("/project/b", Changed)
+    changes.send("/project/a", Changed)
+    expect Changes.next(mut watching, seconds(1))? == [
+        Change { path: "/project/a", kind: Changed },
+        Change { path: "/project/b", kind: Changed }
+    ]
+}
