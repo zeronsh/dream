@@ -3,7 +3,7 @@ use dream_x64::abi::{Assigner, Place, Reg};
 use dream_x64::obj::{Code, Reloc, RelocKind, RelocTarget};
 use std::arch::{asm, naked_asm};
 use std::cell::Cell;
-use std::sync::Once;
+use std::sync::{Mutex, Once};
 use std::time::Duration;
 
 const TIMER_SIGNAL: i32 = -2;
@@ -15,7 +15,12 @@ const SIGACTION: i64 = 13;
 const READ_WRITE: i64 = 3;
 const READ_ONLY: i64 = 1;
 const READ_EXECUTE: i64 = 5;
-const PRIVATE_ANONYMOUS_LOW: i64 = 0x62;
+const SHARED: i64 = 0x01;
+const SHARED_LOW: i64 = 0x41;
+const CLOSE: i64 = 3;
+const FTRUNCATE: i64 = 77;
+const MEMFD_CREATE: i64 = 319;
+const LARGEST_KEPT: usize = 64 * PAGE;
 const TIMER_CREATE: i64 = 222;
 const TIMER_SETTIME: i64 = 223;
 const TIMER_DELETE: i64 = 226;
@@ -42,7 +47,71 @@ pub enum Exit {
     TimedOut,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Shape {
+    readonly: usize,
+    data: usize,
+    size: usize,
+}
+
+struct Mapping {
+    base: usize,
+    alias: usize,
+    shape: Shape,
+}
+static IDLE: Mutex<Vec<Mapping>> = Mutex::new(vec![]);
+
+impl Mapping {
+    fn obtain(shape: Shape) -> Mapping {
+        let mut idle = IDLE.lock().unwrap();
+        let Some(k) = idle.iter().rposition(|m| m.shape == shape) else {
+            drop(idle);
+            return Mapping::create(shape);
+        };
+        let mapping = idle.swap_remove(k);
+        drop(idle);
+        unsafe { std::ptr::write_bytes(mapping.alias as *mut u8, 0, shape.size) };
+        mapping
+    }
+    fn create(shape: Shape) -> Mapping {
+        let size = shape.size as i64;
+        unsafe {
+            let file = system(MEMFD_CREATE, [c"dream-jit".as_ptr() as i64, 0, 0, 0, 0, 0]);
+            assert!(file >= 0, "cannot create memory for code");
+            assert_eq!(system(FTRUNCATE, [file, size, 0, 0, 0, 0]), 0, "cannot reserve {size} bytes of code");
+            let base = system(MMAP, [0, size, READ_WRITE, SHARED_LOW, file, 0]);
+            let alias = system(MMAP, [0, size, READ_WRITE, SHARED, file, 0]);
+            assert!(base > 0 && alias > 0, "cannot map {size} bytes of code");
+            system(CLOSE, [file, 0, 0, 0, 0, 0]);
+            for (from, to, access) in [(0, shape.readonly, READ_EXECUTE), (shape.readonly, shape.data, READ_ONLY)] {
+                if from != to {
+                    let r = system(MPROTECT, [base + from as i64, (to - from) as i64, access, 0, 0, 0]);
+                    assert_eq!(r, 0, "cannot protect code");
+                }
+            }
+            Mapping { base: base as usize, alias: alias as usize, shape }
+        }
+    }
+    fn release(self) {
+        if self.shape.size <= LARGEST_KEPT {
+            return IDLE.lock().unwrap().push(self);
+        }
+        for start in [self.base, self.alias] {
+            unsafe { system(MUNMAP, [start as i64, self.shape.size as i64, 0, 0, 0, 0]) };
+        }
+    }
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn discard_prefetched_code() {
+    naked_asm!(
+        "mov rax, rsp", "mov ecx, ss", "push rcx", "push rax", "pushfq", "mov ecx, cs", "push rcx", "lea rcx, [rip + 2f]", "push rcx", "iretq",
+        "2:", "ret",
+    )
+}
+
 pub struct Jit {
+    mapping: Option<Mapping>,
     base: u64,
     size: usize,
     functions: Vec<u32>,
@@ -230,10 +299,9 @@ impl Jit {
             }
         }
         let size = l.page().max(PAGE);
-        let base = unsafe { system(MMAP, [0, size as i64, READ_WRITE, PRIVATE_ANONYMOUS_LOW, -1, 0]) };
-        assert!(base > 0, "cannot map {size} bytes of code");
-        let image = unsafe { std::slice::from_raw_parts_mut(base as *mut u8, size) };
-        let base = base as u64;
+        let mapping = Mapping::obtain(Shape { readonly, data, size });
+        let image = unsafe { std::slice::from_raw_parts_mut(mapping.alias as *mut u8, size) };
+        let base = mapping.base as u64;
         let address = |s: Sym| match s {
             Sym::Func(f) if functions[f.0 as usize] == usize::MAX => 0,
             Sym::Func(f) => base + functions[f.0 as usize] as u64,
@@ -273,14 +341,8 @@ impl Jit {
             }
         }
         traps.sort_unstable_by_key(|t| t.0);
-        for (from, to, access) in [(0, readonly, READ_EXECUTE), (readonly, data, READ_ONLY)] {
-            if from != to {
-                let r = unsafe { system(MPROTECT, [(base as usize + from) as i64, (to - from) as i64, access, 0, 0, 0]) };
-                assert_eq!(r, 0, "cannot protect code");
-            }
-        }
         let functions = functions.iter().map(|f| *f as u32).collect();
-        Jit { base, size, functions, names: m.decls.iter().map(|d| d.name.clone()).collect(), traps }
+        Jit { mapping: Some(mapping), base, size, functions, names: m.decls.iter().map(|d| d.name.clone()).collect(), traps }
     }
 
     pub fn address(&self, f: FuncId) -> u64 {
@@ -321,7 +383,10 @@ impl Jit {
         fr.stack_bytes = stack.len() as u64;
         let timer = Timer::start(limit);
         let outer = ACTIVE.replace(&raw mut fr);
-        unsafe { enter(&raw mut fr) };
+        unsafe {
+            discard_prefetched_code();
+            enter(&raw mut fr);
+        }
         ACTIVE.set(outer);
         drop(timer);
         let fr = unsafe { std::ptr::read_volatile(&raw const fr) };
@@ -365,6 +430,6 @@ impl Jit {
 }
 impl Drop for Jit {
     fn drop(&mut self) {
-        unsafe { system(MUNMAP, [self.base as i64, self.size as i64, 0, 0, 0, 0]) };
+        self.mapping.take().into_iter().for_each(Mapping::release);
     }
 }

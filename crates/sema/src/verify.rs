@@ -636,7 +636,10 @@ impl Verifier<'_> {
             PatKind::Seq { before, rest, after, .. } => {
                 let (el, whole) = match t.kind() {
                     TyKind::Slice(s) => (s, t),
-                    TyKind::Array(s, _) => (s, Ty::slice(s)),
+                    TyKind::Array(s, n) => match n.as_const() {
+                        Some(n) => (s, Ty::array(s, (n - (before.len() + after.len()) as i128).max(0) as u64)),
+                        None => (s, Ty::slice(s)),
+                    },
                     TyKind::Str => (Ty::U8, t),
                     TyKind::Adt(_, a) if !a.is_empty() => (a[0], Ty::slice(a[0])),
                     _ => return self.bad(x.span, "a sequence pattern on something without elements"),
