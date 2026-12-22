@@ -39,6 +39,12 @@ impl Stats {
     }
 }
 
+pub struct Ground {
+    pub tree: Tree,
+    pub loops: Vec<Loop>,
+    pub inductions: Vec<Vec<T>>,
+}
+
 #[derive(Default)]
 pub struct Engine {
     quick: Quick,
@@ -304,6 +310,22 @@ impl Engine {
         let mut facts = self.relevant(&o.ar, &facts, goal, limit);
         facts.push(o.ar.not(goal));
         self.solve(o, &facts, limits)
+    }
+    pub fn decide(&mut self, o: &mut Ops, g: &mut Ground, node: u32, goal: T) -> Verdict {
+        if self.goto(o, &g.tree, &mut g.loops, node) || self.quick.proves(&mut o.ar, goal) {
+            return Verdict::Unsat;
+        }
+        let first = self.prove(o, &g.tree, &g.loops, node, goal, Limits::FULL);
+        if !matches!(first, Verdict::Unsat) {
+            for given in &g.inductions {
+                let given = o.ar.and(given);
+                let goal = o.ar.implies(given, goal);
+                if matches!(self.prove(o, &g.tree, &g.loops, node, goal, Limits::FULL), Verdict::Unsat) {
+                    return Verdict::Unsat;
+                }
+            }
+        }
+        first
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
         if limits.depth > Limits::NEAR.depth {

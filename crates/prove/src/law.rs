@@ -1,11 +1,11 @@
 use crate::ctx::*;
-use crate::discharge::{Engine, Failure};
+use crate::discharge::{Engine, Ground};
 use crate::exec::Exec;
 use crate::ops::{Frame, INLINE_DEPTH, Key, Ops, Watch, Watched};
 use crate::shared::Shared;
 use crate::smt::{Limits, Verdict};
 use crate::term::{Arena, K, Sort, T};
-use dream_base::{FxHashMap, Symbol, sym};
+use dream_base::{Diag, FxHashMap, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
@@ -412,7 +412,7 @@ pub fn statement<'p>(o: &mut Ops<'p>, def: DefId, targs: Tys, vals: &[T]) -> Opt
     Some(o.ar.implies(fits, all))
 }
 
-pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<Failure>, Vec<LawShape>, Vec<Scene>, Vec<Assumption>) {
+pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<Diag>, Vec<LawShape>, Vec<Assumption>) {
     let b = o.sh.p.body(def).unwrap();
     let mut x = Exec::new(o, Frame::new(def, b, &[]));
     let mut params = vec![];
@@ -430,7 +430,7 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
                 let (v, ok) = holds(x.o, &mut x.fr, e);
                 let goal = x.o.ar.implies(ok, v);
                 stated.push((e, s.span));
-                x.oblige(goal, Why::Law(s.span));
+                x.owes(goal, Why::Law(s.span), |own| Some(Clause { given: vec![ok], ..Clause::of(own, e, Named::Alike) }));
             } else {
                 x.stmt(s);
             }
@@ -440,7 +440,7 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
     let mut bits = vec![0; b.exprs.len()];
     let steps = (0..params.len()).map(|i| (i, true)).chain((0..params.len()).map(|i| (i, false)));
     let mut open: Option<Vec<(Why, T)>> = None;
-    let mut failures = vec![];
+    let (mut failures, mut inductions) = (vec![], vec![]);
     for (i, near, limits) in [Limits::NEAR, Limits::FULL].into_iter().flat_map(|l| [(usize::MAX, true, l)].into_iter().chain(steps.clone().map(move |s| (s.0, s.1, l)))) {
         if i == usize::MAX {
             engine.budget = limits;
@@ -468,6 +468,9 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
             }
             !valid_within(engine, o, &facts, f.part, limits)
         });
+        if limits.depth == Limits::FULL.depth {
+            inductions.push(given);
+        }
         open = Some(failures.iter().map(|f| (f.obligation.why, f.part)).collect());
     }
     engine.budget = Limits::FULL;
@@ -494,7 +497,9 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
             }
         }
     }
-    (failures, shapes, scenes, assumptions)
+    let mut ground = Ground { tree, loops, inductions };
+    let diags = failures.iter().map(|f| crate::report::diagnose(o, engine, &mut ground, b, f, &scenes)).collect();
+    (diags, shapes, assumptions)
 }
 
 fn size(o: &mut Ops, t: Ty, v: T) -> T {

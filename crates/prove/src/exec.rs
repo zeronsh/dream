@@ -8,6 +8,7 @@ use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
+use std::rc::Rc;
 
 pub struct Exit {
     cond: T,
@@ -67,7 +68,7 @@ pub struct Exec<'a, 'p> {
     dead: bool,
     pub obligations: Vec<Obligation>,
     pub loops: Vec<Loop>,
-    pub scenes: Vec<Scene>,
+    pub scenes: Vec<Scene<'p>>,
     pub expected: Vec<(ExprId, u8)>,
     pub assumptions: Vec<Assumption>,
     changes: Option<Changes>,
@@ -156,18 +157,18 @@ impl<'a, 'p> Exec<'a, 'p> {
             && !promised.requires
         {
             let start = self.at;
-            let clauses = self.clauses(promised, &args, &promised.body.requires);
-            for (c, _) in clauses {
+            for (c, _) in self.clauses(promised, &args, &promised.body.requires).1 {
                 self.assume(c);
             }
-            for (c, clause) in self.clauses(own, &args, &own.body.requires) {
-                self.oblige(c, Why::Inherited { clause, promised: promised.def });
+            let (from, clauses) = self.clauses(own, &args, &own.body.requires);
+            for (c, e) in clauses {
+                self.oblige_clause(c, Why::Inherited { clause: own.body.exprs[e].span, promised: promised.def }, &from, e, Named::Alike);
             }
             self.at = start;
         }
         for s in &sources {
             if s.requires {
-                for (c, _) in self.clauses(s, &args, &s.body.requires) {
+                for (c, _) in self.clauses(s, &args, &s.body.requires).1 {
                     self.assume(c);
                 }
             }
@@ -206,19 +207,20 @@ impl<'a, 'p> Exec<'a, 'p> {
         for c in &b.ensures {
             let v = self.o.eval(&mut self.fr, *c);
             let clause = b.exprs[*c].span;
-            self.oblige(v, Why::Ensures { at: clause, clause, promised: self.fr.def });
+            self.oblige_own(v, Why::Ensures { at: clause, clause, promised: self.fr.def }, *c);
         }
     }
-    pub fn clauses(&mut self, s: &Source<'p>, args: &[T], which: &[ExprId]) -> Vec<(T, Span)> {
+    pub fn clauses(&mut self, s: &Source<'p>, args: &[T], which: &[ExprId]) -> (Rc<Frame<'p>>, Vec<(T, ExprId)>) {
         let mut fr = self.o.frame(s, args);
-        which
+        let values = which
             .iter()
             .map(|c| {
                 let v = self.o.eval(&mut fr, *c);
                 self.flush();
-                (v, s.body.exprs[*c].span)
+                (v, *c)
             })
-            .collect()
+            .collect();
+        (Rc::new(fr), values)
     }
 
     pub fn flush(&mut self) {
@@ -232,9 +234,20 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.at = self.tree.push(self.at, NodeKind::Fact(f));
     }
     pub fn oblige(&mut self, goal: T, why: Why) {
+        self.owes(goal, why, |_| None);
+    }
+    pub fn oblige_own(&mut self, goal: T, why: Why, e: ExprId) {
+        self.owes(goal, why, |own| Some(Clause::of(own, e, Named::Alike)));
+    }
+    fn oblige_clause(&mut self, goal: T, why: Why, from: &Rc<Frame<'p>>, e: ExprId, named: Named) {
+        self.owes(goal, why, |_| Some(Clause::of(from, e, named)));
+    }
+    pub fn owes(&mut self, goal: T, why: Why, clause: impl FnOnce(&Rc<Frame<'p>>) -> Option<Clause<'p>>) {
         self.flush();
         let scene = if why.is_contract() && goal != Arena::TRUE {
-            self.scenes.push(self.fr.env.iter().enumerate().filter(|x| x.1.is_some()).map(|(i, t)| (LocalId(i as u32), *t)).collect());
+            let own = Rc::new(self.fr.now());
+            let clause = clause(&own);
+            self.scenes.push(Scene { own, clause });
             self.scenes.len() as u32 - 1
         } else {
             u32::MAX
@@ -398,7 +411,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             return;
         }
         for p in self.o.owed(v, t, path) {
-            self.oblige(p.goal, Why::Valid { at, clause: p.clause, of: p.of, path: p.path, when });
+            self.owes(p.goal, Why::Valid { at, clause: p.clause, of: p.of, path: p.path, when }, |_| p.from);
         }
         self.trust(v, t);
     }
@@ -566,9 +579,10 @@ impl<'a, 'p> Exec<'a, 'p> {
                     self.fr.env[b.result_local.0.0 as usize] = value;
                 }
             }
+            let from = Rc::new(fr.clone());
             for c in &s.body.ensures {
                 let v = self.o.eval(&mut fr, *c);
-                self.oblige(v, Why::Ensures { at: span, clause: s.body.exprs[*c].span, promised: s.def });
+                self.oblige_clause(v, Why::Ensures { at: span, clause: s.body.exprs[*c].span, promised: s.def }, &from, *c, Named::Alike);
             }
         }
         if b.result_local.0.is_some() {
@@ -825,7 +839,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                     let mut own = vec![];
                     self.o.own_parts(r, self.o.bare(ty), sym::EMPTY, &mut own);
                     for p in &own {
-                        self.oblige(p.goal, Why::Valid { at: x.span, clause: p.clause, of: p.of, path: p.path, when: When::Built });
+                        self.owes(p.goal, Why::Valid { at: x.span, clause: p.clause, of: p.of, path: p.path, when: When::Built }, |_| p.from.clone());
                     }
                     own.iter().for_each(|p| self.assume(p.goal));
                 }
@@ -1317,9 +1331,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let c = self.o.eval(&mut self.fr, cond);
                 if !self.o.sh.effect(b, cond).varies {
                     self.expected.push((cond, fact::HOLDS));
-                    self.oblige(c, Why::Assert(cond));
+                    self.oblige_own(c, Why::Assert(cond), cond);
                 } else if !crate::report::checkable(self.o.sh, b, cond) {
-                    self.oblige(c, Why::Assert(cond));
+                    self.oblige_own(c, Why::Assert(cond), cond);
                 }
                 self.assume(c);
                 self.o.in_body = in_body;
@@ -1349,7 +1363,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.o.in_body = false;
         let c = self.o.eval(&mut self.fr, rest);
         self.expected.push((cond, fact::HOLDS));
-        self.oblige(c, Why::Assert(cond));
+        self.oblige_own(c, Why::Assert(cond), rest);
         self.at = base;
         let c = self.o.eval(&mut self.fr, cond);
         self.assume(c);
@@ -1414,8 +1428,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                 for (v, p) in vals.iter().zip(&self.o.sh.p.fns[&def].params) {
                     self.trust(*v, p.ty.subst(targs));
                 }
-                for (c, clause) in self.clauses(&s, &vals, &s.body.requires) {
-                    self.oblige(c, Why::Requires { call, clause, callee: def });
+                let (from, clauses) = self.clauses(&s, &vals, &s.body.requires);
+                for (c, e) in clauses {
+                    self.oblige_clause(c, Why::Requires { call, clause: s.body.exprs[e].span, callee: def }, &from, e, Named::Alike);
                 }
             }
         }
@@ -1439,12 +1454,14 @@ impl<'a, 'p> Exec<'a, 'p> {
             return self.oblige(Arena::FALSE, Why::Unsupported(span, "a lemma is a call of a law or a ghost function"));
         }
         for s in self.o.sh.contracts(def, targs) {
-            for (c, clause) in self.clauses(&s, &vals, &s.body.requires) {
-                self.oblige(c, Why::Requires { call: span, clause, callee: def });
+            let (from, clauses) = self.clauses(&s, &vals, &s.body.requires);
+            for (c, e) in clauses {
+                let given = Named::Arguments(b.args[args][s.skip..].iter().map(|a| a.value).collect());
+                self.oblige_clause(c, Why::Requires { call: span, clause: s.body.exprs[e].span, callee: def }, &from, e, given);
                 self.assume(c);
             }
             let fits = self.o.fits(s.body, targs, &vals);
-            for (c, _) in self.clauses(&s, &vals, &s.body.ensures) {
+            for (c, _) in self.clauses(&s, &vals, &s.body.ensures).1 {
                 let c = self.o.ar.implies(fits, c);
                 self.assume(c);
             }
@@ -1568,8 +1585,14 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         for s in &sources {
             if s.requires {
-                for (c, clause) in self.clauses(s, &vals, &s.body.requires) {
-                    self.oblige(c, if checked { Why::Checked(e) } else { Why::Requires { call: b.exprs[e].span, clause, callee: s.def } });
+                let (from, clauses) = self.clauses(s, &vals, &s.body.requires);
+                for (c, at) in clauses {
+                    if checked {
+                        self.oblige(c, Why::Checked(e));
+                    } else {
+                        let given = Named::Arguments(args[s.skip..].iter().map(|a| a.value).collect());
+                        self.oblige_clause(c, Why::Requires { call: b.exprs[e].span, clause: s.body.exprs[at].span, callee: s.def }, &from, at, given);
+                    }
                     self.assume(c);
                 }
             }
@@ -1863,7 +1886,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.fr.math = true;
         for c in list {
             let v = self.o.eval(&mut self.fr, *c);
-            self.oblige(v, why(self.fr.body.exprs[*c].span));
+            self.oblige_own(v, why(self.fr.body.exprs[*c].span), *c);
         }
     }
     fn bind_counter(&mut self, index: Option<(PatId, T)>) {

@@ -1,0 +1,111 @@
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/fields.dream:18:13
+   |
+18 |     ensures result == placed(r)
+   |             ^^^^^^^^^^^^^^^^^^^
+19 | {
+   | - of the value returned here
+   = missing: `result.y == placed(r).y`
+   = it is false whenever this point is reached
+   = counterexample, as far as is known here: result.y = 1, placed(r).y = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/fields.dream:24:13
+   |
+24 |     ensures result == (a.1, a.0)
+   |             ^^^^^^^^^^^^^^^^^^^^
+25 | {
+   | - of the value returned here
+   = missing: `result.1 == (a.1, a.0).1`
+   = counterexample, as far as is known here: result.1 = 1, (a.1, a.0).1 = 0, a.0 = 0, a.1 = 1
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/fields.dream:31:13
+   |
+31 |     ensures result[..] == a[..]
+   |             ^^^^^^^^^^^^^^^^^^^
+32 | {
+   | - of the value returned here
+   = missing: `result[2] == a[2]`
+   = counterexample, as far as is known here: result[2] = 0, a[2] = -1, a.len = 3
+
+error[E0710]: cannot prove the `invariant` of the `Item` changed by the function that ends here
+  --> tests/fail/messages/fields.dream:40:1
+   |
+ 4 | struct Item { lo: i32, hi: i32, invariant self.lo <= self.hi }
+   |                                           ------------------ this must hold
+...
+40 | {
+   | ^
+   = missing: `p.items[k].lo <= p.items[k].hi`
+   = counterexample, as far as is known here: p.items[k].lo = 0, p.items[k].hi = -1, k = 0, by = -1
+
+error[E0710]: cannot prove the `invariant` of the `Page` changed by the function that ends here
+  --> tests/fail/messages/fields.dream:44:27
+   |
+ 5 | struct Page { items: Vec<Item>, count: usize, invariant self.count == self.items.len }
+   |                                                         ---------------------------- this must hold
+...
+44 | fn drop_last(mut p: Page) { p.items.pop() }
+   |                           ^^^^^^^^^^^^^^^^^
+   = missing: `p.count == p.items.len`
+   = counterexample, as far as is known here: p.count = 1, p.items.len = 0
+
+error[E0710]: cannot prove the `invariant` of the `Tree` changed by the function that ends here
+  --> tests/fail/messages/fields.dream:48:1
+   |
+10 |     invariant self.size > 0 && (forall k in self.kids: k.size < self.size)
+   |                                                        ------------------ this must hold
+...
+48 | {
+   | ^
+   = missing: `t.kids[0].size < t.size`
+   = counterexample, as far as is known here: t.kids[0].size = 9, t.size = 2
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/fields.dream:59:13
+   |
+55 |     match s { Dot => true, Line(n) => n > 0, Area(a, b) => a > 0 && b > 0 }
+   |                                                                     ----- this part is not known to hold
+...
+59 |     ensures fine(result)
+   |             ^^^^^^^^^^^^
+60 | {
+   | - of the value returned here
+   = missing: `b > 0`, which `fine(result)` asks for
+   = counterexample, as far as is known here: b = 0, n = 0
+
+error[E0700]: cannot prove what `takes` requires
+  --> tests/fail/messages/fields.dream:72:5
+   |
+55 |     match s { Dot => true, Line(n) => n > 0, Area(a, b) => a > 0 && b > 0 }
+   |                                                                     ----- required here
+...
+72 |     takes(Area(n, n - 5), n)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `b > 0`, which `fine(Area(n, n - 5))` asks for
+   = counterexample, as far as is known here: b = -1, n = 4
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/fields.dream:76:13
+   |
+76 |     ensures if b { result == a } else { result > 100 }
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                         |
+   |                                         this part is not known to hold
+77 | {
+   | - of the value returned here
+   = missing: `result > 100` unless `b`
+   = counterexample, as far as is known here: result = 0, a = 0
+
+error[E0703]: cannot prove that the loop body keeps this `invariant`
+  --> tests/fail/messages/fields.dream:88:19
+   |
+88 |         invariant n <= i && (forall j in 0..i: xs[j] < 10)
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                |
+   |                                                this part is not known to hold
+   = missing: `xs[j] < 10` for every `j` in `0..i`
+   = counterexample, as far as is known here: xs[j] = 10, j = 0
+
+10 errors; `dream explain E0701` tells more

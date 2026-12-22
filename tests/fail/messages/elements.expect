@@ -1,0 +1,151 @@
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/elements.dream:14:13
+   |
+14 |     ensures forall s in Side: at(b, s) == 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+   |                               |
+   |                               this part is not known to hold
+15 | {
+   | - of the value returned here
+   = missing: `at(b, Left) == 0`
+   = counterexample, as far as is known here: at(b, Left) = 1
+   = missing: `at(b, Top) == 0`
+   = counterexample, as far as is known here: at(b, Top) = 1
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/elements.dream:21:13
+   |
+21 |     ensures forall x in xs: x > 0 && x < 10
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+   |                             |
+   |                             this part is not known to hold
+22 | {}
+   | -- of the value returned here
+   = missing: `xs[i] > 0` for every `i` in `0..xs.len`
+   = counterexample, as far as is known here: xs[i] = 0, i = 0
+   = missing: `xs[i] < 10` for every `i` in `0..xs.len`
+   = counterexample, as far as is known here: xs[i] = 10, i = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/elements.dream:26:13
+   |
+26 |     ensures result.0 > 0 && result.1 > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+27 | {
+   | - of the value returned here
+   = missing: `result.1 > 0`
+   = counterexample, as far as is known here: result.1 = 0, b.1 = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/elements.dream:37:13
+   |
+32 |     b.dirty.len == 3 && b.sizes[0] >= 0 && (forall i in 0..3: b.sizes[i] < 100)
+   |                                                               ---------------- this part is not known to hold
+...
+37 |     ensures good(b)
+   |             ^^^^^^^
+38 | {
+   | - of the value returned here
+   = missing: `b.sizes[1] < 100`, which `good(b)` asks for
+   = counterexample, as far as is known here: b.sizes[1] = 100
+
+error[E0700]: cannot prove what `keeps` requires
+  --> tests/fail/messages/elements.dream:42:27
+   |
+32 |     b.dirty.len == 3 && b.sizes[0] >= 0 && (forall i in 0..3: b.sizes[i] < 100)
+   |     ----------------    ---------------                       ---------------- this part is not known to hold
+   |     |                   |
+   |     |                   this part is not known to hold
+   |     this part is not known to hold
+...
+36 |     requires good(b)
+   |              ------- required here
+...
+42 | fn caller(mut b: Frame) { keeps(mut b) }
+   |                           ^^^^^^^^^^^^
+   = missing: `b.dirty.len == 3`, which `good(b)` asks for
+   = counterexample, as far as is known here: b.dirty.len = 0
+   = missing: `b.sizes[0] >= 0`, which `good(b)` asks for
+   = counterexample, as far as is known here: b.sizes[0] = -1
+   = missing: `b.sizes[i] < 100` for every `i` in `0..3`, which `good(b)` asks for
+   = counterexample, as far as is known here: b.sizes[i] = 100, i = 0
+
+error[E0704]: cannot prove this law
+  --> tests/fail/messages/elements.dream:46:5
+   |
+46 |     total(xs) == total(ys)
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `total(xs) == total(ys)`
+   = counterexample, as far as is known here: total(xs) = 1, total(ys) = 0, xs.len = 1, total(xs[..xs.len - 1]) = 0, xs[xs.len - 1] = 1, ys.len = 0
+
+error[E0704]: cannot prove this law
+  --> tests/fail/messages/elements.dream:51:5
+   |
+51 |     total(xs) >= 0 && total(xs) < 1000
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+   = missing: `total(xs) < 1000`
+   = counterexample, as far as is known here: total(xs) = 1000, xs.len = 4, total(xs[..xs.len - 1]) = 1000, xs[xs.len - 1] = 0
+
+error[E0704]: cannot prove this law
+  --> tests/fail/messages/elements.dream:56:5
+   |
+56 |     a <= b
+   |     ^^^^^^
+   = missing: `a <= b`
+   = counterexample, as far as is known here: a = 1, b = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/messages/elements.dream:57:12
+   |
+57 |     assert forall n in 0..10: a + n <= c + n
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+   = missing: `a + n <= c + n` for every `n` in `0..10`
+   = counterexample, as far as is known here: a + n = 1, c + n = 0, a = 1, n = 0, c = 0
+
+error[E0704]: cannot prove this law
+  --> tests/fail/messages/elements.dream:58:5
+   |
+58 |     b <= c implies a <= c
+   |     ^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+   = missing: `a <= c` when `b <= c`
+   = counterexample, as far as is known here: a = 11, c = 10
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/elements.dream:70:13
+   |
+66 |     x == y && z != 3 && p.b == [0, 1]
+   |                         ------------- this part is not known to hold
+...
+70 |     ensures clean(result)
+   |             ^^^^^^^^^^^^^
+71 | {
+   | - of the value returned here
+   = missing: `result.b[0] == [0, 1][0]`, which `clean(result)` asks for
+   = counterexample, as far as is known here: result.b[0] = 2, [0, 1][0] = 0, result.b.len = 2
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/messages/elements.dream:78:12
+   |
+78 |     assert exists y in ys: y > 0
+   |            ^^^^^^^^^^^^^^^^^^^^^
+   = missing: `exists y in ys: y > 0`
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/messages/elements.dream:79:12
+   |
+79 |     assert forall i in 0..xs.len: exists y in ys: y > xs[i]
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+   = missing: `exists y in ys: y > xs[i]` for every `i` in `0..xs.len`
+   = counterexample, as far as is known here: i = 0, ys.len = 1
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/messages/elements.dream:83:13
+   |
+83 |     ensures result implies a == b
+   |             ^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+84 | {
+   | - of the value returned here
+   = missing: `a[i] == b[i]` for every `i` in `0..a.len` when `result`
+   = counterexample, as far as is known here: a[i] = 1, b[i] = 0, i = 0
+
+14 errors; `dream explain E0701` tells more

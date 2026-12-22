@@ -1,11 +1,14 @@
+use crate::ctx::{Clause, Named};
 use crate::ops::{Key, Ops, Proj};
 use crate::shared::{Shared, Source};
 use crate::term::{Arena, K, T};
 use dream_base::{FxHashSet, Span, Symbol, sym};
 use dream_thir::*;
+use std::rc::Rc;
 
-pub struct Part {
+pub struct Part<'p> {
     pub goal: T,
+    pub from: Option<Clause<'p>>,
     pub clause: Span,
     pub of: DefId,
     pub path: Symbol,
@@ -64,7 +67,7 @@ fn leads(from: Ty, parts: &mut dyn FnMut(Ty, &mut Vec<Ty>), to: impl Fn(Ty) -> b
     false
 }
 
-impl Ops<'_> {
+impl<'p> Ops<'p> {
     pub fn carries(&mut self, t: Ty) -> bool {
         if !self.sh.any_invariant {
             return false;
@@ -98,7 +101,7 @@ impl Ops<'_> {
         let all: Vec<T> = out.into_iter().map(|p| p.goal).collect();
         self.ar.and(&all)
     }
-    pub fn valid_parts(&mut self, v: T, t: Ty, path: Symbol, out: &mut Vec<Part>) {
+    pub fn valid_parts(&mut self, v: T, t: Ty, path: Symbol, out: &mut Vec<Part<'p>>) {
         if !self.carries(t) {
             return;
         }
@@ -109,12 +112,12 @@ impl Ops<'_> {
             && (self.sh.hides_its_parts(d) || self.contains_itself(t))
         {
             let goal = self.app(Key::Prim("valid", t.erase_views()), &[v], K::BOOL);
-            out.push(Part { goal, clause: self.sh.p.defs[d].span, of: d, path });
+            out.push(Part { goal, from: None, clause: self.sh.p.defs[d].span, of: d, path });
             return;
         }
         self.valid_inside(v, t, path, out);
     }
-    pub fn owed(&mut self, v: T, t: Ty, path: Symbol) -> Vec<Part> {
+    pub fn owed(&mut self, v: T, t: Ty, path: Symbol) -> Vec<Part<'p>> {
         let mut out = vec![];
         if self.carries(t) {
             let t = self.bare(t);
@@ -136,7 +139,7 @@ impl Ops<'_> {
             _ => None,
         }
     }
-    fn valid_inside(&mut self, v: T, t: Ty, path: Symbol, out: &mut Vec<Part>) {
+    fn valid_inside(&mut self, v: T, t: Ty, path: Symbol, out: &mut Vec<Part<'p>>) {
         match t.kind() {
             TyKind::Slice(x) | TyKind::Array(x, _) => {
                 let n = self.length(v, t, false);
@@ -189,12 +192,13 @@ impl Ops<'_> {
             _ => {}
         }
     }
-    fn only_if(&mut self, given: T, parts: &mut [Part]) {
+    fn only_if(&mut self, given: T, parts: &mut [Part<'p>]) {
         for p in parts {
             p.goal = self.ar.implies(given, p.goal);
+            p.from.iter_mut().for_each(|c| c.given.push(given));
         }
     }
-    fn valid_elements(&mut self, s: T, n: T, t: Ty, path: Symbol, out: &mut Vec<Part>) {
+    fn valid_elements(&mut self, s: T, n: T, t: Ty, path: Symbol, out: &mut Vec<Part<'p>>) {
         let i = self.ar.sym(K::MATH, Symbol::intern("i"));
         self.bound.push(i);
         let (x, from) = (self.ar.sel(s, i), out.len());
@@ -206,9 +210,13 @@ impl Ops<'_> {
         for p in &mut out[from..] {
             let q = self.ar.implies(within, p.goal);
             p.goal = self.quantify(&[i], q);
+            if let Some(c) = &mut p.from {
+                c.given.push(within);
+                c.each.push(i);
+            }
         }
     }
-    pub fn own_parts(&mut self, v: T, t: Ty, path: Symbol, out: &mut Vec<Part>) {
+    pub fn own_parts(&mut self, v: T, t: Ty, path: Symbol, out: &mut Vec<Part<'p>>) {
         let TyKind::Adt(d, args) = t.kind() else { return };
         let Some(def) = self.sh.promises(d) else { return };
         let Some(body) = self.sh.p.body(def) else { return };
@@ -226,9 +234,10 @@ impl Ops<'_> {
         }
         let mut fr = self.frame(&Source { def, body, targs: args, requires: false, skip: 0 }, &vals);
         let needs = self.needs.take();
+        let whole = Rc::new(fr.clone());
         for c in &body.requires {
             let goal = self.eval(&mut fr, *c);
-            out.push(Part { goal, clause: body.exprs[*c].span, of: d, path });
+            out.push(Part { goal, from: Some(Clause::of(&whole, *c, Named::Value(path))), clause: body.exprs[*c].span, of: d, path });
         }
         self.needs = needs;
     }

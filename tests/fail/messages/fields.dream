@@ -1,0 +1,95 @@
+@derive(Eq)
+struct Rect { x: i32, y: i32, w: i32, h: i32 }
+
+struct Item { lo: i32, hi: i32, invariant self.lo <= self.hi }
+struct Page { items: Vec<Item>, count: usize, invariant self.count == self.items.len }
+
+struct Tree {
+    size: usize,
+    kids: Vec<Tree>,
+    invariant self.size > 0 && (forall k in self.kids: k.size < self.size)
+}
+
+enum Shape { Dot, Line(i32), Area(i32, i32) }
+
+ghost fn placed(r: Rect) -> Rect { Rect { x: 0, y: 0, w: r.w, h: r.h } }
+
+fn place(r: Rect) -> Rect
+    ensures result == placed(r)
+{
+    Rect { x: 0, y: 1, w: r.w, h: r.w }
+}
+
+fn swap(a: (i32, i32)) -> (i32, i32)
+    ensures result == (a.1, a.0)
+{
+    (a.1, a.1)
+}
+
+fn copy(a: Vec<i32>) -> Vec<i32>
+    needs Alloc
+    ensures result[..] == a[..]
+{
+    var out = a.clone()
+    if a.len > 2 { out[2] = 0 }
+    out
+}
+
+fn widen(mut p: Page, k: usize, by: i32)
+    requires k < p.items.len
+{
+    p.items[k].hi = by
+}
+
+fn drop_last(mut p: Page) { p.items.pop() }
+
+fn grow(mut t: Tree)
+    requires t.kids.len > 0
+{
+    t.kids[0].size = 9
+}
+
+ghost fn wide(s: Shape) -> i32 { match s { Dot => 1, Line(n) => n, Area(a, b) => a } }
+
+ghost fn fine(s: Shape) -> bool {
+    match s { Dot => true, Line(n) => n > 0, Area(a, b) => a > 0 && b > 0 }
+}
+
+fn shape(n: i32) -> Shape
+    ensures fine(result)
+{
+    if n > 0 { return Line(n) }
+    Area(1, n)
+}
+
+fn takes(s: Shape, at: i32)
+    requires fine(s) && at >= wide(s)
+{}
+
+fn gives(n: i32)
+    requires n > 3
+{
+    takes(Area(n, n - 5), n)
+}
+
+fn tells(a: i32, b: bool) -> i32
+    ensures if b { result == a } else { result > 100 }
+{
+    a
+}
+
+ghost fn total(xs: [u8]) -> i64 {
+    if xs.len == 0 { 0 } else { total(xs[..xs.len - 1]) + xs[xs.len - 1] as i64 }
+}
+
+fn count(xs: [i32]) -> usize {
+    var n = 0
+    for i in 0..xs.len
+        invariant n <= i && (forall j in 0..i: xs[j] < 10)
+    {
+        n += 1
+    }
+    n
+}
+
+fn main() {}

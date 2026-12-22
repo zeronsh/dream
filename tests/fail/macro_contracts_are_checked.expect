@@ -6,6 +6,7 @@ error[E0700]: cannot prove what `half` requires
 ...
 13 |     Out.println("{halved! { 5 }}")
    |                   ^^^^^^^^^^^^^
+   = missing: `5 % 2 == 0`
    = it is false whenever this point is reached
 
 1 error; `dream explain E0700` tells more

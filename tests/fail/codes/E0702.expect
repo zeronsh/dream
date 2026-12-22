@@ -3,6 +3,8 @@ error[E0702]: cannot prove this `invariant` when the loop starts
   |
 4 |         invariant i < 3
   |                   ^^^^^
+  = missing: `i < 3`
   = it is false whenever this point is reached
+  = counterexample, as far as is known here: i = 5
 
 1 error; `dream explain E0702` tells more

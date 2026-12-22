@@ -5,6 +5,7 @@ error[E0701]: cannot prove this `ensures`
   |             ^^^^^^^^^^
 3 | {
   | - of the value returned here
+  = missing: `result > n`
   = it is false whenever this point is reached
 
 1 error; `dream explain E0701` tells more

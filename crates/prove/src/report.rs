@@ -1,6 +1,7 @@
 use crate::ctx::{Scene, When, Why};
-use crate::discharge::Failure;
-use crate::ops::{Key, Ops};
+use crate::discharge::{Engine, Failure, Ground};
+use crate::locate::locate;
+use crate::ops::{Frame, Key, Ops};
 use crate::smt::Model;
 use crate::term::{Arena, Op, Sort, T};
 use dream_base::{Diag, FxHashMap, FxHashSet, Symbol};
@@ -8,13 +9,26 @@ use dream_thir::*;
 
 const BOUND: [&str; 4] = ["i", "j", "k", "m"];
 
-struct Names<'a, 'p> {
+pub struct Shown<'a, 'p> {
     o: &'a mut Ops<'p>,
     of: FxHashMap<T, String>,
     shown: Vec<T>,
 }
 
-impl<'p> Names<'_, 'p> {
+impl<'p> Shown<'_, 'p> {
+    pub fn of<'a>(o: &'a mut Ops<'p>, own: &Frame<'p>) -> Shown<'a, 'p> {
+        let mut n = Shown { o, of: FxHashMap::default(), shown: vec![] };
+        for (l, v) in own.env.iter().enumerate().filter(|x| x.1.is_some()) {
+            let local = &own.body.locals[LocalId(l as u32)];
+            if !local.name.as_str().is_empty() {
+                n.bind(*v, own.local_ty(LocalId(l as u32)), local.name.to_string(), 0);
+            }
+        }
+        n
+    }
+    pub fn related(&self, goal: T) -> Vec<(T, String)> {
+        related(&self.o.ar, goal, &self.shown).into_iter().map(|t| (t, self.of.get(&t).cloned().unwrap_or_else(|| self.term(t)))).collect()
+    }
     fn bind(&mut self, v: T, t: Ty, name: String, depth: u32) {
         if matches!(self.o.ar.op(v), Op::Lin if self.o.ar.args(v).is_empty()) || matches!(self.o.ar.op(v), Op::True | Op::False) {
             return;
@@ -51,6 +65,9 @@ impl<'p> Names<'_, 'p> {
             let x = self.o.get(v, p);
             self.bind(x, self.o.field_ty(bare, 0, i as u32), format!("{name}.{f}"), depth + 1);
         }
+    }
+    pub fn index(&self, t: T) -> String {
+        self.int(t, false)
     }
     fn int(&self, t: T, tight: bool) -> String {
         let ar = &self.o.ar;
@@ -210,20 +227,13 @@ fn related(ar: &Arena, goal: T, known: &[T]) -> Vec<T> {
     out
 }
 
-pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Scene]) -> Diag {
+pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, body: &Body, f: &Failure, scenes: &[Scene<'p>]) -> Diag {
     let p = o.sh.p;
-    let mut n = Names { o, of: FxHashMap::default(), shown: vec![] };
-    if let Some(scene) = scenes.get(f.obligation.scene as usize) {
-        for (l, v) in scene {
-            let local = &body.locals[*l];
-            if !local.name.as_str().is_empty() {
-                n.bind(*v, local.ty, local.name.to_string(), 0);
-            }
-        }
-    }
+    let scene = &scenes[f.obligation.scene as usize];
+    let def = scene.own.def;
     let name = |d: DefId| p.defs[d].name;
     let mut d = match f.obligation.why {
-        Why::Requires { call, clause, callee } => Diag::error("E0700", call, format!("cannot prove what `{}` requires", name(callee))).label(clause, "required here"),
+        Why::Requires { call, callee, .. } => Diag::error("E0700", call, format!("cannot prove what `{}` requires", name(callee))),
         Why::Ensures { at, clause, promised } => {
             let d = Diag::error("E0701", clause, "cannot prove this `ensures`").label(at, "of the value returned here");
             if promised == def { d } else { d.note(format!("promised by `{}`", p.path(promised))) }
@@ -234,7 +244,7 @@ pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Sce
         Why::Law(s) => Diag::error("E0704", s, "cannot prove this law"),
         Why::Decreases(s) => Diag::error("E0705", s, "cannot prove that this `decreases` on every iteration"),
         Why::Assert(e) => Diag::error("E0706", body.exprs[e].span, "cannot prove this `assert`, and it cannot be checked at runtime"),
-        Why::Valid { at, clause, of, path, when } => {
+        Why::Valid { at, of, when, .. } => {
             let what = match when {
                 When::Built => "built here",
                 When::Passed => "handed on here",
@@ -246,13 +256,55 @@ pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Sce
                 When::Deferred => "that a `defer` uses",
                 When::Lent => "changed here through a view, which must keep it at every step",
             };
-            let d = Diag::error("E0710", at, format!("cannot prove the `invariant` of the `{}` {what}", name(of))).label(clause, "this must hold");
-            let of = path.as_str();
-            if of.is_empty() || of.starts_with('.') || of.starts_with('[') { d } else { d.note(format!("of `{of}`")) }
+            Diag::error("E0710", at, format!("cannot prove the `invariant` of the `{}` {what}", name(of)))
         }
         Why::Unsupported(s, what) => return Diag::error("E0708", s, what),
         Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) | Why::Checked(_) => unreachable!(),
     };
+    let (clause, asked) = match f.obligation.why {
+        Why::Requires { clause, .. } => (clause, "required here"),
+        Why::Valid { clause, .. } => (clause, "this must hold"),
+        _ => (d.span, ""),
+    };
+    let whole = if let Why::Valid { when: When::Returned, .. } = f.obligation.why { "result" } else { "self" };
+    let missing = locate(o, engine, ground, scene, f.obligation.node, whole);
+    if missing.is_empty() {
+        if !asked.is_empty() {
+            d = d.label(clause, asked);
+        }
+        if let Why::Valid { path, .. } = f.obligation.why
+            && !path.as_str().is_empty()
+        {
+            d = d.note(format!("of `{}`", if path.as_str().starts_with(['.', '[']) { format!("{whole}{path}") } else { path.to_string() }));
+        }
+        return in_general(o, d, f, scene);
+    }
+    let many = missing.len() > 1;
+    if many && !asked.is_empty() {
+        d = d.label(clause, asked);
+    }
+    for m in missing {
+        let one = !many && !asked.is_empty();
+        if one || m.span != clause {
+            d = d.label(m.span, if one { asked } else { "this part is not known to hold" });
+        }
+        d = d.note(format!("missing: `{}`{}", m.text, m.conditions));
+        if m.never {
+            d = d.note("it is false whenever this point is reached");
+        }
+        if !m.values.is_empty() {
+            d = d.note(format!("counterexample, as far as is known here: {}", m.values.join(", ")));
+        }
+        if m.gave_up {
+            d = d.note(GAVE_UP);
+        }
+    }
+    d
+}
+const GAVE_UP: &str = "the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step";
+
+fn in_general<'p>(o: &mut Ops<'p>, mut d: Diag, f: &Failure, scene: &Scene<'p>) -> Diag {
+    let mut n = Shown::of(o, &scene.own);
     let goal = n.formula(f.part, true);
     if f.part == Arena::FALSE {
         d = d.note("it is false whenever this point is reached");
@@ -273,18 +325,18 @@ pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Sce
                 d = d.note(format!("counterexample, as far as is known here: {}", values.join(", ")));
             }
         }
-        None => d = d.note("the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step"),
+        None => d = d.note(GAVE_UP),
     }
     d
 }
-fn value(ar: &Arena, m: &Model, t: T) -> Option<i128> {
+pub fn value(ar: &Arena, m: &Model, t: T) -> Option<i128> {
     if ar.op(t) != Op::Lin {
         return m.ints.get(&t).copied();
     }
     let l = ar.lin(t);
     l.v.iter().try_fold(l.k, |sum, (x, c)| sum.checked_add(m.ints.get(x)?.checked_mul(*c)?))
 }
-fn example(n: &Names, m: &Model, shown: &[T]) -> Vec<String> {
+fn example(n: &Shown, m: &Model, shown: &[T]) -> Vec<String> {
     let (mut out, mut names) = (vec![], vec![]);
     for t in shown {
         let name = n.of.get(t).cloned().unwrap_or_else(|| n.term(*t));

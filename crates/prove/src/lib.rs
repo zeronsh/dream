@@ -6,6 +6,7 @@ mod infer;
 mod keys;
 mod law;
 pub mod ledger;
+mod locate;
 mod ops;
 mod quick;
 pub mod rat;
@@ -19,9 +20,10 @@ pub mod term;
 mod testing;
 mod valid;
 mod visit;
+mod words;
 
 use ctx::Why;
-use discharge::Engine;
+use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
 use dream_base::{Diag, FxHashSet, par::par_map};
@@ -131,14 +133,15 @@ impl<'p> Prover<'p> {
         out.assumptions = assumptions;
         self.engine.testable = obligations.iter().filter_map(|o| if let Why::Assert(e) = o.why { report::checkable(sh, body, e).then_some(e) } else { None }).collect();
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
+        out.stats = self.engine.stats;
+        let mut ground = Ground { tree, loops, inductions: vec![] };
         for f in failures {
             let runs_with = f.obligation.runs_with;
             if runs_with.is_some() && out.facts[runs_with.0 as usize] & fact::HOLDS != 0 {
                 continue;
             }
-            out.diags.push(report::diagnose(&mut self.ops, def, body, &f, &scenes));
+            out.diags.push(report::diagnose(&mut self.ops, &mut self.engine, &mut ground, body, &f, &scenes));
         }
-        out.stats = self.engine.stats;
         out
     }
     fn ghost(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
@@ -158,8 +161,10 @@ impl<'p> Prover<'p> {
         let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
         x.ghost();
         let Exec { tree, mut loops, obligations, expected, scenes, .. } = x;
-        for f in self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts) {
-            out.diags.push(report::diagnose(&mut self.ops, def, body, &f, &scenes));
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
+        let mut ground = Ground { tree, loops, inductions: vec![] };
+        for f in failures {
+            out.diags.push(report::diagnose(&mut self.ops, &mut self.engine, &mut ground, body, &f, &scenes));
         }
     }
     fn law(&mut self, def: DefId, body: &'p Body) -> Proof {
@@ -172,8 +177,8 @@ impl<'p> Prover<'p> {
         if sh.family(def).contains(&def) {
             out.diags.push(Diag::error("E0707", sh.p.defs[def].span, "this law is used in its own proof"));
         } else {
-            let (failures, shapes, scenes, assumptions) = law::prove_law(&mut self.ops, &mut self.engine, def);
-            out.diags.extend(failures.iter().map(|f| report::diagnose(&mut self.ops, def, body, f, &scenes)));
+            let (diags, shapes, assumptions) = law::prove_law(&mut self.ops, &mut self.engine, def);
+            out.diags.extend(diags);
             out.assumptions = assumptions;
             if out.diags.is_empty() {
                 out.law = Some(Law { proven: true, sampled: false, shapes });

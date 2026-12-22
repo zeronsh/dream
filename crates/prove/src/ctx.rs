@@ -1,7 +1,8 @@
-use crate::ops::Need;
+use crate::ops::{Frame, Need};
 use crate::term::{Arena, T};
 use dream_base::{FxHashSet, Span, Symbol};
-use dream_thir::{DefId, ExprId, LocalId};
+use dream_thir::{DefId, ExprId};
+use std::rc::Rc;
 
 pub const ROOT: u32 = 0;
 
@@ -111,4 +112,26 @@ pub struct Loop {
     pub pool: Option<(Vec<T>, FxHashSet<T>)>,
 }
 
-pub type Scene = Vec<(LocalId, T)>;
+#[derive(Clone)]
+pub enum Named {
+    Alike,
+    Arguments(Vec<ExprId>),
+    Value(Symbol),
+}
+#[derive(Clone)]
+pub struct Clause<'p> {
+    pub frame: Rc<Frame<'p>>,
+    pub expr: ExprId,
+    pub named: Named,
+    pub given: Vec<T>,
+    pub each: Vec<T>,
+}
+impl<'p> Clause<'p> {
+    pub fn of(frame: &Rc<Frame<'p>>, expr: ExprId, named: Named) -> Clause<'p> {
+        Clause { frame: frame.clone(), expr, named, given: vec![], each: vec![] }
+    }
+}
+pub struct Scene<'p> {
+    pub own: Rc<Frame<'p>>,
+    pub clause: Option<Clause<'p>>,
+}

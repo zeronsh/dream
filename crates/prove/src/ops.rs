@@ -34,6 +34,7 @@ impl Place {
     }
 }
 
+#[derive(Clone)]
 pub struct Frame<'p> {
     pub def: DefId,
     pub body: &'p Body,
@@ -47,6 +48,10 @@ pub struct Frame<'p> {
     pub lent_out: Vec<(Place, Ty)>,
 }
 impl<'p> Frame<'p> {
+    pub fn now(&self) -> Frame<'p> {
+        let Frame { ref env, ref old, ref alias, ref lent_out, .. } = *self;
+        Frame { env: env.clone(), old: old.clone(), alias: alias.clone(), lent_out: lent_out.clone(), log: vec![], math: true, ..*self }
+    }
     pub fn new(def: DefId, body: &'p Body, targs: Tys) -> Frame<'p> {
         Frame { def, body, targs, env: vec![T::NONE; body.locals.len()], old: vec![], in_old: false, math: true, alias: FxHashMap::default(), log: vec![], lent_out: vec![] }
     }

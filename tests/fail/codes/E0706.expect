@@ -1,9 +1,12 @@
 error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
  --> tests/fail/codes/E0706.dream:6:12
   |
+2 |     n < 10
+  |     ------ this part is not known to hold
+...
 6 |     assert small(n)
   |            ^^^^^^^^
-  = missing: `n <= 9`
+  = missing: `n < 10`, which `small(n)` asks for
   = counterexample, as far as is known here: n = 10
 
 1 error; `dream explain E0706` tells more

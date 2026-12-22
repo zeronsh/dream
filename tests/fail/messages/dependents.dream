@@ -1,0 +1,70 @@
+struct Node {
+    parent: usize
+    width: i32
+    margin: i32
+    padding: i32
+}
+
+struct Box {
+    width: i32
+    height: i32
+}
+
+struct Dirty {
+    width: bool
+    height: bool
+}
+
+ghost fn full_width(nodes: [Node], n: usize) -> i32 {
+    nodes[n].width +| nodes[n].margin
+}
+
+ghost fn full_height(nodes: [Node], n: usize) -> i32 {
+    nodes[n].padding +| nodes[n].margin
+}
+
+struct Doc {
+    nodes: Vec<Node>
+    boxes: Vec<Box>
+    dirty: Vec<Dirty>
+    invariant self.boxes.len == self.nodes.len && self.dirty.len == self.nodes.len
+    invariant forall n in 0..self.nodes.len: (!self.dirty[n].width implies
+            self.boxes[n].width == full_width(self.nodes, n)) &&
+        (!self.dirty[n].height implies self.boxes[n].height == full_height(self.nodes, n))
+}
+
+fn set_width(mut doc: Doc, n: usize, w: i32)
+    requires n < doc.nodes.len
+{
+    doc.nodes[n].width = w
+    doc.dirty[n].width = true
+}
+
+fn set_margin(mut doc: Doc, n: usize, w: i32)
+    requires n < doc.nodes.len
+{
+    doc.nodes[n].margin = w
+    doc.dirty[n].width = true
+}
+
+fn forgets(mut doc: Doc, n: usize, w: i32)
+    requires n < doc.nodes.len
+{
+    doc.nodes[n].width = w
+}
+
+fn relayout(mut doc: Doc)
+    ensures forall n in 0..doc.nodes.len: !doc.dirty[n].width && !doc.dirty[n].height
+{
+    for n in 0..doc.nodes.len
+        invariant forall k in 0..n: !doc.dirty[k].width && !doc.dirty[k].height
+    {
+        if doc.dirty[n].width {
+            doc.boxes[n].width = doc.nodes[n].width +| doc.nodes[n].margin
+        }
+        doc.dirty[n].width = false
+        doc.dirty[n].height = false
+    }
+}
+
+fn main() {}

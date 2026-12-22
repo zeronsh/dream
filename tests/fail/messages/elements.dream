@@ -1,0 +1,92 @@
+enum Side {
+    Left
+    Top
+    Right
+}
+
+struct Frame { sizes: [i32; 3], dirty: Vec<bool>, name: String }
+
+ghost fn at(b: Frame, s: Side) -> i32 {
+    match s { Left => b.sizes[0], Top => b.sizes[1], Right => b.sizes[2] }
+}
+
+fn all_sides(mut b: Frame)
+    ensures forall s in Side: at(b, s) == 0
+{
+    b.sizes[0] = 0
+    b.sizes[2] = 0
+}
+
+fn elements(xs: [i64])
+    ensures forall x in xs: x > 0 && x < 10
+{}
+
+fn pair(a: i64, b: (i64, i64)) -> (i64, i64)
+    requires a > 0
+    ensures result.0 > 0 && result.1 > 0
+{
+    (a, b.1)
+}
+
+ghost fn good(b: Frame) -> bool {
+    b.dirty.len == 3 && b.sizes[0] >= 0 && (forall i in 0..3: b.sizes[i] < 100)
+}
+
+fn keeps(mut b: Frame)
+    requires good(b)
+    ensures good(b)
+{
+    b.sizes[1] = 100
+}
+
+fn caller(mut b: Frame) { keeps(mut b) }
+
+law sums {
+    any xs: [u8], ys: [u8]
+    total(xs) == total(ys)
+}
+
+law small {
+    any xs: [u8]
+    total(xs) >= 0 && total(xs) < 1000
+}
+
+law up {
+    any a: i32, b: i32, c: i32
+    a <= b
+    assert forall n in 0..10: a + n <= c + n
+    b <= c implies a <= c
+}
+
+struct Pair { a: (i32, i32), b: [i32; 2] }
+
+ghost fn clean(p: Pair) -> bool {
+    let (x, y) = p.a;
+    let z = p.b[1];
+    x == y && z != 3 && p.b == [0, 1]
+}
+
+fn cleans() -> Pair
+    ensures clean(result)
+{
+    Pair { a: (1, 1), b: [2, 1] }
+}
+
+fn first(xs: [i32], ys: [i32])
+    requires exists x in xs: x > 0
+{
+    assert exists y in ys: y > 0
+    assert forall i in 0..xs.len: exists y in ys: y > xs[i]
+}
+
+fn same(a: Vec<i32>, b: Vec<i32>) -> bool
+    ensures result implies a == b
+{
+    a.len == b.len
+}
+
+ghost fn total(xs: [u8]) -> i64 {
+    if xs.len == 0 { 0 } else { total(xs[..xs.len - 1]) + xs[xs.len - 1] as i64 }
+}
+
+fn main() {}
