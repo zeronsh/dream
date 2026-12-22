@@ -1,4 +1,7 @@
 #![allow(dead_code)]
+#[path = "../../../fast/tests/common/x64.rs"]
+mod machine;
+
 use dream_codegen::{Ctx, compile};
 use dream_cpu::{Cpu, Features};
 use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
@@ -11,6 +14,9 @@ use dream_x64::obj::Code;
 use dream_validate::{Machine, Report};
 use std::sync::LazyLock;
 use std::time::Duration;
+
+#[allow(unused_imports)]
+pub use machine::*;
 
 pub const BACKEND: &str = "optimizing";
 const LIMIT: Duration = Duration::from_millis(20);

@@ -1,7 +1,8 @@
+mod a64;
 mod analyze;
 mod calls;
 mod edges;
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", target_os = "macos")))]
 pub mod jit;
 mod machine;
 mod regs;
@@ -12,7 +13,7 @@ pub use x64::memory::helpers;
 use analyze::*;
 use dream_base::Span;
 use dream_ir::*;
-use dream_obj::{Code, Label};
+use dream_obj::{Arch, Code, Label, Os, Target};
 use edges::{Jump, Move};
 use machine::*;
 use regs::*;
@@ -21,26 +22,33 @@ use std::sync::LazyLock;
 pub(crate) const NONE: u32 = u32::MAX;
 
 pub fn expand(f: &Function) -> Option<Function> {
-    f.has_wide_or_masked().then(|| f.halved(true, &|_| false))
+    x64::X64::expand(f)
 }
 
 pub fn compile(m: &Module, id: FuncId, f: &Function) -> Code {
-    compile_with::<x64::X64>(m, id, f)
+    compile_with::<x64::X64>(m, id, f, Os::Linux)
 }
 
-fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function) -> Code
+pub fn compile_for(target: Target, m: &Module, id: FuncId, f: &Function) -> Code {
+    match target.arch {
+        Arch::X64 => compile_with::<x64::X64>(m, id, f, target.os),
+        Arch::A64 => compile_with::<a64::A64>(m, id, f, target.os),
+    }
+}
+
+fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, os: Os) -> Code
 where
     for<'a> Compiler<'a, M>: Backend<M>,
 {
     if f.frame_never_fits() {
-        return compile_with(m, id, &f.overflowing());
+        return compile_with(m, id, &f.overflowing(), os);
     }
-    if let Some(f) = expand(f) {
-        return compile(m, id, &f);
-    }
+    let expanded = M::expand(f);
+    let f = expanded.as_ref().unwrap_or(f);
     static EMPTY: LazyLock<(Module, Function)> = LazyLock::new(Default::default);
     let idle = M::idle().take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
     let mut c = Compiler::rebind(idle, m, id, f);
+    M::set_system(&mut c.own, os);
     let code = c.run();
     M::idle().set(Some(Compiler::rebind(c, &EMPTY.0, FuncId(0), &EMPTY.1)));
     code

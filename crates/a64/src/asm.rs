@@ -233,8 +233,8 @@ impl Asm {
         self.refer(l, Reach::Literal);
         self.word(form | t.enc());
     }
-    pub fn jump_table(&mut self, targets: impl ExactSizeIterator<Item = Label>) {
-        self.room(targets.len() + 4);
+    pub fn jump_table(&mut self, count: usize, targets: impl Iterator<Item = Label>) {
+        self.room(count + 4);
         let table = self.buf.len() as u32;
         for l in targets {
             let to = self.labels[l.0 as usize];

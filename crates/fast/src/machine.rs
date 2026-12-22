@@ -2,7 +2,7 @@ use crate::edges::Jump;
 use crate::{Compiler, NONE};
 use dream_base::{List, Span};
 use dream_ir::*;
-use dream_obj::{Code, Label};
+use dream_obj::{Code, Label, Os};
 use std::cell::Cell;
 use std::fmt::Debug;
 use std::thread::LocalKey;
@@ -93,6 +93,8 @@ pub trait Machine: Sized + 'static {
     const OUT_ALIGN: u32;
     const LARGEST_TABLE: u128;
     fn idle() -> &'static LocalKey<Idle<Self>>;
+    fn expand(f: &Function) -> Option<Function>;
+    fn set_system(_: &mut Self::State, _: Os) {}
     fn keeps(r: Self::Reg, ty: Type) -> bool;
     fn callee_saved_for(ty: Type) -> u64;
 }

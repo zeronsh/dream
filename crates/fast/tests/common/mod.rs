@@ -1,18 +1,28 @@
 #![allow(dead_code)]
+#[cfg_attr(target_arch = "aarch64", path = "a64.rs")]
+#[cfg_attr(target_arch = "x86_64", path = "x64.rs")]
+mod machine;
+
 use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
 use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{FuncId, Module};
-use dream_validate::{Machine, Report};
+use dream_obj::{Code, Target};
+use dream_validate::Report;
 use std::time::Duration;
+
+#[allow(unused_imports)]
+pub use machine::*;
 
 pub const BACKEND: &str = "fast";
 const LIMIT: Duration = Duration::from_millis(20);
 pub const BACKENDS: &[Execute<'static>] = &[&execute];
 
+fn compile_all(m: &Module) -> Vec<Option<Code>> {
+    m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile_for(Target::host(), m, i, b))).collect()
+}
 pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
-    let code: Vec<_> = m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect();
-    Machine { m, code: &code, helpers: &dream_fast::helpers(), expand: Some(&dream_fast::expand) }.check_all(report, BACKEND)
+    check_debug_code(m, &compile_all(m), report)
 }
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
@@ -22,8 +32,7 @@ pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
 }
 
 pub fn execute_at(m: &Module, f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
-    let code: Vec<_> = m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect();
-    let jit = Jit::link(m, &code);
+    let jit = Jit::link(m, &compile_all(m));
     match between_guard_pages(mem, edge, |p| unsafe { jit.call(m, f, &[[p as u64, 0, 0, 0]], Some(LIMIT)) }) {
         Exit::Returned(v) => Native::Returned(v.first().map_or(0, |v| v[0] as i64)),
         Exit::Failed(_) => Native::Crashed("the entry point failed".into()),

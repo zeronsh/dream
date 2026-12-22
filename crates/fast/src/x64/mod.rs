@@ -146,6 +146,9 @@ impl Machine for X64 {
         thread_local!(static IDLE: Idle<X64> = const { Cell::new(None) });
         &IDLE
     }
+    fn expand(f: &Function) -> Option<Function> {
+        f.has_wide_or_masked().then(|| f.halved(true, &|_| false))
+    }
     #[inline(always)]
     fn keeps(_: Reg, _: Type) -> bool {
         false

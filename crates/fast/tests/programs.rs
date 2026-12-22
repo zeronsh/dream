@@ -1,12 +1,13 @@
-#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", target_os = "macos", feature = "arm")))]
 
 mod common;
-use common::{agree, execute, execute_at, valid};
+use common::{GETPID, GUARDED, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, is_trap, valid};
 use dream_fast::jit::Edge;
 use dream_base::Span;
 use dream_interp::diff::Native;
 use dream_ir::parse::parse_module;
 use dream_ir::*;
+use dream_obj::Target;
 
 fn module(text: &str) -> (Module, FuncId) {
     let m = parse_module(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
@@ -700,11 +701,11 @@ fn trap_and_line_positions() {
     b.span = spans[3];
     b.ret(&[v]);
     m.define(id, f);
-    let code = dream_fast::compile(&m, id, m.bodies[id].as_ref().unwrap());
+    let code = dream_fast::compile_for(Target::host(), &m, id, m.bodies[id].as_ref().unwrap());
     let traps: Vec<Span> = code.traps.iter().map(|t| t.2).collect();
     assert_eq!(traps, spans[..3]);
     for t in &code.traps {
-        assert_eq!(code.bytes[t.0 as usize..][..2], [0x0f, 0x0b]);
+        assert!(is_trap(&code.bytes[t.0 as usize..]));
     }
     assert!(code.lines.is_sorted_by_key(|l| l.0));
     let lines: Vec<Span> = code.lines.iter().map(|l| l.1).filter(|s| *s != Span::NONE).collect();
@@ -713,7 +714,10 @@ fn trap_and_line_positions() {
 
 #[test]
 fn stack_switching() {
-    let text = "func @worker(v0: i64) noinline {
+    let switch = 8192 - SWITCH;
+    let entry = switch + RESUME;
+    let text = format!(
+        "func @worker(v0: i64) noinline {{
 b0:
   v1 = global $back+0
   v2 = global $here+0
@@ -724,20 +728,20 @@ b1(v3: i64, v4: i64):
   v7 = switchstack v2, v5, v6
   v8 = call @twice(v7)
   jump b1(v8, v6)
-}
-func @twice(v0: i64) -> i64 noinline {
+}}
+func @twice(v0: i64) -> i64 noinline {{
 b0:
   v1 = add v0, v0
   ret v1
-}
+}}
 global $back align 8 writable x0000000000000000
 global $here align 8 writable x0000000000000000
-func @main(v0: ptr) -> i64 {
+func @main(v0: ptr) -> i64 {{
 b0:
-  v1 = addr v0 + 8136
+  v1 = addr v0 + {entry}
   v2 = funcaddr @worker
   store v2, v1 + 0 align 8
-  v3 = addr v0 + 8088
+  v3 = addr v0 + {switch}
   v4 = global $here+0
   store v3, v4 + 0 align 8
   v5 = iconst.i64 0
@@ -756,20 +760,22 @@ b1(v6: i64, v7: i64):
   br v17, b1(v15, v13), b2
 b2:
   ret v13
-}
-";
+}}
+"
+    );
     let (mut total, mut previous) = (0i64, 0i64);
     for k in 0..5 {
         previous += if k == 0 { 0 } else { 2 * k };
         total = total * 10 + previous;
     }
-    assert_eq!(native(text), Native::Returned(total));
+    assert_eq!(native(&text), Native::Returned(total));
 }
 
 #[test]
 fn frames_never_step_over_a_guard_page() {
     let run = |frame: usize, align: usize, stack: usize| {
-        let (switch, entry) = (stack - 104, stack - 56);
+        let switch = stack - SWITCH;
+        let entry = switch + RESUME;
         let text = format!(
             "global $back align 8 writable x0000000000000000
 global $here align 8 writable x0000000000000000
@@ -815,14 +821,14 @@ b0:
             let enough = (frame + 2 * align).next_multiple_of(4096) + 4096;
             assert_eq!(run(frame, align, enough), Native::Returned(42), "{frame} align {align}");
             let short = (frame - 1) / 4096 * 4096;
-            assert!(matches!(run(frame, align, short.max(4096)), Native::Crashed(s) if s.starts_with("signal 11 at @deep")), "{frame} align {align} on {short}");
+            assert!(matches!(run(frame, align, short.max(4096)), Native::Crashed(s) if s.starts_with(&format!("signal {GUARDED} at @deep"))), "{frame} align {align} on {short}");
         }
     }
 }
 
 #[test]
 fn machine_operations() {
-    let pid = native("func @main(v0: ptr) -> i64 {\nb0:\n  v1 = iconst.i64 39\n  v2 = syscall(v1)\n  ret v2\n}\n");
+    let pid = native(&format!("func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = iconst.i64 {GETPID}\n  v2 = syscall(v1)\n  ret v2\n}}\n"));
     assert_eq!(pid, Native::Returned(std::process::id() as i64));
     let same = native(
         "func @main(v0: ptr) -> i64 {
@@ -833,8 +839,12 @@ b0:
   v4 = cyclecount
   prefetch v0
   fence seqcst
+  jump b1
+b1:
   v5 = cyclecount
   v6 = cmp.ult v4, v5
+  br v6, b2, b1
+b2:
   v7 = and v3, v6
   v8 = zext.i64 v7
   ret v8
@@ -843,7 +853,7 @@ b0:
     );
     assert_eq!(same, Native::Returned(1));
     let bad = "func @main(v0: ptr) -> i64 {\nb0:\n  v1 = iconst.ptr 8\n  v2 = load.i64 v1 + 0 align 8 volatile\n  v3 = iconst.i64 0\n  ret v3\n}\n";
-    assert!(matches!(native(bad), Native::Crashed(s) if s.starts_with("signal 11 at @main")));
+    assert!(matches!(native(bad), Native::Crashed(s) if s.starts_with(&format!("signal {UNMAPPED} at @main"))));
     let endless = "func @main(v0: ptr) -> i64 {\nb0:\n  jump b1\nb1:\n  jump b1\n}\n";
     assert!(matches!(native(endless), Native::Crashed(s) if s.contains("did not finish")));
 }
@@ -1091,4 +1101,22 @@ b0:
             ));
         }
     }
+}
+
+#[test]
+fn masked_accesses_that_never_run() {
+    agrees(
+        "func @main(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.i64 0
+  ret v1
+b1:
+  v2 = vconst.i32x4 x00000000000000000000000000000000
+  v3 = cmp.eq v2, v2
+  v4 = maskload.i32x4 v3, v0 + 0 align 4
+  maskstore v4, v3, v0 + 16 align 4
+  jump b1
+}
+",
+    );
 }

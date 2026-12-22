@@ -200,7 +200,7 @@ fn jump_tables_reach_all_targets() {
             a.br(Reg::X16);
             a.room(count as usize + 4);
             a.bind(table);
-            a.jump_table((0..count).map(|k| Label(labels.0 + k)));
+            a.jump_table(count as usize, (0..count).map(|k| Label(labels.0 + k)));
             a.bind(pending);
             a.nop();
             for k in 0..count {

@@ -7,6 +7,8 @@ use dream_base::List;
 use dream_ir::*;
 use dream_obj::Label;
 
+const MOST_RESULTS: usize = 24;
+
 impl<M: Machine> Compiler<'_, M>
 where
     Self: Backend<M>,
@@ -102,7 +104,8 @@ where
         }
     }
     fn save_across(&mut self, clobbers: u64) {
-        let mut m = self.r.occ & clobbers;
+        let sources = self.r.occ;
+        let mut m = sources & clobbers;
         while m != 0 {
             let r = M::Reg::new(m.trailing_zeros() as u8);
             m &= m - 1;
@@ -113,7 +116,7 @@ where
             }
             if i.uses > 0 || i.last > self.cur * 2 {
                 if i.flags & CROSSES_CALL != 0 && !i.kind.is_remat() {
-                    let free = self.class_of(i.ty) & M::callee_saved_for(i.ty) & !self.r.occ;
+                    let free = self.class_of(i.ty) & M::callee_saved_for(i.ty) & !(self.r.occ | sources);
                     if free != 0 {
                         let known = free & self.used;
                         let d = M::Reg::new(if known != 0 { known } else { free }.trailing_zeros() as u8);
@@ -219,7 +222,7 @@ where
             self.define(v, r);
         }
     }
-    fn result_regs(tys: &[Type], out: &mut [M::Reg; 16]) -> usize {
+    fn result_regs(tys: &[Type], out: &mut [M::Reg; MOST_RESULTS]) -> usize {
         let mut a = M::Assigner::default();
         let mut n = 0;
         for t in tys {
@@ -234,7 +237,7 @@ where
     pub fn invoke(&mut self, callee: Callee, args: List<Value>, ok: Target, err: Target) {
         self.call(callee, args);
         let sig = self.m.callee_sig(callee);
-        let (mut good, mut bad) = ([M::VIA; 16], [M::VIA; 16]);
+        let (mut good, mut bad) = ([M::VIA; MOST_RESULTS], [M::VIA; MOST_RESULTS]);
         let n = Self::result_regs(&sig.rets, &mut good);
         let k = Self::result_regs(sig.errs.as_deref().unwrap_or(&[]), &mut bad);
         let then = Edge { to: err.block, args: err.args, lead: &bad[..k] };

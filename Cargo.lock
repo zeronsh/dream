@@ -76,6 +76,7 @@ dependencies = [
  "dream-fast",
  "dream-interp",
  "dream-ir",
+ "dream-obj",
  "dream-opt",
  "dream-validate",
  "dream-x64",
@@ -98,6 +99,7 @@ dependencies = [
 name = "dream-fast"
 version = "0.1.0"
 dependencies = [
+ "dream-a64",
  "dream-base",
  "dream-interp",
  "dream-ir",
