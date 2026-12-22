@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 18] = [
+pub const KINDS: [(&str, fn(&mut Text)); 19] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -26,6 +26,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 18] = [
     ("aligned", aligned),
     ("between", between),
     ("rings", rings),
+    ("carried", carried),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -619,6 +620,80 @@ fn between(t: &mut Text) {
     let (n, limit) = (t.i64((count - last).max(1)), t.i64((count - middle.max(0)).max(0)));
     let r = t.v(format_args!("call @f({g}, v0, {n}, {limit})"));
     t.end(&r);
+}
+
+fn carried(t: &mut Text) {
+    let ty = t.r.pick(&INTS);
+    let size = bytes(ty) as i64;
+    let (far, turns) = (t.r.range(1, 4) as i64, t.r.pick(&[1, 1, 2, 3, 5, 9]));
+    let back = t.r.chance(25);
+    let room = turns + far + t.r.pick(&[-far, -1, 0, 0, 1]);
+    let room = room.max(1);
+    let values: String = (0..room * size).map(|_| format!("{:02x}", t.r.below(200))).collect();
+    t.globals = format!("global $t0 align 32 writable x{values}\n");
+    let (a, how) = (t.apart(30), t.callee());
+    t.func("f", &[("ptr", a), ("i64", String::new()), ("i64", String::new())], "i64", how, "");
+    let (zero, one, known) = (t.i64(0), t.i64(1), t.r.chance(30));
+    let end = if known { t.i64(turns) } else { "v1".into() };
+    let [top, rest, out] = t.labels();
+    t.line(format_args!("jump {top}({zero}, {zero})"));
+    let [i, sum] = t.names();
+    t.open_with(&top, &[(&i, "i64"), (&sum, "i64")]);
+    let step = if back { -size } else { size };
+    let first = if back { (room - 1) * size } else { 0 };
+    let p = t.v(format_args!("iconst.i64 {step}"));
+    let p = t.v(format_args!("mul {i}, {p}"));
+    let p = t.v(format_args!("addr v0 + {p} * 1 + {first}"));
+    let stops = t.r.below(4);
+    let mut found = zero.clone();
+    for early in [true, false] {
+        if stops == 1 + early as usize {
+            let c = t.v(format_args!("cmp.ult {i}, v2"));
+            if t.r.chance(50) {
+                t.line(format_args!("check.bounds {c}"));
+            } else {
+                t.line(format_args!("br {c}, {rest}, {out}({sum})"));
+                t.open(&rest);
+            }
+        }
+        if early {
+            let x = t.v(format_args!("load.{ty} {p} + 0 align {size}"));
+            found = t.wide(ty, &x);
+            continue;
+        }
+        let y = t.v(format_args!("load.{ty} {p} + 0 align {size}"));
+        let k = t.int(ty, 3);
+        let z = t.v(format_args!("mul {y}, {k}"));
+        let guard = t.r.chance(25);
+        if t.r.chance(25) {
+            let near = t.r.range(0, 5) as i64 - 1;
+            let fits = near.min(room - turns).max(0);
+            t.line(format_args!("store {k}, {p} + {} align {size}", fits * step));
+        }
+        let at = if guard { far.min(room - turns).max(0) } else { far };
+        t.line(format_args!("store {z}, {p} + {} align {size}", at * step));
+    }
+    let total = t.add(&sum, &found);
+    let next = t.add(&i, &one);
+    let more = t.v(format_args!("cmp.ult {next}, {end}"));
+    t.line(format_args!("br {more}, {top}({next}, {total}), {out}({total})"));
+    let [all] = t.names();
+    t.open_with(&out, &[(&all, "i64")]);
+    t.end(&all);
+    t.main("");
+    let g = t.v("global $t0+0");
+    let limit = t.r.range(0, turns as usize + 1) as i64;
+    let (n, limit) = (t.i64(turns), t.i64(limit));
+    let (n, limit) = (t.hidden(n, 70), t.hidden(limit, 70));
+    let r = t.v(format_args!("call @f({g}, {n}, {limit})"));
+    let mut sum = r;
+    for k in 0..room.min(12) {
+        let x = t.v(format_args!("load.{ty} {g} + {} align {size}", k * size));
+        let x = t.wide(ty, &x);
+        let twice = t.add(&sum, &sum);
+        sum = t.add(&twice, &x);
+    }
+    t.end(&sum);
 }
 
 fn rings(t: &mut Text) {
