@@ -203,7 +203,7 @@ impl<'a> Checker<'a> {
                 order::turns(self.b, e, &mut |_, turn, x| {
                     if turn == Turn::Place {
                         let pl = self.place(x);
-                        self.hold_place(pl, Mode::Mut, x);
+                        self.hold_address(pl, Mode::Mut, x);
                     } else {
                         self.read(x);
                     }
@@ -267,6 +267,12 @@ impl<'a> Checker<'a> {
     pub fn hold_place(&mut self, pl: Place, mode: Mode, e: ExprId) {
         let ty = if e.is_some() { self.ty(e) } else { Ty::UNIT };
         self.pending.push(Operand { place: Some(pl), mode, sliced: false, running: false, val: pl.val, expr: e, ty, linear: false, poison: 0 });
+    }
+    pub fn hold_address(&mut self, pl: Place, mode: Mode, e: ExprId) {
+        if (mode != Mode::Mut || pl.behind) && pl.root != NOWHERE && self.reach {
+            self.disturb(pl.root, pl.path, Access::Read, self.span(e));
+        }
+        self.hold_place(pl, mode, e);
     }
     pub fn operand_value(&mut self, e: ExprId) {
         let v = self.expr(e);

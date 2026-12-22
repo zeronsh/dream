@@ -1,0 +1,48 @@
+fn pushed(mut rows: Vec<Vec<i64>>)
+    needs Alloc
+{
+    let clear = || {
+        rows.clear()
+        1i64
+    }
+    rows[0].push(clear())
+}
+
+fn indexed(mut rows: Vec<Vec<i64>>) {
+    let clear = || {
+        rows.clear()
+        0usize
+    }
+    rows[0][clear()] = 1
+}
+
+fn added(mut numbers: Vec<i64>) {
+    let clear = || {
+        numbers.clear()
+        1i64
+    }
+    numbers[0] += clear()
+}
+
+fn call(f: fn() -> i64) -> i64 { f() }
+
+fn handed_on(mut numbers: Vec<i64>) {
+    let clear = || {
+        numbers.clear()
+        1i64
+    }
+    numbers[0] += call(clear)
+}
+
+fn kept_apart(mut rows: Vec<Vec<i64>>) -> i64 {
+    var changes = 0
+    let count = || {
+        changes += 1
+        changes
+    }
+    rows[0][0] = count()
+    rows[0][0] += count()
+    changes
+}
+
+fn main() {}

@@ -91,7 +91,7 @@ impl<'a> Checker<'a> {
         order::turns(self.b, e, &mut |_, turn, x| {
             if turn == Turn::Elements {
                 let pl = self.elements(x);
-                self.hold_place(pl, Mode::Read, pl.expr);
+                self.hold_address(pl, Mode::Read, pl.expr);
             } else {
                 self.read(x);
             }

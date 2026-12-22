@@ -374,7 +374,7 @@ impl<'a> Checker<'a> {
                 self.require_mutable(&pl, e);
                 let running = self.is_running(&pl);
                 self.start_iterator(&pl, e);
-                self.hold_place(pl, Mode::Mut, e);
+                self.hold_address(pl, Mode::Mut, e);
                 let op = self.pending.last_mut().unwrap();
                 (op.sliced, op.running) = (lends, running);
             }
