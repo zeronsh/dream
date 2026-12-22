@@ -785,6 +785,13 @@ impl<'w> Evaluator<'w> {
                 let hi = hi.map_or(Ok(Value::Unit), |x| self.eval(f, x))?;
                 Ok(Value::Struct(Rc::new(Record { adt: AdtId::RANGE, fields: vec![lo, hi, Value::Bool(*inclusive)] })))
             }
+            Node::Function(lazy) => {
+                let g = match lazy.func.get() {
+                    Some(f) => f.clone(),
+                    None => self.function(lazy.item),
+                };
+                Ok(Value::Func(lazy.func.get_or_init(|| g).clone()))
+            }
             Node::Call(lazy, args) => {
                 let func = match lazy.func.get() {
                     Some(f) => f.clone(),

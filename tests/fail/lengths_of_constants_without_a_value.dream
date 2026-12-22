@@ -1,0 +1,19 @@
+const NAMES
+
+const COUNT: usize
+
+fn kept() -> [u8; COUNT] {
+    [7; NAMES.len]
+}
+
+fn inside() -> usize {
+    const OWN: usize
+    OWN
+}
+
+fn main()
+    needs Out
+{
+    let xs = [0u8; inside()]
+    Out.println("{kept()} {xs.len}")
+}

@@ -1,0 +1,29 @@
+fn twice(f: fn(usize) -> usize, x: usize) -> usize { f(f(x)) }
+
+fn down(x: usize) -> usize {
+    if x < 2 { 1 } else { twice(down, x / 2) + 1 }
+}
+
+fn even(x: usize) -> usize {
+    if x == 0 { 1 } else { [x - 1].iter().map(odd).sum() }
+}
+
+fn odd(x: usize) -> usize {
+    if x == 0 { 0 } else { [x - 1].iter().map(even).sum() }
+}
+
+const DEEP: usize = down(40)
+
+macro sizes(input: Tokens) -> Code {
+    let n = even(6) + odd(6) * 10
+    quote { [$n, 2] }
+}
+
+fn main()
+    needs Out
+{
+    let xs = [0u8; down(9)]
+    Out.println("{DEEP} {down(40)} {xs.len} {down(9)}")
+    let ys = [0u8; even(4) + odd(4) + 2]
+    Out.println("{ys.len} {sizes! {}:?}")
+}

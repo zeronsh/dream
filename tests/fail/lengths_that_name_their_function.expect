@@ -1,0 +1,15 @@
+error[E0221]: computing this constant stopped: `-%` does not apply to a function and usize
+ --> tests/fail/lengths_that_name_their_function.dream:2:20
+  |
+2 |     let xs = [0u8; count -% 1]
+  |                    ^^^^^^^^^^ while running this
+
+error[E0221]: computing this constant stopped: it recursed too deeply
+ --> tests/fail/lengths_that_name_their_function.dream:7:20
+  |
+7 |     let xs = [0u8; other() -% 1]
+  |                    ^^^^^^^^^^^^
+  |                    |
+  |                    while running this
+
+2 errors; `dream explain E0221` tells more

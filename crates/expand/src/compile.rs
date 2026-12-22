@@ -107,6 +107,7 @@ pub enum Node {
     Index(N, N),
     Range(Option<N>, Option<N>, bool),
     Call(LazyFn, Vec<ArgN>),
+    Function(LazyFn),
     CallValue(N, Vec<ArgN>),
     Method { recv: N, name: Symbol, nat: Nat, args: Vec<ArgN> },
     Static { ty: StaticTy, name: Symbol, nat: Nat, args: Vec<ArgN> },
@@ -227,11 +228,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         let ItemKind::Fn(f) = item.kind else {
             let src = Src { ast, toks: &ast.tokens };
             let body = match item.kind {
-                ItemKind::Const { value, ty } => {
-                    let t = c.ty(src, ty);
-                    let v = c.expr_as(src, value, &t);
-                    c.coerced(v, t)
-                }
+                ItemKind::Const { value, ty } => c.constant(src, item, value, ty).0,
                 _ => c.trap(item.span, "this is not a function"),
             };
             return c.finish(item.name.sym, vec![], body, false);
@@ -253,6 +250,14 @@ impl<'c, 'w> Compiler<'c, 'w> {
             c.body(src, f.body)
         };
         c.finish(item.name.sym, params, body, !f.fails.is_empty())
+    }
+    fn constant(&mut self, src: Src, item: &Item, value: ExprId, ty: TyId) -> (N, TyLite) {
+        let t = self.ty(src, ty);
+        if value.is_none() {
+            return (self.trap(item.span, format!("the constant `{}` has no value", item.name.sym)), t);
+        }
+        let v = self.expr_as(src, value, &t);
+        (self.coerced(v, t.clone()), t)
     }
     pub fn expression(ev: &'c mut Evaluator<'w>, module: ModId, ast: &Ast, e: ExprId, ty: TyLite) -> Rc<Func> {
         let mut c = Compiler::new(ev, module);
@@ -686,10 +691,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             }
             Target::Item(r) => match self.ev.world.item(r).kind {
                 ItemKind::Const { .. } => self.push(Node::Call(LazyFn { item: r, func: OnceCell::new() }, vec![]), span),
-                ItemKind::Fn(_) => {
-                    let f = self.ev.function(r);
-                    self.push(Node::Const(Value::Func(f)), span)
-                }
+                ItemKind::Fn(_) => self.push(Node::Function(LazyFn { item: r, func: OnceCell::new() }), span),
                 _ => self.trap(span, format!("`{name}` is not a value")),
             },
             Target::Type(StaticTy::Adt(a)) if !self.ev.world.adt(a).is_enum => {
@@ -1063,9 +1065,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 match it.kind {
                     ItemKind::Fn(f) => self.local_function(src, &it, &f),
                     ItemKind::Const { value, ty } => {
-                        let t = self.ty(src, ty);
-                        let n = self.expr_as(src, value, &t);
-                        let n = self.coerced(n, t.clone());
+                        let (n, t) = self.constant(src, &it, value, ty);
                         let s = self.declare(it.name.sym);
                         self.typed(s, t);
                         Stm::Local(s, n)

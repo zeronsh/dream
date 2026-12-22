@@ -1,0 +1,50 @@
+error[E0226]: constant `NAMES` has no value
+ --> tests/fail/lengths_of_constants_without_a_value.dream:1:1
+  |
+1 | const NAMES
+  | ^^^^^^^^^^^
+
+error[E0226]: constant `NAMES` needs a type
+ --> tests/fail/lengths_of_constants_without_a_value.dream:1:7
+  |
+1 | const NAMES
+  |       ^^^^^
+  = write `const NAMES: usize = ..`
+
+error[E0226]: constant `COUNT` has no value
+ --> tests/fail/lengths_of_constants_without_a_value.dream:3:1
+  |
+3 | const COUNT: usize
+  | ^^^^^^^^^^^^^^^^^^
+
+error[E0221]: this constant has no value
+ --> tests/fail/lengths_of_constants_without_a_value.dream:5:19
+  |
+5 | fn kept() -> [u8; COUNT] {
+  |                   ^^^^^
+
+error[E0221]: computing this constant stopped: the constant `NAMES` has no value
+ --> tests/fail/lengths_of_constants_without_a_value.dream:6:9
+  |
+1 | const NAMES
+  | ----------- while running this
+...
+6 |     [7; NAMES.len]
+  |         ^^^^^^^^^
+
+error[E0226]: constant `OWN` has no value
+  --> tests/fail/lengths_of_constants_without_a_value.dream:10:5
+   |
+10 |     const OWN: usize
+   |     ^^^^^^^^^^^^^^^^
+
+error[E0221]: computing this constant stopped: the constant `OWN` has no value
+  --> tests/fail/lengths_of_constants_without_a_value.dream:17:20
+   |
+10 |     const OWN: usize
+   |     ---------------- while running this
+...
+17 |     let xs = [0u8; inside()]
+   |                    ^^^^^^^^
+
+7 errors; `dream explain E0226` tells more

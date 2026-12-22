@@ -1,0 +1,15 @@
+fn count() -> usize {
+    let xs = [0u8; count -% 1]
+    xs.len
+}
+
+fn other() -> usize {
+    let xs = [0u8; other() -% 1]
+    xs.len
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{count()} {other()}")
+}
