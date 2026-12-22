@@ -371,6 +371,7 @@ vops! {
     VPSRAW = P66 M0F 0 0xe1; VPSRAD = P66 M0F 0 0xe2;
     VPSLLVD = P66 M38 0 0x47; VPSLLVQ = P66 M38 1 0x47; VPSRLVD = P66 M38 0 0x45; VPSRLVQ = P66 M38 1 0x45; VPSRAVD = P66 M38 0 0x46;
 
+    VAESENC = P66 M38 0 0xdc; VAESENCLAST = P66 M38 0 0xdd; VAESDEC = P66 M38 0 0xde; VAESDECLAST = P66 M38 0 0xdf; VPCLMULQDQ = P66 M3A 0 0x44;
     VPSHUFB = P66 M38 0 0x00; VPSHUFD = P66 M0F 0 0x70; VPSHUFHW = PF3 M0F 0 0x70; VPSHUFLW = PF2 M0F 0 0x70;
     VSHUFPS = NP M0F 0 0xc6; VSHUFPD = P66 M0F 0 0xc6; VPALIGNR = P66 M3A 0 0x0f;
     VUNPCKLPS = NP M0F 0 0x14; VUNPCKLPD = P66 M0F 0 0x14; VUNPCKHPS = NP M0F 0 0x15; VUNPCKHPD = P66 M0F 0 0x15;
@@ -980,6 +981,18 @@ impl Asm {
     #[inline]
     pub fn crc32(&mut self, from: Sz, dst: Reg, src: impl Into<Rm>) {
         self.legacy(op(PF2, M38, 0xf0 | Self::wide_op(from)), from, ByteRegs::rm(from), dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn sha256rnds2(&mut self, dst: Reg, src: Reg) {
+        self.legacy(op(NP, M38, 0xcb), Sz::D, ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn sha256msg1(&mut self, dst: Reg, src: Reg) {
+        self.legacy(op(NP, M38, 0xcc), Sz::D, ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn sha256msg2(&mut self, dst: Reg, src: Reg) {
+        self.legacy(op(NP, M38, 0xcd), Sz::D, ByteRegs::None, dst.0, src.into(), 0, 0);
     }
     #[inline]
     pub fn bswap(&mut self, sz: Sz, r: Reg) {

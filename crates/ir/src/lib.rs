@@ -175,6 +175,23 @@ impl CkOp {
     }
 }
 ops! { pub enum RedOp { Add = "add", Mul = "mul", And = "and", Or = "or", Xor = "xor", SMin = "smin", SMax = "smax", UMin = "umin", UMax = "umax", FAdd = "fadd", FMin = "fmin", FMax = "fmax" } }
+ops! {
+    pub enum DigestOp {
+        ClmulLow = "clmullow", ClmulHigh = "clmulhigh", Crc32c = "crc32c", ShaMsg1 = "shamsg1", ShaMsg2 = "shamsg2",
+        AesEnc = "aesenc", AesEncLast = "aesenclast", AesDec = "aesdec", AesDecLast = "aesdeclast",
+    }
+}
+impl DigestOp {
+    pub fn takes(self, ty: Type) -> bool {
+        use DigestOp::*;
+        match self {
+            Crc32c => ty == Type::I64,
+            ClmulLow | ClmulHigh => ty == Type::I64.vec(2) || ty == Type::I64.vec(4),
+            ShaMsg1 | ShaMsg2 => ty == Type::I32.vec(4),
+            AesEnc | AesEncLast | AesDec | AesDecLast => ty == Type::I8.vec(16) || ty == Type::I8.vec(32),
+        }
+    }
+}
 impl RedOp {
     pub fn bin(self) -> BinOp {
         match self {
@@ -283,6 +300,8 @@ pub enum Inst {
     Shuffle(Value, Value, ConstId),
     ShuffleBytes(Value, Value),
     Reduce(RedOp, Value),
+    Digest(DigestOp, Value, Value),
+    ShaRounds(Value, Value, Value),
     AtomicLoad(Type, Value, Order),
     AtomicStore(Value, Value, Order),
     AtomicRmw(RmwOp, Value, Value, Order),
@@ -527,7 +546,7 @@ impl Inst {
         matches!(self, Inst::Check(..) | Inst::Ck(..))
     }
     pub fn may_ub(&self) -> bool {
-        matches!(self, Inst::Bin(op, ..) if op.is_div()) || matches!(self, Inst::Load(.., m) | Inst::MaskLoad(.., m) if !m.has(Mem::DEREF)) || matches!(self, Inst::MemEq(..) | Inst::MemCmp(..))
+        matches!(self, Inst::Bin(op, ..) if op.is_div()) || matches!(self, Inst::Load(.., m) | Inst::MaskLoad(.., m) if !m.has(Mem::DEREF)) || matches!(self, Inst::MemEq(..) | Inst::MemCmp(..) | Inst::Digest(..) | Inst::ShaRounds(..))
     }
     pub fn reads_mem(&self) -> bool {
         use Inst::*;
@@ -611,7 +630,7 @@ impl Function {
             GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Addr { .. } => ResultTys::one(Type::PTR),
             Un(UnOp::MoveMask, a) => ResultTys::one(if t(a).lanes() > 32 { Type::I64 } else { Type::I32 }),
             MemCmp(..) => ResultTys::one(Type::I32),
-            Bin(_, a, _) | Un(_, a) | Fma(a, ..) | Ck(_, a, _) | Insert(a, ..) | ShuffleBytes(a, _) | BlackBox(a) => ResultTys::one(t(a)),
+            Bin(_, a, _) | Un(_, a) | Fma(a, ..) | Ck(_, a, _) | Insert(a, ..) | ShuffleBytes(a, _) | Digest(_, a, _) | ShaRounds(a, ..) | BlackBox(a) => ResultTys::one(t(a)),
             Select(_, a, _) => ResultTys::one(t(a)),
             Cmp(_, a, _) | Fcmp(_, a, _) => {
                 let a = t(a);
@@ -736,13 +755,13 @@ pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List
     match op {
         Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Nop => {}
         Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Store(a, b, ..) | MaskLoad(_, a, b, ..)
-        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) => {
+        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | Digest(_, a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) => {
             f(a);
             f(b);
         }
         Un(_, a) | Cast(_, _, a) | Check(a, _) | Assume(a) | Load(_, a, ..) | Splat(_, a) | Extract(a, _) | Reduce(_, a)
         | AtomicLoad(_, a, _) | Prefetch(a) | BlackBox(a) => f(a),
-        Select(a, b, c) | Fma(a, b, c) | MaskStore(a, b, c, ..) | MemCopy(a, b, c, _) | MemMove(a, b, c, _) | MemSet(a, b, c, _) | MemEq(a, b, c)
+        Select(a, b, c) | Fma(a, b, c) | ShaRounds(a, b, c) | MaskStore(a, b, c, ..) | MemCopy(a, b, c, _) | MemMove(a, b, c, _) | MemSet(a, b, c, _) | MemEq(a, b, c)
         | MemCmp(a, b, c) | CmpXchg(a, b, c, _) | SwitchStack { save: a, to: b, arg: c } => {
             f(a);
             f(b);

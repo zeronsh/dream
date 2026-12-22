@@ -341,6 +341,25 @@ impl Lifter<'_> {
                 };
                 self.result(d, r)
             }
+            Op::Crc32 if d.arg(1) != d.arg(0) || sz == 8 => {
+                let (a, b) = (self.number(d, 0)?, self.number(d, 1)?);
+                let r = self.ins(Inst::Digest(DigestOp::Crc32c, a, b));
+                self.result(d, r)
+            }
+            Op::Sha256rnds2 | Op::Sha256msg1 | Op::Sha256msg2 => {
+                let ty = Type::I32.vec(4);
+                let mut v = vec![];
+                for k in 0..d.args().len() {
+                    let p = self.read(d, k)?;
+                    v.push(self.typed(&p, ty)?);
+                }
+                let r = self.ins(match d.op {
+                    Op::Sha256rnds2 => Inst::ShaRounds(v[0], v[1], v[2]),
+                    Op::Sha256msg1 => Inst::Digest(DigestOp::ShaMsg1, v[0], v[1]),
+                    _ => Inst::Digest(DigestOp::ShaMsg2, v[0], v[1]),
+                });
+                self.write(d, 0, vec![(Piece::Val(r), 16)])
+            }
             Op::Popcnt | Op::Lzcnt | Op::Tzcnt => {
                 let a = self.number(d, 1)?;
                 let o = match d.op {

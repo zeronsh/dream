@@ -24,6 +24,8 @@ intrinsics! {
     SimdAnd = "simd_and", SimdOr = "simd_or", SimdXor = "simd_xor", SimdAndNot = "simd_andnot", SimdShl = "simd_shl", SimdShr = "simd_shr",
     SimdEq = "simd_eq", SimdLt = "simd_lt", SimdGt = "simd_gt", SimdMin = "simd_min", SimdMax = "simd_max", SimdSelect = "simd_select", SimdMask = "simd_mask",
     SimdShuffleBytes = "simd_shuffle_bytes", SimdExtract = "simd_extract", SimdInsert = "simd_insert", SimdReduceAdd = "simd_reduce_add", SimdFma = "simd_fma", SimdCast = "simd_cast",
+    CpuFeatures = "cpu_features", CarrylessLow = "carryless_low", CarrylessHigh = "carryless_high", Crc32cWord = "crc32c_word", ShaMessageFirst = "sha_message_first", ShaMessageSecond = "sha_message_second", ShaRounds = "sha_rounds",
+    AesRound = "aes_round", AesLastRound = "aes_last_round", AesUndoRound = "aes_undo_round", AesUndoLastRound = "aes_undo_last_round",
     AtomicLoad = "atomic_load", AtomicStore = "atomic_store", AtomicAdd = "atomic_add", AtomicSub = "atomic_sub", AtomicAnd = "atomic_and", AtomicOr = "atomic_or", AtomicXchg = "atomic_xchg", AtomicCas = "atomic_cas", Fence = "fence", Publish = "publish",
     Syscall = "syscall", CCall = "c_call", OnMacos = "on_macos", OnArm = "on_arm", ThreadPtr = "thread_ptr", SwitchStack = "switch_stack", FnAddr = "fn_addr", CallAddr = "call_addr", StackNeed = "stack_need", EntryStack = "entry_stack",
     Trap = "trap", Unreachable = "unreachable", Likely = "likely", Unlikely = "unlikely", Prefetch = "prefetch", CycleCount = "cycle_count", BlackBox = "black_box",

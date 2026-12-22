@@ -28,6 +28,16 @@ pub struct Config {
     pub long_signatures: bool,
     pub wide_vectors: bool,
     pub masks: bool,
+    pub digests: bool,
+}
+#[cfg(target_arch = "x86_64")]
+pub fn machine_digests() -> bool {
+    use std::arch::is_x86_feature_detected as has;
+    has!("sha") && has!("aes") && has!("vaes") && has!("pclmulqdq") && has!("vpclmulqdq") && has!("sse4.2")
+}
+#[cfg(not(target_arch = "x86_64"))]
+pub fn machine_digests() -> bool {
+    false
 }
 impl Default for Config {
     fn default() -> Self {
@@ -52,6 +62,7 @@ impl Default for Config {
             long_signatures: false,
             wide_vectors: false,
             masks: false,
+            digests: machine_digests(),
         }
     }
 }
@@ -578,6 +589,20 @@ impl Gen<'_> {
         };
         self.ins(Inst::Bin(op, a, b));
     }
+    fn hardware_digest(&mut self) {
+        let words = Type::I32.vec(4);
+        if self.r.chance(15) {
+            let (a, b, c) = (self.val(words), self.val(words), self.val(words));
+            self.ins(Inst::ShaRounds(a, b, c));
+            return;
+        }
+        let op = self.r.pick(DigestOp::ALL);
+        let all = [Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32)];
+        let fit: Vec<Type> = all.into_iter().filter(|t| op.takes(*t)).collect();
+        let ty = self.r.pick(&fit);
+        let (a, b) = (self.val(ty), self.val(ty));
+        self.ins(Inst::Digest(op, a, b));
+    }
     fn vector_op(&mut self) {
         if self.c.masks && self.r.chance(50) {
             return self.masks();
@@ -630,6 +655,7 @@ impl Gen<'_> {
                 let a = self.canon(a);
                 self.ins(Inst::Un(UnOp::MoveMask, a));
             }
+            7 if self.c.digests && self.r.chance(40) => self.hardware_digest(),
             7 => {
                 let t = Type::I8.vec(self.r.pick(if self.c.wide_vectors { &[16, 32, 64] } else { &[16, 32] }));
                 let (a, b) = (self.val(t), self.val(t));

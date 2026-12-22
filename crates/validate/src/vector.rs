@@ -599,6 +599,22 @@ impl Lifter<'_> {
                 let r = if (0..all).any(undefined) { joined((0..all).flat_map(|k| if undefined(k) { vec![(Piece::Undef, 1)] } else { part(&r, k, 1) }).collect()) } else { r };
                 self.write(d, 0, r)
             }
+            VAESENC | VAESENCLAST | VAESDEC | VAESDECLAST | VPCLMULQDQ => {
+                let o = match (o, d.args().get(3)) {
+                    (VAESENC, _) => DigestOp::AesEnc,
+                    (VAESENCLAST, _) => DigestOp::AesEncLast,
+                    (VAESDEC, _) => DigestOp::AesDec,
+                    (VAESDECLAST, _) => DigestOp::AesDecLast,
+                    (_, Some((Arg::I(0x00), _))) => DigestOp::ClmulLow,
+                    (_, Some((Arg::I(0x11), _))) => DigestOp::ClmulHigh,
+                    _ => return unsupported(self.describe("a product of other halves")),
+                };
+                let ty = if matches!(o, DigestOp::ClmulLow | DigestOp::ClmulHigh) { I64.vec(all as u32 / 8) } else { I8.vec(all as u32) };
+                let (a, b) = (self.read(d, 1)?, self.read(d, 2)?);
+                let (a, b) = (self.typed(&a, ty)?, self.typed(&b, ty)?);
+                let r = self.ins(Inst::Digest(o, a, b));
+                self.write(d, 0, vec![(Piece::Val(r), all)])
+            }
             VPTERNLOGD => {
                 let Arg::I(table) = d.arg(3) else { unreachable!() };
                 let Some((inner, outer, order)) = two_steps(table as u8) else { return unsupported(self.describe("a function of three operands")) };

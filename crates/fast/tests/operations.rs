@@ -204,6 +204,23 @@ fn lanes() {
     });
 }
 #[test]
+fn digests() {
+    if !dream_interp::fuzz::machine_digests() {
+        return;
+    }
+    let words = Type::I32.vec(4);
+    check("digests", 30, |go| {
+        for ty in types() {
+            for &op in DigestOp::ALL.iter().filter(|op| op.takes(ty)) {
+                go(&Probe { operands: &[(ty, Fill::Any), (ty, Fill::Any)], make: &|_, v| Some(Inst::Digest(op, v[0], v[1])) });
+                go(&Probe { operands: &[(ty, Fill::Any)], make: &|_, v| Some(Inst::Digest(op, v[0], v[0])) });
+            }
+        }
+        go(&Probe { operands: &[(words, Fill::Any); 3], make: &|_, v| Some(Inst::ShaRounds(v[0], v[1], v[2])) });
+        go(&Probe { operands: &[(words, Fill::Any); 2], make: &|_, v| Some(Inst::ShaRounds(v[1], v[0], v[1])) });
+    });
+}
+#[test]
 fn shuffles() {
     check("shuffles", 500, |go| {
         let mut r = Rng::new(9);

@@ -2,7 +2,7 @@ use crate::cx::{InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
+use dream_ir::{DigestOp, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
 use dream_obj::{Arch, Os};
 use dream_sema::resolve;
 use dream_thir::Intrinsic as I;
@@ -10,6 +10,7 @@ use dream_thir::order;
 use dream_thir::*;
 
 const ENTRY_STACK_WORD: i32 = 10;
+const CPU_FEATURES_WORD: i32 = 16;
 
 fn signed(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(i) if i.signed())
@@ -356,6 +357,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.iconst(Type::B1, is as i64)
             }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
+            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 => self.b.iconst(ty, 0),
+            I::CpuFeatures => {
+                let t = self.b.ins(Inst::ThreadPtr);
+                self.b.load(ty, t, CPU_FEATURES_WORD * 8, Mem::natural(ty).with(Mem::INVARIANT | Mem::DEREF))
+            }
+            I::CarrylessLow | I::CarrylessHigh | I::Crc32cWord | I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound
+                if self.cx.opts.target.arch == Arch::A64 =>
+            {
+                self.b.trap(TrapCode::Unreachable);
+                return self.dead_place(l);
+            }
+            I::ShaRounds => self.b.ins(Inst::ShaRounds(v[0], v[1], v[2])),
+            I::CarrylessLow => self.b.ins(Inst::Digest(DigestOp::ClmulLow, v[0], v[1])),
+            I::CarrylessHigh => self.b.ins(Inst::Digest(DigestOp::ClmulHigh, v[0], v[1])),
+            I::Crc32cWord => self.b.ins(Inst::Digest(DigestOp::Crc32c, v[0], v[1])),
+            I::ShaMessageFirst => self.b.ins(Inst::Digest(DigestOp::ShaMsg1, v[0], v[1])),
+            I::ShaMessageSecond => self.b.ins(Inst::Digest(DigestOp::ShaMsg2, v[0], v[1])),
+            I::AesRound => self.b.ins(Inst::Digest(DigestOp::AesEnc, v[0], v[1])),
+            I::AesLastRound => self.b.ins(Inst::Digest(DigestOp::AesEncLast, v[0], v[1])),
+            I::AesUndoRound => self.b.ins(Inst::Digest(DigestOp::AesDec, v[0], v[1])),
+            I::AesUndoLastRound => self.b.ins(Inst::Digest(DigestOp::AesDecLast, v[0], v[1])),
             I::EntryStack => {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, ENTRY_STACK_WORD * 8, Mem::natural(ty))

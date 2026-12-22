@@ -1,0 +1,27 @@
+use std.intrinsics.cpu_features
+
+const CARRYLESS: u64 = 1 << 1
+const CRC32C: u64 = 1 << 20
+const AES: u64 = 1 << 25
+const CARRYLESS_PAIRS: u64 = 1 << 42
+const SHA256: u64 = 1 << 61
+
+@inline
+fn all(wanted: u64) -> bool {
+    cpu_features() & wanted == wanted
+}
+
+@inline
+pub fn has_carryless() -> bool { all(CARRYLESS) }
+
+@inline
+pub fn has_carryless_pairs() -> bool { all(CARRYLESS | CARRYLESS_PAIRS) }
+
+@inline
+pub fn has_crc32c() -> bool { all(CRC32C) }
+
+@inline
+pub fn has_aes() -> bool { all(AES) }
+
+@inline
+pub fn has_sha256() -> bool { all(SHA256) }

@@ -302,6 +302,8 @@ impl Terms {
             }
             ShuffleBytes(..) => ShuffleBytes(V[0], V[1]),
             Reduce(o, _) => Reduce(o, V[0]),
+            Digest(o, ..) => Digest(o, V[0], V[1]),
+            ShaRounds(..) => ShaRounds(V[0], V[1], V[2]),
             _ => unreachable!("{op:?} is not pure"),
         };
         self.pure(op, ty, args)

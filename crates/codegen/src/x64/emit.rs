@@ -297,6 +297,20 @@ impl Emit<X64> for Emitter<'_> {
                 let s = self.rm(i, 1);
                 if i.has(MInst::HAS_IMM) { self.asm.v2i(i.vop, l, self.r(0), s, i.imm as u8) } else { self.asm.v2(i.vop, l, self.r(0), s) }
             }
+            Crc32 => {
+                let k = self.tied(i);
+                let src = self.operand(nd + 1 - k);
+                self.asm.crc32(Sz::Q, self.r(0), src);
+            }
+            Sha => {
+                self.tied(i);
+                let (d, s) = (self.r(0), self.r(nd + 1));
+                match i.sub {
+                    0 => self.asm.sha256rnds2(d, s),
+                    1 => self.asm.sha256msg1(d, s),
+                    _ => self.asm.sha256msg2(d, s),
+                }
+            }
             V3 => {
                 let (d, x, y) = (self.r(0), self.r(1), self.rm(i, 2));
                 if i.has(MInst::HAS_IMM) { self.asm.v3i(i.vop, l, d, x, y, i.imm as u8) } else { self.asm.v3(i.vop, l, d, x, y) }

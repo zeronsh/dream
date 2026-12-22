@@ -12,6 +12,7 @@ const STACK_BYTES: usize = 8388608
 const SIGNAL_BYTES: usize = 65536
 const SCRATCH_BYTES: usize = 17179869184
 const POOL_WORD: usize = 14
+const CPU_FEATURES_WORD: usize = 16
 const PIECE_WORD: usize = 15
 const MOST_WORKERS: usize = 256
 const SPINS: u32 = 2000
@@ -51,6 +52,7 @@ pub fn start_thread(code: usize, arg: usize) -> bool {
     block.add(12).store(scratch + SCRATCH_BYTES / 2)
     block.add(13).store(thread_ptr().add(13).load())
     block.add(14).store(thread_ptr().add(POOL_WORD).load())
+    block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
     let given = block.add(24)
     given.store(code)
     given.add(1).store(arg)

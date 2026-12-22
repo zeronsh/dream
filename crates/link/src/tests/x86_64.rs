@@ -165,6 +165,17 @@ fn thread_block_and_scratch_stack() {
 }
 
 #[test]
+fn the_thread_block_names_the_features_of_the_cpu() {
+    let mut c = Case::default();
+    let load_word = [0x64, 0x48, 0x8b, 0x04, 0x25, 128, 0, 0, 0];
+    let told = |f: Features| f.start_word().to_le_bytes();
+    let (every, have) = (told(Features::TOLD_AT_THE_START), told(Features::of_this_machine()));
+    let compare = [0x48, 0x21, 0xc8, 0x48, 0x39, 0xd0, 0x40, 0x0f, 0x95, 0xc7, 0x40, 0x0f, 0xb6, 0xff];
+    c.function("main", &[&load_word, &[0x48, 0xb9], &every, &[0x48, 0xba], &have, &compare, &EXIT]);
+    assert_eq!(c.run().0, 0);
+}
+
+#[test]
 fn starts_threads() {
     let mut c = Case::default();
     let setup = [0x48, 0x81, 0xec, 0x00, 0x20, 0x00, 0x00, 0x48, 0x8d, 0x9c, 0x24, 0x00, 0x10, 0x00, 0x00, 0xb8];

@@ -75,6 +75,8 @@ pub enum Op {
     VTernary,
     VStore,
     VCmp,
+    Crc32,
+    Sha,
     TrapIf,
     Call,
     CallInd,

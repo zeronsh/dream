@@ -359,7 +359,7 @@ impl<A: Assign> Scan<'_, A> {
                 FuncAddr(g) => (kind, aux) = (Kind::FuncAddr, g.0 as i64),
                 SlotAddr(s, o) => (kind, aux) = (Kind::SlotAddr, (s.0 as i64) << 32 | o as u32 as i64),
                 Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Insert(a, b, _) | Shuffle(a, b, _)
-                | ShuffleBytes(a, b) => {
+                | ShuffleBytes(a, b) | Digest(_, a, b) => {
                     self.any(a);
                     self.any(b);
                 }
@@ -370,7 +370,7 @@ impl<A: Assign> Scan<'_, A> {
                     self.any(a);
                     self.any(b);
                 }
-                Fma(a, b, c) => {
+                Fma(a, b, c) | ShaRounds(a, b, c) => {
                     self.any(a);
                     self.any(b);
                     self.any(c);

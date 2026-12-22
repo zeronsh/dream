@@ -115,6 +115,15 @@ impl Features {
         })
     }
 
+    pub const TOLD_AT_THE_START: Features = Features::of(&[Feature::Pclmul, Feature::Sse42, Feature::Aes, Feature::Sha, Feature::Vaes, Feature::Vpclmul]);
+    pub fn start_word(self) -> u64 {
+        self.iter().fold(0, |word, f| {
+            let (leaf, bit) = f.place();
+            let told = Features::TOLD_AT_THE_START.has(f);
+            word | (told as u64) << (bit as u32 + 32 * (leaf != Leaf::Basic) as u32)
+        })
+    }
+
     pub fn of_this_machine() -> Features {
         crate::detect::features()
     }

@@ -200,6 +200,8 @@ impl Isel<'_, X64> {
             Shuffle(a, b, m) => self.shuffle(r, a, b, m),
             ShuffleBytes(a, b) => self.shuffle_bytes(r, a, b),
             Reduce(o, a) => self.reduce(r, o, a),
+            Digest(o, a, b) => self.digest(r, o, a, b),
+            ShaRounds(a, b, c) => self.sha_rounds(r, a, b, c),
         }
     }
 

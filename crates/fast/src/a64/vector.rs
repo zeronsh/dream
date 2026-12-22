@@ -186,6 +186,12 @@ impl Vectors for Compiler64<'_> {
         self.a.v3(AND_V, ALL, V31, V31, y);
         self.a.tbl(true, false, d, x, 1, V31);
     }
+    fn digest(&mut self, _: Value, op: DigestOp, _: Value, _: Value) {
+        panic!("{op} has no instruction on this processor")
+    }
+    fn sha_rounds(&mut self, _: Value, _: Value, _: Value, _: Value) {
+        panic!("sharounds has no instruction on this processor")
+    }
     fn reduce(&mut self, v: Value, op: RedOp, a: Value) {
         let ty = self.inf(a).ty;
         let arr = self.arr(ty);

@@ -8,7 +8,8 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 const ARGUMENTS: usize = 7;
-const THREAD_BLOCK_WORDS: usize = 16;
+const THREAD_BLOCK_WORDS: usize = 18;
+const CPU_FEATURES_WORD: usize = 16;
 const PENDING_WORD: usize = 7;
 const ENTRY_STACK_WORD: usize = 10;
 static NAME: [u8; 8] = *b"program\0";
@@ -123,7 +124,7 @@ fn thread_block() -> u64 {
         let (first, second) = (block.0[11], block.0[12]);
         let address = &raw const **block as u64;
         block.0 = [0; THREAD_BLOCK_WORDS];
-        for (word, value) in [(0, address), (1, first), (2, first + SCRATCH as u64), (6, second), (11, first), (12, second), (ENTRY_STACK_WORD, ARGUMENTS_AT_ENTRY.with(|a| a.as_ptr() as u64))] {
+        for (word, value) in [(0, address), (1, first), (2, first + SCRATCH as u64), (6, second), (11, first), (12, second), (ENTRY_STACK_WORD, ARGUMENTS_AT_ENTRY.with(|a| a.as_ptr() as u64)), (CPU_FEATURES_WORD, dream_cpu::Features::of_this_machine().start_word())] {
             block.0[word] = value;
         }
         address

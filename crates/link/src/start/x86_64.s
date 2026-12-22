@@ -85,11 +85,20 @@ dream_start_begin:
     syscall
     ud2
 .Lcpu_is_sufficient:
+    mov r13d, dword ptr [rsp]
+    mov eax, dword ptr [rsp + 4]
+    mov ecx, dword ptr [rsp + 8]
+    and eax, 0x20000000
+    and ecx, 0xdfffffff
+    or eax, ecx
+    shl rax, 32
+    or r13, rax
     mov rsp, r12
     mov rbx, rsp
 
     mov ebp, dword ptr [rip + .Lthread_block]
     mov qword ptr [rbp], rbp
+    mov qword ptr [rbp + 128], r13
     mov rsi, rbp
     mov edi, 0x1002
     mov eax, 158

@@ -1012,6 +1012,32 @@ impl Isel<'_, X64> {
         }
     }
 
+    pub fn digest(&mut self, r: Value, o: DigestOp, a: Value, b: Value) {
+        let ty = self.ty(a);
+        let (d, x, y) = (self.reg(r), self.reg(a), self.reg(b));
+        let (op, imm) = match o {
+            DigestOp::Crc32c => return self.push(MInst::new(Op::Crc32, 8), &[Opnd::tied(d, 1)], &[Opnd::reg(x), Opnd::mem_ok(y)]),
+            DigestOp::ShaMsg1 | DigestOp::ShaMsg2 => {
+                let i = MInst { sub: 1 + (o == DigestOp::ShaMsg2) as u8, ..MInst::new(Op::Sha, 16) };
+                return self.push(i, &[Opnd::tied(d, 1)], &[Opnd::reg(x), Opnd::reg(y).late()]);
+            }
+            DigestOp::ClmulLow => (vop::VPCLMULQDQ, Some(0x00)),
+            DigestOp::ClmulHigh => (vop::VPCLMULQDQ, Some(0x11)),
+            DigestOp::AesEnc => (vop::VAESENC, None),
+            DigestOp::AesEncLast => (vop::VAESENCLAST, None),
+            DigestOp::AesDec => (vop::VAESDEC, None),
+            DigestOp::AesDecLast => (vop::VAESDECLAST, None),
+        };
+        match imm {
+            Some(k) => self.v3i(op, width(ty), d, x, y, k),
+            None => self.v3(op, width(ty), d, x, y),
+        }
+    }
+    pub fn sha_rounds(&mut self, r: Value, a: Value, b: Value, c: Value) {
+        let (d, x, y, z) = (self.reg(r), self.reg(a), self.reg(b), self.reg(c));
+        self.push(MInst::new(Op::Sha, 16), &[Opnd::tied(d, 1)], &[Opnd::reg(x), Opnd::reg(y).late(), Opnd::fixed(z, dream_x64::Reg::v(0)).late()]);
+    }
+
     pub fn reduce(&mut self, r: Value, o: RedOp, a: Value) {
         let ty = self.ty(a);
         let sb = ty.scalar_bytes();

@@ -93,6 +93,8 @@ pub fn eval(f: &Function, op: &Inst, ty: Type, get: impl Fn(Value) -> Val) -> Re
             })
         }
         Reduce(op, a) => reduce(op, get(a)),
+        Digest(op, a, b) => crate::digest::digest(op, get(a), get(b)),
+        ShaRounds(a, b, c) => crate::digest::rounds(get(a), get(b), get(c)),
         BlackBox(a) => get(a),
         _ => return Err(Stop::Unsupported(format!("{op:?} is not a pure operation"))),
     };

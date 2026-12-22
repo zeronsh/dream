@@ -219,7 +219,7 @@ impl<'m> Vm<'m> {
     fn thread_block(&mut self) -> Res<u64> {
         if self.thread == 0 {
             const SCRATCH: u64 = 1 << 20;
-            let t = self.mem.allocate(Kind::Thread, 128, true)?;
+            let t = self.mem.allocate(Kind::Thread, 144, true)?;
             let s = self.mem.allocate(Kind::Thread, SCRATCH, true)?;
             let half = s + SCRATCH / 2;
             for (k, v) in [(0, t), (1, s), (2, s + SCRATCH), (6, half), (11, s), (12, half)] {

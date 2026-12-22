@@ -290,6 +290,41 @@ impl Vectors for Compiler64<'_> {
         let d = self.result(v);
         self.a.v3(vop::VPSHUFB, l, d, x, y);
     }
+    fn digest(&mut self, v: Value, op: DigestOp, a: Value, b: Value) {
+        let y = self.reg(b);
+        if matches!(op, DigestOp::ShaMsg1 | DigestOp::ShaMsg2 | DigestOp::Crc32c) {
+            let d = self.take(a, v);
+            match op {
+                DigestOp::Crc32c => self.a.crc32(Sz::Q, d, y),
+                DigestOp::ShaMsg1 => self.a.sha256msg1(d, y),
+                _ => self.a.sha256msg2(d, y),
+            }
+            self.release(b);
+            return self.define(v, d);
+        }
+        let l = L::of(self.inf(v).ty);
+        let x = self.reg(a);
+        self.release(a);
+        self.release(b);
+        let d = self.result(v);
+        match op {
+            DigestOp::ClmulLow => self.a.v3i(vop::VPCLMULQDQ, l, d, x, y, 0x00),
+            DigestOp::ClmulHigh => self.a.v3i(vop::VPCLMULQDQ, l, d, x, y, 0x11),
+            DigestOp::AesEnc => self.a.v3(vop::VAESENC, l, d, x, y),
+            DigestOp::AesEncLast => self.a.v3(vop::VAESENCLAST, l, d, x, y),
+            DigestOp::AesDec => self.a.v3(vop::VAESDEC, l, d, x, y),
+            _ => self.a.v3(vop::VAESDECLAST, l, d, x, y),
+        }
+    }
+    fn sha_rounds(&mut self, v: Value, a: Value, b: Value, c: Value) {
+        self.into_fixed(c, Reg::v(0));
+        let y = self.reg(b);
+        let d = self.take(a, v);
+        self.a.sha256rnds2(d, y);
+        self.release(b);
+        self.release(c);
+        self.define(v, d);
+    }
     fn reduce(&mut self, v: Value, op: RedOp, a: Value) {
         let ty = self.inf(a).ty;
         self.check_width(ty);

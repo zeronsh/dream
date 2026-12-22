@@ -31,6 +31,9 @@ pub enum Op {
     Adcx,
     Adox,
     Crc32,
+    Sha256rnds2,
+    Sha256msg1,
+    Sha256msg2,
     Bswap,
     SignToDx,
     Set(Cond),
@@ -457,6 +460,13 @@ impl Decoder<'_> {
                         let to = if from == Sz::Q { Sz::Q } else { Sz::D };
                         self.reg_rm(Op::Crc32, to, from)
                     }
+                    0xcb..=0xcd if !rep && !repne && !self.wide16 => {
+                        let (reg, rm) = self.modrm()?;
+                        let rm = if let Arg::R(r) = rm { Arg::R(Reg::v(r.0)) } else { rm };
+                        let args = [(Arg::R(Reg::v(reg)), 16), (rm, 16), (Arg::R(Reg::v(0)), 16)];
+                        let op = [Op::Sha256rnds2, Op::Sha256msg1, Op::Sha256msg2][b as usize - 0xcb];
+                        Ok(self.done(op, Sz::D, if b == 0xcb { &args } else { &args[..2] }))
+                    }
                     0xf0 => self.reg_rm(Op::Movbe, word, word),
                     0xf1 => self.rm_reg(Op::Movbe, word),
                     0xf6 if rep || self.wide16 => {
@@ -728,7 +738,7 @@ fn shape(o: Vop, l: L, mem: bool) -> Option<(Order, [i8; 3])> {
         VMOVSS_ST | VMOVSD_ST | VMOVHLPS | VMOVLHPS | VMOVLPD | VMOVHPD | VMOVLPD_ST | VMOVHPD_ST | VBROADCASTSD | VBROADCASTF128 | VBROADCASTI128 | VINSERTF128
         | VINSERTI128 | VEXTRACTF128_ST | VEXTRACTI128_ST | VPMASKMOVD | VPMASKMOVQ | VMASKMOVPS | VMASKMOVPD | VPMASKMOVD_ST | VPMASKMOVQ_ST | VMASKMOVPS_ST | VMASKMOVPD_ST
         | VPERMD | VPERMPS | VPERM2F128 | VPERM2I128 | BLS => return None,
-        _ if o.0 & 0x309 == 0x209 && o.0 & 0xff >= 0x99 => (RegVRm, [16, 16, if o.0 >> 12 != 0 { 8 } else { 4 }]),
+        _ if o.0 & 0x309 == 0x209 && matches!(o.0 & 0xff, 0x99..=0xbf) => (RegVRm, [16, 16, if o.0 >> 12 != 0 { 8 } else { 4 }]),
         _ => (RegVRm, [f, f, f]),
     })
 }
@@ -825,6 +835,10 @@ impl Decoded {
             Op::VecShift(s) => ["vpsrlw", "vpsraw", "vpsllw", "vpsrld", "vpsrad", "vpslld", "vpsrlq", "vpsllq", "vpsrldq", "vpslldq", "vprold", "vprolq", "vpsraq"][SHIFTS.iter().position(|x| *x == s).unwrap()].into(),
             Op::Vec(vop::VPERMILPSV) => "vpermilps".into(),
             Op::Vec(vop::VPERMILPDV) => "vpermilpd".into(),
+            Op::Vec(vop::VPCLMULQDQ) if matches!(self.args[3].0, Arg::I(0 | 1 | 16 | 17)) => {
+                let half = |k: i64| if matches!(self.args[3].0, Arg::I(i) if i & k != 0) { 'h' } else { 'l' };
+                format!("vpclmul{}q{}qdq", half(1), half(16))
+            }
             Op::Vec(o) => {
                 let n = format!("{o:?}").to_lowercase();
                 let n = n.trim_end_matches("_st").trim_end_matches("_gpr");
@@ -849,7 +863,7 @@ impl fmt::Display for Decoded {
             Op::RepStos => return write!(f, " {p}es:[rdi],{a}"),
             _ => {}
         }
-        let count = if name.starts_with("vcmp") { 3 } else { self.count as usize };
+        let count = if name.starts_with("vcmp") || name.starts_with("vpclmul") && name != "vpclmulqdq" { 3 } else { self.count as usize };
         for (i, (a, n)) in self.args[..count].iter().enumerate() {
             f.write_str(if i == 0 { " " } else { "," })?;
             match a {

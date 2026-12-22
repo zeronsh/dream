@@ -1,6 +1,7 @@
 pub mod comptime;
 pub mod corners;
 pub mod diff;
+mod digest;
 pub mod edges;
 pub mod explore;
 pub mod fast;
