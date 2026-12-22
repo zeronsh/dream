@@ -16,6 +16,7 @@ impl<'a> Fcx<'a> {
         self.settle();
         self.report_open();
         self.zonk_body();
+        self.lend_choices();
         self.check_given();
         self.check_repeated();
         for v in std::mem::take(&mut self.given_to_c) {

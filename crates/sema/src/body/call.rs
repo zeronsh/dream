@@ -395,7 +395,10 @@ impl<'a> Fcx<'a> {
     fn argument(&mut self, g: ast::Arg, mode: Mode, to: Ty) -> ExprId {
         match mode {
             Mode::Read if self.is_interp(g.value) => self.scratch_interp(g.value, to),
-            Mode::Read => self.expr_as(g.value, to),
+            Mode::Read => {
+                self.lends = self.chooses(g.value);
+                self.expr_as(g.value, to)
+            }
             Mode::Move if g.mode == ast::Mode::Read => self.give(g.value, to),
             Mode::Move => self.expr_to(g.value, to),
             Mode::Mut => {

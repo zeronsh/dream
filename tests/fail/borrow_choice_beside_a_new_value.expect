@@ -1,0 +1,25 @@
+error[E0200]: expected `Name`, found `view Name`
+  --> tests/fail/borrow_choice_beside_a_new_value.dream:10:20
+   |
+10 |         Some(v) => v
+   |                    ^
+   = this is only a view of a value owned elsewhere: `.clone()` it to get one of your own
+
+error[E0200]: expected `Name`, found `view Name`
+  --> tests/fail/borrow_choice_beside_a_new_value.dream:16:45
+   |
+16 |     take(move if names.first() is Some(v) { v } else { other })
+   |                                             ^
+   = this is only a view of a value owned elsewhere: `.clone()` it to get one of your own
+
+error[E0506]: `mine` is only borrowed here, so its `Name` cannot be moved out
+  --> tests/fail/borrow_choice_beside_a_new_value.dream:22:22
+   |
+19 | fn new_or_mine(mine: Name, k: usize) -> usize
+   |                ---- write `move mine` to take ownership
+...
+22 |     size(if k == 0 { mine } else { Name { text: "new".to_string() } })
+   |                      ^^^^
+   = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+3 errors; `dream explain E0200` tells more

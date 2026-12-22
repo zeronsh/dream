@@ -4,6 +4,7 @@ mod effects;
 mod exhaust;
 mod expr;
 mod finish;
+mod lend;
 mod method;
 mod offer;
 mod order;
@@ -146,6 +147,8 @@ pub struct Fcx<'a> {
     places: places::Places,
     repeated: Vec<ExprId>,
     given_to_c: Vec<ExprId>,
+    lends: bool,
+    views_in_arms: Vec<ExprId>,
     handlers: Vec<DefId>,
     missing: Vec<Ty>,
     cause: Span,
@@ -259,6 +262,8 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         places: Default::default(),
         repeated: vec![],
         given_to_c: vec![],
+        lends: false,
+        views_in_arms: vec![],
         s,
         handlers: vec![],
         missing: vec![],
@@ -826,6 +831,24 @@ impl<'a> Fcx<'a> {
             _ => self.expr(e, ty),
         };
         if self.shallow_ty(v) == Ty::NEVER { v } else { self.coerce(v, ty) }
+    }
+    pub fn lent_to(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
+        self.lends = self.chooses(e);
+        let v = self.expr(e, ty);
+        if self.shallow_ty(v) == Ty::NEVER {
+            return v;
+        }
+        let read = self.read_as(v, ty);
+        if matches!(self.shallow_ty(read).kind(), TyKind::View(_)) {
+            self.views_in_arms.push(read);
+        }
+        read
+    }
+    fn chooses(&self, mut e: ast::ExprId) -> bool {
+        while let ast::ExprKind::Paren(x) = self.ast.exprs[e].kind {
+            e = x;
+        }
+        matches!(self.ast.exprs[e].kind, ast::ExprKind::If { .. } | ast::ExprKind::Match { .. } | ast::ExprKind::Block { .. })
     }
     fn expr_as(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
         let r = self.expr(e, ty);
