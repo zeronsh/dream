@@ -17,6 +17,13 @@ fn generated_programs_are_defined() {
 }
 
 #[test]
+fn generated_loops_are_valid() {
+    for seed in 0..6000 {
+        let c = Campaign::kernels(seed, 1).case(seed);
+        dream_ir::verify::module(&c.module).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+    }
+}
+#[test]
 fn native_programs_are_defined() {
     Campaign::native(0, 3000).expect_clean(&survives_text);
 }
