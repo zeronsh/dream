@@ -1,0 +1,211 @@
+use dream_base::par::par_map;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const UNFINISHED: &str = "not part of this compiler yet";
+
+#[derive(Default, Debug)]
+struct Expectation {
+    exit: i32,
+    args: Vec<String>,
+    stdin: String,
+    stdout: Option<String>,
+    stderr: Vec<String>,
+    errors: Vec<(String, usize)>,
+}
+
+impl Expectation {
+    fn parse(text: &str) -> Expectation {
+        let mut e = Expectation::default();
+        if !text.starts_with("== ") {
+            e.stdout = Some(text.into());
+            return e;
+        }
+        for section in text.strip_prefix("== ").unwrap().split("\n== ") {
+            let (head, body) = section.split_once('\n').unwrap_or((section, ""));
+            let (key, value) = head.split_once(' ').unwrap_or((head, ""));
+            match key {
+                "exit" => e.exit = value.trim().parse().expect("exit needs a number"),
+                "args" => e.args = value.split_whitespace().map(str::to_owned).collect(),
+                "stdin" => e.stdin = body.into(),
+                "stdout" => e.stdout = Some(body.into()),
+                "stderr" => e.stderr.push(value.into()),
+                "error" => {
+                    let (code, line) = value.trim().split_once(' ').expect("error needs a code and a line");
+                    e.errors.push((code.into(), line.parse().expect("error needs a line number")));
+                }
+                _ => panic!("unknown section `{key}`"),
+            }
+        }
+        e
+    }
+}
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+
+fn cases(directory: &str, extension: &str) -> Vec<PathBuf> {
+    let mut found = vec![];
+    let mut pending = vec![repository().join(directory)];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == extension) && path.with_extension("expect").exists() {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+struct Ran {
+    exit: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
+    use std::io::{Seek, Write};
+    use std::os::unix::process::ExitStatusExt;
+    let mut input = tempfile();
+    input.write_all(stdin.as_bytes()).unwrap();
+    input.rewind().unwrap();
+    let mut command = Command::new(program);
+    command.args(args).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1");
+    let output = loop {
+        match command.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
+            r => break r.unwrap(),
+        }
+    };
+    Ran {
+        exit: output.status.code().unwrap_or_else(|| 128 + output.status.signal().unwrap()),
+        stdout: String::from_utf8_lossy(&output.stdout).into(),
+        stderr: String::from_utf8_lossy(&output.stderr).into(),
+    }
+}
+
+fn tempfile() -> std::fs::File {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let path = scratch().join(format!("stdin-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    file
+}
+
+fn scratch() -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("programs");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn compiler(args: &[&str]) -> Ran {
+    execute(Path::new(env!("CARGO_BIN_EXE_dream")), args, "")
+}
+
+enum Verdict {
+    Passed,
+    Pending,
+    Failed(String),
+}
+
+fn compare(what: &str, ran: &Ran, e: &Expectation) -> Result<(), String> {
+    let mut wrong = vec![];
+    if ran.exit != e.exit {
+        wrong.push(format!("exit status {} instead of {}", ran.exit, e.exit));
+    }
+    if let Some(expected) = &e.stdout
+        && *expected != ran.stdout
+    {
+        wrong.push(format!("stdout differs\n--- expected\n{expected}\n--- got\n{}", ran.stdout));
+    }
+    wrong.extend(e.stderr.iter().filter(|s| !ran.stderr.contains(*s)).map(|s| format!("stderr lacks `{s}`")));
+    if wrong.is_empty() { Ok(()) } else { Err(format!("{what}: {}\n--- stderr\n{}", wrong.join("\n"), ran.stderr)) }
+}
+
+fn runs_in_every_mode(path: &Path, command: &[&str], modes: &[&str]) -> Verdict {
+    let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
+    let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+    let tag = relative.replace('/', "-");
+    let mut pending = false;
+    for mode in modes {
+        let output = scratch().join(format!("{tag}{mode}"));
+        let built = compiler(&[command, &[relative, mode, "--no-cache", "-o", output.to_str().unwrap()]].concat());
+        if built.stderr.contains(UNFINISHED) {
+            pending = true;
+            continue;
+        }
+        if built.exit != 0 {
+            return Verdict::Failed(format!("{relative} {mode}: does not compile\n{}{}", built.stdout, built.stderr));
+        }
+        let args: Vec<&str> = e.args.iter().map(String::as_str).collect();
+        let ran = execute(&output, &args, &e.stdin);
+        std::fs::remove_file(&output).unwrap();
+        if let Err(message) = compare(&format!("{relative} {mode}"), &ran, &e) {
+            return Verdict::Failed(message);
+        }
+    }
+    if pending { Verdict::Pending } else { Verdict::Passed }
+}
+
+fn is_rejected(path: &Path) -> Verdict {
+    let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
+    let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+    let ran = compiler(&["check", relative, "--no-cache"]);
+    if ran.stderr.contains(UNFINISHED) {
+        return Verdict::Pending;
+    }
+    let mut lines = ran.stderr.lines();
+    let mut got = vec![];
+    while let Some(line) = lines.next() {
+        if let Some(code) = line.strip_prefix("error[").and_then(|l| l.split(']').next()) {
+            let position = lines.next().unwrap_or("").rsplit(':').nth(1).and_then(|l| l.parse().ok()).unwrap_or(0);
+            got.push((code.to_owned(), position));
+        }
+    }
+    if ran.exit == 1 && !e.errors.is_empty() && got == e.errors {
+        Verdict::Passed
+    } else {
+        Verdict::Failed(format!("{relative}: expected errors {:?}, got {got:?} and exit status {}\n{}", e.errors, ran.exit, ran.stderr))
+    }
+}
+
+fn summarize(what: &str, cases: &[PathBuf], check: impl Fn(&Path) -> Verdict + Sync) {
+    let filter = std::env::var("DREAM_TEST").unwrap_or_default();
+    let cases: Vec<_> = cases.iter().filter(|c| c.to_str().unwrap().contains(&filter)).collect();
+    let verdicts = par_map(cases.len(), 1, |i| check(cases[i]));
+    let pending = verdicts.iter().filter(|v| matches!(v, Verdict::Pending)).count();
+    let failures: Vec<&str> = verdicts.iter().filter_map(|v| if let Verdict::Failed(m) = v { Some(m.as_str()) } else { None }).collect();
+    println!("{what}: {} passed, {} failed, {pending} waiting for unfinished phases", cases.len() - pending - failures.len(), failures.len());
+    assert!(failures.is_empty(), "{} of {} {what} failed\n\n{}", failures.len(), cases.len(), failures.join("\n\n"));
+}
+
+#[test]
+fn ir_programs() {
+    summarize("IR programs", &cases("tests/ir", "ir"), |path| {
+        let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
+        if e.stdin.is_empty() && e.args.is_empty() {
+            let interpreted = compiler(&["ir", path.to_str().unwrap(), "--interp"]);
+            if let Err(message) = compare(&format!("{} --interp", path.display()), &interpreted, &e) {
+                return Verdict::Failed(message);
+            }
+        }
+        runs_in_every_mode(path, &["ir"], &["--fast", "--opt"])
+    });
+}
+
+#[test]
+fn programs() {
+    let all = [cases("tests/run", "dream"), cases("examples", "dream")].concat();
+    summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release"]));
+}
+
+#[test]
+fn rejected_programs() {
+    summarize("rejected programs", &cases("tests/fail", "dream"), is_rejected);
+}

@@ -1,0 +1,13 @@
+global $msg align 1 x68656c6c6f0a
+func @main(v0: ptr) {
+b0:
+  v1 = iconst.i64 1
+  v2 = global $msg+0
+  v3 = iconst.i64 6
+  v4 = syscall(v1, v1, v2, v3)
+  v5 = iconst.i64 231
+  v6 = iconst.i64 7
+  v7 = syscall(v5, v6)
+  unreachable
+}
+entry @main
