@@ -1,6 +1,7 @@
 mod behaviour;
 mod interpret;
 mod judge;
+#[cfg_attr(not(all(target_arch = "x86_64", target_os = "linux")), path = "elsewhere.rs")]
 mod native;
 mod pipeline;
 mod system;

@@ -135,6 +135,9 @@ pub enum Built {
 }
 
 fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
+    if !matches!(o.command, Command::Check | Command::Expand | Command::Fix) {
+        generate::check_target(o)?;
+    }
     let project = Project::locate(o)?;
     let output = project.output(o);
     let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));

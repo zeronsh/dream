@@ -60,7 +60,7 @@ pub fn judge(text: &str) -> Verdict {
     Verdict::Agreed(interpreted)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "x86_64", target_os = "linux"))]
 mod tests {
     use super::*;
     use dream_base::par::par_for;

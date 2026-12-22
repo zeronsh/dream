@@ -18,7 +18,7 @@ impl Library {
     pub fn std() -> Result<Library, String> {
         let [types, functions] = dream_thir::ty::saved();
         let roots: [&dyn Saved; 3] = [dream_base::symbol::saved(), types, functions];
-        let Some(identity) = compiler_identity() else { return Library::build() };
+        let Some(identity) = compiler_identity().filter(|_| dream_base::system::has_fixed_addresses()) else { return Library::build() };
         let paths = image_paths();
         if let Some(found) = paths.iter().find_map(|p| image::load(p, identity, &roots).ok()) {
             let library = unsafe { std::ptr::read(found.first as *const Library) };

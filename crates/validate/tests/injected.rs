@@ -1,3 +1,5 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
 use dream_fast::jit::{Exit, Jit};
 use dream_interp::diff::{Campaign, Native, Source, check_native};
 use dream_interp::fuzz::Case;

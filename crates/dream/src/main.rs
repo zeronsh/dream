@@ -1,4 +1,4 @@
-use dream::{EXIT_FAILURE, EXIT_INTERNAL, EXIT_USAGE, cli, diagnostics, driver, explain, guide, ir_command, lsp, memory};
+use dream::{EXIT_FAILURE, EXIT_INTERNAL, EXIT_USAGE, cli, diagnostics, driver, explain, guide, ir_command, lsp};
 use dream_base::alloc::ThreadHeap;
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -7,7 +7,7 @@ use std::process::ExitCode;
 static HEAP: ThreadHeap = ThreadHeap;
 
 fn main() -> ExitCode {
-    memory::grow_heaps_in_large_steps();
+    dream_base::system::grow_heaps_in_large_steps();
     std::panic::set_hook(Box::new(|info| {
         if cfg!(panic = "unwind") && dream_base::crash::note(info) {
             return;
@@ -23,7 +23,11 @@ fn main() -> ExitCode {
         diagnostics::failure(&format!("internal compiler error: {info}\n\nthis is a bug in the compiler, not in your program"));
         std::process::exit(EXIT_INTERNAL.into());
     }));
-    let options = match cli::parse(std::env::args_os().skip(1)) {
+    let request = cli::parse(std::env::args_os().skip(1));
+    if request.as_ref().is_ok_and(cli::Request::reads_std) {
+        dream_base::system::start_again_at_fixed_addresses();
+    }
+    let options = match request {
         Ok(cli::Request::Run(options)) => options,
         Ok(cli::Request::Print(text)) => {
             let _ = std::io::stdout().write_all(text.as_bytes());

@@ -100,7 +100,6 @@ unsafe extern "C" {
     fn _exit(status: i32) -> !;
     fn flock(file: i32, operation: i32) -> i32;
     fn dup2(from: i32, to: i32) -> i32;
-    fn close_range(first: u32, last: u32, flags: u32) -> i32;
     fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
 }
 const SHARED: i32 = 1;
@@ -162,7 +161,7 @@ impl Place {
                     dup2(nowhere.as_raw_fd(), f);
                 });
             }
-            close_range(KEPT_FILE as u32 + 1, u32::MAX, 0);
+            dream_base::system::close_files_from(KEPT_FILE + 1);
             let file: File = std::os::fd::FromRawFd::from_raw_fd(KEPT_FILE);
             (*state).settle();
             let _ = image::write_state(&file, &self.belongs, state as usize);

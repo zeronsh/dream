@@ -1,4 +1,5 @@
 use dream_cpu::Cpu;
+use dream_obj::Target;
 use dream_base::Symbol;
 use dream_base::similar::Closest;
 use std::ffi::OsString;
@@ -137,6 +138,7 @@ pub struct Options {
     pub program_args: Vec<OsString>,
     pub engine: Engine,
     pub cpu: &'static Cpu,
+    pub target: Target,
     pub output: Option<PathBuf>,
     pub emit: Vec<Emit>,
     pub run: bool,
@@ -178,9 +180,19 @@ pub enum Request {
     Guide(Option<String>),
     Work,
 }
+impl Request {
+    pub fn reads_std(&self) -> bool {
+        match self {
+            Request::Run(o) => !matches!(o.command, Command::Clean | Command::Fmt | Command::Lsp | Command::Ir),
+            Request::Work => true,
+            _ => false,
+        }
+    }
+}
 
 const OPTIONS: &str = "options:
   -O, --release     optimize
+  --target=NAME     the machine to write programs for: x86_64-linux, aarch64-macos or aarch64-linux (default: this one)
   --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
                     (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids)
   -o FILE           where to write the program
@@ -243,6 +255,10 @@ fn cpu_named(name: &str) -> Result<&'static Cpu, String> {
     Cpu::named(name).ok_or_else(|| format!("unknown CPU `{name}`; choose from native, {}", Cpu::names().collect::<Vec<_>>().join(", ")))
 }
 
+fn target_named(name: &str) -> Result<Target, String> {
+    Target::from_name(name).ok_or_else(|| format!("unknown target `{name}`; choose from {}", Target::ALL.map(Target::name).join(", ")))
+}
+
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     let mut args = args.peekable();
     let Some(first) = args.next() else { return Ok(Request::Print(usage())) };
@@ -266,6 +282,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         program_args: vec![],
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
         cpu: Cpu::baseline(),
+        target: Target::host(),
         output: None,
         emit: vec![],
         run: false,
@@ -321,7 +338,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -331,6 +348,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--debug" | "--fast" => o.engine = Engine::Fast,
             "--interp" => o.engine = Engine::Interpreter,
             "-o" | "--output" => o.output = Some(value()?.into()),
+            "--target" => o.target = target_named(&value()?.to_string_lossy())?,
             "--cpu" => o.cpu = cpu_named(&value()?.to_string_lossy())?,
             "-j" | "--jobs" => {
                 let v = value()?.to_string_lossy().into_owned();
@@ -431,7 +449,9 @@ mod tests {
     fn programs_are_compiled_for_the_cpu_asked_for() {
         assert_eq!(options("build a.dream").cpu.name, "x86-64-v3");
         assert_eq!(options("build -O --cpu=znver4 a.dream").cpu.name, "znver4");
-        assert_eq!(options("build -O --cpu native a.dream").cpu, Cpu::native().unwrap());
+        if let Ok(native) = Cpu::native() {
+            assert_eq!(options("build -O --cpu native a.dream").cpu, native);
+        }
         let error = parse("build --cpu=znver9 a.dream".split(' ').map(OsString::from)).unwrap_err();
         assert!(error.contains("`znver9`") && error.contains("sapphirerapids"), "{error}");
     }

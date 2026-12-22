@@ -1,3 +1,5 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
 mod common;
 use common::{agree, compile_all, valid};
 use dream_cpu::Cpu;

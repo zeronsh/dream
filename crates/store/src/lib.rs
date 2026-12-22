@@ -23,7 +23,7 @@ pub fn key(kind: Kind, content: Hash128) -> Hash128 {
 
 pub fn compiler_identity() -> Option<Hash128> {
     use std::os::unix::fs::MetadataExt;
-    let m = std::fs::metadata("/proc/self/exe").ok()?;
+    let m = dream_base::system::own_executable().and_then(std::fs::metadata).ok()?;
     let mut h = StableHasher::default();
     h.u64(m.dev()).u64(m.ino()).u64(m.size());
     h.u64(m.mtime() as u64).u64(m.mtime_nsec() as u64).u64(m.ctime() as u64).u64(m.ctime_nsec() as u64);

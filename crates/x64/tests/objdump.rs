@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use dream_x64::*;
 use std::process::Command;
 

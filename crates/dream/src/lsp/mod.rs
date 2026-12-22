@@ -385,8 +385,8 @@ impl<W: Write> Server<W> {
 
     fn start(&mut self, task: Task, input: Json) -> io::Result<()> {
         let exists = self.compiler.exists();
-        let compiler = if exists { &*self.compiler } else { Path::new("/proc/self/exe") };
-        let mut command = Command::new(compiler);
+        let compiler = if exists { self.compiler.clone() } else { dream_base::system::own_executable()? };
+        let mut command = Command::new(&compiler);
         command.arg(WORKER).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         self.count += 1;
         let job = self.count;

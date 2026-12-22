@@ -1,3 +1,5 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
 mod common;
 use common::{compile_all, execute_on, runnable};
 use dream_codegen::{Ctx, estimate_loops};

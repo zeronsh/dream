@@ -3,6 +3,7 @@ mod calls;
 mod edges;
 mod float;
 mod int;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod jit;
 mod memory;
 mod regs;

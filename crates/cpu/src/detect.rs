@@ -1,10 +1,52 @@
-use std::arch::x86_64::__cpuid;
+pub use machine::{features, model};
 
-pub fn model() -> &'static str {
-    let v = __cpuid(0);
-    let vendor = [v.ebx, v.edx, v.ecx].map(u32::to_le_bytes).concat();
-    let signature = __cpuid(1).eax;
-    named(&vendor, signature)
+#[cfg(target_arch = "x86_64")]
+mod machine {
+    use crate::features::{Features, LEAVES, Leaf};
+    use std::arch::x86_64::{__cpuid as id, __cpuid_count as sub};
+
+    const OSXSAVE: u32 = 27;
+
+    pub fn model() -> &'static str {
+        let v = id(0);
+        let vendor = [v.ebx, v.edx, v.ecx].map(u32::to_le_bytes).concat();
+        super::named(&vendor, id(1).eax)
+    }
+    pub fn features() -> Features {
+        let (highest, highest_amd) = (id(0).eax, id(0x8000_0000).eax);
+        let basic = id(1).ecx;
+        let mut words = [0u32; LEAVES];
+        words[Leaf::Basic as usize] = basic;
+        if highest >= 7 {
+            let l = sub(7, 0);
+            words[1..4].copy_from_slice(&[l.ebx, l.ecx, l.edx]);
+            if l.eax >= 1 {
+                words[Leaf::Extended1 as usize] = sub(7, 1).eax;
+            }
+        }
+        if highest_amd >= 0x8000_0001 {
+            words[Leaf::Amd as usize] = id(0x8000_0001).ecx;
+        }
+        let state = if basic >> OSXSAVE & 1 != 0 { saved_state() } else { 0 };
+        Features::from_words(words, state)
+    }
+    fn saved_state() -> u32 {
+        let low: u32;
+        unsafe { std::arch::asm!("xgetbv", in("ecx") 0, out("eax") low, out("edx") _, options(nomem, nostack, preserves_flags)) };
+        low
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+mod machine {
+    use crate::features::Features;
+
+    pub fn model() -> &'static str {
+        super::named(&[], 0)
+    }
+    pub fn features() -> Features {
+        Features::NONE
+    }
 }
 
 pub fn named(vendor: &[u8], signature: u32) -> &'static str {

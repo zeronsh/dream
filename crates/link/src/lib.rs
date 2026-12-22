@@ -58,5 +58,5 @@ impl std::fmt::Display for LinkError {
 }
 impl std::error::Error for LinkError {}
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "x86_64", target_os = "linux"))]
 mod tests;

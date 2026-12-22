@@ -154,6 +154,11 @@ fn mutated_bytes() {
 
 #[test]
 fn deep_nesting_is_an_error() {
+    const STACK_OF_A_MAIN_THREAD: usize = 8 << 20;
+    std::thread::Builder::new().stack_size(STACK_OF_A_MAIN_THREAD).spawn(nest_deeply).unwrap().join().unwrap();
+}
+
+fn nest_deeply() {
     for unit in ["(", "[", "{", "-", "!", "a(", "a[", "if x {", "Vec<", "|x| ", "\"{", "match x { _ => ", "a implies ", "let (", "move ", "P { x: ", "/*", "try ", "fn f() {", "a + (", "x = ", "return ", "loop {", "impl T {"] {
         for head in ["", "fn f() {\n", "type T = ", "const C: u8 = ", "fn f() { let "] {
             check(&format!("{head}{}", unit.repeat(3000)));

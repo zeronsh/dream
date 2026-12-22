@@ -1,16 +1,35 @@
 use crate::backend;
-use crate::cli::{Emit, Engine, Options};
+use crate::cli::{Command, Emit, Engine, Options};
 use crate::modules::{FileState, Stamp};
 use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
 use dream_cpu::Cpu;
 use dream_ir::Module;
+use dream_obj::{Arch, Target};
 use dream_opt::Kept;
 use dream_link::{Pieces, Program};
 use dream_store::Store;
 use dream_x64::obj::Code;
 use std::path::Path;
+
+pub fn check_target(o: &Options) -> Result<(), String> {
+    let target = o.target;
+    if o.engine == Engine::Interpreter {
+        return Ok(());
+    }
+    if target.arch == Arch::A64 {
+        return Err(match o.engine {
+            Engine::Optimizing => format!("optimized builds (`-O`) do not exist for {target} yet; build without `-O`, or with `--target={}`", Target::X64_LINUX),
+            _ => format!("programs for {target} cannot be built yet; `--target={}` works", Target::X64_LINUX),
+        });
+    }
+    let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) || o.run;
+    if runs && target != Target::host() {
+        return Err(format!("programs for {target} do not run on this machine ({}); `dream build --target={target}` writes one", Target::host()));
+    }
+    Ok(())
+}
 
 pub fn instruction_count(m: &Module) -> usize {
     m.bodies.iter().flatten().flat_map(|f| f.blocks.iter()).map(|b| b.insts.len() + 1).sum()

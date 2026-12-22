@@ -13,6 +13,8 @@ pub mod par;
 pub mod slots;
 pub mod source;
 pub mod symbol;
+pub mod system;
+pub mod wide;
 
 pub use diag::{Diag, Severity};
 pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};

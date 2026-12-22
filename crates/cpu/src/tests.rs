@@ -47,6 +47,7 @@ fn vector_features_need_the_system_to_save_the_registers() {
     assert!(!no_zmm.has(Feature::Avx512vl) && no_zmm.has(Feature::Avx2));
     let none = Features::from_words([u32::MAX; features::LEAVES], 0);
     assert!(!none.has(Feature::Avx2) && !none.has(Feature::Fma) && none.has(Feature::Bmi2));
+    #[cfg(target_arch = "x86_64")]
     assert!(Cpu::native().is_ok_and(|c| c.features.minus(Features::of_this_machine()).is_empty()));
 }
 

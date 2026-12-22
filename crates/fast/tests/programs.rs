@@ -1,3 +1,5 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
 mod common;
 use common::{agree, execute, execute_at, valid};
 use dream_fast::jit::Edge;

@@ -1,7 +1,7 @@
 use dream_ast::token::{KEYWORD_COUNT, TokenKind};
 use dream_base::Symbol;
 use dream_base::hash::hash_bytes;
-use std::arch::x86_64::*;
+use dream_base::wide::{Bytes, LANES};
 use std::cell::Cell;
 
 pub const PAD: usize = 64;
@@ -47,9 +47,7 @@ impl Cache {
     #[inline]
     pub unsafe fn short(&mut self, at: *const u8, len: usize) -> (Symbol, TokenKind) {
         unsafe {
-            let v = _mm_and_si128(_mm_loadu_si128(at.cast()), _mm_loadu_si128(LOW_BYTES.0.as_ptr().add(16 - len).cast()));
-            let lo = _mm_cvtsi128_si64(v) as u64;
-            let hi = _mm_cvtsi128_si64(_mm_unpackhi_epi64(v, v)) as u64;
+            let (lo, hi) = Bytes::load_first(at, len).halves();
             let h = (lo ^ hi.rotate_left(29)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
             let e = self.short.get_unchecked_mut((h >> (64 - SHORT_BITS)) as usize);
             if e.lo == lo && e.hi == hi {
@@ -84,17 +82,6 @@ fn miss(e: &mut Short, lo: u64, hi: u64, text: &[u8]) -> (Symbol, TokenKind) {
     (sym, e.kind)
 }
 
-struct LowBytes([u8; 32]);
-static LOW_BYTES: LowBytes = LowBytes({
-    let mut t = [0u8; 32];
-    let mut i = 0;
-    while i < 16 {
-        t[i] = 0xff;
-        i += 1;
-    }
-    t
-});
-
 pub fn padded(src: &str) -> Vec<u8> {
     let mut b = BUFFER.take();
     b.clear();
@@ -110,62 +97,39 @@ pub fn recycle(b: Vec<u8>) {
 }
 
 #[inline]
-unsafe fn below(v: __m128i, lo: u8, n: u8) -> __m128i {
-    unsafe {
-        let x = _mm_sub_epi8(v, _mm_set1_epi8(lo as i8));
-        _mm_cmpeq_epi8(_mm_min_epu8(x, _mm_set1_epi8(n as i8 - 1)), x)
-    }
-}
-#[inline]
 pub unsafe fn word_len(at: *const u8) -> usize {
-    unsafe {
-        let v = _mm_loadu_si128(at.cast());
-        let letter = below(_mm_or_si128(v, _mm_set1_epi8(0x20)), b'a', 26);
-        let digit = below(v, b'0', 10);
-        let under = _mm_cmpeq_epi8(v, _mm_set1_epi8(b'_' as i8));
-        let m = _mm_movemask_epi8(_mm_or_si128(_mm_or_si128(letter, digit), under)) as u32;
-        (!m).trailing_zeros() as usize
-    }
+    let v = unsafe { Bytes::load(at) };
+    let (letter, digit) = (v.or_each(0x20).between(b'a', 26), v.between(b'0', 10));
+    letter.or(digit).or(v.equal(b'_')).lanes().first_unset()
 }
 #[inline]
 pub unsafe fn blank_run(at: *const u8) -> (usize, bool) {
-    unsafe {
-        let v = _mm_loadu_si128(at.cast());
-        let nl = _mm_cmpeq_epi8(v, _mm_set1_epi8(b'\n' as i8));
-        let sp = _mm_cmpeq_epi8(v, _mm_set1_epi8(b' ' as i8));
-        let tab = _mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(b'\t' as i8)), _mm_cmpeq_epi8(v, _mm_set1_epi8(b'\r' as i8)));
-        let m = _mm_movemask_epi8(_mm_or_si128(_mm_or_si128(nl, sp), tab)) as u32;
-        let n = (!m).trailing_zeros();
-        (n as usize, _mm_movemask_epi8(nl) as u32 & ((1 << n) - 1) != 0)
+    let v = unsafe { Bytes::load(at) };
+    let newline = v.equal(b'\n');
+    let blank = newline.or(v.equal(b' ')).or(v.equal(b'\t').or(v.equal(b'\r')));
+    let n = blank.lanes().first_unset();
+    (n, newline.lanes().any_below(n))
+}
+#[inline]
+unsafe fn skip_until(mut at: *const u8, stop: impl Fn(Bytes) -> Bytes) -> *const u8 {
+    loop {
+        let found = stop(unsafe { Bytes::load(at) }).lanes();
+        if found.any() {
+            return unsafe { at.add(found.first()) };
+        }
+        at = unsafe { at.add(LANES) };
     }
 }
 #[inline]
-pub unsafe fn to_newline(mut at: *const u8) -> *const u8 {
-    unsafe {
-        loop {
-            let v = _mm_loadu_si128(at.cast());
-            let m = _mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(b'\n' as i8)), _mm_cmpeq_epi8(v, _mm_setzero_si128()))) as u32;
-            if m != 0 {
-                return at.add(m.trailing_zeros() as usize);
-            }
-            at = at.add(16);
-        }
-    }
+pub unsafe fn to_newline(at: *const u8) -> *const u8 {
+    unsafe { skip_until(at, |v| v.equal(b'\n').or(v.equal(0))) }
 }
 #[inline]
 pub unsafe fn plain_run(start: *const u8) -> usize {
-    unsafe {
-        let mut at = start;
-        loop {
-            let v = _mm_loadu_si128(at.cast());
-            let brace = _mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(b'{' as i8)), _mm_cmpeq_epi8(v, _mm_set1_epi8(b'}' as i8)));
-            let a = _mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(b'"' as i8)), _mm_cmpeq_epi8(v, _mm_set1_epi8(b'\\' as i8)));
-            let b = _mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(b'\n' as i8)), _mm_cmpeq_epi8(v, _mm_setzero_si128()));
-            let m = _mm_movemask_epi8(_mm_or_si128(_mm_or_si128(a, b), brace)) as u32;
-            if m != 0 {
-                return at.add(m.trailing_zeros() as usize).offset_from(start) as usize;
-            }
-            at = at.add(16);
-        }
-    }
+    let special = |v: Bytes| {
+        let brace = v.equal(b'{').or(v.equal(b'}'));
+        let quoting = v.equal(b'"').or(v.equal(b'\\'));
+        quoting.or(v.equal(b'\n').or(v.equal(0))).or(brace)
+    };
+    unsafe { skip_until(start, special).offset_from(start) as usize }
 }

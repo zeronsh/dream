@@ -20,7 +20,6 @@ mod interpret;
 pub mod ir_command;
 mod library;
 pub mod lsp;
-pub mod memory;
 pub mod modules;
 mod outline;
 mod process;

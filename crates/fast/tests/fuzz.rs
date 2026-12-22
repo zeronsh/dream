@@ -1,3 +1,5 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
 mod common;
 use common::{BACKEND, BACKENDS, validate};
 use dream_interp::diff::{Campaign, check_natives, guarded};

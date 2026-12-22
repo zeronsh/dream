@@ -1,5 +1,5 @@
 use dream_base::{SourceMap, Span};
-use std::arch::x86_64::{_mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_set1_epi8};
+use dream_base::wide::{Bytes, LANES};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,15 +24,12 @@ impl Lines {
     fn new(text: &[u8]) -> Lines {
         let mut starts = Vec::with_capacity(text.len() / 24 + 1);
         starts.push(0);
-        let (chunks, rest) = text.as_chunks::<16>();
+        let (chunks, rest) = text.as_chunks::<LANES>();
         for (k, chunk) in chunks.iter().enumerate() {
-            let mut mask = unsafe {
-                let chunk = _mm_loadu_si128(chunk.as_ptr().cast());
-                _mm_movemask_epi8(_mm_cmpeq_epi8(chunk, _mm_set1_epi8(b'\n' as i8)))
-            };
-            while mask != 0 {
-                starts.push(k as u32 * 16 + mask.trailing_zeros() + 1);
-                mask &= mask - 1;
+            let mut newlines = unsafe { Bytes::load(chunk.as_ptr()) }.equal(b'\n').lanes();
+            while newlines.any() {
+                starts.push((k * LANES + newlines.first()) as u32 + 1);
+                newlines = newlines.without_first();
             }
         }
         let read = text.len() - rest.len();

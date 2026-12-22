@@ -65,7 +65,6 @@ features! {
 
 const YMM_STATE: u32 = 0b110;
 const ZMM_STATE: u32 = 0b1110_0110;
-const OSXSAVE: u32 = 27;
 
 impl Features {
     pub const NONE: Features = Features(0);
@@ -107,23 +106,7 @@ impl Features {
     }
 
     pub fn of_this_machine() -> Features {
-        use std::arch::x86_64::{__cpuid as id, __cpuid_count as sub};
-        let (highest, highest_amd) = (id(0).eax, id(0x8000_0000).eax);
-        let basic = id(1).ecx;
-        let mut words = [0u32; LEAVES];
-        words[Leaf::Basic as usize] = basic;
-        if highest >= 7 {
-            let l = sub(7, 0);
-            words[1..4].copy_from_slice(&[l.ebx, l.ecx, l.edx]);
-            if l.eax >= 1 {
-                words[Leaf::Extended1 as usize] = sub(7, 1).eax;
-            }
-        }
-        if highest_amd >= 0x8000_0001 {
-            words[Leaf::Amd as usize] = id(0x8000_0001).ecx;
-        }
-        let state = if basic >> OSXSAVE & 1 != 0 { saved_state() } else { 0 };
-        Features::from_words(words, state)
+        crate::detect::features()
     }
     pub fn from_words(words: [u32; LEAVES], saved: u32) -> Features {
         let (ymm, zmm) = (saved & YMM_STATE == YMM_STATE, saved & ZMM_STATE == ZMM_STATE);
@@ -144,10 +127,4 @@ impl std::fmt::Debug for Features {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.iter().map(Feature::name).collect::<Vec<_>>().join(", "))
     }
-}
-
-fn saved_state() -> u32 {
-    let low: u32;
-    unsafe { std::arch::asm!("xgetbv", in("ecx") 0, out("eax") low, out("edx") _, options(nomem, nostack, preserves_flags)) };
-    low
 }
