@@ -1,0 +1,29 @@
+service Left {
+    fn name() -> usize
+}
+
+struct Both { a: usize }
+
+impl Left for Both {
+    fn name(self) -> usize { self.a }
+}
+
+fn nested()
+    needs Left, Io, Out
+    needs Io, Left, Out
+{
+    let left = || Left.name()
+    Io.scope(|mut outer| {
+        outer.spawn(|| {
+            let again = || left() * 10 + Left.name()
+            Out.println("{again()}")
+        })
+    })
+}
+
+fn main()
+    needs Io, Out
+{
+    provide Left = Both { a: 4 }
+    nested()
+}

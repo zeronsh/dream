@@ -136,7 +136,14 @@ impl Cx<'_> {
         Ty::adt(d, args)
     }
     pub fn lower_needs(&self, a: &Ast, env: TyEnv, l: dream_base::List<ast::TyId>, s: &mut Sink) -> Vec<Ty> {
-        a.ty_lists[l].iter().map(|t| self.lower_service(a, env, *t, s)).filter(|t| *t != Ty::ERROR).collect()
+        let mut needs = vec![];
+        for t in &a.ty_lists[l] {
+            let service = self.lower_service(a, env, *t, s);
+            if service != Ty::ERROR && !needs.contains(&service) {
+                needs.push(service);
+            }
+        }
+        needs
     }
     pub fn lower_service(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink) -> Ty {
         let span = a.tys[t].span;
