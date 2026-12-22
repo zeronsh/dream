@@ -425,20 +425,7 @@ fn hypothesis<'p>(o: &mut Ops<'p>, def: DefId, params: &[(T, Ty)], i: usize) -> 
         }
     };
     let z = o.ar.int(0);
-    let mut given = vec![o.ar.le(z, n), o.ar.lt(n, m)];
-    for (q, _) in quant.iter().zip(params) {
-        let (lo, hi) = o.ar.range(*q);
-        if o.ar.sort(*q) == Sort::Int {
-            if lo > crate::term::NEG_INF {
-                let l = o.ar.int(lo);
-                given.push(o.ar.le(l, *q));
-            }
-            if hi < crate::term::INF {
-                let h = o.ar.int(hi);
-                given.push(o.ar.le(*q, h));
-            }
-        }
-    }
+    let given = [o.ar.le(z, n), o.ar.lt(n, m)];
     o.bound = quant.clone();
     let p = statement(o, def, &[], &quant);
     o.bound.clear();

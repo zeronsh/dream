@@ -1001,7 +1001,18 @@ impl Arena {
             return self.sym(K::BOOL, dream_base::sym::EMPTY);
         }
         let map: Vec<(T, T)> = vars.iter().enumerate().map(|(i, v)| (*v, self.bvar(base + i as u32, self.node(*v).k))).collect();
-        let b = self.replace(body, &map);
+        let mut parts = vec![self.replace(body, &map)];
+        for (v, bound) in map {
+            let (lo, hi) = if self.sort(v) == Sort::Int { self.range(v) } else { (NEG_INF, INF) };
+            for (limit, end) in [(lo, NEG_INF), (hi, INF)] {
+                if limit != end {
+                    let limit = self.int(limit);
+                    let inside = if end == INF { self.le(bound, limit) } else { self.le(limit, bound) };
+                    parts.push(self.not(inside));
+                }
+            }
+        }
+        let b = if parts.len() == 1 { parts[0] } else { self.or(&parts) };
         self.intern(Op::Forall, K::BOOL, base as u64 | (vars.len() as u64) << 8, &[b], NEG_INF, INF)
     }
     pub fn forall_shape(&self, t: T) -> (u32, u32) {

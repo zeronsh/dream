@@ -1,0 +1,20 @@
+ghost fn power(b: u64, n: u32) -> u64 {
+    if n == 0 { 1 } else { b * power(b, n - 1) }
+}
+
+law power_multiplies {
+    any b: u64, m: u32, n: u32
+    m <= 1000 && n <= 1000 implies power(b, m) * power(b, n) == power(b, m + n)
+}
+
+law nothing_comes_before_zero {
+    any b: u64, m: u32, n: u32
+    m <= 0 && n <= 0 implies power(b, m) + power(b, n) == 1
+}
+
+law power_does_not_add {
+    any b: u64, m: u32, n: u32
+    m <= 1000 && n <= 1000 implies power(b, m) - power(b, n) == power(b, m + n)
+}
+
+fn main() {}
