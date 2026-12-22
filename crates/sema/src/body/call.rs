@@ -469,15 +469,16 @@ impl<'a> Fcx<'a> {
             let ty = self.normalize(ty);
             self.require(ty, t, name_span);
         }
-        for s in &sig.needs {
-            let s = s.subst(&inst);
-            self.use_service(s, name_span, Some(def));
-        }
         if self.spec && sig.flavor == FnFlavor::Comptime {
             self.diags.push(Diag::error("E0305", name_span, "compile-time functions cannot be used in contracts"));
         }
         if !self.spec && self.runs_too_late(def, name_span) {
             return self.error(span);
+        }
+        let misplaced = self.spec && sig.flavor == FnFlavor::Comptime;
+        for s in sig.needs.iter().filter(|_| !misplaced) {
+            let s = s.subst(&inst);
+            self.use_service(s, name_span, Some(def));
         }
         if !self.spec && sig.flavor == FnFlavor::Ghost {
             self.diags.push(Diag::error("E0305", name_span, format!("`{}` is a ghost function: it can only be used in contracts, `assert` and `law`", self.cx.name(def))));

@@ -959,6 +959,7 @@ impl<'a> Fcx<'a> {
         }
     }
     fn interp(&mut self, parts: List<ast::InterpPart>, scratch: bool, want: Ty, span: Span) -> ExprId {
+        let scratch = scratch && self.early.is_none();
         let mut out = vec![];
         for p in &self.ast.interp[parts] {
             out.push(match *p {

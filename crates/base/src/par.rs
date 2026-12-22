@@ -34,10 +34,9 @@ impl Job {
 }
 
 struct PoolState {
-    job: Mutex<(u64, Option<Arc<Job>>)>,
+    jobs: Mutex<Vec<Arc<Job>>>,
     wake: Condvar,
     done: Condvar,
-    busy: Mutex<()>,
 }
 static POOL: OnceLock<&'static PoolState> = OnceLock::new();
 static THREADS: AtomicUsize = AtomicUsize::new(0);
@@ -60,33 +59,25 @@ pub fn threads() -> usize {
 fn pool() -> &'static PoolState {
     POOL.get_or_init(|| {
         let p: &'static PoolState = Box::leak(Box::new(PoolState {
-            job: Mutex::new((0, None)),
+            jobs: Mutex::new(vec![]),
             wake: Condvar::new(),
             done: Condvar::new(),
-            busy: Mutex::new(()),
         }));
         for _ in 1..threads() {
             std::thread::Builder::new()
                 .stack_size(64 << 20)
                 .spawn(move || {
                     IN_POOL.set(true);
-                    let mut seen = 0;
+                    let mut jobs = p.jobs.lock().unwrap();
                     loop {
-                        let job = {
-                            let mut g = p.job.lock().unwrap();
-                            loop {
-                                if g.0 != seen {
-                                    seen = g.0;
-                                    if let Some(j) = g.1.clone() {
-                                        j.active.fetch_add(1, Ordering::Relaxed);
-                                        break j;
-                                    }
-                                }
-                                g = p.wake.wait(g).unwrap();
-                            }
+                        let Some(job) = jobs.iter().find(|j| j.next.load(Ordering::Relaxed) < j.n).cloned() else {
+                            jobs = p.wake.wait(jobs).unwrap();
+                            continue;
                         };
+                        job.active.fetch_add(1, Ordering::Relaxed);
+                        drop(jobs);
                         job.run();
-                        let _g = p.job.lock().unwrap();
+                        jobs = p.jobs.lock().unwrap();
                         job.active.fetch_sub(1, Ordering::Release);
                         p.done.notify_all();
                     }
@@ -103,7 +94,6 @@ pub fn par_for(n: usize, grain: usize, f: impl Fn(usize) + Sync) {
         return (0..n).for_each(f);
     }
     let p = pool();
-    let Ok(_busy) = p.busy.try_lock() else { return (0..n).for_each(f) };
     let fr: &(dyn Fn(usize) + Sync) = &f;
     let job = Arc::new(Job {
         f: unsafe { std::mem::transmute::<*const (dyn Fn(usize) + Sync + '_), *const (dyn Fn(usize) + Sync)>(fr) },
@@ -113,21 +103,17 @@ pub fn par_for(n: usize, grain: usize, f: impl Fn(usize) + Sync) {
         active: AtomicUsize::new(0),
         panicked: AtomicBool::new(false),
     });
-    {
-        let mut g = p.job.lock().unwrap();
-        g.0 += 1;
-        g.1 = Some(job.clone());
-    }
+    p.jobs.lock().unwrap().push(job.clone());
     p.wake.notify_all();
     IN_POOL.set(true);
     job.run();
     IN_POOL.set(false);
-    let mut g = p.job.lock().unwrap();
-    g.1 = None;
+    let mut jobs = p.jobs.lock().unwrap();
+    jobs.retain(|j| !Arc::ptr_eq(j, &job));
     while job.active.load(Ordering::Acquire) != 0 {
-        g = p.done.wait(g).unwrap();
+        jobs = p.done.wait(jobs).unwrap();
     }
-    drop(g);
+    drop(jobs);
     if job.panicked.load(Ordering::Relaxed) {
         panic!("a parallel job panicked");
     }
@@ -154,5 +140,35 @@ mod tests {
             let v = super::par_map(1000, 7, |i| i * 2);
             assert!(v.iter().enumerate().all(|(i, x)| *x == i * 2));
         }
+    }
+
+    #[test]
+    fn callers_on_several_threads_share_the_workers() {
+        std::thread::scope(|s| {
+            for caller in 0..6 {
+                s.spawn(move || {
+                    for round in 0..300 {
+                        let v = super::par_map(97, 1 + round % 5, |i| i * caller);
+                        assert!(v.iter().enumerate().all(|(i, x)| *x == i * caller));
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_panic_reaches_only_its_own_caller() {
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for _ in 0..50 {
+                    assert!(std::panic::catch_unwind(|| super::par_for(64, 1, |i| assert_ne!(i, 40))).is_err());
+                }
+            });
+            s.spawn(|| {
+                for _ in 0..200 {
+                    super::par_for(64, 1, |i| assert_ne!(i, 64));
+                }
+            });
+        });
     }
 }

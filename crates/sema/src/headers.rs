@@ -414,7 +414,11 @@ impl Cx<'_> {
         let env = TyEnv { scope: src.scope, generics: &g, self_ty };
         let sink = &mut Sink { diags, infer: None };
         let mut ret = if f.ret.is_some() { self.lower_top_ty(a, env, f.ret, sink) } else { Ty::UNIT };
-        let needs = self.lower_needs(a, env, f.needs, sink);
+        let mut needs = self.lower_needs(a, env, f.needs, sink);
+        let alloc = Ty::new(TyKind::Service(self.lang.alloc, &[]));
+        if f.flavor == ast::FnFlavor::Comptime && self.lang.alloc.is_some() && !needs.contains(&alloc) {
+            needs.push(alloc);
+        }
         let fails = self.lower_fails(a, env, f.fails, sink);
         let mut opaque = None;
         let mut generator = None;

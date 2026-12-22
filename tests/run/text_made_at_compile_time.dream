@@ -1,0 +1,20 @@
+struct Note { text: str }
+
+comptime fn note(text: str) -> Note { Note { text } }
+
+comptime fn named(n: usize) -> Note { note("number {n}") }
+
+comptime fn squares(n: u32) -> Vec<u32> {
+    var all: Vec<u32> = []
+    for i in 0..n { all.push(i * i) }
+    all
+}
+
+const NOTE: Note = comptime named(7)
+const TWO: [Note; 2] = comptime [named(1), named(22)]
+const SQUARES: Vec<u32> = comptime squares(5)
+
+fn main() needs Out {
+    Out.println("{NOTE.text} {TWO[0].text} {TWO[1].text}")
+    Out.println("{SQUARES:?}")
+}
