@@ -343,6 +343,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return Self::unit();
             }
 
+            I::Syscall if self.cx.opts.target.os == Os::MacOs => {
+                const NO_SUCH_CALL_ON_MACOS: i64 = -78;
+                self.b.iconst(ty, NO_SUCH_CALL_ON_MACOS)
+            }
             I::Syscall => {
                 let list = self.b.f.vals.extend(v.iter().copied());
                 self.b.ins(Inst::Syscall(list))

@@ -323,6 +323,11 @@ fn section_names(program: &[u8]) -> String {
     (0..count).map(|k| name(k) + "\n").collect()
 }
 
+fn listed(asm: &str) -> String {
+    let lines = asm.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase());
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 fn emits(path: &Path) -> Verdict {
     let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap();
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
@@ -344,7 +349,12 @@ fn emits(path: &Path) -> Verdict {
         }
         let (_, listing, sections) = built.as_ref().unwrap();
         let warm;
+        let plain;
         let text = match kind {
+            "asm" => {
+                plain = listed(function_of(listing, kind, name).unwrap_or(""));
+                plain.as_str()
+            }
             "sections" => sections.as_str(),
             "loops" => {
                 warm = warm_loops(function_of(listing, "ir", name).unwrap_or(""));
@@ -378,6 +388,17 @@ fn emits(path: &Path) -> Verdict {
 #[test]
 fn emitted_code() {
     summarize("checks of emitted code", &cases("tests/emit", "dream", true), emits);
+}
+
+#[test]
+fn programs_for_macos_have_no_system_calls_by_number() {
+    let source = scratch().join("walks.dream");
+    std::fs::write(&source, "use std.walk.Walk\n\nfn main() needs Fs, Out {\n    var states = [0usize; 2]\n    Walk { roots: [\".\"] }.run(mut states, |mut n, f| {}) |mut n, entry| {\n        n += 1\n        Continue\n    }\n    Out.println(\"{states[0]}\")\n}\n").unwrap();
+    for (target, calls) in [("aarch64-linux", true), ("aarch64-macos", false)] {
+        let ran = compiler(&["build", source.to_str().unwrap(), "--debug", &format!("--target={target}"), "--no-cache", "--emit=ir", "-o", scratch().join("walks").to_str().unwrap()]);
+        assert_eq!(ran.exit, 0, "{}", ran.stderr);
+        assert_eq!(ran.stdout.contains("= syscall("), calls, "{target}");
+    }
 }
 
 #[test]
