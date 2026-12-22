@@ -1239,7 +1239,7 @@ impl<'a> Planner<'a, '_> {
         const SHORT: [u64; 3] = [16, 32, 64];
         let l = self.l;
         let mut within = |k: &u64| {
-            let most = Poly::konst((k * t.den) as i64);
+            let Some(most) = k.checked_mul(t.den).map(|most| Poly::konst(most as i64)) else { return true };
             self.s.prove(l, Cc::Ule, &t.num, &most) || self.s.prove(l, Cc::Ult, &t.num, &most.plus(1))
         };
         t.known.or_else(|| SHORT.into_iter().find(|k| within(k))).unwrap_or(u64::MAX)

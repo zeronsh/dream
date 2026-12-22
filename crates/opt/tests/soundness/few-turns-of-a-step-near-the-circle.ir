@@ -1,0 +1,20 @@
+func @walk(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 1
+  v2 = iconst.i64 576460752303423487
+  v3 = iconst.i64 0
+  jump b1(v0)
+b1(v4: i64):
+  v5 = add v4, v2
+  v6 = cmp.sle v5, v3
+  v7 = ck.uadd v4, v1
+  br v6, b1(v5), b2
+b2:
+  ret v4
+}
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  ret v1
+}

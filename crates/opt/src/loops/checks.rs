@@ -150,7 +150,7 @@ fn growing_sum(s: &mut Scev, l: LoopId, x: &Poly, y: &Poly, trip: Option<&Trip>)
         return None;
     }
     let ((a, d), (b, e)) = (x.split_iter(l)?, y.split_iter(l)?);
-    if d.as_const()? + e.as_const()? != 1 || d.as_const()? < 0 || e.as_const()? < 0 || !s.n.invariant(l, &a) || !s.n.invariant(l, &b) {
+    if !matches!((d.as_const()?, e.as_const()?), (0, 1) | (1, 0)) || !s.n.invariant(l, &a) || !s.n.invariant(l, &b) {
         return None;
     }
     let start = a.add(&b)?;
