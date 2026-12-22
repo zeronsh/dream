@@ -209,6 +209,8 @@ fn habits_of_other_languages_are_errors_and_what_the_guide_shows_instead_is_righ
 }
 
 const GUESSES: &[(&str, &str)] = &[
+    ("Out.println(\"{b'x'.is_letter()}\")", "Out.println(\"{b'x'.is_alpha()}\")"),
+    ("Out.println(\"{'x'.is_letter()}\")", "Out.println(\"{'x'.is_ascii_alpha()}\")"),
     ("println!(\"{} {:>5}\", x, xs.len)", "Out.println(\"{x} {xs.len:>5}\")"),
     ("let t = format!(\"{}-{:.2}\", x, f)", "let t = \"{x}-{f:.2}\""),
     ("let v = read(text).unwrap()", "let v = read(text)?"),
