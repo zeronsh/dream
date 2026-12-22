@@ -16,6 +16,8 @@ INPUTS = {
     "log": "10.0.0.1 GET /a 200 512\n10.0.0.2 POST /b 404 0\n10.0.0.1 GET /c 500 77\n10.0.0.3 GET /a 200 1024\n10.0.0.2 GET /a 301 3\n",
 }
 
+BESIDE = {"second": "a b:c\n", "third": "a longer line: with more\n\nx\na 1\n"}
+
 PER_RECORD = [
     "{ print }",
     "{ print $1 }",
@@ -380,6 +382,10 @@ FLAGS = [
     [["-v", "1x=3", "BEGIN { print 1 }"], "empty"],
     [["-f"], "empty"],
     [["-z", "1"], "empty"],
+    [["{ print FNR, NR, NF, $1, $NF, $0 }", "@input", "second", "@input", "third", "second"], "semi"],
+    [["{ print FNR, NR, NF, $1, $NF, $0 }", "second", "@input", "third"], "log"],
+    [["-F:", "{ print FNR, NR, NF, $2, $NF }", "third", "second", "@input"], "colons"],
+    [["NR == FNR { n[$1] = $2; next } $1 in n { print $1, n[$1] }", "second", "third"], "table"],
     [["{ print x, $1 }", "x=1", "@input", "x=2", "@input"], "table"],
     [["{ print FILENAME == ARGV[1], FNR, NR }", "@input", "@input"], "semi"],
     [["END { print x }", "@input", "x=9"], "semi"],

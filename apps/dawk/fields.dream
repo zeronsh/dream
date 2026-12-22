@@ -78,12 +78,14 @@ impl Fields {
         var i = from / 64
         if i >= marks.words.len { return }
         var bits = marks.words[i] & from_here(from)
+        var start = i * 64
         while self.count < wanted {
-            while bits == 0 && (i + 1) * 64 < end && i + 1 < marks.words.len {
+            while bits == 0 && start + 64 < end && i + 1 < marks.words.len {
                 i += 1
+                start += 64
                 bits = marks.words[i]
             }
-            let at = if bits == 0 { end } else { i * 64 + bits.trailing_zeros() as usize }
+            let at = if bits == 0 { end } else { start + bits.trailing_zeros() as usize }
             if at >= end {
                 self.add(from, end)
                 self.complete = true
@@ -108,12 +110,14 @@ impl Fields {
         var i = (from + 1) / 64
         if i >= marks.words.len { return }
         var bits = marks.words[i] & from_here(from + 1)
+        var start = i * 64
         while self.count < wanted {
-            while bits == 0 && (i + 1) * 64 < end && i + 1 < marks.words.len {
+            while bits == 0 && start + 64 < end && i + 1 < marks.words.len {
                 i += 1
+                start += 64
                 bits = marks.words[i]
             }
-            let at = if bits == 0 { end } else { i * 64 + bits.trailing_zeros() as usize }
+            let at = if bits == 0 { end } else { start + bits.trailing_zeros() as usize }
             if at >= end {
                 if inside { self.add(from, end) }
                 self.complete = true
@@ -204,7 +208,7 @@ impl Fields {
             Blanks => self.split_blanks(page, wanted)
             Byte(b) => self.split_byte(page, b, how.lines, wanted)
             Each => self.split_each(page, how.utf8, wanted)
-            Pattern(which) => self.split_pattern(page, which, how.lines, mut patterns)
+            Pattern(which) => self.split_pattern(page, which, mut patterns)
             Csv => self.split_quoted(page, wanted)
         }
     }
@@ -293,7 +297,7 @@ impl Fields {
             self.scan += size
         }
     }
-    fn split_pattern(mut self, page: [u8], which: u32, lines: bool, mut patterns: Patterns)
+    fn split_pattern(mut self, page: [u8], which: u32, mut patterns: Patterns)
         needs Alloc
     {
         let start = self.scan
@@ -301,28 +305,16 @@ impl Fields {
         self.complete = true
         if text.len == 0 { return }
         var from = 0usize
-        var line = if lines { text.find(b'\n').or(text.len) } else { text.len }
         var search = 0usize
-        loop {
-            var found = patterns.find(which, text, search)
-            while found is Some((a, b)) && a == b {
-                if b >= text.len {
-                    found = None
-                    break
-                }
+        while patterns.find(which, text, search) is Some((a, b)) {
+            if a == b {
+                if b >= text.len { break }
                 search = b + 1
-                found = patterns.find(which, text, search)
+                continue
             }
-            if lines && line < text.len && (found is None || found is Some((a, _)) && line < a) {
-                found = Some((line, line + 1))
-            }
-            let (a, b) = found else { break }
             self.add(start + from, start + a)
             from = b
             search = b
-            if lines && line < b {
-                line = if text[b..].find(b'\n') is Some(n) { b + n } else { text.len }
-            }
         }
         self.add(start + from, start + text.len)
     }

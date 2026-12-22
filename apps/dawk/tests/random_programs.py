@@ -139,10 +139,13 @@ class Maker:
         return "\n".join(lines) + r.choice(["\n", "\n", "\n", "", "\n\n"])
 
 
-def run(tool, program, place):
+WAYS = [[], [], [], ["-F:"], ["-F[ :]+"], ["-F,"], ["-vRS="], ["-vRS=:"], ["-vRS=[\n ]"], ["-F:", "-vRS="], ["-vFS=a"], ["-F\\t"]]
+
+
+def run(tool, program, place, words=[], files=["/i"]):
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
     try:
-        r = subprocess.run(tool + ["-f", place + "/p", place + "/i"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        r = subprocess.run(tool + words + ["-f", place + "/p"] + [place + f for f in files], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
     except subprocess.TimeoutExpired:
         return ("timeout", b"")
     return (r.returncode, r.stdout[:200000])
@@ -177,18 +180,22 @@ def one(job):
     program, data = m.program(), m.data()
     with tempfile.TemporaryDirectory(dir="/dev/shm") as place:
         put(place, program, data)
-        got = run([ours], program, place)
-        first = run(["gawk"], program, place)
+        with open(place + "/j", "w") as out:
+            out.write("\n".join(reversed(data.split("\n"))))
+        r = random.Random(seed + 1)
+        words, files = r.choice(WAYS), r.choice([["/i"], ["/i", "/j"], ["/j", "/i", "/i"]])
+        got = run([ours], program, place, words, files)
+        first = run(["gawk"], program, place, words, files)
         if got == first:
             return seed, "same", None
-        others = {"posix": run(["gawk", "--posix"], program, place), "mawk": run(["mawk"], program, place)}
+        others = {"posix": run(["gawk", "--posix"], program, place, words, files), "mawk": run(["mawk"], program, place, words, files)}
         if got in others.values():
             return seed, "one original", None
         if first not in others.values():
             return seed, "originals disagree", None
         if got[0] == 2 and first[0] == 2:
             return seed, "both refuse", None
-    return seed, "DIFFERENT", (program, data, got, first)
+    return seed, "DIFFERENT", (" ".join(words + files) + "\n" + program, data, got, first)
 
 
 def main():

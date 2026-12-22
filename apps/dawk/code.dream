@@ -35,6 +35,8 @@ pub enum Op {
     IfLess { a: u16, b: u16, by: i16 }
     IfAtMost { a: u16, b: u16, by: i16 }
     UnlessMatch { a: u16, b: u16, by: i16 }
+    UnlessInFields { a: u16, by: i16 }
+    IfInFields { a: u16, by: i16 }
     Matches { to: u16, a: u16, b: u16 }
     Concat { to: u16, count: u16 }
     AppendTo { to: u16, count: u16 }
@@ -43,6 +45,7 @@ pub enum Op {
     Element { to: u16, table: u16, key: u16 }
     Store { table: u16, key: u16, value: u16 }
     AddTo { table: u16, key: u16, value: u16 }
+    AddToField { table: u16, a: u16, value: u16 }
     Contains { to: u16, table: u16, key: u16 }
     Delete { table: u16, key: u16 }
     DeleteAll { table: u16 }

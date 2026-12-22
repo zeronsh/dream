@@ -7,16 +7,31 @@ pub fn is_blank(b: u8) -> bool { b == b' ' || b == b'\t' || b == b'\n' }
 @inline
 fn is_space(b: u8) -> bool { b == b' ' || b -% 9 < 5 }
 
+const TENS: [f64; 16] = [
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15
+]
+
 @inline
-fn short_whole(text: [u8]) -> Option<f64> {
-    if text.len == 0 || text.len > 15 { return None }
+fn short_decimal(text: [u8]) -> Option<f64> {
+    if text.len == 0 || text.len > 16 { return None }
+    let negative = text[0] == b'-'
+    let start = negative as usize
     var x = 0u64
-    for b in text {
-        let d = b -% b'0'
-        if d > 9 { return None }
+    var point = text.len
+    for i in start..text.len {
+        let d = text[i] -% b'0'
+        if d > 9 {
+            if text[i] != b'.' || point < text.len { return None }
+            point = i
+            continue
+        }
         x = x *% 10 +% d as u64
     }
-    Some(x as f64)
+    let after = if point < text.len { text.len - point - 1 } else { 0 }
+    let digits = text.len - start - (point < text.len) as usize
+    if digits == 0 || digits > 15 { return None }
+    let size = x as f64 / TENS[after & 15]
+    Some(if negative { -size } else { size })
 }
 
 fn special(text: [u8]) -> Option<f64> {
@@ -35,7 +50,7 @@ fn special(text: [u8]) -> Option<f64> {
 
 @inline
 pub fn to_number(text: [u8]) -> f64 {
-    if short_whole(text) is Some(x) { return x }
+    if short_decimal(text) is Some(x) { return x }
     to_number_slowly(text)
 }
 
@@ -53,7 +68,7 @@ fn to_number_slowly(text: [u8]) -> f64 {
 
 @inline
 pub fn looks_numeric(text: [u8]) -> Option<f64> {
-    if short_whole(text) is Some(x) { return Some(x) }
+    if short_decimal(text) is Some(x) { return Some(x) }
     looks_numeric_slowly(text)
 }
 

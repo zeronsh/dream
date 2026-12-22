@@ -34,6 +34,7 @@ struct Compiler {
     loops: Vec<Loop>
     walks: u32
     fused: bool
+    landed: usize
 }
 
 enum Place {
@@ -71,6 +72,7 @@ fn compile_with(tree: Tree, fused: bool) -> Program
         line: 0
         next: 0
         most: 0
+        landed: 0
         loops: []
         walks: 0
         fused
@@ -159,9 +161,30 @@ impl Compiler {
     fn emit(mut self, op: Op) -> usize
         needs Alloc
     {
+        let op = self.joined(op)
         self.code.push(op)
         self.lines.push(self.line)
         self.code.len - 1
+    }
+    fn joined(mut self, op: Op) -> Op {
+        if self.code.len == 0 || self.landed == self.code.len { return op }
+        let both = match (self.code[self.code.len - 1], op) {
+            (FieldAt { to, a }, AddTo { table, key, value }) if to == key &&
+                value != to &&
+                to >= LOCAL => Op.AddToField { table, a, value }
+            (FieldCount { to }, UnlessAtMost { a, b, by }) if to == b && a != b && to >= LOCAL => Op.UnlessInFields {
+                a,
+                by
+            }
+            (FieldCount { to }, IfAtMost { a, b, by }) if to == b && a != b && to >= LOCAL => Op.IfInFields {
+                a,
+                by
+            }
+            _ => return op
+        }
+        self.code.pop()
+        self.lines.pop()
+        both
     }
     fn here(self) -> usize { self.code.len }
     fn temp(mut self) -> u16
@@ -227,6 +250,7 @@ impl Compiler {
     fn land_at(mut self, at: usize, here: usize)
         fails SyntaxError
     {
+        self.landed = here
         let to = here as u32
         let distance = here as i64 - at as i64 - 1
         let by = distance as i16
@@ -244,6 +268,8 @@ impl Compiler {
             UnlessSame { a, b, .. } if near => UnlessSame { a, b, by }
             UnlessDifferent { a, b, .. } if near => UnlessDifferent { a, b, by }
             UnlessMatch { a, b, .. } if near => UnlessMatch { a, b, by }
+            UnlessInFields { a, .. } if near => UnlessInFields { a, by }
+            IfInFields { a, .. } if near => IfInFields { a, by }
             _ => fail SyntaxError { line: self.line, problem: TooLarge, from: TOO_FAR, to: 0 }
         }
     }

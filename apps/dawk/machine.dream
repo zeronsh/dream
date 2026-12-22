@@ -521,7 +521,11 @@ impl Machine {
             }
         }
         let (x, y) = (self.cells[a], self.cells[b])
-        if self.numeric(x) is Some(i) && self.numeric(y) is Some(j) {
+        if !(x is Text(_)) &&
+            !(y is Text(_)) &&
+            self.numeric(x) is Some(i) &&
+            self.numeric(y) is Some(j)
+        {
             return if i < j { Less } else if i == j { Equal } else { Greater }
         }
         let page = page_of(self.owned, self.own, self.main.buffer)
@@ -612,6 +616,34 @@ impl Machine {
         }
         self.field_slowly(n)
     }
+    @inline
+    fn field_at(mut self, a: usize) -> Cell
+        needs Alloc
+        fails Trouble
+    {
+        let index = self.number(self.cells[a])
+        if !(index > -1.0 && index < MOST_FIELDS) { fail BadField }
+        self.field(index as i64 as usize)
+    }
+    @inline
+    fn in_fields(mut self, a: usize) -> bool
+        needs Alloc
+    {
+        let count = if self.fields.complete { self.fields.count } else { self.count_fields() }
+        if self.cells[a] is Number(x) { return x <= count as i64 as f64 }
+        self.compare_count(a, count)
+    }
+    @noinline
+    fn compare_count(mut self, a: usize, count: usize) -> bool
+        needs Alloc
+    {
+        if self.numeric(self.cells[a]) is Some(x) { return x <= count as f64 }
+        let page = page_of(self.owned, self.own, self.main.buffer)
+        let left = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
+        self.second.clear()
+        self.number_style.put(mut self.second, count as f64)
+        !(left.cmp(self.second.as_slice()) is Greater)
+    }
     @noinline
     fn field_slowly(mut self, n: usize) -> Cell
         needs Alloc
@@ -632,7 +664,7 @@ impl Machine {
                     return Part { from: inside.from, to: inside.to }
                 }
             }
-            self.split_to(n + self.fields.count)
+            self.split_to(if self.fields.count == 0 { n } else { n + self.fields.count * 2 + 4 })
         }
         if n > self.fields.count { return Text(EMPTY) }
         if self.stale && self.changed[n - 1] is Absent {
@@ -1486,6 +1518,8 @@ impl Machine {
         self.main.done = false
         self.main.at = 0
         self.main.filled = 0
+        self.main.ends.reset()
+        self.main.fields.reset()
         self.file_records = 0.0
         if self.file_name != usize.MAX {
             let made = self.texts.make(name)
@@ -2036,8 +2070,27 @@ impl Machine {
     {
         let id = self.table_at(table)?
         let k = self.cells[key]
+        self.add_at(id, k, value)
+    }
+    @noinline
+    fn add_to_field(mut self, table: usize, a: usize, value: usize)
+        needs Alloc
+        fails Trouble
+    {
+        let id = self.table_at(table)?
+        let k = self.field_at(a)?
+        self.add_at(id, k, value)
+    }
+    @inline
+    fn add_at(mut self, id: usize, k: Cell, value: usize)
+        needs Alloc
+    {
         let place = self.locate(id, k)
         let old = self.tables[id].at(place)
+        if (old, self.cells[value]) is (Number(x), Number(y)) {
+            self.tables[id].put(place, Number(x + y))
+            return
+        }
         let sum = self.number(old) + self.number(self.cells[value])
         self.texts.drop_cell(old)
         self.tables[id].put(place, Number(sum))
@@ -2148,9 +2201,7 @@ impl Machine {
                     self.put(at(to, base), c)
                 }
                 FieldAt { to, a } => {
-                    let index = self.number(self.cells[at(a, base)])
-                    if !(index > -1.0 && index < MOST_FIELDS) { fail BadField }
-                    let c = self.field(index as usize)
+                    let c = self.field_at(at(a, base))?
                     self.put(at(to, base), c)
                 }
                 Whole { to } => {
@@ -2159,7 +2210,7 @@ impl Machine {
                 }
                 FieldCount { to } => {
                     let count = self.count_fields()
-                    self.put_new(at(to, base), count as f64)
+                    self.put_new(at(to, base), count as i64 as f64)
                 }
                 Op.Records { to, of_file } => self.put_new(
                     at(to, base),
@@ -2226,6 +2277,8 @@ impl Machine {
                 UnlessDifferent { a, b, by } => if self.same(at(a, base), at(b, base)) {
                     pc = step(pc, by)
                 }
+                UnlessInFields { a, by } => if !self.in_fields(at(a, base)) { pc = step(pc, by) }
+                IfInFields { a, by } => if self.in_fields(at(a, base)) { pc = step(pc, by) }
                 UnlessMatch { a, b, by } => if !self.matches(at(a, base), at(b, base))? {
                     pc = step(pc, by)
                 }
@@ -2239,6 +2292,8 @@ impl Machine {
                     self.store_at(at(table, base), at(key, base), at(value, base))?
                 AddTo { table, key, value } =>
                     self.add_to(at(table, base), at(key, base), at(value, base))?
+                AddToField { table, a, value } =>
+                    self.add_to_field(at(table, base), at(a, base), at(value, base))?
                 Contains { to, table, key } =>
                     self.contains(at(to, base), at(table, base), at(key, base))?
                 Step { to, end } => if self.step_to(at(to, base)) { pc = end as usize }
@@ -2310,7 +2365,20 @@ impl Machine {
         needs Alloc
     {
         if (self.cells[a], self.cells[b]) is (Number(x), Number(y)) { return x == y }
-        self.compare(a, b) is Equal
+        self.same_slowly(a, b)
+    }
+    @noinline
+    fn same_slowly(mut self, a: usize, b: usize) -> bool
+        needs Alloc
+    {
+        let page = page_of(self.owned, self.own, self.main.buffer)
+        let words = match (self.cells[a], self.cells[b]) {
+            (Part { from, to }, Text(t)) => (page[from as usize..to as usize], self.texts.get(t))
+            (Text(t), Part { from, to }) => (page[from as usize..to as usize], self.texts.get(t))
+            (Text(s), Text(t)) => (self.texts.get(s), self.texts.get(t))
+            _ => return self.compare(a, b) is Equal
+        }
+        words.0 == words.1
     }
 }
 

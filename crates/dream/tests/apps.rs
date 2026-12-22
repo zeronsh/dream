@@ -214,14 +214,16 @@ struct Program<'a> {
     out: Vec<u8>,
 }
 
-fn read_programs(text: &str) -> (Vec<(&str, Vec<u8>)>, Vec<Program<'_>>) {
-    let (mut inputs, mut programs) = (Vec::new(), Vec::<Program>::new());
+type Texts<'a> = Vec<(&'a str, Vec<u8>)>;
+
+fn read_programs(text: &str) -> (Texts<'_>, Texts<'_>, Vec<Program<'_>>) {
+    let (mut inputs, mut beside, mut programs) = (Vec::new(), Vec::new(), Vec::<Program>::new());
     for line in text.lines() {
         let (kind, rest) = line.split_at(3);
         match kind {
-            "in " => {
+            "in " | "by " => {
                 let (name, text) = rest.split_once(' ').unwrap();
-                inputs.push((name, unescaped(text)));
+                if kind == "in " { &mut inputs } else { &mut beside }.push((name, unescaped(text)));
             }
             "== " => {
                 let mut parts = rest.split(' ');
@@ -232,13 +234,13 @@ fn read_programs(text: &str) -> (Vec<(&str, Vec<u8>)>, Vec<Program<'_>>) {
             _ => programs.last_mut().unwrap().words.push(OsString::from_vec(unescaped(rest))),
         }
     }
-    (inputs, programs)
+    (inputs, beside, programs)
 }
 
 #[test]
 fn dawk_answers_as_recorded() {
     let text = ["expected.txt", "random.txt"].map(|f| std::fs::read_to_string(repository().join("apps/dawk/tests").join(f)).unwrap()).concat();
-    let (inputs, programs) = read_programs(&text);
+    let (inputs, beside, programs) = read_programs(&text);
     let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-dawk-{}", std::process::id()));
     for mode in &modes(&["--debug", "--release"]) {
         let dawk = scratch().join(format!("dawk{mode}"));
@@ -250,6 +252,9 @@ fn dawk_answers_as_recorded() {
             std::fs::create_dir_all(&place).unwrap();
             let input = place.join("input");
             std::fs::write(&input, &inputs.iter().find(|(name, _)| *name == p.input).unwrap().1).unwrap();
+            for (name, text) in &beside {
+                std::fs::write(place.join(name), text).unwrap();
+            }
             let ran = Command::new(&dawk)
                 .args(&p.words)
                 .current_dir(&place)

@@ -8,7 +8,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from escaping import escape
-from programs import ALONE, EXTENSIONS, FLAGS, INPUTS, PER_RECORD, QUOTED
+from programs import ALONE, BESIDE, EXTENSIONS, FLAGS, INPUTS, PER_RECORD, QUOTED
 
 PLACE = os.path.dirname(os.path.abspath(__file__))
 
@@ -41,6 +41,9 @@ def run(tool, case):
     with tempfile.TemporaryDirectory(dir="/dev/shm") as place:
         with open(os.path.join(place, "input"), "wb") as out:
             out.write(INPUTS[name].encode())
+        for name, text in BESIDE.items():
+            with open(os.path.join(place, name), "w") as out:
+                out.write(text)
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": locale, "TZ": "UTC"}
         given = [a.replace("@input", "input") for a in args]
         with open(os.path.join(place, "input"), "rb") as stdin:
@@ -104,6 +107,8 @@ def main():
         with open(os.path.join(PLACE, "expected.txt"), "w") as out:
             for name, text in INPUTS.items():
                 out.write("in %s %s\n" % (name, escape(text.encode())))
+            for name, text in BESIDE.items():
+                out.write("by %s %s\n" % (name, escape(text.encode())))
             out.write("".join(records))
         print("wrote", len(records), "cases")
     return 1 if counts.get("DIFFERENT") else 0
