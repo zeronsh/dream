@@ -2,6 +2,7 @@ use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_libc, on_macos,
     ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
+use std.vdso.read_clock
 
 pub const INTERRUPTED: isize = -4
 pub const BROKEN_PIPE: isize = -32
@@ -440,16 +441,46 @@ pub fn random(at: usize, len: usize) -> isize {
     }
 }
 
+pub enum Clocks {
+    Wall
+    Steady
+    RecentWall
+    RecentSteady
+}
+
 @inline
-pub fn clock(steady: bool) -> [i64; 2] {
-    var parts = [0i64; 2]
-    if on_macos() {
-        let nanos = c_call("clock_gettime_nsec_np", if steady { 8 } else { 0 }, 0, 0, 0, 0, 0)
-        parts = [(nanos / 1_000_000_000) as i64, (nanos % 1_000_000_000) as i64]
-    } else {
-        linux(228, if steady { 1 } else { 0 }, addr_of_mut(mut parts).address(), 0, 0, 0, 0)
+fn nanos_on_macos(which: Clocks) -> u64 {
+    let number = match which {
+        Wall | RecentWall => 0usize
+        Steady => 8
+        RecentSteady => 9
     }
-    parts
+    c_call("clock_gettime_nsec_np", number, 0, 0, 0, 0, 0) as u64
+}
+
+@inline
+pub fn clock(which: Clocks) -> (i64, u32) {
+    if on_macos() {
+        let nanos = nanos_on_macos(which)
+        return ((nanos / 1_000_000_000) as i64, (nanos % 1_000_000_000) as u32)
+    }
+    let number = match which {
+        Wall => 0usize
+        Steady => 1
+        RecentWall => 5
+        RecentSteady => 6
+    }
+    var parts = [0i64; 2]
+    let into = addr_of_mut(mut parts).cast<i64>()
+    read_clock(number, into.address())
+    (into.load(), into.add(1).load() as u32)
+}
+
+@inline
+pub fn nanos(which: Clocks) -> u64 {
+    if on_macos() { return nanos_on_macos(which) }
+    let (seconds, rest) = clock(which)
+    seconds as u64 *% 1_000_000_000 +% rest as u64
 }
 
 @inline
@@ -480,7 +511,7 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
     let starter = thread_ptr().add(13).load()
     let words = int_to_ptr<usize>(block)
     if on_macos() || on_libc() {
-        let request = words.add(18)
+        let request = words.add(20)
         request.store(block)
         request.add(1).store(code)
         request.add(2).store(arg)
@@ -500,7 +531,7 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
             0
         )
         c_call("pthread_attr_destroy", about, 0, 0, 0, 0, 0)
-        words.add(21).store(id[0])
+        words.add(23).store(id[0])
         result as i32 == 0
     } else {
         let top = int_to_ptr<usize>(block - 64)
@@ -515,7 +546,7 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
 pub fn wait_for_thread(block: usize) {
     let words = int_to_ptr<usize>(block)
     if on_macos() {
-        c_call("pthread_join", words.add(21).load(), 0, 0, 0, 0, 0)
+        c_call("pthread_join", words.add(23).load(), 0, 0, 0, 0, 0)
     } else {
         let running = words.add(17).cast<u32>()
         while atomic_load(running) != 0 { linux(202, running.address(), 0, 1, 0, 0, 0) }

@@ -681,7 +681,7 @@ impl Control<X64> for Compiler64<'_> {
         self.a.jmp(l);
     }
     fn call_to(&mut self, direct: Option<FuncId>, sig: &Sig) {
-        if sig.conv != Conv::Dream && sig.params.iter().all(|p| p.ty.bytes() <= 16) {
+        if !matches!(sig.conv, Conv::Dream | Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16) {
             self.a.vzeroupper();
         }
         match direct {

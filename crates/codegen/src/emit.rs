@@ -36,6 +36,7 @@ pub struct Emitter<'a, M: Machine> {
     pub loc: [Loc; 24],
     pub callees: Vec<FuncId>,
     pub indirect: bool,
+    pub asks_system: bool,
     pub extra_stack: u32,
     pub notes: M::Notes,
     tables: Vec<(MBlock, u32)>,
@@ -76,6 +77,7 @@ where
         loc: [Loc::None; 24],
         callees: vec![],
         indirect: false,
+        asks_system: false,
         extra_stack: 0,
         notes: M::Notes::default(),
         tables: vec![],
@@ -90,6 +92,7 @@ where
     c.callees.sort();
     c.callees.dedup();
     c.has_indirect_calls = e.indirect;
+    c.asks_system = e.asks_system;
     c.clobbers = written.union(halves_lost).inter(M::CALLER_SAVED).0;
     c
 }
@@ -98,6 +101,10 @@ impl<M: Machine> Emitter<'_, M>
 where
     Self: Emit<M>,
 {
+    pub fn leave_program(&mut self, call: i32) {
+        let to_system = self.f.calls[call as usize].asks_system;
+        *(if to_system { &mut self.asks_system } else { &mut self.indirect }) = true;
+    }
     fn run(&mut self, lay: &Layout) {
         let mut ends: Vec<(u32, Label)> = vec![];
         let mut unframed = false;

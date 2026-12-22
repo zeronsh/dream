@@ -1,0 +1,114 @@
+use std.intrinsics.{addr_of_mut, call_system, int_to_ptr, on_arm, on_macos, thread_ptr}
+use std.rt.{c_str, entry_is_known, env_block}
+use std.sys
+
+const CLOCK_WORD: usize = 18
+const ABSENT: usize = 1
+
+const KERNEL_LIBRARY: usize = 33
+
+const LOADED: u32 = 1
+const LINKS: u32 = 2
+
+const HASHES: usize = 4
+const NAMES: usize = 5
+const SYMBOLS: usize = 6
+const GNU_HASHES: usize = 0x6fff_fef5
+const SYMBOL_BYTES: usize = 24
+
+fn word(at: usize) -> usize { int_to_ptr<usize>(at).load() }
+
+fn small(at: usize) -> usize { int_to_ptr<u32>(at).load() as usize }
+
+fn half(at: usize) -> usize { int_to_ptr<u16>(at).load() as usize }
+
+fn told_at_start(kind: usize) -> usize {
+    if !entry_is_known() { return 0 }
+    var at = env_block().address()
+    while word(at) != 0 { at +%= 8 }
+    at +%= 8
+    while word(at) != 0 {
+        if word(at) == kind { return word(at +% 8) }
+        at +%= 16
+    }
+    0
+}
+
+fn count_in_chains(table: usize) -> usize {
+    let (buckets, first) = (small(table), small(table +% 4))
+    let starts = table +% 16 +% small(table +% 8) *% 8
+    let chains = starts +% buckets *% 4
+    var last = 0usize
+    for i in 0..buckets { last = max(last, small(starts +% i *% 4)) }
+    if last < first { return first }
+    while small(chains +% (last -% first) *% 4) & 1 == 0 { last +%= 1 }
+    last +% 1
+}
+
+fn find(name: str) -> usize {
+    let at = told_at_start(KERNEL_LIBRARY)
+    if at == 0 { return 0 }
+    let headers = at +% word(at +% 32)
+    var (base, links) = (at, 0usize)
+    for i in 0..half(at +% 56) {
+        let header = headers +% i *% half(at +% 54)
+        let kind = small(header) as u32
+        if kind == LOADED { base = at +% word(header +% 8) -% word(header +% 16) }
+        if kind == LINKS { links = at +% word(header +% 8) }
+    }
+    if links == 0 { return 0 }
+    var (names, symbols, count) = (0usize, 0usize, 0usize)
+    while word(links) != 0 {
+        let value = base +% word(links +% 8)
+        match word(links) {
+            NAMES => names = value
+            SYMBOLS => symbols = value
+            HASHES => count = small(value +% 4)
+            GNU_HASHES => count = count_in_chains(value)
+            _ => {}
+        }
+        links +%= 16
+    }
+    if names == 0 || symbols == 0 { return 0 }
+    for i in 0..count {
+        let symbol = symbols +% i *% SYMBOL_BYTES
+        if half(symbol +% 6) != 0 && c_str(names +% small(symbol)) == name {
+            return base +% word(symbol +% 8)
+        }
+    }
+    0
+}
+
+@cold
+@noinline
+fn find_clock() -> usize {
+    let found = find(if on_arm() { "__kernel_clock_gettime" } else { "__vdso_clock_gettime" })
+    let place = if found == 0 { ABSENT } else { found }
+    thread_ptr().add(CLOCK_WORD).store(place)
+    place
+}
+
+@cold
+@noinline
+fn ask_kernel(clock: usize, into: usize) {
+    sys.linux(228, clock, into, 0, 0, 0, 0)
+}
+
+@internal
+@inline
+pub fn read_clock(clock: usize, into: usize) {
+    var place = thread_ptr().add(CLOCK_WORD).load()
+    if place == 0 { place = find_clock() }
+    if place == ABSENT { ask_kernel(clock, into) } else { call_system(place, clock, into) }
+}
+
+test "the clocks of the kernel's library and of the kernel agree" {
+    if on_macos() { return }
+    for clock in [0usize, 1, 5, 6] {
+        var (before, quick, after) = ([0i64; 2], [0i64; 2], [0i64; 2])
+        ask_kernel(clock, addr_of_mut(mut before).address())
+        read_clock(clock, addr_of_mut(mut quick).address())
+        ask_kernel(clock, addr_of_mut(mut after).address())
+        expect before <= quick && quick <= after
+    }
+}

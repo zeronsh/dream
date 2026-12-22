@@ -387,7 +387,7 @@ impl Emit<X64> for Emitter<'_> {
                 self.asm.call(Sym::Func(id));
             }
             CallInd => {
-                self.indirect = true;
+                self.leave_program(i.imm);
                 let skipped = self.load_tail(i);
                 let t = self.rm_tail(i, skipped);
                 self.leave_dream(i);
@@ -407,7 +407,7 @@ impl Emit<X64> for Emitter<'_> {
                         self.asm.jmp_sym(Sym::Func(id));
                     }
                     None => {
-                        self.indirect = true;
+                        self.leave_program(i.imm);
                         self.asm.jmp_rm(Reg::RAX);
                     }
                 }

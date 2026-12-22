@@ -9,6 +9,7 @@ use std.option.Option
 use std.os.{File, Fs, Info, IoError, MemFs, OsFs, RawEntry}
 use std.process.OsProc
 use std.rt.{cpu_count, map_memory, unmap_memory}
+use std.space.SystemPath
 use std.string.String
 use std.sync.{futex_wait, futex_wake}
 use std.sys
@@ -227,13 +228,8 @@ impl Entry {
 
     pub fn contains(self, name: str) -> bool {
         if self.held != 0 || name.len >= LONGEST_NAME || name.contains('/') { return false }
-        var place = [0u8; 4608]
-        let own = c_bytes(self.place)
-        if own.len + name.len + 2 > place.len { return false }
-        place[..own.len].copy_from(own)
-        place[own.len] = b'/'
-        place[own.len + 1..own.len + 1 + name.len].copy_from(name.bytes())
-        sys.exists_inside(self.at as usize, slice_ptr(place).address())
+        let place = SystemPath.inside(c_bytes(self.place), name.bytes()) else { return false }
+        sys.exists_inside(self.at as usize, place.address())
     }
 }
 
@@ -533,10 +529,8 @@ fn read_beside(folder: isize, name: str, mut into: Vec<u8>) -> bool
     needs Alloc
 {
     into.clear()
-    if name.len + 1 >= LONGEST_PLACE { return false }
-    var place = [0u8; 4096]
-    place[..name.len].copy_from(name.bytes())
-    read_inside(folder, slice_ptr(place).address(), mut into)
+    let place = SystemPath.of(name.bytes()) else { return false }
+    read_inside(folder, place.address(), mut into)
 }
 
 fn open_flags(follow: bool) -> (usize, usize) {
@@ -544,7 +538,6 @@ fn open_flags(follow: bool) -> (usize, usize) {
 }
 
 fn open_far(path: [u8], follow: bool) -> isize {
-    var place = [0u8; 4096]
     var folder = sys.HERE as isize
     var from = 0usize
     let (x64, arm) = open_flags(true)
@@ -559,12 +552,14 @@ fn open_far(path: [u8], follow: bool) -> isize {
                 return sys.too_long()
             }
         }
-        place[..end - from].copy_from(path[from..end])
-        place[end - from] = 0
+        let place = SystemPath.of(path[from..end]) else {
+            if folder >= 0 { sys.close(folder as usize) }
+            return -22
+        }
         let done = end == path.len
         let fd = sys.open_inside(
             folder as usize,
-            slice_ptr(place).address(),
+            place.address(),
             if done { last_x64 } else { x64 },
             if done { last_arm } else { arm }
         )
@@ -793,14 +788,11 @@ impl Walk {
 
     fn probe(self, folder: isize) -> Seen {
         var seen = Seen {}
-        var place = [0u8; 256]
         let names = [".git", ".jj", ".gitignore", ".ignore"]
         for i in 0..names.len + self.custom_names.len {
             let name = if i < names.len { names[i] } else { self.custom_names[i - names.len] }
-            if name.len >= place.len { continue }
-            place.fill(0)
-            place[..name.len].copy_from(name.bytes())
-            if sys.exists_inside(folder as usize, slice_ptr(place).address()) {
+            let place = SystemPath.of(name.bytes()) else { continue }
+            if sys.exists_inside(folder as usize, place.address()) {
                 self.notice(mut seen, name.bytes())
             }
         }
@@ -1411,8 +1403,7 @@ impl Worker {
 }
 
 fn steady_nanos() -> i64 {
-    let now = sys.clock(true)
-    now[0] * 1_000_000_000 + now[1]
+    sys.nanos(Steady) as i64
 }
 
 fn name_of_address(node: ptr<Node>) -> usize { node.add(1).address() }

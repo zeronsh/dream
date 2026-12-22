@@ -239,8 +239,7 @@ fn meld(a: usize, b: usize) -> usize {
 }
 
 fn now_nanos() -> u64 {
-    let parts = sys.clock(true)
-    parts[0] as u64 * 1_000_000_000 + parts[1] as u64
+    sys.nanos(Steady)
 }
 
 fn reserve(bytes: usize) -> usize {

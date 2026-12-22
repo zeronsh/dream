@@ -269,6 +269,7 @@ const LEAST_SCRATCH_BYTES: usize = 1048576
 const FIRST_FREE_WORD: usize = 168
 const BYTES_WORD: usize = 19
 const HELPER_WORD: usize = 26
+const KERNEL_LIBRARY: usize = 33
 
 foreign ""
     needs ()
@@ -281,6 +282,7 @@ foreign "c"
     needs ()
 {
     let environ: ptr<ptr<usize>>?
+    fn getauxval(kind: usize) -> usize
     fn __cxa_thread_atexit_impl(
         release: foreign fn(ptr<usize>),
         value: ptr<usize>,
@@ -309,7 +311,7 @@ pub fn attach() {
     sys.forbid(start + size / 2 - guard, guard)
     sys.forbid(start + size - guard, guard)
     let (known, count) = variables()
-    let bytes = (FIRST_FREE_WORD + 3 + count) * 8
+    let bytes = (FIRST_FREE_WORD + 6 + count) * 8
     let mapped = sys.map_private(bytes)
     if sys.failed(mapped) { trap() }
     let block = int_to_ptr<usize>(mapped as usize)
@@ -324,6 +326,8 @@ pub fn attach() {
     for i in 0..count {
         block.add(FIRST_FREE_WORD + 2 + i).store(int_to_ptr<usize>(known).add(i).load())
     }
+    block.add(FIRST_FREE_WORD + 3 + count).store(KERNEL_LIBRARY)
+    block.add(FIRST_FREE_WORD + 4 + count).store(getauxval(KERNEL_LIBRARY))
     let was_used = set_block(Some(block))
     block.add(14).store(if was_used == 0 { 0 } else { 1 })
     detach_at_end(block)

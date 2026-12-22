@@ -11,7 +11,7 @@ pub mod verify;
 pub use build::Builder;
 use dream_base::{IndexVec, List, Pool, Span, newtype_index};
 
-pub const THREAD_BLOCK_WORDS: usize = 18;
+pub const THREAD_BLOCK_WORDS: usize = 20;
 
 newtype_index!(pub struct FuncId, "@");
 newtype_index!(pub struct GlobalId, "g");
@@ -223,7 +223,7 @@ ops! {
         Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
     }
 }
-ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple" } }
+ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system" } }
 impl Default for Conv {
     fn default() -> Conv {
         Conv::Dream

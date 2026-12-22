@@ -6,7 +6,8 @@ use std.traits.{Clone, Copy, Eq}
 
 @lang("Blank")
 @sealed
-struct Blank<T, const N: usize> {
+@internal
+pub struct Blank<T, const N: usize> {
     held: [T; N]
 }
 

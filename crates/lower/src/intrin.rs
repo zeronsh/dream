@@ -3,7 +3,7 @@ use crate::fx::*;
 use crate::lanes::Lanes;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_ir::{DigestOp, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
+use dream_ir::{Conv, DigestOp, Param, Sig, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
 use dream_obj::{Arch, Os};
 use dream_sema::resolve;
 use dream_thir::Intrinsic as I;
@@ -484,9 +484,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::CallAddr => {
                 let abi = crate::abi::plain(self.cx, &[Ty::USIZE], Ty::USIZE);
-                let sig = self.local_sig(&abi);
+                let sig = self.local_sig(&abi.sig);
                 let f = self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]);
                 self.b.call(dream_ir::Callee::Indirect(f, sig), &[v[1]], &[Type::I64])[0]
+            }
+            I::CallSystem => {
+                let word = Param::new(Type::I64);
+                let sig = Sig { params: vec![word; 2], rets: vec![Type::I64], conv: Conv::System, errs: None };
+                let sig = self.local_sig(&sig);
+                let f = self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]);
+                self.b.call(dream_ir::Callee::Indirect(f, sig), &v[1..3], &[Type::I64])[0]
             }
             I::Trap => {
                 self.b.trap(TrapCode::Panic);

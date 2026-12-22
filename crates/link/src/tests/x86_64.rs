@@ -241,6 +241,9 @@ fn computes_stack_needs() {
         code.has_indirect_calls = *indirect;
     }
     assert_eq!(stack_needs(&c.program(Target::host())), [Some(112), Some(64), Some(104), Some(40), None, None, None, None, None]);
+    c.at(FuncId(1)).asks_system = true;
+    assert_eq!(stack_needs(&c.program(Target::host()))[..4], [Some(1056), Some(1048), Some(104), Some(40)]);
+    c.at(FuncId(1)).asks_system = false;
 
     let load_need = [0x8b, 0x3c, 0x25, 0, 0, 0, 0];
     c.at(FuncId(0)).bytes = [&load_need[..], &EXIT].concat();

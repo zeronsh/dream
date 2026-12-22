@@ -3,6 +3,7 @@ use dream_obj::EXTERN_PREFIX;
 
 const UNVISITED: u32 = u32::MAX;
 const NEED_OF_C_FUNCTIONS: u32 = 16 << 10;
+const NEED_OF_SYSTEM_FUNCTIONS: u32 = 1 << 10;
 
 pub fn stack_needs(p: &Program<'_>) -> Vec<Option<u32>> {
     let code = p.code;
@@ -48,7 +49,7 @@ pub fn stack_needs(p: &Program<'_>) -> Vec<Option<u32>> {
             if !recursive {
                 let is_extern = || p.module.decls.raw[f].name.starts_with(EXTERN_PREFIX);
                 needs[f] = code[f].as_ref().filter(|c| !c.has_indirect_calls).and_then(|c| {
-                    let deepest = callees.iter().try_fold(0, |m, g| needs[g.0 as usize].map(|k| m.max(k)))?;
+                    let deepest = callees.iter().try_fold(if c.asks_system { NEED_OF_SYSTEM_FUNCTIONS } else { 0 }, |m, g| needs[g.0 as usize].map(|k| m.max(k)))?;
                     c.frame_size.checked_add(deepest)
                 });
                 if code[f].is_none() && is_extern() {

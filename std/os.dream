@@ -13,13 +13,13 @@ use std.ring.{
 use std.process.OsProc
 use std.rt.{c_str, env_block, keep_blame, map_memory, unmap_memory}
 use std.str.is_utf8
+use std.space.{LONGEST_PATH, Space, SystemPath}
 use std.string.String
 use std.sys
 use std.task.{forget_fd, wait_for, works_alone}
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
-const LONGEST_PATH: usize = 4096
 const PAGE: usize = 4096
 
 pub enum IoError {
@@ -175,30 +175,6 @@ pub fn on_path(path: [u8], attempt: fn() -> isize) -> usize
             blame(path)
             fail IoError.from_errno(-n as i32)
         }
-    }
-}
-
-@internal
-pub struct PathBuffer {
-    bytes: [u8; 4096]
-}
-
-impl PathBuffer {
-    pub fn of(path: str) -> PathBuffer
-        fails IoError
-    {
-        PathBuffer.raw(path.bytes())?
-    }
-    pub fn raw(path: [u8]) -> PathBuffer
-        fails IoError
-    {
-        if path.len >= LONGEST_PATH || path.contains(0) { fail BadPath }
-        var buffer = PathBuffer { bytes: [0u8; 4096] }
-        buffer.bytes[..path.len].copy_from(path)
-        buffer
-    }
-    pub fn address(self) -> usize {
-        slice_ptr(self.bytes).address()
     }
 }
 
@@ -882,7 +858,7 @@ fn open_file(path: [u8], mode: Mode, direct: bool) -> File
         ReadWrite => (0o102, 0x202)
         CreateNew => (0o302, 0xa02)
     }
-    let buffer = PathBuffer.raw(path)?
+    let buffer = SystemPath.of(path)?
     let flags = if on_macos() { macos | 0x100_0000 } else { linux | 0o2000000 }
     let fd = run(Request {
         code: OPEN,
@@ -956,12 +932,16 @@ impl Fs for OsFs {
         needs Alloc
         fails IoError
     {
-        let from = PathBuffer.of(path)?
-        var place = [0u8; 4096]
-        let into = addr_of_mut(mut place).address()
-        let size =
-            run(Request { code: REAL_PATH, fd: HERE, at: from.address(), len: 4096, extra: into })?
-        String.from_utf8(place[..min(size, place.len)].to_vec()) else { fail NotText }
+        let from = SystemPath.of(path.bytes())?
+        var place: Space<u8, LONGEST_PATH> = Space.new()
+        let size = run(Request {
+            code: REAL_PATH,
+            fd: HERE,
+            at: from.address(),
+            len: LONGEST_PATH,
+            extra: place.start().address()
+        })?
+        String.from_utf8(place.filled(size).to_vec()) else { fail NotText }
     }
     fn open(self, path: str, mode: Mode) -> File
         fails IoError
@@ -1040,7 +1020,7 @@ impl Fs for OsFs {
     fn info_raw(self, path: [u8]) -> Info
         fails IoError
     {
-        let buffer = PathBuffer.raw(path)?
+        let buffer = SystemPath.of(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
         run(Request { code: DESCRIBE, fd: HERE, at: buffer.address(), extra: into.address() })?
@@ -1054,7 +1034,7 @@ impl Fs for OsFs {
     fn link_info_raw(self, path: [u8]) -> Info
         fails IoError
     {
-        let buffer = PathBuffer.raw(path)?
+        let buffer = SystemPath.of(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
         run(Request { code: DESCRIBE_LINK, fd: HERE, at: buffer.address(), extra: into.address() })?
@@ -1071,13 +1051,13 @@ impl Fs for OsFs {
     fn set_mode(self, path: str, mode: u32)
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
+        let buffer = SystemPath.of(path.bytes())?
         run(Request { code: SET_MODE, fd: HERE, at: buffer.address(), flags: mode })?
     }
     fn set_times(self, path: str, accessed: Time, modified: Time)
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
+        let buffer = SystemPath.of(path.bytes())?
         let times = [
             accessed.seconds,
             accessed.nanos as i64,
@@ -1095,28 +1075,27 @@ impl Fs for OsFs {
         needs Alloc
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
-        var place = [0u8; 4096]
-        let into = addr_of_mut(mut place).address()
+        let buffer = SystemPath.of(path.bytes())?
+        var place: Space<u8, LONGEST_PATH> = Space.new()
         let size = run(Request {
             code: TARGET_OF_LINK,
             fd: HERE,
             at: buffer.address(),
-            len: 4096,
-            extra: into
+            len: LONGEST_PATH,
+            extra: place.start().address()
         })?
-        String.from_utf8(place[..min(size, place.len)].to_vec()) else { fail NotText }
+        String.from_utf8(place.filled(size).to_vec()) else { fail NotText }
     }
     fn create_link(self, path: str, target: str)
         fails IoError
     {
-        let (from, to) = (PathBuffer.of(target)?, PathBuffer.of(path)?)
+        let (from, to) = (SystemPath.of(target.bytes())?, SystemPath.of(path.bytes())?)
         run(Request { code: MAKE_LINK, fd: HERE, at: from.address(), extra: to.address() })?
     }
     fn create_hard_link(self, path: str, existing: str)
         fails IoError
     {
-        let (from, to) = (PathBuffer.of(existing)?, PathBuffer.of(path)?)
+        let (from, to) = (SystemPath.of(existing.bytes())?, SystemPath.of(path.bytes())?)
         run(Request { code: MAKE_NAME, fd: HERE, at: from.address(), extra: to.address() })?
     }
     fn size(self, file: File) -> u64
@@ -1171,13 +1150,13 @@ impl Fs for OsFs {
     fn remove_raw(self, path: [u8])
         fails IoError
     {
-        let buffer = PathBuffer.raw(path)?
+        let buffer = SystemPath.of(path)?
         run(Request { code: REMOVE, fd: HERE, at: buffer.address() })?
     }
     fn rename(self, from: str, to: str)
         fails IoError
     {
-        let (a, b) = (PathBuffer.of(from)?, PathBuffer.of(to)?)
+        let (a, b) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
         run(Request {
             code: RENAME,
             fd: HERE,
@@ -1189,7 +1168,7 @@ impl Fs for OsFs {
     fn create_dir(self, path: str)
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
+        let buffer = SystemPath.of(path.bytes())?
         run(Request { code: CREATE_FOLDER, fd: HERE, at: buffer.address(), len: 0o777 })?
     }
     fn remove_dir(self, path: str)
@@ -1200,7 +1179,7 @@ impl Fs for OsFs {
     fn remove_dir_raw(self, path: [u8])
         fails IoError
     {
-        let buffer = PathBuffer.raw(path)?
+        let buffer = SystemPath.of(path)?
         run(Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
     }
     fn entries(self, path: str) -> Vec<DirEntry>
@@ -1217,7 +1196,7 @@ impl Fs for OsFs {
         needs Alloc
         fails IoError
     {
-        let buffer = PathBuffer.raw(path)?
+        let buffer = SystemPath.of(path)?
         let fd = run(Request {
             code: OPEN,
             fd: HERE,
@@ -1236,7 +1215,7 @@ pub fn number_of_account(name: str, is_group: bool) -> Option<u32>
     needs Fs
 {
     if !Fs.on_disk() { return None }
-    let buffer = PathBuffer.of(name) else { return None }
+    let buffer = SystemPath.of(name.bytes()) else { return None }
     let number = sys.number_of_account(buffer.address(), is_group)
     if number < 0 { None } else { Some(number as u32) }
 }
@@ -1247,8 +1226,8 @@ fn read_entries(fd: usize, mut found: Vec<RawEntry>)
     needs Alloc
     fails IoError
 {
-    var block = [0u64; 4096]
-    let base = addr_of_mut(mut block).address()
+    var block: Space<u64, 4096> = Space.new()
+    let base = block.start().address()
     loop {
         let n = run(Request { code: LIST, fd: fd as i32, at: base, len: LISTING_BYTES })?
         if n == 0 { return }
@@ -1496,6 +1475,8 @@ pub service Clock {
     fn now() -> Instant
     fn time() -> Time
     fn pause(wait: Duration)
+    fn recent() -> Instant { Clock.now() }
+    fn recent_time() -> Time { Clock.time() }
 }
 
 pub struct OsClock {}
@@ -1503,12 +1484,18 @@ pub struct OsClock {}
 @root
 impl Clock for OsClock {
     fn now(self) -> Instant {
-        let t = sys.clock(true)
-        Instant { nanos: t[0] as u64 * 1_000_000_000 + t[1] as u64 }
+        Instant { nanos: sys.nanos(Steady) }
     }
     fn time(self) -> Time {
-        let t = sys.clock(false)
-        Time { seconds: t[0], nanos: t[1] as u32 }
+        let (seconds, nanos) = sys.clock(Wall)
+        Time { seconds, nanos }
+    }
+    fn recent(self) -> Instant {
+        Instant { nanos: sys.nanos(RecentSteady) }
+    }
+    fn recent_time(self) -> Time {
+        let (seconds, nanos) = sys.clock(RecentWall)
+        Time { seconds, nanos }
     }
     fn pause(self, wait: Duration) {
         if wait.nanos <= 0 { return }

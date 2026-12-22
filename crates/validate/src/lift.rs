@@ -104,6 +104,7 @@ pub struct Lifter<'a> {
     pub written: RegSet,
     called: FxHashSet<FuncId>,
     indirect: bool,
+    asks_system: bool,
     sites: &'a Sites,
     args: Vec<Vec<(u32, Value)>>,
 }
@@ -255,6 +256,7 @@ impl<'a> Lifter<'a> {
             written: RegSet::default(),
             called: FxHashSet::default(),
             indirect: false,
+            asks_system: false,
             sites,
             args: vec![],
         }
@@ -1279,8 +1281,8 @@ impl<'a> Lifter<'a> {
                 Callee::Func(f)
             }
             a => {
-                self.indirect = true;
                 let Some(s) = self.sites.signature(d.at) else { return unsupported(self.describe("an indirect call of unknown signature")) };
+                if self.t.m.sigs[s].conv == Conv::System { self.asks_system = true } else { self.indirect = true }
                 let p = match a {
                     Arg::R(r) => {
                         let p = self.reg_parts(r, 8);
@@ -1751,6 +1753,9 @@ impl Lifter<'_> {
         }
         if self.indirect && !c.has_indirect_calls {
             return bad("the indirect calls are not reported");
+        }
+        if self.asks_system && !c.asks_system {
+            return bad("the calls of the system's functions are not reported");
         }
         Ok(())
     }

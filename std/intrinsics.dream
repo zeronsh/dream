@@ -465,7 +465,7 @@ pub fn on_arm() -> bool
 
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
-    ensures ready(result, 16) && inside(result, 16)
+    ensures ready(result, 20) && inside(result, 20)
 
 @intrinsic("watch_table")
 pub fn watch_table() -> ptr<usize>
@@ -479,6 +479,10 @@ pub fn fn_addr<F>(f: F) -> usize
 
 @intrinsic("call_addr")
 pub fn call_addr(address: usize, arg: usize) -> usize
+    requires agreed()
+
+@intrinsic("call_system")
+pub fn call_system(address: usize, a: usize, b: usize) -> isize
     requires agreed()
 
 @intrinsic("stack_need")
