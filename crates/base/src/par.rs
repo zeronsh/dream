@@ -367,10 +367,16 @@ impl<T: Send> Queue<T> {
         }
     }
     pub fn run<S: Send>(&self, make: impl Fn() -> S + Sync, work: impl Fn(&mut S, T) + Sync) -> Vec<S> {
+        self.run_large(0, make, work)
+    }
+    pub fn run_large<S: Send>(&self, helpers: usize, make: impl Fn() -> S + Sync, work: impl Fn(&mut S, T) + Sync) -> Vec<S> {
         let finished = Mutex::new(vec![]);
         team(|t| {
             let _guard = Abandon(|| self.stop());
             let mut state = make();
+            if t.leads && helpers > 0 && threads() > 1 {
+                t.invite(helpers);
+            }
             let mut pace = Pace::new();
             while let Some(item) = self.next() {
                 work(&mut state, item);
