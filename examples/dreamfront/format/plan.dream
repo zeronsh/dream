@@ -41,6 +41,7 @@ pub struct Group {
     first: usize = 0
     last: usize = 0
     hugs: bool = false
+    moves: bool = false
 }
 
 pub const NONE: usize = 0
@@ -328,6 +329,7 @@ impl Planner {
             }
             Trait { items, .. } | Service { items, .. } | Impl { items, .. } => {
                 let open = self.head(after, name + 1, end, false) else { return }
+                if item.kind is Impl { .. } { self.impl_head(after, open) }
                 let group = self.braces(open)
                 for id in ast.item_lists.of(items) { self.own(ast.items.at(id).tokens.start as usize, group) }
             }
@@ -344,6 +346,14 @@ impl Planner {
             Use(tree) => self.import(tree)
             Test { .. } | Alias { .. } | MacroCall { .. } => {}
         }
+    }
+    fn impl_head(mut self, start: usize, open: usize)
+        needs Alloc
+    {
+        var end = start
+        while end < open && self.plan.flags[end] & CLAUSE == 0 { end += 1 }
+        let group = self.open(Fill, start, end)
+        for i in start + 1..end { if self.roles[i - 1] == ImplClose || self.kind(i) == KwFor { self.own(i, group) } }
     }
     fn fields(mut self, list: List<Field>, group: usize) {
         for f in self.ast.fields.of(list) {
@@ -432,14 +442,20 @@ impl Planner {
                 None => false
             }
             Propagate(inner) => self.ends_huggable(inner)
-            Paren(inner) => self.ast.exprs.at(inner).kind is Binary(_, _, _)
             _ => self.huggable(e)
         }
     }
     fn is_call(self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
-            Call { args, .. } | Method { args, .. } => !args.is_empty()
+            Call { callee: of, args } | Method { receiver: of, args, .. } => !args.is_empty() && !self.calls(of)
             Propagate(inner) => self.is_call(inner)
+            _ => false
+        }
+    }
+    fn calls(self, e: ExprId) -> bool {
+        match self.ast.exprs.at(e).kind {
+            Call { .. } | Method { .. } => true
+            Propagate(of) | Member(of, _) | Index(of, _) => self.calls(of)
             _ => false
         }
     }
@@ -541,6 +557,7 @@ impl Planner {
         let text = args.len == 1 && self.ast.exprs.at(last).kind is Str(_) | Interpolation(_)
         self.plan.groups[group].last = if text { NEVER } else { at }
         self.plan.groups[group].hugs = text || self.huggable(last) || args.len == 1 && self.is_call(last)
+        self.plan.groups[group].moves = self.ast.exprs.at(last).kind is If { .. }
     }
     fn is_number(self, e: ExprId) -> bool {
         self.ast.exprs.at(e).kind is Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_)

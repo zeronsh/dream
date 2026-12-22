@@ -44,6 +44,7 @@ pub struct Group {
     pub first: u32,
     pub last: u32,
     pub hugs: bool,
+    pub moves: bool,
 }
 
 pub const NONE: u32 = 0;
@@ -86,7 +87,7 @@ fn is_clause(k: TokenKind) -> bool {
 
 pub fn plan(ast: &Ast, text: &str, base: u32, raw: &[Region]) -> Plan {
     let n = ast.tokens.len();
-    let nowhere = Group { kind: Kind::Root, start: 0, end: 0, next: NONE, first: 0, last: 0, hugs: false };
+    let nowhere = Group { kind: Kind::Root, start: 0, end: 0, next: NONE, first: 0, last: 0, hugs: false, moves: false };
     let mut p = Planner {
         ast,
         text,
@@ -152,7 +153,7 @@ impl Planner<'_> {
             before = after;
             after = self.plan.groups[after as usize].next;
         }
-        self.plan.groups.push(Group { kind, start: start as u32, end: end as u32, next: after, first: 0, last: 0, hugs: false });
+        self.plan.groups.push(Group { kind, start: start as u32, end: end as u32, next: after, first: 0, last: 0, hugs: false, moves: false });
         if before == NONE { self.plan.first[start] = id } else { self.plan.groups[before as usize].next = id }
         self.set(start, flag::OPENS);
         id
@@ -368,6 +369,9 @@ impl Planner<'_> {
             }
             ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } | ItemKind::Impl { items, .. } => {
                 let Some(open) = self.head(after_attrs, name + 1, end, false) else { return };
+                if matches!(item.kind, ItemKind::Impl { .. }) {
+                    self.impl_head(after_attrs, open);
+                }
                 let group = self.braces(open);
                 for item in &ast.item_lists[items] {
                     self.own(ast.items[*item].tokens.start as usize, group);
@@ -388,6 +392,15 @@ impl Planner<'_> {
             ItemKind::Const { value, .. } => self.assign(value),
             ItemKind::Use(tree) => self.import(&tree),
             ItemKind::Test { .. } | ItemKind::TypeAlias { .. } | ItemKind::MacroCall { .. } | ItemKind::Error => {}
+        }
+    }
+    fn impl_head(&mut self, start: usize, open: usize) {
+        let end = (start..open).find(|i| self.plan.flags[*i] & flag::CLAUSE != 0).unwrap_or(open);
+        let group = self.open(Kind::Fill, start, end);
+        for i in start + 1..end {
+            if self.roles[i - 1] == Role::ImplClose || self.kind(i) == KwFor {
+                self.own(i, group);
+            }
         }
     }
     fn fields(&mut self, fields: List<FieldDecl>, group: u32) {
@@ -467,14 +480,20 @@ impl Planner<'_> {
         match self.ast.exprs[e].kind {
             ExprKind::Call { args, .. } | ExprKind::Method { args, .. } => self.ast.args[args].last().is_some_and(|a| self.huggable(a.value)),
             ExprKind::Propagate(e) => self.ends_huggable(e),
-            ExprKind::Paren(e) => matches!(self.ast.exprs[e].kind, ExprKind::Binary(..)),
             _ => self.huggable(e),
         }
     }
     fn is_call(&self, e: ExprId) -> bool {
         match self.ast.exprs[e].kind {
-            ExprKind::Call { args, .. } | ExprKind::Method { args, .. } => !args.is_empty(),
+            ExprKind::Call { callee: of, args } | ExprKind::Method { recv: of, args, .. } => !args.is_empty() && !self.calls(of),
             ExprKind::Propagate(e) => self.is_call(e),
+            _ => false,
+        }
+    }
+    fn calls(&self, e: ExprId) -> bool {
+        match self.ast.exprs[e].kind {
+            ExprKind::Call { .. } | ExprKind::Method { .. } => true,
+            ExprKind::Propagate(of) | ExprKind::Field(of, _) | ExprKind::Index(of, _) => self.calls(of),
             _ => false,
         }
     }
@@ -613,6 +632,7 @@ impl Planner<'_> {
         let g = &mut self.plan.groups[group as usize];
         g.last = if text { NEVER } else { at as u32 };
         g.hugs = hugs;
+        g.moves = matches!(self.ast.exprs[last.value].kind, ExprKind::If { .. });
     }
     fn array(&mut self, n: usize, list: List<ExprId>, lo: u32) {
         if n == 0 {

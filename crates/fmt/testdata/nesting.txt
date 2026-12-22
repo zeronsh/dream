@@ -1,0 +1,45 @@
+impl<First: Debug, Second: Debug, Third> Debug for (First, Second, Third) { fn a() {} }
+impl<First: Debug, Second: Debug> Something for Pair<First, Second> where First: Copy { fn a() {} }
+fn f() {
+self.report(Diag.error(18, self.current.span()).note("write it as `==`"))
+let right = self.binary(if found.op == Implies { IMPLIES } else { found.precedence })?
+if self.line_break() && (t.kind == Pipe || t.kind == Dots || t.kind == Minus) { return }
+send(if found { first_of_all(1, 2, 3, 4) } else { second_of_all_things(1, 2, 3, 4, 5) })
+}
+----
+impl<First: Debug, Second: Debug, Third> Debug
+    for (First, Second, Third)
+{
+    fn a() {}
+}
+
+impl<First: Debug, Second: Debug> Something
+    for Pair<First, Second>
+    where First: Copy
+{
+    fn a() {}
+}
+
+fn f() {
+    self.report(
+        Diag.error(18, self.current.span())
+            .note("write it as `==`")
+    )
+    let right = self.binary(if found.op == Implies {
+        IMPLIES
+    } else {
+        found.precedence
+    })?
+    if self.line_break() &&
+        (t.kind == Pipe ||
+            t.kind == Dots ||
+            t.kind == Minus)
+    {
+        return
+    }
+    send(if found {
+        first_of_all(1, 2, 3, 4)
+    } else {
+        second_of_all_things(1, 2, 3, 4, 5)
+    })
+}

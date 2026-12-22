@@ -202,6 +202,7 @@ impl Layout {
         if !hard && !alone && g.form != Stacked && self.fits(column + self.across(s, e) + self.rest_of_line(e)) { return (Joined, true) }
         let joined = match g.form {
             Items if g.last == NEVER => !(s + 1..e).any(|i| self.plan.flags[i] & HARD != 0)
+            Items if g.moves && self.hard[2 * e - 2] == self.hard[2 * g.last + 1] && self.fits((self.indent + 1) * INDENT + self.across(g.last, e - 1)) => false
             Items => g.hugs && self.hard[2 * g.last + 1] == self.hard[2 * s + 1] && self.hard[2 * e - 1] == self.hard[2 * e - 2] && self.reaches(column, s, g.last, e)
             Operators | Chain => {
                 if self.hard[2 * g.first] != self.hard[2 * s + 1] || !self.fits(column + self.across(s, g.first)) { return (Postponed, false) }
