@@ -967,6 +967,10 @@ impl<'p> Ops<'p> {
             return self.ar.eq(args[0], args[1]);
         }
         let ids = &self.sh.ids;
+        if def == ids.identical {
+            return self.ar.eq(args[0], args[1]);
+        }
+        let ids = &self.sh.ids;
         if def == ids.permutation {
             return self.ar.perm(args[0], args[1]);
         }
