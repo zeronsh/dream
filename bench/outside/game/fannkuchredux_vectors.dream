@@ -1,0 +1,95 @@
+type Order = Simd<u8, 16>
+
+const MOST: usize = 16
+
+struct Part {
+    checksum: i64
+    flips: u32
+}
+
+struct Tables {
+    flips: [Order; 16]
+    turns: [Order; 16]
+}
+
+fn tables() -> Tables {
+    var t = Tables { flips: [Simd.steps(); 16], turns: [Simd.steps(); 16] }
+    for n in 1..16usize {
+        var (flip, turn) = ([0u8; 16], [0u8; 16])
+        for i in 0..16usize {
+            flip[i] = if i <= n { n - i } else { i } as u8
+            turn[i] = if i < n { i + 1 } else if i == n { 0 } else { i } as u8
+        }
+        t.flips[n] = Simd.load(flip)
+        t.turns[n] = Simd.load(turn)
+    }
+    t
+}
+
+struct Walk {
+    order: Order
+    turns: [usize; 16]
+}
+
+fn walk_from(index: usize, n: usize, factorial: [usize; 17], tables: Tables) -> Walk {
+    var w = Walk { order: Simd.steps(), turns: [0; 16] }
+    var rest = index
+    for i in (1..n).rev() {
+        w.turns[i] = rest / factorial[i]
+        rest %= factorial[i]
+        for _ in 0..w.turns[i] { w.order = w.order.lookup(tables.turns[i]) }
+    }
+    w
+}
+
+impl Walk {
+    fn next(mut self, tables: Tables) {
+        var i = 1usize
+        loop {
+            self.order = self.order.lookup(tables.turns[i])
+            self.turns[i] += 1
+            if self.turns[i] <= i || i + 1 >= MOST { return }
+            self.turns[i] = 0
+            i += 1
+        }
+    }
+}
+
+fn count_flips(start: Order, tables: Tables) -> u32 {
+    var p = start
+    var count = 0u32
+    loop {
+        let first = p.lane(0) as usize
+        if first == 0 { return count }
+        p = p.lookup(tables.flips[first & 15])
+        count += 1
+    }
+}
+
+fn part(from: usize, to: usize, n: usize, factorial: [usize; 17], tables: Tables) -> Part {
+    var walk = walk_from(from, n, factorial, tables)
+    var (checksum, most) = (0i64, 0u32)
+    for index in from..to {
+        let flips = count_flips(walk.order, tables)
+        most = max(most, flips)
+        checksum += if index % 2 == 0 { flips as i64 } else { -(flips as i64) }
+        if index + 1 < to { walk.next(tables) }
+    }
+    Part { checksum, flips: most }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).map(|a| a.to_usize() else { 7 }) else { 7 }
+    var factorial = [1usize; 17]
+    for i in 1..=n { factorial[i] = factorial[i - 1] * i }
+    let total = factorial[n]
+    let tables = tables()
+    let size = max(total / 256 / 2 * 2, 2)
+    let starts: Vec<usize> = (0..total).step_by(size).collect()
+    let parts = starts.par_map(|from| part(from, min(from + size, total), n, factorial, tables))
+    let checksum = parts.iter().map(|p| p.checksum).sum()
+    let most = parts.iter().map(|p| p.flips).max() else { 0 }
+    Out.println("{checksum}\nPfannkuchen({n}) = {most}")
+}

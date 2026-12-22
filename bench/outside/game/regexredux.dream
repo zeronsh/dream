@@ -1,0 +1,73 @@
+use std.pattern.{Cache, Matcher}
+
+const VARIANTS: [str; 9] = [
+    "agggtaaa|tttaccct",
+    "[cgt]gggtaaa|tttaccc[acg]",
+    "a[act]ggtaaa|tttacc[agt]t",
+    "ag[act]gtaaa|tttac[agt]ct",
+    "agg[act]taaa|ttta[agt]cct",
+    "aggg[acg]aaa|ttt[cgt]ccct",
+    "agggt[cgt]aa|tt[acg]accct",
+    "agggta[cgt]a|t[acg]taccct",
+    "agggtaa[cgt]|[acg]ttaccct",
+]
+
+const REPLACEMENTS: [(str, str); 5] = [
+    ("tHa[Nt]", "<4>"),
+    ("aND|caN|Ha[DS]|WaS", "<3>"),
+    ("a[NSt]|BY", "<2>"),
+    ("<[^>]*>", "|"),
+    ("\\|[^|][^|]*\\|", "-"),
+]
+
+fn count(text: [u8], pattern: str) -> usize {
+    provide Alloc = Arena(1.mib)
+    let matcher = Matcher.new(pattern) else { panic("bad pattern {pattern}") }
+    var cache = matcher.cache()
+    var (at, found) = (0usize, 0usize)
+    while matcher.find(mut cache, text, at) is Some((_, end)) {
+        found += 1
+        at = end
+    }
+    found
+}
+
+fn replace(text: [u8], pattern: str, with: str) -> Vec<u8>
+    needs Alloc
+{
+    let matcher = Matcher.new(pattern) else { panic("bad pattern {pattern}") }
+    var cache = matcher.cache()
+    var out: Vec<u8> = Vec.with_capacity(text.len)
+    var at = 0usize
+    while matcher.find(mut cache, text, at) is Some((start, end)) {
+        out.extend(text[at..start])
+        out.extend(with.bytes())
+        at = end
+    }
+    out.extend(text[at..])
+    out
+}
+
+fn replaced_length(text: [u8]) -> usize {
+    provide Alloc = Arena(1.mib)
+    var now = text.to_vec()
+    for (pattern, with) in REPLACEMENTS { now = replace(now, pattern, with) }
+    now.len
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    var input: Vec<u8> = []
+    while In.read_more(mut input)? > 0 {}
+    let text = replace(input, ">.*\n|\n", "")
+    let jobs: Vec<usize> = (0..=VARIANTS.len).rev().collect()
+    let counts = jobs.par_map(|i| if i == VARIANTS.len {
+        replaced_length(text)
+    } else {
+        count(text, VARIANTS[i])
+    })
+    for (i, n) in counts.rev().take(VARIANTS.len).enumerate() { Out.println("{VARIANTS[i]} {n}") }
+    Out.println("\n{input.len}\n{text.len}\n{counts[0]}")
+}

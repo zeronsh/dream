@@ -1,0 +1,70 @@
+use bounce
+use cd
+use deltablue
+use havlak
+use json
+use list
+use mandelbrot
+use nbody
+use permute
+use queens
+use richards
+use sieve
+use storage
+use towers
+
+fn repeated(inner: i32, benchmark: fn() -> bool) -> bool {
+    for _ in 0..inner {
+        if !benchmark() { return false }
+    }
+    true
+}
+
+fn inner_loop(name: str, inner: i32) -> bool? {
+    Some(match name {
+        "Bounce" => repeated(inner, || bounce.benchmark())
+        "CD" => cd.run(inner)
+        "DeltaBlue" => deltablue.run(inner)
+        "Havlak" => havlak.run(inner)
+        "Json" => repeated(inner, || json.benchmark())
+        "List" => repeated(inner, || list.benchmark())
+        "Mandelbrot" => mandelbrot.run(inner)
+        "NBody" => nbody.run(inner)
+        "Permute" => repeated(inner, || permute.benchmark())
+        "Queens" => repeated(inner, || queens.benchmark())
+        "Richards" => repeated(inner, || richards.benchmark())
+        "Sieve" => repeated(inner, || sieve.benchmark())
+        "Storage" => repeated(inner, || storage.benchmark())
+        "Towers" => repeated(inner, || towers.benchmark())
+        _ => return None
+    })
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Proc, Clock
+{
+    let name = args.at(1) else {
+        Out.println("./harness benchmark [num-iterations [inner-iter]]")
+        Proc.exit(1)
+    }
+    let count = args.at(2).and_then(|a| a.to_i64()) else { 1 }
+    let inner = args.at(3).and_then(|a| a.to_i32()) else { 1 }
+    Out.println("Starting {name} benchmark ...")
+    var total = 0i64
+    for _ in 0..count {
+        let start = Clock.now()
+        let good = inner_loop(name, inner) else {
+            Err.println("Benchmark not recognized: {name}")
+            Proc.exit(1)
+        }
+        if !good {
+            Out.println("Benchmark failed with incorrect result")
+            Proc.exit(1)
+        }
+        let micros = Clock.now().since(start).as_micros()
+        Out.println("{name}: iterations=1 runtime: {micros}us")
+        total += micros
+    }
+    Out.println("{name}: iterations={count} average: {total / count}us total: {total}us\n")
+    Out.println("Total Runtime: {total}us")
+}

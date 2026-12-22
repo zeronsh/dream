@@ -1,0 +1,223 @@
+use std.refs.Ref
+
+pub trait Compare {
+    fn compare_to(self, other: Self) -> i32
+}
+
+pub struct Node<K, V> {
+    key: K
+    value: V
+    left: Ref<Node<K, V>>? = None
+    right: Ref<Node<K, V>>? = None
+    parent: Ref<Node<K, V>>? = None
+    red: bool = true
+}
+
+struct Top<K, V> {
+    root: Ref<Node<K, V>>? = None
+    fresh: Ref<Node<K, V>>? = None
+}
+
+pub struct Tree<K, V> { top: Ref<Top<K, V>> }
+
+fn minimum<K: Copy, V: Copy>(x: Ref<Node<K, V>>) -> Ref<Node<K, V>> {
+    var current = x
+    while current.left is Some(left) { current = left }
+    current
+}
+
+fn successor<K: Copy, V: Copy>(node: Ref<Node<K, V>>) -> Ref<Node<K, V>>? {
+    var x = node
+    if x.right is Some(right) { return Some(minimum(right)) }
+    var y = x.parent
+    while y is Some(p) && p.right == Some(x) {
+        x = p
+        y = p.parent
+    }
+    y
+}
+
+fn is_red<K: Copy, V: Copy>(x: Ref<Node<K, V>>?) -> bool { x is Some(n) && n.red }
+
+fn sure<K: Copy, V: Copy>(x: Ref<Node<K, V>>?) -> Ref<Node<K, V>> { x else { panic("no node") } }
+
+impl<K: Copy + Compare + Owned, V: Copy + Owned> Tree<K, V> {
+    pub fn new() -> Tree<K, V>
+        needs Alloc
+    {
+        Tree { top: Ref.new(Top {}) }
+    }
+    fn hang(self, old: Ref<Node<K, V>>, new: Ref<Node<K, V>>?) {
+        if old.parent is Some(p) {
+            if p.left == Some(old) { p.left = new } else { p.right = new }
+        } else {
+            self.top.root = new
+        }
+    }
+    fn left_rotate(self, x: Ref<Node<K, V>>) {
+        let y = sure(x.right)
+        x.right = y.left
+        if y.left is Some(l) { l.parent = Some(x) }
+        y.parent = x.parent
+        self.hang(x, Some(y))
+        y.left = Some(x)
+        x.parent = Some(y)
+    }
+    fn right_rotate(self, y: Ref<Node<K, V>>) {
+        let x = sure(y.left)
+        y.left = x.right
+        if x.right is Some(r) { r.parent = Some(y) }
+        x.parent = y.parent
+        self.hang(y, Some(x))
+        x.right = Some(y)
+        y.parent = Some(x)
+    }
+    pub fn put(self, key: K, value: V) -> V?
+        needs Alloc
+    {
+        var y: Ref<Node<K, V>>? = None
+        var at = self.top.root
+        while at is Some(n) {
+            y = at
+            let order = key.compare_to(n.key)
+            if order < 0 {
+                at = n.left
+            } else if order > 0 {
+                at = n.right
+            } else {
+                let old = n.value
+                n.value = value
+                return Some(old)
+            }
+        }
+        let z = Ref.new(Node { key, value, parent: y })
+        if y is Some(p) {
+            if key.compare_to(p.key) < 0 { p.left = Some(z) } else { p.right = Some(z) }
+        } else {
+            self.top.root = Some(z)
+        }
+        self.top.fresh = Some(z)
+        self.insert_fixup()
+        None
+    }
+    fn insert_fixup(self) {
+        var x = sure(self.top.fresh)
+        while x.parent is Some(first) && first.red {
+            let grand = sure(first.parent)
+            let is_left = grand.left == Some(first)
+            let uncle = if is_left { grand.right } else { grand.left }
+            if uncle is Some(u) && u.red {
+                first.red = false
+                u.red = false
+                grand.red = true
+                x = grand
+            } else {
+                if is_left {
+                    if first.right == Some(x) {
+                        x = first
+                        self.left_rotate(x)
+                    }
+                } else if first.left == Some(x) {
+                    x = first
+                    self.right_rotate(x)
+                }
+                let p = sure(x.parent)
+                let g = sure(p.parent)
+                p.red = false
+                g.red = true
+                if is_left { self.right_rotate(g) } else { self.left_rotate(g) }
+            }
+        }
+        sure(self.top.root).red = false
+    }
+    pub fn remove(self, key: K) -> V? {
+        var at = self.top.root
+        while at is Some(n) {
+            let order = key.compare_to(n.key)
+            if order == 0 { break }
+            at = if order < 0 { n.left } else { n.right }
+        }
+        let z = at?
+        let y = if z.left is None || z.right is None { z } else { sure(successor(z)) }
+        let x = if y.left is Some(_) { y.left } else { y.right }
+        let x_parent = y.parent
+        if x is Some(n) { n.parent = y.parent }
+        self.hang(y, x)
+        if y != z {
+            if !y.red { self.remove_fixup(x, x_parent) }
+            y.parent = z.parent
+            y.red = z.red
+            y.left = z.left
+            y.right = z.right
+            if z.left is Some(l) { l.parent = Some(y) }
+            if z.right is Some(r) { r.parent = Some(y) }
+            self.hang(z, Some(y))
+        } else if !y.red {
+            self.remove_fixup(x, x_parent)
+        }
+        Some(z.value)
+    }
+    fn remove_fixup(self, from: Ref<Node<K, V>>?, from_parent: Ref<Node<K, V>>?) {
+        var (x, x_parent) = (from, from_parent)
+        while x != self.top.root && !is_red(x) {
+            let p = sure(x_parent)
+            let is_left = x == p.left
+            var w = sure(if is_left { p.right } else { p.left })
+            if w.red {
+                w.red = false
+                p.red = true
+                if is_left { self.left_rotate(p) } else { self.right_rotate(p) }
+                w = sure(if is_left { p.right } else { p.left })
+            }
+            if !is_red(w.left) && !is_red(w.right) {
+                w.red = true
+                x = Some(p)
+                x_parent = p.parent
+            } else {
+                if is_left {
+                    if !is_red(w.right) {
+                        sure(w.left).red = false
+                        w.red = true
+                        self.right_rotate(w)
+                        w = sure(p.right)
+                    }
+                    w.red = p.red
+                    p.red = false
+                    if w.right is Some(r) { r.red = false }
+                    self.left_rotate(p)
+                } else {
+                    if !is_red(w.left) {
+                        sure(w.right).red = false
+                        w.red = true
+                        self.left_rotate(w)
+                        w = sure(p.left)
+                    }
+                    w.red = p.red
+                    p.red = false
+                    if w.left is Some(l) { l.red = false }
+                    self.right_rotate(p)
+                }
+                x = self.top.root
+                x_parent = None
+            }
+        }
+        if x is Some(n) { n.red = false }
+    }
+    pub fn get(self, key: K) -> V? {
+        var at = self.top.root
+        while at is Some(n) {
+            let order = key.compare_to(n.key)
+            if order == 0 { break }
+            at = if order < 0 { n.left } else { n.right }
+        }
+        Some(at?.value)
+    }
+    pub fn for_each(self, f: fn(K, V)) {
+        let root = self.top.root else { return }
+        var current = Some(minimum(root))
+        while current is Some(n) {
+            f(n.key, n.value)
+            current = successor(n)
+        }
+    }
+}

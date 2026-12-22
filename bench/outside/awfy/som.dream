@@ -1,0 +1,301 @@
+use std.refs.{Cells, Ref}
+
+const INITIAL_SIZE: usize = 10
+const INITIAL_CAPACITY: usize = 16
+
+pub struct Random { seed: i32 = 74755 }
+
+impl Random {
+    pub fn next(mut self) -> i32 {
+        self.seed = (self.seed * 1309 + 13849) & 65535
+        self.seed
+    }
+}
+
+struct Body<T> {
+    storage: Cells<T>?
+    room: usize
+    first: usize = 0
+    last: usize = 0
+}
+
+pub struct Vector<T> { body: Ref<Body<T>> }
+
+impl<T: Copy + Owned> Vector<T> {
+    pub fn new() -> Vector<T>
+        needs Alloc
+    {
+        Vector.with_room(INITIAL_SIZE)
+    }
+    pub fn with_room(room: usize) -> Vector<T>
+        needs Alloc
+    {
+        Vector { body: Ref.new(Body { storage: None, room }) }
+    }
+    pub fn with(item: T) -> Vector<T>
+        needs Alloc
+    {
+        let v: Vector<T> = Vector.with_room(1)
+        v.append(item)
+        v
+    }
+    pub fn size(self) -> usize { self.body.last - self.body.first }
+    pub fn is_empty(self) -> bool { self.body.last == self.body.first }
+    pub fn at(self, index: usize) -> T? {
+        if index >= self.size() { return None }
+        Some(self.body.storage?.at(self.body.first + index).get())
+    }
+    pub fn at_put(self, index: usize, item: T)
+        needs Alloc
+    {
+        let at = self.body.first + index
+        self.reserve(at, item)
+        if self.body.storage is Some(cells) { cells.at(at).set(item) }
+        self.body.last = max(self.body.last, at + 1)
+    }
+    pub fn append(self, item: T)
+        needs Alloc
+    {
+        let at = self.body.last
+        self.reserve(at, item)
+        if self.body.storage is Some(cells) { cells.at(at).set(item) }
+        self.body.last = at + 1
+    }
+    fn reserve(self, index: usize, filler: T)
+        needs Alloc
+    {
+        if self.body.storage is Some(cells) && index < cells.len { return }
+        var room = self.body.room
+        while room <= index { room *= 2 }
+        let old = self.body.storage
+        self.body.storage = Some(Cells.new(room, filler))
+        self.body.room = room
+        if old is Some(from) && self.body.storage is Some(to) {
+            for i in 0..self.body.last { to.at(i).set(from.at(i).get()) }
+        }
+    }
+    pub fn for_each(self, f: fn(T)) {
+        let cells = self.body.storage else { return }
+        for i in self.body.first..self.body.last { f(cells.at(i).get()) }
+    }
+    pub fn has_some(self, f: fn(T) -> bool) -> bool {
+        let cells = self.body.storage else { return false }
+        for i in self.body.first..self.body.last {
+            if f(cells.at(i).get()) { return true }
+        }
+        false
+    }
+    pub fn remove_first(self) -> T? {
+        if self.is_empty() { return None }
+        let first = self.body.first
+        self.body.first = first + 1
+        Some(self.body.storage?.at(first).get())
+    }
+    pub fn remove(self, item: T) -> bool
+        where T: Eq
+    {
+        let cells = self.body.storage else { return false }
+        var found = false
+        var end = self.body.first
+        for i in self.body.first..self.body.last {
+            let x = cells.at(i).get()
+            if x == item {
+                found = true
+            } else {
+                cells.at(end).set(x)
+                end += 1
+            }
+        }
+        self.body.last = end
+        found
+    }
+    pub fn sort(self, compare: fn(T, T) -> i32) {
+        if self.size() > 0 { self.sort_range(self.body.first, self.body.last - 1, compare) }
+    }
+    fn sort_range(self, i: usize, j: usize, compare: fn(T, T) -> i32) {
+        let cells = self.body.storage else { return }
+        let n = j + 1 - i
+        if n <= 1 { return }
+        var (di, dj) = (cells.at(i).get(), cells.at(j).get())
+        if compare(di, dj) > 0 {
+            self.swap(i, j)
+            let kept = di
+            di = dj
+            dj = kept
+        }
+        if n <= 2 { return }
+        let middle = (i + j) / 2
+        var dij = cells.at(middle).get()
+        if compare(di, dij) <= 0 {
+            if compare(dij, dj) > 0 {
+                self.swap(j, middle)
+                dij = dj
+            }
+        } else {
+            self.swap(i, middle)
+            dij = di
+        }
+        if n <= 3 { return }
+        var (k, l) = (i, j - 1)
+        loop {
+            while k <= l && compare(dij, cells.at(l).get()) <= 0 { l -= 1 }
+            k += 1
+            while k <= l && compare(cells.at(k).get(), dij) <= 0 { k += 1 }
+            if k > l { break }
+            self.swap(k, l)
+        }
+        self.sort_range(i, l, compare)
+        self.sort_range(k, j, compare)
+    }
+    fn swap(self, i: usize, j: usize) {
+        let cells = self.body.storage else { return }
+        let kept = cells.at(i).get()
+        cells.at(i).set(cells.at(j).get())
+        cells.at(j).set(kept)
+    }
+}
+
+pub struct Set<T> { items: Vector<T> }
+
+impl<T: Copy + Eq + Owned> Set<T> {
+    pub fn new() -> Set<T>
+        needs Alloc
+    {
+        Set { items: Vector.new() }
+    }
+    pub fn size(self) -> usize { self.items.size() }
+    pub fn for_each(self, f: fn(T)) { self.items.for_each(f) }
+    pub fn contains(self, item: T) -> bool { self.items.has_some(|x| x == item) }
+    pub fn add(self, item: T)
+        needs Alloc
+    {
+        if !self.contains(item) { self.items.append(item) }
+    }
+}
+
+pub trait CustomHash: Eq {
+    fn custom_hash(self) -> u32
+}
+
+struct Entry<K, V> {
+    hash: u32
+    key: K
+    value: V
+    next: Ref<Entry<K, V>>?
+}
+
+struct Table<K, V> {
+    buckets: Cells<Ref<Entry<K, V>>?>
+    size: usize = 0
+}
+
+pub struct Dictionary<K, V> { table: Ref<Table<K, V>> }
+
+impl<K: Copy + CustomHash + Owned, V: Copy + Owned> Dictionary<K, V> {
+    pub fn new() -> Dictionary<K, V>
+        needs Alloc
+    {
+        Dictionary { table: Ref.new(Table { buckets: Cells.new(INITIAL_CAPACITY, None) }) }
+    }
+    fn hash(self, key: K) -> u32 {
+        let h = key.custom_hash()
+        h ^ h >> 16
+    }
+    fn find(self, key: K) -> Ref<Entry<K, V>>? {
+        let hash = self.hash(key)
+        var at = self.table.buckets.at(hash as usize & self.table.buckets.len - 1).get()
+        while at is Some(e) {
+            if e.hash == hash && e.key == key { return at }
+            at = e.next
+        }
+        None
+    }
+    pub fn at(self, key: K) -> V? {
+        let e = self.find(key)?
+        Some(e.value)
+    }
+    pub fn at_put(self, key: K, value: V)
+        needs Alloc
+    {
+        let hash = self.hash(key)
+        let bucket = self.table.buckets.at(hash as usize & self.table.buckets.len - 1)
+        if bucket.get() is Some(head) {
+            var e = head
+            loop {
+                if e.hash == hash && e.key == key {
+                    e.value = value
+                    return
+                }
+                if e.next is Some(next) { e = next } else { break }
+            }
+            e.next = Some(Ref.new(Entry { hash, key, value, next: None }))
+        } else {
+            bucket.set(Some(Ref.new(Entry { hash, key, value, next: None })))
+        }
+        self.table.size += 1
+        if self.table.size > self.table.buckets.len { self.resize() }
+    }
+    fn resize(self)
+        needs Alloc
+    {
+        let old = self.table.buckets
+        let split = old.len as u32
+        self.table.buckets = Cells.new(old.len * 2, None)
+        for i in 0..old.len {
+            var (low, high): (Ref<Entry<K, V>>?, Ref<Entry<K, V>>?) = (None, None)
+            var at = old.at(i).get()
+            while at is Some(e) {
+                at = e.next
+                e.next = None
+                if e.hash & split == 0 {
+                    if low is Some(tail) {
+                        tail.next = Some(e)
+                    } else {
+                        self.table.buckets.at(i).set(Some(e))
+                    }
+                    low = Some(e)
+                } else {
+                    if high is Some(tail) {
+                        tail.next = Some(e)
+                    } else {
+                        self.table.buckets.at(i + old.len).set(Some(e))
+                    }
+                    high = Some(e)
+                }
+            }
+        }
+    }
+    pub fn keys(self) -> Vector<K>
+        needs Alloc
+    {
+        let out: Vector<K> = Vector.new()
+        for bucket in self.table.buckets.iter() {
+            var at = bucket.get()
+            while at is Some(e) {
+                out.append(e.key)
+                at = e.next
+            }
+        }
+        out
+    }
+}
+
+pub struct List<T> { storage: Vec<T> }
+
+impl<T> List<T> {
+    pub fn new() -> List<T>
+        needs Alloc
+    {
+        List { storage: Vec.with_capacity(INITIAL_SIZE) }
+    }
+    pub fn size(self) -> usize { self.storage.len }
+    pub fn at(self, index: usize) -> view T? {
+        if index >= self.storage.len { return None }
+        Some(self.storage[index])
+    }
+    pub fn append(mut self, move item: T)
+        needs Alloc
+    {
+        self.storage.push(move item)
+    }
+}

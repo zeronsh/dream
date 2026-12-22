@@ -1,0 +1,171 @@
+use std.pattern.{Cache, Matcher}
+use std.patternsyntax.Options
+
+struct Benchmark {
+    model: str = ""
+    patterns: Vec<str>
+    haystack: [u8] = []
+    options: Options = Options { groups: false }
+    most_runs: u64 = 0
+    most_warmups: u64 = 0
+    most_time: i64 = 0
+    most_warmup_time: i64 = 0
+}
+
+struct Sample {
+    nanos: i64
+    count: usize
+}
+
+fn number(bytes: [u8]) -> i64 {
+    var n = 0i64
+    for b in bytes { n = n * 10 + (b - b'0') as i64 }
+    n
+}
+
+fn text(bytes: [u8]) -> str {
+    str.from_utf8(bytes) else { panic("a value of the benchmark is not UTF-8") }
+}
+
+fn parsed(all: [u8]) -> Benchmark
+    needs Alloc
+{
+    var b = Benchmark { patterns: [] }
+    var at = 0usize
+    while at < all.len {
+        let key_end = at + (all[at..].find(b':') else { panic("no key") })
+        let len_end = key_end + 1 + (all[key_end + 1..].find(b':') else { panic("no length") })
+        let len = number(all[key_end + 1..len_end]) as usize
+        let value = all[len_end + 1..len_end + 1 + len]
+        match text(all[at..key_end]) {
+            "model" => b.model = text(value)
+            "pattern" => b.patterns.push(text(value))
+            "haystack" => b.haystack = value
+            "case-insensitive" => b.options.ignore_case = value == b"true"
+            "unicode" => b.options.unicode = value == b"true"
+            "max-iters" => b.most_runs = number(value) as u64
+            "max-warmup-iters" => b.most_warmups = number(value) as u64
+            "max-time" => b.most_time = number(value)
+            "max-warmup-time" => b.most_warmup_time = number(value)
+            _ => {}
+        }
+        at = len_end + len + 2
+    }
+    b
+}
+
+fn count_all(m: Matcher, mut cache: Cache, bytes: [u8], each: fn(usize, usize)) {
+    var from = 0usize
+    while m.find(mut cache, bytes, from) is Some((start, end)) {
+        each(start, end)
+        from = if end > start { end } else { end + 1 }
+    }
+}
+
+fn count(m: Matcher, mut cache: Cache, bytes: [u8]) -> usize {
+    var n = 0usize
+    count_all(m, mut cache, bytes, |_, _| n += 1)
+    n
+}
+
+fn spans(m: Matcher, mut cache: Cache, bytes: [u8]) -> usize {
+    var n = 0usize
+    count_all(m, mut cache, bytes, |start, end| n += end - start)
+    n
+}
+
+fn captures(m: Matcher, mut cache: Cache, bytes: [u8], mut slots: [usize]) -> usize {
+    var (n, from) = (0usize, 0usize)
+    while m.find_groups(mut cache, bytes, from, mut slots) {
+        for i in (0..slots.len).step_by(2) { n += (slots[i] != usize.MAX) as usize }
+        from = slots[1]
+    }
+    n
+}
+
+fn lines(bytes: [u8], each: fn([u8])) {
+    var rest = bytes
+    while rest.len > 0 {
+        let end = rest.find(b'\n') else { rest.len }
+        let is_dos = end > 0 && end < rest.len && rest[end - 1] == b'\r'
+        each(rest[.. if is_dos { end - 1 } else { end }])
+        rest = rest[min(end + 1, rest.len)..]
+    }
+}
+
+fn measured(b: Benchmark, run: fn() -> Sample) -> Vec<Sample>
+    needs Alloc, Clock
+{
+    var samples: Vec<Sample> = []
+    let warm = Clock.now()
+    for _ in 0..b.most_warmups {
+        run()
+        if Clock.now().since(warm).as_nanos() >= b.most_warmup_time { break }
+    }
+    let begun = Clock.now()
+    for _ in 0..b.most_runs {
+        samples.push(run())
+        if Clock.now().since(begun).as_nanos() >= b.most_time { break }
+    }
+    samples
+}
+
+fn compiled(b: Benchmark, options: Options) -> Matcher
+    needs Alloc
+{
+    Matcher.any_of(b.patterns, options) catch {
+        e => panic("{e}")
+    }
+}
+
+fn answer(b: Benchmark, m: Matcher, mut cache: Cache, mut slots: [usize]) -> usize {
+    var n = 0usize
+    match b.model {
+        "count" => n = count(m, mut cache, b.haystack)
+        "count-spans" => n = spans(m, mut cache, b.haystack)
+        "count-captures" => n = captures(m, mut cache, b.haystack, mut slots)
+        "grep" => lines(b.haystack, |line| n += m.is_match(mut cache, line) as usize)
+        "grep-captures" => lines(b.haystack, |line| n += captures(m, mut cache, line, mut slots))
+        _ => panic("this engine does not know the model {b.model}")
+    }
+    n
+}
+
+fn samples(b: Benchmark) -> Vec<Sample>
+    needs Alloc, Clock
+{
+    if b.model == "compile" {
+        return measured(b) || {
+            let start = Clock.now()
+            let m = compiled(b, b.options)
+            let nanos = Clock.now().since(start).as_nanos()
+            var cache = m.cache()
+            Sample { nanos, count: count(m, mut cache, b.haystack) }
+        }
+    }
+    var options = b.options
+    options.groups = b.model.ends_with("captures")
+    let m = compiled(b, options)
+    var cache = m.cache()
+    var slots: Vec<usize> = [0; 2 * m.group_count() + 2]
+    measured(b) || {
+        let start = Clock.now()
+        let count = answer(b, m, mut cache, mut slots)
+        Sample { nanos: Clock.now().since(start).as_nanos(), count }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, In, Out, Clock
+{
+    if args.contains("--version") {
+        Out.println("1")
+        return
+    }
+    var all: Vec<u8> = []
+    while (In.read_more(mut all) else { panic("cannot read the benchmark") }) > 0 {}
+    let b = parsed(all)
+    let found = samples(b)
+    if args.contains("--quiet") { return }
+    for s in found { Out.println("{s.nanos},{s.count}") }
+}

@@ -1,0 +1,35 @@
+use som.Random
+use std.refs.Cells
+
+struct Tree { children: Cells<Tree?> }
+
+struct Storage {
+    count: i32 = 0
+    leaf_sum: i32 = 0
+}
+
+impl Storage {
+    fn build_tree_depth(mut self, depth: i32, mut random: Random) -> Tree
+        needs Alloc
+    {
+        self.count += 1
+        if depth == 1 {
+            let size = random.next() % 10 + 1
+            self.leaf_sum += size
+            return Tree { children: Cells.new(size as usize, None) }
+        }
+        let children: Cells<Tree?> = Cells.new(4, None)
+        for i in 0..4usize {
+            children.at(i).set(Some(self.build_tree_depth(depth - 1, mut random)))
+        }
+        Tree { children }
+    }
+}
+
+pub fn benchmark() -> bool {
+    provide Alloc = Arena(64.kib)
+    var random = Random {}
+    var s = Storage {}
+    s.build_tree_depth(7, mut random)
+    s.leaf_sum == 22420 && s.count == 5461
+}

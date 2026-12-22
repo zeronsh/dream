@@ -1,0 +1,107 @@
+type Four = Simd<f64, 4>
+
+const STEPS: [f64; 4] = [0.0, 1.0, 2.0, 3.0]
+const AHEAD: usize = 2
+
+fn a(i: usize, j: usize) -> f64 {
+    1.0 / ((i + j) * (i + j + 1) / 2 + i + 1) as f64
+}
+
+struct Piece {
+    from: usize
+    values: Vec<f64>
+}
+
+fn pieces(n: usize) -> Vec<Piece>
+    needs Alloc
+{
+    let size = max(n.div_ceil(64), 1)
+    (0..n).step_by(size).map(|from| Piece { from, values: [0.0; min(size, n - from)] }).collect()
+}
+
+fn gather(from: [Piece], mut into: [f64]) {
+    for p in from {
+        for (i, x) in p.values.iter().enumerate() { into[p.from + i] = x }
+    }
+}
+
+fn sum_of_row(i: usize, v: [f64]) -> f64 {
+    let (half, one, row): (Four, Four, Four) = (
+        Simd.splat(0.5),
+        Simd.splat(1.0),
+        Simd.splat((i + 1) as f64)
+    )
+    let step: Four = Simd.splat(4.0)
+    var at: Four = Simd.load(STEPS) + Simd.splat(i as f64)
+    var sums: [Four; AHEAD] = [Simd.splat(0.0); AHEAD]
+    var j = 0usize
+    while j + 4 * AHEAD <= v.len {
+        for k in 0..AHEAD {
+            sums[k] = sums[k] + Simd.load(v[j + 4 * k..]) / (at * (at + one) * half + row)
+            at = at + step
+        }
+        j += 4 * AHEAD
+    }
+    var sum = (sums[0] + sums[1]).sum()
+    for k in j..v.len { sum += a(i, k) * v[k] }
+    sum
+}
+
+fn sum_of_column(i: usize, v: [f64]) -> f64 {
+    let (half, one): (Four, Four) = (Simd.splat(0.5), Simd.splat(1.0))
+    let step: Four = Simd.splat(4.0)
+    var row: Four = Simd.load(STEPS)
+    let column: Four = Simd.splat(i as f64)
+    var sums: [Four; AHEAD] = [Simd.splat(0.0); AHEAD]
+    var j = 0usize
+    while j + 4 * AHEAD <= v.len {
+        for k in 0..AHEAD {
+            let at = row + column
+            sums[k] = sums[k] + Simd.load(v[j + 4 * k..]) / (at * (at + one) * half + row + one)
+            row = row + step
+        }
+        j += 4 * AHEAD
+    }
+    var sum = (sums[0] + sums[1]).sum()
+    for k in j..v.len { sum += a(k, i) * v[k] }
+    sum
+}
+
+fn multiply_av(v: [f64], mut out: [Piece]) {
+    out.par_change |mut p| {
+        for i in 0..p.values.len { p.values[i] = sum_of_row(p.from + i, v) }
+    }
+}
+
+fn multiply_atv(v: [f64], mut out: [Piece]) {
+    out.par_change |mut p| {
+        for i in 0..p.values.len { p.values[i] = sum_of_column(p.from + i, v) }
+    }
+}
+
+fn multiply_atav(v: [f64], mut out: [f64], mut between: [f64], mut work: [Piece]) {
+    multiply_av(v, mut work)
+    gather(work, mut between)
+    multiply_atv(between, mut work)
+    gather(work, mut out)
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).map(|a| a.to_usize() else { 100 }) else { 100 }
+    var u: Vec<f64> = [1.0; n]
+    var v: Vec<f64> = [0.0; n]
+    var between: Vec<f64> = [0.0; n]
+    var work = pieces(n)
+    for _ in 0..10 {
+        multiply_atav(u, mut v, mut between, mut work)
+        multiply_atav(v, mut u, mut between, mut work)
+    }
+    var (uv, vv) = (0.0, 0.0)
+    for i in 0..n {
+        uv += u[i] * v[i]
+        vv += v[i] * v[i]
+    }
+    Out.println("{(uv / vv).sqrt():.9}")
+}

@@ -1,0 +1,297 @@
+use som.Vector
+use tree.{Compare, Tree}
+
+const MIN_X: f64 = 0.0
+const MIN_Y: f64 = 0.0
+const MAX_X: f64 = 1000.0
+const MAX_Y: f64 = 1000.0
+const MIN_Z: f64 = 0.0
+const MAX_Z: f64 = 10.0
+const PROXIMITY_RADIUS: f64 = 1.0
+const GOOD_VOXEL_SIZE: f64 = PROXIMITY_RADIUS * 2.0
+const HORIZONTAL: Vector2D = Vector2D { x: GOOD_VOXEL_SIZE, y: 0.0 }
+const VERTICAL: Vector2D = Vector2D { x: 0.0, y: GOOD_VOXEL_SIZE }
+
+struct Vector2D {
+    x: f64
+    y: f64
+}
+
+fn compare_numbers(a: f64, b: f64) -> i32 {
+    if a == b { return 0 }
+    if a < b { return -1 }
+    if a > b { return 1 }
+    if a == a { 1 } else { -1 }
+}
+
+impl Vector2D {
+    fn plus(self, other: Vector2D) -> Vector2D {
+        Vector2D { x: self.x + other.x, y: self.y + other.y }
+    }
+    fn minus(self, other: Vector2D) -> Vector2D {
+        Vector2D { x: self.x - other.x, y: self.y - other.y }
+    }
+}
+
+impl Compare for Vector2D {
+    fn compare_to(self, other: Vector2D) -> i32 {
+        let result = compare_numbers(self.x, other.x)
+        if result != 0 { result } else { compare_numbers(self.y, other.y) }
+    }
+}
+
+struct Vector3D {
+    x: f64
+    y: f64
+    z: f64
+}
+
+impl Vector3D {
+    fn plus(self, o: Vector3D) -> Vector3D {
+        Vector3D { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z }
+    }
+    fn minus(self, o: Vector3D) -> Vector3D {
+        Vector3D { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z }
+    }
+    fn dot(self, o: Vector3D) -> f64 { self.x * o.x + self.y * o.y + self.z * o.z }
+    fn squared_magnitude(self) -> f64 { self.dot(self) }
+    fn magnitude(self) -> f64 { self.squared_magnitude().sqrt() }
+    fn times(self, amount: f64) -> Vector3D {
+        Vector3D { x: self.x * amount, y: self.y * amount, z: self.z * amount }
+    }
+}
+
+struct CallSign { value: i32 }
+
+impl Compare for CallSign {
+    fn compare_to(self, other: CallSign) -> i32 {
+        if self.value == other.value { 0 } else if self.value < other.value { -1 } else { 1 }
+    }
+}
+
+struct Collision {
+    aircraft_a: CallSign
+    aircraft_b: CallSign
+    position: Vector3D
+}
+
+struct Aircraft {
+    callsign: CallSign
+    position: Vector3D
+}
+
+struct Motion {
+    callsign: CallSign
+    pos_one: Vector3D
+    pos_two: Vector3D
+}
+
+impl Motion {
+    fn delta(self) -> Vector3D { self.pos_two.minus(self.pos_one) }
+    fn find_intersection(self, other: Motion) -> Vector3D? {
+        let (init1, init2) = (self.pos_one, other.pos_one)
+        let (vec1, vec2) = (self.delta(), other.delta())
+        let radius = PROXIMITY_RADIUS
+        let a = vec2.minus(vec1).squared_magnitude()
+        if a != 0.0 {
+            let b = 2.0 * init1.minus(init2).dot(vec1.minus(vec2))
+            let c = -radius * radius + init2.minus(init1).squared_magnitude()
+            let discr = b * b - 4.0 * a * c
+            if discr < 0.0 { return None }
+            let v1 = (-b - discr.sqrt()) / (2.0 * a)
+            let v2 = (-b + discr.sqrt()) / (2.0 * a)
+            if v1 <= v2 &&
+                (v1 <= 1.0 && 1.0 <= v2 || v1 <= 0.0 && 0.0 <= v2 || 0.0 <= v1 && v2 <= 1.0)
+            {
+                let v = if v1 <= 0.0 { 0.0 } else { v1 }
+                let result = init1.plus(vec1.times(v)).plus(init2.plus(vec2.times(v))).times(0.5)
+                if result.x >= MIN_X &&
+                    result.x <= MAX_X &&
+                    result.y >= MIN_Y &&
+                    result.y <= MAX_Y &&
+                    result.z >= MIN_Z &&
+                    result.z <= MAX_Z
+                {
+                    return Some(result)
+                }
+            }
+            return None
+        }
+        if init2.minus(init1).magnitude() <= radius {
+            Some(init1.plus(init2).times(0.5))
+        } else {
+            None
+        }
+    }
+}
+
+fn is_in_voxel(voxel: Vector2D, motion: Motion) -> bool {
+    if voxel.x > MAX_X || voxel.x < MIN_X || voxel.y > MAX_Y || voxel.y < MIN_Y { return false }
+    let (init, fin) = (motion.pos_one, motion.pos_two)
+    let v_s = GOOD_VOXEL_SIZE
+    let r = PROXIMITY_RADIUS / 2.0
+    let (v_x, x0, xv) = (voxel.x, init.x, fin.x - init.x)
+    let (v_y, y0, yv) = (voxel.y, init.y, fin.y - init.y)
+    var low_x = (v_x - r - x0) / xv
+    var high_x = (v_x + v_s + r - x0) / xv
+    if xv < 0.0 {
+        let kept = low_x
+        low_x = high_x
+        high_x = kept
+    }
+    var low_y = (v_y - r - y0) / yv
+    var high_y = (v_y + v_s + r - y0) / yv
+    if yv < 0.0 {
+        let kept = low_y
+        low_y = high_y
+        high_y = kept
+    }
+    (xv == 0.0 && v_x <= x0 + r && x0 - r <= v_x + v_s ||
+            low_x <= 1.0 && 1.0 <= high_x ||
+            low_x <= 0.0 && 0.0 <= high_x ||
+            0.0 <= low_x && high_x <= 1.0) &&
+        (yv == 0.0 && v_y <= y0 + r && y0 - r <= v_y + v_s ||
+            low_y <= 1.0 && 1.0 <= high_y ||
+            low_y <= 0.0 && 0.0 <= high_y ||
+            0.0 <= low_y && high_y <= 1.0) &&
+        (xv == 0.0 ||
+            yv == 0.0 ||
+            low_y <= high_x && high_x <= high_y ||
+            low_y <= low_x && low_x <= high_y ||
+            low_x <= low_y && high_y <= high_x)
+}
+
+type VoxelMap = Tree<Vector2D, Vector<Motion>>
+
+fn put_into_map(map: VoxelMap, voxel: Vector2D, motion: Motion)
+    needs Alloc
+{
+    if map.get(voxel) is Some(array) {
+        array.append(motion)
+    } else {
+        let array: Vector<Motion> = Vector.new()
+        array.append(motion)
+        map.put(voxel, array)
+    }
+}
+
+fn recurse(map: VoxelMap, seen: Tree<Vector2D, bool>, next: Vector2D, motion: Motion)
+    needs Alloc
+{
+    if !is_in_voxel(next, motion) { return }
+    if seen.put(next, true) == Some(true) { return }
+    put_into_map(map, next, motion)
+    recurse(map, seen, next.minus(HORIZONTAL), motion)
+    recurse(map, seen, next.plus(HORIZONTAL), motion)
+    recurse(map, seen, next.minus(VERTICAL), motion)
+    recurse(map, seen, next.plus(VERTICAL), motion)
+    recurse(map, seen, next.minus(HORIZONTAL).minus(VERTICAL), motion)
+    recurse(map, seen, next.minus(HORIZONTAL).plus(VERTICAL), motion)
+    recurse(map, seen, next.plus(HORIZONTAL).minus(VERTICAL), motion)
+    recurse(map, seen, next.plus(HORIZONTAL).plus(VERTICAL), motion)
+}
+
+fn voxel_hash(position: Vector3D) -> Vector2D {
+    let x_div = (position.x / GOOD_VOXEL_SIZE) as i32
+    let y_div = (position.y / GOOD_VOXEL_SIZE) as i32
+    var x = GOOD_VOXEL_SIZE * x_div as f64
+    var y = GOOD_VOXEL_SIZE * y_div as f64
+    if position.x < 0.0 { x -= GOOD_VOXEL_SIZE }
+    if position.y < 0.0 { y -= GOOD_VOXEL_SIZE }
+    Vector2D { x, y }
+}
+
+fn reduce_collision_set(motions: Vector<Motion>) -> Vector<Vector<Motion>>
+    needs Alloc
+{
+    let map: VoxelMap = Tree.new()
+    motions.for_each() |motion| {
+        let seen: Tree<Vector2D, bool> = Tree.new()
+        recurse(map, seen, voxel_hash(motion.pos_one), motion)
+    }
+    let result: Vector<Vector<Motion>> = Vector.new()
+    map.for_each(|_, value| if value.size() > 1 { result.append(value) })
+    result
+}
+
+fn collisions_of(motions: Vector<Motion>) -> usize
+    needs Alloc
+{
+    let all_reduced = reduce_collision_set(motions)
+    let collisions: Vector<Collision> = Vector.new()
+    all_reduced.for_each() |reduced| {
+        for i in 0..reduced.size() {
+            let motion1 = reduced.at(i) else { break }
+            for j in i + 1..reduced.size() {
+                let motion2 = reduced.at(j) else { break }
+                if motion1.find_intersection(motion2) is Some(position) {
+                    collisions.append(Collision {
+                        aircraft_a: motion1.callsign,
+                        aircraft_b: motion2.callsign,
+                        position
+                    })
+                }
+            }
+        }
+    }
+    collisions.size()
+}
+
+fn handle_new_frame(state: Tree<CallSign, Vector3D>, frame: Vector<Aircraft>) -> usize
+    needs Alloc
+{
+    let motions: Vector<Motion> = Vector.new()
+    let seen: Tree<CallSign, bool> = Tree.new()
+    frame.for_each() |aircraft| {
+        let old = state.put(aircraft.callsign, aircraft.position)
+        seen.put(aircraft.callsign, true)
+        motions.append(Motion {
+            callsign: aircraft.callsign,
+            pos_one: old else { aircraft.position },
+            pos_two: aircraft.position
+        })
+    }
+    let to_remove: Vector<CallSign> = Vector.new()
+    state.for_each(|key, _| if seen.get(key) != Some(true) { to_remove.append(key) })
+    to_remove.for_each(|key| state.remove(key))
+    collisions_of(motions)
+}
+
+fn simulate(aircraft: Vector<CallSign>, time: f64) -> Vector<Aircraft>
+    needs Alloc
+{
+    let frame: Vector<Aircraft> = Vector.new()
+    for i in (0..aircraft.size()).step_by(2) {
+        let a = aircraft.at(i) else { break }
+        let b = aircraft.at(i + 1) else { break }
+        frame.append(Aircraft {
+            callsign: a,
+            position: Vector3D { x: time, y: time.cos() * 2.0 + i as f64 * 3.0, z: 10.0 }
+        })
+        frame.append(Aircraft {
+            callsign: b,
+            position: Vector3D { x: time, y: time.sin() * 2.0 + i as f64 * 3.0, z: 10.0 }
+        })
+    }
+    frame
+}
+
+const RESULTS: [(i32, usize); 7] = [
+    (1000, 14484),
+    (500, 14484),
+    (250, 10830),
+    (200, 8655),
+    (100, 4305),
+    (10, 390),
+    (2, 42)
+]
+
+pub fn run(inner: i32) -> bool {
+    provide Alloc = Arena(1.mib)
+    let aircraft: Vector<CallSign> = Vector.new()
+    for value in 0..inner { aircraft.append(CallSign { value }) }
+    let state: Tree<CallSign, Vector3D> = Tree.new()
+    var collisions = 0usize
+    for i in 0..200 { collisions += handle_new_frame(state, simulate(aircraft, i as f64 / 10.0)) }
+    RESULTS.iter().any(|(n, found)| n == inner && found == collisions)
+}

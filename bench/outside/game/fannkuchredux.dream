@@ -1,0 +1,91 @@
+const MOST: usize = 16
+
+struct Part {
+    checksum: i64
+    flips: u32
+}
+
+struct Walk {
+    order: [u8; 16]
+    turns: [usize; 16]
+}
+
+fn walk_from(index: usize, n: usize, factorial: [usize; 17]) -> Walk {
+    var w = Walk { order: [0; 16], turns: [0; 16] }
+    for i in 0..n { w.order[i] = i as u8 }
+    var rest = index
+    for i in (1..n).rev() {
+        let turn = rest / factorial[i]
+        rest %= factorial[i]
+        w.turns[i] = turn
+        let before = w.order
+        for j in 0..=i { w.order[j] = before[(j + turn) % (i + 1)] }
+    }
+    w
+}
+
+impl Walk {
+    fn next(mut self) {
+        let second = self.order[1]
+        self.order[1] = self.order[0]
+        self.order[0] = second
+        var i = 1usize
+        loop {
+            self.turns[i] += 1
+            if self.turns[i] <= i || i + 1 >= MOST { return }
+            self.turns[i] = 0
+            i += 1
+            let first = self.order[0]
+            for j in 0..i { self.order[j] = self.order[j + 1] }
+            self.order[i] = first
+        }
+    }
+}
+
+fn count_flips(start: [u8; 16]) -> u32 {
+    var p = start
+    var count = 0u32
+    var first = p[0] as usize
+    while first != 0 {
+        let next = p[first & 15]
+        p[first & 15] = first as u8
+        var (lo, hi) = (1usize, first - 1)
+        while lo < hi {
+            let kept = p[lo & 15]
+            p[lo & 15] = p[hi & 15]
+            p[hi & 15] = kept
+            lo += 1
+            hi -= 1
+        }
+        first = next as usize
+        count += 1
+    }
+    count
+}
+
+fn part(from: usize, to: usize, n: usize, factorial: [usize; 17]) -> Part {
+    var walk = walk_from(from, n, factorial)
+    var (checksum, most) = (0i64, 0u32)
+    for index in from..to {
+        let flips = count_flips(walk.order)
+        most = max(most, flips)
+        checksum += if index % 2 == 0 { flips as i64 } else { -(flips as i64) }
+        if index + 1 < to { walk.next() }
+    }
+    Part { checksum, flips: most }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).map(|a| a.to_usize() else { 7 }) else { 7 }
+    var factorial = [1usize; 17]
+    for i in 1..=n { factorial[i] = factorial[i - 1] * i }
+    let total = factorial[n]
+    let size = max(total / 256 / 2 * 2, 2)
+    let starts: Vec<usize> = (0..total).step_by(size).collect()
+    let parts = starts.par_map(|from| part(from, min(from + size, total), n, factorial))
+    let checksum = parts.iter().map(|p| p.checksum).sum()
+    let most = parts.iter().map(|p| p.flips).max() else { 0 }
+    Out.println("{checksum}\nPfannkuchen({n}) = {most}")
+}

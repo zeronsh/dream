@@ -1,0 +1,49 @@
+struct Queens {
+    free_maxs: [bool; 16] = [true; 16]
+    free_rows: [bool; 8] = [true; 8]
+    free_mins: [bool; 16] = [true; 16]
+    queen_rows: [i32; 8] = [-1; 8]
+    count: i32 = 0
+    checksum: i32 = 0
+}
+
+impl Queens {
+    fn queens(mut self) -> bool {
+        self.free_rows = [true; 8]
+        self.free_maxs = [true; 16]
+        self.free_mins = [true; 16]
+        self.queen_rows = [-1; 8]
+        let result = self.place_queen(0)
+        self.checksum =
+            ((self.checksum * 31 + self.queen_rows[0]) * 31 + self.queen_rows[7]) & 65535
+        result
+    }
+    fn place_queen(mut self, c: usize) -> bool {
+        self.count += 1
+        for r in 0..8usize {
+            if self.is_free(r, c) {
+                self.queen_rows[r] = c as i32
+                self.set_free(r, c, false)
+                if c == 7 { return true }
+                if self.place_queen(c + 1) { return true }
+                self.set_free(r, c, true)
+            }
+        }
+        false
+    }
+    fn is_free(self, r: usize, c: usize) -> bool {
+        self.free_rows[r] && self.free_maxs[c + r] && self.free_mins[c + 7 - r]
+    }
+    fn set_free(mut self, r: usize, c: usize, free: bool) {
+        self.free_rows[r] = free
+        self.free_maxs[c + r] = free
+        self.free_mins[c + 7 - r] = free
+    }
+}
+
+pub fn benchmark() -> bool {
+    var q = Queens {}
+    var result = true
+    for _ in 0..10 { result = result && q.queens() }
+    result && q.count == 1130 && q.checksum == 20884
+}

@@ -1,0 +1,432 @@
+use som.{CustomHash, Dictionary, Set, Vector}
+use std.refs.{Cells, Ref}
+
+const UNVISITED: i32 = i32.MAX
+const MAX_NON_BACK_PREDS: usize = 32 * 1024
+
+struct BasicBlock {
+    in_edges: Vector<Ref<BasicBlock>>
+    out_edges: Vector<Ref<BasicBlock>>
+    name: u32
+}
+
+struct BlockKey { block: Ref<BasicBlock> }
+
+impl Eq for BlockKey {
+    fn eq(self, other: BlockKey) -> bool { self.block == other.block }
+}
+
+impl CustomHash for BlockKey {
+    fn custom_hash(self) -> u32 { self.block.name }
+}
+
+struct Edge {
+    from: Ref<BasicBlock>
+    to: Ref<BasicBlock>
+}
+
+struct ControlFlowGraph {
+    blocks: Vector<Ref<BasicBlock>>
+    start: Ref<BasicBlock>? = None
+    edges: Vector<Ref<Edge>>
+}
+
+impl ControlFlowGraph {
+    fn create_node(mut self, name: i32) -> Ref<BasicBlock>
+        needs Alloc
+    {
+        var node = self.blocks.at(name as usize)
+        if node is None {
+            let made = Ref.new(BasicBlock {
+                in_edges: Vector.with_room(2),
+                out_edges: Vector.with_room(2),
+                name: name as u32
+            })
+            self.blocks.at_put(name as usize, made)
+            node = Some(made)
+        }
+        if self.blocks.size() == 1 { self.start = node }
+        node else { panic("no node") }
+    }
+    fn connect(mut self, from_name: i32, to_name: i32)
+        needs Alloc
+    {
+        let from = self.create_node(from_name)
+        let to = self.create_node(to_name)
+        from.out_edges.append(to)
+        to.in_edges.append(from)
+        self.edges.append(Ref.new(Edge { from, to }))
+    }
+}
+
+struct SimpleLoop {
+    blocks: Set<Ref<BasicBlock>>
+    children: Set<Ref<SimpleLoop>>
+    parent: Ref<SimpleLoop>? = None
+    header: Ref<BasicBlock>?
+    is_reducible: bool
+    is_root: bool = false
+    nesting_level: i32 = 0
+    counter: i32
+    depth_level: i32 = 0
+}
+
+fn set_parent(child: Ref<SimpleLoop>, parent: Ref<SimpleLoop>)
+    needs Alloc
+{
+    child.parent = Some(parent)
+    parent.children.add(child)
+}
+
+fn set_nesting_level(l: Ref<SimpleLoop>, level: i32) {
+    l.nesting_level = level
+    if level == 0 { l.is_root = true }
+}
+
+struct LoopStructureGraph {
+    root: Ref<SimpleLoop>
+    loops: Vector<Ref<SimpleLoop>>
+    counter: i32
+}
+
+impl LoopStructureGraph {
+    fn new() -> LoopStructureGraph
+        needs Alloc
+    {
+        let root = Ref.new(SimpleLoop {
+            blocks: Set.new(),
+            children: Set.new(),
+            header: None,
+            is_reducible: true,
+            counter: 0
+        })
+        set_nesting_level(root, 0)
+        let loops: Vector<Ref<SimpleLoop>> = Vector.new()
+        loops.append(root)
+        LoopStructureGraph { root, loops, counter: 1 }
+    }
+    fn create_new_loop(mut self, block: Ref<BasicBlock>, is_reducible: bool) -> Ref<SimpleLoop>
+        needs Alloc
+    {
+        let made = Ref.new(SimpleLoop {
+            blocks: Set.new(),
+            children: Set.new(),
+            header: Some(block),
+            is_reducible,
+            counter: self.counter
+        })
+        made.blocks.add(block)
+        self.counter += 1
+        self.loops.append(made)
+        made
+    }
+    fn calculate_nesting_level(self)
+        needs Alloc
+    {
+        self.loops.for_each(|l| if !l.is_root && l.parent is None { set_parent(l, self.root) })
+        nest(self.root, 0)
+    }
+}
+
+fn nest(l: Ref<SimpleLoop>, depth: i32) {
+    l.depth_level = depth
+    l.children.for_each() |child| {
+        nest(child, depth + 1)
+        set_nesting_level(l, max(l.nesting_level, 1 + child.nesting_level))
+    }
+}
+
+struct UnionFindNode {
+    parent: Ref<UnionFindNode>? = None
+    block: Ref<BasicBlock>? = None
+    in_loop: Ref<SimpleLoop>? = None
+    dfs_number: i32 = 0
+}
+
+fn parent_of(node: Ref<UnionFindNode>) -> Ref<UnionFindNode> { node.parent else { node } }
+
+fn find_set(from: Ref<UnionFindNode>) -> Ref<UnionFindNode>
+    needs Alloc
+{
+    let nodes: Vector<Ref<UnionFindNode>> = Vector.new()
+    var node = from
+    while node != parent_of(node) {
+        if parent_of(node) != parent_of(parent_of(node)) { nodes.append(node) }
+        node = parent_of(node)
+    }
+    nodes.for_each(|n| n.parent = from.parent)
+    node
+}
+
+enum BlockClass {
+    Top
+    NonHeader
+    Reducible
+    SelfLoop
+    Irreducible
+    Dead
+}
+
+struct Finder {
+    graph: ControlFlowGraph
+    size: usize
+    non_back_preds: Vector<Set<i32>>
+    back_preds: Vector<Vector<i32>>
+    number: Dictionary<BlockKey, i32>
+    header: Cells<i32>
+    kind: Cells<BlockClass>
+    last: Cells<i32>
+    nodes: Cells<Ref<UnionFindNode>>
+}
+
+impl Finder {
+    fn new(graph: ControlFlowGraph) -> Finder
+        needs Alloc
+    {
+        let size = graph.blocks.size()
+        let f = Finder {
+            graph,
+            size,
+            non_back_preds: Vector.new(),
+            back_preds: Vector.new(),
+            number: Dictionary.new(),
+            header: Cells.new(size, 0),
+            kind: Cells.new(size, Top),
+            last: Cells.new(size, 0),
+            nodes: Cells.new(size, Ref.new(UnionFindNode {}))
+        }
+        for i in 0..size {
+            f.non_back_preds.append(Set.new())
+            f.back_preds.append(Vector.new())
+            f.nodes.at(i).set(Ref.new(UnionFindNode {}))
+        }
+        f
+    }
+    fn node(self, at: i32) -> Ref<UnionFindNode> { self.nodes.at(at as usize).get() }
+    fn non_back(self, at: i32) -> Set<i32> {
+        self.non_back_preds.at(at as usize) else { panic("no set") }
+    }
+    fn back(self, at: i32) -> Vector<i32> {
+        self.back_preds.at(at as usize) else { panic("no list") }
+    }
+    fn number_of(self, block: Ref<BasicBlock>) -> i32 {
+        self.number.at(BlockKey { block }) else { panic("no number") }
+    }
+    fn is_ancestor(self, w: i32, v: i32) -> bool { w <= v && v <= self.last.at(w as usize).get() }
+    fn search(mut self, block: Ref<BasicBlock>, current: i32) -> i32
+        needs Alloc
+    {
+        let node = self.node(current)
+        node.set(UnionFindNode { parent: Some(node), block: Some(block), dfs_number: current })
+        self.number.at_put(BlockKey { block }, current)
+        var last = current
+        for i in 0..block.out_edges.size() {
+            let target = block.out_edges.at(i) else { break }
+            if self.number_of(target) == UNVISITED { last = self.search(target, last + 1) }
+        }
+        self.last.at(current as usize).set(last)
+        last
+    }
+    fn init_all_nodes(mut self, start: Ref<BasicBlock>)
+        needs Alloc
+    {
+        self.graph.blocks.for_each(|block| self.number.at_put(BlockKey { block }, UNVISITED))
+        self.search(start, 0)
+    }
+    fn identify_edges(self)
+        needs Alloc
+    {
+        for w in 0..self.size as i32 {
+            self.header.at(w as usize).set(0)
+            self.kind.at(w as usize).set(NonHeader)
+            if self.node(w).block is Some(block) {
+                self.process_edges(block, w)
+            } else {
+                self.kind.at(w as usize).set(Dead)
+            }
+        }
+    }
+    fn process_edges(self, block: Ref<BasicBlock>, w: i32)
+        needs Alloc
+    {
+        block.in_edges.for_each() |from| {
+            let v = self.number_of(from)
+            if v != UNVISITED {
+                if self.is_ancestor(w, v) {
+                    self.back(w).append(v)
+                } else {
+                    self.non_back(w).add(v)
+                }
+            }
+        }
+    }
+    fn step_d(self, w: i32, pool: Vector<Ref<UnionFindNode>>)
+        needs Alloc
+    {
+        self.back(w).for_each() |v| {
+            if v != w {
+                pool.append(find_set(self.node(v)))
+            } else {
+                self.kind.at(w as usize).set(SelfLoop)
+            }
+        }
+    }
+    fn step_e(
+        self,
+        w: i32,
+        pool: Vector<Ref<UnionFindNode>>,
+        work: Vector<Ref<UnionFindNode>>,
+        x: Ref<UnionFindNode>
+    )
+        needs Alloc
+    {
+        self.non_back(x.dfs_number).for_each() |iter| {
+            let y = find_set(self.node(iter))
+            if !self.is_ancestor(w, y.dfs_number) {
+                self.kind.at(w as usize).set(Irreducible)
+                self.non_back(w).add(y.dfs_number)
+            } else if y.dfs_number != w && !pool.has_some(|e| e == y) {
+                work.append(y)
+                pool.append(y)
+            }
+        }
+    }
+    fn set_loop_attributes(self, w: i32, pool: Vector<Ref<UnionFindNode>>, made: Ref<SimpleLoop>)
+        needs Alloc
+    {
+        self.node(w).in_loop = Some(made)
+        pool.for_each() |node| {
+            self.header.at(node.dfs_number as usize).set(w)
+            node.parent = Some(self.node(w))
+            if node.in_loop is Some(inner) {
+                set_parent(inner, made)
+            } else if node.block is Some(block) {
+                made.blocks.add(block)
+            }
+        }
+    }
+    fn find_loops(mut self, mut loops: LoopStructureGraph)
+        needs Alloc
+    {
+        let start = self.graph.start else { return }
+        self.init_all_nodes(start)
+        self.identify_edges()
+        self.header.at(0).set(0)
+        for w in (0..self.size as i32).rev() {
+            let block = self.node(w).block else { continue }
+            let pool: Vector<Ref<UnionFindNode>> = Vector.new()
+            self.step_d(w, pool)
+            let work: Vector<Ref<UnionFindNode>> = Vector.new()
+            pool.for_each(|n| work.append(n))
+            if pool.size() != 0 { self.kind.at(w as usize).set(Reducible) }
+            while work.remove_first() is Some(x) {
+                if self.non_back(x.dfs_number).size() > MAX_NON_BACK_PREDS { return }
+                self.step_e(w, pool, work, x)
+            }
+            let kind = self.kind.at(w as usize).get()
+            if pool.size() > 0 || kind is SelfLoop {
+                let made = loops.create_new_loop(block, !(kind is Irreducible))
+                self.set_loop_attributes(w, pool, made)
+            }
+        }
+    }
+}
+
+struct Tester { graph: ControlFlowGraph }
+
+impl Tester {
+    fn build_diamond(mut self, start: i32) -> i32
+        needs Alloc
+    {
+        self.graph.connect(start, start + 1)
+        self.graph.connect(start, start + 2)
+        self.graph.connect(start + 1, start + 3)
+        self.graph.connect(start + 2, start + 3)
+        start + 3
+    }
+    fn build_straight(mut self, start: i32, n: i32) -> i32
+        needs Alloc
+    {
+        for i in 0..n { self.graph.connect(start + i, start + i + 1) }
+        start + n
+    }
+    fn build_base_loop(mut self, from: i32) -> i32
+        needs Alloc
+    {
+        let header = self.build_straight(from, 1)
+        let diamond1 = self.build_diamond(header)
+        let d11 = self.build_straight(diamond1, 1)
+        let diamond2 = self.build_diamond(d11)
+        let footer = self.build_straight(diamond2, 1)
+        self.graph.connect(diamond2, d11)
+        self.graph.connect(diamond1, header)
+        self.graph.connect(footer, from)
+        self.build_straight(footer, 1)
+    }
+    fn construct_simple(mut self)
+        needs Alloc
+    {
+        self.graph.create_node(0)
+        self.build_base_loop(0)
+        self.graph.create_node(1)
+        self.graph.connect(0, 2)
+    }
+    fn construct(mut self, par_loops: i32, ppar_loops: i32, pppar_loops: i32)
+        needs Alloc
+    {
+        var n = 2
+        for _ in 0..par_loops {
+            self.graph.create_node(n + 1)
+            self.graph.connect(2, n + 1)
+            n += 1
+            for _ in 0..ppar_loops {
+                let top = n
+                n = self.build_straight(n, 1)
+                for _ in 0..pppar_loops { n = self.build_base_loop(n) }
+                let bottom = self.build_straight(n, 1)
+                self.graph.connect(n, top)
+                n = bottom
+            }
+            self.graph.connect(n, 1)
+        }
+    }
+    fn main(
+        mut self,
+        dummy_loops: i32,
+        iterations: i32,
+        par_loops: i32,
+        ppar_loops: i32,
+        pppar_loops: i32
+    ) -> (i32, i32)
+        needs Alloc
+    {
+        self.construct_simple()
+        var loops = LoopStructureGraph.new()
+        for _ in 0..dummy_loops { find_loops(self.graph, mut loops) }
+        self.construct(par_loops, ppar_loops, pppar_loops)
+        find_loops(self.graph, mut loops)
+        for _ in 0..iterations {
+            var other = LoopStructureGraph.new()
+            find_loops(self.graph, mut other)
+        }
+        loops.calculate_nesting_level()
+        (loops.loops.size() as i32, self.graph.blocks.size() as i32)
+    }
+}
+
+fn find_loops(graph: ControlFlowGraph, mut loops: LoopStructureGraph)
+    needs Alloc
+{
+    var finder = Finder.new(graph)
+    finder.find_loops(mut loops)
+}
+
+const RESULTS: [(i32, i32); 5] = [(15000, 46602), (1500, 6102), (150, 2052), (15, 1647), (1, 1605)]
+
+pub fn run(inner: i32) -> bool {
+    provide Alloc = Arena(1.mib)
+    var tester = Tester { graph: ControlFlowGraph { blocks: Vector.new(), edges: Vector.new() } }
+    tester.graph.create_node(0)
+    let (loops, blocks) = tester.main(inner, 50, 10, 10, 5)
+    RESULTS.iter().any(|(n, found)| n == inner && found == loops) && blocks == 5213
+}

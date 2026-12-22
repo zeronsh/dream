@@ -1,0 +1,19 @@
+fn sieve(mut flags: [bool], size: usize) -> i32 {
+    var primes = 0
+    for i in 2..=size {
+        if flags[i - 1] {
+            primes += 1
+            var k = i + i
+            while k <= size {
+                flags[k - 1] = false
+                k += i
+            }
+        }
+    }
+    primes
+}
+
+pub fn benchmark() -> bool {
+    var flags = [true; 5000]
+    sieve(mut flags, 5000) == 669
+}

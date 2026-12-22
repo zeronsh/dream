@@ -1,0 +1,177 @@
+struct Matrix {
+    r: [[u16; 9]; 324]
+    c: [[u16; 4]; 729]
+}
+
+impl Matrix {
+    fn new() -> Matrix {
+        var a = Matrix { r: [[0; 9]; 324], c: [[0; 4]; 729] }
+        for i in 0..9usize {
+            for j in 0..9usize {
+                for k in 0..9usize {
+                    a.c[(i * 9 + j) * 9 + k] = [
+                        (9 * i + j) as u16,
+                        ((i / 3 * 3 + j / 3) * 9 + k + 81) as u16,
+                        (9 * i + k + 162) as u16,
+                        (9 * j + k + 243) as u16,
+                    ]
+                }
+            }
+        }
+        var filled = [0usize; 324]
+        for r in 0..729usize {
+            for k in a.c[r] {
+                a.r[k as usize][filled[k as usize]] = r as u16
+                filled[k as usize] += 1
+            }
+        }
+        a
+    }
+}
+
+struct Candidate {
+    least: u8
+    constraint: u16
+}
+
+struct Board {
+    sr: [i8; 729] = [0; 729]
+    sc: [u8; 324] = [9; 324]
+}
+
+impl Board {
+    fn choose(mut self, aux: Matrix, r: usize) -> Candidate {
+        var best = Candidate { least: 10, constraint: 0 }
+        for c in aux.c[r] { self.sc[c as usize] |= 0x80 }
+        for c in aux.c[r] {
+            for rr in aux.r[c as usize] {
+                let seen = self.sr[rr as usize]
+                self.sr[rr as usize] = seen + 1
+                if seen != 0 { continue }
+                for cc in aux.c[rr as usize] {
+                    let left = self.sc[cc as usize] - 1
+                    self.sc[cc as usize] = left
+                    if left < best.least { best = Candidate { least: left, constraint: cc } }
+                }
+            }
+        }
+        best
+    }
+    fn revert(mut self, aux: Matrix, r: usize) {
+        for c in aux.c[r] { self.sc[c as usize] &= 0x7f }
+        for c in aux.c[r] {
+            for rr in aux.r[c as usize] {
+                self.sr[rr as usize] -= 1
+                if self.sr[rr as usize] != 0 { continue }
+                for cc in aux.c[rr as usize] { self.sc[cc as usize] += 1 }
+            }
+        }
+    }
+}
+
+fn solve(aux: Matrix, puzzle: [u8; 81]) -> usize
+    needs Out
+{
+    var board = Board {}
+    var (cr, cc) = ([-1i8; 81], [0u16; 81])
+    var out = puzzle
+    var (hints, n) = (0usize, 0usize)
+    for i in 0..81usize {
+        if puzzle[i] >= b'1' && puzzle[i] <= b'9' {
+            board.choose(aux, i * 9 + (puzzle[i] - b'1') as usize)
+            hints += 1
+        }
+    }
+    let steps = 81 - hints as isize
+    var is_forward = true
+    var candidate = Candidate { least: 10, constraint: 0 }
+    var i = 0isize
+    loop {
+        while i >= 0 && i < steps {
+            let at = i as usize
+            if is_forward {
+                var least = candidate.least
+                cc[at] = candidate.constraint
+                if least > 1 {
+                    for c in 0..324usize {
+                        if board.sc[c] < least {
+                            least = board.sc[c]
+                            cc[at] = c as u16
+                            if least <= 1 { break }
+                        }
+                    }
+                }
+                if least == 0 || least == 10 {
+                    cr[at] = -1
+                    is_forward = false
+                    i -= 1
+                    if i < 0 { break }
+                }
+            }
+            let at = i as usize
+            let c = cc[at] as usize
+            if !is_forward && cr[at] >= 0 { board.revert(aux, aux.r[c][cr[at] as usize] as usize) }
+            var r2 = (cr[at] + 1) as usize
+            while r2 < 9 && board.sr[aux.r[c][r2] as usize] != 0 { r2 += 1 }
+            if r2 < 9 {
+                candidate = board.choose(aux, aux.r[c][r2] as usize)
+                cr[at] = r2 as i8
+                is_forward = true
+                i += 1
+            } else {
+                cr[at] = -1
+                is_forward = false
+                i -= 1
+            }
+        }
+        if i < 0 { break }
+        for j in 0..i as usize {
+            let r = aux.r[cc[j] as usize][cr[j] as usize] as usize
+            out[r / 9] = (r % 9) as u8 + b'1'
+        }
+        Out.write(out)
+        Out.write(b"\n")
+        n += 1
+        i -= 1
+        is_forward = false
+    }
+    n
+}
+
+const HARD: [str; 20] = [
+    "..............3.85..1.2.......5.7.....4...1...9.......5......73..2.1........4...9",
+    ".......12........3..23..4....18....5.6..7.8.......9.....85.....9...4.5..47...6...",
+    ".2..5.7..4..1....68....3...2....8..3.4..2.5.....6...1...2.9.....9......57.4...9..",
+    "........3..1..56...9..4..7......9.5.7.......8.5.4.2....8..2..9...35..1..6........",
+    "12.3....435....1....4........54..2..6...7.........8.9...31..5.......9.7.....6...8",
+    "1.......2.9.4...5...6...7...5.9.3.......7.......85..4.7.....6...3...9.8...2.....1",
+    ".......39.....1..5..3.5.8....8.9...6.7...2...1..4.......9.8..5..2....6..4..7.....",
+    "12.3.....4.....3....3.5......42..5......8...9.6...5.7...15..2......9..6......7..8",
+    "..3..6.8....1..2......7...4..9..8.6..3..4...1.7.2.....3....5.....5...6..98.....5.",
+    "1.......9..67...2..8....4......75.3...5..2....6.3......9....8..6...4...1..25...6.",
+    "..9...4...7.3...2.8...6...71..8....6....1..7.....56...3....5..1.4.....9...2...7..",
+    "....9..5..1.....3...23..7....45...7.8.....2.......64...9..1.....8..6......54....7",
+    "4...3.......6..8..........1....5..9..8....6...7.2........1.27..5.3....4.9........",
+    "7.8...3.....2.1...5.........4.....263...8.......1...9..9.6....4....7.5...........",
+    "3.7.4...........918........4.....7.....16.......25..........38..9....5...2.6.....",
+    "........8..3...4...9..2..6.....79.......612...6.5.2.7...8...5...1.....2.4.5.....3",
+    ".......1.4.........2...........5.4.7..8...3....1.9....3..4..2...5.1........8.6...",
+    ".......12....35......6...7.7.....3.....4..8..1...........12.....8.....4..5....6..",
+    "1.......2.9.4...5...6...7...5.3.4.......6........58.4...2...6...3...9.8.7.......1",
+    ".....1.2.3...4.5.....6....7..2.....1.8..9..3.4.....8..5....2....9..3.4....67.....",
+]
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).and_then(|a| a.to_usize()) else { 200 }
+    let aux = Matrix.new()
+    for _ in 0..n {
+        for text in HARD {
+            var puzzle = [0u8; 81]
+            puzzle[..].copy_from(text.bytes)
+            solve(aux, puzzle)
+            Out.write(b"\n")
+        }
+    }
+}

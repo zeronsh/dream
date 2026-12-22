@@ -1,0 +1,71 @@
+type Four = Simd<f64, 4>
+
+const STEPS: usize = 50
+const SIDE: usize = 4
+const BYTES: usize = SIDE / 2
+
+struct Row {
+    y: usize
+    bits: Vec<u8>
+}
+
+fn block(cr: [Four; SIDE], ci: Four) -> [u8; BYTES] {
+    let four: Four = Simd.splat(4.0)
+    var (zr, zi, tr, ti): ([Four; SIDE], [Four; SIDE], [Four; SIDE], [Four; SIDE]) = (
+        [Simd.splat(0.0); SIDE],
+        [Simd.splat(0.0); SIDE],
+        [Simd.splat(0.0); SIDE],
+        [Simd.splat(0.0); SIDE]
+    )
+    for _ in 0..STEPS / 5 {
+        for _ in 0..5 {
+            for k in 0..SIDE {
+                zi[k] = (zr[k] + zr[k]) * zi[k] + ci
+                zr[k] = tr[k] - ti[k] + cr[k]
+                tr[k] = zr[k] * zr[k]
+                ti[k] = zi[k] * zi[k]
+            }
+        }
+        var inside = false
+        for k in 0..SIDE { inside = inside | (tr[k] + ti[k]).lanes_le(four).any() }
+        if !inside { return [0; BYTES] }
+    }
+    var bytes = [0u8; BYTES]
+    for k in 0..BYTES {
+        let (left, right) = (
+            (tr[2 * k] + ti[2 * k]).lanes_le(four),
+            (tr[2 * k + 1] + ti[2 * k + 1]).lanes_le(four)
+        )
+        bytes[k] = (left.mask() as u8 | right.mask() as u8 << 4).reverse_bits()
+    }
+    bytes
+}
+
+fn draw(mut row: Row, n: usize) {
+    let ci: Four = Simd.splat(2.0 * row.y as f64 / n as f64 - 1.0)
+    let bytes = row.bits.len
+    var x = 0usize
+    while x < bytes {
+        var cr = [ci; SIDE]
+        for k in 0..SIDE {
+            var lanes = [0.0f64; 4]
+            for i in 0..4usize { lanes[i] = 2.0 * (x * 8 + k * 4 + i) as f64 / n as f64 - 1.5 }
+            cr[k] = Simd.load(lanes)
+        }
+        let done = block(cr, ci)
+        for k in 0..min(BYTES, bytes - x) { row.bits[x + k] = done[k] }
+        x += BYTES
+    }
+    let extra = bytes * 8 - n
+    if bytes > 0 { row.bits[bytes - 1] &= 255u8 <<% extra as u32 }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).map(|a| a.to_usize() else { 200 }) else { 200 }
+    var rows: Vec<Row> = (0..n).map(|y| Row { y, bits: [0; n.div_ceil(8)] }).collect()
+    rows.par_change(|mut r| draw(mut r, n))
+    Out.println("P4\n{n} {n}")
+    for r in rows { Out.write(r.bits) }
+}

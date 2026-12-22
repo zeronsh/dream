@@ -1,0 +1,298 @@
+use som.List
+
+const RAP_BENCHMARK_MINIFIED: str = file_text! { "./rap.json" }
+
+enum ParseError {
+    Expected { what: str, line: i32, column: i32 }
+    UnexpectedEnd { line: i32, column: i32 }
+}
+
+struct HashIndexTable { hash_table: [i32; 32] = [0; 32] }
+
+fn slot_for(name: str) -> usize { name.len * 1402589 & 31 }
+
+fn table_entry(index: i32) -> i32 { if index < 0xff { index + 1 & 0xff } else { 0 } }
+
+struct Object {
+    names: List<String>
+    values: List<Value>
+    table: HashIndexTable = HashIndexTable {}
+}
+
+enum Value {
+    Null
+    True
+    False
+    Number(String)
+    Text(String)
+    Array(List<Value>)
+    Object(Object)
+}
+
+impl Object {
+    fn new() -> Object
+        needs Alloc
+    {
+        Object { names: List.new(), values: List.new() }
+    }
+    fn add(mut self, move name: String, move value: Value)
+        needs Alloc
+    {
+        self.table.hash_table[slot_for(name)] = table_entry(self.names.size() as i32)
+        self.names.append(move name)
+        self.values.append(move value)
+    }
+    fn get(self, name: str) -> view Value? {
+        let index = (self.table.hash_table[slot_for(name)] & 0xff) - 1
+        if index == -1 { return None }
+        let found = self.names.at(index as usize)?
+        if found != name { panic("not yet implemented, not relevant for the benchmark") }
+        self.values.at(index as usize)
+    }
+}
+
+struct Parser {
+    input: str
+    index: usize = 0
+    started: bool = false
+    line: i32 = 1
+    column: i32 = 0
+    current: str = ""
+    capture_buffer: String
+    capture_start: usize = 0
+}
+
+impl Parser {
+    fn parse(mut self) -> Value
+        needs Alloc
+        fails ParseError
+    {
+        self.read()
+        self.skip_white_space()
+        let result = self.read_value()?
+        self.skip_white_space()
+        if !self.is_end_of_text() { fail self.expected("end") }
+        result
+    }
+    fn read_value(mut self) -> Value
+        needs Alloc
+        fails ParseError
+    {
+        match self.current {
+            "n" => {
+                self.read_word("ull")?
+                Null
+            }
+            "t" => {
+                self.read_word("rue")?
+                True
+            }
+            "f" => {
+                self.read_word("alse")?
+                False
+            }
+            "\"" => Text(self.read_string_internal()?)
+            "[" => self.read_array()?
+            "\{" => self.read_object()?
+            "-" | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => self.read_number()?
+            _ => fail self.expected("value")
+        }
+    }
+    fn read_word(mut self, rest: str)
+        fails ParseError
+    {
+        self.read()
+        for i in 0..rest.len {
+            if !self.read_char(rest[i..i + 1]) { fail self.expected("a word") }
+        }
+    }
+    fn read_array(mut self) -> Value
+        needs Alloc
+        fails ParseError
+    {
+        self.read()
+        var array: List<Value> = List.new()
+        self.skip_white_space()
+        if self.read_char("]") { return Array(move array) }
+        loop {
+            self.skip_white_space()
+            let value = self.read_value()?
+            array.append(move value)
+            self.skip_white_space()
+            if !self.read_char(",") { break }
+        }
+        if !self.read_char("]") { fail self.expected("',' or ']'") }
+        Array(move array)
+    }
+    fn read_object(mut self) -> Value
+        needs Alloc
+        fails ParseError
+    {
+        self.read()
+        var object = Object.new()
+        self.skip_white_space()
+        if self.read_char("\}") { return Object(move object) }
+        loop {
+            self.skip_white_space()
+            if self.current != "\"" { fail self.expected("name") }
+            let name = self.read_string_internal()?
+            self.skip_white_space()
+            if !self.read_char(":") { fail self.expected("':'") }
+            self.skip_white_space()
+            let value = self.read_value()?
+            object.add(move name, move value)
+            self.skip_white_space()
+            if !self.read_char(",") { break }
+        }
+        if !self.read_char("\}") { fail self.expected("',' or '\}'") }
+        Object(move object)
+    }
+    fn read_string_internal(mut self) -> String
+        needs Alloc
+        fails ParseError
+    {
+        self.read()
+        self.start_capture()
+        while self.current != "\"" {
+            if self.is_end_of_text() { fail self.expected("'\"'") }
+            if self.current == "\\" {
+                self.pause_capture()
+                self.read_escape()?
+                self.start_capture()
+            } else {
+                self.read()
+            }
+        }
+        let text = self.end_capture()
+        self.read()
+        text
+    }
+    fn read_escape(mut self)
+        needs Alloc
+        fails ParseError
+    {
+        self.read()
+        let meant = match self.current {
+            "\"" | "/" | "\\" => self.current
+            "b" => "\x08"
+            "f" => "\x0c"
+            "n" => "\n"
+            "r" => "\r"
+            "t" => "\t"
+            _ => fail self.expected("valid escape sequence")
+        }
+        self.capture_buffer.push_str(meant)
+        self.read()
+    }
+    fn read_number(mut self) -> Value
+        needs Alloc
+        fails ParseError
+    {
+        self.start_capture()
+        self.read_char("-")
+        let first_digit = self.current
+        if !self.read_digit() { fail self.expected("digit") }
+        if first_digit != "0" {
+            while self.read_digit() {}
+        }
+        self.read_fraction()?
+        self.read_exponent()?
+        Number(self.end_capture())
+    }
+    fn read_fraction(mut self) -> bool
+        fails ParseError
+    {
+        if !self.read_char(".") { return false }
+        if !self.read_digit() { fail self.expected("digit") }
+        while self.read_digit() {}
+        true
+    }
+    fn read_exponent(mut self) -> bool
+        fails ParseError
+    {
+        if !self.read_char("e") && !self.read_char("E") { return false }
+        if !self.read_char("+") { self.read_char("-") }
+        if !self.read_digit() { fail self.expected("digit") }
+        while self.read_digit() {}
+        true
+    }
+    fn read_char(mut self, ch: str) -> bool {
+        if self.current != ch { return false }
+        self.read()
+        true
+    }
+    fn read_digit(mut self) -> bool {
+        if !self.is_digit() { return false }
+        self.read()
+        true
+    }
+    fn skip_white_space(mut self) {
+        while self.is_white_space() { self.read() }
+    }
+    fn read(mut self) {
+        if self.current == "\n" {
+            self.line += 1
+            self.column = 0
+        }
+        if self.started { self.index += 1 } else { self.started = true }
+        self.current = if self.index < self.input.len {
+            self.input[self.index..self.index + 1]
+        } else {
+            ""
+        }
+    }
+    fn start_capture(mut self) { self.capture_start = self.index }
+    fn pause_capture(mut self)
+        needs Alloc
+    {
+        self.capture_buffer.push_str(self.input[self.capture_start..self.index])
+    }
+    fn end_capture(mut self) -> String
+        needs Alloc
+    {
+        if self.capture_buffer.is_empty() {
+            return self.input[self.capture_start..self.index].to_string()
+        }
+        self.pause_capture()
+        let captured = self.capture_buffer.clone()
+        self.capture_buffer.clear()
+        captured
+    }
+    fn expected(self, what: str) -> ParseError {
+        if self.is_end_of_text() { return UnexpectedEnd { line: self.line, column: self.column } }
+        Expected { what, line: self.line, column: self.column }
+    }
+    fn is_white_space(self) -> bool {
+        self.current == " " || self.current == "\t" || self.current == "\n" || self.current == "\r"
+    }
+    fn is_digit(self) -> bool {
+        self.current == "0" ||
+            self.current == "1" ||
+            self.current == "2" ||
+            self.current == "3" ||
+            self.current == "4" ||
+            self.current == "5" ||
+            self.current == "6" ||
+            self.current == "7" ||
+            self.current == "8" ||
+            self.current == "9"
+    }
+    fn is_end_of_text(self) -> bool { self.current.is_empty() }
+}
+
+fn has_expected_content(result: Value) -> bool {
+    if result is Object(object) {
+        let head = object.get("head") else { return false }
+        let operations = object.get("operations") else { return false }
+        head is Object(_) && operations is Array(items) && items.size() == 156
+    } else {
+        false
+    }
+}
+
+pub fn benchmark() -> bool {
+    provide Alloc = Arena(64.kib)
+    var parser = Parser { input: RAP_BENCHMARK_MINIFIED, capture_buffer: String.new() }
+    let result = parser.parse() else { return false }
+    has_expected_content(result)
+}

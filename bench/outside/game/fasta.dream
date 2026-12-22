@@ -1,0 +1,106 @@
+const LINE: usize = 60
+const BLOCK: usize = 60 * 512
+const BLOCKS: usize = 64
+const MODULUS: u32 = 139968
+
+const ALU: str =
+    "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
+
+struct Nucleotide {
+    code: u8
+    chance: f64
+}
+
+struct Block {
+    numbers: Vec<u32>
+    text: Vec<u8>
+}
+
+struct Lcg { seed: u32 = 42 }
+
+impl Lcg {
+    fn next(mut self) -> u32 {
+        self.seed = (self.seed * 3877 + 29573) % MODULUS
+        self.seed
+    }
+}
+
+fn nucleotides(codes: str, chances: [f64]) -> Vec<Nucleotide>
+    needs Alloc
+{
+    var total = 0.0
+    var out: Vec<Nucleotide> = []
+    for (i, p) in chances.iter().enumerate() {
+        total += p
+        out.push(Nucleotide { code: codes[i], chance: total })
+    }
+    out
+}
+
+fn pick(from: [Nucleotide], number: u32) -> u8 {
+    let r = number as f64 / MODULUS as f64
+    var at = 0usize
+    for n in from { at += (n.chance <= r) as usize }
+    from[min(at, from.len - 1)].code
+}
+
+fn repeated(text: str, count: usize)
+    needs Alloc, Out
+{
+    let twice = "{text}{text}"
+    var (at, left) = (0usize, count)
+    var out: Vec<u8> = []
+    while left > 0 {
+        let n = min(left, LINE)
+        out.extend(twice.bytes()[at..at + n])
+        out.push(b'\n')
+        at = (at + n) % text.len
+        left -= n
+    }
+    Out.write(out)
+}
+
+fn write_lines(mut b: Block, from: [Nucleotide]) {
+    var out = 0usize
+    for line in b.numbers.chunks(LINE) {
+        for (i, x) in line.iter().enumerate() { b.text[out + i] = pick(from, x) }
+        b.text[out + line.len] = b'\n'
+        out += line.len + 1
+    }
+}
+
+fn random(from: [Nucleotide], count: usize, mut lcg: Lcg)
+    needs Alloc, Out
+{
+    var blocks: Vec<Block> = (0..BLOCKS).map(|_| Block { numbers: [], text: [] }).collect()
+    var left = count
+    while left > 0 {
+        for mut b in mut blocks {
+            let n = min(left, BLOCK)
+            left -= n
+            b.numbers.resize(n, 0)
+            b.text.resize(n + n.div_ceil(LINE), 0)
+            for mut x in mut b.numbers { x = lcg.next() }
+        }
+        blocks.par_change(|mut b| write_lines(mut b, from))
+        for b in blocks { Out.write(b.text) }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).map(|a| a.to_usize() else { 1000 }) else { 1000 }
+    let iub = nucleotides("acgtBDHKMNRSVWY", [
+        0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02
+    ])
+    let human =
+        nucleotides("acgt", [0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008])
+    var lcg = Lcg {}
+    Out.println(">ONE Homo sapiens alu")
+    repeated(ALU, n * 2)
+    Out.println(">TWO IUB ambiguity codes")
+    random(iub, n * 3, mut lcg)
+    Out.println(">THREE Homo sapiens frequency")
+    random(human, n * 5, mut lcg)
+}

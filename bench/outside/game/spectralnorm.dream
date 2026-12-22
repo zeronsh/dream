@@ -1,0 +1,68 @@
+fn a(i: usize, j: usize) -> f64 {
+    1.0 / ((i + j) * (i + j + 1) / 2 + i + 1) as f64
+}
+
+struct Piece {
+    from: usize
+    values: Vec<f64>
+}
+
+fn pieces(n: usize) -> Vec<Piece>
+    needs Alloc
+{
+    let size = max(n.div_ceil(64), 1)
+    (0..n).step_by(size).map(|from| Piece { from, values: [0.0; min(size, n - from)] }).collect()
+}
+
+fn gather(from: [Piece], mut into: [f64]) {
+    for p in from {
+        for (i, x) in p.values.iter().enumerate() { into[p.from + i] = x }
+    }
+}
+
+fn multiply_av(v: [f64], mut out: [Piece]) {
+    out.par_change |mut p| {
+        for i in 0..p.values.len {
+            var sum = 0.0
+            for j in 0..v.len { sum += a(p.from + i, j) * v[j] }
+            p.values[i] = sum
+        }
+    }
+}
+
+fn multiply_atv(v: [f64], mut out: [Piece]) {
+    out.par_change |mut p| {
+        for i in 0..p.values.len {
+            var sum = 0.0
+            for j in 0..v.len { sum += a(j, p.from + i) * v[j] }
+            p.values[i] = sum
+        }
+    }
+}
+
+fn multiply_atav(v: [f64], mut out: [f64], mut between: [f64], mut work: [Piece]) {
+    multiply_av(v, mut work)
+    gather(work, mut between)
+    multiply_atv(between, mut work)
+    gather(work, mut out)
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).map(|a| a.to_usize() else { 100 }) else { 100 }
+    var u: Vec<f64> = [1.0; n]
+    var v: Vec<f64> = [0.0; n]
+    var between: Vec<f64> = [0.0; n]
+    var work = pieces(n)
+    for _ in 0..10 {
+        multiply_atav(u, mut v, mut between, mut work)
+        multiply_atav(v, mut u, mut between, mut work)
+    }
+    var (uv, vv) = (0.0, 0.0)
+    for i in 0..n {
+        uv += u[i] * v[i]
+        vv += v[i] * v[i]
+    }
+    Out.println("{(uv / vv).sqrt():.9}")
+}

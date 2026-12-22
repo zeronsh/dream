@@ -1,0 +1,57 @@
+use std.refs.Ref
+
+struct Disk {
+    size: i32
+    next: Ref<Disk>? = None
+}
+
+struct Towers {
+    piles: [Ref<Disk>?; 3] = [None; 3]
+    moves_done: i32 = 0
+}
+
+fn pile_size(d: Ref<Disk>) -> i32 { if d.next is Some(n) { 1 + pile_size(n) } else { 1 } }
+
+impl Towers {
+    fn push_disk(mut self, disk: Ref<Disk>, pile: usize) {
+        let top = self.piles[pile]
+        if top is Some(t) && disk.size >= t.size { panic("Cannot put a big disk on a smaller one") }
+        disk.next = top
+        self.piles[pile] = Some(disk)
+    }
+    fn pop_disk_from(mut self, pile: usize) -> Ref<Disk> {
+        let top = self.piles[pile] else { panic("Attempting to remove a disk from an empty pile") }
+        self.piles[pile] = top.next
+        top.next = None
+        top
+    }
+    fn move_top_disk(mut self, from: usize, to: usize) {
+        let disk = self.pop_disk_from(from)
+        self.push_disk(disk, to)
+        self.moves_done += 1
+    }
+    fn build_tower_at(mut self, pile: usize, disks: i32)
+        needs Alloc
+    {
+        for i in (1..=disks).rev() { self.push_disk(Ref.new(Disk { size: i }), pile) }
+    }
+    fn move_disks(mut self, disks: i32, from: usize, to: usize) {
+        if disks == 1 {
+            self.move_top_disk(from, to)
+        } else {
+            let other = 3 - from - to
+            self.move_disks(disks - 1, from, other)
+            self.move_top_disk(from, to)
+            self.move_disks(disks - 1, other, to)
+        }
+    }
+}
+
+pub fn benchmark() -> bool {
+    provide Alloc = Arena(4.kib)
+    var t = Towers {}
+    t.build_tower_at(0, 13)
+    t.move_disks(13, 0, 1)
+    let pile = t.piles[1] else { return false }
+    t.moves_done == 8191 && t.piles[0] is None && pile_size(pile) == 13 && t.piles[2] is None
+}

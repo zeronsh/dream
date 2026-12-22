@@ -1,0 +1,28 @@
+use std.json.{Value, parse_bytes}
+
+fn contents(path: str) -> Vec<u8>
+    needs Alloc, Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    Fs.read_bytes(file)?
+}
+
+fn accepted(bytes: [u8]) -> bool
+    needs Alloc
+{
+    let value = parse_bytes<Value>(bytes) else { return false }
+    !(value is Text("no such text"))
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out
+{
+    for path in args[1..] {
+        provide Alloc = Arena(64.kib)
+        let bytes = contents(path) else { panic("cannot read {path}") }
+        let is_good = accepted(bytes)
+        Out.println("{if is_good { "yes" } else { "no" }} {path}")
+    }
+}

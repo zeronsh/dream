@@ -1,0 +1,59 @@
+use som.Random
+
+struct Ball {
+    x: i32
+    y: i32
+    x_vel: i32
+    y_vel: i32
+}
+
+impl Ball {
+    fn new(mut random: Random) -> Ball {
+        Ball {
+            x: random.next() % 500,
+            y: random.next() % 500,
+            x_vel: random.next() % 300 - 150,
+            y_vel: random.next() % 300 - 150
+        }
+    }
+    fn bounce(mut self) -> bool {
+        let (x_limit, y_limit) = (500, 500)
+        var bounced = false
+        self.x += self.x_vel
+        self.y += self.y_vel
+        if self.x > x_limit {
+            self.x = x_limit
+            self.x_vel = -self.x_vel.abs()
+            bounced = true
+        }
+        if self.x < 0 {
+            self.x = 0
+            self.x_vel = self.x_vel.abs()
+            bounced = true
+        }
+        if self.y > y_limit {
+            self.y = y_limit
+            self.y_vel = -self.y_vel.abs()
+            bounced = true
+        }
+        if self.y < 0 {
+            self.y = 0
+            self.y_vel = self.y_vel.abs()
+            bounced = true
+        }
+        bounced
+    }
+}
+
+pub fn benchmark() -> bool {
+    var random = Random {}
+    var bounces = 0
+    var balls = [Ball { x: 0, y: 0, x_vel: 0, y_vel: 0 }; 100]
+    for mut ball in mut balls { ball = Ball.new(mut random) }
+    for _ in 0..50 {
+        for mut ball in mut balls {
+            if ball.bounce() { bounces += 1 }
+        }
+    }
+    bounces == 1331
+}

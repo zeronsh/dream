@@ -1,0 +1,26 @@
+{
+  "binarytrees": {"argument": "21", "small": "10", "entries": [
+    ["gpp-7", "-std=gnu++17", "-ltbb", false], ["gcc-3", "-fopenmp -D_FILE_OFFSET_BITS=64 -I/usr/include/apr-1.0", "-lapr-1 -lgomp -lm", false], ["rust-5", "", "", false]]},
+  "fannkuchredux": {"argument": "12", "small": "7", "entries": [
+    ["gpp-6", "-std=c++17 -fopenmp", "", true], ["gpp-5", "-std=c++11 -fopenmp", "", false], ["gcc-5", "-fopenmp", "", false], ["gcc-2", "-pthread", "", true],
+    ["rust-6", "", "", true], ["rust-4", "", "", false]]},
+  "nbody": {"argument": "50000000", "small": "1000", "entries": [
+    ["gpp-0", "-std=c++17", "", true], ["gpp-9", "-std=c++17", "", false], ["gcc-4", "", "-lm", true], ["gcc-6", "", "-lm", false],
+    ["rust-9", "", "", true], ["rust-3", "", "", false]]},
+  "spectralnorm": {"argument": "5500", "small": "100", "entries": [
+    ["gpp-6", "-fopenmp", "", true], ["gcc-5", "-fopenmp", "-lm", true], ["gcc-3", "-fopenmp", "-lm", false], ["rust-6", "", "", true], ["rust-5", "", "", false]]},
+  "mandelbrot": {"argument": "16000", "small": "200", "entries": [
+    ["gpp-4", "-std=c++17 -mno-fma", "-pthread", true], ["gpp-0", "-std=c++17 -I VCL", "-pthread", false], ["gcc-5", "-fopenmp", "", false],
+    ["rust-4", "", "", false]]},
+  "fasta": {"argument": "25000000", "small": "1000", "entries": [
+    ["gpp-9", "-std=c++17", "-lpthread", true], ["gpp-7", "-std=c++20", "-lpthread", false], ["gcc-7", "-fopenmp", "", false],
+    ["rust-7", "", "", true], ["rust-9", "", "", false]]},
+  "knucleotide": {"argument": "0", "input": 25000000, "entries": [
+    ["gpp-2", "-std=c++17", "-lpthread", false], ["gcc-1", "-std=gnu11 -fopenmp -I KLIB", "", false], ["rust-7", "", "", false]]},
+  "revcomp": {"argument": "0", "input": 100000001, "entries": [
+    ["gpp-2", "-DSIMD -std=c++11", "-pthread", true], ["gcc-9", "-pthread", "", false], ["gcc-6", "-pthread", "", false], ["rust-1", "", "", true], ["rust-2", "", "", false]]},
+  "pidigits": {"argument": "10000", "small": "30", "entries": [
+    ["gpp-4", "-std=c++14", "-lgmp -lgmpxx", false], ["gcc-1", "", "-lgmp", false], ["rust-4", "", "", false]]},
+  "regexredux": {"argument": "0", "input": 5000000, "entries": [
+    ["gpp-6", "-std=c++17", "-lpcre2-8 -lpthread", false], ["gcc-4", "-fopenmp", "-lpcre", false], ["rust-7", "", "", true], ["rust-6", "", "", false]]}
+}

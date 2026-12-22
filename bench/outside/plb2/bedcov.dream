@@ -1,0 +1,172 @@
+const SMALL: usize = 64
+
+struct Interval {
+    from: i64 = 0
+    to: i64 = 0
+    most: i64 = 0
+    data: i64 = 0
+}
+
+fn insertion_sort(mut a: [Interval]) {
+    for i in 1..a.len {
+        if a[i].from >= a[i - 1].from { continue }
+        let item = a[i]
+        var j = i
+        while j > 0 && item.from < a[j - 1].from {
+            a[j] = a[j - 1]
+            j -= 1
+        }
+        a[j] = item
+    }
+}
+
+fn digit(x: Interval, shift: u32) -> usize { (x.from >> shift) as usize & 255 }
+
+fn radix_sort(mut a: [Interval], shift: u32) {
+    if a.len <= SMALL { return insertion_sort(mut a) }
+    var (starts, ends) = ([0usize; 256], [0usize; 256])
+    for x in a { ends[digit(x, shift)] += 1 }
+    for k in 1..256usize {
+        ends[k] += ends[k - 1]
+        starts[k] = ends[k - 1]
+    }
+    var k = 0usize
+    while k < 256 {
+        if starts[k] == ends[k] {
+            k += 1
+            continue
+        }
+        var item = a[starts[k]]
+        var l = digit(item, shift)
+        while l != k {
+            let kept = a[starts[l]]
+            a[starts[l]] = item
+            starts[l] += 1
+            item = kept
+            l = digit(item, shift)
+        }
+        a[starts[k]] = item
+        starts[k] += 1
+    }
+    if shift == 0 { return }
+    var from = 0usize
+    for to in ends {
+        if to - from > 1 { radix_sort(mut a[from..to], shift - 8) }
+        from = to
+    }
+}
+
+fn index(mut a: [Interval]) -> usize {
+    let n = a.len
+    if n == 0 { return 0 }
+    radix_sort(mut a, 56)
+    var (last_i, last) = (0usize, 0i64)
+    for i in (0..n).step_by(2) {
+        a[i].most = a[i].to
+        last_i = i
+        last = a[i].to
+    }
+    var k = 1usize
+    while 1usize << k <= n {
+        let x = 1usize << k - 1
+        for i in (x * 2 - 1..n).step_by(x * 4) {
+            let right = if i + x < n { a[i + x].most } else { last }
+            a[i].most = a[i].to.max(a[i - x].most).max(right)
+        }
+        last_i = if last_i >> k & 1 != 0 { last_i - x } else { last_i + x }
+        if last_i < n && a[last_i].most > last { last = a[last_i].most }
+        k += 1
+    }
+    k - 1
+}
+
+struct Step {
+    x: usize = 0
+    k: usize = 0
+    is_left_done: bool = false
+}
+
+fn overlap(a: [Interval], top: usize, from: i64, to: i64, mut found: Vec<Interval>)
+    needs Alloc
+{
+    let n = a.len
+    found.clear()
+    var stack = [Step {}; 64]
+    stack[0] = Step { x: (1 << top) - 1, k: top }
+    var t = 1usize
+    while t > 0 {
+        t -= 1
+        let z = stack[t]
+        if z.k <= 3 {
+            let first = z.x >> z.k << z.k
+            for x in a[min(first, n)..min(first + (1 << z.k + 1) - 1, n)] {
+                if x.from >= to { break }
+                if from < x.to { found.push(x) }
+            }
+        } else if !z.is_left_done {
+            let y = z.x - (1 << z.k - 1)
+            stack[t] = Step { is_left_done: true, ..z }
+            t += 1
+            if y >= n || a[y].most > from {
+                stack[t] = Step { x: y, k: z.k - 1 }
+                t += 1
+            }
+        } else if z.x < n && a[z.x].from < to {
+            if from < a[z.x].to { found.push(a[z.x]) }
+            stack[t] = Step { x: z.x + (1 << z.k - 1), k: z.k - 1 }
+            t += 1
+        }
+    }
+}
+
+fn splitmix(mut x: u32) -> u32 {
+    x +%= 0x9e3779b9
+    var z = x
+    z = (z ^ z >> 16) *% 0x21f0aaad
+    z = (z ^ z >> 15) *% 0x735a2d97
+    z ^ z >> 15
+}
+
+fn made(n: usize, mut x: u32) -> Vec<Interval>
+    needs Alloc
+{
+    var a = Vec.with_capacity(n)
+    for i in 0..n {
+        let from = (splitmix(mut x) & (1 << 28) - 1) as i64
+        a.push(Interval {
+            from,
+            to: from + (splitmix(mut x) & (1 << 14) - 1) as i64,
+            data: i as i64
+        })
+    }
+    a
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).and_then(|a| a.to_usize()) else { 1000000 }
+    var x = 11u32
+    var known = made(n, mut x)
+    let asked = made(n, mut x)
+    let top = index(mut known)
+    var total = 0i64
+    var found: Vec<Interval> = []
+    for q in asked {
+        overlap(known, top, q.from, q.to, mut found)
+        if found.is_empty() { continue }
+        var (from, to) = (found[0].from.max(q.from), found[0].to.min(q.to))
+        for f in found[1..] {
+            let (next_from, next_to) = (f.from.max(q.from), f.to.min(q.to))
+            if next_from > to {
+                total += to - from
+                from = next_from
+                to = next_to
+            } else {
+                to = to.max(next_to)
+            }
+        }
+        total += to - from
+    }
+    Out.println("{total}")
+}

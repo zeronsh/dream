@@ -1,0 +1,512 @@
+use som.{CustomHash, Dictionary, Vector}
+use std.refs.Ref
+
+struct Sym { hash: u32 }
+
+impl Eq for Sym {
+    fn eq(self, other: Sym) -> bool { self.hash == other.hash }
+}
+
+impl CustomHash for Sym {
+    fn custom_hash(self) -> u32 { self.hash }
+}
+
+const ABSOLUTE_STRONGEST: Sym = Sym { hash: 0 }
+const REQUIRED: Sym = Sym { hash: 1 }
+const STRONG_PREFERRED: Sym = Sym { hash: 2 }
+const PREFERRED: Sym = Sym { hash: 3 }
+const STRONG_DEFAULT: Sym = Sym { hash: 4 }
+const DEFAULT: Sym = Sym { hash: 5 }
+const WEAK_DEFAULT: Sym = Sym { hash: 6 }
+const ABSOLUTE_WEAKEST: Sym = Sym { hash: 7 }
+
+struct StrengthValue { value: i32 }
+
+struct Strength { at: Ref<StrengthValue> }
+
+impl Strength {
+    fn same_as(self, s: Strength) -> bool { self.at.value == s.at.value }
+    fn stronger(self, s: Strength) -> bool { self.at.value < s.at.value }
+    fn weaker(self, s: Strength) -> bool { self.at.value > s.at.value }
+    fn weakest(self, s: Strength) -> Strength { if s.weaker(self) { s } else { self } }
+}
+
+enum Direction {
+    Forward
+    Backward
+    Undecided
+}
+
+struct Variable {
+    value: i32 = 0
+    constraints: Vector<Constraint>
+    determined_by: Constraint? = None
+    mark: i32 = 0
+    walk_strength: Strength
+    stay: bool = true
+}
+
+struct Binary {
+    strength: Strength
+    v1: Ref<Variable>
+    v2: Ref<Variable>
+    direction: Direction = Undecided
+}
+
+struct Scaling {
+    base: Ref<Binary>
+    scale: Ref<Variable>
+    offset: Ref<Variable>
+}
+
+struct Unary {
+    strength: Strength
+    output: Ref<Variable>
+    satisfied: bool = false
+}
+
+enum Constraint {
+    Stay(Ref<Unary>)
+    Edit(Ref<Unary>)
+    Equality(Ref<Binary>)
+    Scale(Ref<Scaling>)
+}
+
+impl Eq for Constraint {
+    fn eq(self, other: Constraint) -> bool {
+        match (self, other) {
+            (Stay(a), Stay(b)) => a == b
+            (Edit(a), Edit(b)) => a == b
+            (Equality(a), Equality(b)) => a == b
+            (Scale(a), Scale(b)) => a == b
+            _ => false
+        }
+    }
+}
+
+fn remove_constraint(v: Ref<Variable>, c: Constraint) {
+    v.constraints.remove(c)
+    if v.determined_by is Some(d) && d == c { v.determined_by = None }
+}
+
+impl Binary {
+    fn chosen(self, mark: i32) -> Direction {
+        let (v1, v2, strength) = (self.v1, self.v2, self.strength)
+        if v1.mark == mark {
+            if v2.mark != mark && strength.stronger(v2.walk_strength) { Forward } else { Undecided }
+        } else if v2.mark == mark {
+            if v1.mark != mark && strength.stronger(v1.walk_strength) {
+                Backward
+            } else {
+                Undecided
+            }
+        } else if v1.walk_strength.weaker(v2.walk_strength) {
+            if strength.stronger(v1.walk_strength) { Backward } else { Undecided }
+        } else if strength.stronger(v2.walk_strength) {
+            Forward
+        } else {
+            Undecided
+        }
+    }
+    fn input(self) -> Ref<Variable> { if self.direction is Forward { self.v1 } else { self.v2 } }
+    fn output(self) -> Ref<Variable> { if self.direction is Forward { self.v2 } else { self.v1 } }
+}
+
+impl Constraint {
+    fn strength(self) -> Strength {
+        match self {
+            Stay(u) | Edit(u) => u.strength
+            Equality(b) => b.strength
+            Scale(s) => s.base.strength
+        }
+    }
+    fn is_input(self) -> bool { self is Edit(_) }
+    fn is_satisfied(self) -> bool {
+        match self {
+            Stay(u) | Edit(u) => u.satisfied
+            Equality(b) => !(b.direction is Undecided)
+            Scale(s) => !(s.base.direction is Undecided)
+        }
+    }
+    fn mark_unsatisfied(self) {
+        match self {
+            Stay(u) | Edit(u) => u.satisfied = false
+            Equality(b) => b.direction = Undecided
+            Scale(s) => s.base.direction = Undecided
+        }
+    }
+    fn add_to_graph(self)
+        needs Alloc
+    {
+        match self {
+            Stay(u) | Edit(u) => u.output.constraints.append(self)
+            Equality(b) => {
+                b.v1.constraints.append(self)
+                b.v2.constraints.append(self)
+            }
+            Scale(s) => {
+                s.base.v1.constraints.append(self)
+                s.base.v2.constraints.append(self)
+                s.scale.constraints.append(self)
+                s.offset.constraints.append(self)
+            }
+        }
+        self.mark_unsatisfied()
+    }
+    fn remove_from_graph(self) {
+        match self {
+            Stay(u) | Edit(u) => remove_constraint(u.output, self)
+            Equality(b) => {
+                remove_constraint(b.v1, self)
+                remove_constraint(b.v2, self)
+            }
+            Scale(s) => {
+                remove_constraint(s.base.v1, self)
+                remove_constraint(s.base.v2, self)
+                remove_constraint(s.scale, self)
+                remove_constraint(s.offset, self)
+            }
+        }
+        self.mark_unsatisfied()
+    }
+    fn choose_method(self, mark: i32) {
+        match self {
+            Stay(u) | Edit(u) =>
+                u.satisfied = u.output.mark != mark && u.strength.stronger(u.output.walk_strength)
+            Equality(b) => b.direction = b.get().chosen(mark)
+            Scale(s) => s.base.direction = s.base.get().chosen(mark)
+        }
+    }
+    fn output(self) -> Ref<Variable> {
+        match self {
+            Stay(u) | Edit(u) => u.output
+            Equality(b) => b.get().output()
+            Scale(s) => s.base.get().output()
+        }
+    }
+    fn inputs_do(self, f: fn(Ref<Variable>)) {
+        match self {
+            Stay(_) | Edit(_) => {}
+            Equality(b) => f(b.get().input())
+            Scale(s) => {
+                f(s.base.get().input())
+                f(s.scale)
+                f(s.offset)
+            }
+        }
+    }
+    fn inputs_has_one(self, f: fn(Ref<Variable>) -> bool) -> bool {
+        match self {
+            Stay(_) | Edit(_) => false
+            Equality(b) => f(b.get().input())
+            Scale(s) => f(s.base.get().input())
+        }
+    }
+    fn inputs_known(self, mark: i32) -> bool {
+        !self.inputs_has_one(|v| !(v.mark == mark || v.stay || v.determined_by is None))
+    }
+    fn execute(self) {
+        match self {
+            Stay(_) | Edit(_) => {}
+            Equality(b) => b.get().output().value = b.get().input().value
+            Scale(s) => {
+                if s.base.direction is Forward {
+                    s.base.v2.value = s.base.v1.value * s.scale.value + s.offset.value
+                } else {
+                    s.base.v1.value = (s.base.v2.value - s.offset.value) / s.scale.value
+                }
+            }
+        }
+    }
+    fn recalculate(self) {
+        match self {
+            Stay(u) | Edit(u) => {
+                u.output.walk_strength = u.strength
+                u.output.stay = !self.is_input()
+            }
+            Equality(b) => {
+                let (from, to) = (b.get().input(), b.get().output())
+                to.walk_strength = b.strength.weakest(from.walk_strength)
+                to.stay = from.stay
+            }
+            Scale(s) => {
+                let (from, to) = (s.base.get().input(), s.base.get().output())
+                to.walk_strength = s.base.strength.weakest(from.walk_strength)
+                to.stay = from.stay && s.scale.stay && s.offset.stay
+            }
+        }
+        if self.output().stay { self.execute() }
+    }
+}
+
+struct Strengths { constants: Dictionary<Sym, Strength> }
+
+impl Strengths {
+    fn new() -> Strengths
+        needs Alloc
+    {
+        let table: Dictionary<Sym, i32> = Dictionary.new()
+        table.at_put(ABSOLUTE_STRONGEST, -10000)
+        table.at_put(REQUIRED, -800)
+        table.at_put(STRONG_PREFERRED, -600)
+        table.at_put(PREFERRED, -400)
+        table.at_put(STRONG_DEFAULT, -200)
+        table.at_put(DEFAULT, 0)
+        table.at_put(WEAK_DEFAULT, 500)
+        table.at_put(ABSOLUTE_WEAKEST, 10000)
+        let constants: Dictionary<Sym, Strength> = Dictionary.new()
+        table
+            .keys()
+            .for_each(
+                |key| constants.at_put(key, Strength {
+                    at: Ref.new(StrengthValue { value: table.at(key) else { 0 } })
+                })
+            )
+        Strengths { constants }
+    }
+    fn of(self, s: Sym) -> Strength { self.constants.at(s) else { panic("no such strength") } }
+}
+
+struct Planner {
+    current_mark: i32 = 1
+    strengths: Strengths
+    absolute_weakest: Strength
+    required: Strength
+}
+
+impl Planner {
+    fn new() -> Planner
+        needs Alloc
+    {
+        let strengths = Strengths.new()
+        let (absolute_weakest, required) = (strengths.of(ABSOLUTE_WEAKEST), strengths.of(REQUIRED))
+        Planner { strengths, absolute_weakest, required }
+    }
+    fn variable(self, value: i32) -> Ref<Variable>
+        needs Alloc
+    {
+        Ref.new(Variable {
+            value,
+            constraints: Vector.with_room(2),
+            walk_strength: self.absolute_weakest
+        })
+    }
+    fn stay(mut self, v: Ref<Variable>, s: Sym)
+        needs Alloc
+    {
+        self.add_constraint(Stay(Ref.new(Unary { strength: self.strengths.of(s), output: v })))
+    }
+    fn edit(mut self, v: Ref<Variable>, s: Sym) -> Constraint
+        needs Alloc
+    {
+        let c = Edit(Ref.new(Unary { strength: self.strengths.of(s), output: v }))
+        self.add_constraint(c)
+        c
+    }
+    fn equal(mut self, v1: Ref<Variable>, v2: Ref<Variable>, s: Sym)
+        needs Alloc
+    {
+        self.add_constraint(Equality(Ref.new(Binary { strength: self.strengths.of(s), v1, v2 })))
+    }
+    fn scaled(
+        mut self,
+        from: Ref<Variable>,
+        scale: Ref<Variable>,
+        offset: Ref<Variable>,
+        to: Ref<Variable>,
+        s: Sym
+    )
+        needs Alloc
+    {
+        self.add_constraint(Scale(Ref.new(Scaling {
+            base: Ref.new(Binary { strength: self.strengths.of(s), v1: from, v2: to }),
+            scale,
+            offset
+        })))
+    }
+    fn add_constraint(mut self, c: Constraint)
+        needs Alloc
+    {
+        c.add_to_graph()
+        self.incremental_add(c)
+    }
+    fn destroy_constraint(mut self, c: Constraint)
+        needs Alloc
+    {
+        if c.is_satisfied() { self.incremental_remove(c) }
+        c.remove_from_graph()
+    }
+    fn new_mark(mut self) -> i32 {
+        self.current_mark += 1
+        self.current_mark
+    }
+    fn satisfy(mut self, c: Constraint, mark: i32) -> Constraint?
+        needs Alloc
+    {
+        c.choose_method(mark)
+        if !c.is_satisfied() {
+            if c.strength().same_as(self.required) {
+                panic("Could not satisfy a required constraint")
+            }
+            return None
+        }
+        c.inputs_do(|v| v.mark = mark)
+        let out = c.output()
+        let overridden = out.determined_by
+        if overridden is Some(o) { o.mark_unsatisfied() }
+        out.determined_by = Some(c)
+        if !self.add_propagate(c, mark) { panic("Cycle encountered") }
+        out.mark = mark
+        overridden
+    }
+    fn incremental_add(mut self, c: Constraint)
+        needs Alloc
+    {
+        let mark = self.new_mark()
+        var overridden = self.satisfy(c, mark)
+        while overridden is Some(o) { overridden = self.satisfy(o, mark) }
+    }
+    fn incremental_remove(mut self, c: Constraint)
+        needs Alloc
+    {
+        let out = c.output()
+        c.mark_unsatisfied()
+        c.remove_from_graph()
+        let unsatisfied = self.remove_propagate_from(out)
+        unsatisfied.for_each(|u| self.incremental_add(u))
+    }
+    fn extract_plan(mut self, constraints: Vector<Constraint>) -> Vector<Constraint>
+        needs Alloc
+    {
+        let sources: Vector<Constraint> = Vector.new()
+        constraints.for_each(|c| if c.is_input() && c.is_satisfied() { sources.append(c) })
+        self.make_plan(sources)
+    }
+    fn make_plan(mut self, todo: Vector<Constraint>) -> Vector<Constraint>
+        needs Alloc
+    {
+        let mark = self.new_mark()
+        let plan: Vector<Constraint> = Vector.with_room(15)
+        while todo.remove_first() is Some(c) {
+            if c.output().mark != mark && c.inputs_known(mark) {
+                plan.append(c)
+                c.output().mark = mark
+                add_constraints_consuming(c.output(), todo)
+            }
+        }
+        plan
+    }
+    fn add_propagate(mut self, c: Constraint, mark: i32) -> bool
+        needs Alloc
+    {
+        let todo = Vector.with(c)
+        while todo.remove_first() is Some(d) {
+            if d.output().mark == mark {
+                self.incremental_remove(c)
+                return false
+            }
+            d.recalculate()
+            add_constraints_consuming(d.output(), todo)
+        }
+        true
+    }
+    fn change(mut self, v: Ref<Variable>, value: i32)
+        needs Alloc
+    {
+        let edit = self.edit(v, PREFERRED)
+        let plan = self.extract_plan(Vector.with(edit))
+        for _ in 0..10 {
+            v.value = value
+            plan.for_each(|c| c.execute())
+        }
+        self.destroy_constraint(edit)
+    }
+    fn remove_propagate_from(self, out: Ref<Variable>) -> Vector<Constraint>
+        needs Alloc
+    {
+        let unsatisfied: Vector<Constraint> = Vector.new()
+        out.determined_by = None
+        out.walk_strength = self.absolute_weakest
+        out.stay = true
+        let todo = Vector.with(out)
+        while todo.remove_first() is Some(v) {
+            v.constraints.for_each(|c| if !c.is_satisfied() { unsatisfied.append(c) })
+            let determining = v.determined_by
+            for i in 0..v.constraints.size() {
+                let c = v.constraints.at(i) else { break }
+                if Some(c) != determining && c.is_satisfied() {
+                    c.recalculate()
+                    todo.append(c.output())
+                }
+            }
+        }
+        unsatisfied.sort(|a, b| if a.strength().stronger(b.strength()) { -1 } else { 1 })
+        unsatisfied
+    }
+}
+
+fn add_constraints_consuming(v: Ref<Variable>, into: Vector<Constraint>)
+    needs Alloc
+{
+    let determining = v.determined_by
+    for i in 0..v.constraints.size() {
+        let c = v.constraints.at(i) else { break }
+        if Some(c) != determining && c.is_satisfied() { into.append(c) }
+    }
+}
+
+fn chain_test(n: i32) {
+    provide Alloc = Arena(64.kib)
+    var planner = Planner.new()
+    var vars: Vec<Ref<Variable>> = []
+    for _ in 0..=n { vars.push(planner.variable(0)) }
+    let last = vars[n as usize]
+    for i in 0..n as usize { planner.equal(vars[i], vars[i + 1], REQUIRED) }
+    planner.stay(last, STRONG_DEFAULT)
+    let edit = planner.edit(vars[0], PREFERRED)
+    let plan = planner.extract_plan(Vector.with(edit))
+    for i in 0..100 {
+        vars[0].value = i
+        plan.for_each(|c| c.execute())
+        if last.value != i { panic("Chain test failed!") }
+    }
+    planner.destroy_constraint(edit)
+}
+
+fn projection_test(n: i32) {
+    provide Alloc = Arena(64.kib)
+    var planner = Planner.new()
+    let dests: Vector<Ref<Variable>> = Vector.new()
+    let scale = planner.variable(10)
+    let offset = planner.variable(1000)
+    var (src, dst) = (scale, offset)
+    for i in 1..=n {
+        src = planner.variable(i)
+        dst = planner.variable(i)
+        dests.append(dst)
+        planner.stay(src, DEFAULT)
+        planner.scaled(src, scale, offset, dst, REQUIRED)
+    }
+    planner.change(src, 17)
+    if dst.value != 1170 { panic("Projection test 1 failed!") }
+    planner.change(dst, 1050)
+    if src.value != 5 { panic("Projection test 2 failed!") }
+    planner.change(scale, 5)
+    for i in 0..n - 1 {
+        if dests.at(i as usize) is Some(d) && d.value != (i + 1) * 5 + 1000 {
+            panic("Projection test 3 failed!")
+        }
+    }
+    planner.change(offset, 2000)
+    for i in 0..n - 1 {
+        if dests.at(i as usize) is Some(d) && d.value != (i + 1) * 5 + 2000 {
+            panic("Projection test 4 failed!")
+        }
+    }
+}
+
+pub fn run(inner: i32) -> bool {
+    chain_test(inner)
+    projection_test(inner)
+    true
+}

@@ -1,0 +1,93 @@
+const LETTERS: str = "ACTG"
+const WANTED: [str; 5] = ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"]
+
+struct Key { code: u64 }
+
+impl Eq for Key {
+    fn eq(self, other: Key) -> bool { self.code == other.code }
+}
+
+impl Hash for Key {
+    fn hash(self, mut h: Hasher) { self.code.hash(mut h) }
+}
+
+fn code_of(letter: u8) -> u64 { (letter >> 1 & 3) as u64 }
+
+fn code_of_text(text: str) -> u64 {
+    text.bytes().iter().fold(0u64, |code, c| code << 2 | code_of(c))
+}
+
+fn text_of(code: u64, len: usize) -> String
+    needs Alloc
+{
+    var out: String = ""
+    for i in (0..len).rev() { out.push(LETTERS[(code >> (2 * i) as u32 & 3) as usize] as char) }
+    out
+}
+
+fn read_third() -> Vec<u8>
+    needs Alloc, In
+    fails IoError
+{
+    var line: String = ""
+    while In.read_line(mut line)? {
+        if line.starts_with(">THREE") { break }
+        line.clear()
+    }
+    line.clear()
+    var out: Vec<u8> = []
+    while In.read_line(mut line)? {
+        if line.starts_with(">") { break }
+        for c in line.trim_end().bytes() { out.push(code_of(c) as u8) }
+        line.clear()
+    }
+    out
+}
+
+fn count(dna: [u8], len: usize) -> Map<Key, u32>
+    needs Alloc
+{
+    var found: Map<Key, u32> = Map.new()
+    let mask = (1u64 << (2 * len) as u32) - 1
+    var code = 0u64
+    for (i, c) in dna.iter().enumerate() {
+        code = (code << 2 | c as u64) & mask
+        if i + 1 >= len { found.update(Key { code }, 0) |mut n| { n += 1 } }
+    }
+    found
+}
+
+fn frequencies(dna: [u8], len: usize) -> String
+    needs Alloc
+{
+    let found = count(dna, len)
+    var order: Vec<(u32, String)> = found.iter().map(|(k, n)| (n, text_of(k.code, len))).collect()
+    order.sort_by(|a, b| b.0.cmp(a.0).then(a.1.cmp(b.1)))
+    let total = (dna.len + 1 - len) as f64
+    var out: String = ""
+    for (n, text) in order { out.push_str("{text} {n as f64 * 100.0 / total:.3}\n") }
+    out.push('\n')
+    out
+}
+
+fn occurrences(dna: [u8], text: str) -> String
+    needs Alloc
+{
+    let n = count(dna, text.len).get(Key { code: code_of_text(text) }) else { 0 }
+    "{n}\t{text}\n"
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    let dna = read_third()?
+    let jobs: Vec<usize> = [6, 5, 4, 3, 2, 1, 0]
+    provide Alloc = SharedArena.new()
+    let done = jobs.par_map(|j| if j < 2 {
+        frequencies(dna, j + 1)
+    } else {
+        occurrences(dna, WANTED[j - 2])
+    })
+    for text in done.rev() { Out.print(text) }
+}

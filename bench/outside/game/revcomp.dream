@@ -1,0 +1,65 @@
+const LINE: usize = 60
+const PIECE: usize = 60 * 4096
+
+comptime fn complements() -> [u8; 256] {
+    var table = [0u8; 256]
+    let (from, to) = (b"ACGTUMRWSYKVHDBN", b"TGCAAKYWSRMBDHVN")
+    for i in 0..from.len {
+        table[from[i] as usize] = to[i]
+        table[from[i] as usize + 32] = to[i]
+    }
+    table
+}
+
+const COMPLEMENT: [u8; 256] = comptime complements()
+
+fn read_all() -> Vec<u8>
+    needs Alloc, In
+    fails IoError
+{
+    var data: Vec<u8> = []
+    while In.read_more(mut data)? > 0 {}
+    data
+}
+
+fn letters_of(record: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = Vec.with_capacity(record.len)
+    for line in record.split(b'\n') { out.extend(line) }
+    out
+}
+
+fn reversed(letters: [u8], piece: usize) -> Vec<u8>
+    needs Alloc
+{
+    let end = letters.len - piece * PIECE
+    let from = letters[end -| PIECE..end]
+    var out: Vec<u8> = [b'\n'; from.len + from.len.div_ceil(LINE)]
+    var at = from.len
+    var line = 0usize
+    while at > 0 {
+        let part = from[at -| LINE..at]
+        for i in 0..part.len { out[line + i] = COMPLEMENT[part[part.len - 1 - i] as usize] }
+        line += part.len + 1
+        at -= part.len
+    }
+    out
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    let data = read_all()?
+    for record in data.as_slice().split(b'>') {
+        let (name, body) = record.split_once(b'\n') else { continue }
+        Out.write(b">")
+        Out.write(name)
+        Out.write(b"\n")
+        let letters = letters_of(body)
+        let pieces: Vec<usize> = (0..letters.len.div_ceil(PIECE)).collect()
+        provide Alloc = SharedArena.new()
+        for text in pieces.par_map(|i| reversed(letters, i)) { Out.write(text) }
+    }
+}

@@ -1,0 +1,179 @@
+use std.json.{Value, parse_bytes}
+
+@derive(Json, Eq)
+struct User {
+    id: u64
+    screen_name: str
+}
+
+@derive(Json, Eq)
+struct Tweet {
+    created_at: str
+    id: u64
+    text: str
+    in_reply_to_status_id: u64?
+    user: User
+    retweet_count: u64
+    favorite_count: u64
+}
+
+@derive(Json)
+struct Timeline<T> { statuses: Vec<T> }
+
+@derive(Json)
+struct UserId { id: u64 }
+
+@derive(Json)
+struct Author { user: UserId }
+
+@derive(Json)
+struct Authored {
+    user: UserId
+    retweeted_status: Author?
+}
+
+@derive(Json)
+struct Text {
+    text: str
+    id: u64
+}
+
+@derive(Json)
+struct Name { screen_name: str }
+
+@derive(Json)
+struct Popular {
+    text: str
+    user: Name
+    retweet_count: i64
+}
+
+@derive(Json, Eq, Debug)
+struct Point {
+    x: f64
+    y: f64
+    z: f64
+}
+
+@derive(Json)
+struct Points { coordinates: Vec<Point> }
+
+fn contents(path: str) -> Vec<u8>
+    needs Alloc, Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    Fs.read_bytes(file)?
+}
+
+fn shown(name: str, bytes: [u8], items: usize, move times: Vec<i64>)
+    needs Out
+{
+    var sorted = move times
+    sorted.sort()
+    let least = sorted[0]
+    Out.println("{name} {least} {sorted[sorted.len / 2]} {bytes.len as f64 / least as f64:.3} {items}")
+}
+
+fn measure(name: str, bytes: [u8], work: fn([u8]) -> usize)
+    needs Alloc, Out, Clock
+{
+    var times: Vec<i64> = []
+    var items = 0usize
+    let begun = Clock.now()
+    while times.len < 5 || times.len < 20000 && Clock.now().since(begun).as_millis() < 700 {
+        let start = Clock.now()
+        items = work(bytes)
+        times.push(Clock.now().since(start).as_nanos())
+    }
+    shown(name, bytes, items, move times)
+}
+
+fn partial_tweets(bytes: [u8]) -> usize {
+    provide Alloc = Arena(1.mib)
+    let line = parse_bytes<Timeline<Tweet>>(bytes) else { return 0 }
+    line.statuses.len
+}
+
+fn distinct_user_id(bytes: [u8]) -> usize {
+    provide Alloc = Arena(64.kib)
+    let line = parse_bytes<Timeline<Authored>>(bytes) else { return 0 }
+    var ids: Vec<u64> = Vec.with_capacity(line.statuses.len * 2)
+    for t in line.statuses {
+        ids.push(t.user.id)
+        if t.retweeted_status is Some(r) { ids.push(r.user.id) }
+    }
+    ids.len
+}
+
+fn find_tweet(bytes: [u8]) -> usize {
+    provide Alloc = Arena(64.kib)
+    let line = parse_bytes<Timeline<Text>>(bytes) else { return 0 }
+    let found = line.statuses.iter().find(|t| t.id == 505874901689851904) else { return 0 }
+    found.text.len
+}
+
+fn top_tweet(bytes: [u8]) -> usize {
+    provide Alloc = Arena(64.kib)
+    let line = parse_bytes<Timeline<Popular>>(bytes) else { return 0 }
+    var (best, at) = (-1i64, 0usize)
+    for (i, t) in line.statuses.iter().enumerate() {
+        if t.retweet_count <= 60 && t.retweet_count >= best {
+            best = t.retweet_count
+            at = i
+        }
+    }
+    line.statuses[at].text.len + line.statuses[at].user.screen_name.len
+}
+
+fn kostya(bytes: [u8]) -> usize {
+    provide Alloc = Arena(1.mib)
+    let all = parse_bytes<Points>(bytes) else { return 0 }
+    all.coordinates.len
+}
+
+fn large_random(bytes: [u8]) -> usize {
+    provide Alloc = Arena(1.mib)
+    let all = parse_bytes<Vec<Point>>(bytes) else { return 0 }
+    all.len
+}
+
+fn size(v: Value) -> usize {
+    match v {
+        List(xs) => 1 + xs.iter().map(|x| size(x)).sum()
+        Object(xs) => 1 + xs.iter().map(|(_, x)| size(x)).sum()
+        _ => 1
+    }
+}
+
+fn whole(bytes: [u8]) -> usize {
+    provide Alloc = Arena(1.mib)
+    let v = parse_bytes<Value>(bytes) else { return 0 }
+    match v {
+        List(xs) => xs.len
+        Object(xs) => xs.len
+        _ => 1
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Clock
+{
+    let folder = args.at(1) else { panic("tasks FOLDER [FILE..]") }
+    let read = |name: str| contents("{folder}/{name}") else { panic("cannot read {name}") }
+    let twitter = read("twitter.json")
+    measure("partial_tweets", twitter, partial_tweets)
+    measure("distinct_user_id", twitter, distinct_user_id)
+    measure("find_tweet", twitter, find_tweet)
+    measure("top_tweet", twitter, top_tweet)
+    measure("kostya", read("kostya.json"), kostya)
+    measure("large_random", read("large_random.json"), large_random)
+    for name in args[2..] {
+        let bytes = read(name)
+        measure("whole:{name}", bytes, whole)
+        provide Alloc = Arena(1.mib)
+        let v = parse_bytes<Value>(bytes) else { panic("{name} is not JSON") }
+        Out.println("values:{name} {size(v)}")
+    }
+}

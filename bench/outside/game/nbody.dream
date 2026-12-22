@@ -1,0 +1,95 @@
+const PI: f64 = 3.141592653589793
+const SOLAR_MASS: f64 = 4.0 * PI * PI
+const DAYS: f64 = 365.24
+const PAIRS: usize = 10
+
+struct Body {
+    at: [f64; 3]
+    speed: [f64; 3]
+    mass: f64
+}
+
+fn planet(at: [f64; 3], per_day: [f64; 3], mass: f64) -> Body {
+    Body {
+        at,
+        speed: [per_day[0] * DAYS, per_day[1] * DAYS, per_day[2] * DAYS],
+        mass: mass * SOLAR_MASS
+    }
+}
+
+fn jovian() -> [Body; 5] {
+    [
+        planet([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 1.0),
+        planet(
+            [4.84143144246472090e0, -1.16032004402742839e0, -1.03622044471123109e-1],
+            [1.66007664274403694e-3, 7.69901118419740425e-3, -6.90460016972063023e-5],
+            9.54791938424326609e-4
+        ),
+        planet(
+            [8.34336671824457987e0, 4.12479856412430479e0, -4.03523417114321381e-1],
+            [-2.76742510726411831e-3, 4.99852801234917238e-3, 2.30417297573763929e-5],
+            2.85885980666130812e-4
+        ),
+        planet(
+            [1.28943695621391310e1, -1.51111514016986312e1, -2.23307578892655734e-1],
+            [2.96460137564761618e-3, 2.37847173959480950e-3, -2.96589568540237556e-5],
+            4.36624404335156298e-5
+        ),
+        planet(
+            [1.53796971148509165e1, -2.59193146099879641e1, 1.79258772950371181e-1],
+            [2.68067772490389322e-3, 1.62824170038242295e-3, -9.51592254519715870e-5],
+            5.15138902046611451e-5
+        ),
+    ]
+}
+
+fn advance(mut bodies: [Body; 5], dt: f64) {
+    for i in 0..5usize {
+        for j in i + 1..5 {
+            let dx = bodies[i].at[0] - bodies[j].at[0]
+            let dy = bodies[i].at[1] - bodies[j].at[1]
+            let dz = bodies[i].at[2] - bodies[j].at[2]
+            let squared = dx * dx + dy * dy + dz * dz
+            let mag = dt / (squared * squared.sqrt())
+            let mine = bodies[i].mass * mag
+            let theirs = bodies[j].mass * mag
+            bodies[i].speed[0] -= dx * theirs
+            bodies[i].speed[1] -= dy * theirs
+            bodies[i].speed[2] -= dz * theirs
+            bodies[j].speed[0] += dx * mine
+            bodies[j].speed[1] += dy * mine
+            bodies[j].speed[2] += dz * mine
+        }
+    }
+    for mut b in mut bodies {
+        for k in 0..3usize { b.at[k] += dt * b.speed[k] }
+    }
+}
+
+fn energy(bodies: [Body; 5]) -> f64 {
+    var e = 0.0
+    for (i, b) in bodies.iter().enumerate() {
+        e += 0.5 *
+            b.mass *
+            (b.speed[0] * b.speed[0] + b.speed[1] * b.speed[1] + b.speed[2] * b.speed[2])
+        for c in bodies[i + 1..] {
+            let (dx, dy, dz) = (b.at[0] - c.at[0], b.at[1] - c.at[1], b.at[2] - c.at[2])
+            e -= b.mass * c.mass / (dx * dx + dy * dy + dz * dz).sqrt()
+        }
+    }
+    e
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let steps = args.at(1).map(|a| a.to_u64() else { 1000 }) else { 1000 }
+    var bodies = jovian()
+    for k in 0..3usize {
+        let momentum = bodies.iter().map(|b| b.speed[k] * b.mass).sum()
+        bodies[0].speed[k] = -momentum / SOLAR_MASS
+    }
+    Out.println("{energy(bodies):.9}")
+    for _ in 0..steps { advance(mut bodies, 0.01) }
+    Out.println("{energy(bodies):.9}")
+}

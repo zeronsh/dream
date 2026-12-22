@@ -1,0 +1,42 @@
+use std.refs.Ref
+
+struct Tree {
+    left: Ref<Tree>? = None
+    right: Ref<Tree>? = None
+}
+
+fn build(depth: u32) -> Ref<Tree>
+    needs Alloc
+{
+    if depth == 0 { return Ref.new(Tree {}) }
+    let (left, right) = (build(depth - 1), build(depth - 1))
+    Ref.new(Tree { left: Some(left), right: Some(right) })
+}
+
+fn check(tree: Ref<Tree>) -> u32 {
+    if tree.left is Some(left) && tree.right is Some(right) {
+        1 + check(left) + check(right)
+    } else {
+        1
+    }
+}
+
+fn once(depth: u32) -> u32 {
+    provide Alloc = Arena(64.kib)
+    check(build(depth))
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let deepest = max(6u32, args.at(1).map(|a| a.to_u32() else { 10 }) else { 10 })
+    Out.println("stretch tree of depth {deepest + 1}\t check: {once(deepest + 1)}")
+    let long = build(deepest)
+    for depth in (4..=deepest).step_by(2) {
+        let count = 1usize << (deepest - depth + 4)
+        let pieces: Vec<usize> = [count / 16; 16]
+        let total = pieces.par_map(|n| (0..n).map(|_| once(depth) as u64).sum()).iter().sum()
+        Out.println("{count}\t trees of depth {depth}\t check: {total}")
+    }
+    Out.println("long lived tree of depth {deepest}\t check: {check(long)}")
+}

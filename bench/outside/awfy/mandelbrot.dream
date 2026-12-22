@@ -1,0 +1,62 @@
+const RESULTS: [(i32, i32); 13] = [
+    (1, 128),
+    (30, 13243),
+    (50, 37233),
+    (80, 84972),
+    (130, 232154),
+    (220, 639352),
+    (370, 1785368),
+    (500, 3233055),
+    (600, 4605659),
+    (750, 7201862),
+    (1000, 12761391),
+    (1700, 36933170),
+    (2800, 99817673),
+]
+
+fn mandelbrot(size: i32) -> i32 {
+    var (sum, byte_acc, bit_num) = (0i32, 0i32, 0i32)
+    var y = 0i32
+    while y < size {
+        let ci = 2.0 * y as f64 / size as f64 - 1.0
+        var x = 0i32
+        while x < size {
+            var (zrzr, zi, zizi) = (0.0, 0.0, 0.0)
+            let cr = 2.0 * x as f64 / size as f64 - 1.5
+            var z = 0
+            var not_done = true
+            var escape = 0i32
+            while not_done && z < 50 {
+                let zr = zrzr - zizi + cr
+                zi = 2.0 * zr * zi + ci
+                zrzr = zr * zr
+                zizi = zi * zi
+                if zrzr + zizi > 4.0 {
+                    not_done = false
+                    escape = 1
+                }
+                z += 1
+            }
+            byte_acc = (byte_acc << 1) + escape
+            bit_num += 1
+            if bit_num == 8 {
+                sum += byte_acc
+                byte_acc = 0
+                bit_num = 0
+            } else if x == size - 1 {
+                byte_acc <<= (8 - bit_num) as u32
+                sum += byte_acc
+                byte_acc = 0
+                bit_num = 0
+            }
+            x += 1
+        }
+        y += 1
+    }
+    sum
+}
+
+pub fn run(inner: i32) -> bool {
+    let result = mandelbrot(inner)
+    RESULTS.iter().any(|(n, sum)| n == inner && sum == result)
+}

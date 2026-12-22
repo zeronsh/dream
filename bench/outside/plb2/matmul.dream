@@ -1,0 +1,31 @@
+fn made(n: usize) -> Vec<f64>
+    needs Alloc
+{
+    let by = 1.0 / n as f64 / n as f64
+    var a = Vec.with_capacity(n * n)
+    for i in 0..n {
+        for j in 0..n { a.push(by * (i as f64 - j as f64) * (i + j) as f64) }
+    }
+    a
+}
+
+fn product(n: usize, a: [f64], b: [f64]) -> Vec<f64>
+    needs Alloc
+{
+    var c: Vec<f64> = [0.0; n * n]
+    for i in 0..n {
+        for k in 0..n {
+            for j in 0..n { c[i * n + j] += a[i * n + k] * b[k * n + j] }
+        }
+    }
+    c
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.at(1).and_then(|a| a.to_usize()) else { 1500 }
+    let (a, b) = (made(n), made(n))
+    let c = product(n, a, b)
+    Out.println("{c[n / 2 * n + n / 2]:.6}")
+}
