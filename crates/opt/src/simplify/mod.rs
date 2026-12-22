@@ -53,6 +53,11 @@ pub struct Simplifier<'a> {
     cfg_changed: bool,
 }
 
+fn numbers(from: Type, to: Type) -> bool {
+    let number = |ty: Type| !ty.is_vector() && !ty.is_ptr() && ty != Type::B1;
+    number(from) && number(to)
+}
+
 fn relation(cc: Cc, a: Value, b: Value) -> ((u8, Value, Value), bool) {
     let eq = if a.0 < b.0 { (0, a, b) } else { (0, b, a) };
     match cc {
@@ -363,6 +368,21 @@ impl<'a> Simplifier<'a> {
         self.out.clear();
     }
 
+    fn loaded_as(&mut self, a: Value, to: Type) -> bool {
+        let Def::Inst(i, _) = self.f.values[a].def else { return false };
+        let Inst::Load(from, p, off, mem) = self.f.insts[i].op else { return false };
+        if self.uses[a.0 as usize] != 1 || mem.has(Mem::VOLATILE) || !to.is_float() || !numbers(from, to) {
+            return false;
+        }
+        self.f.insts[i].op = Inst::Load(to, p, off, mem);
+        self.f.values[a].ty = to;
+        if Fact::tracks(to) {
+            self.set_fact(a, Fact::top(to));
+        }
+        self.changed = true;
+        true
+    }
+
     fn keep(&mut self, i: InstId) -> Flow {
         self.out.push(i);
         for r in self.f.insts[i].results() {
@@ -471,6 +491,10 @@ impl<'a> Simplifier<'a> {
                 }
                 self.multi(i, Inst::MulWide(signed, a, b))
             }
+            Inst::Cast(CastOp::Bitcast, to, a) if self.loaded_as(a, to) => {
+                self.replace(first, a);
+                Flow::Next
+            }
             Inst::Load(ty, p, off, mem) if !mem.has(Mem::VOLATILE) => {
                 if let Some(v) = self.constant_load(ty, p, off) {
                     self.replace(first, v);
@@ -484,6 +508,10 @@ impl<'a> Simplifier<'a> {
                 self.update(i, Inst::Load(ty, p, off, mem))
             }
             Inst::Store(v, p, off, mem) => {
+                let v = match self.def(v) {
+                    Inst::Cast(CastOp::Bitcast, to, x) if numbers(self.f.ty(x), to) && !mem.has(Mem::VOLATILE) => x,
+                    _ => v,
+                };
                 let (p, off) = self.address(p, off);
                 self.update(i, Inst::Store(v, p, off, mem))
             }
