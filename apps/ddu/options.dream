@@ -23,7 +23,8 @@ pub struct Options {
     tree: bool = false
     max_depth: usize = usize.MAX
     min_bytes: u64 = 0
-    threshold: u64 = 0
+    least: str = "0"
+    threshold: str = "0"
     apparent: bool = false
     paths_only: bool = false
     zero: bool = false
@@ -101,33 +102,41 @@ const FLAGS: [Flag; 32] = [
     Flag { long: "version", short: "V" }
 ]
 
-pub fn read_amount(text: str) -> Option<u64> {
+pub fn read_amount(given: str, decimal: bool) -> Option<u64> {
+    let text = given.trim()
     var digits = 0usize
     while digits < text.len && (text[digits].is_digit() || text[digits] == b'.') { digits += 1 }
     let number = text[..digits].to_f64()?
+    if number >= 18446744073709551615.0 { return None }
     let unit = text[digits..].trim()
-    if unit.len == 0 { return Some(number as u64) }
+    if unit.len == 0 || unit.eq_ignore_case("b") { return Some(number as u64) }
     let power = match unit[0].to_lower() {
-        b'b' => return if unit.len == 1 { Some(number as u64) } else { None }
-        b'k' => 1u32
+        b'k' => 1usize
         b'm' => 2
         b'g' => 3
         b't' => 4
         b'p' => 5
+        b'e' => 6
         _ => return None
     }
     let tail = unit[1..]
-    if !(tail == "" || tail.eq_ignore_case("b") || tail.eq_ignore_case("ib")) { return None }
+    let step = if tail == "" && !decimal || tail.eq_ignore_case("ib") {
+        1024.0
+    } else if tail == "" || tail.eq_ignore_case("b") {
+        1000.0
+    } else {
+        return None
+    }
     var size = number
-    for _ in 0..power { size *= 1024.0 }
+    for _ in 0..power { size *= step }
     Some(size as u64)
 }
 
-fn amount(value: str) -> u64
+fn amount(value: str, decimal: bool) -> u64
     needs Alloc
     fails Trouble
 {
-    read_amount(value) else { fail Failure("invalid size '{value}'") }
+    read_amount(value, decimal) else { fail Failure("invalid size '{value}'") }
 }
 
 fn number(value: str, flag: str) -> usize
@@ -155,9 +164,10 @@ pub fn read_options(args: [str]) -> Options
             }
         }
     }
-    o.min_bytes = max(o.min_bytes, o.threshold)
     if o.total_only || o.grand_total { o.as_du = true }
     if o.json || o.paths_only { o.as_du = false }
+    let decimal = o.decimal && !o.as_du
+    o.min_bytes = max(amount(o.least, decimal)?, amount(o.threshold, decimal)?)
     if o.paths.len == 0 { o.paths.push(".") }
     o
 }
@@ -182,8 +192,14 @@ fn set(move options: Options, name: str, value: str) -> Options
         "flat" => o.flat = true
         "tree" => o.tree = true
         "max-depth" => o.max_depth = number(value, "--max-depth <MAX_DEPTH>")?
-        "min-bytes" => o.min_bytes = amount(value)?
-        "threshold" => o.threshold = amount(value)?
+        "min-bytes" => {
+            amount(value, false)?
+            o.least = value
+        }
+        "threshold" => {
+            amount(value, false)?
+            o.threshold = value
+        }
         "apparent" => o.apparent = true
         "paths-only" => o.paths_only = true
         "print0" => {
@@ -266,9 +282,13 @@ usage: ddu [OPTIONS] [PATH...]
 "
 
 test "amounts" {
-    expect read_amount("10M") == Some(10485760) && read_amount("1.5k") == Some(1536)
-    expect read_amount("7") == Some(7) &&
-        read_amount("2GiB") == Some(2147483648) &&
-        read_amount("3b") == Some(3)
-    for bad in ["", "x", "1x", "M", "1kk"] { expect read_amount(bad) is None }
+    expect read_amount("10M", false) == Some(10485760) && read_amount("1.5k", false) == Some(1536)
+    expect read_amount("7", false) == Some(7) &&
+        read_amount("2GiB", false) == Some(2147483648) &&
+        read_amount("3b", false) == Some(3)
+    expect read_amount("4K", true) == Some(4000) && read_amount(" 4kb", false) == Some(4000)
+    expect read_amount("4KiB", true) == Some(4096) && read_amount("1E", false) == Some(1 << 60)
+    for bad in ["", "x", "99999999999999999999", "1x", "M", "1kk"] {
+        expect read_amount(bad, false) is None
+    }
 }

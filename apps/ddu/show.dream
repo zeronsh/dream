@@ -1,3 +1,4 @@
+use std.float.Decimals
 use std.json.Writer
 use std.walk.Kind
 use options.Options
@@ -28,7 +29,12 @@ pub fn human(bytes: u64, decimal: bool) -> String
         size /= step
         unit += 1
     }
-    "{((size * 10.0 + 0.5).floor() / 10.0).with_decimals(1)} {units[unit]}"
+    "{rounded(size, 1)} {units[unit]}"
+}
+
+pub fn rounded(value: f64, count: usize) -> Decimals {
+    let scale = if count == 1 { 10.0 } else { 100.0 }
+    ((value * scale + 0.5).floor() / scale).with_decimals(count)
 }
 
 pub fn short(bytes: u64, decimal: bool) -> String
@@ -234,7 +240,7 @@ impl Tree {
         let whole = self.whole(o)
         put_right(human(size, o.decimal), 10)
         Out.print("  ")
-        put_right("{percent(size, whole).with_decimals(1)}%", 6)
+        put_right("{rounded(percent(size, whole), 1)}%", 6)
         Out.print("  [")
         put_bar(size, whole)
         Out.print("]  ")
@@ -282,11 +288,12 @@ impl Tree {
     fn put_endings(self, o: Options)
         needs Alloc, Out
     {
+        if o.most == Some(0) { return }
         Out.println("\nBy extension:")
         for (ending, sum) in self.ranked_endings(o) {
             put_right(human(sum.bytes, o.decimal), 10)
             Out.print("  ")
-            put_right("{percent(sum.bytes, self.whole(o)).with_decimals(1)}%", 6)
+            put_right("{rounded(percent(sum.bytes, self.whole(o)), 1)}%", 6)
             Out.print("  ")
             put_right("{sum.count}", 7)
             Out.println("  {ending}")
@@ -454,7 +461,7 @@ impl Tree {
         w.field("disk_bytes", disk)
         w.field("apparent_bytes", apparent)
         w.key("share_pct")
-        w.raw("{percent(row.size, self.whole(o)).with_decimals(2)}")
+        w.raw("{rounded(percent(row.size, self.whole(o)), 2)}")
         w.field("items", row.items)
         w.field("depth", row.depth)
         w.end_object()
@@ -489,7 +496,11 @@ impl Tree {
         self.put_json_rows(o, "top_files", self.file_rows(o), mut w)
         var all = self.folder_rows(o, true)
         all.extend(self.file_rows(o))
-        let count = self.folder_rows(o, true).len as u64 + self.fitting
+        let count = if o.most == Some(0) {
+            0
+        } else {
+            self.folder_rows(o, true).len as u64 + self.fitting
+        }
         self.put_json_rows(o, "entries", move all, mut w)
         w.field("total_entries", count)
         if count > o.most.or(20) as u64 { w.field("truncated", true) }

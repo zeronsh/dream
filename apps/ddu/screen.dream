@@ -4,7 +4,7 @@ use std.terminal.{PretendTerminal, Room, Terminal}
 use std.time.Duration
 use ncdu.import_tree
 use scan.{Index, Known, NOWHERE, Tree, Wish, gather, shown}
-use show.{human, percent}
+use show.{human, percent, rounded}
 
 @derive(Eq)
 pub enum Key {
@@ -357,7 +357,7 @@ impl Screen {
             used += 12
         }
         if self.look.bars == 0 || self.look.bars == 2 {
-            let text: String = "{share.with_decimals(1)}%"
+            let text: String = "{rounded(share, 1)}%"
             for _ in text.len..8 { Out.print(" ") }
             Out.print(text)
             used += 8

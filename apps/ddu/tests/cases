@@ -7590,3 +7590,75 @@ $ 0	-a	-L	-E	*.txt	repo
  1\ttypes/full\n
  18\ttypes\n
  5000\thl/big\n
+$ 0	-a	--top	0	--by-ext
+ ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
+$ 0	-a	--top	0	--by-ext	--json
+ {"root":".","total_bytes":3695364,"disk_bytes":,"apparent_bytes":3695364,"file_count":149,"symlink_count":7,"dir_count":47,"error_count":0,"scan_ms":,"top_dirs":[],"top_files":[],"entries":[],"total_entries":0,"by_ext":[]}\n
+$ 0	-a	--top	1	--by-ext	--json
+ {"root":".","total_bytes":3695364,"disk_bytes":,"apparent_bytes":3695364,"file_count":149,"symlink_count":7,"dir_count":47,"error_count":0,"scan_ms":,"top_dirs":[{"path":"./sizes","name":"sizes","kind":"dir","bytes":3563863,"disk_bytes":,"apparent_bytes":3563863,"share_pct":96.44,"items":15,"depth":1}],"top_files":[{"path":"./sizes/s1500000","name":"s1500000","kind":"file","bytes":1500000,"disk_bytes":,"apparent_bytes":1500000,"share_pct":40.59,"items":1,"depth":2}],"entries":[{"path":"./sizes","name":"sizes","kind":"dir","bytes":3563863,"disk_bytes":,"apparent_bytes":3563863,"share_pct":96.44,"items":15,"depth":1}],"total_entries":200,"truncated":true,"by_ext":[{"ext":"(no ext)","bytes":3693127,"count":91}]}\n
+$ 0	-a	--min-bytes	4KB
+ ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
+ \n
+ Largest directories:\n
+    3.4 MiB   96.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8b]  ./sizes/ (15)\n
+  125.7 KiB    3.5%  [\xe2\x96\x8d           ]  ./hl/ (9)\n
+    5.2 KiB    0.1%  [            ]  ./hl/a/ (2)\n
+ \n
+ Largest files:\n
+    1.4 MiB   40.6%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x89       ]  ./sizes/s1500000\n
+    1.0 MiB   28.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8d        ]  ./sizes/s1048576\n
+  976.6 KiB   27.1%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8e        ]  ./sizes/s1000000\n
+  120.6 KiB    3.3%  [\xe2\x96\x8d           ]  ./hl/big2\n
+    4.9 KiB    0.1%  [            ]  ./hl/a/x\n
+    4.0 KiB    0.1%  [            ]  ./sizes/s4096\n
+    4.0 KiB    0.1%  [            ]  ./sizes/s4095\n
+$ 0	-a	--si	--min-bytes	4K
+ ddu: .  total=3.7 MB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
+ \n
+ Largest directories:\n
+     3.6 MB   96.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8b]  ./sizes/ (15)\n
+   128.8 KB    3.5%  [\xe2\x96\x8d           ]  ./hl/ (9)\n
+     5.3 KB    0.1%  [            ]  ./hl/a/ (2)\n
+ \n
+ Largest files:\n
+     1.5 MB   40.6%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x89       ]  ./sizes/s1500000\n
+     1.0 MB   28.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8d        ]  ./sizes/s1048576\n
+     1.0 MB   27.1%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8e        ]  ./sizes/s1000000\n
+   123.5 KB    3.3%  [\xe2\x96\x8d           ]  ./hl/big2\n
+     5.0 KB    0.1%  [            ]  ./hl/a/x\n
+     4.1 KB    0.1%  [            ]  ./sizes/s4096\n
+     4.1 KB    0.1%  [            ]  ./sizes/s4095\n
+$ 0	-a	--si	--min-bytes	4KiB
+ ddu: .  total=3.7 MB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
+ \n
+ Largest directories:\n
+     3.6 MB   96.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8b]  ./sizes/ (15)\n
+   128.8 KB    3.5%  [\xe2\x96\x8d           ]  ./hl/ (9)\n
+     5.3 KB    0.1%  [            ]  ./hl/a/ (2)\n
+ \n
+ Largest files:\n
+     1.5 MB   40.6%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x89       ]  ./sizes/s1500000\n
+     1.0 MB   28.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8d        ]  ./sizes/s1048576\n
+     1.0 MB   27.1%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8e        ]  ./sizes/s1000000\n
+   123.5 KB    3.3%  [\xe2\x96\x8d           ]  ./hl/big2\n
+     5.0 KB    0.1%  [            ]  ./hl/a/x\n
+     4.1 KB    0.1%  [            ]  ./sizes/s4096\n
+$ 0	-a	--flat	--min-bytes	5kb
+ ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
+ \n
+ Top entries:\n
+    3.4 MiB   96.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8b]  ./sizes/ (15)\n
+    1.4 MiB   40.6%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x89       ]  ./sizes/s1500000\n
+    1.0 MiB   28.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8d        ]  ./sizes/s1048576\n
+  976.6 KiB   27.1%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8e        ]  ./sizes/s1000000\n
+  125.7 KiB    3.5%  [\xe2\x96\x8d           ]  ./hl/ (9)\n
+  120.6 KiB    3.3%  [\xe2\x96\x8d           ]  ./hl/big2\n
+    5.2 KiB    0.1%  [            ]  ./hl/a/ (2)\n
+    4.9 KiB    0.1%  [            ]  ./hl/a/x\n
+$ 0	-a	types	--by-ext
+ ddu: types  total=18 B (apparent; disk=)  files=9 dirs=6 errors=0 scan=ms\n
+ \n
+ By extension:\n
+       18 B  100.0%       10  (no ext)\n
+$ 0	-a	--min-bytes	1E
+ ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
