@@ -35,6 +35,12 @@ struct Joined {
     limit: Limit,
 }
 
+struct Rest {
+    rest: Block,
+    from: usize,
+    last: usize,
+}
+
 type Most = FxHashMap<Value, Vec<(Block, u64)>>;
 
 fn meet(a: Arc, b: Arc, bits: u32) -> Option<Arc> {
@@ -179,7 +185,7 @@ impl Join<'_> {
     fn block(&mut self, home: Block) {
         let (mut b, mut at) = (home, 0);
         let mut group: Vec<Guard> = vec![];
-        let mut told_inside: Vec<Inst> = vec![];
+        let mut told_inside: Vec<(usize, Inst)> = vec![];
         loop {
             let i = self.f.blocks[b].insts.get(at).copied();
             let op = i.map(|i| self.f.insts[i].op);
@@ -193,9 +199,10 @@ impl Join<'_> {
             if !goes_on && !group.is_empty() {
                 let joined = self.close(home, b, &group);
                 group.clear();
-                told_inside.drain(..).for_each(|op| note_facts(self.f, op, home, &mut self.known));
-                if let Some((rest, from)) = joined {
-                    (b, at) = (rest, from);
+                let passed = joined.as_ref().map_or(at, |j| j.last);
+                told_inside.drain(..).filter(|t| t.0 < passed).for_each(|(_, op)| note_facts(self.f, op, home, &mut self.known));
+                if let Some(j) = joined {
+                    (b, at) = (j.rest, j.from);
                     continue;
                 }
             }
@@ -203,14 +210,14 @@ impl Join<'_> {
             if group.is_empty() {
                 note_facts(self.f, op, home, &mut self.known);
             } else if matches!(op, Inst::Assume(_)) {
-                told_inside.push(op);
+                told_inside.push((at, op));
             }
             group.extend(next);
             at += 1;
         }
     }
 
-    fn close(&mut self, home: Block, b: Block, group: &[Guard]) -> Option<(Block, usize)> {
+    fn close(&mut self, home: Block, b: Block, group: &[Guard]) -> Option<Rest> {
         let bits = self.f.ty(group[0].root).scalar_bits();
         for first in 0..group.len().saturating_sub(1) {
             let mut all = Arc { from: 0, len: 1u128 << bits };
@@ -264,7 +271,7 @@ impl Join<'_> {
         Some(found)
     }
 
-    fn join(&mut self, b: Block, guards: &[Guard], joined: Joined) -> Option<(Block, usize)> {
+    fn join(&mut self, b: Block, guards: &[Guard], joined: Joined) -> Option<Rest> {
         let (first, last) = (guards[0].at, guards[guards.len() - 1].at);
         let again = self.needed(b, first..last + 1, guards)?;
         if let Limit::Below(n) = joined.limit {
@@ -316,7 +323,7 @@ impl Join<'_> {
         self.f.blocks[cold] = BlockData { params: vec![], insts: copies, term: Term::Unreachable, term_span: span, cold: true };
         self.f.blocks[Function::ENTRY].insts.splice(0..0, leaves);
         self.changed = true;
-        Some((rest, last + 1 - first - gone))
+        Some(Rest { rest, from: last + 1 - first - gone, last })
     }
 }
 

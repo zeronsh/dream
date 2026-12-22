@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 27] = [
+pub const KINDS: [(&str, fn(&mut Text)); 28] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -35,6 +35,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 27] = [
     ("stated", stated),
     ("far", far),
     ("waits", waits),
+    ("sums", sums),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -1779,5 +1780,117 @@ fn waits(t: &mut Text) {
         t.hidden(v, 90)
     });
     let r = t.v(format_args!("call @f(v0, {}, {})", args[0], args[1]));
+    t.end(&r);
+}
+
+fn sums(t: &mut Text) {
+    let ty = t.r.pick(&INTS);
+    let bits = bytes(ty) * 8;
+    let slots = if t.r.chance(30) { "  slot s0 16 align 8\n" } else { "" };
+    t.func("f", &[("ptr", String::new()), ("i64", String::new()), (ty, String::new())], ty, "noinline", slots);
+    let ops = ["ck.uadd", "ck.uadd", "ck.uadd", "ck.sadd", "add", "mul", "and", "or", "xor", "umin", "umax", "smin", "smax", "usubsat", "uaddsat"];
+    let op = t.r.pick(&ops);
+    let [end, more] = t.labels();
+    let zero = t.i64(0);
+    let done = t.v(format_args!("cmp.eq v1, {zero}"));
+    let slot = (!slots.is_empty()).then(|| t.v("slotaddr s0+0"));
+    if let Some(s) = &slot {
+        t.line(format_args!("store v2, {s} + 0 align 1"));
+    }
+    t.line(format_args!("br {done}, {end}, {more}"));
+    t.open(&end);
+    let last = match t.r.below(4) {
+        0 => t.int(ty, 0),
+        1 => t.int(ty, -1),
+        2 => t.v(format_args!("load.{ty} v0 + 8 align 1")),
+        _ => "v2".into(),
+    };
+    t.line(format_args!("ret {last}"));
+    t.open(&more);
+    let ways = t.r.range(1, 3);
+    for way in 0..ways {
+        let [this, other] = t.labels();
+        if way + 1 < ways {
+            let two = t.i64(2 + way as i64);
+            let rest = t.v(format_args!("urem v1, {two}"));
+            let c = t.v(format_args!("cmp.eq {rest}, {zero}"));
+            t.line(format_args!("br {c}, {this}, {other}"));
+            t.open(&this);
+        }
+        let one = t.i64(1);
+        let less = t.v(format_args!("sub v1, {one}"));
+        let mask = t.i64(7);
+        let at = t.v(format_args!("and v1, {mask}"));
+        let p = t.v(format_args!("addr v0 + {at} * {}", bits / 8));
+        let mut own = match t.r.below(3) {
+            0 => t.v(format_args!("load.{ty} {p} + 0 align 1")),
+            1 => "v2".into(),
+            _ => {
+                let c = t.r.pick(&[1, 3, 100, -1]);
+                t.int(ty, c)
+            }
+        };
+        if let Some(s) = slot.as_ref().filter(|_| t.r.chance(50)) {
+            own = t.v(format_args!("load.{ty} {s} + 0 align 1"));
+        }
+        let effect = |t: &mut Text, percent: usize| {
+            if t.r.chance(percent) {
+                let to = t.r.pick(&[p.as_str(), "v0"]).to_string();
+                t.line(format_args!("store {own}, {to} + 0 align 1"));
+            }
+            if t.r.chance(percent) {
+                let c = t.v(format_args!("cmp.ne {own}, v2"));
+                t.line(format_args!("check.bounds {c}"));
+            }
+        };
+        effect(t, 25);
+        let next = if t.r.chance(50) {
+            "v2".into()
+        } else {
+            let by = t.r.pick(&["add", "xor", "mul"]);
+            t.v(format_args!("{by} v2, {own}"))
+        };
+        let r = t.v(format_args!("call @f(v0, {less}, {next})"));
+        effect(t, 7);
+        let mut with = own.clone();
+        if t.r.chance(30) {
+            with = t.v(format_args!("xor {own}, v2"));
+        }
+        if t.r.chance(8) {
+            with = t.v(format_args!("load.{ty} {p} + 0 align 1"));
+        }
+        if t.r.chance(4) {
+            with = r.clone();
+        }
+        let op = if t.r.chance(85) { op } else { t.r.pick(&ops) };
+        let all = match t.r.below(6) {
+            0 => r,
+            1 | 2 => t.v(format_args!("{op} {with}, {r}")),
+            _ => t.v(format_args!("{op} {r}, {with}")),
+        };
+        if t.r.chance(70) || way + 1 < ways {
+            t.line(format_args!("ret {all}"));
+        } else {
+            let [out] = t.labels();
+            let got = t.name();
+            t.line(format_args!("jump {out}({all})"));
+            t.open_with(&out, &[(&got, ty)]);
+            t.line(format_args!("ret {got}"));
+        }
+        if way + 1 < ways {
+            t.open(&other);
+        } else {
+            t.out.push_str("}\n\n");
+        }
+    }
+    t.main("");
+    let n = t.r.pick(&[0, 1, 2, 3, 7, 20, 40]);
+    let n = t.i64(n);
+    let n = t.hidden(n, 90);
+    let x = t.r.pick(&[0, 1, 2, 5, 60, 127, -1]);
+    let x = t.int(ty, x);
+    let x = t.hidden(x, 80);
+    let r = t.v(format_args!("call @f(v0, {n}, {x})"));
+    let r = t.wide(ty, &r);
     t.end(&r);
 }

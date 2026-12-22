@@ -1,0 +1,26 @@
+func @f(v0: i64, v1: i64) -> i64 noinline {
+b0:
+  v2 = iconst.i64 1
+  v3 = ck.usub v0, v2
+  v4 = cmp.ult v3, v1
+  check.bounds v4
+  v5 = iconst.i64 0
+  v6 = cmp.sle v0, v5
+  check.bounds v6
+  v7 = cmp.ult v0, v1
+  check.bounds v7
+  v8 = iconst.i64 1
+  v9 = cmp.ule v1, v8
+  assume v9
+  ret v3
+}
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 1
+  v2 = blackbox v1
+  v3 = iconst.i64 -36028797018963968
+  v4 = blackbox v3
+  v5 = call @f(v2, v4)
+  ret v5
+}
