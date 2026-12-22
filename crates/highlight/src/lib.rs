@@ -8,7 +8,7 @@ mod tokens;
 
 pub use class::{Class, Modifiers, Style};
 pub use tokens::keyword as keyword_class;
-pub use meanings::Meanings;
+pub use meanings::{Meanings, failures};
 pub use print::{ansi, html, json};
 
 use dream_ast::{Ast, Token, TokenKind};

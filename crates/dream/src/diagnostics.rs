@@ -57,6 +57,10 @@ pub fn separate() {
     }
 }
 
+pub fn held_so_far() -> Vec<Diag> {
+    held().iter().flatten().flat_map(|h| h.diags.iter().cloned()).collect()
+}
+
 pub fn take_held() -> Option<(Vec<Diag>, SourceMap)> {
     let all = std::mem::take(&mut *held());
     all.into_iter().flatten().reduce(|mut all, more| {

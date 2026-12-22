@@ -1,12 +1,14 @@
+use crate::driver::{Results, now};
 use crate::modules::{Loaded, Stamp};
 use crate::outline::Outline;
-use dream_base::{Diag, FxHashSet, Hash128, Symbol};
+use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
 use dream_base::kept::{self, Belongs, Restart};
 use dream_ir::Module;
 use dream_link::Pieces;
 use dream_ast::token::TokenKind;
 use dream_ast::{Ast, ItemId, ItemKind};
+use dream_sema::uses::Name;
 use dream_thir::{Assumption, DefId};
 use dream_x64::obj::Code;
 use std::fs::File;
@@ -55,6 +57,24 @@ pub struct State {
     pub began: Duration,
     pub took: Duration,
     pub edited: Edited,
+    pub roots: Vec<(PathBuf, String)>,
+    pub given: Vec<PathBuf>,
+    pub read: Option<Read>,
+}
+
+pub struct Read {
+    pub names: Vec<Name>,
+    pub errors: Vec<(DefId, DefId)>,
+    pub renewed: Renewed,
+}
+
+#[derive(Default)]
+pub struct Renewed {
+    pub names: Vec<Name>,
+    pub gone: Vec<DefId>,
+    pub changed: Vec<DefId>,
+    pub headers: Vec<DefId>,
+    pub regions: Vec<Span>,
 }
 
 #[derive(Default)]
@@ -100,7 +120,28 @@ impl Generated {
     }
 }
 
+pub struct Made {
+    pub loaded: ManuallyDrop<Loaded>,
+    pub names: ManuallyDrop<dream_expand::Known>,
+    pub first_file: usize,
+    pub expanded: dream_expand::Expanded,
+    pub results: Results,
+    pub began: Duration,
+    pub roots: Vec<(PathBuf, String)>,
+    pub given: Vec<PathBuf>,
+    pub read: Option<Read>,
+}
+
 impl State {
+    pub fn of(made: Made) -> State {
+        let Made { loaded, names, first_file, expanded, results, began, roots, given, read } = made;
+        let Results { checked, found, left_out, borrows, proofs, lowered } = results;
+        let (more, missed) = checked.looked_into();
+        let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed || missed, read: expanded.looked_up, ..Macros::default() };
+        loaded.sources.package.forget_contents();
+        let took = now().saturating_sub(began);
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, borrows, proofs, lowered, began, took, edited: Edited::default(), roots, given, read }
+    }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();
         let State { loaded, checked, macros, .. } = self;
@@ -187,6 +228,10 @@ impl Place {
     pub fn new(directory: &Path, key: Hash128, library: Hash128) -> Option<Place> {
         let identity = dream_store::compiler_identity()?;
         Some(Place { path: directory.join(format!("{PREFIX}{:016x}", key.0)), belongs: Belongs { identity, library, key } })
+    }
+
+    pub fn is_taken(&self) -> bool {
+        self.path.exists()
     }
 
     pub fn load(&self, restart: Restart) -> Loading {

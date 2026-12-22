@@ -15,6 +15,7 @@ mod select;
 mod stmt;
 
 use crate::cx::*;
+use crate::uses::{Reader, read_by};
 use crate::vocabulary;
 use crate::headers::EMPTY;
 use crate::infer::{Infer, Kind};
@@ -164,7 +165,7 @@ pub struct Fcx<'a> {
 }
 
 pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &mut Scratch<'a>) -> Checked<'a> {
-    let mut c = check(cx, owner, std::mem::take(s));
+    let mut c = read_by(Reader::Body(owner), || check(cx, owner, std::mem::take(s)));
     *s = std::mem::take(&mut c.scratch);
     c
 }

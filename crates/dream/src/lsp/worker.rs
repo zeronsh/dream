@@ -4,8 +4,9 @@ use super::outline::outline;
 use super::text::{Lines, Units, position_of, range_of};
 use crate::analysis::{Analysis, Look, Texts};
 use crate::diagnostics;
+use crate::live::{self, Reports};
 use dream_base::json::Json;
-use dream_base::{Diag, FxHashMap, SourceMap, Span};
+use dream_base::{Diag, FxHashMap, SourceFile, SourceMap, Span};
 use dream_highlight::{Class, Piece};
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
@@ -99,26 +100,22 @@ fn diagnostic(places: &mut Places, d: &Diag, main: &Path) -> Json {
     ])
 }
 
-fn report(a: &Analysis, units: Units, main: &Path, done: bool) {
-    let mut places = Places { sources: a.sources(), units, lines: Default::default() };
-    let found: Vec<Json> = a.errors().iter().map(|d| diagnostic(&mut places, d, main)).collect();
-    let files: Vec<Json> = a.files().map(|f| (*a.sources().file(f).path.to_string_lossy()).into()).collect();
-    let read: Vec<Json> = a.sources().package.stamps().iter().map(|s| (*s.path.to_string_lossy()).into()).collect();
-    send(&Json::object([("diagnostics", found.into()), ("files", files.into()), ("read", read.into()), ("done", done.into())]).to_string());
+struct Answer<'a> {
+    units: Units,
+    main: &'a Path,
 }
-
-fn analyze(texts: Texts, files: &[PathBuf], units: Units) -> Result<(), String> {
-    let mut a = Analysis::of(files, texts, Look::Everything)?;
-    for path in files {
-        if let Some(file) = a.file(path) {
-            send(&Json::object([("tokens", (*path.to_string_lossy()).into())]).to_string());
-            send(&tokens(&a.sources().file(file).text, units, &a.highlight(file)));
-        }
+impl Reports for Answer<'_> {
+    fn found(&self, diags: Vec<Diag>, sources: &SourceMap, first_file: usize, done: bool) {
+        let mut places = Places { sources, units: self.units, lines: Default::default() };
+        let found: Vec<Json> = diagnostics::arrange(&diags).iter().map(|d| diagnostic(&mut places, d, self.main)).collect();
+        let files: Vec<Json> = sources.files[first_file..].iter().map(|f| (*f.path.to_string_lossy()).into()).collect();
+        let read: Vec<Json> = sources.package.stamps().iter().map(|s| (*s.path.to_string_lossy()).into()).collect();
+        send(&Json::object([("diagnostics", found.into()), ("files", files.into()), ("read", read.into()), ("done", done.into())]).to_string());
     }
-    report(&a, units, &files[0], false);
-    a.prove();
-    report(&a, units, &files[0], true);
-    Ok(())
+    fn colored(&self, file: &SourceFile, pieces: &[Piece]) {
+        send(&Json::object([("tokens", (*file.path.to_string_lossy()).into())]).to_string());
+        send(&tokens(&file.text, self.units, pieces));
+    }
 }
 
 fn answer(task: &str, job: &Json, path: &Path, texts: Texts, units: Units) -> Result<Json, String> {
@@ -163,7 +160,7 @@ pub fn run() -> ExitCode {
     let others = job.get("others").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into())));
     let texts: Texts = documents.into_iter().chain(others).collect();
     let failed = match job.get("task").text() {
-        Some("analyze") => analyze(texts, &files, units).err(),
+        Some("analyze") => live::check(&files, &texts, job.get("cache") != &Json::Bool(false), &input, &Answer { units, main: &files[0] }).err(),
         Some(task @ ("hover" | "definition" | "references" | "highlight" | "completion")) => answer(task, &job, &path, texts, units).map(|a| send(&a.to_string())).err(),
         Some("outline") => {
             send(&outline(&path, text, units).to_string());

@@ -12,17 +12,27 @@ pub struct Meanings<'a> {
     errors: FxHashSet<DefId>,
 }
 
-fn errors_of(p: &Program) -> FxHashSet<DefId> {
-    let closures = p.bodies.iter().flatten().flat_map(|b| b.closures.iter()).flat_map(|c| &c.fails);
-    let mut found: FxHashSet<DefId> = p.fns.values().flat_map(|f| &f.fails).chain(closures).filter_map(|t| t.as_adt()).map(|a| a.0).collect();
+pub fn failures(p: &Program, of: impl Iterator<Item = DefId>) -> Vec<(DefId, DefId)> {
+    let mut found = vec![];
+    for d in of {
+        let closures = p.bodies.get(d).into_iter().flatten().flat_map(|b| b.closures.iter()).flat_map(|c| &c.fails);
+        found.extend(p.fns.get(&d).into_iter().flat_map(|f| &f.fails).chain(closures).filter_map(|t| Some((t.as_adt()?.0, d))));
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+fn errors_among(p: &Program, failures: &[(DefId, DefId)]) -> FxHashSet<DefId> {
+    let mut found: FxHashSet<DefId> = failures.iter().map(|f| f.0).collect();
     let nested: Vec<DefId> = found.iter().filter_map(|d| p.adts.get(d)).flat_map(|a| &a.variants).flat_map(|v| &v.fields).filter_map(|f| f.ty.as_adt()).map(|a| a.0).filter(|d| p.path(*d).ends_with("Error")).collect();
     found.extend(nested);
     found
 }
 
 impl<'a> Meanings<'a> {
-    pub fn new(program: &'a Program, names: &'a [(u32, Meaning)], moves: &'a [Span], first: DefId) -> Meanings<'a> {
-        Meanings { program, names, moves, first, errors: errors_of(program) }
+    pub fn new(program: &'a Program, names: &'a [(u32, Meaning)], moves: &'a [Span], first: DefId, failures: &[(DefId, DefId)]) -> Meanings<'a> {
+        Meanings { program, names, moves, first, errors: errors_among(program, failures) }
     }
 
     fn definition(&self, d: DefId) -> Option<Mark> {

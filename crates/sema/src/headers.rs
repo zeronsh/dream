@@ -2,6 +2,7 @@ use crate::collect::Owned;
 use crate::cx::*;
 use crate::infer::{Infer, Kind};
 use crate::types::*;
+use crate::uses::{Reader, read_by};
 use dream_ast as ast;
 use dream_ast::{Ast, ExprKind, ItemId, ItemKind, TokenKind, TyKind as A};
 use dream_base::{Diag, FxHashMap, FxHashSet, List, SourceMap, Span, Symbol, sym};
@@ -61,7 +62,7 @@ impl Cx<'_> {
         let this = &*self;
         let out = dream_base::par::par_map(ids.len(), 64, |i| {
             let mut ds = vec![];
-            (this.header(ids[i], &mut ds), ds)
+            (read_by(Reader::Header(ids[i]), || this.header(ids[i], &mut ds)), ds)
         });
         self.p.fns.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Fn(..))).count());
         self.p.adts.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Adt(_))).count());

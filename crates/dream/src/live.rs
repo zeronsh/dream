@@ -1,0 +1,209 @@
+use crate::analysis::{Origin, Texts};
+use crate::cli::{self, Cache, Command, Options, Request};
+use crate::damage::Damage;
+use crate::driver::{Built, Listener, REFRESH, Recorded, SUCCESS, WHOLE_BUILD, Whole, now, refresh_asked};
+use crate::front::Judge;
+use crate::library::Library;
+use crate::modules::{Loader, Stamp};
+use crate::rebuild::{self, Job};
+use crate::state::{Found, Loading, Made, Place, Read, Renewed, State};
+use crate::timing::Timings;
+use crate::{diagnostics, fingerprint, process};
+use dream_base::image;
+use dream_base::source::is_made;
+use dream_base::{Diag, SourceFile, SourceMap, Span};
+use dream_highlight::{Meanings, Piece};
+use dream_sema::uses::{Meaning, Name, Reader, Uses};
+use dream_thir::{DefId, Program};
+use std::cell::RefCell;
+use std::ffi::OsString;
+use std::mem::ManuallyDrop;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub trait Reports {
+    fn found(&self, diags: Vec<Diag>, sources: &SourceMap, first_file: usize, done: bool);
+    fn colored(&self, file: &SourceFile, pieces: &[Piece]);
+}
+
+struct Check<'a> {
+    o: Options,
+    origin: Origin,
+    texts: &'a Texts,
+    shown: &'a [PathBuf],
+    reports: &'a dyn Reports,
+}
+
+const NOWHERE: &str = "/dev/null";
+const EDITOR: &str = "editor";
+
+pub fn check(files: &[PathBuf], texts: &Texts, keeps: bool, asked: &str, reports: &dyn Reports) -> Result<(), String> {
+    let origin = Origin::of(files, texts)?;
+    let Ok(Request::Run(mut o)) = cli::parse([Command::Check.name().into(), OsString::from(&origin.root)].into_iter()) else { return Err("there is nothing to check".into()) };
+    let in_std = origin.project.std.is_some();
+    o.check_all = in_std;
+    if !keeps {
+        o.cache = Cache::Off;
+    }
+    let library = if in_std { Library::default() } else { Library::std()? };
+    let key = fingerprint::build_key(&o, &origin.root, Path::new(EDITOR));
+    let place = library.made.zip(key).zip(origin.project.cache_directory(&o)).and_then(|((made, key), directory)| Place::new(&directory.join("store"), key, made));
+    let check = Check { o, origin, texts, shown: files, reports };
+    let (always, refresh) = refresh_asked();
+    let whole = unsafe {
+        let asked = std::env::var_os(WHOLE_BUILD).is_some();
+        std::env::remove_var(WHOLE_BUILD);
+        asked || refresh.is_some()
+    };
+    if let (Some(place), false) = (&place, whole)
+        && place.is_taken()
+        && process::read_again(asked).is_ok()
+        && let Some(restart) = process::restart_with(WHOLE_BUILD)
+    {
+        match place.load(restart) {
+            Loading::Nothing => {}
+            Loading::Broken => return Err(process::start_over(WHOLE_BUILD)),
+            Loading::State(state) => {
+                std::mem::forget(library);
+                return if check.again(state, asked, always)? { Ok(()) } else { Err(process::start_over(WHOLE_BUILD)) };
+            }
+        }
+    }
+    check.whole(library, place, refresh)
+}
+
+impl Check<'_> {
+    fn job(&self) -> Job<'_> {
+        Job { o: &self.o, project: &self.origin.project, files: &self.origin.files, texts: self.texts, ledger: None, store: None, output: Path::new(NOWHERE) }
+    }
+    fn ledger(&self) -> PathBuf {
+        self.origin.project.modules_root.join("dream.assume")
+    }
+    fn color(&self, program: &Program, first: DefId, sources: &SourceMap, read: &Read, before: impl Fn(&Path) -> Option<Range<u32>>) {
+        for path in self.shown {
+            let Some(id) = sources.files.iter().rposition(|f| f.path == *path) else { continue };
+            let file = &sources.files[id];
+            let pieces = colors(program, first, sources, read, before(path).unwrap_or(0..0), dream_base::FileId(id as u32));
+            self.reports.colored(file, &pieces);
+        }
+    }
+
+    fn again(&self, state: &mut State, asked: &str, always: bool) -> Result<bool, String> {
+        let began = now();
+        let before: Vec<(PathBuf, Range<u32>)> = state.loaded.sources.files[state.first_file..].iter().filter(|f| self.shown.contains(&f.path)).map(|f| (f.path.clone(), range_of(f))).collect();
+        let ledger = self.ledger();
+        let job = Job { ledger: Some(Recorded { path: &ledger, is_kept: false }), ..self.job() };
+        let Some(built) = rebuild::rebuild(&job, state, &mut Timings::start(false), &mut vec![])? else { return Ok(false) };
+        let succeeded = !matches!(built, Built::Nothing);
+        let sources = &state.loaded.sources;
+        let diags = diagnostics::take_held().map_or(vec![], |h| h.0);
+        let real = SourceMap { files: sources.files.clone(), package: sources.package.clone(), ..SourceMap::default() };
+        self.reports.found(diags, &real, state.first_file, true);
+        if let Some(read) = &state.read {
+            self.color(state.checked.program(), state.checked.program().changeable.first, sources, read, |path| before.iter().find(|b| b.0 == path).map(|b| b.1.clone()));
+        }
+        if (always || state.is_far(began, succeeded))
+            && let Ok(input) = process::put_aside(asked)
+        {
+            process::start_beside(REFRESH, if succeeded { SUCCESS } else { "" }, input);
+        }
+        Ok(true)
+    }
+
+    fn whole(&self, library: Library, place: Option<Place>, refresh: Option<OsString>) -> Result<(), String> {
+        let Check { o, origin, texts, .. } = self;
+        let next = match (&refresh, &place) {
+            (Some(_), Some(place)) => {
+                dream_base::system::give_way();
+                let Some(next) = place.reserve_next() else { return Ok(()) };
+                Some(next)
+            }
+            (Some(_), None) => return Ok(()),
+            (None, _) => None,
+        };
+        let began = now();
+        let stamps: Vec<Stamp> = origin.files.iter().map(|f| Stamp::of(&f.0)).collect();
+        image::begin();
+        let names = ManuallyDrop::new(library.names);
+        let mut loader = Loader::new(&origin.project.modules_root, origin.project.std.clone(), library.loaded).with_texts(texts.iter().map(|(path, text)| (path.clone(), Arc::from(&**text))).collect());
+        let first_file = loader.loaded.asts.len();
+        loader.load(&origin.files, &[])?;
+        let mut loaded = ManuallyDrop::new(loader.loaded);
+        loaded.stamps.extend(stamps.iter().cloned());
+        let mut found = Found { parsed: std::mem::take(&mut loaded.diags), ..Found::default() };
+        let (asts, sources) = { let l = &mut *loaded; (&mut l.asts, &mut l.sources) };
+        let mut expanded = dream_expand::expand_with(asts, sources, &names, Default::default());
+        found.expanded = std::mem::take(&mut expanded.diags);
+        let sources = &loaded.sources;
+        let first = library.checked.program().defs.len();
+        let mut judge = Judge { asts: &loaded.asts[first_file..], sources, real: None, first, damage: Damage::default() };
+        judge.text(&found);
+        let uses = Uses::default();
+        let read: RefCell<Option<Read>> = RefCell::new(None);
+        let before_proofs = |program: &Program| {
+            let new = Read { names: uses.take_names(), errors: dream_highlight::failures(program, program.defs.ids()), renewed: Renewed::default() };
+            self.color(program, DefId(first as u32), sources, &new, |path| sources.files.iter().rfind(|f| f.path == path).map(range_of));
+            self.reports.found(diagnostics::held_so_far(), sources, first_file, false);
+            read.replace(Some(new));
+        };
+        let whole = Whole { o, tested: loaded.asts.len() - first_file, loaded: &loaded, store: None, output: Path::new(NOWHERE), keep: place.is_some(), shows_at_once: false };
+        let ledger = self.ledger();
+        let mut results = None;
+        let listener = Listener { uses: Some(&uses), before_proofs: Some(&before_proofs) };
+        let built = whole.build(Some(Recorded { path: &ledger, is_kept: false }), library.checked, judge, &mut Timings::start(false), found, &mut results, &listener)?;
+        let diags = diagnostics::take_held().map_or(vec![], |h| h.0);
+        let is_sound = !diags.iter().any(|d| d.code == diagnostics::INTERNAL);
+        self.reports.found(diags, sources, first_file, true);
+        if refresh.is_some_and(|wanted| wanted == SUCCESS && matches!(built, Built::Nothing)) {
+            return Ok(());
+        }
+        if let (Some(results), Some(place), true) = (results, place, is_sound) {
+            let state = State::of(Made { loaded, names, first_file, expanded, results, began, roots: origin.files.clone(), given: texts.keys().cloned().collect(), read: read.take() });
+            let try_out = |state: &mut State| rebuild::try_out(&self.job(), state);
+            match next {
+                Some(next) => place.save_next(next, state, try_out),
+                None => place.save(state, false, try_out),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn range_of(f: &SourceFile) -> Range<u32> {
+    f.base..f.base + f.text.len() as u32 + 1
+}
+
+fn colors(program: &Program, first: DefId, sources: &SourceMap, read: &Read, before: Range<u32>, id: dream_base::FileId) -> Vec<Piece> {
+    let file = sources.file(id);
+    let inside = range_of(file);
+    let Renewed { names, gone, changed, headers, regions } = &read.renewed;
+    let place = |at: u32| Some(at).filter(|at| !is_made(*at)).map(|at| sources.settled(at)).filter(|at| inside.contains(at));
+    let settled = |n: &Name| Some((place(n.at)?, n.meaning));
+    let mut now: Vec<(u32, Meaning)> = names.iter().filter_map(settled).collect();
+    now.sort_unstable();
+    let is_gone = |d: &DefId| gone.binary_search(d).is_ok();
+    let stays = |n: &&Name| {
+        let of_gone = matches!(n.meaning, Meaning::Def(d) | Meaning::Variant(d, _) | Meaning::Field(d, ..) if is_gone(&d));
+        !of_gone && match n.reader {
+            Reader::Header(d) => !is_gone(&d) && !headers.contains(&d),
+            Reader::Body(d) => !is_gone(&d) && changed.binary_search(&d).is_err(),
+            Reader::Import => !regions.iter().any(|r| r.lo <= n.at && n.at < r.hi),
+        }
+    };
+    let old = read.names.partition_point(|n| n.at < before.start)..read.names.partition_point(|n| n.at < before.end);
+    let is_new = |at: u32| now.get(now.partition_point(|n| n.0 < at)).is_some_and(|n| n.0 == at);
+    let kept: Vec<(u32, Meaning)> = read.names[old].iter().filter(stays).filter_map(|n| settled(n).filter(|s| n.reader != Reader::Import || !is_new(s.0))).collect();
+    let all = (first.0..program.defs.len() as u32).map(DefId);
+    let own: Vec<(u32, DefId)> = all.filter(|d| !is_gone(d) && !program.defs[*d].span.is_none()).filter_map(|d| Some((place(program.defs[d].span.lo)?, d))).collect();
+    now.extend(kept);
+    now.extend(own.iter().map(|(at, d)| (*at, Meaning::Def(*d))));
+    now.sort_unstable();
+    now.dedup();
+    let own: Vec<DefId> = own.into_iter().map(|o| o.1).collect();
+    let moves: Vec<Span> = dream_borrow::check_places(program, &own).moves.into_iter().filter(|m| !is_made(m.lo)).map(|m| sources.settled_span(m)).collect();
+    let is_known = |d: &DefId| !is_gone(d) && changed.binary_search(d).is_err();
+    let failures: Vec<(DefId, DefId)> = read.errors.iter().filter(|f| is_known(&f.1)).copied().chain(dream_highlight::failures(program, changed.iter().copied())).collect();
+    let (ast, _) = dream_parse::parse_file(id, file);
+    dream_highlight::highlight(file, &ast, Some(&Meanings::new(program, &now, &moves, first, &failures)))
+}

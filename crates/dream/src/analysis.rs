@@ -1,15 +1,13 @@
 use crate::damage::{Damage, Stage};
-use crate::diagnostics;
 use crate::driver::Project;
 use crate::library::Library;
 use crate::modules::{Loaded, Loader};
 use dream_base::{Diag, FileId, FxHashMap, SourceMap, Span};
 use dream_highlight::{Meanings, Piece};
-use dream_prove::ledger::Ledger;
 use dream_index::Index;
 use dream_sema::choices::Choices;
 use dream_sema::uses::{Meaning, Uses};
-use dream_thir::{Assumption, DefId, Program};
+use dream_thir::{DefId, Program};
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,8 +30,6 @@ pub struct Analysis {
     main: usize,
     loaded: ManuallyDrop<Loaded>,
     checked: ManuallyDrop<dream_sema::Known>,
-    damage: Damage,
-    ledger: PathBuf,
 }
 
 const MAIN: &str = "main.dream";
@@ -54,6 +50,25 @@ pub fn module_name(modules_root: &Path, file: &Path) -> String {
     inside.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join(".")
 }
 
+pub struct Origin {
+    pub root: PathBuf,
+    pub project: Project,
+    pub files: Vec<(PathBuf, String)>,
+}
+impl Origin {
+    pub fn of(files: &[PathBuf], texts: &Texts) -> Result<Origin, String> {
+        let mut files: Vec<PathBuf> = files.iter().map(|f| crate::modules::proven_by(f).unwrap_or_else(|| f.clone())).collect();
+        files.dedup();
+        let first_file = files.first().ok_or("nothing to look at")?.clone();
+        let text = texts.get(&first_file).cloned().or_else(|| std::fs::read_to_string(&first_file).ok().map(Into::into)).unwrap_or_default();
+        let main = program_around(&first_file, &text);
+        let root = main.clone().unwrap_or(first_file);
+        let project = Project::around(root.parent().unwrap_or(Path::new("")), &root)?;
+        let files = root_files(&files, main, &project);
+        Ok(Origin { root, project, files })
+    }
+}
+
 fn root_files(files: &[PathBuf], main: Option<PathBuf>, project: &Project) -> Vec<(PathBuf, String)> {
     let module = |file: &Path| {
         if project.std.is_some() {
@@ -61,7 +76,8 @@ fn root_files(files: &[PathBuf], main: Option<PathBuf>, project: &Project) -> Ve
         }
         module_name(&project.modules_root, file)
     };
-    let others = files.iter().filter(|f| Some(*f) != main.as_ref());
+    let mut others: Vec<&PathBuf> = files.iter().filter(|f| Some(*f) != main.as_ref()).collect();
+    others.sort();
     main.iter().chain(others).map(|f| (f.clone(), module(f))).collect()
 }
 
@@ -70,18 +86,10 @@ impl Analysis {
         Analysis::after(ManuallyDrop::new(Library::std()?), files, texts, look)
     }
     pub fn after(std: ManuallyDrop<Library>, files: &[PathBuf], texts: Texts, look: Look) -> Result<Analysis, String> {
-        let mut files: Vec<PathBuf> = files.iter().map(|f| crate::modules::proven_by(f).unwrap_or_else(|| f.clone())).collect();
-        files.dedup();
-        let first_file = files.first().ok_or("nothing to look at")?;
-        let text = texts.get(first_file).cloned().or_else(|| std::fs::read_to_string(first_file).ok().map(Into::into)).unwrap_or_default();
-        let main = program_around(first_file, &text);
-        let root = main.as_ref().unwrap_or(first_file);
-        let project = Project::around(root.parent().unwrap_or(Path::new("")), root)?;
+        let Origin { project, files, .. } = Origin::of(files, &texts)?;
         let in_std = project.std.is_some();
         let library = if in_std { Library::default() } else { ManuallyDrop::into_inner(std) };
         let names = ManuallyDrop::new(library.names);
-        let files = root_files(&files, main, &project);
-        let ledger = project.modules_root.join("dream.assume");
         let mut loader = Loader::new(&project.modules_root, project.std, library.loaded).with_texts(texts);
         let main = loader.loaded.asts.len();
         loader.load(&files, &[])?;
@@ -131,22 +139,7 @@ impl Analysis {
         let mut names = uses.sorted();
         names.extend(users.iter().filter(|d| !program.defs[**d].span.is_none()).map(declared));
         names.sort_unstable();
-        Ok(Analysis { choices, diags, names, moves, first: DefId(first as u32), main, loaded, checked, damage, ledger })
-    }
-
-    pub fn prove(&mut self) {
-        let program = self.checked.program_mut();
-        if !self.damage.is_empty() {
-            self.damage.leave_out(program, self.first.0 as usize, None, &self.loaded.sources);
-        }
-        let options = dream_prove::Options { first: self.first.0 as usize, ..Default::default() };
-        let (found, assumptions, _) = dream_prove::prove_all(program, options, None);
-        let proven = !found.iter().any(Diag::is_error);
-        self.diags.extend(found.into_iter().map(|d| d.explained(&self.loaded.sources)));
-        if proven && self.damage.is_empty() {
-            self.diags.extend(unrecorded(&self.ledger, self.checked.program(), &assumptions));
-            self.diags.extend(dream_lower::check(self.checked.program(), &self.loaded.sources, dream_obj::Target::host()));
-        }
+        Ok(Analysis { choices, diags, names, moves, first: DefId(first as u32), main, loaded, checked })
     }
 
     pub fn sources(&self) -> &SourceMap {
@@ -167,18 +160,11 @@ impl Analysis {
     pub fn file(&self, path: &Path) -> Option<FileId> {
         self.files().find(|f| self.sources().file(*f).path == path)
     }
-    pub fn errors(&self) -> Vec<Diag> {
-        diagnostics::arrange(&self.diags)
-    }
     pub fn highlight(&self, file: FileId) -> Vec<Piece> {
         let text = self.sources().file(file);
         let (ast, _) = dream_parse::parse_file(file, text);
-        let meanings = Meanings::new(self.program(), &self.names, &self.moves, self.first);
+        let failures = dream_highlight::failures(self.program(), self.program().defs.ids());
+        let meanings = Meanings::new(self.program(), &self.names, &self.moves, self.first, &failures);
         dream_highlight::highlight(text, &ast, Some(&meanings))
     }
-}
-
-fn unrecorded(ledger: &Path, program: &Program, assumptions: &[Assumption]) -> Vec<Diag> {
-    let text = std::fs::read_to_string(ledger).unwrap_or_default();
-    Ledger::parse(&text).update(program, assumptions, false)
 }

@@ -1,5 +1,6 @@
 use crate::cx::Cx;
 use crate::headers::Head;
+use crate::uses::{Reader, Uses, read_by};
 use crate::{Known, Rewritten};
 use dream_ast::{Ast, ItemKind};
 use dream_base::SourceMap;
@@ -22,7 +23,7 @@ pub(crate) fn renewed(cx: &Cx, r: &Rewritten) -> Option<FnSig> {
         return None;
     }
     let mut diags = vec![];
-    let Head::Fn(new, None) = cx.header(r.def, &mut diags) else { return None };
+    let Head::Fn(new, None) = read_by(Reader::Header(r.def), || cx.header(r.def, &mut diags)) else { return None };
     cx.check_signature_bounds(r.def, &new, &mut diags);
     let old = cx.p.sig(r.def);
     let is_plain = |s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.params.iter().all(|p| p.default.is_none() && !p.ty.has(flags::VIEW)) && !s.ret.has(flags::VIEW | flags::OPAQUE);
@@ -50,11 +51,11 @@ pub(crate) fn with_users(known: &Known, bodies: &[Rewritten], left_out: &[DefId]
     Some(all)
 }
 
-pub(crate) fn renew(known: &mut Known, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten]) -> Option<Vec<(DefId, FnSig)>> {
+pub(crate) fn renew(known: &mut Known, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten], uses: Option<&Uses>) -> Option<Vec<(DefId, FnSig)>> {
     if !bodies.iter().any(|r| r.header) {
         return Some(vec![]);
     }
-    let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(&mut known.0) };
+    let cx = Cx { asts, sm, uses, numbers: crate::cx::Numbers::new(false), known: std::mem::take(&mut known.0) };
     let new: Option<Vec<(DefId, FnSig)>> = bodies.iter().filter(|r| r.header).map(|r| Some((r.def, renewed(&cx, r)?))).collect();
     let refused = cx.numbers.values.refused();
     known.0 = cx.known;

@@ -25,6 +25,27 @@ pub fn restart_with(name: &str) -> Option<Restart> {
     Restart::new(&program, std::env::args_os(), environment)
 }
 
+pub fn put_aside(text: &str) -> std::io::Result<std::fs::File> {
+    use std::io::{Seek as _, Write as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let path = std::env::temp_dir().join(format!("dream-{}", std::process::id()));
+    let mut file = std::fs::File::options().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
+    std::fs::remove_file(&path)?;
+    file.write_all(text.as_bytes())?;
+    file.rewind()?;
+    Ok(file)
+}
+
+unsafe extern "C" {
+    fn dup2(from: i32, to: i32) -> i32;
+}
+
+pub fn read_again(text: &str) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    let file = put_aside(text)?;
+    if unsafe { dup2(file.as_raw_fd(), 0) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
 pub fn start_beside(name: &str, value: &str, input: std::fs::File) {
     let nothing = std::process::Stdio::null;
     let started = std::env::current_exe().and_then(|program| Command::new(program).args(std::env::args_os().skip(1)).env(name, value).stdin(input).stdout(nothing()).stderr(nothing()).process_group(0).spawn());

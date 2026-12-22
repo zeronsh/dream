@@ -147,7 +147,7 @@ impl Known {
         })
     }
 
-    pub fn recheck(&mut self, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten], left_out: &[DefId]) -> Option<(Vec<DefId>, Vec<(DefId, Diag)>)> {
+    pub fn recheck(&mut self, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten], left_out: &[DefId], uses: Option<&uses::Uses>) -> Option<(Vec<DefId>, Vec<(DefId, Diag)>)> {
         if !recursion::iterators_in_circles(&self.0.p).is_empty() {
             return None;
         }
@@ -174,12 +174,12 @@ impl Known {
                 s.p.defs[*d].span = *span;
             }
         };
-        let Some(signatures) = signatures::renew(self, asts, sm, bodies) else {
+        let Some(signatures) = signatures::renew(self, asts, sm, bodies, uses) else {
             again(&mut self.0);
             return None;
         };
         let s = &mut self.0;
-        let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(s) };
+        let cx = Cx { asts, sm, uses, numbers: crate::cx::Numbers::new(false), known: std::mem::take(s) };
         let checked = dream_base::par::par_map(bodies.len(), 1, |i| {
             let c = body::check_body(&cx, bodies[i].def, &mut Default::default());
             (c.body, c.diags, c.hidden, c.needs)

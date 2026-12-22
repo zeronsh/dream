@@ -21,6 +21,7 @@ mod incremental;
 mod interpret;
 pub mod ir_command;
 pub mod library;
+mod live;
 pub mod lsp;
 pub mod modules;
 mod outline;

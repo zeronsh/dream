@@ -146,7 +146,8 @@ impl<'a> Spread<'a> {
         let end = tokens.iter().position(|t| matches!(t.kind, TokenKind::LBrace | TokenKind::KwWhere)).unwrap_or(tokens.len());
         let middle = tokens[..end].iter().position(|t| t.kind == TokenKind::KwFor).unwrap_or(0);
         let names = |part: &[dream_ast::token::Token]| -> Vec<Symbol> { part.iter().filter(|t| t.kind == TokenKind::Ident).map(|t| plain(t.sym())).collect() };
-        for part in [names(&tokens[middle..end]), names(&tokens[..middle])] {
+        let of: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| !self.traits.contains_key(s)).collect();
+        for part in [names(&tokens[middle..end]), of] {
             let types: Vec<Symbol> = part.into_iter().filter(|s| self.types.contains(s)).collect();
             if !types.is_empty() {
                 return types.into_iter().for_each(|s| self.name(s));
@@ -593,7 +594,7 @@ impl<'a> Collector<'a> {
 }
 
 impl Known {
-    pub fn reshape(&mut self, asts: &[Ast], sm: &SourceMap, shape: &Shape, first_file: usize, noted: &Noted, left_out: &[DefId]) -> Option<Reshaped> {
+    pub fn reshape(&mut self, asts: &[Ast], sm: &SourceMap, shape: &Shape, first_file: usize, noted: &Noted, left_out: &[DefId], uses: Option<&Uses>) -> Option<Reshaped> {
         if !crate::recursion::iterators_in_circles(&self.0.p).is_empty() {
             return None;
         }
@@ -635,7 +636,6 @@ impl Known {
         self.0.p.lengths.retain(|l| !lengths.contains(&l.0));
 
         let old = self.0.old;
-        let uses: Option<&Uses> = None;
         let mut collector = Collector::new(asts, sm, uses, std::mem::take(&mut self.0));
         collector.cx.numbers = Numbers::new(false);
         let (mut cx, mut headers) = collector.again(&plan, first)?;

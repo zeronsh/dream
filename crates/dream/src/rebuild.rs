@@ -1,11 +1,12 @@
+use crate::analysis::Texts;
 use crate::backend;
 use crate::cli::Options;
 use crate::damage::Damage;
-use crate::driver::{Built, Project, Proofs, Whole, keep_ledger, lower_options, prove_options, verify};
+use crate::driver::{Built, Project, Proofs, Recorded, Whole, keep_ledger, lower_options, prove_options, verify};
 use crate::front::{Judge, Judged};
 use crate::modules::{Found, Loaded, Loader, Stamp, imports};
 use crate::outline::{Change, Edited, Outline};
-use crate::state::{Generated, Lowered, Macros, State};
+use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
 use crate::generate;
 use dream_ast::{Ast, FileIdOpt, FnFlavor, ItemId, ItemKind};
@@ -13,12 +14,13 @@ use dream_base::source::MADE;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
 use dream_link::{Edit, Program};
+use dream_sema::uses::Uses;
 use dream_sema::{Noted, Reshaped, Rewritten, Shape, Unit, Was};
 use dream_store::Store;
 use dream_thir::DefId;
 use dream_thir::reads::Read;
 use std::io::Read as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const GONE: u32 = 1 << 31;
@@ -33,26 +35,28 @@ fn read_text(path: &Path) -> Option<Arc<str>> {
 }
 
 #[derive(Default)]
-struct Texts {
+struct Changed {
     changed: Vec<(usize, Arc<str>)>,
     vanished: Vec<usize>,
     others_changed: bool,
 }
 
-fn changed_files(state: &State, stamps: &mut Vec<Stamp>) -> Option<Texts> {
-    let mut out = Texts::default();
+fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
+    let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
     let read = state.loaded.sources.package.stamps();
-    if read.iter().any(|s| state.may_have_changed(s)) {
+    let is_given = |s: &Stamp| state.given.contains(&s.path) || job.texts.contains_key(&s.path);
+    if read.iter().any(|s| state.may_have_changed(s) || is_given(s)) {
         return None;
     }
     for s in &state.loaded.stamps {
-        if !state.may_have_changed(s) {
+        if !state.may_have_changed(s) && !is_given(s) {
             stamps.push(s.clone());
             continue;
         }
         let now = Stamp::of(&s.path);
+        let given = job.texts.get(&s.path);
         let file = state.loaded.sources.files.iter().skip(state.first_file).position(|f| f.path == s.path);
-        let (is_same, is_there) = (now == *s, now.state.is_some());
+        let (is_same, is_there) = (now == *s && given.is_some() == state.given.contains(&s.path), now.state.is_some() || given.is_some());
         stamps.push(now);
         match file.map(|f| f + state.first_file) {
             None => out.others_changed |= !is_same,
@@ -61,7 +65,10 @@ fn changed_files(state: &State, stamps: &mut Vec<Stamp>) -> Option<Texts> {
                     out.vanished.push(file);
                 }
             }
-            Some(file) if !out.changed.iter().any(|c| c.0 == file) => out.changed.push((file, read_text(&s.path)?)),
+            Some(file) if !out.changed.iter().any(|c| c.0 == file) => out.changed.push((file, match given {
+                Some(text) => text.clone(),
+                None => read_text(&s.path)?,
+            })),
             Some(_) => {}
         }
     }
@@ -248,11 +255,13 @@ struct Listed {
     parsed: Vec<Diag>,
 }
 
-fn list_files(o: &Options, project: &Project, state: &State, taken: &Taken, vanished: &[usize], stamps: &mut Vec<Stamp>) -> Option<Listed> {
+fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamps: &mut Vec<Stamp>) -> Option<Listed> {
     let files = &taken.sources.files[state.first_file..];
     let known = |path: &Path| files.iter().position(|f| f.path == path);
-    let texts = files.iter().enumerate().filter(|(i, _)| !vanished.contains(&(state.first_file + i))).map(|(_, f)| (f.path.clone(), f.text.clone())).collect();
-    let mut loader = Loader::new(&project.modules_root, None, Loaded::default()).with_texts(texts);
+    let texts: Texts = files.iter().enumerate().filter(|(i, _)| !vanished.contains(&(state.first_file + i))).map(|(_, f)| (f.path.clone(), f.text.clone())).chain(job.texts.iter().map(|(path, text)| (path.clone(), text.clone()))).collect();
+    let text_of = |path: &Path| texts.get(path).cloned().or_else(|| read_text(path));
+    let root = job.files.iter().map(|(path, module)| Some((module.clone(), Found { text: text_of(path)?, path: path.clone() }))).collect::<Option<_>>()?;
+    let mut loader = Loader::new(&job.project.modules_root, None, Loaded::default()).with_texts(texts);
     let asts = &state.loaded.asts;
     let (mut fresh, mut parsed, mut next) = (vec![], vec![], taken.next);
     let imports_of = |module: &str, f: &Found| {
@@ -273,11 +282,9 @@ fn list_files(o: &Options, project: &Project, state: &State, taken: &Taken, vani
         parsed.extend(diags);
         Some(paths)
     };
-    let root = project.files(o).ok()?.into_iter().map(|(path, module)| Some((module, Found { text: files[known(&path)?].text.clone(), path }))).collect::<Option<_>>()?;
     let files = loader.follow_again(root, imports_of)?;
-    let root = stamps.pop()?;
     *stamps = std::mem::take(&mut loader.loaded.stamps);
-    stamps.push(root);
+    stamps.extend(job.files.iter().map(|f| Stamp::of(&f.0)));
     Some(Listed { files, fresh, parsed })
 }
 
@@ -342,7 +349,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
     Some(count)
 }
 
-fn front(o: &Options, project: &Project, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Texts, timings: &mut Timings) -> Option<(Remade, Taken)> {
+fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed, timings: &mut Timings) -> Option<(Remade, Taken)> {
     let first_piece = state.loaded.asts.len();
     let mut made = std::mem::take(&mut state.loaded.sources.made);
     let before = std::mem::take(&mut state.loaded.sources);
@@ -359,7 +366,7 @@ fn front(o: &Options, project: &Project, state: &mut State, stamps: &mut Vec<Sta
         let mut old = first_piece;
         state.loaded.asts.append(&mut taken.asts);
         if texts.others_changed || !texts.vanished.is_empty() || taken.is_by_units() && changes_an_import(state, &taken.shape) {
-            let listed = list_files(o, project, state, &taken, &texts.vanished, stamps)?;
+            let listed = list_files(job, state, &taken, &texts.vanished, stamps)?;
             if !listed.files.iter().map(|f| &f.1.path).eq(taken.sources.files[state.first_file..].iter().map(|f| &f.path)) {
                 if !taken.bodies.is_empty() {
                     state.loaded.asts.truncate(first_piece);
@@ -382,11 +389,13 @@ fn front(o: &Options, project: &Project, state: &mut State, stamps: &mut Vec<Sta
         taken.sources.made = std::mem::take(&mut made);
         timings.phase("expand", || expand(state, &mut taken.sources, old, &mut taken.shape))?;
         state.loaded.sources = std::mem::take(&mut taken.sources);
+        let noting = state.read.is_some().then(Uses::default);
         let State { loaded, checked, left_out, first_file, found, .. } = &mut *state;
         let (asts, sources) = (&loaded.asts, &loaded.sources);
+        let mut lost = vec![];
         let changed = if is_reshaped {
             let noted = Noted { headers: std::mem::take(&mut found.headers), bodies: std::mem::take(&mut found.checked) };
-            let Reshaped { changed, gone, noted: new } = timings.phase("check", || checked.reshape(asts, sources, &taken.shape, *first_file, &noted, left_out))?;
+            let Reshaped { changed, gone, noted: new } = timings.phase("check", || checked.reshape(asts, sources, &taken.shape, *first_file, &noted, left_out, noting.as_ref()))?;
             (found.headers, found.checked) = (noted.headers, noted.bodies);
             for all in [&mut found.headers, &mut found.checked, &mut found.borrowed, &mut found.proven] {
                 drop_owned(all, &gone);
@@ -394,9 +403,10 @@ fn front(o: &Options, project: &Project, state: &mut State, stamps: &mut Vec<Sta
             found.assumptions.retain(|a| gone.binary_search(&a.owner).is_err());
             found.headers.extend(new.headers);
             replace(&mut found.checked, &changed, new.bodies);
+            lost = gone;
             changed
         } else {
-            let Some((changed, diags)) = timings.phase("check", || checked.recheck(asts, sources, &taken.bodies, left_out)) else {
+            let Some((changed, diags)) = timings.phase("check", || checked.recheck(asts, sources, &taken.bodies, left_out, noting.as_ref())) else {
                 state.loaded.asts.truncate(first_piece);
                 made = std::mem::replace(&mut state.loaded.sources, before.clone()).made;
                 continue;
@@ -412,6 +422,9 @@ fn front(o: &Options, project: &Project, state: &mut State, stamps: &mut Vec<Sta
         let in_region = |d: &Diag| taken.regions.iter().any(|r| r.lo <= d.span.lo && (d.span.lo < r.hi || d.span.lo == r.hi && before.files.iter().any(|f| f.base + f.text.len() as u32 == r.hi)));
         found.parsed.retain(|d| !in_region(d));
         found.parsed.extend(std::mem::take(&mut taken.parsed));
+        if let (Some(read), Some(new)) = (&mut state.read, noting) {
+            read.renewed = Renewed { names: new.take_names(), gone: lost, changed: changed.clone(), headers: headers.clone(), regions: if is_reshaped { std::mem::take(&mut taken.regions) } else { vec![] } };
+        }
         return Some((Remade { changed, reads_names: headers, is_reshaped }, taken));
     }
     None
@@ -425,14 +438,16 @@ fn replace(all: &mut Vec<(DefId, Diag)>, again: &[DefId], new: Vec<(DefId, Diag)
 pub struct Job<'a> {
     pub o: &'a Options,
     pub project: &'a Project,
-    pub ledger: Option<&'a Path>,
+    pub files: &'a [(PathBuf, String)],
+    pub texts: &'a Texts,
+    pub ledger: Option<Recorded<'a>>,
     pub store: Option<&'a Store>,
     pub output: &'a Path,
 }
 
 const EMPTY_BLOCK: &str = "{}";
 
-fn pretend_an_edit(state: &State, texts: &mut Texts) {
+fn pretend_an_edit(state: &State, texts: &mut Changed) {
     let files = &state.loaded.sources.files;
     let bodies = |outline: &Outline| outline.bodies().count();
     let Some((i, outline)) = state.outlines.iter().enumerate().max_by_key(|o| bodies(o.1)) else { return };
@@ -443,29 +458,28 @@ fn pretend_an_edit(state: &State, texts: &mut Texts) {
     texts.changed = vec![(file, text.into())];
 }
 
-pub fn try_out(o: &Options, project: &Project, state: &mut State) {
-    let job = Job { o, project, ledger: None, store: None, output: Path::new("/dev/null") };
+pub fn try_out(job: &Job, state: &mut State) {
     let mut stamps = vec![];
-    if let Some(mut texts) = changed_files(state, &mut stamps) {
+    if let Some(mut texts) = changed_files(state, job, &mut stamps) {
         pretend_an_edit(state, &mut texts);
-        let _ = rebuild_with(&job, state, texts, &mut Timings::start(false), &mut stamps);
+        let _ = rebuild_with(job, state, texts, &mut Timings::start(false), &mut stamps);
     }
 }
 
 pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
-    let Some(texts) = timings.phase("compare", || changed_files(state, stamps)) else { return Ok(None) };
+    let Some(texts) = timings.phase("compare", || changed_files(state, job, stamps)) else { return Ok(None) };
     rebuild_with(job, state, texts, timings, stamps)
 }
 
-fn rebuild_with(job: &Job, state: &mut State, texts: Texts, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
-    let Job { o, project, ledger, store, output } = *job;
+fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
+    let Job { o, ledger, store, output, .. } = *job;
     if !(texts.changed.is_empty() && texts.vanished.is_empty() && !texts.others_changed) && state.found.expanded.iter().any(Diag::is_error) {
         return Ok(None);
     }
     let mut old = SourceMap { files: state.loaded.sources.files.clone(), ..SourceMap::default() };
     state.checked.program().rank_types(state.checked.program().changeable.first);
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
-    let Some((Remade { mut changed, reads_names: headers, is_reshaped }, Taken { edits, numbers, .. })) = front(o, project, state, stamps, &texts, timings) else { return Ok(None) };
+    let Some((Remade { mut changed, reads_names: headers, is_reshaped }, Taken { edits, numbers, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
@@ -532,7 +546,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Texts, timings: &mut Timing
     );
     let Some(Judged { failed, .. }) = judged else { return Ok(None) };
     let timings = timings.into_inner();
-    let unassumed = ledger.map_or(Ok(vec![]), |ledger| keep_ledger(ledger, program, &found.assumptions, o))?;
+    let unassumed = keep_ledger(ledger, program, &found.assumptions, o)?;
     if failed || judge.hold(unassumed) {
         return Ok(Some(Built::Nothing));
     }

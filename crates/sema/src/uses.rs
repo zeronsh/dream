@@ -2,6 +2,7 @@ use crate::choices::Cursor;
 use crate::cx::{Cx, Names};
 use dream_ast::Ident;
 use dream_thir::DefId;
+use std::cell::Cell;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -13,23 +14,51 @@ pub enum Meaning {
     Local { declared: u32, mutable: bool, param: bool },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Name {
+    pub at: u32,
+    pub meaning: Meaning,
+    pub reader: Reader,
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Reader {
+    Import,
+    Header(DefId),
+    Body(DefId),
+}
+
+thread_local! {
+    static READER: Cell<Reader> = const { Cell::new(Reader::Import) };
+}
+
 const SHARDS: usize = 16;
 
 #[derive(Default)]
 pub struct Uses {
-    shards: [Mutex<Vec<(u32, Meaning)>>; SHARDS],
+    shards: [Mutex<Vec<Name>>; SHARDS],
     pub(crate) cursor: Cursor,
 }
 impl Uses {
     fn add(&self, at: u32, meaning: Meaning) {
-        self.shards[at as usize / 256 % SHARDS].lock().unwrap().push((at, meaning));
+        self.shards[at as usize / 256 % SHARDS].lock().unwrap().push(Name { at, meaning, reader: READER.get() });
     }
-    pub fn sorted(self) -> Vec<(u32, Meaning)> {
-        let mut all: Vec<_> = self.shards.into_iter().flat_map(|s| s.into_inner().unwrap()).collect();
+    pub fn take_names(&self) -> Vec<Name> {
+        let mut all: Vec<_> = self.shards.iter().flat_map(|s| std::mem::take(&mut *s.lock().unwrap())).collect();
         all.sort_unstable();
         all.dedup();
         all
     }
+    pub fn sorted(self) -> Vec<(u32, Meaning)> {
+        let mut all: Vec<_> = self.take_names().into_iter().map(|n| (n.at, n.meaning)).collect();
+        all.dedup();
+        all
+    }
+}
+pub(crate) fn read_by<T>(reader: Reader, run: impl FnOnce() -> T) -> T {
+    let outer = READER.replace(reader);
+    let result = run();
+    READER.set(outer);
+    result
 }
 
 impl Cx<'_> {

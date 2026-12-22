@@ -1,5 +1,7 @@
+use dream_base::json::Json;
 use dream_base::par::par_for;
 use dream_interp::rng::Rng;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{LazyLock, Once};
@@ -467,6 +469,23 @@ fn build_with(mut compiler: Command, dir: &Path, how: &[&str], cache: &str, outp
     Built { quick: table.contains("\ncompare "), code: status.code(), diagnostics, program }
 }
 
+const EDITOR: &[&str] = &["lsp-worker"];
+
+fn seen_in_the_editor(mut compiler: Command, dir: &Path, sources: &Sources, is_kept: bool) -> Built {
+    let shown = |(name, text): &(String, String)| Json::object([("path", (*dir.join(name).to_string_lossy()).into()), ("text", text[..].into())]);
+    let open: Vec<Json> = sources.iter().enumerate().filter(|(i, s)| *i == 0 || s.1.len() % 3 == 0).map(|s| shown(s.1)).collect();
+    let job = Json::object([("task", "analyze".into()), ("units", "utf-8".into()), ("documents", open.into()), ("others", Json::List(vec![])), ("cache", is_kept.into())]);
+    let mut child = compiler.args(EDITOR).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(job.to_string().as_bytes()).unwrap();
+    let Output { status, stdout, stderr } = child.wait_with_output().unwrap();
+    let mut lines: Vec<&str> = std::str::from_utf8(&stdout).unwrap().lines().collect();
+    let count = lines.len();
+    lines.retain(|l| !l.ends_with("\"done\":false}"));
+    let quick = lines.len() == count;
+    lines.sort();
+    Built { quick, code: status.code(), diagnostics: lines.join("\n") + std::str::from_utf8(&stderr).unwrap(), program: None }
+}
+
 const MODES: [&[&str]; 3] = [&["build", "--debug"], &["build", "--release", "--target=x86_64-linux"], &["check"]];
 
 const ITEM_MODES: [&[&str]; 4] = [MODES[0], MODES[1], MODES[2], &["test", "--no-run", "--debug"]];
@@ -495,6 +514,9 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             }
             save(&dir, &now);
             let how = r.pick(modes);
+            if how == EDITOR && step % 3 == 1 {
+                std::fs::write(dir.join(&now[0].0), "fn not_saved_yet() {").unwrap();
+            }
             if let Some(steps) = std::env::var_os("DREAM_FUZZ_STEPS") {
                 let copy = Path::new(&steps).join(step.to_string());
                 std::fs::create_dir_all(&copy).unwrap();
@@ -509,7 +531,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                     3 => _ = compiler.env("DREAM_UNPACKED_AT_ONCE", "1"),
                     _ => {}
                 }
-                let built = build_with(compiler, &dir, how, "--cache=store", "program");
+                let built = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, true) } else { build_with(compiler, &dir, how, "--cache=store", "program") };
                 if seed % 4 == 1 {
                     wait_for_new_states(&dir);
                 }
@@ -517,7 +539,8 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             };
             let (clean, first) = std::thread::scope(|s| {
                 let first = s.spawn(incremental);
-                (build(&dir, how, "--no-cache", "clean"), first.join().unwrap())
+                let clean = if how == EDITOR { seen_in_the_editor(command(&COMPILER, &dir, &[]), &dir, &now, false) } else { build(&dir, how, "--no-cache", "clean") };
+                (clean, first.join().unwrap())
             });
             let mut first = Some(first);
             for again in 0..1 + r.below(2) {
@@ -525,7 +548,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                 assert!(reused == clean, "{name}: case {seed}, step {step}, {how:?}, build {again} in {}\nincremental: {}\nclean: {}", dir.display(), reused.describe(), clean.describe());
                 quick.fetch_add((again == 0 && reused.quick) as usize, Ordering::Relaxed);
             }
-            let valid = clean.code == Some(0);
+            let valid = clean.code == Some(0) && !clean.diagnostics.contains("\"severity\":1");
             if valid { &accepted } else { &rejected }.fetch_add(1, Ordering::Relaxed);
             if valid || clean.diagnostics.contains("E07") && r.chance(50) {
                 good = now.clone();
@@ -555,7 +578,7 @@ fn remove(dir: &Path) {
 }
 
 fn wait_for_new_states(dir: &Path) {
-    let files = std::fs::read_dir(dir.join("store")).into_iter().flatten().flatten().map(|e| e.path());
+    let files = ["store", ".dream/store"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| _ = std::fs::File::open(p).map(|f| f.lock()));
 }
 
@@ -643,6 +666,13 @@ fn optimized_builds_after_edits_mostly_compile_what_changed_and_equal_clean_buil
     let corpus = corpus();
     let quick = campaign("edits-optimized", 60, 12, &MODES[1..2], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
     assert!(quick > 0.75, "{quick}");
+}
+
+#[test]
+fn an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state() {
+    let corpus = corpus();
+    let quick = campaign("edits-editor", 40, 20, &[EDITOR], edit_items, |i| if i % 3 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    assert!(quick > 0.5, "{quick}");
 }
 
 #[test]
@@ -1101,7 +1131,11 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 1] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 2] = [(
+    "a trait of a type of std has the name of a new type",
+    "trait More {\n    fn more(self) -> u32 { 1 }\n}\nimpl<T: Clone> More for Vec<T> {}\nfn all(xs: Vec<u8>) -> u32 { xs.more() }\nfn main() {\n    let _ = all([1u8])\n}\n",
+    "struct More { a: u32 }\ntrait More {\n    fn more(self) -> u32 { 1 }\n}\nimpl<T: Clone> More for Vec<T> {}\nfn all(xs: Vec<u8>) -> u32 { xs.more() }\nfn main() {\n    let _ = all([1u8])\n}\n",
+), (
     "a function with functions in it was in front of a function that is read again",
     "fn get<T>(xs: [T], i: usize) -> T
     requires i < xs.len
@@ -1134,10 +1168,17 @@ fn skewed(a: Stats, b: Stats) -> Stats {
 fn edits_that_once_differed_equal_clean_builds() {
     let root = fresh("edits-found");
     for (what, before, after) in FOUND_BY_FUZZING {
+        let [before, after] = [before, after].map(|text| vec![("main.dream".to_owned(), text.to_owned())]);
+        for sources in [&before, &after] {
+            save(&root, sources);
+            let look = |is_kept| seen_in_the_editor(command(&COMPILER, &root, &[]), &root, sources, is_kept);
+            let (clean, reused) = (look(false), look(true));
+            assert!(reused == clean, "{what}, in an editor\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        }
         for how in ITEM_MODES {
-            save(&root, &vec![("main.dream".into(), before.to_owned())]);
+            save(&root, &before);
             build(&root, how, "--cache=store", "program");
-            save(&root, &vec![("main.dream".into(), after.to_owned())]);
+            save(&root, &after);
             let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build(&root, how, "--cache=store", "program"));
             assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
         }
