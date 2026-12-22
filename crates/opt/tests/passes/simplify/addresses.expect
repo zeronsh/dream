@@ -1,0 +1,32 @@
+
+func @bump(v0: i64) export {
+b0:
+  v1 = threadptr
+  v2 = iconst.i64 1
+  v3 = load.i64 v1 + 8 align 8
+  v4 = add v3, v2
+  v5 = inttoptr.ptr v3
+  v6 = addr v5 + v0 * 1 + 0
+  v7 = load.i8 v6 + 0 align 1
+  store v7, v5 + 1 align 1
+  store v4, v1 + 8 align 8
+  ret
+}
+
+func @pointers(v0: ptr, v1: i64) -> ptr export {
+b0:
+  v2 = addr v0 + v1 * 1 + 0
+  ret v2
+}
+
+func @digits(v0: i64, v1: i32, v2: i32) -> i64, i32, i64 export {
+b0:
+  v3 = iconst.i64 100
+  v4 = iconst.i64 1
+  v5 = iconst.i64 3
+  v6 = urem v0, v3
+  v7 = shl v6, v4
+  v8 = srem v1, v2
+  v9 = and v0, v5
+  ret v7, v8, v9
+}

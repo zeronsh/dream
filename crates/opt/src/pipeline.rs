@@ -53,6 +53,8 @@ const LATE: &[Pass] = &[
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     loops::MAIN,
+    promote::PROMOTE,
+    memory::MEMORY,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::IF_CONVERT,

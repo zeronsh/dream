@@ -467,6 +467,12 @@ impl<'a> Simplifier<'a> {
                 self.changed = true;
                 Flow::Next
             }
+            Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) if self.k(n) == Some(1) => {
+                let v = self.load(Type::I8, s);
+                let (p, off) = self.address(d, 0);
+                self.changed = true;
+                self.update(i, Inst::Store(v, p, off, Mem::align(1)))
+            }
             Inst::MemSet(_, _, n, _) if self.k(n) == Some(0) => {
                 self.changed = true;
                 Flow::Next
@@ -494,7 +500,6 @@ impl<'a> Simplifier<'a> {
                 let c = self.callee(c);
                 self.update(i, Inst::Call(c, l))
             }
-            Inst::ThreadPtr => self.keep(i),
             _ if op.is_pure() => {
                 let ty = self.f.ty(first);
                 let v = self.build(op, ty, Some(i));
@@ -853,5 +858,5 @@ impl<'a> Simplifier<'a> {
 }
 
 pub fn is_leaf(op: &Inst) -> bool {
-    matches!(op, Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::GlobalAddr(..) | Inst::FuncAddr(_) | Inst::SlotAddr(..))
+    matches!(op, Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::GlobalAddr(..) | Inst::FuncAddr(_) | Inst::SlotAddr(..) | Inst::ThreadPtr)
 }

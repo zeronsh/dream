@@ -288,6 +288,23 @@ impl Simplifier<'_> {
         match self.def(b) {
             Inst::Un(UnOp::Neg, x) => return Some(self.bin(Add, a, x)),
             Inst::Bin(Sub, x, y) if x == a => return Some(y),
+            Inst::Bin(Mul, q, d) if !self.late => {
+                for (q, d) in [(q, d), (d, q)] {
+                    match self.def(q) {
+                        Inst::Bin(UDiv, x, y) if (x, y) == (a, d) => return Some(self.bin(URem, a, d)),
+                        Inst::Bin(SDiv, x, y) if (x, y) == (a, d) => return Some(self.bin(SRem, a, d)),
+                        _ => {}
+                    }
+                }
+            }
+            Inst::Bin(Shl, q, n) if matches!(self.def(q), Inst::Bin(LShr, x, m) if (x, m) == (a, n)) && self.k(n).is_some() => {
+                let n = self.k(n)? & (ty.scalar_bits() as u64 - 1);
+                return Some(self.bin_k(And, a, mask(n as u32)));
+            }
+            Inst::Bin(And, x, c) if x == a && self.k(c).is_some() => {
+                let c = !self.k(c)?;
+                return Some(self.bin_k(And, a, c));
+            }
             Inst::Bin(Sub, x, y) if self.single(b) => {
                 let s = self.bin(Add, a, y);
                 return Some(self.bin(Sub, s, x));
@@ -1146,6 +1163,16 @@ impl Simplifier<'_> {
             },
             IntToPtr => match inner {
                 Inst::Cast(PtrToInt, _, x) => Some(x),
+                Inst::Bin(BinOp::Add, x, y) => {
+                    for (x, y) in [(x, y), (y, x)] {
+                        if let Inst::Cast(PtrToInt, _, p) = self.def(x) {
+                            return Some(self.build(Inst::Addr { base: p, index: y, scale: 1, disp: 0 }, to, None));
+                        }
+                    }
+                    let k = i32::try_from(self.k(y)? as i64).ok()?;
+                    let base = self.cast(IntToPtr, to, x);
+                    Some(self.build(Inst::Addr { base, index: Value::NONE, scale: 1, disp: k }, to, None))
+                }
                 _ => None,
             },
             SiToFp | UiToFp => {
