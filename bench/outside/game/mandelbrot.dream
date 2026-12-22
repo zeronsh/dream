@@ -1,17 +1,20 @@
-const STEPS: usize = 50
+const ROUNDS: usize = 12
 
 struct Row {
     y: usize
     bits: Vec<u8>
 }
 
-fn eight(cr: [f64; 8], ci: f64) -> u8 {
-    var zr = [0.0f64; 8]
-    var zi = [0.0f64; 8]
-    var tr = [0.0f64; 8]
-    var ti = [0.0f64; 8]
-    for _ in 0..STEPS / 5 {
-        for _ in 0..5 {
+fn eight(cr: [f64; 8], ci: f64, is_near: bool) -> u8 {
+    var zr = cr
+    var zi = [ci; 8]
+    var (tr, ti) = ([0.0f64; 8], [0.0f64; 8])
+    for i in 0..8usize {
+        tr[i] = zr[i] * zr[i]
+        ti[i] = zi[i] * zi[i]
+    }
+    for round in 0..ROUNDS {
+        for _ in 0.. if round + 1 < ROUNDS { 4 } else { 5 } {
             for i in 0..8usize {
                 zi[i] = (zr[i] + zr[i]) * zi[i] + ci
                 zr[i] = tr[i] - ti[i] + cr[i]
@@ -19,6 +22,7 @@ fn eight(cr: [f64; 8], ci: f64) -> u8 {
                 ti[i] = zi[i] * zi[i]
             }
         }
+        if is_near { continue }
         var inside = false
         for i in 0..8usize { inside = inside | (tr[i] + ti[i] <= 4.0) }
         if !inside { return 0 }
@@ -28,15 +32,21 @@ fn eight(cr: [f64; 8], ci: f64) -> u8 {
     byte
 }
 
-fn draw(mut row: Row, n: usize) {
+fn draw(mut row: Row, left: [[f64; 8]], n: usize) {
     let ci = 2.0 * row.y as f64 / n as f64 - 1.0
-    for x in 0..row.bits.len {
-        var cr = [0.0f64; 8]
-        for i in 0..8usize { cr[i] = 2.0 * (x * 8 + i) as f64 / n as f64 - 1.5 }
-        row.bits[x] = eight(cr, ci)
+    var before = 0u8
+    for (x, cr) in left.iter().enumerate() {
+        before = eight(cr, ci, before != 0)
+        row.bits[x] = before
     }
     let extra = row.bits.len * 8 - n
     if row.bits.len > 0 { row.bits[row.bits.len - 1] &= 255u8 <<% extra as u32 }
+}
+
+fn columns(from: usize, n: usize) -> [f64; 8] {
+    var cr = [0.0f64; 8]
+    for i in 0..8usize { cr[i] = 2.0 * (from * 8 + i) as f64 / n as f64 - 1.5 }
+    cr
 }
 
 fn main(args: [str])
@@ -44,7 +54,8 @@ fn main(args: [str])
 {
     let n = args.at(1).map(|a| a.to_usize() else { 200 }) else { 200 }
     var rows: Vec<Row> = (0..n).map(|y| Row { y, bits: [0; n.div_ceil(8)] }).collect()
-    rows.par_change(|mut r| draw(mut r, n))
+    let left: Vec<[f64; 8]> = (0..n.div_ceil(8)).map(|x| columns(x, n)).collect()
+    rows.par_change(|mut r| draw(mut r, left, n))
     Out.println("P4\n{n} {n}")
     for r in rows { Out.write(r.bits) }
 }

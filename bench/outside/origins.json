@@ -43,5 +43,12 @@
   "version": "985477d9 4197c425 1ef36fa0",
   "note": "the tasks are written from their descriptions; all data stays outside",
   "licences": {}
+ },
+ "lz": {
+  "suite": "lzbench with the Silesia corpus, decompression only",
+  "from": "https://github.com/inikep/lzbench https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia",
+  "version": "c4a6c934, with zlib 1.4, zlib-ng 2.3.3, libdeflate 1.26, zstd 1.6.0",
+  "note": "the program calls std.gzip and std.zstd; the corpus and what is packed from it stay outside",
+  "licences": {}
  }
 }

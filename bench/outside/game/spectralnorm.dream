@@ -1,5 +1,5 @@
-fn a(i: usize, j: usize) -> f64 {
-    1.0 / ((i + j) * (i + j + 1) / 2 + i + 1) as f64
+fn divisor(i: usize, j: usize) -> f64 {
+    ((i + j) * (i + j + 1) / 2 + i + 1) as f64
 }
 
 struct Piece {
@@ -24,7 +24,7 @@ fn multiply_av(v: [f64], mut out: [Piece]) {
     out.par_change |mut p| {
         for i in 0..p.values.len {
             var sum = 0.0
-            for j in 0..v.len { sum += a(p.from + i, j) * v[j] }
+            for j in 0..v.len { sum += v[j] / divisor(p.from + i, j) }
             p.values[i] = sum
         }
     }
@@ -34,7 +34,7 @@ fn multiply_atv(v: [f64], mut out: [Piece]) {
     out.par_change |mut p| {
         for i in 0..p.values.len {
             var sum = 0.0
-            for j in 0..v.len { sum += a(j, p.from + i) * v[j] }
+            for j in 0..v.len { sum += v[j] / divisor(j, p.from + i) }
             p.values[i] = sum
         }
     }

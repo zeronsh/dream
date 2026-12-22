@@ -1,0 +1,41 @@
+use std.gzip.{gunzip, is_gzip}
+use std.zstd.unzstd
+
+fn contents(path: str) -> Vec<u8>
+    needs Alloc, Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    Fs.read_bytes(file)?
+}
+
+fn unpacked(packed: [u8]) -> Vec<u8>?
+    needs Alloc
+{
+    if is_gzip(packed) { return Some(gunzip(packed) else { return None }) }
+    Some(unzstd(packed) else { return None })
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Clock
+{
+    let rounds = args.at(1).and_then(|a| a.to_usize()) else {
+        panic("unpack ROUNDS ORIGINAL PACKED..")
+    }
+    let plain = contents(args[2]) else { panic("cannot read {args[2]}") }
+    for path in args[3..] {
+        let packed = contents(path) else { panic("cannot read {path}") }
+        var least = 0i64
+        for round in 0..rounds {
+            provide Alloc = Arena(1.mib)
+            let start = Clock.now()
+            let whole = unpacked(packed) else { panic("{path} is damaged") }
+            let took = Clock.now().since(start).as_nanos()
+            if whole != plain { panic("{path} gives other bytes") }
+            if round == 0 || took < least { least = took }
+        }
+        let speed = plain.len as f64 * 1000.0 / least as f64
+        Out.println("{path} {speed:.1} {packed.len}")
+    }
+}

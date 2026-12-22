@@ -58,12 +58,14 @@ impl Walk {
 fn count_flips(start: Order, tables: Tables) -> u32 {
     var p = start
     var count = 0u32
-    loop {
-        let first = p.lane(0) as usize
-        if first == 0 { return count }
+    var first = p.lane(0) as usize
+    while first != 0 {
+        let next = p.lane(first & 15) as usize
         p = p.lookup(tables.flips[first & 15])
+        first = next
         count += 1
     }
+    count
 }
 
 fn part(from: usize, to: usize, n: usize, factorial: [usize; 17], tables: Tables) -> Part {
