@@ -1,7 +1,9 @@
 use std.hash.Hasher
 use std.intrinsics.{ctz, simd_eq, simd_load, simd_mask, simd_splat, slice_ptr}
 use std.option.Option
-use std.patternliterals.{ByteSet, Finder, Stretch, finder_of_first, literals_of, stretch_of}
+use std.patternliterals.{
+    ByteSet, Finder, Row, Stretch, finder_of_first, literals_of, row_of, stretch_of
+}
 use std.patternexact.{Exact, Trail, exact_of}
 use std.patternsteps.{
     BROKEN, EDGE, KINDS, NEWLINE, OTHER, Program, RETURN, Step, WIDE_OTHER, WIDE_WORD, WORD, Walker,
@@ -39,6 +41,7 @@ pub struct Matcher {
     exact: bool
     settled: bool
     stretch: Option<Stretch>
+    row: Option<Row>
     longest: bool
     line_end: u8
     crlf: bool
@@ -241,6 +244,11 @@ impl Matcher {
             exact: literals.exact
             settled: literals.exact && (!options.longest || literals.apart)
             stretch: stretch_of(tree)
+            row: if literals.prefix is None && literals.inner is None {
+                row_of(tree, line_end)
+            } else {
+                None
+            }
             prefix: take(mut literals.prefix)
             inner: take(mut literals.inner)
             first: move first
@@ -945,6 +953,25 @@ impl Matcher {
             }
             if at >= bytes.len { return None }
         }
+        if self.row is Some(row) {
+            var (tries, skipped) = (0usize, 0usize)
+            while at < bytes.len {
+                let place = row.next(bytes, at)?
+                let (start, end) = self.line_around(bytes, at, place)
+                tries += 1
+                skipped += place - at
+                let found = self.run_forward(
+                    mut cache,
+                    self.text_of_line(bytes[start..end]),
+                    0,
+                    Run { searching: true, earliest: true, filter: false }
+                )
+                if found is Some(_) { return Some((start, end)) }
+                at = end + 1
+                if tries >= 16 && skipped < tries * 64 { break }
+            }
+            if at >= bytes.len { return None }
+        }
         let place = self.run_forward(mut cache, bytes, at, Run {
             searching: true,
             earliest: true,
@@ -952,6 +979,26 @@ impl Matcher {
         })?
         if place == bytes.len && bytes[place - 1] == self.line_end { return None }
         Some(self.line_around(bytes, at, place))
+    }
+
+    pub fn count_lines(self, mut cache: Cache, bytes: [u8]) -> usize {
+        var count = 0usize
+        var at = 0usize
+        if self.perl is None && self.exact && self.prefix is Some(f) {
+            while at < bytes.len {
+                let Some((place, _)) = f.next(bytes, at) else { break }
+                count += 1
+                let Some(more) = bytes[place..].find(self.line_end) else { break }
+                at = place + more + 1
+            }
+            return count
+        }
+        while at < bytes.len {
+            let Some((_, end)) = self.find_line(mut cache, bytes, at) else { break }
+            count += 1
+            at = end + 1
+        }
+        count
     }
 
     fn text_of_line(self, line: [u8]) -> [u8] {

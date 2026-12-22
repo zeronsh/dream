@@ -849,6 +849,143 @@ impl Stretch {
     pub fn grows(self) -> bool { !self.once }
 }
 
+pub struct Row {
+    low: [u8; 32]
+    high: [u8; 32]
+    beyond: bool
+    members: ByteSet
+    least: usize
+}
+
+fn longest_repeat(tree: Tree, part: u32) -> Option<(u32, u32)> {
+    match tree.parts[part as usize] {
+        Group(inner, _) => longest_repeat(tree, inner)
+        Sequence(first, count) => {
+            var best: Option<(u32, u32)> = None
+            for item in tree.items(first, count) {
+                if longest_repeat(tree, item) is Some((set, least)) {
+                    if best is None || best is Some((_, most)) && least > most {
+                        best = Some((set, least))
+                    }
+                }
+            }
+            best
+        }
+        Repeat { inner, least, .. } => {
+            var one = tree.parts[inner as usize]
+            while one is Group(within, _) { one = tree.parts[within as usize] }
+            match one {
+                Bytes(set) | Chars(set) => Some((set, least))
+                _ => None
+            }
+        }
+        _ => None
+    }
+}
+
+pub fn row_of(tree: Tree, line_end: u8) -> Option<Row> {
+    let (set, least) = longest_repeat(tree, tree.root)?
+    if least < 4 { return None }
+    var members = ByteSet {}
+    var beyond = false
+    for (a, b) in tree.sets[set as usize] {
+        if a < 128 { for c in a..=min(b, 127) { members.add(c as u8) } }
+        if b >= 128 { beyond = true }
+    }
+    if beyond { for c in 128..=255u32 { members.add(c as u8) } }
+    if members.has(line_end) { return None }
+    var row = Row {
+        low: [0; 32],
+        high: [0; 32],
+        beyond,
+        members,
+        least: min(least as usize, 32)
+    }
+    for b in 0..128u8 {
+        if !members.has(b) { continue }
+        for half in [0usize, 16] {
+            row.low[half + (b & 15) as usize] |= 1u8 << (b >> 4) as u32
+            row.high[half + (b >> 4) as usize] |= 1u8 << (b >> 4) as u32
+        }
+    }
+    Some(row)
+}
+
+impl Row {
+    pub fn next(self, bytes: [u8], from: usize) -> Option<usize> {
+        let p = slice_ptr(bytes)
+        let nibble: Simd<u8, 32> = simd_splat(15u8)
+        let zero: Simd<u8, 32> = simd_splat(0u8)
+        let low = simd_load<u8, 32>(slice_ptr(self.low))
+        let high = simd_load<u8, 32>(slice_ptr(self.high))
+        let beyond = self.beyond
+        let members = |at: usize| {
+            let v = simd_load<u8, 32>(p.add(at))
+            let bits = simd_and(
+                simd_shuffle_bytes(low, simd_and(v, nibble)),
+                simd_shuffle_bytes(high, simd_and(high_halves(v), nibble))
+            )
+            let ascii = ~simd_mask(simd_eq(bits, zero))
+            if beyond { ascii | simd_mask(v) } else { ascii }
+        }
+        let least = self.least
+        var i = from
+        while i + 64 <= bytes.len {
+            var starts = members(i) as u64 | members(i + 32) as u64 << 32
+            var width = 1usize
+            while width * 2 <= least {
+                starts &= starts >> width as u32
+                width *= 2
+            }
+            starts &= starts >> (least - width) as u32
+            if starts != 0 { return Some(i + ctz(starts) as usize) }
+            i += 65 - least
+        }
+        var run = 0usize
+        while i < bytes.len {
+            run = if self.members.has(bytes[i]) { run + 1 } else { 0 }
+            i += 1
+            if run == least { return Some(i - least) }
+        }
+        None
+    }
+}
+
+test "rows of a class are found where a slow search finds them" {
+    provide Rand = Random.new(11)
+    for (text, any) in [
+        (r"[ab]{4}", "ab"),
+        (r"x[a-c]{7,}y?", "abc"),
+        (r"\d{33}", "0123"),
+        (r"(é|a)?[aé]{5}", "aé")
+    ] {
+        let tree = parse([text], Options {})?
+        let row = row_of(tree, 10) else { panic("{text} has no row") }
+        for _ in 0..200 {
+            var bytes: Vec<u8> = []
+            for _ in 0..Rand.below(300) {
+                bytes.push(if Rand.below(12) == 0 {
+                    b'\n'
+                } else {
+                    any.bytes()[Rand.below(any.len as u64) as usize]
+                })
+            }
+            let from = Rand.below(bytes.len as u64 + 1) as usize
+            var wanted: Option<usize> = None
+            for at in from..bytes.len {
+                if at + row.least > bytes.len { break }
+                if bytes[at..at + row.least].iter().all(|b| row.members.has(b)) {
+                    wanted = Some(at)
+                    break
+                }
+            }
+            expect row.next(bytes, from) == wanted
+        }
+    }
+    expect row_of(parse([r"[ab]{3}"], Options {})?, 10) is None
+    expect row_of(parse([r"[^a]{5}"], Options {})?, 10) is None
+}
+
 test "literals that a match must contain" {
     expect wanted("hello")? == "exact hello"
     expect wanted("foo|bar|quux")? == "exact foo|bar|quux"
