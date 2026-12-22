@@ -17,7 +17,7 @@ ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LC_ALL": "C", "TZ": "UT
 PATTERNS = [
     "foo", "bar", "o", "x+", "fo+", "(f)(o*)", "foo|bar", "[0-9]+", r"\w+", r"\s", "^", "$", "^foo", "foo$", "^$", "é", "(?i)É", r"\bfoo\b", "42",
     "foo.*bar", r"\.", "(?P<n>o+)b", "[^ ]+$", r"\S+ \S+", "nomatch", "(?i)foo", "word_a", ".*", "o?", r"\p{L}+", "(foo|x) (bar|1)", "line [0-9]*4",
-    "(?x) f o o", "a{2}|b{1,3}", r"\Afoo", r"foo\z", r"[a-z]{4,}", r"\w{5} ", r"(?:\pL{4})+\b", r"\x66oo", r"[[:alpha:]]+\(", r"foo(?:\w|-)",
+    "(?x) f o o", "a{2}|b{1,3}", r"\Afoo", r"foo\z", "foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let", r"[a-z]{4,}", r"\w{5} ", r"(?:\pL{4})+\b", r"\x66oo", r"[[:alpha:]]+\(", r"foo(?:\w|-)",
 ]
 LONG_PATTERNS = [r"foo\n", r"\n", r"o\n+b", "(?s)foo.*bar", "foo[^x]*x", r"\s+", r"x\s*\n\s*f"]
 PERL_PATTERNS = [

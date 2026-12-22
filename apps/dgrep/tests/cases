@@ -5783,11 +5783,16 @@ $ 1<packed/a.txt.gz	-U	o\\n
  ./packed/fake.gz:1\n
  ./code/README.md:1\n
  ./code/main.rs:2\n
+ ./norepo/a.log:1\n
+ ./norepo/b.txt:1\n
  ./code/lib/util.h:1\n
  ./code/lib/util.c:2\n
  ./code/lib/deep/x.py:1\n
  ./code/a.test.js:1\n
- ./code/Makefile:2\n
+ ./odd/bad.txt:3\n
+ ./odd/n\xff.txt:1\n
+ ./odd/u16be.txt:2\n
+ ./odd/latin.txt:1\n
  ./plain/a.txt:2\n
  ./plain/long.txt:3\n
  ./plain/c.md:6\n
@@ -5796,30 +5801,14 @@ $ 1<packed/a.txt.gz	-U	o\\n
  ./plain/words.txt:3\n
  ./plain/b.txt:2\n
  ./plain/many.txt:9\n
- ./odd/bom8.txt:2\n
- ./odd/u16be.txt:2\n
- ./odd/latin.txt:1\n
- ./odd/bad.txt:3\n
- ./odd/n\xff.txt:1\n
- ./rules/a.log:1\n
  ./rules/keep.log:1\n
  ./rules/sub/top.txt:1\n
  ./rules/sub/c.md:1\n
  ./rules/sub/gen/g.h:1\n
- ./norepo/a.log:1\n
- ./norepo/b.txt:1\n
+ ./rules/a.log:1\n
+ ./code/Makefile:2\n
+ ./odd/bom8.txt:2\n
 ~ 0	-l	foo	.
- ./lists/blank\n
- ./lists/pats\n
- ./packed/plain.txt\n
- ./packed/fake.gz\n
- ./code/README.md\n
- ./code/main.rs\n
- ./code/lib/util.h\n
- ./code/lib/util.c\n
- ./code/lib/deep/x.py\n
- ./code/a.test.js\n
- ./code/Makefile\n
  ./norepo/a.log\n
  ./norepo/b.txt\n
  ./odd/bom8.txt\n
@@ -5835,11 +5824,22 @@ $ 1<packed/a.txt.gz	-U	o\\n
  ./plain/words.txt\n
  ./plain/b.txt\n
  ./plain/many.txt\n
+ ./packed/plain.txt\n
+ ./packed/fake.gz\n
+ ./code/README.md\n
+ ./code/main.rs\n
+ ./code/lib/util.h\n
+ ./code/lib/util.c\n
+ ./code/lib/deep/x.py\n
+ ./code/a.test.js\n
+ ./code/Makefile\n
+ ./rules/a.log\n
  ./rules/keep.log\n
+ ./lists/blank\n
+ ./lists/pats\n
  ./rules/sub/top.txt\n
  ./rules/sub/c.md\n
  ./rules/sub/gen/g.h\n
- ./rules/a.log\n
 ~ 0	--files	.
  ./lists/none\n
  ./lists/blank\n
@@ -5888,22 +5888,25 @@ $ 1<packed/a.txt.gz	-U	o\\n
  ./rules/sub/c.md\n
  ./rules/sub/gen/g.h\n
 ~ 0	--count-matches	o	.
- ./norepo/a.log:2\n
- ./norepo/b.txt:2\n
- ./odd/u16le.txt:2\n
- ./odd/bom8.txt:4\n
  ./lists/blank:2\n
- ./odd/u16be.txt:8\n
  ./lists/pats:2\n
  ./packed/plain.txt:2\n
  ./packed/fake.gz:2\n
  ./code/README.md:2\n
  ./code/main.rs:4\n
  ./code/lib/util.h:2\n
+ ./norepo/a.log:2\n
  ./code/lib/util.c:4\n
+ ./norepo/b.txt:2\n
  ./code/lib/deep/x.py:2\n
  ./code/a.test.js:2\n
  ./code/Makefile:4\n
+ ./odd/latin.txt:2\n
+ ./odd/n\xff.txt:2\n
+ ./odd/bad.txt:6\n
+ ./odd/u16le.txt:2\n
+ ./odd/bom8.txt:4\n
+ ./odd/u16be.txt:8\n
  ./plain/a.txt:16\n
  ./plain/long.txt:125\n
  ./plain/c.md:12\n
@@ -5912,14 +5915,11 @@ $ 1<packed/a.txt.gz	-U	o\\n
  ./plain/words.txt:14\n
  ./plain/b.txt:8\n
  ./plain/many.txt:18\n
- ./odd/n\xff.txt:2\n
- ./odd/bad.txt:6\n
- ./rules/keep.log:2\n
  ./rules/a.log:2\n
+ ./rules/keep.log:2\n
  ./rules/sub/top.txt:2\n
  ./rules/sub/c.md:2\n
  ./rules/sub/gen/g.h:2\n
- ./odd/latin.txt:2\n
 $ 1	-g	b*	--max-filesize	1K	--sort	modified	--files	--	code
 $ 0	-n	-A	0	--sort	path	--	$	links	code
  code/Makefile:1:all: foo\n
@@ -5988,45 +5988,20 @@ $ 0	-o	--hidden	-U	--sortr	path	--files	--	odd
 $ 1	--count-matches	--files-without-match	-o	--max-columns-preview	--hidden	--sortr	path	--	\\p{L}+	plain/b.txt
 $ 1	-i	--column	-I	-a	-r	[$0]	-g	!**/lib/**	--iglob	/plain	--sort	path	--files	--	code/lib/	.
 $ 1	--files-without-match	-b	--sortr	modified	--	o?	packed/plain.txt	plain/crlf.txt
-$ 2	-c	-L	--sort	path	--	\\x66oo	rules/sub	.
- rules/sub/c.md:1\n
- rules/sub/gen/g.h:1\n
- rules/sub/top.txt:1\n
- ./code/Makefile:2\n
- ./code/README.md:1\n
- ./code/a.test.js:1\n
+$ 2	-c	-L	--sort	path	--	(?:\\pL{4})+\\b	rules/sub	.
  ./code/lib/deep/x.py:1\n
  ./code/lib/util.c:2\n
- ./code/lib/util.h:1\n
  ./code/main.rs:2\n
  ./links/dir/deep/x.py:1\n
  ./links/dir/util.c:2\n
- ./links/dir/util.h:1\n
- ./links/file:2\n
- ./lists/blank:1\n
- ./lists/pats:1\n
- ./norepo/a.log:1\n
- ./norepo/b.txt:1\n
- ./odd/bad.txt:3\n
- ./odd/bom8.txt:2\n
- ./odd/latin.txt:1\n
- ./odd/n\xff.txt:1\n
- ./odd/u16be.txt:2\n
- ./packed/fake.gz:1\n
- ./packed/plain.txt:1\n
- ./plain/a.txt:2\n
+ ./links/file:1\n
+ ./lists/ig:1\n
+ ./plain/a.txt:1\n
  ./plain/b.txt:2\n
- ./plain/c.md:6\n
- ./plain/crlf.txt:4\n
- ./plain/long.txt:3\n
- ./plain/many.txt:9\n
- ./plain/sp ace.txt:1\n
- ./plain/words.txt:3\n
- ./rules/a.log:1\n
- ./rules/keep.log:1\n
- ./rules/sub/c.md:1\n
- ./rules/sub/gen/g.h:1\n
- ./rules/sub/top.txt:1\n
+ ./plain/crlf.txt:3\n
+ ./plain/long.txt:2\n
+ ./plain/many.txt:60\n
+ ./plain/words.txt:2\n
 $ 0	-n	-x	-uu	-A	0	-r	$1	-P	--sort	modified	-e^	-e(?x) f o o	--	odd	.
  ./plain/a.txt:4:\n
  ./rules/build/o.txt:1:\n
@@ -6071,7 +6046,7 @@ $ 0	-n	-x	-uu	-A	0	-r	$1	-P	--sort	modified	-e^	-e(?x) f o o	--	odd	.
  ./plain/b.txt:4:\n
  ./rules/sub/build/o.txt:1:\n
  ./lists/pats:1:\n
-$ 1	-x	--column	--vimgrep	--no-ignore-dot	-B	1	-m	0	-P	--sort	path	--	\\w{5} 	plain/a.txt
+$ 1	-x	--column	--vimgrep	--no-ignore-dot	-B	1	-m	0	-P	--sort	path	--	[a-z]{4,}	plain/a.txt
 $ 0	--color=always	--no-context-separator	-B	3	--iglob	plain/*.md	--ignore-file	lists/ig	--sort	path	--	42	code/main.rs
  fn main() {\n
      let foo = \x1b[0m\x1b[1m\x1b[31m42\x1b[0m;\n
@@ -6095,7 +6070,7 @@ $ 1	-x	-q	-B	3	-C	2	--sort	path	--	\\s	norepo	rules/build
 $ 1	--sort	path	--	foo.*bar	code/Makefile
 $ 1	-n	--no-ignore-parent	-A	2	-C	3	-E	none	-t	py	--sort	path	--	^$	plain/empty.txt	odd/latin.txt	packed/a.tgz
 $ 1	-n	--max-columns-preview	-L	-C	2	-g	code/	--sort	path	--	foo|bar	plain
-$ 0	-n	-c	-o	-a	-M	12	--sort	path	-e^	-efoo(?:\\w|-)	--	packed/two.gz
+$ 0	-n	-c	-o	-a	-M	12	--sort	path	-e^	-e[[:alpha:]]+\\(	--	packed/two.gz
  1\n
 $ 0	-n	-l	--column	-b	-B	3	--sort	path	--	(?i)foo	rules/.hidden	rules
  rules/.hidden/x.txt\n
@@ -6112,7 +6087,7 @@ $ 0	--column	-I	--field-match-separator	|	-t	c	-g	rules/**	--sort	path	--files	-
  code/README.md\n
  packed/two.gz\n
 $ 1	-F	-z	-t	c	-t	rust	-g	*.TXT	--sort	path	--	[^ ]+$	./
-$ 0	-n	--color=always	--stop-on-nonmatch	-B	1	-M	30	--sort	modified	-e\\p{L}+	-e[[:alpha:]]+\\(	--	plain/sp ace.txt
+$ 0	-n	--color=always	--stop-on-nonmatch	-B	1	-M	30	--sort	modified	-e\\p{L}+	-e\\x66oo	--	plain/sp ace.txt
  \x1b[0m\x1b[32m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m 1\n
 $ 0	-I	--passthru	--hidden	-r	<$2$1>	--path-separator	|	-g	!plain/a*	--sortr	modified	--	(f)(o*)	odd/bom8.txt	odd/u16le.txt	plain/c.md
  <oof>\n
@@ -6161,7 +6136,7 @@ $ 0	-n	--color=always	-T	txt	-P	--sort	modified	--	(\\w)\\1	norepo
  \x1b[0m\x1b[35mnorepo/a.log\x1b[0m:\x1b[0m\x1b[32m1\x1b[0m:f\x1b[0m\x1b[1m\x1b[31moo\x1b[0m\n
 $ 1	--null-data	--no-mmap	-C	2	-M	30	--sort	path	--	o	links
 $ 1	-i	-w	-q	--max-columns-preview	-A	3	--sort	path	-f	lists/none	--	rules
-$ 1	-o	-m	4	-P	--sort	path	--	word_a	plain/words.txt
+$ 1	-o	-m	4	-P	--sort	path	--	\xc3\xa9	plain/words.txt	odd/n\xff.txt	code/lib/util.c
 $ 1	-S	--heading	-r	$$	--field-match-separator	|	--sort	path	--	word_a	plain/sp ace.txt
 $ 0	-v	-F	-c	--binary	-B	4	--ignore-file	lists/ig	--sortr	path	--	.*	odd/bad.txt
  4\n
@@ -6249,15 +6224,12 @@ $ 0	-n	-w	-b	--sort	modified	--	x+	code/lib/
  code/lib/util.c:2:17:int foo(int x) {\n
  code/lib/util.c:3:34:\treturn x + 1;\n
 $ 0	--files-without-match	-q	-b	--crlf	-u	-r	X	-g	*.{rs,c}	--max-filesize	20	--ignore-file	lists/ig	--sort	modified	--files	--	./
-$ 1<packed/a.tgz	-g	*.TXT	--iglob	plain/*.md	--sort	path	-e(?:\\pL{4})+\\b	-efoo$	--	-
+$ 1<packed/a.tgz	-g	*.TXT	--iglob	plain/*.md	--sort	path	-e\\w{5} 	-efoo$	--	-
 $ 1	-F	--json	-o	--sort	path	--	(?x) f o o	./
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":2469,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":46,"searches_with_match":0}},"type":"summary"}\n
 $ 1	-n	-c	-H	--heading	--no-unicode	--no-ignore-parent	--sort	path	--	\\w+	links
-$ 0	-n	-v	-w	--no-context-separator	--sort	path	--	[a-z]{4,}	odd/bad.txt
- 1:foo \xff\xfe bar\n
- 2:\xc3 foo\n
+$ 0	-n	-v	-w	--no-context-separator	--sort	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	odd/bad.txt
  3: x\xe2\x82 1\n
- 4:foo\n
 $ 1	-n	-i	-w	-b	--max-columns-preview	--color=always	--binary	-m	1	-r	[$0]	--path-separator	|	-E	utf-16le	-t	c	-g	*.{rs,c}	--sort	path	--	(foo|x) (bar|1)	plain/long.txt	odd/bad.txt	code/lib/util.h
 $ 0	-w	-b	--no-mmap	--sort	path	--	.*	code	packed
  code/Makefile:0:all: foo\n
@@ -6327,17 +6299,24 @@ $ 1	-v	--no-ignore-parent	-A	0	--colors	path:fg:255,0,1	--max-depth	1	--sort	pat
 $ 0	-n	-l	-o	-I	--hidden	-m	1	--sort	path	--	line [0-9]*4	.	rules/build
  ./plain/many.txt\n
 $ 1	-c	--count-matches	--heading	-t	make	-T	js	--max-depth	0	--sort	path	--	^foo	norepo	rules/build
-$ 0	-i	--json	-I	-a	-r	X	--sort	path	--	[[:alpha:]]+\\(	code/lib/deep/x.py
+$ 0	-i	--json	-I	-a	-r	X	--sort	path	--	\\x66oo	code/lib/deep/x.py
  {"type":"begin","data":{"path":{"text":"code/lib/deep/x.py"}}}\n
- {"type":"match","data":{"path":{"text":"code/lib/deep/x.py"},"lines":{"text":"def foo():\\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo("},"replacement":{"text":"X"},"start":4,"end":8}]}}\n
- {"type":"end","data":{"path":{"text":"code/lib/deep/x.py"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":,"human":"s"},"searches":1,"searches_with_match":1,"bytes_searched":28,"bytes_printed":280,"matched_lines":1,"matches":1}}}\n
- {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":280,"bytes_searched":28,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":1,"matches":1,"searches":1,"searches_with_match":1}},"type":"summary"}\n
-$ 1	-l	-C	1	-t	txt	-U	--sort	path	--	o\\n+b	odd	packed
+ {"type":"match","data":{"path":{"text":"code/lib/deep/x.py"},"lines":{"text":"def foo():\\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"replacement":{"text":"X"},"start":4,"end":7}]}}\n
+ {"type":"end","data":{"path":{"text":"code/lib/deep/x.py"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":,"human":"s"},"searches":1,"searches_with_match":1,"bytes_searched":28,"bytes_printed":279,"matched_lines":1,"matches":1}}}\n
+ {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":279,"bytes_searched":28,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":1,"matches":1,"searches":1,"searches_with_match":1}},"type":"summary"}\n
+$ 0	-l	-C	1	-t	txt	-U	--sort	path	--	\\n	odd	packed
+ odd/bad.txt\n
+ odd/bom8.txt\n
+ odd/latin.txt\n
+ odd/n\xff.txt\n
+ odd/u16be.txt\n
+ odd/u16le.txt\n
+ packed/plain.txt\n
 $ 1	-n	-b	-I	-t	rust	--sortr	path	--	x+	./
 $ 0	-o	--hidden	--max-filesize	1K	--sort	path	--	(f)(o*)	packed/fake.gz
  foo\n
 $ 1	-i	-x	-m	1	--context-separator	X	-g	[a-c].*	--sortr	path	--	bar	packed/a.txt.gz
-$ 1	-S	-v	-x	--files-without-match	--hidden	-A	4	-C	2	-t	txt	-g	!plain/a*	--sort	modified	--	foo(?:\\w|-)	packed/a.tgz
+$ 1	-S	-v	-x	--files-without-match	--hidden	-A	4	-C	2	-t	txt	-g	!plain/a*	--sort	modified	--	[[:alpha:]]+\\(	packed/a.tgz
 $ 0	--max-columns-preview	--trim	--color=always	-L	--sort	path	--	^$	norepo	code
  \x1b[0m\x1b[35mcode/README.md\x1b[0m:\n
 $ 0	-H	--no-ignore	-C	4	-r	X	-g	b*	--iglob	.*	--ignore-file	lists/ig	--sort	path	-e\\S+ \\S+	-enomatch	--	plain	packed
@@ -6396,17 +6375,16 @@ $ 0	--count-matches	--column	-uu	--max-depth	3	--ignore-file	lists/ig	--sortr	mo
  ./code/lib/util.h:13\n
  ./rules/build/o.txt:1\n
  rules/build/o.txt:1\n
-$ 1	-n	--no-ignore-exclude	-A	0	-r	$1	-T	js	--sortr	path	--	\\w{5} 	plain/nl.txt
+$ 1	-n	--no-ignore-exclude	-A	0	-r	$1	-T	js	--sortr	path	--	[a-z]{4,}	plain/nl.txt
 $ 0	-l	-o	--glob-case-insensitive	-C	3	-r	X	-M	20	--sort	path	--	x+	packed/a.tgz	code/lib/util.c	plain/nl.txt
  code/lib/util.c\n
 $ 0	-c	-o	--no-context-separator	--hidden	--no-ignore-files	--glob-case-insensitive	-m	3	-r	${n}!	-t	txt	-T	c	--sort	path	--	[0-9]+	plain/sp ace.txt
  1\n
-$ 0	-i	--vimgrep	-I	-r	X	--colors	match:fg:blue	-g	*.{rs,c}	--sort	modified	--	\\x66oo	./
- 1:11:#include <X.h>\n
- 2:5:int X(int x) {\n
- 2:9:    let X = 42;\n
- 3:16:    println!("{X}");\n
- 1:1:X\n
+$ 0	-i	--vimgrep	-I	-r	X	--colors	match:fg:blue	-g	*.{rs,c}	--sort	modified	--	(?:\\pL{4})+\\b	./
+ 1:5:#incX <foo.h>\n
+ 3:4:\treX x + 1;\n
+ 1:4:fn X() {\n
+ 3:8:    priX!("{foo}");\n
 $ 1	-H	--stats	-E	utf-8	-t	py	--max-depth	2	--sort	path	-enomatch	-e^foo	--	rules/build
  \n
  0 matches\n
@@ -6422,18 +6400,17 @@ $ 0	--column	--sort	path	--	$	packed/a.zst	plain/long.txt
  plain/long.txt:1:660:foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42\n
  plain/long.txt:2:10:short foo\n
  plain/long.txt:3:305:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy foo\n
-$ 0	-l	--files-without-match	-I	--sort	path	-e(?x) f o o	-e[a-z]{4,}	--	./
- ./code/UP.TXT\n
- ./lists/none\n
- ./plain/empty.txt\n
- ./plain/nl.txt\n
+$ 0	-l	--files-without-match	-I	--sort	modified	--	foo(?:\\w|-)	rules/sub
+ rules/sub/top.txt\n
+ rules/sub/c.md\n
+ rules/sub/gen/g.h\n
 $ 0<odd/latin.txt	-A	1	-g	.*	--sort	path	--	^	-
  foo \xe9 bar\n
  \xdf\n
 $ 1	-o	-I	--heading	--crlf	--hidden	--no-ignore	-A	1	--field-match-separator	|	--path-separator	|	-t	rust	--sort	modified	--	foo$	rules/build
-$ 0	-n	--count-matches	--column	--heading	-B	4	-t	c	--sort	path	--	\\w{5} 	plain/crlf.txt	odd/late.dat
- plain/crlf.txt:2\n
- odd/late.dat:4\n
+$ 0	-n	--count-matches	--column	--heading	-B	4	-t	c	--sort	path	--	[a-z]{4,}	plain/crlf.txt	odd/late.dat
+ plain/crlf.txt:3\n
+ odd/late.dat:8\n
 $ 1	-n	-r	[$0]	-T	rust	-g	*.{rs,c}	--type-add	odd:*.dat	--sort	path	--	foo|bar	plain/nl.txt
 $ 0	-n	--files-without-match	--max-columns-preview	--sort	modified	--	x+	odd
  odd/bom8.txt\n
@@ -6493,7 +6470,7 @@ $ 0	-0	--sortr	path	--	\\p{L}+	plain/crlf.txt
  $5 FOO foobar 1 42 xx\x0d\n
  x\x0d\n
  foobar foo\x0d\n
-$ 1	--no-unicode	-t	txt	--iglob	/plain	-U	--multiline-dotall	--sort	modified	--	o\\n+b	odd
+$ 1	--no-unicode	-t	txt	--iglob	/plain	-U	--multiline-dotall	--sort	modified	--	\\n	odd
 $ 1	-n	-F	-o	--color=always	--stats	--hidden	--no-ignore	-B	4	-C	2	-E	utf-8	--iglob	*.{rs,c}	-U	--sortr	modified	--files	--	odd
 $ 1	--binary	--no-ignore-vcs	-C	4	-m	0	-r	${n}!	--sort	path	--	o?	packed/bin.gz
 $ 0	-B	0	-C	3	--iglob	*.{rs,c}	--sortr	modified	--	foo|bar	./
@@ -6523,7 +6500,7 @@ $ 0	-n	-0	--binary	-z	--sort	path	--	\\S+ \\S+	code
 $ 0	-q	--column	--max-columns-preview	--null-data	-uu	--no-mmap	--sort	modified	--	foo	packed
 $ 1	-S	-w	--json	--null-data	--no-ignore	-r	$$	-t	rust	--sort	path	--	\\.	rules
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":0,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":0,"searches_with_match":0}},"type":"summary"}\n
-$ 0	--no-ignore-parent	--iglob	*.{rs,c}	-U	--multiline-dotall	--sort	path	-efoo[^x]*x	-eo?	--	plain/a.txt
+$ 0	--no-ignore-parent	--iglob	*.{rs,c}	-U	--multiline-dotall	--sort	path	-e(?s)foo.*bar	-eo?	--	plain/a.txt
  \xc3\x89 xx 1 xx\n
  \xc3\xa9\n
     \\n 1 foobar    \xc5\xbf \t\n
@@ -6571,7 +6548,9 @@ $ 0<plain/words.txt	--color=always	--no-ignore-parent	-C	2	--max-depth	1	-P	--so
 $ 0	-o	--crlf	-L	--no-ignore-exclude	-A	4	-g	.*	-g	!*.txt	--sortr	path	--	fo+	odd/latin.txt
  foo\x0d\n
  \xdf\n
-$ 1	-H	--color=always	--no-mmap	--type-add	odd:*.dat	-U	--sort	path	--	(?s)foo.*bar	packed/a.tgz
+$ 0	-H	--color=always	--no-mmap	--type-add	odd:*.dat	-U	--sort	modified	--	x\\s*\\n\\s*f	./
+ \x1b[0m\x1b[35m./plain/crlf.txt\x1b[0m:\x1b[0m\x1b[1m\x1b[31mx\x0d\x1b[0m\n
+ \x1b[0m\x1b[35m./plain/crlf.txt\x1b[0m:\x1b[0m\x1b[1m\x1b[31mf\x1b[0moobar foo\x0d\n
 $ 0	-n	-v	-x	-c	--column	-g	*.TXT	--iglob	plain/*.md	-P	--sort	modified	--files	--	code/lib/	plain
  plain/c.md\n
 $ 0	--trim	-a	--no-mmap	--hidden	-M	1	--context-separator	X	--sort	modified	--files	--	odd/u16be.txt
@@ -6593,14 +6572,8 @@ $ 0	-n	--ignore-file	lists/ig	--sort	path	--files	--	packed/fake.gz
 $ 1	--trim	-C	2	-t	rust	--sort	path	--	\\S+ \\S+	rules	packed
 $ 0	-n	-w	-l	--column	--field-match-separator	|	-t	c	-P	--sort	path	--	bar	plain/crlf.txt
  plain/crlf.txt\n
-$ 0	--column	-P	--sortr	modified	-e[^ ]+$	-e\\N{2}$	--	code/lib/
- code/lib/deep/x.py:1:5:def foo():\n
- code/lib/deep/x.py:2:12:    return "bar"\n
- code/lib/util.c:1:10:#include <foo.h>\n
- code/lib/util.c:2:15:int foo(int x) {\n
- code/lib/util.c:3:13:\treturn x + 1;\n
- code/lib/util.c:4:1:}\n
- code/lib/util.h:1:13:int foo(int x);\n
+$ 0	--column	--sort	path	--	foo(?:\\w|-)	plain/words.txt	odd/u16be.txt
+ plain/words.txt:1:5:foo foobar foo_bar foo-bar\n
 $ 1	-w	-l	--sortr	path	--	line [0-9]*4	rules/sub
 $ 1	--color=always	--crlf	-r	${n}!	-g	!*.txt	-P	--sort	path	--	foo(?=bar)	rules/build
 $ 0	-l	--files-without-match	--heading	--max-columns-preview	-0	-m	3	--sortr	modified	--	\\S+ \\S+	odd/bad.txt
@@ -6611,10 +6584,11 @@ $ 0	-I	-u	-m	2	-M	12	--sort	path	--files	--	packed/cut.gz	code/main.rs	code/Make
  code/main.rs\n
  code/Makefile\n
  code/a.test.js\n
-$ 1	-F	-l	--vimgrep	-z	-B	3	--sort	path	--	[[:alpha:]]+\\(	code/lib/
+$ 1	-F	-l	--vimgrep	-z	-B	3	--sort	path	--	\\x66oo	code/lib/
 $ 1	-w	-b	--trim	--hidden	-B	3	--sort	modified	--	\\.	./
-$ 1	-n	-i	-l	-o	--sort	path	--	[[:alpha:]]+\\(	links
-$ 1	-n	--files-without-match	--column	-L	-T	c	--sort	modified	-e(?i)\xc3\x89	-e^foo	--	odd/late.dat
+$ 1	-n	-i	-l	-o	--sort	path	--	\\x66oo	links
+$ 0	-n	--files-without-match	--column	-L	-T	c	--sort	modified	--	foo(?:\\w|-)	code/lib/util.h
+ code/lib/util.h\n
 $ 0	-v	-c	--column	-0	--sort	path	--	nomatch	plain	rules/sub
  plain/a.txt\x0012\n
  plain/b.txt\x006\n
@@ -6687,14 +6661,10 @@ $ 0	-n	-F	-c	-b	-H	-C	1	-U	--sort	path	--files	--	odd/bad.txt
  odd/bad.txt\n
 $ 0<code/README.md	-S	--heading	-t	rust	-P	--sort	path	--files	--	-
  <stdin>\n
-$ 1	-n	--hidden	-m	4	--type-add	odd:*.dat	--sortr	path	--	[a-z]{4,}	norepo
+$ 0	-n	--hidden	-m	4	--type-add	odd:*.dat	--sortr	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	norepo
+ norepo/b.txt:1:foo\n
+ norepo/a.log:1:foo\n
 $ 1	-c	--heading	--max-columns-preview	--no-ignore	--sort	modified	--	x+	plain/c.md
-$ 0	--no-ignore-dot	--no-ignore-exclude	--sort	modified	--	[[:alpha:]]+\\(	rules	.
- ./code/lib/util.h:int foo(int x);\n
- ./code/lib/util.c:int foo(int x) {\n
- ./code/main.rs:fn main() {\n
- ./code/a.test.js:foo();\n
- ./code/lib/deep/x.py:def foo():\n
 $ 1	-n	-w	-x	--null-data	--hidden	-t	rust	--max-depth	2	--sort	path	--	x+	rules/sub
 $ 0	-n	-w	--column	-H	--hidden	--no-require-git	--sort	modified	--files	--	odd	rules/build
  rules/build/o.txt\n
@@ -6733,8 +6703,8 @@ $ 0	-a	-r	$$	-g	**/deep	-P	--sort	modified	--	foo\\z	plain/b.txt	code/a.test.js	
  plain/many.txt:line 56 $\n
  odd/bad.txt:\xc3 $\n
  odd/bad.txt:$\n
-$ 1	-i	-x	-H	-m	3	-U	--multiline-dotall	--sort	modified	--	o\\n+b	packed/a.zst	odd/zeros.txt	packed/a.tgz
-$ 0	-n	-v	-o	--no-mmap	-L	-C	4	--field-context-separator	\\t	--sort	path	-efoo|bar	-efoo(?:\\w|-)	--	plain/empty.txt	plain/c.md
+$ 1	-i	-x	-H	-m	3	-U	--multiline-dotall	--sort	modified	--	\\n	packed/a.zst	odd/zeros.txt	packed/a.tgz
+$ 0	-n	-v	-o	--no-mmap	-L	-C	4	--field-context-separator	\\t	--sort	path	-efoo|bar	-e[[:alpha:]]+\\(	--	plain/empty.txt	plain/c.md
  plain/c.md\t1\tfoo\n
  plain/c.md:2:\n
  plain/c.md\t3\tbar\n
@@ -6758,10 +6728,10 @@ $ 1	-o	-I	--no-mmap	--hidden	--context-separator	\\t	-g	plain/*.md	--sort	modifi
 $ 0	-i	-C	4	--iglob	!sub	--sort	path	--	\\w+	odd/late.dat
  binary file matches (found "\\0" byte around offset 241)\n
 $ 1	-n	-x	--files-without-match	--heading	--trim	--crlf	-m	0	-r	${n}!	--sort	path	-e(f)(o*)	-e\\Afoo	--	odd/latin.txt
-$ 1<code/UP.TXT	-n	-o	--heading	--max-columns-preview	--crlf	--no-ignore-vcs	--no-require-git	--sort	modified	--	(?:\\pL{4})+\\b	-
+$ 1<code/UP.TXT	-n	-o	--heading	--max-columns-preview	--crlf	--no-ignore-vcs	--no-require-git	--sort	modified	--	\\w{5} 	-
 $ 1	-n	-w	-x	-l	--json	--sort	path	--	\xc3\xa9	odd/bad.txt
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":28,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":1,"searches_with_match":0}},"type":"summary"}\n
-$ 1	-n	-i	--column	--color=always	-z	-m	0	--path-separator	|	--sort	path	--	\\x66oo	./
+$ 1	-n	-i	--column	--color=always	-z	-m	0	--path-separator	|	--sort	path	--	(?:\\pL{4})+\\b	./
 $ 1	-c	-o	--heading	-P	--sort	path	--	foo(?=bar)	rules/sub
 $ 0	-n	-v	-b	--null-data	-r	<$2$1>	--sort	path	--files	--	packed/a.tgz
  packed/a.tgz\n
@@ -6776,12 +6746,12 @@ $ 1	-n	--stats	-a	--no-require-git	--sortr	path	--	(?i)\xc3\x89	rules/.hidden
   seconds spent searching\n
   seconds total\n
 $ 1	--files-without-match	--include-zero	--color=always	-M	12	--sort	path	--	bar	plain/long.txt	odd/nul.dat
-$ 1	-x	-H	--max-columns-preview	-g	!sub	--sort	path	-e[[:alpha:]]+\\(	-e^$	-eword_a	--	plain/empty.txt
+$ 1	-x	-H	--max-columns-preview	-g	!sub	--sort	path	-e\\x66oo	-e^$	-eword_a	--	plain/empty.txt
 $ 1	-n	-x	--trim	-B	3	-m	4	-g	rules/**	--sort	path	--	(?P<n>o+)b	plain/b.txt
 $ 1	-n	-i	-t	txt	-g	*.{rs,c}	--sortr	modified	--	foo$	code/main.rs
-$ 1	-q	-b	--vimgrep	--heading	--max-columns-preview	--hidden	-t	txt	-T	js	-U	--multiline-dotall	--sort	path	--	(?s)foo.*bar	plain/many.txt
+$ 1	-q	-b	--vimgrep	--heading	--max-columns-preview	--hidden	-t	txt	-T	js	-U	--multiline-dotall	--sort	path	--	o\\n+b	plain/many.txt
 $ 1	-v	-o	--column	--hidden	--type-add	odd:*.dat	--sort	modified	--	^	odd/u16be.txt	plain/sp ace.txt	code/Makefile
-$ 1	-m	0	-r	<$2$1>	-T	rust	--iglob	.*	--sortr	path	--	\\w{5} 	.	code/lib/
+$ 1	-m	0	-r	<$2$1>	-T	rust	--iglob	.*	--sortr	path	--	[a-z]{4,}	.	code/lib/
 $ 0	-b	--no-ignore-files	--field-match-separator	|	--sortr	path	--	(?P<n>o+)b	.
  ./plain/words.txt|0|foo foobar foo_bar foo-bar\n
  ./plain/crlf.txt|5|\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
@@ -6838,88 +6808,12 @@ $ 0	-L	-M	1	--sort	path	--	42	code/main.rs
 $ 1	-n	-i	--heading	--hidden	-m	0	-E	utf-8	--sort	path	--	^$	rules	links
 $ 1	--vimgrep	-I	--trim	-g	plain/*.md	-g	[a-c].*	-P	--sort	modified	--	(?=.*bar)(?=.*foo).*	code/README.md
 $ 1	-n	-F	-I	--trim	--hidden	--no-ignore-files	-A	4	--max-depth	3	--sort	path	--	^$	odd/u16le.txt
-$ 0	-n	-v	-o	--null-data	--binary	--no-ignore-dot	-g	*.txt	--sortr	modified	--	^foo	plain	rules/sub
- plain/b.txt:1:\n
- "q" \\n \t 1 1 "q"\n
- word_a foobar word_a foo bar bar $5\n
- \n
- a-b FOO 42 \t "q"\n
- bar \xc5\xbf $5 \xc5\xbf FOO foobar \xc3\xa9\x00plain/nl.txt:1:\n
- \x00plain/many.txt:1:line 0 foo\n
- line 1\n
- line 2\n
- line 3\n
- line 4\n
- line 5\n
- line 6\n
- line 7 foo\n
- line 8\n
- line 9\n
- line 10\n
- line 11\n
- line 12\n
- line 13\n
- line 14 foo\n
- line 15\n
- line 16\n
- line 17\n
- line 18\n
- line 19\n
- line 20\n
- line 21 foo\n
- line 22\n
- line 23\n
- line 24\n
- line 25\n
- line 26\n
- line 27\n
- line 28 foo\n
- line 29\n
- line 30\n
- line 31\n
- line 32\n
- line 33\n
- line 34\n
- line 35 foo\n
- line 36\n
- line 37\n
- line 38\n
- line 39\n
- line 40\n
- line 41\n
- line 42 foo\n
- line 43\n
- line 44\n
- line 45\n
- line 46\n
- line 47\n
- line 48\n
- line 49 foo\n
- line 50\n
- line 51\n
- line 52\n
- line 53\n
- line 54\n
- line 55\n
- line 56 foo\n
- line 57\n
- line 58\n
- line 59\n
- \x00plain/a.txt:1:\xc3\x89 xx 1 xx\n
- \xc3\xa9\n
-    \\n 1 foobar    \xc5\xbf \t\n
- \n
- foo $5 x xx\n
- x \xc3\x89 \xc3\x89 FOO Foo   \n
-    $5 xx 1\n
- Foo Foo xx\n
- \\n    Foo FOO xx \xc3\x89 Foo\n
- "q"\n
- Foo    FOO 42 (z) \xc5\xbf   \n
- \xc3\x9f\n
+$ 0	-n	-v	-o	--null-data	--binary	--no-ignore-dot	-g	*.txt	--sort	path	--	foo(?:\\w|-)	rules/.hidden
+ rules/.hidden/x.txt:1:foo\n
  \x00
-$ 1	--files-without-match	--column	--max-columns-preview	--hidden	--field-context-separator	\\t	--max-depth	1	--sort	path	-e[a-z]{4,}	-e[0-9]+	--	./
-$ 1	-n	-i	-S	--no-ignore	-U	--sortr	path	--	o\\n+b	packed/fake.gz
+$ 1	--files-without-match	--column	--max-columns-preview	--hidden	--field-context-separator	\\t	--max-depth	1	--sort	path	-efoobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	-e[0-9]+	--	./
+$ 0	-n	-i	-S	--no-ignore	-U	--sortr	path	--	\\n	packed/fake.gz
+ 1:foo\n
 $ 1	-n	--column	--no-ignore-parent	-t	rust	--ignore-file	lists/ig	--sortr	path	--	\\p{L}+	rules	rules/sub
 $ 1	-o	--column	--max-columns-preview	--trim	--color=always	--crlf	-E	utf-8	-g	*.TXT	--sort	path	--	word_a	plain	rules
 $ 0	-H	-I	-u	-z	--no-ignore	-t	c	-T	c	-g	rules/**	--sort	path	-enomatch	-e\\p{L}+	--	plain/words.txt
@@ -6938,8 +6832,8 @@ $ 0	-n	--files-without-match	--vimgrep	--no-ignore-files	--max-filesize	20	--sor
  ./plain/nl.txt\n
  ./plain/empty.txt\n
  ./lists/none\n
-$ 1	-n	-o	--crlf	-M	7	-t	c	--sort	modified	-e[[:alpha:]]+\\(	-e(foo|x) (bar|1)	--	code/UP.TXT
-$ 0	-n	-b	--trim	--null-data	--no-context-separator	-m	1	-t	all	-T	txt	--sortr	modified	-e\\x66oo	-e^	--	.	rules/build
+$ 1	-n	-o	--crlf	-M	7	-t	c	--sort	modified	-e\\x66oo	-e(foo|x) (bar|1)	--	code/UP.TXT
+$ 0	-n	-b	--trim	--null-data	--no-context-separator	-m	1	-t	all	-T	txt	--sortr	modified	-e(?:\\pL{4})+\\b	-e^	--	.	rules/build
  ./code/lib/deep/x.py:1:0:def foo():\n
      return "bar"\n
  \x00./norepo/a.log:1:0:foo\n
@@ -6994,7 +6888,7 @@ $ 0	-m	1	-M	20	-g	*.{rs,c}	--sortr	modified	--files	--	./
  ./rules/sub/gen/g.c\n
  ./code/main.rs\n
  ./code/lib/util.c\n
-$ 1	-x	--stop-on-nonmatch	--no-mmap	-r	${n}!	--max-depth	1	-U	--sort	path	--	foo[^x]*x	./
+$ 1	-x	--stop-on-nonmatch	--no-mmap	-r	${n}!	--max-depth	1	-U	--sort	path	--	(?s)foo.*bar	./
 $ 1	-b	--stop-on-nonmatch	-z	-A	2	-C	2	-m	2	-E	utf-16le	-t	txt	--sort	path	--	(?x) f o o	packed/bin.gz	odd/bad.txt	plain/empty.txt
 $ 0	-n	--column	--color=always	-r	${n}!	-U	--sort	modified	-f	lists/pats	--	rules/sub
  \x1b[0m\x1b[35mrules/sub/top.txt\x1b[0m:\x1b[0m\x1b[32m1\x1b[0m:\x1b[0m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31m!\x1b[0m\n
@@ -7002,7 +6896,7 @@ $ 0	-n	--column	--color=always	-r	${n}!	-U	--sort	modified	-f	lists/pats	--	rule
  \x1b[0m\x1b[35mrules/sub/gen/g.h\x1b[0m:\x1b[0m\x1b[32m1\x1b[0m:\x1b[0m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31m!\x1b[0m\n
 $ 0	-b	--trim	--color=always	--no-mmap	-B	1	--sort	path	--files	--	code/lib/deep/x.py
  \x1b[0m\x1b[35mcode/lib/deep/x.py\x1b[0m\n
-$ 0	-A	2	-t	rust	-g	.*	--max-filesize	1K	--sort	modified	-e(?:\\pL{4})+\\b	-e\\S+ \\S+	--	code/main.rs	odd/nul.dat	odd/u16be.txt	packed/cut.gz
+$ 0	-A	2	-t	rust	-g	.*	--max-filesize	1K	--sort	modified	-e\\w{5} 	-e\\S+ \\S+	--	code/main.rs	odd/nul.dat	odd/u16be.txt	packed/cut.gz
  odd/u16be.txt:x foo \xc3\xa9 "q"\n
  odd/u16be.txt:a-b \t \t \\n a-b word_a\n
  odd/u16be.txt-(z)\n
@@ -7015,10 +6909,10 @@ $ 0	-A	2	-t	rust	-g	.*	--max-filesize	1K	--sort	modified	-e(?:\\pL{4})+\\b	-e\\S
  --\n
  code/main.rs:fn main() {\n
  code/main.rs:    let foo = 42;\n
- code/main.rs:    println!("{foo}");\n
+ code/main.rs-    println!("{foo}");\n
  code/main.rs-}\n
  odd/nul.dat: binary file matches (found "\\0" byte around offset 9)\n
-$ 0	-n	-c	-0	--binary	-uu	-g	!**/lib/**	--sort	path	-e\\p{L}+	-e\\x66oo	--	packed	links
+$ 0	-n	-c	-0	--binary	-uu	-g	!**/lib/**	--sort	path	-e\\p{L}+	-e(?:\\pL{4})+\\b	--	packed	links
  packed/a.tgz\x001\n
  packed/a.txt.gz\x001\n
  packed/a.zst\x005\n
@@ -7053,9 +6947,7 @@ $ 1	-n	-w	-c	--color=always	--field-context-separator	\\t	-T	txt	--max-depth	1	-
 $ 0	--no-ignore-files	--sort	modified	--files	--	norepo
  norepo/b.txt\n
  norepo/a.log\n
-$ 0	--null-data	--max-filesize	20	--sort	modified	--	\\x66oo	code/lib/util.h
- int foo(int x);\n
- \x00
+$ 1	--null-data	--max-filesize	20	--sort	modified	--	(?:\\pL{4})+\\b	code/lib/util.h
 $ 0	--json	-r	$1	--sortr	path	--files	--	rules/build
  rules/build/o.txt\n
 $ 1	-n	--count-matches	-L	-T	js	-g	**/deep	--sort	modified	--	\\.	packed/plain.txt
@@ -7065,9 +6957,10 @@ $ 0	-c	-b	--crlf	-E	utf-16le	-t	txt	--sortr	path	--	o	./
  ./odd/u16le.txt:1\x0d\n
  ./odd/u16be.txt:5\x0d\n
 $ 1	-o	--vimgrep	-t	make	--sortr	path	--	word_a	packed/plain.txt	packed/fake.gz	plain/words.txt	odd/zeros.txt
-$ 1	-n	--trim	-m	3	-P	--sort	path	--	\xc3\xa9	code
+$ 0	-n	--trim	-m	3	--sort	modified	--	foo(?:\\w|-)	odd/zeros.txt
+ binary file matches (found "\\0" byte around offset 2)\n
 $ 1	--vimgrep	-I	--max-depth	2	--sort	path	-f	lists/none	--	code/lib/deep/x.py	odd/bad.txt	code/README.md	plain/c.md
-$ 1	-x	-l	--sort	path	--	\\w{5} 	code/UP.TXT
+$ 1	-x	-l	--sort	path	--	[a-z]{4,}	code/UP.TXT
 $ 0	-n	-w	-H	--heading	--field-context-separator	\\t	--sort	path	--	line [0-9]*4	./
  ./plain/many.txt\n
  5:line 4\n
@@ -7130,7 +7023,8 @@ $ 0	--no-mmap	-C	2	--sortr	path	--files	--	.
  ./code/UP.TXT\n
  ./code/README.md\n
  ./code/Makefile\n
-$ 1<code/README.md	-n	-l	--column	--heading	--binary	--no-unicode	--glob-case-insensitive	--context-separator		--sort	path	--	[[:alpha:]]+\\(	-
+$ 0<code/README.md	-n	-l	--column	--heading	--binary	--no-unicode	--glob-case-insensitive	--context-separator		--sort	path	--	\\x66oo	-
+ <stdin>\n
 $ 0	-l	--files-without-match	-t	py	--sort	path	--files	--	code/lib/	packed
  code/lib/deep/x.py\n
 $ 1	-i	-F	-l	-I	--sort	path	--	nomatch	code/README.md	odd/n\xff.txt
@@ -7189,7 +7083,7 @@ $ 0	-n	-i	--column	--passthru	-t	c	--sort	modified	--	42	plain/long.txt	code/mai
  plain/long.txt:1:9:foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42\n
  plain/long.txt-2-short foo\n
  plain/long.txt-3-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy foo\n
-$ 1	-n	-F	--count-matches	--color=always	-g	plain/*.md	--sort	modified	-e\\bfoo\\b	-efoo(?:\\w|-)	--	rules/sub	.
+$ 1	-n	-F	--count-matches	--color=always	-g	plain/*.md	--sort	modified	-e\\bfoo\\b	-e[[:alpha:]]+\\(	--	rules/sub	.
 $ 0	-n	-w	-0	--binary	--no-ignore-parent	-g	!sub	--ignore-file	lists/ig	--sort	path	--files	--	./
  ./code/Makefile\x00./code/README.md\x00./code/UP.TXT\x00./code/a.test.js\x00./code/lib/deep/x.py\x00./code/lib/util.c\x00./code/lib/util.h\x00./lists/blank\x00./lists/ig\x00./lists/none\x00./lists/pats\x00./norepo/a.log\x00./norepo/b.txt\x00./odd/bad.txt\x00./odd/bom8.txt\x00./odd/late.dat\x00./odd/latin.txt\x00./odd/nul.dat\x00./odd/n\xff.txt\x00./odd/u16be.txt\x00./odd/u16le.txt\x00./odd/zeros.txt\x00./packed/a.tgz\x00./packed/a.txt.gz\x00./packed/a.zst\x00./packed/bin.gz\x00./packed/cut.gz\x00./packed/fake.gz\x00./packed/plain.txt\x00./packed/two.gz\x00./rules/a.log\x00./rules/keep.log\x00
 $ 0	-c	--trim	--no-ignore-vcs	--sort	path	--files	--	code/UP.TXT
@@ -7202,7 +7096,7 @@ $ 0	--heading	--color=always	-r	X	-T	js	--sort	path	--files	--	code/a.test.js
  \x1b[0m\x1b[35mcode/a.test.js\x1b[0m\n
 $ 0	-n	-w	-I	-B	0	--max-depth	1	--sort	modified	--files	--	rules/build
  rules/build/o.txt\n
-$ 1<packed/two.gz	--vimgrep	-I	-g	!sub	--sort	path	--	\\x66oo	-
+$ 1<packed/two.gz	--vimgrep	-I	-g	!sub	--sort	path	--	(?:\\pL{4})+\\b	-
 $ 1	-F	-l	--vimgrep	--no-ignore-vcs	-A	1	--sort	path	--	^	odd/u16be.txt	packed/cut.gz	odd/zeros.txt	packed/bin.gz
 $ 2	-w	--count-matches	-o	--trim	--no-unicode	-z	-M	7	--sort	path	-f	lists/blank	--	.
  ./code/Makefile:4\n
@@ -7298,8 +7192,12 @@ $ 1	-n	--heading	-a	-z	-C	0	-g	.*	-g	!.git	--sort	path	--	x+	rules/build	code/li
 $ 0	-F	--column	-H	-L	-A	4	-B	1	--sort	path	--files	--	packed/bin.gz
  packed/bin.gz\n
 $ 1	-n	-v	-c	-l	-z	--no-ignore-exclude	-g	/plain	--sort	path	--	(?x) f o o	rules/sub
-$ 1	--color=always	--hidden	-B	2	-t	rust	-T	js	-U	--sort	modified	--	foo\\n	rules/.hidden	norepo
-$ 1<plain/nl.txt	-z	--hidden	-C	1	-U	--multiline-dotall	--sortr	path	--	x\\s*\\n\\s*f	-
+$ 1	--color=always	--hidden	-B	2	-t	rust	-T	js	-U	--sort	modified	--	x\\s*\\n\\s*f	rules/.hidden	norepo
+$ 0	-z	--hidden	-C	1	-U	--multiline-dotall	--sortr	path	--	x\\s*\\n\\s*f	plain
+ plain/crlf.txt-$5 FOO foobar 1 42 xx\x0d\n
+ plain/crlf.txt:x\x0d\n
+ plain/crlf.txt:foobar foo\x0d\n
+ plain/crlf.txt-\x0d\n
 $ 0	-S	-o	-H	--color=always	-m	0	-g	!**/lib/**	-U	--multiline-dotall	--sort	path	--files	--	packed/bin.gz	odd/bom8.txt	packed/a.tgz	packed/two.gz
  \x1b[0m\x1b[35mpacked/bin.gz\x1b[0m\n
  \x1b[0m\x1b[35modd/bom8.txt\x1b[0m\n
@@ -7309,7 +7207,7 @@ $ 0	-n	-o	--no-mmap	--sort	path	--	\\w+	packed
  packed/fake.gz:1:foo\n
  packed/plain.txt:1:foo\n
 $ 1	-F	--column	--heading	--max-columns-preview	--color=always	--no-mmap	--no-ignore	--sort	path	--	\\p{L}+	odd/zeros.txt
-$ 1	-x	--json	--trim	-U	--multiline-dotall	--sort	modified	-e(?i)\xc3\x89	-e\\w{5} 	--	links
+$ 1	-x	--json	--trim	-U	--multiline-dotall	--sort	modified	-e(?i)\xc3\x89	-e[a-z]{4,}	--	links
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":0,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":0,"searches_with_match":0}},"type":"summary"}\n
 $ 1	--files-without-match	--heading	-u	--no-require-git	-U	--sort	path	-e[0-9]+	-e[^ ]+$	--	code/lib/deep/x.py	odd/latin.txt	odd/u16be.txt
 $ 0	--heading	--no-ignore	--no-require-git	--sort	path	--	a{2}|b{1,3}	plain	code/lib/
@@ -7353,7 +7251,7 @@ $ 0	-n	--null-data	--sort	path	--	\\Afoo	plain/long.txt
  \x00
 $ 1	-w	-F	-B	0	-C	1	-m	3	--sortr	path	--	o?	plain/sp ace.txt	packed/cut.gz
 $ 1	-n	-I	--trim	--stats	-C	2	-m	0	-g	.*	-P	--sort	path	--	(f)(o*)	./
-$ 1	-0	-A	1	-C	3	-m	4	-U	--sort	path	--	o\\n+b	links
+$ 1	-0	-A	1	-C	3	-m	4	-U	--sort	path	--	\\n	links
 $ 0	-n	-S	-0	--no-ignore-files	-U	--sort	path	--files	--	rules/.hidden	code
  rules/.hidden/x.txt\x00code/Makefile\x00code/README.md\x00code/UP.TXT\x00code/a.test.js\x00code/lib/deep/x.py\x00code/lib/util.c\x00code/lib/util.h\x00code/main.rs\x00
 $ 1	-n	--files-without-match	--heading	--binary	-C	4	-T	rust	--max-filesize	5	-U	--sort	modified	--	(?x) f o o	code/lib/
@@ -7414,9 +7312,9 @@ $ 0	-n	-I	-t	txt	-g	rules/**	--sort	path	--files	--	./
  ./rules/sub/q1.txt\n
  ./rules/sub/top.txt\n
  ./rules/top.txt\n
-$ 1	-n	-o	-H	--binary	--no-ignore-vcs	--field-context-separator	\\t	-t	txt	-g	code/	-U	--multiline-dotall	--sort	modified	--	foo[^x]*x	.	packed
-$ 1	-n	--null-data	--no-require-git	-r	X	--sort	path	--	foo(?:\\w|-)	code/UP.TXT	plain/nl.txt
-$ 1	-n	-w	-q	--binary	-uuu	-L	--hidden	--context-separator	X	-g	!plain/a*	--max-filesize	1K	--sort	path	--	[[:alpha:]]+\\(	norepo
+$ 1	-n	-o	-H	--binary	--no-ignore-vcs	--field-context-separator	\\t	-t	txt	-g	code/	-U	--multiline-dotall	--sort	modified	--	(?s)foo.*bar	.	packed
+$ 1	-n	--null-data	--no-require-git	-r	X	--sort	path	--	[[:alpha:]]+\\(	code/UP.TXT	plain/nl.txt
+$ 0	-n	-w	-q	--binary	-uuu	-L	--hidden	--context-separator	X	-g	!plain/a*	--max-filesize	1K	--sort	path	--	\\x66oo	norepo
 $ 0	-n	-l	--sort	modified	--	(?P<n>o+)b	odd/late.dat
  odd/late.dat\n
 $ 0	-n	--stats	--no-ignore-files	-U	--multiline-dotall	--sort	path	-e\\p{L}+	-e(f)(o*)	--	links	code/lib/
@@ -7437,7 +7335,9 @@ $ 0	-n	--stats	--no-ignore-files	-U	--multiline-dotall	--sort	path	-e\\p{L}+	-e(
   seconds total\n
 $ 0	-n	--column	-B	2	-g	!sub	--sort	modified	--	foo.*bar	odd	rules
  odd/bom8.txt:1:1:foo bar\n
-$ 1<odd/latin.txt	--column	--no-mmap	-L	-A	3	-t	md	--max-depth	1	--sort	modified	--	[a-z]{4,}	-
+$ 0<odd/latin.txt	--column	--no-mmap	-L	-A	3	-t	md	--max-depth	1	--sort	modified	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	-
+ 1:1:foo \xe9 bar\n
+ 2-\xdf\n
 $ 0	--column	--passthru	--sort	path	--	^	code/Makefile
  1:1:all: foo\n
  2:1:\tcc foo.c\n
@@ -7449,8 +7349,13 @@ $ 0	-n	-i	--column	--no-unicode	-C	4	-M	7	--field-match-separator	|	-g	*.TXT	-P	
 $ 1	-i	--count-matches	--no-context-separator	--no-ignore	-t	py	--sort	modified	--	nomatch	odd	rules/sub
 $ 0	-c	-o	--column	--vimgrep	--heading	--sort	modified	--files	--	packed/a.tgz
  packed/a.tgz\n
-$ 1	-F	--heading	-a	--binary	--no-context-separator	--colors	path:fg:255,0,1	-T	rust	-g	!**/lib/**	--sort	path	--	(?:\\pL{4})+\\b	packed/bin.gz
-$ 1	-x	--heading	-A	1	--sortr	path	--	[[:alpha:]]+\\(	packed
+$ 1	-F	--heading	-a	--binary	--no-context-separator	--colors	path:fg:255,0,1	-T	rust	-g	!**/lib/**	--sort	path	--	\\w{5} 	packed/bin.gz
+$ 0	-x	--heading	-A	1	--sortr	path	--	\\x66oo	packed
+ packed/plain.txt\n
+ foo\n
+ \n
+ packed/fake.gz\n
+ foo\n
 $ 0	-n	-S	--heading	-M	20	--max-filesize	20	--sort	path	--	^	packed	links
  packed/fake.gz\n
  1:foo\n
@@ -7473,7 +7378,7 @@ $ 0	-b	-I	--color=always	--no-mmap	-A	0	-g	[a-c].*	--sort	modified	--	foo|bar	pl
  \x1b[0m470\x1b[0m:line 56 \x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
  \x1b[0m0\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
 $ 1	-n	-C	2	--sort	modified	--	(foo|x) (bar|1)	code/UP.TXT
-$ 1	-i	-w	-x	--trim	-B	0	--field-context-separator	\\t	--iglob	!sub	--max-depth	3	--sort	path	--	\\w{5} 	code/main.rs
+$ 1	-i	-w	-x	--trim	-B	0	--field-context-separator	\\t	--iglob	!sub	--max-depth	3	--sort	path	--	[a-z]{4,}	code/main.rs
 $ 0	-I	--no-mmap	-r	X	-g	!**/lib/**	--sort	modified	--files	--	plain/crlf.txt	code/README.md	plain/a.txt	odd/nul.dat
  plain/a.txt\n
  odd/nul.dat\n
@@ -7554,22 +7459,18 @@ $ 0	--column	-b	-I	--color=always	-a	--stop-on-nonmatch	-g	!*.txt	--ignore-file	
  \x1b[0m\x1b[32m2\x1b[0m:\x1b[0m5\x1b[0m:\x1b[0m11\x1b[0m:    \x1b[0m\x1b[1m\x1b[31mreturn\x1b[0m "\x1b[0m\x1b[1m\x1b[31mbar\x1b[0m"\n
 $ 1	-A	3	--iglob	*.{rs,c}	-U	--sort	path	--	foo$	code/lib/util.c
 $ 1	-F	-r	${n}!	--sort	path	--	\\.	plain/empty.txt
-$ 0	-l	--stats	-m	2	-g	!.git	-U	--sort	modified	--	x\\s*\\n\\s*f	./
- ./plain/crlf.txt\n
- \n
- 1 matches\n
- 2 matched lines\n
- 1 files contained matches\n
- 46 files searched\n
- 0 bytes printed\n
- 2469 bytes searched\n
-  seconds spent searching\n
-  seconds total\n
 $ 0	-uu	-T	c	-P	--sort	path	--	o++\\b	plain/b.txt
  word_a foobar word_a foo bar bar $5\n
 $ 1	-F	--column	--colors	match:fg:blue	--sort	path	--	(?P<n>o+)b	plain/words.txt
 $ 0	-b	--vimgrep	--color=always	-B	1	-T	js	-U	--sort	modified	--	^	code/README.md	plain/long.txt	odd/u16be.txt
 $ 1	-n	-i	-c	-b	--heading	--color=always	--no-context-separator	--sort	path	--	42	norepo	code/lib/
+$ 0	-n	--heading	-m	4	-r	[$0]	-U	--sort	path	--	foo[^x]*x	code	packed
+ code/lib/util.c\n
+ 1:#include <[foo.h>\n
+ 2:int foo(int x]) {\n
+ \n
+ code/lib/util.h\n
+ 1:int [foo(int x]);\n
 $ 1	-H	--color=always	-z	-t	c	-P	--sort	path	--	^	packed
 $ 1	--json	--color=always	-g	code/	--sortr	modified	--	\\Afoo	links
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":0,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":0,"searches_with_match":0}},"type":"summary"}\n
@@ -7581,10 +7482,10 @@ $ 0	--crlf	-r	<$2$1>	-t	rust	-P	--sort	path	--files	--	./
 $ 0	-c	--field-match-separator	|	-g	!**/lib/**	--sortr	modified	--files	--	code/UP.TXT
  code/UP.TXT\n
 $ 1	-n	--column	--hidden	-A	0	--sortr	modified	--	nomatch	./
-$ 0	--passthru	--crlf	-L	--hidden	--glob-case-insensitive	--max-filesize	20	-U	--multiline-dotall	--sort	modified	--	foo\\n	code/lib/util.h	odd/n\xff.txt	code/a.test.js
+$ 1	--passthru	--crlf	-L	--hidden	--glob-case-insensitive	--max-filesize	20	-U	--multiline-dotall	--sort	modified	--	x\\s*\\n\\s*f	code/lib/util.h	odd/n\xff.txt	code/a.test.js
  code/lib/util.h-int foo(int x);\n
  code/a.test.js-foo();\n
- odd/n\xff.txt:foo\n
+ odd/n\xff.txt-foo\n
 $ 0	-n	-c	--json	-b	--heading	--hidden	--no-require-git	-M	20	-t	c	-P	--sort	path	--	(?x) f o o	rules/sub
  {"type":"begin","data":{"path":{"text":"rules/sub/gen/g.h"}}}\n
  {"type":"match","data":{"path":{"text":"rules/sub/gen/g.h"},"lines":{"text":"foo\\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}\n
@@ -7593,7 +7494,7 @@ $ 0	-n	-c	--json	-b	--heading	--hidden	--no-require-git	-M	20	-t	c	-P	--sort	pat
 $ 1	--column	--heading	-B	2	-P	--sort	path	--	(?P<n>o+)b	odd/u16le.txt
 $ 0	-n	-w	-b	--binary	--no-ignore	--colors	match:fg:blue	--sort	path	--	foo\\z	rules/build
  rules/build/o.txt:1:0:foo\n
-$ 1	-x	--iglob	!sub	--sortr	path	--	foo(?:\\w|-)	code/lib/deep/x.py	code/Makefile	packed/a.txt.gz
+$ 1	-x	--iglob	!sub	--sortr	path	--	[[:alpha:]]+\\(	code/lib/deep/x.py	code/Makefile	packed/a.txt.gz
 $ 0	--count-matches	-l	--color=always	-t	c	--sort	modified	--	\\w+	./
  \x1b[0m\x1b[35m./code/lib/util.h\x1b[0m\n
  \x1b[0m\x1b[35m./code/lib/util.c\x1b[0m\n
@@ -7605,9 +7506,19 @@ $ 0	-v	-o	--trim	--hidden	--sort	path	--files	--	code/a.test.js	plain/b.txt	pack
 $ 0	-n	-S	-w	--heading	--trim	--color=always	-C	4	--iglob	*.TXT	--max-depth	2	--sort	path	--	^foo	code
  \x1b[0m\x1b[35mcode/UP.TXT\x1b[0m\n
  \x1b[0m\x1b[32m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mFOO\x1b[0m\n
-$ 1	-A	4	-g	.*	--sort	path	--	[[:alpha:]]+\\(	packed/a.tgz	code/Makefile	packed/cut.gz	odd/bom8.txt
-$ 0	-b	-I	--hidden	-t	c	-U	--sortr	path	--	^	packed/bin.gz
- binary file matches (found "\\0" byte around offset 3)\n
+$ 0	-A	4	-g	.*	--sort	path	--	\\x66oo	packed/a.tgz	code/Makefile	packed/cut.gz	odd/bom8.txt
+ code/Makefile:all: foo\n
+ code/Makefile:\tcc foo.c\n
+ --\n
+ odd/bom8.txt:foo bar\n
+ odd/bom8.txt:foo\n
+$ 0	-b	-I	--hidden	-t	c	-U	--sort	path	-ex\\s*\\n\\s*f	-e$	-e\\w{5} 	--	./
+ 0:#include <foo.h>\n
+ 17:int foo(int x) {\n
+ 34:\treturn x + 1;\n
+ 49:}\n
+ 0:int foo(int x);\n
+ 0:foo\n
 $ 0<packed/bin.gz	-v	--vimgrep	--color=always	-a	-M	20	-g	/plain	--iglob	b*	--sort	modified	--	foo|bar	-
  \x1b[0m\x1b[35m<stdin>\x1b[0m:\x1b[0m\x1b[32m1\x1b[0m:[Omitted long matching line]\n
 $ 1	-F	--column	-H	-a	--no-ignore-exclude	-m	3	-t	rust	--sortr	modified	--	foo	links	code/lib/
@@ -7632,15 +7543,16 @@ $ 0	-T	js	--sortr	path	--	.*	packed/a.txt.gz
 $ 0	-n	-i	--vimgrep	-0	-C	4	-M	7	--colors	path:fg:255,0,1	-t	rust	--sortr	path	-e\\s	-ea{2}|b{1,3}	--	odd/nul.dat	odd/late.dat	packed/a.zst
  odd/nul.dat: binary file matches (found "\\0" byte around offset 9)\n
  odd/late.dat: binary file matches (found "\\0" byte around offset 241)\n
-$ 0	-n	-v	-w	-F	--column	-M	12	--sort	path	-e\\.	-e\\w{5} 	--	packed/a.txt.gz
+$ 0	-n	-v	-w	-F	--column	-M	12	--sort	path	-e\\.	-e[a-z]{4,}	--	packed/a.txt.gz
  binary file matches (found "\\0" byte around offset 3)\n
 $ 0	-T	txt	-g	!sub	--sortr	path	--files	--	odd
  odd/nul.dat\n
  odd/late.dat\n
 $ 1<code/lib/deep/x.py	-m	4	--colors	path:fg:255,0,1	-E	none	--sort	modified	--	^$	-
-$ 0	-n	--no-mmap	-B	1	-M	7	--sort	path	--	\\x66oo	code/lib/util.c
+$ 0	-n	--no-mmap	-B	1	-M	7	--sort	path	--	(?:\\pL{4})+\\b	code/lib/util.c
  1:[Omitted long matching line]\n
- 2:[Omitted long matching line]\n
+ 2-[Omitted long context line]\n
+ 3:[Omitted long matching line]\n
 $ 1	-S	--color=always	--hidden	-t	c	--sort	modified	--	foo\\z	packed/a.tgz
 $ 0	-n	--vimgrep	--no-unicode	-t	rust	--sort	path	--files	--	.	norepo
  ./code/main.rs\n
@@ -7755,7 +7667,7 @@ $ 0	--trim	--stats	--null-data	-r	[$0]	--iglob	plain/*.md	--sort	path	--	fo+	pla
  506 bytes searched\n
   seconds spent searching\n
   seconds total\n
-$ 0	-C	1	-g	!plain/a*	-g	[a-c].*	--sortr	path	--	\\w{5} 	code/lib/util.c
+$ 0	-C	1	-g	!plain/a*	-g	[a-c].*	--sortr	path	--	[a-z]{4,}	code/lib/util.c
  #include <foo.h>\n
  int foo(int x) {\n
  \treturn x + 1;\n
@@ -7829,7 +7741,7 @@ $ 0	--column	--no-ignore	--sort	modified	--	o	packed
  packed/plain.txt:1:2:foo\n
  packed/fake.gz:1:2:foo\n
 $ 1	--color=always	--iglob	rules/**	--sort	modified	-f	lists/none	--	links
-$ 1	-i	--json	-I	-uuu	-t	md	-P	--sort	modified	-e[a-z]{4,}	-e(?:(f)|b)\\w*(?!\\1)	--	rules/.hidden
+$ 1	-i	--json	-I	-uuu	-t	md	-P	--sort	modified	-efoobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	-e(?:(f)|b)\\w*(?!\\1)	--	rules/.hidden
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":0,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":0,"searches_with_match":0}},"type":"summary"}\n
 $ 1	-I	-g	*.txt	--max-filesize	20	--sort	path	--files	--	links	code/lib/
 $ 0	--count-matches	--color=always	--no-ignore-parent	-M	7	--sort	path	--	\\Afoo	./
@@ -7856,17 +7768,29 @@ $ 0	--count-matches	--color=always	--no-ignore-parent	-M	7	--sort	path	--	\\Afoo
  \x1b[0m\x1b[35m./rules/sub/gen/g.h\x1b[0m:1\n
  \x1b[0m\x1b[35m./rules/sub/top.txt\x1b[0m:1\n
 $ 1	-x	--sortr	path	--	\\s	plain/c.md	packed/fake.gz
+$ 0	-n	--vimgrep	--sort	path	--	\\w{5} 	plain	packed
+ plain/a.txt:3:10:   \\n 1 foobar    \xc5\xbf \t\n
+ plain/b.txt:3:2:word_a foobar word_a foo bar bar $5\n
+ plain/b.txt:3:9:word_a foobar word_a foo bar bar $5\n
+ plain/b.txt:3:16:word_a foobar word_a foo bar bar $5\n
+ plain/b.txt:6:19:bar \xc5\xbf $5 \xc5\xbf FOO foobar \xc3\xa9\n
+ plain/crlf.txt:6:9:$5 FOO foobar 1 42 xx\x0d\n
+ plain/crlf.txt:8:2:foobar foo\x0d\n
+ plain/long.txt:2:1:short foo\n
+ plain/long.txt:3:296:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy foo\n
+ plain/words.txt:1:6:foo foobar foo_bar foo-bar\n
+ plain/words.txt:1:14:foo foobar foo_bar foo-bar\n
+ plain/words.txt:2:2:barfoo foo.\n
 $ 0	--hidden	-m	3	-M	30	-U	--sort	path	--	[^ ]+$	odd/bad.txt
  foo \xff\xfe bar\n
  \xc3 foo\n
   x\xe2\x82 1\n
  foo\n
-$ 0	-n	--heading	-0	-L	--hidden	-C	1	-T	rust	--ignore-file	lists/ig	-U	--sortr	path	-e[[:alpha:]]+\\(	-e[a-z]{4,}	--	code/lib/util.c
+$ 0	-n	--heading	-0	-L	--hidden	-C	1	-T	rust	--ignore-file	lists/ig	-U	--sortr	path	-e\\x66oo	-efoobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	--	code/lib/util.c
  1:#include <foo.h>\n
  2:int foo(int x) {\n
- 3:\treturn x + 1;\n
- 4-}\n
-$ 1	--json	-o	-I	-B	4	-M	12	--sort	modified	-efoo(?:\\w|-)	-e(foo|x) (bar|1)	--	odd/latin.txt
+ 3-\treturn x + 1;\n
+$ 1	--json	-o	-I	-B	4	-M	12	--sort	modified	-e[[:alpha:]]+\\(	-e(foo|x) (bar|1)	--	odd/latin.txt
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":12,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":1,"searches_with_match":0}},"type":"summary"}\n
 $ 1	-v	-uuu	-P	--sort	modified	-e^	-e\\S+ \\S+	--	code
 $ 0	-n	-F	--files-without-match	--no-require-git	-B	0	--sortr	modified	--files	--	packed/plain.txt	plain/c.md	code/lib/util.c	packed/bin.gz
@@ -7896,11 +7820,9 @@ $ 1	-l	--stats	-g	[a-c].*	--max-depth	1	--sort	modified	--	(?P<n>o+)b	./
  0 bytes searched\n
   seconds spent searching\n
   seconds total\n
-$ 0	-v	-o	--column	--glob-case-insensitive	--sortr	path	--	[a-z]{4,}	packed/a.txt.gz	odd/late.dat	odd/bom8.txt
+$ 0	-v	-o	--column	--glob-case-insensitive	--sortr	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	packed/a.txt.gz	odd/late.dat	odd/bom8.txt
  packed/a.txt.gz: binary file matches (found "\\0" byte around offset 3)\n
  odd/late.dat: binary file matches (found "\\0" byte around offset 241)\n
- odd/bom8.txt:1:foo bar\n
- odd/bom8.txt:2:foo\n
 $ 0	-g	!*.txt	--sort	path	-efoo$	-eline [0-9]*4	--	./
  ./code/Makefile:all: foo\n
  ./code/README.md:# foo\n
@@ -8000,7 +7922,7 @@ $ 0	-n	--files-without-match	-H	--trim	--color=always	-L	-E	utf-16le	-g	!plain/a
  \x1b[0m\x1b[35mpacked/cut.gz\x1b[0m\n
  \x1b[0m\x1b[35modd/nul.dat\x1b[0m\n
  \x1b[0m\x1b[35mplain/empty.txt\x1b[0m\n
-$ 1	-b	--heading	--trim	--no-require-git	--colors	path:fg:255,0,1	-t	txt	-g	!.git	--max-depth	1	--sort	path	--	\\w{5} 	./
+$ 1	-b	--heading	--trim	--no-require-git	--colors	path:fg:255,0,1	-t	txt	-g	!.git	--max-depth	1	--sort	path	--	[a-z]{4,}	./
 $ 0	-n	-o	--heading	-L	-M	1	-g	rules/**	--iglob	code/	--sort	modified	--	(?P<n>o+)b	odd/nul.dat	plain/a.txt	packed/bin.gz
  plain/a.txt\n
  3:[Omitted long matching line]\n
@@ -8018,7 +7940,12 @@ $ 0	-H	-I	--stats	-z	--sortr	modified	--	word_a	code	odd
  495 bytes searched\n
   seconds spent searching\n
   seconds total\n
-$ 1	-x	-H	--max-depth	2	-U	--multiline-dotall	--sort	path	--	x\\s*\\n\\s*f	./
+$ 0	-x	-H	--max-depth	2	-U	--multiline-dotall	--sort	path	--	\\s+	./
+ ./lists/blank:\n
+ ./plain/crlf.txt:\x0d\n
+ ./plain/crlf.txt:\x0d\n
+ ./plain/crlf.txt:\x0d\n
+ ./plain/nl.txt:\n
 $ 1	-o	-m	0	-t	make	-g	rules/**	-P	--sort	path	-f	lists/blank	--	plain/nl.txt
 $ 0	--json	-H	--color=always	--no-unicode	-t	py	--max-depth	3	-U	--sort	modified	--	bar	odd/zeros.txt
  {"type":"begin","data":{"path":{"text":"odd/zeros.txt"}}}\n
@@ -8096,8 +8023,8 @@ $ 0	--max-columns-preview	-C	4	-m	3	-t	md	-t	c	-P	--sort	path	--files	--	odd/bad
  odd/zeros.txt\n
  packed/a.txt.gz\n
  code/a.test.js\n
-$ 1	-F	--vimgrep	-0	-u	--hidden	-m	2	--sort	path	--	(?:\\pL{4})+\\b	packed/bin.gz
-$ 1	-T	c	-g	.*	-U	--sort	path	--	foo[^x]*x	./
+$ 1	-F	--vimgrep	-0	-u	--hidden	-m	2	--sort	path	--	\\w{5} 	packed/bin.gz
+$ 1	-T	c	-g	.*	-U	--sort	path	--	(?s)foo.*bar	./
 $ 0	-n	-v	--color=always	-z	--no-ignore	-r	$1	--sort	modified	--files	--	packed/plain.txt
  \x1b[0m\x1b[35mpacked/plain.txt\x1b[0m\n
 $ 1	-n	-l	-I	--heading	-0	-z	-C	1	--colors	highlight:bg:yellow	-g	**/deep	--sort	modified	--	foo$	./
@@ -8130,7 +8057,7 @@ $ 0	-a	-m	2	--sortr	modified	--	foo$	./
  ./rules/sub/top.txt:foo\n
  ./packed/a.zst:(\xb5/\xfd\x04h\xbd\x00\x00\x80foo\n
 $ 1	-n	--color=always	--no-ignore-parent	-r	${n}!	--colors	highlight:bg:yellow	--sort	path	--	\xc3\xa9	rules/build	norepo
-$ 1	-n	--sort	path	--	foo(?:\\w|-)	odd
+$ 1	-n	--sort	path	--	[[:alpha:]]+\\(	odd
 $ 0	-n	--stats	-a	--binary	-B	3	--sort	path	--	\\w+	plain/empty.txt	odd/u16be.txt	code/UP.TXT	packed/cut.gz
  odd/u16be.txt:1:x foo \xc3\xa9 "q"\n
  odd/u16be.txt:2:a-b \t \t \\n a-b word_a\n
@@ -8155,7 +8082,7 @@ $ 0	-n	--stats	-a	--binary	-B	3	--sort	path	--	\\w+	plain/empty.txt	odd/u16be.tx
   seconds total\n
 $ 1	-x	-c	-0	-uuu	-P	--sort	path	-efoo(?!bar)	-eline [0-9]*4	--	odd/latin.txt
 $ 1	-b	--trim	-uuu	--no-ignore-vcs	--sort	path	--	nomatch	links
-$ 0	-n	--count-matches	--column	-uuu	-r	[$0]	-g	*.{rs,c}	--sort	path	--	[[:alpha:]]+\\(	code/lib/util.h
+$ 0	-n	--count-matches	--column	-uuu	-r	[$0]	-g	*.{rs,c}	--sort	path	--	\\x66oo	code/lib/util.h
  1\n
 $ 0	-n	-c	-b	-M	1	--iglob	!sub	--sort	path	--	[^ ]+$	packed/a.txt.gz
  1\n
@@ -8178,71 +8105,61 @@ $ 0	-n	--include-zero	-b	-r	$1	--field-match-separator	|	-E	latin1	--sortr	path	
  odd/late.dat\n
  odd/bom8.txt\n
  odd/bad.txt\n
-$ 1	-n	-x	-o	-0	-C	2	--sortr	path	--	\\w{5} 	odd/u16be.txt
-$ 0	-x	-0	-A	1	-U	--sort	path	--	\\x66oo	./
- ./lists/blank\x00foo\n
- ./lists/blank\x00\n
- --\n
- ./lists/pats\x00foo\n
- ./lists/pats\x004.\n
- --\n
- ./norepo/a.log\x00foo\n
- --\n
- ./norepo/b.txt\x00foo\n
- --\n
- ./odd/bad.txt\x00foo\n
- --\n
- ./odd/bom8.txt\x00foo\n
- --\n
- ./odd/n\xff.txt\x00foo\n
- --\n
- ./packed/fake.gz\x00foo\n
- --\n
- ./packed/plain.txt\x00foo\n
- --\n
- ./plain/c.md\x00foo\n
- ./plain/c.md\x00\n
- --\n
- ./plain/c.md\x00foo\n
- ./plain/c.md\x00\n
- --\n
- ./plain/c.md\x00foo\n
- ./plain/c.md\x00\n
- --\n
- ./rules/a.log\x00foo\n
- --\n
- ./rules/keep.log\x00foo\n
- --\n
- ./rules/sub/c.md\x00foo\n
- --\n
- ./rules/sub/gen/g.h\x00foo\n
- --\n
- ./rules/sub/top.txt\x00foo\n
+$ 1	-n	-x	-o	-0	-C	2	--sortr	path	--	[a-z]{4,}	odd/u16be.txt
+$ 1	-x	-0	-A	1	-U	--sort	path	--	(?:\\pL{4})+\\b	./
 $ 0	-c	-b	--no-ignore	--sort	path	--	line [0-9]*4	rules/build	.
  ./plain/many.txt:15\n
 $ 0	-n	-I	--heading	--hidden	--no-ignore	-T	js	--sortr	modified	--	(f)(o*)	odd/nul.dat
  binary file matches (found "\\0" byte around offset 9)\n
 $ 1	-n	--color=always	-z	-m	0	--sort	path	--	foo\\z	odd
-$ 0	--vimgrep	--sort	path	--	foo(?:\\w|-)	./
- ./plain/a.txt:3:9:   \\n 1 foobar    \xc5\xbf \t\n
- ./plain/b.txt:3:8:word_a foobar word_a foo bar bar $5\n
- ./plain/b.txt:6:18:bar \xc5\xbf $5 \xc5\xbf FOO foobar \xc3\xa9\n
- ./plain/crlf.txt:2:23:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
- ./plain/crlf.txt:6:8:$5 FOO foobar 1 42 xx\x0d\n
- ./plain/crlf.txt:8:1:foobar foo\x0d\n
- ./plain/words.txt:1:5:foo foobar foo_bar foo-bar\n
- ./plain/words.txt:1:12:foo foobar foo_bar foo-bar\n
- ./plain/words.txt:1:20:foo foobar foo_bar foo-bar\n
+$ 0	--vimgrep	-P	--sort	path	--	\\p{L}+	plain/crlf.txt
+ plain/crlf.txt:1:1:foo\x0d\n
+ plain/crlf.txt:2:1:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:2:4:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:2:6:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:2:9:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:2:12:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:2:16:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:2:23:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:5:1:Foo (z) FOO\x0d\n
+ plain/crlf.txt:5:6:Foo (z) FOO\x0d\n
+ plain/crlf.txt:5:9:Foo (z) FOO\x0d\n
+ plain/crlf.txt:6:4:$5 FOO foobar 1 42 xx\x0d\n
+ plain/crlf.txt:6:8:$5 FOO foobar 1 42 xx\x0d\n
+ plain/crlf.txt:6:20:$5 FOO foobar 1 42 xx\x0d\n
+ plain/crlf.txt:7:1:x\x0d\n
+ plain/crlf.txt:8:1:foobar foo\x0d\n
+ plain/crlf.txt:8:8:foobar foo\x0d\n
 $ 1	-n	-A	3	-B	1	--colors	match:none	-g	*.TXT	-U	--sort	modified	--files	--	rules/sub
 $ 0	-i	--column	--heading	-g	!.git	--sort	modified	--	\\.	plain/words.txt
  2:11:barfoo foo.\n
 $ 0	--crlf	-A	1	-B	4	-T	rust	--sort	path	-f	lists/blank	--	packed/two.gz
  binary file matches (found "\\0" byte around offset 3)\n
-$ 1	-a	-z	-U	--sort	modified	--	o\\n+b	odd/bom8.txt	odd/u16le.txt	plain/crlf.txt
+$ 0	-a	-z	-U	--sort	modified	--	\\n	odd/bom8.txt	odd/u16le.txt	plain/crlf.txt
+ odd/u16le.txt:\xc3\x89 $5 1 xx $5\n
+ odd/u16le.txt:"q" word_a    xx word_a FOO\n
+ odd/u16le.txt:\\n \xc5\xbf \xc5\xbf\n
+ odd/u16le.txt:\xc5\xbf \xc3\x89 \xc3\x89 \xc5\xbf\n
+ odd/u16le.txt:xx \t \t \xc3\x9f \xc5\xbf xx\n
+ odd/u16le.txt:\xc3\x9f 1 x \xc3\x9f\n
+ odd/u16le.txt:42 \t\n
+ odd/u16le.txt:\xc3\xa9 \xc3\xa9 $5 1 FOO $5 "q"\n
+ odd/u16le.txt:42\n
+ odd/bom8.txt:foo bar\n
+ odd/bom8.txt:foo\n
+ plain/crlf.txt:foo\x0d\n
+ plain/crlf.txt:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:\x0d\n
+ plain/crlf.txt:\x0d\n
+ plain/crlf.txt:Foo (z) FOO\x0d\n
+ plain/crlf.txt:$5 FOO foobar 1 42 xx\x0d\n
+ plain/crlf.txt:x\x0d\n
+ plain/crlf.txt:foobar foo\x0d\n
+ plain/crlf.txt:\x0d\n
 $ 1	-H	-a	-B	1	-T	c	--iglob	plain/*.md	--sort	path	--files	--	rules/sub
 $ 1	-n	-w	--binary	--sort	modified	--	nomatch	rules
 $ 1	-v	-o	--crlf	--no-unicode	-A	3	-t	all	-P	--sort	modified	-f	lists/blank	--	plain/empty.txt
-$ 1	-i	-b	--no-ignore-dot	-t	md	--sort	modified	--	[[:alpha:]]+\\(	packed/a.txt.gz
+$ 1	-i	-b	--no-ignore-dot	-t	md	--sort	modified	--	\\x66oo	packed/a.txt.gz
 $ 0	-n	-A	0	-C	2	--sortr	modified	--files	--	odd/u16le.txt
  odd/u16le.txt\n
 $ 1	-n	-w	-F	-a	-L	-m	3	-r	[$0]	-E	utf-8	--sort	path	--	foo.*bar	odd/latin.txt
@@ -8252,10 +8169,7 @@ $ 0	--column	--hidden	-r	[$0]	-t	txt	-T	rust	-g	[a-c].*	--max-filesize	5	--sort	
  norepo/b.txt\n
  norepo/c.tmp\n
 $ 1<plain/nl.txt	-S	--hidden	-m	0	-g	!**/lib/**	--max-depth	3	--sort	path	--	foo.*bar	-
-$ 0	-C	1	-M	1	-U	--sort	modified	--	\\s+	plain/long.txt
- [Omitted long matching line]\n
- [Omitted long matching line]\n
- [Omitted long matching line]\n
+$ 1	-C	1	-M	1	-U	--sort	modified	--	foo[^x]*x	plain/long.txt
 $ 0	-n	-b	-C	0	--field-context-separator	\\t	-g	[a-c].*	--sort	modified	--	o?	odd/n\xff.txt
  1:0:foo\n
 $ 1	-o	-H	--max-columns-preview	-0	-m	1	--sort	path	--	word_a	packed/cut.gz
@@ -8315,7 +8229,7 @@ $ 1	-S	--heading	-g	plain/*.md	--max-depth	0	--sort	modified	--	(?x) f o o	./
 $ 1	-0	--no-ignore-dot	--iglob	!.git	--sort	path	--	(?P<n>o+)b	packed/a.zst
 $ 1<packed/two.gz	--max-columns-preview	--no-require-git	--sort	path	--	^foo	-
 $ 1	-a	--binary	--glob-case-insensitive	--context-separator	\\t	--sort	path	--	(?P<n>o+)b	rules/sub
-$ 0	-H	--sort	path	--	(?:\\pL{4})+\\b	odd/late.dat
+$ 0	-H	--sort	path	--	\\w{5} 	odd/late.dat
  odd/late.dat: binary file matches (found "\\0" byte around offset 241)\n
 $ 1	-n	--include-zero	--heading	-0	-T	rust	-g	!plain/a*	--iglob	!.git	--sort	modified	--	42	code/UP.TXT	code/lib/deep/x.py	packed/a.tgz	code/lib/util.h
 $ 1	-n	-b	--heading	-L	--no-require-git	-r	X	-T	c	--sort	path	--	line [0-9]*4	odd/nul.dat
@@ -8398,8 +8312,13 @@ $ 0	-c	--sort	path	--files	--	odd/latin.txt
  odd/latin.txt\n
 $ 0	-v	--json	--color=always	-z	--hidden	-A	2	-E	latin1	-t	txt	-T	c	--ignore-file	lists/ig	--sort	modified	--files	--	code/main.rs
  \x1b[0m\x1b[35mcode/main.rs\x1b[0m\n
-$ 1	--json	--heading	-A	1	-E	utf-8	--sort	modified	--	[[:alpha:]]+\\(	plain/words.txt
- {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":45,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":1,"searches_with_match":0}},"type":"summary"}\n
+$ 0	--json	--heading	-A	1	-E	utf-8	--sort	modified	--	\\x66oo	plain/words.txt
+ {"type":"begin","data":{"path":{"text":"plain/words.txt"}}}\n
+ {"type":"match","data":{"path":{"text":"plain/words.txt"},"lines":{"text":"foo foobar foo_bar foo-bar\\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3},{"match":{"text":"foo"},"start":4,"end":7},{"match":{"text":"foo"},"start":11,"end":14},{"match":{"text":"foo"},"start":19,"end":22}]}}\n
+ {"type":"match","data":{"path":{"text":"plain/words.txt"},"lines":{"text":"barfoo foo.\\n"},"line_number":2,"absolute_offset":27,"submatches":[{"match":{"text":"foo"},"start":3,"end":6},{"match":{"text":"foo"},"start":7,"end":10}]}}\n
+ {"type":"match","data":{"path":{"text":"plain/words.txt"},"lines":{"text":"(foo)\\n"},"line_number":3,"absolute_offset":39,"submatches":[{"match":{"text":"foo"},"start":1,"end":4}]}}\n
+ {"type":"end","data":{"path":{"text":"plain/words.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":,"human":"s"},"searches":1,"searches_with_match":1,"bytes_searched":45,"bytes_printed":809,"matched_lines":3,"matches":7}}}\n
+ {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":809,"bytes_searched":45,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":3,"matches":7,"searches":1,"searches_with_match":1}},"type":"summary"}\n
 $ 0	-l	-o	--color=always	-B	2	-t	rust	--sort	path	--	\\bfoo\\b	./
  \x1b[0m\x1b[35m./code/main.rs\x1b[0m\n
 $ 0	-n	-w	--vimgrep	-I	--crlf	--no-ignore-dot	-A	2	--max-filesize	20	--sort	path	-f	lists/pats	--	odd/latin.txt
@@ -8459,8 +8378,7 @@ $ 0	-F	-b	-H	-a	-B	4	--context-separator		-g	*.{rs,c}	--iglob	*.{rs,c}	-U	--mult
  ./code/main.rs\n
  ./rules/sub/gen/g.c\n
 $ 0	-n	--files-without-match	-I	--hidden	--no-ignore-parent	--no-ignore-files	-g	b*	-U	--multiline-dotall	--sort	modified	--	$	./
-$ 0	-o	-H	-z	-C	4	-m	3	--max-filesize	1K	--sort	path	--	\\x66oo	odd/n\xff.txt
- odd/n\xff.txt:foo\n
+$ 1	-o	-H	-z	-C	4	-m	3	--max-filesize	1K	--sort	path	--	(?:\\pL{4})+\\b	odd/n\xff.txt
 $ 0	-l	--context-separator	X	--sort	path	--	foo|bar	./
  ./code/Makefile\n
  ./code/README.md\n
@@ -8528,7 +8446,11 @@ $ 0	--files-without-match	-H	-P	--sort	path	--	foo(?=bar)	rules/.hidden	.
  ./rules/sub/c.md\n
  ./rules/sub/gen/g.h\n
  ./rules/sub/top.txt\n
-$ 1	-o	--trim	-C	4	-m	4	--field-context-separator	\\t	--sort	path	-e[[:alpha:]]+\\(	-e\\S+ \\S+	--	odd/bad.txt
+$ 0	-o	--trim	-C	4	-m	4	--field-context-separator	\\t	--sort	path	-e\\x66oo	-e\\S+ \\S+	--	odd/bad.txt
+ foo\n
+ foo\n
+ x\xe2\x82 1\n
+ foo\n
 $ 1	-F	-o	--trim	--no-require-git	-g	**/deep	--sort	path	--	fo+	plain/sp ace.txt	plain/words.txt	plain/many.txt	packed/cut.gz
 $ 0	-q	--no-ignore	--sort	modified	-e[0-9]+	-e\\bfoo\\b	-e\\s	--	code/lib/
 $ 0	-o	--trim	-z	--field-context-separator	\\t	--sort	path	--files	--	code/README.md
@@ -8553,21 +8475,28 @@ $ 0	-l	--no-ignore-exclude	-m	3	-t	md	-g	rules/**	-g	!**/lib/**	--max-filesize	5
  rules/top.txt\n
 $ 1<plain/sp ace.txt	--hidden	--field-context-separator	\\t	--sort	modified	--	a{2}|b{1,3}	-
 $ 1	--no-ignore-vcs	--no-ignore-exclude	--iglob	plain/*.md	--sort	path	--	x+	./
-$ 0	--files-without-match	--color=always	--null-data	-A	2	--max-filesize	20	--sort	path	--	foo(?:\\w|-)	rules/build
+$ 0	--files-without-match	--color=always	--null-data	-A	2	--max-filesize	20	--sort	path	--	[[:alpha:]]+\\(	rules/build
  \x1b[0m\x1b[35mrules/build/o.txt\x1b[0m\x00
 $ 0	--glob-case-insensitive	-g	[a-c].*	--iglob	**/deep	--sortr	path	--	[0-9]+	packed/a.txt.gz
  binary file matches (found "\\0" byte around offset 3)\n
 $ 1	-n	-o	-b	--color=always	-B	1	-t	py	--sortr	modified	--	^$	odd/u16le.txt
-$ 0	-n	-l	--binary	--hidden	-B	2	--sort	modified	--	\\w{5} 	./
+$ 0	-n	-l	--binary	--hidden	-B	2	--sort	modified	--	[a-z]{4,}	./
  ./plain/a.txt\n
  ./odd/u16be.txt\n
  ./code/lib/util.c\n
  ./odd/u16le.txt\n
+ ./code/main.rs\n
+ ./plain/many.txt\n
  ./odd/zeros.txt\n
  ./plain/long.txt\n
  ./odd/late.dat\n
  ./plain/words.txt\n
+ ./rules/.ignore\n
  ./plain/crlf.txt\n
+ ./rules/.git/info/exclude\n
+ ./rules/.git/HEAD\n
+ ./lists/ig\n
+ ./rules/.gitignore\n
  ./plain/b.txt\n
  ./code/lib/deep/x.py\n
 $ 0	-n	-v	--heading	--trim	-0	--sort	path	--files	--	.
@@ -8728,13 +8657,15 @@ $ 0	--heading	--trim	-m	4	--sort	modified	--	foo$	./
  \n
  ./lists/pats\n
  foo\n
-$ 1	-w	--stats	--hidden	-A	1	-r	$1	-P	--sort	path	--	foo(?:\\w|-)	code/lib/
+$ 0	-w	--stats	--hidden	-A	1	-r	$1	-P	--sort	path	--	[[:alpha:]]+\\(	code/lib/
+ code/lib/deep/x.py:def ):\n
+ code/lib/deep/x.py-    return "bar"\n
  \n
- 0 matches\n
- 0 matched lines\n
- 0 files contained matches\n
+ 1 matches\n
+ 1 matched lines\n
+ 1 files contained matches\n
  3 files searched\n
- 0 bytes printed\n
+ 62 bytes printed\n
  95 bytes searched\n
   seconds spent searching\n
   seconds total\n
@@ -8778,9 +8709,9 @@ $ 0	-n	--column	--hidden	-r	[$0]	--sort	modified	-f	lists/blank	--	rules	rules/s
  rules/.gitignore:3:1:[]b[]u[]i[]l[]d[]/[]\n
  rules/.gitignore:4:1:[]![]k[]e[]e[]p[].[]l[]o[]g[]\n
  rules/.gitignore:5:1:[]*[]*[]/[]g[]e[]n[]/[]*[].[]c[]\n
-$ 1	--json	-H	--sort	path	--	foo(?:\\w|-)	odd
+$ 1	--json	-H	--sort	path	--	[[:alpha:]]+\\(	odd
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":293,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":9,"searches_with_match":0}},"type":"summary"}\n
-$ 1	-n	--heading	--hidden	-g	[a-c].*	--sortr	modified	--	\\w{5} 	packed/a.zst
+$ 1	-n	--heading	--hidden	-g	[a-c].*	--sortr	modified	--	[a-z]{4,}	packed/a.zst
 $ 0	-b	-I	--trim	-0	--no-unicode	-t	txt	-g	/plain	-P	--sort	path	--files	--	plain/b.txt
  plain/b.txt\x00
 $ 0	-v	--heading	--sort	modified	--	(foo|x) (bar|1)	code/UP.TXT	odd/u16le.txt	plain/empty.txt	code/lib/util.c
@@ -8814,7 +8745,7 @@ $ 0	-n	-b	--hidden	-C	2	-U	--sort	path	--files	--	rules/.hidden	norepo
  norepo/a.log\n
  norepo/b.txt\n
 $ 1	-n	-v	-w	--column	--trim	--crlf	-a	-M	20	--sort	path	--	(?i)foo	links	norepo
-$ 1	-C	3	-g	!.git	-U	--sortr	path	--	o\\n+b	packed/a.tgz
+$ 1	-C	3	-g	!.git	-U	--sortr	path	--	\\n	packed/a.tgz
 $ 1	-n	-F	-B	4	--ignore-file	lists/ig	--sort	modified	--	(?i)\xc3\x89	code/UP.TXT	packed/cut.gz
 $ 1	-c	--color=always	--sort	modified	--	\\S+ \\S+	odd/n\xff.txt
 $ 0	--heading	--max-columns-preview	-E	utf-8	-g	*.txt	--max-filesize	1K	--sort	path	--files	--	packed/a.txt.gz
@@ -8840,7 +8771,25 @@ $ 0	-A	3	-r	<$2$1>	-M	20	-T	js	--sort	modified	--	^foo	plain/a.txt	code/lib/deep
 $ 0	-H	--color=always	-0	-A	2	-M	12	-g	!sub	--max-depth	0	--sort	path	--	\\.	plain/words.txt
  \x1b[0m\x1b[35mplain/words.txt\x1b[0m\x00barfoo foo\x1b[0m\x1b[1m\x1b[31m.\x1b[0m\n
  \x1b[0m\x1b[35mplain/words.txt\x1b[0m\x00(foo)\n
-$ 1	-n	--colors	match:fg:blue	-U	--sort	path	--	x\\s*\\n\\s*f	odd/bad.txt	code/lib/util.h	odd/late.dat	plain/a.txt
+$ 0	-n	--colors	match:fg:blue	-U	--sort	path	--	\\s+	odd/bad.txt	code/lib/util.h	odd/late.dat	plain/a.txt
+ odd/bad.txt:1:foo \xff\xfe bar\n
+ odd/bad.txt:2:\xc3 foo\n
+ odd/bad.txt:3: x\xe2\x82 1\n
+ odd/bad.txt:4:foo\n
+ code/lib/util.h:1:int foo(int x);\n
+ odd/late.dat: binary file matches (found "\\0" byte around offset 241)\n
+ plain/a.txt:1:\xc3\x89 xx 1 xx\n
+ plain/a.txt:2:\xc3\xa9\n
+ plain/a.txt:3:   \\n 1 foobar    \xc5\xbf \t\n
+ plain/a.txt:4:\n
+ plain/a.txt:5:foo $5 x xx\n
+ plain/a.txt:6:x \xc3\x89 \xc3\x89 FOO Foo   \n
+ plain/a.txt:7:   $5 xx 1\n
+ plain/a.txt:8:Foo Foo xx\n
+ plain/a.txt:9:\\n    Foo FOO xx \xc3\x89 Foo\n
+ plain/a.txt:10:"q"\n
+ plain/a.txt:11:Foo    FOO 42 (z) \xc5\xbf   \n
+ plain/a.txt:12:\xc3\x9f\n
 $ 0	-F	--hidden	--no-ignore	-t	c	-g	rules/**	--sort	modified	--files	--	packed/bin.gz
  packed/bin.gz\n
 $ 1	-o	-C	0	-T	c	--sortr	path	--	^$	odd/u16le.txt
@@ -8864,8 +8813,7 @@ $ 0	-b	-a	--no-require-git	-g	**/deep	--max-depth	0	-P	--sort	path	--	.*	code/li
  17:int foo(int x) {\n
  34:\treturn x + 1;\n
  49:}\n
-$ 0	--column	--no-require-git	-A	2	-E	utf-8	-U	--multiline-dotall	--sort	path	--	foo[^x]*x	code/lib/util.h
- 1:5:int foo(int x);\n
+$ 1	--column	--no-require-git	-A	2	-E	utf-8	-U	--multiline-dotall	--sort	path	--	(?s)foo.*bar	code/lib/util.h
 $ 0	-n	--no-ignore-exclude	--no-require-git	-r	${n}!	--sort	modified	--files	--	plain/c.md
  plain/c.md\n
 $ 0	--no-unicode	-T	rust	--sort	modified	--files	--	rules/sub
@@ -8943,7 +8891,7 @@ $ 0	-c	--no-ignore-parent	-m	4	--sort	modified	--files	--	.	odd
  ./odd/latin.txt\n
  odd/latin.txt\n
  ./lists/pats\n
-$ 1	-F	--count-matches	-b	-0	--no-ignore	-m	4	--field-context-separator	\\t	-P	--sort	path	--	[a-z]{4,}	code/README.md
+$ 1	-F	--count-matches	-b	-0	--no-ignore	-m	4	--field-context-separator	\\t	-P	--sort	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	code/README.md
 $ 0	-i	-S	-v	-w	-c	--max-columns-preview	--trim	--no-require-git	-g	plain/*.md	--sort	path	-f	lists/blank	--	odd/latin.txt
  1\n
 $ 1	-I	--color=always	-L	--no-ignore-exclude	-P	--sort	path	--	foo$	packed/a.tgz
@@ -8951,11 +8899,9 @@ $ 1	-n	-w	--column	--null-data	-uu	-t	py	-g	plain/*.md	--sort	path	--	o	code/lib
 $ 0	--count-matches	-z	-U	--sortr	modified	--files	--	plain/crlf.txt	odd/u16be.txt
  plain/crlf.txt\n
  odd/u16be.txt\n
-$ 1	-i	--trim	--color=always	--hidden	-A	4	-g	b*	--sort	path	-efoo(?:\\w|-)	-e\\.	--	norepo	links
-$ 0	--vimgrep	--heading	-L	--no-ignore-vcs	-m	2	-g	*.{rs,c}	--sort	modified	-e[^ ]+$	-e(?:\\pL{4})+\\b	--	plain/many.txt
- plain/many.txt:1:1:line 0 foo\n
+$ 1	-i	--trim	--color=always	--hidden	-A	4	-g	b*	--sort	path	-e[[:alpha:]]+\\(	-e\\.	--	norepo	links
+$ 0	--vimgrep	--heading	-L	--no-ignore-vcs	-m	2	-g	*.{rs,c}	--sort	modified	-e[^ ]+$	-e\\w{5} 	--	plain/many.txt
  plain/many.txt:1:8:line 0 foo\n
- plain/many.txt:2:1:line 1\n
  plain/many.txt:2:6:line 1\n
 $ 2	-i	--column	-L	--sort	path	--	foo	links	rules/build
  links/dir/deep/x.py:1:5:def foo():\n
@@ -8971,6 +8917,7 @@ $ 2	-i	--column	-L	--sort	path	--	foo	links	rules/build
  rules/build/o.txt:1:1:foo\n
 $ 0	-g	*.TXT	-g	*.txt	--max-depth	3	--sort	path	--files	--	packed/a.zst
  packed/a.zst\n
+$ 1	--vimgrep	-I	--max-columns-preview	-a	-A	1	-B	1	-M	12	--sort	modified	--	foo(?:\\w|-)	packed/a.zst
 $ 1	-i	-S	-w	--column	--heading	--sort	path	--	foo.*bar	code/a.test.js
 $ 1	--max-columns-preview	--no-context-separator	-m	0	--colors	highlight:bg:yellow	--field-match-separator	|	--ignore-file	lists/ig	-U	--multiline-dotall	--sort	path	--	o?	code/a.test.js
 $ 1	-w	-x	-c	-0	--no-ignore	-t	all	-P	--sort	path	--	(?P<n>o+)b	code/lib/deep/x.py	plain/b.txt
@@ -8997,8 +8944,7 @@ $ 0	--heading	-A	4	--type-add	odd:*.dat	--sortr	path	--	o	packed/plain.txt
 $ 0	-n	--path-separator	|	-t	all	--max-depth	0	--type-add	odd:*.dat	--sort	modified	--	foo.*bar	plain/words.txt
  1:foo foobar foo_bar foo-bar\n
 $ 1<code/UP.TXT	-n	-w	-o	--column	-B	0	-g	!sub	--sortr	path	--	o?	-
-$ 0	--column	-0	--sort	path	--	\\x66oo	code/a.test.js	packed/a.tgz
- code/a.test.js\x001:1:foo();\n
+$ 1	--column	-0	--sort	path	--	(?:\\pL{4})+\\b	code/a.test.js	packed/a.tgz
 $ 0	--column	-M	1	--sort	path	-f	lists/blank	--	odd/u16le.txt	plain/c.md	plain/nl.txt	code/README.md
  odd/u16le.txt:1:1:[Omitted long line with 14 matches]\n
  odd/u16le.txt:2:1:[Omitted long line with 28 matches]\n
@@ -9025,7 +8971,7 @@ $ 0	--column	-M	1	--sort	path	-f	lists/blank	--	odd/u16le.txt	plain/c.md	plain/n
  code/README.md:1:1:[Omitted long line with 3 matches]\n
  code/README.md:2:1:\n
  code/README.md:3:1:[Omitted long line with 9 matches]\n
-$ 1	-n	-F	-0	-M	1	-U	--sort	modified	--	foo\\n	plain/words.txt
+$ 1	-n	-F	-0	-M	1	-U	--sort	modified	--	x\\s*\\n\\s*f	plain/words.txt
 $ 1	-n	--hidden	-r	<$2$1>	-T	rust	-g	[a-c].*	--sort	path	--	(?i)foo	rules/build
 $ 1	-n	-a	--sort	path	-f	lists/none	--	packed	plain
 $ 1	-H	--heading	--max-columns-preview	--no-mmap	-m	4	-g	code/	-P	--sort	path	--	\\Qfoo(\\E|\\(	rules/build
@@ -9087,20 +9033,13 @@ $ 0	-b	-I	--stats	--no-ignore-vcs	-A	4	-r	$1	--sortr	path	--	(?i)foo	odd/u16be.t
  172 bytes searched\n
   seconds spent searching\n
   seconds total\n
-$ 0	-v	-o	-0	--no-ignore	-g	/plain	--sort	path	--	[[:alpha:]]+\\(	plain/crlf.txt	odd/bad.txt
- plain/crlf.txt\x00foo\x0d\n
- plain/crlf.txt\x00\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
+$ 0	-v	-o	-0	--no-ignore	-g	/plain	--sort	path	--	\\x66oo	plain/crlf.txt	odd/bad.txt
  plain/crlf.txt\x00\x0d\n
  plain/crlf.txt\x00\x0d\n
  plain/crlf.txt\x00Foo (z) FOO\x0d\n
- plain/crlf.txt\x00$5 FOO foobar 1 42 xx\x0d\n
  plain/crlf.txt\x00x\x0d\n
- plain/crlf.txt\x00foobar foo\x0d\n
  plain/crlf.txt\x00\x0d\n
- odd/bad.txt\x00foo \xff\xfe bar\n
- odd/bad.txt\x00\xc3 foo\n
  odd/bad.txt\x00 x\xe2\x82 1\n
- odd/bad.txt\x00foo\n
 $ 1	-n	-i	--files-without-match	--json	--heading	--color=always	-L	--hidden	--no-ignore-parent	-T	js	--sort	modified	--	\xc3\xa9	rules/.hidden
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":4,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":1,"searches_with_match":0}},"type":"summary"}\n
 $ 0	-S	--column	-H	-C	4	-m	4	--max-filesize	1K	-U	--multiline-dotall	--sort	path	--files	--	./
@@ -9163,7 +9102,7 @@ $ 1	-v	-c	--stats	-r	$$	--max-filesize	5	--sort	path	--	.*	odd/nul.dat
   seconds total\n
 $ 0<odd/u16le.txt	-n	-b	--stats	--no-mmap	--no-ignore-dot	-B	4	-M	7	-T	rust	-U	--sort	modified	--files	--	-
  <stdin>\n
-$ 1	-n	-F	-I	-m	2	-t	c	--sortr	path	-e.*	-e\\x66oo	-e^foo	--	packed/plain.txt
+$ 1	-n	-F	-I	-m	2	-t	c	--sortr	path	-e.*	-e(?:\\pL{4})+\\b	-e^foo	--	packed/plain.txt
 $ 0	-S	-v	--count-matches	-o	--color=always	--no-mmap	-B	4	-r	[$0]	--sort	path	--	^$	odd/zeros.txt
  8\n
 $ 0	-n	--include-zero	-b	--no-mmap	--no-ignore-vcs	-C	3	-t	rust	-P	--sort	path	--files	--	packed/cut.gz
@@ -9172,12 +9111,13 @@ $ 0	-L	--no-require-git	--field-context-separator	\\t	--sort	path	--	fo+	rules/.
  rules/.hidden/x.txt:foo\n
 $ 0	--colors	match:none	--field-context-separator	\\t	-U	--multiline-dotall	--sort	modified	--files	--	plain/words.txt
  plain/words.txt\n
-$ 0	-v	-o	--sort	path	--	[a-z]{4,}	packed/two.gz
+$ 0	-v	-o	--sort	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	packed/two.gz
  binary file matches (found "\\0" byte around offset 3)\n
 $ 0<odd/bom8.txt	-S	-l	-B	4	--max-depth	1	--sort	modified	--	foo|bar	-
  <stdin>\n
 $ 1	-F	--count-matches	--trim	--color=always	--no-ignore-exclude	-g	!.git	--sort	path	--	\\.	rules/build
-$ 1	-n	--vimgrep	--trim	--color=always	-0	--hidden	-m	1	-g	/plain	--sort	path	--	\\w{5} 	plain/many.txt
+$ 0	-n	--vimgrep	--trim	--color=always	-0	--hidden	-m	1	-g	/plain	--sort	path	--	[a-z]{4,}	plain/many.txt
+ \x1b[0m\x1b[35mplain/many.txt\x1b[0m\x00\x1b[0m\x1b[32m1\x1b[0m:\x1b[0m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mline\x1b[0m 0 foo\n
 $ 0	-x	-o	--max-columns-preview	--crlf	-C	0	--sort	modified	--files	--	plain
  plain/a.txt\n
  plain/many.txt\n
@@ -9192,7 +9132,8 @@ $ 0	-x	-o	--max-columns-preview	--crlf	-C	0	--sort	modified	--files	--	plain
 $ 1	-F	--json	--no-context-separator	-r	X	-g	/plain	--sort	path	--	line [0-9]*4	plain/nl.txt
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":1,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":1,"searches_with_match":0}},"type":"summary"}\n
 $ 1	--count-matches	--vimgrep	-0	-t	all	-t	c	-g	/plain	--sortr	path	--	\\bfoo\\b	code/lib/
-$ 1	-n	-v	--count-matches	-o	--sort	modified	--	\\x66oo	plain/sp ace.txt
+$ 0	-n	-v	--count-matches	-o	--sort	modified	--	(?:\\pL{4})+\\b	plain/sp ace.txt
+ 1\n
 $ 1<code/Makefile	-w	-a	--iglob	*.txt	--sort	path	--	[0-9]+	-
 $ 0	-n	-S	-v	-E	utf-8	-g	!sub	--sort	path	--	(?x) f o o	odd/nul.dat
  binary file matches (found "\\0" byte around offset 9)\n
@@ -9214,23 +9155,22 @@ $ 0	-g	*.txt	-P	--sortr	modified	--files	--	rules	odd
  odd/u16be.txt\n
 $ 0	--trim	-P	--sort	path	--	(?<!foo)bar	odd/bad.txt
  foo \xff\xfe bar\n
-$ 1	-n	-b	-B	1	-r	$1	-P	--sort	modified	-e(?<=\xc3\xa9) 	-e(?:\\pL{4})+\\b	--	packed/two.gz
+$ 1	-n	-b	-B	1	-r	$1	-P	--sort	modified	-e(?<=\xc3\xa9) 	-e\\w{5} 	--	packed/two.gz
 $ 0	-S	--include-zero	--sort	modified	--files	--	plain/c.md	code/README.md
  code/README.md\n
  plain/c.md\n
-$ 1	-n	-w	-F	--max-columns-preview	--sort	modified	--	foo(?:\\w|-)	packed/two.gz
+$ 1	-n	-w	-F	--max-columns-preview	--sort	modified	--	[[:alpha:]]+\\(	packed/two.gz
 $ 0<odd/n\xff.txt	-v	--column	--heading	-B	0	--sort	modified	--	\\.	-
  1:foo\n
 $ 0	-v	-w	-o	-a	-r	[$0]	-g	b*	-g	!.git	--max-depth	2	--sort	modified	--	(?i)foo	plain/b.txt	plain/sp ace.txt
  plain/b.txt:\n
  plain/b.txt:"q" \\n \t 1 1 "q"\n
  plain/b.txt:\n
-$ 0	-n	-a	-uu	--no-require-git	-m	4	--sort	path	-e(?:\\pL{4})+\\b	-eline [0-9]*4	--	code/lib/util.c
+$ 0	-n	-a	-uu	--no-require-git	-m	4	--sort	path	-e\\w{5} 	-eline [0-9]*4	--	code/lib/util.c
  1:#include <foo.h>\n
  3:\treturn x + 1;\n
 $ 1	-n	--color=always	--null-data	-B	0	-m	3	--iglob	*.{rs,c}	--sort	path	--files	--	odd	plain
-$ 0	-n	--color=always	-C	0	-U	--sort	path	--	foo\\n	packed/fake.gz
- \x1b[0m\x1b[32m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
+$ 1	-n	--color=always	-C	0	-U	--sort	path	--	x\\s*\\n\\s*f	packed/fake.gz
 $ 1	-n	-i	-c	--column	--trim	-0	-C	0	-g	*.TXT	--sort	modified	--	\\.	plain/sp ace.txt
 $ 0	-n	-b	--heading	-uuu	--colors	match:fg:blue	--sort	path	--files	--	odd/late.dat
  odd/late.dat\n
@@ -9256,16 +9196,18 @@ $ 0	-F	-t	txt	--sort	path	--	foo	odd/zeros.txt	code/UP.TXT	odd/bom8.txt
  odd/bom8.txt:foo bar\n
  odd/bom8.txt:foo\n
 $ 0	-n	-x	-q	--color=always	-P	--sortr	path	--	\xc3\xa9	code	.
-$ 1	-i	-l	--column	--heading	--no-require-git	-M	7	-U	--multiline-dotall	--sort	path	--	o\\n+b	code/lib/util.c	code/lib/util.h	code/a.test.js
+$ 0	-i	-l	--column	--heading	--no-require-git	-M	7	-U	--multiline-dotall	--sort	path	--	\\n	code/lib/util.c	code/lib/util.h	code/a.test.js
+ code/lib/util.c\n
+ code/lib/util.h\n
+ code/a.test.js\n
 $ 0	--column	-L	--no-ignore-parent	-g	plain/*.md	--iglob	plain/*.md	--max-depth	1	--sortr	modified	--	$	odd/n\xff.txt
  1:4:foo\n
 $ 1	-H	-I	--max-columns-preview	--binary	--no-ignore-parent	--sort	modified	-f	lists/none	--	./
-$ 1	--max-columns-preview	--color=always	--crlf	--stop-on-nonmatch	--glob-case-insensitive	-C	0	-T	c	-g	code/	--ignore-file	lists/ig	-U	--sort	path	--	x\\s*\\n\\s*f	norepo	rules/.hidden
+$ 1	--max-columns-preview	--color=always	--crlf	--stop-on-nonmatch	--glob-case-insensitive	-C	0	-T	c	-g	code/	--ignore-file	lists/ig	-U	--sort	path	--	\\s+	norepo	rules/.hidden
 $ 0	-o	-H	--trim	-r	<$2$1>	-M	30	--sort	path	--	\\Afoo	odd/nul.dat
  odd/nul.dat: binary file matches (found "\\0" byte around offset 9)\n
 $ 1	-i	-o	--binary	--no-mmap	-m	1	-g	plain/*.md	--sort	path	--	^	rules/build	code/lib/
-$ 0<odd/bad.txt	-n	--count-matches	--trim	--no-ignore-vcs	-A	3	--iglob	code/	--sort	path	-e\xc3\xa9	-e\\x66oo	--	-
- 3\n
+$ 1<odd/bad.txt	-n	--count-matches	--trim	--no-ignore-vcs	-A	3	--iglob	code/	--sort	path	-e\xc3\xa9	-e(?:\\pL{4})+\\b	--	-
 $ 0	-w	--vimgrep	-0	-t	rust	--sortr	path	--	\\S+ \\S+	rules	.
  ./code/main.rs\x001:1:fn main() {\n
  ./code/main.rs\x002:5:    let foo = 42;\n
@@ -9273,7 +9215,7 @@ $ 0	-w	--vimgrep	-0	-t	rust	--sortr	path	--	\\S+ \\S+	rules	.
 $ 0	-S	-o	--hidden	--no-ignore-dot	--sort	path	--	(?P<n>o+)b	odd/u16le.txt	code/lib/util.h	plain/b.txt
  plain/b.txt:oob\n
  plain/b.txt:oob\n
-$ 1	-n	--stats	--field-context-separator	\\t	-T	c	-g	*.TXT	-U	--sort	path	--	\\s+	plain
+$ 1	-n	--stats	--field-context-separator	\\t	-T	c	-g	*.TXT	-U	--sort	path	--	foo[^x]*x	plain
  \n
  0 matches\n
  0 matched lines\n
@@ -9284,46 +9226,35 @@ $ 1	-n	--stats	--field-context-separator	\\t	-T	c	-g	*.TXT	-U	--sort	path	--	\\s
   seconds spent searching\n
   seconds total\n
 $ 1	-S	--count-matches	--vimgrep	--no-ignore-exclude	-A	0	-r	${n}!	-g	plain/*.md	--sortr	modified	-f	lists/none	--	code/lib/util.h
-$ 0	-n	--stats	-B	3	-C	3	-m	4	-r	<$2$1>	--sort	path	--	foo(?:\\w|-)	./
- ./plain/a.txt-1-\xc3\x89 xx 1 xx\n
- ./plain/a.txt-2-\xc3\xa9\n
- ./plain/a.txt:3:   \\n 1 <>ar    \xc5\xbf \t\n
- ./plain/a.txt-4-\n
- ./plain/a.txt-5-foo $5 x xx\n
- ./plain/a.txt-6-x \xc3\x89 \xc3\x89 FOO Foo   \n
+$ 0	-n	--stats	-B	3	-C	3	-m	4	-r	<$2$1>	--sort	path	--	[[:alpha:]]+\\(	./
+ ./code/a.test.js:1:<>);\n
  --\n
- ./plain/b.txt-1-\n
- ./plain/b.txt-2-"q" \\n \t 1 1 "q"\n
- ./plain/b.txt:3:word_a <>ar word_a foo bar bar $5\n
- ./plain/b.txt-4-\n
- ./plain/b.txt-5-a-b FOO 42 \t "q"\n
- ./plain/b.txt:6:bar \xc5\xbf $5 \xc5\xbf FOO <>ar \xc3\xa9\n
+ ./code/lib/deep/x.py:1:def <>):\n
+ ./code/lib/deep/x.py-2-    return "bar"\n
  --\n
- ./plain/crlf.txt-1-foo\x0d\n
- ./plain/crlf.txt:2:\xc3\x9f a-b "q" foo bar $5 <>ar\x0d\n
- ./plain/crlf.txt-3-\x0d\n
- ./plain/crlf.txt-4-\x0d\n
- ./plain/crlf.txt-5-Foo (z) FOO\x0d\n
- ./plain/crlf.txt:6:$5 FOO <>ar 1 42 xx\x0d\n
- ./plain/crlf.txt-7-x\x0d\n
- ./plain/crlf.txt:8:<>ar foo\x0d\n
- ./plain/crlf.txt-9-\x0d\n
+ ./code/lib/util.c-1-#include <foo.h>\n
+ ./code/lib/util.c:2:int <>int x) {\n
+ ./code/lib/util.c-3-\treturn x + 1;\n
+ ./code/lib/util.c-4-}\n
  --\n
- ./plain/words.txt:1:foo <>ar <>bar <>bar\n
- ./plain/words.txt-2-barfoo foo.\n
- ./plain/words.txt-3-(foo)\n
+ ./code/lib/util.h:1:int <>int x);\n
+ --\n
+ ./code/main.rs:1:fn <>) {\n
+ ./code/main.rs-2-    let foo = 42;\n
+ ./code/main.rs-3-    println!("{foo}");\n
+ ./code/main.rs-4-}\n
  \n
- 9 matches\n
- 7 matched lines\n
- 4 files contained matches\n
+ 5 matches\n
+ 5 matched lines\n
+ 5 files contained matches\n
  46 files searched\n
- 719 bytes printed\n
+ 391 bytes printed\n
  2469 bytes searched\n
   seconds spent searching\n
   seconds total\n
 $ 1	-n	-b	-t	rust	--sort	path	--	foo$	links	code/lib/
 $ 1	-b	-t	txt	--sort	path	--	foo.*bar	odd/nul.dat
-$ 1	-F	-a	--no-ignore-parent	-T	js	-g	!sub	--max-depth	2	--sort	path	-e[a-z]{4,}	-e[a-z]{4,}	--	code/README.md
+$ 1	-F	-a	--no-ignore-parent	-T	js	-g	!sub	--max-depth	2	--sort	path	-efoobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	-efoobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	--	code/README.md
 $ 1	-I	--trim	--color=always	-B	3	-C	0	-t	rust	-T	txt	--max-depth	0	--sort	path	--	(foo|x) (bar|1)	odd/u16be.txt
 $ 0	-n	-b	-I	--stop-on-nonmatch	--no-mmap	-B	4	-r	<$2$1>	--field-context-separator	\\t	--ignore-file	lists/ig	--sort	path	--	foo\\z	norepo	rules/build
  1:0:<>\n
@@ -9364,7 +9295,7 @@ $ 0	-i	--trim	-r	$1	--colors	match:fg:blue	-T	txt	--sort	modified	--	.*	packed/b
  binary file matches (found "\\0" byte around offset 3)\n
 $ 0	-c	-l	-a	--no-ignore-dot	--sort	modified	-eo	-e42	-e^foo	--	plain/a.txt
  plain/a.txt\n
-$ 0	-v	-c	-l	--vimgrep	--heading	--sortr	path	--	(?:\\pL{4})+\\b	odd/nul.dat	plain/words.txt
+$ 0	-v	-c	-l	--vimgrep	--heading	--sortr	path	--	\\w{5} 	odd/nul.dat	plain/words.txt
  plain/words.txt\n
  odd/nul.dat\n
 $ 0	-o	--sortr	path	--	[0-9]+	packed/a.tgz
@@ -9441,7 +9372,7 @@ $ 0	--heading	--passthru	--no-mmap	--sort	path	--	foo|bar	plain/many.txt
  line 58\n
  line 59\n
 $ 1	-n	-w	-o	-b	-0	-u	--stop-on-nonmatch	--no-unicode	--no-ignore-vcs	-E	latin1	-t	c	--ignore-file	lists/ig	--sort	path	--	foo\\z	code	packed
-$ 1	-n	-F	-H	-uuu	-t	c	--sort	path	--	[[:alpha:]]+\\(	code/UP.TXT	odd/zeros.txt
+$ 1	-n	-F	-H	-uuu	-t	c	--sort	path	--	\\x66oo	code/UP.TXT	odd/zeros.txt
 $ 0	-n	-w	--passthru	--max-columns-preview	--sort	modified	--files	--	norepo
  norepo/b.txt\n
  norepo/a.log\n
@@ -9457,7 +9388,7 @@ $ 1	-H	-L	--no-require-git	--sort	path	--	(?i)foo	packed/a.tgz
 $ 0	-i	-S	--column	--trim	-r	<$2$1>	-g	*.TXT	--sort	path	--	o	code/Makefile
  1:7:all: f<><>\n
  2:6:cc f<><>.c\n
-$ 1	-n	-S	-o	--no-context-separator	--no-mmap	-L	-C	4	-m	2	--sortr	modified	--	(?i)foo	plain/empty.txt
+$ 1	-n	-S	-o	--no-context-separator	--no-mmap	-L	-C	4	-m	2	--sortr	path	--	foo(?:\\w|-)	code/lib/util.h
 $ 1	-w	--hidden	-B	3	-t	c	--sort	path	--files	--	plain
 $ 1	-n	-F	-A	2	-C	4	-U	--sort	path	--	\\bfoo\\b	code/lib/util.c	packed/cut.gz	odd/nul.dat
 $ 1	--count-matches	-I	--no-ignore-vcs	--no-ignore-dot	-B	1	-r	<$2$1>	-g	*.{rs,c}	--sort	modified	-e$	-e$	--	links
@@ -9498,39 +9429,11 @@ $ 0	-n	-i	--ignore-file	lists/ig	--sort	modified	--files	--	rules/sub	code
  code/lib/deep/x.py\n
 $ 0	-n	-t	rust	--sort	path	--	\\p{L}+	odd/zeros.txt
  binary file matches (found "\\0" byte around offset 2)\n
-$ 0	-n	--column	--heading	--no-unicode	--sort	path	--	$	packed
- packed/fake.gz\n
- 1:4:foo\n
- \n
- packed/plain.txt\n
- 1:4:foo\n
+$ 0	-n	--column	--heading	--no-unicode	--sort	path	--	foo(?:\\w|-)	plain/a.txt
+ 3:9:   \\n 1 foobar    \xc5\xbf \t\n
 $ 1	-n	-i	-F	--column	--heading	-E	latin1	--sort	path	--	.*	./
-$ 0	-i	-c	-uuu	--no-ignore-exclude	--colors	match:none	--sort	modified	--	(?:\\pL{4})+\\b	plain/crlf.txt
- 3\n
-$ 0	-b	--max-columns-preview	--no-mmap	-m	3	-U	--sortr	path	--	[a-z]{4,}	./
- ./plain/words.txt:0:foo foobar foo_bar foo-bar\n
- ./plain/words.txt:27:barfoo foo.\n
- ./plain/many.txt:0:line 0 foo\n
- ./plain/many.txt:11:line 1\n
- ./plain/many.txt:18:line 2\n
- ./plain/long.txt:660:short foo\n
- ./plain/long.txt:670:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy foo\n
- ./plain/crlf.txt:5:\xc3\x9f a-b "q" foo bar $5 foobar\x0d\n
- ./plain/crlf.txt:52:$5 FOO foobar 1 42 xx\x0d\n
- ./plain/crlf.txt:78:foobar foo\x0d\n
- ./plain/b.txt:18:word_a foobar word_a foo bar bar $5\n
- ./plain/b.txt:72:bar \xc5\xbf $5 \xc5\xbf FOO foobar \xc3\xa9\n
- ./plain/a.txt:14:   \\n 1 foobar    \xc5\xbf \t\n
- ./odd/u16le.txt:14:"q" word_a    xx word_a FOO\n
- ./odd/u16be.txt:13:a-b \t \t \\n a-b word_a\n
- ./odd/u16be.txt:39:$5 $5 word_a x word_a\n
- ./odd/u16be.txt:95:word_a\n
- ./lists/ig:5:plain/\n
- ./code/main.rs:0:fn main() {\n
- ./code/main.rs:30:    println!("{foo}");\n
- ./code/lib/util.c:0:#include <foo.h>\n
- ./code/lib/util.c:34:\treturn x + 1;\n
- ./code/lib/deep/x.py:11:    return "bar"\n
+$ 0	-i	-c	-uuu	--no-ignore-exclude	--colors	match:none	--sort	modified	--	\\w{5} 	plain/crlf.txt
+ 2\n
 $ 0	--files-without-match	-o	-H	-M	1	-E	latin1	--sort	modified	--	o	packed/a.tgz
  packed/a.tgz\n
 $ 1	-n	--heading	-m	1	--sortr	modified	--	\\.	packed/plain.txt	plain/crlf.txt	odd/late.dat
@@ -9602,16 +9505,10 @@ $ 0	-o	--binary	--context-separator		-g	plain/*.md	--sort	path	--	\\bfoo\\b	odd/
  code/Makefile:foo\n
  code/Makefile:foo\n
  packed/plain.txt:foo\n
-$ 0	-n	-l	--column	--heading	--color=always	--hidden	-A	1	-t	c	-U	--multiline-dotall	--sort	modified	-efoo[^x]*x	-e[0-9]+	--	./
- \x1b[0m\x1b[35m./code/lib/util.h\x1b[0m\n
+$ 0	-n	-l	--column	--heading	--color=always	--hidden	-A	1	-t	c	-U	--multiline-dotall	--sort	modified	-e(?s)foo.*bar	-e[0-9]+	--	./
  \x1b[0m\x1b[35m./code/lib/util.c\x1b[0m\n
-$ 0	-H	--heading	--binary	--no-ignore-dot	--no-require-git	-g	b*	--iglob	*.txt	--sort	path	--	\\w+	odd/nul.dat	odd/late.dat	code/lib/deep/x.py
- odd/nul.dat: binary file matches (found "\\0" byte around offset 9)\n
- odd/late.dat: binary file matches (found "\\0" byte around offset 241)\n
- \n
- code/lib/deep/x.py\n
- def foo():\n
-     return "bar"\n
+$ 0	-H	--heading	--binary	--no-ignore-dot	--no-require-git	-g	b*	--iglob	*.txt	--sort	path	--	foo(?:\\w|-)	odd	code
+ odd/zeros.txt: binary file matches (found "\\0" byte around offset 2)\n
 $ 0	-i	-M	1	--sortr	modified	-e(?i)\xc3\x89	-e(?i)\xc3\x89	--	code/lib/util.c	odd/u16le.txt
  odd/u16le.txt:[Omitted long matching line]\n
  odd/u16le.txt:[Omitted long matching line]\n
@@ -9628,7 +9525,10 @@ $ 0	-n	-c	--no-ignore-exclude	-r	<$2$1>	--sortr	path	--files	--	plain/crlf.txt
  plain/crlf.txt\n
 $ 0	--trim	-a	--context-separator	X	-g	!sub	--max-depth	0	--sort	modified	-ebar	-e\\.	--	odd/nul.dat
  bar\x00 foo\n
-$ 1	--column	--color=always	--binary	--no-mmap	--no-unicode	-E	latin1	-t	rust	-g	**/deep	--max-filesize	5	--sort	modified	--	[a-z]{4,}	odd/bad.txt
+$ 0	--column	--color=always	--binary	--no-mmap	--no-unicode	-E	latin1	-t	rust	-g	**/deep	--max-filesize	5	--sort	modified	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	odd/bad.txt
+ \x1b[0m\x1b[32m1\x1b[0m:\x1b[0m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m \xc3\xbf\xc3\xbe bar\n
+ \x1b[0m\x1b[32m2\x1b[0m:\x1b[0m4\x1b[0m:\xc3\x83 \x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
+ \x1b[0m\x1b[32m4\x1b[0m:\x1b[0m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
 $ 0	--passthru	--sort	path	--	(foo|x) (bar|1)	packed/two.gz	plain/long.txt	packed/cut.gz
  plain/long.txt:foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42\n
  plain/long.txt-short foo\n
@@ -9661,9 +9561,7 @@ $ 0<plain/b.txt	--hidden	-C	4	--field-match-separator	|	-T	c	-g	!plain/a*	--iglo
  \n
  a-b FOO 42 \t "q"\n
  bar \xc5\xbf $5 \xc5\xbf FOO foobar \xc3\xa9\n
-$ 1	-x	--max-columns-preview	--color=always	-g	!.git	--max-depth	3	--sort	path	--	[a-z]{4,}	odd/latin.txt	plain/sp ace.txt
-$ 1	-n	-i	--passthru	-0	-T	js	--ignore-file	lists/ig	--sort	path	--	(?:\\pL{4})+\\b	plain/nl.txt
- 1-\n
+$ 1	-x	--max-columns-preview	--color=always	-g	!.git	--max-depth	3	--sort	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	odd/latin.txt	plain/sp ace.txt
 $ 1	-n	-F	-I	--passthru	--no-ignore	--sort	modified	--	o?	odd
  1-x foo \xc3\xa9 "q"\n
  2-a-b \t \t \\n a-b word_a\n
@@ -9692,13 +9590,13 @@ $ 1	-n	-F	-I	--passthru	--no-ignore	--sort	modified	--	o?	odd
  1-foo\n
  1-foo \xe9 bar\n
  2-\xdf\n
-$ 0	-i	--column	--heading	-M	30	--sort	path	--	foo	norepo
+$ 0	-i	--column	--heading	-M	30	--sort	path	-efoo(?:\\w|-)	-e(?x) f o o	--	norepo
  norepo/a.log\n
  1:1:foo\n
  \n
  norepo/b.txt\n
  1:1:foo\n
-$ 1	-n	-i	-o	--heading	--glob-case-insensitive	-g	!.git	--sort	path	-efoo$	-e\\w{5} 	--	code/lib/util.h
+$ 1	-n	-i	-o	--heading	--glob-case-insensitive	-g	!.git	--sort	path	-efoo$	-e[a-z]{4,}	--	code/lib/util.h
 $ 1	-x	-a	--no-mmap	-g	[a-c].*	--sortr	path	--	o	packed/cut.gz	packed/fake.gz	packed/a.tgz
 $ 0	-uu	-C	2	-T	rust	--sort	modified	--	\\.	./
  ./norepo/.gitignore:*.log\n
@@ -9788,6 +9686,45 @@ $ 0	--crlf	--stop-on-nonmatch	--no-ignore-dot	-C	1	-g	*.{rs,c}	--sort	modified	-
 $ 1	-n	--files-without-match	--column	--ignore-file	lists/ig	--sort	path	--	foo$	odd/n\xff.txt
 $ 0	-v	--files-without-match	--no-context-separator	--hidden	--iglob	.*	--sort	path	--	o?	plain/many.txt
  plain/many.txt\n
+$ 0	-v	-I	--field-match-separator	|	--sort	path	--	[a-z]{4,}	rules/build	plain
+ foo\n
+ \xc3\x89 xx 1 xx\n
+ \xc3\xa9\n
+ \n
+ foo $5 x xx\n
+ x \xc3\x89 \xc3\x89 FOO Foo   \n
+    $5 xx 1\n
+ Foo Foo xx\n
+ \\n    Foo FOO xx \xc3\x89 Foo\n
+ "q"\n
+ Foo    FOO 42 (z) \xc5\xbf   \n
+ \xc3\x9f\n
+ \n
+ "q" \\n \t 1 1 "q"\n
+ \n
+ a-b FOO 42 \t "q"\n
+ foo\n
+ \n
+ bar\n
+ foo bar\n
+ foo\n
+ \n
+ bar\n
+ foo bar\n
+ foo\n
+ \n
+ bar\n
+ foo bar\n
+ foo\x0d\n
+ \x0d\n
+ \x0d\n
+ Foo (z) FOO\x0d\n
+ x\x0d\n
+ \x0d\n
+ foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42 foo bar 42\n
+ \n
+ foo 1\n
+ (foo)\n
 $ 1	-n	-S	--iglob	/plain	--sort	path	--	42	./
 $ 1	-b	--trim	-u	-B	3	--max-depth	3	--sortr	modified	--	^foo	packed/a.tgz	packed/a.txt.gz
 $ 0	-v	-I	--sort	path	--files	--	code/lib/	norepo
@@ -9803,11 +9740,12 @@ $ 0	-n	-l	--sort	path	--files	--	rules/sub
  rules/sub/c.md\n
  rules/sub/gen/g.h\n
  rules/sub/top.txt\n
-$ 1	-n	-z	-t	all	--sort	path	--	[a-z]{4,}	plain/nl.txt
-$ 0	-v	--column	-g	!.git	--sortr	modified	--	\\x66oo	plain/a.txt
+$ 1	-n	-z	-t	all	--sort	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	plain/nl.txt
+$ 0	-v	--column	-g	!.git	--sortr	modified	--	(?:\\pL{4})+\\b	plain/a.txt
  1:\xc3\x89 xx 1 xx\n
  2:\xc3\xa9\n
  4:\n
+ 5:foo $5 x xx\n
  6:x \xc3\x89 \xc3\x89 FOO Foo   \n
  7:   $5 xx 1\n
  8:Foo Foo xx\n
@@ -9864,9 +9802,9 @@ $ 0	-i	-o	-b	-z	-r	$1	--colors	match:none	--sort	path	--	\\bfoo\\b	packed/a.zst
  120:\n
  128:\n
  136:\n
-$ 1	--trim	-A	4	-B	0	-g	/plain	--sort	path	--	\\w{5} 	packed	plain
+$ 1	--trim	-A	4	-B	0	-g	/plain	--sort	path	--	[a-z]{4,}	packed	plain
 $ 1	-H	--heading	--color=always	--no-mmap	--hidden	-M	30	--iglob	**/deep	--sort	path	--	\\Afoo	rules
-$ 1	--column	-b	--stats	--hidden	-B	3	-g	!**/lib/**	--max-depth	0	--max-filesize	5	--sort	modified	--	[[:alpha:]]+\\(	packed	code
+$ 1	--column	-b	--stats	--hidden	-B	3	-g	!**/lib/**	--max-depth	0	--max-filesize	5	--sort	modified	--	\\x66oo	packed	code
  \n
  0 matches\n
  0 matched lines\n
@@ -9882,7 +9820,7 @@ $ 0	-i	-o	--column	--vimgrep	-B	1	-T	js	--sort	path	--	o	code/UP.TXT
 $ 0	-i	--heading	--color=always	--binary	--sort	modified	--	42	odd/u16le.txt
  \x1b[0m\x1b[1m\x1b[31m42\x1b[0m \t\n
  \x1b[0m\x1b[1m\x1b[31m42\x1b[0m\n
-$ 1	-c	--max-columns-preview	--no-mmap	--no-ignore	--no-ignore-dot	-U	--multiline-dotall	--sort	path	--	(?s)foo.*bar	norepo
+$ 1	-c	--max-columns-preview	--no-mmap	--no-ignore	--no-ignore-dot	-U	--multiline-dotall	--sort	path	--	o\\n+b	norepo
 $ 0	--trim	--no-unicode	--iglob	!plain/a*	--sort	path	--	o?	code
  code/Makefile:all: foo\n
  code/Makefile:cc foo.c\n
@@ -9904,7 +9842,7 @@ $ 0	--trim	--no-unicode	--iglob	!plain/a*	--sort	path	--	o?	code
  code/main.rs:}\n
 $ 0	-n	-i	-S	-l	--column	-M	1	-T	txt	-g	.*	--sortr	modified	--	foo|bar	code/lib/util.c
  code/lib/util.c\n
-$ 1	-c	--heading	-A	1	-M	20	--field-match-separator	|	--max-depth	1	--sort	path	--	[[:alpha:]]+\\(	./
+$ 1	-c	--heading	-A	1	-M	20	--field-match-separator	|	--max-depth	1	--sort	path	--	\\x66oo	./
 $ 0	-n	-i	--column	-H	--heading	-0	--null-data	--iglob	!*.txt	--sortr	path	--	[^ ]+$	code/lib/
  code/lib/util.h\x001:13:int foo(int x);\n
  \x00\x00code/lib/util.c\x001:47:#include <foo.h>\n
@@ -9914,7 +9852,23 @@ $ 0	-n	-i	--column	-H	--heading	-0	--null-data	--iglob	!*.txt	--sortr	path	--	[^
  \x00\x00code/lib/deep/x.py\x001:23:def foo():\n
      return "bar"\n
  \x00
-$ 1	--stop-on-nonmatch	-g	rules/**	--sort	modified	--	[[:alpha:]]+\\(	./
+$ 0	--stop-on-nonmatch	-g	rules/**	--sort	modified	--	\\x66oo	./
+ ./rules/build/o.txt:foo\n
+ ./rules/sub/top.txt:foo\n
+ ./rules/sub/c.md:foo\n
+ ./rules/top.txt:foo\n
+ ./rules/sub/b.md:foo\n
+ ./rules/keep.log:foo\n
+ ./rules/sub/q1.txt:foo\n
+ ./rules/a.log:foo\n
+ ./rules/.dot:foo\n
+ ./rules/.hidden/x.txt:foo\n
+ ./rules/rg.txt:foo\n
+ ./rules/ignored.txt:foo\n
+ ./rules/excluded.txt:foo\n
+ ./rules/sub/gen/g.h:foo\n
+ ./rules/sub/gen/g.c:foo\n
+ ./rules/sub/build/o.txt:foo\n
 $ 1	-n	-o	-t	py	--sortr	modified	--files	--	plain
 $ 0	-n	-v	-x	--stop-on-nonmatch	-L	--colors	match:none	-t	c	--ignore-file	lists/ig	--sort	modified	--	^	code/lib/	code
  code/lib/util.h:1:int foo(int x);\n
@@ -9928,7 +9882,10 @@ $ 0	-n	-v	-x	--stop-on-nonmatch	-L	--colors	match:none	-t	c	--ignore-file	lists/
  code/lib/util.c:3:\treturn x + 1;\n
  code/lib/util.c:4:}\n
 $ 1	-w	-H	-I	-m	2	--sort	modified	--	nomatch	./
-$ 1	-n	--vimgrep	-m	2	--sort	path	--	foo(?:\\w|-)	rules/.hidden	code/lib/
+$ 0	-n	--vimgrep	-m	2	--sort	path	--	[[:alpha:]]+\\(	rules/.hidden	code/lib/
+ code/lib/deep/x.py:1:5:def foo():\n
+ code/lib/util.c:2:5:int foo(int x) {\n
+ code/lib/util.h:1:5:int foo(int x);\n
 $ 1	-S	-l	-o	--heading	-uu	-m	2	-E	utf-8	-g	!.git	-g	code/	--sortr	modified	--files	--	code	links
 $ 0	-n	-a	--hidden	--sort	path	--	bar	rules/sub	odd
  odd/bad.txt:1:foo \xff\xfe bar\n
@@ -9962,8 +9919,8 @@ $ 0	--files-without-match	-b	-H	-I	--color=always	--stats	--iglob	!**/lib/**	--s
  \x1b[0m\x1b[35mrules/sub/gen/g.h\x1b[0m\n
 $ 0	-w	--column	-H	--sort	modified	--files	--	code/lib/util.h
  code/lib/util.h\n
-$ 0	-i	-b	--color=always	--sort	modified	-e[a-z]{4,}	-e$	--	rules/.hidden	links
- \x1b[0m\x1b[35mrules/.hidden/x.txt\x1b[0m:\x1b[0m0\x1b[0m:foo\n
+$ 0	-i	-b	--color=always	--sort	modified	-efoobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	-e$	--	rules/.hidden	links
+ \x1b[0m\x1b[35mrules/.hidden/x.txt\x1b[0m:\x1b[0m0\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
 $ 0	--color=always	--stop-on-nonmatch	--no-ignore	--sort	path	--files	--	packed/fake.gz	code/lib/deep/x.py	plain/long.txt
  \x1b[0m\x1b[35mpacked/fake.gz\x1b[0m\n
  \x1b[0m\x1b[35mcode/lib/deep/x.py\x1b[0m\n
@@ -10160,8 +10117,7 @@ $ 0	-n	--stats	-L	-P	--sort	modified	--	fo+	plain/c.md
 $ 1	-L	-g	[a-c].*	--sort	modified	--	(?i)foo	rules/.hidden	code/lib/
 $ 0	-w	-I	-m	1	-g	!plain/a*	--sort	modified	--files	--	odd/late.dat
  odd/late.dat\n
-$ 0	-n	-i	--color=always	-T	c	-g	rules/**	--max-depth	0	--sort	path	--	\\S+ \\S+	packed/bin.gz	odd/late.dat	odd/latin.txt
- \x1b[0m\x1b[35modd/late.dat\x1b[0m: binary file matches (found "\\0" byte around offset 241)\n
+$ 1	-n	-i	--color=always	-T	c	-g	rules/**	--max-depth	0	--sort	modified	--	foo(?:\\w|-)	packed/cut.gz
 $ 1	--color=always	--hidden	-E	utf-8	-T	js	-g	*.TXT	--ignore-file	lists/ig	--sort	modified	--	bar	./
 $ 1	-n	-c	-q	--include-zero	-H	--null-data	-m	2	-P	--sort	path	--	foo$	code/lib/util.h
 $ 0	-o	-H	-I	--passthru	--stats	--sort	modified	-eline [0-9]*4	-e\\p{L}+	--	code/README.md	code/main.rs
@@ -10259,7 +10215,7 @@ $ 1	-n	--vimgrep	-t	c	-g	**/deep	--sortr	modified	--	word_a	./
 $ 0	-v	-b	--sort	path	--	foo	packed/a.zst	plain/sp ace.txt
  packed/a.zst: binary file matches (found "\\0" byte around offset 7)\n
 $ 1	-c	--files-without-match	--column	--stop-on-nonmatch	--sort	modified	--	[0-9]+	links
-$ 1	-S	--passthru	-C	1	--sort	path	--	foo(?:\\w|-)	odd
+$ 1	-S	--passthru	-C	1	--sort	path	--	[[:alpha:]]+\\(	odd
 $ 0	-o	--vimgrep	--heading	--no-mmap	--no-ignore-vcs	-M	1	-g	[a-c].*	--iglob	!plain/a*	--sort	modified	--	(f)(o*)	./
  ./rules/sub/c.md:1:1:[Omitted long matching line]\n
  ./rules/sub/b.md:1:1:[Omitted long matching line]\n
@@ -10284,11 +10240,11 @@ $ 0	-v	--include-zero	--crlf	-z	--no-ignore-exclude	-M	1	--sort	path	--files	--	
 $ 0	-u	-A	3	-C	2	-m	1	-t	py	--max-depth	2	-U	--sortr	modified	--	[^ ]+$	packed/a.zst	plain/sp ace.txt
  plain/sp ace.txt:foo 1\n
  packed/a.zst: binary file matches (found "\\0" byte around offset 7)\n
-$ 0	-n	-q	--column	--heading	--stats	-L	-M	12	--max-depth	2	--sort	modified	--	foo(?:\\w|-)	norepo	.
+$ 0	-n	-q	--column	--heading	--stats	-L	-M	12	--max-depth	2	--sort	modified	--	[[:alpha:]]+\\(	norepo	.
  \n
- 10 matches\n
- 8 matched lines\n
- 5 files contained matches\n
+ 2 matches\n
+ 2 matched lines\n
+ 2 files contained matches\n
  43 files searched\n
  0 bytes printed\n
  2516 bytes searched\n
@@ -10305,14 +10261,19 @@ $ 0	-S	--column	-b	--trim	--null-data	--no-mmap	--no-ignore-vcs	--sort	path	--	\
  \x00
 $ 0	--json	--include-zero	-A	1	-U	--sort	path	--files	--	packed/a.tgz
  packed/a.tgz\n
-$ 1	-o	-I	--hidden	--no-ignore-parent	-B	3	-m	3	-g	code/	--max-filesize	20	--sort	modified	--	\\w{5} 	code/UP.TXT
+$ 1	-o	-I	--hidden	--no-ignore-parent	-B	3	-m	3	-g	code/	--max-filesize	20	--sort	modified	--	[a-z]{4,}	code/UP.TXT
 $ 0	--max-columns-preview	--no-mmap	-B	2	-M	20	-g	!**/lib/**	--sort	path	--files	--	code
  code/Makefile\n
  code/README.md\n
  code/UP.TXT\n
  code/a.test.js\n
  code/main.rs\n
-$ 1	-C	1	-M	20	-E	latin1	--iglob	*.TXT	--sort	path	--	[a-z]{4,}	rules/sub	packed
+$ 0	-C	1	-M	20	-E	latin1	--iglob	*.TXT	--sort	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	rules/sub	packed
+ rules/sub/q1.txt:foo\n
+ --\n
+ rules/sub/top.txt:foo\n
+ --\n
+ packed/plain.txt:foo\n
 $ 0	-i	-T	txt	--sort	path	--files	--	rules/.hidden	rules/sub
  rules/sub/c.md\n
  rules/sub/gen/g.h\n
@@ -10454,10 +10415,20 @@ $ 0<code/lib/util.c	-C	4	-m	4	--sort	path	--	(f)(o*)	-
  \treturn x + 1;\n
  }\n
 $ 1	-n	-w	--color=always	-T	js	--iglob	!*.txt	--sort	path	--	^$	plain/many.txt
-$ 1	-L	--field-context-separator	\\t	--sort	path	--	[a-z]{4,}	rules/build	norepo
+$ 0	-L	--field-context-separator	\\t	--sort	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	rules/build	norepo
+ rules/build/o.txt:foo\n
+ norepo/a.log:foo\n
+ norepo/b.txt:foo\n
 $ 1	-n	--heading	--no-ignore-vcs	-B	4	--iglob	!plain/a*	--sortr	path	--	\\s	packed	rules/build
-$ 0	-u	--hidden	--no-ignore-vcs	-E	latin1	-g	/plain	--sort	path	--	[[:alpha:]]+\\(	code/Makefile	packed/cut.gz	code/lib/util.c	plain/crlf.txt
+$ 0	-u	--hidden	--no-ignore-vcs	-E	latin1	-g	/plain	--sort	path	--	\\x66oo	code/Makefile	packed/cut.gz	code/lib/util.c	plain/crlf.txt
+ code/Makefile:all: foo\n
+ code/Makefile:\tcc foo.c\n
+ code/lib/util.c:#include <foo.h>\n
  code/lib/util.c:int foo(int x) {\n
+ plain/crlf.txt:foo\x0d\n
+ plain/crlf.txt:\xc3\x83\xc5\xb8 a-b "q" foo bar $5 foobar\x0d\n
+ plain/crlf.txt:$5 FOO foobar 1 42 xx\x0d\n
+ plain/crlf.txt:foobar foo\x0d\n
 $ 1	-i	--count-matches	--column	--no-ignore-exclude	-t	c	--sort	path	--	\\Afoo	rules/build	norepo
 $ 0	-n	-w	--color=always	--no-mmap	--no-require-git	-m	1	-g	[a-c].*	--sort	modified	--files	--	packed/a.txt.gz
  \x1b[0m\x1b[35mpacked/a.txt.gz\x1b[0m\n
@@ -10480,12 +10451,6 @@ $ 0	-a	-g	*.txt	--sort	modified	--	42	odd
  odd/zeros.txt:\xc3\xa9\x00\xc3\x9f\x00\xc5\xbf \\n foo bar (z) foobar $5\x00   Foo a-b foo FOO bar\x00foobar bar \xc5\xbf 42 \\n 42\x00   Foo\x00bar\x00\t Foo x $5 xx   \x00\n
 $ 0	-n	--column	-a	--sort	path	--files	--	odd/late.dat
  odd/late.dat\n
-$ 0	--vimgrep	-a	--sortr	path	--	[[:alpha:]]+\\(	./
- ./code/main.rs:1:4:fn main() {\n
- ./code/lib/util.h:1:5:int foo(int x);\n
- ./code/lib/util.c:2:5:int foo(int x) {\n
- ./code/lib/deep/x.py:1:5:def foo():\n
- ./code/a.test.js:1:1:foo();\n
 $ 2	-x	-z	--max-depth	2	--sort	modified	--	foo|bar	rules/build	.
  rules/build/o.txt:foo\n
  ./packed/a.zst:foo\n
@@ -10532,7 +10497,108 @@ $ 2	-x	-z	--max-depth	2	--sort	modified	--	foo|bar	rules/build	.
  ./norepo/a.log:foo\n
  ./odd/n\xff.txt:foo\n
  ./lists/pats:foo\n
+$ 0	-n	-o	--column	--heading	--trim	--stats	--crlf	-a	--no-require-git	--ignore-file	lists/ig	-U	--multiline-dotall	--sortr	path	--	foo\\n	./
+ ./rules/sub/top.txt\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./rules/sub/gen/g.h\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./rules/sub/c.md\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./rules/keep.log\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./rules/a.log\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./packed/plain.txt\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./packed/fake.gz\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./packed/a.zst\x0d\n
+ 1:11:foo\x0d\n
+ \x0d\n
+ ./odd/n\xff.txt\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./odd/nul.dat\x0d\n
+ 2:6:foo\x0d\n
+ \x0d\n
+ ./odd/late.dat\x0d\n
+ 21:1:foo\x0d\n
+ 23:1:foo\x0d\n
+ \x0d\n
+ ./odd/bom8.txt\x0d\n
+ 2:1:foo\x0d\n
+ \x0d\n
+ ./odd/bad.txt\x0d\n
+ 2:3:foo\x0d\n
+ 4:1:foo\x0d\n
+ \x0d\n
+ ./norepo/b.txt\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./lists/pats\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./lists/blank\x0d\n
+ 1:1:foo\x0d\n
+ \x0d\n
+ ./code/README.md\x0d\n
+ 1:3:foo\x0d\n
+ \x0d\n
+ ./code/Makefile\x0d\n
+ 1:6:foo\x0d\n
+ \n
+ 20 matches\n
+ 20 matched lines\n
+ 18 files contained matches\n
+ 34 files searched\n
+ 520 bytes printed\n
+ 1090 bytes searched\n
+  seconds spent searching\n
+  seconds total\n
 $ 1	-n	-i	-w	-o	--null-data	--stop-on-nonmatch	--no-ignore-vcs	--no-require-git	-m	0	-E	none	-t	rust	-P	--sort	path	--	.*	packed/fake.gz
+$ 0	-n	--column	-a	-M	20	-g	!**/lib/**	-U	--sort	path	--	foo\\n	.	code/lib/
+ ./code/Makefile:1:6:all: foo\n
+ ./code/README.md:1:3:# foo\n
+ ./lists/blank:1:1:foo\n
+ ./lists/pats:1:1:foo\n
+ ./norepo/a.log:1:1:foo\n
+ ./norepo/b.txt:1:1:foo\n
+ ./odd/bad.txt:2:3:\xc3 foo\n
+ ./odd/bad.txt:4:1:foo\n
+ ./odd/bom8.txt:2:1:foo\n
+ ./odd/late.dat:21:1:foo\n
+ ./odd/late.dat:23:1:foo\n
+ ./odd/nul.dat:2:6:bar\x00 foo\n
+ ./odd/n\xff.txt:1:1:foo\n
+ ./packed/a.zst:1:11:(\xb5/\xfd\x04h\xbd\x00\x00\x80foo\n
+ ./packed/fake.gz:1:1:foo\n
+ ./packed/plain.txt:1:1:foo\n
+ ./plain/c.md:1:1:foo\n
+ ./plain/c.md:5:1:foo\n
+ ./plain/c.md:9:1:foo\n
+ ./plain/long.txt:2:7:short foo\n
+ ./plain/long.txt:3:7:[Omitted long line with 2 matches]\n
+ ./plain/many.txt:1:8:line 0 foo\n
+ ./plain/many.txt:8:8:line 7 foo\n
+ ./plain/many.txt:15:9:line 14 foo\n
+ ./plain/many.txt:22:9:line 21 foo\n
+ ./plain/many.txt:29:9:line 28 foo\n
+ ./plain/many.txt:36:9:line 35 foo\n
+ ./plain/many.txt:43:9:line 42 foo\n
+ ./plain/many.txt:50:9:line 49 foo\n
+ ./plain/many.txt:57:9:line 56 foo\n
+ ./rules/a.log:1:1:foo\n
+ ./rules/keep.log:1:1:foo\n
+ ./rules/sub/c.md:1:1:foo\n
+ ./rules/sub/gen/g.h:1:1:foo\n
+ ./rules/sub/top.txt:1:1:foo\n
 $ 0	--column	-b	--vimgrep	--no-context-separator	-g	*.{rs,c}	-g	[a-c].*	--sort	path	--	$	rules/sub
  rules/sub/b.md:1:4:3:foo\n
  rules/sub/c.md:1:4:3:foo\n
@@ -10685,13 +10751,13 @@ $ 0	-n	-m	4	--field-context-separator	\\t	--sort	path	--files	--	./
  ./rules/sub/top.txt\n
 $ 1	-x	--color=always	-m	0	-P	--sort	path	-e[0-9]+	-e(?<!foo)bar	--	rules/.hidden
 $ 1<packed/a.txt.gz	-S	-F	-I	--heading	-L	--no-ignore	-g	plain/*.md	--sort	path	--	\\p{L}+	-
-$ 0	-n	-q	-I	--trim	--no-mmap	-g	!*.txt	--sort	path	-e\\p{L}+	-e[a-z]{4,}	-e(?x) f o o	--	.	norepo
+$ 0	-n	-q	-I	--trim	--no-mmap	-g	!*.txt	--sort	path	-e\\p{L}+	-efoobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	-e(?x) f o o	--	.	norepo
 $ 0<odd/latin.txt	-n	-u	-C	3	--path-separator	|	-t	rust	-t	c	-g	.*	--iglob	*.txt	--sort	path	--files	--	-
  <stdin>\n
 $ 1	--color=always	-a	-uu	--no-mmap	--no-ignore-exclude	--iglob	[a-c].*	--sortr	modified	--	\\S+ \\S+	rules	rules/.hidden
 $ 0	-n	--glob-case-insensitive	--sort	path	--files	--	odd/u16le.txt
  odd/u16le.txt\n
-$ 1	-n	-F	--passthru	--stats	--crlf	--max-depth	1	--sort	path	--	\\w{5} 	.
+$ 1	-n	-F	--passthru	--stats	--crlf	--max-depth	1	--sort	path	--	[a-z]{4,}	.
  \n
  0 matches\n
  0 matched lines\n
@@ -10714,7 +10780,12 @@ $ 0	-n	--sort	path	-eo	-e[0-9]+	--	rules	packed
  packed/fake.gz:1:foo\n
  packed/plain.txt:1:foo\n
 $ 1	--count-matches	-I	-L	-B	2	-g	*.{rs,c}	--iglob	*.TXT	--sort	modified	--	(foo|x) (bar|1)	odd/u16le.txt
-$ 0	-i	--files-without-match	-g	b*	--max-filesize	1K	-U	--sort	modified	--	foo\\n	./
+$ 0	-i	--files-without-match	-g	b*	--max-filesize	1K	-U	--sort	modified	--	x\\s*\\n\\s*f	./
+ ./rules/sub/b.md\n
+ ./odd/bom8.txt\n
+ ./odd/bad.txt\n
+ ./norepo/b.txt\n
+ ./lists/blank\n
  ./plain/b.txt\n
 $ 1	-A	3	--field-match-separator	|	--sort	modified	--	nomatch	odd/latin.txt	plain/nl.txt	packed/bin.gz	plain/b.txt
 $ 0	-n	-S	-H	-g	*.txt	-U	--sort	modified	--	\\w+	plain/c.md
@@ -10752,13 +10823,15 @@ $ 0	-S	--column	--vimgrep	-B	3	-M	20	--sort	path	--	(?P<n>o+)b	./
 $ 0	--max-columns-preview	--stop-on-nonmatch	--field-match-separator	|	-U	--sortr	path	--	\\s	odd/late.dat	packed/a.zst
  packed/a.zst: binary file matches (found "\\0" byte around offset 7)\n
  odd/late.dat: binary file matches (found "\\0" byte around offset 241)\n
-$ 1	-i	-b	--stats	-B	4	--sort	path	--	[[:alpha:]]+\\(	odd/bom8.txt
+$ 0	-i	-b	--stats	-B	4	--sort	path	--	\\x66oo	odd/bom8.txt
+ 0:foo bar\n
+ 8:foo\n
  \n
- 0 matches\n
- 0 matched lines\n
- 0 files contained matches\n
+ 2 matches\n
+ 2 matched lines\n
+ 1 files contained matches\n
  1 files searched\n
- 0 bytes printed\n
+ 16 bytes printed\n
  12 bytes searched\n
   seconds spent searching\n
   seconds total\n
@@ -10773,7 +10846,7 @@ $ 0	-n	--column	-b	--null-data	--binary	--no-mmap	--sortr	modified	-e^foo	-efoo$
  foobar foo\x0d\n
  \x0d\n
  \x00
-$ 1<plain/nl.txt	-n	-S	-c	--max-columns-preview	-C	2	-m	1	--sort	path	--	\\x66oo	-
+$ 1<plain/nl.txt	-n	-S	-c	--max-columns-preview	-C	2	-m	1	--sort	path	--	(?:\\pL{4})+\\b	-
 $ 0	--hidden	--no-ignore	-E	utf-16le	-t	rust	-T	c	-g	code/	--sort	path	--files	--	packed/cut.gz
  packed/cut.gz\n
 $ 1	-w	--max-columns-preview	-A	4	-t	py	--sortr	path	--	[^ ]+$	rules/build	norepo
@@ -10855,7 +10928,7 @@ $ 0	-n	--count-matches	-I	--null-data	--no-mmap	-B	4	-C	3	-M	20	-g	plain/*.md	--
 $ 1	-t	txt	--sort	path	-e^$	-eline [0-9]*4	--	code/main.rs
 $ 0	--column	--heading	--no-mmap	-g	!**/lib/**	--iglob	rules/**	--max-filesize	20	--sort	path	--files	--	plain/words.txt
  plain/words.txt\n
-$ 1	-x	--column	--stats	--hidden	--no-ignore-parent	-m	2	-g	*.{rs,c}	--sortr	path	--	[[:alpha:]]+\\(	odd/zeros.txt
+$ 1	-x	--column	--stats	--hidden	--no-ignore-parent	-m	2	-g	*.{rs,c}	--sortr	path	--	\\x66oo	odd/zeros.txt
  \n
  0 matches\n
  0 matched lines\n
@@ -10865,8 +10938,43 @@ $ 1	-x	--column	--stats	--hidden	--no-ignore-parent	-m	2	-g	*.{rs,c}	--sortr	pat
  2 bytes searched\n
   seconds spent searching\n
   seconds total\n
-$ 1	--color=always	--null-data	-m	3	--context-separator		-T	rust	--ignore-file	lists/ig	--sortr	path	-e\\.	-e\\.	--	packed/a.zst
-$ 1	-n	-i	-o	--max-columns-preview	-u	--stop-on-nonmatch	--no-ignore-exclude	-r	${n}!	-t	txt	-U	--multiline-dotall	--sort	path	--	(?s)foo.*bar	packed	code/lib/
+$ 0	--color=always	--null-data	-m	3	--context-separator		-T	rust	--ignore-file	lists/ig	--sort	modified	-e\\.	-efoo(?:\\w|-)	--	./
+ \x1b[0m\x1b[35m./code/lib/util.c\x1b[0m:#include <foo\x1b[0m\x1b[1m\x1b[31m.\x1b[0mh>\n
+ int foo(int x) {\n
+ \treturn x + 1;\n
+ }\n
+ \x00\x1b[0m\x1b[35m./odd/zeros.txt\x1b[0m:\xc5\xbf \\n foo bar (z) \x1b[0m\x1b[1m\x1b[31mfoob\x1b[0mar $5\x00\x1b[0m\x1b[35m./odd/zeros.txt\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoob\x1b[0mar bar \xc5\xbf 42 \\n 42\x00\x1b[0m\x1b[35m./odd/late.dat\x1b[0m:\t word_a "q"\n
+ $5 \t 42 \\n FOO $5\n
+ \xc3\xa9    42 \xc3\xa9 (z) xx\n
+ \n
+ Foo bar foo \x1b[0m\x1b[1m\x1b[31mfoob\x1b[0mar foo Foo FOO\n
+ Foo a-b x\n
+ word_a\n
+ (z) $5    word_a\n
+ \xc5\xbf a-b 42\n
+ Foo \t \xc3\x89 \xc3\x89\n
+ 42 \xc3\x9f $5\n
+ \t    word_a 42 word_a   \n
+ Foo 42 FOO \x1b[0m\x1b[1m\x1b[31mfoob\x1b[0mar\n
+ \xc3\x9f bar\n
+ "q" \\n   \n
+ \n
+ \n
+ \xc5\xbf\n
+ 42 x\n
+ bar \t \\n "q" word_a\n
+ foo\n
+ \x00\x1b[0m\x1b[35m./lists/ig\x1b[0m:*\x1b[0m\x1b[1m\x1b[31m.\x1b[0mrs\n
+ plain/\n
+ \x00\x1b[0m\x1b[35m./code/README.md\x1b[0m:# foo\n
+ \n
+ See bar\x1b[0m\x1b[1m\x1b[31m.\x1b[0m\n
+ \x00\x1b[0m\x1b[35m./code/Makefile\x1b[0m:all: foo\n
+ \tcc foo\x1b[0m\x1b[1m\x1b[31m.\x1b[0mc\n
+ \x00\x1b[0m\x1b[35m./lists/pats\x1b[0m:foo\n
+ 4\x1b[0m\x1b[1m\x1b[31m.\x1b[0m\n
+ \x00
+$ 1	-n	-i	-o	--max-columns-preview	-u	--stop-on-nonmatch	--no-ignore-exclude	-r	${n}!	-t	txt	-U	--multiline-dotall	--sort	path	--	o\\n+b	packed	code/lib/
 $ 1	-c	-b	--no-require-git	-g	**/deep	--sort	modified	--	$	rules/sub	code/lib/
 $ 0	--no-mmap	--no-ignore-dot	-A	1	--sort	path	--	[0-9]+	odd/bad.txt	code/a.test.js	code/Makefile	packed/a.zst
  odd/bad.txt: x\xe2\x82 1\n
@@ -10925,7 +11033,7 @@ $ 0	-I	--no-context-separator	--no-ignore	-M	7	-T	c	-g	!**/lib/**	--max-filesize
  foo();\n
 $ 1	-o	--max-columns-preview	-r	$$	--field-match-separator	|	--sortr	path	--	42	packed/cut.gz
 $ 1	--files-without-match	-g	*.{rs,c}	--sort	path	--	fo+	code/lib/util.h
-$ 1	--column	--binary	--sortr	modified	--	foo(?:\\w|-)	packed/a.tgz	odd/u16be.txt
+$ 1	--column	--binary	--sortr	modified	--	[[:alpha:]]+\\(	packed/a.tgz	odd/u16be.txt
 $ 0	-n	--column	-A	3	--path-separator	|	--sortr	path	--files	--	rules
  rules|sub|top.txt\n
  rules|sub|gen|g.h\n
@@ -10948,7 +11056,7 @@ $ 1	-n	--count-matches	--json	--crlf	-u	--sort	modified	--	\\.	packed/a.zst	odd/
  {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":515,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":3,"searches_with_match":0}},"type":"summary"}\n
 $ 0	-c	-M	7	--sort	path	--	\\S+ \\S+	code/lib/deep/x.py
  2\n
-$ 1	-w	-c	--null-data	-uuu	-M	12	--sort	modified	--	\\w{5} 	code/UP.TXT	packed/plain.txt	odd/nul.dat	plain/empty.txt
+$ 1	-w	-c	--null-data	-uuu	-M	12	--sort	modified	--	[a-z]{4,}	code/UP.TXT	packed/plain.txt	odd/nul.dat	plain/empty.txt
 $ 1<plain/c.md	-n	-o	-L	-r	$1	--sort	path	--	\xc3\xa9	-
 $ 1	--color=always	--stats	-r	X	--path-separator	|	-g	*.TXT	--sort	modified	--	(f)(o*)	rules/build	rules/.hidden
  \n
@@ -10962,21 +11070,17 @@ $ 1	--color=always	--stats	-r	X	--path-separator	|	-g	*.TXT	--sort	modified	--	(
   seconds total\n
 $ 1	-F	-b	-0	--no-ignore-parent	-g	[a-c].*	--max-depth	1	--sort	modified	--	foo	./
 $ 1	-n	--heading	--no-mmap	-A	2	-B	3	-g	.*	-P	--sort	modified	--	\\d++(?! )	packed/a.txt.gz
-$ 0	-n	--json	-b	--trim	-z	-C	4	--context-separator		-U	--sort	path	--	\\s+	packed/a.txt.gz
- {"type":"begin","data":{"path":{"text":"packed/a.txt.gz"}}}\n
- {"type":"match","data":{"path":{"text":"packed/a.txt.gz"},"lines":{"text":"foo\\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"\\n"},"start":3,"end":4}]}}\n
- {"type":"match","data":{"path":{"text":"packed/a.txt.gz"},"lines":{"text":"bar\\n"},"line_number":2,"absolute_offset":4,"submatches":[{"match":{"text":"\\n"},"start":3,"end":4}]}}\n
- {"type":"match","data":{"path":{"text":"packed/a.txt.gz"},"lines":{"text":"foo bar\\n"},"line_number":3,"absolute_offset":8,"submatches":[{"match":{"text":" "},"start":3,"end":4},{"match":{"text":"\\n"},"start":7,"end":8}]}}\n
- {"type":"end","data":{"path":{"text":"packed/a.txt.gz"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":,"human":"s"},"searches":1,"searches_with_match":1,"bytes_searched":16,"bytes_printed":639,"matched_lines":3,"matches":4}}}\n
- {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":639,"bytes_searched":16,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":3,"matches":4,"searches":1,"searches_with_match":1}},"type":"summary"}\n
+$ 1	-n	--json	-b	--trim	-z	-C	4	--context-separator		-U	--sort	path	--	foo[^x]*x	packed/a.txt.gz
+ {"data":{"elapsed_total":{"human":"s","nanos":,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":16,"elapsed":{"human":"s","nanos":,"secs":0},"matched_lines":0,"matches":0,"searches":1,"searches_with_match":0}},"type":"summary"}\n
 $ 0	-n	-q	-t	c	--sort	path	--	$	.
 $ 1	-i	--no-ignore	--no-ignore-files	-A	0	--context-separator		--sort	path	--	(?P<n>o+)b	packed/a.zst
 $ 0	-l	-o	-r	<$2$1>	-U	--sort	modified	-e$	-e(?i)foo	-ebar	--	plain/c.md
  plain/c.md\n
 $ 0	-S	-o	-0	--no-unicode	--max-depth	2	--sort	path	--files	--	./
  ./code/Makefile\x00./code/README.md\x00./code/UP.TXT\x00./code/a.test.js\x00./code/main.rs\x00./lists/blank\x00./lists/ig\x00./lists/none\x00./lists/pats\x00./norepo/a.log\x00./norepo/b.txt\x00./odd/bad.txt\x00./odd/bom8.txt\x00./odd/late.dat\x00./odd/latin.txt\x00./odd/nul.dat\x00./odd/n\xff.txt\x00./odd/u16be.txt\x00./odd/u16le.txt\x00./odd/zeros.txt\x00./packed/a.tgz\x00./packed/a.txt.gz\x00./packed/a.zst\x00./packed/bin.gz\x00./packed/cut.gz\x00./packed/fake.gz\x00./packed/plain.txt\x00./packed/two.gz\x00./plain/a.txt\x00./plain/b.txt\x00./plain/c.md\x00./plain/crlf.txt\x00./plain/empty.txt\x00./plain/long.txt\x00./plain/many.txt\x00./plain/nl.txt\x00./plain/sp ace.txt\x00./plain/words.txt\x00./rules/a.log\x00./rules/keep.log\x00
-$ 0	-uu	-r	${n}!	-g	.*	-U	--sort	path	--	foo\\n	code/lib/util.h	odd/u16be.txt	plain/b.txt	packed/plain.txt
- packed/plain.txt:!\n
+$ 0	-uu	-r	${n}!	-g	.*	-U	--sort	path	--	foo(?:\\w|-)	code/lib/util.h	odd/u16be.txt	plain/b.txt	packed/plain.txt
+ plain/b.txt:word_a !ar word_a foo bar bar $5\n
+ plain/b.txt:bar \xc5\xbf $5 \xc5\xbf FOO !ar \xc3\xa9\n
 $ 0	-w	-l	-o	--no-unicode	-r	<$2$1>	-g	!plain/a*	--max-filesize	1K	--sortr	modified	--	line [0-9]*4	plain
  plain/many.txt\n
 $ 1	-n	-H	--heading	-0	-r	$1	-t	c	--sort	modified	--	42	./
@@ -10985,11 +11089,11 @@ $ 0	-w	--max-columns-preview	--hidden	--glob-case-insensitive	-t	c	-g	[a-c].*	-P
  #include <foo.h>\n
  int foo(int x) {\n
 $ 1	--color=always	--no-require-git	-C	0	-r	$1	-g	/plain	-g	code/	--type-add	odd:*.dat	--sort	path	--	foo$	packed/a.tgz
-$ 0	--count-matches	-o	-B	2	--sort	path	--	\\w{5} 	odd/u16be.txt
- 1\n
+$ 0	--count-matches	-o	-B	2	--sort	path	--	[a-z]{4,}	odd/u16be.txt
+ 4\n
 $ 0	-n	-o	-H	--stop-on-nonmatch	-U	--multiline-dotall	--sortr	path	--files	--	rules/build
  rules/build/o.txt\n
-$ 1	-n	-v	--color=always	--colors	path:fg:255,0,1	-t	c	--sort	modified	--	\\w{5} 	rules/build
+$ 1	-n	-v	--color=always	--colors	path:fg:255,0,1	-t	c	--sort	modified	--	[a-z]{4,}	rules/build
 $ 1	-i	-w	--heading	-0	-u	--iglob	code/	--max-filesize	20	--sort	path	--	o?	packed/fake.gz
 $ 0	-l	-m	3	--sortr	modified	--	foo.*bar	./
  ./plain/b.txt\n
@@ -11001,7 +11105,7 @@ $ 0	-l	-m	3	--sortr	modified	--	foo.*bar	./
  ./plain/a.txt\n
 $ 0<odd/latin.txt	--column	--heading	--trim	--hidden	--no-ignore	-g	*.TXT	--iglob	!*.txt	--sort	path	--	\\p{L}+	-
  1:1:foo \xe9 bar\n
-$ 1	-w	--stats	-B	1	-g	[a-c].*	--sortr	path	--	\\w{5} 	packed
+$ 1	-w	--stats	-B	1	-g	[a-c].*	--sortr	path	--	[a-z]{4,}	packed
  \n
  0 matches\n
  0 matched lines\n
@@ -11021,7 +11125,7 @@ $ 1	-n	--stats	--no-ignore	--no-ignore-files	-t	all	--sort	path	--	line [0-9]*4	
  51 bytes searched\n
   seconds spent searching\n
   seconds total\n
-$ 1	--color=always	--no-ignore	-t	txt	--max-depth	1	--type-add	odd:*.dat	--sort	path	--	foo(?:\\w|-)	rules/.hidden	code
+$ 1	--color=always	--no-ignore	-t	txt	--max-depth	1	--type-add	odd:*.dat	--sort	path	--	[[:alpha:]]+\\(	rules/.hidden	code
 $ 1	-n	--heading	--passthru	--no-ignore	--no-require-git	-E	latin1	--sort	path	--	bar	code/lib/util.c	odd/n\xff.txt	code/Makefile	packed/bin.gz
  code/lib/util.c\n
  1-#include <foo.h>\n
@@ -11069,7 +11173,8 @@ $ 0	--column	--binary	--sort	path	--	^$	rules/sub	packed
  packed/bin.gz: binary file matches (found "\\0" byte around offset 3)\n
  packed/cut.gz: binary file matches (found "\\0" byte around offset 3)\n
  packed/two.gz: binary file matches (found "\\0" byte around offset 3)\n
-$ 1	-i	-w	-c	-T	c	--sort	path	--	[a-z]{4,}	plain/c.md
+$ 0	-i	-w	-c	-T	c	--sort	path	--	foobar|foo|word_a|42|xx|Foo|a-b|line|bar foo|FOO f|short|let	plain/c.md
+ 6\n
 $ 0	-n	-i	--count-matches	--no-unicode	--no-ignore	--sort	path	-eword_a	-e(f)(o*)	--	./
  ./code/Makefile:2\n
  ./code/README.md:1\n
@@ -11229,11 +11334,16 @@ $ 1	-n	-w	--stats	-t	py	--sort	path	--	a{2}|b{1,3}	packed/bin.gz	plain/many.txt	
   seconds total\n
 $ 0	-b	--no-mmap	-g	plain/*.md	--max-depth	3	--sort	modified	--files	--	code/lib/util.c
  code/lib/util.c\n
-$ 0	-n	-b	-r	${n}!	--field-match-separator	|	-t	c	-T	c	-P	--sort	path	--	(\\w)\\1	code/lib/util.c
- 1|0|#include <f!.h>\n
- 2|17|int f!(int x) {\n
+$ 1	-n	-b	-r	${n}!	--field-match-separator	|	-t	c	-T	c	-P	--sort	path	--	foo(?:\\w|-)	./
 $ 1	--max-columns-preview	-g	plain/*.md	--ignore-file	lists/ig	--sort	path	-f	lists/blank	--	rules/build	rules
-$ 1	--hidden	-B	3	-C	1	-r	$1	-U	--sort	path	--	o\\n+b	code/Makefile	odd/bad.txt	odd/bom8.txt	code/a.test.js
+$ 0	--hidden	-B	3	-C	1	-r	$1	-U	--sort	path	--	\\n	code/Makefile	odd/bad.txt	odd/bom8.txt	code/a.test.js
+ code/Makefile:all: foo\tcc foo.c\n
+ --\n
+ odd/bad.txt:foo \xff\xfe bar\xc3 foo x\xe2\x82 1foo\n
+ --\n
+ odd/bom8.txt:foo barfoo\n
+ --\n
+ code/a.test.js:foo();\n
 $ 1	-C	2	-t	txt	-g	!plain/a*	--sort	modified	--	(foo|x) (bar|1)	packed/a.tgz
 $ 0	-n	--heading	--color=always	--hidden	-g	*.TXT	--iglob	b*	--sort	modified	-f	lists/blank	--	odd	.
  \x1b[0m\x1b[35m./rules/sub/b.md\x1b[0m\n
@@ -11306,10 +11416,7 @@ $ 0	-C	2	-m	3	--colors	path:fg:255,0,1	--ignore-file	lists/ig	--sort	path	-f	lis
  plain/c.md:foo\n
  plain/c.md-\n
  plain/c.md-bar\n
-$ 0	-n	--color=always	--field-context-separator	\\t	--ignore-file	lists/ig	--sort	path	--	\\x66oo	rules/build	packed
- \x1b[0m\x1b[35mrules/build/o.txt\x1b[0m:\x1b[0m\x1b[32m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
- \x1b[0m\x1b[35mpacked/fake.gz\x1b[0m:\x1b[0m\x1b[32m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
- \x1b[0m\x1b[35mpacked/plain.txt\x1b[0m:\x1b[0m\x1b[32m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mfoo\x1b[0m\n
+$ 1	-n	--color=always	--field-context-separator	\\t	--ignore-file	lists/ig	--sort	path	--	(?:\\pL{4})+\\b	rules/build	packed
 $ 0	-n	--hidden	-T	c	--sort	modified	--files	--	./
  ./plain/a.txt\n
  ./norepo/.gitignore\n
