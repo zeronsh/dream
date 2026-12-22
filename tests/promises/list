@@ -122,6 +122,7 @@ sealed std.fmt.Spec by std/fmt.dream
 sealed std.http.Connection by tests/std/http.dream
 sealed std.http.Reply by tests/std/http.dream
 sealed std.io.OsOut by tests/run/output_handlers_inside_each_other.dream
+sealed std.io.SharedOut by tests/run/out_shared_by_threads.dream
 sealed std.map.Map by std/map.dream
 sealed std.mem.Loose by tests/run/plain_bytes.dream
 sealed std.net.Listener by tests/std/net.dream

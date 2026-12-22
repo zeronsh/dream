@@ -1,0 +1,16 @@
+use std.io.SharedOut
+
+fn main()
+    needs Out
+{
+    let rows = [7u32; 200]
+    {
+        provide Out = SharedOut.new()
+        rows.par_each(|n| {
+            Out.print("row {n} of a table that threads write together, {n * 6}\n")
+        })
+        Out.print("")
+        Out.println("all rows")
+    }
+    Out.println("back")
+}
