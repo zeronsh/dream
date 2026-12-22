@@ -653,7 +653,7 @@ impl Reply {
                 let (taken, given) = self.body.read(
                     self.raw.all()[self.raw_at..self.raw_end],
                     mut into
-                ) catch { _ => fail Malformed }
+                ) catch { e => fail refusal(e) }
                 self.raw_at += taken
                 self.received += given as u64
                 if self.received > self.settings.limits.body { fail TooLarge }
@@ -743,6 +743,8 @@ fn gather(mut reply: Reply, mut body: Block) -> usize
     filled
 }
 
+fn refusal(e: Refused) -> HttpError { if e.status == 413 { TooLarge } else { Malformed } }
+
 fn converse(
     move socket: Socket,
     settings: Settings,
@@ -822,7 +824,11 @@ fn exchange(
             reply.body = Body {}
         } else if head.length is Some(_) || head.chunked {
             elsewhere = true
-            reply.body = if head.length is Some(n) { Body.sized(n) } else { Body.chunked() }
+            reply.body = if head.length is Some(n) {
+                Body.sized(n)
+            } else {
+                Body.chunked(settings.limits.body)
+            }
             if reply.raw.size < end - head_end || reply.raw.size == 0 {
                 reply.raw.free()
                 reply.raw = Block.new(max(end - head_end, settings.buffer))
@@ -1115,7 +1121,7 @@ impl Connection {
                 let whole = head.read(
                     self.raw.all()[self.raw_at..self.raw_end],
                     self.settings.limits
-                ) catch { _ => fail Malformed }
+                ) catch { e => fail refusal(e) }
                 if whole { break }
                 if self.raw_at > 0 {
                     self.raw.space().copy_within(self.raw_at, self.raw_end - self.raw_at, 0)
@@ -1138,7 +1144,7 @@ impl Connection {
             self.body = if head_only || has_no_body(head.status) {
                 Body {}
             } else if head.chunked {
-                Body.chunked()
+                Body.chunked(self.settings.limits.body)
             } else if head.length is Some(n) {
                 Body.sized(n)
             } else {
@@ -1165,7 +1171,7 @@ impl Connection {
                 let (taken, given) = self.body.read(
                     self.raw.all()[self.raw_at..self.raw_end],
                     mut into
-                ) catch { _ => { self.reusable = false; fail Malformed } }
+                ) catch { e => { self.reusable = false; fail refusal(e) } }
                 self.raw_at += taken
                 self.received += given as u64
                 if self.received > self.settings.limits.body {

@@ -414,6 +414,7 @@ pub struct Body {
     place: Place = Done
     digits: u32 = 0
     extra: u32 = 0
+    room: u64 = u64.MAX
 }
 
 const MOST_DIGITS: u32 = 15
@@ -425,8 +426,8 @@ impl Body {
     pub fn sized(length: u64) -> Body {
         Body { left: length, place: if length == 0 { Done } else { Data } }
     }
-    pub fn chunked() -> Body {
-        Body { framing: Chunked, place: Size }
+    pub fn chunked(most: u64 = u64.MAX) -> Body {
+        Body { framing: Chunked, place: Size, room: most }
     }
     pub fn until_end() -> Body {
         Body { framing: UntilEnd, left: u64.MAX, place: Data }
@@ -507,6 +508,10 @@ impl Body {
                 SizeEnd => {
                     if b != b'\n' { fail bad_chunk() }
                     self.digits = 0
+                    if self.left > self.room {
+                        fail Refused { status: 413, why: "the body is too large" }
+                    }
+                    self.room -= self.left
                     self.place = if self.left == 0 { LineStart } else { Data }
                 }
                 DataReturn => {

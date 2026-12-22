@@ -183,6 +183,17 @@ fn plain(move given: Vec<u8>) -> String
     text.replace("HTTP/1.1 100 Continue\r\n\r\n", "")
 }
 
+test "a chunk that is too large is refused where it is announced" {
+    let bytes =
+        b"PUT /read HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\na8\r\nshort\r\n1\r\n"
+    let bytes = "{String.from_utf8(bytes.to_vec()).unwrap()}{"x".repeat(300)}"
+    for streams in [false, true] {
+        let whole = plain(run(bytes.bytes(), Weather {}, streams)?)
+        expect whole.starts_with("HTTP/1.1 413 ") && whole.count("HTTP/1.1") == 1
+        expect whole == plain(run(bytes.bytes(), Weather { largest_read: 1 }, streams)?)
+    }
+}
+
 test "the replies do not depend on how the requests are cut" {
     var r = Random.new(7)
     for round in 0..400 {
