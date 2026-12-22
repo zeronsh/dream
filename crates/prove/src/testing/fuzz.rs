@@ -1,6 +1,7 @@
 use super::eval::{Eval, V};
 use crate::judge::{Judge, Tally};
 use crate::quick::Quick;
+use crate::smt::rules::Rule;
 use crate::smt::{Limits, Solver, Verdict, check::check, sat::Origin};
 use crate::term::{Arena, K, Op, T};
 use dream_base::{FxHashMap, sym};
@@ -29,6 +30,7 @@ struct Gen {
     generic: Vec<T>,
     elems: Vec<T>,
     structs: Vec<T>,
+    choices: Vec<T>,
     bound: Vec<T>,
     shifts: bool,
 }
@@ -40,11 +42,13 @@ impl Gen {
         let mut ar = Arena::new();
         let pair = ar.shaped();
         ar.give_shape(pair, vec![vec![K::MATH, K::MATH]]);
+        let choice = ar.shaped();
+        ar.give_shape(choice, vec![vec![K::MATH], vec![K::MATH, K::VAL], vec![]]);
         let mut mk = |k: K, n: usize| (0..n).map(|_| ar.sym(k, sym::EMPTY)).collect::<Vec<T>>();
         let mut ints = mk(K::MATH, 3);
         ints.extend(mk(U8, 2));
-        let (bools, seqs, generic, elems, structs) = (mk(K::BOOL, 2), mk(K::STR, 2), mk(K::SEQ, 2), mk(K::VAL, 2), mk(pair, 3));
-        Gen { ar, r: Rand(seed), ints, bools, seqs, generic, elems, structs, bound: vec![], shifts: false }
+        let (bools, seqs, generic, elems, structs, choices) = (mk(K::BOOL, 2), mk(K::STR, 2), mk(K::SEQ, 2), mk(K::VAL, 2), mk(pair, 3), mk(choice, 3));
+        Gen { ar, r: Rand(seed), ints, bools, seqs, generic, elems, structs, choices, bound: vec![], shifts: false }
     }
     fn pick(&mut self, v: &[T]) -> T {
         v[self.r.below(v.len() as u64) as usize]
@@ -108,9 +112,17 @@ impl Gen {
                     return self.ar.cnt(s, e);
                 }
                 let (a, b, c) = (self.int(0), self.int(0), self.int(0));
-                let (p, q) = (self.ar.sub_seq(s, a, b), self.ar.sub_seq(s, b, c));
+                let from = if self.r.below(4) == 0 { self.int(0) } else { b };
+                let (p, q) = (self.ar.sub_seq(s, a, b), self.ar.sub_seq(s, from, c));
                 let (p, q) = (self.ar.cnt(p, e), self.ar.cnt(q, e));
                 self.ar.sub(p, q)
+            }
+            18 if self.shifts && self.r.below(2) == 0 => {
+                let x = self.choice(d - 1);
+                match self.r.below(3) {
+                    0 => self.ar.tag(x, 3),
+                    v => self.ar.fld(v as u32 - 1, 0, x, K::MATH),
+                }
             }
             18 => {
                 let x = self.structure(d - 1);
@@ -122,7 +134,32 @@ impl Gen {
             }
             _ => {
                 let e = self.elem(d - 1);
-                self.ar.rank(2, e)
+                let key = self.key();
+                self.ar.rank(key, e)
+            }
+        }
+    }
+    fn key(&mut self) -> u64 {
+        if self.shifts { 2 + self.r.below(2) } else { 2 }
+    }
+    fn choice(&mut self, d: u32) -> T {
+        let v = self.choices.clone();
+        if d == 0 || self.r.below(2) == 0 {
+            return self.pick(&v);
+        }
+        match self.r.below(4) {
+            0 => {
+                let a = self.int(d - 1);
+                self.ar.mk(0, 3, &[a])
+            }
+            1 => {
+                let (a, e) = (self.int(d - 1), self.elem(d - 1));
+                self.ar.mk(1, 3, &[a, e])
+            }
+            2 => self.ar.mk(2, 3, &[]),
+            _ => {
+                let (c, a, b) = (self.formula(d - 1), self.choice(d - 1), self.choice(d - 1));
+                self.ar.ite(c, a, b)
             }
         }
     }
@@ -248,13 +285,18 @@ impl Gen {
                 let (a, b) = (self.gen_seq(d - 1), self.gen_seq(d - 1));
                 self.ar.perm(a, b)
             }
+            18 if self.shifts && self.r.below(2) == 0 => {
+                let (a, b) = (self.choice(d - 1), self.choice(d - 1));
+                self.ar.eq(a, b)
+            }
             18..=19 => {
                 let (a, b) = (self.structure(d - 1), self.structure(d - 1));
                 self.ar.eq(a, b)
             }
             17 => {
                 let a = self.any_seq(d - 1);
-                self.ar.sorted(2, a)
+                let key = self.key();
+                self.ar.sorted(key, a)
             }
             _ => {
                 let i = self.ar.sym(K::MATH, sym::EMPTY);
@@ -411,6 +453,10 @@ fn judged_round(seed: u64) -> (Option<String>, Tally) {
     let mut judge = Judge::default();
     let (_, p) = Solver::default().solve_with_proof(&mut g.ar, &facts, &mut (), small);
     judge.hear(&mut g.ar, &p);
+    for _ in 0..3 {
+        let x = if g.r.below(3) == 0 { g.structure(2) } else { g.choice(2) };
+        judge.hear_rule(&mut g.ar, Rule::Parts(x, g.r.below(3) as u32));
+    }
     let wrong = judge.decide(&mut g.ar, seed).err().map(|e| format!("seed {seed}: {e}"));
     (wrong, judge.tally)
 }
@@ -423,6 +469,9 @@ fn every_rule_is_true_in_every_model() {
     let mut tally = Tally::default();
     all.iter().for_each(|x| tally.add(&x.1));
     tally.show();
+    let rules = include_str!("../smt/rules.rs").split_once("pub enum Rule {").unwrap().1.split_once("\n}").unwrap().0;
+    let never: Vec<&str> = rules.lines().filter_map(|l| l.trim().split_once('(')).map(|r| r.0).filter(|r| !tally.heard.keys().any(|k| k.0 == *r)).collect();
+    assert!(rounds < 1500 || never.is_empty(), "no round makes the solver use {never:?}");
     let wrong: Vec<String> = all.iter_mut().filter_map(|x| x.0.take()).collect();
     assert!(wrong.is_empty(), "{} rounds are wrong\n{}", wrong.len(), wrong[..wrong.len().min(8)].join("\n"));
 }

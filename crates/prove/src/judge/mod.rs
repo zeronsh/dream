@@ -2,7 +2,7 @@ mod meaning;
 mod value;
 
 use crate::show::raw;
-use crate::smt::rules;
+use crate::smt::rules::{self, Rule};
 use crate::smt::sat::{Origin, Proof, var};
 use crate::term::{Arena, K, Made, Op, Sort, T};
 use dream_base::{FxHashMap, FxHashSet};
@@ -67,7 +67,7 @@ pub struct Judge {
 impl Judge {
     pub fn hear(&mut self, ar: &mut Arena, p: &Proof) {
         for s in &p.steps {
-            let mut c: Vec<T> = s.clause.iter().map(|&l| if l & 1 == 0 { p.atoms[var(l)] } else { ar.not(p.atoms[var(l)]) }).collect();
+            let c: Vec<T> = s.clause.iter().map(|&l| if l & 1 == 0 { p.atoms[var(l)] } else { ar.not(p.atoms[var(l)]) }).collect();
             let claim = match &s.origin {
                 Origin::Unfold(app, fact) => {
                     self.unfolded.extend(result_of(ar, *app, *fact, &[]));
@@ -76,18 +76,25 @@ impl Judge {
                 Origin::Input(_) | Origin::Learned => continue,
                 Origin::Instance(f, args) => Claim::Instance(*f, args.clone(), ar.instantiate(*f, args)),
                 Origin::Rule(r) => {
-                    c = rules::clause(ar, *r);
-                    let name = format!("{r:?}").split('(').next().unwrap().to_owned();
-                    *self.tally.heard.entry((name.clone(), c.len())).or_default() += 1;
-                    Claim::Clause(name, c)
+                    self.hear_rule(ar, *r);
+                    continue;
                 }
                 Origin::Definition(_) => Claim::Clause("Definition".into(), c),
                 Origin::Congruence => Claim::Clause("Congruence".into(), c),
                 Origin::Arithmetic(_) => Claim::Clause("Arithmetic".into(), c),
             };
-            if self.known.insert(claim.clone()) {
-                self.claims.push(claim);
-            }
+            self.claim(claim);
+        }
+    }
+    pub fn hear_rule(&mut self, ar: &mut Arena, r: Rule) {
+        let c = rules::clause(ar, r);
+        let name = format!("{r:?}").split('(').next().unwrap().to_owned();
+        *self.tally.heard.entry((name.clone(), c.len())).or_default() += 1;
+        self.claim(Claim::Clause(name, c));
+    }
+    fn claim(&mut self, claim: Claim) {
+        if self.known.insert(claim.clone()) {
+            self.claims.push(claim);
         }
     }
 
@@ -126,7 +133,7 @@ impl Judge {
                     Claim::Clause(name, c) => {
                         let vals: Vec<Option<bool>> = c.iter().map(|t| m.holds(*t)).collect();
                         let held = vals.iter().filter(|v| **v == Some(true)).count();
-                        if held == 0 && name == "SortedNeg" && !vals.contains(&None) {
+                        if held == 0 && name == "SortedNeg" && longer_than_tried(&mut m, c[0]) {
                             continue;
                         }
                         self.tally.clauses[vals.contains(&None) as usize] += 1;
@@ -155,6 +162,15 @@ impl Judge {
         }
         Ok(())
     }
+}
+
+fn longer_than_tried(m: &mut Model, sorted: T) -> bool {
+    if m.ar.op(sorted) != Op::Sorted {
+        return false;
+    }
+    let tried: FxHashSet<i128> = m.tuples(&[K::MATH]).iter().filter_map(|t| t[0].int()).collect();
+    let steps = m.value(m.ar.arg(sorted, 0)).and_then(|s| Some(s.seq()?.len() - 1));
+    steps.is_some_and(|n| (0..n).any(|i| !tried.contains(&i)))
 }
 
 fn result_of(ar: &Arena, app: T, fact: T, unless: &[T]) -> Option<Unfolded> {
