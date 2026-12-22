@@ -73,6 +73,10 @@ static void put_float(Out *o, double x) {
         n = snprintf(digits, sizeof digits, "%.*g", precision, x);
         if (strtod(digits, NULL) == x) break;
     }
+    if (n == (int)strspn(digits, "-0123456789")) {
+        memcpy(digits + n, ".0", 2);
+        n += 2;
+    }
     put(o, digits, n);
 }
 

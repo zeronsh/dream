@@ -54,7 +54,7 @@ impl Account<'_> {
         write_string(out, &self.name);
         out.push_str(",\"email\":");
         write_string(out, &self.email);
-        write!(out, ",\"active\":{},\"balance\":{},\"tags\":[", self.active, self.balance).unwrap();
+        write!(out, ",\"active\":{},\"balance\":{:?},\"tags\":[", self.active, self.balance).unwrap();
         for (i, t) in self.tags.iter().enumerate() {
             if i > 0 {
                 out.push(',');
@@ -64,7 +64,7 @@ impl Account<'_> {
         out.push_str("],\"home\":{\"street\":");
         write_string(out, &self.home.street);
         let Position { x, y } = self.home.position;
-        write!(out, ",\"number\":{},\"position\":{{\"x\":{x},\"y\":{y}}}}}}}", self.home.number).unwrap();
+        write!(out, ",\"number\":{},\"position\":{{\"x\":{x:?},\"y\":{y:?}}}}}}}", self.home.number).unwrap();
     }
 }
 
