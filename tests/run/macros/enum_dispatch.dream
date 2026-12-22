@@ -1,0 +1,99 @@
+use std.macros.{Attr, Code, MacroError, Parser, Tokens, Type}
+
+macro dispatch(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser(input)
+    p.expect("trait")?
+    let name = p.ident()?
+    var body = Parser(p.group()?)
+    p.expect("for")?
+    let target = p.ident()?
+    var variants: Vec<Code> = []
+    var list = Parser(p.group()?)
+    while !list.is_empty() {
+        variants.push(list.ident()?.code())
+        let _ = list.eat(",")
+    }
+    var methods: Vec<Code> = []
+    var forwards: Vec<Code> = []
+    while !body.is_empty() {
+        let start = body.rest()
+        body.expect("fn")?
+        let method = body.ident()?
+        let params = body.group()?
+        let result = if body.eat("->") { Some(body.ty()?) } else { None }
+        let signature = start[..start.len - body.rest().len].code()
+        var args: Vec<Code> = []
+        for (i, part) in params.split(",").iter().enumerate() {
+            var q = Parser(part)
+            let changes = q.eat("mut")
+            let arg = q.ident()?
+            if i == 0 {
+                if arg.text != "self" { fail MacroError { msg: "`{method}` must take `self` to be dispatched", span: arg.span } }
+                continue
+            }
+            args.push(if changes { quote { mut $arg } } else { quote { $arg } })
+        }
+        methods.push(signature)
+        let changes = params.len > 0 && params[0].is("mut")
+        forwards.push(quote {
+            $signature {
+                match $if changes { mut } self {
+                    $for v in variants { $v($if changes { mut } inner) => inner.$method($(args.join(","))) }
+                }
+            }
+        })
+    }
+    quote {
+        trait $name { $methods }
+        impl $name for $target { $forwards }
+        $for v in variants {
+            impl From<$v> for $target {
+                fn from(move value: $v) -> $target { $target.$v(move value) }
+            }
+        }
+    }
+}
+
+struct Circle { radius: f64 }
+struct Square { side: f64 }
+
+enum Shape {
+    Circle(Circle)
+    Square(Square)
+}
+
+dispatch! {
+    trait Solid {
+        fn area(self) -> f64
+        fn grow(mut self, by: f64)
+        fn count_into(self, mut total: u32)
+    }
+    for Shape { Circle, Square }
+}
+
+impl Solid for Circle {
+    fn area(self) -> f64 { 3.0 * self.radius * self.radius }
+    fn grow(mut self, by: f64) { self.radius *= by }
+    fn count_into(self, mut total: u32) { total += 1 }
+}
+
+impl Solid for Square {
+    fn area(self) -> f64 { self.side * self.side }
+    fn grow(mut self, by: f64) { self.side *= by }
+    fn count_into(self, mut total: u32) { total += 100 }
+}
+
+fn main()
+    needs Out
+{
+    var shapes: [Shape; 3] = [Shape.from(Circle { radius: 2.0 }), Shape.from(Square { side: 3.0 }), Shape.from(Circle { radius: 1.0 })]
+    var total = 0u32
+    for mut s in mut shapes {
+        s.grow(2.0)
+        s.count_into(mut total)
+    }
+    for s in shapes { Out.println("{s.area():.1}") }
+    Out.println("{total}")
+}

@@ -182,6 +182,8 @@ impl Debug for Token {
 impl Token {
     @native
     pub fn is(self, text: str) -> bool
+    @native
+    pub fn code(self) -> Code
 }
 
 impl [Token] {

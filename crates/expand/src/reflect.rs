@@ -396,6 +396,7 @@ impl Evaluator<'_> {
         let t = match v {
             Value::Tokens(t) => t.clone(),
             Value::Parser(p) => (**p).clone(),
+            Value::Token(_) if n == Nat::code => return Ok(Some(Value::Code(self.to_code(v)?))),
             Value::Token(t) if n == Nat::is => return Ok(Some(Value::Bool(token_is(t, &text)))),
             _ => return Ok(None),
         };

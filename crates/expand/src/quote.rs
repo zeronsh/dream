@@ -18,6 +18,8 @@ pub fn token_text(t: &Token) -> &'static str {
     match t.kind {
         Ident => base_name(t.sym()),
         Int | Float | Str | StrHead | StrMid | StrTail | FmtSpec | ByteStr | Char | Byte | Label | Unknown => t.sym().as_str(),
+        TokenKind::GroupOpen => "(",
+        TokenKind::GroupClose => ")",
         k => k.text(),
     }
 }
@@ -135,7 +137,7 @@ pub fn render(toks: &[Token]) -> String {
 pub fn render_indented(toks: &[Token]) -> String {
     let mut o = String::new();
     let mut depth = 0usize;
-    for (i, t) in toks.iter().filter(|t| !matches!(t.kind, TokenKind::GroupOpen | TokenKind::GroupClose)).enumerate() {
+    for (i, t) in toks.iter().enumerate() {
         depth -= t.kind.is_close() as usize;
         if i > 0 && t.nl {
             o.push('\n');
@@ -168,7 +170,7 @@ impl Evaluator<'_> {
     pub fn code_text(&self, c: &Code) -> String {
         let mut out = vec![];
         self.lay(c, Lead::default(), Span::NONE, &mut out, 0);
-        out.retain(|t| !matches!(t.kind, TokenKind::GroupOpen | TokenKind::GroupClose));
+        drop_needless_groups(&mut out);
         render(&out)
     }
     pub fn type_text(&self, t: &TypeInfo) -> String {
@@ -379,7 +381,7 @@ impl Evaluator<'_> {
             Value::Code(c) => c.clone(),
             Value::Tokens(t) => Code::new(vec![Piece::Slice(t.clone(), Lead::default())]),
             Value::Parser(t) => Code::new(vec![Piece::Slice((**t).clone(), Lead::default())]),
-            Value::Token(t) if !t.kind.is_open() => Code::new(vec![Piece::Token(**t)]),
+            Value::Token(t) if !t.kind.is_open() => Code::new(vec![Piece::Token(Token { nl: false, ws: false, ..**t })]),
             Value::Type(t) => {
                 Code::new(vec![Piece::Slice(t.code.clone(), Lead::default())])
             }
@@ -469,14 +471,18 @@ impl Evaluator<'_> {
                     if inner.shape.group() {
                         put(out, edge(TokenKind::GroupOpen), &mut lead);
                         let at = out.len();
-                        let ws = out[at - 1].ws;
                         self.lay(inner, Lead::default(), site, out, depth + 1);
-                        lead_in(&mut out[at..], Lead { nl: false, ws });
+                        lead_in(&mut out[at..], Lead::default());
                         out.push(edge(TokenKind::GroupClose));
                     } else {
                         let at = out.len();
                         self.lay(inner, Lead::default(), site, out, depth + 1);
-                        let ws = lead.ws || out[at..].first().is_some_and(|t| t.ws);
+                        if at > 0 && out[at - 1].kind == TokenKind::PipePipe && out[at].kind == TokenKind::LBrace {
+                            out[at].ws = false;
+                            out.insert(at, edge(TokenKind::GroupOpen));
+                            out.push(edge(TokenKind::GroupClose));
+                        }
+                        let ws = lead.ws || at > 0 && wordlike(out[at - 1].kind) && wordlike(out[at].kind);
                         lead_in(&mut out[at..], Lead { nl: lead.nl, ws });
                         lead = Lead::default();
                     }
@@ -487,21 +493,138 @@ impl Evaluator<'_> {
     pub fn flatten(&self, c: &Code, site: Span) -> Vec<Token> {
         let mut out = vec![];
         self.lay(c, Lead::default(), site, &mut out, 0);
+        drop_needless_groups(&mut out);
         let n = out.len();
         link_brackets(&mut out, 0..n);
         out
     }
 }
 
+const LOOSEST: u8 = 1;
+const PREFIX: u8 = 13;
+const POSTFIX: u8 = 14;
+
+struct OpenGroup {
+    at: usize,
+    left: u8,
+    weakest: u8,
+    struct_literal: bool,
+    depth: u32,
+    last: TokenKind,
+}
+
+fn before_operand(k: TokenKind) -> bool {
+    use TokenKind::*;
+    dream_parse::binding_strength(k) > 0 || matches!(k, GroupOpen | Bang | Tilde | KwTry | KwComptime | KwMove)
+}
+fn strength_inside(g: &OpenGroup, t: &Token) -> u8 {
+    use TokenKind::*;
+    match t.kind {
+        Minus | Bang | Tilde | KwTry | KwComptime if before_operand(g.last) => PREFIX,
+        Pipe | PipePipe if g.last == GroupOpen => LOOSEST,
+        KwIf | KwMatch | KwLoop | KwWhile | KwFor | KwMove | KwCatch | KwElse | KwReturn | KwBreak | KwFail | KwYield => LOOSEST,
+        Lt | Gt if !t.ws => POSTFIX + 1,
+        k => match dream_parse::binding_strength(k) {
+            0 => POSTFIX + 1,
+            p => p,
+        },
+    }
+}
+fn strength_after(t: &Token) -> u8 {
+    use TokenKind::*;
+    match t.kind {
+        Dot | Question => POSTFIX,
+        LParen | LBracket if !t.nl => POSTFIX,
+        KwCatch | KwElse => LOOSEST,
+        k => dream_parse::binding_strength(k),
+    }
+}
+fn drop_needless_groups(toks: &mut Vec<Token>) {
+    use TokenKind::*;
+    if !toks.iter().any(|t| t.kind == GroupOpen) {
+        return;
+    }
+    let mut open: Vec<OpenGroup> = vec![];
+    let mut needless = vec![false; toks.len()];
+    let mut before = Eof;
+    let mut before_that = Eof;
+    for i in 0..toks.len() {
+        let t = toks[i];
+        if t.kind == GroupOpen {
+            let left = match before {
+                Bang | Tilde | KwTry | KwComptime => PREFIX,
+                Minus if before_that == Eof || before_operand(before_that) || matches!(before_that, LParen | LBracket | LBrace | Comma | Eq | FatArrow | KwReturn) => PREFIX,
+                At => PREFIX,
+                k => dream_parse::binding_strength(k),
+            };
+            open.push(OpenGroup { at: i, left, weakest: u8::MAX, struct_literal: false, depth: 0, last: GroupOpen });
+            continue;
+        }
+        if t.kind == GroupClose {
+            let Some(g) = open.pop() else { continue };
+            let next = toks[i + 1..].iter().find(|t| t.kind != GroupClose);
+            let right = next.map_or(0, strength_after);
+            let in_head = g.struct_literal && next.is_some_and(|t| t.kind == LBrace);
+            let after_or = g.at > 0 && toks[g.at - 1].kind == PipePipe && toks[g.at + 1].kind == LBrace;
+            if g.weakest > g.left.max(right) && !in_head && !after_or {
+                needless[g.at] = true;
+                needless[i] = true;
+            }
+            if let Some(outer) = open.last_mut()
+                && outer.depth == 0
+            {
+                if needless[i] {
+                    outer.weakest = outer.weakest.min(g.weakest);
+                    outer.struct_literal |= g.struct_literal;
+                }
+                outer.last = GroupClose;
+            }
+            before_that = before;
+            before = GroupClose;
+            continue;
+        }
+        if let Some(g) = open.last_mut() {
+            if t.kind.is_close() {
+                g.depth = g.depth.saturating_sub(1);
+            } else {
+                if g.depth == 0 {
+                    g.weakest = g.weakest.min(strength_inside(g, &t));
+                    g.struct_literal |= t.kind == LBrace;
+                }
+                g.depth += t.kind.is_open() as u32;
+            }
+            if g.depth == 0 {
+                g.last = t.kind;
+            }
+        }
+        before_that = before;
+        before = t.kind;
+    }
+    let mut lead = Lead::default();
+    let mut i = 0;
+    toks.retain_mut(|t| {
+        i += 1;
+        if needless[i - 1] {
+            if t.kind == GroupOpen {
+                lead.nl |= t.nl;
+                lead.ws |= t.ws;
+            }
+            return false;
+        }
+        t.nl |= lead.nl;
+        t.ws |= lead.ws;
+        lead = Lead::default();
+        true
+    });
+}
+
+fn wordlike(k: TokenKind) -> bool {
+    k.is_keyword() || matches!(k, TokenKind::Ident | TokenKind::Int | TokenKind::Float)
+}
 fn lead_in(toks: &mut [Token], lead: Lead) {
     if let Some(t) = toks.first_mut() {
         t.nl = lead.nl;
-    }
-    for t in toks {
         t.ws = lead.ws;
-        if t.kind != TokenKind::GroupOpen {
-            break;
-        }
     }
 }
 

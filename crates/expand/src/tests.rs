@@ -1,12 +1,12 @@
 use crate::quote::render;
 use crate::{Expanded, Options, expand_with};
-use dream_ast::{Ast, TokenKind};
+use dream_ast::Ast;
 use dream_base::{FileId, SourceMap};
 
 pub struct Run {
     pub sm: SourceMap,
     pub asts: Vec<Ast>,
-        pub out: Expanded,
+    pub out: Expanded,
 }
 
 fn std_modules() -> Vec<(String, String)> {
@@ -44,8 +44,7 @@ impl Run {
         self
     }
     fn text(&self, i: usize) -> String {
-        let toks: Vec<_> = self.out.expansions.iter().filter(|e| e.file == FileId(0)).nth(i).expect("an expansion").tokens.iter().filter(|t| !matches!(t.kind, TokenKind::GroupOpen | TokenKind::GroupClose)).copied().collect();
-        squeeze(&render(&toks))
+        squeeze(&render(&self.out.expansions.iter().filter(|e| e.file == FileId(0)).nth(i).expect("an expansion").tokens))
     }
 }
 
@@ -457,5 +456,47 @@ enum E { A, B(i32, str), C { x: u8 } }
             r#"const ITEM: [str; 4] = ["Item Struct main [\"T\"]", "id u64 u64 0 true true", "tags Vec<Map<str, T>> Vec 1 false false", "next Option<Item<T>> Option 1 false false",]"#,
             r#"const E: [str; 4] = ["E Enum main []", "A:0:true", "B:2:false", "C:1:false",]"#,
         ],
+    );
+}
+
+#[test]
+fn groups_appear_only_where_they_matter() {
+    expands(
+        r#"
+macro m(input: Tokens) -> Code {
+    let sum = quote { a + b }
+    let product = quote { a * b }
+    let call = quote { f(a + b) }
+    let block = quote { { a } }
+    let none: Vec<Code> = []
+    let empty = none.iter().map(|x| quote { $x }).collect()
+    quote {
+        let x = $sum * 2
+        let x = 2 + $product
+        let x = $sum.abs()
+        let x = -$call
+        let x = -$product
+        let x = $sum - $sum
+        let x = f(a) || $block
+        let x = g($sum, $product)
+        let x = g($(none.join(",")))
+        let x = g($(empty.join(",")))
+    }
+}
+const a: i32 = 1
+const b: i32 = 2
+fn f(x: i32) -> bool { true }
+fn g() {}
+fn main() { m! {} }
+"#,
+        &["let x = (a + b) * 2 let x = 2 + a * b let x = (a + b).abs() let x = -f(a + b) let x = -(a * b) let x = (a + b) - (a + b) let x = f(a) || ({ a }) let x = g(a + b, a * b) let x = g() let x = g()"],
+    );
+}
+
+#[test]
+fn a_token_becomes_code_where_it_stands() {
+    expands(
+        "macro m(input: Tokens) -> Code { let t = input[0]\n quote { let $t = T.$(t.code()) } }\nfn main() { m! {\n    one\n} }",
+        &["let one = T.one"],
     );
 }

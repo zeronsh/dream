@@ -1,0 +1,69 @@
+struct Unit {
+    name: str
+    meter: i8
+    kilogram: i8
+    second: i8
+    scale: f64
+}
+
+const UNITS: [Unit] = comptime unit_table()
+const COUNT: usize = 15
+const CONVERSIONS: [[f64; COUNT]; COUNT] = comptime conversions()
+
+comptime fn unit_table() -> Vec<Unit>
+    needs Alloc
+{
+    var out: Vec<Unit> = []
+    let bases = [("m", 1i8, 0i8, 0i8), ("g", 0i8, 1i8, 0i8), ("s", 0i8, 0i8, 1i8)]
+    let prefixes = [("m", 0.001), ("", 1.0), ("k", 1000.0)]
+    for (base, m, kg, s) in bases {
+        for (prefix, factor) in prefixes {
+            out.push(Unit { name: "{prefix}{base}", meter: m, kilogram: kg, second: s, scale: if base == "g" { factor / 1000.0 } else { factor } })
+        }
+    }
+    for (name, scale) in [("min", 60.0), ("h", 3600.0), ("d", 86400.0)] {
+        out.push(Unit { name, meter: 0, kilogram: 0, second: 1, scale })
+    }
+    out.push(Unit { name: "km/h", meter: 1, kilogram: 0, second: -1, scale: 1000.0 / 3600.0 })
+    out.push(Unit { name: "m/s", meter: 1, kilogram: 0, second: -1, scale: 1.0 })
+    out.push(Unit { name: "N", meter: 1, kilogram: 1, second: -2, scale: 1.0 })
+    assert out.len == COUNT
+    out
+}
+
+comptime fn conversions() -> [[f64; COUNT]; COUNT]
+    needs Alloc
+{
+    let units = unit_table()
+    var out = [[0.0; COUNT]; COUNT]
+    for i in 0..COUNT {
+        for j in 0..COUNT {
+            let (a, b) = (units[i], units[j])
+            if a.meter == b.meter && a.kilogram == b.kilogram && a.second == b.second { out[i][j] = a.scale / b.scale }
+        }
+    }
+    out
+}
+
+fn unit_named(name: str) -> Option<usize> {
+    for i in 0..COUNT { if UNITS[i].name == name { return Some(i) } }
+    None
+}
+
+fn convert(value: f64, from: str, to: str) -> Option<f64> {
+    let factor = CONVERSIONS[unit_named(from)?][unit_named(to)?]
+    if factor == 0.0 { None } else { Some(value * factor) }
+}
+
+fn main()
+    needs Out
+{
+    for u in UNITS { Out.print("{u.name} ") }
+    Out.println("{COUNT}")
+    for (value, from, to) in [(90.0, "km/h", "m/s"), (2.5, "d", "h"), (3.0, "kg", "g"), (1.0, "m", "s"), (1.0, "N", "m")] {
+        match convert(value, from, to) {
+            Some(x) => Out.println("{value} {from} = {x:.3} {to}")
+            None => Out.println("{from} is not {to}")
+        }
+    }
+}

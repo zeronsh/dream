@@ -289,7 +289,7 @@ impl Builder<'_, '_> {
             let at = if d.span.is_none() { m.span } else { d.span };
             let mut out = Diag::error("E0315", at, format!("the code made by {what} does not parse: {}", d.msg));
             out.notes = d.notes;
-            let text = render(&m.tokens.iter().filter(|t| !matches!(t.kind, TokenKind::GroupOpen | TokenKind::GroupClose)).copied().collect::<Vec<_>>());
+            let text = render(&m.tokens);
             if text.len() < 600 {
                 out = out.note(format!("it made: {text}"));
             }

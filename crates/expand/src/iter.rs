@@ -224,6 +224,10 @@ impl Evaluator<'_> {
             _ => self.trapped("this closure must return a bool"),
         }
     }
+    pub fn collected(&mut self, i: &Shared) -> R<List> {
+        let code = holds_code(i);
+        Ok(List { code, ..List::new(self.drain(i)?) })
+    }
     pub fn drain(&mut self, i: &Shared) -> R<Vec<Value>> {
         if let IterState::List(l, at) = &*i.borrow() {
             return Ok(l.items()[(*at).min(l.len())..].to_vec());
@@ -234,5 +238,19 @@ impl Evaluator<'_> {
             out.push(v);
         }
         Ok(out)
+    }
+}
+
+fn holds_code(i: &Shared) -> bool {
+    match &*i.borrow() {
+        IterState::List(l, _) => l.code,
+        IterState::Map(_, f) => match f {
+            Value::Func(f) => f.makes_code,
+            Value::Closure(c) => c.func.makes_code,
+            _ => false,
+        },
+        IterState::Filter(i, _) | IterState::Take(i, _) | IterState::Skip(i, _) | IterState::TakeWhile(i, ..) | IterState::SkipWhile(i, ..) | IterState::StepBy(i, ..) | IterState::Peek(i, _) => holds_code(i),
+        IterState::Chain(a, b, _) => holds_code(a) || holds_code(b),
+        _ => false,
     }
 }

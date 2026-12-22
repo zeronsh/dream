@@ -1,0 +1,170 @@
+use std.json
+
+enum Schema {
+    Text { least: usize, most: usize }
+    Number { least: f64, most: f64 }
+    Flag
+    Listed(Vec<str>)
+    Items(Vec<Schema>)
+    Record(Vec<Member>)
+}
+
+struct Member {
+    name: str
+    required: bool
+    schema: Schema
+}
+
+struct Source {
+    text: str
+    at: usize = 0
+}
+
+impl Source {
+    comptime fn space(mut self) {
+        while self.at < self.text.len && self.text[self.at] <= b' ' { self.at += 1 }
+    }
+    comptime fn eat(mut self, wanted: str) -> bool {
+        self.space()
+        if !self.text[self.at..].starts_with(wanted) { return false }
+        self.at += wanted.len
+        true
+    }
+    comptime fn expect(mut self, wanted: str) {
+        if !self.eat(wanted) { panic("the schema needs a `{wanted}` at {self.at}") }
+    }
+    comptime fn string(mut self) -> str {
+        self.expect("\"")
+        let from = self.at
+        while self.text[self.at] != b'"' { self.at += 1 }
+        self.at += 1
+        self.text[from..self.at - 1]
+    }
+    comptime fn number(mut self) -> f64 {
+        self.space()
+        let from = self.at
+        while self.at < self.text.len && (self.text[self.at] is b'0'..=b'9' || self.text[self.at] is b'-' | b'.') { self.at += 1 }
+        self.text[from..self.at].to_f64() else { panic("the schema needs a number at {from}") }
+    }
+    comptime fn strings(mut self) -> Vec<str>
+        needs Alloc
+    {
+        var out: Vec<str> = []
+        self.expect("[")
+        while !self.eat("]") {
+            out.push(self.string())
+            let _ = self.eat(",")
+        }
+        out
+    }
+    comptime fn schema(mut self) -> Schema
+        needs Alloc
+    {
+        var kind = ""
+        var least: Option<f64> = None
+        var most: Option<f64> = None
+        var listed: Vec<str> = []
+        var required: Vec<str> = []
+        var items: Vec<Schema> = []
+        var members: Vec<Member> = []
+        self.expect("\{")
+        while !self.eat("\}") {
+            let key = self.string()
+            self.expect(":")
+            match key {
+                "type" => kind = self.string()
+                "minimum" | "minLength" => least = Some(self.number())
+                "maximum" | "maxLength" => most = Some(self.number())
+                "enum" => listed = self.strings()
+                "required" => required = self.strings()
+                "items" => items.push(self.schema())
+                "properties" => {
+                    self.expect("\{")
+                    while !self.eat("\}") {
+                        let name = self.string()
+                        self.expect(":")
+                        members.push(Member { name, required: false, schema: self.schema() })
+                        let _ = self.eat(",")
+                    }
+                }
+                _ => panic("the schema keyword `{key}` is not supported")
+            }
+            let _ = self.eat(",")
+        }
+        for mut m in mut members { m.required = required.contains(m.name) }
+        match kind {
+            "string" if listed.len > 0 => Listed(move listed)
+            "string" => Text { least: (least else { 0.0 }) as usize, most: (most else { 1e9 }) as usize }
+            "number" => Number { least: least else { -1e300 }, most: most else { 1e300 } }
+            "boolean" => Flag
+            "array" => Items(move items)
+            "object" => Record(move members)
+            _ => panic("the schema type `{kind}` is not supported")
+        }
+    }
+}
+
+comptime fn schema(text: str) -> Schema
+    needs Alloc
+{
+    var source = Source { text }
+    source.schema()
+}
+
+const USER: Schema = comptime schema(r#"
+{
+    "type": "object",
+    "required": ["name", "age", "tags"],
+    "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "age": { "type": "number", "minimum": 0, "maximum": 150 },
+        "admin": { "type": "boolean" },
+        "color": { "type": "string", "enum": ["red", "green", "blue"] },
+        "tags": { "type": "array", "items": { "type": "string", "minLength": 2 } }
+    }
+}
+"#)
+
+fn valid(schema: view Schema, value: view json.Value) -> bool {
+    match schema {
+        Text { least, most } => value.as_str() is Some(s) && s.len >= least && s.len <= most
+        Number { least, most } => value.as_f64() is Some(x) && x >= least && x <= most
+        Flag => value.as_bool() is Some(_)
+        Listed(names) => value.as_str() is Some(s) && names.contains(s)
+        Items(of) => {
+            var i = 0usize
+            while value.at(i) is Some(item) {
+                if !valid(of[0], item) { return false }
+                i += 1
+            }
+            true
+        }
+        Record(members) => {
+            for m in members {
+                match value.get(m.name) {
+                    Some(v) => { if !valid(m.schema, v) { return false } }
+                    None => { if m.required { return false } }
+                }
+            }
+            true
+        }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+    fails json.JsonError
+{
+    for text in [
+        r#"{"name": "Ada", "age": 36, "tags": ["math", "code"], "color": "red"}"#,
+        r#"{"name": "", "age": 36, "tags": []}"#,
+        r#"{"name": "Bob", "age": 200, "tags": []}"#,
+        r#"{"name": "Bob", "age": 20}"#,
+        r#"{"name": "Bob", "age": 20, "tags": ["x"]}"#,
+        r#"{"name": "Bob", "age": 20, "tags": [], "color": "pink"}"#,
+        r#"{"name": "Bob", "age": 20, "tags": [], "admin": true}"#
+    ] {
+        let value = json.Value.parse(text)?
+        Out.println("{valid(USER, value)}")
+    }
+}

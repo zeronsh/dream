@@ -15,6 +15,7 @@ pub enum TyLite {
     Any,
     Int(IntTy),
     Float,
+    Code,
     List(Rc<TyLite>),
     Option(Rc<TyLite>),
     Tuple(Rc<Vec<TyLite>>),
@@ -23,9 +24,10 @@ pub enum TyLite {
 impl TyLite {
     pub fn matters(&self) -> bool {
         match self {
-            TyLite::Any => false,
+            TyLite::Any | TyLite::Code => false,
             TyLite::Int(_) | TyLite::Float | TyLite::Adt(_) => true,
-            TyLite::List(t) | TyLite::Option(t) => t.matters(),
+            TyLite::List(t) => **t == TyLite::Code || t.matters(),
+            TyLite::Option(t) => t.matters(),
             TyLite::Tuple(ts) => ts.iter().any(TyLite::matters),
         }
     }
@@ -55,6 +57,7 @@ pub struct Func {
     pub spans: Vec<Span>,
     pub fails: bool,
     pub generator: bool,
+    pub makes_code: bool,
 }
 
 pub struct LazyFn {
@@ -277,6 +280,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             spans: cx.spans,
             fails,
             generator: cx.yields,
+            makes_code: self.ret == TyLite::Code,
         })
     }
     fn body(&mut self, src: Src, e: ExprId) -> N {
@@ -376,7 +380,8 @@ impl<'c, 'w> Compiler<'c, 'w> {
                         "f32" | "f64" => return TyLite::Float,
                         "Vec" => return TyLite::List(arg(0)),
                         "Option" => return TyLite::Option(arg(0)),
-                        "str" | "String" | "bool" | "char" | "Code" | "Tokens" | "Type" | "Map" | "Set" => return TyLite::Any,
+                        "Code" => return TyLite::Code,
+                        "str" | "String" | "bool" | "char" | "Tokens" | "Type" | "Map" | "Set" => return TyLite::Any,
                         "Self" => return self.self_ty.map_or(TyLite::Any, TyLite::Adt),
                         _ => {}
                     }
@@ -556,7 +561,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         let last = if variant == u32::MAX { Node::Struct { adt, fields: args.iter().map(|i| (*i, *i)).collect(), base: None } } else { Node::Variant { adt, name, args } };
         let params = (0..n).map(|_| ParamInfo { name: sym::EMPTY, mode: Mode::Move, ty: TyLite::Any, default: None, pat: None }).collect();
         let spans = vec![Span::NONE; n + 1];
-        Rc::new(Func { name, module: self.module, params, slots: n as u32, body: n as u32, nodes: nodes.into_iter().chain([last]).collect(), spans, fails: false, generator: false })
+        Rc::new(Func { name, module: self.module, params, slots: n as u32, body: n as u32, nodes: nodes.into_iter().chain([last]).collect(), spans, fails: false, generator: false, makes_code: false })
     }
 
     fn args(&mut self, src: Src, l: Range<Arg>) -> Vec<ArgN> {
@@ -759,8 +764,23 @@ impl<'c, 'w> Compiler<'c, 'w> {
         }
         let body = self.expr(src, body);
         let c = self.cx.pop().unwrap();
-        let func = Func { name: sym::EMPTY, module: self.module, params, slots: c.slots, body, nodes: c.nodes, spans: c.spans, fails: false, generator: false };
+        let makes_code = self.makes_code(&c.nodes, body);
+        let func = Func { name: sym::EMPTY, module: self.module, params, slots: c.slots, body, nodes: c.nodes, spans: c.spans, fails: false, generator: false, makes_code };
         self.push(Node::Closure { func: Rc::new(func), captures: c.captures, owned }, span)
+    }
+    fn makes_code(&self, nodes: &[Node], n: N) -> bool {
+        match &nodes[n as usize] {
+            Node::Quote(_) | Node::Static { ty: StaticTy::Code, .. } | Node::Method { nat: Nat::code, .. } => true,
+            Node::Call(f, _) => {
+                let ast = self.ev.world.ast(f.item);
+                let ret = if let ItemKind::Fn(f) = ast.items[f.item.item].kind { f.ret } else { TyId::NONE };
+                ret.is_some() && matches!(ast.tys[ret].kind, TyKind::Path(p) if ast.single_ident(p).is_some_and(|n| n.sym.as_str() == "Code"))
+            }
+            Node::Block { tail: Some(x), .. } | Node::Coerce(x, _) | Node::Propagate(x) | Node::Else(x, _) | Node::Return(Some(x)) => self.makes_code(nodes, *x),
+            Node::If(_, x, y) => self.makes_code(nodes, *x) || y.is_some_and(|y| self.makes_code(nodes, y)),
+            Node::Match(_, arms) => arms.iter().any(|a| self.makes_code(nodes, a.body)),
+            _ => false,
+        }
     }
     fn local_function(&mut self, src: Src, it: &Item, f: &FnDecl) -> Stm {
         let slot = self.declare(it.name.sym);
@@ -771,9 +791,10 @@ impl<'c, 'w> Compiler<'c, 'w> {
         let params = self.params(src, f.params);
         let body = if f.body.is_none() { self.trap(it.span, "this function has no body") } else { self.expr(src, f.body) };
         let c = self.cx.pop().unwrap();
+        let makes_code = self.ret == TyLite::Code;
         self.ret = saved.0;
         self.fails = saved.1;
-        let func = Func { name: it.name.sym, module: self.module, params, slots: c.slots, body, nodes: c.nodes, spans: c.spans, fails: !f.fails.is_empty(), generator: false };
+        let func = Func { name: it.name.sym, module: self.module, params, slots: c.slots, body, nodes: c.nodes, spans: c.spans, fails: !f.fails.is_empty(), generator: false, makes_code };
         let n = self.push(Node::Closure { func: Rc::new(func), captures: vec![], owned: false }, it.span);
         Stm::Local(slot, n)
     }

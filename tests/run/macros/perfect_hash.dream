@@ -1,0 +1,101 @@
+use std.macros.{Code, MacroError, Parser, Token, TokenKind, Tokens}
+
+fn hash(text: str, seed: u32) -> u32 {
+    var h = 0x811c_9dc5u32 ^ seed
+    for b in text.bytes() { h = (h ^ b as u32) *% 0x0100_0193 }
+    h ^ h >> 15
+}
+
+struct Found {
+    slots: Vec<usize>
+    seeds: Vec<u32>
+}
+
+comptime fn place(keys: [str]) -> Option<Found>
+    needs Alloc
+{
+    let n = keys.len
+    var buckets: Vec<Vec<usize>> = []
+    for _ in 0..n { buckets.push([]) }
+    for i in 0..n { buckets[hash(keys[i], 0) as usize % n].push(i) }
+    var order = (0..n).iter().collect()
+    order.sort_by_key(|b| n - buckets[b].len)
+    var slots: Vec<usize> = [n; n]
+    var seeds: Vec<u32> = [0; n]
+    for b in order {
+        if buckets[b].len == 0 { break }
+        var seed = 1u32
+        loop {
+            if seed > 10000 { return None }
+            var taken: Vec<usize> = []
+            for i in buckets[b] {
+                let slot = hash(keys[i], seed) as usize % n
+                if slots[slot] != n || taken.contains(slot) { break }
+                taken.push(slot)
+            }
+            if taken.len == buckets[b].len {
+                for k in 0..taken.len { slots[taken[k]] = buckets[b][k] }
+                seeds[b] = seed
+                break
+            }
+            seed += 1
+        }
+    }
+    Some(Found { slots: move slots, seeds: move seeds })
+}
+
+macro perfect_map(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser(input)
+    let name = p.ident()?
+    p.expect(":")?
+    let ty = p.ty()?
+    p.expect("=")?
+    var body = Parser(p.group()?)
+    var keys: Vec<str> = []
+    var values: Vec<Code> = []
+    while !body.is_empty() {
+        let Some(key) = body.next() else { break }
+        if key.kind != TokenKind.Str { fail MacroError { msg: "keys are string literals", span: key.span } }
+        if keys.contains(key.text) { fail MacroError { msg: "the key {key.raw} is there twice", span: key.span } }
+        keys.push(key.text)
+        body.expect("=>")?
+        values.push(body.expr()?)
+        let _ = body.eat(",")
+    }
+    let Some(found) = place(keys) else { fail p.error("no perfect hash was found") }
+    let seeds = found.seeds
+    quote {
+        struct $name {}
+        impl $name {
+            const SEEDS: [u32; $(keys.len)] = [$seeds]
+            const KEYS: [str; $(keys.len)] = [$for i in found.slots { $(keys[i]), }]
+            const VALUES: [$ty; $(keys.len)] = [$for i in found.slots { $(values[i]), }]
+            fn get(key: str) -> Option<$ty> {
+                let seed = $name.SEEDS[hash(key, 0) as usize % $(keys.len)]
+                let slot = hash(key, seed) as usize % $(keys.len)
+                if $name.KEYS[slot] == key { Some($name.VALUES[slot]) } else { None }
+            }
+        }
+    }
+}
+
+perfect_map! {
+    Keywords: u32 = {
+        "break" => 1, "case" => 2, "catch" => 3, "class" => 4, "const" => 5, "continue" => 6, "debugger" => 7, "default" => 8
+        "delete" => 9, "do" => 10, "else" => 11, "export" => 12, "extends" => 13, "finally" => 14, "for" => 15, "function" => 16
+        "if" => 17, "import" => 18, "in" => 19, "instanceof" => 20, "new" => 21, "return" => 22, "super" => 23, "switch" => 24
+        "this" => 25, "throw" => 26, "try" => 27, "typeof" => 28, "var" => 29, "void" => 30, "while" => 31, "with" => 16 * 2
+    }
+}
+
+fn main()
+    needs Out
+{
+    var sum = 0
+    for word in "break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof new return super switch this throw try typeof var void while with".split(' ') {
+        sum += Keywords.get(word) else { 1000 }
+    }
+    Out.println("{sum} {Keywords.get("while"):?} {Keywords.get("with"):?} {Keywords.get("whale"):?} {Keywords.get(""):?}")
+}

@@ -1,0 +1,92 @@
+use std.macros.{Code, MacroError, Parser, Span, TokenKind, Tokens}
+
+struct Piece {
+    text: str
+    kind: char
+    width: str
+    from: usize
+    to: usize
+}
+
+comptime fn pieces(format: str, span: Span) -> Vec<Piece>
+    fails MacroError
+{
+    var out: Vec<Piece> = []
+    var i = 0usize
+    var from = 0usize
+    while i < format.len {
+        if format[i] != b'%' {
+            i += 1
+            continue
+        }
+        let start = i
+        i += 1
+        let digits = i
+        while i < format.len && (format[i] >= b'0' && format[i] <= b'9' || format[i] == b'.') { i += 1 }
+        if i >= format.len { fail MacroError { msg: "`%` at the end of the format", span: span.part(start + 1, i + 1) } }
+        let kind = format[i..i + 1].first_char() else { ' ' }
+        if !"dxfsc%".contains(kind) { fail MacroError { msg: "there is no conversion `%{kind}`", span: span.part(start + 1, i + 2) } }
+        out.push(Piece { text: format[from..start], kind, width: format[digits..i], from: start + 1, to: i + 2 })
+        i += 1
+        from = i
+    }
+    out.push(Piece { text: format[from..], kind: ' ', width: "", from, to: i })
+    out
+}
+
+trait Whole { fn whole(self) -> i64 }
+impl Whole for i64 { fn whole(self) -> i64 { self } }
+impl Whole for i32 { fn whole(self) -> i64 { self as i64 } }
+impl Whole for u32 { fn whole(self) -> i64 { self as i64 } }
+impl Whole for u8 { fn whole(self) -> i64 { self as i64 } }
+
+macro printf(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser(input)
+    let Some(format) = p.next() else { fail p.error("`printf!` needs a format") }
+    if format.kind != TokenKind.Str { fail MacroError { msg: "the format must be a string literal", span: format.span } }
+    let parts = pieces(format.text, format.span)?
+    var out = Code.empty()
+    for part in parts {
+        if part.text.len > 0 { out = quote { $out; Out.print($(part.text)) } }
+        let place = format.span.part(part.from, part.to)
+        let value = match part.kind {
+            ' ' => continue
+            '%' => quote { "%" }
+            _ => {
+                if !p.eat(",") { fail MacroError { msg: "no argument for this conversion", span: place } }
+                p.expr()?
+            }
+        }
+        let pad = part.width.to_usize() else { 0 }
+        out = match part.kind {
+            '%' => quote { $out; Out.print("%") }
+            'd' => quote { $out; Out.print("{$value.whole():>1}") }
+            's' => quote { $out; Out.print(shown($value, $pad)) }
+            'x' => quote { $out; Out.print("{$value.whole():x}") }
+            'c' => quote { $out; Out.print("{$value}") }
+            _ => quote { $out; Out.print("{$value:.2}") }
+        }
+    }
+    let _ = p.eat(",")
+    if !p.is_empty() { fail p.error("this argument is not used by the format") }
+    quote { { $out } }
+}
+
+fn shown(text: str, width: usize) -> str
+    needs Alloc
+{
+    if text.len >= width { return text }
+    "{" ".repeat(width - text.len)}{text}"
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let name = "tea"
+    let count = 3u32
+    printf! { "%5s x %d = %f (100%%) %x %c\n", name, count, 1.25 * count as f64, 200u8 + 55, 'k' }
+    let out = 7
+    printf! { "%d%d\n", out, out + 1 }
+}

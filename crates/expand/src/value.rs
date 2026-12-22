@@ -146,10 +146,11 @@ pub struct List {
     pub rc: Rc<Vec<Value>>,
     pub lo: u32,
     pub hi: u32,
+    pub code: bool,
 }
 impl List {
     pub fn new(v: Vec<Value>) -> List {
-        List { lo: 0, hi: v.len() as u32, rc: Rc::new(v) }
+        List { lo: 0, hi: v.len() as u32, rc: Rc::new(v), code: false }
     }
     #[inline]
     pub fn items(&self) -> &[Value] {
@@ -159,11 +160,11 @@ impl List {
         (self.hi - self.lo) as usize
     }
     pub fn sub(&self, lo: usize, hi: usize) -> List {
-        List { rc: self.rc.clone(), lo: self.lo + lo as u32, hi: self.lo + hi as u32 }
+        List { rc: self.rc.clone(), lo: self.lo + lo as u32, hi: self.lo + hi as u32, code: self.code }
     }
     pub fn owned(&mut self) -> &mut Vec<Value> {
         if self.lo != 0 || self.hi as usize != self.rc.len() {
-            *self = List::new(self.items().to_vec());
+            *self = List { code: self.code, ..List::new(self.items().to_vec()) };
         }
         Rc::make_mut(&mut self.rc)
     }
@@ -245,6 +246,7 @@ impl Shape {
                 Lt | Gt => t.ws && next.is_none_or(|n| n.ws),
                 Minus | Tilde | KwAs | KwIs | KwCatch | KwElse | KwIf | KwMatch | KwLoop | KwMove => !member,
                 Bang => t.ws || !matches!(self.last, Some(Ident)),
+                LBrace => self.last == Some(Ident),
                 k => continues(k),
             };
         }

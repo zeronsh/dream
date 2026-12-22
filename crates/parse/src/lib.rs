@@ -13,6 +13,8 @@ use dream_ast::*;
 use dream_base::{Diag, FileId, List, SourceFile, Span, Symbol, sym};
 use token::TokenKind::{self, *};
 
+pub use expr::binding_strength;
+
 pub fn parse_file(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     parse_with(id, file, false)
 }

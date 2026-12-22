@@ -155,6 +155,7 @@ impl Evaluator<'_> {
                 Value::typed(i.wide(), *to)
             }
             (Value::Int(i), TyLite::Float) if i.ty == IntTy::Lit => Value::Float(i.wide() as f64),
+            (Value::List(l), TyLite::List(el)) if **el == TyLite::Code => Value::List(List { code: true, ..l }),
             (Value::List(mut l), TyLite::List(el)) if el.matters() => {
                 let settled = match (l.items().first(), &**el) {
                     (None, _) => true,

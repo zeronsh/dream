@@ -615,7 +615,7 @@ impl Evaluator<'_> {
             }
             Nat::join => {
                 let sep = arg(a, 0);
-                return self.join(v, &sep).map(Some);
+                return self.join(l, &sep).map(Some);
             }
             _ => {
                 let me = Value::List(l.clone());
@@ -623,7 +623,11 @@ impl Evaluator<'_> {
             }
         }))
     }
-    fn join(&mut self, v: &[Value], sep: &Value) -> R<Value> {
+    fn join(&mut self, list: &List, sep: &Value) -> R<Value> {
+        let v = list.items();
+        if v.is_empty() && list.code {
+            return Ok(Value::Code(Code::default()));
+        }
         if let Value::Str(s) = sep
             && !v.iter().any(|x| matches!(x, Value::Code(_)))
         {
@@ -637,14 +641,18 @@ impl Evaluator<'_> {
             self.charge(out.len())?;
             return Ok(Value::str(out));
         }
-        let sep = match sep {
-            Value::Str(s) => self.separator(s.as_str())?,
-            v => self.to_code(v)?,
+        let (sep, ws) = match sep {
+            Value::Str(s) => {
+                let code = self.separator(s.as_str())?;
+                let operator = matches!(code.rc.first(), Some(Piece::Quoted(t)) if dream_parse::binding_strength(t.kind) > 0);
+                (code, operator)
+            }
+            v => (self.to_code(v)?, matches!(v, Value::Code(_))),
         };
         let mut out = vec![];
         for (i, x) in v.iter().enumerate() {
             if i > 0 {
-                out.push(Piece::Code(sep.clone(), Lead::default()));
+                out.push(Piece::Code(sep.clone(), Lead { nl: false, ws }));
             }
             out.push(Piece::Code(self.to_code(x)?, Lead { nl: false, ws: i > 0 }));
         }
@@ -804,8 +812,7 @@ impl Evaluator<'_> {
         let f = arg(a, 0);
         Ok(Some(match n {
             collect => {
-                let v = self.drain(&it)?;
-                Value::list(v)
+                Value::List(self.collected(&it)?)
             }
             rev => {
                 let mut v = self.drain(&it)?;
@@ -818,7 +825,7 @@ impl Evaluator<'_> {
                 self.iterate(Value::list(v))?
             }
             join => {
-                let v = self.drain(&it)?;
+                let v = self.collected(&it)?;
                 self.join(&v, &f)?
             }
             count => {

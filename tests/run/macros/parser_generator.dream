@@ -1,0 +1,204 @@
+use std.macros.{Code, MacroError, Parser, Token, TokenKind, Tokens}
+
+enum Rule {
+    Text(str)
+    Class { low: Vec<u32>, high: Vec<u32> }
+    Call(Token)
+    Row(Vec<Rule>)
+    Choice(Vec<Rule>)
+    Many { inner: Vec<Rule>, least: u32 }
+    Maybe(Vec<Rule>)
+}
+
+comptime fn choice(mut p: Parser) -> Rule
+    fails MacroError
+{
+    var options: Vec<Rule> = [row(mut p)?]
+    while p.eat("/") { options.push(row(mut p)?) }
+    if options.len == 1 { return options.swap_remove(0) }
+    Rule.Choice(move options)
+}
+
+comptime fn row(mut p: Parser) -> Rule
+    fails MacroError
+{
+    var parts: Vec<Rule> = []
+    while !p.is_empty() && !p.at("/") && !p.at(";") { parts.push(repeated(mut p)?) }
+    if parts.len == 0 { fail p.error("expected a rule") }
+    if parts.len == 1 { return parts.swap_remove(0) }
+    Rule.Row(move parts)
+}
+
+comptime fn repeated(mut p: Parser) -> Rule
+    fails MacroError
+{
+    let atom = atom(mut p)?
+    if p.eat("*") { return Rule.Many { inner: [move atom], least: 0 } }
+    if p.eat("+") { return Rule.Many { inner: [move atom], least: 1 } }
+    if p.eat("?") { return Rule.Maybe([move atom]) }
+    atom
+}
+
+comptime fn atom(mut p: Parser) -> Rule
+    fails MacroError
+{
+    let Some(t) = p.peek() else { fail p.error("expected a rule") }
+    if t.is("(") {
+        var inner = Parser(p.group()?)
+        return choice(mut inner)?
+    }
+    if t.is("[") {
+        var inner = Parser(p.group()?)
+        var low: Vec<u32> = []
+        var high: Vec<u32> = []
+        while !inner.is_empty() {
+            let first = byte(mut inner)?
+            low.push(first)
+            high.push(if inner.eat("..") { byte(mut inner)? } else { first })
+            let _ = inner.eat(",")
+        }
+        return Rule.Class { low: move low, high: move high }
+    }
+    let _ = p.next()
+    match t.kind {
+        Str => Rule.Text(t.text)
+        Name => Rule.Call(t)
+        _ => fail MacroError { msg: "`{t}` is not a rule", span: t.span }
+    }
+}
+
+comptime fn byte(mut p: Parser) -> u32
+    fails MacroError
+{
+    let Some(t) = p.next() else { fail p.error("expected a character") }
+    if t.kind != TokenKind.Char { fail MacroError { msg: "expected a character", span: t.span } }
+    t.text.first_char().unwrap() as u32
+}
+
+comptime fn starts_with_itself(rule: Rule, name: str) -> bool {
+    match rule {
+        Call(t) => t.text == name
+        Row(parts) => starts_with_itself(parts[0], name)
+        Choice(options) => options.iter().any(|o| starts_with_itself(o, name))
+        Many { inner, .. } | Maybe(inner) => starts_with_itself(inner[0], name)
+        _ => false
+    }
+}
+
+comptime fn check(rule: Rule, known: Set<str>)
+    fails MacroError
+{
+    match rule {
+        Call(t) => { if !known.contains(t.text) { fail MacroError { msg: "there is no rule `{t}`", span: t.span } } }
+        Row(parts) | Choice(parts) | Many { inner: parts, .. } | Maybe(parts) => { for p in parts { check(p, known)? } }
+        _ => {}
+    }
+}
+
+comptime fn matcher(rule: Rule) -> Code {
+    match rule {
+        Text(text) => quote { input.literal($text) }
+        Class { low, high } => {
+            let tests = (0..low.len).iter().map(|i| if low[i] == high[i] { quote { c == $(low[i])u8 } } else { quote { c >= $(low[i])u8 && c <= $(high[i])u8 } }).collect()
+            quote { input.one(|c| $(tests.join("||"))) }
+        }
+        Call(name) => quote { $(Code.ident("match_{name}"))(mut input) }
+        Row(parts) => quote {
+            {
+                let start = input.at
+                let found = $(parts.iter().map(|p| matcher(p)).collect().join("&&"))
+                if !found { input.at = start }
+                found
+            }
+        }
+        Choice(options) => quote { ($(options.iter().map(|p| matcher(p)).collect().join("||"))) }
+        Many { inner, least } => quote {
+            {
+                var count = 0u32
+                while $(matcher(inner[0])) { count += 1 }
+                count >= $least
+            }
+        }
+        Maybe(inner) => quote { ($(matcher(inner[0])) || true) }
+    }
+}
+
+macro grammar(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser(input)
+    p.expect("grammar")?
+    let name = p.ident()?
+    var body = Parser(p.group()?)
+    var rules: Vec<(Token, Rule)> = []
+    var known: Set<str> = Set.new()
+    while !body.is_empty() {
+        let rule = body.ident()?
+        if !known.insert(rule.text) { fail MacroError { msg: "rule `{rule}` is defined twice", span: rule.span } }
+        body.expect("=")?
+        rules.push((rule, choice(mut body)?))
+        body.expect(";")?
+    }
+    for (rule, tree) in rules {
+        check(tree, known)?
+        if starts_with_itself(tree, rule.text) { fail MacroError { msg: "rule `{rule}` starts with itself", span: rule.span } }
+    }
+    quote {
+        struct $name {}
+        impl $name {
+            $for (rule, tree) in rules {
+                pub fn $rule(text: str) -> Option<usize> {
+                    var input = Scanner { text }
+                    if $(Code.ident("match_{rule}"))(mut input) { Some(input.at) } else { None }
+                }
+            }
+        }
+        $for (rule, tree) in rules {
+            fn $(Code.ident("match_{rule}"))(mut input: Scanner) -> bool { $(matcher(tree)) }
+        }
+    }
+}
+
+struct Scanner {
+    text: str
+    at: usize = 0
+}
+
+impl Scanner {
+    fn literal(mut self, wanted: str) -> bool {
+        if !self.text[self.at..].starts_with(wanted) { return false }
+        self.at += wanted.len
+        true
+    }
+    fn one(mut self, test: fn(u8) -> bool) -> bool {
+        if self.at >= self.text.len || !test(self.text[self.at]) { return false }
+        self.at += 1
+        true
+    }
+}
+
+grammar! {
+    grammar Arithmetic {
+        sum = product (sign product)*;
+        sign = "+" / "-";
+        product = power (("*" / "/") power)*;
+        power = atom ("**" power)?;
+        atom = number / name call? / "(" sum ")" / "-" atom;
+        call = "(" (sum ("," sum)*)? ")";
+        number = [ '0'..'9' ]+ ("." [ '0'..'9' ]+)?;
+        name = [ 'a'..'z', '_' ] [ 'a'..'z', '_', '0'..'9' ]*;
+    }
+}
+
+fn main()
+    needs Out
+{
+    for text in ["1+2*3", "max(1,2.5,x_1)-(4", "f()*-(a**2**b)", "+1", "2.", "((((1))))"] {
+        match Arithmetic.sum(text) {
+            Some(n) => Out.println("{text}: {text[..n]}")
+            None => Out.println("{text}: no match")
+        }
+    }
+    let start = "4,5"
+    Out.println("{Arithmetic.number(start) is Some(1)} {Arithmetic.name("9") is None}")
+}

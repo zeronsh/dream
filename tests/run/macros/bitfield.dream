@@ -1,0 +1,86 @@
+use std.macros.{Attr, Code, Field, MacroError, Type}
+
+trait Bitfield {
+    fn pack(self) -> u32
+    fn unpack(word: u32) -> Self
+}
+
+comptime fn width_of(f: Field) -> u32
+    fails MacroError
+{
+    let Some(bits) = f.attr("bits") else {
+        if f.ty.name == "bool" { return 1 }
+        fail MacroError { msg: "field `{f.name}` needs `@bits(n)`", span: f.span }
+    }
+    let n = if bits.args.len == 1 { bits.args[0].text.to_u32() } else { None }
+    match n {
+        Some(n) if n > 0 && n <= 32 => n
+        _ => fail MacroError { msg: "`@bits` takes a width from 1 to 32", span: bits.span }
+    }
+}
+
+struct Slot {
+    name: Code
+    ty: Type
+    shift: u32
+    mask: u32
+}
+
+comptime fn derive_bitfield(t: Type) -> Code
+    fails MacroError
+{
+    var slots: Vec<Slot> = []
+    var used = 0u32
+    for f in t.fields {
+        let width = width_of(f)?
+        if used + width > 32 { fail MacroError { msg: "`{t.name}` needs more than 32 bits: `{f.name}` ends at bit {used + width}", span: f.span } }
+        slots.push(Slot { name: Code.ident(f.name), ty: f.ty, shift: used, mask: if width == 32 { 0xffff_ffff } else { (1u32 << width) - 1 } })
+        used += width
+    }
+    quote {
+        impl $t {
+            pub const BITS: u32 = $used
+            $for s in slots {
+                fn $(Code.ident("get_{s.name}"))(word: u32) -> $(s.ty) {
+                    $if s.ty.name == "bool" { (word >> $(s.shift)) & 1 == 1 } else { ((word >> $(s.shift)) & $(s.mask)) as $(s.ty) }
+                }
+                fn $(Code.ident("set_{s.name}"))(word: u32, value: $(s.ty)) -> u32 {
+                    $if s.ty.name != "bool" { assert value as u32 <= $(s.mask) }
+                    word & ~($(s.mask) << $(s.shift)) | (value as u32) << $(s.shift)
+                }
+            }
+        }
+        impl Bitfield for $t {
+            fn pack(self) -> u32 {
+                var word = 0u32
+                $for s in slots { word = $t.$(Code.ident("set_{s.name}"))(word, self.$(s.name)) }
+                word
+            }
+            fn unpack(word: u32) -> $t {
+                $t { $for s in slots { $(s.name): $t.$(Code.ident("get_{s.name}"))(word), } }
+            }
+        }
+    }
+}
+
+@derive(Bitfield, Eq, Debug)
+struct PageEntry {
+    present: bool
+    writable: bool
+    @bits(3)
+    kind: u8
+    @bits(7)
+    owner: u16
+    @bits(20)
+    frame: u32
+}
+
+fn main()
+    needs Out
+{
+    let e = PageEntry { present: true, writable: false, kind: 5, owner: 77, frame: 0xabcde }
+    let word = e.pack()
+    Out.println("{word:#x} {PageEntry.BITS} {PageEntry.get_owner(word)}")
+    Out.println("{PageEntry.unpack(word):?} {PageEntry.unpack(word) == e}")
+    Out.println("{PageEntry.unpack(PageEntry.set_kind(word, 2)).kind}")
+}

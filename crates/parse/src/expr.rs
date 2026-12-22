@@ -64,6 +64,9 @@ static PRECEDENCE: [u8; TOKEN_KINDS] = {
     t[DotDotEq as usize] = PREC_RANGE;
     t
 };
+pub fn binding_strength(k: TokenKind) -> u8 {
+    PRECEDENCE[k as usize]
+}
 #[inline(always)]
 pub(crate) fn binary(k: TokenKind) -> Option<(BinOp, u8)> {
     OPERATORS[k as usize]
