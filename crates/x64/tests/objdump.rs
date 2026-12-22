@@ -627,7 +627,7 @@ fn vector_two_operand() {
             t.t(format!("{n} {},{},0x9", v(l, a), v(l, b)), |x| x.v2i(o, l, a, b, 9));
             t.t(format!("{n} {},{p}[rip+0x0],0x9", v(l, a)), |x| x.v2i(o, l, a, Mem::rodata(0), 9));
         }
-        for (n, o) in ops!(VSHUFPS VSHUFPD VPALIGNR VBLENDPS VBLENDPD VPBLENDW VPBLENDD) {
+        for (n, o) in ops!(VSHUFPS VSHUFPD VPALIGNR VGF2P8AFFINEQB VBLENDPS VBLENDPD VPBLENDW VPBLENDD) {
             t.t(format!("{n} {},{},{},0x9", v(l, a), v(l, a), v(l, b)), |x| x.v3i(o, l, a, a, b, 9));
             t.t(format!("{n} {},{},{p}[rip+0x0],0x9", v(l, a), v(l, a)), |x| x.v3i(o, l, a, a, Mem::rodata(0), 9));
         }

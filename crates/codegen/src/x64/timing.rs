@@ -3,7 +3,7 @@ use crate::mir::*;
 use dream_cpu::{Cost, Cpu, Feature, Features, FlagSetter, Kind, Width};
 use dream_x64::asm::{Alu, Cond, Shift, Un1, VShift, Vop, vop::*};
 
-pub const USED: Features = Features::V3.union(Features::of(&[Feature::Avx512f, Feature::Avx512dq, Feature::Avx512bw, Feature::Avx512vl, Feature::Vpopcntdq, Feature::Bitalg, Feature::Vbmi, Feature::Avx512cd]));
+pub const USED: Features = Features::V3.union(Features::of(&[Feature::Avx512f, Feature::Avx512dq, Feature::Avx512bw, Feature::Avx512vl, Feature::Vpopcntdq, Feature::Bitalg, Feature::Vbmi, Feature::Avx512cd, Feature::Gfni]));
 
 pub fn feature(v: Vop) -> Option<Feature> {
     Some(match v {
@@ -12,6 +12,7 @@ pub fn feature(v: Vop) -> Option<Feature> {
         VPOPCNTD | VPOPCNTQ => Feature::Vpopcntdq,
         VPOPCNTB | VPOPCNTW => Feature::Bitalg,
         VPERMB | VPERMT2B => Feature::Vbmi,
+        VGF2P8AFFINEQB => Feature::Gfni,
         VPLZCNTD | VPLZCNTQ => Feature::Avx512cd,
         v if v.needs_evex() || v.is_mask_op() => Feature::Avx512vl,
         _ => return None,
@@ -54,7 +55,7 @@ fn vector_kind(v: Vop, narrow: bool) -> Kind {
         VPCMPGTQ => Kind::VCmpGt64,
         VPMULLW | VPMULHW | VPMULHUW => Kind::VMul16,
         VPMULLD => Kind::VMul32,
-        VAESENC | VAESENCLAST | VAESDEC | VAESDECLAST | VPCLMULQDQ => Kind::VMul16,
+        VAESENC | VAESENCLAST | VAESDEC | VAESDECLAST | VPCLMULQDQ | VGF2P8AFFINEQB => Kind::VMul16,
         VPMULLQ => Kind::VMul64,
         VPMULDQ | VPMULUDQ => Kind::VMulWide,
         VPMADDWD | VPMADDUBSW => Kind::VMadd,

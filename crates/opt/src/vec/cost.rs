@@ -1,6 +1,6 @@
 use super::plan::*;
 use dream_base::{FxHashMap, FxHashSet};
-use dream_cpu::{Arch, Cpu, Kind, Pressure, Width};
+use dream_cpu::{Arch, Cpu, Feature, Kind, Pressure, Width};
 use dream_ir::*;
 
 const WHOLE: u32 = 32;
@@ -211,6 +211,10 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
             UnOp::Popcnt => {
                 r.shuffle(2.0 * n);
                 r.alu(6.0 * n);
+            }
+            UnOp::Bitrev if r.cpu.features.has(Feature::Gfni) => {
+                r.shuffle(n);
+                r.vector(Kind::VMul16, n);
             }
             UnOp::Bitrev => {
                 r.shuffle(3.0 * n);

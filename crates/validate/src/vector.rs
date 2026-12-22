@@ -639,6 +639,17 @@ impl Lifter<'_> {
                 let r = if (0..all).any(undefined) { joined((0..all).flat_map(|k| if undefined(k) { vec![(Piece::Undef, 1)] } else { part(&r, k, 1) }).collect()) } else { r };
                 self.write(d, 0, r)
             }
+            VGF2P8AFFINEQB => {
+                let by = self.read(d, 2)?;
+                let by = self.resolved(by);
+                let turned = |k: u8| part(&by, k, 1)[..] == [(Piece::Const(1 << (k % 8)), 1)];
+                if d.arg(3) != Arg::I(0) || !(0..all).all(turned) {
+                    return unsupported(self.describe("a product with a matrix of bits"));
+                }
+                let a = self.read(d, 1)?;
+                let r = self.lanes(vec![a], I8, &mut |l, v, _| Ok(l.ins(Inst::Un(UnOp::Bitrev, v[0]))))?;
+                self.write(d, 0, r)
+            }
             VAESENC | VAESENCLAST | VAESDEC | VAESDECLAST | VPCLMULQDQ => {
                 let o = match (o, d.args().get(3)) {
                     (VAESENC, _) => DigestOp::AesEnc,

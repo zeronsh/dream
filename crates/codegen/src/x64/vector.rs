@@ -11,6 +11,7 @@ pub fn lane_op(ops: [Vop; 4], sb: u32) -> Vop {
 }
 pub const VADD: [Vop; 4] = [vop::VPADDB, vop::VPADDW, vop::VPADDD, vop::VPADDQ];
 pub const VSUB: [Vop; 4] = [vop::VPSUBB, vop::VPSUBW, vop::VPSUBD, vop::VPSUBQ];
+const REVERSED_BITS: u64 = 0x8040_2010_0804_0201;
 pub const VCMPEQ: [Vop; 4] = [vop::VPCMPEQB, vop::VPCMPEQW, vop::VPCMPEQD, vop::VPCMPEQQ];
 pub const VCMPGT: [Vop; 4] = [vop::VPCMPGTB, vop::VPCMPGTW, vop::VPCMPGTD, vop::VPCMPGTQ];
 pub const VBROADCAST: [Vop; 4] = [vop::VPBROADCASTB, vop::VPBROADCASTW, vop::VPBROADCASTD, vop::VPBROADCASTQ];
@@ -544,6 +545,14 @@ impl Isel<'_, X64> {
                 UnOp::Bitrev => {
                     let m: Vec<u8> = (0..w).map(|i| (i & 15) ^ (sb as u8 - 1)).collect();
                     let m = self.rodata(&m);
+                    if self.cx.cpu.features.has(Feature::Gfni) {
+                        let bytes = if sb == 1 { x } else { self.vec(w) };
+                        if sb > 1 {
+                            self.v3(vop::VPSHUFB, w, bytes, x, m);
+                        }
+                        let turned = self.splat_bytes(&REVERSED_BITS.to_le_bytes(), w);
+                        return self.v3i(vop::VGF2P8AFFINEQB, w, d, bytes, turned, 0);
+                    }
                     let nib = self.splat_bytes(&[15], w);
                     let lut_lo: Vec<u8> = (0..16u8).map(|i| i.reverse_bits()).collect();
                     let lut_hi: Vec<u8> = (0..16u8).map(|i| i.reverse_bits() >> 4).collect();
