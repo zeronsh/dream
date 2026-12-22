@@ -1,5 +1,10 @@
 mod breaks;
+#[cfg_attr(target_arch = "x86_64", path = "x64.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "a64.rs")]
+mod machine;
 mod report;
+#[path = "linux.rs"]
+mod system;
 mod tables;
 mod trace;
 mod tracee;
@@ -15,9 +20,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tables::{Tables, symbols};
 use trace::Trace;
-use tracee::{Memory, Stepped, Watcher, registers};
+use machine::{PAST_BREAK, return_address};
+use system::{Memory, registers};
+use tracee::{Stepped, Watcher};
 
-const EXISTS: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+const EXISTS: bool = cfg!(target_os = "linux");
 const CHECK_FAILED: &str = "rt.expect_failed";
 
 pub fn watches(o: &Options) -> bool {
@@ -39,7 +46,7 @@ pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
         let Some(t) = observer.tables() else { return Err("the sources have changed while the program was built, so it cannot be traced".into()) };
         observer.trace = Some(Trace::new(t, &o.trace, o.limit)?);
     }
-    match tracee::watch(program, &o.program_args, &mut observer) {
+    match system::watch(program, &o.program_args, &mut observer) {
         Some(end) => {
             if let Some(t) = &observer.trace {
                 t.finish();
@@ -83,8 +90,8 @@ impl Observer<'_> {
         let r = registers(pid);
         let Some(t) = self.tables() else { return };
         let mut r = r;
-        r.set_pc(r.pc() - 1);
-        if let (Some(text), Some(back)) = (report::behind_check(t, &r, memory), memory.word(r.sp())) {
+        r.set_pc(r.pc() - PAST_BREAK);
+        if let (Some(text), Some(back)) = (report::behind_check(t, &r, memory), return_address(&r, memory)) {
             self.waiting.push((pid, back, text));
             self.breaks.set(back, memory);
         }
@@ -112,7 +119,7 @@ impl Watcher for Observer<'_> {
 
     fn trapped(&mut self, pid: i32) -> Option<Stepped> {
         let mut r = registers(pid);
-        let at = r.pc().wrapping_sub(1);
+        let at = r.pc().wrapping_sub(PAST_BREAK);
         if !self.breaks.is_set(at) {
             return None;
         }

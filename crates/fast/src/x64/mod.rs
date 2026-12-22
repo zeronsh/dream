@@ -142,6 +142,7 @@ impl Machine for X64 {
     const WIDE_VECTOR: u32 = 16;
     const OUT_ALIGN: u32 = 32;
     const LARGEST_TABLE: u128 = u128::MAX;
+    const PARTS: &'static [u32] = &[legalize::LARGEST];
     fn idle() -> &'static LocalKey<Idle<X64>> {
         thread_local!(static IDLE: Idle<X64> = const { Cell::new(None) });
         &IDLE

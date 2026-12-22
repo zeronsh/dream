@@ -1,10 +1,11 @@
 use crate::Compiler;
 use crate::analyze::Kind;
-use dream_ir::legalize::{LARGEST, Source};
+use dream_ir::legalize::{Source, Sources};
 use dream_ir::*;
 use crate::machine::*;
+use crate::a64::A64;
 use crate::x64::X64;
-use dream_obj::Code;
+use dream_obj::{Arch, Code, Os, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Origin {
@@ -34,16 +35,33 @@ pub struct Origins {
     raised: Vec<Option<Origin>>,
 }
 
-pub fn compile_with_origins(m: &Module, id: FuncId, f: &Function) -> (Code, Origins) {
-    if f.frame_never_fits() {
-        return compile_with_origins(m, id, &f.overflowing());
+pub fn compile_with_origins(target: Target, m: &Module, id: FuncId, f: &Function) -> (Code, Origins) {
+    match target.arch {
+        Arch::X64 => compile::<X64>(m, id, f, target.os),
+        Arch::A64 => compile::<A64>(m, id, f, target.os),
     }
-    let split = f.has_wide_or_masked().then(|| f.halved_with_sources(LARGEST, true, &|_| false));
-    let mut c = Compiler::<X64>::new(m, id, split.as_ref().map_or(f, |s| &s.0));
+}
+
+fn compile<M: Machine>(m: &Module, id: FuncId, f: &Function, os: Os) -> (Code, Origins)
+where
+    for<'a> Compiler<'a, M>: Backend<M>,
+{
+    if f.frame_never_fits() {
+        return compile::<M>(m, id, &f.overflowing(), os);
+    }
+    let mut splits: Vec<(Function, Sources)> = vec![];
+    for part in M::PARTS {
+        let whole = splits.last().map_or(f, |s| &s.0);
+        if whole.has_wider_or_masked(*part) {
+            splits.push(whole.halved_with_sources(*part, true, &|_| false));
+        }
+    }
+    let mut c = Compiler::<M>::new(m, id, splits.last().map_or(f, |s| &s.0));
+    M::set_system(&mut c.own, os);
     c.origins = Some(Box::default());
     let code = c.run();
     let mut origins = *c.origins.take().unwrap();
-    if let Some((_, from)) = &split {
+    for (_, from) in splits.iter().rev() {
         for (_, origin) in &mut origins.places {
             *origin = match *origin {
                 Origin::Inst(i) => Origin::Inst(from.insts[i]),

@@ -1,5 +1,5 @@
-use super::breaks::BREAK;
-use super::tracee::{Memory, Registers};
+use super::machine::{self, BREAK, LONGEST_PROLOGUE, Registers, SLOTS_BELOW_CFA};
+use super::system::Memory;
 use crate::cli::{Command, Options};
 use crate::driver::{Project, Proofs, lower_options, prove_options};
 use crate::library::Library;
@@ -16,7 +16,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 const MOST_FRAMES: usize = 1 << 21;
-const LONGEST_PROLOGUE: usize = 48;
 const SAVED: usize = 4096;
 
 pub struct Tables {
@@ -32,7 +31,18 @@ pub struct Frame {
     pub pc: u64,
     sp: u64,
     pub cfa: u64,
-    aligned: bool,
+}
+
+pub enum Back {
+    At(u64),
+    #[cfg_attr(target_arch = "x86_64", expect(dead_code))]
+    In(u8),
+}
+
+pub struct Layout {
+    pub cfa: u64,
+    pub back: Back,
+    pub saved: Vec<(u8, u64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -91,7 +101,7 @@ impl Tables {
         let module = &recorded.module;
         let code: Vec<_> = par_map(module.bodies.len(), 8, |i| {
             let id = FuncId(i as u32);
-            module.bodies[id].as_ref().filter(|_| recorded.records[i].is_some()).map(|f| dream_fast::compile_with_origins(module, id, f))
+            module.bodies[id].as_ref().filter(|_| recorded.records[i].is_some()).map(|f| dream_fast::compile_with_origins(o.target, module, id, f))
         });
         let known: HashMap<&str, FuncId> = module.decls.iter_enumerated().filter(|(id, _)| code[id.0 as usize].is_some()).map(|(id, d)| (&*d.name, id)).collect();
         let mut placed: Vec<(u64, u64, Option<FuncId>)> = text.iter().filter(|t| t.2 > 0).map(|(n, a, l)| (*a, *l, known.get(n.as_str()).copied())).collect();
@@ -114,7 +124,7 @@ impl Tables {
             let range = r.offset as usize..(r.offset as usize + 4).min(now.len());
             wanted[range.clone()].copy_from_slice(&now[range]);
         }
-        now.iter().zip(&wanted).all(|(n, w)| n == w || *n == BREAK)
+        now.chunks(BREAK.len()).zip(wanted.chunks(BREAK.len())).all(|(n, w)| n == w || n == BREAK)
     }
 
     fn find(&self, pc: u64) -> Option<(FuncId, u32)> {
@@ -153,36 +163,18 @@ impl Tables {
             };
             let unframed = f.and_then(|f| self.code[f.0 as usize].as_ref()).map_or(&[][..], |c| &c.0.unframed);
             let inside = !unframed.iter().any(|u| (u.0..u.1).contains(&offset));
-            let (mut at, mut depth, mut saved, mut aligned) = (0usize, 8u64, vec![], false);
-            while inside
-                && at < offset as usize
-                && let Some((len, step)) = prologue_step(&code[at..])
-            {
-                at += len;
-                match step {
-                    Step::Push(reg) => {
-                        depth += 8;
-                        saved.push((reg, depth));
-                    }
-                    Step::Reserve(n) => {
-                        depth += n;
-                        break;
-                    }
-                    Step::FramePointer => {
-                        aligned = true;
-                        break;
-                    }
-                }
-            }
-            let cfa = if aligned { r.get(5) } else { r.sp() }.wrapping_add(depth);
-            out.push(Frame { pc: r.pc() + (out.is_empty() as u64), sp: r.sp(), cfa, aligned });
-            let Some(back) = stack.word(cfa.wrapping_sub(8)) else { break };
-            for (reg, depth) in saved {
-                let Some(v) = stack.word(cfa.wrapping_sub(depth)) else { return out };
+            let layout = machine::layout(&r, code, offset as usize, inside);
+            out.push(Frame { pc: r.pc() + (out.is_empty() as u64), sp: r.sp(), cfa: layout.cfa });
+            let back = match layout.back {
+                Back::At(at) => stack.word(at),
+                Back::In(register) => Some(r.get(register)),
+            };
+            let Some(back) = back else { break };
+            for (reg, at) in layout.saved {
+                let Some(v) = stack.word(at) else { return out };
                 r.set(reg, v);
             }
-            r.set(4, cfa);
-            r.set_pc(back);
+            r.go_back(back, layout.cfa);
         }
         out
     }
@@ -273,7 +265,7 @@ impl Tables {
     fn address(&self, frame: &Frame, function: FuncId, h: &Home) -> Option<u64> {
         let (code, _) = self.code[function.0 as usize].as_ref()?;
         let offset = code.slots.get(h.slot.0 as usize).copied().flatten()?;
-        Some(if frame.aligned { frame.sp } else { frame.cfa - 8 }.wrapping_add(offset as i64 as u64))
+        Some(if offset >= 0 { frame.sp } else { frame.cfa - SLOTS_BELOW_CFA }.wrapping_add(offset as i64 as u64))
     }
 
     pub fn cause(&self, frame: &Frame) -> Option<(Cause, dream_ir::Type)> {
@@ -390,23 +382,6 @@ impl Stack<'_> {
         let i = (at - from) as usize;
         held.1.get(i..i + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).or_else(|| self.memory.word(at))
     }
-}
-
-enum Step {
-    Push(u8),
-    Reserve(u64),
-    FramePointer,
-}
-
-fn prologue_step(code: &[u8]) -> Option<(usize, Step)> {
-    Some(match *code {
-        [op @ 0x50..=0x57, ..] => (1, Step::Push(op & 7)),
-        [0x41, op @ 0x50..=0x57, ..] => (2, Step::Push(8 | op & 7)),
-        [0x48, 0x83, 0xec, n, ..] => (4, Step::Reserve(n as i8 as u32 as u64)),
-        [0x48, 0x81, 0xec, a, b, c, d, ..] => (7, Step::Reserve(u32::from_le_bytes([a, b, c, d]) as u64)),
-        [0x48, 0x8b, 0xec, ..] | [0x48, 0x89, 0xe5, ..] => (3, Step::FramePointer),
-        _ => return None,
-    })
 }
 
 pub fn symbols(program: &std::path::Path) -> Option<Vec<(String, u64, u64)>> {

@@ -1,6 +1,6 @@
 use super::report::{heading, level_name, position};
 use super::tables::{Frame, Moment, Place, Stop, Tables, Variable};
-use super::tracee::Memory;
+use super::system::Memory;
 use dream_base::similar::Closest;
 use dream_base::{Span, Symbol};
 use dream_thir::{DefId, DefKind, LocalId};

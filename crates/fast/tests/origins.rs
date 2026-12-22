@@ -1,6 +1,7 @@
-use dream_fast::{Origin, compile, compile_with_origins};
+use dream_fast::{Origin, compile_for, compile_with_origins};
 use dream_ir::parse::parse_module;
 use dream_ir::*;
+use dream_obj::Target;
 
 const WIDE: &str = "func @main(v0: ptr) -> i64 {
 b0:
@@ -30,25 +31,27 @@ fn split_vectors_and_masked_accesses_come_from_their_instruction() {
     verify::module(&m).unwrap();
     let main = m.find("main").unwrap();
     let f = m.bodies[main].as_ref().unwrap();
-    let (code, origins) = compile_with_origins(&m, main, f);
-    assert_eq!(code.bytes, compile(&m, main, f).bytes);
-    let mut insts = vec![0; f.insts.len()];
-    let mut terms = vec![0; f.blocks.len()];
-    for (_, from) in &origins.places {
-        match *from {
-            Origin::Inst(i) => insts[i.0 as usize] += 1,
-            Origin::Term(b) => terms[b.0 as usize] += 1,
+    for target in Target::ALL {
+        let (code, origins) = compile_with_origins(target, &m, main, f);
+        assert_eq!(code.bytes, compile_for(target, &m, main, f).bytes);
+        let mut insts = vec![0; f.insts.len()];
+        let mut terms = vec![0; f.blocks.len()];
+        for (_, from) in &origins.places {
+            match *from {
+                Origin::Inst(i) => insts[i.0 as usize] += 1,
+                Origin::Term(b) => terms[b.0 as usize] += 1,
+            }
         }
-    }
-    assert!(terms.iter().all(|n| *n > 0), "{terms:?}");
-    for (n, k) in f.insts.iter().zip(insts) {
-        let least = match n.op {
-            Inst::MaskLoad(..) | Inst::MaskStore(..) => 8,
-            Inst::Vconst(..) => 0,
-            Inst::Store(..) => 2,
-            Inst::Bin(..) => 2,
-            _ => 1,
-        };
-        assert!(k >= least, "{:?} has {k} places", n.op);
+        assert!(terms.iter().all(|n| *n > 0), "{terms:?}");
+        for (n, k) in f.insts.iter().zip(insts) {
+            let least = match n.op {
+                Inst::MaskLoad(..) | Inst::MaskStore(..) => 8,
+                Inst::Vconst(..) => 0,
+                Inst::Store(..) => 2,
+                Inst::Bin(..) => 2,
+                _ => 1,
+            };
+            assert!(k >= least, "{:?} has {k} places", n.op);
+        }
     }
 }

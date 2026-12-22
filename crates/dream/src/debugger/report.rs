@@ -1,5 +1,6 @@
 use super::tables::{Frame, Place, Tables};
-use super::tracee::{Memory, Registers};
+use super::machine::Registers;
+use super::system::Memory;
 use dream_base::Span;
 use dream_fast::{Cause, Held};
 use dream_ir::{Cc, CkOp, Type};

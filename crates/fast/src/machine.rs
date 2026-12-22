@@ -92,6 +92,7 @@ pub trait Machine: Sized + 'static {
     const WIDE_VECTOR: u32;
     const OUT_ALIGN: u32;
     const LARGEST_TABLE: u128;
+    const PARTS: &'static [u32];
     fn idle() -> &'static LocalKey<Idle<Self>>;
     fn expand(f: &Function) -> Option<Function>;
     fn set_system(_: &mut Self::State, _: Os) {}

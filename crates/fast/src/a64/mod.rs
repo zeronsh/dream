@@ -142,6 +142,7 @@ impl Machine for A64 {
     const WIDE_VECTOR: u32 = 0;
     const OUT_ALIGN: u32 = 16;
     const LARGEST_TABLE: u128 = 4096;
+    const PARTS: &'static [u32] = &[legalize::LARGEST, abi::PART];
     fn idle() -> &'static LocalKey<Idle<A64>> {
         thread_local!(static IDLE: Idle<A64> = const { Cell::new(None) });
         &IDLE

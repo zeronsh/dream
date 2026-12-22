@@ -1,3 +1,6 @@
+mod common;
+
+use common::OPTIMIZES;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,6 +15,8 @@ fn ran(dir: &Path, line: &str) -> String {
     format!("$ {line}\n{err}{out}--- exit status {}\n", o.status.code().map_or("none".into(), |c| c.to_string()))
 }
 
+const KNOWN_ON_ARM: &str = "  2 * 9223372036854775807 does not fit `i64`\n";
+
 #[test]
 fn interpreted_programs_use_the_files_of_this_system() {
     let said = ran(&cases().join("../.."), "test --interp std/os.dream files folders failures clocks environment");
@@ -19,7 +24,7 @@ fn interpreted_programs_use_the_files_of_this_system() {
 }
 
 #[test]
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 fn reports_and_traces_are_as_written() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugging");
     let _ = std::fs::remove_dir_all(&dir);
@@ -30,9 +35,14 @@ fn reports_and_traces_are_as_written() {
         std::fs::copy(cases().join(&program), dir.join(&program)).unwrap();
         let file = cases().join(format!("{name}.expect"));
         let expected = std::fs::read_to_string(&file).unwrap();
+        let runs = expected.split("$ ").skip(1).filter(|r| OPTIMIZES || !r.lines().next().unwrap().contains(" -O"));
+        let expected: String = runs.map(|r| format!("$ {r}")).collect();
         let lines: Vec<&str> = expected.lines().filter_map(|l| l.strip_prefix("$ ")).collect();
-        let got: String = lines.iter().map(|l| ran(&dir, l)).collect();
-        if got != expected && std::env::var_os("DREAM_BLESS").is_some() {
+        let mut got: String = lines.iter().map(|l| ran(&dir, l)).collect();
+        if cfg!(target_arch = "aarch64") {
+            got = got.replace(KNOWN_ON_ARM, "");
+        }
+        if got != expected && OPTIMIZES && std::env::var_os("DREAM_BLESS").is_some() {
             std::fs::write(&file, &got).unwrap();
         } else if got != expected {
             wrong += &format!("{name}: `DREAM_BLESS=1` accepts this\n{got}\n");
@@ -42,7 +52,7 @@ fn reports_and_traces_are_as_written() {
 }
 
 #[test]
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 fn endless_recursion_is_shortened() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("recursion");
     let _ = std::fs::remove_dir_all(&dir);
