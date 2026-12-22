@@ -196,6 +196,15 @@ impl<'p> Shared<'p> {
         self.effects(b, e, &mut found);
         found
     }
+    pub fn asserts_within(b: &Body, e: ExprId) -> bool {
+        let mut found = match b.exprs[e].kind {
+            ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Assume(_) | StmtKind::Expect(_))),
+            ExprKind::Closure(c) => Self::asserts_within(b, b.closures[c].body),
+            _ => false,
+        };
+        children(b, e, &mut |c| found = found || Self::asserts_within(b, c));
+        found
+    }
     fn effects(&self, b: &Body, e: ExprId, out: &mut Effect) {
         match b.exprs[e].kind {
             ExprKind::Call { callee, args, .. } => {

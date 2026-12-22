@@ -1443,7 +1443,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
                 self.fr.math = true;
                 let c = self.state(cond, cond);
-                if !self.o.sh.effect(b, cond).varies {
+                if !self.o.sh.effect(b, cond).varies && !crate::shared::Shared::asserts_within(b, cond) {
                     self.expected.push((cond, fact::HOLDS));
                     self.oblige_own(c, Why::Assert(cond), cond);
                 } else if !crate::report::checkable(self.o.sh, b, cond) {

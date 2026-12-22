@@ -1,0 +1,23 @@
+fn small(x: i64) -> bool {
+    assert {
+        assert x < 10
+        true
+    }
+    x < 5
+}
+
+fn each(xs: [i64]) -> bool {
+    assert {
+        for x in xs { assert x != 7 }
+        true
+    }
+    true
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{small(3)} {small(9)} {each([1, 2])}")
+    let x = [6i64, 7].len as i64 + 5
+    Out.println("{each([x])}")
+}
