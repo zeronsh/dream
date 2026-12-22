@@ -19,11 +19,18 @@ pub const RAW: u16 = 8192;
 const KNOWN: u16 = 1 << 15;
 const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED | GROWS | RAW;
 
+#[derive(Clone, Copy)]
+struct Found {
+    bits: u16,
+    round: u32,
+    trusted: bool,
+}
 #[derive(Default)]
 pub struct Props {
     known: Vec<u16>,
-    open: FxHashMap<Ty, u16>,
-    touched_open: bool,
+    found: FxHashMap<Ty, Found>,
+    round: u32,
+    guessed: bool,
     pub linear_param: Option<u32>,
 }
 
@@ -47,37 +54,39 @@ impl Props {
         }
     }
     fn compute(&mut self, p: &Program, t: Ty) -> u16 {
-        if let Some(assumed) = self.open.get(&t) {
-            self.touched_open = true;
-            return *assumed;
+        if !self.found.is_empty() {
+            return self.visit(p, t);
         }
-        let outer = std::mem::replace(&mut self.touched_open, false);
-        let mut r = 0;
-        if let TyKind::Adt(..) = t.kind() {
-            if self.open.len() > 40 {
-                self.touched_open = true;
-                return UNKNOWN_CONTENT | EXCLUSIVE | GENERIC;
+        loop {
+            self.round += 1;
+            self.guessed = false;
+            let bits = self.visit(p, t);
+            if self.guessed {
+                continue;
             }
-            loop {
-                self.open.insert(t, r);
-                let next = self.shallow(p, t);
-                if next == r {
-                    break;
+            for (t, f) in self.found.drain() {
+                if self.known.len() <= t.0 as usize {
+                    self.known.resize(t.0 as usize + 256, 0);
                 }
-                r = next;
+                self.known[t.0 as usize] = f.bits | KNOWN;
             }
-            self.open.remove(&t);
-        } else {
-            r = self.shallow(p, t);
+            return bits;
         }
-        if !self.touched_open || self.open.is_empty() {
-            if self.known.len() <= t.0 as usize {
-                self.known.resize(t.0 as usize + 256, 0);
+    }
+    fn visit(&mut self, p: &Program, t: Ty) -> u16 {
+        let mut assumed = 0;
+        if let Some(f) = self.found.get_mut(&t) {
+            if f.round == self.round {
+                f.trusted = true;
+                return f.bits;
             }
-            self.known[t.0 as usize] = r | KNOWN;
+            assumed = f.bits;
         }
-        self.touched_open |= outer;
-        r
+        self.found.insert(t, Found { bits: assumed, round: self.round, trusted: false });
+        let bits = self.shallow(p, t);
+        self.guessed |= bits != assumed && self.found[&t].trusted;
+        self.found.insert(t, Found { bits, round: self.round, trusted: false });
+        bits
     }
     fn shallow(&mut self, p: &Program, t: Ty) -> u16 {
         match t.kind() {
