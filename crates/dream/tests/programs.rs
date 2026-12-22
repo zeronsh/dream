@@ -241,12 +241,16 @@ fn programs_with_contracts_hold_what_was_proven() {
     summarize("programs with contracts", &all, |path| runs_in_every_mode(path, &["build"], &["--release --check-facts"]));
 }
 
+fn belongs_to_a_program(path: &Path) -> bool {
+    path.file_name().unwrap() != "main.dream" && path.ancestors().skip(1).any(|d| d.join("main.dream").exists())
+}
+
 #[test]
 fn every_proof_holds_before_an_independent_checker() {
     let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false));
-    let all: Vec<PathBuf> = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d)))).collect();
+    let all: Vec<PathBuf> = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d))) && !belongs_to_a_program(p)).collect();
     summarize("programs with checked proofs", &all, |path| {
-        let checked = |flags: &[&str]| compiler(&[&["check", "--release", path.to_str().unwrap()], flags].concat());
+        let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--no-cache", path.to_str().unwrap()], flags].concat());
         let (plain, proven) = (checked(&[]), checked(&["--check-proofs"]));
         if plain.exit == proven.exit && plain.stderr == proven.stderr {
             return Verdict::Passed;
@@ -283,8 +287,7 @@ fn std_modules() {
 #[test]
 fn example_tests() {
     let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
-    let tested_from_its_root = |path: &PathBuf| path.file_name().unwrap() != "main.dream" && path.ancestors().skip(1).any(|d| d.join("main.dream").exists());
-    let modules: Vec<PathBuf> = cases("examples", "dream", false).into_iter().filter(has_tests).filter(|p| !tested_from_its_root(p)).collect();
+    let modules: Vec<PathBuf> = cases("examples", "dream", false).into_iter().filter(has_tests).filter(|p| !belongs_to_a_program(p)).collect();
     summarize("examples with tests", &modules, tests_pass);
 }
 

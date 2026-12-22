@@ -136,6 +136,8 @@ pub struct Checker<'a> {
     pub floor: usize,
     pub siblings: usize,
     pub holders: Vec<u32>,
+    pub bound: Vec<u32>,
+    pub apart: usize,
     pub scopes: Vec<Scope>,
     pub locals: Vec<u32>,
     pub defers: Vec<Deferred>,
@@ -197,6 +199,8 @@ impl<'a> Checker<'a> {
             floor: 0,
             siblings: usize::MAX,
             holders: vec![],
+            bound: vec![],
+            apart: usize::MAX,
             scopes: vec![],
             locals: vec![],
             defers: vec![],
@@ -431,6 +435,9 @@ impl<'a> Checker<'a> {
         };
         for i in 0..holders {
             let h = self.holders[i];
+            if self.bound.get(self.apart..).is_some_and(|b| b.contains(&h)) {
+                continue;
+            }
             let c = s.state.cells[h as usize];
             if c.poison != 0 || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
                 continue;

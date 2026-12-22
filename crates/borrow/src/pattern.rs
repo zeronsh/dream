@@ -17,7 +17,9 @@ impl<'a> Checker<'a> {
             }
             PatKind::Bind { local, sub } => {
                 self.bind_local(pat, local, &pl, owned);
-                if sub.is_some() {
+                if sub.is_none() {
+                    self.bound.push(local.0);
+                } else {
                     let taken = owned && !self.is_copy(q.ty) && self.b.locals[local].kind == LocalKind::Var;
                     let from = if taken { self.capture_place(local) } else { pl };
                     self.bind(sub, from, owned && !taken);
@@ -45,14 +47,18 @@ impl<'a> Checker<'a> {
                 if by_value && has_rest && self.reach && self.is_linear(q.ty) {
                     self.check_elements_consumed(q, (before.len + after.len) as u64);
                 }
+                let first = self.bound.len();
                 for (i, x) in self.b.pat_lists[before].iter().enumerate() {
                     let part = self.step(&base, Step::Index(Some(i as u64)));
                     self.bind(*x, part, by_value);
                 }
+                let outer = self.apart;
+                self.apart = outer.min(first);
                 for x in &self.b.pat_lists[after] {
                     let part = self.step(&base, Step::Index(None));
                     self.bind(*x, part, by_value);
                 }
+                self.apart = outer;
                 if rest.is_some()
                     && let Pat { kind: PatKind::Bind { local, .. }, ty, .. } = self.b.pats[rest]
                     && matches!(ty.kind(), TyKind::Array(..))

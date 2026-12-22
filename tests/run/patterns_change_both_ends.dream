@@ -1,0 +1,50 @@
+struct P { a: u32, b: u32 }
+
+fn c(mut xs: [u32]) {
+    match mut xs {
+        [mut x, .., mut y] => {
+            x += y
+            y = x
+            x = y
+        }
+        _ => {}
+    }
+}
+
+fn two(mut xs: [u32]) {
+    match mut xs {
+        [.., mut x, mut y] => {
+            x += y
+            y = x
+            x = y
+        }
+        _ => {}
+    }
+}
+
+fn three(mut xs: [(u32, [u32; 3])]) {
+    match mut xs {
+        [(mut p, [mut q, .., mut r]), .. mut rest, (mut s, [mut t, .., mut u])] => {
+            p += q + r + s + t + u
+            u = p
+            t = u
+            s = t
+            q = r
+            rest[0].0 = q
+            r = 3
+            p = 4
+        }
+        _ => {}
+    }
+}
+
+fn main()
+    needs Out
+{
+    var xs = [1, 2, 3]
+    c(mut xs)
+    two(mut xs)
+    var ys = [(1u32, [2u32, 3, 4]), (5, [6, 7, 8]), (9, [10, 11, 12])]
+    three(mut ys)
+    Out.println("{xs:?} {ys:?}")
+}

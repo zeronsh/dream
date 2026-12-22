@@ -1,0 +1,38 @@
+fn whole(mut xs: [[u32; 2]]) {
+    match mut xs {
+        [mut x, .., mut all @ [mut a, mut b]] => {
+            all[0] = 1
+            a = 2
+            x[0] = b
+        }
+        _ => {}
+    }
+}
+
+fn outer(mut xs: [u32]) {
+    match mut xs {
+        [mut x, ..] => match mut xs {
+            [.., mut y] => {
+                x = 1
+                y = 2
+            }
+            _ => {}
+        }
+        _ => {}
+    }
+}
+
+fn again(mut xs: [u32]) {
+    for _ in 0..2 {
+        match mut xs {
+            [mut x, .., mut y] => {
+                xs[0] = 1
+                y = 2
+                x = 3
+            }
+            _ => {}
+        }
+    }
+}
+
+fn main() {}

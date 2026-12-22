@@ -101,7 +101,8 @@ impl Checked {
         if rejects(&diags) { Err(self.refuse("prove", diags)) } else { Ok(()) }
     }
     pub fn lower(&mut self, check_facts: bool, choices: bool) -> Result<Module, Rejected> {
-        let options = dream_lower::Opts { check_facts, choices, ..Default::default() };
+        let relies = !choices;
+        let options = dream_lower::Opts { check_facts, choices, laws: relies, contracts: relies, ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));
