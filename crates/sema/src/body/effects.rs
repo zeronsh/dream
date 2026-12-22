@@ -186,7 +186,8 @@ impl<'a> Fcx<'a> {
     fn fail_as(&mut self, mut value: ExprId, mut single: Ty, map: ErrorMap, span: Span) -> ExprId {
         if let ErrorMap::From { def, args } = map {
             single = self.cx.p.fns[&def].ret.subst(args);
-            let list = self.body.args.extend([Arg { mode: Mode::Read, value }]);
+            let mode = self.cx.p.fns[&def].params[0].mode;
+            let list = self.body.args.extend([Arg { mode, value }]);
             value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: list, fails: self.no_fails }, single, span);
         }
         self.push(ExprKind::Fail { value, set: Ty::error_set(&[single]) }, Ty::NEVER, span)

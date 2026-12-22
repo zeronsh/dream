@@ -61,7 +61,7 @@ impl<T: Copy, const N: usize> Simd<T, N> {
     }
     @inline
     pub fn and_not(self, cleared: Simd<T, N>) -> Simd<T, N> {
-        simd_andnot(cleared, self)
+        simd_andnot(self, cleared)
     }
     @inline
     pub fn select(self, yes: Simd<T, N>, no: Simd<T, N>) -> Simd<T, N> {
@@ -121,6 +121,7 @@ test "lanes" {
     let a: Simd<f64, 4> = Simd.load([1.0, 2.0, 3.0, 4.0])
     let b: Simd<f64, 4> = Simd.splat(2.0)
     expect (a * b + b).sum() == 28.0 && a.mul_add(b, b).lane(3) == 10.0
+    expect a.lanes_gt(b).and_not(a.lanes_eq(Simd.splat(4.0))).mask() == 0b0100
     expect a.lanes_gt(b).mask() == 0b1100 && a.lanes_gt(b).select(a, b).sum() == 11.0
     var out = [0.0; 4]
     a.max(b).store(mut out)

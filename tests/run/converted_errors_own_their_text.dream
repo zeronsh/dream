@@ -1,0 +1,75 @@
+enum Inner {
+    Named(String)
+    Listed(Vec<i64>)
+}
+
+enum Other {
+    Plain
+}
+
+enum Outer {
+    From(String, usize)
+    Rows(Vec<i64>)
+    Rest
+}
+
+impl From<Inner> for Outer {
+    fn from(move value: Inner) -> Outer {
+        match move value {
+            Named(name) => {
+                let n = name.len
+                Outer.From(move name, n)
+            }
+            Listed(rows) => Outer.Rows(move rows)
+        }
+    }
+}
+
+impl From<Other> for Outer {
+    fn from(move value: Other) -> Outer { Rest }
+}
+
+fn inner(k: usize) -> usize
+    needs Alloc
+    fails Inner, Other
+{
+    if k % 3 == 0 { fail Inner.Named("name {k} of something long enough to be allocated") }
+    if k % 3 == 1 { fail Inner.Listed([k as i64; 40]) }
+    if k % 3 == 2 { fail Other.Plain }
+    k
+}
+
+fn outer(k: usize) -> usize
+    needs Alloc
+    fails Outer
+{
+    inner(k)? + 1
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var kept: Vec<Outer> = []
+    for k in 0..200usize {
+        match try outer(k) {
+            Ok(_) => {}
+            Err(e) => {
+                kept.push(match e {
+                    From(t, n) => From(t.clone(), n)
+                    Rows(r) => Rows(r.clone())
+                    Rest => Rest
+                })
+            }
+        }
+        if try outer(k) is Err(From(t, n)) && (t.len != n || !t.starts_with("name {k} of")) { Out.println("wrong {k}") }
+    }
+    var total = 0i64
+    for e in kept {
+        match e {
+            From(t, n) => total += (t.len + n) as i64
+            Rows(r) => total += r.iter().sum()
+            Rest => total += 1
+        }
+    }
+    Out.println("{kept.len} {total}")
+}
