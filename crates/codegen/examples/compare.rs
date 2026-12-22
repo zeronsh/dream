@@ -153,7 +153,7 @@ fn main() {
     let mut m = parse_module(&std::fs::read_to_string(format!("{dir}/kernels.ir")).unwrap()).unwrap();
     dream_opt::optimize(&mut m, &dream_opt::Opts::default());
     dream_ir::verify::module(&m).unwrap();
-    let code = common::compile_all(&m);
+    let code = common::compile_all(&m, 0);
     let jit = Jit::link(&m, &code);
     let library = std::env::temp_dir().join(format!("dream-kernels-{}.so", std::process::id()));
     let ok = std::process::Command::new("clang").args(["-O3", "-march=znver3", "-shared", "-fPIC", "-fno-math-errno", "-o"]).arg(&library).arg(format!("{dir}/kernels.c")).status().unwrap();

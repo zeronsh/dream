@@ -412,7 +412,7 @@ impl Isel<'_> {
             return self.cmp_zero(k, a, size);
         }
         if let Some(n) = self.imm32(b) {
-            if size == 2 && n as i8 as i32 != n && self.load_foldable(a).is_none() {
+            if size == 2 && n as i8 as i32 != n && !self.load_foldable(a) {
                 let signed = matches!(k, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
                 let r = self.ext(a, signed);
                 let n = if signed { n } else { n & 0xffff };
@@ -427,7 +427,7 @@ impl Isel<'_> {
             }
             return native;
         }
-        if self.load_foldable(a).is_some() && self.load_foldable(b).is_none() {
+        if self.load_foldable(a) && !self.load_foldable(b) {
             let r = self.reg(b);
             let m = self.fold_load(a).unwrap();
             self.push_mem(MInst { flags: MInst::READS, ..MInst::new(Op::MCmp, size) }, &[], &[Opnd::reg(r)], m);
@@ -476,7 +476,7 @@ impl Isel<'_> {
             if let Some(m) = self.iconst(y) {
                 let m = if size < 4 { m & ((1 << (size * 8)) - 1) } else { m };
                 if eq && (0..=i32::MAX as i64).contains(&m) {
-                    if self.load_foldable(x).is_some() {
+                    if self.load_foldable(x) {
                         let am = self.fold_load(x).unwrap();
                         let s = if m < 256 { 1 } else { size };
                         let imm = if s == 1 { m as i8 as i32 } else { m as i32 };
@@ -519,7 +519,7 @@ impl Isel<'_> {
                 }
             }
         }
-        if self.load_foldable(a).is_some() {
+        if self.load_foldable(a) {
             let m = self.fold_load(a).unwrap();
             self.push_mem(MInst { imm: 0, flags: MInst::HAS_IMM | MInst::READS, ..MInst::new(Op::CmpImm, size) }, &[], &[], m);
             return native;
@@ -743,7 +743,7 @@ impl Isel<'_> {
             _ => return false,
         };
         let same = |s: &Self, x: Value| {
-            let Some(i) = s.load_foldable(x) else { return false };
+            let Some((i, ..)) = s.load_source(x) else { return false };
             matches!(s.f.insts[i].op, Inst::Load(_, q, qo, qm) if q == p && qo == off && !qm.has(Mem::VOLATILE))
         };
         let (x, y) = if same(self, a) {
@@ -885,7 +885,7 @@ impl Isel<'_> {
         self.cmov(k as u8, size, d, y, x);
     }
     fn prefer_load_second(&self, a: Value, b: Value, size: u8) -> (Value, Value) {
-        if self.iconst(b).is_none() && self.ty(a).bytes() == size as u32 && self.load_foldable(a).is_some() && self.load_foldable(b).is_none() { (b, a) } else { (a, b) }
+        if self.iconst(b).is_none() && self.ty(a).bytes() == size as u32 && self.load_foldable(a) && !self.load_foldable(b) { (b, a) } else { (a, b) }
     }
     pub fn bmi3(&mut self, op: dream_x64::Vop, size: u8, d: VReg, a: VReg, b: Src) {
         let i = MInst { vop: op, ..MInst::new(Op::Bmi3, size) };
@@ -939,7 +939,7 @@ impl Isel<'_> {
                 && self.single(p)
                 && !self.needed(p)
                 && self.ty(a).bytes() >= 4
-                && self.load_foldable(q).is_none()
+                && !self.load_foldable(q)
                 && let Some(k) = self.imm32(y)
             {
                 let (x, q) = (self.reg(x), self.reg(q));
@@ -1041,15 +1041,15 @@ impl Isel<'_> {
             let n = self.ty(a).bytes() as u8;
             match k {
                 0xff if n > 1 => {
-                    let s = if self.load_foldable(a).is_some() { Src::M(self.fold_load(a).unwrap()) } else { Src::R(self.reg(a)) };
+                    let s = if self.load_foldable(a) { Src::M(self.fold_load(a).unwrap()) } else { Src::R(self.reg(a)) };
                     return self.movzx(1, d, s);
                 }
                 0xffff if n > 2 => {
-                    let s = if self.load_foldable(a).is_some() { Src::M(self.fold_load(a).unwrap()) } else { Src::R(self.reg(a)) };
+                    let s = if self.load_foldable(a) { Src::M(self.fold_load(a).unwrap()) } else { Src::R(self.reg(a)) };
                     return self.movzx(2, d, s);
                 }
                 0xffff_ffff if size == 8 => {
-                    let s = if self.load_foldable(a).is_some() { Src::M(self.fold_load(a).unwrap()) } else { Src::R(self.reg(a)) };
+                    let s = if self.load_foldable(a) { Src::M(self.fold_load(a).unwrap()) } else { Src::R(self.reg(a)) };
                     return self.movzx(4, d, s);
                 }
                 _ => {}
@@ -1521,7 +1521,7 @@ impl Isel<'_> {
         match o {
             CastOp::Zext => {
                 let d = self.reg(r);
-                if self.upper_zero(a) && self.load_foldable(a).is_none() {
+                if self.upper_zero(a) && !self.load_foldable(a) {
                     let x = self.reg(a);
                     self.copy(d, x);
                     return;
@@ -1538,7 +1538,7 @@ impl Isel<'_> {
                 if to == Type::B1 {
                     let x = self.reg(a);
                     self.alu_ri(Alu::And, 4, d, x, 1);
-                } else if self.load_foldable(a).is_some() {
+                } else if self.load_foldable(a) {
                     let m = self.fold_load(a).unwrap();
                     let n = to.bytes() as u8;
                     let op = if n < 4 { Op::Movzx } else { Op::Load };

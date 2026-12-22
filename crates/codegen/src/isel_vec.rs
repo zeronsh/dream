@@ -204,11 +204,24 @@ impl Isel<'_> {
         let w = width(ty);
         let sb = ty.scalar_bytes();
         let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
-        let (a, b) = if (o.commutative() && self.load_foldable(a).is_some()) && self.load_foldable(b).is_none() { (b, a) } else { (a, b) };
+        let (a, b) = if (o.commutative() && self.load_foldable(a)) && !self.load_foldable(b) { (b, a) } else { (a, b) };
         let shift_count = if matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr) { self.splat_const(b) } else { None };
+        let widened = if o == BinOp::Mul && sb == 8 { self.widened_mul(a, b) } else { None };
+        let foldable = shift_count.is_none() && (ty.is_vector() && o.is_float() && o != BinOp::FCopysign || int_op(o, sb).is_some());
+        let source = if foldable && parts_of(ty) > 1 && ty.bytes() % 32 == 0 { self.fold_load(b) } else { None };
         for k in 0..parts_of(ty) {
             let d = self.part(r, k);
             let x = self.part(a, k);
+            if let Some(op) = widened {
+                let y = self.part(b, k);
+                self.v3(op, w, d, x, y);
+                continue;
+            }
+            if let Some(am) = source {
+                let op = if o.is_float() { float_op(o, ty) } else { int_op(o, sb).unwrap() };
+                self.v3m(op, w, d, x, Src::M(am.offset(k as i32 * 32)));
+                continue;
+            }
             if let Some(n) = shift_count {
                 self.shift_const(o, sb, w, d, x, (n as u32 & (sb * 8 - 1)) as u8);
                 continue;
@@ -225,6 +238,21 @@ impl Isel<'_> {
             }
             let y = self.part(b, k);
             self.lanes(o, sb, w, d, x, y);
+        }
+    }
+    fn widened_mul(&self, a: Value, b: Value) -> Option<Vop> {
+        let from = |v: Value| match self.def(v) {
+            Some(Inst::Cast(o @ (CastOp::Sext | CastOp::Zext), _, x)) => Some((o == CastOp::Sext, self.ty(x).scalar_bits())),
+            _ => None,
+        };
+        let signed = |v| from(v).is_some_and(|(s, bits)| s || bits < 32);
+        let unsigned = |v| from(v).is_some_and(|(s, _)| !s);
+        if signed(a) && signed(b) {
+            Some(vop::VPMULDQ)
+        } else if unsigned(a) && unsigned(b) {
+            Some(vop::VPMULUDQ)
+        } else {
+            None
         }
     }
     pub fn splat_const(&self, v: Value) -> Option<i64> {
@@ -757,7 +785,7 @@ impl Isel<'_> {
             let d = self.part(r, p);
             let i = MInst { sub, imm: 3, ..MInst::new(Op::Fma, w) };
             let whole = scalar || matches!(ty.bytes(), 16 | 32);
-            let pick = [c, b, a].into_iter().position(|v| whole && self.load_foldable(v).is_some());
+            let pick = [c, b, a].into_iter().position(|v| whole && self.load_foldable(v));
             match pick {
                 Some(j) => {
                     let which = 2 - j;
@@ -778,6 +806,9 @@ impl Isel<'_> {
     pub fn splat(&mut self, r: Value, ty: Type, a: Value) {
         let w = width(ty);
         let sb = ty.scalar_bytes();
+        if self.constant_bytes(a).is_some() {
+            return;
+        }
         let first = self.reg(r);
         if let Some(am) = self.fold_load(a) {
             let op = match ty.scalar() {
@@ -1208,12 +1239,12 @@ impl Isel<'_> {
                 };
                 let b1_sext = from.scalar() == Type::B1 && o == CastOp::Sext;
                 let v = op(fb, tb, o == CastOp::Sext && !b1_sext);
+                let source = if to.bytes() >= 16 { self.fold_load(a) } else { None };
                 for k in 0..parts {
                     let d = self.part(r, k);
                     let t = if b1_sext { self.vec(w) } else { d };
-                    if parts == 1 && self.load_foldable(a).is_some() {
-                        let m = self.fold_load(a).unwrap();
-                        self.v2m(v, w, t, Src::M(m));
+                    if let Some(m) = source {
+                        self.v2m(v, w, t, Src::M(m.offset((k * per * fb) as i32)));
                     } else {
                         let x = self.lanes_at(a, k * per * fb);
                         self.v2(v, w, t, x);
@@ -1248,8 +1279,13 @@ impl Isel<'_> {
                 }
             }
             CastOp::SiToFp if from.scalar() == Type::I32 => {
+                let source = self.fold_load(a);
                 for k in 0..parts {
                     let d = self.part(r, k);
+                    if let Some(m) = source {
+                        self.v2m(vop::VCVTDQ2PD, w, d, Src::M(m.offset((k * per * 4) as i32)));
+                        continue;
+                    }
                     let x = self.lanes_at(a, k * per * 4);
                     self.v2(vop::VCVTDQ2PD, w, d, x);
                 }
@@ -1266,11 +1302,11 @@ impl Isel<'_> {
                 }
             }
             CastOp::FpExt => {
+                let source = self.fold_load(a);
                 for k in 0..parts {
                     let d = self.part(r, k);
-                    if parts == 1 && self.load_foldable(a).is_some() {
-                        let m = self.fold_load(a).unwrap();
-                        self.v2m(vop::VCVTPS2PD, w, d, Src::M(m));
+                    if let Some(m) = source {
+                        self.v2m(vop::VCVTPS2PD, w, d, Src::M(m.offset((k * per * 4) as i32)));
                     } else {
                         let x = self.lanes_at(a, k * per * 4);
                         self.v2(vop::VCVTPS2PD, w, d, x);

@@ -59,6 +59,7 @@ pub struct Isel<'a> {
     cur_epoch: u32,
     root_pos: u32,
     folding: Vec<InstId>,
+    pinned: bool,
     pub at: u32,
     mblock: IndexVec<Block, MBlock>,
     next_block: u32,
@@ -93,6 +94,7 @@ pub fn select(m: &Module, f: &Function, cx: &Ctx) -> MFunc {
         cur_epoch: 0,
         root_pos: 0,
         folding: vec![],
+        pinned: false,
         at: u32::MAX,
         mblock: IndexVec::from_elem(MBlock::NONE, f.blocks.len()),
         next_block: order.len() as u32,
@@ -309,6 +311,14 @@ impl<'a> Isel<'a> {
         self.constant(Remat::Rodata { off, load }, n as u8)
     }
 
+    pub fn constant_bytes(&self, v: Value) -> Option<[u8; 8]> {
+        match self.def(v)? {
+            Inst::Iconst(Type::B1, c) => Some((c & 1).to_le_bytes()),
+            Inst::Iconst(_, c) => Some(c.to_le_bytes()),
+            Inst::Fconst(_, c) => Some(c.to_le_bytes()),
+            _ => None,
+        }
+    }
     fn const_parts(&mut self, v: Value) -> Option<VReg> {
         let op = self.def(v)?;
         Some(match op {
@@ -330,6 +340,22 @@ impl<'a> Isel<'a> {
                     }
                     first
                 }
+            }
+            Inst::Splat(ty, x) => {
+                let lane = self.constant_bytes(x)?;
+                let bytes = part_bytes(ty) as usize;
+                let lane = &lane[..ty.scalar_bytes() as usize];
+                let data: Vec<u8> = lane.iter().copied().cycle().take(bytes.min(ty.bytes() as usize)).collect();
+                let r = self.rodata(&data);
+                if parts_of(ty) == 1 {
+                    return Some(r);
+                }
+                let first = self.out.vregs.next_id();
+                for _ in 0..parts_of(ty) {
+                    let d = self.out.vregs[r];
+                    self.out.vregs.push(d);
+                }
+                first
             }
             Inst::GlobalAddr(g, o) if near(o) => self.constant(Remat::Global(g, o), 8),
             Inst::FuncAddr(g) => self.constant(Remat::Func(g), 8),
@@ -407,17 +433,38 @@ impl<'a> Isel<'a> {
         }
     }
 
-    pub fn load_foldable(&self, v: Value) -> Option<InstId> {
-        let Def::Inst(i, _) = self.f.values[v].def else { return None };
+    fn readable(&self, i: InstId) -> Option<(Value, i32)> {
         let ix = i.0 as usize;
         match self.f.insts[i].op {
-            Inst::Load(_, _, _, m) if self.single(v) && self.inst_block[ix] == self.cur && self.epoch[ix] == self.cur_epoch && !self.done.contains(ix) && !m.has(Mem::VOLATILE) && !self.needed(v) => Some(i),
+            Inst::Load(_, p, off, m) if self.inst_block[ix] == self.cur && self.epoch[ix] == self.cur_epoch && !m.has(Mem::VOLATILE) => Some((p, off)),
             _ => None,
         }
     }
+    pub fn loaded_part(&self, op: &Inst) -> Option<(Value, i32)> {
+        let Inst::Shuffle(a, _, m) = *op else { return None };
+        let lanes = &self.f.consts[m];
+        let first = lanes[0];
+        let whole = self.ty(a);
+        if lanes.len() < 2 || first as usize + lanes.len() > whole.lanes() as usize || lanes.iter().enumerate().any(|(k, l)| *l as usize != first as usize + k) {
+            return None;
+        }
+        let Def::Inst(i, _) = self.f.values[a].def else { return None };
+        let (p, off) = self.readable(i)?;
+        Some((p, off.checked_add((first as u32 * whole.scalar_bytes()) as i32)?))
+    }
+    pub fn load_source(&self, v: Value) -> Option<(InstId, Value, i32)> {
+        let Def::Inst(i, _) = self.f.values[v].def else { return None };
+        if !self.single(v) || self.needed(v) || self.inst_block[i.0 as usize] != self.cur || self.done.contains(i.0 as usize) {
+            return None;
+        }
+        let (p, off) = self.readable(i).or_else(|| self.loaded_part(&self.f.insts[i].op))?;
+        Some((i, p, off))
+    }
+    pub fn load_foldable(&self, v: Value) -> bool {
+        self.load_source(v).is_some()
+    }
     pub fn fold_load(&mut self, v: Value) -> Option<Am> {
-        let i = self.load_foldable(v)?;
-        let Inst::Load(_, p, off, _) = self.f.insts[i].op else { unreachable!() };
+        let (i, p, off) = self.load_source(v)?;
         self.done.insert(i.0 as usize);
         Some(self.amode(p, off))
     }
@@ -614,7 +661,7 @@ impl<'a> Isel<'a> {
     fn unused_between(&self, i: InstId, pure_only: bool) -> bool {
         const LIMIT: u32 = 24;
         let ix = i.0 as usize;
-        if self.inst_block[ix] != self.cur || self.done.contains(ix) {
+        if self.pinned || self.inst_block[ix] != self.cur || self.done.contains(ix) {
             return false;
         }
         let node = &self.f.insts[i];
@@ -834,23 +881,13 @@ impl<'a> Isel<'a> {
             }
             Term::Br { cond, then, els, hint } => {
                 let p = self.probabilities(b, then.block, els.block, hint);
-                let mut st = self.succ(b, then, &[], p);
-                let mut se = self.succ(b, els, &[], 1.0 - p);
-                self.sink_increments(then);
-                self.sink_increments(els);
-                let mut c = self.cond(cond);
-                if c == cc::TRUE || c == cc::FALSE {
-                    self.push(MInst::new(Op::Jmp, 8), &[], &[]);
-                    let mut s = if c == cc::TRUE { st } else { se };
-                    s.prob = 1.0;
-                    return self.out.succs.extend([s]);
+                let st = self.succ(b, then, &[], p);
+                let se = self.succ(b, els, &[], 1.0 - p);
+                if self.splits(cond).is_none() {
+                    self.sink_increments(then);
+                    self.sink_increments(els);
                 }
-                if c == cc::EQ_ORD {
-                    c = cc::NE_UNO;
-                    std::mem::swap(&mut st, &mut se);
-                }
-                self.push(MInst { sub: c, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
-                self.out.succs.extend([st, se])
+                self.branch(cond, st, se)
             }
             Term::Switch { val, cases, default } => self.switch(b, val, cases, default),
             Term::Ret(l) => {
@@ -914,6 +951,45 @@ impl<'a> Isel<'a> {
                 List::EMPTY
             }
         }
+    }
+
+    fn splits(&self, v: Value) -> Option<(bool, Value, Value)> {
+        let compares = |x: Value| matches!(self.def(x), Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if !self.ty(a).is_vector());
+        let (and, x, y) = match self.def(v)? {
+            Inst::Bin(BinOp::And, x, y) => (true, x, y),
+            Inst::Bin(BinOp::Or, x, y) => (false, x, y),
+            _ => return None,
+        };
+        let part = |x: Value| compares(x) || self.single(x) && !self.needed(x) && self.splits(x).is_some();
+        (self.ty(v) == Type::B1 && self.single(v) && !self.needed(v) && part(x) && part(y)).then_some((and, x, y))
+    }
+    fn branch(&mut self, v: Value, mut st: Succ, mut se: Succ) -> List<Succ> {
+        if let Some((and, x, y)) = self.splits(v) {
+            let early = if and { se.prob } else { st.prob } * 0.5;
+            let late = early / (1.0 - early).max(1e-6);
+            let edges = |out: f32| if and { (Succ { prob: 1.0 - out, ..st }, Succ { prob: out, ..se }) } else { (Succ { prob: out, ..st }, Succ { prob: 1.0 - out, ..se }) };
+            let (t, e) = edges(late);
+            let outer = std::mem::replace(&mut self.pinned, true);
+            let succs = self.branch(y, t, e);
+            self.pinned = outer;
+            let succs = self.out.succs[succs].to_vec();
+            let rest = Succ { block: self.extra_block(&succs), args: List::EMPTY, prob: 0.0 };
+            let (t, e) = edges(early);
+            let (t, e) = if and { (Succ { prob: t.prob, ..rest }, e) } else { (t, Succ { prob: e.prob, ..rest }) };
+            return self.branch(x, t, e);
+        }
+        let mut c = self.cond(v);
+        if c == cc::TRUE || c == cc::FALSE {
+            self.push(MInst::new(Op::Jmp, 8), &[], &[]);
+            let s = if c == cc::TRUE { st } else { se };
+            return self.out.succs.extend([Succ { prob: 1.0, ..s }]);
+        }
+        if c == cc::EQ_ORD {
+            c = cc::NE_UNO;
+            std::mem::swap(&mut st, &mut se);
+        }
+        self.push(MInst { sub: c, ..MInst::new(Op::Jcc, 8) }, &[], &[]);
+        self.out.succs.extend([st, se])
     }
 
     fn ret(&mut self, l: List<Value>, mode: u8) {

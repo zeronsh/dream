@@ -464,6 +464,7 @@ impl Spiller<'_> {
         let nd = ins.ndefs as usize;
         let mut fixed_early = 0u32;
         let mut fixed_late = f.clobbers(ins).0;
+        let mut passing = 0u32;
         let mut early = [0u32; 2];
         let mut late = [0u32; 2];
         for o in &ops[..nd] {
@@ -496,6 +497,9 @@ impl Spiller<'_> {
                 fixed_early |= 1 << o.arg;
                 if o.has(Opnd::LATE) {
                     fixed_late |= 1 << o.arg;
+                }
+                if at.is_none() || self.after[base + k] == NEVER {
+                    passing |= 1 << o.arg;
                 }
                 if let Some(p) = at {
                     let h = &mut self.w[c][p];
@@ -568,7 +572,8 @@ impl Spiller<'_> {
                 }
             }
             let forbidden = (fixed_late & avail & class_mask(c)).count_ones();
-            let room = self.k[c].saturating_sub(forbidden + late[c] + dying_late);
+            let through = ((fixed_late | passing) & avail & class_mask(c)).count_ones();
+            let room = self.k[c].saturating_sub(through.max(forbidden + late[c] + dying_late));
             while self.w[c].len() as u32 > room {
                 let v = self.victim(c, true)?;
                 let h = self.w[c].swap_remove(v);

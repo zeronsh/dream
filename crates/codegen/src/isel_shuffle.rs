@@ -26,6 +26,12 @@ fn imm4(el: &[Pick]) -> u8 {
 impl Isel<'_> {
     pub fn shuffle(&mut self, r: Value, a: Value, b: Value, m: ConstId) {
         let ty = self.ty(a);
+        if !self.needed(a)
+            && let Some((p, off)) = self.loaded_part(&Inst::Shuffle(a, b, m))
+        {
+            let am = self.amode(p, off);
+            return self.load_am(r, self.ty(r), am, MInst::READS);
+        }
         let sb = ty.scalar_bytes();
         let lanes = ty.lanes();
         let mask = &self.f.consts[m];

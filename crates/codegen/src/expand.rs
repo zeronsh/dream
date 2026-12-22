@@ -38,15 +38,21 @@ pub fn expand(f: &Function) -> Option<Function> {
     Some(f)
 }
 
-fn splat_value(f: &Function, v: Value) -> bool {
-    match f.def_inst(v) {
-        Some(Inst::Splat(_, x)) => f.as_iconst(x).is_some(),
-        Some(Inst::Vconst(ty, c)) => {
+fn splat_bits(f: &Function, v: Value) -> Option<u64> {
+    match f.def_inst(v)? {
+        Inst::Splat(_, x) => f.as_iconst(x).map(|x| x as u64),
+        Inst::Vconst(ty, c) => {
             let n = ty.scalar_bytes() as usize;
-            f.consts[c].chunks(n).all(|l| l == &f.consts[c][..n])
+            let lanes = &f.consts[c];
+            let mut first = [0; 8];
+            first[..n].copy_from_slice(&lanes[..n]);
+            lanes.chunks(n).all(|l| l == &lanes[..n]).then(|| u64::from_le_bytes(first))
         }
-        _ => false,
+        _ => None,
     }
+}
+fn splat_value(f: &Function, v: Value) -> bool {
+    splat_bits(f, v).is_some()
 }
 
 fn needed(f: &Function, cold: bool, op: &Inst) -> bool {
@@ -161,6 +167,14 @@ impl Expander<'_> {
             };
         }
         match o {
+            Rotl | Rotr if splat_bits(self.b.f, y).is_some() => {
+                let left = splat_bits(self.b.f, y).unwrap() as i64 & (bits - 1);
+                let left = if o == Rotl { left } else { -left & (bits - 1) };
+                let (l, r) = (self.splat(ty, left), self.splat(ty, -left & (bits - 1)));
+                let hi = self.shift(Shl, x, l);
+                let lo = self.shift(LShr, x, r);
+                Inst::Bin(Or, hi, lo)
+            }
             Rotl | Rotr => {
                 let m = self.splat(ty, bits - 1);
                 let zero = self.splat(ty, 0);

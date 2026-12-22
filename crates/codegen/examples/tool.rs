@@ -38,7 +38,7 @@ fn main() {
                 return;
             }
             let wanted = |name: &str| args.len() < 4 || args[2..args.len() - 1].iter().any(|a| a == name);
-            for (i, c) in common::compile_all(&m).iter().enumerate() {
+            for (i, c) in common::compile_all(&m, 0).iter().enumerate() {
                 let name = &m.decls[dream_ir::FuncId(i as u32)].name;
                 let Some(c) = c.as_ref().filter(|_| wanted(name)) else { continue };
                 let path = std::env::temp_dir().join(format!("dream-tool-{}.bin", std::process::id()));

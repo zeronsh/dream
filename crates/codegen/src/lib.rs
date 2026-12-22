@@ -26,10 +26,11 @@ use std::cell::RefCell;
 pub struct Ctx<'a> {
     pub clobbers: &'a (dyn Fn(FuncId) -> RegSet + Sync),
     pub check: bool,
+    pub withheld_registers: u32,
 }
 impl Default for Ctx<'_> {
     fn default() -> Self {
-        Ctx { clobbers: &|_| CALLER_SAVED, check: cfg!(debug_assertions) }
+        Ctx { clobbers: &|_| CALLER_SAVED, check: cfg!(debug_assertions), withheld_registers: 0 }
     }
 }
 
@@ -48,8 +49,8 @@ pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
 }
 
 fn allocate(f: &mir::MFunc, fl: &flow::Flow, live: &live::Live, pressure: &spill::Pressure, wanted: usize, cx: &Ctx) -> Result<resolve::Allocation, String> {
-    let mut attempts = vec![(wanted, 0)];
-    attempts.extend((0..=SHRINK_LIMIT).map(|s| (6, s)).filter(|a| *a != (wanted, 0)));
+    let mut attempts = vec![(wanted, cx.withheld_registers)];
+    attempts.extend((0..=SHRINK_LIMIT).map(|s| (6, s)).filter(|a| *a != attempts[0]));
     for (saved, shrink) in attempts {
         let avail = spill::available(saved, f.ctx.is_some());
         let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink]) else { continue };
