@@ -1,0 +1,218 @@
+use super::*;
+
+pub(crate) fn is_type_name(s: Symbol) -> bool {
+    s.as_str().as_bytes().first().is_some_and(|c| c.is_ascii_uppercase())
+}
+
+impl Parser<'_> {
+    pub fn ty(&mut self) -> R<TyId> {
+        self.nested(Self::ty_unguarded)
+    }
+    fn ty_unguarded(&mut self) -> R<TyId> {
+        let s = self.span();
+        let mut kind = self.ty_kind()?;
+        while self.at(Question) && !self.line_break() {
+            let inner = self.ast.tys.push(Ty { kind, span: self.spanning(s) });
+            self.bump();
+            kind = TyKind::Option(inner);
+        }
+        Ok(self.ast.tys.push(Ty { kind, span: self.spanning(s) }))
+    }
+    fn ty_kind(&mut self) -> R<TyKind> {
+        Ok(match self.peek() {
+            Ident if self.cur.val == sym::UNDERSCORE.0 => {
+                self.bump();
+                TyKind::Infer
+            }
+            Ident if self.cur.val == sym::ONCE.0 && self.nth(1).kind == KwFn => self.fn_ty()?,
+            Ident if self.cur.val == sym::VIEW.0 && matches!(self.nth(1).kind, Ident | LBracket | LParen | GroupOpen) => {
+                self.bump();
+                let s = self.span();
+                let kind = self.ty_kind()?;
+                TyKind::View(self.ast.tys.push(Ty { kind, span: self.spanning(s) }))
+            }
+            Ident if self.nth(1).kind == Bang && self.macro_ahead() => {
+                let path = self.path(false)?;
+                self.bump();
+                TyKind::MacroCall { path, tokens: self.token_block()? }
+            }
+            Ident => TyKind::Path(self.path(true)?),
+            LBracket => {
+                self.bump();
+                let k = self.within(false, |p| {
+                    let el = p.ty()?;
+                    Ok(if p.eat(Semi) { TyKind::Array(el, p.expr()?) } else { TyKind::Slice(el) })
+                })?;
+                self.expect(RBracket)?;
+                k
+            }
+            LParen => {
+                let from = self.tys.len();
+                self.delimited(LParen, false, |p| p.ty(), |p, t| p.tys.push(t))?;
+                if self.tys.len() == from + 1 && self.toks[self.i - 2].kind != Comma {
+                    self.ast.tys[self.tys.pop().unwrap()].kind
+                } else {
+                    TyKind::Tuple(self.ast.ty_lists.commit(&mut self.tys, from))
+                }
+            }
+            KwMut => {
+                self.bump();
+                TyKind::Mut(self.ty()?)
+            }
+            KwFn | KwMove => self.fn_ty()?,
+            GroupOpen => {
+                self.bump();
+                let t = self.within(false, |p| p.ty())?;
+                self.expect(GroupClose)?;
+                self.ast.tys[t].kind
+            }
+            _ => return self.unexpected("a type"),
+        })
+    }
+    fn fn_ty(&mut self) -> R<TyKind> {
+        let kind = if self.eat(KwMove) {
+            FnTyKind::Owned
+        } else if self.eat_word(sym::ONCE) {
+            FnTyKind::Once
+        } else {
+            FnTyKind::Many
+        };
+        self.expect(KwFn)?;
+        let mut ps = vec![];
+        self.delimited(LParen, false, |p| {
+            if p.at(Ident) && p.nth(1).kind == Colon {
+                p.bump();
+                p.bump();
+            }
+            let mode = p.mode();
+            Ok(FnTyParam { mode, ty: p.ty()? })
+        }, |_, t| ps.push(t))?;
+        let params = self.ast.fn_ty_params.extend(ps);
+        let ret = if self.eat(Arrow) { self.ty()? } else { TyId::NONE };
+        let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
+        while !self.line_break() {
+            if self.eat(KwNeeds) {
+                needs = self.ty_seq()?;
+            } else if self.eat(KwFails) {
+                fails = self.ty_seq()?;
+            } else {
+                break;
+            }
+        }
+        Ok(TyKind::Fn { kind, params, ret, needs, fails })
+    }
+    pub(crate) fn ty_seq(&mut self) -> R<List<TyId>> {
+        let from = self.tys.len();
+        loop {
+            let t = self.ty()?;
+            self.tys.push(t);
+            let next = self.nth(1).kind;
+            if !self.at(Comma) || matches!(next, KwMut | KwMove) || next == Ident && self.nth(2).kind == Colon {
+                break;
+            }
+            self.bump();
+        }
+        Ok(self.ast.ty_lists.commit(&mut self.tys, from))
+    }
+    pub(crate) fn bounds(&mut self) -> R<List<TyId>> {
+        let from = self.tys.len();
+        loop {
+            let t = self.ty()?;
+            self.tys.push(t);
+            if !self.eat(Plus) {
+                break;
+            }
+        }
+        Ok(self.ast.ty_lists.commit(&mut self.tys, from))
+    }
+
+    #[inline]
+    pub fn path(&mut self, ty: bool) -> R<Path> {
+        let t = self.cur;
+        let next = self.nth(1).kind;
+        if t.kind == Ident && next != Lt && (!ty || next != Dot) {
+            self.bump();
+            let start = self.ast.segs.raw.len() as u32;
+            self.ast.segs.raw.push(PathSeg { name: Name { sym: t.sym(), span: t.span() }, args: List::EMPTY });
+            return Ok(Path { segs: List::new(start, 1), span: t.span() });
+        }
+        self.long_path(ty)
+    }
+    fn long_path(&mut self, ty: bool) -> R<Path> {
+        let s = self.span();
+        let from = self.segs.len();
+        loop {
+            let name = self.ident()?;
+            let generic = self.at(Lt) && if ty { is_type_name(name.sym) || name.sym == sym::PTR } else { self.generic_args_ahead() };
+            let args = if generic { self.generic_args()? } else { List::EMPTY };
+            self.segs.push(PathSeg { name, args });
+            if !ty || !self.at(Dot) || self.nth(1).kind != Ident {
+                break;
+            }
+            self.bump();
+        }
+        let segs = self.ast.segs.commit(&mut self.segs, from);
+        Ok(Path { segs, span: self.spanning(s) })
+    }
+    pub(crate) fn generic_args_ahead(&self) -> bool {
+        let mut j = self.i;
+        let mut depth = 0i32;
+        while j < self.end {
+            let t = self.toks[j];
+            match t.kind {
+                Lt => depth += 1,
+                Gt => depth -= 1,
+                Shr => depth -= 2,
+                LBracket | LParen | GroupOpen => j = t.close_index(),
+                Ident | Comma | Dot | Question | Int | KwFn | KwMut | KwMove | Arrow | KwNeeds | KwFails => {}
+                _ => return false,
+            }
+            if depth <= 0 {
+                let n = self.token_at(j.saturating_add(1));
+                return depth == 0 && !(n.nl && self.cx.newlines) && matches!(n.kind, LParen | Dot | LBrace);
+            }
+            j = j.saturating_add(1);
+        }
+        false
+    }
+    pub(crate) fn generic_args(&mut self) -> R<List<GenericArg>> {
+        self.expect(Lt)?;
+        let from = self.gargs.len();
+        self.within(false, |p| {
+            while !p.at_gt() {
+                let a = match p.peek() {
+                    Int | LBrace | KwTrue | KwFalse => GenericArg::Const(p.primary()?),
+                    _ => GenericArg::Ty(p.ty()?),
+                };
+                p.gargs.push(a);
+                if !p.eat(Comma) && !p.at_gt() {
+                    return p.unexpected("`,` or `>`");
+                }
+            }
+            Ok(())
+        })?;
+        self.eat_gt();
+        Ok(self.ast.generic_args.commit(&mut self.gargs, from))
+    }
+    pub(crate) fn at_gt(&self) -> bool {
+        matches!(self.peek(), Gt | Shr | Ge | ShrEq | ShrW)
+    }
+    pub(crate) fn eat_gt(&mut self) {
+        let t = self.cur;
+        let rest = match t.kind {
+            Shr => Gt,
+            Ge => Eq,
+            ShrEq => Ge,
+            ShrW => {
+                self.report(Diag::error("E0011", t.span(), "write `> >%` with a space here"));
+                Gt
+            }
+            _ => {
+                self.bump();
+                return;
+            }
+        };
+        self.prev = Span::new(t.lo, t.lo + 1);
+        self.cur = Token { kind: rest, lo: t.lo + 1, nl: false, ws: false, ..t };
+    }
+}

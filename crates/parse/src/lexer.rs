@@ -1,147 +1,347 @@
+use crate::scan::{self, Cache};
 use dream_ast::token::{self, Token, TokenKind};
 use dream_base::{Diag, Span, Symbol, sym};
 use TokenKind::*;
 
-const IDENT: u8 = 1;
-const DIGIT: u8 = 2;
-const SPACE: u8 = 4;
-const PLAIN: u8 = 8;
-static CLASS: [u8; 256] = {
-    let mut t = [0u8; 256];
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum Class {
+    Single,
+    Word,
+    Digit,
+    Blank,
+    Open,
+    Close,
+    Quote,
+    Tick,
+    Slash,
+    Colon,
+    Operator,
+    Other,
+}
+static CLASS: [Class; 256] = {
+    let mut t = [Class::Other; 256];
     let mut i = 0;
     while i < 256 {
-        let c = i as u8;
-        if c.is_ascii_alphabetic() || c == b'_' {
-            t[i] |= IDENT;
-        }
-        if c.is_ascii_digit() {
-            t[i] |= DIGIT;
-        }
-        if matches!(c, b' ' | b'\t' | b'\r' | b'\n') {
-            t[i] |= SPACE;
-        }
-        if !matches!(c, b'"' | b'\\' | b'{' | b'}' | b'\n') {
-            t[i] |= PLAIN;
-        }
+        t[i] = match i as u8 {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => Class::Word,
+            b'0'..=b'9' => Class::Digit,
+            b' ' | b'\t' | b'\r' | b'\n' => Class::Blank,
+            b'(' | b'[' | b'{' => Class::Open,
+            b')' | b']' | b'}' => Class::Close,
+            b'"' => Class::Quote,
+            b'\'' => Class::Tick,
+            b'/' => Class::Slash,
+            b':' => Class::Colon,
+            b',' | b';' | b'?' | b'@' | b'$' | b'#' | b'~' => Class::Single,
+            b'.' | b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'%' | b'&' | b'|' | b'^' => Class::Operator,
+            _ => Class::Other,
+        };
         i += 1;
     }
     t
 };
+static SINGLE: [TokenKind; 256] = {
+    let mut t = [Unknown; 256];
+    t[b'(' as usize] = LParen;
+    t[b')' as usize] = RParen;
+    t[b'[' as usize] = LBracket;
+    t[b']' as usize] = RBracket;
+    t[b'{' as usize] = LBrace;
+    t[b'}' as usize] = RBrace;
+    t[b',' as usize] = Comma;
+    t[b';' as usize] = Semi;
+    t[b':' as usize] = Colon;
+    t[b'?' as usize] = Question;
+    t[b'@' as usize] = At;
+    t[b'$' as usize] = Dollar;
+    t[b'#' as usize] = Hash;
+    t[b'~' as usize] = Tilde;
+    t
+};
 
-pub struct Lexer<'a> {
+fn is_word(c: u8) -> bool {
+    matches!(CLASS[c as usize], Class::Word | Class::Digit)
+}
+
+pub struct Lexed {
+    pub tokens: Vec<Token>,
+    pub sites: Vec<u32>,
+    pub diags: Vec<Diag>,
+}
+
+struct Lexer<'a> {
     src: &'a str,
     b: &'a [u8],
+    n: usize,
     i: usize,
     base: u32,
     nl: bool,
     ws: bool,
-    pub out: Vec<Token>,
-    pub diags: Vec<Diag>,
+    out: Vec<Token>,
+    sites: Vec<u32>,
+    diags: Vec<Diag>,
     buf: String,
+    open: Vec<u32>,
+    unbalanced: bool,
+    cache: Box<Cache>,
 }
 
-pub fn lex(src: &str, base: u32) -> (Vec<Token>, Vec<Diag>) {
-    let mut l = Lexer { src, b: src.as_bytes(), i: 0, base, nl: true, ws: true, out: Vec::with_capacity(src.len() / 4 + 8), diags: vec![], buf: String::new() };
+pub fn lex(src: &str, base: u32) -> Lexed {
+    let bytes = scan::padded(src);
+    let mut l = Lexer {
+        src,
+        b: &bytes,
+        n: src.len(),
+        i: 0,
+        base,
+        nl: true,
+        ws: true,
+        out: Vec::with_capacity(src.len() / 3 + 16),
+        sites: vec![],
+        diags: vec![],
+        buf: String::new(),
+        open: Vec::with_capacity(64),
+        unbalanced: false,
+        cache: Cache::take(),
+    };
     l.run(false);
-    let end = src.len();
-    l.push(Eof, end, sym::EMPTY);
-    let n = l.out.len();
-    if let Some(i) = token::link_brackets(&mut l.out, 0..n) {
-        let t = l.out[i];
-        let what = if t.kind.is_open() { "unclosed" } else { "unmatched" };
-        l.diags.push(Diag::error("E0001", t.span(), format!("{what} `{}`", t.kind.text())));
+    l.nl = true;
+    l.i = src.len();
+    l.push(Eof, src.len(), sym::EMPTY);
+    if l.unbalanced || !l.open.is_empty() {
+        l.explain_brackets();
     }
-    (l.out, l.diags)
+    l.cache.give_back();
+    let lexed = Lexed { tokens: l.out, sites: l.sites, diags: l.diags };
+    scan::recycle(bytes);
+    lexed
 }
 
 impl Lexer<'_> {
-    #[inline]
+    #[inline(always)]
     fn at(&self, k: usize) -> u8 {
-        *self.b.get(self.i + k).unwrap_or(&0)
+        debug_assert!(self.i + k < self.b.len());
+        unsafe { *self.b.get_unchecked(self.i + k) }
     }
-    #[inline]
-    fn push(&mut self, kind: TokenKind, start: usize, s: Symbol) {
-        self.out.push(Token { lo: self.base + start as u32, hi: self.base + self.i as u32, val: s.0, kind, nl: self.nl, ws: self.ws });
+    fn ptr(&self) -> *const u8 {
+        debug_assert!(self.i <= self.n);
+        unsafe { self.b.as_ptr().add(self.i) }
+    }
+    #[inline(always)]
+    fn push_raw(&mut self, kind: TokenKind, start: usize, val: u32) {
+        self.out.push(Token { lo: self.base + start as u32, hi: self.base + self.i as u32, val, kind, nl: self.nl, ws: self.ws });
         self.nl = false;
         self.ws = false;
     }
+    #[inline(always)]
+    fn push(&mut self, kind: TokenKind, start: usize, s: Symbol) {
+        self.push_raw(kind, start, s.0);
+    }
+    #[cold]
     fn err(&mut self, start: usize, code: &'static str, msg: impl Into<String>) {
-        let sp = Span::new(self.base + start as u32, self.base + self.i.max(start + 1) as u32);
+        let mut end = self.i.max(start + 1).min(self.n);
+        while !self.src.is_char_boundary(end) {
+            end += 1;
+        }
+        let sp = Span::new(self.base + start as u32, self.base + end as u32);
         self.diags.push(Diag::error(code, sp, msg));
+    }
+    #[cold]
+    fn explain_brackets(&mut self) {
+        let n = self.out.len();
+        let Some(i) = token::link_brackets(&mut self.out, 0..n) else { return };
+        let t = self.out[i];
+        if !t.kind.is_open() {
+            return self.diags.push(Diag::error("E0001", t.span(), format!("unmatched `{}`", t.kind.text())));
+        }
+        let mut d = Diag::error("E0001", t.span(), format!("unclosed `{}`", t.kind.text()));
+        if let Some(j) = self.suspect_line(i) {
+            d = d.label(self.out[j].span(), "the indentation suggests it should have been closed before this");
+        }
+        self.diags.push(d);
+    }
+    fn column(&self, t: Token) -> usize {
+        let at = (t.lo - self.base) as usize;
+        at - self.b[..at].iter().rposition(|c| *c == b'\n').map_or(0, |p| p + 1)
+    }
+    fn suspect_line(&self, open: usize) -> Option<usize> {
+        let first = (0..=open).rev().find(|j| self.out[*j].nl)?;
+        let indent = self.column(self.out[first]);
+        (open + 1..self.out.len() - 1).find(|j| {
+            let t = self.out[*j];
+            t.nl && !t.kind.is_close() && !t.kind.is_open() && self.column(t) <= indent
+        })
     }
 
     fn run(&mut self, interp: bool) {
-        let mut depth = 0u32;
+        let floor = self.open.len();
+        let text = self.b.as_ptr();
+        let base = self.base;
+        let mut i = self.i;
+        let mut nl = self.nl;
+        let mut ws = self.ws;
+        macro_rules! byte {
+            ($k:expr) => {{
+                debug_assert!($k < self.b.len());
+                unsafe { *text.add($k) }
+            }};
+        }
+        macro_rules! emit {
+            ($kind:expr, $len:expr, $val:expr) => {{
+                let t = Token { lo: base + i as u32, hi: base + (i + $len) as u32, val: $val, kind: $kind, nl, ws };
+                i += $len;
+                self.out.push(t);
+                nl = false;
+                ws = false;
+            }};
+        }
+        macro_rules! slowly {
+            ($e:expr) => {{
+                self.i = i;
+                self.nl = nl;
+                self.ws = ws;
+                let r = $e;
+                i = self.i;
+                nl = self.nl;
+                ws = self.ws;
+                r
+            }};
+        }
         loop {
-            let Some(&c) = self.b.get(self.i) else { return };
-            let s = self.i;
-            let cl = CLASS[c as usize];
-            if cl & SPACE != 0 {
-                self.nl |= c == b'\n';
-                self.ws = true;
-                self.i += 1;
-                continue;
-            }
-            if cl & IDENT != 0 {
-                if self.prefixed_string(c) {
-                    continue;
+            let one = byte!(i) == b' ';
+            i += one as usize;
+            ws |= one;
+            let c = byte!(i);
+            match CLASS[c as usize] {
+                Class::Blank => {
+                    let (n, line) = unsafe { scan::blank_run(text.add(i)) };
+                    i += n;
+                    nl |= line;
+                    ws = true;
                 }
-                self.ident();
-                continue;
-            }
-            if cl & DIGIT != 0 {
-                self.number();
-                continue;
-            }
-            match c {
-                b'/' if self.at(1) == b'/' => {
-                    while self.i < self.b.len() && self.b[self.i] != b'\n' {
-                        self.i += 1;
+                Class::Word => {
+                    let n = unsafe { scan::word_len(text.add(i)) };
+                    if n >= 16 {
+                        slowly!(self.long_word());
+                        continue;
+                    }
+                    if n == 1 && matches!(byte!(i + 1), b'"' | b'\'' | b'#') && slowly!(self.prefixed_string(c)) {
+                        continue;
+                    }
+                    let (y, k) = unsafe { self.cache.short(text.add(i), n) };
+                    emit!(k, n, y.0);
+                }
+                Class::Digit => {
+                    let n = unsafe { scan::word_len(text.add(i)) };
+                    let after = byte!(i + n);
+                    if n >= 16 || after == b'.' && byte!(i + n + 1).is_ascii_digit() || matches!(after, b'+' | b'-') && matches!(byte!(i + n - 1), b'e' | b'E') {
+                        slowly!(self.number());
+                        continue;
+                    }
+                    let (y, k) = unsafe { self.cache.short(text.add(i), n) };
+                    emit!(k, n, y.0);
+                }
+                Class::Single => {
+                    if c == b'@' {
+                        self.sites.push(self.out.len() as u32);
+                    }
+                    emit!(SINGLE[c as usize], 1, sym::EMPTY.0);
+                }
+                Class::Open => {
+                    let at = self.out.len() as u32;
+                    if c == b'{' && self.out.last().is_some_and(|t| t.kind == Bang) {
+                        self.sites.push(at - 1);
+                    }
+                    self.open.push(at);
+                    emit!(SINGLE[c as usize], 1, u32::MAX);
+                }
+                Class::Close => {
+                    if interp && c == b'}' && !self.open[floor..].iter().any(|o| self.out[*o as usize].kind == LBrace) {
+                        self.unbalanced |= self.open.len() > floor;
+                        self.open.truncate(floor);
+                        break;
+                    }
+                    let kind = SINGLE[c as usize];
+                    let at = self.out.len() as u32;
+                    emit!(kind, 1, sym::EMPTY.0);
+                    match self.open.last() {
+                        Some(&o) if self.out[o as usize].kind.closer() == kind => {
+                            self.out[o as usize].val = at;
+                            self.open.pop();
+                        }
+                        _ => self.mismatch(kind),
                     }
                 }
-                b'/' if self.at(1) == b'*' => self.block_comment(),
-                b'"' => self.string(s),
-                b'\'' => self.quote_char(s, false),
-                b'{' => {
-                    depth += 1;
-                    self.i += 1;
-                    self.push(LBrace, s, sym::EMPTY);
-                }
-                b'}' => {
-                    if interp && depth == 0 {
-                        return;
+                Class::Quote => {
+                    let n = unsafe { scan::plain_run(text.add(i + 1)) };
+                    if byte!(i + 1 + n) != b'"' {
+                        slowly!(self.string(i));
+                        continue;
                     }
-                    depth = depth.saturating_sub(1);
-                    self.i += 1;
-                    self.push(RBrace, s, sym::EMPTY);
+                    let y = if n <= 16 { unsafe { self.cache.short(text.add(i + 1), n).0 } } else { self.cache.long(&self.src[i + 1..i + 1 + n]) };
+                    emit!(Str, n + 2, y.0);
                 }
-                b'(' | b'[' if interp => {
-                    depth += 1;
-                    self.punct(c, s);
-                }
-                b')' | b']' if interp => {
-                    depth = depth.saturating_sub(1);
-                    self.punct(c, s);
-                }
-                b':' if interp && depth == 0 => {
-                    self.i += 1;
-                    let st = self.i;
-                    while !matches!(self.at(0), b'}' | b'"' | b'\n' | 0) {
-                        self.i += 1;
+                Class::Tick => slowly!(self.quote_char(i, false)),
+                Class::Slash => match byte!(i + 1) {
+                    b'/' => i = unsafe { scan::to_newline(text.add(i)).offset_from(text) as usize }.min(self.n),
+                    b'*' => slowly!(self.block_comment()),
+                    b'=' => emit!(SlashEq, 2, sym::EMPTY.0),
+                    _ => emit!(Slash, 1, sym::EMPTY.0),
+                },
+                Class::Colon => {
+                    if interp && self.open.len() == floor {
+                        slowly!(self.format_spec());
+                        break;
                     }
-                    let spec = Symbol::intern(&self.src[st..self.i]);
-                    self.push(FmtSpec, st, spec);
-                    return;
+                    emit!(Colon, 1, sym::EMPTY.0);
                 }
-                _ => self.punct(c, s),
+                Class::Operator => {
+                    let (k, n) = operator(c, byte!(i + 1), byte!(i + 2));
+                    emit!(k, n, sym::EMPTY.0);
+                }
+                Class::Other => {
+                    if i >= self.n {
+                        break;
+                    }
+                    slowly!(self.unknown());
+                }
             }
+        }
+        self.i = i;
+        self.nl = nl;
+        self.ws = ws;
+    }
+    fn format_spec(&mut self) {
+        self.i += 1;
+        let st = self.i;
+        while !matches!(self.at(0), b'}' | b'"' | b'\n' | 0) {
+            self.i += 1;
+        }
+        let spec = self.cache.any(&self.src[st..self.i]);
+        self.push(FmtSpec, st, spec);
+    }
+    #[cold]
+    fn unknown(&mut self) {
+        let s = self.i;
+        self.i += self.src[s..].chars().next().map_or(1, |c| c.len_utf8());
+        let text = &self.src[s..self.i];
+        if text != "\u{feff}" || s != 0 {
+            self.push(Unknown, s, Symbol::intern(text));
+        }
+    }
+    #[cold]
+    fn mismatch(&mut self, kind: TokenKind) {
+        self.unbalanced = true;
+        if let Some(p) = self.open.iter().rposition(|o| self.out[*o as usize].kind.closer() == kind) {
+            self.open.truncate(p);
         }
     }
 
     fn block_comment(&mut self) {
         let s = self.i;
         let mut depth = 0;
-        while self.i < self.b.len() {
+        while self.i < self.n {
             match (self.at(0), self.at(1)) {
                 (b'/', b'*') => {
                     depth += 1;
@@ -161,55 +361,52 @@ impl Lexer<'_> {
                 }
             }
         }
+        self.i = self.n;
         self.err(s, "E0002", "unterminated block comment");
     }
 
-    fn ident(&mut self) {
+    #[cold]
+    fn long_word(&mut self) {
         let s = self.i;
-        while self.i < self.b.len() && CLASS[self.b[self.i] as usize] & (IDENT | DIGIT) != 0 {
+        while is_word(self.at(0)) {
             self.i += 1;
         }
-        let y = Symbol::intern(&self.src[s..self.i]);
-        let k = TokenKind::keyword(y).unwrap_or(Ident);
-        self.push(k, s, y);
+        let text = &self.src[s..self.i];
+        let y = self.cache.long(text);
+        self.push(scan::kind_of(text.as_bytes(), y), s, y);
     }
 
+    #[cold]
     fn number(&mut self) {
         let s = self.i;
-        let digits = |l: &mut Self, f: fn(u8) -> bool| {
-            while f(l.at(0)) || l.at(0) == b'_' {
+        let digits = |l: &mut Self| {
+            while l.at(0).is_ascii_digit() || l.at(0) == b'_' {
                 l.i += 1;
             }
         };
         if self.at(0) == b'0' && matches!(self.at(1), b'x' | b'b' | b'o') {
-            self.i += 2;
-            digits(self, |c| c.is_ascii_hexdigit());
-            while self.at(0).is_ascii_alphanumeric() {
-                self.i += 1;
-            }
-            let y = Symbol::intern(&self.src[s..self.i]);
-            return self.push(Int, s, y);
+            return self.long_word();
         }
-        digits(self, |c| c.is_ascii_digit());
+        digits(self);
         let mut kind = Int;
         if self.at(0) == b'.' && self.at(1).is_ascii_digit() {
             kind = Float;
             self.i += 1;
-            digits(self, |c| c.is_ascii_digit());
+            digits(self);
         }
         if matches!(self.at(0), b'e' | b'E') && (self.at(1).is_ascii_digit() || matches!(self.at(1), b'+' | b'-') && self.at(2).is_ascii_digit()) {
             kind = Float;
             self.i += 2;
-            digits(self, |c| c.is_ascii_digit());
+            digits(self);
         }
         let suf = self.i;
-        while CLASS[self.at(0) as usize] & (IDENT | DIGIT) != 0 {
+        while is_word(self.at(0)) {
             self.i += 1;
         }
         if matches!(&self.src[suf..self.i], "f32" | "f64") {
             kind = Float;
         }
-        let y = Symbol::intern(&self.src[s..self.i]);
+        let y = self.cache.any(&self.src[s..self.i]);
         self.push(kind, s, y);
     }
 
@@ -221,8 +418,11 @@ impl Lexer<'_> {
                 self.buf.clear();
                 loop {
                     match self.at(0) {
-                        b'"' => break,
-                        0 if self.i >= self.b.len() => {
+                        b'"' => {
+                            self.i += 1;
+                            break;
+                        }
+                        _ if self.i >= self.n => {
                             self.err(s, "E0003", "unterminated byte string");
                             break;
                         }
@@ -236,8 +436,6 @@ impl Lexer<'_> {
                         }
                     }
                 }
-                self.i += 1;
-                self.i = self.i.min(self.b.len());
                 let y = Symbol::intern(&self.buf);
                 self.push(ByteStr, s, y);
                 true
@@ -251,6 +449,9 @@ impl Lexer<'_> {
                 let mut n = 0;
                 while self.at(1 + n) == b'#' {
                     n += 1;
+                    if self.i + n + 1 >= self.n {
+                        return false;
+                    }
                 }
                 if self.at(1 + n) != b'"' {
                     return false;
@@ -265,7 +466,7 @@ impl Lexer<'_> {
                         self.push(Str, s, y);
                     }
                     None => {
-                        self.i = self.b.len();
+                        self.i = self.n;
                         self.err(s, "E0003", "unterminated raw string");
                     }
                 }
@@ -313,7 +514,7 @@ impl Lexer<'_> {
                 }
             }
             _ => {
-                self.i = (self.i).min(self.b.len());
+                self.i = self.i.min(self.n);
                 while !self.src.is_char_boundary(self.i) {
                     self.i += 1;
                 }
@@ -321,7 +522,7 @@ impl Lexer<'_> {
                 '?'
             }
         };
-        self.i = self.i.min(self.b.len());
+        self.i = self.i.min(self.n);
         r
     }
 
@@ -332,22 +533,20 @@ impl Lexer<'_> {
         let mut seg = start;
         let mut first = true;
         loop {
-            let s = self.i;
-            while self.i < self.b.len() && CLASS[self.b[self.i] as usize] & PLAIN != 0 {
-                self.i += 1;
-            }
-            buf.push_str(&self.src[s..self.i]);
+            let n = unsafe { scan::plain_run(self.ptr()) };
+            buf.push_str(&self.src[self.i..self.i + n]);
+            self.i += n;
             match self.at(0) {
                 b'"' => {
                     self.i += 1;
-                    let y = Symbol::intern(&buf);
+                    let y = self.cache.any(&buf);
                     self.push(if first { Str } else { StrTail }, seg, y);
                     break;
                 }
                 b'\\' => buf.push(self.escape(false)),
                 b'{' => {
                     self.i += 1;
-                    let y = Symbol::intern(&buf);
+                    let y = self.cache.any(&buf);
                     buf.clear();
                     self.push(if first { StrHead } else { StrMid }, seg, y);
                     first = false;
@@ -361,14 +560,14 @@ impl Lexer<'_> {
                         break;
                     }
                 }
-                b'\n' if self.i < self.b.len() => {
-                    buf.push('\n');
-                    self.i += 1;
-                }
                 b'}' => {
                     let at = self.i;
                     self.i += 1;
                     self.err(at, "E0005", "unescaped `}` in string; write `\\}`");
+                }
+                c if self.i < self.n => {
+                    buf.push(c as char);
+                    self.i += 1;
                 }
                 _ => {
                     self.err(start, "E0003", "unterminated string");
@@ -394,16 +593,16 @@ impl Lexer<'_> {
         if let (Some(c), b'\'') = (c, self.at(0)) {
             self.i += 1;
             let mut t = [0u8; 4];
-            let y = Symbol::intern(c.encode_utf8(&mut t));
+            let y = self.cache.any(c.encode_utf8(&mut t));
             if byte && c as u32 > 255 {
                 self.err(start, "E0004", "byte literal out of range");
             }
             return self.push(if byte { Byte } else { Char }, start, y);
         }
         self.i = save + 1;
-        if !byte && CLASS[self.at(0) as usize] & IDENT != 0 {
+        if !byte && CLASS[self.at(0) as usize] == Class::Word {
             let s = self.i;
-            while CLASS[self.at(0) as usize] & (IDENT | DIGIT) != 0 {
+            while is_word(self.at(0)) {
                 self.i += 1;
             }
             let y = Symbol::intern(&self.src[s..self.i]);
@@ -412,74 +611,64 @@ impl Lexer<'_> {
         self.push(Unknown, start, Symbol::intern("'"));
     }
 
-    fn punct(&mut self, c: u8, s: usize) {
-        let (d, e) = (self.at(1), self.at(2));
-        let (k, n) = match (c, d, e) {
-            (b'(', ..) => (LParen, 1),
-            (b')', ..) => (RParen, 1),
-            (b'[', ..) => (LBracket, 1),
-            (b']', ..) => (RBracket, 1),
-            (b',', ..) => (Comma, 1),
-            (b';', ..) => (Semi, 1),
-            (b':', ..) => (Colon, 1),
-            (b'.', b'.', b'=') => (DotDotEq, 3),
-            (b'.', b'.', _) => (DotDot, 2),
-            (b'.', ..) => (Dot, 1),
-            (b'?', ..) => (Question, 1),
-            (b'@', ..) => (At, 1),
-            (b'$', ..) => (Dollar, 1),
-            (b'#', ..) => (Hash, 1),
-            (b'~', ..) => (Tilde, 1),
-            (b'=', b'=', _) => (EqEq, 2),
-            (b'=', b'>', _) => (FatArrow, 2),
-            (b'=', ..) => (Eq, 1),
-            (b'!', b'=', _) => (Ne, 2),
-            (b'!', ..) => (Bang, 1),
-            (b'<', b'<', b'=') => (ShlEq, 3),
-            (b'<', b'<', b'%') => (ShlW, 3),
-            (b'<', b'<', _) => (Shl, 2),
-            (b'<', b'=', _) => (Le, 2),
-            (b'<', ..) => (Lt, 1),
-            (b'>', b'>', b'=') => (ShrEq, 3),
-            (b'>', b'>', b'%') => (ShrW, 3),
-            (b'>', b'>', _) => (Shr, 2),
-            (b'>', b'=', _) => (Ge, 2),
-            (b'>', ..) => (Gt, 1),
-            (b'+', b'%', b'=') => (PlusWEq, 3),
-            (b'+', b'%', _) => (PlusW, 2),
-            (b'+', b'|', e) if e != b'|' => (PlusS, 2),
-            (b'+', b'=', _) => (PlusEq, 2),
-            (b'+', ..) => (Plus, 1),
-            (b'-', b'>', _) => (Arrow, 2),
-            (b'-', b'%', b'=') => (MinusWEq, 3),
-            (b'-', b'%', _) => (MinusW, 2),
-            (b'-', b'|', e) if e != b'|' => (MinusS, 2),
-            (b'-', b'=', _) => (MinusEq, 2),
-            (b'-', ..) => (Minus, 1),
-            (b'*', b'%', b'=') => (StarWEq, 3),
-            (b'*', b'%', _) => (StarW, 2),
-            (b'*', b'=', _) => (StarEq, 2),
-            (b'*', ..) => (Star, 1),
-            (b'/', b'=', _) => (SlashEq, 2),
-            (b'/', ..) => (Slash, 1),
-            (b'%', b'=', _) => (PercentEq, 2),
-            (b'%', ..) => (Percent, 1),
-            (b'&', b'&', _) => (AmpAmp, 2),
-            (b'&', b'=', _) => (AmpEq, 2),
-            (b'&', ..) => (Amp, 1),
-            (b'|', b'|', _) => (PipePipe, 2),
-            (b'|', b'=', _) => (PipeEq, 2),
-            (b'|', ..) => (Pipe, 1),
-            (b'^', b'=', _) => (CaretEq, 2),
-            (b'^', ..) => (Caret, 1),
-            _ => {
-                let n = self.src[self.i..].chars().next().map_or(1, |c| c.len_utf8());
-                self.i += n;
-                let y = Symbol::intern(&self.src[s..self.i]);
-                return self.push(Unknown, s, y);
-            }
-        };
-        self.i += n;
-        self.push(k, s, sym::EMPTY);
-    }
+}
+#[inline]
+fn operator(c: u8, d: u8, e: u8) -> (TokenKind, usize) {
+        match c {
+            b'.' if d != b'.' => (Dot, 1),
+            b'.' => if e == b'=' { (DotDotEq, 3) } else { (DotDot, 2) },
+            b'=' => match d {
+                b'=' => (EqEq, 2),
+                b'>' => (FatArrow, 2),
+                _ => (Eq, 1),
+            },
+            b'!' => if d == b'=' { (Ne, 2) } else { (Bang, 1) },
+            b'<' => match (d, e) {
+                (b'<', b'=') => (ShlEq, 3),
+                (b'<', b'%') => (ShlW, 3),
+                (b'<', _) => (Shl, 2),
+                (b'=', _) => (Le, 2),
+                _ => (Lt, 1),
+            },
+            b'>' => match (d, e) {
+                (b'>', b'=') => (ShrEq, 3),
+                (b'>', b'%') => (ShrW, 3),
+                (b'>', _) => (Shr, 2),
+                (b'=', _) => (Ge, 2),
+                _ => (Gt, 1),
+            },
+            b'+' => match (d, e) {
+                (b'%', b'=') => (PlusWEq, 3),
+                (b'%', _) => (PlusW, 2),
+                (b'|', e) if e != b'|' => (PlusS, 2),
+                (b'=', _) => (PlusEq, 2),
+                _ => (Plus, 1),
+            },
+            b'-' => match (d, e) {
+                (b'>', _) => (Arrow, 2),
+                (b'%', b'=') => (MinusWEq, 3),
+                (b'%', _) => (MinusW, 2),
+                (b'|', e) if e != b'|' => (MinusS, 2),
+                (b'=', _) => (MinusEq, 2),
+                _ => (Minus, 1),
+            },
+            b'*' => match (d, e) {
+                (b'%', b'=') => (StarWEq, 3),
+                (b'%', _) => (StarW, 2),
+                (b'=', _) => (StarEq, 2),
+                _ => (Star, 1),
+            },
+            b'%' => if d == b'=' { (PercentEq, 2) } else { (Percent, 1) },
+            b'&' => match d {
+                b'&' => (AmpAmp, 2),
+                b'=' => (AmpEq, 2),
+                _ => (Amp, 1),
+            },
+            b'|' => match d {
+                b'|' => (PipePipe, 2),
+                b'=' => (PipeEq, 2),
+                _ => (Pipe, 1),
+            },
+            _ => if d == b'=' { (CaretEq, 2) } else { (Caret, 1) },
+        }
 }

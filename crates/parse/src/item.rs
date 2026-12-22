@@ -1,21 +1,36 @@
 use super::*;
 
-const ITEM_START: &[TokenKind] = &[KwFn, KwStruct, KwEnum, KwTrait, KwService, KwImpl, KwConst, KwUse, KwPub, KwType, KwGhost, KwMacro, At];
-
 impl Parser<'_> {
-    pub fn items_until_end(&mut self, out: &mut Vec<ItemId>) {
+    pub fn root_items(&mut self) -> Vec<ItemId> {
+        let mut out = vec![];
+        loop {
+            self.items(&mut out);
+            if self.at_end() {
+                return out;
+            }
+            let _ = self.unexpected::<()>("an item");
+            self.bump();
+        }
+    }
+    pub fn items(&mut self, out: &mut Vec<ItemId>) {
+        let mut groups = 0;
         while !self.at_end() && !self.at(RBrace) {
-            if self.eat(Semi) {
-                continue;
-            }
-            if self.at(GroupOpen) {
-                self.bump();
-                self.items_until_end(out);
-                self.eat(GroupClose);
-                continue;
-            }
-            if self.at(GroupClose) {
-                return;
+            match self.peek() {
+                Semi => {
+                    self.bump();
+                    continue;
+                }
+                GroupOpen => {
+                    self.bump();
+                    groups += 1;
+                    continue;
+                }
+                GroupClose if groups > 0 => {
+                    self.bump();
+                    groups -= 1;
+                    continue;
+                }
+                _ => {}
             }
             let at = self.i;
             match self.item() {
@@ -24,14 +39,19 @@ impl Parser<'_> {
             }
         }
     }
+    #[cold]
     fn recover_item(&mut self, at: usize) {
         self.cx = Ctx { newlines: true, head: false };
         self.clear_scratch();
-        self.i = self.i.max(at + 1);
-        while !self.at_end() && !self.at(RBrace) && !(self.tok().nl && self.at_item()) {
-            let t = self.tok();
-            self.i = if t.kind.is_open() { (t.close_index() + 1).min(self.end) } else { self.i + 1 };
+        let mut i = self.i.max(at + 1);
+        while i < self.end {
+            let t = self.toks[i];
+            if t.kind == RBrace || t.nl && self.item_starts_at(i) {
+                break;
+            }
+            i = if t.kind.is_open() { t.close_index().saturating_add(1) } else { i + 1 };
         }
+        self.seek(i);
     }
     fn clear_scratch(&mut self) {
         self.exprs.clear();
@@ -42,19 +62,27 @@ impl Parser<'_> {
         self.args.clear();
         self.arms.clear();
         self.fields.clear();
+        self.params.clear();
+        self.inits.clear();
     }
 
     pub(crate) fn at_item(&self) -> bool {
-        let n = self.nth(1).kind;
-        match self.peek() {
-            KwConst | KwUse => n == Ident,
-            KwComptime => matches!(n, KwFn),
-            KwMacro => n == Ident,
-            Ident => {
-                let t = self.tok();
-                t.sym() == sym::LINEAR && n == KwStruct || t.sym() == sym::TEST && n == Str || t.sym() == sym::LAW && n == Ident && self.nth(2).kind == LBrace
-            }
-            k => ITEM_START.contains(&k),
+        self.item_starts_at(self.i)
+    }
+    fn item_starts_at(&self, i: usize) -> bool {
+        let t = if i == self.i { self.cur } else { self.token_at(i) };
+        let next = || self.token_at(i + 1).kind;
+        match t.kind {
+            KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwPub | KwGhost | At => true,
+            KwConst | KwUse | KwType | KwMacro => next() == Ident,
+            KwComptime => next() == KwFn,
+            Ident => match t.sym() {
+                sym::LINEAR => next() == KwStruct,
+                sym::TEST => next() == Str,
+                sym::LAW => next() == Ident && self.token_at(i + 2).kind == LBrace,
+                _ => false,
+            },
+            _ => false,
         }
     }
 
@@ -65,11 +93,14 @@ impl Parser<'_> {
         let is_pub = self.eat(KwPub);
         let (name, kind) = self.item_kind(s)?;
         let tokens = TokenRange { start: start as u32, end: self.i as u32 };
-        Ok(self.ast.items.push(Item { kind, name, span: s.to(self.prev_span()), is_pub, attrs, tokens }))
+        Ok(self.ast.items.push(Item { kind, name, span: self.spanning(s), is_pub, attrs, tokens }))
     }
 
     fn attrs(&mut self) -> R<List<Attr>> {
         let mut v = vec![];
+        if !self.at(At) {
+            return Ok(List::EMPTY);
+        }
         while self.at(At) {
             let s = self.bump().span();
             let name = self.ident()?;
@@ -80,7 +111,7 @@ impl Parser<'_> {
             } else {
                 List::EMPTY
             };
-            v.push(Attr { name, args, span: s.to(self.prev_span()) });
+            v.push(Attr { name, args, span: self.spanning(s) });
         }
         Ok(self.ast.attrs.extend(v))
     }
@@ -163,12 +194,16 @@ impl Parser<'_> {
             Ident if t.sym() == sym::TEST && self.nth(1).kind == Str => {
                 self.bump();
                 let n = self.bump();
-                let body = self.block()?;
+                let body = if self.can_skip_body() { self.skip_body() } else { self.block()? };
                 Ok((Name { sym: n.sym(), span: n.span() }, ItemKind::Test { body }))
             }
             Ident => {
                 let path = self.path(true)?;
-                self.expect(Bang)?;
+                if !self.at(Bang) {
+                    self.seek(self.i - 1);
+                    return self.unexpected("an item");
+                }
+                self.bump();
                 let tokens = self.token_block()?;
                 Ok((Name::NONE, ItemKind::MacroCall { path, tokens }))
             }
@@ -183,7 +218,7 @@ impl Parser<'_> {
         }
         let c = t.close_index().min(self.end);
         let r = TokenRange { start: self.i as u32 + 1, end: c as u32 };
-        self.i = (c + 1).min(self.end);
+        self.seek(c + 1);
         Ok(r)
     }
 
@@ -191,7 +226,7 @@ impl Parser<'_> {
         self.expect(LBrace)?;
         let mut v = vec![];
         self.within(true, |p| {
-            p.items_until_end(&mut v);
+            p.items(&mut v);
             Ok(())
         })?;
         self.expect(RBrace)?;
@@ -265,6 +300,12 @@ impl Parser<'_> {
     }
 
     fn generics(&mut self) -> R<Generics> {
+        if !self.at(Lt) {
+            return Ok(Generics::default());
+        }
+        self.within(false, Self::generic_params)
+    }
+    fn generic_params(&mut self) -> R<Generics> {
         let mut v = vec![];
         if self.at(Lt) {
             self.bump();
@@ -287,6 +328,9 @@ impl Parser<'_> {
         Ok(Generics { params: self.ast.generic_params.extend(v), wheres: List::EMPTY })
     }
     fn wheres(&mut self, g: &mut Generics) -> R<()> {
+        if !self.at(KwWhere) {
+            return Ok(());
+        }
         let mut v: Vec<WhereClause> = self.ast.wheres[g.wheres].to_vec();
         let had = v.len();
         while self.eat(KwWhere) {
@@ -306,25 +350,46 @@ impl Parser<'_> {
         Ok(())
     }
 
+    fn can_skip_body(&mut self) -> bool {
+        if !self.lazy || !self.at(LBrace) {
+            return false;
+        }
+        while self.ast.sites.get(self.site).is_some_and(|s| (*s as usize) < self.i) {
+            self.site += 1;
+        }
+        self.ast.sites.get(self.site).is_none_or(|s| *s as usize > self.cur.close_index())
+    }
+    fn skip_body(&mut self) -> ExprId {
+        self.seek(self.cur.close_index().saturating_add(1));
+        ExprId::NONE
+    }
+    fn join(&mut self, a: List<TyId>, b: List<TyId>) -> List<TyId> {
+        if a.is_empty() {
+            return b;
+        }
+        let both = [&self.ast.ty_lists[a], &self.ast.ty_lists[b]].concat();
+        self.ast.ty_lists.extend(both)
+    }
     fn func(&mut self, flavor: FnFlavor) -> R<(Name, ItemKind)> {
-        self.bump();
+        if flavor == FnFlavor::Macro { self.expect(KwMacro)? } else { self.expect(KwFn)? };
         let name = self.member_name()?;
         let mut generics = self.generics()?;
         let params = self.params()?;
         let ret = if self.eat(Arrow) { self.ty()? } else { TyId::NONE };
-        let (mut needs, mut fails) = (vec![], vec![]);
+        let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
         let (mut requires, mut ensures) = (vec![], vec![]);
+        let mut groups = 0;
         loop {
             match self.peek() {
                 KwNeeds => {
                     self.bump();
                     let l = self.ty_seq()?;
-                    needs.extend_from_slice(&self.ast.ty_lists[l]);
+                    needs = self.join(needs, l);
                 }
                 KwFails => {
                     self.bump();
                     let l = self.ty_seq()?;
-                    fails.extend_from_slice(&self.ast.ty_lists[l]);
+                    fails = self.join(fails, l);
                 }
                 KwRequires => {
                     self.bump();
@@ -335,28 +400,51 @@ impl Parser<'_> {
                     ensures.push(self.in_head(|p| p.expr())?);
                 }
                 KwWhere => self.wheres(&mut generics)?,
+                GroupOpen if matches!(self.nth(1).kind, KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | GroupOpen) => {
+                    self.bump();
+                    groups += 1;
+                }
+                GroupClose if groups > 0 => {
+                    self.bump();
+                    groups -= 1;
+                }
                 _ => break,
             }
         }
-        let needs = self.ast.ty_lists.extend(needs);
-        let fails = self.ast.ty_lists.extend(fails);
         let requires = self.ast.expr_lists.extend(requires);
         let ensures = self.ast.expr_lists.extend(ensures);
         let start = self.i as u32;
-        let body = if self.at(LBrace) { self.block()? } else { ExprId::NONE };
+        let body = match self.peek() {
+            LBrace if self.can_skip_body() => self.skip_body(),
+            LBrace => self.block()?,
+            GroupOpen if self.nth(1).kind == LBrace => {
+                self.bump();
+                let b = self.block()?;
+                self.expect(GroupClose)?;
+                b
+            }
+            _ if self.tok().nl || matches!(self.peek(), RBrace | Eof | Semi | GroupClose | GroupOpen) => ExprId::NONE,
+            _ => return self.unexpected("a clause or the body in `{ }`"),
+        };
         let body_tokens = TokenRange { start, end: self.i as u32 };
         Ok((name, ItemKind::Fn(FnDecl { flavor, generics, params, ret, needs, fails, requires, ensures, body, body_tokens })))
     }
     fn params(&mut self) -> R<List<Param>> {
-        let mut v = vec![];
+        let from = self.params.len();
         self.delimited(LParen, false, |p| {
             let mode = p.mode();
             let name = p.ident()?;
-            let ty = if p.eat(Colon) { p.ty()? } else if name.sym == sym::SELF_VALUE { TyId::NONE } else { return p.unexpected("`:` and a type") };
+            let ty = if p.eat(Colon) {
+                p.ty()?
+            } else if name.sym == sym::SELF_VALUE {
+                TyId::NONE
+            } else {
+                return p.unexpected("`:` and a type");
+            };
             let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
             Ok(Param { name, mode, ty, default })
-        }, |_, x| v.push(x))?;
-        Ok(self.ast.params.extend(v))
+        }, |p, x| p.params.push(x))?;
+        Ok(self.ast.params.commit(&mut self.params, from))
     }
     fn law(&mut self, name: Name) -> R<(Name, ItemKind)> {
         let open = self.tok();

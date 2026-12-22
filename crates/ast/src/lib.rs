@@ -29,6 +29,7 @@ impl std::fmt::Debug for Ident {
 pub struct Ast {
     pub file: FileIdOpt,
     pub tokens: Vec<Token>,
+    pub sites: Vec<u32>,
     pub root: Vec<ItemId>,
     pub items: IndexVec<ItemId, Item>,
     pub exprs: IndexVec<ExprId, Expr>,
@@ -116,7 +117,9 @@ pub enum TyKind {
     Tuple(List<TyId>),
     Option(TyId),
     Mut(TyId),
+    View(TyId),
     Fn { kind: FnTyKind, params: List<FnTyParam>, ret: TyId, needs: List<TyId>, fails: List<TyId> },
+    MacroCall { path: Path, tokens: TokenRange },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FnTyKind {
@@ -240,6 +243,7 @@ pub enum PatKind {
     TupleVariant { path: Path, pats: List<PatId> },
     Record { path: Path, fields: List<FieldPat>, rest: bool },
     Or(List<PatId>),
+    MacroCall { path: Path, tokens: TokenRange },
 }
 #[derive(Clone, Copy, Debug)]
 pub struct FieldPat {

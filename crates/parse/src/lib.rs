@@ -1,28 +1,103 @@
-pub mod lexer;
 mod expr;
 mod item;
+pub mod lexer;
+mod pattern;
+mod scan;
 #[cfg(test)]
 mod tests;
+mod ty;
 
 use dream_ast::*;
 use dream_base::{Diag, FileId, List, SourceFile, Span, Symbol, sym};
 use token::TokenKind::{self, *};
 
 pub fn parse_file(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
-    let (tokens, mut diags) = lexer::lex(&file.text, file.base);
+    parse_with(id, file, false)
+}
+
+pub fn parse_lazily(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
+    parse_with(id, file, true)
+}
+
+fn parse_with(id: FileId, file: &SourceFile, lazy: bool) -> (Ast, Vec<Diag>) {
+    let lexer::Lexed { tokens, sites, mut diags } = lexer::lex(&file.text, file.base);
     let n = tokens.len();
-    let mut ast = Ast { file: FileIdOpt(id), tokens, ..Default::default() };
-    ast.exprs.raw.reserve(n / 2);
-    ast.stmts.raw.reserve(n / 16);
-    ast.segs.raw.reserve(n / 3);
-    ast.expr_lists.raw.reserve(n / 16);
-    ast.args.raw.reserve(n / 8);
-    let mut p = Parser::new(&mut ast, TokenRange { start: 0, end: n as u32 - 1 });
-    let mut root = vec![];
-    p.items_until_end(&mut root);
+    let mut ast = Ast { file: FileIdOpt(id), sites, ..Default::default() };
+    let scale = if lazy { 8 } else { 1 };
+    ast.exprs.raw.reserve(n / 3 / scale);
+    ast.stmts.raw.reserve(n / 16 / scale);
+    ast.segs.raw.reserve(n / 4 / scale);
+    ast.expr_lists.raw.reserve(n / 32 / scale);
+    ast.args.raw.reserve(n / 12 / scale);
+    ast.pats.raw.reserve(n / 24 / scale);
+    ast.tys.raw.reserve(n / 12);
+    ast.items.raw.reserve(n / 64);
+    let mut p = Parser::new(&mut ast, &tokens, TokenRange { start: 0, end: n as u32 - 1 });
+    p.lazy = lazy && diags.is_empty();
+    let root = p.root_items();
     diags.append(&mut p.diags);
     ast.root = root;
+    ast.tokens = tokens;
     (ast, diags)
+}
+
+pub struct Body {
+    pub ast: Ast,
+    pub root: ExprId,
+    pub diags: Vec<Diag>,
+}
+
+pub fn is_unparsed(item: &Item) -> bool {
+    match item.kind {
+        ItemKind::Fn(f) => f.body.is_none() && !f.body_tokens.is_empty(),
+        ItemKind::Test { body } => body.is_none(),
+        _ => false,
+    }
+}
+
+fn body_range(ast: &Ast, item: ItemId) -> TokenRange {
+    let it = &ast.items[item];
+    match it.kind {
+        ItemKind::Fn(f) => f.body_tokens,
+        _ => {
+            let open = it.tokens.range().find(|i| ast.tokens[*i].kind == LBrace).unwrap_or(it.tokens.end as usize);
+            TokenRange { start: open as u32, end: it.tokens.end }
+        }
+    }
+}
+
+pub fn parse_body(ast: &Ast, item: ItemId) -> Body {
+    let range = body_range(ast, item);
+    let mut out = Ast { file: ast.file, ..Default::default() };
+    let mut p = Parser::new(&mut out, &ast.tokens, range);
+    let root = p.block().unwrap_or(ExprId::NONE);
+    let diags = std::mem::take(&mut p.diags);
+    Body { ast: out, root, diags }
+}
+
+pub fn parse_body_in_place(ast: &mut Ast, item: ItemId) -> Vec<Diag> {
+    let range = body_range(ast, item);
+    let tokens = std::mem::take(&mut ast.tokens);
+    let mut p = Parser::new(ast, &tokens, range);
+    let root = p.block().unwrap_or(ExprId::NONE);
+    let diags = std::mem::take(&mut p.diags);
+    ast.tokens = tokens;
+    match &mut ast.items[item].kind {
+        ItemKind::Fn(f) => f.body = root,
+        ItemKind::Test { body } => *body = root,
+        _ => {}
+    }
+    diags
+}
+
+pub fn parse_fragment<T>(ast: &mut Ast, toks: &[Token], f: impl FnOnce(&mut Parser) -> T) -> (T, Vec<Diag>) {
+    let range = ast.append_tokens(toks);
+    let tokens = std::mem::take(&mut ast.tokens);
+    let mut p = Parser::new(ast, &tokens, range);
+    let r = f(&mut p);
+    let diags = std::mem::take(&mut p.diags);
+    ast.tokens = tokens;
+    (r, diags)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,13 +106,23 @@ struct Ctx {
     head: bool,
 }
 
+const MAX_DEPTH: u32 = 256;
+const MAX_ELSE_IF: u32 = 4096;
+
 pub struct Parser<'a> {
     pub ast: &'a mut Ast,
     pub diags: Vec<Diag>,
+    toks: &'a [Token],
+    cur: Token,
+    prev: Span,
     i: usize,
     end: usize,
     eof: Token,
     cx: Ctx,
+    lazy: bool,
+    site: usize,
+    depth: u32,
+    last_error: u32,
     exprs: Vec<ExprId>,
     pats: Vec<PatId>,
     tys: Vec<TyId>,
@@ -47,22 +132,33 @@ pub struct Parser<'a> {
     args: Vec<Arg>,
     arms: Vec<Arm>,
     fields: Vec<FieldDecl>,
+    params: Vec<Param>,
+    inits: Vec<FieldInit>,
 }
 
-type R<T> = Result<T, ()>;
+pub type R<T> = Result<T, ()>;
 type Name = dream_ast::Ident;
 
 impl<'a> Parser<'a> {
-    pub fn new(ast: &'a mut Ast, range: TokenRange) -> Parser<'a> {
+    pub fn new(ast: &'a mut Ast, toks: &'a [Token], range: TokenRange) -> Parser<'a> {
         let end = range.end as usize;
-        let at = ast.tokens.get(end).or(ast.tokens.last()).map_or(Span::NONE, |t| Span::new(t.lo, t.lo + 1));
+        let at = toks.get(end).or(toks.last()).map_or(Span::NONE, |t| Span::new(t.lo, t.lo + 1));
+        let eof = Token { lo: at.lo, hi: at.hi, val: sym::EMPTY.0, kind: Eof, nl: true, ws: true };
+        let start = range.start as usize;
         Parser {
             ast,
             diags: vec![],
-            i: range.start as usize,
+            toks,
+            cur: if start < end { toks[start] } else { eof },
+            prev: if start > 0 { toks[start - 1].span() } else { at },
+            i: start,
             end,
-            eof: Token { lo: at.lo, hi: at.hi, val: sym::EMPTY.0, kind: Eof, nl: true, ws: true },
+            eof,
             cx: Ctx { newlines: true, head: false },
+            lazy: false,
+            site: 0,
+            depth: 0,
+            last_error: u32::MAX,
             exprs: vec![],
             pats: vec![],
             tys: vec![],
@@ -72,78 +168,151 @@ impl<'a> Parser<'a> {
             args: vec![],
             arms: vec![],
             fields: vec![],
+            params: vec![],
+            inits: vec![],
         }
     }
+    pub fn position(&self) -> usize {
+        self.i
+    }
 
-    #[inline]
+    #[inline(always)]
     fn tok(&self) -> Token {
-        if self.i < self.end { self.ast.tokens[self.i] } else { self.eof }
+        self.cur
     }
-    #[inline]
+    #[inline(always)]
     fn peek(&self) -> TokenKind {
-        self.tok().kind
+        self.cur.kind
     }
-    #[inline]
+    #[inline(always)]
+    fn token_at(&self, i: usize) -> Token {
+        if i < self.end { self.toks[i] } else { self.eof }
+    }
+    #[inline(always)]
     fn nth(&self, n: usize) -> Token {
-        if self.i + n < self.end { self.ast.tokens[self.i + n] } else { self.eof }
+        self.token_at(self.i + n)
     }
-    #[inline]
+    #[inline(always)]
     fn span(&self) -> Span {
-        self.tok().span()
+        self.cur.span()
     }
-    fn prev_span(&self) -> Span {
-        if self.i > 0 { self.ast.tokens[self.i - 1].span() } else { self.eof.span() }
+    #[inline(always)]
+    fn spanning(&self, s: Span) -> Span {
+        Span { lo: s.lo.min(self.prev.lo), hi: s.hi.max(self.prev.hi) }
     }
-    #[inline]
+    #[inline(always)]
     fn bump(&mut self) -> Token {
-        let t = self.tok();
+        let t = self.cur;
+        self.prev = t.span();
         self.i += 1;
+        self.cur = self.token_at(self.i);
         t
     }
-    #[inline]
-    fn at(&self, k: TokenKind) -> bool {
-        self.peek() == k
+    fn seek(&mut self, i: usize) {
+        self.i = i.min(self.end);
+        self.cur = self.token_at(self.i);
+        if self.i > 0 {
+            self.prev = self.toks[self.i - 1].span();
+        }
     }
-    #[inline]
+    #[inline(always)]
+    fn at(&self, k: TokenKind) -> bool {
+        self.cur.kind == k
+    }
+    #[inline(always)]
     fn eat(&mut self, k: TokenKind) -> bool {
-        let y = self.at(k);
-        self.i += y as usize;
+        let y = self.cur.kind == k;
+        if y {
+            self.bump();
+        }
         y
     }
+    #[inline]
     fn at_word(&self, s: Symbol) -> bool {
-        let t = self.tok();
-        t.kind == Ident && t.sym() == s
+        self.cur.kind == Ident && self.cur.val == s.0
     }
     fn eat_word(&mut self, s: Symbol) -> bool {
         let y = self.at_word(s);
-        self.i += y as usize;
+        if y {
+            self.bump();
+        }
         y
     }
-    #[inline]
+    #[inline(always)]
     fn line_break(&self) -> bool {
-        self.cx.newlines && self.tok().nl
+        self.cx.newlines && self.cur.nl
     }
     pub fn at_end(&self) -> bool {
         self.i >= self.end
     }
 
+    #[cold]
+    fn report(&mut self, d: Diag) {
+        if self.last_error != d.span.lo {
+            self.last_error = d.span.lo;
+            self.diags.push(d);
+        }
+    }
+    #[cold]
     fn err<T>(&mut self, code: &'static str, span: Span, msg: impl Into<String>) -> R<T> {
-        self.diags.push(Diag::error(code, span, msg));
+        self.report(Diag::error(code, span, msg));
         Err(())
     }
-    fn unexpected<T>(&mut self, wanted: &str) -> R<T> {
-        let t = self.tok();
-        let found = match t.kind {
-            Ident => format!("`{}`", t.sym()),
-            Eof => "end of input".into(),
+    fn describe(t: Token) -> String {
+        match t.kind {
+            Ident | Int | Float => format!("`{}`", t.sym()),
+            Eof => "the end of the file".into(),
+            Str | StrHead | StrMid | StrTail => "a string".into(),
+            Label => format!("the label `'{}`", t.sym()),
+            Char | Byte => "a character".into(),
+            ByteStr => "a byte string".into(),
+            Unknown => format!("the unknown character `{}`", t.sym()),
+            GroupOpen | GroupClose => "the edge of spliced code".into(),
+            k if k.is_keyword() => format!("the keyword `{}`", k.text()),
             k => format!("`{}`", k.text()),
-        };
-        self.err("E0010", t.span(), format!("expected {wanted}, found {found}"))
+        }
     }
+    #[cold]
+    fn unexpected<T>(&mut self, wanted: &str) -> R<T> {
+        let t = self.cur;
+        let mut d = Diag::error("E0010", t.span(), format!("expected {wanted}, found {}", Self::describe(t)));
+        if let Some(n) = self.hint(t) {
+            d = d.note(n);
+        }
+        self.report(d);
+        Err(())
+    }
+    fn hint(&self, t: Token) -> Option<String> {
+        let prev = if self.i > 0 { self.toks[self.i - 1].kind } else { Eof };
+        let adjacent = !t.ws && !t.nl;
+        let text = |t: Token| if t.kind == Ident { t.sym().as_str() } else { "" };
+        Some(match t.kind {
+            Colon if prev == Colon && adjacent || self.nth(1).kind == Colon && !self.nth(1).ws => "paths are written with `.`, not `::`".into(),
+            Amp => "there are no reference expressions: write `mut x` or `move x` at the call, or just `x` to borrow".into(),
+            Plus if prev == Plus && adjacent => "there is no `++`: write `x += 1`".into(),
+            Arrow if prev == RParen => "the return type goes right after the parameters, before the clauses".into(),
+            Unknown => "this character is not part of the language".into(),
+            Ident if matches!(text(t), "elif" | "elseif") => "write `else if`".into(),
+            Ident if matches!(text(t), "and" | "or" | "not") => "write `&&`, `||` or `!`".into(),
+            Ident if matches!(text(t), "func" | "function" | "def" | "fun") => "functions start with `fn`".into(),
+            Ident if matches!(text(t), "class" | "interface") => "use `struct` for data, `trait` for shared behaviour and `service` for effects".into(),
+            Ident if matches!(text(t), "import" | "include") => "imports are written `use path.name`".into(),
+            Ident if matches!(text(t), "async" | "await") => "pausing is a service: use `Io.spawn` and `Io.wait`".into(),
+            Ident if matches!(text(t), "unsafe") => "there is no `unsafe`".into(),
+            k if k.is_keyword() => format!("`{}` is a keyword and cannot be used as a name", k.text()),
+            _ => return None,
+        })
+    }
+    #[inline]
     fn expect(&mut self, k: TokenKind) -> R<Token> {
-        if self.at(k) { Ok(self.bump()) } else { self.unexpected(&format!("`{}`", k.text())) }
+        if self.at(k) { Ok(self.bump()) } else { self.missing(k) }
+    }
+    #[cold]
+    fn missing(&mut self, k: TokenKind) -> R<Token> {
+        self.unexpected(&format!("`{}`", k.text()))
     }
 
+    #[inline]
     fn within<T>(&mut self, newlines: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let save = self.cx;
         self.cx = Ctx { newlines, head: false };
@@ -151,6 +320,7 @@ impl<'a> Parser<'a> {
         self.cx = save;
         r
     }
+    #[inline]
     fn in_head<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let save = self.cx;
         self.cx.head = true;
@@ -158,253 +328,124 @@ impl<'a> Parser<'a> {
         self.cx = save;
         r
     }
-    fn delimited<T>(&mut self, open: TokenKind, newlines: bool, mut each: impl FnMut(&mut Self) -> R<T>, mut done: impl FnMut(&mut Self, T)) -> R<Span> {
-        let o = self.expect(open)?;
-        let close = open.closer();
-        self.within(newlines, |p| {
-            while !p.at(close) {
-                let x = each(p)?;
-                done(p, x);
-                if !p.eat(Comma) && !p.at(close) && !(newlines && (p.eat(Semi) || p.tok().nl)) {
-                    return p.unexpected(&format!("`,` or `{}`", close.text()));
-                }
-            }
-            Ok(())
-        })?;
-        let c = self.expect(close)?;
-        Ok(o.span().to(c.span()))
+    #[inline]
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.depth >= MAX_DEPTH {
+            let s = self.span();
+            return self.err("E0016", s, format!("nested more than {MAX_DEPTH} levels deep"));
+        }
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
     }
 
-    fn ident(&mut self) -> R<Name> {
-        let t = self.tok();
-        match t.kind {
-            Ident => {
-                self.i += 1;
-                Ok(Name { sym: t.sym(), span: t.span() })
-            }
-            GroupOpen if self.nth(1).kind == Ident && self.nth(2).kind == GroupClose => {
-                let t = self.nth(1);
-                self.i += 3;
-                Ok(Name { sym: t.sym(), span: t.span() })
-            }
-            _ => self.unexpected("an identifier"),
+    fn group_fills_slot(&self, newlines: bool) -> bool {
+        let c = self.cur.close_index();
+        let next = self.token_at(c + 1);
+        match next.kind {
+            Comma | Semi | Eof | GroupClose | GroupOpen => true,
+            k if k.is_close() => true,
+            k => newlines && next.nl && !continues_line(k),
         }
     }
+
+    fn separated<T>(&mut self, close: TokenKind, newlines: bool, mut each: impl FnMut(&mut Self) -> R<T>, mut done: impl FnMut(&mut Self, T)) -> R<()> {
+        let mut groups = 0;
+        while !self.at(close) {
+            if self.at(GroupOpen) && self.group_fills_slot(newlines) {
+                self.bump();
+                groups += 1;
+                continue;
+            }
+            if groups > 0 && self.at(GroupClose) {
+                self.bump();
+                groups -= 1;
+                self.eat(Comma);
+                continue;
+            }
+            let at = self.i;
+            match each(self) {
+                Ok(x) => done(self, x),
+                Err(()) if newlines && self.recover_in_list(at, close) => continue,
+                Err(()) => return Err(()),
+            }
+            if self.eat(Comma) || self.at(close) || groups > 0 && self.at(GroupClose) || newlines && (self.eat(Semi) || self.cur.nl) || self.at(GroupOpen) {
+                continue;
+            }
+            let _ = self.unexpected::<()>(&format!("`,` or `{}`", close.text()));
+            if !newlines || !self.recover_in_list(at, close) {
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+    #[cold]
+    fn recover_in_list(&mut self, at: usize, close: TokenKind) -> bool {
+        if self.i == at {
+            self.bump();
+        }
+        self.sync_line();
+        self.cx = Ctx { newlines: true, head: false };
+        !self.at(Eof) && (self.at(close) || self.cur.nl)
+    }
+    #[inline]
+    fn delimited<T>(&mut self, open: TokenKind, newlines: bool, each: impl FnMut(&mut Self) -> R<T>, done: impl FnMut(&mut Self, T)) -> R<()> {
+        self.expect(open)?;
+        let close = open.closer();
+        self.within(newlines, |p| p.separated(close, newlines, each, done))?;
+        self.expect(close)?;
+        Ok(())
+    }
+
+    #[inline]
+    fn ident(&mut self) -> R<Name> {
+        let t = self.cur;
+        if t.kind == Ident || matches!(t.kind, KwType | KwMacro) {
+            self.bump();
+            return Ok(Name { sym: t.sym(), span: t.span() });
+        }
+        self.unexpected("a name")
+    }
     fn member_name(&mut self) -> R<Name> {
-        let t = self.tok();
+        let t = self.cur;
         if t.kind.is_keyword() || t.kind == Int {
-            self.i += 1;
+            self.bump();
             return Ok(Name { sym: t.sym(), span: t.span() });
         }
         self.ident()
     }
-
-    pub fn ty(&mut self) -> R<TyId> {
-        let s = self.span();
-        let mut kind = match self.peek() {
-            LBracket => {
-                self.bump();
-                let k = self.within(false, |p| {
-                    let el = p.ty()?;
-                    Ok(if p.eat(Semi) { TyKind::Array(el, p.expr()?) } else { TyKind::Slice(el) })
-                })?;
-                self.expect(RBracket)?;
-                k
-            }
-            LParen => {
-                let from = self.tys.len();
-                let before = self.i;
-                self.delimited(LParen, false, |p| p.ty(), |p, t| p.tys.push(t))?;
-                let trailing = self.ast.tokens[self.i - 2].kind == Comma;
-                if self.tys.len() == from + 1 && !trailing && self.i > before {
-                    self.ast.tys[self.tys.pop().unwrap()].kind
-                } else {
-                    TyKind::Tuple(self.ast.ty_lists.commit(&mut self.tys, from))
-                }
-            }
+    fn mode(&mut self) -> Mode {
+        match self.cur.kind {
             KwMut => {
                 self.bump();
-                TyKind::Mut(self.ty()?)
+                Mode::Mut
             }
-            KwFn | KwMove => self.fn_ty()?,
-            GroupOpen => {
+            KwMove if !matches!(self.nth(1).kind, KwFn | LBrace | Pipe | PipePipe) => {
                 self.bump();
-                let t = self.ty()?;
-                self.expect(GroupClose)?;
-                self.ast.tys[t].kind
+                Mode::Move
             }
-            Ident if self.at_word(sym::UNDERSCORE) => {
-                self.bump();
-                TyKind::Infer
-            }
-            Ident if self.at_word(sym::ONCE) && self.nth(1).kind == KwFn => self.fn_ty()?,
-            Ident => TyKind::Path(self.path(true)?),
-            _ => return self.unexpected("a type"),
-        };
-        while self.at(Question) && !self.line_break() {
-            self.bump();
-            let inner = self.ast.tys.push(Ty { kind, span: s.to(self.prev_span()) });
-            kind = TyKind::Option(inner);
+            _ => Mode::Read,
         }
-        Ok(self.ast.tys.push(Ty { kind, span: s.to(self.prev_span()) }))
-    }
-    fn fn_ty(&mut self) -> R<TyKind> {
-        let kind = if self.eat(KwMove) {
-            FnTyKind::Owned
-        } else if self.eat_word(sym::ONCE) {
-            FnTyKind::Once
-        } else {
-            FnTyKind::Many
-        };
-        self.expect(KwFn)?;
-        let mut ps = vec![];
-        self.delimited(LParen, false, |p| {
-            if p.at(Ident) && p.nth(1).kind == Colon {
-                p.i += 2;
-            }
-            let mode = p.mode();
-            Ok(FnTyParam { mode, ty: p.ty()? })
-        }, |_, t| ps.push(t))?;
-        let params = self.ast.fn_ty_params.extend(ps);
-        let ret = if self.eat(Arrow) { self.ty()? } else { TyId::NONE };
-        let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
-        loop {
-            if self.eat(KwNeeds) {
-                needs = self.ty_seq()?;
-            } else if self.eat(KwFails) {
-                fails = self.ty_seq()?;
-            } else {
-                return Ok(TyKind::Fn { kind, params, ret, needs, fails });
-            }
-        }
-    }
-    fn ty_seq(&mut self) -> R<List<TyId>> {
-        let from = self.tys.len();
-        loop {
-            let t = self.ty()?;
-            self.tys.push(t);
-            if !self.at(Comma) || matches!(self.nth(1).kind, KwMut | KwMove) || self.nth(1).kind == Ident && self.nth(2).kind == Colon {
-                break;
-            }
-            self.bump();
-        }
-        Ok(self.ast.ty_lists.commit(&mut self.tys, from))
-    }
-    fn bounds(&mut self) -> R<List<TyId>> {
-        let from = self.tys.len();
-        loop {
-            let t = self.ty()?;
-            self.tys.push(t);
-            if !self.eat(Plus) {
-                break;
-            }
-        }
-        Ok(self.ast.ty_lists.commit(&mut self.tys, from))
-    }
-    fn mode(&mut self) -> Mode {
-        if self.eat(KwMut) {
-            Mode::Mut
-        } else if self.at(KwMove) && self.nth(1).kind != KwFn && self.nth(1).kind != LBrace && self.nth(1).kind != Pipe && self.nth(1).kind != PipePipe {
-            self.bump();
-            Mode::Move
-        } else {
-            Mode::Read
-        }
-    }
-
-    pub fn path(&mut self, ty: bool) -> R<Path> {
-        let s = self.span();
-        let from = self.segs.len();
-        loop {
-            let name = self.ident()?;
-            let args = if self.at(Lt) && (ty || self.generic_args_ahead()) { self.generic_args()? } else { List::EMPTY };
-            self.segs.push(PathSeg { name, args });
-            if !ty || !self.at(Dot) || self.nth(1).kind != Ident {
-                break;
-            }
-            self.bump();
-        }
-        let segs = self.ast.segs.commit(&mut self.segs, from);
-        Ok(Path { segs, span: s.to(self.prev_span()) })
-    }
-    fn generic_args_ahead(&self) -> bool {
-        let mut j = self.i;
-        let mut depth = 0i32;
-        while j < self.end {
-            let t = self.ast.tokens[j];
-            match t.kind {
-                Lt => depth += 1,
-                Gt => depth -= 1,
-                Shr => depth -= 2,
-                LBracket | LParen => {
-                    j = t.close_index();
-                }
-                Ident | Comma | Dot | Question | Int | KwFn | KwMut | KwMove | Arrow | GroupOpen | GroupClose | KwNeeds | KwFails => {}
-                _ => return false,
-            }
-            if depth <= 0 {
-                let n = if j + 1 < self.end { self.ast.tokens[j + 1] } else { self.eof };
-                return depth == 0 && !n.nl && matches!(n.kind, LParen | Dot | LBrace);
-            }
-            j += 1;
-        }
-        false
-    }
-    fn generic_args(&mut self) -> R<List<GenericArg>> {
-        self.expect(Lt)?;
-        let from = self.gargs.len();
-        let save = self.cx;
-        self.cx = Ctx { newlines: false, head: false };
-        while !self.at_gt() {
-            let a = match self.peek() {
-                Int | LBrace | KwTrue | KwFalse => GenericArg::Const(self.primary()?),
-                _ => GenericArg::Ty(self.ty()?),
-            };
-            self.gargs.push(a);
-            if !self.eat(Comma) && !self.at_gt() {
-                return self.unexpected("`,` or `>`");
-            }
-        }
-        self.cx = save;
-        self.eat_gt();
-        Ok(self.ast.generic_args.commit(&mut self.gargs, from))
-    }
-    fn at_gt(&self) -> bool {
-        matches!(self.peek(), Gt | Shr | Ge | ShrEq | ShrW)
-    }
-    fn eat_gt(&mut self) {
-        let t = self.tok();
-        let rest = match t.kind {
-            Shr => Gt,
-            Ge => Eq,
-            ShrEq => Ge,
-            ShrW => {
-                self.diags.push(Diag::error("E0011", t.span(), "write `> >%` with a space here"));
-                Gt
-            }
-            _ => {
-                self.i += 1;
-                return;
-            }
-        };
-        let t = &mut self.ast.tokens[self.i];
-        t.kind = rest;
-        t.lo += 1;
-        t.nl = false;
-        t.ws = false;
     }
 
     fn sync_line(&mut self) {
-        loop {
-            let t = self.tok();
-            match t.kind {
-                Eof | RBrace | GroupClose => return,
-                k if k.is_open() => self.i = (t.close_index() + 1).min(self.end),
-                _ => self.i += 1,
+        let mut i = self.i;
+        while i < self.end {
+            let t = self.toks[i];
+            if t.nl && i > self.i || t.kind.is_close() {
+                break;
             }
-            if self.tok().nl {
-                return;
-            }
+            i = if t.kind.is_open() { (t.close_index()).saturating_add(1) } else { i + 1 };
         }
+        self.seek(i);
+    }
+}
+
+fn continues_line(k: TokenKind) -> bool {
+    match k {
+        Dot | Question | KwElse | KwCatch | KwIs | KwImplies | KwAs | Comma => true,
+        Pipe | Minus => false,
+        k => expr::binary(k).is_some(),
     }
 }
