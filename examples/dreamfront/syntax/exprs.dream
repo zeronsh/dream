@@ -609,15 +609,16 @@ impl Parser {
                 base = p.expr()?
                 return
             }
+            let shorthand = if p.at(KwMove) && p.next_kind() == Ident { p.mode() } else { Read }
             let name = p.member_name()?
-            if p.eat(Colon) {
+            if shorthand == Read && p.eat(Colon) {
                 let mode = p.mode()
                 let value = p.expr()?
                 p.values.push(FieldValue { name, mode, value })
             } else {
                 let kind = p.one_segment(name)
                 let value = p.ast.exprs.push(Expr { kind, span: name.span })
-                p.values.push(FieldValue { name, mode: Read, value })
+                p.values.push(FieldValue { name, mode: shorthand, value })
             }
         })?
         let fields = self.ast.field_values.commit(mut self.values, from)

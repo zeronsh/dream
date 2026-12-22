@@ -1,0 +1,23 @@
+struct Page {
+    title: String
+    lines: Vec<str>
+    number: u32
+}
+
+fn page(title: str, number: u32) -> Page
+    needs Alloc
+{
+    let title = "<{title}>"
+    let title = title.to_string()
+    var lines: Vec<str> = []
+    lines.push("one")
+    lines.push("two")
+    Page { move title, move lines, number }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let p = page("a", 3)
+    Out.println("{p.title} {p.lines:?} {p.number}")
+}
