@@ -95,9 +95,10 @@ pub fn hoist(f: &mut Function, k: &mut Known) -> bool {
             changed = true;
         }
         let open: Vec<&Item> = v.items.iter().filter(|x| !matches!(x.safe, Safe::Always)).collect();
-        let liftable = |x: &Item| x.must && matches!(x.safe, Safe::Iff(..) | Safe::Both(..) | Safe::First(_));
-        let (Some((counted, trip)), Some(first)) = (&v.trip, open.first()) else { continue };
-        let single = v.shape.exits.len() == 1 && *counted == v.shape.latch;
+        let trip = v.trip.as_ref().map(|t| &t.1);
+        let liftable = |x: &Item| x.must && (matches!(x.safe, Safe::Iff(..) | Safe::Both(..)) || matches!(x.safe, Safe::First(_)) && trip.is_some());
+        let Some(first) = open.first() else { continue };
+        let single = v.shape.exits.len() == 1 && v.shape.exits[0].0 == v.shape.latch;
         if v.barrier || !single || open.iter().any(|x| x.code != first.code) || !open.iter().any(|x| liftable(x)) {
             continue;
         }
@@ -144,14 +145,14 @@ fn soonest_first<'v>(items: impl Iterator<Item = &'v Item>) -> Vec<&'v Item> {
     sorted
 }
 
-fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span) -> Vec<Value> {
+fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: Option<&Trip>, span: Span) -> Vec<Value> {
     let mut e = Emit::new(f, span);
     let mut list: Vec<(Cc, Poly, Poly)> = vec![];
     let mut out = vec![];
-    match safe {
-        Safe::Iff(cc, a, b, _) => list.push((*cc, *a, *b)),
-        Safe::Both(c, _) => list.extend(c),
-        Safe::First(t) if trip.den == 1 && t.den == 1 && trip.clamp.is_none() => {
+    match (safe, trip) {
+        (Safe::Iff(cc, a, b, _), _) => list.push((*cc, *a, *b)),
+        (Safe::Both(c, _), _) => list.extend(c),
+        (Safe::First(t), Some(trip)) if trip.den == 1 && t.den == 1 && trip.clamp.is_none() => {
             let room = match t.clamp {
                 Some(c) => {
                     list.push(c);
@@ -161,7 +162,7 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span
             };
             list.push((Cc::Ult, trip.num.plus(-1), room));
         }
-        Safe::First(t) => {
+        (Safe::First(t), Some(trip)) => {
             let last = emit_trip(&mut e, trip);
             let last = e.bini(BinOp::Add, last, -1);
             let room = emit_trip(&mut e, t);

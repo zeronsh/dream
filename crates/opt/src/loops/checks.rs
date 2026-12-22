@@ -205,6 +205,9 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
             return r;
         }
         match d.as_const() {
+            Some(d) if d < 0 && matches!(cc, Cc::Ult | Cc::Ule) && s.is_checked_step(if inv { y } else { x }, false).0 => {
+                return if s.prove(l, cc, &a, &n) { Safe::Always } else { Safe::Iff(cc, a, n, t) };
+            }
             Some(d) => (cc, a, d, n),
             None => return otherwise,
         }

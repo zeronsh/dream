@@ -573,6 +573,18 @@ impl<'a> Scev<'a> {
         }
         None
     }
+    fn stays_above(&self, s: &LoopShape, next: Value) -> Option<Option<Value>> {
+        let Term::Br { cond, then, els, .. } = self.f.blocks[s.latch].term else { return None };
+        let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return None };
+        let cc = if then.block == s.header { cc } else { cc.negate() };
+        let below = match cc {
+            Cc::Ult if y == next => x,
+            Cc::Ugt if x == next => y,
+            _ => return None,
+        };
+        let turned = edge_args(self.f, s.latch, s.header).iter().position(|v| *v == below);
+        (then.block != els.block).then(|| turned.map(|k| edge_args(self.f, s.pre, s.header)[k]))
+    }
     fn step(&mut self, p: Value, l: LoopId) -> Option<i64> {
         let Def::Param(b, k) = self.f.values[p].def else { return None };
         let next = edge_args(self.f, self.n.shape[l].as_ref()?.latch, b)[k as usize];
@@ -614,6 +626,15 @@ impl<'a> Scev<'a> {
             Some(Inst::Ck(op, a, c)) if a == p && signed == matches!(op, CkOp::SAdd | CkOp::SSub) && self.f.as_iconst(c).is_some_and(|c| if signed { c as i128 != full(ty, true).0 } else { c >= 0 }) => return Some(true),
             Some(Inst::Ck(CkOp::SAdd, a, c)) if a == p && !signed && self.f.as_iconst(c).is_some_and(|c| c >= 0) => return Some(self.range(start, true).0 >= 0),
             _ => {}
+        }
+        if d == -1
+            && !signed
+            && let Some(below) = self.stays_above(&s, next)
+        {
+            let (first, below) = (self.ext(start, false), below.map_or(Poly::konst(0), |v| self.ext(v, false)));
+            if self.range(start, false).0 > 0 || self.prove(l, Cc::Ne, &first, &Poly::konst(0)) || self.prove(l, Cc::Ult, &below, &first) {
+                return Some(true);
+            }
         }
         let (cc, on_next, n) = self.latch_bound(l, p)?;
         let all = full(ty, signed);
@@ -1090,7 +1111,7 @@ impl<'a> Scev<'a> {
         let (nowrap, prior) = self.is_checked_step(recurring, signed);
         self.trip_from(l, cc, t0, d, n, nowrap, prior)
     }
-    fn is_checked_step(&mut self, v: Value, signed: bool) -> (bool, bool) {
+    pub fn is_checked_step(&mut self, v: Value, signed: bool) -> (bool, bool) {
         match self.f.values[v].def {
             Def::Param(..) => (self.f.ty(v).is_int() && self.is_exact(v, signed), false),
             Def::Inst(..) => match self.f.def_inst(v) {
