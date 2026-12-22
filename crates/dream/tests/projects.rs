@@ -83,7 +83,7 @@ fn assumptions_count_once_they_are_accepted() {
     refused("E0709");
     assert!(!ledger.exists());
     succeeds(&dir, &["build", "main.dream", "-o", "program", "--accept-assume"]);
-    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), "main.known 1\n");
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), "main.known: r < 7\n");
     std::thread::sleep(Duration::from_millis(40));
     for _ in 0..2 {
         assert_eq!(succeeds(&dir, &["run", "main.dream"]), "3\n");
@@ -91,7 +91,16 @@ fn assumptions_count_once_they_are_accepted() {
     }
     std::fs::remove_file(&ledger).unwrap();
     refused("E0709");
+    for changed in ["assume r < 6", "assume r < 7 && n > 0", "assume n < 7", "assume r < 7\n    assume r < 7"] {
+        std::fs::write(&ledger, "main.known: r < 7\n").unwrap();
+        write(source(changed));
+        refused("E0709");
+    }
     std::fs::write(&ledger, "main.known 1\n").unwrap();
+    write(source("assume r < 7"));
+    refused("E0709");
+    succeeds(&dir, &["build", "main.dream", "-o", "program", "--accept-assume"]);
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), "main.known: r < 7\n");
     write(source("if r >= 7 { return 0 }"));
     succeeds(&dir, &["build", "main.dream", "-o", "program", "--check-proofs"]);
     assert!(!ledger.exists());

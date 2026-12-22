@@ -279,11 +279,18 @@ impl Cx<'_> {
     }
 
     fn projection(&self, env: TyEnv, of: Ty, name: ast::Ident, diags: &mut Vec<Diag>) -> Ty {
-        for b in &env.generics.bounds {
-            if b.ty == of
-                && let Some(t) = self.trait_with_assoc(of, b.trait_, name.sym, 0)
-            {
-                return Ty::new(TyKind::Assoc { of, trait_: t.def, args: t.args, name: name.sym });
+        let mut givers = vec![];
+        for b in env.generics.bounds.iter().filter(|b| b.ty == of) {
+            self.traits_with_assoc(of, b.trait_, name.sym, 0, &mut givers);
+        }
+        match givers[..] {
+            [] => {}
+            [t] => return Ty::new(TyKind::Assoc { of, trait_: t.def, args: t.args, name: name.sym }),
+            _ => {
+                let all: Vec<String> = givers.iter().map(|t| format!("`{}`", crate::print::trait_ref(&self.p, *t))).collect();
+                let d = Diag::error("E0241", name.span, format!("`{}` is ambiguous: `{}` has one from each of {}", name.sym, self.show(of), all.join(" and ")));
+                diags.push(d.note("keep one of these bounds, or let each trait give its type under a name of its own"));
+                return Ty::ERROR;
             }
         }
         if env.self_ty == Some(of)
@@ -306,25 +313,29 @@ impl Cx<'_> {
         diags.push(Diag::error("E0215", name.span, format!("`{}` has no associated type `{}`", self.show(of), name.sym)).note("add a trait bound which declares it"));
         Ty::ERROR
     }
-    fn trait_with_assoc(&self, of: Ty, t: TraitRef, name: Symbol, depth: u32) -> Option<TraitRef> {
-        let ItemKind::Trait { items, supers, .. } = self.item(t.def).kind else { return None };
+    fn traits_with_assoc(&self, of: Ty, t: TraitRef, name: Symbol, depth: u32, out: &mut Vec<TraitRef>) {
+        let ItemKind::Trait { items, supers, .. } = self.item(t.def).kind else { return };
         let a = self.ast(t.def);
         if a.item_lists[items].iter().any(|i| matches!(a.items[*i].kind, ItemKind::TypeAlias { .. }) && a.items[*i].name.sym == name) {
-            return Some(t);
+            if !out.contains(&t) {
+                out.push(t);
+            }
+            return;
         }
         if depth > 16 || supers.is_empty() {
-            return None;
+            return;
         }
         let me = Ty::param(0, sym::SELF_TYPE);
         let mut generics = self.plain_generics(t.def);
         generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type });
         let env = TyEnv { scope: self.src[t.def].scope, generics: &generics, self_ty: Some(me), assoc: &[] };
         let args: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
-        a.ty_lists[supers].iter().find_map(|s| {
-            let s = self.lower_bound(a, env, me, *s, &mut Sink { diags: &mut vec![], infer: None })?;
-            let s = TraitRef { def: s.def, args: intern_tys(&s.args.iter().map(|x| x.subst(&args)).collect::<Vec<_>>()) };
-            self.trait_with_assoc(of, s, name, depth + 1)
-        })
+        for s in &a.ty_lists[supers] {
+            if let Some(s) = self.lower_bound(a, env, me, *s, &mut Sink { diags: &mut vec![], infer: None }) {
+                let s = TraitRef { def: s.def, args: intern_tys(&s.args.iter().map(|x| x.subst(&args)).collect::<Vec<_>>()) };
+                self.traits_with_assoc(of, s, name, depth + 1, out);
+            }
+        }
     }
 
     pub fn declared_generics(&self, d: DefId) -> &[ast::GenericParam] {

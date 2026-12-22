@@ -602,6 +602,29 @@ impl Cx<'_> {
         own || depth < 16 && self.p.traits[&t].supers.iter().any(|s| self.can_make(s.def, depth + 1))
     }
 
+    fn derives_clone(&self, d: DefId) -> bool {
+        let a = self.ast(d);
+        let derives = a.attrs[self.item(d).attrs].iter().filter(|at| at.name.sym == sym::DERIVE).flat_map(|at| &a.expr_lists[at.args]);
+        let clone = self.p.defs[self.lang.clone].name;
+        derives.into_iter().any(|e| matches!(a.exprs[*e].kind, dream_ast::ExprKind::Path(p) if a.segs[p.segs].last().is_some_and(|s| s.name.sym == clone)))
+    }
+    fn index_own_clones(&mut self) {
+        let written = |(d, i): (&DefId, &Impl)| match (i.of, i.ty.kind()) {
+            (ImplOf::Trait(t), TyKind::Adt(a, _)) if t.def == self.lang.clone && !self.in_std(*d) => Some(a),
+            _ => None,
+        };
+        let types: Vec<DefId> = self.p.impls.iter_from(self.old.impls).filter_map(written).collect();
+        if types.is_empty() {
+            return;
+        }
+        let derive = Symbol::intern("derive_clone");
+        let of_std = !self.p.defs.iter_enumerated().any(|(d, x)| x.name == derive && !self.in_std(d));
+        let own: Vec<DefId> = types.into_iter().filter(|a| !(of_std && self.derives_clone(*a))).collect();
+        if !own.is_empty() {
+            self.p.own_clone.extend(own);
+            self.p.impl_cache.forget_copyable();
+        }
+    }
     fn index_impls(&mut self, diags: &mut Vec<Diag>) {
         let State { p, old, .. } = &mut self.known;
         let mut touched = vec![];
@@ -618,6 +641,7 @@ impl Cx<'_> {
             }
             impls.push(*d);
         }
+        self.index_own_clones();
         let mut found = vec![];
         for target in touched {
             let impls = self.p.impls_of_trait.get(&target).or_else(|| self.p.impls_of_service.get(&target)).unwrap();

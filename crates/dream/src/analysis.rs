@@ -175,5 +175,5 @@ impl Analysis {
 
 fn unrecorded(ledger: &Path, program: &Program, assumptions: &[Assumption]) -> Vec<Diag> {
     let text = std::fs::read_to_string(ledger).unwrap_or_default();
-    Ledger::parse(&text).map_or(vec![], |mut l| l.update(program, assumptions, false))
+    Ledger::parse(&text).update(program, assumptions, false)
 }

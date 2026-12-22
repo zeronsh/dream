@@ -138,6 +138,9 @@ impl ImplCache {
         self.shards.iter_mut().for_each(|s| s.get_mut().unwrap().retain(|_, answer| answer.is_some()));
         self.copyable.iter_mut().for_each(|s| s.get_mut().unwrap().retain(|_, copyable| *copyable));
     }
+    pub fn forget_copyable(&mut self) {
+        self.copyable.iter_mut().for_each(|s| s.get_mut().unwrap().clear());
+    }
     pub fn set_copyable(&self, t: Ty, v: bool) {
         self.copyable[t.0 as usize % 16].lock().unwrap().insert(t, v);
     }
@@ -327,6 +330,7 @@ pub struct Program {
     pub impls_of_trait: DefMap<Vec<DefId>>,
     pub impls_of_service: DefMap<Vec<DefId>>,
     pub impl_index: FxHashMap<(DefId, u64), Vec<DefId>>,
+    pub own_clone: FxHashSet<DefId>,
     pub impl_cache: ImplCache,
     pub consts: DefMap<Ty>,
     pub laws: DefMap<Law>,
@@ -371,6 +375,7 @@ pub struct OpaqueIter {
 pub struct Assumption {
     pub span: Span,
     pub owner: DefId,
+    pub what: Symbol,
 }
 
 pub trait Bodies: Sync {

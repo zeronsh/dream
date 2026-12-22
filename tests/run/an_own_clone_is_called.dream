@@ -1,0 +1,46 @@
+struct Ticket {
+    number: u64
+    copies: u64
+}
+impl Clone for Ticket {
+    fn clone(self) -> Ticket {
+        Ticket { number: self.number, copies: self.copies + 1 }
+    }
+}
+@derive(Clone)
+struct Pair {
+    left: Ticket
+    right: Ticket
+}
+@derive(Clone)
+struct Point {
+    x: i64
+    y: i64
+}
+fn copied<T: Clone>(x: T) -> T
+    needs Alloc
+{
+    x.clone()
+}
+fn moved(move p: Point) -> i64 { p.x + p.y }
+
+fn main()
+    needs Out, Alloc
+{
+    let t = Ticket { number: 7, copies: 0 }
+    Out.println("{t.clone().copies} {copied(t).copies}")
+    let pair = Pair { left: t.clone(), right: copied(copied(t)) }
+    let again = pair.clone()
+    Out.println("{pair.left.copies} {pair.right.copies} {again.left.copies} {again.right.copies}")
+    var all: Vec<Ticket> = Vec.new()
+    all.push(t.clone())
+    all.push(t.clone())
+    let twice = all.clone()
+    Out.println("{all[0].copies} {twice[0].copies} {twice[1].copies}")
+    let held: Option<Ticket> = Some(t.clone())
+    if held.clone() is Some(x) {
+        Out.println("{x.copies}")
+    }
+    let p = Point { x: 1, y: 2 }
+    Out.println("{moved(p)} {moved(p)}")
+}

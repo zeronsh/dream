@@ -1,3 +1,4 @@
+use crate::visit::children;
 use dream_base::{FxHashMap, List, sym};
 use dream_thir::*;
 
@@ -49,6 +50,22 @@ fn operator(op: BinOp, ov: Overflow) -> (String, u8) {
 impl Words<'_> {
     pub fn say(&self, e: ExprId) -> String {
         shorten(self.at(e, LOOSE))
+    }
+    pub fn whole(&self, e: ExprId) -> String {
+        let mut said = self.at(e, LOOSE);
+        let mut open = vec![e];
+        while let Some(e) = open.pop() {
+            let mut inside = vec![];
+            children(self.b, e, &mut |x| inside.push(x));
+            let kind = self.b.exprs[e].kind;
+            if matches!(kind, ExprKind::Block { stmts, .. } if !stmts.is_empty()) || matches!(kind, ExprKind::If { els, .. } if els.is_none()) || self.expr(e).0 == "_" {
+                let shown = format!("{kind:?}");
+                let name = shown.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_lowercase();
+                said += &format!("; {name}: {}", self.list(inside.iter().copied()));
+            }
+            open.extend(inside);
+        }
+        said
     }
     pub fn atom(&self, e: ExprId) -> String {
         self.at(e, TIGHT)

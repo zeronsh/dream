@@ -172,7 +172,7 @@ fn std_is_proven_up_to_its_ledger() {
     assert!(diags.is_empty(), "{} errors in std", diags.len());
     let (mut diags, assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, None);
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/dream.assume");
-    let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()).unwrap() };
+    let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()) };
     let before = ledger.render();
     diags.extend(ledger.update(&p, &assumptions, std::env::var_os("ACCEPT_ASSUME").is_some()));
     assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());

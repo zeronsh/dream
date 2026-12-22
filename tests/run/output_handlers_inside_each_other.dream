@@ -1,4 +1,5 @@
 use std.io.OsOut
+use std.task.Channel
 use std.time.millis
 
 fn inside(n: usize) {
@@ -7,13 +8,16 @@ fn inside(n: usize) {
     if n > 0 { inside(n - 1) }
 }
 
-fn visit(n: i64)
+fn visit(n: i64, left: Channel<i64>)
     needs Io
 {
-    provide Out = OsOut {}
-    Out.println("visit {n}")
-    Io.sleep(millis(10 - n * 3 % 10)) else {}
-    Out.println("left {n}")
+    {
+        provide Out = OsOut {}
+        Out.println("visit {n}")
+        if n == 1 { let _ = left.receive() else { None } } else { Io.sleep(millis(1)) else {} }
+        Out.println("left {n}")
+    }
+    left.send(n) else {}
 }
 
 fn deep(n: usize) -> usize {
@@ -23,12 +27,13 @@ fn deep(n: usize) -> usize {
 }
 
 fn main()
-    needs Out, Io
+    needs Out, Io, Alloc
 {
     Out.println("first")
     Out.flush()
     inside(3)
-    let _ = Io.both(|| visit(1), || visit(2))
+    let left: Channel<i64> = Channel.new(2)
+    let _ = Io.both(|| visit(1, left), || visit(2, left))
     Out.println("last")
     let v = [1, 2, 3]
     provide Out = OsOut {}

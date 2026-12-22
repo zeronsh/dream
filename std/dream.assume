@@ -1,7 +1,8 @@
-std.sort.[T].partition 1
-std.sort.[T].select 1
-std.sort.[T].sort 2
-std.sort.[T].sort_by 1
-std.sort.[T].sort_by_key 1
-std.sort.[T].sort_unstable 1
-std.sort.[T].sort_unstable_by 1
+std.sort.[T].partition: std.spec.permutation<T>(old(self), self)
+std.sort.[T].select: std.spec.permutation<T>(old(self), self)
+std.sort.[T].sort: std.spec.permutation<T>(old(self), self)
+std.sort.[T].sort: std.spec.sorted<T>(self)
+std.sort.[T].sort_by: std.spec.permutation<T>(old(self), self)
+std.sort.[T].sort_by_key: std.spec.permutation<T>(old(self), self)
+std.sort.[T].sort_unstable: std.spec.permutation<T>(old(self), self)
+std.sort.[T].sort_unstable_by: std.spec.permutation<T>(old(self), self)

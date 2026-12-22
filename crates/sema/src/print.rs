@@ -50,7 +50,7 @@ fn generics(p: &Program, g: &Generics) -> String {
         .collect();
     format!("<{}>", ps.join(", "))
 }
-fn trait_ref(p: &Program, t: TraitRef) -> String {
+pub fn trait_ref(p: &Program, t: TraitRef) -> String {
     format!("{}{}", p.defs[t.def].name, args(p, t.args))
 }
 fn args(p: &Program, ts: Tys) -> String {

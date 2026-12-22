@@ -274,8 +274,7 @@ pub fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dr
         return Ok(vec![]);
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    let recorded = Ledger::parse(&text).map_err(|line| format!("{}:{line}: expected the path of a function and a count", path.display()))?;
-    let mut ledger = Ledger { of_std, ..recorded };
+    let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
     let diags = ledger.update(program, assumptions, o.accept_assume);
     let new = ledger.render();
     if diags.is_empty() && new != text {

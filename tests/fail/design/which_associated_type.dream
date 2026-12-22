@@ -1,0 +1,9 @@
+trait Next<By> {
+    type Out
+    fn next(self, by: By) -> Self.Out
+}
+trait Both: Next<i64> + Next<bool> {}
+fn after<T: Next<i64> + Next<bool>>(x: T) -> T.Out { x.next(1) }
+fn beyond<T: Both>(x: T) -> T.Out { x.next(1) }
+fn once<T: Next<i64> + Next<i64>>(x: T) -> T.Out { x.next(1) }
+fn main() {}

@@ -1341,7 +1341,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             StmtKind::Assume(c) => {
                 self.fr.math = true;
                 let v = self.o.eval(&mut self.fr, c);
-                self.assumptions.push(Assumption { span: s.span, owner: self.fr.def });
+                self.assumptions.push(Assumption { span: s.span, owner: self.fr.def, what: Symbol::intern(&crate::words::Words { p: self.o.sh.p, b, names: &Default::default() }.whole(c)) });
                 self.assume(v);
             }
             StmtKind::Expect(c) => {

@@ -1,0 +1,16 @@
+struct Ticket {
+    number: u64
+}
+impl Clone for Ticket {
+    fn clone(self) -> Ticket { Ticket { number: self.number + 1 } }
+}
+fn twice<T: Copy>(x: T) -> (T, T) { (x, x) }
+fn taken(move t: Ticket) -> u64 { t.number }
+
+fn main()
+    needs Out
+{
+    let t = Ticket { number: 7 }
+    let both = twice(t)
+    Out.println("{both.0.number} {taken(t)}")
+}
