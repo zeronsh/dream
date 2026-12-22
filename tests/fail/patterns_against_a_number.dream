@@ -1,0 +1,16 @@
+struct P { x: f64 }
+enum E { A(f64), B }
+fn f(x: f64) -> f64 { x }
+fn main() needs Out {
+    let (a, b) = 0
+    let (c, d) = 1.5
+    let P { x } = 0
+    match 0 {
+        (g, h) => Out.println("{f(g) + f(h)}")
+        A(i) => Out.println("{f(i)}")
+        E.B => {}
+        Some(j) => Out.println("{f(j)}")
+        P { x: k } => Out.println("{f(k)}")
+    }
+    Out.println("{f(a) + f(b) + f(c) + f(d) + f(x)}")
+}

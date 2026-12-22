@@ -96,14 +96,16 @@ impl<'a> Fcx<'a> {
                 };
                 let ts: Vec<Ty> = match inner.kind() {
                     TyKind::Tuple(ts) if ts.len() == ps.len() => ts.iter().map(|t| self.part(*t, viewed)).collect(),
-                    TyKind::Infer(_) => {
+                    TyKind::Infer(_) if self.s.infer.kind(inner) == Some(Kind::Any) => {
                         let ts: Vec<Ty> = ps.iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
                         self.s.infer.unify(t, Ty::tuple(&ts));
                         ts
                     }
                     TyKind::Error => vec![Ty::ERROR; ps.len()],
                     _ => {
-                        self.diags.push(Diag::error("E0200", span, format!("this pattern has {} elements, but the value is a `{}`", ps.len(), self.show(t))));
+                        let shown = self.show(t);
+                        let shown = if matches!(inner.kind(), TyKind::Infer(_)) { shown } else { format!("a `{shown}`") };
+                        self.diags.push(Diag::error("E0200", span, format!("this pattern has {} elements, but the value is {shown}", ps.len())));
                         for p in ps {
                             self.pattern(p, Ty::ERROR, by);
                         }
@@ -259,7 +261,7 @@ impl<'a> Fcx<'a> {
         let direct = direct.map(|(el, rest)| (self.part(el, viewed), if viewed && !matches!(rest.kind(), TyKind::Slice(_)) { Ty::slice(el) } else { rest }));
         let Some((el, rest_ty)) = direct else {
             let Some(item) = self.iterated(t) else {
-                self.diags.push(Diag::error("E0200", span, format!("a sequence pattern cannot match `{}`", self.show(t))));
+                self.diags.push(Diag::error("E0200", span, format!("a sequence pattern cannot match {}", self.quoted(t))));
                 bs.iter().chain(afs).for_each(|p| {
                     self.pattern(*p, Ty::ERROR, by);
                 });
@@ -340,7 +342,10 @@ impl<'a> Fcx<'a> {
                 self.diags.push(Diag::error("E0201", path.span, "the type of the matched value must be known here"));
                 return None;
             };
-            self.s.infer.unify(t, k);
+            if !self.s.infer.unify(t, k) {
+                self.mismatch(path.span, t, k);
+                return None;
+            }
             return self.pattern_target(path, k);
         }
         if let Some((d, _)) = t.as_adt()
