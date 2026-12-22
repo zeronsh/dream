@@ -168,6 +168,51 @@ pub enum Mode {
     CreateNew
 }
 
+pub enum Standard {
+    Input
+    Output
+    Errors
+}
+
+@sealed
+pub linear struct Files {
+    fds: Vec<i32> = []
+}
+
+impl Files {
+    pub fn keep(mut self, move file: File) -> usize
+        needs Alloc
+    {
+        let File { fd } = move file
+        for i in 0..self.fds.len {
+            if self.fds[i] < 0 {
+                self.fds[i] = fd
+                return i
+            }
+        }
+        self.fds.push(fd)
+        self.fds.len - 1
+    }
+    pub fn at(self, place: usize) -> view File {
+        if self.fds[place] < 0 { panic("no file is kept at {place}") }
+        slice_ptr(self.fds).add(place).cast<File>().peek()
+    }
+    pub fn take(mut self, place: usize) -> Option<File> {
+        if place >= self.fds.len || self.fds[place] < 0 { return None }
+        let fd = self.fds[place]
+        self.fds[place] = -1
+        Some(File { fd })
+    }
+    pub fn close(move self)
+        needs Fs
+    {
+        let Files { fds } = move self
+        for fd in fds {
+            if fd >= 0 { Fs.close(File { fd }) }
+        }
+    }
+}
+
 @derive(Eq, Debug)
 pub enum FileKind {
     Regular
@@ -192,6 +237,11 @@ pub struct DirEntry {
 pub service Fs {
     fn open(path: str, mode: Mode = Read) -> File
         fails IoError
+    fn standard(which: Standard) -> File
+        fails IoError
+    {
+        match which { Input | Output | Errors => fail NotFound }
+    }
     fn close(move file: File)
     fn read(file: File, mut into: [u8]) -> usize
         fails IoError
@@ -542,6 +592,11 @@ impl Fs for OsFs {
                 || sys.open(buffer.address(), flags, flags, macos | 0x100_0000, 0o666)
             )? as i32
         }
+    }
+    fn standard(self, which: Standard) -> File
+        fails IoError
+    {
+        File { fd: match which { Input => 0, Output => 1, Errors => 2 } }
     }
     fn close(self, move file: File) {
         let File { fd } = move file
@@ -942,6 +997,28 @@ pub struct Finished {
     err: String
 }
 
+pub enum Stream {
+    Shared
+    Piped
+}
+
+@sealed
+pub struct ChildId {
+    id: usize
+}
+
+pub linear struct Child {
+    id: ChildId
+    input: Option<File>
+    out: Option<File>
+}
+
+@derive(Eq, Debug)
+pub enum Ending {
+    Code(i32)
+    Signal(i32)
+}
+
 @lang("Proc")
 pub service Proc {
     fn id() -> u32
@@ -953,6 +1030,11 @@ pub service Proc {
         fails IoError
     fn run(command: [str], input: str = "") -> Finished
         needs Alloc
+        fails IoError
+    fn start(command: [str], input: Stream = Shared, out: Stream = Shared) -> Child
+        needs Alloc
+        fails IoError
+    fn wait(child: ChildId) -> Ending
         fails IoError
 }
 
@@ -970,6 +1052,19 @@ fn open_pipe() -> Pipe
     let at = addr_of_mut(mut ends).cast<i32>()
     retrying(|| sys.open_pipe(at))?
     Pipe { from: at.load() as usize, to: at.add(1).load() as usize }
+}
+
+fn pipe_for(stream: Stream, shared: Pipe) -> Pipe
+    fails IoError
+{
+    match stream { Shared => shared, Piped => open_pipe()? }
+}
+
+fn close_pipe(stream: Stream, pipe: Pipe) {
+    if stream is Piped {
+        sys.close(pipe.from)
+        sys.close(pipe.to)
+    }
 }
 
 const SIGPIPE_BIT: u64 = 1 << 12
@@ -1156,6 +1251,41 @@ impl Proc for OsProc {
             out: String.from_utf8(move out) else { fail NotText }
             err: String.from_utf8(move err) else { fail NotText }
         }
+    }
+    fn start(self, command: [str], input: Stream, out: Stream) -> Child
+        needs Alloc
+        fails IoError
+    {
+        if command.len == 0 { fail NotFound }
+        let search = OsEnv {}.get("PATH").or("/usr/local/bin:/usr/bin:/bin")
+        let stdin = pipe_for(input, Pipe { from: 0, to: 0 })?
+        let stdout = pipe_for(out, Pipe { from: 1, to: 1 }) catch {
+            e => {
+                close_pipe(input, stdin)
+                fail e
+            }
+        }
+        let child = start_child(command, search, stdin, stdout, Pipe { from: 2, to: 2 })
+        if child <= 0 {
+            close_pipe(input, stdin)
+            close_pipe(out, stdout)
+            fail if child == NEVER_STARTED { NotFound } else { IoError.from_errno(-child as i32) }
+        }
+        if input is Piped { sys.close(stdin.from) }
+        if out is Piped { sys.close(stdout.to) }
+        Child {
+            id: ChildId { id: child as usize },
+            input: if input is Piped { Some(File { fd: stdin.to as i32 }) } else { None },
+            out: if out is Piped { Some(File { fd: stdout.from as i32 }) } else { None }
+        }
+    }
+    fn wait(self, child: ChildId) -> Ending
+        fails IoError
+    {
+        var status = [0i32]
+        let into = addr_of_mut(mut status).address()
+        retrying(|| sys.wait_for_child(child.id, into))?
+        if status[0] & 127 == 0 { Code(status[0] >> 8 & 255) } else { Signal(status[0] & 127) }
     }
 }
 
