@@ -132,6 +132,11 @@ impl Live {
         l
     }
 
+    pub fn refresh(&mut self, f: &MFunc, fl: &Flow) {
+        self.list.iter_mut().for_each(|l| l.dist = NEVER);
+        self.distances(f, fl);
+    }
+
     fn distances(&mut self, f: &MFunc, fl: &Flow) {
         let nb = f.blocks.len();
         let mut scratch = vec![NEVER; f.vregs.len()];

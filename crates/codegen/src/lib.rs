@@ -15,6 +15,7 @@ mod magic;
 mod mir;
 mod resolve;
 mod rodata;
+mod sched;
 mod spill;
 
 use dream_ir::{FuncId, Function, Module};
@@ -41,8 +42,11 @@ pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
     let expanded = expand::expand(f);
     let mut mf = isel::select(m, expanded.as_ref().unwrap_or(f), cx);
     let fl = flow::Flow::compute(&mut mf);
-    let live = live::Live::compute(&mf, &fl);
-    let pressure = spill::pressure(&mf, &live);
+    let mut live = live::Live::compute(&mf, &fl);
+    let mut pressure = spill::pressure(&mf, &live);
+    if sched::schedule(&mut mf, &fl, &mut live, &pressure) {
+        pressure = spill::pressure(&mf, &live);
+    }
     let wanted = spill::callee_saved_wanted(&mf, &pressure);
     let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
     ASM.with_borrow_mut(|asm| emit::emit(&mf, &fl, &allocation, asm))

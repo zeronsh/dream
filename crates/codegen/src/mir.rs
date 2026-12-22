@@ -241,6 +241,16 @@ impl MInst {
     pub fn reads_eflags(&self) -> bool {
         matches!(self.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || self.op == Op::Alu && matches!(self.sub, 2 | 3) || self.op == Op::Ret && self.sub == 3
     }
+    pub fn writes_eflags(&self) -> bool {
+        use Op::*;
+        match self.op {
+            Alu | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
+            Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack => true,
+            Bmi3 => self.vop == dream_x64::asm::vop::ANDN,
+            BmiShift => matches!(self.vop, dream_x64::asm::vop::BZHI | dream_x64::asm::vop::BEXTR),
+            _ => false,
+        }
+    }
     pub fn is_term(&self) -> bool {
         matches!(self.op, Op::Jmp | Op::Jcc | Op::Table | Op::Ret | Op::Trap | Op::Unreachable | Op::TailCall | Op::TailCallInd)
     }

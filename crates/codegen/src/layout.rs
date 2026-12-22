@@ -26,7 +26,7 @@ pub struct Layout {
 }
 
 const NONE: u32 = u32::MAX;
-const ALIGN_FREQUENCY: f32 = 8.0;
+const ALIGN_FREQUENCY: f32 = 2.0;
 const BACK_EDGE_BONUS: f32 = 1.5;
 
 pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation) -> Layout {

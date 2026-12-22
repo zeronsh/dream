@@ -683,7 +683,7 @@ impl Isel<'_> {
             && self.carries(k)
         {
             let base = self.reg(b);
-            return self.add_carry(size, d, base, k, x < y);
+            return self.add_carry(size, d, base, k, x.wrapping_sub(y) == -1);
         }
         let (t, e) = (self.reg(a), self.reg(b));
         let siblings = self.sibling_selects(k, &[a, b]);
@@ -1036,6 +1036,16 @@ impl Isel<'_> {
             }
         }
         if let Some(k) = self.imm32(b) {
+            if let Some(Inst::Bin(BinOp::Mul, x, m)) = self.def(a)
+                && self.single(a)
+                && !self.needed(a)
+                && self.ty(a).bytes() >= 4
+                && let Some(m @ (3 | 5 | 9)) = self.iconst(m)
+            {
+                let x = self.reg(x);
+                self.lea(size, d, Am { base: Some(x), index: Some(x), scale: m as u8 - 1, disp: k, ..Am::NONE });
+                return;
+            }
             if let Some((x, s)) = self.shift_operand(a) {
                 let x = self.reg(x);
                 self.lea(size, d, Am { index: Some(x), scale: s, disp: k, ..Am::NONE });
