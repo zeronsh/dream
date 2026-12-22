@@ -233,6 +233,26 @@ pub struct DirEntry {
     kind: FileKind
 }
 
+fn zeroed_from_file(file: File, mut spare: [u8], most: usize) -> usize
+    needs Fs
+    fails IoError
+    ensures result <= spare.len
+{
+    let part = min(most, spare.len)
+    spare[..part].fill(0)
+    Fs.read(file, mut spare[..part])?
+}
+
+fn zeroed_from_input(mut spare: [u8], most: usize) -> usize
+    needs In
+    fails IoError
+    ensures result <= spare.len
+{
+    let part = min(most, spare.len)
+    spare[..part].fill(0)
+    In.read(mut spare[..part])?
+}
+
 @lang("Fs")
 pub service Fs {
     fn open(path: str, mode: Mode = Read) -> File
@@ -305,6 +325,19 @@ pub service Fs {
         Fs.info(path)?
         path.to_string()
     }
+    fn read_more(file: File, mut into: Vec<u8>, room: usize = 65536) -> usize
+        needs Alloc
+        fails IoError
+    {
+        into.reserve(max(room, 1))
+        let n = if Fs.only_fills() {
+            Fs.read(file, mut into.spare_slice())?
+        } else {
+            zeroed_from_file(file, mut into.spare_slice(), max(room, 65536))?
+        }
+        into.set_len(into.len + n)
+        n
+    }
     fn read_bytes(file: File) -> Vec<u8>
         needs Alloc
         fails IoError
@@ -312,17 +345,8 @@ pub service Fs {
         var bytes: Vec<u8> = []
         let expected = Fs.size(file) else { 0 }
         bytes.reserve(max(expected as usize + 1, 512))
-        let zeroed = !Fs.only_fills()
-        if zeroed { bytes.spare_slice().fill(0) }
-        loop {
-            if bytes.len == bytes.capacity() {
-                bytes.reserve(bytes.len)
-                if zeroed { bytes.spare_slice().fill(0) }
-            }
-            let n = Fs.read(file, mut bytes.spare_slice())?
-            if n == 0 { return bytes }
-            bytes.set_len(bytes.len + n)
-        }
+        while Fs.read_more(file, mut bytes, 1)? > 0 {}
+        bytes
     }
     fn read_all(file: File) -> String
         needs Alloc
@@ -819,23 +843,26 @@ pub service In {
 
     @internal
     fn only_fills() -> bool { false }
+    fn read_more(mut into: Vec<u8>, room: usize = 65536) -> usize
+        needs Alloc
+        fails IoError
+    {
+        into.reserve(max(room, 1))
+        let n = if In.only_fills() {
+            In.read(mut into.spare_slice())?
+        } else {
+            zeroed_from_input(mut into.spare_slice(), max(room, 65536))?
+        }
+        into.set_len(into.len + n)
+        n
+    }
     fn read_all() -> String
         needs Alloc
         fails IoError
     {
         var bytes: Vec<u8> = []
         bytes.reserve(65536)
-        let zeroed = !In.only_fills()
-        if zeroed { bytes.spare_slice().fill(0) }
-        loop {
-            if bytes.len == bytes.capacity() {
-                bytes.reserve(bytes.len)
-                if zeroed { bytes.spare_slice().fill(0) }
-            }
-            let n = In.read(mut bytes.spare_slice())?
-            if n == 0 { break }
-            bytes.set_len(bytes.len + n)
-        }
+        while In.read_more(mut bytes, 1)? > 0 {}
         String.from_utf8(move bytes) else { fail NotText }
     }
     fn read_line(mut line: String) -> bool

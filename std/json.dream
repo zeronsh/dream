@@ -3,6 +3,7 @@ use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.str_from_bytes
 use std.map.Map
+use std.os.{File, IoError}
 use std.simd.scan
 use std.str.{fit_int, parse_int}
 
@@ -71,6 +72,184 @@ pub fn parse<T: Json>(text: str) -> T
     from.skip_space()
     if from.at < from.text.len { fail TrailingData { at: from.at } }
     value
+}
+
+pub fn parse_bytes<T: Json>(bytes: [u8]) -> T
+    needs Alloc
+    fails JsonError
+{
+    let text = str.from_utf8(bytes) else { fail BadText { at: str.from_utf8_prefix(bytes).len } }
+    parse<T>(text)?
+}
+
+pub struct Documents {
+    held: Vec<u8> = []
+    from: usize = 0
+    at: usize = 0
+    passed: u64 = 0
+    depth: usize = 0
+    state: Place = Between
+    ended: bool = false
+}
+
+@derive(Eq)
+enum Place {
+    Between
+    Plain
+    Nested
+    Text
+    Escape
+}
+
+impl Documents {
+    pub fn new() -> Documents { Documents {} }
+    pub fn over(move held: Vec<u8>) -> Documents { Documents { held: move held, ended: true } }
+    pub fn next<T: Json + Owned>(mut self, file: File) -> Option<T>
+        needs Fs, Alloc
+        fails IoError, JsonError
+    {
+        let bytes = self.next_bytes(file)? else { return None }
+        Some(parse_bytes<T>(bytes)?)
+    }
+    pub fn next_bytes(mut self, file: File) -> Option<[u8]>
+        needs Fs, Alloc
+        fails IoError
+    {
+        if self.state == Between { self.from = self.at }
+        while !self.find_end() && !self.ended {
+            self.drop_read()
+            self.ended = Fs.read_more(file, mut self.held)? == 0
+        }
+        self.found()
+    }
+    pub fn push(mut self, bytes: [u8])
+        needs Alloc
+    {
+        self.drop_read()
+        self.held.extend(bytes)
+    }
+    pub fn finish(mut self) { self.ended = true }
+    pub fn next_pushed(mut self) -> Option<[u8]> {
+        if self.state == Between { self.from = self.at }
+        if self.find_end() || self.ended { self.found() } else { None }
+    }
+    fn found(mut self) -> Option<[u8]> {
+        if self.from == self.at { return None }
+        self.state = Between
+        self.depth = 0
+        Some(self.held[self.from..self.at])
+    }
+    pub fn start(self) -> u64 { self.passed + self.from as u64 }
+    fn drop_read(mut self) {
+        if self.from < self.held.len / 2 || self.from == 0 { return }
+        self.held.drain_front(self.from)
+        self.passed += self.from as u64
+        self.at -= self.from
+        self.from = 0
+    }
+    fn find_end(mut self) -> bool {
+        let b = self.held.as_slice()
+        var i = self.at
+        while i < b.len {
+            match self.state {
+                Between => {
+                    if is_blank(b[i]) {
+                        i += 1
+                        self.from = i
+                        continue
+                    }
+                    self.from = i
+                    match b[i] {
+                        b'"' => self.state = Text
+                        b'[' | b'\{' => {
+                            self.state = Nested
+                            self.depth = 1
+                        }
+                        b']' | b'\}' => {
+                            self.at = i + 1
+                            return true
+                        }
+                        _ => self.state = Plain
+                    }
+                    i += 1
+                }
+                Plain => {
+                    while i < b.len && !ends_plain(b[i]) { i += 1 }
+                    if i == b.len { break }
+                    self.at = i
+                    return true
+                }
+                Nested => {
+                    i = next_mark(b, i)
+                    if i == b.len { break }
+                    match b[i] {
+                        b'"' => self.state = Text
+                        b'[' | b'\{' => self.depth += 1
+                        _ => self.depth -= 1
+                    }
+                    i += 1
+                    if self.depth == 0 {
+                        self.at = i
+                        return true
+                    }
+                }
+                Text => {
+                    i = text_end(b, i)
+                    if i == b.len { break }
+                    i += 1
+                    if b[i - 1] == b'\\' {
+                        self.state = Escape
+                    } else if self.depth > 0 {
+                        self.state = Nested
+                    } else {
+                        self.at = i
+                        return true
+                    }
+                }
+                Escape => {
+                    self.state = Text
+                    i += 1
+                }
+            }
+        }
+        self.at = i
+        false
+    }
+}
+
+fn is_blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\t' || b == b'\r' }
+
+fn ends_plain(b: u8) -> bool {
+    is_blank(b) || b == b'"' || b == b'[' || b == b']' || b == b'\{' || b == b'\}'
+}
+
+fn next_mark(b: [u8], from: usize) -> usize
+    requires from <= b.len
+    ensures from <= result && result <= b.len
+{
+    let (mark, open, close, fold): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (
+        Simd.splat(b'"'),
+        Simd.splat(b'\{'),
+        Simd.splat(b'\}'),
+        Simd.splat(32)
+    )
+    scan(
+        b,
+        from,
+        |v| {
+            let folded = v | fold
+            v.lanes_eq(mark) | folded.lanes_eq(open) | folded.lanes_eq(close)
+        },
+        |x| x == b'"' || x | 32 == b'\{' || x | 32 == b'\}'
+    )
+}
+
+fn text_end(b: [u8], from: usize) -> usize
+    requires from <= b.len
+    ensures from <= result && result <= b.len
+{
+    let (mark, escape): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b'"'), Simd.splat(b'\\'))
+    scan(b, from, |v| v.lanes_eq(mark) | v.lanes_eq(escape), |x| x == b'"' || x == b'\\')
 }
 
 pub struct Writer {
@@ -447,7 +626,14 @@ impl Reader {
         let first = self.at + negative as usize
         let (whole, end) = digits(b, first, 0)
         if end == first || (end > first + 1 && b[first] == b'0') { fail BadNumber { at: self.at } }
-        var n = Number { digits: whole, exponent: 0, negative, whole: true, exact: end - first <= 19, end }
+        var n = Number {
+            digits: whole,
+            exponent: 0,
+            negative,
+            whole: true,
+            exact: end - first <= 19,
+            end
+        }
         if n.end < b.len && b[n.end] == b'.' {
             let point = n.end + 1
             let (all, end) = more_digits(b, point, whole)
@@ -551,7 +737,11 @@ impl Reader {
             _ => {
                 self.start_of_number()?
                 let n = self.number()?
-                if n.exact && n.exponent <= 0 && n.exponent >= -20 { self.at = n.end } else { self.finish_float(n)? }
+                if n.exact && n.exponent <= 0 && n.exponent >= -20 {
+                    self.at = n.end
+                } else {
+                    self.finish_float(n)?
+                }
             }
         }
     }
@@ -1155,8 +1345,10 @@ test "floats stay floats" {
 
 test "numbers of every length" {
     for (text, bits) in [
-        ("0.12345678", 0x3fbf_9add_1091_c895u64), ("0.123456789012345678", 0x3fbf_9add_3746_f65f),
-        ("12345678901234567890.5", 0x43e5_6a95_319d_63e1), ("-1234567.12345678901e-3", 0xc093_4a44_bc02_eed0),
+        ("0.12345678", 0x3fbf_9add_1091_c895u64),
+        ("0.123456789012345678", 0x3fbf_9add_3746_f65f),
+        ("12345678901234567890.5", 0x43e5_6a95_319d_63e1),
+        ("-1234567.12345678901e-3", 0xc093_4a44_bc02_eed0),
         ("0.00000000000000000000000012345678901", 0x3ac3_1aa0_94de_e6da)
     ] {
         expect Value.parse(text)?.as_f64()?.to_bits() == bits
@@ -1178,7 +1370,8 @@ test "blanks and skipped values" {
         expect v.at(0)?.as_i64() == Some(1) && v.at(1)?.as_str() == Some("a b")
         expect try Value.parse("[1,{blank}\u{b}2]") is Err(Unexpected { .. })
     }
-    let c = parse<Config>("\{\"x\":\"\\\"\\n]\",\"y\":[\"a\",-1.5e3,\{\"z\":null\}],\"name\":\"n\"\}")?
+    let c =
+        parse<Config>("\{\"x\":\"\\\"\\n]\",\"y\":[\"a\",-1.5e3,\{\"z\":null\}],\"name\":\"n\"\}")?
     expect c.name == "n"
     for wrong in ["\"\\q\"", "\"a", "01", "[1,]", "tru"] {
         expect try parse<Config>("\{\"x\":{wrong},\"name\":\"n\"\}") is Err(_)
@@ -1224,4 +1417,60 @@ test "derived" {
     expect events.to_json() ==
         "[\"Stop\",\{\"Move\":\{\"x\":-1,\"y\":2\}\},\{\"Say\":\"hi\"\},\{\"Pair\":[7,true]\}]"
     expect try parse<Event>("\"Go\"") is Err(UnknownVariant { .. })
+}
+
+test "bytes that are no text are no document" {
+    expect parse_bytes<Vec<u8>>(b" [1, 2]\n")? == [1u8, 2]
+    expect try parse_bytes<String>(b"\"caf\xc3\xa9 \xff\"") is Err(BadText { at: 7 })
+}
+
+test "documents that follow each other" {
+    let text =
+        "1 2\n\"a b\"\"c\\\"]\"[1,[2,\{\"k\":\"]\"\}]]\{\"a\":\{\}\} true null[] -1.5e3 [1,\}\n 7 ] 8\u{e9}\t\{\"open\": [1"
+    let wanted = [
+        "1",
+        "2",
+        "\"a b\"",
+        "\"c\\\"]\"",
+        "[1,[2,\{\"k\":\"]\"\}]]",
+        "\{\"a\":\{\}\}",
+        "true",
+        "null",
+        "[]",
+        "-1.5e3",
+        "[1,\}",
+        "7",
+        "]",
+        "8\u{e9}",
+        "\{\"open\": [1"
+    ]
+    for step in 1..40usize {
+        var some = Documents.new()
+        var count = 0usize
+        for part in text.bytes().chunks(step) {
+            some.push(part)
+            while some.next_pushed() is Some(got) {
+                expect got == wanted[count].bytes()
+                expect text.bytes()[some.start() as usize..].starts_with(wanted[count].bytes())
+                count += 1
+            }
+        }
+        some.finish()
+        expect some.next_pushed() == Some(wanted[count].bytes()) && some.next_pushed() == None
+        expect count + 1 == wanted.len
+    }
+}
+
+test "documents of a file" {
+    let path = "/dev/shm/dream-json-documents"
+    var text = String.new()
+    for i in 0..40000 { text.push_str("[{i}, \"{i}\"]\n") }
+    Fs.write_text(path, "{text} 7 tru \"last\" ")?
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    var some = Documents.new()
+    for i in 0..40000 { expect some.next<(i32, String)>(file)? == Some((i, i.to_string())) }
+    expect some.next<i64>(file)? == Some(7) && try some.next<bool>(file) is Err(Unexpected { .. })
+    expect some.next<String>(file)? == Some("last".to_string()) && some.next<String>(file)? == None
+    Fs.remove(path)?
 }

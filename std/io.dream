@@ -16,17 +16,7 @@ pub service Out {
         Out.print(text)
         Out.print("\n")
     }
-    fn write(bytes: [u8]) {
-        var rest = bytes
-        loop {
-            let text = str.from_utf8_prefix(rest)
-            Out.print(text)
-            rest = rest[text.len..]
-            if rest.len == 0 { break }
-            Out.print("\u{fffd}")
-            rest = rest[min(broken_part(rest), rest.len)..]
-        }
-    }
+    fn write(bytes: [u8]) { as_text(bytes, |text| Out.print(text)) }
     fn flush() {}
 }
 
@@ -36,6 +26,19 @@ pub service Err {
     fn println(text: str) {
         Err.print(text)
         Err.print("\n")
+    }
+    fn write(bytes: [u8]) { as_text(bytes, |text| Err.print(text)) }
+}
+
+fn as_text(bytes: [u8], print: fn(str)) {
+    var rest = bytes
+    loop {
+        let text = str.from_utf8_prefix(rest)
+        print(text)
+        rest = rest[text.len..]
+        if rest.len == 0 { break }
+        print("\u{fffd}")
+        rest = rest[min(broken_part(rest), rest.len)..]
     }
 }
 
@@ -140,6 +143,7 @@ impl Err for OsErr {
     fn print(self, text: str) {
         write_all(2, text)
     }
+    fn write(self, bytes: [u8]) { self.print(str_from_bytes(bytes)) }
 }
 
 pub struct CollectOut {
@@ -192,6 +196,8 @@ test "bytes that are no text are replaced where text is collected" {
         provide Out = CollectOut { into: mut out }
         Out.write(b"a\xffb\xe2\x82")
         Out.write(b"")
+        provide Err = CollectErr { into: mut out }
+        Err.write(b"c\x80")
     }
-    expect out == "a\u{fffd}b\u{fffd}"
+    expect out == "a\u{fffd}b\u{fffd}c\u{fffd}"
 }
