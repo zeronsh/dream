@@ -1043,7 +1043,7 @@ impl<'a> Scev<'a> {
         let all = full(Type::I64, signed);
         let one = |known| Trip { num: Poly::konst(1), den: 1, clamp: None, known };
         let until = |diff: i64, d: i64| match (diff.checked_rem(d), diff.checked_div(d)) {
-            (Some(0), Some(turns @ 0..)) => Some(Trip { num: Poly::konst(turns + 1), ..one(Some(turns as u64 + 1)) }),
+            (Some(0), Some(turns)) if (0..i64::MAX).contains(&turns) => Some(Trip { num: Poly::konst(turns + 1), ..one(Some(turns as u64 + 1)) }),
             _ => None,
         };
         if let (Some(a), Some(b)) = (t0.as_const(), n.as_const()) {
