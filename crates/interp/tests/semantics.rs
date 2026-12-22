@@ -342,3 +342,17 @@ fn a_nan_that_is_read_in_part_is_told_apart() {
         assert_eq!(split(body), want, "{body}");
     }
 }
+
+#[test]
+fn a_nan_whose_bits_are_read_is_not_compared_after_a_transformation() {
+    let program = |body: &str| parse_module(&format!("func @f(v0: ptr) {{\nb0:\n v1 = fconst.f64 0x0\n v2 = fdiv v1, v1\n{body}\n v9 = uitofp.f64 v3\n store v9, v0+8\n ret\n}}")).unwrap();
+    let case = |module: dream_ir::Module| fuzz::Case { entry: module.find("f").unwrap(), module, mem: vec![0; 64] };
+    let other_sign = |_: &dream_ir::Module, _: dream_ir::FuncId, mem: &mut [u8]| {
+        mem[8..16].copy_from_slice(&(0xfff8_0000_0000_0000u64 as f64).to_le_bytes());
+        diff::Native::Returned(0)
+    };
+    let kept = program(" store v2, v0\n v3 = load.i64 v0\n v4 = iconst.i64 0\n store v4, v0");
+    let forwarded = program(" v3 = bitcast.i64 v2");
+    assert!(diff::check_native(&case(forwarded.clone()), &other_sign).is_err());
+    assert_eq!(diff::check_natives_after(&case(kept), &|m| *m = forwarded.clone(), &[&other_sign]), Ok(()));
+}

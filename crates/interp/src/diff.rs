@@ -157,6 +157,14 @@ pub fn check_natives(c: &Case, execs: &[Execute]) -> Result<(), String> {
     }
     execs.iter().try_for_each(|exec| matches_native(c, &want, *exec))
 }
+pub fn check_natives_after(c: &Case, f: &dyn Fn(&mut Module), execs: &[Execute]) -> Result<(), String> {
+    if well_defined(c).is_ok_and(|r| r.split_nan) {
+        return Ok(());
+    }
+    let mut c = c.clone();
+    guarded("the transformation", || f(&mut c.module))?;
+    check_natives(&c, execs)
+}
 fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
     let mut buf = vec![0u8; c.mem.len() + MEM_ALIGN as usize];
     let skip = buf.as_ptr().align_offset(MEM_ALIGN as usize);

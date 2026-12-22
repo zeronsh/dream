@@ -2,7 +2,7 @@
 mod common;
 
 use dream_cpu::Cpu;
-use dream_interp::diff::{Campaign, Execute, Source, check_natives};
+use dream_interp::diff::{Campaign, Execute, Source, check_natives, check_natives_after};
 use dream_interp::fuzz::{Case, Config};
 use dream_ir::parse::parse_module;
 use dream_obj::Target;
@@ -33,11 +33,7 @@ fn soak(limit: Duration, first: u64, step: u64, pressure: bool) {
         if k % 2 == 0 {
             dream_opt::optimize(&mut c.module, &options());
             functions += functions_of(&c);
-            failed.extend(campaign.run(&|c| {
-                let mut c = c.clone();
-                dream_opt::optimize(&mut c.module, &options());
-                check_natives(&c, &BACKENDS)
-            }));
+            failed.extend(campaign.run(&|c| check_natives_after(c, &|m| _ = dream_opt::optimize(m, &options()), &BACKENDS)));
         }
         for f in &failed {
             println!("{:?} {f}\n", campaign.source);
@@ -84,12 +80,9 @@ fn main() {
             if has("scalar") {
                 c.config = Some(dream_interp::fuzz::Config::default().scalar());
             }
-            let f = c.run(&|c| {
-                let mut c = c.clone();
-                if has("opt") {
-                    dream_opt::optimize(&mut c.module, &options());
-                }
-                check_natives(&c, &BACKENDS)
+            let f = c.run(&|c| match has("opt") {
+                true => check_natives_after(c, &|m| _ = dream_opt::optimize(m, &options()), &BACKENDS),
+                false => check_natives(c, &BACKENDS),
             });
             f.iter().for_each(|f| println!("{f}\n"));
             println!("{} failures", f.len());
