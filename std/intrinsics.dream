@@ -106,6 +106,12 @@ pub fn rotl<T>(x: T, count: u32) -> T
 @intrinsic("rotr")
 pub fn rotr<T>(x: T, count: u32) -> T
 
+@intrinsic("extract_bits")
+pub fn extract_bits<T>(x: T, mask: T) -> T
+
+@intrinsic("deposit_bits")
+pub fn deposit_bits<T>(x: T, mask: T) -> T
+
 @intrinsic("mul_wide")
 pub fn mul_wide<T>(a: T, b: T) -> (T, T)
 

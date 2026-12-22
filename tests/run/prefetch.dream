@@ -1,0 +1,33 @@
+use std.cpu.{likely, unlikely}
+
+struct Row {
+    key: u64
+    name: str
+}
+
+fn total(rows: [Row], order: [u32]) -> u64 {
+    var sum = 0u64
+    for i in 0..order.len {
+        order.prefetch(i + 40)
+        if i + 8 < order.len { rows.prefetch(order[i + 8] as usize) }
+        let row = rows[order[i] as usize]
+        sum +%= if unlikely(row.name.is_empty) { 1 } else { row.key }
+    }
+    sum
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var rows: Vec<Row> = []
+    var order: Vec<u32> = []
+    for i in 0..100u64 {
+        rows.push(Row { key: i * i, name: if i % 7 == 0 { "" } else { "x" } })
+        order.push((i * 37 % 100) as u32)
+    }
+    let none: [u8] = []
+    none.prefetch(0)
+    rows.prefetch(1 << 40)
+    rows.prefetch(usize.MAX)
+    if likely(order.len == 100) { Out.println("{total(rows, order)}") }
+}

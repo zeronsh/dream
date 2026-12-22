@@ -597,7 +597,7 @@ impl Gen<'_> {
             return;
         }
         let op = self.r.pick(DigestOp::ALL);
-        let all = [Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32)];
+        let all = [Type::I32, Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32)];
         let fit: Vec<Type> = all.into_iter().filter(|t| op.takes(*t)).collect();
         let ty = self.r.pick(&fit);
         let (a, b) = (self.val(ty), self.val(ty));

@@ -472,6 +472,8 @@ pub fn transfer(f: &Function, op: &Inst, ty: Type, at: impl Fn(Value) -> Fact) -
             Some(x) => Fact::constant(ty, x as u64),
             None => Fact::top(ty),
         },
+        Inst::Digest(DigestOp::ExtractBits, _, m) => Fact::unsigned(ty, 0, mask(at(m).possible().count_ones())),
+        Inst::Digest(DigestOp::DepositBits, _, m) => Fact::bits(ty, !at(m).possible() & mask(ty.scalar_bits()), 0),
         Inst::GlobalAddr(..) | Inst::FuncAddr(_) => Fact { umin: 1, ..Fact::top(ty) }.tighten(ty),
         Inst::SlotAddr(s, o) => address(1 << f.slots[s].align_log2, o),
         _ => Fact::top(ty),

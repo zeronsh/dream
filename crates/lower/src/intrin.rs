@@ -196,6 +196,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let n = self.b.resize(v[1], ty, false);
                 self.b.bin(if op == I::Rotl { B::Rotl } else { B::Rotr }, v[0], n)
             }
+            I::ExtractBits | I::DepositBits if self.cx.opts.target.arch == Arch::A64 => {
+                self.b.trap(TrapCode::Unreachable);
+                return self.dead_place(l);
+            }
+            I::ExtractBits | I::DepositBits => {
+                let wide = if ty.scalar_bits() < 32 { Type::I32 } else { ty };
+                let (x, mask) = (self.b.resize(v[0], wide, false), self.b.resize(v[1], wide, false));
+                let r = self.b.ins(Inst::Digest(if op == I::ExtractBits { DigestOp::ExtractBits } else { DigestOp::DepositBits }, x, mask));
+                self.b.resize(r, ty, false)
+            }
             I::MulWide => return self.mul_wide(t0, v[0], v[1]),
             I::AddOverflow | I::SubOverflow | I::MulOverflow => {
                 let k = match (op, signed(t0)) {

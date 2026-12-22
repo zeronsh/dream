@@ -786,6 +786,11 @@ impl Lifter<'_> {
                 self.test_flags(r);
                 self.result(d, r)
             }
+            vop::PEXT | vop::PDEP => {
+                let (a, b) = (self.number(d, 1)?, self.number(d, 2)?);
+                let r = self.ins(Inst::Digest(if o == vop::PEXT { DigestOp::ExtractBits } else { DigestOp::DepositBits }, a, b));
+                self.result(d, r)
+            }
             vop::MULX => {
                 let sz = d.sz.bytes() as u8;
                 if sz != 8 {

@@ -96,6 +96,25 @@ pub fn bin(op: BinOp, ty: Type, a: u64, b: u64) -> Option<u64> {
     Some(r & m)
 }
 
+pub fn extract_bits(x: u64, mask: u64) -> u64 {
+    let (mut left, mut r, mut n) = (mask, 0, 0);
+    while left != 0 {
+        r |= (x >> left.trailing_zeros() & 1) << n;
+        n += 1;
+        left &= left - 1;
+    }
+    r
+}
+pub fn deposit_bits(x: u64, mask: u64) -> u64 {
+    let (mut left, mut r, mut n) = (mask, 0, 0);
+    while left != 0 {
+        r |= (x >> n & 1) << left.trailing_zeros();
+        n += 1;
+        left &= left - 1;
+    }
+    r
+}
+
 pub fn un(op: UnOp, ty: Type, a: u64) -> Option<u64> {
     use UnOp::*;
     let ty = ty.scalar();

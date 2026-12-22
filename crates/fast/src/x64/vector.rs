@@ -302,6 +302,14 @@ impl Vectors for Compiler64<'_> {
             self.release(b);
             return self.define(v, d);
         }
+        if matches!(op, DigestOp::ExtractBits | DigestOp::DepositBits) {
+            let w = Sz::of(self.inf(v).ty);
+            let x = self.reg(a);
+            self.release(a);
+            self.release(b);
+            let d = self.result(v);
+            return self.a.bmi3(if op == DigestOp::ExtractBits { vop::PEXT } else { vop::PDEP }, w, d, x, y);
+        }
         let l = L::of(self.inf(v).ty);
         let x = self.reg(a);
         self.release(a);

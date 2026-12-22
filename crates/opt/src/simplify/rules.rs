@@ -35,8 +35,24 @@ impl Simplifier<'_> {
                 Some(self.shuffled(a, a, all?, ty))
             }
             Inst::Reduce(o, a) => self.reduce(o, a, ty),
+            Inst::Digest(o @ (DigestOp::ExtractBits | DigestOp::DepositBits), x, m) => self.chosen_bits(o, x, m, ty),
             _ => None,
         }
+    }
+
+    fn chosen_bits(&mut self, o: DigestOp, x: Value, m: Value, ty: Type) -> Option<Value> {
+        let extracts = o == DigestOp::ExtractBits;
+        let m = self.k(m)?;
+        if let Some(x) = self.k(x) {
+            return Some(self.konst(ty, if extracts { fold::extract_bits(x, m) } else { fold::deposit_bits(x, m) }));
+        }
+        let (low, len) = (m.trailing_zeros(), m.count_ones());
+        if m == 0 || m >> low != mask(len) {
+            return (m == 0).then(|| self.konst(ty, 0));
+        }
+        let (by, kept) = (self.konst(ty, low as u64), self.konst(ty, if extracts { mask(len) } else { m }));
+        let moved = self.bin(if extracts { BinOp::LShr } else { BinOp::Shl }, x, by);
+        Some(self.bin(BinOp::And, moved, kept))
     }
 
     fn known(&self, v: Value) -> Option<Fact> {

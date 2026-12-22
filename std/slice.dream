@@ -2,13 +2,17 @@ use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
     addr_of, addr_of_mut, int_to_ptr, is_copy, mut_slice_from_raw, ptr_cmp_bytes, ptr_eq_bytes,
-    ptr_to_int, size_of, slice_from_raw, slice_ptr
+    prefetch, ptr_to_int, size_of, slice_from_raw, slice_ptr
 }
 use std.option.Option
 use std.traits.{Clone, Copy, Eq, Ord, Ordering, min}
 use std.vec.{Vec, vec_with_len}
 
 impl<T> [T] {
+    @inline
+    pub fn prefetch(self, index: usize) {
+        prefetch(slice_ptr(self).add(index))
+    }
     @inline
     pub fn is_empty(self) -> bool
         ensures result == (self.len == 0)

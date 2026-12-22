@@ -1,0 +1,32 @@
+use std.cpu.unlikely
+
+@noinline
+fn index(occupied: u64, mask: u64) -> u64 { occupied.extract_bits(mask) }
+
+@noinline
+fn place(value: u32, mask: u32) -> u32 { value.deposit_bits(mask) }
+
+@noinline
+fn middle(x: u64) -> u64 { x.extract_bits(0xff00) }
+
+@noinline
+fn looked_up(table: [u64; 256], x: u64) -> u64 { table[x.extract_bits(0x1248_1248) as usize] }
+
+@noinline
+fn rare(x: u64) -> u64 {
+    if unlikely(x == 7) { return x *% 3 +% 100 }
+    x +% 1
+}
+
+@noinline
+fn ahead(xs: [u64], i: usize) { xs.prefetch(i) }
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as u64 + 0xfff0
+    let table = [n; 256]
+    ahead(table, args.len)
+    ahead(table, usize.MAX)
+    Out.println("{index(n, 0xf0f0)} {place(n as u32, 0xf0f0)} {middle(n)} {looked_up(table, n)} {rare(n)}")
+}

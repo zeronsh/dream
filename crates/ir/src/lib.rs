@@ -179,6 +179,7 @@ ops! {
     pub enum DigestOp {
         ClmulLow = "clmullow", ClmulHigh = "clmulhigh", Crc32c = "crc32c", ShaMsg1 = "shamsg1", ShaMsg2 = "shamsg2",
         AesEnc = "aesenc", AesEncLast = "aesenclast", AesDec = "aesdec", AesDecLast = "aesdeclast",
+        ExtractBits = "extractbits", DepositBits = "depositbits",
     }
 }
 impl DigestOp {
@@ -186,6 +187,7 @@ impl DigestOp {
         use DigestOp::*;
         match self {
             Crc32c => ty == Type::I64,
+            ExtractBits | DepositBits => ty == Type::I64 || ty == Type::I32,
             ClmulLow | ClmulHigh => ty == Type::I64.vec(2) || ty == Type::I64.vec(4),
             ShaMsg1 | ShaMsg2 => ty == Type::I32.vec(4),
             AesEnc | AesEncLast | AesDec | AesDecLast => ty == Type::I8.vec(16) || ty == Type::I8.vec(32),

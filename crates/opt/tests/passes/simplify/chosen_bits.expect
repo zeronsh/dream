@@ -1,0 +1,36 @@
+
+func @run_of_ones(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 8
+  v2 = iconst.i64 255
+  v3 = lshr v0, v1
+  v4 = and v3, v2
+  ret v4
+}
+
+func @deposits(v0: i32) -> i32 export {
+b0:
+  v1 = iconst.i32 240
+  v2 = iconst.i32 4
+  v3 = shl v0, v2
+  v4 = and v3, v1
+  ret v4
+}
+
+func @both_known() -> i64 export {
+b0:
+  v0 = iconst.i64 172
+  ret v0
+}
+
+func @stays_small(v0: i64) -> b1 export {
+b0:
+  v1 = iconst.b1 1
+  ret v1
+}
+
+func @inside_the_mask(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  ret v1
+}

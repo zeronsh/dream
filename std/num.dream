@@ -1,7 +1,8 @@
 use std.intrinsics.{
-    add_overflow, bitrev, bswap, clz, ctz, float_bits, float_from_bits, is_copy, mul_overflow,
-    mul_wide, popcnt, prim_abs, prim_ceil, prim_copysign, prim_floor, prim_fma, prim_max, prim_min,
-    prim_round, prim_sqrt, prim_trunc, rotl, rotr, size_of, sub_overflow
+    add_overflow, bitrev, bswap, clz, ctz, deposit_bits, extract_bits, float_bits, float_from_bits,
+    is_copy, mul_overflow, mul_wide, on_arm, popcnt, prim_abs, prim_ceil, prim_copysign, prim_floor,
+    prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl, rotr, size_of,
+    sub_overflow
 }
 use std.option.Option
 use std.traits.{
@@ -60,6 +61,23 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn rotate_right(self, count: u32) -> Self {
         rotr(self, count)
+    }
+    @inline
+    fn extract_bits(self, mask: Self) -> Self {
+        if on_arm() {
+            let unused = 64 -% Self.bit_width()
+            Self.wrap_from(gather_bits(self.widen(), mask.widen() <<% unused >> unused))
+        } else {
+            extract_bits(self, mask)
+        }
+    }
+    @inline
+    fn deposit_bits(self, mask: Self) -> Self {
+        if on_arm() {
+            Self.wrap_from(spread_bits(self.widen(), mask.widen()))
+        } else {
+            deposit_bits(self, mask)
+        }
     }
     @inline
     fn mul_full(self, other: Self) -> (Self, Self) {
@@ -602,6 +620,52 @@ test "checked and overflowing arithmetic" {
     expect i64.MIN.abs_diff(i64.MAX) == u64.MAX &&
         3u8.abs_diff(9) == 6 &&
         (-128i8).abs_diff(127) == 255
+}
+
+fn gather_bits(x: u64, mask: u64) -> u64 {
+    var (kept, left, zeros) = (x & mask, mask, ~mask <<% 1)
+    for step in 0..6u32 {
+        var odd = zeros
+        for k in 0..6u32 {
+            odd = odd ^ odd <<% (1 <<% k)
+        }
+        let moving = odd & left
+        left = left ^ moving | moving >> (1 <<% step)
+        let moved = kept & moving
+        kept = kept ^ moved | moved >> (1 <<% step)
+        zeros = zeros & ~odd
+    }
+    kept
+}
+
+fn spread_bits(x: u64, mask: u64) -> u64 {
+    var (left, result, from) = (mask, 0u64, x)
+    while left != 0 {
+        let lowest = left & (0 -% left)
+        result = result | (0 -% (from & 1)) & lowest
+        from >>= 1
+        left = left ^ lowest
+    }
+    result
+}
+
+test "chosen bits" {
+    expect 0xabcdu16.extract_bits(0x0ff0) == 0xbc &&
+        0xbcu16.deposit_bits(0x0ff0) == 0x0bc0 &&
+        (-1i32).extract_bits(-256) == 0xff_ffff &&
+        (-1i8).deposit_bits(-128) == -128 &&
+        0u64.extract_bits(0) == 0
+    var s = 1u64
+    for _ in 0..200 {
+        s = s *% 6364136223846793005 +% 1442695040888963407
+        let (x, mask) = (s ^ s >> 29, s *% 0x9e37_79b9_7f4a_7c15 & s.rotate_left(17))
+        let got = x.extract_bits(mask)
+        expect got == gather_bits(x, mask) && got.deposit_bits(mask) == x & mask
+        expect spread_bits(x, mask) == x.deposit_bits(mask)
+        let (small, few) = (x as u32, mask as u32)
+        expect small.extract_bits(few) as u64 == gather_bits(small as u64, few as u64) &&
+            small.extract_bits(few).deposit_bits(few) == small & few
+    }
 }
 
 test "division" {

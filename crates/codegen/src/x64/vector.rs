@@ -1014,8 +1014,14 @@ impl Isel<'_, X64> {
 
     pub fn digest(&mut self, r: Value, o: DigestOp, a: Value, b: Value) {
         let ty = self.ty(a);
+        if matches!(o, DigestOp::ExtractBits | DigestOp::DepositBits) {
+            let (d, x) = (self.reg(r), self.reg(a));
+            let mask = self.rm(b);
+            return self.bmi3(if o == DigestOp::ExtractBits { vop::PEXT } else { vop::PDEP }, ty.bytes() as u8, d, x, mask);
+        }
         let (d, x, y) = (self.reg(r), self.reg(a), self.reg(b));
         let (op, imm) = match o {
+            DigestOp::ExtractBits | DigestOp::DepositBits => unreachable!(),
             DigestOp::Crc32c => return self.push(MInst::new(Op::Crc32, 8), &[Opnd::tied(d, 1)], &[Opnd::reg(x), Opnd::mem_ok(y)]),
             DigestOp::ShaMsg1 | DigestOp::ShaMsg2 => {
                 let i = MInst { sub: 1 + (o == DigestOp::ShaMsg2) as u8, ..MInst::new(Op::Sha, 16) };

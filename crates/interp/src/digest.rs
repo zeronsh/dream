@@ -73,6 +73,13 @@ fn aes_round(op: DigestOp, state: [u8; 16], key: [u8; 16]) -> [u8; 16] {
     })
 }
 
+fn extract_bits(x: u64, mask: u64) -> u64 {
+    (0..64).filter(|k| mask >> k & 1 != 0).enumerate().fold(0, |r, (n, k)| r | (x >> k & 1) << n)
+}
+fn deposit_bits(x: u64, mask: u64) -> u64 {
+    (0..64).filter(|k| mask >> k & 1 != 0).enumerate().fold(0, |r, (n, k)| r | (x >> n & 1) << k)
+}
+
 fn bytes(x: [u64; 2]) -> [u8; 16] {
     (x[0] as u128 | (x[1] as u128) << 64).to_le_bytes()
 }
@@ -82,6 +89,8 @@ fn block(op: DigestOp, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
         DigestOp::ClmulLow => clmul(a[0], b[0]),
         DigestOp::ClmulHigh => clmul(a[1], b[1]),
         DigestOp::Crc32c => [crc32c(a[0], b[0]), 0],
+        DigestOp::ExtractBits => [extract_bits(a[0], b[0]), 0],
+        DigestOp::DepositBits => [deposit_bits(a[0], b[0]), 0],
         DigestOp::ShaMsg1 | DigestOp::ShaMsg2 => pair(sha_message(op == DigestOp::ShaMsg1, words(a), words(b))),
         DigestOp::AesEnc | DigestOp::AesEncLast | DigestOp::AesDec | DigestOp::AesDecLast => {
             let r = u128::from_le_bytes(aes_round(op, bytes(a), bytes(b)));

@@ -271,6 +271,7 @@ fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
         Inst::Fma(..) => Kind::Fma,
         Inst::Un(UnOp::FSqrt, a) => if f.ty(a).bytes() == 8 { Kind::FSqrtS64 } else { Kind::FSqrt32 },
         Inst::Un(UnOp::Popcnt, _) => Kind::Popcnt,
+        Inst::Digest(DigestOp::ExtractBits | DigestOp::DepositBits, ..) => Kind::Pdep,
         _ => return weight(f, i),
     };
     cpu.latency(k, Width::B16) as usize

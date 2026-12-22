@@ -44,13 +44,14 @@ pub struct Summary {
     pub io: bool,
     pub fails: Codes,
     pub diverges: bool,
+    pub hints: bool,
     pub returns: bool,
     pub removable: bool,
     pub harmless: bool,
 }
 impl Summary {
     pub const UNKNOWN: Summary =
-        Summary { reads: Touch::Anything, writes: Touch::Anything, captures: u64::MAX, io: true, fails: Codes::ANY, diverges: true, returns: true, removable: false, harmless: false };
+        Summary { reads: Touch::Anything, writes: Touch::Anything, captures: u64::MAX, io: true, fails: Codes::ANY, diverges: true, hints: true, returns: true, removable: false, harmless: false };
 }
 
 #[derive(Clone, Default)]

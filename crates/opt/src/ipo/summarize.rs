@@ -92,7 +92,7 @@ fn soon_over(f: &Function) -> bool {
 fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summary) -> Summary {
     let (f, cx) = (&body.f, body.cx);
     let captures = (0..f.sig.params.len() as u32).fold(0u64, |m, k| if ptrs.is_captured(Root::Param(k)) { m | 1u64.checked_shl(k).unwrap_or(0) } else { m });
-    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, fails: Codes::default(), diverges, returns: false, removable: false, harmless: true };
+    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, fails: Codes::default(), diverges, hints: false, returns: false, removable: false, harmless: true };
     let call = |s: &mut Summary, c: Callee, args: dream_base::List<Value>| {
         let Callee::Func(g) = c else {
             let returns = s.returns;
@@ -112,6 +112,7 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summ
         s.io |= t.io;
         s.fails = s.fails.union(t.fails);
         s.diverges |= t.diverges;
+        s.hints |= t.hints;
         s.harmless &= t.harmless;
     };
     let divides = |x: BinOp, by: Value| x.is_div() && !f.as_iconst(by).is_some_and(|k| k != 0 && (k != -1 || matches!(x, BinOp::UDiv | BinOp::URem)));
@@ -138,7 +139,8 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summ
                 Inst::Call(c, l) => call(&mut s, c, l),
                 Inst::Check(_, c) => s.fails = s.fails.union(Codes::of(c)),
                 Inst::Ck(..) => s.fails = s.fails.union(Codes::of(TrapCode::Overflow)),
-                Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => {}
+                Inst::Assume(_) | Inst::Valid(..) => {}
+                Inst::Prefetch(_) => s.hints = true,
                 Inst::ThreadPtr => s.reads = Touch::Anything,
                 _ if op.has_effect() => {
                     s.io = true;
@@ -160,7 +162,7 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summ
             _ => {}
         }
     }
-    s.removable = !s.io && !s.fails.some() && !s.diverges && s.returns && s.writes == Touch::Nothing;
+    s.removable = !s.io && !s.hints && !s.fails.some() && !s.diverges && s.returns && s.writes == Touch::Nothing;
     s.harmless &= !s.io && s.returns && s.writes == Touch::Nothing;
     s
 }

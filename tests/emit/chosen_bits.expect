@@ -1,0 +1,12 @@
+== release asm chosen_bits.index
+count 1 pext
+== release asm chosen_bits.place
+count 1 pdep
+== release asm chosen_bits.middle
+lacks pext
+== release asm chosen_bits.looked_up
+has pext
+lacks cmp
+== release asm chosen_bits.ahead
+has prefetch
+lacks cmp
