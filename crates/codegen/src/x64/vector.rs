@@ -1,7 +1,7 @@
 use crate::isel::*;
-use crate::isel_scalar::part_bytes_exact;
+use crate::x64::scalar::part_bytes_exact;
 use crate::mir::*;
-use crate::timing::feature;
+use crate::x64::timing::feature;
 use dream_cpu::Feature;
 use dream_ir::*;
 use dream_x64::asm::{Alu, Cond, VShift, Vop, vop};

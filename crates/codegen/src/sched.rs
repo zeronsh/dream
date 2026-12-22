@@ -2,7 +2,7 @@ use crate::flow::Flow;
 use crate::live::Live;
 use crate::mir::*;
 use crate::spill::Pressure;
-use crate::timing::{Timer, latency};
+use crate::x64::timing::{Timer, latency};
 use dream_cpu::Cpu;
 use dream_cpu::pipeline::{cycles_once, cycles_per_iteration};
 

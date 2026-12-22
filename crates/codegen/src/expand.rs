@@ -1,6 +1,6 @@
-use crate::isel_mem::{INLINE_COPY, INLINE_EQ};
-use crate::isel_vec::b1_op;
-use crate::timing::feature;
+use crate::x64::memory::{INLINE_COPY, INLINE_EQ};
+use crate::x64::vector::b1_op;
+use crate::x64::timing::feature;
 use dream_cpu::Cpu;
 use dream_ir::build::Builder;
 use dream_ir::*;

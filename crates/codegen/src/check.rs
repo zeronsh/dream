@@ -1,4 +1,4 @@
-use crate::emit::{Tie, tie};
+use crate::x64::emit::{Tie, tie};
 use crate::flow::Flow;
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step};

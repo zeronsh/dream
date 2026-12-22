@@ -3,7 +3,7 @@ use crate::frame::{self, COPY_TEMP, Frame, SAVE_ORDER};
 use crate::layout::{FrameState, Layout, NONE, Node, Terminal, layout};
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step};
-use crate::timing::{USED, feature};
+use crate::x64::timing::{USED, feature};
 use dream_cpu::{Cpu, Feature};
 use dream_ir::{FuncId, GlobalId, Sym};
 use dream_x64::abi::{CALLER_SAVED, Reg};

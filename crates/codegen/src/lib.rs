@@ -1,15 +1,10 @@
 mod check;
 mod color;
 mod dump;
-mod emit;
 mod expand;
 mod flow;
 mod frame;
 mod isel;
-mod isel_mem;
-mod isel_scalar;
-mod isel_shuffle;
-mod isel_vec;
 mod layout;
 mod live;
 mod magic;
@@ -18,7 +13,7 @@ mod resolve;
 mod rodata;
 mod sched;
 mod spill;
-mod timing;
+mod x64;
 
 pub use expand::expand;
 
@@ -28,8 +23,9 @@ use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::asm::Asm;
 use dream_x64::obj::Code;
 use std::cell::RefCell;
+use x64::{emit, timing};
 
-pub use timing::LoopEstimate;
+pub use x64::timing::LoopEstimate;
 
 pub struct Ctx<'a> {
     pub clobbers: &'a (dyn Fn(FuncId) -> RegSet + Sync),
