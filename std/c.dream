@@ -266,7 +266,7 @@ pub fn last_errno() -> Errno { Errno { code: __errno_location().load() } }
 
 const SCRATCH_BYTES: usize = 1073741824
 const LEAST_SCRATCH_BYTES: usize = 1048576
-const FIRST_FREE_WORD: usize = 32
+const FIRST_FREE_WORD: usize = 168
 const BYTES_WORD: usize = 19
 const HELPER_WORD: usize = 26
 

@@ -16,6 +16,8 @@ static void* work(void* a){
     return 0;
 }
 int main(){
+    setenv("LAST_OF_ALL","some words",1);
+    assert(variable("LAST_OF_ALL","/there/is/no/such/folder/there/is/no/such/folder/there/is/no/such/folder")==10);
     assert(add(2,3)==5);
     Point a={0,2},b={4,8}; Point m=middle(a,&b); assert(m.x==2&&m.y==5);
     move_by(&m,1.5); assert(m.x==3.5&&m.y==6.5);

@@ -87,3 +87,10 @@ pub foreign fn concat(a: CStr, b: CStr, out_: ptr<u8>, room: usize) -> i32
     out_.add(text.len).store(0)
     text.len as i32
 }
+
+pub foreign fn variable(name: CStr, folder: CStr) -> usize
+    needs Alloc, Proc, Env
+{
+    if try Proc.enter(folder.text().or("/")) is Ok(_) { return 0 }
+    Env.get(name.text().or("")).or("").len
+}
