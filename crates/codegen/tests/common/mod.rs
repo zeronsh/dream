@@ -30,7 +30,7 @@ pub fn compile_all(m: &Module, cpu: &Cpu, withheld_registers: u32) -> Vec<Option
 
 pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn Fn(FuncId) -> bool) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
-    let components = CallGraph::build(m).components(m);
+    let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
         let body = m.bodies[id].as_ref().unwrap();

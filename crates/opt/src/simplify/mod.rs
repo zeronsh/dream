@@ -4,7 +4,7 @@ mod table;
 use crate::facts::{Fact, transfer};
 use crate::fan::Fans;
 use crate::fold;
-use crate::pm::{Body, Change, Pass};
+use crate::pm::{Body, Change, ModCx, Pass};
 use dream_base::{BitSet, FxHashMap, List, Span};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
@@ -20,7 +20,7 @@ fn divides(f: &Function) -> bool {
 
 fn run(b: &mut Body, late: bool) -> Change {
     let cfg = b.cfg();
-    let mut s = Simplifier::new(b.cx.m, &mut b.f, cfg.clone(), late);
+    let mut s = Simplifier::new(b.cx, &mut b.f, cfg.clone(), late);
     s.function();
     let (changed, cfg_changed) = (s.changed, s.cfg_changed);
     if cfg_changed {
@@ -30,6 +30,7 @@ fn run(b: &mut Body, late: bool) -> Change {
 }
 
 pub struct Simplifier<'a> {
+    cx: &'a ModCx<'a>,
     pub m: &'a Module,
     pub f: &'a mut Function,
     cfg: Rc<Cfg>,
@@ -74,7 +75,7 @@ enum Flow {
 }
 
 impl<'a> Simplifier<'a> {
-    pub fn new(m: &'a Module, f: &'a mut Function, cfg: Rc<Cfg>, late: bool) -> Self {
+    pub fn new(cx: &'a ModCx<'a>, f: &'a mut Function, cfg: Rc<Cfg>, late: bool) -> Self {
         let n = f.values.len();
         let mut uses = vec![0u32; n];
         for &b in &cfg.rpo {
@@ -85,7 +86,8 @@ impl<'a> Simplifier<'a> {
         }
         let live = f.live_insts();
         Simplifier {
-            m,
+            cx,
+            m: cx.m,
             cfg,
             fans: Fans::default(),
             repl: vec![Value::NONE; n],
@@ -561,7 +563,7 @@ impl<'a> Simplifier<'a> {
     fn constant_load(&mut self, ty: Type, p: Value, off: i32) -> Option<Value> {
         let (Inst::GlobalAddr(g, base), n) = (self.def(p), ty.bytes() as u64) else { return None };
         let at = base as i64 + off as i64;
-        let global = &self.m.globals[g];
+        let global = self.cx.global(g);
         if global.writable || at < 0 || at as u64 + n > global.data.len() as u64 + global.zeroed {
             return None;
         }

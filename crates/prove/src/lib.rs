@@ -216,6 +216,7 @@ pub struct Kept {
     orders: Vec<(DefId, bool, Reads)>,
     summaries: Vec<(DefId, FnInfo, Reads)>,
     dependents: Vec<(Read, Dependent)>,
+    settled: keys::Settled,
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Dependent {
@@ -230,7 +231,8 @@ pub struct Redone {
 }
 
 impl Kept {
-    pub fn settle(&mut self) {
+    pub fn settle(&mut self, p: &Program) {
+        self.settled = keys::Settled::new(p);
         let mut all: Vec<(Read, Dependent)> = vec![];
         let mut add = |reads: &[Read], d: Dependent| all.extend(reads.iter().map(|r| (*r, d)));
         std::mem::take(&mut self.proofs).iter().for_each(|(d, reads)| add(reads, Dependent::Proof(*d)));
@@ -244,10 +246,10 @@ impl Kept {
         self.dependents[first..].iter().take_while(move |d| d.0 == r).map(|d| d.1)
     }
 
-    pub fn redo(&self, p: &Program, changed: &[DefId], options: Options, cache: Option<&dyn ProofCache>) -> Option<Redone> {
-        let sh = Shared::new(p);
+    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], options: Options, cache: Option<&dyn ProofCache>) -> Option<Redone> {
         let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).collect();
         let summaries: FxHashSet<u32> = reads.iter().flat_map(|r| self.on(*r)).filter_map(|d| if let Dependent::Summary(i) = d { Some(i) } else { None }).collect();
+        let sh = Shared::after(p, shared::Before { summaries: &self.summaries, touched: summaries.clone(), settled: &self.settled });
         for i in summaries {
             let (d, old, _) = self.summaries[i as usize];
             if sh.info(d) != old {

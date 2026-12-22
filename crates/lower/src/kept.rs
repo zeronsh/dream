@@ -1,6 +1,6 @@
 use crate::cx::{ConstKey, Cx, Globals, LangIds, Shared, Tables};
 use crate::entry::{self, Compiled};
-use crate::{Opts, order, run_queue, uses_of};
+use crate::{Opts, run_queue, uses_of};
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
@@ -18,6 +18,12 @@ pub struct Kept {
     names: FxHashSet<String>,
     written: FxHashMap<FuncId, usize>,
     dependents: Vec<(Read, Dependent)>,
+}
+
+pub struct Again {
+    pub functions: Vec<(FuncId, Function)>,
+    pub order: Option<(Vec<FuncId>, Vec<GlobalId>)>,
+    pub renamed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -134,7 +140,7 @@ impl Kept {
         &self.uses[self.starts[i] as usize..self.starts[i + 1] as usize]
     }
 
-    pub fn redo(&mut self, p: &Program, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId]) -> Option<Vec<(FuncId, Function)>> {
+    pub fn redo(&mut self, p: &Program, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], with_order: bool) -> Option<Again> {
         let mut changed = changed.to_vec();
         let summaries = &mut Arc::get_mut(&mut self.shared)?.infos;
         for r in changed.clone() {
@@ -230,14 +236,17 @@ impl Kept {
             let span = p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span);
             module.decls.push(FuncDecl { name, sig: inst.abi.sig.clone(), attrs: inst.abi.attrs, span });
         }
+        let mut order = None;
         {
             let globals = &cx.t.globals.lock().unwrap().list;
             let needs = cx.t.stack_needs.lock().unwrap().clone();
-            if renamed {
+            if renamed || with_order {
                 let uses = |f: FuncId| made.get(&f).map_or_else(|| self.of(f), |m| &m.1);
-                let order = order(root, count, globals, &needs, |f| uses(f).to_vec());
+                order = Some(crate::order(root, count, globals, &needs, |f| uses(f).to_vec()));
+            }
+            if renamed {
                 let mut seen: FxHashMap<String, u32> = FxHashMap::default();
-                for f in order.0 {
+                for &f in &order.as_ref()?.0 {
                     let name = &mut module.decls[f].name;
                     name.truncate(self.written.get(&f).copied().unwrap_or(name.len()));
                     *name = entry::number(&mut seen, std::mem::take(name));
@@ -245,13 +254,16 @@ impl Kept {
             }
         }
         let mut done: Vec<(FuncId, Function)> = vec![];
+        let mut sigs: FxHashMap<Sig, SigId> = FxHashMap::default();
         for (f, (c, _)) in made {
-            let first = module.sigs.len() as u32;
-            module.sigs.raw.extend(c.sigs);
+            if sigs.is_empty() && !c.sigs.is_empty() {
+                sigs.extend(module.sigs.iter_enumerated().map(|(id, s)| (s.clone(), id)));
+            }
+            let ids: Vec<SigId> = c.sigs.into_iter().map(|s| *sigs.entry(s).or_insert_with_key(|s| module.sigs.push(s.clone()))).collect();
             let mut body = c.f;
             crate::callees(&mut body, |c| {
                 if let Callee::Indirect(_, s) = c {
-                    s.0 += first;
+                    *s = ids[s.0 as usize];
                 }
             });
             done.push((f, body));
@@ -262,7 +274,7 @@ impl Kept {
             globals[g.0 as usize].name = crate::need_name(&module.decls[*f].name);
         }
         module.globals.raw = globals;
-        Some(done)
+        Some(Again { functions: done, order, renamed })
     }
 
 }

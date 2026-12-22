@@ -3,11 +3,12 @@ use crate::Opts;
 use crate::ipo::graph::CallGraph;
 use crate::ipo::summarize::Cost;
 use crate::summary::{Summaries, Summary};
-use dream_base::{FxHashMap, par};
+use dream_base::{FxHashMap, FxHashSet, par};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{FuncId, Function, Module, print, verify};
+use dream_ir::{FuncId, Function, Global, GlobalId, Module, print, verify};
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -33,23 +34,51 @@ pub struct Pass {
     pub run: fn(&mut Body) -> Change,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Read {
+    Summary(FuncId),
+    Cost(FuncId),
+    TooLarge(FuncId),
+    Body(FuncId),
+    Global(GlobalId),
+}
+
 pub struct ModCx<'a> {
     pub m: &'a Module,
     pub opts: &'a Opts<'a>,
     pub reference: Option<&'a Module>,
-    pub timing: Mutex<Timing>,
-    pub summaries: Summaries,
-    pub shared: Option<Shared>,
+    pub timing: &'a Mutex<Timing>,
+    pub summaries: &'a Summaries,
+    pub inliner: Option<&'a Inliner<'a>>,
+    pub reads: Option<RefCell<FxHashSet<Read>>>,
 }
 
-pub struct Shared {
-    pub graph: CallGraph,
-    pub bodies: Vec<OnceLock<Function>>,
-    pub costs: Vec<OnceLock<Cost>>,
+pub trait Finished: Sync {
+    fn body(&self, g: FuncId) -> Option<&Function>;
+    fn cost(&self, g: FuncId) -> &Cost;
 }
-impl ModCx<'_> {
-    pub fn summary(&self, g: FuncId) -> &Summary {
+
+pub struct Inliner<'a> {
+    pub graph: &'a CallGraph,
+    pub finished: &'a dyn Finished,
+}
+
+impl<'a> ModCx<'a> {
+    pub fn summary(&self, g: FuncId) -> &'a Summary {
+        self.read(Read::Summary(g));
         self.summaries.get(g)
+    }
+    pub fn global(&self, g: GlobalId) -> &'a Global {
+        self.read(Read::Global(g));
+        &self.m.globals[g]
+    }
+    pub fn read(&self, r: Read) {
+        if let Some(reads) = &self.reads {
+            reads.borrow_mut().insert(r);
+        }
+    }
+    pub fn into_reads(self) -> Vec<Read> {
+        self.reads.map_or_else(Vec::new, |r| r.into_inner().into_iter().collect())
     }
 }
 
@@ -162,16 +191,17 @@ pub fn run_functions(m: &mut Module, opts: &Opts, timing: &mut Timing, pipelines
     let n = m.bodies.len();
     let bodies = std::mem::replace(&mut m.bodies, dream_base::IndexVec::from_raw((0..n).map(|_| None).collect()));
     let bodies: Vec<Mutex<Option<Function>>> = bodies.raw.into_iter().map(Mutex::new).collect();
-    let cx = ModCx { m, opts, reference: reference.as_ref(), timing: Mutex::new(std::mem::take(timing)), summaries: Summaries::unknown(n), shared: None };
+    let (spent, summaries) = (Mutex::new(std::mem::take(timing)), Summaries::unknown(n));
     par::par_for(n, 4, |i| {
         let mut slot = bodies[i].lock().unwrap();
         if let Some(f) = slot.take() {
+            let cx = ModCx { m, opts, reference: reference.as_ref(), timing: &spent, summaries: &summaries, inliner: None, reads: None };
             let mut b = Body::new(&cx, FuncId(i as u32), f);
             pipelines.iter().for_each(|p| b.run_all(p));
             *slot = Some(b.finish());
         }
     });
-    *timing = cx.timing.into_inner().unwrap();
+    *timing = spent.into_inner().unwrap();
     m.bodies.raw = bodies.into_iter().map(|b| b.into_inner().unwrap()).collect();
 }
 

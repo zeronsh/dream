@@ -1,3 +1,4 @@
+use crate::keys::Settled;
 use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Slots, Symbol, sym};
 use dream_thir::reads::{Reads, separately};
@@ -27,6 +28,7 @@ pub struct FnInfo {
 }
 
 pub struct Shared<'p> {
+    before: Option<Before<'p>>,
     pub p: &'p Program,
     pub ids: Ids,
     std_modules: Vec<bool>,
@@ -47,7 +49,22 @@ pub struct Source<'p> {
 
 const INLINE_LIMIT: usize = 160;
 
+pub struct Before<'p> {
+    pub summaries: &'p [(DefId, FnInfo, Reads)],
+    pub touched: FxHashSet<u32>,
+    pub settled: &'p Settled,
+}
+impl Before<'_> {
+    fn info(&self, d: DefId) -> Option<FnInfo> {
+        let i = self.summaries.binary_search_by_key(&d, |s| s.0).ok()?;
+        (!self.touched.contains(&(i as u32))).then(|| self.summaries[i].1)
+    }
+}
+
 impl<'p> Shared<'p> {
+    pub fn after(p: &'p Program, before: Before<'p>) -> Shared<'p> {
+        Shared { before: Some(before), ..Shared::new(p) }
+    }
     pub fn new(p: &'p Program) -> Shared<'p> {
         let id = |s: Symbol| p.lang.items.get(&s).copied().unwrap_or(DefId::NONE);
         let ids = Ids {
@@ -69,7 +86,10 @@ impl<'p> Shared<'p> {
             let i = d.0 as usize;
             std_modules[i] = if def.parent.is_some() { def.parent < d && std_modules[def.parent.0 as usize] || def.parent > d && climbs_to_std(p, d) } else { def.name == sym::STD };
         }
-        Shared { p, ids, std_modules, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), lawful: Mutex::default(), terminates: Mutex::default() }
+        Shared { p, ids, std_modules, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
+    }
+    pub fn settled(&self) -> Option<&'p Settled> {
+        self.before.as_ref().map(|b| b.settled).filter(|s| s.paths.len() == self.p.defs.len())
     }
     pub fn is_std(&self, d: DefId) -> bool {
         self.std_modules[d.0 as usize]
@@ -82,6 +102,9 @@ impl<'p> Shared<'p> {
         self.p.changeable.note_summary(d);
         if let Some(i) = self.infos.get(d.0 as usize) {
             return i.0;
+        }
+        if let Some(i) = self.before.as_ref().and_then(|b| b.info(d)) {
+            return i;
         }
         let known = separately(|| self.compute(d));
         self.infos.get_or_init(d.0 as usize, || known).0

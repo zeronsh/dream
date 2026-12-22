@@ -14,7 +14,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     timings.work(text.len(), "bytes");
     timings.phase("verify", || dream_ir::verify::module(&module)).map_err(|e| format!("{}: {e}", input.display()))?;
     timings.work(generate::instruction_count(&module), "insts");
-    generate::optimize(o, &mut module, &mut timings);
+    generate::optimize(o, &mut module, &mut timings, false);
     if o.engine == Engine::Interpreter {
         return interpret::run(&module);
     }

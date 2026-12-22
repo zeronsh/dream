@@ -9,6 +9,7 @@ pub mod fan;
 pub mod fold;
 pub mod ipo;
 pub mod leaps;
+pub mod kept;
 pub mod loops;
 pub mod memory;
 pub mod nests;
@@ -24,7 +25,10 @@ pub mod states;
 pub mod steps;
 pub mod summary;
 pub mod vec;
+pub mod versions;
 
+pub use ipo::graph::Order;
+pub use kept::Kept;
 pub use pm::{Body, Change, ModCx, Pass, Timing};
 
 use dream_cpu::Cpu;
@@ -58,6 +62,9 @@ impl Default for Opts<'_> {
 }
 
 impl Opts<'_> {
+    pub fn are_plain(&self) -> bool {
+        self.level == Opts::default().level && self.print_after.is_none() && self.skip.is_empty() && self.validate.is_none() && !self.time
+    }
     pub fn from_env() -> Self {
         let var = |n: &str| std::env::var(n).ok().filter(|s| !s.is_empty());
         let mut o = Opts { print_after: var("DREAM_PRINT_AFTER"), print_func: var("DREAM_PRINT_FUNC"), ..Opts::default() };
@@ -85,9 +92,11 @@ pub fn optimize_with(m: &mut Module, opts: &Opts, passes: &[Pass]) -> Stats {
 }
 
 pub fn optimize(m: &mut Module, opts: &Opts) -> Stats {
+    optimize_and_keep(m, opts, false).0
+}
+
+pub fn optimize_and_keep(m: &mut Module, opts: &Opts, keep: bool) -> (Stats, Option<Kept>) {
     let mut stats = Stats::default();
-    if opts.level > 0 {
-        pipeline::run(m, opts, &mut stats.timing);
-    }
-    stats
+    let kept = if opts.level > 0 { kept::run(m, opts, &mut stats.timing, keep && opts.are_plain()) } else { None };
+    (stats, kept)
 }

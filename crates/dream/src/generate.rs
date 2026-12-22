@@ -6,6 +6,7 @@ use crate::timing::Timings;
 use dream_base::SourceMap;
 use dream_cpu::Cpu;
 use dream_ir::Module;
+use dream_opt::Kept;
 use dream_link::{Pieces, Program};
 use dream_store::Store;
 use dream_x64::obj::Code;
@@ -15,11 +16,17 @@ pub fn instruction_count(m: &Module) -> usize {
     m.bodies.iter().flatten().flat_map(|f| f.blocks.iter()).map(|b| b.insts.len() + 1).sum()
 }
 
-pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings) {
+pub fn opt_options(o: &Options) -> dream_opt::Opts<'_> {
+    dream_opt::Opts { cpu: o.cpu, ..dream_opt::Opts::from_env() }
+}
+
+pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: bool) -> Option<Kept> {
+    let mut kept = None;
     if o.engine == Engine::Optimizing {
         let before = instruction_count(module);
-        let options = dream_opt::Opts { cpu: o.cpu, ..dream_opt::Opts::from_env() };
-        let stats = timings.phase("optimize", || dream_opt::optimize(module, &options));
+        let options = opt_options(o);
+        let stats;
+        (stats, kept) = timings.phase("optimize", || dream_opt::optimize_and_keep(module, &options, keep));
         timings.work(before, "insts");
         if options.time {
             eprint!("{}", stats.timing);
@@ -28,6 +35,7 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings) {
     if o.emit.contains(&Emit::Ir) {
         print!("{module}");
     }
+    kept
 }
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {

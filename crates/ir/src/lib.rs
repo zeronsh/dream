@@ -323,7 +323,7 @@ pub enum Def {
     Inst(InstId, u32),
     Param(Block, u32),
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct InstNode {
     pub op: Inst,
     pub first: Value,
@@ -334,7 +334,7 @@ impl InstNode {
         (self.first.0..self.first.0.wrapping_add(self.count)).map(Value)
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct BlockData {
     pub params: Vec<Value>,
     pub insts: Vec<InstId>,
@@ -377,7 +377,7 @@ pub enum Inline {
     Never,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Function {
     pub sig: Sig,
     pub attrs: FuncAttrs,

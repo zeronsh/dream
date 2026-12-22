@@ -1,10 +1,12 @@
 use crate::cli::Engine;
-use dream_base::StableHasher;
+use dream_base::{BitSet, StableHasher};
 use dream_base::par::par_map;
 use dream_cpu::Cpu;
 use dream_ir::{FuncId, Function, Module};
+use dream_opt::Kept;
 use dream_opt::ipo::CallGraph;
-use dream_opt::ipo::schedule::bottom_up;
+use dream_opt::ipo::schedule::{bottom_up, bottom_up_some};
+use dream_opt::kept::Again;
 use dream_store::{FunctionKey, Store, decode_code, encode_code};
 use dream_validate::{Machine, Report};
 use dream_x64::abi::{CALLER_SAVED, RegSet};
@@ -39,15 +41,66 @@ pub fn validate(module: &Module, engine: Engine, cpu: &Cpu, code: &[Option<Code>
     if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }
 
-pub fn compile_again(module: &Module, functions: &[(FuncId, Function)], engine: Engine) -> Result<Vec<Code>, String> {
-    match engine {
-        Engine::Fast => Ok(par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile(module, functions[i].0, &functions[i].1))),
-        _ => Err("only debug builds compile single functions again".into()),
+pub fn compile_again(module: &Module, functions: &[(FuncId, Function)]) -> Vec<Code> {
+    par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile(module, functions[i].0, &functions[i].1))
+}
+
+pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut Vec<Option<Code>>, cpu: &Cpu) -> Vec<FuncId> {
+    let n = module.decls.len();
+    code.resize_with(n, || None);
+    let old = &*code;
+    let done: Vec<OnceLock<Option<Code>>> = (0..n).map(|_| OnceLock::new()).collect();
+    let before = |f: FuncId| old[f.0 as usize].as_ref().map(|c| c.clobbers);
+    let now = |f: FuncId| match done[f.0 as usize].get()? {
+        Some(c) => Some(c.clobbers),
+        None => before(f),
+    };
+    let clobbers = |f: FuncId| now(f).unwrap_or(CALLER_SAVED);
+    let Again { finished, places, resigned, .. } = again;
+    let components = again.components();
+    let same_input = |i: usize| kept.finished().get(i) == Some(&finished[i]) && kept.places().get(i) == Some(&places[i]) && old[i].is_some();
+    let mut may_change = BitSet::new(n);
+    let mut wanted = BitSet::new(components.len());
+    for c in 0..components.len() {
+        let members = components.members(c);
+        let calls_changed = |f: &FuncId| kept.calls(finished[f.0 as usize]).iter().any(|g| may_change.contains(*g as usize) || resigned.contains(*g as usize));
+        if members.iter().any(|f| !same_input(f.0 as usize) || calls_changed(f)) {
+            wanted.insert(c);
+            members.iter().for_each(|f| _ = may_change.insert(f.0 as usize));
+        } else {
+            members.iter().for_each(|f| _ = done[f.0 as usize].set(None));
+        }
     }
+    bottom_up_some(components, &wanted, |c| {
+        let mut anew = false;
+        for &id in components.members(c) {
+            let i = id.0 as usize;
+            let same = |g: FuncId| !resigned.contains(g.0 as usize) && (components.members(c).contains(&g) || now(g) == before(g));
+            if !anew && same_input(i) && kept.calls(finished[i]).iter().all(|g| same(FuncId(*g))) {
+                let _ = done[i].set(None);
+                continue;
+            }
+            anew = true;
+            let cx = dream_codegen::Ctx { clobbers: &clobbers, cpu, ..Default::default() };
+            let _ = done[i].set(Some(dream_codegen::compile(module, id, kept.body(finished[i]), &cx)));
+        }
+    });
+    let mut changed = vec![];
+    for (i, d) in done.into_iter().enumerate() {
+        match d.into_inner() {
+            Some(Some(c)) => {
+                code[i] = Some(c);
+                changed.push(FuncId(i as u32));
+            }
+            Some(None) => {}
+            None => _ = std::mem::ManuallyDrop::new(code[i].take()),
+        }
+    }
+    changed
 }
 
 fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(FuncId) -> RegSet + Sync)) -> Code + Sync) -> Vec<Option<Code>> {
-    let components = CallGraph::build(module).components(module);
+    let components = CallGraph::build(module).components();
     let done: Vec<OnceLock<Code>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
     let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(OnceLock::get).map_or(CALLER_SAVED, |c| c.clobbers);
     bottom_up(&components, |c| {

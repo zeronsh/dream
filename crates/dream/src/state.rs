@@ -37,11 +37,13 @@ pub struct State {
     pub borrows: dream_borrow::Kept,
     pub proofs: dream_prove::Kept,
     pub lowered: dream_lower::Kept,
+    pub optimized: Option<dream_opt::Kept>,
     pub began: Duration,
 }
 
 impl State {
     fn settle(&mut self) {
+        dream_base::alloc::start_afresh();
         let State { loaded, checked, module, .. } = self;
         self.outlines = self.written_tokens.iter().enumerate().map(|(i, written)| {
             let file = self.first_file + i;
@@ -50,7 +52,10 @@ impl State {
         }).collect();
         checked.index_mentions(&loaded.asts, self.first_file);
         self.borrows.settle();
-        self.proofs.settle();
+        self.proofs.settle(checked.program());
+        if let Some(optimized) = &mut self.optimized {
+            optimized.settle(module);
+        }
         self.lowered.settle(module);
         std::mem::forget(std::mem::take(&mut module.bodies));
         dream_base::alloc::start_afresh();

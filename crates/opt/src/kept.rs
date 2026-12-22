@@ -1,0 +1,613 @@
+use crate::ipo::graph::{CallGraph, Components, Order};
+use crate::ipo::merge::{Merged, merge};
+use crate::ipo::reach::reachable;
+use crate::ipo::signature::{self, Scan};
+use crate::ipo::inline::is_too_large;
+use crate::ipo::schedule;
+use crate::ipo::summarize::Cost;
+use crate::pipeline::{complete, middle, prepare};
+use crate::pm::{Finished, Inliner, ModCx, Read, Timing};
+use crate::summary::{Summaries, Summary};
+use crate::versions::{Version, Versions};
+use crate::Opts;
+use dream_base::{BitSet, IndexVec, StableHasher, par};
+use dream_ir::*;
+use std::sync::{Arc, Mutex, OnceLock};
+
+const SIGNATURE_ROUNDS: usize = 3;
+
+#[derive(Clone, Default)]
+struct Reads {
+    all: Vec<Read>,
+    ends: Vec<u32>,
+}
+impl Reads {
+    fn new(of: impl Iterator<Item = Vec<Read>>) -> Reads {
+        let mut r = Reads::default();
+        for reads in of {
+            r.all.extend(reads);
+            r.ends.push(r.all.len() as u32);
+        }
+        r
+    }
+    fn of(&self, i: usize) -> &[Read] {
+        let start = if i == 0 { 0 } else { self.ends[i - 1] };
+        &self.all[start as usize..self.ends[i] as usize]
+    }
+}
+
+#[derive(Clone, Default)]
+struct Middle {
+    places: Vec<u64>,
+    called_once: Vec<bool>,
+    summaries: Vec<Option<Summary>>,
+    costs: Vec<Option<Cost>>,
+    reads: Reads,
+    made: Vec<Version>,
+}
+
+#[derive(Clone)]
+struct Round {
+    given: Vec<Version>,
+    known: Summaries,
+    open: Vec<bool>,
+    scans: Vec<Option<Scan>>,
+    scan_reads: Reads,
+    changes: Vec<Option<signature::Change>>,
+    adjusted: Summaries,
+    reads: Reads,
+    made: Vec<Version>,
+}
+
+#[derive(Clone, Default)]
+struct Last {
+    given: Vec<Version>,
+    prepared: Vec<bool>,
+    known: Summaries,
+    reads: Reads,
+    made: Vec<Version>,
+}
+
+#[derive(Clone)]
+struct Graph {
+    given: Vec<Version>,
+    calls: CallGraph,
+    components: Components,
+}
+
+#[derive(Clone, Default)]
+struct Records {
+    order: Order,
+    graphs: [Option<Arc<Graph>>; 4],
+    lowered: Merged,
+    middle: Middle,
+    rounds: Vec<Round>,
+    last: Last,
+    finished: Merged,
+}
+
+#[derive(Clone, Default)]
+struct Undo {
+    relocs: Vec<(GlobalId, u32, FuncId)>,
+    sigs: Vec<(FuncId, Sig)>,
+}
+
+#[derive(Clone)]
+pub struct Kept {
+    versions: Versions,
+    records: Records,
+    undo: Undo,
+    places: Vec<u64>,
+}
+
+pub struct Again {
+    pub finished: Vec<Version>,
+    graph: Arc<Graph>,
+    pub places: Vec<u64>,
+    pub resigned: BitSet,
+}
+
+struct Stages<'a> {
+    m: &'a mut Module,
+    opts: &'a Opts<'a>,
+    spent: Mutex<Timing>,
+    versions: &'a mut Versions,
+    undo: &'a mut Undo,
+    order: Option<&'a Order>,
+    before: Option<&'a Records>,
+    reference: Option<Module>,
+    rehomed: bool,
+    resigned: Option<BitSet>,
+}
+
+struct Done {
+    f: Function,
+    summary: Summary,
+    cost: Cost,
+    reads: Vec<Read>,
+    same_body: bool,
+    same_summary: bool,
+    same_cost: bool,
+}
+
+struct Progress<'a> {
+    done: Vec<OnceLock<Option<Box<Done>>>>,
+    before: Option<&'a Middle>,
+    versions: &'a Versions,
+}
+impl Finished for Progress<'_> {
+    fn body(&self, g: FuncId) -> Option<&Function> {
+        match self.done[g.0 as usize].get()? {
+            Some(d) => Some(&d.f),
+            None => Some(self.versions.get(self.before?.made[g.0 as usize])),
+        }
+    }
+    fn cost(&self, g: FuncId) -> &Cost {
+        match self.done[g.0 as usize].get().expect("only finished functions are weighed") {
+            Some(d) => &d.cost,
+            None => self.before.and_then(|b| b.costs[g.0 as usize].as_ref()).expect("what is taken over has a cost"),
+        }
+    }
+}
+
+fn places(comps: &Components, n: usize) -> (Vec<u64>, Vec<u32>) {
+    let (mut places, mut component) = (vec![0; n], vec![u32::MAX; n]);
+    for c in 0..comps.len() {
+        let members = comps.members(c);
+        members.iter().for_each(|f| component[f.0 as usize] = c as u32);
+        if members.len() > 1 {
+            let mut h = StableHasher::default();
+            members.iter().for_each(|f| _ = h.u32(f.0));
+            let all = h.finish().0;
+            members.iter().enumerate().for_each(|(k, f)| places[f.0 as usize] = all.wrapping_add(k as u64) | 1 << 63);
+        }
+    }
+    (places, component)
+}
+
+fn differing(a: &Summaries, b: &Summaries, n: usize) -> BitSet {
+    let mut out = BitSet::new(n);
+    (0..n).filter(|i| !a.is_same(b, FuncId(*i as u32))).for_each(|i| _ = out.insert(i));
+    out
+}
+
+fn untouched(reads: &[Read], facts: &BitSet) -> bool {
+    reads.iter().all(|r| !matches!(r, Read::Summary(g) if facts.contains(g.0 as usize)))
+}
+
+fn by_function(n: usize, which: Vec<usize>, new: Vec<(Scan, Vec<Read>)>) -> (Vec<Option<Scan>>, Reads) {
+    let (mut scans, mut reads): (Vec<Option<Scan>>, _) = ((0..n).map(|_| None).collect(), vec![vec![]; n]);
+    for (i, (s, r)) in which.into_iter().zip(new) {
+        (scans[i], reads[i]) = (Some(s), r);
+    }
+    (scans, Reads::new(reads.into_iter()))
+}
+
+fn with_bodies(m: &Module, bodies: impl Iterator<Item = Option<Function>>) -> Module {
+    Module { bodies: IndexVec::from_raw(bodies.collect()), ..m.clone() }
+}
+
+impl Stages<'_> {
+    fn records(&self) -> bool {
+        self.versions.keep && self.before.is_none()
+    }
+
+    fn graph(&self, which: usize, of: &[Version]) -> Arc<Graph> {
+        let links = |f: usize| of[f].is_some().then(|| self.versions.links(of[f]));
+        let before = self.before.filter(|b| self.order.is_some_and(|o| *o == b.order) && !self.rehomed).and_then(|b| b.graphs[which].as_ref());
+        if let Some(g) = before {
+            let same = |f: usize, v: Version| {
+                let old = g.given.get(f).copied().unwrap_or(Version::NONE);
+                v == old || v.is_some() == old.is_some() && self.versions.links(v) == self.versions.links(old)
+            };
+            if of.iter().enumerate().all(|(f, v)| same(f, *v)) {
+                return g.clone();
+            }
+        }
+        let calls = CallGraph::of(self.m, self.order, |f| links(f.0 as usize));
+        let components = calls.components();
+        Arc::new(Graph { given: of.to_vec(), calls, components })
+    }
+
+    fn cx<'s>(&'s self, summaries: &'s Summaries, inliner: Option<&'s Inliner<'s>>) -> ModCx<'s> {
+        ModCx { m: self.m, opts: self.opts, reference: self.reference.as_ref(), timing: &self.spent, summaries, inliner, reads: self.records().then(Default::default) }
+    }
+
+    fn calls_resigned(&self, v: Version) -> bool {
+        self.resigned.as_ref().is_some_and(|r| self.versions.links(v).calls.iter().any(|g| r.contains(*g as usize)))
+    }
+
+    fn resign(&mut self, which: impl Iterator<Item = usize>) {
+        for i in which {
+            self.resigned.get_or_insert_with(|| BitSet::new(self.m.decls.len())).insert(i);
+        }
+    }
+
+    fn snapshot(&mut self, of: &[Version]) {
+        self.reference = self.opts.validate.map(|_| with_bodies(self.m, of.iter().map(|v| v.is_some().then(|| self.versions.get(*v).clone()))));
+    }
+
+    fn put(&mut self, jobs: &[(FuncId, Version)], bodies: Vec<Function>, before: Option<&[Version]>, made: &mut [Version]) {
+        let was = |f: FuncId| before.and_then(|b| b.get(f.0 as usize)).copied().filter(|v| v.is_some());
+        let versions = &*self.versions;
+        let bodies: Vec<Mutex<Option<Function>>> = bodies.into_iter().map(|b| Mutex::new(Some(b))).collect();
+        let new = par::par_map(jobs.len(), 16, |i| {
+            let f = bodies[i].lock().unwrap().take()?;
+            was(jobs[i].0).is_none_or(|v| *versions.get(v) != f).then_some(f)
+        });
+        for ((f, _), v) in jobs.iter().zip(self.versions.add_all(new)) {
+            made[f.0 as usize] = if v.is_some() { v } else { was(*f).expect("a body that is the same was there before") };
+        }
+    }
+
+    fn run(&mut self, given: Vec<Version>) -> Records {
+        let before = self.before;
+        let first = self.graph(0, &given);
+        let lowered = merge(self.m, self.versions, given, &first.components, before.map(|b| &b.lowered), &mut self.undo.relocs);
+        self.rehomed = before.is_some_and(|b| lowered.moved_since(&b.lowered));
+        let second = self.graph(1, &lowered.kept);
+        let (middle, summaries) = self.middle(&lowered, &second);
+        let mut now = middle.made.clone();
+        let (rounds, prepared, summaries) = self.rounds(&mut now, summaries);
+        let last = self.last(now, prepared, summaries);
+        let third = self.graph(2, &last.made);
+        let finished = merge(self.m, self.versions, last.made.clone(), &third.components, before.map(|b| &b.finished), &mut self.undo.relocs);
+        self.rehomed |= before.is_some_and(|b| finished.moved_since(&b.finished));
+        let graphs = if self.records() { [Some(first), Some(second), Some(third), None] } else { [const { None }; 4] };
+        Records { order: Order::default(), graphs, lowered, middle, rounds, last, finished }
+    }
+
+    fn rehomed_globals(&self, lowered: &Merged) -> BitSet {
+        let mut out = BitSet::new(self.m.globals.len());
+        let Some(before) = self.before else { return out };
+        if !self.rehomed {
+            return out;
+        }
+        let moved = |f: FuncId| before.lowered.home(f).is_some_and(|h| lowered.home(f) != Some(h));
+        self.undo.relocs.iter().filter(|r| moved(r.2)).for_each(|r| _ = out.insert(r.0.0 as usize));
+        for (g, global) in self.m.globals.iter_enumerated() {
+            if global.relocs.iter().any(|r| matches!(r.1, Sym::Func(f) if moved(f))) {
+                out.insert(g.0 as usize);
+            }
+        }
+        out
+    }
+
+    fn middle(&mut self, lowered: &Merged, Graph { calls: graph, components: comps, .. }: &Graph) -> (Middle, Summaries) {
+        let given = &lowered.kept;
+        let n = given.len();
+        self.snapshot(given);
+        let before = self.before.map(|b| (&b.middle, &b.lowered.kept));
+        let (places, component) = places(comps, n);
+        let rehomed = self.rehomed_globals(lowered);
+        let inputs: Vec<Mutex<Option<Function>>> = if self.versions.keep { vec![] } else { given.iter().map(|v| Mutex::new(v.is_some().then(|| self.versions.lend(*v)))).collect() };
+        let summaries = Summaries::unknown(n);
+        let progress = Progress { done: (0..n).map(|_| OnceLock::new()).collect(), before: before.map(|b| b.0), versions: self.versions };
+        let inliner = Inliner { graph, finished: &progress };
+        type Before<'a> = (&'a Middle, &'a Vec<Version>);
+        let once_as_before = |b: &Before, g: FuncId| b.0.called_once.get(g.0 as usize) == Some(&graph.called_once(g));
+        let same_input = |b: &Before, i: usize| b.1.get(i) == Some(&given[i]) && b.0.places[i] == places[i];
+        let same = |b: &Before, r: &Read, c: usize| {
+            let g = match r {
+                Read::Global(g) => return !rehomed.contains(g.0 as usize),
+                Read::Summary(g) | Read::Cost(g) | Read::TooLarge(g) | Read::Body(g) => *g,
+            };
+            let i = g.0 as usize;
+            if component[i] == c as u32 {
+                return true;
+            }
+            let once = !matches!(r, Read::Cost(_)) || once_as_before(b, g);
+            match progress.done[i].get() {
+                Some(None) => once,
+                Some(Some(d)) => match r {
+                    Read::Summary(_) => d.same_summary,
+                    Read::Cost(_) => once && d.same_cost,
+                    Read::TooLarge(_) => is_too_large(self.m, g, &d.cost),
+                    _ => d.same_body,
+                },
+                None => !given[i].is_some() && b.1.get(i).is_some_and(|v| !v.is_some()),
+            }
+        };
+        let mut wanted = BitSet::new(comps.len());
+        if let Some(b) = &before {
+            for c in 0..comps.len() {
+                let may_differ = |r: &Read| match r {
+                    Read::Global(g) => rehomed.contains(g.0 as usize),
+                    Read::Summary(g) | Read::Cost(g) | Read::TooLarge(g) | Read::Body(g) => match component[g.0 as usize] {
+                        u32::MAX => true,
+                        of => of != c as u32 && wanted.contains(of as usize) || matches!(r, Read::Cost(_)) && !once_as_before(b, *g),
+                    },
+                };
+                let members = comps.members(c);
+                if members.iter().any(|f| !same_input(b, f.0 as usize) || b.0.reads.of(f.0 as usize).iter().any(may_differ)) {
+                    wanted.insert(c);
+                    continue;
+                }
+                for f in members {
+                    let summary = b.0.summaries[f.0 as usize].as_ref().expect("a function with a body has a summary");
+                    summaries.set(*f, summary.clone());
+                    let _ = progress.done[f.0 as usize].set(None);
+                }
+            }
+        }
+        let component_again = |c: usize| {
+            let members = comps.members(c);
+            let mut again = false;
+            for &id in members {
+                let i = id.0 as usize;
+                if let Some(b) = before.filter(|b| !again && same_input(b, i) && b.0.reads.of(i).iter().all(|r| same(b, r, c))) {
+                    let summary = b.0.summaries[i].as_ref().expect("a function with a body has a summary");
+                    summaries.set(id, summary.clone());
+                    let _ = progress.done[i].set(None);
+                    continue;
+                }
+                again = true;
+                let f = if self.versions.keep { self.versions.get(given[i]).clone() } else { inputs[i].lock().unwrap().take().expect("a function is in one component") };
+                let cx = self.cx(&summaries, Some(&inliner));
+                let (f, summary, cost) = middle(&cx, id, f);
+                summaries.set(id, summary.clone());
+                let same_summary = before.is_some_and(|b| b.0.summaries.get(i).is_some_and(|b| b.as_ref() == Some(&summary)));
+                let same_cost = before.is_some_and(|b| b.0.costs.get(i).is_some_and(|b| b.as_ref() == Some(&cost)));
+                let same_body = before.and_then(|b| b.0.made.get(i)).is_some_and(|v| v.is_some() && *self.versions.get(*v) == f);
+                let _ = progress.done[i].set(Some(Box::new(Done { f, summary, cost, reads: cx.into_reads(), same_body, same_summary, same_cost })));
+            }
+        };
+        match before {
+            Some(_) => schedule::bottom_up_some(comps, &wanted, component_again),
+            None => schedule::bottom_up(comps, component_again),
+        }
+        let mut made = vec![Version::NONE; n];
+        let records = self.records();
+        let filled = if records { n } else { 0 };
+        let (mut all_summaries, mut costs, mut reads) = (vec![None; filled], vec![None; filled], vec![vec![]; filled]);
+        let (mut which, mut bodies) = (vec![], vec![]);
+        for (i, d) in progress.done.into_iter().enumerate() {
+            match d.into_inner() {
+                Some(Some(d)) if d.same_body => made[i] = before.expect("the same as before").0.made[i],
+                Some(Some(d)) => {
+                    which.push(i);
+                    bodies.push(Some(d.f));
+                    if records {
+                        (all_summaries[i], costs[i], reads[i]) = (Some(d.summary), Some(d.cost), d.reads);
+                    }
+                }
+                Some(None) => made[i] = before.expect("taken over from before").0.made[i],
+                None => {}
+            }
+        }
+        for (i, v) in which.into_iter().zip(self.versions.add_all(bodies)) {
+            made[i] = v;
+        }
+        let called_once = if records { (0..n).map(|f| graph.called_once(FuncId(f as u32))).collect() } else { vec![] };
+        (Middle { places, called_once, summaries: all_summaries, costs, reads: Reads::new(reads.into_iter()), made }, summaries)
+    }
+
+    fn rounds(&mut self, now: &mut Vec<Version>, mut summaries: Summaries) -> (Vec<Round>, Vec<bool>, Summaries) {
+        let n = now.len();
+        let records = self.records();
+        let (mut rounds, mut prepared, mut ran) = (vec![], vec![false; n], 0);
+        for r in 0..SIGNATURE_ROUNDS {
+            let before = self.before.and_then(|b| b.rounds.get(r));
+            let live = reachable(self.m, self.order, |f| self.versions.links(now[f.0 as usize]));
+            (0..n).filter(|i| !live.contains(*i)).for_each(|i| now[i] = Version::NONE);
+            let changed = before.map(|b| differing(&b.known, &summaries, n));
+            let taken = |i: usize| {
+                let b = before.filter(|b| b.given.get(i) == Some(&now[i]) && untouched(b.scan_reads.of(i), changed.as_ref().unwrap()))?;
+                b.scans[i].as_ref()
+            };
+            let mut all: Vec<Option<&Scan>> = (0..n).map(|i| now[i].is_some().then(|| taken(i)).flatten()).collect();
+            let which: Vec<usize> = (0..n).filter(|i| now[*i].is_some() && all[*i].is_none()).collect();
+            let new = par::par_map(which.len(), 8, |k| {
+                let cx = self.cx(&summaries, None);
+                let s = signature::scan(&cx, FuncId(which[k] as u32), self.versions.get(now[which[k]]));
+                (s, cx.into_reads())
+            });
+            which.iter().zip(&new).for_each(|(i, s)| all[*i] = Some(&s.0));
+            let calls = |i: usize| self.versions.links(now[i]).calls;
+            let open = signature::open(self.m, self.order, |f| now[f.0 as usize].is_some().then(|| self.versions.links(now[f.0 as usize])));
+            let last_plan = before.map(|b| {
+                let mut affected = self.resigned.clone().unwrap_or_else(|| BitSet::new(n));
+                let of = |i: usize| b.scans.get(i).and_then(|s| s.as_ref());
+                for i in 0..n {
+                    if b.open.get(i) != Some(&open[i]) {
+                        affected.insert(i);
+                    }
+                    let (old, new) = (of(i), all[i]);
+                    let same = match (old, new) {
+                        (Some(a), Some(b)) => std::ptr::eq(a, b) || a == b,
+                        (a, b) => a.is_none() && b.is_none(),
+                    };
+                    if same {
+                        continue;
+                    }
+                    affected.insert(i);
+                    old.into_iter().chain(new).flat_map(|s| s.called()).for_each(|g| _ = affected.insert(g.0 as usize));
+                }
+                (affected, &b.changes[..])
+            });
+            let wanted: Vec<u32> = last_plan.as_ref().map_or_else(|| (0..n as u32).collect(), |(a, _)| a.iter().map(|i| i as u32).collect());
+            let planned = signature::plan(self.m, &open, &all, calls, &wanted);
+            let mut changes: Vec<Option<&signature::Change>> = (0..n).map(|i| last_plan.as_ref().and_then(|(_, c)| c.get(i)?.as_ref())).collect();
+            wanted.iter().zip(&planned).for_each(|(i, c)| changes[*i as usize] = c.as_ref());
+            if self.before.is_some() {
+                let old = |i: usize| before.and_then(|b| b.changes.get(i)?.as_ref());
+                self.resign((0..n).filter(|i| old(*i) != changes[*i]));
+            }
+            ran += 1;
+            let none = changes.iter().all(|c| c.is_none());
+            let given = if records { now.clone() } else { vec![] };
+            let known = if records { summaries.clone() } else { Summaries::default() };
+            if none {
+                if records {
+                    let (scans, scan_reads) = by_function(n, which, new);
+                    rounds.push(Round { given, known, open, scans, scan_reads, changes: planned, adjusted: Summaries::default(), reads: Reads::default(), made: vec![] });
+                }
+                break;
+            }
+            for (i, c) in changes.iter().enumerate() {
+                if let Some(c) = c {
+                    let old = std::mem::replace(&mut self.m.decls.raw[i].sig, c.sig().clone());
+                    self.undo.sigs.push((FuncId(i as u32), old));
+                }
+            }
+            summaries = summaries.map(|g, s| changes[g.0 as usize].map_or_else(|| s.clone(), |c| signature::adjust(s, c)));
+            let before = before.filter(|b| !b.made.is_empty());
+            let changed = before.map(|b| differing(&b.adjusted, &summaries, n));
+            let same_change = |b: &Round, g: usize| b.changes.get(g).map(|c| c.as_ref()) == Some(changes[g]);
+            let mut made = vec![Version::NONE; n];
+            let mut jobs = vec![];
+            for i in 0..n {
+                let calls = self.versions.links(now[i]).calls;
+                if !now[i].is_some() || changes[i].is_none() && !calls.iter().any(|g| changes[*g as usize].is_some()) {
+                    continue;
+                }
+                prepared[i] = true;
+                let as_before = |b: &&Round| {
+                    b.given.get(i) == Some(&now[i]) && b.made[i].is_some() && same_change(b, i) && calls.iter().all(|g| same_change(b, *g as usize)) && untouched(b.reads.of(i), changed.as_ref().unwrap()) && !self.calls_resigned(now[i])
+                };
+                match before.filter(as_before) {
+                    Some(b) => made[i] = b.made[i],
+                    None => jobs.push((FuncId(i as u32), now[i])),
+                }
+            }
+            let edited = self.versions.change(&jobs, |_, id, mut f| {
+                let touched = signature::apply(&mut f, id, &changes);
+                debug_assert!(touched);
+                f
+            });
+            if self.opts.validate.is_some() {
+                let mut all: Vec<Option<Function>> = (0..n).map(|i| (now[i].is_some() && !jobs.iter().any(|j| j.0.0 as usize == i)).then(|| self.versions.get(now[i]).clone())).collect();
+                jobs.iter().zip(&edited).for_each(|(j, f)| all[j.0.0 as usize] = Some(f.clone()));
+                self.reference = Some(with_bodies(self.m, all.into_iter()));
+            }
+            let mut reads: Vec<Vec<Read>> = vec![vec![]; if records { n } else { 0 }];
+            let bodies = self.each(&jobs, edited, &summaries, &mut reads, |cx, id, f| prepare(cx, id, f));
+            self.put(&jobs, bodies, before.map(|b| &b.made[..]), &mut made);
+            (0..n).filter(|i| made[*i].is_some()).for_each(|i| now[i] = made[i]);
+            if records {
+                let (scans, scan_reads) = by_function(n, which, new);
+                rounds.push(Round { given, known, open, scans, scan_reads, changes: planned, adjusted: summaries.clone(), reads: Reads::new(reads.into_iter()), made });
+            }
+        }
+        let before = self.before;
+        for b in before.iter().flat_map(|b| b.rounds.iter().skip(ran)) {
+            self.resign((0..n).filter(|i| b.changes.get(*i).is_some_and(|c| c.is_some())));
+        }
+        (rounds, prepared, summaries)
+    }
+
+    fn each(&self, jobs: &[(FuncId, Version)], bodies: Vec<Function>, summaries: &Summaries, reads: &mut [Vec<Read>], run: impl Fn(&ModCx, FuncId, Function) -> Function + Sync) -> Vec<Function> {
+        let bodies: Vec<Mutex<Option<Function>>> = bodies.into_iter().map(|b| Mutex::new(Some(b))).collect();
+        let done = par::par_map(jobs.len(), 4, |i| {
+            let cx = self.cx(summaries, None);
+            let f = bodies[i].lock().unwrap().take().expect("a body is worked on once");
+            let f = run(&cx, jobs[i].0, f);
+            (f, cx.into_reads())
+        });
+        let mut out = Vec::with_capacity(done.len());
+        for ((f, r), (id, _)) in done.into_iter().zip(jobs) {
+            out.push(f);
+            if let Some(reads) = reads.get_mut(id.0 as usize) {
+                *reads = r;
+            }
+        }
+        out
+    }
+
+    fn last(&mut self, now: Vec<Version>, prepared: Vec<bool>, summaries: Summaries) -> Last {
+        let n = now.len();
+        let before = self.before.map(|b| &b.last);
+        let changed = before.map(|b| differing(&b.known, &summaries, n));
+        let mut made = vec![Version::NONE; n];
+        let mut jobs = vec![];
+        for i in 0..n {
+            if !now[i].is_some() {
+                continue;
+            }
+            match before.filter(|b| b.given.get(i) == Some(&now[i]) && b.prepared[i] == prepared[i] && untouched(b.reads.of(i), changed.as_ref().unwrap()) && !self.calls_resigned(now[i])) {
+                Some(b) => made[i] = b.made[i],
+                None => jobs.push((FuncId(i as u32), now[i])),
+            }
+        }
+        let bodies = self.versions.change(&jobs, |_, _, f| f);
+        let mut reads: Vec<Vec<Read>> = vec![vec![]; if self.records() { n } else { 0 }];
+        let bodies = self.each(&jobs, bodies, &summaries, &mut reads, |cx, id, f| complete(cx, id, f, prepared[id.0 as usize]));
+        self.put(&jobs, bodies, before.map(|b| &b.made[..]), &mut made);
+        Last { given: now, prepared, known: summaries, reads: Reads::new(reads.into_iter()), made }
+    }
+}
+
+pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing, keep: bool) -> Option<Kept> {
+    let n = m.bodies.len();
+    let mut versions = Versions::new(keep);
+    let given = versions.add_all(std::mem::take(&mut m.bodies.raw));
+    m.bodies.raw = (0..n).map(|_| None).collect();
+    let mut undo = Undo::default();
+    let mut stages = Stages { m, opts, spent: Mutex::new(std::mem::take(timing)), versions: &mut versions, undo: &mut undo, order: None, before: None, reference: None, rehomed: false, resigned: None };
+    let records = stages.run(given);
+    *timing = stages.spent.into_inner().unwrap();
+    for (body, v) in m.bodies.iter_mut().zip(&records.finished.kept) {
+        *body = v.is_some().then(|| versions.lend(*v));
+    }
+    keep.then_some(Kept { versions, records, undo, places: vec![] })
+}
+
+impl Again {
+    pub fn components(&self) -> &Components {
+        &self.graph.components
+    }
+}
+
+impl Kept {
+    pub fn settle(&mut self, m: &mut Module) {
+        let calls = CallGraph::build(m);
+        let components = calls.components();
+        self.places = places(&components, m.decls.len()).0;
+        self.records.graphs[3] = Some(Arc::new(Graph { given: self.records.finished.kept.clone(), calls, components }));
+        self.records.order = Order { functions: m.decls.ids().collect(), globals: m.globals.ids().collect() };
+        for (body, v) in m.bodies.iter_mut().zip(&self.records.finished.kept) {
+            if let Some(f) = body.take() {
+                self.versions.give_back(*v, f);
+            }
+        }
+        for (g, k, f) in std::mem::take(&mut self.undo.relocs).into_iter().rev() {
+            m.globals[g].relocs[k as usize].1 = Sym::Func(f);
+        }
+        for (f, sig) in std::mem::take(&mut self.undo.sigs).into_iter().rev() {
+            m.decls[f].sig = sig;
+        }
+        self.versions.settle();
+        let mut records = self.records.clone();
+        records.graphs.iter_mut().flatten().for_each(|g| *g = Arc::new(Graph::clone(g)));
+        std::mem::forget(std::mem::replace(&mut self.records, records));
+    }
+
+    pub fn redo(&mut self, m: &mut Module, opts: &Opts, lowered: Vec<(FuncId, Function)>, order: &Order) -> Again {
+        let given = &self.records.lowered.given;
+        let (ids, bodies): (Vec<FuncId>, Vec<Option<Function>>) = lowered.into_iter().map(|(id, f)| (id, Some(f))).unzip();
+        let mut now = vec![Version::NONE; m.decls.len()];
+        order.functions.iter().for_each(|f| now[f.0 as usize] = given.get(f.0 as usize).copied().unwrap_or(Version::NONE));
+        for (f, v) in ids.iter().zip(self.versions.add_all(bodies)) {
+            now[f.0 as usize] = v;
+        }
+        let mut stages = Stages { m, opts, spent: Mutex::default(), versions: &mut self.versions, undo: &mut self.undo, order: Some(order), before: Some(&self.records), reference: None, rehomed: false, resigned: None };
+        let finished = stages.run(now).finished.kept;
+        let graph = stages.graph(3, &finished);
+        let resigned = stages.resigned.unwrap_or_else(|| BitSet::new(finished.len()));
+        let places = places(&graph.components, finished.len()).0;
+        Again { finished, graph, places, resigned }
+    }
+
+    pub fn finished(&self) -> &[Version] {
+        &self.records.finished.kept
+    }
+    pub fn places(&self) -> &[u64] {
+        &self.places
+    }
+    pub fn body(&self, v: Version) -> &Function {
+        self.versions.get(v)
+    }
+    pub fn calls(&self, v: Version) -> &[u32] {
+        self.versions.links(v).calls
+    }
+}

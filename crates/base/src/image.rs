@@ -249,7 +249,12 @@ impl Recording {
         }
         assert!(roots.len() < ROOTS && header.roots[..=roots.len()].iter().all(|r| Zone::of(*r as *const u8) == Zone::Library), "a root is outside the image");
         let written = path.with_added_extension(std::process::id().to_string());
-        let result = self.write(&written, &header, len).and_then(|()| std::fs::rename(&written, path));
+        let publish = || {
+            let directory = File::open(path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
+            directory.lock()?;
+            if header_of(path, identity).is_ok() { std::fs::remove_file(&written) } else { std::fs::rename(&written, path) }
+        };
+        let result = self.write(&written, &header, len).and_then(|()| publish());
         if result.is_err() {
             let _ = std::fs::remove_file(&written);
         }
@@ -279,15 +284,20 @@ fn write_filled(file: &File, start: usize, pages: std::ops::Range<usize>, offset
     Ok(())
 }
 
-pub fn load(path: &Path, identity: Hash128, roots: &[&dyn Saved]) -> Result<Loaded> {
-    if roots.iter().any(|r| r.address() != 0) {
-        return Err(Error::other("this process has names of its own already"));
-    }
+fn header_of(path: &Path, identity: Hash128) -> Result<(File, Header)> {
     let file = File::open(path)?;
     let header: Header = read(&file, 0, NO_HEADER)?;
     if header.magic != MAGIC || header.identity != identity || file.metadata()?.len() != header.len as u64 {
         return Err(Error::other("made by another compiler"));
     }
+    Ok((file, header))
+}
+
+pub fn load(path: &Path, identity: Hash128, roots: &[&dyn Saved]) -> Result<Loaded> {
+    if roots.iter().any(|r| r.address() != 0) {
+        return Err(Error::other("this process has names of its own already"));
+    }
+    let (file, header) = header_of(path, identity)?;
     map(Zone::Library.start(), header.len, Some((&file, 0)))?;
     Zone::Library.end().store(Zone::Library.start() + header.len, Ordering::SeqCst);
     for (root, address) in roots.iter().zip(&header.roots[1..]) {

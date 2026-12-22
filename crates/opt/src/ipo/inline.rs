@@ -1,5 +1,5 @@
 use super::summarize::Cost;
-use crate::pm::{Body, Change, Pass};
+use crate::pm::{Body, Change, Pass, Read};
 use dream_ir::*;
 
 pub const INLINE: Pass = Pass { name: "inline", run };
@@ -19,7 +19,7 @@ struct Site {
 
 fn run(body: &mut Body) -> Change {
     let cx = body.cx;
-    let Some(shared) = &cx.shared else { return Change::None };
+    let Some(inliner) = cx.inliner else { return Change::None };
     let mut calls = false;
     for b in body.f.blocks.iter() {
         calls |= matches!(b.term, Term::Invoke { .. } | Term::TailCall(..)) || b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(..)));
@@ -37,8 +37,16 @@ fn run(body: &mut Body) -> Change {
         let depth = loops.depth(b);
         let direct = |c: Callee| if let Callee::Func(g) = c { Some(g) } else { None };
         let mut consider = |at: usize, g: FuncId, args: dream_base::List<Value>| {
-            let (Some(callee), Some(cost)) = (shared.bodies[g.0 as usize].get(), shared.costs[g.0 as usize].get()) else { return };
-            let n = callee.live_insts();
+            if inliner.finished.body(g).is_none() {
+                return;
+            }
+            let cost = inliner.finished.cost(g);
+            if is_too_large(cx.m, g, cost) {
+                cx.read(Read::TooLarge(g));
+                return;
+            }
+            cx.read(Read::Cost(g));
+            let n = cost.live;
             if worthwhile(&body.f, cx, g, cost, args, bd.cold, depth, size + n > limit) {
                 size += n;
                 sites.push(Site { block: b, at, callee: g, depth });
@@ -62,9 +70,20 @@ fn run(body: &mut Body) -> Change {
     }
     let claims_hold = !cfg.has_loops_with_several_entries();
     for s in sites.iter().rev() {
-        splice(&mut body.f, shared.bodies[s.callee.0 as usize].get().unwrap(), s, claims_hold);
+        cx.read(Read::Body(s.callee));
+        splice(&mut body.f, inliner.finished.body(s.callee).expect("a function that is copied is finished"), s, claims_hold);
     }
     Change::Cfg
+}
+
+fn fixed_size(m: &Module, g: FuncId, cost: &Cost) -> i64 {
+    let sig = &m.decls[g].sig;
+    cost.size as i64 - 3 - sig.params.len() as i64 - sig.rets.len() as i64
+}
+
+pub fn is_too_large(m: &Module, g: FuncId, cost: &Cost) -> bool {
+    let most: i64 = cost.gains.iter().map(|g| (g.constant + g.func).max(g.slot) as i64).sum();
+    m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost) - most > ONLY_SITE
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -78,8 +97,7 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     if cost.recursive {
         return false;
     }
-    let sig = &cx.m.decls[g].sig;
-    let mut size = cost.size as i64 - 3 - sig.params.len() as i64 - sig.rets.len() as i64;
+    let mut size = fixed_size(cx.m, g, cost);
     for (v, g) in f.vals[args].iter().zip(&cost.gains) {
         size -= match f.def_inst(*v) {
             Some(Inst::Iconst(..) | Inst::Fconst(..)) => g.constant,
@@ -96,8 +114,7 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     if cold || attrs.cold || full || cost.slot_bytes > MAX_SLOT_BYTES {
         return false;
     }
-    let shared = cx.shared.as_ref().unwrap();
-    let only = shared.graph.sites[g.0 as usize] == 1 && !shared.graph.addressed[g.0 as usize] && !attrs.export && cx.m.entry != Some(g);
+    let only = cx.inliner.is_some_and(|i| i.graph.called_once(g)) && !attrs.export && cx.m.entry != Some(g);
     size <= if only {
         ONLY_SITE
     } else if depth > 0 {

@@ -8,6 +8,7 @@ use crate::state::{Found, State};
 use crate::timing::Timings;
 use crate::{diagnostics, generate};
 use dream_base::{Diag, FileId, FxHashSet, SourceMap};
+use dream_ir::FuncId;
 use dream_link::{Edit, Program};
 use dream_sema::Rewritten;
 use dream_store::Store;
@@ -111,7 +112,7 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
     let old = SourceMap { files: state.loaded.sources.files.clone(), moves: vec![] };
     let Some((rewritten, edits)) = timings.phase("parse", || take_in(state, edited)) else { return Ok(None) };
     timings.work(rewritten.len(), "bodies");
-    let State { loaded, checked, module, code, pieces, found, borrows, proofs, lowered, first_file, .. } = state;
+    let State { loaded, checked, module, code, pieces, found, borrows, proofs, lowered, optimized, first_file, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     let real = SourceMap { files: sources.files.clone(), moves: vec![] };
     let mut shown = Shown { sources, real, waiting: vec![] };
@@ -183,19 +184,31 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
             reads.push(Read::line(at));
         }
     }
-    let Some(functions) = timings.phase("lower", || lowered.redo(program, sources, lower_options(o), module, &reads, &headers)) else { return Ok(None) };
+    let Some(lowered) = timings.phase("lower", || lowered.redo(program, sources, lower_options(o), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
+    let functions = lowered.functions;
     timings.work(functions.len(), "functions");
     shown.report();
     for (f, body) in &functions {
         verify(|| dream_ir::verify::function(module, body).map_err(|e| format!("in {}: {e}", module.decls[*f].name)))?;
     }
-    let again = timings.phase("codegen", || backend::compile_again(module, &functions, o.engine))?;
-    code.resize_with(module.decls.len(), || None);
-    for ((f, _), c) in functions.iter().zip(again) {
-        code[f.0 as usize] = Some(c);
-    }
-    let changed: Vec<_> = functions.iter().map(|f| f.0).collect();
+    let changed: Vec<FuncId> = match (optimized, lowered.order) {
+        (Some(optimized), Some((functions_in_order, globals))) => {
+            let order = dream_opt::Order { functions: functions_in_order, globals };
+            let again = timings.phase("optimize", || optimized.redo(module, &generate::opt_options(o), functions, &order));
+            let changed = timings.phase("codegen", || backend::optimized_again(module, optimized, &again, code, o.cpu));
+            timings.work(changed.len(), "functions");
+            changed
+        }
+        _ => {
+            let again = timings.phase("codegen", || backend::compile_again(module, &functions));
+            code.resize_with(module.decls.len(), || None);
+            for ((f, _), c) in functions.iter().zip(again) {
+                code[f.0 as usize] = Some(c);
+            }
+            functions.iter().map(|f| f.0).collect()
+        }
+    };
     let program = Program { module, code, sources };
-    timings.phase("index", || pieces.update(&program, &changed, &edits));
+    timings.phase("index", || pieces.update(&program, &changed, &edits, lowered.renamed || !headers.is_empty()));
     generate::link(o, &program, pieces, output, timings).map(|program| Some(Built::Program(program)))
 }

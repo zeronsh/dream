@@ -5,7 +5,7 @@ use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::state::{Found, Loading, State};
 use crate::{api, EXIT_FAILURE, EXIT_INTERNAL, bench, checks, diagnostics, fingerprint, fix, format, generate, process, query, rebuild, state};
-use dream_base::image;
+use dream_base::image::{self, Zone};
 use dream_base::{Diag, Hash128, SourceMap};
 use dream_prove::ledger::Ledger;
 use dream_store::{Kind, Store};
@@ -144,7 +144,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let files = project.files(o)?;
     let from_source = o.check_all || o.check_proofs || project.std.is_some() || std::env::var_os("DREAM_STD").is_some();
     let library = if from_source { Library::default() } else { timings.phase("std", Library::std)? };
-    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| o.engine == Engine::Fast).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
+    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| o.engine == Engine::Fast || generate::opt_options(o).are_plain()).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
     let whole = unsafe {
         let asked = std::env::var_os(WHOLE_BUILD).is_some();
@@ -213,9 +213,9 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let Some(store) = store else { return built };
     let built = finish(built?, store, build_key, loaded.stamps.clone(), &ledger, read)?;
     if let (Built::Program(_), Some(r), Some(place)) = (&built, results, place) {
-        let Results { checked, module, code, pieces, found, borrows, proofs, lowered } = r;
+        let Results { checked, module, code, pieces, found, borrows, proofs, lowered, optimized } = r;
         let looked_into = expanded.looked_into;
-        let state = State { loaded, checked, module, code, pieces, first_file: main, written_tokens, looked_into, outlines: vec![], found, borrows, proofs, lowered, began };
+        let state = State { loaded, checked, module, code, pieces, first_file: main, written_tokens, looked_into, outlines: vec![], found, borrows, proofs, lowered, optimized, began };
         timings.phase("keep", || place.save(state, o.command != Command::Build));
     }
     Ok(built)
@@ -295,6 +295,7 @@ struct Results {
     borrows: dream_borrow::Kept,
     proofs: dream_prove::Kept,
     lowered: dream_lower::Kept,
+    optimized: Option<dream_opt::Kept>,
 }
 
 pub fn lower_options(o: &Options) -> dream_lower::Opts {
@@ -361,7 +362,7 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
         return Ok(Built::Nothing);
     }
     verify(|| dream_ir::verify::module(&module))?;
-    generate::optimize(o, &mut module, timings);
+    let optimized = image::within(Zone::Scratch, || generate::optimize(o, &mut module, timings, keep));
     if o.emit.contains(&Emit::Checks) && o.engine == Engine::Optimizing {
         print!("{}", checks::remaining(&module, sources));
     }
@@ -370,9 +371,9 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
         generate::executable(o, &module, sources, None, output, timings)?;
         return counters.run(output, &o.program_args, sources).map(Built::Counted);
     }
-    let (program, code, pieces) = generate::executable(o, &module, sources, store, output, timings)?;
+    let (program, code, pieces) = image::within(Zone::Scratch, || generate::executable(o, &module, sources, store, output, timings))?;
     if keep && diags.is_empty() && let Some(lowered) = lowered {
-        *results = Some(Results { checked, module, code, pieces, found, borrows, proofs: proven.kept, lowered });
+        *results = Some(Results { checked, module, code, pieces, found, borrows, proofs: proven.kept, lowered, optimized });
     }
     Ok(Built::Program(program))
 }

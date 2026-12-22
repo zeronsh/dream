@@ -17,7 +17,7 @@ impl Touch {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Summary {
     pub reads: Touch,
     pub writes: Touch,
@@ -33,6 +33,7 @@ impl Summary {
         Summary { reads: Touch::Anything, writes: Touch::Anything, captures: u64::MAX, io: true, traps: true, diverges: true, returns: true, removable: false };
 }
 
+#[derive(Clone, Default)]
 pub struct Summaries(Vec<OnceLock<Summary>>);
 impl Summaries {
     pub fn unknown(n: usize) -> Summaries {
@@ -44,6 +45,10 @@ impl Summaries {
     }
     pub fn map(&self, f: impl Fn(FuncId, &Summary) -> Summary) -> Summaries {
         Summaries(self.0.iter().enumerate().map(|(i, s)| s.get().map_or_else(OnceLock::new, |s| OnceLock::from(f(FuncId(i as u32), s)))).collect())
+    }
+    pub fn is_same(&self, o: &Summaries, g: FuncId) -> bool {
+        let of = |s: &Summaries| s.0.get(g.0 as usize).and_then(OnceLock::get).cloned();
+        of(self) == of(o)
     }
     pub fn set(&self, g: FuncId, s: Summary) {
         let _ = self.0[g.0 as usize].set(s);

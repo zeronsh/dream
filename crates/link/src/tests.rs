@@ -430,7 +430,7 @@ fn pieces_after_an_edit_link_like_new_ones() {
         let program = Program { module: &after.module, code: &after.code, sources: &after.sources };
         let mut pieces = pieces.clone();
         let edit = Edit { start: from as u32 + 1, end: (from + 3) as u32, end_of_file: old.len() as u32 + 1, lines };
-        pieces.update(&program, &[FuncId(0)], &[edit]);
+        pieces.update(&program, &[FuncId(0)], &[edit], false);
         assert!(link_pieces(&program, &pieces, options) == link(&program, options), "{new:?}");
     }
 }

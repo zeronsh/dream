@@ -160,6 +160,16 @@ impl<T> Clone for List<T> {
     }
 }
 impl<T> Copy for List<T> {}
+impl<T: PartialEq> PartialEq for Pool<T> {
+    fn eq(&self, o: &Self) -> bool {
+        self.raw == o.raw
+    }
+}
+impl<I, T: PartialEq> PartialEq for IndexVec<I, T> {
+    fn eq(&self, o: &Self) -> bool {
+        self.raw == o.raw
+    }
+}
 impl<T> PartialEq for List<T> {
     fn eq(&self, o: &Self) -> bool {
         self.start == o.start && self.len == o.len

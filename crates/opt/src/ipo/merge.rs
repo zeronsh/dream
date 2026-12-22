@@ -1,12 +1,12 @@
 use super::graph::Components;
+use crate::versions::{Version, Versions};
 use dream_base::hash::FxHasher;
-use dream_base::{FxHashMap, List, par};
+use dream_base::{BitSet, FxHashMap, List, par};
 use dream_ir::*;
 use std::hash::{Hash, Hasher};
 
-fn hash_ops(f: &Function) -> (u64, Vec<FuncId>) {
+fn hash_ops(f: &Function) -> u64 {
     let mut h = FxHasher::default();
-    let mut callees = vec![];
     f.sig.hash(&mut h);
     h.write_usize(f.insts.len());
     h.write_usize(f.blocks.len());
@@ -14,11 +14,8 @@ fn hash_ops(f: &Function) -> (u64, Vec<FuncId>) {
         h.write_usize(bd.insts.len());
         for &i in &bd.insts {
             match f.insts[i].op {
-                Inst::Call(Callee::Func(g), l) => {
-                    callees.push(g);
-                    f.vals[l].hash(&mut h);
-                }
-                Inst::FuncAddr(g) => callees.push(g),
+                Inst::Call(Callee::Func(_), l) => f.vals[l].hash(&mut h),
+                Inst::FuncAddr(_) => {}
                 op => op.hash(&mut h),
             }
             if f.insts[i].op.may_trap() {
@@ -26,11 +23,8 @@ fn hash_ops(f: &Function) -> (u64, Vec<FuncId>) {
             }
         }
         std::mem::discriminant(&bd.term).hash(&mut h);
-        if let Term::Invoke { callee: Callee::Func(g), .. } | Term::TailCall(Callee::Func(g), _) = bd.term {
-            callees.push(g);
-        }
     }
-    (h.finish(), callees)
+    h.finish()
 }
 
 struct Same<'a> {
@@ -101,44 +95,102 @@ impl Same<'_> {
     }
 }
 
-pub fn merge(m: &mut Module, comps: &Components) -> usize {
-    let n = m.bodies.len();
-    let hashes = par::par_map(n, 16, |i| m.bodies.raw[i].as_ref().map(hash_ops));
+#[derive(Clone, Default)]
+pub struct Merged {
+    pub given: Vec<Version>,
+    hashes: Vec<u64>,
+    home: Vec<FuncId>,
+    pub kept: Vec<Version>,
+}
+
+impl Merged {
+    pub fn home(&self, f: FuncId) -> Option<FuncId> {
+        self.home.get(f.0 as usize).copied()
+    }
+    pub fn moved_since(&self, before: &Merged) -> bool {
+        before.home.iter().zip(&self.home).any(|(a, b)| a != b)
+    }
+}
+
+pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps: &Components, last: Option<&Merged>, undo: &mut Vec<(GlobalId, u32, FuncId)>) -> Merged {
+    let n = given.len();
+    let same = |f: usize| last.is_some_and(|l| l.given.get(f) == Some(&given[f]));
+    let hashes = par::par_map(n, 16, |i| if same(i) { last.unwrap().hashes[i] } else if given[i].is_some() { hash_ops(versions.get(given[i])) } else { 0 });
     let mut home: Vec<FuncId> = (0..n as u32).map(FuncId).collect();
-    let mut seen: FxHashMap<u64, Vec<FuncId>> = FxHashMap::default();
+    let mut first: FxHashMap<u64, FuncId> = FxHashMap::with_capacity_and_hasher(comps.members.len(), Default::default());
+    let mut next: Vec<FuncId> = vec![FuncId::NONE; n];
+    let mut settled = BitSet::new(n);
+    let mut taken: Vec<FuncId> = vec![FuncId::NONE; last.map_or(0, |l| l.home.len())];
     let mut merged = 0;
     for &g in &comps.members {
+        let i = g.0 as usize;
         let d = &m.decls[g].attrs;
-        let (Some((h, callees)), false) = (&hashes[g.0 as usize], d.export || d.task_entry || m.entry == Some(g)) else { continue };
-        let key = callees.iter().fold(*h, |h, c| (h.rotate_left(5) ^ home[c.0 as usize].0 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let bucket = seen.entry(key).or_default();
-        let f = m.bodies[g].as_ref().unwrap();
-        match bucket.iter().find(|o| Same { a: f, b: m.bodies[**o].as_ref().unwrap(), home: &home }.check()) {
-            Some(o) => {
-                home[g.0 as usize] = *o;
+        if d.export || d.task_entry || m.entry == Some(g) {
+            continue;
+        }
+        let version = given[i];
+        let functions = || versions.links(version).functions();
+        let was = last.filter(|l| same(i) && functions().all(|c| l.home(c) == Some(home[c.0 as usize]))).map(|l| l.home[i].0 as usize);
+        if let Some(home_then) = was {
+            settled.insert(i);
+            if taken[home_then].is_some() {
+                home[i] = taken[home_then];
                 merged += 1;
-            }
-            None => bucket.push(g),
-        }
-    }
-    if merged == 0 {
-        return 0;
-    }
-    for g in m.bodies.ids() {
-        if home[g.0 as usize] != g {
-            m.bodies[g] = None;
-        }
-    }
-    for g in m.globals.iter_mut() {
-        for (_, s, _) in &mut g.relocs {
-            if let Sym::Func(f) = s {
-                *f = home[f.0 as usize];
+                continue;
             }
         }
+        let key = functions().fold(hashes[i], |h, c| (h.rotate_left(5) ^ home[c.0 as usize].0 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut other = first.get(&key).copied().unwrap_or(FuncId::NONE);
+        while other.is_some() {
+            let known_to_differ = was.is_some() && settled.contains(other.0 as usize);
+            if !known_to_differ && (Same { a: versions.get(version), b: versions.get(given[other.0 as usize]), home: &home }).check() {
+                break;
+            }
+            other = next[other.0 as usize];
+        }
+        if other.is_some() {
+            home[i] = other;
+            merged += 1;
+        } else {
+            next[i] = first.insert(key, g).unwrap_or(FuncId::NONE);
+        }
+        if let Some(home_then) = was {
+            taken[home_then] = home[i];
+        }
     }
-    let bodies: Vec<std::sync::Mutex<&mut Function>> = m.bodies.iter_mut().flatten().map(std::sync::Mutex::new).collect();
-    par::par_for(bodies.len(), 32, |i| redirect(&mut bodies[i].lock().unwrap(), &home));
-    merged
+    let mut kept = given.clone();
+    if merged != 0 {
+        let moved = |f: FuncId| home[f.0 as usize] != f;
+        (0..n).filter(|f| moved(FuncId(*f as u32))).for_each(|f| kept[f] = Version::NONE);
+        for (id, g) in m.globals.iter_mut().enumerate() {
+            for (k, (_, s, _)) in g.relocs.iter_mut().enumerate() {
+                if let Sym::Func(f) = s
+                    && moved(*f)
+                {
+                    undo.push((GlobalId(id as u32), k as u32, *f));
+                    *f = home[f.0 as usize];
+                }
+            }
+        }
+        let mut again = vec![];
+        for f in 0..n {
+            if !kept[f].is_some() || !versions.links(kept[f]).functions().any(moved) {
+                continue;
+            }
+            let as_before = |l: &&Merged| same(f) && l.kept[f].is_some() && versions.links(kept[f]).functions().all(|g| l.home.get(g.0 as usize) == Some(&home[g.0 as usize]));
+            match last.filter(as_before) {
+                Some(l) => kept[f] = l.kept[f],
+                None => again.push((FuncId(f as u32), kept[f])),
+            }
+        }
+        let new = versions.change(&again, |_, _, mut f| {
+            redirect(&mut f, &home);
+            f
+        });
+        let new = versions.add_all(new.into_iter().map(Some).collect());
+        again.iter().zip(new).for_each(|((f, _), v)| kept[f.0 as usize] = v);
+    }
+    Merged { given, hashes, home, kept }
 }
 
 fn redirect(f: &mut Function, home: &[FuncId]) {

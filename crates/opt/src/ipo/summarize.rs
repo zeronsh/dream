@@ -6,16 +6,17 @@ use dream_ir::*;
 
 pub const MAX_INLINE_SIZE: u32 = 500;
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Gain {
     pub constant: u32,
     pub slot: u32,
     pub func: u32,
 }
 
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, PartialEq, Debug)]
 pub struct Cost {
     pub size: u32,
+    pub live: usize,
     pub gains: Vec<Gain>,
     pub slot_bytes: u64,
     pub recursive: bool,
@@ -133,8 +134,8 @@ pub fn term_weight(t: &Term) -> u32 {
 }
 
 fn calls_unfinished(body: &Body) -> bool {
-    let Some(shared) = &body.cx.shared else { return false };
-    let unfinished = |c: Callee| matches!(c, Callee::Func(g) if shared.graph.defined[g.0 as usize] && shared.bodies[g.0 as usize].get().is_none());
+    let Some(inliner) = body.cx.inliner else { return false };
+    let unfinished = |c: Callee| matches!(c, Callee::Func(g) if inliner.graph.defined[g.0 as usize] && inliner.finished.body(g).is_none());
     body.f.blocks.iter().any(|b| {
         b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(c, _) if unfinished(c))) || matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if unfinished(callee))
     })
@@ -142,7 +143,7 @@ fn calls_unfinished(body: &Body) -> bool {
 
 fn measure(f: &Function) -> Cost {
     let entry = &f.blocks[Function::ENTRY].params;
-    let mut c = Cost { size: 0, gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum(), recursive: false };
+    let mut c = Cost { size: 0, live: f.live_insts(), gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum(), recursive: false };
     let mut from: Vec<u32> = vec![u32::MAX; f.values.len()];
     entry.iter().enumerate().for_each(|(k, v)| from[v.0 as usize] = k as u32);
     let mut escaped = vec![false; entry.len()];

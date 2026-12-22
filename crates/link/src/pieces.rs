@@ -297,11 +297,14 @@ impl Pieces {
         pieces
     }
 
-    pub fn update(&mut self, p: &Program<'_>, again: &[FuncId], edits: &[Edit]) {
+    pub fn update(&mut self, p: &Program<'_>, again: &[FuncId], edits: &[Edit], renamed: bool) {
         let same_uses = self.of.len() == p.code.len() && again.iter().all(|f| self.targets(*f).iter().copied().eq(targets_of(code_of(p, *f))));
+        let before = self.of.len();
         self.of.resize(p.code.len(), None);
         self.shapes.resize(p.code.len(), Shape::default());
-        for (shape, decl) in self.shapes.iter_mut().zip(&p.module.decls.raw) {
+        self.of.iter_mut().zip(p.code).filter(|(_, code)| code.is_none()).for_each(|(piece, _)| *piece = None);
+        let named = if renamed { 0 } else { before };
+        for (shape, decl) in self.shapes.iter_mut().zip(&p.module.decls.raw).skip(named) {
             shape.name = size(decl.name.len());
         }
         self.lines_moved = vec![0; if edits.is_empty() { 0 } else { p.code.len() }];

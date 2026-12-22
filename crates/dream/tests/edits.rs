@@ -338,6 +338,13 @@ fn debug_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds()
     assert!(quick > 0.3, "{quick}");
 }
 
+#[test]
+fn optimized_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds() {
+    let corpus = corpus();
+    let quick = campaign("edits-optimized", 60, 12, &MODES[1..2], edit_body, |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    assert!(quick > 0.3, "{quick}");
+}
+
 fn write_next(r: &mut Rng, dir: &Path, sources: &mut Sources) {
     let n = r.below(100_000);
     let text = &mut sources.iter_mut().find(|s| s.0 == "accounts.dream").unwrap().1;
@@ -566,8 +573,19 @@ const SMALL_EDITS: [(&str, &str, &str); 12] = [
 
 #[test]
 fn small_edits_take_over_the_last_build_and_equal_clean_builds() {
-    let root = fresh("edits-small");
+    small_edits("edits-small", MODES[0]);
+}
+
+#[test]
+fn small_edits_take_over_the_last_optimized_build_and_equal_clean_builds() {
+    small_edits("edits-small-optimized", MODES[1]);
+}
+
+fn small_edits(name: &str, how: &[&str]) {
+    let root = fresh(name);
     let failing = ["a parameter", "a requirement that does not hold", "a type that does not fit"];
+    save(&root, &vec![("main.dream".into(), "fn main() {}\n".into())]);
+    build(&root, how, "--no-cache", "none");
     par_for(SMALL_EDITS.len(), 1, |i| {
         let (what, before, after) = SMALL_EDITS[i];
         let dir = root.join(i.to_string());
@@ -579,12 +597,12 @@ fn small_edits_take_over_the_last_build_and_equal_clean_builds() {
             steps.push(edited.replace("bounded(7)", "bounded(7, 1)"));
         }
         save(&dir, &vec![("main.dream".into(), LIVELY.to_owned())]);
-        let first = build(&dir, MODES[0], "--cache=store", "program");
-        assert!(first == build(&dir, MODES[0], "--no-cache", "clean") && first.code == Some(0), "{what}: {}", first.describe());
+        let first = build(&dir, how, "--cache=store", "program");
+        assert!(first == build(&dir, how, "--no-cache", "clean") && first.code == Some(0), "{what}: {}", first.describe());
         for (step, text) in steps.into_iter().enumerate() {
             save(&dir, &vec![("main.dream".into(), text)]);
-            let clean = build(&dir, MODES[0], "--no-cache", "clean");
-            let reused = build(&dir, MODES[0], "--cache=store", "program");
+            let clean = build(&dir, how, "--no-cache", "clean");
+            let reused = build(&dir, how, "--cache=store", "program");
             assert!(reused == clean, "{what}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
             assert!(reused.quick, "{what}, step {step}: everything was compiled again");
             assert_eq!(clean.code == Some(0), step == 1 || step == 3 || !failing.contains(&what), "{what}, step {step}: {}", clean.describe());

@@ -3,6 +3,7 @@ use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, StableHasher, Symbol, par::par_map};
 use dream_thir::reads::{Reads, tracked};
 use dream_thir::*;
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 pub trait ProofCache: Sync {
@@ -33,7 +34,7 @@ type Shape = Arc<(Hash128, Vec<DefId>)>;
 
 pub struct Keys<'a, 'p> {
     sh: &'a Shared<'p>,
-    paths: Vec<Hash128>,
+    paths: Cow<'a, [Hash128]>,
     types: [Mutex<FxHashMap<Ty, Shape>>; 16],
 }
 
@@ -233,8 +234,22 @@ impl<'a, 'p> Keys<'a, 'p> {
     }
 }
 
+#[derive(Default)]
+pub struct Settled {
+    pub paths: Vec<Hash128>,
+    impls: Hash128,
+}
+impl Settled {
+    pub fn new(p: &Program) -> Settled {
+        let sh = Shared::new(p);
+        let k = Keys { sh: &sh, paths: Cow::Owned(paths(p)), types: Default::default() };
+        let impls = k.impls();
+        Settled { paths: k.paths.into_owned(), impls }
+    }
+}
+
 pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> Vec<Key> {
-    let k = Keys { sh, paths: paths(sh.p), types: Default::default() };
+    let k = Keys { sh, paths: sh.settled().map_or_else(|| Cow::Owned(paths(sh.p)), |s| Cow::Borrowed(&s.paths[..])), types: Default::default() };
     let roots: Vec<Node> = work.iter().map(|d| (*d, if k.view(*d, View::Whole) == View::Deep { View::Deep } else { View::Whole })).collect();
     let mut own: FxHashMap<Node, (Own, Reads)> = FxHashMap::default();
     let mut seen: FxHashSet<Node> = roots.iter().copied().collect();
@@ -249,7 +264,7 @@ pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> Vec<Key> {
         wave = next;
     }
     let closed = k.close(&own, &roots);
-    let impls = k.impls();
+    let impls = sh.settled().map_or_else(|| k.impls(), |s| s.impls);
     par_map(roots.len(), 32, |i| {
         let r = roots[i];
         let hash = StableHasher::default().u64(configuration).hash(impls).hash(closed[&r]).finish();
