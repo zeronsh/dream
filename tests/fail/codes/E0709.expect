@@ -3,6 +3,6 @@ error[E0709]: this assumption is not in `dream.assume`
   |
 2 |     assume n < 10
   |     ^^^^^^^^^^^^^
-  = `E0709.check` has 0 recorded: prove it, or run with `--accept-assume` to record it
+  = `E0709.check` assumes `n < 10`: prove it, or run with `--accept-assume` to record it
 
 1 error; `dream explain E0709` tells more
