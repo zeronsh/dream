@@ -659,9 +659,9 @@ class Gen:
                 text, test = self.shape(s, 3, binds)
                 self.scope += binds
                 guard, fg = "", None
-                if self.r.random() < 0.3:
-                    guard, fg = self.expr(BOOL, d - 1)
-                    guard = f" if {guard}"
+                if self.r.random() < 0.4:
+                    guard, fg = self.expr(BOOL, d - 1) if self.r.random() < 0.5 else self.block(BOOL, d)
+                    guard = f" if ({guard})"
                 body, run = self.block(t, d - 1)
                 return f"{text}{guard} => {body}", test, fg, run
 
