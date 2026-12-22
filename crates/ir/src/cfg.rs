@@ -90,69 +90,85 @@ impl Cfg {
         for i in 2..n + 2 {
             into[i] += into[i - 1];
         }
-        c.preds.list = vec![Block::NONE; into[n + 1] as usize];
+        let edges = into[n + 1] as usize;
+        c.preds.list = vec![Block::NONE; edges];
+        let count = c.rpo.len();
+        let mut room = vec![0u32; edges + 4 * count];
+        let (from, room) = room.split_at_mut(edges);
+        let (idom, room) = room.split_at_mut(count);
+        let (met, room) = room.split_at_mut(count);
+        let (size, next) = room.split_at_mut(count);
         for (i, &b) in c.rpo.iter().enumerate() {
             c.order[b] = i as u32;
+        }
+        let mut back = vec![];
+        for (i, &b) in c.rpo.iter().enumerate() {
             f.successors(b, |t| {
                 let k = &mut into[t.block.0 as usize + 1];
                 c.preds.list[*k as usize] = b;
+                from[*k as usize] = i as u32;
                 *k += 1;
+                let to = c.order[t.block];
+                if to <= i as u32 {
+                    back.push((i as u32, to));
+                }
             });
         }
         into.truncate(n + 1);
-        c.preds.start = into;
-        let mut idom = vec![u32::MAX; c.rpo.len()];
-        idom[0] = 0;
-        let (mut met, mut stamp) = (vec![0u32; c.rpo.len()], 0);
+        idom[1..].fill(u32::MAX);
+        let mut stamp = 0;
         loop {
             let mut changed = false;
-            let mut irreducible = false;
             for (i, &b) in c.rpo.iter().enumerate().skip(1) {
+                let from = &from[into[b.0 as usize] as usize..into[b.0 as usize + 1] as usize];
                 let mut new = u32::MAX;
-                stamp += 1;
-                for &p in &c.preds[b] {
-                    let mut p = c.order[p];
-                    if idom[p as usize] == u32::MAX {
-                        continue;
-                    }
-                    if new == u32::MAX {
-                        new = p;
-                        met[p as usize] = stamp;
-                    }
-                    while met[p as usize] != stamp {
-                        if p > new {
+                if let [p] = *from {
+                    new = p;
+                } else {
+                    stamp += 1;
+                    for &p in from {
+                        let mut p = p;
+                        if idom[p as usize] == u32::MAX {
+                            continue;
+                        }
+                        if new == u32::MAX {
+                            new = p;
                             met[p as usize] = stamp;
-                            p = idom[p as usize];
-                        } else {
-                            new = idom[new as usize];
-                            met[new as usize] = stamp;
+                        }
+                        while met[p as usize] != stamp {
+                            if p > new {
+                                met[p as usize] = stamp;
+                                p = idom[p as usize];
+                            } else {
+                                new = idom[new as usize];
+                                met[new as usize] = stamp;
+                            }
                         }
                     }
                 }
                 changed |= idom[i] != new;
                 idom[i] = new;
             }
-            for (i, &b) in c.rpo.iter().enumerate().skip(1) {
-                irreducible |= c.preds[b].iter().any(|p| c.order[*p] >= i as u32 && nearest(&idom, c.order[*p], i as u32) != i as u32);
-            }
-            if !changed || !irreducible {
+            if !changed || back.iter().all(|&(p, to)| nearest(idom, p, to) == to) {
                 break;
             }
         }
-        for (i, &b) in c.rpo.iter().enumerate() {
-            c.idom[b] = c.rpo[idom[i] as usize];
+        c.preds.start = into;
+        size.fill(1);
+        next.fill(1);
+        for i in (1..count).rev() {
+            size[idom[i] as usize] += size[i];
         }
-        let mut size: IndexVec<Block, u32> = IndexVec::from_elem(1, n);
-        for &b in c.rpo[1..].iter().rev() {
-            size[c.idom[b]] += size[b];
-        }
-        let mut next: IndexVec<Block, u32> = IndexVec::from_elem(1, n);
-        c.dom_out[Function::ENTRY] = size[Function::ENTRY];
-        for &b in &c.rpo[1..] {
-            let p = c.idom[b];
-            c.dom_in[b] = c.dom_in[p] + next[p];
-            next[p] += size[b];
-            c.dom_out[b] = c.dom_in[b] + size[b];
+        c.idom[Function::ENTRY] = Function::ENTRY;
+        c.dom_out[Function::ENTRY] = size[0];
+        for (i, &b) in c.rpo.iter().enumerate().skip(1) {
+            let k = idom[i] as usize;
+            let p = c.rpo[k];
+            let start = c.dom_in[p] + next[k];
+            next[k] += size[i];
+            c.idom[b] = p;
+            c.dom_in[b] = start;
+            c.dom_out[b] = start + size[i];
         }
         c
     }

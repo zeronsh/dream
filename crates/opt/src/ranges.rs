@@ -11,7 +11,7 @@ pub const RANGES: Pass = Pass { name: "ranges", run };
 pub const RANGES_LATE: Pass = Pass { name: "ranges-late", run: |b| if has_facts(&b.f) { run(b) } else { Change::None } };
 
 const MAX_PASSES: usize = 12;
-const JOINS: u8 = 1;
+const UP: bool = true;
 const MAX_STEPS: u8 = 3;
 const GIVE_UP: usize = 64;
 const MAX_BOUNDS: usize = 4;
@@ -164,21 +164,27 @@ struct Ranges<'a> {
 
 #[derive(Default)]
 struct Steps {
-    list: Vec<(Value, i64)>,
+    list: Vec<(Value, bool, i64)>,
 }
 
 impl Steps {
     fn of(f: &Function, blocks: &[Block]) -> Steps {
         let mut list = vec![];
         for i in blocks.iter().flat_map(|b| &f.blocks[*b].insts) {
-            let Inst::Cmp(_, x, k) = f.insts[*i].op else { continue };
+            let Inst::Cmp(cc, x, k) = f.insts[*i].op else { continue };
             if let Some(k) = f.as_iconst(k) {
                 let (v, more) = match f.def_inst(x) {
                     Some(Inst::Bin(BinOp::Add, v, c) | Inst::Ck(CkOp::SAdd | CkOp::UAdd, v, c)) if f.as_iconst(c).is_some() => (v, f.as_iconst(c).unwrap_or(0)),
                     _ => (x, 0),
                 };
                 let k = k.saturating_sub(more);
-                list.extend([k.saturating_sub(1), k, k.saturating_add(1)].map(|k| (v, k)));
+                let (up, down) = match cc {
+                    Cc::Eq | Cc::Ne => (0, 0),
+                    Cc::Ult | Cc::Slt | Cc::Uge | Cc::Sge => (0, -1),
+                    Cc::Ule | Cc::Sle | Cc::Ugt | Cc::Sgt => (1, 0),
+                };
+                list.push((v, UP, k.saturating_add(up)));
+                list.push((v, !UP, k.saturating_add(down)));
             }
         }
         list.sort_unstable();
@@ -188,20 +194,20 @@ impl Steps {
     fn widen(&self, v: Value, old: &Fact, new: &Fact, ty: Type) -> Fact {
         let list = &self.list[self.list.partition_point(|x| x.0 < v)..self.list.partition_point(|x| x.0 <= v)];
         let (top, mask) = (Fact::top(ty), fold::mask(ty.scalar_bits()));
-        let signed = || list.iter().map(|x| x.1);
-        let unsigned = || list.iter().map(|x| x.1 as u64 & mask);
+        let signed = |up| list.iter().filter(move |x| x.1 == up).map(|x| x.2);
+        let unsigned = |up| signed(up).map(|k| k as u64 & mask);
         let mut w = old.join(new);
         if w.umin < old.umin {
-            w.umin = unsigned().filter(|k| *k <= w.umin).max().unwrap_or(top.umin);
+            w.umin = unsigned(!UP).filter(|k| *k <= w.umin).max().unwrap_or(top.umin);
         }
         if w.umax > old.umax {
-            w.umax = unsigned().filter(|k| *k >= w.umax).min().unwrap_or(top.umax);
+            w.umax = unsigned(UP).filter(|k| *k >= w.umax).min().unwrap_or(top.umax);
         }
         if w.smin < old.smin {
-            w.smin = signed().filter(|k| *k <= w.smin).max().map_or(top.smin, |k| k.max(top.smin));
+            w.smin = signed(!UP).filter(|k| *k <= w.smin).max().map_or(top.smin, |k| k.max(top.smin));
         }
         if w.smax > old.smax {
-            w.smax = signed().filter(|k| *k >= w.smax).min().map_or(top.smax, |k| k.min(top.smax));
+            w.smax = signed(UP).filter(|k| *k >= w.smax).min().map_or(top.smax, |k| k.min(top.smax));
         }
         widen_bits(&mut w, old, &top);
         w.tighten(ty)
@@ -231,11 +237,10 @@ fn widen(old: &Fact, new: &Fact, ty: Type) -> Fact {
 }
 
 fn widen_bits(w: &mut Fact, old: &Fact, top: &Fact) {
+    let lost = (old.zeros & !w.zeros) | (old.ones & !w.ones);
+    w.ones &= lost.wrapping_sub(1) & !lost;
     if w.zeros != old.zeros {
         w.zeros = top.zeros | (!w.zeros & w.zeros.wrapping_add(1)).wrapping_sub(1);
-    }
-    if w.ones != old.ones {
-        w.ones = 0;
     }
 }
 
@@ -353,8 +358,8 @@ impl Ranges<'_> {
                     if !old.is_empty() {
                         fact = if self.pinned && old.join(&fact) != old { Fact::top(ty) } else {
                             match self.grown[i] {
-                                0..JOINS => old.join(&fact),
-                                JOINS..=MAX_STEPS => self.steps.widen(p, &old, &fact, ty),
+                                _ if pass < 2 => old.join(&fact),
+                                0..=MAX_STEPS => self.steps.widen(p, &old, &fact, ty),
                                 _ => widen(&old, &fact, ty),
                             }
                         };

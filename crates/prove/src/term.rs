@@ -677,19 +677,16 @@ impl Arena {
         if la.v.len() * lb.v.len() > 16 {
             return self.mul_atoms(a.min(b), a.max(b));
         }
-        let mut acc = Some(Lin::konst(0));
-        let one = |t: T, c: i128| Lin { k: 0, v: vec![(t, c)] };
+        let mut terms: Vec<(T, Option<i128>)> = Vec::with_capacity((la.v.len() + 1) * (lb.v.len() + 1));
         for &(x, c) in &la.v {
             for &(y, d) in &lb.v {
-                let m = self.mul_atoms(x, y);
-                acc = acc.and_then(|l| l.add_scaled(c.checked_mul(d)?, &one(m, 1)));
+                terms.push((self.mul_atoms(x, y), c.checked_mul(d)));
             }
-            acc = acc.and_then(|l| l.add_scaled(c.checked_mul(lb.k)?, &one(x, 1)));
+            terms.push((x, c.checked_mul(lb.k)));
         }
-        for &(y, d) in &lb.v {
-            acc = acc.and_then(|l| l.add_scaled(d.checked_mul(la.k)?, &one(y, 1)));
-        }
-        let l = acc.and_then(|l| l.add_scaled(1, &Lin::konst(la.k.checked_mul(lb.k)?)));
+        terms.extend(lb.v.iter().map(|&(y, d)| (y, d.checked_mul(la.k))));
+        let terms: Option<Vec<(T, i128)>> = terms.into_iter().filter(|x| x.1 != Some(0)).map(|(t, c)| Some((t, c?))).collect();
+        let l = la.k.checked_mul(lb.k).zip(terms).and_then(|(k, terms)| Lin::sum(k, terms));
         match l {
             Some(l) => {
                 let (lo, hi) = mul_range(self.range(a), self.range(b));
