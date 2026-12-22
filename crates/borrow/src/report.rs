@@ -20,6 +20,7 @@ impl<'a> Checker<'a> {
         }
         match self.b.exprs[e].kind {
             ExprKind::Local(l) => self.name(l),
+            ExprKind::Const(d, _) => Some(self.p.defs[d].name.to_string()),
             ExprKind::Field(b, i) => {
                 let base = self.text(b)?;
                 let mut t = self.ty(b);
@@ -282,9 +283,20 @@ impl<'a> Checker<'a> {
         };
         self.report(d);
     }
+    fn is_constant(&self, e: ExprId) -> bool {
+        e.is_some()
+            && match self.b.exprs[e].kind {
+                ExprKind::Const(..) => true,
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(_, b) => self.is_constant(b),
+                _ => false,
+            }
+    }
     pub fn report_move_from_borrow(&mut self, pl: &Place, t: Ty, span: Span) {
         let name = self.place_text(pl);
         let ty = self.p.ty_str(t);
+        if self.is_constant(pl.expr) {
+            return self.report(Diag::error("E0506", span, format!("`{name}` is a constant, so its `{ty}` cannot be moved out")).note("a constant is only read; `.clone()` makes a copy that can be kept and changed"));
+        }
         let mut d = Diag::error("E0506", span, format!("`{name}` is only borrowed here, so its `{ty}` cannot be moved out"));
         if pl.root != NOWHERE && self.is_body_local(pl.root) {
             let l = &self.b.locals[LocalId(pl.root)];

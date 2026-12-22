@@ -11,6 +11,7 @@ impl<'a> Checker<'a> {
     pub fn is_place(&self, e: ExprId) -> bool {
         match self.b.exprs[e].kind {
             ExprKind::Local(_) => true,
+            ExprKind::Const(..) => !self.is_copy(self.ty(e)),
             ExprKind::Field(b, _) => self.is_place(b),
             ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.ty(b).kind(), TyKind::Slice(_) | TyKind::Str),
             ExprKind::Coerce(c, b) => self.reborrows(c, e, b) && self.is_place(b),
@@ -27,6 +28,7 @@ impl<'a> Checker<'a> {
     pub fn place(&mut self, e: ExprId) -> Place {
         match self.b.exprs[e].kind {
             ExprKind::Local(l) => self.local_place(l, e),
+            ExprKind::Const(..) => self.static_place(e),
             ExprKind::Field(b, i) => {
                 let base = self.place_or_temp(b);
                 let base = self.through_view(base, b);
@@ -116,10 +118,13 @@ impl<'a> Checker<'a> {
         if projection || self.is_place(e) {
             self.place(e)
         } else if self.is_static(e) {
-            Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, expr: e }
+            self.static_place(e)
         } else {
             self.temp(e)
         }
+    }
+    fn static_place(&self, e: ExprId) -> Place {
+        Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, expr: e }
     }
     fn is_static(&self, e: ExprId) -> bool {
         match self.b.exprs[e].kind {

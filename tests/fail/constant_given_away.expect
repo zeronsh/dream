@@ -1,0 +1,36 @@
+error[E0506]: `NUMBERS` is a constant, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/constant_given_away.dream:17:19
+   |
+17 |     var numbers = NUMBERS
+   |                   ^^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0506]: `LABEL` is a constant, so its `String` cannot be moved out
+  --> tests/fail/constant_given_away.dream:23:5
+   |
+23 |     LABEL
+   |     ^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0506]: `TABLE.names` is a constant, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/constant_given_away.dream:27:5
+   |
+27 |     TABLE.names
+   |     ^^^^^^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0506]: `NUMBERS` is a constant, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/constant_given_away.dream:31:20
+   |
+31 |     Table { names: NUMBERS }
+   |                    ^^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0506]: `TICKET` is a constant, so its `Ticket` cannot be moved out
+  --> tests/fail/constant_given_away.dream:35:5
+   |
+35 |     TICKET
+   |     ^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+5 errors; `dream explain E0506` tells more

@@ -1,0 +1,52 @@
+linear struct Ticket {
+    number: u32
+}
+
+struct Table {
+    names: Vec<u32>
+}
+
+const NUMBERS: Vec<u32> = [1, 2, 3]
+const TABLE: Table = Table { names: [4, 5] }
+const LABEL: String = "label"
+const TICKET: Ticket = Ticket { number: 1 }
+
+fn grown() -> Vec<u32>
+    needs Alloc
+{
+    var numbers = NUMBERS
+    numbers.push(4)
+    numbers
+}
+
+fn label() -> String {
+    LABEL
+}
+
+fn names() -> Vec<u32> {
+    TABLE.names
+}
+
+fn wrapped() -> Table {
+    Table { names: NUMBERS }
+}
+
+fn doubled() -> Ticket {
+    TICKET
+}
+
+fn read() -> usize
+    needs Alloc
+{
+    let numbers = NUMBERS
+    var own = NUMBERS.clone()
+    own.push(4)
+    numbers.len + own.len + TABLE.names.len + LABEL.len
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let Ticket { number } = doubled()
+    Out.println("{grown():?} {label()} {names():?} {wrapped().names:?} {number} {read()}")
+}

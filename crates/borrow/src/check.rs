@@ -202,7 +202,7 @@ impl<'a> Checker<'a> {
     pub fn is_linear(&mut self, t: Ty) -> bool {
         self.props(t) & props::LINEAR != 0
     }
-    pub fn is_copy(&mut self, t: Ty) -> bool {
+    pub fn is_copy(&self, t: Ty) -> bool {
         t.always_copy() || dream_sema::resolve::is_copy_in(self.p, self.sig.map_or(&[], |s| &s.generics.bounds), t)
     }
     pub fn join(&mut self, a: Val, b: Val) -> Val {

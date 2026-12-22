@@ -14,6 +14,7 @@ impl<'a> Checker<'a> {
         let x = self.b.exprs[e];
         match x.kind {
             ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) => Val::NONE,
+            ExprKind::Const(..) if !self.is_copy(x.ty) => self.place_value(e),
             ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) | ExprKind::Quant { .. } | ExprKind::Old(_) => Val::NONE,
             ExprKind::Comptime(e) => {
                 self.expr(e);
