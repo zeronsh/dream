@@ -108,10 +108,11 @@ pub struct Engine {
 
 pub const WORK: u64 = 1_500_000;
 const SAT_CALLS: u32 = 400;
+const STEPS_PER_WORK: u64 = 16;
 
 impl Engine {
     pub fn exhausted(&self) -> bool {
-        self.work > WORK
+        self.work + self.t.steps / STEPS_PER_WORK > WORK
     }
     pub fn contains(&self, t: T, x: T) -> bool {
         self.mentions(t, bit(x), &mut |y| y == x)
@@ -794,6 +795,9 @@ impl Engine {
             }
         }
         for (p, ty) in places {
+            if self.exhausted() {
+                return Err("the search budget ran out".to_string().into());
+            }
             let (x, y) = (self.t.load(a, p, ty), self.t.load(b, p, ty));
             let n = self.equal(c, x, y).map_err(|e| Mismatch { why: format!("memory at {}: {}", self.t.show(p, 4), e.why), at: Some((p, ty)), slot: None })?;
             m = m.or(n);

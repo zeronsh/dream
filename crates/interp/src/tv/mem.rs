@@ -404,6 +404,7 @@ impl Terms {
             mem = self.intern(Op::MemInit, MEM, &[]);
         }
         loop {
+            self.steps += 1;
             if let Some((c, x, y)) = self.as_gamma(mem) {
                 let (x, y) = (self.load(x, addr, ty), self.load(y, addr, ty));
                 return self.gamma(c, x, y);

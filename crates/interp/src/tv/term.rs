@@ -85,6 +85,7 @@ pub struct Terms {
     pub pointers: FxHashSet<T>,
     pub objects: Objects,
     pub loads: FxHashMap<(T, T, Type), T>,
+    pub steps: u64,
     pub divisions: FxHashSet<(T, u64, bool)>,
     pub soft: FxHashSet<T>,
     bounds: Vec<u64>,
