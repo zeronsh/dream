@@ -1,0 +1,274 @@
+use std.rand.Random
+use std.os.IoError
+use std.checksum.{crc32, sha256}
+use std.json.{Json, Value, parse}
+use std.str.{find_byte, is_utf8}
+
+const LEAST_RUNS: u32 = 5
+const LEAST_NANOS: i64 = 200_000_000
+
+fn measure(filter: str, name: str, unit: str, amount: usize, task: fn() -> u64)
+    needs Clock, Out
+{
+    if !name.contains(filter) { return }
+    var best = i64.MAX
+    var total = 0
+    var runs = 0u32
+    var check = 0u64
+    while runs < LEAST_RUNS || total < LEAST_NANOS {
+        let start = Clock.now()
+        check = task()
+        let spent = Clock.now().since(start).as_nanos()
+        best = min(best, spent)
+        total += spent
+        runs += 1
+    }
+    if unit == "MB/s" {
+        Out.println("{name:<24} {amount as f64 * 1000.0 / best as f64:>10.1} {unit:<6} {check}")
+    } else {
+        Out.println("{name:<24} {best as f64 / amount as f64:>10.2} {unit:<6} {check}")
+    }
+}
+
+@derive(Json)
+struct Twitter {
+    statuses: Vec<Status>
+}
+
+@derive(Json)
+struct Status {
+    created_at: str
+    id: u64
+    text: str
+    user: User
+    retweet_count: u32
+    favorite_count: u32
+}
+
+@derive(Json)
+struct User {
+    id: u64
+    name: str
+    screen_name: str
+    location: str
+    description: str
+    followers_count: u32
+    friends_count: u32
+    verified: bool
+}
+
+fn json(filter: str, folder: str, name: str)
+    needs Alloc, Clock, Out, Fs
+    fails IoError
+{
+    let text = Fs.read_text("{folder}/{name}.json")?
+    let full = "json.{name}"
+    measure(filter, "{full}.parse", "MB/s", text.len) || {
+        provide Alloc = Arena(1.mib)
+        let v = Value.parse(text) else { panic("bad document") }
+        v is Object(_) as u64
+    }
+    let v = Value.parse(text) else { panic("bad document") }
+    let size = v.to_json().len
+    measure(filter, "{full}.write", "MB/s", size) || {
+        provide Alloc = Arena(1.mib)
+        v.to_json().len as u64
+    }
+}
+
+fn typed(filter: str, folder: str)
+    needs Alloc, Clock, Out, Fs
+    fails IoError
+{
+    let text = Fs.read_text("{folder}/twitter.json")?
+    measure(filter, "json.typed.parse", "MB/s", text.len) || {
+        provide Alloc = Arena(1.mib)
+        let t = parse<Twitter>(text) else { panic("bad document") }
+        t.statuses.len as u64
+    }
+    let t = parse<Twitter>(text) else { panic("bad document") }
+    let size = t.to_json().len
+    measure(filter, "json.typed.write", "MB/s", size) || {
+        provide Alloc = Arena(1.mib)
+        t.to_json().len as u64
+    }
+}
+
+fn checksums(filter: str, data: [u8])
+    needs Clock, Out
+{
+    measure(filter, "crc32.large", "MB/s", data.len) || { crc32(data) as u64 }
+    measure(filter, "crc32.small", "MB/s", 6400000) || {
+        var x = 0u64
+        for i in 0..100000usize { x ^= crc32(data[i..i + 64]) as u64 }
+        x
+    }
+    measure(filter, "sha256.large", "MB/s", data.len) || { sha256(data)[0] as u64 }
+}
+
+fn searching(filter: str, log: str, mixed: str)
+    needs Clock, Out
+{
+    measure(filter, "find.byte.absent", "MB/s", log.len) || { if find_byte(log.bytes(), b'#') is Some(i) { i as u64 } else { 0 } }
+    measure(filter, "find.byte.count", "MB/s", log.len) || { log.count('\n') as u64 }
+    measure(filter, "find.str.absent", "MB/s", log.len) || { if log.find("connection refused") is Some(i) { i as u64 } else { 0 } }
+    measure(filter, "find.str.count", "MB/s", log.len) || { log.count("connection") as u64 }
+    measure(filter, "find.str.short", "MB/s", log.len) || { log.count("er") as u64 }
+    measure(filter, "lines", "MB/s", log.len) || {
+        var x = 0u64
+        for l in log.lines() { x = x *% 31 +% l.len as u64 }
+        x
+    }
+    measure(filter, "split.space", "MB/s", log.len) || {
+        var x = 0u64
+        for l in log.split(' ') { x = x *% 31 +% l.len as u64 }
+        x
+    }
+    measure(filter, "split.str", "MB/s", log.len) || {
+        var x = 0u64
+        for l in log.split(" ms ") { x = x *% 31 +% l.len as u64 }
+        x
+    }
+    measure(filter, "words", "MB/s", log.len) || {
+        var x = 0u64
+        for l in log.words() { x = x *% 31 +% l.len as u64 }
+        x
+    }
+    measure(filter, "utf8.ascii", "MB/s", log.len) || { is_utf8(log.bytes()) as u64 }
+    measure(filter, "utf8.mixed", "MB/s", mixed.len) || { is_utf8(mixed.bytes()) as u64 }
+    measure(filter, "chars.ascii", "MB/s", log.len) || {
+        var x = 0u64
+        for c in log.chars() { x +%= c as u64 }
+        x
+    }
+    measure(filter, "chars.mixed", "MB/s", mixed.len) || {
+        var x = 0u64
+        for c in mixed.chars() { x +%= c as u64 }
+        x
+    }
+    measure(filter, "chars.count", "MB/s", mixed.len) || { mixed.char_count() as u64 }
+    measure(filter, "replace", "MB/s", log.len) || {
+        provide Alloc = Arena(1.mib)
+        log.replace("error", "failure").len as u64
+    }
+    measure(filter, "to_upper", "MB/s", log.len) || {
+        provide Alloc = Arena(1.mib)
+        log.to_upper()[1000] as u64
+    }
+}
+
+fn numbers(filter: str, ints: str, floats: str)
+    needs Alloc, Clock, Out
+{
+    let whole = ints.lines().map(|l| l.to_i64() else { panic("not a number") }).collect()
+    let real = floats.lines().map(|l| l.to_f64() else { panic("not a number") }).collect()
+    let modest = real.iter().filter(|x| x.abs() < 1e6).collect()
+    let int_texts = ints.lines().collect()
+    let float_texts = floats.lines().collect()
+    measure(filter, "int.parse", "ns", whole.len) || {
+        var x = 0u64
+        for t in int_texts { x ^= (t.to_i64() else { 0 }) as u64 }
+        x
+    }
+    measure(filter, "float.parse", "ns", real.len) || {
+        var x = 0u64
+        for t in float_texts { x ^= (t.to_f64() else { 0.0 }).to_bits() }
+        x
+    }
+    measure(filter, "int.format", "ns", whole.len) || {
+        var x = 0u64
+        for n in whole { x +%= "{n}".len as u64 }
+        x
+    }
+    measure(filter, "float.format", "ns", real.len) || {
+        var x = 0u64
+        for n in real { x +%= "{n}".len as u64 }
+        x
+    }
+    measure(filter, "float.format.2", "ns", modest.len) || {
+        var x = 0u64
+        for n in modest { x +%= "{n:.2}".len as u64 }
+        x
+    }
+}
+
+fn keys(count: usize, seed: u64) -> Vec<u64>
+    needs Alloc
+{
+    provide Rand = Random.new(seed)
+    var v: Vec<u64> = Vec.with_capacity(count)
+    for _ in 0..count { v.push(Rand.next()) }
+    v
+}
+
+fn maps(filter: str, log: str)
+    needs Alloc, Clock, Out
+{
+    for (label, count) in [("small", 1000usize), ("large", 1000000usize)] {
+        let present = keys(count, 1)
+        let absent = keys(count, 2)
+        let rounds = if count < 100000 { 100usize } else { 1 }
+        measure(filter, "map.{label}.insert", "ns", count * rounds) || {
+            var x = 0u64
+            for _ in 0..rounds {
+                provide Alloc = Arena(1.mib)
+                var m: Map<u64, u64> = Map.new()
+                for k in present { m.insert(k, k) }
+                x += m.len as u64
+            }
+            x
+        }
+        var m: Map<u64, u64> = Map.new()
+        for k in present { m.insert(k, k) }
+        measure(filter, "map.{label}.hit", "ns", count * rounds) || {
+            var x = 0u64
+            for _ in 0..rounds { for k in present { if m.get(k) is Some(v) { x +%= v } } }
+            x
+        }
+        measure(filter, "map.{label}.miss", "ns", count * rounds) || {
+            var x = 0u64
+            for _ in 0..rounds { for k in absent { x += m.contains(k) as u64 } }
+            x
+        }
+        measure(filter, "map.{label}.iterate", "ns", count * rounds) || {
+            var x = 0u64
+            for _ in 0..rounds { for (k, v) in m.iter() { x +%= k ^ v +% 1 } }
+            x
+        }
+        measure(filter, "map.{label}.churn", "ns", count * rounds) || {
+            provide Alloc = Arena(1.mib)
+            var m: Map<u64, u64> = Map.new()
+            var x = 0u64
+            for _ in 0..rounds {
+                for i in 0..present.len {
+                    m.insert(present[i], i as u64)
+                    if i >= 100 { x +%= m.remove(present[i - 100]).or(0) }
+                }
+            }
+            x
+        }
+    }
+    let words = log.words().collect()
+    measure(filter, "map.words", "ns", words.len) || {
+        provide Alloc = Arena(1.mib)
+        var m: Map<str, u64> = Map.new()
+        for w in words { m.update(w, 0) |mut n| { n += 1 } }
+        m.len as u64
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Fs, Out
+    fails IoError
+{
+    let folder = args.at(1) else { panic("the folder with the test data is missing") }
+    let filter = args.at(2) else { "" }
+    let log = Fs.read_text("{folder}/log.txt")?
+    let mixed = Fs.read_text("{folder}/mixed.txt")?
+    for name in ["twitter", "citm_catalog", "canada"] { json(filter, folder, name)? }
+    typed(filter, folder)?
+    checksums(filter, log.bytes())
+    searching(filter, log, mixed)
+    numbers(filter, Fs.read_text("{folder}/ints.txt")?, Fs.read_text("{folder}/floats.txt")?)
+    maps(filter, log)
+}
