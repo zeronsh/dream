@@ -17,16 +17,59 @@ func @sum_of_a_range(v0: i64, v1: i64) -> i64 export {
 b0:
   v2 = iconst.i64 0
   v3 = iconst.i64 1
-  jump b1(v2, v0)
-b1(v4: i64, v5: i64):
-  v6 = cmp.slt v5, v1
-  br v6, b2, b3
+  v4 = iconst.i64 -16
+  v5 = iconst.i64 16
+  v6 = iconst.i64 15
+  v7 = vconst.i64x4 x0000000000000000000000000000000000000000000000000000000000000000
+  v8 = vconst.i64x4 x0000000000000000010000000000000002000000000000000300000000000000
+  v9 = vconst.i64x4 x0400000000000000040000000000000004000000000000000400000000000000
+  v10 = vconst.i64x4 x0800000000000000080000000000000008000000000000000800000000000000
+  v11 = vconst.i64x4 x0c000000000000000c000000000000000c000000000000000c00000000000000
+  v12 = vconst.i64x4 x1000000000000000100000000000000010000000000000001000000000000000
+  v13 = cmp.slt v0, v1
+  br v13, b1, b9(v2)
+b1:
+  v14 = sub v1, v0
+  v15 = and v14, v4
+  v16 = cmp.ugt v14, v6
+  br v16, b2, b6(v2, v0)
 b2:
-  v7 = add v5, v3
-  v8 = add v4, v5
-  jump b1(v8, v7)
-b3:
-  ret v4
+  v17 = splat.i64x4 v0
+  v18 = add v17, v8
+  jump b3(v7, v7, v7, v7, v18, v2)
+b3(v19: i64x4, v20: i64x4, v21: i64x4, v22: i64x4, v23: i64x4, v24: i64):
+  v25 = add v23, v12
+  v26 = add v19, v23
+  v27 = add v20, v23
+  v28 = add v27, v9
+  v29 = add v21, v23
+  v30 = add v29, v10
+  v31 = add v22, v23
+  v32 = add v31, v11
+  v33 = add v24, v5
+  v34 = cmp.ne v15, v33
+  br v34, b3(v26, v28, v30, v32, v25, v33), b4
+b4:
+  v35 = add v26, v28
+  v36 = add v30, v32
+  v37 = add v35, v36
+  v38 = reduce.add v37
+  v39 = add v0, v15
+  v40 = cmp.eq v15, v14
+  br v40, b5, b6(v38, v39)
+b5:
+  jump b9(v38)
+b6(v41: i64, v42: i64):
+  jump b7(v41, v42)
+b7(v43: i64, v44: i64):
+  v45 = add v44, v3
+  v46 = add v43, v44
+  v47 = cmp.slt v45, v1
+  br v47, b7(v46, v45), b8
+b8:
+  jump b9(v46)
+b9(v48: i64):
+  ret v48
 }
 
 declare @parse(i64) -> i64 fails i32
