@@ -1,0 +1,7 @@
+
+func @main(v0: i64) -> i64 {
+b0:
+  jump b1(v0)
+b1(v1: i64):
+  ret v1
+}

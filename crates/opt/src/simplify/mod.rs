@@ -144,6 +144,14 @@ impl<'a> Simplifier<'a> {
         }
         self.facts[i] = fact;
     }
+    fn know_types_of_skipped_values(&mut self) {
+        let unknown = Fact::top(Type::I64);
+        for (fact, v) in self.facts.iter_mut().zip(&self.f.values.raw) {
+            if *fact == unknown {
+                *fact = Fact::top(v.ty);
+            }
+        }
+    }
 
     pub fn function(&mut self) {
         let cfg = self.cfg.clone();
@@ -207,8 +215,11 @@ impl<'a> Simplifier<'a> {
             let into = if visited { &mut incoming } else { &mut pending };
             self.fans.edges(self.f, p, b, |e| into.push(e.target.args));
         }
-        if incoming.is_empty() && !open {
-            return false;
+        if incoming.is_empty() {
+            if !open {
+                return false;
+            }
+            self.know_types_of_skipped_values();
         }
         let n = self.f.blocks[b].params.len();
         for k in 0..n {
