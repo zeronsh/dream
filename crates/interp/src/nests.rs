@@ -178,7 +178,7 @@ impl Nest<'_> {
         self.add(row, y)
     }
     fn apart(&self, ty: Type) -> u32 {
-        if self.close { (ty.bytes() / 2).max(1) } else { ty.bytes() }
+        if self.close && !ty.is_float() { (ty.bytes() / 2).max(1) } else { ty.bytes() }
     }
     fn place(&mut self, k: usize) -> Value {
         let i = self.index();
