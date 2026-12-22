@@ -1,6 +1,6 @@
 use std.json
 use std.json.Json
-use std.os.IoError
+use std.os.{IoError, Mode}
 use std.task.{Cancelled, Channel, SendError}
 
 pub trait Actor: Owned {
@@ -37,6 +37,16 @@ pub struct Durable<A: Actor> {
 
 const REMEMBERED: usize = 3
 
+fn write_down(path: str, mode: Mode, text: str)
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path, mode)?
+    defer Fs.close(move file)
+    Fs.write_all(file, text.bytes())?
+    Fs.sync(file)?
+}
+
 impl<A: Actor> Durable<A> {
     pub fn wake(move fresh: A, path: str) -> Durable<A>
         needs Alloc, Fs
@@ -46,7 +56,11 @@ impl<A: Actor> Durable<A> {
         if !Fs.exists(path) { return me }
         let journal = Fs.read_text(path)?
         let whole = if journal.rfind("\n") is Some(last) { last + 1 } else { 0 }
-        if whole < journal.len { Fs.write_text(path, journal[..whole])? }
+        if whole < journal.len {
+            let mended = "{path}.mended"
+            write_down(mended, Mode.Write, journal[..whole])?
+            Fs.rename(mended, path)?
+        }
         for line in journal[..whole].lines() {
             me.replayed += 1
             let event: A.Event = json.parse(line) else {
@@ -70,7 +84,7 @@ impl<A: Actor> Durable<A> {
         let events = self.state.decide(message)
         var lines = "".to_string()
         for e in events { lines.push_str("{e.to_json()}\n") }
-        if !lines.is_empty() { Fs.append_text(self.path, lines)? }
+        if !lines.is_empty() { write_down(self.path, Mode.Append, lines)? }
         for e in events { self.state.apply(e) }
         let reply = self.state.answer(message, events)
         for e in move events { self.remember(move e) }
