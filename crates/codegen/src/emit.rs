@@ -198,7 +198,13 @@ where
             Terminal::Branch(t, e) => {
                 let ins = last();
                 self.loc[..ins.n()].copy_from_slice(&a.loc[ins.range()]);
-                self.branch(ins, t, e, next);
+                let ways = &f.succs.raw[f.blocks[node.block.unwrap()].succs.range()];
+                if next != Some(t) && next != Some(e) && ways[1].prob > ways[0].prob {
+                    self.branch(ins, t, e, Some(t));
+                    self.jump(t, next);
+                } else {
+                    self.branch(ins, t, e, next);
+                }
             }
             Terminal::Table => {
                 let Loc::Reg(x) = a.loc[last().ops as usize] else { unreachable!() };
