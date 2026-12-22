@@ -5,18 +5,19 @@ pub struct Val {
     pub owned: Set,
     pub top: Set,
     pub deep: Set,
+    pub home: Set,
 }
 impl Val {
-    pub const NONE: Val = Val { owned: Set::EMPTY, top: Set::EMPTY, deep: Set::EMPTY };
+    pub const NONE: Val = Val { owned: Set::EMPTY, top: Set::EMPTY, deep: Set::EMPTY, home: Set::EMPTY };
     #[inline]
     pub fn is_none(self) -> bool {
-        self == Val::NONE
+        Val { home: Set::EMPTY, ..self } == Val::NONE
     }
     pub fn join(self, o: Val, s: &mut Sets) -> Val {
         if self == o {
             return self;
         }
-        Val { owned: s.union(self.owned, o.owned), top: s.union(self.top, o.top), deep: s.union(self.deep, o.deep) }
+        Val { owned: s.union(self.owned, o.owned), top: s.union(self.top, o.top), deep: s.union(self.deep, o.deep), home: s.union(self.home, o.home) }
     }
     pub fn views(self, s: &mut Sets) -> Set {
         s.union(self.top, self.deep)

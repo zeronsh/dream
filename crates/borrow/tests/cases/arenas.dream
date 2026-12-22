@@ -128,7 +128,7 @@ fn e0504_callback_allocates(s: str) -> String? {
     provide Alloc = Arena(1.kib)
     Some(1u32).map(|x| s.to_string())
 }
-fn e0505_callback_fills_param(mut out: Vec<String>, s: str) {
+fn e0519_callback_fills_param(mut out: Vec<String>, s: str) {
     provide Alloc = Arena(1.kib)
     fill(mut out, |mut v| v.push(s.to_string()))
 }

@@ -99,7 +99,7 @@ impl<'a> Checker<'a> {
         match q.kind {
             PatKind::Bind { local, .. } => {
                 let borrowed = self.b.locals[local].kind == LocalKind::MutBorrow;
-                let cell = if borrowed { Cell { place: view.top, val: Val { deep: view.deep, ..Val::NONE }, ..Cell::default() } } else { Cell { val: view, ..Cell::default() } };
+                let cell = if borrowed { Cell { place: view.top, val: Val { deep: view.deep, home: view.home, ..Val::NONE }, ..Cell::default() } } else { Cell { val: view, ..Cell::default() } };
                 self.declare(local, cell);
             }
             PatKind::Wild => {}
@@ -158,7 +158,7 @@ impl<'a> Checker<'a> {
                 self.access(pl, Access::Borrow, span);
                 let mut val = pl.val;
                 if matches!(t.kind(), TyKind::Slice(_)) {
-                    val = Val { owned: val.owned, top: crate::sets::Set::EMPTY, deep: self.kept_behind(val, content_of(t)) };
+                    val = Val { top: crate::sets::Set::EMPTY, deep: self.kept_behind(val, content_of(t)), ..val };
                 }
                 Cell { place: self.borrow(pl, true), val: self.mask(val, t), ..Cell::default() }
             }

@@ -1,0 +1,218 @@
+use crate::check::{Checker, Operand};
+use crate::flow::{self, Builder, Flow, Flows};
+use crate::props;
+use crate::sets::Set;
+use crate::state::Cell;
+use crate::token::{NOWHERE, Token};
+use dream_base::sym;
+use dream_thir::*;
+
+impl<'a> Checker<'a> {
+    pub fn grows(&mut self, t: Ty, mode: Mode) -> bool {
+        let t = match (mode, t.kind()) {
+            (Mode::Mut, TyKind::Slice(x)) => x,
+            _ => t,
+        };
+        self.props(t) & props::GROWS != 0
+    }
+    fn needs_alloc(&mut self, sig: Option<&FnSig>) -> bool {
+        sig.is_some_and(|s| Builder { p: self.p, props: &mut self.s.props }.needs_alloc(s))
+    }
+
+    pub fn param_home(&mut self, l: LocalId, mode: Mode) -> Set {
+        if !self.runs.is_empty() {
+            return self.alloc_region();
+        }
+        let is_callback = self.is_callback(self.b.locals[l].ty);
+        if mode == Mode::Read && !is_callback {
+            return Set::EMPTY;
+        }
+        let (contract, is_handler) = Flows::contract(self.p, self.def);
+        let declared = self.needs_alloc(self.p.fns.get(&contract));
+        let in_current = match is_handler {
+            true => declared != self.is_handler_self(l),
+            false => declared || is_callback,
+        };
+        self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
+    }
+
+    fn callback_reaches(&mut self, t: Ty) -> bool {
+        let none = Generics::default();
+        if let TyKind::Closure(_, i, _) = t.kind() {
+            let Some(c) = self.b.closures.raw.get(i as usize) else { return true };
+            return self.grows(c.ret, Mode::Read) || c.fails.iter().any(|t| self.grows(*t, Mode::Read)) || self.changes_grown(t);
+        }
+        match flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)) {
+            Some(ft) => self.grows(ft.ret, Mode::Read) || ft.fails.iter().any(|t| self.grows(*t, Mode::Read)) || self.changes_grown(t),
+            None => false,
+        }
+    }
+    fn changes_grown(&mut self, t: Ty) -> bool {
+        let none = Generics::default();
+        if let TyKind::Closure(_, i, _) = t.kind() {
+            let Some(c) = self.b.closures.raw.get(i as usize) else { return true };
+            return c.params.iter().any(|q| q.mode != Mode::Read && self.grows(self.b.locals[q.local].ty, q.mode));
+        }
+        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.params.iter().any(|q| q.0 != Mode::Read && self.grows(q.1, q.0)))
+    }
+
+    fn handed_by_service(&mut self, service: Ty) -> Set {
+        if !(Builder { p: self.p, props: &mut self.s.props }).hands_out(service) {
+            return Set::EMPTY;
+        }
+        match self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) {
+            Some(handler) => self.token(Token::Region { handler }),
+            None => self.token(Token::Caller { alloc: false }),
+        }
+    }
+    fn homes_of_services(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys) -> Set {
+        let mut homes = Set::EMPTY;
+        if let Callee::Service { service, .. } = callee {
+            homes = self.handed_by_service(service);
+        }
+        if contract.hands_out {
+            for s in sig.map_or(&[][..], |s| &s.needs) {
+                let more = self.handed_by_service(s.subst(targs));
+                homes = self.union(homes, more);
+            }
+        }
+        homes
+    }
+    fn homes_of_operands(&mut self, list: &[Arg], first: usize) -> Set {
+        let mut homes = Set::EMPTY;
+        for (i, a) in list.iter().enumerate() {
+            let Some(op) = self.pending.get(first + i).copied().filter(|op| !op.val.home.is_empty()) else { continue };
+            if !self.is_callback_operand(&op) && a.mode != Mode::Read && self.grows(op.ty, a.mode) {
+                homes = self.union(homes, op.val.home);
+            }
+        }
+        homes
+    }
+    fn is_callback_operand(&self, op: &Operand) -> bool {
+        matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty)
+    }
+
+    pub fn homes_given(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, list: &[Arg], first: usize) -> Set {
+        let mut homes = self.homes_of_operands(list, first);
+        let services = self.homes_of_services(callee, contract, sig, targs);
+        homes = self.union(homes, services);
+        if self.needs_alloc(sig) {
+            let here = self.alloc_region();
+            homes = self.union(homes, here);
+        }
+        let from = first - matches!(callee, Callee::Value(_)) as usize;
+        for i in from..self.pending.len() {
+            let op = self.pending[i];
+            if !op.val.home.is_empty() && (i < first || self.is_callback_operand(&op)) && self.callback_reaches(op.ty) {
+                homes = self.union(homes, op.val.home);
+            }
+        }
+        homes
+    }
+
+    pub fn check_homes(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) {
+        if !self.reach {
+            return;
+        }
+        if self.needs_alloc(sig) {
+            let sig = sig.unwrap();
+            let here = self.alloc_region();
+            for (i, a) in list.iter().enumerate() {
+                let Some(op) = self.pending.get(first + i).copied() else { continue };
+                let is_callback = self.is_callback_operand(&op);
+                let concerned = if is_callback { self.callback_reaches(op.ty) } else { a.mode != Mode::Read && self.grows(op.ty, a.mode) };
+                if !concerned || op.poison != 0 {
+                    continue;
+                }
+                let Some(foreign) = self.outside(op.val.home, here) else { continue };
+                let declared = sig.params.get(i).map_or(Ty::ERROR, |q| q.ty);
+                if matches!(callee, Callee::Trait { .. }) || self.may_grow(declared, &sig.generics) {
+                    return self.report_foreign_memory(&op, foreign, is_callback);
+                }
+            }
+        }
+        let handed = self.homes_of_operands(list, first);
+        let from = first - matches!(callee, Callee::Value(_)) as usize;
+        for i in from..self.pending.len() {
+            let op = self.pending[i];
+            if i >= first && (self.closure_in(op.expr).is_some() || !self.is_callback_operand(&op)) || !self.changes_grown(op.ty) {
+                continue;
+            }
+            let from_caller = self.is_callback(op.ty);
+            let (sets, tokens) = (&self.s.sets, &self.s.tokens);
+            let known = sets.get(op.val.home);
+            let foreign = sets.get(handed).iter().copied().find(|t| !known.contains(t) && !(from_caller && matches!(tokens.all[*t as usize], Token::Param { .. })));
+            if let Some(t) = foreign {
+                return self.report_foreign_memory(&op, t, true);
+            }
+        }
+    }
+    fn outside(&self, homes: Set, here: Set) -> Option<u32> {
+        if homes == here {
+            return None;
+        }
+        let here = self.s.sets.get(here);
+        self.s.sets.get(homes).iter().copied().find(|t| !here.contains(t))
+    }
+
+    fn may_grow(&mut self, declared: Ty, g: &Generics) -> bool {
+        match declared.kind() {
+            TyKind::Param(i, _) => match g.params.get(i as usize).map(|q| q.kind) {
+                Some(GenericKind::Implicit(b)) => match b.kind() {
+                    TyKind::Adt(_, args) => args.iter().any(|a| self.may_grow(*a, g)),
+                    _ => self.may_grow(b, g),
+                },
+                _ => g.bounds.iter().filter(|b| b.ty == declared).any(|b| self.grows_through(b.trait_, g, 0)),
+            },
+            TyKind::Fn(ft) => self.may_grow(ft.ret, g) || ft.fails.iter().any(|t| self.may_grow(*t, g)) || ft.params.iter().any(|q| q.0 != Mode::Read && self.may_grow(q.1, g)),
+            TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) => self.may_grow(x, g),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.may_grow(*t, g)),
+            TyKind::Adt(d, args) => {
+                let blank = vec![Ty::UNIT; args.len()];
+                self.props(Ty::adt(d, &blank)) & props::GROWS != 0 || args.iter().any(|a| self.may_grow(*a, g))
+            }
+            _ => self.props(declared) & props::GROWS != 0,
+        }
+    }
+    fn grows_through(&mut self, t: TraitRef, g: &Generics, depth: u32) -> bool {
+        if self.p.lang.items.get(&sym::ITER) == Some(&t.def) {
+            return t.args.iter().any(|a| self.may_grow(*a, g));
+        }
+        let Some(tr) = self.p.traits.get(&t.def) else { return true };
+        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && sig.params.iter().any(|q| q.mode != Mode::Read)) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
+    }
+
+    pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, depth: u32) {
+        if homes.is_empty() || depth > 8 {
+            return;
+        }
+        if root != NOWHERE && self.is_body_local(root) {
+            let c = self.s.state.cells[root as usize];
+            let mut val = c.val;
+            val.home = self.union(val.home, homes);
+            self.s.state.set(root as usize, Cell { val, ..c });
+        }
+        if lent.is_empty() {
+            return;
+        }
+        let roots: Vec<u32> = self.s.sets.get(lent).iter().map(|t| self.s.tokens.root(*t)).filter(|r| *r != NOWHERE && *r != root).collect();
+        for r in roots {
+            let further = if self.is_body_local(r) { self.s.state.cells[r as usize].place } else { Set::EMPTY };
+            self.rehome(r, further, homes, depth + 1);
+        }
+    }
+
+    pub fn check_provided_memory(&mut self, service: Ty, value: ExprId, home: Set) {
+        if home.is_empty() || !self.reach {
+            return;
+        }
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        if !self.captured_services(service, self.ty(value)).iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) {
+            return;
+        }
+        let here = self.alloc_region();
+        if let Some(foreign) = self.outside(home, here) {
+            self.report_foreign_handler(service, value, foreign);
+        }
+    }
+}

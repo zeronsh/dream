@@ -1,0 +1,338 @@
+use std.alloc.{Fixed, Heap}
+use std.mem.replace
+
+fn e0519_grow_in_other_region()
+    needs Alloc
+{
+    var a = vector(3)
+    provide Alloc = Heap {}
+    a.push(4)
+}
+
+fn e0519_free_in_other_region()
+    needs Alloc
+{
+    let a = vector(3)
+    provide Alloc = Heap {}
+    a.free()
+}
+
+fn e0519_moved_first()
+    needs Alloc
+{
+    let a = vector(3)
+    provide Alloc = Heap {}
+    var b = move a
+    b.push(4)
+}
+
+fn e0519_inside_a_struct()
+    needs Alloc
+{
+    var s = Bag { items: [1], other: 2 }
+    provide Alloc = Heap {}
+    s.items.push(1)
+}
+
+fn e0519_inside_a_tuple()
+    needs Alloc
+{
+    let pair = (1, vector(2))
+    provide Alloc = Heap {}
+    var (n, items) = move pair
+    items.push(n)
+}
+
+fn e0519_element()
+    needs Alloc
+{
+    var rows: Vec<Vec<i32>> = [vector(1), vector(2)]
+    provide Alloc = Heap {}
+    rows[0].push(1)
+}
+
+fn e0519_elements()
+    needs Alloc
+{
+    var rows: Vec<Vec<i32>> = [vector(1), vector(2)]
+    provide Alloc = Heap {}
+    for mut r in mut rows { r.push(1) }
+}
+
+fn e0519_through_a_function()
+    needs Alloc
+{
+    var a = vector(3)
+    provide Alloc = Heap {}
+    add_one(mut a)
+}
+
+fn e0519_moved_through_a_function()
+    needs Alloc
+{
+    let a = vector(3)
+    provide Alloc = Heap {}
+    var b = same(move a)
+    b.push(1)
+}
+
+fn e0519_inner_memory_after_return()
+    needs Alloc
+{
+    var outer = Heap {}
+    provide Alloc = Heap {}
+    var a = vector(3)
+    {
+        provide Alloc = move outer
+        a.push(2)
+    }
+}
+
+fn e0519_mixed_collection()
+    needs Alloc
+{
+    let first = vector(3)
+    provide Alloc = Heap {}
+    var rows: Vec<Vec<i32>> = []
+    rows.push(move first)
+    rows[0].push(2)
+}
+
+fn e0519_in_a_closure()
+    needs Alloc
+{
+    var a = vector(3)
+    provide Alloc = Heap {}
+    each(3, |i| a.push(i))
+}
+
+fn e0519_closure_from_outside()
+    needs Alloc
+{
+    let grow = |mut v: Vec<i32>| v.push(1)
+    provide Alloc = Heap {}
+    var a = vector(3)
+    grow(mut a)
+}
+
+fn e0519_closure_from_outside_passed_on()
+    needs Alloc
+{
+    let grow = |mut v: Vec<i32>| v.push(1)
+    provide Alloc = Heap {}
+    var a = vector(3)
+    change(mut a, grow)
+}
+
+fn e0519_inline_closure_on_outer_memory()
+    needs Alloc
+{
+    var a = vector(3)
+    provide Alloc = Heap {}
+    change(mut a, |mut v| v.push(1))
+}
+
+fn e0519_scratch_given_to_callback(f: fn(mut Vec<i32>)) {
+    provide Alloc = Heap {}
+    var a = vector(3)
+    f(mut a)
+}
+
+fn e0519_callback_result(f: fn() -> Vec<i32>) {
+    provide Alloc = Heap {}
+    var a = f()
+    a.push(1)
+}
+
+fn e0519_owned_param_without_alloc(move v: Vec<i32>) {
+    provide Alloc = Heap {}
+    var w = move v
+    w.push(1)
+}
+
+fn e0505_param_without_alloc(mut v: Vec<i32>) {
+    provide Alloc = Heap {}
+    v.clear()
+    add_one(mut v)
+}
+
+fn e0519_fixed_buffer()
+    needs Alloc
+{
+    var a = vector(3)
+    var space = [0u8; 256]
+    provide Alloc = Fixed { buffer: mut space }
+    a.push(3)
+}
+
+fn e0519_string()
+    needs Alloc
+{
+    let n = 3
+    var s: String = "n = {n}"
+    provide Alloc = Heap {}
+    s.push_str("!")
+}
+
+fn e0519_iterator_items()
+    needs Alloc
+{
+    let rows: Vec<Vec<i32>> = [vector(1), vector(2)]
+    provide Alloc = Heap {}
+    for mut r in move rows { r.push(1) }
+}
+
+fn vector(n: i32) -> Vec<i32>
+    needs Alloc
+{
+    var v: Vec<i32> = []
+    for i in 0..n { v.push(i) }
+    v
+}
+
+fn each(n: i32, f: fn(i32)) { for i in 0..n { f(i) } }
+
+struct Bag {
+    items: Vec<i32>
+    other: i32
+}
+
+fn add_one(mut v: Vec<i32>)
+    needs Alloc
+{
+    v.push(1)
+}
+
+fn same(move v: Vec<i32>) -> Vec<i32> { v }
+
+fn change(mut v: Vec<i32>, f: fn(mut Vec<i32>)) { f(mut v) }
+
+service Names {
+    fn all() -> Vec<i32>
+    fn put(x: i32)
+}
+
+struct Kept {
+    names: Vec<i32>
+}
+
+impl Names for Kept {
+    fn all(mut self) -> Vec<i32> {
+        replace(mut self.names, Vec.new())
+    }
+    fn put(mut self, x: i32)
+        needs Alloc
+    {
+        self.names.push(x)
+    }
+}
+
+fn e0519_memory_of_a_service()
+    needs Names, Alloc
+{
+    var all = Names.all()
+    all.push(1)
+}
+
+fn names() -> Vec<i32>
+    needs Names
+{
+    Names.all()
+}
+
+fn e0519_memory_of_a_service_behind_a_function()
+    needs Names, Alloc
+{
+    var all = names()
+    all.push(1)
+}
+
+fn e0519_handler_made_elsewhere()
+    needs Alloc
+{
+    let kept = Kept { names: [1] }
+    provide Alloc = Heap {}
+    provide Names = move kept
+    Names.put(1)
+}
+
+fn handler_made_here()
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    provide Names = Kept { names: [1] }
+    Names.put(1)
+}
+
+fn empty_until_used()
+    needs Alloc
+{
+    var a: Vec<i32> = []
+    provide Alloc = Heap {}
+    for i in 0..3 { a.push(i) }
+}
+
+fn changed_in_place()
+    needs Alloc
+{
+    var a = vector(3)
+    provide Alloc = Heap {}
+    a[0] = 5
+    a.clear()
+    sum(a)
+}
+
+fn sum(v: Vec<i32>)
+    needs Alloc
+{
+    var copy = v.clone()
+    copy.push(1)
+}
+
+fn read_from_outside(names: [str]) -> usize {
+    provide Alloc = Heap {}
+    var seen: Vec<String> = []
+    for n in names { seen.push(n.to_string()) }
+    for mut s in mut seen { s.push_str("!") }
+    seen.len
+}
+
+fn moved_in_and_kept()
+    needs Alloc
+{
+    let first = vector(3)
+    provide Alloc = Heap {}
+    var rows: Vec<Vec<i32>> = []
+    rows.push(move first)
+}
+
+fn callback_grows_its_argument(f: fn(mut Vec<i32>))
+    needs Alloc
+{
+    var a = vector(3)
+    f(mut a)
+    a.push(2)
+}
+
+fn callback_result_grows(f: fn() -> Vec<i32>)
+    needs Alloc
+{
+    var a = f()
+    a.push(2)
+}
+
+fn callbacks_in_one_region()
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    callback_grows_its_argument(|mut v| v.push(1))
+    callback_result_grows(|| vector(2))
+}
+
+fn passed_through_and_grown(move a: Vec<i32>) -> Vec<i32>
+    needs Alloc
+{
+    var b = same(move a)
+    b.push(1)
+    b
+}

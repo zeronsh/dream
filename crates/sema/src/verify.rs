@@ -643,7 +643,8 @@ impl Verifier<'_> {
                 };
                 self.b.pat_lists[before].iter().chain(&self.b.pat_lists[after]).for_each(|q| self.pat(*q, el));
                 if rest.is_some() {
-                    self.pat(rest, whole);
+                    let counted = matches!(t.kind(), TyKind::Array(..)) && matches!(self.b.pats[rest].ty.kind(), TyKind::Array(s, _) if s == el);
+                    self.pat(rest, if counted { self.b.pats[rest].ty } else { whole });
                 }
             }
             PatKind::IterSeq { items, .. } => self.b.pat_lists[items].iter().for_each(|q| self.pat(*q, self.b.pats[*q].ty)),

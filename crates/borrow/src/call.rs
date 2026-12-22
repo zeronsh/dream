@@ -25,7 +25,7 @@ impl std::ops::Deref for Contract<'_> {
 }
 
 impl<'a> Checker<'a> {
-    fn callee_contract(&mut self, callee: Callee) -> (Contract<'a>, Option<&'a FnSig>, Tys) {
+    pub fn callee_contract(&mut self, callee: Callee) -> (Contract<'a>, Option<&'a FnSig>, Tys) {
         let (d, args) = match callee {
             Callee::Fn { def, args } => (def, args),
             Callee::Trait { method, args, .. } | Callee::Service { method, args, .. } => (method, args),
@@ -44,7 +44,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, places_as_views: true }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, hands_out: false, places_as_views: true }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert(t, made.clone());
@@ -119,8 +119,9 @@ impl<'a> Checker<'a> {
         if closures {
             for (i, a) in list.iter().enumerate() {
                 if let Some((c, owned)) = self.closure_in(a.value) {
+                    let homes = self.homes_given(callee, &contract, sig, targs, list, first);
                     let cb = contract.callbacks.get(i).and_then(|c| c.as_ref()).cloned();
-                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)), (overlap, entered));
+                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)), (overlap, entered, homes));
                     if owned && !(v.is_none() && self.b.closures[c].captures.is_empty()) {
                         let region = self.allocate(self.span(a.value));
                         v.owned = self.union(v.owned, region);
@@ -149,7 +150,12 @@ impl<'a> Checker<'a> {
             self.siblings = usize::MAX;
         }
         self.activate(e, first);
-        let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown);
+        let homes = self.homes_given(callee, &contract, sig, targs, list, first);
+        let known = self.diags.len();
+        let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, homes);
+        if self.diags.len() == known {
+            self.check_homes(callee, sig, list, first);
+        }
         self.callee = DefId::NONE;
         self.pending.truncate(base);
         if self.ty(e) == Ty::NEVER {
@@ -217,7 +223,7 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn is_callback(&self, t: Ty) -> bool {
+    pub fn is_callback(&self, t: Ty) -> bool {
         flow::callback_type(t, self.sig.map_or(&Generics::default(), |s| &s.generics)).is_some()
     }
     fn check_running_arguments(&mut self, sig: &FnSig, first: usize) {
@@ -446,7 +452,7 @@ impl<'a> Checker<'a> {
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
         let mut slot = |i: usize, bit: u16| if k & bit != 0 { self.gather(sink[i], i, cx, places) } else { Set::EMPTY };
-        let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1) };
+        let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         Val { owned: self.regions(v.owned), ..v }
     }
 
@@ -488,7 +494,7 @@ impl<'a> Checker<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn finish_call(&mut self, e: ExprId, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize, thrown: Val) -> (Val, Val) {
+    fn finish_call(&mut self, e: ExprId, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize, thrown: Val, homes: Set) -> (Val, Val) {
         let t = self.ty(e);
         let k = self.props(t);
         let needs: &[Ty] = sig.map_or(&[], |s| &s.needs);
@@ -519,7 +525,7 @@ impl<'a> Checker<'a> {
         if let Callee::Service { .. } = callee {
             let builder = Builder { p: self.p, props: &mut self.s.props };
             let from_caller = sig.is_some_and(|s| builder.needs_alloc(s));
-            let v = Val { owned: if from_caller { Set::EMPTY } else { site.services }, top: site.services, deep: site.services };
+            let v = Val { owned: if from_caller { Set::EMPTY } else { site.services }, top: site.services, deep: site.services, home: Set::EMPTY };
             let v = self.mask(v, t);
             ok = self.join(ok, v);
         }
@@ -537,9 +543,18 @@ impl<'a> Checker<'a> {
             }
             err = self.join(err, v);
         }
+        if k & props::GROWS != 0 {
+            ok.home = self.union(ok.home, homes);
+        }
+        if fails_with_views && self.props(fails) & props::GROWS != 0 {
+            err.home = self.union(err.home, homes);
+        }
         for i in first..self.pending.len() {
             let op = self.pending[i];
             let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
+            if self.grows(op.ty, Mode::Mut) {
+                self.rehome(pl.root, pl.lent, homes, 0);
+            }
             let Some(sink) = contract.params.get(i - first) else { continue };
             let mut sink = *sink;
             if matches!(op.ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) && i - first < flow::MAX_PARAMS {
@@ -552,7 +567,7 @@ impl<'a> Checker<'a> {
                 self.gather_all(&sink, op.ty, &site, false)
             };
             let own = self.pending[i].val;
-            let fresh = Val { owned: self.minus(v.owned, own.owned), top: self.minus(v.top, own.top), deep: self.minus(v.deep, own.deep) };
+            let fresh = Val { owned: self.minus(v.owned, own.owned), top: self.minus(v.top, own.top), deep: self.minus(v.deep, own.deep), home: Set::EMPTY };
             if !fresh.is_none() {
                 self.store(&pl, v, false, self.span(e));
             }
@@ -584,7 +599,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, (overlap, entered): (Callbacks, Option<Entered>)) -> (Val, Val) {
+    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, (overlap, entered, homes): (Callbacks, Option<Entered>, Set)) -> (Val, Val) {
         let closure = &self.b.closures[c];
         let owned = closure.kind == FnKind::Owned;
         let mut captured = Val::NONE;
@@ -644,8 +659,11 @@ impl<'a> Checker<'a> {
                     let alloc = self.alloc_region();
                     let from = self.gather_all(&a.from, t, &Site { alloc, ..site }, false);
                     let keep = |s: Set, slot: usize| if a.explicit >> slot & 1 != 0 { s } else { Set::EMPTY };
-                    cell.val = Val { owned: keep(cell.val.owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP) };
+                    cell.val = Val { owned: keep(cell.val.owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP), ..cell.val };
                     cell.val = self.join(cell.val, from);
+                    if self.props(t) & props::GROWS != 0 {
+                        cell.val.home = self.union(cell.val.home, homes);
+                    }
                 }
                 self.declare(q.local, cell);
                 if q.pat.is_some() {
@@ -711,21 +729,22 @@ impl<'a> Checker<'a> {
             let lent = self.borrow(&pl, exclusive);
             let inner = cell.val.views(&mut self.s.sets);
             let inner = self.union(inner, lent);
-            held = self.join(held, Val { owned: cell.val.owned, top: inner, deep: inner });
+            held = self.join(held, Val { owned: cell.val.owned, top: inner, deep: inner, home: Set::EMPTY });
         }
         (self.closure_value(held, produced), error)
     }
     fn closure_value(&mut self, held: Val, produced: Val) -> Val {
         let held = held.all(&mut self.s.sets);
         let deep = produced.views(&mut self.s.sets);
-        Val { owned: produced.owned, top: self.union(held, deep), deep }
+        let here = self.alloc_region();
+        Val { owned: produced.owned, top: self.union(held, deep), deep, home: self.union(produced.home, here) }
     }
     fn outside_closure(&mut self, v: Val, c: ClosureId) -> Val {
         let own = &self.b.closures[c].params;
         let tokens = &self.s.tokens;
         let sets = &mut self.s.sets;
         let mut keep = |s: Set| sets.filter(s, |t| !matches!(tokens.all[t as usize], Token::Param { local, .. } if own.iter().any(|q| q.local == local)));
-        Val { owned: keep(v.owned), top: keep(v.top), deep: keep(v.deep) }
+        Val { owned: keep(v.owned), top: keep(v.top), deep: keep(v.deep), ..v }
     }
     fn capture_place(&mut self, l: LocalId) -> Place {
         let c = self.s.state.cells[l.0 as usize];
@@ -862,8 +881,8 @@ impl<'a> Checker<'a> {
         let all = self.collect(base);
         let t = self.ty(e);
         let v = match op {
-            PtrLoad | PtrPeek | AtomicLoad | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep },
-            SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep },
+            PtrLoad | PtrPeek | AtomicLoad | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
+            SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY },
             _ => all,
         };
         self.mask(v, t)

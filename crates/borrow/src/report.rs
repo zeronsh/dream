@@ -238,6 +238,9 @@ impl<'a> Checker<'a> {
         self.report(d);
     }
     pub fn report_stored(&mut self, t: u32, l: LocalId, span: Span) {
+        if matches!(self.s.tokens.all[t as usize], Token::Region { .. }) && self.diags.iter().any(|d| d.code == "E0519") {
+            return;
+        }
         let name = self.root_text(l.0);
         let from = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
@@ -345,6 +348,48 @@ impl<'a> Checker<'a> {
         let name = self.p.ty_str(service);
         let d = Diag::error("E0514", span, format!("`{name}` cannot be used here: this closure runs on several threads at once"));
         self.report(d.note(if name == "Alloc" { "give each run its own memory: `provide Alloc = Arena.new(4096)` inside the closure".into() } else { format!("return what is needed and use `{name}` after the parallel part") }));
+    }
+    fn origin_of_memory(&self, t: u32) -> &'static str {
+        match self.s.tokens.all[t as usize] {
+            Token::Region { handler } if self.is_alloc_handler(handler) => "it is from another `Alloc`",
+            Token::Region { .. } | Token::Caller { alloc: false } => "it belongs to a service",
+            Token::Caller { alloc: true } => "it is from the `Alloc` around the current one",
+            _ => "it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`",
+        }
+    }
+    fn is_alloc_handler(&self, h: LocalId) -> bool {
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        self.provides.iter().any(|(s, l)| *l == h && matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc))
+    }
+    fn label_regions(&mut self, mut d: Diag, foreign: u32) -> Diag {
+        let here = self.alloc_region();
+        if let [t] = *self.s.sets.get(here)
+            && let Token::Region { handler } = self.s.tokens.all[t as usize]
+        {
+            d = d.label(self.b.locals[handler].span, "the current `Alloc`");
+        }
+        if let Token::Region { handler } = self.s.tokens.all[foreign as usize] {
+            d = d.label(self.b.locals[handler].span, "the memory is from here");
+        }
+        d
+    }
+    pub fn report_foreign_memory(&mut self, op: &Operand, foreign: u32, is_callback: bool) {
+        let name = self.text(op.expr).map_or("this value".into(), |t| format!("`{t}`"));
+        let callee = if self.callee.is_some() { format!("`{}`", self.p.defs[self.callee].name) } else { "this call".into() };
+        let origin = self.origin_of_memory(foreign);
+        let msg = if is_callback { format!("{name} and {callee} would grow or free the same memory with different `Alloc`s: {origin}") } else { format!("{callee} may grow or free the memory of {name}, but {origin}") };
+        let d = self.label_regions(Diag::error("E0519", self.span(op.expr), msg), foreign);
+        self.report(d.note(if is_callback {
+            "an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both".into()
+        } else {
+            format!("an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create {name} inside of it, or go on with a copy (`.clone()`)")
+        }));
+    }
+    pub fn report_foreign_handler(&mut self, service: Ty, value: ExprId, foreign: u32) {
+        let origin = self.origin_of_memory(foreign);
+        let d = Diag::error("E0519", self.span(value), format!("this handler of `{}` would grow or free its memory with the current `Alloc`, but {origin}", self.p.ty_str(service)));
+        let d = self.label_regions(d, foreign);
+        self.report(d.note("an `Alloc` can only grow or free what it handed out: create the handler's value next to its `provide`, under the same `Alloc`"));
     }
     pub fn report_dropped(&mut self, e: ExprId) {
         let t = self.p.ty_str(self.ty(e));

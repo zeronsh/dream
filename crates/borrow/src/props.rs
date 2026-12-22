@@ -13,8 +13,9 @@ pub const STORES_LINEAR: u16 = 128;
 pub const VIEWS_OWNED: u16 = 256;
 pub const CONFINED: u16 = 512;
 pub const GENERIC: u16 = 1024;
+pub const GROWS: u16 = 2048;
 const KNOWN: u16 = 1 << 15;
-const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED;
+const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED | GROWS;
 
 #[derive(Default)]
 pub struct Props {
@@ -79,7 +80,10 @@ impl Props {
         match t.kind() {
             TyKind::Str => V0,
             TyKind::Slice(x) | TyKind::View(x) => V0 | behind_view(self.of(p, x)),
-            TyKind::MutRef(x) => V0 | EXCLUSIVE | behind_view(self.of(p, x)),
+            TyKind::MutRef(x) => {
+                let content = self.of(p, x);
+                V0 | EXCLUSIVE | behind_view(content) | content & GROWS
+            }
             TyKind::Ptr(x) => O | V0 | behind_ptr(self.of(p, x)),
             TyKind::Array(x, _) => LENDS | self.of(p, x),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
@@ -89,7 +93,7 @@ impl Props {
                 let mut r = if a.linear { LINEAR } else { 0 } | if confined { CONFINED } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     r |= match f.ty.kind() {
-                        TyKind::Ptr(x) => O | LENDS | behind_ptr(self.of(p, x.subst(args))),
+                        TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),
                         _ => self.of(p, f.ty.subst(args)),
                     };
                 }
@@ -100,7 +104,7 @@ impl Props {
             TyKind::Opaque(f, args) => {
                 let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, o.item.subst(args)));
                 let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 };
-                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed
+                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS)
             }
             TyKind::Param(..) | TyKind::Assoc { .. } => UNKNOWN_CONTENT | GENERIC,
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,

@@ -89,6 +89,7 @@ pub struct Flow {
     pub callbacks: Vec<Option<Callback>>,
     pub wraps: u32,
     pub fresh: u64,
+    pub hands_out: bool,
     pub places_as_views: bool,
 }
 #[derive(Clone, Debug)]
@@ -270,6 +271,18 @@ impl Builder<'_> {
                 })
             })
     }
+    pub fn hands_out(&mut self, service: Ty) -> bool {
+        let TyKind::Service(d, args) = service.kind() else { return true };
+        let Some(sv) = self.p.services.get(&d) else { return true };
+        self.p.lang.items.get(&sym::ALLOC) != Some(&d)
+            && sv.methods.iter().any(|(_, m)| {
+                self.p.fns.get(m).is_none_or(|sig| {
+                    let mut grows = |t: Ty| self.props.of(self.p, t.subst(args)) & props::GROWS != 0;
+                    let handed = grows(sig.ret) || sig.fails.iter().any(|t| grows(*t)) || sig.params.iter().skip(sig.has_self as usize).any(|q| q.mode == Mode::Mut && grows(q.ty) || callback_type(q.ty, &sig.generics).is_some_and(|ft| ft.params.iter().any(|q| q.0 != Mode::Read && grows(q.1))));
+                    handed && !self.needs_alloc(sig)
+                })
+            })
+    }
     pub fn needs_alloc(&self, sig: &FnSig) -> bool {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         matches!(sig.flavor, FnFlavor::Comptime | FnFlavor::Macro) || sig.needs.iter().any(|t| matches!(t.kind(), TyKind::Service(d, _) if Some(d) == alloc))
@@ -296,7 +309,8 @@ impl Builder<'_> {
             params.insert(0, (h.params.first().map_or(Mode::Read, |q| q.mode), Ty::UNIT));
             kept = Some(self.ambient(&h.needs) & !ambient);
         }
-        self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps }, &sig.generics)
+        let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
+        Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps }, &sig.generics) }
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
         self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false, keeps: false }, generics)
@@ -331,10 +345,10 @@ impl Builder<'_> {
         let n = sig.params.len();
         if n > MAX_PARAMS {
             let open = [!0; 3];
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks: vec![None; n], wraps: 0, fresh: !0, places_as_views: true };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks: vec![None; n], wraps: 0, fresh: !0, hands_out: false, places_as_views: true };
         }
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, places_as_views: false };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, hands_out: false, places_as_views: false };
         }
         let mut cx = self.context(generics);
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
@@ -450,7 +464,7 @@ impl Builder<'_> {
             }));
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, fresh, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view) }
+        Flow { result, error, item, params, callbacks, wraps, fresh, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view) }
     }
 }
 

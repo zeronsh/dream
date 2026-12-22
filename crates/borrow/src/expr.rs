@@ -162,7 +162,7 @@ impl<'a> Checker<'a> {
                 let ok = self.mask(v, x.ty);
                 self.otherwise(value, ok, block)
             }
-            ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None)).0,
+            ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None, Set::EMPTY)).0,
             ExprKind::Assign { place, value } => self.assign(place, value, x.span),
             ExprKind::AssignOp { place, value, .. } => {
                 let pl = self.place(place);
@@ -250,7 +250,7 @@ impl<'a> Checker<'a> {
     fn boxed(&mut self, v: Val, e: ExprId) -> Val {
         let deep = v.views(&mut self.s.sets);
         let region = self.allocate(self.span(e));
-        Val { owned: self.union(v.owned, region), top: Set::EMPTY, deep }
+        Val { owned: self.union(v.owned, region), top: Set::EMPTY, deep, home: self.union(v.home, region) }
     }
 
     fn coerce(&mut self, e: ExprId, c: Coercion, a: ExprId) -> Val {
@@ -289,13 +289,13 @@ impl<'a> Checker<'a> {
             }
         }
         self.collect(from);
-        if scratch {
+        if scratch && !self.runs_while_compiling() {
             let root = self.temp_root(e, true);
             let top = self.token(Token::Loan { root, path: Path::ROOT, exclusive: false, site: self.span(e) });
             return Val { top, ..Val::NONE };
         }
         let region = self.allocate(self.span(e));
-        self.mask(Val { owned: region, top: region, deep: Set::EMPTY }, self.ty(e))
+        self.mask(Val { owned: region, top: region, deep: Set::EMPTY, home: region }, self.ty(e))
     }
 
     fn adt(&mut self, e: ExprId, fields: List<FieldInit>, base: ExprId) -> Val {
@@ -322,7 +322,7 @@ impl<'a> Checker<'a> {
     fn stored_value(&mut self, e: ExprId) -> Val {
         let v = self.expr(e);
         if matches!(self.ty(e).kind(), TyKind::Ptr(_)) {
-            return Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, deep: v.deep };
+            return Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, ..v };
         }
         v
     }
@@ -376,7 +376,7 @@ impl<'a> Checker<'a> {
         self.access(&pl, Access::Write, span);
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
-        let v = if matches!(t.kind(), TyKind::Ptr(_)) && !direct { Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, deep: v.deep } } else { v };
+        let v = if matches!(t.kind(), TyKind::Ptr(_)) && !direct { Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, ..v } } else { v };
         self.store(&pl, v, true, span);
         Val::NONE
     }
@@ -414,6 +414,7 @@ impl<'a> Checker<'a> {
                     let seen = self.service_views(used);
                     val.top = self.union(val.top, seen);
                 }
+                self.check_provided_memory(service, value, val.home);
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provides.push((service, handler));
             }
@@ -723,12 +724,12 @@ impl<'a> Checker<'a> {
     pub fn items_of(&mut self, v: Val, t: Ty, item: Ty) -> Val {
         let views = if matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..)) { v.deep } else { v.views(&mut self.s.sets) };
         if views.is_empty() {
-            return Val { owned: v.owned, top: views, deep: views };
+            return Val { top: views, deep: views, ..v };
         }
         let seen = Viewed::of(self.p, item);
         let top = self.supplying(views, &seen.top, &seen.open[0]);
         let deep = self.supplying(views, &seen.deep, &seen.open[1]);
-        Val { owned: v.owned, top, deep }
+        Val { top, deep, ..v }
     }
     fn supplying(&mut self, from: Set, wanted: &[Ty], open: &[Ty]) -> Set {
         let fresh = self.flow.map_or(!0, |f| f.fresh);

@@ -204,12 +204,12 @@ impl<'a> Checker<'a> {
         self.s.sets.union(a, b)
     }
     pub fn mask(&mut self, v: Val, t: Ty) -> Val {
-        if v.is_none() {
+        if v == Val::NONE {
             return v;
         }
         let k = self.props(t);
         let pick = |s: Set, bit: u16| if k & bit != 0 { s } else { Set::EMPTY };
-        Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1) }
+        Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS) }
     }
     pub fn token(&mut self, t: Token) -> Set {
         let id = self.s.tokens.id(t);
@@ -272,17 +272,17 @@ impl<'a> Checker<'a> {
     pub fn as_view(&mut self, pl: &Place, content: Ty, exclusive: bool) -> Val {
         let top = self.borrow(pl, exclusive);
         let deep = self.kept_behind(pl.val, content);
-        Val { owned: Set::EMPTY, top, deep }
+        Val { owned: Set::EMPTY, top, deep, home: if exclusive { pl.val.home } else { Set::EMPTY } }
     }
     pub fn kept_behind(&mut self, v: Val, content: Ty) -> Set {
         if self.props(content) & props::O != 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) }
     }
     pub fn inside(&mut self, v: Val) -> Val {
-        Val { owned: self.union(v.owned, v.deep), top: v.deep, deep: v.deep }
+        Val { owned: self.union(v.owned, v.deep), top: v.deep, ..v }
     }
     pub fn behind(&mut self, v: Val) -> Val {
         let deep = v.deep;
-        Val { owned: v.owned, top: deep, deep }
+        Val { top: deep, ..v }
     }
 
     pub fn access(&mut self, pl: &Place, how: Access, span: Span) {
@@ -475,7 +475,7 @@ impl<'a> Checker<'a> {
     }
     fn sink_down(&mut self, v: Val, holder: Ty) -> Val {
         let deep = if self.props(holder) & props::O == 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) };
-        Val { owned: v.owned, top: Set::EMPTY, deep }
+        Val { top: Set::EMPTY, deep, ..v }
     }
     fn store_through(&mut self, lent: Set, v: Val, span: Span, depth: u32) {
         let targets: Vec<u32> = self
@@ -539,7 +539,8 @@ impl<'a> Checker<'a> {
         let t = self.b.locals[l].ty;
         let k = self.props(t);
         let mut slot = |bit: u16, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
-        let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP) };
+        let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY };
+        let val = Val { home: if k & props::GROWS != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
         let started = mode == Mode::Mut && self.holds_iterator(t);
         let place = if mode != Mode::Read || is_scalar(t) {
             Set::EMPTY
@@ -555,11 +556,15 @@ impl<'a> Checker<'a> {
         self.props(t) & LENDS != 0
     }
 
+    pub fn runs_while_compiling(&self) -> bool {
+        self.sig.is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro))
+    }
     pub fn allows_service_memory(&self, mask: Sources, alloc: bool) -> bool {
-        mask & if alloc { flow::ALLOC } else { flow::SERVICES } != 0 || !self.checks_contract && mask & flow::PARAMETRIC != 0 || self.sig.is_none_or(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro))
+        mask & if alloc { flow::ALLOC } else { flow::SERVICES } != 0 || !self.checks_contract && mask & flow::PARAMETRIC != 0 || self.sig.is_none() || self.runs_while_compiling()
     }
     pub fn allowed(&self, mask: Sources, param: usize, slot: usize) -> bool {
         mask & flow::source(param, slot) != 0
+            || self.sig.is_some_and(|s| s.flavor == FnFlavor::Macro)
             || self.checks_contract && slot == flow::TOP && mask & flow::source(param, flow::DEEP) != 0
             || !self.checks_contract && slot != flow::PLACE && mask & flow::PARAMETRIC != 0
     }
