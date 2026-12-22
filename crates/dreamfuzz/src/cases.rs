@@ -9,7 +9,7 @@ use dream_cpu::Cpu;
 use dream_obj::Target;
 
 const FORMATTED: u64 = 8;
-const VALIDATED: u64 = 32;
+const VALIDATED: u64 = 499;
 const LARGEST_FORMATTED: usize = 200_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
