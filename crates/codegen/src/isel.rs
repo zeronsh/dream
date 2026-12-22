@@ -217,6 +217,10 @@ where
                 });
                 match *op {
                     Inst::Load(_, p, ..) | Inst::Store(_, p, ..) | Inst::MaskLoad(_, _, p, ..) | Inst::MaskStore(_, _, p, ..) | Inst::AtomicLoad(_, p, _) | Inst::AtomicStore(_, p, _) | Inst::AtomicRmw(_, p, ..) | Inst::Prefetch(p) => addr_uses[p.0 as usize] += 1,
+                    Inst::MemCopy(p, q, n, _) | Inst::MemMove(p, q, n, _) if self.iconst(n).is_some_and(|n| matches!(n, 1 | 2 | 4 | 8 | 16)) => {
+                        addr_uses[p.0 as usize] += 1;
+                        addr_uses[q.0 as usize] += 1;
+                    }
                     Inst::Addr { .. } => addrs.push(i),
                     _ => {}
                 }
