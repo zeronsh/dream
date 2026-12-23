@@ -852,8 +852,13 @@ impl Matcher {
         var filtering = run.filter && run.searching && filter is Some(_)
         let rests = filter is Some(_)
         let end_class = self.samples.len
-        var i = from
         cache.reached_end = false
+        var (i, ahead) = (from, from)
+        if filtering && filter is Some(finder) {
+            let (place, _) = finder.next(bytes, from)?
+            ahead = place
+            i = if self.lead is Some(lead) { lead.start(bytes, from, place) } else { place }
+        }
         var entry = cache.forward.start(
             program,
             program.kind_before(bytes, i),
@@ -862,8 +867,7 @@ impl Matcher {
             rests
         )
         var last: Option<usize> = None
-        var (jumps, skipped) = (0usize, 0usize)
-        var (ahead, ahead_from) = (from, from)
+        var (jumps, skipped, ahead_from) = (1usize, i - from, i)
         let wide = program.wide_looks
         loop {
             if entry >= SPECIAL {
@@ -873,34 +877,29 @@ impl Matcher {
                 }
                 if entry & DEAD != 0 { return last }
                 if filtering && entry & RESTING != 0 && last is None {
-                    if filter is Some(finder) {
-                        var at = i
-                        if self.lead is Some(lead) {
-                            if jumps == 0 || i > ahead {
-                                let Some((place, _)) = finder.next(bytes, i) else { return None }
-                                ahead = place
-                                ahead_from = lead.start(bytes, i, place)
-                                jumps += 1
-                            }
-                            at = max(i, ahead_from)
+                    if i > ahead && filter is Some(finder) {
+                        let (place, _) = finder.next(bytes, i)?
+                        ahead = place
+                        ahead_from = if self.lead is Some(lead) {
+                            lead.start(bytes, i, place)
                         } else {
-                            let Some((place, _)) = finder.next(bytes, i) else { return None }
-                            at = place
-                            jumps += 1
+                            place
                         }
-                        skipped += at - i
-                        if jumps >= 40 && skipped < jumps * 16 { filtering = false }
-                        if at > i {
-                            i = at
-                            if program.looks {
-                                entry = cache.forward.start(
-                                    program,
-                                    program.kind_before(bytes, i),
-                                    true,
-                                    self.longest,
-                                    rests
-                                )
-                            }
+                        jumps += 1
+                    }
+                    let at = max(i, ahead_from)
+                    skipped += at - i
+                    if jumps >= 40 && skipped < jumps * 16 { filtering = false }
+                    if at > i {
+                        i = at
+                        if program.looks {
+                            entry = cache.forward.start(
+                                program,
+                                program.kind_before(bytes, i),
+                                true,
+                                self.longest,
+                                rests
+                            )
                         }
                     }
                 }

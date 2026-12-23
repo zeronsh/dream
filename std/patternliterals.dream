@@ -141,6 +141,7 @@ impl Lead {
 struct Inside {
     all: Vec<Vec<ByteSet>>
     lead: Lead
+    score: f64 = 1.0
 }
 
 struct Found {
@@ -231,8 +232,10 @@ fn joined(left: [Vec<ByteSet>], right: [Vec<ByteSet>]) -> Vec<Vec<ByteSet>>
 
 fn rarity(sequence: [ByteSet]) -> f64 {
     var lowest = [1.0f64; 3]
-    for set in sequence {
-        var x = set.share()
+    var share = 1.0
+    for k in 0..sequence.len {
+        if k == 0 || !sequence[k].is_same(sequence[k - 1]) { share = sequence[k].share() }
+        var x = share
         for i in 0..3usize {
             if x < lowest[i] {
                 let y = lowest[i]
@@ -254,8 +257,8 @@ fn better(move best: Option<Inside>, other: [Vec<ByteSet>], lead: Lead) -> Optio
     needs Alloc
 {
     let score = share_of(other)
-    if score >= 1.0 || best is Some(b) && share_of(b.all) <= score { return best }
-    Some(Inside { all: other.clone_all(), lead })
+    if score >= 1.0 || best is Some(b) && b.score <= score { return best }
+    Some(Inside { all: other.clone_all(), lead, score })
 }
 
 struct Extractor {
@@ -736,11 +739,21 @@ impl Finder {
         needs Alloc
     {
         var lowest = 2.0e9
+        var shares: Vec<f64> = []
+        for s in self.all {
+            for k in 0..self.shortest {
+                shares.push(if k > 0 && s[k].is_same(s[k - 1]) {
+                    shares[shares.len - 1]
+                } else {
+                    s[k].share()
+                })
+            }
+        }
         for at in 0..=self.shortest - self.places {
             var total = 0.0
-            for s in self.all {
+            for row in shares.chunks(self.shortest) {
                 var share = 1.0
-                for p in 0..self.places { share *= s[at + p].share() }
+                for p in 0..self.places { share *= row[at + p] }
                 total += share
             }
             if total < lowest {
