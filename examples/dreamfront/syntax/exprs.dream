@@ -752,8 +752,9 @@ impl Parser {
         let from = self.exprs.len
         var count = ExprId.none()
         self.delimited(LBracket, false, |mut p| {
-            let e = p.expr()?
-            if p.exprs.len == from && p.eat(Semi) { count = p.expr()? }
+            let is_place = p.cur.kind == KwMut
+            let e = p.tuple_part()?
+            if !is_place && p.exprs.len == from && p.eat(Semi) { count = p.expr()? }
             p.exprs.push(e)
         })?
         if count.is_some() {

@@ -64,6 +64,11 @@ impl<'a> Fcx<'a> {
                     let n = self.cx.member(home, self.writer(b), m, name, &mut vec![])?;
                     if n.module.is_some() && n.ty.is_none() && n.val.is_none() { Some(Base::Module(n.module)) } else if n.ty.is_some() { Some(self.def_base(n.ty, &[], self.ast.exprs[e].span)) } else { None }
                 }
+                Base::Ty(t) if name.sym.as_str().starts_with(|c: char| c.is_ascii_uppercase()) && self.variant_named(t, name.sym).is_none() => {
+                    let env = self.env();
+                    let of = self.cx.projection(env, t, name, &mut vec![]);
+                    (of != Ty::ERROR).then(|| Base::Ty(self.normalize(of)))
+                }
                 _ => None,
             },
             _ => None,

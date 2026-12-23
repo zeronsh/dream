@@ -1,0 +1,39 @@
+trait Kind {
+    type Place
+    fn name() -> str
+}
+
+trait Fresh {
+    fn new() -> Self
+    fn shown(self) -> i64
+}
+
+struct Count { at: i64 }
+
+impl Count {
+    fn of(n: i64) -> Count { Count { at: n } }
+}
+
+impl Fresh for Count {
+    fn new() -> Count { Count { at: 7 } }
+    fn shown(self) -> i64 { self.at }
+}
+
+struct Number {}
+
+impl Kind for Number {
+    type Place = Count
+    fn name() -> str { "number" }
+}
+
+fn read<T: Kind>() -> i64
+    where T.Place: Fresh
+{
+    T.Place.new().shown()
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{read<Number>()} {Number.Place.of(3).at} {Number.name()}")
+}

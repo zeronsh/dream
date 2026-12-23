@@ -376,7 +376,7 @@ impl Cx<'_> {
         None
     }
 
-    fn projection(&self, env: TyEnv, of: Ty, name: ast::Ident, diags: &mut Vec<Diag>) -> Ty {
+    pub fn projection(&self, env: TyEnv, of: Ty, name: ast::Ident, diags: &mut Vec<Diag>) -> Ty {
         let mut givers = vec![];
         for b in env.generics.bounds.iter().filter(|b| b.ty == of) {
             self.traits_with_assoc(of, b.trait_, name.sym, &mut vec![], &mut givers);

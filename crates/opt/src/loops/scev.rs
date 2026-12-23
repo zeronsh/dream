@@ -801,7 +801,7 @@ impl<'a> Scev<'a> {
         let nr = self.range(n, signed);
         let csigned = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
         if cc == Cc::Ne {
-            if d.abs() != 1 {
+            if d.unsigned_abs() != 1 {
                 return Some(false);
             }
             let (np, sp) = (self.ext(n, signed), self.ext(start, signed));

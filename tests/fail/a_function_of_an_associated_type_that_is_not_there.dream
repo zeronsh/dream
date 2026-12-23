@@ -1,0 +1,20 @@
+trait Kind {
+    type Place
+}
+
+struct Count { at: i64 }
+
+struct Number {}
+
+impl Kind for Number {
+    type Place = Count
+}
+
+fn read<T: Kind>() -> T.Place {
+    T.Place.new()
+}
+
+fn main() {
+    let a = Number.Place.of(3)
+    let b = Number.Other.of(3)
+}
