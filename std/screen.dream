@@ -1,9 +1,10 @@
 @trusted
 
 use std.alloc.{Arena, Heap}
+use std.androidscreen
 use std.appkit
 use std.c.Foreign
-use std.intrinsics.{addr_of, int_to_ptr, on_ios, on_macos, on_wasm, on_windows, size_of}
+use std.intrinsics.{addr_of, int_to_ptr, on_android, on_ios, on_macos, on_wasm, on_windows, size_of}
 use std.linuxscreen
 use std.roster.in_heap
 use std.rt.{map_memory, panic}
@@ -61,6 +62,14 @@ pub struct Wish {
 }
 
 @derive(Eq, Debug)
+pub struct Margins {
+    left: f64 = 0.0
+    top: f64 = 0.0
+    right: f64 = 0.0
+    bottom: f64 = 0.0
+}
+
+@derive(Eq, Debug)
 pub struct State {
     size: Size = Size {}
     scale: f64 = 1.0
@@ -68,6 +77,7 @@ pub struct State {
     is_focused: bool = false
     is_visible: bool = false
     is_full: bool = false
+    covered: Margins = Margins {}
 }
 
 @derive(Eq, Debug)
@@ -436,6 +446,7 @@ impl SystemScreen {
 }
 
 fn new_desk() -> usize {
+    if on_android() { return androidscreen.new_desk() }
     if on_linux() { return linuxscreen.new_desk() }
     if on_windows() { return winscreen.new_desk() }
     if !has_appkit() { return 0 }
@@ -448,7 +459,7 @@ fn new_desk() -> usize {
 fn has_appkit() -> bool { on_macos() && !on_ios() }
 
 @cold
-fn on_linux() -> bool { !on_macos() && !on_windows() && !on_wasm() }
+fn on_linux() -> bool { !on_macos() && !on_windows() && !on_wasm() && !on_android() }
 
 fn no_screen() -> never { panic("there is no window: this system has none for programs of Dream") }
 
@@ -460,6 +471,7 @@ impl Screen for SystemScreen {
     {
         if has_appkit() { return window_at(appkit.open(self.desk(), wish)?) }
         if on_linux() { return window_at(linuxscreen.open(self.desk(), wish)?) }
+        if on_android() { return window_at(androidscreen.open(self.desk(), wish)?) }
         if on_windows() { return window_at(winscreen.open(self.desk(), wish)?) }
         fail NoScreen
     }
@@ -471,6 +483,8 @@ impl Screen for SystemScreen {
             appkit.close(pane)
         } else if on_linux() {
             linuxscreen.close(pane)
+        } else if on_android() {
+            androidscreen.close(pane)
         } else if on_windows() {
             winscreen.close(pane)
         } else {
@@ -486,6 +500,7 @@ impl Screen for SystemScreen {
             return wait_for(int_to_ptr<Waiting>(waiting), heap)?
         }
         if on_linux() { return linuxscreen.next(pane_of(window))? }
+        if on_android() { return androidscreen.next(pane_of(window))? }
         if on_windows() { return winscreen.next(pane_of(window))? }
         no_screen()
     }
@@ -496,6 +511,8 @@ impl Screen for SystemScreen {
             appkit.state(pane_of(window))
         } else if on_linux() {
             linuxscreen.state(pane_of(window))
+        } else if on_android() {
+            androidscreen.state(pane_of(window))
         } else if on_windows() {
             winscreen.state(pane_of(window))
         } else {
@@ -509,6 +526,8 @@ impl Screen for SystemScreen {
             appkit.ask_frame(pane_of(window))
         } else if on_linux() {
             linuxscreen.ask_frame(pane_of(window))
+        } else if on_android() {
+            androidscreen.ask_frame(pane_of(window))
         } else if on_windows() {
             winscreen.ask_frame(pane_of(window))
         } else {
@@ -522,6 +541,8 @@ impl Screen for SystemScreen {
             appkit.set_title(pane_of(window), title)
         } else if on_linux() {
             linuxscreen.set_title(pane_of(window), title)
+        } else if on_android() {
+            {}
         } else if on_windows() {
             winscreen.set_title(pane_of(window), title)
         } else {
@@ -535,6 +556,8 @@ impl Screen for SystemScreen {
             appkit.set_size(pane_of(window), size)
         } else if on_linux() {
             linuxscreen.set_size(pane_of(window), size)
+        } else if on_android() {
+            {}
         } else if on_windows() {
             winscreen.set_size(pane_of(window), size)
         } else {
@@ -548,6 +571,8 @@ impl Screen for SystemScreen {
             appkit.set_full(pane_of(window), full)
         } else if on_linux() {
             linuxscreen.set_full(pane_of(window), full)
+        } else if on_android() {
+            androidscreen.set_full(pane_of(window), full)
         } else if on_windows() {
             winscreen.set_full(pane_of(window), full)
         } else {
@@ -566,6 +591,8 @@ impl Screen for SystemScreen {
             appkit.set_cursor(pane_of(window), cursor)
         } else if on_linux() {
             linuxscreen.set_cursor(pane_of(window), cursor)
+        } else if on_android() {
+            {}
         } else if on_windows() {
             winscreen.set_cursor(pane_of(window), cursor)
         } else {
@@ -579,6 +606,8 @@ impl Screen for SystemScreen {
             appkit.take_text(pane_of(window), caret)
         } else if on_linux() {
             linuxscreen.take_text(pane_of(window), caret)
+        } else if on_android() {
+            androidscreen.take_text(pane_of(window), caret)
         } else if on_windows() {
             winscreen.take_text(pane_of(window), caret)
         } else {
@@ -592,6 +621,8 @@ impl Screen for SystemScreen {
             appkit.set_menus(self.desk(), menus)
         } else if on_linux() {
             linuxscreen.set_menus(self.desk(), menus)
+        } else if on_android() {
+            androidscreen.set_menus(self.desk(), menus)
         } else if on_windows() {
             winscreen.set_menus(self.desk(), menus)
         } else {
@@ -605,6 +636,8 @@ impl Screen for SystemScreen {
             appkit.pop_up(pane_of(window), at, choices)
         } else if on_linux() {
             linuxscreen.pop_up(pane_of(window), at, choices)
+        } else if on_android() {
+            androidscreen.pop_up(pane_of(window), at, choices)
         } else if on_windows() {
             winscreen.pop_up(pane_of(window), at, choices)
         } else {
@@ -623,6 +656,8 @@ impl Screen for SystemScreen {
             appkit.copy(clip, to)
         } else if on_linux() {
             linuxscreen.copy(self.desk(), clip, to)
+        } else if on_android() {
+            androidscreen.copy(self.desk(), clip, to)
         } else if on_windows() {
             winscreen.copy(self.desk(), clip, to)
         } else {
@@ -636,6 +671,8 @@ impl Screen for SystemScreen {
             appkit.paste(from)
         } else if on_linux() {
             linuxscreen.paste(self.desk(), from)
+        } else if on_android() {
+            androidscreen.paste(self.desk(), from)
         } else if on_windows() {
             winscreen.paste(self.desk(), from)
         } else {
@@ -649,6 +686,8 @@ impl Screen for SystemScreen {
             appkit.take_drops(pane_of(window), takes)
         } else if on_linux() {
             linuxscreen.take_drops(pane_of(window), takes)
+        } else if on_android() {
+            {}
         } else if on_windows() {
             winscreen.take_drops(pane_of(window), takes)
         } else {
@@ -662,6 +701,8 @@ impl Screen for SystemScreen {
             appkit.drag(pane_of(window), clip)
         } else if on_linux() {
             linuxscreen.drag(pane_of(window), clip)
+        } else if on_android() {
+            {}
         } else if on_windows() {
             winscreen.drag(pane_of(window), clip)
         } else {
@@ -675,6 +716,7 @@ impl Screen for SystemScreen {
         if has_appkit() { return appkit.ask(pane_of(window), question, about, answers)? }
         if on_windows() { return winscreen.ask(pane_of(window), question, about, answers)? }
         if on_linux() { return linuxscreen.ask(pane_of(window), question, about, answers)? }
+        if on_android() { return androidscreen.ask(pane_of(window), question, about, answers)? }
         no_screen()
     }
     fn pick_files(self, window: Window, pick: Pick) -> Vec<String>
@@ -684,6 +726,7 @@ impl Screen for SystemScreen {
         if has_appkit() { return appkit.pick_files(pane_of(window), pick)? }
         if on_windows() { return winscreen.pick_files(pane_of(window), pick)? }
         if on_linux() { return linuxscreen.pick(pane_of(window), pick, None)? }
+        if on_android() { return [] }
         no_screen()
     }
     fn pick_place(self, window: Window, name: str) -> String?
@@ -693,6 +736,7 @@ impl Screen for SystemScreen {
         if has_appkit() { return appkit.pick_place(pane_of(window), name)? }
         if on_windows() { return winscreen.pick_place(pane_of(window), name)? }
         if on_linux() { return linuxscreen.pick(pane_of(window), Pick {}, Some(name))?.pop() }
+        if on_android() { return None }
         no_screen()
     }
     fn surface(self, window: Window) -> ptr<u8> {
@@ -700,6 +744,8 @@ impl Screen for SystemScreen {
             appkit.surface(pane_of(window))
         } else if on_linux() {
             linuxscreen.surface(pane_of(window))
+        } else if on_android() {
+            androidscreen.surface(pane_of(window))
         } else if on_windows() {
             winscreen.surface(pane_of(window))
         } else {

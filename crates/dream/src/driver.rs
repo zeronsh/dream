@@ -7,7 +7,7 @@ use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, query, rebuild, reduce, rights, state, trust, web};
+use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, query, rebuild, reduce, rights, state, trust, web};
 use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
 use dream_base::system::FORKS;
@@ -514,7 +514,7 @@ pub fn returning(o: &Options) -> dream_lower::Returning {
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter && !o.target.is_narrow() { Target::X64_LINUX } else { o.target };
     let trusts = program.trusts() || o.command == Command::Test && o.inputs.iter().any(|f| f.parent().is_some_and(is_std));
-    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, shared_blocks: o.engine == Engine::Optimizing && !target.is_wasm(), contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, ..Default::default() }
+    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, shared_blocks: o.engine == Engine::Optimizing && !target.is_wasm(), contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, exports_of_std: o.exports_of_std, ..Default::default() }
 }
 
 pub struct Whole<'a> {
@@ -656,6 +656,7 @@ impl Whole<'_> {
         }
         let (made, code, pieces) = image::within(apart, || generate::executable(o, &module, sources, store, output, timings))?;
         let lowered = match lowered {
+            _ if apk::is_app(o) => return Ok((Built::Library([made.clone(), made]), Lowered::Nothing)),
             _ if o.target.form == Form::Library => {
                 let path = header::path(output);
                 let text = header::write(program, sources, o.target, &path);

@@ -36,10 +36,11 @@ pub struct Opts {
     pub widens_words: bool,
     pub points: Option<&'static crate::Points>,
     pub returning: Returning,
+    pub exports_of_std: &'static [&'static str],
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, exports_of_std: &[] }
     }
 }
 
@@ -953,7 +954,8 @@ impl<'a> Cx<'a> {
     }
 
     pub fn exported(&self, d: DefId) -> Option<Symbol> {
-        self.p.export(d).filter(|_| self.opts.target.form == Form::Library || self.opts.target.is_wasm() && !self.opts.tests)
+        let is_wanted = |symbol: &Symbol| !self.p.is_std(d) || self.opts.exports_of_std.contains(&symbol.as_str());
+        self.p.export(d).filter(is_wanted).filter(|_| self.opts.target.form == Form::Library || self.opts.target.is_wasm() && !self.opts.tests)
     }
     pub fn exports(&self) -> impl Iterator<Item = (DefId, Symbol)> {
         self.p.defs.ids().filter_map(|d| Some((d, self.exported(d)?)))

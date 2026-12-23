@@ -1,0 +1,339 @@
+use std.checksum.adler32
+use std.string.String
+use std.vec.Vec
+
+const HEADER: usize = 112
+const CLASS_BYTES: usize = 32
+const NOWHERE: u32 = 0xffff_ffff
+const PUBLIC: u32 = 1
+const NATIVE: u32 = 0x100
+const CONSTRUCTOR: u32 = 0x10000
+const MOST_WORDS_GIVEN: usize = 4
+
+pub struct Method {
+    name: str
+    takes: [str]
+    gives: str = "V"
+}
+
+pub struct Class {
+    name: str
+    base: str
+    base_takes: [str] = []
+    interfaces: [str] = []
+    field: str
+    methods: [Method]
+}
+
+struct Proto {
+    gives: usize
+    takes: Vec<usize>
+    shorty: usize
+}
+
+struct Named {
+    class: usize
+    name: usize
+    kind: usize
+}
+
+struct Book {
+    texts: Vec<String> = []
+    types: Vec<usize> = []
+    protos: Vec<Proto> = []
+}
+
+fn find_or_add(mut texts: Vec<String>, text: str)
+    needs Alloc
+{
+    if !texts.iter().any(|t| t == text) { texts.push(text.to_string()) }
+}
+
+fn place<T: Eq>(all: [T], one: T) -> usize { all.iter().position(|x| x == one).unwrap() }
+
+fn letter(kind: str) -> str { if kind.starts_with("[") { "L" } else { kind[..1] } }
+
+fn shorty_of(gives: str, takes: [str]) -> String
+    needs Alloc
+{
+    var out = letter(gives).to_string()
+    for t in takes { out.push_str(letter(t)) }
+    out
+}
+
+fn words_of(kind: str) -> usize { if kind == "J" || kind == "D" { 2 } else { 1 } }
+
+impl Book {
+    fn text(self, text: str) -> usize { self.texts.iter().position(|t| t == text).unwrap() }
+    fn kind(self, name: str) -> usize { place(self.types, self.text(name)) }
+    fn proto(self, gives: str, takes: [str]) -> usize {
+        let gives = self.kind(gives)
+        self.protos
+            .iter()
+            .position(
+                |p| p.gives == gives &&
+                    p.takes.len == takes.len &&
+                    (0..takes.len).all(|i| p.takes[i] == self.kind(takes[i]))
+            )
+            .unwrap()
+    }
+}
+
+struct Out {
+    bytes: Vec<u8> = []
+}
+
+impl Out {
+    fn half(mut self, n: usize)
+        needs Alloc
+    {
+        self.bytes.push(n as u8)
+        self.bytes.push((n >> 8) as u8)
+    }
+    fn word(mut self, n: usize)
+        needs Alloc
+    {
+        self.half(n & 0xffff)
+        self.half(n >> 16 & 0xffff)
+    }
+    fn small(mut self, n: usize)
+        needs Alloc
+    {
+        var n = n
+        while n >= 128 {
+            self.bytes.push(n as u8 | 128)
+            n >>= 7
+        }
+        self.bytes.push(n as u8)
+    }
+    fn round(mut self)
+        needs Alloc
+    {
+        while self.bytes.len % 4 != 0 { self.bytes.push(0) }
+    }
+    fn put(mut self, at: usize, n: usize) {
+        for i in 0..4usize { self.bytes[at + i] = (n >> (i * 8) as u32) as u8 }
+    }
+    fn list(mut self, kinds: [usize]) -> usize
+        needs Alloc
+    {
+        if kinds.len == 0 { return 0 }
+        self.round()
+        let at = self.bytes.len
+        self.word(kinds.len)
+        for k in kinds { self.half(k) }
+        at
+    }
+}
+
+fn book_of(c: Class) -> Book
+    needs Alloc
+{
+    var kinds: Vec<String> = []
+    var texts: Vec<String> = []
+    for k in [c.name, c.base, "V", "J"] { find_or_add(mut kinds, k) }
+    for k in c.base_takes { find_or_add(mut kinds, k) }
+    for k in c.interfaces { find_or_add(mut kinds, k) }
+    find_or_add(mut texts, c.field)
+    find_or_add(mut texts, "<init>")
+    find_or_add(mut texts, "VJ")
+    for m in c.methods {
+        find_or_add(mut texts, m.name)
+        find_or_add(mut kinds, m.gives)
+        for k in m.takes { find_or_add(mut kinds, k) }
+        find_or_add(mut texts, shorty_of(m.gives, m.takes))
+    }
+    find_or_add(mut texts, shorty_of("V", c.base_takes))
+    var own: Vec<str> = ["J"]
+    for k in c.base_takes { own.push(k) }
+    find_or_add(mut texts, shorty_of("V", own))
+    for k in kinds { find_or_add(mut texts, k) }
+    texts.sort()
+    var book = Book { move texts }
+    for (i, t) in book.texts.iter().enumerate() { if kinds.iter().any(|k| k == t) { book.types.push(i) } }
+    var protos: Vec<Proto> = []
+    let note = |gives: str, takes: [str], mut protos: Vec<Proto>| {
+        let kinds: Vec<usize> = takes.iter().map(|k| book.kind(k)).collect()
+        let gives_kind = book.kind(gives)
+        if !protos.iter().any(|p| p.gives == gives_kind && p.takes == kinds) {
+            let shorty = book.text(shorty_of(gives, takes))
+            protos.push(Proto { gives: gives_kind, takes: move kinds, shorty })
+        }
+    }
+    note("V", c.base_takes, mut protos)
+    note("V", own, mut protos)
+    for m in c.methods { note(m.gives, m.takes, mut protos) }
+    protos.sort_by(|a, b| a.gives.cmp(b.gives).then(a.takes.cmp(b.takes)))
+    book.protos = move protos
+    book
+}
+
+pub fn write(c: Class) -> Vec<u8>
+    needs Alloc
+{
+    let book = book_of(c)
+    let own = book.kind(c.name)
+    let base = book.kind(c.base)
+    var own_takes: Vec<str> = ["J"]
+    var given_words = 0usize
+    for k in c.base_takes {
+        own_takes.push(k)
+        given_words += words_of(k)
+    }
+    if given_words > MOST_WORDS_GIVEN { panic("the class above takes too much when it is made") }
+    var methods: Vec<Named> = [
+        Named { class: own, name: book.text("<init>"), kind: book.proto("V", own_takes) },
+        Named { class: base, name: book.text("<init>"), kind: book.proto("V", c.base_takes) }
+    ]
+    for m in c.methods {
+        methods.push(Named { class: own, name: book.text(m.name), kind: book.proto(m.gives, m.takes) })
+    }
+    let key = |m: Named| (m.class, m.name, m.kind)
+    methods.sort_by(|a, b| key(a).cmp(key(b)))
+    let begins = methods.iter().position(|m| m.class == own && m.name == book.text("<init>")).unwrap()
+    let begins_base = methods.iter().position(|m| m.class == base).unwrap()
+
+    var out = Out {}
+    out.bytes.resize(HEADER, 0)
+    let strings_at = out.bytes.len
+    out.bytes.resize(strings_at + book.texts.len * 4, 0)
+    let types_at = out.bytes.len
+    for t in book.types { out.word(t) }
+    let protos_at = out.bytes.len
+    for p in book.protos {
+        out.word(p.shorty)
+        out.word(p.gives)
+        out.word(0)
+    }
+    let fields_at = out.bytes.len
+    out.half(own)
+    out.half(book.kind("J"))
+    out.word(book.text(c.field))
+    let methods_at = out.bytes.len
+    for m in methods {
+        out.half(m.class)
+        out.half(m.kind)
+        out.word(m.name)
+    }
+    let class_at = out.bytes.len
+    out.word(own)
+    out.word(PUBLIC as usize)
+    out.word(base)
+    out.word(0)
+    out.word(NOWHERE as usize)
+    out.word(0)
+    out.word(0)
+    out.word(0)
+    let data_at = out.bytes.len
+
+    let code_at = out.bytes.len
+    let words = 3 + given_words
+    out.half(words)
+    out.half(words)
+    out.half(1 + given_words)
+    out.half(0)
+    out.word(0)
+    out.word(6)
+    out.half(0x015a)
+    out.half(0)
+    out.half(0x0070 | 1 + given_words << 12 | (if given_words == 4 { 6usize } else { 0 }) << 8)
+    out.half(begins_base)
+    var packed = 0usize
+    for i in 0..min(given_words, 3) { packed |= 3 + i << ((i + 1) * 4) as u32 }
+    out.half(packed)
+    out.half(0x000e)
+
+    var lists = 0usize
+    let first_list = {
+        out.round()
+        out.bytes.len
+    }
+    for (i, p) in book.protos.iter().enumerate() {
+        if p.takes.len == 0 { continue }
+        let at = out.list(p.takes)
+        out.put(protos_at + i * 12 + 8, at)
+        lists += 1
+    }
+    if c.interfaces.len > 0 {
+        let kinds: Vec<usize> = c.interfaces.iter().map(|k| book.kind(k)).collect()
+        let at = out.list(kinds)
+        out.put(class_at + 12, at)
+        lists += 1
+    }
+
+    let texts_at = out.bytes.len
+    for (i, t) in book.texts.iter().enumerate() {
+        out.put(strings_at + i * 4, out.bytes.len)
+        out.small(t.chars().count())
+        out.bytes.extend(t.bytes())
+        out.bytes.push(0)
+    }
+
+    let about_at = out.bytes.len
+    out.put(class_at + 24, about_at)
+    out.small(0)
+    out.small(1)
+    out.small(1)
+    out.small(c.methods.len)
+    out.small(0)
+    out.small(PUBLIC as usize)
+    out.small(begins)
+    out.small((PUBLIC | CONSTRUCTOR) as usize)
+    out.small(code_at)
+    var before = 0usize
+    for (i, m) in methods.iter().enumerate() {
+        if m.class != own || i == begins { continue }
+        out.small(i - before)
+        out.small((PUBLIC | NATIVE) as usize)
+        out.small(0)
+        before = i
+    }
+
+    out.round()
+    let map_at = out.bytes.len
+    var parts: Vec<(usize, usize, usize)> = [
+        (0, 1, 0), (1, book.texts.len, strings_at), (2, book.types.len, types_at),
+        (3, book.protos.len, protos_at), (4, 1, fields_at), (5, methods.len, methods_at),
+        (6, 1, class_at), (0x2001, 1, code_at)
+    ]
+    if lists > 0 { parts.push((0x1001, lists, first_list)) }
+    parts.push((0x2002, book.texts.len, texts_at))
+    parts.push((0x2000, 1, about_at))
+    parts.push((0x1000, 1, map_at))
+    out.word(parts.len)
+    for (kind, count, at) in parts {
+        out.word(kind)
+        out.word(count)
+        out.word(at)
+    }
+
+    for (i, b) in b"dex\n035\0".iter().enumerate() { out.bytes[i] = b }
+    let whole = out.bytes.len
+    let facts = [
+        whole, HEADER, 0x1234_5678, 0, 0, map_at, book.texts.len, strings_at, book.types.len, types_at,
+        book.protos.len, protos_at, 1, fields_at, methods.len, methods_at, 1, class_at, whole - data_at,
+        data_at
+    ]
+    for (i, n) in facts.iter().enumerate() { out.put(32 + i * 4, n) }
+    let sum = adler32(out.bytes[12..])
+    out.put(8, sum as usize)
+    out.bytes
+}
+
+test "a class of Java is written" {
+    let bytes = write(Class {
+        name: "Ldream/Clicks;",
+        base: "Landroid/view/View;",
+        base_takes: ["Landroid/content/Context;"],
+        interfaces: ["Landroid/view/View$OnClickListener;", "Ljava/lang/Runnable;"],
+        field: "dream",
+        methods: [
+            Method { name: "onClick", takes: ["Landroid/view/View;"] },
+            Method { name: "run", takes: [] },
+            Method { name: "onTouch", takes: ["J", "[F"], gives: "Z" }
+        ]
+    })
+    let word = |at: usize| bytes.read_be<u32>(at).swap_bytes()
+    expect bytes.starts_with(b"dex\n035\0") && word(32) as usize == bytes.len
+    expect word(8) == adler32(bytes[12..]) && word(56) == 18 && word(96) == 1
+}

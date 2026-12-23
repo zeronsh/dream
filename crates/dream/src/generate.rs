@@ -1,4 +1,4 @@
-use crate::{backend, bundle, engine};
+use crate::{apk, backend, bundle, engine};
 use crate::foreign::{Linked, is_archive, is_library};
 use crate::cli::{Command, Emit, Engine, Options, Style};
 use crate::modules::{FileState, Stamp};
@@ -31,6 +31,10 @@ pub fn check_target(o: &Options) -> Result<(), String> {
         }
     }
     bundle::check(o)?;
+    apk::check(o)?;
+    if apk::is_app(o) && (runs || o.engine == Engine::Interpreter) {
+        return Err(format!("{} is a package that a phone installs, and only `dream build` makes one", o.output.as_deref().unwrap_or(Path::new("")).display()));
+    }
     if o.engine == Engine::Interpreter {
         return Ok(());
     }
@@ -122,6 +126,7 @@ pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, 
     let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o) };
     let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
+    let image = if apk::is_app(o) { timings.phase("package", || apk::package(o, &program.needs, &image, output))? } else { image };
     let stamp = write_image(output, &image, timings)?;
     if o.emit.contains(&Emit::Asm) {
         print!("{}", process::disassemble(output)?);
@@ -139,7 +144,7 @@ fn write_image(output: &Path, image: &[u8], timings: &mut Timings) -> Result<Sta
         if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(directory)?;
         }
-        if is_library(output) || is_module(output) { dream_link::write_library(output, image) } else { dream_link::write_executable(output, image) }
+        if is_library(output) || is_module(output) || apk::is_package(output) { dream_link::write_library(output, image) } else { dream_link::write_executable(output, image) }
     }).map_err(cannot_write)?;
     Ok(Stamp { path: output.into(), state: FileState::from(&written) })
 }

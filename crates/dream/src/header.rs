@@ -143,7 +143,7 @@ impl Header<'_> {
 }
 
 pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> String {
-    let exports: Vec<_> = p.defs.ids().filter_map(|d| Some((d, p.export(d)?))).collect();
+    let exports: Vec<_> = p.defs.ids().filter(|d| !p.is_std(*d)).filter_map(|d| Some((d, p.export(d)?))).collect();
     let mut h = Header { p, names: FxHashMap::default(), taken: exports.iter().map(|e| e.1.as_str().to_owned()).collect(), order: vec![], seen: FxHashSet::default() };
     for (d, _) in &exports {
         let sig = p.sig(*d);

@@ -1,7 +1,7 @@
 use crate::*;
 use dream_base::Span;
 use dream_ir::{FuncAttrs, FuncId, Sig, Sym, TrapCode};
-use dream_obj::{Reloc, RelocKind, RelocTarget};
+use dream_obj::{Form, Reloc, RelocKind, RelocTarget};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -153,9 +153,11 @@ fn pieces_after_an_edit_link_like_new_ones() {
         let text = format!("{}{new}{}", &old[..from], &old[from + removed..]);
         let after = build([&text, other], long, &|file, at| if file == 0 && at > from { at + new.len() - removed } else { at });
         let edit = Edit { start: from as u32 + 1, end: (from + 3) as u32, end_of_file: old.len() as u32 + 1, lines };
+        let libc = [SharedLibrary::unchecked(LIBC, "libc.so")];
         for target in Target::MACHINES {
-            let program = after.program(target);
-            let mut pieces = Pieces::new(&first.program(target), true);
+            let needs = Needs { libraries: if target.form == Form::Hosted { &libc } else { &[] }, ..Needs::default() };
+            let program = Program { needs, ..after.program(target) };
+            let mut pieces = Pieces::new(&Program { needs, ..first.program(target) }, true);
             pieces.update(&program, &[FuncId(0)], &[edit], false, None);
             assert!(link_pieces(&program, &pieces, options).unwrap() == link(&program, options).unwrap(), "{new:?} for {target}");
         }

@@ -710,9 +710,13 @@ Lno_pending_output:
     bl Lsystem
 Lleave:
 .if FORM == 2 && ANDROID
+    ldrb w0, [x20]
+    cmp w0, #' '
+    b.eq Lhas_last_words
     strb wzr, [x28, #-1]
     mov x0, x20
     bl Lset_abort_message
+Lhas_last_words:
 .endif
 .if FORM == 2 && LINUX
     mov w8, #172

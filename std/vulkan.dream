@@ -1,8 +1,11 @@
 @trusted
 
 use std.alloc.Heap
+use std.androidscreen
 use std.c.{CStr, Foreign, Function, Library}
-use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr}
+use std.intrinsics.{
+    addr_of, addr_of_mut, int_to_ptr, on_android, size_of, slice_from_raw, slice_ptr
+}
 use std.linuxscreen
 use std.mem.Plain
 use std.memory.agreed
@@ -11,10 +14,12 @@ use std.rt.{map_memory, panic}
 use std.screen.{Screen, Window, pane_of}
 use std.sync.Confined
 use std.vk.{
-    Calls, Finder, VK_ACCESS_2_HOST_READ_BIT, VK_ACCESS_2_MEMORY_READ_BIT,
-    VK_ACCESS_2_MEMORY_WRITE_BIT, VK_API_VERSION_1_3, VK_ATTACHMENT_LOAD_OP_CLEAR,
-    VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE, VK_BLEND_FACTOR_ONE,
-    VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+    Calls, Finder, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
+    VkAndroidHardwareBufferPropertiesANDROID, VkImportAndroidHardwareBufferInfoANDROID,
+    VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID, VK_ACCESS_2_HOST_READ_BIT,
+    VK_ACCESS_2_MEMORY_READ_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_API_VERSION_1_3,
+    VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE,
+    VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -25,16 +30,16 @@ use std.vk.{
     VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
     VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME, VK_FILTER_LINEAR, VK_FILTER_NEAREST,
     VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,
-    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT, VK_FORMAT_R8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT,
-    VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_UNDEFINED,
-    VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT, VK_IMAGE_TILING_LINEAR, VK_IMAGE_TILING_OPTIMAL,
-    VK_IMAGE_TYPE_2D, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_USAGE_SAMPLED_BIT,
-    VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-    VK_IMAGE_VIEW_TYPE_2D, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
-    VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-    VK_MEMORY_PROPERTY_HOST_CACHED_BIT, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, VK_PHYSICAL_DEVICE_TYPE_CPU,
-    VK_PIPELINE_BIND_POINT_COMPUTE, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM,
+    VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, VK_IMAGE_LAYOUT_GENERAL,
+    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT, VK_IMAGE_TILING_LINEAR,
+    VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_TYPE_2D, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+    VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+    VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_VIEW_TYPE_2D,
+    VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+    VK_PHYSICAL_DEVICE_TYPE_CPU, VK_PIPELINE_BIND_POINT_COMPUTE, VK_PIPELINE_BIND_POINT_GRAPHICS,
     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
     VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VK_QUEUE_COMPUTE_BIT,
     VK_QUEUE_FAMILY_FOREIGN_EXT, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_GRAPHICS_BIT,
@@ -120,7 +125,7 @@ pub enum Format {
 impl Format {
     fn number(self) -> i32 {
         match self {
-            Color => VK_FORMAT_B8G8R8A8_UNORM
+            Color => if on_android() { VK_FORMAT_R8G8B8A8_UNORM } else { VK_FORMAT_B8G8R8A8_UNORM }
             Coverage => VK_FORMAT_R8_UNORM
         }
     }
@@ -419,13 +424,22 @@ fn start(core: usize) -> bool
     let known = all_extensions(c)
     var names: Vec<CStr> = []
     var can = Can {}
+    if on_android() {
+        for name in [
+            VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
+            VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME
+        ] {
+            if !has_name(known, name.as_bytes()) { return false }
+            names.push(name)
+        }
+    }
     let shares: [CStr; 4] = [
         VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
         VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
         VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
         VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME
     ]
-    can.share_files = shares[..3].iter().all(|n| has_name(known, n.as_bytes()))
+    can.share_files = !on_android() && shares[..3].iter().all(|n| has_name(known, n.as_bytes()))
     can.choose_layouts = can.share_files && has_name(known, shares[3].as_bytes())
     if can.share_files { names.extend(shares[..3]) }
     if can.choose_layouts { names.push(shares[3]) }
@@ -958,7 +972,10 @@ impl Gpu {
     {
         let at = map_memory(size_of<Core>())
         provide Alloc = in_heap(heap_of(at))
-        let Ok(library) = try Library.open("libvulkan.so.1") else { return None }
+        let Ok(library) =
+            try Library.open(if on_android() { "libvulkan.so" } else { "libvulkan.so.1" }) else {
+                return None
+            }
         let found: Function<(usize, CStr), usize> = library.function("vkGetInstanceProcAddr") else {
             return None
         }
@@ -1193,7 +1210,8 @@ impl Gpu {
         copy_out(c, list, texture.image, chunk.buffer, 0, texture.width, texture.height)
         commands.send()
         self.wait()
-        let out = slice_from_raw(int_to_ptr<u8>(chunk.at), bytes).to_vec()
+        var out = slice_from_raw(int_to_ptr<u8>(chunk.at), bytes).to_vec()
+        if on_android() && texture.format is Color { turn_colors(mut out) }
         destroy(c, Buffer(chunk.buffer))
         destroy(c, Memory(chunk.memory))
         out
@@ -1351,7 +1369,9 @@ impl Texture {
                 height: height as u32,
                 from: c.staged.len
             })
+            let from = c.staged.len
             c.staged.extend(bytes[..whole])
+            if on_android() && self.format is Color { turn_colors(mut c.staged[from..]) }
         })
     }
     pub fn close(move self)
@@ -1372,7 +1392,11 @@ fn drop_faces(core: usize, number: usize)
     let pane = look(c).fronts[number].pane
     for i in 0..look(c).fronts[number].faces.len {
         let f = look(c).fronts[number].faces[i]
-        if f.buffer != 0 { linuxscreen.drop_buffer(pane, f.buffer) }
+        if on_android() {
+            androidscreen.drop_sheet(f.buffer)
+        } else if f.buffer != 0 {
+            linuxscreen.drop_buffer(pane, f.buffer)
+        }
         close_file(f.file)
         drop_later(core, View(f.view_of))
         drop_later(core, Image(f.image))
@@ -1649,10 +1673,75 @@ fn see_host_memory(c: usize, mut s: Shared)
     s.is_seen = true
 }
 
+fn android_face(core: usize, number: usize) -> bool
+    needs Foreign
+{
+    let c = core
+    let (calls, device) = (look(c).calls, look(c).device)
+    let (width, height) = (look(c).fronts[number].width, look(c).fronts[number].height)
+    let sheet = androidscreen.new_sheet(width as u32, height as u32, false)
+    if sheet == 0 { return false }
+    let shares = VkExternalMemoryImageCreateInfo {
+        handleTypes: VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID
+    }
+    let usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+    let tiling = VK_IMAGE_TILING_OPTIMAL
+    let form = Format.Color.number()
+    let image = new_image(c, form, width, height, usage, tiling, addr_of(shares).address()) else {
+        androidscreen.drop_sheet(sheet)
+        return false
+    }
+    let buffer = androidscreen.buffer_of(sheet)
+    var fits = VkAndroidHardwareBufferPropertiesANDROID {}
+    calls.vkGetAndroidHardwareBufferPropertiesANDROID.call((device, buffer, addr_of_mut(mut fits)))
+    let own = VkMemoryDedicatedAllocateInfo { image }
+    let given = VkImportAndroidHardwareBufferInfoANDROID { pNext: addr_of(own).address(), buffer }
+    let plan = VkMemoryAllocateInfo {
+        pNext: addr_of(given).address(),
+        allocationSize: fits.allocationSize,
+        memoryTypeIndex: fits.memoryTypeBits.trailing_zeros()
+    }
+    var memory = VkDeviceMemory {}
+    let at = addr_of_mut(mut memory)
+    if fits.memoryTypeBits == 0 ||
+        calls.vkAllocateMemory.call((device, addr_of(plan), 0usize, at)) < 0
+    {
+        destroy(c, Image(image))
+        androidscreen.drop_sheet(sheet)
+        return false
+    }
+    if calls.vkBindImageMemory.call((device, image, memory, 0u64)) < 0 {
+        destroy(c, Image(image))
+        destroy(c, Memory(memory))
+        androidscreen.drop_sheet(sheet)
+        return false
+    }
+    let passes = look(c).can.pass_fences
+    let face = Face {
+        image,
+        view_of: view_of(c, image, form),
+        memory,
+        buffer: sheet,
+        free: if passes { new_semaphore(c) } else { VkSemaphore {} },
+        done: if passes { new_semaphore(c) } else { VkSemaphore {} }
+    }
+    provide Alloc = in_heap(heap_of(core))
+    change(c, |mut c| {
+        c.fronts[number].is_direct = true
+        c.fronts[number].faces.push(face)
+    })
+    true
+}
+
+fn is_busy(pane: usize, buffer: u32) -> bool {
+    if on_android() { androidscreen.is_busy(buffer) } else { linuxscreen.is_busy(pane, buffer) }
+}
+
 fn new_face(core: usize, number: usize) -> bool
     needs Foreign
 {
     let c = core
+    if on_android() { return android_face(core, number) }
     let is_first = look(c).fronts[number].faces.len == 0
     if is_first || look(c).fronts[number].is_direct {
         provide Alloc = in_heap(heap_of(core))
@@ -1685,7 +1774,7 @@ impl Layer {
         let count = look(c).fronts[self.number].faces.len
         for step in 1..count + 1 {
             let i = (look(c).fronts[self.number].last + step) % count
-            if !linuxscreen.is_busy(
+            if !is_busy(
                 look(c).fronts[self.number].pane,
                 look(c).fronts[self.number].faces[i].buffer
             ) {
@@ -1845,6 +1934,11 @@ impl Commands {
             }
         }
         send_slot(core, slot, after, tells)
+        if on_android() {
+            let fence = if tells.at != 0 { fence_file(c, own) } else { None }
+            if fence is None { finish(c, slot) }
+            return androidscreen.show(own.buffer, fence.or(-1))
+        }
         if !(tells.at != 0 && pass_fence(c, own)) { finish(c, slot) }
         if seen != 0 {
             let bytes = width * height * 4
@@ -1858,7 +1952,12 @@ fn fence_of(c: usize, face: Face) -> VkSemaphore
     needs Foreign
 {
     var asked = Fence { flags: 2, file: -1 }
-    if ioctl(face.file, FENCES_OF, addr_of_mut(mut asked)) < 0 { return VkSemaphore {} }
+    if on_android() {
+        asked.file = androidscreen.take_fence(face.buffer)
+        if asked.file < 0 { return VkSemaphore {} }
+    } else if ioctl(face.file, FENCES_OF, addr_of_mut(mut asked)) < 0 {
+        return VkSemaphore {}
+    }
     let plan = VkImportSemaphoreFdInfoKHR {
         semaphore: face.free,
         flags: VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
@@ -1872,7 +1971,7 @@ fn fence_of(c: usize, face: Face) -> VkSemaphore
     face.free
 }
 
-fn pass_fence(c: usize, face: Face) -> bool
+fn fence_file(c: usize, face: Face) -> i32?
     needs Foreign
 {
     let plan = VkSemaphoreGetFdInfoKHR {
@@ -1885,8 +1984,15 @@ fn pass_fence(c: usize, face: Face) -> bool
         addr_of(plan),
         addr_of_mut(mut file)
     )) < 0 {
-        return false
+        return None
     }
+    Some(file)
+}
+
+fn pass_fence(c: usize, face: Face) -> bool
+    needs Foreign
+{
+    let file = fence_file(c, face) else { return false }
     if file < 0 { return true }
     var given = Fence { flags: 2, file }
     let is_passed = ioctl(face.file, GIVE_FENCE, addr_of_mut(mut given)) >= 0
@@ -2150,5 +2256,13 @@ impl Work {
     {
         let Work { commands, .. } = move self
         commands
+    }
+}
+
+fn turn_colors(mut bytes: [u8]) {
+    for i in 0..bytes.len / 4 {
+        let first = bytes[i * 4]
+        bytes[i * 4] = bytes[i * 4 + 2]
+        bytes[i * 4 + 2] = first
     }
 }

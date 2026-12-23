@@ -1,5 +1,8 @@
 use std.c.{CStr, Foreign, Function, Library, Outside}
-use std.intrinsics.{addr_of_mut, c_call, int_to_ptr, on_android, on_arm, slice_ptr, syscall}
+use std.intrinsics.{
+    addr_of_mut, atomic_load, atomic_store, c_call, call_addr, int_to_ptr, on_android, on_arm,
+    slice_ptr, syscall
+}
 use std.memory.{aligned, inside}
 use std.option.Option
 use std.string.String
@@ -7,13 +10,32 @@ use std.string.String
 const NOT_KNOWN: isize = -38
 const LONGEST_PROPERTY: usize = 92
 const LONGEST_PIECE: usize = 4000
+const LONGEST_END: usize = 1024
 const HAS_NO_BIRTH: u64 = 0x7ff
 
+foreign "jni"
+    needs ()
+{
+    @symbol("leave")
+    let leave_cell: usize
+}
+
+@internal
+pub fn leave_by(code: usize) { atomic_store(leave_cell(), code) }
+
+@internal
+pub fn leaves(code: usize) {
+    let leave = atomic_load(leave_cell())
+    if leave != 0 { call_addr(leave, code) }
+}
+
+@internal
 @inline
 pub fn level() -> usize {
     c_call("android_get_device_api_level", 0, 0, 0, 0, 0, 0) as i32 as usize
 }
 
+@internal
 @inline
 pub fn refuses(number: usize) -> bool {
     if !on_android() { return false }
@@ -25,6 +47,7 @@ pub fn refuses(number: usize) -> bool {
     }
 }
 
+@internal
 pub fn property(name: CStr) -> String
     needs Alloc
 {
@@ -35,6 +58,7 @@ pub fn property(name: CStr) -> String
     String.from_utf8_lossy(value[..min(max(n, 0) as usize, LONGEST_PROPERTY)].to_vec())
 }
 
+@internal
 pub fn describe(folder: usize, name: usize, flags: usize, into: usize) -> isize
     requires aligned<u64>(into) && inside(int_to_ptr<u64>(into), 18)
 {
@@ -57,12 +81,14 @@ pub fn describe(folder: usize, name: usize, flags: usize, into: usize) -> isize
     words.add(5).store(s[6])
     words.add(6).store(s[8])
     words.add(7).store(0)
-    for (to, from) in [(8usize, 9usize), (12, 13), (14, 11)] {
-        words.add(to).store(s[from])
-        words.add(to + 1).store(s[from + 1])
-    }
+    words.add(8).store(s[9])
+    words.add(9).store(s[10])
     words.add(10).store(0)
     words.add(11).store(0)
+    words.add(12).store(s[13])
+    words.add(13).store(s[14])
+    words.add(14).store(s[11])
+    words.add(15).store(s[12])
     words.add(16).store(parts_of(device))
     words.add(17).store(parts_of(s[0]))
     0
@@ -74,6 +100,17 @@ fn parts_of(device: u64) -> u64 {
     major | minor << 32
 }
 
+@internal
+@cold
+@noinline
+pub fn remember_end(text: str) {
+    var all = [0u8; LONGEST_END]
+    let n = min(text.len, LONGEST_END - 1)
+    all[..n].copy_from(text.bytes()[..n])
+    c_call("android_set_abort_message", slice_ptr(all).address(), 0, 0, 0, 0, 0)
+}
+
+@internal
 pub fn write_log(level: usize, tag: CStr, text: [u8]) {
     if !on_android() { return }
     let importance = match level {
@@ -114,6 +151,7 @@ fn in_resolver<A, R>(name: CStr) -> Option<Function<A, R>>
     library.function(name)
 }
 
+@internal
 pub fn ask_resolver(question: [u8]) -> isize
     needs Alloc
 {
@@ -125,6 +163,7 @@ pub fn ask_resolver(question: [u8]) -> isize
     send.call((0, slice_ptr(question), question.len, 0)) as isize
 }
 
+@internal
 pub fn answer_of_resolver(fd: i32, mut into: [u8]) -> isize
     needs Alloc
 {
@@ -137,6 +176,7 @@ pub fn answer_of_resolver(fd: i32, mut into: [u8]) -> isize
     take.call((fd, addr_of_mut(mut code).cast<i32>(), slice_ptr(into), into.len)) as isize
 }
 
+@internal
 pub fn forget_resolver(fd: i32)
     needs Alloc
 {

@@ -1,0 +1,1336 @@
+use std.android
+use std.c.{CStr, Foreign, Function, Outside}
+use std.dex
+use std.fmt.{Debug, Display, Fmt}
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, c_call, int_to_ptr, on_android,
+    size_of, slice_ptr, thread_ptr
+}
+use std.macros.{Code, MacroError, Module, Parser, Token, TokenKind, Tokens}
+use std.mem.Plain
+use std.memory.agreed
+use std.option.Option
+use std.rt.panic
+use std.string.String
+
+const VERSION: i32 = 0x1_0006
+const JAVA_WORD: usize = 238
+
+foreign "jni"
+    needs ()
+{
+    @symbol("machine")
+    let machine_cell: usize
+    @symbol("loader")
+    let loader_cell: usize
+    @symbol("ends")
+    let ends_cell: usize
+    @symbol("of_object.toString")
+    let to_string_cell: usize
+    @symbol("of_class.getName")
+    let class_name_cell: usize
+}
+
+pub trait Java { fn signature() -> str }
+
+@lends(get)
+pub linear struct Own<T> {
+    at: usize
+    kind: [ptr<T>; 0] = []
+}
+
+type Table = ptr<usize>
+
+@inline
+fn function<A, R>(env: usize, index: usize) -> Function<A, R> {
+    Function.at(int_to_ptr<u8>(int_to_ptr<Table>(env).load().add(index).load()))
+}
+
+@cold
+@noinline
+fn no_machine() -> never {
+    panic("Java is not here: `std.jni` is for libraries that an app of Android loads")
+}
+
+foreign fn leaves(env: ptr<u8>)
+    needs Foreign
+{
+    let machine = machine_cell().load()
+    let detach: Function<(usize,), i32> =
+        Function.at(int_to_ptr<u8>(int_to_ptr<Table>(machine).load().add(5).load()))
+    detach.call((machine,))
+}
+
+@cold
+@noinline
+fn attached() -> usize {
+    provide Foreign = Outside {}
+    let machine = atomic_load(machine_cell())
+    if machine == 0 { no_machine() }
+    let calls = int_to_ptr<Table>(machine).load()
+    var env = [0usize]
+    let into = addr_of_mut(mut env).cast<usize>()
+    let known: Function<(usize, ptr<usize>, i32), i32> = Function.at(int_to_ptr<u8>(calls.add(6).load()))
+    if known.call((machine, into, VERSION)) != 0 {
+        let attach: Function<(usize, ptr<usize>, usize), i32> =
+            Function.at(int_to_ptr<u8>(calls.add(4).load()))
+        if attach.call((machine, into, 0)) != 0 { no_machine() }
+        c_call("pthread_setspecific", atomic_load(ends_cell()) - 1, env[0], 0, 0, 0, 0)
+    }
+    thread_ptr().add(JAVA_WORD).store(env[0])
+    env[0]
+}
+
+@internal
+@inline
+pub fn environment() -> usize {
+    let env = thread_ptr().add(JAVA_WORD).load()
+    if env == 0 { attached() } else { env }
+}
+
+@internal
+@inline
+pub fn enter(env: usize) { thread_ptr().add(JAVA_WORD).store(env) }
+
+@internal
+pub fn begin(machine: usize)
+    needs Foreign
+{
+    if atomic_load(ends_cell()) == 0 {
+        var key = [0u32]
+        let code = code_at(leaves)
+        c_call("pthread_key_create", addr_of_mut(mut key).address(), code, 0, 0, 0, 0)
+        atomic_store(ends_cell(), key[0] as usize + 1)
+    }
+    atomic_store(machine_cell(), machine)
+}
+
+@internal
+@inline
+pub fn code_at<A, R>(code: Function<A, R>) -> usize { code.address() }
+
+pub foreign fn JNI_OnLoad(machine: usize, unused: usize) -> i32
+    needs Foreign
+{
+    begin(machine)
+    VERSION
+}
+
+pub fn use_loader_of<T>(object: view T)
+    needs Foreign, Alloc
+{
+    let env = environment()
+    let class = class_of(env, handle(object))
+    let loader = call_by_name(env, class, "getClassLoader", "()Ljava/lang/ClassLoader;")
+    forget_local(env, class)
+    if loader == 0 { return }
+    let kept = keep_handle(env, loader)
+    forget_local(env, loader)
+    if !atomic_cas(loader_cell(), 0, kept).1 { forget(env, kept) }
+}
+
+@internal
+@inline
+pub fn handle<T>(object: view T) -> usize { addr_of(object).address() }
+
+@internal
+@inline
+pub fn handle_or_none<T>(object: view T?) -> usize {
+    match object {
+        Some(o) => addr_of(o).address()
+        None => 0
+    }
+}
+
+fn class_of(env: usize, object: usize) -> usize
+    needs Foreign
+{
+    let f: Function<(usize, usize), usize> = function(env, 31)
+    f.call((env, object))
+}
+
+fn keep_handle(env: usize, object: usize) -> usize
+    needs Foreign
+{
+    let f: Function<(usize, usize), usize> = function(env, 21)
+    let kept = f.call((env, object))
+    if kept == 0 { panic("no room for another object of Java that is kept") }
+    kept
+}
+
+fn forget(env: usize, object: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize), ()> = function(env, 22)
+    f.call((env, object))
+}
+
+@internal
+pub fn forget_local(env: usize, object: usize)
+    needs Foreign
+{
+    if object == 0 { return }
+    let f: Function<(usize, usize), ()> = function(env, 23)
+    f.call((env, object))
+}
+
+fn method_of(env: usize, class: usize, name: CStr, signature: CStr, index: usize) -> usize
+    needs Foreign
+{
+    let f: Function<(usize, usize, CStr, CStr), usize> = function(env, index)
+    f.call((env, class, name, signature))
+}
+
+fn call_by_name(env: usize, object: usize, name: CStr, signature: CStr) -> usize
+    needs Foreign
+{
+    let class = class_of(env, object)
+    let id = method_of(env, class, name, signature, 33)
+    forget_local(env, class)
+    if id == 0 { panic("Java has no method `{name.text().or("")}`") }
+    let none: [u64; 0] = []
+    let f: Function<(usize, usize, usize, ptr<u64>), usize> = function(env, 36)
+    f.call((env, object, id, slice_ptr(none)))
+}
+
+impl<T> Own<T> {
+    @inline
+    pub fn get(self) -> view T { int_to_ptr<T>(self.at).peek() }
+    pub fn release(move self)
+        needs Foreign
+    {
+        forget(environment(), self.give_up().address())
+    }
+    pub fn give_up(move self) -> ptr<T> {
+        let Own { at, .. } = move self
+        int_to_ptr<T>(at)
+    }
+    @raw
+    pub fn of(object: ptr<T>) -> Own<T>
+        requires agreed()
+    {
+        Own { at: object.address() }
+    }
+}
+
+@internal
+pub fn owned<T>(object: usize) -> Own<T>
+    needs Foreign
+{
+    let env = environment()
+    let kept = keep_handle(env, object)
+    forget_local(env, object)
+    Own { at: kept }
+}
+
+@internal
+pub fn lent<T>(env: usize, move object: Own<T>) -> usize
+    needs Foreign
+{
+    let kept = object.give_up().address()
+    let f: Function<(usize, usize), usize> = function(env, 25)
+    let local = f.call((env, kept))
+    forget(env, kept)
+    local
+}
+
+pub fn keep<T>(object: view T) -> Own<T>
+    needs Foreign
+{
+    Own { at: keep_handle(environment(), handle(object)) }
+}
+
+pub struct Problem {
+    class: String
+    message: String
+}
+
+impl Display for Problem {
+    fn fmt(self, mut out: Fmt) {
+        if self.message.len == 0 { out.write("{self.class}") } else { out.write("{self.message}") }
+    }
+}
+
+impl Debug for Problem {
+    fn debug(self, mut out: Fmt) { out.write("Problem({self.message:?})") }
+}
+
+@internal
+pub fn text_from(env: usize, text: usize) -> String
+    needs Foreign, Alloc
+{
+    var out = String.new()
+    if text == 0 { return out }
+    let count: Function<(usize, usize), i32> = function(env, 164)
+    let take: Function<(usize, usize, i32, i32, ptr<u16>), ()> = function(env, 220)
+    let len = count.call((env, text)) as usize
+    out.reserve(len)
+    var part = [0u16; 128]
+    var at = 0usize
+    var high = 0u32
+    while at < len {
+        let n = min(len - at, 128)
+        take.call((env, text, at as i32, n as i32, addr_of_mut(mut part).cast<u16>()))
+        at += n
+        for unit in part[..n] {
+            let u = unit as u32
+            if high != 0 {
+                if u >> 10 == 0x37 {
+                    out.push(char.from_u32((high & 0x3ff) << 10 | u & 0x3ff).or('\u{fffd}'))
+                    high = 0
+                    continue
+                }
+                out.push('\u{fffd}')
+                high = 0
+            }
+            if u >> 10 == 0x36 {
+                high = u
+            } else {
+                out.push(char.from_u32(u).or('\u{fffd}'))
+            }
+        }
+    }
+    if high != 0 { out.push('\u{fffd}') }
+    out
+}
+
+@internal
+pub fn new_text(env: usize, text: str) -> usize
+    needs Foreign
+{
+    let make: Function<(usize, ptr<u16>, i32), usize> = function(env, 163)
+    var small = [0u16; 256]
+    if text.len <= 256 {
+        let at = addr_of_mut(mut small).cast<u16>()
+        let n = put_units(text, at)
+        return make.call((env, at, n as i32))
+    }
+    let room = c_call("malloc", text.len * 2, 0, 0, 0, 0, 0) as usize
+    if room == 0 { panic("no memory for a text") }
+    let at = int_to_ptr<u16>(room)
+    let made = make.call((env, at, put_units(text, at) as i32))
+    c_call("free", room, 0, 0, 0, 0, 0)
+    made
+}
+
+fn put_units(text: str, into: ptr<u16>) -> usize {
+    var n = 0usize
+    for c in text.chars() {
+        let u = c as u32
+        if u < 0x10000 {
+            into.add(n).store(u as u16)
+            n += 1
+        } else {
+            into.add(n).store((0xd7c0 + (u >> 10)) as u16)
+            into.add(n + 1).store((0xdc00 | u & 0x3ff) as u16)
+            n += 2
+        }
+    }
+    n
+}
+
+@internal
+@inline
+pub fn has_failed(env: usize) -> bool
+    needs Foreign
+{
+    let f: Function<(usize,), bool> = function(env, 228)
+    f.call((env,))
+}
+
+fn told(env: usize, object: usize, cell: ptr<usize>, name: CStr) -> String
+    needs Foreign, Alloc
+{
+    let text = call_by_name(env, object, name, "()Ljava/lang/String;")
+    if has_failed(env) {
+        clear(env)
+        return String.new()
+    }
+    let out = text_from(env, text)
+    forget_local(env, text)
+    out
+}
+
+fn clear(env: usize)
+    needs Foreign
+{
+    let f: Function<(usize,), ()> = function(env, 17)
+    f.call((env,))
+}
+
+@internal
+@cold
+@noinline
+pub fn problem(env: usize) -> Problem
+    needs Foreign, Alloc
+{
+    let take: Function<(usize,), usize> = function(env, 15)
+    let thrown = take.call((env,))
+    clear(env)
+    let kind = class_of(env, thrown)
+    let class = told(env, kind, class_name_cell(), "getName")
+    let message = told(env, thrown, to_string_cell(), "toString")
+    forget_local(env, kind)
+    forget_local(env, thrown)
+    Problem { move class, move message }
+}
+
+@internal
+@cold
+@noinline
+pub fn unforeseen(env: usize) -> never
+    needs Foreign
+{
+    provide Alloc = Heap {}
+    let p = problem(env)
+    panic("Java threw {p.message}")
+}
+
+@internal
+@cold
+@noinline
+pub fn find_class(cell: ptr<usize>, signature: str) -> usize
+    needs Foreign
+{
+    provide Alloc = Heap {}
+    let env = environment()
+    let name = if signature.starts_with("L") { signature[1..signature.len - 1] } else { signature }
+    let look: Function<(usize, CStr), usize> = function(env, 6)
+    var found = look.call((env, "{name}"))
+    if found == 0 {
+        clear(env)
+        let loader = atomic_load(loader_cell())
+        if loader != 0 { found = loaded(env, loader, name.replace("/", ".")) }
+    }
+    if found == 0 { panic("Java has no class `{name}`") }
+    let kept = keep_handle(env, found)
+    forget_local(env, found)
+    if atomic_cas(cell, 0, kept).1 { return kept }
+    forget(env, kept)
+    atomic_load(cell)
+}
+
+fn loaded(env: usize, loader: usize, name: str) -> usize
+    needs Foreign
+{
+    let class = class_of(env, loader)
+    let id = method_of(env, class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", 33)
+    forget_local(env, class)
+    let text = new_text(env, name)
+    let args = [text as u64]
+    let f: Function<(usize, usize, usize, ptr<u64>), usize> = function(env, 36)
+    let found = f.call((env, loader, id, slice_ptr(args)))
+    forget_local(env, text)
+    if has_failed(env) {
+        clear(env)
+        return 0
+    }
+    found
+}
+
+@internal
+@inline
+pub fn class_at(cell: ptr<usize>, signature: str) -> usize
+    needs Foreign
+{
+    let known = atomic_load(cell)
+    if known == 0 { find_class(cell, signature) } else { known }
+}
+
+@internal
+@cold
+@noinline
+pub fn find_member(
+    cell: ptr<usize>,
+    class_cell: ptr<usize>,
+    class: str,
+    name: str,
+    signature: [str],
+    index: usize
+) -> usize
+    needs Foreign
+{
+    provide Alloc = Heap {}
+    let env = environment()
+    let at = class_at(class_cell, class)
+    let whole = signature.join("")
+    let id = method_of(env, at, "{name}", "{whole}", index)
+    if id == 0 {
+        clear(env)
+        panic("`{class}` has no `{name}` of the kind {whole}")
+    }
+    atomic_store(cell, id)
+    id
+}
+
+@internal
+pub const OF_METHODS: usize = 33
+@internal
+pub const OF_FIELDS: usize = 94
+@internal
+pub const OF_STATIC_METHODS: usize = 113
+@internal
+pub const OF_STATIC_FIELDS: usize = 144
+
+@internal
+@inline
+pub fn call<R: Copy>(index: usize, env: usize, target: usize, id: usize, args: ptr<u64>) -> R
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, ptr<u64>), R> = function(env, index)
+    f.call((env, target, id, args))
+}
+
+@internal
+@inline
+pub fn field<R: Copy>(index: usize, env: usize, target: usize, id: usize) -> R
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize), R> = function(env, index)
+    f.call((env, target, id))
+}
+
+@internal
+@inline
+pub fn set_field<R: Copy>(index: usize, env: usize, target: usize, id: usize, value: R)
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, R), ()> = function(env, index)
+    f.call((env, target, id, value))
+}
+
+@internal
+@cold
+@noinline
+pub fn gave_nothing(name: str) -> never { panic("`{name}` gave no object") }
+
+const HOLDS_STILL: usize = 1 << 32
+
+@internal
+@ordered
+pub struct Kept<S> {
+    owner: usize
+    depth: usize
+    state: S
+}
+
+@cold
+@noinline
+fn still_runs() -> never {
+    panic("a method changes the state of an object while another method of it still runs")
+}
+
+@internal
+@inline
+pub fn opened(at: usize, changes: bool) {
+    let room = int_to_ptr<usize>(at)
+    let me = thread_ptr().address()
+    let more = if changes { HOLDS_STILL + 1 } else { 1 }
+    var depth = more
+    if atomic_load(room) == me {
+        let held = room.add(1).load()
+        if held >= HOLDS_STILL || changes { still_runs() }
+        depth = held + 1
+    } else {
+        while !atomic_cas(room, 0, me).1 { c_call("sched_yield", 0, 0, 0, 0, 0, 0) }
+    }
+    room.add(1).store(depth)
+}
+
+@internal
+@inline
+pub fn closed(at: usize) {
+    let room = int_to_ptr<usize>(at)
+    let depth = room.add(1).load()
+    if depth % HOLDS_STILL == 1 { atomic_store(room, 0) } else { room.add(1).store(depth - 1) }
+}
+
+@internal
+pub fn boxed<S: Plain>(state: S) -> usize {
+    let at = c_call("malloc", size_of<Kept<S>>(), 0, 0, 0, 0, 0) as usize
+    if at == 0 { panic("no memory for an object") }
+    int_to_ptr<Kept<S>>(at).store(Kept { owner: 0, depth: 0, state })
+    at
+}
+
+@internal
+@inline
+pub fn reading<S, R>(at: usize, run: once fn(S) -> R) -> R {
+    opened(at, false)
+    defer closed(at)
+    run(int_to_ptr<Kept<S>>(at).peek().state)
+}
+
+@internal
+@inline
+pub fn changing<S, R>(at: usize, run: once fn(mut S) -> R) -> R {
+    opened(at, true)
+    defer closed(at)
+    addr_of(int_to_ptr<Kept<S>>(at).place().state).change(run)
+}
+
+@internal
+pub fn state_of(env: usize, this: usize, cell: ptr<usize>) -> usize
+    needs Foreign
+{
+    field<i64>(101, env, this, atomic_load(cell)) as usize
+}
+
+foreign fn ends(env: usize, this: usize)
+    needs Foreign
+{
+    let class = class_of(env, this)
+    let id = method_of(env, class, "dream", "J", OF_FIELDS)
+    let at = field<i64>(101, env, this, id) as usize
+    c_call("free", at, 0, 0, 0, 0, 0)
+    set_field<i64>(110, env, this, id, 0)
+    forget_local(env, class)
+}
+
+foreign struct Native {
+    name: CStr
+    signature: CStr
+    code: ptr<u8>
+}
+
+@internal
+pub struct Written {
+    name: str
+    takes: [str]
+    gives: str
+    code: usize
+}
+
+@internal
+pub struct Wanted {
+    name: str
+    base: str
+    base_takes: [str]
+    interfaces: [str]
+    methods: [Written]
+}
+
+@internal
+@cold
+@noinline
+pub fn define(cell: ptr<usize>, state_cell: ptr<usize>, wanted: Wanted) -> usize
+    needs Foreign
+{
+    provide Alloc = Arena {}
+    let env = environment()
+    var all = wanted.methods.to_vec()
+    all.push(Written { name: "finalize", takes: [], gives: "V", code: code_at(ends) })
+    let methods: Vec<dex.Method> =
+        all.iter().map(|m| dex.Method { name: m.name, takes: m.takes, gives: m.gives }).collect()
+    let bytes = dex.write(dex.Class {
+        name: "Ldream/{wanted.name};",
+        base: wanted.base,
+        base_takes: wanted.base_takes,
+        interfaces: wanted.interfaces,
+        field: "dream",
+        methods
+    })
+    let wrap: Function<(usize, ptr<u8>, i64), usize> = function(env, 229)
+    let buffer = wrap.call((env, slice_ptr(bytes), bytes.len as i64))
+    var loader_class = [0usize]
+    let kind = class_at(addr_of_mut(mut loader_class).cast<usize>(), "Ldalvik/system/InMemoryDexClassLoader;")
+    let id = method_of(env, kind, "<init>", "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V", 33)
+    let args = [buffer as u64, atomic_load(loader_cell()) as u64]
+    let loader = call<usize>(30, env, kind, id, slice_ptr(args))
+    if has_failed(env) { unforeseen(env) }
+    let class = loaded(env, loader, "dream.{wanted.name}")
+    if class == 0 { panic("the class `{wanted.name}` cannot be made: is a class or an interface it names missing?") }
+    let register: Function<(usize, usize, ptr<Native>, i32), i32> = function(env, 215)
+    for m in all {
+        var whole = "(".to_string()
+        for t in m.takes { whole.push_str(t) }
+        whole.push_str(")")
+        whole.push_str(m.gives)
+        let (name, signature) = ("{m.name}\0", "{whole}\0")
+        let one = Native {
+            name: CStr.at(slice_ptr(name.bytes())),
+            signature: CStr.at(slice_ptr(signature.bytes())),
+            code: int_to_ptr<u8>(m.code)
+        }
+        if register.call((env, class, addr_of(one), 1)) != 0 { unforeseen(env) }
+    }
+    atomic_store(state_cell, method_of(env, class, "dream", "J", OF_FIELDS))
+    let kept = keep_handle(env, class)
+    for object in [class, loader, buffer] { forget_local(env, object) }
+    forget(env, kind)
+    if atomic_cas(cell, 0, kept).1 { return kept }
+    forget(env, kept)
+    atomic_load(cell)
+}
+
+@internal
+pub fn made(env: usize, class: usize, signature: [str], args: ptr<u64>) -> usize
+    needs Foreign
+{
+    provide Alloc = Heap {}
+    let whole = signature.join("")
+    let id = method_of(env, class, "<init>", "{whole}", 33)
+    let object = call<usize>(30, env, class, id, args)
+    if has_failed(env) { unforeseen(env) }
+    object
+}
+
+enum Shape {
+    Value
+    View
+    Own
+    Text
+}
+
+struct Ty {
+    shape: Shape
+    written: Code
+    of: Code
+    letter: str
+    owns: bool = false
+    is_optional: bool = false
+}
+
+struct Given {
+    name: Token
+    ty: Ty
+}
+
+struct Member {
+    name: Token
+    java: str
+    has_self: bool = false
+    changes: bool = false
+    sees_itself: bool = false
+    is_static: bool = false
+    is_field: bool = false
+    may_change: bool = false
+    makes: bool = false
+    params: Vec<Given> = []
+    result: Option<Ty> = None
+    services: Code
+    failure: Option<Code> = None
+}
+
+struct Declared {
+    name: Token
+    signature: str
+    base: Option<Token>
+    is_pub: bool
+    state: Option<Code> = None
+    interfaces: Vec<Token> = []
+    members: Vec<Member> = []
+}
+
+comptime fn letter_of(name: str) -> str {
+    match name {
+        "bool" => "Z"
+        "i8" => "B"
+        "u16" => "C"
+        "i16" => "S"
+        "i32" => "I"
+        "i64" => "J"
+        "f32" => "F"
+        "f64" => "D"
+        _ => ""
+    }
+}
+
+comptime fn after_question(code: Code, is_optional: bool) -> Code {
+    if is_optional { quote { $code? } } else { code }
+}
+
+comptime fn type_of(mut p: Parser) -> Ty
+    fails MacroError
+{
+    if p.eat("view") {
+        let of = p.ident()?.code()
+        let is_optional = p.eat("?")
+        return Ty {
+            shape: Shape.View,
+            written: after_question(quote { view $of }, is_optional),
+            of,
+            letter: "L",
+            is_optional
+        }
+    }
+    if p.eat("Own") {
+        p.expect("<")?
+        let of = p.ident()?.code()
+        p.expect(">")?
+        let is_optional = p.eat("?")
+        return Ty {
+            shape: Shape.Own,
+            written: after_question(quote { Own<$of> }, is_optional),
+            of,
+            letter: "L",
+            is_optional
+        }
+    }
+    if p.at("str") || p.at("String") {
+        let owns = p.at("String")
+        let of = p.next().unwrap().code()
+        let is_optional = p.eat("?")
+        return Ty {
+            shape: Shape.Text,
+            written: after_question(of, is_optional),
+            of,
+            letter: "L",
+            owns,
+            is_optional
+        }
+    }
+    let word = p.ident()?
+    let letter = letter_of(word.text)
+    if letter == "" {
+        fail MacroError {
+            msg: "Java knows bool, i8, u16, i16, i32, i64, f32, f64, texts (`str`, and `String` as a result) and objects (`view T`, and `Own<T>` as a result)",
+            span: word.span
+        }
+    }
+    Ty { shape: Shape.Value, written: word.code(), of: word.code(), letter }
+}
+
+comptime fn signature_of(t: Ty) -> Code {
+    match t.shape {
+        Value => Code.str(t.letter)
+        Text => Code.str("Ljava/lang/String;")
+        _ => quote { $(t.of).signature() }
+    }
+}
+
+comptime fn name_given(mut p: Parser) -> str
+    fails MacroError
+{
+    if !p.eat("@") { return "" }
+    p.expect("name")?
+    let given = p.group()?
+    if given.len != 1 || !(given[0].kind is Str) {
+        fail p.error("write the name in Java: `@name(\"setText\")`")
+    }
+    given[0].text
+}
+
+comptime fn member_of(mut p: Parser) -> Member
+    fails MacroError
+{
+    let java = name_given(mut p)?
+    let is_static = p.eat("static")
+    if p.at("let") || p.at("var") {
+        let may_change = p.next().unwrap().text == "var"
+        let name = p.ident()?
+        p.expect(":")?
+        return Member {
+            name,
+            java: if java == "" { name.text } else { java },
+            is_static,
+            has_self: !is_static,
+            is_field: true,
+            may_change,
+            result: Some(type_of(mut p)?),
+            services: Code.empty()
+        }
+    }
+    p.expect("fn")?
+    let name = p.ident()?
+    var m = Member { name, java: if java == "" { name.text } else { java }, services: Code.empty() }
+    if java == "<init>" || java == "" && name.text == "new" {
+        m.java = "<init>"
+        m.makes = true
+    }
+    for (i, part) in p.group()?.parts(",").iter().enumerate() {
+        if part.is_empty() { continue }
+        var each = Parser(part)
+        if i == 1 && each.at("this") && each.peek_at(1) is None {
+            m.sees_itself = true
+            continue
+        }
+        let is_mut = each.eat("mut")
+        if i == 0 && each.eat("self") {
+            m.has_self = true
+            m.changes = is_mut
+            continue
+        }
+        let word = each.ident()?
+        each.expect(":")?
+        let ty = type_of(mut each)?
+        if ty.shape is Own { fail each.error("a method of Java takes `view T`; what it keeps it keeps itself") }
+        if !each.is_empty() { fail each.error("expected the end of the parameter") }
+        m.params.push(Given { name: word, move ty })
+    }
+    if p.eat("->") { m.result = Some(type_of(mut p)?) }
+    if p.eat("needs") {
+        var all: Vec<Code> = [p.ty()?]
+        while p.eat(",") { all.push(p.ty()?) }
+        m.services = quote { , $(all.join(",")) }
+    }
+    if p.eat("fails") { m.failure = Some(p.ty()?) }
+    m
+}
+
+comptime fn class_of_java(mut p: Parser, package: str) -> Declared
+    fails MacroError
+{
+    let given = name_given(mut p)?
+    let is_pub = p.eat("pub")
+    if !p.eat("interface") { p.expect("class")? }
+    let name = p.ident()?
+    var c = Declared { name, signature: "", base: None, is_pub }
+    if p.eat(":") { c.base = Some(p.ident()?) }
+    if p.eat("with") {
+        c.state = Some(p.ty()?)
+        while p.eat(",") { c.interfaces.push(p.ident()?) }
+    }
+    c.signature = if given.starts_with("[") {
+        given
+    } else if given != "" {
+        "L{given};"
+    } else {
+        "L{package}/{name.text};"
+    }
+    if given == "" && package == "" && c.state is None {
+        fail MacroError {
+            msg: "say where `{name.text}` is from, as in `from \"android/view\"`",
+            span: name.span
+        }
+    }
+    var body = Parser(p.group()?)
+    while !body.is_empty() { c.members.push(member_of(mut body)?) }
+    c
+}
+
+comptime fn cell(c: Declared, name: str) -> Code { Code.ident("jni_{c.name.text}_{name}") }
+
+comptime fn cell_code(c: Declared, name: str) -> Code {
+    quote {
+        foreign "jni"
+            needs ()
+        {
+            @symbol($(Code.str("{Module.here().name}.{c.name.text}.{name}")))
+            let $(cell(c, name)): usize
+        }
+    }
+}
+
+comptime fn argument(g: Given) -> Code {
+    let word = g.name.code()
+    match g.ty.shape {
+        View | Own => if g.ty.is_optional {
+            quote { handle_or_none($word) as u64 }
+        } else {
+            quote { handle($word) as u64 }
+        }
+        Text => quote { $(Code.ident("text_{g.name.text}")) as u64 }
+        Value => match g.ty.letter {
+            "Z" => quote { $word as u64 }
+            "F" => quote { $word.to_bits() as u64 }
+            "D" => quote { $word.to_bits() }
+            _ => quote { $word as i64 as u64 }
+        }
+    }
+}
+
+comptime fn index_of(letter: str) -> i64 {
+    match letter {
+        "L" => 0
+        "Z" => 1
+        "B" => 2
+        "C" => 3
+        "S" => 4
+        "I" => 5
+        "J" => 6
+        "F" => 7
+        "D" => 8
+        _ => 9
+    }
+}
+
+comptime fn result_code(t: Ty, name: str) -> Code {
+    let text = Code.str(name)
+    match t.shape {
+        Value | View => quote { answer }
+        Own => if t.is_optional {
+            quote { if answer == 0 { None } else { Some(owned(answer)) } }
+        } else {
+            quote {
+                if answer == 0 { gave_nothing($text) }
+                owned(answer)
+            }
+        }
+        Text => {
+            let read = quote {
+                let words = text_from(env, answer)
+                forget_local(env, answer)
+            }
+            if t.is_optional {
+                quote {
+                    if answer == 0 { return None }
+                    $read
+                    Some(move words)
+                }
+            } else {
+                quote {
+                    if answer == 0 { gave_nothing($text) }
+                    $read
+                    words
+                }
+            }
+        }
+    }
+}
+
+comptime fn handed_over(t: Ty) -> Code {
+    let one = match t.shape {
+        Own => quote { lent(env, move answer) }
+        Text => quote { new_text(env, answer) }
+        _ => return quote { answer }
+    }
+    if !t.is_optional { return one }
+    quote { match move answer { Some(move answer) => $one, None => 0usize } }
+}
+
+comptime fn raw_type(t: Ty) -> Code {
+    if t.shape is Value { t.written } else { quote { usize } }
+}
+
+comptime fn method_code(c: Declared, m: Member, i: usize) -> Code
+    fails MacroError
+{
+    let own = c.name.code()
+    let vis = if c.is_pub { quote { pub } } else { Code.empty() }
+    let at = cell(c, "{i}")
+    let class_place = cell(c, "class")
+    let name = m.name.code()
+    let shown = Code.str("{c.name.text}.{m.name.text}")
+    var takes: Vec<Code> = []
+    if m.has_self { takes.push(quote { self }) }
+    var before = Code.empty()
+    var after = Code.empty()
+    var args = Code.empty()
+    var kinds = quote { "(", }
+    for g in m.params {
+        let word = g.name.code()
+        takes.push(quote { $word: $(g.ty.written) })
+        args = args + quote { $(argument(g)), }
+        kinds = kinds + quote { $(signature_of(g.ty)), }
+        if g.ty.shape is Text {
+            let text = Code.ident("text_{g.name.text}")
+            before = before + if g.ty.is_optional {
+                quote { let $text = match $word { Some(t) => new_text(env, t), None => 0usize } }
+            } else {
+                quote { let $text = new_text(env, $word) }
+            }
+            before = before + quote { ; }
+            after = after + quote { forget_local(env, $text); }
+        }
+    }
+    let gives = match m.result {
+        Some(t) => if m.makes { quote { "V" } } else { signature_of(t) }
+        None => quote { "V" }
+    }
+    kinds = kinds + quote { ")", $gives }
+    let result_letter = match m.result {
+        Some(t) => t.letter
+        None => "V"
+    }
+    if m.result is Some(t) && t.shape is View {
+        fail MacroError { msg: "a method of Java gives values, texts or `Own<T>`", span: m.name.span }
+    }
+    let table = if m.is_field {
+        if m.is_static { quote { OF_STATIC_FIELDS } } else { quote { OF_FIELDS } }
+    } else if m.has_self || m.makes {
+        quote { OF_METHODS }
+    } else {
+        quote { OF_STATIC_METHODS }
+    }
+    let java = Code.str(m.java)
+    let class_now = quote { class_at($class_place(), $own.signature()) }
+    let target = if m.has_self { quote { handle(self) } } else { class_now }
+    let find = if m.is_field { quote { [$gives] } } else { quote { [$kinds] } }
+    let ready = quote {
+        let env = environment()
+        let target = $target
+        let place = $at()
+        var id = atomic_load(place)
+        if id == 0 { id = find_member(place, $class_place(), $own.signature(), $java, $find, $table) }
+    }
+    if m.is_field {
+        let t = m.result.unwrap()
+        let index = index_of(t.letter) + if m.is_static { 145 } else { 95 }
+        let services = if t.shape is Text { quote { Foreign, Alloc } } else { quote { Foreign } }
+        var out = quote {
+            impl $own {
+                @inline
+                $vis fn $name($(takes.join(","))) -> $(t.written)
+                    needs $services
+                {
+                    $ready
+                    let answer = field<$(raw_type(t))>($(Code.int(index)), env, target, id)
+                    $(result_code(t, "{c.name.text}.{m.name.text}"))
+                }
+            }
+        }
+        if m.may_change {
+            if !(t.shape is Value) {
+                fail MacroError { msg: "only values can be stored in a field of Java", span: m.name.span }
+            }
+            takes.push(quote { value: $(t.written) })
+            out = out + quote {
+                impl $own {
+                    @inline
+                    $vis fn $(Code.ident("set_{m.name.text}"))($(takes.join(",")))
+                        needs Foreign
+                    {
+                        $ready
+                        set_field<$(raw_type(t))>($(Code.int(index + 9)), env, target, id, value)
+                    }
+                }
+            }
+        }
+        return out
+    }
+    let index = if m.makes {
+        30
+    } else {
+        36 + 3 * index_of(result_letter) + if m.has_self { 0 } else { 80 }
+    }
+    let takes_text = m.result is Some(t) && t.shape is Text || m.failure is Some(_)
+    let services = if takes_text { quote { Foreign, Alloc } } else { quote { Foreign } }
+    let failure = match m.failure {
+        Some(e) => quote { fails $e }
+        None => Code.empty()
+    }
+    let failed = if m.failure is Some(_) {
+        quote { if has_failed(env) { fail problem(env) } }
+    } else {
+        quote { if has_failed(env) { unforeseen(env) } }
+    }
+    let result = if m.makes {
+        quote { -> Own<$own> }
+    } else if m.result is Some(t) {
+        quote { -> $(t.written) }
+    } else {
+        Code.empty()
+    }
+    let raw = if m.makes {
+        quote { usize }
+    } else if m.result is Some(t) {
+        raw_type(t)
+    } else {
+        quote { () }
+    }
+    let end = if m.makes {
+        quote { owned(answer) }
+    } else if m.result is Some(t) {
+        result_code(t, "{c.name.text}.{m.name.text}")
+    } else {
+        Code.empty()
+    }
+    let count = Code.int(m.params.len as i64)
+    quote {
+        impl $own {
+            @inline
+            $vis fn $name($(takes.join(","))) $result
+                needs $services
+                $failure
+            {
+                $ready
+                $before
+                let args: [u64; $count] = [$args]
+                let answer = call<$raw>($(Code.int(index)), env, target, id, slice_ptr(args))
+                $after
+                $failed
+                $end
+            }
+        }
+    }
+}
+
+comptime fn definition(c: Declared, state: Code) -> Code
+    fails MacroError
+{
+    let own = c.name.code()
+    let vis = if c.is_pub { quote { pub } } else { Code.empty() }
+    let state_cell = cell(c, "state")
+    let class_place = cell(c, "class")
+    let base = match c.base {
+        Some(b) => b.code()
+        None => quote { Object }
+    }
+    var out = cell_code(c, "state")
+    var rows = Code.empty()
+    var takes = quote { state: $state }
+    var args = quote { boxed(state) as u64, }
+    var kinds = quote { "(J", }
+    var base_kinds = Code.empty()
+    for (i, m) in c.members.iter().enumerate() {
+        if m.makes {
+            for g in m.params {
+                if g.ty.shape is Text {
+                    fail MacroError { msg: "a base class made here takes values and `view T`", span: g.name.span }
+                }
+                takes = takes + quote { , $(g.name): $(g.ty.written) }
+                args = args + quote { $(argument(g)), }
+                kinds = kinds + quote { $(signature_of(g.ty)), }
+                base_kinds = base_kinds + quote { $(signature_of(g.ty)), }
+            }
+            continue
+        }
+        if !m.has_self || m.is_field || m.failure is Some(_) {
+            fail MacroError {
+                msg: "a class made here has a `new` for what its base class takes, and methods with `self`",
+                span: m.name.span
+            }
+        }
+        var result = Code.empty()
+        var gives = quote { "V" }
+        if m.result is Some(t) {
+            if t.shape is View || t.shape is Text && !t.owns {
+                fail MacroError {
+                    msg: "a method written in Dream gives values, `String` or `Own<T>`",
+                    span: m.name.span
+                }
+            }
+            result = quote { -> $(raw_type(t)) }
+            gives = signature_of(t)
+        }
+        var given = Code.empty()
+        var words = Code.empty()
+        var before = Code.empty()
+        var signature = Code.empty()
+        if m.sees_itself { words = quote { this.cast<$own>().peek(), } }
+        for g in m.params {
+            let word = g.name.code()
+            signature = signature + quote { $(signature_of(g.ty)), }
+            words = words + quote { $word, }
+            if g.ty.shape is Text {
+                let raw = Code.ident("raw_{g.name.text}")
+                given = given + quote { , $raw: usize }
+                before = before + quote { let $word: String = text_from(env, $raw); }
+            } else {
+                given = given + quote { , $word: $(g.ty.written) }
+            }
+        }
+        let code = cell(c, "{i}_called")
+        let runs = if m.changes { quote { changing } } else { quote { reading } }
+        let end = match m.result {
+            Some(t) => handed_over(t)
+            None => quote { answer }
+        }
+        let kept = if m.changes { quote { mut kept: $state } } else { quote { kept: $state } }
+        out = out + quote {
+            foreign fn $code(env: usize, this: ptr<Object>$given) $result
+                needs Foreign, Alloc$(m.services)
+            {
+                enter(env)
+                $before
+                $runs(state_of(env, this.address(), $state_cell()), |$kept| {
+                    let answer = kept.$(m.name)($words)
+                    $end
+                })
+            }
+        }
+        rows = rows + quote {
+            Written { name: $(Code.str(m.java)), takes: [$signature], gives: $gives, code: code_at($code) },
+        }
+    }
+    let interfaces = c.interfaces.iter().map(|b| quote { $b.signature() }).collect()
+    let shown = Code.str("{Module.here().name.replace(".", "_")}_{c.name.text}")
+    let count = c.members.iter().filter(|m| m.makes).map(|m| m.params.len).sum() + 1
+    out + quote {
+        impl $own {
+            $vis fn new($takes) -> Own<$own>
+                needs Foreign
+            {
+                let env = environment()
+                var class = atomic_load($class_place())
+                if class == 0 {
+                    class = define($class_place(), $state_cell(), Wanted {
+                        name: $shown,
+                        base: $base.signature(),
+                        base_takes: [$base_kinds],
+                        interfaces: [$(interfaces.join(","))],
+                        methods: [$rows]
+                    })
+                }
+                let args: [u64; $(Code.int(count as i64))] = [$args]
+                owned(made(env, class, [$kinds ")V"], slice_ptr(args)))
+            }
+            $vis fn state(self) -> $state
+                needs Foreign
+            {
+                reading(state_of(environment(), handle(self), $state_cell()), |kept: $state| kept)
+            }
+        }
+    }
+}
+
+comptime fn class_code(c: Declared) -> Code
+    fails MacroError
+{
+    let own = c.name.code()
+    let vis = if c.is_pub { quote { pub } } else { Code.empty() }
+    let base = match c.base {
+        Some(b) => b.code()
+        None => quote { Object }
+    }
+    let signature = if c.state is None {
+        c.signature
+    } else {
+        "Ldream/{Module.here().name.replace(".", "_")}_{c.name.text};"
+    }
+    var out = quote {
+        foreign "jni" {
+            @lends(as_base)
+            $vis type $own
+        }
+        impl Java for $own { fn signature() -> str { $(Code.str(signature)) } }
+        impl $own {
+            @inline
+            $vis fn as_base(self) -> view $base { seen_as<$own, $base>(self) }
+        }
+    } + cell_code(c, "class")
+    if c.state is Some(state) { return out + definition(c, state)? }
+    for (i, m) in c.members.iter().enumerate() {
+        out = out + cell_code(c, "{i}") + method_code(c, m, i)?
+    }
+    out
+}
+
+pub macro jni(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser(input)
+    var package = ""
+    var out = Code.empty()
+    while !p.is_empty() {
+        if p.eat("from") {
+            let t = p.next().unwrap()
+            if !(t.kind is Str) {
+                fail MacroError { msg: "`from` names a package: `from \"android/view\"`", span: t.span }
+            }
+            package = t.text.replace(".", "/")
+            continue
+        }
+        out = out + class_code(class_of_java(mut p, package)?)?
+    }
+    out
+}
+
+foreign "jni" {
+    pub type Object
+}
+
+impl Java for Object { fn signature() -> str { "Ljava/lang/Object;" } }
+
+@internal
+@inline
+pub fn seen_as<T, U>(object: view T) -> view U { addr_of(object).cast<U>().peek() }
+
+@raw
+@inline
+pub fn cast<T, U>(object: view T) -> view U
+    requires agreed()
+{
+    seen_as(object)
+}

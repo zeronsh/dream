@@ -6,7 +6,7 @@ use crate::ssa::*;
 use dream_base::{FxHashSet, Symbol};
 use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
 use dream_ir::{BinOp, Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
-use dream_obj::{Arch, Form, Os, SELECTORS, SELECTOR_PREFIX, Target};
+use dream_obj::{Arch, CELLS_OF_JAVA, Form, Os, SELECTORS, SELECTOR_PREFIX, Target};
 use dream_thir::order;
 use dream_thir::*;
 use std::sync::{Mutex, OnceLock};
@@ -814,6 +814,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.cx.error("E0900", self.b.span, "only macOS has the runtime of Objective-C".to_string());
             }
             let g = self.cx.global(Global { name: format!("{SELECTOR_PREFIX}{selector}"), data: vec![0; 8], align_log2: 3, writable: true, ..Global::default() });
+            return Place::Val(Vals::of(&[self.b.ins(Inst::GlobalAddr(g, 0))]));
+        }
+        if let Some((cell, CELLS_OF_JAVA)) = name.as_str().split_once('@') {
+            if self.cx.opts.target.os != Os::Android {
+                self.cx.error("E0900", self.b.span, "only Android has the runtime of Java".to_string());
+            }
+            let g = self.cx.global(Global { name: format!("java.{cell}"), data: vec![0; 8], align_log2: 3, writable: true, ..Global::default() });
             return Place::Val(Vals::of(&[self.b.ins(Inst::GlobalAddr(g, 0))]));
         }
         let sig = Sig { conv: conv_of(self.cx.opts.target), ..Sig::default() };

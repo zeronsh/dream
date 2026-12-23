@@ -24,6 +24,11 @@ pub const VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: i32 = 3
 pub const VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY: i32 = 1000267002
 pub const VK_DYNAMIC_STATE_SCISSOR: i32 = 1
 pub const VK_DYNAMIC_STATE_VIEWPORT: i32 = 0
+
+pub const VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME: CStr =
+    "VK_ANDROID_external_memory_android_hardware_buffer"
+
+pub const VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID: u32 = 1024
 pub const VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT: u32 = 512
 pub const VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT: u32 = 128
 pub const VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT: u32 = 16
@@ -36,6 +41,7 @@ pub const VK_FILTER_NEAREST: i32 = 0
 pub const VK_FORMAT_B8G8R8A8_UNORM: i32 = 44
 pub const VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT: u32 = 128
 pub const VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT: u32 = 256
+pub const VK_FORMAT_R8G8B8A8_UNORM: i32 = 37
 pub const VK_FORMAT_R8_UNORM: i32 = 9
 pub const VK_IMAGE_ASPECT_COLOR_BIT: u32 = 1
 pub const VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT: u32 = 128
@@ -143,6 +149,13 @@ pub foreign struct VkQueue { at: usize = 0 }
 
 @derive(Eq, Debug)
 pub foreign struct VkBufferView { at: u64 = 0 }
+
+pub foreign struct VkAndroidHardwareBufferPropertiesANDROID {
+    sType: i32 = 1000129001
+    pNext: usize = 0
+    allocationSize: u64 = 0
+    memoryTypeBits: u32 = 0
+}
 
 pub foreign struct VkApplicationInfo {
     sType: i32 = 0
@@ -750,6 +763,12 @@ pub foreign struct VkImageViewCreateInfo {
     subresourceRange: VkImageSubresourceRange = VkImageSubresourceRange {}
 }
 
+pub foreign struct VkImportAndroidHardwareBufferInfoANDROID {
+    sType: i32 = 1000129003
+    pNext: usize = 0
+    buffer: usize = 0
+}
+
 pub foreign struct VkImportMemoryHostPointerInfoEXT {
     sType: i32 = 1000178000
     pNext: usize = 0
@@ -1210,6 +1229,7 @@ pub struct Calls {
     vkEnumerateDeviceExtensionProperties: Function<(VkPhysicalDevice, usize, ptr<u32>, usize), i32>
     vkEnumeratePhysicalDevices: Function<(VkInstance, ptr<u32>, usize), i32>
     vkFreeMemory: Function<(VkDevice, VkDeviceMemory, usize), ()>
+    vkGetAndroidHardwareBufferPropertiesANDROID: Function<(VkDevice, usize, ptr<VkAndroidHardwareBufferPropertiesANDROID>), i32>
     vkGetBufferMemoryRequirements: Function<(VkDevice, VkBuffer, ptr<VkMemoryRequirements>), ()>
     vkGetDeviceQueue: Function<(VkDevice, u32, u32, ptr<VkQueue>), ()>
     vkGetImageDrmFormatModifierPropertiesEXT: Function<(VkDevice, VkImage, ptr<VkImageDrmFormatModifierPropertiesEXT>), i32>
@@ -1302,6 +1322,7 @@ impl Calls {
             vkEnumerateDeviceExtensionProperties: none(),
             vkEnumeratePhysicalDevices: none(),
             vkFreeMemory: none(),
+            vkGetAndroidHardwareBufferPropertiesANDROID: none(),
             vkGetBufferMemoryRequirements: none(),
             vkGetDeviceQueue: none(),
             vkGetImageDrmFormatModifierPropertiesEXT: none(),
@@ -1409,6 +1430,11 @@ impl Calls {
             vkDestroyShaderModule: called(find, of, "vkDestroyShaderModule"),
             vkEndCommandBuffer: called(find, of, "vkEndCommandBuffer"),
             vkFreeMemory: called(find, of, "vkFreeMemory"),
+            vkGetAndroidHardwareBufferPropertiesANDROID: called(
+                find,
+                of,
+                "vkGetAndroidHardwareBufferPropertiesANDROID"
+            ),
             vkGetBufferMemoryRequirements: called(find, of, "vkGetBufferMemoryRequirements"),
             vkGetDeviceQueue: called(find, of, "vkGetDeviceQueue"),
             vkGetImageDrmFormatModifierPropertiesEXT: called(

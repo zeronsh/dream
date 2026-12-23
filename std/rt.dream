@@ -1,8 +1,9 @@
+use std.android
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, simd_eq, simd_load,
-    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_macos, on_wasm, on_web, on_windows,
-    slice_ptr, thread_ptr, trap, watch_table
+    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_android, on_macos, on_wasm, on_web,
+    on_windows, slice_ptr, thread_ptr, trap, watch_table
 }
 use std.memory.{aligned_to, mine, ready}
 use std.room.Space
@@ -21,6 +22,7 @@ const SCRATCH_START_WORD: usize = 11
 
 @lang("rt.exit")
 pub fn exit(code: i32) -> never {
+    if on_android() { android.leaves(code as u32 as usize) }
     loop { sys.end_process(sys.leaving(code as u32 as usize)) }
 }
 
@@ -171,6 +173,7 @@ fn write_err_after(first: str, text: str) {
         all = str_from_bytes(room.filled(first.len + text.len))
     }
     write_err(all)
+    if on_android() { android.remember_end(all) }
 }
 
 fn whole_pages(bytes: usize) -> usize { (bytes +% (LARGE_PAGE - 1)) & ~(LARGE_PAGE - 1) }

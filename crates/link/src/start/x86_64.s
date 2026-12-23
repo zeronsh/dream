@@ -526,9 +526,12 @@ dream_start_other_slot:
     mov eax, 1
     syscall
 .if FORM == 2 && ANDROID
+    cmp byte ptr [rsp], ' '
+    je .Lhas_last_words
     mov byte ptr [r12 - 1], 0
     mov rdi, rsp
     call .Lset_abort_message
+.Lhas_last_words:
 .endif
 .if FORM == 2
     mov eax, 39
