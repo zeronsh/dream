@@ -93,7 +93,7 @@ address std.thread.Post.body by std/thread.dream
 address std.thread.Share.body by std/thread.dream
 address std.thread.Share.shares by std/thread.dream
 address std.thread.Start.group by std/thread.dream
-address std.thread.Threads.last by std/thread.dream
+address std.thread.Room.at by std/thread.dream
 address std.vec.Vec.len by std/vec.dream
 address std.vulkan.Buffer.chunk by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 address std.vulkan.Chunk.at by std/vulkan.dream

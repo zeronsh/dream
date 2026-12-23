@@ -3,7 +3,7 @@ use std.intrinsics.{
     on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr, switch_stack,
     syscall, thread_ptr
 }
-use std.memory.{aligned_to, mine, owned, ready}
+use std.memory.{aligned, aligned_to, inside, lasting, mine, owned, ready}
 use std.room.Space
 use std.vdso.{core_here, read_clock}
 use std.wasi
@@ -777,7 +777,9 @@ pub fn end_thread() -> usize {
     if on_macos() || on_libc() { 0 } else { linux(60, 0, 0, 0, 0, 0, 0) as usize }
 }
 
-pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: usize) -> bool {
+pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: usize) -> bool
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
     if on_wasm() { return false }
     if on_windows() { return windows.start_thread(bytes, block, code, arg) }
     let starter = thread_ptr().add(13).load()
@@ -865,7 +867,9 @@ fn value_of(name: str, into: usize, len: usize) -> isize {
     short(c_call("sysctlbyname", slice_ptr(name.bytes()).address(), into, at, 0, 0, 0))
 }
 
-pub fn load_and_memory(into: usize) -> isize {
+pub fn load_and_memory(into: usize) -> isize
+    requires aligned<u64>(into) && inside(int_to_ptr<u64>(into), 14)
+{
     if on_windows() { return windows.uptime_and_memory(int_to_ptr<[u64; 14]>(into)) }
     if !on_macos() { return linux(99, into, 0, 0, 0, 0, 0) }
     let words = int_to_ptr<u64>(into)
@@ -881,7 +885,7 @@ pub fn load_and_memory(into: usize) -> isize {
     value_of("vm.swapusage\0", addr_of_mut(mut swap).address(), 32)
     words.add(8).store(swap[0])
     words.add(9).store(swap[1])
-    addr_of_mut(mut int_to_ptr<[u32; 28]>(into).place()[26]).store(1)
+    words.add(13).cast<u32>().store(1)
     var pages = [0u32; 160]
     let count = [38u32]
     let host = c_call("mach_host_self", 0, 0, 0, 0, 0, 0) as usize
@@ -1161,14 +1165,18 @@ pub fn stop_waiting_for_end(timer: usize) {
     if timer != NO_FILE { linux(226, timer, 0, 0, 0, 0, 0) }
 }
 
-pub fn never_wait_for_thread(block: usize) {
+pub fn never_wait_for_thread(block: usize)
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
     if on_windows() { return windows.forget_thread(block) }
     if on_macos() || on_libc() {
         c_call("pthread_detach", int_to_ptr<usize>(block).add(23).load(), 0, 0, 0, 0, 0)
     }
 }
 
-pub fn wait_for_thread(block: usize) {
+pub fn wait_for_thread(block: usize)
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
     if on_windows() { return windows.wait_for_thread(block) }
     let words = int_to_ptr<usize>(block)
     if on_macos() || on_libc() {
@@ -1605,7 +1613,9 @@ fn kind_of_object(number: u32) -> u8 {
 }
 
 @inline
-pub fn describe_fully(folder: usize, name: usize, flags: usize, into: usize) -> isize {
+pub fn describe_fully(folder: usize, name: usize, flags: usize, into: usize) -> isize
+    requires aligned<u64>(into) && inside(int_to_ptr<u64>(into), 32)
+{
     if on_windows() { return windows.describe_fully(folder, name, flags, into) }
     if on_macos() {
         describe_as_linux_does(folder, name, flags, into)
@@ -1614,7 +1624,9 @@ pub fn describe_fully(folder: usize, name: usize, flags: usize, into: usize) -> 
     }
 }
 
-fn describe_as_linux_does(folder: usize, name: usize, flags: usize, into: usize) -> isize {
+fn describe_as_linux_does(folder: usize, name: usize, flags: usize, into: usize) -> isize
+    requires aligned<u64>(into) && inside(int_to_ptr<u64>(into), 18)
+{
     const THE_LINK_ITSELF: usize = 0x100
     const THE_FOLDER_ITSELF: usize = 0x1000
     var stat = [0u64; 18]
@@ -3577,7 +3589,9 @@ pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
 }
 
 @inline
-pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize {
+pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
+    requires aligned_to(top, 16) && inside(int_to_ptr<usize>(top - 160), 20)
+{
     if on_windows() {
         let image = int_to_ptr<usize>(top - 88)
         image.store(start)

@@ -690,12 +690,6 @@ std.actor.base_of: ready(card_at(card), 1)
 std.actor.begin: lent(card_at(c), 1)
 std.actor.begin: within(card_at(c), 1)
 std.actor.book_of: within(shard_at(s), 1)
-std.actor.break_deadlocks: Map keeps `mask != 0 implies inside(ptr_cast(tags), mask + 1 + GROUP)` when passed
-std.actor.break_deadlocks: Map keeps `mask != 0 implies inside(ptr_cast(tags), mask + 1 + GROUP)` when passed
-std.actor.break_deadlocks: Map keeps `mask != 0 implies inside(slots, mask + 1)` when passed
-std.actor.break_deadlocks: Map keeps `mask != 0 implies inside(slots, mask + 1)` when passed
-std.actor.break_deadlocks: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
-std.actor.break_deadlocks: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
 std.actor.break_deadlocks: lent(asker_at(asker), 1)
 std.actor.break_deadlocks: ready(asker_at(asker), 1)
 std.actor.break_deadlocks: ready(asker_at(asker), 1)
@@ -817,14 +811,11 @@ std.actor.wake_all: within(shard_at(s), 1)
 std.actor.write_down: aligned(ptr_to_int(int_to_ptr(ptr_to_int(slice_ptr(ptr_peek(card_at(c)).pending)))))
 std.actor.write_down: inside(ptr_cast(int_to_ptr(ptr_to_int(slice_ptr(ptr_peek(card_at(c)).pending)))), 1)
 std.actor.write_prefix: ready(shard_at(s), 1)
-std.alloc.Arena.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
-std.alloc.Arena.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
 std.alloc.Arena.alloc: ensures inside(result, size)
 std.alloc.Arena.alloc_zeroed: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
-std.alloc.Arena.alloc_zeroed: ensures inside(result, size) && ptr_to_int(result) % align == 0
-std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && aligned(self.chunk.at)
-std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && lasting(int_to_ptr(self.chunk.at), 2) && aligned(self.chunk.at)
-std.alloc.Arena.alloc_zeroed: self.chunk.next().at != 0 && lasting(int_to_ptr(self.chunk.next().at), 2) && aligned(self.chunk.next().at)
+std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && aligned_to(self.chunk.at, CHUNK_HEADER)
+std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && lasting(int_to_ptr(self.chunk.at), 2) && aligned_to(self.chunk.at, CHUNK_HEADER)
+std.alloc.Arena.alloc_zeroed: self.chunk.next().at != 0 && lasting(int_to_ptr(self.chunk.next().at), 2) && aligned_to(self.chunk.next().at, CHUNK_HEADER)
 std.alloc.Arena.bury: Hole keeps `from == 0 || lasting(int_to_ptr(from), 1)` when built
 std.alloc.Arena.bury: aligned(from)
 std.alloc.Arena.bury: invariant ready(link, 1) && inside(link, 1) && ready(above, 1) && inside(above, 1)
@@ -848,12 +839,10 @@ std.alloc.Arena.free_inside: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 
 std.alloc.Arena.free_inside: at +% size >= at && at +% size - at >= SMALLEST_HOLE && mine(int_to_ptr(at), at +% size - at)
 std.alloc.Arena.free_inside: ready(int_to_ptr(self.hole.from), 1)
 std.alloc.Arena.grow: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
-std.alloc.Arena.grow: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
 std.alloc.Arena.grow: ensures inside(result, new)
 std.alloc.Arena.grow: ensures inside(result, new)
 std.alloc.Arena.grow: ensures mine(result, room_for(new)) && ptr_to_int(result) % 8 == 0
 std.alloc.Arena.grow_slow: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
-std.alloc.Arena.grow_slow: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
 std.alloc.Arena.grow_slow: ensures carried(result, p, old)
 std.alloc.Arena.grow_slow: ensures mine(result, room_for(new)) && ptr_to_int(result) % 8 == 0
 std.alloc.Arena.grow_slow: ensures mine(result, room_for(new)) && ptr_to_int(result) % 8 == 0
@@ -863,6 +852,7 @@ std.alloc.Arena.grow_slow: ready(p, old)
 std.alloc.Arena.refill: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.refill: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.refill: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
+std.alloc.Arena.refill: ensures aligned_to(ptr_to_int(result), align) && within(result, 0)
 std.alloc.Arena.refill: ensures mine(result, room_for(size)) && ptr_to_int(result) % 8 == 0
 std.alloc.Arena.refill: ensures mine(result, room_for(size)) && ptr_to_int(result) % 8 == 0
 std.alloc.Arena.refill: ensures mine(result, room_for(size)) && ptr_to_int(result) % 8 == 0
@@ -876,16 +866,13 @@ std.alloc.Arena.take_back_wiped: Arena keeps `pos <= end && pos % 8 == 0 && end 
 std.alloc.Arena.take_back_wiped: self.pos <= at || inside(int_to_ptr(at), self.pos - at)
 std.alloc.Cache.rest: ensures inside(result, 1) && ready(result, 1)
 std.alloc.Chunk.kept: ensures lasting(result, 1)
-std.alloc.Fixed.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
 std.alloc.Fixed.alloc: ensures owned(result, size)
-std.alloc.Fixed.alloc_zeroed: ensures inside(result, size) && ptr_to_int(result) % align == 0
-std.alloc.Fixed.grow: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
 std.alloc.Fixed.grow: ensures inside(result, new)
 std.alloc.Fixed.grow: ensures owned(result, new)
 std.alloc.Fixed.grow: ready(p, old)
-std.alloc.Heap.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
-std.alloc.Heap.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
-std.alloc.Heap.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
+std.alloc.Heap.alloc: ensures aligned_to(ptr_to_int(result), align) && within(result, 0)
+std.alloc.Heap.alloc: ensures aligned_to(ptr_to_int(result), align) && within(result, 0)
+std.alloc.Heap.alloc: ensures aligned_to(ptr_to_int(result), align) && within(result, 0)
 std.alloc.Heap.alloc: ensures inside(result, size)
 std.alloc.Heap.alloc: ensures inside(result, size)
 std.alloc.Heap.alloc: ensures inside(result, size)
@@ -893,18 +880,17 @@ std.alloc.Heap.alloc: ensures owned(result, size)
 std.alloc.Heap.alloc: ensures owned(result, size)
 std.alloc.Heap.alloc: ensures owned(result, size)
 std.alloc.Heap.alloc_zeroed: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
-std.alloc.Heap.alloc_zeroed: ensures inside(result, size) && ptr_to_int(result) % align == 0
-std.alloc.Heap.alloc_zeroed: self.large.at != 0 && lasting(int_to_ptr(self.large.at), 2) && aligned(self.large.at)
+std.alloc.Heap.alloc_zeroed: self.large.at != 0 && lasting(int_to_ptr(self.large.at), 2) && aligned_to(self.large.at, CHUNK_HEADER)
 std.alloc.Heap.free: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Heap.free: Spare keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.Heap.free: aligned(ptr_to_int(p) - max(align, CHUNK_HEADER))
 std.alloc.Heap.free: aligned(ptr_to_int(p))
+std.alloc.Heap.free: aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.Heap.free: chunk.at != 0 && aligned(chunk.at)
 std.alloc.Heap.free: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && chunk.bytes() >= FIRST_CHUNK
 std.alloc.Heap.free: inside(ptr_cast(p), 1)
 std.alloc.Heap.free: ptr_to_int(p) - max(align, CHUNK_HEADER) != 0 && lasting(int_to_ptr(ptr_to_int(p) - max(align, CHUNK_HEADER)), 1)
-std.alloc.Heap.grow: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
-std.alloc.Heap.grow: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
+std.alloc.Heap.grow: ensures aligned_to(ptr_to_int(result), align) && within(result, 0)
 std.alloc.Heap.grow: ensures carried(result, p, old)
 std.alloc.Heap.grow: ensures inside(result, new)
 std.alloc.Heap.grow: ensures inside(result, new)
@@ -916,6 +902,7 @@ std.alloc.Heap.grow: ready(p, old)
 std.alloc.Heap.grow_large: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Heap.grow_large: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
 std.alloc.Heap.grow_large: aligned(ptr_to_int(p) - offset)
+std.alloc.Heap.grow_large: aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.Heap.grow_large: apart(q, p, old)
 std.alloc.Heap.grow_large: chunk.at != 0 && aligned(chunk.at)
 std.alloc.Heap.grow_large: chunk.at != 0 && mine(int_to_ptr(chunk.at), bytes) && bytes >= FIRST_CHUNK
@@ -925,27 +912,24 @@ std.alloc.Heap.grow_large: moved != 0 && mine(int_to_ptr(moved), wanted) && want
 std.alloc.Heap.grow_large: ptr_to_int(p) - offset != 0 && lasting(int_to_ptr(ptr_to_int(p) - offset), 1)
 std.alloc.Heap.grow_large: ready(p, old)
 std.alloc.Heap.release: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
+std.alloc.Heap.release: aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.Heap.release: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && chunk.bytes() >= FIRST_CHUNK
 std.alloc.Heap.release: what a turn of this loop gives away is its own again in the next
-std.alloc.SharedArena.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
-std.alloc.SharedArena.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
+std.alloc.Heap.take_page: power_of_two(if bytes.is_power_of_two() { min(bytes, 64) } else { 16 })
 std.alloc.SharedArena.alloc: ensures inside(result, size)
 std.alloc.SharedArena.alloc: ensures inside(result, size)
 std.alloc.SharedArena.alloc: ensures owned(result, size)
 std.alloc.SharedArena.alloc: ensures owned(result, size)
-std.alloc.SharedArena.alloc_zeroed: ensures inside(result, size) && ptr_to_int(result) % align == 0
-std.alloc.SharedArena.alloc_zeroed: ptr_peek(self.slot()).dedicated.at != 0 && lasting(int_to_ptr(ptr_peek(self.slot()).dedicated.at), 2) && aligned(ptr_peek(self.slot()).dedicated.at)
-std.alloc.SharedArena.grow: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
+std.alloc.SharedArena.alloc_zeroed: ptr_peek(self.slot()).dedicated.at != 0 && lasting(int_to_ptr(ptr_peek(self.slot()).dedicated.at), 2) && aligned_to(ptr_peek(self.slot()).dedicated.at, CHUNK_HEADER)
 std.alloc.SharedArena.grow: ensures carried(result, p, old)
 std.alloc.SharedArena.grow: ensures inside(result, new)
 std.alloc.SharedArena.grow: ensures owned(result, new)
-std.alloc.SharedArena.grow_slow: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
 std.alloc.SharedArena.grow_slow: ensures carried(result, p, old)
 std.alloc.SharedArena.grow_slow: ensures inside(result, new)
 std.alloc.SharedArena.grow_slow: ensures owned(result, new)
 std.alloc.SharedArena.grow_slow: ready(p, old)
 std.alloc.SharedArena.new: SharedArena keeps `lasting(table, 1)` when built
-std.alloc.SharedArena.refill: Chunk keeps `aligned(at)` when a field is written
+std.alloc.SharedArena.refill: Chunk keeps `aligned_to(at, CHUNK_HEADER)` when a field is written
 std.alloc.SharedArena.refill: Chunk keeps `at == 0 || lasting(int_to_ptr(at), 1)` when a field is written
 std.alloc.SharedArena.refill: Chunk keeps `at == 0 || lasting(int_to_ptr(at), 1)` when a field is written
 std.alloc.SharedArena.release: mine(int_to_ptr(ptr_to_int(self.table)), SHARED_BYTES)
@@ -956,6 +940,7 @@ std.alloc.SharedArena.slot: ready(addr_of(ptr_load(slot).0), 1) && inside(addr_o
 std.alloc.cache_here: Cache keeps `aligned(at)` when built
 std.alloc.cache_here: Cache keeps `at == 0 || lasting(int_to_ptr(at), CACHE_BYTES / 8)` when built
 std.alloc.cache_or_new: ensures result.at != 0 && within(int_to_ptr(result.at), 0)
+std.alloc.cached_chunk: ensures aligned_to(result, CHUNK_HEADER)
 std.alloc.cached_chunk: ensures result == 0 || mine(int_to_ptr(result), FIRST_CHUNK << class)
 std.alloc.chunks_of: ready(arena, 1)
 std.alloc.drop_dedicated: found.chunk.at != 0 && mine(int_to_ptr(found.chunk.at), found.chunk.bytes()) && found.chunk.bytes() >= FIRST_CHUNK
@@ -970,12 +955,13 @@ std.alloc.end_rest: ready(ptr_add(rest, 1), 1)
 std.alloc.end_rest: ready(rest, 1)
 std.alloc.end_rest: within(int_to_ptr(table), REST_SLOT)
 std.alloc.exercise_blocks: owned(old.at, old.size)
+std.alloc.exercise_blocks: power_of_two(8) && aligned_to(ptr_to_int(old.at), 8)
 std.alloc.exercise_blocks: ready(ptr_add(at, i), 1)
 std.alloc.exercise_blocks: ready(ptr_add(b.at, i), 1)
 std.alloc.exercise_blocks: within(b.at, i)
 std.alloc.filled: alone(arena, 1)
 std.alloc.filled: ready(arena, 1)
-std.alloc.give_bytes: aligned(at)
+std.alloc.give_bytes: aligned_to(at, CHUNK_HEADER)
 std.alloc.give_bytes: at != 0 && mine(int_to_ptr(at), chunk_size_for(size)) && chunk_size_for(size) >= FIRST_CHUNK
 std.alloc.grow_dedicated: Chunk keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.grow_dedicated: mine(int_to_ptr(chunk.at), had)
@@ -986,9 +972,10 @@ std.alloc.is_zero: within(p, i)
 std.alloc.lay_to_rest: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
 std.alloc.lay_to_rest: inside(place, 1)
 std.alloc.lay_to_rest: mine(int_to_ptr(rest.at), rest.bytes)
-std.alloc.take_chunk: ensures aligned(result.0) && result.1 >= bytes
-std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned(chunk.at)
+std.alloc.take_chunk: ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
+std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.unmap_chunks: what a turn of this loop gives away is its own again in the next
+std.alloc.wake_rest: aligned(chunk)
 std.alloc.wake_rest: ensures result == 0 || mine(int_to_ptr(result), bytes)
 std.alloc.wake_rest: inside(ptr_add(int_to_ptr(chunk), USED_MARK), 1)
 std.alloc.wake_rest: mine(int_to_ptr(rest.at), rest.bytes)
@@ -1034,11 +1021,8 @@ std.appkit.close: ready(window, 1)
 std.appkit.close: ready(window, 1)
 std.appkit.close: ready(window, 1)
 std.appkit.cursor_update: ready(pane_of(me), 1)
-std.appkit.describe: Vec keeps `inside(ptr, cap) && len <= cap` when left
 std.appkit.describe: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.appkit.describe: Vec keeps `owned(ptr, cap)` when left
 std.appkit.describe: Vec keeps `owned(ptr, cap)` when passed
-std.appkit.describe: Vec keeps `ready(ptr, len)` when left
 std.appkit.describe: Vec keeps `ready(ptr, len)` when passed
 std.appkit.describe: aligned(ptr_to_int(element))
 std.appkit.describe: aligned(ptr_to_int(ptr_peek(p).view))
@@ -1156,11 +1140,8 @@ std.appkit.pops_up: ready(menu, 1)
 std.appkit.pops_up: ready(p, 1)
 std.appkit.pops_up: ready(pane_of(me), 1)
 std.appkit.pops_up: ready(pane_of(me), 1)
-std.appkit.set_composed: Vec keeps `inside(ptr, cap) && len <= cap` when left
 std.appkit.set_composed: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.appkit.set_composed: Vec keeps `owned(ptr, cap)` when left
 std.appkit.set_composed: Vec keeps `owned(ptr, cap)` when passed
-std.appkit.set_composed: Vec keeps `ready(ptr, len)` when left
 std.appkit.set_composed: alone(p, 1)
 std.appkit.set_composed: ready(p, 1)
 std.appkit.set_cursor: alone(p, 1)
@@ -1422,6 +1403,7 @@ std.com.method: ready(int_to_ptr(object), 1)
 std.com.method: ready(ptr_add(table, index), 1)
 std.com.method: within(table, index)
 std.crew.append: within(errand_at(at), 1)
+std.crew.break_off: aligned(ptr_peek(c).threads[i]) && lasting(int_to_ptr(ptr_peek(c).threads[i]), 256)
 std.crew.break_off: ready(c, 1)
 std.crew.break_off: ready(doing, 1) && inside(doing, 1)
 std.crew.close_inbox: mine(int_to_ptr(at), OFFICE_BYTES)
@@ -1536,12 +1518,6 @@ std.fakenet.FakeNetHandler.begin: Vec keeps `ready(ptr, len)` when passed
 std.fakenet.FakeNetHandler.begin: alone(self.net.world, 1)
 std.fakenet.FakeNetHandler.bind: alone(self.net.world, 1)
 std.fakenet.FakeNetHandler.break_off: alone(self.pipe(p), 1)
-std.fakenet.FakeNetHandler.connect: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.fakenet.FakeNetHandler.connect: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.fakenet.FakeNetHandler.connect: Vec keeps `owned(ptr, cap)` when left
-std.fakenet.FakeNetHandler.connect: Vec keeps `owned(ptr, cap)` when passed
-std.fakenet.FakeNetHandler.connect: Vec keeps `ready(ptr, len)` when left
-std.fakenet.FakeNetHandler.connect: Vec keeps `ready(ptr, len)` when passed
 std.fakenet.FakeNetHandler.connect: alone(self.net.world, 1)
 std.fakenet.FakeNetHandler.connect: alone(self.net.world, 1)
 std.fakenet.FakeNetHandler.connect: alone(self.net.world, 1)
@@ -1569,11 +1545,9 @@ std.fakenet.FakeNetHandler.write: alone(self.net.world, 1)
 std.fakenet.FakeNetHandler.write: alone(self.net.world, 1)
 std.fakenet.Kept<T>.at: aligned(self.address)
 std.fakenet.World.close_box: Vec keeps `inside(ptr, cap) && len <= cap` when built
-std.fakenet.World.close_box: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.fakenet.World.close_box: Vec keeps `owned(ptr, cap)` when built
 std.fakenet.World.close_box: Vec keeps `owned(ptr, cap)` when passed
 std.fakenet.World.close_box: Vec keeps `ready(ptr, len)` when built
-std.fakenet.World.close_box: Vec keeps `ready(ptr, len)` when passed
 std.fakenet.World.close_box: alone(self.boxes[i].at(), 1)
 std.fakenet.World.collect_strays: Vec keeps `inside(ptr, cap) && len <= cap` when built
 std.fakenet.World.collect_strays: Vec keeps `inside(ptr, cap) && len <= cap` when passed
@@ -1641,12 +1615,6 @@ std.fmt.put_hex_digits: within(to, at)
 std.fmt.write_hex: within(to, count)
 std.fmt.zero_fill: inside(ptr_add(from, missing), end - digits)
 std.fmt.zero_fill: ready(from, end - digits)
-std.fonts.Faces.keep: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.fonts.Faces.keep: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.fonts.Faces.keep: Vec keeps `owned(ptr, cap)` when left
-std.fonts.Faces.keep: Vec keeps `owned(ptr, cap)` when passed
-std.fonts.Faces.keep: Vec keeps `ready(ptr, len)` when left
-std.fonts.Faces.keep: Vec keeps `ready(ptr, len)` when passed
 std.fonts.Faces.line: Vec keeps `inside(ptr, cap) && len <= cap` when left
 std.fonts.Faces.line: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.fonts.Faces.line: Vec keeps `owned(ptr, cap)` when left
@@ -2148,8 +2116,6 @@ std.lock.innermost: ensures lasting(result, 1)
 std.lock.is_in_ring: aligned(at) && lasting(int_to_ptr(at), 1)
 std.lock.is_in_ring: aligned(s)
 std.lock.is_in_ring: ready(int_to_ptr(s), 1)
-std.lock.waiters: within(first, WAITERS_TURN_WORD)
-std.lock.waiters: within(first, WAITERS_WORD)
 std.logbook.add: within(b, 1)
 std.logbook.batch_at: ready(head_at(at + inside), 1)
 std.logbook.begin_segment: ready(segment_at(b, count - 1), 1)
@@ -2254,8 +2220,6 @@ std.map.Map<K, V>.occupied: ready(ptr_add(self.control(), at), GROUP)
 std.map.Map<K, V>.occupied: within(self.control(), at)
 std.map.Map<K, V>.put: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
 std.map.Map<K, V>.put: inside(slot, 1)
-std.map.Map<K, V>.rebuild: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
-std.map.Map<K, V>.rebuild: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
 std.map.Map<K, V>.rebuild: inside(self.slots, i)
 std.map.Map<K, V>.rebuild: ready(ptr_add(self.slots, i), 1)
 std.map.Map<K, V>.rebuild: within(self.slots, i)
@@ -2586,6 +2550,7 @@ std.orders.look_at_all: ready(e, 1)
 std.orders.look_at_all: ready(int_to_ptr(from), len)
 std.orders.look_at_all: within(exchange(e), 1)
 std.orders.look_at_all: within(table, 1)
+std.orders.make_thread: aligned_to(top, 16) && inside(int_to_ptr(top - 160), 20)
 std.orders.make_thread: inside(t, 1)
 std.orders.make_thread: ready(t, 1)
 std.orders.mark: within(c, 1)
@@ -2720,11 +2685,11 @@ std.orders.refuse: within(e, 1)
 std.orders.refuse_gone: within(e, 1)
 std.orders.replace: ready(event(e, read), 1)
 std.orders.report: aligned(ptr_to_int(e) + max(x.failed, 1) as usize * ENGINE_BYTES - ENGINE_BYTES)
-std.orders.report: is_text(slice_from_raw(ptr_cast(addr_of(ptr_load(e).22)), ptr_peek(e).message_len))
-std.orders.report: ready(e, 1)
+std.orders.report: is_text(slice_from_raw(ptr_cast(addr_of(ptr_load(e).22)), len))
 std.orders.report: ready(e, 1)
 std.orders.report: ready(engine_of(e, i), 1)
 std.orders.report: ready(exchange(e), 1)
+std.orders.report: ready(ptr_cast(addr_of(ptr_load(e).22)), len)
 std.orders.report: within(e, 1)
 std.orders.resume: inside(e, 1)
 std.orders.resume: inside(order_table(), 1)
@@ -2891,59 +2856,20 @@ std.os.value_of: ready(ptr_add(text, i), 1)
 std.os.value_of: ready(ptr_add(text, i), 1)
 std.os.value_of: within(text, i)
 std.os.value_of: within(text, i)
-std.pattern.Matcher.run_backward: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.pattern.Matcher.run_backward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_backward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_backward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_backward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_backward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_backward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when left
 std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `ready(ptr, len)` when left
-std.pattern.Matcher.run_backward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_backward: ready(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize), 1)
 std.pattern.Matcher.run_backward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize)) as usize), 1)
 std.pattern.Matcher.run_backward: ready(ptr_add(text, i - 1), 1)
 std.pattern.Matcher.run_backward: within(classes, ptr_load(ptr_add(text, i - 1)) as usize)
 std.pattern.Matcher.run_backward: within(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize)) as usize)
 std.pattern.Matcher.run_backward: within(text, i - 1)
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when left
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when left
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
 std.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
@@ -2965,16 +2891,7 @@ std.patternliterals.Stretch.back: ready(ptr_add(p, at), N)
 std.patternliterals.Stretch.back: within(p, at)
 std.patternliterals.Stretch.next: ready(ptr_add(p, at), N)
 std.patternliterals.Stretch.next: within(p, at)
-std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
-std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
-std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
-std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
-std.patterntracks.Tracks.walk: Vec keeps `ready(ptr, len)` when passed
-std.patterntracks.Tracks.walk: Vec keeps `ready(ptr, len)` when passed
-std.patterntracks.Tracks.walk: Vec keeps `ready(ptr, len)` when passed
 std.patterntracks.Tracks.walk: ready(ptr_add(class, ptr_load(ptr_add(text, at)) as usize), 1)
 std.patterntracks.Tracks.walk: ready(ptr_add(table, row as usize + ptr_load(ptr_add(class, ptr_load(ptr_add(text, at)) as usize)) as usize), 1)
 std.patterntracks.Tracks.walk: ready(ptr_add(text, at), 1)
@@ -3083,16 +3000,13 @@ std.room.Room<T, N>.push: inside(self.from(self.count), 1)
 std.room.Space<T, N>.filled: ready(loose_cast(addr_of(self.held)), min(count, N))
 std.room.Space<T, N>.spare: alone(self.start(), N)
 std.room.Space<T, N>.spare: ready(self.start(), N)
-std.roster.InDen.alloc: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
 std.roster.InDen.alloc: ensures inside(result, size)
 std.roster.InDen.alloc: ensures owned(result, size)
 std.roster.InDen.alloc: inside(addr_of(ptr_load(d).0), 1)
 std.roster.InDen.alloc: ready(d, 1)
 std.roster.InDen.alloc: ready(d, 1)
-std.roster.InDen.alloc_zeroed: ensures inside(result, size) && ptr_to_int(result) % align == 0
 std.roster.InDen.free: inside(addr_of(ptr_load(d).0), 1)
 std.roster.InDen.free: ready(d, 1)
-std.roster.InDen.grow: ensures align == 0 || ptr_to_int(result) % align == 0 && within(result, 0)
 std.roster.InDen.grow: ensures carried(result, p, old)
 std.roster.InDen.grow: ensures inside(result, new)
 std.roster.InDen.grow: ensures owned(result, new)
@@ -3213,7 +3127,7 @@ std.rt.expect_failed: inside(int_to_ptr(status), 1)
 std.rt.keep_blame: aligned(ptr_to_int(ptr_add(word, 1)))
 std.rt.keep_blame: apart(ptr_cast(ptr_add(word, 3)), slice_ptr(path), n)
 std.rt.keep_blame: inside(ptr_cast(ptr_add(word, 1)), 1)
-std.rt.map_memory: ensures aligned(result)
+std.rt.map_memory: ensures aligned_to(result, 4096)
 std.rt.map_memory: ensures ready(int_to_ptr(result), bytes)
 std.rt.map_memory: ensures result != 0 && mine(int_to_ptr(result), bytes)
 std.rt.out_of_memory: apart(ptr_add(start, first.len + count), slice_ptr(str_bytes(last)), last.len)
@@ -3223,7 +3137,7 @@ std.rt.out_of_memory: inside(ptr_add(start, first.len + count), last.len)
 std.rt.out_of_memory: inside(ptr_add(start, first.len), count)
 std.rt.out_of_memory: inside(start, first.len)
 std.rt.out_of_memory: is_text(room.filled(first.len + count + last.len))
-std.rt.remap_memory: ensures aligned(result)
+std.rt.remap_memory: ensures aligned_to(result, 4096)
 std.rt.remap_memory: ensures ready(int_to_ptr(result), new)
 std.rt.remap_memory: ensures result != 0 && mine(int_to_ptr(result), new)
 std.rt.run_tests: inside(ptr_add(all.status, i), 1)
@@ -3563,7 +3477,6 @@ std.sync.Atomics<T>.at: Atomic keeps `lasting(cell, 1)` when built
 std.sys.be_child: aligned(at)
 std.sys.be_child: within(launch, 1)
 std.sys.bytes_from: ready(int_to_ptr(at + i), 1)
-std.sys.describe_as_linux_does: aligned(into)
 std.sys.describe_as_linux_does: inside(ptr_add(words, 17), 1)
 std.sys.describe_as_linux_does: inside(ptr_add(words, 2), 1)
 std.sys.describe_as_linux_does: inside(ptr_add(words, 3), 1)
@@ -3611,6 +3524,7 @@ std.sys.kind_of_entry: ready(int_to_ptr(entry + (if on_macos() { 20 } else { 18 
 std.sys.last_error: aligned(place as usize)
 std.sys.last_error: ready(int_to_ptr(place as usize), 1)
 std.sys.launch: ready(plan, 1)
+std.sys.launch_on_linux: aligned_to(top &% ~15, 16) && inside(int_to_ptr((top &% ~15) - 160), 20)
 std.sys.launch_on_linux: ready(launch, 1)
 std.sys.launch_on_macos: aligned(plan.files)
 std.sys.launch_on_macos: inside(step, 1)
@@ -3630,34 +3544,27 @@ std.sys.length_of_name: aligned(entry + 18)
 std.sys.length_of_name: aligned(entry + size - 8)
 std.sys.length_of_name: ready(int_to_ptr(entry + 18), 1)
 std.sys.length_of_name: ready(int_to_ptr(entry + size - 8), 1)
-std.sys.load_and_memory: aligned(into)
-std.sys.load_and_memory: aligned(into)
-std.sys.load_and_memory: alone(int_to_ptr(into), 1)
-std.sys.load_and_memory: inside(ptr_add(words, 1 + i), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 5), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 8), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 9), 1)
+std.sys.load_and_memory: inside(ptr_cast(ptr_add(words, 13)), 1)
 std.sys.load_and_memory: inside(words, 1)
-std.sys.load_and_memory: ready(int_to_ptr(into), 1)
-std.sys.load_and_memory: within(words, 1 + i)
+std.sys.load_and_memory: within(words, 13)
 std.sys.load_and_memory: within(words, 4)
 std.sys.load_and_memory: within(words, 8)
-std.sys.map: ensures failed(result) || protection != READ_WRITE || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
+std.sys.map: ensures failed(result) || protection != READ_WRITE || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
 std.sys.map: ensures failed(result) || protection == READ_WRITE || result != 0 && owned(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
 std.sys.map_file: ensures failed(result) || result != 0 && owned(int_to_ptr(result as usize), len) && ready(int_to_ptr(result as usize), len)
 std.sys.move_by_copying: apart(int_to_ptr(fresh as usize), int_to_ptr(at), old)
-std.sys.move_by_copying: ensures failed(result) || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
-std.sys.move_by_copying: ensures failed(result) || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
-std.sys.move_by_copying: ensures failed(result) || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
+std.sys.move_by_copying: ensures failed(result) || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
+std.sys.move_by_copying: ensures failed(result) || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
+std.sys.move_by_copying: ensures failed(result) || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
 std.sys.move_by_copying: inside(int_to_ptr(fresh as usize), old)
 std.sys.move_by_copying: mine(int_to_ptr(at + new_end), old_end - new_end)
 std.sys.move_by_copying: mine(int_to_ptr(at), old)
 std.sys.move_by_copying: mine(int_to_ptr(behind as usize), more)
 std.sys.move_by_copying: ready(int_to_ptr(at), old)
-std.sys.move_mapping: ensures failed(result) || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
-std.sys.never_wait_for_thread: aligned(block)
-std.sys.never_wait_for_thread: ready(ptr_add(int_to_ptr(block), 23), 1)
-std.sys.never_wait_for_thread: within(int_to_ptr(block), 23)
+std.sys.move_mapping: ensures failed(result) || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
 std.sys.number_of_account: aligned(found as usize + 16)
 std.sys.number_of_account: ready(int_to_ptr(found as usize + 16), 1)
 std.sys.open_pipe: ready(ptr_add(ends, 1), 1)
@@ -3671,23 +3578,6 @@ std.sys.prepare_child: aligned(plan.files)
 std.sys.prepare_child: inside(addr_of(ptr_load(launch).10), 1)
 std.sys.prepare_child: inside(addr_of(ptr_load(launch).10), 1)
 std.sys.prepare_child: ready(launch, 1)
-std.sys.prepare_stack: aligned(top - 160)
-std.sys.prepare_stack: aligned(top - 64)
-std.sys.prepare_stack: aligned(top - 88)
-std.sys.prepare_stack: inside(image, 1)
-std.sys.prepare_stack: inside(ptr_add(image, 1), 1)
-std.sys.prepare_stack: inside(ptr_add(image, 1), 1)
-std.sys.prepare_stack: inside(ptr_add(image, 2), 1)
-std.sys.prepare_stack: inside(ptr_add(image, 6), 1)
-std.sys.prepare_stack: inside(ptr_add(image, 9), 1)
-std.sys.prepare_stack: inside(ptr_add(image, i), 1)
-std.sys.prepare_stack: inside(ptr_add(image, i), 1)
-std.sys.prepare_stack: inside(ptr_cast(image), 160)
-std.sys.prepare_stack: within(image, 1)
-std.sys.prepare_stack: within(image, 6)
-std.sys.prepare_stack: within(image, 9)
-std.sys.prepare_stack: within(image, i)
-std.sys.prepare_stack: within(image, i)
 std.sys.raise_files: inside(ptr_add(files, i), 1)
 std.sys.raise_files: ready(ptr_add(files, i), 1)
 std.sys.raise_files: within(files, i)
@@ -3762,17 +3652,8 @@ std.sys.space_at: inside(facts, 1)
 std.sys.spawn_first: aligned(plan.programs)
 std.sys.spawn_first: ready(ptr_add(int_to_ptr(plan.programs), i), 1)
 std.sys.spawn_first: within(int_to_ptr(plan.programs), i)
-std.sys.start_thread: aligned(block)
-std.sys.start_thread: inside(ptr_add(request, 1), 1)
-std.sys.start_thread: inside(ptr_add(request, 2), 1)
 std.sys.start_thread: inside(ptr_add(top, 1), 1)
-std.sys.start_thread: inside(ptr_add(words, 17), 1)
-std.sys.start_thread: inside(ptr_add(words, 23), 1)
-std.sys.start_thread: inside(request, 1)
 std.sys.start_thread: inside(top, 1)
-std.sys.start_thread: within(words, 17)
-std.sys.start_thread: within(words, 20)
-std.sys.start_thread: within(words, 23)
 std.sys.stay_on: aligned(cores)
 std.sys.tune: aligned(at)
 std.sys.tune: ready(int_to_ptr(at), 1)
@@ -3784,11 +3665,6 @@ std.sys.tune_on_windows: ready(ptr_add(given, 2), 1)
 std.sys.tune_on_windows: ready(ptr_add(given, 2), 1)
 std.sys.tune_on_windows: within(given, 2)
 std.sys.tune_on_windows: within(given, 2)
-std.sys.wait_for_thread: aligned(block)
-std.sys.wait_for_thread: ready(ptr_add(words, 23), 1)
-std.sys.wait_for_thread: ready(running, 1)
-std.sys.wait_for_thread: within(words, 17)
-std.sys.wait_for_thread: within(words, 23)
 std.sys.was_cut_off: ready(ptr_add(message, 5), 1)
 std.sys.was_cut_off: ready(ptr_add(message, 6), 1)
 std.sys.was_cut_off: within(message, 5)
@@ -3831,7 +3707,6 @@ std.task.Channel<T>.receive: ready(ptr_add(ptr_peek(s).items, head), 1)
 std.task.Channel<T>.receive: within(ptr_peek(s).items, head)
 std.task.Channel<T>.send: ChannelState keeps `head < capacity && len <= capacity` when a field is written
 std.task.Io.cancel: lasting(fiber_at(task.fiber), 1) && task.fiber != 0
-std.task.Io.each: lent(w, 1) && lasting(g, 1)
 std.task.Io.each: ready(slot, 1)
 std.task.Io.each: ready(slot, 1)
 std.task.Io.each: ready(slot, 1)
@@ -3896,6 +3771,7 @@ std.task.Loop.wake: lasting(addr_of(self.ready), 1) && lasting(fiber_at(at), 1) 
 std.task.Loop.watch_of: aligned(self.watches + fd * 64)
 std.task.TaskIo.activate: Fiber keeps `lasting(int_to_ptr(home), 1)` when built
 std.task.TaskIo.activate: aligned(at)
+std.task.TaskIo.activate: aligned_to(at, 16) && inside(int_to_ptr(at - 160), 20)
 std.task.TaskIo.activate: inside(s, 1)
 std.task.TaskIo.activate: ready(fiber_at(before[1]), 1)
 std.task.TaskIo.activate: within(s, 1)
@@ -3917,6 +3793,7 @@ std.task.answer_to: ready(f, 1)
 std.task.begin_with: Fiber keeps `(group_next == 0 || lasting(fiber_at(group_next), 1)) && (group_previous == 0 || lasting(fiber_at(group_previous), 1))` when a field is written
 std.task.begin_with: Group keeps `first == 0 || lasting(fiber_at(first), 1)` when left
 std.task.begin_with: aligned(info_at)
+std.task.begin_with: aligned_to(info_at, 16) && inside(int_to_ptr(info_at - 160), 20)
 std.task.begin_with: alone(group, 1)
 std.task.begin_with: apart(int_to_ptr(at - room), int_to_ptr(kept), kept_len)
 std.task.begin_with: inside(f, 1)
@@ -3951,6 +3828,7 @@ std.task.hand_over: lasting(fiber_at(ptr_peek(f).waiter), 1) && ptr_peek(f).wait
 std.task.has_own_stack: ready(fiber_at(at), 1)
 std.task.hold_cancelling: inside(addr_of(ptr_load(fiber_at(at)).9), 1)
 std.task.hold_cancelling: ready(fiber_at(at), 1)
+std.task.invite: aligned_to(at, 16) && inside(int_to_ptr(at - 160), 20)
 std.task.invite: alone(active_loop(), 1)
 std.task.invite: inside(fiber_at(at), 1)
 std.task.is_below_c: ready(fiber_at(me), 1)
@@ -3966,6 +3844,7 @@ std.task.next_ready: ensures result != 0 && lasting(fiber_at(result), 1)
 std.task.next_ready: lent(addr_of(me.later), 1) && ready(addr_of(me.later), 1) && ptr_peek(addr_of(me.later)).first != 0
 std.task.next_ready: lent(addr_of(me.ready), 1) && ready(addr_of(me.ready), 1) && ptr_peek(addr_of(me.ready)).first != 0
 std.task.next_ready: lent(addr_of(me.ready), 1) && ready(addr_of(me.ready), 1) && ptr_peek(addr_of(me.ready)).first != 0
+std.task.on_own_stack: aligned_to(top, 16) && inside(int_to_ptr(top - 160), 20)
 std.task.on_own_stack: ready(fiber_at(owner), 1)
 std.task.on_own_stack: ready(fiber_at(owner), 1)
 std.task.on_own_stack: ready(fiber_at(owner), 1)
@@ -4022,14 +3901,10 @@ std.task.wait_for_handles: within(f, 1)
 std.task.wait_ready: within(ptr_peek(l).watch_of(fd as usize), 1)
 std.task.wake_one: ready(q, 1)
 std.task.work_on: alone(l, 1)
-std.thread.Threads<E>.start: aligned(block)
+std.thread.Room.unmap: mine(int_to_ptr(ptr_load(mapped)), ptr_load(ptr_add(mapped, 1)))
 std.thread.Threads<E>.start: aligned(ptr_peek(start).group)
-std.thread.Threads<E>.start: inside(ptr_add(int_to_ptr(block), NEXT_WORD), 1)
 std.thread.Threads<E>.start: ready(like(given, ptr_peek(start).body), 1)
-std.thread.Threads<E>.start: ready(start, 1)
-std.thread.Threads<E>.start: ready(start, 1)
 std.thread.Threads<E>.start: within(group, 1)
-std.thread.Threads<E>.start: within(int_to_ptr(block), NEXT_WORD)
 std.thread.[T].par_change: inside(ptr_add(p, i), 1)
 std.thread.[T].par_change: ready(ptr_add(p, i), 1)
 std.thread.[T].par_change: within(p, i)
@@ -4051,29 +3926,13 @@ std.thread.[T].par_reduce: within(from, i)
 std.thread.[T].par_reduce: within(to, k)
 std.thread.answer: aligned(at)
 std.thread.answer: within(box, 1)
-std.thread.begin: aligned(block_at)
-std.thread.begin: inside(given, 1)
-std.thread.begin: inside(ptr_add(given, 1), 1)
-std.thread.begin: ready(ptr_add(block, MAPPED_WORD), 1)
-std.thread.begin: ready(ptr_add(block, STACK_SIZE_WORD), 1)
-std.thread.begin: within(block, GIVEN_WORD)
-std.thread.begin: within(block, MAPPED_WORD)
-std.thread.begin: within(block, STACK_SIZE_WORD)
-std.thread.begin_or_end: aligned(block_at)
-std.thread.begin_or_end: mine(int_to_ptr(ptr_load(mapped)), ptr_load(ptr_add(mapped, 1)))
-std.thread.begin_or_end: ready(mapped, 1)
-std.thread.begin_or_end: ready(ptr_add(mapped, 1), 1)
-std.thread.begin_or_end: within(int_to_ptr(block_at), MAPPED_WORD)
 std.thread.bump: aligned(at)
 std.thread.bump: inside(p, 1)
 std.thread.bump: ready(ptr_add(p, 1), 1) && inside(ptr_add(p, 1), 1)
 std.thread.end_later: inside(place, 1)
 std.thread.end_later: within(place, 1)
-std.thread.end_of_thread: aligned(block)
-std.thread.end_of_thread: mine(int_to_ptr(ptr_load(mapped)), ptr_load(ptr_add(mapped, 1)))
-std.thread.end_of_thread: ready(mapped, 1)
-std.thread.end_of_thread: ready(ptr_add(mapped, 1), 1)
-std.thread.end_of_thread: within(int_to_ptr(block), MAPPED_WORD)
+std.thread.end_of_thread: Room keeps `aligned_to(at, 4096)` when built
+std.thread.end_of_thread: Room keeps `at == 0 || lasting(int_to_ptr(at), ROOM_WORDS)` when built
 std.thread.enter_thread: aligned(arg - GIVEN_WORD * 8)
 std.thread.enter_thread: aligned(arg)
 std.thread.enter_thread: inside(ptr_add(block, i), 1)
@@ -4083,91 +3942,38 @@ std.thread.enter_thread: ready(start, 1)
 std.thread.enter_thread: within(block, i)
 std.thread.enter_thread: within(prepared, i)
 std.thread.first_block: aligned(first)
-std.thread.furnish: aligned(block_at)
-std.thread.furnish: inside(block, 1)
-std.thread.furnish: inside(ptr_add(block, 1), 1)
-std.thread.furnish: inside(ptr_add(block, 2), 1)
-std.thread.furnish: inside(ptr_add(block, 5), 1)
-std.thread.furnish: inside(ptr_add(block, 6), 1)
-std.thread.furnish: inside(ptr_add(block, FIRST_WORD), 1)
-std.thread.furnish: inside(ptr_add(block, MAPPED_WORD + 1), 1)
-std.thread.furnish: inside(ptr_add(block, MAPPED_WORD), 1)
-std.thread.furnish: inside(ptr_add(block, MIDDLE_WORD), 1)
-std.thread.furnish: inside(ptr_add(block, SCRATCH_START_WORD), 1)
-std.thread.furnish: inside(ptr_add(block, STACK_SIZE_WORD + 1), 1)
-std.thread.furnish: inside(ptr_add(block, STACK_SIZE_WORD), 1)
+std.thread.first_block: ensures lasting(result, ROOM_WORDS)
 std.thread.furnish: inside(ptr_add(block, word), 1)
 std.thread.furnish: ready(ptr_add(thread_ptr(), word), 1)
-std.thread.furnish: within(block, 5)
-std.thread.furnish: within(block, FIRST_WORD)
-std.thread.furnish: within(block, MAPPED_WORD)
-std.thread.furnish: within(block, SCRATCH_START_WORD)
-std.thread.furnish: within(block, STACK_SIZE_WORD)
 std.thread.furnish: within(block, word)
 std.thread.furnish: within(thread_ptr(), word)
-std.thread.give_room: aligned(block_at)
-std.thread.give_room: inside(ptr_add(first, ROOMS_WORD), 1)
-std.thread.give_room: inside(ptr_add(int_to_ptr(block_at), NEXT_WORD), 1)
-std.thread.give_room: lasting(turn, 1)
-std.thread.give_room: mine(int_to_ptr(base), total)
-std.thread.give_room: ready(count, 1)
-std.thread.give_room: ready(count, 1) && inside(count, 1)
-std.thread.give_room: ready(mapped, 1)
-std.thread.give_room: ready(ptr_add(first, ROOMS_WORD), 1)
-std.thread.give_room: ready(ptr_add(int_to_ptr(block_at), MIDDLE_WORD), 1)
-std.thread.give_room: ready(ptr_add(mapped, 1), 1)
-std.thread.give_room: within(first, POOL_TURN_WORD)
-std.thread.give_room: within(first, ROOMS_COUNT_WORD)
-std.thread.give_room: within(int_to_ptr(block_at), MAPPED_WORD)
-std.thread.give_room: within(int_to_ptr(block_at), NEXT_WORD)
-std.thread.give_up_rooms: aligned(at)
-std.thread.give_up_rooms: mine(int_to_ptr(ptr_load(ptr_add(block, MAPPED_WORD))), ptr_load(ptr_add(block, MAPPED_WORD + 1)))
-std.thread.give_up_rooms: ready(ptr_add(block, MAPPED_WORD + 1), 1)
-std.thread.give_up_rooms: ready(ptr_add(block, MAPPED_WORD), 1)
-std.thread.give_up_rooms: ready(ptr_add(block, NEXT_WORD), 1)
-std.thread.give_up_rooms: what a turn of this loop gives away is its own again in the next
-std.thread.give_up_rooms: within(block, NEXT_WORD)
 std.thread.join_thread: mine(int_to_ptr(start.body), start.bytes)
-std.thread.join_thread: ready(start_at(block), 1)
-std.thread.launch: aligned(block)
 std.thread.launch: apart(int_to_ptr(body), ptr_cast(given), bytes)
 std.thread.launch: inside(int_to_ptr(body), bytes)
-std.thread.launch: inside(ptr_add(int_to_ptr(block), BESIDE_WORD), 1)
-std.thread.launch: inside(start, 1)
-std.thread.launch: inside(word, 1)
 std.thread.launch: ready(ptr_cast(given), bytes)
-std.thread.launch: ready(word, 1)
-std.thread.launch: within(int_to_ptr(block), BESIDE_WORD)
-std.thread.launch: within(int_to_ptr(block), POOL_WORD)
 std.thread.like: aligned(at)
+std.thread.make_room: Room keeps `aligned_to(at, 4096)` when built
+std.thread.make_room: Room keeps `at == 0 || lasting(int_to_ptr(at), ROOM_WORDS)` when built
 std.thread.make_room: mine(int_to_ptr(base), size_of_room(stack_bytes, scratch_bytes))
 std.thread.mine: aligned(ptr_load(ptr_add(thread_ptr(), GIVEN_WORD + 1)))
-std.thread.most_workers: aligned(word)
-std.thread.most_workers: ready(int_to_ptr(word), 1)
+std.thread.mine: ensures lasting(result, 1)
 std.thread.never_mind: aligned(at)
 std.thread.never_mind: within(end, 1)
-std.thread.new_pool: inside(p, 1)
-std.thread.new_pool: within(p, 1)
 std.thread.outside: aligned(ptr_peek(start).group)
 std.thread.outside: inside(like(into, places[0]), 1)
 std.thread.outside: ready(int_to_ptr(ptr_peek(start).group), 1)
 std.thread.outside: ready(like(given, ptr_peek(start).body), 1)
-std.thread.outside: ready(start, 1)
-std.thread.par_ranges: aligned(ptr_load(ptr_add(thread_ptr(), PIECE_WORD)))
 std.thread.par_ranges: aligned(ptr_to_int(addr_of(memory)) + 63 &% ~63)
 std.thread.par_ranges: inside(ptr_add(shares, i), 1)
-std.thread.par_ranges: lent(pool_at, 1)
-std.thread.par_ranges: ready(p, 1)
-std.thread.par_ranges: ready(ptr_add(p, 1), 1)
 std.thread.par_ranges: within(shares, i)
-std.thread.par_workers: aligned(ptr_load(ptr_add(thread_ptr(), PIECE_WORD)))
 std.thread.par_workers: aligned(ptr_to_int(addr_of(memory)) + 63 &% ~63)
 std.thread.par_workers: inside(ptr_add(posts, i), 1)
-std.thread.par_workers: lent(pool_at, 1)
-std.thread.par_workers: ready(int_to_ptr(ptr_load(ptr_add(thread_ptr(), PIECE_WORD))), 1)
 std.thread.par_workers: within(posts, i)
-std.thread.pool: aligned(ptr_load(word))
-std.thread.run_everywhere: within(p, 1)
+std.thread.piece: aligned(ptr_load(ptr_add(thread_ptr(), PIECE_WORD)))
+std.thread.piece: ensures lent(result, 1)
+std.thread.pool_at: aligned(at)
+std.thread.pool_at: ensures lasting(result, 1)
+std.thread.room_kept_at: ensures lasting(result, 1)
 std.thread.run_post: aligned(at)
 std.thread.run_post: aligned(ptr_peek(me).body)
 std.thread.run_post: ready(body, 1)
@@ -4177,37 +3983,13 @@ std.thread.run_share: aligned(at)
 std.thread.run_share: aligned(ptr_peek(me).body)
 std.thread.run_share: ready(me, 1)
 std.thread.run_share: within(me, 1)
-std.thread.shared_pool: inside(word, 1)
-std.thread.shared_pool: lasting(turn, 1)
-std.thread.shared_pool: ready(word, 1)
-std.thread.shared_pool: within(first, POOL_TURN_WORD)
-std.thread.start_at: aligned(block + KEPT_BYTES)
+std.thread.start_at: ensures lasting(result, 1)
 std.thread.steal: aligned(me.shares)
 std.thread.steal: within(ptr_add(shares, victim), 1)
 std.thread.steal: within(shares, victim)
-std.thread.take_room: aligned(block_at)
-std.thread.take_room: inside(ptr_add(block, i), 1)
-std.thread.take_room: inside(ptr_add(first, ROOMS_COUNT_WORD), 1)
-std.thread.take_room: inside(ptr_add(first, ROOMS_WORD), 1)
-std.thread.take_room: lasting(turn, 1)
-std.thread.take_room: ready(ptr_add(block, STACK_SIZE_WORD + 1), 1)
-std.thread.take_room: ready(ptr_add(block, STACK_SIZE_WORD), 1)
-std.thread.take_room: ready(ptr_add(first, ROOMS_COUNT_WORD), 1)
-std.thread.take_room: ready(ptr_add(first, ROOMS_WORD), 1)
-std.thread.take_room: ready(ptr_add(int_to_ptr(block_at), NEXT_WORD), 1)
-std.thread.take_room: within(block, STACK_SIZE_WORD)
-std.thread.take_room: within(block, i)
-std.thread.take_room: within(first, POOL_TURN_WORD)
-std.thread.take_room: within(first, ROOMS_WORD)
-std.thread.take_room: within(int_to_ptr(block_at), NEXT_WORD)
-std.thread.threads: aligned(block)
 std.thread.threads: alone(g, 1)
-std.thread.threads: ready(ptr_add(int_to_ptr(block), NEXT_WORD), 1)
-std.thread.threads: within(int_to_ptr(block), NEXT_WORD)
 std.thread.wait_for_end: aligned(at)
 std.thread.wait_for_end: within(end, 1)
-std.thread.work: aligned(arg &% (MAX >> 16))
-std.thread.work: within(p, 1)
 std.tls.Tls.write_some: ready(int_to_ptr(from), used)
 std.tls.arrived: ready(int_to_ptr(at + 4096), IN_ROOM)
 std.tls.ask: aligned(at)
@@ -4283,11 +4065,8 @@ std.vulkan.put_uploads: Vec keeps `owned(ptr, cap)` when passed
 std.vulkan.put_uploads: apart(at, slice_ptr(look(c).staged), bytes)
 std.vulkan.put_uploads: inside(at, bytes)
 std.vulkan.put_uploads: ready(slice_ptr(look(c).staged), bytes)
-std.vulkan.room_of: Vec keeps `inside(ptr, cap) && len <= cap` when left
 std.vulkan.room_of: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.vulkan.room_of: Vec keeps `owned(ptr, cap)` when left
 std.vulkan.room_of: Vec keeps `owned(ptr, cap)` when passed
-std.vulkan.room_of: Vec keeps `ready(ptr, len)` when left
 std.vulkan.room_of: Vec keeps `ready(ptr, len)` when passed
 std.walk.Bytes.free: mine(int_to_ptr(self.at), self.room)
 std.walk.Bytes.put: apart(to, slice_ptr(name), name.len)
@@ -4347,9 +4126,6 @@ std.walk.Walk.root: inside(level, 1)
 std.walk.Walk.root: ready(int_to_ptr(at), 1)
 std.walk.Walk.root: ready(int_to_ptr(root.top), 1)
 std.walk.Walk.root: ready(level, 1)
-std.walk.Walk.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.run: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.run: Vec keeps `ready(ptr, len)` when passed
 std.walk.Walk.run: alone(ptr_add(state_at, i), 1)
 std.walk.Walk.run: alone(ptr_add(worker_at, i), 1)
 std.walk.Walk.run: alone(state_at, 1)
@@ -4365,7 +4141,6 @@ std.walk.Walk.run: ready(addr_of(ptr_load(s).11), 1)
 std.walk.Walk.run: ready(addr_of(ptr_load(s).7), 1)
 std.walk.Walk.run: ready(ptr_add(state_at, i), 1)
 std.walk.Walk.run: ready(ptr_add(worker_at, i), 1)
-std.walk.Walk.run: ready(state_at, 1)
 std.walk.Walk.run: ready(worker_at, 1)
 std.walk.Walk.run: ready(worker_at, 1)
 std.walk.Walk.run: within(int_to_ptr(queues), i)
@@ -4462,9 +4237,6 @@ std.walk.Worker.root_of: ready(node, 1)
 std.walk.Worker.root_of: ready(self.shared(), 1)
 std.walk.Worker.root_of: within(int_to_ptr(ptr_peek(self.shared()).roots), ptr_peek(node).root as usize)
 std.walk.Worker.run: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
-std.walk.Worker.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Worker.run: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Worker.run: Vec keeps `ready(ptr, len)` when passed
 std.walk.Worker.run: within(s, 1)
 std.walk.Worker.shared: aligned(self.shared)
 std.walk.Worker.widen: ready(ptr_add(self.path.start(), start), self.path.len - start)
@@ -4652,10 +4424,10 @@ std.wasm.grow_in_place: ready(run_at(at), 1)
 std.wasm.grow_in_place: ready(run_at(at), 1)
 std.wasm.is_answered: ready(ticket_at((ticket &% 65535) as usize), 1)
 std.wasm.keep_tests: inside(kept_tests(), 1)
-std.wasm.map: ensures result < 0 && result > -4096 || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
-std.wasm.map: ensures result < 0 && result > -4096 || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
+std.wasm.map: ensures result < 0 && result > -4096 || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
+std.wasm.map: ensures result < 0 && result > -4096 || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
 std.wasm.move_mapping: apart(int_to_ptr(fresh as usize), int_to_ptr(at), old)
-std.wasm.move_mapping: ensures result < 0 && result > -4096 || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
+std.wasm.move_mapping: ensures result < 0 && result > -4096 || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
 std.wasm.move_mapping: inside(int_to_ptr(fresh as usize), old)
 std.wasm.move_mapping: ready(int_to_ptr(at), old)
 std.wasm.new_ticket: aligned(at)
@@ -4881,9 +4653,6 @@ std.windows.forget_changes: aligned(at)
 std.windows.forget_changes: mine(int_to_ptr(at), PLACE_OF_CHANGES + ROOM_FOR_CHANGES)
 std.windows.forget_changes: ready(watch, 1)
 std.windows.forget_lookup: ready(at, 1)
-std.windows.forget_thread: aligned(block)
-std.windows.forget_thread: ready(ptr_add(int_to_ptr(block), HANDLE_WORD), 1)
-std.windows.forget_thread: within(int_to_ptr(block), HANDLE_WORD)
 std.windows.forget_thread_of_c: inside(block, 1)
 std.windows.forget_thread_of_c: mine(int_to_ptr(ptr_load(ptr_add(block, 11))), (ptr_load(ptr_add(block, 12)) -% ptr_load(ptr_add(block, 11))) *% 2)
 std.windows.forget_thread_of_c: ready(ptr_add(block, 11), 1)
@@ -4953,12 +4722,12 @@ std.windows.make_link: within(at, count as usize)
 std.windows.make_link: within(at, i)
 std.windows.make_link: within(near_at, start + 1)
 std.windows.make_link: within(near_at, start + size)
-std.windows.map_private: ensures result < 0 && result > -4096 || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
+std.windows.map_private: ensures result < 0 && result > -4096 || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
 std.windows.mark: ready(facts, 1)
 std.windows.mark: ready(facts, 1) && inside(facts, 1)
 std.windows.may_run_inside: ready(int_to_ptr(end - 4), 1)
 std.windows.may_run_inside: ready(int_to_ptr(end), 1)
-std.windows.move_mapping: ensures result < 0 && result > -4096 || aligned(result as usize) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
+std.windows.move_mapping: ensures result < 0 && result > -4096 || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
 std.windows.move_mapping: ready(int_to_ptr(at), min(old, new))
 std.windows.name_thread: inside(ptr_add(at, count as usize), 1)
 std.windows.name_thread: within(at, count as usize)
@@ -5142,21 +4911,10 @@ std.windows.space_at: inside(facts, 1)
 std.windows.start_lookup: within(at, 1)
 std.windows.start_sockets: ready(is_ready, 1)
 std.windows.start_sockets: ready(is_ready, 1) && inside(is_ready, 1)
-std.windows.start_thread: aligned(block)
-std.windows.start_thread: inside(ptr_add(request, 1), 1)
-std.windows.start_thread: inside(ptr_add(request, 2), 1)
-std.windows.start_thread: inside(ptr_add(words, HANDLE_WORD), 1)
-std.windows.start_thread: inside(request, 1)
-std.windows.start_thread: ready(ptr_add(words, 13), 1)
-std.windows.start_thread: within(words, 18)
-std.windows.start_thread: within(words, HANDLE_WORD)
 std.windows.stay_on: ready(ptr_add(cores, i), 1)
 std.windows.stay_on: ready(ptr_add(cores, place), 1)
 std.windows.stay_on: within(cores, i)
 std.windows.stay_on: within(cores, place)
-std.windows.stop_waiting: aligned(block)
-std.windows.stop_waiting: ready(ptr_add(int_to_ptr(block), HANDLE_WORD), 1)
-std.windows.stop_waiting: within(int_to_ptr(block), HANDLE_WORD)
 std.windows.take_signal: ready(h, 1)
 std.windows.take_signal: ready(waiting_of(h), 1)
 std.windows.take_signal: ready(waiting_of(h), 1)
@@ -5223,9 +4981,6 @@ std.windows.wait_for_input: ready(int_to_ptr(ptr_to_int(record) + 14), 1)
 std.windows.wait_for_input: ready(ptr_add(record, 1), 1)
 std.windows.wait_for_input: ready(record, 1)
 std.windows.wait_for_input: ready(word_of_process(REST_OF_STREAM + fd), 1)
-std.windows.wait_for_thread: aligned(block)
-std.windows.wait_for_thread: ready(ptr_add(int_to_ptr(block), HANDLE_WORD), 1)
-std.windows.wait_for_thread: within(int_to_ptr(block), HANDLE_WORD)
 std.windows.waiting_of: within(h, 1)
 std.windows.watch_changes: aligned(room as usize)
 std.windows.watch_changes: inside(watch, 1)
@@ -5378,12 +5133,6 @@ std.wire.SharedBytes.bytes: ready(self.start(), self.len)
 std.wire.SharedBytes.change: alone(self.start(), self.len)
 std.wire.SharedBytes.change: ready(self.start(), self.len)
 std.wire.SharedBytes.close: mine(int_to_ptr(at), len)
-std.wire.Wire.fill: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.wire.Wire.fill: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when left
 std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when left
-std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when left
-std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when passed
-std.wire.Wire.fill: Vec keeps `ready(ptr, len)` when left
-std.wire.Wire.fill: Vec keeps `ready(ptr, len)` when passed
 std.wire.Wire.fill: ready(into, n as usize)

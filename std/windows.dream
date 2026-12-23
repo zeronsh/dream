@@ -3,7 +3,7 @@ use std.intrinsics.{
     int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap, windows_call, windows_call_at
 }
 use std.rt.whole_text
-use std.memory.{aligned_to, mine, owned, ready}
+use std.memory.{aligned, aligned_to, lasting, mine, owned, ready}
 
 const RESERVE: usize = 0x2000
 const COMMIT: usize = 0x1000
@@ -433,7 +433,9 @@ fn wait_for(handle: usize) {
     windows_call("WaitForSingleObject@kernel32", [handle, 0xffff_ffff])
 }
 
-pub fn start_thread(bytes: usize, block: usize, code: usize, arg: usize) -> bool {
+pub fn start_thread(bytes: usize, block: usize, code: usize, arg: usize) -> bool
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
     const ONLY_RESERVED: usize = 0x1_0000
     let words = int_to_ptr<usize>(block)
     let request = words.add(18)
@@ -452,13 +454,17 @@ pub fn start_thread(bytes: usize, block: usize, code: usize, arg: usize) -> bool
     thread != 0
 }
 
-pub fn wait_for_thread(block: usize) {
+pub fn wait_for_thread(block: usize)
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
     let thread = int_to_ptr<usize>(block).add(HANDLE_WORD).load()
     wait_for(thread)
     close(thread)
 }
 
-pub fn stop_waiting(block: usize) -> bool {
+pub fn stop_waiting(block: usize) -> bool
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
     let thread = int_to_ptr<usize>(block).add(HANDLE_WORD).load()
     windows_call("CancelSynchronousIo@kernel32", [thread]) as i32 != 0
 }
@@ -3603,7 +3609,11 @@ pub fn stay_on(cores: ptr<usize>, words: usize) -> isize {
     ]))
 }
 
-pub fn forget_thread(block: usize) { close(int_to_ptr<usize>(block).add(HANDLE_WORD).load()) }
+pub fn forget_thread(block: usize)
+    requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
+{
+    close(int_to_ptr<usize>(block).add(HANDLE_WORD).load())
+}
 
 pub fn space_at(path: usize, facts: ptr<[u64; 4]>) -> isize {
     const FULL_SIZE: usize = 7
