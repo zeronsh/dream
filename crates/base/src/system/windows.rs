@@ -3,7 +3,7 @@ use crate::image::Zone;
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
@@ -41,6 +41,18 @@ struct HandleInfo {
     index: [u32; 2],
 }
 #[repr(C)]
+#[derive(Default)]
+struct Region {
+    start: usize,
+    of: usize,
+    first_protection: u32,
+    part: u16,
+    len: usize,
+    state: u32,
+    protection: u32,
+    kind: u32,
+}
+#[repr(C)]
 struct StartUp {
     size: u32,
     texts: [*mut u16; 3],
@@ -63,6 +75,7 @@ unsafe extern "system" {
     fn CreateFileMappingW(file: Handle, security: *const c_void, protection: u32, high: u32, low: u32, name: *const u16) -> Handle;
     fn MapViewOfFileEx(mapping: Handle, access: u32, high: u32, low: u32, len: usize, at: *mut c_void) -> *mut c_void;
     fn VirtualFree(at: *mut c_void, len: usize, kind: u32) -> Bool;
+    fn VirtualQuery(at: *const c_void, into: *mut Region, len: usize) -> usize;
     fn VirtualProtect(at: *mut c_void, len: usize, protection: u32, before: *mut u32) -> Bool;
     fn AddVectoredExceptionHandler(first: u32, handler: unsafe extern "system" fn(*const *const Exception) -> i32) -> Handle;
     fn UnmapViewOfFile(at: *const c_void) -> Bool;
@@ -165,7 +178,15 @@ impl Positioned for File {
 pub(crate) fn map(at: usize, len: usize, file: Option<&File>) -> Result<()> {
     let got = match file {
         None => unsafe { VirtualAlloc(at as *mut c_void, len, RESERVE, READ_WRITE) },
-        Some(file) => view(file, len, COPY_WHEN_WRITTEN, VIEW_TO_COPY, at)?,
+        Some(file) => unsafe {
+            let sparing = view(file, len, READ_ONLY, VIEW_TO_READ, at)?;
+            if len <= STEPS * STEP && handle_faults() && open_to_write(at) {
+                sparing
+            } else {
+                UnmapViewOfFile(sparing);
+                view(file, len, COPY_WHEN_WRITTEN, VIEW_TO_COPY, at)?
+            }
+        },
     };
     if got as usize == at { Ok(()) } else { Err(Error::other("the address of the image is taken")) }
 }
@@ -251,12 +272,39 @@ pub(crate) fn free_space(file: &File) -> Result<u64> {
     Ok(free.saturating_mul((unit & 0xffff_ffff) * (unit >> 32)))
 }
 
+const STEP: usize = 1 << 16;
+const STEPS: usize = (4 << 30) / STEP;
+const CLOSED: u8 = 0;
+const OPENING: u8 = 1;
+const OPEN: u8 = 2;
+static STATE_OF_STEP: [AtomicU8; STEPS] = [const { AtomicU8::new(CLOSED) }; STEPS];
+
+fn is_writable(at: usize) -> bool {
+    let mut found = Region::default();
+    let known = unsafe { VirtualQuery(at as *const c_void, &mut found, size_of::<Region>()) } != 0;
+    known && matches!(found.protection, READ_WRITE | COPY_WHEN_WRITTEN)
+}
+fn open_to_write(at: usize) -> bool {
+    let step = at.wrapping_sub(Zone::Library.start()) / STEP;
+    let Some(state) = STATE_OF_STEP.get(step) else { return false };
+    match state.compare_exchange(CLOSED, OPENING, Ordering::Acquire, Ordering::Acquire) {
+        Ok(_) => {
+            let is_done = protect(Zone::Library.start() + step * STEP, STEP, COPY_WHEN_WRITTEN);
+            state.store(OPEN, Ordering::Release);
+            is_done
+        }
+        Err(OPENING) => true,
+        Err(_) => is_writable(at),
+    }
+}
+
 unsafe extern "system" fn on_exception(what: *const *const Exception) -> i32 {
     const NOT_ALLOWED: u32 = 0xc000_0005;
     const TRY_AGAIN: i32 = -1;
     const NOT_OURS: i32 = 0;
     let e = unsafe { &**what };
-    let is_handled = e.code == NOT_ALLOWED && (crate::kept::on_fault(e.facts[1]) || crate::kept::on_forbidden(e.facts[1]));
+    const TO_WRITE: usize = 1;
+    let is_handled = e.code == NOT_ALLOWED && (e.facts[0] == TO_WRITE && open_to_write(e.facts[1]) || crate::kept::on_fault(e.facts[1]) || crate::kept::on_forbidden(e.facts[1]));
     if is_handled { TRY_AGAIN } else { NOT_OURS }
 }
 fn handle_faults() -> bool {
