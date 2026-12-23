@@ -593,8 +593,8 @@ impl SharedArena {
         if bytes - needed >= slot.add(2).load() - slot.add(1).load() {
             slot.add(1).store(p + size)
             slot.add(2).store(chunk + bytes)
-            slot.add(3).store(min(step * 2, SHARED_LARGEST_STEP))
         }
+        slot.add(3).store(min(step * 2, SHARED_LARGEST_STEP))
         int_to_ptr<u8>(p)
     }
     @cold
