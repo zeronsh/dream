@@ -281,6 +281,16 @@ impl Simplifier<'_> {
                 Inst::Un(UnOp::Neg, n) => return Some(self.bin(Sub, y, n)),
                 Inst::Un(UnOp::Not, n) if n == y => return Some(self.konst(ty, mask(64))),
                 Inst::Bin(Sub, p, q) if q == y => return Some(p),
+                Inst::Bin(And, p, q) if self.late && self.single(x) && !ty.is_vector() => {
+                    let picked = |s: &Self, v: Value| match s.def(v) {
+                        Inst::Cast(CastOp::Sext, _, c) if s.f.ty(c) == Type::B1 => Some(c),
+                        _ => None,
+                    };
+                    if let Some((c, by)) = picked(self, q).map(|c| (c, p)).or_else(|| picked(self, p).map(|c| (c, q))) {
+                        let more = self.bin(Add, y, by);
+                        return Some(self.select(c, more, y));
+                    }
+                }
                 Inst::Bin(Sub, c, q) if self.k(c).is_some() && self.single(x) => {
                     let inner = self.bin(Sub, y, q);
                     return Some(self.bin(Add, inner, c));

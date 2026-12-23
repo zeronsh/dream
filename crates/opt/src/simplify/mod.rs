@@ -13,7 +13,11 @@ use std::rc::Rc;
 use table::Table;
 
 pub const SIMPLIFY: Pass = Pass { name: "simplify", run: |b| run(b, false) };
-pub const SIMPLIFY_LATE: Pass = Pass { name: "simplify-late", run: |b| if divides(&b.f) { run(b, true) } else { Change::None } };
+pub const SIMPLIFY_LATE: Pass = Pass { name: "simplify-late", run: |b| if divides(&b.f) || masks(&b.f) { run(b, true) } else { Change::None } };
+
+fn masks(f: &Function) -> bool {
+    f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::Sext, _, c) if f.ty(c) == Type::B1))
+}
 
 fn divides(f: &Function) -> bool {
     f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Bin(o, ..) if o.is_div())))

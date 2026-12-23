@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, blocks, bytes, calls, carries, control, dce, entries, guards, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, words};
+use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, guards, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -59,6 +59,7 @@ pub const ALL: &[Pass] = &[
     words::NARROW_WORDS,
     words::SHORTEN_WORDS,
     words::COUNT_IN_WORDS,
+    chosen::CHOOSE_LOADED,
 ];
 
 const TIDY: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY, control::CLEAN_CFG];
@@ -89,6 +90,7 @@ const LATE: &[Pass] = &[
     control::IF_CONVERT,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
+    chosen::CHOOSE_LOADED,
     loops::MAIN,
     simplify::SIMPLIFY,
     promote::PROMOTE,
