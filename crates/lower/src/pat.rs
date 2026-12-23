@@ -101,7 +101,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if !self.b.dead() {
                 self.take_shared(bound);
             }
-            let r = self.eval(a.body, dst);
+            let owned = if self.b.dead() { vec![] } else { self.dying(a.pat) };
+            let r = self.while_owned(owned, rl, dst, |s, d| s.eval(a.body, d));
             self.deliver(end, r, rl, dst);
         }
         self.collect(end, dst)

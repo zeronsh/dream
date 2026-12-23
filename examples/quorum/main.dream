@@ -132,6 +132,7 @@ fn session()
 fn main()
     needs Out, Alloc
 {
+    provide Alloc = Heap {}
     provide Io = TaskIo.with_fake_time()
     session() catch {
         Disk(e) => Out.println("the disk: {e}")
@@ -173,7 +174,7 @@ fn cut_and_heal(net: FakeNet, world: World, calm: Instant)
 
 test "what was accepted stays, once and in one order on every node" {
     sim.each_seed(300, |world| {
-        provide Alloc = Arena.new(65536)
+        provide Alloc = Heap {}
         provide Io = world.tasks()
         let net = world.net()
         let machines = [

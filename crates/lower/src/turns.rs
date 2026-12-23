@@ -3,8 +3,8 @@ use crate::cx::{Cx, Returning};
 use crate::fx::*;
 use crate::scan;
 use crate::ssa::*;
-use dream_base::{BitSet, FxHashMap};
-use dream_borrow::Leaving;
+use dream_base::{BitSet, Diag, FxHashMap, Span};
+use dream_borrow::{Homes, Leaving, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
@@ -45,19 +45,36 @@ struct Turn {
     fails: bool,
 }
 
+type Kept<T> = Mutex<FxHashMap<DefId, (Arc<T>, Arc<Reads>)>>;
 type Cached<K, V> = Mutex<FxHashMap<K, (V, Arc<Reads>)>>;
 
 pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
+    fn homes(&self, def: DefId) -> Option<Homes>;
+    fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
 }
 struct Lazily<'a> {
     p: &'a Program,
     bodies: &'a dyn Bodies,
     borrow: OnceLock<dream_borrow::Borrow<'a>>,
 }
+impl<'a> Lazily<'a> {
+    fn checker(&self) -> &dream_borrow::Borrow<'a> {
+        self.borrow.get_or_init(|| dream_borrow::Borrow::with(self.p, self.bodies))
+    }
+}
 impl Regions for Lazily<'_> {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool {
-        self.borrow.get_or_init(|| dream_borrow::Borrow::with(self.p, self.bodies)).ends_with(def, block, when).is_ok()
+        self.checker().ends_with(def, block, when).is_ok()
+    }
+    fn homes(&self, def: DefId) -> Option<Homes> {
+        self.checker().homes(def)
+    }
+    fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId> {
+        match self.checker().ends_with(def, block, Leaving::Anyhow) {
+            Err(Outlives::Local(l)) if l != LocalId::NONE => Some(l),
+            _ => None,
+        }
     }
 }
 
@@ -65,7 +82,8 @@ pub struct Turns<'a> {
     regions: Box<dyn Regions + 'a>,
     ends: Cached<(DefId, ExprId, Leaving), bool>,
     tidy: Cached<(DefId, bool), bool>,
-    habits: Mutex<FxHashMap<DefId, (Arc<Habits>, Arc<Reads>)>>,
+    habits: Kept<Habits>,
+    homes: Kept<Option<Homes>>,
 }
 
 #[derive(Default)]
@@ -75,7 +93,7 @@ struct Habits {
 }
 impl<'a> Turns<'a> {
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default() }
     }
 }
 
@@ -103,6 +121,17 @@ fn cached<K: Copy + Eq + std::hash::Hash, V: Copy>(of: &Cached<K, V>, k: K, make
     }
     let (v, reads) = tracked(make);
     of.lock().unwrap().insert(k, (v, Arc::new(reads)));
+    v
+}
+
+fn once_for<T>(of: &Kept<T>, d: DefId, make: impl FnOnce() -> T) -> Arc<T> {
+    if let Some((v, reads)) = of.lock().unwrap().get(&d) {
+        replay(reads);
+        return v.clone();
+    }
+    let (v, reads) = tracked(make);
+    let v = Arc::new(v);
+    of.lock().unwrap().insert(d, (v.clone(), Arc::new(reads)));
     v
 }
 
@@ -141,6 +170,25 @@ fn bound_in(b: &Body, block: ExprId) -> BitSet {
     };
     within(b, block, &mut |e| stmts(b, e, &mut found));
     found
+}
+
+fn turn_of(x: ExprKind) -> Option<ExprId> {
+    match x {
+        ExprKind::Loop { body, .. } | ExprKind::While { body, .. } | ExprKind::For { body, .. } => Some(body),
+        _ => None,
+    }
+}
+
+fn never_ends(b: &Body, turn: ExprId) -> bool {
+    let of = |x: &Expr| match x.kind {
+        ExprKind::Loop { id, body, .. } if body == turn => Some(id),
+        ExprKind::While { id, cond, body, .. } if body == turn && matches!(b.exprs[cond].kind, ExprKind::Bool(true)) => Some(id),
+        _ => None,
+    };
+    let Some(id) = b.exprs.raw.iter().find_map(of) else { return false };
+    let mut ends = false;
+    within(b, turn, &mut |x| ends |= matches!(b.exprs[x].kind, ExprKind::Return(_)) || matches!(b.exprs[x].kind, ExprKind::Break { id: of, .. } if of == id));
+    !ends
 }
 
 fn has_pointers(b: &Body) -> bool {
@@ -245,21 +293,18 @@ impl<'a> Cx<'a> {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)
     }
 
+    pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
+        once_for(&self.turns.homes, d, || self.turns.regions.homes(d))
+    }
+
     fn habits(&self, d: DefId) -> Arc<Habits> {
-        if let Some((h, reads)) = self.turns.habits.lock().unwrap().get(&d) {
-            replay(reads);
-            return h.clone();
-        }
-        let (h, reads) = tracked(|| {
+        once_for(&self.turns.habits, d, || {
             let needs_alloc = self.p.fns.get(&d).is_some_and(|sig| sig.needs.iter().any(|n| self.is_alloc(*n)));
             match self.bodies.body(d).filter(|b| needs_alloc && b.value.0.is_some() && !has_pointers(b)) {
                 Some(b) => self.leaves(b, self.info(d), b.value.0, true, &mut AsWritten),
                 None => Habits::default(),
             }
-        });
-        let h = Arc::new(h);
-        self.turns.habits.lock().unwrap().insert(d, (h.clone(), Arc::new(reads)));
-        h
+        })
     }
     fn cleans_up(&self, d: DefId) -> bool {
         let Some(b) = self.bodies.body(d) else { return true };
@@ -632,8 +677,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !(is_body && self.cx.owns(self.type_of(e)) != Owns::Nothing) && self.cx.ends_with(def, e, Leaving::Anyhow) {
             return Some(Turn { when, fails: false });
         }
+        if is_loop && is_arena && returning == Returning::Useful && !self.cx.p.is_std(def) && never_ends(b, e) {
+            self.warn_of_growth(def, e);
+        }
         let fails = is_body && (returning == Returning::Everywhere || self.fails_late(e)) && self.cx.ends_with(def, e, Leaving::ByFailing);
         fails.then_some(Turn { when, fails })
+    }
+    fn warn_of_growth(&mut self, def: DefId, e: ExprId) {
+        let b = self.body();
+        let kept = self.cx.turns.regions.outlives(def, e).map(|l| b.locals[l].name).filter(|n| !n.as_str().is_empty());
+        let why = kept.map_or("something from outside may keep a part of it".to_string(), |n| format!("`{n}` keeps a part of it"));
+        let at = b.exprs.iter_enumerated().find(|(_, x)| turn_of(x.kind) == Some(e)).map_or(b.exprs[e].span, |(_, x)| x.span);
+        let head = Span::new(at.lo, b.exprs[e].span.lo.max(at.lo + 1));
+        let d = Diag::warning("W0524", head, "this loop never ends and what its turns allocate stays: `provide Alloc = Heap {}` before it gives back what is dropped or replaced");
+        let d = d.note(format!("an `Arena` gives the memory of a turn back when nothing outlives it, but {why}"));
+        self.cx.warn(d.note("`provide Alloc = Arena {}` around a part of the turn that keeps nothing is the cheaper remedy"));
     }
     fn fails_late(&mut self, e: ExprId) -> bool {
         let (cx, b) = (self.cx, self.body());

@@ -1,0 +1,23 @@
+192 ["a text with the number 0 in it", "a text with the number 2 in it", "a text with the number 4 in it"]
+0: 6 4
+1: 1 4
+2: 1002 4
+3: 7 5
+4: 4 5
+5: 1005 5
+["a text with the number 0 in it", "a text with the number 2 in it", "a text with the number 4 in it", "a text with the number 0 in it", "a text with the number 3 in it"]
+a text with the number 11 in it ["a text with the number 21 in it", "a text with the number 3 in it"]
+a text with the number 12 in it ["a text with the number 22 in it", "a text with the number 4 in it"]
+a text with the number 4 in it ["a text with the number 12 in it"]
+154
+155 a text with the number 3 in it
+["a text with the number 38 in it", "a text with the number 39 in it"] 6 a text with the number 70 in it
+0 63
+Some("a text with the number 0 in it") 32
+Some("a text with the number 1 in it") 32
+Some("a text with the number 2 in it") 32
+Some("a text with the number 3 in it") 32
+Some("a text with the number 2 in it") ["a text with the number 0 in it"] 2 5
+34 ["a text with the number 0 in it", "a text with the number 3 in it"] 2 [1, 2, 3]
+4 ["a text with the number 0 in it", "a text with the number 3 in it", "a text with the number 4 in it"] 2 [1, 2, 3]
+36 ["a text with the number 0 in it", "a text with the number 3 in it", "a text with the number 4 in it", "a text with the number 5 in it"] 2 [1, 2, 3]

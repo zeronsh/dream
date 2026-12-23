@@ -739,6 +739,7 @@ impl Alloc for Heap {
         self.free(p, old, align)
         q
     }
+    @lang("Heap.free")
     @inline
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
         let class = size_class(size, align)
@@ -752,6 +753,17 @@ impl Alloc for Heap {
         p.cast<usize>().store(self.lists[class])
         self.lists[class] = p.address()
     }
+}
+
+@lang("Heap.free_spoiled")
+@internal
+@noinline
+pub fn free_spoiled(mut heap: Heap, p: ptr<u8>, size: usize, align: usize)
+    requires owned(p, size)
+    requires inside(p, size)
+{
+    ptr_set(p, SPOILED, size)
+    heap.free(p, size, align)
 }
 
 impl Release for Heap {

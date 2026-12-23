@@ -1,0 +1,214 @@
+use std.collections.Deque
+
+struct Rec {
+    name: String
+    tags: Vec<String>
+}
+
+struct State {
+    last: String
+    seen: Map<String, Rec>
+    shape: Shape
+}
+
+enum Shape {
+    Dot
+    Named(String)
+    Many(Vec<Shape>)
+}
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text with the number {n} in it"
+}
+
+@noinline
+fn texts(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var v: Vec<String> = []
+    for i in 0..n { v.push(text(i)) }
+    v
+}
+
+@noinline
+fn shape(n: usize) -> Shape
+    needs Alloc
+{
+    if n == 0 { return Named(text(n)) }
+    Many([shape(n - 1), Dot, shape(n - 1)])
+}
+
+@noinline
+fn count(s: Shape) -> usize {
+    match s {
+        Dot => 1
+        Named(t) => t.len
+        Many(xs) => {
+            var k = 0usize
+            for x in xs { k += count(x) }
+            k
+        }
+    }
+}
+
+@noinline
+fn total(v: Vec<String>) -> usize {
+    var k = 0usize
+    for x in v { k += x.len }
+    k
+}
+
+@noinline
+fn taken(move v: Vec<String>) -> usize
+    needs Alloc
+{
+    v.len
+}
+
+@noinline
+fn change(mut s: State, i: usize)
+    needs Alloc
+{
+    s.last = text(i)
+    s.shape = shape(i % 3)
+}
+
+@noinline
+fn doubled(v: Vec<String>) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for x in v {
+        all.push(x.clone())
+        all.push("{x}{x}")
+    }
+    all
+}
+
+struct Refused {
+    code: usize
+}
+
+@noinline
+fn asked(i: usize) -> Rec
+    needs Alloc
+    fails Refused
+{
+    let all = texts(3)
+    if i % 2 == 0 { fail Refused { code: all.len } }
+    Rec { name: all[0].clone(), tags: move all }
+}
+
+@noinline
+fn serve(mut s: State, i: usize) -> usize
+    needs Alloc
+    fails Refused
+{
+    let old = s.seen.remove(text(i % 50))
+    let got = asked(i)?
+    let n = got.tags.len + if old is Some(o) { o.tags.len } else { 0 }
+    s.seen.insert(text(i % 50), move got)
+    s.last = "{n} {s.last.len}"
+    if i % 3 == 0 { fail Refused { code: n } }
+    n
+}
+
+@noinline
+fn depth(n: usize) -> usize
+    needs Alloc
+{
+    if n == 0 { return 0 }
+    let mine = texts(2)
+    mine.len + depth(n - 1)
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let turns = (args[2].to_u64() else { 1000 }) as usize
+    let what = args[1]
+    provide Alloc = Heap {}
+    var kept: Vec<String> = []
+    var s = State { last: "", seen: Map.new(), shape: Dot }
+    var words = texts(10)
+    var names: Set<String> = Set.new()
+    var line: Deque<String> = Deque.new()
+    var k = 0usize
+    for i in 0..turns {
+        if i % (turns / 10) == 0 { kept.push(text(i)) }
+        match what {
+            "local" => {
+                let v = texts(5)
+                k += v.len
+            }
+            "enum" => {
+                let v = shape(3)
+                k += count(v)
+            }
+            "temporary" => k += total(texts(5))
+            "moved" => k += taken(texts(5))
+            "index" => k += texts(5)[3].len
+            "assigned" => s.last = text(i)
+            "element" => words[i % 10] = text(i)
+            "through" => change(mut s, i)
+            "variable" => {
+                s.shape = shape(2)
+                k += count(s.shape)
+            }
+            "ignored" => texts(4)
+            "keys" => {
+                s.seen.insert(text(i), Rec { name: text(i), tags: texts(2) })
+                if i >= 20 {
+                    if s.seen.remove(text(i - 20)) is Some(r) { k += r.name.len }
+                }
+            }
+            "same" => {
+                s.seen.insert(text(i % 7), Rec { name: text(i), tags: texts(2) })
+            }
+            "pop" => {
+                words.push(text(i))
+                if words.pop() is Some(w) { k += w.len }
+            }
+            "loop" => {
+                for x in texts(6) { k += x.len }
+            }
+            "field" => k += Rec { name: text(i), tags: texts(2) }.tags.len
+            "clear" => {
+                words.clear()
+                for x in 0..5usize { words.push(text(x)) }
+            }
+            "truncate" => {
+                for x in 0..5usize { words.push(text(x)) }
+                words.truncate(5)
+            }
+            "retain" => {
+                for x in 0..5usize { words.push(text(x)) }
+                words.retain(|w| w.len % 2 == 1)
+            }
+            "clearmap" => {
+                s.seen.insert(text(i), Rec { name: text(i), tags: texts(2) })
+                if s.seen.len > 10 { s.seen.clear() }
+            }
+            "compare" => if text(i) == text(i + 1) { k += 1 }
+            "server" => {
+                k += serve(mut s, i) catch { e => e.code }
+                if i % 100 < 50 { k += s.seen.len }
+            }
+            "recursion" => k += depth(10)
+            "names" => {
+                names.insert(text(i))
+                if names.len > 5 { names.remove(text(i - 5)) }
+            }
+            "deque" => {
+                line.push_back(text(i))
+                if line.len > 5 { k += line.pop_front().map(|t| t.len) else { 0 } }
+            }
+            "nested" => k += total(doubled(texts(3)))
+            _ => return
+        }
+    }
+    Out.println("{k} {kept.len} {s.seen.len} {s.last.len} {words.len} {names.len()} {line.len}")
+}

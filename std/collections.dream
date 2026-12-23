@@ -1,6 +1,6 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
-use std.intrinsics.{align_of, size_of, slice_from_raw}
+use std.intrinsics.{align_of, dispose, size_of, slice_from_raw}
 use std.mem.{dangling, replace}
 use std.memory.{inside, owned, ready}
 use std.option.Option
@@ -95,6 +95,7 @@ impl<T> Deque<T> {
         let first = min(self.len, self.cap - self.head)
         (slice_from_raw(self.ptr.add(self.head), first), slice_from_raw(self.ptr, self.len - first))
     }
+    @lang("Deque.clear")
     @empties
     pub fn clear(mut self) {
         self.head = 0
@@ -159,6 +160,25 @@ impl<T: Debug> Debug for Deque<T> {
         }
         out.write("]")
     }
+}
+
+@lang("Deque.clear_freeing")
+@internal
+pub fn deque_clear_freeing<T>(mut d: Deque<T>)
+    needs Alloc
+{
+    for x in d.iter() { dispose(x) }
+    d.clear()
+}
+
+@lang("Deque.dispose")
+@internal
+@noinline
+pub fn deque_dispose<T>(move d: Deque<T>)
+    needs Alloc
+{
+    for x in d.iter() { dispose(x) }
+    deque_drop(d)
 }
 
 @lang("Deque.drop")

@@ -1,6 +1,6 @@
 use crate::homes::Mark;
 use crate::abi::{self, FnAbi, Pass};
-use crate::cx::{InstKey, Part};
+use crate::cx::{Returning, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
@@ -33,6 +33,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Callee::Fn { def, args: targs } => {
                 let targs = self.mono_list(targs);
                 let unmet = self.unmet(e, def, targs);
+                let def = self.freeing(def, targs, args);
                 self.call_fn(def, targs, args, unmet, l, dst, on_fail)
             }
             Callee::Trait { method, args: targs, .. } => {
@@ -411,6 +412,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn call_with(&mut self, def: DefId, targs: Tys, mut ops: Vec<Operand>, env: Vec<EnvNode>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        let lang = &self.cx.lang;
+        let spoils = def == lang.heap_free && self.cx.opts.returning == Returning::Everywhere && self.frames.get(self.fr).is_none_or(|f| f.def != lang.heap_free_spoiled);
+        let def = if spoils { lang.heap_free_spoiled } else { def };
         let args = self.full_args(targs, &env);
         let sig = self.cx.p.sig(def);
         if !env.is_empty() && !self.cx.is_generator(def) && matches!(sig.ret.kind(), TyKind::Opaque(..)) {
@@ -523,7 +527,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(FxHashMap::default);
         let visit = self.visit(self.frames.len(), false);
         let states = self.cx.opts.tests && self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
-        self.frames.push(Frame { visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && self.cx.facts_hold(def, args), states, yields: None });
+        self.frames.push(Frame { alive: FxHashMap::default(), visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && self.cx.facts_hold(def, args), states, yields: None });
         self.frames.len() - 1
     }
 
@@ -583,7 +587,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.cx.p.laws.contains_key(&self.frames[self.fr].def) {
             return self.law_holds();
         }
-        if v.is_none() { Self::unit() } else { self.with_scratch(v, |s| s.eval_turn(v, d)) }
+        if v.is_none() { Self::unit() } else { self.with_scratch(v, |s| s.eval_owning(&s.body().params, v, d)) }
     }
     fn finish_splice(&mut self, join: JoinId, r: Place, l: Lay, d: Option<Addr>) -> Place {
         if matches!(r, Place::Known(_)) && !self.b.reached(join) && !self.b.dead() {
@@ -659,7 +663,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(frame);
         let c = &self.body().closures[id];
         self.closure_params(c, &ops);
-        let r = self.with_scratch(c.body, |s| s.eval_turn(c.body, d));
+        let r = self.with_scratch(c.body, |s| s.eval_closure(c, d));
         let f = &mut self.frames[frame];
         (f.ret, f.fail, f.out, f.env, f.yields, f.visit) = saved;
         self.go(caller);

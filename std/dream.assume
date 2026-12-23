@@ -1388,6 +1388,7 @@ std.map.Map<K, V>.update: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mas
 std.map.Map<K, V>.update: alone(p, 1)
 std.map.Map<K, V>.values: inside(self.slots, i)
 std.map.Map<K, V>.values: ready(ptr_add(self.slots, i), 1)
+std.map.map_retain_freeing: ready(ptr_add(m.slots, at), 1)
 std.mem.Loose<T>.get: ready(loose_cast(addr_of(self)), 1)
 std.mem.Loose<T>.of: ready(loose_cast(addr_of(value)), 1)
 std.mem.Loose<T>.set: inside(loose_cast(addr_of(self)), 1)

@@ -54,9 +54,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
+        if dst.is_none() && let Some(until) = self.loose_whole(e) && self.is_ours(e, l) {
+            let place = if l.ssa { Place::Val(self.read(r, l)) } else { self.settle(r, l) };
+            self.loose.push((self.fr, until, Action::Dispose(Bind { place, lay: l })));
+            return place;
+        }
         if dst.is_none() && let Some(until) = self.frames[self.fr].info.loose.get(&e).copied() && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
             let place = Place::Val(self.read(r, l));
-            self.loose.push((self.fr, until, Bind { place, lay: l }));
+            self.loose.push((self.fr, until, Action::GiveBack(Bind { place, lay: l })));
             return place;
         }
         match dst {
@@ -269,7 +274,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (t, f) = (self.b.join(0), self.b.join(0));
                 self.cond(cond, t, f);
                 self.b.seal(t);
-                let p = self.eval(then, d);
+                let held = self.held_by_condition(cond);
+                let p = self.while_owned(held, l, d, |s, d| s.eval(then, d));
                 self.deliver(end, p, l, d);
                 self.b.seal(f);
                 let p = if els.is_some() { self.eval(els, d) } else { Self::unit() };
@@ -316,7 +322,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.scopes.push(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: None, lay: l });
                 let depth = self.scopes.len();
                 self.scopes.extend(start.map(|start| Scope::Scratch { start }));
-                self.with_scratch(inner, |s| s.eval_turn(inner, None));
+                let held = self.held_by_condition(cond);
+                self.with_scratch(inner, |s| s.while_owned(held, l, None, |s, d| s.eval_turn(inner, d)));
                 self.close_scopes(depth);
                 self.b.goto(cont, &[]);
                 self.scopes.pop();
@@ -433,6 +440,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             ExprKind::Assign { place, value } => {
                 self.assign(e, place, value);
+                if let ExprKind::Local(l) = self.kind(place)
+                    && !self.b.dead()
+                {
+                    self.note_alive(l, true);
+                }
                 Self::unit()
             }
             ExprKind::AssignOp { op, ov, place, .. } => {
@@ -546,6 +558,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let old = self.enter(here);
         let p = match self.kind(e) {
             ExprKind::Local(l) => {
+                self.note_taken(l, e);
                 let b = self.bind_of(l);
                 self.fit(b.place, b.lay, want)
             }
@@ -905,7 +918,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let deferred = body.stmts[stmts].iter().any(|s| match s.kind {
             StmtKind::Defer(_) => true,
             StmtKind::Provide { .. } => true,
-            StmtKind::Let { pat, .. } => self.may_start(pat) || self.dropped(s).is_some() || self.viewer(s).is_some(),
+            StmtKind::Let { pat, .. } => self.may_start(pat) || !self.dropped(s).is_empty() || self.viewer(s).is_some(),
             _ => false,
         });
         let d = if deferred { self.error_dst(l, dst) } else { dst };
@@ -915,6 +928,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 break;
             }
             self.enter(s.span);
+            self.direct = (self.fr, if let StmtKind::Expr(x) = s.kind { x } else { ExprId::NONE });
             let loose = self.loose.len();
             match built {
                 Some((at, init, local, d)) if at == i => {
@@ -928,17 +942,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 _ => self.stmt(s),
             }
-            if let Some(l) = self.dropped(s) {
-                self.defer(Action::Drop(l));
+            if !self.b.dead() {
+                let is_set = !matches!(s.kind, StmtKind::Let { init: ExprId::NONE, .. });
+                self.dropped(s).into_iter().for_each(|l| self.defer_drop(l, is_set));
+            }
+            let ending = self.take_loose(loose, Until::EndOfBlock);
+            if !self.b.dead() {
+                ending.into_iter().for_each(|a| self.defer(a));
             }
             if let Some(l) = self.viewer(s) {
                 let ending = self.take_loose(loose, Until::EndOf(l));
                 if !self.b.dead() {
-                    ending.into_iter().for_each(|b| self.defer(Action::GiveBack(b)));
+                    ending.into_iter().for_each(|a| self.defer(a));
                 }
             }
         }
+        self.direct = (self.fr, tail);
+        let loose = self.loose.len();
         let mut r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() || scan::holds_no_text(body.exprs[tail].ty) { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
+        let ending = self.take_loose(loose, Until::EndOfBlock);
+        if !self.b.dead() {
+            ending.into_iter().for_each(|a| self.defer(a));
+        }
         if self.scopes.len() > depth {
             if !self.b.dead() {
                 r = self.settle(r, l);
@@ -993,9 +1018,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Action::Release { ty, addr } => self.release_handler(ty, addr),
             Action::GiveBack(b) => self.give_back(b),
+            Action::Dispose(b) => self.dispose_of(b.place, b.lay),
             Action::Drop(l) => {
-                let b = self.bind_of(l);
-                self.give_back(b);
+                self.if_alive(l, |s| {
+                    let b = s.bind_of(l);
+                    if s.frees_all() && b.lay.ty != Ty::STR { s.dispose_of(b.place, b.lay) } else { s.give_back(b) }
+                });
             }
             Action::Close { ty, addr } => self.close_iterator(ty, addr),
             Action::EndState { frame, size, align } => self.end_state(frame, size, align),
@@ -1005,7 +1033,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[frame].env = e;
         self.go(fr);
     }
-    fn current_alloc(&self) -> Option<Ty> {
+    pub fn current_alloc(&self) -> Option<Ty> {
         self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])))
     }
     pub fn gives_back(&self) -> bool {
@@ -1019,11 +1047,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return None };
         self.frames[self.fr].info.viewing.contains(local.0 as usize).then_some(local)
     }
-    fn dropped(&self, s: &Stmt) -> Option<LocalId> {
-        let StmtKind::Let { pat, .. } = s.kind else { return None };
-        let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return None };
+    fn dropped(&mut self, s: &Stmt) -> Vec<LocalId> {
+        let StmtKind::Let { pat, .. } = s.kind else { return vec![] };
+        let dying = self.dying(pat);
+        if !dying.is_empty() {
+            return dying;
+        }
+        let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return vec![] };
         let info = &self.frames[self.fr].info;
-        (info.released.contains(local.0 as usize) && self.gives_back_what(info.made_here.contains(local.0 as usize))).then_some(local)
+        if info.released.contains(local.0 as usize) && self.gives_back_what(info.made_here.contains(local.0 as usize)) { vec![local] } else { vec![] }
     }
     fn give_back(&mut self, b: Bind) {
         let Bind { mut place, mut lay } = b;
@@ -1052,7 +1084,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
         self.call_def(drop, args, vec![crate::call::Operand { place, lay, mode: Mode::Read }], unit, None, out);
     }
-    fn take_loose(&mut self, from: usize, until: Until) -> Vec<Bind> {
+    fn take_loose(&mut self, from: usize, until: Until) -> Vec<Action> {
         if self.loose.len() == from {
             return vec![];
         }
@@ -1068,8 +1100,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return r;
         }
         let r = if matches!(r, Place::Mem(a) if Some(a) == dst) { r } else { Place::Val(self.read(r, l)) };
-        for b in loose.into_iter().rev() {
-            self.give_back(b);
+        for a in loose.into_iter().rev() {
+            self.run_action(self.fr, self.frames[self.fr].env, a);
         }
         r
     }
@@ -1100,7 +1132,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn let_stmt(&mut self, s: &Stmt) {
         match s.kind {
             StmtKind::Expr(e) => {
-                self.with_scratch(e, |s| s.eval(e, None));
+                self.with_scratch(e, |s| {
+                    let p = s.eval(e, None);
+                    let l = s.lay_of(e);
+                    if !s.b.dead() && !s.is_place(e) && s.is_ours(e, l) {
+                        s.dispose_of(p, l);
+                    }
+                    Self::unit()
+                });
             }
             StmtKind::Let { pat, init, els, mode } => {
                 if init.is_none() {
@@ -1284,7 +1323,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Turn::Place => p = Some(p.unwrap_or_else(|| self.place(x))),
                 _ => v = self.value(x),
             });
-            return self.write(p.unwrap(), l, &v);
+            let p = p.unwrap();
+            self.replace(e, p, l);
+            return self.write(p, l, &v);
         }
         if self.closes(l) {
             let v = self.eval(value, None);
@@ -1296,7 +1337,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let root = scan::root_local(self.body(), place);
-        let direct = matches!(self.kind(place), ExprKind::Local(_)) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
+        let direct = !self.is_ours(e, l) && matches!(self.kind(place), ExprKind::Local(_)) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
         if direct && let Place::Mem(a) = self.place(place) {
             return self.eval_into(value, a.kept());
         }
@@ -1311,7 +1352,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         });
         if let [Place::Mem(d), Place::Mem(s)] = both {
+            self.replace(e, both[0], l);
             self.copy(d, s, l, !s.temp);
+        }
+    }
+    fn replace(&mut self, e: ExprId, p: Place, l: Lay) {
+        if self.b.dead() || !self.is_ours(e, l) {
+            return;
+        }
+        let homes = self.homes_here();
+        if !homes.as_ref().as_ref().is_some_and(|h| h.is_ours_if_alive(e)) {
+            return self.dispose_of(p, l);
+        }
+        if let ExprKind::Assign { place, .. } = self.kind(e)
+            && let ExprKind::Local(x) = self.kind(place)
+            && self.frames[self.fr].alive.contains_key(&x)
+        {
+            self.if_alive(x, |s| s.dispose_of(p, l));
         }
     }
     fn has_calls(&self, e: ExprId, budget: &mut u32) -> bool {

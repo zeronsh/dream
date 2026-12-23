@@ -48,9 +48,9 @@ macro_rules! lang_ids {
 }
 lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
-    alloc = "Alloc", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
+    alloc = "Alloc", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
-    vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
+    vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
     rt_args = "rt.args", attach = "c.attach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
@@ -165,6 +165,8 @@ pub struct Cx<'a> {
     pub sources: &'a SourceMap,
     pub opts: Opts,
     pub lang: LangIds,
+    pub freeing: FxHashMap<DefId, DefId>,
+    pub manages: Vec<DefId>,
     pub shared: Arc<Shared>,
     pub t: Tables,
     pub queue: Queue<FuncId>,
@@ -241,18 +243,24 @@ impl<'a> Cx<'a> {
         Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default())
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
+        let freeing = p.lang.items.iter().filter_map(|(name, d)| Some((p.lang.get(name.as_str().strip_suffix("_freeing")?)?, *d))).collect();
         Cx {
             p,
             bodies,
             sources,
             opts,
             lang,
+            freeing,
+            manages: p.lang.items.iter().filter(|(name, _)| ["_freeing", ".drop", ".dispose", "dispose_apart"].iter().any(|end| name.as_str().ends_with(end))).map(|x| *x.1).collect(),
             shared,
             t,
             queue: Queue::default(),
             diags: Mutex::default(),
             turns: crate::turns::Turns::new(p, bodies),
         }
+    }
+    pub fn warn(&self, d: Diag) {
+        self.diags.lock().unwrap().push(d);
     }
     pub fn error(&self, code: &'static str, span: Span, msg: impl Into<String>) {
         self.diags.lock().unwrap().push(Diag::error(code, span, msg));

@@ -1,7 +1,9 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, Hasher}
-use std.intrinsics.{align_of, is_copy, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr}
+use std.intrinsics.{
+    align_of, dispose, is_copy, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr
+}
 use std.mem.dangling
 use std.memory.{alone, inside, owned, ready}
 use std.option.Option
@@ -138,6 +140,7 @@ impl<T> Vec<T> {
         p.store(self.ptr.add(self.len).load())
         x
     }
+    @lang("Vec.clear")
     @inline
     @empties
     pub fn clear(mut self)
@@ -145,6 +148,7 @@ impl<T> Vec<T> {
     {
         self.len = 0
     }
+    @lang("Vec.truncate")
     @inline
     pub fn truncate(mut self, len: usize)
         ensures self.len <= len
@@ -201,6 +205,7 @@ impl<T> Vec<T> {
         }
         self.len = len
     }
+    @lang("Vec.retain")
     pub fn retain(mut self, keep: fn(T) -> bool) {
         let (p, n) = (self.ptr, self.len)
         var (kept, seen) = (0usize, 0usize)
@@ -357,6 +362,66 @@ pub fn vec_drop<T>(v: Vec<T>)
     needs Alloc
 {
     if v.cap != 0 { Alloc.free(v.ptr.cast<u8>(), v.cap *% size_of<T>(), align_of<T>()) }
+}
+
+@lang("Vec.clear_freeing")
+@internal
+pub fn vec_clear_freeing<T>(mut v: Vec<T>)
+    needs Alloc
+{
+    dispose_each(v)
+    v.clear()
+}
+
+@lang("Vec.truncate_freeing")
+@internal
+pub fn vec_truncate_freeing<T>(mut v: Vec<T>, len: usize)
+    needs Alloc
+{
+    if len >= v.len { return }
+    dispose_each(v[len..])
+    v.truncate(len)
+}
+
+@lang("Vec.retain_freeing")
+@internal
+pub fn vec_retain_freeing<T>(mut v: Vec<T>, keep: fn(T) -> bool)
+    needs Alloc
+{
+    var kept = 0usize
+    for i in 0..v.len {
+        if !keep(v[i]) { continue }
+        if kept != i { v.swap(kept, i) }
+        kept += 1
+    }
+    vec_truncate_freeing(mut v, kept)
+}
+
+@lang("Vec.dispose")
+@internal
+@noinline
+pub fn vec_dispose<T>(move v: Vec<T>)
+    needs Alloc
+{
+    dispose_each(v)
+    vec_drop(v)
+}
+
+@lang("Slice.dispose")
+@internal
+pub fn dispose_each<T>(xs: [T])
+    needs Alloc
+{
+    for x in xs { dispose(x) }
+}
+
+@lang("dispose_apart")
+@internal
+@noinline
+pub fn dispose_apart<T>(move value: T)
+    needs Alloc
+{
+    dispose(value)
 }
 
 @lang("Vec.with_len")

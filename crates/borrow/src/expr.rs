@@ -13,6 +13,13 @@ use dream_thir::*;
 
 impl<'a> Checker<'a> {
     pub fn expr(&mut self, e: ExprId) -> Val {
+        let v = self.evaluate(e);
+        if self.homes.is_some() && self.reach {
+            self.note_made(e, v.home);
+        }
+        v
+    }
+    fn evaluate(&mut self, e: ExprId) -> Val {
         let x = self.b.exprs[e];
         let must_hold = std::mem::take(&mut self.must_hold);
         match x.kind {
@@ -252,7 +259,12 @@ impl<'a> Checker<'a> {
             self.access(pl, Access::Read, self.span(e));
             return self.load(pl, e);
         }
-        self.move_out(pl, t, self.span(e))
+        self.note_moving(pl, e);
+        let v = self.move_out(pl, t, self.span(e));
+        if let Some(homes) = self.homes.as_mut() {
+            homes.moving = false;
+        }
+        v
     }
     pub fn read(&mut self, e: ExprId) -> Val {
         if !self.is_place(e) {
@@ -285,6 +297,9 @@ impl<'a> Checker<'a> {
     }
     pub fn hold_place(&mut self, pl: Place, mode: Mode, e: ExprId) {
         let ty = if e.is_some() { self.ty(e) } else { Ty::UNIT };
+        if mode == Mode::Mut && e.is_some() && self.homes.is_some() && self.reach {
+            self.note_changed(e, &pl);
+        }
         self.pending.push(Operand { place: Some(pl), mode, sliced: false, running: false, val: pl.val, expr: e, ty, linear: false, called: false, poison: 0 });
     }
     pub fn hold_address(&mut self, pl: Place, mode: Mode, e: ExprId) {
@@ -479,6 +494,10 @@ impl<'a> Checker<'a> {
             self.check_overwritten(&pl, place, span);
         }
         self.check_replaced(&pl, t, span);
+        if self.homes.is_some() && self.reach {
+            let shared = self.stored_through.1.is_some() || self.ref_behind(place).is_some();
+            self.note_written(e, &pl, shared);
+        }
         self.access(&pl, Access::Write, span);
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
@@ -704,6 +723,8 @@ impl<'a> Checker<'a> {
     fn finish_scope(&mut self, i: usize, kill: bool, results: bool, span: Span) {
         let s = self.scopes[i];
         let upper = |v: fn(&Scope) -> u32, len: usize, c: &Self| c.scopes.get(i + 1).map_or(len, |n| v(n) as usize);
+        let ending = s.locals as usize..upper(|s| s.locals, self.locals.len(), self);
+        let ended = if self.homes.is_some() && self.reach { self.note_ending(ending.clone()) } else { vec![] };
         let defers = upper(|s| s.defers, self.defers.len(), self);
         let provided = upper(|s| s.provides, self.provides.len(), self);
         if defers > s.defers as usize || provided > s.provides as usize {
@@ -725,6 +746,7 @@ impl<'a> Checker<'a> {
                 self.end_text(from, self.span(e));
                 self.defers.extend(tail);
             }
+            self.note_deferred(ending, &ended);
             self.end_provides(s.provides, results, span);
             self.provides = all;
         }

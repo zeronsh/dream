@@ -149,7 +149,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             .collect();
         self.closure_params(c, &ops);
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
-        let r = self.with_scratch(c.body, |s| s.eval_turn(c.body, dst));
+        let r = self.with_scratch(c.body, |s| s.eval_closure(c, dst));
         self.return_place(r);
     }
     fn item_code(&mut self, key: InstKey) {

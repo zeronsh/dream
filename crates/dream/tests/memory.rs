@@ -60,6 +60,21 @@ fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
 }
 
 #[test]
+fn a_heap_gets_back_all_of_a_value() {
+    let cases = [
+        "local", "enum", "temporary", "moved", "index", "assigned", "element", "through", "variable", "ignored", "keys", "same", "pop", "loop", "field", "clear", "truncate", "retain", "clearmap", "compare", "nested", "server", "recursion",
+        "names", "deque",
+    ];
+    for mode in ["--debug", "--release"] {
+        let program = built("held", mode);
+        par_for(cases.len(), 1, |i| {
+            let ran = ran_in(8 << 20, &program, &[cases[i], "300000"]);
+            assert!(ran.status.success() && !ran.stdout.is_empty(), "{mode} {}: {} {}", cases[i], ran.status, String::from_utf8_lossy(&ran.stderr));
+        });
+    }
+}
+
+#[test]
 fn what_runs_in_little_room_runs_in_more() {
     let rooms = [2, 5, 9, 15, 17, 24, 31, 33, 48, 63, 65, 68, 79, 97, 127, 129, 200, 255, 257, 400, 700, 1025, 3000, 5000, 17_000, 40_000, 65_000, 66_000, 131_073, 1_100_000];
     let cases = [("text", "20000", 5), ("text", "900000", 65), ("text", "5000000", 400), ("block", "1000000", 15), ("block", "15000000", 48), ("block", "120000000", 200), ("threads", "20000", 48), ("nested", "100000", 65), ("nested", "1000000", 700)];

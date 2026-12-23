@@ -15,7 +15,7 @@ use std.refs.Ref
 struct Word { name: String, parts: Vec<String>, times: usize }
 enum Shape { Dot, Named(String), Many(Vec<String>), Both(Word, String) }
 struct Odd { k: usize, why: Vec<String> }
-struct Link { word: Word, next: Ref<Link>? = None }
+struct Link { word: str, times: usize, next: Ref<Link>? = None }
 struct Room { texts: Vec<String>, by: Map<String, Vec<String>>, last: Word, seen: str, some: Option<Vec<String>> }
 
 service Log {
@@ -40,6 +40,7 @@ impl Sum for str {
         n
     }
 }
+impl Sum for usize { fn sum(self) -> usize { self } }
 impl Sum for String { fn sum(self) -> usize { self.as_str().sum() } }
 impl<T: Sum> Sum for Vec<T> { fn sum(self) -> usize { self.iter().map(|x| x.sum()).fold(7, |a, b| a *% 31 +% b) } }
 impl<T: Sum> Sum for Map<String, T> {
@@ -50,6 +51,16 @@ impl<T: Sum> Sum for Map<String, T> {
     }
 }
 impl Sum for Word { fn sum(self) -> usize { self.name.sum() *% 7 +% self.parts.sum() +% self.times } }
+impl Word {
+    fn into_name(move self, i: usize) -> String
+        needs Alloc
+    {
+        if i % 3 == 0 { return self.name.clone() }
+        let Word { name: move name, parts, .. } = move self
+        if i % 3 == 1 { return parts[0].clone() }
+        move name
+    }
+}
 impl<T: Sum> Sum for T? { fn sum(self) -> usize { if self is Some(x) { x.sum() +% 1 } else { 0 } } }
 impl Sum for Shape {
     fn sum(self) -> usize {
@@ -66,7 +77,7 @@ impl Sum for Ref<Link>? {
     fn sum(self) -> usize {
         var (n, at) = (0, self)
         while at is Some(x) {
-            n = n *% 31 +% x.word.sum()
+            n = n *% 31 +% x.word.sum() +% x.times
             at = x.next
         }
         n
@@ -82,6 +93,13 @@ fn texts(i: usize) -> Vec<String>
     needs Alloc
 {
     ["first {i}", text(i / 2), "x"]
+}
+fn counts(i: usize) -> Vec<usize>
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for k in 0..i % 5 + 1 { all.push(k *% i) }
+    all
 }
 fn word(i: usize) -> Word
     needs Alloc
@@ -205,13 +223,20 @@ fn at_once(i: usize) -> usize
     })
     a ^ b +% mine.sum()
 }
+@noinline
+fn once_apart<R>(f: once fn() -> R) -> R { f() }
+@noinline
+fn if_even<R>(i: usize, f: once fn() -> R, other: once fn() -> R) -> R { if i % 2 == 0 { f() } else { other() } }
 fn run(f: fn(usize) -> usize, i: usize) -> usize { f(i) +% f(i + 1) }
 fn fill<T>(mut t: T, f: fn(mut T)) { f(mut t) }
 """
 
 KINDS = {
-    "String": "text", "Vec<String>": "texts", "Word": "word", "Shape": "shape", "Map<String, Vec<String>>": "table", "Option<Vec<String>>": "maybe",
+    "String": "text", "Vec<String>": "texts", "Word": "word", "Shape": "shape", "Map<String, Vec<String>>": "table", "Option<Vec<String>>": "maybe", "Vec<usize>": "counts",
 }
+
+
+ALLOCS = [f"{a} {{}}" for a in os.environ.get("KEPT_IN", "").split()]
 
 
 class Gen:
@@ -242,7 +267,7 @@ class Gen:
         if k < 0.6 and self.of("String"):
             return self.of("String") + r.choice(["", ".as_str()"])
         if k < 0.75 and self.of("Vec<String>"):
-            return f"{self.of('Vec<String>')}.at({self.number()}).map(|s| s.as_str()).unwrap_or(\"\")"
+            return f"{self.of('Vec<String>')}.at({self.number()}).map(|s| s.as_str()).or(\"\")"
         if k < 0.85:
             return f"{self.of('Word') or 'room.last'}.name.as_str()"
         if k < 0.88:
@@ -259,6 +284,13 @@ class Gen:
             own = self.of(kind, True)
             if own:
                 self.owned = [x for x in self.owned if x[0] != own]
+                how = r.random()
+                if how < 0.25:
+                    return f"once_apart(|| move {own})"
+                if how < 0.35:
+                    return f"if_even({self.number()}, || move {own}, || {KINDS[kind]}(2))"
+                if how < 0.4:
+                    return f"(if {self.number()} % 3 == 1 {{ move {own} }} else {{ {KINDS[kind]}(4) }})"
                 return f"move {own}"
         if k < 0.3:
             return f"same({self.make(kind)})"
@@ -279,7 +311,7 @@ class Gen:
         if k < 0.55 and kind == "Vec<String>" and self.may_fail:
             return f"attempt({self.number()})?"
         if k < 0.6 and kind == "Vec<String>":
-            return f"(attempt({self.number()}) else |e| {{ {r.choice(['move e.why', 'texts(e.k)', '[]'])} }})"
+            return f"(attempt({self.number()}) catch {{ e => {r.choice(['e.why.clone()', 'texts(e.k)', '[]'])} }})"
         return f"{KINDS[kind]}({self.number()})"
 
     def scoped(self, head, count, depth, end="}\n", loop=False, first=()):
@@ -337,7 +369,7 @@ class Gen:
             self.apart += 1
             node = self.scoped("if true", r.randrange(2, 6), depth)
             self.apart -= 1
-            node.parts.insert(2, self.line(f"provide Alloc = {r.choice(['Arena(4.kib)', 'Arena {}', 'Heap {}'])}"))
+            node.parts.insert(2, self.line(f"provide Alloc = {r.choice(ALLOCS or ['Arena(4.kib)', 'Arena {}', 'Heap {}'])}"))
             return node
         if k < 0.45:
             v = self.fresh("v")
@@ -351,34 +383,49 @@ class Gen:
         if k < 0.62:
             into = self.of("Vec<String>")
             if into:
-                return self.line(r.choice([f"{into}.push({self.make('String')})", f"stash(mut {into}, {self.make('String')})", f"if {into}.len > 0 {{ {into}[0] = {self.make('String')} }}", f"if {into}.len > 0 {{ {into}[0].push_str({self.text()}) }}", f"{into}.clear()", f"let _ = {into}.pop()"]))
+                return self.line(r.choice([f"{into}.push({self.make('String')})", f"stash(mut {into}, {self.make('String')})", f"if {into}.len > 0 {{ {into}[0] = {self.make('String')} }}", f"if {into}.len > 0 && {into}[0].len < 999 {{ {into}[0].push_str({self.text()}) }}", f"{into}.clear()", f"let _ = {into}.pop()", f"{into}.pop()", f"{into}.truncate({self.number()})", f"{into}.retain(|s| s.len % 3 != {r.randrange(3)})", f"if {into}.pop() is Some(last) {{ {r.choice(['sum +%= last.sum()', f'{into}.push(move last)', 'room.texts.push(move last)'])} }}"]))
         if k < 0.66:
             into = self.of("Map<String, Vec<String>>")
             if into:
-                return self.line(r.choice([f"{into}.insert({self.make('String')}, {self.make('Vec<String>')})", f"{into}.remove(\"key {self.r.randrange(4)}\")", f"{into}.insert(\"key {{{self.number()}}}\", {self.make('Vec<String>')})"]))
+                return self.line(r.choice([f"{into}.insert({self.make('String')}, {self.make('Vec<String>')})", f"{into}.remove(\"key {self.r.randrange(4)}\")", f"{into}.remove({self.make('String')})", f"if {into}.remove(text({self.number()})) is Some(old) {{ sum +%= old.sum() }}", f"{into}.retain(|k, v| (k.len + v.len) % 3 != {r.randrange(3)})", f"{into}.clear()", f"{into}.insert(\"key {{{self.number()}}}\", {self.make('Vec<String>')})"]))
+        if k < 0.68:
+            self.may_fail = False
+            x = self.fresh("x")
+            return self.line(r.choice([
+                self.make(kind), f"sum +%= {KINDS[kind]}({self.number()}).sum()", f"sum +%= {KINDS['Vec<String>']}({self.number()})[1].len",
+                f"sum +%= word({self.number()}).parts.len", f"for {x} in {self.make('Vec<String>')} {{ sum = sum *% 31 +% {x}.sum() }}",
+                f"for {x} in texts({self.number()}) {{ if {x}.len % 3 == 1 {{ {r.choice(['break', 'continue', f'room.texts.push({x}.to_string())'])} }} }}",
+                f"for ({x}, y) in table({self.number()}) {{ sum = sum *% 31 +% {x}.sum() +% y.sum() }}",
+                f"match shape({self.number()}) {{\nNamed(s) => room.texts.push(move s)\nBoth(w, s) => {{ sum +%= w.sum() ^ s.sum() }}\nMany(v) => room.last.parts = move v\nDot => {{}}\n}}",
+                f"if text({self.number()}) == text({self.number()}) {{ sum +%= 1 }}",
+                f"let ({x}, y{x}) = (word({self.number()}), {self.make('String')})\nsum +%= {x}.sum() ^ y{x}.sum()",
+            ]))
+        if k < 0.7 and r.random() < 0.6 or k > 0.98:
+            return self.parted(kind)
         if k < 0.7:
             v = self.fresh("w")
             node = self.line(f"var {v} = {self.text()}")
             self.views.append(v)
             return node
-        if k < 0.75 and self.views:
-            return self.line(f"{r.choice(self.views)} = {self.text()}")
+        named = [v for v in self.views if v[0] == "w"]
+        if k < 0.75 and named:
+            return self.line(f"{r.choice(named)} = {self.text()}")
         if k < 0.79:
-            what = r.choice([f"room.texts.push({self.make('String')})", f"room.last = {self.make('Word')}", f"room.by.insert({self.make('String')}, {self.make('Vec<String>')})", f"room.seen = {self.text()}", f"room.some = {self.make('Option<Vec<String>>')}", f"swap(mut room.last.parts, mut room.texts)", f"room.texts = take(mut room.last.parts)", f"room.last.name.push_str({self.text()})"])
+            what = r.choice([f"room.texts.push({self.make('String')})", f"room.last = {self.make('Word')}", f"room.by.insert({self.make('String')}, {self.make('Vec<String>')})", f"room.seen = {self.text()}", f"room.some = {self.make('Option<Vec<String>>')}", f"swap(mut room.last.parts, mut room.texts)", f"room.texts = take(mut room.last.parts)", f"if room.last.name.len < 999 {{ room.last.name.push_str({self.text()}) }}"])
             return self.line(what)
-        if k < 0.81:
-            return self.line(f"chain = Some(Ref.new(Link {{ word: {self.make('Word')}, next: chain }}))")
+        if k < 0.81 and not self.apart:
+            return self.line(f"chain = Some(Ref.new(Link {{ word: {r.choice(['given', '\"a literal\"'])}, times: {self.number()}, next: chain }}))")
         if k < 0.85:
             into = self.of(kind)
             self.may_fail = False
             if into:
-                return self.line(r.choice([f"fill(mut {into}, |mut q| {{ q = {self.make(kind)} }})", f"sum +%= replace(mut {into}, {self.make(kind)}).sum()", f"swap(mut {into}, mut {self.of(kind)})"]))
+                return self.line(r.choice([f"fill(mut {into}, |mut q| {{ q = {self.make(kind)} }})", f"sum +%= replace(mut {into}, {self.make(kind)}).sum()", f"{{\nvar other = {self.make(kind)}\nswap(mut {into}, mut other)\n}}"]))
         if k < 0.88:
-            return self.line(r.choice([f"sum +%= run(|q| word(q).sum() +% {self.text()}.len, {self.number()})", f"sum +%= note({self.number()})", f"Log.note({self.text()})", f"sum +%= deep({self.number()})", f"sum +%= at_once({self.number()})", f"sum +%= slow({self.number()})", f"sum +%= deeper({self.number()}, mut room.texts)", f"sum +%= both({self.number()}) else |e| {{ e.why.sum() }}", 'Out.println("{sum}")']))
+            return self.line(r.choice([f"sum +%= run(|q| word(q).sum() +% {self.text()}.len, {self.number()})", f"sum +%= note({self.number()})", f"Log.note({self.text()})", f"sum +%= deep({self.number()})", f"sum +%= at_once({self.number()})", f"sum +%= slow({self.number()})", f"sum +%= deeper({self.number()}, mut room.texts)", f"sum +%= both({self.number()}) catch {{ e => e.why.sum() }}", 'Out.println("{sum}")']))
         if k < 0.91 and not self.apart:
             self.may_fail = False
             v = self.fresh("f")
-            return self.line(f"let {v}: move fn(usize) -> usize = {{\nlet held = {self.make('Vec<String>')}\nmove |q| q +% held.sum()\n}}\nkeep.push(move {v})")
+            return self.line(f"let {v}: move fn(usize) -> usize = {{\nlet held: Vec<String> = {self.make('Vec<String>')}\nmove |q| q +% held.sum()\n}}\nkeep.push(move {v})")
         if k < 0.94 and self.loops:
             return self.line(f"if {self.number()} % 5 == 2 {{ {r.choice(['break', 'continue'])} }}")
         if k < 0.95:
@@ -391,6 +438,49 @@ class Gen:
             return self.line(f"defer {{ sum = sum *% 3 +% {self.text()}.sum() }}")
         shown_kind = self.of(kind)
         return self.line(f"sum = sum *% 31 +% {shown_kind or self.text()}.sum()")
+
+    def parted(self, kind):
+        r = self.r
+        self.may_fail = False
+        own = self.of(kind, True)
+        how = r.randrange(11)
+        if how == 5:
+            a, b = self.fresh("v"), self.fresh("v")
+            node = self.line(f"var Word {{ name: move {a}, parts: move {b}, .. }} = {self.make('Word')}")
+            self.owned += [(a, "String", self.level), (b, "Vec<String>", self.level)]
+            return node
+        if how == 6:
+            self.owned.append((self.fresh("v"), "String", self.level))
+            return self.line(f"var {self.owned[-1][0]} = {self.make('Word')}.into_name({self.number()})")
+        if how == 7 and self.loops:
+            outer = [(v, k) for v, k, level in self.owned if 0 <= level < self.level]
+            if outer:
+                v, k = r.choice(outer)
+                return self.line(f"if {self.number()} % 4 == 2 {{\nsum +%= same(move {v}).sum()\n{r.choice(['break', f'{v} = {self.make(k)}', f'return {self.result()}'])}\n}}")
+        if not own:
+            own = self.fresh("v")
+            lead = f"var {own}: {kind} = {KINDS[kind]}({self.number()})\n"
+        else:
+            lead = ""
+        self.owned = [x for x in self.owned if x[0] != own]
+        away = f"{lead}if {self.number()} % 3 == 1 {{ sum +%= same(move {own}).sum() }}"
+        if how >= 9:
+            return self.line(away)
+        if how == 8:
+            self.owned.append((own, kind, self.level))
+            return self.line(f"{away}\n{own} = {self.make(kind)}")
+        if how < 2 and kind[:3] != "Vec" and kind != "String":
+            how = 2
+        if how == 0:
+            return self.line(f"{lead}sum +%= {own}.sum()\n{own}.free()")
+        self.owned.append((own, kind, -1))
+        if how == 1:
+            return self.line(f"{lead}defer {own}.free()")
+        if how == 2:
+            return self.line(f"{lead}defer sum = sum *% 31 +% same(move {own}).sum()")
+        if how == 3:
+            return self.line(f"{lead}defer {{ if sum % 2 == 0 {{ sum +%= same(move {own}).sum() }} }}")
+        return self.line(f"{lead}defer {{\nsum = sum *% 31 +% {own}.sum()\n{own} = {self.make(kind)}\n}}")
 
     def result(self):
         own = self.of(self.gives)
@@ -412,7 +502,7 @@ class Gen:
         r = self.r
         names = [self.fresh("made") for _ in range(2)]
         made = [self.function(n) for n in names]
-        main = f"\nfn main()\n    needs Alloc, Out, Io\n{{\nprovide Alloc = {r.choice(['Arena {}', 'Arena {}', 'Arena(4.kib)', 'Heap {}'])}\nprovide Log = Lines {{}}\n"
+        main = f"\nfn main()\n    needs Alloc, Out, Io\n{{\nprovide Alloc = {r.choice(ALLOCS or ['Arena {}', 'Arena {}', 'Arena(4.kib)', 'Heap {}'])}\nprovide Log = Lines {{}}\n"
         main += 'var room = Room { texts: [], by: Map.new(), last: word(1), seen: "", some: None }\nvar sum = 1usize\n'
         main += f"for i in 0..{r.randrange(3, 7)}usize {{\n"
         for n in names:
