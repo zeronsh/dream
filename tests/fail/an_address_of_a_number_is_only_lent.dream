@@ -1,0 +1,29 @@
+@trusted
+
+use std.intrinsics.addr_of
+
+struct Tagged<T> { at: ptr<T> }
+impl<T> Copy for Tagged<T> {}
+fn a(x: view i64) -> Tagged<i64> { Tagged { at: addr_of(x) } }
+fn b(x: i64) -> Tagged<i64> { Tagged { at: addr_of(x) } }
+fn c(x: i64) -> Tagged<i64> { Tagged { at: addr_of(x + 1) } }
+fn d() -> Tagged<i64> { Tagged { at: addr_of(5) } }
+fn e(x: (i64, i64)) -> Tagged<i64> { Tagged { at: addr_of(x.1) } }
+fn f(x: [i64]) -> Tagged<i64> { Tagged { at: addr_of(x[1]) } }
+fn g(x: view (i64, i64)) -> Tagged<(i64, i64)> { Tagged { at: addr_of(x) } }
+fn h<T>(x: view T) -> Tagged<T> { Tagged { at: addr_of(x) } }
+fn i<T>(x: T) -> Tagged<T> { Tagged { at: addr_of(x) } }
+fn main() {}
+fn j(x: i64) -> Tagged<i64> {
+    let y = x
+    Tagged { at: addr_of(y) }
+}
+fn k(x: view i64) -> Tagged<i64> {
+    let y = x
+    Tagged { at: addr_of(y) }
+}
+fn l(x: bool?) -> Tagged<bool?> { Tagged { at: addr_of(x) } }
+fn m(x: u8) -> Tagged<u8> {
+    let p = addr_of(x)
+    Tagged { at: p }
+}

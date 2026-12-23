@@ -1470,8 +1470,11 @@ impl<'a> Checker<'a> {
         let base = self.pending.len();
         match op {
             AddrOf => {
-                let pl = self.place_or_temp(list[0]);
+                let mut pl = self.place_or_temp(list[0]);
                 self.access(&pl, Access::Borrow, self.span(list[0]));
+                if pl.reach == Reach::Shared && pl.lent == Set::EMPTY && pl.root != NOWHERE && is_scalar(content_of(self.ty(list[0]))) {
+                    pl.reach = Reach::Owned;
+                }
                 let v = self.as_view(&pl, self.ty(list[0]), false);
                 return Val { owned: pl.val.owned, ..v };
             }
