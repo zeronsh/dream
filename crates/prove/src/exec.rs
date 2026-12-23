@@ -69,7 +69,7 @@ pub struct Exec<'a, 'p> {
     pub fr: Frame<'p>,
     pub tree: Tree,
     pub at: u32,
-    dead: bool,
+    pub dead: bool,
     pub obligations: Vec<Obligation>,
     pub loops: Vec<Loop>,
     pub scenes: Vec<Scene<'p>>,
@@ -482,6 +482,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         if self.o.memory.on {
             self.trust_pointers(v, t);
         }
+        self.trust_values(v, t);
+    }
+    fn trust_values(&mut self, v: T, t: Ty) {
         if self.guarded && self.o.carries(t) {
             let f = self.o.valid(v, t);
             self.assume(f);
@@ -519,7 +522,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             let goal = if self.o.ar.op(whole) == Op::App { self.o.ar.or(&[whole, p.goal]) } else { p.goal };
             self.owes(goal, Why::Valid { at, clause: p.clause, of: p.of, path: p.path, when }, |_| p.from);
         }
-        self.trust(v, t);
+        self.trust_values(v, t);
     }
     fn owe_local(&mut self, l: LocalId, at: Span, when: When) {
         let t = self.fr.local_ty(l);
@@ -756,6 +759,15 @@ impl<'a, 'p> Exec<'a, 'p> {
             _ => None,
         }
     }
+    pub fn bounds_of(&mut self, e: ExprId, n: T, i: T) {
+        self.check(e, fact::IN_BOUNDS, |o| {
+            let z = o.ar.int(0);
+            let ok = [o.ar.le(z, i), o.ar.lt(i, n)];
+            let ok = o.ar.and(&ok);
+            o.need(Need::InBounds, ok);
+            JUNK
+        });
+    }
     fn bounds(&mut self, e: ExprId, s: T, t: Ty, i: T) {
         self.check(e, fact::IN_BOUNDS, |o| {
             let n = o.length(s, t, true);
@@ -946,7 +958,11 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let Some([v, i]) = self.pair(e) else { return JUNK };
                 let t = self.fr.ty(a);
                 self.bounds(e, v, t, i);
-                self.o.element(v, i)
+                let r = self.o.element(v, i);
+                if self.o.memory.on {
+                    self.plainly(true, |x| x.trust_pointers(r, ty));
+                }
+                r
             }
             ExprKind::Slice { base, lo, hi, inclusive } => {
                 let Some(ops) = self.operands(e, false) else { return JUNK };
@@ -1032,6 +1048,12 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             ExprKind::Call { callee, args, fails } => self.call(e, callee, &b.args[args], fails, ty),
             ExprKind::Intrinsic { op, targs, args } => {
+                if self.o.memory.on
+                    && op == Intrinsic::AddrOf
+                    && let Some(p) = self.address_in_memory(b.expr_lists[args][0])
+                {
+                    return if self.dead { JUNK } else { p };
+                }
                 let Some(v) = self.values(e) else { return JUNK };
                 if self.o.memory.on
                     && let Some(r) = self.raw_operation(op, targs, &v, ty, &b.expr_lists[args], x.span, e)
@@ -1508,7 +1530,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             StmtKind::Assume(c) => {
                 self.fr.math = true;
                 let v = self.supposing(|x| x.o.eval(&mut x.fr, c));
-                self.assumptions.push(Assumption { span: s.span, owner: self.fr.def, what: Symbol::intern(&crate::words::Words { p: self.o.sh.p, b, names: &Default::default() }.whole(c)), raw: false });
+                self.assumptions.push(Assumption { span: s.span, owner: self.fr.def, what: Symbol::intern(&crate::words::Words { p: self.o.sh.p, b, names: &Default::default() }.whole(c)), raw: false, outside: None });
                 self.assume(v);
             }
             StmtKind::Expect(c) => {
@@ -1785,7 +1807,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         if self.guarded {
             for (a, v) in args.iter().zip(&vals) {
                 let name = if let ExprKind::Local(l) = b.exprs[a.value].kind { b.locals[l].name } else { sym::EMPTY };
+                self.o.memory.passes = a.mode == Mode::Mut;
                 self.plainly(a.mode == Mode::Read, |x| x.giving(a.mode == Mode::Move, |x| x.owe(*v, x.fr.ty(a.value), b.exprs[a.value].span, When::Passed, name)));
+                self.o.memory.passes = false;
             }
         }
         let sources = target.map_or(vec![], |(d, a)| self.o.sh.contracts(d, a));
@@ -2235,7 +2259,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         if self.o.memory.on {
             let at = self.targets[i].span;
             for c in &cells {
-                self.owe_local(c.local, at, When::Passed);
+                self.passing(|x| x.owe_local(c.local, at, When::Passed));
             }
             self.gives_in_a_loop(self.loops[self.targets[i].index].first, at);
         }
@@ -2336,8 +2360,11 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         let entry_counter = counter.as_ref().and_then(|c| c.2.map(|p| (p, c.0)));
         let mark = self.fr.log.len();
+        let known = self.o.memory.now;
         self.invariants(entry_counter, &spec.2, Why::Entry);
+        let then = self.o.memory.now;
         self.undo(mark);
+        self.gives_as_well(known, then);
         let outer = self.fr.log.len();
         let mut cells = vec![];
         for (l, c) in distinct(changed) {
@@ -2355,7 +2382,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let index = self.loops.len();
         if self.o.memory.on {
             for (cell, ..) in &cells {
-                self.owe_local(cell.local, self.fr.body.exprs[e].span, When::Passed);
+                self.passing(|x| x.owe_local(cell.local, x.fr.body.exprs[e].span, When::Passed));
             }
         }
         let before = self.at;

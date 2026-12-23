@@ -137,7 +137,6 @@ impl Engine {
                     continue;
                 }
                 if (contract || assertion)
-                    && !raw
                     && let Some(shown) = self.on_each_side(o, tree, loops, ob.node, part)
                 {
                     self.stats.quick += 1;

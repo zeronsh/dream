@@ -237,7 +237,7 @@ impl<'p> Ops<'p> {
             let p = self.field_proj(t, 0, i);
             vals.push(self.get(v, p));
         }
-        let mut fr = self.frame(&Source { def, body, targs: args, requires: false, skip: 0 }, &vals);
+        let mut fr = self.frame(&Source { def, body, targs: args, requires: false, skip: 0, own_words: false }, &vals);
         let needs = self.needs.take();
         let whole = Rc::new(fr.clone());
         for c in &body.requires {

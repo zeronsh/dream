@@ -164,6 +164,29 @@ fn signatures_are_shown_by_name_and_by_words() {
     assert!(stderr(&o).contains("there is no `Vec.pusj`; did you mean `push`?"), "{}", stderr(&o));
 }
 
+const COUNTS: &str = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn labs(n: i64) -> i64\n}\n\npub fn second(p: ptr<u64>) -> u64 {\n    p.add(1).load()\n}\n\npub fn size(n: i64) -> i64 needs Foreign { labs(n) }\n\nfn main() {}\n";
+
+#[test]
+fn what_nobody_proved_is_counted_apart_from_what_the_system_promises() {
+    let dir = with("trust", COUNTS);
+    let of = |args: &[&str]| {
+        let o = dream(&dir, args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", stderr(&o));
+        stdout(&o)
+    };
+    let row = |text: &str, name: &str| text.lines().find(|l| l.starts_with(name)).unwrap().split_whitespace().skip(1).map(|n| n.parse().unwrap()).collect::<Vec<usize>>();
+    let own = of(&["trust"]);
+    assert_eq!(row(&own, "main"), [3, 0, 2, 1], "{own}");
+    assert_eq!(of(&["trust", "main"]), "main.second\n  main.dream:10:5: within(p, 1)\n  main.dream:10:5: ready(ptr_add(p, 1), 1)\npromised from outside: labs@c\n");
+    let plain = with("trust_nothing", "fn main() {}\n");
+    assert!(stdout(&dream(&plain, &["trust"])).starts_with("nothing in this program is `@trusted`"));
+    std::fs::remove_file(plain.join("main.dream")).unwrap();
+    let std = stdout(&dream(&plain, &["trust"]));
+    let [stated, proven, open, outside] = row(&std, "std.alloc")[..] else { panic!("{std}") };
+    assert!(stated > 1000 && proven + open == stated && outside == 0, "{std}");
+    assert!(stdout(&dream(&plain, &["trust", "windows"])).contains("CreateFileW@kernel32"));
+}
+
 #[test]
 fn queries_answer_where_who_and_why() {
     let dir = with("query", SHAPES);

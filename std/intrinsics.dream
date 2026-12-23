@@ -1,4 +1,4 @@
-use std.memory.{agreed, aligned, alone, apart, inside, is_text, ready, within}
+use std.memory.{agreed, aligned, alone, apart, inside, is_text, lasting, ready, within}
 
 @intrinsic("size_of")
 pub fn size_of<T>() -> usize
@@ -494,7 +494,7 @@ pub fn on_arm() -> bool
 
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
-    ensures ready(result, 20) && inside(result, 20)
+    ensures lasting(result, 256)
 
 @intrinsic("watch_table")
 pub fn watch_table() -> ptr<usize>

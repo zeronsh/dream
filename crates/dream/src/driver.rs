@@ -6,7 +6,7 @@ use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, process, query, rebuild, reduce, state, web};
+use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, process, query, rebuild, reduce, state, trust, web};
 use dream_base::image::{self, Zone};
 use dream_base::system::FORKS;
 use dream_base::{Diag, Hash128, SourceMap, Span};
@@ -122,6 +122,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         Command::Reduce => reduce::run(o),
         Command::Api => api::run(o),
         Command::Query => query::run(o),
+        Command::Trust => trust::run(o),
         Command::Highlight => highlight::run(o),
         Command::Lsp => lsp::run(),
         _ => compile(o),
@@ -400,7 +401,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, assu
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
-    let raw = if of_std { dream_prove::conditions(program, |_| true).assumed } else { dream_prove::conditions_of_trusted(program).assumed };
+    let raw = if of_std { dream_prove::conditions_of_std(program).assumed } else { dream_prove::conditions_of_trusted(program).assumed };
     let all = [assumptions, &raw].concat();
     let mut diags = ledger.update(program, &all, o.accept_assume, |module| !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file());
     let new = ledger.render();

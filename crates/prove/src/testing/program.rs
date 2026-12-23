@@ -1,5 +1,5 @@
 use crate::audit::{checks, code_exprs};
-use crate::ledger::Ledger;
+use crate::ledger::{Ledger, OUTSIDE};
 use crate::shared::Shared;
 use crate::{Options, prove_all};
 use dream_base::{Diag, SourceMap};
@@ -205,20 +205,39 @@ fn std_is_proven_up_to_its_ledger() {
     let (mut p, sm, diags) = load("empty", "fn main() {}", true);
     assert!(diags.is_empty(), "{} errors in std", diags.len());
     let (mut diags, mut assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, None);
-    assumptions.extend(crate::conditions(&p, |_| true).assumed);
+    assumptions.extend(crate::conditions_of_std(&p).assumed);
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/dream.assume");
     let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()) };
     let before = ledger.render();
-    diags.extend(ledger.update(&p, &assumptions, std::env::var_os("ACCEPT_ASSUME").is_some(), |_| false));
+    let accept = std::env::var_os("ACCEPT_ASSUME").is_some();
+    diags.extend(ledger.update(&p, &assumptions, accept, |_| false));
     assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
-    if std::env::var_os("ACCEPT_ASSUME").is_some() {
+    if accept {
         std::fs::write(path, ledger.render()).unwrap();
     } else {
         assert_eq!(before, ledger.render(), "std has fewer assumptions than its ledger records");
     }
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/dream.budget");
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut most: std::collections::BTreeMap<&str, usize> = text.lines().filter_map(|l| l.split_once(' ')).map(|(m, n)| (m, n.parse().unwrap())).collect();
+    let mut open: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for (site, all) in ledger.sites.iter().filter(|(site, _)| !site.starts_with(OUTSIDE)) {
+        *open.entry(site.splitn(3, '.').take(2).collect::<Vec<_>>().join(".")).or_default() += all.len();
+    }
+    let over: Vec<String> = open.iter().filter(|(m, n)| most.get(m.as_str()).is_none_or(|most| *n > most)).map(|(m, n)| format!("{m}: {n} open conditions, {} allowed", most.get(m.as_str()).unwrap_or(&0))).collect();
+    if accept {
+        most.retain(|m, most| open.get(*m).is_some_and(|n| {
+            *most = (*most).min(*n);
+            true
+        }));
+        std::fs::write(path, most.iter().map(|(m, n)| format!("{m} {n}\n")).collect::<String>()).unwrap();
+    }
+    assert!(over.is_empty(), "nobody proved what these modules of std state about memory; `dream trust MODULE` lists it. The numbers in std/dream.budget only go down; a new module gets its line by hand:\n{}", over.join("\n"));
+    let less: Vec<&&str> = most.iter().filter(|(m, most)| open.get(**m).is_none_or(|n| n < most)).map(|(m, _)| m).collect();
+    assert!(less.is_empty(), "std/dream.budget allows more than is open, ACCEPT_ASSUME=1 lowers it: {less:?}");
 }
 
-const MISTAKES: [(&str, &str, &str); 27] = [
+const MISTAKES: [(&str, &str, &str); 32] = [
     ("std.vec", "self.ptr.add(n).store(move value)", "self.ptr.add(n + 1).store(move value)"),
     ("std.vec", "if n == self.cap { self.grow_for(1) }", ""),
     ("std.vec", "p.add(1).move_from(p, self.len -% index)", "p.add(1).move_from(p, self.len -% index +% 1)"),
@@ -246,6 +265,11 @@ const MISTAKES: [(&str, &str, &str); 27] = [
     ("std.map", "at = (at +% stride) & self.mask", "at = at +% stride"),
     ("std.map", "((at -% GROUP) & self.mask) +% GROUP).store(tag)", "(at & self.mask) +% GROUP +% 1).store(tag)"),
     ("std.map", "ptr_set(self.control(), EMPTY, self.mask + 1 + GROUP)", "ptr_set(self.control(), EMPTY, self.mask + 2 + GROUP)"),
+    ("std.alloc", "self.pos = p +% taken", "self.pos = p"),
+    ("std.alloc", "taken <= self.end -% p", "taken <= self.end"),
+    ("std.alloc", "max((size +% 7) & ~7, SMALLEST_HOLE)", "max((size +% 7) & ~3, SMALLEST_HOLE)"),
+    ("std.alloc", "addr_of(header.place().kind).store(kind)\n    addr_of(header.place().added)", "addr_of(header.place().added)"),
+    ("std.alloc", "addr_of(header.place().previous).store(Large { at: 0 })\n", ""),
 ];
 
 #[test]

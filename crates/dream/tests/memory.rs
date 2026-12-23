@@ -117,3 +117,15 @@ fn a_text_without_room_ends_the_program_before_it_reaches_another() {
         });
     }
 }
+
+#[test]
+fn a_sort_that_does_not_fit_beside_the_texts_has_room_of_its_own() {
+    for mode in ["--debug", "--release"] {
+        let program = built("sorted", mode);
+        par_for(6, 1, |i| {
+            let (room, size) = ([1 << 30, 4 << 30][i % 2], [2000, 200_000, 1_500_000][i / 2].to_string());
+            let ran = ran_in(room, &program, &[&size]);
+            assert!(ran.status.success() && ran.stdout == b"0\n", "{mode} {size} in {room}: {} {}{}", ran.status, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        });
+    }
+}

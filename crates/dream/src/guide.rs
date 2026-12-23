@@ -237,7 +237,7 @@ Modules that begin with `@trusted` may use raw pointers: `dream guide raw`.", [
 Only a module whose first line is `@trusted` may use `ptr<T>`. The rest of the program cannot tell, and it stays safe as long as the conditions of the module hold. Every operation states what it needs, in words of
 std.memory (`dream api ptr std.memory` lists all): `load` and `peek` need `ready(p, 1)`, `store` needs `inside(p, 1)`, `add(n)` needs `within(p, n)`, `free` needs `owned(p, n)`, `copy_from` needs `apart(a, b, n)`, a cast needs `aligned`.
 The compiler tries to prove each one from `requires`, from the `invariant` of types and loops and from what was done before; E0714 names the ones it cannot. `--accept-assume` records
-those in `dream.assume`, where a review sees them and a change is noticed; `--no-assume` or `--no-assume=MODULE` refuses a build that rests on them. Builds without `-O`, `dream test` and `--interp`
+those in `dream.assume`, where a review sees them and a change is noticed; `--no-assume` or `--no-assume=MODULE` refuses a build that rests on them; `dream trust` counts them. Builds without `-O`, `dream test` and `--interp`
 check bounds, lifetime, initialization and alignment while the program runs. A type with a pointer in it cannot be built, copied or opened by other modules, stays in the region its
 memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@shared` lets threads share it. Use `std.refs` first: it is as fast and needs none of this.", [
         ("@trusted", "alone on the first line"),

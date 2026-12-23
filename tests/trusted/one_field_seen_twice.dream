@@ -1,0 +1,24 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+
+struct Pair {
+    first: u32
+    second: u32
+}
+
+fn main()
+    needs Out
+{
+    var pair = Pair { first: 1, second: 2 }
+    let a = addr_of_mut(mut pair.first)
+    let b = addr_of_mut(mut pair.first)
+    let c = addr_of_mut(mut pair.second)
+    c.copy_from(a, 1)
+    a.copy_from(b, 1)
+    var list = [1u32, 2]
+    let d = addr_of_mut(mut list[0])
+    let e = addr_of_mut(mut list[0])
+    d.copy_from(e, 1)
+    Out.println("{pair.first} {list[0]}")
+}

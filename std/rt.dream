@@ -4,6 +4,7 @@ use std.intrinsics.{
     slice_from_raw, str_bytes, str_from_bytes, on_macos, on_windows, slice_ptr, thread_ptr, trap,
     watch_table
 }
+use std.memory.{aligned, mine, ready}
 use std.room.Space
 use std.sys
 use std.traits.max
@@ -168,18 +169,34 @@ fn settled(at: isize, bytes: usize) -> usize {
     at as usize
 }
 
+@lang("rt.map_memory")
 @internal
-pub fn map_memory(bytes: usize) -> usize { settled(sys.map_private(room_for(bytes)), bytes) }
+pub fn map_memory(bytes: usize) -> usize
+    ensures aligned<usize>(result)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
+    ensures ready(int_to_ptr<u8>(result), bytes)
+{
+    settled(sys.map_private(room_for(bytes)), bytes)
+}
 
 @internal
-pub fn map_plain(bytes: usize) -> usize {
+pub fn map_plain(bytes: usize) -> usize
+    ensures aligned<usize>(result)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
+    ensures ready(int_to_ptr<u8>(result), bytes)
+{
     let at = sys.map_private(bytes)
     if sys.failed(at) { out_of_memory(bytes) }
     at as usize
 }
 
 @internal
-pub fn remap_memory(at: usize, old: usize, new: usize) -> usize {
+pub fn remap_memory(at: usize, old: usize, new: usize) -> usize
+    requires mine(int_to_ptr<u8>(at), old)
+    ensures aligned<usize>(result)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), new)
+    ensures ready(int_to_ptr<u8>(result), new)
+{
     settled(sys.move_mapping(at, old, room_for(new)), new)
 }
 
@@ -192,8 +209,11 @@ pub fn forget_memory(from: usize, to: usize) -> usize {
     end
 }
 
+@lang("rt.unmap_memory")
 @internal
-pub fn unmap_memory(at: usize, bytes: usize) {
+pub fn unmap_memory(at: usize, bytes: usize)
+    requires mine(int_to_ptr<u8>(at), bytes)
+{
     if watch_table().address() != 0 { forget(at, bytes) }
     sys.unmap(at, bytes)
 }

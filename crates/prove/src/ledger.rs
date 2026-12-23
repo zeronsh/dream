@@ -4,6 +4,8 @@ use dream_thir::{DefKind, Program};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+pub const OUTSIDE: &str = "outside ";
+
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct Ledger {
     pub sites: BTreeMap<String, Vec<Symbol>>,
@@ -25,9 +27,17 @@ impl Ledger {
         })
     }
     pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, is_a_file: impl Fn(&str) -> bool) -> Vec<Diag> {
-        let mut found: BTreeMap<String, Vec<&Assumption>> = BTreeMap::new();
+        let mut found: BTreeMap<String, Vec<Assumption>> = BTreeMap::new();
         for a in assumptions.iter().filter(|a| p.path(a.owner).starts_with("std.") == self.of_std) {
-            found.entry(p.path(a.owner)).or_default().push(a);
+            match a.outside.filter(|_| self.of_std) {
+                None => found.entry(p.path(a.owner)).or_default().push(*a),
+                Some(what) => {
+                    let all = found.entry(format!("{OUTSIDE}{}", p.path(p.module_of(a.owner)))).or_default();
+                    if all.iter().all(|b| b.what != what) {
+                        all.push(Assumption { what, ..*a });
+                    }
+                }
+            }
         }
         if self.sites.keys().any(|site| !found.contains_key(site)) {
             let known: FxHashSet<String> = p.defs.iter_enumerated().map(|(d, _)| d).filter(|d| p.body(*d).is_none()).map(|d| p.path(d)).collect();
@@ -42,7 +52,7 @@ impl Ledger {
         let mut diags = vec![];
         for (site, all) in found {
             let mut left = self.sites.get(&site).cloned().unwrap_or_default();
-            let new: Vec<&&Assumption> = all.iter().filter(|a| left.iter().position(|x| *x == a.what).map(|i| left.remove(i)).is_none()).collect();
+            let new: Vec<&Assumption> = all.iter().filter(|a| left.iter().position(|x| *x == a.what).map(|i| left.remove(i)).is_none()).collect();
             if !new.is_empty() && !accept {
                 let instead = left.first().map_or(String::new(), |x| format!(", where `{x}` is recorded"));
                 diags.extend(new.iter().map(|a| {
@@ -66,6 +76,8 @@ const MEANINGS: &[(&str, &str)] = &[
     ("within(", "the places of the pointer up to there belong to one object that is alive"),
     ("inside(", "the places belong to one object that is alive and may be written now: nobody holds a view of them"),
     ("ready(", "the places belong to one object that is alive, and hold values of this type"),
+    ("lasting(", "the places are never given back while anything that knows them is in use, hold values of this type and may be written"),
+    ("mine(", "nobody else has the bytes: they may be written, divided, and given to somebody"),
     ("owned(", "the memory was allocated with this size and is not freed yet"),
     ("apart(", "the two parts of memory have no place in common"),
     ("alone(", "nobody else reads or writes the places while they are lent"),

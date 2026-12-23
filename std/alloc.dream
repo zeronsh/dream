@@ -1,9 +1,9 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_macos, on_windows, ptr_set,
-    slice_ptr, thread_ptr, watch_table
+    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_macos, on_windows,
+    ptr_set, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
-use std.memory.{carried, inside, owned}
+use std.memory.{aligned, carried, inside, lasting, mine, owned, ready, within}
 use std.rt.panic
 use std.sys
 use std.task.has_company
@@ -16,14 +16,19 @@ use std.watch.forget
 pub service Alloc {
     fn alloc(size: usize, align: usize) -> ptr<u8>
         ensures owned(result, size)
-        ensures inside(result, size) && result.address() % align == 0
+        ensures inside(result, size)
+        ensures align == 0 || result.address() % align == 0 && within(result, 0)
     fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
         requires owned(p, old)
+        requires inside(p, old)
+        requires new >= old && within(p, 0)
         ensures owned(result, new)
-        ensures inside(result, new) && result.address() % align == 0
+        ensures inside(result, new)
+        ensures align == 0 || result.address() % align == 0 && within(result, 0)
         ensures carried(result, p, old)
     fn free(p: ptr<u8>, size: usize, align: usize)
         requires owned(p, size)
+        requires inside(p, size)
     @internal
     fn alloc_zeroed(size: usize, align: usize) -> ptr<u8>
         ensures owned(result, size)
@@ -45,6 +50,7 @@ const SPOILED: u8 = 0xa5
 const MOST_PASSED: usize = 4
 const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
+const CACHE_BYTES: usize = 4096
 const USED_MARK: usize = 7
 const LINE: usize = 64
 const LONG: usize = 1024
@@ -53,85 +59,186 @@ const LARGEST_SPARE: usize = 67108864
 const LARGEST_AT_REST: usize = 1073741824
 const REST_SLOT: usize = 64
 
-fn add_dedicated(first: ptr<usize>, needed: usize, align: usize, extra: usize) -> ptr<u8> {
-    let bytes = dedicated_size_for(needed) + extra
-    let (chunk, _) = take_chunk(bytes, needed, false)
-    let header = int_to_ptr<usize>(chunk)
-    header.store(first.load())
-    header.add(1).store(bytes)
-    header.add(2).store(1)
-    first.store(chunk)
-    int_to_ptr<u8>((chunk + CHUNK_HEADER + align - 1) & ~(align - 1))
+struct Chunk {
+    at: usize = 0
+    invariant at == 0 || lasting(int_to_ptr<Header>(at), 1)
+    invariant aligned<Header>(at)
 }
 
-@cold
-@noinline
-fn before_dedicated(first: usize, p: ptr<u8>) -> Option<ptr<usize>> {
-    var previous = int_to_ptr<usize>(first)
-    for _ in 0..16 {
-        let chunk = previous.load()
-        if chunk == 0 { break }
-        let header = int_to_ptr<usize>(chunk)
-        if p.address() == chunk + CHUNK_HEADER && header.add(2).load() == 1 {
-            return Some(previous)
-        }
-        previous = header
+impl Copy for Chunk {}
+
+impl Chunk {
+    @inline
+    fn link(self) -> ptr<Chunk>
+        requires self.at != 0 && aligned<Header>(self.at)
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Chunk>(addr_of(int_to_ptr<Header>(self.at).place().next).address())
     }
-    None
-}
-
-@cold
-@noinline
-fn grow_dedicated(previous: ptr<usize>, new: usize) -> ptr<u8> {
-    let chunk = previous.load()
-    let had = int_to_ptr<usize>(chunk).add(1).load()
-    if new <= had - CHUNK_HEADER { return int_to_ptr<u8>(chunk + CHUNK_HEADER) }
-    let bytes = dedicated_size_for(new + CHUNK_HEADER) + (had & SMALL_PAGE)
-    let moved = remap_memory(chunk, had, bytes)
-    int_to_ptr<usize>(moved).add(1).store(bytes)
-    previous.store(moved)
-    int_to_ptr<u8>(moved + CHUNK_HEADER)
-}
-
-fn drop_dedicated(previous: ptr<usize>) {
-    let header = int_to_ptr<usize>(previous.load())
-    previous.store(header.load())
-    give_large(header.address(), header.add(1).load())
-}
-
-fn before_spare(first: usize) -> Option<ptr<usize>> {
-    var previous = int_to_ptr<usize>(first)
-    for _ in 0..16 {
-        let chunk = previous.load()
-        if chunk == 0 { break }
-        let header = int_to_ptr<usize>(chunk)
-        if header.add(2).load() == SPARE { return Some(previous) }
-        previous = header
+    @inline
+    fn kept(self) -> ptr<Kept>
+        requires self.at != 0 && aligned<Header>(self.at)
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Header>(self.at).add(1).cast<Kept>()
     }
-    None
-}
-
-fn take_dedicated(first: ptr<usize>, needed: usize, align: usize) -> ptr<u8> {
-    if align <= CHUNK_HEADER && before_spare(first.address()) is Some(previous) {
-        int_to_ptr<usize>(previous.load()).add(2).store(1)
-        return grow_dedicated(previous, needed)
+    @inline
+    fn next(self) -> Chunk
+        requires self.at != 0 && aligned<Header>(self.at)
+    {
+        addr_of(int_to_ptr<Header>(self.at).place().next).load()
     }
-    add_dedicated(first, needed, align, 0)
-}
-
-fn give_dedicated(first: ptr<usize>, previous: ptr<usize>) {
-    let header = int_to_ptr<usize>(previous.load())
-    if header.add(1).load() > LARGEST_SPARE || before_spare(first.address()) is Some(_) {
-        drop_dedicated(previous)
-    } else {
-        header.add(2).store(SPARE)
-        header.add(USED_MARK).store(1)
+    @inline
+    fn bytes(self) -> usize
+        requires self.at != 0 && aligned<Header>(self.at)
+    {
+        addr_of(int_to_ptr<Header>(self.at).place().bytes).load()
+    }
+    @inline
+    fn kind(self) -> usize
+        requires self.at != 0 && aligned<Header>(self.at)
+    {
+        addr_of(int_to_ptr<Header>(self.at).place().kind).load()
     }
 }
 
 struct Hole {
     from: usize
     to: usize
+    invariant from == 0 || lasting(int_to_ptr<Hole>(from), 1)
+    invariant aligned<Hole>(from)
+}
+
+impl Copy for Hole {}
+
+struct Header {
+    next: Chunk
+    bytes: usize
+    kind: usize
+    added: usize
+}
+
+struct Kept {
+    hole: Hole
+    step: usize
+    used: usize
+}
+
+struct Linked {
+    link: usize
+    chunk: Chunk
+    invariant lasting(int_to_ptr<Chunk>(link), 1)
+    invariant aligned<Chunk>(link)
+    invariant chunk.at != 0 && aligned<Header>(chunk.at)
+}
+
+impl Copy for Linked {}
+
+fn write_header(at: usize, next: Chunk, bytes: usize, kind: usize, added: usize) -> Chunk
+    requires aligned<Header>(at)
+    requires at != 0 && mine(int_to_ptr<Header>(at), 1)
+    ensures result.at == at
+{
+    let header = int_to_ptr<Header>(at)
+    addr_of(header.place().next).store(next)
+    addr_of(header.place().bytes).store(bytes)
+    addr_of(header.place().kind).store(kind)
+    addr_of(header.place().added).store(added)
+    Chunk { at }
+}
+
+fn add_dedicated(
+    first: ptr<Chunk>,
+    needed: usize,
+    align: usize,
+    extra: usize,
+    added: usize
+) -> ptr<u8>
+    requires lasting(first, 1)
+    requires needed >= CHUNK_HEADER + align &&
+        needed <= 1 << 48 &&
+        extra <= SMALL_PAGE &&
+        within(first, 1)
+{
+    let bytes = dedicated_size_for(needed) + extra
+    let (at, _) = take_chunk(bytes, needed, false)
+    let chunk = write_header(at, first.load(), bytes, 1, added)
+    first.store(chunk)
+    int_to_ptr<u8>((chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1))
+}
+
+@cold
+@noinline
+fn find_dedicated(first: ptr<Chunk>, p: ptr<u8>) -> Option<Linked>
+    requires lasting(first, 1)
+{
+    var previous = first
+    for _ in 0..16
+        invariant lasting(previous, 1)
+    {
+        let chunk = previous.load()
+        if chunk.at == 0 { break }
+        if p.address() == chunk.at + CHUNK_HEADER && chunk.kind() == 1 {
+            return Some(Linked { link: previous.address(), chunk })
+        }
+        previous = chunk.link()
+    }
+    None
+}
+
+@cold
+@noinline
+fn grow_dedicated(found: Linked, new: usize) -> ptr<u8> {
+    let chunk = found.chunk
+    let had = chunk.bytes()
+    if new <= had - CHUNK_HEADER { return int_to_ptr<u8>(chunk.at + CHUNK_HEADER) }
+    let bytes = dedicated_size_for(new + CHUNK_HEADER) + (had & SMALL_PAGE)
+    let moved = remap_memory(chunk.at, had, bytes)
+    addr_of(int_to_ptr<Header>(moved).place().bytes).store(bytes)
+    int_to_ptr<Chunk>(found.link).store(Chunk { at: moved })
+    int_to_ptr<u8>(moved + CHUNK_HEADER)
+}
+
+fn drop_dedicated(found: Linked) {
+    int_to_ptr<Chunk>(found.link).store(found.chunk.next())
+    give_large(found.chunk.at, found.chunk.bytes())
+}
+
+fn take_dedicated(first: ptr<Chunk>, needed: usize, align: usize) -> ptr<u8>
+    requires lasting(first, 1)
+    requires needed >= CHUNK_HEADER + align && needed <= 1 << 48 && within(first, 1)
+{
+    if align <= CHUNK_HEADER && find_spare(first) is Some(found) {
+        addr_of(int_to_ptr<Header>(found.chunk.at).place().kind).store(1)
+        return grow_dedicated(found, needed)
+    }
+    add_dedicated(first, needed, align, 0, 0)
+}
+
+fn give_dedicated(first: ptr<Chunk>, found: Linked)
+    requires lasting(first, 1)
+{
+    if found.chunk.bytes() > LARGEST_SPARE || find_spare(first) is Some(_) {
+        drop_dedicated(found)
+    } else {
+        addr_of(int_to_ptr<Header>(found.chunk.at).place().kind).store(SPARE)
+        addr_of(found.chunk.kept().place().used).store(1)
+    }
+}
+
+fn find_spare(first: ptr<Chunk>) -> Option<Linked>
+    requires lasting(first, 1)
+{
+    var previous = first
+    for _ in 0..16
+        invariant lasting(previous, 1)
+    {
+        let chunk = previous.load()
+        if chunk.at == 0 { break }
+        if chunk.kind() == SPARE { return Some(Linked { link: previous.address(), chunk }) }
+        previous = chunk.link()
+    }
+    None
 }
 
 @lang("Arena")
@@ -139,10 +246,11 @@ struct Hole {
 pub struct Arena {
     pos: usize = 64
     end: usize = 64
-    chunk: usize = 0
+    chunk: Chunk = Chunk {}
     step: usize = 65536
     hole: Hole = Hole { from: 0, to: 0 }
     added: usize = 0
+    invariant pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr<u8>(pos), end - pos)
 }
 
 impl Arena {
@@ -155,7 +263,9 @@ impl Arena {
     fn extra(self) -> usize { (self.step & 1) * SMALL_PAGE }
     @cold
     @noinline
-    fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
+    fn refill(mut self, size: usize, align: usize) -> ptr<u8>
+        ensures mine(result, room_for(size)) && result.address() % 8 == 0
+    {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
         let taken = room_for(size)
         let edge = if size >= LONG { LINE } else { max(align, 16) }
@@ -167,27 +277,19 @@ impl Arena {
             return int_to_ptr<u8>(line)
         }
         let needed = size + align + CHUNK_HEADER
-        if needed >= DEDICATED && self.chunk != 0 {
-            let first = int_to_ptr<usize>(self.chunk)
-            let p = add_dedicated(first, needed, align, self.extra())
-            self.count(first.load())
-            return p
+        if needed >= DEDICATED && self.chunk.at != 0 {
+            self.added += 1
+            return add_dedicated(self.chunk.link(), needed, align, self.extra(), self.added)
         }
         let step = self.step & ~1
         let wanted = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
-        let (chunk, bytes) = take_chunk(wanted, wanted, true)
-        let header = int_to_ptr<usize>(chunk)
-        header.store(self.chunk)
-        header.add(1).store(bytes)
-        header.add(2).store(0)
+        let (at, bytes) = take_chunk(wanted, wanted, true)
+        self.added += 1
+        let chunk = write_header(at, self.chunk, bytes, 0, self.added)
         self.enter(chunk, bytes)
-        let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
+        let p = (chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1)
         self.pos = p + taken
         int_to_ptr<u8>(p)
-    }
-    fn count(mut self, chunk: usize) {
-        self.added += 1
-        int_to_ptr<usize>(chunk).add(3).store(self.added)
     }
     @lang("Arena.mark")
     @internal
@@ -240,67 +342,76 @@ impl Arena {
     fn drop_added(mut self, at: usize, added: usize, spoils: bool) {
         var link = addr_of_mut(mut self.chunk)
         var passed = 0
-        var oldest = 0usize
-        while link.load() != 0 && passed < 2 {
+        var oldest = Chunk {}
+        while link.load().at != 0 && passed < 2
+            invariant ready(link, 1) && inside(link, 1)
+        {
             let chunk = link.load()
-            let header = int_to_ptr<usize>(chunk)
-            if header.add(3).load() <= added {
-                link = header
+            let header = int_to_ptr<Header>(chunk.at)
+            if addr_of(header.place().added).load() <= added {
+                link = chunk.link()
                 passed += 1
                 continue
             }
-            link.store(header.load())
-            wipe_bytes(chunk + CHUNK_HEADER, chunk + header.add(1).load(), spoils)
-            if header.add(2).load() == 0 {
-                if oldest != 0 { give_large(oldest, int_to_ptr<usize>(oldest).add(1).load()) }
+            link.store(chunk.next())
+            wipe_bytes(chunk.at + CHUNK_HEADER, chunk.at + chunk.bytes(), spoils)
+            if chunk.kind() == 0 {
+                if oldest.at != 0 { give_large(oldest.at, oldest.bytes()) }
                 oldest = chunk
             } else {
-                give_large(chunk, header.add(1).load())
+                give_large(chunk.at, chunk.bytes())
             }
         }
         self.added = added
-        self.end = if self.chunk == 0 {
-            64
-        } else {
-            self.chunk + int_to_ptr<usize>(self.chunk).add(1).load()
-        }
-        let header = int_to_ptr<usize>(oldest)
-        if oldest != 0 {
-            self.hole = Hole { from: header.add(4).load(), to: header.add(5).load() }
-            self.step = header.add(6).load()
+        self.end = if self.chunk.at == 0 { 64 } else { self.chunk.at + self.chunk.bytes() }
+        if oldest.at != 0 {
+            let kept = oldest.kept()
+            self.hole = addr_of(kept.place().hole).load()
+            self.step = addr_of(kept.place().step).load()
         }
         if self.hole.to > at { self.drop_holes(at) }
         wipe_bytes(at, self.end, spoils)
         self.pos = at
-        if oldest == 0 { return }
-        let bytes = header.add(1).load()
-        if bytes > DEDICATED { return give_large(oldest, bytes) }
-        header.store(self.chunk)
+        if oldest.at == 0 { return }
+        let bytes = oldest.bytes()
+        if bytes > DEDICATED { return give_large(oldest.at, bytes) }
+        self.added += 1
+        addr_of(int_to_ptr<Header>(oldest.at).place().next).store(self.chunk)
+        addr_of(int_to_ptr<Header>(oldest.at).place().added).store(self.added)
         self.enter(oldest, bytes)
     }
-    fn enter(mut self, chunk: usize, bytes: usize) {
-        let header = int_to_ptr<usize>(chunk)
-        header.add(4).store(self.hole.from)
-        header.add(5).store(self.hole.to)
-        header.add(6).store(self.step)
-        self.count(chunk)
+    fn enter(mut self, chunk: Chunk, bytes: usize)
+        requires chunk.at != 0 && aligned<Header>(chunk.at)
+    {
+        let kept = chunk.kept()
+        addr_of(kept.place().hole).store(self.hole)
+        addr_of(kept.place().step).store(self.step)
         self.chunk = chunk
-        self.end = chunk + bytes
-        self.pos = chunk + CHUNK_HEADER
+        self.end = chunk.at + bytes
+        self.pos = chunk.at + CHUNK_HEADER
         self.hole = Hole { from: 0, to: 0 }
         let step = self.step & ~1
         if step < LARGEST_STEP { self.step += step }
     }
-    fn before_dedicated(self, p: ptr<u8>) -> Option<ptr<usize>> {
-        if self.chunk == 0 { None } else { before_dedicated(self.chunk, p) }
+    fn find_dedicated(self, p: ptr<u8>) -> Option<Linked> {
+        if self.chunk.at == 0 {
+            None
+        } else {
+            find_dedicated(self.chunk.link(), p)
+        }
     }
     @cold
-    fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
-        if old >= DEDICATED && align <= CHUNK_HEADER && self.before_dedicated(p) is Some(previous) {
+    fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
+        requires new >= old && within(p, 0)
+        requires mine(p, room_for(old)) && p.address() % 8 == 0
+        ensures mine(result, room_for(new)) && result.address() % 8 == 0
+        ensures align == 0 || result.address() % align == 0 && within(result, 0)
+        ensures carried(result, p, old)
+    {
+        if old >= DEDICATED && align <= CHUNK_HEADER && self.find_dedicated(p) is Some(found) {
             let bytes = dedicated_size_for(new + CHUNK_HEADER)
-            let had = int_to_ptr<usize>(previous.load()).add(1).load()
-            if bytes <= had || bytes > LARGEST_KEPT || !has_chunk(bytes) {
-                return grow_dedicated(previous, new)
+            if bytes <= found.chunk.bytes() || bytes > LARGEST_KEPT || !has_chunk(bytes) {
+                return grow_dedicated(found, new)
             }
         }
         let q = self.alloc(new, align)
@@ -309,25 +420,31 @@ impl Arena {
         q
     }
     @noinline
-    fn free_inside(mut self, p: ptr<u8>, size: usize) {
+    fn free_inside(mut self, p: ptr<u8>, size: usize)
+        requires size >= SMALLEST_HOLE && mine(p, size)
+    {
         let at = p.address()
         if at +% size == self.pos {
             self.pos = self.hole.from
             self.hole = int_to_ptr<Hole>(self.hole.from).load()
             return
         }
-        if at > self.chunk && at < self.pos {
+        if at > self.chunk.at && at < self.pos {
             self.bury(at, at +% size)
         } else if size >= DEDICATED {
             self.free_dedicated(p)
         }
     }
     @noinline
-    fn bury(mut self, from: usize, to: usize) {
+    fn bury(mut self, from: usize, to: usize)
+        requires to >= from && to - from >= SMALLEST_HOLE && mine(int_to_ptr<u8>(from), to - from)
+    {
         var link = addr_of_mut(mut self.hole)
         var above = link
         var below = link.load()
-        for _ in 0..MOST_PASSED {
+        for _ in 0..MOST_PASSED
+            invariant ready(link, 1) && inside(link, 1) && ready(above, 1) && inside(above, 1)
+        {
             if from > below.from { break }
             above = link
             link = int_to_ptr<Hole>(below.from)
@@ -353,22 +470,20 @@ impl Arena {
     @cold
     @noinline
     fn free_dedicated(mut self, p: ptr<u8>) {
-        if self.before_dedicated(p) is Some(previous) { drop_dedicated(previous) }
+        if self.find_dedicated(p) is Some(found) { drop_dedicated(found) }
     }
     pub fn reset(mut self) {
         var chunk = self.chunk
-        while chunk != 0 {
-            let header = int_to_ptr<usize>(chunk)
-            let next = header.load()
-            let bytes = header.add(1).load()
-            if header.add(2).load() == 1 {
-                give_large(chunk, bytes)
+        while chunk.at != 0 {
+            let (next, bytes) = (chunk.next(), chunk.bytes())
+            if chunk.kind() == 1 {
+                give_large(chunk.at, bytes)
             } else {
-                give_chunk(chunk, bytes)
+                give_chunk(chunk.at, bytes)
             }
             chunk = next
         }
-        self.chunk = 0
+        self.chunk = Chunk {}
         self.added = 0
         self.pos = 64
         self.end = 64
@@ -379,7 +494,9 @@ impl Arena {
 @root
 impl Alloc for Arena {
     @inline
-    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8>
+        ensures mine(result, room_for(size)) && result.address() % 8 == 0
+    {
         let p = self.pos
         let taken = room_for(size)
         if (align <= 8 || p % align == 0) && size < LONG && taken <= self.end -% p {
@@ -389,7 +506,10 @@ impl Alloc for Arena {
         self.refill(size, align)
     }
     @inline
-    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
+        requires mine(p, room_for(old)) && p.address() % 8 == 0
+        ensures mine(result, room_for(new)) && result.address() % 8 == 0
+    {
         let at = p.address()
         if at +% room_for(old) == self.pos && new <= self.end -% at {
             self.pos = at +% room_for(new)
@@ -398,7 +518,9 @@ impl Alloc for Arena {
         self.grow_slow(p, old, new, align)
     }
     @inline
-    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize)
+        requires mine(p, room_for(size)) && p.address() % 8 == 0
+    {
         let at = p.address()
         let taken = room_for(size)
         if at +% taken == self.pos && at != self.hole.to {
@@ -411,10 +533,10 @@ impl Alloc for Arena {
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
         let before = self.chunk
         let p = self.alloc(size, align)
-        let untouched = if self.chunk != before {
-            begins_new(self.chunk, p)
+        let untouched = if self.chunk.at != before.at {
+            begins_new(self.chunk.at, p)
         } else {
-            size >= DEDICATED && begins_new(int_to_ptr<usize>(self.chunk).load(), p)
+            size >= DEDICATED && begins_new(self.chunk.next().at, p)
         }
         if !untouched { ptr_set(p, 0, size) }
         p
@@ -429,18 +551,28 @@ impl Release for Arena {
 }
 
 @inline
-fn room_for(size: usize) -> usize { max((size +% 7) & ~7, SMALLEST_HOLE) }
+fn room_for(size: usize) -> usize
+    ensures result >= SMALLEST_HOLE
+    ensures result % 8 == 0
+    ensures size <= i64.MAX as usize implies result >= size
+{
+    max((size +% 7) & ~7, SMALLEST_HOLE)
+}
 
 @inline
 fn edge_for(size: usize, align: usize) -> usize {
     (align -% 1) | if size >= LONG { LINE - 1 } else { 0 }
 }
 
-fn chunk_size_for(size: usize) -> usize {
+fn chunk_size_for(size: usize) -> usize
+    ensures aligned<usize>(result) && result >= size && result >= FIRST_CHUNK
+{
     if size <= FIRST_CHUNK { FIRST_CHUNK } else { size.next_power_of_two() }
 }
 
-fn dedicated_size_for(size: usize) -> usize {
+fn dedicated_size_for(size: usize) -> usize
+    ensures aligned<usize>(result) && result >= size
+{
     if size <= LARGEST_KEPT { return size.next_power_of_two() }
     let unit = if size % LARGE_PAGE > MOSTLY_USED { LARGE_PAGE } else { FIRST_CHUNK }
     (size +% (unit - 1)) & ~(unit - 1)
@@ -450,9 +582,52 @@ fn cache_slot(bytes: usize) -> usize {
     (bytes / FIRST_CHUNK).trailing_zeros() as usize
 }
 
+struct Spare {
+    at: usize
+    invariant at == 0 || lasting(int_to_ptr<Spare>(at), 1)
+    invariant aligned<Spare>(at)
+}
+
+impl Copy for Spare {}
+
+struct Cache {
+    at: usize
+    invariant at == 0 || lasting(int_to_ptr<Spare>(at), CACHE_BYTES / 8)
+    invariant aligned<Spare>(at)
+}
+
+struct Rest {
+    at: usize
+    bytes: usize
+    invariant at == 0 || mine(int_to_ptr<u8>(at), bytes)
+    invariant aligned<usize>(at)
+}
+
+impl Cache {
+    fn rest(self) -> ptr<Rest>
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        int_to_ptr<Spare>(self.at).add(REST_SLOT).cast<Rest>()
+    }
+}
+
+@inline
+fn cache_here() -> Cache { Cache { at: thread_ptr().add(CACHE_WORD).load() } }
+
+fn cache_or_new() -> Cache
+    ensures result.at != 0 && within(int_to_ptr<u8>(result.at), 0)
+{
+    if cache_here().at == 0 { thread_ptr().add(CACHE_WORD).store(map_memory(CACHE_BYTES)) }
+    cache_here()
+}
+
 @cold
 @noinline
-fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize) {
+fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
+    ensures aligned<usize>(result.0) && result.1 >= bytes
+    ensures result.0 != 0 && mine(int_to_ptr<u8>(result.0), result.1)
+{
     if bytes.is_power_of_two() {
         let class = cache_slot(bytes)
         for longer in class..CACHED_CLASSES {
@@ -473,12 +648,16 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize) {
 }
 
 @noinline
-fn cached_chunk(class: usize) -> usize {
-    let table = thread_ptr().add(CACHE_WORD).load()
+fn cached_chunk(class: usize) -> usize
+    requires class < CACHED_CLASSES
+    ensures aligned<usize>(result)
+    ensures result == 0 || mine(int_to_ptr<u8>(result), FIRST_CHUNK << class)
+{
+    let table = cache_here().at
     if table == 0 { return 0 }
-    let head = int_to_ptr<usize>(table).add(class)
-    let chunk = head.load()
-    if chunk != 0 { head.store(int_to_ptr<usize>(chunk).load()) }
+    let head = int_to_ptr<Spare>(table).add(class)
+    let chunk = head.load().at
+    if chunk != 0 { head.store(int_to_ptr<Spare>(chunk).load()) }
     chunk
 }
 
@@ -486,21 +665,27 @@ fn can_rest(bytes: usize) -> bool {
     bytes > LARGEST_KEPT && bytes <= LARGEST_AT_REST && bytes % FIRST_CHUNK == 0 && !on_windows()
 }
 
-fn wake_rest(bytes: usize) -> usize {
-    let table = thread_ptr().add(CACHE_WORD).load()
-    if table == 0 { return 0 }
-    let rest = int_to_ptr<usize>(table).add(REST_SLOT)
-    let chunk = rest.load()
-    if chunk == 0 { return 0 }
-    let had = rest.add(1).load()
-    rest.store(0)
-    if had != bytes && on_macos() {
-        unmap_memory(chunk, had)
+fn wake_rest(bytes: usize) -> usize
+    ensures aligned<usize>(result)
+    ensures result == 0 || mine(int_to_ptr<u8>(result), bytes)
+{
+    let cache = cache_here()
+    if cache.at == 0 { return 0 }
+    let place = cache.rest()
+    let rest = place.load()
+    if rest.at == 0 { return 0 }
+    place.store(Rest { at: 0, bytes: 0 })
+    if rest.bytes != bytes && on_macos() {
+        unmap_memory(rest.at, rest.bytes)
         return 0
     }
-    let place = if had == bytes { chunk } else { remap_memory(chunk, had, bytes) }
-    int_to_ptr<usize>(place).add(USED_MARK).store(1)
-    place
+    let chunk = if rest.bytes == bytes {
+        rest.at
+    } else {
+        remap_memory(rest.at, rest.bytes, bytes)
+    }
+    int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
+    chunk
 }
 
 fn end_rest() {
@@ -514,32 +699,34 @@ fn end_rest() {
 
 @cold
 @noinline
-fn lay_to_rest(chunk: usize, bytes: usize) {
+fn lay_to_rest(chunk: usize, bytes: usize)
+    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned<usize>(chunk)
+{
     if !can_rest(bytes) { return unmap_memory(chunk, bytes) }
     if watch_table().address() != 0 { forget(chunk, bytes) }
-    let rest = cache_table().add(REST_SLOT)
-    if rest.load() != 0 { unmap_memory(rest.load(), rest.add(1).load()) }
+    let place = cache_or_new().rest()
+    let rest = place.load()
+    if rest.at != 0 { unmap_memory(rest.at, rest.bytes) }
     sys.lend_pages(chunk, bytes)
-    rest.store(chunk)
-    rest.add(1).store(bytes)
-}
-
-fn cache_table() -> ptr<usize> {
-    let word = thread_ptr().add(CACHE_WORD)
-    if word.load() == 0 { word.store(map_memory(4096)) }
-    int_to_ptr<usize>(word.load())
+    place.store(Rest { at: chunk, bytes })
 }
 
 fn has_chunk(bytes: usize) -> bool {
-    let table = thread_ptr().add(CACHE_WORD).load()
-    table != 0 && int_to_ptr<usize>(table).add(cache_slot(bytes)).load() != 0
+    let table = cache_here().at
+    table != 0 && int_to_ptr<Spare>(table).add(cache_slot(bytes)).load().at != 0
 }
 
-fn give_large(chunk: usize, bytes: usize) {
+fn give_large(chunk: usize, bytes: usize)
+    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
+    requires aligned<usize>(chunk)
+{
     if bytes <= LARGEST_KEPT { give_chunk(chunk, bytes) } else { lay_to_rest(chunk, bytes) }
 }
 
-fn keep_chunk(chunk: usize, bytes: usize) {
+fn keep_chunk(chunk: usize, bytes: usize)
+    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
+    requires aligned<usize>(chunk)
+{
     if bytes > LARGEST_KEPT && has_chunk(bytes) {
         unmap_memory(chunk, bytes)
     } else {
@@ -547,43 +734,50 @@ fn keep_chunk(chunk: usize, bytes: usize) {
     }
 }
 
-fn begins_new(chunk: usize, p: ptr<u8>) -> bool {
+fn begins_new(chunk: usize, p: ptr<u8>) -> bool
+    requires chunk != 0 && lasting(int_to_ptr<Header>(chunk), 2) && aligned<usize>(chunk)
+{
     p.address() == chunk + CHUNK_HEADER && int_to_ptr<usize>(chunk).add(USED_MARK).load() == 0
 }
 
-fn wipe_bytes(from: usize, to: usize, spoils: bool) {
+fn wipe_bytes(from: usize, to: usize, spoils: bool)
+    requires to <= from || inside(int_to_ptr<u8>(from), to - from)
+{
     if to <= from { return }
     if spoils { ptr_set(int_to_ptr<u8>(from), SPOILED, to - from) }
     if watch_table().address() != 0 { forget(from, to - from) }
 }
 
-fn give_chunk(chunk: usize, bytes: usize) {
+fn give_chunk(chunk: usize, bytes: usize)
+    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
+    requires aligned<usize>(chunk)
+{
     if watch_table().address() != 0 { forget(chunk, bytes) }
     let class = cache_slot(bytes)
     if class >= CACHED_CLASSES || !bytes.is_power_of_two() { return lay_to_rest(chunk, bytes) }
-    let head = cache_table().add(class)
-    int_to_ptr<usize>(chunk).store(head.load())
+    let head = int_to_ptr<Spare>(cache_or_new().at).add(class)
+    int_to_ptr<Spare>(chunk).store(head.load())
     int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
-    head.store(chunk)
+    head.store(Spare { at: chunk })
 }
 
 @internal
 pub fn empty_cache() {
-    let word = thread_ptr().add(CACHE_WORD)
-    let table = word.load()
+    let cache = cache_here()
+    let table = cache.at
     if table == 0 { return }
     for class in 0..CACHED_CLASSES {
-        var chunk = int_to_ptr<usize>(table).add(class).load()
-        while chunk != 0 {
-            let next = int_to_ptr<usize>(chunk).load()
-            unmap_memory(chunk, FIRST_CHUNK << class)
+        var chunk = int_to_ptr<Spare>(table).add(class).load()
+        while chunk.at != 0 {
+            let next = int_to_ptr<Spare>(chunk.at).load()
+            unmap_memory(chunk.at, FIRST_CHUNK << class)
             chunk = next
         }
     }
-    let rest = int_to_ptr<usize>(table).add(REST_SLOT)
-    if rest.load() != 0 { unmap_memory(rest.load(), rest.add(1).load()) }
-    unmap_memory(table, 4096)
-    word.store(0)
+    let rest = cache.rest().load()
+    if rest.at != 0 { unmap_memory(rest.at, rest.bytes) }
+    unmap_memory(table, CACHE_BYTES)
+    thread_ptr().add(CACHE_WORD).store(0)
 }
 
 @internal
@@ -604,66 +798,96 @@ const SHARED_LARGEST_STEP: usize = 4194304
 @lang("SharedArena")
 @sealed
 pub struct SharedArena {
-    table: ptr<usize>
+    table: ptr<Table>
+    invariant lasting(table, 1)
+}
+
+struct Slot {
+    owner: usize
+    pos: usize
+    end: usize
+    step: usize
+    dedicated: Chunk
+    unused: [usize; 3]
+}
+
+struct Table {
+    first: Chunk
+    has_dedicated: usize
+    unused: [usize; 6]
+    slots: [Slot; 511]
 }
 
 impl SharedArena {
     pub fn new() -> SharedArena {
-        SharedArena { table: int_to_ptr<usize>(map_memory(SHARED_BYTES)) }
+        SharedArena { table: int_to_ptr<Table>(map_memory(SHARED_BYTES)) }
     }
-    fn slot(self) -> ptr<usize> {
+    fn slot(self) -> ptr<Slot>
+        ensures lasting(result, 1)
+    {
         let me = thread_ptr().address()
         var i = ((me >> 12) *% 0x9e37_79b9_7f4a_7c15) >> 55
         for _ in 0..SHARED_SLOTS {
             if i >= SHARED_SLOTS { i = 0 }
-            let slot = self.table.add(8 + i * 8)
-            let owner = atomic_load(slot)
-            if owner == me || owner == 0 && atomic_cas(slot, 0usize, me).1 { return slot }
+            let slot = int_to_ptr<Slot>(addr_of(self.table.place().slots[i]).address())
+            let owner = atomic_load(addr_of(slot.place().owner))
+            if owner == me || owner == 0 && atomic_cas(addr_of(slot.place().owner), 0usize, me).1 {
+                return slot
+            }
             i += 1
         }
         panic("too many threads share an arena")
     }
     @noinline
-    fn refill(self, slot: ptr<usize>, size: usize, align: usize) -> ptr<u8> {
+    fn refill(self, slot: ptr<Slot>, size: usize, align: usize) -> ptr<u8>
+        requires lasting(slot, 1)
+    {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
         let needed = size + align + CHUNK_HEADER
         if size >= DEDICATED {
-            atomic_store(self.table.add(1), 1)
-            return take_dedicated(slot.add(4), needed, align)
+            atomic_store(addr_of(self.table.place().has_dedicated), 1)
+            return take_dedicated(
+                int_to_ptr<Chunk>(addr_of(slot.place().dedicated).address()),
+                needed,
+                align
+            )
         }
-        let step = max(slot.add(3).load(), FIRST_CHUNK)
+        let step = max(slot.peek().step, FIRST_CHUNK)
         let bytes = max(step, (needed + 4095) & ~4095)
         let chunk = map_memory(bytes)
-        let header = int_to_ptr<usize>(chunk)
-        header.add(1).store(bytes)
+        let header = int_to_ptr<Header>(chunk)
+        addr_of(header.place().bytes).store(bytes)
+        let first = addr_of(self.table.place().first.at)
         loop {
-            let first = atomic_load(self.table)
-            header.store(first)
-            if atomic_cas(self.table, first, chunk).1 { break }
+            let next = atomic_load(first)
+            addr_of(header.place().next.at).store(next)
+            if atomic_cas(first, next, chunk).1 { break }
         }
         let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
-        if bytes - needed >= slot.add(2).load() - slot.add(1).load() {
-            slot.add(1).store(p + size)
-            slot.add(2).store(chunk + bytes)
+        if bytes - needed >= slot.peek().end - slot.peek().pos {
+            addr_of(slot.place().pos).store(p + size)
+            addr_of(slot.place().end).store(chunk + bytes)
         }
-        slot.add(3).store(min(step * 2, SHARED_LARGEST_STEP))
+        addr_of(slot.place().step).store(min(step * 2, SHARED_LARGEST_STEP))
         int_to_ptr<u8>(p)
     }
     @cold
     @noinline
-    fn grow_slow(
-        self,
-        slot: ptr<usize>,
-        p: ptr<u8>,
-        old: usize,
-        new: usize,
-        align: usize
-    ) -> ptr<u8> {
+    fn grow_slow(self, slot: ptr<Slot>, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
+        requires lasting(slot, 1)
+        requires new >= old && within(p, 0)
+        requires owned(p, old)
+        requires inside(p, old)
+        ensures owned(result, new)
+        ensures inside(result, new)
+        ensures align == 0 || result.address() % align == 0 && within(result, 0)
+        ensures carried(result, p, old)
+    {
         if old >= DEDICATED &&
             align <= CHUNK_HEADER &&
-            before_dedicated(slot.add(4).address(), p) is Some(previous)
+            find_dedicated(addr_of(slot.place().dedicated), p) is Some(found)
         {
-            return grow_dedicated(previous, new)
+            return grow_dedicated(found, new)
         }
         let q = self.alloc(new, align)
         q.copy_from(p, old)
@@ -671,15 +895,18 @@ impl SharedArena {
     }
     @cold
     @noinline
-    fn free_dedicated(self, slot: ptr<usize>, p: ptr<u8>) {
-        if before_dedicated(slot.add(4).address(), p) is Some(previous) {
-            give_dedicated(slot.add(4), previous)
-        }
+    fn free_dedicated(self, slot: ptr<Slot>, p: ptr<u8>)
+        requires lasting(slot, 1)
+    {
+        let first = addr_of(slot.place().dedicated)
+        if find_dedicated(first, p) is Some(found) { give_dedicated(first, found) }
     }
     @cold
     @noinline
     fn release_dedicated(self) {
-        for i in 0..SHARED_SLOTS { unmap_chunks(self.table.add(12 + i * 8).load()) }
+        for i in 0..SHARED_SLOTS {
+            unmap_chunks(addr_of(self.table.place().slots[i].dedicated).load())
+        }
     }
 }
 
@@ -687,10 +914,10 @@ impl Alloc for SharedArena {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
         let slot = self.slot()
         let edge = edge_for(size, align)
-        let p = (slot.add(1).load() +% edge) & ~edge
-        let end = slot.add(2).load()
+        let p = (slot.peek().pos +% edge) & ~edge
+        let end = slot.peek().end
         if align <= 64 && p <= end && size <= end - p && p != 0 && size < DEDICATED {
-            slot.add(1).store(p + size)
+            addr_of(slot.place().pos).store(p + size)
             return int_to_ptr<u8>(p)
         }
         self.refill(slot, size, align)
@@ -698,45 +925,77 @@ impl Alloc for SharedArena {
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         let slot = self.slot()
         let at = p.address()
-        if at +% old == slot.add(1).load() && new <= slot.add(2).load() -% at {
-            slot.add(1).store(at + new)
+        if at +% old == slot.peek().pos && new <= slot.peek().end -% at {
+            addr_of(slot.place().pos).store(at + new)
             return p
         }
         self.grow_slow(slot, p, old, new, align)
     }
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
         let slot = self.slot()
-        if p.address() +% size == slot.add(1).load() {
-            slot.add(1).store(p.address())
+        if p.address() +% size == slot.peek().pos {
+            addr_of(slot.place().pos).store(p.address())
         } else if size >= DEDICATED {
             self.free_dedicated(slot, p)
         }
     }
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         let p = self.alloc(size, align)
-        if size < DEDICATED || !begins_new(self.slot().add(4).load(), p) { ptr_set(p, 0, size) }
+        if size < DEDICATED || !begins_new(self.slot().peek().dedicated.at, p) {
+            ptr_set(p, 0, size)
+        }
         p
     }
     fn forget(self, from: usize, to: usize) -> usize { forget_memory(from, to) }
 }
 
 @noinline
-fn unmap_chunks(first: usize) {
+fn unmap_chunks(first: Chunk) {
     var chunk = first
-    while chunk != 0 {
-        let header = int_to_ptr<usize>(chunk)
-        let next = header.load()
-        lay_to_rest(chunk, header.add(1).load())
+    while chunk.at != 0 {
+        let next = chunk.next()
+        lay_to_rest(chunk.at, chunk.bytes())
         chunk = next
     }
 }
 
 impl Release for SharedArena {
     fn release(mut self) {
-        unmap_chunks(self.table.load())
-        if self.table.add(1).load() != 0 { self.release_dedicated() }
+        unmap_chunks(self.table.peek().first)
+        if self.table.peek().has_dedicated != 0 { self.release_dedicated() }
         unmap_memory(self.table.address(), SHARED_BYTES)
     }
+}
+
+struct Large {
+    at: usize
+    invariant at == 0 || lasting(int_to_ptr<LargeHeader>(at), 1)
+    invariant aligned<LargeHeader>(at)
+}
+
+impl Copy for Large {}
+
+struct LargeHeader {
+    next: Large
+    bytes: usize
+    previous: Large
+}
+
+impl Large {
+    @inline
+    fn bytes(self) -> usize
+        requires self.at != 0 && aligned<LargeHeader>(self.at)
+    {
+        addr_of(int_to_ptr<LargeHeader>(self.at).place().bytes).load()
+    }
+}
+
+@inline
+fn large_at(at: usize) -> Large
+    requires at != 0 && lasting(int_to_ptr<LargeHeader>(at), 1)
+    requires aligned<LargeHeader>(at)
+{
+    Large { at }
 }
 
 const SIZE_CLASSES: usize = 41
@@ -745,8 +1004,8 @@ const LARGE: usize = 41
 @lang("Heap")
 @sealed
 pub struct Heap {
-    lists: [usize; 41] = [0; 41]
-    large: usize = 0
+    lists: [Spare; 41] = [Spare { at: 0 }; 41]
+    large: Large = Large { at: 0 }
     pages: Arena = Arena {}
 }
 
@@ -781,25 +1040,42 @@ impl Heap {
         self.link(chunk, bytes)
         int_to_ptr<u8>(chunk + max(align, CHUNK_HEADER))
     }
-    fn link(mut self, chunk: usize, bytes: usize) {
-        let header = int_to_ptr<usize>(chunk)
-        header.store(self.large)
-        header.add(1).store(bytes)
-        header.add(2).store(0)
-        if self.large != 0 { int_to_ptr<usize>(self.large).add(2).store(chunk) }
-        self.large = chunk
+    fn link(mut self, chunk: usize, bytes: usize)
+        requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
+        requires aligned<LargeHeader>(chunk)
+    {
+        let header = int_to_ptr<LargeHeader>(chunk)
+        addr_of(header.place().next).store(self.large)
+        addr_of(header.place().bytes).store(bytes)
+        addr_of(header.place().previous).store(Large { at: 0 })
+        let linked = Large { at: chunk }
+        if self.large.at != 0 {
+            addr_of(int_to_ptr<LargeHeader>(self.large.at).place().previous).store(linked)
+        }
+        self.large = linked
     }
-    fn unlink(mut self, chunk: usize) {
-        let header = int_to_ptr<usize>(chunk)
-        let (next, previous) = (header.load(), header.add(2).load())
-        if previous == 0 { self.large = next } else { int_to_ptr<usize>(previous).store(next) }
-        if next != 0 { int_to_ptr<usize>(next).add(2).store(previous) }
+    fn unlink(mut self, chunk: Large)
+        requires chunk.at != 0 && aligned<LargeHeader>(chunk.at)
+    {
+        let header = int_to_ptr<LargeHeader>(chunk.at)
+        let (next, previous) = (
+            addr_of(header.place().next).load(),
+            addr_of(header.place().previous).load()
+        )
+        if previous.at == 0 {
+            self.large = next
+        } else {
+            addr_of(int_to_ptr<LargeHeader>(previous.at).place().next).store(next)
+        }
+        if next.at != 0 {
+            addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(previous)
+        }
     }
     @noinline
     fn grow_large(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         let offset = max(align, CHUNK_HEADER)
-        let chunk = p.address() - offset
-        let bytes = int_to_ptr<usize>(chunk).add(1).load()
+        let chunk = large_at(p.address() - offset)
+        let bytes = chunk.bytes()
         if new <= bytes - offset { return p }
         if new > 1 << 46 { out_of_memory(new) }
         let wanted = chunk_size_for(new + offset)
@@ -807,10 +1083,10 @@ impl Heap {
         if has_chunk(wanted) {
             let q = self.take_large(new, align)
             q.copy_from(p, old)
-            keep_chunk(chunk, bytes)
+            keep_chunk(chunk.at, bytes)
             return q
         }
-        let moved = remap_memory(chunk, bytes, wanted)
+        let moved = remap_memory(chunk.at, bytes, wanted)
         self.link(moved, wanted)
         int_to_ptr<u8>(moved + offset)
     }
@@ -822,9 +1098,9 @@ impl Alloc for Heap {
         let class = size_class(size, align)
         if class >= SIZE_CLASSES { return self.take_large(size, align) }
         let head = self.lists[class]
-        if head == 0 { return self.take_page(class) }
-        self.lists[class] = int_to_ptr<usize>(head).load()
-        int_to_ptr<u8>(head)
+        if head.at == 0 { return self.take_page(class) }
+        self.lists[class] = int_to_ptr<Spare>(head.at).load()
+        int_to_ptr<u8>(head.at)
     }
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         let class = size_class(old, align)
@@ -841,18 +1117,20 @@ impl Alloc for Heap {
         let class = size_class(size, align)
         if class == 0 { return }
         if class >= SIZE_CLASSES {
-            let chunk = p.address() - max(align, CHUNK_HEADER)
+            let chunk = large_at(p.address() - max(align, CHUNK_HEADER))
             self.unlink(chunk)
-            keep_chunk(chunk, int_to_ptr<usize>(chunk).add(1).load())
+            keep_chunk(chunk.at, chunk.bytes())
             return
         }
-        p.cast<usize>().store(self.lists[class])
-        self.lists[class] = p.address()
+        p.cast<Spare>().store(self.lists[class])
+        self.lists[class] = Spare { at: p.address() }
     }
     @noinline
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
         let p = self.alloc(size, align)
-        if size_class(size, align) < SIZE_CLASSES || !begins_new(self.large, p) { ptr_set(p, 0, size) }
+        if size_class(size, align) < SIZE_CLASSES || !begins_new(self.large.at, p) {
+            ptr_set(p, 0, size)
+        }
         p
     }
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
@@ -871,13 +1149,13 @@ pub fn free_spoiled(mut heap: Heap, p: ptr<u8>, size: usize, align: usize)
 
 impl Release for Heap {
     fn release(mut self) {
-        while self.large != 0 {
+        while self.large.at != 0 {
             let chunk = self.large
             self.unlink(chunk)
-            give_chunk(chunk, int_to_ptr<usize>(chunk).add(1).load())
+            give_chunk(chunk.at, chunk.bytes())
         }
         self.pages.reset()
-        self.lists = [0; 41]
+        self.lists = [Spare { at: 0 }; 41]
     }
 }
 
@@ -980,13 +1258,13 @@ test "heap reuses freed blocks" {
 }
 
 fn chunks_kept(bytes: usize) -> usize {
-    let table = thread_ptr().add(CACHE_WORD).load()
+    let table = cache_here().at
     if table == 0 { return 0 }
-    var chunk = int_to_ptr<usize>(table).add(cache_slot(bytes)).load()
+    var chunk = int_to_ptr<Spare>(table).add(cache_slot(bytes)).load()
     var n = 0usize
-    while chunk != 0 {
+    while chunk.at != 0 {
         n += 1
-        chunk = int_to_ptr<usize>(chunk).load()
+        chunk = int_to_ptr<Spare>(chunk.at).load()
     }
     n
 }
@@ -1013,8 +1291,8 @@ test "a heap that grows and frees long blocks keeps few of them" {
 }
 
 fn at_rest() -> (usize, usize) {
-    let rest = cache_table().add(REST_SLOT)
-    (rest.load(), rest.add(1).load())
+    let rest = cache_or_new().rest()
+    (rest.peek().at, rest.peek().bytes)
 }
 
 test "the last large block that was given back serves the next one, whatever its size" {
@@ -1058,6 +1336,9 @@ struct Block {
     at: ptr<u8>
     size: usize
     mark: u8
+    invariant owned(at, size)
+    invariant inside(at, size)
+    invariant ready(at, size)
 }
 
 fn exercise_neighbours()
@@ -1496,10 +1777,9 @@ fn holds(p: ptr<u8>, size: usize, what: u8) -> bool {
 fn size_of_chunks(arena: ptr<Arena>) -> usize {
     var sum = 0usize
     var chunk = arena.peek().chunk
-    while chunk != 0 {
-        let header = int_to_ptr<usize>(chunk)
-        sum += header.add(1).load()
-        chunk = header.load()
+    while chunk.at != 0 {
+        sum += chunk.bytes()
+        chunk = chunk.next()
     }
     sum
 }
@@ -1513,7 +1793,7 @@ test "an arena goes back to a mark, whatever was added behind it" {
     a.change(|mut a| a.free(gone, 64, 8))
     for round in 0..50usize {
         let state = [
-            a.peek().pos, a.peek().end, a.peek().chunk, a.peek().hole.from, a.peek().hole.to
+            a.peek().pos, a.peek().end, a.peek().chunk.at, a.peek().hole.from, a.peek().hole.to
         ]
         let at = (a.peek().mark(), a.peek().chunks_so_far())
         var last = filled(a, 24, 4)
@@ -1530,7 +1810,9 @@ test "an arena goes back to a mark, whatever was added behind it" {
         } else {
             a.change(|mut a| a.take_back(at.0, at.1))
         }
-        let now = [a.peek().pos, a.peek().end, a.peek().chunk, a.peek().hole.from, a.peek().hole.to]
+        let now = [
+            a.peek().pos, a.peek().end, a.peek().chunk.at, a.peek().hole.from, a.peek().hole.to
+        ]
         let is_empty = now[0] == now[2] + CHUNK_HEADER && now[3] == 0
         expect now == state || is_empty && now[2] != state[2]
         expect size_of_chunks(a) <= 4.mib

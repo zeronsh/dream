@@ -748,6 +748,12 @@ impl Arena {
         if let Some(d) = self.as_int(b)
             && d != 0
         {
+            if self.op(a) == Op::Wrap && d > 0 && d & (d - 1) == 0 {
+                let (of, inner) = (int_ty_of(self.payload(a)), self.arg(a, 0));
+                if !of.signed() && d < 1 << of.bits() && self.range(inner).0 >= 0 {
+                    return self.rem(inner, b);
+                }
+            }
             let q = self.div(a, b);
             let r = self.combine(a, -d, q);
             let ((lo, hi), most) = (self.range(a), d.abs() - 1);
@@ -885,6 +891,11 @@ impl Arena {
                 Op::BitAnd if ra.0 >= 0 && k > 0 && (k + 1) & k == 0 => {
                     let m = self.int(k + 1);
                     return self.rem(a, m);
+                }
+                Op::BitAnd if ra.0 >= 0 && k > 0 && ra.1 <= k | ((1 << k.trailing_zeros()) - 1) && ((k >> k.trailing_zeros()) + 1) & (k >> k.trailing_zeros()) == 0 => {
+                    let m = self.int(1 << k.trailing_zeros());
+                    let many = self.div(a, m);
+                    return self.scale(1 << k.trailing_zeros(), many);
                 }
                 Op::BitOr | Op::BitXor if k == 0 => return a,
                 Op::Shl if (0..64).contains(&k) => return self.scale(1 << k, a),

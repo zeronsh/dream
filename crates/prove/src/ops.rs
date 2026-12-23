@@ -1299,7 +1299,7 @@ impl<'p> Ops<'p> {
     }
     fn open_parts(&mut self, def: DefId, targs: Tys, args: &[T]) -> (T, T, T) {
         let body = self.sh.p.body(def).unwrap();
-        let mut fr = self.frame(&Source { def, body, targs, requires: false, skip: 0 }, args);
+        let mut fr = self.frame(&Source { def, body, targs, requires: false, skip: 0, own_words: false }, args);
         let path = std::mem::take(&mut self.path);
         let (needs, gaps, site, granted) = (self.needs.replace(vec![]), self.gaps.take(), self.site, self.granted);
         self.depth += 1;

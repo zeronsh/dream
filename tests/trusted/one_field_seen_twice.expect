@@ -1,0 +1,4 @@
+== check E0714 18
+== check E0714 22
+== debug panic: copying 4 bytes onto themselves
+== interp panic: copying 4 bytes onto themselves

@@ -1,0 +1,43 @@
+use std.intrinsics.{align_of, size_of}
+
+enum Color {
+    Red
+    Green
+    Blue
+}
+
+struct Mixed {
+    small: u8
+    wide: u64
+    half: u16
+}
+
+struct Around {
+    first: bool
+    inner: Mixed
+    color: Color
+    places: [u16; 3]
+}
+
+struct Empty {}
+
+struct Of<T> {
+    tag: u8
+    value: T
+}
+
+fn main()
+    needs Out
+{
+    assert size_of<Color>() == 1 && align_of<Color>() == 1
+    assert size_of<Mixed>() == 16 && align_of<Mixed>() == 8
+    assert size_of<Around>() == 24 && align_of<Around>() == 8
+    assert size_of<Empty>() == 0 && align_of<Empty>() == 1
+    assert size_of<(u8, u32, u8)>() == 8 && align_of<(u8, u32, u8)>() == 4
+    assert size_of<[(u8, u16); 5]>() == 20
+    assert size_of<Of<char>>() == 8 && size_of<Of<Of<u8>>>() == 3
+    assert size_of<Of<f64>>() == 16 && size_of<Of<f32>>() == 8
+    Out.println("{size_of<Color>()} {size_of<Mixed>()} {size_of<Around>()} {size_of<Empty>()}")
+    Out.println("{size_of<(u8, u32, u8)>()} {size_of<[(u8, u16); 5]>()} {size_of<Of<char>>()} {size_of<Of<Of<u8>>>()}")
+    Out.println("{size_of<Of<f64>>()} {size_of<Of<f32>>()} {align_of<Around>()} {align_of<(u8, u32, u8)>()}")
+}

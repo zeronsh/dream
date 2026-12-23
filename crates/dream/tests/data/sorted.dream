@@ -1,0 +1,38 @@
+use std.sync.Atomic
+use std.thread.threads
+
+fn next(mut x: u64) -> u64 {
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    x
+}
+
+fn misplaced(n: usize, seed: u64) -> usize {
+    provide Alloc = Heap {}
+    var random = 88172645463325252 + seed
+    var keys: Vec<(u64, usize)> = []
+    for i in 0..n { keys.push((next(mut random) % 1000, i)) }
+    let beside: Vec<u64> = [7u64; 100000]
+    keys.sort_by(|a, b| a.0.cmp(b.0))
+    var numbers: Vec<u64> = (0..n).map(|_| next(mut random)).collect()
+    numbers.sort_unstable_by(|a, b| b.cmp(a))
+    var named: Vec<String> = []
+    for _ in 0..n / 8 { named.push("{next(mut random)}") }
+    named.sort()
+    keys.windows(2).filter(|w| w[0] > w[1]).count() +
+        numbers.windows(2).filter(|w| w[0] < w[1]).count() +
+        named.windows(2).filter(|w| w[0] > w[1]).count() +
+        beside.iter().filter(|x| x != 7).count()
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = args[1].to_usize() else { return }
+    let wrong = Atomic.new(0usize)
+    threads(|mut t| for i in 0..3u64 {
+        t.start(|| { wrong.add(misplaced(n, i)) })
+    })
+    Out.println("{wrong.load() + misplaced(n, 9)}")
+}

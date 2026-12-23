@@ -47,6 +47,10 @@ impl Checked {
         if written { Checked::std() } else { Checked::program(o) }
     }
 
+    pub fn has_a_program(&self) -> bool {
+        self.loaded.asts.len() > self.first_user_file
+    }
+
     pub fn index(&self) -> Index<'_> {
         Index::new(&self.known, &self.loaded.asts, &self.loaded.sources, self.first_user_file)
     }

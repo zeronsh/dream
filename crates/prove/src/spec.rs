@@ -47,7 +47,10 @@ impl<'p> Ops<'p> {
                 let u = self.eval(fr, p);
                 let given = if op == LogicOp::Or { self.ar.not(u) } else { u };
                 self.path.push(given);
+                let before = self.memory.provided;
+                self.memory.provided = self.ar.and(&[before, given]);
                 let v = self.eval(fr, q);
+                self.memory.provided = before;
                 self.path.pop();
                 match op {
                     LogicOp::And => self.ar.and(&[u, v]),
@@ -159,7 +162,7 @@ impl<'p> Ops<'p> {
             ExprKind::Intrinsic { op, targs, args } => {
                 let v: Vec<T> = b.expr_lists[args].iter().map(|a| self.eval(fr, *a)).collect();
                 let targs = if fr.targs.is_empty() { targs } else { subst_tys(targs, fr.targs) };
-                match self.intrinsic(op, targs, &v, ty) {
+                match self.on_pointers(op, targs, &v).or_else(|| self.intrinsic(op, targs, &v, ty)) {
                     Some(r) => r,
                     None if op == Intrinsic::RefPlace => self.fresh(ty, sym::EMPTY),
                     None => {

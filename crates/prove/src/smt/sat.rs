@@ -8,6 +8,7 @@ use dream_base::{FxHashMap, FxHashSet};
 
 pub type Lit = u32;
 pub const NONE: u32 = u32::MAX;
+const MOST_WHOLES: usize = 3;
 const HUGE_FACTOR: i128 = 1 << 48;
 #[inline]
 pub fn neg(l: Lit) -> Lit {
@@ -565,6 +566,9 @@ impl Solver {
                     Some(d) if d > 0 => {
                         let left = ar.lin(first).add_scaled(-d, &ar.lin(t));
                         left.filter(|l| l.v.len() > 1).and_then(|l| self.form(ar, &l));
+                        if d > 1 && matches!(ar.lin(first).v.iter().filter(|x| x.1 % d != 0).count(), 2..=MOST_WHOLES) {
+                            self.later(Rule::DivOfWholes(t), g);
+                        }
                     }
                     _ => {}
                 }

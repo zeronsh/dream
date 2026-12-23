@@ -24,6 +24,7 @@ pub struct Ids {
     pub is_boundary: DefId,
     pub permutation: DefId,
     pub identical: DefId,
+    pub system_memory: [DefId; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -74,6 +75,7 @@ pub struct Source<'p> {
     pub targs: Tys,
     pub requires: bool,
     pub skip: usize,
+    pub own_words: bool,
 }
 
 const INLINE_LIMIT: usize = 160;
@@ -116,6 +118,7 @@ impl<'p> Shared<'p> {
             is_boundary: id(Symbol::intern("str.is_boundary")),
             permutation: id(sym::PERMUTATION),
             identical: id(Symbol::intern("identical")),
+            system_memory: ["rt.map_memory", "rt.unmap_memory"].map(|n| id(Symbol::intern(n))),
         };
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty())));
         Shared { p, any_invariant, any_ghost: OnceLock::new(), lending: Mutex::default(), handing_out: Mutex::default(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
@@ -285,13 +288,13 @@ impl<'p> Shared<'p> {
         let mut out = vec![];
         let own = self.p.contract(def).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty());
         if let Some(body) = own {
-            out.push(Source { def, body, targs, requires: true, skip: 0 });
+            out.push(Source { def, body, targs, requires: true, skip: 0, own_words: false });
         }
         if let Some((t, args)) = self.p.promised(def, targs)
             && let Some(body) = self.p.contract(t).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty())
         {
             let receivers = |d: DefId| self.p.fns[&d].has_self as usize;
-            out.push(Source { def: t, body, targs: args, requires: own.is_none_or(|b| b.requires.is_empty()), skip: receivers(def) - receivers(t) });
+            out.push(Source { def: t, body, targs: args, requires: own.is_none_or(|b| b.requires.is_empty()), skip: receivers(def) - receivers(t), own_words: false });
         }
         out
     }
@@ -428,6 +431,10 @@ impl Reach<'_, '_> {
     }
     fn visit(&mut self, d: DefId) {
         if !self.seen.insert(d) || [self.sh.ids.permutation, self.sh.ids.identical].contains(&d) {
+            return;
+        }
+        if self.sh.ids.system_memory.contains(&d) {
+            self.deterministic = false;
             return;
         }
         if self.seen.len() > 200 {

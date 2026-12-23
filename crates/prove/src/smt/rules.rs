@@ -14,6 +14,7 @@ pub enum Rule {
     DivNonNeg(T),
     DivShrinks(T),
     DivAtMost(T),
+    DivOfWholes(T),
     RemDef(T),
     RemSmall(T),
     WrapExact(T),
@@ -223,6 +224,19 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
         Rule::DivAtMost(q) => {
             let (x, d) = (b.ar.arg(q, 0), b.ar.arg(q, 1));
             b.when_nonneg(x).when_pos(d).le(q, x);
+        }
+        Rule::DivOfWholes(q) => {
+            let (x, d) = (b.ar.arg(q, 0), b.ar.arg(q, 1));
+            let (many, lin) = (b.ar.as_int(d).unwrap(), b.ar.lin(x));
+            for (a, _) in lin.v.iter().filter(|x| x.1 % many != 0) {
+                let part = b.ar.div(*a, d);
+                let whole = b.ar.scale(many, part);
+                let is = b.ar.eq(*a, whole);
+                b.unless(is);
+            }
+            let whole = b.ar.scale(many, q);
+            let all = b.ar.add_k(whole, lin.k.rem_euclid(many));
+            b.when_nonneg(x).eq(x, all);
         }
         Rule::RemDef(m) => {
             let (x, d) = (b.ar.arg(m, 0), b.ar.arg(m, 1));

@@ -1,5 +1,6 @@
 use std.intrinsics.{align_of, int_to_ptr, is_copy, slice_ptr, size_of, thread_ptr}
 use std.option.Option
+use std.rt.{map_memory, unmap_memory}
 use std.traits.{Copy, Ord, Ordering}
 
 const RADIX_SMALLEST: usize = 800
@@ -7,6 +8,9 @@ const PIECE: usize = 8192
 const MOST_COUNTS: usize = 4096
 const SPARE: usize = 16
 const TINY: usize = 20
+const EDGE: usize = 65536
+const MIDDLE_WORD: usize = 12
+const END_WORD: usize = 2
 
 @inline
 fn few<T>() -> usize
@@ -16,16 +20,24 @@ fn few<T>() -> usize
 }
 
 fn borrow_space<T>(count: usize) -> (ptr<T>, usize) {
-    let word = thread_ptr().add(1)
-    let before = word.load()
+    let thread = thread_ptr()
+    let before = thread.add(1).load()
     let space = (before + 63) & ~63
-    word.store(space + (count + SPARE) * size_of<T>())
+    let bytes = (count + SPARE) * size_of<T>()
+    let middle = thread.add(MIDDLE_WORD).load()
+    let end = if space < middle { middle - EDGE } else { thread.add(END_WORD).load() }
+    if end < space || end - space < bytes { return (int_to_ptr<T>(map_memory(bytes)), 0) }
+    thread.add(1).store(space + bytes)
     (int_to_ptr<T>(space), before)
 }
 
 @inline
-fn return_space(before: usize) {
-    thread_ptr().add(1).store(before)
+fn return_space<T>(space: ptr<T>, count: usize, before: usize) {
+    if before == 0 {
+        unmap_memory(space.address(), (count + SPARE) * size_of<T>())
+    } else {
+        thread_ptr().add(1).store(before)
+    }
 }
 
 @inline
@@ -771,7 +783,7 @@ fn with_space<T>(p: ptr<T>, n: usize, count: usize, may_leave: bool, work: fn(pt
     block.copy_from(p, kept)
     defer {
         if !finished { p.copy_from(block, kept) }
-        return_space(before)
+        return_space(block, count + kept, before)
     }
     work(block.add(kept))
     finished = true

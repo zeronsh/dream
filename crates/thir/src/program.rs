@@ -435,6 +435,7 @@ pub struct Assumption {
     pub owner: DefId,
     pub what: Symbol,
     pub raw: bool,
+    pub outside: Option<Symbol>,
 }
 
 pub trait Bodies: Sync {
@@ -456,7 +457,7 @@ impl Bodies for Program {
     }
 }
 
-pub const MEMORY_STATES: [&str; 10] = ["within", "inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
+pub const MEMORY_STATES: [&str; 12] = ["lasting", "mine", "within", "inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
 
 impl Program {
     pub fn export(&self, d: DefId) -> Option<Symbol> {

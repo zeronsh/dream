@@ -40,6 +40,10 @@ With `--search` it finds what matches the words best. Example: `dream api --sear
     Query "query" "definition, type, uses, callers and why a function needs or fails" "NAME.. | FILE:LINE[:COLUMN].. [FILE]"
 "NAME is a function, type, `Type.method` or variable of the program. Lists are cut at 20 lines unless `--all` is given.
 `--json` gives the same as JSON.",
+    Trust "trust" "count what trusted code states about memory and what of it is proven" "[MODULE..] [FILE]"
+"Code in `@trusted` modules works with addresses. What it needs of them is stated and most of it is proven.
+`open` is what nobody proved and somebody has to read; `outside` counts the functions of the system or of C whose
+promises are believed. With MODULE it lists both. Without a program it is about std.",
     Guide "guide" "learn the language: a short reference of all of it, or one topic" "[TOPIC | all]"
 "Everything it shows is compiled by the tests of this compiler. `dream guide` lists the topics.",
     Explain "explain" "tell more about an error code" "[CODE]"
@@ -401,7 +405,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 o.inputs.push(file.into());
                 continue;
             }
-            if matches!(command, Command::Api | Command::Query) && !std::path::Path::new(&arg).exists() {
+            if matches!(command, Command::Api | Command::Query | Command::Trust) && !std::path::Path::new(&arg).exists() {
                 o.words.push(text);
                 continue;
             }

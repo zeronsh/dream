@@ -15,6 +15,11 @@ pub ghost fn inside<T>(p: ptr<T>, count: usize) -> bool
 @raw
 pub ghost fn ready<T>(p: ptr<T>, count: usize) -> bool
 
+@lang("lasting")
+@internal
+@raw
+pub ghost fn lasting<T>(p: ptr<T>, count: usize) -> bool
+
 @lang("apart")
 @internal
 @raw
@@ -29,6 +34,11 @@ pub ghost fn alone<T>(p: ptr<T>, count: usize) -> bool
 @internal
 @raw
 pub ghost fn owned<T>(p: ptr<T>, count: usize) -> bool
+
+@lang("mine")
+@internal
+@raw
+pub ghost fn mine<T>(p: ptr<T>, count: usize) -> bool
 
 @lang("carried")
 @internal

@@ -33,6 +33,7 @@ use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, par::par_map};
 use dream_thir::reads::{Read, Reads, What, separately};
 use dream_thir::*;
 use exec::Exec;
+use std::collections::BTreeMap;
 use memory::Asked;
 use ops::{Frame, Ops};
 pub use shared::{FnInfo, Shared};
@@ -235,6 +236,7 @@ pub struct Conditions {
     pub stated: [usize; 3],
     pub proven: [usize; 3],
     pub assumed: Vec<Assumption>,
+    pub by_module: BTreeMap<String, [usize; 2]>,
 }
 
 impl<'p> Prover<'p> {
@@ -265,11 +267,14 @@ impl<'p> Prover<'p> {
                 None => all.push((a, open)),
             }
         }
+        let module = out.by_module.entry(sh.p.path(sh.p.module_of(def))).or_default();
         for (a, open) in all {
+            module[0] += 1;
+            module[1] += !open as usize;
             out.stated[a.by as usize] += 1;
             out.proven[a.by as usize] += !open as usize;
             if open {
-                out.assumed.push(Assumption { span: a.span, owner: def, what: dream_base::Symbol::intern(&a.what), raw: true });
+                out.assumed.push(Assumption { span: a.span, owner: def, what: dream_base::Symbol::intern(&a.what), raw: true, outside: a.outside.as_deref().map(dream_base::Symbol::intern) });
             }
         }
     }
@@ -288,13 +293,43 @@ pub fn conditions_of_trusted(p: &Program) -> Conditions {
     }
     let own = |d: DefId| p.is_trusted(d) && !p.is_std(d);
     let mut all = conditions(p, own);
-    let mut shared: Vec<DefId> = p.adts.keys().copied().filter(|d| p.defs[*d].shared && own(*d)).collect();
-    shared.sort();
-    all.assumed.extend(shared.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("several threads may use it at once"), raw: true }));
+    believe_shared(p, own, &mut all);
     let mut called: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
     called.sort();
-    all.assumed.extend(called.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true }));
+    all.assumed.extend(called.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
     all
+}
+pub fn assumed_by_word(p: &Program, own: impl Fn(DefId) -> bool) -> Vec<Assumption> {
+    let mut all = vec![];
+    for (owner, b) in p.bodies.iter_enumerated().filter_map(|(d, b)| Some((d, b.as_ref()?))).filter(|(d, _)| own(*d)) {
+        for s in &b.stmts.raw {
+            if let StmtKind::Assume(c) = s.kind {
+                all.push(Assumption { span: s.span, owner, what: dream_base::Symbol::intern(&words::Words { p, b, names: &Default::default() }.whole(c)), raw: false, outside: None });
+            }
+        }
+    }
+    all
+}
+pub fn conditions_of_std(p: &Program) -> Conditions {
+    let own = |d: DefId| p.is_std(d);
+    let mut all = conditions(p, own);
+    believe_shared(p, own, &mut all);
+    let promised = |d: &DefId| own(*d) && p.fns[d].intrinsic.is_some() && p.contract(*d).is_some_and(|b| !b.raw_ensures.is_empty());
+    let mut promised: Vec<DefId> = p.fns.keys().copied().filter(promised).collect();
+    promised.sort();
+    for owner in promised {
+        let b = p.contract(owner).unwrap();
+        for c in &b.raw_ensures {
+            let what = dream_base::Symbol::intern(&format!("{} ensures {}", p.defs[owner].name, words::Words { p, b, names: &Default::default() }.whole(*c)));
+            all.assumed.push(Assumption { span: p.defs[owner].span, owner, what, raw: true, outside: Some(what) });
+        }
+    }
+    all
+}
+fn believe_shared(p: &Program, own: impl Fn(DefId) -> bool, all: &mut Conditions) {
+    let mut shared: Vec<DefId> = p.adts.keys().copied().filter(|d| p.defs[*d].shared && own(*d)).collect();
+    shared.sort();
+    all.assumed.extend(shared.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("several threads may use it at once"), raw: true, outside: None }));
 }
 pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
     let sh = Shared::new(p);
@@ -313,6 +348,10 @@ pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
             all.proven[k] += x.proven[k];
         }
         all.assumed.extend(x.assumed);
+        for (module, [stated, proven]) in x.by_module {
+            let sum = all.by_module.entry(module).or_default();
+            *sum = [sum[0] + stated, sum[1] + proven];
+        }
         all
     })
 }

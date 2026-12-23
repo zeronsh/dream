@@ -18,7 +18,7 @@ struct Entry {
     text: String,
 }
 
-fn place(ix: &Index, span: Span) -> String {
+pub fn place(ix: &Index, span: Span) -> String {
     ix.sources.loc(span.lo).map_or(String::new(), |at| format!("{}:{}:{}", near(&at.file.path).display(), at.line, at.col))
 }
 fn near(path: &Path) -> &Path {

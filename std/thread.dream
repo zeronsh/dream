@@ -20,7 +20,7 @@ const SCRATCH_BYTES: usize = 17179869184
 const HELPER_STACK_BYTES: usize = 262144
 const HELPER_SCRATCH_BYTES: usize = 1048576
 const SCRATCH_START_WORD: usize = 11
-const SCRATCH_HALF_WORD: usize = 12
+const MIDDLE_WORD: usize = 12
 const POOL_WORD: usize = 14
 const CPU_FEATURES_WORD: usize = 16
 const ASK_CPU_WORD: usize = 218
@@ -232,7 +232,7 @@ fn give_room(block_at: usize) {
     if !on_windows() { sys.forget_pages(stack, block_at - WARM_BYTES - stack) }
     sys.forget_pages(scratch + WARM_BYTES, base + total - guard - scratch - WARM_BYTES)
     if on_windows() {
-        sys.forbid(int_to_ptr<usize>(block_at).add(SCRATCH_HALF_WORD).load() - guard, guard)
+        sys.forbid(int_to_ptr<usize>(block_at).add(MIDDLE_WORD).load() - guard, guard)
     }
     take_turn(turn)
     int_to_ptr<usize>(block_at).add(NEXT_WORD).store(first.add(ROOMS_WORD).load())
@@ -267,7 +267,7 @@ fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
     block.add(6).store(scratch + scratch_bytes / 2)
     block.add(10).store(thread_ptr().add(10).load())
     block.add(SCRATCH_START_WORD).store(scratch)
-    block.add(SCRATCH_HALF_WORD).store(scratch + scratch_bytes / 2)
+    block.add(MIDDLE_WORD).store(scratch + scratch_bytes / 2)
     block.add(13).store(thread_ptr().add(13).load())
     block.add(14).store(thread_ptr().add(POOL_WORD).load())
     block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
