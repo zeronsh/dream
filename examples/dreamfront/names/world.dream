@@ -128,6 +128,7 @@ pub struct World {
     variants: Set<Symbol>
     uses: Vec<Use>
     attributes: Vec<Marked>
+    in_foreign: bool
     paths: Pool<Name>
 }
 
@@ -166,6 +167,7 @@ impl World {
             variants: Set.new()
             uses: [],
             attributes: []
+            in_foreign: false
             paths: Pool.new()
         }
     }

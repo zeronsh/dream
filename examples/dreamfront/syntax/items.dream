@@ -15,8 +15,8 @@ use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
 pub const ATTRIBUTES: [str; 16] = [
-    "folded", "case", "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked",
-    "moves", "ordered", "align", "lends", "packed", "flags", "symbol"
+    "case", "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "ordered",
+    "align", "lends", "packed", "symbol", "folded", "optional", "sampled"
 ]
 
 pub const STD_ATTRIBUTES: [str; 12] = [
