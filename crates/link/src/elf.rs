@@ -3,8 +3,10 @@ use crate::pieces::Pieces;
 use crate::dynamic::{Tables, interpreter};
 use crate::{LinkError, Options, Program, start};
 use dream_ir::Sym;
-use dream_obj::{Arch, Form};
+use dream_obj::{Arch, Form, Os, Target};
 
+const LARGEST_PAGE_OF_ANDROID: u64 = 16 << 10;
+const ALIGNMENT_OF_THREADS_ON_ANDROID: u64 = 64;
 const SMALLEST_PAGE: u64 = 4 << 10;
 const BASE_ADDRESS: u64 = 0x40_0000;
 pub const EHDR_SIZE: u64 = 64;
@@ -109,6 +111,10 @@ pub struct Machine {
     largest_page: u64,
     stub_size: u64,
 }
+fn machine_of(target: Target) -> Machine {
+    let own = machine(target.arch);
+    if target.os == Os::Android { Machine { largest_page: LARGEST_PAGE_OF_ANDROID, ..own } } else { own }
+}
 pub fn machine(arch: Arch) -> Machine {
     match arch {
         Arch::X64 => Machine { number: 62, largest_page: 4 << 10, stub_size: 8 },
@@ -139,15 +145,17 @@ const JUMP_THROUGH_SLOT: [u8; 2] = [0xff, 0x25];
 const DEBUG_SECTIONS: [&str; 4] = [".debug_line", ".debug_frame", ".debug_abbrev", ".debug_info"];
 
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
-    let machine = machine(p.target.arch);
-    let (stub_size, interpreter) = (machine.stub_size, interpreter(p.target.arch));
+    let machine = machine_of(p.target);
+    let (stub_size, interpreter) = (machine.stub_size, interpreter(p.target));
     let is_library = p.target.form == Form::Library;
-    let base = if is_library { 0 } else { BASE_ADDRESS };
-    let plan = plan(p, pieces, |g| if is_library && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
+    let lies_anywhere = p.target.lies_anywhere();
+    let has_own_threads = start::runs_when_loaded(p.target).is_none();
+    let base = if lies_anywhere { 0 } else { BASE_ADDRESS };
+    let plan = plan(p, pieces, |g| if lies_anywhere && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     let tables = if p.target.form == Form::Static { None } else { Some(Tables::new(p, &plan)?) };
     let (writable_size, zeroed_size) = (plan.globals.size(Home::Writable), plan.globals.size(Home::Zeroed));
-    let count_of_segments = STATIC_SEGMENTS + [0, 5, 3][p.target.form as usize];
+    let count_of_segments = STATIC_SEGMENTS + [0, 5, 3][p.target.form as usize] - !has_own_threads as usize;
     let mut file = FileLayout { next: EHDR_SIZE + PHDR_SIZE * count_of_segments as u64, sections: vec![Section::default()] };
     let page_aligned = largest_alignment(p, live) > 64;
     let alignment = if page_aligned { 4096 } else { 64 };
@@ -226,7 +234,10 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     if let Some((start, size)) = relocated {
         let whole = |kind, flags, at: Position, size, align| Segment { kind, flags, offset: at.offset, address: at.address, file_size: size, memory_size: size, align };
         segments.push(whole(PT_DYNAMIC, PF_R | PF_W, Position { offset: dynamic.offset, address: dynamic.address }, dynamic.size, 16));
-        segments.push(Segment { file_size: 0, memory_size: SIZE_OF_THREAD_SLOT, ..whole(PT_TLS, PF_R, start, 0, SIZE_OF_THREAD_SLOT) });
+        if has_own_threads {
+            let align = if p.target.os == Os::Android { ALIGNMENT_OF_THREADS_ON_ANDROID } else { SIZE_OF_THREAD_SLOT };
+            segments.push(Segment { file_size: 0, memory_size: SIZE_OF_THREAD_SLOT, ..whole(PT_TLS, PF_R, start, 0, align) });
+        }
         segments.push(whole(PT_GNU_RELRO, PF_R, start, size, 1));
         if !is_library {
             let named = Position { offset: file.sections[1].offset, address: file.sections[1].address };
@@ -239,7 +250,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let homes = [readonly_address, rebased.address, data_address, zeroed_address];
     let mut addresses = Addresses::new(p, 0, &plan, text_address, homes);
     if let Some(tables) = &tables {
-        addresses.thread_slot = tables.thread_slot(slots.address);
+        addresses.thread_slot = if has_own_threads { tables.last_slot(slots.address) } else { data_address };
         for (i, (f, slot)) in live.externs.iter().zip(&tables.slots).enumerate() {
             addresses.place(*f, match slot {
                 Some(_) => stubs.address + i as u64 * stub_size,
@@ -278,7 +289,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
 
     let mut image = vec![0u8; file_size];
     let mut header = Vec::with_capacity(headers_end as usize);
-    let (kind, entry) = if is_library { (ET_DYN, 0) } else { (ET_EXEC, text_address) };
+    let kind = if lies_anywhere { ET_DYN } else { ET_EXEC };
+    let entry = if is_library { 0 } else { text_address };
     put_ehdr(&mut header, kind, machine.number, entry, segments.len(), file.sections.len(), section_table);
     segments.iter().for_each(|s| put_phdr(&mut header, s));
     image[..header.len()].copy_from_slice(&header);
@@ -306,7 +318,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
             image[file.sections[1].offset as usize..][..interpreter.len()].copy_from_slice(interpreter);
         }
         tables.put(p, &plan, &addresses, homes, text_section, &placed_tables, slots.address, &mut image);
-        let entries = tables.dynamic(&placed_tables);
+        let entries = tables.dynamic(&placed_tables, slots.address);
         image[dynamic.offset as usize..][..entries.len()].copy_from_slice(&entries);
         for (i, slot) in tables.slots.iter().enumerate() {
             let at = i as u64 * stub_size;

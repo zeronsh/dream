@@ -286,7 +286,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::TestTable => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::Extern(_, params) => {
             let mut abi = FnAbi { attrs: FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }, ..of_system(cx, params as usize) };
-            if cx.opts.target.os == Os::Linux {
+            if cx.opts.target.os.has_kernel_of_linux() {
                 abi.sig.conv = crate::c::conv_of(cx.opts.target);
             }
             abi

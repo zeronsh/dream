@@ -1,0 +1,3949 @@
+libc.so
+_Exit
+_Fork 35
+_Unwind_Backtrace 30
+_Unwind_DeleteException 30
+_Unwind_FindEnclosingFunction 30
+_Unwind_Find_FDE 30
+_Unwind_ForcedUnwind 30
+_Unwind_GetCFA 30
+_Unwind_GetDataRelBase 30
+_Unwind_GetGR 30
+_Unwind_GetIP 30
+_Unwind_GetIPInfo 30
+_Unwind_GetLanguageSpecificData 30
+_Unwind_GetRegionStart 30
+_Unwind_GetTextRelBase 30
+_Unwind_RaiseException 30
+_Unwind_Resume 30
+_Unwind_Resume_or_Rethrow 30
+_Unwind_SetGR 30
+_Unwind_SetIP 30
+__FD_CLR_chk
+__FD_ISSET_chk
+__FD_SET_chk
+__assert
+__assert2
+__b64_ntop
+__b64_pton
+__cmsg_nxthdr
+__ctype_get_mb_cur_max
+__cxa_atexit
+__cxa_finalize
+__cxa_thread_atexit_impl
+__deregister_frame 30
+__dn_comp
+__dn_count_labels
+__dn_skipname
+__errno
+__fbufsize
+__fgets_chk
+__flbf
+__fp_nquery
+__fp_query
+__fpclassify
+__fpclassifyd
+__fpclassifyf
+__fpclassifyl
+__fpending
+__fpurge
+__fread_chk
+__freadable
+__freadahead 34
+__freading
+__free_hook
+__fseterr
+__fsetlocking
+__fwritable
+__fwrite_chk
+__fwriting
+__get_h_errno
+__getcwd_chk
+__gnu_basename
+__gnu_strerror_r
+__hostalias
+__isfinite
+__isfinitef
+__isfinitel
+__isinf
+__isinff
+__isinfl
+__isnan
+__isnanf
+__isnanl
+__isnormal
+__isnormalf
+__isnormall
+__libc_current_sigrtmax
+__libc_current_sigrtmin
+__libc_get_static_tls_bounds 31
+__libc_init
+__libc_iterate_dynamic_tls 31
+__libc_register_dynamic_tls_listeners 31
+__libc_register_thread_exit_callback 31
+__loc_aton
+__loc_ntoa
+__malloc_hook
+__memalign_hook
+__memchr_chk
+__memcpy_chk
+__memmove_chk
+__mempcpy_chk 30
+__memrchr_chk
+__memset_chk
+__open_2
+__openat_2
+__p_cdname
+__p_cdnname
+__p_class
+__p_class_syms
+__p_fqname
+__p_fqnname
+__p_option
+__p_query
+__p_rcode
+__p_secstodate
+__p_time
+__p_type
+__p_type_syms
+__poll_chk
+__ppoll64_chk
+__ppoll_chk
+__pread64_chk
+__pread_chk
+__progname
+__pthread_cleanup_pop
+__pthread_cleanup_push
+__putlong
+__putshort
+__pwrite64_chk
+__pwrite_chk
+__read_chk
+__readlink_chk
+__readlinkat_chk
+__realloc_hook
+__recvfrom_chk
+__register_atfork
+__register_frame 30
+__res_close
+__res_dnok
+__res_hnok
+__res_hostalias
+__res_isourserver
+__res_mailok
+__res_nameinquery
+__res_nclose
+__res_ninit
+__res_nmkquery
+__res_nquery
+__res_nquerydomain
+__res_nsearch
+__res_nsend
+__res_ownok
+__res_queriesmatch
+__res_querydomain
+__res_randomid
+__res_send
+__res_send_setqhook
+__res_send_setrhook
+__sF
+__sched_cpualloc
+__sched_cpucount
+__sched_cpufree
+__sendto_chk
+__snprintf_chk
+__sprintf_chk
+__stack_chk_fail
+__stack_chk_guard
+__stpcpy_chk
+__stpncpy_chk
+__stpncpy_chk2
+__strcat_chk
+__strchr_chk
+__strcpy_chk
+__strlcat_chk
+__strlcpy_chk
+__strlen_chk
+__strncat_chk
+__strncpy_chk
+__strncpy_chk2
+__strrchr_chk
+__sym_ntop
+__sym_ntos
+__sym_ston
+__system_property_area_serial
+__system_property_find
+__system_property_find_nth
+__system_property_foreach
+__system_property_get
+__system_property_read
+__system_property_read_callback
+__system_property_serial
+__system_property_set
+__system_property_wait
+__system_property_wait_any
+__tls_get_addr 30
+__umask_chk
+__vsnprintf_chk
+__vsprintf_chk
+__write_chk
+_ctype_
+_exit
+_flushlbf
+_getlong
+_getshort
+_longjmp
+_resolv_delete_cache_for_net
+_resolv_flush_cache_for_net
+_resolv_set_nameservers_for_net
+_setjmp
+_tolower
+_toupper
+abort
+abs
+accept
+accept4
+access
+acct
+adjtimex
+alarm
+aligned_alloc
+alphasort
+alphasort64
+android_crash_detail_register 35
+android_crash_detail_replace_data 35
+android_crash_detail_replace_name 35
+android_crash_detail_unregister 35
+android_fdsan_close_with_tag
+android_fdsan_create_owner_tag
+android_fdsan_exchange_owner_tag
+android_fdsan_get_error_level
+android_fdsan_get_owner_tag
+android_fdsan_get_tag_type
+android_fdsan_get_tag_value
+android_fdsan_set_error_level
+android_get_device_api_level
+android_reset_stack_guards 31
+android_set_abort_message
+arc4random
+arc4random_buf
+arc4random_uniform
+asctime
+asctime_r
+asprintf
+at_quick_exit
+atof
+atoi
+atol
+atoll
+backtrace 33
+backtrace_symbols 33
+backtrace_symbols_fd 33
+basename
+bind
+bindresvport
+brk
+bsearch
+btowc
+c16rtomb
+c32rtomb
+call_once 30
+calloc
+capget
+capset
+catclose
+catgets
+catopen
+cfgetispeed
+cfgetospeed
+cfmakeraw
+cfsetispeed
+cfsetospeed
+cfsetspeed
+chdir
+chmod
+chown
+chroot
+clearenv
+clearerr
+clearerr_unlocked
+clock
+clock_adjtime
+clock_getcpuclockid
+clock_getres
+clock_gettime
+clock_nanosleep
+clock_settime
+clone
+close
+close_range 34
+closedir
+closelog
+cnd_broadcast 30
+cnd_destroy 30
+cnd_init 30
+cnd_signal 30
+cnd_timedwait 30
+cnd_wait 30
+connect
+copy_file_range 34
+creat
+creat64
+ctermid
+ctime
+ctime_r
+daemon
+daylight
+delete_module
+difftime
+dirfd
+dirname
+div
+dn_expand
+dprintf
+drand48
+dup
+dup2
+dup3
+duplocale
+endgrent
+endhostent
+endmntent
+endnetent
+endprotoent
+endpwent
+endservent
+endutent
+environ
+epoll_create
+epoll_create1
+epoll_ctl
+epoll_pwait
+epoll_pwait2 35
+epoll_pwait2_64 35
+epoll_pwait64
+epoll_wait
+erand48
+err
+error
+error_at_line
+error_message_count
+error_one_per_line
+error_print_progname
+errx
+ether_aton
+ether_aton_r
+ether_ntoa
+ether_ntoa_r
+eventfd
+eventfd_read
+eventfd_write
+execl
+execle
+execlp
+execv
+execve
+execvp
+execvpe
+exit
+faccessat
+fallocate
+fallocate64
+fchdir
+fchmod
+fchmodat
+fchown
+fchownat
+fclose
+fcntl
+fdatasync
+fdopen
+fdopendir
+feof
+feof_unlocked
+ferror
+ferror_unlocked
+fexecve
+fflush
+fflush_unlocked
+ffs
+ffsl 31
+ffsll 31
+fgetc
+fgetc_unlocked
+fgetln
+fgetpos
+fgetpos64
+fgets
+fgets_unlocked
+fgetwc
+fgetws
+fgetxattr
+fileno
+fileno_unlocked
+flistxattr
+flock
+flockfile
+fmemopen
+fnmatch
+fopen
+fopen64
+fork
+forkpty
+fpathconf
+fprintf
+fpurge
+fputc
+fputc_unlocked
+fputs
+fputs_unlocked
+fputwc
+fputws
+fread
+fread_unlocked
+free
+freeaddrinfo
+freeifaddrs
+freelocale
+fremovexattr
+freopen
+freopen64
+fscanf
+fseek
+fseeko
+fseeko64
+fsetpos
+fsetpos64
+fsetxattr
+fstat
+fstat64
+fstatat
+fstatat64
+fstatfs
+fstatfs64
+fstatvfs
+fstatvfs64
+fsync
+ftell
+ftello
+ftello64
+ftok
+ftruncate
+ftruncate64
+ftrylockfile
+fts_children
+fts_close
+fts_open
+fts_read
+fts_set
+ftw
+ftw64
+funlockfile
+funopen
+funopen64
+futimens
+futimes
+futimesat
+fwide
+fwprintf
+fwrite
+fwrite_unlocked
+fwscanf
+gai_strerror
+get_avphys_pages
+get_nprocs
+get_nprocs_conf
+get_phys_pages
+getaddrinfo
+getauxval
+getc
+getc_unlocked
+getchar
+getchar_unlocked
+getcwd
+getdelim
+getdomainname
+getegid
+getentropy
+getenv
+geteuid
+getgid
+getgrent
+getgrgid
+getgrgid_r
+getgrnam
+getgrnam_r
+getgrouplist
+getgroups
+gethostbyaddr
+gethostbyaddr_r
+gethostbyname
+gethostbyname2
+gethostbyname2_r
+gethostbyname_r
+gethostent
+gethostname
+getifaddrs
+getitimer
+getline
+getloadavg
+getlogin
+getlogin_r
+getmntent
+getmntent_r
+getnameinfo
+getnetbyaddr
+getnetbyname
+getnetent
+getopt
+getopt_long
+getopt_long_only
+getpagesize
+getpeername
+getpgid
+getpgrp
+getpid
+getppid
+getpriority
+getprogname
+getprotobyname
+getprotobynumber
+getprotoent
+getpt
+getpwent
+getpwnam
+getpwnam_r
+getpwuid
+getpwuid_r
+getrandom
+getresgid
+getresuid
+getrlimit
+getrlimit64
+getrusage
+gets
+getservbyname
+getservbyport
+getservent
+getsid
+getsockname
+getsockopt
+getsubopt
+gettid
+gettimeofday
+getuid
+getutent
+getwc
+getwchar
+getxattr
+glob
+globfree
+gmtime
+gmtime_r
+grantpt
+hasmntopt
+hcreate
+hcreate_r
+hdestroy
+hdestroy_r
+herror
+hsearch
+hsearch_r
+hstrerror
+htonl
+htons
+iconv
+iconv_close
+iconv_open
+if_freenameindex
+if_indextoname
+if_nameindex
+if_nametoindex
+imaxabs
+imaxdiv
+in6addr_any
+in6addr_loopback
+inet_addr
+inet_aton
+inet_lnaof
+inet_makeaddr
+inet_netof
+inet_network
+inet_nsap_addr
+inet_nsap_ntoa
+inet_ntoa
+inet_ntop
+inet_pton
+init_module
+initgroups
+initstate
+inotify_add_watch
+inotify_init
+inotify_init1
+inotify_rm_watch
+insque
+ioctl
+isalnum
+isalnum_l
+isalpha
+isalpha_l
+isascii
+isatty
+isblank
+isblank_l
+iscntrl
+iscntrl_l
+isdigit
+isdigit_l
+isfinite
+isfinitef
+isfinitel
+isgraph
+isgraph_l
+isinf
+isinff
+isinfl
+islower
+islower_l
+isnan
+isnanf
+isnanl
+isnormal
+isnormalf
+isnormall
+isprint
+isprint_l
+ispunct
+ispunct_l
+isspace
+isspace_l
+isupper
+isupper_l
+iswalnum
+iswalnum_l
+iswalpha
+iswalpha_l
+iswblank
+iswblank_l
+iswcntrl
+iswcntrl_l
+iswctype
+iswctype_l
+iswdigit
+iswdigit_l
+iswgraph
+iswgraph_l
+iswlower
+iswlower_l
+iswprint
+iswprint_l
+iswpunct
+iswpunct_l
+iswspace
+iswspace_l
+iswupper
+iswupper_l
+iswxdigit
+iswxdigit_l
+isxdigit
+isxdigit_l
+jrand48
+kill
+killpg
+klogctl
+labs
+lchown
+lcong48
+ldexp
+ldiv
+lfind
+lgetxattr
+link
+linkat
+listen
+listxattr
+llabs
+lldiv
+llistxattr
+localeconv
+localtime
+localtime_r
+localtime_rz 35
+lockf
+lockf64
+login_tty
+longjmp
+lrand48
+lremovexattr
+lsearch
+lseek
+lseek64
+lsetxattr
+lstat
+lstat64
+lutimes
+madvise
+mallinfo
+malloc
+malloc_info
+malloc_usable_size
+mallopt
+mblen
+mbrlen
+mbrtoc16
+mbrtoc32
+mbrtowc
+mbsinit
+mbsnrtowcs
+mbsrtowcs
+mbsrtowcs_l 35
+mbstowcs
+mbtowc
+memalign
+memccpy
+memchr
+memcmp
+memcpy
+memfd_create 30
+memmem
+memmove
+mempcpy
+memrchr
+memset
+memset_explicit 34
+mincore
+mkdir
+mkdirat
+mkdtemp
+mkfifo
+mkfifoat
+mknod
+mknodat
+mkostemp
+mkostemp64
+mkostemps
+mkostemps64
+mkstemp
+mkstemp64
+mkstemps
+mkstemps64
+mktemp
+mktime
+mktime_z 35
+mlock
+mlock2 30
+mlockall
+mmap
+mmap64
+mount
+mprotect
+mrand48
+mremap
+msgctl
+msgget
+msgrcv
+msgsnd
+msync
+mtx_destroy 30
+mtx_init 30
+mtx_lock 30
+mtx_timedlock 30
+mtx_trylock 30
+mtx_unlock 30
+munlock
+munlockall
+munmap
+nanosleep
+newlocale
+nftw
+nftw64
+nice
+nl_langinfo
+nl_langinfo_l
+nrand48
+ns_format_ttl
+ns_get16
+ns_get32
+ns_initparse
+ns_makecanon
+ns_msg_getflag
+ns_name_compress
+ns_name_ntol
+ns_name_ntop
+ns_name_pack
+ns_name_pton
+ns_name_rollback
+ns_name_skip
+ns_name_uncompress
+ns_name_unpack
+ns_parserr
+ns_put16
+ns_put32
+ns_samename
+ns_skiprr
+ns_sprintrr
+ns_sprintrrf
+nsdispatch
+ntohl
+ntohs
+open
+open64
+open_memstream
+open_wmemstream
+openat
+openat64
+opendir
+openlog
+openpty
+optarg
+opterr
+optind
+optopt
+optreset
+pathconf
+pause
+pclose
+perror
+personality
+pidfd_getfd 31
+pidfd_open 31
+pidfd_send_signal 31
+pipe
+pipe2
+poll
+popen
+posix_fadvise
+posix_fadvise64
+posix_fallocate
+posix_fallocate64
+posix_madvise
+posix_memalign
+posix_openpt
+posix_spawn
+posix_spawn_file_actions_addchdir_np 34
+posix_spawn_file_actions_addclose
+posix_spawn_file_actions_adddup2
+posix_spawn_file_actions_addfchdir_np 34
+posix_spawn_file_actions_addopen
+posix_spawn_file_actions_destroy
+posix_spawn_file_actions_init
+posix_spawnattr_destroy
+posix_spawnattr_getflags
+posix_spawnattr_getpgroup
+posix_spawnattr_getschedparam
+posix_spawnattr_getschedpolicy
+posix_spawnattr_getsigdefault
+posix_spawnattr_getsigdefault64
+posix_spawnattr_getsigmask
+posix_spawnattr_getsigmask64
+posix_spawnattr_init
+posix_spawnattr_setflags
+posix_spawnattr_setpgroup
+posix_spawnattr_setschedparam
+posix_spawnattr_setschedpolicy
+posix_spawnattr_setsigdefault
+posix_spawnattr_setsigdefault64
+posix_spawnattr_setsigmask
+posix_spawnattr_setsigmask64
+posix_spawnp
+ppoll
+ppoll64
+prctl
+pread
+pread64
+preadv
+preadv2 33
+preadv64
+preadv64v2 33
+printf
+prlimit
+prlimit64
+process_madvise 31
+process_vm_readv
+process_vm_writev
+pselect
+pselect64
+psiginfo
+psignal
+pthread_atfork
+pthread_attr_destroy
+pthread_attr_getdetachstate
+pthread_attr_getguardsize
+pthread_attr_getinheritsched
+pthread_attr_getschedparam
+pthread_attr_getschedpolicy
+pthread_attr_getscope
+pthread_attr_getstack
+pthread_attr_getstacksize
+pthread_attr_init
+pthread_attr_setdetachstate
+pthread_attr_setguardsize
+pthread_attr_setinheritsched
+pthread_attr_setschedparam
+pthread_attr_setschedpolicy
+pthread_attr_setscope
+pthread_attr_setstack
+pthread_attr_setstacksize
+pthread_barrier_destroy
+pthread_barrier_init
+pthread_barrier_wait
+pthread_barrierattr_destroy
+pthread_barrierattr_getpshared
+pthread_barrierattr_init
+pthread_barrierattr_setpshared
+pthread_cond_broadcast
+pthread_cond_clockwait 30
+pthread_cond_destroy
+pthread_cond_init
+pthread_cond_signal
+pthread_cond_timedwait
+pthread_cond_timedwait_monotonic_np
+pthread_cond_wait
+pthread_condattr_destroy
+pthread_condattr_getclock
+pthread_condattr_getpshared
+pthread_condattr_init
+pthread_condattr_setclock
+pthread_condattr_setpshared
+pthread_create
+pthread_detach
+pthread_equal
+pthread_exit
+pthread_getattr_np
+pthread_getcpuclockid
+pthread_getname_np
+pthread_getschedparam
+pthread_getspecific
+pthread_gettid_np
+pthread_join
+pthread_key_create
+pthread_key_delete
+pthread_kill
+pthread_mutex_clocklock 30
+pthread_mutex_destroy
+pthread_mutex_init
+pthread_mutex_lock
+pthread_mutex_timedlock
+pthread_mutex_timedlock_monotonic_np
+pthread_mutex_trylock
+pthread_mutex_unlock
+pthread_mutexattr_destroy
+pthread_mutexattr_getprotocol
+pthread_mutexattr_getpshared
+pthread_mutexattr_gettype
+pthread_mutexattr_init
+pthread_mutexattr_setprotocol
+pthread_mutexattr_setpshared
+pthread_mutexattr_settype
+pthread_once
+pthread_rwlock_clockrdlock 30
+pthread_rwlock_clockwrlock 30
+pthread_rwlock_destroy
+pthread_rwlock_init
+pthread_rwlock_rdlock
+pthread_rwlock_timedrdlock
+pthread_rwlock_timedrdlock_monotonic_np
+pthread_rwlock_timedwrlock
+pthread_rwlock_timedwrlock_monotonic_np
+pthread_rwlock_tryrdlock
+pthread_rwlock_trywrlock
+pthread_rwlock_unlock
+pthread_rwlock_wrlock
+pthread_rwlockattr_destroy
+pthread_rwlockattr_getkind_np
+pthread_rwlockattr_getpshared
+pthread_rwlockattr_init
+pthread_rwlockattr_setkind_np
+pthread_rwlockattr_setpshared
+pthread_self
+pthread_setname_np
+pthread_setschedparam
+pthread_setschedprio
+pthread_setspecific
+pthread_sigmask
+pthread_sigmask64
+pthread_sigqueue
+pthread_spin_destroy
+pthread_spin_init
+pthread_spin_lock
+pthread_spin_trylock
+pthread_spin_unlock
+ptrace
+ptsname
+ptsname_r
+putc
+putc_unlocked
+putchar
+putchar_unlocked
+putenv
+puts
+pututline
+putwc
+putwchar
+pwrite
+pwrite64
+pwritev
+pwritev2 33
+pwritev64
+pwritev64v2 33
+qsort
+quick_exit
+quotactl
+raise
+rand
+rand_r
+random
+read
+readahead
+readdir
+readdir64
+readdir64_r
+readdir_r
+readlink
+readlinkat
+readv
+realloc
+reallocarray
+realpath
+reboot
+recv
+recvfrom
+recvmmsg
+recvmsg
+regcomp
+regerror
+regexec
+regfree
+remove
+removexattr
+remque
+rename
+renameat
+renameat2 30
+res_init
+res_mkquery
+res_query
+res_search
+rewind
+rewinddir
+rmdir
+sbrk
+scandir
+scandir64
+scandirat
+scandirat64
+scanf
+sched_get_priority_max
+sched_get_priority_min
+sched_getaffinity
+sched_getcpu
+sched_getparam
+sched_getscheduler
+sched_rr_get_interval
+sched_setaffinity
+sched_setparam
+sched_setscheduler
+sched_yield
+seed48
+seekdir
+select
+sem_clockwait 30
+sem_close
+sem_destroy
+sem_getvalue
+sem_init
+sem_open
+sem_post
+sem_timedwait
+sem_timedwait_monotonic_np
+sem_trywait
+sem_unlink
+sem_wait
+semctl
+semget
+semop
+semtimedop
+send
+sendfile
+sendfile64
+sendmmsg
+sendmsg
+sendto
+setbuf
+setbuffer
+setdomainname
+setegid
+setenv
+seteuid
+setfsgid
+setfsuid
+setgid
+setgrent
+setgroups
+sethostent
+sethostname
+setitimer
+setjmp
+setlinebuf
+setlocale
+setlogmask
+setmntent
+setnetent
+setns
+setpgid
+setpgrp
+setpriority
+setprogname
+setprotoent
+setpwent
+setregid
+setresgid
+setresuid
+setreuid
+setrlimit
+setrlimit64
+setservent
+setsid
+setsockopt
+setstate
+settimeofday
+setuid
+setutent
+setvbuf
+setxattr
+shmat
+shmctl
+shmdt
+shmget
+shutdown
+sigaction
+sigaction64
+sigaddset
+sigaddset64
+sigaltstack
+sigblock
+sigdelset
+sigdelset64
+sigemptyset
+sigemptyset64
+sigfillset
+sigfillset64
+sighold
+sigignore
+siginterrupt
+sigismember
+sigismember64
+siglongjmp
+signal
+signalfd
+signalfd64
+sigpause
+sigpending
+sigpending64
+sigprocmask
+sigprocmask64
+sigqueue
+sigrelse
+sigset
+sigsetjmp
+sigsetmask
+sigsuspend
+sigsuspend64
+sigtimedwait
+sigtimedwait64
+sigwait
+sigwait64
+sigwaitinfo
+sigwaitinfo64
+sleep
+snprintf
+socket
+socketpair
+splice
+sprintf
+srand
+srand48
+srandom
+sscanf
+stat
+stat64
+statfs
+statfs64
+statvfs
+statvfs64
+statx 30
+stderr
+stdin
+stdout
+stpcpy
+stpncpy
+strcasecmp
+strcasecmp_l
+strcasestr
+strcat
+strchr
+strchrnul
+strcmp
+strcoll
+strcoll_l
+strcpy
+strcspn
+strdup
+strerror
+strerror_l
+strerror_r
+strerrorname_np 35
+strftime
+strftime_l
+strlcat
+strlcpy
+strlen
+strncasecmp
+strncasecmp_l
+strncat
+strncmp
+strncpy
+strndup
+strnlen
+strpbrk
+strptime
+strptime_l
+strrchr
+strsep
+strsignal
+strspn
+strstr
+strtod
+strtod_l
+strtof
+strtof_l
+strtoimax
+strtok
+strtok_r
+strtol
+strtol_l
+strtold
+strtold_l
+strtoll
+strtoll_l
+strtoul
+strtoul_l
+strtoull
+strtoull_l
+strtoumax
+strxfrm
+strxfrm_l
+swab
+swapoff
+swapon
+swprintf
+swscanf
+symlink
+symlinkat
+sync
+sync_file_range
+syncfs
+sys_siglist
+sys_signame
+syscall
+sysconf
+sysinfo
+syslog
+system
+tcdrain
+tcflow
+tcflush
+tcgetattr
+tcgetpgrp
+tcgetsid
+tcgetwinsize 35
+tcsendbreak
+tcsetattr
+tcsetpgrp
+tcsetwinsize 35
+tdelete
+tdestroy
+tee
+telldir
+tempnam
+tfind
+tgkill
+thrd_create 30
+thrd_current 30
+thrd_detach 30
+thrd_equal 30
+thrd_exit 30
+thrd_join 30
+thrd_sleep 30
+thrd_yield 30
+time
+timegm
+timelocal
+timer_create
+timer_delete
+timer_getoverrun
+timer_gettime
+timer_settime
+timerfd_create
+timerfd_gettime
+timerfd_settime
+times
+timespec_get
+timespec_getres 35
+timezone
+tmpfile
+tmpfile64
+tmpnam
+toascii
+tolower
+tolower_l
+toupper
+toupper_l
+towctrans
+towctrans_l
+towlower
+towlower_l
+towupper
+towupper_l
+truncate
+truncate64
+tsearch
+tss_create 30
+tss_delete 30
+tss_get 30
+tss_set 30
+ttyname
+ttyname_r
+twalk
+tzalloc 35
+tzfree 35
+tzname
+tzset
+umask
+umount
+umount2
+uname
+ungetc
+ungetwc
+unlink
+unlinkat
+unlockpt
+unsetenv
+unshare
+uselocale
+usleep
+utime
+utimensat
+utimes
+utmpname
+vasprintf
+vdprintf
+verr
+verrx
+vfork
+vfprintf
+vfscanf
+vfwprintf
+vfwscanf
+vmsplice
+vprintf
+vscanf
+vsnprintf
+vsprintf
+vsscanf
+vswprintf
+vswscanf
+vsyslog
+vwarn
+vwarnx
+vwprintf
+vwscanf
+wait
+wait4
+waitid
+waitpid
+warn
+warnx
+wcpcpy
+wcpncpy
+wcrtomb
+wcscasecmp
+wcscasecmp_l
+wcscat
+wcschr
+wcscmp
+wcscoll
+wcscoll_l
+wcscpy
+wcscspn
+wcsdup
+wcsftime
+wcsftime_l
+wcslcat
+wcslcpy
+wcslen
+wcsncasecmp
+wcsncasecmp_l
+wcsncat
+wcsncmp
+wcsncpy
+wcsnlen
+wcsnrtombs
+wcspbrk
+wcsrchr
+wcsrtombs
+wcsrtombs_l 35
+wcsspn
+wcsstr
+wcstod
+wcstod_l
+wcstof
+wcstof_l
+wcstoimax
+wcstok
+wcstol
+wcstol_l
+wcstold
+wcstold_l
+wcstoll
+wcstoll_l
+wcstombs
+wcstoul
+wcstoul_l
+wcstoull
+wcstoull_l
+wcstoumax
+wcswidth
+wcsxfrm
+wcsxfrm_l
+wctob
+wctomb
+wctrans
+wctrans_l
+wctype
+wctype_l
+wcwidth
+wmemchr
+wmemcmp
+wmemcpy
+wmemmove
+wmempcpy
+wmemset
+wprintf
+write
+writev
+wscanf
+libm.so
+__fe_dfl_env
+__signbit
+__signbitf
+__signbitl
+acos
+acosf
+acosh
+acoshf
+acoshl
+acosl
+asin
+asinf
+asinh
+asinhf
+asinhl
+asinl
+atan
+atan2
+atan2f
+atan2l
+atanf
+atanh
+atanhf
+atanhl
+atanl
+cabs
+cabsf
+cabsl
+cacos
+cacosf
+cacosh
+cacoshf
+cacoshl
+cacosl
+carg
+cargf
+cargl
+casin
+casinf
+casinh
+casinhf
+casinhl
+casinl
+catan
+catanf
+catanh
+catanhf
+catanhl
+catanl
+cbrt
+cbrtf
+cbrtl
+ccos
+ccosf
+ccosh
+ccoshf
+ccoshl
+ccosl
+ceil
+ceilf
+ceill
+cexp
+cexpf
+cexpl
+cimag
+cimagf
+cimagl
+clog
+clogf
+clogl
+conj
+conjf
+conjl
+copysign
+copysignf
+copysignl
+cos
+cosf
+cosh
+coshf
+coshl
+cosl
+cpow
+cpowf
+cpowl
+cproj
+cprojf
+cprojl
+creal
+crealf
+creall
+csin
+csinf
+csinh
+csinhf
+csinhl
+csinl
+csqrt
+csqrtf
+csqrtl
+ctan
+ctanf
+ctanh
+ctanhf
+ctanhl
+ctanl
+drem
+dremf
+erf
+erfc
+erfcf
+erfcl
+erff
+erfl
+exp
+exp2
+exp2f
+exp2l
+expf
+expl
+expm1
+expm1f
+expm1l
+fabs
+fabsf
+fabsl
+fdim
+fdimf
+fdiml
+feclearexcept
+fedisableexcept
+feenableexcept
+fegetenv
+fegetexcept
+fegetexceptflag
+fegetround
+feholdexcept
+feraiseexcept
+fesetenv
+fesetexceptflag
+fesetround
+fetestexcept
+feupdateenv
+finite
+finitef
+floor
+floorf
+floorl
+fma
+fmaf
+fmal
+fmax
+fmaxf
+fmaxl
+fmin
+fminf
+fminl
+fmod
+fmodf
+fmodl
+frexp
+frexpf
+frexpl
+gamma
+gamma_r
+gammaf
+gammaf_r
+hypot
+hypotf
+hypotl
+ilogb
+ilogbf
+ilogbl
+j0
+j0f
+j1
+j1f
+jn
+jnf
+ldexpf
+ldexpl
+lgamma
+lgamma_r
+lgammaf
+lgammaf_r
+lgammal
+lgammal_r
+llrint
+llrintf
+llrintl
+llround
+llroundf
+llroundl
+log
+log10
+log10f
+log10l
+log1p
+log1pf
+log1pl
+log2
+log2f
+log2l
+logb
+logbf
+logbl
+logf
+logl
+lrint
+lrintf
+lrintl
+lround
+lroundf
+lroundl
+modf
+modff
+modfl
+nan
+nanf
+nanl
+nearbyint
+nearbyintf
+nearbyintl
+nextafter
+nextafterf
+nextafterl
+nexttoward
+nexttowardf
+nexttowardl
+pow
+powf
+powl
+remainder
+remainderf
+remainderl
+remquo
+remquof
+remquol
+rint
+rintf
+rintl
+round
+roundf
+roundl
+scalb
+scalbf
+scalbln
+scalblnf
+scalblnl
+scalbn
+scalbnf
+scalbnl
+signgam
+significand
+significandf
+significandl
+sin
+sincos
+sincosf
+sincosl
+sinf
+sinh
+sinhf
+sinhl
+sinl
+sqrt
+sqrtf
+sqrtl
+tan
+tanf
+tanh
+tanhf
+tanhl
+tanl
+tgamma
+tgammaf
+tgammal
+trunc
+truncf
+truncl
+y0
+y0f
+y1
+y1f
+yn
+ynf
+libdl.so
+__cfi_shadow_size
+__cfi_slowpath
+__cfi_slowpath_diag
+android_dlopen_ext
+android_get_application_target_sdk_version
+dl_iterate_phdr
+dladdr
+dlclose
+dlerror
+dlopen
+dlsym
+dlvsym
+liblog.so
+__android_log_assert
+__android_log_buf_print
+__android_log_buf_write
+__android_log_call_aborter 30
+__android_log_default_aborter 30
+__android_log_get_minimum_priority 30
+__android_log_is_loggable
+__android_log_is_loggable_len
+__android_log_logd_logger 30
+__android_log_print
+__android_log_set_aborter 30
+__android_log_set_default_tag 30
+__android_log_set_logger 30
+__android_log_set_minimum_priority 30
+__android_log_stderr_logger 30
+__android_log_vprint
+__android_log_write
+__android_log_write_log_message 30
+libandroid.so
+AAssetDir_close
+AAssetDir_getNextFileName
+AAssetDir_rewind
+AAssetManager_fromJava
+AAssetManager_open
+AAssetManager_openDir
+AAsset_close
+AAsset_getBuffer
+AAsset_getLength
+AAsset_getLength64
+AAsset_getRemainingLength
+AAsset_getRemainingLength64
+AAsset_isAllocated
+AAsset_openFileDescriptor
+AAsset_openFileDescriptor64
+AAsset_read
+AAsset_seek
+AAsset_seek64
+AChoreographerFrameCallbackData_getFrameTimeNanos 33
+AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos 33
+AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos 33
+AChoreographerFrameCallbackData_getFrameTimelineVsyncId 33
+AChoreographerFrameCallbackData_getFrameTimelinesLength 33
+AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex 33
+AChoreographer_getInstance
+AChoreographer_postFrameCallback
+AChoreographer_postFrameCallback64
+AChoreographer_postFrameCallbackDelayed
+AChoreographer_postFrameCallbackDelayed64
+AChoreographer_postVsyncCallback 33
+AChoreographer_registerRefreshRateCallback 30
+AChoreographer_unregisterRefreshRateCallback 30
+AConfiguration_copy
+AConfiguration_delete
+AConfiguration_diff
+AConfiguration_fromAssetManager
+AConfiguration_getCountry
+AConfiguration_getDensity
+AConfiguration_getGrammaticalGender 34
+AConfiguration_getKeyboard
+AConfiguration_getKeysHidden
+AConfiguration_getLanguage
+AConfiguration_getLayoutDirection
+AConfiguration_getMcc
+AConfiguration_getMnc
+AConfiguration_getNavHidden
+AConfiguration_getNavigation
+AConfiguration_getOrientation
+AConfiguration_getScreenHeightDp
+AConfiguration_getScreenLong
+AConfiguration_getScreenRound 30
+AConfiguration_getScreenSize
+AConfiguration_getScreenWidthDp
+AConfiguration_getSdkVersion
+AConfiguration_getSmallestScreenWidthDp
+AConfiguration_getTouchscreen
+AConfiguration_getUiModeNight
+AConfiguration_getUiModeType
+AConfiguration_isBetterThan
+AConfiguration_match
+AConfiguration_new
+AConfiguration_setCountry
+AConfiguration_setDensity
+AConfiguration_setGrammaticalGender 34
+AConfiguration_setKeyboard
+AConfiguration_setKeysHidden
+AConfiguration_setLanguage
+AConfiguration_setLayoutDirection
+AConfiguration_setMcc
+AConfiguration_setMnc
+AConfiguration_setNavHidden
+AConfiguration_setNavigation
+AConfiguration_setOrientation
+AConfiguration_setScreenHeightDp
+AConfiguration_setScreenLong
+AConfiguration_setScreenSize
+AConfiguration_setScreenWidthDp
+AConfiguration_setSdkVersion
+AConfiguration_setSmallestScreenWidthDp
+AConfiguration_setTouchscreen
+AConfiguration_setUiModeNight
+AConfiguration_setUiModeType
+AFontMatcher_create
+AFontMatcher_destroy
+AFontMatcher_match
+AFontMatcher_setFamilyVariant
+AFontMatcher_setLocales
+AFontMatcher_setStyle
+AFont_close
+AFont_getAxisCount
+AFont_getAxisTag
+AFont_getAxisValue
+AFont_getCollectionIndex
+AFont_getFontFilePath
+AFont_getLocale
+AFont_getWeight
+AFont_isItalic
+AHardwareBuffer_acquire
+AHardwareBuffer_allocate
+AHardwareBuffer_describe
+AHardwareBuffer_fromHardwareBuffer
+AHardwareBuffer_getId 31
+AHardwareBuffer_getNativeHandle
+AHardwareBuffer_isSupported
+AHardwareBuffer_lock
+AHardwareBuffer_lockAndGetInfo
+AHardwareBuffer_lockPlanes
+AHardwareBuffer_recvHandleFromUnixSocket
+AHardwareBuffer_release
+AHardwareBuffer_sendHandleToUnixSocket
+AHardwareBuffer_toHardwareBuffer
+AHardwareBuffer_unlock
+AInputEvent_getDeviceId
+AInputEvent_getSource
+AInputEvent_getType
+AInputEvent_release 31
+AInputEvent_toJava 35
+AInputQueue_attachLooper
+AInputQueue_detachLooper
+AInputQueue_finishEvent
+AInputQueue_fromJava 33
+AInputQueue_getEvent
+AInputQueue_hasEvents
+AInputQueue_preDispatchEvent
+AInputReceiverCallbacks_create 35
+AInputReceiverCallbacks_release 35
+AInputReceiverCallbacks_setKeyEventCallback 35
+AInputReceiverCallbacks_setMotionEventCallback 35
+AInputReceiver_createBatchedInputReceiver 35
+AInputReceiver_createUnbatchedInputReceiver 35
+AInputReceiver_getInputTransferToken 35
+AInputReceiver_release 35
+AInputTransferToken_fromJava 35
+AInputTransferToken_release 35
+AInputTransferToken_toJava 35
+AKeyEvent_fromJava 31
+AKeyEvent_getAction
+AKeyEvent_getDownTime
+AKeyEvent_getEventTime
+AKeyEvent_getFlags
+AKeyEvent_getKeyCode
+AKeyEvent_getMetaState
+AKeyEvent_getRepeatCount
+AKeyEvent_getScanCode
+ALooper_acquire
+ALooper_addFd
+ALooper_forThread
+ALooper_pollAll
+ALooper_pollOnce
+ALooper_prepare
+ALooper_release
+ALooper_removeFd
+ALooper_wake
+AMotionEvent_fromJava 31
+AMotionEvent_getAction
+AMotionEvent_getActionButton 33
+AMotionEvent_getAxisValue
+AMotionEvent_getButtonState
+AMotionEvent_getClassification 33
+AMotionEvent_getDownTime
+AMotionEvent_getEdgeFlags
+AMotionEvent_getEventTime
+AMotionEvent_getFlags
+AMotionEvent_getHistoricalAxisValue
+AMotionEvent_getHistoricalEventTime
+AMotionEvent_getHistoricalOrientation
+AMotionEvent_getHistoricalPressure
+AMotionEvent_getHistoricalRawX
+AMotionEvent_getHistoricalRawY
+AMotionEvent_getHistoricalSize
+AMotionEvent_getHistoricalToolMajor
+AMotionEvent_getHistoricalToolMinor
+AMotionEvent_getHistoricalTouchMajor
+AMotionEvent_getHistoricalTouchMinor
+AMotionEvent_getHistoricalX
+AMotionEvent_getHistoricalY
+AMotionEvent_getHistorySize
+AMotionEvent_getMetaState
+AMotionEvent_getOrientation
+AMotionEvent_getPointerCount
+AMotionEvent_getPointerId
+AMotionEvent_getPressure
+AMotionEvent_getRawX
+AMotionEvent_getRawY
+AMotionEvent_getSize
+AMotionEvent_getToolMajor
+AMotionEvent_getToolMinor
+AMotionEvent_getToolType
+AMotionEvent_getTouchMajor
+AMotionEvent_getTouchMinor
+AMotionEvent_getX
+AMotionEvent_getXOffset
+AMotionEvent_getXPrecision
+AMotionEvent_getY
+AMotionEvent_getYOffset
+AMotionEvent_getYPrecision
+ANativeActivity_finish
+ANativeActivity_hideSoftInput
+ANativeActivity_setWindowFlags
+ANativeActivity_setWindowFormat
+ANativeActivity_showSoftInput
+ANativeWindow_acquire
+ANativeWindow_fromSurface
+ANativeWindow_getFormat
+ANativeWindow_getHeight
+ANativeWindow_getWidth
+ANativeWindow_lock
+ANativeWindow_release
+ANativeWindow_setBuffersGeometry
+ANativeWindow_toSurface
+ANativeWindow_unlockAndPost
+AObbInfo_delete
+AObbInfo_getFlags
+AObbInfo_getPackageName
+AObbInfo_getVersion
+AObbScanner_getObbInfo
+APerformanceHint_closeSession 33
+APerformanceHint_createSession 33
+APerformanceHint_getManager 33
+APerformanceHint_getPreferredUpdateRateNanos 33
+APerformanceHint_reportActualWorkDuration 33
+APerformanceHint_reportActualWorkDuration2 35
+APerformanceHint_setPreferPowerEfficiency 35
+APerformanceHint_setThreads 34
+APerformanceHint_updateTargetWorkDuration 33
+APermissionManager_checkPermission 31
+ASensorEventQueue_disableSensor
+ASensorEventQueue_enableSensor
+ASensorEventQueue_getEvents
+ASensorEventQueue_hasEvents
+ASensorEventQueue_registerSensor
+ASensorEventQueue_requestAdditionalInfoEvents
+ASensorEventQueue_setEventRate
+ASensorManager_configureDirectReport
+ASensorManager_createEventQueue
+ASensorManager_createHardwareBufferDirectChannel
+ASensorManager_createSharedMemoryDirectChannel
+ASensorManager_destroyDirectChannel
+ASensorManager_destroyEventQueue
+ASensorManager_getDefaultSensor
+ASensorManager_getDefaultSensorEx
+ASensorManager_getDynamicSensorList 33
+ASensorManager_getInstance
+ASensorManager_getInstanceForPackage
+ASensorManager_getSensorList
+ASensor_getFifoMaxEventCount
+ASensor_getFifoReservedEventCount
+ASensor_getHandle
+ASensor_getHighestDirectReportRateLevel
+ASensor_getMinDelay
+ASensor_getName
+ASensor_getReportingMode
+ASensor_getResolution
+ASensor_getStringType
+ASensor_getType
+ASensor_getVendor
+ASensor_isDirectChannelTypeSupported
+ASensor_isWakeUpSensor
+ASharedMemory_create
+ASharedMemory_dupFromJava
+ASharedMemory_getSize
+ASharedMemory_setProt
+AStorageManager_delete
+AStorageManager_getMountedObbPath
+AStorageManager_isObbMounted
+AStorageManager_mountObb
+AStorageManager_new
+AStorageManager_unmountObb
+ASurfaceControl_acquire 31
+ASurfaceControl_create
+ASurfaceControl_createFromWindow
+ASurfaceControl_fromJava 34
+ASurfaceControl_release
+ASurfaceTexture_acquireANativeWindow
+ASurfaceTexture_attachToGLContext
+ASurfaceTexture_detachFromGLContext
+ASurfaceTexture_fromSurfaceTexture
+ASurfaceTexture_getTimestamp
+ASurfaceTexture_getTransformMatrix
+ASurfaceTexture_release
+ASurfaceTexture_updateTexImage
+ASurfaceTransactionStats_getASurfaceControls
+ASurfaceTransactionStats_getAcquireTime
+ASurfaceTransactionStats_getLatchTime
+ASurfaceTransactionStats_getPresentFenceFd
+ASurfaceTransactionStats_getPreviousReleaseFenceFd
+ASurfaceTransactionStats_releaseASurfaceControls
+ASurfaceTransaction_apply
+ASurfaceTransaction_clearFrameRate 34
+ASurfaceTransaction_create
+ASurfaceTransaction_delete
+ASurfaceTransaction_fromJava 34
+ASurfaceTransaction_reparent
+ASurfaceTransaction_setBuffer
+ASurfaceTransaction_setBufferAlpha
+ASurfaceTransaction_setBufferDataSpace
+ASurfaceTransaction_setBufferTransform 31
+ASurfaceTransaction_setBufferTransparency
+ASurfaceTransaction_setColor
+ASurfaceTransaction_setCrop 31
+ASurfaceTransaction_setDamageRegion
+ASurfaceTransaction_setDesiredHdrHeadroom 35
+ASurfaceTransaction_setDesiredPresentTime
+ASurfaceTransaction_setEnableBackPressure 31
+ASurfaceTransaction_setExtendedRangeBrightness 34
+ASurfaceTransaction_setFrameRate 30
+ASurfaceTransaction_setFrameRateWithChangeStrategy 31
+ASurfaceTransaction_setFrameTimeline 33
+ASurfaceTransaction_setGeometry
+ASurfaceTransaction_setHdrMetadata_cta861_3
+ASurfaceTransaction_setHdrMetadata_smpte2086
+ASurfaceTransaction_setOnCommit 31
+ASurfaceTransaction_setOnComplete
+ASurfaceTransaction_setPosition 31
+ASurfaceTransaction_setScale 31
+ASurfaceTransaction_setVisibility
+ASurfaceTransaction_setZOrder
+ASystemFontIterator_close
+ASystemFontIterator_next
+ASystemFontIterator_open
+AThermal_acquireManager 30
+AThermal_getCurrentThermalStatus 30
+AThermal_getThermalHeadroom 31
+AThermal_getThermalHeadroomThresholds 35
+AThermal_registerThermalStatusListener 30
+AThermal_releaseManager 30
+AThermal_unregisterThermalStatusListener 30
+ATrace_beginAsyncSection
+ATrace_beginSection
+ATrace_endAsyncSection
+ATrace_endSection
+ATrace_isEnabled
+ATrace_setCounter
+AWorkDuration_create 35
+AWorkDuration_release 35
+AWorkDuration_setActualCpuDurationNanos 35
+AWorkDuration_setActualGpuDurationNanos 35
+AWorkDuration_setActualTotalDurationNanos 35
+AWorkDuration_setWorkPeriodStartTimestampNanos 35
+android_getaddrinfofornetwork
+android_getprocdns 31
+android_getprocnetwork 31
+android_res_cancel
+android_res_nquery
+android_res_nresult
+android_res_nsend
+android_setprocdns 31
+android_setprocnetwork
+android_setsocknetwork
+android_tag_socket 33
+android_tag_socket_with_uid 33
+android_untag_socket 33
+libEGL.so
+eglBindAPI
+eglBindTexImage
+eglChooseConfig
+eglClientWaitSync
+eglClientWaitSyncKHR
+eglCopyBuffers
+eglCreateContext
+eglCreateImage
+eglCreateImageKHR
+eglCreateNativeClientBufferANDROID
+eglCreatePbufferFromClientBuffer
+eglCreatePbufferSurface
+eglCreatePixmapSurface
+eglCreatePlatformPixmapSurface
+eglCreatePlatformWindowSurface
+eglCreateStreamFromFileDescriptorKHR
+eglCreateStreamKHR
+eglCreateStreamProducerSurfaceKHR
+eglCreateSync
+eglCreateSyncKHR
+eglCreateWindowSurface
+eglDestroyContext
+eglDestroyImage
+eglDestroyImageKHR
+eglDestroyStreamKHR
+eglDestroySurface
+eglDestroySync
+eglDestroySyncKHR
+eglGetConfigAttrib
+eglGetConfigs
+eglGetCurrentContext
+eglGetCurrentDisplay
+eglGetCurrentSurface
+eglGetDisplay
+eglGetError
+eglGetNativeClientBufferANDROID
+eglGetPlatformDisplay
+eglGetProcAddress
+eglGetStreamFileDescriptorKHR
+eglGetSyncAttrib
+eglGetSyncAttribKHR
+eglGetSystemTimeFrequencyNV
+eglGetSystemTimeNV
+eglInitialize
+eglLockSurfaceKHR
+eglMakeCurrent
+eglPresentationTimeANDROID
+eglQueryAPI
+eglQueryContext
+eglQueryStreamKHR
+eglQueryStreamTimeKHR
+eglQueryStreamu64KHR
+eglQueryString
+eglQuerySurface
+eglReleaseTexImage
+eglReleaseThread
+eglSetDamageRegionKHR
+eglSignalSyncKHR
+eglStreamAttribKHR
+eglStreamConsumerAcquireKHR
+eglStreamConsumerGLTextureExternalKHR
+eglStreamConsumerReleaseKHR
+eglSurfaceAttrib
+eglSwapBuffers
+eglSwapBuffersWithDamageKHR
+eglSwapInterval
+eglTerminate
+eglUnlockSurfaceKHR
+eglWaitClient
+eglWaitGL
+eglWaitNative
+eglWaitSync
+eglWaitSyncKHR
+libGLESv2.so
+glActiveTexture
+glAttachShader
+glBeginPerfMonitorAMD
+glBindAttribLocation
+glBindBuffer
+glBindFramebuffer
+glBindRenderbuffer
+glBindTexture
+glBindVertexArrayOES
+glBlendColor
+glBlendEquation
+glBlendEquationSeparate
+glBlendFunc
+glBlendFuncSeparate
+glBufferData
+glBufferSubData
+glCheckFramebufferStatus
+glClear
+glClearColor
+glClearDepthf
+glClearStencil
+glColorMask
+glCompileShader
+glCompressedTexImage2D
+glCompressedTexImage3DOES
+glCompressedTexSubImage2D
+glCompressedTexSubImage3DOES
+glCopyTexImage2D
+glCopyTexSubImage2D
+glCopyTexSubImage3DOES
+glCoverageMaskNV
+glCoverageOperationNV
+glCreateProgram
+glCreateShader
+glCullFace
+glDeleteBuffers
+glDeleteFencesNV
+glDeleteFramebuffers
+glDeletePerfMonitorsAMD
+glDeleteProgram
+glDeleteRenderbuffers
+glDeleteShader
+glDeleteTextures
+glDeleteVertexArraysOES
+glDepthFunc
+glDepthMask
+glDepthRangef
+glDetachShader
+glDisable
+glDisableDriverControlQCOM
+glDisableVertexAttribArray
+glDiscardFramebufferEXT
+glDrawArrays
+glDrawElements
+glEGLImageTargetRenderbufferStorageOES
+glEGLImageTargetTexture2DOES
+glEnable
+glEnableDriverControlQCOM
+glEnableVertexAttribArray
+glEndPerfMonitorAMD
+glEndTilingQCOM
+glExtGetBufferPointervQCOM
+glExtGetBuffersQCOM
+glExtGetFramebuffersQCOM
+glExtGetProgramBinarySourceQCOM
+glExtGetProgramsQCOM
+glExtGetRenderbuffersQCOM
+glExtGetShadersQCOM
+glExtGetTexLevelParameterivQCOM
+glExtGetTexSubImageQCOM
+glExtGetTexturesQCOM
+glExtIsProgramBinaryQCOM
+glExtTexObjectStateOverrideiQCOM
+glFinish
+glFinishFenceNV
+glFlush
+glFramebufferRenderbuffer
+glFramebufferTexture2D
+glFramebufferTexture2DMultisampleEXT
+glFramebufferTexture2DMultisampleIMG
+glFramebufferTexture3DOES
+glFrontFace
+glGenBuffers
+glGenFencesNV
+glGenFramebuffers
+glGenPerfMonitorsAMD
+glGenRenderbuffers
+glGenTextures
+glGenVertexArraysOES
+glGenerateMipmap
+glGetActiveAttrib
+glGetActiveUniform
+glGetAttachedShaders
+glGetAttribLocation
+glGetBooleanv
+glGetBufferParameteriv
+glGetBufferPointervOES
+glGetDriverControlStringQCOM
+glGetDriverControlsQCOM
+glGetError
+glGetFenceivNV
+glGetFloatv
+glGetFramebufferAttachmentParameteriv
+glGetIntegerv
+glGetPerfMonitorCounterDataAMD
+glGetPerfMonitorCounterInfoAMD
+glGetPerfMonitorCounterStringAMD
+glGetPerfMonitorCountersAMD
+glGetPerfMonitorGroupStringAMD
+glGetPerfMonitorGroupsAMD
+glGetProgramBinaryOES
+glGetProgramInfoLog
+glGetProgramiv
+glGetRenderbufferParameteriv
+glGetShaderInfoLog
+glGetShaderPrecisionFormat
+glGetShaderSource
+glGetShaderiv
+glGetString
+glGetTexParameterfv
+glGetTexParameteriv
+glGetUniformLocation
+glGetUniformfv
+glGetUniformiv
+glGetVertexAttribPointerv
+glGetVertexAttribfv
+glGetVertexAttribiv
+glHint
+glIsBuffer
+glIsEnabled
+glIsFenceNV
+glIsFramebuffer
+glIsProgram
+glIsRenderbuffer
+glIsShader
+glIsTexture
+glIsVertexArrayOES
+glLineWidth
+glLinkProgram
+glMapBufferOES
+glMultiDrawArraysEXT
+glMultiDrawElementsEXT
+glPixelStorei
+glPolygonOffset
+glProgramBinaryOES
+glReadPixels
+glReleaseShaderCompiler
+glRenderbufferStorage
+glRenderbufferStorageMultisampleEXT
+glRenderbufferStorageMultisampleIMG
+glSampleCoverage
+glScissor
+glSelectPerfMonitorCountersAMD
+glSetFenceNV
+glShaderBinary
+glShaderSource
+glStartTilingQCOM
+glStencilFunc
+glStencilFuncSeparate
+glStencilMask
+glStencilMaskSeparate
+glStencilOp
+glStencilOpSeparate
+glTestFenceNV
+glTexImage2D
+glTexImage3DOES
+glTexParameterf
+glTexParameterfv
+glTexParameteri
+glTexParameteriv
+glTexSubImage2D
+glTexSubImage3DOES
+glUniform1f
+glUniform1fv
+glUniform1i
+glUniform1iv
+glUniform2f
+glUniform2fv
+glUniform2i
+glUniform2iv
+glUniform3f
+glUniform3fv
+glUniform3i
+glUniform3iv
+glUniform4f
+glUniform4fv
+glUniform4i
+glUniform4iv
+glUniformMatrix2fv
+glUniformMatrix3fv
+glUniformMatrix4fv
+glUnmapBufferOES
+glUseProgram
+glValidateProgram
+glVertexAttrib1f
+glVertexAttrib1fv
+glVertexAttrib2f
+glVertexAttrib2fv
+glVertexAttrib3f
+glVertexAttrib3fv
+glVertexAttrib4f
+glVertexAttrib4fv
+glVertexAttribPointer
+glViewport
+libGLESv3.so
+glActiveShaderProgram
+glActiveTexture
+glAttachShader
+glBeginQuery
+glBeginTransformFeedback
+glBindAttribLocation
+glBindBuffer
+glBindBufferBase
+glBindBufferRange
+glBindFramebuffer
+glBindImageTexture
+glBindProgramPipeline
+glBindRenderbuffer
+glBindSampler
+glBindTexture
+glBindTransformFeedback
+glBindVertexArray
+glBindVertexArrayOES
+glBindVertexBuffer
+glBlendBarrier
+glBlendBarrierKHR
+glBlendColor
+glBlendEquation
+glBlendEquationSeparate
+glBlendEquationSeparatei
+glBlendEquationSeparateiEXT
+glBlendEquationi
+glBlendEquationiEXT
+glBlendFunc
+glBlendFuncSeparate
+glBlendFuncSeparatei
+glBlendFuncSeparateiEXT
+glBlendFunci
+glBlendFunciEXT
+glBlitFramebuffer
+glBufferData
+glBufferStorageEXT
+glBufferStorageExternalEXT
+glBufferSubData
+glCheckFramebufferStatus
+glClear
+glClearBufferfi
+glClearBufferfv
+glClearBufferiv
+glClearBufferuiv
+glClearColor
+glClearDepthf
+glClearStencil
+glClientWaitSync
+glColorMask
+glColorMaski
+glColorMaskiEXT
+glCompileShader
+glCompressedTexImage2D
+glCompressedTexImage3D
+glCompressedTexImage3DOES
+glCompressedTexSubImage2D
+glCompressedTexSubImage3D
+glCompressedTexSubImage3DOES
+glCopyBufferSubData
+glCopyImageSubData
+glCopyImageSubDataEXT
+glCopyTexImage2D
+glCopyTexSubImage2D
+glCopyTexSubImage3D
+glCopyTexSubImage3DOES
+glCreateProgram
+glCreateShader
+glCreateShaderProgramv
+glCullFace
+glDebugMessageCallback
+glDebugMessageCallbackKHR
+glDebugMessageControl
+glDebugMessageControlKHR
+glDebugMessageInsert
+glDebugMessageInsertKHR
+glDeleteBuffers
+glDeleteFramebuffers
+glDeleteProgram
+glDeleteProgramPipelines
+glDeleteQueries
+glDeleteRenderbuffers
+glDeleteSamplers
+glDeleteShader
+glDeleteSync
+glDeleteTextures
+glDeleteTransformFeedbacks
+glDeleteVertexArrays
+glDeleteVertexArraysOES
+glDepthFunc
+glDepthMask
+glDepthRangef
+glDetachShader
+glDisable
+glDisableVertexAttribArray
+glDisablei
+glDisableiEXT
+glDispatchCompute
+glDispatchComputeIndirect
+glDrawArrays
+glDrawArraysIndirect
+glDrawArraysInstanced
+glDrawBuffers
+glDrawElements
+glDrawElementsBaseVertex
+glDrawElementsIndirect
+glDrawElementsInstanced
+glDrawElementsInstancedBaseVertex
+glDrawRangeElements
+glDrawRangeElementsBaseVertex
+glEGLImageTargetRenderbufferStorageOES
+glEGLImageTargetTexStorageEXT
+glEGLImageTargetTexture2DOES
+glEnable
+glEnableVertexAttribArray
+glEnablei
+glEnableiEXT
+glEndQuery
+glEndTransformFeedback
+glFenceSync
+glFinish
+glFlush
+glFlushMappedBufferRange
+glFramebufferParameteri
+glFramebufferRenderbuffer
+glFramebufferTexture
+glFramebufferTexture2D
+glFramebufferTexture2DMultisampleEXT
+glFramebufferTexture3DOES
+glFramebufferTextureEXT
+glFramebufferTextureLayer
+glFramebufferTextureMultisampleMultiviewOVR
+glFramebufferTextureMultiviewOVR
+glFrontFace
+glGenBuffers
+glGenFramebuffers
+glGenProgramPipelines
+glGenQueries
+glGenRenderbuffers
+glGenSamplers
+glGenTextures
+glGenTransformFeedbacks
+glGenVertexArrays
+glGenVertexArraysOES
+glGenerateMipmap
+glGetActiveAttrib
+glGetActiveUniform
+glGetActiveUniformBlockName
+glGetActiveUniformBlockiv
+glGetActiveUniformsiv
+glGetAttachedShaders
+glGetAttribLocation
+glGetBooleani_v
+glGetBooleanv
+glGetBufferParameteri64v
+glGetBufferParameteriv
+glGetBufferPointerv
+glGetBufferPointervOES
+glGetDebugMessageLog
+glGetDebugMessageLogKHR
+glGetError
+glGetFloatv
+glGetFragDataLocation
+glGetFramebufferAttachmentParameteriv
+glGetFramebufferParameteriv
+glGetGraphicsResetStatus
+glGetInteger64i_v
+glGetInteger64v
+glGetIntegeri_v
+glGetIntegerv
+glGetInternalformativ
+glGetMultisamplefv
+glGetObjectLabel
+glGetObjectLabelKHR
+glGetObjectPtrLabel
+glGetObjectPtrLabelKHR
+glGetPointerv
+glGetPointervKHR
+glGetProgramBinary
+glGetProgramBinaryOES
+glGetProgramInfoLog
+glGetProgramInterfaceiv
+glGetProgramPipelineInfoLog
+glGetProgramPipelineiv
+glGetProgramResourceIndex
+glGetProgramResourceLocation
+glGetProgramResourceName
+glGetProgramResourceiv
+glGetProgramiv
+glGetQueryObjectuiv
+glGetQueryiv
+glGetRenderbufferParameteriv
+glGetSamplerParameterIiv
+glGetSamplerParameterIivEXT
+glGetSamplerParameterIuiv
+glGetSamplerParameterIuivEXT
+glGetSamplerParameterfv
+glGetSamplerParameteriv
+glGetShaderInfoLog
+glGetShaderPrecisionFormat
+glGetShaderSource
+glGetShaderiv
+glGetString
+glGetStringi
+glGetSynciv
+glGetTexLevelParameterfv
+glGetTexLevelParameteriv
+glGetTexParameterIiv
+glGetTexParameterIivEXT
+glGetTexParameterIuiv
+glGetTexParameterIuivEXT
+glGetTexParameterfv
+glGetTexParameteriv
+glGetTransformFeedbackVarying
+glGetUniformBlockIndex
+glGetUniformIndices
+glGetUniformLocation
+glGetUniformfv
+glGetUniformiv
+glGetUniformuiv
+glGetVertexAttribIiv
+glGetVertexAttribIuiv
+glGetVertexAttribPointerv
+glGetVertexAttribfv
+glGetVertexAttribiv
+glGetnUniformfv
+glGetnUniformiv
+glGetnUniformuiv
+glHint
+glInvalidateFramebuffer
+glInvalidateSubFramebuffer
+glIsBuffer
+glIsEnabled
+glIsEnabledi
+glIsEnablediEXT
+glIsFramebuffer
+glIsProgram
+glIsProgramPipeline
+glIsQuery
+glIsRenderbuffer
+glIsSampler
+glIsShader
+glIsSync
+glIsTexture
+glIsTransformFeedback
+glIsVertexArray
+glIsVertexArrayOES
+glLineWidth
+glLinkProgram
+glMapBufferOES
+glMapBufferRange
+glMemoryBarrier
+glMemoryBarrierByRegion
+glMinSampleShading
+glMinSampleShadingOES
+glObjectLabel
+glObjectLabelKHR
+glObjectPtrLabel
+glObjectPtrLabelKHR
+glPatchParameteri
+glPatchParameteriEXT
+glPauseTransformFeedback
+glPixelStorei
+glPolygonOffset
+glPopDebugGroup
+glPopDebugGroupKHR
+glPrimitiveBoundingBox
+glPrimitiveBoundingBoxEXT
+glProgramBinary
+glProgramBinaryOES
+glProgramParameteri
+glProgramUniform1f
+glProgramUniform1fv
+glProgramUniform1i
+glProgramUniform1iv
+glProgramUniform1ui
+glProgramUniform1uiv
+glProgramUniform2f
+glProgramUniform2fv
+glProgramUniform2i
+glProgramUniform2iv
+glProgramUniform2ui
+glProgramUniform2uiv
+glProgramUniform3f
+glProgramUniform3fv
+glProgramUniform3i
+glProgramUniform3iv
+glProgramUniform3ui
+glProgramUniform3uiv
+glProgramUniform4f
+glProgramUniform4fv
+glProgramUniform4i
+glProgramUniform4iv
+glProgramUniform4ui
+glProgramUniform4uiv
+glProgramUniformMatrix2fv
+glProgramUniformMatrix2x3fv
+glProgramUniformMatrix2x4fv
+glProgramUniformMatrix3fv
+glProgramUniformMatrix3x2fv
+glProgramUniformMatrix3x4fv
+glProgramUniformMatrix4fv
+glProgramUniformMatrix4x2fv
+glProgramUniformMatrix4x3fv
+glPushDebugGroup
+glPushDebugGroupKHR
+glReadBuffer
+glReadPixels
+glReadnPixels
+glReleaseShaderCompiler
+glRenderbufferStorage
+glRenderbufferStorageMultisample
+glRenderbufferStorageMultisampleEXT
+glResumeTransformFeedback
+glSampleCoverage
+glSampleMaski
+glSamplerParameterIiv
+glSamplerParameterIivEXT
+glSamplerParameterIuiv
+glSamplerParameterIuivEXT
+glSamplerParameterf
+glSamplerParameterfv
+glSamplerParameteri
+glSamplerParameteriv
+glScissor
+glShaderBinary
+glShaderSource
+glStencilFunc
+glStencilFuncSeparate
+glStencilMask
+glStencilMaskSeparate
+glStencilOp
+glStencilOpSeparate
+glTexBuffer
+glTexBufferEXT
+glTexBufferRange
+glTexBufferRangeEXT
+glTexImage2D
+glTexImage3D
+glTexImage3DOES
+glTexParameterIiv
+glTexParameterIivEXT
+glTexParameterIuiv
+glTexParameterIuivEXT
+glTexParameterf
+glTexParameterfv
+glTexParameteri
+glTexParameteriv
+glTexStorage2D
+glTexStorage2DMultisample
+glTexStorage3D
+glTexStorage3DMultisample
+glTexStorage3DMultisampleOES
+glTexSubImage2D
+glTexSubImage3D
+glTexSubImage3DOES
+glTransformFeedbackVaryings
+glUniform1f
+glUniform1fv
+glUniform1i
+glUniform1iv
+glUniform1ui
+glUniform1uiv
+glUniform2f
+glUniform2fv
+glUniform2i
+glUniform2iv
+glUniform2ui
+glUniform2uiv
+glUniform3f
+glUniform3fv
+glUniform3i
+glUniform3iv
+glUniform3ui
+glUniform3uiv
+glUniform4f
+glUniform4fv
+glUniform4i
+glUniform4iv
+glUniform4ui
+glUniform4uiv
+glUniformBlockBinding
+glUniformMatrix2fv
+glUniformMatrix2x3fv
+glUniformMatrix2x4fv
+glUniformMatrix3fv
+glUniformMatrix3x2fv
+glUniformMatrix3x4fv
+glUniformMatrix4fv
+glUniformMatrix4x2fv
+glUniformMatrix4x3fv
+glUnmapBuffer
+glUnmapBufferOES
+glUseProgram
+glUseProgramStages
+glValidateProgram
+glValidateProgramPipeline
+glVertexAttrib1f
+glVertexAttrib1fv
+glVertexAttrib2f
+glVertexAttrib2fv
+glVertexAttrib3f
+glVertexAttrib3fv
+glVertexAttrib4f
+glVertexAttrib4fv
+glVertexAttribBinding
+glVertexAttribDivisor
+glVertexAttribFormat
+glVertexAttribI4i
+glVertexAttribI4iv
+glVertexAttribI4ui
+glVertexAttribI4uiv
+glVertexAttribIFormat
+glVertexAttribIPointer
+glVertexAttribPointer
+glVertexBindingDivisor
+glViewport
+glWaitSync
+libvulkan.so
+vkAcquireNextImage2KHR
+vkAcquireNextImageKHR
+vkAllocateCommandBuffers
+vkAllocateDescriptorSets
+vkAllocateMemory
+vkBeginCommandBuffer
+vkBindBufferMemory
+vkBindBufferMemory2
+vkBindImageMemory
+vkBindImageMemory2
+vkCmdBeginQuery
+vkCmdBeginRenderPass
+vkCmdBeginRenderPass2 31
+vkCmdBeginRendering 33
+vkCmdBindDescriptorSets
+vkCmdBindIndexBuffer
+vkCmdBindPipeline
+vkCmdBindVertexBuffers
+vkCmdBindVertexBuffers2 33
+vkCmdBlitImage
+vkCmdBlitImage2 33
+vkCmdClearAttachments
+vkCmdClearColorImage
+vkCmdClearDepthStencilImage
+vkCmdCopyBuffer
+vkCmdCopyBuffer2 33
+vkCmdCopyBufferToImage
+vkCmdCopyBufferToImage2 33
+vkCmdCopyImage
+vkCmdCopyImage2 33
+vkCmdCopyImageToBuffer
+vkCmdCopyImageToBuffer2 33
+vkCmdCopyQueryPoolResults
+vkCmdDispatch
+vkCmdDispatchBase
+vkCmdDispatchIndirect
+vkCmdDraw
+vkCmdDrawIndexed
+vkCmdDrawIndexedIndirect
+vkCmdDrawIndexedIndirectCount 31
+vkCmdDrawIndirect
+vkCmdDrawIndirectCount 31
+vkCmdEndQuery
+vkCmdEndRenderPass
+vkCmdEndRenderPass2 31
+vkCmdEndRendering 33
+vkCmdExecuteCommands
+vkCmdFillBuffer
+vkCmdNextSubpass
+vkCmdNextSubpass2 31
+vkCmdPipelineBarrier
+vkCmdPipelineBarrier2 33
+vkCmdPushConstants
+vkCmdResetEvent
+vkCmdResetEvent2 33
+vkCmdResetQueryPool
+vkCmdResolveImage
+vkCmdResolveImage2 33
+vkCmdSetBlendConstants
+vkCmdSetCullMode 33
+vkCmdSetDepthBias
+vkCmdSetDepthBiasEnable 33
+vkCmdSetDepthBounds
+vkCmdSetDepthBoundsTestEnable 33
+vkCmdSetDepthCompareOp 33
+vkCmdSetDepthTestEnable 33
+vkCmdSetDepthWriteEnable 33
+vkCmdSetDeviceMask
+vkCmdSetEvent
+vkCmdSetEvent2 33
+vkCmdSetFrontFace 33
+vkCmdSetLineWidth
+vkCmdSetPrimitiveRestartEnable 33
+vkCmdSetPrimitiveTopology 33
+vkCmdSetRasterizerDiscardEnable 33
+vkCmdSetScissor
+vkCmdSetScissorWithCount 33
+vkCmdSetStencilCompareMask
+vkCmdSetStencilOp 33
+vkCmdSetStencilReference
+vkCmdSetStencilTestEnable 33
+vkCmdSetStencilWriteMask
+vkCmdSetViewport
+vkCmdSetViewportWithCount 33
+vkCmdUpdateBuffer
+vkCmdWaitEvents
+vkCmdWaitEvents2 33
+vkCmdWriteTimestamp
+vkCmdWriteTimestamp2 33
+vkCreateAndroidSurfaceKHR
+vkCreateBuffer
+vkCreateBufferView
+vkCreateCommandPool
+vkCreateComputePipelines
+vkCreateDescriptorPool
+vkCreateDescriptorSetLayout
+vkCreateDescriptorUpdateTemplate
+vkCreateDevice
+vkCreateEvent
+vkCreateFence
+vkCreateFramebuffer
+vkCreateGraphicsPipelines
+vkCreateImage
+vkCreateImageView
+vkCreateInstance
+vkCreatePipelineCache
+vkCreatePipelineLayout
+vkCreatePrivateDataSlot 33
+vkCreateQueryPool
+vkCreateRenderPass
+vkCreateRenderPass2 31
+vkCreateSampler
+vkCreateSamplerYcbcrConversion
+vkCreateSemaphore
+vkCreateShaderModule
+vkCreateSwapchainKHR
+vkDestroyBuffer
+vkDestroyBufferView
+vkDestroyCommandPool
+vkDestroyDescriptorPool
+vkDestroyDescriptorSetLayout
+vkDestroyDescriptorUpdateTemplate
+vkDestroyDevice
+vkDestroyEvent
+vkDestroyFence
+vkDestroyFramebuffer
+vkDestroyImage
+vkDestroyImageView
+vkDestroyInstance
+vkDestroyPipeline
+vkDestroyPipelineCache
+vkDestroyPipelineLayout
+vkDestroyPrivateDataSlot 33
+vkDestroyQueryPool
+vkDestroyRenderPass
+vkDestroySampler
+vkDestroySamplerYcbcrConversion
+vkDestroySemaphore
+vkDestroyShaderModule
+vkDestroySurfaceKHR
+vkDestroySwapchainKHR
+vkDeviceWaitIdle
+vkEndCommandBuffer
+vkEnumerateDeviceExtensionProperties
+vkEnumerateDeviceLayerProperties
+vkEnumerateInstanceExtensionProperties
+vkEnumerateInstanceLayerProperties
+vkEnumerateInstanceVersion
+vkEnumeratePhysicalDeviceGroups
+vkEnumeratePhysicalDevices
+vkFlushMappedMemoryRanges
+vkFreeCommandBuffers
+vkFreeDescriptorSets
+vkFreeMemory
+vkGetAndroidHardwareBufferPropertiesANDROID
+vkGetBufferDeviceAddress 31
+vkGetBufferMemoryRequirements
+vkGetBufferMemoryRequirements2
+vkGetBufferOpaqueCaptureAddress 31
+vkGetDescriptorSetLayoutSupport
+vkGetDeviceBufferMemoryRequirements 33
+vkGetDeviceGroupPeerMemoryFeatures
+vkGetDeviceGroupPresentCapabilitiesKHR
+vkGetDeviceGroupSurfacePresentModesKHR
+vkGetDeviceImageMemoryRequirements 33
+vkGetDeviceImageSparseMemoryRequirements 33
+vkGetDeviceMemoryCommitment
+vkGetDeviceMemoryOpaqueCaptureAddress 31
+vkGetDeviceProcAddr
+vkGetDeviceQueue
+vkGetDeviceQueue2
+vkGetEventStatus
+vkGetFenceStatus
+vkGetImageMemoryRequirements
+vkGetImageMemoryRequirements2
+vkGetImageSparseMemoryRequirements
+vkGetImageSparseMemoryRequirements2
+vkGetImageSubresourceLayout
+vkGetImageSubresourceLayout2EXT 34
+vkGetInstanceProcAddr
+vkGetMemoryAndroidHardwareBufferANDROID
+vkGetPhysicalDeviceExternalBufferProperties
+vkGetPhysicalDeviceExternalFenceProperties
+vkGetPhysicalDeviceExternalSemaphoreProperties
+vkGetPhysicalDeviceFeatures
+vkGetPhysicalDeviceFeatures2
+vkGetPhysicalDeviceFormatProperties
+vkGetPhysicalDeviceFormatProperties2
+vkGetPhysicalDeviceImageFormatProperties
+vkGetPhysicalDeviceImageFormatProperties2
+vkGetPhysicalDeviceMemoryProperties
+vkGetPhysicalDeviceMemoryProperties2
+vkGetPhysicalDevicePresentRectanglesKHR
+vkGetPhysicalDeviceProperties
+vkGetPhysicalDeviceProperties2
+vkGetPhysicalDeviceQueueFamilyProperties
+vkGetPhysicalDeviceQueueFamilyProperties2
+vkGetPhysicalDeviceSparseImageFormatProperties
+vkGetPhysicalDeviceSparseImageFormatProperties2
+vkGetPhysicalDeviceSurfaceCapabilitiesKHR
+vkGetPhysicalDeviceSurfaceFormatsKHR
+vkGetPhysicalDeviceSurfacePresentModesKHR
+vkGetPhysicalDeviceSurfaceSupportKHR
+vkGetPhysicalDeviceToolProperties 33
+vkGetPipelineCacheData
+vkGetPrivateData 33
+vkGetQueryPoolResults
+vkGetRenderAreaGranularity
+vkGetSemaphoreCounterValue 31
+vkGetSwapchainImagesKHR
+vkInvalidateMappedMemoryRanges
+vkMapMemory
+vkMergePipelineCaches
+vkQueueBindSparse
+vkQueuePresentKHR
+vkQueueSubmit
+vkQueueSubmit2 33
+vkQueueWaitIdle
+vkResetCommandBuffer
+vkResetCommandPool
+vkResetDescriptorPool
+vkResetEvent
+vkResetFences
+vkResetQueryPool 31
+vkSetEvent
+vkSetPrivateData 33
+vkSignalSemaphore 31
+vkTrimCommandPool
+vkUnmapMemory
+vkUpdateDescriptorSetWithTemplate
+vkUpdateDescriptorSets
+vkWaitForFences
+vkWaitSemaphores 31
+libaaudio.so
+AAudioStreamBuilder_delete
+AAudioStreamBuilder_openStream
+AAudioStreamBuilder_setAllowedCapturePolicy
+AAudioStreamBuilder_setAttributionTag 31
+AAudioStreamBuilder_setBufferCapacityInFrames
+AAudioStreamBuilder_setChannelCount
+AAudioStreamBuilder_setChannelMask 32
+AAudioStreamBuilder_setContentType
+AAudioStreamBuilder_setDataCallback
+AAudioStreamBuilder_setDeviceId
+AAudioStreamBuilder_setDirection
+AAudioStreamBuilder_setErrorCallback
+AAudioStreamBuilder_setFormat
+AAudioStreamBuilder_setFramesPerDataCallback
+AAudioStreamBuilder_setInputPreset
+AAudioStreamBuilder_setIsContentSpatialized 32
+AAudioStreamBuilder_setPackageName 31
+AAudioStreamBuilder_setPerformanceMode
+AAudioStreamBuilder_setPrivacySensitive 30
+AAudioStreamBuilder_setSampleRate
+AAudioStreamBuilder_setSamplesPerFrame
+AAudioStreamBuilder_setSessionId
+AAudioStreamBuilder_setSharingMode
+AAudioStreamBuilder_setSpatializationBehavior 32
+AAudioStreamBuilder_setUsage
+AAudioStream_close
+AAudioStream_getAllowedCapturePolicy
+AAudioStream_getBufferCapacityInFrames
+AAudioStream_getBufferSizeInFrames
+AAudioStream_getChannelCount
+AAudioStream_getChannelMask 32
+AAudioStream_getContentType
+AAudioStream_getDeviceId
+AAudioStream_getDirection
+AAudioStream_getFormat
+AAudioStream_getFramesPerBurst
+AAudioStream_getFramesPerDataCallback
+AAudioStream_getFramesRead
+AAudioStream_getFramesWritten
+AAudioStream_getHardwareChannelCount 34
+AAudioStream_getHardwareFormat 34
+AAudioStream_getHardwareSampleRate 34
+AAudioStream_getInputPreset
+AAudioStream_getPerformanceMode
+AAudioStream_getSampleRate
+AAudioStream_getSamplesPerFrame
+AAudioStream_getSessionId
+AAudioStream_getSharingMode
+AAudioStream_getSpatializationBehavior 32
+AAudioStream_getState
+AAudioStream_getTimestamp
+AAudioStream_getUsage
+AAudioStream_getXRunCount
+AAudioStream_isContentSpatialized 32
+AAudioStream_isMMapUsed
+AAudioStream_isPrivacySensitive 30
+AAudioStream_read
+AAudioStream_release 30
+AAudioStream_requestFlush
+AAudioStream_requestPause
+AAudioStream_requestStart
+AAudioStream_requestStop
+AAudioStream_setBufferSizeInFrames
+AAudioStream_waitForStateChange
+AAudioStream_write
+AAudio_convertResultToText
+AAudio_convertStreamStateToText
+AAudio_createStreamBuilder
+AAudio_getMMapPolicy
+AAudio_setMMapPolicy
+libOpenSLES.so
+SL_IID_3DCOMMIT
+SL_IID_3DDOPPLER
+SL_IID_3DGROUPING
+SL_IID_3DLOCATION
+SL_IID_3DMACROSCOPIC
+SL_IID_3DSOURCE
+SL_IID_ANDROIDACOUSTICECHOCANCELLATION
+SL_IID_ANDROIDAUTOMATICGAINCONTROL
+SL_IID_ANDROIDBUFFERQUEUESOURCE
+SL_IID_ANDROIDCONFIGURATION
+SL_IID_ANDROIDEFFECT
+SL_IID_ANDROIDEFFECTCAPABILITIES
+SL_IID_ANDROIDEFFECTSEND
+SL_IID_ANDROIDNOISESUPPRESSION
+SL_IID_ANDROIDSIMPLEBUFFERQUEUE
+SL_IID_AUDIODECODERCAPABILITIES
+SL_IID_AUDIOENCODER
+SL_IID_AUDIOENCODERCAPABILITIES
+SL_IID_AUDIOIODEVICECAPABILITIES
+SL_IID_BASSBOOST
+SL_IID_BUFFERQUEUE
+SL_IID_DEVICEVOLUME
+SL_IID_DYNAMICINTERFACEMANAGEMENT
+SL_IID_DYNAMICSOURCE
+SL_IID_EFFECTSEND
+SL_IID_ENGINE
+SL_IID_ENGINECAPABILITIES
+SL_IID_ENVIRONMENTALREVERB
+SL_IID_EQUALIZER
+SL_IID_LED
+SL_IID_METADATAEXTRACTION
+SL_IID_METADATATRAVERSAL
+SL_IID_MIDIMESSAGE
+SL_IID_MIDIMUTESOLO
+SL_IID_MIDITEMPO
+SL_IID_MIDITIME
+SL_IID_MUTESOLO
+SL_IID_NULL
+SL_IID_OBJECT
+SL_IID_OUTPUTMIX
+SL_IID_PITCH
+SL_IID_PLAY
+SL_IID_PLAYBACKRATE
+SL_IID_PREFETCHSTATUS
+SL_IID_PRESETREVERB
+SL_IID_RATEPITCH
+SL_IID_RECORD
+SL_IID_SEEK
+SL_IID_THREADSYNC
+SL_IID_VIBRA
+SL_IID_VIRTUALIZER
+SL_IID_VISUALIZATION
+SL_IID_VOLUME
+slCreateEngine
+slQueryNumSupportedEngineInterfaces
+slQuerySupportedEngineInterfaces
+libjnigraphics.so
+AImageDecoderFrameInfo_create 31
+AImageDecoderFrameInfo_delete 31
+AImageDecoderFrameInfo_getBlendOp 31
+AImageDecoderFrameInfo_getDisposeOp 31
+AImageDecoderFrameInfo_getDuration 31
+AImageDecoderFrameInfo_getFrameRect 31
+AImageDecoderFrameInfo_hasAlphaWithinBounds 31
+AImageDecoderHeaderInfo_getAlphaFlags 30
+AImageDecoderHeaderInfo_getAndroidBitmapFormat 30
+AImageDecoderHeaderInfo_getDataSpace 30
+AImageDecoderHeaderInfo_getHeight 30
+AImageDecoderHeaderInfo_getMimeType 30
+AImageDecoderHeaderInfo_getWidth 30
+AImageDecoder_advanceFrame 31
+AImageDecoder_computeSampledSize 30
+AImageDecoder_createFromAAsset 30
+AImageDecoder_createFromBuffer 30
+AImageDecoder_createFromFd 30
+AImageDecoder_decodeImage 30
+AImageDecoder_delete 30
+AImageDecoder_getFrameInfo 31
+AImageDecoder_getHeaderInfo 30
+AImageDecoder_getMinimumStride 30
+AImageDecoder_getRepeatCount 31
+AImageDecoder_isAnimated 31
+AImageDecoder_resultToString 31
+AImageDecoder_rewind 31
+AImageDecoder_setAndroidBitmapFormat 30
+AImageDecoder_setCrop 30
+AImageDecoder_setDataSpace 30
+AImageDecoder_setInternallyHandleDisposePrevious 31
+AImageDecoder_setTargetSize 30
+AImageDecoder_setUnpremultipliedRequired 30
+AndroidBitmap_compress 30
+AndroidBitmap_getDataSpace
+AndroidBitmap_getHardwareBuffer 30
+AndroidBitmap_getInfo
+AndroidBitmap_lockPixels
+AndroidBitmap_unlockPixels
+libnativewindow.so
+AHardwareBuffer_acquire
+AHardwareBuffer_allocate
+AHardwareBuffer_describe
+AHardwareBuffer_getId 31
+AHardwareBuffer_isSupported
+AHardwareBuffer_lock
+AHardwareBuffer_lockAndGetInfo
+AHardwareBuffer_lockPlanes
+AHardwareBuffer_readFromParcel 34
+AHardwareBuffer_recvHandleFromUnixSocket
+AHardwareBuffer_release
+AHardwareBuffer_sendHandleToUnixSocket
+AHardwareBuffer_unlock
+AHardwareBuffer_writeToParcel 34
+ANativeWindow_acquire
+ANativeWindow_getBuffersDataSpace
+ANativeWindow_getBuffersDefaultDataSpace 34
+ANativeWindow_getFormat
+ANativeWindow_getHeight
+ANativeWindow_getWidth
+ANativeWindow_lock
+ANativeWindow_readFromParcel 34
+ANativeWindow_release
+ANativeWindow_setBuffersDataSpace
+ANativeWindow_setBuffersGeometry
+ANativeWindow_setBuffersTransform
+ANativeWindow_setFrameRate 30
+ANativeWindow_setFrameRateWithChangeStrategy 31
+ANativeWindow_tryAllocateBuffers 30
+ANativeWindow_unlockAndPost
+ANativeWindow_writeToParcel 34
+libmediandk.so
+AImageReader_acquireLatestImage
+AImageReader_acquireLatestImageAsync
+AImageReader_acquireNextImage
+AImageReader_acquireNextImageAsync
+AImageReader_delete
+AImageReader_getFormat
+AImageReader_getHeight
+AImageReader_getMaxImages
+AImageReader_getWidth
+AImageReader_getWindow
+AImageReader_new
+AImageReader_newWithDataSpace 34
+AImageReader_newWithUsage
+AImageReader_setBufferRemovedListener
+AImageReader_setImageListener
+AImage_delete
+AImage_deleteAsync
+AImage_getCropRect
+AImage_getDataSpace 34
+AImage_getFormat
+AImage_getHardwareBuffer
+AImage_getHeight
+AImage_getNumberOfPlanes
+AImage_getPlaneData
+AImage_getPlanePixelStride
+AImage_getPlaneRowStride
+AImage_getTimestamp
+AImage_getWidth
+AMEDIACODEC_KEY_HDR10_PLUS_INFO 31
+AMEDIACODEC_KEY_LOW_LATENCY 31
+AMEDIACODEC_KEY_OFFSET_TIME 31
+AMEDIACODEC_KEY_REQUEST_SYNC_FRAME 31
+AMEDIACODEC_KEY_SUSPEND 31
+AMEDIACODEC_KEY_SUSPEND_TIME 31
+AMEDIACODEC_KEY_VIDEO_BITRATE 31
+AMEDIAFORMAT_KEY_AAC_DRC_ATTENUATION_FACTOR
+AMEDIAFORMAT_KEY_AAC_DRC_BOOST_FACTOR
+AMEDIAFORMAT_KEY_AAC_DRC_HEAVY_COMPRESSION
+AMEDIAFORMAT_KEY_AAC_DRC_TARGET_REFERENCE_LEVEL
+AMEDIAFORMAT_KEY_AAC_ENCODED_TARGET_LEVEL
+AMEDIAFORMAT_KEY_AAC_MAX_OUTPUT_CHANNEL_COUNT
+AMEDIAFORMAT_KEY_AAC_PROFILE
+AMEDIAFORMAT_KEY_AAC_SBR_MODE
+AMEDIAFORMAT_KEY_ALBUM
+AMEDIAFORMAT_KEY_ALBUMART
+AMEDIAFORMAT_KEY_ALBUMARTIST
+AMEDIAFORMAT_KEY_ALLOW_FRAME_DROP 34
+AMEDIAFORMAT_KEY_ARTIST
+AMEDIAFORMAT_KEY_AUDIO_PRESENTATION_INFO
+AMEDIAFORMAT_KEY_AUDIO_SESSION_ID
+AMEDIAFORMAT_KEY_AUTHOR
+AMEDIAFORMAT_KEY_BITRATE_MODE
+AMEDIAFORMAT_KEY_BITS_PER_SAMPLE
+AMEDIAFORMAT_KEY_BIT_RATE
+AMEDIAFORMAT_KEY_CAPTURE_RATE
+AMEDIAFORMAT_KEY_CDTRACKNUMBER
+AMEDIAFORMAT_KEY_CHANNEL_COUNT
+AMEDIAFORMAT_KEY_CHANNEL_MASK
+AMEDIAFORMAT_KEY_COLOR_FORMAT
+AMEDIAFORMAT_KEY_COLOR_RANGE
+AMEDIAFORMAT_KEY_COLOR_STANDARD
+AMEDIAFORMAT_KEY_COLOR_TRANSFER
+AMEDIAFORMAT_KEY_COMPILATION
+AMEDIAFORMAT_KEY_COMPLEXITY
+AMEDIAFORMAT_KEY_COMPOSER
+AMEDIAFORMAT_KEY_CREATE_INPUT_SURFACE_SUSPENDED
+AMEDIAFORMAT_KEY_CRYPTO_DEFAULT_IV_SIZE
+AMEDIAFORMAT_KEY_CRYPTO_ENCRYPTED_BYTE_BLOCK
+AMEDIAFORMAT_KEY_CRYPTO_ENCRYPTED_SIZES
+AMEDIAFORMAT_KEY_CRYPTO_IV
+AMEDIAFORMAT_KEY_CRYPTO_KEY
+AMEDIAFORMAT_KEY_CRYPTO_MODE
+AMEDIAFORMAT_KEY_CRYPTO_PLAIN_SIZES
+AMEDIAFORMAT_KEY_CRYPTO_SKIP_BYTE_BLOCK
+AMEDIAFORMAT_KEY_CSD
+AMEDIAFORMAT_KEY_CSD_0
+AMEDIAFORMAT_KEY_CSD_1
+AMEDIAFORMAT_KEY_CSD_2
+AMEDIAFORMAT_KEY_CSD_AVC
+AMEDIAFORMAT_KEY_CSD_HEVC
+AMEDIAFORMAT_KEY_D263
+AMEDIAFORMAT_KEY_DATE
+AMEDIAFORMAT_KEY_DISCNUMBER
+AMEDIAFORMAT_KEY_DISPLAY_CROP
+AMEDIAFORMAT_KEY_DISPLAY_HEIGHT
+AMEDIAFORMAT_KEY_DISPLAY_WIDTH
+AMEDIAFORMAT_KEY_DURATION
+AMEDIAFORMAT_KEY_ENCODER_DELAY
+AMEDIAFORMAT_KEY_ENCODER_PADDING
+AMEDIAFORMAT_KEY_ESDS
+AMEDIAFORMAT_KEY_EXIF_OFFSET
+AMEDIAFORMAT_KEY_EXIF_SIZE
+AMEDIAFORMAT_KEY_FLAC_COMPRESSION_LEVEL
+AMEDIAFORMAT_KEY_FRAME_COUNT
+AMEDIAFORMAT_KEY_FRAME_RATE
+AMEDIAFORMAT_KEY_GENRE
+AMEDIAFORMAT_KEY_GRID_COLUMNS
+AMEDIAFORMAT_KEY_GRID_ROWS
+AMEDIAFORMAT_KEY_HAPTIC_CHANNEL_COUNT
+AMEDIAFORMAT_KEY_HDR10_PLUS_INFO 31
+AMEDIAFORMAT_KEY_HDR_STATIC_INFO
+AMEDIAFORMAT_KEY_HEIGHT
+AMEDIAFORMAT_KEY_ICC_PROFILE
+AMEDIAFORMAT_KEY_INTRA_REFRESH_PERIOD
+AMEDIAFORMAT_KEY_IS_ADTS
+AMEDIAFORMAT_KEY_IS_AUTOSELECT
+AMEDIAFORMAT_KEY_IS_DEFAULT
+AMEDIAFORMAT_KEY_IS_FORCED_SUBTITLE
+AMEDIAFORMAT_KEY_IS_SYNC_FRAME
+AMEDIAFORMAT_KEY_I_FRAME_INTERVAL
+AMEDIAFORMAT_KEY_LANGUAGE
+AMEDIAFORMAT_KEY_LAST_SAMPLE_INDEX_IN_CHUNK 31
+AMEDIAFORMAT_KEY_LATENCY
+AMEDIAFORMAT_KEY_LEVEL
+AMEDIAFORMAT_KEY_LOCATION
+AMEDIAFORMAT_KEY_LOOP
+AMEDIAFORMAT_KEY_LOW_LATENCY 30
+AMEDIAFORMAT_KEY_LYRICIST
+AMEDIAFORMAT_KEY_MANUFACTURER
+AMEDIAFORMAT_KEY_MAX_BIT_RATE
+AMEDIAFORMAT_KEY_MAX_B_FRAMES 34
+AMEDIAFORMAT_KEY_MAX_FPS_TO_ENCODER
+AMEDIAFORMAT_KEY_MAX_HEIGHT
+AMEDIAFORMAT_KEY_MAX_INPUT_SIZE
+AMEDIAFORMAT_KEY_MAX_PTS_GAP_TO_ENCODER
+AMEDIAFORMAT_KEY_MAX_WIDTH
+AMEDIAFORMAT_KEY_MIME
+AMEDIAFORMAT_KEY_MPEG2_STREAM_HEADER
+AMEDIAFORMAT_KEY_MPEGH_COMPATIBLE_SETS 32
+AMEDIAFORMAT_KEY_MPEGH_PROFILE_LEVEL_INDICATION 32
+AMEDIAFORMAT_KEY_MPEGH_REFERENCE_CHANNEL_LAYOUT 32
+AMEDIAFORMAT_KEY_MPEG_USER_DATA
+AMEDIAFORMAT_KEY_OPERATING_RATE
+AMEDIAFORMAT_KEY_PCM_BIG_ENDIAN
+AMEDIAFORMAT_KEY_PCM_ENCODING
+AMEDIAFORMAT_KEY_PRIORITY
+AMEDIAFORMAT_KEY_PROFILE
+AMEDIAFORMAT_KEY_PSSH
+AMEDIAFORMAT_KEY_PUSH_BLANK_BUFFERS_ON_STOP
+AMEDIAFORMAT_KEY_REPEAT_PREVIOUS_FRAME_AFTER
+AMEDIAFORMAT_KEY_ROTATION
+AMEDIAFORMAT_KEY_SAMPLE_FILE_OFFSET 31
+AMEDIAFORMAT_KEY_SAMPLE_RATE
+AMEDIAFORMAT_KEY_SAMPLE_TIME_BEFORE_APPEND 31
+AMEDIAFORMAT_KEY_SAR_HEIGHT
+AMEDIAFORMAT_KEY_SAR_WIDTH
+AMEDIAFORMAT_KEY_SEI
+AMEDIAFORMAT_KEY_SLICE_HEIGHT
+AMEDIAFORMAT_KEY_SLOW_MOTION_MARKERS 31
+AMEDIAFORMAT_KEY_STRIDE
+AMEDIAFORMAT_KEY_TARGET_TIME
+AMEDIAFORMAT_KEY_TEMPORAL_LAYERING
+AMEDIAFORMAT_KEY_TEMPORAL_LAYER_COUNT
+AMEDIAFORMAT_KEY_TEMPORAL_LAYER_ID
+AMEDIAFORMAT_KEY_TEXT_FORMAT_DATA
+AMEDIAFORMAT_KEY_THUMBNAIL_CSD_AV1C 31
+AMEDIAFORMAT_KEY_THUMBNAIL_CSD_HEVC
+AMEDIAFORMAT_KEY_THUMBNAIL_HEIGHT
+AMEDIAFORMAT_KEY_THUMBNAIL_TIME
+AMEDIAFORMAT_KEY_THUMBNAIL_WIDTH
+AMEDIAFORMAT_KEY_TILE_HEIGHT
+AMEDIAFORMAT_KEY_TILE_WIDTH
+AMEDIAFORMAT_KEY_TIME_US
+AMEDIAFORMAT_KEY_TITLE
+AMEDIAFORMAT_KEY_TRACK_ID
+AMEDIAFORMAT_KEY_TRACK_INDEX
+AMEDIAFORMAT_KEY_VALID_SAMPLES
+AMEDIAFORMAT_KEY_WIDTH
+AMEDIAFORMAT_KEY_XMP_OFFSET 31
+AMEDIAFORMAT_KEY_XMP_SIZE 31
+AMEDIAFORMAT_KEY_YEAR
+AMediaCodecActionCode_isRecoverable
+AMediaCodecActionCode_isTransient
+AMediaCodecCryptoInfo_delete
+AMediaCodecCryptoInfo_getClearBytes
+AMediaCodecCryptoInfo_getEncryptedBytes
+AMediaCodecCryptoInfo_getIV
+AMediaCodecCryptoInfo_getKey
+AMediaCodecCryptoInfo_getMode
+AMediaCodecCryptoInfo_getNumSubSamples
+AMediaCodecCryptoInfo_new
+AMediaCodecCryptoInfo_setPattern
+AMediaCodec_configure
+AMediaCodec_createCodecByName
+AMediaCodec_createDecoderByType
+AMediaCodec_createEncoderByType
+AMediaCodec_createInputSurface
+AMediaCodec_createPersistentInputSurface
+AMediaCodec_delete
+AMediaCodec_dequeueInputBuffer
+AMediaCodec_dequeueOutputBuffer
+AMediaCodec_flush
+AMediaCodec_getBufferFormat
+AMediaCodec_getInputBuffer
+AMediaCodec_getInputFormat
+AMediaCodec_getName
+AMediaCodec_getOutputBuffer
+AMediaCodec_getOutputFormat
+AMediaCodec_queueInputBuffer
+AMediaCodec_queueSecureInputBuffer
+AMediaCodec_releaseCrypto
+AMediaCodec_releaseName
+AMediaCodec_releaseOutputBuffer
+AMediaCodec_releaseOutputBufferAtTime
+AMediaCodec_setAsyncNotifyCallback
+AMediaCodec_setInputSurface
+AMediaCodec_setOnFrameRenderedCallback 33
+AMediaCodec_setOutputSurface
+AMediaCodec_setParameters
+AMediaCodec_signalEndOfInputStream
+AMediaCodec_start
+AMediaCodec_stop
+AMediaCrypto_delete
+AMediaCrypto_isCryptoSchemeSupported
+AMediaCrypto_new
+AMediaCrypto_requiresSecureDecoderComponent
+AMediaDataSource_close
+AMediaDataSource_delete
+AMediaDataSource_new
+AMediaDataSource_newUri
+AMediaDataSource_setClose
+AMediaDataSource_setGetAvailableSize
+AMediaDataSource_setGetSize
+AMediaDataSource_setReadAt
+AMediaDataSource_setUserdata
+AMediaDrm_closeSession
+AMediaDrm_createByUUID
+AMediaDrm_decrypt
+AMediaDrm_encrypt
+AMediaDrm_getKeyRequest
+AMediaDrm_getKeyRequestWithDefaultUrlAndType 33
+AMediaDrm_getPropertyByteArray
+AMediaDrm_getPropertyString
+AMediaDrm_getProvisionRequest
+AMediaDrm_getSecureStops
+AMediaDrm_isCryptoSchemeSupported
+AMediaDrm_openSession
+AMediaDrm_provideKeyResponse
+AMediaDrm_provideProvisionResponse
+AMediaDrm_queryKeyStatus
+AMediaDrm_release
+AMediaDrm_releaseSecureStops
+AMediaDrm_removeKeys
+AMediaDrm_restoreKeys
+AMediaDrm_setOnEventListener
+AMediaDrm_setOnExpirationUpdateListener
+AMediaDrm_setOnKeysChangeListener
+AMediaDrm_setPropertyByteArray
+AMediaDrm_setPropertyString
+AMediaDrm_sign
+AMediaDrm_verify
+AMediaExtractor_advance
+AMediaExtractor_delete
+AMediaExtractor_getCachedDuration
+AMediaExtractor_getFileFormat
+AMediaExtractor_getPsshInfo
+AMediaExtractor_getSampleCryptoInfo
+AMediaExtractor_getSampleFlags
+AMediaExtractor_getSampleFormat
+AMediaExtractor_getSampleSize
+AMediaExtractor_getSampleTime
+AMediaExtractor_getSampleTrackIndex
+AMediaExtractor_getTrackCount
+AMediaExtractor_getTrackFormat
+AMediaExtractor_new
+AMediaExtractor_readSampleData
+AMediaExtractor_seekTo
+AMediaExtractor_selectTrack
+AMediaExtractor_setDataSource
+AMediaExtractor_setDataSourceCustom
+AMediaExtractor_setDataSourceFd
+AMediaExtractor_unselectTrack
+AMediaFormat_clear
+AMediaFormat_copy
+AMediaFormat_delete
+AMediaFormat_getBuffer
+AMediaFormat_getDouble
+AMediaFormat_getFloat
+AMediaFormat_getInt32
+AMediaFormat_getInt64
+AMediaFormat_getRect
+AMediaFormat_getSize
+AMediaFormat_getString
+AMediaFormat_new
+AMediaFormat_setBuffer
+AMediaFormat_setDouble
+AMediaFormat_setFloat
+AMediaFormat_setInt32
+AMediaFormat_setInt64
+AMediaFormat_setRect
+AMediaFormat_setSize
+AMediaFormat_setString
+AMediaFormat_toString
+AMediaMuxer_addTrack
+AMediaMuxer_append 31
+AMediaMuxer_delete
+AMediaMuxer_getTrackCount 31
+AMediaMuxer_getTrackFormat 31
+AMediaMuxer_new
+AMediaMuxer_setLocation
+AMediaMuxer_setOrientationHint
+AMediaMuxer_start
+AMediaMuxer_stop
+AMediaMuxer_writeSampleData
+libcamera2ndk.so
+ACameraCaptureSession_abortCaptures
+ACameraCaptureSession_capture
+ACameraCaptureSession_captureV2 33
+ACameraCaptureSession_close
+ACameraCaptureSession_getDevice
+ACameraCaptureSession_logicalCamera_capture
+ACameraCaptureSession_logicalCamera_captureV2 33
+ACameraCaptureSession_logicalCamera_setRepeatingRequest
+ACameraCaptureSession_logicalCamera_setRepeatingRequestV2 33
+ACameraCaptureSession_prepareWindow 34
+ACameraCaptureSession_setRepeatingRequest
+ACameraCaptureSession_setRepeatingRequestV2 33
+ACameraCaptureSession_setWindowPreparedCallback 34
+ACameraCaptureSession_stopRepeating
+ACameraCaptureSession_updateSharedOutput
+ACameraDevice_close
+ACameraDevice_createCaptureRequest
+ACameraDevice_createCaptureRequest_withPhysicalIds
+ACameraDevice_createCaptureSession
+ACameraDevice_createCaptureSessionWithSessionParameters
+ACameraDevice_getId
+ACameraDevice_isSessionConfigurationSupported
+ACameraManager_create
+ACameraManager_delete
+ACameraManager_deleteCameraIdList
+ACameraManager_getCameraCharacteristics
+ACameraManager_getCameraIdList
+ACameraManager_openCamera
+ACameraManager_registerAvailabilityCallback
+ACameraManager_registerExtendedAvailabilityCallback
+ACameraManager_unregisterAvailabilityCallback
+ACameraManager_unregisterExtendedAvailabilityCallback
+ACameraMetadata_copy
+ACameraMetadata_free
+ACameraMetadata_fromCameraMetadata 30
+ACameraMetadata_getAllTags
+ACameraMetadata_getConstEntry
+ACameraMetadata_getTagFromName 35
+ACameraMetadata_isLogicalMultiCamera
+ACameraOutputTarget_create
+ACameraOutputTarget_free
+ACaptureRequest_addTarget
+ACaptureRequest_copy
+ACaptureRequest_free
+ACaptureRequest_getAllTags
+ACaptureRequest_getConstEntry
+ACaptureRequest_getConstEntry_physicalCamera
+ACaptureRequest_getUserContext
+ACaptureRequest_removeTarget
+ACaptureRequest_setEntry_double
+ACaptureRequest_setEntry_float
+ACaptureRequest_setEntry_i32
+ACaptureRequest_setEntry_i64
+ACaptureRequest_setEntry_physicalCamera_double
+ACaptureRequest_setEntry_physicalCamera_float
+ACaptureRequest_setEntry_physicalCamera_i32
+ACaptureRequest_setEntry_physicalCamera_i64
+ACaptureRequest_setEntry_physicalCamera_rational
+ACaptureRequest_setEntry_physicalCamera_u8
+ACaptureRequest_setEntry_rational
+ACaptureRequest_setEntry_u8
+ACaptureRequest_setUserContext
+ACaptureSessionOutputContainer_add
+ACaptureSessionOutputContainer_create
+ACaptureSessionOutputContainer_free
+ACaptureSessionOutputContainer_remove
+ACaptureSessionOutput_create
+ACaptureSessionOutput_free
+ACaptureSessionPhysicalOutput_create
+ACaptureSessionSharedOutput_add
+ACaptureSessionSharedOutput_create
+ACaptureSessionSharedOutput_remove
+libbinder_ndk.so
+AIBinder_Class_define
+AIBinder_Class_disableInterfaceTokenHeader 33
+AIBinder_Class_getDescriptor 31
+AIBinder_Class_setOnDump
+AIBinder_DeathRecipient_delete
+AIBinder_DeathRecipient_new
+AIBinder_DeathRecipient_setOnUnlinked 33
+AIBinder_Weak_clone 31
+AIBinder_Weak_delete
+AIBinder_Weak_lt 31
+AIBinder_Weak_new
+AIBinder_Weak_promote
+AIBinder_associateClass
+AIBinder_debugGetRefCount
+AIBinder_decStrong
+AIBinder_dump
+AIBinder_fromJavaBinder
+AIBinder_getCallingPid
+AIBinder_getCallingUid
+AIBinder_getClass
+AIBinder_getExtension 30
+AIBinder_getUserData
+AIBinder_incStrong
+AIBinder_isAlive
+AIBinder_isHandlingTransaction 33
+AIBinder_isRemote
+AIBinder_linkToDeath
+AIBinder_lt 31
+AIBinder_new
+AIBinder_ping
+AIBinder_prepareTransaction
+AIBinder_setExtension 30
+AIBinder_toJavaBinder
+AIBinder_transact
+AIBinder_unlinkToDeath
+AParcel_appendFrom 31
+AParcel_create 31
+AParcel_delete
+AParcel_fromJavaParcel 30
+AParcel_getDataPosition
+AParcel_getDataSize 31
+AParcel_marshal 33
+AParcel_readBool
+AParcel_readBoolArray
+AParcel_readByte
+AParcel_readByteArray
+AParcel_readChar
+AParcel_readCharArray
+AParcel_readDouble
+AParcel_readDoubleArray
+AParcel_readFloat
+AParcel_readFloatArray
+AParcel_readInt32
+AParcel_readInt32Array
+AParcel_readInt64
+AParcel_readInt64Array
+AParcel_readParcelFileDescriptor
+AParcel_readParcelableArray
+AParcel_readStatusHeader
+AParcel_readString
+AParcel_readStringArray
+AParcel_readStrongBinder
+AParcel_readUint32
+AParcel_readUint32Array
+AParcel_readUint64
+AParcel_readUint64Array
+AParcel_reset 31
+AParcel_setDataPosition
+AParcel_unmarshal 33
+AParcel_writeBool
+AParcel_writeBoolArray
+AParcel_writeByte
+AParcel_writeByteArray
+AParcel_writeChar
+AParcel_writeCharArray
+AParcel_writeDouble
+AParcel_writeDoubleArray
+AParcel_writeFloat
+AParcel_writeFloatArray
+AParcel_writeInt32
+AParcel_writeInt32Array
+AParcel_writeInt64
+AParcel_writeInt64Array
+AParcel_writeParcelFileDescriptor
+AParcel_writeParcelableArray
+AParcel_writeStatusHeader
+AParcel_writeString
+AParcel_writeStringArray
+AParcel_writeStrongBinder
+AParcel_writeUint32
+AParcel_writeUint32Array
+AParcel_writeUint64
+AParcel_writeUint64Array
+APersistableBundle_delete 35
+APersistableBundle_dup 35
+APersistableBundle_erase 35
+APersistableBundle_getBoolean 35
+APersistableBundle_getBooleanKeys 35
+APersistableBundle_getBooleanVector 35
+APersistableBundle_getBooleanVectorKeys 35
+APersistableBundle_getDouble 35
+APersistableBundle_getDoubleKeys 35
+APersistableBundle_getDoubleVector 35
+APersistableBundle_getDoubleVectorKeys 35
+APersistableBundle_getInt 35
+APersistableBundle_getIntKeys 35
+APersistableBundle_getIntVector 35
+APersistableBundle_getIntVectorKeys 35
+APersistableBundle_getLong 35
+APersistableBundle_getLongKeys 35
+APersistableBundle_getLongVector 35
+APersistableBundle_getLongVectorKeys 35
+APersistableBundle_getPersistableBundle 35
+APersistableBundle_getPersistableBundleKeys 35
+APersistableBundle_getString 35
+APersistableBundle_getStringKeys 35
+APersistableBundle_getStringVector 35
+APersistableBundle_getStringVectorKeys 35
+APersistableBundle_isEqual 35
+APersistableBundle_new 35
+APersistableBundle_putBoolean 35
+APersistableBundle_putBooleanVector 35
+APersistableBundle_putDouble 35
+APersistableBundle_putDoubleVector 35
+APersistableBundle_putInt 35
+APersistableBundle_putIntVector 35
+APersistableBundle_putLong 35
+APersistableBundle_putLongVector 35
+APersistableBundle_putPersistableBundle 35
+APersistableBundle_putString 35
+APersistableBundle_putStringVector 35
+APersistableBundle_readFromParcel 35
+APersistableBundle_size 35
+APersistableBundle_writeToParcel 35
+AStatus_delete
+AStatus_deleteDescription 30
+AStatus_fromExceptionCode
+AStatus_fromExceptionCodeWithMessage
+AStatus_fromServiceSpecificError
+AStatus_fromServiceSpecificErrorWithMessage
+AStatus_fromStatus
+AStatus_getDescription 30
+AStatus_getExceptionCode
+AStatus_getMessage
+AStatus_getServiceSpecificError
+AStatus_getStatus
+AStatus_isOk
+AStatus_newOk
+libsync.so
+sync_file_info
+sync_file_info_free
+sync_merge
+libz.so
+_dist_code
+_length_code
+_tr_align
+_tr_flush_bits
+_tr_flush_block
+_tr_init
+_tr_stored_block
+_tr_tally
+adler32
+adler32_combine
+adler32_combine64
+adler32_z
+compress
+compress2
+compressBound
+crc32
+crc32_combine
+crc32_combine64
+crc32_z
+deflate
+deflateBound
+deflateCopy
+deflateEnd
+deflateGetDictionary
+deflateInit2_
+deflateInit_
+deflateParams
+deflatePending
+deflatePrime
+deflateReset
+deflateResetKeep
+deflateSetDictionary
+deflateSetHeader
+deflateTune
+get_crc_table
+gzbuffer
+gzclearerr
+gzclose
+gzclose_r
+gzclose_w
+gzdirect
+gzdopen
+gzeof
+gzerror
+gzflush
+gzfread
+gzfwrite
+gzgetc
+gzgetc_
+gzgets
+gzoffset
+gzoffset64
+gzopen
+gzopen64
+gzprintf
+gzputc
+gzputs
+gzread
+gzrewind
+gzseek
+gzseek64
+gzsetparams
+gztell
+gztell64
+gzungetc
+gzvprintf
+gzwrite
+inflate
+inflateBack
+inflateBackEnd
+inflateBackInit_
+inflateCodesUsed
+inflateCopy
+inflateEnd
+inflateGetDictionary
+inflateGetHeader
+inflateInit2_
+inflateInit_
+inflateMark
+inflatePrime
+inflateReset
+inflateReset2
+inflateResetKeep
+inflateSetDictionary
+inflateSync
+inflateSyncPoint
+inflateUndermine
+inflateValidate
+uncompress
+uncompress2
+zError
+zlibCompileFlags
+zlibVersion
+libamidi.so
+AMidiDevice_fromJava
+AMidiDevice_getDefaultProtocol 33
+AMidiDevice_getNumInputPorts
+AMidiDevice_getNumOutputPorts
+AMidiDevice_getType
+AMidiDevice_release
+AMidiInputPort_close
+AMidiInputPort_open
+AMidiInputPort_send
+AMidiInputPort_sendFlush
+AMidiInputPort_sendWithTimestamp
+AMidiOutputPort_close
+AMidiOutputPort_open
+AMidiOutputPort_receive
+libneuralnetworks.so
+ANeuralNetworksBurst_create
+ANeuralNetworksBurst_free
+ANeuralNetworksCompilation_create
+ANeuralNetworksCompilation_createForDevices
+ANeuralNetworksCompilation_finish
+ANeuralNetworksCompilation_free
+ANeuralNetworksCompilation_getPreferredMemoryAlignmentForInput 31
+ANeuralNetworksCompilation_getPreferredMemoryAlignmentForOutput 31
+ANeuralNetworksCompilation_getPreferredMemoryPaddingForInput 31
+ANeuralNetworksCompilation_getPreferredMemoryPaddingForOutput 31
+ANeuralNetworksCompilation_setCaching
+ANeuralNetworksCompilation_setPreference
+ANeuralNetworksCompilation_setPriority 30
+ANeuralNetworksCompilation_setTimeout 30
+ANeuralNetworksDevice_getFeatureLevel
+ANeuralNetworksDevice_getName
+ANeuralNetworksDevice_getType
+ANeuralNetworksDevice_getVersion
+ANeuralNetworksDevice_wait 30
+ANeuralNetworksEvent_createFromSyncFenceFd 30
+ANeuralNetworksEvent_free
+ANeuralNetworksEvent_getSyncFenceFd 30
+ANeuralNetworksEvent_wait
+ANeuralNetworksExecution_burstCompute
+ANeuralNetworksExecution_compute
+ANeuralNetworksExecution_create
+ANeuralNetworksExecution_enableInputAndOutputPadding 31
+ANeuralNetworksExecution_free
+ANeuralNetworksExecution_getDuration
+ANeuralNetworksExecution_getOutputOperandDimensions
+ANeuralNetworksExecution_getOutputOperandRank
+ANeuralNetworksExecution_setInput
+ANeuralNetworksExecution_setInputFromMemory
+ANeuralNetworksExecution_setLoopTimeout 30
+ANeuralNetworksExecution_setMeasureTiming
+ANeuralNetworksExecution_setOutput
+ANeuralNetworksExecution_setOutputFromMemory
+ANeuralNetworksExecution_setReusable 31
+ANeuralNetworksExecution_setTimeout 30
+ANeuralNetworksExecution_startCompute
+ANeuralNetworksExecution_startComputeWithDependencies 30
+ANeuralNetworksMemoryDesc_addInputRole 30
+ANeuralNetworksMemoryDesc_addOutputRole 30
+ANeuralNetworksMemoryDesc_create 30
+ANeuralNetworksMemoryDesc_finish 30
+ANeuralNetworksMemoryDesc_free 30
+ANeuralNetworksMemoryDesc_setDimensions 30
+ANeuralNetworksMemory_copy 30
+ANeuralNetworksMemory_createFromAHardwareBuffer
+ANeuralNetworksMemory_createFromDesc 30
+ANeuralNetworksMemory_createFromFd
+ANeuralNetworksMemory_free
+ANeuralNetworksModel_addOperand
+ANeuralNetworksModel_addOperation
+ANeuralNetworksModel_create
+ANeuralNetworksModel_finish
+ANeuralNetworksModel_free
+ANeuralNetworksModel_getSupportedOperationsForDevices
+ANeuralNetworksModel_identifyInputsAndOutputs
+ANeuralNetworksModel_relaxComputationFloat32toFloat16
+ANeuralNetworksModel_setOperandSymmPerChannelQuantParams
+ANeuralNetworksModel_setOperandValue
+ANeuralNetworksModel_setOperandValueFromMemory
+ANeuralNetworksModel_setOperandValueFromModel 30
+ANeuralNetworks_getDefaultLoopTimeout 30
+ANeuralNetworks_getDevice
+ANeuralNetworks_getDeviceCount
+ANeuralNetworks_getMaximumLoopTimeout 30
+ANeuralNetworks_getRuntimeFeatureLevel 31

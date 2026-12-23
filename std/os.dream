@@ -1,7 +1,7 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_macos, on_windows,
-    ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
+    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android, on_macos,
+    on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
 }
 use std.map.Map
 use std.option.Option
@@ -1362,7 +1362,7 @@ fn place_for_temporary() -> str {
         return "C:/Windows/Temp"
     }
     let named = OsEnv {}.get("TMPDIR").or("")
-    if named.starts_with("/") { named.strip_suffix("/").or(named) } else { "/tmp" }
+    if named.starts_with("/") { named.strip_suffix("/").or(named) } else { sys.usual_temporary() }
 }
 
 fn name_of_attribute(name: str) -> SystemPath
@@ -2719,7 +2719,7 @@ pub fn temporary_folder() -> String
     }
     match Env.get("TMPDIR") {
         Some(folder) if !folder.is_empty() => folder.to_string()
-        _ => "/tmp"
+        _ => sys.usual_temporary().to_string()
     }
 }
 
@@ -3525,10 +3525,18 @@ test "links, modes and times" {
     Fs.write_text(file, "four")?
     if no_links(link) { return }
     Fs.create_link(link, "file")?
-    Fs.create_hard_link(second, file)?
+    let may_link = !on_android()
+    if may_link {
+        Fs.create_hard_link(second, file)?
+    } else {
+        expect try Fs.create_hard_link(second, file) is Err(PermissionDenied)
+        Fs.create_link(second, "file")?
+    }
     expect Fs.read_link(link)? == "file" && try Fs.read_link(file) is Err(_)
     let (one, two, itself) = (Fs.info(file)?, Fs.info(second)?, Fs.link_info(link)?)
-    expect one.is_same_file(two) && one.links == 2 && Fs.info(link)?.is_same_file(one)
+    expect one.is_same_file(two) &&
+        one.links == (if may_link { 2 } else { 1 }) &&
+        Fs.info(link)?.is_same_file(one)
     expect itself.kind is Link && itself.size == 4 && !itself.is_same_file(one)
     expect one.device != 0 && one.device == itself.device && one.space() >= 0
     Fs.set_mode(file, 0o640)?

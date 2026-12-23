@@ -1,10 +1,11 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_arm, on_ios,
-    on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr, switch_stack,
-    syscall, thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_android,
+    on_arm, on_ios, on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr,
+    switch_stack, syscall, thread_ptr
 }
 use std.memory.{aligned, aligned_to, inside, lasting, mine, owned, ready}
 use std.room.Space
+use std.android
 use std.vdso.{core_here, read_clock}
 use std.wasi
 use std.wasm
@@ -172,6 +173,7 @@ pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f:
     if on_windows() { return NOT_SUPPORTED }
     if on_web() { return wasm.lacks_call() }
     if on_wasm() { return wasi.call(number, a, b, c, d, e, f) }
+    if android.refuses(number) { return UNKNOWN_CALL }
     if on_arm() {
         syscall(number_on_arm(number), a, b, c, d, e, f)
     } else {
@@ -182,6 +184,8 @@ pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f:
 fn last_error() -> isize {
     let place = if on_macos() {
         c_call("__error", 0, 0, 0, 0, 0, 0)
+    } else if on_android() {
+        c_call("__errno", 0, 0, 0, 0, 0, 0)
     } else {
         c_call("__errno_location", 0, 0, 0, 0, 0, 0)
     }
@@ -988,8 +992,8 @@ pub fn own_name_on_windows(into: usize, room: usize) -> isize {
     if on_windows() { windows.own_name(into, room) } else { -38 }
 }
 
-pub fn look_up_on_macos(what: usize, key: usize, into: usize, room: usize, bytes: usize) -> isize {
-    if !on_macos() { return -38 }
+pub fn look_up_by_libc(what: usize, key: usize, into: usize, room: usize, bytes: usize) -> isize {
+    if !on_macos() && !on_android() { return -38 }
     var found = [0usize]
     let at = addr_of_mut(mut found).address()
     let result = match what {
@@ -998,6 +1002,7 @@ pub fn look_up_on_macos(what: usize, key: usize, into: usize, room: usize, bytes
         2 => c_call("getgrgid_r", key, into, room, bytes, at, 0)
         _ => c_call("getgrnam_r", key, into, room, bytes, at, 0)
     }
+    if on_android() && result as i32 == 2 { return 0 }
     if result as i32 != 0 { return -(result as i32 as isize) }
     if found[0] == 0 { 0 } else { 1 }
 }
@@ -1369,7 +1374,7 @@ pub fn memory_file(name: usize) -> isize {
     if on_windows() { return windows.hidden_file() }
     if on_macos() { return hidden_file() }
     let file = linux(319, name, 0, 0, 0, 0, 0)
-    if file >= 0 { linux(72, file as usize, SET_FLAGS, APPENDING, 0, 0, 0) }
+    if file >= 0 && !on_android() { linux(72, file as usize, SET_FLAGS, APPENDING, 0, 0, 0) }
     file
 }
 
@@ -1378,6 +1383,8 @@ pub fn become(fd: usize, other: usize) -> isize {
     if on_windows() { return windows.become(fd, other) }
     if on_macos() {
         short(c_call("dup2", fd, other, 0, 0, 0, 0))
+    } else if on_android() {
+        linux(292, fd, other, 0, 0, 0, 0)
     } else {
         linux(33, fd, other, 0, 0, 0, 0)
     }
@@ -1649,6 +1656,8 @@ pub fn describe_fully(folder: usize, name: usize, flags: usize, into: usize) -> 
     if on_windows() { return windows.describe_fully(folder, name, flags, into) }
     if on_macos() {
         describe_as_linux_does(folder, name, flags, into)
+    } else if on_android() && android.level() < 30 {
+        android.describe(folder, name, flags, into)
     } else {
         linux(332, folder, name, flags, 0xfff, into, 0)
     }
@@ -2963,7 +2972,11 @@ pub fn wait_for_events(events: usize, into: usize, limit: u64) -> isize {
         short(c_call("kevent", events, 0, 0, into, EVENTS_BYTES / 32, bound))
     } else {
         let room = if on_arm() { EVENTS_BYTES / 16 } else { EVENTS_BYTES / 12 }
-        let answers = syscall(441, events, into, room, bound, 0, 0)
+        let answers = if on_android() {
+            UNKNOWN_CALL
+        } else {
+            syscall(441, events, into, room, bound, 0, 0)
+        }
         if answers != UNKNOWN_CALL { return answers }
         linux(281, events, into, room, in_whole_millis(limit), 0, 0)
     }
@@ -3740,6 +3753,9 @@ fn end_beside_c(code: usize) -> usize {
 
 use std.intrinsics.fn_addr
 use std.task.{on_own_stack, stands_on_own_stack}
+
+@inline
+pub fn usual_temporary() -> str { if on_android() { "/data/local/tmp" } else { "/tmp" } }
 
 pub fn place_of_roots(turn: usize) -> Option<str> {
     if on_windows() { return None }

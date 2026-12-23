@@ -1,3 +1,4 @@
+pub mod android;
 mod linux;
 mod macos;
 mod windows;
@@ -31,12 +32,12 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
     if o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
         return Form::Library;
     }
-    if !o.target.is_wasm() && asts.iter().any(|a| a.speaks_c) { Form::Hosted } else { Form::Static }
+    if !o.target.is_wasm() && asts.iter().any(|a| a.speaks_c) || o.target.os == Os::Android { Form::Hosted } else { Form::Static }
 }
 
 pub fn formed(o: &Options, asts: &[Ast], sources: &SourceMap) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR].contains(&o.target.plain()) {
+    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::A64_ANDROID, Target::X64_ANDROID].contains(&o.target.plain()) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
     if form == Form::Library && o.target.os == Os::Windows {
@@ -72,12 +73,13 @@ pub fn libraries(asts: &[Ast]) -> Vec<Symbol> {
 
 pub fn stamps(o: &Options, asts: &[Ast]) -> Vec<Stamp> {
     let of_bundle = bundle::stamps(o);
-    if form(o, asts) == Form::Static || o.target.plain() != Target::host() && !o.target.os.is_ios() {
+    if form(o, asts) == Form::Static || o.target.plain() != Target::host() && !o.target.os.is_ios() && o.target.os != Os::Android {
         return of_bundle;
     }
     let find = match o.target.os {
         Os::MacOs | Os::Ios | Os::IosSimulator => macos::find,
         Os::Windows => windows::find,
+        Os::Android => android::find,
         _ => linux::find,
     };
     let found = |name: Symbol| find(&o.library_path, name.as_str(), o.target);
@@ -107,9 +109,10 @@ impl Linked {
         let library = match o.target.os {
             Os::MacOs | Os::Ios | Os::IosSimulator => macos::library,
             Os::Windows => windows::library,
+            Os::Android => android::library,
             _ => linux::library,
         };
-        let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain((o.target.os == Os::Linux).then_some(LIBC)).collect();
+        let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain(o.target.os.has_kernel_of_linux().then_some(LIBC)).collect();
         names.sort_unstable();
         names.dedup();
         let mut libraries = vec![];
@@ -121,6 +124,9 @@ impl Linked {
         }
         if o.target.os == Os::Windows {
             windows::check_functions(&imports)?;
+        }
+        if o.target.os == Os::Android {
+            android::check_functions(&libraries, &imports)?;
         }
         missing(&libraries, &imports)?;
         let name = output.file_name().filter(|_| o.target.form == Form::Library).map(|n| n.to_string_lossy().into_owned());
@@ -172,7 +178,11 @@ fn search(o: &Options) -> Result<Vec<String>, String> {
     if o.target.os == Os::Windows {
         return if o.rpath.is_empty() { Ok(all) } else { Err("programs for Windows find their libraries in the folder of the program, in the folders of the system and in PATH; `--rpath` cannot add a folder".into()) };
     }
-    let (allowed, here) = if o.target.os.is_apple() { (macos::folder_at_start as fn(&str) -> Option<String>, "@loader_path") } else { (linux::folder_at_start as _, "$ORIGIN") };
+    let (allowed, here): (fn(&str) -> Option<String>, _) = match o.target.os {
+        Os::Android => (android::folder_at_start, "$ORIGIN"),
+        os if os.is_apple() => (macos::folder_at_start, "@loader_path"),
+        _ => (linux::folder_at_start, "$ORIGIN"),
+    };
     for folder in &o.rpath {
         let known = allowed(folder).filter(|f| !f.contains(':'));
         all.push(known.ok_or_else(|| format!("`--rpath={folder}` would load whatever lies in the folder where the program is started; name a folder from `/`, or from `{here}`, where the program is"))?);

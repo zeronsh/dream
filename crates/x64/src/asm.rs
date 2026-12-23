@@ -1,5 +1,5 @@
 use crate::abi::Reg;
-use crate::obj::{Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT};
+use crate::obj::{Arch, Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT, Target};
 pub use crate::obj::{Label, Tail};
 use dream_base::{FxHashMap, Span};
 use dream_ir::{FuncId, Sym, TrapCode, Type};
@@ -963,8 +963,11 @@ impl Asm {
     pub fn zero(&mut self, dst: Reg) {
         self.alu(Alu::Xor, Sz::D, dst, dst);
     }
+    pub fn lies_anywhere(&self) -> bool {
+        Target { arch: Arch::X64, os: self.os, form: self.form, moves_tasks: false }.lies_anywhere()
+    }
     pub fn mov_addr(&mut self, dst: Reg, target: RelocTarget, addend: i64) {
-        if self.form == Form::Library {
+        if self.lies_anywhere() {
             let RelocTarget::Sym(s) = target else { unreachable!() };
             return self.lea(Sz::Q, dst, Mem::sym(s, i32::try_from(addend).expect("addends are near")));
         }

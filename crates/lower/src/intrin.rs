@@ -556,11 +556,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.opts.target.form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnIos | I::OnArm | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores => {
+            I::OnMacos | I::OnIos | I::OnAndroid | I::OnArm | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores => {
                 let target = self.cx.opts.target;
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
                     I::OnIos => target.os.is_ios(),
+                    I::OnAndroid => target.os == Os::Android,
                     I::OnWindows => target.os == Os::Windows,
                     I::OnWasm => target.arch == Arch::Wasm32,
                     I::OnWeb => target.os == Os::Web,

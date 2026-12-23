@@ -1,6 +1,7 @@
 use std.intrinsics.{on_macos, on_windows}
 use std.os.temporary_folder
 use std.path.join
+use std.sys
 
 fn absolute(name: str) -> Option<str>
     needs Env
@@ -68,7 +69,7 @@ pub fn temporary() -> String
     needs Env, Alloc
 {
     if on_windows() { return temporary_folder() }
-    let place = absolute("TMPDIR").or("/tmp")
+    let place = absolute("TMPDIR").or(sys.usual_temporary())
     (if place.len > 1 { place.strip_suffix("/").or(place) } else { place }).to_string()
 }
 
@@ -121,5 +122,5 @@ test "places of a user" {
 test "without a home there are no places" {
     provide Env = GivenEnv { given: [] }
     expect home() is None && config("tool") is None && runtime() is None
-    expect temporary() == if on_windows() { "C:/Windows/Temp" } else { "/tmp" }
+    expect temporary() == if on_windows() { "C:/Windows/Temp" } else { sys.usual_temporary() }
 }

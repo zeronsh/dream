@@ -1,4 +1,4 @@
-use std.intrinsics.{on_macos, on_windows}
+use std.intrinsics.{on_android, on_macos, on_windows}
 use std.os.{IoError, check}
 use std.sys
 use std.task.{
@@ -239,11 +239,7 @@ test "threads take no signal away from whoever waits for it" {
     let watched = Signals.watch([one, other])?
     defer Signals.unwatch(move watched)
     for _ in 0..50 {
-        par_ranges(
-            64,
-            1,
-            |start, end| for i in start..end { if i % 16 == 3 { tell_self(other) } }
-        )
+        par_ranges(64, 1, |start, end| for i in start..end { if i % 16 == 3 { tell_self(other) } })
         tell_self(one)
         let (first, second) = (Signals.next(watched)?, Signals.next(watched)?)
         expect first != second
@@ -258,6 +254,7 @@ test "a child of a program that watches signals hears them as always" {
     defer Signals.unwatch(move watched)
     for signal in ["TERM", "USR1"] {
         let ended = Proc.run(["sh", "-c", "kill -{signal} $$; echo no"])?
-        expect ended.ending is Signal(_) && ended.out == ""
+        let shell_ends_itself = on_android() && ended.code == 143
+        expect (ended.ending is Signal(_) || shell_ends_itself) && ended.out == ""
     }
 }

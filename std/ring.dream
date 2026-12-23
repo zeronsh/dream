@@ -1,7 +1,7 @@
 @raw
 use std.intrinsics.{
-    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_macos, on_wasm, on_windows, ptr_set,
-    slice_ptr, syscall
+    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_android, on_macos, on_wasm, on_windows,
+    ptr_set, slice_ptr, syscall
 }
 
 use std.rt.unmap_memory
@@ -135,7 +135,7 @@ fn map_queue(fd: usize, size: usize, offset: usize) -> usize {
 
 impl Ring {
     pub fn open(mut self) -> bool {
-        if on_wasm() { return false }
+        if on_wasm() || on_android() { return false }
         var parameters = [0u32; 30]
         parameters[1] = COMPLETIONS
         parameters[2] = SETUP_FLAGS

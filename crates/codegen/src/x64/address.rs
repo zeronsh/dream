@@ -146,7 +146,7 @@ impl Isel<'_, X64> {
                     am.target = s.0;
                     return am;
                 }
-                Some(Inst::GlobalAddr(g, o)) if am.index.is_none() || !self.is_library() => {
+                Some(Inst::GlobalAddr(g, o)) if am.index.is_none() || !self.lies_anywhere() => {
                     let Some(d) = am.disp.checked_add(o).filter(|d| near(*d)) else { break };
                     am.disp = d;
                     am.sym = MSym::Global;
@@ -161,8 +161,8 @@ impl Isel<'_, X64> {
         am
     }
 
-    fn is_library(&self) -> bool {
-        self.cx.target.form == dream_obj::Form::Library
+    fn lies_anywhere(&self) -> bool {
+        self.cx.target.lies_anywhere()
     }
     fn plain(&mut self, p: Value, off: i32) -> Am {
         let b = self.reg(p);
@@ -176,7 +176,7 @@ impl Isel<'_, X64> {
 
     pub fn amode_indexed(&mut self, base: Value, index: Value, scale: u32, disp: i32) -> Am {
         let mut am = self.amode(base, disp);
-        if am.index.is_some() || am.sym == MSym::Global && self.is_library() {
+        if am.index.is_some() || am.sym == MSym::Global && self.lies_anywhere() {
             am = self.plain(base, disp);
         }
         self.scaled_index(&mut am, index, scale);

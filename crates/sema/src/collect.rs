@@ -27,7 +27,7 @@ pub(crate) struct Use {
 
 pub const PROOF_FILE: &str = ".proof.dream";
 pub const PROOF: &str = "#proof";
-const HARMLESS_INTRINSICS: [&str; 9] = ["on_ios", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
+const HARMLESS_INTRINSICS: [&str; 10] = ["on_ios", "on_android", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 
 fn works_with_pointers(a: &Ast, item: &ItemKind) -> bool {
     let ItemKind::Fn(f) = item else { return false };

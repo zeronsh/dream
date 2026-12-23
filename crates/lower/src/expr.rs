@@ -17,6 +17,7 @@ pub fn on_target(op: Intrinsic, target: Target) -> Option<bool> {
         Intrinsic::OnWindows => Some(target.os == Os::Windows),
         Intrinsic::OnMacos => Some(target.os.is_apple()),
         Intrinsic::OnIos => Some(target.os.is_ios()),
+        Intrinsic::OnAndroid => Some(target.os == Os::Android),
         Intrinsic::OnArm => Some(target.arch == Arch::A64),
         Intrinsic::OnWasm => Some(target.arch == Arch::Wasm32),
         Intrinsic::OnWeb => Some(target.os == Os::Web),

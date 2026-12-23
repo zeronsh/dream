@@ -545,6 +545,9 @@ pub fn crosses_cores<T>(value: T)
 @intrinsic("waits_elsewhere")
 pub fn waits_elsewhere<T>(value: T) -> bool
 
+@intrinsic("on_android")
+pub fn on_android() -> bool
+
 @intrinsic("on_arm")
 pub fn on_arm() -> bool
 

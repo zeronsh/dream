@@ -6,11 +6,15 @@ static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
 static X86_64_HOSTED: &[u8] = include_bytes!("start/x86_64_hosted.bin");
 static X86_64_LIBRARY: &[u8] = include_bytes!("start/x86_64_library.bin");
 static X86_64_WINDOWS: &[u8] = include_bytes!("start/x86_64_windows.bin");
+static X86_64_ANDROID_HOSTED: &[u8] = include_bytes!("start/x86_64_android_hosted.bin");
+static X86_64_ANDROID_LIBRARY: &[u8] = include_bytes!("start/x86_64_android_library.bin");
 static AARCH64: &[u8] = include_bytes!("start/aarch64.bin");
 static AARCH64_HOSTED: &[u8] = include_bytes!("start/aarch64_hosted.bin");
 static AARCH64_LIBRARY: &[u8] = include_bytes!("start/aarch64_library.bin");
 static AARCH64_LINUX_HOSTED: &[u8] = include_bytes!("start/aarch64_linux_hosted.bin");
 static AARCH64_LINUX_LIBRARY: &[u8] = include_bytes!("start/aarch64_linux_library.bin");
+static AARCH64_ANDROID_HOSTED: &[u8] = include_bytes!("start/aarch64_android_hosted.bin");
+static AARCH64_ANDROID_LIBRARY: &[u8] = include_bytes!("start/aarch64_android_library.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
 const SCRATCH_SIZE_ON_IOS: u64 = 256 << 20;
@@ -20,11 +24,15 @@ pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
 pub const IMPORTS_ON_WINDOWS: [&str; 7] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "SetThreadStackGuarantee", "GetStdHandle", "WriteFile", "TerminateProcess"];
 pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit"];
 const IMPORTS_BESIDE_C: [&str; 11] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit", "pthread_key_create", "pthread_setspecific", "pthread_key_delete", "abort"];
+const OF_LINUX: [&str; 1] = ["__libc_start_main"];
+const OF_ANDROID: [&str; 1] = ["__libc_init"];
+const OF_LIBRARIES_ON_ANDROID: [&str; 3] = ["android_set_abort_message", "pthread_key_create", "pthread_setspecific"];
 pub const SLOT_ALWAYS_EMPTY: u64 = 48;
 
 const NEEDS_SIZE: usize = 384;
 const X86_64_PARAMS: usize = 40 + NEEDS_SIZE;
 pub const X86_64_LIBRARY_PARAMS: usize = 24 + NEEDS_SIZE;
+const X86_64_ANDROID_PARAMS: [usize; 3] = [0, 56 + NEEDS_SIZE, 40 + NEEDS_SIZE];
 const X86_64_WINDOWS_PARAMS: usize = 32 + NEEDS_SIZE;
 const AARCH64_PARAMS: usize = 40 + 96;
 const THREAD_SLOT_PARAM: usize = 8;
@@ -40,8 +48,12 @@ pub const CALL_WRITE_ON_ARM: u64 = 5;
 pub const ATTACH_IN_HOSTED: u64 = 0x2ea;
 pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 496;
 pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x280;
+pub const ATTACH_IN_HOSTED_ON_ANDROID: u64 = 0x308;
+pub const ATTACH_IN_HOSTED_ON_ARM_ANDROID: u64 = 0x274;
+pub const LOADED_ON_ANDROID: u64 = 0x45a;
 pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x164, 0x208, 0x380];
 pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2dc, 0x488];
+pub const SLOTS_IN_HOSTED_ON_ARM_ANDROID: [u64; 2] = [0x2d0, 0x47c];
 pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [0xb4, 0x284];
 
 pub fn thread_block_size(target: Target) -> u64 {
@@ -53,6 +65,8 @@ pub fn thread_block_size(target: Target) -> u64 {
 
 pub fn attach(target: Target) -> u64 {
     match (target.form, target.arch) {
+        (Form::Hosted, Arch::X64) if target.os == Os::Android => ATTACH_IN_HOSTED_ON_ANDROID,
+        (Form::Hosted, Arch::A64) if target.os == Os::Android => ATTACH_IN_HOSTED_ON_ARM_ANDROID,
         (Form::Hosted, Arch::X64) => ATTACH_IN_HOSTED,
         (Form::Hosted, Arch::A64) if target.os == Os::Linux => ATTACH_IN_HOSTED_ON_ARM_LINUX,
         (Form::Hosted, Arch::A64) => ATTACH_IN_HOSTED_ON_ARM,
@@ -60,9 +74,24 @@ pub fn attach(target: Target) -> u64 {
     }
 }
 
+pub fn runs_when_loaded(target: Target) -> Option<u64> {
+    (target.with(Form::Static) == Target::X64_ANDROID && target.form == Form::Library).then_some(LOADED_ON_ANDROID)
+}
+
+pub fn first_imports(target: Target) -> &'static [&'static str] {
+    match (target.os, target.form) {
+        (Os::Android, Form::Hosted) => &OF_ANDROID,
+        (Os::Android, Form::Library) if target.asks_for_thread() => &OF_LIBRARIES_ON_ANDROID[..1],
+        (Os::Android, Form::Library) => &OF_LIBRARIES_ON_ANDROID,
+        (_, Form::Hosted) => &OF_LINUX,
+        _ => &[],
+    }
+}
+
 pub fn thread_slots_on_arm(target: Target) -> &'static [u64] {
     match (target.os, target.form) {
         (Os::Linux, Form::Hosted) => &SLOTS_IN_HOSTED_ON_ARM_LINUX,
+        (Os::Android, Form::Hosted) => &SLOTS_IN_HOSTED_ON_ARM_ANDROID,
         (Os::Linux, Form::Library) => &SLOTS_IN_LIBRARY_ON_ARM_LINUX,
         _ => &[],
     }
@@ -76,7 +105,11 @@ pub fn imports(target: Target) -> &'static [&'static str] {
     if target.form == Form::Static { &IMPORTS } else { &IMPORTS_BESIDE_C }
 }
 pub fn slot_in_data(target: Target) -> u64 {
-    if target.os.is_apple() && target.form != Form::Static { 8 } else { 0 }
+    match target.form {
+        Form::Library if runs_when_loaded(target).is_some() => 16,
+        Form::Hosted | Form::Library if target.os.is_apple() => 8,
+        _ => 0,
+    }
 }
 
 pub struct Places {
@@ -94,6 +127,8 @@ pub struct Places {
 pub fn code(target: Target) -> &'static [u8] {
     match target.arch {
         Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS,
+        Arch::X64 if target.os == Os::Android => [&[], X86_64_ANDROID_HOSTED, X86_64_ANDROID_LIBRARY][target.form as usize],
+        Arch::A64 if target.os == Os::Android => [&[], AARCH64_ANDROID_HOSTED, AARCH64_ANDROID_LIBRARY][target.form as usize],
         Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
         Arch::A64 if target.os == Os::Linux => [AARCH64, AARCH64_LINUX_HOSTED, AARCH64_LINUX_LIBRARY][target.form as usize],
         Arch::A64 => [AARCH64, AARCH64_HOSTED, AARCH64_LIBRARY][target.form as usize],
@@ -113,6 +148,19 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             params.extend(needs(target.arch, options));
             assert!(params.len() <= X86_64_WINDOWS_PARAMS);
             params.resize(X86_64_WINDOWS_PARAMS, 0);
+            params
+        }
+        Arch::X64 if target.os == Os::Android => {
+            let from_text = |v: u64| v.wrapping_sub(p.text).to_le_bytes();
+            let common = [p.thread_block, p.trap_table, p.file_names, p.imports];
+            let mut params = match target.form {
+                Form::Library => common.into_iter().chain([p.thread_slot]).flat_map(from_text).collect::<Vec<u8>>(),
+                _ => SCRATCH_SIZE.to_le_bytes().into_iter().chain(common.into_iter().chain([signal_stack, p.entry]).flat_map(from_text)).collect(),
+            };
+            params.extend(needs(target.arch, options));
+            let size = X86_64_ANDROID_PARAMS[target.form as usize];
+            assert!(params.len() <= size);
+            params.resize(size, 0);
             params
         }
         Arch::X64 if target.form == Form::Library => {

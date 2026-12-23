@@ -239,13 +239,14 @@ impl Buffer {
 
 pub struct Addresses {
     base: u64,
+    pub text: u64,
     pub thread_slot: u64,
     functions: Vec<u32>,
     globals: Vec<u32>,
 }
 impl Addresses {
     pub fn new(p: &Program<'_>, base: u64, plan: &Plan<'_>, text: u64, homes: [u64; 4]) -> Addresses {
-        let mut a = Addresses { base, thread_slot: 0, functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
+        let mut a = Addresses { base, text, thread_slot: 0, functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
         for f in &plan.text.functions {
             a.functions[f.function.0 as usize] = (text - base) as u32 + f.offset;
         }
@@ -301,7 +302,7 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
     assert_eq!(p.code.len(), p.module.decls.len());
     assert!(pieces.has_debug_info() || !options.debug_info);
     match p.target.os {
-        Os::Linux => elf::link(p, pieces, options),
+        Os::Linux | Os::Android => elf::link(p, pieces, options),
         Os::MacOs | Os::Ios | Os::IosSimulator => macho::link(p, pieces, options),
         Os::Windows => pe::link(p, pieces, options),
         Os::Web | Os::Wasi => unreachable!("a WebAssembly module is not written by this part of the compiler"),

@@ -432,7 +432,7 @@ impl Compiler64<'_> {
                         let s = Sym::Global(GlobalId((b.aux >> 32) as u32));
                         match ix {
                             None => return Mem::sym(s, o),
-                            Some(i) if self.a.form != obj::Form::Library => return Mem::index(i, scale as u8, o).linked_sym(s),
+                            Some(i) if !self.a.lies_anywhere() => return Mem::index(i, scale as u8, o).linked_sym(s),
                             Some(_) => {}
                         }
                     }
