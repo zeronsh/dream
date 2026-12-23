@@ -11,6 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const LONGEST: Duration = Duration::from_secs(60);
+const LEAST: Duration = Duration::from_millis(100);
 const MACHINES: [(&str, &str); 2] = [("x86_64", ""), ("aarch64", ".bin")];
 
 fn emulator(machine: &str) -> String {
@@ -54,11 +55,21 @@ fn started(machine: &str, image: &Path, options: &[&str]) -> Running {
     Running(c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap())
 }
 
+fn processor_time(process: u32) -> Duration {
+    let status = std::fs::read_to_string(format!("/proc/{process}/stat")).unwrap_or_default();
+    let numbers = status.rsplit(')').next().unwrap();
+    Duration::from_millis(numbers.split_whitespace().skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum::<u64>() * 10)
+}
+
 fn said(mut running: Running, program: &str) -> String {
     let child = &mut running.0;
-    let from = Instant::now();
+    let (mut worked, mut from) = (Duration::ZERO, Instant::now());
     while child.try_wait().unwrap().is_none() {
-        if from.elapsed() > LONGEST {
+        let now = processor_time(child.id());
+        if now >= worked + LEAST {
+            (worked, from) = (now, Instant::now());
+        }
+        if now > LONGEST || from.elapsed() > LONGEST {
             child.kill().unwrap();
             let mut text = String::new();
             child.stdout.take().unwrap().read_to_string(&mut text).unwrap();

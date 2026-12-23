@@ -2148,13 +2148,21 @@ fn is_hopeless(e: ptr<Engine>, slot: usize) -> bool {
     true
 }
 
+fn time_worked() -> u64 {
+    const CLOCK_GETTIME: usize = 228
+    const OF_THIS_THREAD: usize = 3
+    var time = [0u64; 2]
+    sys.linux(CLOCK_GETTIME, OF_THIS_THREAD, addr_of_mut(mut time).address(), 0, 0, 0, 0)
+    time[0] * 1_000_000_000 + time[1]
+}
+
 fn run_once(e: ptr<Engine>, code: usize, arg: usize) {
     prepare(e, code, arg)
     let stopped = addr_of(exchange(e).place().stopped)
     var turns = 0u32
     while e.peek().outcome == RUNNING {
         turns += 1
-        if turns % 256 == 0 && (atomic_load(stopped) != 0 || sys.nanos(Steady) > e.peek().until) {
+        if turns % 256 == 0 && (atomic_load(stopped) != 0 || time_worked() > e.peek().until) {
             e.place().outcome = TOO_LONG
             return
         }
@@ -2264,7 +2272,7 @@ fn explore(e: ptr<Engine>, code: usize, arg: usize, shown: Shown) {
         } else if e.peek().runs == ALONE {
             return
         }
-        if e.peek().runs % 64 == 0 && sys.nanos(Steady) > e.peek().until {
+        if e.peek().runs % 64 == 0 && time_worked() > e.peek().until {
             atomic_store(addr_of(x.place().stopped), 1u32)
             return
         }
@@ -2529,7 +2537,7 @@ pub fn every_order<E>(body: fn() fails E) {
     let seconds = number_of("DREAM_ORDERS=").or(SECONDS)
     let at = e.address()
     e.store(Engine {
-        until: if seconds == 0 { u64.MAX } else { start + seconds * 1_000_000_000 },
+        until: if seconds == 0 { u64.MAX } else { seconds * 1_000_000_000 },
         exchange: at + EXCHANGE_AT,
         graph: Graph {
             events: int_to_ptr<Event>(at + EVENTS_AT)

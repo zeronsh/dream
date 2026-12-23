@@ -18,9 +18,10 @@ fn many(size: usize, whole: usize) -> usize {
 
 fn texts(whole: usize) -> usize {
     provide Alloc = Heap {}
+    let line = "a line of a text that is given back".repeat(60)
     var n = 0usize
-    for i in 0..whole * 3 / 2 / 2000 {
-        let text = "{i % 10}".repeat(2000)
+    for _ in 0..whole * 3 / 2 / 2000 {
+        let text = line.clone()
         n += text.len
     }
     n / (whole / 1000)
