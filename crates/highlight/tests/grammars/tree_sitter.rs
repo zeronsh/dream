@@ -85,7 +85,7 @@ pub fn grammar() -> Json {
     head.extend(words.iter().filter(|k| !["needs", "fails", "ensures", "match", "if", "else", "is"].contains(k) && !START_ITEMS.contains(k)).map(|k| text(k)));
     head.extend(["->", "<", ","].map(|o| right(1, seq(vec![text(o), optional(choice(vec![text("fn"), text("const")]))]))));
     head.push(prec(1, seq(vec![text("move"), text("fn")])));
-    head.extend(symbols(&["_decided", "_otherwise", "_tested"]));
+    head.extend(symbols(&["_decided", "_otherwise", "_tested", "_repeated"]));
     head.extend(one_of(&[":", ".", ";"]));
 
     let mut expected = symbols(&["string", "raw_string", "byte_string", "character", "number", "parenthesized", "bracketed", "block", "call", "constructed", "macro_name", "_name"]);

@@ -497,6 +497,7 @@
         { "type": "SYMBOL", "name": "_decided" },
         { "type": "SYMBOL", "name": "_otherwise" },
         { "type": "SYMBOL", "name": "_tested" },
+        { "type": "SYMBOL", "name": "_repeated" },
         { "type": "STRING", "value": ":" },
         { "type": "STRING", "value": "." },
         { "type": "STRING", "value": ";" }
