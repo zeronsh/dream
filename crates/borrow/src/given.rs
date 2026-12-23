@@ -184,6 +184,41 @@ impl<'a> Checker<'a> {
         self.rehome(h.0, lent, v.home, &mut vec![]);
     }
 
+    fn lends_views_to_change(&mut self, handler: Ty) -> bool {
+        let mut seen = vec![handler];
+        let mut next = 0;
+        while let Some(t) = seen.get(next).copied() {
+            next += 1;
+            let parts: Vec<Ty> = match t.kind() {
+                TyKind::MutRef(x) if self.props(if let TyKind::Slice(item) = x.kind() { item } else { x }) & props::SLOTS != 0 => return true,
+                TyKind::Array(x, _) => vec![x],
+                TyKind::Tuple(ts) => ts.to_vec(),
+                TyKind::Adt(d, args) => self.p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).collect(),
+                _ => continue,
+            };
+            for x in parts {
+                if !seen.contains(&x) {
+                    seen.push(x);
+                }
+            }
+        }
+        false
+    }
+
+    pub fn store_what_is_provided(&mut self, value: ExprId, held: Val) {
+        if !self.lends_views_to_change(self.ty(value)) {
+            return;
+        }
+        let all = held.all(&mut self.s.sets);
+        let tokens = &self.s.tokens;
+        let lent = |t: u32| matches!(tokens.all[t as usize], Token::Loan { exclusive: true, .. });
+        let places = self.s.sets.filter(all, lent);
+        let given = Val { owned: held.owned, top: self.s.sets.filter(held.top, |t| !lent(t)), deep: self.s.sets.filter(held.deep, |t| !lent(t)), home: Set::EMPTY };
+        if !given.is_none() && !places.is_empty() {
+            self.store_through(places, given, self.span(value), &mut vec![]);
+        }
+    }
+
     pub fn check_provided_storage(&mut self, service: Ty, value: ExprId, home: Set) {
         if !self.reach {
             return;

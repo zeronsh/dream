@@ -1,0 +1,13 @@
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/handler_stores_its_own_view_in_what_it_was_lent.dream:13:17
+   |
+10 |         provide Mark = Marker { at: mut last, with: name }
+   |                                                     ---- `last` points into `name` since here
+11 |         mark()
+   |         ------ `name` ends with this block
+12 |     }
+13 |     Out.println(last)
+   |                 ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+1 error; `dream explain E0502` tells more

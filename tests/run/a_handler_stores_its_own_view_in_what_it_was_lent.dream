@@ -1,0 +1,27 @@
+service Mark { fn set() }
+struct Marker { at: mut str, with: str, times: mut i64 }
+impl Mark for Marker {
+    fn set(self) {
+        self.at = self.with
+        self.times += 1
+    }
+}
+fn mark() needs Mark { Mark.set() }
+struct State { last: str, times: i64, name: str }
+
+fn main() needs Alloc, Out {
+    let name = "one".to_string()
+    var last = "none"
+    var times = 0
+    for _ in 0..3 {
+        provide Mark = Marker { at: mut last, with: name, times: mut times }
+        mark()
+    }
+    Out.println("{last} {times}")
+    var state = State { last: "none", times: 0, name: "two" }
+    {
+        provide Mark = Marker { at: mut state.last, with: state.name, times: mut state.times }
+        mark()
+    }
+    Out.println("{state.last} {state.times}")
+}

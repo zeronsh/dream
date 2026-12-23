@@ -594,6 +594,7 @@ impl<'a> Checker<'a> {
                     self.check_provided_memory(service, value, val.home);
                     self.check_provided_storage(service, value, val.home);
                 }
+                self.store_what_is_provided(value, val);
                 self.declare(handler, Cell { val, ..Cell::default() });
                 if matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&dream_base::sym::ALLOC) == Some(&d)) && !self.alloc_handlers.contains(&handler) {
                     self.alloc_handlers.push(handler);
