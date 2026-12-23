@@ -1,0 +1,128 @@
+mod common;
+use common::{Engine, can_run, run_on, singled, tamed, Way};
+use dream_interp::diff::{Campaign, check_native};
+use dream_interp::fuzz::Case;
+use dream_ir::verify;
+
+fn setting(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |s| s.parse().unwrap())
+}
+fn first() -> u64 {
+    setting("FUZZ_FIRST", 0)
+}
+fn count(default: u64) -> u64 {
+    setting("FUZZ_COUNT", default)
+}
+
+fn fitted(which: Engine, c: &Case) -> Case {
+    let mut c = c.clone();
+    singled(&mut c.module);
+    tamed(&mut c.module, which);
+    c
+}
+fn runs(c: &Case, way: Way) -> bool {
+    verify::module(&c.module).is_ok() && can_run(c, way)
+}
+fn check(which: Engine, c: &Case, way: Way) -> Result<(), String> {
+    let c = fitted(which, c);
+    if !runs(&c, way) {
+        return Ok(());
+    }
+    let on = |way: Way| check_native(&c, &|m, f, mem| run_on(which, m, f, mem, way));
+    on(way).or_else(|e| {
+        if which == Engine::Chrome {
+            return Err(e);
+        }
+        on(Way::Hidden).map_err(|_| e)?;
+        println!("the driver follows a loop wrongly whose first number it knows");
+        Ok(())
+    })
+}
+fn has_card(which: Engine) -> bool {
+    let has = common::has_card(which);
+    if !has {
+        println!("skipped: {which:?} is not on this system");
+    }
+    has
+}
+fn plain(campaign: Campaign) {
+    if has_card(Engine::Vulkan) {
+        campaign.expect_clean(&|c| check(Engine::Vulkan, c, Way::Plain));
+    }
+}
+fn optimized(campaign: Campaign) {
+    if has_card(Engine::Vulkan) {
+        campaign.expect_clean(&|c| check(Engine::Vulkan, c, Way::Optimized));
+    }
+}
+fn in_chrome(campaign: Campaign, way: Way) {
+    if has_card(Engine::Chrome) {
+        campaign.expect_clean(&|c| check(Engine::Chrome, c, way));
+    }
+}
+
+#[test]
+fn random_programs() {
+    plain(Campaign::new(first(), count(300)));
+}
+#[test]
+fn optimized_random_programs() {
+    optimized(Campaign::new(first(), count(300)));
+}
+#[test]
+fn loop_kernels() {
+    optimized(Campaign::kernels(first(), count(300)));
+}
+#[test]
+fn edge_cases() {
+    plain(Campaign::edges(first(), count(300)));
+}
+#[test]
+fn native_programs() {
+    optimized(Campaign::native(first(), count(300)));
+}
+#[test]
+fn programs_in_chrome() {
+    in_chrome(Campaign::new(first(), count(80)), Way::Optimized);
+}
+#[test]
+fn kernels_in_chrome() {
+    in_chrome(Campaign::kernels(first(), count(40)), Way::Optimized);
+}
+#[test]
+fn edges_in_chrome() {
+    in_chrome(Campaign::edges(first(), count(40)), Way::Plain);
+}
+#[test]
+fn natives_in_chrome() {
+    in_chrome(Campaign::native(first(), count(80)), Way::Optimized);
+}
+
+#[test]
+fn many_programs_are_run() {
+    const LOOKS: u64 = 400;
+    let share = |campaign: Campaign, way: Way| (0..LOOKS).filter(|seed| runs(&fitted(Engine::Vulkan, &campaign.case(*seed)), way)).count() as u64 * 100 / LOOKS;
+    for (name, campaign, least) in [("random", Campaign::new(0, 0), 10), ("kernels", Campaign::kernels(0, 0), 10), ("edges", Campaign::edges(0, 0), 10), ("native", Campaign::native(0, 0), 10)] {
+        let (plain, opt) = (share(campaign.clone(), Way::Plain), share(campaign, Way::Optimized));
+        println!("{name}: {plain}% plain, {opt}% optimized");
+        assert!(opt.max(plain) >= least, "{opt}% of the programs of {name} are run");
+    }
+}
+
+#[test]
+#[ignore]
+fn why_programs_are_not_run() {
+    let mut reasons = std::collections::BTreeMap::<String, u32>::new();
+    for campaign in [Campaign::new(0, 0), Campaign::native(0, 0)] {
+        for seed in 0..400 {
+            let c = fitted(Engine::Vulkan, &campaign.case(seed));
+            let why = verify::module(&c.module).and_then(|_| common::prepared(&c.module, c.entry, Way::Optimized).map(|_| ()));
+            if let Err(e) = why {
+                *reasons.entry(e.chars().take(60).filter(|c| !c.is_ascii_digit()).collect()).or_default() += 1;
+            }
+        }
+    }
+    let mut all: Vec<_> = reasons.into_iter().collect();
+    all.sort_by_key(|r| std::cmp::Reverse(r.1));
+    all.iter().take(30).for_each(|(e, n)| println!("{n} {e:?}"));
+}

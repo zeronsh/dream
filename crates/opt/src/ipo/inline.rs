@@ -242,6 +242,57 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     }
 }
 
+pub struct Endless(pub FuncId);
+
+pub fn joined(m: &Module, root: FuncId) -> Result<Function, Endless> {
+    let mut all = FxHashMap::default();
+    join_into(m, root, &mut vec![], &mut all)?;
+    Ok(all.remove(&root).unwrap())
+}
+
+fn join_into(m: &Module, id: FuncId, above: &mut Vec<FuncId>, done: &mut FxHashMap<FuncId, Function>) -> Result<(), Endless> {
+    if above.contains(&id) {
+        return Err(Endless(id));
+    }
+    if done.contains_key(&id) {
+        return Ok(());
+    }
+    let mut f = m.bodies[id].clone().expect("a function whose calls are joined has a body");
+    f.compact();
+    let cfg = cfg::Cfg::compute(&f);
+    let loops = cfg::Loops::compute(&f, &cfg);
+    let claims_hold = !cfg.has_loops_with_several_entries();
+    let mut sites = vec![];
+    for b in f.blocks.ids() {
+        let bd = &f.blocks[b];
+        let mut add = |at: usize, c: Callee| {
+            if let Callee::Func(callee) = c
+                && m.bodies[callee].is_some()
+            {
+                sites.push(Site { block: b, at, callee, depth: loops.depth(b) });
+            }
+        };
+        for (at, i) in bd.insts.iter().enumerate() {
+            if let Inst::Call(c, _) = f.insts[*i].op {
+                add(at, c);
+            }
+        }
+        if let Term::Invoke { callee, .. } | Term::TailCall(callee, _) = bd.term {
+            add(bd.insts.len(), callee);
+        }
+    }
+    above.push(id);
+    for s in &sites {
+        join_into(m, s.callee, above, done)?;
+    }
+    above.pop();
+    for s in sites.iter().rev() {
+        splice(&mut f, &done[&s.callee], s, claims_hold);
+    }
+    done.insert(id, f);
+    Ok(())
+}
+
 fn splice(f: &mut Function, g: &Function, s: &Site, claims_hold: bool) {
     let np = g.blocks[Function::ENTRY].params.len() as u32;
     let bd = &mut f.blocks[s.block];

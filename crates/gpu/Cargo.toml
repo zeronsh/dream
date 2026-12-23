@@ -1,0 +1,13 @@
+[package]
+name = "dream-gpu"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+dream-base.workspace = true
+dream-ir.workspace = true
+dream-opt.workspace = true
+[dev-dependencies]
+dream-interp.workspace = true
+[lints]
+workspace = true

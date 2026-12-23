@@ -1,0 +1,901 @@
+use crate::legal::Refusal;
+use crate::shader::{Access, Home, How, Input, Output, Shader, Stage, no_such};
+use crate::tree::{Cond, Step};
+use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, Inst, InstId, RmwOp, Type, UnOp, Value};
+use std::fmt::Write;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tongue {
+    Wgsl,
+    Metal,
+}
+use Tongue::*;
+
+const LOOSE: u8 = 0;
+const TIGHT: u8 = 9;
+
+struct Writer<'a> {
+    s: &'a Shader<'a>,
+    to: Tongue,
+    out: String,
+    names: Vec<u32>,
+    needs_product: bool,
+    needs_odd: bool,
+    hides_numbers: bool,
+    depth: usize,
+}
+
+pub fn repeats(op: &Inst) -> bool {
+    matches!(op, Inst::Bin(BinOp::FMin | BinOp::FMax | BinOp::Rotl | BinOp::Rotr, ..) | Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..) | Inst::CmpXchg(..))
+}
+
+pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
+    let mut names = vec![u32::MAX; s.f.values.len()];
+    let mut next = 0;
+    for v in s.f.values.ids() {
+        if !matches!(s.how[v], How::Unused | How::Inline) {
+            names[v.0 as usize] = next;
+            next += 1;
+        }
+    }
+    let mut w = Writer { s, to, out: String::new(), names, needs_product: false, needs_odd: false, hides_numbers: false, depth: 1 };
+    w.body()?;
+    let body = std::mem::take(&mut w.out);
+    w.head(name);
+    w.out.push_str(&body);
+    w.out.push_str("}\n");
+    Ok(w.out)
+}
+
+fn letters(k: usize) -> char {
+    ['x', 'y', 'z', 'w'][k]
+}
+
+fn vector(to: Tongue, ty: Type, n: u8) -> String {
+    let (short, long) = match (to, ty) {
+        (Wgsl, Type::F32) => ("f32", "vec"),
+        (Wgsl, _) => ("u32", "vec"),
+        (Metal, Type::F32) => ("float", ""),
+        (Metal, _) => ("uint", ""),
+    };
+    match (to, n) {
+        (_, 1) => short.into(),
+        (Wgsl, _) => format!("{long}{n}<{short}>"),
+        (Metal, _) => format!("{short}{n}"),
+    }
+}
+
+impl Writer<'_> {
+    fn ty(&self, ty: Type) -> &'static str {
+        match (self.to, ty) {
+            (_, Type::B1) => "bool",
+            (Wgsl, Type::F32) => "f32",
+            (Wgsl, _) => "u32",
+            (Metal, Type::F32) => "float",
+            (Metal, _) => "uint",
+        }
+    }
+    fn home(&self, h: Home) -> String {
+        match h {
+            Home::Buffer(p) => format!("b{p}"),
+            Home::Given => "g".into(),
+            Home::Slot(s) => format!("s{}", s.0),
+            Home::Global(g) => format!("t{}", g.0),
+        }
+    }
+
+    fn head(&mut self, name: &str) {
+        let s = self.s;
+        let mut out = String::new();
+        let o = &mut out;
+        let given = s.face.given.div_ceil(16);
+        let uses_given = given > 0;
+        let to = self.to;
+        let part = |ty: Type, n: u8| vector(to, ty, n);
+        let has = |i: Input| s.takes(i);
+        let pixel = (0..4).any(|k| has(Input::Pixel(k)));
+        if to == Metal {
+            o.push_str("#include <metal_stdlib>\nusing namespace metal;\n");
+        }
+        for (h, ty) in &s.homes {
+            if let Home::Global(g) = h {
+                let words = s.table(*g);
+                let texts: Vec<String> = words.iter().map(|w| if *ty == Type::F32 { self.number(*w, true) } else { format!("{w}u") }).collect();
+                let (t, n) = (self.ty(*ty), words.len());
+                _ = match to {
+                    Wgsl => writeln!(o, "const t{} = array<{t}, {n}>({});", g.0, texts.join(", ")),
+                    Metal => writeln!(o, "constant {t} t{}[{n}] = {{{}}};", g.0, texts.join(", ")),
+                };
+            }
+        }
+        if self.needs_odd && to == Wgsl {
+            o.push_str("var<private> odd: u32 = 2139095040u;\n");
+        }
+        if self.needs_product && to == Wgsl {
+            o.push_str("fn high(a: u32, b: u32) -> u32 {\n  let p = (a & 65535u) * (b & 65535u);\n  let q = (a >> 16u) * (b & 65535u) + (p >> 16u);\n  let r = (a & 65535u) * (b >> 16u) + (q & 65535u);\n  return (a >> 16u) * (b >> 16u) + (q >> 16u) + (r >> 16u);\n}\n");
+            o.push_str("fn signed_high(a: u32, b: u32) -> u32 {\n  return high(a, b) - select(0u, b, (a >> 31u) != 0u) - select(0u, a, (b >> 31u) != 0u);\n}\n");
+        }
+        let mut entry: Vec<String> = vec![];
+        let group = s.face.group;
+        let mut pictures = vec![];
+        for i in &s.face.inputs {
+            match i {
+                Input::Buffer { place, access } => {
+                    let ty = self.ty(s.kind(Home::Buffer(*place)));
+                    if to == Wgsl {
+                        let (mode, ty) = match access {
+                            Access::Reads => ("read", ty.to_string()),
+                            Access::Writes => ("read_write", ty.to_string()),
+                            Access::Shares => ("read_write", "atomic<u32>".into()),
+                        };
+                        _ = writeln!(o, "@group({group}) @binding({place}) var<storage, {mode}> b{place}: array<{ty}>;");
+                    } else {
+                        entry.push(match access {
+                            Access::Reads => format!("const device {ty}* b{place} [[buffer({place})]]"),
+                            Access::Writes => format!("device {ty}* b{place} [[buffer({place})]]"),
+                            Access::Shares => format!("device atomic_uint* b{place} [[buffer({place})]]"),
+                        });
+                    }
+                }
+                Input::Picture { place } => {
+                    pictures.push(*place);
+                    if to == Wgsl {
+                        _ = writeln!(o, "@group({group}) @binding({place}) var p{place}: texture_2d<f32>;");
+                    } else {
+                        entry.push(format!("texture2d<float> p{place} [[texture({place})]]"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(place) = s.face.trouble {
+            if to == Wgsl {
+                _ = writeln!(o, "@group({group}) @binding({place}) var<storage, read_write> trouble: atomic<u32>;");
+            } else {
+                entry.push(format!("device atomic_uint* trouble [[buffer({place})]]"));
+            }
+        }
+        if uses_given {
+            let place = s.face.given_at;
+            if to == Wgsl {
+                _ = writeln!(o, "@group({group}) @binding({place}) var<uniform> g: array<vec4<u32>, {given}>;");
+            } else {
+                entry.push(format!("constant uint4* g [[buffer({place})]]"));
+            }
+        }
+        let name_of = if to == Wgsl && name == "main" { "main".to_string() } else { name.to_string() };
+        let seen = |list: &[crate::shader::Seat], o: &mut String, at: &dyn Fn(u32, bool) -> String| {
+            for l in list {
+                _ = writeln!(o, "  {}", at(l.location, l.ty == Type::I32).replace("NAME", &format!("l{}", l.location)).replace("TYPE", &part(l.ty, l.parts)));
+            }
+        };
+        let place_wgsl = |l: u32, flat: bool| format!("@location({l}) {}NAME: TYPE,", if flat { "@interpolate(flat) " } else { "" });
+        let place_metal = |l: u32, flat: bool| format!("TYPE NAME [[user(l{l}){}]];", if flat { ", flat" } else { "" });
+        let place: &dyn Fn(u32, bool) -> String = if to == Wgsl { &place_wgsl } else { &place_metal };
+        match s.face.stage {
+            Stage::Kernel(_) => {}
+            Stage::Vertex => {
+                o.push_str(if to == Wgsl { "struct Out {\n  @builtin(position) at: vec4<f32>,\n" } else { "struct Out {\n  float4 at [[position]];\n" });
+                seen(&s.seen_out, o, place);
+                o.push_str(if to == Wgsl { "}\n" } else { "};\n" });
+            }
+            Stage::Fragment => {
+                if pixel || !s.seen_in.is_empty() {
+                    o.push_str("struct In {\n");
+                    if pixel {
+                        o.push_str(if to == Wgsl { "  @builtin(position) at: vec4<f32>,\n" } else { "  float4 at [[position]];\n" });
+                    }
+                    seen(&s.seen_in, o, place);
+                    o.push_str(if to == Wgsl { "}\n" } else { "};\n" });
+                    entry.insert(0, if to == Wgsl { "seen: In".into() } else { "In seen [[stage_in]]".into() });
+                }
+            }
+        }
+        let builtin = |i: Input, wgsl: &str, metal: &str, entry: &mut Vec<String>| {
+            if has(i) {
+                entry.push(if to == Wgsl { wgsl.into() } else { metal.into() });
+            }
+        };
+        builtin(Input::Vertex, "@builtin(vertex_index) vertex: u32", "uint vertex_ [[vertex_id]]", &mut entry);
+        builtin(Input::Instance, "@builtin(instance_index) instance: u32", "uint instance [[instance_id]]", &mut entry);
+        builtin(Input::Front, "@builtin(front_facing) front: bool", "bool front [[front_facing]]", &mut entry);
+        if has(Input::Index) {
+            entry.push(if to == Wgsl { "@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>".into() } else { "uint index [[thread_position_in_grid]]".into() });
+        }
+        let entry = entry.join(", ");
+        match (to, s.face.stage) {
+            (Wgsl, Stage::Kernel(n)) => {
+                _ = writeln!(o, "@compute @workgroup_size({n})\nfn {name_of}({entry}) {{");
+                if has(Input::Index) {
+                    _ = writeln!(o, "  let index = id.x + id.y * groups.x * {n}u;");
+                }
+            }
+            (Metal, Stage::Kernel(_)) => _ = writeln!(o, "kernel void {name_of}({entry}) {{"),
+            (Wgsl, Stage::Vertex) => _ = writeln!(o, "@vertex\nfn {name_of}({entry}) -> Out {{"),
+            (Metal, Stage::Vertex) => _ = writeln!(o, "vertex Out {name_of}({entry}) {{"),
+            (Wgsl, Stage::Fragment) => _ = writeln!(o, "@fragment\nfn {name_of}({entry}) -> @location(0) vec4<f32> {{"),
+            (Metal, Stage::Fragment) => _ = writeln!(o, "fragment float4 {name_of}({entry}) {{"),
+        }
+        for (h, ty) in &s.homes {
+            if let Home::Slot(slot) = h {
+                let (t, n) = (self.ty(*ty), s.slot_words(*slot));
+                _ = match to {
+                    Wgsl => writeln!(o, "  var s{}: array<{t}, {n}>;", slot.0),
+                    Metal => writeln!(o, "  {t} s{}[{n}];", slot.0),
+                };
+            }
+        }
+        for v in s.f.values.ids().filter(|v| matches!(s.how[*v], How::Kept | How::Param)) {
+            let (t, k) = (self.ty(s.f.ty(v)), self.names[v.0 as usize]);
+            _ = match to {
+                Wgsl => writeln!(o, "  var v{k}: {t};"),
+                Metal => writeln!(o, "  {t} v{k};"),
+            };
+        }
+        for k in 0..s.tree.ways {
+            _ = match to {
+                Wgsl => writeln!(o, "  var way{k}: u32;"),
+                Metal => writeln!(o, "  uint way{k};"),
+            };
+        }
+        self.out = out;
+    }
+
+    fn number(&mut self, bits: u32, constant: bool) -> String {
+        let x = f32::from_bits(bits);
+        if x.is_finite() && !(self.hides_numbers && !constant) {
+            let text = if x == 0.0 || (1e-4..1e9).contains(&x.abs()) { format!("{x:?}") } else { format!("{x:e}") };
+            return match self.to {
+                Wgsl if text.contains(['.', 'e']) => format!("{text}f"),
+                Wgsl => format!("{text}.0f"),
+                Metal if text.contains(['.', 'e']) => format!("{text}f"),
+                Metal => format!("{text}.0f"),
+            };
+        }
+        match self.to {
+            Metal => format!("as_type<float>({bits}u)"),
+            Wgsl if constant => "0.0f".into(),
+            Wgsl => {
+                self.needs_odd = true;
+                format!("bitcast<f32>(odd ^ {}u)", bits ^ 0x7f80_0000)
+            }
+        }
+    }
+
+    fn line(&mut self, text: &str) {
+        for _ in 0..self.depth {
+            self.out.push_str("  ");
+        }
+        self.out.push_str(text);
+        self.out.push('\n');
+    }
+
+    fn body(&mut self) -> Result<(), Refusal> {
+        let s = self.s;
+        self.steps(&s.tree.steps)
+    }
+    fn steps(&mut self, steps: &[Step]) -> Result<(), Refusal> {
+        for step in steps {
+            match step {
+                Step::Run(b) => {
+                    for &i in &self.s.f.blocks[*b].insts {
+                        self.inst(i)?;
+                    }
+                }
+                Step::Give(b) => self.give(*b)?,
+                Step::Go(way, k) => self.line(&format!("way{way} = {k}u;")),
+                Step::Leave => self.line("break;"),
+                Step::Never => self.back(None)?,
+                Step::Return(b) => self.back(Some(*b))?,
+                Step::Loop(inner) => {
+                    self.line(if self.to == Wgsl { "loop {" } else { "while (true) {" });
+                    self.inner(inner)?;
+                    self.line("}");
+                }
+                Step::If(c, yes, no) => {
+                    if yes.is_empty() && no.is_empty() {
+                        continue;
+                    }
+                    let turned = yes.is_empty();
+                    let c = match (*c, turned) {
+                        (Cond::Is(v), false) | (Cond::Not(v), true) => self.value(v, LOOSE)?,
+                        (Cond::Is(v), true) | (Cond::Not(v), false) => self.negated(v)?,
+                        (Cond::Went(w, k), false) => format!("way{w} == {k}u"),
+                        (Cond::Went(w, k), true) => format!("way{w} != {k}u"),
+                    };
+                    let (yes, no) = if turned { (no, yes) } else { (yes, no) };
+                    self.line(&format!("if ({c}) {{"));
+                    self.inner(yes)?;
+                    if !no.is_empty() {
+                        self.line("} else {");
+                        self.inner(no)?;
+                    }
+                    self.line("}");
+                }
+            }
+        }
+        Ok(())
+    }
+    fn inner(&mut self, steps: &[Step]) -> Result<(), Refusal> {
+        self.depth += 1;
+        self.steps(steps)?;
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn give(&mut self, b: Block) -> Result<(), Refusal> {
+        let moves = self.s.moves(b);
+        let mut taken = vec![];
+        for (k, (_, a)) in moves.iter().enumerate() {
+            let early = moves[..k].iter().any(|(p, _)| self.s.reads(*a, *p));
+            let text = self.value(*a, LOOSE)?;
+            if early {
+                let name = format!("n{}_{}", b.0, k);
+                let ty = self.ty(self.s.f.ty(*a));
+                self.line(&if self.to == Wgsl { format!("let {name} = {text};") } else { format!("{ty} {name} = {text};") });
+                taken.push(name);
+            } else {
+                taken.push(text);
+            }
+        }
+        for ((p, _), text) in moves.iter().zip(taken) {
+            self.line(&format!("v{} = {text};", self.names[p.0 as usize]));
+        }
+        Ok(())
+    }
+
+    fn back(&mut self, from: Option<Block>) -> Result<(), Refusal> {
+        let s = self.s;
+        let mut values = vec![];
+        if let Some(b) = from
+            && let dream_ir::Term::Ret(l) = s.f.blocks[b].term
+        {
+            for v in &s.f.vals[l] {
+                values.push(self.value(*v, LOOSE)?);
+            }
+        }
+        let zero = |ty: Type| if ty == Type::F32 { "0.0f".to_string() } else { "0u".into() };
+        let find = |wanted: Output, ty: Type| {
+            let k = s.face.outputs.iter().position(|o| *o == wanted);
+            k.and_then(|k| values.get(k).cloned()).unwrap_or_else(|| zero(ty))
+        };
+        match s.face.stage {
+            Stage::Kernel(_) => self.line("return;"),
+            Stage::Vertex => {
+                let four: Vec<String> = (0..4).map(|k| find(Output::Position(k), Type::F32)).collect();
+                let mut all = vec![format!("{}({})", vector(self.to, Type::F32, 4), four.join(", "))];
+                for l in &s.seen_out {
+                    let parts: Vec<String> = (0..l.parts).map(|part| find(Output::Seen { location: l.location, part }, l.ty)).collect();
+                    all.push(if l.parts == 1 { parts[0].clone() } else { format!("{}({})", vector(self.to, l.ty, l.parts), parts.join(", ")) });
+                }
+                let all = all.join(", ");
+                self.line(&if self.to == Wgsl { format!("return Out({all});") } else { format!("return {{{all}}};") });
+            }
+            Stage::Fragment => {
+                let keeps = s.face.outputs.iter().position(|o| *o == Output::Keeps);
+                let dropped = if self.to == Wgsl { "discard;" } else { "discard_fragment();" };
+                match keeps.map(|k| values.get(k).cloned()) {
+                    None if from.is_none() => self.line(dropped),
+                    None => {}
+                    Some(None) => self.line(dropped),
+                    Some(Some(c)) if c == "true" => {}
+                    Some(Some(c)) if c == "false" => self.line(dropped),
+                    Some(Some(c)) => self.line(&format!("if (!({c})) {{ {dropped} }}")),
+                }
+                let four: Vec<String> = (0..4).map(|k| find(Output::Color(k), Type::F32)).collect();
+                self.line(&format!("return {}({});", vector(self.to, Type::F32, 4), four.join(", ")));
+            }
+        }
+        Ok(())
+    }
+
+    fn negated(&mut self, v: Value) -> Result<String, Refusal> {
+        if self.s.how[v] == How::Inline {
+            match self.s.f.def_inst(v) {
+                Some(Inst::Cmp(cc, a, b)) => return self.comparison(cc.negate(), a, b).map(|t| t.0),
+                Some(Inst::Fcmp(Fcc::Eq, a, b)) => return self.floats(Fcc::Ne, a, b).map(|t| t.0),
+                Some(Inst::Fcmp(Fcc::Ne, a, b)) => return self.floats(Fcc::Eq, a, b).map(|t| t.0),
+                _ => {}
+            }
+        }
+        Ok(format!("!{}", self.value(v, TIGHT)?))
+    }
+
+    fn value(&mut self, v: Value, above: u8) -> Result<String, Refusal> {
+        match self.s.how[v] {
+            How::Input => {
+                let Def::Param(_, k) = self.s.f.values[v].def else { unreachable!() };
+                Ok(match self.s.face.inputs[k as usize] {
+                    Input::Index => "index".into(),
+                    Input::Vertex => if self.to == Wgsl { "vertex".into() } else { "vertex_".into() },
+                    Input::Instance => "instance".into(),
+                    Input::Pixel(k) => format!("seen.at.{}", letters(k as usize)),
+                    Input::Front => "front".into(),
+                    Input::Seen { location, part } => {
+                        let l = self.s.seen_in.iter().find(|l| l.location == location).unwrap();
+                        if l.parts == 1 { format!("seen.l{location}") } else { format!("seen.l{location}.{}", letters(part as usize)) }
+                    }
+                    Input::Picture { place } => format!("p{place}"),
+                    Input::Buffer { .. } | Input::Given => return Err(no_such(&Inst::Nop)),
+                })
+            }
+            How::Inline => {
+                let Def::Inst(i, _) = self.s.f.values[v].def else { unreachable!() };
+                let (text, own) = self.expression(i)?;
+                Ok(if own > above || own == TIGHT + 1 { text } else { format!("({text})") })
+            }
+            How::Unused => Ok("0u".into()),
+            _ => Ok(format!("v{}", self.names[v.0 as usize])),
+        }
+    }
+
+    fn inst(&mut self, i: InstId) -> Result<(), Refusal> {
+        let s = self.s;
+        let node = s.f.insts[i];
+        let first = node.first;
+        match node.op {
+            Inst::Store(v, p, ..) => {
+                let ty = s.f.ty(v);
+                let at = s.at[p].unwrap();
+                let kind = s.kind(at.home);
+                let text = self.value(v, LOOSE)?;
+                let text = self.seen_as(text, ty, kind);
+                let place = self.place(p)?;
+                self.line(&if s.is_shared(at.home) { self.atomic_store(&place, &text) } else { format!("{place} = {text};") });
+                return Ok(());
+            }
+            Inst::AtomicStore(v, p, _) => {
+                let (place, v) = (self.place(p)?, self.value(v, LOOSE)?);
+                self.line(&self.atomic_store(&place, &v));
+                return Ok(());
+            }
+            Inst::CmpXchg(p, e, x, _) => {
+                let (place, e, x) = (self.place(p)?, self.value(e, LOOSE)?, self.value(x, LOOSE)?);
+                let second = Value(first.0 + 1);
+                let name = format!("c{}", i.0);
+                match self.to {
+                    Wgsl => {
+                        self.line(&format!("var {name} = atomicCompareExchangeWeak(&{place}, {e}, {x});"));
+                        self.line(&format!("while (!{name}.exchanged && {name}.old_value == {e}) {{ {name} = atomicCompareExchangeWeak(&{place}, {e}, {x}); }}"));
+                    }
+                    Metal => {
+                        self.line(&format!("uint {name} = {e};"));
+                        self.line(&format!("while (!atomic_compare_exchange_weak_explicit(&{place}, &{name}, {x}, memory_order_relaxed, memory_order_relaxed) && {name} == {e}) {{ }}"));
+                    }
+                }
+                if s.how[first] != How::Unused {
+                    let old = if self.to == Wgsl { format!("{name}.old_value") } else { name.clone() };
+                    self.bind(first, &old);
+                }
+                if s.how[second] != How::Unused {
+                    let hit = if self.to == Wgsl { format!("{name}.exchanged") } else { format!("({name} == {e})") };
+                    self.bind(second, &hit);
+                }
+                return Ok(());
+            }
+            Inst::Call(..) if s.tells(i) => {
+                if s.face.trouble.is_some() {
+                    let mut args = vec![];
+                    s.f.operands(&node.op, |v| args.push(v));
+                    let k = self.value(args[0], LOOSE)?;
+                    self.line(&match self.to {
+                        Wgsl => format!("atomicStore(&trouble, {k});"),
+                        Metal => format!("atomic_store_explicit(trouble, {k}, memory_order_relaxed);"),
+                    });
+                }
+                return Ok(());
+            }
+            Inst::Call(..) if node.count != 1 => {
+                if node.results().all(|r| s.how[r] == How::Unused) {
+                    return Ok(());
+                }
+                let text = self.many(i)?;
+                let name = format!("c{}", i.0);
+                self.line(&if self.to == Wgsl { format!("let {name} = {text};") } else { format!("auto {name} = {text};") });
+                for (k, r) in node.results().enumerate() {
+                    if s.how[r] != How::Unused {
+                        self.bind(r, &format!("{name}.{}", letters(k)));
+                    }
+                }
+                return Ok(());
+            }
+            Inst::AtomicRmw(..) | Inst::AtomicLoad(..) if s.how[first] == How::Unused => {
+                let (text, _) = self.expression(i)?;
+                self.line(&if self.to == Wgsl { format!("_ = {text};") } else { format!("{text};") });
+                return Ok(());
+            }
+            _ => {}
+        }
+        if node.count == 0 || matches!(s.how[first], How::Unused | How::Inline) {
+            return Ok(());
+        }
+        let (text, _) = self.expression(i)?;
+        self.bind(first, &text);
+        Ok(())
+    }
+    fn bind(&mut self, v: Value, text: &str) {
+        let k = self.names[v.0 as usize];
+        let ty = self.ty(self.s.f.ty(v));
+        self.line(&match (self.s.how[v], self.to) {
+            (How::Kept, _) => format!("v{k} = {text};"),
+            (_, Wgsl) => format!("let v{k} = {text};"),
+            (_, Metal) => format!("{ty} v{k} = {text};"),
+        });
+    }
+
+    fn atomic_load(&self, place: &str) -> String {
+        match self.to {
+            Wgsl => format!("atomicLoad(&{place})"),
+            Metal => format!("atomic_load_explicit(&{place}, memory_order_relaxed)"),
+        }
+    }
+    fn atomic_store(&self, place: &str, v: &str) -> String {
+        match self.to {
+            Wgsl => format!("atomicStore(&{place}, {v});"),
+            Metal => format!("atomic_store_explicit(&{place}, {v}, memory_order_relaxed);"),
+        }
+    }
+    fn seen_as(&self, text: String, from: Type, to: Type) -> String {
+        if from == to {
+            return text;
+        }
+        match self.to {
+            Wgsl => format!("bitcast<{}>({text})", self.ty(to)),
+            Metal => format!("as_type<{}>({text})", self.ty(to)),
+        }
+    }
+    fn place(&mut self, p: Value) -> Result<String, Refusal> {
+        let at = self.s.at[p].unwrap();
+        if at.home == Home::Given {
+            if let Some(k) = self.s.f.as_iconst(at.index) {
+                return Ok(format!("g[{}].{}", k as u32 / 4, letters(k as usize % 4)));
+            }
+            let k = self.value(at.index, TIGHT)?;
+            return Ok(format!("g[{k} >> 2u][{k} & 3u]"));
+        }
+        let index = self.value(at.index, LOOSE)?;
+        Ok(format!("{}[{index}]", self.home(at.home)))
+    }
+
+    fn infix(&mut self, own: u8, sign: &str, a: Value, b: Value) -> Result<(String, u8), Refusal> {
+        let left = if own == 5 || own == 6 { own - 1 } else { TIGHT - 1 };
+        let x = self.value(a, left)?;
+        let y = self.value(b, if own == 5 { own } else { TIGHT - 1 })?;
+        Ok((format!("{x} {sign} {y}"), own))
+    }
+    fn call(&mut self, name: &str, args: &[Value]) -> Result<(String, u8), Refusal> {
+        let mut texts = vec![];
+        for a in args {
+            texts.push(self.value(*a, LOOSE)?);
+        }
+        Ok((format!("{name}({})", texts.join(", ")), TIGHT + 1))
+    }
+    fn as_signed(&mut self, v: Value) -> Result<String, Refusal> {
+        if let Some(k) = self.s.f.as_iconst(v) {
+            return Ok(match (k as i32, self.to) {
+                (i32::MIN, Wgsl) => "i32(-2147483648)".into(),
+                (i32::MIN, Metal) => "int(0x80000000u)".into(),
+                (k, Wgsl) => format!("{k}i"),
+                (k, Metal) => format!("{k}"),
+            });
+        }
+        let x = self.value(v, LOOSE)?;
+        Ok(match self.to {
+            Wgsl => format!("i32({x})"),
+            Metal => format!("int({x})"),
+        })
+    }
+    fn unsigned(&self, text: String) -> (String, u8) {
+        (format!("{}({text})", self.ty(Type::I32)), TIGHT + 1)
+    }
+    fn comparison(&mut self, cc: Cc, a: Value, b: Value) -> Result<(String, u8), Refusal> {
+        let sign = match cc {
+            Cc::Eq => "==",
+            Cc::Ne => "!=",
+            Cc::Slt | Cc::Ult => "<",
+            Cc::Sle | Cc::Ule => "<=",
+            Cc::Sgt | Cc::Ugt => ">",
+            Cc::Sge | Cc::Uge => ">=",
+        };
+        if matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge) {
+            let (x, y) = (self.as_signed(a)?, self.as_signed(b)?);
+            return Ok((format!("{x} {sign} {y}"), 3));
+        }
+        let (x, y) = (self.value(a, TIGHT - 1)?, self.value(b, TIGHT - 1)?);
+        Ok((format!("{x} {sign} {y}"), 3))
+    }
+    fn floats(&mut self, cc: Fcc, a: Value, b: Value) -> Result<(String, u8), Refusal> {
+        let sign = match cc {
+            Fcc::Eq => "==",
+            Fcc::Ne => "!=",
+            Fcc::Lt => "<",
+            Fcc::Le => "<=",
+            Fcc::Gt => ">",
+            Fcc::Ge => ">=",
+            Fcc::Ord | Fcc::Uno => return Err(no_such(&Inst::Fcmp(cc, a, b))),
+        };
+        let (x, y) = (self.value(a, TIGHT - 1)?, self.value(b, TIGHT - 1)?);
+        Ok((format!("{x} {sign} {y}"), 3))
+    }
+
+    fn divided(&mut self, op: BinOp, a: Value, b: Value) -> Result<(String, u8), Refusal> {
+        let sign = if matches!(op, BinOp::UDiv | BinOp::SDiv) { "/" } else { "%" };
+        let k = self.s.f.as_iconst(b).map(|k| k as i32);
+        let signed = matches!(op, BinOp::SDiv | BinOp::SRem);
+        if k == Some(0) || signed && k == Some(-1) && self.s.f.as_iconst(a).is_some() {
+            return Ok(("0u".into(), TIGHT + 1));
+        }
+        if signed {
+            let (x, y) = (self.as_signed(a)?, self.as_signed(b)?);
+            return Ok(self.unsigned(format!("{x} {sign} {y}")));
+        }
+        self.infix(6, sign, a, b)
+    }
+
+    fn expression(&mut self, i: InstId) -> Result<(String, u8), Refusal> {
+        let f = self.s.f;
+        let op = f.insts[i].op;
+        let (mut some, mut all) = (false, true);
+        f.operands(&op, |v| {
+            some = true;
+            all &= matches!(f.def_inst(v), Some(Inst::Iconst(..) | Inst::Fconst(..)));
+        });
+        let floats = matches!(op, Inst::Bin(..) | Inst::Un(..) | Inst::Fma(..) | Inst::Cast(..) | Inst::Call(..) | Inst::Fcmp(..));
+        let was = self.hides_numbers;
+        if some {
+            self.hides_numbers = self.to == Wgsl && all && floats;
+        }
+        let made = self.written(i);
+        self.hides_numbers = was;
+        made
+    }
+    fn written(&mut self, i: InstId) -> Result<(String, u8), Refusal> {
+        use BinOp::*;
+        let s = self.s;
+        let node = s.f.insts[i];
+        let whole = |t: String| (t, TIGHT + 1);
+        Ok(match node.op {
+            Inst::Iconst(Type::B1, k) => whole(if k & 1 != 0 { "true".into() } else { "false".into() }),
+            Inst::Iconst(_, k) if self.hides_numbers => {
+                self.needs_odd = true;
+                whole(format!("(odd ^ {}u)", k as u32 ^ 0x7f80_0000))
+            }
+            Inst::Iconst(_, k) => whole(format!("{}u", k as u32)),
+            Inst::Fconst(_, k) => {
+                let text = self.number(k as u32, false);
+                (text, if (k as u32) >> 31 != 0 { 7 } else { TIGHT + 1 })
+            }
+            Inst::Load(ty, p, ..) => {
+                let mut place = self.place(p)?;
+                let home = s.at[p].unwrap().home;
+                if s.is_shared(home) {
+                    place = self.atomic_load(&place);
+                }
+                let kind = s.kind(home);
+                whole(self.seen_as(place, kind, ty))
+            }
+            Inst::AtomicLoad(_, p, _) => {
+                let place = self.place(p)?;
+                whole(self.atomic_load(&place))
+            }
+            Inst::AtomicRmw(op, p, v, _) => {
+                let (place, v) = (self.place(p)?, self.value(v, LOOSE)?);
+                let name = match (op, self.to) {
+                    (RmwOp::Add, Wgsl) => "atomicAdd",
+                    (RmwOp::Sub, Wgsl) => "atomicSub",
+                    (RmwOp::And, Wgsl) => "atomicAnd",
+                    (RmwOp::Or, Wgsl) => "atomicOr",
+                    (RmwOp::Xor, Wgsl) => "atomicXor",
+                    (RmwOp::Xchg, Wgsl) => "atomicExchange",
+                    (RmwOp::Add, Metal) => "atomic_fetch_add_explicit",
+                    (RmwOp::Sub, Metal) => "atomic_fetch_sub_explicit",
+                    (RmwOp::And, Metal) => "atomic_fetch_and_explicit",
+                    (RmwOp::Or, Metal) => "atomic_fetch_or_explicit",
+                    (RmwOp::Xor, Metal) => "atomic_fetch_xor_explicit",
+                    (RmwOp::Xchg, Metal) => "atomic_exchange_explicit",
+                };
+                whole(if self.to == Wgsl { format!("{name}(&{place}, {v})") } else { format!("{name}(&{place}, {v}, memory_order_relaxed)") })
+            }
+            Inst::Bin(op, a, b) if s.f.ty(a) == Type::B1 => match op {
+                And => self.infix(2, "&", a, b)?,
+                Or => self.infix(1, "|", a, b)?,
+                Xor if s.f.as_iconst(b).is_some_and(|k| k & 1 != 0) => (self.negated(a)?, 2),
+                Xor => self.infix(3, "!=", a, b)?,
+                _ => return Err(no_such(&node.op)),
+            },
+            Inst::Bin(op, a, b) => match op {
+                Add | FAdd => self.infix(5, "+", a, b)?,
+                Sub | FSub => self.infix(5, "-", a, b)?,
+                Mul | FMul => self.infix(6, "*", a, b)?,
+                FDiv => self.infix(6, "/", a, b)?,
+                UDiv | URem | SDiv | SRem => self.divided(op, a, b)?,
+                And => self.infix(2, "&", a, b)?,
+                Or => self.infix(1, "|", a, b)?,
+                Xor => self.infix(1, "^", a, b)?,
+                AndNot => {
+                    let (x, y) = (self.value(a, TIGHT - 1)?, self.value(b, TIGHT)?);
+                    (format!("{x} & ~{y}"), 2)
+                }
+                Shl | LShr => {
+                    let sign = if op == Shl { "<<" } else { ">>" };
+                    match s.f.as_iconst(b) {
+                        Some(k) => (format!("{} {sign} {}u", self.value(a, TIGHT - 1)?, k & 31), 4),
+                        None => self.infix(4, sign, a, b)?,
+                    }
+                }
+                AShr => {
+                    let x = self.as_signed(a)?;
+                    let y = match s.f.as_iconst(b) {
+                        Some(k) => format!("{}u", k & 31),
+                        None => self.value(b, TIGHT - 1)?,
+                    };
+                    self.unsigned(format!("{x} >> {y}"))
+                }
+                Rotl | Rotr => match (s.f.as_iconst(b), self.to) {
+                    (Some(k), _) => {
+                        let up = if op == Rotl { k & 31 } else { -k & 31 };
+                        let x = self.value(a, TIGHT)?;
+                        if self.to == Metal { whole(format!("rotate({x}, {up}u)")) } else { (format!("({x} << {up}u) | ({x} >> {}u)", -up & 31), 1) }
+                    }
+                    (None, to) => {
+                        let (x, y) = (self.value(a, TIGHT)?, self.value(b, TIGHT)?);
+                        let (p, q) = if op == Rotl { ("<<", ">>") } else { (">>", "<<") };
+                        match to {
+                            Metal if op == Rotl => whole(format!("rotate({x}, {y})")),
+                            Metal => whole(format!("rotate({x}, 0u - {y})")),
+                            Wgsl => (format!("({x} {p} ({y} & 31u)) | ({x} {q} ((0u - {y}) & 31u))"), 1),
+                        }
+                    }
+                },
+                UMin => self.call("min", &[a, b])?,
+                UMax => self.call("max", &[a, b])?,
+                SMin | SMax => {
+                    let (x, y) = (self.as_signed(a)?, self.as_signed(b)?);
+                    self.unsigned(format!("{}({x}, {y})", if op == SMin { "min" } else { "max" }))
+                }
+                UMulHi if self.to == Metal => self.call("mulhi", &[a, b])?,
+                UMulHi => {
+                    self.needs_product = true;
+                    self.call("high", &[a, b])?
+                }
+                SMulHi if self.to == Wgsl => {
+                    self.needs_product = true;
+                    self.call("signed_high", &[a, b])?
+                }
+                SMulHi if self.to == Metal => {
+                    let (x, y) = (self.as_signed(a)?, self.as_signed(b)?);
+                    self.unsigned(format!("mulhi({x}, {y})"))
+                }
+                FMin | FMax => {
+                    let (x, y) = (self.value(a, TIGHT)?, self.value(b, TIGHT)?);
+                    let solid = s.f.def_inst(b).is_some_and(|op| matches!(op, Inst::Fconst(_, k) if !f32::from_bits(k as u32).is_nan() && k << 1 != 0));
+                    let (sign, name) = if op == FMin { ("<", "min") } else { (">", "max") };
+                    whole(match self.to {
+                        _ if solid && self.to == Metal => format!("{name}({x}, {y})"),
+                        Wgsl => format!("select({y}, {x}, {x} {sign} {y})"),
+                        Metal => format!("({x} {sign} {y} ? {x} : {y})"),
+                    })
+                }
+                _ => return Err(no_such(&node.op)),
+            },
+            Inst::Un(op, a) => match op {
+                UnOp::Neg => {
+                    let x = self.value(a, TIGHT - 1)?;
+                    (format!("0u - {x}"), 5)
+                }
+                UnOp::Not => (format!("~{}", self.value(a, TIGHT)?), 7),
+                UnOp::FNeg => (format!("-{}", self.value(a, TIGHT)?), 7),
+                UnOp::Abs => {
+                    let x = self.as_signed(a)?;
+                    self.unsigned(format!("abs({x})"))
+                }
+                _ => {
+                    let name = match (op, self.to) {
+                        (UnOp::Clz, Wgsl) => "countLeadingZeros",
+                        (UnOp::Ctz, Wgsl) => "countTrailingZeros",
+                        (UnOp::Popcnt, Wgsl) => "countOneBits",
+                        (UnOp::Bitrev, Wgsl) => "reverseBits",
+                        (UnOp::Clz, Metal) => "clz",
+                        (UnOp::Ctz, Metal) => "ctz",
+                        (UnOp::Popcnt, Metal) => "popcount",
+                        (UnOp::Bitrev, Metal) => "reverse_bits",
+                        (UnOp::FAbs, _) => "abs",
+                        (UnOp::FSqrt, _) => "sqrt",
+                        (UnOp::FFloor, _) => "floor",
+                        (UnOp::FCeil, _) => "ceil",
+                        (UnOp::FTrunc, _) => "trunc",
+                        (UnOp::FRound, Wgsl) => "round",
+                        (UnOp::FRound, Metal) => "rint",
+                        _ => return Err(no_such(&node.op)),
+                    };
+                    self.call(name, &[a])?
+                }
+            },
+            Inst::Fma(a, b, c) => self.call("fma", &[a, b, c])?,
+            Inst::Cmp(cc, a, b) => self.comparison(cc, a, b)?,
+            Inst::Fcmp(cc, a, b) => self.floats(cc, a, b)?,
+            Inst::Select(c, a, b) => {
+                let (c, a, b) = (self.value(c, LOOSE)?, self.value(a, LOOSE)?, self.value(b, LOOSE)?);
+                whole(if self.to == Wgsl { format!("select({b}, {a}, {c})") } else { format!("(({c}) ? {a} : {b})") })
+            }
+            Inst::Cast(op, to, a) => {
+                let from = s.f.ty(a);
+                match op {
+                    CastOp::Zext if from == Type::B1 => {
+                        let x = self.value(a, LOOSE)?;
+                        whole(if self.to == Wgsl { format!("select(0u, 1u, {x})") } else { format!("uint({x})") })
+                    }
+                    CastOp::Sext if from == Type::B1 => {
+                        let x = self.value(a, LOOSE)?;
+                        whole(if self.to == Wgsl { format!("select(0u, 4294967295u, {x})") } else { format!("(({x}) ? 4294967295u : 0u)") })
+                    }
+                    CastOp::Trunc if to == Type::B1 => (format!("({} & 1u) != 0u", self.value(a, TIGHT - 1)?), 3),
+                    CastOp::Bitcast => {
+                        let x = self.value(a, LOOSE)?;
+                        whole(self.seen_as(x, from, to))
+                    }
+                    CastOp::SiToFp => {
+                        let x = self.as_signed(a)?;
+                        whole(format!("{}({x})", self.ty(to)))
+                    }
+                    CastOp::UiToFp => {
+                        let x = self.value(a, LOOSE)?;
+                        whole(format!("{}({x})", self.ty(to)))
+                    }
+                    CastOp::FpToSi | CastOp::FpToUi => {
+                        let x = self.value(a, TIGHT)?;
+                        let signed = op == CastOp::FpToSi;
+                        whole(match self.to {
+                            Wgsl if signed => format!("select(select(u32(i32({x})), 2147483647u, {x} >= 2147483648.0f), 0u, (bitcast<u32>({x}) & 2147483647u) > 2139095040u)"),
+                            Wgsl => format!("select(select(u32({x}), 4294967295u, {x} >= 4294967296.0f), 0u, (bitcast<u32>({x}) & 2147483647u) > 2139095040u)"),
+                            Metal if signed => format!("uint(int({x}))"),
+                            Metal => format!("uint({x})"),
+                        })
+                    }
+                    _ => return Err(no_such(&node.op)),
+                }
+            }
+            Inst::Call(..) => {
+                let mut args = vec![];
+                s.f.operands(&node.op, |v| args.push(v));
+                let name = s.called(&node.op).unwrap_or("").to_string();
+                match (&name[..], self.to) {
+                    ("dfdx", Wgsl) => self.call("dpdx", &args)?,
+                    ("dfdy", Wgsl) => self.call("dpdy", &args)?,
+                    ("atan2" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "exp" | "exp2" | "log" | "log2" | "pow" | "min" | "max" | "dfdx" | "dfdy", _) => self.call(&name, &args)?,
+                    _ => return Err(no_such(&node.op)),
+                }
+            }
+            op => return Err(no_such(&op)),
+        })
+    }
+
+    fn many(&mut self, i: InstId) -> Result<String, Refusal> {
+        let s = self.s;
+        let op = s.f.insts[i].op;
+        let mut args = vec![];
+        s.f.operands(&op, |v| args.push(v));
+        let mut a = vec![];
+        for v in &args {
+            a.push(self.value(*v, LOOSE)?);
+        }
+        Ok(match (s.called(&op), self.to) {
+            (Some("fetch"), Wgsl) => format!("textureLoad({}, vec2<u32>({}, {}), 0)", a[0], a[1], a[2]),
+            (Some("fetch"), Metal) => format!("{}.read(uint2({}, {}))", a[0], a[1], a[2]),
+            (Some("size"), Wgsl) => format!("textureDimensions({})", a[0]),
+            (Some("size"), Metal) => format!("uint2({0}.get_width(), {0}.get_height())", a[0]),
+            (Some("sample"), Wgsl) => format!("textureSampleLevel({}, {}, vec2<f32>({}, {}), 0.0)", a[0], self.sampler(args[3]), a[1], a[2]),
+            (Some("sample"), Metal) => format!("{}.sample({}, float2({}, {}))", a[0], self.sampler(args[3]), a[1], a[2]),
+            _ => return Err(no_such(&op)),
+        })
+    }
+    fn sampler(&self, smooth: Value) -> &'static str {
+        match (self.s.f.as_iconst(smooth), self.to) {
+            (Some(0), Wgsl) => "near",
+            (_, Wgsl) => "smooth",
+            (Some(0), Metal) => "sampler(filter::nearest, address::clamp_to_edge)",
+            (_, Metal) => "sampler(filter::linear, address::clamp_to_edge)",
+        }
+    }
+}
+

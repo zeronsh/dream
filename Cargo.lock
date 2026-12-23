@@ -123,6 +123,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dream-gpu"
+version = "0.1.0"
+dependencies = [
+ "dream-base",
+ "dream-interp",
+ "dream-ir",
+ "dream-opt",
+]
+
+[[package]]
 name = "dream-highlight"
 version = "0.1.0"
 dependencies = [

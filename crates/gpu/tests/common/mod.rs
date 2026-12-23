@@ -1,0 +1,486 @@
+#![allow(dead_code)]
+use dream_gpu::{Access, Code, Input, Interface, Ready, Stage, Target, Tongue, Vulkan, ready};
+use dream_interp::diff::Native;
+use dream_interp::fuzz::Case;
+use dream_ir::*;
+use std::cell::RefCell;
+use std::io::{Read, Write};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{LazyLock, Mutex};
+use dream_opt::{Opts, Pass, control, ipo::inline, memory, optimize_with, promote, ranges, simplify, words};
+
+pub const BEFORE: &[Pass] = &[
+    promote::PROMOTE,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+    memory::MEMORY,
+    ranges::RANGES,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+    promote::PROMOTE,
+    words::SHORTEN_WORDS,
+    simplify::SIMPLIFY,
+];
+
+pub const NAME: &str = "main";
+
+fn single(ty: &mut Type) {
+    if ty.scalar() == Type::F64 {
+        *ty = Type::F32.vec(ty.lanes());
+    }
+}
+
+pub fn singled(m: &mut Module) {
+    let sigs = |s: &mut Sig| {
+        s.params.iter_mut().for_each(|p| single(&mut p.ty));
+        s.rets.iter_mut().chain(s.errs.iter_mut().flatten()).for_each(single);
+    };
+    m.decls.iter_mut().for_each(|d| sigs(&mut d.sig));
+    m.sigs.iter_mut().for_each(sigs);
+    for f in m.bodies.iter_mut().flatten() {
+        sigs(&mut f.sig);
+        let was: Vec<Type> = f.values.iter().map(|v| v.ty).collect();
+        f.values.iter_mut().for_each(|v| single(&mut v.ty));
+        for k in 0..f.insts.len() {
+            let i = InstId(k as u32);
+            let node = f.insts[i];
+            let to = if node.first.is_some() { was[node.first.0 as usize] } else { Type::B1 };
+            f.insts[i].op = match node.op {
+                Inst::Fconst(Type::F64, bits) => Inst::Fconst(Type::F32, (f64::from_bits(bits) as f32).to_bits() as u64),
+                Inst::Vconst(ty, c) if ty.scalar() == Type::F64 => {
+                    let bytes: Vec<u8> = f.consts[c].chunks(8).flat_map(|b| (f64::from_le_bytes(b.try_into().unwrap()) as f32).to_le_bytes()).collect();
+                    let c = f.consts.push(bytes.into());
+                    Inst::Vconst(Type::F32.vec(ty.lanes()), c)
+                }
+                Inst::Cast(CastOp::FpExt | CastOp::FpTrunc, _, a) => Inst::Cast(CastOp::Bitcast, f.ty(node.first), a),
+                Inst::Cast(CastOp::Bitcast, _, a) if to.scalar() == Type::F64 && was[a.0 as usize].is_int() && was[a.0 as usize].lanes() == to.lanes() => Inst::Cast(CastOp::SiToFp, f.ty(node.first), a),
+                Inst::Cast(CastOp::Bitcast, _, a) if was[a.0 as usize].scalar() == Type::F64 && to.is_int() && was[a.0 as usize].lanes() == to.lanes() => Inst::Cast(CastOp::FpToSi, f.ty(node.first), a),
+                mut op => {
+                    match &mut op {
+                        Inst::Load(ty, ..) | Inst::MaskLoad(ty, ..) | Inst::Cast(_, ty, _) | Inst::Splat(ty, _) | Inst::AtomicLoad(ty, ..) | Inst::Iconst(ty, _) => single(ty),
+                        _ => {}
+                    }
+                    op
+                }
+            };
+        }
+    }
+}
+
+pub fn tamed(m: &mut Module, which: Engine) {
+    numbers_at_the_border(m);
+    if which == Engine::Chrome {
+        finite(m);
+    }
+}
+fn numbers_at_the_border(m: &mut Module) {
+    for f in m.bodies.iter_mut().flatten() {
+        for b in f.blocks.ids() {
+            let insts = std::mem::take(&mut f.blocks[b].insts);
+            let term = std::mem::replace(&mut f.blocks[b].term, Term::None);
+            for i in insts {
+                let mut x = Builder::at(f, b);
+                match x.f.insts[i].op {
+                    Inst::Fma(p, q, r) if x.f.ty(p).scalar() == Type::F32 => {
+                        let product = x.bin(BinOp::FMul, p, q);
+                        x.f.insts[i].op = Inst::Bin(BinOp::FAdd, product, r);
+                    }
+                    Inst::Bin(BinOp::FDiv, p, q) if x.f.ty(q).scalar() == Type::F32 => {
+                        let ty = x.f.ty(q);
+                        let (zero, one) = (even(&mut x, ty, 0.0), even(&mut x, ty, 1.0));
+                        let none = x.ins(Inst::Fcmp(Fcc::Eq, q, zero));
+                        let q = x.ins(Inst::Select(none, one, q));
+                        x.f.insts[i].op = Inst::Bin(BinOp::FDiv, p, q);
+                    }
+                    Inst::Store(v, p, o, m) if x.f.ty(v).scalar() == Type::F32 => {
+                        let v = plain_number(&mut x, v);
+                        x.f.insts[i].op = Inst::Store(v, p, o, m);
+                    }
+                    Inst::Cast(CastOp::Bitcast, to, v) if x.f.ty(v).scalar() == Type::F32 && x.f.insts[i].count == 1 => {
+                        let v = plain_number(&mut x, v);
+                        x.f.insts[i].op = Inst::Cast(CastOp::Bitcast, to, v);
+                    }
+                    _ => {}
+                }
+                f.blocks[b].insts.push(i);
+                let node = f.insts[i];
+                if matches!(node.op, Inst::Load(..) | Inst::Cast(CastOp::Bitcast, ..)) && f.ty(node.first).scalar() == Type::F32 {
+                    let ty = f.ty(node.first);
+                    let raw = f.make_inst(node.op, &[ty], dream_base::Span::NONE);
+                    *f.blocks[b].insts.last_mut().unwrap() = raw;
+                    let raw = f.insts[raw].first;
+                    let mut x = Builder::at(f, b);
+                    let v = plain_number(&mut x, raw);
+                    let Def::Inst(last, _) = f.values[v].def else { unreachable!() };
+                    f.insts[i].op = f.insts[last].op;
+                    f.blocks[b].insts.pop();
+                    f.blocks[b].insts.push(i);
+                }
+            }
+            f.blocks[b].term = term;
+        }
+    }
+}
+fn even(x: &mut Builder, ty: Type, k: f32) -> Value {
+    let one = x.f32(k);
+    if ty.is_vector() { x.ins(Inst::Splat(ty, one)) } else { one }
+}
+fn plain_number(x: &mut Builder, v: Value) -> Value {
+    let ty = x.f.ty(v);
+    let (zero, least, other) = (even(x, ty, 0.0), even(x, ty, f32::MIN_POSITIVE), even(x, ty, 1.5));
+    let size = x.un(UnOp::FAbs, v);
+    let small = x.ins(Inst::Fcmp(Fcc::Lt, size, least));
+    let flat = x.ins(Inst::Select(small, zero, v));
+    let same = x.ins(Inst::Fcmp(Fcc::Eq, v, v));
+    x.ins(Inst::Select(same, flat, other))
+}
+
+fn power_of_two(x: &mut Builder, ty: Type, v: Value) -> Value {
+    let words = if ty.is_vector() { Type::I32.vec(ty.lanes()) } else { Type::I32 };
+    let v = x.cast(CastOp::Bitcast, words, v);
+    let mask = x.iconst(Type::I32, -0x80_0000);
+    let mask = if ty.is_vector() { x.ins(Inst::Splat(words, mask)) } else { mask };
+    let v = x.bin(BinOp::And, v, mask);
+    x.cast(CastOp::Bitcast, ty, v)
+}
+fn digits_of_a_float(x: &mut Builder, v: Value, down: BinOp) -> Value {
+    let ty = x.f.ty(v);
+    let by = x.iconst(ty.scalar(), ty.scalar_bits() as i64 - 24);
+    let by = if ty.is_vector() { x.ins(Inst::Splat(ty, by)) } else { by };
+    x.bin(down, v, by)
+}
+fn finite(m: &mut Module) {
+    for f in m.bodies.iter_mut().flatten() {
+        for i in f.insts.iter_mut() {
+            if let Inst::Fconst(Type::F32, k) = &mut i.op
+                && !f32::from_bits(*k as u32).is_finite()
+            {
+                *k = 2.0f32.to_bits() as u64;
+            }
+        }
+        for c in 0..f.insts.len() {
+            if let Inst::Vconst(ty, c) = f.insts[InstId(c as u32)].op
+                && ty.scalar() == Type::F32
+            {
+                for lane in f.consts[c].chunks_mut(4) {
+                    if !f32::from_le_bytes(lane.try_into().unwrap()).is_finite() {
+                        lane.copy_from_slice(&2.0f32.to_le_bytes());
+                    }
+                }
+            }
+        }
+        for b in f.blocks.ids() {
+            let insts = std::mem::take(&mut f.blocks[b].insts);
+            let term = std::mem::replace(&mut f.blocks[b].term, Term::None);
+            for i in insts {
+                let node = f.insts[i];
+                let grows = match node.op {
+                    Inst::Bin(op, ..) => matches!(op, BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv),
+                    Inst::Cast(CastOp::SiToFp | CastOp::UiToFp, ..) | Inst::Cast(CastOp::Bitcast, ..) | Inst::Load(..) | Inst::Fma(..) | Inst::Un(UnOp::FSqrt, _) => true,
+                    Inst::Reduce(op, _) => matches!(op, RedOp::FAdd),
+                    _ => false,
+                };
+                if matches!(node.op, Inst::Bin(BinOp::FMin | BinOp::FMax, ..)) && f.ty(node.first).scalar() == Type::F32 {
+                    let mut x = Builder::at(f, b);
+                    let v = x.ins(node.op);
+                    let v = plain_number(&mut x, v);
+                    let Def::Inst(last, _) = f.values[v].def else { unreachable!() };
+                    f.insts[i].op = f.insts[last].op;
+                    f.blocks[b].insts.pop();
+                    f.blocks[b].insts.push(i);
+                    continue;
+                }
+                if !grows || f.ty(node.first).scalar() != Type::F32 {
+                    f.blocks[b].insts.push(i);
+                    continue;
+                }
+                let mut x = Builder::at(f, b);
+                let ty = x.f.ty(node.first);
+                let op = match node.op {
+                    Inst::Un(o, a) => Inst::Un(o, x.un(UnOp::FAbs, a)),
+                    Inst::Bin(BinOp::FDiv, a, b) => Inst::Bin(BinOp::FDiv, a, power_of_two(&mut x, ty, b)),
+                    Inst::Cast(o @ (CastOp::SiToFp | CastOp::UiToFp), to, a) if x.f.ty(a).scalar_bits() >= 32 => Inst::Cast(o, to, digits_of_a_float(&mut x, a, if o == CastOp::SiToFp { BinOp::AShr } else { BinOp::LShr })),
+                    op => op,
+                };
+                let v = x.ins(op);
+                let (most, one) = (even(&mut x, ty, 1e18), even(&mut x, ty, 1.0));
+                let size = x.un(UnOp::FAbs, v);
+                let fits = x.ins(Inst::Fcmp(Fcc::Lt, size, most));
+                x.f.insts[i].op = Inst::Select(fits, v, one);
+                f.blocks[b].insts.push(i);
+            }
+            f.blocks[b].term = term;
+        }
+    }
+}
+
+pub fn has_doubles(m: &Module) -> bool {
+    m.bodies.iter().flatten().any(|f| f.values.iter().any(|v| v.ty.scalar() == Type::F64))
+}
+
+pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
+    let mut m = m.clone();
+    let pointer = m.pointer();
+    let sig = Sig { params: vec![Param { flags: Param::NOALIAS, ..Param::new(pointer) }; 2], ..Sig::default() };
+    let narrow = m.narrow;
+    let id = m.declare("shader", sig.clone(), FuncAttrs::default());
+    let mut f = Function { sig, attrs: FuncAttrs { narrow, ..FuncAttrs::default() }, ..Function::default() };
+    let mut b = Builder::start(&mut f);
+    let (mem, out) = (b.param(0), b.param(1));
+    let rets = m.decls[entry].sig.rets.clone();
+    let got = b.call(Callee::Func(entry), &rets, &[mem]);
+    if let Some(v) = got.first() {
+        b.store(*v, out, 0);
+    }
+    b.ret(&[]);
+    m.define(id, f);
+    let mut f = inline::joined(&m, id).map_err(|_| "calls itself".to_string())?;
+    at_home(&m, &mut f);
+    m.define(id, f);
+    for g in m.decls.ids() {
+        if g != id {
+            m.bodies[g] = None;
+        }
+    }
+    Ok(m)
+}
+
+fn at_home(m: &Module, f: &mut Function) {
+    let mut homes: Vec<(GlobalId, Slot)> = vec![];
+    for k in 0..f.insts.len() {
+        let i = InstId(k as u32);
+        if let Inst::GlobalAddr(g, o) = f.insts[i].op
+            && m.globals[g].writable
+            && m.globals[g].relocs.is_empty()
+        {
+            let slot = homes.iter().find(|h| h.0 == g).map(|h| h.1).unwrap_or_else(|| {
+                let global = &m.globals[g];
+                let size = global.data.len() as u32 + global.zeroed as u32;
+                let slot = f.slots.push(SlotData { size, align_log2: global.align_log2.max(3) });
+                homes.push((g, slot));
+                slot
+            });
+            f.insts[i].op = Inst::SlotAddr(slot, o);
+        }
+    }
+    let old = std::mem::take(&mut f.blocks[Function::ENTRY].insts);
+    let term = std::mem::replace(&mut f.blocks[Function::ENTRY].term, Term::None);
+    let mut x = Builder::at(f, Function::ENTRY);
+    for (g, slot) in homes {
+        let mut data = m.globals[g].data.clone();
+        data.resize(data.len() + m.globals[g].zeroed as usize, 0);
+        let p = x.ins(Inst::SlotAddr(slot, 0));
+        for (k, b) in data.iter().enumerate() {
+            let v = x.iconst(Type::I8, *b as i64);
+            x.store(v, p, k as i32);
+        }
+    }
+    f.blocks[Function::ENTRY].insts.extend(old);
+    f.blocks[Function::ENTRY].term = term;
+}
+
+fn hide_constants(f: &mut Function) {
+    let entry = Function::ENTRY;
+    let out = f.blocks[entry].params[1];
+    let load = f.make_inst(Inst::Load(Type::I32, out, 0, Mem::align(4)), &[Type::I32], dream_base::Span::NONE);
+    f.blocks[entry].insts.insert(0, load);
+    let zero = f.insts[load].first;
+    for b in f.blocks.ids() {
+        let Term::Jump(t) = f.blocks[b].term else { continue };
+        for k in t.args.range() {
+            let v = f.vals.raw[k];
+            if f.ty(v) == Type::I32 && f.as_iconst(v).is_some() {
+                let sum = f.make_inst(Inst::Bin(BinOp::Add, v, zero), &[Type::I32], dream_base::Span::NONE);
+                f.blocks[b].insts.push(sum);
+                f.vals.raw[k] = f.insts[sum].first;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way {
+    Plain,
+    Optimized,
+    Hidden,
+}
+
+pub fn interface(ready: &Ready) -> Interface {
+    let shares = ready.function().blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(ready.function().insts[*i].op, Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..)));
+    let place = |place, shares| Input::Buffer { place, access: if shares { Access::Shares } else { Access::Writes } };
+    Interface { stage: Stage::Kernel(1), group: 0, inputs: vec![place(0, shares), place(1, false)], outputs: vec![], given: 0, given_at: 3, trouble: Some(2) }
+}
+
+pub fn prepared(c: &Module, entry: FuncId, way: Way) -> Result<Ready, String> {
+    let mut m = wrapped(c, entry)?;
+    let id = m.find("shader").unwrap();
+    if way != Way::Plain {
+        optimize_with(&mut m, &Opts::default(), BEFORE);
+    }
+    if way == Way::Hidden {
+        hide_constants(m.bodies[id].as_mut().unwrap());
+    }
+    let ready = ready(&m, id).map_err(|e| e.message)?;
+    verify::module(&ready.module).unwrap_or_else(|e| panic!("the legal module is malformed: {e}"));
+    Ok(ready)
+}
+
+pub fn can_run(c: &Case, way: Way) -> bool {
+    !has_doubles(&c.module) && prepared(&c.module, c.entry, way).is_ok()
+}
+
+pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way) -> Native {
+    let ready = match prepared(m, entry, way) {
+        Ok(r) => r,
+        Err(e) => return Native::Crashed(e),
+    };
+    let to = match which {
+        Engine::Vulkan => Target::Vulkan(Vulkan { exact: true, ..Vulkan::default() }),
+        Engine::Chrome => Target::Text(Tongue::Wgsl),
+    };
+    let code = match ready.write(&interface(&ready), NAME, &to) {
+        Ok(Code::Words(w)) => w,
+        Ok(Code::Text(t)) => {
+            let mut bytes = t.into_bytes();
+            bytes.resize(bytes.len().next_multiple_of(4), b' ');
+            bytes.chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect()
+        }
+        Err(e) => return Native::Crashed(e.message),
+    };
+    if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
+        let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let name = if which == Engine::Vulkan { "last.spv" } else { "last.wgsl" };
+        std::fs::write(std::path::Path::new(&dir).join(name), bytes).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join("last.ir"), ready.module.to_string()).unwrap();
+    }
+    let mut buffers = [mem.to_vec(), vec![0; 8], vec![0; 4]];
+    if let Err(e) = on_card(which, &code, &[], [1, 1, 1], &mut buffers) {
+        if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
+            let (from, to) = if which == Engine::Vulkan { ("last.spv", "crashed.spv") } else { ("last.wgsl", "crashed.wgsl") };
+            std::fs::copy(std::path::Path::new(&dir).join(from), std::path::Path::new(&dir).join(to)).unwrap();
+        }
+        return Native::Crashed(e);
+    }
+    let trouble = u32::from_le_bytes(buffers[2][..].try_into().unwrap());
+    if trouble != 0 {
+        return Native::Trapped(Some(ready.troubles[trouble as usize - 1].code));
+    }
+    if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
+        use std::io::Write;
+        let mut all = std::fs::OpenOptions::new().append(true).create(true).open(std::path::Path::new(&dir).join("all.txt")).unwrap();
+        writeln!(all, "=== {way:?} {:x}\n{m}\n{}", u64::from_le_bytes(buffers[1][..].try_into().unwrap()), ready.module).unwrap();
+    }
+    mem.copy_from_slice(&buffers[0]);
+    Native::Returned(i64::from_le_bytes(buffers[1][..].try_into().unwrap()))
+}
+
+static SERVER: LazyLock<std::path::PathBuf> = LazyLock::new(|| {
+    let to = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("card-{}", std::process::id()));
+    let from = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/card.rs");
+    let out = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into())).args(["--edition", "2024", "-O", "-C", "target-feature=-crt-static", "-C", "panic=abort", from, "-o"]).arg(&to).output().expect("rustc runs");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    to
+});
+
+struct Card {
+    child: Child,
+    works: bool,
+}
+impl Drop for Card {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Card {
+    fn open(which: Engine) -> Card {
+        let mut start = match which {
+            Engine::Vulkan => Command::new(&*SERVER),
+            Engine::Chrome => {
+                let mut c = Command::new(std::env::var("DREAM_NODE").unwrap_or("node".into()));
+                c.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/page.mjs"));
+                c
+            }
+        };
+        let mut child = start.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut one = [0];
+        let works = child.stdout.as_mut().unwrap().read_exact(&mut one).is_ok() && one[0] == 1;
+        Card { child, works }
+    }
+    fn run(&mut self, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Option<Result<(), String>> {
+        let mut all: Vec<u32> = vec![code.len() as u32];
+        all.extend(groups);
+        all.push(given.len() as u32);
+        all.extend(buffers.iter().map(|b| b.len() as u32));
+        all.extend(code);
+        let mut all: Vec<u8> = all.iter().flat_map(|w| w.to_le_bytes()).collect();
+        all.extend(given);
+        buffers.iter().for_each(|b| all.extend(b));
+        let to = self.child.stdin.as_mut()?;
+        to.write_all(&all).ok()?;
+        to.flush().ok()?;
+        let from = self.child.stdout.as_mut()?;
+        let mut size = [0; 4];
+        from.read_exact(&mut size).ok()?;
+        let size = u32::from_le_bytes(size);
+        if size > 0 {
+            let mut text = vec![0; size as usize];
+            from.read_exact(&mut text).ok()?;
+            return Some(Err(String::from_utf8_lossy(&text).into_owned()));
+        }
+        for b in buffers {
+            from.read_exact(b).ok()?;
+        }
+        Some(Ok(()))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Engine {
+    Vulkan,
+    Chrome,
+}
+
+const CHROMES: usize = 3;
+
+thread_local! {
+    static CARD: RefCell<Option<Card>> = const { RefCell::new(None) };
+}
+static PAGES: [Mutex<Option<Card>>; CHROMES] = [const { Mutex::new(None) }; CHROMES];
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn with_card<T>(which: Engine, f: impl FnOnce(&mut Option<Card>) -> T) -> T {
+    let filled = |c: &mut Option<Card>| {
+        c.get_or_insert_with(|| Card::open(which));
+    };
+    match which {
+        Engine::Vulkan => CARD.with(|c| {
+            let mut c = c.borrow_mut();
+            filled(&mut c);
+            f(&mut c)
+        }),
+        Engine::Chrome => {
+            let mut c = PAGES[NEXT.fetch_add(1, Relaxed) % CHROMES].lock().unwrap_or_else(|e| e.into_inner());
+            filled(&mut c);
+            f(&mut c)
+        }
+    }
+}
+
+pub fn has_card(which: Engine) -> bool {
+    with_card(which, |c| c.as_ref().unwrap().works)
+}
+
+pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Result<(), String> {
+    with_card(which, |c| {
+        let card = c.as_mut().unwrap();
+        if !card.works {
+            return Err("no graphics card".into());
+        }
+        card.run(code, given, groups, buffers).unwrap_or_else(|| {
+            *c = None;
+            Err("the driver crashed".into())
+        })
+    })
+}

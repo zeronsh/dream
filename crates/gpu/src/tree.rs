@@ -1,0 +1,228 @@
+use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::entries::block_that_jumps;
+use dream_ir::nest::{Label, Nesting, Plan, nest};
+use dream_ir::{Block, Function, Term, Value};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cond {
+    Is(Value),
+    Not(Value),
+    Went(u32, u32),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Step {
+    Run(Block),
+    Give(Block),
+    If(Cond, Vec<Step>, Vec<Step>),
+    Loop(Vec<Step>),
+    Leave,
+    Go(u32, u32),
+    Return(Block),
+    Never,
+}
+
+pub struct Tree {
+    pub steps: Vec<Step>,
+    pub ways: u32,
+}
+
+pub fn settle_edges(f: &mut Function) {
+    for b in f.blocks.ids() {
+        let Term::Br { mut then, mut els, cond, hint } = f.blocks[b].term else { continue };
+        for t in [&mut then, &mut els] {
+            if !t.args.is_empty() {
+                *t = block_that_jumps(f, *t, &[], b);
+            }
+        }
+        f.blocks[b].term = Term::Br { cond, then, els, hint };
+    }
+}
+
+enum Item {
+    Run(Block),
+    If(Value, Vec<Item>, Vec<Item>),
+    Held(Label, Vec<Item>),
+    Go(Label),
+    Return(Block),
+    Never,
+}
+
+struct Writer<'a> {
+    f: &'a Function,
+}
+
+#[derive(Default)]
+struct Out {
+    open: Vec<(Label, Vec<Item>)>,
+    items: Vec<Item>,
+}
+
+impl Nesting for Writer<'_> {
+    type Out = Out;
+    fn open(&mut self, label: Label, out: &mut Out) {
+        out.open.push((label, std::mem::take(&mut out.items)));
+    }
+    fn close(&mut self, out: &mut Out) {
+        let (label, before) = out.open.pop().unwrap();
+        let inside = std::mem::replace(&mut out.items, before);
+        out.items.push(Item::Held(label, inside));
+    }
+    fn go(&mut self, label: Label, out: &mut Out) {
+        out.items.push(Item::Go(label));
+    }
+    fn own(&mut self, p: &mut Plan, b: Block, _: Option<Block>, out: &mut Out) -> bool {
+        out.items.push(Item::Run(b));
+        match self.f.blocks[b].term {
+            Term::Jump(t) => p.go(self, b, t.block, None, out),
+            Term::Br { cond, then, els, .. } => {
+                let mut sides = [then.block, els.block].map(|to| {
+                    let mut own = Out::default();
+                    p.go(self, b, to, None, &mut own);
+                    own.items
+                });
+                let no = std::mem::take(&mut sides[1]);
+                let yes = std::mem::take(&mut sides[0]);
+                out.items.push(Item::If(cond, yes, no));
+                false
+            }
+            Term::Ret(_) => {
+                out.items.push(Item::Return(b));
+                false
+            }
+            _ => {
+                out.items.push(Item::Never);
+                false
+            }
+        }
+    }
+}
+
+pub fn tree(f: &Function) -> Tree {
+    let cfg = Cfg::compute(f);
+    let loops = Loops::compute(f, &cfg);
+    let mut out = Out::default();
+    nest(Plan::new(&cfg, &loops, |_| vec![]), &mut Writer { f }, &mut out);
+    let mut s = Shaper { ways: 0, inside: vec![] };
+    let steps = s.steps(out.items);
+    Tree { steps, ways: s.ways }
+}
+
+struct Region {
+    own: Label,
+    exits: Vec<Label>,
+    way: Option<u32>,
+}
+struct Shaper {
+    ways: u32,
+    inside: Vec<Region>,
+}
+
+fn exits(items: &[Item], out: &mut Vec<Label>) {
+    for i in items {
+        match i {
+            Item::If(_, a, b) => {
+                exits(a, out);
+                exits(b, out);
+            }
+            Item::Held(l, inside) => {
+                let mut own = vec![];
+                exits(inside, &mut own);
+                for x in own {
+                    if x != *l && !out.contains(&x) {
+                        out.push(x);
+                    }
+                }
+            }
+            Item::Go(l) if !out.contains(l) => out.push(*l),
+            _ => {}
+        }
+    }
+}
+
+impl Shaper {
+    fn go(&mut self, to: Label, out: &mut Vec<Step>) {
+        let r = self.inside.last().expect("a jump goes to a place around it");
+        if let Label::Loop(_) = r.own {
+            if to == r.own {
+                return;
+            }
+            if let Some(way) = r.way {
+                out.push(Step::Go(way, r.exits.iter().position(|x| *x == to).unwrap() as u32));
+            }
+            return out.push(Step::Leave);
+        }
+        if let Some(way) = r.way {
+            out.push(Step::Go(way, r.exits.iter().position(|x| *x == to).unwrap() as u32));
+        }
+    }
+
+    fn steps(&mut self, items: Vec<Item>) -> Vec<Step> {
+        let mut out = vec![];
+        let mut items = items.into_iter();
+        while let Some(i) = items.next() {
+            match i {
+                Item::Run(b) => {
+                    out.push(Step::Run(b));
+                    out.push(Step::Give(b));
+                }
+                Item::If(c, yes, no) => {
+                    let (yes, no) = (self.steps(yes), self.steps(no));
+                    out.push(if yes.is_empty() && !no.is_empty() { Step::If(Cond::Not(c), no, yes) } else { Step::If(Cond::Is(c), yes, no) });
+                }
+                Item::Go(l) => self.go(l, &mut out),
+                Item::Return(b) => out.push(Step::Return(b)),
+                Item::Never => out.push(Step::Never),
+                Item::Held(own, inside) => {
+                    let mut all = vec![];
+                    exits(&inside, &mut all);
+                    if let Label::Loop(_) = own {
+                        all.retain(|l| *l != own);
+                    } else {
+                        all.sort_by_key(|l| *l != own);
+                    }
+                    let way = (all.len() > 1).then(|| {
+                        self.ways += 1;
+                        self.ways - 1
+                    });
+                    self.inside.push(Region { own, exits: all.clone(), way });
+                    let inner = self.steps(inside);
+                    self.inside.pop();
+                    if let Label::Loop(_) = own {
+                        out.push(Step::Loop(inner));
+                    } else {
+                        out.extend(inner);
+                    }
+                    let rest: Vec<Item> = items.collect();
+                    let after = |s: &mut Self, l: Label, rest: &mut Vec<Item>| {
+                        if l == own {
+                            return s.steps(std::mem::take(rest));
+                        }
+                        let mut steps = vec![];
+                        s.go(l, &mut steps);
+                        steps
+                    };
+                    let mut rest = rest;
+                    let mut last = vec![];
+                    match all.split_first() {
+                        None => {}
+                        Some((first, others)) => {
+                            last = after(self, *first, &mut rest);
+                            for (k, l) in others.iter().enumerate() {
+                                let there = after(self, *l, &mut rest);
+                                let c = Cond::Went(way.unwrap(), k as u32 + 1);
+                                if last.is_empty() && there.is_empty() {
+                                    continue;
+                                }
+                                last = vec![Step::If(c, there, last)];
+                            }
+                        }
+                    }
+                    out.extend(last);
+                    return out;
+                }
+            }
+        }
+        out
+    }
+}

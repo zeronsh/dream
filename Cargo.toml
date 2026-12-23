@@ -31,6 +31,7 @@ dream-fast = { path = "crates/fast" }
 dream-codegen = { path = "crates/codegen" }
 dream-link = { path = "crates/link" }
 dream-wasm = { path = "crates/wasm" }
+dream-gpu = { path = "crates/gpu" }
 dream-index = { path = "crates/index" }
 dream-store = { path = "crates/store" }
 dream-package = { path = "crates/package" }
