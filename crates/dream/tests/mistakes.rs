@@ -182,6 +182,13 @@ const MISTAKES: &[Mistake] = &[
         changes: &[("last.peek().start != place || last.peek().version != b.peek().version", "last.peek().start != place"), ("    write_title(b, bytes)?\n    addr_of(b.place().begins)", "    addr_of(segment_at(b, b.peek().count - 1).place().version).store(b.peek().version)\n    write_title(b, bytes)?\n    addr_of(b.place().begins)")],
     },
     Mistake {
+        name: "actor: a timer rings although nothing says that it was set",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream full",
+        seeds: 20_000,
+        changes: &[("        addr_of(card_at(c).place().alarm).store(0)\n", "")],
+    },
+    Mistake {
         name: "actor: the folder is not synced when a part of the log begins",
         file: "std/logbook.dream",
         tests: "tests/std/actors.dream",

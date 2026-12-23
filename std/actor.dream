@@ -777,6 +777,7 @@ fn remember<A: Actor>(s: usize, c: usize)
     if card_at(c).peek().end == 0 {
         provide Alloc = in_den(addr_of(card_at(c).place().den).address(), rooms_of(s))
         state_of<A>(c).store(A.new(name_of(c)))
+        addr_of(card_at(c).place().alarm).store(0)
         return
     }
     var scratch = Den {}
