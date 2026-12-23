@@ -43,7 +43,7 @@ b0:
   br v3, b1, b2 likely
 b1:
   ret v0
-b2 cold:
+b2:
   ret v2
 }
 

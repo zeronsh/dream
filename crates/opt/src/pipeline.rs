@@ -45,7 +45,7 @@ pub const ALL: &[Pass] = &[
     carries::JOIN_CARRIES,
 ];
 
-const EARLY: &[Pass] = &[control::CLEAN_CFG, promote::PROMOTE, simplify::SIMPLIFY, control::CLEAN_CFG];
+const TIDY: &[Pass] = &[promote::PROMOTE, simplify::SIMPLIFY, control::CLEAN_CFG];
 
 const SCALAR: &[Pass] = &[
     promote::PROMOTE,
@@ -57,7 +57,6 @@ const SCALAR: &[Pass] = &[
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::THREAD,
-    simplify::SIMPLIFY,
     control::CLEAN_CFG,
 ];
 
@@ -66,8 +65,6 @@ const LATE: &[Pass] = &[
     loops::EARLY,
     calls::HOIST_CALLS,
     orders::JOIN_ORDERS,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
     control::IF_CONVERT,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
@@ -102,19 +99,18 @@ const INLINE_ROUNDS: usize = 4;
 
 pub fn prepare(cx: &ModCx, id: FuncId, f: Function) -> Function {
     let mut b = Body::new(cx, id, f);
-    b.run_all(EARLY);
+    b.run_all(TIDY);
     b.f.compact();
     b.finish()
 }
 
 pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Function {
-    let mut b = Body::after(cx, id, f, if was_prepared { EARLY } else { SCALAR });
-    b.run_all(SCALAR);
+    let mut b = Body::after(cx, id, f, if was_prepared { TIDY } else { SCALAR });
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
-        b.run_all(SCALAR);
+        b.run_all(TIDY);
     }
     if b.run(leaps::LEAP) | b.run(states::SPLIT_STATES) {
-        b.run_all(SCALAR);
+        b.run_all(TIDY);
     }
     b.run_all(LATE);
     if b.f.sig.conv != Conv::Dream {
@@ -130,7 +126,7 @@ fn inline_calls(b: &mut Body) {
         if !b.run(inline::INLINE) {
             break;
         }
-        b.run_all(EARLY);
+        b.run_all(TIDY);
     }
 }
 
@@ -142,7 +138,7 @@ pub fn try_out(b: &mut Body) {
 
 pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) {
     let mut b = Body::new(cx, id, f);
-    b.run_all(EARLY);
+    b.run_all(&[promote::PROMOTE, control::CLEAN_CFG]);
     inline_calls(&mut b);
     b.run_all(SCALAR);
     if laws::has_lawful_calls(&b) {
@@ -154,17 +150,17 @@ pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) 
         b.run_all(SCALAR);
     }
     if b.run(tail::TAIL_RECURSION) {
-        b.run_all(EARLY);
         b.run_all(SCALAR);
     }
     if b.run(bits::BIT_ORDERS) | b.run(bytes::JOIN_LOADS) {
-        b.run_all(EARLY);
+        b.run_all(TIDY);
     }
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
-        b.run_all(SCALAR);
+        b.run_all(TIDY);
     }
     if b.run(leaps::LEAP) | b.run(states::SPLIT_KNOWN) {
-        b.run_all(SCALAR);
+        b.run_all(TIDY);
+        b.run_all(&[ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG]);
     }
     let (summary, cost) = summarize::finish(&mut b);
     (b.finish(), summary, cost)
