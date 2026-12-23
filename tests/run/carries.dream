@@ -124,4 +124,22 @@ fn main()
     let (x, c) = i64.MAX.carrying_add(0, true)
     let (y, d) = i64.MIN.borrowing_sub(-1, true)
     Out.println("{x} {c} {y} {d} {kept}")
+    Out.println("{comptime at_once()} {comptime at_once() == at_once()}")
+}
+
+fn at_once() -> u64 {
+    var kept = 0u64
+    let words = [0u64, 1, 5, u64.MAX, 1 << 63]
+    for a in words {
+        for b in words {
+            for c in [false, true] {
+                let (x, over) = a.carrying_add(b, c)
+                let (y, under) = a.borrowing_sub(b, over)
+                let (z, sign) = (a as i64).carrying_add(b as i64, under)
+                let (w, less) = (a as i8).borrowing_sub(b as i8, sign)
+                kept = kept.rotate_left(9) ^ x ^ y.rotate_left(3) ^ (z as u64) ^ (w as u8 as u64) ^ (less as u64)
+            }
+        }
+    }
+    kept
 }

@@ -1,6 +1,7 @@
-import random,sys,subprocess,os,pathlib,tempfile
+import random,shutil,sys,subprocess,os,pathlib,tempfile
 from concurrent.futures import ThreadPoolExecutor
 D=os.environ.get('DREAM') or str(pathlib.Path(__file__).resolve().parents[2]/'target/fastrel/dream'); W=os.environ.get('DREAM_FUZZ_KEEP') or tempfile.mkdtemp(prefix='dream-numbers-'); os.makedirs(W,exist_ok=True)
+QEMU=shutil.which('qemu-aarch64'); ARM='--target=aarch64-linux'; MODES=[[],['-O']]+([[ARM],['-O',ARM]] if QEMU else [])
 T=['u8','u16','u32','u64','usize','i8','i16','i32','i64']
 class F:
     def __init__(s,r,made): s.r=r; s.v=[]; s.n=0; s.made=made; s.muts=[]
@@ -29,7 +30,12 @@ class F:
         r=s.r; o=''; keep=(len(s.v),len(s.muts)); p='    '*ind
         for _ in range(r.randrange(1,4)):
             k=r.randrange(7)
-            if k<2 or not s.muts:
+            if k==0 and s.muts and r.random()<.4:
+                t=r.choice(['u64','u64','usize','i64','u32','u8']); up=r.random()<.5; a,b=('overflowing_add','carrying_add') if up else ('overflowing_sub','borrowing_sub'); n=[s.new(t) for _ in range(3)]; c=[s.new(t) for _ in range(3)]
+                calls=[f'{s.v_or(t,1)}.{a}({s.e(t,1)})' if r.random()<.5 else f'{s.v_or(t,1)}.{b}({s.e(t,1)}, {s.c(0)})']+[f'{s.v_or(t,1)}.{b}({s.e(t,1)}, {c[i]})' for i in range(2)]
+                o+=''.join(f'{p}let ({n[i]}, {c[i]}) = {calls[i]}\n' for i in range(3)); s.v+=[(x,t) for x in n]
+                m,u=r.choice(s.muts); o+=f'{p}{m} = {s.e(u,1)} +% {c[2]} as {u}\n'
+            elif k<2 or not s.muts:
                 t=r.choice(T); e=s.e(t,2); n=s.new(t); m=r.random()<.6; o+=f'{p}{"var" if m else "let"} {n}: {t} = {e}\n'; s.v.append((n,t)); m and s.muts.append((n,t))
             elif k<4:
                 n,t=r.choice(s.muts); o+=f'{p}{n} = {s.e(t,2)}\n'
@@ -51,11 +57,12 @@ def one(seed):
             a=', '.join(str(r.randrange(0 if t[0]=='u' else -100,120)) for t in ps); n=f'(f{i}({a}) as u64 % 97 + (f{i}({a}) as u64 >> 9) % 61) as usize'
             main+=f'    let x{len(main)} = [0u8; {n}]\n    same("f{i}({a})", x{len(main)}.len, {n})\n'
     p=f'{W}/{seed}'; open(p+'.dream','w').write(body+'fn same(what: str, a: usize, b: usize)\n    needs Out\n{ if a != b { Out.println("{what}: {a} while compiling, {b} when run") } }\nfn main()\n    needs Out\n{\n'+main+'}\n')
-    b=subprocess.run([D,'build','-j','1','--no-cache','-o',p+'.x',p+'.dream'],capture_output=True,text=True)
-    if b.returncode and 'it ran longer' in b.stderr: return
-    if b.returncode: return seed,'BUILD '+b.stderr[:500]
-    q=subprocess.run([p+'.x'],capture_output=True,text=True,timeout=20)
-    if q.returncode or q.stdout: return seed,f'rc {q.returncode} {q.stdout[:300]} {q.stderr[:200]}'
+    for mode in MODES:
+        b=subprocess.run([D,'build','-j','1','--no-cache',*mode,'-o',p+'.x',p+'.dream'],capture_output=True,text=True)
+        if b.returncode and 'it ran longer' in b.stderr: return
+        if b.returncode: return seed,'BUILD '+b.stderr[:500]
+        q=subprocess.run(([QEMU] if mode[-1:]==[ARM] else [])+[p+'.x'],capture_output=True,text=True,timeout=60)
+        if q.returncode or q.stdout: return seed,f'{mode} rc {q.returncode} {q.stdout[:300]} {q.stderr[:200]}'
     os.remove(p+'.x'); os.remove(p+'.dream')
 if len(sys.argv)!=3: sys.exit('usage: numbers.py FIRST_SEED COUNT')
 a,n=int(sys.argv[1]),int(sys.argv[2])

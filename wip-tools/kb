@@ -1,0 +1,4 @@
+#!/bin/bash
+cd ~/dream; rm -f ~/work/libkern.a; DREAM_STD=std target/quick/fastrel/dream build -O --accept-assume ~/work/kern.dream -o ~/work/libkern.a 2>&1 | grep -v assum | head -30; test -f ~/work/libkern.a || exit 1
+G=$(dirname $(find ~/work/gmp/zen -name gmp.h | head -1)); L=$(find ~/work/gmp/zen -name libgmp.a | head -1)
+for f in kbench ktest; do gcc -O2 -w -I$G ~/work/$f.c ~/work/libkern.a $L -o ~/work/$f & done; wait

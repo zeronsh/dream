@@ -1,0 +1,1512 @@
+use std.alloc.{Alloc, Arena}
+use std.fmt.{Align, Fmt, Spec, zero_fill}
+use std.fmt.Align.Right
+use std.intrinsics.{add_carry, mul_wide, sub_borrow}
+use std.limbs
+use std.limbs.Divisor
+
+pub struct Natural {
+    near: [u64; 1]
+    far: Vec<u64>
+}
+
+const TEXT_IN_HALVES: usize = 30
+const PARSE_IN_HALVES: usize = 60
+
+@noinline
+fn below_zero() -> never { panic("a natural number is never less than zero") }
+
+@noinline
+fn by_zero() -> never { panic("division by zero") }
+
+impl Natural {
+    @inline
+    pub fn of(value: u64) -> Natural { Natural { near: [value], far: [] } }
+
+    pub fn from_limbs(move all: Vec<u64>) -> Natural {
+        var v = move all
+        let n = limbs.significant(v)
+        v.truncate(n)
+        if n > 1 { return Natural { near: [0], far: move v } }
+        Natural.of(if v.len == 1 { v[0] } else { 0 })
+    }
+
+    pub fn copied(all: [u64]) -> Natural
+        needs Alloc
+    {
+        let n = limbs.significant(all)
+        if n > 1 { return Natural { near: [0], far: all[..n].to_vec() } }
+        Natural.of(if n == 1 { all[0] } else { 0 })
+    }
+
+    @inline
+    pub fn limbs(self) -> [u64] from self {
+        if self.far.len > 0 { self.far } else if self.near[0] == 0 { self.near[..0] } else { self.near }
+    }
+
+    @inline
+    pub fn is_zero(self) -> bool { self.far.len == 0 && self.near[0] == 0 }
+
+    @inline
+    pub fn is_small(self) -> bool { self.far.len == 0 }
+
+    pub fn is_even(self) -> bool { !self.bit(0) }
+
+    pub fn is_odd(self) -> bool { self.bit(0) }
+
+    pub fn to_u64(self) -> Option<u64> { if self.far.len == 0 { Some(self.near[0]) } else { None } }
+
+    pub fn wrapped(self) -> u64 { if self.far.len == 0 { self.near[0] } else { self.far[0] } }
+
+    fn settle(mut self) {
+        let n = limbs.significant(self.far)
+        if n > 1 {
+            self.far.truncate(n)
+            return
+        }
+        self.near[0] = if n == 1 { self.far[0] } else { 0 }
+        self.far.clear()
+    }
+
+    fn widen(mut self, count: usize)
+        needs Alloc
+    {
+        if self.far.len == 0 {
+            self.far.reserve(count + 1)
+            self.far.push(self.near[0])
+        }
+        if self.far.len < count { self.far.resize(count, 0) }
+    }
+
+    pub fn set(mut self, value: u64) {
+        self.near[0] = value
+        self.far.clear()
+    }
+
+    pub fn bit_length(self) -> usize {
+        let v = self.limbs()
+        if v.len == 0 { return 0 }
+        v.len * 64 - v[v.len - 1].leading_zeros() as usize
+    }
+
+    pub fn bit(self, index: usize) -> bool {
+        let v = self.limbs()
+        index / 64 < v.len && v[index / 64] >> (index % 64) as u32 & 1 == 1
+    }
+
+    pub fn set_bit(mut self, index: usize, value: bool)
+        needs Alloc
+    {
+        let mask = 1u64 << (index % 64) as u32
+        if value { self.widen(index / 64 + 1) } else if index / 64 >= self.limbs().len { return } else { self.widen(1) }
+        if value { self.far[index / 64] |= mask } else { self.far[index / 64] &= ~mask }
+        self.settle()
+    }
+
+    pub fn trailing_zeros(self) -> usize {
+        let v = self.limbs()
+        for i in 0..v.len {
+            if v[i] != 0 { return i * 64 + v[i].trailing_zeros() as usize }
+        }
+        0
+    }
+
+    pub fn count_ones(self) -> usize {
+        var n = 0usize
+        for x in self.limbs() { n += x.count_ones() as usize }
+        n
+    }
+
+    pub fn is_power_of_two(self) -> bool { self.count_ones() == 1 }
+
+    pub fn power_of_two(exponent: usize) -> Natural
+        needs Alloc
+    {
+        var r = Natural.of(0)
+        r.set_bit(exponent, true)
+        r
+    }
+
+    pub fn square(self) -> Natural
+        needs Alloc
+    {
+        let v = self.limbs()
+        var r: Vec<u64> = [0; 2 * v.len]
+        limbs.square(mut r, v)
+        Natural.from_limbs(move r)
+    }
+
+    pub fn add_product(mut self, a: Natural, f: u64)
+        needs Alloc
+    {
+        let v = a.limbs()
+        self.widen(v.len + 1)
+        let high = limbs.add_times(mut self.far[..v.len], v, f)
+        let c = limbs.add_to(mut self.far[v.len..], [high])
+        if c { self.far.push(1) }
+        self.settle()
+    }
+
+    pub fn sub_product(mut self, a: Natural, f: u64)
+        needs Alloc
+    {
+        let v = a.limbs()
+        self.widen(v.len + 1)
+        let high = limbs.sub_times(mut self.far[..v.len], v, f)
+        if limbs.sub_from(mut self.far[v.len..], [high]) { below_zero() }
+        self.settle()
+    }
+
+    pub fn distance(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        if self < other { other - self } else { self - other }
+    }
+
+    pub fn checked_sub(self, other: Natural) -> Option<Natural>
+        needs Alloc
+    {
+        if self < other { None } else { Some(self - other) }
+    }
+
+    pub fn divide_small(mut self, by: u64) -> u64 {
+        if by == 0 { by_zero() }
+        if self.far.len == 0 {
+            let x = self.near[0]
+            self.near[0] = x / by
+            return x % by
+        }
+        let r = limbs.divide_one_here(mut self.far, Divisor.of(by))
+        self.settle()
+        r
+    }
+
+    pub fn divide(self, by: Natural) -> (Natural, Natural)
+        needs Alloc
+    {
+        let (a, d) = (self.limbs(), by.limbs())
+        if d.len == 0 { by_zero() }
+        if a.len < d.len { return (Natural.of(0), self.clone()) }
+        if d.len == 1 {
+            if a.len == 1 { return (Natural.of(a[0] / d[0]), Natural.of(a[0] % d[0])) }
+            var q: Vec<u64> = [0; a.len]
+            let r = limbs.divide_one(mut q, a, Divisor.of(d[0]))
+            return (Natural.from_limbs(move q), Natural.of(r))
+        }
+        let n = d.len
+        let s = d[n - 1].leading_zeros()
+        var q: Vec<u64> = [0; a.len - n + 1]
+        var u: Vec<u64> = [0; a.len + 1]
+        if s == 0 {
+            u[..a.len].copy_from(a)
+            limbs.divide(mut q, mut u, d)
+        } else {
+            u[a.len] = limbs.shift_up(mut u[..a.len], a, s)
+            var e: Vec<u64> = [0; n]
+            _ = limbs.shift_up(mut e, d, s)
+            limbs.divide(mut q, mut u, e)
+            limbs.shift_down_here(mut u[..n], s)
+        }
+        u.truncate(n)
+        (Natural.from_limbs(move q), Natural.from_limbs(move u))
+    }
+
+    pub fn divides(self, other: Natural) -> bool
+        needs Alloc
+    {
+        if self.is_zero() { return other.is_zero() }
+        (other % self).is_zero()
+    }
+
+    pub fn pow(self, exponent: u64) -> Natural
+        needs Alloc
+    {
+        if exponent == 0 { return Natural.of(1) }
+        let zeros = self.trailing_zeros()
+        if zeros > 0 && !self.is_zero() { return (self >> zeros as u32).pow(exponent) << (zeros as u64 * exponent) as u32 }
+        var r = self.clone()
+        var left = 63 - exponent.leading_zeros()
+        while left > 0 {
+            left -= 1
+            r = r.square()
+            if exponent >> left & 1 == 1 { r = r * self }
+        }
+        r
+    }
+
+    pub fn sqrt(self) -> Natural
+        needs Alloc
+    {
+        if self.is_small() {
+            let x = self.near[0]
+            var r = (x as f64).sqrt() as u64
+            while r > 0xffff_ffff || r * r > x { r -= 1 }
+            while r < 0xffff_ffff && (r + 1) * (r + 1) <= x { r += 1 }
+            return Natural.of(r)
+        }
+        let c = (self.bit_length() - 1) / 2
+        var steps = 64 - (c as u64).leading_zeros()
+        var d = 0usize
+        var a = Natural.of(1)
+        while steps > 0 {
+            steps -= 1
+            let e = d
+            d = c >> steps
+            a = (a << (d - e - 1) as u32) + (self >> (2 * c + 1 - e - d) as u32) / a
+        }
+        if a.square() > self { a - 1 } else { a }
+    }
+
+    pub fn root(self, degree: u32) -> Natural
+        needs Alloc
+    {
+        if degree == 0 { panic("there is no root of degree zero") }
+        if degree == 1 { return self.clone() }
+        if degree == 2 { return self.sqrt() }
+        let bits = self.bit_length()
+        if bits <= degree as usize { return Natural.of(if self.is_zero() { 0 } else { 1 }) }
+        let k = degree as usize
+        let part = bits / k / 2
+        var x = if part < 8 {
+            Natural.power_of_two(bits / k + 1)
+        } else {
+            (self >> (part * k) as u32).root(degree) + 1 << part as u32
+        }
+        loop {
+            let y = (x * (degree as u64 - 1) + self / x.pow(degree as u64 - 1)) / degree as u64
+            if y >= x { return x }
+            x = move y
+        }
+    }
+
+    pub fn is_square(self) -> bool
+        needs Alloc
+    {
+        if 0x0202_0212_0203_0213u64 >> (self.wrapped() & 63) as u32 & 1 == 0 { return false }
+        self.sqrt().square() == self
+    }
+
+    pub fn to_f64(self) -> f64 {
+        let v = self.limbs()
+        if v.len == 0 { return 0.0 }
+        let bits = self.bit_length()
+        if v.len == 1 { return v[0] as f64 }
+        if bits > 1024 { return f64.INFINITY }
+        let s = v[v.len - 1].leading_zeros()
+        let (high, low) = (v[v.len - 1], v[v.len - 2])
+        var top = if s == 0 { high } else { high << s | low >> 64 - s }
+        var lost = if s == 0 { low } else { low << s }
+        for i in 0..v.len - 2 { lost |= v[i] }
+        if lost != 0 { top |= 1 }
+        let half = f64.from_bits((1023 + (bits - 64) as u64 - 1) << 52)
+        top as f64 * half * 2.0
+    }
+
+    pub fn from_f64(value: f64) -> Option<Natural>
+        needs Alloc
+    {
+        if value.is_nan() || value < 0.0 || value == f64.INFINITY { return None }
+        if value < 18446744073709551616.0 { return Some(Natural.of(value as u64)) }
+        let b = value.to_bits()
+        let exponent = (b >> 52 & 2047) as u32 - 1075
+        Some(Natural.of(b & (1 << 52) - 1 | 1 << 52) << exponent)
+    }
+
+    pub fn from_bytes(bytes: [u8]) -> Natural
+        needs Alloc
+    {
+        var v: Vec<u64> = [0; (bytes.len + 7) / 8]
+        for i in 0..bytes.len { v[i / 8] |= (bytes[i] as u64) << (i % 8 * 8) as u32 }
+        Natural.from_limbs(move v)
+    }
+
+    pub fn from_bytes_big_endian(bytes: [u8]) -> Natural
+        needs Alloc
+    {
+        var v: Vec<u64> = [0; (bytes.len + 7) / 8]
+        for i in 0..bytes.len { v[i / 8] |= (bytes[bytes.len - 1 - i] as u64) << (i % 8 * 8) as u32 }
+        Natural.from_limbs(move v)
+    }
+
+    pub fn to_bytes(self) -> Vec<u8>
+        needs Alloc
+    {
+        let v = self.limbs()
+        let n = (self.bit_length() + 7) / 8
+        var out: Vec<u8> = Vec.with_capacity(n)
+        for i in 0..n { out.push((v[i / 8] >> (i % 8 * 8) as u32) as u8) }
+        out
+    }
+
+    pub fn to_bytes_big_endian(self) -> Vec<u8>
+        needs Alloc
+    {
+        var out = self.to_bytes()
+        out.reverse()
+        out
+    }
+
+    pub fn random_bits(count: usize) -> Natural
+        needs Alloc, Rand
+    {
+        var v: Vec<u64> = [0; (count + 63) / 64]
+        for i in 0..v.len { v[i] = Rand.next() }
+        if count % 64 != 0 { v[v.len - 1] &= (1 << (count % 64) as u32) - 1 }
+        Natural.from_limbs(move v)
+    }
+
+    pub fn random_below(limit: Natural) -> Natural
+        needs Alloc, Rand
+    {
+        if limit.is_zero() { panic("there is no natural number below zero") }
+        let bits = limit.bit_length()
+        loop {
+            let x = Natural.random_bits(bits)
+            if x < limit { return x }
+        }
+    }
+}
+
+impl Clone for Natural {
+    fn clone(self) -> Natural
+        needs Alloc
+    {
+        if self.far.len == 0 { return Natural.of(self.near[0]) }
+        Natural { near: [0], far: self.far.to_vec() }
+    }
+}
+
+impl Default for Natural { fn default() -> Natural { Natural.of(0) } }
+impl From<u64> for Natural { fn from(move value: u64) -> Natural { Natural.of(value) } }
+impl From<u32> for Natural { fn from(move value: u32) -> Natural { Natural.of(value as u64) } }
+impl From<usize> for Natural { fn from(move value: usize) -> Natural { Natural.of(value as u64) } }
+
+impl Eq for Natural {
+    fn eq(self, other: Natural) -> bool {
+        if self.far.len == 0 && other.far.len == 0 { return self.near[0] == other.near[0] }
+        self.far == other.far
+    }
+}
+
+impl Ord for Natural {
+    fn cmp(self, other: Natural) -> Ordering {
+        if self.far.len != other.far.len { return self.far.len.cmp(other.far.len) }
+        if self.far.len == 0 { return self.near[0].cmp(other.near[0]) }
+        limbs.compare(self.far, other.far)
+    }
+}
+
+impl Hash for Natural {
+    fn hash(self, mut h: Hasher) {
+        for x in self.limbs() { h.word(x) }
+        h.word(self.limbs().len as u64)
+    }
+}
+
+impl AddAssign<Natural> for Natural {
+    fn add_assign(mut self, other: Natural)
+        needs Alloc
+    {
+        if self.far.len == 0 && other.far.len == 0 {
+            let (s, c) = add_carry(self.near[0], other.near[0], false)
+            if c { self.far = [s, 1] } else { self.near[0] = s }
+            return
+        }
+        let v = other.limbs()
+        self.widen(v.len)
+        if limbs.add_to(mut self.far, v) { self.far.push(1) }
+        self.settle()
+    }
+}
+
+impl AddAssign<u64> for Natural {
+    fn add_assign(mut self, other: u64)
+        needs Alloc
+    {
+        if self.far.len > 0 {
+            if limbs.add_to(mut self.far, [other]) { self.far.push(1) }
+            return
+        }
+        let (s, c) = add_carry(self.near[0], other, false)
+        if c { self.far = [s, 1] } else { self.near[0] = s }
+    }
+}
+
+impl SubAssign<Natural> for Natural {
+    fn sub_assign(mut self, other: Natural) {
+        if self.far.len == 0 {
+            if other.far.len > 0 || other.near[0] > self.near[0] { below_zero() }
+            self.near[0] = self.near[0] - other.near[0]
+            return
+        }
+        let v = other.limbs()
+        if v.len > self.far.len || limbs.sub_from(mut self.far, v) { below_zero() }
+        self.settle()
+    }
+}
+
+impl SubAssign<u64> for Natural {
+    fn sub_assign(mut self, other: u64) {
+        if self.far.len == 0 {
+            if other > self.near[0] { below_zero() }
+            self.near[0] = self.near[0] - other
+            return
+        }
+        _ = limbs.sub_from(mut self.far, [other])
+        self.settle()
+    }
+}
+
+impl MulAssign<u64> for Natural {
+    fn mul_assign(mut self, other: u64)
+        needs Alloc
+    {
+        if self.far.len == 0 {
+            let (low, high) = mul_wide(self.near[0], other)
+            if high != 0 { self.far = [low, high] } else { self.near[0] = low }
+            return
+        }
+        if other == 0 { return self.set(0) }
+        let high = limbs.scale(mut self.far, other)
+        if high != 0 { self.far.push(high) }
+    }
+}
+
+impl DivAssign<u64> for Natural {
+    fn div_assign(mut self, other: u64) { _ = self.divide_small(other) }
+}
+
+impl ShlAssign<u32> for Natural {
+    fn shl_assign(mut self, count: u32)
+        needs Alloc
+    {
+        let (words, by) = (count as usize / 64, count % 64)
+        if self.is_zero() { return }
+        if words == 0 && self.far.len == 0 && by <= self.near[0].leading_zeros() {
+            self.near[0] <<= by
+            return
+        }
+        self.widen(1)
+        if by > 0 {
+            let out = limbs.shift_up_here(mut self.far, by)
+            if out != 0 { self.far.push(out) }
+        }
+        if words > 0 {
+            let n = self.far.len
+            self.far.resize(n + words, 0)
+            self.far.copy_within(0, n, words)
+            self.far[..words].fill(0)
+        }
+        self.settle()
+    }
+}
+
+impl ShrAssign<u32> for Natural {
+    fn shr_assign(mut self, count: u32) {
+        let (words, by) = (count as usize / 64, count % 64)
+        if self.far.len == 0 {
+            self.near[0] = if words > 0 { 0 } else { self.near[0] >> by }
+            return
+        }
+        let n = self.far.len
+        if words >= n { return self.set(0) }
+        if words > 0 {
+            self.far.copy_within(words, n - words, 0)
+            self.far.truncate(n - words)
+        }
+        if by > 0 { limbs.shift_down_here(mut self.far, by) }
+        self.settle()
+    }
+}
+
+impl Add<Natural> for Natural {
+    fn add(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        if self.far.len == 0 && other.far.len == 0 {
+            let (s, c) = add_carry(self.near[0], other.near[0], false)
+            return if c { Natural { near: [0], far: [s, 1] } } else { Natural.of(s) }
+        }
+        let (a, b) = if self.far.len >= other.far.len { (self.limbs(), other.limbs()) } else { (other.limbs(), self.limbs()) }
+        let (n, m) = (a.len, b.len)
+        var r: Vec<u64> = [0; n + 1]
+        let c = limbs.add(mut r[..m], a[..m], b)
+        r[m..n].copy_from(a[m..])
+        r[n] = limbs.carry_on(mut r[..n], m, c) as u64
+        Natural.from_limbs(move r)
+    }
+}
+
+impl Add<u64> for Natural {
+    fn add(self, other: u64) -> Natural
+        needs Alloc
+    {
+        self + Natural.of(other)
+    }
+}
+
+impl Sub<Natural> for Natural {
+    fn sub(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        if self.far.len == 0 {
+            if other.far.len > 0 || other.near[0] > self.near[0] { below_zero() }
+            return Natural.of(self.near[0] - other.near[0])
+        }
+        let (a, b) = (self.limbs(), other.limbs())
+        let (n, m) = (a.len, b.len)
+        if n < m { below_zero() }
+        var r: Vec<u64> = [0; n]
+        let c = limbs.sub(mut r[..m], a[..m], b)
+        r[m..n].copy_from(a[m..])
+        if limbs.borrow_on(mut r, m, c) { below_zero() }
+        Natural.from_limbs(move r)
+    }
+}
+
+impl Sub<u64> for Natural {
+    fn sub(self, other: u64) -> Natural
+        needs Alloc
+    {
+        self - Natural.of(other)
+    }
+}
+
+impl Mul<Natural> for Natural {
+    fn mul(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        if other.far.len == 0 { return self * other.near[0] }
+        if self.far.len == 0 { return other * self.near[0] }
+        var r: Vec<u64> = [0; self.far.len + other.far.len]
+        limbs.multiply(mut r, self.far, other.far)
+        Natural.from_limbs(move r)
+    }
+}
+
+impl Mul<u64> for Natural {
+    fn mul(self, other: u64) -> Natural
+        needs Alloc
+    {
+        if self.far.len == 0 {
+            let (low, high) = mul_wide(self.near[0], other)
+            return if high != 0 { Natural { near: [0], far: [low, high] } } else { Natural.of(low) }
+        }
+        let n = self.far.len
+        var r: Vec<u64> = [0; n + 1]
+        r[n] = limbs.times(mut r[..n], self.far, other)
+        Natural.from_limbs(move r)
+    }
+}
+
+impl MulAssign<Natural> for Natural {
+    fn mul_assign(mut self, other: Natural)
+        needs Alloc
+    {
+        if other.far.len == 0 { self *= other.near[0] } else { self = self * other }
+    }
+}
+
+impl Div<Natural> for Natural {
+    fn div(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        self.divide(other).0
+    }
+}
+
+impl Div<u64> for Natural {
+    fn div(self, other: u64) -> Natural
+        needs Alloc
+    {
+        var r = self.clone()
+        _ = r.divide_small(other)
+        r
+    }
+}
+
+impl Rem<Natural> for Natural {
+    fn rem(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        self.divide(other).1
+    }
+}
+
+impl Rem<u64> for Natural {
+    fn rem(self, other: u64) -> Natural {
+        if other == 0 { by_zero() }
+        if self.far.len == 0 { return Natural.of(self.near[0] % other) }
+        Natural.of(limbs.remainder_one(self.far, Divisor.of(other)))
+    }
+}
+
+impl Shl<u32> for Natural {
+    fn shl(self, count: u32) -> Natural
+        needs Alloc
+    {
+        let (words, by) = (count as usize / 64, count % 64)
+        let v = self.limbs()
+        if v.len == 0 { return Natural.of(0) }
+        if v.len == 1 && words == 0 && by <= v[0].leading_zeros() { return Natural.of(v[0] << by) }
+        let n = v.len + words
+        var r: Vec<u64> = [0; n + 1]
+        if by == 0 {
+            r[words..n].copy_from(v)
+        } else {
+            r[n] = limbs.shift_up(mut r[words..n], v, by)
+        }
+        Natural.from_limbs(move r)
+    }
+}
+
+impl Shr<u32> for Natural {
+    fn shr(self, count: u32) -> Natural
+        needs Alloc
+    {
+        let (words, by) = (count as usize / 64, count % 64)
+        let v = self.limbs()
+        if words >= v.len { return Natural.of(0) }
+        if v.len - words == 1 { return Natural.of(v[words] >> by) }
+        var r: Vec<u64> = [0; v.len - words]
+        if by == 0 {
+            r.copy_from(v[words..])
+        } else {
+            _ = limbs.shift_down(mut r, v[words..], by)
+        }
+        Natural.from_limbs(move r)
+    }
+}
+
+impl BitAnd<Natural> for Natural {
+    fn bit_and(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        let (a, b) = (self.limbs(), other.limbs())
+        let n = min(a.len, b.len)
+        if n <= 1 { return Natural.of(self.wrapped() & other.wrapped()) }
+        var r: Vec<u64> = [0; n]
+        for i in 0..n { r[i] = a[i] & b[i] }
+        Natural.from_limbs(move r)
+    }
+}
+
+impl BitOr<Natural> for Natural {
+    fn bit_or(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        let (a, b) = if self.far.len >= other.far.len { (self.limbs(), other.limbs()) } else { (other.limbs(), self.limbs()) }
+        if a.len <= 1 { return Natural.of(self.near[0] | other.near[0]) }
+        var r = a.to_vec()
+        for i in 0..b.len { r[i] |= b[i] }
+        Natural.from_limbs(move r)
+    }
+}
+
+impl BitXor<Natural> for Natural {
+    fn bit_xor(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        let (a, b) = if self.far.len >= other.far.len { (self.limbs(), other.limbs()) } else { (other.limbs(), self.limbs()) }
+        if a.len <= 1 { return Natural.of(self.near[0] ^ other.near[0]) }
+        var r = a.to_vec()
+        for i in 0..b.len { r[i] ^= b[i] }
+        Natural.from_limbs(move r)
+    }
+}
+
+struct Base {
+    base: u32
+    digits: usize
+    whole: u64
+    by: Divisor
+}
+
+impl Base {
+    fn of(base: u32) -> Base {
+        assert base >= 2 && base <= 36
+        var (digits, whole) = (1usize, base as u64)
+        while whole <= u64.MAX / base as u64 {
+            whole *= base as u64
+            digits += 1
+        }
+        Base { base, digits, whole, by: Divisor.of(whole) }
+    }
+    fn powers(self, count: usize) -> Vec<Natural>
+        needs Alloc
+    {
+        var all: Vec<Natural> = [Natural.of(self.whole)]
+        while 1 << all.len < count { all.push(all[all.len - 1].square()) }
+        all
+    }
+}
+
+@inline
+fn letter(d: u64) -> u8 { if d < 10 { 48 + d as u8 } else { 87 + d as u8 } }
+
+fn write_chunk(mut out: [u8], value: u64, base: u32) {
+    var x = value
+    var i = out.len
+    if base == 10 {
+        while i > 0 {
+            i -= 1
+            out[i] = 48 + (x % 10) as u8
+            x /= 10
+        }
+        return
+    }
+    while i > 0 {
+        i -= 1
+        out[i] = letter(x % base as u64)
+        x /= base as u64
+    }
+}
+
+fn write_digits(mut out: [u8], move value: Natural, b: Base, powers: [Natural])
+    needs Alloc
+{
+    var x = move value
+    if x.limbs().len > TEXT_IN_HALVES && powers.len > 0 {
+        let last = powers.len - 1
+        let low = b.digits << last as u32
+        if low >= out.len || x < powers[last] { return write_digits(mut out, move x, b, powers[..last]) }
+        let (q, r) = x.divide(powers[last])
+        let at = out.len - low
+        write_digits(mut out[..at], move q, b, powers[..last])
+        write_digits(mut out[at..], move r, b, powers[..last])
+        return
+    }
+    var end = out.len
+    while end > 0 {
+        let from = if end > b.digits { end - b.digits } else { 0 }
+        let r = if x.far.len > 0 {
+            let r = limbs.divide_one_here(mut x.far, b.by)
+            if x.far[x.far.len - 1] == 0 { x.settle() }
+            r
+        } else {
+            let y = x.near[0]
+            x.near[0] = y / b.whole
+            y % b.whole
+        }
+        write_chunk(mut out[from..end], r, b.base)
+        end = from
+    }
+}
+
+fn power_of_two_digits(v: [u64], bits: usize, base_bits: usize, mut out: Vec<u8>, capital: bool)
+    needs Alloc
+{
+    let n = (bits + base_bits - 1) / base_bits
+    var i = n
+    while i > 0 {
+        i -= 1
+        let at = i * base_bits
+        let (w, s) = (at / 64, (at % 64) as u32)
+        var d = v[w] >> s
+        if s as usize + base_bits > 64 && w + 1 < v.len { d |= v[w + 1] << 64 - s }
+        let c = letter(d & (1 << base_bits as u32) - 1)
+        out.push(if capital && c >= 97 { c - 32 } else { c })
+    }
+}
+
+fn digits_of(x: Natural, base: u32) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    if x.is_zero() { return [48] }
+    if base & base - 1 == 0 {
+        power_of_two_digits(x.limbs(), x.bit_length(), base.trailing_zeros() as usize, mut out, false)
+        return out
+    }
+    let b = Base.of(base)
+    let n = x.limbs().len
+    let most = (x.bit_length() as f64 / (base as f64).log2()) as usize + 2
+    out.resize(most, 0)
+    if n <= TEXT_IN_HALVES {
+        write_digits(mut out, x.clone(), b, [])
+    } else {
+        write_digits(mut out, x.clone(), b, b.powers(n))
+    }
+    var zeros = 0
+    while zeros < most && out[zeros] == 48 { zeros += 1 }
+    out[zeros..].to_vec()
+}
+
+fn digit_of(c: u8) -> u32 {
+    if c >= 48 && c <= 57 { return (c - 48) as u32 }
+    let l = c | 32
+    if l >= 97 && l <= 122 { (l - 87) as u32 } else { 99 }
+}
+
+fn read_digits(text: [u8], b: Base, powers: [Natural]) -> Natural
+    needs Alloc
+{
+    if text.len > PARSE_IN_HALVES * b.digits && powers.len > 0 {
+        let last = powers.len - 1
+        let low = b.digits << last as u32
+        if low >= text.len { return read_digits(text, b, powers[..last]) }
+        let at = text.len - low
+        var r = read_digits(text[..at], b, powers[..last]) * powers[last]
+        r += read_digits(text[at..], b, powers[..last])
+        return r
+    }
+    var v: Vec<u64> = Vec.with_capacity(text.len / b.digits + 2)
+    var i = 0
+    var end = (text.len - 1) % b.digits + 1
+    while i < text.len {
+        var chunk = 0u64
+        for k in i..end { chunk = chunk *% b.base as u64 +% digit_of(text[k]) as u64 }
+        let high = limbs.scale(mut v, b.whole, chunk)
+        if high != 0 { v.push(high) }
+        i = end
+        end += b.digits
+    }
+    Natural.from_limbs(move v)
+}
+
+impl Natural {
+    pub fn to_text(self, base: u32 = 10) -> String
+        needs Alloc
+    {
+        String.from_utf8(digits_of(self, base)) else { "" }
+    }
+
+    pub fn parse(text: str, base: u32 = 10) -> Option<Natural>
+        needs Alloc
+    {
+        assert base >= 2 && base <= 36
+        let t = text.bytes()
+        if t.len == 0 { return None }
+        for c in t { if digit_of(c) >= base { return None } }
+        if base & base - 1 == 0 {
+            let each = base.trailing_zeros() as usize
+            var v: Vec<u64> = [0; (t.len * each + 63) / 64]
+            for i in 0..t.len {
+                let d = digit_of(t[t.len - 1 - i]) as u64
+                let at = i * each
+                let s = (at % 64) as u32
+                v[at / 64] |= d << s
+                if s as usize + each > 64 && at / 64 + 1 < v.len { v[at / 64 + 1] |= d >> 64 - s }
+            }
+            return Some(Natural.from_limbs(move v))
+        }
+        let b = Base.of(base)
+        if t.len <= PARSE_IN_HALVES * b.digits { return Some(read_digits(t, b, [])) }
+        Some(read_digits(t, b, b.powers(t.len / b.digits + 1)))
+    }
+}
+
+fn write_natural(mut out: Fmt, x: Natural) {
+    if x.far.len == 0 {
+        Display.fmt(x.near[0], mut out)
+        return
+    }
+    provide Alloc = Arena(4.kib)
+    out.write(x.to_text())
+}
+
+fn write_with(mut out: Fmt, x: Natural, negative: bool, spec: Spec) {
+    let start = out.mark()
+    if negative { out.byte(b'-') } else if spec.plus() { out.byte(b'+') }
+    let kind = spec.kind()
+    let each = if kind == b'x' || kind == b'X' { 4 } else if kind == b'o' { 3 } else if kind == b'b' { 1 } else { 0usize }
+    if each > 0 && spec.alternate() { out.write(if each == 4 { "0x" } else if each == 3 { "0o" } else { "0b" }) }
+    let digits = out.mark()
+    if each == 0 {
+        write_natural(mut out, x)
+    } else if x.is_zero() {
+        out.byte(48)
+    } else {
+        provide Alloc = Arena(4.kib)
+        var t: Vec<u8> = []
+        power_of_two_digits(x.limbs(), x.bit_length(), each, mut t, kind == b'X')
+        out.write(String.from_utf8(move t) else { "" })
+    }
+    if spec.zero() {
+        zero_fill(mut out, start, digits, spec.width())
+    } else {
+        out.pad(start, spec, Right)
+    }
+}
+
+impl Display for Natural {
+    fn fmt(self, mut out: Fmt) { write_natural(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_with(mut out, self, false, spec) }
+}
+
+impl Debug for Natural { fn debug(self, mut out: Fmt) { write_natural(mut out, self) } }
+
+pub struct Integer {
+    negative: bool
+    size: Natural
+}
+
+@inline
+fn signed(negative: bool, move size: Natural) -> Integer { Integer { negative: negative && !size.is_zero(), size: move size } }
+
+fn joined(a: Integer, b: Integer, flips: bool) -> Integer
+    needs Alloc
+{
+    let sign = b.negative != flips
+    if a.negative == sign { return signed(sign, a.size + b.size) }
+    if a.size >= b.size { signed(a.negative, a.size - b.size) } else { signed(sign, b.size - a.size) }
+}
+
+impl Integer {
+    @inline
+    pub fn of(value: i64) -> Integer { Integer { negative: value < 0, size: Natural.of(value.magnitude()) } }
+
+    pub fn new(negative: bool, move size: Natural) -> Integer { signed(negative, move size) }
+
+    pub fn is_zero(self) -> bool { self.size.is_zero() }
+
+    pub fn is_negative(self) -> bool { self.negative }
+
+    pub fn sign(self) -> i32 { if self.negative { -1 } else if self.size.is_zero() { 0 } else { 1 } }
+
+    pub fn magnitude(self) -> Natural
+        needs Alloc
+    {
+        self.size.clone()
+    }
+
+    pub fn to_natural(self) -> Option<Natural>
+        needs Alloc
+    {
+        if self.negative { None } else { Some(self.size.clone()) }
+    }
+
+    pub fn to_i64(self) -> Option<i64> {
+        let x = self.size.to_u64()?
+        if self.negative {
+            if x <= 1 << 63 { Some(0 -% x as i64) } else { None }
+        } else if x < 1 << 63 {
+            Some(x as i64)
+        } else {
+            None
+        }
+    }
+
+    pub fn negate(mut self) { self.negative = !self.negative && !self.size.is_zero() }
+
+    pub fn square(self) -> Natural
+        needs Alloc
+    {
+        self.size.square()
+    }
+
+    pub fn pow(self, exponent: u64) -> Integer
+        needs Alloc
+    {
+        signed(self.negative && exponent & 1 == 1, self.size.pow(exponent))
+    }
+
+    pub fn divide(self, by: Integer) -> (Integer, Integer)
+        needs Alloc
+    {
+        let (q, r) = self.size.divide(by.size)
+        (signed(self.negative != by.negative, move q), signed(self.negative, move r))
+    }
+
+    pub fn divide_floor(self, by: Integer) -> (Integer, Integer)
+        needs Alloc
+    {
+        let (q, r) = self.divide(by)
+        if r.is_zero() || r.negative == by.negative { return (move q, move r) }
+        (q - 1, r + by)
+    }
+
+    pub fn modulo(self, by: Natural) -> Natural
+        needs Alloc
+    {
+        let r = self.size % by
+        if self.negative && !r.is_zero() { by - r } else { r }
+    }
+
+    pub fn to_f64(self) -> f64 {
+        let x = self.size.to_f64()
+        if self.negative { -x } else { x }
+    }
+
+    pub fn from_f64(value: f64) -> Option<Integer>
+        needs Alloc
+    {
+        let size = Natural.from_f64(value.abs())?
+        Some(signed(value < 0.0, move size))
+    }
+
+    pub fn to_text(self, base: u32 = 10) -> String
+        needs Alloc
+    {
+        let digits = self.size.to_text(base)
+        if self.negative { "-{digits}" } else { digits }
+    }
+
+    pub fn parse(text: str, base: u32 = 10) -> Option<Integer>
+        needs Alloc
+    {
+        if text.starts_with("-") { return Some(signed(true, Natural.parse(text[1..], base)?)) }
+        let digits = if text.starts_with("+") { text[1..] } else { text }
+        Some(signed(false, Natural.parse(digits, base)?))
+    }
+}
+
+impl Clone for Integer {
+    fn clone(self) -> Integer
+        needs Alloc
+    {
+        Integer { negative: self.negative, size: self.size.clone() }
+    }
+}
+
+impl Default for Integer { fn default() -> Integer { Integer.of(0) } }
+impl From<i64> for Integer { fn from(move value: i64) -> Integer { Integer.of(value) } }
+impl From<i32> for Integer { fn from(move value: i32) -> Integer { Integer.of(value as i64) } }
+impl From<Natural> for Integer { fn from(move value: Natural) -> Integer { Integer { negative: false, size: move value } } }
+
+impl Eq for Integer { fn eq(self, other: Integer) -> bool { self.negative == other.negative && self.size == other.size } }
+
+impl Ord for Integer {
+    fn cmp(self, other: Integer) -> Ordering {
+        if self.negative != other.negative { return if self.negative { Less } else { Greater } }
+        if self.negative { other.size.cmp(self.size) } else { self.size.cmp(other.size) }
+    }
+}
+
+impl Hash for Integer {
+    fn hash(self, mut h: Hasher) {
+        h.word(self.negative as u64)
+        self.size.hash(mut h)
+    }
+}
+
+impl Neg for Integer {
+    fn neg(self) -> Integer
+        needs Alloc
+    {
+        signed(!self.negative, self.size.clone())
+    }
+}
+
+impl Add<Integer> for Integer {
+    fn add(self, other: Integer) -> Integer
+        needs Alloc
+    {
+        joined(self, other, false)
+    }
+}
+
+impl Sub<Integer> for Integer {
+    fn sub(self, other: Integer) -> Integer
+        needs Alloc
+    {
+        joined(self, other, true)
+    }
+}
+
+impl Mul<Integer> for Integer {
+    fn mul(self, other: Integer) -> Integer
+        needs Alloc
+    {
+        signed(self.negative != other.negative, self.size * other.size)
+    }
+}
+
+impl Div<Integer> for Integer {
+    fn div(self, other: Integer) -> Integer
+        needs Alloc
+    {
+        self.divide(other).0
+    }
+}
+
+impl Rem<Integer> for Integer {
+    fn rem(self, other: Integer) -> Integer
+        needs Alloc
+    {
+        self.divide(other).1
+    }
+}
+
+impl Add<i64> for Integer {
+    fn add(self, other: i64) -> Integer
+        needs Alloc
+    {
+        joined(self, Integer.of(other), false)
+    }
+}
+
+impl Sub<i64> for Integer {
+    fn sub(self, other: i64) -> Integer
+        needs Alloc
+    {
+        joined(self, Integer.of(other), true)
+    }
+}
+
+impl Mul<i64> for Integer {
+    fn mul(self, other: i64) -> Integer
+        needs Alloc
+    {
+        signed(self.negative != (other < 0), self.size * other.magnitude())
+    }
+}
+
+impl Div<i64> for Integer {
+    fn div(self, other: i64) -> Integer
+        needs Alloc
+    {
+        signed(self.negative != (other < 0), self.size / other.magnitude())
+    }
+}
+
+impl Rem<i64> for Integer {
+    fn rem(self, other: i64) -> Integer { signed(self.negative, self.size % other.magnitude()) }
+}
+
+impl Integer {
+    fn gather(mut self, other: Integer, flips: bool)
+        needs Alloc
+    {
+        let sign = other.negative != flips
+        if self.negative == sign {
+            self.size += other.size
+        } else if self.size >= other.size {
+            self.size -= other.size
+        } else {
+            self.size = other.size - self.size
+            self.negative = sign
+        }
+        if self.size.is_zero() { self.negative = false }
+    }
+}
+
+impl AddAssign<Integer> for Integer {
+    fn add_assign(mut self, other: Integer)
+        needs Alloc
+    {
+        self.gather(other, false)
+    }
+}
+
+impl SubAssign<Integer> for Integer {
+    fn sub_assign(mut self, other: Integer)
+        needs Alloc
+    {
+        self.gather(other, true)
+    }
+}
+
+impl AddAssign<i64> for Integer {
+    fn add_assign(mut self, other: i64)
+        needs Alloc
+    {
+        self.gather(Integer.of(other), false)
+    }
+}
+
+impl SubAssign<i64> for Integer {
+    fn sub_assign(mut self, other: i64)
+        needs Alloc
+    {
+        self.gather(Integer.of(other), true)
+    }
+}
+
+impl MulAssign<i64> for Integer {
+    fn mul_assign(mut self, other: i64)
+        needs Alloc
+    {
+        self.size *= other.magnitude()
+        self.negative = self.negative != (other < 0) && !self.size.is_zero()
+    }
+}
+
+impl MulAssign<Integer> for Integer {
+    fn mul_assign(mut self, other: Integer)
+        needs Alloc
+    {
+        self.size *= other.size
+        self.negative = self.negative != other.negative && !self.size.is_zero()
+    }
+}
+
+impl DivAssign<i64> for Integer {
+    fn div_assign(mut self, other: i64) {
+        self.size /= other.magnitude()
+        self.negative = self.negative != (other < 0) && !self.size.is_zero()
+    }
+}
+
+impl Shl<u32> for Integer {
+    fn shl(self, count: u32) -> Integer
+        needs Alloc
+    {
+        signed(self.negative, self.size << count)
+    }
+}
+
+impl Shr<u32> for Integer {
+    fn shr(self, count: u32) -> Integer
+        needs Alloc
+    {
+        if self.negative { signed(true, (self.size - 1 >> count) + 1) } else { signed(false, self.size >> count) }
+    }
+}
+
+impl Display for Integer {
+    fn fmt(self, mut out: Fmt) {
+        if self.negative { out.byte(b'-') }
+        write_natural(mut out, self.size)
+    }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_with(mut out, self.size, self.negative, spec) }
+}
+
+impl Debug for Integer { fn debug(self, mut out: Fmt) { Display.fmt(self, mut out) } }
+
+pub fn gcd_of_words(a: u64, b: u64) -> u64 {
+    if a == 0 { return b }
+    if b == 0 { return a }
+    let zeros = (a | b).trailing_zeros()
+    var x = a >> a.trailing_zeros()
+    var y = b >> b.trailing_zeros()
+    while x != y {
+        let d = if x > y { x - y } else { y - x }
+        y = min(x, y)
+        x = d >> d.trailing_zeros()
+    }
+    x << zeros
+}
+
+struct Turn {
+    a: u64
+    b: u64
+    c: u64
+    d: u64
+    odd: bool
+}
+
+fn turn_of(high: u64, low: u64) -> Turn {
+    var (x, y) = (high, low)
+    var (a, b, c, d) = (1u64, 0u64, 0u64, 1u64)
+    var odd = false
+    while y >= 1 << 32 {
+        let q = x / y
+        let r = x - q * y
+        if q >= 1 << 31 { break }
+        let (e, f) = (a + q * c, b + q * d)
+        if e >= 1 << 31 || f >= 1 << 31 { break }
+        x = y
+        y = r
+        a = c
+        b = d
+        c = e
+        d = f
+        odd = !odd
+    }
+    Turn { a, b, c, d, odd }
+}
+
+fn turned(mut r: [u64], x: [u64], f: u64, y: [u64], g: u64) -> bool
+    requires r.len == x.len + 1 && x.len == y.len
+{
+    let n = x.len
+    let high = limbs.times(mut r[..n], x, f)
+    let low = limbs.sub_times(mut r[..n], y, g)
+    let (top, c) = sub_borrow(high, low, false)
+    r[n] = top
+    if !c { return false }
+    var carry = true
+    for i in 0..n + 1 {
+        let (s, d) = add_carry(~r[i], 0, carry)
+        r[i] = s
+        carry = d
+    }
+    true
+}
+
+impl Natural {
+    pub fn gcd(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        if self.is_small() && other.is_small() { return Natural.of(gcd_of_words(self.near[0], other.near[0])) }
+        if self.is_zero() { return other.clone() }
+        if other.is_zero() { return self.clone() }
+        var u = if self >= other { self.clone() } else { other.clone() }
+        var v = if self >= other { other.clone() } else { self.clone() }
+        if v.limbs().len + 1 < u.limbs().len {
+            let r = u % v
+            u = move v
+            v = move r
+        }
+        var s: Vec<u64> = [0; u.limbs().len + 1]
+        var t: Vec<u64> = [0; u.limbs().len + 1]
+        while v.far.len > 0 {
+            let n = u.far.len
+            let shift = u.far[n - 1].leading_zeros()
+            let high = u.far[n - 1] <<% shift | if shift == 0 { 0 } else { u.far[n - 2] >> 64 - shift }
+            let m = v.far.len
+            let low = if m == n {
+                v.far[n - 1] <<% shift | if shift == 0 { 0 } else { v.far[n - 2] >> 64 - shift }
+            } else if m == n - 1 && shift > 0 {
+                v.far[m - 1] >> 64 - shift
+            } else {
+                0
+            }
+            let w = turn_of(high, low)
+            if w.b == 0 {
+                let r = u % v
+                u = move v
+                v = move r
+                continue
+            }
+            v.widen(n)
+            if w.odd {
+                _ = turned(mut s[..n + 1], v.far, w.b, u.far, w.a)
+                _ = turned(mut t[..n + 1], u.far, w.c, v.far, w.d)
+            } else {
+                _ = turned(mut s[..n + 1], u.far, w.a, v.far, w.b)
+                _ = turned(mut t[..n + 1], v.far, w.d, u.far, w.c)
+            }
+            u.far.copy_from(s[..n])
+            v.far.copy_from(t[..n])
+            u.settle()
+            v.settle()
+            if u < v { swap(mut u, mut v) }
+        }
+        if v.is_zero() { return u }
+        let r = u % v.near[0]
+        Natural.of(gcd_of_words(v.near[0], r.near[0]))
+    }
+
+    pub fn lcm(self, other: Natural) -> Natural
+        needs Alloc
+    {
+        if self.is_zero() || other.is_zero() { return Natural.of(0) }
+        self / self.gcd(other) * other
+    }
+
+    pub fn gcd_with_factors(self, other: Natural) -> (Natural, Integer, Integer)
+        needs Alloc
+    {
+        var (u, v) = (self.clone(), other.clone())
+        var (s, t) = (Integer.of(1), Integer.of(0))
+        while !v.is_zero() {
+            let (q, r) = u.divide(v)
+            let next = s - t * Integer.from(move q)
+            u = move v
+            v = move r
+            s = move t
+            t = move next
+        }
+        if other.is_zero() { return (move u, move s, Integer.of(0)) }
+        let rest = Integer.from(u.clone()) - s * Integer.from(self.clone())
+        let y = rest / Integer.from(other.clone())
+        (move u, move s, move y)
+    }
+
+    pub fn inverse_modulo(self, m: Natural) -> Option<Natural>
+        needs Alloc
+    {
+        if m.is_zero() { return None }
+        let (g, s, _) = (self % m).gcd_with_factors(m)
+        if g != Natural.of(1) { return None }
+        Some(s.modulo(m))
+    }
+
+    pub fn pow_modulo(self, exponent: Natural, m: Natural) -> Natural
+        needs Alloc
+    {
+        if m.is_zero() { by_zero() }
+        if m == Natural.of(1) { return Natural.of(0) }
+        let bits = exponent.bit_length()
+        if bits == 0 { return Natural.of(1) }
+        let base = self % m
+        if m.is_odd() { return power_of_odd(base, exponent, m) }
+        var r = base.clone()
+        var i = bits - 1
+        while i > 0 {
+            i -= 1
+            r = r.square() % m
+            if exponent.bit(i) { r = r * base % m }
+        }
+        r
+    }
+}
+
+fn negated_inverse(x: u64) -> u64 {
+    var y = x *% 3 ^ 2
+    for _ in 0..4 { y = y *% (2 -% x *% y) }
+    0 -% y
+}
+
+fn reduced(mut r: [u64], mut t: [u64], m: [u64], inverse: u64)
+    requires r.len == m.len && t.len == 2 * m.len && m.len > 0
+{
+    let n = m.len
+    for i in 0..n {
+        let c = limbs.add_times(mut t[i..i + n], m, t[i] *% inverse)
+        t[i] = c
+    }
+    let over = limbs.add(mut r, t[n..], t[..n])
+    if over || limbs.compare(r, m) != Less { _ = limbs.sub_from(mut r, m) }
+}
+
+fn power_of_odd(base: Natural, exponent: Natural, m: Natural) -> Natural
+    needs Alloc
+{
+    let v = m.limbs()
+    let n = v.len
+    let inverse = negated_inverse(v[0])
+    let bits = exponent.bit_length()
+    let window = if bits < 24 { 1 } else if bits < 80 { 3 } else if bits < 240 { 4 } else if bits < 700 { 5 } else { 6usize }
+    var t: Vec<u64> = [0; 2 * n]
+    let first = (base << (64 * n) as u32) % m
+    var powers: Vec<u64> = [0; n << (window - 1) as u32]
+    powers[..first.limbs().len].copy_from(first.limbs())
+    var twice: Vec<u64> = [0; n]
+    limbs.square(mut t, powers[..n])
+    reduced(mut twice, mut t, v, inverse)
+    var one: Vec<u64> = [0; n]
+    for i in 1..1 << (window - 1) as u32 {
+        limbs.multiply(mut t, powers[(i - 1) * n..i * n], twice)
+        reduced(mut one, mut t, v, inverse)
+        powers[i * n..(i + 1) * n].copy_from(one)
+    }
+    var r: Vec<u64> = [0; n]
+    var started = false
+    var i = bits
+    while i > 0 {
+        if !exponent.bit(i - 1) {
+            i -= 1
+            limbs.square(mut t, r)
+            reduced(mut r, mut t, v, inverse)
+            continue
+        }
+        var low = if i > window { i - window } else { 0 }
+        while !exponent.bit(low) { low += 1 }
+        var digit = 0usize
+        var k = i
+        while k > low {
+            k -= 1
+            digit = digit * 2 + exponent.bit(k) as usize
+            if started {
+                limbs.square(mut t, r)
+                reduced(mut r, mut t, v, inverse)
+            }
+        }
+        let p = powers[digit / 2 * n..(digit / 2 + 1) * n]
+        if started {
+            limbs.multiply(mut t, r, p)
+            reduced(mut r, mut t, v, inverse)
+        } else {
+            r.copy_from(p)
+            started = true
+        }
+        i = low
+    }
+    t.fill(0)
+    t[..n].copy_from(r)
+    reduced(mut r, mut t, v, inverse)
+    Natural.from_limbs(move r)
+}

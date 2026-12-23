@@ -42,8 +42,11 @@ pub struct Simplifier<'a> {
     const_ids: FxHashMap<Box<[u8]>, ConstId>,
     divided: Option<FxHashMap<(Value, u64), u32>>,
     truths: FxHashMap<Value, (bool, Block)>,
-    relations: FxHashMap<(u8, Value, Value), (bool, Block)>,
+    relations: FxHashMap<(Value, Value), [(bool, Block); 5]>,
     equals: FxHashMap<Value, (Value, Block)>,
+    told: BitSet,
+    incoming: Vec<List<Value>>,
+    pending: Vec<List<Value>>,
     leaves: Vec<InstId>,
     out: Vec<InstId>,
     cur: Block,
@@ -59,20 +62,26 @@ fn numbers(from: Type, to: Type) -> bool {
     number(from) && number(to)
 }
 
-fn relation(cc: Cc, a: Value, b: Value) -> ((u8, Value, Value), bool) {
-    let eq = if a.0 < b.0 { (0, a, b) } else { (0, b, a) };
-    match cc {
-        Cc::Eq => (eq, true),
-        Cc::Ne => (eq, false),
-        Cc::Slt => ((1, a, b), true),
-        Cc::Sge => ((1, a, b), false),
-        Cc::Sgt => ((1, b, a), true),
-        Cc::Sle => ((1, b, a), false),
-        Cc::Ult => ((2, a, b), true),
-        Cc::Uge => ((2, a, b), false),
-        Cc::Ugt => ((2, b, a), true),
-        Cc::Ule => ((2, b, a), false),
-    }
+const EQUAL: usize = 0;
+const SIGNED: usize = 1;
+const UNSIGNED: usize = 3;
+
+fn relation(cc: Cc, a: Value, b: Value) -> ((Value, Value), usize, bool) {
+    let turned = (b.0 < a.0) as usize;
+    let pair = if turned == 0 { (a, b) } else { (b, a) };
+    let (kind, polarity) = match cc {
+        Cc::Eq => (EQUAL, true),
+        Cc::Ne => (EQUAL, false),
+        Cc::Slt => (SIGNED + turned, true),
+        Cc::Sge => (SIGNED + turned, false),
+        Cc::Sgt => (SIGNED + 1 - turned, true),
+        Cc::Sle => (SIGNED + 1 - turned, false),
+        Cc::Ult => (UNSIGNED + turned, true),
+        Cc::Uge => (UNSIGNED + turned, false),
+        Cc::Ugt => (UNSIGNED + 1 - turned, true),
+        Cc::Ule => (UNSIGNED + 1 - turned, false),
+    };
+    (pair, kind, polarity)
 }
 
 enum Flow {
@@ -105,6 +114,9 @@ impl<'a> Simplifier<'a> {
             truths: FxHashMap::default(),
             relations: FxHashMap::default(),
             equals: FxHashMap::default(),
+            told: BitSet::default(),
+            incoming: vec![],
+            pending: vec![],
             leaves: vec![],
             out: vec![],
             cur: Function::ENTRY,
@@ -118,14 +130,15 @@ impl<'a> Simplifier<'a> {
     }
 
     fn find(&self, mut v: Value) -> Value {
-        while let Some(r) = self.repl.get(v.0 as usize).copied().and_then(Value::some) {
+        while let Some(r) = self.repl[v.0 as usize].some() {
             v = r;
         }
         v
     }
+    #[inline]
     fn operand(&self, v: Value) -> Value {
         let v = self.find(v);
-        if !self.equals.is_empty() {
+        if self.told.contains(v.0 as usize) {
             if let Some(&(k, b)) = self.equals.get(&v) {
                 if self.cfg.dominates(b, self.cur) {
                     return k;
@@ -202,10 +215,20 @@ impl<'a> Simplifier<'a> {
     }
 
     fn enter(&mut self, b: Block, live: &BitSet) -> bool {
+        let (mut incoming, mut pending) = (std::mem::take(&mut self.incoming), std::mem::take(&mut self.pending));
+        incoming.clear();
+        pending.clear();
+        let entered = self.join(b, live, &mut incoming, &mut pending);
+        (self.incoming, self.pending) = (incoming, pending);
+        if entered {
+            self.know_the_way(b);
+        }
+        entered
+    }
+
+    fn join(&mut self, b: Block, live: &BitSet, incoming: &mut Vec<List<Value>>, pending: &mut Vec<List<Value>>) -> bool {
         let cfg = self.cfg.clone();
-        let mut incoming: Vec<List<Value>> = vec![];
         let mut open = false;
-        let mut pending: Vec<List<Value>> = vec![];
         let mut last = Block::NONE;
         for &p in &cfg.preds[b] {
             if p == last {
@@ -219,7 +242,7 @@ impl<'a> Simplifier<'a> {
             if !visited {
                 open |= !cfg.dominates(b, p);
             }
-            let into = if visited { &mut incoming } else { &mut pending };
+            let into = if visited { &mut *incoming } else { &mut *pending };
             self.fans.edges(self.f, p, b, |e| into.push(e.target.args));
         }
         if incoming.is_empty() {
@@ -236,7 +259,7 @@ impl<'a> Simplifier<'a> {
             let mut same = Value::NONE;
             let mut agree = true;
             let mut fact = Fact::EMPTY;
-            for &l in &incoming {
+            for &l in &*incoming {
                 let Some(a) = arg(self, l) else {
                     agree = false;
                     fact = Fact::top(ty);
@@ -249,7 +272,7 @@ impl<'a> Simplifier<'a> {
                     fact = fact.join(&self.fact(a));
                 }
             }
-            for &l in &pending {
+            for &l in &*pending {
                 let a = arg(self, l);
                 agree &= a.is_some_and(|a| a == p || self.find(a) == same);
                 fact = Fact::top(ty);
@@ -272,7 +295,11 @@ impl<'a> Simplifier<'a> {
                 }
             }
         }
-        if let [p] = cfg.preds[b] {
+        true
+    }
+
+    fn know_the_way(&mut self, b: Block) {
+        if let [p] = self.cfg.preds[b] {
             match self.f.blocks[p].term {
                 Term::Br { cond, then, els, .. } if then.block != els.block => self.learn(cond, then.block == b),
                 Term::Switch { val, .. } => {
@@ -285,10 +312,10 @@ impl<'a> Simplifier<'a> {
                 _ => {}
             }
         }
-        true
     }
 
     fn assume_equal(&mut self, v: Value, k: Value) {
+        self.told.insert(v.0 as usize);
         self.equals.insert(v, (k, self.cur));
     }
 
@@ -299,30 +326,26 @@ impl<'a> Simplifier<'a> {
             if self.truth(c).is_some() {
                 continue;
             }
+            self.told.insert(c.0 as usize);
             self.truths.insert(c, (truth, self.cur));
             match self.def(c) {
                 Inst::Un(UnOp::Not, x) => work.push((x, !truth)),
                 Inst::Bin(BinOp::And, a, b) if truth => work.extend([(a, true), (b, true)]),
                 Inst::Bin(BinOp::Or, a, b) if !truth => work.extend([(a, false), (b, false)]),
                 Inst::Cmp(cc, a, b) => {
-                    let (key, polarity) = relation(cc, a, b);
-                    let holds = polarity == truth;
-                    let here = self.cur;
-                    self.relations.insert(key, (holds, here));
-                    if holds {
-                        let eq = relation(Cc::Eq, a, b).0;
-                        if key.0 == 0 {
-                            for kind in [1, 2] {
-                                self.relations.insert((kind, a, b), (false, here));
-                                self.relations.insert((kind, b, a), (false, here));
-                            }
-                            if self.k(b).is_some() {
-                                self.assume_equal(a, b);
-                            }
-                        } else {
-                            self.relations.insert(eq, (false, here));
-                            self.relations.insert((key.0, key.2, key.1), (false, here));
+                    let (pair, kind, polarity) = relation(cc, a, b);
+                    let (holds, here) = (polarity == truth, self.cur);
+                    let known = self.relations.entry(pair).or_insert([(false, Block::NONE); 5]);
+                    known[kind] = (holds, here);
+                    if holds && kind == EQUAL {
+                        known[SIGNED..].fill((false, here));
+                        if self.k(b).is_some() {
+                            self.assume_equal(a, b);
                         }
+                    } else if holds {
+                        known[EQUAL] = (false, here);
+                        let first = if kind < UNSIGNED { SIGNED } else { UNSIGNED };
+                        known[2 * first + 1 - kind] = (false, here);
                     }
                 }
                 _ => {}
@@ -333,14 +356,18 @@ impl<'a> Simplifier<'a> {
         if let Some(k) = self.k(c) {
             return Some(k & 1 != 0);
         }
+        if !self.told.contains(c.0 as usize) {
+            return None;
+        }
         self.truths.get(&c).filter(|t| self.cfg.dominates(t.1, self.cur)).map(|t| t.0)
     }
     fn known_relation(&self, cc: Cc, a: Value, b: Value) -> Option<bool> {
         if self.relations.is_empty() {
             return None;
         }
-        let (key, polarity) = relation(cc, a, b);
-        self.relations.get(&key).filter(|t| self.cfg.dominates(t.1, self.cur)).map(|t| t.0 == polarity)
+        let (pair, kind, polarity) = relation(cc, a, b);
+        let (holds, at) = self.relations.get(&pair)?[kind];
+        (at.is_some() && self.cfg.dominates(at, self.cur)).then_some(holds == polarity)
     }
 
     fn block(&mut self, b: Block) {
@@ -760,8 +787,11 @@ impl<'a> Simplifier<'a> {
                     self.f.blocks[b].term = Term::Br { cond, then: t, els: default, hint: Hint::None };
                     self.cfg_changed = true;
                 } else {
-                    let cases = if kept.len() == cases.len() { cases } else { self.f.cases.extend(kept.iter().copied()) };
-                    self.cfg_changed |= kept.len() != self.f.cases[cases].len();
+                    let mut cases = cases;
+                    if kept.len() != cases.len() {
+                        cases = self.f.cases.extend(kept);
+                        self.cfg_changed = true;
+                    }
                     self.f.blocks[b].term = Term::Switch { val: v, cases, default };
                 }
             }

@@ -1,0 +1,14 @@
+#!/bin/bash
+. ~/work/env.sh
+pk=(); for p in "$@"; do pk+=(-p "$p"); done
+cargo test -q --profile fastrel --target-dir target/quick --no-run --message-format=json "${pk[@]}" 2>/tmp/t.err >/tmp/t.json || { grep -E "^error" -A9 /tmp/t.err | head -40; grep -o '"rendered":"error[^}]*' /tmp/t.json | head -5; exit 1; }
+rm -rf /tmp/t.out; mkdir -p /tmp/t.out
+python3 -I - > /tmp/t.list <<'P'
+import json,os
+for l in open('/tmp/t.json'):
+    m=json.loads(l)
+    if m.get('reason')=='compiler-artifact' and m.get('executable') and m['profile']['test']:
+        print(os.path.dirname(m['manifest_path']),m['executable'])
+P
+xargs -a /tmp/t.list -P ${JOBS:-6} -L1 bash -c 'n=$(basename $1); s=$(date +%s.%N); cd $0; timeout ${LIMIT:-900} $1 --test-threads=${TH:-3} >/tmp/t.out/$n 2>&1; r=$?; e=$(date +%s.%N); printf "%s %.1f %s\n" $r $(echo "$e - $s"|bc) $n' > /tmp/t.res
+sort -k2 -n -r /tmp/t.res | head -6; echo "--- failed:"; awk '$1!=0' /tmp/t.res; grep -h "^test .*FAILED\|panicked at" /tmp/t.out/* | sort | uniq | head -20

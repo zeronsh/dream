@@ -1,0 +1,93 @@
+@noinline
+fn add_n(mut r: [u64], a: [u64], b: [u64], start: bool) -> bool
+    requires a.len == r.len && b.len == r.len
+{
+    var c = start
+    var i = 0
+    while i + 4 <= r.len {
+        let (x0, c0) = a[i].carrying_add(b[i], c)
+        r[i] = x0
+        let (x1, c1) = a[i + 1].carrying_add(b[i + 1], c0)
+        r[i + 1] = x1
+        let (x2, c2) = a[i + 2].carrying_add(b[i + 2], c1)
+        r[i + 2] = x2
+        let (x3, c3) = a[i + 3].carrying_add(b[i + 3], c2)
+        r[i + 3] = x3
+        c = c3
+        i += 4
+    }
+    while i < r.len {
+        let (x, d) = a[i].carrying_add(b[i], c)
+        r[i] = x
+        c = d
+        i += 1
+    }
+    c
+}
+@noinline
+fn sub_plain(mut r: [u64], a: [u64], b: [u64]) -> u64
+    requires a.len == r.len && b.len == r.len
+{
+    var c = 0u64
+    for i in 0..r.len {
+        let part = a[i] -% b[i]
+        let whole = part -% c
+        c = ((a[i] < b[i]) || (part < c)) as u64
+        r[i] = whole
+    }
+    c
+}
+@noinline
+fn addmul_1(mut r: [u64], a: [u64], f: u64) -> u64
+    requires a.len == r.len
+{
+    var high = 0u64
+    var i = 0
+    while i + 4 <= r.len {
+        let (l0, h0) = a[i].mul_full(f)
+        let (p0, c0) = l0.overflowing_add(high)
+        let (l1, h1) = a[i + 1].mul_full(f)
+        let (p1, c1) = l1.carrying_add(h0, c0)
+        let (l2, h2) = a[i + 2].mul_full(f)
+        let (p2, c2) = l2.carrying_add(h1, c1)
+        let (l3, h3) = a[i + 3].mul_full(f)
+        let (p3, c3) = l3.carrying_add(h2, c2)
+        let top = h3 +% c3 as u64
+        let (s0, d0) = p0.overflowing_add(r[i])
+        r[i] = s0
+        let (s1, d1) = p1.carrying_add(r[i + 1], d0)
+        r[i + 1] = s1
+        let (s2, d2) = p2.carrying_add(r[i + 2], d1)
+        r[i + 2] = s2
+        let (s3, d3) = p3.carrying_add(r[i + 3], d2)
+        r[i + 3] = s3
+        high = top +% d3 as u64
+        i += 4
+    }
+    while i < r.len {
+        let (l, h) = a[i].mul_full(f)
+        let (p, c) = l.overflowing_add(high)
+        let (s, d) = p.overflowing_add(r[i])
+        r[i] = s
+        high = h +% c as u64 +% d as u64
+        i += 1
+    }
+    high
+}
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.len * 1003
+    var r: Vec<u64> = [5; n]
+    var a: Vec<u64> = [u64.MAX; n]
+    let b: Vec<u64> = [7; n]
+    var sum = 0u64
+    for k in 0..20000 {
+        sum = sum +% add_n(mut r, a, b, k % 2 == 0) as u64
+        sum = sum +% addmul_1(mut r, a, sum | 1)
+        sum = sum +% sub_plain(mut a, r, b)
+    }
+    var h = 0u64
+    for x in r { h = h.rotate_left(5) ^ x }
+    Out.println("{sum} {h}")
+}

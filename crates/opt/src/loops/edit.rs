@@ -1,3 +1,4 @@
+use crate::edit::rename_all;
 use dream_base::{FxHashMap, List, Span};
 use dream_ir::cfg::{Cfg, Edges};
 use dream_ir::*;
@@ -75,13 +76,9 @@ pub fn replace_uses(f: &mut Function, blocks: impl IntoIterator<Item = Block>, m
     if m.is_empty() {
         return;
     }
-    for b in blocks {
-        for k in 0..f.blocks[b].insts.len() {
-            let i = f.blocks[b].insts[k];
-            f.map_operands(i, |v| get(m, v));
-        }
-        f.map_term_operands(b, |v| get(m, v));
-    }
+    let mut now: Vec<Value> = f.values.ids().collect();
+    m.iter().for_each(|(old, new)| now[old.0 as usize] = *new);
+    rename_all(f, blocks, &now);
 }
 
 pub fn remove_params(f: &mut Function, b: Block, preds: &[Block], dead: &[bool]) {
@@ -336,11 +333,12 @@ pub fn const_cond(f: &Function, v: Value) -> Option<bool> {
     }
 }
 
-pub fn merge_chains(f: &mut Function, cfg: &Cfg) -> bool {
+pub fn merge_chains(f: &mut Function, cfg: &Cfg) -> Option<Vec<Block>> {
     let mut map = Subst::default();
-    let mut gone = dream_base::BitSet::new(f.blocks.len());
+    let mut into: Vec<Block> = f.blocks.ids().collect();
+    let mut merged = false;
     for &b in &cfg.rpo {
-        if gone.contains(b.0 as usize) {
+        if into[b.0 as usize] != b {
             continue;
         }
         while let Term::Jump(t) = f.blocks[b].term {
@@ -358,15 +356,16 @@ pub fn merge_chains(f: &mut Function, cfg: &Cfg) -> bool {
             f.blocks[b].term = sb.term;
             f.blocks[b].term_span = sb.term_span;
             f.blocks[s].term = Term::Unreachable;
-            gone.insert(s.0 as usize);
+            into[s.0 as usize] = b;
+            merged = true;
         }
     }
-    if gone.count() == 0 {
-        return false;
+    if !merged {
+        return None;
     }
     resolve_map(&mut map);
-    replace_uses(f, cfg.rpo.iter().copied().filter(|b| !gone.contains(b.0 as usize)), &map);
-    true
+    replace_uses(f, cfg.rpo.iter().copied().filter(|b| into[b.0 as usize] == *b), &map);
+    Some(into)
 }
 
 pub fn resolve_map(map: &mut Subst) {

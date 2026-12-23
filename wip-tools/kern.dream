@@ -1,0 +1,33 @@
+@trusted
+
+use std.limbs
+use std.transform
+use std.intrinsics.{slice_from_raw, mut_slice_from_raw}
+
+pub foreign fn kd_add(r: ptr<u64>, a: ptr<u64>, b: ptr<u64>, n: usize) -> bool { limbs.add(mut mut_slice_from_raw(r, n), slice_from_raw(a, n), slice_from_raw(b, n)) }
+pub foreign fn kd_sub(r: ptr<u64>, a: ptr<u64>, b: ptr<u64>, n: usize) -> bool { limbs.sub(mut mut_slice_from_raw(r, n), slice_from_raw(a, n), slice_from_raw(b, n)) }
+pub foreign fn kd_addto(r: ptr<u64>, a: ptr<u64>, n: usize) -> bool { limbs.add_to(mut mut_slice_from_raw(r, n), slice_from_raw(a, n)) }
+pub foreign fn kd_subfrom(r: ptr<u64>, a: ptr<u64>, n: usize) -> bool { limbs.sub_from(mut mut_slice_from_raw(r, n), slice_from_raw(a, n)) }
+pub foreign fn kd_mul1(r: ptr<u64>, a: ptr<u64>, n: usize, f: u64) -> u64 { limbs.times(mut mut_slice_from_raw(r, n), slice_from_raw(a, n), f) }
+pub foreign fn kd_addmul1(r: ptr<u64>, a: ptr<u64>, n: usize, f: u64) -> u64 { limbs.add_times(mut mut_slice_from_raw(r, n), slice_from_raw(a, n), f) }
+pub foreign fn kd_submul1(r: ptr<u64>, a: ptr<u64>, n: usize, f: u64) -> u64 { limbs.sub_times(mut mut_slice_from_raw(r, n), slice_from_raw(a, n), f) }
+pub foreign fn kd_shl(r: ptr<u64>, a: ptr<u64>, n: usize, by: u32) -> u64 { limbs.shift_up(mut mut_slice_from_raw(r, n), slice_from_raw(a, n), by) }
+pub foreign fn kd_shr(r: ptr<u64>, a: ptr<u64>, n: usize, by: u32) -> u64 { limbs.shift_down(mut mut_slice_from_raw(r, n), slice_from_raw(a, n), by) }
+pub foreign fn kd_div1(q: ptr<u64>, a: ptr<u64>, n: usize, d: u64) -> u64 { limbs.divide_one(mut mut_slice_from_raw(q, n), slice_from_raw(a, n), limbs.Divisor.of(d)) }
+pub foreign fn kd_mod1(a: ptr<u64>, n: usize, d: u64) -> u64 { limbs.remainder_one(slice_from_raw(a, n), limbs.Divisor.of(d)) }
+pub foreign fn kd_mul(r: ptr<u64>, a: ptr<u64>, n: usize, b: ptr<u64>, m: usize) {
+    provide Alloc = Arena(1.mib)
+    limbs.multiply(mut mut_slice_from_raw(r, n + m), slice_from_raw(a, n), slice_from_raw(b, m))
+}
+pub foreign fn kd_sqr(r: ptr<u64>, a: ptr<u64>, n: usize) {
+    provide Alloc = Arena(1.mib)
+    limbs.square(mut mut_slice_from_raw(r, 2 * n), slice_from_raw(a, n))
+}
+pub foreign fn kd_ntt(r: ptr<u64>, a: ptr<u64>, n: usize, b: ptr<u64>, m: usize) {
+    provide Alloc = Arena(1.mib)
+    transform.multiply(mut mut_slice_from_raw(r, n + m), slice_from_raw(a, n), slice_from_raw(b, m))
+}
+pub foreign fn kd_div(q: ptr<u64>, u: ptr<u64>, m: usize, d: ptr<u64>, n: usize) {
+    provide Alloc = Arena(1.mib)
+    limbs.divide(mut mut_slice_from_raw(q, m), mut mut_slice_from_raw(u, n + m), slice_from_raw(d, n))
+}

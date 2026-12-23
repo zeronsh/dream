@@ -1,0 +1,4 @@
+#!/bin/bash
+. ~/work/env.sh
+cargo build -q --profile fastrel --target-dir target/quick "$@" 2>&1 | grep -v "lints.cargo\|this Cargo does not\|switch to nightly\|Zcargo-lints\|^to enable\|^$" | head -${LINES_MAX:-60}
+exit ${PIPESTATUS[0]}

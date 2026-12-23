@@ -30,8 +30,8 @@ impl Form {
     fn len(&self) -> usize {
         self.n as usize
     }
-    fn items(&self) -> impl Iterator<Item = (T, i128)> + '_ {
-        (0..self.len()).map(|i| (self.t[i], self.c[i] as i128))
+    fn items(&self) -> impl Iterator<Item = (T, i64)> + '_ {
+        self.t.iter().copied().zip(self.c).take(self.len())
     }
     #[inline]
     fn push(&mut self, t: T, c: i64) -> bool {
@@ -60,7 +60,7 @@ impl Form {
         (0..self.len()).find(|&i| self.t[i] == t).map_or(0, |i| self.c[i])
     }
     #[inline]
-    fn plus(&self, scale: i64, by: i64, o: &Form) -> Option<Form> {
+    fn plus(&self, scale: i64, by: i64, o: &Form, most: usize) -> Option<Form> {
         let k = weighed(self.k, scale)?.checked_add(weighed(o.k, by)?)?;
         if k.abs() > K_LIMIT {
             return None;
@@ -79,18 +79,18 @@ impl Form {
                 c = c.checked_add(o.c[j].checked_mul(by)?)?;
                 j += 1;
             }
-            if c != 0 && !r.push(T(a.min(b)), c) {
+            if c != 0 && (r.len() == most || !r.push(T(a.min(b)), c)) {
                 return None;
             }
         }
         while i < n {
-            if !r.push(self.t[i], self.c[i].checked_mul(scale)?) {
+            if r.len() == most || !r.push(self.t[i], self.c[i].checked_mul(scale)?) {
                 return None;
             }
             i += 1;
         }
         while j < m {
-            if !r.push(o.t[j], o.c[j].checked_mul(by)?) {
+            if r.len() == most || !r.push(o.t[j], o.c[j].checked_mul(by)?) {
                 return None;
             }
             j += 1;
@@ -98,7 +98,7 @@ impl Form {
         Some(r)
     }
     fn add(&self, by: i64, o: &Form) -> Option<Form> {
-        self.plus(1, by, o)
+        self.plus(1, by, o, WIDTH)
     }
     fn more(mut self, k: i128) -> Form {
         self.k += k;
@@ -134,16 +134,14 @@ struct Best {
     k: i128,
 }
 
-struct Ineq {
-    form: Form,
-    best: u32,
-}
 
 #[derive(Clone, Copy)]
 struct Post {
     ineq: u32,
     next: u32,
     c: i64,
+    k: i128,
+    best: u32,
 }
 enum Undo {
     Bound(T, i128, i128),
@@ -169,7 +167,7 @@ pub struct Quick {
     bests: Vec<Best>,
     pub quantified: u32,
     posts: Vec<Post>,
-    ineqs: Vec<Ineq>,
+    ineqs: Vec<Form>,
     clauses: Vec<T>,
     undo: Vec<Undo>,
     fuel: u32,
@@ -184,12 +182,30 @@ pub struct Mark {
     ineqs: usize,
 }
 
+#[inline]
 fn times(a: i128, c: i128) -> i128 {
+    if let (Ok(a), Ok(c)) = (i64::try_from(a), i64::try_from(c)) {
+        return a as i128 * c as i128;
+    }
     if a == INF || a == NEG_INF {
         if (a == INF) == (c > 0) { INF } else { NEG_INF }
     } else {
         a.checked_mul(c).unwrap_or(if (a > 0) == (c > 0) { INF } else { NEG_INF })
     }
+}
+
+fn without(l: &Form, t: T, c: i64, f: &Form) -> Option<Form> {
+    let d = f.coef(t);
+    if d == 0 || (d > 0) != (c > 0) {
+        return None;
+    }
+    let (scale, by) = if c == d {
+        (1, 1)
+    } else {
+        let g = crate::term::gcd(c as i128, d as i128) as i64;
+        ((d / g).abs(), (c / g).abs())
+    };
+    Some(l.plus(scale, -by, f, MAX_ATOMS.min(l.len() + 1))?.more(1 - scale as i128))
 }
 
 impl Quick {
@@ -257,7 +273,7 @@ impl Quick {
         let mut s = l.k;
         for (t, c) in l.items() {
             let (lo, hi) = self.range(ar, t);
-            let x = times(if c > 0 { hi } else { lo }, c);
+            let x = times(if c > 0 { hi } else { lo }, c as i128);
             if x == INF {
                 return INF;
             }
@@ -422,21 +438,21 @@ impl Quick {
                 }
             }
         }
-        self.ineqs.push(Ineq { form: l, best });
+        self.ineqs.push(l);
         for i in 0..l.len() {
             let t = l.t[i];
             let head = self.posts.len() as u32;
             let old = std::mem::replace(&mut self.info(ar, t).head, head);
-            self.posts.push(Post { ineq: id, next: old, c: l.c[i] });
+            self.posts.push(Post { ineq: id, next: old, c: l.c[i], k: l.k, best });
             self.undo.push(Undo::Head(t, old));
         }
         for i in 0..l.len() {
-            let (t, c) = (l.t[i], l.c[i] as i128);
+            let (t, c) = (l.t[i], l.c[i]);
             let mut rest = l.k;
             for (j, (u, d)) in l.items().enumerate() {
                 if j != i {
                     let (lo, hi) = self.range(ar, u);
-                    let m = times(if d > 0 { lo } else { hi }, d);
+                    let m = times(if d > 0 { lo } else { hi }, d as i128);
                     if m == NEG_INF || m == INF {
                         rest = NEG_INF;
                         break;
@@ -444,6 +460,7 @@ impl Quick {
                     rest = rest.saturating_add(m);
                 }
             }
+            let c = c as i128;
             if rest == NEG_INF {
                 continue;
             }
@@ -534,12 +551,6 @@ impl Quick {
     }
     fn nonpositive(&mut self, ar: &mut Arena, l: &Form, depth: u32) -> bool {
         let shape = l.shape();
-        if self.upper(ar, l, shape) <= 0 {
-            return true;
-        }
-        if depth == 0 || self.fuel == 0 || l.n == 0 {
-            return false;
-        }
         let mut key = dream_base::hash::FxHasher::default();
         for x in [shape, l.k as u64, (l.k >> 64) as u64] {
             key.write_u64(x);
@@ -551,6 +562,12 @@ impl Quick {
         let slot = key as usize % MEMO;
         let (old, context, searched) = self.failed[slot];
         if (old, context) == (key, self.context) && searched >= depth {
+            return false;
+        }
+        if self.upper(ar, l, shape) <= 0 {
+            return true;
+        }
+        if depth == 0 || self.fuel == 0 || l.n == 0 {
             return false;
         }
         self.failed[slot] = (key, self.context, depth);
@@ -565,16 +582,17 @@ impl Quick {
             while p != NONE && tried < 16 {
                 let post = self.posts[p as usize];
                 p = post.next;
-                let f = &self.ineqs[post.ineq as usize];
-                if f.best != NONE && self.bests[f.best as usize].k > f.form.k {
+                if post.best != NONE && self.bests[post.best as usize].k > post.k {
                     continue;
                 }
                 tried += 1;
                 if (post.c > 0) != (c > 0) {
                     continue;
                 }
-                let f = f.form;
-                if self.eliminate(ar, l, t, c, &f, depth) {
+                if self.fuel > 0
+                    && let Some(r) = without(l, t, c, &self.ineqs[post.ineq as usize])
+                    && self.nonpositive(ar, &r, depth - 1)
+                {
                     return true;
                 }
             }
@@ -582,21 +600,7 @@ impl Quick {
         (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
     }
     fn eliminate(&mut self, ar: &mut Arena, l: &Form, t: T, c: i64, f: &Form, depth: u32) -> bool {
-        let d = f.coef(t);
-        if d == 0 || (d > 0) != (c > 0) || self.fuel == 0 {
-            return false;
-        }
-        let (scale, by) = if c == d {
-            (1, 1)
-        } else {
-            let g = crate::term::gcd(c as i128, d as i128) as i64;
-            ((d / g).abs(), (c / g).abs())
-        };
-        let Some(r) = l.plus(scale, -by, f) else { return false };
-        if r.len() > MAX_ATOMS || r.len() > l.len() + 1 {
-            return false;
-        }
-        self.nonpositive(ar, &r.more(1 - scale as i128), depth - 1)
+        self.fuel > 0 && without(l, t, c, f).is_some_and(|r| self.nonpositive(ar, &r, depth - 1))
     }
     fn at_least(&mut self, ar: &mut Arena, t: T, k: i128, depth: u32) -> bool {
         Form::of(ar, t).and_then(|f| Form::konst(k).add(-1, &f)).is_some_and(|l| self.nonpositive(ar, &l, depth - 1))
@@ -618,7 +622,7 @@ impl Quick {
             }
             let post = self.posts[p as usize];
             p = post.next;
-            let f = &self.ineqs[post.ineq as usize].form;
+            let f = &self.ineqs[post.ineq as usize];
             if post.c != c.signum() || f.n > 3 {
                 continue;
             }
@@ -626,7 +630,7 @@ impl Quick {
             let mut sum = ar.scale(f.k, by);
             for (y, d) in f.items() {
                 let y = ar.mul(y, by);
-                let y = ar.scale(d, y);
+                let y = ar.scale(d as i128, y);
                 sum = ar.add(sum, y);
             }
             if Form::of(ar, sum).is_some_and(|f| self.eliminate(ar, l, t, c, &f, depth)) {

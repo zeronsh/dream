@@ -1,0 +1,43 @@
+@noinline
+fn add_n(mut r: [u64], a: [u64], b: [u64]) -> u64
+    requires a.len == r.len && b.len == r.len
+{
+    var carry = false
+    for i in 0..r.len {
+        let (once, over) = a[i].overflowing_add(b[i])
+        let (twice, again) = once.overflowing_add(carry as u64)
+        r[i] = twice
+        carry = over || again
+    }
+    carry as u64
+}
+
+@noinline
+fn addmul_1(mut r: [u64], a: [u64], f: u64) -> u64
+    requires a.len == r.len
+{
+    var carry = 0u64
+    for i in 0..r.len {
+        let (low, high) = a[i].mul_full(f)
+        let (once, over) = low.overflowing_add(carry)
+        let (twice, again) = once.overflowing_add(r[i])
+        r[i] = twice
+        carry = high +% over as u64 +% again as u64
+    }
+    carry
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.len * 1000
+    var r: Vec<u64> = [5; n]
+    let a: Vec<u64> = [u64.MAX; n]
+    let b: Vec<u64> = [7; n]
+    var sum = 0u64
+    for _ in 0..100000 {
+        sum = sum +% add_n(mut r, a, b)
+        sum = sum +% addmul_1(mut r, a, sum | 1)
+    }
+    Out.println("{sum}")
+}

@@ -7,7 +7,7 @@ use crate::pieces::{Pieces, code_of};
 use crate::{LinkError, Options, Program, start};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Os, RelocKind, RelocTarget, extern_of};
+use dream_obj::{Os, RelocKind, RelocTarget, extern_of, may_be_missing};
 
 const ET_REL: u16 = 1;
 const X86_64: u16 = 62;
@@ -35,6 +35,7 @@ const FUNCTION: u8 = 2;
 const SECTION: u8 = 3;
 const THREAD_LOCAL: u8 = 6;
 const GLOBAL: u8 = 1 << 4;
+const WEAK: u8 = 2 << 4;
 
 const TEXT: u16 = 1;
 const THREAD_SLOT_SECTION: u16 = 6;
@@ -133,15 +134,19 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     let mut externs: FxHashMap<FuncId, u32> = FxHashMap::default();
     let mut known: FxHashMap<&str, u32> = FxHashMap::default();
     for f in &plan.live.externs {
-        let (symbol, library) = extern_of(&p.module.decls[*f].name).expect("imports have the prefix");
+        let name = &p.module.decls[*f].name;
+        let (symbol, library) = extern_of(name).expect("imports have the prefix");
+        let is_weak = may_be_missing(name);
         addresses.place(*f, text_at);
         if library == Some("") {
             continue;
         }
         let from = library.unwrap_or(LIBC);
         let found = p.needs.libraries.iter().find(|l| l.name == from).ok_or_else(|| LinkError::UnknownLibrary { library: from.into() })?;
-        found.find(symbol).ok_or_else(|| LinkError::UnknownSymbol { symbol: symbol.into(), library: from.into() })?;
-        externs.insert(*f, *known.entry(symbol).or_insert_with(|| symbols.add(symbol, GLOBAL, 0, 0, 0)));
+        if !is_weak && found.find(symbol).is_none() {
+            return Err(LinkError::UnknownSymbol { symbol: symbol.into(), library: from.into() });
+        }
+        externs.insert(*f, *known.entry(symbol).or_insert_with(|| symbols.add(symbol, if is_weak { WEAK } else { GLOBAL }, 0, 0, 0)));
     }
 
     let mut image = vec![0u8; in_file as usize];

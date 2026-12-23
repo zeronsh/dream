@@ -4,7 +4,7 @@ use crate::shared::SharedLibrary;
 use crate::{LinkError, Program};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{EXPORT_PREFIX, Form, extern_of};
+use dream_obj::{EXPORT_PREFIX, Form, extern_of, may_be_missing};
 
 pub const INTERPRETER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
 pub const LIBC: &str = "c";
@@ -26,6 +26,7 @@ const SHT_GNU_VERSYM: u32 = 0x6fff_ffff;
 const SHF_ALLOC: u64 = 2;
 
 const GLOBAL_FUNCTION: u8 = 1 << 4 | 2;
+const WEAK_FUNCTION: u8 = 2 << 4 | 2;
 const R_GLOB_DAT: u64 = 6;
 const R_64: u64 = 1;
 const R_RELATIVE: u64 = 8;
@@ -82,7 +83,7 @@ impl Texts {
 pub struct Tables {
     form: Form,
     texts: Vec<u8>,
-    imports: Vec<u32>,
+    imports: Vec<(u32, bool)>,
     pub slots: Vec<Option<u32>>,
     exports: Vec<(u32, FuncId)>,
     hash: Vec<u8>,
@@ -150,15 +151,17 @@ impl Tables {
         let form = p.target.form;
         let mut texts = Texts { bytes: vec![0], known: FxHashMap::default() };
         let mut entries = vec![];
-        let mut names: Vec<(&str, &SharedLibrary)> = vec![];
+        let mut names: Vec<(&str, &SharedLibrary, bool)> = vec![];
         let library = |name: &str| p.needs.libraries.iter().find(|l| l.name == name).ok_or_else(|| LinkError::UnknownLibrary { library: name.into() });
         if form == Form::Hosted {
-            names.push((START_MAIN, library(LIBC)?));
+            names.push((START_MAIN, library(LIBC)?, false));
         }
         let mut known: FxHashMap<(&str, &str), u32> = names.iter().enumerate().map(|(i, n)| ((n.0, &*n.1.name), i as u32)).collect();
         let mut slots = vec![];
         for f in &plan.live.externs {
-            let (symbol, from) = extern_of(&p.module.decls[*f].name).expect("imports have the prefix");
+            let name = &p.module.decls[*f].name;
+            let (symbol, from) = extern_of(name).expect("imports have the prefix");
+            let is_weak = may_be_missing(name);
             let from = from.unwrap_or(LIBC);
             if from.is_empty() {
                 assert_eq!(symbol, ATTACH, "the start code has only this function");
@@ -166,23 +169,28 @@ impl Tables {
                 continue;
             }
             let library = library(from)?;
-            slots.push(Some(*known.entry((symbol, &library.name)).or_insert_with(|| {
-                names.push((symbol, library));
+            let slot = *known.entry((symbol, &library.name)).or_insert_with(|| {
+                names.push((symbol, library, is_weak));
                 names.len() as u32 - 1
-            })));
+            });
+            names[slot as usize].2 &= is_weak;
+            slots.push(Some(slot));
         }
         let mut files: Vec<(&str, Vec<(&str, u16)>)> = vec![];
         let mut versions = vec![0u16];
         let mut next_version = FIRST_NAMED_VERSION;
         let mut imports = vec![];
-        for (symbol, library) in &names {
-            let found = library.find(symbol).ok_or_else(|| LinkError::UnknownSymbol { symbol: symbol.to_string(), library: library.name.clone() })?;
-            imports.push(texts.add(symbol));
+        for (symbol, library, is_weak) in &names {
+            let found = library.find(symbol);
+            if found.is_none() && !is_weak {
+                return Err(LinkError::UnknownSymbol { symbol: symbol.to_string(), library: library.name.clone() });
+            }
+            imports.push((texts.add(symbol), *is_weak));
             let at = files.iter().position(|f| f.0 == library.file).unwrap_or_else(|| {
                 files.push((&library.file, vec![]));
                 files.len() - 1
             });
-            versions.push(match found.version {
+            versions.push(match found.and_then(|f| f.version) {
                 None => UNVERSIONED,
                 Some(v) => match files[at].1.iter().find(|x| x.0 == v) {
                     Some(x) => x.1,
@@ -269,8 +277,8 @@ impl Tables {
     pub fn put(&self, p: &Program<'_>, plan: &Plan<'_>, addresses: &Addresses, homes: [u64; 4], text_section: u16, placed: &[Section], slots: u64, image: &mut [u8]) {
         let [symbols, texts, hash, versions, needed, relocations] = placed else { unreachable!() };
         let at = |s: &Section| s.offset as usize;
-        for (i, name) in self.imports.iter().enumerate() {
-            put_symbol(&mut image[at(symbols) + (i + 1) * SYMBOL_SIZE..], *name, GLOBAL_FUNCTION, 0, 0, 0);
+        for (i, (name, is_weak)) in self.imports.iter().enumerate() {
+            put_symbol(&mut image[at(symbols) + (i + 1) * SYMBOL_SIZE..], *name, if *is_weak { WEAK_FUNCTION } else { GLOBAL_FUNCTION }, 0, 0, 0);
         }
         for (i, (name, f)) in self.exports.iter().enumerate() {
             let size = p.code[f.0 as usize].as_ref().map_or(0, |c| c.bytes.len());

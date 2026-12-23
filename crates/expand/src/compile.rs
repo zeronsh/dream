@@ -242,7 +242,13 @@ impl<'c, 'w> Compiler<'c, 'w> {
         c.hints.extend(params.iter().filter_map(|p| p.ty.adt()));
         let body = if f.body_tokens.is_empty() {
             let what = item.name.sym;
-            c.trap(item.span, format!("`{what}` has no body and cannot run at compile time"))
+            let intrinsic = ast.attrs[item.attrs].iter().any(|a| a.name.sym == sym::INTRINSIC);
+            let native = if intrinsic { native::of_intrinsic(what.as_str()) } else { None };
+            if let Some(nat) = native {
+                c.intrinsic(item.span, nat, params.len())
+            } else {
+                c.trap(item.span, format!("`{what}` has no body and cannot run at compile time"))
+            }
         } else if f.body.is_none() {
             let b = dream_parse::parse_body(ast, r.item);
             if b.root.is_none() || !b.diags.is_empty() { c.trap(item.span, "this function does not parse") } else { c.body(Src { ast: &b.ast, toks: &ast.tokens }, b.root) }
@@ -250,6 +256,11 @@ impl<'c, 'w> Compiler<'c, 'w> {
             c.body(src, f.body)
         };
         c.finish(item.name.sym, params, body, !f.fails.is_empty())
+    }
+    fn intrinsic(&mut self, s: Span, nat: Nat, count: usize) -> N {
+        let recv = self.push(Node::Local(0), s);
+        let args = (1..count as u32).map(|k| ArgN { mode: Mode::Read, name: sym::SELF_VALUE, node: self.push(Node::Local(k), s) }).collect();
+        self.push(Node::Method { recv, name: sym::SELF_VALUE, nat, args }, s)
     }
     fn constant(&mut self, src: Src, item: &Item, value: ExprId, ty: TyId) -> (N, TyLite) {
         let t = self.ty(src, ty);

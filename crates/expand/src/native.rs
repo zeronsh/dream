@@ -34,7 +34,7 @@ natives! {
     is_ok "is_ok" is_err "is_err" ok "ok" err "err" map_err "map_err" reverse_order "reverse" then "then"
     keys "keys" values "values" union "union" intersect "intersect"
     abs "abs" signum "signum" pow "pow" abs_diff "abs_diff" count_ones "count_ones" leading_zeros "leading_zeros" trailing_zeros "trailing_zeros" is_power_of_two "is_power_of_two" is_negative "is_negative"
-    checked_add "checked_add" checked_sub "checked_sub" checked_mul "checked_mul" overflowing_add "overflowing_add" overflowing_sub "overflowing_sub" overflowing_mul "overflowing_mul"
+    checked_add "checked_add" checked_sub "checked_sub" checked_mul "checked_mul" overflowing_add "overflowing_add" overflowing_sub "overflowing_sub" overflowing_mul "overflowing_mul" carrying_add "carrying_add" borrowing_sub "borrowing_sub" mul_wide "mul_wide"
     rotate_left "rotate_left" rotate_right "rotate_right" kib "kib" mib "mib" gib "gib" bit_width "bit_width" swap_bytes "swap_bytes"
     max_value "max_value" min_value "min_value" MAX "MAX" MIN "MIN" from_int "from_int" is_signed "is_signed"
     sqrt "sqrt" floor "floor" ceil "ceil" trunc "trunc" fract "fract" is_nan "is_nan" is_finite "is_finite" to_bits "to_bits" from_bits "from_bits"
@@ -52,6 +52,22 @@ natives! {
 
 static BY_NAME: LazyLock<FxHashMap<Symbol, Nat>> = LazyLock::new(|| NAMES.iter().map(|(n, s)| (Symbol::intern(s), *n)).collect());
 
+pub fn of_intrinsic(name: &str) -> Option<Nat> {
+    Some(match name {
+        "add_overflow" => Nat::overflowing_add,
+        "sub_overflow" => Nat::overflowing_sub,
+        "mul_overflow" => Nat::overflowing_mul,
+        "add_carry" => Nat::carrying_add,
+        "sub_borrow" => Nat::borrowing_sub,
+        "mul_wide" => Nat::mul_wide,
+        "clz" => Nat::leading_zeros,
+        "ctz" => Nat::trailing_zeros,
+        "popcnt" => Nat::count_ones,
+        "rotl" => Nat::rotate_left,
+        "rotr" => Nat::rotate_right,
+        _ => return None,
+    })
+}
 pub fn find(name: Symbol) -> Nat {
     BY_NAME.get(&name).copied().unwrap_or(Nat::Unknown)
 }
@@ -199,6 +215,11 @@ fn payload(v: &Value) -> Option<Value> {
         Value::Enum(Variant { fields: Some(p), .. }) => Some(p[0].clone()),
         _ => None,
     }
+}
+fn same_type(a: Int, b: Int) -> (i128, i128, IntTy) {
+    let ty = if a.ty == IntTy::Lit { b.ty } else { a.ty };
+    let of = |x: Int| if x.ty == IntTy::Lit { ty.truncate(x.wide()) } else { x.wide() };
+    (of(a), of(b), ty)
 }
 fn arg(a: &[Value], i: usize) -> Value {
     a.get(i).cloned().unwrap_or(Value::Unit)
@@ -494,15 +515,23 @@ impl Evaluator<'_> {
                 let m = masked as u128;
                 Value::typed(ty.truncate((m << k | m >> (bits - k)) as i128), ty)
             }
-            Nat::abs_diff | Nat::checked_add | Nat::checked_sub | Nat::checked_mul | Nat::overflowing_add | Nat::overflowing_sub | Nat::overflowing_mul => {
+            Nat::mul_wide => {
                 let Value::Int(o) = arg(a, 0) else { return self.trapped("this method needs an integer") };
-                let w = o.wide();
-                let ty = if ty == IntTy::Lit { o.ty } else { ty };
+                let (v, w, ty) = same_type(i, o);
+                let r = v.wrapping_mul(w);
+                tuple(vec![Value::typed(ty.truncate(r), ty), Value::typed(ty.truncate(r >> ty.bits()), ty)])
+            }
+            Nat::abs_diff | Nat::checked_add | Nat::checked_sub | Nat::checked_mul | Nat::overflowing_add | Nat::overflowing_sub | Nat::overflowing_mul | Nat::carrying_add | Nat::borrowing_sub => {
+                let Value::Int(o) = arg(a, 0) else { return self.trapped("this method needs an integer") };
+                let (v, w, ty) = same_type(i, o);
+                let carried = matches!(arg(a, 1), Value::Bool(true)) as i128;
                 let r = match n {
+                    Nat::carrying_add => v + w + carried,
+                    Nat::borrowing_sub => v - w - carried,
                     Nat::abs_diff => return Ok(Some(Value::typed((v - w).abs(), IntTy::U64))),
                     Nat::checked_add | Nat::overflowing_add => v + w,
                     Nat::checked_sub | Nat::overflowing_sub => v - w,
-                    _ => v * w,
+                    _ => v.wrapping_mul(w),
                 };
                 if matches!(n, Nat::checked_add | Nat::checked_sub | Nat::checked_mul) {
                     Value::option(ty.holds(r).then(|| Value::typed(r, ty)))

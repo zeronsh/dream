@@ -17,6 +17,10 @@ const LC_BUILD_VERSION: u32 = 0x32;
 const ALL_RIGHTS: u32 = 7;
 const HAS_RELOCATIONS: u32 = 0x400;
 const DEBUG: u32 = 0x0200_0000;
+const KEPT: u32 = 0x1000_0000;
+const THREAD_ZERO_FILL: u32 = 0x12;
+const THREAD_DESCRIPTORS: u32 = 0x13;
+const START_OF_THREAD_VARIABLES: &str = "_tlv_bootstrap";
 
 const LOCAL: u8 = 0x0e;
 const EXPORTED: u8 = 0x0f;
@@ -43,7 +47,10 @@ const REBASED: usize = 3;
 const IMPORTS: usize = 4;
 const WRITABLE: usize = 5;
 const UNWIND: usize = 6;
-const ZEROED: usize = 7;
+const THREAD_VARIABLES: usize = 7;
+const ZEROED: usize = 8;
+const THREAD_MEMORY: usize = 9;
+const SECTIONS: usize = 10;
 const HOMES: [usize; 4] = [READONLY, REBASED, WRITABLE, ZEROED];
 
 #[derive(Clone, Copy)]
@@ -146,6 +153,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     let mut elsewhere = Elsewhere { names: vec![], of: FxHashMap::default() };
     start::imports(p.target).iter().for_each(|n| _ = elsewhere.number(n, false));
     let start_imports = elsewhere.names.len();
+    let of_thread_variables = elsewhere.number(START_OF_THREAD_VARIABLES, false);
     let mut externs: FxHashMap<FuncId, usize> = FxHashMap::default();
     let mut from_start: Vec<FuncId> = vec![];
     let mut linked: Vec<&SharedLibrary> = vec![];
@@ -181,7 +189,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
 
     let alignment = largest_alignment(p, plan.live).max(64);
     let of_home = |h: Home| if h == Home::Readonly { plan.readonly_size } else { plan.globals.size(h) };
-    let sections: [(&str, &str, u64, u64, u32); 8] = [
+    let sections: [(&str, &str, u64, u64, u32); SECTIONS] = [
         ("__TEXT", "__text", text.size, 1 << text_alignment(plan.live, pieces), INSTRUCTIONS),
         ("__TEXT", "__dream_stubs", stubs.len() as u64 * STUB_SIZE, 4, INSTRUCTIONS),
         ("__TEXT", "__const", of_home(Home::Readonly), alignment, REGULAR),
@@ -189,7 +197,9 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         ("__DATA", "__dream_imports", start_imports as u64 * 8, 8, REGULAR),
         ("__DATA", "__data", of_home(Home::Writable), alignment, REGULAR),
         ("__LD", "__compact_unwind", unwind.len() as u64 * UNWIND_SIZE, 8, DEBUG),
+        ("__DATA", "__thread_vars", 24, 8, THREAD_DESCRIPTORS | KEPT),
         ("__DATA", "__bss", of_home(Home::Zeroed), alignment, ZERO_FILL),
+        ("__DATA", "__thread_bss", 8, 8, THREAD_ZERO_FILL),
     ];
     let mut next = 0;
     let at = sections.map(|s| {
@@ -223,7 +233,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     for &(id, home, offset) in &plan.globals.homes {
         of_globals[id.0 as usize] = (HOMES[home as usize], offset);
     }
-    let mut relocations: [Vec<Relocation>; 8] = Default::default();
+    let mut relocations: [Vec<Relocation>; SECTIONS] = Default::default();
     let beginning = here.at(TEXT, 0);
     let mut distance = |here: &mut Here, place: usize, to: (usize, u64), size_log2: u32| {
         let symbol = here.at(to.0, to.1);
@@ -265,14 +275,17 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         relocations[STUBS].push(Relocation { place, symbol: Symbol::Elsewhere(*e), kind: PAGE_OF_PLACE, size_log2: 2 });
         relocations[STUBS].push(Relocation { place: place + 4, symbol: Symbol::Elsewhere(*e), kind: LOW_OF_PLACE, size_log2: 2 });
     }
-    relocations[IMPORTS].extend((0..start_imports).map(|i| Relocation { place: i as u64 * 8, symbol: Symbol::Elsewhere(i), kind: UNSIGNED, size_log2: 3 }));
+    let unsigned = |place, symbol| Relocation { place, symbol, kind: UNSIGNED, size_log2: 3 };
+    relocations[THREAD_VARIABLES].extend([unsigned(0, Symbol::Elsewhere(of_thread_variables)), unsigned(16, here.at(THREAD_MEMORY, 0))]);
+    here.at(THREAD_VARIABLES, 0);
+    relocations[IMPORTS].extend((0..start_imports).map(|i| unsigned(i as u64 * 8, Symbol::Elsewhere(i))));
     for &(id, home, offset) in &plan.globals.homes {
         for &(o, target, _) in &p.module.globals[id].relocs {
             let symbol = match target {
                 Sym::Func(f) => externs.get(&f).map_or(Symbol::Section(TEXT), |e| Symbol::Elsewhere(*e)),
                 Sym::Global(g) => Symbol::Section(of_globals[g.0 as usize].0),
             };
-            relocations[HOMES[home as usize]].push(Relocation { place: offset + o as u64, symbol, kind: UNSIGNED, size_log2: 3 });
+            relocations[HOMES[home as usize]].push(unsigned(offset + o as u64, symbol));
         }
     }
     for (i, (from, size, how)) in unwind.iter().enumerate() {
@@ -281,7 +294,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         out[..8].copy_from_slice(&(at[TEXT] + *from as u64).to_le_bytes());
         out[8..12].copy_from_slice(&size.to_le_bytes());
         out[12..16].copy_from_slice(&how.to_le_bytes());
-        relocations[UNWIND].push(Relocation { place, symbol: Symbol::Section(TEXT), kind: UNSIGNED, size_log2: 3 });
+        relocations[UNWIND].push(unsigned(place, Symbol::Section(TEXT)));
     }
 
     let mut names = vec![0u8];
@@ -325,7 +338,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         header.extend([at[i], *size].map(u64::to_le_bytes).concat());
         let own = &relocations[i];
         let from = table_at + table.len();
-        let offset = if i == ZEROED { 0 } else { (base + at[i]) as u32 };
+        let offset = if i >= ZEROED { 0 } else { (base + at[i]) as u32 };
         words(&mut header, &[offset, align.trailing_zeros(), if own.is_empty() { 0 } else { from as u32 }, own.len() as u32, flags | if own.is_empty() || *flags != INSTRUCTIONS { 0 } else { HAS_RELOCATIONS }, 0, 0, 0]);
         for r in own {
             let symbol = match r.symbol {

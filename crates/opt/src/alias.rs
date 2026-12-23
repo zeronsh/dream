@@ -106,23 +106,29 @@ impl Overlaps {
         row.iter_mut().zip(&self.frozen).for_each(|(r, f)| *r &= !f);
     }
     pub fn add(&self, f: &Function, p: &Place, row: &mut [u64]) {
-        let mut own = vec![0u64; self.words];
+        let (mut few, mut many) = ([0u64; 8], vec![]);
+        let own = if self.words <= few.len() {
+            &mut few[..self.words]
+        } else {
+            many.resize(self.words, 0u64);
+            &mut many[..]
+        };
         for g in self.groups.iter().filter(|g| may_meet(f, p, &g.like)) {
             own.iter_mut().zip(&g.members).for_each(|(o, m)| *o |= m);
         }
         for &l in self.by_base.get(&p.base).map_or(&[][..], |v| v) {
             let q = &self.places[l as usize];
             if p.index == q.index && p.scale == q.scale && apart(p.at, p.size, q.at, q.size) {
-                put(&mut own, l, false);
+                put(own, l, false);
             }
         }
         if p.fixed {
             for &l in self.by_root.get(&p.root).map_or(&[][..], |v| v) {
                 let q = &self.places[l as usize];
-                put(&mut own, l, !apart(p.from_root, p.size, q.from_root, q.size));
+                put(own, l, !apart(p.from_root, p.size, q.from_root, q.size));
             }
         }
-        row.iter_mut().zip(&own).for_each(|(r, o)| *r |= o);
+        row.iter_mut().zip(own).for_each(|(r, o)| *r |= *o);
     }
     pub fn touched(&self, f: &Function, t: Touch, args: &[(usize, Place)], row: &mut [u64]) {
         let mask = match t {

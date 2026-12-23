@@ -1,0 +1,28 @@
+struct Nat { limbs: Vec<u64> }
+impl Add for Nat {
+    fn add(self, other: Nat) -> Nat
+        needs Alloc
+    {
+        var out: Vec<u64> = []
+        for i in 0..self.limbs.len { out.push(self.limbs[i] +% other.limbs[i]) }
+        Nat { limbs: out }
+    }
+}
+impl Add<u64> for Nat {
+    fn add(self, other: u64) -> Nat
+        needs Alloc
+    {
+        var out: Vec<u64> = []
+        for x in self.limbs { out.push(x +% other) }
+        Nat { limbs: out }
+    }
+}
+fn main() needs Alloc, Out {
+    let a = Nat { limbs: [1, 2] }
+    let b = Nat { limbs: [3, 4] }
+    var c = a + b
+    c += b
+    c += 5u64
+    c = c + 1
+    Out.println("{c.limbs:?}")
+}

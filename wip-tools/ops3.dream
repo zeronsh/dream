@@ -1,0 +1,14 @@
+struct Nat { limbs: Vec<u64> }
+impl Add<Nat> for Nat {
+    fn add(self, other: Nat) -> Nat
+        needs Alloc
+    {
+        Nat { limbs: self.limbs.clone() }
+    }
+}
+fn twice<T: Add<T>>(a: T) -> T { a + a }
+fn main() needs Alloc, Out {
+    let a = Nat { limbs: [1, 2] }
+    let c = twice(a)
+    Out.println("{c.limbs:?}")
+}

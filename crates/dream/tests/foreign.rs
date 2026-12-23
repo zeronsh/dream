@@ -137,6 +137,45 @@ fn random_signatures_agree_with_c() {
     assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }
 
+#[test]
+fn a_function_that_the_library_may_not_have_is_an_address_or_none() {
+    const PROGRAM: &str = "@trusted\n\nuse std.c.Foreign\n\nforeign \"one\" {\n    fn one() -> i32\n    @optional\n    fn two(x: i32) -> i32\n}\n\nfn main()\n    needs Foreign, Out\n{\n    Out.println(\"{one()}\")\n    match two() {\n        Some(f) => Out.println(\"{f(21)}\")\n        None => Out.println(\"no two\")\n    }\n}\n";
+    const OLD: &str = "@trusted\n\npub foreign fn one() -> i32 { 1 }\n";
+    let file = format!("libone.{SHARED}");
+    par_map(MODES.len(), 1, |i| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("optional-{i}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.dream"), PROGRAM).unwrap();
+        let build = |args: &[&str]| good(dream(&dir, &[&["build", "--accept-assume"], MODES[i], args].concat()), args[0]);
+        for (made, said) in [(OLD.to_owned(), "1\nno two\n"), (format!("{OLD}\npub foreign fn two(x: i32) -> i32 {{ 2 * x }}\n"), "1\n42\n")] {
+            std::fs::write(dir.join("one.dream"), made).unwrap();
+            build(&["one.dream", "-o", &file]);
+            if !dir.join("a").exists() {
+                build(&["a.dream", "--library-path=.", "--rpath=$ORIGIN", "-o", "a"]);
+            }
+            assert_eq!(good(run("./a", &[], &dir), "a"), said);
+        }
+    });
+}
+
+#[test]
+fn a_panic_below_a_frame_of_c_ends_the_program_with_its_message() {
+    const PROGRAM: &str = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn qsort(mut base: [i32], count: usize, size: usize, order: foreign fn(ptr<i32>, ptr<i32>) -> i32)\n}\n\nforeign fn stops(a: ptr<i32>, b: ptr<i32>) -> i32 {\n    if a.load() != b.load() { panic(\"in a callback\") }\n    0\n}\n\nfn sorted(n: i32) -> i32\n    needs Foreign\n{\n    var list = [n, 2]\n    qsort(mut list, 2, 4, stops)\n    list[0]\n}\n\nfn main(args: [str])\n    needs Foreign, Out, Io, Alloc\n{\n    Out.println(\"before\")\n    if args.len > 1 {\n        Io.map([2, 1, 2], 3, |n| sorted(n)) catch { _ => return }\n    } else {\n        sorted(1)\n    }\n    Out.println(\"after\")\n}\n";
+    par_map(MODES.len(), 1, |i| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("panics-{i}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.dream"), PROGRAM).unwrap();
+        good(dream(&dir, &[&["build", "--accept-assume", "a.dream", "-o", "a"], MODES[i]].concat()), "the program");
+        for args in [&[][..], &["in tasks"]] {
+            let o = run("./a", args, &dir);
+            let said = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.code() == Some(101) && o.stdout == b"before\n" && said.starts_with("panic: in a callback at a.dream:10:"), "{args:?} {:?} {said}", o.status);
+        }
+    });
+}
+
 fn refused(name: &str, text: &str, args: &[&str], wanted: &str) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(name);
     let _ = std::fs::remove_dir_all(&dir);
@@ -158,6 +197,7 @@ fn what_cannot_be_built_says_why() {
         refused("disputed", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    union Value {\n        a: [f64; 4]\n        b: Simd<f32, 4>\n    }\n    fn take(v: Value)\n}\n\nfn main()\n    needs Foreign\n{\n    take(Value.of_b(Simd.splat(1.0f32)))\n}\n", PROGRAM, "gcc and clang do not pass such a union");
     }
     refused("interpreted", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn getpid() -> i32\n}\n\nfn main()\n    needs Foreign\n{\n    getpid()\n}\n", &["run", "--interp", "--accept-assume", "a.dream"], "getpid");
+    refused("optional", "@trusted\n\n@optional\nfn main() {}\n", PROGRAM, "only a function in a `foreign` block");
     refused("no-such-function", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn no_such_function_at_all()\n}\n\nfn main()\n    needs Foreign\n{\n    no_such_function_at_all()\n}\n", PROGRAM, "no_such_function_at_all");
 }
 
@@ -178,4 +218,23 @@ fn a_library_that_the_program_would_not_find_is_an_error() {
     assert!(!nowhere.status.success() && String::from_utf8_lossy(&nowhere.stderr).contains("--rpath"));
     good(dream(&dir, &["build", "--accept-assume", "--library-path=.", "--rpath=$ORIGIN", "a.dream", "-o", "a"]), "the program");
     assert_eq!(good(run("./a", &[], &dir), "a"), "1\n");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_library_that_was_closed_stays_for_the_threads_that_used_it() {
+    const USE: &str = "#include <dlfcn.h>\n#include <stdio.h>\n#include <pthread.h>\nint (*f)(void);\nstatic void *work(void *x) { f(); return x; }\nint main(int n, char **a) {\n    void *l = dlopen(a[1], RTLD_NOW);\n    if (!l) { puts(dlerror()); return 1; }\n    f = dlsym(l, a[2]);\n    pthread_t t;\n    pthread_create(&t, 0, work, 0);\n    int v = f();\n    dlclose(l);\n    pthread_join(t, 0);\n    printf(\"%d\\n\", v);\n}\n";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join("closed");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("one.dream"), "@trusted\n\npub foreign fn one() -> i32 { 1 }\n").unwrap();
+    std::fs::write(dir.join("use.c"), USE).unwrap();
+    std::fs::write(dir.join("more.c"), "int one(void);\nint two(void) { return one() + 1; }\n").unwrap();
+    for file in ["libone.dylib", "libone.a"] {
+        good(dream(&dir, &["build", "--accept-assume", "one.dream", "-o", file]), file);
+    }
+    good(run("cc", &["use.c", "-o", "use"], &dir), "cc");
+    good(run("cc", &["-dynamiclib", "more.c", "libone.a", "-o", "libmore.dylib"], &dir), "cc");
+    assert_eq!(good(run("./use", &["./libone.dylib", "one"], &dir), "use"), "1\n");
+    assert_eq!(good(run("./use", &["./libmore.dylib", "two"], &dir), "use"), "2\n");
 }

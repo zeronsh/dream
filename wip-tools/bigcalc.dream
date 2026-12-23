@@ -1,0 +1,19 @@
+use std.big.{Integer, Natural}
+
+fn hexed(x: Natural) -> String needs Alloc { x.to_text(16) }
+fn signs(x: Integer) -> String needs Alloc { x.to_text(16) }
+
+fn main() needs Alloc, In, Out fails IoError {
+    for line in In.lines()? {
+        let p = line.split(" ").collect()
+        let a = Natural.parse(p[1], 16) else { panic("a") }
+        let b = Natural.parse(p[2], 16) else { panic("b") }
+        let k = p[3].parse_int<u64>() else { panic("k") }
+        match p[0] {
+            "+" => Out.println(hexed(a + b))
+            "-" => Out.println(if a < b { hexed(b - a) } else { hexed(a - b) })
+            "*" => Out.println(hexed(a * b))
+            _ => {}
+        }
+    }
+}
