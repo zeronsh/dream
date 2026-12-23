@@ -813,6 +813,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn as_word(&mut self, v: Value) -> Value {
         match self.b.f.ty(v) {
             Type::PTR => self.b.cast(CastOp::PtrToInt, Type::I64, v),
+            Type::I32 if self.cx.opts.target.arch == Arch::Rv64 => self.b.cast(CastOp::Sext, Type::I64, v),
             Type::I32 => self.b.cast(CastOp::Zext, Type::I64, v),
             _ => v,
         }
