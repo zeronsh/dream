@@ -1,0 +1,107 @@
+use scene.{App, Box, Event, ROW, SCRIPTS, Shape, TALL, TOP, Tint, WIDE, Words, app, tint}
+
+const PARTS: usize = 5
+
+@derive(Eq)
+struct Look {
+    id: u32 = u32.MAX
+    count: u32 = 0
+    step: u32 = 0
+    y: i16 = 0
+    icon: u8 = 0
+    is_chosen: bool = false
+}
+
+enum Act {
+    Bump(u32)
+    Choose(u32)
+}
+
+fn name(y: i16) -> Box { Box { x: 30, y: y + 6, w: WIDE - 130, h: 16 } }
+fn badge(y: i16) -> Box { Box { x: WIDE - 92, y: y + 6, w: 40, h: 16 } }
+fn button(y: i16) -> Box { Box { x: WIDE - 44, y: y + 4, w: 38, h: 20 } }
+
+fn row(it: Look) -> [Shape; PARTS] {
+    [
+        Shape { at: Box { x: 0, y: it.y, w: WIDE, h: ROW }, words: Nothing, tint: if it.is_chosen { Blue } else { Paper } }
+        , Shape { at: Box { x: 6, y: it.y + 6, w: 16, h: 16 }, words: Nothing, tint: tint(it.icon) }
+        , Shape { at: name(it.y), words: Name(it.id), tint: Ink }
+        , Shape { at: badge(it.y), words: Count(it.count), tint: Pale }
+        , Shape { at: button(it.y), words: Plus(it.step), tint: Green }
+    ]
+}
+
+struct Screen {
+    looks: Vec<Look> = []
+    shapes: Vec<Shape> = []
+    changed: Vec<u32> = []
+}
+
+impl Screen {
+    fn paint(mut self, app: App)
+        needs Alloc
+    {
+        self.changed.clear()
+        let first = app.scrolled / ROW as u32
+        var y = TOP - (app.scrolled % ROW as u32) as i16
+        var slot = 0usize
+        while y < TALL && first as usize + slot < app.rows.len {
+            let id = first + slot as u32
+            let it = app.rows[id as usize]
+            let look = Look { id, count: it.count, step: app.step, y, icon: it.icon, is_chosen: app.chosen == id }
+            if slot == self.looks.len {
+                self.looks.push(look)
+                self.shapes.extend(row(look))
+                self.changed.push(slot as u32)
+            } else if self.looks[slot] != look {
+                self.looks[slot] = look
+                for (i, shape) in row(look).iter().enumerate() { self.shapes[slot * PARTS + i] = shape }
+                self.changed.push(slot as u32)
+            }
+            y += ROW
+            slot += 1
+        }
+    }
+}
+
+fn pressed(app: App, x: i16, y: i16) -> Act? {
+    if y < TOP { return None }
+    let down = app.scrolled + (y - TOP) as u32
+    let id = down / ROW as u32
+    if id as usize >= app.rows.len { return None }
+    if button(TOP).holds(x, TOP + (down % ROW as u32) as i16) { return Some(Bump(id)) }
+    Some(Choose(id))
+}
+
+fn update(mut app: App, event: Event) {
+    match event {
+        Press(x, y) => match pressed(app, x, y) {
+            Some(Bump(id)) => app.rows[id as usize].count +%= app.step
+            Some(Choose(id)) => app.chosen = id
+            None => {}
+        }
+        Wheel(by) => app.scrolled = max(0, app.scrolled as i64 + by as i64) as u32
+        Step(step) => app.step = step
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let which = args.at(1) else { "bump" }
+    let times = (args.at(2) else { "1000" }).to_usize() else { 0 }
+    let count = (args.at(3) else { "10000" }).to_usize() else { 0 }
+    var app = app(count)
+    var screen = Screen {}
+    screen.paint(app)
+    var sum = 0usize
+    for script in SCRIPTS {
+        if script.name != which { continue }
+        for i in 0..times {
+            update(mut app, script.events[i % 2])
+            screen.paint(app)
+            sum += screen.changed.len
+        }
+    }
+    Out.println("{which} {screen.shapes.len} shapes, {sum as f64 / times as f64} changed")
+}

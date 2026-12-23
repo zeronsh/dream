@@ -1,0 +1,139 @@
+use scene.{App, Box, Event, ROW, SCRIPTS, Shape, TALL, TOP, Tint, WIDE, Words, app, tint}
+
+enum Act {
+    Bump(u32)
+    Choose(u32)
+}
+
+service Ui {
+    fn fill(at: Box, tint: Tint)
+    fn text(at: Box, words: Words, tint: Tint)
+    fn press(at: Box, act: Act)
+}
+
+struct Painter {
+    shapes: mut Vec<Shape>
+    changed: mut Vec<u32>
+    at: usize = 0
+}
+
+impl Painter {
+    fn put(mut self, new: Shape)
+        needs Alloc
+    {
+        if self.at == self.shapes.len {
+            self.shapes.push(new)
+            self.changed.push(self.at as u32)
+        } else if self.shapes[self.at] != new {
+            self.shapes[self.at] = new
+            self.changed.push(self.at as u32)
+        }
+        self.at += 1
+    }
+}
+
+impl Ui for Painter {
+    fn fill(mut self, at: Box, tint: Tint)
+        needs Alloc
+    {
+        self.put(Shape { at, words: Nothing, tint })
+    }
+    fn text(mut self, at: Box, words: Words, tint: Tint)
+        needs Alloc
+    {
+        self.put(Shape { at, words, tint })
+    }
+    fn press(mut self, at: Box, act: Act) {}
+}
+
+struct Finger {
+    x: i16
+    y: i16
+    found: mut Act?
+}
+
+impl Ui for Finger {
+    fn fill(mut self, at: Box, tint: Tint) {}
+    fn text(mut self, at: Box, words: Words, tint: Tint) {}
+    fn press(mut self, at: Box, act: Act) { if at.holds(self.x, self.y) { self.found = Some(act) } }
+}
+
+fn row(app: App, id: u32, at: Box)
+    needs Ui
+{
+    let it = app.rows[id as usize]
+    Ui.press(at, Choose(id))
+    Ui.fill(at, if app.chosen == id { Blue } else { Paper })
+    Ui.fill(Box { x: at.x + 6, y: at.y + 6, w: 16, h: 16 }, tint(it.icon))
+    Ui.text(Box { x: at.x + 30, y: at.y + 6, w: at.w - 130, h: 16 }, Name(id), Ink)
+    Ui.text(Box { x: at.x + at.w - 92, y: at.y + 6, w: 40, h: 16 }, Count(it.count), Pale)
+    let button = Box { x: at.x + at.w - 44, y: at.y + 4, w: 38, h: 20 }
+    Ui.press(button, Bump(id))
+    Ui.text(button, Plus(app.step), Green)
+}
+
+fn view(app: App)
+    needs Ui
+{
+    let first = app.scrolled / ROW as u32
+    var y = TOP - (app.scrolled % ROW as u32) as i16
+    var id = first
+    while y < TALL && (id as usize) < app.rows.len {
+        row(app, id, Box { x: 0, y, w: WIDE, h: ROW })
+        y += ROW
+        id += 1
+    }
+    Ui.fill(Box { x: 0, y: 0, w: WIDE, h: TOP }, Gold)
+    Ui.text(Box { x: 8, y: 12, w: 300, h: 16 }, Title, Ink)
+}
+
+fn paint(app: App, mut shapes: Vec<Shape>, mut changed: Vec<u32>)
+    needs Alloc
+{
+    changed.clear()
+    provide Ui = Painter { shapes: mut shapes, changed: mut changed }
+    view(app)
+}
+
+fn pressed(app: App, x: i16, y: i16) -> Act? {
+    var found: Act? = None
+    {
+        provide Ui = Finger { x, y, found: mut found }
+        view(app)
+    }
+    found
+}
+
+fn update(mut app: App, event: Event) {
+    match event {
+        Press(x, y) => match pressed(app, x, y) {
+            Some(Bump(id)) => app.rows[id as usize].count +%= app.step
+            Some(Choose(id)) => app.chosen = id
+            None => {}
+        }
+        Wheel(by) => app.scrolled = max(0, app.scrolled as i64 + by as i64) as u32
+        Step(step) => app.step = step
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let which = args.at(1) else { "bump" }
+    let times = (args.at(2) else { "1000" }).to_usize() else { 0 }
+    let count = (args.at(3) else { "10000" }).to_usize() else { 0 }
+    var app = app(count)
+    var shapes: Vec<Shape> = []
+    var changed: Vec<u32> = []
+    paint(app, mut shapes, mut changed)
+    var sum = 0usize
+    for script in SCRIPTS {
+        if script.name != which { continue }
+        for i in 0..times {
+            update(mut app, script.events[i % 2])
+            paint(app, mut shapes, mut changed)
+            sum += changed.len
+        }
+    }
+    Out.println("{which} {shapes.len} shapes, {sum as f64 / times as f64} changed")
+}

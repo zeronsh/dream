@@ -1,0 +1,100 @@
+pub const WIDE: i16 = 480
+pub const TALL: i16 = 720
+pub const TOP: i16 = 40
+pub const ROW: i16 = 28
+
+@derive(Eq, Debug)
+pub struct Box {
+    x: i16
+    y: i16
+    w: i16
+    h: i16
+}
+
+impl Box {
+    pub fn holds(self, x: i16, y: i16) -> bool { x >= self.x && y >= self.y && x - self.x < self.w && y - self.y < self.h }
+    pub fn within(self, by: i16) -> Box { Box { x: self.x + by, y: self.y + by, w: self.w - 2 * by, h: self.h - 2 * by } }
+}
+
+@derive(Eq, Debug)
+pub enum Tint {
+    Clear
+    Paper
+    Ink
+    Pale
+    Blue
+    Red
+    Green
+    Gold
+}
+
+@derive(Eq, Debug)
+pub enum Words {
+    Nothing
+    Title
+    Name(u32)
+    Count(u32)
+    Plus(u32)
+}
+
+@derive(Eq, Debug)
+pub struct Shape {
+    at: Box
+    words: Words
+    tint: Tint
+}
+
+pub struct Row {
+    pub count: u32
+    pub icon: u8
+    pub is_on: bool
+}
+
+pub struct App {
+    pub rows: Vec<Row>
+    pub names: Vec<String>
+    pub step: u32 = 1
+    pub scrolled: u32 = 0
+    pub chosen: u32 = u32.MAX
+}
+
+const FIRST: [str; 8] = ["amber", "brisk", "calm", "dusty", "eager", "faint", "grand", "humble"]
+const SECOND: [str; 8] = ["falcon", "garden", "harbor", "island", "jungle", "kettle", "lantern", "meadow"]
+
+pub fn app(count: usize) -> App
+    needs Alloc
+{
+    var rows: Vec<Row> = Vec.with_capacity(count)
+    var names: Vec<String> = Vec.with_capacity(count)
+    for i in 0..count {
+        rows.push(Row { count: i as u32 % 100, icon: (i % 5) as u8, is_on: false })
+        names.push("{FIRST[i % 8]} {SECOND[i / 8 % 8]} {i}")
+    }
+    App { move rows, move names }
+}
+
+pub fn tint(icon: u8) -> Tint {
+    match icon {
+        0 => Red
+        1 => Green
+        2 => Gold
+        3 => Blue
+        _ => Pale
+    }
+}
+
+@derive(Eq, Debug)
+pub enum Event {
+    Press(i16, i16)
+    Wheel(i32)
+    Step(u32)
+}
+
+pub struct Script { pub name: str, pub events: [Event; 2] }
+
+pub const SCRIPTS: [Script; 4] = [
+    Script { name: "bump", events: [Press(460, 280), Press(460, 280)] },
+    Script { name: "choose", events: [Press(100, 280), Press(100, 308)] },
+    Script { name: "scroll", events: [Wheel(28), Wheel(-28)] },
+    Script { name: "shared", events: [Step(2), Step(1)] }
+]

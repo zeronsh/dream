@@ -1,0 +1,26 @@
+[[package]]
+name = "signals"
+version = "0.1.0"
+from = { path = "../../../../packages/signals" }
+accepted = [
+    "assume signals.Base: it changes only through mut",
+    "assume signals.Graph<W>.alter: alone(self.base.at(source.peeked(self)), 1)",
+    "assume signals.Graph<W>.change: alone(base.at(at), 1)",
+    "assume signals.Graph<W>.mark: alone(self.base.at(at), 1)",
+    "assume signals.Graph<W>.with_room: aligned(ptr_to_int(alloc(room, 4096)))",
+    "assume signals.Graph<W>.with_room: inside(core, 1)",
+    "assume signals.at: aligned(ptr_to_int(ptr_add(ptr_cast(core), offset as usize)))",
+    "assume signals.at: ensures ready(result, 1) && inside(result, 1)",
+    "assume signals.at: within(ptr_cast(core), offset as usize)",
+    "assume signals.post.Common: it changes only through mut",
+    "assume signals.post.Common: several threads may use it at once",
+    "assume signals.post.Common<T>.change: within(self.held, 1)",
+    "assume signals.post.Common<T>.change_in_turn: alone(self.held, 1)",
+    "assume signals.post.Common<T>.change_in_turn: ready(self.held, 1)",
+    "assume signals.post.Common<T>.hear: within(self.held, 1)",
+    "assume signals.post.Common<T>.hush: within(self.held, 1)",
+    "assume signals.post.Common<T>.ring: within(self.held, 1)",
+    "assume signals.refold: alone(base.at(me +% value_at(BODY)), 1)",
+    "trusted signals",
+    "trusted signals.post",
+]

@@ -1,0 +1,133 @@
+use scene.{App, Box, Event, ROW, SCRIPTS, Shape, TALL, TOP, Tint, WIDE, Words, app, tint}
+
+enum Act {
+    Bump(u32)
+    Choose(u32)
+}
+
+struct Fills {
+    at: Vec<Box> = []
+    tint: Vec<Tint> = []
+}
+
+struct Texts {
+    at: Vec<Box> = []
+    words: Vec<Words> = []
+    tint: Vec<Tint> = []
+}
+
+struct Buttons {
+    at: Vec<Box> = []
+    act: Vec<Act> = []
+}
+
+struct Boxes {
+    fills: Fills = Fills {}
+    texts: Texts = Texts {}
+    buttons: Buttons = Buttons {}
+    changed_fills: Vec<u32> = []
+    changed_texts: Vec<u32> = []
+}
+
+impl Boxes {
+    fn fill(mut self, at: Box, tint: Tint)
+        needs Alloc
+    {
+        self.fills.at.push(at)
+        self.fills.tint.push(tint)
+    }
+    fn text(mut self, at: Box, words: Words, tint: Tint)
+        needs Alloc
+    {
+        self.texts.at.push(at)
+        self.texts.words.push(words)
+        self.texts.tint.push(tint)
+    }
+    fn button(mut self, at: Box, act: Act)
+        needs Alloc
+    {
+        self.buttons.at.push(at)
+        self.buttons.act.push(act)
+    }
+}
+
+fn build(app: App) -> Boxes
+    needs Alloc
+{
+    var boxes = Boxes {}
+    var y = TOP as i32
+    for (i, it) in app.rows.iter().enumerate() {
+        let (id, y) = (i as u32, 0i16)
+        boxes.fill(Box { x: 0, y, w: WIDE, h: ROW }, Paper)
+        boxes.fill(Box { x: 6, y: 6, w: 16, h: 16 }, tint(it.icon))
+        boxes.text(Box { x: 30, y: 6, w: WIDE - 130, h: 16 }, Name(id), Ink)
+        boxes.text(Box { x: WIDE - 92, y: 6, w: 40, h: 16 }, Count(it.count), Pale)
+        boxes.text(Box { x: WIDE - 44, y: 4, w: 38, h: 20 }, Plus(app.step), Green)
+        boxes.button(Box { x: 0, y, w: WIDE, h: ROW }, Choose(id))
+        boxes.button(Box { x: WIDE - 44, y: 4, w: 38, h: 20 }, Bump(id))
+    }
+    boxes
+}
+
+fn hit(boxes: Boxes, scrolled: u32, x: i16, y: i16) -> Act? {
+    if y < TOP { return None }
+    let down = scrolled + (y - TOP) as u32
+    let (row, inside) = ((down / ROW as u32) as usize, (down % ROW as u32) as i16)
+    if row * 2 + 1 >= boxes.buttons.at.len { return None }
+    if boxes.buttons.at[row * 2 + 1].holds(x, inside) { return Some(boxes.buttons.act[row * 2 + 1]) }
+    if boxes.buttons.at[row * 2].holds(x, inside) { return Some(boxes.buttons.act[row * 2]) }
+    None
+}
+
+fn update(mut app: App, mut boxes: Boxes, event: Event)
+    needs Alloc
+{
+    match event {
+        Press(x, y) => match hit(boxes, app.scrolled, x, y) {
+            Some(Bump(id)) => {
+                app.rows[id as usize].count +%= app.step
+                boxes.texts.words[id as usize * 3 + 1] = Count(app.rows[id as usize].count)
+                boxes.changed_texts.push(id * 3 + 1)
+            }
+            Some(Choose(id)) => {
+                if app.chosen != u32.MAX {
+                    boxes.fills.tint[app.chosen as usize * 2] = Paper
+                    boxes.changed_fills.push(app.chosen * 2)
+                }
+                app.chosen = id
+                boxes.fills.tint[id as usize * 2] = Blue
+                boxes.changed_fills.push(id * 2)
+            }
+            None => {}
+        }
+        Wheel(by) => app.scrolled = max(0, app.scrolled as i64 + by as i64) as u32
+        Step(step) => {
+            app.step = step
+            for i in 0..app.rows.len {
+                boxes.texts.words[i * 3 + 2] = Plus(step)
+                boxes.changed_texts.push(i as u32 * 3 + 2)
+            }
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let which = args.at(1) else { "bump" }
+    let times = (args.at(2) else { "1000" }).to_usize() else { 0 }
+    let count = (args.at(3) else { "10000" }).to_usize() else { 0 }
+    var app = app(count)
+    var boxes = build(app)
+    var sum = 0usize
+    for script in SCRIPTS {
+        if script.name != which { continue }
+        for i in 0..times {
+            update(mut app, mut boxes, script.events[i % 2])
+            sum += boxes.changed_fills.len + boxes.changed_texts.len
+            boxes.changed_fills.clear()
+            boxes.changed_texts.clear()
+        }
+    }
+    Out.println("{which} {boxes.fills.at.len + boxes.texts.at.len} shapes, {sum as f64 / times as f64} changed")
+}
