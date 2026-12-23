@@ -2,7 +2,7 @@ use std.derive.{rebuild, variant_pattern}
 use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix, short_f64}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{ctz, str_from_bytes}
-use std.jsonindex.{DEEPEST, Index, LINKS}
+use std.jsonindex.{DEEPEST, Index, LINKS, Nesting}
 use std.map.Map
 use std.rand.Random
 use std.os.{File, IoError, place_for_test}
@@ -152,6 +152,28 @@ impl Documents {
         let b = self.held.as_slice()
         var i = self.at
         while i < b.len {
+            if self.depth > 0 && b.len - i >= 64 {
+                var n = Nesting {
+                    depth: self.depth,
+                    inside: if self.state == Nested { 0 } else { u64.MAX },
+                    escape: (self.state == Escape) as u64
+                }
+                let (at, is_whole) = n.pass(b, i)
+                i = at
+                if is_whole {
+                    self.at = i
+                    return true
+                }
+                self.depth = n.depth
+                self.state = if n.escape != 0 {
+                    Escape
+                } else if n.inside != 0 {
+                    Text
+                } else {
+                    Nested
+                }
+                continue
+            }
             match self.state {
                 Between => {
                     if is_blank(b[i]) {

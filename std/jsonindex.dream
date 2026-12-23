@@ -138,6 +138,9 @@ pub struct Index {
     pub blocks: usize = 0
     pub ended: bool = false
     pub wrong: bool = false
+    most: usize = BLOCKS
+    one_value: bool = false
+    end_of_value: usize = 0
     depth: usize = 0
     floor: usize = 0
     entered: usize = 0
@@ -254,7 +257,7 @@ impl Index {
         requires W <= 64 && L >= 1 && L <= 8
     {
         let from = min(self.next, b.len)
-        let full = min(BLOCKS, (b.len - from) / 64)
+        let full = min(min(self.most, BLOCKS), (b.len - from) / 64)
         let end = from + full * 64
         self.from = from
         self.next = end
@@ -262,7 +265,7 @@ impl Index {
         var tail = [b' '; 64]
         var slashes = self.classify<W, L>(mut m, b[from..end], 0)
         var blocks = full
-        if full < BLOCKS && b.len - end < 64 {
+        if full < min(self.most, BLOCKS) && b.len - end < 64 {
             tail[..b.len - end].copy_from(b[end..])
             slashes |= self.classify<W, L>(mut m, tail, full)
             blocks += 1
@@ -299,7 +302,8 @@ impl Index {
             return false
         }
         if !self.ended {
-            self.digit = (m.digit.get(BLOCKS - 1) & m.plain.get(BLOCKS - 1)) >> 63
+            let last = min(self.blocks, BLOCKS) -| 1
+            self.digit = (m.digit.get(last) & m.plain.get(last)) >> 63
         }
         !self.ended || self.inside | self.expected | self.depth as u64 == 0
     }
@@ -362,10 +366,7 @@ impl Index {
         for k in 0..min(BLOCKS, self.blocks) {
             let slashes = self.slashes.get(k)
             if slashes | self.escape | self.unicode == 0 { continue }
-            let starts = slashes & ~self.escape
-            let ends = ((starts << 1 | ODD) -% starts) ^ ODD
-            let escaped = ends ^ (slashes | self.escape)
-            self.escape = (ends & slashes) >> 63
+            let escaped = escaped(slashes, mut self.escape)
             m.quotes.set(k, m.quotes.get(k) & ~escaped)
             let at = self.from + 64 * k
             let part = if k < full && b.len - 64 >= at { b[at..][..64] } else { tail[..] }
@@ -521,6 +522,13 @@ impl Index {
                     } else {
                         self.done = true
                         outer = place
+                        if self.one_value {
+                            m.objects.set(k, objects ^ now & 0u64 -% bit)
+                            self.depth = 0
+                            self.end_of_value = at + 1
+                            self.cut(mut m, place)
+                            return mixed == 0
+                        }
                     }
                 }
                 count += 1
@@ -532,6 +540,30 @@ impl Index {
         self.depth = depth
         self.floor = floor
         mixed == 0 && (!self.done || self.no_comma(m, outer))
+    }
+
+    @cold
+    @noinline
+    fn cut(mut self, mut m: Masks, last: usize) {
+        let kept = u64.MAX >> (63 - last % 64) as u32
+        for k in last / 64..BLOCKS {
+            let kept = if k == last / 64 { kept } else { 0 }
+            keep_bits(mut m.control, k, kept)
+            keep_bits(mut m.open, k, kept)
+            keep_bits(mut m.close, k, kept)
+            keep_bits(mut m.comma, k, kept)
+            keep_bits(mut m.colon, k, kept)
+            keep_bits(mut m.digit, k, kept)
+            keep_bits(mut m.inside, k, kept)
+            keep_bits(mut m.begun, k, kept)
+            keep_bits(mut m.plain, k, kept)
+            keep_bits(mut m.expected, k, kept)
+            keep_bits(mut m.objects, k, kept)
+        }
+        self.blocks = last / 64 + 1
+        self.ended = true
+        self.inside = 0
+        self.expected = 0
     }
 
     fn no_comma(self, m: Masks, from: usize) -> bool {
@@ -658,14 +690,21 @@ impl Index {
                 number & ~(digit | dot)
         }
         let lead = minus & starts
-        let sign = (minus | plus) & ~lead
         let after_lead = lead << 1 | pending & 1
         let after_dot = dot << 1 | pending >> 1 & 1
-        let after_power = power << 1 | pending >> 2 & 1
-        let after_sign = sign << 1 | pending >> 3 & 1
         let zeros = after_lead & zero
         let after_zero = zeros << 1 | pending >> 6 & 1
         let (fraction, longer) = (after_dot | pending >> 4 & 1).overflowing_add(digit)
+        if power | plus | minus ^ lead | pending & 44 == 0 {
+            self.pending = lead >> 63 | dot >> 63 << 1 | (longer as u64) << 4 | zeros >> 63 << 6
+            return (after_lead | after_dot) & ~digit |
+                after_zero & digit |
+                dot & (fraction & ~digit | ~before) |
+                number & ~(digit | dot | minus)
+        }
+        let sign = (minus | plus) & ~lead
+        let after_power = power << 1 | pending >> 2 & 1
+        let after_sign = sign << 1 | pending >> 3 & 1
         let (powers, further) =
             (after_power & digit | after_sign | pending >> 5 & 1).overflowing_add(digit)
         self.pending = lead >> 63 |
@@ -721,6 +760,103 @@ impl Index {
         if self.floor > level || self.entered <= level { return 0 }
         self.fallen.get((self.entered - level - 1) % DEEPEST) as usize
     }
+}
+
+pub struct Nesting {
+    pub depth: usize = 0
+    pub inside: u64 = 0
+    pub escape: u64 = 0
+}
+
+impl Nesting {
+    pub fn pass(mut self, b: [u8], from: usize) -> (usize, bool)
+        requires from <= b.len
+        ensures from <= result.0 && result.0 <= b.len
+    {
+        let (mark, slash): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b'"'), Simd.splat(b'\\'))
+        let (open, close): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b'\{'), Simd.splat(b'\}'))
+        let small: Simd<u8, 32> = Simd.splat(32)
+        var at = from
+        while b.len - at >= 64 {
+            let (v, w) = pair<32>(b[at..])
+            var quotes = both(v.lanes_eq(mark), w.lanes_eq(mark))
+            let slashes = both(v.lanes_eq(slash), w.lanes_eq(slash))
+            if slashes | self.escape != 0 { quotes &= ~escaped(slashes, mut self.escape) }
+            var text = quotes ^ quotes << 1
+            text ^= text << 2
+            text ^= text << 4
+            text ^= text << 8
+            text ^= text << 16
+            text ^= text << 32
+            text ^= self.inside
+            let (x, y) = (v | small, w | small)
+            let opened = both(x.lanes_eq(open), y.lanes_eq(open)) & ~text
+            let closed = both(x.lanes_eq(close), y.lanes_eq(close)) & ~text
+            let ends = popcnt(closed) as usize
+            if self.depth <= ends {
+                var rest = opened | closed
+                while rest != 0 {
+                    let bit = rest & 0u64 -% rest
+                    if opened & bit != 0 { self.depth +%= 1 } else { self.depth -|= 1 }
+                    if self.depth == 0 { return (at + ctz(bit) as usize % 64 + 1, true) }
+                    rest ^= bit
+                }
+            } else {
+                self.depth = self.depth - ends +% popcnt(opened) as usize
+            }
+            self.inside = 0u64 -% (text >> 63)
+            at += 64
+        }
+        (at, false)
+    }
+}
+
+@inline
+fn escaped(slashes: u64, mut before: u64) -> u64 {
+    let starts = slashes & ~before
+    let ends = ((starts << 1 | ODD) -% starts) ^ ODD
+    let found = ends ^ (slashes | before)
+    before = (ends & slashes) >> 63
+    found
+}
+
+pub enum Rest {
+    Ends(usize)
+    Goes
+    Odd
+}
+
+pub fn end_of_value(b: [u8], from: usize) -> Rest {
+    var index = Index { next: from, most: 16, one_value: true }
+    index.find_end(b)
+}
+
+pub fn end_of_list(b: [u8], from: usize) -> Rest { end_of_open(b, from, 0) }
+pub fn end_of_object(b: [u8], from: usize) -> Rest { end_of_open(b, from, 1) }
+
+fn end_of_open(b: [u8], from: usize, kind: u16) -> Rest {
+    var index = Index { next: from, most: 16, one_value: true, depth: 1, last_source: 0 }
+    index.stack.set(0, kind << 15)
+    index.find_end(b)
+}
+
+impl Index {
+    fn find_end(mut self, b: [u8]) -> Rest {
+        loop {
+            self.fill(b)
+            if self.done { return if self.wrong { Odd } else { Ends(self.end_of_value) } }
+            if self.ended { return Goes }
+            if self.wrong { return Odd }
+            self.most = min(self.most * 2, BLOCKS)
+        }
+    }
+}
+
+@inline
+fn keep_bits(mut row: Row, k: usize, kept: u64)
+    requires k < BLOCKS
+{
+    row.set(k, row.get(k) & kept)
 }
 
 fn clear(mut m: Masks, k: usize)
@@ -792,4 +928,33 @@ fn eight(b: [u8], at: usize) -> u64 {
     var x = 0u64
     for i in at..b.len { x |= (b[i] as u64) << (8 * (i - at) & 63) as u32 }
     x
+}
+
+test "the end of a value and of what is open" {
+    let inner = "\{\"a\\\"]\": [1, -2.5e3, \"[[\\\\\", true, \{\}], \"b\": null\}"
+    for times in [0, 1, 7, 40, 300] {
+        var text: String = "[0"
+        for _ in 0..times {
+            text.push_str(", ")
+            text.push_str(inner)
+        }
+        text.push(']')
+        let end = text.len
+        text.push_str(", 01 \{\"next\": 1\}]\}")
+        let b = text.bytes()
+        expect end_of_value(b, 0) is Ends(at) && at == end
+        expect end_of_list(b, 2) is Ends(at) && at == end
+        expect end_of_object(b, 2) is Odd
+        expect end_of_value(b[..end - 1], 0) is Goes
+        expect end_of_list(b[..end - 1], 2) is Goes
+    }
+    let object = "\{\"a\": [1, 2], \"b\": 3\}, 7".bytes()
+    expect end_of_object(object, 12) is Ends(at) && at == 21
+    expect end_of_list(object, 12) is Odd
+    for wrong in [
+        "[1 2]", "[01]", "[1,]", "[tru]", "[\{1:2\}]", "[\"\\x\"]", "[1\}", "[\"\t\"]", "[1.]"
+    ] {
+        let text: String = "{wrong}{" ":2000}"
+        expect end_of_value(text.bytes(), 0) is Odd
+    }
 }

@@ -19,9 +19,9 @@ pub const ATTRIBUTES: [str; 15] = [
     "ordered", "align", "lends", "packed", "flags", "symbol"
 ]
 
-pub const STD_ATTRIBUTES: [str; 11] = [
-    "raw", "shared", "intrinsic", "lang", "root", "native", "internal", "sealed", "moves",
-    "never_loses", "empties"
+pub const STD_ATTRIBUTES: [str; 12] = [
+    "newer_cpu", "raw", "shared", "intrinsic", "lang", "root", "native", "internal", "sealed",
+    "moves", "never_loses", "empties"
 ]
 
 pub const TRUSTED_ATTRIBUTES: [str; 3] = ["sealed", "shared", "empties"]
