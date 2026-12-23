@@ -103,7 +103,7 @@ impl<'p> Prover<'p> {
         engine.certify = options.check_proofs;
         engine.thorough = options.optimize;
         let mut ops = Ops::new(sh);
-        ops.ar.made = options.check_proofs.then(Vec::new);
+        ops.ar.made = options.check_proofs.then(FxHashSet::default);
         Prover { ops, engine }
     }
 

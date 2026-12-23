@@ -1,4 +1,4 @@
-use dream_base::{Symbol, newtype_index};
+use dream_base::{FxHashSet, Symbol, newtype_index};
 use dream_thir::IntTy;
 use std::hash::Hasher;
 
@@ -124,7 +124,7 @@ pub struct Node {
     len: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Made {
     Of(Op, K, u64, Vec<T>),
     Lin(Lin),
@@ -139,7 +139,7 @@ pub enum Made {
     Instance(T, Vec<T>),
 }
 
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Hash)]
 pub struct Lin {
     pub k: i128,
     pub v: Vec<(T, i128)>,
@@ -219,7 +219,7 @@ pub struct Arena {
     pub kinds: Vec<Kind>,
     shapes: Vec<Vec<Vec<K>>>,
     scratch: Vec<T>,
-    pub made: Option<Vec<(Made, T)>>,
+    pub made: Option<FxHashSet<(Made, T)>>,
 }
 
 impl Default for Arena {
@@ -292,7 +292,7 @@ impl Arena {
         self.hints.clear();
         self.kinds.truncate(18);
         self.shapes.clear();
-        self.made.iter_mut().for_each(Vec::clear);
+        self.made.iter_mut().for_each(FxHashSet::clear);
         self.syms = 0;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 || self.table.len() > 1 << 16 {
@@ -457,7 +457,7 @@ impl Arena {
     #[cold]
     fn note(&mut self, how: Made, r: T) {
         if let Some(m) = &mut self.made {
-            m.push((how, r));
+            m.insert((how, r));
         }
     }
     fn is_loose(&self, op: Op, k: K, args: &[T], lo: i128, hi: i128) -> bool {

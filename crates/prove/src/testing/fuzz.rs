@@ -4,7 +4,7 @@ use crate::quick::Quick;
 use crate::smt::rules::Rule;
 use crate::smt::{Limits, Solver, Verdict, check::check, sat::Origin};
 use crate::term::{Arena, K, Op, T};
-use dream_base::{FxHashMap, sym};
+use dream_base::{FxHashMap, FxHashSet, sym};
 use dream_thir::IntTy;
 
 pub struct Rand(pub u64);
@@ -468,7 +468,7 @@ fn the_quick_tier_agrees_with_brute_force() {
 
 fn judged_round(seed: u64) -> (Option<String>, Tally) {
     let mut g = Gen::new(seed);
-    g.ar.made = Some(vec![]);
+    g.ar.made = Some(FxHashSet::default());
     g.shifts = true;
     let n = 2 + g.r.below(5);
     let facts: Vec<T> = (0..n).map(|_| g.formula(3)).collect();
