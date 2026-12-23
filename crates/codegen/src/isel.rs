@@ -1200,7 +1200,7 @@ where
             i.op = M::Op::TAIL_CALL_IND;
             let r = match s {
                 Src::R(r) => r,
-                Src::M(am) if M::JUMPS_THROUGH_MEMORY && self.out.chained() && size == 0 && !matches!(am.sym, MSym::Slot | MSym::Out) => {
+                Src::M(am) if M::JUMPS_THROUGH_MEMORY && self.out.chained() && f.slots.is_empty() && size == 0 && !matches!(am.sym, MSym::Slot | MSym::Out) => {
                     let am = self.from_an_argument(am, args);
                     return self.push_mem(i, &[], &uses, am);
                 }

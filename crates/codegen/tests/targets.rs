@@ -589,3 +589,16 @@ b0:
         }
     }
 }
+
+#[test]
+fn a_function_reads_where_it_jumps_to_before_it_gives_its_frame_back() {
+    let program = |slots: &str, tables: &str| {
+        format!("sig 0 (ptr, i64) chain -> i64\nfunc @main(v0: ptr, v1: i64) chain -> i64 {{\n{slots}b0:\n{tables}  v5 = iconst.i64 1\n  v6 = cmp.sgt v1, v5\n  v7 = select v6, v3, v4\n  v8 = load.ptr v7 + 0 align 8\n  tailcall v8:sig0(v0, v1)\n}}\n")
+    };
+    let own = program("  slot s0 512 align 8\n  slot s1 512 align 8\n", "  v3 = slotaddr s0+0\n  v4 = slotaddr s1+0\n  v9 = load.ptr v0 + 0 align 8\n  store v9, v3 + 0 align 8\n  store v9, v4 + 0 align 8\n");
+    let given = program("", "  v3 = load.ptr v0 + 0 align 8\n  v4 = load.ptr v0 + 8 align 8\n");
+    for (what, text, through_memory) in [("own", own, false), ("given", given, true)] {
+        let Some(code) = listing(what, "x86-64-v3", &text) else { return };
+        assert_eq!(code.lines().any(|l| l.contains("jmp") && l.contains("PTR")), through_memory, "{code}");
+    }
+}
