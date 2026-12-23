@@ -537,6 +537,20 @@ fn numbers_of_64_bits_in_a_nest_become_floats_in_one_instruction_where_the_proce
 }
 
 #[test]
+fn rows_of_three_are_taken_apart_where_one_instruction_does_it() {
+    let m = parse::parse_module(include_str!("loops/turned.ir")).unwrap();
+    for cpu in ["apple-m1", "armv8-a"] {
+        let mut f = m.bodies[m.find("turned").unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+        f.compact();
+        let count = |what: fn(&dream_ir::Inst) -> bool| f.insts.iter().filter(|i| what(&i.op)).count();
+        let loads = count(|i| matches!(i, dream_ir::Inst::Load(t, ..) if t.is_vector()));
+        let stores = count(|i| matches!(i, dream_ir::Inst::Store(_, _, _, m) if m.align_log2 == 2)) - 3;
+        assert!(loads > 0 && loads == stores, "{loads} loads and {stores} stores for {cpu}:\n{}", print::function(Some(&m), "turned", &f));
+    }
+}
+
+#[test]
 fn a_small_dividend_needs_one_product_and_a_mask_stays_a_mask() {
     use dream_ir::{BinOp, CastOp, Inst};
     let m = parse::parse_module(include_str!("loops/thirds.ir")).unwrap();
