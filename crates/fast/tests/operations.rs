@@ -1244,3 +1244,64 @@ b0:
         }
     }
 }
+
+#[test]
+fn rows_of_three_are_joined() {
+    for ty in [Type::I8, Type::I16, Type::I32, Type::F32, Type::I64].map(|s| s.vec(16 / s.bytes())) {
+        patterns("joined thirds", 120, Type::I8.vec(32), 8, &|b, _, r| {
+            let mem = b.param(0);
+            let lanes = ty.lanes() as usize;
+            let group = [1, 2, 4, 8].into_iter().take_while(|g| *g < lanes).nth(r.below(3)).unwrap_or(1);
+            for k in 0..1 + r.below(2) as i32 {
+                let at = k * 48 + r.below(3) as i32 * 8;
+                let mut from: Vec<Value> = (0..3).map(|_| b.ins(Inst::Load(ty, mem, r.below(100) as i32, Mem::align(1)))).collect();
+                if r.chance(30) {
+                    let mixed = b.f.consts.push((0..lanes).map(|_| r.below(2 * lanes) as u8).collect::<Vec<u8>>().into());
+                    from[1] = b.ins(Inst::Shuffle(from[0], from[2], mixed));
+                }
+                if r.chance(10) {
+                    from[2] = from[r.below(2)];
+                }
+                let wrong = if r.chance(20) { r.below(3 * lanes) } else { usize::MAX };
+                let mut parts: Vec<(i32, Value)> = vec![];
+                for part in 0..3 {
+                    let place = |j: usize| {
+                        let e = part * lanes + j;
+                        let (which, lane) = (e / group % 3, e / group / 3 * group + e % group);
+                        (which, if e == wrong { (lane + 1) % lanes } else { lane })
+                    };
+                    let first = (0..lanes).map(|j| if place(j).0 < 2 { (place(j).0 * lanes + place(j).1) as u8 } else { r.below(2 * lanes) as u8 }).collect::<Vec<u8>>();
+                    let last = (0..lanes).map(|j| if place(j).0 < 2 { j as u8 } else { (lanes + place(j).1) as u8 }).collect::<Vec<u8>>();
+                    let (first, last) = (b.f.consts.push(first.into()), b.f.consts.push(last.into()));
+                    let two = b.ins(Inst::Shuffle(from[0], from[1], first));
+                    let mut all = b.ins(Inst::Shuffle(two, from[2], last));
+                    if r.chance(30) {
+                        all = b.cast(CastOp::Bitcast, Type::I64.vec(2), all);
+                    }
+                    if r.chance(5) {
+                        b.ins(Inst::Store(all, mem, r.below(100) as i32, Mem::align(1)));
+                    }
+                    parts.push((at + 16 * part as i32 + if r.chance(3) { 4 } else { 0 }, all));
+                }
+                if r.chance(50) {
+                    parts.swap(0, r.below(3));
+                }
+                for (at, v) in parts {
+                    b.ins(Inst::Store(v, mem, at, Mem::align(1)));
+                    if r.chance(8) {
+                        let v = b.ins(Inst::Load(Type::I64, mem, r.below(100) as i32, Mem::align(1)));
+                        b.ins(Inst::Store(v, mem, r.below(100) as i32, Mem::align(1)));
+                    }
+                }
+            }
+            let mut sum = b.i64(0);
+            for k in 0..14 {
+                let v = b.ins(Inst::Load(Type::I64, mem, 8 * k, Mem::align(1)));
+                let m = b.i64(k as i64 * 2 + 3);
+                let v = b.bin(BinOp::Mul, v, m);
+                sum = b.bin(BinOp::Add, sum, v);
+            }
+            sum
+        });
+    }
+}

@@ -264,13 +264,18 @@ impl Plan {
     pub fn converts_directly(&self) -> bool {
         self.converts
     }
-    pub fn woven(&self, group: u32, factor: u32) -> bool {
+    fn members_used(&self, group: u32) -> u32 {
         let member = |m: &MemOp| match m.shape {
             Shape::Strided { group: g, member, .. } if g == group && m.store.is_none() => Some(member),
             _ => None,
         };
-        let used: FxHashSet<u32> = self.mem.values().filter_map(member).collect();
-        group != u32::MAX && self.weaves(factor) && (factor % 2 == 1 || used.len() as u32 * 2 > factor)
+        self.mem.values().filter_map(member).collect::<FxHashSet<u32>>().len() as u32
+    }
+    pub fn whole_group(&self, group: u32, factor: u32) -> bool {
+        group != u32::MAX && self.members_used(group) == factor
+    }
+    pub fn woven(&self, group: u32, factor: u32) -> bool {
+        group != u32::MAX && self.weaves(factor) && (factor % 2 == 1 || self.members_used(group) * 2 > factor)
     }
     pub fn reads_whole_records(&self, factor: u32, group: u32, size: u32, vf: u32) -> bool {
         self.grouped && self.narrows(factor, size, vf) && self.ends_sharp.get(&group).is_none_or(|n| *n == 0)

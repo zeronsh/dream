@@ -1531,6 +1531,9 @@ impl Isel<'_, A64> {
         self.load_as(form, d, am, MInst::READS);
     }
     fn store(&mut self, v: Value, p: Value, off: i32, m: dream_ir::Mem) {
+        if self.stored_in_thirds(v, p, m) {
+            return;
+        }
         let ty = self.ty(v);
         if let Some(lanes) = self.lanes_from_memory(v) {
             let size = ty.scalar_bytes();

@@ -248,7 +248,11 @@ impl Emit<A64> for Emitter<'_> {
             Op::CopyLines => self.copy_lines(),
             Op::LoadThirds => {
                 let (first, at) = (self.r(0), self.r(3));
-                self.asm.ld3(Arr::new(i.imm as u32, true), first, at);
+                self.asm.multi(LD3, Arr::new(i.imm as u32, true), first, at, None);
+            }
+            Op::StoreThirds => {
+                let (first, at) = (self.r(0), self.r(3));
+                self.asm.multi(ST3, Arr::new(i.imm as u32, true), first, at, None);
             }
             Op::SwitchStack => self.switch_stack(i.sub == 1),
             Op::Ret => {

@@ -256,6 +256,29 @@ fn rows_of_three_are_loaded_apart() {
 }
 
 #[test]
+fn rows_of_three_are_stored_together() {
+    let words = "v1 = load.i32x4 v0 + 96; v2 = load.i32x4 v0 + 116; v3 = load.i32x4 v0 + 136; ";
+    let moves = "v4 = shuffle v1, v2, x00040001; v5 = shuffle v4, v3, x00010403; v6 = shuffle v1, v2, x05000206; v7 = shuffle v6, v3, x00050203; v8 = shuffle v1, v2, x00030700; v9 = shuffle v8, v3, x06010207; ";
+    let stores = ["store v5, v0 + 48", "store v7, v0 + 64", "store v9, v0 + 80"];
+    for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+        let all = order.map(|k: usize| stores[k]).join("; ");
+        assert_eq!(body("apple-m1", "v0: ptr", &format!("{words}{moves}{all}")), ["add", "st3"], "{all}");
+    }
+    let whole = stores.join("; ");
+    let kept = [
+        format!("{words}{moves}{}", whole.replace("+ 80", "+ 84")),
+        format!("{words}{moves}{}; v10 = load.i32x4 v0 + 60; {}; store v10, v0 + 0", stores[0], stores[1..].join("; ")),
+        format!("{words}{moves}{whole}; store v7, v0 + 0"),
+        format!("{words}{}{whole}", moves.replace("x00050203", "x00050302")),
+    ];
+    for text in kept {
+        assert!(!body("apple-m1", "v0: ptr", &text).contains(&"st3".to_string()), "{text}");
+    }
+    let bytes = "v1 = load.i8x16 v0 + 96; v2 = load.i8x16 v0 + 112; v3 = load.i8x16 v0 + 128; v4 = shuffle v1, v2, x00100001110002120003130004140005; v5 = shuffle v4, v3, x000110030411060712090a130c0d140f; v6 = shuffle v1, v2, x15000616000717000818000919000a1a; v7 = shuffle v6, v3, x00150203160506170809180b0c190e0f; v8 = shuffle v1, v2, x000b1b000c1c000d1d000e1e000f1f00; v9 = shuffle v8, v3, x1a01021b04051c07081d0a0b1e0d0e1f; ";
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{bytes}store v5, v0 + 0; store v7, v0 + 16; store v9, v0 + 32")), ["st3"]);
+}
+
+#[test]
 fn a_place_beside_an_index_is_one_access() {
     let turn = |first: &str, second: &str| {
         let text = format!(

@@ -9,7 +9,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
     Some(match i.op {
         Op::Copy => Kind::Move,
         Op::Plain | Op::Carry => Kind::ALL[i.sub as usize],
-        Op::LoadThirds => Kind::VShufB,
+        Op::LoadThirds | Op::StoreThirds => Kind::VShufB,
         Op::Jcc | Op::TrapIf => Kind::Jcc,
         Op::Jmp => Kind::Jmp,
         _ => return None,
@@ -26,7 +26,7 @@ pub fn load(i: &MInst, cpu: &Cpu) -> Option<(Cost, u32)> {
     (matches!(i.op, Op::Load | Op::LoadThirds) && i.ndefs > 0).then(|| cpu.load(is_vector.then_some(Width::B16)))
 }
 pub fn store(i: &MInst, cpu: &Cpu) -> Option<Cost> {
-    (i.op == Op::Store).then(|| cpu.cost(if is_vector_access(i) { Kind::VStore } else { Kind::Store }, Width::B16))
+    matches!(i.op, Op::Store | Op::StoreThirds).then(|| cpu.cost(if is_vector_access(i) || i.op == Op::StoreThirds { Kind::VStore } else { Kind::Store }, Width::B16))
 }
 pub fn latency(i: &MInst, cpu: &Cpu) -> u32 {
     let serial = matches!(i.op, Op::Syscall | Op::Privileged | Op::Call | Op::CallInd | Op::SwitchStack);

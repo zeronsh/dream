@@ -1,5 +1,5 @@
 use super::address::{NO_INDEX, load_form};
-use super::bytes::third;
+use super::bytes::{joined_thirds, third};
 use super::compare::is_signed;
 use super::masks::leaves;
 use super::{*, MInst};
@@ -11,6 +11,12 @@ use dream_cpu::Feature;
 use dream_ir::*;
 
 const ALL: Arr = Arr::B16;
+
+fn third_register(off: i32, k: usize) -> R {
+    const FIRST: u8 = 16;
+    const TURNS: i32 = 4;
+    R::v(FIRST + 3 * off.div_euclid(3 * abi::PART as i32).rem_euclid(TURNS) as u8 + k as u8)
+}
 
 pub fn lane_log2(ty: Type) -> u32 {
     ty.scalar_bytes().ilog2()
@@ -487,8 +493,6 @@ impl Isel<'_, A64> {
     }
     fn every_third(&mut self, r: Value) -> bool {
         const GROUP: usize = 7;
-        const FIRST: u8 = 16;
-        const TURNS: i32 = 4;
         let f = self.f;
         let Some(t) = third(f, r) else { return false };
         if t.loads.iter().any(|l| self.needed(l.1) || self.readable(l.0).is_none()) {
@@ -517,19 +521,60 @@ impl Isel<'_, A64> {
             return false;
         }
         let (p, off) = t.place;
-        let turn = off.div_euclid(3 * abi::PART as i32).rem_euclid(TURNS) as u8;
         let mut defs = [Opnd::reg(VReg::NONE); 3];
         for (k, (i, v)) in [x, y, z].into_iter().enumerate() {
-            defs[k] = Opnd::fixed(self.reg(v), R::v(FIRST + 3 * turn + k as u8));
+            defs[k] = Opnd::fixed(self.reg(v), third_register(off, k));
             self.mark_done(i);
         }
+        let at = self.start_of_thirds(p, off);
+        self.push(MInst { imm: t.log2 as i32, flags: MInst::READS, ..MInst::new(Op::LoadThirds, 16) }, &defs, &[Opnd::reg(at)]);
+        true
+    }
+    fn start_of_thirds(&mut self, p: Value, off: i32) -> VReg {
         let am = self.amode(p, off, NO_INDEX);
         let (b, below) = self.base_and_offset(am);
-        let at = if below == 0 { b } else { self.gpr() };
-        if below != 0 {
-            self.add_imm(8, at, b, below);
+        if below == 0 {
+            return b;
         }
-        self.push(MInst { imm: t.log2 as i32, flags: MInst::READS, ..MInst::new(Op::LoadThirds, 16) }, &defs, &[Opnd::reg(at)]);
+        let at = self.gpr();
+        self.add_imm(8, at, b, below);
+        at
+    }
+    pub fn stored_in_thirds(&mut self, v: Value, p: Value, m: dream_ir::Mem) -> bool {
+        const GROUP: usize = 12;
+        const PART: i32 = abi::PART as i32;
+        let f = self.f;
+        let is_plain = |v: Value, m: dream_ir::Mem| f.ty(v).is_vector() && f.ty(v).bytes() == abi::PART && !m.has(dream_ir::Mem::VOLATILE | dream_ir::Mem::NONTEMPORAL);
+        if !is_plain(v, m) || !matches!(self.takes(v), Some(Inst::Shuffle(..) | Inst::Cast(CastOp::Bitcast, ..))) {
+            return false;
+        }
+        let end = self.root_pos as usize;
+        let mut all: Vec<(i32, InstId, Value)> = vec![];
+        for &i in f.blocks[self.cur].insts[end.saturating_sub(GROUP)..end].iter().rev() {
+            match f.insts[i].op {
+                Inst::Store(v, q, off, m) if q == p && is_plain(v, m) => all.push((off, i, v)),
+                op if op.has_effect() || op.reads_mem() => break,
+                _ => {}
+            }
+            if all.len() == 3 {
+                break;
+            }
+        }
+        all.sort_unstable_by_key(|s| s.0);
+        let [a, b, c] = all[..] else { return false };
+        if a.0.checked_add(PART) != Some(b.0) || b.0.checked_add(PART) != Some(c.0) {
+            return false;
+        }
+        let Some((parts, log2)) = joined_thirds(f, [a.2, b.2, c.2], |v| self.takes(v).is_some()) else { return false };
+        let mut uses = [Opnd::reg(VReg::NONE); 4];
+        for (k, v) in parts.into_iter().enumerate() {
+            uses[k] = Opnd::fixed(self.reg(v), third_register(a.0, k));
+        }
+        uses[3] = Opnd::reg(self.start_of_thirds(p, a.0));
+        for s in [a, b, c] {
+            self.mark_done(s.1);
+        }
+        self.push(MInst { imm: log2 as i32, flags: MInst::WRITES | MInst::EFFECT, ..MInst::new(Op::StoreThirds, 16) }, &[], &uses);
         true
     }
     fn moved_bytes(&self, ty: Type, a: Value, b: Value, mask: ConstId) -> Vec<(u32, u32)> {
