@@ -42,6 +42,10 @@ pub fn parse_whole(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     parse_with(id, file, false)
 }
 
+pub fn parse_again(file: FileId, text: &'static str, base: u32) -> Ast {
+    parse_tokens(file, lexer::lex(text, base), Manner::Whole, (text, base)).0
+}
+
 pub fn parse_lazily(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     parse_with(id, file, true)
 }

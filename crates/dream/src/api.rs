@@ -82,7 +82,7 @@ impl<'a> Api<'a> {
     fn new(ix: Index<'a>) -> Api<'a> {
         let (mut in_scope, mut lent_by) = (FxHashSet::default(), FxHashMap::default());
         for ast in ix.asts {
-            let module = &ix.sources.file(ast.file.0).module;
+            let module = &ix.sources.file(ast.file()).module;
             let is_prelude = module == "std.prelude";
             if !is_prelude && (!module.starts_with("std.") || WITHIN_THE_COMPILER.contains(&module.as_str())) {
                 continue;

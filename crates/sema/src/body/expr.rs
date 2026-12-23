@@ -1278,9 +1278,9 @@ impl<'a> Fcx<'a> {
         let Some(super::path::Value::Fn(d)) = self.function_value(e) else { return None };
         let sig = &self.cx.p.fns[&d];
         let name = self.cx.name(d);
-        let by_address = match (&sig.c, sig.place) {
+        let by_address = match (&sig.c, sig.place.as_deref()) {
             (Some(CFn::Called { by_address, .. }), _) => *by_address as u64,
-            (Some(CFn::Imported), Some((_, by_address))) => by_address,
+            (Some(CFn::Imported), Some((_, by_address))) => *by_address,
             (c, _) => {
                 let is_import = *c == Some(CFn::Imported);
                 let what = if is_import { "says more in its declaration than the type of a C function can" } else { "is a function of Dream, which C cannot call" };

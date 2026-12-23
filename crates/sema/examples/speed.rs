@@ -1,4 +1,4 @@
-use dream_ast::Ast;
+use dream_ast::Sheet;
 use dream_base::SourceMap;
 use std::time::Instant;
 
@@ -11,12 +11,12 @@ fn main() {
         dream_base::par::set_threads(n.parse().unwrap());
     }
     let mut sm = SourceMap::default();
-    let mut asts: Vec<Ast> = vec![];
+    let mut asts: Vec<Sheet> = vec![];
     let mut add = |name: String, text: String| {
         let id = sm.add(format!("{name}.dream"), name, text);
         let (ast, diags) = dream_parse::parse_file(id, sm.file(id));
         assert!(diags.is_empty(), "{}", diags[0].render(&sm, false));
-        asts.push(ast);
+        asts.push(ast.into());
     };
     add("main".into(), "fn main() {}\n".into());
     for i in 0..modules {

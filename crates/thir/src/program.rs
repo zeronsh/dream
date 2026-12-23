@@ -61,9 +61,9 @@ impl<T> DefMap<T> {
     pub fn get_mut(&mut self, d: &DefId) -> Option<&mut T> {
         self.slot(*d).map(|s| &mut self.entries[s].1)
     }
-    pub fn reserve(&mut self, ids: usize) {
+    pub fn reserve(&mut self, ids: usize, entries: usize) {
         self.slots.reserve(ids);
-        self.entries.reserve(self.entries.len());
+        self.entries.reserve(entries);
     }
     pub fn contains_key(&self, d: &DefId) -> bool {
         self.slot(*d).is_some()
@@ -134,6 +134,14 @@ pub struct ImplCache {
     shards: [Mutex<FxHashMap<ImplKey, ImplAnswer>>; 16],
     copyable: [Mutex<FxHashMap<Ty, bool>>; 16],
     owned: [Mutex<FxHashMap<Ty, bool>>; 16],
+}
+fn copies<K: Clone, V: Clone>(shards: &[Mutex<FxHashMap<K, V>>; 16]) -> [Mutex<FxHashMap<K, V>>; 16] {
+    shards.each_ref().map(|s| Mutex::new(s.lock().unwrap().clone()))
+}
+impl Clone for ImplCache {
+    fn clone(&self) -> ImplCache {
+        ImplCache { shards: copies(&self.shards), copyable: copies(&self.copyable), owned: copies(&self.owned) }
+    }
 }
 impl ImplCache {
     fn shard(&self, k: &ImplKey) -> &Mutex<FxHashMap<ImplKey, ImplAnswer>> {
@@ -277,13 +285,13 @@ pub enum Callbacks {
 pub struct FnSig {
     pub generics: Generics,
     pub flavor: FnFlavor,
-    pub params: Vec<Param>,
+    pub params: Box<[Param]>,
     pub has_self: bool,
     pub ret: Ty,
     pub generator: Option<Ty>,
-    pub needs: Vec<Ty>,
-    pub fails: Vec<Ty>,
-    pub from: Vec<Origin>,
+    pub needs: Box<[Ty]>,
+    pub fails: Box<[Ty]>,
+    pub from: Box<[Origin]>,
     pub inline: InlineHint,
     pub cold: bool,
     pub folded: bool,
@@ -298,7 +306,7 @@ pub struct FnSig {
     pub has_contracts: bool,
     pub checked: bool,
     pub c: Option<CFn>,
-    pub place: Option<(Symbol, u64)>,
+    pub place: Option<Box<(Symbol, u64)>>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Moment {
@@ -393,7 +401,16 @@ impl Lang {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
+pub struct Library {
+    pub defs: usize,
+    pub adts: usize,
+    pub fns: usize,
+    pub impls: usize,
+    of_c: Vec<DefId>,
+}
+
+#[derive(Clone, Default)]
 pub struct Program {
     pub defs: IndexVec<DefId, Def>,
     pub adts: DefMap<Adt>,
@@ -410,6 +427,8 @@ pub struct Program {
     pub lengths: Vec<(DefId, i128)>,
     pub laws: DefMap<Law>,
     pub bodies: IndexVec<DefId, Option<Box<Body>>>,
+    pub packed: crate::compact::Bodies,
+    pub library: Library,
     pub opaque: DefMap<OpaqueIter>,
     pub tests: Vec<DefId>,
     pub main: Option<DefId>,
@@ -462,6 +481,9 @@ pub trait Bodies: Sync {
     fn contract(&self, d: DefId) -> Option<&Body> {
         self.body(d)
     }
+    fn is_there(&self, d: DefId) -> bool {
+        self.contract(d).is_some()
+    }
     fn hidden(&self, d: DefId) -> Option<Ty>;
 }
 impl Bodies for Program {
@@ -470,6 +492,9 @@ impl Bodies for Program {
     }
     fn contract(&self, d: DefId) -> Option<&Body> {
         Program::contract(self, d)
+    }
+    fn is_there(&self, d: DefId) -> bool {
+        matches!(self.bodies.get(d), Some(Some(_))) || self.packed.has(d)
     }
     fn hidden(&self, d: DefId) -> Option<Ty> {
         self.opaque.get(&d).and_then(|o| o.hidden)
@@ -497,17 +522,17 @@ impl Program {
     pub fn reserve(&mut self, defs: usize) {
         self.defs.raw.reserve(defs);
         self.bodies.raw.reserve(defs);
-        self.adts.reserve(defs);
-        self.fns.reserve(defs);
-        self.traits.reserve(defs);
-        self.services.reserve(defs);
-        self.impls.reserve(defs);
-        self.impls_of_trait.reserve(defs);
-        self.impls_of_service.reserve(defs);
-        self.consts.reserve(defs);
-        self.laws.reserve(defs);
-        self.opaque.reserve(defs);
-        self.impl_index.reserve(self.impl_index.len());
+        self.adts.reserve(defs, self.adts.len());
+        self.fns.reserve(defs, self.fns.len());
+        self.traits.reserve(defs, self.traits.len());
+        self.services.reserve(defs, self.services.len());
+        self.impls.reserve(defs, self.impls.len());
+        self.impls_of_trait.reserve(defs, self.impls_of_trait.len());
+        self.impls_of_service.reserve(defs, self.impls_of_service.len());
+        self.consts.reserve(defs, self.consts.len());
+        self.laws.reserve(defs, self.laws.len());
+        self.opaque.reserve(defs, self.opaque.len());
+        self.impl_index.reserve(self.impl_index.len() / 8);
     }
     pub fn path(&self, d: DefId) -> String {
         let mut parts = vec![];
@@ -659,7 +684,30 @@ impl Program {
     }
     #[inline]
     pub fn contract(&self, d: DefId) -> Option<&Body> {
-        self.bodies.get(d).and_then(|b| b.as_deref())
+        match self.bodies.get(d) {
+            Some(Some(b)) => Some(b),
+            _ => self.packed.get(d),
+        }
+    }
+    pub fn has_body(&self, d: DefId) -> bool {
+        self.changeable.note(d);
+        self.is_there(d)
+    }
+    pub fn with_bodies(&self) -> impl Iterator<Item = DefId> {
+        let own = |d: &DefId| self.bodies[*d].is_some();
+        self.bodies.ids().filter(move |d| own(d) || self.packed.has(*d))
+    }
+    pub fn pack_bodies(&mut self) {
+        self.packed = crate::compact::Bodies::pack(&self.bodies.raw);
+        self.bodies.raw.fill_with(|| None);
+    }
+    pub fn note_library(&mut self) {
+        self.library = Library { defs: self.defs.len(), adts: self.adts.len(), fns: self.fns.len(), impls: self.impls.len(), of_c: self.of_c().map(|f| f.0).collect() };
+    }
+    pub fn of_c(&self) -> impl Iterator<Item = (DefId, &FnSig)> {
+        let mut new: Vec<DefId> = self.fns.iter_from(self.library.fns).filter(|(_, s)| s.c.is_some()).map(|(d, _)| *d).collect();
+        new.sort_unstable();
+        self.library.of_c.clone().into_iter().chain(new).map(|d| (d, &self.fns[&d]))
     }
 }
 

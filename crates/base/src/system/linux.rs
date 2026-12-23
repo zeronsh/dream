@@ -15,6 +15,7 @@ pub(crate) const POPULATE: i32 = 0x8000;
 pub(crate) const FIXED_IF_FREE: i32 = 0x10_0000;
 pub(crate) const WITHOUT_LINKS_OR_WAITING: i32 = if cfg!(target_arch = "aarch64") { 0o104000 } else { 0o404000 };
 const HUGE_PAGES: i32 = 14;
+const FILL: i32 = 23;
 const PAGE_SIZE: i32 = 30;
 const M_TRIM_THRESHOLD: i32 = -1;
 const M_TOP_PAD: i32 = -2;
@@ -38,6 +39,11 @@ unsafe extern "C" {
 
 pub(crate) fn prefer_huge_pages(at: usize, len: usize) {
     unsafe { madvise(at as *mut u8, len, HUGE_PAGES) };
+}
+
+pub(crate) fn fill(at: usize, len: usize) {
+    let first = at.next_multiple_of(PAGE);
+    unsafe { madvise(first as *mut u8, (at + len).saturating_sub(first), FILL) };
 }
 
 pub fn share_one_heap() {

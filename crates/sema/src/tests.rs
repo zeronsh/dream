@@ -1,6 +1,6 @@
 use crate::verify::verify;
 use crate::{Options, check, print};
-use dream_ast::Ast;
+use dream_ast::Sheet;
 use dream_base::{Diag, SourceMap};
 use dream_thir::Program;
 use std::sync::LazyLock;
@@ -25,12 +25,12 @@ fn programs(dir: &str) -> Vec<(String, String)> {
 
 fn run(modules: &[(&str, &str)], options: Options) -> Checked {
     let mut sm = SourceMap::default();
-    let mut asts: Vec<Ast> = vec![];
+    let mut asts: Vec<Sheet> = vec![];
     let mut diags = vec![];
     for (name, text) in modules.iter().copied().chain(STD.iter().map(|(n, t)| (&n[..], &t[..]))) {
         let id = sm.add(format!("{name}.dream"), name, text);
         let (ast, d) = dream_parse::parse_file(id, sm.file(id));
-        asts.push(ast);
+        asts.push(ast.into());
         diags.extend(d);
     }
     diags.extend(dream_expand::expand(&mut asts, &mut sm));

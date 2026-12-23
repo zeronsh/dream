@@ -5,8 +5,8 @@ use std::fmt::Write;
 
 pub fn verify(p: &Program) -> Vec<(Span, String)> {
     let mut out = vec![];
-    for (d, body) in p.bodies.iter_enumerated() {
-        let Some(b) = body else { continue };
+    for d in p.with_bodies() {
+        let Some(b) = p.contract(d) else { continue };
         let empty = Generics::default();
         let mut owner = d;
         let generics = loop {

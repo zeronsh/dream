@@ -1,9 +1,11 @@
-use dream_base::{IndexVec, List, Pool, Span};
-use dream_ir::*;
+use crate::*;
+use dream_base::compact::{Compact, Reader, Writer};
+use dream_base::{IndexVec, Pool, Span};
+use dream_base::{compact_cases, compact_fields, compact_kinds, compact_numbers};
 
 pub fn pack(f: &Function) -> Box<[u8]> {
     let is_numbered = are_numbered(f).is_some();
-    let mut w = Writer { out: Vec::with_capacity(64 + f.insts.len() * 10 + f.values.len()), value: 0, list: 0 };
+    let mut w = Writer { out: Vec::with_capacity(64 + f.insts.len() * 10 + f.values.len()), ..Writer::default() };
     f.sig.put(&mut w);
     f.attrs.put(&mut w);
     is_numbered.put(&mut w);
@@ -50,12 +52,13 @@ pub fn pack(f: &Function) -> Box<[u8]> {
     f.consts.raw.put(&mut w);
     f.slots.raw.put(&mut w);
     f.alias.raw.put(&mut w);
-    debug_assert!(unpack(&w.out) == *f, "a packed function is the same when it is unpacked");
-    Box::from(&w.out[..])
+    let packed = w.done();
+    debug_assert!(unpack(&packed) == *f, "a packed function is the same when it is unpacked");
+    packed.into_boxed_slice()
 }
 
 pub fn unpack(from: &[u8]) -> Function {
-    let r = &mut Reader { from, at: 0, value: 0, list: 0 };
+    let r = &mut Reader::new(from);
     let mut f = Function { sig: Sig::take(r), attrs: FuncAttrs::take(r), ..Function::default() };
     let is_numbered = bool::take(r);
     let mut span = Span::NONE;
@@ -136,89 +139,6 @@ fn are_numbered(f: &Function) -> Option<()> {
     (inst as usize == f.insts.len() && value as usize == f.values.len()).then_some(())
 }
 
-struct Writer {
-    out: Vec<u8>,
-    value: u32,
-    list: u32,
-}
-impl Writer {
-    #[inline]
-    fn small(&mut self, mut n: u32) {
-        while n >= 0x80 {
-            self.out.push(n as u8 | 0x80);
-            n >>= 7;
-        }
-        self.out.push(n as u8);
-    }
-    fn large(&mut self, mut n: u64) {
-        while n >= 0x80 {
-            self.out.push(n as u8 | 0x80);
-            n >>= 7;
-        }
-        self.out.push(n as u8);
-    }
-    fn len(&mut self, n: usize) {
-        self.large(n as u64);
-    }
-    #[inline]
-    fn signed(&mut self, n: i32) {
-        self.small((n << 1 ^ n >> 31) as u32);
-    }
-    fn span(&mut self, last: &mut Span, s: Span) {
-        self.signed(s.lo.wrapping_sub(last.lo) as i32);
-        self.signed(s.hi.wrapping_sub(s.lo) as i32);
-        *last = s;
-    }
-}
-
-struct Reader<'a> {
-    from: &'a [u8],
-    at: usize,
-    value: u32,
-    list: u32,
-}
-impl Reader<'_> {
-    #[inline]
-    fn byte(&mut self) -> u8 {
-        self.at += 1;
-        self.from[self.at - 1]
-    }
-    #[inline]
-    fn small(&mut self) -> u32 {
-        self.large() as u32
-    }
-    #[inline]
-    fn large(&mut self) -> u64 {
-        let (mut n, mut shift) = (0, 0);
-        loop {
-            let b = self.byte();
-            n |= (b as u64 & 0x7f) << shift;
-            if b < 0x80 {
-                return n;
-            }
-            shift += 7;
-        }
-    }
-    fn len(&mut self) -> usize {
-        self.large() as usize
-    }
-    #[inline]
-    fn signed(&mut self) -> i32 {
-        let n = self.small();
-        (n >> 1) as i32 ^ -((n & 1) as i32)
-    }
-    fn span(&mut self, last: &mut Span) -> Span {
-        let lo = last.lo.wrapping_add(self.signed() as u32);
-        *last = Span { lo, hi: lo.wrapping_add(self.signed() as u32) };
-        *last
-    }
-}
-
-trait Packed: Sized {
-    fn put(&self, w: &mut Writer);
-    fn take(r: &mut Reader) -> Self;
-}
-
 trait Ends {
     fn ends(&self, w: &mut Writer, span: &mut Span);
     fn take_ends(&mut self, r: &mut Reader, span: &mut Span);
@@ -236,7 +156,7 @@ impl Ends for BlockData {
     }
 }
 
-impl Packed for Value {
+impl Compact for Value {
     #[inline]
     fn put(&self, w: &mut Writer) {
         w.signed(w.value.wrapping_sub(self.0) as i32);
@@ -246,93 +166,7 @@ impl Packed for Value {
         Value(r.value.wrapping_sub(r.signed() as u32))
     }
 }
-impl<T> Packed for List<T> {
-    fn put(&self, w: &mut Writer) {
-        w.small(self.len);
-        w.signed(self.start.wrapping_sub(w.list) as i32);
-        w.list = self.start.wrapping_add(self.len);
-    }
-    fn take(r: &mut Reader) -> List<T> {
-        let len = r.small();
-        let start = r.list.wrapping_add(r.signed() as u32);
-        r.list = start.wrapping_add(len);
-        List::new(start, len)
-    }
-}
-impl<T: Packed> Packed for Vec<T> {
-    fn put(&self, w: &mut Writer) {
-        w.len(self.len());
-        self.iter().for_each(|x| x.put(w));
-    }
-    fn take(r: &mut Reader) -> Vec<T> {
-        (0..r.len()).map(|_| T::take(r)).collect()
-    }
-}
-impl Packed for Box<[u8]> {
-    fn put(&self, w: &mut Writer) {
-        w.len(self.len());
-        w.out.extend_from_slice(self);
-    }
-    fn take(r: &mut Reader) -> Box<[u8]> {
-        let n = r.len();
-        r.at += n;
-        r.from[r.at - n..r.at].into()
-    }
-}
-impl<T: Packed> Packed for Option<T> {
-    fn put(&self, w: &mut Writer) {
-        self.is_some().put(w);
-        self.iter().for_each(|x| x.put(w));
-    }
-    fn take(r: &mut Reader) -> Option<T> {
-        bool::take(r).then(|| T::take(r))
-    }
-}
-impl<A: Packed, B: Packed> Packed for (A, B) {
-    fn put(&self, w: &mut Writer) {
-        self.0.put(w);
-        self.1.put(w);
-    }
-    fn take(r: &mut Reader) -> (A, B) {
-        (A::take(r), B::take(r))
-    }
-}
-impl Packed for &'static [i64] {
-    fn put(&self, w: &mut Writer) {
-        w.len(self.len());
-        self.iter().for_each(|x| x.put(w));
-    }
-    fn take(r: &mut Reader) -> &'static [i64] {
-        match Vec::take(r) {
-            all if all.is_empty() => &[],
-            all => all.leak(),
-        }
-    }
-}
-
-macro_rules! numbers {
-    ($($t:ty: |$n:ident| $to:expr, |$m:ident| $back:expr;)*) => {
-        $(impl Packed for $t {
-            #[inline]
-            fn put(&self, w: &mut Writer) {
-                let $n = *self;
-                w.large($to);
-            }
-            #[inline]
-            fn take(r: &mut Reader) -> $t {
-                let $m = r.large();
-                $back
-            }
-        })*
-    };
-}
-numbers! {
-    bool: |x| x as u64, |n| n != 0;
-    u8: |x| x as u64, |n| n as u8;
-    u32: |x| x as u64, |n| n as u32;
-    u64: |x| x, |n| n;
-    i32: |x| (x << 1 ^ x >> 31) as u32 as u64, |n| (n as u32 >> 1) as i32 ^ -((n & 1) as i32);
-    i64: |x| (x << 1 ^ x >> 63) as u64, |n| (n >> 1) as i64 ^ -((n & 1) as i64);
+compact_numbers! {
     Type: |x| x.0 as u64, |n| Type(n as u8);
     ConstId: |x| x.0 as u64, |n| ConstId(n as u32);
     GlobalId: |x| x.0 as u64, |n| GlobalId(n as u32);
@@ -344,37 +178,9 @@ numbers! {
     AliasId: |x| x.0.wrapping_add(1) as u64, |n| AliasId((n as u32).wrapping_sub(1));
 }
 
-macro_rules! kinds {
-    ($($t:ident)*) => {
-        $(impl Packed for $t {
-            #[inline]
-            fn put(&self, w: &mut Writer) {
-                w.out.push(*self as u8);
-            }
-            #[inline]
-            fn take(r: &mut Reader) -> $t {
-                $t::ALL[r.byte() as usize]
-            }
-        })*
-    };
-}
-kinds! { Conv BinOp UnOp CastOp Cc Fcc CkOp RedOp DigestOp ShaOp RmwOp Order TrapCode Hint BlockOp PrivilegedOp }
+compact_kinds! { Conv BinOp UnOp CastOp Cc Fcc CkOp RedOp DigestOp ShaOp RmwOp Order TrapCode Hint BlockOp PrivilegedOp }
 
-macro_rules! fields {
-    ($($t:ident { $($f:ident),* })*) => {
-        $(impl Packed for $t {
-            fn put(&self, w: &mut Writer) {
-                let $t { $($f),* } = *self;
-                $($f.put(w);)*
-            }
-            fn take(r: &mut Reader) -> $t {
-                $(let $f = Packed::take(r);)*
-                $t { $($f),* }
-            }
-        })*
-    };
-}
-fields! {
+compact_fields! {
     Mem { align_log2, flags, alias }
     Target { block, args }
     Param { ty, flags, align_log2, deref }
@@ -383,7 +189,7 @@ fields! {
     FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, scalar, export, narrow, grows, block, laws }
     Laws { hold, defined_alike, identity, name, undoes }
 }
-impl Packed for Sig {
+impl Compact for Sig {
     fn put(&self, w: &mut Writer) {
         let Sig { params, rets, errs, conv } = self;
         params.put(w);
@@ -392,36 +198,11 @@ impl Packed for Sig {
         conv.put(w);
     }
     fn take(r: &mut Reader) -> Sig {
-        Sig { params: Packed::take(r), rets: Packed::take(r), errs: Packed::take(r), conv: Packed::take(r) }
+        Sig { params: Compact::take(r), rets: Compact::take(r), errs: Compact::take(r), conv: Compact::take(r) }
     }
 }
 
-macro_rules! cases {
-    ($($t:ident { $($n:literal $v:ident $(($($a:ident)*))? $({$($f:ident)*})?)* })*) => {
-        $(impl Packed for $t {
-            fn put(&self, w: &mut Writer) {
-                match *self {
-                    $($t::$v $(($($a),*))? $({$($f),*})? => {
-                        w.out.push($n);
-                        $($($a.put(w);)*)?
-                        $($($f.put(w);)*)?
-                    })*
-                }
-            }
-            fn take(r: &mut Reader) -> $t {
-                match r.byte() {
-                    $($n => {
-                        $($(let $a = Packed::take(r);)*)?
-                        $($(let $f = Packed::take(r);)*)?
-                        $t::$v $(($($a),*))? $({$($f),*})?
-                    })*
-                    n => unreachable!("{} is no {}", n, stringify!($t)),
-                }
-            }
-        })*
-    };
-}
-cases! {
+compact_cases! {
     Inline { 0 Auto 1 Always 2 Never }
     Def { 0 Inst(i k) 1 Param(b k) }
     Callee { 0 Func(f) 1 Indirect(v s) }

@@ -16,7 +16,7 @@ mod world;
 
 pub use apply::called;
 use apply::{Batch, FileState, Outcome};
-use dream_ast::{Ast, ItemId, Token};
+use dream_ast::{ItemId, Sheet, Token};
 use dream_base::generated::QUOTED;
 use dream_base::par::par_map_large;
 use dream_base::{Diag, FileId, FxHashSet, SourceMap, Span, Symbol};
@@ -65,19 +65,19 @@ pub struct Expanded {
     pub looked_up: FxHashSet<Symbol>,
 }
 
-pub fn expand(asts: &mut [Ast], sm: &mut SourceMap) -> Vec<Diag> {
+pub fn expand(asts: &mut [Sheet], sm: &mut SourceMap) -> Vec<Diag> {
     expand_with(asts, sm, &Known::default(), Options::default()).diags
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Known(Layer);
 impl Known {
-    pub fn new(asts: &[Ast], sm: &SourceMap) -> Known {
+    pub fn new(asts: &[Sheet], sm: &SourceMap) -> Known {
         Known(World::new(asts, sm, &Layer::default()).into_layer())
     }
 }
 
-pub fn expand_with(asts: &mut [Ast], sm: &mut SourceMap, known: &Known, o: Options) -> Expanded {
+pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Options) -> Expanded {
     let mut out = Expanded::default();
     let mut work: Vec<FileState> = (known.0.files()..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
     let mut asleep: Vec<FileState> = vec![];
@@ -122,7 +122,7 @@ pub fn expand_with(asts: &mut [Ast], sm: &mut SourceMap, known: &Known, o: Optio
         };
         let mut made_macros = false;
         for Outcome { ast, made, made_macros: more, lost_items, is_special, state, diags, expansions } in results {
-            asts[state.file as usize] = ast;
+            asts[state.file as usize] = ast.into();
             out.looked_up.extend(&state.names.looked_up);
             made_macros |= more;
             out.missed |= is_special;
@@ -169,7 +169,7 @@ fn wake(asleep: &mut Vec<FileState>, work: &mut Vec<FileState>, sites: impl Fn(&
     work.sort_by_key(|s| s.file);
 }
 
-pub fn expand_pieces(asts: &mut [Ast], sm: &mut SourceMap, known: &Known, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> Option<Expanded> {
+pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> Option<Expanded> {
     let first = known.0.files() + roots.len();
     let mut work: Vec<FileState> = (first..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
     let mut out = Expanded { count: work.iter().map(|w| w.sites.len()).sum(), ..Expanded::default() };
@@ -188,7 +188,7 @@ pub fn expand_pieces(asts: &mut [Ast], sm: &mut SourceMap, known: &Known, roots:
         if is_special || is_open || ast.items.raw[from.items.len()..].iter().any(|i| i.name.sym.as_str().contains('#')) {
             return None;
         }
-        asts[state.file as usize] = ast;
+        asts[state.file as usize] = ast.into();
         if !made.is_empty() {
             Arc::make_mut(&mut sm.made).extend(made);
         }

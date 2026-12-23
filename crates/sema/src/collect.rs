@@ -3,7 +3,7 @@ use crate::cx::*;
 use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
 use dream_base::packages::Reach;
-use dream_ast::{Ast, ExprKind, ItemId, ItemKind, StmtKind};
+use dream_ast::{Ast, Sheet, ExprKind, ItemId, ItemKind, StmtKind};
 use dream_base::{Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
 use std::collections::VecDeque;
@@ -58,7 +58,7 @@ fn is_marked_raw(a: &Ast, first: &ast::Item) -> bool {
 }
 
 impl<'a> Collector<'a> {
-    pub fn new(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
+    pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
         known.old = known.extent();
         known.item_defs.resize_with(asts.len(), Default::default);
         known.block_scopes.resize_with(asts.len(), Default::default);

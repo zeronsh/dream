@@ -1,7 +1,7 @@
 use crate::value::AdtId;
 use dream_base::packages::Reach;
 use dream_ast::*;
-use dream_base::{FxHashMap, List, SourceMap, Symbol, sym};
+use dream_base::{FxHashMap, FxHashSet, List, SourceMap, Symbol, sym};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,12 +29,14 @@ pub enum Head {
     Any,
 }
 
+#[derive(Clone)]
 pub struct VariantShapeInfo {
     pub name: Symbol,
     pub fields: List<FieldDecl>,
     pub names: Vec<Symbol>,
     pub shape: VariantShape,
 }
+#[derive(Clone)]
 pub struct Adt {
     pub name: Symbol,
     pub module: ModId,
@@ -60,7 +62,7 @@ pub struct Module {
     pub uses: FxHashMap<Symbol, Vec<Symbol>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Layer {
     modules: Vec<Module>,
     by_name: FxHashMap<String, ModId>,
@@ -71,6 +73,7 @@ pub struct Layer {
     impls: FxHashMap<Head, Vec<ItemRef>>,
     impl_of: FxHashMap<ItemRef, ItemRef>,
     std_adts: FxHashMap<Symbol, AdtId>,
+    guarded: FxHashSet<ItemRef>,
     heads: Heads,
 }
 
@@ -81,7 +84,7 @@ impl Layer {
 }
 
 pub struct World<'a> {
-    pub asts: &'a [Ast],
+    pub asts: &'a [Sheet],
     pub sm: &'a SourceMap,
     old: &'a Layer,
     new: Layer,
@@ -128,7 +131,7 @@ impl<'a> World<'a> {
     fn std_adt(&self, name: Symbol) -> Option<AdtId> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
-    pub fn new(asts: &'a [Ast], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
+    pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
         let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: AtomicBool::new(false), is_settled: false, noted_from: old.files() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
@@ -140,7 +143,7 @@ impl<'a> World<'a> {
         files.for_each(|f| w.add_impls(f));
         w
     }
-    pub fn of_pieces(asts: &'a [Ast], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
+    pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
         let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: AtomicBool::new(false), is_settled: false, noted_from: old.files() };
         let first = old.files() as u32;
         let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
@@ -159,7 +162,16 @@ impl<'a> World<'a> {
         w
     }
     pub fn into_layer(self) -> Layer {
-        self.new
+        let items = (self.old.files()..self.asts.len()).flat_map(|f| self.asts[f].items.ids().map(move |item| ItemRef { file: f as u32, item }));
+        let guarded = items.filter(|r| self.has_guard(*r)).collect();
+        Layer { guarded, ..self.new }
+    }
+    fn has_guard(&self, r: ItemRef) -> bool {
+        let ast = self.ast(r);
+        ast.attrs[ast.items[r.item].attrs].iter().any(|a| matches!(a.name.sym, sym::SEALED | sym::INTERNAL))
+    }
+    pub fn is_guarded(&self, r: ItemRef) -> bool {
+        if (r.file as usize) < self.old.files() { self.old.guarded.contains(&r) } else { self.has_guard(r) }
     }
     pub fn look_into(&self, r: ItemRef) {
         if r.file as usize >= self.noted_from {
@@ -514,8 +526,9 @@ impl<'a> World<'a> {
         match d {
             Def::Module(m) => self.module(m).path.clone(),
             Def::Item(r) => {
-                let mut p = self.module_of(r).path.clone();
-                p.push(self.item(r).name.sym);
+                let m = self.module_of(r);
+                let mut p = m.path.clone();
+                p.push(m.items.iter().find(|i| *i.1 == r).map_or_else(|| self.item(r).name.sym, |i| *i.0));
                 p
             }
             Def::Variant(a, v) => {

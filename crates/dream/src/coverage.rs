@@ -249,8 +249,8 @@ impl Coverage {
         let mut asked: HashMap<DefId, Vec<Assumption>> = HashMap::new();
         beside.chain(of_modules.into_iter().flat_map(|m| m.1.assumed)).for_each(|a| asked.entry(a.owner).or_default().push(a));
         let (mut points, mut seen, mut proven, mut believed) = (Points::default(), vec![], vec![], vec![]);
-        for (def, b) in p.bodies.iter_enumerated() {
-            let Some(b) = b else { continue };
+        for def in p.with_bodies() {
+            let Some(b) = p.contract(def) else { continue };
             let is_code = p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Normal) && b.value.0.is_some();
             if !is_code || p.defs[def].span.is_made() || !is_chosen(def) {
                 continue;

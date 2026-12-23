@@ -183,7 +183,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if l.zero() {
                 return Self::unit();
             }
-            if self.cx.bodies.contract(def).is_none() {
+            if !self.cx.bodies.is_there(def) {
                 self.unsupported(&format!("checking `{}` at run time", self.cx.p.path(def)));
                 return self.dead_place(l);
             }

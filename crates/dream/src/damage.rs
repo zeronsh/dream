@@ -1,5 +1,5 @@
 use dream_ast::attribute::is_of_the_language;
-use dream_ast::{Ast, Attr, ItemId, ItemKind, TokenKind, TokenRange};
+use dream_ast::{Ast, Sheet, Attr, ItemId, ItemKind, TokenKind, TokenRange};
 use dream_base::par::par_map;
 use dream_base::source::is_made;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
@@ -71,7 +71,7 @@ struct Spread {
 }
 
 impl Spread {
-    fn of(items: impl Iterator<Item = (Order, ItemId)>, asts: &[Ast]) -> Spread {
+    fn of(items: impl Iterator<Item = (Order, ItemId)>, asts: &[Sheet]) -> Spread {
         let mut all: Vec<_> = items.flat_map(|(n, i)| asts[n.0].extents(asts[n.0].items[i].tokens).map(move |s| (s, n, i))).collect();
         all.sort_unstable_by_key(|e| e.0.lo);
         let reached = all.iter().scan(0, |most, e| {
@@ -93,7 +93,7 @@ struct Written {
 }
 
 struct Extents<'a> {
-    asts: &'a [Ast],
+    asts: &'a [Sheet],
     sources: &'a SourceMap,
     stage: Stage,
     made: OnceCell<Spread>,
@@ -101,7 +101,7 @@ struct Extents<'a> {
 }
 
 impl<'a> Extents<'a> {
-    fn of(asts: &'a [Ast], sources: &'a SourceMap, stage: Stage) -> Extents<'a> {
+    fn of(asts: &'a [Sheet], sources: &'a SourceMap, stage: Stage) -> Extents<'a> {
         Extents { asts, sources, stage, made: OnceCell::new(), files: RefCell::default() }
     }
     fn items(&self, ast: usize) -> impl Iterator<Item = (Order, ItemId)> {
@@ -148,7 +148,7 @@ fn outermost(ast: &Ast, stage: Stage) -> impl Iterator<Item = ItemId> {
     ast.root.iter().copied().chain(calls).filter(move |i| stage == Stage::Expanded || ast.items[*i].tokens.end as usize <= ast.written)
 }
 
-fn piece_with(asts: &[Ast], sources: &SourceMap, at: u32) -> Option<usize> {
+fn piece_with(asts: &[Sheet], sources: &SourceMap, at: u32) -> Option<usize> {
     let file = sources.file_of(at)?;
     let pieces = asts.iter().enumerate().filter(|(_, a)| a.file.0 == file && a.written > 0);
     let reaches = |a: &Ast| a.tokens[a.written - 1].hi >= at;
@@ -187,7 +187,7 @@ impl Damage {
         }
     }
 
-    pub fn add<'d>(&mut self, diags: impl IntoIterator<Item = &'d Diag>, stage: Stage, asts: &[Ast], sources: &SourceMap) {
+    pub fn add<'d>(&mut self, diags: impl IntoIterator<Item = &'d Diag>, stage: Stage, asts: &[Sheet], sources: &SourceMap) {
         let mut diags = diags.into_iter().filter(|d| d.is_error()).peekable();
         if diags.peek().is_none() {
             return;

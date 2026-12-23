@@ -1,4 +1,5 @@
-use dream::{EXIT_FAILURE, EXIT_INTERNAL, EXIT_USAGE, cli, diagnostics, driver, explain, guide, ir_command, lsp, process};
+use dream::{EXIT_FAILURE, EXIT_INTERNAL, EXIT_USAGE, cli, diagnostics, driver, explain, guide, ir_command, library, lsp, process};
+use dream_base::image::Waits;
 use dream_base::alloc::ThreadHeap;
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -54,6 +55,11 @@ fn run() -> ExitCode {
         }
         Ok(cli::Request::Guide(topic)) => return guide::run(topic.as_deref()),
         Ok(cli::Request::Work) => return lsp::worker::run(),
+        Ok(cli::Request::Make { bits }) => {
+            dream_base::system::give_way();
+            dream_base::word::set_bits(bits);
+            return if library::Library::make(Waits::Never).is_ok() { ExitCode::SUCCESS } else { ExitCode::from(EXIT_FAILURE) };
+        }
         Ok(cli::Request::Explain(code)) => return explain::run(code.as_deref()),
         Err(message) => {
             diagnostics::configure(None, cli::Color::Auto);

@@ -134,7 +134,7 @@ fn two_of_one_name(cx: &Cx, p: &Program) -> Option<Diag> {
 }
 
 fn called_by_nobody(p: &Program) -> Option<Diag> {
-    let mut all: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_called_by_the_system(*d) && !p.is_std(*d)).collect();
+    let mut all: Vec<DefId> = p.of_c().map(|f| f.0).filter(|d| p.is_called_by_the_system(*d) && !p.is_std(*d)).collect();
     all.sort();
     let d = *all.first()?;
     Some(Diag::error("E0909", p.defs[d].span, format!("`{}` would run when a library is loaded or unloaded, and this is a program", p.defs[d].name)).note("a program begins in `main`: call it there; constants are computed while compiling"))
@@ -170,9 +170,9 @@ pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
 
 pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target) -> (Vec<Diag>, Option<Checked>) {
     let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
-    check_constants(&cx, p, sources, p.defs.ids(), &[]);
+    check_constants(&cx, p, sources, p.defs.ids().skip(p.library.defs), &[]);
     check_lengths(&cx, p, sources);
-    check_instances(&cx, p, sources, p.fns.keys().copied());
+    check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
     let bodies = run_queue(&cx);
     forbidden::check(&cx, &bodies, sources);
     let units = bodies.into_iter().map(|(f, c)| (f, c.reads)).collect();
@@ -189,7 +189,7 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
         cx.inst(InstKey { def: main, part: Part::Entry, args: &[] });
     } else {
         let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
-        for d in of.into_iter().filter(|d| p.body(*d).is_some() && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
+        for d in of.into_iter().filter(|d| p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
             cx.inst(cx.whole(d, &[]));
         }
     }

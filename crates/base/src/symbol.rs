@@ -1,6 +1,7 @@
 
 use crate::hash::hash_bytes;
-use crate::image::{Root, Saved};
+use crate::image::{Root, Saved, lasting_room};
+use std::alloc::Layout;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::Mutex;
 
@@ -20,6 +21,12 @@ const TEXTS_AT_ONCE: usize = 2 << 10;
 
 #[repr(align(64))]
 struct Shard(Mutex<ShardInner>);
+impl Clone for Shard {
+    fn clone(&self) -> Shard {
+        let of = self.0.lock().unwrap();
+        Shard(Mutex::new(ShardInner { table: of.table.clone(), len: of.len, chunk: std::ptr::null_mut(), left: 0 }))
+    }
+}
 struct ShardInner {
     table: Vec<u32>,
     len: usize,
@@ -32,6 +39,12 @@ struct Interner {
     shards: [Shard; SHARDS],
     chunks: [AtomicPtr<Entry>; 20],
     next: AtomicU32,
+}
+
+impl Clone for Interner {
+    fn clone(&self) -> Interner {
+        Interner { shards: self.shards.clone(), chunks: self.chunks.each_ref().map(|c| AtomicPtr::new(c.load(Ordering::Acquire))), next: AtomicU32::new(self.next.load(Ordering::Acquire)) }
+    }
 }
 
 static INTERNER: Root<Interner> = Root::new(|| {
@@ -53,12 +66,8 @@ pub fn saved() -> &'static dyn Saved {
     &INTERNER
 }
 
-pub fn gather() {
-    for shard in &INTERNER.get().shards {
-        let mut g = shard.0.lock().unwrap();
-        (g.chunk, g.left) = (std::ptr::null_mut(), 0);
-        g.table = g.table.clone();
-    }
+pub fn settle() {
+    INTERNER.settle();
 }
 
 #[inline]
@@ -78,8 +87,7 @@ impl Interner {
         let (k, o) = locate(id);
         let mut p = self.chunks[k].load(Ordering::Acquire);
         if p.is_null() {
-            let fresh: Box<[std::mem::MaybeUninit<Entry>]> = Box::new_uninit_slice(BASE << k);
-            let fresh = Box::into_raw(fresh) as *mut Entry;
+            let fresh = lasting_room(Layout::array::<Entry>(BASE << k).unwrap()).cast::<Entry>();
             p = match self.chunks[k].compare_exchange(std::ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire)
             {
                 Ok(_) => fresh,
@@ -122,7 +130,7 @@ impl Interner {
         }
         if g.chunk.is_null() || g.left < s.len() {
             let n = s.len().max(TEXTS_AT_ONCE);
-            g.chunk = Box::leak(vec![0u8; n].into_boxed_slice()).as_mut_ptr();
+            g.chunk = lasting_room(Layout::array::<u8>(n).unwrap());
             g.left = n;
         }
         let stored: &'static str = unsafe {

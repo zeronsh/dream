@@ -1,5 +1,8 @@
 pub mod attribute;
+mod compact;
 mod join;
+mod sheet;
+pub use sheet::{Sheet, Written};
 
 use dream_base::{FileId, IndexVec, List, Pool, Span, Symbol, newtype_index};
 pub use dream_base::token::{self, Token, TokenKind, TokenRange};
@@ -381,6 +384,7 @@ macro_rules! op_enum {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum $name { $($v),* }
         impl $name {
+            const ALL: &[$name] = &[$($name::$v),*];
             pub fn as_str(self) -> &'static str { match self { $($name::$v => $t),* } }
         }
     };

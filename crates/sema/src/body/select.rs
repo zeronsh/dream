@@ -65,7 +65,7 @@ impl<'a> Fcx<'a> {
         match self.lacking(ty, tr) {
             Some(a) => {
                 let d = d.note(format!("add `@derive({})` to `{}`", self.cx.name(tr), self.cx.name(a)));
-                if self.cx.in_std(a) || self.cx.asts.get(self.cx.src[a].ast as usize).is_none_or(|x| x.file.0 != self.ast.file.0) {
+                if self.cx.in_std(a) || self.cx.asts.get(self.cx.src[a].ast as usize).is_none_or(|x| x.file() != self.ast.file.0) {
                     return d;
                 }
                 let ast = self.cx.ast(a);

@@ -296,12 +296,13 @@ impl<'p> Shared<'p> {
 
     pub fn contracts(&self, def: DefId, targs: Tys) -> Vec<Source<'p>> {
         let mut out = vec![];
-        let own = self.p.contract(def).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty());
+        let states = |d: DefId| if self.p.fns.get(&d).is_none_or(|s| s.has_contracts) { self.p.contract(d) } else { None };
+        let own = states(def).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty());
         if let Some(body) = own {
             out.push(Source { def, body, targs, requires: true, skip: 0, own_words: false });
         }
         if let Some((t, args)) = self.p.promised(def, targs)
-            && let Some(body) = self.p.contract(t).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty())
+            && let Some(body) = states(t).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty())
         {
             let receivers = |d: DefId| self.p.fns[&d].has_self as usize;
             out.push(Source { def: t, body, targs: args, requires: own.is_none_or(|b| b.requires.is_empty()), skip: receivers(def) - receivers(t), own_words: false });

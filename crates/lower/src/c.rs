@@ -302,7 +302,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.unsupported("the address of this function");
             return Place::Val(Vals::dead(1));
         };
-        if let Some((symbol, _)) = self.cx.p.sig(def).place {
+        if let Some((symbol, _)) = self.cx.p.sig(def).place.as_deref().copied() {
             let Place::Val(at) = self.place_of_import(symbol) else { return Place::Val(Vals::dead(1)) };
             return Place::Val(Vals::of(&[self.b.cast(CastOp::PtrToInt, self.b.word(), at[0])]));
         }

@@ -1,4 +1,4 @@
-use dream_ast::Ast;
+use dream_ast::Sheet;
 use dream_base::packages::{Member, Packages};
 use dream_base::{Diag, FileId, SourceMap};
 use dream_thir::Program;
@@ -31,7 +31,7 @@ fn modules_below(folder: &Path, before: &str, found: &mut Vec<(PathBuf, String)>
 }
 
 #[allow(dead_code)]
-pub fn compile_with_packages() -> (Program, SourceMap, Vec<Diag>, Vec<Ast>) {
+pub fn compile_with_packages() -> (Program, SourceMap, Vec<Diag>, Vec<Sheet>) {
     let mut sources = SourceMap::default();
     add_std(&mut sources);
     let mut names: Vec<String> = std::fs::read_dir(root().join("packages")).unwrap().map(|p| p.unwrap().file_name().into_string().unwrap()).collect();
@@ -52,7 +52,7 @@ pub fn compile_with_packages() -> (Program, SourceMap, Vec<Diag>, Vec<Ast>) {
 }
 
 #[allow(dead_code)]
-pub fn compile(user: &[PathBuf]) -> (Program, SourceMap, Vec<Diag>, Vec<Ast>) {
+pub fn compile(user: &[PathBuf]) -> (Program, SourceMap, Vec<Diag>, Vec<Sheet>) {
     let mut sources = SourceMap::default();
     add_std(&mut sources);
     for f in user {
@@ -61,13 +61,13 @@ pub fn compile(user: &[PathBuf]) -> (Program, SourceMap, Vec<Diag>, Vec<Ast>) {
     finish(sources)
 }
 
-fn finish(mut sources: SourceMap) -> (Program, SourceMap, Vec<Diag>, Vec<Ast>) {
+fn finish(mut sources: SourceMap) -> (Program, SourceMap, Vec<Diag>, Vec<Sheet>) {
     let mut asts = vec![];
     let mut diags = vec![];
     for i in 0..sources.files.len() {
         let id = FileId(i as u32);
         let (a, d) = dream_parse::parse_file(id, sources.file(id));
-        asts.push(a);
+        asts.push(a.into());
         diags.extend(d);
     }
     diags.extend(dream_expand::expand(&mut asts, &mut sources));

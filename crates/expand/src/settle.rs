@@ -211,8 +211,7 @@ impl Settler<'_, '_> {
     }
     fn is_guarded(&self, def: Def) -> bool {
         let Def::Item(r) = def else { return false };
-        let ast = &self.world.asts[r.file as usize];
-        ast.attrs[ast.items[r.item].attrs].iter().any(|a| matches!(a.name.sym, sym::SEALED | sym::INTERNAL))
+        self.world.is_guarded(r)
     }
     fn free(&mut self, name: Ident) -> Symbol {
         let Some((base, home)) = self.origin(name.sym) else { return name.sym };

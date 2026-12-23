@@ -464,7 +464,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                             }
                             let n = tokens.len();
                             token::link_brackets(&mut tokens, 0..n);
-                            made.push(Made { replaces, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens }, marks: std::mem::take(&mut ev.marks) });
+                            made.push(Made { replaces, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: dream_base::source::Tokens::Open(tokens) }, marks: std::mem::take(&mut ev.marks) });
                         }
                         Err(Stopped::Later) => waiting.push(site),
                         Err(Stopped::Unknown(d)) => unknown.push((site, Some(d))),
@@ -509,7 +509,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
         };
         ev.subject = None;
         match run {
-            Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: ev.flatten(&code) }, marks: std::mem::take(&mut ev.marks) }),
+            Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: dream_base::source::Tokens::Open(ev.flatten(&code)) }, marks: std::mem::take(&mut ev.marks) }),
             Err(Ctl::Later) => waiting.push(site),
             Err(Ctl::Unknown) => unknown.push((site, Some(ev.problem(Ctl::Unknown, &what, span)))),
             Err(c) => {
@@ -543,7 +543,7 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
     state.mark += state.sites.len() as u32;
     state.sites = vec![];
 
-    let mut ast = old.clone();
+    let mut ast = Ast::clone(old);
     let from = Sizes::of(&ast);
     for (item, steps) in std::mem::take(&mut state.steps) {
         if state.waiting.contains(&Site::Attributes(item)) {
@@ -577,7 +577,7 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
         state.marks.extend(made.iter().flat_map(|m| &m.marks).map(|(s, origin)| (*s, *origin)));
     }
     let made: Vec<Fragment> = made.into_iter().map(|m| m.piece).filter(|p| !p.tokens.is_empty()).collect();
-    let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: old.file.0, site: p.site, depth, tokens: p.tokens.clone() }).collect() } else { vec![] };
+    let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: old.file.0, site: p.site, depth, tokens: p.tokens.to_vec() }).collect() } else { vec![] };
     let made_macros = ast.items.raw[from.items..].iter().any(|i| matches!(i.kind, ItemKind::Fn(f) if matches!(f.flavor, FnFlavor::Macro | FnFlavor::Comptime)));
     Outcome { ast, made, made_macros, lost_items, is_special: made_macros, state, diags, expansions }
 }

@@ -46,12 +46,126 @@ fn the_image_is_made_anew_when_it_does_not_fit() {
     let first = build();
     let made = std::fs::read(&image).unwrap();
     assert!(build() == first && std::fs::read(&image).unwrap() == made);
-    let mut other = made.clone();
+    let [mut other, mut late] = [made.clone(), made.clone()];
     other[8] ^= 1;
-    for damaged in [&other[..], &made[..made.len() / 2], b"short", b""] {
+    late[made.len() / 3] ^= 1;
+    for damaged in [&other[..], &late, &made[..made.len() / 2], b"short", b""] {
         std::fs::write(&image, damaged).unwrap();
         assert!(build() == first);
         assert!(std::fs::read(&image).unwrap().starts_with(&made[..24]));
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+struct Installed {
+    dir: PathBuf,
+}
+impl Installed {
+    fn new(name: &str) -> Installed {
+        let dir = scratch(name);
+        std::fs::create_dir(dir.join("bin")).unwrap();
+        assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_dream")).arg(dir.join("bin/dream")).status().unwrap().success());
+        Installed { dir }
+    }
+    fn image(&self) -> PathBuf {
+        self.dir.join("bin/dream.std")
+    }
+    fn new_image(&self) -> PathBuf {
+        self.dir.join("bin/dream.std.new")
+    }
+    fn within(&self, shell: &str, waits: bool) -> Command {
+        let mut c = Command::new("sh");
+        c.args(["-c", &format!("{shell} exec \"$0\" \"$@\"")]).arg(self.dir.join("bin/dream")).args(["build", "-O", "--no-cache", "--target=x86_64-linux", "--emit=ir", "-o"]).arg(self.dir.join("program"));
+        c.arg(repository().join("tests/run/derives.dream")).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", self.dir.join("cache")).current_dir(&self.dir);
+        if waits {
+            c.env("DREAM_WAITS_FOR_STD", "1");
+        }
+        c
+    }
+    fn builds(&self, shell: &str, waits: bool) -> String {
+        let built = self.within(shell, waits).output().unwrap();
+        assert!(built.status.success() && !built.stdout.is_empty(), "{}", String::from_utf8_lossy(&built.stderr));
+        String::from_utf8(built.stdout).unwrap()
+    }
+    fn ages(&self, path: &Path) {
+        let file = std::fs::File::options().create(true).truncate(false).write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+    }
+}
+impl Drop for Installed {
+    fn drop(&mut self) {
+        let _ = Command::new("chmod").arg("-R").arg("u+w").arg(&self.dir).status();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+fn comes(what: impl Fn() -> bool) -> bool {
+    let start = std::time::Instant::now();
+    while !what() && start.elapsed().as_secs() < 120 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    what()
+}
+
+#[test]
+fn the_first_programs_are_made_before_the_image_is_there() {
+    let at = Installed::new("first");
+    let early: Vec<_> = (0..4).map(|_| at.within("", false).stdout(std::process::Stdio::piped()).spawn().unwrap()).collect();
+    let early: Vec<Output> = early.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+    assert!(comes(|| at.image().is_file()));
+    let later = at.builds("", false);
+    assert!(early.iter().all(|e| e.status.success() && e.stdout == later.as_bytes()));
+    assert!(!at.new_image().exists() && !at.dir.join("cache").exists());
+}
+
+#[test]
+fn compilers_that_start_at_once_make_one_image() {
+    let at = Installed::new("at-once");
+    let all: Vec<_> = (0..4).map(|_| at.within("", true).stdout(std::process::Stdio::piped()).spawn().unwrap()).collect();
+    let all: Vec<Output> = all.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+    let made = std::fs::read(at.image()).unwrap();
+    let later = at.builds("", true);
+    assert!(all.iter().all(|e| e.status.success() && e.stdout == later.as_bytes()));
+    assert!(std::fs::read(at.image()).unwrap() == made && !at.new_image().exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_image_that_cannot_be_written_is_left_out() {
+    let at = Installed::new("no-room");
+    let wanted = at.builds("", true);
+    std::fs::remove_file(at.image()).unwrap();
+    for (stops, waits) in [("trap '' XFSZ; ulimit -f 4000;", true), ("trap '' XFSZ; ulimit -f 4000;", false)] {
+        assert_eq!(at.builds(stops, waits), wanted);
+        assert!(comes(|| at.new_image().metadata().is_ok_and(|m| m.len() == 0)));
+        assert!(!at.image().exists());
+    }
+    at.within("ulimit -f 4000;", true).output().unwrap();
+    std::fs::write(at.new_image(), [1; 5000]).unwrap();
+    assert_eq!(at.builds("", false), wanted);
+    assert!(!at.image().exists() && at.new_image().exists(), "an attempt that was stopped just now is not repeated at once");
+    at.ages(&at.new_image());
+    assert_eq!(at.builds("", false), wanted);
+    assert!(comes(|| at.image().is_file() && !at.new_image().exists()));
+    assert_eq!(at.builds("", false), wanted);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_compiler_in_a_folder_that_cannot_be_written_keeps_its_image_elsewhere() {
+    let at = Installed::new("read-only");
+    let closes = |folder: &str, mode: &str| assert!(Command::new("chmod").arg(mode).arg(at.dir.join(folder)).status().unwrap().success());
+    closes("bin", "a-w");
+    if std::fs::File::create(at.dir.join("bin/probe")).is_ok() {
+        return println!("skipped: this user may write everywhere");
+    }
+    let first = at.builds("", false);
+    assert!(comes(|| at.dir.join("cache/dream/std").is_file()));
+    assert_eq!(at.builds("", false), first);
+    std::fs::remove_dir_all(at.dir.join("cache")).unwrap();
+    std::fs::create_dir(at.dir.join("cache")).unwrap();
+    closes("cache", "a-w");
+    for waits in [false, true] {
+        assert_eq!(at.builds("", waits), first);
+    }
+    assert!(!at.image().exists() && !at.dir.join("cache/dream").exists());
 }

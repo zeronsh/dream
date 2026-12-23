@@ -268,7 +268,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let root = Stamp::of(&project.file);
     let files = if o.of_packages { vec![] } else { project.files(o)? };
     let texts = Texts::default();
-    let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::std)? };
+    let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
     let next = refresh.as_ref().map(|_| process::input_as_file());
@@ -445,7 +445,7 @@ pub struct Recorded<'a> {
     pub is_kept: bool,
 }
 
-pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (asts, sources): (&[dream_ast::Ast], &SourceMap), assumptions: &[dream_thir::Assumption], o: &Options, known: &mut Option<rights::Known>, changed: Option<&[DefId]>) -> Result<Vec<dream_base::Diag>, String> {
+pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (asts, sources): (&[dream_ast::Sheet], &SourceMap), assumptions: &[dream_thir::Assumption], o: &Options, known: &mut Option<rights::Known>, changed: Option<&[DefId]>) -> Result<Vec<dream_base::Diag>, String> {
     let Some(Recorded { path, is_kept }) = ledger else { return Ok(vec![]) };
     let of_std = path.parent().is_some_and(is_std);
     if of_std && !(o.check_proofs && o.engine == Engine::Optimizing) {

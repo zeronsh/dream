@@ -2,7 +2,7 @@ use crate::cx::Cx;
 use crate::headers::Head;
 use crate::uses::{Reader, Uses, read_by};
 use crate::{Known, Rewritten};
-use dream_ast::{Ast, ItemKind};
+use dream_ast::{ItemKind, Sheet};
 use dream_base::SourceMap;
 use dream_thir::*;
 
@@ -52,7 +52,7 @@ pub(crate) fn with_users(known: &Known, bodies: &[Rewritten], left_out: &[DefId]
     Some(all)
 }
 
-pub(crate) fn renew(known: &mut Known, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten], uses: Option<&Uses>) -> Option<Vec<(DefId, FnSig)>> {
+pub(crate) fn renew(known: &mut Known, asts: &[Sheet], sm: &SourceMap, bodies: &[Rewritten], uses: Option<&Uses>) -> Option<Vec<(DefId, FnSig)>> {
     if !bodies.iter().any(|r| r.header) {
         return Some(vec![]);
     }

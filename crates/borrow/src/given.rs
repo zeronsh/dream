@@ -60,7 +60,7 @@ impl<'a> Checker<'a> {
         if self.is_alloc(service) {
             return;
         }
-        if self.p.body(method).is_some() {
+        if self.p.has_body(method) {
             self.give_all_to(service, sig, targs, first, span);
         }
         let mut given = Val::NONE;

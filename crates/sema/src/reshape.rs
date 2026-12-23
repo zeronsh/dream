@@ -3,7 +3,7 @@ use crate::cx::*;
 use crate::mentions::{By, aliases, plain};
 use crate::uses::Uses;
 use crate::{Known, Noted, body};
-use dream_ast::{Ast, ItemId, ItemKind, TokenKind};
+use dream_ast::{Ast, Sheet, ItemId, ItemKind, TokenKind};
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
 use dream_thir::*;
 
@@ -52,7 +52,7 @@ fn is_inherent(kind: ItemKind) -> bool {
 
 struct Spread<'a> {
     s: &'a State,
-    asts: &'a [Ast],
+    asts: &'a [Sheet],
     node_of: FxHashMap<(u32, ItemId), u32>,
     inside: FxHashMap<u32, Vec<u32>>,
     types: FxHashSet<Symbol>,
@@ -68,7 +68,7 @@ struct Spread<'a> {
 }
 
 impl<'a> Spread<'a> {
-    fn new(s: &'a State, asts: &'a [Ast]) -> Spread<'a> {
+    fn new(s: &'a State, asts: &'a [Sheet]) -> Spread<'a> {
         let nodes = &s.mentions.nodes;
         let mut out = Spread {
             s,
@@ -635,7 +635,7 @@ impl<'a> Collector<'a> {
 }
 
 impl Known {
-    pub fn reshape(&mut self, asts: &[Ast], sm: &SourceMap, shape: &Shape, first_file: usize, noted: &Noted, left_out: &[DefId], uses: Option<&Uses>) -> Option<Reshaped> {
+    pub fn reshape(&mut self, asts: &[Sheet], sm: &SourceMap, shape: &Shape, first_file: usize, noted: &Noted, left_out: &[DefId], uses: Option<&Uses>) -> Option<Reshaped> {
         if !crate::recursion::iterators_in_circles(&self.0.p).is_empty() {
             return None;
         }
@@ -712,11 +712,11 @@ impl Known {
         for (d, (body, diags, new_hidden, needs)) in list.iter().zip(checked.into_iter().flatten()) {
             let is_new = d.0 as usize >= boundary;
             let hidden = s.opaque.get(d).and_then(|o| o.hidden);
-            if !is_new && (new_hidden != hidden || s.defs[*d].kind == DefKind::Test && needs != s.fns[d].needs) {
+            if !is_new && (new_hidden != hidden || s.defs[*d].kind == DefKind::Test && *needs != *s.fns[d].needs) {
                 return None;
             }
             if is_new && !needs.is_empty() {
-                s.fns.get_mut(d)?.needs = needs;
+                s.fns.get_mut(d)?.needs = needs.into();
             }
             if let (true, Some(h), Some(o)) = (is_new, new_hidden, s.opaque.get_mut(d)) {
                 o.hidden = Some(h);

@@ -9,3 +9,6 @@ rustflags = ["-Ctarget-feature=+crt-static", "-Crelocation-model=static"]
 
 [target.x86_64-unknown-freebsd]
 rustflags = ["-Crelocation-model=static"]
+
+[env]
+DREAM_WAITS_FOR_STD = "1"

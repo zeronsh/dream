@@ -9,15 +9,16 @@ impl Cx<'_> {
         if !again && self.p.adts.len() == self.old.adts {
             return;
         }
-        let held = self.held_params();
+        let first = self.p.library.adts;
+        let held = held_params(&self.p, first, self.held.as_ref());
         let mut inside: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-        for (d, _) in self.p.adts.iter() {
+        for (d, _) in self.p.adts.iter_from(first) {
             let mut out = vec![];
-            self.field_types(*d).for_each(|t| held_types(t, &held, &mut out));
+            field_types(&self.p, *d).for_each(|t| held_types(t, &held, &mut out));
             inside.insert(*d, out);
         }
         let round = in_circles(&inside);
-        for d in self.p.adts.iter().map(|x| x.0).filter(|d| round.contains(d)) {
+        for d in self.p.adts.iter_from(first).map(|x| x.0).filter(|d| round.contains(d)) {
             if let Some(through) = way_back(*d, &inside) {
                 let through = if through == *d { String::new() } else { format!(" through `{}`", self.name(through)) };
                 diags.push(Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("store an index, or put the recursive part in a `Vec`"));
@@ -38,33 +39,10 @@ impl Cx<'_> {
             }
         }
     }
-    fn field_types(&self, d: DefId) -> impl Iterator<Item = Ty> + '_ {
-        self.p.adts[&d].variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty))
-    }
-
-    fn held_params(&self) -> FxHashMap<DefId, Vec<bool>> {
-        let mut held: FxHashMap<DefId, Vec<bool>> = self.p.adts.iter().map(|(d, a)| (*d, vec![false; a.generics.params.len()])).collect();
-        let generic: Vec<DefId> = self.p.adts.iter().filter(|(_, a)| !a.generics.params.is_empty()).map(|(d, _)| *d).collect();
-        loop {
-            let mut changed = false;
-            for d in &generic {
-                for i in 0..held[d].len() {
-                    if !held[d][i] && self.field_types(*d).any(|t| holds_param(t, i as u32, &held)) {
-                        held.get_mut(d).unwrap()[i] = true;
-                        changed = true;
-                    }
-                }
-            }
-            if !changed {
-                return held;
-            }
-        }
-    }
-
     fn check_growth(&self, diags: &mut Vec<Diag>) {
         let mut edges: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
         let mut growing: Vec<(Node, Node)> = vec![];
-        for (d, a) in self.p.adts.iter().filter(|(_, a)| !a.generics.params.is_empty()) {
+        for (d, a) in self.p.adts.iter_from(self.p.library.adts).filter(|(_, a)| !a.generics.params.is_empty()) {
             for t in a.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty)) {
                 t.any(&mut |x| {
                     if let TyKind::Adt(to, args) = x.kind() {
@@ -94,6 +72,39 @@ impl Cx<'_> {
     }
 }
 
+fn field_types(p: &Program, d: DefId) -> impl Iterator<Item = Ty> + '_ {
+    p.adts[&d].variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty))
+}
+
+pub struct Held<'a> {
+    known: Option<&'a FxHashMap<DefId, Vec<bool>>>,
+    pub new: FxHashMap<DefId, Vec<bool>>,
+}
+impl Held<'_> {
+    fn get(&self, d: &DefId) -> Option<&Vec<bool>> {
+        self.new.get(d).or_else(|| self.known?.get(d))
+    }
+}
+
+pub fn held_params<'a>(p: &Program, first: usize, known: Option<&'a FxHashMap<DefId, Vec<bool>>>) -> Held<'a> {
+    let mut held = Held { known, new: p.adts.iter_from(first).map(|(d, a)| (*d, vec![false; a.generics.params.len()])).collect() };
+    let generic: Vec<DefId> = p.adts.iter_from(first).filter(|(_, a)| !a.generics.params.is_empty()).map(|(d, _)| *d).collect();
+    loop {
+        let mut changed = false;
+        for d in &generic {
+            for i in 0..held.new[d].len() {
+                if !held.new[d][i] && field_types(p, *d).any(|t| holds_param(t, i as u32, &held)) {
+                    held.new.get_mut(d).unwrap()[i] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return held;
+        }
+    }
+}
+
 pub fn iterators_in_circles(p: &Program) -> Vec<(DefId, DefId)> {
     let mut inside: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
     for (d, o) in p.opaque.iter() {
@@ -114,7 +125,7 @@ pub fn iterators_in_circles(p: &Program) -> Vec<(DefId, DefId)> {
     found
 }
 
-fn holds_param(t: Ty, i: u32, held: &FxHashMap<DefId, Vec<bool>>) -> bool {
+fn holds_param(t: Ty, i: u32, held: &Held) -> bool {
     match t.kind() {
         TyKind::Param(k, _) => k == i,
         TyKind::Array(e, _) | TyKind::View(e) => holds_param(e, i, held),
@@ -123,7 +134,7 @@ fn holds_param(t: Ty, i: u32, held: &FxHashMap<DefId, Vec<bool>>) -> bool {
         _ => false,
     }
 }
-fn held_types(t: Ty, held: &FxHashMap<DefId, Vec<bool>>, out: &mut Vec<DefId>) {
+fn held_types(t: Ty, held: &Held, out: &mut Vec<DefId>) {
     match t.kind() {
         TyKind::Array(e, _) | TyKind::View(e) => held_types(e, held, out),
         TyKind::Tuple(ts) => ts.iter().for_each(|t| held_types(*t, held, out)),

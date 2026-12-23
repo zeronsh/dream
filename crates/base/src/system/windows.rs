@@ -222,6 +222,8 @@ pub(crate) unsafe fn unmap_shared(start: *const u8, _: usize) {
 
 pub(crate) fn prefer_huge_pages(_: usize, _: usize) {}
 
+pub(crate) fn fill(_: usize, _: usize) {}
+
 pub fn share_one_heap() {}
 
 pub fn grow_heaps_in_large_steps() {}
@@ -391,10 +393,6 @@ impl Facts {
 
 pub fn open_plain(path: &Path) -> Result<File> {
     File::open(path)
-}
-
-pub(crate) fn hold_folder(_: &Path) -> Result<()> {
-    Ok(())
 }
 
 pub fn wide(text: &OsStr) -> Vec<u16> {

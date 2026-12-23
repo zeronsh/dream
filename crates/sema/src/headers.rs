@@ -70,8 +70,8 @@ impl Cx<'_> {
             let mut ds = vec![];
             (read_by(Reader::Header(ids[i]), || this.header(ids[i], &mut ds)), ds)
         });
-        self.p.fns.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Fn(..))).count());
-        self.p.adts.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Adt(_))).count());
+        self.p.fns.reserve(0, out.iter().filter(|(h, _)| matches!(h, Head::Fn(..))).count());
+        self.p.adts.reserve(0, out.iter().filter(|(h, _)| matches!(h, Head::Adt(_))).count());
         for (d, (h, ds)) in ids.into_iter().zip(out) {
             found.extend(ds.into_iter().map(|x| (d, x)));
             match h {
@@ -585,13 +585,13 @@ impl Cx<'_> {
                 ast::FnFlavor::Ghost => FnFlavor::Ghost,
                 ast::FnFlavor::Macro => FnFlavor::Macro,
             },
-            params,
+            params: params.into(),
             has_self,
             ret,
             generator,
-            needs,
-            fails,
-            from,
+            needs: needs.into(),
+            fails: fails.into(),
+            from: from.into(),
             has_body: f.body.is_some() || !f.body_tokens.is_empty(),
             has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
             ..plain_sig()
@@ -627,7 +627,7 @@ impl Cx<'_> {
                     sig.c = Some(CFn::Imported);
                     sig.place = match a.expr_lists[at.args] {
                         [symbol, by_address] => match (a.exprs[symbol].kind, a.exprs[by_address].kind) {
-                            (ExprKind::Str(symbol), ExprKind::Int { value, .. }) => Some((symbol, value)),
+                            (ExprKind::Str(symbol), ExprKind::Int { value, .. }) => Some(Box::new((symbol, value))),
                             _ => None,
                         },
                         _ => None,
@@ -664,7 +664,7 @@ impl Cx<'_> {
         }
         if has_self && parent_kind == DefKind::Service {
             diags.push(Diag::error("E0229", it.name.span, "service methods take no `self`; the handler's methods do"));
-            sig.params.remove(0);
+            sig.params = sig.params[1..].into();
             sig.has_self = false;
         }
         let in_impl = parent_kind == DefKind::Impl && self.p.impls[&self.p.defs[d].parent].of != ImplOf::Inherent;
@@ -980,8 +980,10 @@ impl Cx<'_> {
         }
         for (m, c) in more {
             let s = self.p.fns.get_mut(&m).unwrap();
-            s.from.push(c);
-            s.from.sort_unstable();
+            let mut all = std::mem::take(&mut s.from).into_vec();
+            all.push(c);
+            all.sort_unstable();
+            s.from = all.into();
         }
     }
     fn settle_views(&mut self) {
@@ -1306,13 +1308,13 @@ pub fn plain_sig() -> FnSig {
     FnSig {
         generics: Generics::default(),
         flavor: FnFlavor::Normal,
-        params: vec![],
+        params: Box::default(),
         has_self: false,
         ret: Ty::UNIT,
         generator: None,
-        needs: vec![],
-        fails: vec![],
-        from: vec![],
+        needs: Box::default(),
+        fails: Box::default(),
+        from: Box::default(),
         inline: InlineHint::Auto,
         cold: false,
         folded: false,

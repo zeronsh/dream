@@ -11,7 +11,7 @@ use dream_base::system::FORKS;
 use dream_ir::Module;
 use dream_link::Pieces;
 use dream_ast::token::TokenKind;
-use dream_ast::{Ast, ItemId, ItemKind};
+use dream_ast::{ItemId, ItemKind, Sheet};
 use dream_sema::uses::Name;
 use dream_thir::{Assumption, DefId};
 use dream_x64::obj::Code;
@@ -102,9 +102,9 @@ pub struct Macros {
 }
 
 impl Macros {
-    fn settle(&mut self, asts: &[Ast], first_file: usize) {
+    fn settle(&mut self, asts: &[Sheet], first_file: usize) {
         self.looked_into.retain(|l| l.0 as usize >= first_file);
-        self.called = asts[first_file..].iter().flat_map(dream_expand::called).collect();
+        self.called = asts[first_file..].iter().flat_map(|a| dream_expand::called(a)).collect();
         for (file, item) in &self.looked_into {
             let a = &asts[*file as usize];
             self.missed |= !matches!(a.items[*item].kind, ItemKind::Fn(_) | ItemKind::Const { .. });

@@ -1,23 +1,25 @@
 use crate::Hash128;
 use crate::alloc::enter_zone;
 use crate::lock::Lock;
-use crate::system::{self, COMMITS, MAPPED_IN, Original, PAGE, Positioned, hold_folder, prefer_huge_pages};
+use crate::system::{self, COMMITS, MAPPED_IN, Facts, Original, PAGE, Positioned, fill, free_space, prefer_huge_pages};
 use std::alloc::Layout;
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{Error, Result};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 
 const ROOTS: usize = 8;
+const SPACE_NEEDED: u64 = 256 << 20;
 const MAGIC: u64 = u64::from_le_bytes(*b"dreamimg");
 
 pub const ZONE_BITS: u32 = 36;
 pub(crate) const ZONE: usize = 1 << ZONE_BITS;
 const FIRST: usize = 0x400_0000_0000 >> ZONE_BITS;
-const ZONES: usize = 3;
+const ZONES: usize = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -26,6 +28,8 @@ pub enum Zone {
     Library = 1,
     Kept = 2,
     Scratch = 3,
+    Making = 4,
+    Aside = 5,
 }
 impl Zone {
     #[inline]
@@ -34,15 +38,20 @@ impl Zone {
             0 => Zone::Library,
             1 => Zone::Kept,
             2 => Zone::Scratch,
+            3 => Zone::Making,
+            4 => Zone::Aside,
             _ => Zone::System,
         }
     }
-    pub(crate) fn start(self) -> usize {
+    pub fn start(self) -> usize {
         debug_assert!(self != Zone::System);
         (FIRST + self as usize - 1) << ZONE_BITS
     }
     pub(crate) fn end(self) -> &'static AtomicUsize {
         &ENDS[self as usize - 1]
+    }
+    pub(crate) fn is_open(self) -> bool {
+        self.end().load(Ordering::Relaxed) != 0
     }
     pub fn used(self) -> usize {
         self.end().load(Ordering::Relaxed).saturating_sub(self.start())
@@ -51,6 +60,7 @@ impl Zone {
 
 static ENDS: [AtomicUsize; ZONES] = [const { AtomicUsize::new(0) }; ZONES];
 pub(crate) static IS_LOADED: AtomicBool = AtomicBool::new(false);
+static IS_SETTLING: AtomicBool = AtomicBool::new(false);
 static COMMITTED: [AtomicUsize; ZONES] = [const { AtomicUsize::new(0) }; ZONES];
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static ORIGINAL: OnceLock<Original> = OnceLock::new();
@@ -90,6 +100,7 @@ pub fn current() -> Zone {
         1 => Zone::Library,
         2 => Zone::Kept,
         3 => Zone::Scratch,
+        4 => Zone::Making,
         _ => Zone::System,
     }
 }
@@ -164,7 +175,11 @@ pub(crate) fn alloc_chunk(zone: Zone, wanted: usize) -> (*mut u8, usize) {
         let first = large_class(wanted).0;
         let Some((class, list)) = lists[zone as usize - 1].iter_mut().enumerate().skip(first).find(|(_, l)| !l.is_null()) else {
             drop(spare);
-            return (alloc(zone, unsafe { Layout::from_size_align_unchecked(wanted, 16) }), wanted);
+            let fresh = alloc(zone, unsafe { Layout::from_size_align_unchecked(wanted, 16) });
+            if !fresh.is_null() {
+                fill(fresh as usize, wanted);
+            }
+            return (fresh, wanted);
         };
         (*at, *left) = (*list, large_size(class));
         *list = unsafe { *(*list as *mut *mut u8) };
@@ -199,7 +214,7 @@ pub(crate) fn alloc_large(zone: Zone, l: Layout) -> (*mut u8, bool) {
 }
 pub(crate) fn free_large(p: *mut u8, size: usize) {
     let zone = Zone::of(p);
-    if zone == Zone::Library || zone == Zone::Kept && IS_LOADED.load(Ordering::Relaxed) {
+    if zone == Zone::Library && !IS_SETTLING.load(Ordering::Relaxed) || zone == Zone::Kept && IS_LOADED.load(Ordering::Relaxed) {
         return;
     }
     let mut spare = SPARE.lock();
@@ -231,6 +246,29 @@ impl<T> Root<T> {
         unsafe { &*kept }
     }
 }
+impl<T: Clone> Root<T> {
+    pub fn settle(&'static self) {
+        let settled = Box::new(self.get().clone());
+        self.at.store(Box::into_raw(settled), Ordering::Release);
+    }
+}
+pub fn lasting_room(l: Layout) -> *mut u8 {
+    let p = if current() == Zone::Making { alloc(Zone::Library, l) } else { unsafe { std::alloc::alloc(l) } };
+    if p.is_null() {
+        std::alloc::handle_alloc_error(l);
+    }
+    p
+}
+pub fn lasting<T: Copy>(all: &[T]) -> &'static [T] {
+    if all.is_empty() {
+        return &[];
+    }
+    let to = lasting_room(Layout::for_value(all)).cast::<T>();
+    unsafe {
+        to.copy_from_nonoverlapping(all.as_ptr(), all.len());
+        std::slice::from_raw_parts(to, all.len())
+    }
+}
 pub trait Saved: Sync {
     fn address(&self) -> usize;
     fn restore(&self, address: usize);
@@ -251,9 +289,10 @@ struct Header {
     identity: Hash128,
     made: Hash128,
     len: usize,
+    written: u64,
     roots: [usize; ROOTS],
 }
-const NO_HEADER: Header = Header { magic: 0, identity: Hash128(0, 0), made: Hash128(0, 0), len: 0, roots: [0; ROOTS] };
+const NO_HEADER: Header = Header { magic: 0, identity: Hash128(0, 0), made: Hash128(0, 0), len: 0, written: 0, roots: [0; ROOTS] };
 
 pub(crate) fn bytes_of<T: Copy>(x: &T) -> &[u8] {
     unsafe { std::slice::from_raw_parts((x as *const T).cast(), size_of::<T>()) }
@@ -272,22 +311,70 @@ pub(crate) fn nonce() -> Hash128 {
     Hash128(random(), random())
 }
 
-pub fn record<T>(roots: &[&dyn Saved], make: impl FnOnce() -> T) -> (T, Option<Recording>) {
-    if roots.iter().any(|r| r.address() != 0) || reserve(Zone::Library, ZONE).is_err() {
+pub fn record<T, E>(roots: &[&dyn Saved], make: impl FnOnce() -> std::result::Result<T, E>, settle: impl FnOnce(T) -> T) -> (std::result::Result<T, E>, Option<Recording>) {
+    let is_new = roots.iter().all(|r| r.address() == 0);
+    if !is_new || [Zone::Library, Zone::Making].iter().any(|z| reserve(*z, ZONE).is_err()) {
         return (make(), None);
     }
-    Zone::Library.end().store(Zone::Library.start() + PAGE, Ordering::SeqCst);
-    let before = switch(Zone::Library);
-    let made = make();
+    [Zone::Library, Zone::Making].iter().for_each(|z| z.end().store(z.start() + PAGE, Ordering::SeqCst));
+    let before = switch(Zone::Making);
+    let made = make().map(|made| {
+        switch(Zone::Library);
+        IS_SETTLING.store(true, Ordering::Relaxed);
+        let settled = settle(made);
+        crate::alloc::wipe_own(Zone::Library);
+        IS_SETTLING.store(false, Ordering::Relaxed);
+        settled
+    });
     switch(before);
-    (made, Some(Recording { end: Zone::Library.end().load(Ordering::SeqCst) }))
+    let recording = made.is_ok().then(|| Recording { end: Zone::Library.end().load(Ordering::SeqCst) });
+    (made, recording)
+}
+
+pub struct Reserved {
+    file: File,
+    path: PathBuf,
+    new: PathBuf,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Waits {
+    ForOthers,
+    Never,
+}
+impl Reserved {
+    pub fn place(path: &Path) -> PathBuf {
+        path.with_added_extension("new")
+    }
+    pub fn of(path: &Path, waits: Waits) -> Result<Reserved> {
+        let new = Reserved::place(path);
+        loop {
+            std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
+            let file = File::options().create(true).truncate(false).write(true).open(&new)?;
+            match waits {
+                Waits::ForOthers => file.lock()?,
+                Waits::Never => file.try_lock()?,
+            }
+            let is_there = Facts::of(&new).is_ok_and(|f| Facts::of_file(&file).is_ok_and(|own| (own.device, own.inode) == (f.device, f.inode)));
+            if is_there {
+                file.set_len(0)?;
+                file.set_modified(SystemTime::now())?;
+                return match free_space(&file)? {
+                    0..SPACE_NEEDED => Err(Error::other("the disk is almost full")),
+                    _ => Ok(Reserved { file, path: path.to_owned(), new }),
+                };
+            }
+        }
+    }
+    pub fn give_up(self) {
+        let _ = std::fs::remove_file(&self.new);
+    }
 }
 
 pub struct Recording {
     end: usize,
 }
 impl Recording {
-    pub fn save(&self, path: &Path, identity: Hash128, roots: &[&dyn Saved], first: usize) -> Result<()> {
+    pub fn save(&self, to: Reserved, identity: Hash128, roots: &[&dyn Saved], first: usize) -> Result<()> {
         let len = (self.end - Zone::Library.start()).next_multiple_of(MAPPED_IN);
         assert!(commit(Zone::Library, Zone::Library.start() + len), "the last page of the image is there");
         let mut header = Header { magic: MAGIC, identity, made: nonce(), len, ..NO_HEADER };
@@ -296,22 +383,21 @@ impl Recording {
             *slot = root.address();
         }
         assert!(roots.len() < ROOTS && header.roots[..=roots.len()].iter().all(|r| Zone::of(*r as *const u8) == Zone::Library), "a root is outside the image");
-        let written = path.with_added_extension(std::process::id().to_string());
-        let publish = || {
-            let _held = hold_folder(path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
-            if header_of(path, identity).is_ok() { std::fs::remove_file(&written) } else { std::fs::rename(&written, path) }
-        };
-        let result = self.write(&written, &header, len).and_then(|()| publish());
-        if result.is_err() {
-            let _ = std::fs::remove_file(&written);
+        let since = |t: SystemTime| t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        header.written = since(SystemTime::now()) & !1;
+        let Reserved { file, path, new } = to;
+        let written = self.write(&file, &header, len).and_then(|()| std::fs::rename(&new, &path));
+        if written.is_err() {
+            let _ = file.set_len(0);
         }
-        result
+        written
     }
-    fn write(&self, path: &Path, header: &Header, len: usize) -> Result<()> {
-        let file = File::create(path)?;
+    fn write(&self, file: &File, header: &Header, len: usize) -> Result<()> {
         file.set_len(len as u64)?;
         file.write_all_at(bytes_of(header), 0)?;
-        write_filled(&file, Zone::Library.start(), 1..len / PAGE, |page| page * PAGE)
+        write_filled(file, Zone::Library.start(), 1..len / PAGE, |page| page * PAGE)?;
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(header.written))?;
+        file.sync_all()
     }
 }
 
@@ -334,8 +420,9 @@ fn write_filled(file: &File, start: usize, pages: std::ops::Range<usize>, offset
 fn header_of(path: &Path, identity: Hash128) -> Result<(File, Header)> {
     let file = File::open(path)?;
     let header: Header = read(&file, 0, NO_HEADER)?;
-    if header.magic != MAGIC || header.identity != identity || file.metadata()?.len() != header.len as u64 {
-        return Err(Error::other("made by another compiler"));
+    let facts = Facts::of_file(&file)?;
+    if header.magic != MAGIC || header.identity != identity || (facts.size, facts.modified) != (header.len as u64, (header.written as i64, 0)) {
+        return Err(Error::other("made by another compiler, or changed since"));
     }
     Ok((file, header))
 }
@@ -364,7 +451,7 @@ pub fn begin() -> bool {
     if current() != Zone::System {
         return false;
     }
-    for zone in [Zone::Kept, Zone::Scratch] {
+    for zone in [Zone::Kept, Zone::Scratch, Zone::Aside] {
         if reserve(zone, ZONE).is_err() {
             return false;
         }
@@ -376,5 +463,5 @@ pub fn begin() -> bool {
 }
 
 pub fn is_untouched() -> bool {
-    Zone::Kept.end().load(Ordering::Relaxed) == 0
+    !Zone::Kept.is_open()
 }

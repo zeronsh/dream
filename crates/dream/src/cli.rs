@@ -218,6 +218,7 @@ pub enum Cache {
 }
 
 pub const WORKER: &str = "lsp-worker";
+pub const MAKER: &str = "make-std";
 
 #[derive(Debug, PartialEq)]
 pub enum Request {
@@ -226,12 +227,13 @@ pub enum Request {
     Explain(Option<String>),
     Guide(Option<String>),
     Work,
+    Make { bits: u32 },
 }
 impl Request {
     pub fn reads_std(&self) -> bool {
         match self {
             Request::Run(o) => !matches!(o.command, Command::Clean | Command::Reduce | Command::Fmt | Command::Lsp | Command::Ir),
-            Request::Work => true,
+            Request::Work | Request::Make { .. } => true,
             _ => false,
         }
     }
@@ -388,6 +390,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             }));
         }
         WORKER => return Ok(Request::Work),
+        MAKER => return Ok(Request::Make { bits: if args.next().is_some_and(|b| b == "32") { 32 } else { 64 } }),
         "version" | "--version" | "-V" => return Ok(Request::Print(format!("dream {}\n", env!("CARGO_PKG_VERSION")))),
         _ => {}
     }

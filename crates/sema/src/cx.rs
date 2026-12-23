@@ -1,5 +1,5 @@
 use dream_base::packages::Reach;
-use dream_ast::{Ast, ExprId, ItemId, TyId};
+use dream_ast::{Ast, Sheet, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
 use dream_thir::{CKind, DefId, Program, Ty};
@@ -44,6 +44,7 @@ impl Names {
     }
 }
 
+#[derive(Clone)]
 pub struct Scope {
     pub parent: ScopeId,
     pub module: DefId,
@@ -107,7 +108,7 @@ impl Numbers {
 }
 
 pub struct Cx<'a> {
-    pub asts: &'a [Ast],
+    pub asts: &'a [Sheet],
     pub sm: &'a SourceMap,
     pub uses: Option<&'a crate::uses::Uses>,
     pub numbers: Numbers,
@@ -127,6 +128,18 @@ impl DerefMut for Cx<'_> {
     }
 }
 
+#[derive(Clone)]
+pub struct Declared {
+    pub constants: Vec<Option<Ty>>,
+    pub alias: Ty,
+}
+#[derive(Clone, Copy)]
+pub struct Literal {
+    pub is_negated: bool,
+    pub kind: dream_ast::ExprKind,
+}
+
+#[derive(Clone)]
 pub struct State {
     pub p: Program,
     pub src: IndexVec<DefId, Src>,
@@ -147,6 +160,9 @@ pub struct State {
     pub mentions: crate::mentions::Mentions,
     pub looked_into: (Vec<(u32, ItemId)>, bool),
     pub proof_scopes: FxHashMap<DefId, ScopeId>,
+    pub held: Option<FxHashMap<DefId, Vec<bool>>>,
+    pub declared: FxHashMap<DefId, Declared>,
+    pub literals: FxHashMap<DefId, Literal>,
     pub for_wasm: bool,
     pub lacks: &'static [(&'static str, &'static str)],
 }
@@ -172,6 +188,9 @@ impl Default for State {
             mentions: Default::default(),
             looked_into: Default::default(),
             proof_scopes: Default::default(),
+            held: None,
+            declared: Default::default(),
+            literals: Default::default(),
             for_wasm: false,
             lacks: &[],
         }
@@ -196,12 +215,26 @@ impl State {
     pub fn is_old(&self, d: DefId) -> bool {
         (d.0 as usize) < self.old.defs
     }
+    pub fn in_library(&self, d: DefId) -> bool {
+        (d.0 as usize) < self.p.library.defs
+    }
     pub fn new_defs(&self) -> impl Iterator<Item = DefId> + use<> {
         (self.old.defs as u32..self.p.defs.len() as u32).map(DefId)
     }
 }
 
 impl<'a> Cx<'a> {
+    pub fn literal_of(&self, thunk: DefId) -> Literal {
+        if self.in_library(thunk) {
+            return self.literals.get(&thunk).copied().unwrap_or(Literal { is_negated: false, kind: dream_ast::ExprKind::Error });
+        }
+        let src = self.src[thunk];
+        let a = &self.asts[src.ast as usize];
+        match a.exprs[src.thunk].kind {
+            dream_ast::ExprKind::Unary(dream_ast::UnOp::Neg, x) => Literal { is_negated: true, kind: a.exprs[x].kind },
+            kind => Literal { is_negated: false, kind },
+        }
+    }
     pub fn ast(&self, d: DefId) -> &'a Ast {
         &self.asts[self.src[d].ast as usize]
     }

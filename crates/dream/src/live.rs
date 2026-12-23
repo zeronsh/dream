@@ -61,7 +61,7 @@ impl<'a> Opened<'a> {
         if !keeps {
             o.cache = Cache::Off;
         }
-        let library = if in_std { Library::default() } else { Library::std()? };
+        let library = if in_std { Library::default() } else { Library::for_a_program()? };
         let key = fingerprint::build_key(&o, &origin.root, Path::new(EDITOR));
         let place = library.made.zip(key).zip(origin.project.cache_directory(&o)).and_then(|((made, key), directory)| Place::new(&directory.join("editor"), key, made));
         let (always, refresh) = refresh_asked();

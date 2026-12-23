@@ -576,20 +576,13 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn default_arg(&mut self, thunk: DefId, inst: &[Ty], ty: Ty, span: Span) -> ExprId {
-        let src = self.cx.src[thunk];
-        let a = &self.cx.asts[src.ast as usize];
         let ty = ty.subst(inst);
         if let Some(t) = self.ghost_of(ty) {
             let v = self.default_arg(thunk, inst, t, span);
             return self.push(ExprKind::Coerce(Coercion::ToGhost, v), ty, span);
         }
-        let mut e = src.thunk;
-        let mut neg = false;
-        if let ast::ExprKind::Unary(ast::UnOp::Neg, x) = a.exprs[e].kind {
-            e = x;
-            neg = true;
-        }
-        let literal = match a.exprs[e].kind {
+        let Literal { is_negated: neg, kind } = self.cx.literal_of(thunk);
+        let literal = match kind {
             ast::ExprKind::Int { value, .. } if ty.is_int() => Some(ExprKind::Int(if neg { -(value as i128) } else { value as i128 })),
             ast::ExprKind::Int { value, .. } if ty.is_float() => Some(ExprKind::Float((if neg { -(value as f64) } else { value as f64 }).to_bits())),
             ast::ExprKind::Float { bits, single, .. } if ty.is_float() => {

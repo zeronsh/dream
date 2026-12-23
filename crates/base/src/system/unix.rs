@@ -91,12 +91,6 @@ pub fn open_plain(path: &Path) -> Result<File> {
     File::options().read(true).custom_flags(WITHOUT_LINKS_OR_WAITING).open(path)
 }
 
-pub(crate) fn hold_folder(folder: &Path) -> Result<File> {
-    let folder = File::open(folder)?;
-    folder.lock()?;
-    Ok(folder)
-}
-
 pub struct Restart {
     program: CString,
     args: Vec<*const c_char>,

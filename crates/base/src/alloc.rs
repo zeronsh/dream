@@ -31,10 +31,11 @@ impl Heap {
 
 struct Heaps {
     now: Heap,
-    others: [Heap; 4],
+    others: [Heap; 6],
+    held_in: Option<Zone>,
 }
 thread_local!(static HEAPS: UnsafeCell<Heaps> = const {
-    UnsafeCell::new(Heaps { now: Heap::empty(Zone::System), others: [Heap::empty(Zone::System), Heap::empty(Zone::Library), Heap::empty(Zone::Kept), Heap::empty(Zone::Scratch)] })
+    UnsafeCell::new(Heaps { now: Heap::empty(Zone::System), others: [Heap::empty(Zone::System), Heap::empty(Zone::Library), Heap::empty(Zone::Kept), Heap::empty(Zone::Scratch), Heap::empty(Zone::Making), Heap::empty(Zone::Aside)], held_in: None })
 });
 
 pub(crate) fn enter_zone(zone: Zone) {
@@ -48,7 +49,22 @@ pub(crate) fn enter_zone(zone: Zone) {
     })
 }
 pub(crate) fn follow() {
-    enter_zone(image::current());
+    enter_zone(zone_of_thread());
+}
+fn held_in() -> Option<Zone> {
+    HEAPS.with(|h| unsafe { (*h.get()).held_in })
+}
+fn zone_of_thread() -> Zone {
+    held_in().unwrap_or_else(image::current)
+}
+pub fn apart<T>(run: impl FnOnce() -> T) -> T {
+    let change = |held_in: Option<Zone>| HEAPS.with(|h| unsafe { std::mem::replace(&mut (*h.get()).held_in, held_in) });
+    let before = change(Some(if Zone::Aside.is_open() { Zone::Aside } else { Zone::System }));
+    follow();
+    let result = run();
+    change(before);
+    follow();
+    result
 }
 pub fn start_afresh() {
     wipe_freed();
@@ -96,6 +112,13 @@ pub(crate) fn hold_known<T>(run: impl FnOnce() -> T) -> T {
     run()
 }
 
+pub(crate) fn wipe_own(zone: Zone) {
+    HEAPS.with(|h| {
+        let heaps = unsafe { &mut *h.get() };
+        std::iter::once(&mut heaps.now).chain(&mut heaps.others).filter(|h| h.zone == zone).for_each(wipe_heap);
+    });
+    image::wipe_spare(zone);
+}
 fn wipe_heap(heap: &mut Heap) {
     for (class, list) in heap.free.iter_mut().enumerate() {
         unsafe { wipe_list(list, class_size(class)) };
@@ -176,7 +199,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
     #[inline]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         if !small(l) {
-            return unsafe { alloc_large(image::current(), l) };
+            return unsafe { alloc_large(zone_of_thread(), l) };
         }
         HEAPS.with(|h| unsafe {
             let all = h.get();
@@ -219,7 +242,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         if !small(l) {
-            let zone = image::current();
+            let zone = zone_of_thread();
             if zone == Zone::System {
                 return unsafe { System.alloc_zeroed(l) };
             }

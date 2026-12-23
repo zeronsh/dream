@@ -37,9 +37,9 @@ fn checked(mut sm: SourceMap, all: bool) -> (Program, SourceMap, Vec<Diag>) {
             let id = dream_base::FileId(i);
             let (a, d) = dream_parse::parse_file(id, sm.file(id));
             diags.extend(d);
-            a
+            a.into()
         })
-        .collect();
+        .collect::<Vec<_>>();
     let expanded = dream_expand::expand_with(&mut asts, &mut sm, &Default::default(), dream_expand::Options::default());
     diags.extend(expanded.diags);
     let (p, d) = dream_sema::check(&asts, &sm, dream_sema::Options { check_all: all, hashes: true, ..Default::default() });
@@ -514,4 +514,21 @@ fn a_comparison_part_by_part_is_lawful_and_nothing_that_only_looks_like_one() {
     let mut lawful: Vec<&str> = p.impls.iter().filter(|(d, _)| !sh.is_std(**d) && crate::law::lawful(&sh, **d)).map(|(_, i)| p.defs[i.ty.as_adt().unwrap().0].name.as_str()).collect();
     lawful.sort_unstable();
     assert_eq!(lawful, ["Large", "Partly", "Whole"]);
+}
+
+#[test]
+fn a_packed_body_is_read_as_it_was() {
+    let (mut p, _, diags) = load("empty", "fn main() {}", true);
+    assert!(diags.is_empty());
+    prove_all(&mut p, Options { optimize: true, ..Options::default() }, None);
+    let before = p.bodies.clone();
+    p.pack_bodies();
+    let size: usize = before.raw.iter().flatten().map(|b| b.exprs.len()).sum();
+    let wrong: Vec<String> = p.defs.ids().filter(|d| format!("{:?}", p.contract(*d)) != format!("{:?}", before[*d].as_deref())).map(|d| p.path(d)).collect();
+    assert!(wrong.is_empty() && size > 100_000, "{}", wrong.join("\n"));
+    let changed = p.with_bodies().find(|d| before[*d].as_ref().is_some_and(|b| b.facts.iter().any(|f| *f != 0))).unwrap();
+    let mut other = before[changed].clone().unwrap();
+    other.facts.fill(0);
+    p.bodies[changed] = Some(other);
+    assert!(p.contract(changed).unwrap().facts.iter().all(|f| *f == 0));
 }

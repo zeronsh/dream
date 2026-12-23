@@ -1,4 +1,5 @@
 pub mod body;
+pub mod compact;
 pub mod intrinsic;
 pub mod order;
 pub mod program;

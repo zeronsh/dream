@@ -1,5 +1,5 @@
 use dream_base::Text;
-use dream_ast::{Ast, ItemId, ItemKind, UseTree};
+use dream_ast::{Ast, Sheet, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
 use crate::packages::{self, Access};
@@ -14,7 +14,7 @@ use std::sync::Arc;
 pub struct Embedded {
     name: &'static str,
     path: &'static str,
-    text: &'static str,
+    pub text: &'static str,
 }
 
 include!(concat!(env!("OUT_DIR"), "/std_modules.rs"));
@@ -54,7 +54,7 @@ pub fn proven_by(file: &Path) -> Option<PathBuf> {
 #[derive(Default)]
 pub struct Loaded {
     pub sources: SourceMap,
-    pub asts: Vec<Ast>,
+    pub asts: Vec<Sheet>,
     pub diags: Vec<Diag>,
     pub stamps: Vec<Stamp>,
 }
@@ -81,7 +81,7 @@ enum Lookup {
     Absent,
 }
 
-fn embedded(module: &str) -> Option<&'static Embedded> {
+pub fn embedded(module: &str) -> Option<&'static Embedded> {
     MODULES.binary_search_by_key(&module, |m| m.name).ok().map(|i| &MODULES[i])
 }
 
@@ -230,7 +230,7 @@ impl Loader {
                     }
                     (None, None) if is_std => {
                         if let Some(m) = embedded(&module) {
-                            return (stamps, Lookup::Module(module, Found { path: m.path.into(), text: m.text.into() }));
+                            return (stamps, Lookup::Module(module, Found { path: m.path.into(), text: Text::lasting(m.text) }));
                         }
                         segments = shorter;
                         continue;
@@ -280,7 +280,7 @@ impl Loader {
         });
         let mut all = vec![];
         for (ast, diags, paths) in parsed {
-            self.loaded.asts.push(ast);
+            self.loaded.asts.push(ast.into());
             self.loaded.diags.extend(diags);
             all.extend(paths);
         }

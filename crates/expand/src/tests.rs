@@ -1,11 +1,11 @@
 use dream_base::written::render;
 use crate::{Expanded, Options, expand_with};
-use dream_ast::Ast;
+use dream_ast::Sheet;
 use dream_base::{FileId, SourceMap};
 
 pub struct Run {
     pub sm: SourceMap,
-    pub asts: Vec<Ast>,
+    pub asts: Vec<Sheet>,
     pub out: Expanded,
 }
 
@@ -28,7 +28,7 @@ fn run_within(modules: &[(&str, &str)], limits: Options) -> Run {
         let id = sm.add(format!("{name}.dream"), name, text);
         let (ast, diags) = dream_parse::parse_file(id, sm.file(id));
         assert!(diags.is_empty(), "{}", diags[0].render(&sm, false));
-        asts.push(ast);
+        asts.push(ast.into());
     }
     let out = expand_with(&mut asts, &mut sm, &Default::default(), Options { record: true, ..limits });
     Run { sm, asts, out }

@@ -2,7 +2,7 @@ use crate::*;
 use dream_base::index::Idx;
 use dream_base::par::{Gather, par_map_large};
 
-macro_rules! arenas {
+macro_rules! joined {
     ($($arena:ident: $t:ty),* $(,)?) => {
         #[derive(Clone, Copy, Default)]
         struct Offsets { tokens: u32, $($arena: u32),* }
@@ -49,12 +49,18 @@ fn from_raw<T, A: Arena<T>>(raw: Vec<T>) -> A {
     A::of(raw)
 }
 
-arenas! {
-    items: Item, exprs: Expr, pats: Pat, tys: Ty, stmts: Stmt, expr_lists: ExprId, pat_lists: PatId, ty_lists: TyId, item_lists: ItemId, segs: PathSeg,
-    generic_args: GenericArg, generic_params: GenericParam, args: Arg, params: Param, fn_ty_params: FnTyParam, closure_params: ClosureParam, fields: FieldDecl,
-    variants: VariantDecl, field_inits: FieldInit, field_pats: FieldPat, arms: Arm, interp: InterpPart, attrs: Attr, wheres: WhereClause, loop_specs: LoopSpec,
-    uses: UseTree, idents: Ident,
+macro_rules! arenas {
+    ($do:ident) => {
+        $do! {
+            items: Item, exprs: Expr, pats: Pat, tys: Ty, stmts: Stmt, expr_lists: ExprId, pat_lists: PatId, ty_lists: TyId, item_lists: ItemId, segs: PathSeg,
+            generic_args: GenericArg, generic_params: GenericParam, args: Arg, params: Param, fn_ty_params: FnTyParam, closure_params: ClosureParam, fields: FieldDecl,
+            variants: VariantDecl, field_inits: FieldInit, field_pats: FieldPat, arms: Arm, interp: InterpPart, attrs: Attr, wheres: WhereClause, loop_specs: LoopSpec,
+            uses: UseTree, idents: Ident,
+        }
+    };
 }
+pub(crate) use arenas;
+arenas!(joined);
 
 trait Moved {
     fn moved(self, by: &Offsets) -> Self;
@@ -68,7 +74,11 @@ macro_rules! ids {
         }
     )*};
 }
-ids!(ItemId items ExprId exprs PatId pats TyId tys);
+macro_rules! all_ids {
+    ($do:ident) => { $do! { ItemId items ExprId exprs PatId pats TyId tys } };
+}
+pub(crate) use all_ids;
+all_ids!(ids);
 
 macro_rules! lists {
     ($($t:ident $arena:ident)*) => {$(
@@ -118,30 +128,36 @@ macro_rules! structs {
         }
     )*};
 }
-structs! {
-    Path { segs, span }
-    PathSeg { name, args }
-    GenericParam { name, bounds, const_ty }
-    WhereClause { ty, bounds }
-    Ty { kind, span }
-    FnTyParam { name, mode, ty, from }
-    Attr { name, args, arguments, applied, span }
-    Item { kind, name, span, is_pub, attrs, tokens }
-    Generics { params, wheres }
-    FnDecl { flavor, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens }
-    Param { name, mode, ty, from, default }
-    FieldDecl { name, ty, default, attrs, ghost }
-    VariantDecl { name, fields, shape, attrs }
-    UseTree { path, alias, children, braced }
-    Pat { kind, span }
-    FieldPat { name, pat }
-    Expr { kind, span }
-    Arg { name, mode, value }
-    FieldInit { name, mode, value }
-    ClosureParam { pat, mode, ty, from }
-    Arm { pat, guard, body }
-    Stmt { kind, span }
+macro_rules! all_structs {
+    ($do:ident) => {
+        $do! {
+            Path { segs, span }
+            PathSeg { name, args }
+            GenericParam { name, bounds, const_ty }
+            WhereClause { ty, bounds }
+            Ty { kind, span }
+            FnTyParam { name, mode, ty, from }
+            Attr { name, args, arguments, applied, span }
+            Item { kind, name, span, is_pub, attrs, tokens }
+            Generics { params, wheres }
+            FnDecl { flavor, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens }
+            Param { name, mode, ty, from, default }
+            FieldDecl { name, ty, default, attrs, ghost }
+            VariantDecl { name, fields, shape, attrs }
+            UseTree { path, alias, children, braced }
+            Pat { kind, span }
+            FieldPat { name, pat }
+            Expr { kind, span }
+            Arg { name, mode, value }
+            FieldInit { name, mode, value }
+            ClosureParam { pat, mode, ty, from }
+            Arm { pat, guard, body }
+            Stmt { kind, span }
+        }
+    };
 }
+pub(crate) use all_structs;
+all_structs!(structs);
 
 macro_rules! enums {
     ($($t:ident { $($unit:ident)* } { $($tuple:ident($($x:ident),*))* } { $($record:ident { $($f:ident),* })* })*) => {$(
@@ -157,29 +173,35 @@ macro_rules! enums {
         }
     )*};
 }
-enums! {
-    GenericArg {} { Ty(a) Const(a) } {}
-    LoopSpec {} { Invariant(a) Decreases(a) } {}
-    InterpPart {} { Lit(a) } { Expr { value, spec } }
-    TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, from, needs, fails, like } MacroCall { path, tokens } }
-    ItemKind { Error } { Fn(a) Use(a) } {
-        Struct { generics, fields, invariants, linear, tuple } Enum { generics, variants } TypeAlias { generics, ty, bounds } Const { ty, value } Trait { generics, supers, items }
-        Service { generics, items } Impl { generics, of, ty, items } Foreign { library, alone, items } Law { params, body } Test { params, requires, body } MacroCall { path, tokens }
-    }
-    PatKind { Error Wild } { Lit(a) Tuple(a) Path(a) Or(a) } {
-        Bind { name, mode, sub } Range { lo, hi, inclusive } Seq { before, rest, after } TupleVariant { path, pats } Record { path, fields, rest } MacroCall { path, tokens }
-    }
-    StmtKind {} { Expr(a) Ghost(a) Defer(a) Assume(a) Expect(a) Item(a) } { Let { pat, mutable, ty, init, els, ghost } Provide { service, value } Assert { cond, by } Step { goal, by } }
-    ExprKind { Error } {
-        Bool(a) Char(a) Byte(a) Str(a) ByteStr(a) Interp(a) Path(a) Unary(a, b) Binary(a, b, c) Cast(a, b) Is(a, b) Field(a, b) Index(a, b) Tuple(a) Array(a) Repeat(a, b)
-        Paren(a) Move(a) Return(a) Become(a) Fail(a) Yield(a) Propagate(a) ToResult(a) Comptime(a) Quote(a)
-    } {
-        Int { value, suffix } Float { bits, single, suffix } Assign { op, place, value } Call { callee, args } Method { recv, name, targs, args } Range { lo, hi, inclusive }
-        Struct { path, fields, base } Block { stmts, tail } If { cond, then, els } Match { scrut, mode, arms } Loop { label, specs, body } While { label, cond, specs, body }
-        For { label, pat, iter, mode, specs, body } Break { label, value } Continue { label } Catch { value, arms } Else { value, block }
-        Closure { params, body, owned, trailing } MacroCall { path, tokens } Quant { forall, var, range, body }
-    }
+macro_rules! all_enums {
+    ($do:ident) => {
+        $do! {
+            GenericArg {} { Ty(a) Const(a) } {}
+            LoopSpec {} { Invariant(a) Decreases(a) } {}
+            InterpPart {} { Lit(a) } { Expr { value, spec } }
+            TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, from, needs, fails, like } MacroCall { path, tokens } }
+            ItemKind { Error } { Fn(a) Use(a) } {
+                Struct { generics, fields, invariants, linear, tuple } Enum { generics, variants } TypeAlias { generics, ty, bounds } Const { ty, value } Trait { generics, supers, items }
+                Service { generics, items } Impl { generics, of, ty, items } Foreign { library, alone, items } Law { params, body } Test { params, requires, body } MacroCall { path, tokens }
+            }
+            PatKind { Error Wild } { Lit(a) Tuple(a) Path(a) Or(a) } {
+                Bind { name, mode, sub } Range { lo, hi, inclusive } Seq { before, rest, after } TupleVariant { path, pats } Record { path, fields, rest } MacroCall { path, tokens }
+            }
+            StmtKind {} { Expr(a) Ghost(a) Defer(a) Assume(a) Expect(a) Item(a) } { Let { pat, mutable, ty, init, els, ghost } Provide { service, value } Assert { cond, by } Step { goal, by } }
+            ExprKind { Error } {
+                Bool(a) Char(a) Byte(a) Str(a) ByteStr(a) Interp(a) Path(a) Unary(a, b) Binary(a, b, c) Cast(a, b) Is(a, b) Field(a, b) Index(a, b) Tuple(a) Array(a) Repeat(a, b)
+                Paren(a) Move(a) Return(a) Become(a) Fail(a) Yield(a) Propagate(a) ToResult(a) Comptime(a) Quote(a)
+            } {
+                Int { value, suffix } Float { bits, single, suffix } Assign { op, place, value } Call { callee, args } Method { recv, name, targs, args } Range { lo, hi, inclusive }
+                Struct { path, fields, base } Block { stmts, tail } If { cond, then, els } Match { scrut, mode, arms } Loop { label, specs, body } While { label, cond, specs, body }
+                For { label, pat, iter, mode, specs, body } Break { label, value } Continue { label } Catch { value, arms } Else { value, block }
+                Closure { params, body, owned, trailing } MacroCall { path, tokens } Quant { forall, var, range, body }
+            }
+        }
+    };
 }
+pub(crate) use all_enums;
+all_enums!(enums);
 
 impl Ast {
     pub fn join(parts: Vec<Ast>) -> Ast {

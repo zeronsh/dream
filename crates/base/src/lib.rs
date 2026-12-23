@@ -1,4 +1,5 @@
 
+pub mod compact;
 pub mod content;
 pub mod crash;
 pub mod alloc;
@@ -7,6 +8,7 @@ pub mod render;
 pub mod similar;
 pub mod generated;
 pub mod hash;
+pub mod ids;
 pub mod image;
 pub mod index;
 pub mod json;
@@ -31,6 +33,6 @@ pub use diag::{Diag, Severity};
 pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};
 pub use index::{BitSet, IndexVec, List, Pool};
 pub use map::Mapping;
-pub use slots::Slots;
+pub use slots::{Opened, Slots};
 pub use source::{Text, FileId, Move, SourceFile, SourceMap, Span};
 pub use symbol::{Symbol, sym};

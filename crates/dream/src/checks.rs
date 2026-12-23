@@ -28,8 +28,8 @@ pub fn unproven(p: &Program, sources: &SourceMap, all: bool) -> String {
     let mut out = String::new();
     let mut totals = [(0, 0); KINDS.len()];
     let mut asserts = (0, 0);
-    for (d, b) in p.bodies.iter_enumerated() {
-        let Some(b) = b else { continue };
+    for d in p.with_bodies() {
+        let Some(b) = p.contract(d) else { continue };
         if p.fns.get(&d).is_none_or(|s| s.flavor != FnFlavor::Normal) || !all && p.path(d).starts_with("std.") {
             continue;
         }

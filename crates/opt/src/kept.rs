@@ -7,7 +7,7 @@ use crate::ipo::inline::is_too_large;
 use crate::ipo::schedule;
 use crate::ipo::summarize::Cost;
 use crate::pipeline::{complete, middle, prepare};
-use crate::packed::pack;
+use dream_ir::compact::pack;
 use crate::pm::{Finished, Inliner, ModCx, Read, Timing};
 use crate::summary::{Summaries, Summary};
 use crate::versions::{Version, Versions};

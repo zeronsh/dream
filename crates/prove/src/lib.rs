@@ -300,14 +300,14 @@ pub fn conditions_of_trusted(p: &Program) -> Conditions {
     let own = |d: DefId| p.is_trusted(d) && !p.is_std(d);
     let mut all = conditions(p, own);
     believe_marked(p, own, &mut all);
-    let mut called: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
+    let mut called: Vec<DefId> = p.of_c().map(|f| f.0).filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
     called.sort();
     all.assumed.extend(called.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
     all
 }
 pub fn assumed_by_word(p: &Program, of: impl IntoIterator<Item = DefId>) -> Vec<Assumption> {
     let mut all = vec![];
-    for (owner, b) in of.into_iter().filter_map(|d| Some((d, p.bodies.get(d)?.as_ref()?))) {
+    for (owner, b) in of.into_iter().filter_map(|d| Some((d, p.contract(d)?))) {
         for s in &b.stmts.raw {
             if let StmtKind::Assume(c) = s.kind {
                 all.push(Assumption { span: s.span, owner, what: dream_base::Symbol::intern(&words::Words { p, b, names: &Default::default() }.whole(c)), raw: false, outside: None });
@@ -343,7 +343,7 @@ fn believe_marked(p: &Program, own: impl Fn(DefId) -> bool, all: &mut Conditions
 }
 pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
     let sh = Shared::new(p);
-    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.as_ref().is_some_and(|b| b.value.0.is_some())).map(|b| b.0).filter(|d| of(*d)).collect();
+    let work: Vec<DefId> = p.with_bodies().filter(|d| of(*d) && p.contract(*d).is_some_and(|b| b.value.0.is_some())).collect();
     let normal = |d: &DefId| p.fns.get(d).is_none_or(|s| s.flavor == FnFlavor::Normal) && matches!(p.defs[*d].kind, DefKind::Fn);
     let work: Vec<DefId> = work.into_iter().filter(normal).filter(|d| sh.touches_memory(p.body(*d).unwrap())).collect();
     let parts = par_map(work.len(), 1, |i| {
@@ -500,7 +500,7 @@ pub struct Kept {
 
 fn orders<'s>(sh: &'s Shared, options: Options) -> impl Iterator<Item = DefId> + 's {
     let of_order = |i: &ImplOf| matches!(i, ImplOf::Trait(t) if [sh.ids.ord, sh.ids.eq].contains(&t.def));
-    sh.p.impls.iter().filter(move |(d, i)| d.0 as usize >= options.first && !sh.is_std(**d) && of_order(&i.of)).map(|(d, _)| *d)
+    sh.p.impls.iter_from(if options.first >= sh.p.library.defs { sh.p.library.impls } else { 0 }).filter(move |(d, i)| d.0 as usize >= options.first && !sh.is_std(**d) && of_order(&i.of)).map(|(d, _)| *d)
 }
 
 fn lawful_orders<'p>(sh: &'p Shared<'p>, all: &[DefId]) -> Vec<(DefId, bool, Reads)> {
@@ -634,7 +634,7 @@ pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCach
 }
 
 pub fn prove_and_keep(p: &mut Program, options: Options, cache: Option<&dyn ProofCache>) -> Proved {
-    let work: Vec<DefId> = p.bodies.iter_enumerated().skip(options.first).filter(|b| b.1.is_some()).map(|b| b.0).collect();
+    let work: Vec<DefId> = p.with_bodies().filter(|d| d.0 as usize >= options.first).collect();
     let sh = Shared::new(p);
     let (results, closures) = prove_each(&sh, &work, options, cache);
     let mut unlawful = FxHashSet::default();

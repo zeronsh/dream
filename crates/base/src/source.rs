@@ -1,5 +1,8 @@
 
 use crate::Diag;
+use crate::Opened;
+use crate::compact::{Compact, Reader, Writer};
+use crate::image::lasting;
 use crate::package::Package;
 use crate::packages::Packages;
 use crate::symbol::Symbol;
@@ -56,7 +59,57 @@ pub struct Fragment {
     pub site: Span,
     pub by: Symbol,
     pub maker: u32,
-    pub tokens: Vec<Token>,
+    pub tokens: Tokens,
+}
+#[derive(Clone, Debug)]
+pub enum Tokens {
+    Open(Vec<Token>),
+    Closed(Closed),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Closed {
+    starts: &'static [u32],
+    bytes: &'static [u8],
+    i: u32,
+    len: u32,
+}
+static OPENED: Opened<Vec<Token>> = Opened::new();
+
+impl Closed {
+    fn all(made: &[Fragment]) -> Vec<Fragment> {
+        let mut w = Writer::default();
+        let mut starts = vec![];
+        for f in made {
+            starts.push(w.out.len() as u32);
+            w.place = Span::NONE;
+            f.tokens.iter().for_each(|t| t.put(&mut w));
+        }
+        let (starts, bytes) = (lasting(&starts), lasting(&w.done()));
+        made.iter().zip(0..).map(|(f, i)| Fragment { tokens: Tokens::Closed(Closed { starts, bytes, i, len: f.tokens.len() as u32 }), ..*f }).collect()
+    }
+}
+impl Tokens {
+    pub fn len(&self) -> usize {
+        match self {
+            Tokens::Open(all) => all.len(),
+            Tokens::Closed(c) => c.len as usize,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+impl std::ops::Deref for Tokens {
+    type Target = [Token];
+    fn deref(&self) -> &[Token] {
+        match self {
+            Tokens::Open(all) => all,
+            Tokens::Closed(c) => OPENED.get(c.bytes.as_ptr() as usize, c.starts.len(), c.i as usize, || {
+                let r = &mut Reader::new(&c.bytes[c.starts[c.i as usize] as usize..]);
+                (0..c.len).map(|_| Token::take(r)).collect()
+            }),
+        }
+    }
 }
 impl std::fmt::Debug for Span {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -72,6 +125,9 @@ pub struct Text {
 impl Text {
     pub fn keep_forever(&mut self) {
         std::mem::forget(self.owner.take());
+    }
+    pub const fn lasting(text: &'static str) -> Text {
+        Text { text, owner: None }
     }
 }
 impl<T: Into<Arc<str>>> From<T> for Text {
@@ -183,6 +239,9 @@ impl SourceMap {
     pub fn keep_forever(&mut self) {
         self.files.iter_mut().for_each(|f| f.text.keep_forever());
         self.files = crate::alloc::with_room(self.files.iter().cloned());
+    }
+    pub fn copied(&self) -> SourceMap {
+        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()), moves: self.moves.clone(), packages: Arc::default(), made: Arc::new(Closed::all(&self.made)) }
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]

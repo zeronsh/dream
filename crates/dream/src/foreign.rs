@@ -6,7 +6,7 @@ mod windows;
 use crate::bundle;
 use crate::cli::Options;
 use crate::modules::{Stamp, imports};
-use dream_ast::{Ast, ItemId, ItemKind};
+use dream_ast::{Ast, Sheet, ItemId, ItemKind};
 use dream_base::similar::Closest;
 use dream_base::{FxHashSet, SourceMap, Symbol};
 use dream_ir::Module;
@@ -27,7 +27,7 @@ pub fn is_library(output: &Path) -> bool {
     output.extension().is_some_and(|e| e == "so" || e == "a" || e == "dylib")
 }
 
-pub fn form(o: &Options, asts: &[Ast]) -> Form {
+pub fn form(o: &Options, asts: &[Sheet]) -> Form {
     let of_windows = |f: &Path| o.target.os == Os::Windows && f.extension().is_some_and(|e| e == "dll" || e == "lib");
     if o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
         return Form::Library;
@@ -35,7 +35,7 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
     if !o.target.is_wasm() && !o.target.is_bare() && asts.iter().any(|a| a.speaks_c) || o.target.os == Os::Android { Form::Hosted } else { Form::Static }
 }
 
-pub fn formed(o: &Options, asts: &[Ast], sources: &SourceMap) -> Result<Options, String> {
+pub fn formed(o: &Options, asts: &[Sheet], sources: &SourceMap) -> Result<Options, String> {
     let form = form(o, asts);
     if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::RV64_LINUX, Target::X64_FREEBSD, Target::A64_FREEBSD, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::A64_ANDROID, Target::X64_ANDROID].contains(&o.target.plain()) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
@@ -54,7 +54,7 @@ pub fn with_form(o: &Options, form: Form, moves_tasks: bool) -> Options {
     Options { target: Target { form, moves_tasks, ..o.target }, ..o.clone() }
 }
 
-pub fn moves_tasks(asts: &[Ast], sources: &SourceMap) -> bool {
+pub fn moves_tasks(asts: &[Sheet], sources: &SourceMap) -> bool {
     asts.iter().any(|a| a.root.iter().any(|item| names_cores(a, *item, sources)))
 }
 
@@ -63,7 +63,7 @@ pub fn names_cores(ast: &Ast, item: ItemId, sources: &SourceMap) -> bool {
     !is_of_std && imports(ast, &[item]).iter().any(|path| path.starts_with(&["std", "cores"]))
 }
 
-pub fn libraries(asts: &[Ast]) -> Vec<Symbol> {
+pub fn libraries(asts: &[Sheet]) -> Vec<Symbol> {
     let named = asts.iter().flat_map(|a| a.items.iter()).filter_map(|i| if let ItemKind::Foreign { library, alone: false, .. } = i.kind { Some(library) } else { None });
     let mut all: Vec<Symbol> = named.collect();
     all.sort_by_key(|s| s.as_str());
@@ -71,7 +71,7 @@ pub fn libraries(asts: &[Ast]) -> Vec<Symbol> {
     all
 }
 
-pub fn stamps(o: &Options, asts: &[Ast]) -> Vec<Stamp> {
+pub fn stamps(o: &Options, asts: &[Sheet]) -> Vec<Stamp> {
     let of_bundle = bundle::stamps(o);
     if form(o, asts) == Form::Static || o.target.plain() != Target::host() && !o.target.os.is_ios() && o.target.os != Os::Android {
         return of_bundle;

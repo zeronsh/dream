@@ -41,7 +41,7 @@ fn is_left_open(sig: &FnSig) -> bool {
 impl Handlers {
     pub fn new(p: &Program) -> Handlers {
         let mut h = Handlers::default();
-        for (_, i) in p.impls.iter() {
+        for i in p.impls_of_service.values().flatten().map(|i| &p.impls[i]) {
             let ImplOf::Service(s, _) = i.of else { continue };
             let facts = h.of.entry(s).or_default();
             let mut changes = false;

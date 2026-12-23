@@ -227,7 +227,7 @@ pub enum Word {
 
 fn handlers(p: &Program) -> BitSet {
     let mut handlers = BitSet::default();
-    for i in p.impls.values() {
+    for i in p.impls_of_service.values().flatten().map(|i| &p.impls[i]) {
         if let (ImplOf::Service(..), TyKind::Adt(d, _)) = (i.of, i.ty.kind()) {
             handlers.insert(d.0 as usize);
         }
@@ -986,11 +986,11 @@ impl<'a> Cx<'a> {
         self.p.export(d).filter(|_| self.opts.target.form == Form::Library || self.opts.target.is_wasm() && !self.opts.tests)
     }
     pub fn exports(&self) -> impl Iterator<Item = (DefId, Symbol)> {
-        self.p.defs.ids().filter_map(|d| Some((d, self.exported(d)?)))
+        self.p.of_c().filter_map(|(d, _)| Some((d, self.exported(d)?)))
     }
     pub fn places(&self) -> impl Iterator<Item = (DefId, Symbol)> {
         let is_library = self.opts.target.form == Form::Library;
-        self.p.defs.ids().filter_map(move |d| Some((d, self.p.shown_place(d).filter(|_| is_library)?)))
+        self.p.of_c().filter_map(move |(d, _)| Some((d, self.p.shown_place(d).filter(|_| is_library)?)))
     }
     pub fn name_of(&self, k: &InstKey) -> String {
         let mut s = if k.def.is_some() { self.p.path(k.def) } else { String::new() };

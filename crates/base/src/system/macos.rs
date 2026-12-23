@@ -33,6 +33,8 @@ unsafe extern "C" {
 
 pub(crate) fn prefer_huge_pages(_: usize, _: usize) {}
 
+pub(crate) fn fill(_: usize, _: usize) {}
+
 pub fn share_one_heap() {}
 
 pub fn grow_heaps_in_large_steps() {}

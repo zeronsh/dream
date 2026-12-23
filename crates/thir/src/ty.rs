@@ -1,6 +1,8 @@
 use crate::program::DefId;
 use dream_base::hash::StableHasher;
-use dream_base::image::{Root, Saved};
+use dream_base::ids::Ids;
+use dream_base::image::{Root, Saved, lasting, lasting_room};
+use std::alloc::Layout;
 use dream_base::{FxHashMap, Symbol};
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
@@ -130,7 +132,7 @@ struct Entry {
 const SHARDS: usize = 32;
 const BASE: usize = 1024;
 struct Interner {
-    shards: [Mutex<FxHashMap<TyKind, Ty>>; SHARDS],
+    shards: [Mutex<Ids>; SHARDS],
     lists: [Mutex<FxHashMap<Tys, ()>>; SHARDS],
     chunks: [AtomicPtr<Entry>; 22],
     next: AtomicU32,
@@ -166,15 +168,26 @@ static INTERNER: Root<Interner> = Root::new(|| {
     i
 });
 
-type FnTypes = Mutex<FxHashMap<u64, Vec<&'static FnTy>>>;
-static FNS: Root<FnTypes> = Root::new(Mutex::default);
+fn copies<T: Clone, const N: usize>(shards: &[Mutex<T>; N]) -> [Mutex<T>; N] {
+    shards.each_ref().map(|s| Mutex::new(s.lock().unwrap().clone()))
+}
+impl Clone for Interner {
+    fn clone(&self) -> Interner {
+        Interner { shards: copies(&self.shards), lists: copies(&self.lists), chunks: self.chunks.each_ref().map(|c| AtomicPtr::new(c.load(Ordering::Acquire))), next: AtomicU32::new(self.next.load(Ordering::Acquire)) }
+    }
+}
+#[derive(Default)]
+struct FnTypes(Mutex<FxHashMap<u64, Vec<&'static FnTy>>>);
+impl Clone for FnTypes {
+    fn clone(&self) -> FnTypes {
+        FnTypes(Mutex::new(self.0.lock().unwrap().clone()))
+    }
+}
+static FNS: Root<FnTypes> = Root::new(FnTypes::default);
 
-pub fn gather() {
-    let i = INTERNER.get();
-    let mut kinds = i.shards.each_ref().map(|s| s.lock().unwrap());
-    kinds.iter_mut().for_each(|s| **s = s.clone());
-    let mut lists = i.lists.each_ref().map(|s| s.lock().unwrap());
-    lists.iter_mut().for_each(|s| **s = s.clone());
+pub fn settle() {
+    INTERNER.settle();
+    FNS.settle();
 }
 
 pub fn saved() -> [&'static dyn Saved; 2] {
@@ -222,15 +235,16 @@ impl Interner {
     }
     fn intern_shared(&self, kind: TyKind, h: u64) -> Ty {
         let mut g = self.shards[h as usize >> 17 & (SHARDS - 1)].lock().unwrap();
-        if let Some(t) = g.get(&kind) {
-            return *t;
+        let short = (h >> 32) as u32;
+        if let Some(t) = g.find(short, |t| self.entry(t).kind == kind) {
+            return Ty(t);
         }
         let flags = self.flags_of(&kind);
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (k, o) = locate(id);
         let mut p = self.chunks[k].load(Ordering::Acquire);
         if p.is_null() {
-            let fresh = Box::into_raw(Box::<[Entry]>::new_uninit_slice(BASE << k)) as *mut Entry;
+            let fresh = lasting_room(Layout::array::<Entry>(BASE << k).unwrap()).cast::<Entry>();
             p = match self.chunks[k].compare_exchange(std::ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => fresh,
                 Err(c) => c,
@@ -238,7 +252,7 @@ impl Interner {
         }
         unsafe { p.add(o).write(Entry { kind, flags, size: self.size_of(&kind) }) };
         let t = Ty(id << 1 | (flags != 0) as u32);
-        g.insert(kind, t);
+        g.insert(short, t.0);
         t
     }
     fn size_of(&self, k: &TyKind) -> u32 {
@@ -289,7 +303,7 @@ pub fn intern_tys(ts: &[Ty]) -> Tys {
         let l = match g.get_key_value(ts) {
             Some((k, _)) => *k,
             None => {
-                let l: Tys = Box::leak(ts.to_vec().into_boxed_slice());
+                let l: Tys = lasting(ts);
                 g.insert(l, ());
                 l
             }
@@ -370,13 +384,13 @@ impl Ty {
         let (needs, fails) = (intern_tys(needs), error_list(fails));
         let mut h = dream_base::hash::FxHasher::default();
         (kind, params, ret, needs, fails, from, like).hash(&mut h);
-        let mut g = FNS.get().lock().unwrap();
+        let mut g = FNS.get().0.lock().unwrap();
         let bucket = g.entry(h.finish()).or_default();
         let same = |f: &&&'static FnTy| f.kind == kind && f.params == params && f.ret == ret && f.needs == needs && f.fails == fails && f.from == from && f.like == like;
         let ft: &'static FnTy = match bucket.iter().find(same) {
             Some(f) => f,
             None => {
-                let f: &'static FnTy = Box::leak(Box::new(FnTy { kind, params: Box::leak(params.to_vec().into_boxed_slice()), ret, needs, fails, from: Box::leak(from.to_vec().into_boxed_slice()), like }));
+                let f: &'static FnTy = &lasting(&[FnTy { kind, params: lasting(params), ret, needs, fails, from: lasting(from), like }])[0];
                 bucket.push(f);
                 f
             }

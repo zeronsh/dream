@@ -1,4 +1,4 @@
-use dream_ast::{Ast, ItemKind};
+use dream_ast::{ItemKind, Sheet};
 use dream_base::packages::Packages;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, SourceMap, Span, sym};
 use dream_thir::{Assumption, Body, Callee, DefId, DefKind, ExprKind, FnFlavor, ImplOf, Intrinsic, Program, StmtKind, Ty, TyKind};
@@ -38,7 +38,7 @@ impl<'a> Doors<'a> {
         if known.is_some() {
             return doors;
         }
-        for i in p.impls.values() {
+        for i in p.impls_of_service.values().flatten().map(|i| &p.impls[i]) {
             let ImplOf::Service(s, _) = i.of else { continue };
             let Some((handler, _)) = i.ty.as_adt().filter(|(a, _)| p.is_std(*a) && p.is_std(s) && Some(&s) != p.lang.items.get(&sym::ALLOC)) else { continue };
             if p.services[&s].root_handler.is_some() && !doors.handlers.contains(&handler) && i.methods.values().any(|m| doors.reaches_the_system(*m)) {
@@ -223,11 +223,11 @@ fn named(packages: &Packages, path: &str) -> String {
     }
 }
 
-pub fn of_packages(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption]) -> Vec<Rights> {
+pub fn of_packages(p: &Program, sources: &SourceMap, asts: &[Sheet], raw: &[Assumption]) -> Vec<Rights> {
     found(p, sources, asts, raw, &mut None, None)
 }
 
-fn found(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], known: &mut Option<Known>, changed: Option<&[DefId]>) -> Vec<Rights> {
+fn found(p: &Program, sources: &SourceMap, asts: &[Sheet], raw: &[Assumption], known: &mut Option<Known>, changed: Option<&[DefId]>) -> Vec<Rights> {
     if sources.packages.is_alone() {
         return vec![];
     }
@@ -243,8 +243,8 @@ fn found(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], kno
             f.assume(&dream_prove::assumed_by_word(p, changed.iter().copied().filter(|d| !p.is_std(*d))));
         }
         None => {
-            for a in asts.iter().filter(|a| (a.file.0.0 as usize) < sources.files.len()) {
-                let Some(member) = sources.packages.number_of(&sources.file(a.file.0).module) else { continue };
+            for a in asts.iter().filter(|a| (a.file().0 as usize) < sources.files.len()) {
+                let Some(member) = sources.packages.number_of(&sources.file(a.file()).module) else { continue };
                 for i in a.items.iter() {
                     if let ItemKind::Foreign { library, .. } = i.kind {
                         f.add(member, format!("foreign {library}"), i.span);
@@ -267,7 +267,7 @@ fn found(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], kno
     found
 }
 
-pub fn unaccepted(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], runs_tests: bool, known: &mut Option<Known>, changed: Option<&[DefId]>) -> Vec<Diag> {
+pub fn unaccepted(p: &Program, sources: &SourceMap, asts: &[Sheet], raw: &[Assumption], runs_tests: bool, known: &mut Option<Known>, changed: Option<&[DefId]>) -> Vec<Diag> {
     let mut diags = vec![];
     for (m, rights) in sources.packages.members.iter().zip(found(p, sources, asts, raw, known, changed)).filter(|m| !m.0.is_vouched_for) {
         let new: Vec<(&String, &Span)> = rights.iter().filter(|(line, _)| (runs_tests || !line.starts_with(OF_TESTS)) && !m.accepted.iter().any(|a| a == *line)).collect();
@@ -316,7 +316,7 @@ mod tests {
         let mut addresses: BTreeSet<(DefId, usize)> = BTreeSet::new();
         loop {
             let before = addresses.len();
-            for (d, b) in p.bodies.iter_enumerated().filter_map(|(d, b)| Some((d, b.as_ref()?))) {
+            for (d, b) in p.with_bodies().filter_map(|d| Some((d, p.contract(d)?))) {
                 let bound = b.stmts.raw.iter().filter_map(|s| match s.kind {
                     StmtKind::Let { pat, init, .. } if init.is_some() => match b.pats[pat].kind { PatKind::Bind { local, .. } => Some((local, init)), _ => None },
                     _ => None,

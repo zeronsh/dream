@@ -13,7 +13,7 @@ fn judged(name: &str, text: &str, of_std: bool) -> (Vec<String>, Tally) {
     }
     let sh = Shared::new(&p);
     let only = std::env::var("PROVE_ONLY").unwrap_or_default();
-    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && sh.is_std(b.0) == of_std && p.path(b.0).contains(&only)).map(|b| b.0).collect();
+    let work: Vec<DefId> = p.with_bodies().filter(|d| sh.is_std(*d) == of_std && p.path(*d).contains(&only)).collect();
     let parts = dream_base::par::par_map(work.len().div_ceil(8), 1, |i| {
         let mut prover = Prover::new(&sh, Options { check_proofs: true, optimize: true, first: 0 });
         let mut wrong = vec![];

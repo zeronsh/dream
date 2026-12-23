@@ -1,10 +1,16 @@
 use crate::diagnostics;
 use crate::modules::{Loaded, Loader, all_of_std};
-use dream_base::image::{self, Saved};
-use dream_base::Hash128;
+use dream_base::image::{self, Reserved, Saved, Waits};
+use dream_ast::Written;
+use dream_base::{FileId, Hash128, SourceMap};
 use dream_store::compiler_identity;
 use dream_thir::{DefId, FnFlavor};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+const WAITS_FOR_STD: &str = "DREAM_WAITS_FOR_STD";
+const RUN_BY_COMPILERS: [&str; 12] = ["std.actor", "std.bytes", "std.checksum", "std.derive", "std.json", "std.macros", "std.option", "std.pack", "std.regex", "std.result", "std.simd", "std.traits"];
+const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 pub struct Library {
@@ -16,23 +22,57 @@ pub struct Library {
 
 impl Library {
     pub fn std() -> Result<Library, String> {
-        let [types, functions] = dream_thir::ty::saved();
-        let roots: [&dyn Saved; 3] = [dream_base::symbol::saved(), types, functions];
-        let Some(identity) = compiler_identity().filter(|_| dream_base::system::has_fixed_addresses()) else { return Library::build(None) };
-        let paths = image_paths();
-        if let Some(found) = paths.iter().find_map(|p| image::load(p, identity, &roots).ok()) {
-            let library = unsafe { std::ptr::read(found.first as *const Library) };
-            return Ok(Library { made: Some(found.made), ..library });
+        Library::ready().map_or_else(|| Library::make(Waits::ForOthers), Ok)
+    }
+
+    pub fn for_a_program() -> Result<Library, String> {
+        if let Some(library) = Library::ready() {
+            return Ok(library);
         }
-        let (built, recording) = image::record(&roots, || Library::build(None).map(|l| Box::into_raw(Box::new(l))));
-        let library = built?;
-        if let Some(recording) = recording {
-            let _ = paths.iter().find(|p| p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && recording.save(p, identity, &roots, library as usize).is_ok());
+        if std::env::var_os(WAITS_FOR_STD).is_some() {
+            return Library::make(Waits::ForOthers);
+        }
+        make_beside();
+        Ok(Library::default())
+    }
+
+    fn ready() -> Option<Library> {
+        let identity = identity()?;
+        let found = image_paths().iter().find_map(|p| image::load(p, identity, &roots()).ok())?;
+        let library = unsafe { std::ptr::read(found.first as *const Library) };
+        Some(Library { made: Some(found.made), ..library })
+    }
+
+    pub fn make(waits: Waits) -> Result<Library, String> {
+        let Some(identity) = identity() else { return Library::build(None) };
+        let place = image_paths().iter().find_map(|p| Reserved::of(p, waits).ok());
+        if let Some(library) = Library::ready() {
+            place.into_iter().for_each(Reserved::give_up);
+            return Ok(library);
+        }
+        if place.is_none() && waits == Waits::Never {
+            return Ok(Library::default());
+        }
+        let roots = roots();
+        let (built, recording) = image::record(&roots, || Library::build(None).map(|l| &*Box::leak(Box::new(l))), |l| Box::leak(Box::new(l.settled())));
+        let library = std::ptr::from_ref(built?);
+        if let (Some(recording), Some(place)) = (recording, place) {
+            let _ = recording.save(place, identity, &roots, library as usize);
         }
         Ok(unsafe { std::ptr::read(library) })
     }
 
+    fn settled(&self) -> Library {
+        let mut checked = self.checked.clone();
+        checked.reserve();
+        dream_base::symbol::settle();
+        dream_thir::ty::settle();
+        let loaded = Loaded { sources: self.loaded.sources.copied(), asts: dream_base::alloc::with_room(self.loaded.asts.iter().cloned()), diags: vec![], stamps: self.loaded.stamps.clone() };
+        Library { loaded, names: self.names.clone(), checked, made: None }
+    }
+
     pub fn build(place: Option<PathBuf>) -> Result<Library, String> {
+        let is_embedded = place.is_none();
         let mut loader = Loader::new(Path::new(""), place, Loaded::default());
         loader.load(&[], &all_of_std())?;
         let Loaded { mut sources, mut asts, mut diags, stamps } = loader.loaded;
@@ -50,14 +90,37 @@ impl Library {
             diagnostics::report(&diags, &sources);
             return Err("the standard library in this compiler has errors".into());
         }
-        checked.prepare_for_more();
-        asts.reserve(asts.len());
-        sources.keep_forever();
-        sources.files.reserve(sources.files.len());
+        checked.prepare_for_more(&asts, &sources);
         let names = dream_expand::Known::new(&asts, &sources);
-        dream_base::symbol::gather();
-        dream_thir::ty::gather();
+        if is_embedded {
+            let files = asts.len();
+            asts.iter_mut().filter(|a| !RUN_BY_COMPILERS.contains(&&*sources.file(a.file()).module)).for_each(|a| a.close(written(&sources, a.file()), files));
+        }
         Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps }, names, checked, made: None })
+    }
+}
+
+fn written(sources: &SourceMap, file: FileId) -> Written {
+    let f = sources.file(file);
+    Written { file, text: crate::modules::embedded(&f.module).expect("a module of std").text, base: f.base, parse: dream_parse::parse_again }
+}
+
+fn identity() -> Option<Hash128> {
+    compiler_identity().filter(|_| dream_base::system::has_fixed_addresses())
+}
+
+fn roots() -> [&'static dyn Saved; 3] {
+    let [types, functions] = dream_thir::ty::saved();
+    [dream_base::symbol::saved(), types, functions]
+}
+
+fn make_beside() {
+    let is_tried = |new: &Path| std::fs::metadata(new).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|since| since < TRIED_AGAIN_AFTER));
+    let places: Vec<PathBuf> = image_paths().iter().map(|p| Reserved::place(p)).collect();
+    let is_wanted = identity().is_some() && !places.iter().any(|p| is_tried(p));
+    let is_possible = |new: &PathBuf| new.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::File::options().create(true).truncate(false).write(true).open(new).and_then(|f| f.set_modified(SystemTime::now())).is_ok();
+    if is_wanted && places.iter().any(is_possible) {
+        crate::process::start_maker(&[crate::cli::MAKER, &dream_base::word::bits().to_string()]);
     }
 }
 
