@@ -106,6 +106,7 @@ checked std.bytes.copy_over by tests/promises/broken_requirements.dream
 checked std.fmt.Fmt.byte by tests/promises/broken_requirements.dream
 checked std.http.Block.after by std/http.dream
 checked std.http.Block.part by std/http.dream
+checked std.http.Block.part by std/websocket.dream
 checked std.http.Block.put_at by std/http.dream
 checked std.http.Reply.status by tests/std/http.dream
 checked std.iter.Iter.chunks by tests/promises/broken_requirements.dream

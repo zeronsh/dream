@@ -45,7 +45,7 @@ const SPOILED: u8 = 0xa5
 const MOST_PASSED: usize = 4
 const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
-const USED_WORD: usize = 7
+const USED_MARK: usize = 7
 const LINE: usize = 64
 const LONG: usize = 1024
 const SPARE: usize = 2
@@ -125,7 +125,7 @@ fn give_dedicated(first: ptr<usize>, previous: ptr<usize>) {
         drop_dedicated(previous)
     } else {
         header.add(2).store(SPARE)
-        header.add(USED_WORD).store(1)
+        header.add(USED_MARK).store(1)
     }
 }
 
@@ -497,7 +497,7 @@ fn wake_rest(bytes: usize) -> usize {
         return 0
     }
     let place = if had == bytes { chunk } else { remap_memory(chunk, had, bytes) }
-    int_to_ptr<usize>(place).add(USED_WORD).store(1)
+    int_to_ptr<usize>(place).add(USED_MARK).store(1)
     place
 }
 
@@ -537,7 +537,7 @@ fn keep_chunk(chunk: usize, bytes: usize) {
 }
 
 fn begins_new(chunk: usize, p: ptr<u8>) -> bool {
-    p.address() == chunk + CHUNK_HEADER && int_to_ptr<usize>(chunk).add(USED_WORD).load() == 0
+    p.address() == chunk + CHUNK_HEADER && int_to_ptr<usize>(chunk).add(USED_MARK).load() == 0
 }
 
 fn wipe_bytes(from: usize, to: usize, spoils: bool) {
@@ -552,7 +552,7 @@ fn give_chunk(chunk: usize, bytes: usize) {
     if class >= CACHED_CLASSES || !bytes.is_power_of_two() { return lay_to_rest(chunk, bytes) }
     let head = cache_table().add(class)
     int_to_ptr<usize>(chunk).store(head.load())
-    int_to_ptr<usize>(chunk).add(USED_WORD).store(1)
+    int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
     head.store(chunk)
 }
 
