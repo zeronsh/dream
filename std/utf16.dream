@@ -1,0 +1,44 @@
+pub fn to_wide(text: str) -> Vec<u16>
+    needs Alloc
+{
+    var units: Vec<u16> = Vec.with_capacity(text.len + 1)
+    for c in text.chars() {
+        let c = c as u32
+        if c == 0 { continue }
+        if c < 0x10000 {
+            units.push(c as u16)
+        } else {
+            units.push((0xd800 + (c - 0x10000 >> 10)) as u16)
+            units.push((0xdc00 + (c - 0x10000 & 0x3ff)) as u16)
+        }
+    }
+    units.push(0)
+    units
+}
+
+pub fn from_wide(units: [u16]) -> String
+    needs Alloc
+{
+    var text = String.new()
+    var i = 0usize
+    while i < units.len {
+        let a = units[i] as u32
+        i += 1
+        if a >= 0xd800 && a < 0xdc00 && i < units.len && units[i] >= 0xdc00 && units[i] < 0xe000 {
+            text.push(char.from_u32(0x10000 + (a - 0xd800 << 10) + (units[i] as u32 - 0xdc00)) else { '\u{fffd}' })
+            i += 1
+        } else {
+            text.push(char.from_u32(a) else { '\u{fffd}' })
+        }
+    }
+    text
+}
+
+test "texts go to Windows and come back" {
+    for text in ["", "abc", "ü€", "a🎨b"] {
+        let wide = to_wide(text)
+        expect wide[wide.len - 1] == 0
+        expect from_wide(wide[..wide.len - 1]) == text
+    }
+    expect from_wide([0xd800u16, 65, 0xdc00]) == "\u{fffd}A\u{fffd}"
+}

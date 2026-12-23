@@ -1,9 +1,12 @@
 @trusted
 
-use std.intrinsics.mut_slice_from_raw
+use std.c.Foreign
+use std.intrinsics.{int_to_ptr, mut_slice_from_raw, on_windows}
 use std.linuxscreen
+use std.rt.{map_memory, unmap_memory}
 use std.screen.{Screen, Window, pane_of}
 use std.sync.Confined
+use std.winscreen
 use std.wire.SharedBytes
 
 const SHEETS: usize = 3
@@ -12,6 +15,7 @@ const SHEETS: usize = 3
 pub linear struct Pixels {
     pane: usize
     bytes: SharedBytes? = None
+    plain: usize = 0
     buffers: [u32; SHEETS] = [0; SHEETS]
     width: u32 = 0
     height: u32 = 0
@@ -23,12 +27,17 @@ impl Pixels {
     pub fn new(window: Window) -> Pixels { Pixels { pane: pane_of(window) } }
 
     pub fn draw(mut self, window: Window, paint: once fn(mut [u32], u32, u32))
-        needs Screen
+        needs Foreign, Screen
     {
         let state = Screen.state(window)
         let width = max((state.size.width * state.scale).round() as u32, 1)
         let height = max((state.size.height * state.scale).round() as u32, 1)
         if width != self.width || height != self.height { self.make(width, height) }
+        if on_windows() {
+            let place = int_to_ptr<u32>(self.plain)
+            paint(mut mut_slice_from_raw(place, width as usize * height as usize), width, height)
+            return winscreen.show(self.pane, place, width, height)
+        }
         let sheet = self.free_sheet()
         let count = width as usize * height as usize
         let Some(bytes) = self.bytes else { return }
@@ -49,6 +58,12 @@ impl Pixels {
     fn make(mut self, width: u32, height: u32) {
         self.drop_all()
         let one = width as usize * height as usize * 4
+        if on_windows() {
+            self.plain = map_memory(one)
+            self.width = width
+            self.height = height
+            return
+        }
         let bytes = SharedBytes.new(one * SHEETS) else { return }
         for i in 0..SHEETS {
             self.buffers[i] = linuxscreen.plain_buffer(
@@ -67,6 +82,10 @@ impl Pixels {
     }
 
     fn drop_all(mut self) {
+        if self.plain != 0 {
+            unmap_memory(self.plain, self.width as usize * self.height as usize * 4)
+            self.plain = 0
+        }
         let bytes = replace(mut self.bytes, None) else { return }
         for b in self.buffers { linuxscreen.drop_buffer(self.pane, b) }
         bytes.close()
