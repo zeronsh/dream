@@ -1,0 +1,28 @@
+struct Few {
+    n: usize
+
+    invariant n < 3
+}
+fn both_ways(x: i64) -> i64
+    requires x < 3
+    requires x > 5
+    ensures result == 7
+{
+    x
+}
+fn more_than_few(f: Few) -> usize
+    requires f.n > 5
+{
+    f.n
+}
+fn never(x: i64) -> i64
+    requires false
+{
+    x
+}
+fn possible(f: Few) -> usize
+    requires f.n > 1
+{
+    f.n
+}
+fn main() {}

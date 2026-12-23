@@ -1,5 +1,5 @@
 use crate::ctx::*;
-use crate::exec::bit;
+use crate::exec::{Believed, bit};
 use crate::infer::{candidates, pairs, wanted_places};
 use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
@@ -324,6 +324,9 @@ impl Engine {
         }
     }
 
+    pub fn contradictions(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], believed: &[Believed]) -> Vec<Believed> {
+        believed.iter().filter(|x| self.goto(o, tree, loops, x.after) && !self.goto(o, tree, loops, x.before)).copied().collect()
+    }
     fn goto(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], n: u32) -> bool {
         let mut todo = vec![];
         let mut at = n;

@@ -1,5 +1,6 @@
 use crate::ctx::{Scene, When, Why};
 use crate::discharge::{Engine, Failure, Ground};
+use crate::exec::{Belief, Believed};
 use crate::locate::locate;
 use crate::ops::{Frame, Key, Lack, Need, Ops};
 use crate::smt::Model;
@@ -262,6 +263,13 @@ fn folded_in(o: &Ops, goal: T) -> Option<DefId> {
     None
 }
 
+pub fn contradicts(sh: &crate::shared::Shared, def: DefId, x: Believed) -> Diag {
+    let name = sh.p.defs[def].name;
+    match x.what {
+        Belief::Required => Diag::warning("W0715", x.at, format!("nothing satisfies what `{name}` requires")).note(format!("nobody can call `{name}`, and whatever its body claims counts as proven")),
+        Belief::Assumed => Diag::warning("W0715", x.at, "this `assume` contradicts what is known here").note("whatever comes after it counts as proven"),
+    }
+}
 pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, body: &Body, f: &Failure, scenes: &[Scene<'p>]) -> Diag {
     let d = what_is_missing(o, engine, ground, body, f, scenes);
     match folded_in(o, f.part) {

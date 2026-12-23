@@ -1247,7 +1247,8 @@ impl<'p> Ops<'p> {
     }
     fn reads_memory(&self, def: DefId, targs: Tys) -> bool {
         let shows = |t: Ty| crate::shared::shows_contents(self.sh.p, t, &mut dream_base::FxHashSet::default());
-        !self.sh.p.states_of_memory(def) && (!self.sh.info(def).deterministic || self.sh.p.fns.get(&def).is_some_and(|s| s.params.iter().any(|q| shows(q.ty.subst(targs)))))
+        let is_said = self.sh.p.body(def).is_none_or(|b| b.value.0.is_none()) && self.sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
+        !self.sh.p.states_of_memory(def) && (!is_said && !self.sh.info(def).deterministic || self.sh.p.fns.get(&def).is_some_and(|s| s.params.iter().any(|q| shows(q.ty.subst(targs)))))
     }
     fn keeps_promise(&mut self, def: DefId, targs: Tys, smaller: bool) -> bool {
         let fine = match self.proving {

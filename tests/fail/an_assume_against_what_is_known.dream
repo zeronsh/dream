@@ -1,0 +1,8 @@
+fn assumed(x: i64) -> i64
+    requires x > 0
+    ensures result == 7
+{
+    assume x < 0
+    x
+}
+fn main() {}

@@ -159,11 +159,13 @@ impl<'p> Prover<'p> {
         }
         let mut x = Exec::new(&mut self.ops, frame);
         x.run();
-        let Exec { tree, mut loops, obligations, expected, scenes, assumptions, .. } = x;
+        let Exec { tree, mut loops, obligations, expected, scenes, assumptions, believed, .. } = x;
         out.assumptions = assumptions;
         self.engine.testable = obligations.iter().filter_map(|o| if let Why::Assert(e) = o.why { report::checkable(sh, body, e).then_some(e) } else { None }).collect();
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
         out.stats = self.engine.stats;
+        let contradictions = self.engine.contradictions(&mut self.ops, &tree, &mut loops, &believed);
+        out.diags.extend(contradictions.into_iter().map(|x| report::contradicts(sh, def, x)));
         let mut ground = Ground { tree, loops, inductions: vec![] };
         for f in failures {
             let runs_with = f.obligation.runs_with;
@@ -204,8 +206,10 @@ impl<'p> Prover<'p> {
         }
         let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
         x.ghost();
-        let Exec { tree, mut loops, obligations, expected, scenes, .. } = x;
+        let Exec { tree, mut loops, obligations, expected, scenes, believed, .. } = x;
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
+        let contradictions = self.engine.contradictions(&mut self.ops, &tree, &mut loops, &believed);
+        out.diags.extend(contradictions.into_iter().map(|x| report::contradicts(sh, def, x)));
         let mut ground = Ground { tree, loops, inductions: vec![] };
         for f in failures {
             out.diags.push(report::diagnose(&mut self.ops, &mut self.engine, &mut ground, body, &f, &scenes));

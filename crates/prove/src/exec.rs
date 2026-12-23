@@ -93,6 +93,7 @@ pub struct Exec<'a, 'p> {
     closures: Vec<(ClosureId, T)>,
     pub lent_out: Vec<(T, T, Ty)>,
     pub taken: Vec<(T, Ty)>,
+    pub believed: Vec<Believed>,
     reasons: bool,
     fail_at: Option<Failing>,
     leaving: Span,
@@ -101,6 +102,19 @@ pub struct Exec<'a, 'p> {
     runs_with: ExprId,
     items: FxHashMap<T, Items>,
     pub asked: Vec<crate::memory::Asked>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Belief {
+    Required,
+    Assumed,
+}
+#[derive(Clone, Copy)]
+pub struct Believed {
+    pub before: u32,
+    pub after: u32,
+    pub at: Span,
+    pub what: Belief,
 }
 
 pub fn bit(n: Need) -> u8 {
@@ -149,6 +163,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             closures: vec![],
             lent_out: vec![],
             taken: vec![],
+            believed: vec![],
             reasons: false,
             fail_at: None,
             leaving: Span::NONE,
@@ -196,6 +211,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             self.goes_on_at(start);
         }
+        let before = self.at;
         for s in &sources {
             if s.requires {
                 if s.def == def {
@@ -211,6 +227,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
             }
         }
+        self.believes(before, &b.requires, Belief::Required);
         self.starts_with_what_is_stated(&args);
         self.fr.log.clear();
         let v = self.ex(b.value.0);
@@ -292,10 +309,12 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.flush();
         self.fr.old = self.fr.env.clone();
+        let before = self.at;
         for c in &b.requires {
             let v = self.state(*c, ExprId::NONE);
             self.assume(v);
         }
+        self.believes(before, &b.requires, Belief::Required);
         if b.value.0.is_some() {
             (self.o.proving, self.o.in_body) = (Some(self.fr.def), true);
             self.o.family = self.o.sh.family(self.fr.def);
@@ -340,6 +359,14 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn leaves_from(&mut self) -> u32 {
         self.o.memory.parts_at(self.at);
         self.at
+    }
+    fn believes(&mut self, before: u32, clauses: &[ExprId], what: Belief) {
+        let b = self.fr.body;
+        if let [first, .., last] | [first @ last] = clauses
+            && !clauses.iter().any(|c| matches!(b.exprs[*c].kind, ExprKind::Bool(false)))
+        {
+            self.believed.push(Believed { before, after: self.at, at: b.exprs[*first].span.to(b.exprs[*last].span), what });
+        }
     }
     pub fn assume(&mut self, f: T) {
         self.flush();
@@ -1632,7 +1659,10 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.fr.math = true;
                 let v = self.supposing(|x| x.o.eval(&mut x.fr, c));
                 self.assumptions.push(Assumption { span: s.span, owner: self.fr.def, what: Symbol::intern(&crate::words::Words { p: self.o.sh.p, b, names: &Default::default() }.whole(c)), raw: false, outside: None });
+                self.flush();
+                let before = self.at;
                 self.assume(v);
+                self.believes(before, &[c], Belief::Assumed);
             }
             StmtKind::Expect(c) => {
                 let v = self.ex(c);

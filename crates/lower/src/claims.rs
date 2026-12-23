@@ -31,7 +31,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(beyond);
     }
     pub fn ask_results(&mut self, def: DefId, args: Tys, ops: &[Operand], result: Place, lay: Lay) {
-        if self.b.dead() || self.frames[self.fr].states || matches!(result, Place::Known(_)) {
+        if self.b.dead() || self.frames.get(self.fr).is_none_or(|f| f.states) || matches!(result, Place::Known(_)) {
             return;
         }
         let Some(body) = self.cx.bodies.contract(def).filter(|b| !b.ensures.is_empty() && b.value.0.is_some()) else { return };

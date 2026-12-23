@@ -1,0 +1,15 @@
+error[E0709]: this assumption is not in `dream.assume`
+ --> tests/fail/an_assume_against_what_is_known.dream:5:5
+  |
+5 |     assume x < 0
+  |     ^^^^^^^^^^^^
+  = `an_assume_against_what_is_known.assumed` assumes `x < 0`: prove it, or run with `--accept-assume` to record it
+
+warning[W0715]: this `assume` contradicts what is known here
+ --> tests/fail/an_assume_against_what_is_known.dream:5:12
+  |
+5 |     assume x < 0
+  |            ^^^^^
+  = whatever comes after it counts as proven
+
+1 error, 1 warning; `dream explain E0709` tells more
